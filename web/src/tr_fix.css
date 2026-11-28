@@ -531,5 +531,9 @@
 .fsbo .pk .pkflt{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mu)}
 .fsbo .pk .pkflt select{flex:1;height:42px}
 .fsbo .pk .pkpg{padding-top:18px}
-/* rounding differs by screen scale: at 100% the badge is centred as is, on 125% and up it needs a 1px top pad on a 19px badge (measured) */
-@media (min-resolution:1.2dppx){.fsbo .vzchips button em,.fsbo .ni em{height:19px;padding-top:1px}}
+/* Accounts home: a filter with no accounts shows an empty state instead of a blank area (owner, Nov 28) */
+.fsbo .acards .aempty{grid-column:1/-1;flex:0 0 100%;width:100%;box-sizing:border-box;border:1px dashed var(--ln);border-radius:16px;padding:44px 24px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;color:var(--mu)}
+.fsbo .acards .aempty svg{color:var(--fa);margin-bottom:4px}
+.fsbo .acards .aempty b{color:var(--tx);font-size:15px;font-weight:600}
+.fsbo .acards .aempty span{font-size:13px;max-width:380px;line-height:1.5}
+.fsbo .acards .aempty .btn{margin-top:10px}
