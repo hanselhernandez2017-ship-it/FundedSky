@@ -537,3 +537,5 @@
 .fsbo .acards .aempty b{color:var(--tx);font-size:15px;font-weight:600}
 .fsbo .acards .aempty span{font-size:13px;max-width:380px;line-height:1.5}
 .fsbo .acards .aempty .btn{margin-top:10px}
+/* a notice right after a list of rows keeps its distance from the last row's divider (owner, Nov 28: account Connection tab) */
+.fsbo .row + .note{margin-top:16px}
