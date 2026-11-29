@@ -64,7 +64,11 @@ async function save(id, body, actor) {
     if (!(k in (body.config || {}))) continue; const v = String(body.config[k] ?? '').trim();
     if (type === 'secret') { if (v) conf[k] = enc(v); else if (body.clear && body.clear.includes(k)) delete conf[k]; } else conf[k] = v;
   }
-  const enabled = body.enabled === undefined ? !!r.enabled : !!body.enabled;
+  // Connecting a service for the first time (its main key saved where none was before) switches it on, so a saved key is a working one.
+  // A service someone turned off stays off until they turn it on again.
+  const mainKey = (p.fields.find(([, , type]) => type === 'secret') || p.fields[0] || [])[0];
+  const firstConnect = !r.enabled && !r.everOn && mainKey && !r.config[mainKey] && !!conf[mainKey];
+  const enabled = body.enabled === undefined ? (!!r.enabled || firstConnect) : !!body.enabled;
   await db.q(`INSERT INTO integrations(id,config,enabled,updated_by,updated_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT (id) DO UPDATE SET config=$2, enabled=$3, updated_by=$4, updated_at=now()`, [id, conf, enabled, actor || null]);
   bust(); try { require('./landing').clear(); } catch (e) { /* the home page picks it up within 30 seconds */ }
 }
@@ -120,7 +124,7 @@ async function test(id) {
   const c = {}; for (const [k, , type, def] of PROVIDERS[id].fields) { const v = r.config[k]; c[k] = type === 'secret' ? dec(v) : (v == null || v === '' ? def || '' : v); }
   const missing = PROVIDERS[id].fields.filter(([k, , type]) => type === 'secret' && !c[k] && !['webhookSecret', 'callbackPassword'].includes(k)).map((f) => f[1]);
   if (missing.length) { await mark(id, false, 'Missing: ' + missing.join(', ')); throw new Error('Missing: ' + missing.join(', ')); }
-  try { const msg = await TESTS[id](c); await mark(id, true, ''); return msg; } catch (e) { await mark(id, false, e.message); throw e; }
+  try { let msg = await TESTS[id](c); await mark(id, true, ''); if (!r.enabled) msg = String(msg).replace(/^Tracking is on$/, 'The key works') + '. It is switched off: click Turn On to use it.'; return msg; } catch (e) { await mark(id, false, e.message); throw e; }
 }
 
 // ---------- alerts ----------

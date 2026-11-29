@@ -58,6 +58,7 @@
     let findT = null; const findSrv = () => { clearTimeout(findT); const q = G.q.trim().toLowerCase(); if (q.length < 2 || !window.FSG || !window.FSG.find) return; findT = setTimeout(() => { window.FSG.find(q).then((d) => { if (G.q.trim().toLowerCase() !== q || G.open !== 'search') return; G.srv = { q, d }; const el = document.activeElement; const pos = el && el.id === 'glq' ? el.selectionStart : null; draw(); if (pos != null) { const i2 = hostEl().querySelector('#glq'); if (i2) try { i2.setSelectionRange(pos, pos); } catch (e) { /* not text */ } } }).catch(() => {}); }, 220); };
     function draw() { const h = hostEl(); inject(); const bn = root.querySelector('.glbn'); if (bn) bn.classList.toggle('on', G.open === 'bell');
       if (!G.open) { h.innerHTML = ''; h.classList.remove('on'); return; } h.classList.add('on');
+      if (G.open === 'svc') { const fo = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.igf : null; h.innerHTML = svcHtml(); if (fo) { const e2 = h.querySelector(`[data-igf="${fo}"]`); if (e2) { e2.focus(); if (e2.setSelectionRange && e2.type !== 'select-one') e2.setSelectionRange(e2.value.length, e2.value.length); } } return; }
       if (G.open === 'search') { const gs = results(); let k = -1; const n = gs.reduce((a, g) => a + g[1].length, 0); G.i = Math.max(0, Math.min(G.i, n - 1));
         h.innerHTML = `<div class="glbg" data-gx="close"></div><div class="glk" role="dialog" aria-label="Search everything"><div class="glki">${ICS}<input id="glq" placeholder="Search traders, accounts, payouts, tickets, pages…" value="${E(G.q)}" autocomplete="off" aria-label="Search everything"><kbd>Esc</kbd></div>
           <div class="glkr">${gs.length && n ? gs.map((g) => `<h6>${g[0]}</h6>${g[1].map((r) => { k++; return `<a href="${r[2]}" class="${k === G.i ? 'on' : ''}" data-gi="${k}"><span class="t">${E(r[0])}</span><span class="s">${E(r[1])}</span><em>${TAG[r[3]] || ''}</em></a>`; }).join('')}`).join('') : `<p class="glke">Nothing matches “${E(G.q)}”. Try a name, an account like FS-100K, PO-, CB- or a ticket number.</p>`}</div>
@@ -73,17 +74,89 @@
       h.addEventListener('click', (ev) => { const x = ev.target.closest('[data-gx]'); const n = ev.target.closest('[data-gn]'); const a = ev.target.closest('[data-gi]');
         if (n) { const r = read(); r.add(n.dataset.gn); ST('read', [...r]); G.open = ''; draw(); return; }
         if (a) { ev.preventDefault(); go(flat()[+a.dataset.gi]); return; }
-        if (!x) return; const k = x.dataset.gx;
+        if (!x) return; const k = x.dataset.gx; if (G.open === 'svc' && svcClick(k, x)) return;
         if (k === 'close') { G.open = ''; } else if (k === 'cat') { G.cat = x.dataset.c; } else if (k === 'all') { ST('read', NOTES.map((y) => y.id)); }
         draw(); root.querySelectorAll('.glb').forEach((e) => e.remove()); inject(); });
       h.addEventListener('input', (ev) => { if (ev.target.id === 'glq') { G.q = ev.target.value; G.i = 0; draw(); findSrv(); } });
       h.addEventListener('mousemove', (ev) => { const a = ev.target.closest('[data-gi]'); if (a && +a.dataset.gi !== G.i) { h.querySelectorAll('.glkr a.on').forEach((e) => e.classList.remove('on')); a.classList.add('on'); G.i = +a.dataset.gi; } });
     }
-    root.addEventListener('click', (ev) => { const b = ev.target.closest('[data-gl]'); if (!b) return; const k = b.dataset.gl; if (k === 'theme') { THEME = THEME === 'light' ? 'dark' : 'light'; applyTheme(); root.querySelectorAll('.glb').forEach((e) => e.remove()); inject(); return; } G.open = G.open === k ? '' : k; if (k === 'search') { G.q = ''; G.i = 0; } draw(); });
+    root.addEventListener('click', (ev) => { const b = ev.target.closest('[data-gl]'); if (!b) return; const k = b.dataset.gl; if (k === 'svc') { IG.id = b.dataset.id; IG.vals = {}; IG.show = {}; IG.msg = ''; IG.bad = false; G.open = 'svc'; draw(); if (!IG.list) igLoad(); return; } if (k === 'theme') { THEME = THEME === 'light' ? 'dark' : 'light'; applyTheme(); root.querySelectorAll('.glb').forEach((e) => e.remove()); inject(); return; } G.open = G.open === k ? '' : k; if (k === 'search') { G.q = ''; G.i = 0; } draw(); });
     document.addEventListener('keydown', (ev) => { if (!root.isConnected) return; const inField = /INPUT|TEXTAREA|SELECT/.test((ev.target && ev.target.tagName) || '') && ev.target.id !== 'glq';
       if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); G.open = G.open === 'search' ? '' : 'search'; G.q = ''; G.i = 0; draw(); return; }
       if (ev.key === '/' && !inField && !G.open) { ev.preventDefault(); G.open = 'search'; G.q = ''; G.i = 0; draw(); return; }
       if (!G.open) return;
       if (ev.key === 'Escape') { G.open = ''; draw(); ev.stopPropagation(); return; }
       if (G.open === 'search') { const f = flat(); if (ev.key === 'ArrowDown') { ev.preventDefault(); G.i = Math.min(f.length - 1, G.i + 1); draw(); } else if (ev.key === 'ArrowUp') { ev.preventDefault(); G.i = Math.max(0, G.i - 1); draw(); } else if (ev.key === 'Enter' && f[G.i]) { ev.preventDefault(); go(f[G.i]); } } }, true);
-  }
+  
+    // ===== services used by this board: a round badge per outside service in the top bar (green dot: on and working, red: off or failing).
+    // Clicking one opens its keys right here: edit, save, test, turn on or off, without going to Settings › Integrations.
+    const SVC = { em: ['resend'], an: ['posthog'], sp: ['crisp', 'resend', 'discord'], finance: ['tailoredpay', 'stripe', 'confirmo', 'rise'], disputes: ['stripe', 'tailoredpay'],
+      us: ['sumsub'], compliance: ['sumsub', 'track1099'], competitions: ['discord'], affiliates: ['rise'], rk: ['rise', 'slack'], fraud: ['slack'], home: ['slack'] };
+    const MONO = { tailoredpay: 'TP', stripe: 'ST', confirmo: 'CF', rise: 'RS', sumsub: 'KY', track1099: 'TX', resend: 'EM', crisp: 'LC', posthog: 'PH', slack: 'SL', discord: 'DC' };
+    const mine = SVC[BOARD] || [];
+    const IG = { list: null, id: '', vals: {}, show: {}, busy: false, msg: '', bad: false };
+    const healthy = (x) => !!(x && x.enabled && x.status !== 'error' && !x.lastError);
+    const igApi = (u, body, method) => fetch('/api/admin' + u, { method: method || (body ? 'POST' : 'GET'), credentials: 'same-origin', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined })
+      .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.'); return j; });
+    const igLoad = () => igApi('/integrations').then((j) => { IG.list = j.list || []; root.querySelectorAll('.glint').forEach((e) => e.remove()); inject(); injectSvc(); if (G.open === 'svc') draw(); }).catch(() => {});
+    if (mine.length && !document.getElementById('glint-css')) { const st = document.createElement('style'); st.id = 'glint-css'; st.textContent = `
+.glint{display:flex;align-items:center;gap:6px;margin-right:4px}
+.fsbo .glint .gli{all:unset;box-sizing:border-box;cursor:pointer;position:relative;width:34px;height:34px;border-radius:50%;border:1px solid var(--ln);background:var(--p2);color:var(--t2);display:inline-grid;place-items:center;font:700 10.5px/1 'Mona Sans',system-ui,sans-serif;letter-spacing:.02em}
+.fsbo .glint .gli:hover{color:var(--tx);border-color:var(--mu)}
+.fsbo .glint .gli:focus-visible{outline:2px solid var(--sky,#7CC4FF);outline-offset:2px}
+.fsbo .glint .gli i{position:absolute;right:-1px;top:-1px;width:9px;height:9px;border-radius:50%;background:#E5484D;box-shadow:0 0 0 2px var(--bg,#0B0B0E)}
+.fsbo .glint .gli i.ok{background:#3FB37F}
+.fsgl .glim{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:1001;width:min(520px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;background:var(--p1,#111113);border:1px solid var(--ln);border-radius:14px;box-shadow:0 24px 48px rgba(0,0,0,.45);color:var(--tx);font:400 14px/1.45 'Mona Sans',system-ui,sans-serif}
+.fsgl .glim header{display:flex;align-items:center;gap:12px;padding:18px 20px;border-bottom:1px solid var(--ln)}
+.fsgl .glim header b{font-size:16px;font-weight:600}
+.fsgl .glim header .st{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mu)}
+.fsgl .glim header .st i{width:8px;height:8px;border-radius:50%;background:#E5484D}.fsgl .glim header .st i.ok{background:#3FB37F}
+.fsgl .glim header button{all:unset;cursor:pointer;margin-left:auto;width:32px;height:32px;display:grid;place-items:center;border-radius:50%;color:var(--mu)}
+.fsgl .glim header button:hover{background:var(--p2);color:var(--tx)}
+.fsgl .glim .bd{padding:16px 20px;display:flex;flex-direction:column;gap:14px}
+.fsgl .glim .ds{margin:0;color:var(--mu);font-size:13px}.fsgl .glim .ds a{color:var(--sky,#7CC4FF)}
+.fsgl .glim label{display:block;font-size:12.5px;color:var(--mu);margin-bottom:6px}
+.fsgl .glim .rw{display:flex;gap:8px}
+.fsgl .glim input,.fsgl .glim select{flex:1;min-width:0;box-sizing:border-box;height:40px;padding:0 12px;border-radius:8px;border:1px solid var(--ln);background:var(--bg,#0B0B0E);color:var(--tx);font:inherit}
+.fsgl .glim input:focus,.fsgl .glim select:focus{outline:none;border-color:var(--sky,#7CC4FF)}
+.fsgl .glim .sh{all:unset;cursor:pointer;padding:0 12px;height:40px;border-radius:8px;border:1px solid var(--ln);color:var(--t2);font-size:13px;display:inline-grid;place-items:center}
+.fsgl .glim .wh{font:12.5px 'Geist Mono',ui-monospace,monospace;color:var(--t2);word-break:break-all}
+.fsgl .glim .er{margin:0;padding:10px 12px;border-radius:8px;font-size:13px;background:rgba(229,72,77,.12);color:#F2777F}.fsgl .glim .er.ok{background:rgba(63,179,127,.12);color:#5FD39B}
+.fsgl .glim footer{display:flex;flex-wrap:wrap;gap:8px;padding:14px 20px;border-top:1px solid var(--ln)}
+.fsgl .glim footer button{all:unset;cursor:pointer;height:38px;padding:0 16px;border-radius:6px;border:1px solid var(--ln);font-weight:600;font-size:14px;color:var(--tx);display:inline-flex;align-items:center}
+.fsgl .glim footer .pri{background:var(--tx);color:var(--bg,#0B0B0E);border-color:var(--tx)}
+.fsgl .glim footer .sp{flex:1}
+.fsgl .glim footer button[disabled]{opacity:.5;cursor:default}
+.fsgl .glim-bg{position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.5)}
+.fsbo .tb:has(.glint) .igs.hm{display:none}`; document.head.appendChild(st); }
+    const injectSvc = () => { if (!mine.length) return; const glb = root.querySelector('.glb'); if (!glb || glb.querySelector('.glint')) return;
+      const L = IG.list || []; const el = document.createElement('div'); el.className = 'glint'; el.setAttribute('aria-label', 'Services this board uses');
+      el.innerHTML = mine.map((id) => { const x = L.find((y) => y.id === id); const ok = healthy(x); const nm = x ? x.name : id;
+        const tip = !x ? nm : ok ? `${nm}: on` : x.enabled ? `${nm}: on, last check failed` : `${nm}: off`;
+        return `<button class="gli" data-gl="svc" data-id="${id}" title="${E(tip)}" aria-label="${E(tip)}. Edit keys">${MONO[id] || id.slice(0, 2).toUpperCase()}<i class="${ok ? 'ok' : ''}"></i></button>`; }).join('');
+      glb.insertBefore(el, glb.firstChild); };
+    if (mine.length) { new MutationObserver(injectSvc).observe(root, { childList: true, subtree: true }); igLoad(); }
+    const svcOf = () => (IG.list || []).find((y) => y.id === IG.id);
+    const svcHtml = () => { const x = svcOf(); if (!x) return '<div class="glim-bg" data-gx="close"></div><div class="glim" role="dialog"><div class="bd">Loading…</div></div>'; const ok = healthy(x);
+      const flds = x.fields.map((f) => { const v = IG.vals[f.k] != null ? IG.vals[f.k] : f.type === 'secret' ? '' : f.value; const sec = f.type === 'secret';
+        const ph = sec ? (f.set ? `Saved (${f.hint}). Paste a new one to replace it.` : 'Paste the key') : '';
+        const inp = f.opts ? `<select data-igf="${f.k}">${f.opts.map((o) => `<option${String(o) === String(v) ? ' selected' : ''}>${E(o)}</option>`).join('')}</select>`
+          : `<input data-igf="${f.k}" type="${sec && !IG.show[f.k] ? 'password' : 'text'}" value="${E(v)}" placeholder="${E(ph)}" autocomplete="off" spellcheck="false">${sec ? `<button class="sh" data-gx="igshow" data-k="${f.k}">${IG.show[f.k] ? 'Hide' : 'Show'}</button>` : ''}`;
+        return `<div><label>${E(f.label)}${sec ? ' (stored encrypted)' : ''}</label><div class="rw">${inp}</div></div>`; }).join('');
+      return `<div class="glim-bg" data-gx="close"></div><div class="glim" role="dialog" aria-label="${E(x.name)} keys"><header><b>${E(x.name)}</b><span class="st"><i class="${ok ? 'ok' : ''}"></i>${ok ? 'On' : x.enabled ? 'On, last check failed' : 'Off'}</span><button data-gx="close" aria-label="Close">✕</button></header>
+        <div class="bd"><p class="ds">${E(x.desc || x.role || '')}${x.docs ? ` <a href="${E(x.docs)}" target="_blank" rel="noopener">Where to find these</a>` : ''}</p>${flds}
+        ${x.webhook ? `<div><label>Webhook Address (paste in ${E(x.name)})</label><div class="wh">${E(location.origin + x.webhook)}</div></div>` : ''}
+        ${IG.msg ? `<p class="er${IG.bad ? '' : ' ok'}">${E(IG.msg)}</p>` : x.lastError ? `<p class="er">Last check: ${E(x.lastError)}</p>` : ''}</div>
+        <footer><button data-gx="igon"${IG.busy ? ' disabled' : ''}>${x.enabled ? 'Turn Off' : 'Turn On'}</button><span class="sp"></span><button data-gx="igsave"${IG.busy ? ' disabled' : ''}>Save</button><button class="pri" data-gx="igtest"${IG.busy ? ' disabled' : ''}>Save and Test</button></footer></div>`; };
+    const igVals = () => { const o = {}; Object.entries(IG.vals).forEach(([k, v]) => { if (String(v).trim() !== '') o[k] = String(v).trim(); }); const x = svcOf(); if (x) x.fields.forEach((f) => { if (f.type !== 'secret' && o[f.k] == null && IG.vals[f.k] != null) o[f.k] = ''; }); return o; };
+    const igRun = (p, done) => { IG.busy = true; IG.msg = ''; draw(); p.then((m) => { IG.busy = false; IG.vals = {}; IG.msg = m || ''; IG.bad = false; done && done(); return igLoad(); }).catch((e) => { IG.busy = false; IG.msg = e.message; IG.bad = true; igLoad(); }); };
+    const svcClick = (k, el) => { const x = svcOf(); if (!x) return;
+      if (k === 'igshow') { IG.show[el.dataset.k] = !IG.show[el.dataset.k]; draw(); return true; }
+      if (k === 'igsave') { igRun(igApi('/integrations/' + x.id, { config: igVals() }, 'PUT').then(() => 'Saved.')); return true; }
+      if (k === 'igon') { const on = !x.enabled; igRun(igApi('/integrations/' + x.id, { config: igVals(), enabled: on }, 'PUT').then(() => (on ? `${x.name} is on.` : `${x.name} is off.`))); return true; }
+      if (k === 'igtest') { igRun(igApi('/integrations/' + x.id, { config: igVals() }, 'PUT').then(() => igApi('/integrations/' + x.id + '/test', {})).then((r) => r.msg || 'It works.')); return true; }
+      return false; };
+    // typing in the window keeps what was typed when the window redraws
+    document.addEventListener('input', (ev) => { const f = ev.target && ev.target.closest && ev.target.closest('.glim [data-igf]'); if (f) IG.vals[f.dataset.igf] = f.value; }, true);
+    document.addEventListener('change', (ev) => { const f = ev.target && ev.target.closest && ev.target.closest('.glim select[data-igf]'); if (f) IG.vals[f.dataset.igf] = f.value; }, true);
+}
