@@ -334,7 +334,9 @@ class Component extends DCLogic {
     // a bundle only says Applied when its saving is in the summary (a promo code that saves more replaces it)
     const prB = st.priced; const bunNames = (cat.bundles || []).map((b) => b.buy).filter(Boolean).concat([cat.bundleName || 'Multi-Account Savings']); const bunIn = !prB || prB.lines.some((l) => l.amount < 0 && bunNames.some((n) => String(l.label).indexOf(n + ':') === 0));
     const evCount = st.cart.filter((c) => (P(c.plan) || {}).kind !== 'funded').reduce((n, c) => n + c.qty, 0); // only evaluations count toward a bundle
-    const bundles = (cat.bundles || []).map((b) => { const ok = evCount >= b.min; const used = ok && bunIn; return Object.assign({ buy: b.buy, get: b.get }, used ? on : off, { on: used, state: used ? 'Applied' : ok ? (st.promoOk ? 'Not With Your Code' : 'Not Applied') : `Add ${b.min - evCount} More`, cta: used ? '#7CC4FF' : '#9C9693', pick: () => { if (!ok) this.setCart(st.cart.map((c) => (c.id === cur.id ? Object.assign({}, c, { qty: Math.min(5, c.qty + (b.min - evCount)) }) : c))); } }); });
+    const topMin = Math.max(0, ...(cat.bundles || []).filter((b) => evCount >= b.min).map((b) => b.min)); // only the highest tier reached is the trader's bundle
+    const codeName = (((prB && prB.applied && prB.applied.label) || '').split(':')[0] || '').trim();
+    const bundles = (cat.bundles || []).map((b) => { const ok = evCount >= b.min; const top = ok && b.min === topMin; const used = top && bunIn; return Object.assign({ buy: b.buy, get: b.get }, top ? on : off, { on: top, state: used ? 'Applied' : top ? (st.promoOk ? (codeName ? codeName + ' Saves More' : 'Your Code Saves More') : 'Not Applied') : ok ? 'Upgraded' : `Add ${b.min - evCount} More`, cta: top ? '#7CC4FF' : '#9C9693', pick: () => { if (!ok) this.setCart(st.cart.map((c) => (c.id === cur.id ? Object.assign({}, c, { qty: Math.min(5, c.qty + (b.min - evCount)) }) : c))); } }); });
     const many = st.cart.length > 1;
     const cart = st.cart.map((c) => {
       const editing = c.id === st.active; const p = P(c.plan);
