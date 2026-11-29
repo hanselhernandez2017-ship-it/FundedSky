@@ -78,7 +78,8 @@
         if (user && user.email) { window.$crisp.push(['set', 'user:email', [user.email]]); if (user.first) window.$crisp.push(['set', 'user:nickname', [user.first + ' ' + (user.last || '')]]); } // A hairline around the chat window: in dark mode it is the same color as the page behind it (Crisp follows the device's light or dark setting)
         if (!document.getElementById('fs-crisp-css')) { const st = document.createElement('style'); st.id = 'fs-crisp-css'; st.textContent = '#crisp-chatbox div:has(> [role="dialog"][aria-modal="true"]){outline:1px solid #E1E4E9;outline-offset:-1px}@media (prefers-color-scheme: dark){#crisp-chatbox div:has(> [role="dialog"][aria-modal="true"]){outline-color:#34343B}}'; document.head.appendChild(st); }
         P.loadScript('https://client.crisp.chat/l.js').catch(() => {}); }
-      if (c.posthog && c.posthog.key) { const host = c.posthog.host || 'https://us.i.posthog.com'; P.loadScript(host.replace('.i.posthog', '-assets.i.posthog') + '/static/array.js').then(() => { if (window.posthog && window.posthog.init) { window.posthog.init(c.posthog.key, { api_host: host, person_profiles: 'identified_only' }); if (user && user.email) window.posthog.identify(user.email); } }).catch(() => {}); }
+      // Global Privacy Control turns analytics off (Cookie Policy)
+      if (c.posthog && c.posthog.key && navigator.globalPrivacyControl !== true) { const host = c.posthog.host || 'https://us.i.posthog.com'; P.loadScript(host.replace('.i.posthog', '-assets.i.posthog') + '/static/array.js').then(() => { if (window.posthog && window.posthog.init) { window.posthog.init(c.posthog.key, { api_host: host, person_profiles: 'identified_only' }); if (user && user.email) window.posthog.identify(user.email); } }).catch(() => {}); }
     },
     chat() { if (window.$crisp) { window.$crisp.push(['do', 'chat:open']); return true; } return false; }
   };

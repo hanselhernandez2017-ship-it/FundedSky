@@ -1,0 +1,96 @@
+// The full legal documents (server/legal/*.txt), shown at their own addresses with a table of contents.
+//
+// File format: "title:" and "lead:" lines, then sections that start with "## Heading". Inside a section a blank line starts a
+// new paragraph, "- " is a list item ("  - " nested), "! " is a highlighted notice, **bold** and [link](/path) work.
+// {company}, {support}, {addressLine} and {addressBlock} come from Back Office > Settings > Company.
+// When the text changes, raise VERSION and EFFECTIVE, and record the new version in Compliance > Legal Documents so
+// traders can be asked to accept it again.
+const fs = require('fs');
+const path = require('path');
+const PO = require('./policy');
+
+const EFFECTIVE = '2026-11-29';
+const VERSION = '2.0';
+const LEGAL_NAME = 'Funded Sky LLC';
+
+// slug, file, address, short name for the menu, search description
+const DOCS = [
+  ['terms', 'terms.txt', '/terms', 'Terms of Service', 'The agreement that applies when you use Funded Sky, buy an evaluation or trade a funded account.'],
+  ['privacy', 'privacy.txt', '/privacy', 'Privacy Policy', 'What personal information Funded Sky collects, why, who it is shared with, how long it is kept and your rights.'],
+  ['refund-policy', 'refund.txt', '/refund-policy', 'Refund Policy', 'When Funded Sky evaluations, accounts and credits can be refunded, how to ask and how long it takes.'],
+  ['risk-disclosure', 'risk.txt', '/risk-disclosure', 'Risk Disclosure', 'The risks of futures trading and the limits of simulated trading results on Funded Sky.'],
+  ['funded-trader-agreement', 'funded.txt', '/funded-trader-agreement', 'Funded Trader Agreement', 'The agreement for Funded Sky funded accounts: rules, payouts, identity checks, reviews and taxes.'],
+  ['affiliate-terms', 'affiliate.txt', '/affiliate-terms', 'Affiliate Terms', 'The terms of the Funded Sky affiliate program: commission, payouts and how to promote Funded Sky.'],
+  ['cookies', 'cookies.txt', '/cookies', 'Cookie Policy', 'The cookies Funded Sky uses, what each one does, how long it lasts and how to control them.']
+];
+
+const cache = {};
+function load(file) {
+  if (cache[file]) return cache[file];
+  const raw = fs.readFileSync(path.join(__dirname, 'legal', file), 'utf8').replace(/\r/g, '');
+  const head = raw.split('\n## ')[0]; const meta = {};
+  head.split('\n').forEach((l) => { const m = /^(title|lead):\s*(.*)$/.exec(l); if (m) meta[m[1]] = m[2]; });
+  const sections = raw.split('\n## ').slice(1).map((chunk) => { const lines = chunk.split('\n'); return { h: lines[0].trim(), body: lines.slice(1).join('\n').trim() }; });
+  return (cache[file] = { title: meta.title, lead: meta.lead || '', sections });
+}
+
+const slugify = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// inline markup on text that is already escaped
+function inline(t, T) {
+  return t
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/\[([^\]]+)\]\((\/[^)\s]*|https:\/\/[^)\s]+)\)/g, (m, a, href) => `<a href="${href}">${a}</a>`)
+    .replace(/\{(company|support|addressLine|addressBlock)\}/g, (m, k) => T[k]);
+}
+function blocks(body, T) {
+  const out = []; const e = (x) => inline(PO.esc(x), T);
+  body.split(/\n\n+/).forEach((para) => {
+    let list = null; let para2 = null;
+    const flush = () => { if (para2) { out.push(`<p>${para2.join('<br>')}</p>`); para2 = null; } if (list) { out.push(`<ul>${list.map((it) => `<li>${it.t}${it.sub.length ? `<ul>${it.sub.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}</li>`).join('')}</ul>`); list = null; } };
+    para.split('\n').forEach((line) => {
+      if (/^ {2}- /.test(line) && list) { list[list.length - 1].sub.push(e(line.replace(/^ {2}- /, ''))); return; }
+      if (/^- /.test(line)) { if (para2) flush(); (list = list || []).push({ t: e(line.slice(2)), sub: [] }); return; }
+      if (/^! /.test(line)) { flush(); out.push(`<div class="lg-note">${e(line.slice(2))}</div>`); return; }
+      if (list) flush();
+      if (line.trim()) (para2 = para2 || []).push(e(line));
+    });
+    flush();
+  });
+  return out.join('');
+}
+
+const CSS = `main{max-width:1080px}
+.lg-meta{color:var(--mu);font-size:14px;margin:0 0 6px}.lg-lead{font-size:17px;line-height:1.6;color:var(--tx);max-width:70ch;margin:0 0 28px}
+.lg-grid{display:grid;grid-template-columns:232px minmax(0,1fr);gap:48px;align-items:start}
+.lg-toc{position:sticky;top:24px;font-size:13.5px;line-height:1.45;border-left:1px solid var(--ln);padding-left:16px;max-height:calc(100vh - 48px);overflow:auto}
+.lg-toc b{display:block;color:var(--hd);font-size:13px;margin-bottom:8px}.lg-toc ol{margin:0;padding:0 0 0 18px;color:var(--mu)}.lg-toc li{margin:0 0 6px}.lg-toc a{color:var(--mu);text-decoration:none}.lg-toc a:hover{color:var(--lk)}
+.lg-doc{max-width:72ch}.lg-doc section{scroll-margin-top:20px}.lg-doc h2{font-size:20px;margin:36px 0 10px;display:flex;gap:10px}.lg-doc h2 span{color:var(--mu);font-variant-numeric:tabular-nums;min-width:1.6em}
+.lg-doc p,.lg-doc li{font-size:15.5px;line-height:1.7}.lg-doc ul{padding-left:22px;margin:8px 0 14px}.lg-doc li{margin:0 0 6px}.lg-doc ul ul{margin:6px 0 4px}
+.lg-note{border:1px solid var(--ln);border-left:3px solid var(--lk);background:var(--cd);border-radius:6px;padding:14px 16px;margin:14px 0;font-size:15px;line-height:1.65;color:var(--hd)}
+.lg-more{margin-top:56px;padding-top:20px;border-top:1px solid var(--ln)}.lg-more b{color:var(--hd);font-size:14px}.lg-more nav{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:10px;font-size:14px}.lg-more a{text-decoration:none}.lg-more a[aria-current]{color:var(--hd);font-weight:600}
+.lg-idx{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;margin-top:20px}.lg-idx a{display:block;border:1px solid var(--ln);background:var(--cd);border-radius:8px;padding:16px 18px;text-decoration:none}.lg-idx a:hover{border-color:var(--lk)}.lg-idx b{display:block;color:var(--hd);font-size:16px;margin-bottom:4px}.lg-idx span{color:var(--mu);font-size:14px;line-height:1.5}
+@media (max-width:860px){.lg-grid{grid-template-columns:minmax(0,1fr);gap:8px}.lg-toc{position:static;max-height:none;border-left:0;padding:14px 16px;border:1px solid var(--ln);border-radius:8px;margin-bottom:8px}}
+@media print{.tp,.lg-toc,.lg-more{display:none}.lg-grid{display:block}main{padding:0}}`;
+
+const fmtDate = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+async function tokens() {
+  const co = await require('./mail').company(); const e = PO.esc;
+  const name = e(co.legal || LEGAL_NAME); const addr = co.address ? e(co.address) : '';
+  return { company: name, support: `<a href="mailto:${e(co.support)}">${e(co.support)}</a>`, addressLine: addr ? `Our address is ${addr}. ` : '', addressBlock: addr ? `${addr.replace(/\n/g, '<br>')}<br>` : '' };
+}
+const more = (cur) => `<div class="lg-more"><b>Legal documents</b><nav>${DOCS.map(([s, , url, n]) => `<a href="${url}"${s === cur ? ' aria-current="page"' : ''}>${n}</a>`).join('')}<a href="/rules">Trading Rules</a></nav></div>`;
+
+async function render(slug, req) {
+  const d = DOCS.find((x) => x[0] === slug); if (!d) return null;
+  const doc = load(d[1]); const T = await tokens();
+  const toc = `<nav class="lg-toc" aria-label="On this page"><b>On this page</b><ol>${doc.sections.map((s) => `<li><a href="#${slugify(s.h)}">${PO.esc(s.h)}</a></li>`).join('')}</ol></nav>`;
+  const body = doc.sections.map((s, i) => `<section id="${slugify(s.h)}"><h2><span>${i + 1}.</span>${PO.esc(s.h)}</h2>${blocks(s.body, T)}</section>`).join('');
+  return PO.page({ req, wide: true, css: CSS, title: doc.title,
+    note: `Effective ${fmtDate(EFFECTIVE)} · Version ${VERSION}`,
+    body: `<p class="lg-lead">${inline(PO.esc(doc.lead), T)}</p><div class="lg-grid">${toc}<article class="lg-doc">${body}</article></div>${more(slug)}` });
+}
+async function index(req) {
+  return PO.page({ req, wide: true, css: CSS, title: 'Legal', note: `Effective ${fmtDate(EFFECTIVE)}`,
+    body: `<p class="lg-lead">The agreements and policies that apply when you use Funded Sky. Questions: ${(await tokens()).support}</p><div class="lg-idx">${DOCS.map(([, , url, n, desc]) => `<a href="${url}"><b>${n}</b><span>${PO.esc(desc)}</span></a>`).concat(`<a href="/rules"><b>Trading Rules</b><span>The live rules for every plan and account size.</span></a>`).join('')}</div>` });
+}
+module.exports = { DOCS, EFFECTIVE, VERSION, render, index, load };

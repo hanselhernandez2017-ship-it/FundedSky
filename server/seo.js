@@ -16,8 +16,13 @@ const PAGES = {
   '/signup': { n: 'Sign Up', title: 'Create Your Account | Funded Sky', desc: 'Sign up for Funded Sky to buy an evaluation, follow your accounts and request payouts from one dashboard.' },
   '/login': { n: 'Log In', title: 'Log In | Funded Sky', desc: 'Log in to your Funded Sky dashboard to see your accounts, rules and payouts.' },
   '/terms': { n: 'Terms of Service', title: 'Terms of Service | Funded Sky', desc: 'The terms that apply when you buy an evaluation or trade a funded account with Funded Sky.' },
-  '/privacy': { n: 'Privacy Policy', title: 'Privacy Policy | Funded Sky', desc: 'How Funded Sky collects, uses and protects your personal data, and the choices you have.' },
+  '/privacy': { n: 'Privacy Policy', title: 'Privacy Policy | Funded Sky', desc: 'What personal information Funded Sky collects, why, who it is shared with, how long it is kept and your rights.' },
   '/refund-policy': { n: 'Refund Policy', title: 'Refund Policy | Funded Sky', desc: 'When a Funded Sky evaluation can be refunded and how to ask for a refund.' },
+  '/risk-disclosure': { n: 'Risk Disclosure', title: 'Risk Disclosure | Funded Sky', desc: 'The risks of futures trading and the limits of simulated trading results on Funded Sky.' },
+  '/funded-trader-agreement': { n: 'Funded Trader Agreement', title: 'Funded Trader Agreement | Funded Sky', desc: 'The agreement for Funded Sky funded accounts: rules, payouts, identity checks, reviews and taxes.' },
+  '/affiliate-terms': { n: 'Affiliate Terms', title: 'Affiliate Terms | Funded Sky', desc: 'The terms of the Funded Sky affiliate program: commission, payouts and how to promote Funded Sky.' },
+  '/cookies': { n: 'Cookie Policy', title: 'Cookie Policy | Funded Sky', desc: 'The cookies Funded Sky uses, what each one does, how long it lasts and how to control them.' },
+  '/legal': { n: 'Legal', title: 'Legal Documents | Funded Sky', desc: 'Funded Sky Terms of Service, Privacy Policy, Refund Policy, Risk Disclosure and other agreements.' },
   '/status': { n: 'System Status', title: 'System Status | Funded Sky', desc: 'Live status of the Funded Sky website, checkout, trader dashboard and payments.' }
 };
 // Pages search engines should leave out: private, one-time or behind a sign-in. They keep a plain title.

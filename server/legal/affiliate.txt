@@ -1,0 +1,48 @@
+title: Affiliate Terms
+lead: These terms apply if you join the Funded Sky affiliate program run by {company}. They are in addition to our Terms of Service, which still apply to your own Funded Sky account.
+
+## Joining the program
+Apply from Affiliates in your dashboard with a link to your channel or audience and a short description of how you will promote Funded Sky. We review every application, usually within 3 business days, and we may accept or decline any application. If we decline, you can apply again after 30 days.
+
+You must be at least 18, have a Funded Sky account in good standing, and pass any identity and tax checks we ask for before we pay commission.
+
+## Your code and links
+Once approved, you get a personal affiliate code and links. Buyers who use your code at checkout get the discount shown for your tier. You must not change, sell or transfer your code, and you must not use another affiliate's code or a promotion code to take credit for a sale.
+
+**Which sale is yours.** You earn commission on a paid order when your code is entered at checkout. If no affiliate code is entered, you earn on orders from buyers who signed up through your link and are recorded as referred by you. An order earns commission for one person only. Our records decide who earned an order.
+
+## Commission
+- You earn the commission rate of your tier on the amount the buyer actually paid for a qualifying order, after discounts and before taxes
+- Your tier, commission rate and buyer discount are shown in your affiliate dashboard. Your tier can move up based on your sales in the last 90 days
+- Commission is held for 30 days after each order to cover refunds, then becomes payable
+- Commission is not earned on refunded orders, orders lost to a chargeback, orders by you or anyone linked to you, or orders we cancel for fraud. If commission was already paid on such an order, we deduct it from future commission
+- We pay payable commission once it reaches the minimum shown in your dashboard, through our payout provider (Rise) or another method we offer. You are responsible for any fees your payout method charges and for taxes on your commission. We may require a W-9 or W-8BEN and may report commission to tax authorities
+
+We may change commission rates, tiers, discounts and the minimum payout for the future by telling you in advance. Commission already earned stays at the rate it was earned at.
+
+## How you may promote Funded Sky
+Be honest and follow the law. In particular:
+- **Disclose the relationship.** Make clear wherever you promote Funded Sky that you earn a commission, as the U.S. Federal Trade Commission's endorsement guides and similar laws require, for example "affiliate link" or "#ad", placed where people will see it before they click
+- **Say it is simulated.** Do not describe evaluations or funded accounts as real money, real capital, an investment or a job. Accounts are simulated, and payouts are performance rewards
+- **No income claims.** Do not promise or suggest that people will pass, get paid or make a living. If you show your own results, they must be real, and you must say that results are simulated and not typical
+- **No advice.** Do not present your content as investment advice from Funded Sky
+- **Use our brand properly.** Use only the names, logos and materials we provide, without changing them. Do not pretend to be Funded Sky or our staff, or create sites, accounts or ads that could be mistaken for ours
+- **No brand bidding.** Do not bid on "Funded Sky" or similar terms, or misspellings of them, in search or social ads, and do not use them in domain names or ad URLs
+- **No spam.** Do not send unsolicited emails, messages or comments, and do not post your code on coupon or deal sites unless we approve it
+- **No self-referral.** Do not use your own code or link, or let people linked to you (such as family members or people sharing your device, card or address) use it, to earn commission on your own purchases
+- **No incentives we did not approve.** Do not offer cash back, rebates or extra rewards for using your code, or pay people to sign up
+
+## Checks, pauses and closure
+We review affiliate activity. We may pause your account or withhold commission while we investigate, and we automatically pause affiliates whose orders have an unusually high refund rate. We may end your participation at any time if you break these terms or the Terms of Service, or if we close the program, by telling you. If we end it without any breach by you, we pay commission already earned once its 30-day hold ends. If you broke these terms, commission on affected orders is forfeited.
+
+You can leave the program at any time from your dashboard or by emailing {support}.
+
+## Your relationship with us
+You are an independent contractor. Nothing here makes you our employee, agent, partner or joint venturer, and you cannot make promises or agreements on our behalf. You pay your own costs of promoting Funded Sky.
+
+## Liability
+The disclaimers and limits on liability in the Terms of Service apply to the affiliate program. You agree to indemnify us against claims caused by your promotions or your breach of these terms. These terms are governed by the laws of the State of Florida, and disputes are handled as set out in the Terms of Service.
+
+## Contact
+{company}
+Email: {support}

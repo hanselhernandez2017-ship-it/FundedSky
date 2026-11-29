@@ -2,11 +2,12 @@
 // is marked "ask again" and the re-accept switch is on, traders must accept it before they can buy or request payouts.
 const db = require('./db');
 const DOCS = [
-  ['terms', 'Terms of Service', '/terms', 'all'], ['privacy', 'Privacy Policy', '/privacy', 'all'], ['risk', 'Risk Disclosure', '/terms', 'all'],
-  ['refund', 'Refund Policy', '/refund-policy', 'all'], ['funded', 'Funded Trader Agreement', '/rules', 'funded'], ['affiliate', 'Affiliate Terms', '/terms', 'affiliate']
+  ['terms', 'Terms of Service', '/terms', 'all'], ['privacy', 'Privacy Policy', '/privacy', 'all'], ['risk', 'Risk Disclosure', '/risk-disclosure', 'all'],
+  ['refund', 'Refund Policy', '/refund-policy', 'all'], ['funded', 'Funded Trader Agreement', '/funded-trader-agreement', 'funded'], ['affiliate', 'Affiliate Terms', '/affiliate-terms', 'affiliate'],
+  ['cookies', 'Cookie Policy', '/cookies', 'all']
 ];
 const kv = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v;
-async function versions() { const L = (await kv('list.docs')) || []; return DOCS.map(([key, name, url, who]) => { const d = L.find((x) => x.n === name) || {}; return { key, name, url: d.url || url, who, v: d.v || '1.0', at: d.at || null, ask: d.ask !== undefined ? !!d.ask : !['refund', 'risk'].includes(key) }; }); }
+async function versions() { const L = (await kv('list.docs')) || []; return DOCS.map(([key, name, url, who]) => { const d = L.find((x) => x.n === name) || {}; return { key, name, url: d.url || url, who, v: d.v || '1.0', at: d.at || null, ask: d.ask !== undefined ? !!d.ask : !['refund', 'risk', 'cookies'].includes(key) }; }); }
 // Documents this trader still has to accept
 async function pending(user) {
   const set = (await kv('store.compliance.settings')) || {}; if (set.reaccept === false) return [];

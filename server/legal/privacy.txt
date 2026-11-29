@@ -1,0 +1,124 @@
+title: Privacy Policy
+lead: This policy explains what personal information {company} collects when you use Funded Sky, why we collect it, who we share it with, how long we keep it and the choices and rights you have.
+
+## Who is responsible for your information
+{company} ("Funded Sky", "we", "us") is responsible for the personal information described in this policy. For people in the European Economic Area and the United Kingdom, we are the "controller" of that information. {addressLine}Questions and requests: {support}.
+
+This policy covers our website, your dashboard, checkout, emails, support chat and the other ways you use Funded Sky. It does not cover third-party services you use alongside us, such as your trading platform, which have their own privacy policies.
+
+## What we collect
+**Information you give us**
+- **Account details:** name, email address, password (stored only as a secure hash), country of residence, phone number and your preferences
+- **Sign-in with Google:** if you choose Continue with Google, Google shares your name, email address, profile picture and a Google account identifier with us. We do not get your Google password or access to your Gmail, Drive or contacts
+- **Identity verification:** before your first payout, our verification provider collects your ID document, a selfie or short video, and your address, and checks them. This can involve biometric information (a scan of your facial features) to match your selfie to your ID and to confirm you are a live person. See "Identity verification and biometrics" below
+- **Tax information:** the details on your W-9 or W-8BEN form, which can include your taxpayer identification number, such as a Social Security number
+- **Payout details:** the payout method you choose and what it needs, such as your account with our payout provider or a crypto wallet address
+- **Messages:** what you send us by email, support chat, tickets, reviews, surveys and affiliate applications, including any files you attach
+- **Trading journal and notes** you write in your dashboard
+
+**Information created when you use Funded Sky**
+- **Orders and payments:** what you bought, prices, discounts, and payment results. Our payment processors give us limited card details, such as the brand, last four digits, expiry date, country and a card fingerprint used to detect fraud. We never receive or store your full card number
+- **Trading activity:** every order, fill, position, balance, daily result and rule check on your accounts, and the platform and account numbers you use
+- **Payout history:** requests, reviews, amounts, splits and payment references
+- **Rewards:** credits, packs, cards, points, certificates and competition results
+- **Device and usage information:** IP address, approximate location derived from it (country and region), browser, operating system, device identifiers, the pages you visit, the links you click, and the date and time of your actions
+- **Security information:** sign-ins, two-step login events, devices you used and alerts from our fraud and risk checks
+
+**Information from others**
+- **Referrals:** if someone referred you, which affiliate or trader it was
+- **Providers:** results from identity verification, sanctions screening, payment fraud checks, chargebacks and tax form checks
+- **Marketing sources:** the website or campaign that brought you to us, for example a search engine or a social network
+
+## Why we use it
+We use personal information to:
+- **Run your account and provide the service:** create your account, sign you in, deliver your evaluations and accounts, connect them to your trading platform, apply the rules, show your results, and send receipts and service messages
+- **Pay you:** review payout requests, verify your identity, collect tax forms, send payouts and keep payout records
+- **Prevent fraud and abuse:** detect shared accounts, multiple identities, payment fraud, copy trading between different people, hedging and other conduct our Terms prohibit, and protect your account
+- **Meet legal obligations:** keep financial and tax records, file tax forms such as 1099-NEC where required, screen against sanctions lists, respond to lawful requests, and handle disputes and chargebacks
+- **Support you:** answer messages and chats and fix problems
+- **Improve Funded Sky:** understand how people use the site and dashboard, measure our marketing and fix bugs
+- **Market to you:** send product updates and offers if you agreed to receive them, and run the referral and affiliate programs
+
+**Legal bases (EEA and UK).** We rely on: performance of our contract with you (running your account and paying you); our legal obligations (tax, accounting, sanctions and anti-fraud duties); our legitimate interests (security, fraud prevention, improving the service and measuring marketing, balanced against your rights); and your consent (marketing emails, optional cookies and biometric checks). You can withdraw consent at any time without affecting earlier processing.
+
+## Automated checks
+Our systems check every account against its rules automatically, for example whether it reached its maximum loss or daily loss limit. These automated checks can fail, close or pause an account under the rules you agreed to. Our fraud and risk systems also flag unusual activity, such as two accounts trading the same positions at the same moments. Flags are reviewed by a person before we deny a payout or close an account for prohibited conduct. If you disagree with a decision about your account, contact {support} and a person will review it.
+
+## Identity verification and biometrics
+We use a specialist provider, Sumsub, to verify your identity before your first payout and when our risk team needs to. With your consent at the start of the check, the provider compares your selfie with the photo on your ID and checks that you are a live person, which involves creating a template of your facial features. The provider processes this for us under contract and uses it only to perform the check. We receive the result and copies of the documents needed for our records, not the biometric template itself. Biometric data is deleted when it is no longer needed for the verification, and in any case within 3 years of your last interaction with us, unless the law requires us to keep it longer.
+
+## Who we share it with
+We do not sell your personal information, and we do not share it with others for their own advertising.
+
+We share it only as needed with:
+- **Service providers** that work for us under contract and may use your information only to provide their services to us:
+  - Hosting and infrastructure: Railway (our servers and database)
+  - Payments: Stripe (cards and wallets), TailoredPay (backup card processing) and Confirmo (crypto payments)
+  - Payouts: Rise (trader and affiliate payouts)
+  - Identity verification: Sumsub
+  - Tax forms: Avalara 1099 & W-9 (Track1099)
+  - Email: Resend
+  - Support chat: Crisp
+  - Product analytics: PostHog
+  - Sign-in: Google, if you choose Continue with Google
+  - Internal alerts: Slack, for notices to our team about orders, payouts and risk
+- **Trading platforms and data providers** such as Tradovate, NinjaTrader, TradingView and Rithmic, which need your name, email and country to set up your trading login and may have to report data use to exchanges
+- **The person who referred you**, who can see that you signed up and, for affiliates, that you placed a paid order and its value, but not your contact details or trading activity
+- **Public pages you choose:** if you share a certificate or take part in a public competition leaderboard, the name and results shown there are public
+- **Professional advisers** such as lawyers, accountants and auditors, under confidentiality
+- **Authorities and others when required:** to comply with law, a court order or a lawful request from a government or regulator, to enforce our Terms, or to protect the rights, safety and property of you, us or others
+- **A buyer or successor** if we are involved in a merger, acquisition, financing or sale of all or part of our business, under the same protections as this policy
+
+## International transfers
+We are based in the United States, and our main service providers store information in the United States and other countries. If you live outside the United States, your information is transferred to and processed in the United States, where data protection laws may differ from yours. For transfers from the EEA, the UK and Switzerland, we rely on the European Commission's Standard Contractual Clauses, the UK addendum, or another lawful transfer mechanism, with additional safeguards where needed.
+
+## How long we keep it
+We keep personal information only as long as we need it for the purposes above:
+- **Account and order records:** while your account is open, then for 7 years for tax, accounting and dispute purposes
+- **Trading activity and payout records:** while your account is open, then for 7 years
+- **Identity verification records:** 5 years after our relationship ends, as anti-fraud and anti-money-laundering practice requires. Biometric templates are kept for the shorter period described above
+- **Tax forms:** 7 years after the tax year they relate to
+- **Support messages and chats:** 3 years after the conversation ends
+- **Marketing preferences:** until you unsubscribe, then only a record that you opted out
+- **Device and usage logs:** up to 2 years, unless needed longer for a security or fraud investigation
+
+When we no longer need information, we delete or anonymize it. We may keep information longer if the law requires it or if it is needed for an ongoing dispute or investigation.
+
+## How we protect it
+We use administrative, technical and physical safeguards, including encryption in transit (HTTPS), encryption of stored secrets such as payout details, hashed passwords, two-step login for our staff, role-based access so team members see only what their job needs, and logging of staff actions. No system is perfectly secure, so we cannot guarantee absolute security. If a breach affects your information, we will tell you and the authorities as the law requires.
+
+## Your choices
+- **Settings:** update your details, notification and marketing preferences in your dashboard Settings
+- **Marketing emails:** turn them off in Settings or with the unsubscribe link. You will still get service messages about your account
+- **Download your data:** use Download Your Data in Settings, Privacy
+- **Close your account:** use Close My Account in Settings, Privacy, or contact us
+- **Cookies:** see the [Cookie Policy](/cookies). We honor Global Privacy Control signals as a request to opt out of optional analytics
+
+## Your rights
+Depending on where you live, you may have the right to:
+- Know what personal information we hold about you and get a copy of it
+- Correct inaccurate information
+- Delete your information
+- Receive your information in a portable format
+- Object to or restrict some uses, such as processing based on legitimate interests
+- Withdraw consent you gave earlier
+- Opt out of the sale or sharing of personal information for targeted advertising, or of profiling with legal or similarly significant effects. We do not sell or share personal information for targeted advertising
+- Not be treated differently for exercising your rights
+
+These rights apply to residents of the EEA, the UK, Switzerland, California and other U.S. states with privacy laws, and we extend the core rights (access, correction, deletion and portability) to everyone.
+
+**How to make a request.** Email {support} from the address on your account, or use the tools in Settings. We will verify your identity before acting, usually by confirming control of your account email. You may use an authorized agent, who must show your written permission. We respond within the time the law requires, usually 30 days (45 days for U.S. state law requests), and tell you if we need more time.
+
+**Limits.** Some information we must keep, for example tax records, payout records and information needed to prevent fraud or for a legal claim. If we cannot fully delete something, we tell you what we kept and why.
+
+**Appeals and complaints.** If we decline your request, you can appeal by replying to our answer, and we will review it again. You also have the right to complain to your local data protection authority or, in the U.S., your state attorney general.
+
+## Children
+Funded Sky is only for people aged 18 and over. We do not knowingly collect information from anyone under 18. If you believe a minor has created an account, contact {support} and we will close it and delete the information.
+
+## Changes to this policy
+We may update this policy. If we make a material change, we post the new version here with a new date and tell you by email or in your dashboard before it applies.
+
+## Contact
+{company}
+{addressBlock}Email: {support}

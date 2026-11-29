@@ -427,6 +427,10 @@ app.get('/signup', (req, res) => themed('signup.html')(req, res));
 const PO = require('./policy');
 const editable = (slug) => safe(async (req, res) => {
   const pg = ((await db.one("SELECT v FROM kv WHERE k='content.pages'").catch(() => null)) || {}).v || {}; const p = pg[slug]; res.setHeader('Vary', 'Cookie');
+  // the full legal documents (server/legal) are shown unless staff published their own text for that page after them
+  const LD = require('./legaldocs'); const isDoc = LD.DOCS.some((x) => x[0] === slug);
+  const pubAt = p && p.at ? new Date(p.at) : null; const staffNewer = !isDoc || (pubAt && !isNaN(pubAt) && pubAt > new Date(LD.EFFECTIVE + 'T23:59:59-05:00'));
+  if (isDoc && !(p && p.status === 'Published' && p.txt && staffNewer)) return res.send(await LD.render(slug, req));
   if (p && p.status === 'Published' && p.txt) { const d = p.at && new Date(p.at); return res.send(PO.page({ req, title: p.title || slug, note: d && !isNaN(d) ? 'Last updated ' + PO.esc(d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })) : '', body: PO.fromText(p.txt) })); }
   const bi = PO.builtIn(slug, (await require('./mail').company()).support);
   if (bi) return res.send(PO.page(Object.assign({ req }, bi)));
@@ -465,6 +469,11 @@ app.get('/status', safe(async (req, res) => {
 app.get('/terms', editable('terms'));
 app.get('/privacy', editable('privacy'));
 app.get('/refund-policy', editable('refund-policy'));
+app.get('/risk-disclosure', editable('risk-disclosure'));
+app.get('/funded-trader-agreement', editable('funded-trader-agreement'));
+app.get('/affiliate-terms', editable('affiliate-terms'));
+app.get('/cookies', editable('cookies'));
+app.get(['/legal', '/cookie-policy'], safe(async (req, res) => { res.setHeader('Vary', 'Cookie'); if (req.path === '/cookie-policy') return res.redirect(301, '/cookies'); res.send(await require('./legaldocs').index(req)); }));
 // Rules page: staff-written text if published in Content, otherwise the live rules for every plan and size from the catalog
 app.get('/rules', safe(async (req, res, next) => {
   const pg = ((await db.one("SELECT v FROM kv WHERE k='content.pages'").catch(() => null)) || {}).v || {}; if (pg.rules && pg.rules.status === 'Published' && pg.rules.txt) return editable('rules')(req, res, next);

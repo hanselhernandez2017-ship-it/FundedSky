@@ -1,0 +1,41 @@
+title: Cookie Policy
+lead: The cookies and similar technologies Funded Sky uses, what each one is for, how long it lasts and how you can control them. This policy is part of our Privacy Policy.
+
+## What cookies are
+Cookies are small text files a website saves in your browser. Similar technologies, such as local storage, work in a comparable way. Some are needed for the site to work, and others help us understand how the site is used. We do not use advertising or cross-site tracking cookies.
+
+## Cookies we set
+**Strictly necessary.** These keep you signed in, secure and protected from fraud. The site cannot work without them, so they cannot be switched off.
+- **fs_sess:** keeps you signed in. Lasts 30 days if you choose Keep Me Logged In, otherwise until you close your browser (12 hours for staff)
+- **fs_dom:** lets you stay signed in across Funded Sky's own addresses. Lasts as long as your sign-in
+- **fs_did:** a random identifier for your browser, used to detect shared or duplicate accounts and to protect your account. Set only after you sign in. Lasts 2 years
+- **fs_gst and fs_gsu:** used only while you sign in or sign up with Google, to keep the process secure. Last 10 and 30 minutes
+
+**Preferences.**
+- **fs_theme:** remembers whether you chose the light or dark look. Lasts 1 year
+- **Local storage (fs_theme, fs_cart):** remembers your theme and the contents of your checkout cart on this device until you clear it
+
+**Referral and source.** These record how you found us, so we can credit the right referrer and measure which channels work. They are first-party and are not shared with advertisers.
+- **fs_ref:** the referral or affiliate code from the link you followed. Lasts 30 days
+- **fs_src and fs_lsrc:** the website or campaign that first and most recently brought you to Funded Sky. Last 90 days
+- **fs_vd:** marks that we already counted today's visit. Lasts 2 days
+
+## Cookies set by our providers
+Some features load services from other companies, which may set their own cookies or collect information directly from your browser under their own privacy policies:
+- **PostHog (analytics):** measures page views, sessions and how features are used, so we can improve the site. Cookies whose names start with ph_ last up to 1 year
+- **Crisp (support chat):** keeps your chat conversation when you use support chat. Cookies whose names start with crisp- last up to 6 months
+- **Stripe (payments):** on checkout, helps prevent payment fraud. See Stripe's cookie policy
+- **Sumsub (identity verification):** used only during an identity check
+- **Google:** if you choose Continue with Google, Google uses its own cookies to sign you in. Our pages also load fonts from Google Fonts, which receives your IP address but sets no cookies
+
+## Your choices
+- **Global Privacy Control:** if your browser sends a Global Privacy Control signal, we treat it as a request to opt out of optional analytics
+- **Browser settings:** you can block or delete cookies in your browser settings. If you block strictly necessary cookies, you will not be able to sign in
+- **Analytics opt-out:** you can ask us at {support} to opt your account out of product analytics
+
+
+## Changes
+We update this policy when we add or change cookies. The date at the top shows when it last changed.
+
+## Contact
+Email: {support}

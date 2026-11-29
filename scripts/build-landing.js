@@ -67,7 +67,7 @@ class Component extends DCLogic {
 ${js}
 DC.mount(Component, {});
 // analytics: PostHog with the project key from the back office (page views, sources, clicks); same setup as the checkout and the dashboard
-(function () { var ph = LP.ph; if (!ph || !ph.key) return; var s = document.createElement('script'); s.async = true; s.crossOrigin = 'anonymous';
+(function () { var ph = LP.ph; if (!ph || !ph.key || navigator.globalPrivacyControl === true) return; /* Global Privacy Control turns analytics off (Cookie Policy) */ var s = document.createElement('script'); s.async = true; s.crossOrigin = 'anonymous';
   s.src = ph.host.replace('.i.posthog', '-assets.i.posthog') + '/static/array.js';
   s.onload = function () { if (window.posthog && window.posthog.init) window.posthog.init(ph.key, { api_host: ph.host, person_profiles: 'identified_only', capture_pageview: true, capture_pageleave: true }); };
   document.head.appendChild(s); })();

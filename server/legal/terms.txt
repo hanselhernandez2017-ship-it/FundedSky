@@ -1,0 +1,185 @@
+title: Terms of Service
+lead: These Terms are the agreement between you and {company} for everything you use on Funded Sky: the website, your dashboard, evaluations, funded accounts, rewards and support. Please read them. By creating an account or buying anything, you agree to them.
+
+## Who we are and how these Terms work
+Funded Sky is a brand of {company}, a Florida limited liability company ("Funded Sky", "we", "us"). {addressLine}You can reach us at {support}.
+
+These Terms include the following documents, which are part of your agreement with us:
+- The [Trading Rules](/rules) and the rules shown for your account at checkout and in your dashboard
+- The [Funded Trader Agreement](/funded-trader-agreement), once you have a funded account
+- The [Refund Policy](/refund-policy)
+- The [Risk Disclosure](/risk-disclosure)
+- The [Privacy Policy](/privacy) and the [Cookie Policy](/cookies)
+- The [Affiliate Terms](/affiliate-terms), if you join our affiliate program
+
+If a document written for a specific product or program (for example the Funded Trader Agreement) says something different from these Terms, that document applies to that product or program.
+
+! These Terms include a binding arbitration agreement and a class action waiver in the section "Disputes, arbitration and governing law". They affect how disputes between you and us are resolved. You can opt out within 30 days.
+
+## What Funded Sky is, and what it is not
+Funded Sky sells access to **simulated** futures trading evaluations and **simulated** funded accounts, plus the tools, education, data and support that come with them.
+- **Every account is simulated.** Evaluations and funded accounts trade in a simulated environment that uses live or delayed market data. No order you place is sent to an exchange, and no real money is traded, at risk or held for you.
+- **Your fees buy a service.** What you pay for an evaluation, a reset, an add-on or an Instant account is a fee for access to our evaluation service and tools. It is not a deposit, not an investment and not money held in an account for you. Account balances are simulated figures, not money you own.
+- **Payouts are performance rewards.** When a funded account meets the payout rules, we pay you a reward calculated from that account's simulated results, as set out in the Funded Trader Agreement. A payout is not a share of real trading profits, not wages and not a return on an investment.
+- **We are not a broker or an adviser.** We do not accept customer funds for trading, do not execute trades for you, do not manage accounts for you and do not give investment, trading, tax or legal advice. Nothing on Funded Sky is a recommendation to buy or sell anything.
+- **There is no guarantee.** Most people who buy an evaluation do not pass it, and passing does not guarantee a payout. Read the [Risk Disclosure](/risk-disclosure) before you buy.
+
+## Who can use Funded Sky
+To create an account and buy anything you must:
+- Be at least 18 years old and able to enter into a binding contract where you live
+- Live in a country where we offer accounts. We do not offer accounts in some countries, and we can add or remove countries at any time. Checkout and sign-up list where we are available
+- Not be named on, owned or controlled by anyone named on, or located in a country or region subject to, sanctions administered by the U.S. Office of Foreign Assets Control (OFAC), the United Nations, the European Union or the United Kingdom
+- Use Funded Sky for yourself, as an individual. Accounts are personal and are not for companies, groups, funds or anyone acting for someone else
+- Have only one Funded Sky account. You can hold several evaluations and funded accounts within it, up to any limit we set
+
+Our employees, contractors and their immediate household members may not buy evaluations or receive payouts unless we say otherwise in writing.
+
+You are responsible for making sure that using Funded Sky is legal where you live.
+
+## Your account and security
+Give us true, current and complete information, and keep it up to date in Settings. We may ask you to confirm your identity or any detail at any time, and we may pause your account until you do.
+
+You are responsible for everything that happens under your login. Keep your password, your two-step login codes and your trading platform logins private. Do not let anyone else log in or trade for you. If you sign in with Google, the security of that Google account is part of the security of your Funded Sky account. Tell us right away at {support} if you think someone else has accessed your account.
+
+We may require two-step login for some actions, and we may sign you out or pause access if we see signs that an account is at risk.
+
+## Buying evaluations and accounts
+**Products.** We sell evaluations, Instant accounts, resets, add-ons such as Free Reset and Daily Payouts, credits, and other items shown at checkout. The plan, account size, platform, price and rules of each product are shown before you pay.
+
+**Prices.** Prices are in U.S. dollars and are one-time fees unless checkout clearly says otherwise. We may change prices at any time for future purchases. Prices may not include taxes or charges your bank adds, such as foreign transaction fees.
+
+**Discounts.** Promo codes, bundle discounts, reward codes and other offers have the conditions shown with them. Unless an offer says otherwise: only one code applies per order, codes and bundle discounts do not combine (checkout applies whichever saves you more), codes have no cash value, can expire, and cannot be exchanged, transferred or sold. We may cancel a code that was shared publicly without our permission or obtained by abuse.
+
+**Payment.** Payments are handled by our payment processors, such as Stripe for cards and wallets and Confirmo for crypto. We do not store your full card number. Your payment is also subject to the processor's terms. We may cancel or refuse an order, for example because of a pricing error, suspected fraud, a sanctions concern or a breach of these Terms. If we cancel a paid order, we refund it.
+
+**Delivery.** Your account is usually ready within minutes of payment clearing. Your trading login is sent by email and shown in your dashboard.
+
+**Refunds.** Refunds follow the [Refund Policy](/refund-policy).
+
+## Trading platforms and market data
+You trade on third-party platforms such as Tradovate, NinjaTrader, TradingView or Rithmic, and market data comes from third-party data providers and exchanges. To use them you may have to accept their own terms and data agreements, including exchange agreements that require you to state whether you are a professional or non-professional data user. Answer those questions truthfully.
+
+These services are not run by us. They can be slow, wrong, interrupted or unavailable, and simulated fills may differ from what would have happened in a real market. We are not responsible for losses or missed opportunities caused by a third-party platform, data feed, internet connection or device.
+
+Our own records of your account (orders, fills, balances, daily results and rule checks) are the official record for rules and payouts. If we find a clear error in those records, such as a mispriced fill caused by a bad data tick, we may correct it.
+
+## Rules
+Every account follows the rules for its plan and size, which are shown at checkout, on the [Trading Rules](/rules) page and in your dashboard. They include the profit target or goal, the maximum loss, any daily loss limit, the position size limit, minimum trading days, the consistency rule, the news rule, the time by which positions must be closed, the inactivity rule, and the payout rules for funded accounts.
+
+**Rules are fixed when you buy.** An account keeps the rules it was sold with. We may change rules, plans and prices for future purchases at any time. We change the rules of an existing account only if the law requires it, to fix a clear error, or to stop abuse, and we tell you when we do.
+
+**Breaches.** If an account goes below its maximum loss, it fails (an evaluation) or closes (a funded account). Hitting a daily loss limit pauses the account for the rest of that trading day. Other breaches are explained in the rules and may fail, close or pause the account, or make a payout ineligible.
+
+Rules are checked automatically by our systems, and our team reviews accounts and payouts. Rules apply to what actually happened on your account, including fills you did not expect.
+
+## Prohibited conduct
+Funded Sky is a test of your own trading skill. You must not, and must not help anyone else to:
+- Let anyone else trade, log in to or manage your accounts, or trade anyone else's account
+- Open more than one Funded Sky account, use false identities, or use another person's identity or payment method
+- Coordinate trades with other people, copy trades between accounts held by different people, or use signals or trade copiers to trade the same positions as someone else
+- Hedge, meaning hold opposite positions across your Funded Sky accounts, or between a Funded Sky account and an account at another firm, in order to profit whichever way the market moves
+- Exploit the simulated environment, for example latency or price-feed arbitrage, trading on data errors or delayed prices, tick scalping that relies on simulated fills, or any strategy that would not work in a real market
+- Use high-frequency trading, or any software that sends orders at a speed or volume no person could
+- Gamble an account, for example by risking most of the allowed loss on a single trade or doubling up after losses (martingale) to hit a target
+- Trade during restricted news windows on funded accounts, or hold positions past the close time, as the rules describe
+- Hide your location, for example with a VPN or proxy, to get around a country restriction or our fraud checks
+- Use a chargeback or payment dispute instead of asking for a refund, or use a card or wallet you are not authorized to use
+- Interfere with, scrape, reverse engineer, overload or try to get unauthorized access to Funded Sky or anyone else's account
+- Use Funded Sky for anything illegal, including money laundering or tax evasion
+
+You may use your own automated strategy on your own account only if it complies with all of these Terms and the rules. You must be able to explain any strategy you use if we ask.
+
+If we reasonably believe you have broken this section, we may fail or close the affected accounts, deny or reverse payouts, cancel rewards and close your Funded Sky account, as described in "Suspension and closure".
+
+## Funded accounts and payouts
+Funded accounts and payouts are covered by the [Funded Trader Agreement](/funded-trader-agreement), which you sign when you pass an evaluation or buy an Instant account. In short:
+- Payouts are paid only from funded accounts that meet the payout rules, and only to you
+- You must pass an identity check before your first payout, and provide tax forms when asked
+- Payouts are reviewed before they are sent, usually within 1 to 2 business days
+- We may deny or reverse a payout that breaks these Terms or the rules
+
+## Credits, packs, rewards and competitions
+**Credits.** You can earn credits from purchases and activities, and in some cases buy them. Credits can only be used on Funded Sky for the things we offer for them. They have no cash value, cannot be withdrawn, sold or transferred, and are not a deposit. Unspent credits end when your account closes. We may take back credits earned from an order that is refunded or charged back.
+
+**Packs.** Some orders include free packs, and some packs can be opened with credits. A pack contains cards picked at random. Before you open a pack we show what it can contain and the chance of each card. Cards give benefits on Funded Sky, such as discounts, rule perks or accounts, under the conditions written on them. Cards have no cash value except where a card clearly says it adds to a funded account balance, and then only under the payout rules.
+
+**Rewards.** Points, levels, badges, certificates and similar rewards are promotional. We may change or end a rewards program, but we will honor rewards you already hold under the conditions they were given with, unless they were obtained by breaking these Terms.
+
+**Competitions.** Competitions are free to enter and use practice accounts. Each competition has its own published rules and prizes, which apply together with these Terms. No purchase is needed to enter or win. Prizes are awarded to eligible participants who follow the rules, and may require an identity check.
+
+## Payment disputes and chargebacks
+If something is wrong with a charge, contact us first at {support}. We usually resolve billing problems quickly.
+
+If you open a chargeback or payment dispute, we pause the accounts and payouts connected to that payment while it is open. If the dispute is decided in your favor, the related accounts are closed, any credits and rewards from that order are taken back, and payouts from those accounts may be denied or reversed. We may refuse future orders from anyone who files a dispute that is not made in good faith.
+
+## Suspension and closure
+**By you.** You can close your Funded Sky account at any time from Settings or by contacting us. Closing does not by itself refund past purchases; refunds follow the Refund Policy. Payouts you are owed under the Funded Trader Agreement at the time you close remain payable.
+
+**By us.** We may pause, limit or close any account or your Funded Sky account, deny or reverse payouts, and cancel credits, codes and rewards, if we reasonably believe that:
+- You broke these Terms, the rules or another Funded Sky agreement
+- Your account is linked to fraud, abuse, a sanctions concern or illegal activity
+- We are required to by law, a court, a regulator or a payment processor
+- Keeping your account open would expose you, us or others to harm
+
+Where we can, we tell you why and give you a chance to respond. If we close your account without any breach by you, we refund the unused part of any active evaluation fee and pay any payout you are eligible for under the rules.
+
+## Our content and your content
+**Ours.** Funded Sky, its name, logo, website, dashboard, software, rules, courses, articles, videos and other content belong to us or our licensors and are protected by law. We give you a personal, limited, non-transferable, revocable license to use them for your own trading education and accounts while you follow these Terms. Do not copy, sell, resell, republish or build a competing product from them.
+
+**Yours.** You keep ownership of what you send us, such as support messages, journal notes, reviews and posts. You give us a worldwide, royalty-free license to use it to run and improve Funded Sky. We will not publish your name, photo, story or results in marketing without your permission. Certificates and leaderboards show only what you choose to share or what the competition rules say is public.
+
+**Feedback.** If you send ideas or suggestions, we may use them without owing you anything.
+
+## Messages from us
+We send you service messages by email and in your dashboard, such as receipts, security alerts, rule breaches and payout updates. They are part of the service, and you cannot opt out of them while you have an account. Marketing emails are optional. You can turn them off in Settings or with the unsubscribe link in any marketing email. If you give us your phone number, we use it for account security and urgent notices about your accounts, not marketing, unless you separately agree.
+
+## Third-party services
+Funded Sky links to and works with services we do not control, including trading platforms, data providers, payment processors, payout providers, identity verification providers and sign-in providers such as Google. Their terms and privacy policies apply to your use of them, and we are not responsible for them.
+
+## Disclaimers
+Funded Sky is provided "as is" and "as available". To the fullest extent the law allows, we disclaim all warranties, express or implied, including warranties of merchantability, fitness for a particular purpose, title, accuracy and non-infringement. We do not promise that Funded Sky, any platform or any data feed will be uninterrupted, timely, secure or error-free, or that you will pass an evaluation, receive a payout or make money. Educational content is general information, not advice for your situation.
+
+Some places do not allow some of these disclaimers, so some may not apply to you.
+
+## Limits on our liability
+To the fullest extent the law allows:
+- We are not liable for indirect, incidental, special, consequential, exemplary or punitive damages, or for lost profits, lost opportunities, lost data or loss of goodwill, even if we were told they were possible
+- We are not liable for losses caused by third-party platforms, data feeds, payment or payout providers, internet or power failures, or anything else outside our reasonable control
+- Our total liability for all claims relating to Funded Sky is limited to the greater of the fees you paid us in the 12 months before the claim arose, or US$100
+
+These limits do not apply to liability that cannot be limited by law, such as liability for fraud or for death or personal injury caused by negligence.
+
+## Your responsibility to us
+You agree to defend, indemnify and hold harmless {company} and its owners, employees and contractors from claims, losses and costs (including reasonable legal fees) arising from your breach of these Terms, your misuse of Funded Sky, or your violation of any law or anyone else's rights.
+
+## Disputes, arbitration and governing law
+**Talk to us first.** Most problems can be solved quickly. Before starting any formal claim, email {support} with your name, account email and a description of the problem and what you want. We will try to resolve it within 30 days.
+
+**Binding arbitration.** If we cannot resolve it, you and we agree that any dispute, claim or controversy arising from or relating to these Terms or Funded Sky will be resolved by binding individual arbitration administered by the American Arbitration Association (AAA) under its Consumer Arbitration Rules, instead of in court. The arbitration will take place in Florida or, at your choice, by video or in the county where you live. The Federal Arbitration Act governs this agreement to arbitrate. The arbitrator may award the same individual relief a court could.
+
+**Exceptions.** Either of us may bring an individual claim in small claims court if it qualifies, and either of us may ask a court for an injunction to stop infringement or misuse of intellectual property or unauthorized access to systems.
+
+**No class actions.** You and we may bring claims against each other only in an individual capacity, and not as a plaintiff or class member in any class, collective or representative action. The arbitrator cannot combine more than one person's claims.
+
+**Opting out.** You can opt out of this arbitration agreement by emailing {support} within 30 days of first accepting these Terms, with your name, account email and a statement that you opt out of arbitration. Opting out does not affect anything else in these Terms.
+
+**Governing law and courts.** These Terms are governed by the laws of the State of Florida and applicable U.S. federal law, without regard to conflict of law rules. For any dispute that is not arbitrated, you and we submit to the exclusive jurisdiction of the state and federal courts located in Florida.
+
+If you live in the European Union, the United Kingdom or another country whose law gives you consumer rights that cannot be waived by contract, nothing in these Terms takes those rights away, including any right to bring a claim in the courts where you live.
+
+## Changes to these Terms
+We may update these Terms. When we make a material change, we post the new version here with a new date and tell you by email or in your dashboard before it applies. For some changes we ask you to accept the new version before you buy again or request a payout. Changes do not apply to disputes that started before the change. If you do not agree to a change, stop using Funded Sky and close your account.
+
+## General
+- **Entire agreement.** These Terms and the documents they include are the whole agreement between you and us about Funded Sky.
+- **Severability.** If any part is found unenforceable, the rest stays in effect.
+- **No waiver.** If we do not enforce a right right away, we have not given it up.
+- **Assignment.** You may not transfer your account or these Terms. We may transfer them as part of a merger, acquisition or sale of assets, or to an affiliate.
+- **Events outside our control.** We are not responsible for delays or failures caused by events outside our reasonable control, such as exchange or platform outages, internet failures, natural disasters, war or government action.
+- **Notices.** We send notices to the email on your account. You send notices to {support}.
+- **Language.** These Terms are written in English. If we provide a translation, the English version controls.
+- **Survival.** Sections that by their nature should continue after your account closes, such as payment obligations, content licenses, disclaimers, limits on liability, indemnity and disputes, continue to apply.
+
+## Contact
+{company}
+{addressBlock}Email: {support}
