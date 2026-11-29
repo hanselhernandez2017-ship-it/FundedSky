@@ -12,9 +12,14 @@ const db = require('./db');
 const { rid, bad, clean, nameOk } = require('./util');
 
 const BASE = () => process.env.PUBLIC_URL || 'http://localhost:' + (process.env.PORT || 3000);
-const CALLBACK = () => BASE().replace(/\/$/, '') + '/api/auth/google/callback';
+// Google sends people back to the address registered on the Google client, and the state cookie lives on the host the trader
+// started on, so the return address follows that host: fundedsky.com or www.fundedsky.com (both registered with Google), or
+// localhost when testing. Anything else (the Railway address, a stale PUBLIC_URL) uses https://fundedsky.com.
+const SITE = 'https://fundedsky.com';
+const originOf = (req) => { const h = String((req && req.get('host')) || '').toLowerCase(); if (/^(www\.)?fundedsky\.com$/.test(h)) return 'https://' + h; if (/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(h)) return 'http://' + h; return /localhost|127\.0\.0\.1/.test(BASE()) ? BASE().replace(/\/$/, '') : SITE; };
+const CALLBACK = (req) => originOf(req) + '/api/auth/google/callback';
 const cfg = () => require('./integrations').cfg('google');
-const secure = () => (BASE().startsWith('https') ? '; Secure' : '');
+const secure = () => (BASE().startsWith('https') || process.env.NODE_ENV === 'production' ? '; Secure' : '');
 const cookie = (name, val, mins) => `${name}=${val}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${mins ? Math.round(mins * 60) : 0}${secure()}`;
 // only a path on this site, never another host
 const safeNext = (n) => { n = String(n || ''); return /^\/(?![/\\])[\w\-./?=&%#~+]*$/.test(n) ? n.slice(0, 300) : ''; };
@@ -30,15 +35,15 @@ async function start(req, res) {
   const state = rid(24);
   STATES.set(state, { next: safeNext(req.query.next), ref: clean(req.query.ref, 40), at: Date.now() });
   res.append('Set-Cookie', cookie('fs_gst', state, 10));
-  const q = new URLSearchParams({ client_id: String(c.clientId).trim(), redirect_uri: CALLBACK(), response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account', access_type: 'online' });
+  const q = new URLSearchParams({ client_id: String(c.clientId).trim(), redirect_uri: CALLBACK(req), response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account', access_type: 'online' });
   res.redirect('https://accounts.google.com/o/oauth2/v2/auth?' + q);
 }
 
 const fail = (res, code) => { res.append('Set-Cookie', cookie('fs_gst', '', 0)); return res.redirect('/login?gerr=' + code); };
 
-async function profileFrom(c, code) {
+async function profileFrom(req, c, code) {
   const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: String(c.clientId).trim(), client_secret: c.clientSecret, redirect_uri: CALLBACK() }), signal: AbortSignal.timeout(15000) });
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: String(c.clientId).trim(), client_secret: c.clientSecret, redirect_uri: CALLBACK(req) }), signal: AbortSignal.timeout(15000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.id_token) throw new Error('token: ' + (j.error || r.status));
   const p = JSON.parse(Buffer.from(String(j.id_token).split('.')[1] || '', 'base64url').toString('utf8'));
@@ -54,7 +59,7 @@ async function callback(req, res) {
   if (req.query.error) return fail(res, req.query.error === 'access_denied' ? 'denied' : 'failed');
   if (!st || !s || !ck || ck.length !== st.length || !crypto.timingSafeEqual(Buffer.from(ck), Buffer.from(st))) return fail(res, 'state');
   const c = await cfg(); if (!c || !c.clientSecret) return fail(res, 'off');
-  let p; try { p = await profileFrom(c, String(req.query.code || '')); } catch (e) { console.error('Google sign-in:', e.message); return fail(res, 'failed'); }
+  let p; try { p = await profileFrom(req, c, String(req.query.code || '')); } catch (e) { console.error('Google sign-in:', e.message); return fail(res, 'failed'); }
   const email = clean(p.email, 200).toLowerCase();
   if (!email || p.email_verified !== true) return fail(res, 'unverified');
   res.append('Set-Cookie', cookie('fs_gst', '', 0));
