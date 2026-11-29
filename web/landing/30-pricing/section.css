@@ -1,0 +1,141 @@
+/* ===== Pricing: same components as the checkout (Main) and dashboard account cards ===== */
+.lp .x-pricing{padding:48px 0}
+.lp .x-pricing p{margin:0}
+.lp .x-pricing .pr-lab{margin:0 0 12px}
+.lp .x-pricing .pr-lab~.pr-lab{margin-top:32px}
+
+/* --- Account: checkout plan options --- */
+.lp .x-pricing .pr-planrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.lp .x-pricing .pr-plan{width:100%}
+.lp .x-pricing .pr-pt{display:flex;flex-direction:column;gap:4px;min-width:0}
+.lp .x-pricing .pr-pn{display:contents}
+.lp .x-pricing .pr-pname{order:1;font-size:16px;line-height:22px;font-weight:600;color:var(--tx)}
+.lp .x-pricing .pr-pd{order:2;font-size:13px;line-height:18px;color:var(--mu)}
+.lp .x-pricing .pr-from{order:3;margin-top:4px;font-size:13px;line-height:18px;font-weight:600;color:var(--tx)}
+
+/* --- Trading Platform: checkout pills --- */
+.lp .x-pricing .pr-pills{display:flex;flex-wrap:wrap;gap:12px}
+
+/* --- Account Size --- */
+.lp .x-pricing .pr-szg{display:none}
+.lp .x-pricing .pr-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:start}
+.lp .x-pricing .pr-card{display:flex;flex-direction:column;padding:20px;min-width:0}
+.lp .x-pricing .pr-ch{display:flex;align-items:center;gap:12px}
+.lp .x-pricing .pr-cb{flex:none;display:flex}
+.lp .x-pricing .pr-cht{min-width:0}
+.lp .x-pricing .pr-cht .lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lp .x-pricing .pr-price{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:20px 0 12px}
+.lp .x-pricing .pr-now.kv{font-size:28px}
+.lp .x-pricing .pr-was{font-size:14px;color:var(--fa)}
+.lp .x-pricing .pr-rows{display:flex;flex-direction:column}
+.lp .x-pricing .pr-tog{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;min-height:44px;margin:0 0 8px;padding:0;border:0;background:none;font-size:14px}
+.lp .x-pricing .pr-go{width:100%}
+.lp .x-pricing .pr-save{margin-top:10px;text-align:center;font-size:12.5px;white-space:nowrap;letter-spacing:-.01em}
+.lp .x-pricing .pr-save b{color:var(--tx);font-weight:600}
+.lp .x-pricing .pr-save .mono{font-size:12px;font-weight:500;letter-spacing:-.02em}
+
+/* --- Buy More, Save More --- */
+.lp .x-pricing .pr-more{margin-top:24px;padding:20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px 32px}
+.lp .x-pricing .pr-mh{grid-column:1/-1;display:flex;flex-direction:column;gap:4px}
+.lp .x-pricing .pr-tiers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-content:start}
+.lp .x-pricing .pr-tier{padding:12px 14px;display:flex;flex-direction:column;gap:2px}
+.lp .x-pricing .pr-tt{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:14px;line-height:22px;white-space:nowrap}
+.lp .x-pricing .pr-tt b{font-weight:600}
+.lp .x-pricing .pr-pct{color:var(--ok);font-size:16px}
+.lp .x-pricing .pr-sv{color:var(--ok);font-weight:600}
+.lp .x-pricing .pr-adds{display:flex;flex-direction:column;gap:8px}
+.lp .x-pricing .pr-addl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.lp .x-pricing .pr-add{padding:12px 14px;display:flex;flex-direction:column;gap:2px}
+.lp .x-pricing .pr-at{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:14px;line-height:22px;white-space:nowrap}
+.lp .x-pricing .pr-at b{font-weight:600}
+.lp .x-pricing .pr-at b+b{color:var(--sky)}
+.lp .x-pricing .pr-nomix{grid-column:1/-1;padding-top:12px;border-top:1px solid var(--ln2)}
+
+/* --- Rules comparison --- */
+.lp .x-pricing .pr-rbar{display:flex;align-items:flex-end;justify-content:space-between;gap:16px 32px;flex-wrap:wrap}
+.lp .x-pricing .pr-rszs{display:grid;grid-template-columns:repeat(4,minmax(0,auto));gap:8px}
+.lp .x-pricing .pr-rsz{align-items:center;justify-content:flex-start;gap:10px;min-height:48px;padding:8px 14px 8px 10px;font-size:15px;font-weight:600}
+.lp .x-pricing .pr-rsz>:first-child{flex:none}
+.lp .x-pricing .pr-rtabs{flex:1 1 280px;max-width:420px}
+.lp .x-pricing .pr-rnote{margin:16px 0 12px}
+.lp .x-pricing .pr-rgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
+.lp .x-pricing .pr-rg{padding:20px 20px 10px}
+.lp .x-pricing .pr-rg .h4{margin-bottom:8px}
+.lp .x-pricing .pr-rg .ui-row>:first-child{flex:none}
+.lp .x-pricing .pr-rv{display:flex;flex-direction:column;align-items:flex-end;text-align:right;min-width:0}
+.lp .x-pricing .pr-rv b{font-weight:600}
+.lp .x-pricing .pr-rv small{font-size:12.5px;line-height:17px;font-weight:400;color:var(--mu)}
+.lp .x-pricing .pr-rv.na b{font-weight:500;color:var(--mu)}
+.lp .x-pricing .pr-foot{margin-top:16px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lp .x-pricing .pr-foot .lnk{display:inline-flex;align-items:center;min-height:44px}
+
+/* --- tablet --- */
+@media (max-width:1100px){
+.lp .x-pricing .pr-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+.lp .x-pricing .pr-more{grid-template-columns:minmax(0,1fr)}
+.lp .x-pricing .pr-rgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.lp .x-pricing .pr-rbar{flex-direction:column;align-items:stretch}
+.lp .x-pricing .pr-rtabs{max-width:none;flex:none}
+}
+
+/* --- phone: checkout layout, one selected size --- */
+@media (max-width:760px){
+.lp .x-pricing{padding:32px 0}
+.lp .x-pricing .pr-lab~.pr-lab{margin-top:20px}
+.lp .x-pricing .pr-planrow{grid-template-columns:minmax(0,1fr)}
+.lp .x-pricing .pr-pt{flex:1}
+.lp .x-pricing .pr-pn{display:flex;flex-direction:row;align-items:baseline;justify-content:space-between;gap:12px}
+.lp .x-pricing .pr-from{margin-top:0;font-weight:500;color:var(--mu);white-space:nowrap}
+.lp .x-pricing .pr-pills{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:0 20px}
+.lp .x-pricing .pr-pills::-webkit-scrollbar{display:none}
+.lp .x-pricing .pr-pills .ui-pill{flex:none}
+.lp .x-pricing .pr-szg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.lp .x-pricing .pr-sz{align-items:center;justify-content:flex-start;gap:10px;min-height:60px;padding:12px}
+.lp .x-pricing .pr-sz>:first-child{flex:none}
+.lp .x-pricing .pr-szt{display:flex;flex-direction:column;min-width:0}
+.lp .x-pricing .pr-szk{font-size:17px;line-height:22px;font-weight:600}
+.lp .x-pricing .pr-szp{font-size:13px;line-height:18px;color:var(--mu)}
+.lp .x-pricing .pr-cards{grid-template-columns:minmax(0,1fr)}
+.lp .x-pricing .pr-card{padding:16px}
+.lp .x-pricing .pr-card:not(.sel){display:none}
+.lp .x-pricing .pr-cb{display:none}
+.lp .x-pricing .pr-price{margin:10px 0 6px}
+.lp .x-pricing .pr-now.kv{font-size:26px}
+.lp .x-pricing .pr-tog{margin:-4px 0 4px}
+.lp .x-pricing .pr-save{margin-top:8px;font-size:13px}
+.lp .x-pricing .pr-save .mono{font-size:12.5px}
+.lp .x-pricing .pr-more{margin-top:24px;padding:16px;gap:12px}
+.lp .x-pricing .pr-tier,.lp .x-pricing .pr-add{padding:10px 12px}
+.lp .x-pricing .pr-cht .lbl{display:none}
+.lp .x-pricing .pr-nomix{display:none}
+.lp .x-pricing .pr-ad{display:none}
+.lp .x-pricing .pr-rszs{grid-template-columns:repeat(4,minmax(0,1fr))}
+.lp .x-pricing .pr-rsz{flex-direction:column;justify-content:center;gap:4px;padding:8px 4px;font-size:14px;line-height:18px}
+.lp .x-pricing .pr-rgrid{grid-template-columns:minmax(0,1fr);gap:12px}
+.lp .x-pricing .pr-rg{padding:16px 16px 6px}
+}
+
+/* ---------- tighter section rhythm (app type is smaller now) ---------- */
+.lp section.x-pricing{padding-top:88px !important;padding-bottom:88px !important}
+@media (max-width:760px){.lp section.x-pricing{padding-top:56px !important;padding-bottom:56px !important}}
+/* ---------- a sky horizon behind pricing, like the other sections ---------- */
+.lp section.x-pricing.pr-plans{position:relative;isolation:isolate;background:radial-gradient(70% 420px at 50% 0%,rgba(124,196,255,.10),transparent 70%),linear-gradient(180deg,var(--bg2),var(--bg) 60%)}
+.lp.light section.x-pricing.pr-plans{background:radial-gradient(70% 420px at 50% 0%,rgba(28,132,222,.10),transparent 70%),linear-gradient(180deg,var(--bg2),var(--bg) 60%)}
+
+/* ---------- Buy More: both columns start the same way (label, then two tiles) ---------- */
+.lp .x-pricing .pr-more{align-items:start}
+.lp .x-pricing .pr-mh,.lp .x-pricing .pr-nomix{grid-column:1/-1}
+.lp .x-pricing .pr-buns,.lp .x-pricing .pr-adds{display:flex;flex-direction:column;gap:8px}
+.lp .x-pricing .pr-tiers,.lp .x-pricing .pr-addl{grid-auto-rows:1fr}
+.lp .x-pricing .pr-tier,.lp .x-pricing .pr-add{min-height:88px;justify-content:flex-start}
+.lp .x-pricing .pr-tt,.lp .x-pricing .pr-at{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0}
+@media (max-width:760px){.lp .x-pricing .pr-tier,.lp .x-pricing .pr-add{min-height:0}}
+
+/* ---------- Every Rule: account type tabs under the sizes, closer to Buy More ---------- */
+.lp .x-pricing .pr-rbar{flex-direction:column !important;align-items:stretch !important;justify-content:flex-start !important;gap:16px !important}
+.lp .x-pricing .pr-rszs{grid-template-columns:repeat(4,minmax(0,1fr)) !important;max-width:none}
+.lp .x-pricing .pr-rtabs{max-width:none !important;flex:none !important;width:100%}
+.lp section.x-pricing.pr-plans{padding-bottom:40px !important}
+.lp section.x-pricing.pr-rulesec{padding-top:40px !important}
+@media (max-width:760px){.lp section.x-pricing.pr-plans{padding-bottom:24px !important}.lp section.x-pricing.pr-rulesec{padding-top:32px !important}.lp .x-pricing .pr-rszs{max-width:none}}
+@media (max-width:760px){.lp .x-pricing .pr-at{flex-wrap:wrap;column-gap:6px}}

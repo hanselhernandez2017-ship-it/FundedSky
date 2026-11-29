@@ -161,7 +161,8 @@ async function saveConfig(v, actorId) {
   for (const p of next.packs) for (let i = 0; i < 6; i++) if (p.odds[i] > 0 && !next.cards.some((c) => c.active && c.r === RN[i])) bad(`${p.name} can draw ${RN[i]} cards, but no ${RN[i]} card is active.`);
   await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [KEY, JSON.stringify(next)]);
   const ch = changes(before, next);
-  cache = null; await core.audit(actorId, 'packs.config', 'packs', { changed: ch.length, changes: ch.slice(0, 60) });
+  cache = null; try { require('./landing').clear(); } catch (e) { /* home page refreshes within 30 seconds */ }
+  await core.audit(actorId, 'packs.config', 'packs', { changed: ch.length, changes: ch.slice(0, 60) });
   return config(true);
 }
 // One-time: free-account card names, their card art text and pack blurbs read "$25K" like every other size ("Free 25K Essential" -> "Free $25K Essential").
@@ -184,6 +185,7 @@ async function migrateDollarNames() {
 async function enabled() { const f = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; return f.packs !== false; }
 async function setEnabled(on, actorId) {
   await db.q("INSERT INTO kv(k,v) VALUES('settings.flags', $1) ON CONFLICT (k) DO UPDATE SET v = kv.v || $1, updated_at=now()", [JSON.stringify({ packs: !!on })]);
+  try { require('./landing').clear(); } catch (e) { /* refreshes within 30 seconds */ }
   await core.audit(actorId, on ? 'packs.on' : 'packs.off', 'packs', {});
 }
 async function need() { if (!(await enabled())) bad('Packs are switched off right now.', 403); }

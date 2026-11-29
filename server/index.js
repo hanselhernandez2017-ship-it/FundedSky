@@ -60,13 +60,16 @@ const h = (fn) => async (req, res) => {
 
 // ---------- public ----------
 app.get('/api/health', h(async () => ({ ok: true, db: !!(await db.one('SELECT 1 AS x')), stripe: pay.enabled(), market: sim.marketOpen() })));
-app.get('/api/catalog', h(async () => { const c = await core.catalog(); const RR = require('./rules');
+async function publicCatalog() { const c = await core.catalog(); const RR = require('./rules');
   // Effective rules per plan and size, the same numbers the rule engine uses for a new account
   const rules = {}; c.plans.filter((p) => p.active).forEach((p) => { rules[p.id] = {}; p.sizes.forEach((z) => { const inst = p.id === 'instant' || p.kind === 'funded'; const ev = RR.rulesFor(c, { plan: p.id, size: z.size, kind: inst ? 'funded' : 'evaluation', payout_count: 0 }); const fu = inst ? ev : RR.rulesFor(c, { plan: p.id, size: z.size, kind: 'funded', payout_count: 0 }); const ov = ((c.planRules || {})[p.id] || {})[z.size] || {};
     const sf = fu.splitFirst != null && fu.splitFirstCount ? [fu.splitFirst, fu.splitFirstCount, fu.splitLater] : inst && !ov.funded && ov.split == null ? [c.instantCommon.splitFirst, c.instantCommon.splitFirstCount, c.instantCommon.splitLater] : null;
     rules[p.id][z.size] = { target: inst ? ev.goal : ev.target, dll: ev.dllOff ? 0 : ev.dll, dllOff: !!ev.dllOff || !ev.dll, dllMode: ev.dllMode, ddType: ev.ddType || 'eod', maxLoss: ev.maxLoss, contracts: ev.fullContracts || ev.contracts, minDays: ev.minDays || 0, consistency: ev.consOff ? null : ev.consistency, consOff: !!ev.consOff, split: fu.split, splitText: sf && sf[0] !== sf[2] ? `${sf[0]}% for the first ${sf[1]}, then ${sf[2]}%` : fu.split + '%', payoutMin: fu.payoutMin, winDayMin: fu.winDayMin }; }); });
   const pubPlans = c.plans.filter((p) => p.active).map((p) => Object.assign({}, p, { sizes: p.sizes.map((z) => ({ size: z.size, price: core.priceOf(z), activation: z.activation, compare: z.compare && z.compare > core.priceOf(z) ? z.compare : undefined })), bundleOff: undefined }));
-  return { rules, plans: pubPlans, evalRules: c.evalRules, evalCommon: c.evalCommon, fundedCommon: c.fundedCommon, fundedCaps: c.fundedCaps, instantRules: c.instantRules, instantCommon: c.instantCommon, instantCaps: c.instantCaps, addons: c.addons, resetPct: c.resetPct, bundles: c.bundles, promos: (c.promos || []).filter((p) => p.active && !(Number(p.total) === 1) && !p.once && !p.first && !String(p.countries || '').trim() && (!p.ends || p.ends >= new Date().toISOString().slice(0, 10))).map(({ code, name, pct, plans, starts, ends, desc }) => ({ code, name, pct, plans, starts, ends, desc })), payments: pay.mode(), packLadder: await require('./packs').publicLadder(), credits: await require('./packs').publicCredits() }; }));
+  return { rules, plans: pubPlans, evalRules: c.evalRules, evalCommon: c.evalCommon, fundedCommon: c.fundedCommon, fundedCaps: c.fundedCaps, instantRules: c.instantRules, instantCommon: c.instantCommon, instantCaps: c.instantCaps, addons: c.addons, resetPct: c.resetPct, bundles: c.bundles, promos: (c.promos || []).filter((p) => p.active && !(Number(p.total) === 1) && !p.once && !p.first && !String(p.countries || '').trim() && (!p.ends || p.ends >= new Date().toISOString().slice(0, 10))).map(({ code, name, pct, plans, starts, ends, desc }) => ({ code, name, pct, plans, starts, ends, desc })), payments: pay.mode(), packLadder: await require('./packs').publicLadder(), credits: await require('./packs').publicCredits() }; }
+app.get('/api/catalog', h(() => publicCatalog()));
+// The home page's data (also put into the page itself when it is served): catalog, live promo, packs, affiliate tiers, switches
+app.get('/api/landing', h(() => require('./landing').data(publicCatalog)));
 app.get('/api/public-config', h(async (req) => { const m = await pay.refreshMode(); const crisp = await I.cfg('crisp'); const ph = await I.cfg('posthog'); const ss = await I.cfg('sumsub');
   const kv2 = await db.all("SELECT k, v FROM kv WHERE k IN ('settings.flags','settings.maint')"); const g = (k) => (kv2.find((r) => r.k === k) || {}).v || {};
   return { announcements: await require('./announce').banners(req.user || null), flags: g('settings.flags'), maint: g('settings.maint').on ? g('settings.maint').msg : '', card: m.card, stripePk: m.stripePk || '', backup: m.backup || '', stripeBackup: m.backup === 'stripe', crypto: m.crypto, live: m.live, tokenizationKey: m.tokenizationKey || '', gatewayUrl: m.gatewayUrl || '', crisp: crisp ? crisp.websiteId : '', support: await require('./support').publicInfo(), posthog: ph ? { key: ph.projectKey, host: ph.host } : null, sumsub: !!ss }; }));
@@ -375,7 +378,7 @@ app.get('/', safe(async (req, res) => {
     if (/^[A-Za-z0-9_-]{2,40}$/.test(code) && !own) await db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_object($2::text, 1)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($2::text, COALESCE((kv.v->>$2)::int,0)+1), updated_at=now()", ['refclicks.' + code.toUpperCase(), d]).catch(() => {});
     return res.redirect(req.user ? '/app' : '/signup?ref=' + encodeURIComponent(code));
   }
-  res.redirect(req.user ? '/app' : '/checkout');
+  await require('./landing').page(req, res, publicCatalog, req.user || null);
 }));
 const themed = (f) => (req, res) => { const lt = /(?:^|;\s*)fs_theme=light/.test(req.headers.cookie || ''); const ff = typeof f === 'function' ? f(req) : f; res.setHeader('Vary', 'Cookie'); res.sendFile(path.join(DIST, lt ? ff.replace('.html', '-light.html') : ff)); };
 app.get('/checkout', themed('checkout.html'));

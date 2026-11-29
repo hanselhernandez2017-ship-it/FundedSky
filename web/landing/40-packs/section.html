@@ -1,0 +1,160 @@
+<section class="x-packs pk" id="packs" aria-labelledby="pk-h">
+<div class="wrap">
+<header class="pk-head">
+<h2 class="h2" id="pk-h">Open a Pack</h2>
+<p class="pk-lede">Every card is a real perk: discounts, free resets, fewer trading days, rule removals and free accounts. Pick a pack and tap it to see what comes out.</p>
+</header>
+
+<div class="pk-grid">
+<div class="{{ s_packs.stageCls }}" style="--tint: {{ s_packs.tint }};">
+<div class="pk-sky" aria-hidden="true">
+<span class="pk-rays"></span><span class="pk-halo"></span><span class="pk-floor"></span>
+<i class="pk-mote m1"></i><i class="pk-mote m2"></i><i class="pk-mote m3"></i><i class="pk-mote m4"></i><i class="pk-mote m5"></i><i class="pk-mote m6"></i>
+</div>
+<div class="pk-stagebar">
+<span class="pk-sname">{{ s_packs.pk.name }}</span>
+<span class="pk-sprice"><span class="num">{{ s_packs.pk.price }}</span> credits</span>
+</div>
+
+<sc-if value="{{ s_packs.showPack }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="pack-btn" aria-label="{{ s_packs.openLabel }}" onClick="{{ s_packs.openPack }}">
+<span class="pk-bob" data-art><span class="pk-cover"><dc-import name="PackCover" pack="{{ s_packs.pk.id }}" size="md" hint-size="230px,322px"></dc-import></span></span>
+</button>
+<sc-if value="{{ s_packs.isIdle }}" hint-placeholder-val="{{ true }}"><p class="pk-hint"><span class="pk-tapdot" aria-hidden="true"></span><span class="bl">Tap the pack to open it</span></p></sc-if>
+<sc-if value="{{ s_packs.isShake }}" hint-placeholder-val="{{ false }}"><p class="pk-hint">Opening…</p><span class="pk-flash in" aria-hidden="true"></span></sc-if>
+</sc-if>
+
+<sc-if value="{{ s_packs.isOpen }}" hint-placeholder-val="{{ false }}">
+<span class="pk-flash out" aria-hidden="true"></span>
+<div class="pk-hand" data-art aria-live="polite">
+<sc-for list="{{ s_packs.drawn }}" as="d" hint-placeholder-count="3">
+<div class="{{ d.cls }}" style="--rc: {{ d.col }};">
+<div class="pk-deal">
+<span class="pk-burst" aria-hidden="true"></span>
+<div class="pk-flip">
+<div class="pk-face front"><div class="pk-scale"><dc-import name="PackCard" card="{{ d.card }}" size="sm" hint-size="180px,252px"></dc-import></div></div>
+<div class="pk-face back"><div class="pk-scale"><dc-import name="PackCard" card="{{ d.card }}" back="{{ true }}" pack="{{ s_packs.pk.id }}" size="sm" hint-size="180px,252px"></dc-import></div></div>
+</div>
+</div>
+</div>
+</sc-for>
+</div>
+<div class="pk-result">
+<div class="pk-pulled"><sc-for list="{{ s_packs.drawn }}" as="d" hint-placeholder-count="3"><span class="pk-chip"><i style="background: {{ d.col }};"></i><span class="bl">{{ d.r }}</span></span></sc-for></div>
+<button type="button" class="btn pri pk-again" onClick="{{ s_packs.again }}"><span class="bl">Open Another</span></button>
+</div>
+</sc-if>
+</div>
+
+<div class="pk-picker" role="radiogroup" aria-label="Choose a pack">
+<sc-for list="{{ s_packs.tabs }}" as="p" hint-placeholder-count="5">
+<button type="button" role="radio" class="{{ p.cls }}" style="--tt: {{ p.tint }};" aria-checked="{{ p.on }}" aria-label="{{ p.label }}" onClick="{{ p.pick }}">
+<span class="pk-tchk" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+<span class="pk-tcov" data-art><dc-import name="PackCover" pack="{{ p.id }}" size="xs" hint-size="44px,62px"></dc-import></span>
+<span class="pk-tinfo">
+<span class="pk-tname">{{ p.name }}</span>
+<span class="pk-tprice"><span class="num">{{ p.price }}</span> credits</span>
+<span class="pk-tbar" aria-hidden="true"><sc-for list="{{ p.segs }}" as="sg" hint-placeholder-count="5"><i style="width: {{ sg.w }}; background: {{ sg.col }};"></i></sc-for></span>
+</span>
+</button>
+</sc-for>
+</div>
+
+<div class="pk-detail">
+<div class="pk-dinfo">
+<h3 class="pk-dname">{{ s_packs.pk.name }}</h3>
+<p class="pk-dprice"><span class="num">{{ s_packs.pk.price }}</span><span class="pk-cr">credits</span></p>
+<p class="pk-dtag">{{ s_packs.pk.tag }}</p>
+<p class="pk-guar"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"></path><path d="M9 12l2 2 4-4"></path></svg><span class="bl">Every card: {{ s_packs.pk.g }}</span></p>
+</div>
+<div class="pk-odds" aria-label="Drop odds per card">
+<p class="pk-otitle">Odds per card</p>
+<sc-for list="{{ s_packs.odds }}" as="o" hint-placeholder-count="6">
+<div class="{{ o.cls }}">
+<span class="pk-oname"><i style="background: {{ o.col }};"></i><span class="bl">{{ o.name }}</span></span>
+<span class="pk-oone">{{ o.one }}</span>
+<span class="pk-otrack"><i style="width: {{ o.w }}; background: {{ o.col }};"></i></span>
+<span class="pk-opct num">{{ o.pct }}</span>
+</div>
+</sc-for>
+</div>
+</div>
+</div>
+
+<div class="pk-free">
+<div class="pk-subhead">
+<h3 class="pk-h3">Free Packs With Your Order</h3>
+<p class="pk-sublede">Buy more than one account in the same order and packs come with it.</p>
+</div>
+<div class="pk-ladder">
+<sc-for list="{{ s_packs.ladder }}" as="l" hint-placeholder-count="4">
+<div class="{{ l.cls }}" style="--tt: {{ l.tint }};">
+<div class="pk-lcovs" data-art><span class="pk-lglow" aria-hidden="true"></span><sc-for list="{{ l.covers }}" as="cv" hint-placeholder-count="2"><span class="pk-lcov"><dc-import name="PackCover" pack="{{ cv.id }}" size="xs" hint-size="40px,56px"></dc-import></span></sc-for></div>
+<div class="pk-ltx">
+<p class="pk-ln"><span class="num">{{ l.n }}</span> accounts</p>
+<p class="pk-lt">{{ l.title }}</p>
+<p class="pk-ls">{{ l.sub }}</p>
+</div>
+</div>
+</sc-for>
+</div>
+</div>
+
+<div class="pk-drops">
+<div class="pk-subhead">
+<h3 class="pk-h3">What Can Drop</h3>
+<p class="pk-sublede">There are 16 cards across six rarities. Here is one from each.</p>
+</div>
+<div class="pk-gallery">
+<sc-for list="{{ s_packs.drops }}" as="d" hint-placeholder-count="6">
+<figure class="pk-gcard" style="--rc: {{ d.col }};">
+<div class="pk-gart" data-art><dc-import name="PackCard" card="{{ d.card }}" size="sm" hint-size="180px,252px"></dc-import></div>
+<figcaption><span class="pk-gr"><i style="background: {{ d.col }};"></i>{{ d.r }}</span><span class="pk-gn">{{ d.name }}</span></figcaption>
+</figure>
+</sc-for>
+</div>
+</div>
+</div>
+</section>
+
+<section class="x-packs rw" id="rewards" aria-labelledby="rw-h">
+<div class="wrap">
+<div class="rw-grid">
+<div class="rw-copy">
+<h2 class="h2" id="rw-h">Turn Your Trading Into Rewards</h2>
+<p class="rw-lede">Everything you do on Funded Sky earns credits. Spend them on packs, then use the cards for discounts, free resets and free accounts.</p>
+<ul class="rw-earn">
+<sc-for list="{{ s_packs.earn }}" as="e" hint-placeholder-count="5">
+<li><span class="rw-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ e.icon }}"></path></svg></span><span class="rw-et"><b>{{ e.t }}</b><span class="rw-es">{{ e.s }}</span></span></li>
+</sc-for>
+</ul>
+</div>
+<div class="rw-art" data-art aria-hidden="true">
+<span class="rw-glow"></span><span class="rw-ring"></span>
+<div class="rw-c ca"><div class="rw-fl"><dc-import name="PackCard" card="{{ s_packs.rwA }}" size="sm" hint-size="180px,252px"></dc-import></div></div>
+<div class="rw-c cc"><div class="rw-fl"><dc-import name="PackCard" card="{{ s_packs.rwC }}" size="sm" hint-size="180px,252px"></dc-import></div></div>
+<div class="rw-c cb"><div class="rw-fl"><dc-import name="PackCard" card="{{ s_packs.rwB }}" size="md" hint-size="240px,336px"></dc-import></div></div>
+<span class="rw-coin k1">C</span><span class="rw-coin k2">C</span><span class="rw-coin k3">C</span><span class="rw-coin k4">C</span>
+<i class="rw-spk p1"></i><i class="rw-spk p2"></i><i class="rw-spk p3"></i><i class="rw-spk p4"></i><i class="rw-spk p5"></i>
+</div>
+</div>
+
+<div class="rw-buy">
+<div class="pk-subhead">
+<h3 class="pk-h3">Or Buy Credits</h3>
+<p class="pk-sublede"><span class="num">{{ s_packs.perDollar }}</span> credits for every $1, with bonus credits on bigger bundles.</p>
+</div>
+<div class="rw-bundles">
+<sc-for list="{{ s_packs.bundles }}" as="b" hint-placeholder-count="4">
+<div class="{{ b.cls }}">
+<sc-if value="{{ b.hasBadge }}" hint-placeholder-val="{{ false }}"><span class="rw-badge">{{ b.badge }}</span></sc-if>
+<div class="rw-amt"><span class="rw-coin sm" data-art aria-hidden="true">C</span><span class="rw-cr num">{{ b.cr }}</span></div>
+<p class="rw-unit">credits</p>
+<div class="rw-foot"><span class="rw-usd num">${{ b.usd }}</span><sc-if value="{{ b.hasBonus }}" hint-placeholder-val="{{ true }}"><span class="rw-bonus">+{{ b.bonus }}% bonus</span></sc-if><sc-if value="{{ b.noBonus }}" hint-placeholder-val="{{ false }}"><span class="rw-nob">Base rate</span></sc-if></div>
+</div>
+</sc-for>
+</div>
+<div class="rw-cta"><a class="btn pri" href="#plans">Start Earning</a></div>
+</div>
+</div>
+</section>

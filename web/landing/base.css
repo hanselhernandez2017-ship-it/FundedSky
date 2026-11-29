@@ -1,0 +1,101 @@
+body{margin:0}
+/* Tokens: copied exactly from the dashboard (.fsbo) and checkout. */
+.lp{--bg:#08080A;--bg2:#0B0D12;--p1:#0D0D10;--p2:#111113;--p3:#18181A;--ln:#26262A;--ln2:#1C1C20;--lnh:#3A3A40;--tx:#F4F2F1;--t2:#D4CFCD;--mu:#9C9693;--fa:#6E6A67;--sky:#7CC4FF;--sky2:#A9D8FF;--skyt:rgba(124,196,255,.14);--skyb:rgba(124,196,255,.35);--ok:#5FD39B;--okt:rgba(95,211,155,.14);--no:#F2777F;--not:rgba(242,119,127,.12);--wa:#F2C46D;--wat:rgba(242,196,109,.14);--vi:#C3ADFF;--pri:#FFFFFF;--priTx:#111113;--priH:#E8E6E5;--sel:#13202E;--shot:0 40px 120px -30px rgba(0,0,0,.9);--r1:6px;--r2:8px;--r3:14px;--r4:16px;
+background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-system,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip;font-size:16px;line-height:1.5}
+.lp.light{--bg:#F4F5F7;--bg2:#EEF1F5;--p1:#FFFFFF;--p2:#FFFFFF;--p3:#F1F3F6;--ln:#E1E4E9;--ln2:#ECEEF2;--lnh:#C9CED6;--tx:#101216;--t2:#2B2E34;--mu:#5E636C;--fa:#8A8F98;--sky:#1C84DE;--sky2:#1C6FC0;--skyt:rgba(28,132,222,.11);--skyb:rgba(28,132,222,.45);--ok:#139A63;--okt:rgba(19,154,99,.11);--no:#D8394A;--not:rgba(216,57,74,.10);--wa:#B87A0A;--wat:rgba(184,122,10,.12);--vi:#6C4FD6;--pri:#111113;--priTx:#FFFFFF;--priH:#2B2E34;--sel:#EEF6FE;--shot:0 40px 100px -30px rgba(16,24,40,.28);color-scheme:light}
+.lp *{box-sizing:border-box}
+.lp a{color:inherit;text-decoration:none}
+.lp button{font-family:inherit;color:inherit}
+.lp img{display:block;max-width:100%}
+.lp figure{margin:0}
+.lp :focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.lp .wrap{max-width:1400px;margin:0 auto;padding:0 68px}
+@media (max-width:1100px){.lp .wrap{padding:0 40px}}
+/* numbers: Mona Sans tabular, like the dashboard's balances. Mono (.mono) only for account IDs and codes. */
+.lp .num{font-variant-numeric:tabular-nums}
+.lp .mono{font-family:'Geist Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
+
+/* ---------- type (dashboard scale) ---------- */
+.lp .h1{margin:0;font-size:56px;line-height:1.04;font-weight:600;letter-spacing:-.035em;color:var(--tx)}
+.lp .h2{margin:0;font-size:36px;line-height:1.1;font-weight:600;letter-spacing:-.03em;color:var(--tx)}
+.lp .h3{margin:0;font-size:18px;line-height:24px;font-weight:600;letter-spacing:-.01em;color:var(--tx)}
+.lp .h4{margin:0;font-size:16px;line-height:22px;font-weight:600;color:var(--tx)}
+.lp .sub{margin:0;font-size:17px;line-height:26px;color:var(--mu)}
+.lp .body{font-size:15px;line-height:22px;color:var(--mu)}
+.lp .lbl{font-size:13px;line-height:18px;color:var(--mu)}
+.lp .kv{font-size:30px;line-height:1.1;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--tx)}
+.lp .h-display{font-weight:600;letter-spacing:-.035em;line-height:1.05}
+.lp .pos{color:var(--ok)}.lp .skyc{color:var(--sky)}.lp .mu{color:var(--mu)}
+
+/* ---------- section head ---------- */
+.lp .shd{display:flex;flex-direction:column;gap:12px;max-width:720px;margin:0 0 40px}
+
+/* ---------- buttons (dashboard .btn) ---------- */
+.lp .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 20px;border-radius:6px;font-size:15px;font-weight:600;white-space:nowrap;border:1px solid var(--ln);background:transparent;color:var(--tx);cursor:pointer;transition:background .15s,border-color .15s}
+.lp .btn:hover{border-color:var(--lnh)}
+.lp .btn.pri{background:var(--pri);color:var(--priTx);border-color:var(--pri)}
+.lp .btn.pri:hover{background:var(--priH);border-color:var(--priH)}
+.lp .lnk{color:var(--sky);font-weight:500;cursor:pointer}
+.lp .lnk:hover{color:var(--sky2)}
+
+/* ---------- panels (dashboard .acard and hero panel) ---------- */
+.lp .ui-panel{background:var(--p1);border:1px solid var(--ln);border-radius:var(--r3)}
+.lp .ui-hero{position:relative;background:radial-gradient(70% 120% at 100% 0%,rgba(124,196,255,.07),transparent 60%),var(--p1);border:1px solid var(--ln);border-radius:var(--r4)}
+.lp.light .ui-hero{background:radial-gradient(70% 120% at 100% 0%,rgba(28,132,222,.08),transparent 60%),#fff}
+.lp .ui-box{background:var(--p2);border:1px solid var(--ln);border-radius:var(--r2)}
+
+/* ---------- checkout option + radio (Main .fs-opt) ---------- */
+.lp .ui-opt{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-height:64px;padding:16px;text-align:left;border-radius:8px;border:1px solid var(--ln);background:var(--p2);color:var(--tx);font:inherit;cursor:pointer;transition:border-color .15s,background .15s}
+.lp .ui-opt:hover{border-color:var(--lnh)}
+.lp .ui-opt.on{background:var(--sel);border-color:var(--sky)}
+.lp .ui-radio{flex:none;width:20px;height:20px;border-radius:10px;border:1.5px solid var(--lnh)}
+.lp .ui-opt.on .ui-radio{border:6px solid var(--sky)}
+.lp .ui-tag{position:absolute;top:-9px;left:14px;padding:4px 7px 5px;border-radius:4px;background:#7CC4FF;color:#08080A;font-size:12px;line-height:1;font-weight:600;white-space:nowrap}
+.lp.light .ui-tag{background:var(--sky);color:#fff}
+
+/* ---------- pills (checkout platform) and filter chips (dashboard "All 9") ---------- */
+.lp .ui-pill{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 20px;border-radius:999px;border:1px solid var(--ln);background:var(--p2);color:var(--t2);font:inherit;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer}
+.lp .ui-pill.on{background:var(--sel);border-color:var(--sky);color:var(--tx)}
+.lp .ui-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:999px;font-size:12.5px;font-weight:500;background:var(--skyt);color:var(--sky);white-space:nowrap}
+.lp .ui-chip.ok{background:var(--okt);color:var(--ok)}
+.lp .ui-chip.wa{background:var(--wat);color:var(--wa)}
+.lp .ui-chip i{width:6px;height:6px;border-radius:3px;background:currentColor}
+
+/* ---------- underline tabs (dashboard .tabs) ---------- */
+.lp .ui-tabs{display:flex;gap:24px;border-bottom:1px solid var(--ln);overflow-x:auto;scrollbar-width:none}
+.lp .ui-tab{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;min-height:44px;font-size:15px;font-weight:500;color:var(--mu);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.lp .ui-tab.on{color:var(--tx);border-bottom-color:var(--tx)}
+
+/* ---------- KPI strip (dashboard hero stats) ---------- */
+.lp .ui-kpis{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.lp .ui-kpi{display:flex;flex-direction:column;gap:6px;padding:0 24px;border-left:1px solid var(--ln)}
+.lp .ui-kpi:first-child{padding-left:0;border-left:0}
+.lp .ui-kpi small{font-size:13px;color:var(--mu)}
+
+/* ---------- rule rows (dashboard "Max Loss Room ... $1,000 left") ---------- */
+.lp .ui-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--ln2);font-size:14px}
+.lp .ui-row>:first-child{color:var(--mu)}
+.lp .ui-row>:last-child{font-weight:600;font-variant-numeric:tabular-nums;color:var(--tx)}
+
+/* ---------- logo ---------- */
+.lp .logo{display:inline-flex;align-items:center;gap:6px;flex:none}
+.lp .logo>b{font-weight:700;font-size:22px;letter-spacing:-.045em;color:var(--tx);line-height:1}
+.lp .logo>i{background:var(--sky);color:#08080A;font-style:normal;font-weight:600;font-size:15px;letter-spacing:-.01em;padding:2px 6px 3px;border-radius:4px;line-height:1}
+.lp.light .logo>i{background:#7CC4FF}
+.lp .tbd{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:4px;border:1px dashed var(--fa);color:var(--mu);font:500 12px/1 'Mona Sans',sans-serif;vertical-align:middle}
+
+@media (max-width:1100px){.lp .h1{font-size:48px}}
+@media (max-width:760px){
+.lp .wrap{padding:0 20px}
+.lp .h1{font-size:36px;line-height:1.08}
+.lp .h2{font-size:28px}
+.lp .h3{font-size:17px}
+.lp .sub{font-size:16px;line-height:24px}
+.lp .kv{font-size:26px}
+.lp .shd{margin-bottom:24px;gap:8px}
+.lp .ui-kpis{grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 0}
+.lp .ui-kpi{padding:0 16px}
+.lp .ui-kpi:nth-child(odd){padding-left:0;border-left:0}
+.lp .btn{height:48px}
+}
+@media (prefers-reduced-motion:reduce){.lp *{animation-duration:.01s !important;animation-iteration-count:1 !important;transition:none !important}}

@@ -1,0 +1,66 @@
+<section class="x-hero x-hero-promo" aria-label="Current offer">
+<sc-if value="{{ s_hero.showPromo }}" hint-placeholder-val="{{ true }}">
+<a class="promo" href="#plans"><span class="pr-in"><span class="pr-tag">{{ s_hero.promoTitle }}</span><span class="pr-txt"><b class="pr-long">{{ s_hero.promoShort }}</b><b class="pr-brief">{{ s_hero.promoPct }}% Off</b> with code <span class="pr-code">{{ s_hero.promoCode }}</span></span><span class="pr-go">Shop Now</span></span></a>
+</sc-if>
+</section>
+
+<section class="x-hero x-hero-bar {{ s_hero.barCls }}" aria-label="Site header">
+<header class="hd">
+<div class="hd-in">
+<a class="logo" href="#top"><b>fundedsky</b><i>futures</i></a>
+<nav class="nav" aria-label="Main">
+<sc-for list="{{ s_hero.nav }}" as="l" hint-placeholder-count="7"><a class="nav-a" href="{{ l.href }}">{{ l.label }}</a></sc-for>
+</nav>
+<div class="hd-r">
+<button type="button" class="thm" role="switch" aria-checked="{{ s_hero.isLight }}" aria-label="Light mode" title="{{ s_hero.themeTitle }}" onClick="{{ s_hero.flipTheme }}"><sc-if value="{{ s_hero.isLight }}" hint-placeholder-val="{{ false }}"><svg class="thm-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path></svg></sc-if><sc-if value="{{ s_hero.isDark }}" hint-placeholder-val="{{ true }}"><svg class="thm-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg></sc-if></button>
+<a class="login" href="{{ s_hero.acctHref }}">{{ s_hero.acctLabel }}</a>
+<a class="btn pri getf" href="#plans">Get Funded</a>
+<button type="button" class="menu-btn {{ s_hero.menuCls }}" aria-label="{{ s_hero.menuLabel }}" aria-expanded="{{ s_hero.menuOpen }}" aria-controls="x-hero-panel" onClick="{{ s_hero.toggle }}"><span class="mb-l" aria-hidden="true"></span><span class="mb-l" aria-hidden="true"></span></button>
+</div>
+</div>
+</header>
+<sc-if value="{{ s_hero.menuOpen }}" hint-placeholder-val="{{ false }}">
+<nav class="panel" id="x-hero-panel" aria-label="Menu">
+<div class="pn-list">
+<sc-for list="{{ s_hero.menu }}" as="m" hint-placeholder-count="10"><a class="pn-a" href="{{ m.href }}" onClick="{{ m.go }}">{{ m.label }}</a></sc-for>
+</div>
+<a class="btn pri pn-cta" href="#plans" onClick="{{ s_hero.close }}"><span class="bl">Get Funded From ${{ s_hero.fromPrice }}</span></a>
+</nav>
+</sc-if>
+</section>
+
+<section class="x-hero x-hero-main" id="top" aria-labelledby="x-hero-h1">
+<div class="hm-copy">
+<h1 class="h1 hm-h" id="x-hero-h1"><span class="hm-l">Trade Our Capital.</span> <span class="hm-l">Keep {{ s_hero.split }}% of the Profit.</span></h1>
+<p class="hm-sub">Trade a funded futures account up to ${{ s_hero.maxK }}. Pass one evaluation, or go Instant and skip it. Request a payout after {{ s_hero.winDays }} winning days{{ s_hero.packTail }}</p>
+<div class="hm-ctas">
+<a class="btn pri hm-go" href="#plans"><span class="bl">Get Funded From ${{ s_hero.fromPrice }}</span></a>
+<a class="btn hm-how" href="#how">How It Works</a>
+</div>
+<p class="hm-note"><svg class="hm-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span class="bl">One-time payment, no subscription.</span></p>
+</div>
+<div class="hm-stage">
+<div class="hm-sky" data-art aria-hidden="true"><div class="hm-stars"></div><div class="hm-glow"></div><div class="hm-arc"></div></div>
+<div class="hm-dev">
+<figure class="hm-desk">
+<div class="hm-chrome" data-art aria-hidden="true"><i class="hm-dot"></i><i class="hm-dot"></i><i class="hm-dot"></i><span class="hm-url"></span></div>
+<img class="hm-dimg" src="{{ s_hero.dash }}" width="1600" height="983" alt="The Funded Sky trader dashboard with combined balance, payout status and every account">
+</figure>
+<figure class="hm-phone">
+<div class="hm-bezel"><div class="hm-notch" data-art aria-hidden="true"></div><img class="hm-pimg" src="{{ s_hero.mdash }}" width="390" height="844" alt="The Funded Sky dashboard on a phone"></div>
+</figure>
+</div>
+</div>
+</section>
+
+<section class="x-hero x-hero-nums" aria-label="Funded Sky in numbers">
+<div class="hn-in">
+<sc-for list="{{ s_hero.stats }}" as="x" hint-placeholder-count="5">
+<div class="hn-st {{ x.cls }}">
+<p class="hn-v num"><span class="hn-p">{{ x.pre }}</span><span class="hn-n">{{ x.v }}</span><span class="hn-u">{{ x.unit }}</span></p>
+<p class="hn-k">{{ x.k }}</p>
+<p class="hn-s">{{ x.s }}</p>
+</div>
+</sc-for>
+</div>
+</section>

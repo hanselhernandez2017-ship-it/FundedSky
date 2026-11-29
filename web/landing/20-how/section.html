@@ -1,0 +1,45 @@
+<section class="x-how hw" id="how" aria-labelledby="how-h">
+<div class="glow" data-art aria-hidden="true"></div>
+<div class="wrap">
+<header class="hd">
+<h2 class="h2 ttl" id="how-h">From Checkout to Your First Payout</h2>
+<p class="lede">Three steps from buying an account to money in your hands. On the Instant plan, you skip the middle one.</p>
+</header>
+<ol class="path">
+<sc-for list="{{ s_how.steps }}" as="s" hint-placeholder-count="3">
+<li class="{{ s.cls }}">
+<i class="ln" data-art aria-hidden="true"></i><i class="tick" data-art aria-hidden="true"></i>
+<div class="tx-h"><p class="sn"><span class="sn-l">Step {{ s.n }}</span><sc-if value="{{ s.skip }}" hint-placeholder-val="{{ false }}"><span class="skip">Instant skips this step</span></sc-if></p><h3 class="st-h">{{ s.t }}</h3></div>
+<figure class="shot"><div class="fr"><img src="{{ s.img }}" alt="{{ s.alt }}" loading="lazy"></div></figure>
+<div class="tx-b">
+<p class="st-d">{{ s.d }}</p>
+<div class="facts"><sc-for list="{{ s.facts }}" as="f" hint-placeholder-count="2"><div class="fact"><b class="fv num">{{ f.v }}</b><span class="fl">{{ f.l }}</span></div></sc-for></div>
+</div>
+</li>
+</sc-for>
+</ol>
+</div>
+</section>
+
+<section class="x-how tr" id="platform" aria-labelledby="how-ph">
+<div class="glow" data-art aria-hidden="true"></div>
+<div class="wrap">
+<header class="hd">
+<h2 class="h2 ttl" id="how-ph">The Dashboard You Trade From</h2>
+<p class="lede">The same dashboard on desktop and phone. Pick a part to see what it does.</p>
+</header>
+<div class="tabs" role="tablist" ref="{{ s_how.tabsRef }}" aria-label="Dashboard features"><sc-for list="{{ s_how.tabs }}" as="t" hint-placeholder-count="5"><button type="button" role="tab" id="{{ t.id }}" class="{{ t.cls }}" aria-selected="{{ t.sel }}" aria-controls="how-panel" tabindex="{{ t.tix }}" onClick="{{ t.pick }}"><span class="bl">{{ t.t }}</span></button></sc-for></div>
+<div class="stage" role="tabpanel" id="how-panel" aria-labelledby="{{ s_how.tour.lab }}">
+<div class="copy">
+<h3 class="cp-h">{{ s_how.tour.h }}</h3>
+<p class="cp-d">{{ s_how.tour.d }}</p>
+<ul class="pts"><sc-for list="{{ s_how.tour.pts }}" as="p" hint-placeholder-count="3"><li class="pt"><svg class="ck" viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor" opacity=".16"/><path d="M7.5 12.4l3 3 6-6.4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pt-t">{{ p }}</span></li></sc-for></ul>
+</div>
+<figure class="brw">
+<div class="bar" aria-hidden="true"><i class="dt"></i><i class="dt"></i><i class="dt"></i><span class="url" data-art><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span class="bl">Funded Sky Dashboard</span></span></div>
+<div class="vp"><img src="{{ s_how.tour.img }}" alt="{{ s_how.tour.alt }}"></div>
+</figure>
+<figure class="ph"><div class="bez"><i class="isl" aria-hidden="true"></i><div class="scr"><img src="{{ s_how.tour.mimg }}" alt="{{ s_how.tour.alt }}"></div></div></figure>
+</div>
+</div>
+</section>

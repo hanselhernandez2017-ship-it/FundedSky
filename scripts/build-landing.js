@@ -1,0 +1,64 @@
+// Builds the home page (web/dist/home.html) from web/landing: base.css plus one folder per section
+// (section.html, section.css, section.js), the same files the design canvas uses.
+// The page has no numbers of its own: the server puts the back office data into it when it is served (server/landing.js),
+// and this file only maps that data onto the names the sections were written against (CAT, PROMO, PK, CARDS, RN, AFF_TIERS).
+const fs = require('fs'); const path = require('path');
+
+module.exports = function buildLanding({ HEAD, out }) {
+  const L = path.join(__dirname, '..', 'web', 'landing');
+  const dirs = fs.readdirSync(L).filter((d) => /^\d+-[a-z]+$/.test(d) && fs.statSync(path.join(L, d)).isDirectory()).sort();
+  const secs = dirs.map((d) => { const rd = (f) => (fs.existsSync(path.join(L, d, f)) ? fs.readFileSync(path.join(L, d, f), 'utf8') : ''); return { id: d.split('-')[1], html: rd('section.html'), css: rd('section.css'), js: rd('section.js') }; });
+  // Sections that only exist while a back office switch is on
+  const NEEDS = { packs: 'flags.packs' };
+  const css = fs.readFileSync(path.join(L, 'base.css'), 'utf8') + '\n' + secs.map((s) => s.css).join('\n');
+  const body = '<div class="lp {{ themeCls }}">\n' + secs.map((s) => (NEEDS[s.id] ? `<sc-if value="{{ ${NEEDS[s.id]} }}">\n${s.html}\n</sc-if>` : s.html)).join('\n') + '\n</div>';
+  const init = secs.map((s) => `Object.assign(st0, typeof INIT_${s.id} !== 'undefined' ? INIT_${s.id} : {});`).join(' ');
+  const vals = secs.map((s) => (NEEDS[s.id] ? `s_${s.id}: ${NEEDS[s.id].replace('flags.', 'LP.flags.')} ? S_${s.id}(c) : {}` : `s_${s.id}: S_${s.id}(c)`)).join(', ');
+  const js = `
+var LP = window.__LP || {};
+var CAT = LP.CAT;
+var PROMO = LP.PROMO || null;
+var RN = (LP.packs && LP.packs.RN) || ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic'];
+var PK = (LP.packs && LP.packs.packs) || [];
+var CARDS = {}; ((LP.packs && LP.packs.cards) || []).forEach(function (cd) { CARDS[cd.id] = cd; });
+var AFF_TIERS = LP.AFF_TIERS || [];
+// the sample certificate in Payouts, drawn by the same certificate design the trader app uses
+if (window.DCR && window.FSCERT) window.DCR.COMP.Certificate = function (p) { return window.FSCERT.render({ kind: p.kind || 'payout', tone: p.tone || '', what: p.what, amount: p.amount, size: p.size, name: 'Alex Rivera', first: 'Alex', date: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), id: 'CF-SAMPLE' }, 'lp-' + (p.kind || 'payout')); };
+${secs.map((s) => s.js).join('\n')}
+function lpTheme0() { if (LP.theme) return LP.theme; try { return localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) { return 'dark'; } }
+function lpSaveTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('fs_theme', t); } catch (e) { /* private mode */ }
+  try { document.cookie = 'fs_theme=' + t + '; Path=/; Max-Age=31536000; SameSite=Lax'; } catch (e) { /* blocked */ }
+}
+class Component extends DCLogic {
+  constructor(p) { super(p); const st0 = {}; ${init} st0.lpTheme = lpTheme0(); this.state = st0; }
+  renderVals() {
+    const st = this.state; const light = st.lpTheme === 'light';
+    const n = (v) => Number(v).toLocaleString('en-US');
+    const K = (s) => (s >= 1e6 ? s / 1e6 + 'M' : s / 1000 + 'K');
+    const fmt = (v) => (Number.isInteger(v) ? n(v) : Number(v).toFixed(2));
+    const showPromo = !!PROMO;
+    const off = (p, price) => (showPromo && PROMO.plans.includes(p.id) ? Math.round(price * (100 - PROMO.pct)) / 100 : price);
+    const plans = CAT.plans.filter((p) => p.active);
+    const sizes = plans[0].sizes.map((z) => z.size);
+    const platSet = Array.from(new Set(plans.flatMap((p) => p.platforms)));
+    const evs = plans.filter((p) => p.kind === 'evaluation'); const fromRaw = Math.min(...(evs.length ? evs : plans).flatMap((p) => p.sizes.map((z) => off(p, z.price))));
+    const c = { CAT, PROMO, CARDS, PK, RN, AFF_TIERS, st, set: (o) => this.setState(o), light, img: (k) => '/static/lp/' + k + (light ? '-light' : '') + '.webp', n, K, fmt, off, plans, sizes, platSet, showPromo,
+      FC: CAT.fundedCommon, EC: CAT.evalCommon, IC: CAT.instantCommon, fromPrice: fmt(fromRaw), me: LP.me || null, flags: LP.flags || {}, saveTheme: lpSaveTheme };
+    return { themeCls: light ? 'light' : '', flags: LP.flags || {}, ${vals} };
+  }
+  componentDidUpdate() { document.documentElement.dataset.theme = this.state.lpTheme; }
+}`;
+  const desc = 'Trade a funded futures account. Pass one evaluation, or go Instant and skip it, and keep up to 90% of the profit.';
+  const head = HEAD('Funded Sky: Trade Our Capital. Keep 90% of the Profit.', `<meta name="description" content="${desc}"><meta property="og:title" content="Funded Sky"><meta property="og:description" content="${desc}"><meta property="og:type" content="website">`
+    + '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,400..900&family=Instrument+Serif:ital@1&display=swap">'
+    + `<script>window.__LP=/*__LP_DATA__*/null;(function(){var t=(window.__LP&&window.__LP.theme)||'dark';try{t=localStorage.getItem('fs_theme')||t}catch(e){}document.documentElement.dataset.theme=t})();</script>`
+    + `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F4F5F7}${css}</style>`);
+  out('home.html', `${head}<body><div id="dc-root"></div><template id="dc-tpl">${body}</template>
+<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script><script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script>
+<script>
+${js}
+DC.mount(Component, {});
+</script></body></html>`);
+};

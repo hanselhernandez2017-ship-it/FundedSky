@@ -1,0 +1,161 @@
+/* ---------- shared ---------- */
+.lp .x-how{position:relative;padding:128px 0 120px;isolation:isolate}
+.lp .x-how::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:linear-gradient(90deg,transparent,var(--skyb) 30%,var(--ln) 70%,transparent);opacity:.7}
+.lp .x-how .glow{position:absolute;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+.lp .x-how.hw .glow{background:radial-gradient(60% 46% at 50% -8%,rgba(124,196,255,.13),transparent 70%),radial-gradient(40% 30% at 100% 62%,rgba(59,143,224,.08),transparent 70%)}
+.lp .x-how.tr .glow{background:radial-gradient(70% 40% at 50% 100%,rgba(124,196,255,.12),transparent 70%),radial-gradient(36% 30% at 0% 20%,rgba(59,143,224,.07),transparent 70%)}
+.lp.light .x-how.hw .glow{background:radial-gradient(60% 46% at 50% -8%,rgba(28,132,222,.10),transparent 70%),radial-gradient(40% 30% at 100% 62%,rgba(28,132,222,.06),transparent 70%)}
+.lp.light .x-how.tr .glow{background:radial-gradient(70% 40% at 50% 100%,rgba(28,132,222,.09),transparent 70%),radial-gradient(36% 30% at 0% 20%,rgba(28,132,222,.05),transparent 70%)}
+.lp .x-how .hd{max-width:960px;margin:0 auto 72px;text-align:center}
+.lp .x-how .ttl{font-size:32px;margin:0 0 20px;color:var(--tx);text-wrap:balance}
+.lp .x-how .lede{font-size:18px;color:var(--mu);margin:0 auto;max-width:600px}
+.lp .x-how .bl{display:inline}
+
+/* ---------- how it works: one thin progress line, a tick per step ---------- */
+.lp .x-how .path{list-style:none;margin:0 auto;padding:0;max-width:none;--rw:64px;--ty:14px;--c0:#7CC4FF;--c1:#74C8E8;--c2:#69CDC2;--c3:#5FD39B;--pl:rgba(255,255,255,.95)}
+.lp.light .x-how .path{--c0:#1C84DE;--c1:#1A8DC0;--c2:#16938F;--c3:#129A62;--pl:#5CB2FF}
+.lp .x-how .st{display:grid;grid-template-columns:var(--rw) minmax(0,420px) minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:0;position:relative}
+.lp .x-how .st1{--tc:var(--c0)}
+.lp .x-how .st2{--tc:var(--c2)}
+.lp .x-how .st3{--tc:var(--c3)}
+.lp .x-how .tx-h{grid-column:2;grid-row:1}
+.lp .x-how .tx-b{grid-column:2;grid-row:2;padding-bottom:64px}
+.lp .x-how .st3 .tx-b{padding-bottom:0}
+.lp .x-how .shot{grid-column:3;grid-row:1 / 3;justify-self:end;align-self:start;margin:0 0 0 72px;padding-bottom:96px;position:relative;width:calc(100% - 72px)}
+.lp .x-how .st3 .shot{padding-bottom:0}
+
+/* the line: a single 2px rule, sky at the top to green at the end, with one soft light that travels down it */
+.lp .x-how .ln{grid-column:1;justify-self:start;margin-left:0;width:1px;border-radius:2px;position:relative;clip-path:inset(0 -10px)}
+.lp .x-how .st1 .ln{grid-row:1 / 3;margin-top:var(--ty);background:linear-gradient(180deg,var(--c0),var(--c1))}
+.lp .x-how .st2 .ln{grid-row:1 / 3;background:linear-gradient(180deg,var(--c1),var(--c2))}
+.lp .x-how .st3 .ln{grid-row:1 / 2;align-self:start;height:var(--ty);background:var(--c2)}
+.lp .x-how .st3 .ln::after{display:none}
+.lp .x-how .ln::after{content:"";position:absolute;left:0;width:1px;height:120px;top:-120px;background:linear-gradient(180deg,transparent,var(--pl) 60%,transparent);box-shadow:0 0 10px 1px rgba(124,196,255,.4);animation:how-pulse 6s linear infinite}
+.lp .x-how .st2 .ln::after{animation-delay:3s}
+@keyframes how-pulse{0%{top:-120px}50%{top:100%}100%{top:100%}}
+/* the tick: a short rule from the line to the step label */
+.lp .x-how .tick{grid-column:1;grid-row:1;align-self:start;justify-self:start;margin-top:calc(var(--ty) - 1px);width:calc(var(--rw) - 16px);height:1px;border-radius:2px;background:linear-gradient(90deg,var(--tc),color-mix(in srgb,var(--tc) 25%,transparent))}
+
+.lp .x-how .sn{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;min-height:28px;margin:0 0 10px}
+.lp .x-how .sn-l{font-size:15px;line-height:28px;font-weight:600;color:var(--tc)}
+.lp .x-how .skip{display:inline-flex;align-items:center;height:28px;padding:0 11px;border-radius:999px;background:var(--skyt);border:1px solid color-mix(in srgb,var(--sky) 40%,transparent);color:var(--sky);font-size:13px;font-weight:600;line-height:1;white-space:nowrap}
+.lp .x-how .st-h{margin:0 0 14px;font-size:32px;line-height:1.08;font-weight:600;letter-spacing:-.03em;color:var(--tx)}
+.lp .x-how .st-d{margin:0;font-size:17px;color:var(--mu);max-width:400px}
+.lp .x-how .facts{display:flex;gap:32px;margin-top:28px;padding-top:20px;border-top:1px solid var(--ln2)}
+.lp .x-how .fact{display:flex;flex-direction:column;gap:2px;max-width:170px}
+.lp .x-how .fv{font-size:22px;font-weight:600;color:var(--tx);letter-spacing:-.01em}
+.lp .x-how .st3 .fact:first-child .fv{color:var(--ok)}
+.lp .x-how .fl{font-size:14px;line-height:1.35;color:var(--mu)}
+
+.lp .x-how .st1 .shot .fr{max-width:640px}
+.lp .x-how .st2 .shot .fr{max-width:470px}
+.lp .x-how .st3 .shot .fr{max-width:600px}
+.lp .x-how .shot::before{content:"";position:absolute;inset:8% 10% 20%;background:radial-gradient(closest-side,rgba(124,196,255,.2),transparent);filter:blur(30px);z-index:-1}
+.lp .x-how .st3 .shot::before{inset:8% 10% 4%;background:radial-gradient(closest-side,rgba(95,211,155,.15),transparent)}
+.lp .x-how .fr{position:relative;margin-left:auto;border-radius:20px;padding:8px;background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.015));border:1px solid var(--ln);box-shadow:var(--shot)}
+.lp.light .x-how .fr{background:var(--p2);box-shadow:var(--shot),inset 0 1px 0 #fff}
+.lp .x-how .fr img{width:100%;height:auto;border-radius:12px;border:1px solid var(--ln2)}
+
+/* ---------- dashboard tour ---------- */
+.lp .x-how.tr{padding-bottom:140px}
+.lp .x-how .tabs{display:flex;justify-content:center;gap:4px;width:max-content;max-width:100%;margin:0 auto 56px;padding:5px;border-radius:999px;background:var(--p2);border:1px solid var(--ln);box-shadow:none}
+.lp .x-how .tab{height:46px;padding:0 22px;border-radius:999px;border:1px solid transparent;background:transparent;font-size:15px;font-weight:600;color:var(--mu);cursor:pointer;white-space:nowrap;transition:color .2s,background .2s,border-color .2s}
+@media (hover:hover){.lp .x-how .tab:hover{color:var(--tx)}}
+.lp .x-how .tab.on{color:var(--tx);background:var(--sel);border-color:var(--skyb);box-shadow:0 0 24px -6px rgba(124,196,255,.5)}
+.lp.light .x-how .tab.on{color:var(--sky2);box-shadow:none}
+
+.lp .x-how .stage{display:grid;grid-template-columns:360px 1fr;gap:64px;align-items:center}
+.lp .x-how .copy{animation:how-in .45s ease both}
+.lp .x-how .cp-h{margin:0 0 14px;font-size:34px;line-height:1.08;font-weight:600;letter-spacing:-.035em;color:var(--tx)}
+.lp .x-how .cp-d{margin:0 0 28px;font-size:17px;color:var(--mu)}
+.lp .x-how .pts{list-style:none;margin:0;padding:0;display:grid;gap:14px}
+.lp .x-how .pt{display:flex;gap:12px;align-items:flex-start;font-size:16px;color:var(--t2);line-height:1.45}
+.lp .x-how .ck{flex:none;color:var(--sky);margin-top:0}
+
+.lp .x-how .brw{margin:0;position:relative;border-radius:20px;border:1px solid var(--ln);background:var(--p3);box-shadow:var(--shot);overflow:hidden}
+.lp .x-how .brw::after{content:"";position:absolute;left:10%;right:10%;bottom:-1px;height:1px;background:linear-gradient(90deg,transparent,var(--sky),transparent);opacity:.6}
+.lp .x-how .bar{display:flex;align-items:center;gap:7px;height:42px;padding:0 16px;border-bottom:1px solid var(--ln)}
+.lp .x-how .dt{width:11px;height:11px;border-radius:50%;background:var(--ln)}
+.lp .x-how .url{display:inline-flex;align-items:center;gap:7px;margin:0 auto;height:26px;padding:0 14px;border-radius:7px;background:var(--p1);border:1px solid var(--ln2);font-size:12px;color:var(--fa);transform:translateX(-24px)}
+.lp .x-how .vp{position:relative;aspect-ratio:1100/760;overflow:hidden;background:#08080A}
+.lp.light .x-how .vp{background:#F3F5F7}
+.lp .x-how .vp::after{content:"";position:absolute;left:0;right:0;bottom:0;height:80px;background:linear-gradient(180deg,rgba(8,8,10,0),#08080A)}
+.lp.light .x-how .vp::after{background:linear-gradient(180deg,rgba(243,245,247,0),#F3F5F7)}
+.lp .x-how .vp img{width:100%;height:auto}
+.lp .x-how .ph{display:none;margin:0}
+@keyframes how-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* ---------- tablet ---------- */
+@media (max-width:1100px){
+  .lp .x-how{padding:104px 0 96px}
+  .lp .x-how .ttl{font-size:32px}
+  .lp .x-how .path{--rw:56px;max-width:700px}
+  .lp .x-how .st{grid-template-columns:var(--rw) minmax(0,1fr);grid-template-rows:auto auto auto}
+  .lp .x-how .shot{grid-column:2;grid-row:1;justify-self:start;width:100%;margin:0;padding:0 0 32px}
+  .lp .x-how .st3 .shot{padding-bottom:32px}
+  .lp .x-how .fr{margin-left:0}
+  .lp .x-how .tx-h{grid-column:2;grid-row:2}
+  .lp .x-how .tx-b{grid-column:2;grid-row:3;padding-bottom:56px}
+  .lp .x-how .st3 .tx-b{padding-bottom:0}
+  .lp .x-how .tick{grid-row:2}
+  .lp .x-how .st1 .ln{grid-row:1 / 4;margin-top:6px;background:linear-gradient(180deg,transparent,var(--c0) 64px,var(--c1))}
+  .lp .x-how .st2 .ln{grid-row:1 / 4}
+  .lp .x-how .st3 .ln{grid-row:1 / 2;align-self:stretch;height:auto;margin-bottom:calc(var(--ty) * -1)}
+  .lp .x-how .st-d{max-width:560px}
+  .lp .x-how .stage{grid-template-columns:1fr;gap:40px}
+  .lp .x-how .copy{display:grid;grid-template-columns:1fr 1fr;gap:12px 40px;align-items:start}
+  .lp .x-how .cp-h{grid-column:1 / -1}
+  .lp .x-how .cp-d{margin:0}
+}
+
+/* ---------- phone ---------- */
+@media (max-width:760px){
+  .lp .x-how{padding:80px 0 72px}
+  .lp .x-how .hd{margin-bottom:48px;text-align:left}
+  .lp .x-how .ttl{font-size:34px;margin-bottom:14px}
+  .lp .x-how .lede{font-size:16px}
+  .lp .x-how .path{--rw:28px}
+  .lp .x-how .tick{width:16px}
+  .lp .x-how .shot,.lp .x-how .st3 .shot{padding-bottom:24px}
+  .lp .x-how .shot::before{filter:blur(22px)}
+  .lp .x-how .sn{margin-bottom:8px}
+  .lp .x-how .fr{padding:5px;border-radius:16px}
+  .lp .x-how .fr img{border-radius:11px}
+  .lp .x-how .tx-b{padding-bottom:48px}
+  .lp .x-how .st3 .tx-b{padding-bottom:0}
+  .lp .x-how .st-h{font-size:25px;line-height:28px;margin-bottom:10px}
+  .lp .x-how .st-d{font-size:16px}
+  .lp .x-how .facts{gap:24px;margin-top:20px;padding-top:16px}
+  .lp .x-how .fv{font-size:19px}
+  .lp .x-how .fl{font-size:13px}
+
+  .lp .x-how.tr{padding-bottom:88px}
+  .lp .x-how .tabs{justify-content:flex-start;width:auto;max-width:none;margin:0 -20px 28px;padding:0 20px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);border:0;border-radius:0;background:transparent;box-shadow:none;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;scroll-padding:0 20px}
+  .lp .x-how .tabs::-webkit-scrollbar{display:none}
+  .lp .x-how .tab{flex:none;height:44px;padding:0 18px;scroll-snap-align:start;border-color:var(--ln);background:var(--p2)}
+  .lp .x-how .tab.on{background:var(--sky);border-color:var(--sky);color:#06121F;box-shadow:0 6px 20px -8px rgba(124,196,255,.7)}
+  .lp.light .x-how .tab.on{background:var(--sky2);border-color:var(--sky2);color:#fff}
+  .lp .x-how .copy{display:block}
+  .lp .x-how .cp-h{font-size:26px}
+  .lp .x-how .cp-d{font-size:16px;margin-bottom:22px}
+  .lp .x-how .stage{gap:36px}
+  .lp .x-how .brw{display:none}
+  .lp .x-how .ph{display:block;position:relative}
+  .lp .x-how .ph::before{content:"";position:absolute;left:50%;top:50%;width:340px;height:420px;margin:-210px 0 0 -170px;background:radial-gradient(closest-side,rgba(124,196,255,.22),transparent);filter:blur(24px);z-index:-1}
+  .lp .x-how .bez{position:relative;width:min(272px,78vw);margin:0 auto;padding:9px;border-radius:44px;background:linear-gradient(160deg,#2A2C31,#121316 55%,#1E2024);box-shadow:var(--shot),inset 0 0 0 1px rgba(255,255,255,.08)}
+  .lp.light .x-how .bez{background:linear-gradient(160deg,#30333A,#16181C 55%,#262930)}
+  .lp .x-how .isl{position:absolute;left:50%;top:18px;width:74px;height:20px;margin-left:-37px;border-radius:12px;background:#000;z-index:1}
+  .lp .x-how .scr{border-radius:35px;overflow:hidden;background:#08080A;padding-top:34px}
+  .lp.light .x-how .scr{background:#F3F5F7}
+  .lp .x-how .scr img{width:100%;height:auto}
+}
+
+/* ---------- hybrid: app type scale on the earlier layout ---------- */
+.lp .x-how .h1,.lp .x-hero-bar .h1{font-size:56px !important;line-height:1.04 !important;font-weight:600 !important;letter-spacing:-.035em !important}
+.lp .x-how .h2{font-size:36px !important;line-height:1.1 !important;font-weight:600 !important;letter-spacing:-.03em !important}
+@media (max-width:1100px){.lp .x-how .h1{font-size:48px !important}}
+@media (max-width:760px){.lp .x-how .h1{font-size:36px !important;line-height:1.08 !important}.lp .x-how .h2{font-size:28px !important}}
+
+/* ---------- tighter section rhythm (app type is smaller now) ---------- */
+.lp section.x-how{padding-top:88px !important;padding-bottom:88px !important}
+@media (max-width:760px){.lp section.x-how{padding-top:56px !important;padding-bottom:56px !important}}

@@ -13,6 +13,7 @@ async function saveCatalog(data, by) {
   try { const prev = (await db.one('SELECT data FROM catalog WHERE id=1')).data; require('./planmigr').syncPhases(data, prev); } catch (e) { console.error('rule sync', e.message); }
   await db.q('UPDATE catalog SET data=$1, updated_by=$2, updated_at=now() WHERE id=1', [data, by || null]);
   CAT = data; CAT_AT = Date.now();
+  try { require('./landing').clear(); } catch (e) { /* the home page refreshes on its own within 30 seconds */ }
 }
 const planDef = (cat, id) => cat.plans.find((p) => p.id === id);
 const sizeDef = (cat, pid, size) => { const p = planDef(cat, pid); return p && p.sizes.find((s) => s.size === Number(size)); };

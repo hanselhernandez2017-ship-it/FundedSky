@@ -273,7 +273,9 @@ class Component extends DCLogic {
     super(props);
     const saved = FSX.cart.get();
     const qp = DC.qs('plan'); const qpromo = DC.qs('promo');
-    this.state = { cat: null, cart: saved && saved.cart && saved.cart.length ? saved.cart : [{ id: 1, plan: qp || 'prime', size: 50000, platform: '', addons: {}, qty: 1 }], active: 1, nextId: 9, promo: qpromo || (saved && saved.promo) || '', promoInput: qpromo || (saved && saved.promo) || '', priced: null, promoMsg: '', promoOk: false, promoAuto: !!qpromo, me: null, codes: [] };
+    // a plan picked on the home page (?plan=prime&size=50000&platform=Tradovate) starts a fresh cart with that account
+    const qline = qp ? [{ id: 1, plan: qp, size: Number(DC.qs('size')) || 50000, platform: DC.qs('platform') || '', addons: {}, qty: 1 }] : null;
+    this.state = { cat: null, cart: qline || (saved && saved.cart && saved.cart.length ? saved.cart : [{ id: 1, plan: 'prime', size: 50000, platform: '', addons: {}, qty: 1 }]), active: 1, nextId: 9, promo: qpromo || (saved && saved.promo) || '', promoInput: qpromo || (saved && saved.promo) || '', priced: null, promoMsg: '', promoOk: false, promoAuto: !!qpromo, me: null, codes: [] };
     this.state.active = this.state.cart[0].id; this.state.nextId = Math.max(...this.state.cart.map((c) => c.id)) + 1;
   }
   async componentDidMount() {

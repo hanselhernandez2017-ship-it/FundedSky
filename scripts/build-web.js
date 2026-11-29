@@ -8,6 +8,8 @@ fs.mkdirSync(path.join(DIST, 'static'), { recursive: true }); fs.mkdirSync(path.
 fs.copyFileSync(require.resolve('morphdom/dist/morphdom-umd.min.js'), path.join(DIST, 'static', 'morphdom.js'));
 fs.copyFileSync(path.join(RT, 'dc.js'), path.join(DIST, 'static', 'dc.js'));
 for (const f of fs.readdirSync(RT)) if (/\.(js|css|svg|png|ico|woff2)$/.test(f) && f !== 'dc.js') fs.copyFileSync(path.join(RT, f), path.join(DIST, 'static', f));
+// the home page's product screenshots (web/runtime/lp, a dark and a light version of each)
+fs.mkdirSync(path.join(DIST, 'static', 'lp'), { recursive: true }); for (const f of fs.readdirSync(path.join(RT, 'lp'))) if (/\.webp$/.test(f)) fs.copyFileSync(path.join(RT, 'lp', f), path.join(DIST, 'static', 'lp', f));
 const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&family=Geist+Mono:wght@400;500&display=swap"><style>@font-face{font-family:"Flag Emoji";src:url(/static/flags.woff2) format("woff2");unicode-range:U+1F1E6-1F1FF,U+1F3F4,U+E0062-E007F;font-display:swap}#dial,#pdial,#dial option,#pdial option{font-family:"Flag Emoji","Mona Sans",system-ui,sans-serif!important}</style>';
 // Flag Emoji font: Twemoji Country Flags (country-flag-emoji-polyfill, MIT); flag art from Twemoji, CC-BY 4.0. Windows has no flag emoji of its own.
 const HEAD = (title, extra = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${title}</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#08080A">${FONT}${extra}</head>`;
@@ -113,6 +115,9 @@ ${js}
 DC.mount(Component, { mobileLinks: false });
 </script></body></html>`);
 }
+
+// ---------- home page (the landing page at /) ----------
+require('./build-landing')({ HEAD, out });
 
 // ---------- policy pages ---------- (the server renders these with the theme; these files are the dark fallback)
 { const PO = require('../server/policy'); for (const slug of Object.keys(PO.POL)) { const p = PO.builtIn(slug, 'support@fundedsky.com'); out(slug + '.html', PO.page(p)); } }

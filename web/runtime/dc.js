@@ -19,6 +19,7 @@
       const v = get(expr, ctx); const low = name.toLowerCase();
       if (EVT[low]) { if (typeof v !== 'function') return ''; FNS.push(v); return ` data-dc-${EVT[low]}="${FNS.length - 1}"`; }
       if (BOOL.has(low)) return v ? ` ${name}` : '';
+      if (typeof v === 'function') return ''; // a design-canvas ref callback: nothing to write into the page
       if (v === false || v == null) return low.startsWith('aria-') ? ` ${name}="false"` : '';
       return ` ${name}="${esc(v)}"`;
     });
