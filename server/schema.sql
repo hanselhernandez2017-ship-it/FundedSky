@@ -417,3 +417,13 @@ CREATE TRIGGER tickets_solved_at BEFORE INSERT OR UPDATE OF status ON tickets FO
 ALTER TABLE ticket_files ADD COLUMN IF NOT EXISTS removed_at TIMESTAMPTZ;
 -- fin5: a login with a backup code shows a one-time notice in the dashboard ("You used a backup code. N left.")
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS bknote BOOLEAN NOT NULL DEFAULT FALSE;
+-- Crisp live chat in Support (server/crisp.js): each chat session is one ticket. Visitors who are not signed in have no user,
+-- so a chat ticket keeps the name and email they gave. ext_id is Crisp's message fingerprint, so a message is never saved twice.
+ALTER TABLE tickets ALTER COLUMN user_id DROP NOT NULL;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS crisp_session TEXT;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS guest_name TEXT;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS guest_email TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS tickets_crisp ON tickets(crisp_session) WHERE crisp_session IS NOT NULL;
+ALTER TABLE ticket_msgs ADD COLUMN IF NOT EXISTS ext_id TEXT;
+ALTER TABLE ticket_msgs ADD COLUMN IF NOT EXISTS ext_by TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS ticket_msgs_ext ON ticket_msgs(ticket_id, ext_id) WHERE ext_id IS NOT NULL;

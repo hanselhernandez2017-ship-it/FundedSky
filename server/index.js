@@ -27,6 +27,7 @@ app.post(['/api/stripe/webhook', '/api/hooks/stripe'], raw, (req, res) => pay.we
 app.post('/api/hooks/confirmo', raw, (req, res) => pay.confirmoHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
 app.post('/api/hooks/sumsub', raw, (req, res) => flows.sumsubHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
 app.post('/api/hooks/resend', raw, (req, res) => require('./mail').hook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
+app.post('/api/hooks/crisp', raw, (req, res) => require('./crisp').hook(req, res).catch((e) => { console.error(e); if (!res.headersSent) res.status(500).end(); }));
 app.post('/api/hooks/rise', raw, (req, res) => flows.riseHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
 // Request timings for System Health: last 24 hours in hourly buckets, kept in memory
 const REQSTAT = global.FS_REQSTAT = { hours: {}, routes: {} };
@@ -78,7 +79,7 @@ app.get('/api/landing', h(() => require('./landing').data(publicCatalog)));
 app.get('/api/promo', h(async () => ({ promo: require('./landing').livePromo(await core.catalog()) })));
 app.get('/api/public-config', h(async (req) => { const m = await pay.refreshMode(); const crisp = await I.cfg('crisp'); const ph = await I.cfg('posthog'); const ss = await I.cfg('sumsub');
   const kv2 = await db.all("SELECT k, v FROM kv WHERE k IN ('settings.flags','settings.maint')"); const g = (k) => (kv2.find((r) => r.k === k) || {}).v || {};
-  return { announcements: await require('./announce').banners(req.user || null), flags: g('settings.flags'), maint: g('settings.maint').on ? g('settings.maint').msg : '', card: m.card, stripePk: m.stripePk || '', backup: m.backup || '', stripeBackup: m.backup === 'stripe', crypto: m.crypto, live: m.live, tokenizationKey: m.tokenizationKey || '', gatewayUrl: m.gatewayUrl || '', crisp: crisp ? crisp.websiteId : '', support: await require('./support').publicInfo(), posthog: ph ? { key: ph.projectKey, host: ph.host } : null, sumsub: !!ss }; }));
+  return { announcements: await require('./announce').banners(req.user || null), flags: g('settings.flags'), maint: g('settings.maint').on ? g('settings.maint').msg : '', card: m.card, stripePk: m.stripePk || '', backup: m.backup || '', stripeBackup: m.backup === 'stripe', crypto: m.crypto, live: m.live, tokenizationKey: m.tokenizationKey || '', gatewayUrl: m.gatewayUrl || '', crisp: crisp ? crisp.websiteId : '', crispUser: crisp ? require('./crisp').identity(req.user) : null, support: await require('./support').publicInfo(), posthog: ph ? { key: ph.projectKey, host: ph.host } : null, sumsub: !!ss }; }));
 app.get('/api/me', h(async (req) => (req.user ? { user: { email: req.user.email, first: req.user.first, last: req.user.last, role: req.user.role, verified: req.user.verified, country: req.user.country } } : { user: null })));
 app.post('/api/auth/signup', limit(8, 60000), h((req, res) => auth.signup(req, res)));
 app.post('/api/auth/login', limit(10, 60000), h((req, res) => auth.login(req, res)));

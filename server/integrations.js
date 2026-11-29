@@ -24,8 +24,8 @@ const PROVIDERS = {
     fields: [['apiToken', 'API Token', 'secret'], ['companyId', 'Company ID', 'text'], ['baseUrl', 'API Base URL', 'text', 'https://www.track1099.com']] },
   resend: { name: 'Resend', cat: 'Email', role: 'Every email the system sends', desc: 'Verification codes, receipts, payout updates and support replies.', docs: 'https://resend.com/api-keys',
     fields: [['apiKey', 'API Key (re_…)', 'secret'], ['from', 'From Address', 'text', 'Funded Sky <no-reply@fundedsky.com>'], ['replyTo', 'Reply-To', 'text', 'support@fundedsky.com'], ['webhookSecret', 'Webhook Signing Secret (whsec_…)', 'secret']] },
-  crisp: { name: 'Crisp', cat: 'Support', role: 'Live chat', desc: 'Chat on the website, checkout and trader dashboard.', docs: 'https://app.crisp.chat',
-    fields: [['websiteId', 'Website ID', 'text']] },
+  crisp: { name: 'Crisp', cat: 'Support', role: 'Live chat', desc: 'Chat on the website, checkout and trader dashboard. With an API token, chats land in Support and your replies go back to the chat.', docs: 'https://docs.crisp.chat/guides/rest-api/authentication/website-token/', main: 'websiteId',
+    fields: [['websiteId', 'Website ID', 'text'], ['tokenId', 'API Token Identifier (Settings > Workspace Settings > Advanced configuration)', 'text', ''], ['tokenKey', 'API Token Key', 'secret']] },
   posthog: { name: 'PostHog', cat: 'Analytics', role: 'Website tracking', desc: 'Visits, sources and checkout funnel.', docs: 'https://posthog.com',
     fields: [['projectKey', 'Project API Key (phc_…)', 'text'], ['host', 'Host', 'text', 'https://us.i.posthog.com']] },
   slack: { name: 'Slack', cat: 'Alerts', role: 'Team alerts', desc: 'New orders, payout requests, breaches and tickets posted to a channel.', docs: 'https://api.slack.com/messaging/webhooks',
@@ -53,7 +53,7 @@ async function list() {
   const rows = await load();
   return Object.entries(PROVIDERS).map(([id, p]) => {
     const r = rows[id] || { config: {}, enabled: false };
-    return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: WEBHOOKS[id] || '',
+    return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '',
       fields: p.fields.map(([k, label, type, def, opts]) => ({ k, label, type, opts: opts || null, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? '••••' + (dec(r.config[k]) || '').slice(-4) : '' })) };
   });
 }
@@ -66,7 +66,7 @@ async function save(id, body, actor) {
   }
   // Connecting a service for the first time (its main key saved where none was before) switches it on, so a saved key is a working one.
   // A service someone turned off stays off until they turn it on again.
-  const mainKey = (p.fields.find(([, , type]) => type === 'secret') || p.fields[0] || [])[0];
+  const mainKey = p.main || (p.fields.find(([, , type]) => type === 'secret') || p.fields[0] || [])[0];
   const firstConnect = !r.enabled && !r.everOn && mainKey && !r.config[mainKey] && !!conf[mainKey];
   const enabled = body.enabled === undefined ? (!!r.enabled || firstConnect) : !!body.enabled;
   await db.q(`INSERT INTO integrations(id,config,enabled,updated_by,updated_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT (id) DO UPDATE SET config=$2, enabled=$3, updated_by=$4, updated_at=now()`, [id, conf, enabled, actor || null]);
@@ -74,6 +74,8 @@ async function save(id, body, actor) {
 }
 async function mark(id, ok, err) { await db.q("UPDATE integrations SET status=$2, last_check=now(), last_error=$3 WHERE id=$1", [id, ok ? 'live' : 'error', err || '']); bust(); }
 
+// Crisp web hooks are not signed: the address carries this key instead (server/crisp.js checks it)
+const crispHookKey = () => mac('crisp-hook').slice(0, 32);
 const WEBHOOKS = { stripe: '/api/hooks/stripe', confirmo: '/api/hooks/confirmo', sumsub: '/api/hooks/sumsub', rise: '/api/hooks/rise', resend: '/api/hooks/resend' };
 
 // ---------- provider calls ----------
@@ -114,7 +116,12 @@ const TESTS = {
   async sumsub(c) { await sumsub(c, 'POST', '/resources/accessTokens/sdk', { userId: 'fs-connection-test', levelName: c.levelName, ttlInSecs: 60 }); return 'Sumsub issued a test token for level ' + c.levelName; },
   async track1099(c) { await t1099(c, 'GET', '/api/v1/companies'); if (!c.companyId) throw new Error('Connected. Add your Company ID to send forms.'); return 'Track1099 accepted the token'; },
   async resend(c) { const r = await fetch('https://api.resend.com/domains', { headers: { Authorization: 'Bearer ' + c.apiKey }, signal: T() }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.message || 'Resend rejected the key'); const d = (j.data || []).map((x) => `${x.name} (${x.status})`).join(', '); return d ? 'Domains: ' + d : 'Connected. Add and verify your sending domain in Resend.'; },
-  async crisp(c) { if (!/^[0-9a-f-]{36}$/i.test(c.websiteId)) throw new Error('The website ID looks wrong. Copy it from Crisp > Settings > Website Settings > Setup.'); return 'Chat is on for the website, checkout and dashboard'; },
+  async crisp(c) { if (!/^[0-9a-f-]{36}$/i.test(c.websiteId)) throw new Error('The website ID looks wrong. Copy it from Crisp > Settings > Website Settings > Setup.');
+    if (!c.tokenKey || !c.tokenId) return 'Chat is on for the website, checkout and dashboard. Add the API token to answer chats from Support';
+    const r = await fetch('https://api.crisp.chat/v1/website/' + c.websiteId, { headers: require('./crisp').headers(c), signal: T() });
+    if (r.status === 401 || r.status === 403) throw new Error('Crisp rejected the API token. Generate a new one in Crisp > Settings > Workspace Settings > Advanced configuration.');
+    if (!r.ok) throw new Error('Crisp returned ' + r.status);
+    return 'Chat is on, and Support can answer chats. Add the Webhook Address below in Crisp > Settings > Website Settings > Advanced configuration > Web Hooks'; },
   async posthog(c) { if (!/^phc_/.test(c.projectKey)) throw new Error('Project keys start with phc_.'); return 'Tracking is on'; },
   async slack(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: ':white_check_mark: Funded Sky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Slack returned ' + r.status); return 'Test message posted'; },
   async discord(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'Funded Sky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Discord returned ' + r.status); return 'Test message posted'; }
@@ -122,7 +129,7 @@ const TESTS = {
 async function test(id) {
   const r = (await load())[id]; if (!r) throw new Error('Save the settings first.');
   const c = {}; for (const [k, , type, def] of PROVIDERS[id].fields) { const v = r.config[k]; c[k] = type === 'secret' ? dec(v) : (v == null || v === '' ? def || '' : v); }
-  const missing = PROVIDERS[id].fields.filter(([k, , type]) => type === 'secret' && !c[k] && !['webhookSecret', 'callbackPassword'].includes(k)).map((f) => f[1]);
+  const missing = PROVIDERS[id].fields.filter(([k, , type]) => type === 'secret' && !c[k] && !['webhookSecret', 'callbackPassword', 'tokenKey'].includes(k)).map((f) => f[1]);
   if (missing.length) { await mark(id, false, 'Missing: ' + missing.join(', ')); throw new Error('Missing: ' + missing.join(', ')); }
   try { let msg = await TESTS[id](c); await mark(id, true, ''); if (!r.enabled) msg = String(msg).replace(/^Tracking is on$/, 'The key works') + '. It is switched off: click Turn On to use it.'; return msg; } catch (e) { await mark(id, false, e.message); throw e; }
 }
@@ -164,4 +171,4 @@ async function alert(kind, text, data) {
 }
 async function announce(text) { try { const d = await cfg('discord'); if (d && d.webhookUrl) fetch(d.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text }), signal: T(8000) }).catch(() => {}); } catch (e) { /* ignore */ } }
 
-module.exports = { outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, rise, t1099, enc, dec, mac, WEBHOOKS, bust };
+module.exports = { outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, rise, t1099, enc, dec, mac, WEBHOOKS, bust, crispHookKey };

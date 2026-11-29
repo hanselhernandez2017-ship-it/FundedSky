@@ -268,7 +268,7 @@
       case 'agree': S.drawer = { k: 'agree', id, ok: false }; break;
       case 'agreeTick': S.drawer.ok = !S.drawer.ok; break;
       case 'doAgree': { S.busy = true; render(); API('/api/accounts/' + encodeURIComponent(id) + '/agreement', {}).then((r) => { S.busy = false; if (r.checkout) { location.href = r.checkout; return; } if (r.funded) { try { history.replaceState(null, '', homeHref() + '#account?acct=' + encodeURIComponent(r.funded)); } catch (e) { /* address stays as it was */ } } /* the address still named the passed evaluation, which is closed now: point it at the new funded account */ window.__FSrefresh(keep({ toast: 'You are funded. Your new account is ready.', acct: r.funded })); }).catch((e) => { S.busy = false; toast(e.message); render(); }); return; }
-      case 'logout': API('/api/auth/logout', {}).finally(() => { location.href = '/login'; }); return;
+      case 'logout': try { if (window.$crisp && window.$crisp.is) window.$crisp.push(['do', 'session:reset']); } catch (e) { /* chat not loaded */ } API('/api/auth/logout', {}).finally(() => { location.href = '/login'; }); return;
       case 'resend': run('/api/auth/resend', {}, 'Verification email sent'); return;
       case 'art': S.art = S.art === k ? null : k; if (S.art) { S.seen = S.seen || {}; if (!S.seen[k]) { S.seen[k] = 1; API('/api/articles/stat', { t: k, kind: 'view' }).catch(() => {}); } } break;
       case 'artVote': S.voted = S.voted || {}; S.voted[k] = 1; API('/api/articles/stat', { t: k, kind: el.dataset.v === 'yes' ? 'yes' : 'no' }).catch(() => {}); if (el.dataset.v !== 'yes') toast('Thanks. You can send a ticket if you still need help.'); break;
