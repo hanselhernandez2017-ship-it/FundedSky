@@ -26,8 +26,8 @@ const PROVIDERS = {
     fields: [['apiKey', 'API Key (re_…)', 'secret'], ['from', 'From Address', 'text', 'Funded Sky <no-reply@fundedsky.com>'], ['replyTo', 'Reply-To', 'text', 'support@fundedsky.com'], ['webhookSecret', 'Webhook Signing Secret (whsec_…)', 'secret']] },
   crisp: { name: 'Crisp', cat: 'Support', role: 'Live chat', desc: 'Chat on the website, checkout and trader dashboard. With an API token, chats land in Support and your replies go back to the chat.', docs: 'https://docs.crisp.chat/guides/rest-api/authentication/website-token/', main: 'websiteId',
     fields: [['websiteId', 'Website ID', 'text'], ['tokenId', 'API Token Identifier (Settings > Workspace Settings > Advanced configuration)', 'text', ''], ['tokenKey', 'API Token Key', 'secret']] },
-  posthog: { name: 'PostHog', cat: 'Analytics', role: 'Website tracking', desc: 'Visits, sources and checkout funnel.', docs: 'https://posthog.com',
-    fields: [['projectKey', 'Project API Key (phc_…)', 'text'], ['host', 'Host', 'text', 'https://us.i.posthog.com']] },
+  posthog: { name: 'PostHog', cat: 'Analytics', role: 'Website tracking', desc: 'Visits, sources and checkout funnel. With a personal API key, Analytics shows who is on the site right now and what they are doing.', docs: 'https://posthog.com/docs/api/queries', main: 'projectKey',
+    fields: [['projectKey', 'Project API Key (phc_…)', 'text'], ['host', 'Host', 'text', 'https://us.i.posthog.com'], ['projectId', 'Project ID (numbers, from PostHog project settings)', 'text', ''], ['personalKey', 'Personal API Key (phx_…, Query Read permission)', 'secret']] },
   slack: { name: 'Slack', cat: 'Alerts', role: 'Team alerts', desc: 'New orders, payout requests, breaches and tickets posted to a channel.', docs: 'https://api.slack.com/messaging/webhooks',
     fields: [['webhookUrl', 'Incoming Webhook URL', 'secret']] },
   discord: { name: 'Discord', cat: 'Alerts', role: 'Community announcements', desc: 'Payout announcements to your community channel.', docs: 'https://support.discord.com/hc/en-us/articles/228383668',
@@ -146,16 +146,19 @@ const TESTS = {
     if (r.status === 401 || r.status === 403) throw new Error('Crisp rejected the API token. Generate a new one in Crisp > Settings > Workspace Settings > Advanced configuration.');
     if (!r.ok) throw new Error('Crisp returned ' + r.status);
     return 'Chat is on, and Support can answer chats. Add the Webhook Address below in Crisp > Settings > Website Settings > Advanced configuration > Web Hooks'; },
-  async posthog(c) { if (!/^phc_/.test(c.projectKey)) throw new Error('Project keys start with phc_.'); return 'Tracking is on'; },
+  async posthog(c) { if (!/^phc_/.test(c.projectKey)) throw new Error('Project keys start with phc_.');
+    if (!c.personalKey) return 'Tracking is on. Add a personal API key and project ID to see live visitors in Analytics';
+    if (!/^\d+$/.test(String(c.projectId || '').trim())) throw new Error('Tracking is on, but the project ID should be a number. Find it in PostHog > Settings > Project.');
+    await require('./phlive').test(c); return 'Tracking is on, and Analytics can read live visitors'; },
   async slack(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: ':white_check_mark: Funded Sky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Slack returned ' + r.status); return 'Test message posted'; },
   async discord(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'Funded Sky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Discord returned ' + r.status); return 'Test message posted'; }
 };
 async function test(id) {
   const r = (await load())[id]; if (!r) throw new Error('Save the settings first.');
   const c = {}; for (const [k, , type, def] of PROVIDERS[id].fields) { const v = r.config[k]; c[k] = type === 'secret' ? dec(v) : (v == null || v === '' ? def || '' : v); }
-  const missing = PROVIDERS[id].fields.filter(([k, , type]) => type === 'secret' && !c[k] && !['webhookSecret', 'callbackPassword', 'tokenKey'].includes(k)).map((f) => f[1]);
+  const missing = PROVIDERS[id].fields.filter(([k, , type]) => type === 'secret' && !c[k] && !['webhookSecret', 'callbackPassword', 'tokenKey', 'personalKey'].includes(k)).map((f) => f[1]);
   if (missing.length) { await mark(id, false, 'Missing: ' + missing.join(', ')); throw new Error('Missing: ' + missing.join(', ')); }
-  try { let msg = await TESTS[id](c); await mark(id, true, ''); if (!r.enabled) msg = String(msg).replace(/^Tracking is on$/, 'The key works') + '. It is switched off: click Turn On to use it.'; return msg; } catch (e) { await mark(id, false, e.message); throw e; }
+  try { let msg = await TESTS[id](c); await mark(id, true, ''); if (!r.enabled) msg = String(msg).replace(/^Tracking is on/, 'The key works') + '. It is switched off: click Turn On to use it.'; return msg; } catch (e) { await mark(id, false, e.message); throw e; }
 }
 
 // ---------- alerts ----------

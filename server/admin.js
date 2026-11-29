@@ -638,6 +638,8 @@ function router(h) {
   r.post('/tickets/:id/assign', h(async (req) => { const t = await ticketOf(req); const to = req.body.to === 'me' ? req.user.id : req.body.to ? +req.body.to : null; if (to && !(await db.one("SELECT 1 FROM users WHERE id=$1 AND role<>'trader'", [to]))) bad('Pick a staff member.'); await db.q('UPDATE tickets SET assignee=$2, updated_at=now() WHERE id=$1', [t.id, to]); await core.audit(req.user.id, 'ticket.assign', String(t.id), { to }); }));
   // Analytics: compact daily facts for the last 2 years (days counted in Eastern Time from 'start')
   let anCache = null;
+  // Live visitors and today's traffic from PostHog (cached and shared; see server/phlive.js)
+  r.get('/analytics/live', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); return require('./phlive').get(); }));
   r.get('/analytics', h(async () => {
     if (anCache && Date.now() - anCache.t < 60e3) return anCache.v;
     const start = (await db.one("SELECT ((now() AT TIME ZONE 'America/New_York')::date - 729)::text d")).d;
