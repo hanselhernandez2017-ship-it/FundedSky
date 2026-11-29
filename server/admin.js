@@ -638,6 +638,12 @@ function router(h) {
   r.post('/tickets/:id/assign', h(async (req) => { const t = await ticketOf(req); const to = req.body.to === 'me' ? req.user.id : req.body.to ? +req.body.to : null; if (to && !(await db.one("SELECT 1 FROM users WHERE id=$1 AND role<>'trader'", [to]))) bad('Pick a staff member.'); await db.q('UPDATE tickets SET assignee=$2, updated_at=now() WHERE id=$1', [t.id, to]); await core.audit(req.user.id, 'ticket.assign', String(t.id), { to }); }));
   // Analytics: compact daily facts for the last 2 years (days counted in Eastern Time from 'start')
   let anCache = null;
+  // SEO: each public page's title, description and whether search engines may list it (server/seo.js)
+  r.get('/seo/pages', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); return { pages: await require('./seo').list() }; }));
+  r.put('/seo/pages', h(async (req) => { need(req.user); const b = req.body || {}; const pages = await require('./seo').save(String(b.path || ''), b); await core.audit(req.user.id, 'seo.page', String(b.path || ''), { title: b.title, index: b.index !== false }); return { pages }; }));
+  // Google Search Console numbers for the SEO tab (cached 30 minutes), and sending Google the sitemap
+  r.get('/seo/search', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); return require('./gsc').report(req.query.days); }));
+  r.post('/seo/sitemap', h(async (req) => { need(req.user); const host = require('./hosts').BASE() || String(req.get('host') || '').replace(/^(www|app|checkout|admin)\./, ''); const url = await require('./gsc').submitSitemap('https://' + host); await core.audit(req.user.id, 'seo.sitemap', url, {}); return { url }; }));
   // Live visitors and today's traffic from PostHog (cached and shared; see server/phlive.js)
   r.get('/analytics/live', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); return require('./phlive').get(); }));
   r.get('/analytics', h(async () => {

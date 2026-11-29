@@ -1,0 +1,105 @@
+// Search and share tags for every page: title, description, canonical address, robots, Open Graph / Twitter cards
+// (with the share image) and structured data. Every HTML page the server sends passes through apply(), so this is the
+// one place they are set. Staff can change any page's title and description in Back Office > Analytics > SEO
+// (stored in kv 'seo.pages'); the defaults below are used for anything left empty.
+const db = require('./db');
+const hosts = require('./hosts');
+
+const BRAND = 'Funded Sky';
+// Public pages: what search engines show. Titles stay under 60 characters and descriptions under 160, so Google shows them whole.
+const PAGES = {
+  '/': { n: 'Home', title: 'Futures Prop Firm: Get Funded, Keep Up to 90% | Funded Sky', desc: 'Get a funded futures account with Funded Sky. Pass one evaluation or go Instant and skip it, then trade our capital and keep up to 90% of the profit.' },
+  '/checkout': { n: 'Choose Your Account', title: 'Buy a Futures Evaluation or Instant Account | Funded Sky', desc: 'Pick your plan and account size: an Essential or Prime evaluation, or an Instant funded account. See the price and the rules before you pay.' },
+  '/faq': { n: 'Help Center (FAQ)', title: 'Prop Firm FAQ: Payouts, Rules and Evaluations | Funded Sky', desc: 'Answers about Funded Sky evaluations, funded accounts, payouts, trading rules, platforms, refunds and identity checks.' },
+  '/rules': { n: 'Trading Rules', title: 'Trading Rules: Profit Targets and Drawdown | Funded Sky', desc: 'The live rules for every Funded Sky plan and account size: profit targets, drawdown, daily loss limits, consistency and payouts.' },
+  '/leaderboard': { n: 'Competition Leaderboard', title: 'Trading Competition Leaderboard | Funded Sky', desc: 'Live rankings for Funded Sky trading competitions: who is leading, their return and profit, and the prizes.' },
+  '/signup': { n: 'Sign Up', title: 'Create Your Account | Funded Sky', desc: 'Sign up for Funded Sky to buy an evaluation, follow your accounts and request payouts from one dashboard.' },
+  '/login': { n: 'Log In', title: 'Log In | Funded Sky', desc: 'Log in to your Funded Sky dashboard to see your accounts, rules and payouts.' },
+  '/terms': { n: 'Terms of Service', title: 'Terms of Service | Funded Sky', desc: 'The terms that apply when you buy an evaluation or trade a funded account with Funded Sky.' },
+  '/privacy': { n: 'Privacy Policy', title: 'Privacy Policy | Funded Sky', desc: 'How Funded Sky collects, uses and protects your personal data, and the choices you have.' },
+  '/refund-policy': { n: 'Refund Policy', title: 'Refund Policy | Funded Sky', desc: 'When a Funded Sky evaluation can be refunded and how to ask for a refund.' },
+  '/status': { n: 'System Status', title: 'System Status | Funded Sky', desc: 'Live status of the Funded Sky website, checkout, trader dashboard and payments.' }
+};
+// Pages search engines should leave out: private, one-time or behind a sign-in. They keep a plain title.
+const PRIVATE = [
+  [/^\/checkout\/payment$/, 'Payment'], [/^\/checkout\/confirmed$/, 'Order Confirmed'], [/^\/checkout\/credits$/, 'Buy With Credits'],
+  [/^\/(forgot-password|reset-password|reset)$/, 'Reset Your Password'], [/^\/verify-email$/, 'Verify Your Email'], [/^\/unsubscribe$/, 'Email Preferences'],
+  [/^\/app(\/|$)/, 'Dashboard'], [/^\/admin/, 'Back Office'], [/^\/cert\//, null]
+];
+
+let over = {}, overAt = 0, loading = null;
+function refresh() { if (loading || Date.now() - overAt < 30000) return; loading = db.one("SELECT v FROM kv WHERE k='seo.pages'").then((r) => { over = (r && r.v) || {}; overAt = Date.now(); }).catch(() => {}).finally(() => { loading = null; }); }
+const clear = () => { overAt = 0; refresh(); };
+async function overrides() { const r = await db.one("SELECT v FROM kv WHERE k='seo.pages'").catch(() => null); return (r && r.v) || {}; }
+
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// The address search engines should treat as the page's own: the main domain (or its subdomain, once those are on), no www
+function origin(req) { const h = String(req.headers.host || '').toLowerCase().replace(/^www\./, '').split(':')[0]; return (/^[a-z0-9.-]+$/.test(h) ? (req.protocol || 'https') + '://' + h + (req.headers.host || '').replace(/^[^:]*/, '') : require('./auth').BASE()); }
+function urlOf(req, p) { const base = hosts.BASE(); if (base) { const [kind, shown] = hosts.canonical(p); return hosts.urlFor(kind, shown, base); } return origin(req) + p; }
+
+// What a path gets: { title, desc, index, name }
+function meta(p) {
+  const o = over[p] || {};
+  const d = PAGES[p];
+  if (d) return { name: d.n, title: (o.title || '').trim() || d.title, desc: (o.desc || '').trim() || d.desc, index: o.index !== false };
+  const pr = PRIVATE.find((x) => x[0].test(p));
+  if (pr) return { name: pr[1], title: pr[1] ? `${pr[1]} | ${BRAND}` : null, desc: '', index: false };
+  return null;
+}
+
+function jsonLd(req, p, m) {
+  const site = origin(req).replace(/^http:\/\/(?!localhost)/, 'https://');
+  const org = { '@type': 'Organization', '@id': site + '/#org', name: BRAND, url: site + '/', logo: site + '/static/icon-512.png' };
+  const graph = [org];
+  if (p === '/') graph.push({ '@type': 'WebSite', '@id': site + '/#site', name: BRAND, url: site + '/', publisher: { '@id': site + '/#org' } });
+  graph.push({ '@type': 'WebPage', name: m.title, description: m.desc || undefined, url: urlOf(req, p), isPartOf: { '@id': site + '/#site' } });
+  return `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replace(/</g, '\\u003c')}</script>`;
+}
+
+// Rewrites the <head> of an HTML page: removes the tags this file owns and adds the right ones
+function apply(req, res, html) {
+  refresh();
+  const p = req.path || '/';
+  const status = res.statusCode || 200;
+  let m = status === 200 ? meta(p) : { title: null, desc: '', index: false };
+  if (!m) return html;
+  let out = html;
+  if (m.title) out = out.replace(/<title>[\s\S]*?<\/title>/i, '');
+  out = out.replace(/<meta\s+(name|property)="(description|robots|og:[a-z_:]+|twitter:[a-z_:]+)"[^>]*>/gi, '').replace(/<link\s+rel="canonical"[^>]*>/gi, '');
+  const img = urlOf(req, '/static/og.png').replace(/^https?:\/\/(app|checkout|admin)\./, (x) => x.replace(/(app|checkout|admin)\./, ''));
+  const tags = [];
+  if (m.title) tags.push(`<title>${esc(m.title)}</title>`);
+  if (!m.index) tags.push('<meta name="robots" content="noindex, nofollow">');
+  else {
+    const url = urlOf(req, p);
+    tags.push(`<meta name="description" content="${esc(m.desc)}">`, `<link rel="canonical" href="${esc(url)}">`,
+      `<meta property="og:type" content="website">`, `<meta property="og:site_name" content="${BRAND}">`, `<meta property="og:title" content="${esc(m.title)}">`, `<meta property="og:description" content="${esc(m.desc)}">`,
+      `<meta property="og:url" content="${esc(url)}">`, `<meta property="og:image" content="${esc(img)}">`, '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">',
+      `<meta property="og:image:alt" content="Funded Sky: trade our capital, keep up to 90% of the profit">`,
+      '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${esc(m.title)}">`, `<meta name="twitter:description" content="${esc(m.desc)}">`, `<meta name="twitter:image" content="${esc(img)}">`,
+      jsonLd(req, p, m));
+  }
+  if (!/apple-touch-icon/.test(out)) tags.push('<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">');
+  return out.replace(/<head([^>]*)>/i, (h) => h + tags.join(''));
+}
+
+// Express middleware: every HTML page sent with res.send passes through apply()
+function middleware(req, res, next) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const send = res.send;
+  res.send = function (body) { if (typeof body === 'string' && /^\s*<!doctype html/i.test(body)) { try { body = apply(req, res, body); } catch (e) { console.error('seo', e.message); } } return send.call(this, body); };
+  next();
+}
+
+// For the back office: every public page with its defaults and what staff changed
+async function list() { const o = await overrides(); return Object.entries(PAGES).map(([path, d]) => ({ path, name: d.n, title: (o[path] && o[path].title) || '', desc: (o[path] && o[path].desc) || '', index: !(o[path] && o[path].index === false), defTitle: d.title, defDesc: d.desc })); }
+async function save(path, v) {
+  if (!PAGES[path]) { const e = new Error('Unknown page'); e.status = 400; throw e; }
+  const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+  const o = await overrides(); o[path] = { title: clean(v.title, 120), desc: clean(v.desc, 320), index: v.index !== false };
+  if (!o[path].title && !o[path].desc && o[path].index) delete o[path];
+  await db.q("INSERT INTO kv(k,v) VALUES('seo.pages',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(o)]);
+  clear(); return list();
+}
+
+module.exports = { middleware, apply, meta, list, save, clear, PAGES };

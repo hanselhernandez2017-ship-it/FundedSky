@@ -43,6 +43,8 @@ app.use((req, res, next) => auth.loadUser(req, res, next).catch(next));
 // subdomains (app., checkout., admin.): old sessions move to every subdomain, and pages go to their own host
 app.use((req, res, next) => require('./hosts').upgradeSession(req, res, next).catch(next));
 app.use(require('./hosts').route);
+// Titles, descriptions, share tags and structured data on every HTML page (server/seo.js)
+app.use(require('./seo').middleware);
 // Device id: a long-lived cookie, remembered for each trader who signs in on this browser. Used to spot self-referrals (server/affiliates.js).
 const DID_SEEN = new Set();
 app.use((req, res, next) => {
@@ -340,7 +342,11 @@ app.use('/api/admin', (req, res, next) => (req.user && req.user.id === 0 ? next(
 
 // ---------- pages ----------
 const DIST = path.join(__dirname, '..', 'web', 'dist');
-const page = (f) => (req, res) => res.sendFile(path.join(DIST, f));
+// Built pages are read once (again when the file changes) and sent with res.send, so server/seo.js can set their tags
+const HTMLC = {};
+function distHtml(f) { const fp = path.join(DIST, f); const st = fs.statSync(fp); const c = HTMLC[f]; if (c && c.m === st.mtimeMs) return c.h; const h = fs.readFileSync(fp, 'utf8'); HTMLC[f] = { m: st.mtimeMs, h }; return h; }
+const sendDist = (res, f) => res.type('html').send(distHtml(f));
+const page = (f) => (req, res) => sendDist(res, f);
 // Page handlers that wait on the database: a failure goes to the error page at the end of this file instead of stopping the server
 const safe = (fn) => (req, res, next) => Promise.resolve().then(() => fn(req, res, next)).catch(next);
 // next= is the path the routes know (/app/journal, /checkout/payment), so it works from whichever subdomain the sign-in happens on
@@ -388,7 +394,7 @@ app.get('/', safe(async (req, res) => {
   }
   await require('./landing').page(req, res, publicCatalog, req.user || null);
 }));
-const themed = (f) => (req, res) => { const lt = /(?:^|;\s*)fs_theme=light/.test(req.headers.cookie || ''); const ff = typeof f === 'function' ? f(req) : f; res.setHeader('Vary', 'Cookie'); res.sendFile(path.join(DIST, lt ? ff.replace('.html', '-light.html') : ff)); };
+const themed = (f) => (req, res) => { const lt = /(?:^|;\s*)fs_theme=light/.test(req.headers.cookie || ''); const ff = typeof f === 'function' ? f(req) : f; res.setHeader('Vary', 'Cookie'); sendDist(res, lt ? ff.replace('.html', '-light.html') : ff); };
 app.get('/checkout', themed('checkout.html'));
 app.get('/checkout/payment', themed((req) => (req.user ? 'payment-member.html' : 'payment.html')));
 app.get('/checkout/confirmed', themed('confirmed.html'));
@@ -449,10 +455,11 @@ app.get('/leaderboard', async (req, res, next) => {
     res.send(PO.page({ req, wide: true, title: 'Competition Leaderboard', note: 'Free trading competitions on practice accounts. Ranked by profit, updated every minute.', css: 'h2{font-size:21px;margin:36px 0 4px}.n{color:var(--mu);font-size:14px;margin:4px 0 0}.tw{overflow-x:auto;border:1px solid var(--ln);border-radius:10px;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:14px;min-width:480px}th,td{padding:10px 14px;border-bottom:1px solid var(--ln2);text-align:right;white-space:nowrap}th:nth-child(-n+3),td:nth-child(-n+3){text-align:left}tbody th{font-weight:500;color:var(--hd)}thead th{color:var(--mu);font-weight:500}tr:last-child th,tr:last-child td{border-bottom:0}', body: `${L.length ? L.map(sec).join('') : '<p>No competitions right now.</p>'}<h2>How Ranking Works</h2><ul>${d.rules.map((x) => `<li>${e(x)}</li>`).join('')}</ul><p style="margin-top:32px"><a href="/app/competitions">Join a Competition</a></p>` })); } catch (err) { next(err); }
 });
 // Public pages for search engines and Crisp's AI agent crawler (the home page is drawn in the browser, so these list what to read)
-const SITE_PAGES = ['/', '/faq', '/rules', '/terms', '/privacy', '/refund-policy', '/checkout', '/leaderboard', '/status'];
+// every public page that search engines may list (Back Office > Analytics > SEO can hide one)
+const SITE_PAGES = () => Object.keys(require('./seo').PAGES).filter((p) => (require('./seo').meta(p) || {}).index !== false && !['/login', '/signup', '/status'].includes(p));
 // Addresses use the host that was asked for (fundedsky.com), not PUBLIC_URL, so a crawler keeps them as the same site
 const siteOf = (req) => (/^[a-z0-9.-]+(:\d+)?$/i.test(req.get('host') || '') ? req.protocol + '://' + req.get('host').replace(/^www\./, '') : require('./auth').BASE());
-app.get('/sitemap.xml', (req, res) => { const b = siteOf(req); res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + SITE_PAGES.map((p) => `<url><loc>${b}${p === '/' ? '/' : p}</loc></url>`).join('') + '</urlset>\n'); });
+app.get('/sitemap.xml', (req, res) => { const b = siteOf(req); res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + SITE_PAGES().map((p) => `<url><loc>${b}${p === '/' ? '/' : p}</loc></url>`).join('') + '</urlset>\n'); });
 app.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`User-agent: *\nDisallow: /app\nDisallow: /admin\nDisallow: /api/\nSitemap: ${siteOf(req)}/sitemap.xml\n`));
 app.get('/logout', safe(async (req, res) => { await auth.logout(req, res); const n = String(req.query.next || '/login'); res.redirect(/^\/(?![\/\\])/.test(n) && !/[\u0000-\u001f\\]/.test(n) ? n : '/login'); }));
 app.get('/forgot-password', (req, res) => themed('forgot.html')(req, res));

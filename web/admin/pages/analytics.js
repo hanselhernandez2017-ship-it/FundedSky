@@ -230,7 +230,7 @@ function startAnalytics(root) {
     { id: 'rev', n: 'Revenue', tabs: [['sales', 'Sales'], ['mix', 'Plans and Sizes'], ['addons', 'Resets and Renewals'], ['refunds', 'Refunds and Chargebacks'], ['discounts', 'Discount Codes']] },
     { id: 'money', n: 'Money', tabs: [['forecast', 'Forecast'], ['cash', 'Cash Flow'], ['liab', 'Payout Liability'], ['unit', 'Unit Economics']] },
     { id: 'cus', n: 'Customers', tabs: [['funnel', 'Customer Journey'], ['cohorts', 'Cohorts'], ['ltv', 'Lifetime Value'], ['geo', 'Countries'], ['segments', 'Segments'], ['churn', 'Churn Risk']] },
-    { id: 'mkt', n: 'Marketing', tabs: [['channels', 'Traffic Sources'], ['campaigns', 'Campaigns'], ['affiliates', 'Affiliates'], ['checkout', 'Checkout'], ['attrib', 'Attribution'], ['promos', 'Sales and Promos']] },
+    { id: 'mkt', n: 'Marketing', tabs: [['seo', 'SEO'], ['channels', 'Traffic Sources'], ['campaigns', 'Campaigns'], ['affiliates', 'Affiliates'], ['checkout', 'Checkout'], ['attrib', 'Attribution'], ['promos', 'Sales and Promos']] },
     { id: 'trd', n: 'Trading', tabs: [['pass', 'Pass Rates'], ['breach', 'Why Accounts Breach'], ['funded', 'Funded and Payouts'], ['plat', 'Platforms'], ['styles', 'Trader Styles'], ['market', 'Market Conditions']] },
     { id: 'prod', n: 'Product', b: () => EXPS.filter((x) => x.st === 'running').length, tabs: [['exps', 'Experiments'], ['pricing', 'Pricing'], ['pages', 'Website Pages']] },
     { h: 'Tools' },
@@ -754,11 +754,64 @@ function startAnalytics(root) {
       ${card('On the Site Now', `${num(V.length)} ${V.length === 1 ? 'person' : 'people'}`, `<div class="tsc"><table class="t"><thead><tr><th>Who</th><th>Page Now</th><th>Came From</th><th>Where</th><th class="num">Pages</th><th class="num">Time on Site</th><th class="num">Last Seen</th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="empty">Nobody on the site in the last 5 minutes.</td></tr>'}</tbody></table></div>`)}
       <div class="two" style="margin-top:14px">${card('What They Are Doing', 'Last 30 minutes', `<div class="cb" style="max-height:420px;overflow:auto">${feed || '<p class="hint" style="margin:0">No activity in the last 30 minutes.</p>'}</div>`)}${card('Top Pages Today', 'Page views', `<div class="cb">${list(D2.pages, (x) => [esc(pgName(x.path)), x.views, num(x.visitors) + ' people'])}</div>`)}</div>
       <div class="three" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:14px">${card('Traffic Sources Today', 'Visitors', `<div class="cb">${list(D2.sources, (x) => [esc(x.name), x.n])}</div>`)}${card('Countries Today', 'Visitors', `<div class="cb">${list(D2.countries, (x) => [esc(x.name), x.n])}</div>`)}${card('Devices Today', 'Visitors', `<div class="cb">${list(D2.devices, (x) => [esc(x.name), x.n])}</div>`)}</div>`; }
+  // ---------- SEO: Google Search Console + page titles and descriptions ----------
+  let SEO_P = null, SEO_S = null, SEO_ERR = '', SEO_BUSY = false;
+  const seoLoad = (force) => { if (SEO_BUSY) return; SEO_BUSY = true; S.seoDays = S.seoDays || 28;
+    Promise.all([F.api('/seo/pages').then((r) => { SEO_P = r.pages; }), F.api('/seo/search?days=' + S.seoDays).then((r) => { SEO_S = r; SEO_ERR = ''; }).catch((e) => { SEO_S = { ready: true, failed: true }; SEO_ERR = e.message; })])
+      .catch((e) => { SEO_ERR = e.message; }).finally(() => { SEO_BUSY = false; if (S.view === 'seo' && root.isConnected) render(); }); };
+  const chg = (a, b, inv) => { if (b == null || !isFinite(b) || !b || a == null) return ''; const d = (a - b) / b * 100; if (!isFinite(d) || Math.abs(d) < 0.5) return '<span class="hint">no change</span>'; const good = inv ? d < 0 : d > 0; return `<span style="color:${good ? 'var(--ok, #5FD39B)' : 'var(--wa)'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(0)}%</span> <span class="hint">vs previous</span>`; };
+  const posFmt = (p) => (p == null ? '—' : p.toFixed(1));
+  const seoLen = (n, max) => `<span class="hint" style="${n > max ? 'color:var(--wa)' : ''}">${n} / ${max}</span>`;
+  function seoPageCard(pg) {
+    const t = pg.title || pg.defTitle, d = pg.desc || pg.defDesc, ed = S.seoEdit === pg.path;
+    const host = (location.hostname.replace(/^(admin|app|checkout|www)\./, '') || 'fundedsky.com');
+    const crumb = host + (pg.path === '/' ? '' : ' › ' + pg.path.slice(1));
+    const preview = `<div style="max-width:600px;font-family:Arial,sans-serif"><div style="font-size:12px;color:var(--mu)">${esc(crumb)}</div><div style="font-size:19px;line-height:1.3;color:#8AB4F8;margin:2px 0 3px">${esc(t.length > 60 ? t.slice(0, 59) + '…' : t)}</div><div style="font-size:13.5px;line-height:1.5;color:var(--tx)">${esc(d.length > 160 ? d.slice(0, 157) + '…' : d)}</div></div>`;
+    const head = `<div class="ch"><h3>${esc(pg.name)}</h3><span class="lab mono">${esc(pg.path)}</span><div class="r" style="display:flex;gap:8px;align-items:center">${pg.index ? '' : '<span class="b err plain">Hidden from Google</span>'}${pg.title || pg.desc ? '<span class="b plain">Edited</span>' : ''}${ed ? '' : `<button class="pill sm" data-act="seoEdit" data-k="${esc(pg.path)}">Edit</button>`}</div></div>`;
+    if (!ed) return `<div class="card m0" style="margin-bottom:12px">${head}<div class="cb">${preview}<div style="margin-top:8px;display:flex;gap:16px">${seoLen(t.length, 60)}<span class="hint">title</span>${seoLen(d.length, 160)}<span class="hint">description</span></div></div></div>`;
+    return `<div class="card m0" style="margin-bottom:12px">${head}<div class="cb">
+      <div class="fl"><label>Title <span data-cnt="t">${seoLen(t.length, 60)}</span></label><input data-seo="t" value="${esc(pg.title)}" placeholder="${esc(pg.defTitle)}" maxlength="120"></div>
+      <div class="fl" style="margin-top:10px"><label>Description <span data-cnt="d">${seoLen(d.length, 160)}</span></label><textarea data-seo="d" rows="3" maxlength="320" placeholder="${esc(pg.defDesc)}" style="width:100%">${esc(pg.desc)}</textarea></div>
+      <label class="il" style="margin-top:10px;gap:8px;display:flex;align-items:center"><input type="checkbox" data-seo="i" ${pg.index ? 'checked' : ''}> Show this page in Google</label>
+      <p class="hint" style="margin:8px 0 12px">Leave a box empty to use the default shown in grey. Google shows about 60 characters of a title and 160 of a description.</p>
+      <div style="display:flex;gap:8px"><button class="pill pri" data-act="seoSave" data-k="${esc(pg.path)}">Save</button><button class="pill" data-act="seoCancel">Cancel</button>${pg.title || pg.desc || !pg.index ? `<button class="pill" data-act="seoReset" data-k="${esc(pg.path)}">Use Defaults</button>` : ''}</div></div></div>`;
+  }
+  function vSeo() {
+    if (!SEO_P && !SEO_BUSY) seoLoad();
+    if (!SEO_P) return `${ph('SEO', 'How Funded Sky shows up on Google.')}<div class="card m0"><div class="cb"><p class="hint">Loading…</p></div></div>`;
+    const R = SEO_S || {};
+    let search;
+    if (R.ready === false) search = card('Google Search Console', 'Not connected', `<div class="cb"><p style="margin:0 0 8px">Connect Google Search Console to see what people search on Google to find you, how often you show up, how many click, and where you rank.</p><p class="hint" style="margin:0">Add it with the Google Search Console badge at the top of this board, or in ${XL('Settings', 'int', 'Settings › Integrations')}.</p></div>`);
+    else if (R.failed) search = card('Google Search Console', '', `<div class="cb"><p style="margin:0;color:var(--wa)">${esc(SEO_ERR)}</p></div>`);
+    else {
+      const T = R.total || {}, P = R.prev || {}; const mx = Math.max(1, ...(R.byDay || []).map((x) => x.clicks));
+      const bars = `<div style="display:flex;align-items:flex-end;gap:2px;height:120px">${(R.byDay || []).map((x) => `<div title="${x.d}: ${x.clicks} clicks, ${x.impressions} impressions" style="flex:1;height:${Math.max(2, x.clicks / mx * 100)}%;background:var(--sky);border-radius:2px 2px 0 0"></div>`).join('')}</div><div class="rowl hint" style="margin-top:6px"><span>${esc(R.from || '')}</span><span>${esc(R.to || '')}</span></div>`;
+      const tbl = (rows, first, fmt) => `<div class="tsc"><table class="t"><thead><tr><th>${first}</th><th class="num">Clicks</th><th class="num">Impressions</th><th class="num">Click Rate</th><th class="num">Position</th></tr></thead><tbody>${rows && rows.length ? rows.map((r) => `<tr><td>${fmt(r.key)}</td><td class="num">${num(r.clicks)}</td><td class="num">${num(r.impressions)}</td><td class="num">${pct(r.ctr * 100)}</td><td class="num">${posFmt(r.position)}</td></tr>`).join('') : '<tr><td colspan="5" class="empty">No data yet. Google needs a few days after a site is added.</td></tr>'}</tbody></table></div>`;
+      const sm = (R.sitemaps || []).map((m) => `<div class="rowl" style="padding:6px 0"><span class="mono" style="font-size:12px">${esc(m.path)}</span><span>${m.errors ? `<span class="b err plain">${m.errors} errors</span>` : m.pending ? '<span class="b plain">Pending</span>' : '<span class="b live">Read by Google</span>'} <span class="hint">${m.urls ? esc(m.urls) + ' pages · ' : ''}${m.downloaded ? 'last read ' + esc(String(m.downloaded).slice(0, 10)) : ''}</span></span></div>`).join('');
+      search = `<div class="fbar"><div class="seg">${[[7, '7 Days'], [28, '28 Days'], [90, '3 Months']].map(([k, l]) => `<button class="${(S.seoDays || 28) === k ? 'on' : ''}" data-act="seoDays" data-k="${k}">${l}</button>`).join('')}</div><span class="hint">Google Search Console · ${esc(R.property || '')} · data is 1 to 2 days behind</span></div>
+        ${tiles([['Clicks From Google', num(T.clicks || 0), chg(T.clicks, P.clicks)], ['Times Shown on Google', num(T.impressions || 0), chg(T.impressions, P.impressions)], ['Click Rate', pct((T.ctr || 0) * 100), chg(T.ctr, P.ctr)], ['Average Position', posFmt(T.position), chg(T.position, P.position, true)]])}
+        <div class="two wl" style="margin:14px 0">${card('Clicks per Day', `Last ${R.days} days`, `<div class="cb">${bars}</div>`)}${card('Sitemap', '', `<div class="cb">${sm || '<p class="hint" style="margin:0 0 10px">Google has not been sent the sitemap yet.</p>'}<button class="pill sm" data-act="seoSitemap" style="margin-top:8px">Send Sitemap to Google</button></div>`)}</div>
+        ${card('What People Search', 'Top searches that showed Funded Sky', tbl(R.queries, 'Search', (k) => `<b>${esc(k)}</b>`))}
+        <div class="two" style="margin-top:14px">${card('Top Pages on Google', '', tbl(R.pages, 'Page', (k) => `<span class="mono" style="font-size:12px">${esc(String(k).replace(/^https?:\/\/[^/]+/, '') || '/')}</span>`))}${card('Countries and Devices', 'Clicks', `<div class="cb">${hbars((R.countries || []).map((r) => [esc(String(r.key).toUpperCase()), r.clicks]), num)}<div style="height:10px"></div>${hbars((R.devices || []).map((r) => [esc(String(r.key).replace(/^./, (c) => c.toUpperCase())), r.clicks]), num)}</div>`)}</div>`;
+    }
+    return `${ph('SEO', 'How Funded Sky shows up on Google: searches, clicks and rankings, and the title and description of every public page.')}
+      ${search}
+      <h2 style="margin:26px 0 4px;font-size:17px">Page Titles and Descriptions</h2><p class="hint" style="margin:0 0 14px">What Google shows for each page, and the text used when a link is shared. Changes go live within a minute.</p>
+      ${SEO_P.map(seoPageCard).join('')}`;
+  }
+  root.addEventListener('input', (ev) => { const el = ev.target; if (!el.dataset || !el.dataset.seo || el.dataset.seo === 'i') return; const pg = (SEO_P || []).find((x) => x.path === S.seoEdit); if (!pg) return;
+    const v = el.value.trim() || (el.dataset.seo === 't' ? pg.defTitle : pg.defDesc); const c = root.querySelector(`[data-cnt="${el.dataset.seo}"]`); if (c) c.innerHTML = seoLen(v.length, el.dataset.seo === 't' ? 60 : 160); });
   // ---------- extension plumbing ----------
   const X = {
-    views: { live: vLive, alerts: vAlerts, mydash: vMyDash, forecast: vForecast, cash: vCash, liab: vLiab, unit: vUnit, segments: vSegments, churn: vChurn, attrib: vAttrib, promos: vPromos, styles: vStyles, market: vMarket, exps: vExps, pricing: vPricing, pages: vPages },
+    views: { seo: vSeo, live: vLive, alerts: vAlerts, mydash: vMyDash, forecast: vForecast, cash: vCash, liab: vLiab, unit: vUnit, segments: vSegments, churn: vChurn, attrib: vAttrib, promos: vPromos, styles: vStyles, market: vMarket, exps: vExps, pricing: vPricing, pages: vPages },
     click(a, el) { const id = el.dataset.id, k = el.dataset.k;
       switch (a) {
+        case 'seoEdit': S.seoEdit = k; return 1;
+        case 'seoCancel': S.seoEdit = null; return 1;
+        case 'seoDays': S.seoDays = +k; SEO_S = null; seoLoad(); return 1;
+        case 'seoSave': case 'seoReset': { const q = (x) => root.querySelector(`[data-seo="${x}"]`); const body = a === 'seoReset' ? { path: k, title: '', desc: '', index: true } : { path: k, title: q('t').value, desc: q('d').value, index: q('i').checked };
+          F.api('/seo/pages', body, 'PUT').then((r) => { SEO_P = r.pages; S.seoEdit = null; toast(a === 'seoReset' ? 'Back to the defaults' : 'Saved. Live within a minute'); render(); }).catch((x) => toast(x.message)); return 0; }
+        case 'seoSitemap': F.api('/seo/sitemap', {}).then((r) => { toast('Sent ' + r.url + ' to Google'); SEO_S = null; seoLoad(); }).catch((x) => toast(x.message)); return 0;
         case 'alLook': { const x = ALERTS.find((y) => y.id === id); x.st = 'looking'; x.who = ME; F.put('analytics.alerts', Object.assign({}, ALST, { [id]: { st: 'looking', who: ME } })).catch(() => {}); return 1; }
         case 'alDone': { const x = ALERTS.find((y) => y.id === id); x.st = 'resolved'; x.who = ME; F.put('analytics.alerts', Object.assign({}, ALST, { [id]: { st: 'resolved', who: ME } })).catch(() => {}); toast('Resolved'); return 1; }
         case 'alSens': SUM.sens = k; F.put('analytics.summary', SUM).catch(() => {}); toast(k === 'low' ? 'Only big changes will alert.' : k === 'high' ? 'Smaller changes will alert too.' : 'Normal sensitivity'); return 1;

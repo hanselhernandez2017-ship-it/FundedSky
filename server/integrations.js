@@ -28,6 +28,8 @@ const PROVIDERS = {
     fields: [['websiteId', 'Website ID', 'text'], ['tokenId', 'API Token Identifier (Settings > Workspace Settings > Advanced configuration)', 'text', ''], ['tokenKey', 'API Token Key', 'secret']] },
   posthog: { name: 'PostHog', cat: 'Analytics', role: 'Website tracking', desc: 'Visits, sources and checkout funnel. With a personal API key, Analytics shows who is on the site right now and what they are doing.', docs: 'https://posthog.com/docs/api/queries', main: 'projectKey',
     fields: [['projectKey', 'Project API Key (phc_…)', 'text'], ['host', 'Host', 'text', 'https://us.i.posthog.com'], ['projectId', 'Project ID (numbers, from PostHog project settings)', 'text', ''], ['personalKey', 'Personal API Key (phx_…, Query Read permission)', 'secret']] },
+  searchconsole: { name: 'Google Search Console', cat: 'Analytics', role: 'Search traffic', desc: 'What people search on Google to find the site: clicks, impressions, rankings and top pages, in Analytics > SEO.', docs: 'https://developers.google.com/webmaster-tools/v1/how-tos/authorizing', main: 'serviceKey',
+    fields: [['property', 'Property (as Search Console names it)', 'text', 'sc-domain:fundedsky.com'], ['serviceKey', 'Service Account Key (paste the whole .json file)', 'secret']] },
   slack: { name: 'Slack', cat: 'Alerts', role: 'Team alerts', desc: 'New orders, payout requests, breaches and tickets posted to a channel.', docs: 'https://api.slack.com/messaging/webhooks',
     fields: [['webhookUrl', 'Incoming Webhook URL', 'secret']] },
   discord: { name: 'Discord', cat: 'Alerts', role: 'Community announcements', desc: 'Payout announcements to your community channel.', docs: 'https://support.discord.com/hc/en-us/articles/228383668',
@@ -48,13 +50,15 @@ async function cfg(id) {
   return out;
 }
 async function on(id) { return !!(await cfg(id)); }
+// What the back office shows for a saved secret: the last 4 characters, or the account name of a saved Google key file
+const keyHint = (v) => { if (/^\s*\{/.test(v)) { try { const j = JSON.parse(v); if (j.client_email) return 'Saved key for ' + j.client_email; } catch (e) { /* not JSON */ } } return '••••' + v.slice(-4); };
 // Safe view for the back office: secrets masked
 async function list() {
   const rows = await load();
   return Object.entries(PROVIDERS).map(([id, p]) => {
     const r = rows[id] || { config: {}, enabled: false };
     return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '',
-      fields: p.fields.map(([k, label, type, def, opts]) => ({ k, label, type, opts: opts || null, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? '••••' + (dec(r.config[k]) || '').slice(-4) : '' })) };
+      fields: p.fields.map(([k, label, type, def, opts]) => ({ k, label, type, opts: opts || null, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? keyHint(dec(r.config[k]) || '') : '' })) };
   });
 }
 async function save(id, body, actor) {
@@ -146,6 +150,7 @@ const TESTS = {
     if (r.status === 401 || r.status === 403) throw new Error('Crisp rejected the API token. Generate a new one in Crisp > Settings > Workspace Settings > Advanced configuration.');
     if (!r.ok) throw new Error('Crisp returned ' + r.status);
     return 'Chat is on, and Support can answer chats. Add the Webhook Address below in Crisp > Settings > Website Settings > Advanced configuration > Web Hooks'; },
+  async searchconsole(c) { return require('./gsc').test(c); },
   async posthog(c) { if (!/^phc_/.test(c.projectKey)) throw new Error('Project keys start with phc_.');
     if (!c.personalKey) return 'Tracking is on. Add a personal API key and project ID to see live visitors in Analytics';
     if (!/^\d+$/.test(String(c.projectId || '').trim())) throw new Error('Tracking is on, but the project ID should be a number. Find it in PostHog > Settings > Project.');
