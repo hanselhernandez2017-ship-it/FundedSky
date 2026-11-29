@@ -28,37 +28,73 @@ function tplOf(C, key) {
   e.flow = flow.id; e.on = e.req || ((st.on || {})[key] !== false && !(st.paused || {})[flow.id]);
   return e;
 }
-// Email-safe version of the design's .em layout (dark).
+// Which header an email gets: its flow's kind, with a few emails that need a different emblem or colour
+const KIND_OF_FLOW = { signup: 'welcome', orders: 'receipt', abandon: 'checkout', progress: 'evaluation', breach: 'closed', funded: 'funded', payouts: 'payouts', billing: 'billing', security: 'security', rules: 'rules', platforms: 'platforms', affiliates: 'affiliates', support: 'support', marketing: 'news', competitions: 'competitions' };
+const KIND_OF_MAIL = { confirm: 'security', ready: 'evaluation', firstday: 'evaluation', payfail: 'payissue', refund: 'receipt', dailywarn: 'risk', ddwarn: 'risk', consistency: 'risk', inactive2: 'risk', resetoffer: 'evaluation', winback: 'evaluation', resetdone: 'receipt', passed: 'milestone', certificate: 'milestone', kyc: 'verify', kycok: 'verify', kycmore: 'verify', kycno: 'verify', fbreach: 'closed', paycert: 'milestone', payhold: 'payissue', paydeny: 'payissue', renewfail1: 'billwarn', renewfail2: 'billwarn', renewpause: 'billwarn', cardexp: 'billwarn', renewok: 'receipt', newlogin: 'login', review: 'risk', strategy: 'risk', suspended: 'closed', banned: 'closed', news: 'risk', outage: 'risk' };
+const KIND_LABEL = { security: 'Security', login: 'Security', welcome: 'Welcome', receipt: 'Receipt', billing: 'Billing', billwarn: 'Billing', checkout: 'Checkout', evaluation: 'Evaluation', risk: 'Risk Alert', closed: 'Account Closed', funded: 'Funded', milestone: 'Milestone', verify: 'Verification', payouts: 'Payouts', payissue: 'Payouts', rules: 'Rules', platforms: 'Platforms', affiliates: 'Affiliates', support: 'Support', news: 'News', competitions: 'Competitions' };
+const kindOf = (e) => KIND_OF_MAIL[e.id] || KIND_OF_FLOW[e.flow] || (e.mk ? 'news' : 'welcome');
+// Email layout: a light page that dark-mode mail apps switch to dark (the classes below), a header image for the kind of email,
+// then the email's own parts. Everything is inline-styled tables so Gmail and Outlook draw it the same.
 function render(e, vars, brand) {
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : ''));
   const fe = (t) => esc(f(t));
-  const C = { bg: '#08080A', card: '#0B0B0D', ln: '#26262A', ln2: '#1C1C20', p2: '#111113', tx: '#F4F2F1', t2: '#D4CFCD', mu: '#9C9693', fa: '#6E6A67', sky: '#7CC4FF' };
-  const font = "font-family:'Mona Sans',-apple-system,'Segoe UI',Helvetica,Arial,sans-serif";
+  const C = { page: '#F2F4F7', card: '#FFFFFF', ink: '#101216', soft: '#2B2E34', mu: '#5E636C', ln: '#E4E7EB', panel: '#F6F7F9', acc: '#0F66BA', ok: '#0A7245' };
+  const font = "font-family:'Mona Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
+  const mono = "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
+  const base = require('./auth').BASE();
+  const kind = kindOf(e); const label = KIND_LABEL[kind] || 'Funded Sky';
   const rows = (e.r || []).map(([k, v]) => [f(k), f(v)]).filter(([, v]) => v.trim());
-  const paras = [].concat(e.b || []).filter(Boolean);
-  const pg = e.pg ? (() => { const [l, v, m, cap] = e.pg; const pct = Math.min(100, (+f(v) || 0) / (+f(m) || 1) * 100); return `<div style="border:1px solid ${C.ln};border-radius:10px;background:${C.p2};padding:14px;margin:4px 0 18px"><table width="100%" cellpadding="0" cellspacing="0" style="font-size:13px;margin-bottom:10px"><tr><td style="color:${C.mu}">${fe(l)}</td><td align="right" style="font-weight:600;color:${C.tx}">${fe(vars.progress || '')}</td></tr></table><div style="height:8px;border-radius:4px;background:${C.ln};overflow:hidden"><div style="height:8px;width:${pct.toFixed(0)}%;background:${C.sky};border-radius:4px"></div></div><div style="font-size:12px;color:${C.fa};margin-top:8px">${fe(cap)}</div></div>`; })() : '';
+  const paras = [].concat(e.b || []).filter((p) => f(p).trim());
+  const P = (html) => `<p class="x-soft" style="margin:0 0 16px;font-size:15.5px;line-height:1.65;color:${C.soft}">${html}</p>`;
+  const linkify = (s) => s.replace(/\n/g, '<br>').replace(/https?:\/\/[^\s<&"]+[^\s<&".,)]/g, (u) => `<a href="${u}" style="color:${C.acc}">${u}</a>`);
+  // an alert (warning or problem) as a callout with a round mark
+  const al = e.al ? (() => { const bad = e.al[0] === 'bad'; const tone = bad ? ['#FDF0F1', '#F3C4CA', '#C02A3B'] : ['#FFF7EA', '#F2D9A9', '#C27C0E'];
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="x-${bad ? 'bad' : 'warn'}" style="margin:2px 0 18px;border-radius:12px;background:${tone[0]};border:1px solid ${tone[1]};border-collapse:separate"><tr><td width="46" valign="top" style="padding:16px 0 16px 16px"><div style="width:28px;height:28px;line-height:28px;border-radius:14px;background:${tone[2]};color:#fff;text-align:center;font-weight:700;font-size:16px">!</div></td><td class="x-ink" style="padding:16px 18px 16px 8px;font-size:14.5px;line-height:1.6;color:${C.ink}">${fe(e.al[1])}</td></tr></table>`; })() : '';
+  // a short code: one box per character; anything longer stays one box
+  const code = e.c ? (() => { const c = f(e.c).trim(); if (/^[A-Za-z0-9]{4,8}$/.test(c)) return `<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:6px auto 8px;border-collapse:separate;border-spacing:7px 0"><tr>${c.split('').map((d) => `<td class="x-panel x-ink" width="48" height="60" align="center" style="width:48px;height:60px;border-radius:10px;background:${C.panel};border:1px solid ${C.ln};${mono};font-size:28px;font-weight:600;color:${C.ink}">${esc(d)}</td>`).join('')}</tr></table>${e.id === 'confirm' ? `<p class="x-mu" style="margin:0 0 22px;text-align:center;font-size:13px;color:${C.mu}">Expires in 30 minutes</p>` : '<div style="height:18px"></div>'}`;
+    return `<div class="x-panel x-ink" style="margin:4px 0 20px;padding:18px;border-radius:12px;background:${C.panel};border:1px solid ${C.ln};text-align:center;${mono};font-size:22px;font-weight:600;letter-spacing:.08em;color:${C.ink}">${esc(c)}</div>`; })() : '';
+  // progress toward a number (the profit target)
+  const pg = e.pg ? (() => { const [l, v, m, cap] = e.pg; const pct = Math.max(0, Math.min(100, (+f(v) || 0) / (+f(m) || 1) * 100));
+    return `<div class="x-panel" style="margin:2px 0 20px;padding:20px 22px;border-radius:14px;background:${C.panel};border:1px solid ${C.ln}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="x-mu" style="font-size:13px;color:${C.mu}">${fe(l)}</td><td align="right" class="x-acc" style="font-size:13px;font-weight:600;color:${C.acc}">${pct.toFixed(0)}%</td></tr></table>
+<div class="x-ink" style="margin:8px 0 14px;font-size:26px;line-height:1.15;font-weight:600;letter-spacing:-.02em;color:${C.ink}">${fe(cap)}</div>
+<div class="x-track" style="height:10px;border-radius:5px;background:${C.ln};overflow:hidden"><div style="height:10px;width:${pct.toFixed(0)}%;border-radius:5px;background:#4C9BE8;background-image:linear-gradient(90deg,#4C9BE8,#7CC4FF)"></div></div></div>`; })() : '';
+  // facts: login details in a dark card, everything else as a statement with the total stressed
+  const creds = rows.some(([k]) => /^(username|password|server|login)$/i.test(k));
+  const facts = !rows.length ? '' : creds
+    ? `<div style="margin:2px 0 22px;border-radius:14px;background:#0B0F17;padding:12px 20px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows.map(([k, v]) => `<tr><td style="padding:8px 0;font-size:13.5px;color:#8C96A6">${esc(k)}</td><td align="right" style="padding:8px 0;${mono};font-size:14px;font-weight:500;color:#E6EAF0">${esc(v)}</td></tr>`).join('')}</table></div>`
+    : (() => { const ti = rows.findIndex(([k]) => /^total/i.test(k));
+      return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="x-line" style="margin:2px 0 22px;border:1px solid ${C.ln};border-radius:14px;border-collapse:separate;overflow:hidden">${rows.map(([k, v], i) => { const tot = i === ti; const bd = i < rows.length - 1 ? `border-bottom:1px solid ${C.ln};` : '';
+        return `<tr><td class="x-${tot ? 'ink' : 'mu'} x-line" style="padding:${tot ? 16 : 13}px 20px;${bd}font-size:14.5px;${tot ? 'font-weight:650;' : ''}color:${tot ? C.ink : C.mu}">${esc(k)}</td><td align="right" class="x-ink x-line" style="padding:${tot ? 16 : 13}px 20px;${bd}font-size:${tot ? 19 : 14.5}px;font-weight:${tot ? 650 : 600};color:${C.ink}">${esc(v)}</td></tr>`; }).join('')}</table>`; })();
   const steps = (e.st || []).filter(([t]) => f(t).trim()); // a step whose title fills to nothing is left out (an optional step, like the activation fee)
-  const al = e.al ? `<div style="border:1px solid ${e.al[0] === 'bad' ? 'rgba(242,119,127,.42)' : 'rgba(242,196,109,.4)'};background:${e.al[0] === 'bad' ? 'rgba(242,119,127,.08)' : 'rgba(242,196,109,.08)'};border-radius:10px;padding:12px 14px;font-size:13.5px;line-height:1.55;color:${C.tx};margin:0 0 16px">${fe(e.al[1])}</div>` : '';
+  const stepsH = steps.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px">${steps.map(([t, d], i) => `<tr><td width="44" valign="top" style="padding:0 0 18px"><div class="x-stepn" style="width:28px;height:28px;line-height:28px;border-radius:14px;background:${C.ink};color:#fff;text-align:center;font-size:13px;font-weight:600">${i + 1}</div></td><td valign="top" style="padding:3px 0 18px"><div class="x-ink" style="font-size:15px;font-weight:600;color:${C.ink}">${fe(t)}</div><div class="x-mu" style="margin-top:3px;font-size:14px;line-height:1.55;color:${C.mu}">${fe(d)}</div></td></tr>`).join('')}</table>` : '';
   const url = vars.url || '';
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="dark"><title>${fe(e.s)}</title></head><body style="margin:0;background:${C.bg};${font}">
-<div style="display:none;max-height:0;overflow:hidden">${fe(e.p)}</div>
-<div style="background:${C.bg};padding:32px 12px"><div style="max-width:600px;margin:0 auto;background:${C.card};border:1px solid ${C.ln};border-radius:12px;color:${C.tx};overflow:hidden">
-<table width="100%" cellpadding="0" cellspacing="0"><tr><td style="padding:22px 26px 10px"><span style="font-weight:700;font-size:19px;letter-spacing:-.045em;color:${C.tx}">fundedsky</span> <span style="background:${C.sky};color:#08080A;font-weight:600;font-size:13px;padding:2px 6px 3px;border-radius:4px">futures</span></td><td align="right" style="padding:22px 26px 10px;font-size:12.5px;color:${C.mu}">${esc(DEFS.GROUP_LABEL[e.flow] || 'Funded Sky')}</td></tr></table>
-<div style="padding:16px 26px 28px">
-${e.e ? `<div style="font-size:13px;color:${C.mu};margin-bottom:8px">${fe(e.e)}</div>` : ''}
-<h1 style="margin:0 0 16px;font-size:26px;line-height:1.18;letter-spacing:-.025em;font-weight:600;color:${C.tx}">${fe(e.h)}${e.a ? ` <span style="color:${C.sky}">${fe(e.a)}</span>` : ''}</h1>
-${al}${paras.filter((p) => f(p).trim()).map((p) => `<p style="margin:0 0 14px;font-size:14.5px;line-height:1.6;color:${C.t2}">${fe(p).replace(/\n/g, '<br>').replace(/https?:\/\/[^\s<&"]+[^\s<&".,)]/g, (u) => `<a href="${u}" style="color:${C.sky}">${u}</a>`)}</p>`).join('')}
-${e.c ? `<div style="font-family:ui-monospace,Menlo,monospace;font-size:30px;font-weight:600;letter-spacing:.2em;text-align:center;padding:18px 0;border:1px solid ${C.ln};border-radius:10px;background:${C.p2};margin:4px 0 16px;color:${C.tx}">${fe(e.c)}</div>` : ''}
-${pg}
-${rows.length ? `<table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.ln};border-radius:10px;margin:4px 0 18px;background:${C.p2};border-collapse:separate">${rows.map(([k, v], i) => `<tr><td style="padding:10px 14px;font-size:13.5px;color:${C.mu};${i < rows.length - 1 ? `border-bottom:1px solid ${C.ln2}` : ''}">${esc(k)}</td><td align="right" style="padding:10px 14px;font-size:13.5px;font-weight:600;color:${C.tx};${i < rows.length - 1 ? `border-bottom:1px solid ${C.ln2}` : ''}">${esc(v)}</td></tr>`).join('')}</table>` : ''}
-${steps.length ? `<div style="margin:4px 0 18px">${steps.map(([t, d], i) => `<table width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid ${C.ln2};${i === steps.length - 1 ? `border-bottom:1px solid ${C.ln2};` : ''}"><tr><td width="38" valign="top" style="padding:14px 0"><div style="width:24px;height:24px;line-height:24px;border-radius:12px;border:1px solid #3A3A40;text-align:center;font-size:12px;font-weight:600;color:${C.tx}">${i + 1}</div></td><td style="padding:14px 0"><div style="font-size:14.5px;font-weight:600;line-height:24px;color:${C.tx}">${fe(t)}</div><div style="margin-top:2px;font-size:13.5px;color:${C.mu};line-height:1.5">${fe(d)}</div></td></tr></table>`).join('')}</div>` : ''}
-${e.cta ? `<div style="margin:8px 0 4px"><a href="${esc(url)}" style="display:inline-block;line-height:44px;padding:0 22px;border-radius:999px;background:#fff;color:#111113;font-weight:600;font-size:14.5px;text-decoration:none">${fe(e.cta)}</a></div>` : ''}
-${e.n2 ? `<div style="font-size:12.5px;color:${C.fa};line-height:1.5;margin-top:16px">${fe(e.n2)}</div>` : ''}
-</div>
-<div style="border-top:1px solid ${C.ln2};padding:18px 26px 22px;font-size:11.5px;color:${C.fa};line-height:1.6">
-<div style="margin-bottom:6px">${e.mk ? `<a href="${esc(vars.unsub || '')}" style="color:${C.fa}">Unsubscribe</a> · <a href="${esc(vars.prefs || '')}" style="color:${C.fa}">Email Preferences</a>` : "You're getting this because you have a Funded Sky account. It's about your account, so it can't be turned off."}</div>
-<div style="margin-bottom:6px">${[brand.name || 'Funded Sky', brand.address, brand.support].filter((x) => x && !/^\[/.test(x)).map(esc).join(' · ')}</div><div>${esc(brand.legal)}</div></div>
-</div></div></body></html>`;
+  const cta = e.cta ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 6px"><tr><td class="x-btn" style="border-radius:10px;background:${C.ink}"><a href="${esc(url)}" class="x-btnt" style="display:inline-block;padding:0 26px;line-height:50px;font-size:15px;font-weight:650;color:#FFFFFF;text-decoration:none;border-radius:10px">${fe(e.cta)}</a></td></tr></table>` : '';
+  const support = brand.support && !/^\[/.test(brand.support) ? brand.support : 'support@fundedsky.com';
+  const flink = (href, t) => `<a href="${esc(href)}" class="x-soft" style="color:${C.soft};text-decoration:none;font-weight:600">${t}</a>`;
+  const css = `:root{color-scheme:light dark;supported-color-schemes:light dark}
+@media (prefers-color-scheme:dark){.x-page{background:#08080A!important}.x-card{background:#111113!important;border-color:#26262A!important}.x-ink{color:#F4F2F1!important}.x-soft{color:#D4CFCD!important}.x-mu{color:#9C9693!important}.x-acc{color:#7CC4FF!important}.x-panel{background:#18181A!important;border-color:#26262A!important}.x-line{border-color:#26262A!important}.x-track{background:#26262A!important}.x-warn{background:#1E1A12!important;border-color:#5C4A22!important}.x-bad{background:#211315!important;border-color:#5E2A31!important}.x-btn{background:#F4F2F1!important}.x-btnt{color:#08080A!important}.x-stepn{background:#F4F2F1!important;color:#08080A!important}.x-rule{border-color:#26262A!important}}
+[data-ogsc] .x-ink{color:#F4F2F1!important}[data-ogsc] .x-soft{color:#D4CFCD!important}[data-ogsc] .x-mu{color:#9C9693!important}
+@media (max-width:620px){.x-pad{padding-left:24px!important;padding-right:24px!important}.x-h1{font-size:24px!important}}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${fe(e.s)}</title><style>${css}</style></head><body class="x-page" style="margin:0;padding:0;background:${C.page};${font}">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">${fe(e.p)}&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="x-page" style="background:${C.page}"><tr><td align="center" style="padding:28px 12px 36px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px">
+<tr><td class="x-card" style="background:${C.card};border:1px solid ${C.ln};border-radius:16px;overflow:hidden">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td bgcolor="#0A1426" style="background:#0A1426;border-radius:15px 15px 0 0;line-height:0;font-size:0"><img src="${esc(base)}/static/mail/mailh-${kind}.jpg" width="600" alt="Funded Sky · ${esc(label)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;border-radius:15px 15px 0 0;color:#F4F2F1;font-size:16px;line-height:1.4"></td></tr></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="x-pad" style="padding:34px 40px 8px">
+<h1 class="x-ink x-h1" style="margin:0 0 14px;font-size:28px;line-height:1.18;font-weight:650;letter-spacing:-.02em;color:${C.ink}">${fe(e.h)}${e.a ? ' ' + fe(e.a) : ''}</h1>
+${al}${paras.map((p) => P(linkify(fe(p)))).join('')}${code}${pg}${facts}${stepsH}${cta}
+${e.n2 ? `<p class="x-mu" style="margin:18px 0 0;font-size:13px;line-height:1.55;color:${C.mu}">${fe(e.n2)}</p>` : ''}
+<div class="x-rule" style="margin:30px 0 0;padding:22px 0 28px;border-top:1px solid ${C.ln}"><div class="x-soft" style="font-size:14.5px;color:${C.soft}">The Funded Sky team</div><div class="x-mu" style="margin-top:4px;font-size:13.5px;line-height:1.55;color:${C.mu}">Questions? Write to <a href="mailto:${esc(support)}" class="x-acc" style="color:${C.acc};text-decoration:none;font-weight:600">${esc(support)}</a> or chat with us from your dashboard.</div></div>
+</td></tr></table>
+</td></tr>
+<tr><td align="center" class="x-mu" style="padding:26px 12px 0;font-size:12px;line-height:1.6;color:${C.mu}">
+<div style="margin-bottom:12px"><span class="x-soft" style="font-weight:700;font-size:15px;letter-spacing:-.045em;color:${C.soft}">fundedsky</span> <span style="background:#7CC4FF;color:#08080A;font-weight:600;font-size:10.5px;padding:1px 5px 2px;border-radius:3px">futures</span></div>
+<div style="margin-bottom:10px">${flink(base + '/app', 'Dashboard')} &nbsp;·&nbsp; ${flink(base + '/rules', 'Rules')} &nbsp;·&nbsp; ${flink(base + '/faq', 'FAQ')} &nbsp;·&nbsp; ${flink('mailto:' + support, 'Support')}</div>
+<div style="margin-bottom:6px">${e.mk ? `You're getting this because you opted in to offers. <a href="${esc(vars.unsub || '')}" class="x-mu" style="color:${C.mu}">Unsubscribe</a> · <a href="${esc(vars.prefs || '')}" class="x-mu" style="color:${C.mu}">Email preferences</a>` : "You're getting this because you have a Funded Sky account. Account emails can't be turned off."}</div>
+<div style="margin-bottom:6px">${[brand.name || 'Funded Sky', brand.address].filter((x) => x && !/^\[/.test(x)).map(esc).join(' · ')}</div><div>${esc(brand.legal)}</div>
+</td></tr></table>
+</td></tr></table></body></html>`;
 }
 function text(e, vars) {
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : ''));
