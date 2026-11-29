@@ -450,8 +450,10 @@ app.get('/leaderboard', async (req, res, next) => {
 });
 // Public pages for search engines and Crisp's AI agent crawler (the home page is drawn in the browser, so these list what to read)
 const SITE_PAGES = ['/', '/faq', '/rules', '/terms', '/privacy', '/refund-policy', '/checkout', '/leaderboard', '/status'];
-app.get('/sitemap.xml', (req, res) => { const b = require('./auth').BASE(); res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + SITE_PAGES.map((p) => `<url><loc>${b}${p === '/' ? '/' : p}</loc></url>`).join('') + '</urlset>\n'); });
-app.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`User-agent: *\nDisallow: /app\nDisallow: /admin\nDisallow: /api/\nSitemap: ${require('./auth').BASE()}/sitemap.xml\n`));
+// Addresses use the host that was asked for (fundedsky.com), not PUBLIC_URL, so a crawler keeps them as the same site
+const siteOf = (req) => (/^[a-z0-9.-]+(:\d+)?$/i.test(req.get('host') || '') ? req.protocol + '://' + req.get('host').replace(/^www\./, '') : require('./auth').BASE());
+app.get('/sitemap.xml', (req, res) => { const b = siteOf(req); res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + SITE_PAGES.map((p) => `<url><loc>${b}${p === '/' ? '/' : p}</loc></url>`).join('') + '</urlset>\n'); });
+app.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`User-agent: *\nDisallow: /app\nDisallow: /admin\nDisallow: /api/\nSitemap: ${siteOf(req)}/sitemap.xml\n`));
 app.get('/logout', safe(async (req, res) => { await auth.logout(req, res); const n = String(req.query.next || '/login'); res.redirect(/^\/(?![\/\\])/.test(n) && !/[\u0000-\u001f\\]/.test(n) ? n : '/login'); }));
 app.get('/forgot-password', (req, res) => themed('forgot.html')(req, res));
 app.get('/reset-password', (req, res) => themed('reset-password.html')(req, res));
