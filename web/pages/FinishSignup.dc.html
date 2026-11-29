@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Funded Sky: Finish Setting Up</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..800&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#08080A}
+a{color:#7CC4FF}a:hover{color:#A9D8FF}
+.fs-auth{display:grid;grid-template-columns:minmax(0,46fr) minmax(0,54fr);min-height:100vh;background:#08080A}
+.fs-auth.wide{grid-template-columns:minmax(0,54fr) minmax(0,46fr)}
+#dc-root{min-width:0}
+.au{min-height:100vh;display:flex;flex-direction:column;padding:28px 56px 32px;box-sizing:border-box;background:#08080A;color:#F4F2F1;font-family:'Mona Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.au-top{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.au-logo{display:inline-flex;align-items:center;gap:6px;text-decoration:none;min-height:44px}
+.au-logo b{font-weight:700;font-size:22px;letter-spacing:-.045em;color:#F4F2F1;line-height:1}
+.au-logo i{font-style:normal;background:rgb(124 196 255);color:rgb(8 8 10);font-weight:600;font-size:15px;letter-spacing:-.01em;padding:2px 6px 3px;border-radius:4px;line-height:1}
+.au-wrap{flex:1;display:flex;flex-direction:column;justify-content:center;width:100%;max-width:400px;margin:0 auto;padding:48px 0 24px;box-sizing:border-box}
+.au-wrap.w{max-width:480px}
+.au-h1{margin:0;font-size:36px;line-height:1.1;font-weight:650;font-stretch:108%;letter-spacing:-.03em}
+.au-lead{margin:10px 0 28px;font-size:16px;line-height:1.55;color:#D4CFCD}
+.au-lead b{color:#F4F2F1;font-weight:600}
+.au-ic{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;margin-bottom:22px;flex:none}
+.au-ic.acc{background:rgba(124,196,255,.12);color:#7CC4FF}.au-ic.ok{background:rgba(95,211,155,.12);color:#5FD39B}.au-ic.warn{background:rgba(242,196,109,.12);color:#F2C46D}.au-ic.err{background:rgba(242,119,127,.12);color:#F2777F}
+.au-form{display:flex;flex-direction:column;gap:16px;margin:0}
+.au-f{display:flex;flex-direction:column;gap:7px;min-width:0}
+.au-lb{font-size:14px;font-weight:550;color:#D4CFCD}
+.au-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.fs-in{width:100%;min-width:0;height:48px;box-sizing:border-box;padding:0 14px;border:1px solid #26262A;border-radius:10px;background:#111113;color:#F4F2F1;font:400 15.5px 'Mona Sans',system-ui,sans-serif;outline:none;transition:border-color .15s,box-shadow .15s}
+.fs-in::placeholder{color:#9C9693}
+.fs-in:hover{border-color:#3A3A40}
+.fs-in:focus{border-color:#7CC4FF;box-shadow:0 0 0 3px rgba(124,196,255,.18)}
+.fs-in[aria-invalid="true"]{border-color:#F2777F}
+.au-code{height:56px;font:500 24px 'Geist Mono',ui-monospace,monospace;letter-spacing:.35em;text-align:center}
+.au-pw{position:relative}.au-pw .fs-in{padding-right:70px}
+.au-show{position:absolute;right:6px;top:6px;height:36px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:#9C9693;font:550 13.5px 'Mona Sans',system-ui;cursor:pointer}
+.au-btn{height:50px;width:100%;border:0;border-radius:10px;background:#FFFFFF;color:#111113;font:650 15.5px 'Mona Sans',system-ui;cursor:pointer;display:flex;align-items:center;justify-content:center;text-decoration:none;transition:opacity .15s}
+.au-btn:hover{color:#111113;opacity:.92}
+.au-btn[disabled]{opacity:.6;cursor:default}
+.au-btn2{height:48px;width:100%;border:1px solid #26262A;border-radius:10px;background:#111113;color:#F4F2F1;font:600 15px 'Mona Sans',system-ui;cursor:pointer;display:flex;align-items:center;justify-content:center;text-decoration:none;transition:border-color .15s}
+.au-btn2:hover{border-color:#3A3A40;color:#F4F2F1}
+.au-link{background:transparent;border:0;padding:0;color:#7CC4FF;font:inherit;font-weight:550;cursor:pointer;text-decoration:none}
+.au-link:hover{text-decoration:underline}
+.au-note{margin:2px 0 0;text-align:center;font-size:14.5px;line-height:1.5;color:#9C9693}
+.au-err{font-size:13px;line-height:1.4;color:#F2777F}
+.au-hint{font-size:13px;line-height:1.45;color:#9C9693}
+.au-alert{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:10px;font-size:14px;line-height:1.5;color:#F4F2F1;background:rgba(242,119,127,.10);border:1px solid #F2777F}
+.au-alert svg{flex:none;margin-top:2px;color:#F2777F}
+.au-alert.info{background:rgba(124,196,255,.10);border-color:#7CC4FF}.au-alert.info svg{color:#7CC4FF}
+.au-alert.ok{background:rgba(95,211,155,.10);border-color:#5FD39B}.au-alert.ok svg{color:#5FD39B}
+.au-foot{display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px;color:#9C9693}
+.au-foot a{color:#9C9693;text-decoration:none}.au-foot a:hover{color:#F4F2F1}
+.au-or{display:flex;align-items:center;gap:12px;font-size:13px;color:#9C9693}.au-or::before,.au-or::after{content:"";flex:1;height:1px;background:#26262A}
+.au-g{gap:10px}
+.au-gacc{display:flex;align-items:center;gap:12px;padding:10px 14px;border:1px solid #26262A;border-radius:12px;background:#111113}
+.au-gacc img,.au-gini{width:36px;height:36px;border-radius:18px;flex:none;object-fit:cover}
+.au-gini{display:grid;place-items:center;background:rgba(124,196,255,.14);color:#7CC4FF;font-weight:650;font-size:15px}
+.au-gtx{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.au-gem{font-size:15px;font-weight:550;color:#F4F2F1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.au-chk{display:flex;align-items:flex-start;gap:12px;font-size:14.5px;line-height:1.45;color:#D4CFCD;cursor:pointer;padding:4px 0}
+.fs-check{appearance:none;-webkit-appearance:none;width:20px;height:20px;margin:0;flex:none;border:1.5px solid #3A3A40;border-radius:5px;background:#08080A;display:inline-grid;place-content:center;cursor:pointer;transition:background .15s,border-color .15s}
+.fs-check::before{content:"";width:11px;height:11px;background:#08080A;clip-path:polygon(12% 50%,0 63%,40% 100%,100% 22%,87% 10%,40% 74%);transform:scale(0);transition:transform .12s}
+.fs-check:hover{border-color:#7CC4FF}
+.fs-check:checked{background:#7CC4FF;border-color:#7CC4FF}
+.fs-check:checked::before{transform:scale(1)}
+.au-meter{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:2px}
+.au-meter span{height:4px;border-radius:2px;transition:background .2s}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #7CC4FF;outline-offset:2px}
+@media (max-width:900px){
+.fs-auth,.fs-auth.wide{grid-template-columns:minmax(0,1fr)}
+.au{padding:12px 20px 28px}
+.au-top{justify-content:center}
+.au-wrap{justify-content:flex-start;padding:28px 0 24px}
+.au-h1{font-size:30px;text-align:center}
+.au-lead{text-align:center;margin-left:auto;margin-right:auto;max-width:330px}
+.au-ic{margin-left:auto;margin-right:auto}
+.fs-in{font-size:16px}
+}
+</style>
+</helmet>
+<div class="au">
+<div class="au-top"><a class="au-logo" href="/" aria-label="Funded Sky home"><b>fundedsky</b><i>futures</i></a></div>
+<div class="au-wrap">
+<sc-if value="{{ loading }}" hint-placeholder-val="{{ false }}"><p class="au-lead" role="status">Loading…</p></sc-if>
+<sc-if value="{{ gone }}" hint-placeholder-val="{{ false }}">
+<span class="au-ic warn" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span>
+<h1 class="au-h1">This sign-up timed out.</h1>
+<p class="au-lead">For your security, a Google sign-up has to be finished within 30 minutes. Start again and it only takes a moment.</p>
+<div class="au-form"><a class="au-btn2 au-g" href="/api/auth/google/start"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"></path><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"></path><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"></path><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"></path></svg><span>Continue with Google</span></a><a class="au-btn" href="/signup">Sign Up with Email</a></div>
+</sc-if>
+<sc-if value="{{ ready }}" hint-placeholder-val="{{ true }}">
+<h1 class="au-h1">Finish setting up.</h1>
+<p class="au-lead">Google gave us your name and email. We need a few more details to open your account.</p>
+<form class="au-form" onSubmit="{{ submitForm }}">
+<div class="au-gacc"><sc-if value="{{ hasPic }}" hint-placeholder-val="{{ false }}"><img src="{{ picture }}" alt="" width="36" height="36" referrerpolicy="no-referrer"></sc-if><sc-if value="{{ noPic }}" hint-placeholder-val="{{ true }}"><span class="au-gini" aria-hidden="true">{{ initial }}</span></sc-if><span class="au-gtx"><span class="au-gem">{{ email }}</span><span class="au-hint">Signed in with Google</span></span><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"></path><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"></path><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"></path><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"></path></svg></div>
+<sc-if value="{{ err }}" hint-placeholder-val="{{ false }}"><div role="alert" class="au-alert "><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg><span>{{ err }}</span></div></sc-if>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;">
+<div class="au-f"><label for="first" class="au-lb">First name</label><input id="first" class="fs-in" type="text" autocomplete="given-name" value="{{ first }}" onChange="{{ setFirst }}" aria-invalid="{{ firstBad }}"><sc-if value="{{ firstBad }}" hint-placeholder-val="{{ false }}"><span class="au-err">Required.</span></sc-if></div>
+<div class="au-f"><label for="last" class="au-lb">Last name</label><input id="last" class="fs-in" type="text" autocomplete="family-name" value="{{ last }}" onChange="{{ setLast }}" aria-invalid="{{ lastBad }}"><sc-if value="{{ lastBad }}" hint-placeholder-val="{{ false }}"><span class="au-err">Required.</span></sc-if></div>
+</div>
+<div class="au-f"><label for="country" class="au-lb">Country of residence</label><select id="country" class="fs-in" autocomplete="country-name" onChange="{{ setCountry }}"><sc-for list="{{ countries }}" as="c" hint-placeholder-count="3"><option value="{{ c.n }}" selected="{{ c.sel }}">{{ c.n }}</option></sc-for></select></div>
+<div class="au-f"><label for="phone" class="au-lb">Phone</label><div style="display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 8px;"><select id="dial" class="fs-in" aria-label="Country code" onChange="{{ setDial }}"><sc-for list="{{ dials }}" as="d" hint-placeholder-count="3"><option value="{{ d.v }}" selected="{{ d.sel }}" title="{{ d.title }}">{{ d.label }}</option></sc-for></select><input id="phone" class="fs-in" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="{{ phoneHint }}" value="{{ phone }}" onChange="{{ setPhone }}" aria-invalid="{{ phoneBad }}" aria-describedby="phone-note"></div><sc-if value="{{ phoneBad }}" hint-placeholder-val="{{ false }}"><span class="au-err">Enter a valid phone number for {{ dialName }}.</span></sc-if><span id="phone-note" class="au-hint">Only for account security and urgent notices about your accounts. Never shared.</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px;">
+<label class="au-chk"><input type="checkbox" class="fs-check" checked="{{ agreed }}" onChange="{{ toggleAgree }}"><span>I agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>, and I'm 18 or older.</span></label>
+<sc-if value="{{ agreeBad }}" hint-placeholder-val="{{ false }}"><span class="au-err" style="padding-left: 32px;">Please accept to continue.</span></sc-if>
+<label class="au-chk"><input type="checkbox" class="fs-check" checked="{{ offers }}" onChange="{{ toggleOffers }}"><span>Send me product updates and offers</span></label>
+</div>
+<button type="submit" class="au-btn" disabled="{{ busy }}">{{ cta }}</button>
+<p class="au-note">Not you? <a href="/signup" style="font-weight: 550; text-decoration: none;">Use a different account</a></p>
+</form>
+</sc-if>
+</div>
+<div class="au-foot"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><span>Your details are encrypted</span><span aria-hidden="true">·</span><a href="/privacy">Privacy</a></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"mobileLinks":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1000}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { loading: true, gone: false, pw: '', show: false, email: '', picture: '', first: '', last: '', country: 'United States', dial: 'US', dialTouched: false, phone: '', offers: false, agreed: false, submitted: false, busy: false, err: '' }; }
+  componentDidMount() { DC.api('/api/auth/google/pending').then((r) => { if (!r || !r.ok) return this.setState({ loading: false, gone: true }); this.setState({ loading: false, email: r.email, picture: r.picture || '', first: r.first || '', last: r.last || '' }); }).catch(() => this.setState({ loading: false, gone: true })); }
+  async submit() {
+    this.setState({ submitted: true });
+    const v = this.renderVals(); if (!v.valid || this.state.busy) return;
+    const st = this.state; this.setState({ busy: true, err: '' });
+    try { const r = await DC.api('/api/auth/google/finish', { consent: !!st.agreed, first: st.first.trim(), last: st.last.trim(), country: (document.getElementById('country') || {}).value || st.country, phoneIso: (document.getElementById('dial') || {}).value || st.dial, phone: st.phone.trim(), offers: !!st.offers }); location.href = FSX.safeNext(r.next) || '/app'; }
+    catch (e) { if (/timed out/i.test(e.message)) return this.setState({ busy: false, gone: true }); this.setState({ busy: false, err: e.message }); try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (x) { /* old browsers */ } }
+  }
+  renderVals() {
+    const st = this.state;
+    const DIAL = [["United States", "US", "1"], ["Canada", "CA", "1"], ["United Kingdom", "GB", "44"], ["Afghanistan", "AF", "93"], ["Albania", "AL", "355"], ["Algeria", "DZ", "213"], ["Andorra", "AD", "376"], ["Angola", "AO", "244"], ["Antigua and Barbuda", "AG", "1"], ["Argentina", "AR", "54"], ["Armenia", "AM", "374"], ["Australia", "AU", "61"], ["Austria", "AT", "43"], ["Azerbaijan", "AZ", "994"], ["Bahamas", "BS", "1"], ["Bahrain", "BH", "973"], ["Bangladesh", "BD", "880"], ["Barbados", "BB", "1"], ["Belarus", "BY", "375"], ["Belgium", "BE", "32"], ["Belize", "BZ", "501"], ["Benin", "BJ", "229"], ["Bhutan", "BT", "975"], ["Bolivia", "BO", "591"], ["Bosnia and Herzegovina", "BA", "387"], ["Botswana", "BW", "267"], ["Brazil", "BR", "55"], ["Brunei", "BN", "673"], ["Bulgaria", "BG", "359"], ["Burkina Faso", "BF", "226"], ["Burundi", "BI", "257"], ["Cambodia", "KH", "855"], ["Cameroon", "CM", "237"], ["Cape Verde", "CV", "238"], ["Central African Republic", "CF", "236"], ["Chad", "TD", "235"], ["Chile", "CL", "56"], ["China", "CN", "86"], ["Colombia", "CO", "57"], ["Comoros", "KM", "269"], ["Congo", "CG", "242"], ["Costa Rica", "CR", "506"], ["Croatia", "HR", "385"], ["Cuba", "CU", "53"], ["Cyprus", "CY", "357"], ["Czechia", "CZ", "420"], ["Denmark", "DK", "45"], ["Djibouti", "DJ", "253"], ["Dominica", "DM", "1"], ["Dominican Republic", "DO", "1"], ["DR Congo", "CD", "243"], ["Ecuador", "EC", "593"], ["Egypt", "EG", "20"], ["El Salvador", "SV", "503"], ["Equatorial Guinea", "GQ", "240"], ["Eritrea", "ER", "291"], ["Estonia", "EE", "372"], ["Eswatini", "SZ", "268"], ["Ethiopia", "ET", "251"], ["Fiji", "FJ", "679"], ["Finland", "FI", "358"], ["France", "FR", "33"], ["Gabon", "GA", "241"], ["Gambia", "GM", "220"], ["Georgia", "GE", "995"], ["Germany", "DE", "49"], ["Ghana", "GH", "233"], ["Greece", "GR", "30"], ["Grenada", "GD", "1"], ["Guatemala", "GT", "502"], ["Guinea", "GN", "224"], ["Guinea-Bissau", "GW", "245"], ["Guyana", "GY", "592"], ["Haiti", "HT", "509"], ["Honduras", "HN", "504"], ["Hong Kong", "HK", "852"], ["Hungary", "HU", "36"], ["Iceland", "IS", "354"], ["India", "IN", "91"], ["Indonesia", "ID", "62"], ["Iran", "IR", "98"], ["Iraq", "IQ", "964"], ["Ireland", "IE", "353"], ["Israel", "IL", "972"], ["Italy", "IT", "39"], ["Ivory Coast", "CI", "225"], ["Jamaica", "JM", "1"], ["Japan", "JP", "81"], ["Jordan", "JO", "962"], ["Kazakhstan", "KZ", "7"], ["Kenya", "KE", "254"], ["Kiribati", "KI", "686"], ["Kosovo", "XK", "383"], ["Kuwait", "KW", "965"], ["Kyrgyzstan", "KG", "996"], ["Laos", "LA", "856"], ["Latvia", "LV", "371"], ["Lebanon", "LB", "961"], ["Lesotho", "LS", "266"], ["Liberia", "LR", "231"], ["Libya", "LY", "218"], ["Liechtenstein", "LI", "423"], ["Lithuania", "LT", "370"], ["Luxembourg", "LU", "352"], ["Macau", "MO", "853"], ["Madagascar", "MG", "261"], ["Malawi", "MW", "265"], ["Malaysia", "MY", "60"], ["Maldives", "MV", "960"], ["Mali", "ML", "223"], ["Malta", "MT", "356"], ["Marshall Islands", "MH", "692"], ["Mauritania", "MR", "222"], ["Mauritius", "MU", "230"], ["Mexico", "MX", "52"], ["Micronesia", "FM", "691"], ["Moldova", "MD", "373"], ["Monaco", "MC", "377"], ["Mongolia", "MN", "976"], ["Montenegro", "ME", "382"], ["Morocco", "MA", "212"], ["Mozambique", "MZ", "258"], ["Myanmar", "MM", "95"], ["Namibia", "NA", "264"], ["Nauru", "NR", "674"], ["Nepal", "NP", "977"], ["Netherlands", "NL", "31"], ["New Zealand", "NZ", "64"], ["Nicaragua", "NI", "505"], ["Niger", "NE", "227"], ["Nigeria", "NG", "234"], ["North Korea", "KP", "850"], ["North Macedonia", "MK", "389"], ["Norway", "NO", "47"], ["Oman", "OM", "968"], ["Pakistan", "PK", "92"], ["Palau", "PW", "680"], ["Palestine", "PS", "970"], ["Panama", "PA", "507"], ["Papua New Guinea", "PG", "675"], ["Paraguay", "PY", "595"], ["Peru", "PE", "51"], ["Philippines", "PH", "63"], ["Poland", "PL", "48"], ["Portugal", "PT", "351"], ["Puerto Rico", "PR", "1"], ["Qatar", "QA", "974"], ["Romania", "RO", "40"], ["Russia", "RU", "7"], ["Rwanda", "RW", "250"], ["Saint Kitts and Nevis", "KN", "1"], ["Saint Lucia", "LC", "1"], ["Saint Vincent and the Grenadines", "VC", "1"], ["Samoa", "WS", "685"], ["San Marino", "SM", "378"], ["Sao Tome and Principe", "ST", "239"], ["Saudi Arabia", "SA", "966"], ["Senegal", "SN", "221"], ["Serbia", "RS", "381"], ["Seychelles", "SC", "248"], ["Sierra Leone", "SL", "232"], ["Singapore", "SG", "65"], ["Slovakia", "SK", "421"], ["Slovenia", "SI", "386"], ["Solomon Islands", "SB", "677"], ["Somalia", "SO", "252"], ["South Africa", "ZA", "27"], ["South Korea", "KR", "82"], ["South Sudan", "SS", "211"], ["Spain", "ES", "34"], ["Sri Lanka", "LK", "94"], ["Sudan", "SD", "249"], ["Suriname", "SR", "597"], ["Sweden", "SE", "46"], ["Switzerland", "CH", "41"], ["Syria", "SY", "963"], ["Taiwan", "TW", "886"], ["Tajikistan", "TJ", "992"], ["Tanzania", "TZ", "255"], ["Thailand", "TH", "66"], ["Timor-Leste", "TL", "670"], ["Togo", "TG", "228"], ["Tonga", "TO", "676"], ["Trinidad and Tobago", "TT", "1"], ["Tunisia", "TN", "216"], ["Turkey", "TR", "90"], ["Turkmenistan", "TM", "993"], ["Tuvalu", "TV", "688"], ["UAE", "AE", "971"], ["Uganda", "UG", "256"], ["Ukraine", "UA", "380"], ["Uruguay", "UY", "598"], ["Uzbekistan", "UZ", "998"], ["Vanuatu", "VU", "678"], ["Vatican City", "VA", "39"], ["Venezuela", "VE", "58"], ["Vietnam", "VN", "84"], ["Yemen", "YE", "967"], ["Zambia", "ZM", "260"], ["Zimbabwe", "ZW", "263"]];
+    const flag = (iso) => (iso === 'XK' ? '' : String.fromCodePoint(...[...iso].map((ch) => 127397 + ch.charCodeAt(0))) + ' ');
+    const dRow = DIAL.find((x) => x[1] === st.dial) || DIAL[0]; let digits = st.phone.replace(/\D/g, ''); if (st.phone.trim().startsWith('+') && digits.startsWith(dRow[2])) digits = digits.slice(dRow[2].length); if (digits.length > 6 && digits.startsWith('0') && !['IT', 'SM', 'VA'].includes(dRow[1])) digits = digits.replace(/^0+/, '');
+    // Password strength: minimum is 8+ characters, a number and an uppercase letter (same rule as the server)
+    const need = [[st.pw.replace(/\s/g, '').length >= 8, 'at least 8 characters'], [/[0-9]/.test(st.pw), 'a number'], [/[A-Z]/.test(st.pw), 'an uppercase letter']];
+    const checks = need.map(([ok]) => ({ ok }));
+    const missing = need.filter(([ok]) => !ok).map(([, t]) => t);
+    const extra = [st.pw.length >= 12, /[^A-Za-z0-9]/.test(st.pw), st.pw.length >= 16].filter(Boolean).length;
+    const level = !st.pw ? 0 : missing.length ? 1 : 2 + Math.min(2, extra);
+    const lvColor = ['#9C9693', '#F2777F', '#7CC4FF', '#7CC4FF', '#5FD39B'][level];
+    const segs = [1, 2, 3, 4].map((i) => ({ bg: i <= level ? lvColor : '#26262A' }));
+    const strengthLabel = ['', 'Too Weak', 'Fair', 'Good', 'Strong'][level];
+    const hintList = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0]);
+    const strengthHint = level === 0 ? 'Use 8+ characters with a number and an uppercase letter.' : level === 1 ? 'Add ' + hintList(missing) + '.' : level === 4 ? 'Great password.' : 'Stronger with ' + hintList([st.pw.length < 12 ? '12+ characters' : '', /[^A-Za-z0-9]/.test(st.pw) ? '' : 'a symbol'].filter(Boolean)) + '.';
+    const hintColor = level <= 1 && st.submitted ? '#F2777F' : '#9C9693';
+    const meter = { segs, strengthLabel, strengthColor: lvColor, strengthHint, hintColor, hasLevel: level > 0, strengthNow: level };
+    const ok = { first: st.first.trim().length > 0, last: st.last.trim().length > 0, phone: digits.length >= 6 && digits.length + dRow[2].length <= 15, agree: st.agreed };
+    const bad = (k) => st.submitted && !ok[k];
+    const valid = Object.keys(ok).every((k) => ok[k]);
+    const set = (k) => (e) => this.setState({ [k]: e.target.value, err: '' });
+    return {
+      loading: st.loading, gone: !st.loading && st.gone, ready: !st.loading && !st.gone, hasPic: !!st.picture, noPic: !st.picture, picture: st.picture, initial: (st.first || st.email || '?').charAt(0).toUpperCase(),
+      social: false, countries: DIAL.map(([n]) => ({ n, sel: n === st.country })),
+      phone: st.phone, setPhone: set('phone'), dialName: dRow[0], phoneHint: dRow[2] === '1' ? '555 000 0000' : 'Phone number', phoneBad: bad('phone'), phoneBd: bad('phone') ? '#F2777F' : '',
+      dials: DIAL.map(([n, iso, code]) => ({ v: iso, label: `${flag(iso)}${iso} +${code}`, title: n, sel: iso === st.dial })),
+      setDial: (e) => this.setState({ dial: e.target.value, dialTouched: true, err: '' }),
+      setCountry: (e) => { const c = DIAL.find((x) => x[0] === e.target.value); this.setState(Object.assign({ country: e.target.value }, !st.dialTouched && c ? { dial: c[1] } : {})); }, toggleOffers: () => this.setState({ offers: !st.offers }), offers: st.offers,
+      first: st.first, last: st.last, email: st.email, pw: st.pw, agreed: st.agreed, ...meter,
+      setFirst: set('first'), setLast: set('last'), setEmail: set('email'), setPw: set('pw'),
+      toggleShow: () => this.setState({ show: !st.show }), toggleAgree: () => this.setState({ agreed: !st.agreed }),
+      pwType: st.show ? 'text' : 'password', showText: st.show ? 'Hide' : 'Show', showLabel: st.show ? 'Hide Password' : 'Show Password',
+      firstBad: bad('first'), lastBad: bad('last'), emailBad: bad('email'), pwBad: bad('pw'), agreeBad: bad('agree'),
+      firstBd: bad('first') ? '#F2777F' : '', lastBd: bad('last') ? '#F2777F' : '', emailBd: bad('email') ? '#F2777F' : '', pwBd: bad('pw') ? '#F2777F' : '',
+      valid, invalid: !valid, submit: () => this.submit(), submitForm: (e) => { if (e && e.preventDefault) e.preventDefault(); this.submit(); }, busy: st.busy, cta: st.busy ? 'Opening your account…' : 'Create Account', err: st.err,
+      hasGoogle: !!st.google, googleHref: '/api/auth/google/start?' + [DC.qs('next') ? 'next=' + encodeURIComponent(DC.qs('next')) : '', DC.qs('ref') ? 'ref=' + encodeURIComponent(DC.qs('ref')) : ''].filter(Boolean).join('&'),
+      loginHref: '/login' + (DC.qs('next') ? '?next=' + encodeURIComponent(DC.qs('next')) : ''), verifyHref: '/verify-email'
+    };
+  }
+}
+</script>
+</body>
+</html>

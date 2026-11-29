@@ -101,6 +101,12 @@ app.get('/api/me', h(async (req) => (req.user ? { user: { email: req.user.email,
 app.post('/api/auth/signup', limit(8, 60000), h((req, res) => auth.signup(req, res)));
 app.post('/api/auth/login', limit(10, 60000), h((req, res) => auth.login(req, res)));
 app.post('/api/auth/mfa', limit(10, 60000), h((req, res) => auth.mfaLogin(req, res)));
+// Continue with Google (server/google.js): the button shows only once Google Sign-In is turned on in Settings > Services
+app.get('/api/auth/providers', h(async () => ({ google: await require('./google').on() })));
+app.get('/api/auth/google/start', limit(20, 60000), (req, res, next) => require('./google').start(req, res).catch(next));
+app.get('/api/auth/google/callback', limit(20, 60000), (req, res, next) => require('./google').callback(req, res).catch(next));
+app.get('/api/auth/google/pending', h((req) => require('./google').pending(req)));
+app.post('/api/auth/google/finish', limit(8, 60000), h((req, res) => require('./google').finish(req, res)));
 const needStaffUser = (req, res, next) => (req.user && auth.STAFF.includes(req.user.role) ? next() : res.status(403).json({ error: 'Staff only' }));
 app.get('/api/auth/mfa/setup', needStaffUser, h((req) => require('./mfa').setup(req.user)));
 app.post('/api/auth/mfa/enable', needStaffUser, limit(10, 60000), h((req) => require('./mfa').enable(req.user, req.sess, req.body.code)));
@@ -493,6 +499,7 @@ app.get('/logout', safe(async (req, res) => { await auth.logout(req, res); const
 app.get('/forgot-password', (req, res) => themed('forgot.html')(req, res));
 app.get('/reset-password', (req, res) => themed('reset-password.html')(req, res));
 app.get('/verify-email', (req, res) => themed('verify.html')(req, res));
+app.get('/finish-signup', (req, res) => (req.user ? res.redirect('/app') : themed('finish-signup.html')(req, res)));
 app.get('/reset', needPage(false), (req, res, next) => themed('reset.html')(req, res, next));
 app.get('/app/packs', safe(async (req, res, next) => { if (!(await require('./packs').enabled())) return res.redirect('/app'); next(); }));
 app.get(['/app', '/app/*'], needPage(false), page('app.html'));

@@ -40,6 +40,8 @@ const PROVIDERS = {
     fields: [['projectKey', 'Project API Key (phc_…)', 'text'], ['host', 'Host', 'text', 'https://us.i.posthog.com'], ['projectId', 'Project ID (numbers, from PostHog project settings)', 'text', ''], ['personalKey', 'Personal API Key (phx_…, Query Read permission)', 'secret']] },
   searchconsole: { name: 'Google Search Console', cat: 'Analytics', role: 'Search traffic', desc: 'What people search on Google to find the site: clicks, impressions, rankings and top pages, in Analytics > SEO.', docs: 'https://developers.google.com/webmaster-tools/v1/how-tos/authorizing', main: 'serviceKey',
     fields: [['property', 'Property (as Search Console names it)', 'text', 'sc-domain:fundedsky.com'], ['serviceKey', 'Service Account Key (paste the whole .json file)', 'secret']] },
+  google: { name: 'Google Sign-In', cat: 'Sign-In', role: 'Continue with Google', desc: 'Lets traders sign up and log in with their Google account. The button shows on Log In and Sign Up once this is turned on.', docs: 'https://console.cloud.google.com/auth/clients',
+    fields: [['clientId', 'Client ID (ends in .apps.googleusercontent.com)', 'text'], ['clientSecret', 'Client Secret (GOCSPX-…)', 'secret']] },
   slack: { name: 'Slack', cat: 'Alerts', role: 'Team alerts', desc: 'New orders, payout requests, breaches and tickets posted to a channel.', docs: 'https://api.slack.com/messaging/webhooks',
     fields: [['webhookUrl', 'Incoming Webhook URL', 'secret']] },
   discord: { name: 'Discord', cat: 'Alerts', role: 'Community announcements', desc: 'Payout announcements to your community channel.', docs: 'https://support.discord.com/hc/en-us/articles/228383668',
@@ -166,6 +168,13 @@ const TESTS = {
     if (!r.ok) throw new Error('Crisp returned ' + r.status);
     return 'Chat is on, and Support can answer chats. Add the Webhook Address below in Crisp > Settings > Website Settings > Advanced configuration > Web Hooks'; },
   async searchconsole(c) { return require('./gsc').test(c); },
+  // Google answers a made-up code with invalid_grant when the ID and secret are right, and invalid_client when they are not
+  async google(c) { if (!/\.apps\.googleusercontent\.com$/.test(String(c.clientId || '').trim())) throw new Error('The Client ID should end in .apps.googleusercontent.com.');
+    const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: 'connection-test', client_id: String(c.clientId).trim(), client_secret: c.clientSecret, redirect_uri: require('./google').CALLBACK() }), signal: T() });
+    const j = await r.json().catch(() => ({}));
+    if (j.error === 'invalid_client' || j.error === 'unauthorized_client') throw new Error('Google did not accept this Client ID and Secret. Copy both again from Google Cloud > Google Auth Platform > Clients.');
+    if (j.error === 'redirect_uri_mismatch') throw new Error('Add ' + require('./google').CALLBACK() + ' to Authorized redirect URIs on the Google client.');
+    return 'Google accepted the keys. Log In and Sign Up show Continue with Google'; },
   async posthog(c) { if (!/^phc_/.test(c.projectKey)) throw new Error('Project keys start with phc_.');
     if (!c.personalKey) return 'Tracking is on. Add a personal API key and project ID to see live visitors in Analytics';
     if (!/^\d+$/.test(String(c.projectId || '').trim())) throw new Error('Tracking is on, but the project ID should be a number. Find it in PostHog > Settings > Project.');

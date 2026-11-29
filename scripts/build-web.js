@@ -99,11 +99,11 @@ ${js}
 }
 
 // ---------- design-template pages (checkout and sign-in) ----------
-const DCP = { 'Main.dc.html': 'checkout.html', 'Payment.dc.html': 'payment.html', 'PaymentLoggedIn.dc.html': 'payment-member.html', 'Confirmed.dc.html': 'confirmed.html', 'Credits.dc.html': 'credits.html', 'AdminPacks.dc.html': 'admin/packs.html', 'Login.dc.html': 'login.html', 'SignUp.dc.html': 'signup.html', 'ForgotPassword.dc.html': 'forgot.html', 'ResetPassword.dc.html': 'reset-password.html', 'VerifyEmail.dc.html': 'verify.html' };
+const DCP = { 'Main.dc.html': 'checkout.html', 'Payment.dc.html': 'payment.html', 'PaymentLoggedIn.dc.html': 'payment-member.html', 'Confirmed.dc.html': 'confirmed.html', 'Credits.dc.html': 'credits.html', 'AdminPacks.dc.html': 'admin/packs.html', 'Login.dc.html': 'login.html', 'SignUp.dc.html': 'signup.html', 'ForgotPassword.dc.html': 'forgot.html', 'ResetPassword.dc.html': 'reset-password.html', 'VerifyEmail.dc.html': 'verify.html', 'FinishSignup.dc.html': 'finish-signup.html' };
 // Checkout pages also get a light version that matches the trader's dashboard theme (chosen by the fs_theme cookie on the server).
-const LIGHTP = { 'Credits.dc.html': 1, 'Main.dc.html': 1, 'Payment.dc.html': 1, 'PaymentLoggedIn.dc.html': 1, 'Confirmed.dc.html': 1, 'Login.dc.html': 1, 'SignUp.dc.html': 1, 'ForgotPassword.dc.html': 1, 'ResetPassword.dc.html': 1, 'VerifyEmail.dc.html': 1 };
+const LIGHTP = { 'Credits.dc.html': 1, 'Main.dc.html': 1, 'Payment.dc.html': 1, 'PaymentLoggedIn.dc.html': 1, 'Confirmed.dc.html': 1, 'Login.dc.html': 1, 'SignUp.dc.html': 1, 'ForgotPassword.dc.html': 1, 'ResetPassword.dc.html': 1, 'VerifyEmail.dc.html': 1, 'FinishSignup.dc.html': 1 };
 // The sign-in pages, with the showcase slide each one opens on
-const AUTHP = { 'Login.dc.html': { start: 0 }, 'SignUp.dc.html': { start: 1, wide: true }, 'ForgotPassword.dc.html': { start: 2 }, 'ResetPassword.dc.html': { start: 3 }, 'VerifyEmail.dc.html': { start: 1 } };
+const AUTHP = { 'Login.dc.html': { start: 0 }, 'SignUp.dc.html': { start: 1, wide: true }, 'ForgotPassword.dc.html': { start: 2 }, 'ResetPassword.dc.html': { start: 3 }, 'VerifyEmail.dc.html': { start: 1 } , 'FinishSignup.dc.html': { start: 1 } };
 // Back office Packs board (its page source is generated): the description under a name may wrap, so wide tables such as Cards show every column at 1440.
 const ADMIN_PACKS_CSS = '.ap .card>table td:first-child .hint{white-space:normal;min-width:220px;max-width:340px}';
 for (const [src0, dst0] of Object.entries(DCP).concat(Object.keys(LIGHTP).map((k) => [k + ':light', DCP[k].replace('.html', '-light.html')]))) {

@@ -55,6 +55,8 @@ a{color:#7CC4FF}a:hover{color:#A9D8FF}
 .au-alert.ok{background:rgba(95,211,155,.10);border-color:#5FD39B}.au-alert.ok svg{color:#5FD39B}
 .au-foot{display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px;color:#9C9693}
 .au-foot a{color:#9C9693;text-decoration:none}.au-foot a:hover{color:#F4F2F1}
+.au-or{display:flex;align-items:center;gap:12px;font-size:13px;color:#9C9693}.au-or::before,.au-or::after{content:"";flex:1;height:1px;background:#26262A}
+.au-g{gap:10px}
 .au-chk{display:flex;align-items:flex-start;gap:12px;font-size:14.5px;line-height:1.45;color:#D4CFCD;cursor:pointer;padding:4px 0}
 .fs-check{appearance:none;-webkit-appearance:none;width:20px;height:20px;margin:0;flex:none;border:1.5px solid #3A3A40;border-radius:5px;background:#08080A;display:inline-grid;place-content:center;cursor:pointer;transition:background .15s,border-color .15s}
 .fs-check::before{content:"";width:11px;height:11px;background:#08080A;clip-path:polygon(12% 50%,0 63%,40% 100%,100% 22%,87% 10%,40% 74%);transform:scale(0);transition:transform .12s}
@@ -83,6 +85,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 <p class="au-lead">One account for every evaluation, funded account and payout.</p>
 <form class="au-form" onSubmit="{{ submitForm }}">
 <sc-if value="{{ err }}" hint-placeholder-val="{{ false }}"><div role="alert" class="au-alert "><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg><span>{{ err }}</span></div></sc-if>
+<sc-if value="{{ hasGoogle }}" hint-placeholder-val="{{ true }}"><a class="au-btn2 au-g" href="{{ googleHref }}"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"></path><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"></path><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"></path><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"></path></svg><span>Sign up with Google</span></a><div class="au-or" aria-hidden="true">or with your email</div></sc-if>
 <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;">
 <div class="au-f"><label for="first" class="au-lb">First name</label><input id="first" class="fs-in" type="text" autocomplete="given-name" value="{{ first }}" onChange="{{ setFirst }}" aria-invalid="{{ firstBad }}"><sc-if value="{{ firstBad }}" hint-placeholder-val="{{ false }}"><span class="au-err">Required.</span></sc-if></div>
 <div class="au-f"><label for="last" class="au-lb">Last name</label><input id="last" class="fs-in" type="text" autocomplete="family-name" value="{{ last }}" onChange="{{ setLast }}" aria-invalid="{{ lastBad }}"><sc-if value="{{ lastBad }}" hint-placeholder-val="{{ false }}"><span class="au-err">Required.</span></sc-if></div>
@@ -107,6 +110,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 class Component extends DCLogic {
   constructor(props) { super(props); this.state = { first: '', last: '', email: '', pw: '', country: 'United States', dial: 'US', dialTouched: false, phone: '', offers: false, show: false, agreed: false, submitted: false, busy: false, err: '' }; }
   
+  componentDidMount() { DC.api('/api/auth/providers').then((r) => this.setState({ google: !!(r && r.google) })).catch(() => {}); }
   async submit() {
     this.setState({ submitted: true });
     const v = this.renderVals(); if (!v.valid || this.state.busy) return;
@@ -149,6 +153,7 @@ class Component extends DCLogic {
       firstBad: bad('first'), lastBad: bad('last'), emailBad: bad('email'), pwBad: bad('pw'), agreeBad: bad('agree'),
       firstBd: bad('first') ? '#F2777F' : '', lastBd: bad('last') ? '#F2777F' : '', emailBd: bad('email') ? '#F2777F' : '', pwBd: bad('pw') ? '#F2777F' : '',
       valid, invalid: !valid, submit: () => this.submit(), submitForm: (e) => { if (e && e.preventDefault) e.preventDefault(); this.submit(); }, busy: st.busy, cta: st.busy ? 'Creating…' : 'Create Account', err: st.err,
+      hasGoogle: !!st.google, googleHref: '/api/auth/google/start?' + [DC.qs('next') ? 'next=' + encodeURIComponent(DC.qs('next')) : '', DC.qs('ref') ? 'ref=' + encodeURIComponent(DC.qs('ref')) : ''].filter(Boolean).join('&'),
       loginHref: '/login' + (DC.qs('next') ? '?next=' + encodeURIComponent(DC.qs('next')) : ''), verifyHref: '/verify-email'
     };
   }

@@ -70,6 +70,20 @@ async function blockedReq(req, email) {
 }
 // Same rule the sign-up and reset pages show: 8+ characters, a number and an uppercase letter
 const pwRule = (p) => { if (p.replace(/\s/g, '').length < 8 || !/\d/.test(p) || !/[A-Z]/.test(p)) bad('Use at least 8 characters, with a number and an uppercase letter.'); };
+// The account row both sign-up paths make (the form here, and Google in google.js): referral, tracking source and the
+// agreements accepted on the form are saved the same way
+async function createAccount(req, f) {
+  const n = (await db.one("SELECT nextval('seq_tid') n")).n;
+  let ref = null; const refCode = f.ref || parseCookies(req.headers.cookie).fs_ref; if (refCode) { const r = await db.one('SELECT id FROM users WHERE upper(ref_code)=upper($1)', [clean(refCode, 40)]); ref = r ? r.id : null; if (!ref) { const m = await require('./affiliates').byCode(refCode); if (m) ref = m.user; } }
+  // Staff roles (ADMIN_EMAILS or a Team invite) are only given once the email is confirmed
+  const role = 'trader';
+  const now = new Date().toISOString();
+  return db.one(`INSERT INTO users(tid,email,pass_hash,first,last,country,role,ref_code,referred_by,settings,agreements,phone) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    ['T-' + n, f.email, f.passHash, f.first, f.last, f.country, role, 't' + n, ref,
+      Object.assign({ nEmail: true, nSms: false, nPush: true, nNews: true, nMkt: !!f.offers, nComp: true, mfaPay: true, phoneIso: f.ph.iso }, (() => { try { const c = parseCookies(req.headers.cookie); const fs = c.fs_src ? JSON.parse(c.fs_src) : null; const l = c.fs_lsrc ? JSON.parse(c.fs_lsrc) : null; return fs || l ? { src: fs || l, lsrc: l || fs } : {}; } catch (e) { return {}; } })(), f.settings || {}),
+      // only what the form showed and the trader accepted: the payment page also shows the Refund Policy (refund: true)
+      Object.assign({ terms: now, privacy: now, age18: now }, f.refund ? { refund: now } : {}), f.ph.phone]);
+}
 async function signup(req, res) {
   const b = req.body || {}; if (['email', 'password', 'first', 'last', 'country', 'ref', 'phone', 'phoneIso'].some((k) => b[k] != null && typeof b[k] !== 'string')) bad('Check your details and try again.');
   const email = clean(b.email, 200).toLowerCase(); const pass = String(b.password || '');
@@ -89,16 +103,8 @@ async function signup(req, res) {
   const rc = await db.one("SELECT v FROM kv WHERE k='list.countries'"); if (rc && (rc.v || []).some((c) => c.blocked && String(c.name || '').trim().toLowerCase() === country.toLowerCase())) bad('Funded Sky is not available in ' + country + ' yet.');
   if (await blockedReq(req, email)) bad('We could not create an account. Contact support if you think this is a mistake.');
   if (await db.one('SELECT 1 FROM users WHERE email=$1', [email])) bad('An account with this email already exists. Log in instead.');
-  const n = (await db.one("SELECT nextval('seq_tid') n")).n;
-  let ref = null; const refCode = req.body.ref || parseCookies(req.headers.cookie).fs_ref; if (refCode) { const r = await db.one('SELECT id FROM users WHERE upper(ref_code)=upper($1)', [clean(refCode, 40)]); ref = r ? r.id : null; if (!ref) { const m = await require('./affiliates').byCode(refCode); if (m) ref = m.user; } }
-  // Staff roles (ADMIN_EMAILS or a Team invite) are only given once the email is confirmed, in verifyEmail
-  const role = 'trader';
-  const u = await db.one(`INSERT INTO users(tid,email,pass_hash,first,last,country,role,ref_code,referred_by,settings,agreements,phone) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-    ['T-' + n, email, await bcrypt.hash(pass, 10), first, last, country, role, 't' + n, ref,
-      Object.assign({ nEmail: true, nSms: false, nPush: true, nNews: true, nMkt: req.body.offers === true, nComp: true, mfaPay: true, phoneIso: ph.iso }, (() => { try { const c = parseCookies(req.headers.cookie); const f = c.fs_src ? JSON.parse(c.fs_src) : null; const l = c.fs_lsrc ? JSON.parse(c.fs_lsrc) : null; return f || l ? { src: f || l, lsrc: l || f } : {}; } catch (e) { return {}; } })()),
-      // only what the form showed and the trader accepted: the payment page also shows the Refund Policy (refund: true)
-      Object.assign({ terms: new Date().toISOString(), privacy: new Date().toISOString(), age18: new Date().toISOString() }, b.refund === true ? { refund: new Date().toISOString() } : {}), ph.phone]);
-  require('./integrations').alert('user', `New sign-up: ${first} ${last} from ${country || 'unknown country'}`, { user: { id: u.tid, email: u.email, first: u.first, last: u.last, country: u.country || null }, referredBy: ref ? true : false, createdAt: u.created_at });
+  const u = await createAccount(req, { email, passHash: await bcrypt.hash(pass, 10), first, last, country, ph, offers: req.body.offers === true, refund: b.refund === true, ref: req.body.ref });
+  require('./integrations').alert('user', `New sign-up: ${first} ${last} from ${country || 'unknown country'}`, { user: { id: u.tid, email: u.email, first: u.first, last: u.last, country: u.country || null }, referredBy: u.referred_by ? true : false, createdAt: u.created_at });
   await sendVerify(u);
   await startSession(req, res, u);
   return { ok: true, user: { email, first, role } };
@@ -246,4 +252,4 @@ async function changePassword(req) {
   mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   return { ok: true };
 }
-module.exports = { staffInviteSend, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };
+module.exports = { createAccount, staffRoleFor, seenDevice, makeToken, loginFails, staffInviteSend, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };

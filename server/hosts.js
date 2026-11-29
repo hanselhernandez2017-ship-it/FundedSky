@@ -10,7 +10,7 @@
 const BASE = () => String(process.env.BASE_DOMAIN || '').trim().toLowerCase().replace(/^\.+|\/.*$/g, '');
 const SUBS = { app: 'app', checkout: 'checkout', admin: 'admin' };
 // pages that live on app.<base> under their own path (sign-in and account pages)
-const AUTH = new Set(['/login', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/logout', '/reset']);
+const AUTH = new Set(['/login', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/finish-signup', '/logout', '/reset']);
 const PASS = /^\/(api|static)(\/|$)|^\/favicon\.ico$|^\/robots\.txt$|^\/sitemap\.xml$/;
 
 function hostOf(req) { return String(req.headers.host || '').toLowerCase().split(':')[0]; }
