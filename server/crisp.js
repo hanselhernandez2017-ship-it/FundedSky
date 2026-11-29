@@ -93,7 +93,7 @@ async function handle(c, event, d) {
 // Reply from the Support board into the chat. Returns Crisp's fingerprint so the echo is not saved twice.
 async function reply(t, body, agent) {
   const c = await conf(); if (!c) { const e = new Error('Add the Crisp API token in Settings > Integrations > Crisp to answer chats from here.'); e.status = 400; throw e; }
-  const d = await call(c, 'POST', '/conversation/' + t.crisp_session + '/message', { type: 'text', from: 'operator', origin: 'chat', content: body, user: { nickname: agent || 'Funded Sky Support' } });
+  const d = await call(c, 'POST', '/conversation/' + t.crisp_session + '/message', { type: 'text', from: 'operator', origin: 'chat', content: body, user: { nickname: agent || 'FundedSky Support' } });
   return d && d.fingerprint != null ? String(d.fingerprint) : null;
 }
 // Solved or reopened on the board: same state in Crisp. A failure here never blocks the board.

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Funded Sky checkout: Payment</title>
+<title>FundedSky checkout: Payment</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -197,13 +197,13 @@ class Component extends DCLogic {
     const total = sum ? FSX.money(sum.total) : '…'; const act = !!sum && sum.kind === 'activation'; const free = !!sum && Number(sum.total) === 0; // nothing to pay (a free-account code, a free reset): no payment method is asked for
     return {
       methods, isNew: st.method === 'card' && (test || sx), testMode: test, sx,
-      cardNote: sx ? 'Card details go straight to Stripe. Funded Sky never sees your card number.' : 'Test mode: use 4242 4242 4242 4242, any future date and any CVC. No real charge.',
+      cardNote: sx ? 'Card details go straight to Stripe. FundedSky never sees your card number.' : 'Test mode: use 4242 4242 4242 4242, any future date and any CVC. No real charge.',
       agreed: st.agreed, notAgreed: !st.agreed, toggleAgree: () => this.setState({ agreed: !st.agreed }),
       card: st.card, exp: st.exp, cvc: st.cvc, set_card: setF('card'), set_exp: setF('exp'), set_cvc: setF('cvc'),
       ini: ((me.first || '')[0] || '') + ((me.last || '')[0] || ''), firstName: me.first || '', fullName: `${me.first || ''} ${me.last || ''}`, emailLine: `${me.email || ''}${me.country ? ' · ' + me.country : ''}`,
       sumTitle: sum ? sum.title : st.err ? 'Order Not Available' : 'Loading…', sumSub: sum ? sum.sub : '', lines: sum ? sum.lines : [], total,
       payLabel: st.busy ? 'Working…' : free ? 'Confirm Order' : !sum && st.err ? 'Pay' : 'Pay ' + total, payLabel0: free ? 'Confirm Order' : !sum && st.err ? 'Pay' : 'Pay ' + total, payShort: st.busy ? '…' : free ? 'Confirm' : 'Pay', payShort0: free ? 'Confirm' : 'Pay', agreeHint: free ? 'Agree to the rules and terms to confirm.' : 'Agree to the rules and terms to pay.', isFree: free, needPay: !free, busy: st.busy, err: st.err, submit: () => this.submit(), fallback: !!st.fallback, payBackup: () => this.submit(true),
-      secureNote: tp ? 'Press Pay and enter your card in the secure payment window. Funded Sky never sees your card number.' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
+      secureNote: tp ? 'Press Pay and enter your card in the secure payment window. FundedSky never sees your card number.' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
       cryptoNote: cfg.crypto ? 'Pay with USDC, USDT or other coins on Confirmo\'s secure page. Crypto payments are final.' : 'Crypto checkout is not available yet. Use a card.',
       // An activation fee is not a new purchase: it opens the funded account for an evaluation the trader already passed, so it has its own copy
       step1: act ? 'Evaluation Passed' : 'Choose Account', step2: act ? 'Activation Fee' : 'Payment', step3: act ? 'Funded Account' : 'Start Trading',

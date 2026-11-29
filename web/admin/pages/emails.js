@@ -118,7 +118,7 @@ function startEmails(root) {
     edit: null, who: { q: '', f: 'all', row: -1 }, range: 30, toast: '',
     logs: { status: 'all', q: '', em: 'all', row: null },
     rules: Object.assign({ quiet: true, qFrom: '21:00', qTo: '08:00', capDay: '1', capWeek: '3', pauseMk: false, noMkAfterBreach: true, test: false, testTo: (BO.me || {}).email || '', failover: true }, F.st('emails.rules', {})),
-    brand: Object.assign({ address: (((BO.settings || {}).company || {}).address) || '', support: (((BO.settings || {}).company || {}).support) || 'support@fundedsky.com', legal: 'All Funded Sky accounts trade in a simulated environment. Nothing in this email is investment advice.', x: 'x.com/fundedsky', ig: '', discord: '' }, F.st('emails.brand', {})),
+    brand: Object.assign({ address: (((BO.settings || {}).company || {}).address) || '', support: (((BO.settings || {}).company || {}).support) || 'support@fundedsky.com', legal: 'All FundedSky accounts trade in a simulated environment. Nothing in this email is investment advice.', x: 'x.com/fundedsky', ig: '', discord: '' }, F.st('emails.brand', {})),
     supp: F.st('emails.supp', []).map((x) => ({ a: x.a, k: x.k, why: x.why, d: x.at ? F.md(x.at) : x.d || '' })),
     focus: null, dom: null
   };
@@ -235,7 +235,7 @@ function startEmails(root) {
       <div class="fl"><label>Merge Fields</label><div class="chips">${MERGE.map(([t, l]) => `<button class="chip" data-act="copyMerge" data-k="${t}" title="${l}">${t}</button>`).join('')}</div><span class="hint">Click to copy, then paste into any field above.</span></div>
       <div class="edact"><button class="pill pri" data-act="saveEdit" ${ed ? '' : 'disabled'}>Save Changes</button><button class="pill" data-act="discardEdit" ${ed ? '' : 'disabled'}>Discard</button>${e.custom ? '<button class="pill dng" data-act="delEmail">Delete Email</button>' : ''}<span class="hint" style="margin-left:auto">${ed ? 'Unsaved changes' : 'Version ' + e.v}</span></div>
       <div class="sec"><h4>Live Preview</h4>${inbox(d)}<div class="pvw desktop">${emailHtml(d, 'desktop')}</div></div>
-      <div class="card m0"><div class="ch"><h3>Version History</h3></div><table class="t"><tbody>${[...e.hist, { v: 1, who: e.custom ? (e.by || ME) : 'Funded Sky', when: e.custom ? (e.at ? F.md(e.at) : '') : 'At launch', text: e.custom ? 'Created' : 'Wording at launch' }].slice(0, 6).map((h) => `<tr><td class="nw mono">v${h.v}</td><td>${esc(h.text)}<div class="hint">${esc(h.who)} · ${esc(h.when)}</div></td></tr>`).join('')}</tbody></table></div>
+      <div class="card m0"><div class="ch"><h3>Version History</h3></div><table class="t"><tbody>${[...e.hist, { v: 1, who: e.custom ? (e.by || ME) : 'FundedSky', when: e.custom ? (e.at ? F.md(e.at) : '') : 'At launch', text: e.custom ? 'Created' : 'Wording at launch' }].slice(0, 6).map((h) => `<tr><td class="nw mono">v${h.v}</td><td>${esc(h.text)}<div class="hint">${esc(h.who)} · ${esc(h.when)}</div></td></tr>`).join('')}</tbody></table></div>
     </div>`;
   }
 
@@ -296,9 +296,9 @@ function startEmails(root) {
         <div class="fl"><label>Support Email</label><input value="${esc(B.support)}" data-live="brand.support" data-key="bsup"></div>
         <div class="fl"><label>Legal Line</label><textarea data-live="brand.legal" data-key="blegal">${esc(B.legal)}</textarea></div>
         <div class="fg2"><div class="fl"><label>X</label><input value="${esc(B.x)}" data-live="brand.x" data-key="bx"></div><div class="fl"><label>Discord</label><input value="${esc(B.discord)}" data-live="brand.discord" data-key="bd"></div></div>
-        <div class="fl"><label>Header</label><div class="brandrow"><span class="em-logo">fundedsky<i>futures</i></span><span class="hint">Logo and sky accent come from the Funded Sky design system.</span></div></div>
+        <div class="fl"><label>Header</label><div class="brandrow"><span class="em-logo">fundedsky<i>futures</i></span><span class="hint">Logo and sky accent come from the FundedSky design system.</span></div></div>
       </div></div>
-      <div class="card m0"><div class="ch"><h3>Preview</h3><span class="lab">Welcome to Funded Sky</span></div><div class="cb"><div class="pvw desktop">${emailHtml(E.welcome, 'desktop')}</div></div></div></div>`;
+      <div class="card m0"><div class="ch"><h3>Preview</h3><span class="lab">Welcome to FundedSky</span></div><div class="cb"><div class="pvw desktop">${emailHtml(E.welcome, 'desktop')}</div></div></div></div>`;
   }
   function vSupp() {
     const c = (k) => S.supp.filter((x) => x.k === k).length;
@@ -359,7 +359,7 @@ function startEmails(root) {
         F.put('emails.tpl', T2).then(() => saveState()).then(() => toast(`Saved. Version ${e.v} sends from now on.`)).catch((x) => toast(x.message)); render(); return; }
       case 'discardEdit': S.edit = null; break;
       case 'delEmail': { const f = flowOf(e.id); f.lanes.forEach((l) => { const j = l.indexOf('E:' + e.id); if (j >= 0) l.splice(j, 1); }); delete E[e.id]; S.sel = (emailsIn(f)[0] || {}).id; S.edit = null; S.tab = 'preview'; saveState(); toast('Email deleted'); return; }
-      case 'addEmail': { const f = FLOWS.find((x) => x.id === id); const nid = uid('custom'); E[nid] = { id: nid, n: 'New Email', w: 'Set when this sends', fr: 'hello', s: 'A note from Funded Sky', p: 'Write a short preview line.', e: 'Funded Sky', h: 'Write your headline,', a: '{first_name}.', b: ['Write the message here.'], cta: '', sent: 0, open: 0, click: 0, bounce: 0, unsub: 0, on: false, draft: true, custom: true, v: 1, hist: [], by: ME, at: new Date().toISOString() }; f.lanes[i].push('E:' + nid); saveState(); S.sel = nid; S.tab = 'edit'; S.panel = true; startEdit(E[nid]); toast('New email added as a draft. It stays off until you turn it on.'); return; }
+      case 'addEmail': { const f = FLOWS.find((x) => x.id === id); const nid = uid('custom'); E[nid] = { id: nid, n: 'New Email', w: 'Set when this sends', fr: 'hello', s: 'A note from FundedSky', p: 'Write a short preview line.', e: 'FundedSky', h: 'Write your headline,', a: '{first_name}.', b: ['Write the message here.'], cta: '', sent: 0, open: 0, click: 0, bounce: 0, unsub: 0, on: false, draft: true, custom: true, v: 1, hist: [], by: ME, at: new Date().toISOString() }; f.lanes[i].push('E:' + nid); saveState(); S.sel = nid; S.tab = 'edit'; S.panel = true; startEdit(E[nid]); toast('New email added as a draft. It stays off until you turn it on.'); return; }
       case 'logF': S.logs.status = S.logs.status === k ? 'all' : k; break;
       case 'logRow': S.logs.row = id; break;
       case 'closeLog': S.logs.row = null; break;

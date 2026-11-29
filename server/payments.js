@@ -41,7 +41,7 @@ async function checkLimits(user, items) {
   const cat = await core.catalog(); const L = (cat.x || {}).limits; if (!L) return;
   const list = (v) => String(v || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
   const ctry = String(user.country || '').toLowerCase();
-  if (ctry && list(L.blocked).includes(ctry)) bad(`Funded Sky accounts are not available in ${user.country}.`, 403);
+  if (ctry && list(L.blocked).includes(ctry)) bad(`FundedSky accounts are not available in ${user.country}.`, 403);
   const mine = await db.all("SELECT plan, size, kind FROM accounts WHERE user_id=$1 AND phase IN ('active','passed','review') AND comp IS NULL", [user.id]);
   const isF = (pid) => { const p = core.planDef(cat, pid); return pid === 'instant' || (p && p.kind === 'funded'); };
   const newEval = items.filter((i) => !isF(i.plan)).reduce((n, i) => n + i.qty, 0); const newF = items.filter((i) => isF(i.plan));
@@ -466,7 +466,7 @@ async function payOrderNow(user, code, body) {
   // Crypto through Confirmo
   if (method === 'crypto') {
     const c = await I.cfg('confirmo'); if (!c) bad('Crypto checkout is not available right now. Use a card.');
-    const r = await fetch('https://confirmo.net/api/v3/invoices', { method: 'POST', headers: { Authorization: 'Bearer ' + c.apiKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ invoice: { amount: total, currencyFrom: 'USD' }, settlement: { currency: c.settlement || null }, product: { name: `Funded Sky ${o.code}`, description: o.lines.map((l) => l.label).join(', ').slice(0, 200) }, reference: o.code, customerEmail: user.email, notifyUrl: `${BASE()}/api/hooks/confirmo`, returnUrl: `${BASE()}/checkout/confirmed?order=${o.code}` }) });
+    const r = await fetch('https://confirmo.net/api/v3/invoices', { method: 'POST', headers: { Authorization: 'Bearer ' + c.apiKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ invoice: { amount: total, currencyFrom: 'USD' }, settlement: { currency: c.settlement || null }, product: { name: `FundedSky ${o.code}`, description: o.lines.map((l) => l.label).join(', ').slice(0, 200) }, reference: o.code, customerEmail: user.email, notifyUrl: `${BASE()}/api/hooks/confirmo`, returnUrl: `${BASE()}/checkout/confirmed?order=${o.code}` }) });
     const j = await r.json().catch(() => ({})); if (!r.ok || !j.url) bad('Crypto checkout failed to start: ' + (j.message || r.status));
     await db.q("UPDATE orders SET provider='confirmo', provider_ref=$2 WHERE id=$1", [o.id, j.id]);
     return { redirect: j.url };
@@ -498,7 +498,7 @@ async function payOrderNow(user, code, body) {
     let pi = o.provider === 'stripe' && String(o.provider_ref || '').startsWith('pi_') ? await stripe.paymentIntents.retrieve(o.provider_ref).catch(() => null) : null;
     if (pi && pi.status === 'succeeded') { return (await markPaid(o, 'stripe', pi.id, 'Card via Stripe', null, piCharged(pi))) === 'review' ? { pending: true, review: true, code: o.code } : { paid: true, code: o.code }; }
     if (!pi || !['requires_payment_method', 'requires_confirmation', 'requires_action'].includes(pi.status) || pi.amount !== amount) {
-      pi = await stripe.paymentIntents.create({ amount, currency: 'usd', payment_method_types: ['card'], receipt_email: u.email, description: `Funded Sky ${o.code}: ` + o.lines.map((l) => l.label).join(', ').slice(0, 300),
+      pi = await stripe.paymentIntents.create({ amount, currency: 'usd', payment_method_types: ['card'], receipt_email: u.email, description: `FundedSky ${o.code}: ` + o.lines.map((l) => l.label).join(', ').slice(0, 300),
         metadata: { order: o.code, user: String(user.id) }, statement_descriptor_suffix: sc.descriptor ? String(sc.descriptor).slice(0, 22) : undefined }, { idempotencyKey: `${o.code}-${amount}-${Date.now() >> 16}` });
       await db.q('UPDATE orders SET provider_ref=$2, provider=$3 WHERE id=$1', [o.id, pi.id, 'stripe']);
     }
@@ -508,7 +508,7 @@ async function payOrderNow(user, code, body) {
   if (stripe && (MODE.card === 'stripe-hosted' || method === 'stripe' || method === 'apple')) {
     const sess = await stripe.checkout.sessions.create({
       mode: 'payment', customer_email: user.email, client_reference_id: o.code,
-      line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: Math.round(total * 100), product_data: { name: `Funded Sky ${o.code}`, description: o.lines.map((l) => l.label).join(', ').slice(0, 300) } } }],
+      line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: Math.round(total * 100), product_data: { name: `FundedSky ${o.code}`, description: o.lines.map((l) => l.label).join(', ').slice(0, 300) } } }],
       payment_intent_data: { metadata: { order: o.code } },
       metadata: { order: o.code }, success_url: `${BASE()}/checkout/confirmed?order=${o.code}&session_id={CHECKOUT_SESSION_ID}`, cancel_url: `${BASE()}/checkout/payment?order=${o.code}&canceled=1`
     });

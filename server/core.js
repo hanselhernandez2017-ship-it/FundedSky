@@ -234,7 +234,7 @@ async function fulfilOrder(orderId) {
       }
       for (const id of made) { const ac = await c.one('SELECT plan, size, platform, kind FROM accounts WHERE id=$1', [id]); const lv = await require('./fills').loginVars(ac.platform); // while the platform connection is not live, the login comes later by email
         await notify(c, o.user_id, `Your account ${id} is ready`, `${lv.platform_live ? 'Log in to your platform and place your first trade.' : lv.login_note} Your rules are on the account page.`, 'account?acct=' + id);
-        M('ready', o.user_id, Object.assign({ acct_kind: ac.kind === 'funded' ? 'Instant account' : 'evaluation', rules_line: ac.kind === 'funded' ? 'Your rules are on your dashboard.' : 'Your rules are on your dashboard and stay the same until you pass.', account: id, plan: await pName(ac.plan), size: kLabel(ac.size), platform: ac.platform, login: id, server: 'Funded Sky Simulated Feed', url: require('./auth').BASE() + '/app#account?acct=' + id }, lv)); }
+        M('ready', o.user_id, Object.assign({ acct_kind: ac.kind === 'funded' ? 'Instant account' : 'evaluation', rules_line: ac.kind === 'funded' ? 'Your rules are on your dashboard.' : 'Your rules are on your dashboard and stay the same until you pass.', account: id, plan: await pName(ac.plan), size: kLabel(ac.size), platform: ac.platform, login: id, server: 'FundedSky Simulated Feed', url: require('./auth').BASE() + '/app#account?acct=' + id }, lv)); }
     } else if (o.kind === 'reset') {
       await resetAccount(c, o.meta.account, o.user_id, o.total, o.meta.addons);
       made.push(o.meta.account);

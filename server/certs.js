@@ -55,7 +55,7 @@ function nameOf(u) {
   return { first, name: full ? `${first} ${last}`.trim() : last ? `${first} ${last.slice(0, 1)}.` : first };
 }
 // "Black Friday Sprint" -> "the Black Friday Sprint", for the sentence on the certificate
-const compWhat = (n) => { n = clean(n, 80) || 'a Funded Sky competition'; return /^(the|a|an)\s/i.test(n) ? n : 'the ' + n; };
+const compWhat = (n) => { n = clean(n, 80) || 'a FundedSky competition'; return /^(the|a|an)\s/i.test(n) ? n : 'the ' + n; };
 const planWord = (cat, a) => { const p = cat && (cat.plans || []).find((x) => x.id === a.plan); return p && p.kind !== 'funded' && p.short && !a.comp ? p.short + ' ' : ''; };
 
 // One certificate from its record. k: the kind name used in lists and by the on/off switches, v: the short line, d: what the design draws.
@@ -177,24 +177,24 @@ async function page(req, res) {
   if (c && c.viaOld && !(req.user && (req.user.id === c.user || require('./auth').staffOk(req.user))) && !(await wasShared(c.key))) c = null;
   if (c) db.q("INSERT INTO kv(k,v) VALUES('certviews', jsonb_build_object($1::text, 1)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($1::text, COALESCE((kv.v->>$1)::int,0)+1)", [c.key]).catch(() => {});
   const gone = !!c && rev.includes(c.key); const ok = !!c && !gone; const base = require('./auth').BASE(); const url = base + '/cert/' + encodeURIComponent(c ? c.id : asked);
-  const top = `<div class="cp-top"><a class="cp-lg" href="/" aria-label="Funded Sky home">fundedsky<i>futures</i></a><a class="cp-btn" href="/checkout" aria-label="Start Your Evaluation">Start <span>Your </span>Evaluation</a></div>`;
-  const head = (title, desc, extra) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${e(title)}</title><meta name="description" content="${e(desc)}"><meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(desc)}"><meta property="og:type" content="website"><meta property="og:site_name" content="Funded Sky"><meta name="twitter:card" content="summary">${extra || ''}<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#050608">${FONTS}`;
+  const top = `<div class="cp-top"><a class="cp-lg" href="/" aria-label="FundedSky home">fundedsky<i>futures</i></a><a class="cp-btn" href="/checkout" aria-label="Start Your Evaluation">Start <span>Your </span>Evaluation</a></div>`;
+  const head = (title, desc, extra) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${e(title)}</title><meta name="description" content="${e(desc)}"><meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(desc)}"><meta property="og:type" content="website"><meta property="og:site_name" content="FundedSky"><meta name="twitter:card" content="summary">${extra || ''}<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#050608">${FONTS}`;
   res.setHeader('Cache-Control', 'no-store');
   if (!ok) {
     // Not found: 404. Revoked: 410 (it existed and was taken back). Nothing about the trader is shown either way.
     const PO = require('./policy');
-    return res.status(gone ? 410 : 404).send(PO.page({ req, title: gone ? 'Certificate No Longer Valid' : 'Certificate Not Found', css: '.m{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-size:.92em;color:var(--hd);overflow-wrap:anywhere}', body: gone ? '<p>This certificate is no longer valid. Funded Sky took it back, so it no longer confirms a result.</p>' : `<p>No certificate has the ID <span class="m">${e(asked)}</span>. Check the ID and try again.</p>` }).replace('<head>', '<head><meta name="robots" content="noindex">'));
+    return res.status(gone ? 410 : 404).send(PO.page({ req, title: gone ? 'Certificate No Longer Valid' : 'Certificate Not Found', css: '.m{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-size:.92em;color:var(--hd);overflow-wrap:anywhere}', body: gone ? '<p>This certificate is no longer valid. FundedSky took it back, so it no longer confirms a result.</p>' : `<p>No certificate has the ID <span class="m">${e(asked)}</span>. Check the ID and try again.</p>` }).replace('<head>', '<head><meta name="robots" content="noindex">'));
   }
-  const ttl = headline(c); const title = `${c.d.name} · ${ttl} · Funded Sky Certificate`; const desc = `${sentence(c)} Verified by Funded Sky, certificate ${c.id}, issued ${c.date}.`;
-  const say = `${ttl} at Funded Sky: ${sentence(c)}`; const U = encodeURIComponent(url); const T = encodeURIComponent(say);
+  const ttl = headline(c); const title = `${c.d.name} · ${ttl} · FundedSky Certificate`; const desc = `${sentence(c)} Verified by FundedSky, certificate ${c.id}, issued ${c.date}.`;
+  const say = `${ttl} at FundedSky: ${sentence(c)}`; const U = encodeURIComponent(url); const T = encodeURIComponent(say);
   const links = [['X', `https://x.com/intent/post?text=${T}&url=${U}`], ['LinkedIn', `https://www.linkedin.com/sharing/share-offsite/?url=${U}`], ['WhatsApp', `https://wa.me/?text=${encodeURIComponent(say + ' ' + url)}`], ['Telegram', `https://t.me/share/url?url=${U}&text=${T}`]];
   res.status(200).send(`${head(title, desc, `<meta property="og:url" content="${e(url)}"><link rel="canonical" href="${e(url)}">`)}<style>${PAGE_CSS}${CERT.CSS}</style></head>
 <body><main class="cp">${top}<div class="cp-cert">${CERT.render(c.d, 'pub')}</div>
-<h1 class="cp-ver">${OK_ICON}Verified by Funded Sky<span class="m">${e(c.id)}</span><span>Issued ${e(c.date)}</span></h1>
-<p class="cp-what">Funded Sky issued this certificate to ${e(c.d.name)} for a result on a simulated trading account. This page is the proof: if the certificate you were shown matches what you see here, it is real.</p>
+<h1 class="cp-ver">${OK_ICON}Verified by FundedSky<span class="m">${e(c.id)}</span><span>Issued ${e(c.date)}</span></h1>
+<p class="cp-what">FundedSky issued this certificate to ${e(c.d.name)} for a result on a simulated trading account. This page is the proof: if the certificate you were shown matches what you see here, it is real.</p>
 <div class="cp-act"><button class="cp-btn" type="button" id="cp-copy" data-url="${e(url)}">Copy Link</button><button class="cp-btn" type="button" id="cp-print">Save as PDF / Print</button><a class="cp-btn pri" href="/checkout">Start Your Evaluation</a></div>
 <div class="cp-sh"><span>Share:</span>${links.map(([n, h2]) => `<a href="${e(h2)}" target="_blank" rel="noopener noreferrer">${n}</a>`).join('')}</div>
-<p class="cp-foot">Results are from simulated trading accounts. Funded Sky pays performance rewards based on simulated results. Past results do not guarantee future results.</p></main>
+<p class="cp-foot">Results are from simulated trading accounts. FundedSky pays performance rewards based on simulated results. Past results do not guarantee future results.</p></main>
 <script>(function(){var b=document.getElementById('cp-copy'),t;function done(ok){b.textContent=ok?'Link Copied':'Press Ctrl+C to Copy';clearTimeout(t);t=setTimeout(function(){b.textContent='Copy Link'},2400)}
 function old(u){var i=document.createElement('input');i.value=u;i.setAttribute('readonly','');i.style.cssText='position:fixed;opacity:0;left:0;top:0';document.body.appendChild(i);i.select();var ok=false;try{ok=document.execCommand('copy')}catch(e){}i.remove();return ok}
 b.addEventListener('click',function(){var u=b.getAttribute('data-url');var p;try{p=navigator.clipboard.writeText(u)}catch(e){p=null}if(p&&p.then)p.then(function(){done(true)},function(){done(old(u))});else done(old(u))});

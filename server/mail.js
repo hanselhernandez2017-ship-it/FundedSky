@@ -6,7 +6,7 @@ const I = require('./integrations');
 const DEFS = require('./emaildefs.json');
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const kv = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k]).catch(() => null)) || {}).v;
-const BRAND0 = { address: '', support: 'support@fundedsky.com', legal: 'All Funded Sky accounts trade in a simulated environment. Nothing in this email is investment advice.' };
+const BRAND0 = { address: '', support: 'support@fundedsky.com', legal: 'All FundedSky accounts trade in a simulated environment. Nothing in this email is investment advice.' };
 const RULES0 = { quiet: true, qFrom: '21:00', qTo: '08:00', capDay: '1', capWeek: '3', pauseMk: false, noMkAfterBreach: true, test: false, testTo: '', failover: true };
 
 async function cfg() {
@@ -19,7 +19,7 @@ async function cfg() {
 // Settings > Company Details (older saves used supportEmail / legalName)
 async function company() {
   const co = (await kv('settings.company')) || {}; const t = (x) => String(x || '').trim();
-  return { legal: t(co.legal || co.legalName), brand: t(co.brand) || 'Funded Sky', address: t(co.address), taxId: t(co.taxId), support: t(co.support || co.supportEmail) || BRAND0.support };
+  return { legal: t(co.legal || co.legalName), brand: t(co.brand) || 'FundedSky', address: t(co.address), taxId: t(co.taxId), support: t(co.support || co.supportEmail) || BRAND0.support };
 }
 function tplOf(C, key) {
   const st = C.state || {}; const base = DEFS.E[key] || (st.custom || {})[key]; if (!base) return null;
@@ -42,7 +42,7 @@ function render(e, vars, brand) {
   const font = "font-family:'Mona Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
   const mono = "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
   const base = require('./auth').BASE();
-  const kind = kindOf(e); const label = KIND_LABEL[kind] || 'Funded Sky';
+  const kind = kindOf(e); const label = KIND_LABEL[kind] || 'FundedSky';
   const rows = (e.r || []).map(([k, v]) => [f(k), f(v)]).filter(([, v]) => v.trim());
   const paras = [].concat(e.b || []).filter((p) => f(p).trim());
   const P = (html) => `<p class="x-soft" style="margin:0 0 16px;font-size:15.5px;line-height:1.65;color:${C.soft}">${html}</p>`;
@@ -80,19 +80,19 @@ function render(e, vars, brand) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="x-page" style="background:${C.page}"><tr><td align="center" style="padding:28px 12px 36px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px">
 <tr><td class="x-card" style="background:${C.card};border:1px solid ${C.ln};border-radius:16px;overflow:hidden">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td bgcolor="#0A1426" style="background:#0A1426;border-radius:15px 15px 0 0;line-height:0;font-size:0"><img src="${esc(base)}/static/mail/mailh-${kind}.jpg" width="600" alt="Funded Sky · ${esc(label)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;border-radius:15px 15px 0 0;color:#F4F2F1;font-size:16px;line-height:1.4"></td></tr></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td bgcolor="#0A1426" style="background:#0A1426;border-radius:15px 15px 0 0;line-height:0;font-size:0"><img src="${esc(base)}/static/mail/mailh-${kind}.jpg" width="600" alt="FundedSky · ${esc(label)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;border-radius:15px 15px 0 0;color:#F4F2F1;font-size:16px;line-height:1.4"></td></tr></table>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="x-pad" style="padding:34px 40px 8px">
 <h1 class="x-ink x-h1" style="margin:0 0 14px;font-size:28px;line-height:1.18;font-weight:650;letter-spacing:-.02em;color:${C.ink}">${fe(e.h)}${e.a ? ' ' + fe(e.a) : ''}</h1>
 ${al}${paras.map((p) => P(linkify(fe(p)))).join('')}${code}${pg}${facts}${stepsH}${cta}
 ${e.n2 ? `<p class="x-mu" style="margin:18px 0 0;font-size:13px;line-height:1.55;color:${C.mu}">${fe(e.n2)}</p>` : ''}
-<div class="x-rule" style="margin:30px 0 0;padding:22px 0 28px;border-top:1px solid ${C.ln}"><div class="x-soft" style="font-size:14.5px;color:${C.soft}">The Funded Sky team</div><div class="x-mu" style="margin-top:4px;font-size:13.5px;line-height:1.55;color:${C.mu}">Questions? Write to <a href="mailto:${esc(support)}" class="x-acc" style="color:${C.acc};text-decoration:none;font-weight:600">${esc(support)}</a> or chat with us from your dashboard.</div></div>
+<div class="x-rule" style="margin:30px 0 0;padding:22px 0 28px;border-top:1px solid ${C.ln}"><div class="x-soft" style="font-size:14.5px;color:${C.soft}">The FundedSky team</div><div class="x-mu" style="margin-top:4px;font-size:13.5px;line-height:1.55;color:${C.mu}">Questions? Write to <a href="mailto:${esc(support)}" class="x-acc" style="color:${C.acc};text-decoration:none;font-weight:600">${esc(support)}</a> or chat with us from your dashboard.</div></div>
 </td></tr></table>
 </td></tr>
 <tr><td align="center" class="x-mu" style="padding:26px 12px 0;font-size:12px;line-height:1.6;color:${C.mu}">
 <div style="margin-bottom:12px"><span class="x-soft" style="font-weight:700;font-size:15px;letter-spacing:-.045em;color:${C.soft}">fundedsky</span> <span style="background:#7CC4FF;color:#08080A;font-weight:600;font-size:10.5px;padding:1px 5px 2px;border-radius:3px">futures</span></div>
 <div style="margin-bottom:10px">${flink(base + '/app', 'Dashboard')} &nbsp;·&nbsp; ${flink(base + '/rules', 'Rules')} &nbsp;·&nbsp; ${flink(base + '/faq', 'FAQ')} &nbsp;·&nbsp; ${flink('mailto:' + support, 'Support')}</div>
-<div style="margin-bottom:6px">${e.mk ? `You're getting this because you opted in to offers. <a href="${esc(vars.unsub || '')}" class="x-mu" style="color:${C.mu}">Unsubscribe</a> · <a href="${esc(vars.prefs || '')}" class="x-mu" style="color:${C.mu}">Email preferences</a>` : "You're getting this because you have a Funded Sky account. Account emails can't be turned off."}</div>
-<div style="margin-bottom:6px">${[brand.name || 'Funded Sky', brand.address].filter((x) => x && !/^\[/.test(x)).map(esc).join(' · ')}</div><div>${esc(brand.legal)}</div>
+<div style="margin-bottom:6px">${e.mk ? `You're getting this because you opted in to offers. <a href="${esc(vars.unsub || '')}" class="x-mu" style="color:${C.mu}">Unsubscribe</a> · <a href="${esc(vars.prefs || '')}" class="x-mu" style="color:${C.mu}">Email preferences</a>` : "You're getting this because you have a FundedSky account. Account emails can't be turned off."}</div>
+<div style="margin-bottom:6px">${[brand.name || 'FundedSky', brand.address].filter((x) => x && !/^\[/.test(x)).map(esc).join(' · ')}</div><div>${esc(brand.legal)}</div>
 </td></tr></table>
 </td></tr></table></body></html>`;
 }
@@ -115,7 +115,7 @@ async function deliver({ to, subject, body, html, template, from, status, uid, u
   const key = (c && c.apiKey) || process.env.RESEND_API_KEY;
   const row = await db.one('INSERT INTO outbox(to_email,subject,body,template,status,user_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id', [to, subject, body, template || '', status || (key ? 'queued' : 'logged'), uid || null]);
   if (status || !key) { if (!key) console.log(`[mail] ${to} · ${subject}`); return row.id; }
-  const base = (c && c.from) || process.env.MAIL_FROM || 'Funded Sky <hello@fundedsky.com>';
+  const base = (c && c.from) || process.env.MAIL_FROM || 'FundedSky <hello@fundedsky.com>';
   let fromH = base; if (from) { const dom = (base.match(/@([^>\s]+)/) || [])[1]; if (dom) fromH = `${from[0]} <${from[1].split('@')[0]}@${dom}>`; }
   try {
     // tag values may only hold letters, numbers, _ and - (a test send's template is test:key)

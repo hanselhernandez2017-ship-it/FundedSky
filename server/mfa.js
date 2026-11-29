@@ -41,7 +41,7 @@ async function failed(uid) {
   if (r && r.mfa_fails === 0 && r.mfa_locked_until && new Date(r.mfa_locked_until) > new Date()) {
     // locked now: any sign-in waiting for its code has to start again, and the owner hears about it (a sign of a stolen password)
     await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='mfa' AND used=false", [uid]);
-    require('./mail').send(r.email, 'Two-step login locked on your Funded Sky account', `Hi ${r.first || 'there'},\n\nSomeone entered ${LOCK_AT} wrong two-step login codes for your account, so two-step login is locked for ${LOCK_MIN} minutes.\n\nIf this was you, wait and try again. If it was not, your password is known to someone else: reset it now at ${require('./auth').BASE()}/forgot-password and contact support.\n\nFunded Sky`, 'twofalock').catch(() => {});
+    require('./mail').send(r.email, 'Two-step login locked on your FundedSky account', `Hi ${r.first || 'there'},\n\nSomeone entered ${LOCK_AT} wrong two-step login codes for your account, so two-step login is locked for ${LOCK_MIN} minutes.\n\nIf this was you, wait and try again. If it was not, your password is known to someone else: reset it now at ${require('./auth').BASE()}/forgot-password and contact support.\n\nFundedSky`, 'twofalock').catch(() => {});
     require('./core').notify(null, uid, 'Two-step login locked for 15 minutes', `${LOCK_AT} wrong codes were entered. If this was not you, change your password now.`, 'settings?tab=security').catch(() => {});
     return true;
   }
@@ -67,7 +67,7 @@ async function setup(user) {
   // they stay plain: the fallback key comes from DATABASE_URL, and a changed database password would lock every staff member out.
   const I = require('./integrations'); const seal = (v) => (process.env.SECRETS_KEY ? I.enc(v) : v);
   let secret = I.dec(u.mfa_secret); if (!secret) { secret = b32enc(crypto.randomBytes(20)); const w = await db.one('UPDATE users SET mfa_secret=$2 WHERE id=$1 AND mfa_secret IS NULL AND mfa_on=false RETURNING mfa_secret', [user.id, seal(secret)]); if (!w) secret = I.dec((await db.one('SELECT mfa_secret FROM users WHERE id=$1', [user.id])).mfa_secret); }
-  const uri = `otpauth://totp/${encodeURIComponent('Funded Sky:' + user.email)}?secret=${secret}&issuer=${encodeURIComponent('Funded Sky')}&digits=6&period=30`;
+  const uri = `otpauth://totp/${encodeURIComponent('FundedSky:' + user.email)}?secret=${secret}&issuer=${encodeURIComponent('FundedSky')}&digits=6&period=30`;
   const qr = await require('qrcode').toString(uri, { type: 'svg', margin: 1, color: { dark: '#111113', light: '#FFFFFF' } });
   return { secret: secret.replace(/(.{4})/g, '$1 ').trim(), uri, qr };
 }
@@ -106,7 +106,7 @@ async function regen(user, code) {
   return { codes: await newCodes(u.id, u.role === 'trader' ? 10 : 8) };
 }
 // Back office reset for a trader who lost their phone: off, logged out everywhere, told by email
-async function resetTrader(uid) { await reset(uid); require('./mail').t('twofaoff', uid, { time: when(), by: 'Funded Sky Support', url: require('./auth').BASE() + '/forgot-password' }); }
+async function resetTrader(uid) { await reset(uid); require('./mail').t('twofaoff', uid, { time: when(), by: 'FundedSky Support', url: require('./auth').BASE() + '/forgot-password' }); }
 async function reset(uid) { await db.q('UPDATE users SET mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, mfa_step=0, mfa_fails=0, mfa_locked_until=NULL WHERE id=$1', [uid]); await db.q('DELETE FROM sessions WHERE user_id=$1', [uid]); }
 
 module.exports = { totp, checkCode, challenge, setup, enable, reset, b32enc, stepNow, bump, turnOff, regen, resetTrader };

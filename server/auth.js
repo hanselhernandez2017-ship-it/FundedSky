@@ -102,7 +102,7 @@ async function signup(req, res) {
   if (!nameOk(first) || !nameOk(last)) bad('Use only letters in your name (no links, emails or symbols), up to 40 characters each.');
   if (!country) bad('Choose your country of residence from the list.');
   const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err);
-  const rc = await db.one("SELECT v FROM kv WHERE k='list.countries'"); if (rc && (rc.v || []).some((c) => c.blocked && String(c.name || '').trim().toLowerCase() === country.toLowerCase())) bad('Funded Sky is not available in ' + country + ' yet.');
+  const rc = await db.one("SELECT v FROM kv WHERE k='list.countries'"); if (rc && (rc.v || []).some((c) => c.blocked && String(c.name || '').trim().toLowerCase() === country.toLowerCase())) bad('FundedSky is not available in ' + country + ' yet.');
   if (await blockedReq(req, email)) bad('We could not create an account. Contact support if you think this is a mistake.');
   if (await db.one('SELECT 1 FROM users WHERE email=$1', [email])) bad('An account with this email already exists. Log in instead.');
   const u = await createAccount(req, { email, passHash: await bcrypt.hash(pass, 10), first, last, country, ph, offers: req.body.offers === true, refund: b.refund === true, ref: req.body.ref });
@@ -185,7 +185,7 @@ async function staffInviteSend(u, role, byName) {
   const t = rid(24);
   await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='staffinv' AND used=false", [u.id]);
   await db.q("INSERT INTO tokens(token,user_id,kind,expires_at,email) VALUES($1,$2,'staffinv', now() + interval '7 days', $3)", [t, u.id, String(u.email).toLowerCase()]);
-  await mail.send(u.email, 'Confirm your Funded Sky team access', `Hi ${u.first || 'there'},\n\n${byName || 'An admin'} invited this email address to the Funded Sky back office with the ${ROLE_NAME[role] || role} role.\n\nTo accept, open this link and press Accept (it works for 7 days):\n${BASE()}/staff-invite?token=${t}\n\nIf you did not expect this, ignore this email. Nothing changes unless you accept.\n\nFunded Sky`, 'staffinvite');
+  await mail.send(u.email, 'Confirm your FundedSky team access', `Hi ${u.first || 'there'},\n\n${byName || 'An admin'} invited this email address to the FundedSky back office with the ${ROLE_NAME[role] || role} role.\n\nTo accept, open this link and press Accept (it works for 7 days):\n${BASE()}/staff-invite?token=${t}\n\nIf you did not expect this, ignore this email. Nothing changes unless you accept.\n\nFundedSky`, 'staffinvite');
 }
 async function staffInviteAccept(token) {
   return db.tx(async (c) => {

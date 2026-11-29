@@ -264,7 +264,7 @@
         <div class="fl"><label>Traders Who See B (%)</label><input type="number" min="5" max="95" value="${f.split}" data-df="split"></div></div>`, foot: 'Start Test' };
     }
     if (d.kind === 'import') {
-      return { title: 'Import Catalog', body: `<div class="hint" style="font-size:13px">Paste a catalog file exported from Funded Sky. Everything in it goes into the draft and is checked before you can publish.</div><textarea style="height:220px" data-df="text" placeholder='{ "plans": [ … ] }'>${esc(f.text)}</textarea>`, foot: 'Import to Draft' };
+      return { title: 'Import Catalog', body: `<div class="hint" style="font-size:13px">Paste a catalog file exported from FundedSky. Everything in it goes into the draft and is checked before you can publish.</div><textarea style="height:220px" data-df="text" placeholder='{ "plans": [ … ] }'>${esc(f.text)}</textarea>`, foot: 'Import to Draft' };
     }
     return null;
   }

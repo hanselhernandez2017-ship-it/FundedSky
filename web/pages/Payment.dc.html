@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Funded Sky checkout: Payment</title>
+<title>FundedSky checkout: Payment</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -208,7 +208,7 @@ class Component extends DCLogic {
     const total = sum ? FSX.money(sum.total) : '…';
     return { ...PH, ...PW,
       methods, isCard: st.method === 'card', isApple: st.method === 'apple', isCrypto: st.method === 'crypto', stripe: !test, testMode: test, sx, cardForm: test || sx, hostedNote: !test && !sx,
-      cardNote: sx ? 'Card details go straight to Stripe. Funded Sky never sees your card number.' : 'Test mode: use 4242 4242 4242 4242, any future date and any CVC. No real charge.',
+      cardNote: sx ? 'Card details go straight to Stripe. FundedSky never sees your card number.' : 'Test mode: use 4242 4242 4242 4242, any future date and any CVC. No real charge.',
       appleNote: String(cfg.card).startsWith('stripe') || cfg.stripeBackup ? "You'll confirm with Apple Pay on Stripe's secure page." : 'Apple Pay is not available yet. Use a card.',
       agreed: st.agreed, notAgreed: !st.agreed, toggleAgree: () => this.setState({ agreed: !st.agreed }),
       f_email: st.email, f_pw: st.pw, f_first: st.first, f_last: st.last, card: st.card, exp: st.exp, cvc: st.cvc,
@@ -216,7 +216,7 @@ class Component extends DCLogic {
       countries: DIAL.map(([n]) => ({ n, on: n === st.country })),
       sumTitle: sum ? sum.title : 'Loading…', sumSub: sum ? sum.sub : '', lines: sum ? sum.lines : [], total,
       payLabel: st.busy ? 'Working…' : 'Pay ' + total, payLabel0: 'Pay ' + total, payShort: st.busy ? '…' : 'Pay', busy: st.busy, err: st.err, submit: () => this.submit(), fallback: !!st.fallback, payBackup: () => this.submit(true),
-      secureNote: tp ? 'Press Pay and enter your card in the secure payment window. Funded Sky never sees your card number.' : sx ? '' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
+      secureNote: tp ? 'Press Pay and enter your card in the secure payment window. FundedSky never sees your card number.' : sx ? '' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
       cryptoNote: cfg.crypto ? 'Pay with USDC, USDT or other coins on Confirmo\'s secure page. Crypto payments are final.' : 'Crypto checkout is not available yet. Use a card.',
       trust1: 'Your accounts appear in your dashboard as soon as payment clears', trust2: test ? 'Test mode: no real charge' : tp ? 'Cards processed securely by TailoredPay' : 'Cards processed securely by Stripe',
       backHref: '/checkout', loginHref: '/login?next=' + encodeURIComponent('/checkout/payment' + location.search)

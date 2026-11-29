@@ -54,17 +54,29 @@ async function affTiers() {
   return T.map((r) => [String(r[0]), String(r[1] || ''), pctOf(r[2]), pctOf(r[3]), '']);
 }
 
+// The competition the home page shows: the live one, else the next one, else the last one that finished.
+// Only what the public /leaderboard page already shows (Back Office › Competitions › Leaderboard settings decide names and countries).
+async function compData() {
+  const d = await require('./comps').forPublic(); if (!d || !d.comps || !d.comps.length) return null;
+  const c = d.comps.find((x) => x.st === 'live' || x.st === 'running') || d.comps.find((x) => x.st === 'upcoming') || d.comps.filter((x) => x.st === 'ended' || x.st === 'done').slice(-1)[0];
+  if (!c) return null;
+  return { n: c.n, st: c.st, start: c.start, end: c.end, size: c.size, prize: c.prize, prizes: (c.prizes || []).slice(0, 3),
+    entrants: c.total && c.total.entrants ? c.total.entrants : 0,
+    lb: (c.lb || []).slice(0, 5).map((x) => ({ rank: x.rank, name: x.name, country: x.country, pct: x.pct, pnl: x.pnl })) };
+}
+
 async function build(publicCatalog) {
   const cat = await core.catalog();
   const pub = await publicCatalog();
   const flags = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {};
   const pk = await packsData().catch(() => null);
+  const comp = flags.competitions === false ? null : await compData().catch(() => null);
   const CAT = { plans: pub.plans, evalRules: pub.evalRules, evalCommon: pub.evalCommon, fundedCommon: pub.fundedCommon, fundedCaps: pub.fundedCaps, instantRules: pub.instantRules, instantCommon: pub.instantCommon, instantCaps: pub.instantCaps, addons: pub.addons || {}, bundles: pub.bundles || [], packLadder: pub.packLadder || null, credits: pub.credits || null, rules: pub.rules, resetPct: pub.resetPct };
   // analytics: the PostHog project key from Back Office › Settings › Integrations (a public key, the same one the checkout uses)
   const ph = await require('./integrations').cfg('posthog').catch(() => null);
   // live chat: the Crisp website ID (public), unless chat on the website is switched off in Support settings
   const cr = await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
-  return { CAT, PROMO: livePromo(cat), packs: pk, AFF_TIERS: await affTiers(), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  return { CAT, PROMO: livePromo(cat), packs: pk, comp, AFF_TIERS: await affTiers(), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 async function data(publicCatalog) {

@@ -57,7 +57,7 @@ class Component extends DCLogic {
   componentDidUpdate() { document.documentElement.dataset.theme = this.state.lpTheme; }
 }`;
   const desc = 'Trade a funded futures account. Pass one evaluation, or go Instant and skip it. Keep 90% of the profit, and 100% of your first payout on Prime.';
-  const head = HEAD('Funded Sky: Trade Our Capital. Keep 90% of the Profit.', `<meta name="description" content="${desc}"><meta property="og:title" content="Funded Sky"><meta property="og:description" content="${desc}"><meta property="og:type" content="website">`
+  const head = HEAD('FundedSky: Trade Our Capital. Keep 90% of the Profit.', `<meta name="description" content="${desc}"><meta property="og:title" content="FundedSky"><meta property="og:description" content="${desc}"><meta property="og:type" content="website">`
     + '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,400..900&family=Instrument+Serif:ital@1&display=swap">'
     + `<script>window.__LP=/*__LP_DATA__*/null;(function(){var t=(window.__LP&&window.__LP.theme)||'dark';try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||t}catch(e){}document.documentElement.dataset.theme=t})();</script>`
     + `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F4F5F7}${css}</style>`);

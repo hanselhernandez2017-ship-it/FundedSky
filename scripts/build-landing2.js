@@ -45,6 +45,6 @@ DC.mount(Component, ${JSON.stringify(props)});
 ${tail}
 </script></body></html>`);
   };
-  page('home.html', 'Funded Sky: Trade Our Capital. Keep 90% of the Profit.', 'Trade a funded futures account. Pass one evaluation, or go Instant and skip it. One-time payment, no monthly fees, payouts reviewed in 1 to 2 business days.', { page: 'home' });
-  page('packs.html', 'Funded Sky Packs: Open a Pack, Change Your Account', 'Three cards in every pack: discounts, free resets, fewer trading days and rule removals. Free packs come with every multi-account order.', { page: 'packs' });
+  page('home.html', 'FundedSky: Trade Our Capital. Keep 90% of the Profit.', 'Trade a funded futures account. Pass one evaluation, or go Instant and skip it. One-time payment, no monthly fees, payouts reviewed in 1 to 2 business days.', { page: 'home' });
+  page('packs.html', 'FundedSky Packs: Open a Pack, Change Your Account', 'Three cards in every pack: discounts, free resets, fewer trading days and rule removals. Free packs come with every multi-account order.', { page: 'packs' });
 };

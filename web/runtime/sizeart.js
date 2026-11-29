@@ -1,4 +1,4 @@
-/* Funded Sky account-size badges ("Foil Tile"). One graphic per account size, drawn from data as inline SVG. No dependencies, no external assets.
+/* FundedSky account-size badges ("Foil Tile"). One graphic per account size, drawn from data as inline SVG. No dependencies, no external assets.
    Served as /static/sizeart.js (copied by scripts/build-web.js) to the trader app, the checkout pages and the back office.
    Browser: window.FSSIZE.sizeBadge(25000, { px: 44, plan: 'prime', theme: 'dark' })  ->  '<svg ...>' string
    Node:    require('./sizeart.js').sizeBadge(...)

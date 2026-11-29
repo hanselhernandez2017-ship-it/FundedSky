@@ -59,7 +59,7 @@ function S_closing(c) {
 
   const FAQ = {
     start: [
-      ['What Is Funded Sky?', 'A futures prop firm. You trade an evaluation, hit the profit target without breaking a rule, and get a funded account where you keep ' + split + '% of the profit' + firstTxt + '.'],
+      ['What Is FundedSky?', 'A futures prop firm. You trade an evaluation, hit the profit target without breaking a rule, and get a funded account where you keep ' + split + '% of the profit' + firstTxt + '.'],
       ['How Fast Can I Get Funded?', 'On an evaluation, in as few as ' + daysTxt + '. Or pick the Instant Plan and trade a funded account from day one, with no evaluation.'],
       ['What Does It Cost?', 'A one-time payment from $' + c.fromPrice + '. There is no subscription' + (actPlans.length ? '. The ' + list(actPlans.map(nm)) + ' Plan adds a one-time activation fee when you pass, from $' + n(actLo) + '.' : ' and no activation fee.')],
       ['What Are Packs?', 'Orders of ' + firstTier.n + ' or more accounts come with packs. Each pack holds 3 cards, such as discounts, free resets, rule removals and free accounts.'],

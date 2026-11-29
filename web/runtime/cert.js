@@ -1,4 +1,4 @@
-// Funded Sky certificate: one template, drawn from data. THE single source of the certificate design.
+// FundedSky certificate: one template, drawn from data. THE single source of the certificate design.
 // The server draws the public /cert page with it (require), the trader app and the Back Office load this same file from /static,
 // and scripts/gen-cert-dc.js writes the design-canvas component from it. Plain JS, no dependencies.
 // Safety: every value that comes from data goes through esc(); colours and sizes only ever come from the tables in this file.
@@ -86,7 +86,7 @@
     const title = typeof K.title === 'function' ? K.title(d) : K.title; const nm = String(d.name || ''); const ns = nm.length > 30 ? 4.2 : nm.length > 22 ? 5.2 : nm.length > 16 ? 6.2 : 7.4;
     const first = String(d.first || nm.split(' ')[0]); const verify = (d.host || 'fundedsky.com') + '/cert/' + (d.id || ''); const ml = String(d.id || '').length + verify.length; const ms = ml > 46 ? Math.max(0.9, 1.6 * 46 / ml).toFixed(2) : '';
     const big = d.kind === 'payout' || d.kind === 'lifetime' ? [d.amount, d.kind === 'payout' ? 'Paid' : 'Lifetime'] : d.kind === 'comp' ? ['#' + d.rank, 'of ' + d.of] : [d.size || '', d.kind === 'funded' ? 'Funded' : 'Evaluation'];
-    return frame({ style: `--a1:${a1};--a2:${a2};--g:${g};--foil:${foil};--ns:${ns}cqw${ms ? `;--ms:${ms}cqw` : ''}`, label: esc(`Funded Sky certificate: ${title}, awarded to ${nm}`), a1, holo: HOLO[tone] ? HOLO_EL : '',
+    return frame({ style: `--a1:${a1};--a2:${a2};--g:${g};--foil:${foil};--ns:${ns}cqw${ms ? `;--ms:${ms}cqw` : ''}`, label: esc(`FundedSky certificate: ${title}, awarded to ${nm}`), a1, holo: HOLO[tone] ? HOLO_EL : '',
       over: esc(K.over), name: esc(nm), title: esc(title), line: `${esc(first)} ${esc(K.line(d))}`, date: esc(d.date), id: esc(d.id), verify: esc(verify),
       art: art(K.icon, { a1, a2, rank: d.rank }, 'fsa' + id), seal: seal(K.icon, tone, id), big: esc(big[0]), bigSub: esc(big[1]) });
   }
@@ -103,7 +103,7 @@
 <div class="fsc-mid"><div class="fsc-aw">Awarded to</div><div class="fsc-nm">${v.name}</div><div class="fsc-rule"></div><div class="fsc-tt">${v.title}</div><div class="fsc-ln">${v.line}</div></div>
 <div class="fsc-ft"><div class="fsc-f"><span class="fsc-k">Date</span><span class="fsc-v">${v.date}</span></div><div class="fsc-f"><span class="fsc-k">Certificate ID</span><span class="fsc-v fsc-m">${v.id}</span></div><div class="fsc-f"><span class="fsc-k">Verify</span><span class="fsc-v fsc-m">${v.verify}</span></div></div></div>
 <div class="fsc-art">${v.art}</div><div class="fsc-seal">${v.seal}</div><div class="fsc-big">${v.big}<span class="fsc-sub">${v.bigSub}</span></div>
-<span class="fsc-glint"></span><span class="fsc-edge"></span><div class="fsc-dis">Results are from simulated trading accounts. Funded Sky pays performance rewards based on simulated results. Past results do not guarantee future results.</div></div></div>`;
+<span class="fsc-glint"></span><span class="fsc-edge"></span><div class="fsc-dis">Results are from simulated trading accounts. FundedSky pays performance rewards based on simulated results. Past results do not guarantee future results.</div></div></div>`;
   }
   // What the dashboard shows before a trader has earned one
   const SAMPLE = { kind: 'passed', name: 'Alex R.', first: 'Alex', what: '$50K Evaluation', size: '$50K', date: 'November 26, 2026', id: 'CF-SAMPLE' };

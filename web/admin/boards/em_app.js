@@ -27,7 +27,7 @@
     edit: null, who: { q: '', f: 'all', row: -1 }, range: 30, toast: '',
     logs: { status: 'all', q: '', em: 'all', row: null },
     rules: { quiet: true, qFrom: '21:00', qTo: '08:00', capDay: '1', capWeek: '3', pauseMk: false, noMkAfterBreach: true, test: false, testTo: '[your-email]@fundedsky.com', failover: true },
-    brand: { address: '[Company Address]', support: 'support@fundedsky.com', legal: 'All Funded Sky accounts trade in a simulated environment. Nothing in this email is investment advice.', x: 'x.com/fundedsky', ig: '', discord: 'discord.gg/[invite]' },
+    brand: { address: '[Company Address]', support: 'support@fundedsky.com', legal: 'All FundedSky accounts trade in a simulated environment. Nothing in this email is investment advice.', x: 'x.com/fundedsky', ig: '', discord: 'discord.gg/[invite]' },
     supp: [],
     focus: null
   };
@@ -50,7 +50,7 @@
     const money = (v) => '$' + Number(v).toLocaleString('en-US');
     const pg = e.pg ? `<div class="em-pg"><div class="em-pgh"><span>${esc(e.pg[0])}</span><b>${e.pg[2] === 100 ? e.pg[1] + '%' : e.pg[2] > 100 ? money(e.pg[1]) + ' of ' + money(e.pg[2]) : e.pg[1] + ' of ' + e.pg[2]}</b></div><div class="em-bar"><i style="width:${Math.min(100, e.pg[1] / e.pg[2] * 100)}%"></i></div><div class="em-pgs">${esc(e.pg[3])}</div></div>` : '';
     return `<div class="em ${dev === 'phone' ? 'ph' : ''}">
-      <div class="em-top"><span class="em-logo">fundedsky<i>futures</i></span><span class="em-lab">${esc(GROUP_LABEL[f.id] || 'Funded Sky')}</span></div>
+      <div class="em-top"><span class="em-logo">fundedsky<i>futures</i></span><span class="em-lab">${esc(GROUP_LABEL[f.id] || 'FundedSky')}</span></div>
       <div class="em-b">
         ${e.e ? `<div class="em-eb">${fe(e.e)}</div>` : ''}
         <h1>${fe(e.h)}${e.a ? ` <span>${fe(e.a)}</span>` : ''}</h1>
@@ -64,8 +64,8 @@
         ${e.n2 ? `<div class="em-n2">${fe(e.n2)}</div>` : ''}
       </div>
       <div class="em-foot">
-        <div>${e.mk ? '<u>Unsubscribe</u> · <u>Email Preferences</u>' : "You're getting this because you have a Funded Sky account. It's about your account, so it can't be turned off."}</div>
-        <div>Funded Sky · ${esc(S.brand.address)} · ${esc(S.brand.support)}</div>
+        <div>${e.mk ? '<u>Unsubscribe</u> · <u>Email Preferences</u>' : "You're getting this because you have a FundedSky account. It's about your account, so it can't be turned off."}</div>
+        <div>FundedSky · ${esc(S.brand.address)} · ${esc(S.brand.support)}</div>
         <div>${esc(S.brand.legal)}</div>
       </div></div>`;
   }
@@ -219,9 +219,9 @@
         <div class="fl"><label>Support Email</label><input value="${esc(B.support)}" data-live="brand.support" data-key="bsup"></div>
         <div class="fl"><label>Legal Line</label><textarea data-live="brand.legal" data-key="blegal">${esc(B.legal)}</textarea></div>
         <div class="fg2"><div class="fl"><label>X</label><input value="${esc(B.x)}" data-live="brand.x" data-key="bx"></div><div class="fl"><label>Discord</label><input value="${esc(B.discord)}" data-live="brand.discord" data-key="bd"></div></div>
-        <div class="fl"><label>Header</label><div class="brandrow"><span class="em-logo">fundedsky<i>futures</i></span><span class="hint">Logo and sky accent come from the Funded Sky design system.</span></div></div>
+        <div class="fl"><label>Header</label><div class="brandrow"><span class="em-logo">fundedsky<i>futures</i></span><span class="hint">Logo and sky accent come from the FundedSky design system.</span></div></div>
       </div></div>
-      <div class="card m0"><div class="ch"><h3>Preview</h3><span class="lab">Welcome to Funded Sky</span></div><div class="cb"><div class="pvw desktop">${emailHtml(E.welcome, 'desktop')}</div></div></div></div>`;
+      <div class="card m0"><div class="ch"><h3>Preview</h3><span class="lab">Welcome to FundedSky</span></div><div class="cb"><div class="pvw desktop">${emailHtml(E.welcome, 'desktop')}</div></div></div></div>`;
   }
   function vSupp() {
     const c = (k) => S.supp.filter((x) => x.k === k).length;

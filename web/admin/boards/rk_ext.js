@@ -37,7 +37,7 @@
     { n: 'Rithmic', k: 'Platform', st: 'slow', lat: 412, tick: '1.8s ago', note: 'Slower fills since 12:20 PM' },
     { n: 'TradingView', k: 'Platform', st: 'ok', lat: 55, tick: '0.4s ago', note: '' },
     { n: '[Data Vendor] Price Feed', k: 'Prices', st: 'ok', lat: 12, tick: '0.1s ago', note: 'Used to check every rule' },
-    { n: 'Rule Engine', k: 'Funded Sky', st: 'ok', lat: 6, tick: 'Checking 66 accounts', note: '' },
+    { n: 'Rule Engine', k: 'FundedSky', st: 'ok', lat: 6, tick: 'Checking 66 accounts', note: '' },
     { n: 'Rise', k: 'Payouts', st: 'ok', lat: 220, tick: 'Last payout 9:40 AM', note: '' },
     { n: 'Sumsub', k: 'Identity', st: 'ok', lat: 310, tick: 'Last check 11:02 AM', note: '' }
   ];

@@ -48,7 +48,7 @@ function startCatalog(root) {
   S.rules.forEach((r) => { if (r.status === 'live' && r.ph) Object.keys(r).filter((k) => /^[ef]_/.test(k)).forEach((k) => { delete r[k]; }); });
   // A draft started from an older version is set aside (not loaded) so it can't undo what was published since; it can be brought back
   const STALE = DRAFT && DRAFT.s && DRAFT.base !== (LIVE.version || 1) && ((DRAFT.s.changes || []).length) ? DRAFT : null;
-  if (!S.history.some((h) => h.v === S.version)) S.history.unshift({ v: S.version, text: S.history.length ? 'Published outside the Back Office (system update, API or script)' : 'Catalog as it is live now', who: 'Funded Sky', when: '', count: 0 });
+  if (!S.history.some((h) => h.v === S.version)) S.history.unshift({ v: S.version, text: S.history.length ? 'Published outside the Back Office (system update, API or script)' : 'Catalog as it is live now', who: 'FundedSky', when: '', count: 0 });
   S.history.sort((a, b) => b.v - a.v);
   const plan = (id) => S.plans.find((p) => p.id === id);
   const addon = (id) => S.addons.find((a) => a.id === id);
@@ -712,7 +712,7 @@ function startCatalog(root) {
         <div class="fl"><label>Traders Who See B (%)</label><input type="number" min="5" max="95" value="${f.split}" data-df="split"></div></div>`, foot: 'Start Test' };
     }
     if (d.kind === 'import') {
-      return { title: 'Import Catalog', body: `<div class="hint" style="font-size:13px">Paste a catalog file exported from Funded Sky. Everything in it goes into the draft and is checked before you can publish.</div><textarea style="height:220px" data-df="text" placeholder='{ "plans": [ … ] }'>${esc(f.text)}</textarea>`, foot: 'Import to Draft' };
+      return { title: 'Import Catalog', body: `<div class="hint" style="font-size:13px">Paste a catalog file exported from FundedSky. Everything in it goes into the draft and is checked before you can publish.</div><textarea style="height:220px" data-df="text" placeholder='{ "plans": [ … ] }'>${esc(f.text)}</textarea>`, foot: 'Import to Draft' };
     }
     return null;
   }
@@ -823,7 +823,7 @@ function startCatalog(root) {
     };
     return { title: f.name, body: `
       <div style="display:flex;align-items:center;gap:12px"><span class="imono ${f.logo ? 'haslogo' : ''}" style="width:44px;height:44px">${logoOr(f, 'imlogo')}</span><div style="flex:1"><b style="font-size:15px">${esc(f.name)}</b><div class="hint">${esc(f.role)}</div></div><span class="b ${cls}">${st}</span></div>
-      ${f.note ? `<div class="sec" style="border-color:rgba(242,119,127,.45)"><div style="font-size:13px;color:var(--t2);line-height:1.5"><b style="color:var(--no)">Not for Funded Sky.</b> ${esc(f.note)}</div></div>` : ''}
+      ${f.note ? `<div class="sec" style="border-color:rgba(242,119,127,.45)"><div style="font-size:13px;color:var(--t2);line-height:1.5"><b style="color:var(--no)">Not for FundedSky.</b> ${esc(f.note)}</div></div>` : ''}
       ${f.warn ? `<div class="sec" style="border-color:rgba(242,196,109,.45)"><div style="font-size:13px;color:var(--t2);line-height:1.5"><b style="color:var(--wa)">Needs attention.</b> ${esc(f.warn)}</div></div>` : ''}
       <div class="fl"><label>Environment</label><div class="seg">${[['sandbox', 'Sandbox'], ['live', 'Live']].map(([k, l]) => `<button class="${f.env === k ? 'on' : ''}" data-act="intgEnv" data-k="${k}">${l}</button>`).join('')}</div><span class="hint">${f.env === 'live' ? 'Real money. Switching to live needs a second approval.' : 'Test mode: no real money moves.'}</span></div>
       <div class="sec"><h4>Keys</h4><div class="fg">${f.fields.map(field).join('')}</div></div>

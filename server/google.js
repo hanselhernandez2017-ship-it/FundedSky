@@ -108,7 +108,7 @@ async function finish(req, res) {
   if (!country) bad('Choose your country of residence from the list.');
   const ph = require('./phone').parse(b.phoneIso, b.phone); if (ph.err) bad(ph.err);
   if (b.consent !== true) bad('Accept the Terms and Privacy Policy, and confirm you are 18 or older, to create an account.');
-  const rc = await db.one("SELECT v FROM kv WHERE k='list.countries'"); if (rc && (rc.v || []).some((c) => c.blocked && String(c.name || '').trim().toLowerCase() === country.toLowerCase())) bad('Funded Sky is not available in ' + country + ' yet.');
+  const rc = await db.one("SELECT v FROM kv WHERE k='list.countries'"); if (rc && (rc.v || []).some((c) => c.blocked && String(c.name || '').trim().toLowerCase() === country.toLowerCase())) bad('FundedSky is not available in ' + country + ' yet.');
   if (await auth.blockedReq(req, p.email)) bad('We could not create an account. Contact support if you think this is a mistake.');
   // someone made an account with this email in the meantime: log in with Google instead
   if (await db.one('SELECT 1 FROM users WHERE email=$1', [p.email])) { await db.q('DELETE FROM kv WHERE k=$1', ['gsu.' + p.token]); bad('An account with this email already exists. Choose Continue with Google on Log In.'); }

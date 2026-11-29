@@ -1,5 +1,5 @@
 title: Cookie Policy
-lead: The cookies and similar technologies Funded Sky uses, what each one is for, how long it lasts and how you can control them. This policy is part of our Privacy Policy.
+lead: The cookies and similar technologies FundedSky uses, what each one is for, how long it lasts and how you can control them. This policy is part of our Privacy Policy.
 
 ## What cookies are
 Cookies are small text files a website saves in your browser. Similar technologies, such as local storage, work in a comparable way. Some are needed for the site to work, and others help us understand how the site is used. We do not use advertising or cross-site tracking cookies.
@@ -7,7 +7,7 @@ Cookies are small text files a website saves in your browser. Similar technologi
 ## Cookies we set
 **Strictly necessary.** These keep you signed in, secure and protected from fraud. The site cannot work without them, so they cannot be switched off.
 - **fs_sess:** keeps you signed in. Lasts 30 days if you choose Keep Me Logged In, otherwise until you close your browser (12 hours for staff)
-- **fs_dom:** lets you stay signed in across Funded Sky's own addresses. Lasts as long as your sign-in
+- **fs_dom:** lets you stay signed in across FundedSky's own addresses. Lasts as long as your sign-in
 - **fs_did:** a random identifier for your browser, used to detect shared or duplicate accounts and to protect your account. Set only after you sign in. Lasts 2 years
 - **fs_gst and fs_gsu:** used only while you sign in or sign up with Google, to keep the process secure. Last 10 and 30 minutes
 
@@ -17,7 +17,7 @@ Cookies are small text files a website saves in your browser. Similar technologi
 
 **Referral and source.** These record how you found us, so we can credit the right referrer and measure which channels work. They are first-party and are not shared with advertisers.
 - **fs_ref:** the referral or affiliate code from the link you followed. Lasts 30 days
-- **fs_src and fs_lsrc:** the website or campaign that first and most recently brought you to Funded Sky. Last 90 days
+- **fs_src and fs_lsrc:** the website or campaign that first and most recently brought you to FundedSky. Last 90 days
 - **fs_vd:** marks that we already counted today's visit. Lasts 2 days
 
 ## Cookies set by our providers

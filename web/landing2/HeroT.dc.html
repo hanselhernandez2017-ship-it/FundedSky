@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Funded Sky · Hero</title>
+<title>FundedSky · Hero</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -1590,7 +1590,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 
 
 
-/* ---- New hero (Tradeify layout, Funded Sky style) ---- */
+/* ---- New hero (Tradeify layout, FundedSky style) ---- */
 .lp .ht-wrap{max-width:1400px;margin:0 auto;padding:0 68px}
 @media (max-width:1100px){.lp .ht-wrap{padding:0 40px}}
 .lp .ht-bar{background:linear-gradient(90deg,#0E1A28,#13253A 50%,#0E1A28);border-bottom:1px solid rgba(124,196,255,.18)}
@@ -2561,10 +2561,16 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp section h2 em:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){text-shadow:0 0 28px rgba(124,196,255,.35)}
 .lp.light section h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){background-image:linear-gradient(100deg,#0B0D12 45%,rgba(11,13,18,.8) 78%);color:#0B0D12}
 .lp.light section h2 em:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){text-shadow:none}
-.lp .hw2,.lp .vs2,.lp .ed2,.lp .bl2,.lp .fq2,.lp .ce2,.lp .vw2,.lp .px-cards,.lp .px-ladder,.lp .px-faq{background-image:radial-gradient(48% 280px at 50% 0,rgba(124,196,255,.16),transparent 72%);background-repeat:no-repeat}
-.lp .sp2{background-image:radial-gradient(34% 300px at 74% 30%,rgba(124,196,255,.10),transparent 72%);background-repeat:no-repeat}
-.lp.light .hw2,.lp.light .vs2,.lp.light .ed2,.lp.light .bl2,.lp.light .fq2,.lp.light .ce2,.lp.light .vw2,.lp.light .px-cards,.lp.light .px-ladder,.lp.light .px-faq{background-image:radial-gradient(46% 260px at 50% 0,rgba(28,132,222,.09),transparent 72%)}
-.lp.light .sp2{background-image:radial-gradient(34% 300px at 74% 30%,rgba(28,132,222,.08),transparent 72%)}
+
+
+
+
+/* section light: a soft pool that fades to zero on every side, so it never shows an edge where a section starts */
+.lp .hw2,.lp .vs2,.lp .ed2,.lp .bl2,.lp .fq2,.lp .ce2,.lp .vw2,.lp .px-cards,.lp .px-ladder,.lp .px-faq,.lp .sp2,.lp .cp2{position:relative;isolation:isolate}
+.lp .hw2::before,.lp .vs2::before,.lp .ed2::before,.lp .bl2::before,.lp .fq2::before,.lp .ce2::before,.lp .vw2::before,.lp .px-cards::before,.lp .px-ladder::before,.lp .px-faq::before,.lp .sp2::before,.lp .cp2::before{content:"";position:absolute;z-index:-1;left:50%;top:-40px;width:min(1200px,110vw);height:620px;transform:translateX(-50%);pointer-events:none;background:radial-gradient(closest-side,rgba(124,196,255,.22),rgba(124,196,255,.10) 42%,rgba(124,196,255,.03) 72%,transparent);filter:blur(12px)}
+.lp .sp2::before{left:72%;top:-20px;width:820px;height:560px;background:radial-gradient(closest-side,rgba(124,196,255,.16),rgba(124,196,255,.06) 50%,transparent)}
+.lp.light .hw2::before,.lp.light .vs2::before,.lp.light .ed2::before,.lp.light .bl2::before,.lp.light .fq2::before,.lp.light .ce2::before,.lp.light .vw2::before,.lp.light .px-cards::before,.lp.light .px-ladder::before,.lp.light .px-faq::before,.lp.light .sp2::before{background:radial-gradient(closest-side,rgba(28,132,222,.12),rgba(28,132,222,.05) 45%,transparent)}
+@media (max-width:760px){.lp .hw2::before,.lp .vs2::before,.lp .ed2::before,.lp .bl2::before,.lp .fq2::before,.lp .ce2::before,.lp .vw2::before,.lp .px-cards::before,.lp .px-ladder::before,.lp .px-faq::before,.lp .sp2::before{height:420px;top:-20px}}
 .lp .ed2 .btn.pri,.lp .sp2 .btn,.lp .bl2 .btn,.lp .px .btn.pri{box-shadow:0 0 0 1px rgba(124,196,255,.45),0 0 22px -4px rgba(124,196,255,.55)}
 .lp.light .ed2 .btn.pri,.lp.light .sp2 .btn,.lp.light .bl2 .btn,.lp.light .px .btn.pri{box-shadow:0 0 0 1px rgba(28,132,222,.35),0 8px 22px -8px rgba(28,132,222,.45)}
 .lp .vs2-card.them{border-color:rgba(242,119,127,.22);background:radial-gradient(90% 75% at 50% 110%,rgba(242,119,127,.16),transparent 70%),var(--p1);box-shadow:0 30px 70px -45px rgba(242,119,127,.45)}
@@ -2572,6 +2578,147 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .vs2-card.us{background:radial-gradient(90% 75% at 50% 110%,rgba(124,196,255,.32),transparent 70%),var(--p1)}
 .lp.light .vs2-card.us{background:radial-gradient(90% 75% at 50% 110%,rgba(28,132,222,.10),transparent 70%),var(--p1)}
 .lp .pc2-plans button.on,.lp .pc2-plans button[aria-checked="true"]{box-shadow:0 0 0 1px var(--sky) inset,0 0 26px -6px rgba(124,196,255,.6)}
+
+/* ---------- "New at FundedSky" product card under the hero (Tradeify pattern) */
+.lp .tf-card{position:relative;display:grid;grid-template-columns:1fr auto;align-items:center;gap:24px;margin:56px auto 0;max-width:1080px;min-height:200px;padding:30px 40px;border-radius:20px;overflow:hidden;text-decoration:none;color:var(--tx);background:radial-gradient(60% 140% at 85% 50%,rgba(124,196,255,.26),transparent 70%),linear-gradient(180deg,var(--p2),var(--p1));border:1px solid rgba(124,196,255,.3);box-shadow:0 0 60px -20px rgba(124,196,255,.4);transition:border-color .2s,transform .2s}
+.lp .tf-card:hover{border-color:rgba(124,196,255,.55);transform:translateY(-2px)}
+.lp .tf-card:focus-visible{outline:2px solid var(--sky);outline-offset:3px}
+.lp .tf-tag{display:inline-block;padding:5px 12px;border-radius:999px;background:var(--skyt);border:1px solid var(--skyb);font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--sky)}
+.lp .tf-card-h{display:block;margin-top:14px;font-size:24px;font-weight:600;letter-spacing:-.01em;color:var(--tx)}
+.lp .tf-card-p{margin:8px 0 0;max-width:52ch;font-size:15px;line-height:1.5;color:var(--mu)}
+.lp .tf-go{display:inline-flex;align-items:center;gap:6px;margin-top:14px;font-size:15px;font-weight:600;color:var(--sky)}
+.lp .tf-go svg{width:16px;height:16px}
+.lp .tf-card-a{position:relative;width:340px;height:170px}
+.lp .tf-card-a > span{position:absolute;bottom:-60px;width:140px;filter:drop-shadow(0 18px 24px rgba(0,0,0,.5))}
+.lp .tf-card-a > .p1{left:0;transform:rotate(-12deg)}
+.lp .tf-card-a > .p2{left:100px;bottom:-40px;z-index:2}
+.lp .tf-card-a > .p3{left:200px;transform:rotate(12deg)}
+.lp.light .tf-card{background:radial-gradient(60% 140% at 85% 50%,rgba(28,132,222,.14),transparent 70%),#fff;border-color:rgba(28,132,222,.25);box-shadow:0 20px 50px -30px rgba(10,25,45,.35)}
+@media (max-width:760px){.lp .tf-card{grid-template-columns:1fr;margin-top:36px;padding:24px 22px 0;gap:8px}.lp .tf-card-h{font-size:21px}.lp .tf-card-a{width:300px;height:150px;margin:6px auto 0}.lp .tf-card-a > .p2{left:80px}.lp .tf-card-a > .p3{left:160px}}
+
+/* ---------- competitions: the live (or next) competition with its real top 5 */
+.lp .cp2{padding:0 0 96px}
+.lp .cp2-head{text-align:center;max-width:720px;margin:0 auto 40px}
+.lp .cp2-head h2{margin:14px 0 0;font-size:clamp(30px,3.4vw,44px);line-height:1.1;letter-spacing:-.03em;font-weight:650}
+.lp .cp2-head h2 em{font-style:normal;color:var(--sky)}
+.lp .cp2-head p{margin:12px 0 0;font-size:17px;color:var(--mu)}
+.lp .cp2-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;max-width:1080px;margin:0 auto}
+.lp .cp2-info,.lp .cp2-lb{border-radius:20px;border:1px solid var(--ln);background:linear-gradient(180deg,var(--p2),var(--p1));padding:28px}
+.lp .cp2-info{background:radial-gradient(80% 60% at 0% 0%,rgba(232,186,92,.14),transparent 70%),linear-gradient(180deg,var(--p2),var(--p1))}
+.lp .cp2-st{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--skyt);color:var(--sky);border:1px solid var(--skyb)}
+.lp .cp2-st i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.lp .cp2-st.live{color:var(--ok);background:var(--okt);border-color:transparent}.lp .cp2-st.live i{animation:cpPulse 1.6s ease-in-out infinite}
+.lp .cp2-st.done{color:var(--mu);background:var(--p1);border-color:var(--ln)}
+@keyframes cpPulse{50%{opacity:.35}}
+.lp .cp2-info h3{margin:14px 0 4px;font-size:24px;font-weight:650;letter-spacing:-.02em}
+.lp .cp2-when{margin:0;font-size:14.5px;color:var(--mu)}
+.lp .cp2-facts{list-style:none;margin:20px 0 0;padding:0;display:flex;gap:28px;flex-wrap:wrap}
+.lp .cp2-facts b{display:block;font-size:20px;font-weight:650}.lp .cp2-facts span{display:block;font-size:13px;color:var(--mu)}
+.lp .cp2-prizes{margin-top:22px;display:flex;flex-direction:column;gap:8px}
+.lp .cp2-prizes .lab{font-size:13px;color:var(--mu)}
+.lp .cp2-prizes .pz{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:12px;border:1px solid var(--ln);background:var(--p1)}
+.lp .cp2-prizes .pz b{font-size:15px;font-weight:600}
+.lp .cp2-prizes .pl{min-width:38px;font-size:13px;font-weight:700}
+.lp .cp2-prizes .p1{border-color:rgba(232,186,92,.45);background:linear-gradient(90deg,rgba(232,186,92,.14),transparent 70%),var(--p1)}.lp .cp2-prizes .p1 .pl{color:#E8BA5C}
+.lp .cp2-prizes .p2 .pl{color:#C9D1DC}.lp .cp2-prizes .p3 .pl{color:#D9935B}
+.lp .cp2-ctas{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}
+.lp .cp2-lbh{display:flex;align-items:center;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--ln);font-size:13px;color:var(--mu)}
+.lp .cp2-lbh b{font-size:16px;color:var(--tx)}.lp .cp2-lbh .r{margin-left:auto}
+.lp .cp2-smp{padding:2px 8px;border-radius:6px;border:1px solid var(--ln);font-size:11px;font-weight:600}
+.lp .cp2-rows{list-style:none;margin:0;padding:0}
+.lp .cp2-rows li{display:flex;align-items:center;gap:14px;padding:14px 4px;border-bottom:1px solid var(--ln2)}
+.lp .cp2-rows li:last-child{border-bottom:0}
+.lp .cp2-rows .rk{width:22px;font-size:15px;font-weight:700;color:var(--mu);text-align:center}
+.lp .cp2-rows .r1 .rk{color:#E8BA5C}.lp .cp2-rows .r2 .rk{color:#C9D1DC}.lp .cp2-rows .r3 .rk{color:#D9935B}
+.lp .cp2-rows .av{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.lp .cp2-rows .r1 .av{box-shadow:0 0 0 2px #E8BA5C,0 0 18px rgba(232,186,92,.45)}
+.lp .cp2-rows .nm{flex:1;min-width:0}.lp .cp2-rows .nm b{display:block;font-size:15px;font-weight:600}.lp .cp2-rows .nm small{display:block;font-size:12.5px;color:var(--mu)}
+.lp .cp2-rows .pct{font-family:'Geist Mono',ui-monospace,monospace;font-size:15px;font-weight:600;color:var(--ok)}
+.lp .cp2-rows .neg .pct{color:var(--bad,#F2777F)}
+.lp .cp2-empty{padding:48px 12px;text-align:center}.lp .cp2-empty b{font-size:17px}.lp .cp2-empty p{margin:6px 0 0;color:var(--mu);font-size:14.5px}
+.lp .cp2::before{background:radial-gradient(closest-side,rgba(232,186,92,.12),rgba(124,196,255,.06) 50%,transparent)}
+.lp.light .cp2-prizes .p1 .pl,.lp.light .cp2-rows .r1 .rk{color:#B07D16}.lp.light .cp2-prizes .p2 .pl,.lp.light .cp2-rows .r2 .rk{color:#6B7684}.lp.light .cp2-prizes .p3 .pl,.lp.light .cp2-rows .r3 .rk{color:#A85A22}
+@media (max-width:900px){.lp .cp2-grid{grid-template-columns:1fr}}
+@media (max-width:760px){.lp .cp2{padding:0 0 64px}.lp .cp2-head h2{font-size:28px}.lp .cp2-info,.lp .cp2-lb{padding:20px}.lp .cp2-ctas .btn{flex:1;justify-content:center}}
+
+
+/* closing CTA: a trader behind the line, faded into the night above the horizon */
+.lp .fc2-sky .ph:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){position:absolute;right:0;top:0;width:46%;max-width:none;height:100%;object-fit:cover;object-position:75% 30%;opacity:.55;-webkit-mask-image:linear-gradient(90deg,transparent,#000 45%),linear-gradient(180deg,#000 55%,transparent 85%);-webkit-mask-composite:source-in;mask-image:linear-gradient(90deg,transparent,#000 45%),linear-gradient(180deg,#000 55%,transparent 85%);mask-composite:intersect}
+.lp.light .fc2-sky .ph:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){opacity:.5}
+@media (max-width:760px){.lp .fc2-sky .ph:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){width:100%;object-position:70% 25%;opacity:.28}}
+.lp .cp2-head{max-width:860px}
+
+/* ---------- footer: one even grid, no dead middle */
+.lp .ft2-top{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,3fr);gap:56px;align-items:start}
+.lp .ft2-brand{max-width:none;gap:14px}
+.lp .ft2-brand p:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){max-width:36ch;line-height:1.55}
+.lp .ft2-row{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.lp .ft2-row .k{font-size:12px;font-weight:600;color:var(--mu)}
+.lp .ft2-chips{display:flex;flex-wrap:wrap;gap:6px}
+.lp .ft2-chips i{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:8px;border:1px solid var(--ln);background:var(--p1);font-style:normal;font-size:13px;font-weight:600;color:var(--t2)}
+.lp .ft2-chips svg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){width:13px;height:13px;color:var(--sky)}
+.lp .ft2-cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:32px}
+.lp .ft2-cols a:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){overflow-wrap:anywhere}
+.lp .ft2-legal{margin-top:40px}
+.lp .ft2-top-btn{white-space:nowrap;flex:none}
+.lp .ft2-brand p:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){max-width:42ch}
+@media (max-width:1000px){.lp .ft2-top{grid-template-columns:1fr;gap:36px}}
+@media (max-width:760px){.lp .ft2-cols{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 20px}}
+
+/* podium with the dashboard's trophy cups */
+.lp .cp2-pod{position:relative;display:flex;justify-content:center;align-items:flex-end;gap:10px;margin:26px 0 0;padding:34px 8px 0;border-radius:16px;overflow:hidden;background:radial-gradient(70% 90% at 50% 100%,rgba(232,186,92,.12),transparent 70%);min-height:300px}
+.lp .cp2-spot{position:absolute;left:50%;top:-10px;width:260px;height:330px;transform:translateX(-50%);background:linear-gradient(180deg,rgba(255,226,150,.28),rgba(255,226,150,0) 85%);clip-path:polygon(38% 0,62% 0,100% 100%,0 100%);filter:blur(6px);pointer-events:none}
+.lp .cp2-pod .st{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;width:31%;max-width:150px}
+.lp .cp2-pod .cup{display:block;width:74px;height:auto;margin-bottom:6px;filter:drop-shadow(0 10px 16px rgba(0,0,0,.45))}
+.lp .cp2-pod .s1 .cup{width:104px;animation:cpFloat 4s ease-in-out infinite}
+.lp .cp2-pod .blk{width:100%;display:grid;place-items:start center;padding-top:10px;border-radius:12px 12px 0 0;border:1px solid var(--ln);border-bottom:0;background:linear-gradient(180deg,var(--p2),var(--p1))}
+.lp .cp2-pod .blk b{font-size:26px;font-weight:750;line-height:1}
+.lp .cp2-pod .s1 .blk{height:132px;border-color:rgba(232,186,92,.55);background:linear-gradient(180deg,rgba(232,186,92,.32),rgba(232,186,92,.06))}.lp .cp2-pod .s1 .blk b{color:#F5C04E}
+.lp .cp2-pod .s2 .blk{height:100px}.lp .cp2-pod .s2 .blk b{color:#CDD3DE}
+.lp .cp2-pod .s3 .blk{height:84px}.lp .cp2-pod .s3 .blk b{color:#D99560}
+.lp .cp2-pod .pz{position:absolute;bottom:12px;left:6px;right:6px;text-align:center;font-size:12px;font-weight:600;line-height:1.3;color:var(--t2)}
+.lp .cp2-pod .s1 .pz{color:var(--tx)}
+.lp .cp2-pod .cf{position:absolute;width:6px;height:10px;border-radius:2px;opacity:.85}
+.lp .cp2-pod .c1{left:14%;top:22%;background:#7CC4FF;transform:rotate(25deg)}.lp .cp2-pod .c2{left:28%;top:8%;background:#F5C04E;transform:rotate(-30deg)}.lp .cp2-pod .c3{right:16%;top:16%;background:#A98BFF;transform:rotate(40deg)}.lp .cp2-pod .c4{right:30%;top:6%;background:#5FD39B;width:5px;height:5px;border-radius:50%}.lp .cp2-pod .c5{left:8%;top:44%;background:#F2777F;width:5px;height:5px;border-radius:50%}.lp .cp2-pod .c6{right:7%;top:40%;background:#F5C04E;transform:rotate(15deg)}
+@keyframes cpFloat{50%{transform:translateY(-6px)}}
+@media (prefers-reduced-motion:reduce){.lp .cp2-pod .s1 .cup{animation:none}}
+.lp.light .cp2-pod{background:radial-gradient(70% 90% at 50% 100%,rgba(232,186,92,.18),transparent 70%)}
+.lp.light .cp2-spot{background:linear-gradient(180deg,rgba(245,192,78,.30),rgba(245,192,78,0) 85%)}
+.lp.light .cp2-pod .s2 .blk b{color:#6B7684}.lp.light .cp2-pod .s1 .blk b{color:#B07D16}.lp.light .cp2-pod .s3 .blk b{color:#A85A22}
+@media (max-width:760px){.lp .cp2-pod{min-height:260px;gap:6px}.lp .cp2-pod .cup{width:58px}.lp .cp2-pod .s1 .cup{width:82px}.lp .cp2-pod .s1 .blk{height:118px}.lp .cp2-pod .pz{font-size:11px}}
+
+/* ---------- fix pass (review findings) */
+/* packs teaser card: whole packs visible, labels not sliced */
+.lp .tf-card-a > span{bottom:-22px}
+.lp .tf-card-a > .p2{bottom:-6px}
+.lp .tf-card{padding-bottom:30px}
+/* Get an Edge > packs tile on phones: pill no longer covers the pack label */
+@media (max-width:760px){.lp .tf-card-a{height:205px}.lp .tf-card-a > span{bottom:-14px}.lp .tf-card-a > .p2{bottom:-2px}.lp .ed2-art.packs{min-height:410px}.lp .ed2-art.packs .chip:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){bottom:4px}}
+/* closing CTA photo: fade its top edge too */
+.lp .fc2-sky .ph:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){-webkit-mask-image:linear-gradient(90deg,transparent,#000 45%),linear-gradient(180deg,transparent 0,#000 22%,#000 55%,transparent 85%);mask-image:linear-gradient(90deg,transparent,#000 45%),linear-gradient(180deg,transparent 0,#000 22%,#000 55%,transparent 85%)}
+/* blog rows: category sits right on top of its title */
+.lp .bl2-row{align-content:center}
+/* bundle line: each tier stays whole; separator drops on phones */
+@media (max-width:760px){.lp .pc2-bun b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)) .nw{display:block}.lp .pc2-sep{display:none}}
+/* FAQ follow-up line flows inline, keeps a 44px tap area */
+.lp .fq2-more a:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:inline;padding:12px 0;margin:-12px 0}
+.lp .fq2-pill{text-align:center;margin-bottom:14px}
+/* platforms on phones: 2 x 2, nobody alone on a line */
+@media (max-width:760px){.lp .ht-plat .ht-wrap{display:grid;grid-template-columns:1fr 1fr;justify-items:center;gap:10px 16px}.lp .ht-plat span:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){grid-column:1 / -1}}
+/* certificates on phones: one readable card at a time, swipe */
+@media (max-width:760px){.lp .ce2-strip{overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:0 calc(50vw - 168px)}.lp .ce2-strip::-webkit-scrollbar{display:none}.lp .ce2-track{gap:14px;animation:none;transform:none}.lp .ce2-item{width:336px;height:238px;scroll-snap-align:center}.lp .ce2-scale{transform:scale(.6)}}
+/* section rhythm on phones: one spacing for every section */
+@media (max-width:760px){.lp .hw2,.lp .ce2,.lp .pc2,.lp .vw2,.lp .vs2,.lp .ed2,.lp .cp2,.lp .sp2,.lp .bl2,.lp .fq2{padding-top:0;padding-bottom:56px}.lp .hw2{padding-top:56px}.lp .fc2{padding:48px 0 88px}.lp .nl2{padding:36px 0 40px}}
+/* tap targets */
+.lp .thm{width:44px;height:44px}
+.lp .ft2-cols a:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){min-height:32px;display:flex;align-items:center;line-height:1.35}
+@media (max-width:760px){.lp .ft2-cols a:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)),.lp .ft2-top-btn{min-height:44px}.lp .ft2-bot{flex-direction:column;align-items:flex-start}.lp .pc2-card .btn{height:46px}.lp .pc2-flip{min-height:44px}}
+.lp .ft2-legal a:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)),.lp .nl2 small a:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){padding:12px 0;margin:-12px 0}
+.lp .tf-tag{letter-spacing:.02em;text-transform:none;font-size:12.5px}
+.lp .nl2 h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){line-height:1.2;text-wrap:balance}
+
+/* packs page offer art on phones: badge up top, coins below the pack label */
+@media (max-width:760px){.lp .px-ob .badge{top:0;bottom:auto;right:0;left:auto}.lp .px-ob .bigpk{top:calc(50% - 4px)}.lp .coins{bottom:-6px;right:-4%;width:170px}.lp .px-ob .a{min-height:400px}}
 </style>
 </helmet>
 <div class="lp {{ themeCls }}">
@@ -2615,7 +2762,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <ul class="ht-list">
 <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span><b>One-time payment</b> – no subscription</span></li>
 <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span><b>Daily loss limit pauses</b> – it never fails your account</span></li>
-<li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span><b>Payout after {{ lv.winDays }} winning days</b> – reviewed in 1–2 business days</span></li>
+<li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span><b>Payout after {{ lv.winDays }} winning days</b> – reviewed in 1⁠–⁠2&nbsp;business&nbsp;days</span></li>
 </ul>
 <div class="ht-ctas"><a class="btn pri glow" href="{{ u.plans }}">Get Funded{{ lv.ctaOff }} <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></a><a class="btn" href="{{ u.how }}">How It Works</a></div>
 <dl class="ht-stats"><div><dt>{{ lv.split }}%</dt><dd>Profit split</dd></div><div><dt>1–2 days</dt><dd>Payout review</dd></div><div><dt>From ${{ lv.fromPrice }}</dt><dd>One time</dd></div></dl>
@@ -2698,7 +2845,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="dd-up"><b class="h">Coming Up</b><span>Eastern Time</span><em>News Calendar</em></div>
 <sc-if value="{{ lv.promoHasEnd }}" hint-placeholder-val="{{ true }}"><div class="dd-ev"><div><b>{{ lv.promoEnd }}</b><small>{{ lv.promoTitle }} ends. {{ lv.promoPct }}% off {{ lv.promoWhere }}.</small></div><span class="ok"><i></i>Offer</span></div></sc-if>
 <div class="dd-ev"><div><b>Dec 1</b><small>December Consistency Challenge starts. $100K practice account, free entry.</small></div><span class="sk"><i></i>Competition</span></div>
-<div class="dd-up" style="margin-top: 26px;"><b class="h">From Funded Sky</b><em style="margin-left: auto;">All</em></div>
+<div class="dd-up" style="margin-top: 26px;"><b class="h">From FundedSky</b><em style="margin-left: auto;">All</em></div>
 <div class="dd-news"><b>Black Friday Sprint has started</b><small>Your free $25K competition account is ready.</small></div>
 </aside>
 </div>
@@ -2728,32 +2875,36 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="sh-cap"><div><b>{{ cur.title }}</b><span>{{ cur.desc }}</span></div><div class="sh-dots"><sc-for list="{{ dots }}" as="d" hint-placeholder-count="6"><button type="button" class="{{ d.cls }}" aria-label="{{ d.label }}" aria-current="{{ d.on }}" onClick="{{ d.pick }}"><i></i></button></sc-for></div></div>
 </div>
 </div>
+<div class="ht-wrap"><a class="tf-card" href="/packs">
+<div class="tf-card-t"><span class="tf-tag">New at FundedSky</span><b class="tf-card-h">Open Packs, Win Free Accounts</b><p class="tf-card-p">Every account you buy earns credits. Spend them on packs with free resets, discounts and free evaluations inside.</p><span class="tf-go">See the packs<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+<div class="tf-card-a" aria-hidden="true"><span class="p1"><dc-import name="PackCover" pack="climb" size="sm" hint-size="140px,196px"></dc-import></span><span class="p2"><dc-import name="PackCover" pack="jet" size="sm" hint-size="140px,196px"></dc-import></span><span class="p3"><dc-import name="PackCover" pack="orbit" size="sm" hint-size="140px,196px"></dc-import></span></div>
+</a></div>
 </section>
 <div class="ht-plat"><div class="ht-wrap"><span>Trade on</span><b>Tradovate</b><b>NinjaTrader</b><b>TradingView</b><b>Rithmic</b></div></div>
 <section class="hw2" id="how" aria-labelledby="hw2-h">
 <div class="ht-wrap">
-<div class="hw2-head"><span class="ht-pill">How it works</span><h2 id="hw2-h">From checkout to your <em>first payout</em></h2><p>Three steps. No monthly fees while you trade.</p></div>
+<div class="hw2-head"><span class="ht-pill">How It Works</span><h2 id="hw2-h">From Checkout to Your <em>First Payout</em></h2><p>Three steps. No monthly fees while you trade.</p></div>
 <ol class="hw2-steps">
 <li class="hw2-card">
 <div class="hw2-vis ph">
 <img class="ph-img" src="/_blob/7385291287c89b4ec837a9c2376e3ee1" alt="A trader at a laptop" width="1200" height="760" loading="lazy"><span class="ph-shade"></span>
 <div class="ph-chip"><span class="ic sk">@</span><span><b>Your login is ready</b><small>$50K Prime · Tradovate</small></span></div>
 </div>
-<div class="hw2-txt"><span class="hw2-tag">Today</span><h3>1. Choose your account</h3><p>Pick a plan and a size from {{ lv.minK }} to {{ lv.maxK }}. Pay once, and your login arrives by email in minutes.</p></div>
+<div class="hw2-txt"><span class="hw2-tag">Today</span><h3>1. Choose Your Account</h3><p>Pick a plan and a size from {{ lv.minK }} to {{ lv.maxK }}. Pay once, and your login arrives by email in minutes.</p></div>
 </li>
 <li class="hw2-card">
 <div class="hw2-vis ph">
 <img class="ph-img" src="/_blob/8bf2d20b01a4227502c975b73481b965" alt="A trader at his desk with charts on two screens" width="1200" height="760" loading="lazy"><span class="ph-shade"></span>
 <div class="ph-chip"><span class="ic ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></span><span><b>Evaluation passed</b><small>Profit target hit in 3 days</small></span></div>
 </div>
-<div class="hw2-txt"><span class="hw2-tag">In as few as 2 trading days</span><h3>2. Pass the evaluation</h3><p>Hit the profit target without touching the max loss. Every rule is tracked live. On Instant, you skip this step.</p></div>
+<div class="hw2-txt"><span class="hw2-tag">In as Few as 2 Trading Days</span><h3>2. Pass the Evaluation</h3><p>Hit the profit target without touching the max loss. Every rule is tracked live. On Instant, you skip this step.</p></div>
 </li>
 <li class="hw2-card">
 <div class="hw2-vis ph">
 <img class="ph-img" src="/_blob/f748a5e25eb5f7130c179d39008ea75d" alt="A trader smiling at his phone" width="1200" height="760" loading="lazy"><span class="ph-shade"></span>
 <div class="ph-chip"><span class="ic ok">$</span><span><b>Payout sent · <span class="mono">$1,500</span></b><small>By USDC · Example</small></span></div>
 </div>
-<div class="hw2-txt"><span class="hw2-tag ok">After 5 winning days</span><h3>3. Get paid</h3><p>Request a payout from your dashboard. A person reviews it in 1–2 business days, then it is sent by Rise or USDC.</p></div>
+<div class="hw2-txt"><span class="hw2-tag">After 5 Winning Days</span><h3>3. Get Paid</h3><p>Request a payout from your dashboard. A person reviews it in 1⁠–⁠2&nbsp;business&nbsp;days, then it is sent by Rise or USDC.</p></div>
 </li>
 </ol>
 <p class="hw2-swipe">Swipe to see all 3 steps →</p>
@@ -2766,7 +2917,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </section></sc-if>
 <section class="ce2" id="certificates" aria-labelledby="ce2-h">
-<div class="ht-wrap ce2-head"><span class="ht-pill">Certificates</span><h2 id="ce2-h">Every milestone, <em>certified</em></h2><p>Pass, get funded and get paid. Each one earns a certificate with your name on it and a link anyone can verify.</p></div>
+<div class="ht-wrap ce2-head"><span class="ht-pill">Certificates</span><h2 id="ce2-h">Every Milestone, <em>Certified</em></h2><p>Pass, get funded and get paid. Each one earns a certificate with your name on it and a link anyone can verify.</p></div>
 <div class="ce2-strip" aria-label="Sample certificates">
 <div class="ce2-track"><sc-for list="{{ certs }}" as="c" hint-placeholder-count="12"><div class="ce2-item"><div class="ce2-scale"><dc-import name="Certificate" kind="{{ c.kind }}" tone="" who="{{ c.name }}" what="{{ c.what }}" amount="{{ c.amount }}" size="{{ c.size }}" place="" rank="" of="" date="Sample" id="CF-SAMPLE" hint-size="560px,396px"></dc-import></div></div></sc-for></div>
 </div>
@@ -2774,7 +2925,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </section>
 <section class="pc2" id="plans" aria-labelledby="pc2-h">
 <div class="ht-wrap">
-<div class="pc2-head"><h2 id="pc2-h">Choose your <em>Funded Sky account</em></h2></div>
+<div class="pc2-head"><span class="ht-pill">Plans</span><h2 id="pc2-h">Choose Your <em>FundedSky Account</em></h2></div>
 <div class="pc2-plans" role="radiogroup" aria-label="Plan"><sc-for list="{{ pc.plans }}" as="p" hint-placeholder-count="3"><button type="button" role="radio" aria-checked="{{ p.on }}" class="{{ p.cls }}" onClick="{{ p.pick }}"><span class="t"><b>{{ p.name }}</b><i>{{ p.tag }}</i></span><small>{{ p.sub }}</small></button></sc-for></div>
 <div class="pc2-plats" role="radiogroup" aria-label="Trading platform"><sc-for list="{{ pc.plats }}" as="t" hint-placeholder-count="4"><button type="button" role="radio" aria-checked="{{ t.on }}" class="{{ t.cls }}" onClick="{{ t.pick }}"><span class="dot"></span>{{ t.name }}</button></sc-for></div>
 <div class="pc2-cards"><sc-for list="{{ pc.cards }}" as="k" hint-placeholder-count="4">
@@ -2791,18 +2942,18 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </article>
 </sc-for></div>
 <p class="pc2-swipe">Swipe to see all 4 account sizes →</p>
-<div class="pc2-bun"><span class="ln"></span><div><b><span class="nw">{{ lv.bunA }}</span> <span class="nw">{{ lv.bunB }}</span></b><small>Plus free packs. Applied automatically at checkout.</small></div><span class="ln"></span></div>
+<div class="pc2-bun"><span class="ln"></span><div><b><span class="nw">{{ lv.bunA }}</span><span class="pc2-sep"> · </span><span class="nw">{{ lv.bunB }}</span></b><small>Plus free packs. Applied automatically at checkout.</small></div><span class="ln"></span></div>
 <div class="pc2-trust">
 <div class="pc2-tg"><span class="pc2-tl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Secure checkout by</span><span class="wm stripe">stripe</span>
 <span class="pc2-cards-pay"><i class="cc visa">VISA</i><i class="cc mc"><b></b><b></b></i><i class="cc amex">AMEX</i><i class="cc ap"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2 1.6-2.9 1.7-3-1-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.3 0-2.6.8-3.3 2-1.4 2.4-.4 6 1 8 .7 1 1.5 2 2.5 2s1.4-.6 2.6-.6 1.5.6 2.6.6 1.7-1 2.4-2c.8-1.1 1.1-2.2 1.1-2.3 0 0-2.1-.8-2.1-3.1zM14.5 6.6c.5-.7.9-1.6.8-2.5-.8 0-1.8.5-2.3 1.2-.5.6-.9 1.5-.8 2.4.9.1 1.8-.4 2.3-1.1z"/></svg>Pay</i><i class="cc gp"><b class="g">G</b>Pay</i></span></div>
 <div class="pc2-tg"><span class="pc2-tl">Payouts by</span><span class="wm rise">Rise</span><span class="pc2-and">and</span><span class="wm usdc"><i>$</i>USDC</span></div>
 </div>
-<div class="pc2-badges"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Reviewed by a person in 1–2&nbsp;business&nbsp;days</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>14-day refund if untraded</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>No subscription, ever</span></div>
+<div class="pc2-badges"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Reviewed by a person in 1⁠–⁠2&nbsp;business&nbsp;days</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>14-day refund if untraded</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>No subscription, ever</span></div>
 </div>
 </section>
 <sc-if value="{{ sample }}" hint-placeholder-val="{{ true }}"><section class="vw2" id="traders" aria-labelledby="vw2-h">
 <div class="ht-wrap">
-<div class="vw2-head"><h2 id="vw2-h"><em>Real traders,</em> real payouts</h2>
+<div class="vw2-head"><h2 id="vw2-h"><em>Real Traders,</em> Real Payouts</h2>
 <div class="vw2-nav"><button type="button" class="vw2-arr" aria-label="Previous videos" onClick="{{ vw.prev }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><button type="button" class="vw2-arr" aria-label="Next videos" onClick="{{ vw.next }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></div></div>
 </div>
 <div class="vw2-row"><div class="vw2-track" style="{{ vw.shift }}"><sc-for list="{{ vw.items }}" as="v" hint-placeholder-count="6">
@@ -2817,25 +2968,25 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </section></sc-if>
 <section class="vs2" aria-labelledby="vs2-h">
 <div class="ht-wrap">
-<div class="vs2-head"><h2 id="vs2-h">We are not like <em>other futures prop firms</em></h2><p>Rules that don't trip you up, and fees you pay once.</p></div>
+<div class="vs2-head"><span class="ht-pill">Why FundedSky</span><h2 id="vs2-h">We Are Not Like <em>Other Futures Prop Firms</em></h2><p>Rules that don't trip you up, and fees you pay once.</p></div>
 <div class="vs2-grid">
-<div class="vs2-card us"><h3>What you get with Funded Sky</h3><ul><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>One-time payment, no monthly subscription</li><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>No activation fee when you pass</li><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>End-of-day drawdown, never intraday</li><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>Daily loss limit pauses your day, it never fails the account</li><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>A person reviews every payout in 1–2&nbsp;business&nbsp;days</li><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>Your first payout on Prime is 100% yours</li></ul><a class="btn pri glow" href="{{ u.plans }}">Get Funded{{ lv.ctaOff }} <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></a></div>
-<div class="vs2-card them"><h3>What you often get elsewhere</h3><ul><li><i class="n"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></i>Monthly fees until you pass</li><li><i class="n"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></i>An activation fee after you pass</li><li><i class="n"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></i>Intraday trailing drawdown that moves with every tick</li><li><i class="n"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></i>A daily loss that ends the account</li><li><i class="n"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></i>Payout rejections buried in fine print</li></ul></div>
+<div class="vs2-card us"><h3>What You Get with FundedSky</h3><ul><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>One-time payment, no monthly subscription</li><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>No activation fee when you pass</li><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>End-of-day drawdown, never intraday</li><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>Daily loss limit pauses your day, it never fails the account</li><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>A person reviews every payout in 1⁠–⁠2&nbsp;business&nbsp;days</li><li><i class="y"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></i>Your first payout on Prime is 100% yours</li></ul><a class="btn pri glow" href="{{ u.plans }}">Get Funded{{ lv.ctaOff }} <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></a></div>
+<div class="vs2-card them"><h3>What You Often Get Elsewhere</h3><ul><li><i class="n"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></i>Monthly fees until you pass</li><li><i class="n"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></i>An activation fee after you pass</li><li><i class="n"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></i>Intraday trailing drawdown that moves with every tick</li><li><i class="n"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></i>A daily loss that ends the account</li><li><i class="n"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></i>Payout rejections buried in fine print</li></ul></div>
 </div>
 </div>
 </section>
 <section class="ed2" aria-labelledby="ed2-h">
 <div class="ht-wrap">
-<div class="ed2-head"><h2 id="ed2-h">You don't just <em>get funded.</em><br>You get an edge.</h2><p>Built into your dashboard, plus free packs with 2+ accounts.</p></div>
+<div class="ed2-head"><span class="ht-pill">Built In</span><h2 id="ed2-h">You Don't Just <em>Get Funded.</em><br>You Get an Edge.</h2><p>Built into your dashboard, plus free packs with 2+ accounts.</p></div>
 <div class="ed2-grid">
 <article class="ed2-t wide g-sky">
-<div class="ed2-tx"><h3>Open packs.<br><em>Change your account.</em></h3><p>Buy two or more accounts and open packs of real perks: discounts, free resets, rule removals and free accounts.</p><a class="btn pri" href="/packs">See the Packs</a></div>
+<div class="ed2-tx"><h3>Open Packs.<br><em>Change Your Account.</em></h3><p>Buy two or more accounts and open packs of real perks: discounts, free resets, rule removals and free accounts.</p><a class="btn pri" href="/packs">See the Packs</a></div>
 <div class="ed2-art packs" aria-hidden="true"><span class="rays"></span><span class="sp s1"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.4-2.6z"/></svg></span><span class="sp s2"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.4-2.6z"/></svg></span><span class="sp s3"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.4-2.6z"/></svg></span>
 <span class="pk a"><dc-import name="PackCover" pack="takeoff" size="md" hint-size="230px,322px"></dc-import></span><span class="pk c"><dc-import name="PackCover" pack="strato" size="md" hint-size="230px,322px"></dc-import></span><span class="pk b"><dc-import name="PackCover" pack="jet" size="md" hint-size="230px,322px"></dc-import></span>
 <span class="chip"><b>3</b> cards in every pack</span></div>
 </article>
 <article class="ed2-t g-gold">
-<div class="ed2-tx"><h3>Free competitions, <em>real prizes</em></h3><p>Trade a free practice account and win funded accounts.</p><a class="btn pri" href="/leaderboard">See Competitions</a></div>
+<div class="ed2-tx"><h3>Free Competitions, <em>Real Prizes</em></h3><p>Trade a free practice account and win funded accounts.</p><a class="btn pri" href="#competitions">See Competitions</a></div>
 <div class="ed2-art podium" aria-hidden="true"><span class="beam"></span><span class="tro"><svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFE7A8"/><stop offset=".45" stop-color="#F2C46D"/><stop offset="1" stop-color="#B07A1E"/></linearGradient></defs><path d="M18 8h28v14a14 14 0 0 1-28 0z" fill="url(#tg)"/><path d="M18 12H9a9 9 0 0 0 10 10M46 12h9a9 9 0 0 1-10 10" fill="none" stroke="#F2C46D" stroke-width="4"/><rect x="29" y="34" width="6" height="10" fill="#C99A3E"/><path d="M20 44h24l3 10H17z" fill="url(#tg)"/><path d="M23 11h6v12a5 5 0 0 1-6-3z" fill="#fff" opacity=".45"/></svg></span><span class="cf c1"></span><span class="cf c2"></span><span class="cf c3"></span><span class="cf c4"></span><span class="cf c5"></span>
 <div class="pd p2"><span class="bd"><dc-import name="SizeBadge" size="100000" px="60" deco="true" hint-size="60px,60px"></dc-import></span><div class="blk"><b>2</b></div></div>
 <div class="pd p1"><span class="bd"><dc-import name="SizeBadge" size="150000" px="78" deco="true" hint-size="78px,78px"></dc-import></span><div class="blk"><b>1</b></div></div>
@@ -2843,7 +2994,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </article>
 <article class="ed2-t g-vio">
-<div class="ed2-tx"><h3>Learn the rules <em>before they cost you</em></h3><p>Short video courses, built into your dashboard.</p><a class="btn pri" href="/app/education">Start Learning</a></div>
+<div class="ed2-tx"><h3>Learn the Rules <em>Before They Cost You</em></h3><p>Short video courses, built into your dashboard.</p><a class="btn pri" href="/app/education">Start Learning</a></div>
 <div class="ed2-art edu" aria-hidden="true">
 <div class="vid v3"><img src="/_blob/f748a5e25eb5f7130c179d39008ea75d" alt=""></div>
 <div class="vid v2"><img src="/_blob/7385291287c89b4ec837a9c2376e3ee1" alt=""></div>
@@ -2852,22 +3003,47 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </article>
 <article class="ed2-t wide g-sky2">
-<div class="ed2-tx"><h3>Real support,<br><em>whenever you need it</em></h3><p>Live chat on every page of your dashboard, with a person to take over whenever you ask. Or email support@fundedsky.com.</p><a class="btn pri" href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Chat With Us</a></div>
+<div class="ed2-tx"><h3>Real Support,<br><em>Whenever You Need It</em></h3><p>Live Chat on every page of your dashboard, with a person to take over whenever you ask. Or email support@fundedsky.com.</p><a class="btn pri" href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Chat With Us</a></div>
 <div class="ed2-art chat" aria-hidden="true"><span class="ring r1"></span><span class="ring r2"></span>
 <svg class="bub" viewBox="0 0 200 170"><defs><linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#D6EEFF"/><stop offset=".45" stop-color="#7CC4FF"/><stop offset="1" stop-color="#2F7FD0"/></linearGradient><linearGradient id="bg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
 <path d="M40 20h120a30 30 0 0 1 30 30v54a30 30 0 0 1-30 30H92l-38 28 8-28H40a30 30 0 0 1-30-30V50a30 30 0 0 1 30-30z" fill="#1A4F88" transform="translate(7 11)"/>
 <path d="M40 20h120a30 30 0 0 1 30 30v54a30 30 0 0 1-30 30H92l-38 28 8-28H40a30 30 0 0 1-30-30V50a30 30 0 0 1 30-30z" fill="url(#bg1)"/>
 <path d="M44 28h112a24 24 0 0 1 24 22v6H22v-6a24 24 0 0 1 22-22z" fill="url(#bg2)"/>
 <circle class="d d1" cx="66" cy="80" r="11" fill="#0B2A4A"/><circle class="d d2" cx="100" cy="80" r="11" fill="#0B2A4A"/><circle class="d d3" cx="134" cy="80" r="11" fill="#0B2A4A"/></svg>
-<div class="msg m1"><span class="who"><i></i>Funded Sky Support</span>Hi! How can we help today?</div>
+<div class="msg m1"><span class="who"><i></i>FundedSky Support</span>Hi! How can we help today?</div>
 <div class="msg m2">When does my payout arrive?</div>
-<span class="tag t1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v11H8l-4 4z"/></svg>Live chat</span>
+<span class="tag t1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v11H8l-4 4z"/></svg>Live Chat</span>
 <span class="tag t2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>Email</span>
 </div>
 </article>
 </div>
 </div>
 </section>
+<sc-if value="{{ cp.on }}" hint-placeholder-val="{{ true }}"><section class="cp2" id="competitions" aria-labelledby="cp2-h">
+<div class="ht-wrap">
+<div class="cp2-head"><span class="ht-pill">Competitions</span><h2 id="cp2-h">Trade for Free. <em>Win a Funded Account.</em></h2><p>Every competition gives you a free practice account. The top traders win real prizes.</p></div>
+<div class="cp2-grid">
+<div class="cp2-info">
+<span class="{{ cp.stCls }}"><i></i>{{ cp.stTxt }}</span>
+<h3>{{ cp.n }}</h3>
+<p class="cp2-when">{{ cp.when }}</p>
+<ul class="cp2-facts"><li><b>{{ cp.size }}</b><span>Free account to trade</span></li><li><b>$0</b><span>Entry fee</span></li><sc-if value="{{ cp.hasEnt }}" hint-placeholder-val="{{ true }}"><li><b>{{ cp.entrants }}</b><span>Traders entered</span></li></sc-if></ul>
+<div class="cp2-pod" aria-label="Prizes">
+<span class="cp2-spot" aria-hidden="true"></span><i class="cf c1"></i><i class="cf c2"></i><i class="cf c3"></i><i class="cf c4"></i><i class="cf c5"></i><i class="cf c6"></i>
+<sc-if value="{{ cp.has2 }}" hint-placeholder-val="{{ true }}"><div class="st s2"><svg class="cup" viewBox="0 0 120 140" aria-hidden="true"><defs><linearGradient id="cpg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".38" stop-color="#CDD3DE"/><stop offset=".78" stop-color="#8790A2"/><stop offset="1" stop-color="#2E333E"/></linearGradient><linearGradient id="cpb2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8790A2"/><stop offset="1" stop-color="#2E333E"/></linearGradient><radialGradient id="cph2" cx=".5" cy=".4" r=".6"><stop offset="0" stop-color="#CDD3DE" stop-opacity=".55"/><stop offset="1" stop-color="#CDD3DE" stop-opacity="0"/></radialGradient></defs><ellipse cx="60" cy="62" rx="58" ry="58" fill="url(#cph2)"/><path d="M32 26H20c-6 0-9 5-8 11 2 12 11 19 22 21" fill="none" stroke="url(#cpg2)" stroke-width="6" stroke-linecap="round"/><path d="M88 26h12c6 0 9 5 8 11-2 12-11 19-22 21" fill="none" stroke="url(#cpg2)" stroke-width="6" stroke-linecap="round"/><path d="M30 16h60v30c0 22-13 38-30 40-17-2-30-18-30-40z" fill="url(#cpg2)"/><path d="M30 16h60v6H30z" fill="#fff" fill-opacity=".25"/><path d="M37 24c0 20 5 36 14 46-12-4-17-22-17-46z" fill="#fff" fill-opacity=".35"/><g fill="#2E333E" fill-opacity=".85"><path d="M60 36l4.4 9 9.9 1.4-7.2 7 1.7 9.8L60 58.6l-8.8 4.6 1.7-9.8-7.2-7 9.9-1.4z"/></g><path d="M54 86h12v12H54z" fill="url(#cpb2)"/><path d="M42 98h36l5 14H37z" fill="url(#cpg2)"/><rect x="30" y="112" width="60" height="14" rx="3" fill="url(#cpb2)"/><rect x="40" y="116" width="40" height="6" rx="1.5" fill="#fff" fill-opacity=".22"/><path d="M100 8l1.6 4.4L106 14l-4.4 1.6L100 20l-1.6-4.4L94 14l4.4-1.6z" fill="#fff" fill-opacity=".9"/></svg><div class="blk"><b>2</b></div><span class="pz">{{ cp.pz2 }}</span></div></sc-if>
+<div class="st s1"><svg class="cup" viewBox="0 0 120 140" aria-hidden="true"><defs><linearGradient id="cpg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFF4CC"/><stop offset=".38" stop-color="#F5C04E"/><stop offset=".78" stop-color="#B9780F"/><stop offset="1" stop-color="#5A3A06"/></linearGradient><linearGradient id="cpb1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B9780F"/><stop offset="1" stop-color="#5A3A06"/></linearGradient><radialGradient id="cph1" cx=".5" cy=".4" r=".6"><stop offset="0" stop-color="#F5C04E" stop-opacity=".55"/><stop offset="1" stop-color="#F5C04E" stop-opacity="0"/></radialGradient></defs><ellipse cx="60" cy="62" rx="58" ry="58" fill="url(#cph1)"/><path d="M32 26H20c-6 0-9 5-8 11 2 12 11 19 22 21" fill="none" stroke="url(#cpg1)" stroke-width="6" stroke-linecap="round"/><path d="M88 26h12c6 0 9 5 8 11-2 12-11 19-22 21" fill="none" stroke="url(#cpg1)" stroke-width="6" stroke-linecap="round"/><path d="M30 16h60v30c0 22-13 38-30 40-17-2-30-18-30-40z" fill="url(#cpg1)"/><path d="M30 16h60v6H30z" fill="#fff" fill-opacity=".25"/><path d="M37 24c0 20 5 36 14 46-12-4-17-22-17-46z" fill="#fff" fill-opacity=".35"/><g fill="#5A3A06" fill-opacity=".85"><path d="M60 36l4.4 9 9.9 1.4-7.2 7 1.7 9.8L60 58.6l-8.8 4.6 1.7-9.8-7.2-7 9.9-1.4z"/></g><path d="M54 86h12v12H54z" fill="url(#cpb1)"/><path d="M42 98h36l5 14H37z" fill="url(#cpg1)"/><rect x="30" y="112" width="60" height="14" rx="3" fill="url(#cpb1)"/><rect x="40" y="116" width="40" height="6" rx="1.5" fill="#fff" fill-opacity=".22"/><path d="M100 8l1.6 4.4L106 14l-4.4 1.6L100 20l-1.6-4.4L94 14l4.4-1.6z" fill="#fff" fill-opacity=".9"/></svg><div class="blk"><b>1</b></div><span class="pz">{{ cp.pz1 }}</span></div>
+<sc-if value="{{ cp.has3 }}" hint-placeholder-val="{{ true }}"><div class="st s3"><svg class="cup" viewBox="0 0 120 140" aria-hidden="true"><defs><linearGradient id="cpg3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBE1C8"/><stop offset=".38" stop-color="#D99560"/><stop offset=".78" stop-color="#93522A"/><stop offset="1" stop-color="#40200C"/></linearGradient><linearGradient id="cpb3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#93522A"/><stop offset="1" stop-color="#40200C"/></linearGradient><radialGradient id="cph3" cx=".5" cy=".4" r=".6"><stop offset="0" stop-color="#D99560" stop-opacity=".55"/><stop offset="1" stop-color="#D99560" stop-opacity="0"/></radialGradient></defs><ellipse cx="60" cy="62" rx="58" ry="58" fill="url(#cph3)"/><path d="M32 26H20c-6 0-9 5-8 11 2 12 11 19 22 21" fill="none" stroke="url(#cpg3)" stroke-width="6" stroke-linecap="round"/><path d="M88 26h12c6 0 9 5 8 11-2 12-11 19-22 21" fill="none" stroke="url(#cpg3)" stroke-width="6" stroke-linecap="round"/><path d="M30 16h60v30c0 22-13 38-30 40-17-2-30-18-30-40z" fill="url(#cpg3)"/><path d="M30 16h60v6H30z" fill="#fff" fill-opacity=".25"/><path d="M37 24c0 20 5 36 14 46-12-4-17-22-17-46z" fill="#fff" fill-opacity=".35"/><g fill="#40200C" fill-opacity=".85"><path d="M60 36l4.4 9 9.9 1.4-7.2 7 1.7 9.8L60 58.6l-8.8 4.6 1.7-9.8-7.2-7 9.9-1.4z"/></g><path d="M54 86h12v12H54z" fill="url(#cpb3)"/><path d="M42 98h36l5 14H37z" fill="url(#cpg3)"/><rect x="30" y="112" width="60" height="14" rx="3" fill="url(#cpb3)"/><rect x="40" y="116" width="40" height="6" rx="1.5" fill="#fff" fill-opacity=".22"/><path d="M100 8l1.6 4.4L106 14l-4.4 1.6L100 20l-1.6-4.4L94 14l4.4-1.6z" fill="#fff" fill-opacity=".9"/></svg><div class="blk"><b>3</b></div><span class="pz">{{ cp.pz3 }}</span></div></sc-if>
+</div>
+<div class="cp2-ctas"><a class="btn pri glow" href="/signup">Join for Free</a><a class="btn" href="/leaderboard">Full Leaderboard</a></div>
+</div>
+<div class="cp2-lb">
+<div class="cp2-lbh"><b>Leaderboard</b><sc-if value="{{ sample }}" hint-placeholder-val="{{ true }}"><span class="cp2-smp">Sample</span></sc-if><span class="r">Return</span></div>
+<sc-if value="{{ cp.hasLb }}" hint-placeholder-val="{{ true }}"><ol class="cp2-rows"><sc-for list="{{ cp.lb }}" as="r" hint-placeholder-count="5"><li class="{{ r.cls }}"><span class="rk">{{ r.rank }}</span><span class="av" style="{{ r.av }}">{{ r.ini }}</span><span class="nm"><b>{{ r.name }}</b><small>{{ r.ctry }}</small></span><span class="pct">{{ r.pct }}</span></li></sc-for></ol></sc-if>
+<sc-if value="{{ cp.noLb }}" hint-placeholder-val="{{ false }}"><div class="cp2-empty"><b>{{ cp.emH }}</b><p>{{ cp.emP }}</p></div></sc-if>
+</div>
+</div>
+</div>
+</section></sc-if>
 <section class="sp2" aria-labelledby="sp2-h">
 <div class="ht-wrap sp2-in">
 <div class="sp2-map" aria-hidden="true">
@@ -2877,16 +3053,16 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 <div class="sp2-tx">
 <span class="ht-pill">Support</span>
-<h2 id="sp2-h">Real human support,<br><em>when you need it</em></h2>
+<h2 id="sp2-h">Real Human Support,<br><em>When You Need It</em></h2>
 <p>Ask in the live chat on every page of your dashboard. You get an answer right away, and a person takes over whenever you ask.</p>
-<dl class="sp2-st"><div><dt>Live chat</dt><dd>In your dashboard</dd></div><div><dt>Email</dt><dd>support@fundedsky.com</dd></div><div><dt>Help Center</dt><dd>Rules and how-tos</dd></div></dl>
+<dl class="sp2-st"><div><dt>Live Chat</dt><dd>In your dashboard</dd></div><div><dt>Email</dt><dd>support@fundedsky.com</dd></div><div><dt>Help Center</dt><dd>Rules and how-tos</dd></div></dl>
 <a class="btn" href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Get Help</a>
 </div>
 </div>
 </section>
 <sc-if value="{{ sample }}" hint-placeholder-val="{{ true }}"><section class="bl2" aria-labelledby="bl2-h">
 <div class="ht-wrap">
-<div class="bl2-head"><div><span class="ht-pill">Blog</span><h2 id="bl2-h">Everything you need to <em>trade with an edge</em></h2></div><a class="btn" href="/blog">View Blog</a></div>
+<div class="bl2-head"><div><span class="ht-pill">Blog</span><h2 id="bl2-h">Everything You Need to <em>Trade with an Edge</em></h2></div><a class="btn" href="/blog">View Blog</a></div>
 <div class="bl2-grid">
 <div class="bl2-col"><span class="bl2-k">Featured</span>
 <a class="bl2-feat" href="/blog"><span class="im"><img src="/_blob/8bf2d20b01a4227502c975b73481b965" alt=""><span class="ov"><b>Pass your<br><em>evaluation</em></b></span></span>
@@ -2898,7 +3074,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </section></sc-if>
 <section class="fq2" id="faq" aria-labelledby="fq2-h">
 <div class="ht-wrap">
-<h2 id="fq2-h" class="fq2-h">Frequently asked <em>questions</em></h2>
+<div class="fq2-pill"><span class="ht-pill">FAQ</span></div><h2 id="fq2-h" class="fq2-h">Frequently Asked <em>Questions</em></h2>
 <div class="fq2-list"><sc-for list="{{ fq.items }}" as="q" hint-placeholder-count="9">
 <div class="{{ q.cls }}"><h3><button type="button" aria-expanded="{{ q.open }}" onClick="{{ q.toggle }}"><span>{{ q.q }}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></h3>
 <sc-if value="{{ q.open }}" hint-placeholder-val="{{ false }}"><p>{{ q.a }}</p></sc-if></div>
@@ -2907,16 +3083,16 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </section>
 <section class="fc2" aria-labelledby="fc2-h">
-<div class="fc2-sky" aria-hidden="true"><span class="gl"></span><span class="arc"></span></div>
+<div class="fc2-sky" aria-hidden="true"><img class="ph" src="/_blob/2aeb59ab2fbfa3ce003f657d6d063541" alt="" decoding="async"><span class="gl"></span><span class="arc"></span></div>
 <div class="ht-wrap fc2-in">
-<h2 id="fc2-h"><span class="dim">Your strategy works.</span><br>Now trade it with <em>our capital.</em></h2>
+<h2 id="fc2-h"><span class="dim">Your Strategy Works.</span><br>Now Trade It with <em>Our Capital.</em></h2>
 <ul class="fc2-chips"><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>One-time payment</li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>No activation fee</li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Keep up to {{ lv.split }}%</li></ul>
 <a class="btn pri glow fc2-go" href="{{ u.plans }}">Get Funded{{ lv.ctaOff }} <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></a>
 </div>
 </section>
 <sc-if value="{{ sample }}" hint-placeholder-val="{{ true }}"><section class="nl2" aria-labelledby="nl2-h">
 <div class="ht-wrap nl2-in">
-<h2 id="nl2-h">Be the first to get limited-time deals</h2>
+<h2 id="nl2-h">Be the First to Get Limited-Time Deals</h2>
 <p>One email a week with deals, rule updates and trading tips.</p>
 <form class="nl2-f" onSubmit="{{ nl.submit }}"><label for="nl2-e" class="sr">Email address</label><input id="nl2-e" type="email" placeholder="Enter your email" autocomplete="email" required><button type="submit" class="btn pri">Subscribe</button></form>
 <small>No spam. Unsubscribe anytime. See our <a href="/privacy">Privacy Policy</a>.</small>
@@ -2928,7 +3104,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="px-amb" aria-hidden="true"></div>
 <section class="px-hero" id="top" aria-labelledby="px-h">
 <div class="px-w">
-<h1 id="px-h">Open a pack.<br>Change your account.</h1>
+<h1 id="px-h">Open a Pack.<br>Change Your Account.</h1>
 <p class="px-lead">Three cards in every pack, and most of them work from day one: discounts, free resets, fewer trading days and rule removals. Cards wait in your collection until you put them on an account or a purchase.</p>
 <a class="px-pill" href="#px-offer"><b>Bundle offer</b>Buy {{ lv.topN }} accounts: save {{ lv.topPct }}%, plus {{ lv.topPacksTxt }} free.<u>See the offer</u></a>
 </div>
@@ -2943,7 +3119,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </section>
 <section class="px-offer" id="px-offer" aria-labelledby="px-oh"><div class="px-w"><div class="px-ob">
-<div class="t"><span class="tag"><i></i>Exclusive offer</span><h2 id="px-oh">{{ lv.topWord }} accounts, {{ lv.topPct }}% off.<br>And {{ lv.topPackWord }} on us.</h2><p>Buy {{ lv.topWordLc }} accounts in one order and get {{ lv.topPct }}% off, or the live promo if it saves you more. The {{ lv.topPackWordLc }} come either way.</p>
+<div class="t"><span class="tag"><i></i>Exclusive offer</span><h2 id="px-oh">{{ lv.topWord }} Accounts, {{ lv.topPct }}% Off.<br>And {{ lv.topPackWordTc }} on Us.</h2><p>Buy {{ lv.topWordLc }} accounts in one order and get {{ lv.topPct }}% off, or the live promo if it saves you more. The {{ lv.topPackWordLc }} come either way.</p>
 <ol class="stack">
 <li class="it gold"><span class="ic num">{{ lv.topN }}</span><span><b>{{ lv.topWord }} account bundle</b><small>{{ lv.topPct }}% off, or the live promo if bigger</small></span></li>
 <sc-for list="{{ lv.topPacks }}" as="tp" hint-placeholder-count="2"><li class="plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg></li>
@@ -2954,11 +3130,11 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <svg class="coins" viewBox="0 0 260 150" aria-hidden="true"><defs><linearGradient id="cgv" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E9E1FF"/><stop offset=".5" stop-color="#A98BFF"/><stop offset="1" stop-color="#6C4FD6"/></linearGradient><linearGradient id="cgs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E3F3FF"/><stop offset=".5" stop-color="#7CC4FF"/><stop offset="1" stop-color="#2F7FD0"/></linearGradient><radialGradient id="cgl" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#A98BFF" stop-opacity=".45"/><stop offset="1" stop-color="#A98BFF" stop-opacity="0"/></radialGradient></defs><ellipse cx="130" cy="132" rx="125" ry="16" fill="url(#cgl)"/><g transform="translate(70 118)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(70 107)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(70 96)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(70 85)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(70 74)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(70 63)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(150 118)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#1E5A99"/><rect x="-34" y="0" width="68" height="6" fill="#1E5A99"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgs)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(150 107)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#1E5A99"/><rect x="-34" y="0" width="68" height="6" fill="#1E5A99"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgs)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(150 96)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#1E5A99"/><rect x="-34" y="0" width="68" height="6" fill="#1E5A99"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgs)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(150 85)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#1E5A99"/><rect x="-34" y="0" width="68" height="6" fill="#1E5A99"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgs)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(214 118)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(214 107)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g></svg><span class="badge"><b>+{{ lv.earn }}</b>credits back<br>for every $1</span></div>
 </div></div></section>
 <section class="px-ladder" aria-labelledby="px-lh"><div class="px-w">
-<div class="hd"><h2 id="px-lh">Free packs with every multi-account order</h2><p>The more accounts in one order, the better the packs. They land in your collection right after checkout.</p></div>
+<div class="hd"><h2 id="px-lh">Free Packs with Every Multi-Account Order</h2><p>The more accounts in one order, the better the packs. They land in your collection right after checkout.</p></div>
 <div class="row"><sc-for list="{{ pk.ladder }}" as="l" hint-placeholder-count="4"><div class="{{ l.cls }}"><span class="n"><b>{{ l.n }}</b> accounts</span><span class="cv"><sc-for list="{{ l.packs }}" as="c" hint-placeholder-count="2"><span class="xs"><dc-import name="PackCover" pack="{{ c }}" size="xs" hint-size="44px,62px"></dc-import></span></sc-for></span><b class="w">{{ l.what }}</b><small>{{ l.save }}</small></div></sc-for></div>
 </div></section>
 <section class="px-credits" aria-labelledby="px-crh"><div class="px-w"><div class="px-cb">
-<div class="t"><h2 id="px-crh">Or open packs with credits</h2><p>Every $1 you spend earns {{ lv.earn }} credits back. Buy more anytime: {{ lv.perDollar }} credits = $1, with bonus credits on bigger bundles.</p>
+<div class="t"><h2 id="px-crh">Or Open Packs with Credits</h2><p>Every $1 you spend earns {{ lv.earn }} credits back. Buy more anytime: {{ lv.perDollar }} credits = $1, with bonus credits on bigger bundles.</p>
 <div class="ctas"><a class="btn pri glow" href="/app/packs">Open a Pack</a><a class="btn" href="/checkout/credits">Buy Credits</a></div></div>
 <div class="bundles"><sc-for list="{{ pk.credits }}" as="c" hint-placeholder-count="4"><div class="{{ c.cls }}"><sc-if value="{{ c.hasBadge }}" hint-placeholder-val="{{ false }}"><span class="bdg">{{ c.badge }}</span></sc-if><span class="cc"><span class="cn">C</span></span><strong class="amt">{{ c.cr }}</strong><span class="lbl">credits</span><sc-if value="{{ c.hasBonus }}" hint-placeholder-val="{{ false }}"><span class="bon">+{{ c.bonus }}% bonus</span></sc-if><sc-if value="{{ c.noBonus }}" hint-placeholder-val="{{ false }}"><span class="bon none">No bonus</span></sc-if><span class="pr">{{ c.usd }}</span></div></sc-for></div>
 </div></div></section>
@@ -2969,13 +3145,13 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div><b>Odds before you open</b><p>Every pack shows the chance for each rarity before you spend a credit.</p></div>
 </div></section>
 <section class="px-cards" aria-labelledby="px-ch"><div class="px-w">
-<div class="hd"><h2 id="px-ch">{{ pk.count }} cards, and you keep every one you pull</h2><p>Pick a rarity to see what it actually looks like. These are the cards as they appear in your dashboard.</p></div>
+<div class="hd"><h2 id="px-ch">{{ pk.count }} Cards, and You Keep Every One You Pull</h2><p>Pick a rarity to see what it actually looks like. These are the cards as they appear in your dashboard.</p></div>
 <div class="tabs" role="tablist" style="{{ pk.rtint }}"><sc-for list="{{ pk.rtabs }}" as="t" hint-placeholder-count="6"><button type="button" role="tab" aria-selected="{{ t.on }}" class="{{ t.cls }}" onClick="{{ t.pick }}"><i style="{{ t.dot }}"></i>{{ t.r }}<u>{{ t.n }}</u></button></sc-for></div>
 <p class="px-tswipe">Swipe for more rarities →</p>
 <div class="grid" style="{{ pk.rtint }}"><sc-for list="{{ pk.cards }}" as="c" hint-placeholder-count="3"><div class="cd"><span class="art"><dc-import name="PackCard" card="{{ c }}" size="sm" hint-size="180px,252px"></dc-import></span><span class="kd">{{ c.kind }}</span><b>{{ c.name }}</b><small>{{ c.desc }}</small></div></sc-for></div>
 </div></section>
 <section class="px-faq" aria-labelledby="px-fqh"><div class="px-w">
-<h2 id="px-fqh" class="fq2-h">Packs, <em>answered</em></h2>
+<h2 id="px-fqh" class="fq2-h">Packs, <em>Answered</em></h2>
 <div class="fq2-list"><sc-for list="{{ pk.faq }}" as="q" hint-placeholder-count="6">
 <div class="{{ q.cls }}"><h3><button type="button" aria-expanded="{{ q.open }}" onClick="{{ q.toggle }}"><span>{{ q.q }}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></h3>
 <sc-if value="{{ q.open }}" hint-placeholder-val="{{ false }}"><p>{{ q.a }}</p></sc-if></div>
@@ -2988,25 +3164,29 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <footer class="ft2">
 <div class="ht-wrap">
 <div class="ft2-top">
-<div class="ft2-brand"><a class="ht-logo" href="#top"><b>fundedsky</b><i>futures</i></a><p>Futures evaluations and funded accounts.</p><a class="ft2-mail" href="mailto:support@fundedsky.com">support@fundedsky.com</a></div>
+<div class="ft2-brand"><a class="ht-logo" href="#top"><b>fundedsky</b><i>futures</i></a><p>Futures evaluations and funded accounts. Pay once, trade our capital, keep up to {{ lv.split }}% of the profit.</p>
+<div class="ft2-row"><span class="k">Trade on</span><span class="ft2-chips"><i>Tradovate</i><i>NinjaTrader</i><i>TradingView</i><i>Rithmic</i></span></div>
+<div class="ft2-row"><span class="k">Checkout</span><span class="ft2-chips"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Secured by Stripe</i></span></div>
+</div>
 <nav class="ft2-cols" aria-label="Footer">
 <div><b>Trade</b><a href="{{ u.plans }}">Plans</a><a href="/packs">Packs</a><a href="/rules">Trading Rules</a><a href="/leaderboard">Leaderboard</a><a href="/checkout">Checkout</a></div>
-<div><b>Company</b><a href="/app/affiliates">Affiliates</a><a href="/faq">Help Center</a><a href="/status">Status</a><a href="/login">Log In</a></div>
+<div><b>Company</b><a href="/app/affiliates">Affiliates</a><a href="/status">Status</a><a href="/login">Log In</a><a href="/signup">Sign Up</a></div>
+<div><b>Support</b><a href="/faq">Help Center</a><a href="#" onClick="{{ u.chat }}">Live Chat</a><a href="mailto:support@fundedsky.com">Email Us</a></div>
 <div><b>Legal</b><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund-policy">Refunds</a><a href="/risk-disclosure">Risk Disclosure</a><a href="/cookies">Cookies</a><a href="/funded-trader-agreement">Funded Trader Agreement</a><a href="/affiliate-terms">Affiliate Terms</a></div>
 </nav>
 </div>
-<p class="ft2-legal">All Funded Sky accounts trade in a simulated environment with simulated funds. Trading futures carries a high risk of loss, and past results do not guarantee future results. Simulated results have inherent limitations. Nothing on this site is investment advice. Funded Sky is a brand of Funded Sky LLC. See the <a href="/risk-disclosure">Risk Disclosure</a>.</p>
+<p class="ft2-legal">All FundedSky accounts trade in a simulated environment with simulated funds. Trading futures carries a high risk of loss, and past results do not guarantee future results. Simulated results have inherent limitations. Nothing on this site is investment advice. FundedSky is a brand of Funded Sky LLC. See the <a href="/risk-disclosure">Risk Disclosure</a>.</p>
 <div class="ft2-bot"><span>© 2026 Funded Sky LLC · Photos by Christian Velitchkov, Adam Nowakowski and Seyi Ariyo on Unsplash</span><a class="ft2-top-btn" href="#top">Back to Top <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></a></div>
 </div>
 </footer>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"page":{"editor":"enum","options":["home","packs"],"default":"home"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":8870}}'>
+<script type="text/x-dc" data-dc-script data-props='{"page":{"editor":"enum","options":["home","packs"],"default":"home"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":10250}}'>
 class Component extends DCLogic {
   constructor(p) { super(p); this.state = { i: 0, n: 0 }; }
   componentDidMount() {
     const ids = ['top', 'how', 'certificates', 'plans', 'traders', 'faq'];
-    this._shelf = setTimeout(() => { const b = document.querySelector('.px-shelf button.on'); if (b && window.innerWidth <= 960) b.parentElement.scrollLeft = b.offsetLeft - (b.parentElement.clientWidth - b.clientWidth) / 2; }, 60);
+    const ctr = () => { const b = document.querySelector('.px-shelf button.on'); const sh = b && b.closest('.px-shelf'); if (sh && window.innerWidth <= 960) sh.scrollLeft += b.getBoundingClientRect().left - sh.getBoundingClientRect().left - (sh.clientWidth - b.clientWidth) / 2; }; this._shelf = setTimeout(ctr, 60); this._shelf2 = setTimeout(ctr, 500);
     this._spy = () => { const line = 120; let cur = 'top';
       ids.forEach((id) => { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top - line <= 0) cur = id; });
       if (cur !== this.state.navOn) this.setState({ navOn: cur }); };
@@ -3054,11 +3234,11 @@ class Component extends DCLogic {
       split: allF.length ? Math.min(...allF.map((f) => f.split)) : 90, winDays: allF.length ? Math.max(...allF.map((f) => f.winDays || 0)) : 5,
       fromPrice: (() => { const v = Math.min(...(evP.length ? evP : PL).flatMap((p) => p.price.map((x) => offP(p, x)))); return Number.isInteger(v) ? String(v) : v.toFixed(2); })(),
       maxK: Kof(Math.max(...allSizes)), minK: Kof(Math.min(...allSizes)),
-      bunA: BUN.length ? 'Buy ' + BUN[0].min + ' accounts, save ' + BUN[0].pct + '%' : '', bunB: BUN.slice(1).map((b) => '· ' + b.min + ' save ' + b.pct + '%').join(' '),
+      bunA: BUN.length ? 'Buy ' + BUN[0].min + ' accounts, save ' + BUN[0].pct + '%' : '', bunB: BUN.slice(1).map((b) => b.min + ' save ' + b.pct + '%').join(' · '),
       topN: top.n, topPct: bunPct(top.n), topWord: WORD[top.n] || String(top.n), topWordLc: (WORD[top.n] || String(top.n)).toLowerCase(),
       topPacks: top.packs.map((id) => ({ id, name: packName(id), sub: PSUB2[id] || 'Three cards' })), topA: top.packs[0] || 'jet', topB: top.packs[1] || top.packs[0] || 'climb',
       topPacksTxt: top.packs.map((id) => 'a ' + packName(id)).join(' and '),
-      topPackWord: top.packs.length === 1 ? 'a pack' : (WORD[top.packs.length] || top.packs.length).toString().toLowerCase() + ' packs', topPackWordLc: top.packs.length === 1 ? 'pack comes' : 'packs',
+      topPackWord: top.packs.length === 1 ? 'a pack' : (WORD[top.packs.length] || top.packs.length).toString().toLowerCase() + ' packs', topPackWordTc: top.packs.length === 1 ? 'a Pack' : (WORD[top.packs.length] || top.packs.length).toString() + ' Packs', topPackWordLc: top.packs.length === 1 ? 'pack comes' : 'packs',
       earn: CR.earnPerDollar || 5, perDollar: CR.perDollar || 100
     };
     lv.topPackWordLc = top.packs.length === 1 ? 'pack' : 'two packs'.replace('two', (WORD[top.packs.length] || String(top.packs.length)).toLowerCase());
@@ -3074,6 +3254,21 @@ class Component extends DCLogic {
     const pick = (j) => () => { clearInterval(this._t); this.setState({ i: j, n: this.state.n + 1 }); this._t = setInterval(() => { this.setState({ i: (this.state.i + 1) % S.length, n: this.state.n + 1 }); }, 6000); };
     const IMG = { dash: S[0].desk, mdash: S[0].mob }; const img = { dash: IMG.dash[L], mdash: IMG.mdash[L] };
     return {
+      cp: (() => {
+        const C = LV ? (LV.comp || null) : { n: 'December Consistency Challenge', st: 'live', start: 'Dec 1', end: 'Dec 31', size: '$100K practice account', entrants: 0,
+          prizes: [{ place: '1st', label: '$150K Funded Account' }, { place: '2nd', label: '$100K Funded Account' }, { place: '3rd', label: '$50K Funded Account' }],
+          lb: [{ rank: 1, name: 'Sample A.', country: 'US', pct: 12.4 }, { rank: 2, name: 'Sample B.', country: 'GB', pct: 9.8 }, { rank: 3, name: 'Sample C.', country: 'CA', pct: 8.1 }, { rank: 4, name: 'Sample D.', country: 'DE', pct: 6.6 }, { rank: 5, name: 'Sample E.', country: 'AU', pct: 5.2 }] };
+        if (!C) return { on: false, prizes: [], lb: [] };
+        const live = C.st === 'live' || C.st === 'running'; const up = C.st === 'upcoming';
+        const flag = (cc) => (/^[A-Z]{2}$/.test(cc || '') ? String.fromCodePoint(...[...cc].map((ch) => 127397 + ch.charCodeAt(0))) + ' ' + cc : (cc || ''));
+        const HUE = [205, 260, 160, 30, 330, 190, 280];
+        const lb = (C.lb || []).map((x, i) => { const parts = String(x.name || '').split(/\s+/); const ini = ((parts[0] || '')[0] || '') + ((parts[1] || '')[0] || ''); const h = HUE[(ini.charCodeAt(0) || 0) % HUE.length];
+          return { rank: x.rank, name: x.name, ctry: flag(x.country), ini: ini.toUpperCase(), pct: (x.pct > 0 ? '+' : '') + Number(x.pct || 0).toFixed(1) + '%', cls: 'r' + Math.min(4, i + 1) + (x.pct < 0 ? ' neg' : ''), av: 'background:linear-gradient(145deg,hsl(' + h + ' 70% 62%),hsl(' + h + ' 60% 38%))' }; });
+        return { on: true, n: C.n, stTxt: live ? 'Live Now' : up ? 'Starts ' + C.start : 'Finished', stCls: 'cp2-st ' + (live ? 'live' : up ? 'up' : 'done'),
+          when: C.start + ' to ' + C.end, start: C.start, size: String(C.size || '').replace(/\s*practice account/i, ''), entrants: Number(C.entrants || 0).toLocaleString('en-US'), hasEnt: Number(C.entrants || 0) > 0,
+          prizes: (C.prizes || []).slice(0, 3).map((z, i) => ({ place: z.place, label: z.label, cls: 'pz p' + (i + 1) })), pz1: String(((C.prizes || [])[0] || {}).label || 'Prize').replace(/ Account$/, ''), pz2: String(((C.prizes || [])[1] || {}).label || '').replace(/ Account$/, ''), pz3: String(((C.prizes || [])[2] || {}).label || '').replace(/ Account$/, ''), has2: !!(C.prizes || [])[1], has3: !!(C.prizes || [])[2], lb, hasLb: lb.length > 0, noLb: lb.length === 0,
+          emH: live ? 'No ranked traders yet.' : up ? 'The leaderboard opens ' + C.start + '.' : 'This competition has finished.', emP: live ? 'Join now for free and be the first name on the board.' : up ? 'Join now and your free account is ready the moment it starts.' : 'The next one is coming soon. Join for free to get a seat.' };
+      })(),
       themeCls: light ? 'light' : '', img, lv, live: !!LV, sample: !LV,
       s_hero: Object.assign({ showPromo: !!PR && !promoX, promoTitle: lv.promoTitle, promoShort: lv.promoShort, promoPct: lv.promoPct, promoCode: lv.promoCode,
         closePromo: () => { this.setState({ promoX: true }); if (LV && PR && window.fsCookie) fsCookie('fs_promo_x', PR.code, 90 * 86400); } }, (() => {
@@ -3152,15 +3347,15 @@ class Component extends DCLogic {
           isOpen: !!ov, openSrc: ov ? ov.src : '', openLabel: ov ? 'Video from ' + ov.name : '', close: () => this.setState({ vwOpen: null }) };
       })(),
       fq: (() => { const Q = [
-        ['What is a futures prop firm?', 'You pay a one-time fee for an evaluation. Trade it within the rules, hit the profit target, and you get a funded account. Then you keep up to 90% of the profit you make. All accounts trade in a simulated environment.'],
-        ['Is this real money?', 'No. Evaluations and funded accounts are simulated. Your fee pays for the evaluation and our tools, and payouts are performance rewards under the Funded Trader Agreement.'],
-        ['How fast can I get paid?', 'After ' + lv.winDays + ' winning days on a funded account, request a payout from your dashboard. A person reviews it in 1 to 2 business days, then it is sent by Rise or USDC.'],
-        ['What happens if I break a rule?', 'Hitting the daily loss limit pauses your account until the next trading day. It never fails it. Reaching the max loss ends the account, and on Essential and Prime you can reset it from your dashboard.'],
-        ['Which plan should I choose?', 'Essential is the lowest price to start. Prime has no daily loss limit and your first payout is 100% yours. Instant skips the evaluation, so you are funded from day one.'],
-        ['Which platforms can I trade on?', 'Tradovate, NinjaTrader, TradingView and Rithmic on Essential and Prime. Instant accounts trade on Tradovate, NinjaTrader and TradingView.'],
-        ['Are there monthly fees or an activation fee?', 'No. Every account is a one-time payment, with no subscription and no activation fee when you pass.'],
-        ['Can I get a refund?', 'Yes. An evaluation or Instant account can be refunded within 14 days of purchase if no trade has been placed on it. Resets and accounts that have traded are not refundable.'],
-        ['How do bundles work?', (BUN.length ? 'Buy ' + BUN.map((b, j) => (j ? b.min + ' save ' : b.min + ' accounts and save ') + b.pct + '%').join(', ') + ', plus free packs. ' : '') + 'Bundles do not combine with promo codes, so checkout applies whichever saves you more.']
+        ['What Is a Futures Prop Firm?', 'You pay a one-time fee for an evaluation. Trade it within the rules, hit the profit target, and you get a funded account. Then you keep up to 90% of the profit you make. All accounts trade in a simulated environment.'],
+        ['Is This Real Money?', 'No. Evaluations and funded accounts are simulated. Your fee pays for the evaluation and our tools, and payouts are performance rewards under the Funded Trader Agreement.'],
+        ['How Fast Can I Get Paid?', 'After ' + lv.winDays + ' winning days on a funded account, request a payout from your dashboard. A person reviews it in 1 to 2 business days, then it is sent by Rise or USDC.'],
+        ['What Happens if I Break a Rule?', 'Hitting the daily loss limit pauses your account until the next trading day. It never fails it. Reaching the max loss ends the account, and on Essential and Prime you can reset it from your dashboard.'],
+        ['Which Plan Should I Choose?', 'Essential is the lowest price to start. Prime has no daily loss limit and your first payout is 100% yours. Instant skips the evaluation, so you are funded from day one.'],
+        ['Which Platforms Can I Trade On?', 'Tradovate, NinjaTrader, TradingView and Rithmic on Essential and Prime. Instant accounts trade on Tradovate, NinjaTrader and TradingView.'],
+        ['Are There Monthly Fees or an Activation Fee?', 'No. Every account is a one-time payment, with no subscription and no activation fee when you pass.'],
+        ['Can I Get a Refund?', 'Yes. An evaluation or Instant account can be refunded within 14 days of purchase if no trade has been placed on it. Resets and accounts that have traded are not refundable.'],
+        ['How Do Bundles Work?', (BUN.length ? 'Buy ' + BUN.map((b, j) => (j ? b.min + ' save ' : b.min + ' accounts and save ') + b.pct + '%').join(', ') + ', plus free packs. ' : '') + 'Bundles do not combine with promo codes, so checkout applies whichever saves you more.']
       ]; const o = this.state.fqOpen ?? 0;
         return { items: Q.map(([q, a], j) => ({ q, a, open: o === j, cls: 'fq2-i' + (o === j ? ' open' : ''), toggle: () => this.setState({ fqOpen: o === j ? -1 : j }) })) }; })(),
       nl: { submit: (e) => { if (e && e.preventDefault) e.preventDefault(); } },
@@ -3195,12 +3390,12 @@ class Component extends DCLogic {
             odds: RN.map((r, j) => ({ r, v: sel.odds[j] ? sel.odds[j] + '%' : 'None', cls: sel.odds[j] ? '' : 'z', dot: 'background: ' + RC[j] + ';', bar: 'width: ' + (sel.odds[j] / mx * 100).toFixed(1) + '%; background: ' + RC[j] + ';' })) },
           credits: (CR.bundles || []).map((b) => [b.cr, money(b.usd), b.bonus || 0, b.badge || '']).map(([cr, usd, bonus, badge]) => ({ cr: cr.toLocaleString('en-US'), usd, bonus, hasBonus: bonus > 0, noBonus: bonus === 0, badge, hasBadge: !!badge, cls: badge === 'Most Popular' ? 'pop' : (badge === 'Best Value' ? 'best' : '') })),
           faq: (() => { const Q = [
-            ['How do I open a pack?', 'Go to Packs in your dashboard and open it. Three cards land in your collection right away. Free packs from a multi-account order are waiting there after checkout.'],
-            ['How do I use a card?', 'Each card says where it works: on checkout, on an evaluation, on a funded account or as a new account. Pick the card in your collection and choose the account or purchase it goes on.'],
-            ['Do cards have cash value?', 'No. Cards are perks, not money. A balance card adds to a funded account balance, which only pays out under the normal payout rules.'],
-            ['What happens to my cards if an account fails?', 'Cards stay in your collection until you use them. A Free Reset card is for restarting an evaluation that failed.'],
-            ['Can I see the odds before opening?', 'Yes. Every pack shows the chance for each rarity, and the rarest cards are never guaranteed.'],
-            ['What if I refund an order?', 'A refund takes back the free packs and credits that came with it, and any cards you already used reduce the refund. See the Refund Policy.']
+            ['How Do I Open a Pack?', 'Go to Packs in your dashboard and open it. Three cards land in your collection right away. Free packs from a multi-account order are waiting there after checkout.'],
+            ['How Do I Use a Card?', 'Each card says where it works: on checkout, on an evaluation, on a funded account or as a new account. Pick the card in your collection and choose the account or purchase it goes on.'],
+            ['Do Cards Have Cash Value?', 'No. Cards are perks, not money. A balance card adds to a funded account balance, which only pays out under the normal payout rules.'],
+            ['What Happens to My Cards if an Account Fails?', 'Cards stay in your collection until you use them. A Free Reset card is for restarting an evaluation that failed.'],
+            ['Can I See the Odds Before Opening?', 'Yes. Every pack shows the chance for each rarity, and the rarest cards are never guaranteed.'],
+            ['What if I Refund an Order?', 'A refund takes back the free packs and credits that came with it, and any cards you already used reduce the refund. See the Refund Policy.']
           ]; const o = this.state.pxFq ?? 0; return Q.map(([q, a], j) => ({ q, a, open: o === j, cls: 'fq2-i' + (o === j ? ' open' : ''), toggle: () => this.setState({ pxFq: o === j ? -1 : j }) })); })(),
           ladder: ladder.map((l, j) => Object.assign({ cls: j === ladder.length - 1 ? 'top' : '' }, l)),
           rtabs: [{ r: 'All', n: CARDS.length, on: rsel < 0, cls: rsel < 0 ? 'on' : '', dot: 'background: #7CC4FF;', pick: () => this.setState({ ppR: -1 }) }].concat(RN.map((r, j) => ({ r, n: CARDS.filter((c) => c.r === r).length, on: j === rsel, cls: j === rsel ? 'on' : '', style: '', dot: 'background: ' + RC[j] + ';', pick: () => this.setState({ ppR: j }) }))),

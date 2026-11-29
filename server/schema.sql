@@ -1,4 +1,4 @@
--- Funded Sky schema. Idempotent: safe to run on every boot.
+-- FundedSky schema. Idempotent: safe to run on every boot.
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
   tid TEXT UNIQUE NOT NULL,

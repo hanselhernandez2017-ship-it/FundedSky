@@ -42,7 +42,7 @@ const logic = `class Component extends DCLogic {
     const K = KIND[kind] || KIND.passed; const tone = TONE[P.tone] ? P.tone : K.tone; const [a1, a2, g, foil] = TONE[tone]; const id = P.id ?? 'CF-P50K2105';
     const n = String(name).length;
     return {
-      label: \`Funded Sky certificate: \${K.title}, awarded to \${name}\`, name, over: K.over, title: K.title, line: K.line, big: K.big, bigSub: K.bigSub, rank: String(rank),
+      label: \`FundedSky certificate: \${K.title}, awarded to \${name}\`, name, over: K.over, title: K.title, line: K.line, big: K.big, bigSub: K.bigSub, rank: String(rank),
       date: P.date ?? 'November 26, 2026', id, verify: (P.host ?? 'fundedsky.com') + '/cert/' + id, ns: (n > 30 ? 4.2 : n > 22 ? 5.2 : n > 16 ? 6.2 : 7.4) + 'cqw',
       k: { check: K.icon === 'check', wing: K.icon === 'wing', coin: K.icon === 'coin', star: K.icon === 'star', cup: K.icon === 'cup' },
       p: { a1, a2, g, foil, isHolo: tone === 'plat' || tone === 'silver', G: \`url(#fsc\${tone}g)\`, W: \`url(#fsc\${tone}w)\`, D: \`url(#fsc\${tone}d)\`, SA: \`url(#fscs\${tone}a)\`, SB: \`url(#fscs\${tone}b)\` }

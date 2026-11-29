@@ -1,4 +1,4 @@
-# Funded Sky
+# FundedSky
 
 Futures prop firm platform: checkout, trader dashboard, back office and API, in one Node.js app on Postgres.
 

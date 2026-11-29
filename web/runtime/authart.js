@@ -1,4 +1,4 @@
-/* Funded Sky sign-in side art: the sliding showcase beside Log In, Sign Up and the account screens.
+/* FundedSky sign-in side art: the sliding showcase beside Log In, Sign Up and the account screens.
    Draws into <aside id="fsart"> (outside the page's dc-root, so page re-renders never touch it). Uses the real art modules:
    PackCover (packart.js), SizeBadge (sizeart.js) and the certificate design (cert.js). Hidden on phones by the page CSS. */
 (function () {

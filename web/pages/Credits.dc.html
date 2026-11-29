@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Funded Sky: Buy Credits</title>
+<title>FundedSky: Buy Credits</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -252,13 +252,13 @@ class Component extends DCLogic {
       customNote: `${cMaxNow ? `${usd(C.custom.min)} to ${usd(cMaxNow)}${capped ? ` today (you can buy up to ${fmt(st.dailyCap)} credits a day)` : ''}.` : `You can buy up to ${fmt(st.dailyCap)} credits a day.`}${tiers.length ? ' Spend ' + tiers.join(', ') + ' bonus credits.' : ''}`,
       setCustom: (e) => this.setState({ amt: e.target.value, err: '' }), amtDown: () => this.setState({ err: '', amt: Math.max(C.custom.min, Math.min(cMaxNow || C.custom.min, (Number(st.amt) || C.custom.min) - 5)) }), amtUp: () => this.setState({ err: '', amt: Math.max(C.custom.min, Math.min(cMaxNow || C.custom.min, (Number(st.amt) || C.custom.min) + 5)) }), amtMin: (Number(st.amt) || 0) <= C.custom.min, amtMax: (Number(st.amt) || 0) >= (cMaxNow || C.custom.min),
       methods, isNew: st.method === 'card' && (test || sx), testMode: test, sx,
-      cardNote: sx ? 'Card details go straight to Stripe. Funded Sky never sees your card number.' : 'Test mode: use 4242 4242 4242 4242, any future date and any CVC. No real charge.',
+      cardNote: sx ? 'Card details go straight to Stripe. FundedSky never sees your card number.' : 'Test mode: use 4242 4242 4242 4242, any future date and any CVC. No real charge.',
       agreed: st.agreed, notAgreed: !st.agreed, toggleAgree: () => this.setState({ agreed: !st.agreed }),
       card: st.card, exp: st.exp, cvc: st.cvc, set_card: setF('card'), set_exp: setF('exp'), set_cvc: setF('cvc'),
       ini: ((me.first || '')[0] || '') + ((me.last || '')[0] || ''), firstName: me.first || '', fullName: `${me.first || ''} ${me.last || ''}`, emailLine: me.email || '',
       sumTitle: k.bad ? (st.custom ? 'Custom Amount' : 'Credits') : fmt(total) + ' Credits', sumSub: 'For Packs · Never Expire', lines, total: price,
       payLabel: st.busy ? 'Working…' : k.bad ? 'Pay' : 'Pay ' + price, payLabel0: k.bad ? 'Pay' : 'Pay ' + price, payShort: st.busy ? '…' : 'Pay', busy: st.busy, err: st.err, submit: () => this.submit(), fallback: !!st.fallback, payBackup: () => this.submit(true),
-      secureNote: tp ? 'Press Pay and enter your card in the secure payment window. Funded Sky never sees your card number.' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
+      secureNote: tp ? 'Press Pay and enter your card in the secure payment window. FundedSky never sees your card number.' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
       cryptoNote: cfg.crypto ? 'Pay with USDC, USDT or other coins on Confirmo\'s secure page. Crypto payments are final.' : 'Crypto checkout is not available yet. Use a card.',
       trust1: 'Credits are added the moment payment clears', trust2: test ? 'Test mode: no real charge' : tp ? 'Cards processed securely by TailoredPay' : 'Cards processed securely by Stripe',
       backHref: '/app/packs', guestHref: '/logout?next=' + encodeURIComponent('/checkout/credits')

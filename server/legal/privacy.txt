@@ -1,10 +1,10 @@
 title: Privacy Policy
-lead: This policy explains what personal information {company} collects when you use Funded Sky, why we collect it, who we share it with, how long we keep it and the choices and rights you have.
+lead: This policy explains what personal information {company} collects when you use FundedSky, why we collect it, who we share it with, how long we keep it and the choices and rights you have.
 
 ## Who is responsible for your information
-{company} ("Funded Sky", "we", "us") is responsible for the personal information described in this policy. For people in the European Economic Area and the United Kingdom, we are the "controller" of that information. {addressLine}Questions and requests: {support}.
+{company} ("FundedSky", "we", "us") is responsible for the personal information described in this policy. For people in the European Economic Area and the United Kingdom, we are the "controller" of that information. {addressLine}Questions and requests: {support}.
 
-This policy covers our website, your dashboard, checkout, emails, support chat and the other ways you use Funded Sky. It does not cover third-party services you use alongside us, such as your trading platform, which have their own privacy policies.
+This policy covers our website, your dashboard, checkout, emails, support chat and the other ways you use FundedSky. It does not cover third-party services you use alongside us, such as your trading platform, which have their own privacy policies.
 
 ## What we collect
 **Information you give us**
@@ -16,7 +16,7 @@ This policy covers our website, your dashboard, checkout, emails, support chat a
 - **Messages:** what you send us by email, support chat, tickets, reviews, surveys and affiliate applications, including any files you attach
 - **Trading journal and notes** you write in your dashboard
 
-**Information created when you use Funded Sky**
+**Information created when you use FundedSky**
 - **Orders and payments:** what you bought, prices, discounts, and payment results. Our payment processors give us limited card details, such as the brand, last four digits, expiry date, country and a card fingerprint used to detect fraud. We never receive or store your full card number
 - **Trading activity:** every order, fill, position, balance, daily result and rule check on your accounts, and the platform and account numbers you use
 - **Payout history:** requests, reviews, amounts, splits and payment references
@@ -36,7 +36,7 @@ We use personal information to:
 - **Prevent fraud and abuse:** detect shared accounts, multiple identities, payment fraud, copy trading between different people, hedging and other conduct our Terms prohibit, and protect your account
 - **Meet legal obligations:** keep financial and tax records, file tax forms such as 1099-NEC where required, screen against sanctions lists, respond to lawful requests, and handle disputes and chargebacks
 - **Support you:** answer messages and chats and fix problems
-- **Improve Funded Sky:** understand how people use the site and dashboard, measure our marketing and fix bugs
+- **Improve FundedSky:** understand how people use the site and dashboard, measure our marketing and fix bugs
 - **Market to you:** send product updates and offers if you agreed to receive them, and run the referral and affiliate programs
 
 **Legal bases (EEA and UK).** We rely on: performance of our contract with you (running your account and paying you); our legal obligations (tax, accounting, sanctions and anti-fraud duties); our legitimate interests (security, fraud prevention, improving the service and measuring marketing, balanced against your rights); and your consent (marketing emails, optional cookies and biometric checks). You can withdraw consent at any time without affecting earlier processing.
@@ -114,7 +114,7 @@ These rights apply to residents of the EEA, the UK, Switzerland, California and 
 **Appeals and complaints.** If we decline your request, you can appeal by replying to our answer, and we will review it again. You also have the right to complain to your local data protection authority or, in the U.S., your state attorney general.
 
 ## Children
-Funded Sky is only for people aged 18 and over. We do not knowingly collect information from anyone under 18. If you believe a minor has created an account, contact {support} and we will close it and delete the information.
+FundedSky is only for people aged 18 and over. We do not knowingly collect information from anyone under 18. If you believe a minor has created an account, contact {support} and we will close it and delete the information.
 
 ## Changes to this policy
 We may update this policy. If we make a material change, we post the new version here with a new date and tell you by email or in your dashboard before it applies.

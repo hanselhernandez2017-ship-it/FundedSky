@@ -1,9 +1,9 @@
   // ===== System Health =====
   const SV = [
-    { g: 'Funded Sky', n: 'Website and Checkout', up: 99.98, ms: 182, st: 'ok', dn: [61] },
-    { g: 'Funded Sky', n: 'Trader Dashboard', up: 99.95, ms: 214, st: 'ok', dn: [61, 34] },
-    { g: 'Funded Sky', n: 'Back Office', up: 99.99, ms: 160, st: 'ok', dn: [] },
-    { g: 'Funded Sky', n: 'Public API', up: 99.91, ms: 96, st: 'ok', dn: [12] },
+    { g: 'FundedSky', n: 'Website and Checkout', up: 99.98, ms: 182, st: 'ok', dn: [61] },
+    { g: 'FundedSky', n: 'Trader Dashboard', up: 99.95, ms: 214, st: 'ok', dn: [61, 34] },
+    { g: 'FundedSky', n: 'Back Office', up: 99.99, ms: 160, st: 'ok', dn: [] },
+    { g: 'FundedSky', n: 'Public API', up: 99.91, ms: 96, st: 'ok', dn: [12] },
     { g: 'Trading Platforms', n: 'Tradovate', up: 99.94, ms: 240, st: 'slow', dn: [88], go: 'Platforms#sync' },
     { g: 'Trading Platforms', n: 'NinjaTrader', up: 99.97, ms: 198, st: 'ok', dn: [], go: 'Platforms#sync' },
     { g: 'Trading Platforms', n: 'TradingView', up: 99.96, ms: 205, st: 'ok', dn: [47], go: 'Platforms#sync' },
@@ -30,17 +30,17 @@
   const issues = () => SV.filter((s) => s.st !== 'ok');
   const lat = (s) => { const g = rng('lat' + s.n); return Array.from({ length: 24 }, (_, i) => s.ms * (0.8 + g() * 0.4) * (s.st === 'slow' && i > 18 ? 1.8 : 1)); };
   function vOverview() { const is = issues();
-    return `${ph('System Health', 'Every part of Funded Sky and every outside service it depends on, checked every 30 seconds.', `${XL('Settings', 'status', 'Public Status Page', 'pill')}<button class="pill pri" data-act="newInc">Report a Problem</button>`)}
+    return `${ph('System Health', 'Every part of FundedSky and every outside service it depends on, checked every 30 seconds.', `${XL('Settings', 'status', 'Public Status Page', 'pill')}<button class="pill pri" data-act="newInc">Report a Problem</button>`)}
       <div class="stbar ${is.length ? 'warn' : ''}"><i></i><b>${is.length ? `${is.length} services slow` : 'Everything is working'}</b><span class="hint">${is.length ? is.map((s) => s.n).join(' and ') + ' · ' : ''}checked 12 seconds ago</span>${INC.some((x) => x.st !== 'resolved') ? `<button class="lnk" style="margin-left:auto" data-act="go" data-v="incidents">${INC.filter((x) => x.st !== 'resolved').length} open incidents</button>` : ''}</div>
       ${card('Right Now', '', cb(`<div class="gauges">${VZ.gauge(31, '214 ms', 'Slowest 5% of pages', { c: 'var(--sky)' })}${VZ.gauge(12, '0.12%', 'Requests failing', { c: 'var(--ok)' })}${VZ.gauge(64, '238', 'Jobs waiting', { warn: 60 })}${VZ.gauge(18, '1,284', 'Traders signed in', { c: 'var(--sky)' })}</div>`))}
-      ${['Funded Sky', 'Trading Platforms', 'Outside Services'].map((g) => card(g, '90 days', `<div>${SV.filter((s) => s.g === g).map((s) => `<div class="uprow"><b>${s.go ? XL(s.go.split('#')[0], s.go.split('#')[1], esc(s.n), 'plk') : esc(s.n)}</b>${bars90(s)}<span class="num">${s.up.toFixed(2)}%</span>${VZ.spark(lat(s), { h: 26, c: s.st === 'ok' ? 'var(--sky)' : 'var(--wa)' })}<span style="justify-self:end">${stB(s.st)}</span></div>`).join('')}</div>`, '', 'mt14')).join('')}`; }
+      ${['FundedSky', 'Trading Platforms', 'Outside Services'].map((g) => card(g, '90 days', `<div>${SV.filter((s) => s.g === g).map((s) => `<div class="uprow"><b>${s.go ? XL(s.go.split('#')[0], s.go.split('#')[1], esc(s.n), 'plk') : esc(s.n)}</b>${bars90(s)}<span class="num">${s.up.toFixed(2)}%</span>${VZ.spark(lat(s), { h: 26, c: s.st === 'ok' ? 'var(--sky)' : 'var(--wa)' })}<span style="justify-self:end">${stB(s.st)}</span></div>`).join('')}</div>`, '', 'mt14')).join('')}`; }
   function vJobs() { const g = rng('jobs'); const hrs = Array.from({ length: 12 }, (_, i) => `${(i * 2) % 12 || 12}${i * 2 < 12 ? 'a' : 'p'}`);
     return `${ph('Background Jobs', 'Work that runs behind the scenes: rule checks, platform sync, payouts and emails.')}
       ${card('Queues', '', table(['Queue', ['Waiting', 'num'], ['Running', 'num'], ['Failed', 'num'], 'Oldest Waiting', ['Done Today', 'num']], JOBS.map((j) => [`<b>${j[0]}</b>`, j[1] > 100 ? `<span class="neg">${num(j[1])}</span>` : num(j[1]), num(j[2]), j[3] ? `<span class="neg">${j[3]}</span>` : '0', `<span class="hint">${j[4]}</span>`, num(j[5])])))}
       <div class="two mt14">${card('Jobs Done', 'Today, every 2 hours', cb(vbars(hrs.map((h) => [h, Math.round(4000 + g() * 5000)]), (v) => num(v) + ' jobs', { h: 170 })))}
       ${card('Failed Jobs', `${FAILED.length}`, `<div>${FAILED.map((f, k) => `<div class="srow pad fj"><span><b>${f[0]}</b><small class="hint" style="display:block;margin-top:2px">${esc(f[1])} · ${f[2]}</small></span><span class="il">${XL(f[3].split('#')[0], f[3].split('#')[1], 'Open', 'lnk')}<button class="pill sm" data-act="retry" data-k="${k}">Retry</button></span></div>`).join('')}</div>`)}</div>`; }
   function vHooks() { const bl = series30('hk', 20, 0.4).map((v, i) => (i > 26 ? v * 9 : v));
-    return `${ph('Webhooks', `Messages coming in from payment processors and platforms. Messages Funded Sky sends out are in ${XL('Settings', 'hooks', 'Settings')}.`)}
+    return `${ph('Webhooks', `Messages coming in from payment processors and platforms. Messages FundedSky sends out are in ${XL('Settings', 'hooks', 'Settings')}.`)}
       <div class="two">${card('Waiting to Process', 'Last 30 days', cb(lineChart('hkb', days30, [{ name: 'Waiting', v: bl }], (v) => num(v), { h: 200 })))}
       ${card('Coming In', '', table(['From', 'What', ['Waiting', 'num'], ['Speed', 'num'], 'Delivered'], HK.map((h) => [`<b>${h[0]}</b>`, `<span class="hint">${h[1]}</span>`, h[2] > 40 ? `<span class="neg">${h[2]}</span>` : h[2], h[3], meter(h[4], h[4] < 98 ? 'var(--wa)' : 'var(--ok)')])))}</div>`; }
   function vErrors() { const g = rng('err'); const hrs = Array.from({ length: 24 }, (_, h) => `${h % 12 || 12}${h < 12 ? 'a' : 'p'}`);

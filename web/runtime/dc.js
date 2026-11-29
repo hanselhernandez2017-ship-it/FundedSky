@@ -1,4 +1,4 @@
-/* Funded Sky page runtime: renders the design templates (sc-if, sc-for, {{ }}) with live state.
+/* FundedSky page runtime: renders the design templates (sc-if, sc-for, {{ }}) with live state.
    Templates come from <template id="dc-tpl">; the page script defines `class Component extends DCLogic`. */
 (function () {
   const BOOL = new Set(['checked', 'disabled', 'selected', 'readonly', 'required', 'hidden', 'open', 'multiple', 'autofocus']);

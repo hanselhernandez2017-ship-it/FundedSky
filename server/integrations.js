@@ -33,7 +33,7 @@ const PROVIDERS = {
   track1099: { name: 'Track1099', cat: 'Tax', role: 'W-9 and W-8BEN forms', desc: 'Avalara 1099 & W-9 (formerly Track1099). Emails traders their W-9 or W-8BEN before payouts and files 1099-NEC for US traders.', docs: 'https://www.track1099.com/api_tokens',
     fields: [['clientId', 'Client ID (Track1099 > Account > API)', 'text', ''], ['clientSecret', 'Client Secret', 'secret'], ['companyId', 'W-9 Company ID (optional: your first company is used)', 'text', ''], ['environment', 'Environment', 'select', 'prod', ['prod', 'sandbox']]] },
   resend: { name: 'Resend', cat: 'Email', role: 'Every email the system sends', desc: 'Verification codes, receipts, payout updates and support replies.', docs: 'https://resend.com/api-keys',
-    fields: [['apiKey', 'API Key (re_…)', 'secret'], ['from', 'From Address', 'text', 'Funded Sky <no-reply@fundedsky.com>'], ['replyTo', 'Reply-To', 'text', 'support@fundedsky.com'], ['webhookSecret', 'Webhook Signing Secret (whsec_…)', 'secret']] },
+    fields: [['apiKey', 'API Key (re_…)', 'secret'], ['from', 'From Address', 'text', 'FundedSky <no-reply@fundedsky.com>'], ['replyTo', 'Reply-To', 'text', 'support@fundedsky.com'], ['webhookSecret', 'Webhook Signing Secret (whsec_…)', 'secret']] },
   crisp: { name: 'Crisp', cat: 'Support', role: 'Live chat', desc: 'Chat on the website, checkout and trader dashboard. With an API token, chats land in Support and your replies go back to the chat.', docs: 'https://docs.crisp.chat/guides/rest-api/authentication/website-token/', main: 'websiteId',
     fields: [['websiteId', 'Website ID', 'text'], ['tokenId', 'API Token Identifier (Settings > Workspace Settings > Advanced configuration)', 'text', ''], ['tokenKey', 'API Token Key', 'secret']] },
   posthog: { name: 'PostHog', cat: 'Analytics', role: 'Website tracking', desc: 'Visits, sources and checkout funnel. With a personal API key, Analytics shows who is on the site right now and what they are doing.', docs: 'https://posthog.com/docs/api/queries', main: 'projectKey',
@@ -179,8 +179,8 @@ const TESTS = {
     if (!c.personalKey) return 'Tracking is on. Add a personal API key and project ID to see live visitors in Analytics';
     if (!/^\d+$/.test(String(c.projectId || '').trim())) throw new Error('Tracking is on, but the project ID should be a number. Find it in PostHog > Settings > Project.');
     await require('./phlive').test(c); return 'Tracking is on, and Analytics can read live visitors'; },
-  async slack(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: ':white_check_mark: Funded Sky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Slack returned ' + r.status); return 'Test message posted'; },
-  async discord(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'Funded Sky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Discord returned ' + r.status); return 'Test message posted'; }
+  async slack(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: ':white_check_mark: FundedSky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Slack returned ' + r.status); return 'Test message posted'; },
+  async discord(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'FundedSky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Discord returned ' + r.status); return 'Test message posted'; }
 };
 async function test(id) {
   const r = (await load())[id]; if (!r) throw new Error('Save the settings first.');

@@ -1,4 +1,4 @@
-/* Funded Sky pack art and a small template renderer shared by the trader app and the checkout.
+/* FundedSky pack art and a small template renderer shared by the trader app and the checkout.
    PackCover and PackCard are the design components (sc-if, sc-for, {{ }}, dc-import) rendered to HTML strings. */
 (function () {
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

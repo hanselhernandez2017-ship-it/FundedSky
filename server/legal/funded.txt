@@ -35,7 +35,7 @@ When a payout is paid, the payout cycle starts again: winning days and the consi
 ## Requesting and receiving a payout
 **Request.** Request payouts from Payouts in your dashboard. You can have one request open per account at a time. For your security, a newly added or changed payout method can be used after a 48-hour hold.
 
-**Identity and tax forms.** Before your first payout you must pass an identity check with our verification provider and complete a tax form (W-9 if you are a U.S. person, W-8BEN otherwise). We may ask you to verify again later. The name on your identity check, tax form and payout method must match your Funded Sky account.
+**Identity and tax forms.** Before your first payout you must pass an identity check with our verification provider and complete a tax form (W-9 if you are a U.S. person, W-8BEN otherwise). We may ask you to verify again later. The name on your identity check, tax form and payout method must match your FundedSky account.
 
 **Review.** Every payout request is reviewed, usually within 1 to 2 business days. We check the account against its rules and look for prohibited conduct. We may ask you questions or for information, such as an explanation of your strategy, and a review can take longer if we need it.
 

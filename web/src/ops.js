@@ -1,4 +1,4 @@
-  // ===== Funded Sky back office (live data) =====
+  // ===== FundedSky back office (live data) =====
   const BO = window.__BO;
   const API = async (path, body, method) => {
     const r = await fetch('/api/admin' + path, { method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin' });
@@ -179,7 +179,7 @@
   // ---------- app ----------
   const q1 = () => P().filter((p) => p.status === 'requested').length;
   const APP = {
-    title: 'Funded Sky Back Office', home: true, searchPh: 'Search traders, accounts, orders',
+    title: 'FundedSky Back Office', home: true, searchPh: 'Search traders, accounts, orders',
     areas: [
       { h: 'Today' },
       { id: 'home', n: 'Home', tabs: [['home', 'Home']] },

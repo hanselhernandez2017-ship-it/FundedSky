@@ -169,7 +169,7 @@ async function saveList(next, core) {
 // Welcome a new affiliate once: one email (affok) and one in-app notice
 async function welcome(x, core) {
   const sm = await summary(x.user).catch(() => null); const base = require('./auth').BASE();
-  await core.notify(null, x.user, 'You are now a Funded Sky affiliate', `Your code is ${x.code} and your link is ${base.replace(/^https?:\/\//, '')}/?ref=${x.code}. You earn ${sm ? sm.rate + '% ' : ''}commission on orders paid with your code or by people who sign up through your link.`, 'affiliates');
+  await core.notify(null, x.user, 'You are now a FundedSky affiliate', `Your code is ${x.code} and your link is ${base.replace(/^https?:\/\//, '')}/?ref=${x.code}. You earn ${sm ? sm.rate + '% ' : ''}commission on orders paid with your code or by people who sign up through your link.`, 'affiliates');
   require('./mail').t('affok', x.user, { aff_code: x.code, discount: sm ? sm.disc + '%' : '', commission: sm ? sm.rate + '%' : '', url: base + '/app#affiliates' });
 }
 const REAPPLY_DAYS = 30;
@@ -178,7 +178,7 @@ async function tellDeclined(d, core) {
   await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [u.id, JSON.stringify({ affApplied: false, affDeclined: d.at })]);
   const body = `We reviewed your affiliate application and can't approve it right now.${d.reason ? ' ' + d.reason.replace(/[.\s]*$/, '.') : ''} You can apply again from ${on}. Your personal referral link keeps working in the meantime.`;
   await core.notify(null, u.id, 'Your affiliate application was not approved', body, 'affiliates');
-  if (!/@demo\.fundedsky\.test$/.test(u.email)) await require('./mail').send(u.email, 'Your Funded Sky affiliate application', `Hi ${u.first},\n\n${body}\n\nFunded Sky Partners`, 'affdeclined').catch(() => {});
+  if (!/@demo\.fundedsky\.test$/.test(u.email)) await require('./mail').send(u.email, 'Your FundedSky affiliate application', `Hi ${u.first},\n\n${body}\n\nFundedSky Partners`, 'affdeclined').catch(() => {});
 }
 // ---- Trader applies: a channel link and a short description are required; a declined trader waits 30 days ----
 async function apply(user, b, core) {

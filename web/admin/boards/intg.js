@@ -11,7 +11,7 @@
     { id: 'card2', group: 'Payments', name: '[Backup Card Processor]', role: 'Card processor · backup', mono: 'BP', status: 'off', env: 'sandbox', last: '',
       fields: [['merchantId', 'Merchant ID', 'text', ''], ['apiKey', 'API Key', 'secret', ''], ['webhookSecret', 'Webhook Signing Secret', 'secret', '']],
       toggles: [['failover', 'Take over automatically if the primary declines with a processor error', true]], events: ['payment.succeeded', 'payment.failed', 'refund.created', 'dispute.opened'] },
-    { id: 'stripe', group: 'Payments', name: 'Stripe', role: 'Example only', mono: 'S', status: 'off', env: 'sandbox', last: '', note: 'Stripe\'s restricted businesses list prohibits funded prop trading, so it can\'t be used for Funded Sky. It\'s here only to show what setting up a processor looks like.',
+    { id: 'stripe', group: 'Payments', name: 'Stripe', role: 'Example only', mono: 'S', status: 'off', env: 'sandbox', last: '', note: 'Stripe\'s restricted businesses list prohibits funded prop trading, so it can\'t be used for FundedSky. It\'s here only to show what setting up a processor looks like.',
       fields: [['publishableKey', 'Publishable Key', 'text', ''], ['secretKey', 'Secret Key', 'secret', ''], ['webhookSecret', 'Webhook Signing Secret', 'secret', '']],
       toggles: [['radar', 'Fraud screening', true]], events: ['checkout.session.completed', 'charge.refunded', 'charge.dispute.created'] },
     { id: 'rise', group: 'Payouts', name: 'Rise', role: 'Trader payouts', mono: 'R', status: 'connected', env: 'sandbox', last: 'Today, 9:15 AM',
@@ -46,7 +46,7 @@
     };
     return { title: f.name, body: `
       <div style="display:flex;align-items:center;gap:12px"><span class="imono" style="width:44px;height:44px">${esc(f.mono)}</span><div style="flex:1"><b style="font-size:15px">${esc(f.name)}</b><div class="hint">${esc(f.role)}</div></div><span class="b ${cls}">${st}</span></div>
-      ${f.note ? `<div class="sec" style="border-color:rgba(242,119,127,.45)"><div style="font-size:13px;color:var(--t2);line-height:1.5"><b style="color:var(--no)">Not for Funded Sky.</b> ${esc(f.note)}</div></div>` : ''}
+      ${f.note ? `<div class="sec" style="border-color:rgba(242,119,127,.45)"><div style="font-size:13px;color:var(--t2);line-height:1.5"><b style="color:var(--no)">Not for FundedSky.</b> ${esc(f.note)}</div></div>` : ''}
       ${f.warn ? `<div class="sec" style="border-color:rgba(242,196,109,.45)"><div style="font-size:13px;color:var(--t2);line-height:1.5"><b style="color:var(--wa)">Needs attention.</b> ${esc(f.warn)}</div></div>` : ''}
       <div class="fl"><label>Environment</label><div class="seg">${[['sandbox', 'Sandbox'], ['live', 'Live']].map(([k, l]) => `<button class="${f.env === k ? 'on' : ''}" data-act="intgEnv" data-k="${k}">${l}</button>`).join('')}</div><span class="hint">${f.env === 'live' ? 'Real money. Switching to live needs a second approval.' : 'Test mode: no real money moves.'}</span></div>
       <div class="sec"><h4>Keys</h4><div class="fg">${f.fields.map(field).join('')}</div></div>

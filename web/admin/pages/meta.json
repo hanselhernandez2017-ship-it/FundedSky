@@ -4,139 +4,139 @@
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: affiliates"
+  "title": "FundedSky admin: affiliates"
  },
  "analytics": {
   "boot": "window.__AN = await fetch('/api/admin/analytics', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null); startAnalytics(root); startGlobal(root, 'an');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: analytics"
+  "title": "FundedSky admin: analytics"
  },
  "catalog": {
   "boot": "startCatalog(root); startGlobal(root, 'catalog');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: checkout catalog"
+  "title": "FundedSky admin: checkout catalog"
  },
  "competitions": {
   "boot": "window.__CMP = await fetch('/api/admin/competitions', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null); startBoard(root); startGlobal(root, 'competitions');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: competitions"
+  "title": "FundedSky admin: competitions"
  },
  "compliance": {
   "boot": "startBoard(root); startGlobal(root, 'compliance');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: compliance and tax"
+  "title": "FundedSky admin: compliance and tax"
  },
  "content": {
   "boot": "startBoard(root); startGlobal(root, 'content');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: announcements and content"
+  "title": "FundedSky admin: announcements and content"
  },
  "disputes": {
   "boot": "startBoard(root); startGlobal(root, 'disputes');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: chargebacks and disputes"
+  "title": "FundedSky admin: chargebacks and disputes"
  },
  "emails": {
   "boot": "window.__EM = await fetch('/api/admin/emails', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null); startEmails(root); startGlobal(root, 'em');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: emails"
+  "title": "FundedSky admin: emails"
  },
  "finance": {
   "boot": "startBoard(root); startGlobal(root, 'finance');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: finance and payouts"
+  "title": "FundedSky admin: finance and payouts"
  },
  "fraud": {
   "boot": "startBoard(root); startGlobal(root, 'fraud');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: fraud and multi-accounting"
+  "title": "FundedSky admin: fraud and multi-accounting"
  },
  "health": {
   "boot": "startBoard(root); startGlobal(root, 'health');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: system health"
+  "title": "FundedSky admin: system health"
  },
  "home": {
   "boot": "startBoard(root); startGlobal(root, 'home');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: home"
+  "title": "FundedSky admin: home"
  },
  "insights": {
   "boot": "startInsights(root); startGlobal(root, 'insights');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: plan insights"
+  "title": "FundedSky admin: plan insights"
  },
  "platforms": {
   "boot": "startBoard(root); startGlobal(root, 'platforms');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: trading platforms"
+  "title": "FundedSky admin: trading platforms"
  },
  "rewards": {
   "boot": "startBoard(root); startGlobal(root, 'rewards');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: certificates and rewards"
+  "title": "FundedSky admin: certificates and rewards"
  },
  "risk": {
   "boot": "startRisk(root); startGlobal(root, 'rk');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: risk"
+  "title": "FundedSky admin: risk"
  },
  "settings": {
   "boot": "startBoard(root); startGlobal(root, 'settings');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: settings"
+  "title": "FundedSky admin: settings"
  },
  "support": {
   "boot": "startSupport(root); startGlobal(root, 'sp');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: support"
+  "title": "FundedSky admin: support"
  },
  "team": {
   "boot": "startBoard(root); startGlobal(root, 'team');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: team and approvals"
+  "title": "FundedSky admin: team and approvals"
  },
  "users": {
   "boot": "startUsers(root); startGlobal(root, 'us');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
-  "title": "Funded Sky admin: users"
+  "title": "FundedSky admin: users"
  }
 }

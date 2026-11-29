@@ -251,7 +251,7 @@
   "c8": [
    {
     "t": "Your Login and the Simulated Feed",
-    "x": "Platform connections are being set up. Until yours is ready, your account trades on the Funded Sky simulated feed, and your dashboard shows every trade and checks every rule in the same way.\n\nWhen your connection is ready we email your platform login. Your account number is the one shown on your account page.\n\nKeep your login private. Accounts are for one person, and sharing access can close an account. If you chose the wrong platform, you can switch once per account before your first trade by contacting support."
+    "x": "Platform connections are being set up. Until yours is ready, your account trades on the FundedSky simulated feed, and your dashboard shows every trade and checks every rule in the same way.\n\nWhen your connection is ready we email your platform login. Your account number is the one shown on your account page.\n\nKeep your login private. Accounts are for one person, and sharing access can close an account. If you chose the wrong platform, you can switch once per account before your first trade by contacting support."
    },
    {
     "t": "Setting Up Your Layout",
@@ -269,11 +269,11 @@
   "c9": [
    {
     "t": "Before You Connect",
-    "x": "NinjaTrader is a desktop program for Windows. With Funded Sky it connects through Tradovate, so the login we send you is the one you use for the connection.\n\nPlatform connections are being set up. Until yours is ready, your account trades on the Funded Sky simulated feed and your dashboard shows every trade. We email your login when the connection is ready.\n\nInstall the program from the official NinjaTrader website and update it before your first session. Do it on a day you are not trading, so that setup problems do not cost you a session."
+    "x": "NinjaTrader is a desktop program for Windows. With FundedSky it connects through Tradovate, so the login we send you is the one you use for the connection.\n\nPlatform connections are being set up. Until yours is ready, your account trades on the FundedSky simulated feed and your dashboard shows every trade. We email your login when the connection is ready.\n\nInstall the program from the official NinjaTrader website and update it before your first session. Do it on a day you are not trading, so that setup problems do not cost you a session."
    },
    {
     "t": "Connecting Your Account",
-    "x": "In NinjaTrader you add a connection once, using the login from our email, and then connect to it at the start of each session. Use the login exactly as we sent it.\n\nAfter you connect, find your Funded Sky account number in the list of accounts. It should match the number on your account page. NinjaTrader also has its own built-in practice accounts. Trades placed there do not count toward your evaluation, so always check which account is selected before you send an order.\n\nIf the connection fails, check your internet and the login first. Then send a ticket with your account number and the exact error text."
+    "x": "In NinjaTrader you add a connection once, using the login from our email, and then connect to it at the start of each session. Use the login exactly as we sent it.\n\nAfter you connect, find your FundedSky account number in the list of accounts. It should match the number on your account page. NinjaTrader also has its own built-in practice accounts. Trades placed there do not count toward your evaluation, so always check which account is selected before you send an order.\n\nIf the connection fails, check your internet and the login first. Then send a ticket with your account number and the exact error text."
    },
    {
     "t": "Charts and the Order Panel",
@@ -281,7 +281,7 @@
    },
    {
     "t": "A Safe First Session",
-    "x": "Before the session, check three things: the connection shows as connected, the selected account is your Funded Sky account, and the chart shows the current contract month.\n\nTrade your smallest size for the whole first session. The aim is to learn the platform, not to make progress on the target.\n\nWhen you finish, confirm that you have no open position and no working orders. Then compare the platform with your dashboard. If you ever lose the connection with a trade open, reconnect first, and if that fails contact support right away with your account number."
+    "x": "Before the session, check three things: the connection shows as connected, the selected account is your FundedSky account, and the chart shows the current contract month.\n\nTrade your smallest size for the whole first session. The aim is to learn the platform, not to make progress on the target.\n\nWhen you finish, confirm that you have no open position and no working orders. Then compare the platform with your dashboard. If you ever lose the connection with a trade open, reconnect first, and if that fails contact support right away with your account number."
    }
   ],
   "c10": [
@@ -313,7 +313,7 @@
    },
    {
     "t": "Margin and Leverage",
-    "x": "In a normal futures account, margin is the deposit a broker holds while you have a position open. It is much smaller than the value of the contract, which is why futures are called leveraged: a small price move is a large move compared with the deposit.\n\nIn a Funded Sky account you do not post margin. The limits that matter are your maximum position size, your daily loss limit and your max loss floor.\n\nLeverage works in both directions. The same size that makes a good day large makes a bad day large. Size is the one thing fully under your control."
+    "x": "In a normal futures account, margin is the deposit a broker holds while you have a position open. It is much smaller than the value of the contract, which is why futures are called leveraged: a small price move is a large move compared with the deposit.\n\nIn a FundedSky account you do not post margin. The limits that matter are your maximum position size, your daily loss limit and your max loss floor.\n\nLeverage works in both directions. The same size that makes a good day large makes a bad day large. Size is the one thing fully under your control."
    },
    {
     "t": "The Trading Day and Sessions",
@@ -397,7 +397,7 @@
   },
   {
    "id": "r6",
-   "n": "Funded Sky Hoodie",
+   "n": "FundedSky Hoodie",
    "d": "Shipped to you. Sizes S to XXL.",
    "pts": 12000,
    "type": "merch"
@@ -468,7 +468,7 @@
   [
    "Platforms",
    "Logging In to Tradovate",
-   "Platform connections are being set up. Until they go live, your accounts trade on the Funded Sky simulated feed and your dashboard shows every trade. We will email your platform login when your connection is ready."
+   "Platform connections are being set up. Until they go live, your accounts trade on the FundedSky simulated feed and your dashboard shows every trade. We will email your platform login when your connection is ready."
   ],
   [
    "Platforms",

@@ -15,13 +15,13 @@ const LEGAL_NAME = 'Funded Sky LLC';
 
 // slug, file, address, short name for the menu, search description
 const DOCS = [
-  ['terms', 'terms.txt', '/terms', 'Terms of Service', 'The agreement that applies when you use Funded Sky, buy an evaluation or trade a funded account.'],
-  ['privacy', 'privacy.txt', '/privacy', 'Privacy Policy', 'What personal information Funded Sky collects, why, who it is shared with, how long it is kept and your rights.'],
-  ['refund-policy', 'refund.txt', '/refund-policy', 'Refund Policy', 'When Funded Sky evaluations, accounts and credits can be refunded, how to ask and how long it takes.'],
-  ['risk-disclosure', 'risk.txt', '/risk-disclosure', 'Risk Disclosure', 'The risks of futures trading and the limits of simulated trading results on Funded Sky.'],
-  ['funded-trader-agreement', 'funded.txt', '/funded-trader-agreement', 'Funded Trader Agreement', 'The agreement for Funded Sky funded accounts: rules, payouts, identity checks, reviews and taxes.'],
-  ['affiliate-terms', 'affiliate.txt', '/affiliate-terms', 'Affiliate Terms', 'The terms of the Funded Sky affiliate program: commission, payouts and how to promote Funded Sky.'],
-  ['cookies', 'cookies.txt', '/cookies', 'Cookie Policy', 'The cookies Funded Sky uses, what each one does, how long it lasts and how to control them.']
+  ['terms', 'terms.txt', '/terms', 'Terms of Service', 'The agreement that applies when you use FundedSky, buy an evaluation or trade a funded account.'],
+  ['privacy', 'privacy.txt', '/privacy', 'Privacy Policy', 'What personal information FundedSky collects, why, who it is shared with, how long it is kept and your rights.'],
+  ['refund-policy', 'refund.txt', '/refund-policy', 'Refund Policy', 'When FundedSky evaluations, accounts and credits can be refunded, how to ask and how long it takes.'],
+  ['risk-disclosure', 'risk.txt', '/risk-disclosure', 'Risk Disclosure', 'The risks of futures trading and the limits of simulated trading results on FundedSky.'],
+  ['funded-trader-agreement', 'funded.txt', '/funded-trader-agreement', 'Funded Trader Agreement', 'The agreement for FundedSky funded accounts: rules, payouts, identity checks, reviews and taxes.'],
+  ['affiliate-terms', 'affiliate.txt', '/affiliate-terms', 'Affiliate Terms', 'The terms of the FundedSky affiliate program: commission, payouts and how to promote FundedSky.'],
+  ['cookies', 'cookies.txt', '/cookies', 'Cookie Policy', 'The cookies FundedSky uses, what each one does, how long it lasts and how to control them.']
 ];
 
 const cache = {};
@@ -102,6 +102,6 @@ async function render(slug, req) {
 }
 async function index(req) {
   return PO.page({ req, wide: true, css: CSS, title: 'Legal', note: `Effective ${fmtDate(EFFECTIVE)}`,
-    body: `<p class="lg-lead">The agreements and policies that apply when you use Funded Sky. Questions: ${(await tokens()).support}</p><div class="lg-idx">${DOCS.map(([, , url, n, desc]) => `<a href="${url}"><b>${n}</b><span>${PO.esc(desc)}</span></a>`).concat(`<a href="/rules"><b>Trading Rules</b><span>The live rules for every plan and account size.</span></a>`).join('')}</div>` });
+    body: `<p class="lg-lead">The agreements and policies that apply when you use FundedSky. Questions: ${(await tokens()).support}</p><div class="lg-idx">${DOCS.map(([, , url, n, desc]) => `<a href="${url}"><b>${n}</b><span>${PO.esc(desc)}</span></a>`).concat(`<a href="/rules"><b>Trading Rules</b><span>The live rules for every plan and account size.</span></a>`).join('')}</div>` });
 }
 module.exports = { DOCS, EFFECTIVE, VERSION, render, index, load };

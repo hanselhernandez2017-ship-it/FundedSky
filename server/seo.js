@@ -5,25 +5,25 @@
 const db = require('./db');
 const hosts = require('./hosts');
 
-const BRAND = 'Funded Sky';
+const BRAND = 'FundedSky';
 // Public pages: what search engines show. Titles stay under 60 characters and descriptions under 160, so Google shows them whole.
 const PAGES = {
-  '/': { n: 'Home', title: 'Futures Prop Firm: Get Funded, Keep 90% of the Profit | Funded Sky', desc: 'Get a funded futures account with Funded Sky. Pass one evaluation or go Instant and skip it, then trade our capital and keep 90% of the profit, with 100% of your first payout on Prime.' },
-  '/checkout': { n: 'Choose Your Account', title: 'Buy a Futures Evaluation or Instant Account | Funded Sky', desc: 'Pick your plan and account size: an Essential or Prime evaluation, or an Instant funded account. See the price and the rules before you pay.' },
-  '/faq': { n: 'Help Center (FAQ)', title: 'Prop Firm FAQ: Payouts, Rules and Evaluations | Funded Sky', desc: 'Answers about Funded Sky evaluations, funded accounts, payouts, trading rules, platforms, refunds and identity checks.' },
-  '/rules': { n: 'Trading Rules', title: 'Trading Rules: Profit Targets and Drawdown | Funded Sky', desc: 'The live rules for every Funded Sky plan and account size: profit targets, drawdown, daily loss limits, consistency and payouts.' },
-  '/leaderboard': { n: 'Competition Leaderboard', title: 'Trading Competition Leaderboard | Funded Sky', desc: 'Live rankings for Funded Sky trading competitions: who is leading, their return and profit, and the prizes.' },
-  '/signup': { n: 'Sign Up', title: 'Create Your Account | Funded Sky', desc: 'Sign up for Funded Sky to buy an evaluation, follow your accounts and request payouts from one dashboard.' },
-  '/login': { n: 'Log In', title: 'Log In | Funded Sky', desc: 'Log in to your Funded Sky dashboard to see your accounts, rules and payouts.' },
-  '/terms': { n: 'Terms of Service', title: 'Terms of Service | Funded Sky', desc: 'The terms that apply when you buy an evaluation or trade a funded account with Funded Sky.' },
-  '/privacy': { n: 'Privacy Policy', title: 'Privacy Policy | Funded Sky', desc: 'What personal information Funded Sky collects, why, who it is shared with, how long it is kept and your rights.' },
-  '/refund-policy': { n: 'Refund Policy', title: 'Refund Policy | Funded Sky', desc: 'When a Funded Sky evaluation can be refunded and how to ask for a refund.' },
-  '/risk-disclosure': { n: 'Risk Disclosure', title: 'Risk Disclosure | Funded Sky', desc: 'The risks of futures trading and the limits of simulated trading results on Funded Sky.' },
-  '/funded-trader-agreement': { n: 'Funded Trader Agreement', title: 'Funded Trader Agreement | Funded Sky', desc: 'The agreement for Funded Sky funded accounts: rules, payouts, identity checks, reviews and taxes.' },
-  '/affiliate-terms': { n: 'Affiliate Terms', title: 'Affiliate Terms | Funded Sky', desc: 'The terms of the Funded Sky affiliate program: commission, payouts and how to promote Funded Sky.' },
-  '/cookies': { n: 'Cookie Policy', title: 'Cookie Policy | Funded Sky', desc: 'The cookies Funded Sky uses, what each one does, how long it lasts and how to control them.' },
-  '/legal': { n: 'Legal', title: 'Legal Documents | Funded Sky', desc: 'Funded Sky Terms of Service, Privacy Policy, Refund Policy, Risk Disclosure and other agreements.' },
-  '/status': { n: 'System Status', title: 'System Status | Funded Sky', desc: 'Live status of the Funded Sky website, checkout, trader dashboard and payments.' }
+  '/': { n: 'Home', title: 'Futures Prop Firm: Get Funded, Keep 90% of the Profit | FundedSky', desc: 'Get a funded futures account with FundedSky. Pass one evaluation or go Instant and skip it, then trade our capital and keep 90% of the profit, with 100% of your first payout on Prime.' },
+  '/checkout': { n: 'Choose Your Account', title: 'Buy a Futures Evaluation or Instant Account | FundedSky', desc: 'Pick your plan and account size: an Essential or Prime evaluation, or an Instant funded account. See the price and the rules before you pay.' },
+  '/faq': { n: 'Help Center (FAQ)', title: 'Prop Firm FAQ: Payouts, Rules and Evaluations | FundedSky', desc: 'Answers about FundedSky evaluations, funded accounts, payouts, trading rules, platforms, refunds and identity checks.' },
+  '/rules': { n: 'Trading Rules', title: 'Trading Rules: Profit Targets and Drawdown | FundedSky', desc: 'The live rules for every FundedSky plan and account size: profit targets, drawdown, daily loss limits, consistency and payouts.' },
+  '/leaderboard': { n: 'Competition Leaderboard', title: 'Trading Competition Leaderboard | FundedSky', desc: 'Live rankings for FundedSky trading competitions: who is leading, their return and profit, and the prizes.' },
+  '/signup': { n: 'Sign Up', title: 'Create Your Account | FundedSky', desc: 'Sign up for FundedSky to buy an evaluation, follow your accounts and request payouts from one dashboard.' },
+  '/login': { n: 'Log In', title: 'Log In | FundedSky', desc: 'Log in to your FundedSky dashboard to see your accounts, rules and payouts.' },
+  '/terms': { n: 'Terms of Service', title: 'Terms of Service | FundedSky', desc: 'The terms that apply when you buy an evaluation or trade a funded account with FundedSky.' },
+  '/privacy': { n: 'Privacy Policy', title: 'Privacy Policy | FundedSky', desc: 'What personal information FundedSky collects, why, who it is shared with, how long it is kept and your rights.' },
+  '/refund-policy': { n: 'Refund Policy', title: 'Refund Policy | FundedSky', desc: 'When a FundedSky evaluation can be refunded and how to ask for a refund.' },
+  '/risk-disclosure': { n: 'Risk Disclosure', title: 'Risk Disclosure | FundedSky', desc: 'The risks of futures trading and the limits of simulated trading results on FundedSky.' },
+  '/funded-trader-agreement': { n: 'Funded Trader Agreement', title: 'Funded Trader Agreement | FundedSky', desc: 'The agreement for FundedSky funded accounts: rules, payouts, identity checks, reviews and taxes.' },
+  '/affiliate-terms': { n: 'Affiliate Terms', title: 'Affiliate Terms | FundedSky', desc: 'The terms of the FundedSky affiliate program: commission, payouts and how to promote FundedSky.' },
+  '/cookies': { n: 'Cookie Policy', title: 'Cookie Policy | FundedSky', desc: 'The cookies FundedSky uses, what each one does, how long it lasts and how to control them.' },
+  '/legal': { n: 'Legal', title: 'Legal Documents | FundedSky', desc: 'FundedSky Terms of Service, Privacy Policy, Refund Policy, Risk Disclosure and other agreements.' },
+  '/status': { n: 'System Status', title: 'System Status | FundedSky', desc: 'Live status of the FundedSky website, checkout, trader dashboard and payments.' }
 };
 // Pages search engines should leave out: private, one-time or behind a sign-in. They keep a plain title.
 const PRIVATE = [
@@ -84,7 +84,7 @@ function apply(req, res, html) {
     tags.push(`<meta name="description" content="${esc(m.desc)}">`, `<link rel="canonical" href="${esc(url)}">`,
       `<meta property="og:type" content="website">`, `<meta property="og:site_name" content="${BRAND}">`, `<meta property="og:title" content="${esc(m.title)}">`, `<meta property="og:description" content="${esc(m.desc)}">`,
       `<meta property="og:url" content="${esc(url)}">`, `<meta property="og:image" content="${esc(img)}">`, '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">',
-      `<meta property="og:image:alt" content="Funded Sky: trade our capital, keep 90% of the profit">`,
+      `<meta property="og:image:alt" content="FundedSky: trade our capital, keep 90% of the profit">`,
       '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${esc(m.title)}">`, `<meta name="twitter:description" content="${esc(m.desc)}">`, `<meta name="twitter:image" content="${esc(img)}">`,
       jsonLd(req, p, m));
   }

@@ -114,7 +114,7 @@
     { id: 'h3', cat: 'Rules', t: 'Trading Around High-Impact News', views: 2240, help: 84, st: 'Published', up: 'Nov 3', body: 'No new trades in the 2 minutes before and after high-impact releases. You can hold positions through them.' },
     { id: 'h4', cat: 'Rules', t: 'The Consistency Rule for Payouts', views: 1890, help: 72, st: 'Published', up: 'Oct 28', body: 'When you request a payout, no single day can be more than 40% of total profit.' },
     { id: 'h5', cat: 'Payouts', t: 'How and When You Get Paid', views: 3102, help: 93, st: 'Published', up: 'Nov 10', body: 'Payouts are reviewed in 1 to 2 business days and sent through Rise.' },
-    { id: 'h6', cat: 'Payouts', t: 'Setting Up Rise', views: 1450, help: 89, st: 'Published', up: 'Oct 30', body: 'Create your Rise account with the same email you use for Funded Sky.' },
+    { id: 'h6', cat: 'Payouts', t: 'Setting Up Rise', views: 1450, help: 89, st: 'Published', up: 'Oct 30', body: 'Create your Rise account with the same email you use for FundedSky.' },
     { id: 'h7', cat: 'Platforms', t: 'Logging In to Tradovate', views: 2780, help: 81, st: 'Published', up: 'Nov 8', body: 'Use the username from your Your Evaluation Is Ready email and choose a password on first login.' },
     { id: 'h8', cat: 'Platforms', t: 'Switching Platforms', views: 610, help: 86, st: 'Published', up: 'Oct 20', body: 'You can switch platform once per account before your first trade.' },
     { id: 'h9', cat: 'Billing', t: 'Refund Policy', views: 1980, help: 77, st: 'Published', up: 'Nov 1', body: 'Accounts with no trades can be refunded within 14 days of purchase.' },

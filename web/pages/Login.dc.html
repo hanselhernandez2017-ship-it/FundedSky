@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Funded Sky: Log In</title>
+<title>FundedSky: Log In</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -79,7 +79,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 </style>
 </helmet>
 <div class="au">
-<div class="au-top"><a class="au-logo" href="/" aria-label="Funded Sky home"><b>fundedsky</b><i>futures</i></a></div>
+<div class="au-top"><a class="au-logo" href="/" aria-label="FundedSky home"><b>fundedsky</b><i>futures</i></a></div>
 <div class="au-wrap">
 <sc-if value="{{ done }}" hint-placeholder-val="{{ false }}">
 <span class="au-ic ok" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 3 3 5-6"></path></svg></span>
@@ -133,7 +133,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 </div>
 <label class="au-chk" style="align-items: center;"><input type="checkbox" class="fs-check" checked="{{ remember }}" onChange="{{ toggleRemember }}">Keep me logged in</label>
 <button type="submit" class="au-btn" disabled="{{ busy }}">{{ cta }}</button>
-<p class="au-note">New to Funded Sky? <a href="{{ signupHref }}" style="font-weight: 550; text-decoration: none;">Create an account</a></p>
+<p class="au-note">New to FundedSky? <a href="{{ signupHref }}" style="font-weight: 550; text-decoration: none;">Create an account</a></p>
 </form>
 </sc-if>
 </div>
@@ -171,7 +171,7 @@ class Component extends DCLogic {
     const emailBad = st.submitted && !emailOk; const pwBad = (st.submitted && !pwOk) || !!st.err;
     return {
       // Say why they are here: confirming an email from a link, opening the Back Office, or the staff code step
-      title: st.mfa ? (st.backup ? 'Use a backup code.' : 'Enter your code.') : 'Welcome back.', lead: st.mfa ? (st.backup ? 'Enter one of the backup codes you saved when you turned on two-step login. Each code works once.' : 'Open your authenticator app and type the 6-digit code for Funded Sky.') : /^\/verify-email/.test(DC.qs('next') || '') ? 'Log in to confirm your email.' : /^\/admin/.test(DC.qs('next') || '') ? 'Log in to the Back Office.' : 'Log in to see your accounts, rules and payouts.',
+      title: st.mfa ? (st.backup ? 'Use a backup code.' : 'Enter your code.') : 'Welcome back.', lead: st.mfa ? (st.backup ? 'Enter one of the backup codes you saved when you turned on two-step login. Each code works once.' : 'Open your authenticator app and type the 6-digit code for FundedSky.') : /^\/verify-email/.test(DC.qs('next') || '') ? 'Log in to confirm your email.' : /^\/admin/.test(DC.qs('next') || '') ? 'Log in to the Back Office.' : 'Log in to see your accounts, rules and payouts.',
       social: false, email: st.email, pw: st.pw, remember: st.remember, done: st.done, notDone: !st.done && !st.mfa && !bk, mfaStep: st.mfa && !st.done,
       code: st.code, setCode: (e) => this.setState({ code: e.target.value, codeErr: '' }), codeBad: !!st.codeErr, codeBd: st.codeErr ? '#F2777F' : '', codeErr: st.codeErr,
       submitCode: () => this.submitCode(), backToPw: () => this.setState({ mfa: false, ticket: '', code: '', pw: '', err: '', backup: false }),

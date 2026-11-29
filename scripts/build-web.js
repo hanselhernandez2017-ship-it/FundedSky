@@ -30,7 +30,7 @@ const out = (f, s) => { if (/\.html$/.test(f)) s = s.replace(/((?:src|href)="\/s
 {
   const css = ['tr.css', 'viz.css', 'tr_panel.css', 'tr_shell.css', 'tr_fix.css', 'tr_light.css', 'tr_packs.css', 'tr_art.css', 'tr_cert.css'].map(rd).join('\n') + (fs.existsSync(path.join(SRC, 'tr_live.css')) ? rd('tr_live.css') : '');
   const js = ['viz.js', 'tr_data.js', 'tr_app.js', 'tr_art.js', 'tr_viz.js', 'tr_pages1.js', 'tr_pages2.js', 'tr_pages4.js', 'tr_pages5.js', 'tr_pages6.js', 'tr_pages3.js'].map(rd).join('\n');
-  const html = `${HEAD('Funded Sky', `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F6F5F3}${css}
+  const html = `${HEAD('FundedSky', `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F6F5F3}${css}
 .fsload{position:fixed;inset:0;display:grid;place-items:center;font:500 14px 'Mona Sans',system-ui;color:#9C9693}html[data-theme=light] .fsload{color:#5E636C}</style>${CERT_FONT}
 <script>(function(){var t='dark';try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')}catch(e){}document.documentElement.dataset.theme=t})();</script>`)}
 <body><div class="fsbo" id="fsbo"></div><div class="fsload" id="fsload">Loading your dashboard…</div>
@@ -83,7 +83,7 @@ const THEME_JS = (want) => `<script>(function(){var c=fsCookieGet('fs_theme'),t=
 // ---------- reset checkout ----------
 {
   const css = rd('rs.css'); const js = rd('tr_data.js') + rd('rs_app.js');
-  const RESET = (th) => `${HEAD('Funded Sky: Reset Your Account', THEME_JS(th) + `<style>html,body{margin:0;background:#08080A}${css}${SELECT_CSS(th === 'light' ? '5E636C' : '9C9693')}</style>`)}<body><div class="rs" id="rsroot" data-mobile="0"></div><div id="fsload" style="position:fixed;inset:0;display:grid;place-items:center;font:500 14px system-ui;color:#9C9693">Loading…</div>
+  const RESET = (th) => `${HEAD('FundedSky: Reset Your Account', THEME_JS(th) + `<style>html,body{margin:0;background:#08080A}${css}${SELECT_CSS(th === 'light' ? '5E636C' : '9C9693')}</style>`)}<body><div class="rs" id="rsroot" data-mobile="0"></div><div id="fsload" style="position:fixed;inset:0;display:grid;place-items:center;font:500 14px system-ui;color:#9C9693">Loading…</div>
 <script src="/static/morphdom.js"></script><script src="/static/pay.js"></script>
 <script>
 function startReset(root) {
@@ -110,7 +110,7 @@ const ADMIN_PACKS_CSS = '.ap .card>table td:first-child .hint{white-space:normal
 for (const [src0, dst0] of Object.entries(DCP).concat(Object.keys(LIGHTP).map((k) => [k + ':light', DCP[k].replace('.html', '-light.html')]))) {
   const lightV = src0.endsWith(':light'); const src = src0.replace(':light', ''); const dst = dst0;
   const s0 = fs.readFileSync(path.join(PAGES, src), 'utf8'); const s = lightV ? lighten(s0) : s0;
-  const title = (s.match(/<title>([^<]*)<\/title>/) || [])[1] || 'Funded Sky';
+  const title = (s.match(/<title>([^<]*)<\/title>/) || [])[1] || 'FundedSky';
   const body = s.slice(s.indexOf('<x-dc>') + 6, s.indexOf('</x-dc>'));
   const helm = (body.match(/<helmet>([\s\S]*?)<\/helmet>/) || [])[1] || '';
   const tpl = body.replace(/<helmet>[\s\S]*?<\/helmet>/, '');
@@ -119,7 +119,7 @@ for (const [src0, dst0] of Object.entries(DCP).concat(Object.keys(LIGHTP).map((k
   // Log In, Sign Up and the account screens: the form on one side, the sliding showcase (web/runtime/authart.js) on the other.
   // The showcase lives outside dc-root so the form's re-renders never touch it; on phones the page CSS hides it.
   const auth = AUTHP[src]; const root = auth ? `<div class="fs-auth${auth.wide ? ' wide' : ''}"><div id="dc-root"></div><aside id="fsart" data-start="${auth.start}" aria-hidden="true"></aside></div>` : '<div id="dc-root"></div>';
-  out(dst, `${HEAD(title.replace(/^Funded Sky( mobile)?( checkout)?:\s*/i, 'Funded Sky: '), (LIGHTP[src] ? THEME_JS(lightV ? 'light' : 'dark') : '') + helmNoFont + `<style>${SELECT_CSS(lightV ? '5E636C' : '9C9693')}${src === 'AdminPacks.dc.html' ? ADMIN_PACKS_CSS : ''}</style>`)}<body>${root}${src.startsWith('Admin') ? `<script type="text/x-dc-tpl" id="dc-tpl">${tpl}</script>` : `<template id="dc-tpl">${tpl}</template>`}
+  out(dst, `${HEAD(title.replace(/^FundedSky( mobile)?( checkout)?:\s*/i, 'FundedSky: '), (LIGHTP[src] ? THEME_JS(lightV ? 'light' : 'dark') : '') + helmNoFont + `<style>${SELECT_CSS(lightV ? '5E636C' : '9C9693')}${src === 'AdminPacks.dc.html' ? ADMIN_PACKS_CSS : ''}</style>`)}<body>${root}${src.startsWith('Admin') ? `<script type="text/x-dc-tpl" id="dc-tpl">${tpl}</script>` : `<template id="dc-tpl">${tpl}</template>`}
 <script src="/static/morphdom.js"></script><script src="/static/dc.js"></script>${src.startsWith('Admin') ? '' : '<script src="/static/site.js"></script><script src="/static/pay.js"></script>'}${['Main.dc.html', 'Payment.dc.html', 'PaymentLoggedIn.dc.html'].includes(src) ? '<script src="/static/promobar.js"></script>' : ''}${/dc-import/.test(tpl) ? '<script src="/static/packart.js"></script>' : ''}${/name="SizeBadge"/.test(tpl) ? '<script src="/static/sizeart.js"></script>' : ''}${auth ? '<script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script><script src="/static/authart.js" defer></script>' : ''}
 <script>
 ${js}
@@ -137,7 +137,7 @@ require('./build-landing2')({ HEAD, out });
 
 // ---------- 404 ----------
 // one file for both themes: the class is set from the trader's saved theme before the page paints
-out('404.html', `${HEAD('Funded Sky: Page Not Found', `<script>(function(){/* the same order as every other page: the cookie first, then this browser's saved choice, then the system */var t=(document.cookie.match(/(?:^|; )fs_theme=([^;]*)/)||[])[1]||'';try{t=t||localStorage.getItem('fs_theme')||''}catch(e){}if(!t)t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';if(t==='light')document.documentElement.className='lt'})();</script><style>${require('../server/policy').VARS}body{margin:0;background:var(--bg);color:var(--hd);font-family:"Mona Sans",system-ui;line-height:1.6}main{max-width:720px;margin:0 auto;padding:56px 24px}${require('../server/policy').TOP_CSS}a{color:var(--lk)}</style>`)}<body><main>${require('../server/policy').TOP}<p style="color:var(--mu);margin:28px 0 4px">404</p><h1 style="margin:0 0 12px;font-size:28px;line-height:1.2">This Page Doesn't Exist.</h1><p style="margin:0"><a href="/">Go to the Home Page</a> · <a href="/checkout">Buy an Account</a> · <a href="/app">Your Dashboard</a></p></main></body></html>`);
+out('404.html', `${HEAD('FundedSky: Page Not Found', `<script>(function(){/* the same order as every other page: the cookie first, then this browser's saved choice, then the system */var t=(document.cookie.match(/(?:^|; )fs_theme=([^;]*)/)||[])[1]||'';try{t=t||localStorage.getItem('fs_theme')||''}catch(e){}if(!t)t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';if(t==='light')document.documentElement.className='lt'})();</script><style>${require('../server/policy').VARS}body{margin:0;background:var(--bg);color:var(--hd);font-family:"Mona Sans",system-ui;line-height:1.6}main{max-width:720px;margin:0 auto;padding:56px 24px}${require('../server/policy').TOP_CSS}a{color:var(--lk)}</style>`)}<body><main>${require('../server/policy').TOP}<p style="color:var(--mu);margin:28px 0 4px">404</p><h1 style="margin:0 0 12px;font-size:28px;line-height:1.2">This Page Doesn't Exist.</h1><p style="margin:0"><a href="/">Go to the Home Page</a> · <a href="/checkout">Buy an Account</a> · <a href="/app">Your Dashboard</a></p></main></body></html>`);
 
 // ---------- back office ----------
 if (fs.existsSync(path.join(__dirname, 'build-admin.js'))) require('./build-admin.js')({ SRC, DIST, HEAD, out, rd });
