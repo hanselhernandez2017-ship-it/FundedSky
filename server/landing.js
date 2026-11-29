@@ -59,7 +59,9 @@ async function build(publicCatalog) {
   const flags = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {};
   const pk = await packsData().catch(() => null);
   const CAT = { plans: pub.plans, evalRules: pub.evalRules, evalCommon: pub.evalCommon, fundedCommon: pub.fundedCommon, fundedCaps: pub.fundedCaps, instantRules: pub.instantRules, instantCommon: pub.instantCommon, instantCaps: pub.instantCaps, addons: pub.addons || {}, bundles: pub.bundles || [], packLadder: pub.packLadder || null, credits: pub.credits || null, rules: pub.rules, resetPct: pub.resetPct };
-  return { CAT, PROMO: livePromo(cat), packs: pk, AFF_TIERS: await affTiers(), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, at: Date.now() };
+  // analytics: the PostHog project key from Back Office › Settings › Integrations (a public key, the same one the checkout uses)
+  const ph = await require('./integrations').cfg('posthog').catch(() => null);
+  return { CAT, PROMO: livePromo(cat), packs: pk, AFF_TIERS: await affTiers(), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 async function data(publicCatalog) {

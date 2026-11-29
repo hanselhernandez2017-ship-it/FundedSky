@@ -116,7 +116,7 @@ class Component extends DCLogic {
     try { const r = await DC.api('/api/auth/login', { email: st.email.trim(), password: st.pw, remember: st.remember }); if (r.mfa) { this.setState({ busy: false, mfa: true, ticket: r.ticket, mfaRole: r.role, code: '', codeErr: '' }); setTimeout(() => { const c = document.getElementById('code'); if (c) c.focus(); }, 50); return; } this.go(r); }
     catch (e) { this.setState({ busy: false, err: e.message }); }
   }
-  go(r) { this.setState({ done: true, mfa: false }); const n = DC.qs('next'); location.href = n && /^\/(?![\/\\])/.test(n) && !/[\u0000-\u001f\\]/.test(n) ? n : (r.role && r.role !== 'trader' && (DC.qs('admin') || r.mfa !== undefined || r.mfaSetup) ? '/admin' : '/app'); }
+  go(r) { this.setState({ done: true, mfa: false }); const n = DC.qs('next'); location.href = FSX.safeNext(n) ? FSX.safeNext(n) : (r.role && r.role !== 'trader' && (DC.qs('admin') || r.mfa !== undefined || r.mfaSetup) ? '/admin' : '/app'); }
   async submitCode() {
     const st = this.state; const c = st.code.trim(); if (!c) { this.setState({ codeErr: 'Enter the code from your app.' }); return; }
     if (st.busy) return; this.setState({ busy: true, codeErr: '' });

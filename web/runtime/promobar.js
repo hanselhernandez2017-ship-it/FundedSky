@@ -1,6 +1,6 @@
 /* The offer bar at the top of the checkout pages: the same bar as the home page, for the promo the back office has live
    (GET /api/promo, the same promo the home page and the trader dashboard show). It can be closed; it stays closed for that
-   promo on the home page and the checkout alike (localStorage fs_promo_x holds the closed promo's code). */
+   promo on the home page and the checkout alike (the fs_promo_x cookie, shared by every subdomain, holds the closed promo's code). */
 (function () {
   if (window.__fsPromoBar) return; window.__fsPromoBar = 1;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -18,7 +18,7 @@
 .fspb .x svg{width:16px;height:16px;display:block}
 .fspb .s{display:none}
 @media (max-width:760px){.fspb{justify-content:flex-start;padding:0 44px 0 12px;font-size:13.5px}.fspb .l,.fspb .w,.fspb .g{display:none}.fspb .s{display:inline}.fspb .x{right:4px}}`;
-  function closed(code) { try { return localStorage.getItem('fs_promo_x') === code; } catch (e) { return false; } }
+  function closed(code) { return !!window.fsCookieGet && window.fsCookieGet('fs_promo_x') === code; }
   function show(p) {
     if (!p || !p.code || closed(p.code)) return;
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
@@ -26,7 +26,7 @@
     const href = '/checkout?promo=' + encodeURIComponent(p.code);
     bar.innerHTML = `<a href="${esc(href)}"><span class="t">${esc(p.title)}</span><span><b class="l">${esc(p.short)}</b><b class="s">${esc(p.pct)}% Off</b> <span class="w">with code</span> <span class="c">${esc(p.code)}</span></span><span class="g">Apply Code</span></a>`
       + '<button type="button" class="x" aria-label="Close offer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>';
-    bar.querySelector('.x').addEventListener('click', () => { try { localStorage.setItem('fs_promo_x', p.code); } catch (e) { /* private mode */ } bar.remove(); });
+    bar.querySelector('.x').addEventListener('click', () => { if (window.fsCookie) window.fsCookie('fs_promo_x', p.code, 90 * 86400); bar.remove(); });
     document.body.insertBefore(bar, document.body.firstChild);
   }
   fetch('/api/promo', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((j) => show(j && j.promo)).catch(() => {});

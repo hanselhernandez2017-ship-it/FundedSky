@@ -84,7 +84,7 @@ class Component extends DCLogic {
       const o = await DC.api('/api/orders/' + encodeURIComponent(code) + (DC.qs('session_id') ? '?session_id=' + encodeURIComponent(DC.qs('session_id')) : ''));
       this.setState({ o }); if (o.status === 'paid') FSX.cart.clear();
       if (o.status === 'pending' && this.state.tries < 10) { this.state.tries++; setTimeout(() => this.poll(), 2000); } else if (o.status === 'pending') this.setState({ stopped: true });
-    } catch (e) { if (e.status === 401) { location.replace('/login?next=' + encodeURIComponent(location.pathname + location.search)); return; } this.setState({ err: e.message }); }
+    } catch (e) { if (e.status === 401) { location.replace('/login?next=' + encodeURIComponent(location.origin + location.pathname + location.search)); return; } this.setState({ err: e.message }); }
   }
   renderVals() {
     const o = this.state.o; const paid = o && o.status === 'paid'; const me = this.state.me; const ME = { meIn: !!me, ini: me ? ((me.first || '')[0] || '') + ((me.last || '')[0] || '') : '', firstName: me ? me.first : '' };

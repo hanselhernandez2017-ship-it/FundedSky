@@ -98,7 +98,7 @@ class Component extends DCLogic {
   async saveEmail() { const st = this.state; const em = (st.newEmail || '').trim(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)) return this.setState({ emailErr: 'Enter a valid email address.' }); try { const r = await DC.api('/api/auth/email', { email: em }); this.setState({ me: Object.assign({}, st.me, { email: r.email || em }), editing: false, resent: true, code: '', err: '', submitted: false }); } catch (e) { this.setState({ emailErr: e.message }); } }
   renderVals() {
     const st = this.state; const ok = /^[0-9]{6}$/.test(st.code); const codeBad = (st.submitted && !ok) || !!st.err;
-    const n = DC.qs('next'); const next = n && /^\/(?![\/\\])/.test(n) && !/[\u0000-\u001f\\]/.test(n) ? n : (FSX.cart.get() ? '/checkout/payment' : '/app');
+    const n = DC.qs('next'); const next = FSX.safeNext(n) ? FSX.safeNext(n) : (FSX.cart.get() ? '/checkout/payment' : '/app');
     return {
       code: st.code, done: st.done, notDone: !st.done, resent: st.resent, notResent: !st.resent, email: st.me ? st.me.email : 'your email',
       setCode: (e) => this.setState({ code: e.target.value.replace(/[^0-9]/g, '').slice(0, 6), err: '' }),

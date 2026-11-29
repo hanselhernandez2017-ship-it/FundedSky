@@ -66,7 +66,7 @@ async function save(id, body, actor) {
   }
   const enabled = body.enabled === undefined ? !!r.enabled : !!body.enabled;
   await db.q(`INSERT INTO integrations(id,config,enabled,updated_by,updated_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT (id) DO UPDATE SET config=$2, enabled=$3, updated_by=$4, updated_at=now()`, [id, conf, enabled, actor || null]);
-  bust();
+  bust(); try { require('./landing').clear(); } catch (e) { /* the home page picks it up within 30 seconds */ }
 }
 async function mark(id, ok, err) { await db.q("UPDATE integrations SET status=$2, last_check=now(), last_error=$3 WHERE id=$1", [id, ok ? 'live' : 'error', err || '']); bust(); }
 

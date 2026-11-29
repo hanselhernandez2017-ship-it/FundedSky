@@ -19,7 +19,7 @@ module.exports = ({ SRC, DIST, HEAD, out, rd }) => {
       const W = { wu: P.trader || P.uid || (/^#user\\b/.test(raw) ? P.id : ''), wa: P.acct, wp: P.payout, wo: P.order || (/\\/admin\\/finance$/.test(location.pathname) ? P.o : '') }; Object.keys(W).forEach((k) => { if (W[k]) p.set(k, String(W[k]).slice(0, 60)); }); } catch (e) { /* no deep link */ }
     const q = p.toString(); return q ? '?' + q : ''; };
   const r = await fetch('/api/admin/boot' + window.__BOQ(), { credentials: 'same-origin' });
-  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.hash); return; }
+  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.origin + location.pathname + location.hash); return; }
   if (r.status === 403) { location.href = '/app'; return; }
   window.__BO = await r.json(); window.__BO_DEF = ${fs.readFileSync(path.join(__dirname, '..', 'server', 'content-seed.json'), 'utf8')};
   ${ra('prelude.js')}
@@ -60,7 +60,7 @@ ${js}
 }
 (async function () {
   const r = await fetch('/api/admin/boot', { credentials: 'same-origin' });
-  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname); return; }
+  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.origin + location.pathname); return; }
   if (r.status === 403) { location.href = '/app'; return; }
   window.__BO = await r.json(); document.getElementById('fsload').remove();
   const root = document.getElementById('fsbo'); try { if ((localStorage.getItem('fs_admin_theme') || 'dark') === 'light') root.classList.add('light'); } catch (e) {}

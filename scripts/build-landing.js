@@ -25,12 +25,12 @@ var AFF_TIERS = LP.AFF_TIERS || [];
 // the sample certificate in Payouts, drawn by the same certificate design the trader app uses
 if (window.DCR && window.FSCERT) window.DCR.COMP.Certificate = function (p) { return window.FSCERT.render({ kind: p.kind || 'payout', tone: p.tone || '', what: p.what, amount: p.amount, size: p.size, name: 'Alex Rivera', first: 'Alex', date: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), id: 'CF-SAMPLE' }, 'lp-' + (p.kind || 'payout')); };
 ${secs.map((s) => s.js).join('\n')}
-function lpPromoClosed() { try { return !!PROMO && localStorage.getItem('fs_promo_x') === PROMO.code; } catch (e) { return false; } }
+function lpPromoClosed() { return !!PROMO && !!window.fsCookieGet && fsCookieGet('fs_promo_x') === PROMO.code; }
 function lpTheme0() { if (LP.theme) return LP.theme; try { return localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) { return 'dark'; } }
 function lpSaveTheme(t) {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('fs_theme', t); } catch (e) { /* private mode */ }
-  try { document.cookie = 'fs_theme=' + t + '; Path=/; Max-Age=31536000; SameSite=Lax'; } catch (e) { /* blocked */ }
+  if (window.fsCookie) fsCookie('fs_theme', t);
 }
 class Component extends DCLogic {
   constructor(p) { super(p); const st0 = {}; ${init} st0.lpTheme = lpTheme0(); this.state = st0; }
@@ -47,7 +47,7 @@ class Component extends DCLogic {
     const evs = plans.filter((p) => p.kind === 'evaluation'); const fromRaw = Math.min(...(evs.length ? evs : plans).flatMap((p) => p.sizes.map((z) => off(p, z.price))));
     const c = { CAT, PROMO, CARDS, PK, RN, AFF_TIERS, st, set: (o) => this.setState(o), light, img: (k) => '/static/lp/' + k + (light ? '-light' : '') + '.webp', n, K, fmt, off, plans, sizes, platSet, showPromo,
       FC: CAT.fundedCommon, EC: CAT.evalCommon, IC: CAT.instantCommon, fromPrice: fmt(fromRaw), me: LP.me || null, flags: LP.flags || {}, saveTheme: lpSaveTheme,
-      promoClosed: lpPromoClosed(), dismissPromo: () => { try { localStorage.setItem('fs_promo_x', PROMO ? PROMO.code : ''); } catch (e) { /* private mode */ } } };
+      promoClosed: lpPromoClosed(), dismissPromo: () => { if (window.fsCookie && PROMO) fsCookie('fs_promo_x', PROMO.code, 90 * 86400); } };
     return { themeCls: light ? 'light' : '', flags: LP.flags || {}, ${vals} };
   }
   componentDidUpdate() { document.documentElement.dataset.theme = this.state.lpTheme; }
@@ -62,5 +62,10 @@ class Component extends DCLogic {
 <script>
 ${js}
 DC.mount(Component, {});
+// analytics: PostHog with the project key from the back office (page views, sources, clicks); same setup as the checkout and the dashboard
+(function () { var ph = LP.ph; if (!ph || !ph.key) return; var s = document.createElement('script'); s.async = true; s.crossOrigin = 'anonymous';
+  s.src = ph.host.replace('.i.posthog', '-assets.i.posthog') + '/static/array.js';
+  s.onload = function () { if (window.posthog && window.posthog.init) window.posthog.init(ph.key, { api_host: ph.host, person_profiles: 'identified_only', capture_pageview: true, capture_pageleave: true }); };
+  document.head.appendChild(s); })();
 </script></body></html>`);
 };

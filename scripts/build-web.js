@@ -12,7 +12,7 @@ for (const f of fs.readdirSync(RT)) if (/\.(js|css|svg|png|ico|woff2)$/.test(f) 
 fs.mkdirSync(path.join(DIST, 'static', 'lp'), { recursive: true }); for (const f of fs.readdirSync(path.join(RT, 'lp'))) if (/\.webp$/.test(f)) fs.copyFileSync(path.join(RT, 'lp', f), path.join(DIST, 'static', 'lp', f));
 const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&family=Geist+Mono:wght@400;500&display=swap"><style>@font-face{font-family:"Flag Emoji";src:url(/static/flags.woff2) format("woff2");unicode-range:U+1F1E6-1F1FF,U+1F3F4,U+E0062-E007F;font-display:swap}#dial,#pdial,#dial option,#pdial option{font-family:"Flag Emoji","Mona Sans",system-ui,sans-serif!important}</style>';
 // Flag Emoji font: Twemoji Country Flags (country-flag-emoji-polyfill, MIT); flag art from Twemoji, CC-BY 4.0. Windows has no flag emoji of its own.
-const HEAD = (title, extra = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${title}</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#08080A">${FONT}${extra}</head>`;
+const HEAD = (title, extra = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${title}</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#08080A"><script>/* cookies the browser sets (theme, closed offer) are shared by every fundedsky.com subdomain */window.fsCookieGet=function(k){var m=document.cookie.match(new RegExp('(?:^|; )'+k+'=([^;]*)'));return m?decodeURIComponent(m[1]):null};window.fsCookie=function(k,v,a){var h=location.hostname,b=h.replace(/^(app|checkout|admin|www)\./,''),d=b.indexOf('.')>0&&!/(\.railway\.app|localhost)$/.test(b)&&!/^[\d.]+$/.test(b)?'; Domain=.'+b:'';try{document.cookie=k+'='+encodeURIComponent(v)+'; Path=/; Max-Age='+(a==null?31536000:a)+'; SameSite=Lax'+d+(location.protocol==='https:'?'; Secure':'')}catch(e){}};</script>${FONT}${extra}</head>`;
 // The certificate design (web/runtime/cert.js, also required by the server for /cert/:id) is copied to /static/cert.js above with the
 // other runtime files and loaded by the trader app and the Back Office Rewards board. Its name is set in a serif italic and its
 // headline in weights up to 800, so pages that draw certificates load these on top of the site fonts.
@@ -33,15 +33,15 @@ const out = (f, s) => { if (/\.html$/.test(f)) s = s.replace(/((?:src|href)="\/s
 <script src="/static/pay.js"></script><script src="/static/morphdom.js"></script><script src="/static/packart.js"></script><script src="/static/cert.js"></script><script src="/static/sizeart.js"></script>
 <script>
 (function () {
-  var t = 'dark'; try { t = localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) {}
-  document.documentElement.dataset.theme = t; try { document.cookie = 'fs_theme=' + t + '; Path=/; Max-Age=31536000; SameSite=Lax'; } catch (e) {}
+  var t = 'dark'; try { t = fsCookieGet('fs_theme') || localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) {}
+  document.documentElement.dataset.theme = t; fsCookie('fs_theme', t);
 })();
 function startTrader(root) {
 ${js}
 }
 (function () {
   var MOB = 760;
-  function pageOf() { var p = location.pathname.replace(/^\\/app\\/?/, '').split('/')[0]; return p || 'accounts'; }
+  function pageOf() { var p = location.pathname.replace(/^\\/(app\\/?)?/, '').split('/')[0]; return p || 'accounts'; } // /app/journal, or /journal on app.fundedsky.com
   async function load() {
     var r = await fetch('/api/trader/boot', { credentials: 'same-origin' });
     if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); return null; }
@@ -73,7 +73,7 @@ ${js}
 // ---------- light versions for the checkout flow ----------
 const { lighten } = require('./lighten');
 const { SELECT_CSS } = require('./select-css');
-const THEME_JS = (want) => `<script>(function(){var t='dark';try{t=localStorage.getItem('fs_theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')}catch(e){}document.documentElement.dataset.theme='${want}';var c=(document.cookie.match(/(?:^|; )fs_theme=([^;]*)/)||[])[1];if(c!==t){document.cookie='fs_theme='+t+'; Path=/; Max-Age=31536000; SameSite=Lax';if(t!=='${want}'&&!sessionStorage.getItem('fs_th_r')){sessionStorage.setItem('fs_th_r','1');location.reload();}}else{try{sessionStorage.removeItem('fs_th_r')}catch(e){}}})();</script>`;
+const THEME_JS = (want) => `<script>(function(){var c=fsCookieGet('fs_theme'),t='dark';try{t=c||localStorage.getItem('fs_theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')}catch(e){}document.documentElement.dataset.theme='${want}';if(c!==t){fsCookie('fs_theme',t);if(t!=='${want}'&&!sessionStorage.getItem('fs_th_r')){sessionStorage.setItem('fs_th_r','1');location.reload();}}else{try{sessionStorage.removeItem('fs_th_r')}catch(e){}}})();</script>`;
 // ---------- reset checkout ----------
 {
   const css = rd('rs.css'); const js = rd('tr_data.js') + rd('rs_app.js');

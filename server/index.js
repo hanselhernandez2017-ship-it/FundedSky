@@ -37,7 +37,11 @@ app.use((req, res, next) => { if (!req.path.startsWith('/api')) return next(); c
 app.use('/api/admin/store', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '200kb' }));
 app.use((err, req, res, next) => (err && (err.type === 'entity.too.large' || err.status === 413) ? res.status(413).json({ error: 'This is too large to save. Remove some entries and try again.' }) : err && err.type === 'entity.parse.failed' ? res.status(400).json({ error: 'The request was not valid JSON.' }) : next(err)));
+app.use(require('./hosts').shareCookies);
 app.use((req, res, next) => auth.loadUser(req, res, next).catch(next));
+// subdomains (app., checkout., admin.): old sessions move to every subdomain, and pages go to their own host
+app.use((req, res, next) => require('./hosts').upgradeSession(req, res, next).catch(next));
+app.use(require('./hosts').route);
 // Device id: a long-lived cookie, remembered for each trader who signs in on this browser. Used to spot self-referrals (server/affiliates.js).
 const DID_SEEN = new Set();
 app.use((req, res, next) => {
@@ -338,7 +342,8 @@ const DIST = path.join(__dirname, '..', 'web', 'dist');
 const page = (f) => (req, res) => res.sendFile(path.join(DIST, f));
 // Page handlers that wait on the database: a failure goes to the error page at the end of this file instead of stopping the server
 const safe = (fn) => (req, res, next) => Promise.resolve().then(() => fn(req, res, next)).catch(next);
-const needPage = (staff) => (req, res, next) => { if (!req.user) return res.redirect('/login?next=' + encodeURIComponent(req.originalUrl)); if (staff && !auth.STAFF.includes(req.user.role)) return res.redirect('/app'); if (staff && req.user.netBlocked) return res.status(403).send(blockedPage(req)); if (staff && !auth.staffOk(req.user)) return res.redirect('/admin-2fa?next=' + encodeURIComponent(req.originalUrl)); next(); };
+// next= is the path the routes know (/app/journal, /checkout/payment), so it works from whichever subdomain the sign-in happens on
+const needPage = (staff) => (req, res, next) => { if (!req.user) return res.redirect('/login?next=' + encodeURIComponent(req.url)); if (staff && !auth.STAFF.includes(req.user.role)) return res.redirect('/app'); if (staff && req.user.netBlocked) return res.status(403).send(blockedPage(req)); if (staff && !auth.staffOk(req.user)) return res.redirect('/admin-2fa?next=' + encodeURIComponent(req.url)); next(); };
 app.get('/admin-2fa', (req, res) => { if (!req.user) return res.redirect('/login?next=/admin'); if (!auth.STAFF.includes(req.user.role)) return res.redirect('/app'); if (auth.staffOk(req.user)) return res.redirect('/admin'); if (req.user.netBlocked && req.user.mfa_on && req.user.sess_mfa) return res.status(403).send(blockedPage(req)); res.setHeader('Vary', 'Cookie'); if (!/(?:^|;\s*)fs_theme=light/.test(req.headers.cookie || '')) return res.sendFile(path.join(__dirname, 'mfa-setup.html')); res.type('html').send(MFA_LIGHT || (MFA_LIGHT = require('../scripts/lighten').lighten(require('fs').readFileSync(path.join(__dirname, 'mfa-setup.html'), 'utf8')))); });
 let MFA_LIGHT = null; // light-theme copy of the two-step setup page, made once
 // Staff outside Team > Security > Allowed Networks: say why instead of showing the two-step login page

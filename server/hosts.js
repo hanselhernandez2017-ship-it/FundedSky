@@ -1,0 +1,86 @@
+// Subdomains. One app serves every host; BASE_DOMAIN (for example fundedsky.com) switches this on.
+//   fundedsky.com            home page, rules, FAQ, legal pages, status, leaderboard, certificates
+//   app.fundedsky.com        trader dashboard at clean paths (/journal, /payouts), plus log in, sign up and password pages
+//   checkout.fundedsky.com   checkout at clean paths (/, /payment, /confirmed, /credits)
+//   admin.fundedsky.com      back office at clean paths (/users, /payouts)
+// Inside the app every page keeps its old path (/app/journal, /checkout/payment, /admin/users): a request on a subdomain is
+// rewritten to that path before the routes see it, and a page asked for on the wrong host (an old link, an email, a Stripe
+// return) is redirected to the right one. /api and /static answer on every host, so webhooks and fetches never move.
+// Cookies the server sets are shared by every subdomain (Domain=.fundedsky.com), so a sign-in on one is a sign-in on all.
+const BASE = () => String(process.env.BASE_DOMAIN || '').trim().toLowerCase().replace(/^\.+|\/.*$/g, '');
+const SUBS = { app: 'app', checkout: 'checkout', admin: 'admin' };
+// pages that live on app.<base> under their own path (sign-in and account pages)
+const AUTH = new Set(['/login', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/logout', '/reset']);
+const PASS = /^\/(api|static)(\/|$)|^\/favicon\.ico$|^\/robots\.txt$/;
+
+function hostOf(req) { return String(req.headers.host || '').toLowerCase().split(':')[0]; }
+// which part of the site a host is: 'root', 'app', 'checkout', 'admin', 'www', or null for any other host (Railway's own address)
+function kindOf(host, base) {
+  if (!base) return null; if (host === base) return 'root'; if (host === 'www.' + base) return 'www';
+  if (host.endsWith('.' + base)) { const sub = host.slice(0, -base.length - 1); return SUBS[sub] || null; }
+  return null;
+}
+// pages that live on the main domain, whichever host links to them
+const ROOT = /^\/(terms|privacy|refund-policy|rules|faq|status|leaderboard|unsubscribe)$|^\/cert\//;
+// a path that already names its part of the site (an old link, or a link from another part)
+const known = (p) => p === '/app' || p.startsWith('/app/') || p === '/checkout' || p.startsWith('/checkout/') || p === '/admin' || p.startsWith('/admin/') || p === '/admin-2fa' || AUTH.has(p) || ROOT.test(p);
+// the path the routes know, from the host and the path asked for
+function internal(kind, p) {
+  if (kind === 'root' || kind === 'www' || known(p)) return p;
+  const pre = kind === 'app' ? '/app' : kind === 'checkout' ? '/checkout' : kind === 'admin' ? '/admin' : '';
+  return p === '/' ? pre : pre + p;
+}
+// where a known path belongs: [part of the site, the path shown there]
+function canonical(ip) {
+  if (ip === '/app' || ip.startsWith('/app/')) return ['app', ip.slice(4) || '/'];
+  if (AUTH.has(ip)) return ['app', ip];
+  if (ip === '/checkout' || ip.startsWith('/checkout/')) return ['checkout', ip.slice(9) || '/'];
+  if (ip === '/admin-2fa') return ['admin', '/admin-2fa'];
+  if (ip === '/admin' || ip.startsWith('/admin/')) return ['admin', ip.slice(6) || '/'];
+  return ['root', ip];
+}
+const hostFor = (kind, base) => (kind === 'root' ? base : kind + '.' + base);
+const scheme = () => (/^http:/.test(process.env.PUBLIC_URL || '') ? 'http://' : 'https://');
+const urlFor = (kind, path, base) => scheme() + hostFor(kind, base || BASE()) + path;
+
+// Cookies set by the server are shared by every subdomain. A cookie being cleared (Max-Age=0) is cleared both ways,
+// so the one-host cookies set before subdomains existed go too.
+function shareCookies(req, res, next) {
+  const base = BASE(); if (!base || !kindOf(hostOf(req), base)) return next();
+  const dom = '; Domain=.' + base;
+  const fix = (v) => [].concat(v).flatMap((c) => (/;\s*Domain=/i.test(c) ? [c] : /Max-Age=0\b/i.test(c) ? [c + dom, c] : [c + dom]));
+  const set = res.setHeader.bind(res);
+  res.setHeader = (k, v) => set(k, String(k).toLowerCase() === 'set-cookie' ? fix(v) : v);
+  next();
+}
+
+// A trader signed in before subdomains existed has a cookie for fundedsky.com alone; give it to every subdomain once.
+async function upgradeSession(req, res, next) {
+  const base = BASE(); if (!base || !req.sess || /(?:^|;\s*)fs_dom=1/.test(req.headers.cookie || '')) return next();
+  if (!kindOf(hostOf(req), base)) return next();
+  try {
+    const r = await require('./db').one('SELECT EXTRACT(EPOCH FROM (expires_at - now()))::int AS left FROM sessions WHERE token=$1', [req.sess]);
+    const left = r && r.left > 0 ? r.left : 0;
+    if (left) {
+      const secure = String(process.env.PUBLIC_URL || '').startsWith('https') ? '; Secure' : '';
+      res.append('Set-Cookie', [`fs_sess=${req.sess}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${left}${secure}`, `fs_dom=1; Path=/; Max-Age=${left}; SameSite=Lax${secure}`]);
+    }
+  } catch (e) { /* the trader signs in again on the subdomain */ }
+  next();
+}
+
+// Sends a page to its subdomain, or rewrites the path so the routes find it
+function route(req, res, next) {
+  const base = BASE(); if (!base) return next();
+  const kind = kindOf(hostOf(req), base); if (!kind) return next();
+  const q = req.url.indexOf('?') >= 0 ? req.url.slice(req.url.indexOf('?')) : '';
+  if (kind === 'www') return res.redirect(301, urlFor('root', req.path, base) + q);
+  if (PASS.test(req.path)) return next();
+  if (req.method !== 'GET' && req.method !== 'HEAD') { const ip0 = internal(kind, req.path); if (ip0 !== req.path) req.url = ip0 + q; return next(); }
+  const ip = internal(kind, req.path); const [want, shown] = canonical(ip);
+  if (want !== kind || shown !== req.path) return res.redirect(302, urlFor(want, shown, base) + q);
+  if (ip !== req.path) req.url = ip + q;
+  next();
+}
+
+module.exports = { BASE, kindOf, internal, canonical, urlFor, shareCookies, upgradeSession, route, AUTH };

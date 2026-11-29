@@ -22,11 +22,13 @@
   ];
   const TITLES = { empty: 'Accounts', accounts: 'Accounts', journal: 'Journal', payouts: 'Payouts', billing: 'Billing', education: 'Education', affiliates: 'Affiliates', resources: 'Resources', rewards: 'Rewards', packs: 'Packs', competitions: 'Competitions', support: 'Support', settings: 'Settings', account: 'Account' };
   const LIGHT = () => S.theme === 'light';
-  const homeHref = () => '/app';
+  // on app.fundedsky.com the dashboard lives at the root (/journal); elsewhere under /app
+  const APPB = /^app\./.test(location.hostname) ? '' : '/app';
+  const homeHref = () => APPB || '/';
   const buyHref = () => '/checkout' + (PROMO && PROMO.live && PROMO.code ? '?promo=' + encodeURIComponent(PROMO.code) : '');
   const resetHref = (x) => '/reset?acct=' + encodeURIComponent(x.id);
   const FILE = { packs: 'Packs', account: 'Account', journal: 'Journal', payouts: 'Payouts', billing: 'Billing', education: 'Education', affiliates: 'Affiliates', resources: 'Resources', rewards: 'Rewards', competitions: 'Competitions', support: 'Support', settings: 'Settings' };
-  const fileOf = (p) => '/app/' + p;
+  const fileOf = (p) => APPB + '/' + p;
   const go = (p, q) => (p === 'accounts' ? homeHref() : FILE[p] ? fileOf(p) + (q ? `?${q}` : '') : `#${p}`);
   const linkify = (html) => html.replace(/href="#(\w+)(\?[^"]*)?"/g, (m, p, q) => (FILE[p] || p === 'accounts' ? `href="${go(p, q ? q.slice(1) : '')}"` : m));
   const NEWT = root.dataset.newt === '1';
