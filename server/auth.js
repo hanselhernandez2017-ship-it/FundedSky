@@ -26,6 +26,8 @@ async function seenDevice(req, user) {
 }
 async function startSession(req, res, user, opt = {}) {
   if (opt.login) await seenDevice(req, user).catch(() => {});
+  // a new login replaces the session this browser had (another account's, or an old one of the same account)
+  if (req.sess) await db.q('DELETE FROM sessions WHERE token=$1', [req.sess]).catch(() => {});
   const token = rid(32); const staff = STAFF.includes(user.role); const keep = !(req.body && req.body.remember === false);
   const hours = staff ? 12 : keep ? 720 : 24;
   await db.q("INSERT INTO sessions(token,user_id,ua,ip,expires_at,mfa,bknote) VALUES($1,$2,$3,$4, now() + ($5 || ' hours')::interval, $6, $7)", [token, user.id, clean(req.headers['user-agent'], 300), clean(req.ip, 80), String(hours), !!opt.mfa, !!opt.backup]);

@@ -421,8 +421,11 @@ app.get('/checkout', themed('checkout.html'));
 app.get('/checkout/payment', themed((req) => (req.user ? 'payment-member.html' : 'payment.html')));
 app.get('/checkout/confirmed', themed('confirmed.html'));
 app.get('/checkout/credits', needPage(false), safe(async (req, res, next) => { if (!(await require('./packs').enabled())) return res.redirect('/app'); themed('credits.html')(req, res, next); }));
-app.get('/login', (req, res, next) => (req.user && !req.query.next ? res.redirect(auth.STAFF.includes(req.user.role) && req.query.admin ? '/admin' : '/app') : next()), themed('login.html'));
-app.get('/signup', (req, res) => themed('signup.html')(req, res));
+// Someone already logged in never sees Log In or Sign Up: they go where the link was taking them (a page on this site only),
+// or to their dashboard. To use another account they log out first (/logout).
+const signedInTo = (req) => { const n = require('./google').safeNext(req.query.next); return (n && !/^\/(login|signup)(\b|\/|\?|$)/.test(n) ? n : '') || (auth.STAFF.includes(req.user.role) && req.query.admin ? '/admin' : '/app'); };
+app.get('/login', (req, res, next) => (req.user && !req.query.mfa ? res.redirect(signedInTo(req)) : next()), themed('login.html'));
+app.get('/signup', (req, res, next) => (req.user ? res.redirect(signedInTo(req)) : next()), themed('signup.html'));
 // Policy pages: the text published in Content > Website Pages, otherwise the built-in summary (the FAQ has a built-in one too, in server/policy.js)
 const PO = require('./policy');
 const editable = (slug) => safe(async (req, res) => {
