@@ -447,8 +447,11 @@ const dayNum = (iso) => Math.round(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) -
 const wdText = (iso) => `${WD[new Date(iso + 'T12:00:00Z').getUTCDay()]} ${dayText(iso)}`;
 function clockOf(c, now = new Date()) {
   if (!c.startAt || !c.endAt) return null; const today = todayET(now); const p = require('./util').etParts(now); const dayFrac = (p.h * 60 + p.m) / 1440;
-  const total = dayNum(c.endAt) - dayNum(c.startAt) + 1; const gone = dayNum(today) - dayNum(c.startAt) + dayFrac; const left = dayNum(c.endAt) - dayNum(today); const toStart = dayNum(c.startAt) - dayNum(today);
-  return { total, day: Math.max(1, Math.min(total, dayNum(today) - dayNum(c.startAt) + 1)), left: Math.max(0, left), hours: left <= 0 ? Math.max(0, Math.ceil(24 - dayFrac * 24 + left * 24)) : null, pct: Math.max(0, Math.min(100, Math.round(gone / total * 100))), toStart: Math.max(0, toStart),
+  const total = dayNum(c.endAt) - dayNum(c.startAt) + 1; const gone = dayNum(today) - dayNum(c.startAt) + dayFrac; const toStart = dayNum(c.startAt) - dayNum(today);
+  // Time left runs to 11:59 PM ET on the last day, today included: days round up, and under 2 days it is given in hours as well
+  const leftD = dayNum(c.endAt) - dayNum(today) + 1 - dayFrac; const hrs = Math.max(0, Math.ceil(leftD * 24));
+  const left = toStart > 0 ? total : Math.max(0, Math.ceil(leftD - 1e-9));
+  return { total, day: Math.max(1, Math.min(total, dayNum(today) - dayNum(c.startAt) + 1)), left, hours: toStart <= 0 && hrs < 48 ? hrs : null, pct: Math.max(0, Math.min(100, Math.round(gone / total * 100))), toStart: Math.max(0, toStart),
     starts: `${wdText(c.startAt)}, 12:00 AM ET`, ends: `${wdText(c.endAt)}, 11:59 PM ET` };
 }
 // The trader's own competition account: max loss used and limit from the rule engine, and profit at the end of each contest day

@@ -38,7 +38,7 @@
 /* --- Buy More, Save More --- */
 .lp .x-pricing .pr-more{margin-top:24px;padding:20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px 32px}
 .lp .x-pricing .pr-mh{grid-column:1/-1;display:flex;flex-direction:column;gap:4px}
-.lp .x-pricing .pr-tiers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-content:start}
+.lp .x-pricing .pr-tiers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-content:start}
 .lp .x-pricing .pr-tier{padding:12px 14px;display:flex;flex-direction:column;gap:2px}
 .lp .x-pricing .pr-tt{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:14px;line-height:22px;white-space:nowrap}
 .lp .x-pricing .pr-tt b{font-weight:600}
@@ -149,3 +149,12 @@
 .lp section.x-pricing.pr-rulesec{padding-top:40px !important}
 @media (max-width:760px){.lp section.x-pricing.pr-plans{padding-bottom:24px !important}.lp section.x-pricing.pr-rulesec{padding-top:32px !important}.lp .x-pricing .pr-rszs{max-width:none}}
 @media (max-width:760px){.lp .x-pricing .pr-at{flex-wrap:wrap;column-gap:6px}}
+
+/* ---------- three bundle tiers: on phones the percent goes under the count so each tile stays readable ---------- */
+@media (max-width:760px){.lp .x-pricing .pr-tiers{gap:8px}.lp .x-pricing .pr-tier{padding:10px}.lp .x-pricing .pr-tt{flex-direction:column;align-items:flex-start;gap:0;white-space:normal}.lp .x-pricing .pr-tier .lbl{font-size:12.5px;line-height:17px}}
+/* ---------- Every Rule: plan tabs, then Evaluation / Funded beside them ---------- */
+.lp .x-pricing .pr-rtabrow{display:flex;gap:12px 32px;flex-wrap:nowrap;align-items:flex-end}
+.lp .x-pricing .pr-rtabrow .pr-rtabs{flex:1 1 280px !important;width:auto}
+.lp .x-pricing .pr-rtabrow .pr-rphase{flex:0 1 240px !important}
+@media (max-width:760px){.lp .x-pricing .pr-rtabrow{flex-direction:column;align-items:stretch}.lp .x-pricing .pr-rtabrow .pr-rtabs,.lp .x-pricing .pr-rtabrow .pr-rphase{flex:none !important;width:100%}}
+.lp .x-pricing .pr-szb{display:flex;flex:none}

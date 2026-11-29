@@ -20,6 +20,11 @@ async function refreshMode() {
   return MODE;
 }
 setInterval(() => refreshMode().catch(() => {}), 15000).unref();
+// The built-in test card (4242…) fulfils orders without taking money, so it is never a fallback in production: switching a
+// processor off or losing a key must stop checkout, not give accounts away. It works when ALLOW_TEST_PAYMENTS=1, or on a
+// development machine (not NODE_ENV=production and not on Railway) unless ALLOW_TEST_PAYMENTS=0.
+const isProd = () => process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
+const testAllowed = () => { const v = String(process.env.ALLOW_TEST_PAYMENTS || '').trim(); return v === '1' || v === 'true' || (!isProd() && v !== '0' && v !== 'false'); };
 const enabled = () => MODE.live;
 const mode = () => (MODE.live ? 'live' : 'test');
 const methods = () => MODE;
@@ -114,7 +119,7 @@ async function createOrderNow(user, body, noCard) {
   }
   await checkLimits(user, priced.items);
   const kind = priced.items.every((i) => i.plan === 'instant') ? 'instant' : priced.items.some((i) => i.plan === 'instant') ? 'mixed' : 'evaluation';
-  const o = await insertOrder(user, kind, priced, { coupon: priced.coupon || undefined, affiliate: priced.affiliate || undefined, cartKey: clean(body.cartKey, 64) || undefined });
+  const o = await insertOrder(user, kind, priced, { coupon: priced.coupon || undefined, affiliate: priced.affiliate || undefined, cartKey: clean(body.cartKey, 64) || undefined, firstOnly: !!priced.firstOnly });
   if (priced.coupon && !(await holdOrCancel(user, o, priced.coupon, priced.autoCard))) return createOrderNow(user, body, true);
   // The affiliate whose code was used is kept on the order; the buyer is tied to them only when the order is paid (core.fulfilOrder)
   if (Number(o.total) === 0) return finishFree(o);
@@ -167,7 +172,22 @@ async function quoteReset(user, body) {
   body = body || {}; const a = await resetTarget(user, body.account); const { priced, meta } = await priceReset(user, a, body);
   return { account: a.id, lines: priced.lines, subtotal: priced.subtotal, discount: priced.discount, total: priced.total, addons: meta.addons, coupon: meta.coupon, autoCoupon: meta.autoCoupon, mode: mode() };
 }
+// A payment already started at the processor (a Stripe PaymentIntent or Checkout page, a Confirmo invoice) is stopped before the
+// order's total changes or its code moves away, so the old amount can never be paid later. Returns false when it cannot be stopped
+// (it was already paid or is being paid): the caller must then leave the order as it is.
+async function stopPayment(o) {
+  if (!o || !o.provider_ref || o.status !== 'pending') return true;
+  if (o.provider === 'stripe') {
+    const stripe = await stripeClient(); if (!stripe) return false; const isPi = String(o.provider_ref).startsWith('pi_');
+    try { if (isPi) await stripe.paymentIntents.cancel(o.provider_ref); else await stripe.checkout.sessions.expire(o.provider_ref); }
+    catch (e) { const x = isPi ? await stripe.paymentIntents.retrieve(o.provider_ref).catch(() => null) : await stripe.checkout.sessions.retrieve(o.provider_ref).catch(() => null); if (!x || !['canceled', 'expired'].includes(x.status)) return false; }
+  } else if (o.provider === 'confirmo') { if (!['expired', 'error', 'blocked'].includes((o.meta || {}).cryptoStatus)) return false; }
+  await db.q("UPDATE orders SET provider_ref=NULL WHERE id=$1 AND status='pending' AND provider_ref=$2", [o.id, o.provider_ref]); o.provider_ref = null;
+  return true;
+}
 async function saveRepriced(o, priced, meta) {
+  // a new total: any payment already started at the old total is stopped first; if it cannot be, the order keeps its old price
+  if (o.provider_ref && Math.abs(Number(priced.total) - Number(o.total)) >= 0.005 && !(await stopPayment(o))) return null;
   return db.one("UPDATE orders SET lines=$2, items=$3, subtotal=$4, discount=$5, total=$6, promo=$7, meta = meta || $8 WHERE id=$1 AND status='pending' RETURNING *",
     [o.id, JSON.stringify(priced.lines), JSON.stringify(priced.items || []), priced.subtotal, priced.discount, priced.total, priced.promo || null, JSON.stringify(Object.assign({ pricedAt: new Date().toISOString() }, meta || {}))]);
 }
@@ -206,29 +226,101 @@ async function createActivationOrder(user, body) {
 // The account is reset: any other unpaid reset order for it is closed so it can never be charged later
 const closeOtherResets = (o) => db.q("UPDATE orders SET status='canceled', meta = meta || '{\"canceledWhy\":\"Account already reset\"}'::jsonb WHERE kind='reset' AND status='pending' AND user_id=$1 AND meta->>'account'=$2 AND id<>$3", [o.user_id, o.meta.account, o.id]);
 async function finishFree(o) {
-  await db.q("UPDATE orders SET status='paid', paid_at=now(), provider='none', pay_method='No charge' WHERE id=$1", [o.id]);
+  // a free order goes through the same locked checks as a paid one, so two free orders at once cannot both use a one-use code or one free reset
+  const s = await settle(o, { provider: 'none', method: 'No charge', charged: { amount: 0, currency: 'usd' }, free: true });
+  if (s && s.refuse) { await cancelOrder(o, s.refuse); bad(`${s.refuse.replace(/\.$/, '')}. This order was cancelled and you have not been charged. Start a new checkout.`, 409); }
+  if (!s || !s.row) { const cur = await db.one('SELECT status, meta FROM orders WHERE id=$1', [o.id]); return { code: o.code, total: 0, paid: !!cur && cur.status === 'paid', accounts: (cur && cur.meta && cur.meta.accounts) || [] }; }
   const r = await core.fulfilOrder(o.id);
-  if (o.kind === 'reset' && o.meta.useFree) await db.q('UPDATE accounts SET free_resets=GREATEST(0,free_resets-1) WHERE id=$1', [o.meta.account]);
   if (o.kind === 'reset') await closeOtherResets(o);
   return { code: o.code, total: 0, paid: true, accounts: r.accounts };
+}
+
+// ---------- Marking an order paid ----------
+// Every way an order becomes paid (Stripe step 2, the Stripe webhook, the confirmation page, Confirmo, TailoredPay, test mode, a free
+// order) comes through here. In one transaction, with the order row, the trader's row and the order's promo code locked:
+//  - the amount the processor actually took must be the order's total, in US dollars. A PaymentIntent made before the total changed
+//    (a code moved to another order, a reprice) would otherwise pay the new order at the old price;
+//  - the code limits are checked again against orders that are paid now: one use per trader, first order only, a total-use cap and
+//    one-use reward codes. Orders are made and payments started before any of them is paid, so the checks at checkout are not enough;
+//  - a reset paid with the account's Free Reset uses it up here, once.
+// When something does not match, nothing is fulfilled and the discount is not given: the order is kept for Finance to review
+// (meta.payReview, a Risk alert and a staff alert). A free order is refused instead, since nothing was charged.
+// how: { provider, ref, method, fp, charged: { amount (cents), currency } or null, free, approved (staff approved a reviewed order) }
+const upc = (s) => String(s || '').trim().toUpperCase();
+// A first-order-only discount on an order made before orders recorded it (meta.firstOnly): the friend-referral line or a referral code line
+const legacyFirst = (o) => !('firstOnly' in (o.meta || {})) && (o.lines || []).some((l) => l.kind === 'discount' && (/^Friend referral/i.test(l.label) || (!o.promo && /^Code \S+: \d+(\.\d+)?% off$/.test(l.label))));
+async function codeProblems(c, o) {
+  const why = []; const cat = await core.catalog(); const meta = o.meta || {};
+  const others = (await c.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND status='paid' AND id<>$2", [o.user_id, o.id])).n;
+  if (o.promo) {
+    const p = (cat.promos || []).find((x) => upc(x.code) === upc(o.promo));
+    if (p) { const pr = core.normPromo(p);
+      if (pr.total && (await c.one("SELECT count(*)::int n FROM orders WHERE upper(promo)=$1 AND status='paid' AND id<>$2", [pr.code, o.id])).n >= pr.total) why.push(`Promo code ${pr.code} was fully used before this payment finished`);
+      if (pr.perTrader && (await c.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND upper(promo)=$2 AND status='paid' AND id<>$3", [o.user_id, pr.code, o.id])).n >= pr.perTrader) why.push(`Promo code ${pr.code} was already used by this trader`);
+      if (pr.first && others > 0) why.push(`Promo code ${pr.code} is for a first order, and this trader already has a paid order`); }
+  }
+  if ((meta.firstOnly || legacyFirst(o)) && others > 0 && !why.some((x) => /first order/.test(x))) why.push('A first-order discount was on this order, and this trader already has a paid order');
+  if (meta.coupon) {
+    const k = await c.one('SELECT * FROM coupons WHERE code=$1 FOR UPDATE', [meta.coupon]);
+    if (!k || k.user_id !== o.user_id) why.push(`Reward code ${meta.coupon} does not belong to this trader`);
+    else if ((k.used && k.order_id !== o.id) || (k.order_id && k.order_id !== o.id)) why.push(`Reward code ${meta.coupon} was already used or moved to another order`);
+  }
+  return why;
+}
+async function settle(o, how) {
+  const out = await db.tx(async (c) => {
+    const cur = await c.one('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [o.id]);
+    if (!cur || cur.status !== 'pending') return null; // already paid (or cancelled): nothing more to do
+    const meta = cur.meta || {};
+    if (meta.payReview && !how.approved) return { held: true }; // already waiting for Finance: a webhook retry changes nothing
+    await c.one('SELECT id FROM users WHERE id=$1 FOR UPDATE', [cur.user_id]);
+    if (cur.promo) await c.q('SELECT pg_advisory_xact_lock(hashtext($1))', ['promo:' + upc(cur.promo)]);
+    const why = [];
+    if (!how.approved) {
+      const want = Math.round(Number(cur.total) * 100);
+      if (!how.charged || !Number.isFinite(Number(how.charged.amount))) why.push('The processor did not say how much it charged');
+      else if (Number(how.charged.amount) !== want || String(how.charged.currency || '').toLowerCase() !== 'usd') why.push(`${(Number(how.charged.amount) / 100).toFixed(2)} ${String(how.charged.currency || '?').toUpperCase()} was charged, but the order total is ${money2(cur.total)}`);
+      why.push(...(await codeProblems(c, cur)));
+    }
+    // the account's Free Reset is used once, here (two reset orders at once cannot both use it)
+    if (cur.kind === 'reset' && meta.useFree && !(await c.one('UPDATE accounts SET free_resets=free_resets-1 WHERE id=$1 AND free_resets>0 RETURNING id', [meta.account])) && !how.approved) why.push(`The Free Reset on ${meta.account} was already used`);
+    if (why.length) {
+      if (how.free) return { refuse: why[0] };
+      const rv = { why: why.join('. ') + '.', provider: how.provider, ref: how.ref || null, charged: how.charged || null, method: how.method || '', at: new Date().toISOString() };
+      await c.q('UPDATE orders SET provider=$2, provider_ref=COALESCE($3, provider_ref), meta = meta || $4 WHERE id=$1', [cur.id, how.provider, how.ref || null, JSON.stringify({ payReview: rv })]);
+      return { review: rv, row: null, cur };
+    }
+    const row = await c.one("UPDATE orders SET status='paid', paid_at=now(), provider=$2, provider_ref=$3, pay_method=$4, meta = (meta - 'payReview') || $5 WHERE id=$1 RETURNING *", [cur.id, how.provider, how.ref || null, how.method || '', JSON.stringify(Object.assign(how.fp ? { cardFp: how.fp } : {}, how.approved ? { reviewed: { by: how.approved, at: new Date().toISOString(), was: meta.payReview || null } } : {}))]);
+    return { row };
+  });
+  if (out && out.review) {
+    // staff hear about it at once; the order also shows as a Risk alert (server/riskscan.js) until someone decides
+    const u = await db.one('SELECT tid, email FROM users WHERE id=$1', [o.user_id]).catch(() => null);
+    I.alert('order', `:warning: Order ${o.code} was paid but held for review: ${out.review.why}`, { order: o.code, status: 'review', reason: out.review.why, provider: how.provider, providerRef: how.ref || null, user: u ? { id: u.tid, email: u.email } : null });
+    await core.audit(null, 'order.payreview', o.code, out.review).catch(() => {});
+    await core.notify(null, o.user_id, `We are checking your payment for ${o.code}`, 'Your payment arrived, but something on the order changed while it was being paid. Our team is checking it and will email you soon. You do not need to pay again.', 'billing').catch(() => {});
+  }
+  return out;
 }
 
 // The card's fingerprint from the processor, hashed: the same card on a referrer's and a buyer's order means a self-referral
 const cardFp = (v) => (v ? require('crypto').createHash('sha256').update('card|' + v).digest('hex') : null);
 const stripeFp = (pi) => { const ch = pi && pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null; const c = ch && ch.payment_method_details && ch.payment_method_details.card; return c && c.fingerprint ? cardFp('stripe|' + c.fingerprint) : null; };
-async function markPaid(o, provider, ref, method, fp) {
-  const r = await db.one("UPDATE orders SET status='paid', paid_at=now(), provider=$2, provider_ref=$3, pay_method=$4, meta = meta || $5 WHERE id=$1 AND status='pending' RETURNING *", [o.id, provider, ref || null, method || '', JSON.stringify(fp ? { cardFp: fp } : {})]);
-  if (!r) return; // already paid
+// charged: what the processor says it took ({ amount in cents, currency }). Returns 'paid', 'review' (held for Finance) or null (it was not pending).
+async function markPaid(o, provider, ref, method, fp, charged, approved) {
+  const s = await settle(o, { provider, ref, method, fp, charged, approved });
+  if (!s) return null; if (!s.row) return 'review';
+  o = s.row; // the order as it was locked and paid
   await core.fulfilOrder(o.id);
   { const wu = await db.one('SELECT tid, email FROM users WHERE id=$1', [o.user_id]); const fo = await db.one('SELECT meta FROM orders WHERE id=$1', [o.id]);
-    I.alert('order', `:moneybag: New order ${o.code}: $${Number(o.total).toFixed(2)} (${o.lines.filter((l) => l.kind === 'plan').map((l) => l.label).join(', ')}) via ${provider}`, { order: o.code, kind: o.kind, status: 'paid', currency: 'USD', subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), promo: o.promo || null, provider, method: method || null, lines: (o.lines || []).map((l) => ({ label: l.label, kind: l.kind || 'plan', amount: Number(l.amount) })), accounts: ((fo && fo.meta && fo.meta.accounts) || (o.meta && o.meta.account ? [o.meta.account] : [])), user: wu ? { id: wu.tid, email: wu.email } : null, paidAt: r.paid_at }); }
-  if (o.kind === 'reset' && o.meta.useFree) await db.q('UPDATE accounts SET free_resets=GREATEST(0,free_resets-1) WHERE id=$1', [o.meta.account]);
-  if (o.kind === 'reset') await closeOtherResets(o);
+    I.alert('order', `:moneybag: New order ${o.code}: $${Number(o.total).toFixed(2)} (${o.lines.filter((l) => l.kind === 'plan').map((l) => l.label).join(', ')}) via ${provider}`, { order: o.code, kind: o.kind, status: 'paid', currency: 'USD', subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), promo: o.promo || null, provider, method: method || null, lines: (o.lines || []).map((l) => ({ label: l.label, kind: l.kind || 'plan', amount: Number(l.amount) })), accounts: ((fo && fo.meta && fo.meta.accounts) || (o.meta && o.meta.account ? [o.meta.account] : [])), user: wu ? { id: wu.tid, email: wu.email } : null, paidAt: o.paid_at }); }
+  if (o.kind === 'reset') await closeOtherResets(o); // (its Free Reset, if it used one, was used up in settle)
   const u = await db.one('SELECT email, first FROM users WHERE id=$1', [o.user_id]);
   { const cat = await core.catalog(); const it = (o.items || [])[0] || {}; const multi = (o.items || []).length > 1 || Number(it.qty) > 1 || o.kind === 'reset' || o.kind === 'activation'; const nm = o.kind === 'credits' ? '' : o.lines.filter((l) => l.kind === 'plan' || !l.kind).map((l) => l.label).join(', '); /* the order's name, as Billing shows it: "$25K Essential · Evaluation" */ const pl = nm || (it.plan || multi ? (multi ? o.lines.filter((l) => l.kind === 'plan' || !l.kind).map((l) => l.label).join(', ') || (o.lines[0] || {}).label || (o.kind === 'reset' ? 'Reset' : 'Activation Fee') : ((core.planDef(cat, it.plan) || {}).name || it.plan)) : (o.kind === 'reset' ? 'Reset' : o.kind === 'credits' ? (o.lines[0] || {}).label || 'Credits' : o.kind === 'activation' ? 'Activation Fee' : o.kind)); const adds = o.lines.filter((l) => l.kind === 'addon').map((l) => l.label);
     // Finance > Invoices and Receipts: the receipt email can be switched off
     const rcp = ((await db.one("SELECT v FROM kv WHERE k='store.finance.settings'")) || {}).v || {};
     if (rcp.receipts !== false) await require('./mail').sendT('order', u.email, { first_name: u.first, order: o.code, plan: pl, size: it.size && !multi && !nm ? core.kLabel(it.size) : '', platform: multi ? '' : it.platform || '', addons: adds.join(', '), discount: Number(o.discount) > 0 ? `${o.promo ? o.promo + ' · ' : ''}−${money2(o.discount)}` : '', total: money2(o.total), paid_with: method || provider, next: o.kind === 'credits' ? 'Your credits are in your balance now.' : o.kind === 'reset' ? 'Your account is back to its starting balance and ready to trade.' : o.kind === 'activation' ? 'Your funded account is being created now.' : (o.items || []).length > 1 || Number(it.qty) > 1 ? 'Your accounts are being created now. Login details arrive in separate emails, usually within a minute.' : o.kind === 'evaluation' ? 'Your evaluation account is being created now. Login details arrive in a separate email, usually within a minute.' : 'Your account is being created now. Login details arrive in a separate email, usually within a minute.', url: `${BASE()}/app#billing` }, { uid: o.user_id }); }
+  return 'paid';
 }
 
 function stripeMethod(pi) {
@@ -237,6 +329,9 @@ function stripeMethod(pi) {
   const brand = { visa: 'Visa', mastercard: 'Mastercard', amex: 'Amex', discover: 'Discover' }[c.brand] || 'Card';
   return `${c.wallet ? ({ apple_pay: 'Apple Pay', google_pay: 'Google Pay' }[c.wallet.type] || brand) + ' · ' : ''}${brand} •••• ${c.last4}`;
 }
+// What Stripe actually took, for the amount check in settle: a PaymentIntent's amount received, or a Checkout page's total
+const piCharged = (pi) => (pi ? { amount: pi.amount_received != null ? pi.amount_received : pi.amount, currency: pi.currency } : null);
+const sessCharged = (s) => (s ? { amount: s.amount_total, currency: s.currency } : null);
 // A card was declined: remember why, tell staff, and email the trader once per order
 async function declined(o, reason) {
   await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ lastDecline: reason || 'Declined', declinedAt: new Date().toISOString() })]);
@@ -277,7 +372,7 @@ async function repriceCart(user, o) {
     else { try { p = await core.priceCart(items, { promo: why ? undefined : (o.promo || undefined), coupon, userId: user.id, anyUse: true }); } catch (e) { if (!(e instanceof HttpError) || e.status !== 400) throw e; why = why || e.message; coupon = null; } }
   }
   p.total = Math.max(0, round2(p.subtotal - p.discount));
-  return { p, meta: { coupon, affiliate: p.affiliate || null }, why };
+  return { p, meta: { coupon, affiliate: p.affiliate || null, firstOnly: !!p.firstOnly }, why };
 }
 // Returns the order as it should be charged now. Throws 409 when it had to be cancelled, or (strict) when its total changed.
 async function freshen(user, o, strict) {
@@ -333,9 +428,15 @@ async function applyCode(user, code, body) {
     if (o.meta && o.meta.coupon === cp.code) return { code: o.code, total: Number(o.total), applied: true };
     const items = (o.items || []).map((i) => ({ plan: i.plan, size: i.size, platform: i.platform, addons: i.addons, qty: i.qty }));
     let p; try { p = await core.priceCart(items, { promo: o.promo || undefined, coupon: cp.code, userId: user.id }); } catch (e) { if (!(e instanceof HttpError) || !o.promo || /reward|expired/i.test(e.message)) throw e; p = await core.priceCart(items, { coupon: cp.code, userId: user.id }); }
+    // A payment already started on this order (at its old total) or on an order losing the code (at its discounted total) is
+    // stopped first, so neither old amount can be paid later. One that cannot be stopped (it is being paid) keeps everything as it is.
+    if (o.meta && o.meta.payReview) bad('A payment for this order is being checked by our team, so its code cannot change.', 409);
+    const holders = await db.all("SELECT * FROM orders WHERE user_id=$1 AND status='pending' AND id<>$2 AND meta->>'coupon'=$3", [user.id, o.id, cp.code]);
+    for (const x of holders) if (!(await stopPayment(x))) bad(`This code is on your order ${x.code}, which is being paid. Finish that order first.`, 409);
+    if (!(await stopPayment(o))) bad('A payment for this order is already on its way, so its code cannot change now. Wait a minute and check your Billing page.', 409);
     // one order per code: it comes off any other unpaid order that carried it
-    for (const x of await db.all("SELECT * FROM orders WHERE user_id=$1 AND status='pending' AND id<>$2 AND meta->>'coupon'=$3", [user.id, o.id, cp.code])) { await db.q("UPDATE orders SET meta = meta || '{\"coupon\":null}'::jsonb WHERE id=$1", [x.id]); x.meta.coupon = null; await freshen(user, x, false).catch(() => {}); }
-    const n = await saveRepriced(o, p, { coupon: p.coupon || cp.code, affiliate: p.affiliate || null });
+    for (const x of holders) { await db.q("UPDATE orders SET meta = meta || '{\"coupon\":null}'::jsonb WHERE id=$1", [x.id]); x.meta.coupon = null; await freshen(user, x, false).catch(() => {}); }
+    const n = await saveRepriced(o, p, { coupon: p.coupon || cp.code, affiliate: p.affiliate || null, firstOnly: !!p.firstOnly });
     if (n) await db.q('UPDATE coupons SET order_id=$2 WHERE code=$1 AND user_id=$3 AND used=false', [p.coupon || cp.code, o.id, user.id]); // this order holds the code now
     if (n && Number(n.total) === 0) return finishFree(n);
     return { code: o.code, total: Number((n || o).total), applied: true };
@@ -356,6 +457,7 @@ async function payOrderNow(user, code, body) {
   if (!o) bad('Order not found', 404);
   if (o.status === 'paid') return { paid: true, code: o.code };
   if (o.status !== 'pending') bad(o.status === 'canceled' ? `This order was cancelled${o.meta && o.meta.canceledWhy ? ' (' + String(o.meta.canceledWhy).toLowerCase() + ')' : ''}. You have not been charged.` : 'This order can no longer be paid.', 409);
+  if (o.meta && o.meta.payReview) bad('A payment for this order arrived and our team is checking it. You do not need to pay again; we will email you.', 409);
   await require('./packs').payGuard(o); // Packs switched off: a credits order is cancelled instead of charged
   const method = body.method || 'card';
   // Stripe step 2 (the bank already approved the payment) only records it; every other step is checked before anything is charged
@@ -375,7 +477,7 @@ async function payOrderNow(user, code, body) {
     const c = await I.cfg('tailoredpay');
     const u = await db.one('SELECT * FROM users WHERE id=$1', [user.id]);
     const r = await I.nmi(c, { type: 'sale', amount: total.toFixed(2), currency: 'USD', payment_token: body.token, orderid: o.code, order_description: o.lines.map((l) => l.label).join(', ').slice(0, 250), email: u.email, first_name: u.first, last_name: u.last, country: u.country, ipaddress: body.ip || '', descriptor: c.descriptor || '' });
-    if (r.response === '1') { await markPaid(o, 'tailoredpay', r.transactionid, `Card ${r.cc_number ? '•••• ' + String(r.cc_number).slice(-4) : ''}`.trim(), r.cc_number ? cardFp('nmi|' + r.cc_number + '|' + (r.cc_exp || '')) : null); return { paid: true, code: o.code }; }
+    if (r.response === '1') { return (await markPaid(o, 'tailoredpay', r.transactionid, `Card ${r.cc_number ? '•••• ' + String(r.cc_number).slice(-4) : ''}`.trim(), r.cc_number ? cardFp('nmi|' + r.cc_number + '|' + (r.cc_exp || '')) : null, { amount: Math.round(total * 100), currency: 'usd' })) === 'review' ? { pending: true, review: true, code: o.code } : { paid: true, code: o.code }; }
     await declined(o, r.responsetext || 'Declined');
     const e = new Error((r.response === '2' ? 'Your card was declined: ' : 'The payment could not be processed: ') + (r.responsetext || 'try another card') + (MODE.card === 'tailoredpay' && MODE.stripe ? '. You can also pay with our backup processor.' : '')); e.status = 402; e.fallback = MODE.card === 'tailoredpay' && MODE.stripe; throw e;
   }
@@ -386,14 +488,15 @@ async function payOrderNow(user, code, body) {
     if (body.paymentIntent) {
       const pi = await stripe.paymentIntents.retrieve(clean(body.paymentIntent, 80), { expand: ['latest_charge'] });
       if (!pi.metadata || pi.metadata.order !== o.code) bad('This payment does not match the order.');
-      if (pi.status === 'succeeded') { await markPaid(o, 'stripe', pi.id, stripeMethod(pi), stripeFp(pi)); return { paid: true, code: o.code }; }
+      // the amount Stripe took must be this order's total (settle checks it with the order locked)
+      if (pi.status === 'succeeded') { return (await markPaid(o, 'stripe', pi.id, stripeMethod(pi), stripeFp(pi), piCharged(pi))) === 'review' ? { pending: true, review: true, code: o.code } : { paid: true, code: o.code }; }
       if (pi.status === 'processing') return { pending: true, code: o.code };
       bad('The payment was not completed. Try again or use another card.', 402);
     }
     const sc = (await I.cfg('stripe')) || {}; const u = await db.one('SELECT * FROM users WHERE id=$1', [user.id]);
     const amount = Math.round(total * 100);
     let pi = o.provider === 'stripe' && String(o.provider_ref || '').startsWith('pi_') ? await stripe.paymentIntents.retrieve(o.provider_ref).catch(() => null) : null;
-    if (pi && pi.status === 'succeeded') { await markPaid(o, 'stripe', pi.id, 'Card via Stripe'); return { paid: true, code: o.code }; }
+    if (pi && pi.status === 'succeeded') { return (await markPaid(o, 'stripe', pi.id, 'Card via Stripe', null, piCharged(pi))) === 'review' ? { pending: true, review: true, code: o.code } : { paid: true, code: o.code }; }
     if (!pi || !['requires_payment_method', 'requires_confirmation', 'requires_action'].includes(pi.status) || pi.amount !== amount) {
       pi = await stripe.paymentIntents.create({ amount, currency: 'usd', payment_method_types: ['card'], receipt_email: u.email, description: `Funded Sky ${o.code}: ` + o.lines.map((l) => l.label).join(', ').slice(0, 300),
         metadata: { order: o.code, user: String(user.id) }, statement_descriptor_suffix: sc.descriptor ? String(sc.descriptor).slice(0, 22) : undefined }, { idempotencyKey: `${o.code}-${amount}-${Date.now() >> 16}` });
@@ -414,14 +517,16 @@ async function payOrderNow(user, code, body) {
   }
   if (method === 'apple') bad(MODE.live ? 'Apple Pay is not available right now. Use a card.' : 'Apple Pay is not available in test mode. Use the test card.');
   if (MODE.live) bad('Card payments are not available right now. Try crypto, or contact support.');
-  // Built-in test mode: only while no payment provider is connected
+  // Built-in test mode: only while no payment provider is connected, and only where test payments are allowed (testAllowed)
+  if (!testAllowed()) { console.error(`[payments] checkout refused for ${o.code}: no payment processor is connected and test payments are off`); bad('Payments are not available right now. You have not been charged. Please try again later or contact support.', 503); }
   const num = String(body.card || '').replace(/\D/g, '');
   if (num === '4000000000000002') { await declined(o, 'Declined by the bank (test card)'); const e = new Error('Your card was declined: try another card.'); e.status = 402; throw e; }
   if (num !== '4242424242424242') bad('Test mode: use the test card 4242 4242 4242 4242 with any future date and a 3 or 4 digit CVC.');
   const ex = /^(\d{2})\s*\/\s*(\d{2})$/.exec(String(body.exp || '').trim()); if (!ex || +ex[1] < 1 || +ex[1] > 12) bad('Enter the expiry as MM / YY.');
   { const now = new Date(); if (2000 + +ex[2] < now.getFullYear() || (2000 + +ex[2] === now.getFullYear() && +ex[1] < now.getMonth() + 1)) bad('That card has expired. Use a future expiry date.'); }
   if (!/^\d{3,4}$/.test(String(body.cvc || '').trim())) bad('Enter the 3 or 4 digit CVC from the back of the card.'); // a card processor refuses a short CVC, so test mode does too
-  await markPaid(o, 'test', 'test_' + Date.now(), 'Test Card •••• 4242');
+  // test mode "charges" the total the order had when the card was checked
+  if ((await markPaid(o, 'test', 'test_' + Date.now(), 'Test Card •••• 4242', null, { amount: Math.round(total * 100), currency: 'usd' })) === 'review') return { pending: true, review: true, code: o.code };
   return { paid: true, code: o.code };
 }
 
@@ -431,9 +536,9 @@ async function getOrder(user, code, sessionId) {
   const stripe = o.provider === 'stripe' ? await stripeClient() : null;
   if (o.status === 'pending' && stripe && (sessionId || o.provider_ref)) {
     const ref = sessionId || o.provider_ref;
-    if (String(ref).startsWith('pi_')) { const pi = await stripe.paymentIntents.retrieve(ref, { expand: ['latest_charge'] }).catch(() => null); if (pi && pi.status === 'succeeded' && pi.metadata && pi.metadata.order === o.code) { await markPaid(o, 'stripe', pi.id, stripeMethod(pi), stripeFp(pi)); o = await db.one('SELECT * FROM orders WHERE id=$1', [o.id]); } }
+    if (String(ref).startsWith('pi_')) { const pi = await stripe.paymentIntents.retrieve(ref, { expand: ['latest_charge'] }).catch(() => null); if (pi && pi.status === 'succeeded' && pi.metadata && pi.metadata.order === o.code) { await markPaid(o, 'stripe', pi.id, stripeMethod(pi), stripeFp(pi), piCharged(pi)); o = await db.one('SELECT * FROM orders WHERE id=$1', [o.id]); } }
     else { const s = await stripe.checkout.sessions.retrieve(ref).catch(() => null);
-      if (s && s.payment_status === 'paid' && s.metadata && s.metadata.order === o.code) { await markPaid(o, 'stripe', s.payment_intent || s.id, 'Card via Stripe'); o = await db.one('SELECT * FROM orders WHERE id=$1', [o.id]); } }
+      if (s && s.payment_status === 'paid' && s.metadata && s.metadata.order === o.code) { await markPaid(o, 'stripe', s.payment_intent || s.id, 'Card via Stripe', null, sessCharged(s)); o = await db.one('SELECT * FROM orders WHERE id=$1', [o.id]); } }
   }
   // opened again before any payment was started: show today's total (a stale code, a price change, or an order more than a day old)
   let note = ''; if (o.status === 'pending' && !sessionId && !o.provider_ref) { const n = await serial(user.id, async () => freshen(user, await db.one('SELECT * FROM orders WHERE id=$1', [o.id]), false)).catch(() => null); if (n) { note = n.note || ''; o = n; } }
@@ -451,11 +556,11 @@ async function webhook(req, res) {
   try {
     if (ev.type === 'checkout.session.completed' && ev.data.object.payment_status === 'paid') {
       const s = ev.data.object; const o = await db.one('SELECT * FROM orders WHERE code=$1', [s.metadata && s.metadata.order]);
-      if (o) await markPaid(o, 'stripe', s.payment_intent || s.id, 'Card via Stripe');
+      if (o) await markPaid(o, 'stripe', s.payment_intent || s.id, 'Card via Stripe', null, sessCharged(s));
     }
     if (ev.type === 'payment_intent.succeeded') {
       const pi = ev.data.object; const o = pi.metadata && pi.metadata.order ? await db.one('SELECT * FROM orders WHERE code=$1', [pi.metadata.order]) : null;
-      if (o && o.status === 'pending') { const full = await stripe.paymentIntents.retrieve(pi.id, { expand: ['latest_charge'] }).catch(() => pi); await markPaid(o, 'stripe', pi.id, stripeMethod(full), stripeFp(full)); }
+      if (o && o.status === 'pending') { const full = await stripe.paymentIntents.retrieve(pi.id, { expand: ['latest_charge'] }).catch(() => pi); await markPaid(o, 'stripe', pi.id, stripeMethod(full), stripeFp(full), piCharged(full)); }
     }
     if (ev.type === 'payment_intent.payment_failed') {
       const pi = ev.data.object; const err = (pi.last_payment_error && pi.last_payment_error.message) || 'Declined';
@@ -474,10 +579,13 @@ async function confirmoHook(req, res) {
   const c = await I.cfg('confirmo'); if (!c) return res.status(400).send('not configured');
   const raw = req.body.toString('utf8'); const sig = String(req.headers['bp-signature'] || '').toLowerCase();
   const exp = require('crypto').createHash('sha256').update(raw + (c.callbackPassword || ''), 'utf8').digest('hex');
-  if (!c.callbackPassword || exp !== sig) { await hookLog('confirmo', 'bad signature', false, ''); return res.status(400).send('bad signature'); }
+  // compared in constant time, so the signature cannot be guessed a character at a time from response timings
+  if (!c.callbackPassword || !/^[a-f0-9]{64}$/.test(sig) || !require('crypto').timingSafeEqual(Buffer.from(exp, 'hex'), Buffer.from(sig, 'hex'))) { await hookLog('confirmo', 'bad signature', false, ''); return res.status(400).send('bad signature'); }
   const inv = JSON.parse(raw);
   const o = await db.one('SELECT * FROM orders WHERE code=$1 OR provider_ref=$2', [inv.reference || '', inv.id || '']);
-  if (o && inv.status === 'paid') await markPaid(o, 'confirmo', inv.id, 'Crypto via Confirmo');
+  // the amount the invoice was for (merchantAmount, in the order's currency) must be the order total; settle checks it
+  const ma = inv.merchantAmount || null; const charged = ma && ma.amount != null && Number.isFinite(Number(ma.amount)) ? { amount: Math.round(Number(ma.amount) * 100), currency: ma.currency } : null;
+  if (o && inv.status === 'paid') await markPaid(o, 'confirmo', inv.id, 'Crypto via Confirmo', null, charged);
   if (o && ['expired', 'error', 'blocked'].includes(inv.status) && o.status === 'pending') await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ cryptoStatus: inv.status })]);
   await hookLog('confirmo', inv.status, true, inv.reference || inv.id); res.json({ ok: true });
 }
@@ -515,6 +623,10 @@ async function refundPreview(code) {
     if (out.accounts.some((x) => x.funded)) { out.needConfirm = true; out.warn.push('A funded account will be closed.'); }
     if (out.payouts.length) { out.needConfirm = true; out.warn.push(`${out.payouts.length === 1 ? 'An open payout request' : out.payouts.length + ' open payout requests'} will be denied.`); }
   }
+  // Free packs from this order whose cards were already used: the refund undoes what it can (packs.js reverseUsed), staff confirm first
+  { const g = o.meta && o.meta.packsGranted; const ids = (g && g.packs) || [];
+    const usedC = ids.length ? await db.all("SELECT x.card, x.data->>'name' nm, x.used_on FROM user_cards x LEFT JOIN coupons k ON k.code=x.coupon WHERE x.pack_id = ANY($1) AND x.status='used' AND NOT (x.coupon IS NOT NULL AND k.used = false)", [ids]) : [];
+    if (usedC.length) { out.needConfirm = true; out.usedCards = usedC.map((x) => ({ card: x.nm || x.card, on: x.used_on })); out.warn.push(`${usedC.length === 1 ? 'A card' : usedC.length + ' cards'} from this order's free packs ${usedC.length === 1 ? 'was' : 'were'} already used (${[...new Set(usedC.map((x) => x.nm || x.card))].join(', ')}). Free accounts opened with them are closed and balance boosts taken back; anything else is listed in Risk for review.`); } }
   // Credits orders: what was spent, what can go back as money, and whether what the spent credits bought can be taken back (packs.js)
   if (o.kind === 'credits' && Number(o.total) > 0) { const ri = await require('./packs').refundInfo(o); out.credits = ri;
     if (ri && ri.spent) { out.needConfirm = true; out.warn.push(`${ri.msg}. ${ri.refundable > 0 ? 'Only the unspent share goes back' : 'Nothing can go back'} unless you take back what the credits bought.`); if (ri.block) out.warn.push(ri.block); } }
@@ -548,7 +660,8 @@ async function refund(actorId, code, note, opt = {}) {
   if (!done) bad('Only paid orders can be refunded.');
   // Take back the credits this order earned, and the referrer's bonus if this was a referred trader's first purchase
   let took = 0;
-  const earned = o.kind === 'credits' ? 0 : Math.floor(Number(o.total)); if (earned > 0) { const u0 = await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) { await core.points(null, o.user_id, -take, 'Refund ' + o.code, 'refund'); took += take; } }
+  // take back exactly the credits the order earned (meta.earned), or the old 1-per-$1 for orders from before
+  const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total))); if (earned > 0) { const u0 = await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) { await core.points(null, o.user_id, -take, 'Refund ' + o.code, 'refund'); took += take; } }
   // Packs: bought credits come back out, free packs from this order that are still unopened are removed with unused cards from them
   const pk = (await require('./packs').onRefund(o).catch((e) => { console.error('packs refund', e); return {}; })) || {};
   took += Number(pk.credits) || 0;
@@ -561,12 +674,28 @@ async function refund(actorId, code, note, opt = {}) {
   const closed = pv.accounts.length ? (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Order refunded' WHERE id = ANY($1) AND phase IN ('active','passed','review') RETURNING id", [pv.accounts.map((x) => x.id)])).map((x) => x.id) : [];
   // What the trader lost with the refund, in plain words: shown on their Billing row and receipt, and to staff in the order drawer
   const nn = (v, one, many) => `${Number(v).toLocaleString('en-US')} ${v === 1 ? one : many}`;
-  const tookTxt = [closed.length ? `${closed.join(', ')} closed` : '', denied.length ? `${nn(denied.length, 'payout request', 'payout requests')} not paid (${denied.join(', ')})` : '', took ? `${nn(took, 'credit', 'credits')} taken back` : '', pk.packs ? `${nn(pk.packs, 'unopened pack', 'unopened packs')} removed` : '', pk.cards ? `${nn(pk.cards, 'unused card', 'unused cards')} removed` : '', pk.note || '', pk.cardBack ? `${String(pk.cardBack).replace(/^Card: /, '')} card saved for your next ${/reset/i.test(pk.cardBack) ? 'reset' : 'checkout'} again` : ''].filter(Boolean).join(' · ');
+  const tookTxt = [closed.length ? `${closed.join(', ')} closed` : '', denied.length ? `${nn(denied.length, 'payout request', 'payout requests')} not paid (${denied.join(', ')})` : '', took ? `${nn(took, 'credit', 'credits')} taken back` : '', pk.packs ? `${nn(pk.packs, 'unopened pack', 'unopened packs')} removed` : '', pk.cards ? `${nn(pk.cards, 'unused card', 'unused cards')} removed` : '', pk.note || '', pk.reversed || '', pk.cardBack ? `${String(pk.cardBack).replace(/^Card: /, '')} card saved for your next ${/reset/i.test(pk.cardBack) ? 'reset' : 'checkout'} again` : ''].filter(Boolean).join(' · ');
   await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ refundTook: tookTxt, refundClosed: closed, refundNote: [reason, staffOnly, tookTxt].filter(Boolean).join(' · ') })]);
   require('./mail').t('refund', o.user_id, { amount: money2(o.total), order: o.code, paid_with: o.pay_method || o.provider || 'Original payment method', url: `${BASE()}/app#billing` });
   await core.notify(null, o.user_id, `Refund for ${o.code}`, `${money2(o.total)} is on its way back to your original payment method.${o.kind === 'reset' && pv.reset ? ` Your account ${pv.reset.id} stays open.` : ''}${tookTxt ? ' With this refund: ' + tookTxt + '.' : ''}`, 'billing');
   await core.audit(actorId, 'order.refund', o.code, { note: reason, closed, denied, credits: took, confirmed: !!opt.confirm });
   return { ok: true, closed, denied, credits: took };
+}
+
+// Finance decides an order that was paid but held for review (settle): approve fulfils it as it is; refund sends the money back
+// through the processor (Stripe or TailoredPay; a crypto payment is sent back by hand from Confirmo) and cancels the order.
+async function reviewOrder(actorId, code, action, note) {
+  const o = await db.one('SELECT * FROM orders WHERE code=$1', [clean(code, 30)]); if (!o) bad('Order not found', 404);
+  const rv = o.meta && o.meta.payReview; if (o.status !== 'pending' || !rv) bad('This order is not waiting for a payment review.');
+  if (action === 'approve') { const r = await markPaid(o, rv.provider, rv.ref, rv.method, null, rv.charged, actorId); await core.audit(actorId, 'order.review.approve', o.code, { why: rv.why, note: clean(note, 300) }); return { ok: r === 'paid', status: r }; }
+  if (action !== 'refund') bad('Choose approve or refund.');
+  let manual = '';
+  if (rv.provider === 'stripe' && rv.ref) { const stripe = await stripeClient(); if (!stripe) bad('Stripe is not connected, so this refund cannot be sent.'); const pi = String(rv.ref).startsWith('cs_') ? (await stripe.checkout.sessions.retrieve(rv.ref)).payment_intent : rv.ref; await stripe.refunds.create({ payment_intent: pi }); }
+  else if (rv.provider === 'tailoredpay' && rv.ref) { const c = await I.cfg('tailoredpay'); if (!c) bad('TailoredPay is not connected, so this refund cannot be sent.'); const r = await I.nmi(c, { type: 'refund', transactionid: rv.ref }); if (r.response !== '1') { const v = await I.nmi(c, { type: 'void', transactionid: rv.ref }); if (v.response !== '1') bad('The gateway refused the refund: ' + (r.responsetext || v.responsetext)); } }
+  else if (rv.provider !== 'test') manual = 'Send the crypto refund by hand from Confirmo';
+  await db.q("UPDATE orders SET status='canceled', meta = meta || $2 WHERE id=$1 AND status='pending'", [o.id, JSON.stringify({ canceledWhy: 'Payment refunded after review', reviewed: { by: actorId, at: new Date().toISOString(), action: 'refund', note: clean(note, 300), manual } })]);
+  await core.notify(null, o.user_id, `Your payment for ${o.code} was refunded`, 'The order changed while it was being paid, so we sent the money back to your original payment method. Start a new checkout to buy again.', 'billing');
+  await core.audit(actorId, 'order.review.refund', o.code, { why: rv.why, manual }); return { ok: true, manual: manual || undefined };
 }
 
 async function receipt(user, code) {
@@ -589,4 +718,4 @@ async function receipt(user, code) {
   <p>Status: ${e(stat)}${o.pay_method ? ' · ' + e(o.pay_method) : ''}</p>${took}${paid ? '' : '<p>This order has not been paid. No money was taken.</p>'}<p style="color:#666;font-size:13px">Evaluations and funded accounts are simulated trading accounts. Fees are not deposits and are not traded.</p><script>window.print&&setTimeout(()=>window.print(),300)</script>`;
 }
 
-module.exports = { checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, markPaid };
+module.exports = { testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, markPaid };

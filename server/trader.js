@@ -57,6 +57,11 @@ async function boot(user, sessToken, host) {
     db.all("SELECT u.first, u.last, u.created_at, (SELECT min(paid_at) FROM orders o WHERE o.user_id=u.id AND o.status='paid') bought, (SELECT o.meta FROM orders o WHERE o.user_id=u.id AND o.status IN ('paid','refunded') AND o.kind NOT IN ('reset','credits') ORDER BY (o.meta ? 'refReward') DESC, (o.meta ? 'selfRef') DESC, o.paid_at, o.id LIMIT 1) m FROM users u WHERE referred_by=$1 ORDER BY u.created_at DESC LIMIT 50", [uid])
   ]);
   // Link clicks: the personal link plus the affiliate code, whatever letter case the link was typed in
+  // Journal history from attempts before a reset (core.resetAccount): shown in the Journal, never in an account's live stats
+  const [oldDays, oldTrades] = await Promise.all([
+    db.all('SELECT d.* FROM days_reset d JOIN accounts a ON a.id=d.account_id WHERE a.user_id=$1 ORDER BY day', [uid]),
+    db.all("SELECT t.* FROM trades_reset t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND t.day > (now() - interval '120 days')::date ORDER BY ts", [uid])
+  ]);
   const AFFM = require('./affiliates'); const affMe = await AFFM.any(uid); const refN = await db.one("SELECT count(*)::int n, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.status='paid'))::int b FROM users u WHERE referred_by=$1", [uid]);
   const clicksMap = {}; (await db.all('SELECT v FROM kv WHERE upper(k) = ANY($1)', [[user.ref_code, affMe && affMe.code].filter(Boolean).map((c) => 'REFCLICKS.' + String(c).toUpperCase())])).forEach((r) => Object.entries(r.v || {}).forEach(([d, n]) => { clicksMap[d] = (clicksMap[d] || 0) + (+n || 0); }));
   const RSET = await core.referralSettings();
@@ -70,7 +75,10 @@ async function boot(user, sessToken, host) {
   const SUM = require('./ruletable').summary(cat); // copy around the rule tables, from the engine's own rules
   const PLANS = cat.plans.filter((p) => p.active).map((p) => ({ id: p.id, n: p.name, short: p.short, kind: p.kind, desc: p.desc, billing: 'one-time', badge: p.badge, sizes: p.sizes.map((s) => [s.size, core.priceOf(s)]), act: Object.fromEntries(p.sizes.map((s) => [s.size, s.activation])), rst: Object.fromEntries(p.sizes.map((s) => [s.size, (core.feesNow(cat, p.id, s.size) || {}).reset || 0])), split: SUM.split[p.id] || '', plats: p.platforms, addons: p.addons, rv: 1 }));
   const RULESET = Object.fromEntries(Object.entries(cat.evalRules).map(([z, r]) => [z, { target: r.target, dll: r.dll, dd: r.maxLoss, ct: r.contracts }]));
-  const RULE_ALL = { minDays: cat.evalCommon.minDays, evalCons: cat.evalCommon.consistency, cons: cat.fundedCommon.consistency, split: cat.fundedCommon.split, payoutMin: cat.fundedCommon.payoutMin, winDays: cat.fundedCommon.winDays, winDayMin: cat.fundedCommon.winDayMin, ddType: 'Trailing, end of day', news: SUM.news, newsWho: SUM.newsWho, newsWin: SUM.newsWin, consTxt: SUM.cons, lockTxt: SUM.lock, resetPct: cat.resetPct };
+  // the fastest pass over every evaluation plan's own rules (Essential and Prime differ), and the credits a purchase earns per $1
+  const evMin = cat.plans.filter((p) => p.active && p.kind === 'evaluation').flatMap((p) => p.sizes.map((z) => Number(((((cat.planRules || {})[p.id] || {})[z.size] || {}).eval || {}).minDays))).filter((v) => v > 0);
+  const earnPer = Math.max(0, Number(((await require('./packs').config()).rules || {}).earnPerDollar) || 1);
+  const RULE_ALL = { earn: earnPer, minDays: evMin.length ? Math.min(...evMin) : cat.evalCommon.minDays, evalCons: cat.evalCommon.consistency, cons: cat.fundedCommon.consistency, split: cat.fundedCommon.split, payoutMin: cat.fundedCommon.payoutMin, winDays: cat.fundedCommon.winDays, winDayMin: cat.fundedCommon.winDayMin, ddType: 'Trailing, end of day', news: SUM.news, newsWho: SUM.newsWho, newsWin: SUM.newsWin, consTxt: SUM.cons, lockTxt: SUM.lock, resetPct: cat.resetPct };
 
   const daysBy = {}; days.forEach((d) => { (daysBy[d.account_id] = daysBy[d.account_id] || []).push(d); });
   const tradesBy = {}; trades.forEach((t) => { (tradesBy[t.account_id] = tradesBy[t.account_id] || []).push(t); });
@@ -120,6 +128,10 @@ async function boot(user, sessToken, host) {
       cons: r.consistency, split: r.split || cat.fundedCommon.split, buffer: r.kind === 'funded' ? (r.buffer != null ? r.buffer : r.cushion) || 0 : 0,
       floor: Number(a.floor), price: s.price, activation: s.activation || 0, payoutMin: r.payoutMin, winDayMin: r.winDayMin, freeResets: a.free_resets, resets: a.reset_count,
       halted: a.halted_today, comp: a.comp || null, curve, created: a.created_at, parent: a.parent_id,
+      // since: the day the current attempt began (bought, or the last reset); resets from before reset_at was saved start at the first day left
+      since: String(new Date(a.reset_at || (a.reset_count > 0 && dd.length ? dd[0].day + 'T12:00:00Z' : a.created_at)).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })), attempt: (a.reset_count || 0) + 1,
+      // a funded account from an evaluation: the evaluation's own purchase (its order is the activation fee, or none)
+      ...(() => { const pa = a.parent_id && accts.find((y) => y.id === a.parent_id); const po = pa && ordById[pa.order_id]; return pa ? { pBought: shortDate(pa.created_at), pOrder: po ? po.code : '' } : {}; })(),
       dl: dd.map((d) => ({ iso: d.day, pnl: Number(d.pnl) })).concat(a.today_date === today && today_pnl ? [{ iso: today, pnl: round2(today_pnl) }] : []),
       maxQty: (tradesBy[a.id] || []).reduce((m, t) => Math.max(m, t.qty), 0), posViol: (tradesBy[a.id] || []).filter((t) => t.over_limit != null).length
     };
@@ -135,29 +147,42 @@ async function boot(user, sessToken, host) {
       x.avail = q && q.ok ? q.max : 0; x.maxAvail = q ? q.max : 0; x.quote = q; x.cap = r.cap; x.lifetime = r.lifetime; x.winDays = a.cycle_win_days; x.needWin = (a.addons || []).includes('daily') ? 1 : r.winDays;
       if ((a.addons || []).includes('daily')) x.consOff = true; // Daily Payouts: one winning day per cycle, so the best-day rule does not apply (rules.payoutQuote)
       const cp = q ? q.cycleProfit : 0; x.consNow = cp > 0 ? Math.round((Number(a.cycle_best) / cp) * 100) : 0;
-      x.pending = pend ? { code: pend.code, amt: Number(pend.amount), st: pend.status } : null; x.stop = stop;
+      x.pending = pend ? { code: pend.code, amt: Number(pend.amount), st: pend.status } : null; x.pendAll = opn.map((y) => ({ code: y.code, amt: Number(y.amount), gross: Number(y.gross), st: y.status })); x.stop = stop;
     }
     (a.phase === 'closed' ? HIST : ACC).push(x);
   }
 
   // Daily P&L across the trader's accounts (weekdays only)
-  const byDay = {}; days.forEach((d) => { const k = d.day; byDay[k] = byDay[k] || { pnl: 0, n: 0 }; byDay[k].pnl += Number(d.pnl); byDay[k].n += d.n_trades; });
-  accts.forEach((a) => { if (a.today_date === today && Number(a.today_pnl)) { byDay[today] = byDay[today] || { pnl: 0, n: 0 }; byDay[today].pnl += Number(a.today_pnl); } });
-  trades.filter((t) => t.day === today).forEach(() => { byDay[today] = byDay[today] || { pnl: 0, n: 0 }; byDay[today].n += 1; });
+  // Days and trades from attempts before a reset count here too, so a reset never rewrites the Journal.
+  // JD: the same per account ([iso, account, pnl, trades]) for the Journal's account filter.
+  const byDay = {}; const jd = {}; const jAdd = (k, ac, pnl, n) => { byDay[k] = byDay[k] || { pnl: 0, n: 0 }; byDay[k].pnl += pnl; byDay[k].n += n; const key = k + '|' + ac; jd[key] = jd[key] || [k, ac, 0, 0]; jd[key][2] += pnl; jd[key][3] += n; };
+  days.concat(oldDays).forEach((d) => jAdd(d.day, d.account_id, Number(d.pnl), d.n_trades));
+  accts.forEach((a) => { if (a.today_date === today && Number(a.today_pnl)) jAdd(today, a.id, Number(a.today_pnl), 0); });
+  trades.filter((t) => t.day === today).forEach((t) => jAdd(today, t.account_id, 0, 1));
   const first = accts.length ? accts.reduce((m, a) => (a.created_at < m ? a.created_at : m), accts[0].created_at) : new Date();
-  const firstDay = days.length ? new Date(days[0].day + 'T12:00:00Z') : null; const startAt = firstDay && firstDay < new Date(first) ? firstDay : first;
+  const allDays = days.concat(oldDays).map((d) => d.day).sort();
+  const firstDay = allDays.length ? new Date(allDays[0] + 'T12:00:00Z') : null; const startAt = firstDay && firstDay < new Date(first) ? firstDay : first;
+  // Trading days only: weekends and the market's closed holidays (server/calendar.js) are left out, unless trades landed on one
+  const shutDays = new Set([-1, 0].flatMap((k) => require('./calendar').holidays(Number(today.slice(0, 4)) + k)).filter((x) => x.t === 'closed').map((x) => x.d));
   const DAYS = []; let d0 = new Date(new Date(startAt).toISOString().slice(0, 10) + 'T12:00:00Z');
   const lim = new Date(Date.now() - 92 * 86400000); if (d0 < lim) d0 = lim;
   for (let d = new Date(d0); d.toISOString().slice(0, 10) <= today; d = new Date(d.getTime() + 86400000)) {
     if ([0, 6].includes(d.getUTCDay())) continue; const k = d.toISOString().slice(0, 10);
+    if (shutDays.has(k) && !(byDay[k] && byDay[k].n)) continue;
     DAYS.push({ iso: k, pnl: round2((byDay[k] || {}).pnl || 0), n: (byDay[k] || {}).n || 0 });
   }
-  const TRADES = trades.map((t) => ({ day: t.day, t: tLabel(t.ts), ts: t.ts, ins: t.instrument, side: t.side, qty: t.qty, acct: t.account_id, pnl: Number(t.pnl), hold: t.hold_min + 'm', tag: t.tag }));
+  const JD = Object.values(jd).filter((r) => r[3] || r[2]).map((r) => [r[0], r[1], round2(r[2]), r[3]]);
+  // old: the attempt a trade belongs to, for trades from before a reset (the account page shows the current attempt only)
+  const TRADES = trades.map((t) => ({ day: t.day, t: tLabel(t.ts), ts: t.ts, ins: t.instrument, side: t.side, qty: t.qty, acct: t.account_id, pnl: Number(t.pnl), hold: t.hold_min + 'm', tag: t.tag }))
+    .concat(oldTrades.map((t) => ({ day: t.day, t: tLabel(t.ts), ts: t.ts, ins: t.instrument, side: t.side, qty: t.qty, acct: t.account_id, pnl: Number(t.pnl), hold: t.hold_min + 'm', tag: t.tag, old: t.attempt })))
+    .sort((x, y) => new Date(x.ts) - new Date(y.ts));
 
   const PAYOUTS = pays.map((p) => ({ id: p.code, acct: p.account_id, amt: Number(p.amount), gross: Number(p.gross), method: p.method, rail: p.rail, req: shortDate(p.requested_at), appr: p.approved_at ? shortDate(p.approved_at) : '', paid: p.paid_at ? shortDate(p.paid_at) : '', paidIso: p.paid_at, batch: p.batch || '', st: p.status === 'paid' ? 'paid' : p.status === 'denied' ? 'denied' : p.status === 'failed' ? 'failed' : 'pending', stage: p.status, cycle: p.number, note: p.note, tx: p.tx_hash || '' }));
   const kindName = { evaluation: 'Evaluation', instant: 'Instant', reset: 'Reset', activation: 'Activation', mixed: 'Evaluation and Instant', credits: 'Credits' };
   const ORDERS = orders.map((o) => ({ id: o.code, d: shortDate(o.paid_at || o.created_at), what: o.lines.filter((l) => l.kind === 'plan' || !l.kind).map((l) => l.label).join(', ') || kindName[o.kind], kind: kindName[o.kind] || o.kind, lines: o.lines.map((l) => [l.label, Number(l.amount)]), amt: Number(o.total), pay: o.pay_method || (o.provider === 'test' ? 'Test Card •••• 4242' : ''), st: o.status === 'paid' ? 'Paid' : o.status === 'refunded' ? 'Refunded' : o.status === 'pending' ? 'Pending' : 'Failed', note: o.refunded_at ? 'Refunded ' + shortDate(o.refunded_at) + (o.meta && o.meta.refundTook ? ' · ' + o.meta.refundTook : '') : '', accounts: (o.meta && o.meta.accounts) || [] }));
   const pkOn = await require('./packs').enabled(); // with Packs switched off, notices that only point at the hidden Packs page are left out
+  // NUNREAD: every unread notification, not only the 30 newest the bell lists (the badge counts these)
+  const NUNREAD = (user.settings || {}).nPush === false ? 0 : (await db.one(`SELECT count(*)::int n FROM notifications WHERE user_id=$1 AND read=false${pkOn ? '' : " AND COALESCE(go,'')<>'packs'"}`, [uid])).n;
   const NOTES = ((user.settings || {}).nPush === false ? [] : notes).filter((n) => pkOn || n.go !== 'packs').map((n) => ({ id: 'n' + n.id, nid: n.id, t: n.title, s: n.body, ago: ago(n.created_at), go: n.go, read: n.read }));
   const TFILES = await require('./files').forTickets(tickets.map((t) => t.id), { trader: true }); // attachments on each message: the 4th value, [{ id, name, mime, size }]
   const TICKETS = tickets.map((t) => ({ id: t.id, s: t.subject, cat: t.category, ch: t.channel, st: t.status, rating: t.rating, upd: ago(t.updated_at), msgs: msgs.filter((m) => m.ticket_id === t.id).map((m) => [m.staff ? 'them' : 'me', m.body, new Date(m.created_at).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) + (m.staff ? ' · ' + (m.afirst || 'Support') : ''), TFILES[m.id] || []]) }));
@@ -168,7 +193,7 @@ async function boot(user, sessToken, host) {
   const PTS_LOG = plog.map(ptsRow); const PTS_TOT = await pointsTotals(uid, user.points);
   // Certificates, newest first. d is what the shared design (web/runtime/cert.js) draws; revoked ones are left out.
   const COFF = await certOff(); const CV = ((await db.one("SELECT v FROM kv WHERE k='certviews'")) || {}).v || {}; const REVK = await require('./certs').revoked();
-  const CERTS = (await require('./certs').forUser(user, accts, pays, cat)).filter((c) => !REVK.includes(c.id)).map((c) => ({ id: c.id, k: c.k, v: c.v, n: c.n + ' ' + (c.day ? require('./util').dayLabel(c.day) + ', ' + c.day.slice(0, 4) : longDate(c.when)), views: CV[c.id] || 0, d: c.d }));
+  const CERTS = (await require('./certs').forUser(user, accts, pays, cat)).filter((c) => !REVK.includes(c.key)).map((c) => ({ id: c.id, k: c.k, v: c.v, n: c.n + ' ' + (c.day ? require('./util').dayLabel(c.day) + ', ' + c.day.slice(0, 4) : longDate(c.when)), views: CV[c.key] || 0, d: c.d }));
 
   const C = await content.all();
   const prog = (user.settings && user.settings.courses) || {};
@@ -185,6 +210,10 @@ async function boot(user, sessToken, host) {
   // Rules tables for Resources, from the same effective rules the engine uses (server/ruletable.js). Plans with identical rules share one table.
   // News calendar rows, with the Must Be Flat mark staff set in Risk > News Calendar as a fifth value
   const flatBy = ((await db.one("SELECT v FROM kv WHERE k='store.risk.news'")) || {}).v || {}; const NEWS = (C.news || []).map((n) => ((flatBy[n[0] + '|' + n[2]] || {}).flat ? [n[0], n[1], n[2], n[3], true] : n));
+  // Holiday rows read the market hours the engine uses (server/calendar.js), so the news calendar and Trading Hours agree
+  { const CALL = require('./calendar').calendar(); const yN = Number(today.slice(0, 4)); const isoN = (s) => { const m = /([A-Za-z]{3,})\s+(\d{1,2})\s*$/.exec(String(s || '')); if (!m) return ''; const c = [yN - 1, yN, yN + 1].map((yr) => new Date(`${m[1]} ${m[2]}, ${yr} 12:00:00 UTC`)).filter((d) => !isNaN(d)).sort((a, b) => Math.abs(a - Date.now()) - Math.abs(b - Date.now()))[0]; return c ? c.toISOString().slice(0, 10) : ''; };
+    const t12 = (hm) => { const h = Number(hm.slice(0, 2)); return ((h + 11) % 12 + 1) + ':' + hm.slice(3) + ' ' + (h < 12 ? 'AM' : 'PM'); };
+    NEWS.forEach((n, i) => { if (n[3] !== 'Holiday') return; const h = CALL.find((x) => x.d === isoN(n[0])); if (!h) return; const t = h.t === 'closed' ? 'Market Closed' : 'Early Close ' + t12(h.at); if (n[1] !== t12(h.at || '00:00')) NEWS[i] = [n[0], t].concat(n.slice(2)); }); }
   const RT = require('./ruletable'); const RULESETS = [];
   cat.plans.filter((p) => p.active && p.id !== 'instant' && p.kind !== 'funded').forEach((p) => { const t = RT.planTable(cat, p.id); if (!t) return; const same = RULESETS.find((x) => JSON.stringify(x.rows) === JSON.stringify(t.rows) && JSON.stringify(x.sizes) === JSON.stringify(t.sizes)); if (same) same.plans.push(p.short); else RULESETS.push({ plans: [p.short], rows: t.rows, sizes: t.sizes }); });
   RULESETS.forEach((x) => { x.names = x.plans.length > 1 ? x.plans.slice(0, -1).join(', ') + ' and ' + x.plans[x.plans.length - 1] : x.plans[0]; });
@@ -196,10 +225,10 @@ async function boot(user, sessToken, host) {
 
   return {
     payPaused: !!paySw.payouts, CAL: require('./calendar').calendar(),
-    now: new Date().toISOString(), today, payMode: require('./payments').mode(), payCfg: (() => { const m = require('./payments').methods() || {}; return { card: m.card || 'test', wallets: String(m.card || '').startsWith('stripe') || m.backup === 'stripe', crypto: !!m.crypto }; })(), flags: Object.assign({ competitions: true, rewards: true, affiliates: true, education: true, cryptoPayouts: true, packs: true }, ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}), integ: { sumsub: await I.on('sumsub'), track1099: await I.on('track1099'), rise: await I.on('rise'), crisp: await I.on('crisp') },
+    now: new Date().toISOString(), today, payMode: require('./payments').mode(), payCfg: (() => { const m = require('./payments').methods() || {}; return { card: m.card || 'test', wallets: String(m.card || '').startsWith('stripe') || m.backup === 'stripe', crypto: !!m.crypto }; })(), flags: Object.assign({ competitions: true, rewards: true, affiliates: true, education: true, cryptoPayouts: true, packs: true }, ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}), integ: { sumsub: await I.on('sumsub'), track1099: await I.on('track1099'), taxReq: await flows.taxRequired(), rise: await I.on('rise'), crisp: await I.on('crisp') },
     ME: { aff: await require('./affiliates').summary(user.id), first: user.first, last: (user.last || '').slice(0, 1) + '.', lastFull: user.last, full: `${user.first} ${user.last}`, ini: ([user.first, user.last].map((x) => (String(x || '').match(/[\p{L}\p{N}]/u) || [''])[0]).join('').toUpperCase() || '?'), email: user.email, country: user.country, phone: user.phone || '', phoneSplit: require('./phone').split(user.phone, (user.settings || {}).phoneIso, user.country), dials: require('./phone').DIAL, since: new Date(user.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }), tid: user.tid, ref: `${host}/?ref=${user.ref_code}`, refCode: user.ref_code, verified: user.verified, mfa: !!user.mfa_on, mfaLeft: user.mfa_on ? (user.mfa_backup || []).length : 0, bkNote: user.mfa_on && sess.some((x) => x.token === sessToken && x.bknote) ? (user.mfa_backup || []).length : null, kyc: user.kyc_status, kycReason: user.kyc_status === 'rejected' ? ((user.kyc || {}).rejectReason || '') : '', status: user.status, tax: await flows.taxSync(user), taxSelf: /^self:/.test(user.tax_ref || '') ? String(user.tax_ref).slice(5) : '', rise: user.rise_status, role: user.role, pts: user.points, settings: user.settings || {}, affAgain: (user.settings || {}).affDeclined ? new Date(new Date(user.settings.affDeclined).getTime() + AFFM.REAPPLY_DAYS * 86400000).toISOString() : null, refs: { n: refN.n, bought: refN.b, clicksAll: Object.values(clicksMap).reduce((a, v) => a + v, 0), list: refs.map((r) => ({ n: (r.first || '?')[0] + '•••• ' + (r.last || '?')[0] + '.', joined: shortDate(r.created_at), bought: r.bought ? shortDate(r.bought) : '', rw: refRw(r) })), clicks: Array.from({ length: 30 }, (_, i) => { const d = new Date(Date.now() - (29 - i) * 86400000).toISOString().slice(0, 10); return clicksMap[d] || 0; }), pts: refPts.n } },
     PLANS, RULESET, RULE_ALL, INSTSIZES, ADDONS: Object.fromEntries(Object.entries(cat.addons).map(([k, a]) => [k, [a.name, a.flat != null && Number(a.flat) > 0 ? '+$' + Number(a.flat) : '+' + a.pct + '%', a.desc]])), PROMOS, BUNDLES: (cat.bundles || []).map((b) => [b.buy, b.get]),
-    ACC, HIST, DAYS, TRADES, PAYOUTS, ORDERS, NOTES, COURSES, RELNOTES: (C.notes || []).filter((n) => n && n.st === 'published' && n.t).sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))).slice(0, 5).map((n) => ({ t: String(n.t), items: [].concat(n.items || []).map(String).slice(0, 8), d: n.at ? shortDate(n.at) : '' })), LESSONS, EDUPTS: eduPts, REWARDS: await content.rewards(), EARN: C.earn, PTS_LOG, PTS_TOT, PTS_PER: PTS_PAGE, CERTS, CERT_LIFE: !COFF['Lifetime Payouts'], CERT_COMP: !COFF.Competition, CERT_FULL: (user.settings || {}).certFull === true,
+    ACC, HIST, DAYS, JD, TRADES, PAYOUTS, ORDERS, NOTES, NUNREAD, COURSES, RELNOTES: (C.notes || []).filter((n) => n && n.st === 'published' && n.t).sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))).slice(0, 5).map((n) => ({ t: String(n.t), items: [].concat(n.items || []).map(String).slice(0, 8), d: n.at ? shortDate(n.at) : '' })), LESSONS, EDUPTS: eduPts, REWARDS: await content.rewards(), EARN: C.earn, PTS_LOG, PTS_TOT, PTS_PER: PTS_PAGE, CERTS, CERT_LIFE: !COFF['Lifetime Payouts'], CERT_COMP: !COFF.Competition, CERT_FULL: (user.settings || {}).certFull === true,
     LB: C.leaderboard, COMPS: await require('./comps').forTrader(uid), CPRIZES: C.cprizes, ARTICLES: (C.articles || []).filter((a) => a[3] !== 'Draft'), REACCEPT, SUPPORT: await require('./support').publicInfo(), PAYRAILS: await (async () => { const off = ((await db.one("SELECT v FROM kv WHERE k='store.finance.rails'")) || {}).v || {}; const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; return { Rise: off.rise !== false, USDC: off.usdc !== false && fl.cryptoPayouts !== false }; })(), TOPICS: C.topics, TICKETS, SESS, AGREE, NEWS, NEWSWK: content.newsWeek(C.news), PLANRULES, RULESETS, INSTRULES, AFFTIERS: (await require('./affiliates').tiers()).map((t) => [t.name, t.how, t.rate + '%', t.disc + '%']), AFFSET: await require('./affiliates').settings(), REFSET: RSET,
     METHODS: methods.map((m) => ({ id: m.id, rail: m.rail, label: m.label, def: m.is_default, locked: new Date(m.unlock_at) > new Date(), unlock: new Date(m.unlock_at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) + ' ET' })),
     PACKS: await require('./packs').traderData(uid),

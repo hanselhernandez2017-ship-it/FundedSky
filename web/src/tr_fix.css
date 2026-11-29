@@ -539,3 +539,36 @@
 .fsbo .acards .aempty .btn{margin-top:10px}
 /* a notice right after a list of rows keeps its distance from the last row's divider (owner, Nov 28: account Connection tab) */
 .fsbo .row + .note{margin-top:16px}
+/* ===== QA dashboard fixes (Nov 29) ===== */
+/* Y2: light-theme badges and status text at 4.5:1 or more on their tinted backgrounds */
+.fsbo.light .bd.ok{color:#0A6E45}.fsbo.light .bd.sk{color:#145FA5}.fsbo.light .bd.wa{color:#7F5300}.fsbo.light .bd.no{color:#B42332}
+.fsbo.light .bd.ok:before{background:#139A63}.fsbo.light .bd.sk:before{background:#1C84DE}.fsbo.light .bd.wa:before{background:#B87A0A}.fsbo.light .bd.no:before{background:#D8394A}
+/* Y2: breached cards are dimmed with colour, not opacity, so their text keeps its contrast */
+.fsbo .acard.off :is(.abal b,.amt){opacity:1}.fsbo .acard.off .asp{opacity:.55}
+.fsbo .acard.off :is(.abal b,.amt b){color:var(--mu)}.fsbo .acard.off .amt .bar{opacity:.5}
+/* Y1: skip link, shown when it has keyboard focus */
+.fsbo .skip{position:fixed;left:12px;top:-60px;z-index:400;background:var(--p1);color:var(--tx);border:1px solid var(--sky);border-radius:10px;padding:10px 14px;font-weight:600;text-decoration:none}
+.fsbo .skip:focus{top:12px}
+.fsbo main.content:focus{outline:none}
+.fsbo .drw:focus{outline:none}
+/* S2: errors under the field they belong to */
+.fsbo .ferr{display:block;margin-top:6px;font-size:12.5px;color:var(--no);font-weight:500}
+.fsbo.light .ferr{color:#B42332}
+.fsbo [aria-invalid="true"]{border-color:var(--no)!important}
+/* T3: locked profile fields look locked */
+.fsbo .fl :is(input,select,textarea):disabled{background:var(--p3);color:var(--mu);border-style:dashed;cursor:not-allowed;opacity:1}
+/* A9: y-axis labels sit on a backdrop above the line and fill */
+.fsbo .ach .yl{z-index:1;padding:0 5px;margin-left:-5px;border-radius:5px;background:color-mix(in srgb,var(--p1) 80%,transparent);line-height:16px}
+/* T4: a tab row that scrolls sideways fades at the edge that has more tabs */
+.fsbo .tabs.tmore{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 44px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 44px),transparent)}
+/* W2: reward labels that would collide drop to a second row; next to a milestone the You marker leaves its dot visible */
+.fsbo .trk.lo2{height:118px}
+.fsbo .trk .mk.lo span{margin-top:26px}
+.fsbo .trk .me2.nr:after{display:none}
+/* M1: the phone clock keeps "Opens In" / "Day Resets In" before the countdown; on the narrowest phones the session bar gives way */
+@media (max-width:860px){.fsbo .mclk .nx{display:inline}}
+@media (max-width:400px){.fsbo .mclk .tcb{display:none!important}}
+/* T5: between 861 and 1180px the Settings setup gauge sits beside its list instead of above it */
+@media (min-width:861px) and (max-width:1180px){.fsbo .sethero .hgrid>.hviz{flex-direction:row;align-items:center;gap:36px}.fsbo .sethero .hgrid>.hviz>.vzg{align-self:center}}
+/* Y2: the mobile column label on the trader's own (tinted) leaderboard row */
+.fsbo .tsc:not(.keep) table.t tr.mine td .ml,.fsbo .lbt tr.mine .ml{color:var(--mu)}

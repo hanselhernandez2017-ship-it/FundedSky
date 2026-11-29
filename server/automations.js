@@ -38,13 +38,13 @@ async function run() {
       if (!traded && new Date(a.created_at) < new Date(Date.now() - 24 * 3600e3) && new Date(a.created_at) > new Date(Date.now() - 7 * 86400e3) && await once('firstday:' + a.id)) { mail.t('firstday', a.user_id, Object.assign({ account: a.id, size: K(a.size), platform: a.platform, url }, require('./fills').newsVars(cat, a.plan, a.size, a.rs))); hit('firstday'); }
     }
     if (a.kind === 'funded' && a.phase === 'active') {
-      if (a.funded_at && new Date(a.funded_at) < new Date(Date.now() - 86400e3) && new Date(a.funded_at) > new Date(Date.now() - 7 * 86400e3) && await once('certificate:' + a.id)) { mail.t('certificate', a.user_id, { account: a.id, size: K(a.size), url: BASE() + '/app#rewards?tab=certs' }); hit('certificate'); }
+      if (a.funded_at && a.parent_id && new Date(a.funded_at) < new Date(Date.now() - 86400e3) && new Date(a.funded_at) > new Date(Date.now() - 7 * 86400e3) && await once('certificate:' + a.id)) { mail.t('certificate', a.user_id, { account: a.id, size: K(a.size), url: BASE() + '/app#rewards?tab=certs' }); hit('certificate'); }
       { const cp = Number(a.balance) - Number(a.cycle_profit_start || a.start_bal); if (cp > 0 && (a.cycle_win_days || 0) >= (r.winDays || 5) && Number(a.cycle_best) > (r.consistency / 100) * cp && await once('fconsistency:' + a.id + ':' + (a.payout_count || 0))) { mail.t('consistency', a.user_id, { account: a.id, size: K(a.size), what: 'request a payout', share_n: String(Math.round(Number(a.cycle_best) / cp * 100)), limit: r.consistency + '%', url }); hit('consistency'); } }
       if (!(a.payout_count > 0)) { const pend = await db.one("SELECT 1 FROM payouts WHERE account_id=$1 AND status IN ('requested','approved')", [a.id]); const q = R.payoutQuote(cat, a, { pending: !!pend }); if (q.ok && await once('eligible:' + a.id)) { mail.t('eligible', a.user_id, { account: a.id, amount: money(q.max), split: q.split + '%', url: BASE() + '/app#payouts' }); hit('eligible'); } }
     }
     if (a.kind === 'evaluation' && a.phase === 'breached' && a.breached_at) {
       const since = Date.now() - new Date(a.breached_at);
-      if (since < 3 * 86400e3 && (since >= 86400e3 || !mrules.noMkAfterBreach) && !(await db.one("SELECT 1 FROM orders WHERE user_id=$1 AND status='paid' AND paid_at > $2", [a.user_id, a.breached_at])) && await once('resetoffer:' + a.id)) { const s = core.sizeDef(cat, a.plan, a.size); const price = s ? (s.reset ? Number(s.reset) : Math.round(core.priceOf(s) * cat.resetPct / 100)) : 0; mail.t('resetoffer', a.user_id, { account: a.id, size: K(a.size), price: money(price), url: BASE() + '/reset?acct=' + a.id }); hit('resetoffer'); }
+      if (since < 3 * 86400e3 && (since >= 86400e3 || !mrules.noMkAfterBreach) && !(await db.one("SELECT 1 FROM orders WHERE user_id=$1 AND status='paid' AND paid_at > $2", [a.user_id, a.breached_at])) && await once('resetoffer:' + a.id)) { /* the reset fee stored on the account: the one reset checkout charges */ const price = Number((core.feesOf(cat, a) || {}).reset) || 0; mail.t('resetoffer', a.user_id, { account: a.id, size: K(a.size), price: money(price), url: BASE() + '/reset?acct=' + a.id }); hit('resetoffer'); }
       if (since > 30 * 86400e3) { const after = await db.one("SELECT 1 FROM orders WHERE user_id=$1 AND status='paid' AND paid_at > $2", [a.user_id, a.breached_at]); const active = await db.one("SELECT 1 FROM accounts WHERE user_id=$1 AND phase='active'", [a.user_id]);
         if (!after && !active && await once('winback:' + a.user_id)) { mail.t('winback', a.user_id, { url: BASE() + '/checkout' }); hit('winback'); } }
     }
@@ -69,7 +69,7 @@ async function run() {
   // abandoned checkout: a reminder with a one-time code, then a last call before it ends
   const rec = Object.assign({ on: true, delay: 2, pct: 10, expiry: 48, oneTime: true, firstOnly: true }, (cat.x || {}).recovery || {});
   if (rec.on) {
-    const left = await db.all(`SELECT o.*, u.email FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status='pending' AND o.kind IN ('evaluation','instant','mixed')
+    const left = await db.all(`SELECT o.*, u.email FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status='pending' AND o.kind IN ('evaluation','instant','mixed') AND NOT (o.meta ? 'payReview')
       AND o.created_at < now() - ($1 || ' hours')::interval AND o.created_at > now() - interval '7 days' AND u.email NOT LIKE '%@demo.fundedsky.test' AND COALESCE((u.settings->>'nMkt')::boolean, false)
       AND NOT EXISTS (SELECT 1 FROM orders p WHERE p.user_id=o.user_id AND p.status='paid' AND p.created_at > o.created_at)`, [String(+rec.delay || 2)]);
     for (const o of left) {

@@ -238,6 +238,8 @@ async function buy(user, packId) {
   await need(); const cfg = await config(); const p = cfg.packs.find((x) => x.id === packId && x.on);
   if (!p) bad('That pack is not on sale.');
   return db.tx(async (c) => {
+    // the trader's row is locked before the daily count, so two buys at once cannot both pass the limit
+    await c.one('SELECT id FROM users WHERE id=$1 FOR UPDATE', [user.id]);
     if (p.limit) { const n = (await c.one("SELECT count(*)::int n FROM user_packs WHERE user_id=$1 AND pack=$2 AND source='bought' AND created_at >= date_trunc('day', now())", [user.id, p.id])).n; if (n >= p.limit) bad(`You can open up to ${p.limit} ${p.name}${p.limit === 1 ? '' : 's'} a day. Come back tomorrow.`); }
     await credit(c, user.id, -p.price, 'Opened ' + p.name, 'spent', p.id);
     const row = await c.one("INSERT INTO user_packs(user_id,pack,name,odds,source,price) VALUES($1,$2,$3,$4,'bought',$5) RETURNING *", [user.id, p.id, p.name, JSON.stringify(p.odds), p.price]);
@@ -319,7 +321,9 @@ async function useCard(user, cardUid, body) {
       if (!p || !s || p.active === false) bad('That account is not on sale right now. Contact support and we will set it up for you.');
       // a free account counts toward the same account limits as a bought one; the card stays unused when a limit is reached
       try { await require('./payments').checkLimits(user, [{ plan: fx.plan, size: Number(fx.size), qty: 1 }]); } catch (e) { if (e.status && e.status < 500) bad(`${String(e.message).replace(/\.$/, '')}. Your card stays in your collection until there is room.`, e.status); throw e; }
-      const id = await core.createAccount(c, { userId: user.id, plan: fx.plan, size: Number(fx.size), platform: (body && body.platform && p.platforms.includes(body.platform)) ? body.platform : (p.defPlatform && p.platforms.includes(p.defPlatform) ? p.defPlatform : p.platforms[0]), addons: [] });
+      const id = await core.createAccount(c, { userId: user.id, plan: fx.plan, size: Number(fx.size), platform: (body && body.platform && p.platforms.includes(body.platform)) ? body.platform : (p.defPlatform && p.platforms.includes(p.defPlatform) ? p.defPlatform : p.platforms[0]), addons: [],
+        // a free account never owes an activation fee when it passes; resets keep today's price
+        fees: Object.assign({}, core.feesNow(cat, fx.plan, Number(fx.size)), { activation: 0 }) });
       await c.q("UPDATE accounts SET perks = perks || $2 WHERE id=$1", [id, JSON.stringify({ fromCard: cd.name })]);
       await core.notify(c, user.id, `Your account ${id} is ready`, `Opened free with your ${cd.name} card.`, 'account?acct=' + id);
       usedOn = id; done = `${id} is open on your dashboard.`; extra = { account: id };
@@ -340,7 +344,8 @@ async function useCard(user, cardUid, body) {
       else bad('This card cannot be used yet.');
       used.push({ card: cd.id, name: cd.name, at: new Date().toISOString() }); perks.cards = used;
       await c.q('UPDATE accounts SET perks=$2 WHERE id=$1', [a.id, JSON.stringify(perks)]);
-      usedOn = a.id; done = `${cd.name} is on ${a.id}.`;
+      usedOn = a.id; const usd = (v) => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+      done = fx.t === 'reset' ? `${a.id} is reset to ${usd(a.start_bal)}. Fresh balance, same rules.` : fx.t === 'balance' ? `${usd(num(fx.amt))} added to ${a.id}.` : `${cd.name} is on ${a.id}.`; // say what the card did
     }
     await c.q("UPDATE user_cards SET status='used', used_on=$2, used_at=now(), coupon=$3 WHERE id=$1", [uc.id, usedOn, coupon]);
     await c.q('INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,0,$3,$4)', [user.id, `Used ${cd.name}`, 'card', usedOn]);
@@ -473,12 +478,34 @@ async function refundPlan(o, opt = {}) {
   if (!(info.refundable > 0)) bad(`All ${fmt(info.credits)} credits from this order were spent, so there is nothing to refund. A full refund is possible only by taking back what was bought with them.`);
   return Object.assign(info, { amount: info.refundable, takeBack: false });
 }
+// Cards from a refunded or charged-back order's packs that were already used. What can be undone is undone: an account opened
+// free with a card is closed (with the funded account that grew from it), and a balance boost comes back off the account while it
+// stays above its floor. Everything else (a split boost, fewer minimum days, a used reset, a discount spent on another order, an
+// account with an open payout) cannot be undone safely by itself, so it is listed for staff on the order (meta.refundFlags), which
+// shows as a Risk alert (riskscan.js 'review').
+async function reverseUsed(c, o, cards) {
+  const res = { closed: [], balance: 0, flags: [], accounts: [] }; const why = `Order ${o.code} refunded: opened with a card from its packs`;
+  for (const x of cards) { if (x.status !== 'used' || takeable(x)) continue; const d = x.data || {}; const fx = d.fx || {}; const nm = d.name || x.card; const on = x.used_on || '';
+    if (d.on === 'new' && /^FS-/.test(on)) {
+      const ids = (await c.all("SELECT id FROM accounts WHERE user_id=$1 AND (id=$2 OR parent_id=$2)", [o.user_id, on])).map((r) => r.id); res.accounts.push(...ids);
+      if (ids.length && (await c.one('SELECT 1 FROM payouts WHERE account_id = ANY($1) AND status = ANY($2) LIMIT 1', [ids, core.OPEN_PAY]))) { res.flags.push({ card: nm, on, what: 'Free account has an open payout: deny it and close the account by hand' }); continue; }
+      const shut = (await c.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$3 WHERE user_id=$1 AND id = ANY($2) AND phase IN ('active','passed','review') RETURNING id", [o.user_id, ids, why])).map((r) => r.id);
+      res.closed.push(...shut); if (!shut.length) res.flags.push({ card: nm, on, what: 'Free account was already closed (check whether it paid out)' });
+    } else if (fx.t === 'balance' && /^FS-/.test(on)) {
+      const amt = num(fx.amt); const a = await c.one('SELECT id, balance, floor, phase FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [on, o.user_id]);
+      if (a && ['active', 'passed', 'review'].includes(a.phase) && amt > 0 && Number(a.balance) - amt > Number(a.floor)) { await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, amt]); res.balance += amt; res.accounts.push(a.id); }
+      else res.flags.push({ card: nm, on, what: `Balance boost of $${fmt(amt)} could not be taken back (account closed or too near its floor)` });
+    } else if (d.on === 'checkout') res.flags.push({ card: nm, on: on || 'checkout', what: 'Discount card already used on another order' });
+    else res.flags.push({ card: nm, on, what: 'Perk already used and kept' });
+  }
+  return res;
+}
 // Refunds: take back bought credits (and, when chosen, what they bought), remove unopened checkout packs and unused cards from them,
 // and give back a discount card the refunded order used
 async function onRefund(o, opt = {}) {
   const plan = o.refundPlan || null; const full = Number(o.fullTotal || o.total);
   return db.tx(async (c) => {
-    const out = {}; const why = 'Order refunded';
+    const out = {}; const why = 'Order refunded'; const used = []; // cards already used, from packs this order paid for (reverseUsed)
     if (o.kind === 'credits') {
       const info = await refundInfo(Object.assign({}, o, { total: full }), c); const takeBack = plan ? plan.takeBack : !!opt.external;
       let undone = [];
@@ -486,7 +513,7 @@ async function onRefund(o, opt = {}) {
         // undo the packs: their cards go and their price comes back, then the order's credits are taken out in full.
         // After a refund the processor already made (or a chargeback) a pack with a used card stays as it is.
         const cards = await cardsOf(c, info.packs.map((p) => p.id));
-        for (const p of info.packs) { const mine = cards.filter((x) => x.pack_id === p.id); if (!mine.every(takeable)) continue;
+        for (const p of info.packs) { const mine = cards.filter((x) => x.pack_id === p.id); if (!mine.every(takeable)) { if (opt.external) used.push(...mine); continue; }
           out.cards = (out.cards || 0) + await removeCards(c, mine, why); await c.q("UPDATE user_packs SET status='revoked', note=$2 WHERE id=$1", [p.id, why]);
           await credit(c, o.user_id, p.price, `Refund ${o.code}: ${p.name} returned`, 'refund', o.code); undone.push(p); }
         out.undone = undone.length;
@@ -506,9 +533,14 @@ async function onRefund(o, opt = {}) {
         out.cards = (out.cards || 0) + await removeCards(c, await cardsOf(c, ids), why);
         // a pack that was torn open but had no card flipped yet goes back whole, like an unopened one
         const r2 = await c.all("UPDATE user_packs p SET status='revoked', note='Order refunded' WHERE p.id = ANY($1) AND p.status='opened' AND NOT EXISTS (SELECT 1 FROM user_cards x WHERE x.pack_id=p.id AND x.revealed_at IS NOT NULL) RETURNING p.id", [ids]); out.packs += r2.length;
+        used.push(...(await cardsOf(c, ids)));
       }
       if (g.credits) out.rewardCredits = await clawback(c, o.user_id, g.credits, `Refund ${o.code}: reward credits taken back`, o.code);
     }
+    // what used cards gave is undone where it safely can be; the rest is listed for staff on the order
+    if (used.length) { const rv = await reverseUsed(c, o, used); out.freeClosed = rv.closed; out.balanceBack = rv.balance;
+      out.reversed = [rv.closed.length ? `${plural(rv.closed.length, 'free account', 'free accounts')} from its packs closed (${rv.closed.join(', ')})` : '', rv.balance ? `$${fmt(rv.balance)} balance boost taken back` : ''].filter(Boolean).join(' · ');
+      if (rv.flags.length) { out.flags = rv.flags.length; await c.q('UPDATE orders SET meta = meta || $2 WHERE id=$1', [o.id, JSON.stringify({ refundFlags: { at: new Date().toISOString(), chargeback: !!opt.chargeback, items: rv.flags, accounts: [...new Set(rv.accounts)] } })]); } }
     // the order used a discount card: the trader got nothing for it, so it is saved for the next checkout again
     const code = o.meta && o.meta.coupon;
     if (code && !opt.chargeback) { const k = await c.one("UPDATE coupons SET used=false, order_id=NULL WHERE code=$1 AND user_id=$2 AND source='card' AND used=true RETURNING label", [code, o.user_id]);
@@ -536,7 +568,7 @@ async function traderData(userId) {
   const inPart = part.length ? await db.all("SELECT id, pack_id, card, rarity, data, status, revealed_at FROM user_cards WHERE user_id=$1 AND pack_id = ANY($2) AND status<>'revoked' ORDER BY id", [userId, part]) : [];
   const left = await capLeft(cfg, userId);
   return {
-    bal: u ? u.points : 0, perDollar: cfg.rules.perDollar, cryptoBonus: cfg.rules.cryptoBonus,
+    bal: u ? u.points : 0, perDollar: cfg.rules.perDollar, earnPerDollar: earnRate(cfg), cryptoBonus: cfg.rules.cryptoBonus,
     // what the daily limit still allows today, so the pages can show the real maximum
     dailyCap: cfg.rules.dailyCap, capLeft: left, customMax: customMax(cfg, left), ownN: cnt,
     packs: cfg.packs.filter((p) => p.on).map((p) => ({ id: p.id, name: p.name, short: p.short, price: p.price, tag: p.tag, odds: p.odds, g: p.g })),
@@ -561,9 +593,12 @@ async function publicLadder() {
   if (!(await enabled())) return null; const cfg = await config(); if (!cfg.ladder.on || !cfg.ladder.tiers.length) return null;
   return { plans: cfg.ladder.plans, tiers: cfg.ladder.tiers, packs: cfg.packs.map((p) => ({ id: p.id, short: p.short, usd: round2(p.price / cfg.rules.perDollar) })) };
 }
+// Credits a purchase earns per $1: the same rate core.fulfilOrder pays (1 when it is not set)
+const earnRate = (cfg) => Math.max(0, Number((cfg.rules || {}).earnPerDollar) || 1);
 async function publicCredits() {
   if (!(await enabled())) return null; const cfg = await config();
-  return { perDollar: cfg.rules.perDollar, cryptoBonus: cfg.rules.cryptoBonus, custom: cfg.rules.custom, bundles: cfg.bundles.filter((b) => b.on).map((b) => ({ usd: b.usd, cr: b.cr, bonus: b.bonus, badge: b.badge })) };
+  // earnPerDollar: credits back for every $1 spent on an order (core.fulfilOrder)
+  return { perDollar: cfg.rules.perDollar, earnPerDollar: earnRate(cfg), cryptoBonus: cfg.rules.cryptoBonus, custom: cfg.rules.custom, bundles: cfg.bundles.filter((b) => b.on).map((b) => ({ usd: b.usd, cr: b.cr, bonus: b.bonus, badge: b.badge })) };
 }
 
 // ---------- back office ----------
@@ -633,7 +668,7 @@ async function grant(actor, uid, body) {
   const capCheck = async (value) => {
     if (actor.role === 'admin') return;
     if (value > GRANT_CAP) bad(`Grants worth over ${fmt(GRANT_CAP)} credits need an admin. This one is worth ${fmt(value)}.`, 403);
-    const day = (await db.one("SELECT COALESCE(sum((meta->>'value')::numeric),0)::float n FROM audit WHERE actor_id=$1 AND action='packs.grant' AND target=$2 AND created_at > now() - interval '24 hours' AND (meta->>'value') ~ '^[0-9]+$'", [actor.id, String(u.id)])).n;
+    const day = (await db.one("SELECT COALESCE(sum((meta->>'value')::numeric),0)::float n FROM audit WHERE actor_id=$1 AND action IN ('packs.grant','user.points') AND target=$2 AND created_at > now() - interval '24 hours' AND (meta->>'value') ~ '^[0-9]+$'", [actor.id, String(u.id)])).n;
     if (day + value > GRANT_CAP) bad(`You have already granted this trader ${fmt(day)} credits of value today. With this grant (${fmt(value)}) it would pass ${fmt(GRANT_CAP)}, which needs an admin.`, 403);
   };
   return db.tx(async (c) => {

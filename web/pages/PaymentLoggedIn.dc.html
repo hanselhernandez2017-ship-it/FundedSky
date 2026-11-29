@@ -187,7 +187,8 @@ class Component extends DCLogic {
       { id: 'apple', label: 'Apple Pay or Google Pay', sub: String(cfg.card).startsWith('stripe') || cfg.stripeBackup ? 'On Stripe\'s secure page' : 'Not available yet', isDefault: false },
       { id: 'crypto', label: 'Crypto', sub: cfg.crypto ? 'USDC, USDT and more through Confirmo' : 'Not available yet', isDefault: false }
     ];
-    const methods = defs.map((d) => { const sel = st.method === d.id; return Object.assign({}, d, { on: sel, bg: sel ? '#13202E' : '#111113', bd: sel ? '#7CC4FF' : '#26262A', pick: () => this.setState({ method: d.id, err: '' }) }); });
+    // only the ways to pay that are switched on (a method that is not set up yet is not offered)
+    const methods = defs.filter((d) => d.sub !== 'Not available yet').map((d) => { const sel = st.method === d.id; return Object.assign({}, d, { on: sel, bg: sel ? '#13202E' : '#111113', bd: sel ? '#7CC4FF' : '#26262A', pick: () => this.setState({ method: d.id, err: '' }) }); });
     const set = (k) => (e) => this.setState({ [k]: e.target.value, err: '' });
     // test-mode card fields: digits only, grouped the way a card form does it
     const FMT = { card: (v) => v.replace(/\D/g, '').slice(0, 19).replace(/(.{4})(?=.)/g, '$1 '), cvc: (v) => v.replace(/\D/g, '').slice(0, 4),

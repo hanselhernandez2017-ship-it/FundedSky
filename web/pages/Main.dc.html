@@ -109,7 +109,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <div style="display: flex; flex-direction: column; gap: 10px;">
 <p class="fs-steps" style="margin: 0; font-stretch: 125%; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: #9C9693; font-weight: 500;">Step 1 of 3</p>
 <h1 class="fs-h1" style="margin: 0; font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.03em;">Choose Your Account. <span style="color: #7CC4FF;">Earn Your Funding.</span></h1>
-<p class="fs-lead" style="margin: 0; font-size: 17px; line-height: 26px; color: #D4CFCD;">Pick an account, a size and your platform. Pass the evaluation to get a funded account.</p>
+<p class="fs-lead" style="margin: 0; font-size: 17px; line-height: 26px; color: #D4CFCD;">{{ leadText }}</p>
 </div>
 
 <sc-if value="{{ multi }}" hint-placeholder-val="{{ false }}">
@@ -157,6 +157,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </div>
 
 <div style="display: flex; flex-direction: column; gap: 12px;">
+<sc-if value="{{ showBundles }}">
 <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px;"><h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em;">Bundles</h2><span style="font-size: 13px; color: #9C9693;">Buy More, Pay Less</span></div>
 <div class="fs-g3" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;">
 <sc-for list="{{ bundles }}" as="b" hint-placeholder-count="3">
@@ -166,6 +167,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </button>
 </sc-for>
 </div>
+</sc-if><sc-if value="{{ noBundles }}"><p style="margin: 0; font-size: 13px; line-height: 18px; color: #9C9693;">{{ noBundlesTxt }}</p></sc-if>
 <sc-if value="{{ hasLadder }}">
 <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 12px;">
 <div class="fs-fph" style="display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px;"><h3 style="margin: 0; font-size: 15px; line-height: 20px; font-weight: 600;">Free Packs With Your Order</h3><span style="font-size: 13px; color: #9C9693;">{{ packNudge }}</span></div>
@@ -204,12 +206,14 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </sc-if>
 </div>
 
+<sc-if value="{{ hasAddons }}">
 <div style="display: flex; flex-direction: column; gap: 12px;">
 <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px;"><h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em;">Add-Ons</h2><span style="font-size: 13px; color: #9C9693;">Optional</span></div>
 <sc-for list="{{ addons }}" as="a" hint-placeholder-count="2">
 <label class="fs-opt" style="min-height: 68px; box-sizing: border-box; display: flex; align-items: flex-start; gap: 14px; background: {{ a.bg }}; border: 1px solid {{ a.bd }}; border-radius: 8px; padding: 14px 16px; cursor: pointer;"><input type="checkbox" class="fs-check" checked="{{ a.on }}" onChange="{{ a.toggle }}"><span style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 15px; line-height: 20px; font-weight: 500;">{{ a.name }}</span><span style="font-size: 13px; line-height: 18px; color: #9C9693;">{{ a.desc }}</span></span><span style="flex: none; line-height: 20px; font-family: 'Geist Mono', monospace; font-size: 14px; color: #D4CFCD;">{{ a.price }}</span></label>
 </sc-for>
 </div>
+</sc-if>
 </section>
 
 <aside id="order" class="fs-aside" style="flex: 1 1 340px; min-width: 0; position: sticky; top: 24px; background: #18181A; border: 1px solid #26262A; border-radius: 8px; padding: 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px;">
@@ -241,7 +245,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 
 <div style="display: flex; flex-direction: column; gap: 8px; border-top: 1px solid #26262A; padding-top: 16px;">
 <label for="promo" style="font-size: 13px; color: #9C9693;">Promo or Reward Code</label>
-<div style="display: flex; gap: 8px;"><input id="promo" class="fs-in" type="text" placeholder="Enter Code" value="{{ promoInput }}" onChange="{{ setPromo }}" style="flex: 1; min-width: 0; height: 44px; box-sizing: border-box; background: #111113; border-radius: 4px; padding: 0 12px; color: #F4F2F1; font: inherit; font-size: 15px;"><button type="button" class="fs-opt" onClick="{{ applyPromo }}" style="height: 44px; background: transparent; border: 1px solid #26262A; border-radius: 4px; padding: 0 16px; color: #F4F2F1; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;">Apply</button></div><sc-if value="{{ promoMsg }}"><p style="margin: 6px 0 0; font-size: 12.5px; line-height: 18px; color: {{ promoColor }};">{{ promoMsg }}</p></sc-if><sc-if value="{{ freeOffer }}"><div style="margin-top: 6px; display: flex; flex-direction: column; gap: 8px;"><p style="margin: 0; font-size: 12.5px; line-height: 18px; color: #9C9693;">{{ freeOfferWhy }}</p><button type="button" class="fs-opt" onClick="{{ takeFreeOffer }}" style="min-height: 44px; box-sizing: border-box; background: #13202E; border: 1px solid #7CC4FF; border-radius: 4px; padding: 10px 14px; color: #F4F2F1; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;">{{ freeOfferBtn }}</button></div></sc-if>
+<div style="display: flex; gap: 8px;"><input id="promo" class="fs-in" type="text" placeholder="Enter Code" value="{{ promoInput }}" onChange="{{ setPromo }}" onKeyDown="{{ promoKey }}" enterkeyhint="go" style="flex: 1; min-width: 0; height: 44px; box-sizing: border-box; background: #111113; border-radius: 4px; padding: 0 12px; color: #F4F2F1; font: inherit; font-size: 15px;"><button type="button" class="fs-opt" onClick="{{ applyPromo }}" style="height: 44px; background: transparent; border: 1px solid #26262A; border-radius: 4px; padding: 0 16px; color: #F4F2F1; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;">Apply</button></div><sc-if value="{{ promoMsg }}"><p style="margin: 6px 0 0; font-size: 12.5px; line-height: 18px; color: {{ promoColor }};">{{ promoMsg }}</p></sc-if><sc-if value="{{ freeOffer }}"><div style="margin-top: 6px; display: flex; flex-direction: column; gap: 8px;"><p style="margin: 0; font-size: 12.5px; line-height: 18px; color: #9C9693;">{{ freeOfferWhy }}</p><button type="button" class="fs-opt" onClick="{{ takeFreeOffer }}" style="min-height: 44px; box-sizing: border-box; background: #13202E; border: 1px solid #7CC4FF; border-radius: 4px; padding: 10px 14px; color: #F4F2F1; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;">{{ freeOfferBtn }}</button></div></sc-if>
 <sc-if value="{{ hasCodes }}"><div style="margin-top: 6px;"><div style="display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 8px;"><span style="font-size: 12.5px; color: #9C9693;">{{ codesTitle }}</span><sc-if value="{{ codesMore }}"><button type="button" onClick="{{ toggleCodes }}" aria-expanded="{{ codesOpen }}" class="fs-more" style="all: unset; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #7CC4FF;">{{ codesToggle }}</button></sc-if></div><div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;" aria-label="Your codes"><sc-for list="{{ myCodes }}" as="rc" hint-placeholder-count="2"><button type="button" class="fs-opt fs-code" onClick="{{ rc.use }}" title="{{ rc.tip }}" aria-pressed="{{ rc.on }}" style="min-width: 0; min-height: 36px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 6px; background: {{ rc.bg }}; border: 1px solid {{ rc.bd }}; border-radius: 8px; padding: 6px 10px; color: #F4F2F1; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; text-align: left;"><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ rc.label }}</span><sc-if value="{{ rc.many }}"><span style="font-size: 11.5px; font-weight: 600; color: #9C9693; background: rgba(255,255,255,.08); border-radius: 999px; padding: 1px 7px;">{{ rc.count }}</span></sc-if></button></sc-for></div></div></sc-if>
 </div>
 
@@ -271,7 +275,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    const saved = FSX.cart.get();
+    const saved = FSX.cart.get(); this._hadCart = !!saved;
     const qp = DC.qs('plan'); const qpromo = DC.qs('promo');
     // a plan picked on the home page (?plan=prime&size=50000&platform=Tradovate) starts a fresh cart with that account
     const qline = qp ? [{ id: 1, plan: qp, size: Number(DC.qs('size')) || 50000, platform: DC.qs('platform') || '', addons: {}, qty: 1 }] : null;
@@ -284,6 +288,8 @@ class Component extends DCLogic {
     this.setState({ cat, me, cart });
     this.reprice();
     // a logged-in trader's own unused reward codes, offered as one-tap chips under the code field
+    // a first visit with no code: the live offer applies on its own, even if its bar was closed (closing the bar only hides it)
+    if (!this.state.promo && !this._hadCart) DC.api('/api/promo').then((r) => { const p = r && r.promo; if (p && p.code && !this.state.promo && !(this.state.promoInput || '').trim()) { this.setState({ promo: p.code, promoInput: p.code, promoAuto: true }); this.reprice(); } }).catch(() => {});
     if (me) DC.api('/api/checkout/codes').then((r) => this.setState({ codes: (r && r.codes) || [] })).catch(() => {});
   }
   fix(cat, c) { const p = cat.plans.find((x) => x.id === c.plan) || cat.plans.find((x) => x.badge) || cat.plans[0]; const sz = p.sizes.find((z) => z.size === Number(c.size)) ? Number(c.size) : p.sizes[Math.min(1, p.sizes.length - 1)].size; const addons = {}; Object.keys(c.addons || {}).forEach((k) => { if (c.addons[k] && p.addons.includes(k)) addons[k] = true; }); return Object.assign({}, c, { plan: p.id, size: sz, platform: p.platforms.includes(c.platform) ? c.platform : (p.defPlatform && p.platforms.includes(p.defPlatform) ? p.defPlatform : p.platforms[0]), addons }); }
@@ -303,7 +309,8 @@ class Component extends DCLogic {
         // save again now that the code is confirmed, so the payment page and the order use it
         if (st.promo) FSX.cart.set({ cart: st.cart, promo: st.promo }); }
       catch (e) { const fo = st.promo && (st.codes || []).find((c) => c.kind === 'free_eval' && c.size && String(c.code).toUpperCase() === st.promo.trim().toUpperCase() && !st.cart.some((x) => x.size === c.size)); if (fo) { this._refused = st.promo; this._promoErr = ''; this.setState({ promo: '', promoOk: false, promoMsg: '', freeOffer: { code: fo.code, size: fo.size } }); this.reprice(); return; }
-        if (st.promo) { this._promoErr = st.promoAuto ? '' : e.message; this._refused = st.promoAuto ? '' : st.promo; this.setState(Object.assign({ promo: '', promoOk: false, promoMsg: this._promoErr }, st.promoAuto ? { promoInput: '', promoAuto: false } : {})); this.reprice(); } }
+        if (st.promo) { // a code from the link (the home page offer) stays in the box and is tried again when the cart changes, with a plain note instead of an error
+          this._promoErr = st.promoAuto ? `${st.promo.toUpperCase()} does not apply to this cart. It is applied again when you pick an account it covers.` : e.message; this._refused = st.promo; this.setState({ promo: '', promoOk: false, promoMsg: this._promoErr }); this.reprice(); } }
     }, 120);
   }
   renderVals() {
@@ -312,7 +319,7 @@ class Component extends DCLogic {
     const mt = (window.FSPAY && FSPAY.cfg && FSPAY.cfg.maint) || '';
     const on = { bg: '#13202E', bd: '#7CC4FF', sub: '#D4CFCD', fg: '#F4F2F1', ring: '6px solid #7CC4FF' };
     const off = { bg: '#111113', bd: '#26262A', sub: '#9C9693', fg: '#D4CFCD', ring: '1.5px solid #3A3A40' };
-    const empty = { hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], platforms: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: '1', ctaOff: 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
+    const empty = { showBundles: false, noBundles: false, noBundlesTxt: '', hasAddons: false, leadText: 'Pick an account, a size and your platform.', hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], platforms: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: '1', ctaOff: 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
     if (!cat) return empty;
     const cur = st.cart.find((c) => c.id === st.active) || st.cart[0];
     const P = (id) => cat.plans.find((p) => p.id === id);
@@ -326,7 +333,8 @@ class Component extends DCLogic {
     const count = st.cart.reduce((n, c) => n + c.qty, 0);
     // a bundle only says Applied when its saving is in the summary (a promo code that saves more replaces it)
     const prB = st.priced; const bunNames = (cat.bundles || []).map((b) => b.buy).filter(Boolean).concat([cat.bundleName || 'Multi-Account Savings']); const bunIn = !prB || prB.lines.some((l) => l.amount < 0 && bunNames.some((n) => String(l.label).indexOf(n + ':') === 0));
-    const bundles = (cat.bundles || []).map((b) => { const ok = count >= b.min; const used = ok && bunIn; return Object.assign({ buy: b.buy, get: b.get }, used ? on : off, { on: used, state: used ? 'Applied' : ok ? (st.promoOk ? 'Not With Your Code' : 'Not Applied') : `Add ${b.min - count} More`, cta: used ? '#7CC4FF' : '#9C9693', pick: () => { if (!ok) this.setCart(st.cart.map((c) => (c.id === cur.id ? Object.assign({}, c, { qty: c.qty + (b.min - count) }) : c))); } }); });
+    const evCount = st.cart.filter((c) => (P(c.plan) || {}).kind !== 'funded').reduce((n, c) => n + c.qty, 0); // only evaluations count toward a bundle
+    const bundles = (cat.bundles || []).map((b) => { const ok = evCount >= b.min; const used = ok && bunIn; return Object.assign({ buy: b.buy, get: b.get }, used ? on : off, { on: used, state: used ? 'Applied' : ok ? (st.promoOk ? 'Not With Your Code' : 'Not Applied') : `Add ${b.min - evCount} More`, cta: used ? '#7CC4FF' : '#9C9693', pick: () => { if (!ok) this.setCart(st.cart.map((c) => (c.id === cur.id ? Object.assign({}, c, { qty: Math.min(5, c.qty + (b.min - evCount)) }) : c))); } }); });
     const many = st.cart.length > 1;
     const cart = st.cart.map((c) => {
       const editing = c.id === st.active; const p = P(c.plan);
@@ -348,7 +356,10 @@ class Component extends DCLogic {
       isI ? ['Funded', 'From Day One'] : null,
       isI ? ['First Payout', 'After Profit Goal'] : ['Min Trading Days', r.minDays ? String(r.minDays) : 'None'],
       'consistency' in r || 'consOff' in r ? ['Consistency', r.consOff || r.consistency == null ? 'None' : r.consistency + '%'] : null,
-      r.splitText && /for the first/.test(r.splitText) ? ['Split Detail', r.splitText.replace(/^(\d+%) for the first (\d+), then (\d+%)$/, 'First $2 Payouts $1, Then $3')] : null,
+      r.splitText && /for the first/.test(r.splitText) ? ['Split Detail', r.splitText.replace(/^(\d+%) for the first (\d+), then (\d+%)$/, (x, a, n, b) => (n === '1' ? 'First Payout ' + a : 'First ' + n + ' Payouts ' + a) + ', Then ' + b)] : null,
+      // the funded account's own rules (an evaluation's differ from the funded account it leads to)
+      !isI && r.funded ? ['Funded Consistency', r.funded.consistency ? r.funded.consistency + '%' : 'None'] : null,
+      r.funded && r.funded.capFirst ? ['Payout Cap', r.funded.capFirst === r.funded.capLater ? M(r.funded.capFirst) : M(r.funded.capFirst) + ', Then ' + M(r.funded.capLater)] : null,
       r.payoutMin ? ['Min Payout', M(r.payoutMin)] : null,
       r.winDayMin ? ['Winning Day', M(r.winDayMin) + '+'] : null
     ].filter(Boolean).map((x) => ({ l: x[0], v: x[1] }));
@@ -371,7 +382,7 @@ class Component extends DCLogic {
         return { when: last ? `${t.n}+ Accounts` : `${t.n} Accounts`, what: title(t), chips, fx: got || isNext ? 'none' : 'saturate(.35) brightness(.7)',
           bg: here ? '#13202E' : '#111113', bd: here ? '#7CC4FF' : '#26262A', fg: got || isNext ? '#F4F2F1' : '#9C9693', sub: got || isNext ? '#D4CFCD' : '#9C9693',
           st: here ? 'Included' : got ? 'Unlocked' : `+${t.n - nAcc} More`, stBg: here ? '#7CC4FF' : '#26262A', stFg: here ? '#08080A' : isNext ? '#7CC4FF' : '#D4CFCD' }; });
-      const top = LAD[LAD.length - 1]; const gotTop = nAcc >= top.n; const leftN = top.n - nAcc; const worth = top.packs.reduce((a, k) => a + PKD(k).usd, 0) + (top.credits || 0) / 100;
+      const top = LAD[LAD.length - 1]; const gotTop = nAcc >= top.n; const leftN = top.n - nAcc; const worth = top.packs.reduce((a, k) => a + PKD(k).usd, 0) + (top.credits || 0) / ((cat.credits && cat.credits.perDollar) || 100);
       goal = { show: true, locked: !gotTop, open: gotTop, have: Math.min(nAcc, top.n), need: top.n, pct: Math.min(100, nAcc / top.n * 100).toFixed(1) + '%', worth: '$' + Math.round(worth).toLocaleString('en-US'),
         eyebrow: 'Top Reward', title: title(top), sub: allKinds(top) ? 'One of every pack: ' + top.packs.map((k) => PKD(k).short).join(' · ') : 'With ' + top.n + ' or more accounts in one order',
         stack: top.packs.slice(0, 5).map((id, i) => ({ id, x: (i * 56) + 'px', z: i + 1 })),
@@ -383,9 +394,14 @@ class Component extends DCLogic {
       const li = st.ladIdx || 0; const ladN = st.ladN || LAD.length; ladDots = ladN < 2 ? [] : Array.from({ length: ladN }, (t, i) => ({ w: i === Math.min(li, ladN - 1) ? '18px' : '6px', c: i === Math.min(li, ladN - 1) ? '#7CC4FF' : '#3A3A40' }));
     }
     const ladScroll = (e) => { const el = e.target && e.target.classList && e.target.classList.contains('fs-g4p') ? e.target : e.currentTarget; if (!el || !el.children) return; const max = el.scrollWidth - el.clientWidth; const k = el.children; const step = k.length > 1 ? k[1].offsetLeft - k[0].offsetLeft : 162; const n = max <= 0 ? 1 : k.length; const i = max <= 0 ? 0 : el.scrollLeft >= max - 4 ? n - 1 : Math.min(n - 1, Math.round(el.scrollLeft / step)); if (i !== (st.ladIdx || 0) || n !== st.ladN) this.setState({ ladIdx: i, ladN: n }); };
-    const act = st.cart.some((c) => (P(c.plan).sizes.find((z) => z.size === c.size) || {}).activation);
+    // an activation fee is charged after passing only on sizes that have one (none on the current plans): say which, and how much
+    const actL = st.cart.map((c) => ({ p: P(c.plan), z: (P(c.plan).sizes.find((z) => z.size === c.size) || {}) })).filter((x) => x.z.activation > 0);
+    const act = actL.length ? ' ' + actL.map((x) => 'The ' + K(x.z.size) + ' ' + x.p.short + ' account has a one-time activation fee of ' + M(x.z.activation) + ' when it passes.').filter((v, i, a) => a.indexOf(v) === i).join(' ') : '';
     const next = st.me ? '/checkout/payment' : '/checkout/payment';
     return {
+      leadText: 'Pick an account, a size and your platform. ' + (isI ? 'The ' + pc.name + ' is funded from day one: reach the profit goal, then request a payout.' : 'Pass the evaluation to get a funded account.'),
+      // bundles and add-ons are for evaluations: the Instant Plan has neither
+      showBundles: pc.kind !== 'funded' && bundles.length > 0, noBundles: pc.kind === 'funded' && bundles.length > 0, noBundlesTxt: 'Bundle savings are for ' + cat.plans.filter((p) => p.kind !== 'funded').map((p) => p.short).join(' and ') + ' evaluations. Free packs still come with multi-account orders.', hasAddons: addons.length > 0,
       plans, sizes, platforms, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladDots, ladScroll,
       multi: many, lineCount: st.cart.length, activeIndex: st.cart.findIndex((c) => c.id === cur.id) + 1,
       activeLabel: pc.short + ' · ' + K(cur.size), activeQty: cur.qty, atMin: cur.qty <= 1, atMax: cur.qty >= 5,
@@ -393,7 +409,7 @@ class Component extends DCLogic {
       addLine: () => this.setCart(st.cart.concat([{ id: st.nextId, plan: cur.plan, size: cur.size, platform: cur.platform, addons: {}, qty: 1 }]), { active: st.nextId, nextId: st.nextId + 1 }),
       accountsLabel: count + (count === 1 ? ' Account' : ' Accounts'),
       total: pr ? M(pr.total) : '…',
-      feeTerms: mt || 'One-time payment, no subscription.' + (act ? ' Essential accounts pay a one-time activation fee when they pass.' : ''), ctaOp: mt || (pr && pr.blocked) ? '.45' : '1', ctaOff: mt || (pr && pr.blocked) ? 'true' : 'false',
+      feeTerms: mt || 'One-time payment, no subscription.' + act, ctaOp: mt || (pr && pr.blocked) ? '.45' : '1', ctaOff: mt || (pr && pr.blocked) ? 'true' : 'false',
       // a free-account code for a size the cart does not have: one tap adds that account and applies the code (the rest of the cart stays)
       ...(() => { const fo = st.freeOffer && !st.cart.some((x) => x.size === st.freeOffer.size) ? st.freeOffer : null; if (!fo) return { freeOffer: false, freeOfferWhy: '', freeOfferBtn: '', takeFreeOffer: () => {} };
         const pl = (pc.kind !== 'funded' ? [pc] : []).concat(cat.plans.filter((p) => p.kind !== 'funded'), cat.plans).find((p) => p.sizes.some((z) => z.size === fo.size));
@@ -401,7 +417,7 @@ class Component extends DCLogic {
           takeFreeOffer: () => { if (!pl) return; this._promoErr = ''; this._refused = ''; this.setCart(st.cart.concat([this.fix(cat, { id: st.nextId, plan: pl.id, size: fo.size, platform: cur.platform, addons: {}, qty: 1 })]), { nextId: st.nextId + 1, freeOffer: null, codeBox: true, promo: fo.code, promoInput: fo.code, promoOk: false, promoAuto: false, promoMsg: '' }); } }; })(),
       // a discount card saved for checkout comes off on its own: say so under the code box
       ...(() => { const on = !st.promo && !st.promoMsg && !!(pr && pr.autoCard && pr.coupon); const pct = on ? ((st.codes.find((c) => String(c.code).toUpperCase() === String(pr.coupon).toUpperCase()) || {}).pct || Number((/(\d+(?:\.\d+)?)\s*%/.exec((pr.lines.find((l) => l.kind === 'coupon') || {}).label || '') || [])[1]) || 0) : 0;
-        return { promoMsg: st.promoMsg || (on ? (pct ? `Your ${pct}% card is applied.` : 'Your discount card is applied.') : ''), promoColor: st.promoOk || on ? '#5FD39B' : '#F2777F' }; })(),
+        return { promoMsg: st.promoMsg || (on ? (pct ? `Your ${pct}% card is applied.` : 'Your discount card is applied.') : ''), promoColor: st.promoOk || on ? '#5FD39B' : st.promoAuto && st.promoMsg ? '#9C9693' : '#F2777F' }; })(),
       promoInput: st.promoInput, blockMsg: pr ? [pr.blocked].concat(pr.notes || []).filter(Boolean).join(' ') : '',
       setPromo: (e) => this.setState({ promoInput: e.target.value, freeOffer: null }),
       // Codes the trader holds: same offers are shown once with a count, the biggest saving first, and only the top few until "Show All"
@@ -414,6 +430,8 @@ class Component extends DCLogic {
           codeSum: boxOpen ? '' : st.promoOk && st.promo ? '✓ ' + String(st.promo).toUpperCase() + ' Applied' : G.length ? (st.codes.length === 1 ? '1 Code' : st.codes.length + ' Codes') + ' · ' + G[0].label : '', codeSumColor: !boxOpen && st.promoOk && st.promo ? '#5FD39B' : '#9C9693',
           hasCodes: G.length > 0, codesTitle: st.codes.length === 1 ? 'Your Code' : `Your Codes · ${st.codes.length}`, codesMore: G.length > LIM, codesOpen: open, codesToggle: open ? 'Show Fewer' : `Show All ${G.length}`, toggleCodes: () => this.setState({ codesOpen: !open }),
           myCodes: shown.map((g) => { const code = g.on ? g.codes.find(isOn) : g.codes[0]; const auto = g.on && !!autoC && code.toUpperCase() === autoC && autoC !== cur; return { code, tip: g.label + ' · ' + code + (auto ? ' · Applied Automatically' : ''), on: g.on, label: (g.on ? '✓ ' : '') + g.label, many: g.codes.length > 1, count: '×' + g.codes.length, bg: g.on ? '#13202E' : 'transparent', bd: g.on ? '#7CC4FF' : '#26262A', use: () => { if (auto) return; this._promoErr = ''; this.setState({ codeBox: true, freeOffer: null }); if (!g.on && g.kind === 'free_eval' && g.size && !st.cart.some((x) => x.size === g.size)) { this._refused = code; this.setState({ promo: '', promoInput: code, promoOk: false, promoAuto: false, promoMsg: '', freeOffer: { code, size: g.size } }); this.reprice(); return; } this.setState(g.on ? { promo: '', promoInput: '', promoOk: false, promoAuto: false, promoMsg: '' } : { promo: code, promoInput: code, promoOk: false, promoAuto: false, promoMsg: '' }); this.reprice(); } }; }) }; })(),
+      // Enter in the code box applies it, like the Apply button
+      promoKey: (e) => { if (e.key !== 'Enter') return; e.preventDefault(); const v = String(e.target.value || '').trim().toUpperCase(); this._promoErr = ''; this.setState({ codeBox: true, freeOffer: null, promoInput: v, promo: v, promoOk: false, promoAuto: false, promoMsg: '' }); this.reprice(); },
       applyPromo: () => { const v = (st.promoInput || '').trim().toUpperCase(); this._promoErr = ''; this.setState({ codeBox: true, freeOffer: null, promoInput: v, promo: v, promoOk: false, promoAuto: false, promoMsg: '' }); this.reprice(); },
       rulesFor: P(cur.plan).short + ' · ' + K(cur.size),
       ...(() => { const note = isI ? '' : (() => { const ev = cat.plans.filter((p) => p.kind !== 'funded' && p.sizes.some((z) => z.size === cur.size)).map((p) => JSON.stringify(((cat.rules || {})[p.id] || {})[cur.size] || null)); return ev.length > 1 && ev.every((x) => x === ev[0]) ? 'Same on Every Evaluation' : ''; })(); const W = '#F4F2F1'; const open = !!st.rulesOpen;

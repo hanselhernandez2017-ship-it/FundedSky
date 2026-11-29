@@ -46,13 +46,17 @@ class Component extends DCLogic {
     const platSet = Array.from(new Set(plans.flatMap((p) => p.platforms)));
     const evs = plans.filter((p) => p.kind === 'evaluation'); const fromRaw = Math.min(...(evs.length ? evs : plans).flatMap((p) => p.sizes.map((z) => off(p, z.price))));
     const c = { CAT, PROMO, CARDS, PK, RN, AFF_TIERS, st, set: (o) => this.setState(o), light, img: (k) => '/static/lp/' + k + (light ? '-light' : '') + '.webp', n, K, fmt, off, plans, sizes, platSet, showPromo,
-      FC: CAT.fundedCommon, EC: CAT.evalCommon, IC: CAT.instantCommon, fromPrice: fmt(fromRaw), me: LP.me || null, flags: LP.flags || {}, saveTheme: lpSaveTheme,
+      FC: CAT.fundedCommon, EC: CAT.evalCommon, IC: CAT.instantCommon,
+      // each plan's own rules for a size, the same numbers the rule engine uses (/api/catalog rules[plan][size]); .funded is the funded account
+      R: (pid, size) => ((CAT.rules || {})[pid] || {})[size] || null, evalPlans: plans.filter((p) => p.kind === 'evaluation'),
+      // credits a purchase earns for every $1 (Back Office › Packs › credit rules)
+      earnRate: (CAT.credits && CAT.credits.earnPerDollar) || 1, fromPrice: fmt(fromRaw), me: LP.me || null, flags: LP.flags || {}, saveTheme: lpSaveTheme,
       promoClosed: lpPromoClosed(), dismissPromo: () => { if (window.fsCookie && PROMO) fsCookie('fs_promo_x', PROMO.code, 90 * 86400); } };
     return { themeCls: light ? 'light' : '', flags: LP.flags || {}, ${vals} };
   }
   componentDidUpdate() { document.documentElement.dataset.theme = this.state.lpTheme; }
 }`;
-  const desc = 'Trade a funded futures account. Pass one evaluation, or go Instant and skip it, and keep up to 90% of the profit.';
+  const desc = 'Trade a funded futures account. Pass one evaluation, or go Instant and skip it. Keep 90% of the profit, and 100% of your first payout on Prime.';
   const head = HEAD('Funded Sky: Trade Our Capital. Keep 90% of the Profit.', `<meta name="description" content="${desc}"><meta property="og:title" content="Funded Sky"><meta property="og:description" content="${desc}"><meta property="og:type" content="website">`
     + '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,400..900&family=Instrument+Serif:ital@1&display=swap">'
     + `<script>window.__LP=/*__LP_DATA__*/null;(function(){var t=(window.__LP&&window.__LP.theme)||'dark';try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||t}catch(e){}document.documentElement.dataset.theme=t})();</script>`

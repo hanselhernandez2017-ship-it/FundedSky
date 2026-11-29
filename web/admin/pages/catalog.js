@@ -69,6 +69,16 @@ function startCatalog(root) {
   // ---------- checks before publish ----------
   function checks() {
     const out = [];
+    // The same rules the server applies when publishing (PUT /catalog): every size on sale needs a price above $0, no negative floor or compare-at
+    // price, and promotions stay within the promotion cap. A size switched on with no price or a price of $0 or less is a blocking problem everywhere.
+    S.plans.forEach((p) => p.sizes.filter((z) => z.active).forEach((z) => {
+      if (z.price !== 0 && z.price !== '' && z.price != null && !(+z.price > 0)) out.push({ lvl: 'err', text: `${p.name} ${K(z.size)} price must be above $0`, go: ['plan', p.id] });
+      else if (p.status !== 'live' && !(+z.price > 0)) out.push({ lvl: 'warn', text: `${p.name} ${K(z.size)} is on but has no price, so it is left out when this plan goes live`, go: ['plan', p.id] });
+      if (z.floor != null && z.floor !== '' && +z.floor < 0) out.push({ lvl: 'err', text: `${p.name} ${K(z.size)} floor price can't be below $0`, go: ['plan', p.id] });
+      if (z.compare != null && z.compare !== '' && +z.compare < 0) out.push({ lvl: 'err', text: `${p.name} ${K(z.size)} compare-at price can't be below $0`, go: ['plan', p.id] }); }));
+    { const cap = Number(LIVE.maxPromoPct || 30); S.promos.forEach((pr) => { if (!(pr.kind === 'auto' || (pr.kind === 'code' && pr.code))) return; const v = +pr.value || 0;
+      if ((pr.vtype || 'percent') === 'percent' && v > cap) out.push({ lvl: 'err', text: `${pr.name} is ${v}% off; promotions are capped at ${cap}%`, go: ['promo', pr.id] });
+      if (v < 0) out.push({ lvl: 'err', text: `${pr.name} has a negative discount`, go: ['promo', pr.id] }); }); }
     S.plans.filter((p) => p.status === 'live').forEach((p) => {
       p.sizes.filter((z) => z.active).forEach((z) => {
         if (!z.price) out.push({ lvl: 'err', text: `${p.name} ${K(z.size)} is on but has no price`, go: ['plan', p.id] });
@@ -239,7 +249,7 @@ function startCatalog(root) {
       <div class="tile lk" data-act="go" data-v="promos"><span>Live Promotions</span><b>${c.promos}</b><small>${S.promos.filter((p) => promoState(p)[0] === 'Scheduled').length} scheduled</small></div>
     </div>
     <div class="card"><div class="ch"><h3>What the Checkout Shows</h3><span class="lab">Live v${S.version} Plus Drafts</span><div class="r"><button class="pill sm" data-act="go" data-v="preview">Live Preview</button></div></div>
-    <div class="tsc"><table class="t"><thead><tr><th>Plan</th><th>Status</th><th>Billing</th>${SIZES.map((s) => `<th class="num" style="width:148px">${K(s)}</th>`).join('')}<th style="width:110px;padding-left:28px">Platforms</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    <div class="tsc"><table class="t ckt"><thead><tr><th>Plan</th><th>Status</th><th>Billing</th>${SIZES.map((s) => `<th class="num" style="width:148px">${K(s)}</th>`).join('')}<th style="width:110px;padding-left:28px">Platforms</th></tr></thead><tbody>${rows}</tbody></table></div></div>
     <div class="two eq">
     <div class="card m0"><div class="ch"><h3>Checks Before Publish</h3><div class="r">${errs ? `<span class="b err">${errs} Blocking</span>` : '<span class="b live">Ready</span>'}</div></div><div class="cb" style="padding:6px 16px">${ch.length ? ch.slice(0, 7).map((x) => `<div class="msg"><i style="color:${x.lvl === 'err' ? 'var(--no)' : x.lvl === 'warn' ? 'var(--wa)' : 'var(--sky)'}">${x.lvl === 'err' ? '✕' : x.lvl === 'warn' ? '!' : 'i'}</i><span>${esc(x.text)}</span></div>`).join('') : '<div class="empty">Everything checks out.</div>'}</div></div>
     <div class="card m0"><div class="ch"><h3>Unpublished Changes</h3><div class="r"><button class="lnk" data-act="go" data-v="changes">Review All</button></div></div><div class="tsc"><table class="t wrapm"><tbody>${S.changes.slice(0, 5).map((x) => `<tr><td><span class="b plain">${esc(x.area)}</span></td><td>${esc(x.text)}</td><td style="color:var(--mu);white-space:nowrap">${esc(x.when)}</td></tr>`).join('') || '<tr><td class="empty">No draft changes.</td></tr>'}</tbody></table></div></div>
@@ -655,7 +665,7 @@ function startCatalog(root) {
     return `<div class="ph"><div><h1>Changes and Publishing</h1><p>Every edit sits in a draft. Price and rule changes need a second person to approve them. Publishing switches everything on at once as a new version you can roll back to.</p></div>
     <div class="act"><button class="pill" data-act="exportCat">Export</button><button class="pill" data-act="importCat">Import</button><button class="pill" data-act="discardAll" ${S.changes.length ? '' : 'disabled'}>Discard All</button><button class="pill pri" data-act="publish" ${can ? '' : 'disabled'}>Publish v${S.version + 1}</button></div></div>
     ${staleCard()}${apprCard()}
-    <div class="card"><div class="ch"><h3>Unpublished Changes</h3><span class="lab">${S.changes.length}</span></div><div class="tsc"><table class="t"><thead><tr><th>Area</th><th>Change</th><th>Before</th><th>After</th><th>Approval</th><th>By</th><th></th></tr></thead><tbody>${S.changes.map((x) => `<tr><td><span class="b plain">${esc(x.area)}</span></td><td style="min-width:260px">${esc(x.text)}<div class="hint">${esc(x.when)}</div></td><td class="nw" style="color:var(--no)">${x.before != null ? esc(x.before) : '—'}</td><td class="nw" style="color:var(--ok)">${x.after != null ? esc(x.after) : '—'}</td>
+    <div class="card"><div class="ch"><h3>Unpublished Changes</h3><span class="lab">${S.changes.length}</span></div><div class="tsc"><table class="t"><thead><tr><th>Area</th><th>Change</th><th>Before</th><th>After</th><th>Approval</th><th>By</th><th></th></tr></thead><tbody>${S.changes.map((x) => `<tr><td><span class="b plain">${esc(x.area)}</span></td><td style="min-width:260px">${esc(x.text)}<div class="hint">${esc(x.when)}</div></td><td class="nw" style="color:var(--mu)">${x.before != null ? esc(x.before) : '—'}</td><td class="nw" style="font-weight:600${/^\s*[−-]|^\s*\$\s*[−-]|^\s*\$0(\.0+)?\s*$/.test(String(x.after == null ? '' : x.after)) ? ';color:var(--no)' : ''}">${x.after != null ? esc(x.after) : '—'}</td>
       <td class="nw">${x.approve ? (x.approved ? `<span class="b live">Approved</span>${x.by2 ? `<div class="hint">${esc(x.by2)}</div>` : ''}` : '<span class="b draft">Waiting</span>') : '<span class="hint">Not Needed</span>'}</td><td class="nw" style="color:var(--mu)">${esc(x.who)}</td><td><button class="ic" title="Discard this change" data-act="dropChange" data-id="${x.id}">✕</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">No draft changes. The checkout matches v' + S.version + '.</td></tr>'}</tbody></table></div></div>
     <div class="two eq"><div class="card m0"><div class="ch"><h3>Checks Before Publish</h3><div class="r">${errs.length ? `<span class="b err">${errs.length} Blocking</span>` : '<span class="b live">Ready</span>'}</div></div><div class="cb" style="padding:6px 16px">${ch.map((x) => `<div class="msg"><i style="color:${x.lvl === 'err' ? 'var(--no)' : x.lvl === 'warn' ? 'var(--wa)' : 'var(--sky)'}">${x.lvl === 'err' ? '✕' : x.lvl === 'warn' ? '!' : 'i'}</i><span>${esc(x.text)} <button class="lnk" data-act="goCheck" data-go="${esc(JSON.stringify(x.go))}">Fix</button></span></div>`).join('') || '<div class="empty">Everything checks out.</div>'}</div></div>
     <div class="card m0"><div class="ch"><h3>Version History</h3><span class="lab">Live: v${S.version}</span></div><div class="tsc"><table class="t"><tbody>${S.history.map((h) => `<tr><td class="nw"><span class="mono">v${h.v}</span>${h.v === S.version ? ' <span class="b live" style="margin-left:8px">Live</span>' : ''}</td><td>${esc(h.text)}<div class="hint">${esc([h.who, h.when].filter(Boolean).join(' · '))}</div></td><td class="nw">${h.v !== S.version ? `<button class="lnk" data-act="rollback" data-v="${h.v}">Roll Back</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div></div>
@@ -963,7 +973,7 @@ function startCatalog(root) {
       <div class="tb-mid hm"><div class="tb-stats"><div><span>Live Plans</span><b>${c.plans}</b></div><div><span>Sizes on Sale</span><b>${c.sizes}</b></div><div><span>Bundles</span><b>${c.bundles}</b></div><div><span>Live Promotions</span><b>${c.promos}</b></div><div><span>Live Version</span><b>v${S.version}</b></div></div></div>
       <div class="igs hm" aria-label="Payment integrations">${S.integrations.filter((x) => x.group === 'Payments').map(intgDot).join('')}<button class="ig more" data-act="go" data-v="integrations" title="All integrations" aria-label="All integrations"><span>+${S.integrations.filter((x) => x.group !== 'Payments').length}</span></button></div>
       <button class="pill sidebtn" data-act="side" aria-expanded="${S.sideOpen}" aria-label="Worth a Look"><span class="lg">Worth a Look</span><span class="cnt">${checks().filter((x) => x.lvl !== 'info').length + pending().length}</span></button><button class="pill hm" data-act="go" data-v="preview">Live Preview</button><button class="pill pri" data-act="go" data-v="changes"><span class="lg">Review and Publish</span><span class="sm">Publish </span>(${c.changes})</button></div>
-    <div class="body"><div class="mnav"><select id="mnavsel" aria-label="Go to section">${mnavHtml()}</select></div><nav class="nav" aria-label="Catalog">${navHtml()}</nav><main class="main">${views[S.view]()}${drawer()}</main><aside class="side ${S.sideOpen ? 'open' : ''}">${S.sideOpen ? '<button class="ic sidex" data-act="side" aria-label="Close">✕</button>' : ''}${side()}</aside>${S.sideOpen ? '<div class="side-bg" data-act="side"></div>' : ''}</div>${S.toast ? `<div class="toast" role="status">${esc(S.toast)}</div>` : ''}`;
+    <div class="body"><div class="mnav"><select id="mnavsel" aria-label="Go to section">${mnavHtml()}</select></div><nav class="nav" aria-label="Catalog">${navHtml()}</nav><main class="main">${S.conflict && S.conflict !== 'discarded' ? `<div class="capnote" role="alert"><span><b>The draft was changed by someone else.</b> ${esc(S.conflict)} Edits made on this page since then are not saved.</span><button class="pill sm" data-act="reloadDraft">Reload</button></div>` : ''}${views[S.view]()}${drawer()}</main><aside class="side ${S.sideOpen ? 'open' : ''}">${S.sideOpen ? '<button class="ic sidex" data-act="side" aria-label="Close">✕</button>' : ''}${side()}</aside>${S.sideOpen ? '<div class="side-bg" data-act="side"></div>' : ''}</div>${S.toast ? `<div class="toast" role="status">${esc(S.toast)}</div>` : ''}`;
     const m = root.querySelector('.main'); if (m) m.scrollTop = st;
   }
 
@@ -1025,7 +1035,10 @@ function startCatalog(root) {
       case 'tAddon': { const ln = S.tester.lines[i]; ln.addons = el.checked ? [...ln.addons, id] : ln.addons.filter((x) => x !== id); break; }
       case 'tFlag': S.tester[el.dataset.k] = el.checked; break;
       case 'dropChange': S.changes = S.changes.filter((x) => x.id !== id); break;
-      case 'discardAll': F.put('catalog.draft', null).then(() => { toast('Draft discarded'); setTimeout(() => location.reload(), 500); }).catch((x) => toast(x.message)); return;
+      case 'discardAll': { const n = S.changes.length; const who = [...new Set(S.changes.map((x) => x.who).filter(Boolean))];
+        F.confirm('Discard the Whole Draft', `This throws away ${n === 1 ? 'the 1 unpublished change' : `all ${n} unpublished changes`}${who.length ? ` by ${who.length > 3 ? who.slice(0, 3).join(', ') + ' and others' : who.join(who.length === 2 ? ' and ' : ', ')}` : ''}. The draft is shared, so it is gone for everyone. The live catalog does not change. This can't be undone.`, n === 1 ? 'Discard 1 Change' : `Discard ${n} Changes`, true)
+          .then((y) => { if (!y) return; (saving || Promise.resolve()).then(() => F.api('/store/catalog.draft', { value: null, prevRev: draftRev }, 'PUT')).then(() => { S.conflict = 'discarded'; toast('Draft discarded'); setTimeout(() => location.reload(), 500); }).catch((x) => { if (/someone else saved/i.test(x.message)) { S.conflict = x.message; render(); } else toast(x.message); }); }); return; }
+      case 'reloadDraft': location.reload(); return;
       case 'publish': { if (awaiting()) { toast('Price and rule changes need approval before publishing.'); return; } const n = S.changes.length; publish(S.changes.slice(0, 2).map((x) => x.text).join('; ') + (n > 2 ? `; and ${n - 2} more` : '') || 'Published the catalog', n); return; }
       case 'rollback': { const v = +el.dataset.v; const old = VERS.find((x) => x.v === v); if (!old || !old.cat) { toast('That version was not saved here, so it cannot be restored.'); return; } loadCat(JSON.parse(JSON.stringify(old.cat))); log('Publishing', `Rolled back to the catalog from v${v}`, { approve: true }); toast(`v${v} is in the draft now. Review it, then publish.`); break; }
       case 'pvFrom': S.preview.plan = id; S.view = 'preview'; S.drawer = null; break;
@@ -1092,14 +1105,23 @@ function startCatalog(root) {
   }
 
   // Draft autosave. The page sends the catalog it would publish so the server can tie approvals to exactly those prices and rules.
-  let lastDraft = JSON.stringify(draftOf()); let saving = null;
-  function saveDraft() { const s0 = draftOf(); lastDraft = JSON.stringify(s0); const v = { base: LIVE.version || 1, s: s0 }; BO.store['catalog.draft'] = v;
-    saving = F.api('/store/catalog.draft', { value: Object.assign({ cat: toCat() }, v) }, 'PUT').then((r) => { const by = {}; (((r || {}).draft || {}).changes || []).forEach((c) => { by[c.id] = c; });
-      S.changes.forEach((c) => { const x = by[c.id]; if (x) Object.assign(c, { who: x.who, whoId: x.whoId, approved: !!x.approved, by2: x.by2 }); }); lastDraft = JSON.stringify(draftOf());
-      const was = JSON.stringify(S.appr); if (r && r.approval) S.appr = r.approval; if (JSON.stringify(S.appr) !== was && ['changes', 'overview'].includes(S.view)) render(); }).catch((e) => console.error(e)).then(() => { saving = null; });
+  // The draft is shared by all staff, so it is only written after someone here actually edits something (browsing plans or tabs never writes it),
+  // compared in a stable form (key order and empty fields ignored). Each save carries the draft revision this page started from; if someone else
+  // saved in between, the server refuses (409) and the page says so instead of overwriting their edits.
+  const canon = (o) => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((a, x) => { a[x] = v[x]; return a; }, {}) : v));
+  let lastDraft = canon(draftOf()); let saving = null; let touched = false; let draftRev = DRAFT && DRAFT.rev ? DRAFT.rev : null;
+  const NAV_ACTS = new Set(['go', 'openPlan', 'goCheck', 'side', 'closeDrw', 'pvFrom', 'exportCat', 'toggleNav', 'reloadDraft']);
+  root.addEventListener('input', (e) => { if (!e.target.closest('#mnavsel')) touched = true; }, true);
+  root.addEventListener('change', (e) => { if (e.target.id !== 'mnavsel') touched = true; }, true);
+  root.addEventListener('click', (e) => { const el = e.target.closest('[data-act]'); if (el && !NAV_ACTS.has(el.dataset.act)) touched = true; }, true);
+  function saveDraft() { if (S.conflict) return Promise.resolve(); const s0 = draftOf(); lastDraft = canon(s0); const v = { base: LIVE.version || 1, s: s0 }; BO.store['catalog.draft'] = v;
+    saving = F.api('/store/catalog.draft', { value: Object.assign({ cat: toCat() }, v), prevRev: draftRev }, 'PUT').then((r) => { if (r && r.rev) { draftRev = r.rev; v.rev = r.rev; } const by = {}; (((r || {}).draft || {}).changes || []).forEach((c) => { by[c.id] = c; });
+      S.changes.forEach((c) => { const x = by[c.id]; if (x) Object.assign(c, { who: x.who, whoId: x.whoId, approved: !!x.approved, by2: x.by2 }); }); lastDraft = canon(draftOf());
+      const was = JSON.stringify(S.appr); if (r && r.approval) S.appr = r.approval; if (JSON.stringify(S.appr) !== was && ['changes', 'overview'].includes(S.view)) render(); })
+      .catch((e) => { if (/someone else saved/i.test(e.message)) { S.conflict = e.message; render(); } else console.error(e); }).then(() => { saving = null; });
     return saving; }
-  const flushDraft = () => (saving || Promise.resolve()).then(() => (JSON.stringify(draftOf()) !== lastDraft ? saveDraft() : null));
-  setInterval(() => { if (!saving && JSON.stringify(draftOf()) !== lastDraft) saveDraft(); }, 800);
+  const flushDraft = () => (saving || Promise.resolve()).then(() => (canon(draftOf()) !== lastDraft ? saveDraft() : null)).then(() => { if (S.conflict) throw new Error(S.conflict); });
+  setInterval(() => { if (saving || S.conflict) return; const now = canon(draftOf()); if (now === lastDraft) return; if (!touched) { lastDraft = now; return; } saveDraft(); }, 800);
   function approveDraft() { return flushDraft().then(() => F.api('/catalog/approve', { cat: toCat() })).then((r) => { S.appr = r.approval; S.changes.forEach((c) => { if (c.approve) { c.approved = true; c.by2 = ME; } }); lastDraft = JSON.stringify(draftOf()); toast('Approved. The draft can be published now.'); }).catch((e) => toast(e.message)); }
   // The approval state of what is in the draft now (an older draft without a saved signature is saved once to get one)
   if (DRAFT && DRAFT.base === (LIVE.version || 1) && DRAFT.s && !DRAFT.sig) saveDraft();

@@ -7,7 +7,7 @@
     BO,
     demoOff: () => { try { return localStorage.getItem('fs_bo_demo') === '0'; } catch (e) { return false; } },
     async api(path, body, method) {
-      const r = await fetch('/api/admin' + path, { method: method || (body === undefined ? 'GET' : 'POST'), headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin' });
+      let r; try { r = await fetch('/api/admin' + path, { method: method || (body === undefined ? 'GET' : 'POST'), headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin' }); } catch (e) { throw new Error('Could not reach the server. Check your connection and try again; nothing was saved.'); }
       let j = {}; try { j = await r.json(); } catch (e) { /* empty */ }
       if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname); throw new Error('Log in again.'); }
       if (!r.ok) throw new Error(j.error || 'Something went wrong');
@@ -55,12 +55,25 @@
   F.put = (k, v) => { BO.store[k] = v; return F.api('/store/' + k, { value: v }, 'PUT'); };
   // Save an object whenever it changes (settings switches and inputs bound by the board kit)
   F.watch = (get, k) => { let last = JSON.stringify(get()); setInterval(() => { const now = JSON.stringify(get()); if (now !== last) { last = now; F.put(k, JSON.parse(now)).catch((e) => console.error(e)); } }, 800); };
+  // ---- Payout liability: ONE definition for Home, Analytics (and its nightly history, server/sim.js) and the Risk board.
+  //   withdrawable: what live funded traders (not breached or closed) could ask for today: each account's available amount after the split,
+  //                 the buffer, minimum winning days and payout caps (the account's "avail"), never below 0
+  //   owed:         payouts already asked for and not paid yet (requested or approved)
+  //   total = withdrawable + owed, shown as "Payout Liability" ("If everyone asked today").
+  // Risk's "Profit at Split" is a different, larger measure on purpose: all profit on live funded accounts × split, before buffer, minimum days and caps.
+  F.LIAB_TIP = 'Payout Liability: what live funded traders could withdraw today (after the split, buffer, minimum days and payout caps) plus payouts already requested or approved and not yet paid. Risk\'s Profit at Split is larger: all funded profit × split, before those limits.';
+  F.liability = () => { const live = BO.accounts.filter((a) => a.kind === 'funded' && !['breached', 'closed'].includes(a.phase)); const withdrawable = F.sum(live.map((a) => Math.max(0, +a.avail || 0))); const owed = F.sum(BO.payouts.filter((p) => ['requested', 'approved'].includes(p.status)).map((p) => +p.amount || 0)); return { withdrawable, owed, total: withdrawable + owed }; };
+  // Email: the provider's own status only changes when someone tests it, so the outbox decides too. When most sends in the last 24 hours
+  // failed, Resend shows as Failing everywhere (Health, Settings, Home, top-bar badges), with how many failed.
+  F.svcFix = (list) => { const C = BO.counts || {}; const fl = +C.mailFailed24 || 0, ok = +C.mailSent24 || 0; (list || []).forEach((x) => { if (x && x.id === 'resend' && x.enabled && fl > 0 && fl >= ok && x.status !== 'error') { x.status = 'error'; x.lastError = `${fl} of ${fl + ok} emails failed to send in the last 24 hours`; } }); return list; };
+  F.svcFix(BO.integrations);
   F.staff = (id) => { const u = F.user(id); return u ? F.full(u) : ''; };
   // Search index for the global search
   F.index = () => ({
     traders: BO.users.filter((u) => u.role === 'trader').slice(0, 600).map((u) => [F.short(u), F.full(u), u.country || '', u.tid]),
     accts: BO.accounts.slice(0, 1500).map((a) => a.id),
     pos: BO.payouts.slice(0, 600).map((p) => p.code),
+    ords: (BO.orders || []).slice(0, 1500).map((o) => o.code).filter(Boolean),
     tks: BO.tickets.slice(0, 400).map((t) => [String(t.id), t.subject]),
     cbs: (BO.disputes || []).map((d) => { const u = F.user(d.user); return [d.id, F.short(u), d.reason]; }),
     cls: []
@@ -133,9 +146,64 @@
       const b = ev.target.closest('[data-ask]'); if (!b) return; if (b.dataset.ask === 'ok') submit(); else done(null); });
     const first = host.querySelector('.drw-b input:not([readonly]), .drw-b textarea, .drw-b select') || host.querySelector('.drw-b input'); if (first) { first.focus(); if (first.select && first.tagName !== 'SELECT') first.select(); }
   });
+  // ---- Saving from a board's drawer: the drawer stays open (buttons paused) until the server answers. On an error it stays open with what was typed,
+  // and the message shows inside it, next to the field it is about (marked aria-invalid) when that can be told.
+  const openDrw = () => { const ds = [...document.querySelectorAll('.drw')].filter((d) => d.getClientRects().length); return ds[ds.length - 1] || null; };
+  F.drawerBusy = (on) => { const d = openDrw(); if (!d) return; d.setAttribute('aria-busy', on ? 'true' : 'false'); d.querySelectorAll('.drw-f button,.drw-f .pill').forEach((b) => { if (on) { b.dataset.wasOff = b.disabled ? '1' : ''; b.disabled = true; } else if (b.dataset.wasOff !== undefined) { b.disabled = b.dataset.wasOff === '1'; delete b.dataset.wasOff; } }); };
+  F.drawerErr = (msg, sel) => { const d = openDrw(); if (!d) return false; let p = d.querySelector('.drwerr');
+    if (!p) { p = document.createElement('p'); p.className = 'drwerr'; p.id = 'drwerr' + Date.now().toString(36); p.setAttribute('role', 'alert'); const b = d.querySelector('.drw-b') || d; b.insertBefore(p, b.firstChild); }
+    p.textContent = msg; d.querySelectorAll('[aria-invalid]').forEach((e) => { e.removeAttribute('aria-invalid'); });
+    let f = sel ? d.querySelector(sel) : null;
+    if (!f) { const m = String(msg).toLowerCase(); const fs = [...d.querySelectorAll('input,select,textarea')].filter((e) => e.getClientRects().length && !e.readOnly);
+      const lab = (e) => ((e.id && d.querySelector('label[for="' + e.id + '"]')) || e.closest('.fl') || {}).textContent || e.placeholder || e.name || e.id || '';
+      f = fs.find((e) => /email/.test(m) && (e.type === 'email' || /email/i.test(lab(e)))) || fs.find((e) => { const w = lab(e).toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter((x) => x.length > 3); return w.some((x) => m.includes(x)); }) || null; }
+    if (f) { f.setAttribute('aria-invalid', 'true'); f.setAttribute('aria-describedby', p.id); f.focus({ preventScroll: false }); } else p.scrollIntoView({ block: 'nearest' });
+    return true; };
+  document.addEventListener('input', (ev) => { const t = ev.target; if (t && t.getAttribute && t.getAttribute('aria-invalid') === 'true' && t.closest('.drw')) t.removeAttribute('aria-invalid'); }, true);
+  // Run a save from a drawer: on success close() runs (the board closes the drawer and confirms); on failure the drawer stays as it is with the error shown in it
+  F.drawerSave = (promise, close, sel) => { F.drawerBusy(true); return Promise.resolve(promise).then((r) => { close(r); return r; }, (e) => { F.drawerBusy(false); if (!F.drawerErr((e && e.message) || 'Something went wrong. Try again.', sel)) throw e; }); };
+  // A confirmation that survives the reload a board does after saving ("Ticket #12 opened"): shown once on the next page load
+  F.flash = (m) => { try { sessionStorage.setItem('fs_bo_flash', JSON.stringify({ m: String(m || ''), at: Date.now() })); } catch (e) { /* storage off */ } };
+  setTimeout(() => { let x = null; try { x = JSON.parse(sessionStorage.getItem('fs_bo_flash') || 'null'); sessionStorage.removeItem('fs_bo_flash'); } catch (e) { x = null; } if (!x || !x.m || Date.now() - x.at > 20000) return;
+    const root = document.getElementById('fsbo'); const h = document.createElement('div'); h.className = 'fsbo fsflash' + (root && root.classList.contains('light') ? ' light' : ''); h.innerHTML = '<div class="toast" role="status"></div>'; h.firstChild.textContent = x.m; (root && root.parentNode ? root.parentNode : document.body).appendChild(h); setTimeout(() => h.remove(), 3200); }, 400);
   // A yes or no question in the same drawer
   F.confirm = (title, text, ok, dng) => F.form({ title, intro: text, ok: ok || 'Confirm', dng: !!dng }).then((v) => !!v);
   // Something to read or copy (a full address, a key shown once)
   F.show = (title, text, label, value) => F.form({ title, intro: text, fields: [{ k: 'v', label, value, type: 'copy' }], only: 'Done' });
+  // ---- Drawers behave as modal dialogs on every board: aria-modal, focus moves in when one opens, Tab stays inside, and focus goes back to what opened it on close.
+  // Boards redraw their whole page on each change, so the opener is remembered by its data-act / data-id and found again after the redraw.
+  (function () {
+    const FOC = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    let open = false; let opener = null; let last = null; let inside = null;
+    const sig = (el) => { if (!el || el === document.body) return null; const a = el.closest('[data-act],[data-gl],button,a,[tabindex]'); if (!a || a.closest('.drw')) return null; return { el: a, act: a.dataset.act, id: a.dataset.id, k: a.dataset.k, v: a.dataset.v }; };
+    document.addEventListener('focusin', (ev) => { const s2 = sig(ev.target); if (s2) last = s2; }, true);
+    document.addEventListener('pointerdown', (ev) => { const s2 = sig(ev.target); if (s2) last = s2; }, true);
+    const cur = () => { const ds = [...document.querySelectorAll('.drw')].filter((d) => d.getClientRects().length); return ds[ds.length - 1] || null; };
+    const vis = (d) => [...d.querySelectorAll(FOC)].filter((e) => e.getClientRects().length);
+    const back = () => { const o = opener; opener = null; if (!o) return; let el = o.el && o.el.isConnected ? o.el : null;
+      if (!el && o.act) { const q = '[data-act="' + o.act + '"]' + (o.id != null ? '[data-id="' + CSS.escape(o.id) + '"]' : '') + (o.k != null ? '[data-k="' + CSS.escape(o.k) + '"]' : '') + (o.v != null ? '[data-v="' + CSS.escape(o.v) + '"]' : ''); el = document.querySelector(q); }
+      if (el && el.getClientRects().length) { if (!el.matches(FOC) && !el.hasAttribute('tabindex')) el.tabIndex = -1; el.focus({ preventScroll: true }); } };
+    const check = () => { const d = cur();
+      if (!d) { if (open) { open = false; back(); } return; }
+      if (!d.getAttribute('role')) d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+      if (!d.hasAttribute('aria-label') && !d.hasAttribute('aria-labelledby')) { const h = d.querySelector('h2,h3'); if (h) d.setAttribute('aria-label', h.textContent.trim().slice(0, 80)); }
+      const first = !open; if (first) { open = true; opener = last; inside = null; }
+      if (d.contains(document.activeElement)) return;
+      if (!first && document.activeElement && document.activeElement !== document.body) return;
+      // the board redrew the drawer while someone was in it: put focus back on the same field
+      if (!first && inside) { const m = [...d.querySelectorAll(inside.tag)].find((e) => ['id', 'data-bind', 'data-key', 'data-k', 'name', 'data-act'].every((k) => (e.getAttribute(k) || '') === (inside[k] || ''))); if (m) { m.focus({ preventScroll: true }); try { if (m.setSelectionRange && /text|search|email|url|tel|password|number/.test(m.type || 'text')) m.setSelectionRange(m.value.length, m.value.length); } catch (e) { /* not text */ } return; } }
+      // on open, focus the drawer's heading (screen readers announce it; Tab then moves through the drawer); without one, its first control
+      const h = d.querySelector('.drw-h h2,.drw-h h3,h2,h3'); const f = vis(d)[0];
+      if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } else if (f) f.focus({ preventScroll: true }); else { d.tabIndex = -1; d.focus({ preventScroll: true }); } };
+    document.addEventListener('focusin', (ev) => { const t = ev.target; if (!t || !t.closest || !t.closest('.drw')) return; inside = { tag: t.tagName.toLowerCase() }; ['id', 'data-bind', 'data-key', 'data-k', 'name', 'data-act'].forEach((k) => { inside[k] = t.getAttribute(k) || ''; }); }, true);
+    // Clickable rows and tiles drawn as <tr>/<div> (Catalog tiles, Risk "Closest to a Limit", Insights rows…) can be reached with Tab and opened with Enter or Space
+    const KB = 'tr[data-act],div[data-act],li[data-act],span[data-act].lk,td[data-act]';
+    const kb = () => { document.querySelectorAll(KB).forEach((e) => { if (e.hasAttribute('tabindex') || /(^|\s)[\w-]*-bg(\s|$)/.test(e.className)) return; e.tabIndex = 0; if (!e.getAttribute('role')) e.setAttribute('role', 'button'); }); };
+    document.addEventListener('keydown', (ev) => { if (ev.key !== 'Enter' && ev.key !== ' ') return; const t = ev.target; if (!t || !t.matches || !t.matches(KB) || t !== document.activeElement) return; ev.preventDefault(); t.click(); }, true);
+    new MutationObserver(() => { check(); kb(); }).observe(document.documentElement, { childList: true, subtree: true });
+    document.addEventListener('keydown', (ev) => { if (ev.key !== 'Tab') return; const d = cur(); if (!d) return; const f = vis(d); if (!f.length) { ev.preventDefault(); return; }
+      const i = f.indexOf(document.activeElement);
+      if (i < 0) { ev.preventDefault(); f[ev.shiftKey ? f.length - 1 : 0].focus(); } else if (ev.shiftKey && i === 0) { ev.preventDefault(); f[f.length - 1].focus(); } else if (!ev.shiftKey && i === f.length - 1) { ev.preventDefault(); f[0].focus(); } }, true);
+  })();
   window.FSG = F;
 })();

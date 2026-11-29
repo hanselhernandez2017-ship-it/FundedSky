@@ -97,7 +97,9 @@ function newsWeek(list, now = new Date()) {
   const et = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' })); const y = et.getFullYear();
   const ds = (list || []).map((n) => { const m = /([A-Za-z]{3,})\s+(\d{1,2})\s*$/.exec(String((n && n[0]) || '')); if (!m) return null; const c = [y - 1, y, y + 1].map((yr) => new Date(`${m[1]} ${m[2]}, ${yr} 12:00:00`)).filter((d) => !isNaN(d)); return c.sort((a, b) => Math.abs(a - et) - Math.abs(b - et))[0] || null; }).filter(Boolean).sort((a, b) => a - b);
   if (!ds.length) return { week: '', from: '', to: '', stale: true, empty: true };
-  const mon = new Date(et.getFullYear(), et.getMonth(), et.getDate() - ((et.getDay() + 6) % 7)); const f = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  // From the Friday close (5:00 PM ET) through the weekend the trading week ahead is the one that counts, so last week's list is stale
+  const wkEnd = et.getDay() === 6 || et.getDay() === 0 || (et.getDay() === 5 && et.getHours() >= 17);
+  const mon = new Date(et.getFullYear(), et.getMonth(), et.getDate() - ((et.getDay() + 6) % 7) + (wkEnd ? 7 : 0)); const f = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   const m0 = new Date(ds[0].getFullYear(), ds[0].getMonth(), ds[0].getDate() - ((ds[0].getDay() + 6) % 7));
   return { week: f(m0), from: f(ds[0]), to: f(ds[ds.length - 1]), stale: ds[ds.length - 1] < mon, empty: false };
 }

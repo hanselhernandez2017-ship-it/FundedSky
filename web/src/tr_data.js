@@ -7,7 +7,8 @@
   const ADDONS = FS.ADDONS;
   const planOf = (id) => PLANS.find((p) => p.id === id) || { id, n: id, sizes: [], plats: [], addons: [], act: {} };
   const priceOf = (pid, size) => (planOf(pid).sizes.find((z) => z[0] === size) || [])[1] || 0;
-  const resetFee = (pid, size) => Math.round(priceOf(pid, size) * (RULE_ALL.resetPct || 55) / 100);
+  // the plan's own reset fee for the size (catalog), else the catalog's reset share of the price
+  const resetFee = (pid, size) => (planOf(pid).rst || {})[size] || Math.round(priceOf(pid, size) * (RULE_ALL.resetPct || 70) / 100);
   const actFee = (pid, size) => (planOf(pid).act || {})[size] || 0;
   const PROMOS = FS.PROMOS;
   const PROMO = PROMOS.find((p) => p.live) || null;
@@ -21,7 +22,7 @@
   const isoOf = (dt) => (dt instanceof Date ? dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0') : String(dt).slice(0, 10));
   // trades for a day (journal) or the latest for an account
   const tradesOn = (day, acct) => TRADES.filter((t) => t.day === isoOf(day) && (!acct || acct === 'all' || t.acct === acct));
-  const recentTrades = (acct, n) => TRADES.filter((t) => t.acct === acct).slice(-n).reverse();
+  const recentTrades = (acct, n) => TRADES.filter((t) => t.acct === acct && !t.old).slice(-n).reverse(); // t.old: a trade from before a reset (Journal only)
   const PAYOUTS = FS.PAYOUTS;
   const ORDERS = FS.ORDERS;
   const NOTES = FS.NOTES;

@@ -20,8 +20,17 @@ const app = express();
 // or anyone could choose their own address with that header. TRUST_PROXY (a hop count, or false) overrides this.
 const TP = String(process.env.TRUST_PROXY || '').trim();
 app.set('trust proxy', /^\d+$/.test(TP) ? +TP : TP === 'true' ? 1 : TP === 'false' ? false : TP ? TP : (process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID ? 1 : false));
+// Checking this setting (M6 in the Nov 29 security review): the staff network allowlist, the blocklist and every rate limit use
+// req.ip, so it must be the visitor's address and not a proxy's. Behind Railway alone, one trusted hop is right. If Cloudflare or
+// another CDN sits in front of Railway, req.ip becomes the CDN's address: then set TRUST_PROXY to the exact number of proxies in
+// front (for Railway plus Cloudflare, 2), and never higher, or anyone can choose their own address with X-Forwarded-For.
+// The first request after start-up in production logs req.ip next to the raw headers once, so the setting can be checked in the logs.
+let ipLogged = !(process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
+app.use((req, res, next) => { if (!ipLogged && req.path.startsWith('/api/')) { ipLogged = true; console.log(`[proxy check] trust proxy=${JSON.stringify(app.get('trust proxy'))} req.ip=${req.ip} x-forwarded-for=${JSON.stringify(req.get('x-forwarded-for') || '')} cf-connecting-ip=${JSON.stringify(req.get('cf-connecting-ip') || '')} peer=${req.socket && req.socket.remoteAddress}`); } next(); });
 app.disable('x-powered-by');
-app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin'); res.setHeader('X-Frame-Options', 'SAMEORIGIN'); next(); });
+// HTTPS sites tell browsers to keep using HTTPS for a year (this host only: subdomains served elsewhere are not affected)
+const HSTS = /^https:/.test(process.env.PUBLIC_URL || '');
+app.use((req, res, next) => { if (HSTS) res.setHeader('Strict-Transport-Security', 'max-age=31536000'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin'); res.setHeader('X-Frame-Options', 'SAMEORIGIN'); next(); });
 const raw = express.raw({ type: '*/*', limit: '1mb' });
 app.post(['/api/stripe/webhook', '/api/hooks/stripe'], raw, (req, res) => pay.webhook(req, res));
 app.post('/api/hooks/confirmo', raw, (req, res) => pay.confirmoHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
@@ -55,7 +64,8 @@ app.use((req, res, next) => {
 
 // Basic rate limit for auth endpoints
 const hits = new Map();
-const limit = (n, ms) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && process.env.NODE_ENV !== 'production') return next(); const k = req.ip + req.path; const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); h.push(now); hits.set(k, h); if (h.length > n) return res.status(429).json({ error: 'Too many tries. Wait a minute and try again.' }); next(); };
+// name: one shared count for a route whose path carries an id (/cert/:id), so walking through ids does not get a fresh limit each time
+const limit = (n, ms, name) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && process.env.NODE_ENV !== 'production') return next(); const k = req.ip + (name || req.path); const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); h.push(now); hits.set(k, h); if (h.length > n) return res.status(429).json({ error: 'Too many tries. Wait a minute and try again.' }); next(); };
 setInterval(() => hits.clear(), 10 * 60 * 1000).unref();
 
 const h = (fn) => async (req, res) => {
@@ -71,7 +81,12 @@ async function publicCatalog() { const c = await core.catalog(); const RR = requ
   // Effective rules per plan and size, the same numbers the rule engine uses for a new account
   const rules = {}; c.plans.filter((p) => p.active).forEach((p) => { rules[p.id] = {}; p.sizes.forEach((z) => { const inst = p.id === 'instant' || p.kind === 'funded'; const ev = RR.rulesFor(c, { plan: p.id, size: z.size, kind: inst ? 'funded' : 'evaluation', payout_count: 0 }); const fu = inst ? ev : RR.rulesFor(c, { plan: p.id, size: z.size, kind: 'funded', payout_count: 0 }); const ov = ((c.planRules || {})[p.id] || {})[z.size] || {};
     const sf = fu.splitFirst != null && fu.splitFirstCount ? [fu.splitFirst, fu.splitFirstCount, fu.splitLater] : inst && !ov.funded && ov.split == null ? [c.instantCommon.splitFirst, c.instantCommon.splitFirstCount, c.instantCommon.splitLater] : null;
-    rules[p.id][z.size] = { target: inst ? ev.goal : ev.target, dll: ev.dllOff ? 0 : ev.dll, dllOff: !!ev.dllOff || !ev.dll, dllMode: ev.dllMode, ddType: ev.ddType || 'eod', maxLoss: ev.maxLoss, contracts: ev.fullContracts || ev.contracts, minDays: ev.minDays || 0, consistency: ev.consOff ? null : ev.consistency, consOff: !!ev.consOff, split: fu.split, splitText: sf && sf[0] !== sf[2] ? `${sf[0]}% for the first ${sf[1]}, then ${sf[2]}%` : fu.split + '%', payoutMin: fu.payoutMin, winDayMin: fu.winDayMin }; }); });
+    rules[p.id][z.size] = { target: inst ? ev.goal : ev.target, dll: ev.dllOff ? 0 : ev.dll, dllOff: !!ev.dllOff || !ev.dll, dllMode: ev.dllMode, ddType: ev.ddType || 'eod', maxLoss: ev.maxLoss, contracts: ev.fullContracts || ev.contracts, minDays: ev.minDays || 0, consistency: ev.consOff ? null : ev.consistency, consOff: !!ev.consOff, split: fu.split, splitText: sf && sf[0] !== sf[2] ? `${sf[0]}% for the first ${sf[1]}, then ${sf[2]}%` : fu.split + '%', payoutMin: fu.payoutMin, winDayMin: fu.winDayMin,
+      // the news window on this phase (minutes, 0 = none), and the funded account's own rules (for an evaluation: the account you get after passing)
+      news: ev.news && ev.news.win ? ev.news.win : 0,
+      // conduct rules: short trades, flat by the close, inactivity
+      scalp: ev.scalp || null, closeAt: ev.closeAt, overnight: ev.overnight !== false, weekend: ev.weekend !== false, inactivity: ev.inactivity || null,
+      funded: { maxLoss: fu.maxLoss, ddType: fu.ddType || 'eod', dll: fu.dllOff ? 0 : fu.dll, dllOff: !!fu.dllOff || !fu.dll, contracts: fu.fullContracts || fu.contracts, half: !!fu.half, lockAt: fu.lockAt, winDays: fu.winDays, winDayMin: fu.winDayMin, consistency: fu.consOff ? null : fu.consistency, split: sf ? sf[2] : fu.split, splitFirst: sf ? sf[0] : fu.split, splitFirstCount: sf ? sf[1] : 0, capFirst: fu.capFirst, capLater: fu.capLater, lifetime: fu.lifetime === Infinity ? null : fu.lifetime, payoutMin: fu.payoutMin, buffer: fu.buffer != null ? fu.buffer : fu.cushion, reviewAfter: fu.reviewAfter, news: fu.news && fu.news.win ? fu.news.win : 0, inactivity: fu.inactivity } }; }); });
   const pubPlans = c.plans.filter((p) => p.active).map((p) => Object.assign({}, p, { sizes: p.sizes.map((z) => ({ size: z.size, price: core.priceOf(z), activation: z.activation, compare: z.compare && z.compare > core.priceOf(z) ? z.compare : undefined })), bundleOff: undefined }));
   return { rules, plans: pubPlans, evalRules: c.evalRules, evalCommon: c.evalCommon, fundedCommon: c.fundedCommon, fundedCaps: c.fundedCaps, instantRules: c.instantRules, instantCommon: c.instantCommon, instantCaps: c.instantCaps, addons: c.addons, resetPct: c.resetPct, bundles: c.bundles, promos: (c.promos || []).filter((p) => p.active && !(Number(p.total) === 1) && !p.once && !p.first && !String(p.countries || '').trim() && (!p.ends || p.ends >= new Date().toISOString().slice(0, 10))).map(({ code, name, pct, plans, starts, ends, desc }) => ({ code, name, pct, plans, starts, ends, desc })), payments: pay.mode(), packLadder: await require('./packs').publicLadder(), credits: await require('./packs').publicCredits() }; }
 app.get('/api/catalog', h(() => publicCatalog()));
@@ -111,7 +126,7 @@ app.post('/api/auth/resend', auth.needUser, limit(4, 60000), h((req) => auth.res
 app.post('/api/auth/email', auth.needUser, limit(4, 60000), h((req) => auth.changeEmail(req)));
 // The trader's own unused codes that work at checkout, for the one-tap chips under the code field (nothing when logged out or rewards are off)
 app.get('/api/checkout/codes', h(async (req) => ({ codes: req.user ? (await trader.myCodes(req.user.id, await flagOn('rewards'))).filter((c) => c.co && !c.used).map((c) => ({ code: c.code, label: c.label, kind: c.kind, pct: c.pct, size: c.kind === 'free_eval' ? c.size || 25000 : undefined })) : [] })));
-app.post('/api/cart/price', h(async (req) => { const out = await core.priceCart(req.body.items, { promo: req.body.promo, coupon: req.body.coupon, userId: req.user && req.user.id, ref: req.user ? null : await auth.refOf(auth.parseCookies(req.headers.cookie).fs_ref) });
+app.post('/api/cart/price', limit(60, 60000), h(async (req) => { const out = await core.priceCart(req.body.items, { promo: req.body.promo, coupon: req.body.coupon, userId: req.user && req.user.id, ref: req.user ? null : await auth.refOf(auth.parseCookies(req.headers.cookie).fs_ref) });
   // the same limits the order is checked against (blocked countries, caps), so checkout can say why before payment
   if (req.user) { try { await pay.checkLimits(req.user, out.items); } catch (e) { if (!e.status || e.status >= 500) throw e; out.blocked = e.message; } }
   // free packs earned by this cart: one summary line for every checkout step (display only; orders keep their own lines)
@@ -178,7 +193,7 @@ T.post('/payout-methods/:id/remove', h(async (req) => { const m = await ownMetho
 T.post('/notifications/read', h(async (req) => { if (req.body.all) await db.q('UPDATE notifications SET read=true WHERE user_id=$1', [req.user.id]); else await db.q('UPDATE notifications SET read=true WHERE user_id=$1 AND id=$2', [req.user.id, +req.body.id]); }));
 // Ticket ids are whole numbers; anything else is not a ticket
 T.use('/tickets/:id', (req, res, next) => (/^\d{1,9}$/.test(req.params.id) ? next() : res.status(404).json({ error: 'Ticket not found' })));
-T.post('/tickets', h(async (req) => {
+T.post('/tickets', limit(5, 10 * 60000), h(async (req) => { // each new ticket sends an email and a staff alert
   const SUP = require('./support');
   if (req.body.subject != null && typeof req.body.subject !== 'string') bad('Add a subject.'); const s = clean(req.body.subject, 160); if (!s) bad('Add a subject.');
   if (req.body.body != null && typeof req.body.body !== 'string') bad('Add a few details so we can help.'); const body = clean(req.body.body, 5000); if (!body) bad('Add a few details so we can help.');
@@ -186,7 +201,7 @@ T.post('/tickets', h(async (req) => {
   // The ticket and its first message are saved together, so a ticket can never exist without a message
   const t = await db.tx(async (c) => { const x = await c.one('INSERT INTO tickets(user_id,subject,category,channel) VALUES($1,$2,$3,$4) RETURNING id', [req.user.id, s, cat, 'Web']); const m = await c.one('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3) RETURNING id', [x.id, req.user.id, body]); await FILES.attach(c, req.user, x.id, m.id, FILES.fileIds(req.body)); return x; });
   const r = await SUP.onTraderMessage(t.id, body, { isNew: true }); const ss = await SUP.settings();
-  require('./mail').t('ticket', req.user.id, { ticket: t.id, subject: s, reply_time: r.afterHours ? (ss.ahText || SUP.replyText(ss)) : SUP.replyText(ss), url: require('./auth').BASE() + '/app#support?tkt=' + t.id });
+  require('./mail').t('ticket', req.user.id, { ticket: t.id, subject: s, reply_time: r.afterHours ? SUP.ahReply(ss) : SUP.replyText(ss), url: require('./auth').BASE() + '/app#support?tkt=' + t.id });
   I.alert('ticket', `:speech_balloon: New ticket #${t.id}${r.urgent ? ' (urgent)' : ''}: ${s}`);
   return { id: t.id };
 }));
@@ -218,7 +233,7 @@ T.post('/privacy-request', h(async (req) => {
   if (type === 'Stop Marketing') await db.q("UPDATE users SET settings = settings || $2::jsonb WHERE id=$1", [req.user.id, JSON.stringify({ nMkt: false, nNews: false })]);
   return { id, ticket: t.id };
 }));
-T.post('/articles/stat', h(async (req) => { await require('./support').articleStat(req.body.t, req.body.kind, req.user.id); }));
+T.post('/articles/stat', limit(30, 60000), h(async (req) => { await require('./support').articleStat(req.body.t, req.body.kind, req.user.id); }));
 const SETTING_KEYS = ['nEmail', 'nSms', 'nPush', 'nNews', 'nMkt', 'nComp', 'mfaPay', 'certFull']; // certFull: full name on certificates (Settings › Privacy)
 T.post('/settings', h(async (req) => { const o = {}; for (const k of SETTING_KEYS) if (k in req.body) o[k] = !!req.body[k]; await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [req.user.id, JSON.stringify(o)]); }));
 T.post('/profile', h(async (req) => { const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err); await db.q("UPDATE users SET phone=$2, settings=COALESCE(settings,'{}'::jsonb)||jsonb_build_object('phoneIso',$3::text) WHERE id=$1", [req.user.id, ph.phone, ph.iso]); return { ok: true, phone: ph.phone }; }));
@@ -305,11 +320,12 @@ const findCert = (id) => require('./certs').find(id);
 // Sharing a certificate earns 50 credits, at most once a week
 T.post('/certs/:id/share', h(async (req) => {
   const c = await findCert(req.params.id); if (!c || c.user !== req.user.id) bad('Certificate not found', 404);
-  const rev = ((await db.one("SELECT v FROM kv WHERE k='store.rewards.revoked'")) || {}).v || []; if (rev.includes(c.id)) bad('This certificate is no longer valid.');
+  const rev = ((await db.one("SELECT v FROM kv WHERE k='store.rewards.revoked'")) || {}).v || []; if (rev.includes(c.key)) bad('This certificate is no longer valid.');
+  await require('./certs').markShared(c.key); // the trader chose to share it: its plain ID keeps working too (server/certs.js)
   // the weekly check and the credits happen under a lock on the trader's row, so two taps at once pay once
   const paid = await db.tx(async (t) => { await t.one('SELECT id FROM users WHERE id=$1 FOR UPDATE', [req.user.id]);
     if (await t.one("SELECT 1 FROM points_log WHERE user_id=$1 AND label LIKE 'Shared certificate%' AND created_at > now() - interval '7 days'", [req.user.id])) return false;
-    await core.points(t, req.user.id, 50, 'Shared certificate ' + c.id); return true; });
+    await core.points(t, req.user.id, 50, 'Shared certificate ' + c.key); return true; });
   return { url: require('./auth').BASE() + '/cert/' + c.id, points: paid ? 50 : 0 };
 }));
 T.post('/kyc/sumsub', h((req) => flows.sumsubToken(req.user)));
@@ -401,7 +417,7 @@ app.get('/checkout/confirmed', themed('confirmed.html'));
 app.get('/checkout/credits', needPage(false), safe(async (req, res, next) => { if (!(await require('./packs').enabled())) return res.redirect('/app'); themed('credits.html')(req, res, next); }));
 app.get('/login', (req, res, next) => (req.user && !req.query.next ? res.redirect(auth.STAFF.includes(req.user.role) && req.query.admin ? '/admin' : '/app') : next()), themed('login.html'));
 app.get('/signup', (req, res) => themed('signup.html')(req, res));
-// Policy pages: the text published in Content > Website Pages, otherwise the built-in summary (FAQ has none: it is a 404 until one is published)
+// Policy pages: the text published in Content > Website Pages, otherwise the built-in summary (the FAQ has a built-in one too, in server/policy.js)
 const PO = require('./policy');
 const editable = (slug) => safe(async (req, res) => {
   const pg = ((await db.one("SELECT v FROM kv WHERE k='content.pages'").catch(() => null)) || {}).v || {}; const p = pg[slug]; res.setHeader('Vary', 'Cookie');
@@ -418,16 +434,27 @@ async function unsub(req, res) {
   res.setHeader('Vary', 'Cookie'); res.status(ok ? 200 : 400).send(`<!doctype html><html lang="en"${PO.light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Funded Sky: Email Preferences</title><style>${PO.VARS}body{margin:0;background:var(--bg);color:var(--hd);font:15px/1.55 "Mona Sans",system-ui,sans-serif}main{max-width:720px;margin:0 auto;padding:56px 24px}${PO.TOP_CSS}.c{max-width:440px;margin:28px 0 0;background:var(--cd);border:1px solid var(--ln);border-radius:12px;padding:32px}h1{margin:0 0 10px;font-size:24px}p{margin:0 0 14px;color:var(--tx)}a{color:var(--lk)}</style></head><body><main>${PO.TOP}<div class="c"><h1>${ok ? 'You Are Unsubscribed.' : 'This Link Is Not Valid.'}</h1><p>${ok ? 'You will not get offers or sales emails any more. Receipts, payout updates and security emails still come, because they are about your account.' : 'Open the latest email from us and use its link, or change your emails in Settings.'}</p><p><a href="/app#settings?tab=notif">Manage All Emails</a></p></div></main></body></html>`);
 }
 app.get('/unsubscribe', safe(unsub)); app.post('/unsubscribe', express.urlencoded({ extended: false }), safe(unsub));
+// Team invite for an existing trader account (auth.staffInviteSend): the link opens a page with an Accept button, so a mail
+// scanner that opens links cannot accept for the person. Pressing it gives the role.
+app.get('/staff-invite', (req, res) => { const t = String(req.query.token || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 100); res.setHeader('Cache-Control', 'no-store');
+  res.send(PO.page({ req, title: 'Join the Funded Sky Team', body: `<p>Press Accept to take the role you were invited to. You will be asked to sign in again and to set up two-step login for the back office.</p><form method="post" action="/staff-invite"><input type="hidden" name="token" value="${PO.esc(t)}"><p><button type="submit" style="font:inherit;font-weight:600;padding:10px 20px;border-radius:8px;cursor:pointer">Accept</button></p></form><p>If you did not expect this, close this page. Nothing changes.</p>` }).replace('<head>', '<head><meta name="robots" content="noindex">')); });
+app.post('/staff-invite', limit(10, 60000), express.urlencoded({ extended: false }), safe(async (req, res) => { const r = await auth.staffInviteAccept(req.body && req.body.token); res.setHeader('Cache-Control', 'no-store');
+  if (!r.err) await core.audit(r.user, 'staff.invite.accept', r.email, { role: r.role, by: r.by });
+  res.status(r.err ? 400 : 200).send(PO.page({ req, title: r.err ? 'Invitation Not Valid' : 'Welcome to the Team', body: r.err ? `<p>${PO.esc(r.err)}</p>` : `<p>You now have ${PO.esc(auth.ROLE_NAME[r.role] || r.role)} access. <a href="/login?next=/admin">Log in to the back office</a>.</p>` })); }));
 // Public certificate page: the real certificate, proof it is genuine, and ways to share or print it
-app.get('/cert/:id', (req, res, next) => require('./certs').page(req, res).catch(next));
+app.get('/cert/:id', limit(30, 60000, '/cert'), (req, res, next) => require('./certs').page(req, res).catch(next));
 app.get('/status', safe(async (req, res) => {
   const e = (x) => String(x || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const inc = (((await db.one("SELECT v FROM kv WHERE k='list.incidents'").catch(() => null)) || {}).v || []).filter((x) => x.pub !== false).slice(0, 10);
   const list = (await require('./integrations').list()).filter((x) => x.enabled);
   const open = inc.filter((x) => x.st !== 'resolved');
-  const rows = [['Website and Checkout', 'ok'], ['Trader Dashboard', 'ok']].concat(list.filter((x) => ['tailoredpay', 'stripe', 'confirmo', 'rise', 'sumsub', 'resend'].includes(x.id)).map((x) => [x.name, x.status === 'live' ? 'ok' : 'w']));
+  // traders see what a service does, not the vendor's name; services that are not set up yet ('off') are left out, and several payment providers make one row
+  const SVC = { tailoredpay: 'Payments', stripe: 'Payments', confirmo: 'Payments', rise: 'Payouts', sumsub: 'Identity Checks', resend: 'Email Delivery' };
+  const svc = {}; list.filter((x) => SVC[x.id] && x.status !== 'off').forEach((x) => { const n = SVC[x.id]; svc[n] = svc[n] === 'w' || x.status !== 'live' ? 'w' : 'ok'; });
+  const rows = [['Website and Checkout', 'ok'], ['Trader Dashboard', 'ok']].concat(Object.entries(svc));
+  const slow = rows.filter((r) => r[1] !== 'ok').map((r) => r[0]);
   res.setHeader('Vary', 'Cookie');
-  res.send(`<!doctype html><html lang="en"${PO.light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Funded Sky: System Status</title><meta http-equiv="refresh" content="60"><style>${PO.VARS}body{margin:0;background:var(--bg);color:var(--tx);font-family:"Mona Sans",system-ui;line-height:1.5}main{max-width:720px;margin:0 auto;padding:56px 24px}h1{color:var(--hd);font-size:28px;margin:28px 0 18px}${PO.TOP_CSS}.bar{padding:14px 18px;border-radius:12px;background:${open.length ? 'var(--wnb)' : 'var(--okb)'};color:${open.length ? 'var(--wn)' : 'var(--ok)'};font-weight:600;margin-bottom:22px}.r{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--ln)}.ok{color:var(--ok)}.w{color:var(--wn)}h2{color:var(--hd);font-size:17px;margin:30px 0 8px}.i{padding:12px 0;border-bottom:1px solid var(--ln)}.i b{color:var(--hd)}.n{color:var(--mu);font-size:13px}a{color:var(--lk)}</style></head><body><main>${PO.TOP}<h1>System Status</h1><div class="bar">${open.length ? e(open[0].t) : 'Everything is working'}</div>${rows.map(([n, st]) => `<div class="r"><span>${e(n)}</span><span class="${st}">${st === 'ok' ? 'Normal' : 'Slower than usual'}</span></div>`).join('')}<h2>Recent Incidents</h2>${inc.map((x) => `<div class="i"><b>${e(x.t)}</b> <span class="n">· ${x.st === 'resolved' ? 'Resolved' : 'Ongoing'} · ${e(new Date(x.at).toUTCString().slice(0, 22))} UTC</span>${(x.upd || []).slice(-1).map((u) => `<div class="n">${e(typeof u === 'string' ? u : u.text)}</div>`).join('')}</div>`).join('') || '<p class="n">No incidents reported.</p>'}</main></body></html>`);
+  res.send(`<!doctype html><html lang="en"${PO.light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Funded Sky: System Status</title><meta http-equiv="refresh" content="60"><style>${PO.VARS}body{margin:0;background:var(--bg);color:var(--tx);font-family:"Mona Sans",system-ui;line-height:1.5}main{max-width:720px;margin:0 auto;padding:56px 24px}h1{color:var(--hd);font-size:28px;margin:28px 0 18px}${PO.TOP_CSS}.bar{padding:14px 18px;border-radius:12px;background:${open.length || slow.length ? 'var(--wnb)' : 'var(--okb)'};color:${open.length || slow.length ? 'var(--wn)' : 'var(--ok)'};font-weight:600;margin-bottom:22px}.r{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--ln)}.ok{color:var(--ok)}.w{color:var(--wn)}h2{color:var(--hd);font-size:17px;margin:30px 0 8px}.i{padding:12px 0;border-bottom:1px solid var(--ln)}.i b{color:var(--hd)}.n{color:var(--mu);font-size:13px}a{color:var(--lk)}</style></head><body><main>${PO.TOP}<h1>System Status</h1><div class="bar">${open.length ? e(open[0].t) : slow.length ? e(slow.join(' and ') + (slow.length > 1 ? ' are' : ' is') + ' slower than usual. Everything else is working.') : 'Everything is working'}</div>${rows.map(([n, st]) => `<div class="r"><span>${e(n)}</span><span class="${st}">${st === 'ok' ? 'Normal' : 'Slower than usual'}</span></div>`).join('')}<h2>Recent Incidents</h2>${inc.map((x) => `<div class="i"><b>${e(x.t)}</b> <span class="n">· ${x.st === 'resolved' ? 'Resolved' : 'Ongoing'} · ${e(new Date(x.at).toUTCString().slice(0, 22))} UTC</span>${(x.upd || []).slice(-1).map((u) => `<div class="n">${e(typeof u === 'string' ? u : u.text)}</div>`).join('')}</div>`).join('') || '<p class="n">No incidents reported.</p>'}</main></body></html>`);
 }));
 app.get('/terms', editable('terms'));
 app.get('/privacy', editable('privacy'));
@@ -458,7 +485,8 @@ app.get('/leaderboard', async (req, res, next) => {
 // every public page that search engines may list (Back Office > Analytics > SEO can hide one)
 const SITE_PAGES = () => Object.keys(require('./seo').PAGES).filter((p) => (require('./seo').meta(p) || {}).index !== false && !['/login', '/signup', '/status'].includes(p));
 // Addresses use the host that was asked for (fundedsky.com), not PUBLIC_URL, so a crawler keeps them as the same site
-const siteOf = (req) => (/^[a-z0-9.-]+(:\d+)?$/i.test(req.get('host') || '') ? req.protocol + '://' + req.get('host').replace(/^www\./, '') : require('./auth').BASE());
+// (only one of our own hosts, server/seo.js ownHost: any other Host header gets PUBLIC_URL, so a cache cannot keep a stranger's host)
+const siteOf = (req) => (require('./seo').ownHost(req.get('host')) ? req.protocol + '://' + req.get('host').toLowerCase().replace(/^www\./, '') : require('./auth').BASE());
 app.get('/sitemap.xml', (req, res) => { const b = siteOf(req); res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + SITE_PAGES().map((p) => `<url><loc>${b}${p === '/' ? '/' : p}</loc></url>`).join('') + '</urlset>\n'); });
 app.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`User-agent: *\nDisallow: /app\nDisallow: /admin\nDisallow: /api/\nSitemap: ${siteOf(req)}/sitemap.xml\n`));
 app.get('/logout', safe(async (req, res) => { await auth.logout(req, res); const n = String(req.query.next || '/login'); res.redirect(/^\/(?![\/\\])/.test(n) && !/[\u0000-\u001f\\]/.test(n) ? n : '/login'); }));
@@ -469,7 +497,7 @@ app.get('/reset', needPage(false), (req, res, next) => themed('reset.html')(req,
 app.get('/app/packs', safe(async (req, res, next) => { if (!(await require('./packs').enabled())) return res.redirect('/app'); next(); }));
 app.get(['/app', '/app/*'], needPage(false), page('app.html'));
 app.get(['/admin', '/admin/*'], needPage(true), (req, res) => { const dc = /^Admin([A-Za-z]+?)(?:Light)?\.dc\.html$/.exec((req.params[0] || '').split('/')[0]); if (dc) return res.redirect('/admin/' + dc[1].toLowerCase()); const b = ((req.params[0] || 'home').split('/')[0] || 'home').replace(/[^a-z]/g, ''); const f = path.join(DIST, 'admin', b + '.html'); if (fs.existsSync(f)) return res.sendFile(f); res.redirect('/admin/home'); });
-app.use((req, res) => res.status(404).sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found')));
+app.use((req, res) => (req.path.startsWith('/api/') || req.path === '/api' ? res.status(404).json({ error: 'Not found' }) : res.status(404).sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found')))); // unknown API routes answer in JSON, like every other API error
 // Last stop for anything a page or middleware threw: a short answer with no stack trace, and a line in the log and in System Health for real faults
 app.use((err, req, res, next) => { const st = err && err.status >= 400 && err.status < 500 ? err.status : 500;
   if (st === 500) { console.error(req.method, req.path, err); db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', [req.method + ' ' + String(req.path).slice(0, 200), String((err && err.message) || err).slice(0, 500)]).catch(() => {}); }
@@ -484,8 +512,11 @@ migrate().then(async () => {
   // Accounts bought before rule snapshots existed keep the rules in force today from now on
   try { const cat = await core.catalog(true); const RR = require('./rules'); for (const a of await db.all('SELECT id, plan, size FROM accounts WHERE rs IS NULL')) await db.q('UPDATE accounts SET rs=$2 WHERE id=$1', [a.id, RR.snapshot(cat, a.plan, a.size)]); } catch (e) { console.error('rules backfill', e.message); }
   try { if (await require('./planmigr').run()) console.log('Catalog updated: full rule sets'); } catch (e) { console.error('plan update', e.message); }
+  try { if (await require('./plans2026').run()) console.log('Catalog updated: launch plans'); } catch (e) { console.error('launch plans update', e.message); }
   try { const n = await flows.taxEncryptOld(); if (n) console.log('Tax forms encrypted: ' + n); } catch (e) { console.error('tax form encryption', e.message); }
-  app.listen(PORT, () => console.log('Funded Sky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : ' (test payments)')));
+  // A missing SECRETS_KEY in production is logged loudly and kept in System Health's error list (integrations.js keyWarning)
+  if (I.keyWarning()) db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', ['startup', 'SECURITY: ' + I.keyWarning()]).catch(() => {});
+  app.listen(PORT, () => console.log('Funded Sky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
   sim.start(); require('./riskscan').start(); require('./automations').start();
 }).catch((e) => { console.error('Startup failed', e); process.exit(1); });
 module.exports = app;

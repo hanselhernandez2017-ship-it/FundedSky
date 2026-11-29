@@ -24,7 +24,7 @@ body{margin:0}
 .ap .pill.pri{background:var(--pri);color:var(--onpri);border-color:var(--pri)}
 .ap .pill.sm{height:28px;padding:0 10px;font-size:12px}
 .ap .pill[disabled]{opacity:.45;cursor:not-allowed}
-.ap .ni{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;justify-content:space-between;width:100%;height:36px;padding:0 12px;border-radius:8px;color:var(--mu);font-weight:500;font-size:13.5px}
+.ap .ni{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:36px;padding:0 12px;border-radius:8px;color:var(--mu);font-weight:500;font-size:13.5px}
 .ap .ni:hover{background:var(--p3);color:var(--tx)}
 .ap :focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 .ap .card{background:var(--p2);border:1px solid var(--ln);border-radius:12px}
@@ -86,6 +86,7 @@ body{margin:0}
 <div style="display: flex; flex-wrap: wrap; gap: 16px;">
 <div class="card" style="flex: 2 1 520px; min-width: 0; padding: 18px;">
 <div style="display: flex; justify-content: space-between; margin-bottom: 14px;"><b style="font-weight: 600;">Packs Opened per Day</b><span class="hint">{{ chartNote }}</span></div>
+<sc-if value="{{ chartEmpty }}"><p class="hint" style="margin: 0 0 8px;">No packs were opened in the last 30 days. Each day's paid and free packs show here once traders open some.</p></sc-if>
 <div style="display: flex; align-items: flex-end; gap: 4px; height: 180px;">
 <sc-for list="{{ chart }}" as="d" hint-placeholder-count="30"><div title="{{ d.t }}" style="flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; height: 100%;"><div style="height: {{ d.f }}; background: var(--ok); border-radius: 2px; opacity: .8;"></div><div style="height: {{ d.p }}; background: var(--sky); border-radius: 2px;"></div></div></sc-for>
 </div>
@@ -269,7 +270,7 @@ body{margin:0}
 class Component extends DCLogic {
   constructor(props) { super(props); this.state = { area: 'ov', d: null, cfg: null, dirty: false, edit: null, draft: null, busy: false, msg: '', saveErr: '', edErr: '', rf: 'all', tq: '', results: null, tr: null, grant: null, g: { credits: 2500, pack: '', qty: 1, card: '', reason: '' }, trMsg: '', trErr: '' }; }
   async componentDidMount() {
-    this._rs = () => { const m = window.innerWidth <= 860; if (m !== this._m) { this._m = m; this.forceUpdate(); } }; this._m = window.innerWidth <= 860; window.addEventListener('resize', this._rs);
+    this._rs = () => { const m = (window.innerWidth <= 860) + ':' + (window.innerWidth >= 1240); if (m !== this._m) { this._m = m; this.forceUpdate(); } }; this._m = (window.innerWidth <= 860) + ':' + (window.innerWidth >= 1240); window.addEventListener('resize', this._rs);
     const h = (location.hash || '').slice(1); if (['ov', 'packs', 'cards', 'credits', 'ladder', 'traders', 'act'].includes(h)) this.state.area = h;
     await this.load();
   }
@@ -311,7 +312,7 @@ class Component extends DCLogic {
     const ART = { takeoff: 'linear-gradient(160deg,#9BD3FF,#2B6CB0 48%,#0B2545)', climb: 'linear-gradient(160deg,#8FF0C8,#1D8F6A 50%,#06291F)', jet: 'linear-gradient(160deg,#C9B8FF,#5B3FC4 50%,#170C3A)', strato: 'linear-gradient(160deg,#FFE3A3,#C98A1B 50%,#3A2405)', orbit: 'linear-gradient(160deg,#F4F2F1,#9AA7B8 40%,#3B4452 75%,#14181F)' };
     const set = (o) => () => this.setState(o);
     const d = st.d; const cfg = st.cfg;
-    const base = { themeCls: light ? 'light' : '', desk: !mob, padX: mob ? '16px' : '28px', navMax: mob ? '100%' : '240px', navDir: mob ? 'row' : 'column', tileCols: mob ? 2 : 6, loading: !cfg, msg: st.msg, isOff: !!(d && d.cfg && !d.on) };
+    const base = { themeCls: light ? 'light' : '', desk: window.innerWidth >= 1240, padX: mob ? '16px' : '28px', navMax: mob ? '100%' : '240px', navDir: mob ? 'row' : 'column', tileCols: mob ? 2 : 6, loading: !cfg, msg: st.msg, isOff: !!(d && d.cfg && !d.on) };
     if (!cfg) return Object.assign(base, { topStats: [], areas: [], saleTxt: '…', saleBtn: '…', toggleSale: () => {}, saleBg: 'var(--p3)', saleFg: 'var(--mu)' });
     const per = cfg.rules.perDollar;
     const costOf = (r) => { const L = cfg.cards.filter((c) => c.active && c.r === r); return L.length ? L.reduce((s, c) => s + Number(c.cost || 0), 0) / L.length : 0; };
@@ -377,12 +378,12 @@ class Component extends DCLogic {
     const kindLbl = { bought: 'Bought credits', spent: 'Opened a pack', grant: 'Support grant', reward: 'Checkout reward', refund: 'Refund', card: 'Used a card' };
     const deEmpty = (s) => s || '';
     return Object.assign(base, {
-      topStats: [['Credits Sold (30d)', kusd(S.creditsSold30)], ['Packs Opened (30d)', n(S.opened30)], ['Cards Used (30d)', n(used30)], ['Credits Owed', kusd(S.outstanding * (S.boughtShare || 0) / per)]].map(([k, v], i) => ({ k, v, bl: i ? '1px solid var(--ln)' : '0' })),
+      topStats: [['Credits Sold (30d)', kusd(S.creditsSold30)], ['Packs Opened (30d)', n(S.opened30)], ['Cards Used (30d)', n(used30)], ['Credits Owed', `${n(S.outstanding)} · ≈${kusd(S.outstanding / per)}`]].map(([k, v], i) => ({ k, v, bl: i ? '1px solid var(--ln)' : '0' })),
       saleTxt: d.on ? 'Packs On' : 'Packs Off', saleBg: d.on ? 'var(--okt)' : 'var(--wat)', saleFg: d.on ? 'var(--ok)' : 'var(--wa)', saleBtn: d.on ? 'Switch Packs Off' : 'Switch Packs On', toggleSale: () => this.toggleOn(),
       areas: AREAS.map(([k, l, c]) => ({ label: l, n: c, cur: st.area === k ? 'page' : 'false', style: st.area === k ? 'background: var(--p3); color: var(--tx);' : (mob ? 'width: auto;' : ''), go: () => { history.replaceState(null, '', '#' + k); this.setState({ area: k, edit: null }); } })),
       vOv: st.area === 'ov', vPacks: st.area === 'packs', vCards: st.area === 'cards', vCredits: st.area === 'credits', vLadder: st.area === 'ladder', vTraders: st.area === 'traders', vAct: st.area === 'act',
       tiles: [['Credits Sold (30d)', usd(S.creditsSold30), `${n(S.creditsOrders30)} orders`, 'var(--mu)'], ['Packs Opened (30d)', n(S.opened30), 'Paid and free', 'var(--mu)'], ['Cards Issued (30d)', n(S.drawn30 + (S.granted30 || 0)), `${n(S.drawn30)} from packs${S.granted30 ? ' · ' + n(S.granted30) + ' granted' : ''}`, 'var(--mu)'], ['Cards Used (30d)', n(used30), S.drawn30 ? Math.round(used30 / S.drawn30 * 100) + '% of issued' : '—', 'var(--mu)'], ['Credits Outstanding', n(S.outstanding), 'Unspent: bought, granted and rewards', 'var(--mu)'], ['Owed as Stored Value', usd(Math.round(S.outstanding * (S.boughtShare || 0) / per)), `Bought share (${Math.round((S.boughtShare || 0) * 100)}%) at ${n(per)} credits per $1, estimated`, 'var(--wa)']].map(([k, v, dd, c]) => ({ k, v, d: dd, c })),
-      chartNote: 'Paid · Free (checkout and grants)', chart: days.map((x) => ({ p: (x.p / mx * 100) + '%', f: (x.f / mx * 100) + '%', t: `${x.key}: ${x.p} paid, ${x.f} free` })),
+      chartNote: 'Paid · Free (checkout and grants)', chartEmpty: days.every((x) => !x.p && !x.f), chart: days.map((x) => ({ p: (x.p / mx * 100) + '%', f: (x.f / mx * 100) + '%', t: `${x.key}: ${x.p} paid, ${x.f} free` })),
       fairNote: S.drawn30 ? `Rarity drawn from packs opened in the last 30 days vs the odds of those packs (${n(S.drawn30)} cards; granted cards are left out).` : 'Shows once packs are opened.',
       fair: d.fair.slice().reverse().map((f) => ({ r: f.r, c: RC[f.r], got: f.got.toFixed(2) + '%', exp: f.want.toFixed(2) + '%', w: Math.min(100, f.got * 1.8) + '%' })),
       perf: cfg.packs.map((p) => { const r = pp[p.id] || { sold: 0, free: 0, opened: 0, credits: 0 }; const rev = r.credits / per; const cost = r.opened * evPack(p.odds); const m = rev ? Math.round((1 - cost / rev) * 100) : 0; return { name: p.name, art: ART[p.id] || ART.orbit, price: n(p.price), sold: n(r.sold), free: n(r.free), opened: n(r.opened), rev: usd(Math.round(rev)), cost: usd(Math.round(cost)), margin: rev ? m + '%' : '—', mc: m > 30 ? 'var(--ok)' : m > 0 ? 'var(--wa)' : 'var(--no)' }; }),

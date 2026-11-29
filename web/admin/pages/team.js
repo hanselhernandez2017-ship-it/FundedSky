@@ -124,7 +124,7 @@ function startBoard(root) {
   const roleOf = (u) => RN[u.role] || u.role;
   const MEM = staff.map((u) => [F.full(u), u.email, roleOf(u), null, F.dayLabel(u.last_login), 'Password', u.id, u.status || 'active']);
   const INVS = F.st('team.invites', []);
-  const INV = INVS.map((x) => [x.email, RN[x.role] || x.role, x.byName, F.md(x.at), new Date(x.at) > new Date(Date.now() - 7 * 864e5) ? `${x.waiting === 'verify' ? 'Has an account, email not confirmed yet. ' : ''}Expires ${F.md(new Date(new Date(x.at).getTime() + 7 * 864e5))}` : 'Expired']);
+  const INV = INVS.map((x) => [x.email, RN[x.role] || x.role, x.byName, F.md(x.at), new Date(x.at) > new Date(Date.now() - 7 * 864e5) ? `${x.waiting === 'verify' ? 'Has an account, email not confirmed yet. ' : x.waiting === 'confirm' ? 'Has an account. Waiting for them to accept the link we emailed. ' : ''}Expires ${F.md(new Date(new Date(x.at).getTime() + 7 * 864e5))}` : 'Expired']);
   const BOARDS = ['Users', 'Risk', 'Finance', 'Platforms', 'Support', 'Emails', 'Analytics', 'Catalog', 'Affiliates', 'Compliance', 'Competitions', 'Rewards', 'Content', 'Settings', 'Team'];
   // E = edit, S = some actions (listed in the hint), V = view. Kept in step with the role checks in server/admin.js.
   const ROLES = { Admin: 'E'.repeat(15), Finance: 'SSEVSVEVSVVVVVS', Risk: 'EESSSVESVEVVVVS', Support: 'ESSSEEEVVSEEEVS' };
@@ -180,7 +180,7 @@ function startBoard(root) {
       case 'invite': S.drawer = { k: 'invite' }; return 1;
       case 'doInvite': { const e = ((root.querySelector('#ie') || {}).value || '').trim().toLowerCase(); if (!e.includes('@')) { toast('Enter an email address.'); return 0; } const role = root.querySelector('#ir').value;
         // The server looks the email up among all users. An account with a confirmed email gets the role now; anyone else gets a waiting invitation and the role when they confirm that email.
-        F.api('/staff/invite', { email: e, role }).then((r2) => { S.drawer = null; if (r2.granted) { reload(`${r2.name || e} now has ${RN[role]} access`)(); return; } location.hash = 'invites'; reload(r2.waiting === 'verify' ? 'Invitation saved. They get the role once they confirm this email.' : 'Invitation saved. Ask them to sign up with this email.')(); }).catch((er) => toast(er.message)); return 0; }
+        F.api('/staff/invite', { email: e, role }).then((r2) => { S.drawer = null; if (r2.granted) { reload(`${r2.name || e} now has ${RN[role]} access`)(); return; } location.hash = 'invites'; reload(r2.waiting === 'verify' ? 'Invitation saved. They get the role once they confirm this email.' : r2.waiting === 'confirm' ? 'Invitation sent. They get the role once they accept the link we emailed to this address.' : 'Invitation saved. Ask them to sign up with this email.')(); }).catch((er) => toast(er.message)); return 0; }
       case 'revoke': F.put('team.invites', INVS.filter((x, i) => i !== +k)).then(reload('Invitation cancelled')).catch((e) => toast(e.message)); return 0;
       case 'remove': if (!confirm('Remove back office access? They become a regular trader and are logged out.')) return 0; F.api('/staff/' + id + '/role', { role: 'trader' }).then(reload('Access removed')).catch((e) => toast(e.message)); return 0;
       case 'mfaReset': if (!confirm('Reset two-step login for this person? They are logged out and set it up again with their phone the next time they log in.')) return 0; F.api('/staff/' + id + '/mfa-reset', {}).then(reload('Two-step login reset. They set it up again at their next login.')).catch((e) => toast(e.message)); return 0;

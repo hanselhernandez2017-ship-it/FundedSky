@@ -122,8 +122,9 @@ async function deliver({ to, subject, body, html, template, from, status, uid, u
     const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: fromH, to: [to], subject, text: body, html: html || plainHtml(subject, body), tags: template ? [{ name: 'template', value: String(template).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 256) }] : undefined, headers: unsub ? { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined }) });
     const j = await r.json().catch(() => ({}));
     await db.q('UPDATE outbox SET status=$2, ext_id=$3 WHERE id=$1', [row.id, r.ok ? 'sent' : 'failed', j.id || null]);
-    if (!r.ok) console.error('resend', j.message || r.status);
-  } catch (e) { await db.q("UPDATE outbox SET status='failed' WHERE id=$1", [row.id]); }
+    // Each send records whether Resend took it (Health, Settings and the Emails board show a failing provider as failing), and a refusal keeps Resend's reason
+    if (!r.ok) { console.error('resend', j.message || r.status); const why = `Resend refused the message (${String(j.message || j.name || r.status).slice(0, 200)})`; await db.q("UPDATE outbox SET events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]).catch(() => {}); I.seen('resend', false, why); } else I.seen('resend', true);
+  } catch (e) { const why = `Could not reach Resend (${(e && e.cause && e.cause.code) || (e && e.name === 'TimeoutError' ? 'timed out' : (e && e.message) || 'no answer')})`; await db.q("UPDATE outbox SET status='failed', events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]); I.seen('resend', false, why); }
   return row.id;
 }
 function plainHtml(subject, body) {
@@ -141,6 +142,8 @@ const mins = (s) => { const [h, m] = String(s || '0:0').split(':').map(Number); 
 function quietNow(rules, country, d = new Date()) { if (!rules.quiet) return false; const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: TZ[country] || 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map((x) => [x.type, x.value]));
   const n = (+p.hour) * 60 + (+p.minute), a = mins(rules.qFrom), b = mins(rules.qTo); return a > b ? n >= a || n < b : n >= a && n < b; }
 const MK = Object.keys(DEFS.E).filter((k) => DEFS.E[k].mk);
+// Emails that prove who someone is or warn them about their account (the Security flow, the sign-up code and payout requests)
+const SECURE = new Set(['confirm', 'pwreset', 'pwchanged', 'newlogin', 'twofa', 'twofaoff', 'emailchg', 'delreq', 'export', 'payreq', 'staffinvite']);
 // Whether a trader's own switches, the caps and quiet hours let this email go now: 'send', 'skip' or 'hold'
 async function gate(e, key, u, C) {
   if (e.req || !u) return 'send';
@@ -170,10 +173,15 @@ async function sendT(key, to, vars = {}, opt = {}) {
   if (e.mk && u) { vars = Object.assign({ unsub: await unsubLink(u.id), prefs: require('./auth').BASE() + '/app#settings?tab=notif' }, vars); }
   const addr = String(to).toLowerCase(); const sup = C.supp.find((x) => String(x.a).toLowerCase() === addr);
   let status = null;
-  if (sup && (sup.k === 'Bounced' || e.mk)) status = 'suppressed';
+  // (security emails skip the suppression list too: Support can edit that list, and must not be able to silence a trader's alerts)
+  if (sup && (sup.k === 'Bounced' || e.mk) && !SECURE.has(key)) status = 'suppressed';
   if (e.mk && C.rules.pauseMk && !opt.force) return;
-  let dest = to; if (C.rules.test && !opt.force) { if (C.rules.testTo && /@/.test(C.rules.testTo) && !/\[/.test(C.rules.testTo)) dest = C.rules.testTo; else status = status || 'test'; }
+  // Test mode sends email to the test address instead of the trader. Security emails never go there: a code, a reset link or a
+  // sign-in alert belongs to the account's owner only, so they always go to the real address (or are only logged).
+  let dest = to; if (C.rules.test && !opt.force && !SECURE.has(key)) { if (C.rules.testTo && /@/.test(C.rules.testTo) && !/\[/.test(C.rules.testTo)) dest = C.rules.testTo; else status = status || 'test'; }
   const base = require('./auth').BASE(); const V = Object.assign({ url: base + '/dashboard' }, vars);
+  // a name typed by whoever signed up is shown only as a plain name (no links, at most 40 characters): util.safeName
+  if (V.first_name != null) V.first_name = require('./util').safeName(V.first_name) || 'there';
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (V[k] != null ? V[k] : ''));
   return deliver({ to: dest, subject: f(e.s), body: text(e, V), html: render(e, V, C.brand), template: key, from: DEFS.SENDERS[e.fr] || DEFS.SENDERS.hello, status, uid: opt.uid || (u && u.id), unsub: e.mk ? V.unsub : undefined });
 }

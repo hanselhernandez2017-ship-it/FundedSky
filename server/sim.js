@@ -185,12 +185,15 @@ function start() {
     const lastTick = await db.one("SELECT created_at, ok FROM jobs_log WHERE job='feed.tick' ORDER BY id DESC LIMIT 1"); const day = v[d] = v[d] || {}; const worse = (k, st) => { const o = { ok: 0, w: 1, d: 2 }; if (day[k] === undefined || o[st] > o[day[k]]) day[k] = st; };
     ['Website and Checkout', 'Trader Dashboard', 'Back Office', 'Public API'].forEach((k) => worse(k, 'ok')); // the feed only ticks while the market is open, so a quiet feed when it is closed is normal
     worse('Simulated Trade Feed', !marketOpen() || (lastTick && lastTick.ok && Date.now() - new Date(lastTick.created_at) < 5 * 60000) ? 'ok' : 'w');
-    list.filter((x) => x.enabled).forEach((x) => worse(x.name, x.status === 'live' ? 'ok' : x.lastError ? 'w' : 'ok'));
+    // A service whose real calls are failing counts as down that day; one switched on but never checked is not tracked
+    list.filter((x) => x.enabled).forEach((x) => { const st = x.status === 'live' ? 'ok' : x.status === 'error' ? 'd' : x.lastError ? 'w' : null; if (st) worse(x.name, st); });
     Object.keys(v).sort().slice(0, -90).forEach((k) => delete v[k]); await db.q("INSERT INTO kv(k,v) VALUES('store.health.days',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(v)]); } catch (e) { console.error('health day', e.message); } };
   setInterval(healthDay, 5 * 60000); setTimeout(healthDay, 15000);
   // Payout liability snapshot once a day (what funded traders could ask for right now), for Analytics
   const liabDay = async () => { try { const d = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const row = await db.one("SELECT v FROM kv WHERE k='store.analytics.liab'"); const L = (row && row.v) || []; if (L.length && L[L.length - 1].d === d) return;
     const cat = await core.catalog(); const R = require('./rules'); const acc = await db.all("SELECT * FROM accounts WHERE kind='funded' AND phase NOT IN ('breached','closed')"); let v = 0; for (const a of acc) { try { const q = R.payoutQuote ? R.payoutQuote(cat, a) : null; v += q ? q.max : Math.max(0, (Number(a.balance) - Number(a.start_bal)) * 0.9); } catch (e) { /* skip */ } }
+    // Same definition as the boards (web/admin/prelude.js F.liability): withdrawable now + payouts requested or approved and not yet paid
+    { const o = await db.one("SELECT COALESCE(sum(amount),0)::float s FROM payouts WHERE status IN ('requested','approved')"); v += Number((o && o.s) || 0); }
     L.push({ d, v: Math.round(v), n: acc.length }); await db.q("INSERT INTO kv(k,v) VALUES('store.analytics.liab',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [JSON.stringify(L.slice(-400))]); } catch (e) { console.error('liab', e.message); } };
   setInterval(liabDay, 60 * 60000); setTimeout(liabDay, 20000);
   setInterval(() => db.q("DELETE FROM jobs_log WHERE created_at < now() - interval '3 days'").catch(() => {}), 3600000);

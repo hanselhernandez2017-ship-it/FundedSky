@@ -1,5 +1,5 @@
 body{margin:0;background:#08080A}
-.rs{--bg:#08080A;--p1:#111113;--p2:#18181A;--ln:#26262A;--ln2:#1C1C20;--tx:#F4F2F1;--t2:#D4CFCD;--mu:#9C9693;--fa:#6E6A67;--sky:#7CC4FF;--skyt:rgba(124,196,255,.12);--ok:#5FD39B;--okt:rgba(95,211,155,.12);--no:#F2777F;--not:rgba(242,119,127,.12);--wa:#F2C46D;--wat:rgba(242,196,109,.12);
+.rs{--bg:#08080A;--p1:#111113;--p2:#18181A;--ln:#26262A;--ln2:#1C1C20;--tx:#F4F2F1;--t2:#D4CFCD;--mu:#9C9693;--fa:#8A8582;--sky:#7CC4FF;--skyt:rgba(124,196,255,.12);--ok:#5FD39B;--okt:rgba(95,211,155,.12);--no:#F2777F;--not:rgba(242,119,127,.12);--wa:#F2C46D;--wat:rgba(242,196,109,.12);
   min-height:100vh;background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,sans-serif;font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
 .rs *{box-sizing:border-box}
 .rs a{color:var(--sky);text-decoration:none}

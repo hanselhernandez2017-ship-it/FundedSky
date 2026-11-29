@@ -14,10 +14,12 @@ const identity = (user) => (user ? { id: String(user.id), sig: sigFor(user.id) }
 
 async function conf() { const c = await I.cfg('crisp'); return c && c.tokenId && c.tokenKey ? c : null; }
 async function call(c, method, path, body) {
-  const r = await fetch(API + c.websiteId + path, { method, headers: headers(c), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8000) });
+  // Every real call records whether Crisp answered (Health, Settings and the top-bar badge show it failing when it keeps failing)
+  let r; try { r = await fetch(API + c.websiteId + path, { method, headers: headers(c), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8000) }); }
+  catch (e0) { const why = `Could not reach Crisp (${(e0 && e0.cause && e0.cause.code) || (e0 && e0.name === 'TimeoutError' ? 'timed out' : (e0 && e0.message) || 'no answer')})`; I.seen('crisp', false, why); const e = new Error(why); e.status = 502; throw e; }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || j.error) { const e = new Error(r.status === 401 || r.status === 403 ? 'Crisp rejected the API token. Check it in Settings > Integrations > Crisp.' : 'Crisp did not accept the message (' + (j.reason || r.status) + ').'); e.status = 502; throw e; }
-  return j.data;
+  if (!r.ok || j.error) { const e = new Error(r.status === 401 || r.status === 403 ? 'Crisp rejected the API token. Check it in Settings > Integrations > Crisp.' : 'Crisp did not accept the message (' + (j.reason || r.status) + ').'); e.status = 502; I.seen('crisp', false, e.message); throw e; }
+  I.seen('crisp', true); return j.data;
 }
 const ready = async () => !!(await conf());
 
@@ -42,7 +44,9 @@ const subjectOf = (t) => { const s = String(t || '').replace(/\s+/g, ' ').trim()
 // Web hook from Crisp. Answer fast (Crisp waits about 2 seconds), then do the work.
 async function hook(req, res) {
   const c = await conf(); const key = String(req.query.key || '');
-  if (!c || key.length !== 32 || key !== I.crispHookKey()) return res.status(403).end();
+  const want = String(I.crispHookKey() || ''); // compared in constant time
+  const kb = Buffer.from(key), wb = Buffer.from(want);
+  if (!c || kb.length !== 32 || wb.length !== 32 || !require('crypto').timingSafeEqual(kb, wb)) return res.status(403).end();
   let ev; try { ev = JSON.parse(Buffer.isBuffer(req.body) ? req.body.toString('utf8') : JSON.stringify(req.body)); } catch (e) { return res.status(400).end(); }
   res.status(200).end();
   if (!ev || ev.website_id !== c.websiteId) return;

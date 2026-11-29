@@ -27,19 +27,19 @@
 <h3 class="h3">Payout Caps by Account Size</h3>
 <p class="sub">Each payout has a cap, and each account has a lifetime cap.</p>
 </div>
-<div class="segs" role="group" aria-label="Account type">
-<sc-for list="{{ s_payouts.capTabs }}" as="t" hint-placeholder-count="2">
+<div class="segs" role="group" aria-label="Plan">
+<sc-for list="{{ s_payouts.capTabs }}" as="t" hint-placeholder-count="3">
 <button type="button" class="{{ t.cls }}" aria-pressed="{{ t.on }}" onClick="{{ t.pick }}"><span class="bl">{{ t.label }}</span></button>
 </sc-for>
 </div>
 </div>
 <div class="cgrid" role="table" aria-label="Payout caps">
-<div class="crow chd" role="row"><span class="cc" role="columnheader">Account</span><span class="cc" role="columnheader">First Payout</span><span class="cc" role="columnheader">Later Payouts</span><span class="cc" role="columnheader">Lifetime</span></div>
+<div class="crow chd" role="row"><span class="cc" role="columnheader">Account</span><span class="cc" role="columnheader">Payouts 1–3</span><span class="cc" role="columnheader">After That</span><span class="cc" role="columnheader">Lifetime</span></div>
 <sc-for list="{{ s_payouts.caps }}" as="k" hint-placeholder-count="4">
 <div class="crow" role="row">
 <span class="cc csz" role="cell"><dc-import name="SizeBadge" size="{{ k.size }}" px="40" deco="true" hint-size="40px,40px"></dc-import><b class="szl"><span class="num">{{ k.label }}</span><span class="sza"> account</span></b></span>
-<span class="cc cv" role="cell"><span class="ml" aria-hidden="true">First</span><b class="num">${{ k.first }}</b></span>
-<span class="cc cv" role="cell"><span class="ml" aria-hidden="true">Later</span><b class="num">${{ k.later }}</b></span>
+<span class="cc cv" role="cell"><span class="ml" aria-hidden="true">1–3</span><b class="num">${{ k.first }}</b></span>
+<span class="cc cv" role="cell"><span class="ml" aria-hidden="true">After</span><b class="num">${{ k.later }}</b></span>
 <span class="cc clife cv" role="cell"><span class="ml" aria-hidden="true">Lifetime</span><b class="num">${{ k.life }}</b><i class="lbar" aria-hidden="true"><i style="width: {{ k.w }};"></i></i></span>
 </div>
 </sc-for>
@@ -78,9 +78,9 @@
 <div class="pan">
 <div class="{{ s_payouts.cert.cls }}">
 <div class="matte">
-<div class="cbox" data-art><div class="certi"><dc-import name="Certificate" kind="{{ s_payouts.cert.kind }}" tone="" what="$50K Prime Evaluation" amount="{{ s_payouts.cert.amount }}" size="$50K" hint-size="1000px,707px"></dc-import></div></div>
+<div class="cbox" data-art><div class="certi"><dc-import name="Certificate" kind="{{ s_payouts.cert.kind }}" tone="" what="{{ s_payouts.cert.what }}" amount="{{ s_payouts.cert.amount }}" size="$50K" hint-size="1000px,707px"></dc-import></div></div>
 </div>
-<sc-if value="{{ s_payouts.cert.notZoom }}" hint-placeholder-val="{{ true }}"><button type="button" class="zhit" aria-label="Enlarge certificate" onClick="{{ s_payouts.cert.toggle }}"></button></sc-if>
+<sc-if value="{{ s_payouts.cert.notZoom }}" hint-placeholder-val="{{ true }}"><button type="button" class="zhit" aria-label="Enlarge Certificate" onClick="{{ s_payouts.cert.toggle }}"></button></sc-if>
 </div>
 </div>
 <figcaption class="ccap"><span class="cct">Sample certificate</span><sc-if value="{{ s_payouts.cert.zoom }}" hint-placeholder-val="{{ false }}"><span class="cct zh">Swipe to see all of it</span></sc-if></figcaption>
@@ -151,7 +151,6 @@
 <b class="tot num">${{ s_payouts.calc.total }}</b>
 <div class="brk">
 <div class="bl2"><span class="bx">{{ s_payouts.calc.n }} orders × ${{ s_payouts.calc.avg }} × {{ s_payouts.calc.rate }}%</span><b class="num">${{ s_payouts.calc.comm }}</b></div>
-<sc-if value="{{ s_payouts.calc.hasBonus }}" hint-placeholder-val="{{ false }}"><div class="bl2"><span class="bx">Gold monthly bonus</span><b class="num">$250</b></div></sc-if>
 </div>
 <p class="fine">An estimate, not a promise. It uses ${{ s_payouts.calc.avg }} per order, the $50K Prime price today. Your real commission depends on what your buyers pay.</p>
 </div>

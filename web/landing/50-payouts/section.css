@@ -181,7 +181,7 @@
   .lp .x-payouts .bbar .url{transform:none;height:20px;padding:0 10px}
   .lp .x-payouts .caps{margin-top:64px;padding:20px 16px;border-radius:20px}
   .lp .x-payouts .caph{flex-direction:column;align-items:stretch;gap:16px;margin-bottom:18px}
-  .lp .x-payouts .segs{display:grid;grid-template-columns:1fr 1fr}
+  .lp .x-payouts .segs{display:grid;grid-template-columns:none;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column}
   .lp .x-payouts .ctabs{grid-template-columns:repeat(3,1fr)}
   .lp .x-payouts .seg{min-width:0;padding:0 8px}
   .lp .x-payouts .crow{grid-template-columns:1.25fr 1fr 1fr 1.1fr;gap:6px;padding:12px 10px}

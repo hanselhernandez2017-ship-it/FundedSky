@@ -133,7 +133,7 @@
    },
    {
     "t": "Passing and Getting Funded",
-    "x": "When the target, the minimum days and the consistency rule are all met, the account passes. You will get an email and a notification, and your account page will show the next step.\n\nNext you sign the Funded Trader Agreement in your dashboard. Some plans have a one-time activation fee at this point; the plan table in Resources shows which.\n\nYour funded account then opens with its own rules: a profit split, payout rules and a max loss floor that stops trailing just above your starting balance. Funded accounts are simulated too, and payouts are rewards for performance under those rules. Read the funded column of the rules table before you place your first funded trade."
+    "x": "When the target, the minimum days and the consistency rule are all met, the account passes. You will get an email and a notification, and your account page will show the next step.\n\nNext you sign the Funded Trader Agreement in your dashboard. The current plans have no activation fee. An account bought earlier with an activation fee shows it on its account page.\n\nYour funded account then opens with its own rules: a profit split, payout rules and a max loss floor that stops trailing just above your starting balance. Funded accounts are simulated too, and payouts are rewards for performance under those rules. Read the funded column of the rules table before you place your first funded trade."
    }
   ],
   "c2": [
@@ -164,8 +164,8 @@
     "x": "Payouts come from funded accounts. To request one you need a set number of winning days in the current payout cycle, and a minimum amount available. A winning day is a day with at least a minimum profit. The numbers for your plan are in the Payouts section of Resources, Rules.\n\nYour best day in the cycle must also be inside the consistency rule for payouts.\n\nYou do not need to work any of this out yourself. The account page shows each requirement with a check mark, and the Request button turns on when all of them are met."
    },
    {
-    "t": "The 90% Split and the Payout Threshold",
-    "x": "The profit split is the share of a withdrawal that you keep. It is 90% of every payout, on Instant accounts too. The split for your account is shown on the account page and in the payout window before you confirm.\n\nThere is a minimum payout, so small amounts cannot be requested one by one. There is also a cap per payout by account size, and a lifetime cap per account.\n\nRemember that a payout lowers your balance. After it is paid, your max loss floor can be no higher than your starting balance, so plan what you leave in the account."
+    "t": "The Profit Split and the Payout Threshold",
+    "x": "The profit split is the share of a withdrawal that you keep. It is 90% on every plan, Instant included. On the Prime Plan your first payout is 100% yours, then 90%. The split for your account is shown on the account page and in the payout window before you confirm.\n\nThere is a minimum payout, so small amounts cannot be requested one by one. There is also a cap per payout by account size, and a lifetime cap per account.\n\nRemember that a payout lowers your balance. After it is paid, your max loss floor can be no higher than your starting balance, so plan what you leave in the account."
    },
    {
     "t": "Rise or Crypto: Which to Choose",
@@ -237,7 +237,7 @@
   "c7": [
    {
     "t": "What the Rule Measures",
-    "x": "The consistency rule compares your best single day with your total profit. Your best day may only be a set share of the total.\n\nThere are two versions. One applies to passing an evaluation. The other applies to each funded payout cycle, and it is stricter. Instant accounts have their own share. The numbers for your plan are in the Consistency Rule rows in Resources, Rules.\n\nThe rule does not close an account. It only decides whether you can pass or request a payout yet. Your account page shows your best day and where you stand."
+    "x": "The consistency rule compares your best single day with your total profit. Your best day may only be a set share of the total.\n\nThere are two versions. One applies to passing an evaluation. The other applies to each funded payout cycle. The share depends on the plan, and Prime funded accounts have no consistency rule. The numbers for your plan are in the Consistency Rule rows in Resources, Rules.\n\nThe rule does not close an account. It only decides whether you can pass or request a payout yet. Your account page shows your best day and where you stand."
    },
    {
     "t": "A Worked Example",
@@ -406,7 +406,7 @@
  "earn": [
   [
    "Buy an Evaluation",
-   "1 credit per $1"
+   "5 credits per $1"
   ],
   [
    "Pass an Evaluation",
@@ -438,7 +438,7 @@
   [
    "Rules",
    "The Daily Loss Limit",
-   "If you lose more than your daily loss limit in one trading day, trading pauses until the next session opens at 6:00 PM ET. The account is not closed. The limit depends on your plan and size, and Instant accounts have their own limits. See Resources, Rules for every size, or the Rules tab of your account for yours. The trading day runs from 6:00 PM to 5:00 PM ET."
+   "Essential and Instant accounts have a daily loss limit; the Prime Plan has none. If you lose more than your daily loss limit in one trading day, trading pauses until the next session opens at 6:00 PM ET. The account is not closed. The limit depends on your plan and size. See Resources, Rules for every size, or the Rules tab of your account for yours. The trading day runs from 6:00 PM to 5:00 PM ET."
   ],
   [
    "Rules",
@@ -448,7 +448,7 @@
   [
    "Rules",
    "The Consistency Rule for Payouts",
-   "To pass an evaluation, your best day can be at most 50% of your total profit. For a funded payout, your best day in the cycle can be at most 40% of that cycle's profit (20% on Instant accounts). If one big day breaks the rule, keep trading: more profitable days bring the share down."
+   "To pass an evaluation, your best day can be at most 50% of your total profit on the Essential Plan, or 40% on the Prime Plan. For a funded payout, your best day in the cycle can be at most 40% of that cycle's profit on Essential and 20% on Instant. Prime funded accounts have no consistency rule. If one big day breaks the rule, keep trading: more profitable days bring the share down. The Rules tab of your account shows the share that applies to you."
   ],
   [
    "Rules",
@@ -458,7 +458,7 @@
   [
    "Payouts",
    "How and When You Get Paid",
-   "Funded accounts can request a payout after 5 winning days of $100 or more in the cycle, with at least $250 available. You keep 90% of every payout, on Instant accounts too. A small buffer stays in every funded account, and an Instant account must also reach its profit goal before the first payout. Each payout has a cap by size, and there is a lifetime cap per account. The Rules tab of your account shows each of these and where you are. Requests are reviewed in 1 to 2 business days, then sent by Rise or USDC."
+   "Funded accounts can request a payout after 5 winning days in the cycle, with at least $250 available. A winning day is a day that makes at least $100 to $250, depending on account size. You keep 90% of every payout on every plan, and 100% of your first payout on the Prime Plan. A small buffer stays in every funded account, and an Instant account must also reach its profit goal before the first payout. Each payout has a cap by size, and there is a lifetime cap per account. The Rules tab of your account shows each of these and where you are. Requests are reviewed in 1 to 2 business days, then sent by Rise or USDC."
   ],
   [
    "Payouts",

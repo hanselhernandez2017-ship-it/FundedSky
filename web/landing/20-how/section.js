@@ -29,26 +29,39 @@ function S_how(c) {
   const plats = c.platSet.length > 1 ? c.platSet.slice(0, -1).join(', ') + ' and ' + c.platSet[c.platSet.length - 1] : c.platSet.join('');
   const i = c.st.howTab || 0;
   const tv = how_TOUR[i] || how_TOUR[0];
+  // each evaluation plan's fastest pass, and the funded split (Prime's first payout can be higher)
+  const evs = c.evalPlans.map((p) => ({ p, d: Math.min(...p.sizes.map((z) => (c.R(p.id, z.size) || {}).minDays || c.EC.minDays)) }));
+  const minD = evs.length ? Math.min(...evs.map((x) => x.d)) : c.EC.minDays;
+  const evNames = evs.map((x) => x.p.short || x.p.name);
+  const evList = evNames.length > 1 ? evNames.slice(0, -1).join(', ') + ' and ' + evNames[evNames.length - 1] : evNames.join('');
+  const dayTxt = evs.length > 1 && evs.some((x) => x.d !== minD) ? evs.map((x, j) => x.d + (j ? '' : ' trading days') + ' on ' + (x.p.short || x.p.name)).join(' and ') : minD + ' trading days';
+  const fus = c.plans.flatMap((p) => p.sizes.map((z) => ((c.R(p.id, z.size) || {}).funded) || null)).filter(Boolean);
+  const split = fus.length ? Math.min(...fus.map((f) => f.split)) : c.FC.split;
+  const winDays = fus.length ? Math.max(...fus.map((f) => f.winDays || 0)) : c.FC.winDays;
+  const firstHi = c.plans.find((p) => p.sizes.some((z) => { const f = (c.R(p.id, z.size) || {}).funded; return f && f.splitFirst > f.split; }));
+  const firstTxt = firstHi ? ' On ' + (firstHi.short || firstHi.name) + ', your first payout is ' + Math.max(...firstHi.sizes.map((z) => c.R(firstHi.id, z.size).funded.splitFirst)) + '% yours.' : '';
+  const planList = c.plans.map((p) => p.short || p.name);
+  const planTxt = planList.length > 1 ? planList.slice(0, -1).join(', ') + ' or ' + planList[planList.length - 1] : planList.join('');
   const steps = [
     { n: '1', cls: 'st st1', t: 'Choose Your Account',
-      d: 'Pick Essential, Prime or Instant, choose a size and the platform you trade on. You pay once. There is no monthly subscription.',
+      d: 'Pick ' + planTxt + ', choose a size and the platform you trade on. You pay once. There is no monthly subscription.',
       img: c.img('s1'), alt: 'Choosing a plan and account size at checkout', skip: false,
       facts: [
         { v: '$' + c.K(minS) + '–$' + c.K(maxS), l: 'Account sizes' },
         { v: String(c.platSet.length), l: 'Platforms' }
       ] },
     { n: '2', cls: 'st st2', t: 'Pass, or Go Straight to Funded',
-      d: 'On Essential and Prime, hit the profit target in as few as ' + c.EC.minDays + ' trading days. Instant has no evaluation: you start on a funded account.',
+      d: 'On ' + evList + ', hit the profit target in as few as ' + dayTxt + '. Instant has no evaluation: you start on a funded account.',
       img: c.img('s2'), alt: 'An evaluation account with profit target, max loss room and trading days', skip: true,
       facts: [
-        { v: String(c.EC.minDays), l: 'Trading days to pass, at the fastest' },
+        { v: String(minD), l: 'Trading days to pass, at the fastest' },
         { v: '0', l: 'Evaluation days on Instant' }
       ] },
     { n: '3', cls: 'st st3', t: 'Get Paid',
-      d: 'Keep ' + c.FC.split + '% of your profit. Request a payout after ' + c.FC.winDays + ' winning days, and it is reviewed in 1 to 2 business days.',
+      d: 'Keep ' + split + '% of your profit.' + firstTxt + ' Request a payout after ' + winDays + ' winning days, and it is reviewed in 1 to 2 business days.',
       img: c.img('s3'), alt: 'A payout approved after review', skip: false,
       facts: [
-        { v: c.FC.split + '%', l: 'Profit split' },
+        { v: split + '%', l: 'Profit split' },
         { v: '1–2', l: 'Business days to review' }
       ] }
   ];

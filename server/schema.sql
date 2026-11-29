@@ -427,3 +427,41 @@ CREATE UNIQUE INDEX IF NOT EXISTS tickets_crisp ON tickets(crisp_session) WHERE 
 ALTER TABLE ticket_msgs ADD COLUMN IF NOT EXISTS ext_id TEXT;
 ALTER TABLE ticket_msgs ADD COLUMN IF NOT EXISTS ext_by TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS ticket_msgs_ext ON ticket_msgs(ticket_id, ext_id) WHERE ext_id IS NOT NULL;
+-- Journal history kept through resets: a reset moves the ended attempt's trades and days here (attempt 1 is the first try,
+-- attempt 2 the try after the first reset...). Only the Journal reads these; rules, payouts and the live account stats read
+-- trades and days, which hold the current attempt only.
+CREATE TABLE IF NOT EXISTS trades_reset (
+  id BIGINT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  attempt INTEGER NOT NULL,
+  ts TIMESTAMPTZ NOT NULL,
+  day DATE NOT NULL,
+  instrument TEXT NOT NULL,
+  side TEXT NOT NULL,
+  qty INTEGER NOT NULL,
+  pnl NUMERIC(12,2) NOT NULL,
+  hold_min INTEGER NOT NULL DEFAULT 0,
+  tag TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  archived_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS trades_reset_acct_day ON trades_reset(account_id, day);
+CREATE TABLE IF NOT EXISTS days_reset (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  attempt INTEGER NOT NULL,
+  day DATE NOT NULL,
+  pnl NUMERIC(12,2) NOT NULL DEFAULT 0,
+  n_trades INTEGER NOT NULL DEFAULT 0,
+  eod_balance NUMERIC(14,2) NOT NULL,
+  floor NUMERIC(14,2) NOT NULL,
+  closed BOOLEAN NOT NULL DEFAULT FALSE,
+  archived_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, attempt, day)
+);
+-- Security fixes (Nov 29): an email confirmation code is for the address it was sent to (tokens.email); two-step login keeps
+-- wrong codes per person in the database, so a new password login or a restart does not reset them (users.mfa_fails, mfa_locked_until).
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_fails INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_locked_until TIMESTAMPTZ;
+-- When an evaluation was last reset (core.resetAccount): its current attempt, and its line on the Combined Balance chart, start here
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS reset_at TIMESTAMPTZ;

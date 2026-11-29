@@ -1,3 +1,4 @@
+<sc-if value="{{ s_closing.hasTraders }}" hint-placeholder-val="{{ false }}">
 <section class="x-closing x-tr" id="traders" aria-labelledby="closing-tr-h">
   <div class="wrap">
     <div class="tr-head">
@@ -38,6 +39,8 @@
   </div>
 </section>
 
+</sc-if>
+
 <section class="x-closing x-faq" id="faq" aria-labelledby="closing-faq-h">
   <div class="wrap fq">
     <div class="fq-side">
@@ -54,7 +57,7 @@
           <b>Still Have a Question?</b>
           <p>Our support team answers every ticket, usually the same day.</p>
         </div>
-        <a class="btn help-btn" href="/app/support"><span class="bl">Contact Support</span></a>
+        <a class="btn help-btn" href="{{ s_closing.supHref }}" onClick="{{ s_closing.supGo }}"><span class="bl">Contact Support</span></a>
       </div>
     </div>
     <div class="acc">
@@ -83,7 +86,7 @@
     <p class="fin-p">From <span class="num">${{ s_closing.fromPrice }}</span>, one-time. Keep <span class="num">{{ s_closing.split }}%</span> of the profit.</p>
     <div class="fin-cta">
       <a class="btn pri fin-b" href="#plans"><span class="bl">Get Funded</span></a>
-      <a class="btn fin-b ghost" href="/login"><span class="bl">Log In</span></a>
+      <a class="btn fin-b ghost" href="{{ s_closing.acctHref }}"><span class="bl">{{ s_closing.acctLabel }}</span></a>
     </div>
     <ul class="fin-facts">
       <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span class="bl">One-time fee, no subscription</span></li>
@@ -108,14 +111,16 @@
           <h3>Trade</h3>
           <a href="#plans">Plans</a>
           <a href="#packs">Packs</a>
-          <a href="#rules">Rules</a>
+          <a href="/rules">Trading Rules</a>
           <a href="/checkout">Checkout</a>
+          <a href="/leaderboard">Leaderboard</a>
         </div>
         <div class="ft-col">
           <h3>Company</h3>
           <a href="/app/affiliates">Affiliates</a>
-          <a href="/app/support">Support</a>
-          <a href="/login">Log In</a>
+          <a href="/faq">Help Center</a>
+          <a href="/status">Status</a>
+          <a href="{{ s_closing.acctHref }}">{{ s_closing.acctLabel }}</a>
         </div>
         <div class="ft-col">
           <h3>Legal</h3>
@@ -126,8 +131,8 @@
       </nav>
     </div>
     <div class="ft-legal">
-      <span class="tbd">Placeholder</span>
-      <p>Legal disclaimer from counsel goes here: risk of loss in futures trading, the simulated nature of evaluation accounts, and company and regulatory details.</p>
+      <!-- Risk disclaimer: factual and neutral, in line with the legal line in our emails. Counsel should review this text before launch. -->
+      <p>All Funded Sky accounts trade in a simulated environment with simulated funds. Trading futures carries a high risk of loss, and past results do not guarantee future results. Nothing on this site is investment advice.</p>
     </div>
     <div class="ft-base">
       <span class="ft-copy">© {{ s_closing.year }} Funded Sky</span>

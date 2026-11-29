@@ -49,8 +49,9 @@ async function packsData() {
 
 async function affTiers() {
   const raw = ((await db.one("SELECT v FROM kv WHERE k='store.affiliates.tiers'")) || {}).v;
-  const T = raw && raw.length ? raw : [['Bronze', 'Starting tier', '10%', '5%', '$0'], ['Silver', '100+ sales in 90 days', '12%', '8%', '$0'], ['Gold', '250+ sales in 90 days', '15%', '10%', '$250 a month']];
-  return T.map((r) => [String(r[0]), String(r[1] || ''), pctOf(r[2]), pctOf(r[3]), pctOf(r[4]) > 0 ? String(r[4]) : '']);
+  const T = raw && raw.length ? raw : [['Bronze', 'Starting tier', '10%', '5%', '$0'], ['Silver', '100+ sales in 90 days', '12%', '8%', '$0'], ['Gold', '250+ sales in 90 days', '15%', '10%', '$0']];
+  // the fifth column (a tier bonus) is not sent: nothing pays one, so the page must not promise it
+  return T.map((r) => [String(r[0]), String(r[1] || ''), pctOf(r[2]), pctOf(r[3]), '']);
 }
 
 async function build(publicCatalog) {

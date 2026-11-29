@@ -7,11 +7,16 @@ const I = require('./integrations');
 const apiHost = (h) => String(h || 'https://us.i.posthog.com').replace(/\/$/, '').replace('.i.posthog.com', '.posthog.com');
 async function conf() { const c = await I.cfg('posthog'); return c && c.personalKey && /^\d+$/.test(String(c.projectId || '').trim()) ? c : null; }
 
+// Errors go back to the board as a clear message with 502 (PostHog unreachable or refusing) or 429 (rate limited), never a generic 500,
+// and every real call records whether PostHog answered, so Health, Settings and the top-bar badge show it failing (I.seen)
+const { HttpError } = require('./util');
 async function hogql(c, query) {
-  const r = await fetch(`${apiHost(c.host)}/api/projects/${String(c.projectId).trim()}/query/`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.personalKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ query: { kind: 'HogQLQuery', query }, name: 'fundedsky-backoffice' }), signal: AbortSignal.timeout(20000) });
+  let r;
+  try { r = await fetch(`${apiHost(c.host)}/api/projects/${String(c.projectId).trim()}/query/`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.personalKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ query: { kind: 'HogQLQuery', query }, name: 'fundedsky-backoffice' }), signal: AbortSignal.timeout(20000) }); }
+  catch (e) { const why = (e && e.cause && e.cause.code) || (e && e.name === 'TimeoutError' ? 'timed out' : (e && e.message) || 'no answer'); I.seen('posthog', false, `Could not reach PostHog (${why})`); throw new HttpError(502, "Can't reach PostHog right now, so live numbers are unavailable. They come back by themselves once PostHog answers."); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error(r.status === 401 || r.status === 403 ? 'PostHog rejected the personal API key. It needs the Query Read permission for this project.' : r.status === 429 ? 'PostHog is limiting requests right now. Live data comes back in a minute.' : (j.detail || 'PostHog query failed (' + r.status + ')')); e.status = r.status === 429 ? 429 : 502; throw e; }
-  return j.results || [];
+  if (!r.ok) { const msg = r.status === 401 || r.status === 403 ? 'PostHog rejected the personal API key. It needs the Query Read permission for this project.' : r.status === 429 ? 'PostHog is limiting requests right now. Live data comes back in a minute.' : (j.detail || 'PostHog query failed (' + r.status + ')'); if (r.status !== 429) I.seen('posthog', false, msg); throw new HttpError(r.status === 429 ? 429 : 502, msg); }
+  I.seen('posthog', true); return j.results || [];
 }
 
 // Midnight Eastern Time today, as the UTC time PostHog stores

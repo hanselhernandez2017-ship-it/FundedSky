@@ -1,5 +1,5 @@
 body{margin:0;background:#08080A}
-.fsbo{--bg:#08080A;--p1:#0D0D10;--p2:#111113;--p3:#18181A;--ln:#26262A;--ln2:#1C1C20;--tx:#F4F2F1;--t2:#D4CFCD;--mu:#9C9693;--fa:#6E6A67;--sky:#7CC4FF;--skyt:rgba(124,196,255,.14);--ok:#5FD39B;--okt:rgba(95,211,155,.14);--no:#F2777F;--not:rgba(242,119,127,.12);--wa:#F2C46D;--wat:rgba(242,196,109,.14);
+.fsbo{--bg:#08080A;--p1:#0D0D10;--p2:#111113;--p3:#18181A;--ln:#26262A;--ln2:#1C1C20;--tx:#F4F2F1;--t2:#D4CFCD;--mu:#9C9693;--fa:#8A8582;--sky:#7CC4FF;--skyt:rgba(124,196,255,.14);--ok:#5FD39B;--okt:rgba(95,211,155,.14);--no:#F2777F;--not:rgba(242,119,127,.12);--wa:#F2C46D;--wat:rgba(242,196,109,.14);
   background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,sans-serif;font-size:14px;line-height:1.45;min-height:100vh;display:flex;position:relative;-webkit-font-smoothing:antialiased}
 .fsbo *{box-sizing:border-box}
 .fsbo a{color:var(--sky);text-decoration:none}.fsbo a:hover{color:#A9D8FF}

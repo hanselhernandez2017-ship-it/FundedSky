@@ -15,11 +15,20 @@ async function sumsubToken(user) {
 }
 async function sumsubHook(req, res) {
   const c = await I.cfg('sumsub'); if (!c) return res.status(400).send('not configured');
+  // Only SHA-256 or SHA-512 (the sender cannot pick the weak SHA-1), compared in constant time
   const raw = req.body; const alg = String(req.headers['x-payload-digest-alg'] || 'HMAC_SHA256_HEX');
-  const h = alg === 'HMAC_SHA512_HEX' ? 'sha512' : alg === 'HMAC_SHA1_HEX' ? 'sha1' : 'sha256';
-  const exp = crypto.createHmac(h, c.webhookSecret || '').update(raw).digest('hex');
-  if (!c.webhookSecret || exp !== String(req.headers['x-payload-digest'] || '')) { await pay.hookLog('sumsub', 'bad signature', false, ''); return res.status(400).send('bad signature'); }
+  const h = alg === 'HMAC_SHA512_HEX' ? 'sha512' : alg === 'HMAC_SHA256_HEX' ? 'sha256' : null;
+  const got = String(req.headers['x-payload-digest'] || '').toLowerCase(); const exp = h && c.webhookSecret ? crypto.createHmac(h, c.webhookSecret).update(raw).digest('hex') : '';
+  if (!exp || got.length !== exp.length || !/^[a-f0-9]+$/.test(got) || !crypto.timingSafeEqual(Buffer.from(exp, 'hex'), Buffer.from(got, 'hex'))) { await pay.hookLog('sumsub', 'bad signature', false, ''); return res.status(400).send('bad signature'); }
   const ev = JSON.parse(raw.toString('utf8'));
+  // An old signed event sent again (a replay) must not change anyone's identity status: the same event is handled once, and events
+  // older than 7 days are ignored (Sumsub's createdAtMs, "2026-11-29 13:23:19.111" in UTC)
+  { const at = Date.parse(String(ev.createdAtMs || ev.createdAt || '').replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(String(ev.createdAtMs || ev.createdAt || '')) ? '' : 'Z'));
+    if (Number.isFinite(at) && Date.now() - at > 7 * 864e5) { await pay.hookLog('sumsub', 'old event ignored', false, ev.type || ''); return res.json({ ok: true, ignored: 'old' }); }
+    const dg = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 32);
+    const dup = await db.tx(async (t) => { await t.q("INSERT INTO kv(k,v) VALUES('hooks.seen.sumsub','[]'::jsonb) ON CONFLICT (k) DO NOTHING"); const r = await t.one("SELECT v FROM kv WHERE k='hooks.seen.sumsub' FOR UPDATE"); const list = Array.isArray(r && r.v) ? r.v : [];
+      if (list.includes(dg)) return true; await t.q("UPDATE kv SET v=$1, updated_at=now() WHERE k='hooks.seen.sumsub'", [JSON.stringify([dg].concat(list).slice(0, 1000))]); return false; });
+    if (dup) { await pay.hookLog('sumsub', 'repeat ignored', true, ev.type || ''); return res.json({ ok: true, ignored: 'repeat' }); } }
   const uid = parseInt(String(ev.externalUserId || '').replace(/^fs-/, ''), 10);
   if (uid) {
     if (ev.type === 'applicantReviewed') {
@@ -73,6 +82,13 @@ async function taxForm(user, body) {
   await db.q("UPDATE users SET tax_status='requested', tax_ref=$2 WHERE id=$1", [user.id, String(d.id || '')]);
   await core.audit(user.id, 'tax.request', user.tid, { formType });
   return { formType, url: null, emailed: true, id: d.id };
+}
+// Is a tax form needed before a payout? Only while the tax form provider (Track1099 / Avalara) is connected and Compliance has not
+// switched off "hold payouts without a form" (the same test staff approval uses, admin.js). Payout requests and the dashboard use it.
+async function taxRequired() {
+  if (!(await I.on('track1099'))) return false;
+  const st = ((await db.one("SELECT v FROM kv WHERE k='store.compliance.settings'")) || {}).v || {};
+  return st.holdNoForm !== false;
 }
 async function taxSync(user) {
   if (user.tax_status !== 'requested' || !user.tax_ref) return user.tax_status;
@@ -129,4 +145,4 @@ async function riseHook(req, res) {
   } catch (e) { await pay.hookLog('rise', 'bad signature', false, e.message); res.status(400).send('bad signature'); }
 }
 
-module.exports = { sumsubToken, sumsubHook, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };
+module.exports = { taxRequired, sumsubToken, sumsubHook, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };

@@ -111,7 +111,7 @@ class Component extends DCLogic {
     this.setState({ submitted: true });
     const v = this.renderVals(); if (!v.valid || this.state.busy) return;
     const st = this.state; this.setState({ busy: true, err: '' });
-    try { await DC.api('/api/auth/signup', { email: st.email.trim(), password: st.pw, first: st.first.trim(), last: st.last.trim(), country: (document.getElementById('country') || {}).value || st.country, phoneIso: (document.getElementById('dial') || {}).value || st.dial, phone: st.phone.trim(), offers: !!st.offers, ref: DC.qs('ref') || undefined }); const n = DC.qs('next'); location.href = '/verify-email' + (n ? '?next=' + encodeURIComponent(n) : ''); }
+    try { await DC.api('/api/auth/signup', { consent: !!st.agreed, email: st.email.trim(), password: st.pw, first: st.first.trim(), last: st.last.trim(), country: (document.getElementById('country') || {}).value || st.country, phoneIso: (document.getElementById('dial') || {}).value || st.dial, phone: st.phone.trim(), offers: !!st.offers, ref: DC.qs('ref') || undefined }); const n = DC.qs('next'); location.href = '/verify-email' + (n ? '?next=' + encodeURIComponent(n) : ''); }
     catch (e) { this.setState({ busy: false, err: e.message }); try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (x) { /* old browsers */ } }
   }
   renderVals() {

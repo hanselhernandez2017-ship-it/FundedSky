@@ -14,7 +14,7 @@
   "title": "Funded Sky admin: analytics"
  },
  "catalog": {
-  "boot": "startCatalog(root);",
+  "boot": "startCatalog(root); startGlobal(root, 'catalog');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],
@@ -84,7 +84,7 @@
   "title": "Funded Sky admin: home"
  },
  "insights": {
-  "boot": "startInsights(root);",
+  "boot": "startInsights(root); startGlobal(root, 'insights');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],

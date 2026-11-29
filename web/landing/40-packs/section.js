@@ -41,28 +41,34 @@ function S_packs(c) {
     const title = t.full ? 'One of Every Pack' : t.packs.length === 1 ? names[0] + ' Pack' : uniq.length === 1 ? t.packs.length + ' ' + names[0] + ' Packs' : names.join(' + ') + ' Packs';
     return { n: t.full ? t.n + '+' : String(t.n), title, sub: t.packs.length * 3 + ' free cards', tint: t.full ? '#7CC4FF' : packs_TINT[t.packs[0]], covers: t.packs.map((id, j, a) => { const o = j - (a.length - 1) / 2; return { id, st: '--o:' + o + ';--a:' + Math.abs(o) + ';z-index:' + (10 - Math.round(Math.abs(o) * 2)) }; }), cls: 'pk-tier' + (t.full ? ' full' : '') + ' n' + t.packs.length };
   });
-  const drops = ['c5', 'ucons', 'rreset', 'esplit', 'l50', 'm150'].map((id) => {
-    const cd = c.CARDS[id]; return { card: cd, r: cd.r, name: cd.name, col: packs_RC[c.RN.indexOf(cd.r)] };
-  });
+  // one card per rarity: the usual showcase card, else the first active card of that rarity
+  const SHOW = ['c5', 'ucons', 'rreset', 'esplit', 'l50', 'm150'];
+  const allCards = Object.keys(c.CARDS).map((k) => c.CARDS[k]);
+  const drops = c.RN.map((r, k) => (c.CARDS[SHOW[k]] && c.CARDS[SHOW[k]].r === r ? c.CARDS[SHOW[k]] : allCards.find((cd) => cd.r === r))).filter(Boolean).map((cd) => ({ card: cd, r: cd.r, name: cd.name, col: packs_RC[c.RN.indexOf(cd.r)] }));
+  const rarN = new Set(allCards.map((cd) => cd.r)).size;
+  const numW = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 
   const earn = [
-    { t: 'Purchases', s: c.CAT.credits.perDollar + ' credits for every $1 you spend', icon: 'M6 6h15l-1.5 8h-12zM6 6L5 3H2M9 20a1 1 0 1 0 0-.01M18 20a1 1 0 1 0 0-.01' },
+    { t: 'Purchases', s: c.n(c.earnRate) + ' credit' + (c.earnRate === 1 ? '' : 's') + ' for every $1 you spend', icon: 'M6 6h15l-1.5 8h-12zM6 6L5 3H2M9 20a1 1 0 1 0 0-.01M18 20a1 1 0 1 0 0-.01' },
     { t: 'Passing an Evaluation', s: 'Credits the day you pass', icon: 'M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z' },
     { t: 'Payouts', s: 'Credits every time you get paid', icon: 'M3 7h18v10H3zM12 12a2 2 0 1 0 0-.01M7 7V5h10v2' },
     { t: 'Referrals', s: 'Credits when someone you refer buys', icon: 'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 20a6 6 0 0 1 12 0M17 11a3 3 0 1 0 0-6M22 20a6 6 0 0 0-4-5.6' },
     { t: 'Courses', s: '100 credits for every course you finish', icon: 'M3 6l9-3 9 3-9 3zM7 8v5c0 1.7 2.2 3 5 3s5-1.3 5-3V8M21 6v6' }
   ];
-  const bundles = c.CAT.credits.bundles.map((b, i) => ({
-    cr: c.n(b.cr), usd: c.n(b.usd), bonus: b.bonus, hasBonus: b.bonus > 0, noBonus: !(b.bonus > 0),
-    badge: ['', '', 'Most Popular', 'Best Value'][i] || '', hasBadge: i === 2 || i === 3, cls: 'rw-bundle' + (i === 2 ? ' pop' : '') + (i === 3 ? ' best' : '')
-  }));
+  // badges as set in Back Office › Packs › credit bundles; "Best Value" gets the second highlight, any other badge the first
+  const bundles = c.CAT.credits.bundles.map((b) => {
+    const badge = String(b.badge || ''); const best = /best/i.test(badge);
+    return { cr: c.n(b.cr), usd: c.n(b.usd), bonus: b.bonus, hasBonus: b.bonus > 0, noBonus: !(b.bonus > 0),
+      badge, hasBadge: !!badge, cls: 'rw-bundle' + (badge ? (best ? ' best' : ' pop') : '') };
+  });
 
   return {
     tabs, odds, drawn, pk: { id: pk.id, name: pk.name, short: pk.short, price: c.n(pk.price), tag: pk.tag, g: pk.g },
     tint: packs_TINT[pk.id], stageCls: 'pk-stage is-' + phase,
     isIdle: phase === 'idle', isShake: phase === 'shake', showPack: phase !== 'open', isOpen: phase === 'open',
     openLabel: 'Open the ' + pk.name, openPack, again, ladder, drops,
-    earn, bundles, perDollar: c.CAT.credits.perDollar,
+    earn, bundles, perDollar: c.n(c.CAT.credits.perDollar),
+    cardsLine: 'There are ' + allCards.length + ' cards across ' + (numW[rarN] || rarN) + ' rarities. Here is one from each.',
     rwA: c.CARDS.rreset, rwB: c.CARDS.l50, rwC: c.CARDS.esplit
   };
 }

@@ -1,7 +1,7 @@
 const bcrypt = require('bcryptjs');
 const db = require('./db');
 const mail = require('./mail');
-const { rid, bad, clean, emailOk } = require('./util');
+const { rid, bad, clean, emailOk, nameOk } = require('./util');
 const COOKIE = 'fs_sess';
 const BASE = () => process.env.PUBLIC_URL || 'http://localhost:' + (process.env.PORT || 3000);
 
@@ -78,7 +78,12 @@ async function signup(req, res) {
   const cRow = require('./phone').DIAL.find((r) => r[0].toLowerCase() === clean(b.country, 60).toLowerCase()); const country = cRow ? cRow[0] : '';
   if (!emailOk(email)) bad('Enter a valid email address.');
   pwRule(pass);
+  // consent is required on every sign-up form (Terms, Privacy Policy, 18 or older): the forms send consent: true when the box is ticked
+  if (b.consent !== true) bad('Accept the Terms and Privacy Policy, and confirm you are 18 or older, to create an account.');
   if (!first || !last) bad('Enter your first and last name.');
+  // names go into the heading of the emails we send (including the code email to the address typed here), so only real names:
+  // letters, spaces, apostrophes, dots and hyphens, up to 40 characters, and nothing shaped like a link or an address
+  if (!nameOk(first) || !nameOk(last)) bad('Use only letters in your name (no links, emails or symbols), up to 40 characters each.');
   if (!country) bad('Choose your country of residence from the list.');
   const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err);
   const rc = await db.one("SELECT v FROM kv WHERE k='list.countries'"); if (rc && (rc.v || []).some((c) => c.blocked && String(c.name || '').trim().toLowerCase() === country.toLowerCase())) bad('Funded Sky is not available in ' + country + ' yet.');
@@ -91,7 +96,8 @@ async function signup(req, res) {
   const u = await db.one(`INSERT INTO users(tid,email,pass_hash,first,last,country,role,ref_code,referred_by,settings,agreements,phone) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
     ['T-' + n, email, await bcrypt.hash(pass, 10), first, last, country, role, 't' + n, ref,
       Object.assign({ nEmail: true, nSms: false, nPush: true, nNews: true, nMkt: req.body.offers === true, nComp: true, mfaPay: true, phoneIso: ph.iso }, (() => { try { const c = parseCookies(req.headers.cookie); const f = c.fs_src ? JSON.parse(c.fs_src) : null; const l = c.fs_lsrc ? JSON.parse(c.fs_lsrc) : null; return f || l ? { src: f || l, lsrc: l || f } : {}; } catch (e) { return {}; } })()),
-      { terms: new Date().toISOString(), privacy: new Date().toISOString(), risk: new Date().toISOString(), refund: new Date().toISOString() }, ph.phone]);
+      // only what the form showed and the trader accepted: the payment page also shows the Refund Policy (refund: true)
+      Object.assign({ terms: new Date().toISOString(), privacy: new Date().toISOString(), age18: new Date().toISOString() }, b.refund === true ? { refund: new Date().toISOString() } : {}), ph.phone]);
   require('./integrations').alert('user', `New sign-up: ${first} ${last} from ${country || 'unknown country'}`, { user: { id: u.tid, email: u.email, first: u.first, last: u.last, country: u.country || null }, referredBy: ref ? true : false, createdAt: u.created_at });
   await sendVerify(u);
   await startSession(req, res, u);
@@ -100,11 +106,13 @@ async function signup(req, res) {
 async function login(req, res) {
   const email = clean(req.body.email, 200).toLowerCase();
   const u = await db.one('SELECT * FROM users WHERE email=$1', [email]);
-  const M = require('./mfa'); const fails = loginFails.get(email) || 0;
-  if (fails >= 10) bad('Too many wrong tries. Wait 15 minutes or reset your password.', 429);
+  // Wrong passwords are counted per email and address (10 in 15 minutes), so someone else cannot lock a person out of their account
+  // just by typing wrong passwords for their email. A much higher count per email (50) still slows guessing from many addresses.
+  const M = require('./mfa'); const ipk = email + '|' + String(req.ip || ''); const fails = loginFails.get(ipk) || 0; const all = loginFails.get(email) || 0;
+  if (fails >= 10 || all >= 50) bad('Too many wrong tries. Wait 15 minutes or reset your password.', 429);
   const okPw = await bcrypt.compare(String(req.body.password || ''), u ? u.pass_hash : DUMMY_HASH);
-  if (!u || !okPw) { loginFails.set(email, fails + 1); setTimeout(() => { const v = loginFails.get(email); if (v) loginFails.set(email, v - 1); }, 15 * 60000).unref(); bad('That email and password do not match.', 401); }
-  loginFails.delete(email);
+  if (!u || !okPw) { for (const k of [ipk, email]) { loginFails.set(k, (loginFails.get(k) || 0) + 1); setTimeout(() => { const v = loginFails.get(k); if (v > 1) loginFails.set(k, v - 1); else loginFails.delete(k); }, 15 * 60000).unref(); } bad('That email and password do not match.', 401); }
+  loginFails.delete(ipk);
   if (u.status === 'banned') bad('This account is closed. Contact support.', 403);
   if (STAFF.includes(u.role) && u.status === 'suspended') bad('Your back office access is suspended. Ask an admin to turn it back on.', 403);
   if (u.status === 'suspended') bad(`This account is locked while our team reviews it. Reply to the email we sent you, or write to ${(await mail.cfg()).brand.support}.`, 403);
@@ -132,7 +140,7 @@ async function resetPassword(req, res) {
   await db.q('UPDATE users SET pass_hash=$2 WHERE id=$1', [t.user_id, await bcrypt.hash(pass, 10)]);
   await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='reset'", [t.user_id]);
   await db.q('DELETE FROM sessions WHERE user_id=$1', [t.user_id]);
-  const u = await db.one('SELECT * FROM users WHERE id=$1', [t.user_id]); loginFails.delete(String(u.email).toLowerCase());
+  const u = await db.one('SELECT * FROM users WHERE id=$1', [t.user_id]); { const em = String(u.email).toLowerCase(); for (const k of [...loginFails.keys()]) if (k === em || k.startsWith(em + '|')) loginFails.delete(k); }
   mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   if (u.status === 'banned' || u.status === 'suspended') return { ok: true, relogin: true };
   // Anyone with two-step login (staff, and traders who turned it on) logs in again with their code: a reset link alone never skips the code
@@ -140,12 +148,17 @@ async function resetPassword(req, res) {
   await startSession(req, res, u);
   return { ok: true };
 }
-async function sendVerify(u) {
-  const code = String(Math.floor(100000 + Math.random() * 900000));
-  await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='verify' AND used=false", [u.id]);
-  await db.q(`INSERT INTO tokens(token,user_id,kind,expires_at) VALUES($1,$2,'verify', now() + interval '30 minutes')`, ['V' + u.id + ':' + code, u.id]);
-  await mail.sendT('confirm', u.email, { first_name: u.first, code, url: `${BASE()}/verify-email?code=${code}` }, { uid: u.id });
+// The 6-digit email code is for one address: the token keeps the email it was sent to, and verifyEmail only accepts it while the
+// account still has that email. Changing the email (changeEmail) and confirming it lock the same user row, so they cannot interleave.
+async function issueVerify(c, u) {
+  const code = String(require('crypto').randomInt(100000, 1000000));
+  await c.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='verify' AND used=false", [u.id]);
+  await c.q(`INSERT INTO tokens(token,user_id,kind,expires_at,email) VALUES($1,$2,'verify', now() + interval '30 minutes', $3)
+    ON CONFLICT (token) DO UPDATE SET used=false, expires_at=now() + interval '30 minutes', email=$3, created_at=now()`, ['V' + u.id + ':' + code, u.id, String(u.email).toLowerCase()]);
+  return code;
 }
+const mailVerify = (u, code) => mail.sendT('confirm', u.email, { first_name: u.first, code, url: `${BASE()}/verify-email?code=${code}` }, { uid: u.id });
+async function sendVerify(u) { const code = await db.tx((c) => issueVerify(c, u)); await mailVerify(u, code); }
 // The staff role an email is entitled to (ADMIN_EMAILS or an unexpired Team invite). Used up when given.
 async function staffRoleFor(email) {
   email = String(email || '').toLowerCase();
@@ -156,16 +169,50 @@ async function staffRoleFor(email) {
   await db.q("UPDATE kv SET v=$1 WHERE k='store.team.invites'", [JSON.stringify(invs.filter((x) => x !== inv))]);
   return inv.role;
 }
+// Team invite for an address that already has a confirmed trader account. The account being "confirmed" is not enough on its own
+// (it may have been confirmed long ago, or for another reason), so the role waits until whoever reads that inbox now opens a fresh
+// link sent there after the invite and presses Accept. The link is for that account and that address only.
+const ROLE_NAME = { admin: 'Admin', support: 'Support', risk: 'Risk', finance: 'Finance' };
+async function staffInviteSend(u, role, byName) {
+  const t = rid(24);
+  await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='staffinv' AND used=false", [u.id]);
+  await db.q("INSERT INTO tokens(token,user_id,kind,expires_at,email) VALUES($1,$2,'staffinv', now() + interval '7 days', $3)", [t, u.id, String(u.email).toLowerCase()]);
+  await mail.send(u.email, 'Confirm your Funded Sky team access', `Hi ${u.first || 'there'},\n\n${byName || 'An admin'} invited this email address to the Funded Sky back office with the ${ROLE_NAME[role] || role} role.\n\nTo accept, open this link and press Accept (it works for 7 days):\n${BASE()}/staff-invite?token=${t}\n\nIf you did not expect this, ignore this email. Nothing changes unless you accept.\n\nFunded Sky`, 'staffinvite');
+}
+async function staffInviteAccept(token) {
+  return db.tx(async (c) => {
+    const t = await c.one("SELECT * FROM tokens WHERE token=$1 AND kind='staffinv' AND used=false AND expires_at > now() FOR UPDATE", [clean(token, 100)]);
+    if (!t) return { err: 'This invitation link has expired or was already used. Ask the admin who invited you to send it again.' };
+    const u = await c.one('SELECT id, email, verified, role FROM users WHERE id=$1 FOR UPDATE', [t.user_id]);
+    if (!u || !u.verified || String(u.email).toLowerCase() !== t.email) return { err: 'This invitation is for a different email address. Ask the admin who invited you to send it again.' };
+    const invs = ((await c.one("SELECT v FROM kv WHERE k='store.team.invites' FOR UPDATE")) || {}).v || [];
+    const inv = invs.find((x) => String(x.email).toLowerCase() === t.email && new Date(x.at) > new Date(Date.now() - 7 * 864e5));
+    if (!inv || !STAFF.includes(inv.role)) return { err: 'This invitation was withdrawn or has expired. Ask an admin to invite you again.' };
+    await c.q('UPDATE users SET role=$2 WHERE id=$1', [u.id, inv.role]); await c.q('DELETE FROM sessions WHERE user_id=$1', [u.id]);
+    await c.q('UPDATE tokens SET used=true WHERE token=$1', [t.token]);
+    await c.q("UPDATE kv SET v=$1, updated_at=now() WHERE k='store.team.invites'", [JSON.stringify(invs.filter((x) => x !== inv))]);
+    return { role: inv.role, user: u.id, by: inv.by, email: u.email };
+  });
+}
 async function verifyEmail(req) {
   if (!req.user) bad('Log in first, then enter your code.', 401);
   const code = clean(req.body.code, 10).replace(/\D/g, '');
-  const t = await db.one("SELECT * FROM tokens WHERE token=$1 AND kind='verify' AND used=false AND expires_at > now()", ['V' + req.user.id + ':' + code]);
-  if (!t) { if (require('./mfa').bump('v' + req.user.id) >= 6) await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='verify'", [req.user.id]); bad('That code is wrong or has expired. Send a new one.'); }
-  const was = await db.one('SELECT verified FROM users WHERE id=$1', [t.user_id]);
-  await db.q('UPDATE users SET verified=true WHERE id=$1', [t.user_id]);
-  await db.q('UPDATE tokens SET used=true WHERE token=$1', [t.token]);
-  if (was && !was.verified && req.user.role === 'trader') { const sr = await staffRoleFor(req.user.email); if (sr) await db.q('UPDATE users SET role=$2 WHERE id=$1', [t.user_id, sr]); }
-  if (was && !was.verified) mail.t('welcome', t.user_id, { url: BASE() + '/checkout' });
+  // One transaction with the user row locked: the code must be unused, unexpired and sent to the email the account has right now,
+  // and the account is marked confirmed for that same email
+  const r = await db.tx(async (c) => {
+    const u = await c.one('SELECT id, email, verified, role FROM users WHERE id=$1 FOR UPDATE', [req.user.id]);
+    const t = await c.one("SELECT * FROM tokens WHERE token=$1 AND kind='verify' AND used=false AND expires_at > now() FOR UPDATE", ['V' + req.user.id + ':' + code]);
+    if (!u || !t) return { wrong: true };
+    if (!t.email || t.email !== String(u.email).toLowerCase()) { await c.q('UPDATE tokens SET used=true WHERE token=$1', [t.token]); return t.email ? { other: true, email: u.email } : { wrong: true }; } // a code from before codes kept their address: send a new one
+    await c.q('UPDATE users SET verified=true WHERE id=$1 AND email=$2', [u.id, u.email]);
+    await c.q('UPDATE tokens SET used=true WHERE token=$1', [t.token]);
+    return { was: u.verified, email: u.email, role: u.role, id: u.id };
+  });
+  if (r.wrong) { if (require('./mfa').bump('v' + req.user.id) >= 6) await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='verify'", [req.user.id]); bad('That code is wrong or has expired. Send a new one.'); }
+  if (r.other) bad(`That code was sent to a different email address. Use the newest code we sent to ${r.email}, or send a new one.`);
+  // the staff role an address is entitled to is read for the address that was just confirmed
+  if (!r.was && r.role === 'trader') { const sr = await staffRoleFor(r.email); if (sr) await db.q('UPDATE users SET role=$2 WHERE id=$1 AND email=$3', [r.id, sr, r.email]); }
+  if (!r.was) mail.t('welcome', r.id, { url: BASE() + '/checkout' });
   return { ok: true };
 }
 async function resendVerify(req) {
@@ -181,8 +228,12 @@ async function changeEmail(req) {
   if (email === u.email) return resendVerify(req);
   if (await blockedReq(req, email)) bad('We could not use that email. Contact support if you think this is a mistake.');
   if (await db.one('SELECT 1 FROM users WHERE email=$1', [email])) bad('An account with this email already exists. Log in instead.');
-  const nu = await db.one('UPDATE users SET email=$2 WHERE id=$1 AND verified=false RETURNING *', [u.id, email]); if (!nu) bad('Your email is already confirmed.');
-  await sendVerify(nu); return { ok: true, email };
+  // the new email and its code are saved together with the user row locked, so a code being confirmed at the same moment waits
+  // and then finds it was for the old address
+  const nu = await db.tx(async (c) => { const x = await c.one('SELECT id FROM users WHERE id=$1 AND verified=false FOR UPDATE', [u.id]); if (!x) return null;
+    const row = await c.one('UPDATE users SET email=$2 WHERE id=$1 AND verified=false RETURNING *', [u.id, email]); return { row, code: await issueVerify(c, row) }; });
+  if (!nu) bad('Your email is already confirmed.');
+  await mailVerify(nu.row, nu.code); return { ok: true, email };
 }
 async function changePassword(req) {
   const u = await db.one('SELECT * FROM users WHERE id=$1', [req.user.id]);
@@ -195,4 +246,4 @@ async function changePassword(req) {
   mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   return { ok: true };
 }
-module.exports = { ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };
+module.exports = { staffInviteSend, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };

@@ -27,13 +27,32 @@ const reinstate = async (id) => {
     today_pnl = CASE WHEN today_date::text IN ($3, $4) THEN 0 ELSE today_pnl END, halted_today=false, breached_at=NULL WHERE id=$1`, [id, bal, a.bd || '', a.bdt || '']);
 };
 
+// Settings that make the site less safe, shown at the top of the Health board (and logged at start-up)
+function healthWarnings() { const out = []; const kw = I.keyWarning(); if (kw) out.push(kw);
+  if (!pay.enabled() && !pay.testAllowed()) out.push('No payment processor is connected and test payments are off, so checkout refuses every payment. Connect Stripe, TailoredPay or Confirmo in Settings > Integrations.');
+  if (pay.enabled() && pay.testAllowed() && (process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT)) out.push('ALLOW_TEST_PAYMENTS is on in production: if the payment processor is switched off, the 4242 test card would open real accounts.');
+  return out; }
 // Which staff roles may save each back-office setting (admins can save all of them)
 const STORE_ROLES = [
   [/^catalog\.draft$/, ['risk']], [/^support\.(agents|reviews)$/, []], [/^support\./, ['support']], [/^finance\.refunds$/, ['finance', 'support']], [/^finance\./, ['finance']],
   [/^affiliate\.payments$/, ['finance']], [/^(risk|fraud|compliance)\./, ['risk']], [/^disputes\./, ['finance', 'support']], [/^users\./, ['support', 'risk']],
-  [/^(emails|rewards|competitions)\./, ['support']], [/^analytics\./, ['support', 'risk', 'finance']], [/^health\./, ['support', 'risk', 'finance']]
+  // emails.rules holds test mode and its test address, which can send every email somewhere else: admins only
+  [/^emails\.rules$/, []], [/^(emails|rewards|competitions)\./, ['support']], [/^analytics\./, ['support', 'risk', 'finance']], [/^health\./, ['support', 'risk', 'finance']]
 ];
 const storeRoles = (k) => { const m = STORE_ROLES.find(([re]) => re.test(k)); return m ? m[1] : []; };
+// Settings that hold a role back: two-person approval limits and daily caps. Risk and Finance save their own settings, so they
+// may make these stricter, but only an admin may loosen them (raise a limit, turn a cap or a second approval off).
+// Each entry: the field, what loosening it means, and its effective strictness (a higher number is looser; a value the server
+// would not read as a number counts as loosest, since the checks then never trigger).
+const loose = (n) => (Number.isFinite(n) ? n : Infinity);
+const RESTRAINTS = {
+  'risk.settings': [['payoutTwo', 'raise the payout amount that needs two approvers', (v) => loose(Number(v || 5000))], ['dailyCap', 'raise or switch off the daily payout approval cap', (v) => { const n = Number(v == null ? 50000 : v); return n > 0 ? loose(n) : Infinity; }],
+    ['twoClose', 'switch off the second person for closing accounts', (v) => (v === false ? 1 : 0)], ['twoReinstate', 'switch off the second person for reinstating accounts', (v) => (v === false ? 1 : 0)]],
+  'finance.settings': [['twoAbove', 'raise the batch amount that needs a second person', (v) => loose(Number(v || 5000))], ['dailyCap', 'raise the daily sending limit', (v) => loose(Number(v || 50000))]]
+};
+const loosened = (k, before, after) => { for (const [f, what, eff] of RESTRAINTS[k] || []) if (eff((after || {})[f]) > eff((before || {})[f])) return what; return ''; };
+// Settings whose changes are kept in the audit log with the old and new values
+const AUDIT_FULL = ['emails.rules', 'risk.settings', 'finance.settings'];
 const LIST_ROLES = { announcements: ['support'], macros: ['support'], blocklist: ['risk', 'support'], countries: ['risk'], incidents: ['support', 'risk', 'finance'], affiliates: [], docs: ['support'], complaints: ['support', 'risk'] };
 // Spreadsheet apps run cells that start with = + - @ as formulas
 const cellSafe = (v) => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
@@ -91,9 +110,17 @@ async function priceApproval(user, cat) {
   return { needs: !!(on && sig !== liveSig), on, matches: cur && !!d.sig && d.sig === sig, approved: ok ? { by: ok.by, name: ok.name, at: ok.at } : null, authors,
     canApprove: canApprovePrice(user, live) && !authors.includes(user.id), approvers: (() => { const names = [...new Set(appr.filter((u) => !authors.includes(u.id)).map((u) => `${u.first} ${u.last || ''}`.trim()))]; return names; })() };
 }
+// The draft is shared by all staff. Each save carries the revision it started from (prevRev, or the rev inside a draft that was read and changed);
+// if someone else saved since, the save is refused (409) so a tab that is behind cannot overwrite newer edits. Drafts saved before revisions existed are not checked.
+async function draftRevOk(body) {
+  const prev = await kvGet('store.catalog.draft'); if (!prev || !prev.rev) return;
+  const sent = body && body.prevRev !== undefined ? body.prevRev : body && body.value && typeof body.value === 'object' ? body.value.rev : undefined;
+  if (sent !== prev.rev) bad('Someone else saved the catalog draft after this page loaded. Reload to see their changes before editing.', 409);
+}
 // Saving the Back Office draft: the server records who made each change and whose saves changed prices or rules (authors)
 async function stampDraft(user, v) {
   if (!v || typeof v !== 'object') return v;
+  v.rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); delete v.prevRev;
   const live = await core.catalog(true); const prev = await kvGet('store.catalog.draft'); const same = !!prev && prev.base === v.base;
   const prevSig = same ? prev.sig : catSig(live); const sig = v.cat ? catSig(v.cat) : same ? prev.sig || null : null; delete v.cat;
   const pc = new Map((((prev && prev.s) || {}).changes || []).map((c) => [c.id, c])); const name = `${user.first || ''} ${user.last || ''}`.trim() || 'Staff';
@@ -111,12 +138,12 @@ async function stampDraft(user, v) {
 async function ticketData() {
   const [rows, msgs] = await Promise.all([
     db.all('SELECT t.*, COALESCE(u.email, t.guest_email, \'\') AS email, COALESCE(u.first, t.guest_name, \'Visitor\') AS first, CASE WHEN u.id IS NULL THEN \'\' ELSE u.last END AS last, u.tid FROM tickets t LEFT JOIN users u ON u.id=t.user_id ORDER BY t.updated_at DESC LIMIT 1000'),
-      db.all('SELECT m.*, u.first AS afirst FROM ticket_msgs m LEFT JOIN users u ON u.id=m.author_id WHERE m.ticket_id IN (SELECT id FROM tickets ORDER BY updated_at DESC LIMIT 1000) ORDER BY m.created_at')
+      db.all('SELECT m.*, u.first AS afirst, u.last AS alast FROM ticket_msgs m LEFT JOIN users u ON u.id=m.author_id WHERE m.ticket_id IN (SELECT id FROM tickets ORDER BY updated_at DESC LIMIT 1000) ORDER BY m.created_at')
   ]);
   const TF = await require('./files').forTickets(rows.map((t) => t.id)); // attachment details per message (never the file bytes)
   const by = {}; msgs.forEach((m) => { (by[m.ticket_id] = by[m.ticket_id] || []).push(m); });
   const out = rows.map((t) => ({ id: t.id, user: t.user_id, tid: t.tid, name: `${t.first} ${t.last}`, email: t.email, subject: t.subject, category: t.category, channel: t.channel, status: t.status, priority: t.priority, created: t.created_at, updated: t.updated_at, assignee: t.assignee, review: t.review, rating: t.rating, rated: t.rated_at,
-    msgs: (by[t.id] || []).map((m) => ({ staff: m.staff, internal: m.internal, auto: !!(m.staff && !m.internal && m.author_id == null && !m.ext_by) || undefined, by: m.afirst || m.ext_by, body: m.body, at: m.created_at, files: TF[m.id] || undefined })) }));
+    msgs: (by[t.id] || []).map((m) => ({ staff: m.staff, internal: m.internal, auto: !!(m.staff && !m.internal && m.author_id == null && !m.ext_by) || undefined, by: (m.afirst ? `${m.afirst} ${m.alast || ''}`.trim() : '') || m.ext_by, body: m.body, at: m.created_at, files: TF[m.id] || undefined })) }));
   return { rows, out };
 }
 
@@ -143,7 +170,7 @@ function router(h) {
     const [accounts, orders, payouts, TD, outbox, auditRows, daily, notes] = await Promise.all([
       db.all(`SELECT a.*, u.email, u.first, u.last, u.tid FROM accounts a JOIN users u ON u.id=a.user_id WHERE a.id IN (SELECT id FROM accounts ORDER BY created_at DESC LIMIT $1) OR a.phase IN ('passed','review') OR a.id = ANY($2::text[]) OR a.user_id = ANY($3::int[])
         OR a.id IN (SELECT account_id FROM payouts WHERE status = ANY($4::text[]) OR code = ANY($5::text[])) ORDER BY a.created_at DESC`, [CAP.accounts, wantA, wantU, core.OPEN_PAY, wantP]),
-      db.all(`SELECT o.*, u.email, u.first, u.last, u.tid FROM orders o JOIN users u ON u.id=o.user_id WHERE o.id IN (SELECT id FROM orders ORDER BY created_at DESC LIMIT $1) OR o.code = ANY($2::text[]) OR o.user_id = ANY($3::int[]) OR o.meta ? 'chargeback' ORDER BY o.created_at DESC`, [CAP.orders, wantO, wantU]),
+      db.all(`SELECT o.*, u.email, u.first, u.last, u.tid FROM orders o JOIN users u ON u.id=o.user_id WHERE o.id IN (SELECT id FROM orders ORDER BY created_at DESC LIMIT $1) OR o.code = ANY($2::text[]) OR o.user_id = ANY($3::int[]) OR o.meta ? 'chargeback' OR (o.status='pending' AND o.meta ? 'payReview') ORDER BY o.created_at DESC`, [CAP.orders, wantO, wantU]),
       db.all(`SELECT p.*, u.email, u.first, u.last, u.tid, u.kyc_status, u.tax_status, u.rise_status, u.country FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.id IN (SELECT id FROM payouts ORDER BY requested_at DESC LIMIT $1) OR p.status = ANY($2::text[]) OR p.code = ANY($3::text[]) OR p.user_id = ANY($4::int[]) ORDER BY p.requested_at DESC`, [CAP.payouts, core.OPEN_PAY, wantP, wantU]),
       ticketData(),
       db.all('SELECT id,to_email,subject,template,status,created_at FROM outbox ORDER BY created_at DESC LIMIT 300'),
@@ -195,9 +222,10 @@ function router(h) {
       (SELECT count(*) FROM orders)::int orders, (SELECT count(*) FROM accounts)::int accounts, (SELECT count(*) FROM payouts)::int payouts, (SELECT count(*) FROM tickets)::int tickets,
       (SELECT count(*) FROM orders WHERE status='paid' AND paid_at >= ${T0})::int "paidToday", (SELECT COALESCE(sum(total),0)::float FROM orders WHERE status='paid' AND paid_at >= ${T0}) "revToday",
       (SELECT COALESCE(sum(total),0)::float FROM orders WHERE status='paid' AND paid_at >= ${T0} - interval '29 days') "rev30", (SELECT count(*) FROM orders WHERE status='paid' AND paid_at >= ${T0} - interval '29 days')::int "paid30", (SELECT COALESCE(sum(total),0)::float FROM orders WHERE status='paid' AND paid_at >= ${T0} - interval '59 days' AND paid_at < ${T0} - interval '29 days') "revPrev30",
+      (SELECT COALESCE(sum(total),0)::float FROM orders WHERE status='paid' AND paid_at >= ${T0} - interval '89 days') "rev90", (SELECT COALESCE(sum(total),0)::float FROM orders WHERE status='paid' AND paid_at >= ${T0} - interval '364 days') "rev365",
       (SELECT count(*) FROM accounts WHERE kind='funded' AND phase IN ('active','review'))::int "fundedLive", (SELECT count(*) FROM accounts WHERE kind='funded' AND phase IN ('active','review') AND balance > start_bal)::int "fundedProfit",
       (SELECT count(*) FROM accounts WHERE kind='evaluation' AND phase='active')::int "evalLive", (SELECT count(*) FROM accounts WHERE phase='passed')::int "passedWaiting",
-      (SELECT count(*) FROM users WHERE kyc_status='submitted')::int "kycQueue", (SELECT count(*) FROM tickets WHERE status='open')::int "openTickets",
+      (SELECT count(*) FROM users WHERE kyc_status='submitted')::int "kycQueue", (SELECT count(*) FROM tickets WHERE status <> 'solved')::int "openTickets", (SELECT count(*) FROM outbox WHERE status='failed' AND created_at > now() - interval '24 hours')::int "mailFailed24", (SELECT count(*) FROM outbox WHERE status IN ('sent','delivered','opened','clicked','bounced','complaint') AND created_at > now() - interval '24 hours')::int "mailSent24",
       (SELECT count(*) FROM payouts WHERE status='requested')::int "toReview", (SELECT count(*) FROM payouts WHERE status='approved')::int "toSend"`);
     counts.loaded = { users: users.length, orders: orders.length, accounts: accounts.length, payouts: payouts.length }; counts.cap = CAP;
     counts.capped = { users: counts.users > users.length, orders: counts.orders > orders.length, accounts: counts.accounts > accounts.length, payouts: counts.payouts > payouts.length, emails: counts.emails > outbox.length };
@@ -207,7 +235,7 @@ function router(h) {
       now: new Date().toISOString(), today: tradeDate(), payments: pay.mode(), catalog: cat,
       users: users.map((u) => ({ ...u, demo: /@demo\.fundedsky\.test$/.test(u.email), kyc: u.kyc && u.kyc.name ? { name: u.kyc.name, dob: u.kyc.dob, country: u.kyc.country, idType: u.kyc.idType, idLast4: u.kyc.idLast4, at: u.kyc.at } : null })),
       accounts: acctOut,
-      orders: orders.map((o) => ({ id: o.id, code: o.code, user: o.user_id, tid: o.tid, name: `${o.first} ${o.last}`, email: o.email, kind: o.kind, lines: o.lines, items: o.items, subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), refundAmt: o.status === 'refunded' && o.meta && o.meta.refundAmount != null ? Number(o.meta.refundAmount) : undefined, refundPart: (o.meta && o.meta.refundCredits && o.meta.refundCredits.note) || undefined, promo: o.promo, status: o.status, method: o.pay_method, provider: o.provider, created: o.created_at, paid: o.paid_at, refunded: o.refunded_at, accounts: (o.meta && o.meta.accounts) || [], account: o.meta && o.meta.account, chargeback: (o.meta && o.meta.chargeback) || null, dispute: (o.meta && o.meta.dispute) || null, refundNote: (o.meta && o.meta.refundNote) || '', refundReason: (o.meta && o.meta.refundReason) || '', refundTook: (o.meta && o.meta.refundTook) || '', aff: (affB.ord[o.code] || {}).aff || null, com: (affB.ord[o.code] || {}).com || 0 })),
+      orders: orders.map((o) => ({ id: o.id, code: o.code, user: o.user_id, tid: o.tid, name: `${o.first} ${o.last}`, email: o.email, kind: o.kind, lines: o.lines, items: o.items, subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), refundAmt: o.status === 'refunded' && o.meta && o.meta.refundAmount != null ? Number(o.meta.refundAmount) : undefined, refundPart: (o.meta && o.meta.refundCredits && o.meta.refundCredits.note) || undefined, promo: o.promo, status: o.status, method: o.pay_method, provider: o.provider, created: o.created_at, paid: o.paid_at, refunded: o.refunded_at, accounts: (o.meta && o.meta.accounts) || [], account: o.meta && o.meta.account, chargeback: (o.meta && o.meta.chargeback) || null, payReview: (o.status === 'pending' && o.meta && o.meta.payReview) || null, dispute: (o.meta && o.meta.dispute) || null, refundNote: (o.meta && o.meta.refundNote) || '', refundReason: (o.meta && o.meta.refundReason) || '', refundTook: (o.meta && o.meta.refundTook) || '', aff: (affB.ord[o.code] || {}).aff || null, com: (affB.ord[o.code] || {}).com || 0 })),
       aff: { sum: affB.sum, self: affB.self, owed: affB.owed },
       payouts: payouts.map((p) => ({ code: p.code, account: p.account_id, user: p.user_id, tid: p.tid, name: `${p.first} ${p.last}`, email: p.email, country: p.country, kyc: p.kyc_status, tax: p.tax_status, rise: p.rise_status, tx: p.tx_hash, ref: p.provider_ref, hasDest: !!p.dest, tries: p.tries || 0, failedAt: p.failed_at, approvers: (p.approvers || []).map((x) => ({ id: x.id, name: x.name, note: x.note })), number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), method: p.method, rail: p.rail, status: p.status, batch: p.batch, note: p.note, reviewer: p.reviewed_by, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at })),
       tickets: TD.out,
@@ -231,7 +259,13 @@ function router(h) {
     if (b.status !== undefined) { need(req.user, 'support', 'risk'); if (!['active', 'suspended', 'banned'].includes(b.status)) bad('Unknown status'); vals.push(b.status); sets.push('status=$' + vals.length); if (b.status === 'banned' || b.status === 'suspended') await db.q('DELETE FROM sessions WHERE user_id=$1', [u.id]); }
     if (b.kyc_status !== undefined) { need(req.user, 'risk', 'support'); if (!['none', 'submitted', 'verified', 'rejected'].includes(b.kyc_status)) bad('Unknown status'); vals.push(b.kyc_status); sets.push('kyc_status=$' + vals.length); }
     if (b.points !== undefined) { need(req.user, 'support'); const d = Number(b.points); const why = clean(b.reason, 80); if (Math.abs(d) > 100000 && req.user.role !== 'admin') bad('Changes over 100,000 credits need an admin.', 403);
-      await db.tx(async (c) => { const cur = await c.one('SELECT points FROM users WHERE id=$1 FOR UPDATE', [u.id]); if (Number(cur.points) + d < 0) bad('That takes the balance below zero.'); await core.points(c, u.id, d, 'Adjusted by staff: ' + why, 'staff'); });
+      await db.tx(async (c) => { const cur = await c.one('SELECT points FROM users WHERE id=$1 FOR UPDATE', [u.id]); if (Number(cur.points) + d < 0) bad('That takes the balance below zero.');
+        // the same daily limit as pack grants: staff other than admins can add up to 100,000 credits of value to one trader in 24 hours,
+        // counting these adjustments and pack grants together (the trader's row is locked, so two adjustments at once count both)
+        if (d > 0 && req.user.role !== 'admin') { const day = (await c.one("SELECT COALESCE(sum((meta->>'value')::numeric),0)::float n FROM audit WHERE actor_id=$1 AND action IN ('packs.grant','user.points') AND target=$2 AND created_at > now() - interval '24 hours' AND (meta->>'value') ~ '^[0-9]+$'", [req.user.id, String(u.id)])).n;
+          if (day + d > 100000) bad(`You have already given this trader ${day.toLocaleString('en-US')} credits of value today. With this change (${d.toLocaleString('en-US')}) it would pass 100,000, which needs an admin.`, 403); }
+        await core.points(c, u.id, d, 'Adjusted by staff: ' + why, 'staff');
+        await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [req.user.id, 'user.points', String(u.id), { value: String(Math.max(0, d)), delta: d, reason: why }]); });
       await core.notify(null, u.id, d > 0 ? `${d.toLocaleString('en-US')} credits added` : `${Math.abs(d).toLocaleString('en-US')} credits removed`, `Our team adjusted your credits: ${why}`, 'rewards'); }
     if (sets.length) await db.q(`UPDATE users SET ${sets.join(',')} WHERE id=$1`, vals);
     const kycNew = b.kyc_status !== undefined && b.kyc_status !== u.kyc_status; const why = clean(b.reason, 200);
@@ -400,6 +434,8 @@ function router(h) {
     await core.audit(req.user.id, 'ticket.create', String(t.id), { files: t.nf || undefined }); return { id: t.id }; }));
   // ---- Store: board settings and lists kept for each board ----
   r.put('/store/:key', h(async (req) => { const k = clean(req.params.key, 60); if (!/^[a-z0-9_.-]+$/i.test(k)) bad('Bad key'); if (k === 'competitions.winners' || k === 'competitions.dq') bad('Winners and disqualifications are changed from the Competitions board.'); need(req.user, ...storeRoles(k)); const A = require('./auth');
+    const before = AUDIT_FULL.includes(k) ? ((await db.one('SELECT v FROM kv WHERE k=$1', ['store.' + k])) || {}).v || {} : null;
+    if (RESTRAINTS[k] && req.user.role !== 'admin') { const lo = loosened(k, before, req.body.value); if (lo) bad(`Only an admin can ${lo}. You can make it stricter.`, 403); }
     if (k === 'team.security' && req.body.value && req.body.value.ipOnly) { const nets = ((await db.one("SELECT v FROM kv WHERE k='store.team.networks'")) || {}).v || []; if (!nets.some((x) => A.netRule(x))) bad('Add at least one network first.'); if (!nets.some((x) => A.ipIn(req.ip, x))) bad('Your current network is not on the list. Add it first so you are not locked out.'); }
     // Allowed networks: only real addresses or ranges, and while the allowlist is on the list must keep the network you are on now
     if (k === 'team.networks') { if (!Array.isArray(req.body.value)) bad('Send a list of networks.'); const list = [...new Set(req.body.value.map((x) => String(x == null ? '' : x).trim()).filter(Boolean))].slice(0, 100);
@@ -412,10 +448,10 @@ function router(h) {
       const nv = Array.isArray(req.body.value) ? req.body.value : []; const add = nv.filter((x) => x && typeof x === 'object' && !seen.has(JSON.stringify(x)) && !cur.some((y) => y && y.order === x.order)).slice(0, 5);
       if (!add.length) { if (JSON.stringify(nv) === JSON.stringify(cur)) return { ok: true }; bad('You can add refund requests here. Finance handles the rest of the list.', 403); }
       req.body.value = cur.concat(add.map((x) => ({ order: clean(x.order, 30), reason: clean(x.reason, 300), ticket: x.ticket ? +x.ticket || undefined : undefined, by: `${req.user.first} ${req.user.last || ''}`.trim(), byId: req.user.id, at: new Date().toISOString() }))); }
-    if (k === 'catalog.versions' && Array.isArray(req.body.value)) req.body.value = req.body.value.slice(0, 15); if (k === 'affiliate.payments') bad('Affiliate payouts are recorded with Pay All Due in Affiliates, Payouts. The list cannot be edited by hand.', 403); const holdsBefore = k === 'risk.payhold' ? ((await db.one('SELECT v FROM kv WHERE k=$1', ['store.' + k])) || {}).v || {} : null; if (k === 'catalog.draft') req.body.value = await stampDraft(req.user, req.body.value); await putStore(k, req.body.value);
+    if (k === 'catalog.versions' && Array.isArray(req.body.value)) req.body.value = req.body.value.slice(0, 15); if (k === 'affiliate.payments') bad('Affiliate payouts are recorded with Pay All Due in Affiliates, Payouts. The list cannot be edited by hand.', 403); const holdsBefore = k === 'risk.payhold' ? ((await db.one('SELECT v FROM kv WHERE k=$1', ['store.' + k])) || {}).v || {} : null; if (k === 'catalog.draft') { await draftRevOk(req.body); req.body.value = await stampDraft(req.user, req.body.value); } await putStore(k, req.body.value);
     // A payout newly put on hold in Risk: the trader gets the Payout On Hold email
     if (holdsBefore) { const added = Object.keys(req.body.value || {}).filter((c2) => !holdsBefore[c2]); if (added.length) for (const p of await db.all("SELECT code, user_id FROM payouts WHERE code = ANY($1) AND status='requested'", [added])) require('./mail').t('payhold', p.user_id, { url: require('./auth').BASE() + '/app#payouts' }); }
-    await core.audit(req.user.id, 'store.' + k, k, {}); if (k === 'catalog.draft') return { ok: true, draft: req.body.value && { changes: ((req.body.value.s || {}).changes || []).map((c) => ({ id: c.id, who: c.who, whoId: c.whoId, approved: c.approved, by2: c.by2 })) }, approval: await priceApproval(req.user) }; }));
+    await core.audit(req.user.id, 'store.' + k, k, before ? { before, after: req.body.value } : {}); if (k === 'catalog.draft') return { ok: true, rev: req.body.value ? req.body.value.rev : null, draft: req.body.value && { changes: ((req.body.value.s || {}).changes || []).map((c) => ({ id: c.id, who: c.who, whoId: c.whoId, approved: c.approved, by2: c.by2 })) }, approval: await priceApproval(req.user) }; }));
   // ---- Packs and credits ----
   const PK = require('./packs');
   r.get('/packs', h(async (req) => { need(req.user, 'support', 'finance', 'risk'); return PK.adminData(); }));
@@ -449,6 +485,8 @@ function router(h) {
     if (['support', 'risk'].includes(req.user.role)) { const o = await db.one('SELECT total FROM orders WHERE code=$1', [clean(req.params.code, 30)]); const lim = await require('./support').refundLimit(req.user); if (o && Number(o.total) > lim) bad(`This refund is over your limit of $${lim}. Send it for approval instead.`, 403); }
     return pay.refund(req.user.id, req.params.code, clean(req.body.note, 300), { confirm: req.body.confirm === true }); }));
   r.get('/orders/:code/refund-preview', h(async (req) => { need(req.user, 'finance', 'support'); return pay.refundPreview(req.params.code); }));
+  // An order paid while its total or code changed is held (payments.js settle): Finance approves it as it is, or refunds it
+  r.post('/orders/:code/review', h(async (req) => { need(req.user, 'finance'); return pay.reviewOrder(req.user.id, req.params.code, String(req.body.action || ''), req.body.note); }));
   r.get('/tickets/live', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const d = await ticketData();
     const ids = [...new Set(d.rows.map((t) => t.user_id).filter(Boolean))];
     const users = ids.length ? await db.all("SELECT id,tid,email,first,last,country,role,status,kyc_status,created_at FROM users WHERE id = ANY($1::int[])", [ids]) : [];
@@ -561,7 +599,14 @@ function router(h) {
   r.post('/users/:id/sessions/:sid/end', h(async (req) => { need(req.user, 'support', 'risk'); { const tu = await db.one('SELECT role FROM users WHERE id=$1', [+req.params.id]); if (tu && tu.role !== 'trader' && +req.params.id !== req.user.id) need(req.user); } const r0 = await db.one('DELETE FROM sessions WHERE user_id=$1 AND substr(md5(token),1,16)=$2 RETURNING user_id', [+req.params.id, clean(req.params.sid, 20)]); if (!r0) bad('That session already ended.', 404); await core.audit(req.user.id, 'user.signout.one', String(req.params.id), {}); }));
   r.post('/users/:id/reset-password', h(async (req) => { need(req.user, 'support'); { const tu = await db.one('SELECT role FROM users WHERE id=$1', [+req.params.id]); if (tu && tu.role !== 'trader') need(req.user); } const u = await db.one('SELECT email FROM users WHERE id=$1', [+req.params.id]); if (!u) bad('User not found', 404); await require('./auth').forgot({ body: { email: u.email } }); await core.audit(req.user.id, 'user.reset_password', String(req.params.id), {}); }));
   r.post('/users/:id/note', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const body = clean(req.body.body, 2000); if (!body) bad('Write a note first.');
-    await db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_array($2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || $2::jsonb", ['note.user.' + (+req.params.id), JSON.stringify({ by: req.user.first + ' ' + req.user.last, at: new Date().toISOString(), body })]); await core.audit(req.user.id, 'user.note', String(+req.params.id), { len: body.length }); }));
+    await db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_array($2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || $2::jsonb", ['note.user.' + (+req.params.id), JSON.stringify({ by: req.user.first + ' ' + req.user.last, uid: req.user.id, at: new Date().toISOString(), body })]); await core.audit(req.user.id, 'user.note', String(+req.params.id), { len: body.length }); }));
+  // Delete one staff note (picked by the time it was written). Admins can delete any note; anyone else only their own.
+  // Notes written before authors were stored by id are matched on the author's name.
+  r.delete('/users/:id/note', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const k = 'note.user.' + (+req.params.id); const at = clean(String((req.body || {}).at || req.query.at || ''), 40); if (!at) bad('Pick a note.');
+    const row = await db.one('SELECT v FROM kv WHERE k=$1', [k]); const list = (row && Array.isArray(row.v)) ? row.v : []; const i = list.findIndex((n) => n && n.at === at); if (i < 0) bad('That note was already deleted.', 404);
+    const n = list[i]; const mine = n.uid != null ? +n.uid === req.user.id : n.by === `${req.user.first} ${req.user.last}`; if (req.user.role !== 'admin' && !mine) bad('Only an admin or the person who wrote this note can delete it.', 403);
+    const left = list.filter((x, j) => j !== i); if (left.length) await db.q('UPDATE kv SET v=$2 WHERE k=$1', [k, JSON.stringify(left)]); else await db.q('DELETE FROM kv WHERE k=$1', [k]);
+    await core.audit(req.user.id, 'user.note.delete', String(+req.params.id), { at, by: n.by, len: String(n.body || '').length }); }));
   r.post('/users/:id/notify', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const t = clean(req.body.title, 120); const body = clean(req.body.body, 1000); if (!t) bad('Add a title.'); await core.notify(null, +req.params.id, t, body, clean(req.body.link, 60) || 'dashboard'); const uu = await db.one('SELECT email, first FROM users WHERE id=$1', [+req.params.id]); if (uu) await require('./mail').send(uu.email, t, `Hi ${uu.first},\n\n${body}\n\nFunded Sky`, 'notice').catch(() => {}); await core.audit(req.user.id, 'user.notify', String(req.params.id), { t }); }));
   // ---- Lists that work at any size: search, filter, sort and paging run in SQL over every trader, not over the rows the boards have loaded
   const likeQ = (q) => '%' + String(q).toLowerCase().replace(/[\\%_]/g, (c) => '\\' + c) + '%';
@@ -776,7 +821,8 @@ function router(h) {
           for (const p of await db.all('SELECT code FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [all, core.OPEN_PAY])) await core.reviewPayout(req.user.id, p.code, 'deny', `Not paid: the payment for order ${o.code} was charged back`).catch(() => {});
           if (closed.length) await core.notify(null, o.user_id, closed.length > 1 ? 'Accounts closed after a chargeback' : 'Account closed after a chargeback', `The payment for order ${o.code} was charged back, so ${closed.join(', ')} ${closed.length > 1 ? 'are' : 'is'} closed. Contact support if you think this is a mistake.`, 'accounts');
           // a charged-back credits order: the credits come out, and packs opened with them are undone where every card is still unused
-          if (o.kind === 'credits' && o.status === 'paid') await PK.onRefund(o, { external: true, chargeback: true }).catch((e) => console.error('packs chargeback', e));
+          // (an account order: its unopened free packs and unused cards go, and what used cards gave is undone or listed for review)
+          if (o.status === 'paid') await PK.onRefund(o, { external: true, chargeback: true }).catch((e) => console.error('packs chargeback', e));
           const earned = o.kind === 'credits' ? 0 : Math.floor(Number(o.total)); if (earned > 0 && o.status === 'paid') { const u0 = await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) await core.points(null, o.user_id, -take, 'Chargeback ' + o.code, 'chargeback'); }
         } else if ((v.paused || []).length) await core.notify(null, o.user_id, 'Your accounts are open again', `The dispute on order ${o.code} is closed. Trading and payouts are back on.`, 'accounts'); } }
     await db.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [k, JSON.stringify(v)]); await core.audit(req.user.id, 'dispute.update', v.id, { status: v.status }); }));
@@ -784,7 +830,7 @@ function router(h) {
   r.get('/health', h(async () => { const [errors, jobs, hooks, db1] = await Promise.all([db.all('SELECT * FROM error_log ORDER BY id DESC LIMIT 200'), db.all('SELECT * FROM jobs_log ORDER BY id DESC LIMIT 200'), db.all('SELECT * FROM webhook_log ORDER BY id DESC LIMIT 200'), db.one("SELECT pg_database_size(current_database())::bigint size, (SELECT count(*) FROM trades)::int trades")]);
     const RS = global.FS_REQSTAT || { hours: {}, routes: {} }; const all = [].concat(...Object.values(RS.hours).map((x) => x.ms)).sort((a, c) => a - c); const tot = Object.values(RS.hours).reduce((s2, x) => s2 + x.n, 0); const fail = Object.values(RS.hours).reduce((s2, x) => s2 + x.fail, 0);
     const hd = ((await db.one("SELECT v FROM kv WHERE k='store.health.days'")) || {}).v || {};
-    return { errors, jobs, hooks, db: db1, uptime: process.uptime(), memory: process.memoryUsage().rss, node: process.version, market: require('./sim').marketOpen(), p95: all.length ? all[Math.floor(all.length * 0.95)] : 0, failPct: tot ? fail / tot * 100 : 0, reqs: tot, hours: Object.fromEntries(Object.entries(RS.hours).map(([k, v]) => [k, { n: v.n, fail: v.fail, p50: v.ms.slice().sort((a, c) => a - c)[Math.floor(v.ms.length / 2)] || 0 }])), routes: RS.routes, days: hd }; }));
+    return { errors, jobs, hooks, db: db1, uptime: process.uptime(), memory: process.memoryUsage().rss, node: process.version, market: require('./sim').marketOpen(), p95: all.length ? all[Math.floor(all.length * 0.95)] : 0, failPct: tot ? fail / tot * 100 : 0, reqs: tot, hours: Object.fromEntries(Object.entries(RS.hours).map(([k, v]) => [k, { n: v.n, fail: v.fail, p50: v.ms.slice().sort((a, c) => a - c)[Math.floor(v.ms.length / 2)] || 0 }])), routes: RS.routes, days: hd, warnings: healthWarnings() }; }));
   // Rewards board numbers come from the whole ledger. A redemption is a ledger line of kind 'redeem' (ref: reward id | code, ticket or account).
   r.get('/rewards', h(async () => {
     const [red, byRw, month, refs, cv] = await Promise.all([
@@ -830,11 +876,16 @@ function router(h) {
     // waiting invitation, and the role is given when that email is confirmed, the same as a new sign-up.
     const u = await db.one('SELECT id, first, last, verified, role FROM users WHERE lower(email)=$1', [email]);
     if (u && u.id === req.user.id) bad('You cannot change your own role.');
-    if (u && u.verified) { await db.q('UPDATE users SET role=$2 WHERE id=$1', [u.id, role]); if (u.role !== role) await db.q('DELETE FROM sessions WHERE user_id=$1', [u.id]); await core.audit(req.user.id, 'staff.role', email, { role }); return { ok: true, granted: true, name: `${u.first} ${u.last || ''}`.trim() }; }
+    // Someone already on the team changes role at once. A trader account, even a confirmed one, never gets a role straight from an
+    // invite: a confirmed email can be stale or was confirmed for another reason, so the role waits until the person who reads that
+    // inbox now opens a fresh link sent there (auth.staffInviteSend) and accepts.
+    if (u && u.verified && u.role !== 'trader') { await db.q('UPDATE users SET role=$2 WHERE id=$1', [u.id, role]); if (u.role !== role) await db.q('DELETE FROM sessions WHERE user_id=$1', [u.id]); await core.audit(req.user.id, 'staff.role', email, { role }); return { ok: true, granted: true, name: `${u.first} ${u.last || ''}`.trim() }; }
+    const waiting = !u ? 'signup' : u.verified ? 'confirm' : 'verify'; const byName = `${req.user.first} ${req.user.last || ''}`.trim();
     const invs = (((await db.one("SELECT v FROM kv WHERE k='store.team.invites'")) || {}).v || []).filter((x) => String(x.email).toLowerCase() !== email);
-    invs.push({ email, role, by: req.user.id, byName: `${req.user.first} ${req.user.last || ''}`.trim(), at: new Date().toISOString(), waiting: u ? 'verify' : 'signup' });
-    await db.q("INSERT INTO kv(k,v) VALUES('store.team.invites',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(invs)]); await core.audit(req.user.id, 'staff.invite', email, { role, waiting: u ? 'verify' : 'signup' });
-    return { ok: true, granted: false, waiting: u ? 'verify' : 'signup' }; }));
+    invs.push({ email, role, by: req.user.id, byName, at: new Date().toISOString(), waiting });
+    await db.q("INSERT INTO kv(k,v) VALUES('store.team.invites',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(invs)]); await core.audit(req.user.id, 'staff.invite', email, { role, waiting });
+    if (waiting === 'confirm') await require('./auth').staffInviteSend(Object.assign({}, u, { email }), role, byName);
+    return { ok: true, granted: false, waiting }; }));
   // Fraud signals: each shared thing is keyed by a full SHA-256 of its value, so two different values never land on the same key
   r.get('/fraud', h(async (req) => { need(req.user, 'risk'); const [sess, methods, kyc] = await Promise.all([db.all('SELECT user_id, ip, ua, created_at FROM sessions'), db.all('SELECT user_id, label FROM payout_methods'), db.all("SELECT id, kyc FROM users WHERE kyc ? 'name'")]);
     const sha = (v) => require('crypto').createHash('sha256').update(String(v)).digest('hex');

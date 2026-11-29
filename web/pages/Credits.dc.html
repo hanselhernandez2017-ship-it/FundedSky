@@ -228,7 +228,8 @@ class Component extends DCLogic {
       { id: 'apple', label: 'Apple Pay or Google Pay', sub: String(cfg.card).startsWith('stripe') || cfg.stripeBackup ? 'On Stripe\'s secure page' : 'Not available yet', isDefault: false },
       { id: 'crypto', label: 'Crypto', sub: cfg.crypto ? `USDC, USDT and more through Confirmo${C.cryptoBonus ? ` · ${C.cryptoBonus}% extra credits` : ''}` : 'Not available yet', isDefault: false }
     ];
-    const methods = defs.map((d) => { const sel = st.method === d.id; return Object.assign({}, d, { on: sel, bg: sel ? '#13202E' : '#111113', bd: sel ? '#7CC4FF' : '#26262A', pick: () => this.setState({ method: d.id, err: '' }) }); });
+    // only the ways to pay that are switched on (a method that is not set up yet is not offered)
+    const methods = defs.filter((d) => d.sub !== 'Not available yet').map((d) => { const sel = st.method === d.id; return Object.assign({}, d, { on: sel, bg: sel ? '#13202E' : '#111113', bd: sel ? '#7CC4FF' : '#26262A', pick: () => this.setState({ method: d.id, err: '' }) }); });
     const set = (k) => (e) => this.setState({ [k]: e.target.value, err: '' });
     // test-mode card fields: digits only, grouped the way a card form does it
     const FMT = { card: (v) => v.replace(/\D/g, '').slice(0, 19).replace(/(.{4})(?=.)/g, '$1 '), cvc: (v) => v.replace(/\D/g, '').slice(0, 4),
@@ -238,7 +239,7 @@ class Component extends DCLogic {
     const k = this.pick(); const isCrypto = st.method === 'crypto'; const cMaxNow = k.cmax == null ? C.custom.max : k.cmax; const capped = cMaxNow < C.custom.max;
     const cryptoCr = isCrypto && C.cryptoBonus ? Math.round(k.cr * C.cryptoBonus / 100) : 0; const total = k.cr + cryptoCr;
     const bundles = C.bundles.map((b, i) => { const on = !st.custom && st.b === i; return Object.assign({ on, big: fmt(b.cr), unit: 'Credits', sub: st.capLeft != null && b.cr > st.capLeft ? 'Over today\'s limit' : b.bonus ? `Includes ${b.bonus}% bonus` : 'No bonus', tag: b.badge || '', hasTag: !!b.badge, price: usd(b.usd), pick: () => this.setState({ b: i, custom: false, err: '' }) }, pk(on)); });
-    if (C.custom && C.custom.on) bundles.push(Object.assign({ on: st.custom, big: st.custom && !k.bad ? fmt(k.cr) : 'Custom', unit: st.custom && !k.bad ? 'Credits' : 'Any Amount', sub: st.custom && !k.bad ? (k.bonus ? `Includes ${k.bonus}% bonus` : 'No bonus') : cMaxNow ? 'Up to ' + usd(cMaxNow) : 'Daily limit reached', tag: '', hasTag: false, price: st.custom && !k.bad ? usd(k.usd) : usd(C.custom.min) + '+', pick: () => this.setState({ custom: true, err: '' }) }, pk(st.custom)));
+    if (C.custom && C.custom.on) bundles.push(Object.assign({ on: st.custom, big: st.custom && !k.bad ? fmt(k.cr) : 'Custom', unit: st.custom && !k.bad ? 'Credits' : 'Any Amount', sub: st.custom && !k.bad ? (k.bonus ? `Includes ${k.bonus}% bonus` : 'No bonus') : cMaxNow ? (capped ? 'Daily limit: up to ' + usd(cMaxNow) + ' today' : 'Up to ' + usd(cMaxNow)) : 'Daily limit reached', tag: '', hasTag: false, price: st.custom && !k.bad ? usd(k.usd) : usd(C.custom.min) + '+', pick: () => this.setState({ custom: true, err: '' }) }, pk(st.custom)));
     const tiers = C.bundles.filter((b) => b.bonus).map((b) => `${usd(b.usd)} for ${b.bonus}%`);
     const price = k.bad ? '—' : usd(k.usd);
     const lines = [{ label: fmt(k.base) + ' Credits', amount: price, color: '#D4CFCD' }];

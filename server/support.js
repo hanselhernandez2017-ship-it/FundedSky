@@ -7,7 +7,7 @@ const { bad } = require('./util');
 const DEF = {
   email: true, chatDash: true, chatCheckout: true, discord: true, h247: false, wk: ['08:00', '22:00'], we: ['10:00', '18:00'],
   sla: { urgent: [15, 240], high: [60, 480], normal: [240, 1440], low: [480, 2880] }, assign: 'round', maxOpen: '25', autoClose: '3', csat: true,
-  afterHours: true, ahText: "Thanks for reaching out. We're offline right now and reply first thing at 8:00 AM ET. Risk alerts and payouts keep running.",
+  afterHours: true, ahText: "Thanks for reaching out. We're offline right now and reply first thing {next_open}. Risk alerts and payouts keep running.",
   linkReview: true, escalate: 'chargeback, lawyer, fraud, scam',
   route: { breach: 'Risk', risk: 'Risk', billing: 'Agents', payouts: 'Leads', kyc: 'Agents', platform: 'Agents', rules: 'Agents', account: 'Agents', affiliates: 'Leads' }
 };
@@ -24,6 +24,19 @@ function etNow(d = new Date()) { const p = Object.fromEntries(new Intl.DateTimeF
 const toMin = (s) => { const [h, m] = String(s || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
 function isOpenNow(s, d) { if (s.h247) return true; const { wd, min } = etNow(d); const w = ['Sat', 'Sun'].includes(wd) ? s.we : s.wk; if (!w || !w[0] || !w[1]) return false; return min >= toMin(w[0]) && min < toMin(w[1]); }
 const t12 = (s) => { const m = toMin(s); const h = Math.floor(m / 60), mm = m % 60; return `${h % 12 || 12}${mm ? ':' + String(mm).padStart(2, '0') : ''} ${h < 12 ? 'AM' : 'PM'}`; };
+// When support next opens, from the hours in the settings (weekdays and weekends have their own), as "today at 10 AM ET",
+// "tomorrow at 8 AM ET" or "Monday at 8 AM ET"
+function nextOpenText(s, d = new Date()) {
+  if (s.h247) return 'right away';
+  const W = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']; const FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const { wd, min } = etNow(d); const i0 = W.indexOf(wd);
+  for (let k = 0; k < 8; k++) { const i = (i0 + k) % 7; const w = i === 0 || i === 6 ? s.we : s.wk; if (!w || !w[0] || !w[1] || toMin(w[1]) <= toMin(w[0])) continue;
+    if (k === 0 && min >= toMin(w[0])) continue; return `${k === 0 ? 'today' : k === 1 ? 'tomorrow' : FULL[i]} at ${t12(w[0])} ET`; }
+  return 'as soon as we are back';
+}
+// The after-hours reply: {next_open} is filled in; a saved text that still names a fixed time ("first thing at 8:00 AM ET") gets the real next opening
+function ahReply(s, d) { const t = String(s.ahText || DEF.ahText); const nx = nextOpenText(s, d);
+  return t.includes('{next_open}') ? t.split('{next_open}').join(nx) : t.replace(/first thing at \d{1,2}(?::\d{2})?\s*[AP]\.?M\.? ET/i, 'first thing ' + nx); }
 function hoursText(s) { if (s.h247) return 'Open 24/7'; const wk = s.wk && s.wk[0] && s.wk[1] ? `Monday to Friday, ${t12(s.wk[0])} to ${t12(s.wk[1])} ET` : 'Weekdays closed';
   const we = s.we && s.we[0] && s.we[1] && toMin(s.we[1]) > toMin(s.we[0]) ? `Weekends, ${t12(s.we[0])} to ${t12(s.we[1])} ET` : 'Closed on weekends'; return `${wk} · ${we}`; }
 const dur = (m) => (m >= 1440 ? `${Math.round(m / 1440)} day${Math.round(m / 1440) === 1 ? '' : 's'}` : m >= 60 ? `${Math.round(m / 60)} hour${Math.round(m / 60) === 1 ? '' : 's'}` : `${m} minutes`);
@@ -60,7 +73,7 @@ async function onTraderMessage(ticketId, text, { isNew, chat } = {}) {
     if (!t.assignee) { const a = await pickAssignee(c, s, t.category); if (a) { await c.q('UPDATE tickets SET assignee=$2 WHERE id=$1', [t.id, a]); out.assignee = a; } }
     if (isNew && s.linkReview !== false && catKey(t.category) === 'breach') { const br = await c.one("SELECT id FROM accounts WHERE user_id=$1 AND phase='breached' LIMIT 1", [t.user_id]); if (br) { await c.q('UPDATE tickets SET review=true WHERE id=$1', [t.id]); out.review = true; } }
     if (isNew && !chat && s.afterHours !== false && !isOpenNow(s)) { // live chat has its own away message in Crisp
-      await c.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,NULL,true,$2)', [t.id, s.ahText || DEF.ahText]); out.afterHours = true; }
+      await c.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,NULL,true,$2)', [t.id, ahReply(s)]); out.afterHours = true; }
   });
   if (out.review) { const t = await db.one('SELECT user_id FROM tickets WHERE id=$1', [ticketId]); require('./mail').t('appeal', t.user_id, { url: require('./auth').BASE() + '/app#support?tkt=' + ticketId }); }
   return out;
@@ -97,4 +110,4 @@ async function fixEmptyTickets() { const r = await db.q("INSERT INTO ticket_msgs
 // Refund limit for a staff member from the Team tab
 async function refundLimit(user) { const a = (await kv('store.support.agents')) || {}; const x = a[user.id]; if (x && x.limit != null) return +x.limit; return user.role === 'admin' ? 500 : user.role === 'risk' ? 0 : 150; }
 
-module.exports = { settings, publicInfo, onTraderMessage, onSolved, autoClose, articleStat, topic, fixEmptyTickets, refundLimit, isOpenNow, hoursText, replyText, catKey, setKv };
+module.exports = { ahReply, nextOpenText, settings, publicInfo, onTraderMessage, onSolved, autoClose, articleStat, topic, fixEmptyTickets, refundLimit, isOpenNow, hoursText, replyText, catKey, setKv };

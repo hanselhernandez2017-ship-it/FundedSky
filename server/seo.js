@@ -8,7 +8,7 @@ const hosts = require('./hosts');
 const BRAND = 'Funded Sky';
 // Public pages: what search engines show. Titles stay under 60 characters and descriptions under 160, so Google shows them whole.
 const PAGES = {
-  '/': { n: 'Home', title: 'Futures Prop Firm: Get Funded, Keep Up to 90% | Funded Sky', desc: 'Get a funded futures account with Funded Sky. Pass one evaluation or go Instant and skip it, then trade our capital and keep up to 90% of the profit.' },
+  '/': { n: 'Home', title: 'Futures Prop Firm: Get Funded, Keep 90% of the Profit | Funded Sky', desc: 'Get a funded futures account with Funded Sky. Pass one evaluation or go Instant and skip it, then trade our capital and keep 90% of the profit, with 100% of your first payout on Prime.' },
   '/checkout': { n: 'Choose Your Account', title: 'Buy a Futures Evaluation or Instant Account | Funded Sky', desc: 'Pick your plan and account size: an Essential or Prime evaluation, or an Instant funded account. See the price and the rules before you pay.' },
   '/faq': { n: 'Help Center (FAQ)', title: 'Prop Firm FAQ: Payouts, Rules and Evaluations | Funded Sky', desc: 'Answers about Funded Sky evaluations, funded accounts, payouts, trading rules, platforms, refunds and identity checks.' },
   '/rules': { n: 'Trading Rules', title: 'Trading Rules: Profit Targets and Drawdown | Funded Sky', desc: 'The live rules for every Funded Sky plan and account size: profit targets, drawdown, daily loss limits, consistency and payouts.' },
@@ -34,7 +34,11 @@ async function overrides() { const r = await db.one("SELECT v FROM kv WHERE k='s
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // The address search engines should treat as the page's own: the main domain (or its subdomain, once those are on), no www
-function origin(req) { const h = String(req.headers.host || '').toLowerCase().replace(/^www\./, '').split(':')[0]; return (/^[a-z0-9.-]+$/.test(h) ? (req.protocol || 'https') + '://' + h + (req.headers.host || '').replace(/^[^:]*/, '') : require('./auth').BASE()); }
+// The Host header is chosen by whoever sends the request, so it is used only when it is one of our own hosts (PUBLIC_URL's host,
+// or BASE_DOMAIN and its subdomains); anything else gets PUBLIC_URL. A cache in front would otherwise keep a stranger's host in our tags.
+function ownHost(host) { const h = String(host || '').toLowerCase(); if (!/^[a-z0-9.-]+(:\d+)?$/.test(h)) return false; let pub = ''; try { pub = new URL(require('./auth').BASE()).host.toLowerCase(); } catch (e) { /* no PUBLIC_URL */ }
+  const name = h.split(':')[0]; const base = hosts.BASE(); return h === pub || h === 'www.' + pub || (!!base && (name === base || name.endsWith('.' + base))); }
+function origin(req) { const raw = String(req.headers.host || ''); const h = raw.toLowerCase().replace(/^www\./, '').split(':')[0]; return (ownHost(raw) ? (req.protocol || 'https') + '://' + h + raw.replace(/^[^:]*/, '') : require('./auth').BASE()); }
 function urlOf(req, p) { const base = hosts.BASE(); if (base) { const [kind, shown] = hosts.canonical(p); return hosts.urlFor(kind, shown, base); } return origin(req) + p; }
 
 // What a path gets: { title, desc, index, name }
@@ -75,7 +79,7 @@ function apply(req, res, html) {
     tags.push(`<meta name="description" content="${esc(m.desc)}">`, `<link rel="canonical" href="${esc(url)}">`,
       `<meta property="og:type" content="website">`, `<meta property="og:site_name" content="${BRAND}">`, `<meta property="og:title" content="${esc(m.title)}">`, `<meta property="og:description" content="${esc(m.desc)}">`,
       `<meta property="og:url" content="${esc(url)}">`, `<meta property="og:image" content="${esc(img)}">`, '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">',
-      `<meta property="og:image:alt" content="Funded Sky: trade our capital, keep up to 90% of the profit">`,
+      `<meta property="og:image:alt" content="Funded Sky: trade our capital, keep 90% of the profit">`,
       '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${esc(m.title)}">`, `<meta name="twitter:description" content="${esc(m.desc)}">`, `<meta name="twitter:image" content="${esc(img)}">`,
       jsonLd(req, p, m));
   }
@@ -102,4 +106,4 @@ async function save(path, v) {
   clear(); return list();
 }
 
-module.exports = { middleware, apply, meta, list, save, clear, PAGES };
+module.exports = { ownHost, middleware, apply, meta, list, save, clear, PAGES };

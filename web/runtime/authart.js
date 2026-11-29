@@ -66,7 +66,8 @@
   }
   function cert(kind, sc, rx, ry, rz, d, pos, z, flo) {
     const F = window.FSCERT; if (!F) return '';
-    const data = Object.assign({}, F.SAMPLE, { kind, amount: '$2,450', host: location.host });
+    // sample numbers inside the $50K payout caps; payouts come from a funded account, not an evaluation
+    const data = Object.assign({}, F.SAMPLE, { kind, amount: '$1,500', host: location.host }, kind === 'payout' || kind === 'funded' ? { what: '$50K Funded Account' } : {});
     const w = Math.round(1000 * sc);
     return IN(d, `<div class="${flo}"><div style="position:relative;width:${w}px;transform:perspective(1400px) rotateX(${rx}deg) rotateY(${ry}deg) rotate(${rz}deg);border-radius:10px;overflow:hidden;box-shadow:0 50px 80px -30px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.08),0 0 60px -10px var(--halo)">${F.render(data, 'aa' + kind)}${sheen('0')}</div></div>`, `${pos};z-index:${z}`);
   }

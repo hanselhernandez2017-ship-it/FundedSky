@@ -17,6 +17,22 @@ const certIdOld = (s) => 'CF-' + (Array.from(String(s)).reduce((h, c) => (h * 31
 const compCertId = (comp, pos) => { const m = /^C-(\d+)$/.exec(String(comp)); return m ? `CF-C${m[1]}P${+pos}` : `CF-C-${comp}-P${+pos}`; };
 const compCertParse = (id) => { let m = /^CF-C(\d+)P(\d+)$/.exec(id); if (m) return { comp: 'C-' + m[1], pos: +m[2] }; m = /^CF-C-([A-Za-z0-9][A-Za-z0-9_-]{0,19})-P(\d+)$/.exec(id); return m ? { comp: m[1], pos: +m[2] } : null; };
 
+// Public IDs. The IDs above follow from sequential payout numbers and short account numbers, so anyone could walk through them and
+// read every payout amount and name. The link and the ID printed on a payout, funded, passed or lifetime certificate are therefore
+// a keyed hash of that ID (CF-O-7QK3M9XPL4DB): only someone the trader showed it to can open it. The plain ID stays the internal
+// key (revoked list, view counts, the Back Office), and an old plain-ID link still opens when the trader shared that certificate
+// (Share in the dashboard, recorded in kv certs.shared, or the 'Shared certificate' credits line from before) or for its owner and staff.
+// Competition certificates keep their IDs: the leaderboard already shows the winners and they carry no payout amount.
+let SECRET = null;
+async function secret() { if (SECRET) return SECRET; let r = ((await db.one("SELECT v FROM kv WHERE k='secret.cert'")) || {}).v;
+  if (!r) { await db.q("INSERT INTO kv(k,v) VALUES('secret.cert',$1) ON CONFLICT (k) DO NOTHING", [JSON.stringify(require('crypto').randomBytes(32).toString('hex'))]); r = ((await db.one("SELECT v FROM kv WHERE k='secret.cert'")) || {}).v; }
+  SECRET = String(r); return SECRET; }
+const AB = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const pubOf = (key) => { if (!SECRET || !/^CF-[OFPL]/.test(key)) return key; const h = require('crypto').createHmac('sha256', SECRET).update('cert:' + key).digest(); let out = ''; for (let i = 0; i < 12; i++) out += AB[h[i] % AB.length]; return `CF-${key.charAt(3)}-${out}`; };
+const isPub = (id) => /^CF-[OFPL]-[A-Z0-9]{12}$/.test(id);
+async function wasShared(key) { const v = ((await db.one("SELECT v FROM kv WHERE k='certs.shared'")) || {}).v || {}; if (v[key]) return true; return !!(await db.one("SELECT 1 FROM points_log WHERE label=$1 LIMIT 1", ['Shared certificate ' + key])); }
+async function markShared(key) { await db.q("INSERT INTO kv(k,v) VALUES('certs.shared', jsonb_build_object($1::text, true)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($1::text, true), updated_at=now()", [key]); }
+
 // Types switched off in Back Office › Rewards › Templates are not issued or shown
 const certOff = async () => { const v = ((await db.one("SELECT v FROM kv WHERE k='store.rewards.templates'")) || {}).v || {}; return Object.fromEntries(Object.entries(v).filter(([, on]) => on === false).map(([k]) => [k, true])); };
 // Lifetime Payouts certificates: one each time a trader's paid payouts pass these totals, dated the day the payout that crossed it was paid
@@ -55,7 +71,8 @@ const one = {
       d: { kind: 'comp', tone: CERT.placeTone(w.pos), place: CERT.ordinal(w.pos), rank: String(w.pos), of: Math.max(n, Number(w.pos) || 1).toLocaleString('en-US'), what: compWhat(c && c.n) } }; }
 };
 // Fill in what every certificate carries: name, date, ID and where to verify it
-function finish(c, u) { const nm = nameOf(u); c.date = c.day ? dayLong(c.day) : dateLong(c.when); c.d = Object.assign(c.d, { name: nm.name, first: nm.first, date: c.date, id: c.id, host: host() }); return c; }
+// c.key is the plain ID (internal), c.id the public one (call secret() first)
+function finish(c, u) { const nm = nameOf(u); c.key = c.key || c.id; c.id = pubOf(c.key); c.date = c.day ? dayLong(c.day) : dateLong(c.when); c.d = Object.assign(c.d, { name: nm.name, first: nm.first, date: c.date, id: c.id, host: host() }); return c; }
 
 // Competition certificates come from the winners recorded when a competition ends (store.competitions.winners): every trader in
 // a prize place has one. Undoing the end or disqualifying a winner rewrites that record, so the certificate goes with it.
@@ -69,9 +86,11 @@ async function compInfo() {
 
 // Every certificate of one trader, newest first. accts and pays are the trader's own rows.
 async function forUser(user, accts, pays, cat) {
-  const off = await certOff(); const out = []; const uid = user.id; const sizes = new Map(accts.map((a) => [a.id, a.size])); const paid = pays.filter((p) => p.status === 'paid');
+  await secret(); const off = await certOff(); const out = []; const uid = user.id; const sizes = new Map(accts.map((a) => [a.id, a.size])); const paid = pays.filter((p) => p.status === 'paid');
   if (!off.Payout) paid.forEach((p) => out.push(one.payout(Object.assign({}, p, { size: sizes.get(p.account_id) }))));
-  if (!off.Funded) accts.filter((a) => a.kind === 'funded' && a.funded_at).forEach((a) => out.push(one.funded(a)));
+  // Funded certificates say the trader earned the account, so only funded accounts that came from a passed evaluation get one
+  // (parent_id); bought Instant accounts and accounts from packs or prizes do not. Payout certificates are for everyone.
+  if (!off.Funded) accts.filter((a) => a.kind === 'funded' && a.funded_at && a.parent_id).forEach((a) => out.push(one.funded(a)));
   if (!off.Passed) accts.filter((a) => a.passed_at).forEach((a) => out.push(one.passed(a, cat)));
   if (!off['Lifetime Payouts']) lifeCerts(uid, paid).forEach((x) => out.push(one.life(x, uid)));
   if (!off.Competition) { const W = await compWinners(); let info = null;
@@ -80,17 +99,29 @@ async function forUser(user, accts, pays, cat) {
 }
 // Every competition certificate there is (Back Office list)
 async function compAll() {
-  const W = await compWinners(); const out = []; const info = await compInfo(); const ids = [...new Set([].concat(...Object.values(W).map((ws) => (Array.isArray(ws) ? ws : []).map((w) => w && w.uid))).filter(Boolean))];
+  await secret(); const W = await compWinners(); const out = []; const info = await compInfo(); const ids = [...new Set([].concat(...Object.values(W).map((ws) => (Array.isArray(ws) ? ws : []).map((w) => w && w.uid))).filter(Boolean))];
   const users = new Map((ids.length ? await db.all('SELECT id, first, last, settings FROM users WHERE id = ANY($1)', [ids]) : []).map((u) => [u.id, u]));
   for (const [cid, ws] of Object.entries(W)) for (const w of (Array.isArray(ws) ? ws : [])) if (w && w.pos && users.has(w.uid)) { const u = users.get(w.uid); out.push(Object.assign(finish(one.comp(w, cid, info.by.get(cid), await info.ofFor(cid, w)), u), { staffName: `${u.first} ${u.last || ''}`.trim() })); }
   return out;
 }
 
 // Find one by its public ID. The letter after CF- says where to look.
+// A public ID is looked for among the records of its kind; a plain ID is found directly and marked viaOld (page() decides who may see it)
 async function find(id) {
-  id = clean(id, 40); if (!/^CF-[OFPLC][A-Za-z0-9_-]{1,34}$/.test(id)) return null; const off = await certOff(); const t = id.charAt(3); let c = null; let uid = null;
+  id = clean(id, 40); if (!/^CF-[OFPLC][A-Za-z0-9_-]{1,34}$/.test(id)) return null; await secret();
+  if (isPub(id)) { const off = await certOff(); const t = id.charAt(3); let key = null;
+    if (t === 'O' && !off.Payout) { for (const p of await db.all("SELECT code FROM payouts WHERE status='paid'")) if (pubOf(certId('o' + p.code)) === id) { key = certId('o' + p.code); break; } }
+    else if (t === 'F' && !off.Funded) { for (const a of await db.all("SELECT id FROM accounts WHERE kind='funded' AND funded_at IS NOT NULL")) if (pubOf(certId('f' + a.id)) === id) { key = certId('f' + a.id); break; } }
+    else if (t === 'P' && !off.Passed) { for (const a of await db.all('SELECT id FROM accounts WHERE passed_at IS NOT NULL')) if (pubOf(certId('p' + a.id)) === id) { key = certId('p' + a.id); break; } }
+    else if (t === 'L' && !off['Lifetime Payouts']) { const by = {}; for (const p of await db.all("SELECT user_id, amount, paid_at FROM payouts WHERE status='paid'")) (by[p.user_id] = by[p.user_id] || []).push(p);
+      for (const [uid, ps] of Object.entries(by)) { const hit = lifeCerts(+uid, ps).find((x) => pubOf(x.id) === id); if (hit) { key = hit.id; break; } } }
+    return key ? findKey(key) : null; }
+  const c = await findKey(id); if (c && c.id !== c.key) c.viaOld = true; return c;
+}
+async function findKey(id) {
+  const off = await certOff(); const t = id.charAt(3); let c = null; let uid = null;
   if (t === 'O' && !off.Payout) { for (const p of await db.all("SELECT p.code, p.amount, p.paid_at, p.user_id, a.size FROM payouts p LEFT JOIN accounts a ON a.id=p.account_id WHERE p.status='paid'")) if (certId('o' + p.code) === id) { c = one.payout(p); break; } }
-  else if (t === 'F' && !off.Funded) { for (const a of await db.all("SELECT id, user_id, size, kind, plan, comp, funded_at FROM accounts WHERE kind='funded' AND funded_at IS NOT NULL")) if (certId('f' + a.id) === id) { c = one.funded(a); break; } }
+  else if (t === 'F' && !off.Funded) { for (const a of await db.all("SELECT id, user_id, size, kind, plan, comp, funded_at FROM accounts WHERE kind='funded' AND funded_at IS NOT NULL AND parent_id IS NOT NULL")) if (certId('f' + a.id) === id) { c = one.funded(a); break; } }
   else if (t === 'P' && !off.Passed) { for (const a of await db.all('SELECT id, user_id, size, kind, plan, comp, passed_at FROM accounts WHERE passed_at IS NOT NULL')) if (certId('p' + a.id) === id) { c = one.passed(a, await require('./core').catalog().catch(() => null)); break; } }
   else if (t === 'L' && !off['Lifetime Payouts']) { const m = /^CF-L(\d+)-(\d+)$/.exec(id); uid = m ? +m[1] : null;
     if (uid) { const hit = lifeCerts(uid, await db.all("SELECT amount, paid_at FROM payouts WHERE status='paid' AND user_id=$1", [uid])).find((x) => x.id === id); if (hit) c = one.life(hit, uid); } }
@@ -141,9 +172,11 @@ const sentence = (c) => { const K2 = CERT.KIND[c.d.kind] || CERT.KIND.passed; re
 const headline = (c) => { const K2 = CERT.KIND[c.d.kind] || CERT.KIND.passed; return typeof K2.title === 'function' ? K2.title(c.d) : K2.title; };
 
 async function page(req, res) {
-  const asked = clean(req.params.id, 60); const c = await find(asked).then((x) => x || findOld(asked)).catch(() => null); const rev = await revoked();
-  if (c) db.q("INSERT INTO kv(k,v) VALUES('certviews', jsonb_build_object($1::text, 1)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($1::text, COALESCE((kv.v->>$1)::int,0)+1)", [c.id]).catch(() => {});
-  const gone = !!c && rev.includes(c.id); const ok = !!c && !gone; const base = require('./auth').BASE(); const url = base + '/cert/' + encodeURIComponent(c ? c.id : asked);
+  const asked = clean(req.params.id, 60); let c = await find(asked).then((x) => x || findOld(asked)).catch(() => null); const rev = await revoked();
+  // a plain (guessable) ID opens only a certificate its trader shared, or for the trader and for staff; otherwise it is not found
+  if (c && c.viaOld && !(req.user && (req.user.id === c.user || require('./auth').staffOk(req.user))) && !(await wasShared(c.key))) c = null;
+  if (c) db.q("INSERT INTO kv(k,v) VALUES('certviews', jsonb_build_object($1::text, 1)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($1::text, COALESCE((kv.v->>$1)::int,0)+1)", [c.key]).catch(() => {});
+  const gone = !!c && rev.includes(c.key); const ok = !!c && !gone; const base = require('./auth').BASE(); const url = base + '/cert/' + encodeURIComponent(c ? c.id : asked);
   const top = `<div class="cp-top"><a class="cp-lg" href="/" aria-label="Funded Sky home">fundedsky<i>futures</i></a><a class="cp-btn" href="/checkout" aria-label="Start Your Evaluation">Start <span>Your </span>Evaluation</a></div>`;
   const head = (title, desc, extra) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${e(title)}</title><meta name="description" content="${e(desc)}"><meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(desc)}"><meta property="og:type" content="website"><meta property="og:site_name" content="Funded Sky"><meta name="twitter:card" content="summary">${extra || ''}<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#050608">${FONTS}`;
   res.setHeader('Cache-Control', 'no-store');
@@ -169,4 +202,4 @@ document.getElementById('cp-print').addEventListener('click',function(){window.p
 if(/[?&]print=1(&|$)/.test(location.search)){var go=function(){setTimeout(function(){window.print()},350)};if(document.fonts&&document.fonts.ready)document.fonts.ready.then(go,go);else addEventListener('load',go)}})();</script></body></html>`);
 }
 
-module.exports = { host, certId, certIdOld, compCertId, certOff, LIFE, lifeCerts, nameOf, forUser, compAll, find, findOld, revoked, page, CERT };
+module.exports = { markShared, wasShared, host, certId, certIdOld, compCertId, certOff, LIFE, lifeCerts, nameOf, forUser, compAll, find, findOld, revoked, page, CERT };

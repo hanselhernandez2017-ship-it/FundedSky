@@ -4,9 +4,19 @@ const crypto = require('crypto');
 const db = require('./db');
 
 const KEY = crypto.createHash('sha256').update(process.env.SECRETS_KEY || process.env.DATABASE_URL || 'fundedsky-dev').digest();
+// Without SECRETS_KEY the key comes from DATABASE_URL, so anyone who has the database address (or a dump that includes it) can read
+// every stored secret and payout destination. In production that is reported loudly at start-up, in the error log and on the
+// back office Health board (admin.js /health). The server still starts: refusing would take the site down, and data saved so far
+// was encrypted with the DATABASE_URL key. Setting SECRETS_KEY later is safe for reading: dec below falls back to that old key,
+// so old values still open (they are written with the new key when next saved). Keyed hashes (mac) do change: see security-fixes.md.
+const PROD = process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
+const keyWarning = () => (!process.env.SECRETS_KEY && PROD ? 'SECRETS_KEY is not set. Stored secrets, payout destinations and tax details are encrypted with a key derived from DATABASE_URL. Set SECRETS_KEY (a long random value) in the server settings.' : '');
+if (keyWarning()) console.error('[SECURITY WARNING] ' + keyWarning());
+const OLDKEY = process.env.SECRETS_KEY ? crypto.createHash('sha256').update(process.env.DATABASE_URL || 'fundedsky-dev').digest() : null;
 const enc = (s) => { const iv = crypto.randomBytes(12); const c = crypto.createCipheriv('aes-256-gcm', KEY, iv); const e = Buffer.concat([c.update(String(s), 'utf8'), c.final()]); return 'enc:' + Buffer.concat([iv, c.getAuthTag(), e]).toString('base64'); };
 const mac = (s) => crypto.createHmac('sha256', KEY).update(String(s)).digest('hex');
-const dec = (s) => { if (!s || !String(s).startsWith('enc:')) return s; try { const b = Buffer.from(s.slice(4), 'base64'); const d = crypto.createDecipheriv('aes-256-gcm', KEY, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'); } catch (e) { return ''; } };
+const decWith = (k, s) => { const b = Buffer.from(s.slice(4), 'base64'); const d = crypto.createDecipheriv('aes-256-gcm', k, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'); };
+const dec = (s) => { if (!s || !String(s).startsWith('enc:')) return s; try { return decWith(KEY, s); } catch (e) { if (OLDKEY) { try { return decWith(OLDKEY, s); } catch (e2) { /* neither key */ } } return ''; } };
 
 // Field types: text (shown), secret (write-only, masked), select
 const PROVIDERS = {
@@ -77,6 +87,11 @@ async function save(id, body, actor) {
   bust(); try { require('./landing').clear(); } catch (e) { /* the home page picks it up within 30 seconds */ }
 }
 async function mark(id, ok, err) { await db.q("UPDATE integrations SET status=$2, last_check=now(), last_error=$3 WHERE id=$1", [id, ok ? 'live' : 'error', err || '']); bust(); }
+// Real calls to a service (not only the Test button in Settings) record whether it answered, so Health, Settings, Home's status list and the
+// top-bar badges show a service that keeps failing as failing. A change is written at once; the same state again at most every 5 minutes.
+const seenAt = {};
+async function seen(id, ok, err) { try { const r = (await load())[id]; if (!r || !r.enabled) return; const msg = ok ? '' : String(err || 'Did not answer').slice(0, 300);
+  const same = (ok ? r.status === 'live' : r.status === 'error' && (r.last_error || '') === msg); if (same && Date.now() - (seenAt[id] || 0) < 300000) return; seenAt[id] = Date.now(); await mark(id, ok, msg); } catch (e) { /* recording the state never breaks the call itself */ } }
 
 // Crisp web hooks are not signed: the address carries this key instead (server/crisp.js checks it)
 const crispHookKey = () => mac('crisp-hook').slice(0, 32);
@@ -203,4 +218,4 @@ async function alert(kind, text, data) {
 }
 async function announce(text) { try { const d = await cfg('discord'); if (d && d.webhookUrl) fetch(d.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text }), signal: T(8000) }).catch(() => {}); } catch (e) { /* ignore */ } }
 
-module.exports = { outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };
+module.exports = { seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };

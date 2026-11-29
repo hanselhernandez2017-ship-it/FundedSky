@@ -57,6 +57,8 @@ function normPromo(p) {
 }
 const liveOn = (p, d) => p.active && !(p.starts && d < p.starts) && !(p.ends && d > p.ends);
 // Price a cart. items: [{plan,size,platform,addons:[...],qty}]. Same rules as the back office Live Preview.
+// Free-account rewards and competition evaluation prizes are for evaluations: never an Instant (funded from day one) account
+const isEvalPlan = (cat, id) => { const p = planDef(cat, id); return !!p && p.kind !== 'funded' && id !== 'instant'; };
 async function priceCart(items, { promo, coupon, userId, country, kind, ref, noCard, anyUse } = {}) {
   const cat = await catalog(); const today = new Date().toISOString().slice(0, 10);
   if (!Array.isArray(items) || !items.length) bad('Your cart is empty.');
@@ -94,7 +96,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // a free account from a reward code doesn't count toward a bundle (owner decision Nov 27): one account of the reward's size is left out
   let bAccts = accts;
   if (coupon && userId) { const c0 = await db.one("SELECT kind, size, meta FROM coupons WHERE upper(code)=upper($1) AND user_id=$2", [String(coupon).trim(), userId]);
-    if (c0 && c0.kind === 'free_eval') { const fz = Number(c0.size) || Number((c0.meta || {}).size) || 25000; const k = accts.findIndex((x) => x.size === fz); if (k >= 0) bAccts = accts.filter((x, i) => i !== k); } }
+    if (c0 && c0.kind === 'free_eval') { const fz = Number(c0.size) || Number((c0.meta || {}).size) || 25000; const k = accts.findIndex((x) => x.size === fz && isEvalPlan(cat, x.plan)); if (k >= 0) bAccts = accts.filter((x, i) => i !== k); } }
   const bestBundle = () => { let best = null; const accts = bAccts;
     bundleDefs.forEach((b) => { let off = 0; let hit = [];
       if (b.type === 'tier') { const by = {}; accts.forEach((a) => { if (elig(a.plan, b.id)) (by[b.samePlan ? a.plan : 'all'] = by[b.samePlan ? a.plan : 'all'] || []).push(a); });
@@ -145,13 +147,15 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // run the cart with or without the bundle and keep the cheaper result for the trader
   const run = (useBundle) => { const C = comps.map((c) => Object.assign({}, c)); const sav = []; let bun = null;
     if (useBundle) { bun = bestBundle(); if (bun) { let left = bun.off; C.filter((c) => c.type === 'base' && bun.hit.includes(c.li)).forEach((c) => { const take = Math.min(left, Math.max(0, c.rem - c.floor)); c.rem = round2(c.rem - take); left = round2(left - take); c.bundled = true; }); sav.push({ label: bun.b._label, amount: round2(bun.off - left), type: 'bundle' }); } }
-    let excl = false; autos.forEach((pr) => { const got = applyPromo(C, pr); if (got) { sav.push({ label: `${pr.name}`, amount: got, type: 'auto' }); if (pr.exclusive) excl = true; } });
+    let excl = false; autos.forEach((pr) => { const got = applyPromo(C, pr); if (got) { sav.push({ label: `${pr.name}`, amount: got, type: 'auto', first: !!pr.first }); if (pr.exclusive) excl = true; } });
     let codeGot = 0; let why = '';
-    if (one) { if (excl && codeP) why = 'That code can\'t be combined with the current sale.'; else { codeGot = applyPromo(C, one); if (codeGot) sav.push({ label: one.label || (one.aff ? `Code ${one.code}: ${one.value}% off` : `${one.name}${one.vtype === 'percent' ? `: ${Math.min(one.value, cat.maxPromoPct || 100)}% off` : one.vtype === 'fixed' ? `: ${money(one.value)} off` : ''}`), amount: codeGot, type: one.ref ? 'referral' : one.aff ? 'affiliate' : 'promo' }); } }
+    if (one) { if (excl && codeP) why = 'That code can\'t be combined with the current sale.'; else { codeGot = applyPromo(C, one); if (codeGot) sav.push({ label: one.label || (one.aff ? `Code ${one.code}: ${one.value}% off` : `${one.name}${one.vtype === 'percent' ? `: ${Math.min(one.value, cat.maxPromoPct || 100)}% off` : one.vtype === 'fixed' ? `: ${money(one.value)} off` : ''}`), amount: codeGot, type: one.ref ? 'referral' : one.aff ? 'affiliate' : 'promo', first: !!(one.ref || one.first) }); } }
     return { C, sav, bun, codeGot, why, total: round2(C.reduce((n, c) => n + c.rem, 0)) }; };
-  let R = run(true);
-  if (one && !R.codeGot) { const R2 = run(false); if (R2.codeGot && R2.total < R.total) R = R2; }
-  if (codeP && !R.codeGot) bad(R.why || 'That code does not apply to the plans in your cart.');
+  let R = run(true); let beaten = false;
+  if (one && !R.codeGot) { const R2 = run(false); if (R2.codeGot && R2.total < R.total) R = R2; else if (R2.codeGot && R.bun) beaten = true; }
+  // a valid code that the bundle beats is not an error: the cart keeps the better deal and says so
+  if (beaten && codeP) { const nb = bAccts.filter((x) => R.bun.hit.includes(x.li)).length; notes.push(`Your ${nb > 1 ? nb + '-account ' : ''}bundle saves more than this code, so we applied the bundle.`); }
+  if (codeP && !R.codeGot && !beaten) bad(R.why || 'That code does not apply to the plans in your cart.');
   const lines = comps.map((c) => ({ label: c.label, amount: c.amt, kind: c.type === 'base' ? 'plan' : 'addon' })).concat(R.sav.map((x) => ({ label: x.label, amount: -x.amount, kind: 'discount' })));
   let discount = round2(R.sav.reduce((n, x) => n + x.amount, 0)); let applied = R.sav.length ? { type: R.sav[R.sav.length - 1].type, label: R.sav.map((x) => x.label).join(' + ') } : null;
   if (codeP && codeP.aff) applied = Object.assign(applied || {}, { type: 'affiliate', code: affRow.code, affiliate: affRow.user });
@@ -164,7 +168,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     const left = round2(sub - discount);
     if (c.kind === 'discount') { const d = round2(left * Number(c.pct) / 100); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
     else if (c.kind === 'free_eval') { // one free account of the reward's size, on whichever cart line has that size
-      const size = Number(c.size) || Number((c.meta || {}).size) || 25000; const li = norm.findIndex((x) => x.size === size); if (li < 0) bad(`This reward is for a ${kLabel(size)} account. Add one to your cart to use it.`);
+      const size = Number(c.size) || Number((c.meta || {}).size) || 25000; const li = norm.findIndex((x) => x.size === size && isEvalPlan(cat, x.plan)); if (li < 0) bad(`This reward is for a ${kLabel(size)} evaluation. Add one to your cart to use it.`);
       const b = R.C.find((x) => x.type === 'base' && x.li === li); const d = Math.min(left, round2(b.rem / norm[li].qty)); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
     else if (c.kind === 'free_reset' || c.kind === 'reset_discount') bad('This code is for a reset. Use it when you reset an account.');
     else bad('This reward can\'t be used at checkout.');
@@ -176,7 +180,8 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     if (cc && left > 0) { const d = round2(left * Number(cc.pct) / 100); discount += d; lines.push({ label: cc.label, amount: -d, kind: 'coupon' }); applied = { ...(applied || {}), coupon: cc.code }; coupon = cc.code; autoCard = true; }
   }
   const total = Math.max(0, round2(sub - discount));
-  return { items: norm, lines, subtotal: sub, discount: round2(discount), total, applied, promo: codeP && !codeP.aff ? codeP.code : affRow ? String(affRow.code).toUpperCase() : null, affiliate: affRow ? affRow.user : null, coupon: coupon || null, autoCard, notes };
+  // firstOnly: a discount for a first order only is in this price (checked again when the order is paid, payments.js settle)
+  return { items: norm, lines, subtotal: sub, discount: round2(discount), total, applied, firstOnly: R.sav.some((x) => x.first), promo: beaten ? null : codeP && !codeP.aff ? codeP.code : affRow ? String(affRow.code).toUpperCase() : null, affiliate: affRow && !beaten ? affRow.user : null, coupon: coupon || null, autoCard, notes };
 }
 
 const ordCode = async (c) => 'FS-ORD-' + (await (c || db).one("SELECT nextval('seq_order') AS n")).n;
@@ -245,11 +250,12 @@ async function fulfilOrder(orderId) {
     if (made.length && (o.kind === 'evaluation' || o.kind === 'instant' || o.kind === 'mixed')) await require('./packs').grantForOrder(c, o);
     // the order's one-use code is used up now (it was held for this order when the order was created)
     if (o.meta && o.meta.coupon) await c.q('UPDATE coupons SET used=true, order_id=$2 WHERE code=$1 AND used=false AND (order_id IS NULL OR order_id=$2)', [o.meta.coupon, o.id]);
-    const pts = Math.floor(Number(o.total));
+    // credits back on a purchase: earnPerDollar credits per $1 (Back Office › Packs › rules; 100 credits = $1)
+    const per = Math.max(0, Number(((await require('./packs').config()).rules || {}).earnPerDollar) || 1); const pts = Math.floor(Number(o.total) * per);
     await points(c, o.user_id, pts, o.kind === 'reset' ? 'Reset ' + o.meta.account : o.kind === 'activation' ? 'Activation Fee' : 'Bought ' + o.items.map((x) => kLabel(x.size)).join(', ') + ' account' + (made.length > 1 ? 's' : ''));
     // who earns from this order: an affiliate's commission or the referrer's one-time reward (server/affiliates.js)
     await require('./affiliates').onPaid(c, o, module.exports);
-    await c.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ fulfilled: true, accounts: made })]);
+    await c.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ fulfilled: true, accounts: made, earned: pts })]);
     return { ...o, accounts: made };
   });
 }
@@ -260,12 +266,20 @@ async function resetAccount(c, accountId, userId, paid = 0, addons = []) {
   if (!a) bad('Account not found', 404);
   if (a.kind !== 'evaluation') bad('Only evaluations can be reset.');
   const cat = await catalog(); const st = R.initialState(cat, a);
-  await c.q(`UPDATE accounts SET phase='active', balance=$2, peak_eod=$3, floor=$4, today_pnl=0, halted_today=false, days_traded=0, best_day=0, breach_reason=NULL, breached_at=NULL, reset_count=reset_count+1, scalp_profit=0, cycle_scalp=0, last_trade_at=now(), today_date=$5, steps='{}' WHERE id=$1`,
+  await c.q(`UPDATE accounts SET phase='active', balance=$2, peak_eod=$3, floor=$4, today_pnl=0, halted_today=false, days_traded=0, best_day=0, breach_reason=NULL, breached_at=NULL, reset_count=reset_count+1, reset_at=now(), scalp_profit=0, cycle_scalp=0, last_trade_at=now(), today_date=$5, steps='{}' WHERE id=$1`,
     [a.id, st.balance, st.peak_eod, st.floor, tradeDate()]);
   { const got = [...new Set(Array.isArray(addons) ? addons : [])]; const keep = [...new Set((a.addons || []).concat(got.filter((x) => x === 'daily')))];
     if (got.includes('reset') || keep.length !== (a.addons || []).length) await c.q('UPDATE accounts SET free_resets=free_resets+$2, addons=$3 WHERE id=$1', [a.id, got.includes('reset') ? 1 : 0, JSON.stringify(keep)]); }
+  // The attempt that just ended keeps its Journal history: its trades and days move to trades_reset / days_reset (attempt 1 is the
+  // first try). A day that was traded but not closed yet (reset the same day) is kept with the P&L it had at the reset.
+  { const att = (a.reset_count || 0) + 1;
+    if (a.today_date && !(await c.one('SELECT 1 FROM days WHERE account_id=$1 AND day=$2', [a.id, a.today_date]))) {
+      const n = (await c.one('SELECT count(*)::int n FROM trades WHERE account_id=$1 AND day=$2', [a.id, a.today_date])).n;
+      if (n || Number(a.today_pnl)) await c.q('INSERT INTO days_reset(account_id,attempt,day,pnl,n_trades,eod_balance,floor,closed) VALUES($1,$2,$3,$4,$5,$6,$7,false) ON CONFLICT DO NOTHING', [a.id, att, a.today_date, Number(a.today_pnl) || 0, n, a.balance, a.floor]);
+    }
+    await c.q('INSERT INTO days_reset(account_id,attempt,day,pnl,n_trades,eod_balance,floor,closed) SELECT account_id,$2,day,pnl,n_trades,eod_balance,floor,closed FROM days WHERE account_id=$1 ON CONFLICT DO NOTHING', [a.id, att]);
+    await c.q('INSERT INTO trades_reset(id,account_id,attempt,ts,day,instrument,side,qty,pnl,hold_min,tag,note) SELECT id,account_id,$2,ts,day,instrument,side,qty,pnl,hold_min,tag,note FROM trades WHERE account_id=$1 ON CONFLICT (id) DO NOTHING', [a.id, att]); }
   await c.q('DELETE FROM days WHERE account_id=$1', [a.id]);
-  await c.q("UPDATE trades SET note='before reset' WHERE account_id=$1 AND note=''", [a.id]);
   await c.q('DELETE FROM trades WHERE account_id=$1', [a.id]);
   await notify(c, userId, `${a.id} has been reset`, 'Fresh balance, same rules. Good luck.', 'account?acct=' + a.id);
   M('resetdone', userId, { account: a.id, plan: await pName(a.plan), size: kLabel(a.size), platform: a.platform, balance: money(st.balance), paid: Number(paid) > 0 ? money(paid) : 'Free', url: require('./auth').BASE() + '/app#account?acct=' + a.id });
@@ -284,8 +298,11 @@ async function activateFunded(c, accountId, userId, orderId) {
   await c.q("UPDATE accounts SET phase='closed', closed_at=now(), steps=$2 WHERE id=$1", [a.id, steps]);
   await c.q('UPDATE accounts SET steps=$2 WHERE id=$1', [id, steps]);
   const lv = await require('./fills').loginVars(a.platform);
-  M('funded', userId, Object.assign({ account: id, plan: await pName(a.plan), size: kLabel(a.size), platform: a.platform, login: id, split: (R.rulesFor(await catalog(), a).split || 90) + '%', url: require('./auth').BASE() + '/app#account?acct=' + id }, lv));
-  await notify(c, userId, `You're funded: ${id}`, `Your ${kLabel(a.size)} funded account is live. Payouts start after ${(await catalog()).fundedCommon.winDays} winning days.${lv.platform_live ? '' : ' ' + lv.login_note}`, 'account?acct=' + id);
+  // the new funded account's own rules (its plan's funded rule set, kept from the evaluation's snapshot)
+  const fr = R.rulesFor(await catalog(), Object.assign({}, a, { kind: 'funded', payout_count: 0 }));
+  const frSplit = fr.splitFirst != null && fr.splitLater != null && fr.splitFirst !== fr.splitLater ? `${fr.splitFirst}% on your first payout${fr.splitFirstCount > 1 ? 's' : ''}, then ${fr.splitLater}%` : (fr.split || 90) + '%';
+  M('funded', userId, Object.assign({ account: id, plan: await pName(a.plan), size: kLabel(a.size), platform: a.platform, login: id, split: frSplit, url: require('./auth').BASE() + '/app#account?acct=' + id }, lv));
+  await notify(c, userId, `You're funded: ${id}`, `Your ${kLabel(a.size)} funded account is live. Payouts start after ${fr.winDays || 5} winning days.${lv.platform_live ? '' : ' ' + lv.login_note}`, 'account?acct=' + id);
   return id;
 }
 
@@ -371,6 +388,8 @@ async function requestPayout(userId, accountId, amount, methodId) {
     const who = await c.one('SELECT verified, kyc_status FROM users WHERE id=$1', [userId]);
     if (!who || !who.verified) bad('Verify your email address before requesting a payout. Check your inbox or send a new link from Settings.', 403);
     if (who.kyc_status !== 'verified') bad(who.kyc_status === 'submitted' ? 'Your identity check is in review. You can request a payout once it is approved.' : 'Verify your identity before requesting a payout.', 403);
+    // with the tax form provider connected, a W-9 or W-8BEN must be on file first (the same hold staff approval applies, flows.taxRequired)
+    if (await require('./flows').taxRequired()) { const tx = await c.one('SELECT tax_status FROM users WHERE id=$1', [userId]); if (!tx || tx.tax_status !== 'on_file') bad('Put your tax form on file before requesting a payout. Fill it in from Settings, Tax Form.', 403); }
     await c.q(`INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,dest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [code, a.id, userId, qd.number, gross, qd.split, net, m.label, m.rail, m.dest || null]);
     // Hold the gross amount out of the account while in review. Until it is paid the held money still counts as in the account for

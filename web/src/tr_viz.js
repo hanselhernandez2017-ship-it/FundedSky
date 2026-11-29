@@ -24,7 +24,9 @@
   const legend = (segs) => `<div class="lg2">${segs.map((x) => `<div><i style="background:${x.c}"></i><span>${x.l}</span><b>${x.t != null ? x.t : x.v != null ? x.v : 0}</b></div>`).join('')}</div>`;
   // milestone track
   function track(val, marks, opt = {}) { const mx = opt.max || marks[marks.length - 1].v;
-    return `<div class="trk${marks.some((m) => m.up) ? ' alt' : ''}"><div class="ln"><i style="width:${Math.min(100, (val / mx) * 100).toFixed(1)}%"></i></div>${marks.map((m) => `<div class="mk${val >= m.v ? ' y' : ''}${m.up ? ' up' : ''}${m.v / mx > 0.92 ? ' end' : m.v / mx < 0.06 ? ' st' : ''}" style="left:${((m.v / mx) * 100).toFixed(1)}%"><b></b><span>${m.l}</span><small>${m.s || ''}</small></div>`).join('')}<div class="me2" style="left:${Math.min(100, (val / mx) * 100).toFixed(1)}%"><em>${opt.me || ''}</em></div></div>`; }
+    // labels that would collide drop to a second row below the line (m.lo); next to a milestone the "You" marker leaves that milestone's dot visible
+    const near = marks.some((m) => Math.abs(Math.min(val, mx) - m.v) / mx < 0.03);
+    return `<div class="trk${marks.some((m) => m.up) ? ' alt' : ''}${marks.some((m) => m.lo) ? ' lo2' : ''}"><div class="ln"><i style="width:${Math.min(100, (val / mx) * 100).toFixed(1)}%"></i></div>${marks.map((m) => `<div class="mk${val >= m.v ? ' y' : ''}${m.up ? ' up' : ''}${m.lo ? ' lo' : ''}${m.v / mx > 0.92 ? ' end' : m.v / mx < 0.06 ? ' st' : ''}" style="left:${((m.v / mx) * 100).toFixed(1)}%"><b></b><span>${m.l}</span><small>${m.s || ''}</small></div>`).join('')}<div class="me2${near ? ' nr' : ''}" style="left:${Math.min(100, (val / mx) * 100).toFixed(1)}%"><em>${opt.me || ''}</em></div></div>`; }
   // a panel header icon chip
   const chip = (k, c) => `<span class="chp ${c || ''}">${ico(k, 'width="18" height="18"')}</span>`;
   // trader credit card visual

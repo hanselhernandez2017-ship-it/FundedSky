@@ -7,7 +7,10 @@ const I = require('./integrations');
 
 const SCOPE = 'https://www.googleapis.com/auth/webmasters';
 const b64u = (b) => Buffer.from(b).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
-const err = (m, status) => { const e = new Error(m); e.status = status || 502; return e; };
+// Errors reach the board with their own message and status (HttpError), never a generic 500
+const err = (m, status) => new (require('./util').HttpError)(status || 502, m);
+// fetch that turns "no answer" (no network, DNS, timeout) into a clear message and records Search Console as failing
+const reach = async (url, opt) => { try { return await fetch(url, opt); } catch (e) { const why = (e && e.cause && e.cause.code) || (e && e.name === 'TimeoutError' ? 'timed out' : (e && e.message) || 'no answer'); I.seen('searchconsole', false, `Could not reach Google (${why})`); throw err("Can't reach Google Search Console right now. Search numbers come back by themselves once Google answers.", 502); } };
 
 function keyOf(c) {
   let k; try { k = JSON.parse(String(c.serviceKey || '').trim()); } catch (e) { throw err('The service account key is not valid JSON. Paste the whole contents of the .json key file.', 400); }
@@ -20,14 +23,14 @@ async function token(c) {
   const now = Math.floor(Date.now() / 1000);
   const unsigned = b64u(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + b64u(JSON.stringify({ iss: k.client_email, scope: SCOPE, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }));
   let sig; try { sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(k.private_key); } catch (e) { throw err('The private key in the service account file could not be read. Download a new JSON key.', 400); }
-  const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: unsigned + '.' + b64u(sig) }).toString(), signal: AbortSignal.timeout(15000) });
+  const r = await reach('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: unsigned + '.' + b64u(sig) }).toString(), signal: AbortSignal.timeout(15000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) throw err('Google did not accept the service account key (' + (j.error_description || j.error || r.status) + ').');
   tok = { who: k.client_email, t: j.access_token, until: Date.now() + (j.expires_in || 3600) * 1000 }; return tok.t;
 }
 const site = (c) => String(c.property || '').trim() || 'sc-domain:fundedsky.com';
 async function call(c, method, path, body) {
-  const r = await fetch('https://www.googleapis.com/webmasters/v3/sites/' + encodeURIComponent(site(c)) + path, { method, headers: { Authorization: 'Bearer ' + (await token(c)), 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) });
+  const r = await reach('https://www.googleapis.com/webmasters/v3/sites/' + encodeURIComponent(site(c)) + path, { method, headers: { Authorization: 'Bearer ' + (await token(c)), 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) });
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (!r.ok) {
     const m = (j.error && j.error.message) || 'Search Console error ' + r.status;
@@ -52,12 +55,12 @@ async function report(days) {
     query(c, day(start), day(end), ['query'], 50), query(c, day(start), day(end), ['page'], 25),
     query(c, day(start), day(end), ['country'], 10), query(c, day(start), day(end), ['device'], 5),
     call(c, 'GET', '/sitemaps').then((j) => j.sitemap || []).catch(() => [])
-  ]);
+  ]).catch((e) => { if (e && e.status !== 502) I.seen('searchconsole', false, e.message); throw e; });
   const row = (r) => ({ key: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position });
   cache = { ready: true, at: new Date().toISOString(), property: site(c), days, from: day(start), to: day(end), total: sum(byDay), prev: sum(prev),
     byDay: byDay.map((r) => ({ d: r.keys[0], clicks: r.clicks, impressions: r.impressions })), queries: queries.map(row), pages: pages.map(row), countries: countries.map(row), devices: devices.map(row),
     sitemaps: maps.map((m) => ({ path: m.path, submitted: m.lastSubmitted, downloaded: m.lastDownloaded, pending: !!m.isPending, errors: +m.errors || 0, warnings: +m.warnings || 0, urls: ((m.contents || [])[0] || {}).submitted })) };
-  at = Date.now(); key = k; return cache;
+  at = Date.now(); key = k; I.seen('searchconsole', true); return cache;
 }
 // Tell Google about the sitemap (needs the service account to have Full permission in Search Console)
 async function submitSitemap(origin) {

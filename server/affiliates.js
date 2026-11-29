@@ -3,7 +3,7 @@
 // Each paid order records who earned its commission (orders.meta.comm), so every screen counts the same sales.
 const db = require('./db');
 const { clean, bad, money2 } = require('./util');
-const TIERS0 = [['Bronze', 'Starting tier', '10%', '5%', '$0'], ['Silver', '100+ sales in 90 days', '12%', '8%', '$0'], ['Gold', '250+ sales in 90 days', '15%', '10%', '$250 a month']];
+const TIERS0 = [['Bronze', 'Starting tier', '10%', '5%', '$0'], ['Silver', '100+ sales in 90 days', '12%', '8%', '$0'], ['Gold', '250+ sales in 90 days', '15%', '10%', '$0']]; // no tier pays a bonus: commission only
 const kv = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v;
 const putKv = (k, v, c) => (c || db).q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [k, JSON.stringify(v)]);
 const pct = (s) => parseFloat(String(s || '0').replace(/[^0-9.]/g, '')) || 0;
@@ -96,10 +96,11 @@ async function onPaid(c, o, core) {
     else { const t = await tierOf(af); const amt = r2(Number(o.total) * t.rate / 100); meta.comm = { aff: af.user, rate: t.rate, amt, code: up(af.code) };
       if (amt > 0) { await core.notify(c, af.user, `You earned ${money2(amt)} commission`, `${t.rate}% of order ${o.code}.${st.hold30 !== false ? ' It\'s paid after the 30-day refund window.' : ''}`, 'affiliates'); require('./mail').t('commission', af.user, { amount: money2(amt), order: o.code, order_total: money2(o.total), code: up(af.code), rate: t.rate + '%', url: require('./auth').BASE() + '/app#affiliates' }); } }
   } else { meta.comm = { aff: null };
-    if (buyer.referred_by && o.kind !== 'reset' && o.kind !== 'credits') {
+    // a free order (a free-account code or a prize) earns the referrer nothing: the reward waits for the friend's first order that cost money
+    if (buyer.referred_by && o.kind !== 'reset' && o.kind !== 'credits' && Number(o.total) > 0) {
       const RS = await core.referralSettings();
       // once per friend: their first paid order that no affiliate earned commission on
-      const prev = await c.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND status='paid' AND id<>$2 AND kind NOT IN ('reset','credits') AND (meta->'comm'->>'aff') IS NULL", [o.user_id, o.id]);
+      const prev = await c.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND status='paid' AND id<>$2 AND total > 0 AND kind NOT IN ('reset','credits') AND (meta->'comm'->>'aff') IS NULL", [o.user_id, o.id]);
       if (prev.n === 0 && RS.on && RS.pts > 0) { const self = await selfSignals(buyer.id, buyer.referred_by, fp);
         if (self.length) meta.selfRef = { of: buyer.referred_by, why: self };
         else { await core.points(c, buyer.referred_by, RS.pts, 'Friend bought an account'); await core.notify(c, buyer.referred_by, 'A friend you referred bought an account', `You earned ${RS.pts.toLocaleString('en-US')} credits.`, 'affiliates'); meta.refReward = { to: buyer.referred_by, pts: RS.pts }; } }

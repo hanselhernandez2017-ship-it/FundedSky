@@ -26,6 +26,9 @@
     const href = '/checkout?promo=' + encodeURIComponent(p.code);
     bar.innerHTML = `<a href="${esc(href)}"><span class="t">${esc(p.title)}</span><span><b class="l">${esc(p.short)}</b><b class="s">${esc(p.pct)}% Off</b> <span class="w">with code</span> <span class="c">${esc(p.code)}</span></span><span class="g">Apply Code</span></a>`
       + '<button type="button" class="x" aria-label="Close offer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>';
+    // on the checkout, once the code is in the cart the link says so instead of offering it again
+    const g = bar.querySelector('.g'); const mark = () => { try { const c = window.FSX && FSX.cart && FSX.cart.get(); const on = !!(c && c.promo && String(c.promo).toUpperCase() === String(p.code).toUpperCase()); g.textContent = on ? 'Applied' : 'Apply Code'; } catch (e) { /* no cart here */ } };
+    mark(); setInterval(mark, 1500);
     bar.querySelector('.x').addEventListener('click', () => { if (window.fsCookie) window.fsCookie('fs_promo_x', p.code, 90 * 86400); bar.remove(); });
     document.body.insertBefore(bar, document.body.firstChild);
   }

@@ -23,12 +23,12 @@ function planTable(cat, planId) {
     isEval ? row('Profit Target', (r) => fmt(r.target), get) : inst ? row('Profit Goal Before First Payout', (r) => (r.goal ? fmt(r.goal) : 'None'), get) : null,
     row('Maximum Loss Limit', (r) => fmt(r.maxLoss), get), row('Drawdown Type', (r) => DD[r.ddType] || DD.eod, get),
     !isEval ? row('Drawdown Stops Trailing', (r) => (r.ddType === 'static' || r.lockAt == null ? '—' : `At ${fmt(r.lockAt)} profit`), get) : null,
-    row('Daily Loss Limit', dll, get), row('Maximum Position Size', (r) => `${r.fullContracts || r.contracts} contracts${!isEval && (r.half != null ? r.half : r.fullContracts && r.contracts < r.fullContracts) ? ' (half until the first payout)' : ''}`, get),
+    row('Daily Loss Limit', dll, get), row('Maximum Position Size', (r) => { const full = r.fullContracts || r.contracts; const ct = (n) => `${n} contract${n === 1 ? '' : 's'}`; const half = !isEval && (r.half != null ? r.half : r.fullContracts && r.contracts < r.fullContracts); const h = Math.max(1, Math.floor(full / 2)); return half && h < full ? `${ct(h)} until the first payout, then ${full}` : ct(full); }, get), // half rounds down, so say the number
     row('Contract Scaling', scal, get), isEval ? row('Minimum Trading Days', (r) => String(r.minDays), get) : null,
     row('Consistency Rule', cons, get), row('Scalping', scalp, get), row('News Trading', news, get), row('Holding Overnight and Weekends', hold, get),
     row('Inactivity', (r) => (r.inactivity ? `Closes after ${r.inactivity} days without a trade` : 'No limit'), get)].filter(Boolean);
   const pay = [
-    row('Profit Split', (r, z) => { const l = fr4(z); return r.splitFirstCount && r.split !== l.split ? `${r.split}% for the first ${r.splitFirstCount}, then ${l.split}%` : r.split + '%'; }, fr),
+    row('Profit Split', (r, z) => { const l = fr4(z); return r.splitFirstCount && r.split !== l.split ? (r.splitFirstCount === 1 ? `${r.split}% on the first payout, then ${l.split}%` : `${r.split}% on the first ${r.splitFirstCount} payouts, then ${l.split}%`) : r.split + '%'; }, fr),
     row('Payout Cap, Payouts 1 to 3', (r) => fmt(r.capFirst), fr), row('Payout Cap After That', (r) => fmt(r.capLater), fr),
     row('Lifetime Payouts per Account', (r) => (r.lifetime && isFinite(r.lifetime) ? fmt(r.lifetime) : 'No Limit'), fr), row('Minimum Payout', (r) => fmt(r.payoutMin), fr),
     row('Winning Days per Payout', (r) => `${r.winDays} of ${fmt(r.winDayMin)}+`, fr), row('Days Between Payouts', (r) => (r.daysBetween ? String(r.daysBetween) : 'Any time'), fr),

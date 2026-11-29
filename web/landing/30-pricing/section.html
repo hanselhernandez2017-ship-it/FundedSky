@@ -9,7 +9,7 @@
 <div class="pr-pills" role="radiogroup" aria-labelledby="pr-plat"><sc-for list="{{ s_pricing.plats }}" as="p" hint-placeholder-count="4"><button type="button" role="radio" class="{{ p.cls }}" aria-checked="{{ p.on }}" onClick="{{ p.pick }}"><span class="bl">{{ p.name }}</span></button></sc-for></div><div class="pk-swipe" aria-hidden="true"><span class="sw-dots"><sc-for list="{{ s_pricing.plats }}" as="z" hint-placeholder-count="4"><i></i></sc-for></span><span class="sw-t">Swipe for more platforms<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
 
 <h3 class="h3 pr-lab" id="pr-size">Account Size</h3>
-<div class="pr-szg" role="radiogroup" aria-labelledby="pr-size"><sc-for list="{{ s_pricing.cards }}" as="k" hint-placeholder-count="4"><button type="button" role="radio" class="{{ k.optCls }}" aria-checked="{{ k.sel }}" onClick="{{ k.pickSize }}"><dc-import name="SizeBadge" size="{{ k.size }}" px="32" deco="true" hint-size="32px,32px"></dc-import><span class="pr-szt"><b class="num pr-szk">${{ k.label }}</b><span class="num pr-szp">${{ k.price }}</span></span></button></sc-for></div>
+<div class="pr-szg" role="radiogroup" aria-labelledby="pr-size"><sc-for list="{{ s_pricing.cards }}" as="k" hint-placeholder-count="4"><button type="button" role="radio" class="{{ k.optCls }}" aria-checked="{{ k.sel }}" onClick="{{ k.pickSize }}"><span class="pr-szb" aria-hidden="true"><dc-import name="SizeBadge" size="{{ k.size }}" px="32" deco="true" hint-size="32px,32px"></dc-import></span><span class="pr-szt"><b class="num pr-szk">${{ k.label }}</b><span class="num pr-szp">${{ k.price }}</span></span></button></sc-for></div>
 
 <div class="pr-cards"><sc-for list="{{ s_pricing.cards }}" as="k" hint-placeholder-count="4"><article class="{{ k.cls }}">
 <header class="pr-ch"><span class="pr-cb"><dc-import name="SizeBadge" size="{{ k.size }}" px="36" deco="true" hint-size="36px,36px"></dc-import></span><div class="pr-cht"><h4 class="h4">{{ k.title }}</h4><p class="lbl">{{ k.sub }}</p></div></header>
@@ -24,7 +24,7 @@
 
 <div class="ui-panel pr-more">
 <div class="pr-mh"><h3 class="h3">Buy More, Save More</h3><p class="lbl">{{ s_pricing.bundleNote }}</p></div>
-<div class="pr-adds pr-buns"><p class="lbl pr-al">Bundle discounts</p><div class="pr-tiers"><sc-for list="{{ s_pricing.bundles }}" as="b" hint-placeholder-count="2"><div class="ui-box pr-tier">
+<div class="pr-adds pr-buns"><p class="lbl pr-al">Bundle discounts</p><div class="pr-tiers"><sc-for list="{{ s_pricing.bundles }}" as="b" hint-placeholder-count="3"><div class="ui-box pr-tier">
 <p class="pr-tt"><b>{{ b.accLabel }}</b><b class="num pr-pct">{{ b.pct }}</b></p>
 <p class="lbl">You save <b class="num pr-sv">${{ b.save }}</b></p>
 <sc-if value="{{ b.hasPk }}" hint-placeholder-val="{{ true }}"><p class="lbl skyc">{{ b.pkShort }}</p></sc-if>
@@ -37,13 +37,14 @@
 
 <section class="x-pricing pr-rulesec" id="rules" aria-labelledby="pr-h2">
 <div class="wrap">
-<div class="shd"><h2 class="h2" id="pr-h2">Every Rule, by Account Size</h2><p class="sub">Pick a size and an account type.</p></div>
+<div class="shd"><h2 class="h2" id="pr-h2">Every Rule, by Account Size</h2><p class="sub">Pick a size and a plan.</p></div>
 <div class="pr-rbar">
-<div class="pr-rszs" role="radiogroup" aria-label="Account size"><sc-for list="{{ s_pricing.rPick }}" as="z" hint-placeholder-count="4"><button type="button" role="radio" class="{{ z.cls }}" aria-checked="{{ z.on }}" onClick="{{ z.pick }}"><dc-import name="SizeBadge" size="{{ z.size }}" px="28" deco="true" hint-size="28px,28px"></dc-import><span class="bl num">{{ z.label }}</span></button></sc-for></div>
-<div class="ui-tabs pr-rtabs" role="tablist" aria-label="Account type"><sc-for list="{{ s_pricing.rTabs }}" as="w" hint-placeholder-count="3"><button type="button" role="tab" class="{{ w.cls }}" aria-selected="{{ w.on }}" onClick="{{ w.pick }}"><span class="bl">{{ w.t }}</span></button></sc-for></div>
+<div class="pr-rszs" role="radiogroup" aria-label="Account size"><sc-for list="{{ s_pricing.rPick }}" as="z" hint-placeholder-count="4"><button type="button" role="radio" class="{{ z.cls }}" aria-checked="{{ z.on }}" onClick="{{ z.pick }}"><span class="pr-szb" aria-hidden="true"><dc-import name="SizeBadge" size="{{ z.size }}" px="28" deco="true" hint-size="28px,28px"></dc-import></span><span class="bl num">{{ z.label }}</span></button></sc-for></div>
+<div class="pr-rtabrow"><div class="ui-tabs pr-rtabs" role="tablist" aria-label="Plan"><sc-for list="{{ s_pricing.rTabs }}" as="w" hint-placeholder-count="3"><button type="button" role="tab" class="{{ w.cls }}" aria-selected="{{ w.on }}" onClick="{{ w.pick }}"><span class="bl">{{ w.t }}</span></button></sc-for></div>
+<sc-if value="{{ s_pricing.rPhase }}" hint-placeholder-val="{{ true }}"><div class="ui-tabs pr-rtabs pr-rphase" role="tablist" aria-label="Account phase"><sc-for list="{{ s_pricing.rPhases }}" as="w" hint-placeholder-count="2"><button type="button" role="tab" class="{{ w.cls }}" aria-selected="{{ w.on }}" onClick="{{ w.pick }}"><span class="bl">{{ w.t }}</span></button></sc-for></div></sc-if></div>
 </div>
 <p class="lbl pr-rnote">{{ s_pricing.rMob }}</p>
-<div class="pr-rgrid"><sc-for list="{{ s_pricing.rGroups }}" as="g" hint-placeholder-count="3"><div class="ui-panel pr-rg"><h4 class="h4">{{ g.t }}</h4><div class="pr-rows"><sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="4"><div class="ui-row"><span>{{ r.k }}</span><span class="{{ r.cls }}"><b>{{ r.v }}</b><sc-if value="{{ r.hasS }}" hint-placeholder-val="{{ false }}"><small>{{ r.s }}</small></sc-if></span></div></sc-for></div></div></sc-for></div>
+<div class="pr-rgrid"><sc-for list="{{ s_pricing.rGroups }}" as="g" hint-placeholder-count="3"><div class="ui-panel pr-rg"><h3 class="h4">{{ g.t }}</h3><div class="pr-rows"><sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="4"><div class="ui-row"><span>{{ r.k }}</span><span class="{{ r.cls }}"><b>{{ r.v }}</b><sc-if value="{{ r.hasS }}" hint-placeholder-val="{{ false }}"><small>{{ r.s }}</small></sc-if></span></div></sc-for></div></div></sc-for></div>
 <p class="lbl pr-foot">Ready to pick one? <a class="lnk" href="#plans">Back to Plans</a></p>
 </div>
 </section>

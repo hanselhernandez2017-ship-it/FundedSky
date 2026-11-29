@@ -2,7 +2,7 @@
 <div class="wrap">
 <header class="pk-head">
 <h2 class="h2" id="pk-h">Open a Pack</h2>
-<p class="pk-lede">Every card is a real perk: discounts, free resets, fewer trading days, rule removals and free accounts. Pick a pack and tap it to see what comes out.</p>
+<p class="pk-lede">Every card is a real perk: discounts, free resets, fewer trading days, rule removals and free accounts. Pick a pack and open it to see what comes out.</p>
 </header>
 
 <div class="pk-grid">
@@ -20,7 +20,7 @@
 <button type="button" class="pack-btn" aria-label="{{ s_packs.openLabel }}" onClick="{{ s_packs.openPack }}">
 <span class="pk-bob" data-art><span class="pk-cover"><dc-import name="PackCover" pack="{{ s_packs.pk.id }}" size="md" hint-size="230px,322px"></dc-import></span></span>
 </button>
-<sc-if value="{{ s_packs.isIdle }}" hint-placeholder-val="{{ true }}"><p class="pk-hint"><span class="pk-tapdot" aria-hidden="true"></span><span class="bl">Tap the pack to open it</span></p></sc-if>
+<sc-if value="{{ s_packs.isIdle }}" hint-placeholder-val="{{ true }}"><p class="pk-hint"><span class="pk-tapdot" aria-hidden="true"></span><span class="bl">Open the pack to see three cards</span></p></sc-if>
 <sc-if value="{{ s_packs.isShake }}" hint-placeholder-val="{{ false }}"><p class="pk-hint">Opening…</p><span class="pk-flash in" aria-hidden="true"></span></sc-if>
 </sc-if>
 
@@ -103,7 +103,7 @@
 <div class="pk-drops">
 <div class="pk-subhead">
 <h3 class="pk-h3">What Can Drop</h3>
-<p class="pk-sublede">There are 16 cards across six rarities. Here is one from each.</p>
+<p class="pk-sublede">{{ s_packs.cardsLine }}</p>
 </div>
 <div class="pk-gallery">
 <sc-for list="{{ s_packs.drops }}" as="d" hint-placeholder-count="6">
@@ -154,7 +154,7 @@
 </div>
 </sc-for>
 </div>
-<div class="rw-cta"><a class="btn pri" href="#plans">Start Earning</a></div>
+<div class="rw-cta"><a class="btn pri" href="/checkout/credits">Buy Credits</a></div>
 </div>
 </div>
 </section>

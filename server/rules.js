@@ -220,7 +220,8 @@ function payoutQuote(cat, a, opts = {}) {
   const consPct = cycleProfit > 0 ? Math.round((Number(a.cycle_best) / cycleProfit) * 100) : 0;
   // Daily Payouts: each cycle is one winning day, so the best day is always the whole cycle. The consistency rule does not apply.
   if (!r.consOff && !daily) { const consOk = cycleProfit > 0 && consPct <= r.consistency; checks.push({ k: 'cons', label: `Best day at or under ${r.consistency}% of cycle profit`, ok: consOk, have: consPct, need: r.consistency }); }
-  if (r.buffer > 0) checks.push({ k: 'buffer', label: `Profit above the $${r.buffer.toLocaleString('en-US')} buffer`, ok: bal - start > r.buffer, have: round2(bal - start), need: r.buffer });
+  // the buffer is checked on the balance after money held for a payout in review (what a new payout would come out of)
+  if (r.buffer > 0) checks.push({ k: 'buffer', label: `Profit above the $${r.buffer.toLocaleString('en-US')} buffer${Number(opts.held || 0) > 0 ? ' after money on hold' : ''}`, ok: bal - start > r.buffer, have: round2(bal - start), need: r.buffer });
   const lastPay = opts.lastPayoutAt || a.last_payout_at; if (r.daysBetween > 0 && lastPay) { const d = (Date.now() - new Date(lastPay)) / 864e5; checks.push({ k: 'gap', label: `${r.daysBetween} day${r.daysBetween > 1 ? 's' : ''} since the last payout`, ok: d >= r.daysBetween, have: Math.floor(d), need: r.daysBetween }); }
   if (r.scalp && cycleProfit > 0) { const sp = Math.round(Number(a.cycle_scalp || 0) / cycleProfit * 100); checks.push({ k: 'scalp', label: `Profit from trades held under ${r.scalp.hold} seconds at or under ${r.scalp.pct}%`, ok: sp <= r.scalp.pct, have: sp, need: r.scalp.pct }); }
   if (r.instant && !(a.payout_count > 0)) {
@@ -237,6 +238,9 @@ function payoutQuote(cat, a, opts = {}) {
   if (opts.pending) reasons.push('A payout request is already in review');
   if (opts.failed) reasons.push('Your last payout could not be sent. Support will send it again or return it to your balance first');
   checks.filter((c) => !c.ok).forEach((c) => reasons.push(c.label));
+  // A payout still open on the account blocks a new request: listed in the checks (after the reasons, so it is not said twice),
+  // with the amount held for it, so every checklist shows why a new request would be refused
+  if (opts.pending || opts.failed) checks.push({ k: 'open', label: opts.failed ? 'Last payout sent or returned to your balance' : 'No other payout in review on this account', ok: false, have: round2(Number(opts.held || 0)), need: 0 });
   return {
     ok: reasons.length === 0, reasons, checks, max: maxNet, split: r.split, cap: r.cap, lifetime: r.lifetime, lifetimeLeft,
     number: (a.payout_count || 0) + 1, cycleProfit, withdrawable, payoutMin: r.payoutMin

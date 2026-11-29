@@ -263,3 +263,7 @@
 .lp .x-hero .nav-a.on{color:var(--sky);background:var(--skyt)}
 .lp .x-hero .pn-a.on{color:var(--sky)}
 .lp .x-hero .pn-a.on::after{content:"";width:6px;height:6px;margin-left:10px;border-radius:50%;background:var(--sky)}
+
+/* skip link: hidden until it has keyboard focus */
+.lp .skip{position:fixed;left:12px;top:-60px;z-index:100;padding:10px 14px;border-radius:8px;background:var(--pri);color:var(--priTx);font-weight:600;text-decoration:none;transition:top .15s}
+.lp .skip:focus{top:12px}
