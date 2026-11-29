@@ -1,0 +1,50 @@
+// Builds the home page (web/dist/home.html) and the Packs page (web/dist/packs.html) from the design file
+// web/landing2/HeroT.dc.html, the same file the design canvas draws ("Landing (New)"). Copy it over from the canvas to update the site.
+// The design reads the back office data from window.__LP when it is on the website (the server puts it into the page, server/landing.js),
+// and falls back to its sample numbers on the canvas. This script only lifts the styles, the template and the logic out of the file,
+// points the canvas images at /static/lp2 and adds what the website needs around it (analytics, live chat, the section highlight).
+const fs = require('fs'); const path = require('path');
+
+module.exports = function buildLanding2({ HEAD, out }) {
+  const F = path.join(__dirname, '..', 'web', 'landing2', 'HeroT.dc.html');
+  const src = fs.readFileSync(F, 'utf8');
+  const helm = src.slice(src.indexOf('<helmet>') + 8, src.indexOf('</helmet>'));
+  const css = (helm.match(/<style>([\s\S]*?)<\/style>/g) || []).map((x) => x.replace(/^<style>|<\/style>$/g, '')).join('\n');
+  // canvas images (/_blob/<id>) are copied to web/runtime/lp2/<id>.webp
+  const blob = (s) => s.replace(/\/_blob\/\{\{\s*([^}]+?)\s*\}\}/g, '/static/lp2/{{ $1 }}.webp').replace(/\/_blob\/([0-9a-f]{32})/g, '/static/lp2/$1.webp');
+  const tpl = blob(src.slice(src.indexOf('</helmet>') + 9, src.indexOf('</x-dc>')));
+  const code = /<script type="text\/x-dc" data-dc-script[^>]*>([\s\S]*?)<\/script>/.exec(src)[1];
+  // the sample certificates are drawn by the same certificate design the trader app uses
+  const certReg = `if (window.DCR && window.FSCERT) window.DCR.COMP.Certificate = function (p) { var n = p.who || 'Alex Rivera'; return window.FSCERT.render({ kind: p.kind || 'payout', tone: p.tone || '', what: p.what, amount: p.amount, size: p.size, name: n, first: n.split(' ')[0], date: p.date || 'Sample', id: p.id || 'CF-SAMPLE' }, 'lp-' + (p.kind || 'payout')); };`;
+  const tail = `
+// analytics: PostHog with the project key from the back office; Global Privacy Control turns it off (Cookie Policy)
+(function () { var ph = window.__LP && window.__LP.ph; if (!ph || !ph.key || navigator.globalPrivacyControl === true) return; var s = document.createElement('script'); s.async = true; s.crossOrigin = 'anonymous';
+  s.src = ph.host.replace('.i.posthog', '-assets.i.posthog') + '/static/array.js';
+  s.onload = function () { if (window.posthog && window.posthog.init) window.posthog.init(ph.key, { api_host: ph.host, person_profiles: 'identified_only', capture_pageview: true, capture_pageleave: true }); };
+  document.head.appendChild(s); })();
+// the logo and Home go to the very top of the page (offer banner included)
+document.addEventListener('click', function (e) { var a = e.target.closest && e.target.closest('a[href="#top"]'); if (!a) return; e.preventDefault();
+  var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches; window.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (x) { /* old browser */ } });
+// live chat: Crisp, loaded after the page is up so it never slows the first paint (same identity rules as the dashboard)
+(function () { var LP = window.__LP || {}; if (!LP.crisp) return; var go = function () { window.$crisp = window.$crisp || []; window.CRISP_WEBSITE_ID = LP.crisp; var m = LP.chatMe;
+    if (m) { window.$crisp.push(['set', 'session:data', [[['fs_uid', m.id], ['fs_sig', m.sig]]]]); if (m.email) window.$crisp.push(['set', 'user:email', [m.email]]); if (m.name) window.$crisp.push(['set', 'user:nickname', [m.name]]); }
+    var s = document.createElement('script'); s.src = 'https://client.crisp.chat/l.js'; s.async = true; document.head.appendChild(s); };
+  if (document.readyState === 'complete') setTimeout(go, 1200); else window.addEventListener('load', function () { setTimeout(go, 1200); }); })();`;
+  const page = (file, title, desc, props) => {
+    const head = HEAD(title, `<meta name="description" content="${desc}"><meta property="og:title" content="${title}"><meta property="og:description" content="${desc}"><meta property="og:type" content="website"><meta property="og:image" content="/static/og.png">`
+      + '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,400..900&family=Geist+Mono:wght@400;500;600;700&family=Instrument+Serif:ital@1&display=swap">'
+      + `<script>window.__LP=/*__LP_DATA__*/null;(function(){var t=(window.__LP&&window.__LP.theme)||null;try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||t}catch(e){}if(!t)t=window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t})();</script>`
+      + `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F4F5F7}${css}</style>`);
+    out(file, `${head}<body><div id="dc-root"></div><template id="dc-tpl">${tpl}</template>
+<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script><script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script>
+<script>
+${certReg}
+${code}
+DC.mount(Component, ${JSON.stringify(props)});
+${tail}
+</script></body></html>`);
+  };
+  page('home.html', 'Funded Sky: Trade Our Capital. Keep 90% of the Profit.', 'Trade a funded futures account. Pass one evaluation, or go Instant and skip it. One-time payment, no monthly fees, payouts reviewed in 1 to 2 business days.', { page: 'home' });
+  page('packs.html', 'Funded Sky Packs: Open a Pack, Change Your Account', 'Three cards in every pack: discounts, free resets, fewer trading days and rule removals. Free packs come with every multi-account order.', { page: 'packs' });
+};

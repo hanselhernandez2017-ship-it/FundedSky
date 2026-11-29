@@ -11,6 +11,7 @@ for (const f of fs.readdirSync(RT)) if (/\.(js|css|svg|png|ico|woff2)$/.test(f) 
 // the email headers (web/runtime/mail, one per kind of email; emails load them from /static/mail/)
 fs.mkdirSync(path.join(DIST, 'static', 'mail'), { recursive: true }); for (const f of fs.readdirSync(path.join(RT, 'mail'))) if (/\.jpg$/.test(f)) fs.copyFileSync(path.join(RT, 'mail', f), path.join(DIST, 'static', 'mail', f));
 // the home page's product screenshots (web/runtime/lp, a dark and a light version of each)
+fs.mkdirSync(path.join(DIST, 'static', 'lp2'), { recursive: true }); for (const f of fs.readdirSync(path.join(RT, 'lp2'))) if (/\.webp$/.test(f)) fs.copyFileSync(path.join(RT, 'lp2', f), path.join(DIST, 'static', 'lp2', f));
 fs.mkdirSync(path.join(DIST, 'static', 'lp'), { recursive: true }); for (const f of fs.readdirSync(path.join(RT, 'lp'))) if (/\.webp$/.test(f)) fs.copyFileSync(path.join(RT, 'lp', f), path.join(DIST, 'static', 'lp', f));
 const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&family=Geist+Mono:wght@400;500&display=swap"><style>@font-face{font-family:"Flag Emoji";src:url(/static/flags.woff2) format("woff2");unicode-range:U+1F1E6-1F1FF,U+1F3F4,U+E0062-E007F;font-display:swap}#dial,#pdial,#dial option,#pdial option{font-family:"Flag Emoji","Mona Sans",system-ui,sans-serif!important}</style>';
 // Flag Emoji font: Twemoji Country Flags (country-flag-emoji-polyfill, MIT); flag art from Twemoji, CC-BY 4.0. Windows has no flag emoji of its own.
@@ -127,7 +128,9 @@ DC.mount(Component, { mobileLinks: false });
 }
 
 // ---------- home page (the landing page at /) ----------
-require('./build-landing')({ HEAD, out });
+// the new design (web/landing2/HeroT.dc.html): the home page and the Packs page. The older section build (web/landing) is kept in
+// scripts/build-landing.js for reference and is not built.
+require('./build-landing2')({ HEAD, out });
 
 // ---------- policy pages ---------- (the server renders these with the theme; these files are the dark fallback)
 { const PO = require('../server/policy'); for (const slug of Object.keys(PO.POL)) { const p = PO.builtIn(slug, 'support@fundedsky.com'); out(slug + '.html', PO.page(p)); } }

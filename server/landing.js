@@ -10,7 +10,7 @@ const core = require('./core');
 
 const DIST = path.join(__dirname, '..', 'web', 'dist');
 const TTL = 30 * 1000;
-let cache = null; let cacheAt = 0; let html = null; let htmlAt = 0;
+let cache = null; let cacheAt = 0; const HTML = {};
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const pctOf = (s) => parseFloat(String(s == null ? '' : s).replace(/[^0-9.]/g, '')) || 0;
@@ -76,8 +76,11 @@ function clear() { cache = null; }
 // JSON that is safe inside a <script> element
 const inScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
-async function page(req, res, publicCatalog, user) {
-  if (!html || Date.now() - htmlAt > 60000) { html = fs.readFileSync(path.join(DIST, 'home.html'), 'utf8'); htmlAt = Date.now(); }
+// file: home.html (the home page) or packs.html (the Packs page); both are built from the same design (scripts/build-landing2.js)
+async function page(req, res, publicCatalog, user, file) {
+  file = file || 'home.html'; let H = HTML[file];
+  if (!H || Date.now() - H.at > 60000) { H = HTML[file] = { html: fs.readFileSync(path.join(DIST, file), 'utf8'), at: Date.now() }; }
+  const html = H.html;
   const d = await data(publicCatalog);
   // the theme the visitor chose last (the same fs_theme cookie the checkout and the trader app use); none yet means the browser decides
   const m = /(?:^|;\s*)fs_theme=(light|dark)/.exec(req.headers.cookie || ''); const theme = m ? m[1] : null;

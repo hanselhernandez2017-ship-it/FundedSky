@@ -21,7 +21,7 @@ function kindOf(host, base) {
   return null;
 }
 // pages that live on the main domain, whichever host links to them
-const ROOT = /^\/(terms|privacy|refund-policy|rules|faq|status|leaderboard|unsubscribe)$|^\/cert\//;
+const ROOT = /^\/(terms|privacy|refund-policy|rules|faq|status|leaderboard|unsubscribe|packs)$|^\/cert\//;
 // a path that already names its part of the site (an old link, or a link from another part)
 const known = (p) => p === '/app' || p.startsWith('/app/') || p === '/checkout' || p.startsWith('/checkout/') || p === '/admin' || p.startsWith('/admin/') || p === '/admin-2fa' || AUTH.has(p) || ROOT.test(p);
 // the path the routes know, from the host and the path asked for

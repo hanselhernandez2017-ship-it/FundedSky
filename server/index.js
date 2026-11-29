@@ -416,6 +416,9 @@ app.get('/', safe(async (req, res) => {
   }
   await require('./landing').page(req, res, publicCatalog, req.user || null);
 }));
+// The Packs page: what is in each pack, the odds, the free packs with multi-account orders and the cards (Back Office › Packs).
+// It goes away with the packs switch, like everything else about packs.
+app.get('/packs', safe(async (req, res) => { if (!(await require('./packs').enabled())) return res.redirect('/'); await require('./landing').page(req, res, publicCatalog, req.user || null, 'packs.html'); }));
 const themed = (f) => (req, res) => { const lt = /(?:^|;\s*)fs_theme=light/.test(req.headers.cookie || ''); const ff = typeof f === 'function' ? f(req) : f; res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', 'private, no-cache'); sendDist(res, lt ? ff.replace('.html', '-light.html') : ff); };
 app.get('/checkout', themed('checkout.html'));
 app.get('/checkout/payment', themed((req) => (req.user ? 'payment-member.html' : 'payment.html')));
