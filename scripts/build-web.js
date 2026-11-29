@@ -100,6 +100,8 @@ ${js}
 const DCP = { 'Main.dc.html': 'checkout.html', 'Payment.dc.html': 'payment.html', 'PaymentLoggedIn.dc.html': 'payment-member.html', 'Confirmed.dc.html': 'confirmed.html', 'Credits.dc.html': 'credits.html', 'AdminPacks.dc.html': 'admin/packs.html', 'Login.dc.html': 'login.html', 'SignUp.dc.html': 'signup.html', 'ForgotPassword.dc.html': 'forgot.html', 'ResetPassword.dc.html': 'reset-password.html', 'VerifyEmail.dc.html': 'verify.html' };
 // Checkout pages also get a light version that matches the trader's dashboard theme (chosen by the fs_theme cookie on the server).
 const LIGHTP = { 'Credits.dc.html': 1, 'Main.dc.html': 1, 'Payment.dc.html': 1, 'PaymentLoggedIn.dc.html': 1, 'Confirmed.dc.html': 1, 'Login.dc.html': 1, 'SignUp.dc.html': 1, 'ForgotPassword.dc.html': 1, 'ResetPassword.dc.html': 1, 'VerifyEmail.dc.html': 1 };
+// The sign-in pages, with the showcase slide each one opens on
+const AUTHP = { 'Login.dc.html': { start: 0 }, 'SignUp.dc.html': { start: 1, wide: true }, 'ForgotPassword.dc.html': { start: 2 }, 'ResetPassword.dc.html': { start: 3 }, 'VerifyEmail.dc.html': { start: 1 } };
 // Back office Packs board (its page source is generated): the description under a name may wrap, so wide tables such as Cards show every column at 1440.
 const ADMIN_PACKS_CSS = '.ap .card>table td:first-child .hint{white-space:normal;min-width:220px;max-width:340px}';
 for (const [src0, dst0] of Object.entries(DCP).concat(Object.keys(LIGHTP).map((k) => [k + ':light', DCP[k].replace('.html', '-light.html')]))) {
@@ -111,8 +113,11 @@ for (const [src0, dst0] of Object.entries(DCP).concat(Object.keys(LIGHTP).map((k
   const tpl = body.replace(/<helmet>[\s\S]*?<\/helmet>/, '');
   const jsStart = s.indexOf('class Component'); const js = s.slice(jsStart, s.indexOf('</script>', jsStart));
   const helmNoFont = helm.replace(/<link[^>]+fonts\.googleapis[^>]+>/g, '');
-  out(dst, `${HEAD(title.replace(/^Funded Sky( mobile)?( checkout)?:\s*/i, 'Funded Sky: '), (LIGHTP[src] ? THEME_JS(lightV ? 'light' : 'dark') : '') + helmNoFont + `<style>${SELECT_CSS(lightV ? '5E636C' : '9C9693')}${src === 'AdminPacks.dc.html' ? ADMIN_PACKS_CSS : ''}</style>`)}<body><div id="dc-root"></div>${src.startsWith('Admin') ? `<script type="text/x-dc-tpl" id="dc-tpl">${tpl}</script>` : `<template id="dc-tpl">${tpl}</template>`}
-<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script>${src.startsWith('Admin') ? '' : '<script src="/static/site.js"></script><script src="/static/pay.js"></script>'}${['Main.dc.html', 'Payment.dc.html', 'PaymentLoggedIn.dc.html'].includes(src) ? '<script src="/static/promobar.js"></script>' : ''}${/dc-import/.test(tpl) ? '<script src="/static/packart.js"></script>' : ''}${/name="SizeBadge"/.test(tpl) ? '<script src="/static/sizeart.js"></script>' : ''}
+  // Log In, Sign Up and the account screens: the form on one side, the sliding showcase (web/runtime/authart.js) on the other.
+  // The showcase lives outside dc-root so the form's re-renders never touch it; on phones the page CSS hides it.
+  const auth = AUTHP[src]; const root = auth ? `<div class="fs-auth${auth.wide ? ' wide' : ''}"><div id="dc-root"></div><aside id="fsart" data-start="${auth.start}" aria-hidden="true"></aside></div>` : '<div id="dc-root"></div>';
+  out(dst, `${HEAD(title.replace(/^Funded Sky( mobile)?( checkout)?:\s*/i, 'Funded Sky: '), (LIGHTP[src] ? THEME_JS(lightV ? 'light' : 'dark') : '') + helmNoFont + `<style>${SELECT_CSS(lightV ? '5E636C' : '9C9693')}${src === 'AdminPacks.dc.html' ? ADMIN_PACKS_CSS : ''}</style>`)}<body>${root}${src.startsWith('Admin') ? `<script type="text/x-dc-tpl" id="dc-tpl">${tpl}</script>` : `<template id="dc-tpl">${tpl}</template>`}
+<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script>${src.startsWith('Admin') ? '' : '<script src="/static/site.js"></script><script src="/static/pay.js"></script>'}${['Main.dc.html', 'Payment.dc.html', 'PaymentLoggedIn.dc.html'].includes(src) ? '<script src="/static/promobar.js"></script>' : ''}${/dc-import/.test(tpl) ? '<script src="/static/packart.js"></script>' : ''}${/name="SizeBadge"/.test(tpl) ? '<script src="/static/sizeart.js"></script>' : ''}${auth ? '<script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script><script src="/static/authart.js" defer></script>' : ''}
 <script>
 ${js}
 DC.mount(Component, { mobileLinks: false });

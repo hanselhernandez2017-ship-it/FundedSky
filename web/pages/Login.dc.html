@@ -8,107 +8,138 @@
 <body>
 <x-dc>
 <helmet>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..800&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
 <style>
 body{margin:0;background:#08080A}
 a{color:#7CC4FF}a:hover{color:#A9D8FF}
-.fs-in{border:1px solid #26262A;outline:none;transition:border-color .15s,box-shadow .15s}
+.fs-auth{display:grid;grid-template-columns:minmax(0,46fr) minmax(0,54fr);min-height:100vh;background:#08080A}
+.fs-auth.wide{grid-template-columns:minmax(0,54fr) minmax(0,46fr)}
+#dc-root{min-width:0}
+.au{min-height:100vh;display:flex;flex-direction:column;padding:28px 56px 32px;box-sizing:border-box;background:#08080A;color:#F4F2F1;font-family:'Mona Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.au-top{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.au-logo{display:inline-flex;align-items:center;gap:6px;text-decoration:none;min-height:44px}
+.au-logo b{font-weight:700;font-size:22px;letter-spacing:-.045em;color:#F4F2F1;line-height:1}
+.au-logo i{font-style:normal;background:#7CC4FF;color:#08080A;font-weight:600;font-size:15px;letter-spacing:-.01em;padding:2px 6px 3px;border-radius:4px;line-height:1}
+.au-wrap{flex:1;display:flex;flex-direction:column;justify-content:center;width:100%;max-width:400px;margin:0 auto;padding:48px 0 24px;box-sizing:border-box}
+.au-wrap.w{max-width:480px}
+.au-h1{margin:0;font-size:36px;line-height:1.1;font-weight:650;font-stretch:108%;letter-spacing:-.03em}
+.au-lead{margin:10px 0 28px;font-size:16px;line-height:1.55;color:#D4CFCD}
+.au-lead b{color:#F4F2F1;font-weight:600}
+.au-ic{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;margin-bottom:22px;flex:none}
+.au-ic.acc{background:rgba(124,196,255,.12);color:#7CC4FF}.au-ic.ok{background:rgba(95,211,155,.12);color:#5FD39B}.au-ic.warn{background:rgba(242,196,109,.12);color:#F2C46D}.au-ic.err{background:rgba(242,119,127,.12);color:#F2777F}
+.au-form{display:flex;flex-direction:column;gap:16px;margin:0}
+.au-f{display:flex;flex-direction:column;gap:7px;min-width:0}
+.au-lb{font-size:14px;font-weight:550;color:#D4CFCD}
+.au-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.fs-in{width:100%;min-width:0;height:48px;box-sizing:border-box;padding:0 14px;border:1px solid #26262A;border-radius:10px;background:#111113;color:#F4F2F1;font:400 15.5px 'Mona Sans',system-ui,sans-serif;outline:none;transition:border-color .15s,box-shadow .15s}
+.fs-in::placeholder{color:#9C9693}
 .fs-in:hover{border-color:#3A3A40}
 .fs-in:focus{border-color:#7CC4FF;box-shadow:0 0 0 3px rgba(124,196,255,.18)}
-.fs-ghost{transition:border-color .15s}
-.fs-ghost:hover{border-color:#3A3A40}
+.fs-in[aria-invalid="true"]{border-color:#F2777F}
+.au-code{height:56px;font:500 24px 'Geist Mono',ui-monospace,monospace;letter-spacing:.35em;text-align:center}
+.au-pw{position:relative}.au-pw .fs-in{padding-right:70px}
+.au-show{position:absolute;right:6px;top:6px;height:36px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:#9C9693;font:550 13.5px 'Mona Sans',system-ui;cursor:pointer}
+.au-btn{height:50px;width:100%;border:0;border-radius:10px;background:#FFFFFF;color:#111113;font:650 15.5px 'Mona Sans',system-ui;cursor:pointer;display:flex;align-items:center;justify-content:center;text-decoration:none;transition:opacity .15s}
+.au-btn:hover{color:#111113;opacity:.92}
+.au-btn[disabled]{opacity:.6;cursor:default}
+.au-btn2{height:48px;width:100%;border:1px solid #26262A;border-radius:10px;background:#111113;color:#F4F2F1;font:600 15px 'Mona Sans',system-ui;cursor:pointer;display:flex;align-items:center;justify-content:center;text-decoration:none;transition:border-color .15s}
+.au-btn2:hover{border-color:#3A3A40;color:#F4F2F1}
+.au-link{background:transparent;border:0;padding:0;color:#7CC4FF;font:inherit;font-weight:550;cursor:pointer;text-decoration:none}
+.au-link:hover{text-decoration:underline}
+.au-note{margin:2px 0 0;text-align:center;font-size:14.5px;line-height:1.5;color:#9C9693}
+.au-err{font-size:13px;line-height:1.4;color:#F2777F}
+.au-hint{font-size:13px;line-height:1.45;color:#9C9693}
+.au-alert{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:10px;font-size:14px;line-height:1.5;color:#F4F2F1;background:rgba(242,119,127,.10);border:1px solid #F2777F}
+.au-alert svg{flex:none;margin-top:2px;color:#F2777F}
+.au-alert.info{background:rgba(124,196,255,.10);border-color:#7CC4FF}.au-alert.info svg{color:#7CC4FF}
+.au-alert.ok{background:rgba(95,211,155,.10);border-color:#5FD39B}.au-alert.ok svg{color:#5FD39B}
+.au-foot{display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px;color:#9C9693}
+.au-foot a{color:#9C9693;text-decoration:none}.au-foot a:hover{color:#F4F2F1}
+.au-chk{display:flex;align-items:flex-start;gap:12px;font-size:14.5px;line-height:1.45;color:#D4CFCD;cursor:pointer;padding:4px 0}
 .fs-check{appearance:none;-webkit-appearance:none;width:20px;height:20px;margin:0;flex:none;border:1.5px solid #3A3A40;border-radius:5px;background:#08080A;display:inline-grid;place-content:center;cursor:pointer;transition:background .15s,border-color .15s}
 .fs-check::before{content:"";width:11px;height:11px;background:#08080A;clip-path:polygon(12% 50%,0 63%,40% 100%,100% 22%,87% 10%,40% 74%);transform:scale(0);transition:transform .12s}
 .fs-check:hover{border-color:#7CC4FF}
 .fs-check:checked{background:#7CC4FF;border-color:#7CC4FF}
 .fs-check:checked::before{transform:scale(1)}
-button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4FF;outline-offset:2px}
-@media (max-width: 760px){
-.fs-hdr>a:first-child{min-height:44px}
-.fs-tap{position:relative}.fs-tap:after{content:'';position:absolute;inset:-12px -6px}
-.fs-hdr{padding:0 20px!important;height:64px;box-sizing:border-box}
-.fs-hide-m{display:none!important}
-.fs-main{padding:32px 20px 40px!important;align-items:stretch!important;justify-content:flex-start!important}
-.fs-card{background:transparent!important;border:0!important;padding:0!important;max-width:none!important}
-.fs-h1{font-size:28px!important;line-height:32px!important}
-.fs-in{font-size:16px!important}
+.au-meter{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:2px}
+.au-meter span{height:4px;border-radius:2px;transition:background .2s}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #7CC4FF;outline-offset:2px}
+@media (max-width:900px){
+.fs-auth,.fs-auth.wide{grid-template-columns:minmax(0,1fr)}
+.au{padding:12px 20px 28px}
+.au-top{justify-content:center}
+.au-wrap{justify-content:flex-start;padding:28px 0 24px}
+.au-h1{font-size:30px;text-align:center}
+.au-lead{text-align:center;margin-left:auto;margin-right:auto;max-width:330px}
+.au-ic{margin-left:auto;margin-right:auto}
+.fs-in{font-size:16px}
 }
 </style>
 </helmet>
-<div style="min-height: 100vh; background: #08080A; color: #F4F2F1; font-family: 'Mona Sans', system-ui, sans-serif; display: flex; flex-direction: column;">
-
-<header style="border-bottom: 1px solid #26262A;">
-<div class="fs-hdr" style="max-width: 1200px; margin: 0 auto; padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; gap: 24px;">
-<a href="/" style="display: flex; align-items: center; gap: 6px; text-decoration: none;"><span style="font-weight: 700; font-size: 22px; letter-spacing: -0.045em; color: #F4F2F1; line-height: 1;">fundedsky</span><span style="background: #7CC4FF; color: #08080A; font-weight: 600; font-size: 15px; letter-spacing: -0.01em; padding: 2px 6px 3px; border-radius: 4px; line-height: 1;">futures</span></a>
-<span style="display: flex; align-items: center; gap: 8px; font-size: 14px; color: #9C9693;"><span class="fs-hide-m">New to Funded Sky?</span><a href="{{ signupHref }}" style="min-height: 44px; display: flex; align-items: center; font-weight: 500;">Sign Up</a></span>
-</div>
-</header>
-
-<main class="fs-main" style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 64px 32px; box-sizing: border-box;">
-<div class="fs-card" style="width: 100%; max-width: 440px; background: #18181A; border: 1px solid #26262A; border-radius: 12px; padding: 36px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px;">
-
-<div style="display: flex; flex-direction: column; gap: 8px;">
-<h1 class="fs-h1" style="margin: 0; font-size: 32px; line-height: 36px; font-weight: 600; letter-spacing: -0.03em;">{{ title }}</h1>
-<p style="margin: 0; font-size: 15px; line-height: 22px; color: #D4CFCD;">{{ lead }}</p>
-</div>
-
+<div class="au">
+<div class="au-top"><a class="au-logo" href="/" aria-label="Funded Sky home"><b>fundedsky</b><i>futures</i></a></div>
+<div class="au-wrap">
 <sc-if value="{{ done }}" hint-placeholder-val="{{ false }}">
-<div role="status" style="display: flex; gap: 12px; align-items: center; background: #13202E; border: 1px solid #7CC4FF; border-radius: 8px; padding: 16px;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#7CC4FF" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg><span style="font-size: 14px; line-height: 20px; color: #F4F2F1;">Logged in. Taking you to your dashboard…</span></div>
+<span class="au-ic ok" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 3 3 5-6"></path></svg></span>
+<h1 class="au-h1">You're in.</h1>
+<p class="au-lead" role="status">Taking you to your dashboard…</p>
+</sc-if>
+
+<sc-if value="{{ blocked }}" hint-placeholder-val="{{ false }}">
+<span class="au-ic {{ bk.tone }}" aria-hidden="true"><sc-if value="{{ bk.lock }}" hint-placeholder-val="{{ true }}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg></sc-if><sc-if value="{{ bk.shield }}" hint-placeholder-val="{{ false }}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"></path><path d="M12 9v4M12 16h.01"></path></svg></sc-if><sc-if value="{{ bk.x }}" hint-placeholder-val="{{ false }}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="m9 9 6 6M15 9l-6 6"></path></svg></sc-if></span>
+<h1 class="au-h1">{{ bk.title }}</h1>
+<p class="au-lead">{{ bk.text }}</p>
+<div class="au-form">
+<a class="au-btn" href="{{ bk.href }}">{{ bk.cta }}</a>
+<button type="button" class="au-btn2" onClick="{{ backToPw }}">Back to Log In</button>
+</div>
 </sc-if>
 
 <sc-if value="{{ mfaStep }}" hint-placeholder-val="{{ false }}">
-<div style="display: flex; flex-direction: column; gap: 16px;">
-<p style="margin: 0; font-size: 15px; line-height: 22px; color: #D4CFCD;">Enter the six-digit code from your authenticator app. Lost your phone? Use one of your backup codes.</p>
-<div style="display: flex; flex-direction: column; gap: 6px;">
-<label for="code" style="font-size: 13px; color: #9C9693;">Code</label>
-<input id="code" class="fs-in" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="11" placeholder="000000" value="{{ code }}" onChange="{{ setCode }}" aria-invalid="{{ codeBad }}" aria-describedby="code-err" style="height: 48px; box-sizing: border-box; background: #111113; border-radius: 4px; padding: 0 14px; color: #F4F2F1; font: inherit; font-size: 20px; letter-spacing: 0.2em; text-align: center; border-color: {{ codeBd }};">
-<sc-if value="{{ codeBad }}" hint-placeholder-val="{{ false }}"><span id="code-err" style="font-size: 13px; color: #F2777F;">{{ codeErr }}</span></sc-if>
+<sc-if value="{{ notBackup }}" hint-placeholder-val="{{ true }}"><span class="au-ic acc" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="3"></rect><path d="M11 18h2"></path></svg></span></sc-if>
+<sc-if value="{{ backup }}" hint-placeholder-val="{{ false }}"><span class="au-ic acc" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"></rect><path d="M8 8h8M8 12h8M8 16h5"></path></svg></span></sc-if>
+<h1 class="au-h1">{{ title }}</h1>
+<p class="au-lead">{{ lead }}</p>
+<div class="au-form">
+<sc-if value="{{ codeBad }}" hint-placeholder-val="{{ false }}"><div role="alert" class="au-alert "><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg><span>{{ codeErr }}</span></div></sc-if>
+<div class="au-f">
+<label for="code" class="au-lb">{{ codeLabel }}</label>
+<input id="code" class="fs-in au-code" type="text" inputmode="{{ codeMode }}" autocomplete="one-time-code" maxlength="11" placeholder="{{ codePh }}" value="{{ code }}" onChange="{{ setCode }}" aria-invalid="{{ codeBad }}">
 </div>
-<button type="button" onClick="{{ submitCode }}" style="height: 48px; background: #FFFFFF; color: #111113; border: 0; border-radius: 4px; font: inherit; font-size: 15px; font-weight: 600; font-stretch: 112%; cursor: pointer;">Verify</button>
-<button type="button" onClick="{{ backToPw }}" style="height: 40px; background: transparent; color: #9C9693; border: 0; font: inherit; font-size: 14px; cursor: pointer;">Use a Different Account</button>
+<button type="button" class="au-btn" onClick="{{ submitCode }}" disabled="{{ busy }}">Verify</button>
+<button type="button" class="au-btn2" onClick="{{ backToPw }}">Use a different account</button>
+<p class="au-note"><sc-if value="{{ notBackup }}" hint-placeholder-val="{{ true }}">Lost your phone? <button type="button" class="au-link" onClick="{{ useBackup }}">Use a backup code</button></sc-if><sc-if value="{{ backup }}" hint-placeholder-val="{{ false }}"><button type="button" class="au-link" onClick="{{ useApp }}">Use your authenticator app instead</button></sc-if></p>
 </div>
 </sc-if>
 
 <sc-if value="{{ notDone }}" hint-placeholder-val="{{ true }}">
-<div style="display: flex; flex-direction: column; gap: 24px;">
-<sc-if value="{{ social }}" hint-placeholder-val="{{ false }}">
-<div style="display: flex; flex-direction: column; gap: 10px;">
-<button type="button" class="fs-ghost" style="height: 48px; background: #111113; border: 1px solid #26262A; border-radius: 4px; color: #F4F2F1; font: inherit; font-size: 15px; font-weight: 500; cursor: pointer;">Continue With Google</button>
-<button type="button" class="fs-ghost" style="height: 48px; background: #111113; border: 1px solid #26262A; border-radius: 4px; color: #F4F2F1; font: inherit; font-size: 15px; font-weight: 500; cursor: pointer;">Continue With Apple</button>
+<h1 class="au-h1">{{ title }}</h1>
+<p class="au-lead">{{ lead }}</p>
+<form class="au-form" onSubmit="{{ submitForm }}">
+<sc-if value="{{ showErr }}" hint-placeholder-val="{{ false }}"><div role="alert" class="au-alert "><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg><span>{{ err }}</span></div></sc-if>
+<sc-if value="{{ notice }}" hint-placeholder-val="{{ false }}"><div role="alert" class="au-alert info"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg><span>{{ notice }}</span></div></sc-if>
+<div class="au-f">
+<label for="email" class="au-lb">Email</label>
+<input id="email" class="fs-in" type="email" autocomplete="email" placeholder="you@example.com" value="{{ email }}" onChange="{{ setEmail }}" aria-invalid="{{ emailBad }}" aria-describedby="email-err">
+<sc-if value="{{ emailBad }}" hint-placeholder-val="{{ false }}"><span id="email-err" class="au-err">Enter a valid email address.</span></sc-if>
 </div>
-<div style="display: flex; align-items: center; gap: 12px; font-size: 12px; color: #9C9693;"><span style="flex: 1; height: 1px; background: #26262A;"></span>or<span style="flex: 1; height: 1px; background: #26262A;"></span></div>
-
-</sc-if>
-
-<form style="display: flex; flex-direction: column; gap: 16px;">
-<div style="display: flex; flex-direction: column; gap: 6px;">
-<label for="email" style="font-size: 13px; color: #9C9693;">Email</label>
-<input id="email" class="fs-in" type="email" autocomplete="email" placeholder="you@example.com" value="{{ email }}" onChange="{{ setEmail }}" aria-invalid="{{ emailBad }}" aria-describedby="email-err" style="height: 48px; box-sizing: border-box; background: #111113; border-radius: 4px; padding: 0 14px; color: #F4F2F1; font: inherit; font-size: 15px; border-color: {{ emailBd }};">
-<sc-if value="{{ emailBad }}" hint-placeholder-val="{{ false }}"><span id="email-err" style="font-size: 13px; color: #F2777F;">Enter a valid email address.</span></sc-if>
+<div class="au-f">
+<div class="au-row"><label for="pw" class="au-lb">Password</label><a href="{{ forgotHref }}" style="font-size: 13.5px; font-weight: 550; text-decoration: none;">Forgot password?</a></div>
+<div class="au-pw"><input id="pw" class="fs-in" type="{{ pwType }}" autocomplete="current-password" value="{{ pw }}" onChange="{{ setPw }}" aria-invalid="{{ pwBad }}" aria-describedby="pw-err"><button type="button" class="au-show" onClick="{{ toggleShow }}" aria-label="{{ showLabel }}">{{ showText }}</button></div>
+<sc-if value="{{ pwEmpty }}" hint-placeholder-val="{{ false }}"><span id="pw-err" class="au-err">Enter your password.</span></sc-if>
 </div>
-<div style="display: flex; flex-direction: column; gap: 6px;">
-<div style="display: flex; justify-content: space-between; align-items: baseline;"><label for="pw" style="font-size: 13px; color: #9C9693;">Password</label><a href="{{ forgotHref }}" class="fs-tap" style="font-size: 13px;">Forgot Password?</a></div>
-<div style="position: relative;">
-<input id="pw" class="fs-in" type="{{ pwType }}" autocomplete="current-password" value="{{ pw }}" onChange="{{ setPw }}" aria-invalid="{{ pwBad }}" aria-describedby="pw-err" style="width: 100%; height: 48px; box-sizing: border-box; background: #111113; border-radius: 4px; padding: 0 64px 0 14px; color: #F4F2F1; font: inherit; font-size: 15px; border-color: {{ pwBd }};">
-<button type="button" onClick="{{ toggleShow }}" aria-label="{{ showLabel }}" style="position: absolute; right: 4px; top: 4px; height: 40px; padding: 0 12px; background: transparent; border: 0; color: #9C9693; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;">{{ showText }}</button>
-</div>
-<sc-if value="{{ pwBad }}" hint-placeholder-val="{{ false }}"><span id="pw-err" style="font-size: 13px; color: #F2777F;">{{ pwErr }}</span></sc-if>
-</div>
-<label style="display: flex; align-items: center; gap: 10px; font-size: 14px; color: #D4CFCD; cursor: pointer; min-height: 32px;"><input type="checkbox" class="fs-check" checked="{{ remember }}" onChange="{{ toggleRemember }}">Keep Me Logged In</label>
-<button type="button" onClick="{{ submit }}" style="height: 48px; background: #FFFFFF; color: #111113; border: 0; border-radius: 4px; font: inherit; font-size: 15px; font-weight: 600; font-stretch: 112%; cursor: pointer;">Log In</button>
+<label class="au-chk" style="align-items: center;"><input type="checkbox" class="fs-check" checked="{{ remember }}" onChange="{{ toggleRemember }}">Keep me logged in</label>
+<button type="submit" class="au-btn" disabled="{{ busy }}">{{ cta }}</button>
+<p class="au-note">New to Funded Sky? <a href="{{ signupHref }}" style="font-weight: 550; text-decoration: none;">Create an account</a></p>
 </form>
-</div>
 </sc-if>
-
-<p style="margin: 0; font-size: 14px; color: #9C9693; text-align: center;">Don't have an account? <a href="{{ signupHref }}" style="font-weight: 500;">Sign Up</a></p>
 </div>
-<p style="margin: 24px 0 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #9C9693;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>Secure Login · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>
-</main>
+<div class="au-foot"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><span>Secure login</span><span aria-hidden="true">·</span><a href="/terms">Terms</a><span aria-hidden="true">·</span><a href="/privacy">Privacy</a></div>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"mobileLinks":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":900}}'>
 class Component extends DCLogic {
-  constructor(props) { super(props); this.state = { email: '', pw: '', show: false, remember: true, submitted: false, done: false, busy: false, err: '', mfa: false, ticket: '', code: '', codeErr: '' }; }
+  constructor(props) { super(props); this.state = { email: '', pw: '', show: false, remember: true, submitted: false, done: false, busy: false, err: '', mfa: false, ticket: '', code: '', codeErr: '', backup: false }; }
   async submit() {
     const st = this.state; this.setState({ submitted: true, err: '' });
     if (!/.+@.+\..+/.test(st.email) || !st.pw) return;
@@ -123,20 +154,28 @@ class Component extends DCLogic {
     try { const r = await DC.api('/api/auth/mfa', { ticket: st.ticket, code: c, remember: st.remember }); this.go(Object.assign({ mfa: true }, r)); }
     catch (e) { const timedOut = /timed out/i.test(e.message); this.setState({ busy: false, codeErr: e.message, code: '', mfa: !timedOut, err: timedOut ? e.message : '' }); }
   }
-  componentDidMount() { this.root = document.getElementById('dc-root'); this.root.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { if (this.state.mfa) this.submitCode(); else this.submit(); } }); }
+  componentDidMount() { this.root = document.getElementById('dc-root'); this.root.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { if (this.state.mfa) this.submitCode(); } }); }
   renderVals() {
     const st = this.state;
     const emailOk = /.+@.+\..+/.test(st.email); const pwOk = st.pw.length > 0;
+    const em = st.err || '';
+    const bk = /too many wrong tries/i.test(em) ? { tone: 'warn', lock: true, title: 'Too many wrong tries.', text: 'For your safety we’ve paused logins to this account for 15 minutes. You can wait, or reset your password now.', cta: 'Reset Password', href: '/forgot-password' }
+      : /locked while our team reviews|access is suspended/i.test(em) ? { tone: 'warn', shield: true, title: 'Your account is under review.', text: em, cta: 'Contact Support', href: 'mailto:support@fundedsky.com' }
+      : /account is closed/i.test(em) ? { tone: 'err', x: true, title: 'This account is closed.', text: 'You can’t log in to it anymore. If you think this is a mistake, contact support.', cta: 'Contact Support', href: 'mailto:support@fundedsky.com' } : null;
     const emailBad = st.submitted && !emailOk; const pwBad = (st.submitted && !pwOk) || !!st.err;
     return {
       // Say why they are here: confirming an email from a link, opening the Back Office, or the staff code step
-      title: st.mfa ? 'Two-Step Login.' : 'Welcome Back.', lead: st.mfa ? (st.mfaRole === 'trader' ? 'One more step to open your dashboard.' : 'One more step to open the Back Office.') : /^\/verify-email/.test(DC.qs('next') || '') ? 'Log in to confirm your email.' : /^\/admin/.test(DC.qs('next') || '') ? 'Log in to the Back Office.' : 'Log in to your trader dashboard.',
-      social: false, email: st.email, pw: st.pw, remember: st.remember, done: st.done, notDone: !st.done && !st.mfa, mfaStep: st.mfa && !st.done,
+      title: st.mfa ? (st.backup ? 'Use a backup code.' : 'Enter your code.') : 'Welcome back.', lead: st.mfa ? (st.backup ? 'Enter one of the backup codes you saved when you turned on two-step login. Each code works once.' : 'Open your authenticator app and type the 6-digit code for Funded Sky.') : /^\/verify-email/.test(DC.qs('next') || '') ? 'Log in to confirm your email.' : /^\/admin/.test(DC.qs('next') || '') ? 'Log in to the Back Office.' : 'Log in to see your accounts, rules and payouts.',
+      social: false, email: st.email, pw: st.pw, remember: st.remember, done: st.done, notDone: !st.done && !st.mfa && !bk, mfaStep: st.mfa && !st.done,
       code: st.code, setCode: (e) => this.setState({ code: e.target.value, codeErr: '' }), codeBad: !!st.codeErr, codeBd: st.codeErr ? '#F2777F' : '', codeErr: st.codeErr,
-      submitCode: () => this.submitCode(), backToPw: () => this.setState({ mfa: false, ticket: '', code: '', pw: '' }),
+      submitCode: () => this.submitCode(), backToPw: () => this.setState({ mfa: false, ticket: '', code: '', pw: '', err: '', backup: false }),
+      useBackup: () => this.setState({ backup: true, code: '', codeErr: '' }), useApp: () => this.setState({ backup: false, code: '', codeErr: '' }),
+      backup: st.backup, notBackup: !st.backup, codeLabel: st.backup ? 'Backup code' : 'Code', codePh: st.backup ? 'xxxx-xxxx' : '000000', codeMode: st.backup ? 'text' : 'numeric', busy: st.busy, cta: st.busy ? 'Logging in…' : 'Log In',
+      submitForm: (e) => { if (e && e.preventDefault) e.preventDefault(); this.submit(); },
       setEmail: (e) => this.setState({ email: e.target.value, err: '' }), setPw: (e) => this.setState({ pw: e.target.value, err: '' }),
       toggleShow: () => this.setState({ show: !st.show }), toggleRemember: () => this.setState({ remember: !st.remember }),
       pwType: st.show ? 'text' : 'password', showText: st.show ? 'Hide' : 'Show', showLabel: st.show ? 'Hide Password' : 'Show Password',
+      blocked: !!bk && !st.mfa && !st.done, bk: bk || {}, showErr: !!st.err && !bk, err: st.err, notice: !st.err && DC.qs('reason') === 'timeout' ? 'You were logged out after a while without activity. Log in again to pick up where you left off.' : '', pwEmpty: st.submitted && !pwOk,
       emailBad, pwBad, emailBd: emailBad ? '#F2777F' : '', pwBd: pwBad ? '#F2777F' : '', pwErr: st.err || 'Enter your password.',
       submit: () => this.submit(),
       signupHref: '/signup' + (DC.qs('next') ? '?next=' + encodeURIComponent(DC.qs('next')) : ''), forgotHref: '/forgot-password'
