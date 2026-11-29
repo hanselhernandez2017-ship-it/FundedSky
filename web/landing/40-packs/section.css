@@ -352,3 +352,6 @@
 .lp .x-packs .pk-lcov{width:44px !important;margin-left:-22px !important;--sp:20px;--rt:7deg}
 .lp .x-packs .n5 .pk-lcov{width:38px !important;margin-left:-19px !important;--sp:19px;--rt:8deg}
 }
+
+/* No floor glow or line under the pack */
+.lp .x-packs .pk-floor{display:none}

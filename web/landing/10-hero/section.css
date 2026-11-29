@@ -258,6 +258,8 @@
 @media (max-width:760px){.lp .x-hero .promo{padding-right:40px !important;justify-content:flex-start}.lp .x-hero .pr-x{right:4px}}
 
 /* The nav item for the section on screen */
+/* Mona Sans sits its capitals about 1.5px above the middle of the line, so nudge nav text down to look centered in its box */
+.lp .x-hero .nav-a{padding-top:2px}
 .lp .x-hero .nav-a.on{color:var(--sky);background:var(--skyt)}
 .lp .x-hero .pn-a.on{color:var(--sky)}
 .lp .x-hero .pn-a.on::after{content:"";width:6px;height:6px;margin-left:10px;border-radius:50%;background:var(--sky)}

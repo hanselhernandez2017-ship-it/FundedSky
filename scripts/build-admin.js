@@ -27,7 +27,9 @@ module.exports = ({ SRC, DIST, HEAD, out, rd }) => {
   const root = document.getElementById('fsbo');
   ${call}
 })().catch((e) => { console.error(e); const ld = document.getElementById('fsload'); if (ld) ld.textContent = 'Could not load the back office. Refresh to try again.'; });`;
-  const LOADER = '.fsload{position:fixed;inset:0;display:grid;place-items:center;font:500 14px \'Mona Sans\',system-ui;color:#9C9693;background:#0B0B0E}';
+  // The loading screen and page behind it follow the back office theme from the first paint (same choice the boards use: the link's th=, else this browser's)
+  const LOADER = '.fsload{position:fixed;inset:0;display:grid;place-items:center;font:500 14px \'Mona Sans\',system-ui;color:#9C9693;background:#0B0B0E}html.bo-lt,html.bo-lt body{background:#F4F5F7}html.bo-lt .fsload{background:#F4F5F7;color:#5E636C}';
+  const BO_THEME = `<script>(function(){try{var m=(location.hash||'').match(/[?&]th=([ld])/);var t=m?(m[1]==='l'?'light':'dark'):localStorage.getItem('fs_admin_theme');if(t==='light')document.documentElement.classList.add('bo-lt')}catch(e){}})();</script>`;
   const glob = links(ra('global_live.js'));
   const built = [];
   for (const key of Object.keys(meta)) {
@@ -37,7 +39,7 @@ module.exports = ({ SRC, DIST, HEAD, out, rd }) => {
     const css = ra('pages/' + key + '.css') + ra('live.css');
     // the Rewards board previews certificates with the shared design module (web/runtime/cert.js, served as /static/cert.js)
     const cert = key === 'rewards';
-    const head = `${m.links.join('')}${cert ? '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..800&family=Instrument+Serif:ital@1&family=Geist+Mono:wght@400;500&display=swap">' : ''}<style>html,body{margin:0;height:100%}${css}${LOADER}${cert ? '.fsbo .certpv{width:100%;max-width:760px;margin:6px auto 10px}.fsbo .certpc{margin-bottom:14px;scroll-margin-top:72px}.fsbo.light .certpv .fsc .fsc-pg{box-shadow:0 1.4cqw 3.2cqw rgba(16,24,40,.22)}' : ''}</style>`;
+    const head = `${BO_THEME}${m.links.join('')}${cert ? '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..800&family=Instrument+Serif:ital@1&family=Geist+Mono:wght@400;500&display=swap">' : ''}<style>html,body{margin:0;height:100%}${css}${LOADER}${cert ? '.fsbo .certpv{width:100%;max-width:760px;margin:6px auto 10px}.fsbo .certpc{margin-bottom:14px;scroll-margin-top:72px}.fsbo.light .certpv .fsc .fsc-pg{box-shadow:0 1.4cqw 3.2cqw rgba(16,24,40,.22)}' : ''}</style>`;
     const html = `${HEAD(m.title.replace(/^Funded Sky admin: /, 'Funded Sky Admin: ').replace(/: (\w)/, (x, c) => ': ' + c.toUpperCase()), head)}<body><div class="fsbo" id="fsbo"></div><div class="fsload" id="fsload">Loading the back office…</div>${cert ? '<script src="/static/cert.js"></script>' : ''}<script src="/static/sizeart.js"></script>
 <script>
 ${links(js)}
@@ -53,7 +55,7 @@ ${boot(m.boot)}
 .fsbo .fl input,.fsbo .fl select{width:100%}.fsbo .pill[disabled]{opacity:.45;cursor:not-allowed}
 .fsbo .dots i.off,.fsbo .dots i:not([class]),.fsbo .dots i[class=""]{background:var(--fa)!important}${LOADER}`;
   const def = fs.readFileSync(path.join(__dirname, '..', 'server', 'content-seed.json'), 'utf8');
-  const page = (title, js) => `${HEAD(title, `<style>html,body{margin:0;background:#0B0B0E;height:100%}${css}</style>`)}<body><div class="fsbo" id="fsbo"></div><div class="fsload" id="fsload">Loading the back office…</div>
+  const page = (title, js) => `${HEAD(title, `${BO_THEME}<style>html,body{margin:0;background:#0B0B0E;height:100%}${css}</style>`)}<body><div class="fsbo" id="fsbo"></div><div class="fsload" id="fsload">Loading the back office…</div>
 <script>window.__BO_DEF = ${def};
 function startBoard(root) {
 ${js}

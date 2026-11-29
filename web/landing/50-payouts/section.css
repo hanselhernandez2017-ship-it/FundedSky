@@ -354,3 +354,19 @@
   .lp .x-payouts .tier .tfoot{grid-area:foot;margin-top:12px;padding-top:0}
   .lp .x-payouts .tiers{grid-auto-columns:84%}
 }
+
+/* Desktop too: one header row per tier (medal, name and commission), the requirement on its own line, perks below */
+@media (min-width:761px){
+  .lp .x-payouts .tier{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"medal tn tbig" "th th th" "foot foot foot";grid-template-rows:auto auto 1fr;column-gap:16px;row-gap:0;align-items:center;padding:24px 24px 22px}
+  .lp .x-payouts .tier::before{height:140px}
+  .lp .x-payouts .tier .medal{grid-area:medal;width:60px;height:60px;margin:0 0 6px}
+  .lp .x-payouts .tier .medal .rib{top:41px;width:32px;height:28px}
+  .lp .x-payouts .tier .medal .ini{font-size:22px}
+  .lp .x-payouts .tier .medal .disc::after{inset:6px}
+  .lp .x-payouts .tier .tn{grid-area:tn;font-size:22px}
+  .lp .x-payouts .tier .th{grid-area:th;margin-top:14px;font-size:15px}
+  .lp .x-payouts .tier .tbig{grid-area:tbig;margin:0;text-align:right}
+  .lp .x-payouts .tier .tbig b{font-size:36px}
+  .lp .x-payouts .tier .tcm{font-size:13.5px;margin-top:6px;white-space:nowrap}
+  .lp .x-payouts .tier .tfoot{grid-area:foot;align-self:end;margin-top:18px;padding-top:0}
+}
