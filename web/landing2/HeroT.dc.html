@@ -2719,6 +2719,8 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 
 /* packs page offer art on phones: badge up top, coins below the pack label */
 @media (max-width:760px){.lp .px-ob .badge{top:0;bottom:auto;right:0;left:auto}.lp .px-ob .bigpk{top:calc(50% - 4px)}.lp .coins{bottom:-6px;right:-4%;width:170px}.lp .px-ob .a{min-height:400px}}
+
+.lp .ht-art{touch-action:pan-y}
 </style>
 </helmet>
 <div class="lp {{ themeCls }}">
@@ -3191,8 +3193,13 @@ class Component extends DCLogic {
       ids.forEach((id) => { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top - line <= 0) cur = id; });
       if (cur !== this.state.navOn) this.setState({ navOn: cur }); };
     window.addEventListener('scroll', this._spy, { passive: true }); this._spy();
-    this._t = setInterval(() => { this.setState({ i: (this.state.i + 1) % 6, n: this.state.n + 1 }); }, 6000); }
-  componentWillUnmount() { clearInterval(this._t); window.removeEventListener('scroll', this._spy); }
+    this._t = setInterval(() => { this.setState({ i: (this.state.i + 1) % 6, n: this.state.n + 1 }); }, 6000);
+    // hero showcase: swipe left/right on phones and tablets (the dots and the timer still work)
+    const go = (d) => { clearInterval(this._t); this.setState({ i: (this.state.i + d + 6) % 6, n: this.state.n + 1 }); this._t = setInterval(() => { this.setState({ i: (this.state.i + 1) % 6, n: this.state.n + 1 }); }, 6000); };
+    this._ts = (e) => { const a = e.target.closest && e.target.closest('.ht-art'); if (!a || !e.touches[0]) { this._sw = null; return; } this._sw = { x: e.touches[0].clientX, y: e.touches[0].clientY }; };
+    this._te = (e) => { const s0 = this._sw; this._sw = null; const t = e.changedTouches && e.changedTouches[0]; if (!s0 || !t) return; const dx = t.clientX - s0.x, dy = t.clientY - s0.y; if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) go(dx < 0 ? 1 : -1); };
+    document.addEventListener('touchstart', this._ts, { passive: true }); document.addEventListener('touchend', this._te, { passive: true }); }
+  componentWillUnmount() { document.removeEventListener('touchstart', this._ts); document.removeEventListener('touchend', this._te); clearInterval(this._t); window.removeEventListener('scroll', this._spy); }
   renderVals() {
     // On the website the server puts the back office data into window.__LP (server/landing.js); on the design canvas there is none,
     // so every block below falls back to the sample numbers it was designed with.
