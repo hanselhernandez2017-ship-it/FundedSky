@@ -70,6 +70,8 @@ async function publicCatalog() { const c = await core.catalog(); const RR = requ
 app.get('/api/catalog', h(() => publicCatalog()));
 // The home page's data (also put into the page itself when it is served): catalog, live promo, packs, affiliate tiers, switches
 app.get('/api/landing', h(() => require('./landing').data(publicCatalog)));
+// The live offer for the bar at the top of the checkout (the same promo the home page and the dashboard show)
+app.get('/api/promo', h(async () => ({ promo: require('./landing').livePromo(await core.catalog()) })));
 app.get('/api/public-config', h(async (req) => { const m = await pay.refreshMode(); const crisp = await I.cfg('crisp'); const ph = await I.cfg('posthog'); const ss = await I.cfg('sumsub');
   const kv2 = await db.all("SELECT k, v FROM kv WHERE k IN ('settings.flags','settings.maint')"); const g = (k) => (kv2.find((r) => r.k === k) || {}).v || {};
   return { announcements: await require('./announce').banners(req.user || null), flags: g('settings.flags'), maint: g('settings.maint').on ? g('settings.maint').msg : '', card: m.card, stripePk: m.stripePk || '', backup: m.backup || '', stripeBackup: m.backup === 'stripe', crypto: m.crypto, live: m.live, tokenizationKey: m.tokenizationKey || '', gatewayUrl: m.gatewayUrl || '', crisp: crisp ? crisp.websiteId : '', support: await require('./support').publicInfo(), posthog: ph ? { key: ph.projectKey, host: ph.host } : null, sumsub: !!ss }; }));

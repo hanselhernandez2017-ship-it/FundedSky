@@ -89,7 +89,7 @@
 <div class="pk-ladder">
 <sc-for list="{{ s_packs.ladder }}" as="l" hint-placeholder-count="4">
 <div class="{{ l.cls }}" style="--tt: {{ l.tint }};">
-<div class="pk-lcovs" data-art><span class="pk-lglow" aria-hidden="true"></span><sc-for list="{{ l.covers }}" as="cv" hint-placeholder-count="2"><span class="pk-lcov"><dc-import name="PackCover" pack="{{ cv.id }}" size="xs" hint-size="40px,56px"></dc-import></span></sc-for></div>
+<div class="pk-lcovs" data-art><span class="pk-lglow" aria-hidden="true"></span><sc-for list="{{ l.covers }}" as="cv" hint-placeholder-count="2"><span class="pk-lcov" style="{{ cv.st }}"><dc-import name="PackCover" pack="{{ cv.id }}" size="xs" hint-size="40px,56px"></dc-import></span></sc-for></div>
 <div class="pk-ltx">
 <p class="pk-ln"><span class="num">{{ l.n }}</span> accounts</p>
 <p class="pk-lt">{{ l.title }}</p>

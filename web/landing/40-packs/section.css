@@ -326,3 +326,16 @@
 /* ---------- tighter section rhythm (app type is smaller now) ---------- */
 .lp section.x-packs{padding-top:88px !important;padding-bottom:88px !important}
 @media (max-width:760px){.lp section.x-packs{padding-top:56px !important;padding-bottom:56px !important}}
+
+/* ---------- free packs: every tier's packs fanned like a hand of cards, centred, none clipped ---------- */
+.lp .x-packs .pk-lcovs{display:block !important;position:relative;width:200px;height:104px;margin:0 0 18px}
+.lp .x-packs .pk-lcov{position:absolute;left:50%;bottom:8px;width:54px !important;margin:0 0 0 -27px !important;--sp:30px;--rt:7deg;transform:translateX(calc(var(--o) * var(--sp))) translateY(calc(var(--a) * var(--a) * 3px)) rotate(calc(var(--o) * var(--rt))) !important;transform-origin:50% 130%;filter:drop-shadow(0 10px 14px rgba(0,0,0,.45));transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+.lp.light .x-packs .pk-lcov{filter:drop-shadow(0 8px 12px rgba(16,24,40,.18))}
+.lp .x-packs .n5 .pk-lcov{width:50px !important;margin-left:-25px !important;--sp:32px;--rt:9deg}
+.lp .x-packs .pk-lstep:hover .pk-lcov,.lp .x-packs [class*="n"]:hover > .pk-lcovs .pk-lcov{--sp:36px}
+.lp .x-packs .pk-lglow{left:50% !important;top:auto !important;bottom:-6px !important;width:180px !important;height:70px !important;margin:0 0 0 -90px !important}
+@media (max-width:760px){
+.lp .x-packs .pk-lcovs{flex:0 0 132px !important;width:132px;height:96px !important}
+.lp .x-packs .pk-lcov{width:44px !important;margin-left:-22px !important;--sp:20px;--rt:7deg}
+.lp .x-packs .n5 .pk-lcov{width:38px !important;margin-left:-19px !important;--sp:19px;--rt:8deg}
+}

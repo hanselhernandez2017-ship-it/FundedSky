@@ -39,7 +39,7 @@ function S_packs(c) {
     const names = t.packs.map((id) => pkOf(id).short);
     const uniq = Array.from(new Set(names));
     const title = t.full ? 'One of Every Pack' : t.packs.length === 1 ? names[0] + ' Pack' : uniq.length === 1 ? t.packs.length + ' ' + names[0] + ' Packs' : names.join(' + ') + ' Packs';
-    return { n: t.full ? t.n + '+' : String(t.n), title, sub: t.packs.length * 3 + ' free cards', tint: t.full ? '#7CC4FF' : packs_TINT[t.packs[0]], covers: t.packs.map((id) => ({ id })), cls: 'pk-tier' + (t.full ? ' full' : '') + ' n' + t.packs.length };
+    return { n: t.full ? t.n + '+' : String(t.n), title, sub: t.packs.length * 3 + ' free cards', tint: t.full ? '#7CC4FF' : packs_TINT[t.packs[0]], covers: t.packs.map((id, j, a) => { const o = j - (a.length - 1) / 2; return { id, st: '--o:' + o + ';--a:' + Math.abs(o) + ';z-index:' + (10 - Math.round(Math.abs(o) * 2)) }; }), cls: 'pk-tier' + (t.full ? ' full' : '') + ' n' + t.packs.length };
   });
   const drops = ['c5', 'ucons', 'rreset', 'esplit', 'l50', 'm150'].map((id) => {
     const cd = c.CARDS[id]; return { card: cd, r: cd.r, name: cd.name, col: packs_RC[c.RN.indexOf(cd.r)] };

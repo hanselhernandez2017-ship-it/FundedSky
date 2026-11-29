@@ -1,6 +1,7 @@
 <section class="x-hero x-hero-promo" aria-label="Current offer">
 <sc-if value="{{ s_hero.showPromo }}" hint-placeholder-val="{{ true }}">
 <a class="promo" href="#plans"><span class="pr-in"><span class="pr-tag">{{ s_hero.promoTitle }}</span><span class="pr-txt"><b class="pr-long">{{ s_hero.promoShort }}</b><b class="pr-brief">{{ s_hero.promoPct }}% Off</b> with code <span class="pr-code">{{ s_hero.promoCode }}</span></span><span class="pr-go">Shop Now</span></span></a>
+<button type="button" class="pr-x" aria-label="Close offer" onClick="{{ s_hero.closePromo }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
 </sc-if>
 </section>
 
@@ -30,6 +31,7 @@
 </section>
 
 <section class="x-hero x-hero-main" id="top" aria-labelledby="x-hero-h1">
+<div class="hm-bg" data-art aria-hidden="true"><div class="hm-grid"></div><div class="hm-beams"><i class="hb h1"></i><i class="hb h2"></i><i class="hb h3"></i><i class="hb v1"></i><i class="hb v2"></i><i class="hb v3"></i></div></div>
 <div class="hm-copy">
 <h1 class="h1 hm-h" id="x-hero-h1"><span class="hm-l">Trade Our Capital.</span> <span class="hm-l">Keep {{ s_hero.split }}% of the Profit.</span></h1>
 <p class="hm-sub">Trade a funded futures account up to ${{ s_hero.maxK }}. Pass one evaluation, or go Instant and skip it. Request a payout after {{ s_hero.winDays }} winning days{{ s_hero.packTail }}</p>

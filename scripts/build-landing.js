@@ -25,6 +25,7 @@ var AFF_TIERS = LP.AFF_TIERS || [];
 // the sample certificate in Payouts, drawn by the same certificate design the trader app uses
 if (window.DCR && window.FSCERT) window.DCR.COMP.Certificate = function (p) { return window.FSCERT.render({ kind: p.kind || 'payout', tone: p.tone || '', what: p.what, amount: p.amount, size: p.size, name: 'Alex Rivera', first: 'Alex', date: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), id: 'CF-SAMPLE' }, 'lp-' + (p.kind || 'payout')); };
 ${secs.map((s) => s.js).join('\n')}
+function lpPromoClosed() { try { return !!PROMO && localStorage.getItem('fs_promo_x') === PROMO.code; } catch (e) { return false; } }
 function lpTheme0() { if (LP.theme) return LP.theme; try { return localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) { return 'dark'; } }
 function lpSaveTheme(t) {
   document.documentElement.dataset.theme = t;
@@ -45,7 +46,8 @@ class Component extends DCLogic {
     const platSet = Array.from(new Set(plans.flatMap((p) => p.platforms)));
     const evs = plans.filter((p) => p.kind === 'evaluation'); const fromRaw = Math.min(...(evs.length ? evs : plans).flatMap((p) => p.sizes.map((z) => off(p, z.price))));
     const c = { CAT, PROMO, CARDS, PK, RN, AFF_TIERS, st, set: (o) => this.setState(o), light, img: (k) => '/static/lp/' + k + (light ? '-light' : '') + '.webp', n, K, fmt, off, plans, sizes, platSet, showPromo,
-      FC: CAT.fundedCommon, EC: CAT.evalCommon, IC: CAT.instantCommon, fromPrice: fmt(fromRaw), me: LP.me || null, flags: LP.flags || {}, saveTheme: lpSaveTheme };
+      FC: CAT.fundedCommon, EC: CAT.evalCommon, IC: CAT.instantCommon, fromPrice: fmt(fromRaw), me: LP.me || null, flags: LP.flags || {}, saveTheme: lpSaveTheme,
+      promoClosed: lpPromoClosed(), dismissPromo: () => { try { localStorage.setItem('fs_promo_x', PROMO ? PROMO.code : ''); } catch (e) { /* private mode */ } } };
     return { themeCls: light ? 'light' : '', flags: LP.flags || {}, ${vals} };
   }
   componentDidUpdate() { document.documentElement.dataset.theme = this.state.lpTheme; }

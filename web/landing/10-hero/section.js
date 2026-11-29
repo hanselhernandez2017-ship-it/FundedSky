@@ -1,10 +1,11 @@
-const INIT_hero = { heroMenu: false };
+const INIT_hero = { heroMenu: false, heroPromoX: false };
 
 const HERO_NAV = [['#top', 'Home'], ['#how', 'How It Works'], ['#platform', 'Dashboard'], ['#plans', 'Plans'], ['#packs', 'Packs'], ['#payouts', 'Payouts'], ['#faq', 'FAQ']];
 const HERO_MENU = [['#top', 'Home'], ['#how', 'How It Works'], ['#platform', 'Dashboard'], ['#plans', 'Plans'], ['#packs', 'Packs'], ['#payouts', 'Payouts'], ['#rewards', 'Rewards'], ['#affiliates', 'Affiliates'], ['#faq', 'FAQ'], ['/login', 'Log In']];
 
 function S_hero(c) {
   const open = !!c.st.heroMenu;
+  const promoOn = !!c.showPromo && !c.st.heroPromoX && !c.promoClosed;
   const close = () => c.set({ heroMenu: false });
   const FC = c.FC, EC = c.EC;
   const sizes = c.CAT.plans.filter((p) => p.active).flatMap((p) => p.sizes.map((z) => z.size));
@@ -13,8 +14,10 @@ function S_hero(c) {
   const packMin = (c.CAT.packLadder && c.CAT.packLadder.tiers[0] && c.CAT.packLadder.tiers[0].n) || 2;
   const dayWord = (d) => (d === 1 ? 'day' : 'days');
   return {
-    showPromo: !!c.showPromo,
-    barCls: (c.showPromo ? 'has-promo' : 'no-promo') + (open ? ' menu-on' : ''),
+    showPromo: promoOn,
+    barCls: (promoOn ? 'has-promo' : 'no-promo') + (open ? ' menu-on' : ''),
+    // the offer bar can be closed; it stays closed for this promo (the checkout shares the choice)
+    closePromo: () => { c.set({ heroPromoX: true }); if (c.dismissPromo) c.dismissPromo(); },
     promoTitle: c.PROMO ? c.PROMO.title : '',
     promoShort: c.PROMO ? c.PROMO.short : '',
     promoPct: c.PROMO ? c.PROMO.pct : '',

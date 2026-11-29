@@ -201,3 +201,58 @@
 .lp .x-hero .hm-stage{max-width:1264px}
 @media (max-width:1100px){.lp .x-hero .hd-in,.lp .x-hero .hn-in{padding-left:40px;padding-right:40px}}
 @media (max-width:760px){.lp .x-hero .hd-in,.lp .x-hero .hn-in{padding-left:20px;padding-right:20px}}
+
+/* ---------- hero: a slowly drifting sky grid behind the whole hero, with light running along its lines ---------- */
+.lp .x-hero .hm-bg{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;--mk:radial-gradient(ellipse 62% 58% at 50% 28%,#000 0%,rgba(0,0,0,.75) 45%,transparent 82%);-webkit-mask-image:var(--mk);mask-image:var(--mk)}
+.lp .x-hero .hm-copy,.lp .x-hero .hm-stage{position:relative;z-index:1}
+.lp .x-hero .hm-grid{position:absolute;inset:-64px 0 0;--gl:rgba(124,196,255,.13);background-image:linear-gradient(var(--gl) 1px,transparent 1px),linear-gradient(90deg,var(--gl) 1px,transparent 1px);background-size:64px 64px;background-position:center 0;animation:hmGrid 16s linear infinite}
+.lp.light .x-hero .hm-grid{--gl:rgba(28,132,222,.12)}
+@keyframes hmGrid{to{transform:translateY(64px)}}
+.lp .x-hero .hm-beams{position:absolute;inset:0}
+.lp .x-hero .hb{position:absolute;display:block;border-radius:2px}
+.lp .x-hero .hb.h1,.lp .x-hero .hb.h2,.lp .x-hero .hb.h3{left:0;width:220px;height:1px;background:linear-gradient(90deg,transparent,#7CC4FF 70%,#E6F3FF);box-shadow:0 0 10px rgba(124,196,255,.9);animation:hbX 9s linear infinite}
+.lp .x-hero .hb.v1,.lp .x-hero .hb.v2,.lp .x-hero .hb.v3{top:0;width:1px;height:180px;background:linear-gradient(180deg,transparent,#7CC4FF 70%,#E6F3FF);box-shadow:0 0 10px rgba(124,196,255,.9);animation:hbY 8s linear infinite}
+.lp .x-hero .hb.h1{top:128px;animation-delay:-1s}
+.lp .x-hero .hb.h2{top:320px;animation-delay:-5s;animation-duration:11s;animation-direction:reverse}
+.lp .x-hero .hb.h3{top:512px;animation-delay:-8s;animation-duration:13s}
+.lp .x-hero .hb.v1{left:calc(50% - 32px - 448px);animation-delay:-2s}
+.lp .x-hero .hb.v2{left:calc(50% - 32px + 512px);animation-delay:-4.5s;animation-duration:10s}
+.lp .x-hero .hb.v3{left:calc(50% - 32px + 64px);animation-delay:-6s;animation-duration:12s}
+@keyframes hbX{from{transform:translateX(-240px)}to{transform:translateX(100vw)}}
+@keyframes hbY{from{transform:translateY(-200px)}to{transform:translateY(900px)}}
+.lp.light .x-hero .hb{opacity:.75;box-shadow:none}
+@media (max-width:760px){
+.lp .x-hero .hm-bg{--mk:radial-gradient(ellipse 90% 46% at 50% 26%,#000 0%,rgba(0,0,0,.7) 45%,transparent 85%)}
+.lp .x-hero .hm-grid{background-size:44px 44px;inset:-44px 0 0}
+@keyframes hmGrid{to{transform:translateY(44px)}}
+.lp .x-hero .hb.v1,.lp .x-hero .hb.v2{display:none}
+.lp .x-hero .hb.v3{left:calc(50% - 22px + 44px)}
+.lp .x-hero .hb.h1,.lp .x-hero .hb.h2,.lp .x-hero .hb.h3{width:140px}
+.lp .x-hero .hb.h1{top:88px}.lp .x-hero .hb.h2{top:220px}.lp .x-hero .hb.h3{top:396px}
+}
+
+/* ---------- light/dark switch (same round icon button as the dashboard top bar) ---------- */
+.lp .x-hero .thm{flex:none;display:grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;border:1px solid var(--ln);background:transparent;color:var(--t2);cursor:pointer;transition:border-color .15s,color .15s,background .15s}
+.lp .x-hero .thm:hover{border-color:var(--lnh);color:var(--tx)}
+.lp .x-hero .thm-i{width:18px;height:18px;display:block}
+.lp .x-hero .hd-r{display:flex;align-items:center;gap:8px}
+/* phones: no Get Funded in the bar, just the switch and the menu */
+@media (max-width:760px){.lp .x-hero .getf{display:none !important}}
+/* ---------- same content width as the dashboard (1400px, 68px sides) ---------- */
+.lp .x-hero .hd-in,.lp .x-hero .hn-in{max-width:1400px;padding-left:68px;padding-right:68px}
+.lp .x-hero .hm-stage{max-width:1264px}
+@media (max-width:1100px){.lp .x-hero .hd-in,.lp .x-hero .hn-in{padding-left:40px;padding-right:40px}}
+@media (max-width:760px){.lp .x-hero .hd-in,.lp .x-hero .hn-in{padding-left:20px;padding-right:20px}}
+
+/* ---------- light/dark switch: the dashboard's icon button (38px, 18px icon) ---------- */
+.lp .x-hero .thm{width:38px !important;height:38px !important;position:relative}
+.lp .x-hero .thm::after{content:"";position:absolute;inset:-3px}
+.lp .x-hero .thm-i{width:18px !important;height:18px !important}
+
+/* ---------- offer bar close button ---------- */
+.lp .x-hero-promo{position:relative}
+.lp .x-hero .pr-x{position:absolute;right:8px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:transparent;color:#9FB3C6;cursor:pointer}
+.lp .x-hero .pr-x::after{content:"";position:absolute;inset:-6px}
+.lp .x-hero .pr-x:hover{color:#fff;background:rgba(255,255,255,.08)}
+.lp .x-hero .pr-x svg{width:16px;height:16px;display:block}
+@media (max-width:760px){.lp .x-hero .promo{padding-right:40px !important;justify-content:flex-start}.lp .x-hero .pr-x{right:4px}}

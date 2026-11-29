@@ -109,7 +109,7 @@ for (const [src0, dst0] of Object.entries(DCP).concat(Object.keys(LIGHTP).map((k
   const jsStart = s.indexOf('class Component'); const js = s.slice(jsStart, s.indexOf('</script>', jsStart));
   const helmNoFont = helm.replace(/<link[^>]+fonts\.googleapis[^>]+>/g, '');
   out(dst, `${HEAD(title.replace(/^Funded Sky( mobile)?( checkout)?:\s*/i, 'Funded Sky: '), (LIGHTP[src] ? THEME_JS(lightV ? 'light' : 'dark') : '') + helmNoFont + `<style>${SELECT_CSS(lightV ? '5E636C' : '9C9693')}${src === 'AdminPacks.dc.html' ? ADMIN_PACKS_CSS : ''}</style>`)}<body><div id="dc-root"></div>${src.startsWith('Admin') ? `<script type="text/x-dc-tpl" id="dc-tpl">${tpl}</script>` : `<template id="dc-tpl">${tpl}</template>`}
-<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script>${src.startsWith('Admin') ? '' : '<script src="/static/site.js"></script><script src="/static/pay.js"></script>'}${/dc-import/.test(tpl) ? '<script src="/static/packart.js"></script>' : ''}${/name="SizeBadge"/.test(tpl) ? '<script src="/static/sizeart.js"></script>' : ''}
+<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script>${src.startsWith('Admin') ? '' : '<script src="/static/site.js"></script><script src="/static/pay.js"></script>'}${['Main.dc.html', 'Payment.dc.html', 'PaymentLoggedIn.dc.html'].includes(src) ? '<script src="/static/promobar.js"></script>' : ''}${/dc-import/.test(tpl) ? '<script src="/static/packart.js"></script>' : ''}${/name="SizeBadge"/.test(tpl) ? '<script src="/static/sizeart.js"></script>' : ''}
 <script>
 ${js}
 DC.mount(Component, { mobileLinks: false });

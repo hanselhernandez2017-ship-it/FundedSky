@@ -221,3 +221,9 @@
 .lp .x-tr .tcard{align-self:start;height:auto !important;gap:20px}
 .lp .x-tr .po{flex:none !important;align-items:center !important}
 .lp .x-tr .tr-pv{flex:none;height:auto !important}
+
+/* ---------- final call to action: no chart line; a thin rule separates it from the FAQ above ---------- */
+.lp .x-final{position:relative}
+.lp .x-final::before{content:"";position:absolute;top:0;left:50%;z-index:1;width:min(1264px,calc(100% - 136px));height:1px;transform:translateX(-50%);background:linear-gradient(90deg,transparent,var(--ln) 12%,var(--ln) 88%,transparent)}
+@media (max-width:1100px){.lp .x-final::before{width:calc(100% - 80px)}}
+@media (max-width:760px){.lp .x-final::before{width:calc(100% - 40px)}}
