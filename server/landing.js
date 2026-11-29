@@ -68,7 +68,7 @@ async function compData() {
 // "By the Numbers": real totals for the home page. Demo/test users and competition accounts are left out.
 // Each number only shows once it is big enough to be worth showing (MIN); the section needs at least 3 of them.
 // Back Office › Settings › flags.homeStats = false hides it. Cached for 5 minutes.
-const MIN = { paid: 10000, payouts: 10, funded: 10, traders: 100, countries: 5 };
+const MIN = { paid: 0, payouts: 0, funded: 0, traders: 0, countries: 2 };
 let statsCache = null; let statsAt = 0;
 async function statsData() {
   if (statsCache && Date.now() - statsAt < 5 * 60 * 1000) return statsCache.v;
@@ -81,7 +81,7 @@ async function statsData() {
     (SELECT coalesce(sum(p.amount),0) FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.status='paid' AND ${real('u')})::float AS paid,
     (SELECT count(*) FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.approved_at IS NOT NULL AND p.requested_at > now() - interval '90 days' AND ${real('u')})::int AS reviewed,
     (SELECT extract(epoch FROM avg(p.approved_at - p.requested_at)) / 3600 FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.approved_at IS NOT NULL AND p.requested_at > now() - interval '90 days' AND ${real('u')})::float AS review_h`);
-  const v = { traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= MIN.payouts && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
+  const v = { traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= 1 && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
   statsCache = { v }; statsAt = Date.now(); return v;
 }
 

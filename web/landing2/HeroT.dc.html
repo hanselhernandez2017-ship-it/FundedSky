@@ -3309,9 +3309,9 @@ class Component extends DCLogic {
         const M = R.min || {}; const n = (v) => Number(v || 0).toLocaleString('en-US');
         const usd = (v) => (v >= 1e6 ? '$' + (Math.floor(v / 1e4) / 100).toFixed(2).replace(/\.?0+$/, '') + 'M' : v >= 1e4 ? '$' + Math.floor(v / 1e3) + 'K' : '$' + n(v));
         const I = [];
-        if (R.paid >= (M.paid || 0) && R.payouts >= (M.payouts || 0)) I.push({ ic: '$', v: usd(R.paid), k: 'Paid to Traders', s: 'Across ' + n(R.payouts) + ' payouts', cls: 'st2-it gold' });
+        if (R.paid >= (M.paid || 0) && R.payouts >= (M.payouts || 0)) I.push({ ic: '$', v: usd(R.paid), k: 'Paid to Traders', s: R.payouts ? 'Across ' + n(R.payouts) + (R.payouts === 1 ? ' payout' : ' payouts') : 'Payouts paid so far', cls: 'st2-it gold' });
         if (R.funded >= (M.funded || 0)) I.push({ ic: '✓', v: n(R.funded), k: 'Funded Accounts', s: 'Evaluations passed and Instant', cls: 'st2-it' });
-        if (R.traders >= (M.traders || 0)) I.push({ ic: '◎', v: n(R.traders), k: 'Traders Signed Up', s: R.countries >= (M.countries || 0) ? 'From ' + n(R.countries) + ' countries' : 'And counting', cls: 'st2-it' });
+        if (R.traders >= (M.traders || 0)) I.push({ ic: '◎', v: n(R.traders), k: 'Traders Signed Up', s: R.countries >= (M.countries || 0) ? 'From ' + n(R.countries) + (R.countries === 1 ? ' country' : ' countries') : 'And counting', cls: 'st2-it' });
         if (R.reviewH != null) I.push({ ic: '⏱', v: (R.reviewH < 48 ? Math.round(R.reviewH) + 'h' : Math.round(R.reviewH / 24) + ' days'), k: 'Average Payout Review', s: 'Over the last 90 days', cls: 'st2-it' });
         return { on: I.length >= 3, items: I, pill: LV ? 'Live From Our Records' : 'Sample Numbers',
           note: LV ? 'Real totals from our own records, updated every few minutes.' : 'Sample numbers on the canvas. The live site shows real totals.' };
