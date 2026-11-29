@@ -71,7 +71,12 @@ async function upgradeSession(req, res, next) {
 
 // Sends a page to its subdomain, or rewrites the path so the routes find it
 function route(req, res, next) {
-  const base = BASE(); if (!base) return next();
+  const base = BASE();
+  // www.fundedsky.com always sends page views to fundedsky.com, even before BASE_DOMAIN is set: the sign-in cookie belongs to
+  // fundedsky.com, so on www a signed-in trader would look signed out (and see Log In) on every page
+  { const h = hostOf(req); const apex = h.replace(/^www\./, '');
+    if (h !== apex && (apex === 'fundedsky.com' || apex === base) && (req.method === 'GET' || req.method === 'HEAD') && !PASS.test(req.path)) return res.redirect(301, 'https://' + apex + req.originalUrl); }
+  if (!base) return next();
   const kind = kindOf(hostOf(req), base); if (!kind) return next();
   const q = req.url.indexOf('?') >= 0 ? req.url.slice(req.url.indexOf('?')) : '';
   // www sends page views to the main domain; API calls and webhooks (POSTs lose their body on a redirect) are served as they are
