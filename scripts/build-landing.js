@@ -26,7 +26,7 @@ var AFF_TIERS = LP.AFF_TIERS || [];
 if (window.DCR && window.FSCERT) window.DCR.COMP.Certificate = function (p) { return window.FSCERT.render({ kind: p.kind || 'payout', tone: p.tone || '', what: p.what, amount: p.amount, size: p.size, name: 'Alex Rivera', first: 'Alex', date: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), id: 'CF-SAMPLE' }, 'lp-' + (p.kind || 'payout')); };
 ${secs.map((s) => s.js).join('\n')}
 function lpPromoClosed() { return !!PROMO && !!window.fsCookieGet && fsCookieGet('fs_promo_x') === PROMO.code; }
-function lpTheme0() { if (LP.theme) return LP.theme; try { return localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) { return 'dark'; } }
+function lpTheme0() { try { const c = window.fsCookieGet && fsCookieGet('fs_theme'); if (c === 'light' || c === 'dark') return c; } catch (e) { /* no cookie */ } if (LP.theme) return LP.theme; try { return localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) { return 'dark'; } }
 function lpSaveTheme(t) {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('fs_theme', t); } catch (e) { /* private mode */ }
@@ -55,7 +55,7 @@ class Component extends DCLogic {
   const desc = 'Trade a funded futures account. Pass one evaluation, or go Instant and skip it, and keep up to 90% of the profit.';
   const head = HEAD('Funded Sky: Trade Our Capital. Keep 90% of the Profit.', `<meta name="description" content="${desc}"><meta property="og:title" content="Funded Sky"><meta property="og:description" content="${desc}"><meta property="og:type" content="website">`
     + '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,400..900&family=Instrument+Serif:ital@1&display=swap">'
-    + `<script>window.__LP=/*__LP_DATA__*/null;(function(){var t=(window.__LP&&window.__LP.theme)||'dark';try{t=localStorage.getItem('fs_theme')||t}catch(e){}document.documentElement.dataset.theme=t})();</script>`
+    + `<script>window.__LP=/*__LP_DATA__*/null;(function(){var t=(window.__LP&&window.__LP.theme)||'dark';try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||t}catch(e){}document.documentElement.dataset.theme=t})();</script>`
     + `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F4F5F7}${css}</style>`);
   out('home.html', `${head}<body><div id="dc-root"></div><template id="dc-tpl">${body}</template>
 <script src="/static/morphdom.js"></script><script src="/static/dc.js"></script><script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script>
