@@ -68,8 +68,8 @@ DC.mount(Component, {});
   s.onload = function () { if (window.posthog && window.posthog.init) window.posthog.init(ph.key, { api_host: ph.host, person_profiles: 'identified_only', capture_pageview: true, capture_pageleave: true }); };
   document.head.appendChild(s); })();
 // Rows that scroll sideways on phones (packs, what can drop): dots follow the scroll, the edge fade and the swipe line go at the end
-(function () { var SEL = '.pk-gallery,.pk-picker';
-  function upd(el) { var h = el.nextElementSibling; if (!h || !h.classList.contains('pk-swipe')) return; var max = el.scrollWidth - el.clientWidth;
+(function () { var SEL = '.pk-gallery,.pk-picker,.pr-pills,.ftabs';
+  function upd(el) { var h = el.nextElementSibling; var max = el.scrollWidth - el.clientWidth; if (!h || !h.classList.contains('pk-swipe')) { el.classList.toggle('at-end', max <= 4 || el.scrollLeft >= max - 4); return; }
     if (max <= 4) { h.classList.add('nofl'); el.classList.add('at-end'); return; } h.classList.remove('nofl');
     var r = el.scrollLeft / max, d = h.querySelectorAll('.sw-dots i'), k = Math.round(r * (d.length - 1));
     for (var i = 0; i < d.length; i++) d[i].classList.toggle('on', i === k); el.classList.toggle('at-end', r > 0.97); h.classList.toggle('done', r > 0.97); }

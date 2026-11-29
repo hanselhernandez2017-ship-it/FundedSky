@@ -337,3 +337,20 @@
 /* ---------- tighter section rhythm (app type is smaller now) ---------- */
 .lp section.x-payouts{padding-top:88px !important;padding-bottom:88px !important}
 @media (max-width:760px){.lp section.x-payouts{padding-top:56px !important;padding-bottom:56px !important}}
+
+/* Phones: one compact header row per tier (medal, name and level on the left, the commission on the right), perk below */
+@media (max-width:760px){
+  .lp .x-payouts .tier{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"medal tn tbig" "th th th" "foot foot foot";column-gap:12px;row-gap:0;align-items:center;padding:18px 18px 16px}
+  .lp .x-payouts .tier::before{height:120px}
+  .lp .x-payouts .tier .medal{grid-area:medal;width:48px;height:48px;margin:0 0 4px}
+  .lp .x-payouts .tier .medal .rib{top:33px;width:26px;height:22px}
+  .lp .x-payouts .tier .medal .ini{font-size:18px}
+  .lp .x-payouts .tier .medal .disc::after{inset:5px}
+  .lp .x-payouts .tier .tn{grid-area:tn;font-size:20px;align-self:center}
+  .lp .x-payouts .tier .th{grid-area:th;margin-top:10px;font-size:14px}
+  .lp .x-payouts .tier .tbig{grid-area:tbig;margin:0;text-align:right;align-self:center}
+  .lp .x-payouts .tier .tbig b{font-size:30px}
+  .lp .x-payouts .tier .tcm{font-size:12.5px;margin-top:4px;white-space:nowrap}
+  .lp .x-payouts .tier .tfoot{grid-area:foot;margin-top:12px;padding-top:0}
+  .lp .x-payouts .tiers{grid-auto-columns:84%}
+}
