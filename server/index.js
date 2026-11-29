@@ -394,7 +394,7 @@ app.get('/', safe(async (req, res) => {
   }
   await require('./landing').page(req, res, publicCatalog, req.user || null);
 }));
-const themed = (f) => (req, res) => { const lt = /(?:^|;\s*)fs_theme=light/.test(req.headers.cookie || ''); const ff = typeof f === 'function' ? f(req) : f; res.setHeader('Vary', 'Cookie'); sendDist(res, lt ? ff.replace('.html', '-light.html') : ff); };
+const themed = (f) => (req, res) => { const lt = /(?:^|;\s*)fs_theme=light/.test(req.headers.cookie || ''); const ff = typeof f === 'function' ? f(req) : f; res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', 'private, no-cache'); sendDist(res, lt ? ff.replace('.html', '-light.html') : ff); };
 app.get('/checkout', themed('checkout.html'));
 app.get('/checkout/payment', themed((req) => (req.user ? 'payment-member.html' : 'payment.html')));
 app.get('/checkout/confirmed', themed('confirmed.html'));

@@ -73,7 +73,9 @@ ${js}
 // ---------- light versions for the checkout flow ----------
 const { lighten } = require('./lighten');
 const { SELECT_CSS } = require('./select-css');
-const THEME_JS = (want) => `<script>(function(){var c=fsCookieGet('fs_theme'),t='dark';try{t=c||localStorage.getItem('fs_theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')}catch(e){}document.documentElement.dataset.theme='${want}';if(c!==t){fsCookie('fs_theme',t);if(t!=='${want}'&&!sessionStorage.getItem('fs_th_r')){sessionStorage.setItem('fs_th_r','1');location.reload();}}else{try{sessionStorage.removeItem('fs_th_r')}catch(e){}}})();</script>`;
+// The checkout comes in a light and a dark file; the server picks one from the fs_theme cookie. If the file on screen is not the
+// theme the visitor chose (an older copy from the browser's cache, or no cookie yet), save the choice and reload once.
+const THEME_JS = (want) => `<script>(function(){var c=fsCookieGet('fs_theme'),t='dark';try{t=c||localStorage.getItem('fs_theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')}catch(e){}document.documentElement.dataset.theme='${want}';if(c!==t)fsCookie('fs_theme',t);var k='fs_th_r';try{if(t!=='${want}'){if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,'1');location.reload();}}else sessionStorage.removeItem(k)}catch(e){}})();</script>`;
 // ---------- reset checkout ----------
 {
   const css = rd('rs.css'); const js = rd('tr_data.js') + rd('rs_app.js');

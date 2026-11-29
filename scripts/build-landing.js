@@ -67,8 +67,22 @@ DC.mount(Component, {});
   s.src = ph.host.replace('.i.posthog', '-assets.i.posthog') + '/static/array.js';
   s.onload = function () { if (window.posthog && window.posthog.init) window.posthog.init(ph.key, { api_host: ph.host, person_profiles: 'identified_only', capture_pageview: true, capture_pageleave: true }); };
   document.head.appendChild(s); })();
+// The logo and Home go to the very top of the page (offer banner included), not to the hero's anchor under the sticky bar
+document.addEventListener('click', function (e) { var a = e.target.closest && e.target.closest('a[href="#top"]'); if (!a) return; e.preventDefault();
+  var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches; window.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (x) { /* old browser */ } });
+// The nav shows which section is on screen: the last section whose top has passed a line a third of the way down, below the bar
+(function () { var queued = false;
+  function mark() { queued = false; var bar = document.querySelector('.x-hero .hd'); var line = (bar ? bar.getBoundingClientRect().bottom : 64) + window.innerHeight * 0.3;
+    var bottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+    ['.x-hero .nav-a', '.x-hero .pn-a'].forEach(function (sel) { var links = [].slice.call(document.querySelectorAll(sel)).filter(function (l) { var h = l.getAttribute('href'); return h && h.charAt(0) === '#' && h.length > 1 && document.querySelector(h); });
+      var best = null; links.forEach(function (l) { if (document.querySelector(l.getAttribute('href')).getBoundingClientRect().top <= line) best = l; });
+      if (bottom && links.length) best = links[links.length - 1]; if (!best && links.length) best = links[0];
+      links.forEach(function (l) { var on = l === best; l.classList.toggle('on', on); if (on) l.setAttribute('aria-current', 'location'); else l.removeAttribute('aria-current'); }); }); }
+  var go = function () { if (!queued) { queued = true; requestAnimationFrame(mark); } };
+  window.addEventListener('scroll', go, { passive: true }); window.addEventListener('resize', go); window.addEventListener('load', go); setInterval(mark, 1500); go(); })();
 // Rows that scroll sideways on phones (packs, what can drop): dots follow the scroll, the edge fade and the swipe line go at the end
-(function () { var SEL = '.pk-gallery,.pk-picker,.pr-pills,.ftabs';
+(function () { var SEL = '.pk-gallery,.pk-picker,.pr-pills,.ftabs,.x-how .tabs';
   function upd(el) { var h = el.nextElementSibling; var max = el.scrollWidth - el.clientWidth; if (!h || !h.classList.contains('pk-swipe')) { el.classList.toggle('at-end', max <= 4 || el.scrollLeft >= max - 4); return; }
     if (max <= 4) { h.classList.add('nofl'); el.classList.add('at-end'); return; } h.classList.remove('nofl');
     var r = el.scrollLeft / max, d = h.querySelectorAll('.sw-dots i'), k = Math.round(r * (d.length - 1));
