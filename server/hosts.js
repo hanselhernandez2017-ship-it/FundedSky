@@ -11,7 +11,7 @@ const BASE = () => String(process.env.BASE_DOMAIN || '').trim().toLowerCase().re
 const SUBS = { app: 'app', checkout: 'checkout', admin: 'admin' };
 // pages that live on app.<base> under their own path (sign-in and account pages)
 const AUTH = new Set(['/login', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/logout', '/reset']);
-const PASS = /^\/(api|static)(\/|$)|^\/favicon\.ico$|^\/robots\.txt$/;
+const PASS = /^\/(api|static)(\/|$)|^\/favicon\.ico$|^\/robots\.txt$|^\/sitemap\.xml$/;
 
 function hostOf(req) { return String(req.headers.host || '').toLowerCase().split(':')[0]; }
 // which part of the site a host is: 'root', 'app', 'checkout', 'admin', 'www', or null for any other host (Railway's own address)
@@ -74,7 +74,9 @@ function route(req, res, next) {
   const base = BASE(); if (!base) return next();
   const kind = kindOf(hostOf(req), base); if (!kind) return next();
   const q = req.url.indexOf('?') >= 0 ? req.url.slice(req.url.indexOf('?')) : '';
-  if (kind === 'www') return res.redirect(301, urlFor('root', req.path, base) + q);
+  // www sends page views to the main domain; API calls and webhooks (POSTs lose their body on a redirect) are served as they are
+  if (kind === 'www' && (req.method === 'GET' || req.method === 'HEAD') && !PASS.test(req.path)) return res.redirect(301, urlFor('root', req.path, base) + q);
+  if (kind === 'www') return next();
   if (PASS.test(req.path)) return next();
   if (req.method !== 'GET' && req.method !== 'HEAD') { const ip0 = internal(kind, req.path); if (ip0 !== req.path) req.url = ip0 + q; return next(); }
   const ip = internal(kind, req.path); const [want, shown] = canonical(ip);
