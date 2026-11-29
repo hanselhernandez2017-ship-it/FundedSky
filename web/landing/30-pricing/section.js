@@ -13,7 +13,7 @@ function S_pricing(c) {
   const tabs = plans.map((p) => {
     const on = p.id === plan.id;
     return {
-      name: p.name, desc: p.desc, badge: p.badge, hasBadge: !!p.badge, on,
+      name: p.name, short: p.short || String(p.name || '').replace(/\s+Plan$/i, ''), desc: p.desc, badge: p.badge, hasBadge: !!p.badge, on,
       cls: 'ui-opt pr-plan' + (on ? ' on' : ''), from: fmt(minOf(p)),
       pick: () => c.set({ pricingPlan: p.id, pricingOpen: 0 })
     };
@@ -112,7 +112,7 @@ function S_pricing(c) {
   const ci = { e: 1, f: 2, i: 3 }[st.pricingRcol] || 1;
 
   return {
-    tabs, plats, cards,
+    tabs, plats, cards, planDesc: (tabs.find((t) => t.on) || tabs[0] || {}).desc || '',
     bundles, bundleNote, bundleNoMix, hasNoMix: !!bundleNoMix, addons, hasAddons: addons.length > 0,
     rPick: sizes.map((x) => ({ size: x, label: '$' + K(x), on: x === rs, cls: 'ui-opt pr-rsz' + (x === rs ? ' on' : ''), pick: () => c.set({ pricingRsize: x }) })),
     rTabs: cols.map(([k, t]) => ({ t, on: k === (st.pricingRcol || 'e'), cls: 'ui-tab' + (k === (st.pricingRcol || 'e') ? ' on' : ''), pick: () => c.set({ pricingRcol: k }) })),

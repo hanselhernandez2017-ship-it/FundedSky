@@ -1,3 +1,4 @@
+.lp .x-packs .pk-swipe{display:none}
 /* ===== Packs ===== */
 .lp .x-packs{position:relative;padding:128px 0 120px;isolation:isolate}
 .lp .x-packs.pk{background:radial-gradient(60% 520px at 50% 0%,rgba(124,196,255,.10),transparent 70%),radial-gradient(40% 400px at 100% 60%,rgba(124,196,255,.05),transparent 70%)}
@@ -236,7 +237,8 @@
 
 /* ===== Tablet ===== */
 @media (max-width:1100px){
-  .lp .x-packs .pk-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"stage" "picker" "detail";gap:20px}
+  .lp .x-packs .pk-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"stage" "picker" "pswipe" "detail";gap:20px}
+  .lp .x-packs .pk-grid>.pk-swipe{grid-area:pswipe;margin-top:-12px}
   .lp .x-packs .pk-picker{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin:0 -40px;padding:4px 40px 8px;scroll-padding:0 40px}
   .lp .x-packs .pk-picker::-webkit-scrollbar{display:none}
   .lp .x-packs .pk-tab{flex:0 0 220px;scroll-snap-align:start}
@@ -293,7 +295,18 @@
   .lp .x-packs .pk-lt{font-size:16px}
   .lp .x-packs .pk-gallery{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;gap:14px;margin:0 -20px;padding:12px 20px 8px;scroll-padding:0 20px}
   .lp .x-packs .pk-gallery::-webkit-scrollbar{display:none}
-  .lp .x-packs .pk-gcard{flex:0 0 176px;scroll-snap-align:start}
+  .lp .x-packs .pk-gcard{flex:0 0 150px;scroll-snap-align:start}
+  .lp .x-packs .pk-tab{flex-basis:220px}
+  /* a row that scrolls sideways shows it: the next card peeks in, the edge fades, and a swipe line with dots follows the scroll */
+  .lp .x-packs .pk-gallery:not(.at-end),.lp .x-packs .pk-picker:not(.at-end){-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent)}
+  .lp .x-packs .pk-swipe{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 0;font-size:13px;color:var(--mu)}
+  .lp .x-packs .pk-swipe.nofl{display:none}
+  .lp .x-packs .pk-swipe .sw-t{display:inline-flex;align-items:center;gap:6px;transition:opacity .2s}
+  .lp .x-packs .pk-swipe.done .sw-t{opacity:0}
+  .lp .x-packs .sw-dots{display:flex;gap:6px;align-items:center}
+  .lp .x-packs .sw-dots i{width:6px;height:6px;border-radius:3px;background:var(--ln);transition:width .2s,background .2s}
+  .lp .x-packs .sw-dots i.on{width:18px;background:#7CC4FF}
+  .lp.light .x-packs .sw-dots i.on{background:#0F66BA}
   .lp .x-packs .pk-gallery{padding-top:16px;padding-bottom:16px}
   .lp .x-packs .pk-gart:before{inset:4% -10% -8%;opacity:1}
   .lp .x-packs .rw-earn{margin-top:28px}

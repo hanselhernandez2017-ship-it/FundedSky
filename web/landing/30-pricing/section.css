@@ -1,3 +1,4 @@
+.lp .x-pricing .pr-pshort,.lp .x-pricing .pr-pdm{display:none}
 /* ===== Pricing: same components as the checkout (Main) and dashboard account cards ===== */
 .lp .x-pricing{padding:48px 0}
 .lp .x-pricing p{margin:0}
@@ -82,11 +83,18 @@
 @media (max-width:760px){
 .lp .x-pricing{padding:32px 0}
 .lp .x-pricing .pr-lab~.pr-lab{margin-top:20px}
-.lp .x-pricing .pr-planrow{grid-template-columns:minmax(0,1fr)}
+.lp .x-pricing .pr-planrow{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.lp .x-pricing .pr-planrow .pr-plan{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:4px;padding:16px 10px 12px;min-height:0;text-align:left}
+.lp .x-pricing .pr-planrow .pr-plan .ui-radio,.lp .x-pricing .pr-planrow .pr-pd,.lp .x-pricing .pr-planrow .pr-pname{display:none}
+.lp .x-pricing .pr-planrow .pr-pshort{display:block;font-size:15px;line-height:1.2}
+.lp .x-pricing .pr-planrow .pr-pn{flex-direction:column !important;align-items:flex-start !important;gap:2px !important}
+.lp .x-pricing .pr-planrow .pr-from{font-size:12.5px}
+.lp .x-pricing .pr-planrow .ui-tag{font-size:10px;padding:2px 6px;white-space:nowrap;max-width:calc(100% - 12px);overflow:hidden;text-overflow:ellipsis}
+.lp .x-pricing .pr-pdm{display:block;margin:10px 2px 0;font-size:14px;line-height:1.45;color:var(--mu)}
 .lp .x-pricing .pr-pt{flex:1}
 .lp .x-pricing .pr-pn{display:flex;flex-direction:row;align-items:baseline;justify-content:space-between;gap:12px}
 .lp .x-pricing .pr-from{margin-top:0;font-weight:500;color:var(--mu);white-space:nowrap}
-.lp .x-pricing .pr-pills{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:0 20px}
+.lp .x-pricing .pr-pills{flex-wrap:wrap;gap:8px}
 .lp .x-pricing .pr-pills::-webkit-scrollbar{display:none}
 .lp .x-pricing .pr-pills .ui-pill{flex:none}
 .lp .x-pricing .pr-szg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}

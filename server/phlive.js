@@ -17,7 +17,9 @@ async function hogql(c, query) {
 // Midnight Eastern Time today, as the UTC time PostHog stores
 function etMidnightUtc() { const now = new Date(); const et = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' })); const off = now - et; const m = new Date(et); m.setHours(0, 0, 0, 0); return new Date(m.getTime() + off).toISOString().replace('T', ' ').slice(0, 19); }
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
-const source = (ref, utm) => (utm ? utm : !ref || ref === '$direct' ? 'Direct' : ref.replace(/^www\./, ''));
+// Where a visitor came from. A click from one of our own pages to another is not a source, so then the visitor's first-ever source is used.
+const own = (d) => /(^|\.)fundedsky\.com$/i.test(String(d || '')) || /\.railway\.app$/i.test(String(d || ''));
+const source = (ref, utm, iref, iutm) => { if (utm) return utm; if (ref && ref !== '$direct' && !own(ref)) return ref.replace(/^www\./, ''); if (iutm) return iutm; if (iref && iref !== '$direct' && !own(iref)) return iref.replace(/^www\./, ''); return 'Direct'; };
 
 let liveC = null, liveAt = 0, liveP = null, dayC = null, dayAt = 0, dayP = null;
 
@@ -27,7 +29,7 @@ async function liveNow(c) {
     hogql(c, `SELECT distinct_id, max(timestamp) AS last, min(timestamp) AS first, argMax(properties.$pathname, timestamp) AS path, argMax(properties.$host, timestamp) AS host,
       argMin(properties.$referring_domain, timestamp) AS ref, argMin(properties.utm_source, timestamp) AS utm, argMax(properties.$geoip_country_name, timestamp) AS country, argMax(properties.$geoip_country_code, timestamp) AS cc,
       argMax(properties.$geoip_city_name, timestamp) AS city, argMax(properties.$device_type, timestamp) AS device, argMax(properties.$browser, timestamp) AS browser, countIf(event = '$pageview') AS views, count() AS events,
-      argMax(person.properties.email, timestamp) AS email
+      argMax(person.properties.email, timestamp) AS email, argMax(person.properties.$initial_referring_domain, timestamp) AS iref, argMax(person.properties.$initial_utm_source, timestamp) AS iutm
       FROM events WHERE timestamp > now() - INTERVAL 5 MINUTE AND event NOT IN ('$feature_flag_called', '$web_vitals') GROUP BY distinct_id ORDER BY last DESC LIMIT 60`),
     // visitors per minute, last 30 minutes
     hogql(c, `SELECT toStartOfMinute(timestamp) AS m, count(DISTINCT distinct_id) FROM events WHERE timestamp > now() - INTERVAL 30 MINUTE GROUP BY m ORDER BY m`),
@@ -36,7 +38,7 @@ async function liveNow(c) {
       FROM events WHERE timestamp > now() - INTERVAL 30 MINUTE AND event NOT IN ('$feature_flag_called', '$web_vitals', '$pageleave', '$set', '$identify', '$groupidentify')
       ORDER BY timestamp DESC LIMIT 40`).catch(() => [])
   ]);
-  const visitors = rows.map((r) => ({ id: String(r[0]).slice(0, 12), last: r[1], first: r[2], path: r[3] || '/', site: r[4] || '', source: source(r[5], r[6]), country: r[7] || '', cc: r[8] || '', city: r[9] || '', device: r[10] || '', browser: r[11] || '', views: r[12], events: r[13], email: r[14] || '' }));
+  const visitors = rows.map((r) => ({ id: String(r[0]).slice(0, 12), last: r[1], first: r[2], path: r[3] || '/', site: r[4] || '', source: source(r[5], r[6], r[15], r[16]), country: r[7] || '', cc: r[8] || '', city: r[9] || '', device: r[10] || '', browser: r[11] || '', views: r[12], events: r[13], email: r[14] || '' }));
   return { at: new Date().toISOString(), online: visitors.length, visitors,
     minutes: mins.map((r) => ({ m: r[0], n: r[1] })),
     feed: feed.map((r) => ({ ev: r[0], at: r[1], id: String(r[2]).slice(0, 12), path: r[3] || '', cc: r[4] || '', text: r[5] ? String(r[5]).slice(0, 60) : '', kind: r[6] || '' })) };

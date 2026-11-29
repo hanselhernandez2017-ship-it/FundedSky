@@ -67,6 +67,15 @@ DC.mount(Component, {});
   s.src = ph.host.replace('.i.posthog', '-assets.i.posthog') + '/static/array.js';
   s.onload = function () { if (window.posthog && window.posthog.init) window.posthog.init(ph.key, { api_host: ph.host, person_profiles: 'identified_only', capture_pageview: true, capture_pageleave: true }); };
   document.head.appendChild(s); })();
+// Rows that scroll sideways on phones (packs, what can drop): dots follow the scroll, the edge fade and the swipe line go at the end
+(function () { var SEL = '.pk-gallery,.pk-picker';
+  function upd(el) { var h = el.nextElementSibling; if (!h || !h.classList.contains('pk-swipe')) return; var max = el.scrollWidth - el.clientWidth;
+    if (max <= 4) { h.classList.add('nofl'); el.classList.add('at-end'); return; } h.classList.remove('nofl');
+    var r = el.scrollLeft / max, d = h.querySelectorAll('.sw-dots i'), k = Math.round(r * (d.length - 1));
+    for (var i = 0; i < d.length; i++) d[i].classList.toggle('on', i === k); el.classList.toggle('at-end', r > 0.97); h.classList.toggle('done', r > 0.97); }
+  var all = function () { var l = document.querySelectorAll(SEL); for (var i = 0; i < l.length; i++) upd(l[i]); };
+  document.addEventListener('scroll', function (e) { var t = e.target; if (t && t.matches && t.matches(SEL)) upd(t); }, true);
+  window.addEventListener('resize', all); window.addEventListener('load', all); setTimeout(all, 600); setInterval(all, 2000); })();
 // live chat: Crisp, loaded after the page is up so it never slows the first paint. Same identity rules as the dashboard.
 (function () { if (!LP.crisp) return; var go = function () { window.$crisp = window.$crisp || []; window.CRISP_WEBSITE_ID = LP.crisp; var m = LP.chatMe;
     if (m) { window.$crisp.push(['set', 'session:data', [[['fs_uid', m.id], ['fs_sig', m.sig]]]]); if (m.email) window.$crisp.push(['set', 'user:email', [m.email]]); if (m.name) window.$crisp.push(['set', 'user:nickname', [m.name]]); }
