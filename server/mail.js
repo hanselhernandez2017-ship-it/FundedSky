@@ -118,7 +118,8 @@ async function deliver({ to, subject, body, html, template, from, status, uid, u
   const base = (c && c.from) || process.env.MAIL_FROM || 'Funded Sky <hello@fundedsky.com>';
   let fromH = base; if (from) { const dom = (base.match(/@([^>\s]+)/) || [])[1]; if (dom) fromH = `${from[0]} <${from[1].split('@')[0]}@${dom}>`; }
   try {
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: fromH, to: [to], subject, text: body, html: html || plainHtml(subject, body), tags: template ? [{ name: 'template', value: template }] : undefined, headers: unsub ? { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined }) });
+    // tag values may only hold letters, numbers, _ and - (a test send's template is test:key)
+    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: fromH, to: [to], subject, text: body, html: html || plainHtml(subject, body), tags: template ? [{ name: 'template', value: String(template).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 256) }] : undefined, headers: unsub ? { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined }) });
     const j = await r.json().catch(() => ({}));
     await db.q('UPDATE outbox SET status=$2, ext_id=$3 WHERE id=$1', [row.id, r.ok ? 'sent' : 'failed', j.id || null]);
     if (!r.ok) console.error('resend', j.message || r.status);

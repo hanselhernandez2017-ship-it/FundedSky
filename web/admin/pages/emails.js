@@ -130,30 +130,15 @@ function startEmails(root) {
 
   // ---------- email preview ----------
   const GROUP_LABEL = { competitions: 'Competitions', signup: 'Welcome', orders: 'Orders', abandon: 'Checkout', progress: 'Evaluation', breach: 'Evaluation', funded: 'Funded', payouts: 'Payouts', billing: 'Billing', security: 'Security', rules: 'Rules', platforms: 'Platforms', affiliates: 'Affiliates', support: 'Support', marketing: 'News' };
-  function emailHtml(e, dev) { CUR = e.id;
-    const f = flowOf(e.id) || {}; const paras = [].concat(e.b || []).filter(Boolean);
-    const money = (v) => '$' + Number(v).toLocaleString('en-US');
-    const pv = +fill(e.pg && e.pg[1]) || 0, pm = +fill(e.pg && e.pg[2]) || 1;
-    const pg = e.pg ? `<div class="em-pg"><div class="em-pgh"><span>${fe(e.pg[0])}</span><b>${pm === 100 ? pv + '%' : pm > 100 ? money(pv) + ' of ' + money(pm) : pv + ' of ' + pm}</b></div><div class="em-bar"><i style="width:${Math.min(100, pv / pm * 100)}%"></i></div><div class="em-pgs">${fe(e.pg[3])}</div></div>` : '';
-    return `<div class="em ${dev === 'phone' ? 'ph' : ''}">
-      <div class="em-top"><span class="em-logo">fundedsky<i>futures</i></span><span class="em-lab">${esc(GROUP_LABEL[f.id] || 'Funded Sky')}</span></div>
-      <div class="em-b">
-        ${e.e ? `<div class="em-eb">${fe(e.e)}</div>` : ''}
-        <h1>${fe(e.h)}${e.a ? ` <span>${fe(e.a)}</span>` : ''}</h1>
-        ${e.al ? `<div class="em-al ${e.al[0]}">${fe(e.al[1])}</div>` : ''}
-        ${paras.map((p) => `<p>${fe(p)}</p>`).join('')}
-        ${e.c ? `<div class="em-code">${fe(e.c)}</div>` : ''}
-        ${pg}
-        ${e.r ? `<div class="em-rows">${e.r.filter(([, v]) => fe(v).trim()).map(([k, v]) => `<div><span>${fe(k)}</span><b>${fe(v)}</b></div>`).join('')}</div>` : ''}
-        ${e.st ? `<div class="em-steps">${e.st.filter(([t]) => fe(t).trim()).map(([t, d], i) => `<div class="em-s"><span class="em-n">${i + 1}</span><div><b>${fe(t)}</b><p>${fe(d)}</p></div></div>`).join('')}</div>` : ''}
-        ${e.cta ? `<div class="em-ctaw"><span class="em-cta">${fe(e.cta)}</span></div>` : ''}
-        ${e.n2 ? `<div class="em-n2">${fe(e.n2)}</div>` : ''}
-      </div>
-      <div class="em-foot">
-        <div>${e.mk ? '<u>Unsubscribe</u> · <u>Email Preferences</u>' : "You're getting this because you have a Funded Sky account. It's about your account, so it can't be turned off."}</div>
-        <div>${[(((BO.settings || {}).company || {}).legal) || 'Funded Sky', S.brand.address, S.brand.support].filter((x) => x && !/^\[/.test(x)).map(esc).join(' · ')}</div>
-        <div>${esc(S.brand.legal)}</div>
-      </div></div>`;
+  // The preview is the exact email the server sends (POST /emails/preview renders it with server/mail.js), drawn in a frame.
+  // Each version (the email plus any unsaved edits) is fetched once and kept, so redraws while editing stay instant.
+  const PV = {}; const PVT = {};
+  function emailHtml(e, dev) { CUR = e.id; const id = e.id || 'welcome';
+    const d = {}; EDITF.forEach((k) => { if (e[k] !== undefined) d[k] = e[k]; }); const k = id + '|' + JSON.stringify(d); const h = PV[k];
+    if (h === undefined) { PV[k] = null; clearTimeout(PVT[id]); PVT[id] = setTimeout(() => F.api('/emails/preview', { key: id, draft: d }).then((r) => { PV[k] = r.html; render(); }).catch(() => { PV[k] = ''; render(); }), 200); }
+    if (h === '') return '<div class="em-ld">The preview could not load. Try again in a moment.</div>';
+    if (!h) return '<div class="em-ld">Loading preview…</div>';
+    return `<iframe class="em-fr ${dev === 'phone' ? 'ph' : ''}" title="Email preview" scrolling="no" srcdoc="${esc(h)}"></iframe>`;
   }
 
   // ---------- nav ----------
@@ -341,6 +326,7 @@ function startEmails(root) {
     <div class="body ${isFlow ? '' : 'wide'}"><div class="mnav"><select id="mnavsel" aria-label="Go to section">${mnavHtml()}</select></div><nav class="nav" aria-label="Email flows">${navHtml()}</nav><main class="main ${isFlow ? 'flowv' : ''}">${!F.on('resend') || T.logToday ? `<div class="capnote" role="note"><span><b>${F.on('resend') ? 'Some emails were only logged.' : 'Emails are being logged, not sent.'}</b> ${F.on('resend') ? '' : 'No email provider is connected, so nothing reaches an inbox and the Sent numbers stay at zero. '}${num(T.logToday)} logged today, ${num(T.log7)} in the last 7 days. Each one is in Email Logs with the status Logged.</span>${F.on('resend') ? '' : XL('Settings', 'int', 'Connect Resend in Settings', 'pill sm')}</div>` : ''}${(views[S.view] || views[(S.view = 'flow')])()}${S.view === 'logs' ? logDrawer() : ''}</main>${isFlow ? `<div class="ep-bg ${S.panel ? 'open' : ''}" data-act="closePanel"></div><aside class="ep ${S.panel ? 'open' : ''}" aria-label="Email details">${panel()}</aside>` : ''}</div>
     ${fullModal()}${S.toast ? `<div class="toast" role="status">${esc(S.toast)}</div>` : ''}`;
     const m2 = root.querySelector('.main'); if (m2) m2.scrollTop = st; const pb2 = root.querySelector('.ep-b'); if (pb2) pb2.scrollTop = pst;
+    root.querySelectorAll('iframe.em-fr').forEach((fr) => { const fit = () => { try { fr.style.height = fr.contentDocument.documentElement.scrollHeight + 'px'; } catch (x) { /* not readable */ } }; fr.addEventListener('load', fit); fit(); });
     if (S.focus) { const el = root.querySelector(`[data-key="${S.focus.k}"]`); if (el) { el.focus(); try { el.setSelectionRange(S.focus.s, S.focus.s); } catch (x) { /* not a text field */ } } S.focus = null; }
   }
 

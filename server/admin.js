@@ -676,6 +676,11 @@ function router(h) {
       Promise.resolve(null)]);
     const live = await require('./fills').samples().catch(() => ({})); const SF = Object.assign({}, M.DEFS.SAMPLE_FOR); Object.keys(live).forEach((k) => { SF[k] = Object.assign({}, SF[k], live[k]); }); // previews use the live sale, rules and platform settings
     return { defs: Object.assign({}, M.DEFS, { SAMPLE_FOR: SF }), byDay, logs, sample: await M.sample(null, req.user) }; }));
+  // The board's preview: the exact HTML the server sends (server/mail.js render), with sample values and any unsaved edits
+  r.post('/emails/preview', h(async (req) => { const M = require('./mail'); const key = String(req.body.key || ''); const C = await M.cfg(); const base = M.tplOf(C, key); if (!base) bad('Unknown email');
+    const d0 = req.body.draft && typeof req.body.draft === 'object' ? req.body.draft : {}; const d = {}; ['n', 'w', 'fr', 'mk', 's', 'p', 'e', 'h', 'a', 'b', 'cta', 'n2'].forEach((k) => { if (d0[k] !== undefined) d[k] = d0[k]; });
+    const e = Object.assign({}, base, d, { id: base.id, flow: base.flow }); const vars = Object.assign(await M.sample(key, req.user), { url: require('./auth').BASE() + '/app', unsub: '#', prefs: '#' });
+    return { html: M.render(e, vars, C.brand) }; }));
   r.post('/emails/test', h(async (req) => { const M = require('./mail'); const key = String(req.body.key || ''); const C = await M.cfg(); const base = M.tplOf(C, key); if (!base) bad('Unknown email');
     const d = req.body.draft && typeof req.body.draft === 'object' ? req.body.draft : {}; const e = Object.assign({}, base, d, { flow: base.flow });
     const vars = Object.assign(await M.sample(key, req.user), { url: require('./auth').BASE() + '/app' }); const f = (t) => String(t || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : ''));
