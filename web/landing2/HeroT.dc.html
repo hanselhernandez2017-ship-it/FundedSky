@@ -2599,9 +2599,9 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 /* ---------- competitions: the live (or next) competition with its real top 5 */
 .lp .cp2{padding:0 0 96px}
 .lp .cp2-head{text-align:center;max-width:720px;margin:0 auto 40px}
-.lp .cp2-head h2{margin:14px 0 0;font-size:clamp(30px,3.4vw,44px);line-height:1.1;letter-spacing:-.03em;font-weight:650}
+.lp .cp2-head h2{margin:14px 0 0;font-size:36px;line-height:1.1;letter-spacing:-.03em;font-weight:600;text-wrap:balance}
 .lp .cp2-head h2 em{font-style:normal;color:var(--sky)}
-.lp .cp2-head p{margin:12px 0 0;font-size:17px;color:var(--mu)}
+.lp .cp2-head p{margin:10px 0 0;font-size:16px;color:var(--mu)}
 .lp .cp2-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;max-width:1080px;margin:0 auto}
 .lp .cp2-info,.lp .cp2-lb{border-radius:20px;border:1px solid var(--ln);background:linear-gradient(180deg,var(--p2),var(--p1));padding:28px}
 .lp .cp2-info{background:radial-gradient(80% 60% at 0% 0%,rgba(232,186,92,.14),transparent 70%),linear-gradient(180deg,var(--p2),var(--p1))}
@@ -2721,6 +2721,41 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 @media (max-width:760px){.lp .px-ob .badge{top:0;bottom:auto;right:0;left:auto}.lp .px-ob .bigpk{top:calc(50% - 4px)}.lp .coins{bottom:-6px;right:-4%;width:170px}.lp .px-ob .a{min-height:400px}}
 
 .lp .ht-art{touch-action:pan-y}
+
+/* ---------- By the Numbers: real totals (server/landing.js statsData) */
+.lp .st2{position:relative;isolation:isolate;padding:72px 0 64px}
+.lp .st2::before{content:"";position:absolute;z-index:-1;left:50%;top:-20px;width:min(1200px,110vw);height:520px;transform:translateX(-50%);background:radial-gradient(closest-side,rgba(124,196,255,.16),rgba(124,196,255,.05) 50%,transparent);filter:blur(12px);pointer-events:none}
+.lp.light .st2::before{background:radial-gradient(closest-side,rgba(28,132,222,.10),transparent)}
+.lp .st2-head{text-align:center;margin-bottom:32px}
+.lp .st2-head h2{margin:0;font-size:36px;line-height:1.1;font-weight:600;letter-spacing:-.03em;text-wrap:balance}
+.lp .st2-head p{margin:10px 0 0;font-size:16px;color:var(--mu)}
+.lp .st2-head h2 em{font-style:normal;color:var(--sky)}
+.lp .st2-live{display:inline-flex;align-items:center;gap:8px}
+.lp .st2-live i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--okt);animation:cpPulse 1.6s ease-in-out infinite}
+.lp .st2-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;max-width:1180px;margin:0 auto}
+.lp .st2-it{position:relative;overflow:hidden;padding:26px 24px 22px;border-radius:20px;border:1px solid var(--ln);background:radial-gradient(90% 70% at 50% 0%,rgba(124,196,255,.10),transparent 70%),linear-gradient(180deg,var(--p2),var(--p1))}
+.lp .st2-it::after{content:"";position:absolute;left:24px;right:24px;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(124,196,255,.6),transparent)}
+.lp .st2-it .ic{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--skyt);color:var(--sky);font-size:15px;font-weight:700}
+.lp .st2-it b{display:block;margin-top:18px;font-size:clamp(36px,3.4vw,48px);line-height:1;font-weight:650;letter-spacing:-.035em;font-variant-numeric:tabular-nums;color:var(--tx)}
+.lp .st2-it .k{display:block;margin-top:10px;font-size:15px;font-weight:600;color:var(--tx)}
+.lp .st2-it small{display:block;margin-top:3px;font-size:13px;color:var(--mu)}
+.lp .st2-it.gold{border-color:rgba(232,186,92,.45);background:radial-gradient(90% 70% at 50% 0%,rgba(232,186,92,.16),transparent 70%),linear-gradient(180deg,var(--p2),var(--p1))}
+.lp .st2-it.gold::after{background:linear-gradient(90deg,transparent,rgba(245,192,78,.7),transparent)}
+.lp .st2-it.gold .ic{background:rgba(232,186,92,.16);color:#F5C04E}
+.lp .st2-it.gold b{background:linear-gradient(180deg,#FFF4CC,#F5C04E 70%,#B9780F);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 0 24px rgba(245,192,78,.25))}
+.lp.light .st2-it.gold b{background:linear-gradient(180deg,#D9A12B,#9A6408);-webkit-background-clip:text;background-clip:text;filter:none}
+.lp.light .st2-it.gold .ic{color:#B07D16}
+.lp .st2-note{margin:18px 0 0;text-align:center;font-size:13px;color:var(--mu)}
+@media (max-width:760px){.lp .st2{padding:48px 0 48px}.lp .st2-head h2{font-size:28px}.lp .st2-grid{grid-template-columns:1fr 1fr;gap:10px}.lp .st2-it{padding:18px 16px 16px;border-radius:16px}.lp .st2-it b{font-size:30px;margin-top:14px}.lp .st2-it .k{font-size:13.5px}.lp .st2-it small{font-size:12px}.lp .st2-it .ic{width:28px;height:28px;font-size:13px}}
+
+/* video carousel, Tradeify style: first card lines up with the page's left content edge, the row runs off the right edge of the screen */
+.lp .vw2-row{max-width:none;margin:0;padding:0 0 0 max(68px,calc((100% - 1400px) / 2 + 68px));-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 120px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 120px),transparent)}
+.lp .vw2-head{justify-content:space-between;text-align:left}
+@media (max-width:1100px){.lp .vw2-row{padding-left:40px}}
+@media (max-width:760px){.lp .vw2-row{padding-left:0;-webkit-mask-image:none;mask-image:none}.lp .vw2-track{padding:0 20px;scroll-padding:0 20px}.lp .vw2-card{scroll-snap-align:start;width:62%}.lp .vw2-head{justify-content:flex-start}}
+
+.lp .vw2-sub{margin:8px 0 0;font-size:16px;color:var(--mu)}
+.lp .nl2-msg{margin:12px 0 0;font-size:14px;color:var(--bad,#F2777F)}.lp .nl2-msg.ok{color:var(--ok)}
 </style>
 </helmet>
 <div class="lp {{ themeCls }}">
@@ -2883,6 +2918,13 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </a></div>
 </section>
 <div class="ht-plat"><div class="ht-wrap"><span>Trade on</span><b>Tradovate</b><b>NinjaTrader</b><b>TradingView</b><b>Rithmic</b></div></div>
+<sc-if value="{{ st.on }}" hint-placeholder-val="{{ true }}"><section class="st2" aria-labelledby="st2-h">
+<div class="ht-wrap">
+<div class="st2-head"><h2 id="st2-h">FundedSky, <em>By the Numbers</em></h2><p>{{ st.note }}</p></div>
+<div class="st2-grid"><sc-for list="{{ st.items }}" as="x" hint-placeholder-count="4"><div class="{{ x.cls }}"><span class="ic">{{ x.ic }}</span><b>{{ x.v }}</b><span class="k">{{ x.k }}</span><small>{{ x.s }}</small></div></sc-for></div>
+</div>
+</section></sc-if>
+
 <section class="hw2" id="how" aria-labelledby="hw2-h">
 <div class="ht-wrap">
 <div class="hw2-head"><span class="ht-pill">How It Works</span><h2 id="hw2-h">From Checkout to Your <em>First Payout</em></h2><p>Three steps. No monthly fees while you trade.</p></div>
@@ -2913,7 +2955,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="hw2-cta"><a class="btn pri glow" href="{{ u.plans }}">Get Funded{{ lv.ctaOff }} <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></a><span>One-time payment, no subscription.</span></div>
 </div>
 </section>
-<sc-if value="{{ sample }}" hint-placeholder-val="{{ true }}"><section class="pr2" aria-label="As seen on">
+<sc-if value="{{ mock }}" hint-placeholder-val="{{ true }}"><section class="pr2" aria-label="As seen on">
 <div class="ht-wrap pr2-in"><span class="pr2-k">As seen on</span>
 <div class="pr2-logos"><span class="l1">Investing<i>.com</i></span><span class="l2">BENZINGA</span><span class="l3">BUSINESS INSIDER</span><span class="l4">stocktwits</span><span class="l5">yahoo<i>!</i>finance</span><span class="l6">AP</span></div>
 </div>
@@ -2953,17 +2995,17 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="pc2-badges"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Reviewed by a person in 1⁠–⁠2&nbsp;business&nbsp;days</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>14-day refund if untraded</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>No subscription, ever</span></div>
 </div>
 </section>
-<sc-if value="{{ sample }}" hint-placeholder-val="{{ true }}"><section class="vw2" id="traders" aria-labelledby="vw2-h">
+<sc-if value="{{ yes }}" hint-placeholder-val="{{ true }}"><section class="vw2" id="traders" aria-labelledby="vw2-h">
 <div class="ht-wrap">
-<div class="vw2-head"><h2 id="vw2-h"><em>Real Traders,</em> Real Payouts</h2>
+<div class="vw2-head"><div><h2 id="vw2-h"><em>Real Traders,</em> Real Payouts</h2><p class="vw2-sub">Funded traders telling their story, on video. The first ones are on the way.</p></div>
 <div class="vw2-nav"><button type="button" class="vw2-arr" aria-label="Previous videos" onClick="{{ vw.prev }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><button type="button" class="vw2-arr" aria-label="Next videos" onClick="{{ vw.next }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></div></div>
 </div>
 <div class="vw2-row"><div class="vw2-track" style="{{ vw.shift }}"><sc-for list="{{ vw.items }}" as="v" hint-placeholder-count="6">
 <button type="button" class="{{ v.cls }}" aria-label="{{ v.label }}" onClick="{{ v.open }}">
 <sc-if value="{{ v.hasPoster }}" hint-placeholder-val="{{ false }}"><img class="vw2-img" src="{{ v.poster }}" alt=""></sc-if>
-<sc-if value="{{ v.empty }}" hint-placeholder-val="{{ true }}"><span class="vw2-slot">Trader video<br>coming soon</span></sc-if>
+<sc-if value="{{ v.empty }}" hint-placeholder-val="{{ true }}"><span class="vw2-slot">Trader Video<br>Coming Soon</span></sc-if>
 <span class="vw2-play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></span>
-<span class="vw2-meta"><b>{{ v.name }}</b><span class="vw2-ver"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 2.1 3.2-.3.8 3.1 2.8 1.6-1.2 3 1.2 3-2.8 1.6-.8 3.1-3.2-.3L12 22l-2.4-2.1-3.2.3-.8-3.1L2.8 15.5l1.2-3-1.2-3 2.8-1.6.8-3.1 3.2.3z"/><path d="M8.5 12.2l2.3 2.3 4.7-4.7" fill="none" stroke="#08080A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ v.sub }}</span></span>
+<sc-if value="{{ v.hasName }}" hint-placeholder-val="{{ false }}"><span class="vw2-meta"><b>{{ v.name }}</b><span class="vw2-ver"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.4 2.1 3.2-.3.8 3.1 2.8 1.6-1.2 3 1.2 3-2.8 1.6-.8 3.1-3.2-.3L12 22l-2.4-2.1-3.2.3-.8-3.1L2.8 15.5l1.2-3-1.2-3 2.8-1.6.8-3.1 3.2.3z"/><path d="M8.5 12.2l2.3 2.3 4.7-4.7" fill="none" stroke="#08080A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ v.sub }}</span></span></sc-if>
 </button>
 </sc-for></div></div>
 <sc-if value="{{ vw.isOpen }}" hint-placeholder-val="{{ false }}"><div class="vw2-modal" role="dialog" aria-modal="true" aria-label="{{ vw.openLabel }}" onClick="{{ vw.close }}"><div class="vw2-box"><video src="{{ vw.openSrc }}" controls autoplay playsinline></video><button type="button" class="vw2-x" aria-label="Close video" onClick="{{ vw.close }}">×</button></div></div></sc-if>
@@ -3062,15 +3104,15 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </div>
 </section>
-<sc-if value="{{ sample }}" hint-placeholder-val="{{ true }}"><section class="bl2" aria-labelledby="bl2-h">
+<sc-if value="{{ yes }}" hint-placeholder-val="{{ true }}"><section class="bl2" aria-labelledby="bl2-h">
 <div class="ht-wrap">
-<div class="bl2-head"><div><span class="ht-pill">Blog</span><h2 id="bl2-h">Everything You Need to <em>Trade with an Edge</em></h2></div><a class="btn" href="/blog">View Blog</a></div>
+<div class="bl2-head"><div><span class="ht-pill">Blog</span><h2 id="bl2-h">Everything You Need to <em>Trade with an Edge</em></h2></div><a class="btn" href="/faq">Visit Help Center</a></div>
 <div class="bl2-grid">
 <div class="bl2-col"><span class="bl2-k">Featured</span>
-<a class="bl2-feat" href="/blog"><span class="im"><img src="/_blob/8bf2d20b01a4227502c975b73481b965" alt=""><span class="ov"><b>Pass your<br><em>evaluation</em></b></span></span>
-<span class="mt"><i>Guides</i>12 min read</span><b class="tt">How to Pass a Futures Evaluation</b><span class="ds">Profit targets, end-of-day drawdown, consistency and the rules that end the most accounts, explained step by step.</span></a></div>
+<a class="bl2-feat" href="/faq"><span class="im"><img src="/_blob/8bf2d20b01a4227502c975b73481b965" alt=""><span class="ov"><b>Pass your<br><em>evaluation</em></b></span></span>
+<span class="mt"><i>Guides</i>Coming Soon</span><b class="tt">How to Pass a Futures Evaluation</b><span class="ds">Profit targets, end-of-day drawdown, consistency and the rules that end the most accounts, explained step by step.</span></a></div>
 <div class="bl2-col"><span class="bl2-k">Popular</span>
-<div class="bl2-list"><sc-for list="{{ bl.posts }}" as="b" hint-placeholder-count="4"><a class="bl2-row" href="/blog"><span class="mt"><i>{{ b.cat }}</i>{{ b.min }}</span><b>{{ b.t }}</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></sc-for></div></div>
+<div class="bl2-list"><sc-for list="{{ bl.posts }}" as="b" hint-placeholder-count="4"><a class="bl2-row" href="/faq"><span class="mt"><i>{{ b.cat }}</i>Coming Soon</span><b>{{ b.t }}</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></sc-for></div></div>
 </div>
 </div>
 </section></sc-if>
@@ -3092,11 +3134,11 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <a class="btn pri glow fc2-go" href="{{ u.plans }}">Get Funded{{ lv.ctaOff }} <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></a>
 </div>
 </section>
-<sc-if value="{{ sample }}" hint-placeholder-val="{{ true }}"><section class="nl2" aria-labelledby="nl2-h">
+<sc-if value="{{ yes }}" hint-placeholder-val="{{ true }}"><section class="nl2" aria-labelledby="nl2-h">
 <div class="ht-wrap nl2-in">
 <h2 id="nl2-h">Be the First to Get Limited-Time Deals</h2>
 <p>One email a week with deals, rule updates and trading tips.</p>
-<form class="nl2-f" onSubmit="{{ nl.submit }}"><label for="nl2-e" class="sr">Email address</label><input id="nl2-e" type="email" placeholder="Enter your email" autocomplete="email" required><button type="submit" class="btn pri">Subscribe</button></form>
+<form class="nl2-f" onSubmit="{{ nl.submit }}"><label for="nl2-e" class="sr">Email address</label><input id="nl2-e" type="email" placeholder="Enter your email" autocomplete="email" required><button type="submit" class="btn pri">{{ nl.btn }}</button></form><sc-if value="{{ nl.hasMsg }}" hint-placeholder-val="{{ false }}"><p class="{{ nl.msgCls }}" role="status">{{ nl.msg }}</p></sc-if>
 <small>No spam. Unsubscribe anytime. See our <a href="/privacy">Privacy Policy</a>.</small>
 </div>
 </section></sc-if>
@@ -3183,7 +3225,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </footer>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"page":{"editor":"enum","options":["home","packs"],"default":"home"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":10250}}'>
+<script type="text/x-dc" data-dc-script data-props='{"page":{"editor":"enum","options":["home","packs"],"default":"home"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":10715}}'>
 class Component extends DCLogic {
   constructor(p) { super(p); this.state = { i: 0, n: 0 }; }
   componentDidMount() {
@@ -3261,6 +3303,19 @@ class Component extends DCLogic {
     const pick = (j) => () => { clearInterval(this._t); this.setState({ i: j, n: this.state.n + 1 }); this._t = setInterval(() => { this.setState({ i: (this.state.i + 1) % S.length, n: this.state.n + 1 }); }, 6000); };
     const IMG = { dash: S[0].desk, mdash: S[0].mob }; const img = { dash: IMG.dash[L], mdash: IMG.mdash[L] };
     return {
+      st: (() => {
+        const R = LV ? (LV.stats || null) : { traders: 8400, countries: 46, funded: 1260, payouts: 410, paid: 1240000, reviewH: 19.5, min: { paid: 10000, payouts: 10, funded: 10, traders: 100, countries: 5 } };
+        if (!R) return { on: false, items: [] };
+        const M = R.min || {}; const n = (v) => Number(v || 0).toLocaleString('en-US');
+        const usd = (v) => (v >= 1e6 ? '$' + (Math.floor(v / 1e4) / 100).toFixed(2).replace(/\.?0+$/, '') + 'M' : v >= 1e4 ? '$' + Math.floor(v / 1e3) + 'K' : '$' + n(v));
+        const I = [];
+        if (R.paid >= (M.paid || 0) && R.payouts >= (M.payouts || 0)) I.push({ ic: '$', v: usd(R.paid), k: 'Paid to Traders', s: 'Across ' + n(R.payouts) + ' payouts', cls: 'st2-it gold' });
+        if (R.funded >= (M.funded || 0)) I.push({ ic: '✓', v: n(R.funded), k: 'Funded Accounts', s: 'Evaluations passed and Instant', cls: 'st2-it' });
+        if (R.traders >= (M.traders || 0)) I.push({ ic: '◎', v: n(R.traders), k: 'Traders Signed Up', s: R.countries >= (M.countries || 0) ? 'From ' + n(R.countries) + ' countries' : 'And counting', cls: 'st2-it' });
+        if (R.reviewH != null) I.push({ ic: '⏱', v: (R.reviewH < 48 ? Math.round(R.reviewH) + 'h' : Math.round(R.reviewH / 24) + ' days'), k: 'Average Payout Review', s: 'Over the last 90 days', cls: 'st2-it' });
+        return { on: I.length >= 3, items: I, pill: LV ? 'Live From Our Records' : 'Sample Numbers',
+          note: LV ? 'Real totals from our own records, updated every few minutes.' : 'Sample numbers on the canvas. The live site shows real totals.' };
+      })(),
       cp: (() => {
         const C = LV ? (LV.comp || null) : { n: 'December Consistency Challenge', st: 'live', start: 'Dec 1', end: 'Dec 31', size: '$100K practice account', entrants: 0,
           prizes: [{ place: '1st', label: '$150K Funded Account' }, { place: '2nd', label: '$100K Funded Account' }, { place: '3rd', label: '$50K Funded Account' }],
@@ -3276,7 +3331,7 @@ class Component extends DCLogic {
           prizes: (C.prizes || []).slice(0, 3).map((z, i) => ({ place: z.place, label: z.label, cls: 'pz p' + (i + 1) })), pz1: String(((C.prizes || [])[0] || {}).label || 'Prize').replace(/ Account$/, ''), pz2: String(((C.prizes || [])[1] || {}).label || '').replace(/ Account$/, ''), pz3: String(((C.prizes || [])[2] || {}).label || '').replace(/ Account$/, ''), has2: !!(C.prizes || [])[1], has3: !!(C.prizes || [])[2], lb, hasLb: lb.length > 0, noLb: lb.length === 0,
           emH: live ? 'No ranked traders yet.' : up ? 'The leaderboard opens ' + C.start + '.' : 'This competition has finished.', emP: live ? 'Join now for free and be the first name on the board.' : up ? 'Join now and your free account is ready the moment it starts.' : 'The next one is coming soon. Join for free to get a seat.' };
       })(),
-      themeCls: light ? 'light' : '', img, lv, live: !!LV, sample: !LV,
+      themeCls: light ? 'light' : '', img, lv, live: !!LV, sample: !LV, mock: !LV || !!LV.preview, yes: true,
       s_hero: Object.assign({ showPromo: !!PR && !promoX, promoTitle: lv.promoTitle, promoShort: lv.promoShort, promoPct: lv.promoPct, promoCode: lv.promoCode,
         closePromo: () => { this.setState({ promoX: true }); if (LV && PR && window.fsCookie) fsCookie('fs_promo_x', PR.code, 90 * 86400); } }, (() => {
         const on = (this.props.page === 'packs') ? 'packs' : (this.state.navOn || 'top'); const open = !!this.state.menu;
@@ -3345,8 +3400,8 @@ class Component extends DCLogic {
         const V = [];
         const N = Math.max(V.length, 6);
         const items = Array.from({ length: N }, (_, j) => { const v = V[j];
-          if (!v) return { cls: 'vw2-card empty', empty: true, hasPoster: false, poster: '', name: 'Trader name', sub: 'Verified payout', label: 'Trader video coming soon', open: () => {} };
-          return { cls: 'vw2-card', empty: false, hasPoster: !!v.poster, poster: v.poster || '', name: v.name, sub: v.sub, label: 'Play video from ' + v.name, open: () => this.setState({ vwOpen: j }) }; });
+          if (!v) return { cls: 'vw2-card empty', empty: true, hasPoster: false, poster: '', hasName: false, name: '', sub: '', label: 'Trader video coming soon', open: () => {} };
+          return { cls: 'vw2-card', empty: false, hasName: true, hasPoster: !!v.poster, poster: v.poster || '', name: v.name, sub: v.sub, label: 'Play video from ' + v.name, open: () => this.setState({ vwOpen: j }) }; });
         const page = this.state.vwPage || 0; const maxPage = Math.max(0, N - 4);
         const o = this.state.vwOpen; const ov = typeof o === 'number' ? V[o] : null;
         return { items, shift: 'transform: translateX(' + (-272 * Math.min(page, maxPage)) + 'px);',
@@ -3365,7 +3420,13 @@ class Component extends DCLogic {
         ['How Do Bundles Work?', (BUN.length ? 'Buy ' + BUN.map((b, j) => (j ? b.min + ' save ' : b.min + ' accounts and save ') + b.pct + '%').join(', ') + ', plus free packs. ' : '') + 'Bundles do not combine with promo codes, so checkout applies whichever saves you more.']
       ]; const o = this.state.fqOpen ?? 0;
         return { items: Q.map(([q, a], j) => ({ q, a, open: o === j, cls: 'fq2-i' + (o === j ? ' open' : ''), toggle: () => this.setState({ fqOpen: o === j ? -1 : j }) })) }; })(),
-      nl: { submit: (e) => { if (e && e.preventDefault) e.preventDefault(); } },
+      nl: (() => { const st = this.state.nl || {}; return { btn: st.busy ? 'Subscribing…' : 'Subscribe', hasMsg: !!st.msg, msg: st.msg || '', msgCls: 'nl2-msg' + (st.ok ? ' ok' : ''),
+        submit: (e) => { if (e && e.preventDefault) e.preventDefault(); const f = e && e.target && e.target.closest ? e.target.closest('form') : null; const inp = f ? f.querySelector('input[type=email]') : null; const email = inp ? inp.value.trim() : '';
+          if (!LV) { this.setState({ nl: { ok: true, msg: 'You are on the list. (Sample: nothing is sent from the canvas.)' } }); return; }
+          this.setState({ nl: { busy: true } });
+          fetch('/api/newsletter', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) }).then((r) => r.json().then((j) => ({ r, j })))
+            .then(({ r, j }) => { if (r.ok) { if (inp) inp.value = ''; this.setState({ nl: { ok: true, msg: 'You are on the list. Watch your inbox for the next deal.' } }); } else this.setState({ nl: { msg: j.error || 'Something went wrong. Try again.' } }); })
+            .catch(() => this.setState({ nl: { msg: 'Something went wrong. Try again.' } })); } }; })(),
       bl: { posts: [
         { cat: 'Rules', min: '6 min read', t: 'End-of-Day Drawdown, Explained' },
         { cat: 'Plans', min: '5 min read', t: 'Essential, Prime or Instant: Which Plan Fits You' },

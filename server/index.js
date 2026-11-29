@@ -68,6 +68,14 @@ const hits = new Map();
 const limit = (n, ms, name) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && process.env.NODE_ENV !== 'production') return next(); const k = req.ip + (name || req.path); const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); h.push(now); hits.set(k, h); if (h.length > n) return res.status(429).json({ error: 'Too many tries. Wait a minute and try again.' }); next(); };
 setInterval(() => hits.clear(), 10 * 60 * 1000).unref();
 
+// Newsletter sign-up from the home page form
+app.post('/api/newsletter', limit(5, 60 * 1000, 'newsletter'), async (req, res) => {
+  try { const e = String((req.body || {}).email || '').trim().toLowerCase().slice(0, 160);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return res.status(400).json({ error: 'Enter a valid email address.' });
+    await db.q("INSERT INTO newsletter(email, src) VALUES($1, 'home') ON CONFLICT (email) DO UPDATE SET unsub_at = NULL", [e]);
+    res.json({ ok: true }); } catch (err) { console.error(err); res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); }
+});
+
 const h = (fn) => async (req, res) => {
   try { const out = await fn(req, res); if (!res.headersSent) res.json(out || { ok: true }); }
   catch (e) { if (e && (e.code === '22021' || e.code === '22P05')) return res.status(400).json({ error: 'That text has characters we cannot save. Remove them and try again.' });

@@ -65,18 +65,39 @@ async function compData() {
     lb: (c.lb || []).slice(0, 5).map((x) => ({ rank: x.rank, name: x.name, country: x.country, pct: x.pct, pnl: x.pnl })) };
 }
 
+// "By the Numbers": real totals for the home page. Demo/test users and competition accounts are left out.
+// Each number only shows once it is big enough to be worth showing (MIN); the section needs at least 3 of them.
+// Back Office › Settings › flags.homeStats = false hides it. Cached for 5 minutes.
+const MIN = { paid: 10000, payouts: 10, funded: 10, traders: 100, countries: 5 };
+let statsCache = null; let statsAt = 0;
+async function statsData() {
+  if (statsCache && Date.now() - statsAt < 5 * 60 * 1000) return statsCache.v;
+  const real = (a) => `${a}.email NOT LIKE '%@demo.fundedsky.test'`;
+  const r = await db.one(`SELECT
+    (SELECT count(*) FROM users u WHERE u.role='trader' AND ${real('u')})::int AS traders,
+    (SELECT count(DISTINCT u.country) FROM users u WHERE u.role='trader' AND u.country<>'' AND ${real('u')})::int AS countries,
+    (SELECT count(*) FROM accounts a JOIN users u ON u.id=a.user_id WHERE a.comp IS NULL AND (a.kind='funded' OR a.funded_at IS NOT NULL) AND ${real('u')})::int AS funded,
+    (SELECT count(*) FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.status='paid' AND ${real('u')})::int AS payouts,
+    (SELECT coalesce(sum(p.amount),0) FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.status='paid' AND ${real('u')})::float AS paid,
+    (SELECT count(*) FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.approved_at IS NOT NULL AND p.requested_at > now() - interval '90 days' AND ${real('u')})::int AS reviewed,
+    (SELECT extract(epoch FROM avg(p.approved_at - p.requested_at)) / 3600 FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.approved_at IS NOT NULL AND p.requested_at > now() - interval '90 days' AND ${real('u')})::float AS review_h`);
+  const v = { traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= MIN.payouts && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
+  statsCache = { v }; statsAt = Date.now(); return v;
+}
+
 async function build(publicCatalog) {
   const cat = await core.catalog();
   const pub = await publicCatalog();
   const flags = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {};
   const pk = await packsData().catch(() => null);
   const comp = flags.competitions === false ? null : await compData().catch(() => null);
+  const stats = flags.homeStats === false ? null : await statsData().catch(() => null);
   const CAT = { plans: pub.plans, evalRules: pub.evalRules, evalCommon: pub.evalCommon, fundedCommon: pub.fundedCommon, fundedCaps: pub.fundedCaps, instantRules: pub.instantRules, instantCommon: pub.instantCommon, instantCaps: pub.instantCaps, addons: pub.addons || {}, bundles: pub.bundles || [], packLadder: pub.packLadder || null, credits: pub.credits || null, rules: pub.rules, resetPct: pub.resetPct };
   // analytics: the PostHog project key from Back Office › Settings › Integrations (a public key, the same one the checkout uses)
   const ph = await require('./integrations').cfg('posthog').catch(() => null);
   // live chat: the Crisp website ID (public), unless chat on the website is switched off in Support settings
   const cr = await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
-  return { CAT, PROMO: livePromo(cat), packs: pk, comp, AFF_TIERS: await affTiers(), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  return { CAT, PROMO: livePromo(cat), packs: pk, comp, stats, AFF_TIERS: await affTiers(), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 async function data(publicCatalog) {
@@ -99,7 +120,10 @@ async function page(req, res, publicCatalog, user, file) {
   const me = user ? { first: user.first || '' } : null;
   // signed in: who this is for the chat, signed by the server (see server/crisp.js), so the chat links to the trader in Support
   const chatMe = user && d.crisp ? Object.assign({ email: user.email || '', name: `${user.first || ''} ${user.last || ''}`.trim() }, require('./crisp').identity(user)) : null;
-  let out = html.replace('/*__LP_DATA__*/null', inScript(Object.assign({}, d, { me, theme, chatMe })));
+    // staff preview: signed in as anyone other than a trader, the page also shows the sections that still hold mock-up content
+  // (video wall, press logos, blog, newsletter). Visitors and traders never see them.
+  const preview = !!(user && user.role && user.role !== 'trader');
+  let out = html.replace('/*__LP_DATA__*/null', inScript(Object.assign({}, d, { me, theme, chatMe, preview })));
   if (theme) out = out.replace('<html lang="en"', `<html lang="en" data-theme="${theme}"`);
   res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', 'private, max-age=0');
   res.type('html').send(out);
