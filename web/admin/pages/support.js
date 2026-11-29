@@ -89,11 +89,13 @@ function startSupport(root) {
   // Live chat from a visitor who is not signed in: no trader record, only the name and email they typed in the chat
   const guestOf = (t) => { const k = 'g' + t.id; if (!TRADERS[k]) TRADERS[k] = { id: 'Visitor', uid: null, guest: true, name: (t.name || '').trim() || 'Visitor', email: (t.email || '').replace(/^(.).*(@.*)$/, '$1***$2') || '—', country: '—', tz: '—', joined: 'Not signed in', spend: 0, orders: 0, kyc: 'Not Signed In', payouts: [0, 0], csat: null, accts: [], flags: [], affiliate: '' }; return k; };
   const REVST = F.st('support.reviews', {});
-  const TICKETS = BO.tickets.map((t) => { const age = F.hoursSince(t.created) * 60; const pri = t.priority || 'normal'; const firstStaff = t.msgs.find((m) => m.staff && !m.internal && !m.auto); const lastTrader = [...t.msgs].reverse().find((m) => !m.staff);
+  const buildTickets = () => BO.tickets.map((t) => { const age = F.hoursSince(t.created) * 60; const pri = t.priority || 'normal'; const firstStaff = t.msgs.find((m) => m.staff && !m.internal && !m.auto); const lastTrader = [...t.msgs].reverse().find((m) => !m.staff);
     const waitingSince = t.status === 'open' ? (lastTrader ? lastTrader.at : t.created) : null; const sla = waitingSince ? Math.round((firstStaff ? slaT(pri)[1] : slaT(pri)[0]) - F.hoursSince(waitingSince) * 60) : null;
     const k = catKey(t.category); const br = (t.review || (SET0.linkReview !== false && k === 'breach')) ? BO.accounts.filter((a) => a.user === t.user && a.phase === 'breached').sort((a, b) => new Date(b.breached) - new Date(a.breached))[0] : null;
     return { id: t.id, subj: t.subject, cat: k, pri, st: t.status, ch: chKey(t.channel), tr: t.user ? trOf(t.user) : guestOf(t), ag: aid(t.assignee), sla, age: age < 60 ? Math.max(1, Math.round(age)) + 'm' : age < 1440 ? Math.round(age / 60) + 'h' : Math.round(age / 1440) + 'd', review: br || REVST['BR-' + t.id] ? 'BR-' + t.id : null, msgs: t.msgs.map((m) => ({ f: m.internal ? 'n' : m.staff ? 'a' : 't', auto: !!m.auto, who: m.by || (m.auto ? 'Automatic Reply' : m.staff ? 'Support' : ''), t: F.when(m.at), b: m.body, fl: m.files || [] })), raw: t }; });
-  AGENTS.forEach((a) => { a.open = TICKETS.filter((t) => t.ag === a.id && t.st !== 'solved').length; });
+  let TICKETS = buildTickets();
+  const countOpen = () => AGENTS.forEach((a) => { a.open = TICKETS.filter((t) => t.ag === a.id && t.st !== 'solved').length; });
+  countOpen();
   const MACROS = F.st('support.macros', null) || [
     { id: 'm1', name: 'Breach Explained: Drawdown Follows End-of-Day Balance', cat: 'breach', uses: 0, body: "Hi {first_name}, thanks for reaching out. Your max loss floor follows your highest end-of-day balance. On {account}, the balance went below the floor at the time shown in your account history, so the account closed automatically. You can reset it from the account page." },
     { id: 'm2', name: 'Payout Timeline', cat: 'payouts', uses: 0, body: "Hi {first_name}, payouts are reviewed within 1 to 2 business days. Once approved, Rise usually shows the money within a few hours. We'll email you at each step." },
@@ -430,9 +432,25 @@ function startSupport(root) {
   const DEEP = () => { try { const raw = decodeURIComponent((location.hash || '').slice(1)); if (!raw) return; const [hv, hq] = raw.split('?'); const P = {}; (hq || '').split('&').forEach((kv) => { const [k, v] = kv.split('='); if (k) P[k] = v || ''; }); ROUTE(hv, P); } catch (e) { /* no deep link */ } };
   DEEP();
   window.addEventListener('hashchange', () => { if (!root.isConnected) return; if ('drawer' in S) S.drawer = null; DEEP(); render(); const mm = root.querySelector('.main'); if (mm) mm.scrollTop = 0; });
-  // Watch for new tickets and replies; offer a refresh rather than reloading under someone's hands
-  let SIG = null; const poll = () => { if (!root.isConnected) return; F.api('/tickets/sig').then((r) => { if (SIG === null) SIG = r.sig; else if (r.sig !== SIG && !S.fresh) { S.fresh = true; render(); } }).catch(() => {}); };
-  poll(); setInterval(poll, 20000);
+  // Live updates: every few seconds the board checks a small signature of all tickets; when it changes it loads the
+  // tickets again and redraws in place. The reply being typed, the open ticket, scroll and cursor all stay as they were.
+  let SIG = null, busy = false, unseen = 0; const TITLE = document.title;
+  const lastTraderAt = (list) => { let m = 0; list.forEach((t) => t.msgs.forEach((x) => { if (!x.staff) m = Math.max(m, +new Date(x.at)); })); return m; };
+  let seenAt = lastTraderAt(BO.tickets);
+  const chime = () => { try { const A = window.AudioContext || window.webkitAudioContext; if (!A) return; const c = chime.c = chime.c || new A(); const o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.value = 880; g.gain.setValueAtTime(0.0001, c.currentTime); g.gain.exponentialRampToValueAtTime(0.12, c.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.35); o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.4); } catch (e) { /* no sound */ } };
+  const refresh = () => F.api('/tickets/live').then((r) => {
+    const known = new Set(BO.users.map((u) => u.id)); (r.users || []).forEach((u) => { if (!known.has(u.id)) BO.users.push(u); });
+    const before = (cur() || { msgs: [] }).msgs.filter((m) => m.f !== 's').length;
+    BO.tickets = r.tickets; Object.keys(TRADERS).forEach((k) => { if (k[0] === 'g') delete TRADERS[k]; });
+    TICKETS = buildTickets(); countOpen(); if ((cur() || { msgs: [] }).msgs.length > before) S.scrollThread = true;
+    const newest = lastTraderAt(r.tickets); if (newest > seenAt) { seenAt = newest; chime(); if (document.hidden) { unseen++; document.title = `(${unseen}) ${TITLE}`; } }
+    const ae = document.activeElement; if (ae && root.contains(ae) && ae.dataset && ae.dataset.key && !S.focus) S.focus = { k: ae.dataset.key, s: ae.selectionStart, e: ae.selectionEnd };
+    S.fresh = false; render();
+  });
+  const poll = () => { if (!root.isConnected || busy) return; busy = true;
+    F.api('/tickets/sig').then((r) => { if (SIG === null) { SIG = r.sig; return; } if (r.sig === SIG) return; SIG = r.sig; return refresh(); }).catch(() => {}).finally(() => { busy = false; }); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { unseen = 0; document.title = TITLE; poll(); } });
+  poll(); setInterval(poll, 4000);
   root.addEventListener('click', (ev) => { if (ev.target.closest('[data-act=freshGo]')) { location.hash = S.view === 'inbox' ? `inbox?q=${S.q}${S.sel ? '&t=' + S.sel : ''}` : S.view; location.reload(); } });
   render();
 

@@ -20,8 +20,8 @@ const PROVIDERS = {
     fields: [['environment', 'Environment', 'select', 'prod', ['prod', 'stg']], ['riseId', 'Your Rise ID', 'text'], ['privateKey', 'Wallet Private Key (signs payouts)', 'secret'], ['teamNanoid', 'Team ID (te_…)', 'text'], ['webhookSecret', 'Webhook Secret', 'secret']] },
   sumsub: { name: 'Sumsub', cat: 'Identity', role: 'Identity checks', desc: 'ID, selfie and address checks before a trader\'s first payout.', docs: 'https://docs.sumsub.com',
     fields: [['appToken', 'App Token', 'secret'], ['secretKey', 'Secret Key', 'secret'], ['webhookSecret', 'Webhook Secret Key', 'secret'], ['levelName', 'Verification Level', 'text', 'basic-kyc-level']] },
-  track1099: { name: 'Track1099', cat: 'Tax', role: 'W-9 and W-8BEN forms', desc: 'Collects tax forms before payouts and files 1099-NEC for US traders.', docs: 'https://www.track1099.com/api_info/readme',
-    fields: [['apiToken', 'API Token', 'secret'], ['companyId', 'Company ID', 'text'], ['baseUrl', 'API Base URL', 'text', 'https://www.track1099.com']] },
+  track1099: { name: 'Track1099', cat: 'Tax', role: 'W-9 and W-8BEN forms', desc: 'Avalara 1099 & W-9 (formerly Track1099). Emails traders their W-9 or W-8BEN before payouts and files 1099-NEC for US traders.', docs: 'https://www.track1099.com/api_tokens',
+    fields: [['clientId', 'Client ID (Track1099 > Account > API)', 'text', ''], ['clientSecret', 'Client Secret', 'secret'], ['companyId', 'W-9 Company ID (optional: your first company is used)', 'text', ''], ['environment', 'Environment', 'select', 'prod', ['prod', 'sandbox']]] },
   resend: { name: 'Resend', cat: 'Email', role: 'Every email the system sends', desc: 'Verification codes, receipts, payout updates and support replies.', docs: 'https://resend.com/api-keys',
     fields: [['apiKey', 'API Key (re_…)', 'secret'], ['from', 'From Address', 'text', 'Funded Sky <no-reply@fundedsky.com>'], ['replyTo', 'Reply-To', 'text', 'support@fundedsky.com'], ['webhookSecret', 'Webhook Signing Secret (whsec_…)', 'secret']] },
   crisp: { name: 'Crisp', cat: 'Support', role: 'Live chat', desc: 'Chat on the website, checkout and trader dashboard. With an API token, chats land in Support and your replies go back to the chat.', docs: 'https://docs.crisp.chat/guides/rest-api/authentication/website-token/', main: 'websiteId',
@@ -102,9 +102,33 @@ async function rise(c) {
   const { RiseApiClient } = await import('@riseworks/sdk');
   riseClient = new RiseApiClient({ environment: c.environment || 'prod', riseIdAuth: { riseId: c.riseId, privateKey: c.privateKey } }); riseFor = sig; return riseClient;
 }
+// Avalara 1099 & W-9 API (Track1099's current API). A client ID and secret buy a bearer token that lasts about an hour;
+// it is kept in memory and renewed a minute before it runs out.
+const AV = { prod: { api: 'https://api.avalara.com/avalara1099', id: 'https://identity.avalara.com/connect/token' }, sandbox: { api: 'https://api.sbx.avalara.com/avalara1099', id: 'https://ai-sbx.avlr.sh/connect/token' } };
+let avTok = null;
+async function avToken(c) {
+  const env = AV[c.environment] || AV.prod; const key = c.clientId + '|' + (c.environment || 'prod');
+  if (avTok && avTok.key === key && avTok.until > Date.now() + 60000) return avTok.t;
+  const r = await fetch(env.id, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'client_credentials', client_id: c.clientId, client_secret: c.clientSecret }).toString(), signal: T() });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error(r.status === 400 || r.status === 401 ? 'Avalara rejected the Client ID or Client Secret. Create new credentials in Track1099 > Account > API.' : 'Avalara sign-in failed (' + r.status + ')');
+  avTok = { key, t: j.access_token, until: Date.now() + (Number(j.expires_in) || 3600) * 1000 }; return avTok.t;
+}
 async function t1099(c, method, path, obj) {
-  const r = await fetch(c.baseUrl.replace(/\/$/, '') + path, { method, headers: { Authorization: 'Bearer ' + c.apiToken, 'Content-Type': 'application/vnd.api+json', Accept: 'application/vnd.api+json' }, body: obj ? JSON.stringify(obj) : undefined, signal: T() });
-  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error((j.errors && j.errors[0] && (j.errors[0].detail || j.errors[0].title)) || 'Track1099 error ' + r.status); return j;
+  const env = AV[c.environment] || AV.prod;
+  const go = async () => fetch(env.api + path, { method, headers: { Authorization: 'Bearer ' + (await avToken(c)), 'avalara-version': '2.0', 'Content-Type': 'application/json', Accept: 'application/json' }, body: obj ? JSON.stringify(obj) : undefined, signal: T() });
+  let r = await go(); if (r.status === 401) { avTok = null; r = await go(); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = j.errors && (Array.isArray(j.errors) ? j.errors[0] : Object.values(j.errors)[0]); throw new Error((e && (e.detail || e.title || e.message || e[0])) || j.detail || j.title || j.message || 'Avalara 1099 error ' + r.status); }
+  return j;
+}
+// The company forms are requested for: the one set in the back office, else the first company in the account
+let avCo = null;
+async function t1099Company(c) {
+  if (c.companyId) return c.companyId; if (avCo && avCo.key === c.clientId) return avCo.id;
+  const j = await t1099(c, 'GET', '/w9/companies?$top=1'); const co = (j.value || [])[0];
+  if (!co) throw new Error('Connected, but your Track1099 account has no company yet. Add your company in Track1099 first (Add New Payer).');
+  avCo = { key: c.clientId, id: co.id, name: co.name }; return co.id;
 }
 
 // Connection tests: return a short success message or throw
@@ -114,7 +138,7 @@ const TESTS = {
   async confirmo(c) { const r = await fetch('https://confirmo.net/api/v3/invoices?limit=1', { headers: { Authorization: 'Bearer ' + c.apiKey }, signal: T() }); if (r.status === 401 || r.status === 403) throw new Error('Confirmo rejected the API key.'); if (!c.callbackPassword) throw new Error('Add the callback password so payment webhooks can be verified.'); return 'Confirmo accepted the API key'; },
   async rise(c) { const cl = await rise(c); const me = await cl.me.get(); const teams = await cl.user.getTeams(); const ok = (teams.data.teams || []).some((t) => t.nanoid === c.teamNanoid); if (!ok) throw new Error('Logged in, but the team ID was not found. Teams: ' + (teams.data.teams || []).map((t) => `${t.name} (${t.nanoid})`).join(', ')); return 'Logged in to Rise as ' + ((me.data && (me.data.email || me.data.name)) || 'your account'); },
   async sumsub(c) { await sumsub(c, 'POST', '/resources/accessTokens/sdk', { userId: 'fs-connection-test', levelName: c.levelName, ttlInSecs: 60 }); return 'Sumsub issued a test token for level ' + c.levelName; },
-  async track1099(c) { await t1099(c, 'GET', '/api/v1/companies'); if (!c.companyId) throw new Error('Connected. Add your Company ID to send forms.'); return 'Track1099 accepted the token'; },
+  async track1099(c) { avTok = null; avCo = null; const id = await t1099Company(c); const co = c.companyId ? null : avCo; return `Connected to Avalara 1099 (${c.environment === 'sandbox' ? 'sandbox' : 'live'})${co && co.name ? '. Forms go out for ' + co.name : ''}`; },
   async resend(c) { const r = await fetch('https://api.resend.com/domains', { headers: { Authorization: 'Bearer ' + c.apiKey }, signal: T() }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.message || 'Resend rejected the key'); const d = (j.data || []).map((x) => `${x.name} (${x.status})`).join(', '); return d ? 'Domains: ' + d : 'Connected. Add and verify your sending domain in Resend.'; },
   async crisp(c) { if (!/^[0-9a-f-]{36}$/i.test(c.websiteId)) throw new Error('The website ID looks wrong. Copy it from Crisp > Settings > Website Settings > Setup.');
     if (!c.tokenKey || !c.tokenId) return 'Chat is on for the website, checkout and dashboard. Add the API token to answer chats from Support';
@@ -171,4 +195,4 @@ async function alert(kind, text, data) {
 }
 async function announce(text) { try { const d = await cfg('discord'); if (d && d.webhookUrl) fetch(d.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text }), signal: T(8000) }).catch(() => {}); } catch (e) { /* ignore */ } }
 
-module.exports = { outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, rise, t1099, enc, dec, mac, WEBHOOKS, bust, crispHookKey };
+module.exports = { outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };

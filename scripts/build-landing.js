@@ -67,5 +67,11 @@ DC.mount(Component, {});
   s.src = ph.host.replace('.i.posthog', '-assets.i.posthog') + '/static/array.js';
   s.onload = function () { if (window.posthog && window.posthog.init) window.posthog.init(ph.key, { api_host: ph.host, person_profiles: 'identified_only', capture_pageview: true, capture_pageleave: true }); };
   document.head.appendChild(s); })();
+// live chat: Crisp, loaded after the page is up so it never slows the first paint. Same identity rules as the dashboard.
+(function () { if (!LP.crisp) return; var go = function () { window.$crisp = window.$crisp || []; window.CRISP_WEBSITE_ID = LP.crisp; var m = LP.chatMe;
+    if (m) { window.$crisp.push(['set', 'session:data', [[['fs_uid', m.id], ['fs_sig', m.sig]]]]); if (m.email) window.$crisp.push(['set', 'user:email', [m.email]]); if (m.name) window.$crisp.push(['set', 'user:nickname', [m.name]]); }
+    var st = document.createElement('style'); st.textContent = '#crisp-chatbox div:has(> [role="dialog"][aria-modal="true"]){outline:1px solid #E1E4E9;outline-offset:-1px}@media (prefers-color-scheme: dark){#crisp-chatbox div:has(> [role="dialog"][aria-modal="true"]){outline-color:#34343B}}'; document.head.appendChild(st);
+    var s = document.createElement('script'); s.src = 'https://client.crisp.chat/l.js'; s.async = true; document.head.appendChild(s); };
+  if (document.readyState === 'complete') setTimeout(go, 1200); else window.addEventListener('load', function () { setTimeout(go, 1200); }); })();
 </script></body></html>`);
 };

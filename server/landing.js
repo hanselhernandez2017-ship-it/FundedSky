@@ -61,7 +61,9 @@ async function build(publicCatalog) {
   const CAT = { plans: pub.plans, evalRules: pub.evalRules, evalCommon: pub.evalCommon, fundedCommon: pub.fundedCommon, fundedCaps: pub.fundedCaps, instantRules: pub.instantRules, instantCommon: pub.instantCommon, instantCaps: pub.instantCaps, addons: pub.addons || {}, bundles: pub.bundles || [], packLadder: pub.packLadder || null, credits: pub.credits || null, rules: pub.rules, resetPct: pub.resetPct };
   // analytics: the PostHog project key from Back Office › Settings › Integrations (a public key, the same one the checkout uses)
   const ph = await require('./integrations').cfg('posthog').catch(() => null);
-  return { CAT, PROMO: livePromo(cat), packs: pk, AFF_TIERS: await affTiers(), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  // live chat: the Crisp website ID (public), unless chat on the website is switched off in Support settings
+  const cr = await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
+  return { CAT, PROMO: livePromo(cat), packs: pk, AFF_TIERS: await affTiers(), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 async function data(publicCatalog) {
@@ -79,7 +81,9 @@ async function page(req, res, publicCatalog, user) {
   // the theme the visitor chose last (the same fs_theme cookie the checkout and the trader app use); none yet means the browser decides
   const m = /(?:^|;\s*)fs_theme=(light|dark)/.exec(req.headers.cookie || ''); const theme = m ? m[1] : null;
   const me = user ? { first: user.first || '' } : null;
-  let out = html.replace('/*__LP_DATA__*/null', inScript(Object.assign({}, d, { me, theme })));
+  // signed in: who this is for the chat, signed by the server (see server/crisp.js), so the chat links to the trader in Support
+  const chatMe = user && d.crisp ? Object.assign({ email: user.email || '', name: `${user.first || ''} ${user.last || ''}`.trim() }, require('./crisp').identity(user)) : null;
+  let out = html.replace('/*__LP_DATA__*/null', inScript(Object.assign({}, d, { me, theme, chatMe })));
   if (theme) out = out.replace('<html lang="en"', `<html lang="en" data-theme="${theme}"`);
   res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', 'private, max-age=0');
   res.type('html').send(out);

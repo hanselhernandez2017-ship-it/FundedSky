@@ -106,6 +106,20 @@ async function stampDraft(user, v) {
   return v;
 }
 
+// The Support board's tickets with their messages: loaded with the back office, and again by the board every few seconds
+// when something changed (GET /api/admin/tickets/live), so new chats and replies show without a page refresh
+async function ticketData() {
+  const [rows, msgs] = await Promise.all([
+    db.all('SELECT t.*, COALESCE(u.email, t.guest_email, \'\') AS email, COALESCE(u.first, t.guest_name, \'Visitor\') AS first, CASE WHEN u.id IS NULL THEN \'\' ELSE u.last END AS last, u.tid FROM tickets t LEFT JOIN users u ON u.id=t.user_id ORDER BY t.updated_at DESC LIMIT 1000'),
+      db.all('SELECT m.*, u.first AS afirst FROM ticket_msgs m LEFT JOIN users u ON u.id=m.author_id WHERE m.ticket_id IN (SELECT id FROM tickets ORDER BY updated_at DESC LIMIT 1000) ORDER BY m.created_at')
+  ]);
+  const TF = await require('./files').forTickets(rows.map((t) => t.id)); // attachment details per message (never the file bytes)
+  const by = {}; msgs.forEach((m) => { (by[m.ticket_id] = by[m.ticket_id] || []).push(m); });
+  const out = rows.map((t) => ({ id: t.id, user: t.user_id, tid: t.tid, name: `${t.first} ${t.last}`, email: t.email, subject: t.subject, category: t.category, channel: t.channel, status: t.status, priority: t.priority, created: t.created_at, updated: t.updated_at, assignee: t.assignee, review: t.review, rating: t.rating, rated: t.rated_at,
+    msgs: (by[t.id] || []).map((m) => ({ staff: m.staff, internal: m.internal, auto: !!(m.staff && !m.internal && m.author_id == null && !m.ext_by) || undefined, by: m.afirst || m.ext_by, body: m.body, at: m.created_at, files: TF[m.id] || undefined })) }));
+  return { rows, out };
+}
+
 function router(h) {
   const r = express.Router();
   // Run one of this router's own routes for a stored approval, as the approving staff member
@@ -126,18 +140,18 @@ function router(h) {
     const wl = (k) => String(req.query[k] || '').split(',').map((x) => clean(x, 40)).filter(Boolean).slice(0, 25);
     const wuRaw = wl('wu'); const wantA = wl('wa'); const wantP = wl('wp'); const wantO = wl('wo');
     const wantU = wuRaw.length ? (await db.all('SELECT id FROM users WHERE id = ANY($1::int[]) OR upper(tid) = ANY($2::text[])', [wuRaw.filter((x) => /^\d{1,9}$/.test(x)).map(Number), wuRaw.map((x) => x.toUpperCase())])).map((x) => x.id) : [];
-    const [accounts, orders, payouts, tickets, msgs, outbox, auditRows, daily, notes] = await Promise.all([
+    const [accounts, orders, payouts, TD, outbox, auditRows, daily, notes] = await Promise.all([
       db.all(`SELECT a.*, u.email, u.first, u.last, u.tid FROM accounts a JOIN users u ON u.id=a.user_id WHERE a.id IN (SELECT id FROM accounts ORDER BY created_at DESC LIMIT $1) OR a.phase IN ('passed','review') OR a.id = ANY($2::text[]) OR a.user_id = ANY($3::int[])
         OR a.id IN (SELECT account_id FROM payouts WHERE status = ANY($4::text[]) OR code = ANY($5::text[])) ORDER BY a.created_at DESC`, [CAP.accounts, wantA, wantU, core.OPEN_PAY, wantP]),
       db.all(`SELECT o.*, u.email, u.first, u.last, u.tid FROM orders o JOIN users u ON u.id=o.user_id WHERE o.id IN (SELECT id FROM orders ORDER BY created_at DESC LIMIT $1) OR o.code = ANY($2::text[]) OR o.user_id = ANY($3::int[]) OR o.meta ? 'chargeback' ORDER BY o.created_at DESC`, [CAP.orders, wantO, wantU]),
       db.all(`SELECT p.*, u.email, u.first, u.last, u.tid, u.kyc_status, u.tax_status, u.rise_status, u.country FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.id IN (SELECT id FROM payouts ORDER BY requested_at DESC LIMIT $1) OR p.status = ANY($2::text[]) OR p.code = ANY($3::text[]) OR p.user_id = ANY($4::int[]) ORDER BY p.requested_at DESC`, [CAP.payouts, core.OPEN_PAY, wantP, wantU]),
-      db.all('SELECT t.*, COALESCE(u.email, t.guest_email, \'\') AS email, COALESCE(u.first, t.guest_name, \'Visitor\') AS first, CASE WHEN u.id IS NULL THEN \'\' ELSE u.last END AS last, u.tid FROM tickets t LEFT JOIN users u ON u.id=t.user_id ORDER BY t.updated_at DESC LIMIT 1000'),
-      db.all('SELECT m.*, u.first AS afirst FROM ticket_msgs m LEFT JOIN users u ON u.id=m.author_id WHERE m.ticket_id IN (SELECT id FROM tickets ORDER BY updated_at DESC LIMIT 1000) ORDER BY m.created_at'),
+      ticketData(),
       db.all('SELECT id,to_email,subject,template,status,created_at FROM outbox ORDER BY created_at DESC LIMIT 300'),
       db.all('SELECT a.*, u.first, u.last, u.email FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.created_at DESC LIMIT 300'),
       db.all("SELECT day, sum(pnl)::float pnl, sum(n_trades)::int n, count(*)::int accts FROM days WHERE day > (now() - interval '90 days')::date GROUP BY day ORDER BY day"),
       db.all("SELECT k, v FROM kv WHERE k LIKE 'content.%'")
     ]);
+    const tickets = TD.rows;
     // Open payouts hold money out of the balance; chargebacks and pauses stop payouts
     const openBy = {}; payouts.filter((p) => core.OPEN_PAY.includes(p.status)).forEach((p) => { const o = openBy[p.account_id] = openBy[p.account_id] || { held: 0, pending: false, failed: false }; o.held += Number(p.gross); if (p.status === 'failed') o.failed = true; else o.pending = true; });
     const cbBy = {}; orders.filter((o) => o.meta && o.meta.chargeback).forEach((o) => { (cbBy[o.user_id] = cbBy[o.user_id] || []).push(o); });
@@ -151,7 +165,6 @@ function router(h) {
     const settings = {}; const disputes = [];
     const lists = {}; const storeV = {}; const clicks = {}; kvs.forEach((r) => { if (r.k.startsWith('settings.')) settings[r.k.slice(9)] = r.v; else if (r.k.startsWith('list.')) lists[r.k.slice(5)] = r.v; else if (r.k.startsWith('store.')) storeV[r.k.slice(6)] = r.k === 'store.apikeys' ? (r.v || []).map((x) => ({ ...x, hash: undefined })) : r.v; else if (r.k.startsWith('refclicks.')) clicks[r.k.slice(10)] = r.v; else disputes.push(r.v); });
     // People: the newest users, all staff, everyone waiting for an identity review, and the owner of every row loaded above, so no board shows a row without its person
-    const TF = await require('./files').forTickets(tickets.map((t) => t.id)); // attachment details per message (never the file bytes)
     const own = new Set(wantU); [accounts, orders, payouts, tickets].forEach((l) => l.forEach((x) => own.add(x.user_id))); (lists.affiliates || []).forEach((x) => { if (Number.isInteger(+x.user)) own.add(+x.user); }); disputes.forEach((d) => { if (d && Number.isInteger(+d.user)) own.add(+d.user); });
     // settings go without the trader's journal (day notes and reviews): it is private, no board uses it, and it can be large
     const users = await db.all(`SELECT id,tid,email,first,last,country,phone,role,verified,mfa_on,status,kyc_status,kyc,tax_status,rise_status,points,ref_code,referred_by,settings - 'notes' - 'reviews' AS settings,agreements,created_at,last_login FROM users
@@ -197,7 +210,7 @@ function router(h) {
       orders: orders.map((o) => ({ id: o.id, code: o.code, user: o.user_id, tid: o.tid, name: `${o.first} ${o.last}`, email: o.email, kind: o.kind, lines: o.lines, items: o.items, subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), refundAmt: o.status === 'refunded' && o.meta && o.meta.refundAmount != null ? Number(o.meta.refundAmount) : undefined, refundPart: (o.meta && o.meta.refundCredits && o.meta.refundCredits.note) || undefined, promo: o.promo, status: o.status, method: o.pay_method, provider: o.provider, created: o.created_at, paid: o.paid_at, refunded: o.refunded_at, accounts: (o.meta && o.meta.accounts) || [], account: o.meta && o.meta.account, chargeback: (o.meta && o.meta.chargeback) || null, dispute: (o.meta && o.meta.dispute) || null, refundNote: (o.meta && o.meta.refundNote) || '', refundReason: (o.meta && o.meta.refundReason) || '', refundTook: (o.meta && o.meta.refundTook) || '', aff: (affB.ord[o.code] || {}).aff || null, com: (affB.ord[o.code] || {}).com || 0 })),
       aff: { sum: affB.sum, self: affB.self, owed: affB.owed },
       payouts: payouts.map((p) => ({ code: p.code, account: p.account_id, user: p.user_id, tid: p.tid, name: `${p.first} ${p.last}`, email: p.email, country: p.country, kyc: p.kyc_status, tax: p.tax_status, rise: p.rise_status, tx: p.tx_hash, ref: p.provider_ref, hasDest: !!p.dest, tries: p.tries || 0, failedAt: p.failed_at, approvers: (p.approvers || []).map((x) => ({ id: x.id, name: x.name, note: x.note })), number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), method: p.method, rail: p.rail, status: p.status, batch: p.batch, note: p.note, reviewer: p.reviewed_by, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at })),
-      tickets: tickets.map((t) => ({ id: t.id, user: t.user_id, tid: t.tid, name: `${t.first} ${t.last}`, email: t.email, subject: t.subject, category: t.category, channel: t.channel, status: t.status, priority: t.priority, created: t.created_at, updated: t.updated_at, assignee: t.assignee, review: t.review, rating: t.rating, rated: t.rated_at, msgs: msgs.filter((m) => m.ticket_id === t.id).map((m) => ({ staff: m.staff, internal: m.internal, auto: !!(m.staff && !m.internal && m.author_id == null && !m.ext_by) || undefined, by: m.afirst || m.ext_by, body: m.body, at: m.created_at, files: TF[m.id] || undefined })) })),
+      tickets: TD.out,
       outbox, audit: auditRows.map((a) => ({ at: a.created_at, by: a.first ? `${a.first} ${a.last}` : 'System', action: a.action, target: a.target, meta: a.meta })),
       methods: methods.map((m) => ({ user: m.user_id, rail: m.rail, label: m.label, def: m.is_default, unlock: m.unlock_at, created: m.created_at })),
       daily, content: Object.fromEntries(notes.map((n) => [n.k.slice(8), n.v]))
@@ -373,7 +386,7 @@ function router(h) {
     return { sent: out.length, ok: out.filter((x) => x.ok).length, code: out[0].code, ms: out[0].ms, err: out[0].err || '' }; }));
   r.post('/risk/scan', h(async (req) => { need(req.user, 'risk'); const out = await require('./riskscan').scan(); await core.audit(req.user.id, 'risk.scan', '', {}); return out; }));
   r.get('/risk/trades', h(async (req) => { const since = Math.max(1, +req.query.days || 1); return db.all(`SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min, a.user_id FROM trades t JOIN accounts a ON a.id=t.account_id WHERE t.ts > now() - ($1 || ' days')::interval ORDER BY t.ts DESC LIMIT 3000`, [String(Math.min(30, since))]); }));
-  r.use('/tickets/:id', (req, res, next) => (req.params.id === 'sig' || /^\d{1,9}$/.test(req.params.id) ? next() : res.status(404).json({ error: 'Ticket not found' })));
+  r.use('/tickets/:id', (req, res, next) => (req.params.id === 'sig' || req.params.id === 'live' || /^\d{1,9}$/.test(req.params.id) ? next() : res.status(404).json({ error: 'Ticket not found' })));
   // Trader search for the Support board's New Ticket drawer: every trader, by name, email or ID
   r.get('/ticket-traders', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const q = clean(req.query.q, 80).replace(/^#/, '').toLowerCase(); if (q.length < 2) return { rows: [] }; const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
     const rows = await db.all("SELECT id, tid, first, last, email FROM users WHERE role='trader' AND (lower(first || ' ' || last) LIKE $1 OR lower(email) LIKE $1 OR lower(COALESCE(tid::text,'')) LIKE $1 OR id::text = $2) ORDER BY (id::text = $2) DESC, first, last LIMIT 20", [like, q]);
@@ -436,6 +449,10 @@ function router(h) {
     if (['support', 'risk'].includes(req.user.role)) { const o = await db.one('SELECT total FROM orders WHERE code=$1', [clean(req.params.code, 30)]); const lim = await require('./support').refundLimit(req.user); if (o && Number(o.total) > lim) bad(`This refund is over your limit of $${lim}. Send it for approval instead.`, 403); }
     return pay.refund(req.user.id, req.params.code, clean(req.body.note, 300), { confirm: req.body.confirm === true }); }));
   r.get('/orders/:code/refund-preview', h(async (req) => { need(req.user, 'finance', 'support'); return pay.refundPreview(req.params.code); }));
+  r.get('/tickets/live', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const d = await ticketData();
+    const ids = [...new Set(d.rows.map((t) => t.user_id).filter(Boolean))];
+    const users = ids.length ? await db.all("SELECT id,tid,email,first,last,country,role,status,kyc_status,created_at FROM users WHERE id = ANY($1::int[])", [ids]) : [];
+    return { tickets: d.out, users }; }));
   r.get('/tickets/sig', h(async () => { const r = await db.one('SELECT (SELECT count(*)::int FROM tickets) n, (SELECT COALESCE(max(id),0) FROM ticket_msgs) m, (SELECT max(updated_at) FROM tickets) u'); return { sig: `${r.n}.${r.m}.${r.u ? new Date(r.u).getTime() : 0}` }; }));
   r.post('/tickets/:id/reply', h(async (req) => {
     need(req.user, 'support', 'risk', 'finance');

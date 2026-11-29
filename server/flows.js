@@ -66,17 +66,18 @@ async function taxEncryptOld() { const rows = await db.all("SELECT k, v FROM kv 
   return n; }
 async function taxForm(user, body) {
   const c = await I.cfg('track1099'); if (!c) { if (body && body.formType !== undefined) return taxSelf(user, body); bad('Fill in the tax form in Settings, Tax Form.'); }
-  if (!c.companyId) bad('Tax forms are not fully set up yet. Contact support.');
+  // Avalara emails the trader a secure link to their W-9 (US) or W-8BEN (everyone else); we check back for the signature
   const formType = user.country === 'United States' ? 'W-9' : 'W-8BEN';
-  const j = await I.t1099(c, 'POST', '/api/v1/form_requests', { data: { type: 'form_request', attributes: { company_id: c.companyId, reference_id: user.tid, form_type: formType, email: user.email, name: `${user.first} ${user.last}` } } });
-  const d = j.data || {}; const a = d.attributes || {};
+  let companyId; try { companyId = await I.t1099Company(c); } catch (e) { console.error('track1099 company', e.message); bad('Tax forms are not fully set up yet. Contact support.'); }
+  const d = await I.t1099(c, 'POST', '/w9/forms/$create-and-send-email', { type: formType === 'W-9' ? 'W9' : 'W8Ben', companyId, referenceId: user.tid, email: user.email, name: `${user.first} ${user.last}`.trim() });
   await db.q("UPDATE users SET tax_status='requested', tax_ref=$2 WHERE id=$1", [user.id, String(d.id || '')]);
-  return { formType, url: a.signed_url || a.url || a.form_url || (d.links && d.links.self) || null, id: d.id, raw: a };
+  await core.audit(user.id, 'tax.request', user.tid, { formType });
+  return { formType, url: null, emailed: true, id: d.id };
 }
 async function taxSync(user) {
   if (user.tax_status !== 'requested' || !user.tax_ref) return user.tax_status;
   const c = await I.cfg('track1099'); if (!c) return user.tax_status;
-  try { const j = await I.t1099(c, 'GET', '/api/v1/form_requests/' + encodeURIComponent(user.tax_ref)); const a = (j.data && j.data.attributes) || {}; if (a.signed_at || a.status === 'completed' || a.completed_at) { await db.q("UPDATE users SET tax_status='on_file' WHERE id=$1", [user.id]); return 'on_file'; } } catch (e) { /* keep status */ }
+  try { const a = await I.t1099(c, 'GET', '/w9/forms/' + encodeURIComponent(user.tax_ref)); const st = String((a.entryStatus && a.entryStatus.status) || '').toLowerCase(); if (a.signedDate || /signed|complete/.test(st)) { await db.q("UPDATE users SET tax_status='on_file' WHERE id=$1", [user.id]); return 'on_file'; } } catch (e) { /* keep status */ }
   return user.tax_status;
 }
 
