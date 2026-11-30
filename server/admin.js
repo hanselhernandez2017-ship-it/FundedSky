@@ -877,6 +877,10 @@ function router(h) {
     const cur = ((await db.one("SELECT v FROM kv WHERE k='list.affiliates'")) || {}).v || []; const mine = cur.find((x) => x && x.user === uid); const rest = cur.filter((x) => x && x.user !== uid);
     if (!uid) bad('Pick a trader.'); let next;
     if (op === 'add') { if (mine && mine.status !== 'declined') bad('This trader is already an affiliate.'); next = rest.concat([{ user: uid, code: A.up(b.code), status: 'active', tier: clean(b.tier, 40) || 'Bronze', since: new Date().toISOString(), where: clean(b.where, 200) }]); }
+    // Delete Application: the application is removed with no decision and no email; the trader can apply again straight away (for tests and mistaken sends)
+    else if (op === 'withdraw') { if (mine && mine.status !== 'declined') bad('This trader is already an affiliate. Pause them instead.'); const u = await db.one('SELECT settings FROM users WHERE id=$1', [uid]); if (!u || !(u.settings || {}).affApplied) bad('There is no application from this trader.');
+      await db.q("UPDATE users SET settings = settings - 'affApplied' - 'affAt' - 'affWhere' - 'affAudience' - 'affApp' - 'affDeclined' WHERE id=$1", [uid]); if (mine) await A.saveList(rest, core);
+      await core.audit(req.user.id, 'affiliate.withdraw', String(uid), {}); return { ok: true }; }
     else if (op === 'decline') { if (mine && mine.status !== 'declined') bad('This trader is already an affiliate. Pause them instead.'); if (mine) bad('This application was already declined.'); next = rest.concat([{ user: uid, status: 'declined', reason: clean(b.reason, 300) }]); }
     else if (op === 'patch') { if (!mine || mine.status === 'declined') bad('Affiliate not found', 404); const p = {}; if (b.status) p.status = b.status === 'paused' ? 'paused' : 'active'; if (b.tier) p.tier = clean(b.tier, 40); if (b.code != null) p.code = A.up(b.code); next = cur.map((x) => (x && x.user === uid ? Object.assign({}, x, p) : x)); }
     else bad('Unknown action');
