@@ -209,7 +209,7 @@
 @media (max-width:349px){.fsbo .mtop .logo i{display:none}}
 /* clock hover box must not touch the credits pill */
 @media (min-width:861px){.fsbo .top .clk{margin-right:12px}}
-@media (max-width:1060px) and (min-width:861px){.fsbo .top .tcb{display:none}.fsbo .top .clk .et{border-left:0;padding-left:0}}
+@media (max-width:1060px) and (min-width:861px){.fsbo .top .clk .et{border-left:0;padding-left:0}}
 @media (max-width:940px) and (min-width:861px){.fsbo .top .srch{display:none}.fsbo .top .clk .et small{display:none}}
 /* qc3:deskA */
 /* journal By Setup: five setups sit in one row on a wide screen, three per row below that; no stray divider or indent on a wrapped row */
@@ -577,7 +577,7 @@
 /* competition leaderboard (desktop): room between Max Drawdown and Profit, country on one line */
 @media (min-width:761px){.fsbo table.t.lbt th:last-child,.fsbo table.t.lbt td:last-child{padding-left:20px}.fsbo table.t.lbt td:nth-child(4){white-space:nowrap}}
 /* top bar never wider than the window: the clock's progress bar steps aside below 1560px, and a long page title shortens with … */
-@media (max-width:1560px){.fsbo header.top .clk .tcb{display:none}}
+
 .fsbo header.top > h1{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Affiliate application (Affiliates page): grouped form, then the Under Review panel */
 .fsbo .afs-lead{margin:-4px 0 6px;max-width:640px}
@@ -614,6 +614,10 @@
 /* top bar: the page title never shrinks; the clock gives way first (its session bar shrinks, then hides), then the search box */
 @media (min-width:861px){.fsbo .top h1{flex:none!important;min-width:max-content;overflow:visible;text-overflow:clip}
   .fsbo .top .clk{flex:0 1 auto;min-width:0}
-  .fsbo .top .tcb{display:none!important} /* the sessions are listed in the trading-hours panel the clock opens */
+  .fsbo .top .tcb{flex:0 0 120px;width:120px!important}
+  /* the app hides the session bar, then the reset countdown, when the whole clock would not fit next to the title (tr_pages3.js fitClock) */
+  .fsbo .top.nobar .tcb{display:none!important}.fsbo .top.nores .clk .c{display:none!important}.fsbo .top.nost .clk .st{font-size:0;gap:0}
+  .fsbo .top.srchi .srch{flex:none!important;width:38px!important;min-width:0!important;padding:0!important;justify-content:center!important;margin-left:12px}.fsbo .top.srchi .srch span,.fsbo .top.srchi .srch kbd{display:none!important}
   .fsbo .top .clk .c{white-space:nowrap}}
-@media (min-width:1561px){.fsbo .top .srch{min-width:150px}}
+/* the search box stays compact so the clock keeps its session bar; the bar shows wherever the whole bar fits */
+@media (min-width:1361px){.fsbo .top .srch{flex:0 1 220px;min-width:150px;max-width:240px}}
