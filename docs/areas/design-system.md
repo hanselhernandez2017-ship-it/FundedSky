@@ -1,0 +1,78 @@
+# Area: Design system (for designers and anyone building UI)
+
+FundedSky looks like a serious trading tool: near-black or soft-white surfaces, one sky-blue accent, green for profit, red for loss,
+tight bold type. Calm and precise, not flashy. Read this before designing a board or changing any visual style.
+
+## Colour (copy the values, don't eyeball them)
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `--bg` | `#08080A` | `#F4F5F7` | Page background |
+| `--p1` / `--p2` | `#111113` / `#18181A` | `#FFFFFF` / `#FFFFFF` | Cards, panels |
+| `--ln` / `--ln2` | `#26262A` / `#1C1C20` | `#E1E4E9` / `#ECEEF2` | Borders, dividers |
+| `--tx` / `--t2` | `#F4F2F1` / `#D4CFCD` | `#101216` / `#2B2E34` | Text, secondary text |
+| `--mu` / `--fa` | `#9C9693` / `#8A8582` | `#5E636C` / `#646A73` | Muted, faint text |
+| `--sky` | `#7CC4FF` | `#1C84DE` brand (`#1565AD` inside the dashboard for contrast) | Accent, links, focus, highlighted words |
+| `--ok` | `#5FD39B` | `#0A7449` | Profit, success, "Verified" |
+| `--no` | `#F2777F` | `#BF2A3B` | Loss, errors, destructive |
+| `--wa` | `#F2C46D` | `#8F5E00` | Warnings, "Not Reviewed" |
+| Tints (`--skyt`, `--okt`, `--not`, `--wat`) | About 12% of the colour | About 11% | Badge and pill backgrounds |
+
+Rules:
+- **Gold is only for trophies and competition winners.**
+- **Primary buttons** are white with near-black text on dark, and near-black with white text on light. They aren't blue.
+- **One accent per view:** don't add new colours or gradients beyond these.
+
+## Type
+- **Mona Sans** for everything (variable font, wdth 75–125, weight 200–900). **Geist Mono** only for codes, IDs, money in tables and
+  timers.
+- **Page hero:** 44px, weight 600, letter-spacing −0.035em, line-height 1.04. The highlighted words use `--sky` (or `--ok` for money
+  won), e.g. "Share FundedSky, **Earn Cash.**".
+- **Eyebrow above a hero:** 13px, weight 500, in `--sky`, Title Case, not all caps.
+- **Body:** 14–15px. **Small print:** 12–13px in `--mu`.
+- **Title Case** for headings, tabs, buttons and labels.
+
+## Logo
+- **Wordmark and badge:** lowercase "fundedsky" (weight 700, letter-spacing −0.045em), then the badge "futures" at **the same font
+  size** as the wordmark.
+- **Badge style:** weight 650, letter-spacing −0.03em, padding .08em .28em .14em, radius .26em, background `#7CC4FF`, text `#08080A`.
+  It looks the same in both themes.
+- **Gap:** about 6px between wordmark and badge.
+- **Favicon:** "FS" in brand blue on black.
+
+## Shape and spacing
+- **Corner radius:** 12px cards, 16px large panels and dialogs, 8–10px inputs and small cards, 6px buttons, 999px pills.
+- **Buttons:** 40px tall (48px for the main action on checkout and dialogs).
+- **Spacing:** multiples of 4: 8, 12, 16, 24, 32, 48.
+- **Elevation:** soft shadows only on floating things (dialogs, menus, popovers). Cards use borders, not shadows.
+
+## Icons and imagery
+- **Icon style:** line icons, 1.6–2px stroke, rounded caps, 16–20px, `currentColor`.
+- **Platform logos:** brand logos (YouTube, X, Discord…) come from Simple Icons (CC0). X and TikTok use the text colour so they
+  show on dark.
+- **Photos:** Unsplash, free licence only.
+- **Never draw:** real people, other companies' marks as decoration, or copyrighted characters.
+- **Pack covers, size badges and add-on icons:** existing components in `web/runtime/packart.js` and `sizeart.js`. Reuse them.
+- **Never invent:** testimonials, reviews, payout numbers or customer logos. Leave a clearly labelled placeholder or hide the
+  section.
+
+## Motion
+- **Small and quick:** 150–250ms ease-out for hovers, opening and closing. One staged entrance at most per screen (like the welcome
+  popup's coupon and pack).
+- **Reduced motion:** always respect `prefers-reduced-motion`.
+
+## Every design ships as
+- **Four variants:** dark, light, phone dark and phone light (1440 wide desktop, 390 wide phone).
+- **States:** empty, loading, error and long-text where they apply.
+- **Accessibility:**
+  - Contrast at least 4.5:1 for text.
+  - Visible focus ring (2px `--sky`).
+  - Touch targets at least 40px on phone.
+
+## Working on the canvas
+- **Where it lives:** see `docs/areas/canvas.md` for the canvas, its files and how to publish safely.
+- **Options before details:** when the owner asks to "see options", put 2 to 4 clearly labelled options side by side on one board
+  (A, B, C…), with one line each saying what's different. Recommend one.
+- **Pick one, then build it out:** after the owner picks, produce all four variants and the states, then hand off to a developer.
+  Say which live files will change.
+- **Name boards** like the existing ones (`Thing`, `ThingLight`, `MobileThing`, `MobileThingLight`) and place them in the right
+  canvas row.

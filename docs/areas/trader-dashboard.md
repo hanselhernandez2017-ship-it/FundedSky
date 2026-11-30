@@ -1,0 +1,31 @@
+# Area: Trader dashboard
+
+**Host:** `app.fundedsky.com` (local `app.fundedsky.localhost`). The single-page app is built into `web/dist/app.html` by `scripts/build-web.js`.
+
+## Files
+| What | Where |
+|---|---|
+| Shell, sidebar, top bar, search, navigation (`go()`, `buyHref()`, palette index) | `web/src/tr_app.js` |
+| Accounts list | `tr_pages4.js` (`pAccounts`); empty or new trader in `tr_pages5.js` (`pEmpty`) |
+| Account, Journal, Payouts | `tr_pages1.js` |
+| Billing, Education, Affiliates (application and dashboard), Resources, Rewards | `tr_pages2.js` |
+| Competitions, Support, Settings, Not Found; **routing** (`route()`, deep links `?tab= ?acct= ?tkt= ?order= ?art= ?pay=`), **all click actions** (`case '...'`), drawers, `fitClock` | `tr_pages3.js` |
+| Packs and credits | `tr_pages6.js` |
+| Account reset checkout `/reset?acct=` | `rs_app.js`, `rs.css` |
+| Styles | `tr.css`, `tr_shell.css`, `tr_panel.css`, `tr_light.css` (light theme: `.fsbo.light`), `tr_fix.css` (latest fixes, loaded last) |
+| Server data for the app | `server/trader.js`, `server/core.js` |
+
+## Conventions
+- State is in `S`; `render()` redraws.
+  - Tabs write `?tab=` into the address (`replaceState`), so refresh and Back keep them.
+  - Pages are `/journal`, `/payouts` and so on; old `/app/...` paths redirect.
+- **Top bar layout:** title and search on the left; clock, credits, theme, bell and avatar on the right, 12px apart.
+  - The clock keeps its size.
+  - `fitClock` shrinks the search box first, then the clock's parts, only when the bar would overflow.
+- **Light theme colours:** inside the dashboard, light mode uses `#1565AD` for links and accents (`--sky` in `tr_light.css`). This is a deliberate, slightly darker exception to the `#1C84DE` brand blue, for contrast on white. Don't "fix" it without asking. The logo badge stays `#7CC4FF` with black text.
+
+## How to check
+- **Sign in as:** the first trader (user 20294, lots of data), the second trader (an affiliate). To see the affiliate application form, use a trader who isn't an affiliate (20294).
+- **Coverage:** check each changed page in dark and light at 1440 and 390, and use `fs_theme=light` cookie on `.fundedsky.localhost`.
+- **Deep links:** load the page URL fresh, refresh it, and use Back.
+- **Logout:** never click Log Out or follow `/logout` with a shared token.

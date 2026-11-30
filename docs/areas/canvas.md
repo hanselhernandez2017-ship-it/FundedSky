@@ -1,0 +1,33 @@
+# Area: Canvas (design boards)
+
+The owner reviews designs on a canvas artifact before they go live:
+- **slug:** `91e7f243-562b-4695-9c1b-b5cdd02b168e`
+- **title:** FundedSky
+- **files:** `project/<Board>.dc.html`; board positions are in `canvas.json`
+
+## Board files
+- **Format:** `<x-dc><helmet>…</helmet>body</x-dc>`, then `<script type="text/x-dc" data-dc-script data-props='{"$preview":...}'>class Component extends DCLogic {...}</script>`.
+- **Variants:** dark, `Light`, `Mobile` and `MobileLight`, as separate files.
+
+## Tools
+**Session-local:** these live outside the repo and are lost when the session resets. If they're gone, say so and rebuild them before touching the canvas.
+- **Trader dashboard boards (56, list in `/tmp/names.txt`):**
+  - Rebuild with `FS_APP=/home/claude/fundedsky python3 /tmp/fix/cv6/tools/build_trader.py <names>`.
+  - Output goes to `/tmp/fix/cv6/project/`.
+  - Heights: `/tmp/phmeasure.py`, `/tmp/totmeasure.py`.
+  - Render check: `audit.srv_page(name)` on port 4196 (see `/tmp/fix/cv6/tools/audit.py`).
+- **Other boards** (sign-in, checkout, receipts, certificate, back office, `HeroT` home, `WelcomePopup*`):
+  - Kept in `/home/claude/canvas/pub/`.
+  - `HeroT` is a copy of `web/landing2/HeroT.dc.html`.
+  - `WelcomePopup*` boards embed `web/runtime/welcome.js` between `/* The home page welcome popup` and its closing `})();`.
+
+## Publishing
+1. **Before patching a board you didn't just build:** call `list_files` and compare each board's sha256 with your local copy. Never publish an older copy over a newer board.
+2. **Stage:** copy the files to `/home/claude/canvas/pub/`.
+3. **Publish:** call `publish_files` with `as: "project/<Board>.dc.html"`, mode patch, `base_version` = the current version.
+4. **Batches:** about 9 MB per call (one call fails when too large); chain `base_version` from each result.
+5. **Light variants:** these may hard-code colours inline (for example the logo badge). When changing a shared style, grep the Light boards for inline copies, and make sure a replacement only hits the element you mean.
+
+## Rules
+- **Asking for review:** design changes the owner wants to "see first" go on the canvas before the live site.
+- **Who does it:** publishing many boards is junior-dev work (mechanical); designing a new board is developer work.
