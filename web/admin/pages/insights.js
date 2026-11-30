@@ -208,7 +208,7 @@ function startInsights(root) {
     const el = ev.target.closest('[data-act]'); if (!el || !root.contains(el)) return;
     const a = el.dataset.act.replace(/^pi([A-Z])/, (m0, c0) => c0.toLowerCase()), k = el.dataset.k, id = el.dataset.id;
     switch (a) {
-      case 'go': S.view = el.dataset.v; break;
+      case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); break;
       case 'range': S.range = +k; PLANS = buildPlans(S.range); break;
       case 'metric': S.metric = k; break;
       case 'openPlan': S.plan = id; S.size = PLANS.find((p) => p.id === id).sizes[0].size; S.view = 'detail'; break;

@@ -371,7 +371,7 @@ function startEmails(root) {
     if (el.tagName === 'INPUT' && el.type !== 'checkbox') return;
     const a = el.dataset.act, id = el.dataset.id, k = el.dataset.k, i = +el.dataset.i; const e = cur();
     switch (a) {
-      case 'go': S.view = el.dataset.v; S.logs.row = null; S.panel = false; break;
+      case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.logs.row = null; S.panel = false; break;
       case 'mlF': ML.f = k; break;
       case 'mlUnsub': F.api('/maillist/' + id + '/unsubscribe', {}).then(() => { toast('Unsubscribed'); F.pageState('em.list').sig = null; mlLoad(); }).catch((x) => toast(x.message)); return;
       case 'mlPreview': { const p = (ML.sum.packs || []).find((x) => x.id === ML.set.pack); const fill = (t) => String(t || '').replace(/\{pct\}/g, String(+ML.set.pct)).replace(/\{pack\}/g, p ? p.name : 'pack'); if (window.FSWELCOME) window.FSWELCOME.show({ pct: +ML.set.pct, title: fill(ML.set.title), text: fill(ML.set.text), button: ML.set.button, pack: p ? { id: p.id, name: p.name } : null }, { preview: true }); else toast('The preview could not load. Refresh the page.'); return; }

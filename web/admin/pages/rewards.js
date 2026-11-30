@@ -121,7 +121,7 @@ function startBoard(root) {
   // Lifetime Payouts: one certificate each time a trader's paid payouts pass a milestone (same rule as the server)
   const lifeOf = () => { const by = {}; BO.payouts.filter((p) => p.status === 'paid').forEach((p) => { (by[p.user] = by[p.user] || []).push(p); }); const out = []; Object.entries(by).forEach(([uid, ps]) => { let sum = 0; let k = 0; ps.slice().sort((a, c) => new Date(a.paid) - new Date(c.paid)).forEach((p) => { sum += Number(p.amount); while (k < RW.life.length && sum >= RW.life[k]) { out.push([cid('l' + uid + ':' + RW.life[k]), p.name, 'Lifetime Payouts', money(RW.life[k]) + ' Paid Out', p.paid, p.user]); k++; } }); }); return out; };
   const CERTS_ALL = () => [].concat(tOn('Passed') ? BO.accounts.filter((a) => a.passed).map((a) => [cid('p' + a.id), a.name, 'Passed', `${F.K(a.size)} Evaluation`, a.passed, a.user]) : [],
-    tOn('Funded') ? BO.accounts.filter((a) => a.kind === 'funded' && a.funded).map((a) => [cid('f' + a.id), a.name, 'Funded', `${F.K(a.size)} Funded Account`, a.funded, a.user]) : [],
+    tOn('Funded') ? BO.accounts.filter((a) => a.kind === 'funded' && a.funded && a.parent).map((a) => [cid('f' + a.id), a.name, 'Funded', `${F.K(a.size)} Funded Account`, a.funded, a.user]) : [],
     tOn('Payout') ? BO.payouts.filter((p) => p.status === 'paid').map((p) => [cid('o' + p.code), p.name, 'Payout', money(p.amount), p.paid, p.user]) : [], tOn('Lifetime Payouts') ? lifeOf() : [], tOn('Competition') ? (RW.compCerts || []).map((x) => x.row) : []).sort((a, c) => new Date(c[4]) - new Date(a[4])).map((c) => c.concat([REV.includes(c[0])]));
   let CERTS = CERTS_ALL();
   const EARN = ((BO.content || {}).earn) || BO.contentDefault.earn;
@@ -239,7 +239,7 @@ function startBoard(root) {
     if (el.tagName === 'INPUT' && el.type !== 'checkbox') return;
     const a = el.dataset.act, k = el.dataset.k, id = el.dataset.id;
     switch (a) {
-      case 'go': S.view = el.dataset.v; S.drawer = null; S.gq = ''; break;
+      case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.drawer = null; S.gq = ''; break;
       case 'area': { const x = AREAS.find((y) => y.id === k); S.view = lastTab[x.id] || x.tabs[0][0]; S.drawer = null; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; break; }
       case 'closeDrw': S.drawer = null; break;
       case 'setT': S.set[k] = !S.set[k]; audit('Setting Changed', k); break;

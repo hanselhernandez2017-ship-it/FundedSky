@@ -300,7 +300,7 @@ function startBoard(root) {
     if (el.tagName === 'INPUT' && el.type !== 'checkbox') return;
     const a = el.dataset.act, k = el.dataset.k, id = el.dataset.id;
     switch (a) {
-      case 'go': S.view = el.dataset.v; S.drawer = null; S.gq = ''; break;
+      case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.drawer = null; S.gq = ''; break;
       case 'area': { const x = AREAS.find((y) => y.id === k); S.view = lastTab[x.id] || x.tabs[0][0]; S.drawer = null; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; break; }
       case 'closeDrw': if (keepCo()) return; S.drawer = null; break;
       case 'setT': S.set[k] = !S.set[k]; audit('Setting Changed', k); break;

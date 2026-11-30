@@ -461,7 +461,7 @@ function startUsers(root) {
   // A profile needs all of that user's accounts, orders and payouts. When the board's lists are cut, the profile is opened through a reload that asks the server for exactly that user.
   const CAPANY = CAPU || F.capped('orders') || F.capped('accounts') || F.capped('payouts'); const WANTU = (() => { try { return String(new URLSearchParams(window.__BOQ ? window.__BOQ() : '').get('wu') || '').toLowerCase(); } catch (e) { return ''; } })();
   const fullU = (uu) => !CAPANY || (!!WANTU && (WANTU === String(uu.id).toLowerCase() || WANTU === String(uu.uid)));
-  const openUser = (id, tab, from) => { const uu = uById(id); if (!uu || !fullU(uu)) { if (CAPANY && id) { location.href = '/admin/users#user?id=' + encodeURIComponent(uu ? uu.id : id) + (tab ? '&tab=' + tab : ''); location.reload(); } else toast('That user is not in the list.'); return; } if (uu) { loadX(uu); id = uu.id; } S.uid = id; S.view = 'user'; S.ptab = tab || 'overview'; S.from = from || null; S.drawer = null; S.menu = false; S.gq = ''; S.af = 'all'; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; };
+  const openUser = (id, tab, from) => { const uu = uById(id); if (!uu || !fullU(uu)) { if (CAPANY && id) { const pth = /^\/admin\//.test(location.pathname) ? '/admin/users' : '/users'; const hs = '#user?id=' + encodeURIComponent(uu ? uu.id : id) + (tab ? '&tab=' + tab : ''); if (location.pathname.replace(/\/$/, '') === pth) { location.hash = hs; location.reload(); } else location.href = pth + hs; } else toast('That user is not in the list.'); return; } if (uu) { loadX(uu); id = uu.id; } const pv = S.view; S.uid = id; S.view = 'user'; S.ptab = tab || 'overview'; if (pv && pv !== 'user') F.markFrom(pv); F.mark('user?id=' + encodeURIComponent(id) + (tab ? '&tab=' + tab : ''), true); S.from = from || null; S.drawer = null; S.menu = false; S.gq = ''; S.af = 'all'; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; };
   const kycDecide = (u, st, what) => { u.kyc = st; u.kycToday = true; const k = detail(u).kyc; k.history.unshift(['Just now', what, (val('#kyn') || 'No note') + ' · ' + ME]); audit(ME, what, `${u.name}${val('#kyn') ? ' · ' + val('#kyn') : ''}`); detail(u).staffLog.unshift(['Just now', ME, what, val('#kyn') || 'No note']); };
   root.addEventListener('click', (ev) => {
     if (S.menu && !ev.target.closest('.mwrap')) { S.menu = false; if (!ev.target.closest('[data-act]')) { render(); return; } }
@@ -469,11 +469,11 @@ function startUsers(root) {
     if (el.tagName === 'INPUT' && el.type !== 'checkbox') return;
     const a = el.dataset.act, id = el.dataset.id, k = el.dataset.k; const u = u0();
     switch (a) {
-      case 'go': S.view = el.dataset.v; S.drawer = null; break;
+      case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.drawer = null; break;
       case 'area': { const x = AREAS.find((y) => y.id === k); S.view = lastTab[x.id] || x.tabs[0][0]; S.drawer = null; break; }
       case 'user': openUser(id); break;
       case 'review': openUser(id, 'identity', 'kycq'); break;
-      case 'ptab': S.ptab = k; S.menu = false; break;
+      case 'ptab': S.ptab = k; S.menu = false; if (S.uid) F.mark('user?id=' + encodeURIComponent(S.uid) + (k !== 'overview' ? '&tab=' + k : '')); break;
       case 'risk': location.href = 'AdminRisk.dc.html'; return;
       case 'uf': S.uf = k; break;
       case 'uMore': srvLoad(true); break;

@@ -1004,7 +1004,7 @@ function startCatalog(root) {
     const p = plan(S.planId);
     const D = S.drawer && S.drawer.f;
     switch (a) {
-      case 'go': S.view = el.dataset.v; S.drawer = null; S.sideOpen = false; break;
+      case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.drawer = null; S.sideOpen = false; break;
       case 'side': S.sideOpen = !S.sideOpen; break;
       case 'openPlan': S.view = 'plan'; S.planId = id; S.drawer = null; break;
       case 'goCheck': { const g = JSON.parse(el.dataset.go); if (g[0] === 'plan') { S.view = 'plan'; S.planId = g[1]; } else if (g[0] === 'promo') { S.view = 'promos'; const pr = S.promos.find((x) => x.id === g[1]); openDrawer('promo', pr); return; } else if (g[0] === 'bundle') { S.view = 'bundles'; editBundle(g[1]); return; } else S.view = g[0]; break; }

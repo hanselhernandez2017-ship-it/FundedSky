@@ -74,7 +74,7 @@
       const r = read(); const list = NOTES.filter((x) => G.cat === 'All' || x.cat === G.cat); const nu = unread();
       h.innerHTML = `<div class="glbg clear" data-gx="close"></div><div class="glnp" role="dialog" aria-label="Notifications"><div class="glnh"><b>Notifications</b>${nu ? `<span class="b plain">${nu} new</span>` : ''}<button class="glln" data-gx="all">Mark All Read</button></div>
         <div class="glnc">${CATS.map((c) => `<button class="${G.cat === c ? 'on' : ''}" data-gx="cat" data-c="${c}">${c}</button>`).join('')}</div>
-        <div class="glnl">${list.length ? list.map((x) => `<a href="${x.href}" class="${r.has(x.id) ? '' : 'nw'}" data-gn="${x.id}"><i class="${x.bad ? 'bad' : ''}"></i><div><b>${E(x.t)}</b><span>${E(x.s)}</span><em>${x.cat} · ${x.ago} ago</em></div></a>`).join('') : '<p class="glke">Nothing here right now.</p>'}</div>
+        <div class="glnl">${list.length ? list.map((x) => `<a href="${x.href}" class="${r.has(x.id) ? '' : 'nw'}" data-gn="${x.id}"><i class="${x.bad ? 'bad' : ''}"></i><div><b>${E(x.t)}</b><span>${E(x.s)}</span><em>${x.cat} · ${/^\d+ (min|hour|day|week)/.test(String(x.ago)) ? x.ago + ' ago' : x.ago}</em></div></a>`).join('') : '<p class="glke">Nothing here right now.</p>'}</div>
         <div class="glnf"><a href="AdminSettings.dc.html#notif">Notification Settings</a><span>Same list on every board</span></div></div>`; }
     function bindHost(h) {
       h.addEventListener('click', (ev) => { const x = ev.target.closest('[data-gx]'); const n = ev.target.closest('[data-gn]'); const a = ev.target.closest('[data-gi]');

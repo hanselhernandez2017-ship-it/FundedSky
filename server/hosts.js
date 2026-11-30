@@ -21,12 +21,14 @@ function kindOf(host, base) {
   return null;
 }
 // pages that live on the main domain, whichever host links to them
-const ROOT = /^\/(terms|privacy|refund-policy|rules|faq|status|leaderboard|unsubscribe|packs|competitions|affiliates)$|^\/cert\//;
+const ROOT = /^\/(terms|privacy|refund-policy|risk-disclosure|funded-trader-agreement|affiliate-terms|cookies|cookie-policy|legal|staff-invite|rules|faq|status|leaderboard|unsubscribe|packs|competitions|affiliates)$|^\/cert\//;
+// on app.<base> and admin.<base> these names are their own boards (dashboard pages, back office boards), not the public pages of the same name
+const APP_OWN = /^\/(packs|competitions|affiliates)$/;
 // a path that already names its part of the site (an old link, or a link from another part)
-const known = (p) => p === '/app' || p.startsWith('/app/') || p === '/checkout' || p.startsWith('/checkout/') || p === '/admin' || p.startsWith('/admin/') || p === '/admin-2fa' || AUTH.has(p) || ROOT.test(p);
+const known = (p, kind) => ((kind === 'app' || kind === 'admin') && APP_OWN.test(p) ? false : p === '/app' || p.startsWith('/app/') || p === '/checkout' || p.startsWith('/checkout/') || p === '/admin' || p.startsWith('/admin/') || p === '/admin-2fa' || AUTH.has(p) || ROOT.test(p));
 // the path the routes know, from the host and the path asked for
 function internal(kind, p) {
-  if (kind === 'root' || kind === 'www' || known(p)) return p;
+  if (kind === 'root' || kind === 'www' || known(p, kind)) return p;
   const pre = kind === 'app' ? '/app' : kind === 'checkout' ? '/checkout' : kind === 'admin' ? '/admin' : '';
   return p === '/' ? pre : pre + p;
 }
@@ -76,6 +78,8 @@ function route(req, res, next) {
   // fundedsky.com, so on www a signed-in trader would look signed out (and see Log In) on every page
   { const h = hostOf(req); const apex = h.replace(/^www\./, '');
     if (h !== apex && (apex === 'fundedsky.com' || apex === base) && (req.method === 'GET' || req.method === 'HEAD') && !PASS.test(req.path)) return res.redirect(301, 'https://' + apex + req.originalUrl); }
+  // /home is the public home page from any subdomain (the logo on checkout pages, where / is the checkout itself)
+  if (req.path === '/home' && (req.method === 'GET' || req.method === 'HEAD')) return res.redirect(302, base ? urlFor('root', '/', base) : '/');
   if (!base) return next();
   const kind = kindOf(hostOf(req), base); if (!kind) return next();
   const q = req.url.indexOf('?') >= 0 ? req.url.slice(req.url.indexOf('?')) : '';

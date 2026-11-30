@@ -82,7 +82,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 
 <header style="border-bottom: 1px solid #26262A;">
 <div class="fs-hdr" style="max-width: 1200px; width: 100%; box-sizing: border-box; margin: 0 auto; padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; gap: 24px;">
-<a href="/" style="display: flex; align-items: center; gap: 6px; text-decoration: none;"><span style="font-weight: 700; font-size: 22px; letter-spacing: -0.045em; color: #F4F2F1; line-height: 1;">fundedsky</span><span style="background: rgb(124 196 255); color: rgb(8 8 10); font-weight: 600; font-size: 15px; letter-spacing: -0.01em; padding: 2px 6px 3px; border-radius: 4px; line-height: 1;">futures</span></a>
+<a href="/home" style="display: flex; align-items: center; gap: 6px; text-decoration: none;"><span style="font-weight: 700; font-size: 22px; letter-spacing: -0.045em; color: #F4F2F1; line-height: 1;">fundedsky</span><span style="background: rgb(124 196 255); color: rgb(8 8 10); font-weight: 600; font-size: 15px; letter-spacing: -0.01em; padding: 2px 6px 3px; border-radius: 4px; line-height: 1;">futures</span></a>
 <ol class="fs-steps" style="display: flex; gap: 14px; align-items: center; list-style: none; margin: 0; padding: 0; font-size: 13px; color: #9C9693;" aria-label="Checkout steps">
 <li style="display: flex; align-items: center; gap: 8px; color: #F4F2F1;" aria-current="step"><span style="width: 22px; height: 22px; border-radius: 11px; background: #7CC4FF; color: #08080A; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center;">1</span>Choose Account</li>
 <li class="fs-sep" aria-hidden="true" style="width: 64px; height: 3px; border-radius: 2px; background: #26262A; overflow: hidden; align-self: center;"><i style="display: block; height: 100%; width: 34%; background: #7CC4FF; border-radius: 2px;"></i></li>
@@ -276,7 +276,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    const saved = FSX.cart.get(); this._hadCart = !!saved;
+    const saved = FSX.cart.get(); this._hadCart = !!saved; this._noAuto = !!(saved && saved.noAuto);
     const qp = DC.qs('plan'); const qpromo = DC.qs('promo');
     // a plan picked on the home page (?plan=prime&size=50000&platform=Tradovate) starts a fresh cart with that account
     const qline = qp ? [{ id: 1, plan: qp, size: Number(DC.qs('size')) || 50000, platform: DC.qs('platform') || '', addons: {}, qty: 1 }] : null;
@@ -284,13 +284,14 @@ class Component extends DCLogic {
     this.state.active = this.state.cart[0].id; this.state.nextId = Math.max(...this.state.cart.map((c) => c.id)) + 1;
   }
   async componentDidMount() {
+    const qpAuto = () => !!DC.qs('plan');
     const [cat, me] = await Promise.all([FSX.loadCatalog(), FSX.me(), window.FSPAY ? FSPAY.config().catch(() => null) : null]);
     const cart = this.state.cart.map((c) => this.fix(cat, c));
     this.setState({ cat, me, cart });
     this.reprice();
     // a logged-in trader's own unused reward codes, offered as one-tap chips under the code field
     // a first visit with no code: the live offer applies on its own, even if its bar was closed (closing the bar only hides it)
-    if (!this.state.promo && !this._hadCart) DC.api('/api/promo').then((r) => { const p = r && r.promo; if (p && p.code && !this.state.promo && !(this.state.promoInput || '').trim()) { this.setState({ promo: p.code, promoInput: p.code, promoAuto: true }); this.reprice(); } }).catch(() => {});
+    if (!this.state.promo && (!this._hadCart || qpAuto(this) || !this._noAuto)) DC.api('/api/promo').then((r) => { const p = r && r.promo; if (p && p.code && !this.state.promo && !(this.state.promoInput || '').trim()) { this.setState({ promo: p.code, promoInput: p.code, promoAuto: true }); this.reprice(); } }).catch(() => {});
     if (me) DC.api('/api/checkout/codes').then((r) => this.setState({ codes: (r && r.codes) || [] })).catch(() => {});
   }
   fix(cat, c) { const p = cat.plans.find((x) => x.id === c.plan) || cat.plans.find((x) => x.badge) || cat.plans[0]; const sz = p.sizes.find((z) => z.size === Number(c.size)) ? Number(c.size) : p.sizes[Math.min(1, p.sizes.length - 1)].size; const addons = {}; Object.keys(c.addons || {}).forEach((k) => { if (c.addons[k] && p.addons.includes(k)) addons[k] = true; }); return Object.assign({}, c, { plan: p.id, size: sz, platform: p.platforms.includes(c.platform) ? c.platform : (p.defPlatform && p.platforms.includes(p.defPlatform) ? p.defPlatform : p.platforms[0]), addons }); }
@@ -303,12 +304,12 @@ class Component extends DCLogic {
     this._t = setTimeout(async () => {
       const st = this.state; if (!st.cat) return;
       const items = st.cart.map((c) => ({ plan: c.plan, size: c.size, platform: c.platform, addons: Object.keys(c.addons).filter((k) => c.addons[k]), qty: c.qty }));
-      FSX.cart.set({ cart: st.cart, promo: st.promoOk || !st.promo ? st.promo : '' });
+      FSX.cart.set({ cart: st.cart, promo: st.promoOk || !st.promo ? st.promo : '', noAuto: !!st.noAuto });
       // why the last code was refused stays under the box until the trader tries another code or changes the cart
       const why = this._promoErr || ''; this._promoErr = '';
       try { const priced = await DC.api('/api/cart/price', { items, promo: st.promo || undefined }); if (st.promo) this._good = st.promo; this.setState({ priced, priceErr: '', promoOk: !!st.promo, promoMsg: st.promo ? (why ? why + ' ' : '') + ((priced.applied && priced.applied.type === 'promo') || [priced.promo, priced.coupon].some((c) => c && String(c).toUpperCase() === st.promo.trim().toUpperCase()) ? `${st.promo.toUpperCase()} applied.` : priced.applied ? `Your ${priced.applied.label.split(':')[0].toLowerCase()} saves more, so we used that instead.` : '') : why });
         // save again now that the code is confirmed, so the payment page and the order use it
-        if (st.promo) FSX.cart.set({ cart: st.cart, promo: st.promo }); }
+        if (st.promo) FSX.cart.set({ cart: st.cart, promo: st.promo, noAuto: !!st.noAuto }); }
       catch (e) { const fo = st.promo && (st.codes || []).find((c) => c.kind === 'free_eval' && c.size && String(c.code).toUpperCase() === st.promo.trim().toUpperCase() && !st.cart.some((x) => x.size === c.size)); if (fo) { this._refused = st.promo; this._promoErr = ''; this.setState({ promo: '', promoOk: false, promoMsg: '', freeOffer: { code: fo.code, size: fo.size } }); this.reprice(); return; }
         // no answer from the server (offline, timed out): the total on screen is out of date, so Continue waits and the price is tried again
         if (!e.status && /fetch|network|load failed/i.test(String(e.message || ''))) { this.setState({ priceErr: 'Could not update the price. Check your connection. Trying again…' }); clearTimeout(this._rt); this._rt = setTimeout(() => this.reprice(), 3000); return; }
@@ -316,7 +317,8 @@ class Component extends DCLogic {
           const used = /already used/i.test(String(e.message || ''));
           // a code that was working before this one stays on: a mistyped code never removes a discount the trader already had
           const wasGood = this._good && st.promo.trim().toUpperCase() === this._good.trim().toUpperCase(); if (wasGood) this._good = ''; const keep = wasGood ? '' : (this._good || '');
-          this._promoErr = st.promoAuto && !used ? `${st.promo.toUpperCase()} does not apply to this cart. It is applied again when you pick an account it covers.` : e.message; this._refused = st.promo; this.setState({ promo: keep, promoOk: !!keep, promoMsg: this._promoErr }); this.reprice(); } else this.setState({ priceErr: '' }); }
+          const cartOnly = /does not apply|not for this|only for|plan|size|account/i.test(String(e.message || '')) && !/first purchase|not valid|expired|used/i.test(String(e.message || ''));
+          this._promoErr = st.promoAuto && !used && cartOnly ? `${st.promo.toUpperCase()} does not apply to this cart. It is applied again when you pick an account it covers.` : e.message; this._refused = st.promo; this.setState({ promo: keep, promoOk: !!keep, promoMsg: this._promoErr }); this.reprice(); } else this.setState({ priceErr: '' }); }
     }, 120);
   }
   renderVals() {
@@ -448,8 +450,8 @@ class Component extends DCLogic {
           hasCodes: G.length > 0, codesTitle: st.codes.length === 1 ? 'Your Code' : `Your Codes · ${st.codes.length}`, codesMore: G.length > LIM, codesOpen: open, codesToggle: open ? 'Show Fewer' : `Show All ${G.length}`, toggleCodes: () => this.setState({ codesOpen: !open }),
           myCodes: shown.map((g) => { const code = g.on ? g.codes.find(isOn) : g.codes[0]; const auto = g.on && !!autoC && code.toUpperCase() === autoC && autoC !== cur; return { code, tip: g.label + ' · ' + code + (auto ? ' · Applied Automatically' : ''), on: g.on, label: (g.on ? '✓ ' : '') + g.label, many: g.codes.length > 1, count: '×' + g.codes.length, bg: g.on ? '#13202E' : 'transparent', bd: g.on ? '#7CC4FF' : '#26262A', use: () => { if (auto) return; this._promoErr = ''; this.setState({ codeBox: true, freeOffer: null }); if (!g.on && g.kind === 'free_eval' && g.size && !st.cart.some((x) => x.size === g.size)) { this._refused = code; this.setState({ promo: '', promoInput: code, promoOk: false, promoAuto: false, promoMsg: '', freeOffer: { code, size: g.size } }); this.reprice(); return; } this.setState(g.on ? { promo: '', promoInput: '', promoOk: false, promoAuto: false, promoMsg: '' } : { promo: code, promoInput: code, promoOk: false, promoAuto: false, promoMsg: '' }); this.reprice(); } }; }) }; })(),
       // Enter in the code box applies it, like the Apply button
-      promoKey: (e) => { if (e.key !== 'Enter') return; e.preventDefault(); const v = String(e.target.value || '').trim().toUpperCase(); this._promoErr = ''; this.setState({ codeBox: true, freeOffer: null, promoInput: v, promo: v, promoOk: false, promoAuto: false, promoMsg: '' }); this.reprice(); },
-      applyPromo: () => { const v = (st.promoInput || '').trim().toUpperCase(); this._promoErr = ''; this.setState({ codeBox: true, freeOffer: null, promoInput: v, promo: v, promoOk: false, promoAuto: false, promoMsg: '' }); this.reprice(); },
+      promoKey: (e) => { if (e.key !== 'Enter') return; e.preventDefault(); const v = String(e.target.value || '').trim().toUpperCase(); this._promoErr = ''; this.setState({ codeBox: true, freeOffer: null, promoInput: v, promo: v, promoOk: false, promoAuto: false, promoMsg: '', noAuto: !v }); this.reprice(); },
+      applyPromo: () => { const v = (st.promoInput || '').trim().toUpperCase(); this._promoErr = ''; this.setState({ codeBox: true, freeOffer: null, promoInput: v, promo: v, promoOk: false, promoAuto: false, promoMsg: '', noAuto: !v }); this.reprice(); },
       rulesFor: P(cur.plan).short + ' · ' + K(cur.size),
       ...(() => { const note = isI ? '' : (() => { const ev = cat.plans.filter((p) => p.kind !== 'funded' && p.sizes.some((z) => z.size === cur.size)).map((p) => JSON.stringify(((cat.rules || {})[p.id] || {})[cur.size] || null)); return ev.length > 1 && ev.every((x) => x === ev[0]) ? 'Same on Every Evaluation' : ''; })(); const W = '#F4F2F1'; const open = !!st.rulesOpen;
         const all = [[rules.targetLabel, rules.target], [rules.maxLossLabel, rules.maxLoss], [rules.dllLabel, rules.dll], ['Max Size', rules.contracts + ' Contracts'], ['Profit Split', rules.split, '#5FD39B']].filter(Boolean).concat(rulesMore.map((x) => [x.l, x.v]), note ? [['Applies To', 'Every Evaluation']] : []);

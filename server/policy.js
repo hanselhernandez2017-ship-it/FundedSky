@@ -16,14 +16,19 @@ body{margin:0;background:var(--bg);color:var(--tx);font-family:"Mona Sans",syste
 .tp{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.tp nav{display:flex;gap:18px;font-size:14px}.tp nav a{text-decoration:none;font-weight:500}.tp nav a:hover{text-decoration:underline}`;
 // The public-page header (policy pages, status, unsubscribe, 404, certificate not found): logo, Home, Buy an Account, Dashboard
 // (a visitor who is not logged in is taken to the login page by Dashboard)
-const TOP = '<div class="tp"><a class="lg" href="/" aria-label="FundedSky home">fundedsky<i>futures</i></a><nav><a href="/">Home</a><a href="/checkout">Buy an Account</a><a href="/app">Dashboard</a></nav></div>';
+// A visitor with no sign-in cookie sees Log In instead of Dashboard
+const signedIn = (req) => /(?:^|;\s*)fs_sess=/.test((req && req.headers && req.headers.cookie) || '');
+const TOP_FOR = (req) => '<div class="tp"><a class="lg" href="/" aria-label="FundedSky home">fundedsky<i>futures</i></a><nav><a href="/">Home</a><a href="/checkout">Buy an Account</a>' + (signedIn(req) ? '<a href="/app">Dashboard</a>' : '<a href="/login">Log In</a>') + '</nav></div>';
+const TOP = TOP_FOR(null).replace('<a href="/login">Log In</a>', '<a href="/app">Dashboard</a>');
 const TOP_CSS = CSS(false).split('\n').slice(2).join('');
+// with no theme chosen yet, follow the device (same as the home page), before the first paint
+const THEME_JS = '<script>try{if(!/(^|;\\s*)fs_theme=/.test(document.cookie)&&matchMedia("(prefers-color-scheme: light)").matches)document.documentElement.classList.add("lt")}catch(e){}</script>';
 const light = (req) => /(?:^|;\s*)fs_theme=light/.test((req && req.headers && req.headers.cookie) || '');
 // body is HTML that is already escaped
 function page({ title, note, body, req, wide, css }) {
-  return `<!doctype html><html lang="en"${light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FundedSky: ${esc(title)}</title><link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&display=swap"><style>${CSS(wide)}${css || ''}</style></head><body><main>${TOP}<h1>${esc(title)}</h1>${note ? `<p class="n">${note}</p>` : ''}${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"${light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FundedSky: ${esc(title)}</title>${THEME_JS}<link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&display=swap"><style>${CSS(wide)}${css || ''}</style></head><body><main>${TOP_FOR(req)}<h1>${esc(title)}</h1>${note ? `<p class="n">${note}</p>` : ''}${body}</main></body></html>`;
 }
 // Staff text: blank line between paragraphs, a line starting with # is a heading
 const fromText = (txt) => String(txt || '').split(/\n\n+/).map((para) => (/^#+\s/.test(para) ? `<h2>${esc(para.replace(/^#+\s*/, ''))}</h2>` : `<p>${esc(para).replace(/\n/g, '<br>')}</p>`)).join('');
 const builtIn = (slug, support) => { const p = POL[slug]; if (!p) return null; return { title: p[0], note: `Plain-language summary. Questions: <a href="mailto:${esc(support)}">${esc(support)}</a>`, body: p[1].map(([h, t]) => `<h2>${esc(h)}</h2><p>${esc(t).replace('{support}', `<a href="mailto:${esc(support)}">${esc(support)}</a>`).replace(/\{(rules|refund|resources)\}/g, (m, k) => LINKS[k])}</p>`).join('') }; };
-module.exports = { POL, page, fromText, builtIn, esc, light, CSS, VARS, TOP, TOP_CSS };
+module.exports = { THEME_JS, POL, page, fromText, builtIn, esc, light, CSS, VARS, TOP, TOP_FOR, TOP_CSS };

@@ -87,7 +87,7 @@ async function sendWelcome(row) {
   const exp = row.code_expires ? new Date(row.code_expires).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' }) : '';
   const u = await db.one('SELECT id, first FROM users WHERE lower(email)=$1', [row.email]);
   await M.sendT('listwelcome', row.email, { first_name: (u && u.first) || 'there', code: row.code, pct: String(row.pct || 10), expires: exp, pack: p ? 'a free ' + p.name : 'a free pack',
-    url: base + '/checkout?promo=' + encodeURIComponent(row.code), unsub: await unsubLink(row.id), prefs: await unsubLink(row.id) }, u ? { uid: u.id } : {});
+    url: base + '/checkout?promo=' + encodeURIComponent(row.code), unsub: await unsubLink(row.id), prefs: u ? base + '/app#settings?tab=notif' : '' }, u ? { uid: u.id } : {});
   await db.q('UPDATE newsletter SET sent_at=now() WHERE email=$1', [row.email]);
 }
 

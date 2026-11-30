@@ -141,6 +141,11 @@
   F.capped = (kind) => !!CAPD[kind];
   F.total = (kind) => (CNT[kind] == null ? (BO[kind] || []).length : CNT[kind]);
   // A link to a trader, account or payout always carries its id; opening one that is not loaded reloads the board with it (see __BOQ)
+  // Puts where staff are on a board into the address (#area, #user?id=..&tab=..) so refresh, Back and a copied link keep it.
+  // push: a new step Back returns to; otherwise the current entry is updated (a tab inside the same place)
+  F.mark = (hash, push) => { try { const want = '#' + hash; if (decodeURIComponent(location.hash || '') === decodeURIComponent(want)) return; const u = location.pathname + location.search + want; if (push) history.pushState(null, '', u); else history.replaceState(history.state, '', u); } catch (e) { /* address stays as it was */ } };
+  // before the first move, the page opened with no #area: name the one it showed, so Back returns to it
+  F.markFrom = (hash) => { try { if (!location.hash && hash) history.replaceState(history.state, '', location.pathname + location.search + '#' + hash); } catch (e) { /* fine */ } };
   F.userHref = (u) => '/admin/users#user?id=' + encodeURIComponent(typeof u === 'object' && u ? (u.tid || u.id) : u);
   F.openUser = (idOrTid) => { location.href = F.userHref(idOrTid); if (/\/admin\/users$/.test(location.pathname)) location.reload(); };
   F.loadMore = (kinds) => { let m = {}; try { m = JSON.parse(sessionStorage.getItem('fs_bo_more') || '{}'); } catch (e) { m = {}; } kinds.forEach((k) => { const [q, , max] = KINDS[k]; m[q] = Math.min(max, (CAPS[k] || 0) * 4); }); try { sessionStorage.setItem('fs_bo_more', JSON.stringify(m)); } catch (e) { /* storage off */ } location.reload(); };

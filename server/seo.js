@@ -28,7 +28,7 @@ const PAGES = {
 // Pages search engines should leave out: private, one-time or behind a sign-in. They keep a plain title.
 const PRIVATE = [
   [/^\/checkout\/payment$/, 'Payment'], [/^\/checkout\/confirmed$/, 'Order Confirmed'], [/^\/checkout\/credits$/, 'Buy With Credits'],
-  [/^\/(forgot-password|reset-password|reset)$/, 'Reset Your Password'], [/^\/verify-email$/, 'Verify Your Email'], [/^\/finish-signup$/, 'Finish Setting Up'], [/^\/unsubscribe$/, 'Email Preferences'],
+  [/^\/(forgot-password|reset-password)$/, 'Reset Your Password'], [/^\/reset$/, 'Reset Your Account'], [/^\/verify-email$/, 'Verify Your Email'], [/^\/finish-signup$/, 'Finish Setting Up'], [/^\/unsubscribe$/, 'Email Preferences'],
   [/^\/app(\/|$)/, 'Dashboard'], [/^\/admin/, 'Back Office'], [/^\/cert\//, null]
 ];
 

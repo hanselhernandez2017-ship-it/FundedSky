@@ -91,7 +91,7 @@ ${e.n2 ? `<p class="x-mu" style="margin:18px 0 0;font-size:13px;line-height:1.55
 <tr><td align="center" class="x-mu" style="padding:26px 12px 0;font-size:12px;line-height:1.6;color:${C.mu}">
 <div style="margin-bottom:12px"><span class="x-soft" style="font-weight:700;font-size:15px;letter-spacing:-.045em;color:${C.soft}">fundedsky</span> <span style="background:#7CC4FF;color:#08080A;font-weight:600;font-size:10.5px;padding:1px 5px 2px;border-radius:3px">futures</span></div>
 <div style="margin-bottom:10px">${flink(base + '/app', 'Dashboard')} &nbsp;·&nbsp; ${flink(base + '/rules', 'Rules')} &nbsp;·&nbsp; ${flink(base + '/faq', 'FAQ')} &nbsp;·&nbsp; ${flink('mailto:' + support, 'Support')}</div>
-<div style="margin-bottom:6px">${e.mk ? `You're getting this because you opted in to offers. <a href="${esc(vars.unsub || '')}" class="x-mu" style="color:${C.mu}">Unsubscribe</a> · <a href="${esc(vars.prefs || '')}" class="x-mu" style="color:${C.mu}">Email preferences</a>` : "You're getting this because you have a FundedSky account. Account emails can't be turned off."}</div>
+<div style="margin-bottom:6px">${e.mk ? `You're getting this because you opted in to offers. <a href="${esc(vars.unsub || '')}" class="x-mu" style="color:${C.mu}">Unsubscribe</a>${vars.prefs ? ` · <a href="${esc(vars.prefs)}" class="x-mu" style="color:${C.mu}">Email preferences</a>` : ''}` : "You're getting this because you have a FundedSky account. Account emails can't be turned off."}</div>
 <div style="margin-bottom:6px">${[brand.name || 'FundedSky', brand.address].filter((x) => x && !/^\[/.test(x)).map(esc).join(' · ')}</div><div>${esc(brand.legal)}</div>
 </td></tr></table>
 </td></tr></table></body></html>`;
@@ -181,7 +181,7 @@ async function sendT(key, to, vars = {}, opt = {}) {
   // Test mode sends email to the test address instead of the trader. Security emails never go there: a code, a reset link or a
   // sign-in alert belongs to the account's owner only, so they always go to the real address (or are only logged).
   let dest = to; if (C.rules.test && !opt.force && !SECURE.has(key)) { if (C.rules.testTo && /@/.test(C.rules.testTo) && !/\[/.test(C.rules.testTo)) dest = C.rules.testTo; else status = status || 'test'; }
-  const base = require('./auth').BASE(); const V = Object.assign({ url: base + '/dashboard' }, vars);
+  const base = require('./auth').BASE(); const V = Object.assign({ url: base + '/app' }, vars);
   // a name typed by whoever signed up is shown only as a plain name (no links, at most 40 characters): util.safeName
   if (V.first_name != null) V.first_name = require('./util').safeName(V.first_name) || 'there';
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (V[k] != null ? V[k] : ''));

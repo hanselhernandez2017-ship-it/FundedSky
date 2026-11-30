@@ -762,7 +762,10 @@ function startRisk(root) {
   // ---------- drawer shell ----------
   function drawer() {
     if (!S.drawer) return ''; const { kind, id } = S.drawer;
-    const d = kind === 'acct' ? acctDrawer(acct(id)) : kind === 'alert' ? alertDrawer(ALERTS.find((x) => x.id === id)) : kind === 'payout' ? payoutDrawer(PAYOUTS.find((x) => x.id === id)) : kind === 'det' ? detDrawer(DETECTORS.find((x) => x.id === id)) : extDrawer(kind, id);
+    // an unknown id (an old link, a stale notification) closes the drawer instead of breaking the board
+    const obj = kind === 'acct' ? acct(id) : kind === 'alert' ? ALERTS.find((x) => x.id === id) : kind === 'payout' ? PAYOUTS.find((x) => x.id === id) : kind === 'det' ? DETECTORS.find((x) => x.id === id) : true;
+    if (!obj) return '';
+    const d = kind === 'acct' ? acctDrawer(obj) : kind === 'alert' ? alertDrawer(obj) : kind === 'payout' ? payoutDrawer(obj) : kind === 'det' ? detDrawer(obj) : extDrawer(kind, id);
     return `<div class="drw-bg" data-act="closeDrw"></div><div class="drw ${d.wide ? 'wide' : ''}" role="dialog" aria-label="${esc(d.title)}"><div class="drw-h"><h3>${esc(d.title)}</h3><button class="ic" data-act="closeDrw" style="margin-left:auto" aria-label="Close">✕</button></div><div class="drw-b">${d.body}</div><div class="drw-f">${d.foot}</div></div>`;
   }
 
@@ -792,7 +795,7 @@ function startRisk(root) {
     if (el.tagName === 'INPUT' && el.type !== 'checkbox') return;
     const a = el.dataset.act, id = el.dataset.id, k = el.dataset.k;
     switch (a) {
-      case 'go': S.view = el.dataset.v; S.drawer = null; break;
+      case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.drawer = null; break;
       case 'area': { const x = AREAS.find((y) => y.id === el.dataset.k); S.view = lastTab[x.id] || x.tabs[0][0]; S.drawer = null; break; }
       case 'acct': if (!acct(id)) return; S.drawer = { kind: 'acct', id }; break;
       case 'alert': S.drawer = { kind: 'alert', id }; break;

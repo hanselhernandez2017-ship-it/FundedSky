@@ -93,14 +93,14 @@ class Component extends DCLogic {
     const fmt = (v) => Math.round(Number(v) || 0).toLocaleString('en-US');
     const packsLine = o && o.packs ? ` Plus ${/^\d/.test(o.packs) ? '' : /^[AEIOU]/i.test(o.packs) ? 'an ' : 'a '}${o.packs} free with this order, waiting on your Packs page.` : '';
     // Not a paid order (still checking, not found, unpaid, cancelled): say so plainly, with the right next step, instead of the success page
-    const blank = { showSteps: false, stepA: isCred ? 'Credits & Payment' : 'Choose Account', stepC: isCred ? 'Done' : 'Start Trading', threeSteps: !isCred, stepN: isCred ? '2' : '3', homeHref: '/', s1t: '', s1d: '', s2t: '', s2d: '', s3t: '', s3d: '', email: o ? o.email : 'your email' };
+    const blank = { showSteps: false, stepA: isCred ? 'Credits & Payment' : 'Choose Account', stepC: isCred ? 'Done' : 'Start Trading', threeSteps: !isCred, stepN: isCred ? '2' : '3', homeHref: '/home', s1t: '', s1d: '', s2t: '', s2d: '', s3t: '', s3d: '', email: o ? o.email : 'your email' };
     if (!o && !this.state.err) return { ...ME, ...blank, eyebrow: 'Checking Your Payment…', h1a: 'One Moment.', h1b: '', lead: '', cta1: 'Go to Dashboard', dashHref: '/app', cta2: 'Contact Support', rulesHref: '/app/support' };
     if (!o) return { ...ME, ...blank, eyebrow: 'Order Not Found', h1a: 'We Could Not Find ', h1b: 'That Order.', lead: 'This order is not on your account. Your orders are listed in Billing.', cta1: 'Go to Billing', dashHref: '/app/billing', cta2: 'Contact Support', rulesHref: '/app/support' };
     if (o.status === 'pending') return { ...ME, ...blank, eyebrow: 'Waiting for Payment · Order ' + o.code, h1a: 'Payment ', h1b: 'Not Received Yet.', lead: this.state.stopped ? 'We have not received a payment for this order, so nothing has been added to your account. A crypto payment can take a few minutes: refresh this page to check again. Otherwise, finish the payment.' : 'We have not received the payment yet. Checking again…', cta1: 'Finish Payment', dashHref: '/checkout/payment?order=' + encodeURIComponent(o.code), cta2: 'Go to Dashboard', rulesHref: '/app' };
     if (!paid) return { ...ME, ...blank, eyebrow: (o.status === 'refunded' ? 'Refunded' : 'Order Cancelled') + ' · Order ' + o.code, h1a: 'This Order Was ', h1b: o.status === 'refunded' ? 'Refunded.' : 'Cancelled.', lead: o.status === 'refunded' ? 'This order was refunded.' : `You have not been charged for it.${o.canceledWhy ? ' Reason: ' + o.canceledWhy + '.' : ''}`, cta1: 'Go to Dashboard', dashHref: '/app', cta2: 'Go to Billing', rulesHref: '/app/billing' };
     const isInst = o.kind === 'instant', isMixed = o.kind === 'mixed';
     if (isCred) return { ...ME, showSteps: true,
-      homeHref: '/', dashHref: '/app/packs', rulesHref: '/app/packs?tab=col', h1a: 'Credits Added. ', h1b: 'Open a Pack.', cta1: 'Go to Packs', cta2: 'See My Cards', stepA: 'Credits & Payment', stepC: 'Done', threeSteps: false, stepN: '2',
+      homeHref: '/home', dashHref: '/app/packs', rulesHref: '/app/packs?tab=col', h1a: 'Credits Added. ', h1b: 'Open a Pack.', cta1: 'Go to Packs', cta2: 'See My Cards', stepA: 'Credits & Payment', stepC: 'Done', threeSteps: false, stepN: '2',
       eyebrow: paid ? 'Payment Received · Order ' + o.code : 'Waiting for payment · Order ' + o.code,
       lead: !paid ? 'We have not received the payment yet. This page updates on its own.' : `${fmt(o.credits)} credits are in your account. Your balance is now ${fmt(o.balance)} credits.`,
       s1t: 'Pick a Pack', s1d: 'Five packs, each with its own odds. Every pack holds three cards.',
@@ -110,7 +110,7 @@ class Component extends DCLogic {
     };
     return { ...ME, showSteps: true,
       h1a: "You're In. ", h1b: "Let's Trade.", cta1: 'Go to Dashboard', cta2: 'Read the Rules', stepA: 'Choose Account', stepC: 'Start Trading', threeSteps: true, stepN: '3', rulesHref: '/app/resources?tab=rules',
-      homeHref: '/', dashHref: n === 1 && !isReset ? '/app/account?acct=' + encodeURIComponent(o.accounts[0]) : '/app',
+      homeHref: '/home', dashHref: n === 1 && !isReset ? '/app/account?acct=' + encodeURIComponent(o.accounts[0]) : '/app',
       eyebrow: !o ? (this.state.err || 'Checking your payment…') : paid ? 'Payment Received · Order ' + o.code : 'Waiting for payment · Order ' + o.code,
       lead: !o ? '' : !paid ? 'We have not received the payment yet. This page updates on its own.' : isAct ? `Your funded account ${o.accounts[0] || ''} is ready in your dashboard.` : isReset ? `${o.account} is back to its starting balance.` : `${n === 1 ? 'Your ' + (first ? String(first.label).replace(/\s*·\s*/g, ' ') : '') + ' account is' : n + ' accounts are'} ready in your dashboard: ${o.accounts.join(', ')}.${packsLine}`,
       s1t: 'Open Your Dashboard', s1d: 'Every account, its rules and its live progress are there.',

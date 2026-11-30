@@ -621,3 +621,6 @@
   .fsbo .top .clk .c{white-space:nowrap}}
 /* the search box stays compact so the clock keeps its session bar; the bar shows wherever the whole bar fits */
 @media (min-width:1361px){.fsbo .top .srch{flex:0 1 220px;min-width:150px;max-width:240px}}
+
+/* the top bar spans the full content width: the clock takes the slack, so the credits, bell and avatar sit at the right edge */
+.fsbo .top>.clk{margin-right:auto}
