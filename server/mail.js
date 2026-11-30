@@ -113,6 +113,8 @@ async function sample(key, user) {
 async function deliver({ to, subject, body, html, template, from, status, uid, unsub }) {
   const c = await I.cfg('resend').catch(() => null);
   const key = (c && c.apiKey) || process.env.RESEND_API_KEY;
+  // demo and mock traders (*.fundedsky.test) never get real email: the message is logged as suppressed
+  if (/\.fundedsky\.test$/i.test(String(to || ''))) status = status || 'suppressed';
   const row = await db.one('INSERT INTO outbox(to_email,subject,body,template,status,user_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id', [to, subject, body, template || '', status || (key ? 'queued' : 'logged'), uid || null]);
   if (status || !key) { if (!key) console.log(`[mail] ${to} · ${subject}`); return row.id; }
   const base = (c && c.from) || process.env.MAIL_FROM || 'FundedSky <hello@fundedsky.com>';
@@ -188,7 +190,7 @@ async function sendT(key, to, vars = {}, opt = {}) {
 // Fire-and-forget templated email to a user by id.
 function t(key, userId, vars = {}, opt) {
   setImmediate(async () => {
-    try { const u = await db.one('SELECT email, first FROM users WHERE id=$1', [userId]); if (!u || /@demo\.fundedsky\.test$/.test(u.email)) return; await sendT(key, u.email, Object.assign({ first_name: u.first }, vars), Object.assign({ uid: userId }, opt || {})); } catch (e) { console.error('mail.t', key, e.message); }
+    try { const u = await db.one('SELECT email, first FROM users WHERE id=$1', [userId]); if (!u || /\.fundedsky\.test$/i.test(u.email)) return; await sendT(key, u.email, Object.assign({ first_name: u.first }, vars), Object.assign({ uid: userId }, opt || {})); } catch (e) { console.error('mail.t', key, e.message); }
   });
 }
 // Plain send (kept for staff-written messages). Pass a template key to use a design instead.

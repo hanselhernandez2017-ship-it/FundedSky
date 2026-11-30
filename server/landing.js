@@ -90,6 +90,21 @@ async function statsData() {
   statsCache = { v }; statsAt = Date.now(); return v;
 }
 
+// Certificates for the home page carousel: the ones staff featured (kv certs.featured, plain certificate IDs) and the top three
+// places of the competitions that ended most recently (already public on the leaderboard). Newest first, cached for 5 minutes.
+let certCache = null; let certAt = 0;
+async function certsData() {
+  if (certCache && Date.now() - certAt < 5 * 60 * 1000) return certCache;
+  const C = require('./certs'); const keys = (((await db.one("SELECT v FROM kv WHERE k='certs.featured'")) || {}).v || []).map((x) => String(x).replace(/^mock:/, ''));
+  const W = ((await db.one("SELECT v FROM kv WHERE k='store.competitions.winners'")) || {}).v || {};
+  const comps = await require('./comps').list().catch(() => []); const ended = comps.filter((c) => c.st === 'ended' && W[c.id]).sort((a, b) => String(b.endAt).localeCompare(String(a.endAt))).slice(0, 3);
+  ended.forEach((c) => (W[c.id] || []).filter((w) => w && w.pos <= 3).forEach((w) => keys.push(C.compCertId(c.id, w.pos))));
+  const out = [];
+  for (const k of [...new Set(keys)].slice(0, 40)) { const c = await C.find(k).catch(() => null); if (!c || !c.d) continue; const d = c.d;
+    out.push({ t: c.ts || new Date(c.when || 0).getTime() || 0, kind: d.kind, tone: d.tone || '', name: d.name, what: d.what || '', amount: d.amount || '', size: d.size || '', place: d.place || '', rank: d.rank || '', of: d.of || '', date: d.date || '', id: d.id || c.id }); }
+  certCache = out.sort((a, b) => b.t - a.t).slice(0, 16).map(({ t, ...x }) => x); certAt = Date.now(); return certCache;
+}
+
 async function build(publicCatalog) {
   const cat = await core.catalog();
   const pub = await publicCatalog();
@@ -98,19 +113,20 @@ async function build(publicCatalog) {
   const compsD = flags.competitions === false ? null : await compsAll().catch((e) => { console.error(e); return null; });
   const comp0 = compPick(compsD); const comp = comp0 ? Object.assign({}, comp0, { prizes: comp0.prizes.slice(0, 3), lb: comp0.lb.slice(0, 5) }) : null;
   const stats = flags.homeStats === false ? null : await statsData().catch(() => null);
+  const certs = await certsData().catch((e) => { console.error('home certs', e.message); return []; });
   const CAT = { plans: pub.plans, evalRules: pub.evalRules, evalCommon: pub.evalCommon, fundedCommon: pub.fundedCommon, fundedCaps: pub.fundedCaps, instantRules: pub.instantRules, instantCommon: pub.instantCommon, instantCaps: pub.instantCaps, addons: pub.addons || {}, bundles: pub.bundles || [], packLadder: pub.packLadder || null, credits: pub.credits || null, rules: pub.rules, resetPct: pub.resetPct };
   // analytics: the PostHog project key from Back Office › Settings › Integrations (a public key, the same one the checkout uses)
   const ph = await require('./integrations').cfg('posthog').catch(() => null);
   // live chat: the Crisp website ID (public), unless chat on the website is switched off in Support settings
   const cr = await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
-  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, stats, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, stats, certs, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 async function data(publicCatalog) {
   if (cache && Date.now() - cacheAt < TTL) return cache;
   cache = await build(publicCatalog); cacheAt = Date.now(); return cache;
 }
-function clear() { cache = null; }
+function clear() { cache = null; certCache = null; statsCache = null; }
 
 // JSON that is safe inside a <script> element
 const inScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');

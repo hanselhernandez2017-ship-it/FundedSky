@@ -21,7 +21,7 @@ async function run() {
   try { const n = await require('./mail').releaseHeld(); if (n) out.mailReleased = n; } catch (e) { console.error('releaseHeld', e.message); }
   // once a day (Eastern Time): files on tickets solved more than 6 months ago are deleted (the messages stay)
   try { if (await once('fileprune:' + new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }))) { const n = await require('./files').prune(); if (n) out.filesRemoved = n; } } catch (e) { console.error('file retention', e.message); }
-  const acc = await db.all("SELECT a.*, u.email, u.first, u.status FROM accounts a JOIN users u ON u.id=a.user_id WHERE u.email NOT LIKE '%@demo.fundedsky.test' AND a.phase IN ('active','passed','breached','review')");
+  const acc = await db.all("SELECT a.*, u.email, u.first, u.status FROM accounts a JOIN users u ON u.id=a.user_id WHERE u.email NOT LIKE '%.fundedsky.test' AND a.phase IN ('active','passed','breached','review')");
   for (const a of acc) {
     if (a.status === 'banned') continue;
     const url = BASE() + '/app#account?acct=' + a.id; const r = R.rulesFor(cat, a); const profit = Number(a.balance) - Number(a.start_bal);
@@ -64,13 +64,13 @@ async function run() {
   // two days after sign-up, for people who have not bought yet: a simple guide to picking a size
   { const p0 = (cat.plans || []).find((p) => p.active !== false && p.kind === 'evaluation') || (cat.plans || [])[0]; const sz = ((p0 && p0.sizes) || []).filter((z) => z.active !== false).slice(0, 3);
     const rows = {}; sz.forEach((z, i) => { const r = R.rulesFor(cat, { plan: p0.id, size: z.size, kind: 'evaluation', addons: [] }); rows['s' + (i + 1)] = K(z.size); rows['r' + (i + 1)] = `Target ${money(r.target)} · Max loss ${money(r.maxLoss)}`; });
-    for (const u of await db.all("SELECT id FROM users WHERE role='trader' AND status='active' AND email NOT LIKE '%@demo.fundedsky.test' AND created_at < now() - interval '2 days' AND created_at > now() - interval '14 days' AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id=users.id AND o.status='paid')")) {
+    for (const u of await db.all("SELECT id FROM users WHERE role='trader' AND status='active' AND email NOT LIKE '%.fundedsky.test' AND created_at < now() - interval '2 days' AND created_at > now() - interval '14 days' AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id=users.id AND o.status='paid')")) {
       if (await once('firstbuy:' + u.id)) { mail.t('firstbuy', u.id, Object.assign({ url: BASE() + '/checkout' }, rows)); hit('firstbuy'); } } }
   // abandoned checkout: a reminder with a one-time code, then a last call before it ends
   const rec = Object.assign({ on: true, delay: 2, pct: 10, expiry: 48, oneTime: true, firstOnly: true }, (cat.x || {}).recovery || {});
   if (rec.on) {
     const left = await db.all(`SELECT o.*, u.email FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status='pending' AND o.kind IN ('evaluation','instant','mixed') AND NOT (o.meta ? 'payReview')
-      AND o.created_at < now() - ($1 || ' hours')::interval AND o.created_at > now() - interval '7 days' AND u.email NOT LIKE '%@demo.fundedsky.test' AND COALESCE((u.settings->>'nMkt')::boolean, false)
+      AND o.created_at < now() - ($1 || ' hours')::interval AND o.created_at > now() - interval '7 days' AND u.email NOT LIKE '%.fundedsky.test' AND COALESCE((u.settings->>'nMkt')::boolean, false)
       AND NOT EXISTS (SELECT 1 FROM orders p WHERE p.user_id=o.user_id AND p.status='paid' AND p.created_at > o.created_at)`, [String(+rec.delay || 2)]);
     for (const o of left) {
       if (rec.firstOnly && (await db.one("SELECT 1 FROM orders WHERE user_id=$1 AND status='paid'", [o.user_id]))) continue;

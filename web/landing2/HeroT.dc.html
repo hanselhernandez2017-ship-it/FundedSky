@@ -3989,9 +3989,9 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <section class="ce2" id="certificates" aria-labelledby="ce2-h">
 <div class="ht-wrap ce2-head"><span class="ht-pill">Certificates</span><h2 id="ce2-h">Every Milestone, <em>Certified</em></h2><p>Pass, get funded and get paid. Each one earns a certificate with your name on it and a link anyone can verify.</p></div>
 <div class="ce2-strip" aria-label="Sample certificates">
-<div class="ce2-track"><sc-for list="{{ certs }}" as="c" hint-placeholder-count="12"><div class="ce2-item"><div class="ce2-scale"><dc-import name="Certificate" kind="{{ c.kind }}" tone="" who="{{ c.name }}" what="{{ c.what }}" amount="{{ c.amount }}" size="{{ c.size }}" place="" rank="" of="" date="Sample" id="CF-SAMPLE" hint-size="560px,396px"></dc-import></div></div></sc-for></div>
+<div class="ce2-track"><sc-for list="{{ certs }}" as="c" hint-placeholder-count="12"><div class="ce2-item"><div class="ce2-scale"><dc-import name="Certificate" kind="{{ c.kind }}" tone="{{ c.tone }}" who="{{ c.name }}" what="{{ c.what }}" amount="{{ c.amount }}" size="{{ c.size }}" place="{{ c.place }}" rank="{{ c.rank }}" of="{{ c.of }}" date="{{ c.date }}" id="{{ c.id }}" hint-size="560px,396px"></dc-import></div></div></sc-for></div>
 </div>
-<p class="hw2-swipe ce2-sw">Swipe to see more certificates →</p><div class="ht-wrap ce2-foot"><span class="ce2-note">Sample certificates: earn yours</span></div>
+<p class="hw2-swipe ce2-sw">Swipe to see more certificates →</p><sc-if value="{{ certSample }}" hint-placeholder-val="{{ true }}"><div class="ht-wrap ce2-foot"><span class="ce2-note">Sample certificates: earn yours</span></div></sc-if>
 </section>
 <section class="pc2" id="plans" aria-labelledby="pc2-h">
 <div class="ht-wrap">
@@ -4961,13 +4961,14 @@ class Component extends DCLogic {
           rows: [{ k: 'Withdrawable', v: '$0', s: 'min $250', cls: '', w: 'width: 0%;' }, { k: 'Max Loss Room', v: '$1,000', s: 'left', cls: 'g', w: 'width: 100%;' }, { k: 'Winning Days', v: '0', s: 'of 5', cls: '', w: 'width: 0%;' }] }
       ],
       certs: (() => { const C = [
-        { kind: 'payout', name: 'Alex R.', what: '$50K Funded Account', amount: '$1,500', size: '' },
-        { kind: 'funded', name: 'Maria S.', what: '$100K Funded Account', amount: '', size: '$100K' },
-        { kind: 'passed', name: 'Jordan K.', what: '$50K Prime Evaluation', amount: '', size: '$50K' },
-        { kind: 'payout', name: 'Chris T.', what: '$150K Funded Account', amount: '$3,000', size: '' },
-        { kind: 'funded', name: 'Dana W.', what: '$25K Funded Account', amount: '', size: '$25K' },
-        { kind: 'payout', name: 'Sam P.', what: '$100K Funded Account', amount: '$2,500', size: '' }
-      ]; return C.concat(C); })(),
+        { kind: 'payout', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Alex R.', what: '$50K Funded Account', amount: '$1,500', size: '' },
+        { kind: 'funded', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Maria S.', what: '$100K Funded Account', amount: '', size: '$100K' },
+        { kind: 'passed', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Jordan K.', what: '$50K Prime Evaluation', amount: '', size: '$50K' },
+        { kind: 'payout', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Chris T.', what: '$150K Funded Account', amount: '$3,000', size: '' },
+        { kind: 'funded', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Dana W.', what: '$25K Funded Account', amount: '', size: '$25K' },
+        { kind: 'payout', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Sam P.', what: '$100K Funded Account', amount: '$2,500', size: '' }
+      ]; const R = LV && Array.isArray(LV.certs) && LV.certs.length >= 4 ? LV.certs : null; const out = R || C; return out.length < 10 ? out.concat(out) : out; })(),
+      certSample: !(LV && Array.isArray(LV.certs) && LV.certs.length >= 4),
       pc: (() => {
         const P = {}; PL.forEach((p) => { P[p.id] = p; });
         // each size's rules: profit target, max loss, daily loss (0 = none), contracts, min days, consistency, first payout cap, funded consistency, winning-day minimum

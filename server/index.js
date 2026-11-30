@@ -549,6 +549,8 @@ migrate().then(async () => {
   try { const n = await flows.taxEncryptOld(); if (n) console.log('Tax forms encrypted: ' + n); } catch (e) { console.error('tax form encryption', e.message); }
   // A missing SECRETS_KEY in production is logged loudly and kept in System Health's error list (integrations.js keyWarning)
   if (I.keyWarning()) db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', ['startup', 'SECURITY: ' + I.keyWarning()]).catch(() => {});
+  // MOCK_DATA=seed or wipe (server/mock.js): pre-launch sample data, run once the server is up so start-up is not held back
+  setTimeout(() => require('./mock').run().catch((e) => console.error('[mock]', e)), 8000);
   app.listen(PORT, () => console.log('FundedSky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
   sim.start(); require('./riskscan').start(); require('./automations').start();
 }).catch((e) => { console.error('Startup failed', e); process.exit(1); });
