@@ -705,24 +705,85 @@ async function reviewOrder(actorId, code, action, note) {
   await core.audit(actorId, 'order.review.refund', o.code, { why: rv.why, manual }); return { ok: true, manual: manual || undefined };
 }
 
+// The receipt (or, before payment, the invoice) a trader opens from Billing › Receipt and staff open from the back office.
+// A printable page in the site's style: the wordmark, the total and its status, who paid and how, every line with the same
+// badges the Billing table uses, then the company details. Print or Save as PDF prints the page without its buttons.
 async function receipt(user, code) {
   // Staff can open any receipt only from a finished back-office sign-in (two-step login, allowed network, not suspended)
   const staff = ['admin', 'finance', 'support'].includes(user.role) && require('./auth').staffOk(user);
   const o = await db.one('SELECT * FROM orders WHERE code=$1 AND (user_id=$2 OR $3)', [clean(code, 30), user.id, staff]);
   if (!o) throw new Error('nf');
   const u = await db.one('SELECT * FROM users WHERE id=$1', [o.user_id]);
-  const e = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const co = await require('./mail').company();
-  // Money with the minus sign in front of the dollar sign; unpaid orders are invoices, not receipts
-  const m = (v) => (Number(v) < 0 ? '−' : '') + money2(Math.abs(Number(v) || 0));
-  const paid = o.status === 'paid' || o.status === 'refunded'; const doc = paid ? 'Receipt' : 'Invoice — Unpaid';
-  const pos = o.lines.filter((l) => !(Number(l.amount) < 0)), neg = o.lines.filter((l) => Number(l.amount) < 0); const row = (l) => `<tr><td>${e(l.label)}</td><td>${m(l.amount)}</td></tr>`;
-  const stat = o.status === 'paid' ? 'Paid' : o.status === 'refunded' ? `Refunded on ${longDate(o.refunded_at)}` : 'Not paid';
-  const took = o.status === 'refunded' && o.meta && o.meta.refundTook ? `<p>With this refund: ${e(o.meta.refundTook)}.</p>` : '';
-  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${doc} ${e(o.code)}</title><style>body{font:15px/1.5 system-ui;max-width:560px;margin:48px auto;color:#111;padding:0 20px}h1{font-size:22px}table{width:100%;border-collapse:collapse;margin:20px 0}td{padding:8px 0;border-bottom:1px solid #eee}td:last-child{text-align:right}.t td{font-weight:700;border:0}.co{color:#555;font-size:13px;margin:0 0 18px}</style>
-  <h1>${e(co.brand)} ${doc}</h1><p class="co">${[co.legal, co.address, co.taxId ? 'Tax number ' + co.taxId : '', co.support].filter(Boolean).map(e).join('<br>')}</p><p>${e(o.code)} · ${paid ? 'Paid ' + longDate(o.paid_at || o.created_at) : 'Created ' + longDate(o.created_at)}<br>${e(u.first)} ${e(u.last)} · ${e(u.email)}</p>
-  <table>${pos.map(row).join('')}${neg.length ? `<tr><td>Subtotal</td><td>${m(pos.reduce((s2, l) => s2 + Number(l.amount), 0))}</td></tr>` : ''}${neg.map(row).join('')}<tr class="t"><td>${paid ? 'Total Paid' : 'Total Due'}</td><td>${m(o.total)}</td></tr>${o.status === 'refunded' ? `<tr><td>Refunded ${longDate(o.refunded_at)}</td><td>${m(-Number(o.total))}</td></tr>` : ''}</table>
-  <p>Status: ${e(stat)}${o.pay_method ? ' · ' + e(o.pay_method) : ''}</p>${took}${paid ? '' : '<p>This order has not been paid. No money was taken.</p>'}<p style="color:#666;font-size:13px">Evaluations and funded accounts are simulated trading accounts. Fees are not deposits and are not traded.</p><script>window.print&&setTimeout(()=>window.print(),300)</script>`;
+  return receiptHtml({ o, u, co, staff: staff && o.user_id !== user.id });
+}
+function receiptHtml({ o, u, co, staff }) {
+  const e = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const m = (v) => (Number(v) < 0 ? '−' : '') + money2(Math.abs(Number(v) || 0)); // the minus sign goes in front of the dollar sign
+  const SZ = require('../web/runtime/sizeart.js');
+  const lines = Array.isArray(o.lines) ? o.lines : [];
+  const pos = lines.filter((l) => !(Number(l.amount) < 0)), neg = lines.filter((l) => Number(l.amount) < 0);
+  const st = o.status === 'refunded' ? 'refunded' : o.status === 'paid' ? 'paid' : 'due';
+  const doc = st === 'due' ? 'Invoice' : 'Receipt';
+  const when = st === 'due' ? longDate(o.created_at) : longDate(o.paid_at || o.created_at);
+  // each line's badge: the account size (as in Billing), or the credits coin, the reset arrow, the activation bolt, an add-on's symbol
+  const icon = (l, i) => { const t = String(l.label || ''); const key = 'rc' + i; const sz = (/\$(\d+(?:\.\d+)?)K\b/.exec(t) || [])[1];
+    const plan = /\bPrime\b/.test(t) ? 'prime' : /\bEssential\b/.test(t) ? 'essential' : /\bInstant\b/.test(t) ? 'instant' : '';
+    if (l.kind === 'addon') return SZ.kindBadge(/daily/i.test(t) ? 'daily' : /reset/i.test(t) ? 'reset' : 'addon', { px: 36, theme: 'light', key });
+    if (/credits/i.test(t) || o.kind === 'credits') return SZ.kindBadge('credits', { px: 36, theme: 'light', key });
+    if (/·\s*Reset\b/.test(t) || o.kind === 'reset') return SZ.kindBadge('reset', { px: 36, theme: 'light', size: sz ? Number(sz) * 1000 : 0, key });
+    if (/Activation/i.test(t) || o.kind === 'activation') return SZ.kindBadge('activation', { px: 36, theme: 'light', size: sz ? Number(sz) * 1000 : 0, key });
+    if (sz) return SZ.sizeBadge(Number(sz) * 1000, { px: 36, theme: 'light', plan, key });
+    return '<i class="ni"></i>'; };
+  // "$50K Prime · Evaluation × 3" reads as the item, then "Evaluation · 3 accounts" under it
+  const parts = (t) => { const q = (/ × (\d+)$/.exec(t) || [])[1]; const base = q ? t.replace(/ × \d+$/, '') : t; const pm = /^(.*?)\s*\(([^)]+)\)$/.exec(base); const [a, ...b] = (pm ? pm[1] : base).split(' · ');
+    return { name: a, sub: [pm ? pm[2].charAt(0).toUpperCase() + pm[2].slice(1) : '', b.join(' · '), q ? q + (/Credits/.test(t) ? '' : ' accounts') : ''].filter(Boolean).join(' · ') }; };
+  const item = (l, i) => { const p = parts(String(l.label || '')); return `<tr><td class="it">${icon(l, i)}<span><b>${e(p.name)}</b>${p.sub ? `<small>${e(p.sub)}</small>` : ''}</span></td><td class="am">${m(l.amount)}</td></tr>`; };
+  const off = (l) => `<tr class="off"><td>${e(l.label)}</td><td class="am">${m(l.amount)}</td></tr>`;
+  const sub = pos.reduce((t, l) => t + Number(l.amount), 0);
+  const pill = st === 'paid' ? '<span class="pill ok">Paid</span>' : st === 'refunded' ? '<span class="pill rf">Refunded</span>' : '<span class="pill due">Not Paid</span>';
+  const lead = st === 'paid' ? `Paid on ${e(when)}${o.pay_method ? ` with ${e(o.pay_method)}` : ''}.` : st === 'refunded' ? `Paid on ${e(when)}, refunded on ${e(longDate(o.refunded_at))}.${o.meta && o.meta.refundTook ? ` With this refund: ${e(o.meta.refundTook)}.` : ''}` : 'This order has not been paid yet. No money was taken.';
+  const meta = [[doc + ' Number', `<span class="mono">${e(o.code)}</span>`], [st === 'due' ? 'Created' : 'Date Paid', e(when)], ['Payment Method', e(o.pay_method || (st === 'due' ? 'Not paid yet' : '—'))], ['Billed To', `${e([u.first, u.last].filter(Boolean).join(' '))}<small>${e(u.email)}</small>`]];
+  const coLines = [co.legal, co.address, co.taxId ? 'Tax number ' + co.taxId : ''].filter(Boolean).map(e);
+  const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..800&family=Geist+Mono:wght@400;500&display=swap">';
+  const CSS = `*{box-sizing:border-box}html,body{margin:0;background:#F1F2F4;color:#111316}body{font:15px/1.5 "Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;padding:28px 20px 56px}
+.wrap{max-width:760px;margin:0 auto}.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px}
+.bar a,.bar button{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:8px;font:600 14px/1 inherit;text-decoration:none;cursor:pointer}
+.bar .bk{color:#3C4047;padding-left:4px}.bar .bk:hover{color:#111316}.bar .pr{border:0;background:#101216;color:#fff}.bar .pr:hover{background:#2B2E34}.bar>div{display:flex;align-items:center;gap:8px}.bar .pay{background:#1C84DE;color:#fff}.bar .pay:hover{background:#1569B3}
+.bar a:focus-visible,.bar button:focus-visible{outline:2px solid #1C84DE;outline-offset:2px}
+.doc{background:#fff;border:1px solid #E3E5E9;border-radius:16px;box-shadow:0 1px 2px rgba(16,18,22,.04),0 12px 32px -18px rgba(16,18,22,.18);overflow:hidden}
+.hd{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:26px 36px;border-bottom:1px solid #EDEEF1}
+.wm{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:21px;letter-spacing:-.03em;color:#111316}.wm i{font-style:normal;font-size:13px;font-weight:600;letter-spacing:0;background:#7CC4FF;color:#06121F;border-radius:5px;padding:2px 7px}
+.hd .dt{text-align:right;font-size:13px;color:#5E636C}.hd .dt b{display:block;font-size:15px;font-weight:600;color:#111316}
+.hero{padding:30px 36px 26px}.hero .row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.hero h1{margin:0;font-size:44px;line-height:1.05;font-weight:700;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+.hero p{margin:10px 0 0;color:#3C4047;max-width:56ch}
+.pill{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 12px;border-radius:999px;font-size:13px;font-weight:600}.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.ok{background:#E6F6EE;color:#0E7A4F}.pill.rf{background:#EEF0F3;color:#4A4F57}.pill.due{background:#FFF3DC;color:#9A5B00}
+.meta{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px 24px;margin:0 36px;padding:20px 0;border-top:1px solid #EDEEF1;border-bottom:1px solid #EDEEF1}
+.meta div{min-width:0}.meta span{display:block;font-size:12.5px;color:#6B7079;margin-bottom:4px}.meta b{display:block;font-size:14.5px;font-weight:600;overflow-wrap:anywhere}.meta small{display:block;font-size:13px;font-weight:400;color:#5E636C;overflow-wrap:anywhere}
+.mono{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-weight:500;letter-spacing:-.01em}.meta b .mono{color:#111316;font-size:14px}
+table{width:calc(100% - 72px);margin:8px 36px 0;border-collapse:collapse}th{font-size:12.5px;font-weight:500;color:#6B7079;text-align:left;padding:14px 0 8px}th:last-child{text-align:right}
+td{padding:14px 0;border-top:1px solid #F0F1F3;vertical-align:middle}td.am{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:500}
+.it{display:flex;align-items:center;gap:14px}.it>svg,.it .ni{flex:none;width:36px;height:36px}.it .ni{border-radius:9px;background:#F1F2F4}.it b{display:block;font-weight:600}.it small{display:block;color:#6B7079;font-size:13px}
+tr.off td{color:#0E7A4F;padding:9px 0;border-top:0}tr.off td:first-child{padding-left:50px}
+tr.sum td{color:#3C4047;border-top:1px solid #E3E5E9}tr.tot td{font-size:19px;font-weight:700;border-top:1.5px solid #111316;padding:16px 0}tr.rfd td{color:#4A4F57;border-top:0;padding-top:0}
+.ft{display:grid;grid-template-columns:1.2fr 1fr;gap:20px 32px;margin:26px 36px 0;padding:22px 0 28px;border-top:1px solid #EDEEF1;font-size:13.5px;color:#4A4F57}
+.ft b{display:block;color:#111316;font-weight:600;margin-bottom:4px}.ft a{color:#1569B3}.fine{margin:0;padding:16px 36px 22px;background:#FAFAFB;border-top:1px solid #EDEEF1;font-size:12.5px;color:#6B7079}
+@media (max-width:640px){body{padding:16px 12px 40px}.hd,.hero{padding-left:20px;padding-right:20px}.meta{grid-template-columns:1fr 1fr;margin:0 20px}table{width:calc(100% - 40px);margin:8px 20px 0}.ft{grid-template-columns:1fr;margin:22px 20px 0}.fine{padding:14px 20px 18px}.hero h1{font-size:36px}tr.off td:first-child{padding-left:0}.hd{flex-wrap:wrap}.hd .dt{text-align:left}.bar .bk .xl{display:none}}
+@media print{html,body{background:#fff}body{padding:0}.bar{display:none}.doc{border:0;box-shadow:none;border-radius:0}@page{margin:14mm}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${doc} ${e(o.code)} · ${e(co.brand)}</title><link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml">${FONTS}<style>${CSS}</style></head>
+<body><div class="wrap"><div class="bar">${staff ? '<span></span>' : `<a class="bk" href="/app/billing"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg><span>Back<span class="xl"> to Billing</span></span></a>`}<div>${st === 'due' && !staff ? `<a class="pay" href="/checkout/payment?order=${encodeURIComponent(o.code)}">Pay Now</a>` : ''}<button class="pr" type="button" onclick="window.print()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v7H7z"/></svg>Print or Save PDF</button></div></div>
+<main class="doc">
+<div class="hd"><span class="wm">fundedsky<i>futures</i></span><div class="dt"><b>${doc}</b><span class="mono">${e(o.code)}</span></div></div>
+<section class="hero"><div class="row"><h1>${m(o.total)}</h1>${pill}</div><p>${lead}</p></section>
+<div class="meta">${meta.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>
+<table><thead><tr><th>Item</th><th>Amount</th></tr></thead><tbody>${pos.map(item).join('')}
+${neg.length ? `<tr class="sum"><td>Subtotal</td><td class="am">${m(sub)}</td></tr>${neg.map(off).join('')}` : ''}
+<tr class="tot"><td>${st === 'due' ? 'Total Due' : 'Total Paid'}</td><td class="am">${m(o.total)}</td></tr>${st === 'refunded' ? `<tr class="rfd"><td>Refunded ${e(longDate(o.refunded_at))}</td><td class="am">${m(-Number(o.total))}</td></tr>` : ''}</tbody></table>
+<div class="ft"><div><b>${e(co.legal || co.brand)}</b>${coLines.filter((x) => x !== e(co.legal)).join('<br>') || e(co.brand)}</div><div><b>Questions About This ${doc}?</b>Email <a href="mailto:${e(co.support)}">${e(co.support)}</a> with the ${doc.toLowerCase()} number.</div></div>
+<p class="fine">Evaluations and funded accounts are simulated trading accounts. Fees are not deposits and are not traded.</p>
+</main></div></body></html>`;
 }
 
-module.exports = { testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, markPaid };
+module.exports = { testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid };
