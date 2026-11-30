@@ -223,6 +223,8 @@ async function verifyEmail(req) {
   // the staff role an address is entitled to is read for the address that was just confirmed
   if (!r.was && r.role === 'trader') { const sr = await staffRoleFor(r.email); if (sr) await db.q('UPDATE users SET role=$2 WHERE id=$1 AND email=$3', [r.id, sr, r.email]); }
   if (!r.was) mail.t('welcome', r.id, { url: BASE() + '/checkout' });
+  // the welcome offer's free pack, when this address joined the email list (server/maillist.js)
+  if (!r.was) require('./maillist').onVerified(r.id, r.email).catch((e) => console.error('maillist', e.message));
   return { ok: true };
 }
 async function resendVerify(req) {

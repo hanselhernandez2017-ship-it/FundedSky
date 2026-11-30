@@ -42,6 +42,7 @@ document.addEventListener('click', function (e) { var a = e.target.closest && e.
 ${certReg}
 ${code}
 DC.mount(Component, ${JSON.stringify(props)});
+${file === 'home.html' ? '</script><script src="/static/welcome.js" defer></script><script>' : ''}
 ${tail}
 </script></body></html>`);
   };

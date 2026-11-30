@@ -80,8 +80,14 @@ setInterval(() => hits.clear(), 10 * 60 * 1000).unref();
 app.post('/api/newsletter', limit(5, 60 * 1000, 'newsletter'), async (req, res) => {
   try { const e = String((req.body || {}).email || '').trim().toLowerCase().slice(0, 160);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return res.status(400).json({ error: 'Enter a valid email address.' });
-    await db.q("INSERT INTO newsletter(email, src) VALUES($1, 'home') ON CONFLICT (email) DO UPDATE SET unsub_at = NULL", [e]);
-    res.json({ ok: true }); } catch (err) { console.error(err); res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); }
+    await require('./maillist').subscribe(req, { email: e }, 'home');
+    res.json({ ok: true }); } catch (err) { if (err && err.status === 400) return res.status(400).json({ error: err.message }); console.error(err); res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); }
+});
+// The home page welcome popup (server/maillist.js): its offer for a visitor who is not logged in, and joining the list from it
+app.get('/api/welcome', async (req, res) => { try { res.set('Cache-Control', 'no-store'); res.json(await require('./maillist').publicCfg(req)); } catch (e) { console.error(e); res.json({ on: false }); } });
+app.post('/api/welcome', limit(5, 10 * 60 * 1000, 'welcome'), async (req, res) => {
+  try { res.json(await require('./maillist').subscribe(req, req.body || {}, 'popup')); }
+  catch (err) { if (err && err.status && err.status < 500) return res.status(err.status).json({ error: err.message }); console.error(err); res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); }
 });
 
 const h = (fn) => async (req, res) => {
@@ -471,8 +477,10 @@ const editable = (slug) => safe(async (req, res) => {
 });
 // One-click unsubscribe from marketing emails (signed link in every marketing email)
 async function unsub(req, res) {
-  const uid = /^\d{1,9}$/.test(String(req.query.u || '')) ? parseInt(req.query.u, 10) : 0; const ok = uid && (await require('./mail').unsubCheck(uid, String(req.query.t || '')));
-  if (ok) await db.q('UPDATE users SET settings = settings || $2::jsonb WHERE id=$1', [uid, JSON.stringify({ nMkt: false })]);
+  const uid = /^\d{1,9}$/.test(String(req.query.u || '')) ? parseInt(req.query.u, 10) : 0; const sid = /^\d{1,9}$/.test(String(req.query.s || '')) ? parseInt(req.query.s, 10) : 0;
+  const ML = require('./maillist'); let ok = false;
+  if (uid) { ok = await require('./mail').unsubCheck(uid, String(req.query.t || '')); if (ok) { await db.q('UPDATE users SET settings = settings || $2::jsonb WHERE id=$1', [uid, JSON.stringify({ nMkt: false })]); const u = await db.one('SELECT email FROM users WHERE id=$1', [uid]); if (u) await ML.unsubscribe(u.email); } }
+  else if (sid) { ok = await ML.unsubCheck(sid, String(req.query.t || '')); if (ok) { await ML.init(); const n = await db.one('SELECT email FROM newsletter WHERE id=$1', [sid]); if (n) { await ML.unsubscribe(n.email); await db.q("UPDATE users SET settings = settings || '{\"nMkt\":false}'::jsonb WHERE lower(email)=$1", [n.email]); } } }
   if (req.method === 'POST') return res.status(ok ? 200 : 400).end();
   res.setHeader('Vary', 'Cookie'); res.status(ok ? 200 : 400).send(`<!doctype html><html lang="en"${PO.light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FundedSky: Email Preferences</title><style>${PO.VARS}body{margin:0;background:var(--bg);color:var(--hd);font:15px/1.55 "Mona Sans",system-ui,sans-serif}main{max-width:720px;margin:0 auto;padding:56px 24px}${PO.TOP_CSS}.c{max-width:440px;margin:28px 0 0;background:var(--cd);border:1px solid var(--ln);border-radius:12px;padding:32px}h1{margin:0 0 10px;font-size:24px}p{margin:0 0 14px;color:var(--tx)}a{color:var(--lk)}</style></head><body><main>${PO.TOP}<div class="c"><h1>${ok ? 'You Are Unsubscribed.' : 'This Link Is Not Valid.'}</h1><p>${ok ? 'You will not get offers or sales emails any more. Receipts, payout updates and security emails still come, because they are about your account.' : 'Open the latest email from us and use its link, or change your emails in Settings.'}</p><p><a href="/app#settings?tab=notif">Manage All Emails</a></p></div></main></body></html>`);
 }

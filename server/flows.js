@@ -42,6 +42,42 @@ async function sumsubHook(req, res) {
   await pay.hookLog('sumsub', ev.type, true, ev.externalUserId); res.json({ ok: true });
 }
 
+// ---------- Identity documents in the back office ----------
+// The photos a trader sent to Sumsub (ID front and back, selfie, proof of address), listed and opened from Back Office › Users ›
+// Identity. Nothing is stored here: every list and every image is fetched from Sumsub when staff open it, and each look is logged.
+const DOC_NAME = { PASSPORT: 'Passport', ID_CARD: 'ID Card', DRIVERS: 'Driver License', RESIDENCE_PERMIT: 'Residence Permit', SELFIE: 'Selfie', UTILITY_BILL: 'Utility Bill', BANK_STATEMENT: 'Bank Statement', PROFILE_IMAGE: 'Profile Photo', VIDEO_SELFIE: 'Video Selfie', OTHER: 'Other Document' };
+async function applicantOf(uid) {
+  const c = await I.cfg('sumsub'); if (!c) bad('Sumsub is not connected. Connect it in Settings › Integrations to see document photos.', 400);
+  const u = await db.one('SELECT id, kyc FROM users WHERE id=$1', [uid]); if (!u) bad('Trader not found', 404);
+  let id = u.kyc && u.kyc.applicantId; let insp = u.kyc && u.kyc.inspectionId;
+  if (!id || !insp) {
+    let j; try { j = await I.sumsub(c, 'GET', '/resources/applicants/-;externalUserId=' + encodeURIComponent('fs-' + uid) + '/one'); }
+    catch (e) { bad(/not found|404/i.test(e.message) ? 'Sumsub has no identity check for this trader yet.' : /permission|401|403|forbidden|unauthori/i.test(e.message) ? "Sumsub refused: the App Token can't read applicants. In Sumsub, give the token the permissions View applicants and View applicant's personal data, then save it again in Integrations." : 'Sumsub did not answer: ' + e.message, 404); }
+    id = j.id; insp = j.inspectionId;
+    if (id) await db.q("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || $2::jsonb WHERE id=$1", [uid, JSON.stringify({ applicantId: id, inspectionId: insp || null })]);
+  }
+  if (!id) bad('Sumsub has no identity check for this trader yet.', 404);
+  return { c, id, insp };
+}
+async function kycDocs(uid) {
+  const A = await applicantOf(uid); let j;
+  try { j = await I.sumsub(A.c, 'GET', '/resources/applicants/' + A.id + '/metadata/resources'); }
+  catch (e) { j = await I.sumsub(A.c, 'GET', '/applicants/' + A.id + '/metadata/resources').catch((e2) => bad('Sumsub did not list the documents: ' + e2.message, 502)); }
+  const items = (j.items || []).filter((x) => x && x.id).map((x) => { const d = x.idDocDef || {}; const rr = x.reviewResult || {};
+    return { id: String(x.id), type: DOC_NAME[d.idDocType] || String(d.idDocType || 'Document').replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (m) => m.toUpperCase()),
+      side: d.idDocSubType === 'FRONT_SIDE' ? 'Front' : d.idDocSubType === 'BACK_SIDE' ? 'Back' : '', country: d.country || '', added: x.addedDate || null,
+      answer: rr.reviewAnswer || '', why: [].concat(rr.rejectLabels || []).join(', ').replace(/_/g, ' ').toLowerCase(), inactive: !!x.deactivated, mime: (x.fileMetadata || {}).fileType || '' }; });
+  // the current photos first, the ones replaced later at the end
+  items.sort((a, b) => (a.inactive - b.inactive) || String(b.added || '').localeCompare(String(a.added || '')));
+  return { applicant: A.id, items };
+}
+async function kycImage(uid, imageId, preview) {
+  if (!/^\d{1,20}$/.test(String(imageId))) bad('Not found', 404);
+  const A = await applicantOf(uid); const q = preview ? '?preview=true' : '';
+  try { return await I.sumsubFile(A.c, '/resources/applicants/' + A.id + '/resources/' + imageId + q); }
+  catch (e) { if (!A.insp) throw e; return I.sumsubFile(A.c, '/resources/inspections/' + A.insp + '/resources/' + imageId + q); } // Sumsub's older path for the same file
+}
+
 // ---------- Track1099 ----------
 // Without Track1099 the trader fills in a simple W-9 or W-8BEN in Settings, Tax Form. The full form is kept for staff
 // (kv taxform.<user id>, never sent to the browser); only the last 4 of the tax number are shown back.
@@ -145,4 +181,4 @@ async function riseHook(req, res) {
   } catch (e) { await pay.hookLog('rise', 'bad signature', false, e.message); res.status(400).send('bad signature'); }
 }
 
-module.exports = { taxRequired, sumsubToken, sumsubHook, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };
+module.exports = { taxRequired, sumsubToken, sumsubHook, kycDocs, kycImage, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };

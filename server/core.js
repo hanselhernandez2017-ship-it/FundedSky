@@ -133,6 +133,11 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
       if (pr.total) { const used = (await db.one("SELECT count(*)::int n FROM orders WHERE upper(promo)=$1 AND status='paid'", [pr.code])).n; if (used >= pr.total) bad('That code has been fully used.'); }
       if (pr.perTrader && userId) { const mine = (await db.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND upper(promo)=$2 AND status='paid'", [userId, pr.code])).n; if (mine >= pr.perTrader) bad(pr.perTrader === 1 ? 'You have already used this code.' : 'You have used this code the maximum number of times.'); }
       codeP = pr;
+    } else if (/^WELCOME-/i.test(String(promo).trim())) {
+      // the email list's welcome code (server/maillist.js): its % off a first evaluation order, once, until it expires
+      const w = await require('./maillist').codeFor(promo); if (!w) bad('That promo code is not valid.');
+      if (!firstBuy) bad('That welcome code is for your first purchase only.');
+      codeP = Object.assign(normPromo({ code: w.code, pct: w.pct, name: 'Welcome Code', plans: cat.plans.filter((p) => p.kind !== 'funded' && p.id !== 'instant').map((p) => p.id), first: true }), { welcome: true });
     } else { affRow = await AFF.byCode(promo); if (!affRow) bad('That promo code is not valid.'); if (userId && affRow.user === userId) bad('You cannot use your own affiliate code.');
       const t = await AFF.tierOf(affRow); if (!t.disc) bad('That code has no discount right now.'); affRow = Object.assign({}, affRow, { code: AFF.up(affRow.code) }); codeP = Object.assign(normPromo({ code: affRow.code, pct: t.disc, name: 'Code ' + affRow.code }), { aff: affRow.user }); }
   }

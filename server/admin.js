@@ -289,7 +289,7 @@ function router(h) {
       settings, disputes, lists, store: storeV, clicks, integrations, hooks, live, counts, approvals: Object.values(((await db.one("SELECT v FROM kv WHERE k='approvals.pending'")) || { v: {} }).v).map((p) => ({ ...p, canApprove: canApprove(req.user, p) })), payFirst: ((await db.one("SELECT v FROM kv WHERE k='payout.firstok'")) || { v: {} }).v, staffMfa: await db.all("SELECT id, mfa_on FROM users WHERE role<>'trader'"), staffSessions: (await db.all("SELECT s.user_id, s.ua, s.ip, s.created_at, s.seen_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role<>'trader' ORDER BY s.seen_at DESC LIMIT 100")).map((x) => (['admin', 'risk'].includes(req.user.role) ? x : { ...x, ip: 'Risk only' })), taxOn: await I.on('track1099'), contentDefault: require('./content-seed.json'), newsWeek: content.newsWeek((await content.all()).news), newsRule: require('./ruletable').summary(cat).news,
       me: { id: req.user.id, first: req.user.first, last: req.user.last, email: req.user.email, role: req.user.role },
       now: new Date().toISOString(), today: tradeDate(), payments: pay.mode(), catalog: cat,
-      users: users.map((u) => ({ ...u, demo: /@demo\.fundedsky\.test$/.test(u.email), kyc: u.kyc && u.kyc.name ? { name: u.kyc.name, dob: u.kyc.dob, country: u.kyc.country, idType: u.kyc.idType, idLast4: u.kyc.idLast4, at: u.kyc.at } : null })),
+      users: users.map((u) => ({ ...u, demo: /@demo\.fundedsky\.test$/.test(u.email), kyc: u.kyc && (u.kyc.name || u.kyc.provider) ? { name: u.kyc.name, dob: u.kyc.dob, country: u.kyc.country, idType: u.kyc.idType, idLast4: u.kyc.idLast4, at: u.kyc.at, provider: u.kyc.provider || undefined } : null })),
       accounts: acctOut,
       orders: orders.map((o) => ({ id: o.id, code: o.code, user: o.user_id, tid: o.tid, name: `${o.first} ${o.last}`, email: o.email, kind: o.kind, lines: o.lines, items: o.items, subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), refundAmt: o.status === 'refunded' && o.meta && o.meta.refundAmount != null ? Number(o.meta.refundAmount) : undefined, refundPart: (o.meta && o.meta.refundCredits && o.meta.refundCredits.note) || undefined, promo: o.promo, status: o.status, method: o.pay_method, provider: o.provider, created: o.created_at, paid: o.paid_at, refunded: o.refunded_at, accounts: (o.meta && o.meta.accounts) || [], account: o.meta && o.meta.account, chargeback: (o.meta && o.meta.chargeback) || null, payReview: (o.status === 'pending' && o.meta && o.meta.payReview) || null, dispute: (o.meta && o.meta.dispute) || null, refundNote: (o.meta && o.meta.refundNote) || '', refundReason: (o.meta && o.meta.refundReason) || '', refundTook: (o.meta && o.meta.refundTook) || '', aff: (affB.ord[o.code] || {}).aff || null, com: (affB.ord[o.code] || {}).com || 0 })),
       aff: { sum: affB.sum, self: affB.self, owed: affB.owed },
@@ -606,6 +606,23 @@ function router(h) {
     return { ok: true, approval: await priceApproval(req.user, cat) };
   });
   r.post('/catalog/approve', approveDraft); r.post('/catalog/changes/:id/approve', approveDraft);
+  // Identity document photos from Sumsub (server/flows.js): Support and Risk, with a reason; every list and every photo opened is logged
+  r.get('/users/:id/kyc-docs', h(async (req) => { need(req.user, 'support', 'risk'); const uid = parseInt(req.params.id, 10) || 0; const why = clean(req.query.reason, 120);
+    if (!why) bad('Give a reason for viewing the documents.'); const o = await require('./flows').kycDocs(uid);
+    await core.audit(req.user.id, 'user.documents.view', String(uid), { reason: why, images: o.items.length }); return o; }));
+  r.get('/users/:id/kyc-docs/:img', async (req, res) => { try { need(req.user, 'support', 'risk'); const uid = parseInt(req.params.id, 10) || 0;
+    const f = await require('./flows').kycImage(uid, req.params.img, req.query.preview === '1');
+    if (req.query.preview !== '1') await core.audit(req.user.id, 'user.documents.image', String(uid), { image: String(req.params.img) });
+    // personal data: never cached, never shown inside another site, never guessed as another file type
+    res.set({ 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self'", 'Content-Disposition': 'inline' });
+    res.type(/^image\/(jpeg|png|webp|gif|heic)|^application\/pdf/.test(f.type) ? f.type : 'application/octet-stream').send(f.buf); }
+  catch (e) { res.status(e.status && e.status < 600 ? e.status : 500).json({ error: e.message }); } });
+  // The email list and the home page welcome offer (server/maillist.js): Support sees the list and can unsubscribe someone; only admins change the offer or export the list
+  const ML = require('./maillist');
+  r.get('/maillist', h(async (req) => { need(req.user, 'support'); return ML.adminList(req.query || {}); }));
+  r.put('/maillist/settings', h(async (req) => { need(req.user); const o = await ML.saveSettings(req.body || {}); await core.audit(req.user.id, 'maillist.settings', 'welcome', o); return o; }));
+  r.post('/maillist/:id/unsubscribe', h(async (req) => { need(req.user, 'support'); const o = await ML.adminUnsub(req.params.id); await core.audit(req.user.id, 'maillist.unsubscribe', req.params.id, {}); return o; }));
+  r.get('/maillist.csv', async (req, res) => { try { need(req.user); const t = await ML.csv(); await core.audit(req.user.id, 'maillist.export', 'all', {}); res.set('Content-Type', 'text/csv; charset=utf-8').set('Content-Disposition', 'attachment; filename="fundedsky-email-list.csv"').send(t); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } });
   // Trader videos for the website's video wall (server/videos.js). The video or cover is the whole request body.
   const V = require('./videos');
   const vCan = (req, res, next) => (can(req.user, 'support') ? next() : res.status(403).json({ error: 'Your role cannot do this.' }));

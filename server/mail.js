@@ -220,4 +220,4 @@ async function hook(req, res) {
   }
   res.json({ ok: true });
 }
-module.exports = { deliverRaw: deliver, hook,  send, sendT, t, render, cfg, company, text, sample, tplOf, DEFS, unsubLink, unsubCheck, releaseHeld, quietNow };
+module.exports = { deliverRaw: deliver, hook,  send, sendT, t, render, cfg, company, text, sample, tplOf, DEFS, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };

@@ -108,7 +108,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"mobileLinks":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1100}}'>
 class Component extends DCLogic {
-  constructor(props) { super(props); this.state = { first: '', last: '', email: '', pw: '', country: 'United States', dial: 'US', dialTouched: false, phone: '', offers: false, show: false, agreed: false, submitted: false, busy: false, err: '' }; }
+  constructor(props) { super(props); this.state = { first: '', last: '', email: (() => { const e = String(DC.qs('email') || '').trim().slice(0, 160); return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : ''; })(), pw: '', country: 'United States', dial: 'US', dialTouched: false, phone: '', offers: false, show: false, agreed: false, submitted: false, busy: false, err: '' }; }
   
   componentDidMount() { DC.api('/api/auth/providers').then((r) => this.setState({ google: !!(r && r.google) })).catch(() => {}); }
   async submit() {

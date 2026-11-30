@@ -142,7 +142,7 @@ function startEmails(root) {
   }
 
   // ---------- nav ----------
-  const TOOLS = [['logs', 'Email Logs'], ['domain', 'Sending Domain'], ['rules', 'Sending Rules'], ['brand', 'Brand and Footer'], ['supp', 'Suppression List']];
+  const TOOLS = [['list', 'Email List'], ['logs', 'Email Logs'], ['domain', 'Sending Domain'], ['rules', 'Sending Rules'], ['brand', 'Brand and Footer'], ['supp', 'Suppression List']];
   function navHtml() {
     let h = '<h6>Flows</h6>';
     FLOWS.forEach((f) => {
@@ -300,6 +300,40 @@ function startEmails(root) {
       </div></div>
       <div class="card m0"><div class="ch"><h3>Preview</h3><span class="lab">Welcome to FundedSky</span></div><div class="cb"><div class="pvw desktop">${emailHtml(E.welcome, 'desktop')}</div></div></div></div>`;
   }
+  // ---------- Email List: the home page popup's members and its welcome offer (server/maillist.js) ----------
+  const ML = { f: 'all', q: '', sum: null, set: null, busy: false, err: '' };
+  const mlLoad = () => F.api('/maillist?per=10').then((j) => { ML.sum = j; if (!ML.set) ML.set = Object.assign({}, j.settings); render(); }).catch((x) => { ML.err = x.message; render(); });
+  function vList() {
+    if (!ML.sum && !ML.err) { mlLoad(); return '<div class="ph"><div><h1>Email List</h1><p>Loading…</p></div></div>'; }
+    if (ML.err && !ML.sum) return `<div class="ph"><div><h1>Email List</h1><p>${esc(ML.err)}</p></div></div>`;
+    const T = ML.sum.stats; const st = F.paged('em.list', '/maillist', { f: ML.f, q: ML.q }, render); const adm = F.can();
+    const money = (v) => '$' + Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
+    const d = (v) => (v ? new Date(v).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+    const W = ML.set; const packs = ML.sum.packs || [];
+    const fld = (k, l, type, extra) => `<div class="fl"><label for="ml-${k}">${l}</label><input id="ml-${k}" type="${type}" value="${esc(W[k])}" data-bind="ml.${k}" ${extra || ''} ${adm ? '' : 'disabled'}></div>`;
+    const rows = (st.rows || []).map((x) => `<tr><td><b class="mono">${esc(x.email)}</b>${x.country ? `<div class="hint">${esc(String(x.country).toUpperCase())}</div>` : ''}</td><td class="nw">${d(x.created_at)}</td><td>${x.src === 'popup' ? 'Popup' : 'Footer'}</td>
+      <td class="nw">${x.code ? `<span class="mono">${esc(x.code)}</span><div class="hint">${x.pct}% off · until ${d(x.code_expires)}</div>` : '—'}</td>
+      <td>${x.unsub_at ? '<span class="b off">Unsubscribed</span>' : '<span class="b live">On the List</span>'}</td>
+      <td>${x.uid ? `<a href="/admin/users#user?id=${x.uid}">${esc([x.first, x.last].filter(Boolean).join(' ') || 'Trader')}</a>${x.pack_at ? '<div class="hint">Pack given</div>' : ''}` : '<span class="hint">No account yet</span>'}</td>
+      <td class="nw">${x.used_order ? `<span class="mono">${esc(x.used_order)}</span><div class="hint">${money(x.used_total)}</div>` : '—'}</td>
+      <td class="r">${x.unsub_at ? '' : `<button class="pill sm" data-act="mlUnsub" data-id="${x.id}">Unsubscribe</button>`}</td></tr>`).join('');
+    const tiles = [['On the List', num(T.subscribed), `${num(T.total)} in all`], ['Joined This Week', num(T.week), 'Last 7 days'], ['From the Popup', num(T.popup), 'With the welcome offer'], ['Made an Account', num(T.accounts), T.subscribed ? Math.round(T.accounts / Math.max(1, T.total) * 100) + '% of everyone' : '—'], ['Used Their Code', num(T.used), money(T.revenue) + ' in orders'], ['Packs Given', num(T.packs), 'After confirming their email']];
+    return `<div class="ph"><div><h1>Email List</h1><p>People who joined from the home page popup or the footer. The popup's welcome offer is set here. Everyone can unsubscribe from any email.</p></div></div>
+      <div class="tiles t6">${tiles.map(([l, v, s2]) => `<div class="tile"><span>${l}</span><b>${v}</b><small>${s2}</small></div>`).join('')}</div>
+      <div class="card"><div class="ch"><h3>Welcome Offer and Popup</h3><div class="r"><label class="chk" style="margin:0"><input type="checkbox" data-bind="ml.on" ${W.on ? 'checked' : ''} ${adm ? '' : 'disabled'}> Show the popup on the home page</label></div></div><div class="cb">
+        <p class="hint" style="margin:0 0 14px">First-time visitors who aren't logged in see it once, after the delay or when they scroll halfway down. Joining gives a one-time code for their first evaluation (shown in the popup and emailed) and the pack once they create an account with the same email and confirm it.${adm ? '' : ' Only an admin can change these.'}</p>
+        <div class="fg3" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">${fld('pct', 'Discount on First Evaluation (%)', 'number', 'min="0" max="50" step="1"')}
+          <div class="fl"><label for="ml-pack">Free Pack on Sign-Up</label><select id="ml-pack" data-bind="ml.pack" ${adm ? '' : 'disabled'}><option value="">No Pack</option>${packs.map((p) => `<option value="${esc(p.id)}" ${W.pack === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+          ${fld('days', 'Code Lasts (Days)', 'number', 'min="1" max="365"')}${fld('delay', 'Show After (Seconds)', 'number', 'min="0" max="120"')}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px">${fld('title', 'Headline', 'text', 'maxlength="80"')}${fld('button', 'Button', 'text', 'maxlength="30"')}</div>
+        <div class="fl" style="margin-top:12px"><label for="ml-text">Text</label><textarea id="ml-text" rows="2" maxlength="240" data-bind="ml.text" style="width:100%" ${adm ? '' : 'disabled'}>${esc(W.text)}</textarea><div class="hint" style="margin-top:6px">{pct} and {pack} fill in the discount and the pack's name.</div></div>
+        ${ML.msg ? `<p class="hint" role="status" style="margin:10px 0 0">${esc(ML.msg)}</p>` : ''}
+        <div style="display:flex;gap:10px;margin-top:14px"><button class="pill" data-act="mlPreview">Preview Popup</button>${adm ? `<button class="pill pri" data-act="mlSave" ${ML.busy ? 'disabled' : ''}>${ML.busy ? 'Saving…' : 'Save Offer'}</button>` : ''}</div></div></div>
+      <div class="card"><div class="ch lgf"><div class="seg">${[['all', 'Everyone'], ['sub', 'On the List'], ['unsub', 'Unsubscribed'], ['acct', 'Has an Account'], ['used', 'Used the Code']].map(([k, l]) => `<button class="${ML.f === k ? 'on' : ''}" data-act="mlF" data-k="${k}">${l}</button>`).join('')}</div>
+        <input type="search" placeholder="Search Email or Code" value="${esc(ML.q)}" data-live="ml.q" data-key="mlq" aria-label="Search the list">${adm ? '<a class="pill sm" href="/api/admin/maillist.csv" download>Export CSV</a>' : ''}</div>
+        <div class="tsc"><table class="t"><thead><tr><th>Email</th><th>Joined</th><th>From</th><th>Welcome Code</th><th>Status</th><th>Account</th><th>Code Used On</th><th></th></tr></thead><tbody>${st.rows ? rows || '<tr><td colspan="8" class="empty">Nobody here yet.</td></tr>' : '<tr><td colspan="8" class="empty">Loading…</td></tr>'}</tbody></table></div>${F.pager('em.list')}</div>
+      <p class="hint">The welcome email is in Newsletters and Sales › Email List Welcome. Unsubscribing here also turns off marketing emails for their account, if they have one.</p>`;
+  }
   function vSupp() {
     const c = (k) => S.supp.filter((x) => x.k === k).length;
     return `<div class="ph"><div><h1>Suppression List</h1><p>Addresses that won't get some or all emails. Bounces and spam reports are added automatically.</p></div></div>
@@ -316,7 +350,7 @@ function startEmails(root) {
   const toast = (t) => { S.toast = t; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = ''; render(); }, 2400); };
   function render() {
     const T = totals(); const m = root.querySelector('.main'); const st = m ? m.scrollTop : 0; const pb = root.querySelector('.ep-b'); const pst = pb ? pb.scrollTop : 0;
-    const views = { flow: vFlow, logs: vLogs, domain: vDomain, rules: vRules, brand: vBrand, supp: vSupp };
+    const views = { flow: vFlow, list: vList, logs: vLogs, domain: vDomain, rules: vRules, brand: vBrand, supp: vSupp };
     const isFlow = S.view === 'flow';
     root.innerHTML = `<div class="tb"><a class="pill bk" href="AdminHome.dc.html" aria-label="Back to Admin">←<span class="lg"> Back to Admin</span></a><span class="tb-t">Emails</span>
       <div class="tb-mid hm"><div class="tb-stats"><div><span>Sent Today</span><b>${num(T.today)}</b></div><div><span>7 Days</span><b>${num(T.week)}</b></div><div><span>30 Days</span><b>${num(T.sent)}</b></div><div><span>Opened</span><b>${pct(T.open, T.sent)}</b></div><div><span>Clicked</span><b>${pct(T.click, T.sent)}</b></div><div><span>Failed</span><b class="${T.failed ? 'bad' : ''}">${T.failed}</b></div></div></div>
@@ -338,6 +372,11 @@ function startEmails(root) {
     const a = el.dataset.act, id = el.dataset.id, k = el.dataset.k, i = +el.dataset.i; const e = cur();
     switch (a) {
       case 'go': S.view = el.dataset.v; S.logs.row = null; S.panel = false; break;
+      case 'mlF': ML.f = k; break;
+      case 'mlUnsub': F.api('/maillist/' + id + '/unsubscribe', {}).then(() => { toast('Unsubscribed'); F.pageState('em.list').sig = null; mlLoad(); }).catch((x) => toast(x.message)); return;
+      case 'mlPreview': { const p = (ML.sum.packs || []).find((x) => x.id === ML.set.pack); const fill = (t) => String(t || '').replace(/\{pct\}/g, String(+ML.set.pct)).replace(/\{pack\}/g, p ? p.name : 'pack'); if (window.FSWELCOME) window.FSWELCOME.show({ pct: +ML.set.pct, title: fill(ML.set.title), text: fill(ML.set.text), button: ML.set.button, pack: p ? { id: p.id, name: p.name } : null }, { preview: true }); else toast('The preview could not load. Refresh the page.'); return; }
+      case 'mlSave': ML.busy = true; ML.msg = ''; render(); F.api('/maillist/settings', { on: ML.set.on, pct: +ML.set.pct, pack: ML.set.pack, days: +ML.set.days, delay: +ML.set.delay, title: ML.set.title, text: ML.set.text, button: ML.set.button }, 'PUT')
+        .then((o) => { ML.busy = false; ML.set = Object.assign({}, o); ML.msg = 'Saved. The home page uses the new offer from the next visit.'; toast('Welcome offer saved'); }).catch((x) => { ML.busy = false; ML.msg = x.message; render(); }); return;
       case 'flow': { S.panel = false; if (S.view === 'flow' && S.flow === id) S.open[id] = !S.open[id]; else { S.open = { [id]: true }; S.flow = id; S.view = 'flow'; const first = emailsIn(FLOWS.find((f) => f.id === id))[0]; if (first) { S.sel = first.id; S.who.row = -1; } } break; }
       case 'pick': { const f = flowOf(id); S.view = 'flow'; if (S.flow !== f.id) S.open = {}; S.flow = f.id; S.open[f.id] = true; S.sel = id; S.panel = true; S.who.row = -1; if (S.edit && S.edit.id !== id) S.edit = null; if (S.tab === 'edit' && !E[id].custom) S.tab = S.tab; break; }
       case 'closePanel': S.panel = false; break;
@@ -381,6 +420,7 @@ function startEmails(root) {
     if (o === 'ef') { const f = startEdit(cur()); f[k] = k === 'b' ? el.value.split(/\n\s*\n/) : el.value; }
     else if (o === 'who') { S.who.q = el.value; S.who.row = -1; }
     else if (o === 'logs') S.logs.q = el.value;
+    else if (o === 'ml') ML.q = el.value;
     else if (o === 'brand') S.brand[k] = el.value;
     S.focus = { k: el.dataset.key, s: el.selectionStart };
     render();
@@ -391,6 +431,7 @@ function startEmails(root) {
     const b = el.dataset.bind; if (!b) return; const [o, k] = b.split('.');
     if (o === 'ef') startEdit(cur())[k] = el.value;
     else if (o === 'logs') S.logs[k] = el.value;
+    else if (o === 'ml') { ML.set[k] = el.type === 'checkbox' ? el.checked : el.value; ML.msg = ''; }
     else if (o === 'rules') S.rules[k] = el.type === 'checkbox' ? el.checked : el.value;
     render();
   });

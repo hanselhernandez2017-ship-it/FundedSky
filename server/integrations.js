@@ -111,10 +111,19 @@ function sumsubSign(c, method, path, body) {
   const sig = crypto.createHmac('sha256', c.secretKey).update(ts + method.toUpperCase() + path + (body || '')).digest('hex');
   return { 'X-App-Token': c.appToken, 'X-App-Access-Ts': ts, 'X-App-Access-Sig': sig, 'Content-Type': 'application/json', Accept: 'application/json' };
 }
+// SUMSUB_BASE: a stand-in Sumsub for tests on a laptop only (never set in production)
+const SUMSUB_BASE = process.env.NODE_ENV !== 'production' && process.env.SUMSUB_BASE ? process.env.SUMSUB_BASE : 'https://api.sumsub.com';
 async function sumsub(c, method, path, obj) {
   const body = obj ? JSON.stringify(obj) : '';
-  const r = await fetch('https://api.sumsub.com' + path, { method, headers: sumsubSign(c, method, path, body), body: body || undefined, signal: T() });
+  const r = await fetch(SUMSUB_BASE + path, { method, headers: sumsubSign(c, method, path, body), body: body || undefined, signal: T() });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.description || j.message || 'Sumsub error ' + r.status); return j;
+}
+// A file from Sumsub (a document photo or selfie): the bytes and their type, never parsed as JSON
+async function sumsubFile(c, path) {
+  const h = sumsubSign(c, 'GET', path, ''); delete h['Content-Type']; h.Accept = '*/*';
+  const r = await fetch(SUMSUB_BASE + path, { headers: h, signal: T() });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); const e = new Error(j.description || 'Sumsub error ' + r.status); e.status = r.status; throw e; }
+  return { buf: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type') || 'image/jpeg' };
 }
 let riseClient = null, riseFor = '';
 async function rise(c) {
@@ -227,4 +236,4 @@ async function alert(kind, text, data) {
 }
 async function announce(text) { try { const d = await cfg('discord'); if (d && d.webhookUrl) fetch(d.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text }), signal: T(8000) }).catch(() => {}); } catch (e) { /* ignore */ } }
 
-module.exports = { seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };
+module.exports = { seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };

@@ -569,3 +569,15 @@ button.tile span{font-size:12.5px;color:var(--mu)}button.tile b{display:block;fo
 .ck2.n i{background:var(--p3);color:var(--mu)}
 /* Profile tabs wrap onto a second row on wide screens instead of running off the edge */
 @media (min-width:901px){.subt.ptabs{flex-wrap:wrap;overflow:visible}.subt.ptabs button{padding:0 11px}}
+
+/* identity document photos from Sumsub (Identity tab) */
+.fsbo .kdocs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:0 0 4px}
+.fsbo .kdoc{all:unset;box-sizing:border-box;display:flex;flex-direction:column;border:1px solid var(--ln);border-radius:10px;overflow:hidden;cursor:pointer;background:var(--p2,var(--p1))}
+.fsbo .kdoc:hover{border-color:var(--sky,#7CC4FF)}.fsbo .kdoc:focus-visible{outline:2px solid var(--sky,#7CC4FF);outline-offset:2px}.fsbo .kdoc.old{opacity:.6}
+.fsbo .kdoc .kth{display:block;aspect-ratio:4/3;background:#0B0B0E;overflow:hidden}.fsbo .kdoc .kth img{width:100%;height:100%;object-fit:cover;display:block}
+.fsbo .kdoc .kl{display:flex;flex-direction:column;gap:3px;padding:8px 10px 10px}.fsbo .kdoc .kl b{font-size:13px}.fsbo .kdoc .kl small{font-size:11.5px;color:var(--mu)}.fsbo .kdoc .kl .b{align-self:flex-start;margin-top:2px}
+.fsbo .kim-bg{position:fixed;inset:0;background:rgba(4,6,10,.72);z-index:90}
+.fsbo .kim{position:fixed;inset:4vh 4vw;z-index:91;display:flex;flex-direction:column;background:var(--p1);border:1px solid var(--ln);border-radius:14px;overflow:hidden}
+.fsbo .kim-h{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--ln)}.fsbo .kim-h a{margin-left:auto}
+.fsbo .kim-b{flex:1;min-height:0;display:grid;place-items:center;padding:16px;background:#0B0B0E}.fsbo .kim-b img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
+.fsbo .kdoc .b.err{background:var(--not);color:var(--no)}

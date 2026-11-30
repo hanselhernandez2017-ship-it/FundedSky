@@ -51,7 +51,7 @@
  "emails": {
   "boot": "window.__EM = await fetch('/api/admin/emails', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null); startEmails(root); startGlobal(root, 'em');",
   "links": [
-   "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
+   "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">", "<script>window.FSWELCOME_PREVIEW=1</script><script src=\"/static/packart.js\"></script><script src=\"/static/welcome.js\"></script>"
   ],
   "title": "FundedSky admin: emails"
  },

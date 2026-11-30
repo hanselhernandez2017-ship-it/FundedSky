@@ -261,6 +261,8 @@ async function codeProblems(c, o) {
       if (pr.total && (await c.one("SELECT count(*)::int n FROM orders WHERE upper(promo)=$1 AND status='paid' AND id<>$2", [pr.code, o.id])).n >= pr.total) why.push(`Promo code ${pr.code} was fully used before this payment finished`);
       if (pr.perTrader && (await c.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND upper(promo)=$2 AND status='paid' AND id<>$3", [o.user_id, pr.code, o.id])).n >= pr.perTrader) why.push(`Promo code ${pr.code} was already used by this trader`);
       if (pr.first && others > 0) why.push(`Promo code ${pr.code} is for a first order, and this trader already has a paid order`); }
+    // an email-list welcome code works once in all (server/maillist.js)
+    else if (/^WELCOME-/.test(upc(o.promo)) && (await c.one("SELECT count(*)::int n FROM orders WHERE upper(promo)=$1 AND status IN ('paid','refunded') AND id<>$2", [upc(o.promo), o.id])).n) why.push(`Welcome code ${upc(o.promo)} was used on another order before this payment finished`);
   }
   if ((meta.firstOnly || legacyFirst(o)) && others > 0 && !why.some((x) => /first order/.test(x))) why.push('A first-order discount was on this order, and this trader already has a paid order');
   if (meta.coupon) {
