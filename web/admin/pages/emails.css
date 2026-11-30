@@ -331,7 +331,7 @@ button.tile span{font-size:12.5px;color:var(--mu)}button.tile b{display:block;fo
 .em{background:#0B0B0D;border:1px solid var(--ln);border-radius:12px;color:#F4F2F1;overflow:hidden;text-align:left}
 .em-top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:22px 26px 10px}
 .em-logo{font-weight:700;font-size:19px;letter-spacing:-.045em;line-height:1;display:inline-flex;align-items:center;gap:6px;color:#F4F2F1}
-.em-logo i{font-style:normal;background:#7CC4FF;color:#08080A;font-weight:600;font-size:13px;letter-spacing:-.01em;padding:2px 6px 3px;border-radius:4px;line-height:1}
+.em-logo i{font-style:normal;background:#7CC4FF;color:#08080A;font-weight:650;font-size:1em;padding:.08em .28em .14em;border-radius:.26em;letter-spacing:-.03em;line-height:1}
 .em-lab{font-size:12.5px;color:var(--mu)}
 .em-b{padding:16px 26px 28px}
 .em-eb{font-size:13px;color:var(--mu);margin-bottom:8px}

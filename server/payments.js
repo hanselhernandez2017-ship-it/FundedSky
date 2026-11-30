@@ -755,7 +755,7 @@ function receiptHtml({ o, u, co, staff }) {
 .bar a:focus-visible,.bar button:focus-visible{outline:2px solid #1C84DE;outline-offset:2px}
 .doc{background:#fff;border:1px solid #E3E5E9;border-radius:16px;box-shadow:0 1px 2px rgba(16,18,22,.04),0 12px 32px -18px rgba(16,18,22,.18);overflow:hidden}
 .hd{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:26px 36px;border-bottom:1px solid #EDEEF1}
-.wm{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:21px;letter-spacing:-.03em;color:#111316}.wm i{font-style:normal;font-size:13px;font-weight:600;letter-spacing:0;background:#7CC4FF;color:#06121F;border-radius:5px;padding:2px 7px}
+.wm{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:21px;letter-spacing:-.03em;color:#111316}.wm i{font-style:normal;font-size:1em;font-weight:650;background:#7CC4FF;color:#08080A;padding:.08em .28em .14em;border-radius:.26em;letter-spacing:-.03em;line-height:1}
 .hd .dt{text-align:right;font-size:13px;color:#5E636C}.hd .dt b{display:block;font-size:15px;font-weight:600;color:#111316}
 .hero{padding:30px 36px 26px}.hero .row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.hero h1{margin:0;font-size:44px;line-height:1.05;font-weight:700;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
 .hero p{margin:10px 0 0;color:#3C4047;max-width:56ch}

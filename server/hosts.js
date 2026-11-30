@@ -79,7 +79,8 @@ function route(req, res, next) {
   { const h = hostOf(req); const apex = h.replace(/^www\./, '');
     if (h !== apex && (apex === 'fundedsky.com' || apex === base) && (req.method === 'GET' || req.method === 'HEAD') && !PASS.test(req.path)) return res.redirect(301, 'https://' + apex + req.originalUrl); }
   // /home is the public home page from any subdomain (the logo on checkout pages, where / is the checkout itself)
-  if (req.path === '/home' && (req.method === 'GET' || req.method === 'HEAD')) return res.redirect(302, base ? urlFor('root', '/', base) : '/');
+  // (not on admin.<base>, where /home is the back office's own home board)
+  if (req.path === '/home' && (req.method === 'GET' || req.method === 'HEAD') && !(base && kindOf(hostOf(req), base) === 'admin')) return res.redirect(302, base ? urlFor('root', '/', base) : '/');
   if (!base) return next();
   const kind = kindOf(hostOf(req), base); if (!kind) return next();
   const q = req.url.indexOf('?') >= 0 ? req.url.slice(req.url.indexOf('?')) : '';

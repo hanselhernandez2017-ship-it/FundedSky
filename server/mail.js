@@ -89,7 +89,7 @@ ${e.n2 ? `<p class="x-mu" style="margin:18px 0 0;font-size:13px;line-height:1.55
 </td></tr></table>
 </td></tr>
 <tr><td align="center" class="x-mu" style="padding:26px 12px 0;font-size:12px;line-height:1.6;color:${C.mu}">
-<div style="margin-bottom:12px"><span class="x-soft" style="font-weight:700;font-size:15px;letter-spacing:-.045em;color:${C.soft}">fundedsky</span> <span style="background:#7CC4FF;color:#08080A;font-weight:600;font-size:10.5px;padding:1px 5px 2px;border-radius:3px">futures</span></div>
+<div style="margin-bottom:12px"><span class="x-soft" style="font-weight:700;font-size:15px;letter-spacing:-.045em;color:${C.soft}">fundedsky</span> <span style="background:#7CC4FF;color:#08080A;font-weight:650;font-size:15px;letter-spacing:-.45px;padding:1px 4px 2px;border-radius:4px;line-height:1">futures</span></div>
 <div style="margin-bottom:10px">${flink(base + '/app', 'Dashboard')} &nbsp;·&nbsp; ${flink(base + '/rules', 'Rules')} &nbsp;·&nbsp; ${flink(base + '/faq', 'FAQ')} &nbsp;·&nbsp; ${flink('mailto:' + support, 'Support')}</div>
 <div style="margin-bottom:6px">${e.mk ? `You're getting this because you opted in to offers. <a href="${esc(vars.unsub || '')}" class="x-mu" style="color:${C.mu}">Unsubscribe</a>${vars.prefs ? ` · <a href="${esc(vars.prefs)}" class="x-mu" style="color:${C.mu}">Email preferences</a>` : ''}` : "You're getting this because you have a FundedSky account. Account emails can't be turned off."}</div>
 <div style="margin-bottom:6px">${[brand.name || 'FundedSky', brand.address].filter((x) => x && !/^\[/.test(x)).map(esc).join(' · ')}</div><div>${esc(brand.legal)}</div>

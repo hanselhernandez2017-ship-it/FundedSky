@@ -643,3 +643,8 @@
 .fsbo .afs-agree input[type=checkbox]{border-color:#3A3A40;background:#08080A}.fsbo.light .afs-agree input[type=checkbox]:not(:checked){border-color:#C9CDD4;background:#fff}
 .fsbo .afs-agree input[type=checkbox]:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){.fsbo .afs-agree input[type=checkbox],.fsbo .afs-agree input[type=checkbox]::before{transition:none}}
+
+/* logo: the futures badge is set at the wordmark's own size in a box as tall as the wordmark (Tradeify-style proportions, FundedSky colours) */
+.fsbo .logo i{font-size:21px;padding:.08em .28em .14em;border-radius:.26em;letter-spacing:-.03em;font-weight:650;line-height:1}
+.fsbo .mtop .logo i{font-size:19px}
+.fsbo .cert .cp .lg i{background:#7CC4FF;color:#08080A;font-weight:650;font-size:1em;padding:.08em .28em .14em;border-radius:.26em;letter-spacing:-.03em;margin-left:.3em}
