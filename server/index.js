@@ -426,6 +426,9 @@ app.get('/', safe(async (req, res) => {
 }));
 // The Packs page: what is in each pack, the odds, the free packs with multi-account orders and the cards (Back Office › Packs).
 // It goes away with the packs switch, like everything else about packs.
+// Public competitions page (switched off with the competitions flag, like /leaderboard)
+app.get('/competitions', safe(async (req, res) => { const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; if (fl.competitions === false) return res.redirect('/'); await require('./landing').page(req, res, publicCatalog, req.user || null, 'competitions.html'); }));
+app.get('/affiliates', safe(async (req, res) => { const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; if (fl.affiliates === false) return res.redirect('/'); await require('./landing').page(req, res, publicCatalog, req.user || null, 'affiliates.html'); }));
 app.get('/packs', safe(async (req, res) => { if (!(await require('./packs').enabled())) return res.redirect('/'); await require('./landing').page(req, res, publicCatalog, req.user || null, 'packs.html'); }));
 const themed = (f) => (req, res) => { const lt = /(?:^|;\s*)fs_theme=light/.test(req.headers.cookie || ''); const ff = typeof f === 'function' ? f(req) : f; res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', 'private, no-cache'); sendDist(res, lt ? ff.replace('.html', '-light.html') : ff); };
 app.get('/checkout', themed('checkout.html'));

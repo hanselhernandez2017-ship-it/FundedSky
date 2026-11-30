@@ -69,7 +69,7 @@
     let ticks = ''; for (let i = 0; i < 72; i++) ticks += `<path d="M0-71V-${i % 6 ? 67 : 64}" transform="rotate(${i * 5})"/>`;
     return `<svg viewBox="-110 -110 220 220" aria-hidden="true"><defs><linearGradient id="${u}a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a1}"/><stop offset="1" stop-color="${a2}"/></linearGradient><radialGradient id="${u}b" cx=".35" cy=".3" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".45" stop-color="${a1}"/><stop offset="1" stop-color="${a2}"/></radialGradient><path id="${u}p" d="M0 56a56 56 0 1 1 .01 0z"/></defs>
 <path d="M-34 60l-18 46 22-8 12 20 14-52zM34 60l18 46-22-8-12 20-14-52z" fill="url(#${u}a)" opacity=".85"/><g fill="url(#${u}a)">${teeth}</g><circle r="87" fill="url(#${u}a)"/><circle r="80" fill="#0B0D12"/><circle r="76" fill="none" stroke="url(#${u}a)" stroke-width="1.2"/><g stroke="${a1}" stroke-opacity=".55" stroke-width="1">${ticks}</g>
-<text font-family="'Mona Sans',system-ui,sans-serif" font-size="7.6" font-weight="700" fill="${a1}"><textPath href="#${u}p" startOffset="0" textLength="350" lengthAdjust="spacing">FUNDED SKY ✦ VERIFIED RESULT ✦ SIMULATED TRADING ✦</textPath></text>
+<text font-family="'Mona Sans',system-ui,sans-serif" font-size="7.6" font-weight="700" fill="${a1}"><textPath href="#${u}p" startOffset="0" textLength="350" lengthAdjust="spacing">FUNDEDSKY ✦ VERIFIED RESULT ✦ SIMULATED TRADING ✦</textPath></text>
 <circle r="44" fill="url(#${u}b)"/><circle r="44" fill="none" stroke="#fff" stroke-opacity=".5"/><g transform="scale(1.35)">${ICON[k]}</g></svg>`;
   }
   let n = 0;
