@@ -188,14 +188,37 @@ async function apply(user, b, core) {
   if (mine && mine.status !== 'declined') bad('You are already an affiliate.');
   if (s.affApplied) bad('Your application is already with our team. We reply within 3 business days.');
   const decl = (mine && mine.at) || s.affDeclined; if (decl) { const again = new Date(decl).getTime() + REAPPLY_DAYS * 86400000; if (again > Date.now()) bad(`You can apply again from ${dateOf(again)}.`); }
-  const where = clean(b.where, 200); const aud = clean(b.audience, 500);
-  if (where.length < 4) bad('Add a link to your channel, page or community.'); if (aud.length < 20) bad('Tell us about your audience in a sentence or two (at least 20 characters).');
-  await db.q('UPDATE users SET settings = (settings - \'affDeclined\') || $2 WHERE id=$1', [user.id, JSON.stringify({ affApplied: true, affAt: new Date().toISOString(), affWhere: where, affAudience: aud })]);
+  // The application form: where they would share FundedSky (at least one channel), audience size, why they want to partner,
+  // a phone number for the partner team and agreement to the affiliate terms. Name and email come from the account.
+  const CH = { youtube: 'YouTube', instagram: 'Instagram', tiktok: 'TikTok', x: 'X', discord: 'Discord', website: 'Website', facebook: 'Facebook', other: 'Other' };
+  const ch = {}; Object.keys(CH).forEach((k) => { const v = clean((b.channels || {})[k], 200).trim(); if (v) ch[k] = v; });
+  if (b.where && !Object.keys(ch).length) ch.other = clean(b.where, 200).trim(); // the older form sent one link
+  const why = clean(b.why != null ? b.why : b.audience, 1500).trim();
+  const SIZES = ['Under 1K', '1K–10K', '10K–50K', '50K–250K', '250K+'];
+  const size = SIZES.includes(b.size) ? b.size : '';
+  const phone = clean(b.phone, 30).replace(/[^\d+()\-\s]/g, '').trim();
+  if (!Object.keys(ch).length) bad('Add at least one place you would share FundedSky: a channel, profile, server or website.');
+  const bad1 = Object.keys(ch).find((k) => k !== 'discord' && k !== 'other' && !/^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(ch[k]));
+  if (bad1) bad(`The ${CH[bad1]} link doesn't look right. Paste the full link, like youtube.com/@yourchannel.`);
+  if (b.size !== undefined && !size) bad('Pick about how many people follow you.');
+  if (why.length < (b.why != null ? 40 : 20)) bad('Tell us a bit more about why you want to partner with us (at least 40 characters).');
+  if (b.agree !== undefined && b.agree !== true) bad('Agree to the affiliate terms to send your application.');
+  const where = Object.keys(ch).map((k) => `${CH[k]}: ${ch[k]}`).join(' · ').slice(0, 600); const aud = why.slice(0, 1500);
+  // ticking the box accepts the current Affiliate Terms: kept with the account's other agreements, with the version agreed to
+  const termsV = b.agree === true ? ((await require('./legal').versions()).find((d) => d.key === 'affiliate') || {}).v || '1.0' : null;
+  const app = { channels: ch, size, why, phone, at: new Date().toISOString(), terms: termsV };
+  if (termsV) await db.q("UPDATE users SET agreements = COALESCE(agreements, '{}'::jsonb) || $2 WHERE id=$1", [user.id, JSON.stringify({ affiliate: app.at })]);
+  await db.q('UPDATE users SET settings = (settings - \'affDeclined\') || $2 WHERE id=$1', [user.id, JSON.stringify({ affApplied: true, affAt: app.at, affWhere: where, affAudience: aud, affApp: app })]);
+  if (phone && !user.phone) await db.q("UPDATE users SET phone=$2 WHERE id=$1 AND COALESCE(phone,'')=''", [user.id, phone]);
   let next = all.filter((x) => x.user !== user.id);
   if (mine) await putKv('list.affiliates', next); // an earlier decline leaves the list so the new application reaches staff
   // Rules and Fraud > Approve Applications Automatically
   if ((await settings()).autoApprove === true) { const code = await freeCode(`${user.first || ''}${user.last || ''}`, user.id); next = next.concat([{ user: user.id, code, status: 'active', tier: 'Bronze', since: new Date().toISOString(), where, auto: true }]); await saveList(next, core); await core.audit(null, 'affiliate.autoapprove', String(user.id), { code }); return { ok: true, approved: true, code }; }
-  return { ok: true };
+  await core.notify(null, user.id, 'Application received', 'Our partner team reviews every application within 3 business days. We email you as soon as there is a decision.', 'affiliates').catch(() => {});
+  // the branded "application received" email (Emails > Affiliates flow); approval sends affok, a decline its own note
+  const replyBy = (() => { let d = new Date(); let n = 0; while (n < 3) { d = new Date(d.getTime() + 86400000); if (![0, 6].includes(d.getUTCDay())) n++; } return dateOf(d.getTime()); })();
+  require('./mail').t('affapplied', user.id, { channels: Object.keys(ch).map((k) => CH[k]).join(', '), reply_by: replyBy, url: require('./auth').BASE() + '/app/affiliates' });
+  return { ok: true, at: app.at };
 }
 // ---- Pay All Due: worked out and checked here, never in the browser ----
 async function payAll(actor, core, dry) {

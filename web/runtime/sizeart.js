@@ -140,9 +140,10 @@
     s += `<rect x="${rimW}" y="${rimW}" width="${100 - 2 * rimW}" height="${100 - 2 * rimW}" rx="${ir}" fill="none" stroke="${th === 'light' ? '#000' : '#000'}" stroke-opacity="${th === 'light' ? 0.10 : 0.45}" stroke-width="${lod === 'sm' ? 1.2 : 0.8}"/>`;
     // number
     const cy = cap ? 44 : (plan ? 47 : 50);
-    s += number(L, { cx: 50, cy, F: lod === 'sm' ? 44 : lod === 'md' ? 40 : 36, maxW: lod === 'sm' ? 84 - 2 * rimW : lod === 'md' ? 78 - 2 * rimW : 74 - 2 * rimW, fill: `url(#${u}num)`, shadow: th === 'light' ? '#fff' : '#000', shOp: th === 'light' ? 0.9 : 0.5, sh: lod === 'sm' ? 1.6 : 1.4 });
+    if (o.glyph) s += glyphOf(o.glyph, `url(#${u}num)`, th === 'light' ? '#fff' : '#000', th === 'light' ? 0.9 : 0.5, P.face[1]);
+    else s += number(L, { cx: 50, cy, F: lod === 'sm' ? 44 : lod === 'md' ? 40 : 36, maxW: lod === 'sm' ? 84 - 2 * rimW : lod === 'md' ? 78 - 2 * rimW : 74 - 2 * rimW, fill: `url(#${u}num)`, shadow: th === 'light' ? '#fff' : '#000', shOp: th === 'light' ? 0.9 : 0.5, sh: lod === 'sm' ? 1.6 : 1.4 });
     // rank pips under the number (tier 1-5) from 56px
-    if (o.px >= 56) {
+    if (o.px >= 56 && !o.glyph) {
       const n = t.rank; const k = lod === 'lg' ? 1.7 : 2.3; const gap = k * 3.6; const y0 = cap ? 66 : 77; let p = '';
       for (let i = 0; i < n; i++) p += `<rect x="${50 + (i - (n - 1) / 2) * gap - k}" y="${y0 - k}" width="${2 * k}" height="${2 * k}" transform="rotate(45 ${50 + (i - (n - 1) / 2) * gap} ${y0})" fill="${P.acc}"/>`;
       s += p;
@@ -151,6 +152,36 @@
     if (lod === 'lg') s += star(80, 19, 0.55, th === 'light' ? P.acc : '#fff', 0.95);
     if (plan && !cap) { const r = o.px < 56 ? 14 : o.px < 80 ? 12 : 9.5; s += planMark(o.planKind, t, th, u, 100 - r - 1, 100 - r - 1, r); }
     return s;
+  }
+
+  // Order-kind glyphs on the same foil tile (Billing): a credits coin, a reset (circular arrows) and an activation fee (a bolt).
+  // Drawn in the tile's number gradient with the same soft shadow, so they sit with the size badges in both themes.
+  function glyphOf(k, fill, sh, shOp, cut) {
+    const st = (d, w) => `<path d="${d}" fill="none" stroke="${sh}" stroke-opacity="${shOp}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 1.6)"/><path d="${d}" fill="none" stroke="${fill}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    const fl = (d) => `<path d="${d}" fill="${sh}" fill-opacity="${shOp}" transform="translate(0 1.6)"/><path d="${d}" fill="${fill}"/>`;
+    // the credits coin of the trader app (a solid coin with the C cut out of it)
+    if (k === 'credits') return fl('M50 24a26 26 0 1 1 0 52a26 26 0 1 1 0-52z') + `<path d="M59.5 41.5a12.5 12.5 0 1 0 0 17" fill="none" stroke="${cut}" stroke-width="7" stroke-linecap="round"/>`;
+    // a refresh arrow: an open circle and a large head, so it reads as a reset (not a letter C) at 32px
+    if (k === 'reset') return st('M66.5 34A21.5 21.5 0 1 0 72 56', 8) + fl('M77 25L78 48.5L55 42Z');
+    if (k === 'activation') return fl('M55.5 20L31 54.5H47.5L43 80L69 43.5H52.5Z');
+    return '';
+  }
+  // kindBadge('credits' | 'reset' | 'activation', { px, theme, size, key, deco }): the foil tile with that glyph. With a size (resets and
+  // activation fees are for one account) the tile takes that size's colour; credits use the sky tile.
+  function kindBadge(kind, opt) {
+    const o = Object.assign({ px: 44, theme: 'dark', size: 0, key: '', deco: true, glow: true }, opt || {});
+    const k = ['credits', 'reset', 'activation'].includes(kind) ? kind : 'credits';
+    const px = Math.max(16, Math.round(+o.px || 44)); const t = o.size ? tier(o.size) : TIERS.find((x) => x.id === 'sky');
+    const lod = px < 40 ? 'sm' : px < 80 ? 'md' : 'lg'; const th = o.theme === 'light' ? 'light' : 'dark';
+    const u = 'fskb' + hash([k, toNumber(o.size || 0), px, th, o.key].join('|')) + '_';
+    const body = tileA(t, null, { px, lod, theme: th, glyph: k }, u);
+    const blur = (q) => Math.max(1, Math.round(px * q));
+    const flt = o.glow === false ? '' : th === 'light'
+      ? `filter:drop-shadow(0 ${Math.max(1, Math.round(px * 0.03))}px ${blur(0.05)}px rgba(16,18,22,.16)) drop-shadow(0 ${blur(0.08)}px ${blur(0.16)}px ${t.glow.replace(/[\d.]+\)$/, '.22)')});`
+      : `filter:drop-shadow(0 ${Math.max(1, Math.round(px * 0.03))}px ${blur(0.04)}px rgba(0,0,0,.55)) drop-shadow(0 0 ${blur(lod === 'sm' ? 0.12 : 0.18)}px ${t.glow});`;
+    const name = { credits: 'Credits', reset: 'Reset', activation: 'Activation fee' }[k];
+    const a11y = o.deco ? 'aria-hidden="true" focusable="false"' : `role="img" aria-label="${esc(name)}"`;
+    return `<svg class="fs-szb fs-kb fs-kb-${k}" data-th="${th}" data-kb="${esc([k, toNumber(o.size || 0), px, o.key || '', o.deco ? 1 : 0].join('|'))}" viewBox="0 0 100 100" width="${px}" height="${px}" ${a11y} style="display:block;flex:none;overflow:visible;${flt}">${body}</svg>`;
   }
 
   // Only direction A (foil tile) ships; the coin and crest studies were not chosen and are left out.
@@ -185,6 +216,11 @@
       const w = document.createElement('div'); w.innerHTML = sizeBadge(+size, { px: +px, plan, key, caption: cap === '1', deco: deco === '1', off: off === '1', glow: glow !== '0', theme: th });
       sv.replaceWith(w.firstChild);
     });
+    el.querySelectorAll('svg.fs-kb[data-kb]').forEach((sv) => {
+      if (sv.getAttribute('data-th') === th) return;
+      const [k, size, px, key, deco] = sv.getAttribute('data-kb').split('|');
+      const w = document.createElement('div'); w.innerHTML = kindBadge(k, { size: +size, px: +px, key, deco: deco === '1', theme: th }); sv.replaceWith(w.firstChild);
+    });
   }
   function follow(el) {
     if (!el || el.__fsszb || typeof MutationObserver === 'undefined') return; el.__fsszb = 1;
@@ -193,7 +229,7 @@
     new MutationObserver(() => { const now = th(); if (now !== last) { last = now; retheme(el, now); } }).observe(el, { attributes: true, attributeFilter: ['class'] });
   }
 
-  const api = { sizeBadge, retheme, follow, tier, label, toNumber, TIERS, PLAN };
+  const api = { sizeBadge, kindBadge, retheme, follow, tier, label, toNumber, TIERS, PLAN };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   root.FSSIZE = api;
   // design-template pages (web/pages/*.dc.html, rendered by dc.js): <dc-import name="SizeBadge" size="{{ s.size }}" px="40"></dc-import>.

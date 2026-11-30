@@ -121,7 +121,7 @@
 .fsbo .pm .h b{font-size:16px}
 .fsbo .pm small{font-size:12px;color:var(--mu)}
 .fsbo .pm.ok{border-color:rgba(95,211,155,.3)}
-.fsbo .shr{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.fsbo .shr{display:block;margin-top:22px;max-width:640px}.fsbo .shr-h{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--mu)}.fsbo .fs-sh{color:var(--hd,var(--tx))}.fsbo .fs-sh .fs-sho{color:var(--hd,var(--tx))}
 .fsbo .nxn{display:flex;flex-direction:column;gap:6px;padding:0 0 0 28px;border-left:2px solid var(--no)}
 .fsbo .nxn>b{font-size:22px;font-weight:600;letter-spacing:-.02em}
 .fsbo .nxn .cd{display:flex;gap:10px;margin:8px 0}

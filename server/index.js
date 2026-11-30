@@ -427,7 +427,10 @@ app.use((req, res, next) => {
   next();
 });
 app.get('/', safe(async (req, res) => {
-  if (req.query.ref) {
+  // Link previews (X, Facebook, WhatsApp, Telegram, Slack…) open a shared referral link to draw its card: they get the home page and
+  // its preview tags, and are not counted as clicks for the affiliate or given the referral cookie
+  if (req.query.ref && /bot|crawl|spider|preview|facebookexternalhit|facebot|whatsapp|telegram|slack|discord|linkedin|embedly|skype|headless/i.test(req.get('user-agent') || '')) { /* fall through to the home page */ }
+  else if (req.query.ref) {
     const code = clean(req.query.ref, 40); res.append('Set-Cookie', `fs_ref=${encodeURIComponent(code)}; Path=/; Max-Age=${30 * 86400}; SameSite=Lax`);
     const d = new Date().toISOString().slice(0, 10);
     // Clicks are counted under the code in capital letters, and never for the owner opening their own link

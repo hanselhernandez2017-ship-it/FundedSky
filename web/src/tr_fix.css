@@ -579,3 +579,35 @@
 /* top bar never wider than the window: the clock's progress bar steps aside below 1560px, and a long page title shortens with … */
 @media (max-width:1560px){.fsbo header.top .clk .tcb{display:none}}
 .fsbo header.top > h1{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Affiliate application (Affiliates page): grouped form, then the Under Review panel */
+.fsbo .afs-lead{margin:-4px 0 6px;max-width:640px}
+.fsbo .afs-grp{display:grid;grid-template-columns:240px minmax(0,1fr);gap:28px;padding:24px 0;border-top:1px solid var(--ln2)}
+.fsbo .afs-grp:first-of-type{margin-top:14px}
+.fsbo .afs-gh h4{margin:0 0 6px;font-size:14px;font-weight:600;color:var(--tx)}
+.fsbo .afs-gh p{margin:0;font-size:12.5px;line-height:1.5}
+.fsbo .afs-g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+.fsbo .afs-g2 .fl{margin-bottom:14px}
+.fsbo .afs-size select{max-width:320px}
+.fsbo .afs-size small{margin-top:2px}
+.fsbo .afs-form textarea{min-height:140px;resize:vertical}
+.fsbo .afs-agree{display:flex;gap:12px;align-items:flex-start;padding:20px 0;border-top:1px solid var(--ln2);font-size:13.5px;line-height:1.5;color:var(--t2);cursor:pointer;flex-wrap:wrap}
+.fsbo .afs-agree input{width:18px;height:18px;flex:none;margin:1px 0 0;accent-color:var(--sky);cursor:pointer}
+.fsbo .afs-agree span{flex:1;min-width:0}
+.fsbo .afs-agree a{color:var(--sky)}
+.fsbo .afs-agree .ferr{flex-basis:100%;margin-left:30px}
+.fsbo .afs-act{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.fsbo .afs-steps{list-style:none;margin:18px 0 6px;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.fsbo .afs-st{display:flex;gap:12px;align-items:flex-start;padding:16px;border:1px solid var(--ln);border-radius:12px;background:var(--p1)}
+.fsbo .afs-st b{display:block;font-size:14px;font-weight:600}
+.fsbo .afs-st small{display:block;margin-top:3px;font-size:12.5px;color:var(--mu)}
+.fsbo .afs-n{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:600;color:var(--mu);border:1.5px solid var(--ln)}
+.fsbo .afs-n svg{width:15px;height:15px}
+.fsbo .afs-st.done .afs-n{background:var(--ok);border-color:var(--ok);color:#08080A}
+.fsbo .afs-st.now{border-color:rgba(124,196,255,.45);background:var(--skyt)}
+.fsbo .afs-st.now .afs-n{border-color:var(--sky);color:var(--sky)}
+.fsbo .afs-sent{margin-top:22px;max-width:760px}
+.fsbo .afs-sent h4{margin:0 0 4px;font-size:14px;font-weight:600}
+.fsbo .afs-sent .kv>div>b{text-align:right;font-weight:500;overflow-wrap:anywhere}
+.fsbo .afs-why{white-space:pre-wrap;display:block;text-align:left;max-width:520px;margin-left:auto}
+@media (max-width:900px){.fsbo .afs-grp{grid-template-columns:minmax(0,1fr);gap:12px;padding:20px 0}}
+@media (max-width:640px){.fsbo .afs-g2{grid-template-columns:minmax(0,1fr)}.fsbo .afs-steps{grid-template-columns:minmax(0,1fr)}.fsbo .afs-sent .kv>div{flex-direction:column;gap:4px}.fsbo .afs-sent .kv>div>b,.fsbo .afs-why{text-align:left;margin-left:0}}

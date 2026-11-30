@@ -74,7 +74,11 @@ function apply(req, res, html) {
   if (!m) return html;
   let out = html;
   if (m.title) out = out.replace(/<title>[\s\S]*?<\/title>/i, '');
-  out = out.replace(/<meta\s+(name|property)="(description|robots|og:[a-z_:]+|twitter:[a-z_:]+)"[^>]*>/gi, '').replace(/<link\s+rel="canonical"[^>]*>/gi, '');
+  // A certificate page stays out of search results but keeps the preview tags it wrote (its own title, text and picture), so a
+  // shared certificate link shows a card on X, Facebook, LinkedIn, WhatsApp and Telegram
+  const own = status === 200 && /^\/cert\//.test(p);
+  if (own) out = out.replace(/<meta\s+name="robots"[^>]*>/gi, '');
+  else out = out.replace(/<meta\s+(name|property)="(description|robots|og:[a-z_:]+|twitter:[a-z_:]+)"[^>]*>/gi, '').replace(/<link\s+rel="canonical"[^>]*>/gi, '');
   const img = urlOf(req, '/static/og.png').replace(/^https?:\/\/(app|checkout|admin)\./, (x) => x.replace(/(app|checkout|admin)\./, ''));
   const tags = [];
   if (m.title) tags.push(`<title>${esc(m.title)}</title>`);

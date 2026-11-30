@@ -34,7 +34,7 @@ const out = (f, s) => { if (/\.html$/.test(f)) s = s.replace(/((?:src|href)="\/s
 .fsload{position:fixed;inset:0;display:grid;place-items:center;font:500 14px 'Mona Sans',system-ui;color:#9C9693}html[data-theme=light] .fsload{color:#5E636C}</style>${CERT_FONT}
 <script>(function(){var t='dark';try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')}catch(e){}document.documentElement.dataset.theme=t})();</script>`)}
 <body><div class="fsbo" id="fsbo"></div><div class="fsload" id="fsload">Loading your dashboard…</div>
-<script src="/static/pay.js"></script><script src="/static/morphdom.js"></script><script src="/static/packart.js"></script><script src="/static/cert.js"></script><script src="/static/sizeart.js"></script>
+<script src="/static/pay.js"></script><script src="/static/morphdom.js"></script><script src="/static/packart.js"></script><script src="/static/cert.js"></script><script src="/static/sizeart.js"></script><script src="/static/share.js"></script>
 <script>
 (function () {
   var t = 'dark'; try { t = fsCookieGet('fs_theme') || localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) {}
