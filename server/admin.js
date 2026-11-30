@@ -607,6 +607,9 @@ function router(h) {
   });
   r.post('/catalog/approve', approveDraft); r.post('/catalog/changes/:id/approve', approveDraft);
   // Identity document photos from Sumsub (server/flows.js): Support and Risk, with a reason; every list and every photo opened is logged
+  // Copies the legal name, date of birth, country and ID type Sumsub verified onto the trader (for checks done before this was automatic)
+  r.post('/users/:id/kyc-sync', h(async (req) => { need(req.user, 'support', 'risk'); const uid = parseInt(req.params.id, 10) || 0;
+    const o = await require('./flows').kycSync(uid); await core.audit(req.user.id, 'user.kyc.sync', String(uid), { fields: Object.keys(o).filter((k) => o[k]) }); return o; }));
   r.get('/users/:id/kyc-docs', h(async (req) => { need(req.user, 'support', 'risk'); const uid = parseInt(req.params.id, 10) || 0; const why = clean(req.query.reason, 120);
     if (!why) bad('Give a reason for viewing the documents.'); const o = await require('./flows').kycDocs(uid);
     await core.audit(req.user.id, 'user.documents.view', String(uid), { reason: why, images: o.items.length }); return o; }));

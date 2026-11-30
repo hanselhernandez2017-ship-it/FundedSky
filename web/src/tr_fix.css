@@ -622,5 +622,8 @@
 /* the search box stays compact so the clock keeps its session bar; the bar shows wherever the whole bar fits */
 @media (min-width:1361px){.fsbo .top .srch{flex:0 1 220px;min-width:150px;max-width:240px}}
 
-/* the top bar spans the full content width: the clock takes the slack, so the credits, bell and avatar sit at the right edge */
-.fsbo .top>.clk{margin-right:auto}
+/* top bar: title and search on the left; clock, credits, theme, bell and avatar on the right, evenly spaced, the clock always the same size.
+   The open space between search and clock absorbs longer page titles */
+.fsbo .top>.clk{margin-left:auto;margin-right:0;flex:none}
+@media (min-width:1361px){.fsbo .top .srch{flex:none;width:240px;min-width:0}}
+@media (max-width:1360px) and (min-width:941px){.fsbo .top .srch{margin-left:24px;margin-right:0}}

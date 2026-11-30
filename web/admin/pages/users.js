@@ -301,8 +301,14 @@ function startUsers(root) {
   }
   function kimgModal() { const u = u0(); if (!S.kimg || !u) return ''; const D = KD[u.uid]; const x = D && D.items && D.items.find((y) => y.id === S.kimg); if (!x) return '';
     return `<div class="kim-bg" data-act="kimgClose"></div><div class="kim" role="dialog" aria-modal="true" aria-label="${esc(x.type)}"><div class="kim-h"><b>${esc(x.type)}${x.side ? ' · ' + x.side : ''}</b><span class="hint">${esc(x.country)}</span><a class="pill sm" href="${kimgUrl(u, x.id)}" target="_blank" rel="noopener">Open in New Tab</a><button class="ic" data-act="kimgClose" aria-label="Close">✕</button></div><div class="kim-b"><img src="${kimgUrl(u, x.id)}" alt="${esc(x.type)}"></div></div>`; }
+  // A Sumsub check done before the details were copied automatically: fetch the legal name, date of birth and country once
+  const KSYNC = {};
+  function kycSyncOnce(u) { if (KSYNC[u.uid] || !u.uid) return; KSYNC[u.uid] = 'busy';
+    F.api('/users/' + u.uid + '/kyc-sync', {}, 'POST').then((j) => { KSYNC[u.uid] = 'done'; u.raw.kyc = Object.assign({}, u.raw.kyc || {}, Object.fromEntries(Object.entries(j).filter(([, v]) => v))); delete u.d; render(); })
+      .catch((e) => { KSYNC[u.uid] = e.message || 'failed'; render(); }); }
   function pIdentity(u, d) {
     const k = d.kyc;
+    if (k && k.prov && !(u.raw.kyc || {}).name && (u.kyc === 'verified' || u.kyc === 'pending')) kycSyncOnce(u);
     if (!k) return `<div class="card"><div class="cb"><div class="empty emp2"><b>${u.kyc === 'started' ? 'KYC Started but Not Finished' : 'KYC Not Started'}</b><p class="hint">${u.kyc === 'started' ? 'They opened the check with ' + PROV + ' 2 days ago and stopped at the selfie step.' : `KYC is asked for ${S.set.when === 'payout' ? 'before the first payout' : S.set.when === 'funded' ? 'before a funded account' : 'before the first purchase'}. This user has not reached that point.`}</p><div class="edact" style="justify-content:center"><button class="pill" data-act="kyc" data-k="nudge">Send KYC Reminder</button></div></div></div></div>`;
     const revealed = !!S.reveal['doc' + u.id];
     const ord = { f: 0, w: 1, '': 2, n: 3 }; const checks = k.checks.slice().sort((a, b) => ord[a.r] - ord[b.r]);

@@ -33,6 +33,7 @@ async function sumsubHook(req, res) {
   if (uid) {
     if (ev.type === 'applicantReviewed') {
       const ans = ev.reviewResult && ev.reviewResult.reviewAnswer;
+      if (ans === 'GREEN') kycSync(uid).catch((e) => console.error('kyc details', uid, e.message));
       if (ans === 'GREEN') { await db.q("UPDATE users SET kyc_status='verified', kyc = kyc || $2 WHERE id=$1", [uid, JSON.stringify({ provider: 'Sumsub', applicantId: ev.applicantId, at: new Date().toISOString() })]); require('./mail').t('kycok', uid, { url: require('./auth').BASE() + '/app#payouts' }); await core.notify(null, uid, 'Identity verified', 'You can now receive payouts.', 'settings?tab=identity'); }
       if (ans === 'RED') { const final = ev.reviewResult.reviewRejectType === 'FINAL'; await db.q('UPDATE users SET kyc_status=$2 WHERE id=$1', [uid, final ? 'rejected' : 'none']); require('./mail').t(final ? 'kycno' : 'kycmore', uid, { reason: String(ev.reviewResult.moderationComment || 'We could not match your details to a valid identity document.').slice(0, 200), url: require('./auth').BASE() + '/app#settings?tab=identity' }); await core.notify(null, uid, final ? 'We could not verify your identity' : 'Your identity check needs another look', (ev.reviewResult.moderationComment || 'Open Settings, Identity to try again.').slice(0, 200), 'settings?tab=identity'); I.alert('kyc', `:x: Identity check failed for user ${uid} (${final ? 'final' : 'retry allowed'})`); }
       if (ans === 'GREEN' || ans === 'RED') { const wu = await db.one('SELECT tid, email, kyc_status FROM users WHERE id=$1', [uid]); if (wu) require('./integrations').outHooks('kyc', `Identity check ${wu.kyc_status}`, { user: { id: wu.tid, email: wu.email }, status: wu.kyc_status, provider: 'Sumsub', answer: ans, at: new Date().toISOString() }); }
@@ -40,6 +41,26 @@ async function sumsubHook(req, res) {
     if (ev.type === 'applicantPending' || ev.type === 'applicantCreated') await db.q("UPDATE users SET kyc_status='submitted' WHERE id=$1 AND kyc_status<>'verified'", [uid]);
   }
   await pay.hookLog('sumsub', ev.type, true, ev.externalUserId); res.json({ ok: true });
+}
+
+// ---------- Identity details from Sumsub ----------
+// What Sumsub read from the ID (legal name, date of birth, country, document type, last 4 of the number) is copied onto the trader,
+// in the same shape the manual form saves, so the back office checks (name matches, over 18, country) work for Sumsub checks too.
+const ISO3 = Object.fromEntries('AFGAF AGOAO ALBAL ANDAD AREAE ARGAR ARMAM ATGAG AUSAU AUTAT AZEAZ BDIBI BELBE BENBJ BFABF BGDBD BGRBG BHRBH BHSBS BIHBA BLRBY BLZBZ BOLBO BRABR BRBBB BRNBN BTNBT BWABW CAFCF CANCA CHECH CHLCL CHNCN CIVCI CMRCM CODCD COGCG COLCO COMKM CPVCV CRICR CUBCU CYPCY CZECZ DEUDE DJIDJ DMADM DNKDK DOMDO DZADZ ECUEC EGYEG ERIER ESPES ESTEE ETHET FINFI FJIFJ FRAFR FSMFM GABGA GBRGB GEOGE GHAGH GINGN GMBGM GNBGW GNQGQ GRCGR GRDGD GTMGT GUYGY HKGHK HNDHN HRVHR HTIHT HUNHU IDNID INDIN IRLIE IRNIR IRQIQ ISLIS ISRIL ITAIT JAMJM JORJO JPNJP KAZKZ KENKE KGZKG KHMKH KIRKI KNAKN KORKR KWTKW LAOLA LBNLB LBRLR LBYLY LCALC LIELI LKALK LSOLS LTULT LUXLU LVALV MACMO MARMA MCOMC MDAMD MDGMG MDVMV MEXMX MHLMH MKDMK MLIML MLTMT MMRMM MNEME MNGMN MOZMZ MRTMR MUSMU MWIMW MYSMY NAMNA NERNE NGANG NICNI NLDNL NORNO NPLNP NRUNR NZLNZ OMNOM PAKPK PANPA PERPE PHLPH PLWPW PNGPG POLPL PRIPR PRKKP PRTPT PRYPY PSEPS QATQA ROURO RUSRU RWARW SAUSA SDNSD SENSN SGPSG SLBSB SLESL SLVSV SMRSM SOMSO SRBRS SSDSS STPST SURSR SVKSK SVNSI SWESE SWZSZ SYCSC SYRSY TCDTD TGOTG THATH TJKTJ TKMTM TLSTL TONTO TTOTT TUNTN TURTR TUVTV TWNTW TZATZ UGAUG UKRUA URYUY USAUS UZBUZ VATVA VCTVC VENVE VNMVN VUTVU WSMWS YEMYE ZAFZA ZMBZM ZWEZW XKXXK'.split(' ').map((x) => [x.slice(0, 3), x.slice(3)]));
+const countryName = (c) => { c = String(c || '').toUpperCase(); const a2 = c.length === 3 ? ISO3[c] : c; const row = require('./phone').DIAL.find((x) => x[1] === a2); return row ? row[0] : ''; };
+async function kycSync(uid) {
+  const { c, id } = await applicantOf(uid);
+  let j; try { j = await I.sumsub(c, 'GET', '/resources/applicants/' + id + '/one'); } catch (e) { bad(/permission|401|403|forbidden|unauthori/i.test(e.message) ? "Sumsub refused: the App Token can't read applicant data. Give it the permission View applicant's personal data." : 'Sumsub did not answer: ' + e.message, 502); }
+  const fx = j.fixedInfo || {}; const inf = j.info || {}; const docs = [].concat(inf.idDocs || []).filter((d) => d && d.idDocType && !/SELFIE|UTILITY|BANK/.test(d.idDocType));
+  const d0 = docs[0] || {}; const pick = (k) => inf[k] || fx[k] || d0[k] || '';
+  const name = [pick('firstName'), pick('middleName'), pick('lastName')].map((x) => String(x).trim()).filter(Boolean).join(' ').replace(/\s+/g, ' ');
+  const dob = /^\d{4}-\d{2}-\d{2}$/.test(pick('dob')) ? pick('dob') : '';
+  const country = countryName(pick('country') || d0.country);
+  const num = String(d0.number || '').replace(/\s/g, '');
+  const k = { provider: 'Sumsub', applicantId: id };
+  if (name) k.name = name; if (dob) k.dob = dob; if (country) k.country = country; if (d0.idDocType) k.idType = DOC_NAME[d0.idDocType] || d0.idDocType; if (num) k.idLast4 = num.slice(-4);
+  await db.q("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || $2::jsonb WHERE id=$1", [uid, JSON.stringify(k)]);
+  return { name: k.name || '', dob: k.dob || '', country: k.country || '', idType: k.idType || '', idLast4: k.idLast4 || '' };
 }
 
 // ---------- Identity documents in the back office ----------
@@ -181,4 +202,4 @@ async function riseHook(req, res) {
   } catch (e) { await pay.hookLog('rise', 'bad signature', false, e.message); res.status(400).send('bad signature'); }
 }
 
-module.exports = { taxRequired, sumsubToken, sumsubHook, kycDocs, kycImage, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };
+module.exports = { kycSync, taxRequired, sumsubToken, sumsubHook, kycDocs, kycImage, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };

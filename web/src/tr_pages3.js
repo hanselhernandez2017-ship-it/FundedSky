@@ -403,7 +403,10 @@
   // The top bar clock: the session bar shows only where the whole clock fits beside the page title; the search box shrinks to its icon first, then the session bar, the reset countdown and the words next to the status dot give way
   // (only the clock's own pieces count, never the hours panel it opens)
   function fitClock() { const t = root.querySelector('.top'); const k = t && t.querySelector('.clk'); if (!k) return; t.classList.remove('srchi', 'nobar', 'nores', 'nost');
-    const over = () => { const kids = [...k.children].filter((e) => e.offsetParent && /^(st|c|tcb|et|ckv)$/.test(e.className)); const last = kids[kids.length - 1]; return !!last && last.getBoundingClientRect().right > k.getBoundingClientRect().right + 1; };
+    // too tight when the bar's last item runs past its right padding, or the clock's own parts overflow it
+    const over = () => { const kids = [...t.children].filter((e) => e.offsetParent); const last = kids[kids.length - 1]; const tr = t.getBoundingClientRect().right - parseFloat(getComputedStyle(t).paddingRight || 0);
+      const ck = [...k.children].filter((e) => e.offsetParent && /^(st|c|tcb|et|ckv)$/.test(e.className)); const lc = ck[ck.length - 1];
+      return (!!last && last.getBoundingClientRect().right > tr + 1) || (!!lc && lc.getBoundingClientRect().right > k.getBoundingClientRect().right + 1); };
     for (const c of ['srchi', 'nobar', 'nores', 'nost']) { if (!over()) break; t.classList.add(c); } }
   addEventListener('resize', () => { cancelAnimationFrame(fitClock._r); fitClock._r = requestAnimationFrame(fitClock); });
   render(true); if (S.tab._sc) { delete S.tab._sc; setTimeout(toBody, 60); } // a ticket was just sent: show its thread
