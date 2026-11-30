@@ -14,7 +14,7 @@ const { rid } = require('./util');
 
 const DOMAIN = 'mock.fundedsky.test';
 const LIKE = '%@' + DOMAIN;
-const N_USERS = 5000;
+const N_USERS = 10219; // not a round number on purpose
 
 // ---- small deterministic random, so a re-seed looks the same ----
 let S = 20261129;
@@ -106,7 +106,7 @@ async function seed() {
   // 3. orders, accounts, trades and payouts
   console.log('[mock] creating accounts and trades'); let nTrades = 0, nAcc = 0, nPay = 0; const featured = []; const RATE = { Bronze: 10, Silver: 12, Gold: 15 };
   for (let ui = 0; ui < users.length; ui++) {
-    const u = users[ui]; const buys = wpick([[1, 70], [2, 20], [3, 10]]); let kyc = false;
+    const u = users[ui]; const buys = rnd() < 0.36 ? 0 : wpick([[1, 78], [2, 16], [3, 6]]); let kyc = false; /* about a third sign up and never buy */
     for (let b = 0; b < buys; b++) {
       const isInst = instant && rnd() < 0.12; const p = isInst ? instant : pick(evalPlans); const size = wpick([[25000, 25], [50000, 40], [100000, 22], [150000, 13]]);
       if (!p.sizes.find((z) => z.size === size)) continue; const price = priceOf(p.id, size); const bought = Math.min(now - DAY, u.at + (b * ri(5, 40) + ri(0, 3)) * DAY + ri(1, 8) * 36e5);
@@ -142,7 +142,7 @@ async function seed() {
       // payouts on a funded account in profit: reviewed in about 24 hours
       if (fundedAcc && fundedAcc.tr && fundedAcc.tr.last) { kyc = true; const start = Number(fundedAcc.start_bal); let profit = fundedAcc.tr.bal - start; let num = 0; let at = new Date(fundedAcc.tr.days[Math.min(fundedAcc.tr.days.length - 1, 4)].day + 'T21:00:00Z').getTime(); let paidSum = 0;
         while (profit > 300 && num < 3 && at < now - 12 * 36e5) { num++; const gross = r2(Math.min(profit * (0.5 + rnd() * 0.4), start * 0.05)); const split = num === 1 && p.id === 'prime' ? 100 : 90; const amount = r2(gross * split / 100);
-          const reqAt = at + ri(0, 10) * 36e5; const review = Math.max(5, Math.min(47, 24 + gauss() * 7)) * 36e5; const appAt = reqAt + review; const recent = appAt > now;
+          const reqAt = at + ri(0, 10) * 36e5; const review = Math.max(1.5, Math.min(20, 7 + gauss() * 3.2)) * 36e5; /* reviewed in about 7 hours */ const appAt = reqAt + review; const recent = appAt > now;
           const code = 'PO-' + (await db.one("SELECT nextval('seq_payout') n")).n;
           await db.q(`INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,status,note,requested_at,approved_at,paid_at)
             VALUES($1,$2,$3,$4,$5,$6,$7,'Rise',$8,$9,'',$10,$11,$12)`, [code, fundedAcc.id, u.id, num, gross, split, amount, pick(['USDC', 'Bank transfer', 'USDC']), recent ? 'requested' : 'paid', new Date(reqAt).toISOString(), recent ? null : new Date(appAt).toISOString(), recent ? null : new Date(appAt + ri(1, 4) * 36e5).toISOString()]);
@@ -151,7 +151,7 @@ async function seed() {
         if (num) await db.q('UPDATE accounts SET payout_count=$2, paid_total=$3, last_payout_at=now() - interval \'2 days\' WHERE id=$1', [fundedAcc.id, num, paidSum]); }
     }
     if (kyc) await db.q("UPDATE users SET kyc_status='verified' WHERE id=$1", [u.id]);
-    if (ui % 500 === 499) console.log(`[mock] ${ui + 1} traders, ${nAcc} accounts, ${nTrades} trades, ${nPay} payouts`);
+    if (ui % 1000 === 999) console.log(`[mock] ${ui + 1} traders, ${nAcc} accounts, ${nTrades} trades, ${nPay} payouts`);
   }
 
   // 4. affiliates in the program list, with tiers by sales and some commission already paid out
