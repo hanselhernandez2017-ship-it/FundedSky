@@ -155,7 +155,7 @@ a{color:#7CC4FF}.cp{max-width:1120px;margin:0 auto;padding:22px 24px 56px}.cp-to
 .cp-ver span{font-weight:500;color:#B9B4B1}.cp-ver .m{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-size:14.5px;overflow-wrap:anywhere}
 .cp-what{max-width:640px;margin:12px auto 0;text-align:center;color:#B9B4B1;font-size:15px;line-height:1.6}
 .cp-act{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin:26px 0 0}
-.cp-sh{max-width:680px;margin:30px auto 0;color:#EDEBE8}.cp-sh h2{margin:0 0 12px;font-size:14px;font-weight:600;color:#9C9693;text-align:center}.cp-sh .fs-sh{margin:0 auto}
+.cp-sh{max-width:560px;margin:34px auto 0;color:#EDEBE8}.cp-sh h2{margin:0 0 12px;font-size:14px;font-weight:600;color:#9C9693;text-align:center}.cp-sh .fs-sh{margin:0 auto}
 .cp-no{max-width:520px;margin:12vh auto 0;text-align:center}.cp-no h1{font-size:28px;letter-spacing:-.02em;margin:0 0 12px}.cp-no p{color:#B9B4B1;font-size:15.5px;line-height:1.6;margin:0 0 24px}.cp-no .m{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-size:13.5px;color:#9C9693;overflow-wrap:anywhere}
 .cp-foot{margin:44px auto 0;max-width:640px;text-align:center;color:#8F8985;font-size:12.5px;line-height:1.6}
 @media (max-width:600px){.cp{padding:16px 14px 40px}.cp-top{margin-bottom:18px}.cp-cert{min-width:0}.cp-ver{margin-top:24px;font-size:15px}.cp-act .cp-btn{flex:1 1 100%}.cp-top .cp-btn{min-height:40px;padding:0 14px;font-size:13.5px}}
@@ -194,7 +194,7 @@ async function page(req, res) {
 <h1 class="cp-ver">${OK_ICON}Verified by FundedSky<span class="m">${e(c.id)}</span><span>Issued ${e(c.date)}</span></h1>
 <p class="cp-what">FundedSky issued this certificate to ${e(c.d.name)} for a result on a simulated trading account. This page is the proof: if the certificate you were shown matches what you see here, it is real.</p>
 <div class="cp-act"><button class="cp-btn" type="button" id="cp-copy" data-url="${e(url)}">Copy Link</button><button class="cp-btn" type="button" id="cp-print">Save as PDF / Print</button><a class="cp-btn pri" href="/checkout">Start Your Evaluation</a></div>
-<div class="cp-sh"><h2>Share This Certificate</h2>${SH.render({ url, text: say, title: ttl + ' · FundedSky', subject: ttl + ' · FundedSky certificate', label: 'Share this certificate' })}</div>
+<div class="cp-sh"><h2>Share This Certificate</h2>${SH.sheet({ url, text: say, title: ttl + ' · FundedSky', subject: ttl + ' · FundedSky certificate', label: 'Share this certificate', noLink: true })}</div>
 <p class="cp-foot">Results are from simulated trading accounts. FundedSky pays performance rewards based on simulated results. Past results do not guarantee future results.</p></main>
 <script src="/static/share.js"></script><script>if(window.FSSHARE){FSSHARE.wake(document);FSSHARE.bind(document.body)}</script><script>(function(){var b=document.getElementById('cp-copy'),t;function done(ok){b.textContent=ok?'Link Copied':'Press Ctrl+C to Copy';clearTimeout(t);t=setTimeout(function(){b.textContent='Copy Link'},2400)}
 function old(u){var i=document.createElement('input');i.value=u;i.setAttribute('readonly','');i.style.cssText='position:fixed;opacity:0;left:0;top:0';document.body.appendChild(i);i.select();var ok=false;try{ok=document.execCommand('copy')}catch(e){}i.remove();return ok}

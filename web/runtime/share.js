@@ -6,9 +6,15 @@
   // white under-layer per mark: a circle (cx, cy, r) or a rect, so the cut-outs read white in both themes
   const UNDER = { facebook: '<circle cx="12" cy="12" r="11.4" fill="#fff"/>', telegram: '<circle cx="12" cy="12" r="10" fill="#fff"/>', whatsapp: '<circle cx="12" cy="12" r="9.6" fill="#fff"/>', reddit: '<circle cx="12" cy="12" r="11" fill="#fff"/>', linkedin: '<rect x="2" y="2" width="20" height="20" fill="#fff"/>' };
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const svg = (k) => { const b = B[k]; return '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">' + (UNDER[k] || '') + '<path fill="' + (k === 'x' ? 'currentColor' : b.c) + '" d="' + b.p + '"/></svg>'; };
-  const line = (d) => '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
-  const GLY = { email: line('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>'), copy: line('<path d="M10 13.5a4.5 4.5 0 0 0 6.4.4l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10.5a4.5 4.5 0 0 0-6.4-.4L5 12.7a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>'), more: line('<path d="M12 15V3.5"/><path d="m7.5 8 4.5-4.5L16.5 8"/><path d="M5 12.5v6A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5v-6"/>') };
+  // Each platform's button is its own app icon: the round marks (Facebook, Telegram, Reddit) fill the circle with their cut-outs
+  // white; WhatsApp, LinkedIn and X sit white on their brand colour. The platforms draw their icons this way.
+  const FULL = { facebook: 1, telegram: 1, reddit: 1 };
+  const BG = { x: '#000', whatsapp: '#25D366', linkedin: '#0A66C2' };
+  const svg = (k, px) => { const b = B[k]; px = px || 24; return '<svg viewBox="0 0 24 24" width="' + px + '" height="' + px + '" aria-hidden="true" focusable="false">' + (UNDER[k] || '') + '<path fill="' + (k === 'x' ? 'currentColor' : b.c) + '" d="' + b.p + '"/></svg>'; };
+  const mark = (k) => { if (FULL[k]) return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + UNDER[k] + '<path fill="' + B[k].c + '" d="' + B[k].p + '"/></svg>';
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="#fff" d="' + B[k].p + '"/></svg>'; };
+  const line = (d) => '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
+  const GLY = { email: line('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>'), copy: line('<path d="M10 13.5a4.5 4.5 0 0 0 6.4.4l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10.5a4.5 4.5 0 0 0-6.4-.4L5 12.7a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>'), more: line('<circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/>'), share: line('<path d="M12 15V3.5"/><path d="m7.5 8 4.5-4.5L16.5 8"/><path d="M5 12.5v6A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5v-6"/>') };
   const ORDER = ['x', 'facebook', 'linkedin', 'whatsapp', 'telegram', 'reddit', 'email'];
   const NAME = { x: 'X', facebook: 'Facebook', linkedin: 'LinkedIn', whatsapp: 'WhatsApp', telegram: 'Telegram', reddit: 'Reddit', email: 'Email' };
   // The address each platform's own share page takes. Facebook and LinkedIn read the title, text and picture from the shared page itself.
@@ -22,28 +28,49 @@
       case 'reddit': return 'https://www.reddit.com/submit?url=' + u + '&title=' + encodeURIComponent(o.title || o.text || '');
       case 'email': return 'mailto:?subject=' + encodeURIComponent(o.subject || o.title || '') + '&body=' + both;
     } return '#'; }
-  // o: { url, text, title, subject, only: [keys], label (aria label of the group), attrs: extra attributes on every option }
-  function render(o) { const ks = (o.only || ORDER).filter((k) => NAME[k]); const at = o.attrs || '';
-    const opt = (k) => '<a class="fs-sho fs-sho-' + k + '" data-share="' + k + '" href="' + esc(href(k, o)) + '"' + (k === 'email' ? '' : ' target="_blank" rel="noopener noreferrer"') + ' aria-label="Share on ' + NAME[k] + '"' + at + '><span class="fs-shi">' + (k === 'email' ? GLY.email : svg(k)) + '</span><span class="fs-shn">' + NAME[k] + '</span></a>';
-    // "More" opens the phone's own share sheet (Instagram, Messages, Discord, anything installed); it shows only where the browser has one
-    return '<div class="fs-sh" role="group" aria-label="' + esc(o.label || 'Share') + '" data-url="' + esc(o.url) + '" data-text="' + esc(o.text || '') + '" data-title="' + esc(o.title || '') + '">'
-      + '<button type="button" class="fs-sho fs-sho-copy" data-share="copy"' + at + '><span class="fs-shi">' + GLY.copy + '</span><span class="fs-shn">Copy Link</span></button>'
-      + '<button type="button" class="fs-sho fs-sho-more" data-share="more" hidden' + at + '><span class="fs-shi">' + GLY.more + '</span><span class="fs-shn">More</span></button>'
-      + ks.map(opt).join('') + '</div>'; }
-  const CSS = '.fs-sh{display:grid;grid-template-columns:repeat(auto-fit,minmax(52px,1fr));gap:6px;max-width:680px}'
-    + '.fs-sh .fs-sho,.fs-sh .fs-sho:hover,.fs-sh .fs-sho:visited{color:inherit;text-decoration:none}.fs-sh .fs-sho{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:7px;min-width:0;width:auto;height:auto;margin:0;padding:12px 1px 10px;box-shadow:none;border-radius:12px;border:1px solid color-mix(in srgb,currentColor 13%,transparent);background:color-mix(in srgb,currentColor 4%,transparent);color:inherit;font-family:inherit;font-size:11px;font-weight:500;line-height:1.2;letter-spacing:-.01em;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s}'
-    + '.fs-sho[hidden]{display:none}.fs-sho:hover{background:color-mix(in srgb,currentColor 9%,transparent);border-color:color-mix(in srgb,currentColor 24%,transparent)}.fs-sho:focus-visible{outline:2px solid #7CC4FF;outline-offset:2px}'
-    + '.fs-shi{display:grid;place-items:center;width:28px;height:28px}.fs-sh .fs-shn{font-size:11px;font-weight:500;line-height:1.2;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;opacity:.86}'
-    + '.fs-sho.ok .fs-shn{opacity:1}@media (max-width:540px){.fs-sh{grid-template-columns:repeat(5,minmax(0,1fr))}}@media (max-width:340px){.fs-sh{grid-template-columns:repeat(4,minmax(0,1fr))}}@media (max-width:374px){.fs-sh .fs-sho{padding-left:0;padding-right:0}.fs-sh .fs-shn{font-size:10px;letter-spacing:-.02em}}@media (prefers-reduced-motion:reduce){.fs-sh .fs-sho{transition:none}}';
+  const data = (o) => ' data-url="' + esc(o.url) + '" data-text="' + esc(o.text || '') + '" data-title="' + esc(o.title || '') + '"';
+  const ico = (k) => '<span class="fs-shc fs-shc-' + k + '"' + (BG[k] ? ' style="background:' + BG[k] + '"' : '') + '>' + (k === 'email' ? GLY.email : k === 'more' ? GLY.more : mark(k)) + '</span>';
+  const opt = (k, lbl) => '<a class="fs-sho fs-sho-' + k + '" data-share="' + k + '" href="' + '%H' + k + '%"' + (k === 'email' ? '' : ' target="_blank" rel="noopener noreferrer"') + ' aria-label="Share on ' + NAME[k] + '"' + (lbl ? '' : ' title="' + NAME[k] + '"') + '>' + ico(k) + (lbl ? '<span class="fs-shn">' + NAME[k] + '</span>' : '') + '</a>';
+  const fill = (h, o) => h.replace(/%H(\w+)%/g, (m, k) => esc(href(k, o)));
+  // The share sheet: the platforms as round app icons (and "More", the phone's own share sheet, where there is one), then the
+  // link with a Copy button. o: { url, text, title, subject, label, noLink }
+  function sheet(o) { const ks = (o.only || ORDER).filter((k) => NAME[k]);
+    return fill('<div class="fs-sh fs-shs" role="group" aria-label="' + esc(o.label || 'Share') + '"' + data(o) + '><div class="fs-shg">'
+      + ks.map((k) => opt(k, true)).join('')
+      + '<button type="button" class="fs-sho fs-sho-more" data-share="more" hidden>' + ico('more') + '<span class="fs-shn">More</span></button></div>'
+      + (o.noLink ? '' : '<div class="fs-shl"><span class="fs-shu">' + esc(String(o.url).replace(/^https?:\/\//, '')) + '</span><button type="button" class="fs-shcp" data-share="copy">' + GLY.copy + '<span class="fs-shn">Copy</span></button></div>') + '</div>', o); }
+  // A compact row of the same icons (no labels) for a wide page next to its own link field
+  function row(o) { const ks = (o.only || ORDER).filter((k) => NAME[k]);
+    return fill('<div class="fs-sh fs-shr" role="group" aria-label="' + esc(o.label || 'Share') + '"' + data(o) + '>' + ks.map((k) => opt(k, false)).join('') + '</div>', o); }
+  const render = sheet; // older name
+  const CSS = '.fs-sh .fs-sho,.fs-sh .fs-sho:hover,.fs-sh .fs-sho:visited{color:inherit;text-decoration:none}'
+    + '.fs-shg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}'
+    + '.fs-sh .fs-sho{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0;margin:0;padding:4px 0;border:0;background:none;box-shadow:none;color:inherit;font-family:inherit;cursor:pointer;border-radius:12px;width:auto;height:auto}'
+    + '.fs-sh .fs-sho[hidden]{display:none}.fs-sh .fs-sho:focus-visible,.fs-sh .fs-shcp:focus-visible{outline:2px solid #7CC4FF;outline-offset:2px}'
+    + '.fs-shc{position:relative;display:grid;place-items:center;width:52px;height:52px;border-radius:50%;background:color-mix(in srgb,currentColor 10%,transparent);color:inherit;transition:transform .15s,filter .15s}'
+    + '.fs-shc svg{width:26px;height:26px}.fs-shc-whatsapp svg{width:30px;height:30px}.fs-shc-linkedin svg{width:24px;height:24px}.fs-shc-x svg{width:22px;height:22px}.fs-shc-email svg,.fs-shc-more svg{width:24px;height:24px}'
+    + '.fs-shc-facebook,.fs-shc-telegram,.fs-shc-reddit{background:none}.fs-shc-facebook svg,.fs-shc-telegram svg,.fs-shc-reddit svg{width:100%;height:100%}'
+    + '.fs-shc-x{box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}'
+    + '.fs-sh .fs-sho:hover .fs-shc{transform:translateY(-1px);filter:brightness(1.08)}'
+    + '.fs-sh .fs-shn{font-size:12px;font-weight:500;line-height:1.2;white-space:nowrap;opacity:.88}'
+    + '.fs-shl{display:flex;align-items:center;gap:10px;margin-top:20px;padding:6px 6px 6px 14px;border-radius:12px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);background:color-mix(in srgb,currentColor 4%,transparent)}'
+    + '.fs-shu{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;opacity:.9}'
+    + '.fs-sh .fs-shcp{display:inline-flex;align-items:center;gap:7px;flex:none;height:38px;margin:0;padding:0 14px;border-radius:9px;border:0;background:#7CC4FF;color:#06121F;font:600 14px/1 inherit;font-family:inherit;cursor:pointer}'
+    + '.fs-sh .fs-shcp svg{width:17px;height:17px}.fs-sh .fs-shcp .fs-shn{font-size:14px;font-weight:600;opacity:1}'
+    + '.fs-shr{display:flex;flex-wrap:wrap;gap:8px}.fs-shr .fs-sho{padding:0}.fs-shr .fs-shc{width:40px;height:40px}.fs-shr .fs-shc svg{width:20px;height:20px}.fs-shr .fs-shc-whatsapp svg{width:23px;height:23px}.fs-shr .fs-shc-x svg{width:17px;height:17px}.fs-shr .fs-shc-email svg{width:19px;height:19px}'
+    + '.fs-shr .fs-shc-facebook svg,.fs-shr .fs-shc-telegram svg,.fs-shr .fs-shc-reddit svg{width:100%;height:100%}'
+    + '@media (max-width:540px){.fs-shg{grid-auto-flow:row;grid-template-columns:repeat(4,1fr);row-gap:16px}}'
+    + '@media (prefers-reduced-motion:reduce){.fs-shc{transition:none}}';
   function copyText(s) { let p; try { p = navigator.clipboard.writeText(s); } catch (e) { p = null; }
     const old = () => { const i = document.createElement('textarea'); i.value = s; i.setAttribute('readonly', ''); i.style.cssText = 'position:fixed;opacity:0;left:0;top:0'; document.body.appendChild(i); i.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} i.remove(); return ok; };
     return p && p.then ? p.then(() => true, () => old()) : Promise.resolve(old()); }
-  // Show "More" where there is a share sheet; call on every new render. Phones (and Safari) have one; most desktop browsers do not.
-  function wake(rootEl) { const can = typeof navigator !== 'undefined' && typeof navigator.share === 'function'; (rootEl || document).querySelectorAll('.fs-sho-more').forEach((b) => { b.hidden = !can; }); }
+  const canNative = () => typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  // Show "More" where there is a share sheet; call after every render. Phones (and Safari) have one; most desktop browsers do not.
+  function wake(rootEl) { const can = canNative(); (rootEl || document).querySelectorAll('.fs-sho-more').forEach((b) => { b.hidden = !can; }); }
   // One listener for a page or the app: copies, opens the share sheet, and tells onShare(kind, ok, groupEl) what happened.
-  function bind(rootEl, onShare) { rootEl.addEventListener('click', (ev) => { const b = ev.target.closest && ev.target.closest('.fs-sho'); if (!b || !rootEl.contains(b)) return; const g = b.closest('.fs-sh'); const k = b.dataset.share; const cb = onShare || (() => {});
-      if (k === 'copy') { ev.preventDefault(); copyText(g.dataset.url).then((ok) => { const n = b.querySelector('.fs-shn'); if (n) { n.textContent = ok ? 'Copied' : 'Copy failed'; b.classList.add('ok'); setTimeout(() => { n.textContent = 'Copy Link'; b.classList.remove('ok'); }, 2200); } cb('copy', ok, g); }); return; }
+  function bind(rootEl, onShare) { rootEl.addEventListener('click', (ev) => { const b = ev.target.closest && ev.target.closest('.fs-sh [data-share]'); if (!b || !rootEl.contains(b)) return; const g = b.closest('.fs-sh'); const k = b.dataset.share; const cb = onShare || (() => {});
+      if (k === 'copy') { ev.preventDefault(); copyText(g.dataset.url).then((ok) => { const n = b.querySelector('.fs-shn'); if (n) { n.textContent = ok ? 'Copied' : 'Copy failed'; setTimeout(() => { n.textContent = 'Copy'; }, 2200); } cb('copy', ok, g); }); return; }
       if (k === 'more') { ev.preventDefault(); const d = { url: g.dataset.url }; if (g.dataset.title) d.title = g.dataset.title; if (g.dataset.text) d.text = g.dataset.text; navigator.share(d).then(() => cb('more', true, g), (e) => { if (e && e.name !== 'AbortError') cb('more', false, g); }); return; }
       cb(k, true, g); }); }
-  return { render, href, bind, wake, copyText, CSS, NAME, ORDER, logo: svg };
+  return { render, sheet, row, href, bind, wake, copyText, canNative, CSS, NAME, ORDER, logo: svg, ico };
 });
