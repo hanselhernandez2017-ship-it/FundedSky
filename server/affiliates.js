@@ -150,7 +150,8 @@ async function saveList(next, core) {
   for (const raw of next) { if (!raw || !raw.user) continue; const uid = Number(raw.user); if (out.some((y) => y.user === uid)) bad('The same trader is on the list twice.'); const old = prev.find((y) => y.user === uid);
     if (raw.status === 'declined') { const d = { user: uid, status: 'declined', at: (old && old.status === 'declined' && old.at) || now, reason: clean(raw.reason, 300) }; if (old && old.status !== 'declined') bad('This trader is already an affiliate. Pause them instead.'); if (!old && raw.at && Date.now() - new Date(raw.at) > 600000) continue; if (!old) declined.push(d); out.push(d); continue; }
     const was = old && old.status !== 'declined' ? old : null;
-    if (!was && !(await db.one("SELECT 1 FROM users WHERE id=$1 AND role='trader'", [uid]))) bad('That trader account was not found');
+    // any account that can trade can be an affiliate, staff who also trade included (their application comes from the same account)
+    if (!was && !(await db.one("SELECT 1 FROM users WHERE id=$1 AND COALESCE(status,'active') NOT IN ('banned','deleted')", [uid]))) bad('That account was not found, or it is banned.');
     const x = Object.assign({}, raw, { user: uid, code: up(raw.code), status: raw.status === 'paused' ? 'paused' : 'active' }); if (x.code.length < 3) bad('Give the affiliate a code of at least 3 letters or numbers.');
     // the pause history belongs to the server
     x.pauses = was ? (was.pauses || []).slice() : []; delete x.pausedWhy; if (was && was.pausedWhy && x.status === 'paused') x.pausedWhy = was.pausedWhy;
