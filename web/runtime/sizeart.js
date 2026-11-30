@@ -164,13 +164,18 @@
     // a refresh arrow: an open circle and a large head, so it reads as a reset (not a letter C) at 32px
     if (k === 'reset') return st('M66.5 34A21.5 21.5 0 1 0 72 56', 8) + fl('M77 25L78 48.5L55 42Z');
     if (k === 'activation') return fl('M55.5 20L31 54.5H47.5L43 80L69 43.5H52.5Z');
+    // Daily Payouts add-on: a calendar page with a dollar sign (paid any day)
+    if (k === 'daily') return st('M31 33h38a7 7 0 0 1 7 7v31a7 7 0 0 1-7 7H31a7 7 0 0 1-7-7V40a7 7 0 0 1 7-7z', 6) + fl('M24 40a7 7 0 0 1 7-7h38a7 7 0 0 1 7 7v5H24z') + st('M37 24v12M63 24v12', 6.5)
+      + st('M56.5 53.5c-1.3-2.2-3.7-3.3-6.5-3.3-3.6 0-6.3 1.8-6.3 4.6 0 6.2 13.3 3.6 13.3 9.9 0 2.9-2.9 4.8-6.8 4.8-3 0-5.6-1.3-6.9-3.6M50 46.5v26', 4.6);
+    // any other add-on: a plus in a ring
+    if (k === 'addon') return st('M50 26a24 24 0 1 1 0 48a24 24 0 1 1 0-48z', 6.5) + st('M50 39v22M39 50h22', 7);
     return '';
   }
   // kindBadge('credits' | 'reset' | 'activation', { px, theme, size, key, deco }): the foil tile with that glyph. With a size (resets and
   // activation fees are for one account) the tile takes that size's colour; credits use the sky tile.
   function kindBadge(kind, opt) {
     const o = Object.assign({ px: 44, theme: 'dark', size: 0, key: '', deco: true, glow: true }, opt || {});
-    const k = ['credits', 'reset', 'activation'].includes(kind) ? kind : 'credits';
+    const k = ['credits', 'reset', 'activation', 'daily', 'addon'].includes(kind) ? kind : 'credits';
     const px = Math.max(16, Math.round(+o.px || 44)); const t = o.size ? tier(o.size) : TIERS.find((x) => x.id === 'sky');
     const lod = px < 40 ? 'sm' : px < 80 ? 'md' : 'lg'; const th = o.theme === 'light' ? 'light' : 'dark';
     const u = 'fskb' + hash([k, toNumber(o.size || 0), px, th, o.key].join('|')) + '_';
@@ -179,7 +184,7 @@
     const flt = o.glow === false ? '' : th === 'light'
       ? `filter:drop-shadow(0 ${Math.max(1, Math.round(px * 0.03))}px ${blur(0.05)}px rgba(16,18,22,.16)) drop-shadow(0 ${blur(0.08)}px ${blur(0.16)}px ${t.glow.replace(/[\d.]+\)$/, '.22)')});`
       : `filter:drop-shadow(0 ${Math.max(1, Math.round(px * 0.03))}px ${blur(0.04)}px rgba(0,0,0,.55)) drop-shadow(0 0 ${blur(lod === 'sm' ? 0.12 : 0.18)}px ${t.glow});`;
-    const name = { credits: 'Credits', reset: 'Reset', activation: 'Activation fee' }[k];
+    const name = { credits: 'Credits', reset: 'Reset', activation: 'Activation fee', daily: 'Daily Payouts', addon: 'Add-on' }[k];
     const a11y = o.deco ? 'aria-hidden="true" focusable="false"' : `role="img" aria-label="${esc(name)}"`;
     return `<svg class="fs-szb fs-kb fs-kb-${k}" data-th="${th}" data-kb="${esc([k, toNumber(o.size || 0), px, o.key || '', o.deco ? 1 : 0].join('|'))}" viewBox="0 0 100 100" width="${px}" height="${px}" ${a11y} style="display:block;flex:none;overflow:visible;${flt}">${body}</svg>`;
   }
@@ -236,4 +241,7 @@
   // The theme is read from the page (light checkout pages set data-theme="light" on <html>), so the badge keeps its own light colours there.
   root.DCR = root.DCR || { COMP: {} }; root.DCR.COMP = root.DCR.COMP || {};
   root.DCR.COMP.SizeBadge = (p) => sizeBadge(p.size, { px: +p.px || 40, plan: p.plan || '', key: p.key || '', deco: p.deco === 'true' || p.deco === true, theme: (root.document && root.document.documentElement.dataset.theme) === 'light' ? 'light' : 'dark' });
+  // Checkout add-ons: <dc-import name="AddonIcon" kind="{{ a.id }}" px="40"></dc-import>. Daily Payouts and Free Reset have their own
+  // symbols; any other add-on gets a plus in a ring. Same sky foil tile as the credits badge.
+  root.DCR.COMP.AddonIcon = (p) => kindBadge({ daily: 'daily', reset: 'reset' }[p.kind] || 'addon', { px: +p.px || 40, key: 'ad' + (p.kind || ''), deco: true, theme: (root.document && root.document.documentElement.dataset.theme) === 'light' ? 'light' : 'dark' });
 })(typeof window !== 'undefined' ? window : globalThis);
