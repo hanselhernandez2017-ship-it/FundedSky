@@ -276,7 +276,8 @@
       case 'ord': S.ordOpen = S.ordOpen === id ? null : id; break;
       case 'subCancel': break;
       case 'subKeep': break;
-      case 'affApply': S.drawer = { k: 'affApply' }; break;
+      // one application form: the full one on the Affiliates page (logos per channel, agreement)
+      case 'affApply': S.drawer = null; location.assign(go('affiliates')); return;
       case 'affJump': { const sec = root.querySelector('#aff-apply'); if (sec) { sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); const f = sec.querySelector('input:not([disabled])'); if (f) setTimeout(() => { try { f.focus({ preventScroll: true }); } catch (x) { /* gone */ } }, 350); } return; }
       case 'affSend': { if (S.busy) return; const v = (id) => ((root.querySelector('#' + id) || {}).value || '').trim(); const ch = {}; AFF_CH.forEach(([k]) => { const x = v('af-ch-' + k); if (x) ch[k] = x; });
         const why = v('af-why'); const size = v('af-size'); const agree = !!(root.querySelector('#af-agree') || {}).checked;

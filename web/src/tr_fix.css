@@ -627,3 +627,19 @@
 .fsbo .top>.clk{margin-left:auto;margin-right:0;flex:none}
 @media (min-width:1361px){.fsbo .top .srch{flex:none;width:240px;min-width:0}}
 @media (max-width:1360px) and (min-width:941px){.fsbo .top .srch{margin-left:24px;margin-right:0}}
+/* affiliate application: the platform's logo before each channel */
+.fsbo .afs-chl{display:inline-flex;align-items:center;gap:8px}
+.fsbo .afs-ic{width:18px;height:18px;flex:none;display:inline-grid;place-items:center;color:var(--tx)}
+.fsbo .afs-ic svg{width:16px;height:16px}
+.fsbo .afs-ic.website,.fsbo .afs-ic.other{color:var(--mu)}
+.fsbo .afs-ic.website svg,.fsbo .afs-ic.other svg{width:17px;height:17px}
+/* checkboxes in the FundedSky style (same as checkout): rounded square, sky blue with a dark tick when on */
+.fsbo .afs-agree input[type=checkbox]{appearance:none;-webkit-appearance:none;width:20px;height:20px;margin:0;flex:none;border:1.5px solid var(--ln3,#3A3A40);border-radius:5px;background:var(--in,var(--p1));display:inline-grid;place-content:center;cursor:pointer;transition:background .15s,border-color .15s;accent-color:auto}
+.fsbo .afs-agree input[type=checkbox]::before{content:"";width:11px;height:11px;background:var(--bg,#08080A);clip-path:polygon(12% 50%,0 63%,40% 100%,100% 22%,87% 10%,40% 74%);transform:scale(0);transition:transform .12s}
+.fsbo .afs-agree input[type=checkbox]:hover{border-color:var(--sky)}
+.fsbo .afs-agree input[type=checkbox]:checked{background:var(--sky);border-color:var(--sky)}
+.fsbo .afs-agree input[type=checkbox]:checked::before{transform:scale(1);background:#08080A}
+.fsbo.light .afs-agree input[type=checkbox]:checked::before{background:#fff}
+.fsbo .afs-agree input[type=checkbox]{border-color:#3A3A40;background:#08080A}.fsbo.light .afs-agree input[type=checkbox]:not(:checked){border-color:#C9CDD4;background:#fff}
+.fsbo .afs-agree input[type=checkbox]:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.fsbo .afs-agree input[type=checkbox],.fsbo .afs-agree input[type=checkbox]::before{transition:none}}
