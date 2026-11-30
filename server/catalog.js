@@ -84,7 +84,10 @@ const DEFAULT_CATALOG = {
     { id: 'duo', buy: 'Buy 2 Accounts', get: 'Save 10% on Both', min: 2, pct: 10 },
     { id: 'trio', buy: 'Buy 3 Accounts', get: 'Save 15% on All', min: 3, pct: 15 }
   ],
-  maxPromoPct: 30
+  maxPromoPct: 30,
+  // the bundle ladder (server/core.js priceCart): codes first, then 1st account full price, 2nd 10% off, 3rd 15%, 4th 20%, 5th free;
+  // everything together stops at maxDiscountPct of the accounts' price
+  bundleMode: 'ladder', bundleLadder: [0, 10, 15, 20, 100], maxDiscountPct: 50
 };
 
 const fmtK = (s) => s / 1000 + 'K';

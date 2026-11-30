@@ -32,7 +32,7 @@ document.addEventListener('click', function (e) { var a = e.target.closest && e.
     var s = document.createElement('script'); s.src = 'https://client.crisp.chat/l.js'; s.async = true; document.head.appendChild(s); };
   if (document.readyState === 'complete') setTimeout(go, 1200); else window.addEventListener('load', function () { setTimeout(go, 1200); }); })();`;
   const page = (file, title, desc, props) => {
-    const head = HEAD(title, `<meta name="description" content="${desc}"><meta property="og:title" content="${title}"><meta property="og:description" content="${desc}"><meta property="og:type" content="website"><meta property="og:image" content="/static/og.png">`
+    const head = HEAD(title, `<meta name="description" content="${desc}"><meta property="og:title" content="${title}"><meta property="og:description" content="${desc}"><meta property="og:type" content="website"><meta property="og:image" content="/static/og.png?v=2">`
       + '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,400..900&family=Geist+Mono:wght@400;500;600;700&family=Instrument+Serif:ital@1&display=swap">'
       + `<script>window.__LP=/*__LP_DATA__*/null;(function(){var t=(window.__LP&&window.__LP.theme)||null;try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||t}catch(e){}if(!t)t=window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t})();</script>`
       + `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F4F5F7}${css}</style>`);

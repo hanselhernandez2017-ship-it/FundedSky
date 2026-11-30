@@ -146,14 +146,33 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     else if (RS.on && RS.pct && (!userId || !(await AFF.selfSignals(userId, refBy)).length)) refP = Object.assign(normPromo({ code: '', pct: RS.pct }), { label: `Friend referral: ${RS.pct}% off your first order`, ref: true }); }
   const one = codeP || refP;
   // run the cart with or without the bundle and keep the cheaper result for the trader
+  // ---- the bundle ladder (Catalog › Bundles, mode "ladder", the default since Nov 30): codes and sales come off first, then each
+  // extra account of the same plan gets more off: by default the 1st full price, the 2nd 10%, the 3rd 15%, the 4th 20%, the 5th free
+  // (then it starts again for the 6th). The cheapest accounts get the biggest cut. All discounts together (sales, code, bundle) stop at
+  // maxDiscountPct (default 50%) of the accounts' list price: the bundle gives way first. Reward codes and cards are not counted.
+  const LADDER = (cat.bundleMode || 'ladder') === 'ladder' ? (Array.isArray(cat.bundleLadder) && cat.bundleLadder.length ? cat.bundleLadder.map((x) => Math.max(0, Math.min(100, Number(x) || 0))) : [0, 10, 15, 20, 100]) : null;
+  const CAP = Math.max(0, Math.min(100, Number(cat.maxDiscountPct == null ? 50 : cat.maxDiscountPct)));
+  const ladder = (C, sav) => { const by = {}; bAccts.forEach((a) => { const pl = planDef(cat, a.plan); if (!pl || pl.kind === 'funded' || !elig(a.plan, 'tier')) return; (by[a.plan] = by[a.plan] || []).push(a); });
+    const per = {}; C.filter((c) => c.type === 'base').forEach((c) => { per[c.li] = c.rem / norm[c.li].qty; }); // what one account of each line costs after codes
+    const take = {}; const free = {}; let n = 0;
+    Object.values(by).forEach((arr) => { if (arr.length < 2) return; arr.slice().sort((x, y) => y.price - x.price || x.li - y.li).forEach((a, i) => { const pct = LADDER[i % LADDER.length]; if (!pct) return; take[a.li] = (take[a.li] || 0) + per[a.li] * pct / 100; if (pct >= 100) free[a.li] = (free[a.li] || 0) + 1; }); n = Math.max(n, arr.length); });
+    // a free account is free: its share of the line's minimum price (Catalog › floor) does not apply; partial discounts keep the floor
+    let got = 0; C.filter((c) => c.type === 'base' && take[c.li]).forEach((c) => { const fl = Math.max(0, c.floor - (free[c.li] || 0) * c.floor / norm[c.li].qty); const t = round2(Math.min(take[c.li], Math.max(0, c.rem - fl))); c.rem = round2(c.rem - t); c.bundled = true; got += t; });
+    got = round2(got); if (got > 0) sav.push({ label: `Bundle Savings: ${n} Accounts`, amount: got, type: 'bundle' }); };
+  const capIt = (C, sav) => { const list = comps.filter((c) => c.type === 'base').reduce((t, c) => t + c.amt, 0); const max = round2(list * CAP / 100); const tot = round2(sav.reduce((t, x) => t + x.amount, 0));
+    const over = round2(tot - max); const b = sav.find((x) => x.type === 'bundle'); if (!(over > 0) || !b) return;
+    let back = Math.min(over, b.amount); b.amount = round2(b.amount - back); b.capped = true; b.label += ` (capped at ${CAP}% off)`;
+    C.filter((c) => c.type === 'base' && c.bundled).sort((x, y) => y.li - x.li).forEach((c) => { if (back <= 0) return; const r = Math.min(back, c.amt - c.rem); c.rem = round2(c.rem + r); back = round2(back - r); });
+    if (!(b.amount > 0)) sav.splice(sav.indexOf(b), 1); };
   const run = (useBundle) => { const C = comps.map((c) => Object.assign({}, c)); const sav = []; let bun = null;
-    if (useBundle) { bun = bestBundle(); if (bun) { let left = bun.off; C.filter((c) => c.type === 'base' && bun.hit.includes(c.li)).forEach((c) => { const take = Math.min(left, Math.max(0, c.rem - c.floor)); c.rem = round2(c.rem - take); left = round2(left - take); c.bundled = true; }); sav.push({ label: bun.b._label, amount: round2(bun.off - left), type: 'bundle' }); } }
+    if (useBundle && !LADDER) { bun = bestBundle(); if (bun) { let left = bun.off; C.filter((c) => c.type === 'base' && bun.hit.includes(c.li)).forEach((c) => { const take = Math.min(left, Math.max(0, c.rem - c.floor)); c.rem = round2(c.rem - take); left = round2(left - take); c.bundled = true; }); sav.push({ label: bun.b._label, amount: round2(bun.off - left), type: 'bundle' }); } }
     let excl = false; autos.forEach((pr) => { const got = applyPromo(C, pr); if (got) { sav.push({ label: `${pr.name}`, amount: got, type: 'auto', first: !!pr.first }); if (pr.exclusive) excl = true; } });
     let codeGot = 0; let why = '';
     if (one) { if (excl && codeP) why = 'That code can\'t be combined with the current sale.'; else { codeGot = applyPromo(C, one); if (codeGot) sav.push({ label: one.label || (one.aff ? `Code ${one.code}: ${one.value}% off` : `${one.name}${one.vtype === 'percent' ? `: ${Math.min(one.value, cat.maxPromoPct || 100)}% off` : one.vtype === 'fixed' ? `: ${money(one.value)} off` : ''}`), amount: codeGot, type: one.ref ? 'referral' : one.aff ? 'affiliate' : 'promo', first: !!(one.ref || one.first) }); } }
+    if (LADDER && useBundle) { ladder(C, sav); bun = sav.find((x) => x.type === 'bundle') ? { b: { _label: 'ladder' }, hit: [] } : null; capIt(C, sav); }
     return { C, sav, bun, codeGot, why, total: round2(C.reduce((n, c) => n + c.rem, 0)) }; };
   let R = run(true); let beaten = false;
-  if (one && !R.codeGot) { const R2 = run(false); if (R2.codeGot && R2.total < R.total) R = R2; else if (R2.codeGot && R.bun) beaten = true; }
+  if (one && !R.codeGot && !LADDER) { const R2 = run(false); if (R2.codeGot && R2.total < R.total) R = R2; else if (R2.codeGot && R.bun) beaten = true; }
   // a valid code that the bundle beats is not an error: the cart keeps the better deal and says so
   if (beaten && codeP) { const nb = bAccts.filter((x) => R.bun.hit.includes(x.li)).length; notes.push(`Your ${nb > 1 ? nb + '-account ' : ''}bundle saves more than this code, so we applied the bundle.`); }
   if (codeP && !R.codeGot && !beaten) bad(R.why || 'That code does not apply to the plans in your cart.');

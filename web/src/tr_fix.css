@@ -611,3 +611,9 @@
 .fsbo .afs-why{white-space:pre-wrap;display:block;text-align:left;max-width:520px;margin-left:auto}
 @media (max-width:900px){.fsbo .afs-grp{grid-template-columns:minmax(0,1fr);gap:12px;padding:20px 0}}
 @media (max-width:640px){.fsbo .afs-g2{grid-template-columns:minmax(0,1fr)}.fsbo .afs-steps{grid-template-columns:minmax(0,1fr)}.fsbo .afs-sent .kv>div{flex-direction:column;gap:4px}.fsbo .afs-sent .kv>div>b,.fsbo .afs-why{text-align:left;margin-left:0}}
+/* top bar: the page title never shrinks; the clock gives way first (its session bar shrinks, then hides), then the search box */
+@media (min-width:861px){.fsbo .top h1{flex:none!important;min-width:max-content;overflow:visible;text-overflow:clip}
+  .fsbo .top .clk{flex:0 1 auto;min-width:0}
+  .fsbo .top .tcb{display:none!important} /* the sessions are listed in the trading-hours panel the clock opens */
+  .fsbo .top .clk .c{white-space:nowrap}}
+@media (min-width:1561px){.fsbo .top .srch{min-width:150px}}

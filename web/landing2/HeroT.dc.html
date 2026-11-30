@@ -4038,7 +4038,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </article>
 </sc-for></div>
 <p class="pc2-swipe">Swipe to see all 4 account sizes →</p>
-<div class="pc2-bun"><span class="ln"></span><div><b><span class="nw">{{ lv.bunA }}</span><span class="pc2-sep"> · </span><span class="nw">{{ lv.bunB }}</span></b><small>Plus free packs, applied automatically at checkout. <a class="pc2-pk" href="{{ u.packs }}">See the Packs</a></small></div><span class="ln"></span></div>
+<div class="pc2-bun"><span class="ln"></span><div><b><span class="nw">{{ lv.bunA }}</span><span class="pc2-sep"> · </span><span class="nw">{{ lv.bunB }}</span></b><small>{{ lv.bunNote }} <a class="pc2-pk" href="{{ u.packs }}">See the Packs</a></small></div><span class="ln"></span></div>
 <div class="pc2-trust">
 <div class="pc2-tg"><span class="pc2-tl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Secure checkout by</span><span class="wm stripe">stripe</span>
 <span class="pc2-cards-pay"><i class="cc visa">VISA</i><i class="cc mc"><b></b><b></b></i><i class="cc amex">AMEX</i><i class="cc ap"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2 1.6-2.9 1.7-3-1-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.3 0-2.6.8-3.3 2-1.4 2.4-.4 6 1 8 .7 1 1.5 2 2.5 2s1.4-.6 2.6-.6 1.5.6 2.6.6 1.7-1 2.4-2c.8-1.1 1.1-2.2 1.1-2.3 0 0-2.1-.8-2.1-3.1zM14.5 6.6c.5-.7.9-1.6.8-2.5-.8 0-1.8.5-2.3 1.2-.5.6-.9 1.5-.8 2.4.9.1 1.8-.4 2.3-1.1z"/></svg>Pay</i><i class="cc gp"><b class="g">G</b>Pay</i></span></div>
@@ -4287,9 +4287,9 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </section>
 <section class="px-offer" id="px-offer" aria-labelledby="px-oh"><div class="px-w"><div class="px-ob">
-<div class="t"><span class="tag"><i></i>Exclusive Offer</span><h2 id="px-oh">{{ lv.topWord }} Accounts, {{ lv.topPct }}% Off.<br>And {{ lv.topPackWordTc }} on&nbsp;Us.</h2><p>Buy {{ lv.topWordLc }} accounts in one order and get {{ lv.topPct }}% off, or the live promo if it saves you more. The {{ lv.topPackWordLc }} come either way.</p>
+<div class="t"><span class="tag"><i></i>Exclusive Offer</span><h2 id="px-oh">{{ lv.topWord }} Accounts, {{ lv.topHead }}.<br>And {{ lv.topPackWordTc }} on&nbsp;Us.</h2><p>{{ lv.topP }}</p>
 <ol class="stack">
-<li class="it gold"><span class="ic num">{{ lv.topN }}</span><span><b>{{ lv.topWord }}-Account Bundle</b><small>{{ lv.topPct }}% off, or the live promo if bigger</small></span></li>
+<li class="it gold"><span class="ic num">{{ lv.topN }}</span><span><b>{{ lv.topWord }}-Account Bundle</b><small>{{ lv.topSmall }}</small></span></li>
 <sc-for list="{{ lv.topPacks }}" as="tp" hint-placeholder-count="2"><li class="plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg></li>
 <li class="it"><span class="ic pkc"><span class="xs"><dc-import name="PackCover" pack="{{ tp.id }}" size="xs" hint-size="44px,62px"></dc-import></span></span><span><b>{{ tp.name }}</b><small>{{ tp.sub }}</small></span></li></sc-for>
 </ol>
@@ -4792,7 +4792,12 @@ class Component extends DCLogic {
     const PNAME = (ids) => ids.map((id) => (PL.find((p) => p.id === id) || { name: id }).name).join(' and ');
     // multi-account bundles (Catalog › Bundles) and the free packs that come with them (Packs › Pack ladder)
     const BUN = LV ? (LV.CAT.bundles || []) : [{ min: 2, pct: 10 }, { min: 3, pct: 15 }, { min: 5, pct: 20 }];
-    const bunPct = (n) => BUN.filter((b) => b.min <= n).reduce((m, b) => Math.max(m, b.pct), 0);
+    // the bundle ladder (Catalog › Bundles): each extra account of the same plan costs less, on top of any promo code, up to a total cap
+    const BL = LV ? (((LV.CAT.bundleMode || 'ladder') === 'ladder') ? (LV.CAT.bundleLadder || [0, 10, 15, 20, 100]).map(Number) : null) : [0, 10, 15, 20, 100];
+    const BCAP = LV && LV.CAT.maxDiscountPct != null ? Number(LV.CAT.maxDiscountPct) : 50;
+    const ORD = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th']; const ORDW = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth'];
+    const stepTxt = (i) => { const v = BL[i % BL.length]; return v >= 100 ? ORD[i] + ' free' : ORD[i] + ' ' + v + '% off'; };
+    const bunPct = (n) => BL ? Math.round(BL.slice(0, n).reduce((t, v) => t + v, 0) / Math.max(1, n)) : BUN.filter((b) => b.min <= n).reduce((m, b) => Math.max(m, b.pct), 0);
     const PKN = LV && LV.packs ? LV.packs.packs : null;
     const PSUB2 = { takeoff: 'Three cards, discounts and day skips', climb: 'Three cards, ready to open', jet: 'Three cards, free $25K evaluations inside', strato: 'Three cards, no Commons', orbit: 'Three cards, Rare or better' };
     const LAD = LV ? ((LV.CAT.packLadder && LV.CAT.packLadder.tiers) || []) : [{ n: 2, packs: ['takeoff'] }, { n: 3, packs: ['climb'] }, { n: 4, packs: ['climb', 'takeoff'] }, { n: 5, packs: ['jet', 'climb'] }];
@@ -4806,7 +4811,11 @@ class Component extends DCLogic {
       split: allF.length ? Math.min(...allF.map((f) => f.split)) : 90, winDays: allF.length ? Math.max(...allF.map((f) => f.winDays || 0)) : 5,
       fromPrice: (() => { const v = Math.min(...(evP.length ? evP : PL).flatMap((p) => p.price.map((x) => offP(p, x)))); return Number.isInteger(v) ? String(v) : v.toFixed(2); })(),
       maxK: Kof(Math.max(...allSizes)), minK: Kof(Math.min(...allSizes)),
-      bunA: BUN.length ? 'Buy ' + BUN[0].min + ' accounts, save ' + BUN[0].pct + '%' : '', bunB: BUN.slice(1).map((b) => b.min + ' save ' + b.pct + '%').join(' · '),
+      bunA: BL ? stepTxt(1).replace(/^2nd/, '2nd account') : BUN.length ? 'Buy ' + BUN[0].min + ' accounts, save ' + BUN[0].pct + '%' : '', bunB: BL ? BL.map((v, i) => i > 1 && v ? stepTxt(i) : '').filter(Boolean).join(' · ') : BUN.slice(1).map((b) => b.min + ' save ' + b.pct + '%').join(' · '),
+      bunNote: BL ? 'Stacks with promo codes, plus free packs, applied automatically at checkout.' : 'Plus free packs, applied automatically at checkout.',
+      topHead: BL && BL[(top.n - 1) % BL.length] >= 100 ? (ORDW[top.n - 1] || top.n + 'th') + ' One Free' : bunPct(top.n) + '% Off',
+      topP: BL ? `Buy ${(WORD[top.n] || String(top.n)).toLowerCase()} accounts of one plan in one order: each extra account costs less${BL[(top.n - 1) % BL.length] >= 100 ? ` and the ${(ORDW[top.n - 1] || '').toLowerCase()} is free` : ''}, on top of the live promo (up to ${BCAP}% off in total). The packs come with it.` : `Buy ${(WORD[top.n] || String(top.n)).toLowerCase()} accounts in one order and get ${bunPct(top.n)}% off, or the live promo if it saves you more. The packs come either way.`,
+      topSmall: BL ? (BL[1] ? BL[1] + '% off the 2nd, ' : '') + 'up to the ' + ORD[top.n - 1] + (BL[(top.n - 1) % BL.length] >= 100 ? ' free' : ' ' + BL[(top.n - 1) % BL.length] + '% off') + ', plus the promo' : bunPct(top.n) + '% off, or the live promo if bigger',
       topN: top.n, topPct: bunPct(top.n), topWord: WORD[top.n] || String(top.n), topWordLc: (WORD[top.n] || String(top.n)).toLowerCase(),
       topPacks: top.packs.map((id) => ({ id, name: packName(id), sub: PSUB2[id] || 'Three cards' })), topA: top.packs[0] || 'jet', topB: top.packs[1] || top.packs[0] || 'climb',
       topPacksTxt: top.packs.map((id) => 'a ' + packName(id)).join(' and '),
@@ -5089,7 +5098,7 @@ class Component extends DCLogic {
         ['Which Platforms Can I Trade On?', 'Tradovate, NinjaTrader, TradingView and Rithmic on Essential and Prime. Instant accounts trade on Tradovate, NinjaTrader and TradingView.'],
         ['Are There Monthly Fees or an Activation Fee?', 'No. Every account is a one-time payment, with no subscription and no activation fee when you pass.'],
         ['Can I Get a Refund?', 'Yes. An evaluation or Instant account can be refunded within 14 days of purchase if no trade has been placed on it. Resets and accounts that have traded are not refundable.'],
-        ['How Do Bundles Work?', (BUN.length ? 'Buy ' + BUN.map((b, j) => (j ? b.min + ' save ' : b.min + ' accounts and save ') + b.pct + '%').join(', ') + ', plus free packs. ' : '') + 'Bundles do not combine with promo codes, so checkout applies whichever saves you more.']
+        ['How Do Bundles Work?', BL ? `Each extra account of the same plan costs less: ${BL.map((v, i) => i && v ? stepTxt(i) : '').filter(Boolean).join(', ')}. Any sizes count, and the cheapest accounts get the biggest cut. It stacks with promo codes, up to ${BCAP}% off in total, and comes with free packs.` : (BUN.length ? 'Buy ' + BUN.map((b, j) => (j ? b.min + ' save ' : b.min + ' accounts and save ') + b.pct + '%').join(', ') + ', plus free packs. ' : '') + 'Bundles do not combine with promo codes, so checkout applies whichever saves you more.']
       ]; const o = this.state.fqOpen ?? 0;
         return { items: Q.map(([q, a], j) => ({ q, a, open: o === j, cls: 'fq2-i' + (o === j ? ' open' : ''), toggle: () => this.setState({ fqOpen: o === j ? -1 : j }) })) }; })(),
       nl: (() => { const st = this.state.nl || {}; return { btn: st.busy ? 'Subscribing…' : 'Subscribe', hasMsg: !!st.msg, msg: st.msg || '', msgCls: 'nl2-msg' + (st.ok ? ' ok' : ''),
@@ -5120,7 +5129,7 @@ class Component extends DCLogic {
         const mx = Math.max(...sel.odds);
         const rsel = this.state.ppR ?? -1;
         const ladder = LAD.map((t) => { const nm = t.packs.map((id) => packName(id).replace(/ Pack$/, '')); const pc = bunPct(t.n);
-          return { n: t.n, packs: t.packs, what: nm.join(' + ') + (nm.length > 1 ? ' Packs' : ' Pack'), save: pc ? 'Plus ' + pc + '% off ' + (t.n === 2 ? 'both' : 'all ' + (WORD[t.n] || t.n).toLowerCase()) : 'Packs land after checkout' }; });
+          return { n: t.n, packs: t.packs, what: nm.join(' + ') + (nm.length > 1 ? ' Packs' : ' Pack'), save: BL ? (BL[(t.n - 1) % BL.length] >= 100 ? 'Plus the ' + ORD[t.n - 1] + ' account free' : 'Plus ' + BL[(t.n - 1) % BL.length] + '% off the ' + ORD[t.n - 1] + ' account') : pc ? 'Plus ' + pc + '% off ' + (t.n === 2 ? 'both' : 'all ' + (WORD[t.n] || t.n).toLowerCase()) : 'Packs land after checkout' }; });
         const RT = rsel < 0 ? '#7CC4FF' : RC[rsel];
         return {
           tintVar: '--tn: ' + TINT[sel.id] + ';', rtint: '--rt: ' + RT + ';',

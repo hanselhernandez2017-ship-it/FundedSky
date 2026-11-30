@@ -79,7 +79,7 @@ function apply(req, res, html) {
   const own = status === 200 && /^\/cert\//.test(p);
   if (own) out = out.replace(/<meta\s+name="robots"[^>]*>/gi, '');
   else out = out.replace(/<meta\s+(name|property)="(description|robots|og:[a-z_:]+|twitter:[a-z_:]+)"[^>]*>/gi, '').replace(/<link\s+rel="canonical"[^>]*>/gi, '');
-  const img = urlOf(req, '/static/og.png').replace(/^https?:\/\/(app|checkout|admin)\./, (x) => x.replace(/(app|checkout|admin)\./, ''));
+  const img = urlOf(req, '/static/og.png?v=2').replace(/^https?:\/\/(app|checkout|admin)\./, (x) => x.replace(/(app|checkout|admin)\./, ''));
   const tags = [];
   if (m.title) tags.push(`<title>${esc(m.title)}</title>`);
   if (!m.index) tags.push('<meta name="robots" content="noindex, nofollow">');
@@ -92,7 +92,7 @@ function apply(req, res, html) {
       '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${esc(m.title)}">`, `<meta name="twitter:description" content="${esc(m.desc)}">`, `<meta name="twitter:image" content="${esc(img)}">`,
       jsonLd(req, p, m));
   }
-  if (!/apple-touch-icon/.test(out)) tags.push('<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">');
+  if (!/apple-touch-icon/.test(out)) tags.push('<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=2">');
   return out.replace(/<head([^>]*)>/i, (h) => h + tags.join(''));
 }
 

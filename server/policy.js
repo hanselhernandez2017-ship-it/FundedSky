@@ -21,7 +21,7 @@ const TOP_CSS = CSS(false).split('\n').slice(2).join('');
 const light = (req) => /(?:^|;\s*)fs_theme=light/.test((req && req.headers && req.headers.cookie) || '');
 // body is HTML that is already escaped
 function page({ title, note, body, req, wide, css }) {
-  return `<!doctype html><html lang="en"${light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FundedSky: ${esc(title)}</title><link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&display=swap"><style>${CSS(wide)}${css || ''}</style></head><body><main>${TOP}<h1>${esc(title)}</h1>${note ? `<p class="n">${note}</p>` : ''}${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"${light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FundedSky: ${esc(title)}</title><link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&display=swap"><style>${CSS(wide)}${css || ''}</style></head><body><main>${TOP}<h1>${esc(title)}</h1>${note ? `<p class="n">${note}</p>` : ''}${body}</main></body></html>`;
 }
 // Staff text: blank line between paragraphs, a line starting with # is a heading
 const fromText = (txt) => String(txt || '').split(/\n\n+/).map((para) => (/^#+\s/.test(para) ? `<h2>${esc(para.replace(/^#+\s*/, ''))}</h2>` : `<p>${esc(para).replace(/\n/g, '<br>')}</p>`)).join('');

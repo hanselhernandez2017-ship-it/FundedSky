@@ -36,7 +36,9 @@ function startCatalog(root) {
       { const fcp = (cat.fundedCaps || {})[z.size] || {}; live.ph = { eval: o.eval, funded: o.funded }; live.fd = inst ? { maxLoss: base.maxLoss, dll: base.dll, contracts: base.contracts, winDays: com.winDays, winDayMin: com.winDayMin, consistency: com.consistency, lockAt: com.cushion, buffer: com.cushion, reviewAfter: com.reviewAfter, splitFirst: com.splitFirst, splitFirstCount: com.splitFirstCount, half: false }
         : { maxLoss: base.maxLoss, dll: base.dll, contracts: base.contracts, winDays: fc.winDays, winDayMin: fc.winDayMin, consistency: fc.consistency, lockAt: fc.lockAbove, buffer: fc.cushion, reviewAfter: fc.reviewAfter, half: fc.halfContractsUntilFirstPayout !== false, capFirst: fcp.first, capLater: fcp.later, capLife: fcp.lifetime }; }
       rules.push(live); ((X.oldRules || {})[p.id + ':' + z.size] || []).forEach((r) => rules.push(Object.assign({}, r, { id: uid('r'), status: 'retired', accounts: 0 }))); }));
-    return { plans, platforms: Object.keys(PLAT_NAME).map((id) => Object.assign({ id, name: PLAT_NAME[id], adapter: 'Simulator', visible: true }, ((X.platforms || []).find((x) => x.id === id) || {}))), addons, bundles, promos, rules, version: cat.version || 1 };
+    // the bundle ladder (server/core.js): codes first, then each extra account of a plan gets more off, up to a total discount cap
+    const ladder = { on: (cat.bundleMode || 'ladder') === 'ladder', steps: (Array.isArray(cat.bundleLadder) && cat.bundleLadder.length ? cat.bundleLadder : [0, 10, 15, 20, 100]).map(Number), cap: cat.maxDiscountPct == null ? 50 : +cat.maxDiscountPct };
+    return { ladder, plans, platforms: Object.keys(PLAT_NAME).map((id) => Object.assign({ id, name: PLAT_NAME[id], adapter: 'Simulator', visible: true }, ((X.platforms || []).find((x) => x.id === id) || {}))), addons, bundles, promos, rules, version: cat.version || 1 };
   }
   const VERS = F.st('catalog.versions', []);
   const DRAFT = F.st('catalog.draft', null);
@@ -129,7 +131,7 @@ function startCatalog(root) {
     const savings = [];
     // bundles: best single bundle wins
     let best = null;
-    S.bundles.filter((b) => b.status === 'live').forEach((b) => {
+    (S.ladder.on ? [] : S.bundles.filter((b) => b.status === 'live')).forEach((b) => {
       let off = 0, hit = [];
       if (b.type === 'tier') {
         const by = {}; accounts.forEach((a) => { if (plan(a.plan).bundles[b.id]) (by[b.samePlan ? a.plan : 'all'] = by[b.samePlan ? a.plan : 'all'] || []).push(a); });
@@ -190,13 +192,22 @@ function startCatalog(root) {
       else if (best && !pr.withBundles && comps.filter((c) => !c.bundled && c.type === 'base').length === 0) msgs.push(['✕', `Code ${code} doesn't stack with bundles, and every line is in ${best.b.name}`]);
       else { const got = applyPromo(pr, `Code: ${pr.code}`); if (got) msgs.push(['✓', `Code ${code} applied${best && !pr.withBundles ? ', skipping lines in the bundle' : ''}`]); else msgs.push(['✕', `Code ${code} has nothing to apply to in this cart`]); }
     }
+    if (S.ladder.on) { const L = S.ladder.steps; const by = {}; accounts.forEach((a) => { if (plan(a.plan).kind === 'funded') return; (by[a.plan] = by[a.plan] || []).push(a); });
+      const per = {}; comps.filter((c) => c.type === 'base').forEach((c) => { per[c.li] = c.rem / c.qty; }); const take = {}; const free = {}; let n = 0;
+      Object.values(by).forEach((arr) => { if (arr.length < 2) return; n = Math.max(n, arr.length); arr.slice().sort((x, y) => y.price - x.price || x.li - y.li).forEach((a, i) => { const pct = +L[i % L.length] || 0; if (!pct) return; take[a.li] = (take[a.li] || 0) + per[a.li] * pct / 100; if (pct >= 100) free[a.li] = (free[a.li] || 0) + 1; }); });
+      let got = 0; comps.filter((c) => c.type === 'base' && take[c.li]).forEach((c) => { const fl = Math.max(0, c.floor - (free[c.li] || 0) * c.floor / c.qty); const t = Math.round(Math.min(take[c.li], Math.max(0, c.rem - fl)) * 100) / 100; c.rem -= t; c.bundled = true; got += t; });
+      if (got > 0) { const list = comps.filter((c) => c.type === 'base').reduce((t, c) => t + c.amt, 0); const max = Math.round(list * S.ladder.cap) / 100; const tot = savings.reduce((t, x) => t + x[1], 0) + got;
+        let back = Math.max(0, Math.min(got, Math.round((tot - max) * 100) / 100)); const kept = Math.round((got - back) * 100) / 100;
+        comps.filter((c) => c.type === 'base' && c.bundled).sort((x, y) => y.li - x.li).forEach((c) => { if (back <= 0) return; const r = Math.min(back, c.amt - c.rem); c.rem += r; back -= r; });
+        if (kept > 0) savings.push([`Bundle Savings: ${n} Accounts${kept < got ? ` (capped at ${S.ladder.cap}% off)` : ''}`, kept]);
+        msgs.push(['✓', kept < got ? `Bundle ladder applied, then held to ${S.ladder.cap}% off in total` : `Bundle ladder applied after the code`]); } }
     comps.forEach((c) => { if (c.type === 'base' && c.rem <= c.floor + 0.001 && c.amt > c.floor && savings.length) msgs.push(['!', `${c.label} hit its floor price of ${money(c.floor / c.qty)} per account`]); });
     const total = comps.reduce((n, c) => n + c.rem, 0);
     return { comps, sub, savings, total: Math.round(total * 100) / 100, msgs, accounts: accounts.length };
   }
 
   // ---------- publishing: draft to the live catalog ----------
-  const DRAFT_KEYS = ['plans', 'platforms', 'addons', 'bundles', 'promos', 'rules', 'changes', 'fees', 'upgrades', 'content', 'limits', 'agreements', 'campaigns', 'tests', 'batches', 'currencies', 'tax', 'roles', 'tester'];
+  const DRAFT_KEYS = ['plans', 'platforms', 'addons', 'bundles', 'ladder', 'promos', 'rules', 'changes', 'fees', 'upgrades', 'content', 'limits', 'agreements', 'campaigns', 'tests', 'batches', 'currencies', 'tax', 'roles', 'tester'];
   const draftOf = () => { const o = {}; DRAFT_KEYS.forEach((k) => { o[k] = S[k]; }); o.recovery = { on: S.recovery.on, delay: S.recovery.delay, pct: S.recovery.pct, expiry: S.recovery.expiry, oneTime: S.recovery.oneTime, firstOnly: S.recovery.firstOnly }; return o; };
   function toCat0() {
     const c = JSON.parse(JSON.stringify(LIVE)); const live = (p, z) => S.rules.filter((r) => r.plan === p && r.size === z && (r.status === 'live' || r.status === 'draft')).sort((a, b) => b.version - a.version)[0];
@@ -205,6 +216,7 @@ function startCatalog(root) {
     c.addons = {}; S.addons.filter((a) => a.status === 'live').forEach((a) => { c.addons[a.id] = Object.assign({ name: a.name, desc: a.effect || '', discountable: a.discountable !== false }, a.pricing === 'flat' ? { flat: +a.value, pct: 0 } : { pct: +a.value }); });
     const tb = S.bundles.find((b) => b.type === 'tier' && b.status === 'live'); c.bundles = tb ? (tb.tiers || []).map((t) => ({ id: 'b' + t.min, buy: `Buy ${t.min} Accounts`, get: `Save ${t.pct}%`, min: +t.min, pct: +t.pct })) : []; c.bundleName = tb ? tb.name : undefined; c.bundleSamePlan = tb ? !!tb.samePlan : undefined; c.bundleRules = S.bundles.filter((b) => b.status === 'live' && b.type !== 'tier').map((b) => b.type === 'mix' ? { id: b.id, type: 'mix', name: b.name, mixPlans: b.mixPlans || [], min: +b.min || 2, pct: +b.pct || 0 } : { id: b.id, type: 'fixed', name: b.name, items: (b.items || []).map((it) => ({ plan: it.plan, size: +it.size, qty: +it.qty || 1 })), price: +b.price || 0 });
     const promoOut = (q) => ({ code: q.code ? q.code.toUpperCase() : undefined, pct: q.vtype === 'percent' ? +q.value : 0, vtype: q.vtype || 'percent', value: +q.value || 0, freeAddon: q.freeAddon || undefined, name: q.name, desc: q.desc || (q.vtype === 'fixed' ? `$${q.value} off` : q.vtype === 'free' ? 'Free add-on' : `${q.value}% off`), plans: q.plans || [], sizes: (q.sizes || []).map(Number), lines: q.lines, withBundles: !!q.withBundles, first: !!q.first, minCart: +q.minCart || 0, countries: q.countries || '', total: +q.total || 0, maxOff: +q.maxOff || 0, perTrader: +q.perTrader || 0, once: +q.perTrader === 1, exclusive: !!q.exclusive, priority: +q.priority || 10, active: q.status === 'on', starts: q.start || undefined, ends: q.end || undefined });
+    c.bundleMode = S.ladder.on ? 'ladder' : 'tier'; c.bundleLadder = S.ladder.steps.map((v) => Math.max(0, Math.min(100, +v || 0))); c.maxDiscountPct = Math.max(0, Math.min(100, +S.ladder.cap || 0));
     c.promos = S.promos.filter((q) => q.kind === 'code' && q.code).map(promoOut);
     c.autos = S.promos.filter((q) => q.kind === 'auto').map(promoOut);
     S.batches.forEach((b) => { const q = S.promos.find((x) => x.id === b.promo); if (!q) return; (b.codes || []).forEach((code) => c.promos.push(Object.assign(promoOut(q), { code, name: `${q.name} (${b.prefix} batch)`, perTrader: 1, once: true, total: 1 }))); });
@@ -399,8 +411,14 @@ function startCatalog(root) {
 
   function vBundles() {
     const rows = S.bundles.map((b) => `<tr class="lk" data-act="editBundle" data-id="${b.id}"><td><b>${esc(b.name)}</b></td><td>${badgeSt(b.status)}</td><td>${b.type === 'tier' ? 'Quantity Tier' : b.type === 'mix' ? 'Mix and Match' : 'Fixed Bundle'}</td><td>${bundleSummary(b)}</td><td>${b.stacks ? 'Yes' : 'No'}</td><td>${S.plans.filter((p) => p.bundles[b.id]).map((p) => esc(p.name)).join(', ') || '—'}</td><td class="num">${b.uses}</td></tr>`).join('');
-    return `<div class="ph"><div><h1>Bundles</h1><p>Bundles change the price of several accounts. When a cart qualifies for more than one, the checkout applies the one that gives the trader the lowest total.</p></div><div class="act"><button class="pill" data-act="editBundle" data-id="">+ New Bundle</button></div></div>
-    <div class="card"><div class="tsc"><table class="t"><thead><tr><th>Bundle</th><th>Status</th><th>Type</th><th>How It Prices</th><th>Codes Stack</th><th>Offered On</th><th class="num">Orders</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+    const L = S.ladder; const nth = (i) => ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'][i] || (i + 1) + 'th';
+    const lad = `<div class="card"><div class="ch"><h3>Bundle Ladder</h3><div class="r">${sw(L.on, 'ladderOn', '', 'Use the bundle ladder')}</div></div><div class="cb">
+      <p class="hint" style="margin:0 0 14px;font-size:13px">${L.on ? 'On: this is how multi-account orders are priced. Promo codes, sales and affiliate codes come off first, then each extra account of the same plan gets more off. The cheapest accounts get the biggest cut, and after the last step it starts again. The bundles below are not used while the ladder is on.' : 'Off: the bundles below price multi-account orders, and only the best one applies.'}</p>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">${L.steps.map((v, i) => `<div class="fl" style="width:108px;margin:0"><label for="lad${i}">${nth(i)} Account</label><div style="display:flex;align-items:center;gap:6px"><input id="lad${i}" type="number" min="0" max="100" step="1" value="${v}" data-bind="ladder.step" data-i="${i}" ${L.on ? '' : 'disabled'}><span class="hint">%</span></div><div class="hint" style="margin-top:4px">${+v >= 100 ? 'Free' : +v ? v + '% off' : 'Full price'}</div></div>`).join('')}
+      <div class="fl" style="width:150px;margin:0 0 0 12px"><label for="ladcap">Most Off in Total</label><div style="display:flex;align-items:center;gap:6px"><input id="ladcap" type="number" min="0" max="100" step="1" value="${L.cap}" data-bind="ladder.cap" ${L.on ? '' : 'disabled'}><span class="hint">%</span></div><div class="hint" style="margin-top:4px">Codes, sales and bundle together</div></div></div>
+      <div style="display:flex;gap:8px;margin-top:14px"><button class="pill" data-act="ladderStep" data-k="add" ${L.on && L.steps.length < 8 ? '' : 'disabled'}>+ Add a Step</button><button class="pill" data-act="ladderStep" data-k="del" ${L.on && L.steps.length > 2 ? '' : 'disabled'}>Remove Last Step</button></div></div></div>`;
+    return `<div class="ph"><div><h1>Bundles</h1><p>${L.on ? 'Multi-account orders are priced by the bundle ladder. Promo codes always combine with it, up to the total cap.' : 'Bundles change the price of several accounts. When a cart qualifies for more than one, the checkout applies the one that gives the trader the lowest total.'}</p></div><div class="act"><button class="pill" data-act="editBundle" data-id="">+ New Bundle</button></div></div>
+    ${lad}<div class="card"${L.on ? ' style="opacity:.6"' : ''}><div class="tsc"><table class="t"><thead><tr><th>Bundle</th><th>Status</th><th>Type</th><th>How It Prices</th><th>Codes Stack</th><th>Offered On</th><th class="num">Orders</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
   }
 
   function vPromos() {
@@ -413,7 +431,7 @@ function startCatalog(root) {
     const f = [['all', 'All'], ['live', 'Live'], ['sched', 'Scheduled'], ['ended', 'Ended']];
     return `<div class="ph"><div><h1>Promotions</h1><p>Codes and automatic discounts. Each one says who gets it, what it touches, what it never touches, its limits and how it stacks.</p></div><div class="act"><div class="seg">${f.map(([k, l]) => `<button class="${S.promoFilter === k ? 'on' : ''}" data-act="promoFilter" data-k="${k}">${l}</button>`).join('')}</div><button class="pill" data-act="editPromo" data-id="">+ New Promotion</button></div></div>
     <div class="card"><div class="tsc"><table class="t"><thead><tr><th>Promotion</th><th>Status</th><th>Value</th><th>Applies To</th><th>Never Applies To</th><th>Dates</th><th class="num">Uses</th><th>Stacking</th></tr></thead><tbody>${rows || '<tr><td colspan="8" class="empty">No promotions here.</td></tr>'}</tbody></table></div></div>
-    <div class="card"><div class="ch"><h3>Stacking Order</h3></div><div class="cb hint" style="font-size:13px">1. Bundles (best one wins) → 2. Automatic promotions by priority → 3. One code per order. Each step discounts what's left. A code marked "not with bundles" skips bundled lines. No line goes below its floor price.</div></div>`;
+    <div class="card"><div class="ch"><h3>Stacking Order</h3></div><div class="cb hint" style="font-size:13px">${S.ladder.on ? `1. Automatic promotions by priority → 2. One code per order → 3. The bundle ladder on what is left. Codes always combine with the ladder. All of it together stops at ${S.ladder.cap}% off the accounts' price (the ladder gives way first). No line goes below its floor price, except an account the ladder makes free.` : '1. Bundles (best one wins) → 2. Automatic promotions by priority → 3. One code per order. Each step discounts what\'s left. A code marked "not with bundles" skips bundled lines. No line goes below its floor price.'}</div></div>`;
   }
 
   function vPlatforms() {
@@ -489,7 +507,7 @@ function startCatalog(root) {
   });
   const awaiting = () => (S.appr ? !!(S.appr.needs && !S.appr.approved) : S.changes.some((c) => c.approve && !c.approved));
   const pending = () => { if (!awaiting()) return []; const f = S.changes.filter((c) => c.approve && !c.approved); return f.length ? f : S.changes.filter((c) => c.approve).concat(S.changes.filter((c) => !c.approve)).slice(0, Math.max(1, S.changes.length)); };
-  const loadCat = (c) => { const n = fromCat(Object.assign({}, LIVE, c)); ['plans', 'platforms', 'addons', 'bundles', 'promos', 'rules'].forEach((k) => { S[k] = n[k]; }); if (c.x) ['upgrades', 'content', 'limits', 'campaigns', 'currencies', 'tax', 'roles'].forEach((k) => { if (c.x[k]) S[k] = JSON.parse(JSON.stringify(c.x[k])); });
+  const loadCat = (c) => { const n = fromCat(Object.assign({}, LIVE, c)); ['plans', 'platforms', 'addons', 'bundles', 'ladder', 'promos', 'rules'].forEach((k) => { S[k] = n[k]; }); if (c.x) ['upgrades', 'content', 'limits', 'campaigns', 'currencies', 'tax', 'roles'].forEach((k) => { if (c.x[k]) S[k] = JSON.parse(JSON.stringify(c.x[k])); });
     S.fees = feesFor(S.plans, JSON.parse(JSON.stringify((c.x && c.x.fees) || {})), false); S.plans.forEach((p) => { S.content[p.id] = S.content[p.id] || { agreement: S.agreements[0], tagline: p.desc, bullets: [], faq: [] }; S.limits.plans = S.limits.plans || {}; S.limits.plans[p.id] = Object.assign({ perTrader: 5, cap: 0, countries: '' }, S.limits.plans[p.id] || {}, { sold: soldThisMonth(p.id) }); }); };
   const campState = (c) => { if (c.paused) return ['Paused', 'ret']; const s = new Date(c.start), e = new Date(c.end); if (s > NOW) return ['Scheduled', 'sched']; if (e < NOW) return ['Ended', 'ended']; return ['Running', 'live']; };
   const fmtDT = (v) => v ? new Date(v).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
@@ -905,7 +923,7 @@ function startCatalog(root) {
     availability: ['Availability', 'The same switches as each plan page, side by side. Checkout reads this grid to decide what to show.'],
     rules: ['Rule Sets', 'Rule sets are versioned. A new version applies to new purchases only; existing accounts keep the version they bought.'],
     addons: ['Add-Ons', 'Priced flat or as a percent of the size. Charged once per account in the cart.'],
-    bundles: ['Bundles', 'Fixed bundles, quantity tiers and mix and match. Only the single best bundle applies to a cart.'],
+    bundles: ['Bundles', 'The bundle ladder (each extra account of a plan costs less, on top of any code, up to a total cap), or when it is off: fixed bundles, quantity tiers and mix and match, where only the single best one applies.'],
     promos: ['Promotions', 'Codes and automatic discounts with explicit targets and exclusions, so a sale can\'t leak onto lines it shouldn\'t touch.'],
     platforms: ['Platforms', 'Platforms run on the simulator adapter for now. The partner is chosen last and plugs in without changing the catalog.'],
     tester: ['Price Tester', 'Runs the real pricing engine against the draft catalog: availability checks, bundles, automatic promotions, then the code.'],
@@ -1029,6 +1047,8 @@ function startCatalog(root) {
       case 'closeDrw': S.drawer = null; break;
       case 'saveDrw': saveDrawer(); return;
       case 'delDrw': { const k = S.drawer.kind; if (k === 'promo') S.promos = S.promos.filter((x) => x.id !== D.id); if (k === 'bundle') { S.bundles = S.bundles.filter((x) => x.id !== D.id); S.plans.forEach((x) => delete x.bundles[D.id]); } if (k === 'addon') { S.addons = S.addons.filter((x) => x.id !== D.id); S.plans.forEach((x) => delete x.addons[D.id]); } if (k === 'camp') S.campaigns = S.campaigns.filter((x) => x.id !== D.id); if (k === 'aff') S.affiliates = S.affiliates.filter((x) => x.id !== D.id); log({ promo: 'Promotions', bundle: 'Bundles', addon: 'Add-Ons', camp: 'Campaigns', aff: 'Affiliates' }[k], `Deleted ${D.name}`); S.drawer = null; toast('Deleted from the draft'); return; }
+      case 'ladderOn': S.ladder.on = !S.ladder.on; log('Bundles', `Bundle ladder switched ${S.ladder.on ? 'on' : 'off'}`); break;
+      case 'ladderStep': { const L = S.ladder; if (el.dataset.k === 'add' && L.steps.length < 8) L.steps.push(Math.min(100, (L.steps[L.steps.length - 1] || 0) + 5)); else if (el.dataset.k === 'del' && L.steps.length > 2) L.steps.pop(); log('Bundles', `Bundle ladder now has ${L.steps.length} steps`); break; }
       case 'platVis': { const x = plat(id); x.visible = !x.visible; log('Platforms', `${x.name} ${x.visible ? 'shown' : 'hidden'} at checkout`); break; }
       case 'tAdd': S.tester.lines.push({ plan: S.plans[0].id, size: (S.plans[0].sizes.find((z) => z.active) || S.plans[0].sizes[0]).size, platform: S.plans[0].defPlatform, addons: [], qty: 1 }); break;
       case 'tDel': S.tester.lines.splice(i, 1); break;
@@ -1057,6 +1077,7 @@ function startCatalog(root) {
       const [o, k] = el.dataset.bind.split('.'); const i = +el.dataset.i;
       if (o === 'plan') { const old = p[k]; p[k] = k === 'sort' ? num(el.value) : el.value; log('Plans', `${p.name}: ${k === 'desc' ? 'description' : k} ${k === 'name' ? 'renamed from ' + old : 'changed to ' + (el.value || 'none')}`); }
       else if (o === 'size') { const z = p.sizes[i]; const old = z[k]; z[k] = el.value === '' ? (k === 'compare' ? null : 0) : +el.value; log('Prices', `${p.name} ${K(z.size)} ${k === 'price' ? 'price' : k === 'compare' ? 'compare-at price' : 'floor price'}`, { before: old ? money(old) : 'None', after: z[k] ? money(z[k]) : 'None', approve: k !== 'compare' }); }
+      else if (o === 'ladder') { const L = S.ladder; const v = Math.max(0, Math.min(100, num(el.value))); if (k === 'step') { const old = L.steps[i]; L.steps[i] = v; log('Bundles', `Bundle ladder: account ${i + 1}`, { before: old + '%', after: v + '%' }); } else { const old = L.cap; L.cap = v; log('Bundles', 'Bundle ladder: most off in total', { before: old + '%', after: v + '%' }); } }
       else if (o === 't') { const t = S.tester; if (k === 'code') t.code = el.value; else { const ln = t.lines[i]; if (k === 'plan') { ln.plan = el.value; const pl = plan(el.value); const z = pl.sizes.find((x) => x.active); if (z && !sizeOf(pl.id, ln.size).active) ln.size = z.size; if (!pl.platforms[ln.platform]) ln.platform = pl.defPlatform; } else if (k === 'size' || k === 'qty') ln[k] = +el.value; else ln[k] = el.value; } }
       render(); return;
     }

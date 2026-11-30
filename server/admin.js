@@ -87,7 +87,7 @@ function catSig(c) {
   c = c || {}; const body = { plans: (c.plans || []).map((p) => ({ id: p.id, kind: p.kind || null, active: !!p.active, addons: p.addons || [], bundleOff: p.bundleOff || {},
     sizes: (p.sizes || []).map((z) => ({ size: Number(z.size), price: Number(z.price), activation: Number(z.activation || 0), reset: z.reset == null ? null : Number(z.reset), floor: Number(z.floor || 0), sched: z.sched && z.sched.price ? { price: Number(z.sched.price), at: z.sched.at || null } : null })) })),
     addons: c.addons || {}, planRules: c.planRules || {}, evalRules: c.evalRules || {}, instantRules: c.instantRules || {}, evalCommon: c.evalCommon || {}, fundedCommon: c.fundedCommon || {}, fundedCaps: c.fundedCaps || {},
-    instantCommon: c.instantCommon || {}, instantCaps: c.instantCaps || {}, promos: c.promos || [], autos: c.autos || [], bundles: c.bundles || [], bundleRules: c.bundleRules || [], bundleSamePlan: !!c.bundleSamePlan,
+    instantCommon: c.instantCommon || {}, instantCaps: c.instantCaps || {}, promos: c.promos || [], autos: c.autos || [], bundles: c.bundles || [], bundleRules: c.bundleRules || [], bundleSamePlan: !!c.bundleSamePlan, bundleMode: c.bundleMode || 'ladder', bundleLadder: c.bundleLadder || null, maxDiscountPct: c.maxDiscountPct == null ? 50 : Number(c.maxDiscountPct),
     resetPct: c.resetPct == null ? null : Number(c.resetPct), maxPromoPct: Number(c.maxPromoPct || 30), roles: ((c.x || {}).roles || {}).grid || null };
   return require('crypto').createHash('sha256').update(stable(body)).digest('hex').slice(0, 40);
 }
