@@ -152,7 +152,8 @@
         const tip = `${nm}: ${svcWord(x)}`; const dot = !x || !x.enabled ? 'off' : ok ? 'ok' : x.status === 'error' || x.lastError ? '' : 'nt';
         return `<button class="gli${LOGO[id] && LOGO[id].t ? ' tl' : ''}" data-gl="svc" data-id="${id}" title="${E(tip)}" aria-label="${E(tip)}. Edit keys">${logoHtml(id, 'glo') || MONO[id] || id.slice(0, 2).toUpperCase()}<i class="${dot}"></i></button>`; }).join('');
       glb.insertBefore(el, glb.firstChild); };
-    if (mine.length) { new MutationObserver(injectSvc).observe(root, { childList: true, subtree: true }); igLoad(); }
+    // the full list (with settings) is admin-only; other roles use the status the boot data already has
+    if (mine.length) { new MutationObserver(injectSvc).observe(root, { childList: true, subtree: true }); if (((window.FSG && window.FSG.BO && window.FSG.BO.me) || {}).role === 'admin') igLoad(); else { IG.list = window.FSG && window.FSG.svcFix ? window.FSG.svcFix((window.FSG.BO.integrations) || []) : []; inject(); injectSvc(); } }
     const svcOf = () => (IG.list || []).find((y) => y.id === IG.id);
     const svcHtml = () => { const x = svcOf(); if (!x) return '<div class="glim-bg" data-gx="close"></div><div class="glim" role="dialog"><div class="bd">Loading…</div></div>'; const ok = healthy(x);
       const flds = x.fields.map((f) => { const v = IG.vals[f.k] != null ? IG.vals[f.k] : f.type === 'secret' ? '' : f.value; const sec = f.type === 'secret';

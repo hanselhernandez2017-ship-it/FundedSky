@@ -574,3 +574,8 @@
 .fsbo .tsc:not(.keep) table.t tr.mine td .ml,.fsbo .lbt tr.mine .ml{color:var(--mu)}
 /* the open list in system colors: light text on the browser's white list made every option look blank */
 .fsbo select option,.fsbo select optgroup{color:CanvasText;background-color:Canvas}
+/* competition leaderboard (desktop): room between Max Drawdown and Profit, country on one line */
+@media (min-width:761px){.fsbo table.t.lbt th:last-child,.fsbo table.t.lbt td:last-child{padding-left:20px}.fsbo table.t.lbt td:nth-child(4){white-space:nowrap}}
+/* top bar never wider than the window: the clock's progress bar steps aside below 1560px, and a long page title shortens with … */
+@media (max-width:1560px){.fsbo header.top .clk .tcb{display:none}}
+.fsbo header.top > h1{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

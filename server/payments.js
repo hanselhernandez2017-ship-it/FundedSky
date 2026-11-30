@@ -132,6 +132,7 @@ async function resetTarget(user, id) {
   if (!a) bad('Account not found', 404);
   if (a.kind !== 'evaluation' || !['active', 'breached'].includes(a.phase)) bad('This account cannot be reset.');
   if (a.comp) bad('Competition accounts cannot be reset.');
+  if (a.sim && a.sim.staffClosed) bad('This account was closed by FundedSky and cannot be reset. Contact support with questions.');
   return a;
 }
 // Price a reset on the server: the fee the account was sold with, the Free Reset add-on, reset promotions, add-ons and a reward code.
@@ -139,7 +140,9 @@ async function resetTarget(user, id) {
 async function priceReset(user, a, body) {
   body = body || {};
   const cat = await core.catalog(); const ord = a.order_id ? await db.one('SELECT items FROM orders WHERE id=$1', [a.order_id]) : null; const fz = core.feesOf(cat, a, ord);
-  const addons = [...new Set(Array.isArray(body.addons) ? body.addons : [])].filter((x) => ['reset', 'daily'].includes(x) && cat.addons && cat.addons[x] && !(x === 'daily' && (a.addons || []).includes('daily')));
+  const addons = [...new Set(Array.isArray(body.addons) ? body.addons : [])].filter((x) => ['reset', 'daily'].includes(x) && cat.addons && cat.addons[x] && !(x === 'daily' && (a.addons || []).includes('daily'))
+    // the Free Reset add-on is sold once per account (at purchase or on one reset): buying it on every reset would make each reset cost only the add-on
+    && !(x === 'reset' && (a.free_resets > 0 || (a.addons || []).includes('reset'))));
   const lines = []; let subtotal = 0; let discount = 0;
   // Reset price: the one the account was sold with (Back Office › Resets and Fees at the time of sale)
   const base = fz.reset; const pn = (core.planDef(cat, a.plan) || {}).short || a.plan;
@@ -628,6 +631,10 @@ async function refundPreview(code) {
     const usedC = ids.length ? await db.all("SELECT x.card, x.data->>'name' nm, x.used_on FROM user_cards x LEFT JOIN coupons k ON k.code=x.coupon WHERE x.pack_id = ANY($1) AND x.status='used' AND NOT (x.coupon IS NOT NULL AND k.used = false)", [ids]) : [];
     if (usedC.length) { out.needConfirm = true; out.usedCards = usedC.map((x) => ({ card: x.nm || x.card, on: x.used_on })); out.warn.push(`${usedC.length === 1 ? 'A card' : usedC.length + ' cards'} from this order's free packs ${usedC.length === 1 ? 'was' : 'were'} already used (${[...new Set(usedC.map((x) => x.nm || x.card))].join(', ')}). Free accounts opened with them are closed and balance boosts taken back; anything else is listed in Risk for review.`); } }
   // Credits orders: what was spent, what can go back as money, and whether what the spent credits bought can be taken back (packs.js)
+  // Credits this order earned that the trader has already spent (on packs or rewards) cannot be taken back by the refund: say so first
+  if (o.kind !== 'credits') { const earned = o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total)); const u0 = earned > 0 ? await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]) : null;
+    const short = u0 ? Math.max(0, earned - Math.max(0, Number(u0.points) || 0)) : 0;
+    if (short > 0) { out.needConfirm = true; out.creditsShort = short; out.warn.push(`This order earned ${earned.toLocaleString('en-US')} credits and the trader has already spent ${short.toLocaleString('en-US')} of them, so those cannot be taken back. Check their Packs and Rewards history before refunding in full.`); } }
   if (o.kind === 'credits' && Number(o.total) > 0) { const ri = await require('./packs').refundInfo(o); out.credits = ri;
     if (ri && ri.spent) { out.needConfirm = true; out.warn.push(`${ri.msg}. ${ri.refundable > 0 ? 'Only the unspent share goes back' : 'Nothing can go back'} unless you take back what the credits bought.`); if (ri.block) out.warn.push(ri.block); } }
   const days = Math.floor((Date.now() - new Date(o.paid_at || o.created_at)) / 86400000);
@@ -659,9 +666,9 @@ async function refund(actorId, code, note, opt = {}) {
   const done = await db.one("UPDATE orders SET status='refunded', refunded_at=now(), meta = meta || $2 WHERE id=$1 AND status='paid' RETURNING id", [o.id, JSON.stringify({ refundReason: reason, refundNote: [reason, staffOnly].filter(Boolean).join(' · ') })]);
   if (!done) bad('Only paid orders can be refunded.');
   // Take back the credits this order earned, and the referrer's bonus if this was a referred trader's first purchase
-  let took = 0;
+  let took = 0; let creditsShort = 0;
   // take back exactly the credits the order earned (meta.earned), or the old 1-per-$1 for orders from before
-  const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total))); if (earned > 0) { const u0 = await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) { await core.points(null, o.user_id, -take, 'Refund ' + o.code, 'refund'); took += take; } }
+  const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total))); if (earned > 0) { const u0 = await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) { await core.points(null, o.user_id, -take, 'Refund ' + o.code, 'refund'); took += take; } if (earned > take) creditsShort = earned - take; }
   // Packs: bought credits come back out, free packs from this order that are still unopened are removed with unused cards from them
   const pk = (await require('./packs').onRefund(o).catch((e) => { console.error('packs refund', e); return {}; })) || {};
   took += Number(pk.credits) || 0;
@@ -678,7 +685,7 @@ async function refund(actorId, code, note, opt = {}) {
   await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ refundTook: tookTxt, refundClosed: closed, refundNote: [reason, staffOnly, tookTxt].filter(Boolean).join(' · ') })]);
   require('./mail').t('refund', o.user_id, { amount: money2(o.total), order: o.code, paid_with: o.pay_method || o.provider || 'Original payment method', url: `${BASE()}/app#billing` });
   await core.notify(null, o.user_id, `Refund for ${o.code}`, `${money2(o.total)} is on its way back to your original payment method.${o.kind === 'reset' && pv.reset ? ` Your account ${pv.reset.id} stays open.` : ''}${tookTxt ? ' With this refund: ' + tookTxt + '.' : ''}`, 'billing');
-  await core.audit(actorId, 'order.refund', o.code, { note: reason, closed, denied, credits: took, confirmed: !!opt.confirm });
+  await core.audit(actorId, 'order.refund', o.code, { note: reason, closed, denied, credits: took, creditsShort: creditsShort || undefined, confirmed: !!opt.confirm });
   return { ok: true, closed, denied, credits: took };
 }
 

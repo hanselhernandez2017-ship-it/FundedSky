@@ -198,6 +198,13 @@ const settings = async (q) => Object.assign({ pubLb: true, showCtry: true, hideN
 //      who got there first (earlier last trade) comes first, then the earlier registration: that order decides prize places.
 //   2. unranked: entered but no trades yet (no rank).
 //   3. out: broke a rule, disqualified, or the account was closed by staff.
+// The trader dashboard reads each leaderboard through a 30-second cache (it was rebuilt for every dashboard load)
+const BC = new Map();
+async function boardCached(compId) { const hit = BC.get(compId); if (hit && Date.now() - hit.at < 30000) return hit.p;
+  const p = board(compId); BC.set(compId, { at: Date.now(), p }); p.catch(() => BC.delete(compId)); return p; }
+// Dashboard and back-office loads start a sync at most once a minute; joining or starting a competition still syncs right away
+let syncAt = 0;
+function syncSoon() { if (Date.now() - syncAt < 60000) return Promise.resolve(); syncAt = Date.now(); return sync(); }
 async function board(compId, q) {
   q = q || db;
   // Two indexed lookups instead of one join over every trader: the competition's accounts (accounts_comp), then traders who
@@ -470,7 +477,7 @@ async function forTrader(uid) {
   const rows = await db.all("SELECT key, count(*)::int n FROM users, jsonb_each(COALESCE(settings->'comps','{}'::jsonb)) WHERE value = 'true'::jsonb GROUP BY key"); const n = Object.fromEntries(rows.map((r) => [r.key, r.n]));
   const set = await settings(); const W = (await kvGet('store.competitions.winners')) || {}; const TR = (await kvGet('store.competitions.tiers')) || {}; const cat = await core.catalog(); const out = [];
   for (const c of await list()) { const T = tiersOf(c); const o = Object.assign({}, c, { players: n[c.id] || 0, prizes: placeRows(c), rules: RULES_TEXT, tiers: T, clock: clockOf(c) });
-    if (isLive(c) || isOver(c)) { const B = await board(c.id); const mine = B.rows.find((x) => x.uid === uid); const top = B.rows.slice(0, TOP);
+    if (isLive(c) || isOver(c)) { const B = await boardCached(c.id); const mine = B.rows.find((x) => x.uid === uid); const top = B.rows.slice(0, TOP);
       const row = (x, me) => Object.assign(pubRow(x, set, me), { tier: x.state === 'ranked' ? T[tierIdx(T, x.pnl)].key : '' });
       o.lb = top.map((x) => row(x, x.uid === uid)); if (mine && !top.includes(mine)) o.lb.push(row(mine, true));
       // the last prize place and the profit that holds it right now (prizes need a profit, so never below zero)
@@ -504,4 +511,4 @@ async function forAdmin() {
   return { comps: out, settings: await settings(), rules: RULES_TEXT, today: todayET() };
 }
 
-module.exports = { sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf };
+module.exports = { syncSoon, boardCached, sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf };

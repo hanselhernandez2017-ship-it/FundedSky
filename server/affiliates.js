@@ -75,6 +75,8 @@ async function selfSignals(buyerId, otherId, cardFp) {
   if (!buyerId || !otherId) return []; if (buyerId === otherId) return ['Same account'];
   const why = []; const [a, b] = await Promise.all([db.one('SELECT phone FROM users WHERE id=$1', [buyerId]), db.one('SELECT phone FROM users WHERE id=$1', [otherId])]);
   const [da, dbb] = await Promise.all([didsOf(buyerId), didsOf(otherId)]); if (da.some((d) => dbb.includes(d))) why.push('Same device');
+  // logged in from the same internet address (sessions of the last 90 days): a second account in the same home or office
+  if (await db.one("SELECT 1 FROM sessions s1 JOIN sessions s2 ON s2.ip = s1.ip WHERE s1.user_id=$1 AND s2.user_id=$2 AND s1.ip <> '' AND s1.created_at > now() - interval '90 days' AND s2.created_at > now() - interval '90 days' LIMIT 1", [buyerId, otherId])) why.push('Same internet address');
   const ph = (p) => String(p || '').replace(/\D/g, ''); if (a && b && ph(a.phone).length >= 6 && ph(a.phone) === ph(b.phone)) why.push('Same phone number');
   const fps = cardFp ? [cardFp] : (await db.all("SELECT DISTINCT meta->>'cardFp' fp FROM orders WHERE user_id=$1 AND meta ? 'cardFp'", [buyerId])).map((r) => r.fp);
   if (fps.length && (await db.one("SELECT 1 FROM orders WHERE user_id=$1 AND meta->>'cardFp' = ANY($2) LIMIT 1", [otherId, fps]))) why.push('Same card');

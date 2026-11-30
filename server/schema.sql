@@ -467,3 +467,18 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_locked_until TIMESTAMPTZ;
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS reset_at TIMESTAMPTZ;
 -- Home page newsletter sign-ups (Back Office › Users can export them later)
 CREATE TABLE IF NOT EXISTS newsletter (email TEXT PRIMARY KEY, src TEXT NOT NULL DEFAULT 'home', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), unsub_at TIMESTAMPTZ);
+
+-- Indexes for production-size data (performance audit, Nov 2026): date-ordered lists and the queues the back office reads
+CREATE INDEX IF NOT EXISTS trades_ts ON trades (ts);
+CREATE INDEX IF NOT EXISTS accounts_created ON accounts (created_at DESC);
+CREATE INDEX IF NOT EXISTS accounts_open ON accounts (phase) WHERE phase IN ('passed','review');
+CREATE INDEX IF NOT EXISTS accounts_live ON accounts (kind, phase);
+CREATE INDEX IF NOT EXISTS orders_created ON orders (created_at DESC);
+CREATE INDEX IF NOT EXISTS orders_paid ON orders (paid_at) WHERE status = 'paid';
+CREATE INDEX IF NOT EXISTS payouts_req ON payouts (requested_at DESC);
+CREATE INDEX IF NOT EXISTS payouts_open ON payouts (status) WHERE status IN ('requested','approved','failed');
+CREATE INDEX IF NOT EXISTS users_created ON users (created_at DESC);
+CREATE INDEX IF NOT EXISTS users_referred ON users (referred_by) WHERE referred_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS users_kyc_queue ON users (id) WHERE kyc_status = 'submitted';
+CREATE INDEX IF NOT EXISTS users_staff ON users (id) WHERE role <> 'trader';
+CREATE INDEX IF NOT EXISTS sessions_seen ON sessions (seen_at);

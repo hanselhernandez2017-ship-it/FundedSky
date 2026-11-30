@@ -37,14 +37,14 @@ async function pointsTotals(uid, balance) {
 }
 
 async function boot(user, sessToken, host) {
-  await require('./comps').sync().catch((e) => console.error('comps sync', e.message));
+  await require('./comps').syncSoon().catch((e) => console.error('comps sync', e.message));
   const cat = await core.catalog();
   const uid = user.id;
   await require('./announce').deliver(user).catch((e) => console.error('announce', e.message));
   const [accts, days, trades, pays, orders, notes, tickets, msgs, sess, plog, coupons, methods, refs] = await Promise.all([
     db.all("SELECT * FROM accounts WHERE user_id=$1 ORDER BY (phase='breached'), (phase='closed'), created_at DESC", [uid]),
     db.all('SELECT d.* FROM days d JOIN accounts a ON a.id=d.account_id WHERE a.user_id=$1 ORDER BY day', [uid]),
-    db.all("SELECT t.* FROM trades t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND t.day > (now() - interval '120 days')::date ORDER BY ts", [uid]),
+    db.all("SELECT t.* FROM trades t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND t.day > (now() - interval '730 days')::date ORDER BY ts", [uid]),
     db.all('SELECT * FROM payouts WHERE user_id=$1 ORDER BY requested_at DESC', [uid]),
     db.all('SELECT * FROM orders WHERE user_id=$1 AND status<>$2 ORDER BY created_at DESC', [uid, 'canceled']),
     db.all('SELECT * FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 30', [uid]),
@@ -54,13 +54,13 @@ async function boot(user, sessToken, host) {
     db.all('SELECT * FROM points_log WHERE user_id=$1 AND delta<>0 ORDER BY created_at DESC, id DESC LIMIT $2', [uid, PTS_PAGE]),
     myCodes(uid),
     db.all('SELECT * FROM payout_methods WHERE user_id=$1 ORDER BY is_default DESC, created_at', [uid]),
-    db.all("SELECT u.first, u.last, u.created_at, (SELECT min(paid_at) FROM orders o WHERE o.user_id=u.id AND o.status='paid') bought, (SELECT o.meta FROM orders o WHERE o.user_id=u.id AND o.status IN ('paid','refunded') AND o.kind NOT IN ('reset','credits') ORDER BY (o.meta ? 'refReward') DESC, (o.meta ? 'selfRef') DESC, o.paid_at, o.id LIMIT 1) m FROM users u WHERE referred_by=$1 ORDER BY u.created_at DESC LIMIT 50", [uid])
+    db.all("SELECT u.first, u.last, u.created_at, (SELECT min(paid_at) FROM orders o WHERE o.user_id=u.id AND o.status='paid') bought, (SELECT o.meta FROM orders o WHERE o.user_id=u.id AND o.status IN ('paid','refunded') AND o.kind NOT IN ('reset','credits') ORDER BY (o.meta ? 'refReward') DESC, (o.meta ? 'selfRef') DESC, o.paid_at, o.id LIMIT 1) m FROM users u WHERE referred_by=$1 ORDER BY u.created_at DESC LIMIT 500", [uid])
   ]);
   // Link clicks: the personal link plus the affiliate code, whatever letter case the link was typed in
   // Journal history from attempts before a reset (core.resetAccount): shown in the Journal, never in an account's live stats
   const [oldDays, oldTrades] = await Promise.all([
     db.all('SELECT d.* FROM days_reset d JOIN accounts a ON a.id=d.account_id WHERE a.user_id=$1 ORDER BY day', [uid]),
-    db.all("SELECT t.* FROM trades_reset t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND t.day > (now() - interval '120 days')::date ORDER BY ts", [uid])
+    db.all("SELECT t.* FROM trades_reset t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND t.day > (now() - interval '730 days')::date ORDER BY ts", [uid])
   ]);
   const AFFM = require('./affiliates'); const affMe = await AFFM.any(uid); const refN = await db.one("SELECT count(*)::int n, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.status='paid'))::int b FROM users u WHERE referred_by=$1", [uid]);
   const clicksMap = {}; (await db.all('SELECT v FROM kv WHERE upper(k) = ANY($1)', [[user.ref_code, affMe && affMe.code].filter(Boolean).map((c) => 'REFCLICKS.' + String(c).toUpperCase())])).forEach((r) => Object.entries(r.v || {}).forEach(([d, n]) => { clicksMap[d] = (clicksMap[d] || 0) + (+n || 0); }));
@@ -126,7 +126,7 @@ async function boot(user, sessToken, host) {
       closed: a.breached_at ? shortDate(a.breached_at) : a.closed_at ? shortDate(a.closed_at) : '', breach: a.breach_reason || '',
       plan: p.name, planShort: p.short, rv: 1, dll: r.dllOff ? 0 : r.dll, dllOff: !!r.dllOff || !r.dll, dllMode: r.dllMode, ddAmt: r.maxLoss, ddLabel: { eod: 'Max Loss (Trailing, End of Day)', intraday: 'Max Loss (Trailing, Intraday)', static: 'Max Loss (Static)' }[r.ddType] || 'Max Loss (Trailing, End of Day)', ct: R.allowedContracts(r, a), ctMax: r.fullContracts || r.contracts, scaling: !!r.scaling, minDays: r.minDays || 0, consOff: !!r.consOff, newsTxt: r.news ? `No new orders ${r.news.win} min before and after` : 'Allowed', holdTxt: r.overnight === false ? `Flat by ${require('./ruletable').t12(r.closeAt)} ET each day` : r.weekend === false ? `Flat by ${require('./ruletable').t12(r.closeAt)} ET Friday` : 'Allowed', scalpTxt: r.scalp ? `Trades under ${r.scalp.hold}s: max ${r.scalp.pct}% of profit` : 'Allowed', idleDays: r.inactivity || 0,
       cons: r.consistency, split: r.split || cat.fundedCommon.split, buffer: r.kind === 'funded' ? (r.buffer != null ? r.buffer : r.cushion) || 0 : 0,
-      floor: Number(a.floor), price: s.price, activation: s.activation || 0, payoutMin: r.payoutMin, winDayMin: r.winDayMin, freeResets: a.free_resets, resets: a.reset_count,
+      floor: Number(a.floor), price: s.price, activation: s.activation || 0, payoutMin: r.payoutMin, winDayMin: r.winDayMin, freeResets: a.free_resets, resetAddon: (a.addons || []).includes('reset'), resets: a.reset_count,
       halted: a.halted_today, comp: a.comp || null, curve, created: a.created_at, parent: a.parent_id,
       // since: the day the current attempt began (bought, or the last reset); resets from before reset_at was saved start at the first day left
       since: String(new Date(a.reset_at || (a.reset_count > 0 && dd.length ? dd[0].day + 'T12:00:00Z' : a.created_at)).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })), attempt: (a.reset_count || 0) + 1,
@@ -163,9 +163,9 @@ async function boot(user, sessToken, host) {
   const allDays = days.concat(oldDays).map((d) => d.day).sort();
   const firstDay = allDays.length ? new Date(allDays[0] + 'T12:00:00Z') : null; const startAt = firstDay && firstDay < new Date(first) ? firstDay : first;
   // Trading days only: weekends and the market's closed holidays (server/calendar.js) are left out, unless trades landed on one
-  const shutDays = new Set([-1, 0].flatMap((k) => require('./calendar').holidays(Number(today.slice(0, 4)) + k)).filter((x) => x.t === 'closed').map((x) => x.d));
+  const shutDays = new Set([-2, -1, 0].flatMap((k) => require('./calendar').holidays(Number(today.slice(0, 4)) + k)).filter((x) => x.t === 'closed').map((x) => x.d));
   const DAYS = []; let d0 = new Date(new Date(startAt).toISOString().slice(0, 10) + 'T12:00:00Z');
-  const lim = new Date(Date.now() - 92 * 86400000); if (d0 < lim) d0 = lim;
+  const lim = new Date(Date.now() - 730 * 86400000); if (d0 < lim) d0 = lim; // the Journal reaches back two years
   for (let d = new Date(d0); d.toISOString().slice(0, 10) <= today; d = new Date(d.getTime() + 86400000)) {
     if ([0, 6].includes(d.getUTCDay())) continue; const k = d.toISOString().slice(0, 10);
     if (shutDays.has(k) && !(byDay[k] && byDay[k].n)) continue;

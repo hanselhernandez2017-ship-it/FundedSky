@@ -101,7 +101,11 @@ async function scan() {
   const merged = out.map((x) => { const o = byKey[x.key]; if (o) return Object.assign({}, o, { sum: x.sum, ev: x.ev, accts: x.accts, uids: x.uids, traders: x.traders, sev: x.sev, last: x.when }); n++; return Object.assign(x, { id: 'RK-' + n, st: 'new', ag: null, first: x.when, last: x.when }); });
   old.filter((a) => !out.some((x) => x.key === a.key)).forEach((a) => merged.push(Object.assign({}, a, { gone: true })));
   merged.sort((a, b) => String(b.first).localeCompare(String(a.first)));
-  await put('store.risk.alerts', merged.slice(0, 500));
+  // Alerts still firing and alerts a person has decided are always kept; only alerts that cleared on their own without anyone
+  // looking are trimmed (newest 300 kept). A hard cap of 5,000 protects the stored list.
+  const kept = merged.filter((a) => !a.gone || a.st !== 'new').concat(merged.filter((a) => a.gone && a.st === 'new').slice(0, 300));
+  kept.sort((a, b) => String(b.first).localeCompare(String(a.first)));
+  await put('store.risk.alerts', kept.slice(0, 5000));
   const fresh = merged.filter((a) => a.st === 'new' && !byKey[a.key]); if (fresh.length) require('./integrations').alert('breach', `:mag: ${fresh.length} new risk ${fresh.length === 1 ? 'alert' : 'alerts'}: ${fresh.slice(0, 3).map((a) => a.type).join(', ')}`);
   return { alerts: merged.length, fresh: fresh.length };
 }

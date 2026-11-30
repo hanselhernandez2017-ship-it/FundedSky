@@ -297,7 +297,7 @@ const ACC_LABEL = (a) => `${a.kind === 'funded' ? (a.plan === 'instant' ? 'Insta
 function eligible(on, a) {
   if (!a) return false;
   if (on === 'eval') return a.kind === 'evaluation' && a.phase === 'active';
-  if (on === 'failed') return a.kind === 'evaluation' && a.phase === 'breached';
+  if (on === 'failed') return a.kind === 'evaluation' && a.phase === 'breached' && !a.comp && !(a.sim && a.sim.staffClosed);
   if (on === 'funded') return a.kind === 'funded' && ['active', 'review'].includes(a.phase);
   if (on === 'any') return ['active', 'passed', 'review'].includes(a.phase);
   return false;
@@ -665,13 +665,15 @@ async function grant(actor, uid, body) {
   const u = await db.one('SELECT id FROM users WHERE id=$1', [rowId(uid)]); if (!u) bad('Trader not found', 404);
   const on = await enabled();
   // Staff other than admins can grant up to 100,000 credits of value to one trader in a day, counting credits, packs and cards together
-  const capCheck = async (value) => {
+  let cx = null; const capCheck = async (value) => {
     if (actor.role === 'admin') return;
     if (value > GRANT_CAP) bad(`Grants worth over ${fmt(GRANT_CAP)} credits need an admin. This one is worth ${fmt(value)}.`, 403);
-    const day = (await db.one("SELECT COALESCE(sum((meta->>'value')::numeric),0)::float n FROM audit WHERE actor_id=$1 AND action IN ('packs.grant','user.points') AND target=$2 AND created_at > now() - interval '24 hours' AND (meta->>'value') ~ '^[0-9]+$'", [actor.id, String(u.id)])).n;
+    const day = (await (cx || db).one("SELECT COALESCE(sum((meta->>'value')::numeric),0)::float n FROM audit WHERE actor_id=$1 AND action IN ('packs.grant','user.points') AND target=$2 AND created_at > now() - interval '24 hours' AND (meta->>'value') ~ '^[0-9]+$'", [actor.id, String(u.id)])).n;
     if (day + value > GRANT_CAP) bad(`You have already granted this trader ${fmt(day)} credits of value today. With this grant (${fmt(value)}) it would pass ${fmt(GRANT_CAP)}, which needs an admin.`, 403);
   };
   return db.tx(async (c) => {
+    // one grant at a time per staff member and trader, so parallel requests cannot all pass the daily cap check
+    await c.q('SELECT pg_advisory_xact_lock(hashtext($1))', ['packs.grant:' + actor.id + ':' + u.id]); cx = c;
     let value = 0;
     if (body.type === 'credits') {
       const n = body.credits; if (typeof n !== 'number' || !Number.isInteger(n) || n === 0) bad('Enter a whole number of credits, like 500 or -200.');
@@ -691,6 +693,8 @@ async function grant(actor, uid, body) {
     } else if (body.type === 'card') {
       if (!on) bad('Packs are switched off, so traders cannot use cards. Switch Packs on before granting one.');
       const cd = cfg.cards.find((x) => x.id === body.card); if (!cd) bad('Pick a card.');
+      // a card that adds cash to an account balance is a balance adjustment: like Adjust Balance, only an admin can grant it
+      if ((cd.fx || {}).t === 'balance' && actor.role !== 'admin') bad('Cards that add to an account balance can only be granted by an admin.', 403);
       value = cardValue(cfg, await core.catalog(), cd); await capCheck(value);
       await c.q('INSERT INTO user_cards(user_id,card,rarity,data) VALUES($1,$2,$3,$4)', [u.id, cd.id, cd.r, JSON.stringify(cd)]);
       await c.q('INSERT INTO points_log(user_id,label,delta,kind,actor_id) VALUES($1,$2,0,$3,$4)', [u.id, `Granted card ${cd.name}: ${reason}`, 'grant', actor.id]);

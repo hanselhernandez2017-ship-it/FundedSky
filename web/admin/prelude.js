@@ -3,6 +3,9 @@
   const BO = window.__BO;
   const MONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const TZ = 'America/New_York';
+  const ETF = new Intl.DateTimeFormat('en-US', { timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' }); const ETC = new Map();
+  // users by id, rebuilt when the list changes (F.user is called for every row on every board)
+  let UMAP = null; let UARR = null; const uById = (id) => { if (UARR !== BO.users || UMAP.size !== BO.users.length) { UARR = BO.users; UMAP = new Map((BO.users || []).map((u) => [u.id, u])); } return UMAP.get(id); };
   const F = {
     BO,
     demoOff: () => { try { return localStorage.getItem('fs_bo_demo') === '0'; } catch (e) { return false; } },
@@ -18,13 +21,17 @@
     short: (u) => (u && u.first ? `${u.first}${u.last ? ' ' + u.last.charAt(0) + '.' : ''}` : '—'),
     full: (u) => (u && u.first ? `${u.first} ${u.last || ''}`.trim() : '—'),
     // A user by ID. Every row the boards load comes with its owner; if one is ever missing, the name sent on the row itself is used, so a board never prints "undefined"
-    user: (id) => BO.users.find((u) => u.id === +id) || F.stub(+id),
+    user: (id) => uById(+id) || F.stub(+id),
     stub: (id) => { const r = [BO.accounts, BO.orders, BO.payouts, BO.tickets].map((l) => (l || []).find((x) => x.user === id)).find(Boolean); if (!r) return undefined; const nm = String(r.name || '').trim().split(/\s+/); return { id, tid: r.tid || '', first: nm[0] || 'Unknown', last: nm.slice(1).join(' '), email: r.email || '', country: r.country || '', role: 'trader', status: 'active', kyc_status: r.kyc || 'none', settings: {}, agreements: {}, stub: true }; },
     // The user list is capped at the newest sign-ups. For an older trader, build the name from their account, order or payout row (never "undefined").
     userOr: (id) => F.user(id) || (() => { const r = BO.accounts.find((x) => x.user === +id) || BO.orders.find((x) => x.user === +id) || BO.payouts.find((x) => x.user === +id); if (!r) return {}; const nm = String(r.name || '').trim().split(/\s+/); return { id: +id, tid: r.tid, email: r.email, first: nm[0] || '', last: nm.slice(1).join(' '), country: r.country, partial: true }; })(),
     byShort: (n) => BO.users.find((u) => F.short(u) === n || F.full(u) === n),
     // Dates in the design's style, Eastern time
-    et: (d) => new Date(new Date(d).toLocaleString('en-US', { timeZone: TZ })),
+    // Eastern wall-clock time of a moment, with one shared formatter and a cache (boards call this hundreds of thousands of times;
+    // a new toLocaleString per call froze the admin home for 12-18 s with production-size data). A copy is returned, so callers may change it.
+    et: (d) => { const t = +new Date(d); if (Number.isNaN(t)) return new Date(NaN); let o = ETC.get(t);
+      if (o === undefined) { const p = {}; ETF.formatToParts(t).forEach((x) => { p[x.type] = x.value; }); o = new Date(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second).getTime(); if (ETC.size > 200000) ETC.clear(); ETC.set(t, o); }
+      return new Date(o); },
     dayLabel: (d) => { if (!d) return '—'; const x = F.et(d); const n = F.et(Date.now()); const days = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(x.getFullYear(), x.getMonth(), x.getDate())) / 864e5); return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${MONS[x.getMonth()]} ${x.getDate()}${x.getFullYear() !== n.getFullYear() ? ', ' + x.getFullYear() : ''}`; },
     time: (d) => (d ? new Date(d).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ }) : ''),
     when: (d) => { if (!d) return '—'; const l = F.dayLabel(d); return l === 'Today' || l === 'Yesterday' ? `${l}, ${F.time(d)}` : l; },
@@ -42,8 +49,10 @@
     me: () => `${BO.me.first} ${BO.me.last}`
   };
   // Daily series for the last n days (Eastern dates), oldest first
-  F.isoET = (d) => { const x = F.et(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
-  F.daysIso = (n) => Array.from({ length: n }, (_, k) => F.isoET(Date.now() - (n - 1 - k) * 864e5));
+  const ISOC = new Map();
+  F.isoET = (d) => { const t = +new Date(d); const hit = ISOC.get(t); if (hit) return hit; const x = F.et(d); if (ISOC.size > 200000) ISOC.clear(); const v = Number.isNaN(t) ? 'NaN-NaN-NaN' : `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; ISOC.set(t, v); return v; };
+  // calendar days back from today's Eastern date (steps of 24 hours skipped or doubled a day around the clock change)
+  F.daysIso = (n) => { const [y, m, d] = F.isoET(Date.now()).split('-').map(Number); return Array.from({ length: n }, (_, k) => new Date(Date.UTC(y, m - 1, d - (n - 1 - k))).toISOString().slice(0, 10)); };
   F.series = (rows, key, fn, n) => { const days = F.daysIso(n || 30); const m = {}; rows.forEach((r) => { if (!r[key]) return; const k = F.isoET(r[key]); m[k] = (m[k] || 0) + (fn ? fn(r) : 1); }); return days.map((d) => Math.round((m[d] || 0) * 100) / 100); };
   F.sum = (a) => a.reduce((s, x) => s + x, 0);
   F.today = (d) => !!d && F.isoET(d) === F.isoET(Date.now());
@@ -54,7 +63,32 @@
   F.st = (k, def) => (BO.store[k] === undefined || BO.store[k] === null ? def : BO.store[k]);
   F.put = (k, v) => { BO.store[k] = v; return F.api('/store/' + k, { value: v }, 'PUT'); };
   // Save an object whenever it changes (settings switches and inputs bound by the board kit)
-  F.watch = (get, k) => { let last = JSON.stringify(get()); setInterval(() => { const now = JSON.stringify(get()); if (now !== last) { last = now; F.put(k, JSON.parse(now)).catch((e) => console.error(e)); } }, 800); };
+  // ===== Paged lists (server-side search, filters and pages; the boot data holds only part of the big tables) =====
+  // F.paged(key, path, params, redraw): the current page of a list; it is fetched when params or the page change, then redraw() runs.
+  // F.pager(key): "1–50 of 5,039" with Previous and Next. Buttons carry data-pg, handled here for every board.
+  const PG = {};
+  F.paged = (key, path, params, redraw) => { const st = PG[key] = PG[key] || { sig: null, rows: null, total: 0, page: 0, per: 50, want: 0 }; st.redraw = redraw;
+    const base = JSON.stringify(params); if (st.base !== base) { st.base = base; st.want = 0; }
+    const all = Object.assign({}, params, { page: st.want }); const sig = JSON.stringify(all);
+    if (st.sig !== sig) { st.sig = sig; st.loading = true; clearTimeout(st.t);
+      st.t = setTimeout(() => { const q = new URLSearchParams(Object.entries(all).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, String(v)])).toString();
+        F.api(path + (q ? '?' + q : '')).then((j) => { if (st.sig !== sig) return; Object.assign(st, { rows: j.rows || [], total: j.total || 0, page: j.page || 0, per: j.per || 50, loading: false, err: '' }); st.redraw && st.redraw(); })
+          .catch((e) => { if (st.sig !== sig) return; st.loading = false; st.err = e.message; st.redraw && st.redraw(); }); }, st.rows ? 250 : 0); }
+    return st; };
+  F.pager = (key) => { const st = PG[key]; if (!st || !st.rows) return ''; const a = st.total ? st.page * st.per + 1 : 0; const z = Math.min(st.total, (st.page + 1) * st.per); const last = Math.max(0, Math.ceil(st.total / st.per) - 1);
+    return `<div class="pgr" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-top:1px solid var(--ln2);font-size:13px;color:var(--mu)"><span>${st.loading ? 'Loading…' : st.total ? `${a.toLocaleString('en-US')}–${z.toLocaleString('en-US')} of ${st.total.toLocaleString('en-US')}` : 'Nothing matches'}</span><span style="display:flex;gap:8px"><button class="pill sm" data-pg="${key}" data-to="${st.page - 1}" ${st.page > 0 && !st.loading ? '' : 'disabled'}>Previous</button><button class="pill sm" data-pg="${key}" data-to="${st.page + 1}" ${st.page < last && !st.loading ? '' : 'disabled'}>Next</button></span></div>`; };
+  F.pageState = (key) => PG[key] || {};
+  // A long list that is already loaded, drawn a page at a time (F.pager shows the controls). sig: the filters; a new one goes back to page 1.
+  F.lpage = (key, list, redraw, per, sig) => { per = per || 50; const st = PG[key] = PG[key] || { want: 0 }; st.redraw = redraw; if (sig !== undefined && st.lsig !== sig) { st.lsig = sig; st.want = 0; }
+    const last = Math.max(0, Math.ceil(list.length / per) - 1); const pg = Math.min(st.want || 0, last); Object.assign(st, { rows: [], total: list.length, page: pg, per, loading: false }); return list.slice(pg * per, (pg + 1) * per); };
+  F.pagedEmpty = (st, what) => (st.err ? `<div class="empty">${String(st.err).replace(/</g, '&lt;')}</div>` : !st.rows ? `<div class="empty">Loading ${what}…</div>` : '');
+  document.addEventListener('click', (ev) => { const b = ev.target.closest && ev.target.closest('[data-pg]'); if (!b || b.disabled) return; const st = PG[b.dataset.pg]; if (!st) return; ev.preventDefault(); ev.stopPropagation(); st.want = Math.max(0, +b.dataset.to || 0); st.redraw && st.redraw(); }, true);
+  // A short notice at the bottom of the screen, for errors that happen away from a form (a setting that did not save)
+  F.notice = (msg, act) => { try { let n = document.getElementById('fsnotice'); if (!n) { n = document.createElement('div'); n.id = 'fsnotice'; n.setAttribute('role', 'alert'); n.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;max-width:min(560px,calc(100vw - 32px));padding:12px 16px;border-radius:10px;background:#2A1416;border:1px solid #6B2A2F;color:#F6D6D8;font:500 13.5px/1.45 "Mona Sans",system-ui;box-shadow:0 8px 30px rgba(0,0,0,.4);display:flex;gap:12px;align-items:center'; document.body.appendChild(n); }
+    n.innerHTML = ''; const t = document.createElement('span'); t.textContent = msg; n.appendChild(t); if (act) { const bt = document.createElement('button'); bt.textContent = act[0]; bt.style.cssText = 'all:unset;cursor:pointer;font-weight:600;text-decoration:underline;white-space:nowrap'; bt.onclick = act[1]; n.appendChild(bt); }
+    clearTimeout(F.notice.t); F.notice.t = setTimeout(() => n.remove(), 9000); } catch (e) { /* no page */ } };
+  // Settings that save as they change: a change that is refused (a role that cannot save it) says so instead of looking saved
+  F.watch = (get, k) => { let last = JSON.stringify(get()); setInterval(() => { const now = JSON.stringify(get()); if (now !== last) { last = now; F.put(k, JSON.parse(now)).catch((e) => { console.error(e); F.notice(`Not saved: ${e.message} Your change will be undone when the page reloads.`, ['Reload', () => location.reload()]); }); } }, 800); };
   // ---- Payout liability: ONE definition for Home, Analytics (and its nightly history, server/sim.js) and the Risk board.
   //   withdrawable: what live funded traders (not breached or closed) could ask for today: each account's available amount after the split,
   //                 the buffer, minimum winning days and payout caps (the account's "avail"), never below 0

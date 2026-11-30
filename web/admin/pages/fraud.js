@@ -162,8 +162,9 @@ function startBoard(root) {
   }
   Object.assign(S, { cl: 'all', sel: null, thr: F.st('fraud.threshold', 60) });
   // Session addresses and identity details are for Risk and admins; other roles see what the boot data has
-  if (F.can('risk')) F.api('/fraud').then((d) => { FD = d; build(); render(); }).catch((e) => toast(e.message)); else { FD = { sess: [], methods: [], kyc: [] }; build(); }
-  const wait = () => (FD ? '' : `<div class="card m0">${cb('<div class="empty">Checking every sign-up, device and payout method…</div>')}</div>`);
+  if (F.can('risk')) F.api('/fraud').then((d) => { FD = d; build(); render(); }).catch((e) => toast(e.message)); else { FD = { sess: [], methods: [], kyc: [], denied: true }; build(); }
+  // a role without Risk access is told so, never shown "no shared traders" as if the check had run
+  const wait = () => (FD && FD.denied ? `<div class="card m0">${cb('<div class="empty">Shared devices, addresses and identity checks are for Risk and admins. Ask an admin if you need them.</div>')}</div>` : FD ? '' : `<div class="card m0">${cb('<div class="empty">Checking every sign-up, device and payout method…</div>')}</div>`);
   const trId = (n) => 't:' + n;
   const nodesFor = (list) => { const N = [], Ed = [], seen = new Set();
     list.forEach((c) => { c.who.forEach((w, i) => { const tid = trId(c.uids[i]); if (!seen.has(tid)) { seen.add(tid); N.push({ id: tid, n: w, t: 'trader', flag: c.st === 'open' || c.st === 'new' ? 'flag' : c.st === 'household' ? 'warn' : '' }); } });

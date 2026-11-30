@@ -86,7 +86,11 @@ async function statsData() {
     (SELECT coalesce(sum(p.amount),0) FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.status='paid' AND ${real('u')})::float AS paid,
     (SELECT count(*) FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.approved_at IS NOT NULL AND p.requested_at > now() - interval '90 days' AND ${real('u')})::int AS reviewed,
     (SELECT extract(epoch FROM avg(p.approved_at - p.requested_at)) / 3600 FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.approved_at IS NOT NULL AND p.requested_at > now() - interval '90 days' AND ${real('u')})::float AS review_h`);
-  const v = { traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= 1 && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
+  // the affiliate program from its own records: approved partners, and the commission actually paid out to them
+  const affL = (((await db.one("SELECT v FROM kv WHERE k='list.affiliates'")) || {}).v || []).filter((x) => x && x.user && ['active', 'approved'].includes(x.status));
+  const affP = (((await db.one("SELECT v FROM kv WHERE k='store.affiliate.payments'")) || {}).v || []).filter((x) => x && Number(x.amount) > 0);
+  const aff = { partners: affL.length, paid: Math.round(affP.reduce((t, x) => t + Number(x.amount), 0)), payments: affP.length };
+  const v = { aff, traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= 1 && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
   statsCache = { v }; statsAt = Date.now(); return v;
 }
 
@@ -114,19 +118,25 @@ async function build(publicCatalog) {
   const comp0 = compPick(compsD); const comp = comp0 ? Object.assign({}, comp0, { prizes: comp0.prizes.slice(0, 3), lb: comp0.lb.slice(0, 5) }) : null;
   const stats = flags.homeStats === false ? null : await statsData().catch(() => null);
   const certs = await certsData().catch((e) => { console.error('home certs', e.message); return []; });
+  const videos = await require('./videos').publicList().catch((e) => { console.error('home videos', e.message); return []; });
   const CAT = { plans: pub.plans, evalRules: pub.evalRules, evalCommon: pub.evalCommon, fundedCommon: pub.fundedCommon, fundedCaps: pub.fundedCaps, instantRules: pub.instantRules, instantCommon: pub.instantCommon, instantCaps: pub.instantCaps, addons: pub.addons || {}, bundles: pub.bundles || [], packLadder: pub.packLadder || null, credits: pub.credits || null, rules: pub.rules, resetPct: pub.resetPct };
   // analytics: the PostHog project key from Back Office › Settings › Integrations (a public key, the same one the checkout uses)
   const ph = await require('./integrations').cfg('posthog').catch(() => null);
   // live chat: the Crisp website ID (public), unless chat on the website is switched off in Support settings
   const cr = await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
-  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, stats, certs, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, stats, certs, videos, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
+// One rebuild at a time: when the cache runs out, the first request rebuilds it and everyone else gets the previous copy meanwhile
+// (under load 50 requests at once used to start 47 rebuilds). After clear() the next request waits for fresh data.
+let building = null; let gen = 0;
 async function data(publicCatalog) {
   if (cache && Date.now() - cacheAt < TTL) return cache;
-  cache = await build(publicCatalog); cacheAt = Date.now(); return cache;
+  if (!building) { const g = gen; building = build(publicCatalog).then((v) => { if (g === gen) { cache = v; cacheAt = Date.now(); } return v; }).finally(() => { building = null; }); }
+  if (cache) { building.catch((e) => console.error('landing rebuild', e.message)); return cache; }
+  return building;
 }
-function clear() { cache = null; certCache = null; statsCache = null; }
+function clear() { gen++; cache = null; certCache = null; statsCache = null; }
 
 // JSON that is safe inside a <script> element
 const inScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');

@@ -231,9 +231,16 @@ async function wipe() {
   console.log('[mock] wiped');
 }
 
+// Mock accounts that the generator left at or under their floor while still active are closed the way the rules would close them
+// (a real account is closed by the rules engine the moment that happens). Safe to run again.
+async function repair() {
+  const r = await db.all(`UPDATE accounts a SET phase='breached', breached_at=COALESCE(a.last_trade_at, now()), breach_reason='Max loss: balance reached the floor'
+    FROM users u WHERE u.id=a.user_id AND u.email LIKE '%@' || $1 AND a.phase='active' AND a.balance <= a.floor RETURNING a.id`, [DOMAIN]);
+  if (r.length) console.log(`[mock] closed ${r.length} mock accounts that were under their floor`);
+}
 async function run() {
   const m = String(process.env.MOCK_DATA || '').trim().toLowerCase(); if (m !== 'seed' && m !== 'wipe') return;
-  try { if (m === 'seed') await seed(); else await wipe(); } catch (e) { console.error('[mock] failed', e); await putKv('mock.state.error', { at: new Date().toISOString(), msg: String(e && e.message) }).catch(() => {}); }
+  try { if (m === 'seed') { await seed(); await repair(); } else await wipe(); } catch (e) { console.error('[mock] failed', e); await putKv('mock.state.error', { at: new Date().toISOString(), msg: String(e && e.message) }).catch(() => {}); }
 }
 
-module.exports = { run, seed, wipe, DOMAIN };
+module.exports = { run, seed, wipe, repair, DOMAIN };

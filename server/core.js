@@ -90,8 +90,9 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   (cat.bundleRules || []).forEach((b) => bundleDefs.push(b));
   // one code field at checkout: a promo code, an affiliate's code, or one of the trader's own reward or card codes. A reward code is recognised here, before bundles.
   if (promo && !coupon && !(cat.promos || []).some((x) => String(x.code).toUpperCase() === String(promo).trim().toUpperCase())) {
-    const own = await db.one('SELECT code FROM coupons WHERE upper(code)=upper($1)', [String(promo).trim()]);
-    if (own) { if (!userId) bad('Log in to use your reward code.'); coupon = own.code; promo = null; }
+    // only the buyer's own reward codes are looked up, so the field cannot be used to find out which codes exist
+    const own = userId ? await db.one('SELECT code FROM coupons WHERE upper(code)=upper($1) AND user_id=$2', [String(promo).trim(), userId]) : null;
+    if (own) { coupon = own.code; promo = null; }
   }
   // a free account from a reward code doesn't count toward a bundle (owner decision Nov 27): one account of the reward's size is left out
   let bAccts = accts;
@@ -166,7 +167,11 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     if (!c) bad('That reward code is not valid.'); coupon = c.code;
     if (c.expires_at ? new Date(c.expires_at) < new Date() : new Date(c.created_at) < new Date(Date.now() - 90 * 86400000)) bad(c.expires_at ? 'That code has expired.' : 'That reward code has expired (codes last 90 days).');
     const left = round2(sub - discount);
-    if (c.kind === 'discount') { const d = round2(left * Number(c.pct) / 100); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
+    // a % reward or card ("10% Off Any Evaluation") comes off what is still owed on evaluations only, never Instant accounts or add-ons.
+    // Codes issued by staff keep applying to the whole order.
+    if (c.kind === 'discount') { const evalLeft = c.source === 'staff' ? left : Math.min(left, round2(R.C.filter((x) => x.type === 'base' && isEvalPlan(cat, x.plan)).reduce((t, x) => t + Number(x.rem || 0), 0)));
+      if (!(evalLeft > 0)) bad('This reward is for evaluations. Add an evaluation to your cart to use it.');
+      const d = round2(evalLeft * Number(c.pct) / 100); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
     else if (c.kind === 'free_eval') { // one free account of the reward's size, on whichever cart line has that size
       const size = Number(c.size) || Number((c.meta || {}).size) || 25000; const li = norm.findIndex((x) => x.size === size && isEvalPlan(cat, x.plan)); if (li < 0) bad(`This reward is for a ${kLabel(size)} evaluation. Add one to your cart to use it.`);
       const b = R.C.find((x) => x.type === 'base' && x.li === li); const d = Math.min(left, round2(b.rem / norm[li].qty)); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
@@ -265,10 +270,14 @@ async function resetAccount(c, accountId, userId, paid = 0, addons = []) {
   const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
   if (!a) bad('Account not found', 404);
   if (a.kind !== 'evaluation') bad('Only evaluations can be reset.');
+  // every way to reset (checkout, a free reset, a reset card) comes through here: competition accounts and accounts closed by
+  // FundedSky (risk review, ban, chargeback) are never brought back by a reset; only Risk can reinstate them
+  if (a.comp) bad('Competition accounts cannot be reset.');
+  if (!['active', 'breached'].includes(a.phase) || (a.sim && a.sim.staffClosed)) bad('This account was closed by FundedSky and cannot be reset. Contact support with questions.');
   const cat = await catalog(); const st = R.initialState(cat, a);
   await c.q(`UPDATE accounts SET phase='active', balance=$2, peak_eod=$3, floor=$4, today_pnl=0, halted_today=false, days_traded=0, best_day=0, breach_reason=NULL, breached_at=NULL, reset_count=reset_count+1, reset_at=now(), scalp_profit=0, cycle_scalp=0, last_trade_at=now(), today_date=$5, steps='{}' WHERE id=$1`,
     [a.id, st.balance, st.peak_eod, st.floor, tradeDate()]);
-  { const got = [...new Set(Array.isArray(addons) ? addons : [])]; const keep = [...new Set((a.addons || []).concat(got.filter((x) => x === 'daily')))];
+  { const got = [...new Set(Array.isArray(addons) ? addons : [])]; const keep = [...new Set((a.addons || []).concat(got.filter((x) => x === 'daily' || x === 'reset')))];
     if (got.includes('reset') || keep.length !== (a.addons || []).length) await c.q('UPDATE accounts SET free_resets=free_resets+$2, addons=$3 WHERE id=$1', [a.id, got.includes('reset') ? 1 : 0, JSON.stringify(keep)]); }
   // The attempt that just ended keeps its Journal history: its trades and days move to trades_reset / days_reset (attempt 1 is the
   // first try). A day that was traded but not closed yet (reset the same day) is kept with the P&L it had at the reset.

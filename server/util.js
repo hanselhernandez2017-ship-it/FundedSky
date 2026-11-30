@@ -5,12 +5,15 @@ const money2 = (v) => '$' + (Number(v) || 0).toLocaleString('en-US', { minimumFr
 const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const ET = 'America/New_York';
 // trading date in ET: session opens 6 PM ET, so after 6 PM counts as next day
+const TDF = new Intl.DateTimeFormat('en-US', { timeZone: ET, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' });
+let tdLast = { m: -1, v: '' }; // the trading date only changes on the hour: keep the answer for the current minute
 function tradeDate(d = new Date()) {
-  const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: ET, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' }).formatToParts(d).forEach((x) => { p[x.type] = x.value; });
+  const ms = +new Date(d); const m = Math.floor(ms / 60000); if (m === tdLast.m) return tdLast.v;
+  const p = {}; TDF.formatToParts(ms).forEach((x) => { p[x.type] = x.value; });
   let dt = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
   if (+p.hour % 24 >= 18) dt = new Date(dt.getTime() + 86400000);
   while ([0, 6].includes(dt.getUTCDay())) dt = new Date(dt.getTime() + 86400000);
-  return dt.toISOString().slice(0, 10);
+  const v = dt.toISOString().slice(0, 10); tdLast = { m, v }; return v;
 }
 function etParts(d = new Date()) {
   const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: ET, hour12: false, weekday: 'short', hour: '2-digit', minute: '2-digit' }).formatToParts(d).forEach((x) => { p[x.type] = x.value; });

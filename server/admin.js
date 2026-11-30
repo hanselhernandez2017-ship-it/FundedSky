@@ -147,6 +147,22 @@ async function ticketData() {
   return { rows, out };
 }
 
+// One account as the back-office boards show it: balances, rules and payout status (the boot lists and the paged lists use the same rows)
+const acctRow = (cat, a, openBy, cbBy) => {
+    const stop = R.payoutStop(a, R.cbFor(a, cbBy[a.user_id])); const q = a.kind === 'funded' ? R.payoutQuote(cat, a, Object.assign({ stop }, openBy[a.id] || {})) : null; const rr = R.rulesFor(cat, a); const daily = (a.addons || []).includes('daily');
+    const cyc = q ? { profit: q.cycleProfit, best: Number(a.cycle_best), win: a.cycle_win_days, needWin: daily ? 1 : rr.winDays, cons: rr.consOff || daily ? null : rr.consistency, checks: q.checks, owed: q.max, owedAll: Math.max(0, Math.floor(Math.min(q.withdrawable * q.split / 100, q.lifetimeLeft))), withdrawable: q.withdrawable } : null;
+    return { id: a.id, comp: a.comp || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, demo: /@demo\.fundedsky\.test$/.test(a.email) };
+  };
+// Accounts for a paged back-office list, with the open payouts and chargebacks their rows need
+async function acctRows(cat, rows) {
+  if (!rows.length) return [];
+  const ids = rows.map((a) => a.id); const us = [...new Set(rows.map((a) => a.user_id))];
+  const pays = await db.all('SELECT account_id, gross, status FROM payouts WHERE account_id = ANY($1::text[]) AND status = ANY($2::text[])', [ids, core.OPEN_PAY]);
+  const openBy = {}; pays.forEach((p) => { const o = openBy[p.account_id] = openBy[p.account_id] || { held: 0, pending: false, failed: false }; o.held += Number(p.gross); if (p.status === 'failed') o.failed = true; else o.pending = true; });
+  const cbs = await db.all("SELECT * FROM orders WHERE user_id = ANY($1::int[]) AND meta ? 'chargeback'", [us]);
+  const cbBy = {}; cbs.forEach((o) => { (cbBy[o.user_id] = cbBy[o.user_id] || []).push(o); });
+  return rows.map((a) => acctRow(cat, a, openBy, cbBy));
+}
 function router(h) {
   const r = express.Router();
   // Run one of this router's own routes for a stored approval, as the approving staff member
@@ -157,13 +173,54 @@ function router(h) {
   }).catch((e) => { const { HttpError } = require('./util'); if (HttpError && e.status && e.status < 500) throw new HttpError(e.status, e.message); throw e; });
 
   // Everything the back office boards read, in one call. Cheap enough at early-stage volumes.
+  // Paged lists for boards with more rows than the boot data holds. Each answers { rows, total, page, per } with search and filters done
+  // in SQL, so every row in the database can be reached. per is at most 100.
+  const pageOf = (req) => { const per = Math.max(10, Math.min(100, parseInt(req.query.per, 10) || 50)); const page = Math.max(0, Math.min(100000, parseInt(req.query.page, 10) || 0)); return { per, page, off: page * per }; };
+  const likeP = (q) => '%' + String(q || '').trim().slice(0, 80).replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+  r.get('/accounts/page', h(async (req) => { const { per, page, off } = pageOf(req); const w = []; const p = [];
+    const ph = { live: "a.phase IN ('active','review','passed')", active: "a.phase='active'", breached: "a.phase='breached'", closed: "a.phase='closed'", passed: "a.phase='passed'", review: "a.phase='review'" }[req.query.phase]; if (ph) w.push(ph);
+    if (req.query.kind === 'evaluation' || req.query.kind === 'funded') { p.push(req.query.kind); w.push(`a.kind=$${p.length}`); }
+    if (req.query.plat) { p.push(clean(req.query.plat, 40)); w.push(`a.platform=$${p.length}`); }
+    if (req.query.comp === 'no') w.push('a.comp IS NULL');
+    if (req.query.q) { p.push(likeP(req.query.q)); w.push(`(a.id ILIKE $${p.length} OR u.tid ILIKE $${p.length} OR u.email ILIKE $${p.length} OR (u.first || ' ' || u.last) ILIKE $${p.length})`); }
+    // limit use from the rules each account was sold with (rs): drawdown used = 1 - room / max loss, daily used = loss today / daily limit
+    const RK = (k) => `NULLIF(COALESCE(a.rs->'o'->(CASE WHEN a.kind='evaluation' THEN 'eval' ELSE 'funded' END)->>'${k}', a.rs->'e'->>'${k}')::numeric, 0)`;
+    const DD = `(1 - (a.balance - a.floor) / ${RK('maxLoss')})`; const DL = `(GREATEST(0, -a.today_pnl) / ${RK('dll')})`;
+    const ord = { new: 'a.created_at DESC', breached: 'a.breached_at DESC NULLS LAST', bal: 'a.balance DESC', room: '(a.balance - a.floor) ASC', today: 'a.today_pnl ASC', loss: 'a.today_pnl ASC',
+      dd: `${DD} DESC NULLS LAST`, daily: `${DL} DESC NULLS LAST`, risk: `GREATEST(COALESCE(${DD}, 0), COALESCE(${DL}, 0)) DESC` }[req.query.sort] || 'a.created_at DESC';
+    p.push(per, off);
+    const rows = await db.all(`SELECT a.*, u.email, u.first, u.last, u.tid, count(*) OVER() AS _total FROM accounts a JOIN users u ON u.id=a.user_id ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY ${ord}, a.id LIMIT $${p.length - 1} OFFSET $${p.length}`, p);
+    const cat = await core.catalog();
+    return { rows: await acctRows(cat, rows), total: rows.length ? Number(rows[0]._total) : 0, page, per }; }));
+  // Finance > Ledger: every money movement (sales, resets, activations, refunds, payouts, chargebacks and their fees, affiliate
+  // commission), newest first, a page at a time. The same rows the board built from the boot lists, but over the whole database.
+  r.get('/ledger/page', h(async (req) => { need(req.user, 'finance', 'support'); const { per, page, off } = pageOf(req);
+    const kv = await db.all("SELECT k, v FROM kv WHERE k LIKE 'dispute.%' OR k = 'store.affiliate.payments'");
+    const disputes = kv.filter((x) => x.k.startsWith('dispute.')).map((x) => x.v).filter(Boolean); const affPay = ((kv.find((x) => x.k === 'store.affiliate.payments') || {}).v) || [];
+    const extra = [].concat(
+      disputes.filter((d) => ['lost', 'accepted'].includes(d.status) && d.closed).map((d) => ({ id: 'TX-CB' + String(d.id).replace(/^CB-/, ''), ty: 'Chargeback', amt: -Number(d.amount || 0), who: '', ref: d.order || '', at: d.closed, uid: Number.isInteger(+d.user) ? +d.user : null })),
+      disputes.filter((d) => d.opened).map((d) => ({ id: 'TX-DF' + String(d.id).replace(/^CB-/, ''), ty: 'Chargeback', amt: -15, who: '', ref: (d.order || '') + ' · Dispute Fee', at: d.opened, uid: Number.isInteger(+d.user) ? +d.user : null })),
+      (Array.isArray(affPay) ? affPay : []).map((x, i) => ({ id: 'TX-C' + (x.id ? String(x.id).replace(/^AC-/, '') : i + 1), ty: 'Commission', amt: -Number(x.amount || 0), who: 'Affiliate ' + (x.code || x.name || ''), ref: (x.ref || 'Commission') + (x.method ? ' · ' + x.method : ''), at: x.at, uid: Number.isInteger(+x.user) ? +x.user : null })))
+      .filter((x) => x.at && !isNaN(new Date(x.at)));
+    const ty = { Sale: 1, Reset: 1, Activation: 1, Renewal: 1, Payout: 1, Refund: 1, Chargeback: 1, Commission: 1 }[req.query.type] ? req.query.type : '';
+    const p = [JSON.stringify(extra)]; const w = [];
+    if (ty) { p.push(ty); w.push(`tx.ty = $${p.length}`); }
+    if (req.query.q) { p.push(likeP(req.query.q)); w.push(`(tx.id ILIKE $${p.length} OR tx.ref ILIKE $${p.length} OR tx.who ILIKE $${p.length})`); }
+    p.push(per, off);
+    const rows = await db.all(`WITH tx AS (
+        SELECT 'TX-S' || regexp_replace(o.code, '^FS-ORD-', '') id, CASE o.kind WHEN 'reset' THEN 'Reset' WHEN 'activation' THEN 'Activation' WHEN 'renewal' THEN 'Renewal' ELSE 'Sale' END ty, o.total::float amt, u.first || ' ' || u.last who, o.code ref, o.paid_at at, o.user_id uid FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('paid','refunded') AND o.paid_at IS NOT NULL
+        UNION ALL SELECT 'TX-R' || regexp_replace(o.code, '^FS-ORD-', ''), 'Refund', -COALESCE((o.meta->>'refundAmount')::numeric, o.total)::float, u.first || ' ' || u.last, o.code, o.refunded_at, o.user_id FROM orders o JOIN users u ON u.id=o.user_id WHERE o.refunded_at IS NOT NULL AND o.total > 0
+        UNION ALL SELECT 'TX-P' || regexp_replace(p.code, '^PO-', ''), 'Payout', -p.amount::float, u.first || ' ' || u.last, p.code || COALESCE(' · ' || p.batch, ''), p.paid_at, p.user_id FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.status='paid' AND p.paid_at IS NOT NULL
+        UNION ALL SELECT x.id, x.ty, x.amt, COALESCE(NULLIF(x.who, ''), (SELECT u.first || ' ' || u.last FROM orders o JOIN users u ON u.id=o.user_id WHERE o.code = split_part(x.ref, ' · ', 1) LIMIT 1), ''), x.ref, x.at, x.uid FROM jsonb_to_recordset($1::jsonb) AS x(id text, ty text, amt float, who text, ref text, at timestamptz, uid int))
+      SELECT tx.*, count(*) OVER() AS _total FROM tx ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY tx.at DESC, tx.id LIMIT $${p.length - 1} OFFSET $${p.length}`, p);
+    return { rows: rows.map((x) => ({ id: x.id, ty: x.ty, amt: Number(x.amt), who: x.who, ref: x.ref, at: x.at, st: 'Settled', uid: x.uid })), total: rows.length ? Number(rows[0]._total) : 0, page, per }; }));
   r.get('/boot', h(async (req) => {
     const cat = await core.catalog();
-    await require('./comps').sync().catch((e) => console.error('comps sync', e.message));
+    await require('./comps').syncSoon().catch((e) => console.error('comps sync', e.message));
     // The lists hold the newest rows of each kind, plus every row that still needs a person and anything asked for by id
     // (a deep link or a search result: wu = users, wa = accounts, wp = payouts, wo = orders). Load More raises a size (lu, la, lo, lp).
     const capN = (k, env, def, max) => Math.max(1, Math.min(max, parseInt(req.query[k], 10) || parseInt(process.env[env], 10) || def));
-    const CAP = { users: capN('lu', 'BO_CAP_USERS', 2000, 20000), accounts: capN('la', 'BO_CAP_ACCOUNTS', 5000, 50000), orders: capN('lo', 'BO_CAP_ORDERS', 3000, 30000), payouts: capN('lp', 'BO_CAP_PAYOUTS', 2000, 20000) };
+    const CAP = { users: capN('lu', 'BO_CAP_USERS', 2000, 20000), accounts: capN('la', 'BO_CAP_ACCOUNTS', 5000, 50000), orders: capN('lo', 'BO_CAP_ORDERS', 3000, 30000), payouts: capN('lp', 'BO_CAP_PAYOUTS', 6000, 20000) };
     const wl = (k) => String(req.query[k] || '').split(',').map((x) => clean(x, 40)).filter(Boolean).slice(0, 25);
     const wuRaw = wl('wu'); const wantA = wl('wa'); const wantP = wl('wp'); const wantO = wl('wo');
     const wantU = wuRaw.length ? (await db.all('SELECT id FROM users WHERE id = ANY($1::int[]) OR upper(tid) = ANY($2::text[])', [wuRaw.filter((x) => /^\d{1,9}$/.test(x)).map(Number), wuRaw.map((x) => x.toUpperCase())])).map((x) => x.id) : [];
@@ -182,11 +239,7 @@ function router(h) {
     // Open payouts hold money out of the balance; chargebacks and pauses stop payouts
     const openBy = {}; payouts.filter((p) => core.OPEN_PAY.includes(p.status)).forEach((p) => { const o = openBy[p.account_id] = openBy[p.account_id] || { held: 0, pending: false, failed: false }; o.held += Number(p.gross); if (p.status === 'failed') o.failed = true; else o.pending = true; });
     const cbBy = {}; orders.filter((o) => o.meta && o.meta.chargeback).forEach((o) => { (cbBy[o.user_id] = cbBy[o.user_id] || []).push(o); });
-    const acctOut = accounts.map((a) => {
-      const stop = R.payoutStop(a, R.cbFor(a, cbBy[a.user_id])); const q = a.kind === 'funded' ? R.payoutQuote(cat, a, Object.assign({ stop }, openBy[a.id] || {})) : null; const rr = R.rulesFor(cat, a); const daily = (a.addons || []).includes('daily');
-      const cyc = q ? { profit: q.cycleProfit, best: Number(a.cycle_best), win: a.cycle_win_days, needWin: daily ? 1 : rr.winDays, cons: rr.consOff || daily ? null : rr.consistency, checks: q.checks, owed: q.max, owedAll: Math.max(0, Math.floor(Math.min(q.withdrawable * q.split / 100, q.lifetimeLeft))), withdrawable: q.withdrawable } : null;
-      return { id: a.id, comp: a.comp || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, demo: /@demo\.fundedsky\.test$/.test(a.email) };
-    });
+    const acctOut = accounts.map((a) => acctRow(cat, a, openBy, cbBy));
     const affB = await require('./affiliates').board().catch((e) => { console.error('affiliate board', e.message); return { sum: {}, ord: {}, self: [], owed: [] }; });
     const kvs = await db.all("SELECT k, v FROM kv WHERE k LIKE 'settings.%' OR k LIKE 'dispute.%' OR k LIKE 'list.%' OR k LIKE 'store.%' OR k LIKE 'refclicks.%'");
     const settings = {}; const disputes = [];
@@ -224,13 +277,16 @@ function router(h) {
       (SELECT COALESCE(sum(total),0)::float FROM orders WHERE status='paid' AND paid_at >= ${T0} - interval '29 days') "rev30", (SELECT count(*) FROM orders WHERE status='paid' AND paid_at >= ${T0} - interval '29 days')::int "paid30", (SELECT COALESCE(sum(total),0)::float FROM orders WHERE status='paid' AND paid_at >= ${T0} - interval '59 days' AND paid_at < ${T0} - interval '29 days') "revPrev30",
       (SELECT COALESCE(sum(total),0)::float FROM orders WHERE status='paid' AND paid_at >= ${T0} - interval '89 days') "rev90", (SELECT COALESCE(sum(total),0)::float FROM orders WHERE status='paid' AND paid_at >= ${T0} - interval '364 days') "rev365",
       (SELECT count(*) FROM accounts WHERE kind='funded' AND phase IN ('active','review'))::int "fundedLive", (SELECT count(*) FROM accounts WHERE kind='funded' AND phase IN ('active','review') AND balance > start_bal)::int "fundedProfit",
-      (SELECT count(*) FROM accounts WHERE kind='evaluation' AND phase='active')::int "evalLive", (SELECT count(*) FROM accounts WHERE phase='passed')::int "passedWaiting",
+      (SELECT count(*) FROM accounts WHERE kind='evaluation' AND phase='active')::int "evalLive",
+      (SELECT count(*) FROM accounts WHERE phase='breached' AND breached_at >= ${T0})::int "breachedToday",
+      (SELECT count(*) FROM users WHERE role='trader' AND kyc_status='verified')::int "verifiedUsers", (SELECT count(*) FROM users WHERE role='trader' AND status IN ('suspended','banned'))::int "lockedUsers",
+      (SELECT count(*) FROM (SELECT balance, floor, today_pnl, COALESCE(rs->'o'->(CASE WHEN kind='evaluation' THEN 'eval' ELSE 'funded' END)->>'maxLoss', rs->'e'->>'maxLoss')::numeric ml, COALESCE(rs->'o'->(CASE WHEN kind='evaluation' THEN 'eval' ELSE 'funded' END)->>'dll', rs->'e'->>'dll')::numeric dll FROM accounts WHERE phase='active') x WHERE (balance - floor) <= 0.3 * ml OR -today_pnl >= 0.7 * dll)::int "nearLimit", (SELECT count(*) FROM accounts WHERE phase='passed')::int "passedWaiting",
       (SELECT count(*) FROM users WHERE kyc_status='submitted')::int "kycQueue", (SELECT count(*) FROM tickets WHERE status <> 'solved')::int "openTickets", (SELECT count(*) FROM outbox WHERE status='failed' AND created_at > now() - interval '24 hours')::int "mailFailed24", (SELECT count(*) FROM outbox WHERE status IN ('sent','delivered','opened','clicked','bounced','complaint') AND created_at > now() - interval '24 hours')::int "mailSent24",
       (SELECT count(*) FROM payouts WHERE status='requested')::int "toReview", (SELECT count(*) FROM payouts WHERE status='approved')::int "toSend"`);
     counts.loaded = { users: users.length, orders: orders.length, accounts: accounts.length, payouts: payouts.length }; counts.cap = CAP;
     counts.capped = { users: counts.users > users.length, orders: counts.orders > orders.length, accounts: counts.accounts > accounts.length, payouts: counts.payouts > payouts.length, emails: counts.emails > outbox.length };
     return {
-      settings, disputes, lists, store: storeV, clicks, integrations, hooks, live, counts, approvals: Object.values(((await db.one("SELECT v FROM kv WHERE k='approvals.pending'")) || { v: {} }).v).map((p) => ({ ...p, canApprove: canApprove(req.user, p) })), payFirst: ((await db.one("SELECT v FROM kv WHERE k='payout.firstok'")) || { v: {} }).v, staffMfa: await db.all("SELECT id, mfa_on FROM users WHERE role<>'trader'"), staffSessions: await db.all("SELECT s.user_id, s.ua, s.ip, s.created_at, s.seen_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role<>'trader' ORDER BY s.seen_at DESC LIMIT 100"), taxOn: await I.on('track1099'), contentDefault: require('./content-seed.json'), newsWeek: content.newsWeek((await content.all()).news), newsRule: require('./ruletable').summary(cat).news,
+      settings, disputes, lists, store: storeV, clicks, integrations, hooks, live, counts, approvals: Object.values(((await db.one("SELECT v FROM kv WHERE k='approvals.pending'")) || { v: {} }).v).map((p) => ({ ...p, canApprove: canApprove(req.user, p) })), payFirst: ((await db.one("SELECT v FROM kv WHERE k='payout.firstok'")) || { v: {} }).v, staffMfa: await db.all("SELECT id, mfa_on FROM users WHERE role<>'trader'"), staffSessions: (await db.all("SELECT s.user_id, s.ua, s.ip, s.created_at, s.seen_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role<>'trader' ORDER BY s.seen_at DESC LIMIT 100")).map((x) => (['admin', 'risk'].includes(req.user.role) ? x : { ...x, ip: 'Risk only' })), taxOn: await I.on('track1099'), contentDefault: require('./content-seed.json'), newsWeek: content.newsWeek((await content.all()).news), newsRule: require('./ruletable').summary(cat).news,
       me: { id: req.user.id, first: req.user.first, last: req.user.last, email: req.user.email, role: req.user.role },
       now: new Date().toISOString(), today: tradeDate(), payments: pay.mode(), catalog: cat,
       users: users.map((u) => ({ ...u, demo: /@demo\.fundedsky\.test$/.test(u.email), kyc: u.kyc && u.kyc.name ? { name: u.kyc.name, dob: u.kyc.dob, country: u.kyc.country, idType: u.kyc.idType, idLast4: u.kyc.idLast4, at: u.kyc.at } : null })),
@@ -296,8 +352,8 @@ function router(h) {
   r.post('/accounts/:id/:action', h(async (req) => {
     const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
     const act = req.params.action;
-    if (act === 'breach') { need(req.user, 'risk'); { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q("UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2 WHERE id=$1", [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, clean(req.body.reason, 200) || 'Closed by risk review. Contact support with questions.', 'account?acct=' + id); }
-    else if (act === 'reinstate') { need(req.user, 'risk'); if (a.phase !== 'breached') bad('Only a closed (breached) account can be reinstated.'); { const w = await secondPerson(req, 'reinstate', id, {}, `Reinstate ${id}`); if (w) return w; } await reinstate(id); await core.notify(null, a.user_id, `${id} was reinstated`, 'Your account is active again at its balance from the start of the day it closed.', 'account?acct=' + id); require('./mail').t('reinstated', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
+    if (act === 'breach') { need(req.user, 'risk'); { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q(`UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2, sim = COALESCE(sim, '{}'::jsonb) || '{"staffClosed":true}' WHERE id=$1`, [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, clean(req.body.reason, 200) || 'Closed by risk review. Contact support with questions.', 'account?acct=' + id); }
+    else if (act === 'reinstate') { need(req.user, 'risk'); if (a.phase !== 'breached') bad('Only a closed (breached) account can be reinstated.'); { const w = await secondPerson(req, 'reinstate', id, {}, `Reinstate ${id}`); if (w) return w; } await reinstate(id); await db.q("UPDATE accounts SET sim = sim - 'staffClosed' WHERE id=$1", [id]); await core.notify(null, a.user_id, `${id} was reinstated`, 'Your account is active again at its balance from the start of the day it closed.', 'account?acct=' + id); require('./mail').t('reinstated', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
     else if (act === 'pause') { need(req.user, 'risk'); await db.q("UPDATE accounts SET sim = sim || '{\"paused\":true}' WHERE id=$1", [id]); }
     else if (act === 'resume') { need(req.user, 'risk'); await db.q("UPDATE accounts SET sim = sim - 'paused' WHERE id=$1", [id]); }
     else if (act === 'fastforward') { need(req.user); return sim.fastForward(id, parseInt(req.body.days, 10) || 5); }
@@ -550,6 +606,16 @@ function router(h) {
     return { ok: true, approval: await priceApproval(req.user, cat) };
   });
   r.post('/catalog/approve', approveDraft); r.post('/catalog/changes/:id/approve', approveDraft);
+  // Trader videos for the website's video wall (server/videos.js). The video or cover is the whole request body.
+  const V = require('./videos');
+  const vCan = (req, res, next) => (can(req.user, 'support') ? next() : res.status(403).json({ error: 'Your role cannot do this.' }));
+  const vRaw = (limit) => (req, res, next) => express.raw({ type: () => true, limit: limit + 1 })(req, res, (err) => (err ? res.status(err.type === 'entity.too.large' ? 413 : 400).json({ error: err.type === 'entity.too.large' ? 'That file is too large. Videos can be up to 60 MB, covers up to 1 MB.' : 'Could not read the upload. Try again.' }) : next()));
+  r.get('/videos', h(async (req) => { need(req.user, 'support'); return { videos: await V.list() }; }));
+  r.post('/videos', vCan, vRaw(V.MAX), h(async (req) => { const o = await V.create(req); await core.audit(req.user.id, 'video.upload', String(o.id), {}); return o; }));
+  r.put('/videos/:id/poster', vCan, vRaw(V.POSTER_MAX), h(async (req) => V.setPoster(req.params.id, req)));
+  r.put('/videos/:id', h(async (req) => { need(req.user, 'support'); const o = await V.update(req.params.id, req.body || {}); await core.audit(req.user.id, 'video.update', req.params.id, { live: req.body && req.body.live }); return o; }));
+  r.post('/videos/order', h(async (req) => { need(req.user, 'support'); return V.order((req.body || {}).ids); }));
+  r.delete('/videos/:id', h(async (req) => { need(req.user, 'support'); const o = await V.remove(req.params.id); await core.audit(req.user.id, 'video.delete', req.params.id, { name: o.name }); return o; }));
   r.put('/content/:key', h(async (req) => { need(req.user, 'support'); if (!content.keys.includes(req.params.key)) bad('Unknown content section', 400); if (req.params.key === 'competitions') await require('./comps').save(req.body.value, req.user.id); else await content.set(req.params.key, req.body.value); await core.audit(req.user.id, 'content.update', req.params.key, {}); }));
   // Competitions: the ranking, winners and every status change are worked out here on the server (server/comps.js)
   { const CP = require('./comps'); const cid = (req) => clean(req.params.id, 30);
@@ -607,6 +673,14 @@ function router(h) {
     const n = list[i]; const mine = n.uid != null ? +n.uid === req.user.id : n.by === `${req.user.first} ${req.user.last}`; if (req.user.role !== 'admin' && !mine) bad('Only an admin or the person who wrote this note can delete it.', 403);
     const left = list.filter((x, j) => j !== i); if (left.length) await db.q('UPDATE kv SET v=$2 WHERE k=$1', [k, JSON.stringify(left)]); else await db.q('DELETE FROM kv WHERE k=$1', [k]);
     await core.audit(req.user.id, 'user.note.delete', String(+req.params.id), { at, by: n.by, len: String(n.body || '').length }); }));
+  // A dashboard notification to every trader in an audience, in one statement (the boards used to send one request per loaded trader,
+  // which reached only part of them). preview: true only counts. comp = traders who did not turn off competition news; open = traders with a live account.
+  r.post('/broadcast', h(async (req) => { need(req.user, 'support', 'risk'); const b = req.body || {}; const aud = { comp: "COALESCE(u.settings->>'nComp','true') <> 'false'", open: "EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=u.id AND a.phase IN ('active','review'))" }[b.audience]; if (!aud) bad('Pick who to tell.');
+    const where = `u.role='trader' AND u.status='active' AND ${aud}`;
+    if (b.preview) return { n: (await db.one(`SELECT count(*)::int n FROM users u WHERE ${where}`)).n };
+    const t = clean(b.title, 120); const body = clean(b.body, 1000); if (!t) bad('Add a title.');
+    const r2 = await db.one(`WITH ins AS (INSERT INTO notifications(user_id,title,body,go,read) SELECT u.id,$1,$2,$3, COALESCE(u.settings->>'nPush','true')='false' FROM users u WHERE ${where} RETURNING 1) SELECT count(*)::int n FROM ins`, [t, body, clean(b.link, 60) || 'dashboard']);
+    await core.audit(req.user.id, 'broadcast', b.audience, { t, n: r2.n }); return { n: r2.n }; }));
   r.post('/users/:id/notify', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const t = clean(req.body.title, 120); const body = clean(req.body.body, 1000); if (!t) bad('Add a title.'); await core.notify(null, +req.params.id, t, body, clean(req.body.link, 60) || 'dashboard'); const uu = await db.one('SELECT email, first FROM users WHERE id=$1', [+req.params.id]); if (uu) await require('./mail').send(uu.email, t, `Hi ${uu.first},\n\n${body}\n\nFundedSky`, 'notice').catch(() => {}); await core.audit(req.user.id, 'user.notify', String(req.params.id), { t }); }));
   // ---- Lists that work at any size: search, filter, sort and paging run in SQL over every trader, not over the rows the boards have loaded
   const likeQ = (q) => '%' + String(q).toLowerCase().replace(/[\\%_]/g, (c) => '\\' + c) + '%';
@@ -660,6 +734,8 @@ function router(h) {
     const [notes, sess, trades, mails, pts] = await Promise.all([db.one('SELECT v FROM kv WHERE k=$1', ['note.user.' + id]), db.all('SELECT substr(md5(token),1,16) sid, ua, ip, created_at, seen_at, expires_at FROM sessions WHERE user_id=$1 ORDER BY seen_at DESC LIMIT 40', [id]),
       db.all('SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min FROM trades t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 ORDER BY t.ts DESC LIMIT 3000', [id]),
       db.all('SELECT subject, template, status, created_at FROM outbox WHERE to_email=$1 ORDER BY id DESC LIMIT 60', [u.email]), db.all('SELECT label, delta, created_at FROM points_log WHERE user_id=$1 ORDER BY id DESC LIMIT 60', [id])]);
+    // Login IP addresses are for Risk and admins only; other roles see the device and time
+    if (!['admin', 'risk'].includes(req.user.role)) sess.forEach((x) => { x.ip = 'Risk only'; });
     // One view entry per person and profile every 30 minutes, so real actions are not pushed out of the log
     if (!(await db.one("SELECT 1 FROM audit WHERE actor_id=$1 AND action='user.view' AND target=$2 AND created_at > now() - interval '30 minutes' LIMIT 1", [req.user.id, String(id)]))) await core.audit(req.user.id, 'user.view', String(id), {});
     // What staff did on this user, with what changed (profile Staff Views; also real events for the Journey tab)
@@ -850,7 +926,13 @@ function router(h) {
   r.post('/coupons', h(async (req) => { need(req.user, 'support'); const b = req.body; const kind = ['discount', 'free_reset', 'free_eval'].includes(b.kind) ? b.kind : 'discount'; const pctv = Math.min(100, Math.max(0, Number(b.pct) || 0)); const code = (clean(b.code, 24) || ('FS-' + require('crypto').randomBytes(4).toString('hex'))).toUpperCase(); const uid = ['number', 'string'].includes(typeof b.user) && /^\d{1,9}$/.test(String(b.user)) ? +b.user : null; // a whole number that fits the id column
     if (!uid || !(await db.one('SELECT 1 FROM users WHERE id=$1', [uid]))) bad('Pick the trader this code is for.'); if (!/^[A-Z0-9-]{4,24}$/.test(code)) bad('Use 4 to 24 letters, numbers and dashes for the code.'); if (kind === 'discount' && !(pctv >= 1)) bad('Set the discount from 1 to 100 percent.');
     if (await db.one('SELECT 1 FROM coupons WHERE code=$1', [code])) bad('That code already exists. Pick another one.');
+    // Staff other than admins issue codes within the promotion cap (Catalog > Max Promo %, 30% if unset) and free evaluations up to $50K.
+    // Anything bigger is worth real money on its own, so it needs an admin.
+    if (req.user.role !== 'admin') { const capP = Number((await core.catalog()).maxPromoPct || 30);
+      if (kind === 'discount' && pctv > capP) bad(`Codes over ${capP}% off need an admin.`, 403);
+      if (kind === 'free_eval' && Number.isInteger(+b.size) && +b.size > 50000) bad('Free evaluations over $50K need an admin.', 403); }
     const lab = clean(b.label, 80) || 'Issued by staff'; const size = kind === 'free_eval' ? ((Number.isInteger(+b.size) && +b.size >= 5000 && +b.size <= 1000000 ? +b.size : 0) || (Number((lab.match(/\$(\d+)K/i) || [])[1]) * 1000) || 25000) : null;
+    if (kind === 'free_eval' && size > 50000 && req.user.role !== 'admin') bad('Free evaluations over $50K need an admin.', 403);
     // two people saving the same code at once: the second one is told it exists (never a server error)
     if (!(await db.one("INSERT INTO coupons(code,user_id,pct,label,kind,source,size) VALUES($1,$2,$3,$4,$5,'staff',$6) ON CONFLICT (code) DO NOTHING RETURNING code", [code, uid, kind === 'discount' ? pctv : 0, lab, kind, size]))) bad('That code already exists. Pick another one.');
     await core.notify(null, uid, 'You have a new reward', lab === 'Issued by staff' ? 'A code was added to your account.' : lab, 'rewards'); await core.audit(req.user.id, 'coupon.issue', code, { user: uid, kind, pct: kind === 'discount' ? pctv : 0, label: lab, size }); return { code }; }));

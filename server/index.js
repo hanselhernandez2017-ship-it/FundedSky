@@ -28,9 +28,17 @@ app.set('trust proxy', /^\d+$/.test(TP) ? +TP : TP === 'true' ? 1 : TP === 'fals
 let ipLogged = !(process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
 app.use((req, res, next) => { if (!ipLogged && req.path.startsWith('/api/')) { ipLogged = true; console.log(`[proxy check] trust proxy=${JSON.stringify(app.get('trust proxy'))} req.ip=${req.ip} x-forwarded-for=${JSON.stringify(req.get('x-forwarded-for') || '')} cf-connecting-ip=${JSON.stringify(req.get('cf-connecting-ip') || '')} peer=${req.socket && req.socket.remoteAddress}`); } next(); });
 app.disable('x-powered-by');
+// gzip for pages, scripts and API answers (the home page goes from 766 KB to about 140 KB; videos and images are left as they are)
+app.use(require('compression')({ threshold: 1024 }));
 // HTTPS sites tell browsers to keep using HTTPS for a year (this host only: subdomains served elsewhere are not affected)
 const HSTS = /^https:/.test(process.env.PUBLIC_URL || '');
 app.use((req, res, next) => { if (HSTS) res.setHeader('Strict-Transport-Security', 'max-age=31536000'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin'); res.setHeader('X-Frame-Options', 'SAMEORIGIN'); next(); });
+// Changes sent from another website are refused. The session cookie is SameSite=Lax, which already stops this in modern
+// browsers; this also covers browsers that ignore it. Webhooks come from servers, which do not send Sec-Fetch-Site.
+app.use((req, res, next) => { if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  if (req.get('sec-fetch-site') === 'cross-site' && !/^\/api\/(hooks|stripe)\//.test(req.path)) return res.status(403).json({ error: 'This request came from another website and was blocked.' }); next(); });
+// A baseline content security policy for every page: no plugins, no <base> tricks, no framing by other sites
+app.use((req, res, next) => { if (!res.getHeader('Content-Security-Policy')) res.setHeader('Content-Security-Policy', "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"); next(); });
 const raw = express.raw({ type: '*/*', limit: '1mb' });
 app.post(['/api/stripe/webhook', '/api/hooks/stripe'], raw, (req, res) => pay.webhook(req, res));
 app.post('/api/hooks/confirmo', raw, (req, res) => pay.confirmoHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
@@ -131,6 +139,8 @@ const upRaw = express.raw({ type: () => true, limit: FILES.MAX + 1 });
 app.post('/api/uploads', auth.needUser, limit(30, 60000), (req, res, next) => upRaw(req, res, (err) => (err ? res.status(err.status === 413 || err.type === 'entity.too.large' ? 413 : 400).json({ error: err.status === 413 || err.type === 'entity.too.large' ? 'That file is larger than 5 MB. Make it smaller and try again.' : 'That upload did not arrive. Try again.' }) : next())), h((req) => FILES.upload(req.user, req.body, req.get('x-file-name'))));
 app.post('/api/uploads/:key/remove', auth.needUser, h((req) => FILES.remove(req.user, req.params.key)));
 app.get('/api/files/:key', (req, res, next) => FILES.serve(req, res).catch(next));
+// Trader videos and their covers for the website's video wall (server/videos.js); hidden ones only for staff
+app.get('/v/trader/:file', (req, res, next) => require('./videos').serve(req, res).catch(next));
 app.post('/api/auth/logout', h((req, res) => auth.logout(req, res)));
 app.post('/api/auth/forgot', limit(5, 60000), h((req) => auth.forgot(req)));
 app.post('/api/auth/reset', limit(10, 60000), h((req, res) => auth.resetPassword(req, res)));
@@ -177,7 +187,7 @@ T.get('/orders/:code', h((req) => pay.getOrder(req.user, req.params.code, req.qu
 T.post('/orders/:code/pay', h((req) => pay.payOrder(req.user, req.params.code, req.body)));
 T.get('/orders/:code/receipt', async (req, res) => { try { res.type('html').send(await pay.receipt(req.user, req.params.code)); } catch (e) { res.status(404).send('Not found'); } });
 T.post('/accounts/:id/agreement', h(async (req) => { const r = await core.signAgreement(req.user.id, req.params.id); if (r.activation) { const o = await pay.createActivationOrder(req.user, { account: req.params.id }); return { checkout: '/checkout/payment?order=' + o.code }; } return r; }));
-T.post('/payouts', h(async (req) => { const sw = ((await db.one("SELECT v FROM kv WHERE k='store.risk.switches'")) || {}).v || {}; if (sw.payouts) bad('Payout requests are paused for a short time. Try again later.', 503); return core.requestPayout(req.user.id, clean(req.body.account, 40), req.body.amount, parseInt(req.body.method, 10)); }));
+T.post('/payouts', limit(10, 60000, 'payouts'), h(async (req) => { const sw = ((await db.one("SELECT v FROM kv WHERE k='store.risk.switches'")) || {}).v || {}; if (sw.payouts) bad('Payout requests are paused for a short time. Try again later.', 503); return core.requestPayout(req.user.id, clean(req.body.account, 40), req.body.amount, parseInt(req.body.method, 10)); }));
 T.post('/payout-methods', h(async (req) => {
   const rail = req.body.rail; if (!['Rise', 'USDC'].includes(rail)) bad('Choose Rise or a USDC wallet as the payout method type.'); if (rail === 'USDC' && !(await flagOn('cryptoPayouts'))) bad('USDC payouts are switched off right now. Pick another method.'); const railsOff = ((await db.one("SELECT v FROM kv WHERE k='store.finance.rails'")) || {}).v || {}; if (railsOff[rail.toLowerCase()] === false) bad(rail + ' payouts are not offered right now. Pick another method.'); const raw = clean(req.body.label, 120); if (!raw) bad(rail === 'USDC' ? 'Enter your wallet address.' : 'Enter the email of your Rise account.');
   // Each type takes one kind of detail: Rise pays to the email of the trader's Rise account, USDC to a wallet address
@@ -368,6 +378,8 @@ app.use('/api', T);
 app.use('/api/admin/export', async (req, res, next) => { const m = /^Bearer (fsk_[A-Za-z0-9]+)$/.exec(req.headers.authorization || ''); if (!m || req.method !== 'GET') return next();
   try { const hsh = require('crypto').createHash('sha256').update(m[1]).digest('hex'); const row = await db.one("SELECT v FROM kv WHERE k='store.apikeys'"); const keys = (row && row.v) || []; const k = keys.find((x) => x.hash === hsh && !x.revoked); if (!k) return res.status(401).json({ error: 'Unknown API key' });
     k.last = new Date().toISOString(); await db.q("UPDATE kv SET v=$1 WHERE k='store.apikeys'", [JSON.stringify(keys)]); req.user = { id: 0, role: 'finance', first: 'API key', last: k.name, email: '' }; next(); } catch (e) { next(e); } });
+// a coarse cap on back-office changes per address (reads are not limited)
+app.use('/api/admin', (req, res, next) => (req.method === 'GET' ? next() : limit(240, 60000, 'admin-write')(req, res, next)));
 app.use('/api/admin', (req, res, next) => (req.user && req.user.id === 0 ? next() : auth.needStaff(req, res, next)), admin.router(h));
 
 // ---------- pages ----------
@@ -386,7 +398,8 @@ let MFA_LIGHT = null; // light-theme copy of the two-step setup page, made once
 // Staff outside Team > Security > Allowed Networks: say why instead of showing the two-step login page
 function blockedPage(req) { const hd = fs.readFileSync(path.join(__dirname, 'mfa-setup.html'), 'utf8'); const ip = String(req.ip || '').replace(/^::ffff:/, '').replace(/[^0-9a-fA-F:.]/g, '');
   return hd.slice(0, hd.indexOf('<body>')).replace(/<title>[^<]*<\/title>/, '<title>Network Not Allowed · FundedSky</title>') + `<body><main class="card"><h1>This Network Is Not Allowed</h1><p>The back office only opens from your company network or VPN. You are connecting from <b>${ip || 'an unknown address'}</b>.</p><p>Connect to the office network or VPN and refresh, or ask an admin to add this address in Team, Security, Allowed Networks.</p><p class="foot"><a href="/logout?next=/login">Log Out</a></p></main></body></html>`; }
-app.use('/static', express.static(path.join(DIST, 'static'), { maxAge: '1h' }));
+// Files whose address changes when they change (?v=build, or named by their content under /lp2) are kept by browsers for a year
+app.use('/static', express.static(path.join(DIST, 'static'), { maxAge: '1h', setHeaders: (res, fp) => { const q = (res.req && res.req.query) || {}; if (q.v || /[\\/]lp2[\\/][0-9a-f]{32}\.\w+$/.test(fp)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
 // Visitor counting for Analytics: one count per browser per day on public pages, with the traffic source (first touch kept in fs_src).
 const VPAGES = new Set(['/', '/checkout', '/checkout/payment', '/signup', '/login', '/terms', '/privacy', '/refund-policy', '/rules', '/faq', '/status']);
 function srcOf(req) {
@@ -521,7 +534,7 @@ const SITE_PAGES = () => Object.keys(require('./seo').PAGES).filter((p) => (requ
 const siteOf = (req) => (require('./seo').ownHost(req.get('host')) ? req.protocol + '://' + req.get('host').toLowerCase().replace(/^www\./, '') : require('./auth').BASE());
 app.get('/sitemap.xml', (req, res) => { const b = siteOf(req); res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + SITE_PAGES().map((p) => `<url><loc>${b}${p === '/' ? '/' : p}</loc></url>`).join('') + '</urlset>\n'); });
 app.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`User-agent: *\nDisallow: /app\nDisallow: /admin\nDisallow: /api/\nSitemap: ${siteOf(req)}/sitemap.xml\n`));
-app.get('/logout', safe(async (req, res) => { await auth.logout(req, res); const n = String(req.query.next || '/login'); res.redirect(/^\/(?![\/\\])/.test(n) && !/[\u0000-\u001f\\]/.test(n) ? n : '/login'); }));
+app.get('/logout', safe(async (req, res) => { if (req.get('sec-fetch-site') === 'cross-site') return res.redirect('/login'); await auth.logout(req, res); const n = String(req.query.next || '/login'); res.redirect(/^\/(?![\/\\])/.test(n) && !/[\u0000-\u001f\\]/.test(n) ? n : '/login'); }));
 app.get('/forgot-password', (req, res) => themed('forgot.html')(req, res));
 app.get('/reset-password', (req, res) => themed('reset-password.html')(req, res));
 app.get('/verify-email', (req, res) => themed('verify.html')(req, res));

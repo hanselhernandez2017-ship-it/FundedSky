@@ -305,12 +305,17 @@ class Component extends DCLogic {
       FSX.cart.set({ cart: st.cart, promo: st.promoOk || !st.promo ? st.promo : '' });
       // why the last code was refused stays under the box until the trader tries another code or changes the cart
       const why = this._promoErr || ''; this._promoErr = '';
-      try { const priced = await DC.api('/api/cart/price', { items, promo: st.promo || undefined }); this.setState({ priced, promoOk: !!st.promo, promoMsg: st.promo ? ((priced.applied && priced.applied.type === 'promo') || [priced.promo, priced.coupon].some((c) => c && String(c).toUpperCase() === st.promo.trim().toUpperCase()) ? `${st.promo.toUpperCase()} applied.` : priced.applied ? `Your ${priced.applied.label.split(':')[0].toLowerCase()} saves more, so we used that instead.` : '') : why });
+      try { const priced = await DC.api('/api/cart/price', { items, promo: st.promo || undefined }); if (st.promo) this._good = st.promo; this.setState({ priced, priceErr: '', promoOk: !!st.promo, promoMsg: st.promo ? (why ? why + ' ' : '') + ((priced.applied && priced.applied.type === 'promo') || [priced.promo, priced.coupon].some((c) => c && String(c).toUpperCase() === st.promo.trim().toUpperCase()) ? `${st.promo.toUpperCase()} applied.` : priced.applied ? `Your ${priced.applied.label.split(':')[0].toLowerCase()} saves more, so we used that instead.` : '') : why });
         // save again now that the code is confirmed, so the payment page and the order use it
         if (st.promo) FSX.cart.set({ cart: st.cart, promo: st.promo }); }
       catch (e) { const fo = st.promo && (st.codes || []).find((c) => c.kind === 'free_eval' && c.size && String(c.code).toUpperCase() === st.promo.trim().toUpperCase() && !st.cart.some((x) => x.size === c.size)); if (fo) { this._refused = st.promo; this._promoErr = ''; this.setState({ promo: '', promoOk: false, promoMsg: '', freeOffer: { code: fo.code, size: fo.size } }); this.reprice(); return; }
+        // no answer from the server (offline, timed out): the total on screen is out of date, so Continue waits and the price is tried again
+        if (!e.status && /fetch|network|load failed/i.test(String(e.message || ''))) { this.setState({ priceErr: 'Could not update the price. Check your connection. Trying again…' }); clearTimeout(this._rt); this._rt = setTimeout(() => this.reprice(), 3000); return; }
         if (st.promo) { // a code from the link (the home page offer) stays in the box and is tried again when the cart changes, with a plain note instead of an error
-          this._promoErr = st.promoAuto ? `${st.promo.toUpperCase()} does not apply to this cart. It is applied again when you pick an account it covers.` : e.message; this._refused = st.promo; this.setState({ promo: '', promoOk: false, promoMsg: this._promoErr }); this.reprice(); } }
+          const used = /already used/i.test(String(e.message || ''));
+          // a code that was working before this one stays on: a mistyped code never removes a discount the trader already had
+          const wasGood = this._good && st.promo.trim().toUpperCase() === this._good.trim().toUpperCase(); if (wasGood) this._good = ''; const keep = wasGood ? '' : (this._good || '');
+          this._promoErr = st.promoAuto && !used ? `${st.promo.toUpperCase()} does not apply to this cart. It is applied again when you pick an account it covers.` : e.message; this._refused = st.promo; this.setState({ promo: keep, promoOk: !!keep, promoMsg: this._promoErr }); this.reprice(); } else this.setState({ priceErr: '' }); }
     }, 120);
   }
   renderVals() {
@@ -413,7 +418,7 @@ class Component extends DCLogic {
       addLine: () => this.setCart(st.cart.concat([{ id: st.nextId, plan: cur.plan, size: cur.size, platform: cur.platform, addons: {}, qty: 1 }]), { active: st.nextId, nextId: st.nextId + 1 }),
       accountsLabel: count + (count === 1 ? ' Account' : ' Accounts'),
       total: pr ? M(pr.total) : '…',
-      feeTerms: mt || 'One-time payment, no subscription.' + act, ctaOp: mt || (pr && pr.blocked) ? '.45' : '1', ctaOff: mt || (pr && pr.blocked) ? 'true' : 'false',
+      feeTerms: mt || 'One-time payment, no subscription.' + act, ctaOp: mt || st.priceErr || (pr && pr.blocked) ? '.45' : '1', ctaOff: mt || st.priceErr || (pr && pr.blocked) ? 'true' : 'false',
       // a free-account code for a size the cart does not have: one tap adds that account and applies the code (the rest of the cart stays)
       ...(() => { const fo = st.freeOffer && !st.cart.some((x) => x.size === st.freeOffer.size) ? st.freeOffer : null; if (!fo) return { freeOffer: false, freeOfferWhy: '', freeOfferBtn: '', takeFreeOffer: () => {} };
         const pl = (pc.kind !== 'funded' ? [pc] : []).concat(cat.plans.filter((p) => p.kind !== 'funded'), cat.plans).find((p) => p.sizes.some((z) => z.size === fo.size));
@@ -421,7 +426,7 @@ class Component extends DCLogic {
           takeFreeOffer: () => { if (!pl) return; this._promoErr = ''; this._refused = ''; this.setCart(st.cart.concat([this.fix(cat, { id: st.nextId, plan: pl.id, size: fo.size, platform: cur.platform, addons: {}, qty: 1 })]), { nextId: st.nextId + 1, freeOffer: null, codeBox: true, promo: fo.code, promoInput: fo.code, promoOk: false, promoAuto: false, promoMsg: '' }); } }; })(),
       // a discount card saved for checkout comes off on its own: say so under the code box
       ...(() => { const on = !st.promo && !st.promoMsg && !!(pr && pr.autoCard && pr.coupon); const pct = on ? ((st.codes.find((c) => String(c.code).toUpperCase() === String(pr.coupon).toUpperCase()) || {}).pct || Number((/(\d+(?:\.\d+)?)\s*%/.exec((pr.lines.find((l) => l.kind === 'coupon') || {}).label || '') || [])[1]) || 0) : 0;
-        return { promoMsg: st.promoMsg || (on ? (pct ? `Your ${pct}% card is applied.` : 'Your discount card is applied.') : ''), promoColor: st.promoOk || on ? '#5FD39B' : st.promoAuto && st.promoMsg ? '#9C9693' : '#F2777F' }; })(),
+        return { promoMsg: st.priceErr || st.promoMsg || (on ? (pct ? `Your ${pct}% card is applied.` : 'Your discount card is applied.') : ''), promoColor: st.priceErr ? '#F2777F' : st.promoOk || on ? '#5FD39B' : st.promoAuto && st.promoMsg ? '#9C9693' : '#F2777F' }; })(),
       promoInput: st.promoInput, blockMsg: pr ? [pr.blocked].concat(pr.notes || []).filter(Boolean).join(' ') : '',
       setPromo: (e) => this.setState({ promoInput: e.target.value, freeOffer: null }),
       // Codes the trader holds: same offers are shown once with a count, the biggest saving first, and only the top few until "Show All"
@@ -442,7 +447,7 @@ class Component extends DCLogic {
         const all = [[rules.targetLabel, rules.target], [rules.maxLossLabel, rules.maxLoss], [rules.dllLabel, rules.dll], ['Max Size', rules.contracts + ' Contracts'], ['Profit Split', rules.split, '#5FD39B']].filter(Boolean).concat(rulesMore.map((x) => [x.l, x.v]), note ? [['Applies To', 'Every Evaluation']] : []);
         return { rulesOpen: open, rulesChev: open ? 'on' : '', toggleRules: () => this.setState({ rulesOpen: !open }), rulesAll: all.map((x) => ({ l: x[0], v: x[1], c: x[2] || W })),
           rulesHead: P(cur.plan).short + ' · ' + K(cur.size) + ' Rules', rulesAria: open ? 'Hide the full rules' : 'Show the full rules', rulesSum: open ? [] : [[isI ? 'Goal' : 'Target', rules.target], ['Loss', rules.maxLoss], ['Daily', rules.dll]].map((x, n, A) => ({ l: x[0], v: x[1], sep: n < A.length - 1 ? ' · ' : '' })) }; })(),
-      nextHref: mt ? '#' : pr && pr.blocked ? '#order' : next, loginHref: st.me ? '/app' : '/login?next=/checkout', loginText: st.me ? 'Dashboard' : 'Log In',
+      nextHref: mt || st.priceErr ? '#' : pr && pr.blocked ? '#order' : next, loginHref: st.me ? '/app' : '/login?next=/checkout', loginText: st.me ? 'Dashboard' : 'Log In',
       meIn: !!st.me, meOut: !st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : ''
     };
   }

@@ -45,7 +45,9 @@ async function loadUser(req, res, next) {
       if (STAFF.includes(r.role)) { const { sec, nets } = await staffPolicy(req); const mins = parseInt(sec.timeout, 10);
         if (mins > 0 && r.seen_at_s && Date.now() - new Date(r.seen_at_s) > mins * 60000) { await db.q('DELETE FROM sessions WHERE token=$1', [t]); return next(); }
         if (sec.ipOnly && nets.length && !nets.some((x) => ipIn(req.ip, x))) r.netBlocked = true; }
-      req.user = r; req.sess = t; db.q('UPDATE sessions SET seen_at=now() WHERE token=$1', [t]).catch(() => {}); }
+      req.user = r; req.sess = t;
+      // last seen is written at most once a minute per session (it was a write on every request)
+      if (!r.seen_at_s || Date.now() - new Date(r.seen_at_s) > 60000) db.q('UPDATE sessions SET seen_at=now() WHERE token=$1', [t]).catch(() => {}); }
   }
   next();
 }
@@ -109,7 +111,7 @@ async function signup(req, res) {
   require('./integrations').alert('user', `New sign-up: ${first} ${last} from ${country || 'unknown country'}`, { user: { id: u.tid, email: u.email, first: u.first, last: u.last, country: u.country || null }, referredBy: u.referred_by ? true : false, createdAt: u.created_at });
   await sendVerify(u);
   await startSession(req, res, u);
-  return { ok: true, user: { email, first, role } };
+  return { ok: true, user: { email, first, role: u.role } };
 }
 async function login(req, res) {
   const email = clean(req.body.email, 200).toLowerCase();
