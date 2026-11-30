@@ -44,7 +44,7 @@
     + '.fsw .row .pri{background:var(--btn);color:var(--btx)}.fsw .row .sec{border:1px solid var(--ln);color:var(--tx)}'
     + '.fsw :focus-visible{outline:2px solid var(--sky);outline-offset:2px}.fsw h2:focus{outline:none}'
     + '@keyframes fswFade{from{opacity:0}}@keyframes fswUp{from{opacity:0;transform:translateY(14px) scale(.98)}}'
-    + '@media (max-width:720px){.fsw-bg{place-items:end stretch;padding:0}.fsw{width:100%;grid-template-columns:1fr;border-radius:22px 22px 0 0;max-height:94vh;overflow:auto;animation:fswSheet .3s cubic-bezier(.2,.7,.2,1)}'
+    + '@media (max-width:720px){.fsw-bg{place-items:end stretch;padding:0}.fsw{width:100%;box-sizing:border-box;grid-template-columns:1fr;border-radius:22px 22px 0 0;max-height:94vh;overflow:auto;overscroll-behavior:contain;animation:fswSheet .3s cubic-bezier(.2,.7,.2,1)}'
     + '.fsw-art{flex-direction:row;justify-content:center;gap:14px;padding:18px 56px 18px 16px;text-align:left}.fsw-art::after{height:60%}.fsw-hz{top:70%}.fsw-stack{flex:none;zoom:.56}.fsw-stack.one{height:200px}.fsw-cap{font-size:13px;max-width:none}.fsw-b::before{display:none}.fsw-b{padding:22px 22px calc(20px + env(safe-area-inset-bottom))}.fsw h2{font-size:23px}.fsw .row{flex-direction:column}.fsw .row a{flex:none;width:100%}}'
     + '@keyframes fswSheet{from{transform:translateY(40px);opacity:0}}@media (prefers-reduced-motion:reduce){.fsw,.fsw-bg,.fsw-tk,.fsw-art .pk,.fsw-plus{animation:none}.fsw .cb input,.fsw .cb input::before{transition:none}}';
 
@@ -80,7 +80,7 @@
       + '<button class="no" type="button" data-no>No thanks</button>';
   }
   function done(cfg, r) {
-    if (r.again) return '<h2 id="fsw-h">You\'re Already on the List</h2><p>We just emailed your welcome code to you again. Check your inbox, and your spam folder just in case.</p><div class="row"><a class="pri" href="/signup">Create My Account</a></div>';
+    if (r.again) return '<h2 id="fsw-h">You\'re Already on the List</h2><p>We just emailed your welcome code to you again. Check your inbox, and your spam folder just in case.</p><div class="row"><a class="pri" href="/signup?email=' + encodeURIComponent(r.email || '') + '">Create My Account</a></div>';
     var exp = r.expires ? new Date(r.expires).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     return '<h2 id="fsw-h">Here\'s Your Code</h2><p>' + (r.pct ? esc(r.pct) + '% off your first evaluation' + (exp ? ', until ' + esc(exp) : '') + '. We also emailed it to you.' : 'We emailed it to you too.') + '</p>'
       + '<div class="fsw-code"><b>' + esc(r.code) + '</b><button type="button" data-copy>Copy</button></div>'
@@ -117,6 +117,20 @@
           put({ joined: true }); x.j.email = em; el.querySelector('.fsw-b').innerHTML = done(cfg, x.j); var h = el.querySelector('#fsw-h'); if (h) { h.tabIndex = -1; h.focus(); } })
         .catch(function () { b.disabled = false; b.textContent = cfg.button; fail('Could not reach FundedSky. Check your connection and try again.'); });
     });
+    // phone: drag the sheet down to close it (from its top edge, or from anywhere once its own scrolling is at the top)
+    if (!opt.into) (function () {
+      var sh = el.querySelector('.fsw'), g = null; var calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var reset = function () { sh.style.transition = ''; sh.style.transform = ''; sh.style.willChange = ''; };
+      sh.addEventListener('touchstart', function (ev) { g = null; if (innerWidth > 720 || ev.touches.length !== 1) return; var t = ev.touches[0]; var top = t.clientY - sh.getBoundingClientRect().top < 56;
+        if (!top && (sh.scrollTop > 0 || ev.target.closest('input[type=email],input[type=text]'))) return; g = { x: t.clientX, y: t.clientY, sy: 0, ly: t.clientY, lt: Date.now(), v: 0, dy: 0, on: false, dead: false }; }, { passive: true });
+      sh.addEventListener('touchmove', function (ev) { if (!g || g.dead) return; var t = ev.touches[0]; var ry = t.clientY - g.y, dx = t.clientX - g.x;
+        if (!g.on) { if (Math.abs(dx) > Math.abs(ry) && Math.abs(dx) > 8) { g.dead = true; return; } if (Math.abs(ry) <= 8) return; if (ry < 0) { g.dead = true; return; } g.on = true; g.sy = t.clientY; g.ly = t.clientY; g.lt = Date.now(); sh.style.transition = 'none'; sh.style.willChange = 'transform'; }
+        if (ev.cancelable) ev.preventDefault(); g.dy = Math.max(0, t.clientY - g.sy); var n = Date.now(); if (n > g.lt) { var sp = (t.clientY - g.ly) / (n - g.lt); g.v = g.v ? 0.5 * g.v + 0.5 * sp : sp; g.ly = t.clientY; g.lt = n; } sh.style.transform = 'translateY(' + g.dy + 'px)'; }, { passive: false });
+      var end = function (cancel) { var w = g; g = null; if (!w || !w.on) return;
+        if (!cancel && (w.dy > 80 || (w.v > 0.5 && w.dy > 20))) { if (calm) { close(true); return; } sh.style.transition = 'transform .2s ease-out'; sh.style.transform = 'translateY(' + Math.max(sh.offsetHeight, 160) + 'px)'; setTimeout(function () { close(true); }, 200); return; }
+        if (calm) { reset(); return; } sh.style.transition = 'transform .22s cubic-bezier(.2,.7,.2,1)'; sh.style.transform = 'translateY(0)'; setTimeout(reset, 240); };
+      sh.addEventListener('touchend', function () { end(false); }); sh.addEventListener('touchcancel', function () { end(true); });
+    })();
     document.addEventListener('keydown', trap);
     if (!opt.into) setTimeout(function () { var i = el && el.querySelector('input[type=email]') || el && el.querySelector('#fsw-h'); if (i) { if (i.id === 'fsw-h') i.tabIndex = -1; i.focus({ preventScroll: true }); } }, 60);
   }

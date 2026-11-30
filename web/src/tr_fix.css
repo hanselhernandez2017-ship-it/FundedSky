@@ -567,7 +567,10 @@
 .fsbo .trk .me2.nr:after{display:none}
 /* M1: the phone clock keeps "Opens In" / "Day Resets In" before the countdown; on the narrowest phones the session bar gives way */
 @media (max-width:860px){.fsbo .mclk .nx{display:inline}}
-@media (max-width:400px){.fsbo .mclk .tcb{display:none!important}}
+/* phone clock: the session bar stays and stretches to fill the row; only the narrowest windows drop it */
+
+@media (max-width:860px){.fsbo .mclk{gap:8px}.fsbo .mclk .tcb{min-width:24px}.fsbo .mclk.nobar .tcb{display:none!important}.fsbo .mclk.nobar .et{margin-left:auto!important}}
+@media (max-width:400px){.fsbo .mclk{gap:6px;padding-left:14px;padding-right:14px}}
 /* T5: between 861 and 1180px the Settings setup gauge sits beside its list instead of above it */
 @media (min-width:861px) and (max-width:1180px){.fsbo .sethero .hgrid>.hviz{flex-direction:row;align-items:center;gap:36px}.fsbo .sethero .hgrid>.hviz>.vzg{align-self:center}}
 /* Y2: the mobile column label on the trader's own (tinted) leaderboard row */
@@ -648,3 +651,20 @@
 .fsbo .logo i{font-size:21px;padding:.08em .28em .14em;border-radius:.26em;letter-spacing:-.03em;font-weight:650;line-height:1}
 .fsbo .mtop .logo i{font-size:19px}
 .fsbo .cert .cp .lg i{background:#7CC4FF;color:#08080A;font-weight:650;font-size:1em;padding:.08em .28em .14em;border-radius:.26em;letter-spacing:-.03em;margin-left:.3em}
+/* phone: account cards only slide (88% columns) when there is more than one; a single card or the empty note fills the row */
+@media (max-width:860px){
+  .fsbo .acards:not(:has(.acard:nth-child(2))){grid-auto-columns:100%}
+  .fsbo .acards:not(:has(.acard:nth-child(2))) + .swh{display:none!important}
+  .fsbo .acards .aempty{min-width:0;justify-self:stretch}
+}
+/* page behind an open sheet, popover, drawer, More panel or the search stays still (the scrollbar's width is kept so nothing shifts) */
+html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
+/* phone sheets: the More panel gets the same grab handle as the others; sheets never hand their scroll to the page */
+@media (max-width:860px){
+  .fsbo .more>div{position:relative;padding-top:24px}
+  .fsbo .more>div::before{content:'';position:absolute;top:8px;left:50%;width:40px;height:4px;margin-left:-20px;border-radius:2px;background:var(--ln)}
+  .fsbo .pop,.fsbo .pmenu,.fsbo .more>div,.fsbo .pop .pl,.fsbo .drw .db{overscroll-behavior:contain}
+  .fsbo .pop,.fsbo .pmenu,.fsbo .more>div,.fsbo .drw{touch-action:pan-y}
+}
+/* narrow phones (380px and under, incl. the 375px iPhones): the logo steps down a little so the header row (logo + four buttons) never runs past the screen */
+@media (max-width:380px){.fsbo .mtop .logo b{font-size:17px!important}.fsbo .mtop .logo i{font-size:17px!important}}

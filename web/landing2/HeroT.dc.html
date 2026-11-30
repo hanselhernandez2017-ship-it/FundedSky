@@ -4745,6 +4745,8 @@ class Component extends DCLogic {
   componentDidMount() {
     // Escape closes the phone menu (and gives the page its scroll back)
     try { document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && this.state.menu) { try { document.documentElement.style.overflow = ''; } catch (e) { /* no document */ } this.setState({ menu: false }); } }); } catch (e) { /* no document */ }
+    // a tap anywhere outside the open phone menu (and outside the header) closes it; the tap itself does nothing else
+    try { document.addEventListener('click', (ev) => { if (!this.state.menu) return; const t = ev.target; if (!t || !t.closest || t.closest('#x-hero-panel,.menu-btn,.x-hero header,header')) return; ev.preventDefault(); ev.stopPropagation(); try { document.documentElement.style.overflow = ''; } catch (e) { /* no document */ } this.setState({ menu: false }); }, true); } catch (e) { /* no document */ }
     if (this.props.page === 'competitions') this._cxt = setInterval(() => this.setState({ tk: Date.now() }), 1000);
     const ids = ['top', 'how', 'certificates', 'plans', 'traders', 'faq'];
     const ctr = () => { const b = document.querySelector('.px-shelf button.on'); const sh = b && b.closest('.px-shelf'); if (sh && window.innerWidth <= 960) sh.scrollLeft += b.getBoundingClientRect().left - sh.getBoundingClientRect().left - (sh.clientWidth - b.clientWidth) / 2; }; this._shelf = setTimeout(ctr, 60); this._shelf2 = setTimeout(ctr, 500);
