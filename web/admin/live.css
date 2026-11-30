@@ -60,3 +60,5 @@ select{-webkit-appearance:none!important;-moz-appearance:none!important;appearan
 .fsbo.light .vzheat i{box-shadow:inset 0 0 0 1px var(--ln)}
 /* phones: segmented range and tab pickers wrap onto a second line instead of being cut off */
 @media (max-width:480px){.fsbo .seg{flex-wrap:wrap;overflow:visible;max-width:100%}}
+/* the open list in system colors: light text on the browser's white list made every option look blank */
+select option,select optgroup{color:CanvasText;background-color:Canvas}

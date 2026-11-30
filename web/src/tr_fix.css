@@ -572,3 +572,5 @@
 @media (min-width:861px) and (max-width:1180px){.fsbo .sethero .hgrid>.hviz{flex-direction:row;align-items:center;gap:36px}.fsbo .sethero .hgrid>.hviz>.vzg{align-self:center}}
 /* Y2: the mobile column label on the trader's own (tinted) leaderboard row */
 .fsbo .tsc:not(.keep) table.t tr.mine td .ml,.fsbo .lbt tr.mine .ml{color:var(--mu)}
+/* the open list in system colors: light text on the browser's white list made every option look blank */
+.fsbo select option,.fsbo select optgroup{color:CanvasText;background-color:Canvas}
