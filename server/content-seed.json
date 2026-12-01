@@ -359,7 +359,7 @@
   {
    "id": "r1",
    "n": "10% Off Any Evaluation",
-   "d": "One use, any plan and size.",
+   "d": "One use, Essential or Prime, any size.",
    "pts": 1500,
    "type": "discount",
    "value": 10
@@ -374,7 +374,7 @@
   {
    "id": "r3",
    "n": "25% Off Any Evaluation",
-   "d": "One use, any plan and size.",
+   "d": "One use, Essential or Prime, any size.",
    "pts": 4000,
    "type": "discount",
    "value": 25
@@ -382,7 +382,7 @@
   {
    "id": "r4",
    "n": "Free $25K Evaluation",
-   "d": "Any plan with a $25K size, your choice of platform.",
+   "d": "Essential or Prime, $25K size, your choice of platform.",
    "pts": 6000,
    "type": "free_eval",
    "value": 25000

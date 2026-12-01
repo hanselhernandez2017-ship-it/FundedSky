@@ -115,7 +115,7 @@ class Component extends DCLogic {
       eyebrow: !o ? (this.state.err || 'Checking your payment…') : paid ? 'Payment Received · Order ' + o.code : 'Waiting for payment · Order ' + o.code,
       lead: !o ? '' : !paid ? 'We have not received the payment yet. This page updates on its own.' : isAct ? `Your funded account ${o.accounts[0] || ''} is ready in your dashboard.` : isReset ? `${o.account} is back to its starting balance.` : `${n === 1 ? 'Your ' + (first ? String(first.label).replace(/\s*·\s*/g, ' ') : '') + ' account is' : n + ' accounts are'} ready in your dashboard: ${o.accounts.join(', ')}.${packsLine}`,
       s1t: 'Open Your Dashboard', s1d: 'Every account, its rules and its live progress are there.',
-      s2t: 'Start Trading', s2d: 'Trades on your account come from the FundedSky simulated feed while platform connections are set up.',
+      s2t: 'Start Trading', s2d: 'Trades on your account come from the FundedSky simulated feed while platform connections are set up. Your platform login arrives by email once your platform connection is set up.',
       s3t: isAct || isInst ? 'Get Paid' : isMixed ? 'Follow the Rules' : 'Pass the Evaluation', s3d: isAct ? 'Request a payout once the account meets its payout rules, shown on your dashboard. Verify your identity before your first payout.' : isInst ? 'Your account is funded from day one. Reach the profit goal within the rules, then request your first payout. Verify your identity before it.' : isMixed ? 'Evaluations get funded when they hit the profit target. Instant accounts are funded from day one. Track both live in your dashboard.' : 'Hit the profit target within the rules to get funded. Track it live in your dashboard.',
       email: o ? o.email : 'your email'
     };

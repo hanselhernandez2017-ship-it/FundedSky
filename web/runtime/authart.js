@@ -91,10 +91,10 @@
   const packs = () => '<div class="aa-rays"></div><div class="aa-beam"></div>' + halo('46%') + pack('takeoff', 138, -14, 18, 0.30, 'left:0;top:150px', 1, 'aa-f2') + pack('climb', 152, -7, 10, 0.18, 'left:96px;top:104px', 2, 'aa-f3') + pack('strato', 138, 14, -18, 0.30, 'left:462px;top:150px', 1, 'aa-f2') + pack('jet', 152, 7, -10, 0.18, 'left:352px;top:104px', 2, 'aa-f1') + pack('orbit', 196, 0, 0, 0.05, 'left:202px;top:50px', 5, 'aa-f1');
 
   const S = [
-    ['Account sizes', 'From $25K to $150K.', 'Pick your account size and pay once for the evaluation.', sizes],
-    ['Dashboard', 'Everything in one dashboard.', 'Balances, rules and payouts for every account, the moment you log in.', dash],
-    ['Certificates', 'Every milestone, certified.', 'Passed, funded and paid out. Each one gets a certificate you can share.', certs],
-    ['Packs', 'Five packs. Five trading styles.', 'Open packs with your credits for discounts, free resets and free evaluations.', packs]
+    ['Account sizes', 'From $25K to $150K', 'Pick your account size and pay once for the evaluation.', sizes],
+    ['Dashboard', 'Everything in One Dashboard', 'Balances, rules and payouts for every account, the moment you log in.', dash],
+    ['Certificates', 'Every Milestone, Certified', 'Passed, funded and paid out. Each one gets a certificate you can share.', certs],
+    ['Packs', 'Five Packs, Five Trading Styles', 'Open packs with your credits for discounts, free resets and free evaluations.', packs]
   ];
   let idx = (+el.dataset.start || 0) % 4, timer = 0, snapT = 0, zoom = 1.1;
 

@@ -63,7 +63,7 @@ function summary(cat) {
     !fu.length ? '' : fC.length === 1 ? (fC[0].v ? `For a payout, at most ${fC[0].v}% of the cycle's profit.` : 'Payouts have no consistency rule.') : `For a payout, at most ${join(fC, pc, " of the cycle's profit")}.`].filter(Boolean).join(' ');
   // where the floor stops on funded accounts
   const trail = fu.filter((x) => x.r.ddType !== 'static' && x.r.lockAt != null); const lk = byPlan(trail, (x) => x.r.lockAt);
-  const lock = !trail.length ? '' : lk.length === 1 ? `On funded accounts it stops ${fmt(lk[0].v)} above your starting balance.` : uniq(trail.map((x) => x.n)).every((n) => uniq(trail.filter((x) => x.n === n).map((x) => x.r.lockAt)).length === 1) ? `On funded accounts it stops above your starting balance: ${join(lk, fmt)}.` : 'On funded accounts it stops a set amount above your starting balance. The table shows the amount for each size.';
+  const lock = !trail.length ? '' : lk.length === 1 ? `On funded accounts the max loss floor stops ${fmt(lk[0].v)} above your starting balance.` : uniq(trail.map((x) => x.n)).every((n) => uniq(trail.filter((x) => x.n === n).map((x) => x.r.lockAt)).length === 1) ? `On funded accounts the max loss floor stops above your starting balance: ${join(lk, fmt)}.` : 'On funded accounts the max loss floor stops a set amount above your starting balance. The table shows the amount for each size.';
   const split = {}; fu.forEach((x) => { (split[x.id] = split[x.id] || []).includes(x.split) || split[x.id].push(x.split); });
   return { news: news.text, newsWho: news.who, newsWin: win, cons, lock, split: Object.fromEntries(Object.entries(split).map(([k, v]) => [k, v.length === 1 ? v[0] : 'By size, see Rules'])) };
 }

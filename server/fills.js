@@ -8,7 +8,7 @@ async function platLive(platform) { const s = (await kv('store.platforms.setting
 async function loginVars(platform) {
   const live = await platLive(platform);
   return live ? { login_how: `Log in to ${platform} with the details below.`, login_pre: `Your ${platform} login is inside.`, pw: 'Set on first login', login_note: `Log in to ${platform} and place your first trade.`, platform_live: true }
-    : { login_how: 'Your platform login arrives by email when the connection goes live.', login_pre: 'Your platform login arrives by email when the connection goes live.', login: '', pw: '', server: '', login_note: 'Your platform login arrives by email when the connection goes live.', platform_live: false };
+    : { login_how: 'Your platform login arrives by email once your platform connection is set up.', login_pre: 'Your platform login arrives by email once your platform connection is set up.', login: '', pw: '', server: '', login_note: 'Your platform login arrives by email once your platform connection is set up.', platform_live: false };
 }
 const dayWord = (n) => `${n} day${n === 1 ? '' : 's'}`;
 const fmtDay = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' });
