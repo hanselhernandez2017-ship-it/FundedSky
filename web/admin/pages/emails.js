@@ -193,7 +193,7 @@ function startEmails(root) {
   function inbox(d) { CUR = d.id; const s = sender(d); return `<div class="inbox"><div><span>From</span><b>${esc(s[0])} <em>&lt;${esc(s[1])}&gt;</em></b></div><div><span>Subject</span><b>${fe(d.s)}</b></div><div><span>Preview Text</span><b class="mu">${fe(d.p)}</b></div></div>`; }
   function tPreview(e) {
     const d = draftOf(e);
-    return `<div class="pvact"><button class="pill" data-act="test">Send Me a Test</button><button class="pill" data-act="full">Open Full Size</button><div class="seg" role="group" aria-label="Preview size"><button class="${S.dev === 'desktop' ? 'on' : ''}" data-act="dev" data-k="desktop">Desktop</button><button class="${S.dev === 'phone' ? 'on' : ''}" data-act="dev" data-k="phone">Phone</button></div></div>
+    return `<div class="pvact"><button class="pill" data-act="test">Send Me a Test</button>${AN.keys[e.id] ? `<button class="pill" data-act="announce" ${AN.can ? '' : 'disabled title="Only Support, Risk and admins can send this to traders"'}>Send to Traders</button>` : ''}<button class="pill" data-act="full">Open Full Size</button><div class="seg" role="group" aria-label="Preview size"><button class="${S.dev === 'desktop' ? 'on' : ''}" data-act="dev" data-k="desktop">Desktop</button><button class="${S.dev === 'phone' ? 'on' : ''}" data-act="dev" data-k="phone">Phone</button></div></div>
       ${d !== e ? '<div class="unsaved">Showing unsaved changes from Edit.</div>' : ''}
       ${inbox(d)}<div class="pvw ${S.dev}">${emailHtml(d, S.dev)}</div>`;
   }
@@ -237,6 +237,27 @@ function startEmails(root) {
       <div class="sec"><h4>Live Preview</h4>${inbox(d)}<div class="pvw desktop">${emailHtml(d, 'desktop')}</div></div>
       <div class="card m0"><div class="ch"><h3>Version History</h3></div><table class="t"><tbody>${[...e.hist, { v: 1, who: e.custom ? (e.by || ME) : 'FundedSky', when: e.custom ? (e.at ? F.md(e.at) : '') : 'At launch', text: e.custom ? 'Created' : 'Wording at launch' }].slice(0, 6).map((h) => `<tr><td class="nw mono">v${h.v}</td><td>${esc(h.text)}<div class="hint">${esc(h.who)} · ${esc(h.when)}</div></td></tr>`).join('')}</tbody></table></div>
     </div>`;
+  }
+
+  // ---------- Send to Traders: an announcement (outage, holiday hours, platform change) to an audience ----------
+  // The drawer asks for the audience and the details; Next counts who gets it on the server, and a confirm drawer sends it.
+  // On an error the drawer opens again with what was typed and the error on top.
+  const AN = Object.assign({ keys: {}, audiences: {}, platforms: [], can: false }, EMD.announce || {});
+  function annSend(e, v0, err) {
+    const A = AN.keys[e.id]; if (!A) return; v0 = v0 || {}; const plats = [['', 'Pick a Platform']].concat(AN.platforms);
+    const fields = [{ k: 'audience', label: 'Who Gets It', type: 'select', options: A.aud.map((k) => [k, AN.audiences[k]]), value: v0.audience || A.aud[0] }];
+    if (A.plat) fields.push({ k: 'platform', label: A.plat.label, type: 'select', options: plats, value: v0.platform || '', req: 'Pick a platform for ' + A.plat.label, hint: A.plat.filter ? 'Only traders with a live account on this platform get it, unless Who Gets It is All Traders With a Confirmed Email.' : '' });
+    A.f.forEach((f) => fields.push({ k: f.k, label: f.label, type: f.type === 'platform' ? 'select' : f.type === 'textarea' ? 'textarea' : 'text', options: f.type === 'platform' ? plats : undefined, max: f.max, rows: 4, req: f.req ? 'Fill in ' + f.label : false, hint: f.hint, ph: f.ph, value: v0[f.k] || '', check: f.pair ? (x, out) => (!x !== !out[f.pair] ? 'Fill in both ' + f.label + ' and ' + (A.f.find((y) => y.k === f.pair) || {}).label + ', or leave both empty' : '') : undefined }));
+    const intro = err || 'An account email, not marketing: traders who turned off Progress Emails in their settings are skipped. Next shows how many get it before anything is sent.';
+    F.form({ title: 'Send ' + e.n + ' to Traders', intro, fields, ok: 'Next' }).then((v) => { if (!v) return;
+      const body = { key: e.id, audience: v.audience, platform: v.platform, vars: v };
+      F.api('/emails/announce', Object.assign({ preview: true }, body)).then((r) => {
+        if (!r.n) { annSend(e, v, 'Nobody is in this audience. Pick another audience or platform.'); return; }
+        const skip = r.off ? ` ${num(r.off)} of them turned off Progress Emails and will be skipped.` : '';
+        F.confirm('Send to ' + num(r.n) + (r.n === 1 ? ' Trader' : ' Traders'), `"${r.subject}" goes to ${r.audience}${A.plat && v.platform ? ' (' + v.platform + ')' : ''}: ${num(r.n)} ${r.n === 1 ? 'trader' : 'traders'}.${skip} It can't be taken back once sent.`, 'Send Now').then((y) => { if (!y) return;
+          F.api('/emails/announce', body).then((r2) => toast(`Sending to ${num(r2.n)} ${r2.n === 1 ? 'trader' : 'traders'}. Each email shows in Email Logs.`)).catch((x) => annSend(e, v, x.message)); });
+      }).catch((x) => annSend(e, v, x.message));
+    });
   }
 
   // ---------- tool views ----------
@@ -384,6 +405,7 @@ function startEmails(root) {
       case 'emOn': { const x = E[id]; x.on = !x.on; if (x.draft && x.on) x.draft = false; saveState(); toast(`${x.n} ${x.on ? 'turned on' : 'turned off'}`); return; }
       case 'flowOn': { const f = FLOWS.find((x) => x.id === id); f.paused = !f.paused; saveState(); toast(f.paused ? `${f.name} paused. Always-on emails still send.` : `${f.name} is on.`); return; }
       case 'dev': S.dev = k; break;
+      case 'announce': annSend(e); return;
       case 'test': { const d = S.edit && S.edit.id === e.id ? S.edit.f : null; F.api('/emails/test', { key: e.id, draft: d ? Object.fromEntries(EDITF.map((k2) => [k2, d[k2]])) : null }).then((r2) => toast(`Test of "${e.n}" sent to ${r2.to}`)).catch((x) => toast(x.message)); return; }
       case 'full': S.full = true; break;
       case 'closeFull': S.full = false; break;

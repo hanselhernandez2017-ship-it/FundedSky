@@ -110,6 +110,16 @@ async function sample(key, user) {
   if (key) try { Object.assign(v, (await require('./fills').samples())[key] || {}); } catch (e) { /* keep the static sample */ }
   return v;
 }
+// Replies to any email go to the support inbox: Settings > Company > Support Email, else the support@ sender
+const EMAIL_RE = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
+async function replyTo() { const a = String((await company().catch(() => ({}))).support || '').trim(); return EMAIL_RE.test(a) ? a : DEFS.SENDERS.support[1]; }
+// The message as it is posted to Resend (c: the Resend settings, for the From domain)
+async function message({ to, subject, body, html, template, from, unsub }, c) {
+  const base = (c && c.from) || process.env.MAIL_FROM || 'FundedSky <hello@fundedsky.com>';
+  let fromH = base; if (from) { const dom = (base.match(/@([^>\s]+)/) || [])[1]; if (dom) fromH = `${from[0]} <${from[1].split('@')[0]}@${dom}>`; }
+  // tag values may only hold letters, numbers, _ and - (a test send's template is test:key)
+  return { from: fromH, to: [to], reply_to: await replyTo(), subject, text: body, html: html || plainHtml(subject, body, template, (await cfg().catch(() => null) || {}).brand), tags: template ? [{ name: 'template', value: String(template).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 256) }] : undefined, headers: unsub ? { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined };
+}
 async function deliver({ to, subject, body, html, template, from, status, uid, unsub }) {
   const c = await I.cfg('resend').catch(() => null);
   const key = (c && c.apiKey) || process.env.RESEND_API_KEY;
@@ -117,11 +127,8 @@ async function deliver({ to, subject, body, html, template, from, status, uid, u
   if (/\.fundedsky\.test$/i.test(String(to || ''))) status = status || 'suppressed';
   const row = await db.one('INSERT INTO outbox(to_email,subject,body,template,status,user_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id', [to, subject, body, template || '', status || (key ? 'queued' : 'logged'), uid || null]);
   if (status || !key) { if (!key) console.log(`[mail] ${to} · ${subject}`); return row.id; }
-  const base = (c && c.from) || process.env.MAIL_FROM || 'FundedSky <hello@fundedsky.com>';
-  let fromH = base; if (from) { const dom = (base.match(/@([^>\s]+)/) || [])[1]; if (dom) fromH = `${from[0]} <${from[1].split('@')[0]}@${dom}>`; }
   try {
-    // tag values may only hold letters, numbers, _ and - (a test send's template is test:key)
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: fromH, to: [to], subject, text: body, html: html || plainHtml(subject, body, template, (await cfg().catch(() => null) || {}).brand), tags: template ? [{ name: 'template', value: String(template).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 256) }] : undefined, headers: unsub ? { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined }) });
+    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(await message({ to, subject, body, html, template, from, unsub }, c)) });
     const j = await r.json().catch(() => ({}));
     await db.q('UPDATE outbox SET status=$2, ext_id=$3 WHERE id=$1', [row.id, r.ok ? 'sent' : 'failed', j.id || null]);
     // Each send records whether Resend took it (Health, Settings and the Emails board show a failing provider as failing), and a refusal keeps Resend's reason
@@ -166,19 +173,50 @@ async function gate(e, key, u, C) {
   return st.nEmail === false ? 'skip' : 'send';
 }
 // Marketing held for quiet hours goes out when automations run after quiet hours end.
-// The held list (kv mail.held) is only changed in single statements, so sends and releases running at once never lose an email:
-// a hold appends in one UPDATE, and a release takes the whole list and empties it in one locked UPDATE (a second release at the
-// same time gets an empty list). What is still in quiet hours, or fails to send, is appended back.
+// The held list (kv mail.held) is only changed in single statements, so holds and releases running at once never lose an email.
+// A hold appends in one UPDATE. A release never empties the list first, so a crash part way loses nothing:
+// 1. it claims the items in one locked UPDATE (marks them sending, with its own claim id), so a second release at the same time skips them;
+// 2. right before each send it takes the item again, in one statement that only works while the claim is still its own (and refreshes
+//    the sending time); if another release has claimed it since, it skips it;
+// 3. the email is queued to the outbox, and only then removed from the list;
+// 4. one still in quiet hours, or that failed to send, is unclaimed and stays for the next run.
+// Steps 2 to 4 only touch an item whose claim id is still this release's.
+// A claim older than CLAIM_MIN minutes is from a release that crashed: it is claimed again, and if the outbox already has that email
+// (the crash came after it was queued, before it was removed) it is removed without sending it twice.
+const CLAIM_MIN = 6 * 60;
 const HOLD_SQL = "INSERT INTO kv(k,v) VALUES('mail.held',$1::jsonb) ON CONFLICT (k) DO UPDATE SET v = (CASE WHEN jsonb_typeof(kv.v)='array' THEN kv.v ELSE '[]'::jsonb END) || $1::jsonb, updated_at=now()";
-const hold = (items) => (items.length ? db.q(HOLD_SQL, [JSON.stringify(items)]) : null);
+const hold = (items) => (items.length ? db.q(HOLD_SQL, [JSON.stringify(items.map((h) => Object.assign({ hid: crypto.randomBytes(8).toString('hex') }, h)))]) : null);
+const CLAIM_SQL = `UPDATE kv SET v = (SELECT COALESCE(jsonb_agg(CASE WHEN x->>'sending' IS NULL OR (x->>'sending')::timestamptz < now() - make_interval(mins => $2)
+    THEN x || jsonb_build_object('hid', COALESCE(x->>'hid', md5(x::text || t.o::text)), 'sending', now()::text, 'by', $1::text, 'prev', x->'sending') ELSE x END ORDER BY t.o), '[]'::jsonb)
+  FROM jsonb_array_elements(kv.v) WITH ORDINALITY t(x, o)), updated_at=now() WHERE k='mail.held' AND jsonb_typeof(v)='array' AND jsonb_array_length(v) > 0 RETURNING v`;
+// One item (hid) changed only while its claim is ours (by): take (refresh sending), unclaim, or remove. Returns whether it was ours.
+const MINE = "x->>'hid' = $1 AND x->>'by' = $2";
+const HELD_EDIT = {
+  take: `CASE WHEN ${MINE} THEN x || jsonb_build_object('sending', now()::text) ELSE x END`,
+  unclaim: `CASE WHEN ${MINE} THEN x - 'sending' - 'by' - 'prev' ELSE x END`
+};
+async function heldEdit(hid, by, how) {
+  const agg = how === 'remove' ? `SELECT jsonb_agg(x ORDER BY t.o) FROM jsonb_array_elements(kv.v) WITH ORDINALITY t(x, o) WHERE NOT (${MINE})` : `SELECT jsonb_agg(${HELD_EDIT[how]} ORDER BY t.o) FROM jsonb_array_elements(kv.v) WITH ORDINALITY t(x, o)`;
+  return !!(await db.one(`UPDATE kv SET v = COALESCE((${agg}), '[]'::jsonb), updated_at=now() WHERE k='mail.held' AND jsonb_typeof(v)='array' AND EXISTS (SELECT 1 FROM jsonb_array_elements(kv.v) x WHERE ${MINE}) RETURNING 1`, [hid, by]));
+}
 async function releaseHeld() {
-  const r = await db.one("WITH cur AS (SELECT v FROM kv WHERE k='mail.held' FOR UPDATE) UPDATE kv SET v='[]'::jsonb, updated_at=now() FROM cur WHERE kv.k='mail.held' AND jsonb_typeof(cur.v)='array' AND jsonb_array_length(cur.v) > 0 RETURNING cur.v");
-  const list = (r && r.v) || []; if (!list.length) return 0; const C = await cfg(); const keep = []; let n = 0;
+  const by = crypto.randomBytes(8).toString('hex');
+  const r = await db.one(CLAIM_SQL, [by, CLAIM_MIN]);
+  const list = ((r && r.v) || []).filter((h) => h && h.by === by); if (!list.length) return 0; const C = await cfg(); let n = 0;
   for (const h of list) {
-    try { const u = await db.one('SELECT id, country FROM users WHERE id=$1', [h.uid]); if (u && quietNow(C.rules, u.country) && new Date(h.at) > new Date(Date.now() - 864e5)) { keep.push(h); continue; } if (u) { await sendT(h.key, h.to, h.vars, Object.assign({}, h.opt, { released: true })); n++; } } catch (e) { console.error('releaseHeld', h.key, e.message); keep.push(h); }
+    try {
+      const u = await db.one('SELECT id, country FROM users WHERE id=$1', [h.uid]);
+      if (u && quietNow(C.rules, u.country) && new Date(h.at) > new Date(Date.now() - 864e5)) { await heldEdit(h.hid, by, 'unclaim'); continue; }
+      // another release claimed it since (ours went stale): it is theirs now
+      if (!(await heldEdit(h.hid, by, 'take'))) continue;
+      // a release that crashed after queuing this email: it is already in the outbox
+      const done = u && h.prev && (await db.one('SELECT 1 FROM outbox WHERE user_id=$1 AND template=$2 AND created_at >= $3::timestamptz LIMIT 1', [u.id, h.key, h.prev]));
+      if (u && !done) { await sendT(h.key, h.to, h.vars, Object.assign({}, h.opt, { released: true })); n++; }
+      await heldEdit(h.hid, by, 'remove');
+    } catch (e) { console.error('releaseHeld', h.key, e.message); await heldEdit(h.hid, by, 'unclaim').catch(() => {}); }
   }
-  await hold(keep); return n; }
-// Templated send. vars: merge fields ({first_name}, {account}, ...) and url for the button.
+  return n; }
+// Templated send. vars: merge fields ({first_name}, {account}, ...) and url for the button (else the template's ln path, else /app).
 async function sendT(key, to, vars = {}, opt = {}) {
   const C = await cfg(); const e = tplOf(C, key);
   if (!e) return;
@@ -188,18 +226,68 @@ async function sendT(key, to, vars = {}, opt = {}) {
   if (e.mk && u) { vars = Object.assign({ unsub: await unsubLink(u.id), prefs: require('./auth').BASE() + '/app#settings?tab=notif' }, vars); }
   const addr = String(to).toLowerCase(); const sup = C.supp.find((x) => String(x.a).toLowerCase() === addr);
   let status = null;
-  // A bounced address gets nothing; a spam complaint stops marketing and the optional emails (req not set, like a staff notice),
-  // while required account emails still go. Security emails skip the list too: Support can edit it, and must not be able to silence a trader's alerts.
-  if (sup && (sup.k === 'Bounced' || e.mk || !e.req) && !SECURE.has(key)) status = 'suppressed';
+  // A bounced address gets nothing. A spam complaint (or an unsubscribe on the list) stops marketing only: account notices and
+  // required emails still go. Security emails skip the list too: Support can edit it, and must not be able to silence a trader's alerts.
+  if (sup && (sup.k === 'Bounced' || e.mk) && !SECURE.has(key)) status = 'suppressed';
   if (e.mk && C.rules.pauseMk && !opt.force) return;
   // Test mode sends email to the test address instead of the trader. Security emails never go there: a code, a reset link or a
   // sign-in alert belongs to the account's owner only, so they always go to the real address (or are only logged).
   let dest = to; if (C.rules.test && !opt.force && !SECURE.has(key)) { if (C.rules.testTo && /@/.test(C.rules.testTo) && !/\[/.test(C.rules.testTo)) dest = C.rules.testTo; else status = status || 'test'; }
-  const base = require('./auth').BASE(); const V = Object.assign({ url: base + '/app' }, vars);
+  const base = require('./auth').BASE(); const V = Object.assign({ url: base + (e.ln || '/app') }, vars);
   // a name typed by whoever signed up is shown only as a plain name (no links, at most 40 characters): util.safeName
   if (V.first_name != null) V.first_name = require('./util').safeName(V.first_name) || 'there';
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (V[k] != null ? V[k] : ''));
   return deliver({ to: dest, subject: f(e.s).replace(/\s+/g, ' ').trim(), body: text(e, V), html: render(e, V, C.brand), template: key, from: DEFS.SENDERS[e.fr] || DEFS.SENDERS.hello, status, uid: opt.uid || (u && u.id), unsub: e.mk ? V.unsub : undefined });
+}
+// The Emails board's designs, without the ones marked hide (templates for features that don't exist yet, like monthly renewals).
+// A hidden email is kept in emaildefs.json and still renders; it is only left off the board, with any lane that has no other email.
+function boardDefs() {
+  const hid = new Set(Object.keys(DEFS.E).filter((k) => DEFS.E[k].hide)); const isHid = (s) => s.startsWith('E:') && hid.has(s.slice(2));
+  const E = {}; Object.keys(DEFS.E).forEach((k) => { if (!hid.has(k)) E[k] = DEFS.E[k]; });
+  const FLOWS = DEFS.FLOWS.map((f) => Object.assign({}, f, { lanes: f.lanes.filter((l) => l.some((s) => s.startsWith('E:') && !isHid(s))).map((l) => l.filter((s) => !isHid(s))) })).filter((f) => f.lanes.length);
+  return Object.assign({}, DEFS, { E, FLOWS });
+}
+// Announcements staff send from the Emails board (Send to Traders). They are account notices, not marketing: each one goes through
+// sendT, so it follows the trader's Progress Emails switch (settings.nEmail), the board's on/off, test mode and the suppression list.
+// plat: the platform field, which also limits the audience to accounts on it (filter). f: what staff fill in, the merge values;
+// pair: a field that must be filled in together with this one (a holiday row's day and hours).
+// all: every active trader who confirmed their email address (users.verified)
+const AUDIENCES = { open: 'Traders With a Live Account', funded: 'Traders With a Live Funded Account', all: 'All Traders With a Confirmed Email' };
+const ANNOUNCE = {
+  outage: { aud: ['open', 'funded', 'all'], plat: { k: 'platform', label: 'Platform With the Issue', filter: true }, link: '/status', f: [
+    { k: 'message', label: 'What Is Happening', type: 'textarea', max: 600, req: true, hint: 'Shown in a warning box. Say what is affected and whether any account will be closed because of it.' }] },
+  holiday: { aud: ['all', 'open', 'funded'], plat: null, link: '/app', f: [
+    { k: 'holiday', label: 'Holiday', max: 60, req: true, ph: 'Thanksgiving' },
+    { k: 'day1', label: 'First Day', max: 40, req: true, ph: 'Thu, Nov 26' }, { k: 'hours1', label: 'Hours on the First Day', max: 60, req: true, ph: 'Closed' },
+    { k: 'day2', label: 'Second Day', max: 40, ph: 'Fri, Nov 27', pair: 'hours2' }, { k: 'hours2', label: 'Hours on the Second Day', max: 60, ph: 'Early close, 1:00 PM ET', pair: 'day2' },
+    { k: 'day3', label: 'Third Day', max: 40, pair: 'hours3' }, { k: 'hours3', label: 'Hours on the Third Day', max: 60, pair: 'day3' },
+    { k: 'note', label: 'Extra Note', type: 'textarea', max: 400, hint: 'Optional. A line about trading days is always included.' }] },
+  platswitch: { aud: ['open', 'funded'], plat: { k: 'old_platform', label: 'Moving From', filter: true }, link: '/app', f: [
+    { k: 'platform', label: 'Moving To', type: 'platform', req: true },
+    { k: 'when', label: 'When', max: 80, req: true, ph: 'Mon, Dec 7 before the open' },
+    { k: 'message', label: 'What Traders Need to Do', type: 'textarea', max: 600, hint: 'Optional. For example, where to find their new login.' }] }
+};
+// Who an announcement goes to: active traders (never demo traders), with the live accounts that put them in the audience
+async function announceTo(key, aud, plat) {
+  const A = ANNOUNCE[key]; const p = []; let acc = "a.user_id=u.id AND a.phase IN ('active','review')" + (aud === 'funded' ? " AND a.kind='funded'" : '');
+  if (A.plat && A.plat.filter && plat) { p.push(plat); acc += ` AND a.platform=$${p.length}`; }
+  return db.all(`SELECT u.id, u.email, u.first, COALESCE(u.settings->>'nEmail','true') = 'false' AS off, ARRAY(SELECT a.id FROM accounts a WHERE ${acc} ORDER BY a.id) AS accts
+    FROM users u WHERE u.role='trader' AND u.status='active' AND lower(u.email) NOT LIKE '%.fundedsky.test'${aud === 'all' ? ' AND u.verified = true' : ` AND EXISTS (SELECT 1 FROM accounts a WHERE ${acc})`} ORDER BY u.id`, p);
+}
+// The merge values for one trader. v: the checked values from staff.
+function announceVars(key, v, u) {
+  const base = require('./auth').BASE(); const out = Object.assign({ first_name: u.first, url: base + ANNOUNCE[key].link }, v);
+  if (key === 'outage') { const m = String(v.message || '').replace(/\s+/g, ' ').trim(); out.preview = m.length > 90 ? m.slice(0, 90).replace(/\s+\S*$/, '') + '…' : m; }
+  if (key === 'platswitch') { const a = u.accts || []; out.account = a.join(', '); out.acct_label = a.length === 1 ? 'Account' : 'Accounts'; out.acct_subj = a.length === 1 ? a[0] + ' is' : a.length + ' of your accounts are'; out.acct_head = a.length === 1 ? 'Your account is moving' : 'Your accounts are moving'; }
+  return out;
+}
+// Sends to everyone in the list, one at a time. Returns how many were queued to the outbox and how many their settings skipped.
+async function announceSend(key, v, list) {
+  let queued = 0, skipped = 0, failed = 0;
+  for (const u of list) {
+    try { const id = await sendT(key, u.email, announceVars(key, v, u), { uid: u.id }); if (id) queued++; else skipped++; } catch (e) { failed++; console.error('announce', key, u.id, e.message); }
+  }
+  return { queued, skipped, failed };
 }
 // Fire-and-forget templated email to a user by id.
 function t(key, userId, vars = {}, opt) {
@@ -234,4 +322,4 @@ async function hook(req, res) {
   }
   res.json({ ok: true });
 }
-module.exports = { deliverRaw: deliver, hook, send, sendT, plainHtml, t, render, cfg, company, text, sample, tplOf, DEFS, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
+module.exports = { deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };

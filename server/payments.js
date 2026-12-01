@@ -337,6 +337,15 @@ function stripeMethod(pi) {
 // What Stripe actually took, for the amount check in settle: a PaymentIntent's amount received, or a Checkout page's total
 const piCharged = (pi) => (pi ? { amount: pi.amount_received != null ? pi.amount_received : pi.amount, currency: pi.currency } : null);
 const sessCharged = (s) => (s ? { amount: s.amount_total, currency: s.currency } : null);
+// The decline reason as the trader reads it in the cardfail email. The processor's own text (Stripe's message, NMI's responsetext)
+// can be technical or odd, so it only goes to staff (lastDecline, the alert); the trader gets one of these plain lines.
+function declineText(raw) {
+  const t = String(raw || '').toLowerCase();
+  if (/expir/.test(t)) return 'Card expired';
+  if (/insufficient|not enough|nsf|funds/.test(t)) return 'Not enough funds';
+  if (/cvc|cvv|security code|avs|zip|postal|address|incorrect|invalid card|card number|mismatch|no match|did ?n.?t match|does ?n.?t match/.test(t)) return "Card details didn't match";
+  return 'Declined by your bank';
+}
 // A card was declined: remember why and tell staff
 async function declined(o, reason) {
   await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ lastDecline: reason || 'Declined', declinedAt: new Date().toISOString() })]);
@@ -346,7 +355,7 @@ async function declined(o, reason) {
   // the template's rules (required, suppression list, test mode).
   const first = await db.one("UPDATE orders SET meta = COALESCE(meta, '{}'::jsonb) || '{\"payfailSent\":true}'::jsonb WHERE id=$1 AND NOT (COALESCE(meta, '{}'::jsonb) ? 'payfailSent') RETURNING id", [o.id]);
   if (first) { const item = (o.lines || []).filter((l) => l.kind === 'plan' || !l.kind).map((l) => l.label).join(', ') || ((o.lines || [])[0] || {}).label || '';
-    require('./mail').t('cardfail', o.user_id, { order: o.code, reason: reason || 'Declined by the bank', plan: item, size: '', amount: '$' + Number(o.total).toFixed(2), url: require('./auth').BASE() + '/checkout/payment?order=' + o.code }); }
+    require('./mail').t('cardfail', o.user_id, { order: o.code, reason: declineText(reason), plan: item, size: '', amount: '$' + Number(o.total).toFixed(2), url: require('./auth').BASE() + '/checkout/payment?order=' + o.code }); }
 }
 
 // ---------- Checks again when an order is opened or paid ----------
@@ -826,4 +835,4 @@ ${neg.length ? `<tr class="sum"><td>Subtotal</td><td class="am">${m(sub)}</td></
 </main></div></body></html>`;
 }
 
-module.exports = { testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid };
+module.exports = { declineText, testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid };
