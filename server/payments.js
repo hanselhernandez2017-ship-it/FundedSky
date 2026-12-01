@@ -286,12 +286,14 @@ async function settle(o, how) {
       if (!how.charged || !Number.isFinite(Number(how.charged.amount))) why.push('The processor did not say how much it charged');
       else if (Number(how.charged.amount) !== want || String(how.charged.currency || '').toLowerCase() !== 'usd') why.push(`${(Number(how.charged.amount) / 100).toFixed(2)} ${String(how.charged.currency || '?').toUpperCase()} was charged, but the order total is ${money2(cur.total)}`);
       why.push(...(await codeProblems(c, cur)));
+      // a card put on the Blocklist after a chargeback (server/disputes.js): the payment is held for a person instead of opening accounts
+      { const bl = await require('./disputes').cardBlocked(c, how.fp); if (bl) why.push(`This card (${bl.value}) is on the Blocklist${bl.why ? ': ' + bl.why : ''}. Refund it unless you are sure`); }
     }
     // the account's Free Reset is used once, here (two reset orders at once cannot both use it)
     if (cur.kind === 'reset' && meta.useFree && !(await c.one('UPDATE accounts SET free_resets=free_resets-1 WHERE id=$1 AND free_resets>0 RETURNING id', [meta.account])) && !how.approved) why.push(`The Free Reset on ${meta.account} was already used`);
     if (why.length) {
       if (how.free) return { refuse: why[0] };
-      const rv = { why: why.join('. ') + '.', provider: how.provider, ref: how.ref || null, charged: how.charged || null, method: how.method || '', at: new Date().toISOString() };
+      const rv = { why: why.join('. ') + '.', provider: how.provider, ref: how.ref || null, charged: how.charged || null, method: how.method || '', fp: how.fp || null, at: new Date().toISOString() };
       await c.q('UPDATE orders SET provider=$2, provider_ref=COALESCE($3, provider_ref), meta = meta || $4 WHERE id=$1', [cur.id, how.provider, how.ref || null, JSON.stringify({ payReview: rv })]);
       return { review: rv, row: null, cur };
     }
@@ -617,6 +619,8 @@ async function disputeOpened(o, id) {
   if (ds.cbPause !== false) { const ids = (await db.all("UPDATE accounts SET sim = sim || jsonb_build_object('paused', true, 'pausedFor', $2::text) WHERE user_id=$1 AND phase IN ('active','passed','review') AND (sim->>'paused') IS NULL RETURNING id", [o.user_id, id])).map((x) => x.id);
     await db.q("UPDATE kv SET v = v || jsonb_build_object('paused', $2::jsonb) WHERE k=$1", ['dispute.' + id, JSON.stringify(ids)]);
     if (ids.length) await core.notify(null, o.user_id, 'Your accounts are paused', `Your bank told us the payment for order ${o.code} was disputed. Trading and payouts on ${ids.join(', ')} are paused while it is reviewed. Contact support if this was a mistake.`, 'accounts'); }
+  // Disputes > Settings > Build Evidence Packs Automatically: the pack is built and saved on the dispute now (server/disputes.js)
+  await require('./disputes').onOpened(id);
   if (ds.cbEmail) { const u = await db.one('SELECT email, first FROM users WHERE id=$1', [o.user_id]); if (u) require('./mail').send(u.email, 'About a payment dispute on your FundedSky order', `Hi ${u.first},\n\nYour bank told us you disputed the payment for order ${o.code}. While the dispute is reviewed, your accounts are paused.\n\nIf this was a mistake, ask your bank to cancel the dispute and reply to this email so we can help.\n\nFundedSky`, 'notice').catch(() => {}); }
 }
 
@@ -642,6 +646,7 @@ async function recordDispute(provider, ref, amount, reason, id) {
   // on a paid order the chargeback has the same effects as one staff log: order marked, refunds and payouts stopped, accounts paused, trader told
   if (o && o.status === 'paid') { await disputeOpened(o, id); await core.audit(null, 'dispute.open', id, { order: o.code, provider, via: 'webhook' }); }
   if (refundedAt) {
+    await require('./disputes').onOpened(id);
     await db.q("UPDATE orders SET meta = meta || jsonb_build_object('disputeAfterRefund', $2::text) WHERE id=$1", [o.id, id]);
     await core.audit(null, 'dispute.after_refund', id, { order: o.code, provider, amount: Number(amount), reason: reason || null, refundedAt: v.refundedAt });
   }
@@ -743,7 +748,7 @@ async function refund(actorId, code, note, opt = {}) {
 async function reviewOrder(actorId, code, action, note) {
   const o = await db.one('SELECT * FROM orders WHERE code=$1', [clean(code, 30)]); if (!o) bad('Order not found', 404);
   const rv = o.meta && o.meta.payReview; if (o.status !== 'pending' || !rv) bad('This order is not waiting for a payment review.');
-  if (action === 'approve') { const r = await markPaid(o, rv.provider, rv.ref, rv.method, null, rv.charged, actorId); await core.audit(actorId, 'order.review.approve', o.code, { why: rv.why, note: clean(note, 300) }); return { ok: r === 'paid', status: r }; }
+  if (action === 'approve') { const r = await markPaid(o, rv.provider, rv.ref, rv.method, rv.fp || null, rv.charged, actorId); await core.audit(actorId, 'order.review.approve', o.code, { why: rv.why, note: clean(note, 300) }); return { ok: r === 'paid', status: r }; }
   if (action !== 'refund') bad('Choose approve or refund.');
   let manual = '';
   if (rv.provider === 'stripe' && rv.ref) { const stripe = await stripeClient(); if (!stripe) bad('Stripe is not connected, so this refund cannot be sent.'); const pi = String(rv.ref).startsWith('cs_') ? (await stripe.checkout.sessions.retrieve(rv.ref)).payment_intent : rv.ref; await stripe.refunds.create({ payment_intent: pi }); }

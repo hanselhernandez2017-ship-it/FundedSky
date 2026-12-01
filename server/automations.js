@@ -31,6 +31,9 @@ async function runOnce() {
   try { if (await once('fileprune:' + new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }))) { const n = await require('./files').prune(); if (n) out.filesRemoved = n; } } catch (e) { console.error('file retention', e.message); }
   // data export files that were downloaded or expired are deleted (server/dataexport.js); the download route also refuses them
   try { const n = await require('./dataexport').cleanup(); if (n) out.exportsRemoved = n; } catch (e) { console.error('data export cleanup', e.message); }
+  // Compliance > Monitoring rules (server/aml.js), and Finance's Monday 10:00 AM batch suggestion
+  try { const r = await require('./aml').scan(); if (r.fresh) out.amlAlerts = r.fresh; if (r.held) out.amlHeld = r.held; } catch (e) { console.error('aml scan', e.message); }
+  try { const r = await require('./aml').suggestBatch(); if (r) out.batchSuggested = r.n; } catch (e) { console.error('batch suggestion', e.message); }
   const acc = await db.all("SELECT a.*, u.email, u.first, u.status, u.kyc_status FROM accounts a JOIN users u ON u.id=a.user_id WHERE u.email NOT LIKE '%.fundedsky.test' AND a.phase IN ('active','passed','breached','review')");
   for (const a of acc) {
     if (a.status === 'banned') continue;

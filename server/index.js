@@ -205,7 +205,8 @@ T.post('/orders/reset/price', h((req) => pay.quoteReset(req.user, req.body)));
 T.post('/orders/:code/code', limit(20, 60000), h((req) => pay.applyCode(req.user, req.params.code, req.body)));
 T.post('/orders/activation', h((req) => pay.createActivationOrder(req.user, req.body)));
 T.get('/orders/:code', h((req) => pay.getOrder(req.user, req.params.code, req.query.session_id)));
-T.post('/orders/:code/pay', h((req) => pay.payOrder(req.user, req.params.code, req.body)));
+// An order made before its email or network was put on the Blocklist cannot be paid either (the same check as making an order)
+T.post('/orders/:code/pay', h(async (req) => { if (await auth.blockedReq(req, req.user.email)) bad('This purchase could not be completed. Contact support.', 403); return pay.payOrder(req.user, req.params.code, req.body); }));
 T.get('/orders/:code/receipt', async (req, res) => { try { res.type('html').send(await pay.receipt(req.user, req.params.code)); } catch (e) { res.status(404).send('Not found'); } });
 T.post('/accounts/:id/agreement', h(async (req) => { const r = await core.signAgreement(req.user.id, req.params.id); if (r.activation) { const o = await pay.createActivationOrder(req.user, { account: req.params.id }); return { checkout: '/checkout/payment?order=' + o.code }; } return r; }));
 T.post('/payouts', limit(10, 60000, 'payouts'), h(async (req) => { const sw = ((await db.one("SELECT v FROM kv WHERE k='store.risk.switches'")) || {}).v || {}; if (sw.payouts) bad('Payout requests are paused for a short time. Try again later.', 503); return core.requestPayout(req.user.id, clean(req.body.account, 40), req.body.amount, parseInt(req.body.method, 10)); }));
@@ -221,8 +222,11 @@ T.post('/payout-methods', h(async (req) => {
   if (await db.one('SELECT 1 FROM payout_methods WHERE user_id=$1 AND dest_hash=$2', [req.user.id, I.mac(rail + ':' + norm)])) bad('You already added this payout method.');
   const n = (await db.one('SELECT count(*)::int n FROM payout_methods WHERE user_id=$1', [req.user.id])).n; if (n >= 5) bad('You can keep up to 5 payout methods. Remove one you no longer use first.');
   // The full wallet address or Rise email is stored encrypted for Finance; traders and other staff only see the masked label. The keyed hash finds one destination saved by several traders.
-  await db.q("INSERT INTO payout_methods(user_id,rail,label,is_default,unlock_at,dest,dest_hash) VALUES($1,$2,$3,$4, now() + interval '48 hours',$5,$6)", [req.user.id, rail, label, n === 0, I.enc(rail === 'USDC' ? raw : norm), I.mac(rail + ':' + norm)]);
-  await core.notify(null, req.user.id, 'New payout method added', `${label}. It can be used in 48 hours. If this wasn't you, contact support now.`, 'settings?tab=pay');
+  // The safety wait follows Finance > Settings (core.methodHoldHours: 48 hours, or none if an admin switched it off)
+  const waitH = await core.methodHoldHours();
+  await db.q("INSERT INTO payout_methods(user_id,rail,label,is_default,unlock_at,dest,dest_hash) VALUES($1,$2,$3,$4, now() + ($7 || ' hours')::interval,$5,$6)", [req.user.id, rail, label, n === 0, I.enc(rail === 'USDC' ? raw : norm), I.mac(rail + ':' + norm), String(waitH)]);
+  await core.notify(null, req.user.id, 'New payout method added', `${label}. ${waitH ? `It can be used in ${waitH} hours.` : 'It can be used now.'} If this wasn't you, contact support now.`, 'settings?tab=pay');
+  await core.audit(req.user.id, 'payout.method.add', req.user.tid, { label, waitHours: waitH });
   // A Rise invite went out: the bell, and the Set Up Rise email (risesetup) with the masked Rise address it went to
   if (rail === 'Rise') { const r = await flows.riseInvite(req.user, norm); if (r === 'invited') { await core.notify(null, req.user.id, 'Check your email for a Rise invite', 'Finish Rise onboarding so we can send your payouts.', 'settings?tab=pay'); require('./mail').t('risesetup', req.user.id, { rise_email: label.replace(/^Rise · /, ''), url: require('./auth').BASE() + '/app#settings?tab=pay' }); } }
 }));

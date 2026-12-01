@@ -362,6 +362,10 @@ async function signAgreement(userId, accountId) {
 // Payouts that still hold their gross out of the balance: in review, ready to send, or sent back by the provider
 const OPEN_PAY = ['requested', 'approved', 'failed'];
 
+// Finance > Settings > Wait 48 Hours After a Payout Method Changes (store.finance.settings.hold48, on unless an admin switched it off):
+// the hours a newly added payout method waits before money can go to it. It is set on the method when it is added (unlock_at), so
+// methods already waiting keep their wait when the setting changes.
+async function methodHoldHours(c) { const fs = ((await (c || db).one("SELECT v FROM kv WHERE k='store.finance.settings'")) || {}).v || {}; return fs.hold48 === false ? 0 : 48; }
 // Why money cannot go to this payout method right now, or '' when it can: a method in its 48-hour safety hold, a rail Finance
 // no longer offers (Finance > Payout Rails, kv store.finance.rails) or USDC with crypto payouts switched off (settings.flags).
 async function payoutMethodBlock(m, c) {
@@ -404,7 +408,10 @@ async function sendCheck(c, p, a) {
   const st = await payStop(c, a); if (st) bad(st);
   await leaveCheck(a, p);
   if (((await kvv(c, 'store.risk.switches')) || {}).payouts) bad('Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.');
-  const cap = Number(((await kvv(c, 'store.finance.settings')) || {}).dailyCap || 50000);
+  // Compliance holds stop sending too (approving already refuses them), so an approved payout cannot go out in a batch or by Mark Sent
+  if (((await kvv(c, 'store.compliance.holds')) || []).includes(p.user_id)) bad('Payouts for this trader are held by Compliance.');
+  // Finance's daily sending limit (Settings, Most Sent per Day). Not set: $50,000. 0 means no limit, as with Risk's approval cap.
+  const dc = ((await kvv(c, 'store.finance.settings')) || {}).dailyCap; const cap = Number(dc == null || dc === '' ? 50000 : dc);
   if (cap > 0) { const sent = (await c.one("SELECT COALESCE(sum(amount),0)::float n FROM payouts WHERE status='paid' AND (paid_at AT TIME ZONE 'America/New_York')::date = $1::date", [etDay()])).n;
     if (sent + Number(p.amount) > cap) bad(`Sending this goes over the daily limit of ${money(cap)} (${money(sent)} sent today). Send it tomorrow or raise the limit in Finance Settings.`); }
 }
@@ -557,4 +564,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   });
 }
 
-module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, OPEN_PAY, payoutMethodBlock, accountsForOrder, notify, points, audit };
+module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, OPEN_PAY, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };
