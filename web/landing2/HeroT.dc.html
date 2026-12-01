@@ -4753,11 +4753,11 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div><b>Trade</b><a href="{{ u.plans }}">Pricing</a><sc-if value="{{ fx.packs }}" hint-placeholder-val="{{ true }}"><a href="{{ u.packs }}">Packs</a></sc-if><a href="/rules">Trading Rules</a><sc-if value="{{ fx.comps }}" hint-placeholder-val="{{ true }}"><a href="{{ u.competitions }}">Competitions</a></sc-if><a href="/checkout">Checkout</a></div>
 <div><b>Company</b><sc-if value="{{ fx.aff }}" hint-placeholder-val="{{ true }}"><a href="{{ u.affiliates }}">Affiliates</a></sc-if><a href="/status">Status</a><a href="/login">Log In</a><a href="/signup">Sign Up</a></div>
 <div><b>Support</b><a href="/faq">Help Center</a><a href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Live Chat</a><a href="mailto:support@fundedsky.com">Email Us</a></div>
-<div><b>Legal</b><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund-policy">Refunds</a><a href="/risk-disclosure">Risk Disclosure</a><a href="/cookies">Cookies</a><a href="/funded-trader-agreement">Funded Trader Agreement</a><a href="/affiliate-terms">Affiliate Terms</a></div>
+<div><b>Legal</b><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund-policy">Refunds</a><a href="/risk-disclosure">Risk Disclosure</a><a href="/cookies">Cookies</a><a href="#cookies" onClick="{{ u.cookies }}">Cookie Settings</a><a href="/funded-trader-agreement">Funded Trader Agreement</a><a href="/affiliate-terms">Affiliate Terms</a></div>
 </nav>
 </div>
-<p class="ft2-legal">All FundedSky accounts trade in a simulated environment with simulated funds. Trading futures carries a high risk of loss, and past results do not guarantee future results. Simulated results have inherent limitations. Nothing on this site is investment advice. FundedSky is a brand of Funded Sky LLC. See the <a href="/risk-disclosure">Risk Disclosure</a>.</p>
-<div class="ft2-bot"><span>© 2026 Funded Sky LLC · {{ photoCredit }}</span><a class="ft2-top-btn" href="#top">Back to Top <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></a></div>
+<p class="ft2-legal">All FundedSky accounts trade in a simulated environment with simulated funds. Trading futures carries a high risk of loss, and past results do not guarantee future results. Simulated results have inherent limitations. Nothing on this site is investment advice. FundedSky is a brand of {{ co.name }}. See the <a href="/risk-disclosure">Risk Disclosure</a>.</p>
+<div class="ft2-bot"><span>© {{ co.year }} {{ co.name }} · {{ photoCredit }}</span><a class="ft2-top-btn" href="#top">Back to Top <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></a></div>
 </div>
 </footer>
 </div>
@@ -5198,8 +5198,9 @@ class Component extends DCLogic {
         };
       })(),
       fx,
+      co: { name: String((LV && LV.co && LV.co.legal) || 'Funded Sky LLC'), year: String((LV && LV.co && LV.co.year) || '2026') },
       u: (() => { const o = { home: isSub ? lnk('home') : '#top', packs: lnk('packs'), competitions: lnk('competitions'), affiliates: lnk('affiliates') }; ['plans', 'how', 'faq', 'traders', 'certificates'].forEach((k) => { o[k] = lnkH(k); });
-        o.chat = (e) => { if (!window.$crisp) return; if (e && e.preventDefault) e.preventDefault(); window.$crisp.push(['do', 'chat:open']); }; return o; })(),
+        o.cookies = (e) => { if (e && e.preventDefault) e.preventDefault(); if (window.FSCONSENT) window.FSCONSENT.open(); }; o.chat = (e) => { if (!window.$crisp) return; if (e && e.preventDefault) e.preventDefault(); window.$crisp.push(['do', 'chat:open']); }; return o; })(),
       cur: { url: s.url, title: s.title, desc: s.desc, go: ({ Packs: lnk('packs'), Rewards: lnk('packs'), Competitions: lnk('competitions') })[s.label] || '', goL: ({ Packs: 'See the Packs', Rewards: 'See the Packs', Competitions: 'See Competitions' })[s.label] || '', hasGo: ['Packs', 'Rewards', 'Competitions'].includes(s.label) },
       curList: [{ desk: s.desk[L], mob: s.mob[L], imgCls: s.pad ? 'pad k' + this.state.n : 'k' + this.state.n }],
       dots: S.map((x, j) => ({ cls: j === i ? 'on p' + (this.state.n % 2) : '', on: j === i, label: 'Show ' + x.label, pick: pick(j) }))
