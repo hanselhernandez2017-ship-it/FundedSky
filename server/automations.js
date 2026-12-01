@@ -25,8 +25,9 @@ async function run() {
   for (const a of acc) {
     if (a.status === 'banned') continue;
     const url = BASE() + '/app#account?acct=' + a.id; const r = R.rulesFor(cat, a); const profit = Number(a.balance) - Number(a.start_bal);
-    // Inactivity rule: no trade for the set number of days closes the account (warned 3 days before)
-    if (a.phase === 'active' && r.inactivity > 0) { const lastAt = new Date(Math.max(...[a.last_trade_at, a.funded_at, a.created_at, (a.steps || {}).reset].filter(Boolean).map((d) => new Date(d).getTime()))); const idle = (Date.now() - lastAt) / 864e5;
+    // Inactivity rule: no trade for the set number of days closes the account (warned 3 days before).
+    // The clock runs from the latest of the last trade, opening, funding, a reset and a reinstatement (a reinstated account starts afresh).
+    if (a.phase === 'active' && r.inactivity > 0) { const lastAt = new Date(Math.max(...[a.last_trade_at, a.funded_at, a.created_at, (a.steps || {}).reset, a.reset_at, a.reinstated_at].filter(Boolean).map((d) => new Date(d).getTime()))); const idle = (Date.now() - lastAt) / 864e5;
       if (idle >= r.inactivity) { await db.q("UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2 WHERE id=$1 AND phase='active'", [a.id, `Inactivity: no trades for ${r.inactivity} days`]); await core.notify(db, a.user_id, `${a.id} closed for inactivity`, `No trades for ${r.inactivity} days.`, 'account?acct=' + a.id); hit('inactiveClosed'); continue; }
       if (idle >= r.inactivity - 3 && await once('idlewarn:' + a.id + ':' + lastAt.toISOString().slice(0, 10))) { await core.notify(db, a.user_id, `Trade on ${a.id} to keep it open`, `This account closes after ${r.inactivity} days without a trade. Place a trade within ${Math.max(1, Math.ceil(r.inactivity - idle)) === 1 ? '1 day' : Math.max(1, Math.ceil(r.inactivity - idle)) + ' days'}.`, 'account?acct=' + a.id); mail.t('inactive2', a.user_id, Object.assign({ account: a.id, url }, require('./fills').idleVars(r.inactivity, idle))); hit('idleWarned'); }
       else if (idle >= r.inactivity - 7 && idle < r.inactivity - 3 && await once('idle1:' + a.id + ':' + lastAt.toISOString().slice(0, 10))) { mail.t('inactive1', a.user_id, Object.assign({ account: a.id, url }, require('./fills').idleVars(r.inactivity, idle))); hit('idleNudged'); } }

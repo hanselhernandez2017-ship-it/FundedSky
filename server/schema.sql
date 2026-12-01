@@ -484,3 +484,28 @@ CREATE INDEX IF NOT EXISTS users_referred ON users (referred_by) WHERE referred_
 CREATE INDEX IF NOT EXISTS users_kyc_queue ON users (id) WHERE kyc_status = 'submitted';
 CREATE INDEX IF NOT EXISTS users_staff ON users (id) WHERE role <> 'trader';
 CREATE INDEX IF NOT EXISTS sessions_seen ON sessions (seen_at);
+-- Account lifecycle fixes (Nov 30). When a closed account was last reinstated: the inactivity clock restarts here (automations.js).
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS reinstated_at TIMESTAMPTZ;
+-- Trades that do not count, kept for audit only: never in balances, days, the Journal, stats or risk checks.
+-- reason 'reinstate': the breach-day trades a reinstatement undid (moved out of trades; trade_id is their old trades.id).
+-- reason 'closed': a fill that arrived while the account was not trading (breached, closed or passed); phase says which.
+CREATE TABLE IF NOT EXISTS trades_void (
+  id BIGSERIAL PRIMARY KEY,
+  trade_id BIGINT,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  ts TIMESTAMPTZ NOT NULL,
+  day DATE NOT NULL,
+  instrument TEXT NOT NULL,
+  side TEXT NOT NULL,
+  qty INTEGER NOT NULL,
+  pnl NUMERIC(12,2) NOT NULL,
+  hold_min INTEGER NOT NULL DEFAULT 0,
+  tag TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  over_limit INTEGER,
+  reason TEXT NOT NULL,
+  phase TEXT,
+  voided_by INTEGER,
+  voided_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS trades_void_acct ON trades_void(account_id, day);

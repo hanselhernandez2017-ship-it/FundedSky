@@ -134,6 +134,18 @@ function rulesBase(cat, a) {
   };
 }
 
+// The rules of the funded account a passed evaluation opens (core.activateFunded): the same plan and size, the evaluation's purchase
+// snapshot (a.rs), only the Daily Payouts add-on, and no perks or overrides (none are copied across). The agreement quotes these.
+function fundedOf(cat, a) {
+  const addons = (a.addons || []).filter((x) => x === 'daily');
+  return Object.assign(rulesFor(cat, { plan: a.plan, size: a.size, kind: 'funded', payout_count: 0, rs: a.rs || null, addons }), { daily: addons.length > 0 });
+}
+// The profit split in words: "100% on your first payout, then 90%", or "90%"
+function splitText(r) {
+  if (r.splitFirst != null && r.splitLater != null && r.splitFirst !== r.splitLater) return `${r.splitFirst}% on your first ${r.splitFirstCount > 1 ? r.splitFirstCount + ' payouts' : 'payout'}, then ${r.splitLater}%`;
+  return (r.split || 90) + '%';
+}
+
 // Fresh account values for a new evaluation / funded / instant account
 function initialState(cat, { plan, size, kind, rs, ovr }) {
   const r = rulesFor(cat, { plan, size, kind, payout_count: 0, rs, ovr });
@@ -161,8 +173,12 @@ function floorShift(cat, a, ovrNew) {
   return round2(base(ovrNew || null) - base(a.ovr || null));
 }
 
+// Phases that take trades: an open account, or a funded account in review. A breached, closed or passed account takes none.
+const TRADING_PHASES = ['active', 'review'];
 // Apply a closed trade. Returns { a, events } with a mutated copy.
+// On an account that is not trading the trade changes nothing (no balance move, no second breach): { a, events: [], ignored: true }.
 function applyTrade(cat, a, t) {
+  if (!TRADING_PHASES.includes(a.phase)) return { a: { ...a }, events: [], ignored: true };
   const r = rulesFor(cat, a); const ev = [];
   a = { ...a };
   a.balance = round2(Number(a.balance) + Number(t.pnl));
@@ -285,4 +301,4 @@ function payoutStop(a, cb) {
   if (a.sim && a.sim.paused) return 'Payouts on this account are paused. Contact support';
   return ''; }
 
-module.exports = { OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, payoutQuote };
+module.exports = { TRADING_PHASES, fundedOf, splitText, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, payoutQuote };

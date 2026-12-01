@@ -95,7 +95,9 @@ function acctView(cat, a, C) {
     const profit = bal - start; x.consNow = profit > 0 ? Math.round((x.best / profit) * 100) : 0;
     x.checks = R.evalChecks(cat, a);
     x.resetPrice = s.reset;
-    if (a.phase === 'passed') { const fr = R.rulesFor(cat, Object.assign({}, a, { kind: 'funded', payout_count: 0 })); x.fLock = fr.lockAt; x.fReview = fr.reviewAfter || null; } // the funded rules the agreement quotes
+    // the funded rules the agreement quotes: this account's own funded account, from its purchase snapshot (rules.fundedOf)
+    if (a.phase === 'passed') { const fr = R.fundedOf(cat, a); x.fLock = fr.lockAt; x.fReview = fr.reviewAfter || null;
+      x.fPay = { winDays: fr.daily ? 1 : fr.winDays, winDayMin: fr.winDayMin, cons: fr.consOff || fr.daily ? 0 : fr.consistency, split: R.splitText(fr), payoutMin: fr.payoutMin, dd: fr.ddType }; }
   } else {
     x.target = start + (r.instant && !(a.payout_count > 0) ? r.goal : Math.ceil(r.payoutMin / (r.split / 100)) + r.cushion);
     x.goal = r.goal || 0;

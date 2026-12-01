@@ -332,17 +332,18 @@ async function activateFunded(c, accountId, userId, orderId) {
   await c.q('UPDATE accounts SET steps=$2 WHERE id=$1', [id, steps]);
   const lv = await require('./fills').loginVars(a.platform);
   // the new funded account's own rules (its plan's funded rule set, kept from the evaluation's snapshot)
-  const fr = R.rulesFor(await catalog(), Object.assign({}, a, { kind: 'funded', payout_count: 0 }));
-  const frSplit = fr.splitFirst != null && fr.splitLater != null && fr.splitFirst !== fr.splitLater ? `${fr.splitFirst}% on your first payout${fr.splitFirstCount > 1 ? 's' : ''}, then ${fr.splitLater}%` : (fr.split || 90) + '%';
+  const fr = R.fundedOf(await catalog(), a);
+  const frSplit = R.splitText(fr); const fwd = fr.daily ? 1 : (fr.winDays || 5);
   M('funded', userId, Object.assign({ account: id, plan: await pName(a.plan), size: kLabel(a.size), platform: a.platform, login: id, split: frSplit, url: require('./auth').BASE() + '/app#account?acct=' + id }, lv));
-  await notify(c, userId, `You're funded: ${id}`, `Your ${kLabel(a.size)} funded account is live. Payouts start after ${fr.winDays || 5} winning days.${lv.platform_live ? '' : ' ' + lv.login_note}`, 'account?acct=' + id);
+  await notify(c, userId, `You're funded: ${id}`, `Your ${kLabel(a.size)} funded account is live. Payouts start after ${fwd} winning ${fwd === 1 ? 'day' : 'days'}.${lv.platform_live ? '' : ' ' + lv.login_note}`, 'account?acct=' + id);
   return id;
 }
 
-// "Your funded agreement is ready": once the evaluation is passed and identity is verified
+// "Your funded agreement is ready": once the evaluation is passed and identity is verified.
+// It quotes the funded account this evaluation will open, from its purchase snapshot (rules.fundedOf), not today's catalog.
 async function agreementReady(c, a) {
-  const cat = await catalog(); const r = R.rulesFor(cat, Object.assign({}, a, { kind: 'funded', rs: null, payout_count: 0 }));
-  M('agreement', a.user_id, { account: a.id, split: (r.split || 90) + '%', payout_rule: `${r.winDays || 5} winning days of $${r.winDayMin || 100}+ for each payout`, url: require('./auth').BASE() + '/app#account?acct=' + a.id });
+  const cat = await catalog(); const r = R.fundedOf(cat, a); const wd = r.daily ? 1 : (r.winDays || 5);
+  M('agreement', a.user_id, { account: a.id, split: R.splitText(r), payout_rule: `${wd} winning ${wd === 1 ? 'day' : 'days'} of $${r.winDayMin || 100}+ for each payout`, url: require('./auth').BASE() + '/app#account?acct=' + a.id });
 }
 async function signAgreement(userId, accountId) {
   return db.tx(async (c) => {
