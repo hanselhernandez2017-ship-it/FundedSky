@@ -373,6 +373,29 @@ async function create(b, actor) {
   await saveList(next); await core.audit(actor || null, 'competition.create', id, { n: next[0].n });
   return next[0];
 }
+// Edit one competition from its Back Office drawer. Upcoming: name, dates, description (How to Win) and prizes. Live: name, description and end date.
+// Ended ones are final. Everything is checked here, and the change is written to the audit log.
+async function edit(id, b, actor) {
+  b = b || {};
+  const out = await locked(id, async (t) => { const L = await stored(t); const c = L.find((x) => x.id === id); if (!c) bad('Competition not found', 404);
+    if (isOver(c)) bad('This competition has ended, so it cannot be edited.');
+    const live = isLive(c); const before = { n: c.n, startAt: c.startAt, endAt: c.endAt, rule: c.rule, prize: c.prize };
+    if (b.n !== undefined) { const n = clean(b.n, 80); if (!n) bad('Give it a name.'); c.n = n; }
+    if (b.rule !== undefined) { const r = clean(b.rule, 160); if (!r) bad('Add a description of how to win.'); c.rule = r; }
+    if (live && (b.startAt !== undefined && dayOf(b.startAt) !== c.startAt)) bad('A live competition cannot change its start date.');
+    if (live && b.prizes !== undefined) bad('A live competition cannot change its prizes.');
+    if (!live && b.startAt !== undefined) { const d = dayOf(b.startAt); if (!d) bad('Pick a start date.'); c.startAt = d; c.start = dayText(d); }
+    if (b.endAt !== undefined) { const d = dayOf(b.endAt); if (!d) bad('Pick an end date.'); c.endAt = d; c.end = dayText(d); }
+    if (c.endAt < c.startAt) bad('The end date is before the start date.');
+    if (c.endAt < todayET()) bad('The end date is in the past.');
+    if (!live && b.prizes !== undefined) { if (!Array.isArray(b.prizes) || !b.prizes.length) bad('Add at least one prize.'); const P = b.prizes.map(cleanPrize); if (P.length > 50) bad('At most 50 prizes.'); c.prizes = P; c.prize = prizeText(P); }
+    const next = await validate(L); const nc = next.find((x) => x.id === id); await saveList(next, t);
+    const after = { n: nc.n, startAt: nc.startAt, endAt: nc.endAt, rule: nc.rule, prize: nc.prize }; const changed = Object.keys(after).filter((k) => String(after[k]) !== String(before[k]));
+    return { comp: nc, changed, from: Object.fromEntries(changed.map((k) => [k, before[k]])), to: Object.fromEntries(changed.map((k) => [k, after[k]])) }; });
+  content.reset();
+  if (out.changed.length) await core.audit(actor || null, 'competition.edit', id, { changed: out.changed, from: out.from, to: out.to });
+  return { comp: out.comp, changed: out.changed };
+}
 // Rank tiers of one competition, from its Back Office drawer. Not once it has ended: the bonuses were paid on those tiers.
 async function setTiers(id, tiers, actor) {
   const out = await locked(id, async (t) => { const L = await stored(t); const c = L.find((x) => x.id === id); if (!c) bad('Competition not found', 404);
@@ -511,4 +534,4 @@ async function forAdmin() {
   return { comps: out, settings: await settings(), rules: RULES_TEXT, today: todayET() };
 }
 
-module.exports = { syncSoon, boardCached, sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf };
+module.exports = { syncSoon, boardCached, sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, edit, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf };

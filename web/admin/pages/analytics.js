@@ -207,7 +207,7 @@ function startAnalytics(root) {
     const X = (i) => (n === 1 ? 50 : i / (n - 1) * 100); const Y = (v) => 100 - v / max * 100;
     CHARTS[id] = { labels, sers, fmt };
     const path = (v) => v.map((y, i) => (y == null ? null : `${X(i).toFixed(2)},${Y(y).toFixed(2)}`)).filter(Boolean).join(' ');
-    const xt = Array.from({ length: Math.min(n, 6) }, (_, k) => Math.round(k * (n - 1) / Math.max(1, Math.min(n, 6) - 1)));
+    const nt = n <= 7 ? n : 6; const xt = Array.from({ length: nt }, (_, k) => Math.round(k * (n - 1) / Math.max(1, nt - 1)));
     const notes = (opt.notes || []).filter((q) => q[0] >= 0 && q[0] < n);
     return `<div class="chw" data-chart="${id}" style="height:${H + 26}px"><div class="cha" style="height:${H}px">${[0, 1, 2, 3, 4].map((g) => `<div class="gl" style="top:${g * 25}%"><span>${fmt(max * (1 - g / 4))}</span></div>`).join('')}
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="lc">${sers.map((s, k) => `${k === 0 && !s.dash ? `<polygon class="ar" points="0,100 ${path(s.v)} ${X(s.v.map((y, i) => (y == null ? -1 : i)).reduce((a, b) => Math.max(a, b), 0))},100"/>` : ''}<polyline class="ln ${s.cls || ''}" points="${path(s.v)}" vector-effect="non-scaling-stroke"/>`).join('')}</svg>
