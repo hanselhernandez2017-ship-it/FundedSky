@@ -133,7 +133,9 @@ function startEmails(root) {
   // The preview is the exact email the server sends (POST /emails/preview renders it with server/mail.js), drawn in a frame.
   // Each version (the email plus any unsaved edits) is fetched once and kept, so redraws while editing stay instant.
   const PV = {}; const PVT = {};
+  // Only support and admins can render previews (the server refuses others), so other roles get a note instead of a refused call
   function emailHtml(e, dev) { CUR = e.id; const id = e.id || 'welcome';
+    if (!F.can('support')) return '<div class="em-ld">Only support and admins can preview emails.</div>';
     const d = {}; EDITF.forEach((k) => { if (e[k] !== undefined) d[k] = e[k]; }); const k = id + '|' + JSON.stringify(d); const h = PV[k];
     if (h === undefined) { PV[k] = null; clearTimeout(PVT[id]); PVT[id] = setTimeout(() => F.api('/emails/preview', { key: id, draft: d }).then((r) => { PV[k] = r.html; render(); }).catch(() => { PV[k] = ''; render(); }), 200); }
     if (h === '') return '<div class="em-ld">The preview could not load. Try again in a moment.</div>';

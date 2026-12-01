@@ -48,8 +48,9 @@ async function onOpened(id) {
 
 const isPublicIp = (ip) => { const x = String(ip || '').replace(/^::ffff:/, ''); return !!x && !/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1$|fc|fd|fe80)/i.test(x); };
 // After a lost or accepted chargeback, with Block the Card on: the card (by the processor's fingerprint kept on the order, with its brand
-// and last 4 for people to read), the trader's email (no new sign-ups or purchases) and the public IP of their latest sign-in go on the
-// Blocklist (kv list.blocklist). The login itself is not banned: a ban needs two people (Users). Returns what was blocked.
+// and last 4 for people to read) and the trader's email (no new sign-ups or purchases) go on the Blocklist (kv list.blocklist).
+// The public IP of their latest sign-in is only flagged for review (type 'watch', kind 'ip'): an IP is often shared (an office, a
+// mobile carrier, a VPN), so it never refuses anyone. The login itself is not banned: a ban needs two people (Users). Returns what was added.
 async function blockAfter(d, actorId) {
   if ((await settings()).cbBlock === false) return { off: true };
   const o = d.order ? await db.one('SELECT id, code, user_id, pay_method, meta FROM orders WHERE code=$1', [d.order]) : null;
@@ -61,7 +62,7 @@ async function blockAfter(d, actorId) {
   const fp = o && o.meta && o.meta.cardFp;
   if (fp) want.push({ type: 'card', value: o.pay_method || 'Card', fp, why, by, at });
   want.push({ type: 'email', value: String(u.email).toLowerCase(), why, by, at });
-  if (isPublicIp(ip)) want.push({ type: 'ip', value: String(ip).replace(/^::ffff:/, ''), why, by, at });
+  if (isPublicIp(ip)) want.push({ type: 'watch', kind: 'ip', value: String(ip).replace(/^::ffff:/, ''), why, by, at });
   // one statement, under the row lock, so a list saved by someone else at the same moment is not overwritten
   const added = await db.tx(async (c) => {
     await c.q("INSERT INTO kv(k,v) VALUES('list.blocklist','[]'::jsonb) ON CONFLICT (k) DO NOTHING");
@@ -72,7 +73,7 @@ async function blockAfter(d, actorId) {
     return add;
   });
   const res = { card: fp ? (o.pay_method || 'Card') : null, noCard: !fp, email: u.email, ip: isPublicIp(ip) ? String(ip).replace(/^::ffff:/, '') : null, added: added.length };
-  await core.audit(actorId || null, 'list.blocklist', d.id, { auto: true, dispute: d.id, card: res.card, noCard: res.noCard, email: true, ip: !!res.ip });
+  await core.audit(actorId || null, 'list.blocklist', d.id, { auto: true, dispute: d.id, card: res.card, noCard: res.noCard, email: true, ipWatch: !!res.ip });
   return res;
 }
 // Is this card (hashed fingerprint) on the Blocklist? Used when a payment settles (payments.settle holds the order for review).

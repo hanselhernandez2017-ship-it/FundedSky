@@ -193,30 +193,38 @@ async function scan(opts) {
       if (o.rf && (o.rf.items || []).length) add('review:refund:' + o.code, 'review', o.rf.accounts || [], [o.user_id], `Order ${o.code} was ${o.rf.chargeback ? 'charged back' : 'refunded'} after cards from its free packs were used. ${o.rf.items.length} ${o.rf.items.length === 1 ? 'thing' : 'things'} could not be taken back automatically.`, { h: ['Card', 'Used On', 'What Happened'], rows: o.rf.items.slice(0, 12).map((x) => [String(x.card || ''), String(x.on || ''), String(x.what || '')]) }, 'Check what the trader kept and close or adjust it by hand if needed.', o.at); }); }
 
   if (opts.dryRun) { const mine = opts.only ? out.filter((x) => x.type === opts.only) : out; return { dryRun: true, days: Math.round((Date.now() - since) / 864e5), alerts: mine.length, keys: mine.slice(0, 20).map((x) => x.key) }; }
-  // merge with stored alerts, keep staff decisions
-  const old = (await kv('store.risk.alerts')) || []; const byKey = Object.fromEntries(old.map((a) => [a.key, a])); let n = old.reduce((m, a) => Math.max(m, +String(a.id).replace(/\D/g, '') || 0), 1000);
-  const nowIso = new Date().toISOString();
-  const merged = out.map((x) => { const o = byKey[x.key]; if (o) return Object.assign({}, o, { sum: x.sum, ev: x.ev, rec: x.rec, accts: x.accts, uids: x.uids, traders: x.traders, sev: x.sev, last: x.when, gone: undefined }, RV[x.type] ? { rv: RV[x.type] } : {}); n++; return Object.assign(x, { id: 'RK-' + n, st: 'new', ag: null, first: x.when, last: x.when, raised: nowIso }, RV[x.type] ? { rv: RV[x.type] } : {}); });
-  // A corrected rule: its older alerts that no longer fire and that nobody has decided are closed with a note
-  const corrected = [];
-  old.filter((a) => !out.some((x) => x.key === a.key)).forEach((a) => { const fix = RV[a.type] && (a.rv || 1) < RV[a.type] && ['new', 'investigating'].includes(a.st);
-    if (fix) corrected.push(a.id);
-    merged.push(Object.assign({}, a, { gone: true }, fix ? { st: 'dismissed', rv: RV[a.type], closed: { by: ACTOR, at: nowIso, note: 'Closed: rule corrected' } } : {})); });
-  merged.sort((a, b) => String(b.first).localeCompare(String(a.first)));
-  // Alerts still firing and alerts a person has decided are always kept; only alerts that cleared on their own without anyone
-  // looking are trimmed (newest 300 kept). A hard cap of 5,000 protects the stored list.
-  // What the rule says to do, for alerts raised just now (each alert is acted on once; see act). The alert keeps a short note of it.
-  const fresh = merged.filter((a) => a.st === 'new' && !byKey[a.key]);
-  let acted = 0; for (const a of fresh) { const what = (cfg[a.type] || {}).act; if (['hold', 'pause', 'close'].includes(what)) { try { const r = await act(a, what, U); if (r) { acted++; a.auto = { act: what, held: r.held, paused: r.paused, at: r.at }; } } catch (e) { console.error('risk act', a.id, e.message); } } }
-  const kept = merged.filter((a) => !a.gone || a.st !== 'new').concat(merged.filter((a) => a.gone && a.st === 'new').slice(0, 300));
-  kept.sort((a, b) => String(b.first).localeCompare(String(a.first)));
-  await put('store.risk.alerts', kept.slice(0, 5000));
-  if (corrected.length) { await require('./core').audit(null, 'risk.alerts_corrected', String(corrected.length), { actor: ACTOR, note: 'Closed: rule corrected', ids: corrected.slice(0, 200), count: corrected.length });
-    for (const a of old.filter((x) => corrected.includes(x.id))) await release(a.key, ACTOR, 'Closed: rule corrected'); }
-  // High alerts go to the Slack connection (Settings > Integrations) when Risk > Settings > High Alerts to Slack is on
-  const high = fresh.filter((a) => a.sev === 'high'); if (high.length && SET.slack !== false) require('./integrations').alert('risk', `:mag: ${high.length} new high risk ${high.length === 1 ? 'alert' : 'alerts'}: ${high.slice(0, 3).map((a) => `${a.id} ${a.type}`).join(', ')}`);
-  await pruneAuto();
-  return { alerts: merged.length, fresh: fresh.length, acted, corrected: corrected.length };
+  // Only one scan merges, acts and stores at a time (the automation and Scan Now can overlap). The second waits here for the first
+  // to finish, then reads the alerts the first stored, so an alert the first raised is not new again and is never acted on twice.
+  // The lock is a transaction advisory lock held on its own connection while the work below runs on the pool as before.
+  // A scan that waited 2 minutes gives up (55P03, lock timeout) with a plain message: Scan Now shows it, the timer only logs it.
+  return db.tx(async (c) => { await c.q("SET LOCAL lock_timeout = '120s'"); await c.q('SELECT pg_advisory_xact_lock(hashtext($1))', ['fundedsky.riskscan.act']); return storeAndAct(); })
+    .catch((e) => { if (e && e.code === '55P03') require('./util').bad('A scan is already running. Try again in a minute.', 409); throw e; });
+  async function storeAndAct() {
+    // merge with stored alerts, keep staff decisions
+    const old = (await kv('store.risk.alerts')) || []; const byKey = Object.fromEntries(old.map((a) => [a.key, a])); let n = old.reduce((m, a) => Math.max(m, +String(a.id).replace(/\D/g, '') || 0), 1000);
+    const nowIso = new Date().toISOString();
+    const merged = out.map((x) => { const o = byKey[x.key]; if (o) return Object.assign({}, o, { sum: x.sum, ev: x.ev, rec: x.rec, accts: x.accts, uids: x.uids, traders: x.traders, sev: x.sev, last: x.when, gone: undefined }, RV[x.type] ? { rv: RV[x.type] } : {}); n++; return Object.assign(x, { id: 'RK-' + n, st: 'new', ag: null, first: x.when, last: x.when, raised: nowIso }, RV[x.type] ? { rv: RV[x.type] } : {}); });
+    // A corrected rule: its older alerts that no longer fire and that nobody has decided are closed with a note
+    const corrected = [];
+    old.filter((a) => !out.some((x) => x.key === a.key)).forEach((a) => { const fix = RV[a.type] && (a.rv || 1) < RV[a.type] && ['new', 'investigating'].includes(a.st);
+      if (fix) corrected.push(a.id);
+      merged.push(Object.assign({}, a, { gone: true }, fix ? { st: 'dismissed', rv: RV[a.type], closed: { by: ACTOR, at: nowIso, note: 'Closed: rule corrected' } } : {})); });
+    merged.sort((a, b) => String(b.first).localeCompare(String(a.first)));
+    // Alerts still firing and alerts a person has decided are always kept; only alerts that cleared on their own without anyone
+    // looking are trimmed (newest 300 kept). A hard cap of 5,000 protects the stored list.
+    // What the rule says to do, for alerts raised just now (each alert is acted on once; see act). The alert keeps a short note of it.
+    const fresh = merged.filter((a) => a.st === 'new' && !byKey[a.key]);
+    let acted = 0; for (const a of fresh) { const what = (cfg[a.type] || {}).act; if (['hold', 'pause', 'close'].includes(what)) { try { const r = await act(a, what, U); if (r) { acted++; a.auto = { act: what, held: r.held, paused: r.paused, at: r.at }; } } catch (e) { console.error('risk act', a.id, e.message); } } }
+    const kept = merged.filter((a) => !a.gone || a.st !== 'new').concat(merged.filter((a) => a.gone && a.st === 'new').slice(0, 300));
+    kept.sort((a, b) => String(b.first).localeCompare(String(a.first)));
+    await put('store.risk.alerts', kept.slice(0, 5000));
+    if (corrected.length) { await require('./core').audit(null, 'risk.alerts_corrected', String(corrected.length), { actor: ACTOR, note: 'Closed: rule corrected', ids: corrected.slice(0, 200), count: corrected.length });
+      for (const a of old.filter((x) => corrected.includes(x.id))) await release(a.key, ACTOR, 'Closed: rule corrected'); }
+    // High alerts go to the Slack connection (Settings > Integrations) when Risk > Settings > High Alerts to Slack is on
+    const high = fresh.filter((a) => a.sev === 'high'); if (high.length && SET.slack !== false) require('./integrations').alert('risk', `:mag: ${high.length} new high risk ${high.length === 1 ? 'alert' : 'alerts'}: ${high.slice(0, 3).map((a) => `${a.id} ${a.type}`).join(', ')}`);
+    await pruneAuto();
+    return { alerts: merged.length, fresh: fresh.length, acted, corrected: corrected.length };
+  }
 }
 
 // ---- What the scan does on its own, and undoing it ----

@@ -231,7 +231,8 @@ function startBoard(root) {
   DEEP();
   window.addEventListener('hashchange', () => { if (!root.isConnected) return; if ('drawer' in S) S.drawer = null; DEEP(); render(); const mm = root.querySelector('.main'); if (mm) mm.scrollTop = 0; });
   if (APP.tick) { const tk = setInterval(() => { if (!root.isConnected) { clearInterval(tk); return; } APP.tick(); }, 3000); }
-  F.api('/risk/stats').then((d) => { PST = d; PL.forEach((p) => { const x = d.platforms.find((y) => y.platform === p[0]); p[2] = x ? x.open : 0; p[3] = x ? x.opened30 : 0; }); render(); }).catch(() => {});
+  // the counts are for risk, finance and admins (the server refuses others); other roles keep the dashes
+  if (F.can('risk', 'finance')) F.api('/risk/stats').then((d) => { PST = d; PL.forEach((p) => { const x = d.platforms.find((y) => y.platform === p[0]); p[2] = x ? x.open : 0; p[3] = x ? x.opened30 : 0; }); render(); }).catch(() => {});
   render();
 
 }

@@ -135,7 +135,7 @@ async function detectTest(body) {
 }
 
 module.exports = function mount(r, h, { need, acctRows }) {
-  r.get('/risk/stats', h(async () => stats(acctRows)));
+  r.get('/risk/stats', h(async (req) => { need(req.user, 'risk', 'finance'); return stats(acctRows); }));
   r.get('/risk/simulate', h(async (req) => { need(req.user, 'risk', 'finance', 'support'); return simulate({ size: req.query.size }); }));
   r.post('/risk/simulate', h(async (req) => { need(req.user, 'risk', 'finance', 'support'); return simulate(req.body || {}); }));
   r.post('/risk/detect-test', h(async (req) => { need(req.user, 'risk'); return detectTest(req.body || {}); }));

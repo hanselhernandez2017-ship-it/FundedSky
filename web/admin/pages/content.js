@@ -138,7 +138,9 @@ function startBoard(root) {
   const vGrab = () => new Promise((ok) => { try { const w = Math.min(720, VEL.videoWidth || 0); if (!w) return ok(null); const h2 = Math.round(VEL.videoHeight * w / VEL.videoWidth); const c = document.createElement('canvas'); c.width = w; c.height = h2; c.getContext('2d').drawImage(VEL, 0, 0, w, h2); c.toBlob((bl) => ok(bl), 'image/jpeg', 0.86); } catch (e) { ok(null); } });
   const vOpen = (x) => { S.vu = x ? { id: x.id, name: x.name, caption: x.caption, live: x.live, verified: x.verified, url: vSrc(x), size: x.size, t: 0, moved: false, ready: false } : { id: 0, name: '', caption: '', live: true, verified: false, url: '', t: 0, moved: false, ready: false };
     VEL.removeAttribute('src'); if (S.vu.url) { VEL.src = S.vu.url; VEL.load(); } S.drawer = { vid: 1 }; };
-  function vVideos() { if (S.vids == null && !S.vErr) { vLoad(); }
+  // Only support and admins can see and change the video wall (the server refuses others), so other roles get a note instead of a refused call
+  function vVideos() { if (!F.can('support')) return `${ph('Trader Videos', 'The videos on the home page under Real Traders, Real Payouts.')}<div class="capnote" role="note"><span><b>Support and admins only.</b> Only support and admins can see and change the trader videos. Ask one of them for changes.</span></div>`;
+    if (S.vids == null && !S.vErr) { vLoad(); }
     const L = S.vids || []; const nLive = L.filter((x) => x.live).length;
     const rows = L.map((x, j) => `<div class="vrow"><div class="vth">${x.has_poster ? `<img src="/v/trader/${x.id}.jpg?v=${x.ver}" alt="">` : '<span>No cover</span>'}</div>
       <div class="vtx"><b>${esc(x.name)}</b>${x.caption ? `<p>${x.verified ? '<i class="vck" title="Verified payout badge on">✓</i>' : ''}${esc(x.caption)}</p>` : ''}<span class="hint">${vMB(x.size)} · Uploaded ${F.md(x.created_at)}</span></div>

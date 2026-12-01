@@ -25,7 +25,9 @@ function livePromo(cat) {
   const name = String(p.name || 'Offer');
   // the plans it covers and how they are named: the shared rule (web/runtime/plantext.js); an empty list is every plan on sale
   const PT = require('../web/runtime/plantext.js'); const plans = PT.ids(cat.plans, p.plans); const noun = PT.noun(cat.plans, p.plans);
-  return { title: name, short: `${p.pct}% Off ${noun}`, code: String(p.code || '').toUpperCase(), pct: Number(p.pct), plans, names: PT.text(cat.plans, p.plans), noun, where: PT.where(cat.plans, p.plans), ends: p.ends || '', withBundles: !!p.withBundles };
+  return { title: name, short: `${p.pct}% Off ${noun}`, code: String(p.code || '').toUpperCase(), pct: Number(p.pct), plans, names: PT.text(cat.plans, p.plans), noun, where: PT.where(cat.plans, p.plans), ends: p.ends || '', withBundles: !!p.withBundles,
+    // the sizes it covers (empty is every size) and the smallest cart it needs, as core.priceCart checks them, so checkout only auto-applies it where it works
+    sizes: (p.sizes || []).map(Number).filter((n) => n > 0), minCart: Number(p.minCart || 0) };
 }
 
 // Two example draws per pack for the demo opener on the home page, picked from the pack's own odds:

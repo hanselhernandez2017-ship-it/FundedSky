@@ -105,9 +105,10 @@ const KYC_NO_LINE = require('./flows').KYC_NO_LINE;
 const privacyOf = async () => { const v = ((await db.one("SELECT v FROM kv WHERE k='store.users.settings'")) || {}).v || {}; return { mask: v.mask !== false, reason: v.reason !== false }; };
 // What every staff role gets about a trader's identity check: the legal name, birth year and age, never the full date of birth or
 // the ID number ending (those come from POST /users/:id/reveal, with a reason, logged). idk lets boards spot the same name and date
-// of birth on two accounts without holding either date (the same key as the Fraud board's).
+// of birth on two accounts without holding either date (the same key as the Fraud board's). It is keyed with the server secret
+// (integrations.mac), so a name and birth year cannot be tried against every date of the year to recover the hidden date.
 const kycAge = (dob) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob || ''); if (!m) return null; const t = require('./util').bizDate().split('-').map(Number); return t[0] - +m[1] - (t[1] * 100 + t[2] < +m[2] * 100 + +m[3] ? 1 : 0); };
-const kycKey = (k) => (k && k.name && k.dob ? require('crypto').createHash('sha256').update('doc|' + String(k.name).trim().toLowerCase() + '|' + k.dob).digest('hex') : null);
+const kycKey = (k) => (k && k.name && k.dob ? I.mac('doc|' + String(k.name).trim().toLowerCase() + '|' + k.dob) : null);
 const kycPub = (k) => (k && (k.name || k.provider) ? { name: k.name, dobYear: /^\d{4}/.test(k.dob || '') ? k.dob.slice(0, 4) : undefined, age: kycAge(k.dob), hasDob: !!k.dob, hasId: !!k.idLast4, idk: kycKey(k), country: k.country, idType: k.idType, at: k.at, provider: k.provider || undefined, rejectNote: k.rejectNote || undefined } : null);
 const LIST_ROLES = { announcements: ['support'], macros: ['support'], blocklist: ['risk', 'support'], countries: ['risk'], incidents: ['support', 'risk', 'finance'], affiliates: [], docs: ['support'], complaints: ['support', 'risk'] };
 // Spreadsheet apps run cells that start with = + - @ as formulas
@@ -389,7 +390,9 @@ function router(h) {
     if (b.status === 'banned' && u.status !== 'banned') { need(req.user, 'support', 'risk'); const w = await secondPerson(req, 'ban', String(u.id), { status: 'banned', reason: clean(b.reason, 200) }, `Ban ${u.first} ${u.last} (${u.tid})`); if (w) return w; if (req.approvedFrom && !b.reason) b.reason = req.approvedFrom.payload.reason; }
     if (b.status === 'active' && u.status === 'banned') { need(req.user, 'support', 'risk'); const w = await secondPerson(req, 'unban', String(u.id), { status: 'active' }, `Lift the ban on ${u.first} ${u.last} (${u.tid})`); if (w) return w; }
     if (b.kyc_status === 'verified' && u.kyc_status !== 'verified') { need(req.user, 'risk', 'support'); const w = await secondPerson(req, 'kycok', String(u.id), { kyc_status: 'verified' }, `Approve the identity check for ${u.first} ${u.last} (${u.tid}) by hand`); if (w) return w; }
-    if (b.kyc_status === 'rejected' && u.kyc_status !== 'rejected') { need(req.user, 'risk', 'support'); if (!clean(b.reason, 200) && !(req.approvedFrom && req.approvedFrom.payload.reason)) bad('Write the reason for rejecting. It stays in the audit log; the trader gets a neutral message.'); const w = await secondPerson(req, 'kyc', String(u.id), { kyc_status: 'rejected', reason: clean(b.reason, 200) }, `Reject identity check for ${u.first} ${u.last} (${u.tid})`); if (w) return w; if (req.approvedFrom && !b.reason) b.reason = req.approvedFrom.payload.reason; }
+    // A second person repeating a waiting rejection may leave the reason out: the first person's stored reason is used (as for close and reinstate).
+    // A rejection is never saved without a reason, also when no second person is needed (one staff member, or the rule switched off).
+    if (b.kyc_status === 'rejected' && u.kyc_status !== 'rejected') { need(req.user, 'risk', 'support'); const kycWait = (await pendingAll())['kyc:' + u.id]; if (!clean(b.reason, 200) && !(kycWait && kycWait.payload && kycWait.payload.reason)) bad('Write the reason for rejecting. It stays in the audit log; the trader gets a neutral message.'); const w = await secondPerson(req, 'kyc', String(u.id), { kyc_status: 'rejected', reason: clean(b.reason, 200) }, `Reject identity check for ${u.first} ${u.last} (${u.tid})`); if (w) return w; if (!clean(b.reason, 200)) b.reason = (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason) || (kycWait && kycWait.payload && kycWait.payload.reason) || ''; if (!clean(b.reason, 200)) bad('Write the reason for rejecting. It stays in the audit log; the trader gets a neutral message.'); }
     if (b.status !== undefined) { need(req.user, 'support', 'risk'); if (!['active', 'suspended', 'banned'].includes(b.status)) bad('Unknown status'); vals.push(b.status); sets.push('status=$' + vals.length); if (b.status === 'banned' || b.status === 'suspended') await db.q('DELETE FROM sessions WHERE user_id=$1', [u.id]); }
     if (b.kyc_status !== undefined) { need(req.user, 'risk', 'support'); if (!['none', 'submitted', 'verified', 'rejected'].includes(b.kyc_status)) bad('Unknown status'); vals.push(b.kyc_status); sets.push('kyc_status=$' + vals.length); }
     if (b.points !== undefined) { need(req.user, 'support'); const d = Number(b.points); const why = clean(b.reason, 80); if (Math.abs(d) > 100000 && req.user.role !== 'admin') bad('Changes over 100,000 credits need an admin.', 403);
@@ -1428,11 +1431,13 @@ function router(h) {
     await db.q("INSERT INTO kv(k,v) VALUES('store.team.invites',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(invs)]); await core.audit(req.user.id, 'staff.invite', email, { role, waiting });
     if (waiting === 'confirm') await require('./auth').staffInviteSend(Object.assign({}, u, { email }), role, byName);
     return { ok: true, granted: false, waiting }; }));
-  // Fraud signals: each shared thing is keyed by a full SHA-256 of its value, so two different values never land on the same key
+  // Fraud signals: each shared thing is keyed by a full SHA-256 of its value, so two different values never land on the same key.
+  // Identity keys (name and date of birth, ID number ending) are keyed with the server secret, the same as the Users board's idk,
+  // because the board never shows those values and a plain hash of so few possibilities could be reversed.
   r.get('/fraud', h(async (req) => { need(req.user, 'risk'); const [sess, methods, kyc] = await Promise.all([db.all('SELECT user_id, ip, ua, created_at FROM sessions'), db.all('SELECT user_id, label FROM payout_methods'), db.all("SELECT id, kyc FROM users WHERE kyc ? 'name'")]);
     const sha = (v) => require('crypto').createHash('sha256').update(String(v)).digest('hex');
     return { sess: sess.map((x) => ({ ...x, ki: x.ip ? sha('ip|' + x.ip) : null, kd: x.ip && x.ua ? sha('dev|' + x.ip + '|' + x.ua) : null })), methods: methods.map((m) => ({ ...m, k: sha('pm|' + String(m.label || '').trim().toLowerCase()) })),
-      kyc: kyc.map((u) => ({ id: u.id, name: u.kyc.name, kn: u.kyc.name && u.kyc.dob ? sha('doc|' + String(u.kyc.name).trim().toLowerCase() + '|' + u.kyc.dob) : null, kl: u.kyc.idLast4 ? sha('id|' + u.kyc.idLast4) : null })) }; }));
+      kyc: kyc.map((u) => ({ id: u.id, name: u.kyc.name, kn: kycKey(u.kyc), kl: u.kyc.idLast4 ? I.mac('id|' + u.kyc.idLast4) : null })) }; }));
   // ---- Exports ----
   // Accountant files. Dates are Eastern Time ("2026-11-25 20:32:53"), the month filter uses the date that matters for each file,
   // and the sales file only has orders that were paid (refunded ones stay, with their status and refund date).

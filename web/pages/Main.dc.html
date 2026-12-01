@@ -291,23 +291,34 @@ class Component extends DCLogic {
   async componentDidMount() {
     const qpAuto = () => !!this._qpAuto;
     let cat; let me;
-    try { [cat, me] = await Promise.all([FSX.loadCatalog(), FSX.me(), window.FSPAY ? FSPAY.config().catch(() => null) : null]); } catch (e) { this.setState({ catErr: true }); return; }
+    let live;
+    try { [cat, me, , live] = await Promise.all([FSX.loadCatalog(), FSX.me(), window.FSPAY ? FSPAY.config().catch(() => null) : null, DC.api('/api/promo').catch(() => null)]); } catch (e) { this.setState({ catErr: true }); return; }
     if (!cat || !cat.plans || !cat.plans.length) { this.setState({ catErr: true }); return; }
     this.setState({ catErr: false });
     const cart = this.state.cart.map((c) => this.fix(cat, c));
     this.setState({ cat, me, cart });
+    // the live offer (its plans: an empty list is every plan); it is known before the first price, so a code that covers nothing in the cart is never sent
+    this._live = live && live.promo && live.promo.code ? live.promo : null;
+    // a first visit with no code: the live offer applies on its own, even if its bar was closed (closing the bar only hides it)
+    this._autoOk = !this.state.promo && (!this._hadCart || qpAuto(this) || !this._noAuto);
+    if (this._autoOk) this.autoPromo();
     this.reprice();
     // a logged-in trader's own unused reward codes, offered as one-tap chips under the code field
-    // a first visit with no code: the live offer applies on its own, even if its bar was closed (closing the bar only hides it)
-    if (!this.state.promo && (!this._hadCart || qpAuto(this) || !this._noAuto)) DC.api('/api/promo').then((r) => { const p = r && r.promo; if (p && p.code && String(p.code).toUpperCase() !== this._dropped && !this.state.promo && !(this.state.promoInput || '').trim()) { this.setState({ promo: p.code, promoInput: p.code, promoAuto: true }); this.reprice(); } }).catch(() => {});
     if (me) DC.api('/api/checkout/codes').then((r) => this.setState({ codes: (r && r.codes) || [] })).catch(() => {});
   }
+  // the cart's total before discounts, worked out as core.priceCart does (account prices and add-ons); null when it cannot be told
+  cartSub(cart) { const cat = this.state.cat; if (!cat) return null; let n = 0; for (const c of cart) { const p = cat.plans.find((x) => x.id === c.plan); const s = p && p.sizes.find((z) => z.size === Number(c.size)); if (!s) return null; const q = Math.max(1, Number(c.qty) || 1); const u = Number(s.price) || 0; n += u * q; Object.keys(c.addons || {}).filter((k) => c.addons[k] && cat.addons && cat.addons[k]).forEach((k) => { const a = cat.addons[k]; n += (a.flat != null && Number(a.flat) > 0 ? Number(a.flat) : Math.round(u * (Number(a.pct) || 0) / 100)) * q; }); } return n; }
+  // does the live offer cover this cart (a line on one of its plans and sizes, and at least its smallest cart)? true for any other code (the server decides those)
+  covers(code, cart) { const p = this._live; if (!p || String(p.code).toUpperCase() !== String(code || '').trim().toUpperCase()) return true; const pl = Array.isArray(p.plans) ? p.plans : []; const sz = Array.isArray(p.sizes) ? p.sizes.map(Number) : [];
+    if (!cart.some((c) => (!pl.length || pl.includes(c.plan)) && (!sz.length || sz.includes(Number(c.size))))) return false; const sub = Number(p.minCart) > 0 ? this.cartSub(cart) : null; return sub == null || sub >= Number(p.minCart); }
+  // the live offer goes on by itself only when it covers at least one line, so it is tried again when the cart changes
+  autoPromo() { const st = this.state; const p = this._live; if (!p || st.promo || st.noAuto || (st.promoInput || '').trim() || String(p.code).toUpperCase() === this._dropped || !this.covers(p.code, st.cart)) return; this.setState({ promo: p.code, promoInput: p.code, promoAuto: true }); }
   retryCat() { this.setState({ catErr: false }); this.componentDidMount(); }
   fix(cat, c) { const p = cat.plans.find((x) => x.id === c.plan) || cat.plans.find((x) => x.badge) || cat.plans[0]; const sz = p.sizes.find((z) => z.size === Number(c.size)) ? Number(c.size) : p.sizes[Math.min(1, p.sizes.length - 1)].size; const addons = {}; Object.keys(c.addons || {}).forEach((k) => { if (c.addons[k] && p.addons.includes(k)) addons[k] = true; }); return Object.assign({}, c, { plan: p.id, size: sz, platform: p.platforms.includes(c.platform) ? c.platform : (p.defPlatform && p.platforms.includes(p.defPlatform) ? p.defPlatform : p.platforms[0]), addons }); }
   // a code that was refused for this cart (wrong size, wrong plan) and is still in the box is tried again when the cart changes
   retryCode() { const st = this.state; const v = this._refused; if (v && !st.promo && (st.promoInput || '').trim() === v) this.setState({ promo: v, promoOk: false }); }
-  updActive(fn) { const cat = this.state.cat; this.setState({ cart: this.state.cart.map((c) => (c.id === this.state.active ? this.fix(cat, Object.assign({}, c, fn(c))) : c)) }); this.retryCode(); this.reprice(); }
-  setCart(cart, extra) { this.setState(Object.assign({ cart }, extra || {})); this.retryCode(); this.reprice(); }
+  updActive(fn) { const cat = this.state.cat; this.setState({ cart: this.state.cart.map((c) => (c.id === this.state.active ? this.fix(cat, Object.assign({}, c, fn(c))) : c)) }); this.retryCode(); if (this._autoOk) this.autoPromo(); this.reprice(); }
+  setCart(cart, extra) { this.setState(Object.assign({ cart }, extra || {})); this.retryCode(); if (this._autoOk) this.autoPromo(); this.reprice(); }
   reprice() {
     clearTimeout(this._t);
     this._t = setTimeout(async () => {
@@ -317,6 +328,8 @@ class Component extends DCLogic {
       if (!items.length) { this.setState({ priced: null, priceErr: '' }); return; }
       // why the last code was refused stays under the box until the trader tries another code or changes the cart
       const why = this._promoErr || ''; this._promoErr = '';
+      // the live offer, applied on its own, is not sent for a cart it does not cover (the server would only refuse it): it waits in the box and is tried again when the cart changes
+      if (st.promo && st.promoAuto && !this.covers(st.promo, st.cart)) { const v = st.promo.trim().toUpperCase(); this._refused = st.promo; if (this._good && this._good.trim().toUpperCase() === v) this._good = ''; this._promoErr = `${v} does not apply to this cart. It is applied again when you pick an account it covers.`; this.setState({ promo: '', promoOk: false, promoMsg: this._promoErr }); this.reprice(); return; }
       try { const priced = await DC.api('/api/cart/price', { items, promo: st.promo || undefined }); if (st.promo) this._good = st.promo; this.setState({ priced, priceErr: '', promoOk: !!st.promo, promoWhy: st.promo ? why : '', promoMsg: st.promo ? ((priced.applied && priced.applied.type === 'promo') || [priced.promo, priced.coupon].some((c) => c && String(c).toUpperCase() === st.promo.trim().toUpperCase()) ? `${st.promo.toUpperCase()} applied.` : priced.applied ? `Your ${priced.applied.label.split(':')[0].toLowerCase()} saves more, so we used that instead.` : '') : why });
         // save again now that the code is confirmed, so the payment page and the order use it
         if (st.promo) FSX.cart.set({ cart: st.cart, promo: st.promo, auto: !!st.promoAuto, dropped: this._dropped || '', noAuto: !!st.noAuto, active: st.active }); }
