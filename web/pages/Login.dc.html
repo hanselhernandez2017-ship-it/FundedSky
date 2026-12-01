@@ -178,7 +178,7 @@ class Component extends DCLogic {
       code: st.code, setCode: (e) => this.setState({ code: e.target.value, codeErr: '' }), codeBad: !!st.codeErr, codeBd: st.codeErr ? '#F2777F' : '', codeErr: st.codeErr,
       submitCode: () => this.submitCode(), backToPw: () => this.setState({ mfa: false, ticket: '', code: '', pw: '', err: '', backup: false }),
       useBackup: () => this.setState({ backup: true, code: '', codeErr: '' }), useApp: () => this.setState({ backup: false, code: '', codeErr: '' }),
-      backup: st.backup, notBackup: !st.backup, codeLabel: st.backup ? 'Backup code' : 'Code', codePh: st.backup ? 'xxxx-xxxx' : '000000', codeMode: st.backup ? 'text' : 'numeric', busy: st.busy, cta: st.busy ? 'Logging in…' : 'Log In',
+      backup: st.backup, notBackup: !st.backup, codeLabel: st.backup ? 'Backup code' : 'Code', codePh: st.backup ? 'xxxxx-xxxxx' : '000000', codeMode: st.backup ? 'text' : 'numeric', busy: st.busy, cta: st.busy ? 'Logging in…' : 'Log In',
       submitForm: (e) => { if (e && e.preventDefault) e.preventDefault(); this.submit(); },
       setEmail: (e) => this.setState({ email: e.target.value, err: '' }), setPw: (e) => this.setState({ pw: e.target.value, err: '' }),
       toggleShow: () => this.setState({ show: !st.show }), toggleRemember: () => this.setState({ remember: !st.remember }),
