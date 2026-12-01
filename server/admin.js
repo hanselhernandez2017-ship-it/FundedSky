@@ -342,7 +342,7 @@ function router(h) {
       aff: { sum: affB.sum, self: affB.self, owed: affB.owed },
       payouts: payouts.map((p) => ({ code: p.code, account: p.account_id, user: p.user_id, tid: p.tid, name: `${p.first} ${p.last}`, email: p.email, country: p.country, kyc: p.kyc_status, tax: p.tax_status, rise: p.rise_status, tx: p.tx_hash, ref: p.provider_ref, hasDest: !!p.dest, tries: p.tries || 0, failedAt: p.failed_at, approvers: (p.approvers || []).map((x) => ({ id: x.id, name: x.name, note: x.note })), number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), method: p.method, rail: p.rail, status: p.status, batch: p.batch, note: p.note, reviewer: p.reviewed_by, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
       tickets: TD.out,
-      outbox, audit: auditRows.map((a) => ({ at: a.created_at, by: a.first ? `${a.first} ${a.last}` : 'System', action: a.action, target: a.target, meta: a.meta })),
+      outbox, audit: auditRows.map((a) => ({ at: a.created_at, by: a.first ? `${a.first} ${a.last}` : (a.meta && a.meta.actor) || 'System', action: a.action, target: a.target, meta: a.meta })),
       methods: methods.map((m) => ({ user: m.user_id, rail: m.rail, label: m.label, def: m.is_default, unlock: m.unlock_at, created: m.created_at })),
       daily, content: Object.fromEntries(notes.map((n) => [n.k.slice(8), n.v]))
     };
@@ -437,7 +437,7 @@ function router(h) {
       attempt: (a.reset_count || 0) + 1, attempts: Object.values(att).sort((x, y) => y.attempt - x.attempt), voided,
       payouts: pays.map((p) => ({ code: p.code, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), status: p.status, rail: p.rail, method: p.method, note: p.note, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
       told: told.map((n) => ({ title: n.title, body: n.body, at: n.created_at })),
-      log: log.map((l) => ({ at: l.at, action: l.action, target: l.target, meta: l.meta || {}, by: l.first ? `${l.first} ${l.last || ''}`.trim() : 'System', role: l.role || '' })) };
+      log: log.map((l) => ({ at: l.at, action: l.action, target: l.target, meta: l.meta || {}, by: l.first ? `${l.first} ${l.last || ''}`.trim() : (l.meta && l.meta.actor) || 'System', role: l.role || '' })) };
   }));
   // The account's trades, newest first, a page at a time (per at most 100). attempt: an attempt before a reset (trades_reset).
   // from / to: trade dates (YYYY-MM-DD, Eastern), sym: one market.
@@ -586,8 +586,11 @@ function router(h) {
     // Pause and resume tell the trader in their dashboard bell (no email, no reason). A repeat (double click, a second tab) changes nothing and tells no one.
     // Only open accounts (active, in review, or passed and waiting for the agreement) can be paused or resumed. Payouts are only
     // mentioned to the trader on funded accounts: evaluations have none.
-    else if (act === 'pause') { need(req.user, 'risk'); if (!OPEN_PHASES.includes(a.phase)) bad('Only an open account can be paused.'); if (a.sim && a.sim.paused) bad('New trades on this account are already paused.'); await db.q("UPDATE accounts SET sim = sim || '{\"paused\":true}' WHERE id=$1", [id]); await core.notify(null, a.user_id, `New trades paused on ${id}`, a.kind === 'evaluation' ? 'You cannot open new trades on this account until FundedSky resumes it. Contact support with any questions.' : 'You cannot open new trades on this account, and payouts on it are paused, until FundedSky resumes it. Contact support with any questions.', 'account?acct=' + id); }
-    else if (act === 'resume') { need(req.user, 'risk'); if (!OPEN_PHASES.includes(a.phase)) bad('Only an open account can be resumed.'); if (!(a.sim && a.sim.paused)) bad('This account is not paused.'); await db.q("UPDATE accounts SET sim = sim - 'paused' WHERE id=$1", [id]); await core.notify(null, a.user_id, `Trading resumed on ${id}`, a.kind === 'evaluation' ? 'You can open new trades on this account again.' : a.sim.pausedFor ? 'You can open new trades on this account again. Payouts on it stay paused while a payment dispute on your order is reviewed.' : 'You can open new trades and ask for payouts on this account again.', 'account?acct=' + id); }
+    else if (act === 'pause') { need(req.user, 'risk'); if (!OPEN_PHASES.includes(a.phase)) bad('Only an open account can be paused.');
+      // Paused by the risk scan: staff pausing it makes the pause theirs, so deciding the alert no longer resumes it (the trader was already told)
+      if (a.sim && a.sim.paused && a.sim.riskPause) { await db.q("UPDATE accounts SET sim = sim - 'riskPause' WHERE id=$1", [id]); await core.audit(req.user.id, 'account.pause', id, { tookOver: 'risk scan pause', alertKey: a.sim.riskPause }); return { ok: true }; }
+      if (a.sim && a.sim.paused) bad('New trades on this account are already paused.'); await db.q("UPDATE accounts SET sim = sim || '{\"paused\":true}' WHERE id=$1", [id]); await core.notify(null, a.user_id, `New trades paused on ${id}`, a.kind === 'evaluation' ? 'You cannot open new trades on this account until FundedSky resumes it. Contact support with any questions.' : 'You cannot open new trades on this account, and payouts on it are paused, until FundedSky resumes it. Contact support with any questions.', 'account?acct=' + id); }
+    else if (act === 'resume') { need(req.user, 'risk'); if (!OPEN_PHASES.includes(a.phase)) bad('Only an open account can be resumed.'); if (!(a.sim && a.sim.paused)) bad('This account is not paused.'); await db.q("UPDATE accounts SET sim = sim - 'paused' - 'riskPause' WHERE id=$1", [id]); await core.notify(null, a.user_id, `Trading resumed on ${id}`, a.kind === 'evaluation' ? 'You can open new trades on this account again.' : a.sim.pausedFor ? 'You can open new trades on this account again. Payouts on it stay paused while a payment dispute on your order is reviewed.' : 'You can open new trades and ask for payouts on this account again.', 'account?acct=' + id); }
     // End Review (Risk): a funded account goes into review after its reviewAfter-th payout is sent (core.reviewPayout 'pay') and
     // takes no trades while there (rules.TRADING_PHASES). This puts it back to active. No money moves, so no second person (as
     // Pause and Resume). The inactivity clock restarts at reinstated_at (automations.js), so the paused days never count.
@@ -611,6 +614,32 @@ function router(h) {
   r.get('/payouts/:code/address', h(async (req) => { need(req.user, 'finance'); const code = clean(req.params.code, 30); const p = await db.one('SELECT p.code, p.dest, p.rail, p.method, p.user_id FROM payouts p WHERE p.code=$1', [code]); if (!p) bad('Payout not found', 404);
     const dest = p.dest ? I.dec(p.dest) : ''; if (!dest) bad('The full address was not saved for this payout. Ask the trader to add the wallet again.');
     await core.audit(req.user.id, 'payout.address', code, {}); return { code, address: dest }; }));
+  // ---- Risk hold on one payout (Risk > Payouts > Hold / Release Hold). A held payout cannot be approved or cancelled by the trader.
+  // Hold: the reason is kept for staff only (audit and the Risk queue); the trader gets ONE Payout On Hold email naming the payout,
+  // and ONE bell. A second Hold on the same payout changes nothing and sends nothing. A payout the risk scan held becomes a staff hold.
+  r.post('/payouts/:code/hold', h(async (req) => { need(req.user, 'risk'); const code = clean(req.params.code, 30); const why = clean(req.body.reason, 300).trim();
+    const p = await db.one('SELECT code, user_id, account_id, amount, status FROM payouts WHERE code=$1', [code]); if (!p) bad('Payout not found', 404);
+    if (p.status !== 'requested') bad(p.status === 'cancelled' ? 'The trader cancelled this payout request.' : 'Only a payout waiting for review can be held.');
+    const by = `${req.user.first} ${req.user.last || ''}`.trim(); const entry = { by, byId: req.user.id, note: why || 'Held for review', at: new Date().toISOString() };
+    await db.q("INSERT INTO kv(k,v) VALUES('store.risk.payhold','{}'::jsonb) ON CONFLICT (k) DO NOTHING");
+    // taken atomically: only one of two clicks (or a click and the scan) can put it on hold; a scan hold is taken over as a staff hold
+    const took = await db.one("WITH cur AS (SELECT v->$1 was FROM kv WHERE k='store.risk.payhold' FOR UPDATE) UPDATE kv SET v = kv.v || jsonb_build_object($1::text, $2::jsonb), updated_at=now() FROM cur WHERE kv.k='store.risk.payhold' AND (cur.was IS NULL OR cur.was ? 'auto') RETURNING cur.was", [code, JSON.stringify(entry)]);
+    if (!took) bad('This payout is already on hold.');
+    const fromScan = !!(took.was && took.was.auto);
+    await core.audit(req.user.id, 'payout.hold', code, Object.assign({ reason: entry.note, account: p.account_id, user: p.user_id }, fromScan ? { tookOver: 'risk scan hold', alert: took.was.alert } : {}));
+    require('./mail').t('payhold', p.user_id, { payout: code, amount: '$' + Number(p.amount).toLocaleString('en-US'), account: p.account_id, url: require('./auth').BASE() + '/app#payouts' });
+    await core.notify(null, p.user_id, `Payout ${code} is on hold`, 'Our team is checking this payout before it is approved. You do not need to do anything. Support will contact you if we need more.', 'payouts');
+    return { ok: true, hold: entry }; }));
+  // Release: lifts the hold (staff's or the scan's) so the payout can be approved; one audit entry and one bell, no email
+  r.post('/payouts/:code/release', h(async (req) => { need(req.user, 'risk'); const code = clean(req.params.code, 30); const why = clean(req.body.reason, 300).trim();
+    const p = await db.one('SELECT code, user_id, status FROM payouts WHERE code=$1', [code]); if (!p) bad('Payout not found', 404);
+    const gone = await db.one("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='store.risk.payhold' AND v ? $1 RETURNING 1", [code]);
+    const scan = await require('./riskscan').blockFor(p.user_id, code);
+    if (!gone && !scan) bad('This payout is not on hold.');
+    if (scan) await require('./riskscan').staffReleased(p.user_id, code);
+    await core.audit(req.user.id, 'payout.release', code, { reason: why || undefined, alert: scan ? scan.ids[scan.ids.length - 1] : undefined });
+    if (p.status === 'requested') await core.notify(null, p.user_id, `Payout ${code} is back in review`, 'Our check is done. Your payout continues through the usual review.', 'payouts');
+    return { ok: true }; }));
   r.post('/payouts/:code/:action', h(async (req) => {
     const action = req.params.action; const code = clean(req.params.code, 30);
     const kvv = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v;
@@ -623,6 +652,8 @@ function router(h) {
       if (po.status !== 'requested') bad(po.status === 'cancelled' ? 'The trader cancelled this payout request.' : 'Only requested payouts can be approved.');
       const hold = ((await kvv('store.risk.payhold')) || {})[code];
       if (hold && !req.body.release) bad(`This payout is on hold in Risk${hold.note ? ' (' + hold.note + ')' : ''}. Release the hold to approve it.`);
+      // A risk alert whose rule holds payouts is open on this trader: approvals wait until staff decide it or release this payout
+      { const blk = hold && req.body.release ? null : await require('./riskscan').blockFor(po.user_id, code); if (blk) bad(`Risk alert ${blk.ids[blk.ids.length - 1]} is open on this trader, so their payouts are held. Decide the alert in Risk, Alerts, or release this payout's hold first.`); }
       const rs = (await kvv('store.risk.settings')) || {};
       const cap = Number(rs.dailyCap == null ? 50000 : rs.dailyCap);
       if (cap > 0) { const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const done = (await db.one("SELECT COALESCE(sum(amount),0)::float n FROM payouts WHERE approved_at IS NOT NULL AND status IN ('approved','paid','failed') AND (approved_at AT TIME ZONE 'America/New_York')::date = $1::date", [day])).n;
@@ -645,7 +676,7 @@ function router(h) {
       const out = await core.reviewPayout(req.user.id, code, 'approve', clean(req.body.note, 300), null, { first });
       // removed in place (jsonb minus the key), so first approvals saved on other payouts meanwhile are kept
       if (f) await db.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='payout.firstok'", [code]);
-      if (hold) { const ph = (await kvv('store.risk.payhold')) || {}; delete ph[code]; await db.q("UPDATE kv SET v=$1, updated_at=now() WHERE k='store.risk.payhold'", [JSON.stringify(ph)]); await core.audit(req.user.id, 'payout.release', code, { note: hold.note }); }
+      if (hold) { await db.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='store.risk.payhold'", [code]); await core.audit(req.user.id, 'payout.release', code, { note: hold.note, approved: true }); }
       return out;
     }
     let tx = null;
@@ -654,7 +685,10 @@ function router(h) {
       if (/rise/i.test(po.rail) && tx.length < 4) bad('Add the Rise payment reference.'); }
     // A denied payout always carries a reason: it is kept on record and shown to the trader
     if (action === 'deny' && !clean(req.body.note, 300).trim()) bad('Add a note that says why this payout is denied.');
-    return core.reviewPayout(req.user.id, code, action, clean(req.body.note, 300), null, { tx: tx || null });
+    const done = await core.reviewPayout(req.user.id, code, action, clean(req.body.note, 300), null, { tx: tx || null });
+    // A denied payout leaves the hold list quietly: payout.deny is its audit entry
+    if (action === 'deny') await db.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='store.risk.payhold' AND v ? $1", [code]);
+    return done;
   }));
   // ---- Payout batches: approved payouts sent together. Over the limit, a second person must approve. ----
   const store = async (k) => { const r2 = await db.one('SELECT v FROM kv WHERE k=$1', ['store.' + k]); return r2 ? r2.v : null; };
@@ -754,9 +788,13 @@ function router(h) {
       const nv = Array.isArray(req.body.value) ? req.body.value : []; const add = nv.filter((x) => x && typeof x === 'object' && !seen.has(JSON.stringify(x)) && !cur.some((y) => y && y.order === x.order)).slice(0, 5);
       if (!add.length) { if (JSON.stringify(nv) === JSON.stringify(cur)) return { ok: true }; bad('You can add refund requests here. Finance handles the rest of the list.', 403); }
       req.body.value = cur.concat(add.map((x) => ({ order: clean(x.order, 30), reason: clean(x.reason, 300), ticket: x.ticket ? +x.ticket || undefined : undefined, by: `${req.user.first} ${req.user.last || ''}`.trim(), byId: req.user.id, at: new Date().toISOString() }))); }
-    if (k === 'catalog.versions' && Array.isArray(req.body.value)) req.body.value = req.body.value.slice(0, 15); if (k === 'affiliate.payments') bad('Affiliate payouts are recorded with Pay All Due in Affiliates, Payouts. The list cannot be edited by hand.', 403); const holdsBefore = k === 'risk.payhold' ? ((await db.one('SELECT v FROM kv WHERE k=$1', ['store.' + k])) || {}).v || {} : null; if (k === 'catalog.draft') { await draftRevOk(req.body); req.body.value = await stampDraft(req.user, req.body.value); } await putStore(k, req.body.value);
-    // A payout newly put on hold in Risk: the trader gets the Payout On Hold email
-    if (holdsBefore) { const added = Object.keys(req.body.value || {}).filter((c2) => !holdsBefore[c2]); if (added.length) for (const p of await db.all("SELECT code, user_id FROM payouts WHERE code = ANY($1) AND status='requested'", [added])) require('./mail').t('payhold', p.user_id, { url: require('./auth').BASE() + '/app#payouts' }); }
+    if (k === 'catalog.versions' && Array.isArray(req.body.value)) req.body.value = req.body.value.slice(0, 15); if (k === 'affiliate.payments') bad('Affiliate payouts are recorded with Pay All Due in Affiliates, Payouts. The list cannot be edited by hand.', 403);
+    // Payout holds are set and lifted one payout at a time (POST /payouts/:code/hold and /release), each with its email, bell and audit entry
+    if (k === 'risk.payhold') bad('Hold or release a payout from its drawer in Risk, Payouts.', 403);
+    // Risk alerts: alerts the scan raised since the board loaded are kept, and deciding an alert releases what the scan held or paused for it (riskscan.staffSave)
+    const RS = require('./riskscan'); let decided = null; if (k === 'risk.alerts') { const sv = await RS.staffSave(req.body.value); req.body.value = sv.value; decided = sv.decided; }
+    if (k === 'catalog.draft') { await draftRevOk(req.body); req.body.value = await stampDraft(req.user, req.body.value); } await putStore(k, req.body.value);
+    if (decided && decided.length) await RS.afterStaffSave(req.body.value, decided, `${req.user.first} ${req.user.last || ''}`.trim());
     await core.audit(req.user.id, 'store.' + k, k, before ? { before, after: req.body.value } : {}); if (k === 'catalog.draft') return { ok: true, rev: req.body.value ? req.body.value.rev : null, draft: req.body.value && { changes: ((req.body.value.s || {}).changes || []).map((c) => ({ id: c.id, who: c.who, whoId: c.whoId, approved: c.approved, by2: c.by2 })) }, approval: await priceApproval(req.user) }; }));
   // ---- Packs and credits ----
   const PK = require('./packs');
@@ -1033,7 +1071,7 @@ function router(h) {
     const tid = (await db.one('SELECT tid, verified FROM users WHERE id=$1', [id])) || {};
     const acts = await db.all(`SELECT a.created_at at, a.action, a.target, a.meta, s.first, s.last FROM audit a LEFT JOIN users s ON s.id=a.actor_id
       WHERE a.target=$1 OR (a.target=$2 AND (a.action LIKE 'user.%' OR a.action LIKE 'ui.user.%' OR a.action LIKE 'staff.%')) OR (a.target LIKE '%:' || $2 AND a.action LIKE 'approval.%') ORDER BY a.id DESC LIMIT 200`, [tid.tid || '', String(id)]);
-    return { notes: notes ? notes.v : [], sessions: sess, trades, emails: mails, points: pts, verified: !!tid.verified, audit: acts.map((a) => ({ at: a.at, by: a.first ? `${a.first} ${a.last || ''}`.trim() : 'System', action: a.action, target: a.target, meta: a.meta || {} })) }; }));
+    return { notes: notes ? notes.v : [], sessions: sess, trades, emails: mails, points: pts, verified: !!tid.verified, audit: acts.map((a) => ({ at: a.at, by: a.first ? `${a.first} ${a.last || ''}`.trim() : (a.meta && a.meta.actor) || 'System', action: a.action, target: a.target, meta: a.meta || {} })) }; }));
   // Events only the browser knows about (revealing hidden details, notes on the Risk board). They are stored as ui.<event>, always under the
   // signed-in person, so they can never look like an action the server did.
   const UI_EVENTS = /^(user\.(documents|details)\.view|risk\.[a-z_]{1,54})$/;

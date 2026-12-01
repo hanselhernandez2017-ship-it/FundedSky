@@ -178,7 +178,9 @@ function floorShift(cat, a, ovrNew) {
 const TRADING_PHASES = ['active'];
 // Apply a closed trade. Returns { a, events } with a mutated copy.
 // On an account that is not trading the trade changes nothing (no balance move, no second breach): { a, events: [], ignored: true }.
-function applyTrade(cat, a, t) {
+// opt.eodLoss (Risk > Settings > When a Rule Is Broken: Close at End of Day): falling to the max loss floor does not close the account
+// during the day; it is told once ('below') and closeDay decides at the rollover. The daily loss limit is unchanged.
+function applyTrade(cat, a, t, opt = {}) {
   if (!TRADING_PHASES.includes(a.phase)) return { a: { ...a }, events: [], ignored: true };
   const r = rulesFor(cat, a); const ev = [];
   a = { ...a };
@@ -194,7 +196,9 @@ function applyTrade(cat, a, t) {
   // Money set aside for a payout that is not paid yet (a.held) still counts as in the account, so a hold can never cause a breach
   const equity = round2(Number(a.balance) + Number(a.held || 0)); const usd = (v) => '$' + (Number.isInteger(round2(v)) ? round2(v).toLocaleString('en-US') : round2(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   if (r.ddType === 'intraday' && a.phase === 'active') { const peak = Math.max(Number(a.peak_eod), equity); a.peak_eod = round2(peak); a.floor = trailFloor(cat, a, peak); }
-  if (equity <= Number(a.floor)) {
+  const under = equity <= Number(a.floor);
+  if (under && opt.eodLoss) ev.push({ type: 'below', floor: Number(a.floor), equity, msg: `Balance is ${usd(equity)}, ${equity < Number(a.floor) ? 'below' : 'at'} the max loss floor of ${usd(a.floor)}. The account closes at the end of the trading day (6:00 PM ET) unless it is back above the floor by then.` });
+  if (under && !opt.eodLoss) {
     a.phase = 'breached'; a.breached_at = new Date(); a.breach_reason = `Max loss: balance fell to ${usd(equity)}, ${equity < Number(a.floor) ? 'below' : 'reaching'} the floor of ${usd(a.floor)} (${usd(r.maxLoss)} max loss)`;
     ev.push({ type: 'breach', msg: a.breach_reason });
   } else if (!r.dllOff && r.dll > 0 && a.today_pnl <= -r.dll && !a.halted_today) {
@@ -205,13 +209,18 @@ function applyTrade(cat, a, t) {
 }
 
 // End-of-day close for a trade date. Returns { a, day, events }
-function closeDay(cat, a, dayIso, nTrades) {
+// opt.eodLoss: the max loss floor is checked here, on the day's closing balance against the floor the day traded under (before it trails)
+function closeDay(cat, a, dayIso, nTrades, opt = {}) {
   const ev = []; a = { ...a };
   const pnl = round2(Number(a.today_pnl));
   const traded = nTrades > 0;
   if (traded) {
     a.days_traded = (a.days_traded || 0) + 1;
     if (pnl > Number(a.best_day)) a.best_day = pnl;
+  }
+  if (a.phase === 'active' && opt.eodLoss) {
+    const eq = round2(Number(a.balance) + Number(a.held || 0)); const r0 = rulesFor(cat, a); const usd = (v) => '$' + round2(v).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(round2(v)) ? 0 : 2, maximumFractionDigits: 2 });
+    if (eq <= Number(a.floor)) { a.phase = 'breached'; a.breached_at = new Date(); a.breach_reason = `Max loss: the day closed at ${usd(eq)}, ${eq < Number(a.floor) ? 'below' : 'at'} the floor of ${usd(a.floor)} (${usd(r0.maxLoss)} max loss)`; ev.push({ type: 'breach', msg: a.breach_reason }); }
   }
   if (a.phase === 'active') {
     const peak = Math.max(Number(a.peak_eod), Number(a.balance) + Number(a.held || 0)); // money held for an unpaid payout is still in the account
