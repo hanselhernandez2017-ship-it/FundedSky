@@ -234,7 +234,7 @@ const hidden = (x) => x.status === 'ready' && !x.revealed_at;
 
 // Buy a pack with credits and open it
 async function buy(user, packId) {
-  await require('./payments').maintGuard();
+  await require('./payments').maintGuard(user, 'pack');
   await need(); const cfg = await config(); const p = cfg.packs.find((x) => x.id === packId && x.on);
   if (!p) bad('That pack is not on sale.');
   return db.tx(async (c) => {
@@ -403,7 +403,7 @@ function customMax(cfg, left) {
   return a;
 }
 async function createCreditsOrder(user, body) {
-  await require('./payments').maintGuard();
+  await require('./payments').maintGuard(user, 'credits order');
   await need(); const cfg = await config(); const R = cfg.rules;
   if (!body || typeof body !== 'object' || Array.isArray(body)) bad('Pick a bundle or enter an amount.');
   const hasB = body.bundle !== undefined && body.bundle !== null, hasC = body.custom !== undefined && body.custom !== null;

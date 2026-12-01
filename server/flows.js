@@ -5,6 +5,8 @@ const core = require('./core');
 const I = require('./integrations');
 const { bad, clean } = require('./util');
 const pay = require('./payments');
+// What a trader is told when an identity check is rejected and nobody wrote them a reason: neutral, never a cause we did not check
+const KYC_NO_LINE = "We couldn't verify your identity with the details provided. Please check them and try again, or contact support.";
 
 // ---------- Sumsub ----------
 async function sumsubToken(user) {
@@ -46,7 +48,7 @@ async function sumsubHandle(ev) {
       const ans = ev.reviewResult && ev.reviewResult.reviewAnswer;
       if (ans === 'GREEN') kycSync(uid).catch((e) => console.error('kyc details', uid, e.message));
       if (ans === 'GREEN') { await db.q("UPDATE users SET kyc_status='verified', kyc = kyc || $2 WHERE id=$1", [uid, JSON.stringify({ provider: 'Sumsub', applicantId: ev.applicantId, at: new Date().toISOString() })]); require('./mail').t('kycok', uid, { url: require('./auth').BASE() + '/app#payouts' }); await core.notify(null, uid, 'Identity verified', 'You can now receive payouts.', 'settings?tab=identity'); }
-      if (ans === 'RED') { const final = ev.reviewResult.reviewRejectType === 'FINAL'; await db.q('UPDATE users SET kyc_status=$2 WHERE id=$1', [uid, final ? 'rejected' : 'none']); require('./mail').t(final ? 'kycno' : 'kycmore', uid, { reason: String(ev.reviewResult.moderationComment || 'We could not match your details to a valid identity document.').slice(0, 200), url: require('./auth').BASE() + '/app#settings?tab=identity' }); await core.notify(null, uid, final ? 'We could not verify your identity' : 'Your identity check needs another look', (ev.reviewResult.moderationComment || 'Open Settings, Identity to try again.').slice(0, 200), 'settings?tab=identity'); I.alert('kyc', `:x: Identity check failed for user ${uid} (${final ? 'final' : 'retry allowed'})`); }
+      if (ans === 'RED') { const final = ev.reviewResult.reviewRejectType === 'FINAL'; await db.q('UPDATE users SET kyc_status=$2 WHERE id=$1', [uid, final ? 'rejected' : 'none']); require('./mail').t(final ? 'kycno' : 'kycmore', uid, { reason: String(ev.reviewResult.moderationComment || KYC_NO_LINE).slice(0, 200), url: require('./auth').BASE() + '/app#settings?tab=identity' }); await core.notify(null, uid, final ? 'We could not verify your identity' : 'Your identity check needs another look', (ev.reviewResult.moderationComment || 'Open Settings, Identity to try again.').slice(0, 200), 'settings?tab=identity'); I.alert('kyc', `:x: Identity check failed for user ${uid} (${final ? 'final' : 'retry allowed'})`); }
       if (ans === 'GREEN' || ans === 'RED') { const wu = await db.one('SELECT tid, email, kyc_status FROM users WHERE id=$1', [uid]); if (wu) require('./integrations').outHooks('kyc', `Identity check ${wu.kyc_status}`, { user: { id: wu.tid, email: wu.email }, status: wu.kyc_status, provider: 'Sumsub', answer: ans, at: new Date().toISOString() }); }
     }
     if (ev.type === 'applicantPending' || ev.type === 'applicantCreated') await db.q("UPDATE users SET kyc_status='submitted' WHERE id=$1 AND kyc_status<>'verified'", [uid]);
@@ -212,4 +214,4 @@ async function riseHook(req, res) {
   } catch (e) { await pay.hookLog('rise', 'bad signature', false, e.message); res.status(400).send('bad signature'); }
 }
 
-module.exports = { kycSync, taxRequired, sumsubToken, sumsubHook, kycDocs, kycImage, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };
+module.exports = { KYC_NO_LINE, kycSync, taxRequired, sumsubToken, sumsubHook, kycDocs, kycImage, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };

@@ -91,11 +91,24 @@ const RESTRAINTS = {
     ['twoClose', 'switch off the second person for closing accounts', (v) => (v === false ? 1 : 0)], ['twoReinstate', 'switch off the second person for reinstating accounts', (v) => (v === false ? 1 : 0)]],
   // Finance's daily sending limit: not set is $50,000 and 0 is no limit (core.sendCheck), the same reading as Risk's approval cap
   'finance.settings': [['twoAbove', 'raise the batch amount that needs a second person', (v) => loose(Number(v || 5000))], ['dailyCap', 'raise or switch off the daily sending limit', (v) => { const n = Number(v == null || v === '' ? 50000 : v); return n > 0 ? loose(n) : Infinity; }],
-    ['hold48', 'switch off the 48-hour wait after a payout method changes', (v) => (v === false ? 1 : 0)]]
+    ['hold48', 'switch off the 48-hour wait after a payout method changes', (v) => (v === false ? 1 : 0)]],
+  // Users > Settings: personal details stay hidden and need a reason unless an admin says otherwise; the login lock (auth.lockAfter) only an admin raises
+  'users.settings': [['mask', 'show personal details without asking', (v) => (v === false ? 1 : 0)], ['reason', 'show personal details or documents without a reason', (v) => (v === false ? 1 : 0)],
+    ['lockAfter', 'allow more wrong passwords before the login lock', (v) => require('./auth').lockAfterOf(v)]]
 };
 const loosened = (k, before, after) => { for (const [f, what, eff] of RESTRAINTS[k] || []) if (eff((after || {})[f]) > eff((before || {})[f])) return what; return ''; };
 // Settings whose changes are kept in the audit log with the old and new values
-const AUDIT_FULL = ['emails.rules', 'risk.settings', 'finance.settings', 'compliance.holds', 'compliance.amlrules', 'disputes.settings'];
+const AUDIT_FULL = ['emails.rules', 'risk.settings', 'finance.settings', 'compliance.holds', 'compliance.amlrules', 'disputes.settings', 'users.settings'];
+// Users > Settings > Privacy, as the server applies it: both on unless an admin turned them off
+// What a trader is told when their identity check is rejected by staff (email, notice and Settings, Identity)
+const KYC_NO_LINE = require('./flows').KYC_NO_LINE;
+const privacyOf = async () => { const v = ((await db.one("SELECT v FROM kv WHERE k='store.users.settings'")) || {}).v || {}; return { mask: v.mask !== false, reason: v.reason !== false }; };
+// What every staff role gets about a trader's identity check: the legal name, birth year and age, never the full date of birth or
+// the ID number ending (those come from POST /users/:id/reveal, with a reason, logged). idk lets boards spot the same name and date
+// of birth on two accounts without holding either date (the same key as the Fraud board's).
+const kycAge = (dob) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob || ''); if (!m) return null; const t = require('./util').bizDate().split('-').map(Number); return t[0] - +m[1] - (t[1] * 100 + t[2] < +m[2] * 100 + +m[3] ? 1 : 0); };
+const kycKey = (k) => (k && k.name && k.dob ? require('crypto').createHash('sha256').update('doc|' + String(k.name).trim().toLowerCase() + '|' + k.dob).digest('hex') : null);
+const kycPub = (k) => (k && (k.name || k.provider) ? { name: k.name, dobYear: /^\d{4}/.test(k.dob || '') ? k.dob.slice(0, 4) : undefined, age: kycAge(k.dob), hasDob: !!k.dob, hasId: !!k.idLast4, idk: kycKey(k), country: k.country, idType: k.idType, at: k.at, provider: k.provider || undefined, rejectNote: k.rejectNote || undefined } : null);
 const LIST_ROLES = { announcements: ['support'], macros: ['support'], blocklist: ['risk', 'support'], countries: ['risk'], incidents: ['support', 'risk', 'finance'], affiliates: [], docs: ['support'], complaints: ['support', 'risk'] };
 // Spreadsheet apps run cells that start with = + - @ as formulas
 const cellSafe = (v) => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
@@ -294,8 +307,10 @@ function router(h) {
     const lists = {}; const storeV = {}; const clicks = {}; kvs.forEach((r) => { if (r.k.startsWith('settings.')) settings[r.k.slice(9)] = r.v; else if (r.k.startsWith('list.')) lists[r.k.slice(5)] = r.v; else if (r.k.startsWith('store.')) storeV[r.k.slice(6)] = r.k === 'store.apikeys' ? (r.v || []).map((x) => ({ ...x, hash: undefined })) : r.v; else if (r.k.startsWith('refclicks.')) clicks[r.k.slice(10)] = r.v; else disputes.push(r.v); });
     // People: the newest users, all staff, everyone waiting for an identity review, and the owner of every row loaded above, so no board shows a row without its person
     const own = new Set(wantU); [accounts, orders, payouts, tickets].forEach((l) => l.forEach((x) => own.add(x.user_id))); (lists.affiliates || []).forEach((x) => { if (Number.isInteger(+x.user)) own.add(+x.user); }); disputes.forEach((d) => { if (d && Number.isInteger(+d.user)) own.add(+d.user); });
-    // settings go without the trader's journal (day notes and reviews): it is private, no board uses it, and it can be large
-    const users = await db.all(`SELECT id,tid,email,first,last,country,phone,role,verified,mfa_on,status,kyc_status,kyc,tax_status,rise_status,points,ref_code,referred_by,settings - 'notes' - 'reviews' AS settings,agreements,created_at,last_login FROM users
+    // settings go without the trader's journal (day notes and reviews): it is private, no board uses it, and it can be large.
+    // Contact and sign-in identifiers stay on the server too: the phone (and its country, and the one in an affiliate application)
+    // and the Google account id. Staff who need the phone ask for it with POST /users/:id/reveal.
+    const users = await db.all(`SELECT id,tid,email,first,last,country,(COALESCE(NULLIF(phone, ''), settings->'affApp'->>'phone') IS NOT NULL) AS "hasPhone",role,verified,mfa_on,status,kyc_status,kyc,tax_status,rise_status,points,ref_code,referred_by,settings - 'notes' - 'reviews' - 'phoneIso' - 'googleSub' AS settings,agreements,created_at,last_login FROM users
       WHERE id IN (SELECT id FROM users ORDER BY created_at DESC LIMIT $1) OR role<>'trader' OR kyc_status='submitted' OR (settings->>'affApplied') = 'true' OR id = ANY($2::int[]) ORDER BY created_at DESC`, [CAP.users, [...own]]);
     const methods = await db.all('SELECT * FROM payout_methods WHERE id IN (SELECT id FROM payout_methods ORDER BY created_at DESC LIMIT 2000) OR user_id = ANY($1::int[]) ORDER BY created_at DESC', [[...new Set(wantU.concat(payouts.filter((p) => core.OPEN_PAY.includes(p.status)).map((p) => p.user_id)))]]);
     const integrations = (await I.list()).map((x) => ({ id: x.id, name: x.name, cat: x.cat, enabled: x.enabled, status: x.status, lastError: x.lastError, lastCheck: x.lastCheck }));
@@ -338,7 +353,7 @@ function router(h) {
       me: { id: req.user.id, first: req.user.first, last: req.user.last, email: req.user.email, role: req.user.role },
       site: (() => { const hs = require('./hosts'); if (hs.BASE()) return hs.urlFor('root', ''); return (req.protocol || 'https') + '://' + String(req.get('host') || '').replace(/^admin\./, ''); })(),
       now: new Date().toISOString(), today: tradeDate(), payments: pay.mode(), catalog: cat,
-      users: users.map((u) => ({ ...u, demo: /@demo\.fundedsky\.test$/.test(u.email), kyc: u.kyc && (u.kyc.name || u.kyc.provider) ? { name: u.kyc.name, dob: u.kyc.dob, country: u.kyc.country, idType: u.kyc.idType, idLast4: u.kyc.idLast4, at: u.kyc.at, provider: u.kyc.provider || undefined } : null })),
+      users: users.map((u) => { const st = u.settings; if (st && st.affApp && st.affApp.phone) st.affApp = Object.assign({}, st.affApp, { phone: undefined, phoneGiven: true }); return { ...u, demo: /@demo\.fundedsky\.test$/.test(u.email), kyc: kycPub(u.kyc) }; }), privacy: await privacyOf(),
       accounts: acctOut,
       orders: orders.map((o) => ({ id: o.id, code: o.code, user: o.user_id, tid: o.tid, name: `${o.first} ${o.last}`, email: o.email, kind: o.kind, lines: o.lines, items: o.items, subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), refundAmt: o.status === 'refunded' && o.meta && o.meta.refundAmount != null ? Number(o.meta.refundAmount) : undefined, refundPart: (o.meta && o.meta.refundCredits && o.meta.refundCredits.note) || undefined, promo: o.promo, status: o.status, method: o.pay_method, provider: o.provider, created: o.created_at, paid: o.paid_at, refunded: o.refunded_at, accounts: (o.meta && o.meta.accounts) || [], account: o.meta && o.meta.account, chargeback: (o.meta && o.meta.chargeback) || null, payReview: (o.status === 'pending' && o.meta && o.meta.payReview) || null, dispute: (o.meta && o.meta.dispute) || null, refundNote: (o.meta && o.meta.refundNote) || '', refundReason: (o.meta && o.meta.refundReason) || '', refundTook: (o.meta && o.meta.refundTook) || '', aff: (affB.ord[o.code] || {}).aff || null, com: (affB.ord[o.code] || {}).com || 0 })),
       aff: { sum: affB.sum, self: affB.self, owed: affB.owed },
@@ -360,7 +375,7 @@ function router(h) {
     if (b.status === 'banned' && u.status !== 'banned') { need(req.user, 'support', 'risk'); const w = await secondPerson(req, 'ban', String(u.id), { status: 'banned', reason: clean(b.reason, 200) }, `Ban ${u.first} ${u.last} (${u.tid})`); if (w) return w; if (req.approvedFrom && !b.reason) b.reason = req.approvedFrom.payload.reason; }
     if (b.status === 'active' && u.status === 'banned') { need(req.user, 'support', 'risk'); const w = await secondPerson(req, 'unban', String(u.id), { status: 'active' }, `Lift the ban on ${u.first} ${u.last} (${u.tid})`); if (w) return w; }
     if (b.kyc_status === 'verified' && u.kyc_status !== 'verified') { need(req.user, 'risk', 'support'); const w = await secondPerson(req, 'kycok', String(u.id), { kyc_status: 'verified' }, `Approve the identity check for ${u.first} ${u.last} (${u.tid}) by hand`); if (w) return w; }
-    if (b.kyc_status === 'rejected' && u.kyc_status !== 'rejected') { need(req.user, 'risk', 'support'); const w = await secondPerson(req, 'kyc', String(u.id), { kyc_status: 'rejected', reason: clean(b.reason, 200) }, `Reject identity check for ${u.first} ${u.last} (${u.tid})`); if (w) return w; if (req.approvedFrom && !b.reason) b.reason = req.approvedFrom.payload.reason; }
+    if (b.kyc_status === 'rejected' && u.kyc_status !== 'rejected') { need(req.user, 'risk', 'support'); if (!clean(b.reason, 200) && !(req.approvedFrom && req.approvedFrom.payload.reason)) bad('Write the reason for rejecting. It stays in the audit log; the trader gets a neutral message.'); const w = await secondPerson(req, 'kyc', String(u.id), { kyc_status: 'rejected', reason: clean(b.reason, 200) }, `Reject identity check for ${u.first} ${u.last} (${u.tid})`); if (w) return w; if (req.approvedFrom && !b.reason) b.reason = req.approvedFrom.payload.reason; }
     if (b.status !== undefined) { need(req.user, 'support', 'risk'); if (!['active', 'suspended', 'banned'].includes(b.status)) bad('Unknown status'); vals.push(b.status); sets.push('status=$' + vals.length); if (b.status === 'banned' || b.status === 'suspended') await db.q('DELETE FROM sessions WHERE user_id=$1', [u.id]); }
     if (b.kyc_status !== undefined) { need(req.user, 'risk', 'support'); if (!['none', 'submitted', 'verified', 'rejected'].includes(b.kyc_status)) bad('Unknown status'); vals.push(b.kyc_status); sets.push('kyc_status=$' + vals.length); }
     if (b.points !== undefined) { need(req.user, 'support'); const d = Number(b.points); const why = clean(b.reason, 80); if (Math.abs(d) > 100000 && req.user.role !== 'admin') bad('Changes over 100,000 credits need an admin.', 403);
@@ -374,9 +389,10 @@ function router(h) {
       await core.notify(null, u.id, d > 0 ? `${d.toLocaleString('en-US')} credits added` : `${Math.abs(d).toLocaleString('en-US')} credits removed`, `Our team adjusted your credits: ${why}`, 'rewards'); }
     if (sets.length) await db.q(`UPDATE users SET ${sets.join(',')} WHERE id=$1`, vals);
     const kycNew = b.kyc_status !== undefined && b.kyc_status !== u.kyc_status; const why = clean(b.reason, 200);
-    if (b.kyc_status === 'rejected' && kycNew) await db.q("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || jsonb_build_object('rejectReason', $2::text, 'rejectedAt', now()::text) WHERE id=$1", [u.id, why]);
+    // The staff reason is kept for staff (rejectNote, the audit log); the trader is told a neutral line, never a cause we did not check
+    if (b.kyc_status === 'rejected' && kycNew) await db.q("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || jsonb_build_object('rejectReason', $2::text, 'rejectNote', $3::text, 'rejectedAt', now()::text) WHERE id=$1", [u.id, KYC_NO_LINE, why]);
     if (b.kyc_status === 'verified' && kycNew) require('./mail').t('kycok', u.id, { url: require('./auth').BASE() + '/app#payouts' });
-    if (b.kyc_status === 'rejected' && kycNew) require('./mail').t('kycno', u.id, { reason: why || 'We could not match your details to a valid identity document.', url: require('./auth').BASE() + '/app#settings?tab=identity' });
+    if (b.kyc_status === 'rejected' && kycNew) require('./mail').t('kycno', u.id, { reason: KYC_NO_LINE, url: require('./auth').BASE() + '/app#settings?tab=identity' });
     if (b.kyc_status === 'verified' && kycNew) await core.notify(null, u.id, 'Identity verified', 'You can now receive payouts.', 'settings?tab=identity');
     if (b.status === 'suspended' && u.status !== 'suspended') require('./mail').t('suspended', u.id, { account: 'Your FundedSky account' });
     // The lock email promised to tell the trader when the review is done
@@ -389,7 +405,7 @@ function router(h) {
     if (b.status === 'active' && u.status === 'banned') await staffNote('Ban lifted' + (clean(b.reason, 200) ? ': ' + clean(b.reason, 200) : '') + (req.approvedFrom ? ` (asked by ${req.approvedFrom.byName}, approved by ${req.user.first} ${req.user.last})` : ''));
     if (b.status === 'active' && u.status === 'suspended') await staffNote('Unlocked' + (clean(b.reason, 200) ? ': ' + clean(b.reason, 200) : ''));
     if (b.status === 'suspended' && u.status !== 'suspended') await staffNote('Locked: ' + (clean(b.reason, 200) || 'No reason given'));
-    if (b.kyc_status === 'rejected' && kycNew) await core.notify(null, u.id, 'We could not verify your identity', clean(b.reason, 200) || 'Check your details and submit again, or contact support.', 'settings?tab=identity');
+    if (b.kyc_status === 'rejected' && kycNew) await core.notify(null, u.id, 'We could not verify your identity', KYC_NO_LINE, 'settings?tab=identity');
     await core.audit(req.user.id, 'user.update', u.tid, Object.assign({}, b, { was: { status: u.status, kyc_status: u.kyc_status } }));
   }));
 
@@ -770,6 +786,7 @@ function router(h) {
   r.post('/tickets', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const b = req.body; const uid = /^\d{1,9}$/.test(String(b.user)) ? +b.user : 0; const u = uid ? await db.one('SELECT id, email, first FROM users WHERE id=$1', [uid]) : null; if (!u) bad('Pick a trader.');
     const subj = typeof b.subject === 'string' ? clean(b.subject, 160) : ''; if (!subj) bad('Add a subject.'); const body = typeof b.body === 'string' ? clean(b.body, 5000) : ''; if (!body || new RegExp('^(hi|hello|hey|dear)(\\s+' + String(u.first || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')?\\s*[,!.:]?$', 'i').test(body)) bad('Write a message for the trader.');
     const cat = await require('./support').topic(b.category); if (!cat) bad('Pick a topic from the list.');
+    if (b.priority != null && b.priority !== '' && !['low', 'normal', 'high', 'urgent'].includes(b.priority)) bad('Pick a priority: low, normal, high or urgent.');
     const t = await db.tx(async (c) => { const x = await c.one("INSERT INTO tickets(user_id,subject,category,channel,status,priority,assignee) VALUES($1,$2,$3,'Email','pending',$4,$5) RETURNING id", [u.id, subj, cat, ['low', 'normal', 'high', 'urgent'].includes(b.priority) ? b.priority : 'normal', req.user.id]); const m = await c.one('INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,$2,true,$3) RETURNING id', [x.id, req.user.id, body]); x.nf = await require('./files').attach(c, req.user, x.id, m.id, require('./files').fileIds(b)); return x; });
     const fileTxt = t.nf ? `\n\nWe added ${t.nf === 1 ? 'a file' : t.nf + ' files'} to this ticket. Open it in your dashboard to see ${t.nf === 1 ? 'it' : 'them'}.` : '';
     await core.notify(null, u.id, 'Support: ' + subj, body.slice(0, 140), 'support?tkt=' + t.id); await require('./mail').send(u.email, `${subj} [#${t.id}]`, `${/^(hi|hello|hey|dear)\b/i.test(body) ? '' : `Hi ${u.first},\n\n`}${body}${fileTxt}\n\nReply from your dashboard: ${require('./auth').BASE()}/app#support?tkt=${t.id}`, 'ticket');
@@ -857,7 +874,7 @@ function router(h) {
     await require('./mail').sendT('reply', u.email, { first_name: u.first, ticket: t.id, subject: t.subject, agent: req.user.first, snippet: msgTxt.slice(0, 90), message: msgTxt, rate_line: rate ? SUP.RATE_LINE : '', url: `${require('./auth').BASE()}/app#support?tkt=${t.id}${rate ? '&rate=1' : ''}` }, { uid: t.user_id });
     await core.audit(req.user.id, 'ticket.reply', String(t.id), { solve: !!req.body.solve, files: nf || undefined });
   }));
-  r.post('/tickets/:id/status', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const st = ['open', 'pending', 'solved', 'hold'].includes(req.body.status) ? req.body.status : 'open'; const t = await db.one('SELECT * FROM tickets WHERE id=$1', [+req.params.id]); if (!t) bad('Ticket not found', 404); await db.q('UPDATE tickets SET status=$2, updated_at=now() WHERE id=$1', [t.id, st]); if (t.crisp_session) { if ((st === 'solved') !== (t.status === 'solved')) await require('./crisp').setState(t, st === 'solved'); } else if (st === 'solved' && t.status !== 'solved') await require('./support').onSolved(t); await core.audit(req.user.id, 'ticket.status', String(t.id), { status: st }); }));
+  r.post('/tickets/:id/status', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const st = req.body.status === undefined ? 'open' : req.body.status; if (!['open', 'pending', 'solved', 'hold'].includes(st)) bad('Pick a status: open, pending, solved or on hold.'); const t = await db.one('SELECT * FROM tickets WHERE id=$1', [+req.params.id]); if (!t) bad('Ticket not found', 404); await db.q('UPDATE tickets SET status=$2, updated_at=now() WHERE id=$1', [t.id, st]); if (t.crisp_session) { if ((st === 'solved') !== (t.status === 'solved')) await require('./crisp').setState(t, st === 'solved'); } else if (st === 'solved' && t.status !== 'solved') await require('./support').onSolved(t); await core.audit(req.user.id, 'ticket.status', String(t.id), { status: st }); }));
 
   r.put('/catalog', h(async (req) => {
     need(req.user);
@@ -900,9 +917,23 @@ function router(h) {
   // Copies the legal name, date of birth, country and ID type Sumsub verified onto the trader (for checks done before this was automatic)
   r.post('/users/:id/kyc-sync', h(async (req) => { need(req.user, 'support', 'risk'); const uid = parseInt(req.params.id, 10) || 0;
     const o = await require('./flows').kycSync(uid); await core.audit(req.user.id, 'user.kyc.sync', String(uid), { fields: Object.keys(o).filter((k) => o[k]) }); return o; }));
-  r.get('/users/:id/kyc-docs', h(async (req) => { need(req.user, 'support', 'risk'); const uid = parseInt(req.params.id, 10) || 0; const why = clean(req.query.reason, 120);
-    if (!why) bad('Give a reason for viewing the documents.'); const o = await require('./flows').kycDocs(uid);
+  r.get('/users/:id/kyc-docs', h(async (req) => { need(req.user, 'support', 'risk'); const uid = parseInt(req.params.id, 10) || 0; let why = clean(req.query.reason, 120);
+    if (!why) { if ((await privacyOf()).reason) bad('Give a reason for viewing the documents.'); why = 'No reason asked (Ask for a Reason is off)'; } const o = await require('./flows').kycDocs(uid);
     await core.audit(req.user.id, 'user.documents.view', String(uid), { reason: why, images: o.items.length }); return o; }));
+  // The hidden personal details (full date of birth, ID number ending, phone): Support, Risk and admins, with a reason, logged.
+  // auto: the profile asks on opening when an admin turned Hide Personal Details off (still logged, never in the board's data).
+  r.post('/users/:id/reveal', h(async (req) => { need(req.user, 'support', 'risk'); const uid = parseInt(req.params.id, 10) || 0; const P = await privacyOf(); const auto = req.body.auto === true;
+    if (auto && P.mask) bad('Personal details are hidden until asked. Use Show Full Details.', 403);
+    let why = clean(req.body.reason, 120); if (!why) { if (P.reason && !auto) bad('Pick a reason for seeing these details.'); why = auto ? 'Shown on opening the profile (Hide Personal Details is off)' : 'No reason asked (Ask for a Reason is off)'; }
+    const u = await db.one("SELECT id, tid, role, COALESCE(NULLIF(phone, ''), settings->'affApp'->>'phone') phone, kyc FROM users WHERE id=$1", [uid]); if (!u) bad('User not found', 404); if (u.role !== 'trader') need(req.user);
+    const k = u.kyc || {}; await core.audit(req.user.id, 'user.details.view', String(u.id), { reason: why, fields: ['dob', 'idLast4', 'phone'].filter((f) => (f === 'phone' ? u.phone : k[f])), from: clean(req.body.from, 20) || undefined, auto: auto || undefined });
+    return { dob: k.dob || '', idLast4: k.idLast4 || '', phone: u.phone || '' }; }));
+  // Profile > More Actions > Download All Data: admins only, with a reason, logged. The same file the trader gets from a privacy request.
+  r.post('/users/:id/export', async (req, res) => { try { need(req.user); const why = clean((req.body || {}).reason, 300); if (!why) bad('Say why you need this trader\'s data.'); const uid = parseInt(req.params.id, 10) || 0;
+    const u = await db.one('SELECT id, tid, role FROM users WHERE id=$1', [uid]); if (!u || u.role !== 'trader') bad('Trader not found', 404); const DX = require('./dataexport');
+    const buf = Buffer.from(JSON.stringify(await DX.build(db, u.id), null, 2), 'utf8'); await core.audit(req.user.id, 'user.export', String(u.id), { reason: why, size: buf.length });
+    DX.send(res, buf, `fundedsky-data-${u.tid || u.id}-${new Date().toISOString().slice(0, 10)}.json`); }
+  catch (e) { if (!e.status) console.error('user export', e.message); if (!res.headersSent) res.status(e.status || 500).set('Cache-Control', 'no-store').json({ error: e.status ? e.message : 'Something went wrong. Try again in a minute.' }); } });
   r.get('/users/:id/kyc-docs/:img', async (req, res) => { try { need(req.user, 'support', 'risk'); const uid = parseInt(req.params.id, 10) || 0;
     const f = await require('./flows').kycImage(uid, req.params.img, req.query.preview === '1');
     if (req.query.preview !== '1') await core.audit(req.user.id, 'user.documents.image', String(uid), { image: String(req.params.img) });
@@ -1029,12 +1060,12 @@ function router(h) {
     // An exact ID, trader ID or email match comes first, whatever the sort
     const exact = q ? `(u.id::text = $2 OR lower(u.tid) = $${v.length + 1}::text OR lower(u.email) = $${v.length + 1}::text) DESC, ` : '';
     const ids = (await db.all(`SELECT u.id FROM users u WHERE ${w.join(' AND ')} ORDER BY ${exact}${SORT[req.query.sort] || SORT.recent}, u.id DESC LIMIT ${lim} OFFSET ${off}`, q ? v.concat([q.toLowerCase()]) : v)).map((x) => x.id);
-    const rows = ids.length ? await db.all(`SELECT u.id, u.tid, u.email, u.first, u.last, u.country, u.phone, u.status, u.kyc_status, u.kyc, u.created_at, u.last_login,
+    const rows = ids.length ? await db.all(`SELECT u.id, u.tid, u.email, u.first, u.last, u.country, u.status, u.kyc_status, u.kyc, u.created_at, u.last_login,
       (SELECT count(*) FROM accounts a WHERE a.user_id=u.id)::int n_acc, (SELECT count(*) FROM accounts a WHERE a.user_id=u.id AND a.kind='funded')::int funded,
       (SELECT COALESCE(sum(total),0) FROM orders o WHERE o.user_id=u.id AND o.status='paid')::float spent, (SELECT COALESCE(sum(amount),0) FROM payouts p WHERE p.user_id=u.id AND p.status='paid')::float paid, (${U_RISK})::int risk
       FROM users u WHERE u.id = ANY($1::int[])`, [ids]) : [];
     const by = new Map(rows.map((x) => [x.id, x]));
-    return { total, offset: off, rows: ids.map((id) => by.get(id)).filter(Boolean).map((x) => ({ ...x, kyc: x.kyc && x.kyc.name ? { country: x.kyc.country, dob: x.kyc.dob, at: x.kyc.at } : null })) };
+    return { total, offset: off, rows: ids.map((id) => by.get(id)).filter(Boolean).map((x) => ({ ...x, kyc: x.kyc && x.kyc.name ? { country: x.kyc.country, dobYear: /^\d{4}/.test(x.kyc.dob || '') ? x.kyc.dob.slice(0, 4) : undefined, at: x.kyc.at } : null })) };
   }));
   // Users > Overview numbers, all counted in SQL
   r.get('/users/stats', h(async () => {
@@ -1073,10 +1104,13 @@ function router(h) {
     const tid = (await db.one('SELECT tid, verified FROM users WHERE id=$1', [id])) || {};
     const acts = await db.all(`SELECT a.created_at at, a.action, a.target, a.meta, s.first, s.last FROM audit a LEFT JOIN users s ON s.id=a.actor_id
       WHERE a.target=$1 OR (a.target=$2 AND (a.action LIKE 'user.%' OR a.action LIKE 'ui.user.%' OR a.action LIKE 'staff.%')) OR (a.target LIKE '%:' || $2 AND a.action LIKE 'approval.%') ORDER BY a.id DESC LIMIT 200`, [tid.tid || '', String(id)]);
-    return { notes: notes ? notes.v : [], sessions: sess, trades, emails: mails, points: pts, verified: !!tid.verified, audit: acts.map((a) => ({ at: a.at, by: a.first ? `${a.first} ${a.last || ''}`.trim() : (a.meta && a.meta.actor) || 'System', action: a.action, target: a.target, meta: a.meta || {} })) }; }));
-  // Events only the browser knows about (revealing hidden details, notes on the Risk board). They are stored as ui.<event>, always under the
-  // signed-in person, so they can never look like an action the server did.
-  const UI_EVENTS = /^(user\.(documents|details)\.view|risk\.[a-z_]{1,54})$/;
+    // Saved payout methods (labels are stored masked, like "Rise · qu•••@example.com") and the rails past payouts went out on
+    const pm = await db.all('SELECT rail, label, is_default def FROM payout_methods WHERE user_id=$1 ORDER BY is_default DESC, created_at DESC', [id]);
+    const used = await db.all("SELECT method, rail, max(COALESCE(paid_at, requested_at)) at FROM payouts WHERE user_id=$1 AND status IN ('paid','approved','requested') GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 5", [id]);
+    return { notes: notes ? notes.v : [], sessions: sess, trades, emails: mails, points: pts, verified: !!tid.verified, payMethods: pm, payUsed: used.map((x) => [x.method, x.rail].filter(Boolean).join(' · ')), audit: acts.map((a) => ({ at: a.at, by: a.first ? `${a.first} ${a.last || ''}`.trim() : (a.meta && a.meta.actor) || 'System', action: a.action, target: a.target, meta: a.meta || {} })) }; }));
+  // Events only the browser knows about (notes on the Risk board). They are stored as ui.<event>, always under the signed-in person,
+  // so they can never look like an action the server did. Seeing personal details, documents and exports are logged by their own routes.
+  const UI_EVENTS = /^risk\.[a-z_]{1,54}$/;
   r.post('/audit', h(async (req) => { const a = String(req.body.action || ''); if (!UI_EVENTS.test(a)) bad('Unknown event'); await core.audit(req.user.id, 'ui.' + a, clean(req.body.target, 200), { ui: true }); }));
   // Users > Privacy Requests: mark a request done. The queue entry, the request's ticket (a staff reply, then solved) and the trader's
   // notice change together. Export: the staff message says how the file reaches the trader, and the export email points to it.
@@ -1204,7 +1238,7 @@ function router(h) {
   r.post('/tickets/:id/note', h(async (req) => { const t = await ticketOf(req); const body = clean(req.body.body, 5000); const nf = Array.isArray(req.body.files) ? req.body.files.length : 0; if (!body && !nf) bad('Write a note first.');
     await db.tx(async (c) => { const m = await c.one('INSERT INTO ticket_msgs(ticket_id,author_id,staff,internal,body) VALUES($1,$2,true,true,$3) RETURNING id', [t.id, req.user.id, body]); await require('./files').attach(c, req.user, t.id, m.id, require('./files').fileIds(req.body)); });
     await core.audit(req.user.id, 'ticket.note', String(t.id), { files: nf || undefined }); }));
-  r.post('/tickets/:id/priority', h(async (req) => { const t = await ticketOf(req); const pr = ['low', 'normal', 'high', 'urgent'].includes(req.body.priority) ? req.body.priority : 'normal'; await db.q('UPDATE tickets SET priority=$2 WHERE id=$1', [t.id, pr]); await core.audit(req.user.id, 'ticket.priority', String(t.id), { priority: pr }); }));
+  r.post('/tickets/:id/priority', h(async (req) => { const t = await ticketOf(req); const pr = req.body.priority; if (!['low', 'normal', 'high', 'urgent'].includes(pr)) bad('Pick a priority: low, normal, high or urgent.'); await db.q('UPDATE tickets SET priority=$2 WHERE id=$1', [t.id, pr]); await core.audit(req.user.id, 'ticket.priority', String(t.id), { priority: pr }); }));
   // Breach reviews: one person proposes, a different person confirms; the trader hears the outcome
   const REVK = 'store.support.reviews'; const revs = async () => ((await db.one('SELECT v FROM kv WHERE k=$1', [REVK])) || { v: {} }).v || {};
   const saveRevs = (v) => db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [REVK, JSON.stringify(v)]);
@@ -1334,7 +1368,7 @@ function router(h) {
     await core.notify(null, uid, 'You have a new reward', lab === 'Issued by staff' ? 'A code was added to your account.' : lab, 'rewards'); await core.audit(req.user.id, 'coupon.issue', code, { user: uid, kind, pct: kind === 'discount' ? pctv : 0, label: lab, size }); return { code }; }));
   r.post('/staff/:id/role', h(async (req) => { need(req.user); const role = req.body.role; if (!['trader', 'admin', 'support', 'risk', 'finance'].includes(role)) bad('Unknown role'); if (+req.params.id === req.user.id) bad('You cannot change your own role.'); await db.q('UPDATE users SET role=$2 WHERE id=$1', [+req.params.id, role]); if (role === 'trader') await db.q('DELETE FROM sessions WHERE user_id=$1', [+req.params.id]); await core.audit(req.user.id, 'staff.role', String(req.params.id), { role }); }));
   r.post('/approvals/:key/:act', h(async (req) => { const all = await pendingAll(); const key = decodeURIComponent(req.params.key); const p = all[key]; if (!p) bad('This request was already handled.', 404);
-    if (req.params.act === 'reject') { if (p.by !== req.user.id) need(req.user); delete all[key]; await pendingSave(all); await core.audit(req.user.id, 'approval.reject', key, { desc: p.desc, first: p.byName }); return { ok: true }; }
+    if (req.params.act === 'reject') { if (p.by !== req.user.id && !canApprove(req.user, p)) bad('Your role cannot decline this.', 403); delete all[key]; await pendingSave(all); await core.audit(req.user.id, 'approval.reject', key, { desc: p.desc, first: p.byName }); return { ok: true }; }
     if (req.params.act !== 'approve') bad('Unknown request');
     // Nothing is saved here: the action itself checks the role, completes the request and takes it out of the queue
     if (p.by === req.user.id) bad('A different person must approve this.'); if (!canApprove(req.user, p)) bad('Your role cannot approve this.', 403);
@@ -1369,7 +1403,7 @@ function router(h) {
   r.get('/fraud', h(async (req) => { need(req.user, 'risk'); const [sess, methods, kyc] = await Promise.all([db.all('SELECT user_id, ip, ua, created_at FROM sessions'), db.all('SELECT user_id, label FROM payout_methods'), db.all("SELECT id, kyc FROM users WHERE kyc ? 'name'")]);
     const sha = (v) => require('crypto').createHash('sha256').update(String(v)).digest('hex');
     return { sess: sess.map((x) => ({ ...x, ki: x.ip ? sha('ip|' + x.ip) : null, kd: x.ip && x.ua ? sha('dev|' + x.ip + '|' + x.ua) : null })), methods: methods.map((m) => ({ ...m, k: sha('pm|' + String(m.label || '').trim().toLowerCase()) })),
-      kyc: kyc.map((u) => ({ id: u.id, name: u.kyc.name, dob: u.kyc.dob, idLast4: u.kyc.idLast4, kn: u.kyc.name && u.kyc.dob ? sha('doc|' + String(u.kyc.name).trim().toLowerCase() + '|' + u.kyc.dob) : null, kl: u.kyc.idLast4 ? sha('id|' + u.kyc.idLast4) : null })) }; }));
+      kyc: kyc.map((u) => ({ id: u.id, name: u.kyc.name, kn: u.kyc.name && u.kyc.dob ? sha('doc|' + String(u.kyc.name).trim().toLowerCase() + '|' + u.kyc.dob) : null, kl: u.kyc.idLast4 ? sha('id|' + u.kyc.idLast4) : null })) }; }));
   // ---- Exports ----
   // Accountant files. Dates are Eastern Time ("2026-11-25 20:32:53"), the month filter uses the date that matters for each file,
   // and the sales file only has orders that were paid (refunded ones stay, with their status and refund date).
