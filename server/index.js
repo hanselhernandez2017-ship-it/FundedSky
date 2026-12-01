@@ -246,7 +246,8 @@ T.post('/tickets', limit(5, 10 * 60000), h(async (req) => { // each new ticket s
   // The ticket and its first message are saved together, so a ticket can never exist without a message
   const t = await db.tx(async (c) => { const x = await c.one('INSERT INTO tickets(user_id,subject,category,channel) VALUES($1,$2,$3,$4) RETURNING id', [req.user.id, s, cat, 'Web']); const m = await c.one('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3) RETURNING id', [x.id, req.user.id, body]); await FILES.attach(c, req.user, x.id, m.id, FILES.fileIds(req.body)); return x; });
   const r = await SUP.onTraderMessage(t.id, body, { isNew: true }); const ss = await SUP.settings();
-  require('./mail').t('ticket', req.user.id, { ticket: t.id, subject: s, reply_time: r.afterHours ? SUP.ahReply(ss) : SUP.replyText(ss), url: require('./auth').BASE() + '/app#support?tkt=' + t.id });
+  // One email per new ticket: a breach dispute linked to a closed account already got the appeal email (support.onTraderMessage)
+  if (!r.review) require('./mail').t('ticket', req.user.id, { ticket: t.id, subject: s, reply_time: r.afterHours ? SUP.ahReply(ss) : SUP.replyText(ss), url: require('./auth').BASE() + '/app#support?tkt=' + t.id });
   I.alert('ticket', `:speech_balloon: New ticket #${t.id}${r.urgent ? ' (urgent)' : ''}: ${s}`);
   return { id: t.id };
 }));
@@ -264,19 +265,36 @@ T.post('/tickets/:id/rate', h(async (req) => {
   if (!good) { await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3)', [t.id, req.user.id, clean(req.body.body, 2000) || 'This is not solved yet.']); await db.q("UPDATE tickets SET status='open', updated_at=now() WHERE id=$1", [t.id]); }
   return { reopened: !good };
 }));
-// Privacy requests: a support ticket plus an entry in the Users board's Privacy Requests queue (answer within 30 days)
+// Privacy requests: a support ticket plus an entry in the Users board's Privacy Requests queue (answer within 30 days).
+// The ticket goes through the same steps as any new ticket (assignee, urgent words, after-hours reply, staff alert), and the trader
+// gets one acknowledgement: the deletion email for a deletion, the "we got your message" email for the others, plus a bell entry.
+const DR_KIND = {
+  delete: { type: 'Delete My Account', subj: 'Close My Account', body: 'Please close my FundedSky account and delete my personal data.', bell: 'We got your request to delete your account. We finish it within 30 days.' },
+  marketing: { type: 'Stop Marketing', subj: 'Stop Marketing Emails', body: 'Please stop all marketing emails.', bell: 'Marketing emails are off. Account emails, like receipts and security alerts, still reach you.' },
+  export: { type: 'Copy of My Data', subj: 'Data Export Request', body: 'Please send me a copy of my data.', bell: 'We got your request for a copy of your data. We send it within 30 days.' }
+};
 T.post('/privacy-request', h(async (req) => {
-  const type = req.body.type === 'delete' ? 'Delete My Account' : req.body.type === 'marketing' ? 'Stop Marketing' : 'Copy of My Data';
-  const all = ((await db.one("SELECT v FROM kv WHERE k='store.users.datareq'")) || {}).v || [];
-  if (all.some((x) => x.uid === req.user.id && x.type === type && x.st !== 'done')) bad('You already asked for this. We will email you within 30 days of your request.');
-  const subj = type === 'Delete My Account' ? 'Close My Account' : type === 'Stop Marketing' ? 'Stop Marketing Emails' : 'Data Export Request';
-  const t = await db.one("INSERT INTO tickets(user_id,subject,category,channel) VALUES($1,$2,'Account Changes','Web') RETURNING id", [req.user.id, subj]);
-  await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3)', [t.id, req.user.id, type === 'Delete My Account' ? 'Please close my FundedSky account and delete my personal data.' : type === 'Stop Marketing' ? 'Please stop all marketing emails.' : 'Please send me a copy of my data.']);
-  const id = 'DR-' + String(1000 + all.length + 1); all.unshift({ id, uid: req.user.id, type, at: new Date().toISOString(), st: 'open', note: '', ticket: t.id });
-  await db.q("INSERT INTO kv(k,v) VALUES('store.users.datareq',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(all)]);
-  if (type === 'Delete My Account') require('./mail').t('delreq', req.user.id, { url: require('./auth').BASE() + '/app#support?tkt=' + t.id });
-  if (type === 'Stop Marketing') await db.q("UPDATE users SET settings = settings || $2::jsonb WHERE id=$1", [req.user.id, JSON.stringify({ nMkt: false, nNews: false })]);
-  return { id, ticket: t.id };
+  const SUP = require('./support'); const K = DR_KIND[req.body.type === 'delete' ? 'delete' : req.body.type === 'marketing' ? 'marketing' : 'export'];
+  // The queue is one kv list: it is locked while the request is checked and added, so a double click cannot add two
+  const out = await db.tx(async (c) => {
+    await c.q("INSERT INTO kv(k,v) VALUES('store.users.datareq','[]'::jsonb) ON CONFLICT (k) DO NOTHING");
+    const all = ((await c.one("SELECT v FROM kv WHERE k='store.users.datareq' FOR UPDATE")) || {}).v || [];
+    if (all.some((x) => x.uid === req.user.id && x.type === K.type && x.st !== 'done')) bad('You already asked for this. We will email you within 30 days of your request.');
+    const t = await c.one("INSERT INTO tickets(user_id,subject,category,channel) VALUES($1,$2,'Account Changes','Web') RETURNING id", [req.user.id, K.subj]);
+    await c.q('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3)', [t.id, req.user.id, K.body]);
+    const id = 'DR-' + String(1000 + all.length + 1); all.unshift({ id, uid: req.user.id, type: K.type, at: new Date().toISOString(), st: 'open', note: '', ticket: t.id });
+    await c.q("UPDATE kv SET v=$1, updated_at=now() WHERE k='store.users.datareq'", [JSON.stringify(all)]);
+    if (K.type === 'Stop Marketing') await c.q('UPDATE users SET settings = settings || $2::jsonb WHERE id=$1', [req.user.id, JSON.stringify({ nMkt: false, nNews: false })]);
+    return { id, ticket: t.id };
+  });
+  const r = await SUP.onTraderMessage(out.ticket, K.body, { isNew: true });
+  const url = require('./auth').BASE() + '/app#support?tkt=' + out.ticket;
+  if (K.type === 'Delete My Account') require('./mail').t('delreq', req.user.id, { url });
+  else require('./mail').t('ticket', req.user.id, { ticket: out.ticket, subject: K.subj, reply_time: K.bell, url });
+  await core.notify(null, req.user.id, K.subj, K.bell, 'support?tkt=' + out.ticket);
+  I.alert('ticket', `:lock: New privacy request ${out.id} (#${out.ticket}${r.urgent ? ', urgent' : ''}): ${K.type}`);
+  await core.audit(req.user.id, 'privacy.request', out.id, { type: K.type, ticket: out.ticket });
+  return out;
 }));
 T.post('/articles/stat', limit(30, 60000), h(async (req) => { await require('./support').articleStat(req.body.t, req.body.kind, req.user.id); }));
 const SETTING_KEYS = ['nEmail', 'nSms', 'nPush', 'nNews', 'nMkt', 'nComp', 'mfaPay', 'certFull']; // certFull: full name on certificates (Settings › Privacy)

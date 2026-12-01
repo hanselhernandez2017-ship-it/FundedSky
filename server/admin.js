@@ -338,6 +338,8 @@ function router(h) {
     if (b.kyc_status === 'rejected' && kycNew) require('./mail').t('kycno', u.id, { reason: why || 'We could not match your details to a valid identity document.', url: require('./auth').BASE() + '/app#settings?tab=identity' });
     if (b.kyc_status === 'verified' && kycNew) await core.notify(null, u.id, 'Identity verified', 'You can now receive payouts.', 'settings?tab=identity');
     if (b.status === 'suspended' && u.status !== 'suspended') require('./mail').t('suspended', u.id, { account: 'Your FundedSky account' });
+    // The lock email promised to tell the trader when the review is done
+    if (b.status === 'active' && u.status === 'suspended') { await core.notify(null, u.id, 'Your account is unlocked', 'Our review is done. You can log in, buy accounts, ask for payouts and redeem credits again.', 'dashboard'); require('./mail').t('unlocked', u.id, { url: require('./auth').BASE() + '/app' }); }
     // A ban closes every open trading account and tells the trader, as the Ban drawer says
     if (b.status === 'banned' && u.status !== 'banned') { const shut = await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Account closed by FundedSky' WHERE user_id=$1 AND phase IN ('active','passed','review') RETURNING id", [u.id]); require('./mail').t('banned', u.id, { accounts: shut.length ? shut.map((x) => x.id).join(', ') : 'None open' }); }
     // The staff note for a lock or ban is written when it actually happens (after any second approval), never while it waits
@@ -536,8 +538,9 @@ function router(h) {
   r.post('/accounts/:id/:action', h(async (req) => {
     const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
     const act = req.params.action;
-    // Closing an account that is already closed would move its breach date and reason, so it is refused (before any approval is asked for)
-    if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(a.phase)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); } { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q(`UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2, sim = COALESCE(sim, '{}'::jsonb) || '{"staffClosed":true}' WHERE id=$1`, [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, clean(req.body.reason, 200) || 'Closed by risk review. Contact support with questions.', 'account?acct=' + id); }
+    // Closing an account that is already closed would move its breach date and reason, so it is refused (before any approval is asked for).
+    // The trader's bell and email (acctclosed) never show the staff reason: it can hold internal notes or Risk alert ids. It stays on the account and in the audit log.
+    if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(a.phase)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); } { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q(`UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2, sim = COALESCE(sim, '{}'::jsonb) || '{"staffClosed":true}' WHERE id=$1`, [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, 'Our risk team reviewed this account and closed it. Contact support with questions.', 'account?acct=' + id); require('./mail').t('acctclosed', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
     else if (act === 'reinstate') { need(req.user, 'risk'); if (a.phase !== 'breached') { await dropStale(req, 'reinstate:' + id, 'The account is no longer closed (breached).'); bad('Only a closed (breached) account can be reinstated.'); } { const w = await secondPerson(req, 'reinstate', id, { reason: clean(req.body.reason, 200) }, `Reinstate ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await reinstate(id); await db.q("UPDATE accounts SET sim = sim - 'staffClosed' WHERE id=$1", [id]); await core.notify(null, a.user_id, `${id} was reinstated`, 'Your account is active again at its balance from the start of the day it closed.', 'account?acct=' + id); require('./mail').t('reinstated', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
     // Pause and resume tell the trader in their dashboard bell (no email, no reason). A repeat (double click, a second tab) changes nothing and tells no one.
     // Only open accounts (active, in review, or passed and waiting for the agreement) can be paused or resumed. Payouts are only
@@ -752,9 +755,9 @@ function router(h) {
     await db.tx(async (c) => { const m = await c.one('INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,$2,true,$3) RETURNING id', [t.id, req.user.id, body]); await require('./files').attach(c, req.user, t.id, m.id, require('./files').fileIds(req.body)); });
     await db.q('UPDATE tickets SET status=$2, updated_at=now(), assignee=COALESCE(assignee,$3) WHERE id=$1', [t.id, req.body.solve ? 'solved' : 'pending', req.user.id]);
     const msgTxt = body || `We added ${nf === 1 ? 'a file' : nf + ' files'} to your ticket.`; await core.notify(null, t.user_id, 'Support replied: ' + t.subject, msgTxt.length > 140 ? msgTxt.slice(0, 139).replace(/\s+\S*$/, '') + '…' : msgTxt, 'support?tkt=' + t.id);
-    const u = await db.one('SELECT email, first FROM users WHERE id=$1', [t.user_id]);
-    await require('./mail').sendT('reply', u.email, { first_name: u.first, ticket: t.id, subject: t.subject, agent: req.user.first, snippet: msgTxt.slice(0, 90), message: msgTxt, url: `${require('./auth').BASE()}/app#support?tkt=${t.id}` }, { uid: t.user_id });
-    if (req.body.solve && t.status !== 'solved') await require('./support').onSolved(t);
+    const u = await db.one('SELECT email, first FROM users WHERE id=$1', [t.user_id]); const SUP = require('./support');
+    const rate = req.body.solve && t.status !== 'solved' ? await SUP.onSolved(t, { email: false }) : false;
+    await require('./mail').sendT('reply', u.email, { first_name: u.first, ticket: t.id, subject: t.subject, agent: req.user.first, snippet: msgTxt.slice(0, 90), message: msgTxt, rate_line: rate ? SUP.RATE_LINE : '', url: `${require('./auth').BASE()}/app#support?tkt=${t.id}${rate ? '&rate=1' : ''}` }, { uid: t.user_id });
     await core.audit(req.user.id, 'ticket.reply', String(t.id), { solve: !!req.body.solve, files: nf || undefined });
   }));
   r.post('/tickets/:id/status', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const st = ['open', 'pending', 'solved', 'hold'].includes(req.body.status) ? req.body.status : 'open'; const t = await db.one('SELECT * FROM tickets WHERE id=$1', [+req.params.id]); if (!t) bad('Ticket not found', 404); await db.q('UPDATE tickets SET status=$2, updated_at=now() WHERE id=$1', [t.id, st]); if (t.crisp_session) { if ((st === 'solved') !== (t.status === 'solved')) await require('./crisp').setState(t, st === 'solved'); } else if (st === 'solved' && t.status !== 'solved') await require('./support').onSolved(t); await core.audit(req.user.id, 'ticket.status', String(t.id), { status: st }); }));
@@ -893,7 +896,14 @@ function router(h) {
     const t = clean(b.title, 120); const body = clean(b.body, 1000); if (!t) bad('Add a title.');
     const r2 = await db.one(`WITH ins AS (INSERT INTO notifications(user_id,title,body,go,read) SELECT u.id,$1,$2,$3, COALESCE(u.settings->>'nPush','true')='false' FROM users u WHERE ${where} RETURNING 1) SELECT count(*)::int n FROM ins`, [t, body, clean(b.link, 60) || 'dashboard']);
     await core.audit(req.user.id, 'broadcast', b.audience, { t, n: r2.n }); return { n: r2.n }; }));
-  r.post('/users/:id/notify', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const t = clean(req.body.title, 120); const body = clean(req.body.body, 1000); if (!t) bad('Add a title.'); await core.notify(null, +req.params.id, t, body, clean(req.body.link, 60) || 'dashboard'); const uu = await db.one('SELECT email, first FROM users WHERE id=$1', [+req.params.id]); if (uu) await require('./mail').send(uu.email, t, `Hi ${uu.first},\n\n${body}\n\nFundedSky`, 'notice').catch(() => {}); await core.audit(req.user.id, 'user.notify', String(req.params.id), { t }); }));
+  // A one-way notice from a trader's profile: a bell entry, and the notice email through the gated send (mail.sendT), so it follows the
+  // trader's account-email switch, the Emails board's on/off and the suppression list. email says what happened to the email: sent, skipped or suppressed.
+  r.post('/users/:id/notify', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const t = clean(req.body.title, 120); const body = clean(req.body.body, 1000); if (!t) bad('Add a title.');
+    const uu = await db.one('SELECT id, email, first FROM users WHERE id=$1', [+req.params.id]); if (!uu) bad('User not found', 404); const go = clean(req.body.link, 60) || 'dashboard';
+    await core.notify(null, uu.id, t, body, go);
+    const oid = await require('./mail').sendT('notice', uu.email, { first_name: uu.first, title: t, message: body || t, snippet: (body || t).replace(/\s+/g, ' ').slice(0, 90), url: `${require('./auth').BASE()}/app#${go}` }, { uid: uu.id }).catch((e) => { console.error('notice', e.message); return null; });
+    const o = oid ? await db.one('SELECT status FROM outbox WHERE id=$1', [oid]) : null; const email = !o ? 'skipped' : o.status === 'suppressed' ? 'suppressed' : 'sent';
+    await core.audit(req.user.id, 'user.notify', String(uu.id), { t, email }); return { email }; }));
   // ---- Lists that work at any size: search, filter, sort and paging run in SQL over every trader, not over the rows the boards have loaded
   const likeQ = (q) => '%' + String(q).toLowerCase().replace(/[\\%_]/g, (c) => '\\' + c) + '%';
   const U_RISK = `LEAST(100, 8 + 4 * (SELECT count(*) FROM accounts a WHERE a.user_id=u.id AND a.phase='breached') + 8 * (SELECT count(*) FROM orders o WHERE o.user_id=u.id AND o.status='refunded')
@@ -959,6 +969,27 @@ function router(h) {
   // signed-in person, so they can never look like an action the server did.
   const UI_EVENTS = /^(user\.(documents|details)\.view|risk\.[a-z_]{1,54})$/;
   r.post('/audit', h(async (req) => { const a = String(req.body.action || ''); if (!UI_EVENTS.test(a)) bad('Unknown event'); await core.audit(req.user.id, 'ui.' + a, clean(req.body.target, 200), { ui: true }); }));
+  // Users > Privacy Requests: mark a request done. The queue entry, the request's ticket (a staff reply, then solved) and the trader's
+  // notice change together. Export: the staff message says how the file reaches the trader, and the export email points to it.
+  // Marketing: a bell entry (marketing was switched off when they asked). Delete: only after the personal data was deleted (admins), so nobody is told.
+  r.post('/datareq/:id/done', h(async (req) => { need(req.user, 'support', 'risk'); const id = clean(req.params.id, 20); const msg = clean((req.body || {}).msg, 1000);
+    const out = await db.tx(async (c) => {
+      const row = await c.one("SELECT v FROM kv WHERE k='store.users.datareq' FOR UPDATE"); const all = row && Array.isArray(row.v) ? row.v : [];
+      const i = all.findIndex((x) => x && x.id === id); if (i < 0) bad('Request not found', 404); const r0 = all[i]; if (r0.st === 'done') bad('This request is already done.');
+      if (r0.type === 'Delete My Account') { need(req.user); const du = await c.one('SELECT email FROM users WHERE id=$1', [r0.uid]); if (du && !/@deleted\.fundedsky\.invalid$/i.test(du.email)) bad('Delete the personal data first.'); }
+      if (r0.type === 'Copy of My Data' && !msg) bad('Tell the trader how they get the file.');
+      const reply = r0.type === 'Copy of My Data' ? msg : r0.type === 'Stop Marketing' ? (msg || 'Done: you are unsubscribed from all marketing emails. Account emails, like receipts and security alerts, still reach you.') : 'Your personal data was deleted. Records we must keep by law, like orders and payouts, are kept.';
+      all[i] = Object.assign({}, r0, { st: 'done', note: r0.type === 'Copy of My Data' ? 'Data copy sent.' : r0.type === 'Stop Marketing' ? 'Unsubscribed from all marketing.' : 'Personal data deleted. Legal records kept 5 years.', by: `${req.user.first} ${req.user.last}`.trim(), doneAt: new Date().toISOString() });
+      await c.q("UPDATE kv SET v=$1, updated_at=now() WHERE k='store.users.datareq'", [JSON.stringify(all)]);
+      const t = r0.ticket ? await c.one('SELECT id, status FROM tickets WHERE id=$1 AND user_id=$2 FOR UPDATE', [r0.ticket, r0.uid]) : null;
+      if (t) { await c.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,$2,true,$3)', [t.id, req.user.id, reply]); await c.q("UPDATE tickets SET status='solved', updated_at=now(), assignee=COALESCE(assignee,$2) WHERE id=$1", [t.id, req.user.id]); }
+      return { r: all[i], ticket: t && t.id }; });
+    const { r: dr, ticket } = out; const go = ticket ? 'support?tkt=' + ticket : 'support';
+    // a trader whose personal data was deleted meanwhile has no address left to write to
+    const gone = /@deleted\.fundedsky\.invalid$/i.test(((await db.one('SELECT email FROM users WHERE id=$1', [dr.uid])) || {}).email || '');
+    if (dr.type === 'Copy of My Data') { await core.notify(null, dr.uid, 'Your data export is ready', 'How to get it is on your support ticket.', go); if (!gone) require('./mail').t('export', dr.uid, { url: `${require('./auth').BASE()}/app#${go}` }); }
+    else if (dr.type === 'Stop Marketing') await core.notify(null, dr.uid, 'You are unsubscribed from marketing', 'Account emails, like receipts and security alerts, still reach you.', go);
+    await core.audit(req.user.id, 'privacy.done', dr.id, { type: dr.type, user: dr.uid, ticket }); return { ok: true, note: dr.note }; }));
   r.post('/users/:id/anonymize', h(async (req) => { need(req.user); const id = +req.params.id; const u = await db.one('SELECT * FROM users WHERE id=$1', [id]); if (!u) bad('User not found', 404); if (u.role !== 'trader') bad('Staff accounts cannot be deleted here.');
     await db.q("UPDATE users SET email=$2, first='Deleted', last='User', phone='', kyc='{}'::jsonb, status='banned', kyc_ref=NULL, tax_ref=NULL, mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, settings=settings - 'affWhere' - 'affAudience' - 'notes' - 'reviews' - 'src' - 'lsrc' WHERE id=$1", [id, 'deleted-' + id + '@deleted.fundedsky.invalid']);
     await db.q("UPDATE ticket_msgs SET body='[Deleted at the trader''s request]' WHERE author_id=$1", [id]); await db.q('DELETE FROM ticket_files WHERE owner_id=$1 OR ticket_id IN (SELECT id FROM tickets WHERE user_id=$1)', [id]); await db.q("UPDATE outbox SET to_email=$2 WHERE user_id=$1 OR lower(to_email)=lower($3)", [id, 'deleted-' + id + '@deleted.fundedsky.invalid', u.email]); await db.q('DELETE FROM sessions WHERE user_id=$1', [id]); await db.q('DELETE FROM payout_methods WHERE user_id=$1', [id]); await db.q('DELETE FROM kv WHERE k=$1', ['note.user.' + id]); await db.q('DELETE FROM kv WHERE k=$1', ['taxform.' + id]);
@@ -1054,7 +1085,7 @@ function router(h) {
     await db.q("UPDATE tickets SET status='solved', updated_at=now() WHERE id=$1", [t.id]);
     await core.notify(null, u.id, rv.decision === 'reinstated' ? `${rv.acct} was reinstated` : `Review of ${rv.acct} finished`, msg.slice(0, 140), 'support?tkt=' + t.id);
     await require('./mail').sendT('appealdec', u.email, { first_name: u.first, decision_short: rv.decision === 'reinstated' ? `${rv.acct} is open again.` : 'The closure stands.', decision: msg, url: `${require('./auth').BASE()}/app#support?tkt=${t.id}` }, { uid: u.id });
-    await require('./support').onSolved(t);
+    await require('./support').onSolved(t, { email: false });
     await core.audit(req.user.id, 'review.confirm', k, { decision: rv.decision }); return v[k]; }));
   r.post('/reviews/:tid/back', h(async (req) => { need(req.user, 'risk'); await revTicket(req.params.tid); const k = 'BR-' + (+req.params.tid); const v = await revs(); if (v[k] && ['upheld', 'reinstated'].includes(v[k].st)) bad('This review is already decided.'); delete v[k]; await saveRevs(v);
     await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,internal,body) VALUES($1,$2,true,true,$3)', [+req.params.tid, req.user.id, `${req.user.first} sent the review back for another look.`]); await core.audit(req.user.id, 'review.back', k, {}); }));

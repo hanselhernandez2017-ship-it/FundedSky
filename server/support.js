@@ -79,9 +79,12 @@ async function onTraderMessage(ticketId, text, { isNew, chat } = {}) {
   return out;
 }
 
-// Ask for a rating when a ticket is solved
-async function onSolved(t) { await db.q('UPDATE tickets SET rating=NULL, rated_at=NULL WHERE id=$1', [t.id]); const s = await settings(); if (s.csat === false) return false;
-  require('./mail').t('closed', t.user_id, { ticket: t.id, subject: t.subject, url: `${require('./auth').BASE()}/app#support?tkt=${t.id}&rate=1` }); return true; }
+// Ask for a rating when a ticket is solved. Returns whether ratings are on. opt.email false: the caller's own email for this
+// event (a reply sent with Send and Solve, an appeal decision) already went out or carries the rating ask, so no "closed" email.
+async function onSolved(t, opt = {}) { await db.q('UPDATE tickets SET rating=NULL, rated_at=NULL WHERE id=$1', [t.id]); const s = await settings(); if (s.csat === false) return false;
+  if (opt.email !== false) require('./mail').t('closed', t.user_id, { ticket: t.id, subject: t.subject, url: `${require('./auth').BASE()}/app#support?tkt=${t.id}&rate=1` }); return true; }
+// The line a Send and Solve reply email adds when ratings are on (its button opens the rating)
+const RATE_LINE = "We marked this ticket as solved. Was it? Open the conversation to rate our answer. If it isn't solved, reply and we'll reopen it.";
 
 // Close tickets waiting on the trader past the setting
 async function autoClose() { const s = await settings(); const days = parseInt(s.autoClose, 10) || 3;
@@ -110,4 +113,4 @@ async function fixEmptyTickets() { const r = await db.q("INSERT INTO ticket_msgs
 // Refund limit for a staff member from the Team tab
 async function refundLimit(user) { const a = (await kv('store.support.agents')) || {}; const x = a[user.id]; if (x && x.limit != null) return +x.limit; return user.role === 'admin' ? 500 : user.role === 'risk' ? 0 : 150; }
 
-module.exports = { ahReply, nextOpenText, settings, publicInfo, onTraderMessage, onSolved, autoClose, articleStat, topic, fixEmptyTickets, refundLimit, isOpenNow, hoursText, replyText, catKey, setKv };
+module.exports = { ahReply, nextOpenText, settings, publicInfo, onTraderMessage, onSolved, RATE_LINE, autoClose, articleStat, topic, fixEmptyTickets, refundLimit, isOpenNow, hoursText, replyText, catKey, setKv };
