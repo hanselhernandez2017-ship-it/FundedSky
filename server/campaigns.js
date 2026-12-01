@@ -74,7 +74,7 @@ async function promoLive(code, when, opt = {}) {
   if (opt.used && Number(p.total) > 0) { const n = (await db.one("SELECT count(*)::int n FROM orders WHERE upper(promo)=$1 AND status='paid'", [String(p.code).toUpperCase()])).n; if (n >= Number(p.total)) return { ok: false, why: `The promo ${code} has been fully used.`, p }; }
   return { ok: true, p };
 }
-const pctOf = (p) => (p ? (p.vtype && p.vtype !== 'percent' ? '' : String(p.value != null ? p.value : p.pct || '') + '%') : '');
+const pctOf = (p) => (p ? (p.vtype && p.vtype !== 'percent' ? '' : ((v) => (v === '' ? '' : v + '%'))(String(p.value != null ? p.value : p.pct != null ? p.pct : ''))) : '');
 
 // ---------- checking what staff or an import file send ----------
 const TXT = (v, n) => clean(typeof v === 'string' || typeof v === 'number' ? v : '', n);
@@ -130,16 +130,17 @@ async function counts() { await require('./maillist').init(); const out = {}; fo
 
 // ---------- the email ----------
 const paras = (t) => String(t || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
-// The campaign as an email design for mail.render: the News header, the intro as paragraphs, the offer block, the button, small print
+// The campaign as an email design for mail.render (the Night sale layout: the promo's percent, the offer block as a coupon with the
+// promo's dates), the intro as paragraphs, the button, small print
 function design(c) {
   const b = c.body || {}; const o = b.offer || {}; const cta = b.cta || {};
-  return { id: 'campaign', mk: 1, ld: 1, flow: 'marketing', fr: 'hello', s: c.subject || '', p: c.preheader || '', h: b.headline || '', b: paras(b.intro),
+  return { id: 'campaign', mk: 1, ld: 1, flow: 'marketing', fr: 'hello', s: c.subject || '', p: c.preheader || '', e: c.promo ? '{sale_name}' : 'News', h: b.headline || '', b: paras(b.intro),
     ob: o.title || o.text || c.promo ? [o.title || '', o.text || '', c.promo ? '{code}' : ''] : null, cta: cta.label && cta.url ? cta.label : '', n2: b.fine || '' };
 }
 const absUrl = (u) => (!u ? '' : /^\//.test(u) ? require('./auth').BASE() + u : u);
 async function varsFor(c, who, promo, preview) {
   const base = require('./auth').BASE();
-  const v = { first_name: safeName(who.first) || 'there', code: c.promo || '', pct: pctOf(promo), url: absUrl(((c.body || {}).cta || {}).url) || base + '/' };
+  const v = Object.assign({ first_name: safeName(who.first) || 'there', code: c.promo || '', pct: pctOf(promo), sale_name: c.promo ? (promo && promo.name) || c.promo : '', url: absUrl(((c.body || {}).cta || {}).url) || base + '/' }, require('./fills').saleDates(promo));
   // the preview on the board gets a dead link: clicking it there must not unsubscribe the staff member
   if (preview) { v.unsub = '#'; v.prefs = '#'; } else if (who.uid) { v.unsub = await require('./mail').unsubLink(who.uid); v.prefs = base + '/app#settings?tab=notif'; }
   else if (who.nid) v.unsub = await require('./maillist').unsubLink(who.nid);

@@ -76,7 +76,7 @@ async function ingestTrade(c, a, t, day) {
       M.t('dailywarn', a.user_id, { account: a.id, lost: m(lost), limit: m(r.dll), left: m(r.dll - lost), url });
       await core.notify(c, a.user_id, `${a.id} is at ${Math.round(lost / r.dll * 100)}% of today's loss limit`, `Another ${m(r.dll - lost)} loss ${r.dllMode === 'breach' ? 'fails the account.' : 'pauses trading until the day resets at 6:00 PM ET.'}`, 'account?acct=' + a.id); }
     const room = Number(na.balance) + held - Number(a.floor); if (r.maxLoss && room > 0 && room <= 0.2 * r.maxLoss && await once('ddwarn:' + a.id + ':' + day)) {
-      M.t('ddwarn', a.user_id, { account: a.id, left: m(room), floor: m(a.floor), balance: m(na.balance), url }); }
+      M.t('ddwarn', a.user_id, { account: a.id, left: m(room), floor: m(a.floor), balance: m(na.balance), dd_used: m(r.maxLoss - room), dd_limit: m(r.maxLoss), url }); }
   }
   return na;
 }

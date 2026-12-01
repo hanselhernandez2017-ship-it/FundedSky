@@ -29,12 +29,15 @@ function salePromo(cat, now = new Date()) {
   const L = (cat.promos || []).filter((p) => p && p.code && p.active !== false && Number(p.pct) > 0 && !(Number(p.total) === 1) && (!p.ends || p.ends >= day));
   return L.find((p) => !p.starts || p.starts <= day) || L.sort((a, b) => String(a.starts).localeCompare(String(b.starts)))[0] || null;
 }
+// A promo's first and last day as "Dec 18" (New York), for the sale's dates in emails; '' when the promo has no such day
+const promoDay = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? fmtDay(new Date(d + 'T17:00:00Z')) : '');
+const saleDates = (p) => ({ sale_from: promoDay(p && (p.starts || p.start)), sale_to: promoDay(p && (p.ends || p.end)) });
 function saleVars(cat, p) {
   if (!p) return null;
   // the plans and noun follow the shared rule (web/runtime/plantext.js): "Essential and Prime evaluations"; an empty list is every plan on sale
   const PT = require('../web/runtime/plantext.js'); const what = `${PT.text(cat.plans, p.plans)} ${PT.noun(cat.plans, p.plans).toLowerCase()}`;
   const ends = p.ends ? fmtDay(new Date(p.ends + 'T17:00:00Z')) : '';
-  return { sale_name: p.name || p.code, pct: Number(p.pct) + '%', code: String(p.code).toUpperCase(), sale_what: what, sale_on: `${what}, every size`, sale_until: ends ? `, through ${ends}` : '' };
+  return { sale_name: p.name || p.code, pct: Number(p.pct) + '%', code: String(p.code).toUpperCase(), sale_what: what, sale_on: `${what}, every size`, sale_until: ends ? `, through ${ends}` : '', ...saleDates(p) };
 }
 // The "agreement" email quotes the funded account the evaluation opens (core.agreementReady): the preview uses the same live rules
 function agreementVars(cat, a) {
@@ -51,4 +54,4 @@ async function samples() {
   const lim = R.rulesFor(cat, { plan: p0.id, size: z, kind: 'evaluation' }).inactivity || 30; const lv = await loginVars('Tradovate');
   return { ready: lv, funded: lv, passed: passVars(core.feesOf(cat, { plan: p0.id, size: z }).activation), firstday: newsVars(cat, p0.id, z), inactive1: idleVars(lim, lim - 7), inactive2: Object.assign({ account: 'FS-50K-10432' }, idleVars(lim, lim - 3)), sale: saleVars(cat, salePromo(cat)) || {}, agreement: Object.assign({ account: 'FS-' + Math.round(z / 1000) + 'K-10432' }, agreementVars(cat, { plan: p0.id, size: z, addons: [] })) };
 }
-module.exports = { passVars, agreementVars, samples, platLive, loginVars, newsVars, idleVars, salePromo, saleVars, dayWord };
+module.exports = { passVars, agreementVars, samples, platLive, loginVars, newsVars, idleVars, salePromo, saleVars, saleDates, dayWord };

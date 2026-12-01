@@ -8,7 +8,8 @@ fs.mkdirSync(path.join(DIST, 'static'), { recursive: true }); fs.mkdirSync(path.
 fs.copyFileSync(require.resolve('morphdom/dist/morphdom-umd.min.js'), path.join(DIST, 'static', 'morphdom.js'));
 fs.copyFileSync(path.join(RT, 'dc.js'), path.join(DIST, 'static', 'dc.js'));
 for (const f of fs.readdirSync(RT)) if (/\.(js|css|svg|png|ico|woff2)$/.test(f) && f !== 'dc.js') fs.copyFileSync(path.join(RT, f), path.join(DIST, 'static', f));
-// the email headers (web/runtime/mail, one per kind of email; emails load them from /static/mail/)
+// the old email header images (web/runtime/mail). New emails no longer use them, but emails already sent load them from
+// /static/mail/, so they stay served.
 fs.mkdirSync(path.join(DIST, 'static', 'mail'), { recursive: true }); for (const f of fs.readdirSync(path.join(RT, 'mail'))) if (/\.jpg$/.test(f)) fs.copyFileSync(path.join(RT, 'mail', f), path.join(DIST, 'static', 'mail', f));
 // the home page's product screenshots (web/runtime/lp, a dark and a light version of each)
 fs.mkdirSync(path.join(DIST, 'static', 'lp2'), { recursive: true }); for (const f of fs.readdirSync(path.join(RT, 'lp2'))) if (/\.(webp|mp4)$/.test(f)) fs.copyFileSync(path.join(RT, 'lp2', f), path.join(DIST, 'static', 'lp2', f));
