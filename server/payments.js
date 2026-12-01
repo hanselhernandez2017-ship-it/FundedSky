@@ -598,11 +598,46 @@ async function confirmoHook(req, res) {
   if (o && ['expired', 'error', 'blocked'].includes(inv.status) && o.status === 'pending') await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ cryptoStatus: inv.status })]);
   await hookLog('confirmo', inv.status, true, inv.reference || inv.id); res.json({ ok: true });
 }
+// A dispute was saved as kv dispute.<id> on a paid order: the order is marked (meta.chargeback 'open', which stops refunds and payouts,
+// payments.refundPreview and rules.cbFor), and with Disputes > Settings the trader's accounts are paused and the trader is told.
+// Used by staff logging a chargeback (admin.js POST /disputes) and by the processor webhook (recordDispute).
+async function disputeOpened(o, id) {
+  await db.q("UPDATE orders SET meta = meta || jsonb_build_object('chargeback','open','dispute',$2::text) WHERE id=$1", [o.id, id]);
+  // Disputes > Settings: pause the trader's accounts until the dispute ends
+  const ds = ((await db.one("SELECT v FROM kv WHERE k='store.disputes.settings'")) || {}).v || {};
+  if (ds.cbPause !== false) { const ids = (await db.all("UPDATE accounts SET sim = sim || jsonb_build_object('paused', true, 'pausedFor', $2::text) WHERE user_id=$1 AND phase IN ('active','passed','review') AND (sim->>'paused') IS NULL RETURNING id", [o.user_id, id])).map((x) => x.id);
+    await db.q("UPDATE kv SET v = v || jsonb_build_object('paused', $2::jsonb) WHERE k=$1", ['dispute.' + id, JSON.stringify(ids)]);
+    if (ids.length) await core.notify(null, o.user_id, 'Your accounts are paused', `Your bank told us the payment for order ${o.code} was disputed. Trading and payouts on ${ids.join(', ')} are paused while it is reviewed. Contact support if this was a mistake.`, 'accounts'); }
+  if (ds.cbEmail) { const u = await db.one('SELECT email, first FROM users WHERE id=$1', [o.user_id]); if (u) require('./mail').send(u.email, 'About a payment dispute on your FundedSky order', `Hi ${u.first},\n\nYour bank told us you disputed the payment for order ${o.code}. While the dispute is reviewed, your accounts are paused.\n\nIf this was a mistake, ask your bank to cancel the dispute and reply to this email so we can help.\n\nFundedSky`, 'notice').catch(() => {}); }
+}
+
 async function recordDispute(provider, ref, amount, reason, id) {
   const o = await db.one('SELECT * FROM orders WHERE provider_ref=$1 OR provider_ref LIKE $2', [ref, '%' + ref]);
-  await db.q("INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2", ['dispute.' + id, JSON.stringify({ id, provider, order: o ? o.code : null, user: o ? o.user_id : null, amount, reason, status: 'open', opened: new Date().toISOString() })]);
+  // A chargeback on an order whose money already went back (a refund, or a refund after a payment review) is still recorded, since the
+  // bank opened it, but flagged: staff contest it with the refund proof, closing it settles nothing again (admin.js PUT /disputes),
+  // and the Ledger leaves its amount out so the money is not counted twice (only the dispute fee is real)
+  const refundedAt = o && (o.status === 'refunded' ? o.refunded_at || new Date() : o.meta && o.meta.reviewed && o.meta.reviewed.action === 'refund' ? o.meta.reviewed.at || new Date() : null);
+  const v = { id, provider, order: o ? o.code : null, user: o ? o.user_id : null, amount, reason, status: 'open', opened: new Date().toISOString() };
+  if (refundedAt) Object.assign(v, { afterRefund: true, refundedAt: new Date(refundedAt).toISOString() });
   const du = o ? await db.one('SELECT tid, email FROM users WHERE id=$1', [o.user_id]) : null;
-  I.alert('dispute', `:rotating_light: Chargeback opened: ${o ? o.code : ref} for $${amount} (${reason})`, { dispute: id, provider, providerRef: ref, order: o ? o.code : null, amount: Number(amount), currency: 'USD', reason: reason || null, status: 'open', user: du ? { id: du.tid, email: du.email } : null });
+  // Staff may have logged this chargeback by hand before the processor's event came in: the processor's id is added to that dispute
+  // instead of opening a second one (which would count the money and the fee twice). Done once; a repeat finds processorId and stops.
+  if (await db.one("SELECT 1 FROM kv WHERE k LIKE 'dispute.%' AND v->>'processorId'=$1", [String(id)])) return;
+  if (o && o.status === 'paid' && o.meta && o.meta.dispute && o.meta.dispute !== id) {
+    const linked = await db.one("UPDATE kv SET v = v || jsonb_build_object('processorId', $2::text, 'processorReason', $3::text) WHERE k=$1 AND v->>'status' <> 'won' AND NOT (v ? 'processorId') RETURNING k", ['dispute.' + o.meta.dispute, String(id), String(reason || '')]);
+    if (linked) { await core.audit(null, 'dispute.linked', o.meta.dispute, { order: o.code, provider, processorId: id, amount: Number(amount) }); I.alert('dispute', `:rotating_light: Chargeback confirmed by ${provider}: ${o.code} for $${amount} (${reason}), already logged as ${o.meta.dispute}`, { dispute: o.meta.dispute, provider, providerRef: ref, order: o.code, amount: Number(amount), currency: 'USD', reason: reason || null, status: 'open', user: du ? { id: du.tid, email: du.email } : null }); return; }
+  }
+  // the same webhook sent again keeps the dispute as staff left it (status, evidence) and raises no second alert
+  const isNew = await db.one('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO NOTHING RETURNING k', ['dispute.' + id, JSON.stringify(v)]);
+  if (!isNew) return;
+  // on a paid order the chargeback has the same effects as one staff log: order marked, refunds and payouts stopped, accounts paused, trader told
+  if (o && o.status === 'paid') { await disputeOpened(o, id); await core.audit(null, 'dispute.open', id, { order: o.code, provider, via: 'webhook' }); }
+  if (refundedAt) {
+    await db.q("UPDATE orders SET meta = meta || jsonb_build_object('disputeAfterRefund', $2::text) WHERE id=$1", [o.id, id]);
+    await core.audit(null, 'dispute.after_refund', id, { order: o.code, provider, amount: Number(amount), reason: reason || null, refundedAt: v.refundedAt });
+  }
+  const txt = refundedAt ? `:warning: Chargeback on an already-refunded order: ${o.code} for $${amount} (${reason}). Contest it with the refund proof; nothing else changes.` : `:rotating_light: Chargeback opened: ${o ? o.code : ref} for $${amount} (${reason})`;
+  I.alert('dispute', txt, { dispute: id, provider, providerRef: ref, order: o ? o.code : null, amount: Number(amount), currency: 'USD', reason: reason || null, status: 'open', afterRefund: !!refundedAt, user: du ? { id: du.tid, email: du.email } : null });
 }
 
 // What a refund of this order would do, for the Finance drawer and for the checks in refund()
@@ -622,9 +657,8 @@ async function refundPreview(code) {
     out.reset = a ? { id: a.id, phase: a.phase, trades: await n(a.id) } : null;
     if (out.reset && out.reset.trades > 0) { out.needConfirm = true; out.warn.push(`The reset was already used: ${a.id} has ${out.reset.trades} ${out.reset.trades === 1 ? 'trade' : 'trades'} since it. The account stays open and keeps its fresh balance.`); }
   } else {
-    // Accounts this order opened, and the funded accounts that grew out of them
-    const bought = [].concat((o.meta && o.meta.accounts) || [], o.meta && o.meta.account ? [o.meta.account] : []);
-    const rows = bought.length ? await db.all("SELECT id, kind, phase FROM accounts WHERE user_id=$2 AND (id = ANY($1) OR parent_id = ANY($1)) AND phase IN ('active','passed','review') ORDER BY created_at", [bought, o.user_id]) : [];
+    // Accounts this order opened (meta or accounts.order_id), and the funded accounts that grew out of them (core.accountsForOrder)
+    const rows = (await core.accountsForOrder(o)).filter((a) => ['active', 'passed', 'review'].includes(a.phase));
     for (const a of rows) out.accounts.push({ id: a.id, funded: a.kind === 'funded', phase: a.phase, trades: await n(a.id) });
     out.payouts = out.accounts.length ? (await db.all('SELECT code, account_id, amount::float amount FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [out.accounts.map((x) => x.id), core.OPEN_PAY])).map((x) => ({ code: x.code, account: x.account_id, amount: x.amount })) : [];
     const traded = out.accounts.filter((x) => x.trades > 0);
@@ -792,4 +826,4 @@ ${neg.length ? `<tr class="sum"><td>Subtotal</td><td class="am">${m(sub)}</td></
 </main></div></body></html>`;
 }
 
-module.exports = { testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid };
+module.exports = { testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid };

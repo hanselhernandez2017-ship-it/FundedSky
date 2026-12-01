@@ -228,10 +228,15 @@ async function payAll(actor, core, dry) {
   for (const x of L) { const f = figures(x, await tierOf(x, T, os), os, st, pays); if (!(f.owed > 0)) continue; const code = up(x.code);
     if (f.owed < min) { skipped.push({ user: x.user, code, amount: f.owed, why: 'Below the minimum payout' }); continue; }
     const u = await db.one('SELECT tax_status FROM users WHERE id=$1', [x.user]); if (taxOn && (!u || u.tax_status !== 'on_file')) { skipped.push({ user: x.user, code, amount: f.owed, why: 'Tax form missing' }); continue; }
-    const m = await db.one('SELECT rail, label FROM payout_methods WHERE user_id=$1 ORDER BY is_default DESC, id LIMIT 1', [x.user]); if (!m) { skipped.push({ user: x.user, code, amount: f.owed, why: 'No payout method on file' }); continue; }
+    // the default method first, else another of the affiliate's own: never one still in its 48-hour safety hold or on a rail Finance switched off (core.payoutMethodBlock, as for trader payouts)
+    const ms = await db.all('SELECT rail, label, unlock_at FROM payout_methods WHERE user_id=$1 ORDER BY is_default DESC, id', [x.user]); let m = null; let why = 'No payout method on file';
+    for (const c of ms) { const b = await core.payoutMethodBlock(c); if (!b) { m = c; break; } if (c === ms[0]) why = b; }
+    if (!m) { skipped.push({ user: x.user, code, amount: f.owed, why }); continue; }
     const p = { id: 'AC-' + Date.now().toString(36).toUpperCase() + '-' + x.user, user: x.user, code, amount: f.owed, at: now, ref: 'Monthly commission', method: m.label, rail: m.rail, by: actor ? `${actor.first || ''} ${actor.last || ''}`.trim() : '', byId: actor ? actor.id : null }; pays.push(p); paid.push(p); }
   if (paid.length && !dry) { await putKv('store.affiliate.payments', pays);
     for (const p of paid) { await core.notify(null, p.user, `${money2(p.amount)} commission sent`, `Paid to ${p.method}. It can take a few business days to arrive.`, 'affiliates'); require('./mail').t('affpaid', p.user, { amount: money2(p.amount), method: p.method, url: require('./auth').BASE() + '/app#affiliates' }); await core.audit(actor && actor.id, 'affiliate.payout', p.id, { user: p.user, code: p.code, amount: p.amount, method: p.method }); } }
+  // the run itself is kept too, with who was skipped and why (a held or switched-off payout method, no tax form), for "why wasn't I paid"
+  if (!dry) await core.audit(actor && actor.id, 'affiliate.payall', new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), { paid: paid.length, total: r2(paid.reduce((s, p) => s + p.amount, 0)), skipped: skipped.slice(0, 200).map((k) => ({ user: k.user, code: k.code, amount: k.amount, why: k.why })) });
   return { paid, skipped, total: r2(paid.reduce((s, p) => s + p.amount, 0)) };
 }
 module.exports = { tiers, settings, list, byUser, any, byCode, tierOf, summary, board, orders, up, codeTaken, freeCode, seenDevice, selfSignals, onPaid, onRefund, checkRefundRate, saveList, apply, payAll, REAPPLY_DAYS };

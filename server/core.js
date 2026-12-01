@@ -361,6 +361,28 @@ async function signAgreement(userId, accountId) {
 
 // Payouts that still hold their gross out of the balance: in review, ready to send, or sent back by the provider
 const OPEN_PAY = ['requested', 'approved', 'failed'];
+
+// Why money cannot go to this payout method right now, or '' when it can: a method in its 48-hour safety hold, a rail Finance
+// no longer offers (Finance > Payout Rails, kv store.finance.rails) or USDC with crypto payouts switched off (settings.flags).
+async function payoutMethodBlock(m, c) {
+  const q = c || db;
+  if (!m) return 'No payout method on file';
+  if (new Date(m.unlock_at) > new Date()) return 'Payout method still in its 48-hour safety hold';
+  const off = ((await q.one("SELECT v FROM kv WHERE k='store.finance.rails'")) || {}).v || {};
+  if (off[String(m.rail || '').toLowerCase()] === false) return `${m.rail} payouts are switched off`;
+  if (/usdc/i.test(m.rail) && (((await q.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}).cryptoPayouts === false) return 'USDC payouts are switched off';
+  return '';
+}
+
+// Every account an order paid for, wherever the link is kept: the ids in meta.accounts / meta.account, accounts that carry the
+// order in accounts.order_id, and the funded accounts that grew out of any of those (parent_id). Refunds and chargebacks both use it.
+async function accountsForOrder(o, c) {
+  const q = c || db;
+  if (!o) return [];
+  const bought = [].concat((o.meta && o.meta.accounts) || [], o.meta && o.meta.account ? [o.meta.account] : []).map(String);
+  return q.all(`SELECT id, kind, phase FROM accounts WHERE user_id=$3 AND (id = ANY($1) OR parent_id = ANY($1) OR order_id=$2
+    OR parent_id IN (SELECT id FROM accounts WHERE order_id=$2 AND user_id=$3)) ORDER BY created_at`, [bought, o.id, o.user_id]);
+}
 const kvv = async (c, k) => ((await c.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v;
 // Why money cannot move on this account now: a dispute, a lost chargeback, a pause, or the account is closed
 async function payStop(c, a) {
@@ -409,21 +431,25 @@ async function requestPayout(userId, accountId, amount, methodId) {
     if (!qd.ok) bad(qd.reasons[0]);
     const given = amount != null && amount !== '';
     if (given && !Number.isFinite(Number(amount))) bad('Enter the amount as a number.');
+    // payouts are whole dollars: a fractional amount is refused rather than rounded down without saying so
+    if (given && !Number.isInteger(Number(amount))) bad('Enter a whole dollar amount.');
     const net = Math.floor(given ? Number(amount) : qd.max);
     if (net < qd.payoutMin) bad(`The minimum payout is $${qd.payoutMin}.`);
     if (net > qd.max) bad(`The most you can request right now is ${money(qd.max)}.`);
-    const m = await c.one('SELECT * FROM payout_methods WHERE id=$1 AND user_id=$2', [methodId, userId]);
-    if (!m) bad('Add a payout method first.');
+    const m = Number.isInteger(methodId) ? await c.one('SELECT * FROM payout_methods WHERE id=$1 AND user_id=$2', [methodId, userId]) : null;
+    // a method id that is not one of this trader's is "not found"; "add one first" only when the trader has none at all
+    if (!m) bad((await c.one('SELECT 1 FROM payout_methods WHERE user_id=$1 LIMIT 1', [userId])) ? 'Payout method not found.' : 'Add a payout method first.');
     if (new Date(m.unlock_at) > new Date()) bad('This payout method is still in its 48-hour safety hold.');
     if (/usdc/i.test(m.rail) && (((await c.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}).cryptoPayouts === false) bad('USDC payouts are switched off right now. Pick another payout method.');
     const gross = round2(net / (qd.split / 100));
-    const code = 'PO-' + (await c.one("SELECT nextval('seq_payout') n")).n;
     // a payout can only be requested once the email and the identity are verified, so nothing waits in review for them (checked last, after the eligibility rules)
     const who = await c.one('SELECT verified, kyc_status FROM users WHERE id=$1', [userId]);
     if (!who || !who.verified) bad('Verify your email address before requesting a payout. Check your inbox or send a new link from Settings.', 403);
     if (who.kyc_status !== 'verified') bad(who.kyc_status === 'submitted' ? 'Your identity check is in review. You can request a payout once it is approved.' : 'Verify your identity before requesting a payout.', 403);
     // with the tax form provider connected, a W-9 or W-8BEN must be on file first (the same hold staff approval applies, flows.taxRequired)
     if (await require('./flows').taxRequired()) { const tx = await c.one('SELECT tax_status FROM users WHERE id=$1', [userId]); if (!tx || tx.tax_status !== 'on_file') bad('Put your tax form on file before requesting a payout. Fill it in from Settings, Tax Form.', 403); }
+    // the code is taken only after every check has passed: a sequence number is never given back, so a refused request would leave a gap
+    const code = 'PO-' + (await c.one("SELECT nextval('seq_payout') n")).n;
     await c.q(`INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,dest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [code, a.id, userId, qd.number, gross, qd.split, net, m.label, m.rail, m.dest || null]);
     // Hold the gross amount out of the account while in review. Until it is paid the held money still counts as in the account for
@@ -497,4 +523,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   });
 }
 
-module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, reviewPayout, canSend, OPEN_PAY, notify, points, audit };
+module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, reviewPayout, canSend, OPEN_PAY, payoutMethodBlock, accountsForOrder, notify, points, audit };

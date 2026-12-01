@@ -244,7 +244,7 @@ function router(h) {
     const kv = await db.all("SELECT k, v FROM kv WHERE k LIKE 'dispute.%' OR k = 'store.affiliate.payments'");
     const disputes = kv.filter((x) => x.k.startsWith('dispute.')).map((x) => x.v).filter(Boolean); const affPay = ((kv.find((x) => x.k === 'store.affiliate.payments') || {}).v) || [];
     const extra = [].concat(
-      disputes.filter((d) => ['lost', 'accepted'].includes(d.status) && d.closed).map((d) => ({ id: 'TX-CB' + String(d.id).replace(/^CB-/, ''), ty: 'Chargeback', amt: -Number(d.amount || 0), who: '', ref: d.order || '', at: d.closed, uid: Number.isInteger(+d.user) ? +d.user : null })),
+      disputes.filter((d) => ['lost', 'accepted'].includes(d.status) && d.closed && !d.afterRefund).map((d) => ({ id: 'TX-CB' + String(d.id).replace(/^CB-/, ''), ty: 'Chargeback', amt: -Number(d.amount || 0), who: '', ref: d.order || '', at: d.closed, uid: Number.isInteger(+d.user) ? +d.user : null })),
       disputes.filter((d) => d.opened).map((d) => ({ id: 'TX-DF' + String(d.id).replace(/^CB-/, ''), ty: 'Chargeback', amt: -15, who: '', ref: (d.order || '') + ' · Dispute Fee', at: d.opened, uid: Number.isInteger(+d.user) ? +d.user : null })),
       (Array.isArray(affPay) ? affPay : []).map((x, i) => ({ id: 'TX-C' + (x.id ? String(x.id).replace(/^AC-/, '') : i + 1), ty: 'Commission', amt: -Number(x.amount || 0), who: 'Affiliate ' + (x.code || x.name || ''), ref: (x.ref || 'Commission') + (x.method ? ' · ' + x.method : ''), at: x.at, uid: Number.isInteger(+x.user) ? +x.user : null })))
       .filter((x) => x.at && !isNaN(new Date(x.at)));
@@ -1156,17 +1156,15 @@ function router(h) {
   r.post('/affiliates/pay-all', h(async (req) => { need(req.user, 'finance'); if (PAYING) bad('A payout run is already going. Try again in a moment.'); PAYING = true; try { return await require('./affiliates').payAll(req.user, core, !!(req.body && req.body.dry)); } finally { PAYING = false; } }));
   // ---- Disputes ----
   r.post('/disputes', h(async (req) => { need(req.user, 'finance', 'support'); const o = await db.one('SELECT * FROM orders WHERE code=$1', [clean(req.body.order, 30)]); if (!o) bad('Order not found'); const id = 'CB-' + Date.now().toString(36).toUpperCase();
+    // A refunded order already gave the money back: a chargeback on top would count it twice in the Ledger (the refund side refuses the reverse, payments.refundPreview)
+    if (o.status === 'refunded') bad(`Order ${o.code} was already refunded${o.refunded_at ? ' on ' + new Date(o.refunded_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' }) : ''}, so the money is back with the trader. Recording a dispute as well would count it twice. If the bank opened one anyway, answer it at the processor with the refund as your evidence.`);
+    if (o.meta && o.meta.reviewed && o.meta.reviewed.action === 'refund') bad(`The payment for order ${o.code} was already refunded after review, so the money is back with the trader. Recording a dispute as well would count it twice.`);
     if (o.meta && o.meta.dispute) { const prev = await db.one('SELECT v FROM kv WHERE k=$1', ['dispute.' + o.meta.dispute]); if (prev && prev.v.status !== 'won') bad(`Order ${o.code} already has dispute ${o.meta.dispute}${['lost', 'accepted'].includes(prev.v.status) ? ', which was lost' : ''}. Update that one instead.`); }
     const amtIn = req.body.amount; const amt = amtIn == null || amtIn === '' ? Number(o.total) : Number(amtIn); if (!Number.isFinite(amt) || amt <= 0) bad('Enter the disputed amount as a number above zero.'); if (amt > Number(o.total) + 0.005) bad(`The disputed amount cannot be more than the order total of $${Number(o.total).toFixed(2)}.`);
     if (req.body.due && !/^\d{4}-\d{2}-\d{2}$/.test(String(req.body.due))) bad('Enter the due date as YYYY-MM-DD.');
     await db.q('INSERT INTO kv(k,v) VALUES($1,$2)', ['dispute.' + id, JSON.stringify({ id, provider: o.provider, order: o.code, user: o.user_id, amount: Math.round(amt * 100) / 100, reason: clean(req.body.reason, 120) || 'Not specified', status: 'open', opened: new Date().toISOString(), due: req.body.due || null, evidence: [] })]);
-    await db.q("UPDATE orders SET meta = meta || jsonb_build_object('chargeback','open','dispute',$2::text) WHERE id=$1", [o.id, id]);
-    // Disputes > Settings: pause the trader's accounts until the dispute ends
-    const ds = ((await db.one("SELECT v FROM kv WHERE k='store.disputes.settings'")) || {}).v || {};
-    if (ds.cbPause !== false) { const ids = (await db.all("UPDATE accounts SET sim = sim || jsonb_build_object('paused', true, 'pausedFor', $2::text) WHERE user_id=$1 AND phase IN ('active','passed','review') AND (sim->>'paused') IS NULL RETURNING id", [o.user_id, id])).map((x) => x.id);
-      await db.q("UPDATE kv SET v = v || jsonb_build_object('paused', $2::jsonb) WHERE k=$1", ['dispute.' + id, JSON.stringify(ids)]);
-      if (ids.length) await core.notify(null, o.user_id, 'Your accounts are paused', `Your bank told us the payment for order ${o.code} was disputed. Trading and payouts on ${ids.join(', ')} are paused while it is reviewed. Contact support if this was a mistake.`, 'accounts'); }
-    if (ds.cbEmail) { const u = await db.one('SELECT email, first FROM users WHERE id=$1', [o.user_id]); if (u) require('./mail').send(u.email, 'About a payment dispute on your FundedSky order', `Hi ${u.first},\n\nYour bank told us you disputed the payment for order ${o.code}. While the dispute is reviewed, your accounts are paused.\n\nIf this was a mistake, ask your bank to cancel the dispute and reply to this email so we can help.\n\nFundedSky`, 'notice').catch(() => {}); }
+    // mark the order, pause the trader's accounts and tell them (shared with processor webhooks, payments.disputeOpened)
+    await pay.disputeOpened(o, id);
     await core.audit(req.user.id, 'dispute.open', id, { order: o.code }); return { id }; }));
   r.put('/disputes/:id', h(async (req) => { need(req.user, 'finance', 'support'); const k = 'dispute.' + clean(req.params.id, 40); const row = await db.one('SELECT v FROM kv WHERE k=$1', [k]); if (!row) bad('Dispute not found', 404);
     const v = { ...row.v }; if (req.body.status) { if (!['open', 'evidence', 'submitted', 'won', 'lost', 'accepted'].includes(req.body.status)) bad('Unknown status');
@@ -1177,10 +1175,12 @@ function router(h) {
       // Paused accounts open again; a lost or accepted chargeback closes what the order bought and takes back what it earned
       for (const id of v.paused || []) await db.q("UPDATE accounts SET sim = sim - 'paused' - 'pausedFor' WHERE id=$1 AND sim->>'pausedFor'=$2", [id, v.id]);
       if (o) { await db.q("UPDATE orders SET meta = meta || jsonb_build_object('chargeback', $2::text) WHERE id=$1", [o.id, req.body.status]);
-        if (req.body.status !== 'won') {
+        // a chargeback on an order that was already refunded: the refund closed its accounts, denied its payouts and took back its
+        // credits, so nothing is settled a second time (recordDispute flags it as afterRefund)
+        if (v.afterRefund || o.status === 'refunded') { /* already settled by the refund */ }
+        else if (req.body.status !== 'won') {
           // Close what the order bought and the funded accounts that came from it, and settle their open payouts
-          const bought = [].concat((o.meta && o.meta.accounts) || [], o.meta && o.meta.account ? [o.meta.account] : []);
-          const all = bought.length ? (await db.all('SELECT id FROM accounts WHERE (id = ANY($1) OR parent_id = ANY($1) OR order_id=$2) AND user_id=$3', [bought, o.id, o.user_id])).map((x) => x.id) : (await db.all('SELECT id FROM accounts WHERE order_id=$1', [o.id])).map((x) => x.id);
+          const all = (await core.accountsForOrder(o)).map((x) => x.id);
           const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Chargeback' WHERE id = ANY($1) AND phase IN ('active','passed','review') RETURNING id", [all])).map((x) => x.id);
           for (const p of await db.all('SELECT code FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [all, core.OPEN_PAY])) await core.reviewPayout(req.user.id, p.code, 'deny', `Not paid: the payment for order ${o.code} was charged back`).catch(() => {});
           if (closed.length) await core.notify(null, o.user_id, closed.length > 1 ? 'Accounts closed after a chargeback' : 'Account closed after a chargeback', `The payment for order ${o.code} was charged back, so ${closed.join(', ')} ${closed.length > 1 ? 'are' : 'is'} closed. Contact support if you think this is a mistake.`, 'accounts');
