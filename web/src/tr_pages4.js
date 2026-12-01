@@ -4,7 +4,7 @@
     const dd = roomOf(a);
     if (a.kind === 'breached') return ['no', `Closed ${a.closed}. ${esc(a.breach || 'A rule was broken.')}`];
     if (a.phase === 'passed') return ['ok', a.steps.some((x) => x[0] === 'Agreement Signed') && a.activation ? `Passed. Pay the ${money(a.activation)} activation fee to get funded.` : 'Passed. Sign the funded agreement to get your funded account.'];
-    if (a.phase === 'review') return ['sk', 'In review after 6 payouts. Our risk team will be in touch.'];
+    if (a.phase === 'review') return ['wa', 'Trading paused while under review. Our risk team will be in touch.'];
     if (a.halted) return ['wa', 'Daily loss limit reached. Trading resumes at 6:00 PM ET.'];
     if (a.kind === 'funded') { if (a.pending) return ['sk', `Payout ${a.pending.code} of ${money(a.pending.amt)} is in review.`]; if (a.quote && a.quote.ok) return ['ok', `Every payout rule is met. ${money(a.avail)} is yours at a ${a.split}% split.`]; const miss = (a.quote ? a.quote.checks : []).filter((c) => !c.ok); return ['sk', miss.length ? `Next payout: ${miss[0].label.toLowerCase()}${miss[0].k === 'win' ? ` (${miss[0].have} so far)` : ''}.` : 'Keep trading to your next payout.']; }
     if (a.comp) { const cm = compOf(a); const me = cm && cm.me; return ['sk', me && me.rank ? `#${me.rank} of ${me.of} in ${esc(cm.n)}. Best return wins; there is no profit target.` : `Competition account${cm ? ' for ' + esc(cm.n) : ''}. Your return sets your rank; there is no profit target.`]; }

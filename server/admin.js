@@ -339,7 +339,7 @@ function router(h) {
       accounts: acctOut,
       orders: orders.map((o) => ({ id: o.id, code: o.code, user: o.user_id, tid: o.tid, name: `${o.first} ${o.last}`, email: o.email, kind: o.kind, lines: o.lines, items: o.items, subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), refundAmt: o.status === 'refunded' && o.meta && o.meta.refundAmount != null ? Number(o.meta.refundAmount) : undefined, refundPart: (o.meta && o.meta.refundCredits && o.meta.refundCredits.note) || undefined, promo: o.promo, status: o.status, method: o.pay_method, provider: o.provider, created: o.created_at, paid: o.paid_at, refunded: o.refunded_at, accounts: (o.meta && o.meta.accounts) || [], account: o.meta && o.meta.account, chargeback: (o.meta && o.meta.chargeback) || null, payReview: (o.status === 'pending' && o.meta && o.meta.payReview) || null, dispute: (o.meta && o.meta.dispute) || null, refundNote: (o.meta && o.meta.refundNote) || '', refundReason: (o.meta && o.meta.refundReason) || '', refundTook: (o.meta && o.meta.refundTook) || '', aff: (affB.ord[o.code] || {}).aff || null, com: (affB.ord[o.code] || {}).com || 0 })),
       aff: { sum: affB.sum, self: affB.self, owed: affB.owed },
-      payouts: payouts.map((p) => ({ code: p.code, account: p.account_id, user: p.user_id, tid: p.tid, name: `${p.first} ${p.last}`, email: p.email, country: p.country, kyc: p.kyc_status, tax: p.tax_status, rise: p.rise_status, tx: p.tx_hash, ref: p.provider_ref, hasDest: !!p.dest, tries: p.tries || 0, failedAt: p.failed_at, approvers: (p.approvers || []).map((x) => ({ id: x.id, name: x.name, note: x.note })), number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), method: p.method, rail: p.rail, status: p.status, batch: p.batch, note: p.note, reviewer: p.reviewed_by, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at })),
+      payouts: payouts.map((p) => ({ code: p.code, account: p.account_id, user: p.user_id, tid: p.tid, name: `${p.first} ${p.last}`, email: p.email, country: p.country, kyc: p.kyc_status, tax: p.tax_status, rise: p.rise_status, tx: p.tx_hash, ref: p.provider_ref, hasDest: !!p.dest, tries: p.tries || 0, failedAt: p.failed_at, approvers: (p.approvers || []).map((x) => ({ id: x.id, name: x.name, note: x.note })), number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), method: p.method, rail: p.rail, status: p.status, batch: p.batch, note: p.note, reviewer: p.reviewed_by, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
       tickets: TD.out,
       outbox, audit: auditRows.map((a) => ({ at: a.created_at, by: a.first ? `${a.first} ${a.last}` : 'System', action: a.action, target: a.target, meta: a.meta })),
       methods: methods.map((m) => ({ user: m.user_id, rail: m.rail, label: m.label, def: m.is_default, unlock: m.unlock_at, created: m.created_at })),
@@ -434,7 +434,7 @@ function router(h) {
       at: { created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, reset: a.reset_at, reinstated: a.reinstated_at, lastTrade: a.last_trade_at, lastPayout: a.last_payout_at },
       days: days.map((d) => ({ day: d.day, pnl: Number(d.pnl), n: d.n_trades, eod: Number(d.eod_balance), floor: Number(d.floor) })),
       attempt: (a.reset_count || 0) + 1, attempts: Object.values(att).sort((x, y) => y.attempt - x.attempt), voided,
-      payouts: pays.map((p) => ({ code: p.code, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), status: p.status, rail: p.rail, method: p.method, note: p.note, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at })),
+      payouts: pays.map((p) => ({ code: p.code, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), status: p.status, rail: p.rail, method: p.method, note: p.note, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
       told: told.map((n) => ({ title: n.title, body: n.body, at: n.created_at })),
       log: log.map((l) => ({ at: l.at, action: l.action, target: l.target, meta: l.meta || {}, by: l.first ? `${l.first} ${l.last || ''}`.trim() : 'System', role: l.role || '' })) };
   }));
@@ -587,6 +587,14 @@ function router(h) {
     // mentioned to the trader on funded accounts: evaluations have none.
     else if (act === 'pause') { need(req.user, 'risk'); if (!OPEN_PHASES.includes(a.phase)) bad('Only an open account can be paused.'); if (a.sim && a.sim.paused) bad('New trades on this account are already paused.'); await db.q("UPDATE accounts SET sim = sim || '{\"paused\":true}' WHERE id=$1", [id]); await core.notify(null, a.user_id, `New trades paused on ${id}`, a.kind === 'evaluation' ? 'You cannot open new trades on this account until FundedSky resumes it. Contact support with any questions.' : 'You cannot open new trades on this account, and payouts on it are paused, until FundedSky resumes it. Contact support with any questions.', 'account?acct=' + id); }
     else if (act === 'resume') { need(req.user, 'risk'); if (!OPEN_PHASES.includes(a.phase)) bad('Only an open account can be resumed.'); if (!(a.sim && a.sim.paused)) bad('This account is not paused.'); await db.q("UPDATE accounts SET sim = sim - 'paused' WHERE id=$1", [id]); await core.notify(null, a.user_id, `Trading resumed on ${id}`, a.kind === 'evaluation' ? 'You can open new trades on this account again.' : a.sim.pausedFor ? 'You can open new trades on this account again. Payouts on it stay paused while a payment dispute on your order is reviewed.' : 'You can open new trades and ask for payouts on this account again.', 'account?acct=' + id); }
+    // End Review (Risk): a funded account goes into review after its reviewAfter-th payout is sent (core.reviewPayout 'pay') and
+    // takes no trades while there (rules.TRADING_PHASES). This puts it back to active. No money moves, so no second person (as
+    // Pause and Resume). The inactivity clock restarts at reinstated_at (automations.js), so the paused days never count.
+    else if (act === 'endreview') { need(req.user, 'risk'); const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.');
+      await db.tx(async (c) => { const b = await c.one('SELECT phase FROM accounts WHERE id=$1 FOR UPDATE', [id]); if (!b || b.phase !== 'review') bad(b && b.phase === 'active' ? 'This account is not in review: it is already active.' : 'Only an account in review can have its review ended.');
+        await c.q("UPDATE accounts SET phase='active', reinstated_at=now(), halted_today=false WHERE id=$1", [id]); });
+      await core.notify(null, a.user_id, `Trading is open again on ${id}`, 'Our review is done. You can trade on this account again. Payouts follow the usual payout rules.', 'account?acct=' + id);
+      await core.audit(req.user.id, 'account.endreview', id, { reason: why, from: 'review', to: 'active' }); return { ok: true, phase: 'active' }; }
     else if (act === 'fastforward') { need(req.user); return sim.fastForward(id, parseInt(req.body.days, 10) || 5); }
     // Same rule as the page's Reset Account tool, with its plain messages; core.resetAccount checks again inside the transaction
     else if (act === 'reset') { need(req.user, 'support'); if (a.kind !== 'evaluation') bad('Only evaluations can be reset. Funded accounts cannot be reset.'); if (a.comp) bad('Competition accounts cannot be reset.'); if (a.sim && a.sim.staffClosed) bad('Closed by FundedSky: it cannot be reset. Reinstate it if the closure was a mistake.'); if (a.phase === 'passed') bad('A passed evaluation cannot be reset.'); if (!['active', 'breached'].includes(a.phase)) bad('A closed account cannot be reset.'); await db.tx((c) => core.resetAccount(c, id, a.user_id)); }
@@ -597,7 +605,7 @@ function router(h) {
   }));
 
   r.post('/payouts/:code/rise', h(async (req) => { need(req.user, 'finance'); return require('./flows').riseSend(req.user.id, req.params.code); }));
-  r.post('/payouts/:code/back', h(async (req) => { need(req.user, 'finance', 'risk'); const r0 = await db.one("SELECT v FROM kv WHERE k='payout.firstok'"); const v = (r0 && r0.v) || {}; const code = clean(req.params.code, 30); const was = v[code]; delete v[code]; await db.q("INSERT INTO kv(k,v) VALUES('payout.firstok',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(v)]); await core.audit(req.user.id, 'payout.back', code, was ? { cleared: 'first approval', by: was.name, byId: was.id } : {}); }));
+  r.post('/payouts/:code/back', h(async (req) => { need(req.user, 'finance', 'risk'); const code = clean(req.params.code, 30); const was = await db.tx(async (c) => { const r0 = await c.one("SELECT v FROM kv WHERE k='payout.firstok' FOR UPDATE"); const w = ((r0 && r0.v) || {})[code]; if (w) await c.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='payout.firstok'", [code]); return w; }); await core.audit(req.user.id, 'payout.back', code, was ? { cleared: 'first approval', by: was.name, byId: was.id } : {}); }));
   // Finance only: the full destination for a wallet payout, to send it by hand. Every look is logged.
   r.get('/payouts/:code/address', h(async (req) => { need(req.user, 'finance'); const code = clean(req.params.code, 30); const p = await db.one('SELECT p.code, p.dest, p.rail, p.method, p.user_id FROM payouts p WHERE p.code=$1', [code]); if (!p) bad('Payout not found', 404);
     const dest = p.dest ? I.dec(p.dest) : ''; if (!dest) bad('The full address was not saved for this payout. Ask the trader to add the wallet again.');
@@ -611,7 +619,7 @@ function router(h) {
     if (['approve', 'pay'].includes(action) && ((await kvv('store.compliance.holds')) || []).includes(po.user_id)) bad('Payouts for this trader are held by Compliance.');
     let first = null;
     if (action === 'approve') {
-      if (po.status !== 'requested') bad('Only requested payouts can be approved.');
+      if (po.status !== 'requested') bad(po.status === 'cancelled' ? 'The trader cancelled this payout request.' : 'Only requested payouts can be approved.');
       const hold = ((await kvv('store.risk.payhold')) || {})[code];
       if (hold && !req.body.release) bad(`This payout is on hold in Risk${hold.note ? ' (' + hold.note + ')' : ''}. Release the hold to approve it.`);
       const rs = (await kvv('store.risk.settings')) || {};
@@ -623,12 +631,19 @@ function router(h) {
       const skipTax = f ? !!f.skipTax : !!req.body.skipTax;
       if ((await I.on('track1099')) && ((await kvv('store.compliance.settings')) || {}).holdNoForm !== false) { const u = await db.one('SELECT tax_status FROM users WHERE id=$1', [po.user_id]); if (u && u.tax_status !== 'on_file' && !skipTax) bad('No tax form on file for this trader yet.'); }
       if (Number(po.amount) > two && (await ruleOn('payout'))) {
-        if (!f) { firsts[code] = { id: req.user.id, name: req.user.first, note: clean(req.body.note, 300), skipTax, at: new Date().toISOString() }; await db.q("INSERT INTO kv(k,v) VALUES('payout.firstok',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(firsts)]); await core.audit(req.user.id, 'payout.approve1', code, { skipTax }); return { second: true, by: req.user.first, msg: 'First approval saved. A different person in Risk must give the second approval.' }; }
+        // saved under the payout's row lock, so it cannot land on a request the trader cancelled a moment before (core.cancelPayout)
+        // The list is read again under its row lock (made first if missing, so there is a row to lock), so two first approvals
+        // on different payouts at the same moment both stay
+        if (!f) { await db.tx(async (c) => { const cur = await c.one('SELECT status FROM payouts WHERE code=$1 FOR UPDATE', [code]); if (!cur || cur.status !== 'requested') bad(cur && cur.status === 'cancelled' ? 'The trader cancelled this payout request.' : 'Only requested payouts can be approved.');
+          await c.q("INSERT INTO kv(k,v) VALUES('payout.firstok','{}'::jsonb) ON CONFLICT (k) DO NOTHING"); const live = ((await c.one("SELECT v FROM kv WHERE k='payout.firstok' FOR UPDATE")) || {}).v || {};
+          if (live[code]) bad('Someone gave the first approval a moment ago. Reload to give the second.');
+          live[code] = { id: req.user.id, name: req.user.first, note: clean(req.body.note, 300), skipTax, at: new Date().toISOString() }; await c.q("UPDATE kv SET v=$1, updated_at=now() WHERE k='payout.firstok'", [JSON.stringify(live)]); }); await core.audit(req.user.id, 'payout.approve1', code, { skipTax }); return { second: true, by: req.user.first, msg: 'First approval saved. A different person in Risk must give the second approval.' }; }
         if (f.id === req.user.id) bad('A different person must give the second approval.');
         first = { id: f.id, name: f.name, note: f.note || '', at: f.at || null };
       }
       const out = await core.reviewPayout(req.user.id, code, 'approve', clean(req.body.note, 300), null, { first });
-      if (f) { delete firsts[code]; await db.q("UPDATE kv SET v=$1 WHERE k='payout.firstok'", [JSON.stringify(firsts)]); }
+      // removed in place (jsonb minus the key), so first approvals saved on other payouts meanwhile are kept
+      if (f) await db.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='payout.firstok'", [code]);
       if (hold) { const ph = (await kvv('store.risk.payhold')) || {}; delete ph[code]; await db.q("UPDATE kv SET v=$1, updated_at=now() WHERE k='store.risk.payhold'", [JSON.stringify(ph)]); await core.audit(req.user.id, 'payout.release', code, { note: hold.note }); }
       return out;
     }

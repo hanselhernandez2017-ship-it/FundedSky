@@ -1,7 +1,7 @@
 // Core services: catalog, pricing, orders, accounts, payouts, notifications, points.
 const db = require('./db');
 const R = require('./rules');
-const { round2, bad, money, tradeDate, bizDate } = require('./util');
+const { round2, bad, money, money2, tradeDate, bizDate } = require('./util');
 
 let CAT = null, CAT_AT = 0;
 async function catalog(force) {
@@ -419,6 +419,12 @@ async function syncBatches(c, code) {
   if (hit) await c.q("UPDATE kv SET v=$1, updated_at=now() WHERE k='store.batches'", [JSON.stringify(list)]);
   return hit;
 }
+// Give a payout's held gross back to its account (a staff deny, or the trader cancelling) and keep stored batches in step.
+// The caller holds the payout and account row locks and has already moved the payout out of OPEN_PAY.
+async function releaseHold(c, p) {
+  await c.q('UPDATE accounts SET balance=balance+$2 WHERE id=$1', [p.account_id, p.gross]);
+  await syncBatches(c, p.code);
+}
 
 async function requestPayout(userId, accountId, amount, methodId) {
   return db.tx(async (c) => {
@@ -439,8 +445,8 @@ async function requestPayout(userId, accountId, amount, methodId) {
     const m = Number.isInteger(methodId) ? await c.one('SELECT * FROM payout_methods WHERE id=$1 AND user_id=$2', [methodId, userId]) : null;
     // a method id that is not one of this trader's is "not found"; "add one first" only when the trader has none at all
     if (!m) bad((await c.one('SELECT 1 FROM payout_methods WHERE user_id=$1 LIMIT 1', [userId])) ? 'Payout method not found.' : 'Add a payout method first.');
-    if (new Date(m.unlock_at) > new Date()) bad('This payout method is still in its 48-hour safety hold.');
-    if (/usdc/i.test(m.rail) && (((await c.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}).cryptoPayouts === false) bad('USDC payouts are switched off right now. Pick another payout method.');
+    // the same checks as affiliate payouts: the 48-hour safety hold, a rail Finance switched off, USDC with crypto payouts off
+    { const why = await payoutMethodBlock(m, c); if (why) bad(/safety hold/.test(why) ? 'This payout method is still in its 48-hour safety hold.' : why + ' right now. Pick another payout method.'); }
     const gross = round2(net / (qd.split / 100));
     // a payout can only be requested once the email and the identity are verified, so nothing waits in review for them (checked last, after the eligibility rules)
     const who = await c.one('SELECT verified, kyc_status FROM users WHERE id=$1', [userId]);
@@ -460,6 +466,35 @@ async function requestPayout(userId, accountId, amount, methodId) {
     { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:hourglass: Payout ${code} requested: ${money(net)} from ${a.id} (${m.rail})`, { payout: code, status: 'requested', account: a.id, number: qd.number, gross: Number(gross), split: qd.split, amount: Number(net), currency: 'USD', rail: m.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
     return { code, net, gross };
   });
+}
+
+// The trader takes back their own payout request while it waits for review: status requested and no approval given, not even
+// the first of two (kv payout.firstok). The held gross goes back to the balance as a staff deny does (releaseHold). Once
+// approved, sent or failed only staff can stop it. Another trader's payout, or a code that does not exist, is "not found".
+async function cancelPayout(userId, code) {
+  const out = await db.tx(async (c) => {
+    const p = await c.one('SELECT * FROM payouts WHERE code=$1 AND user_id=$2 FOR UPDATE', [code, userId]);
+    if (!p) bad('Payout not found', 404);
+    // same lock order as reviewPayout: the payout, then its account
+    const a = await c.one('SELECT id FROM accounts WHERE id=$1 FOR UPDATE', [p.account_id]);
+    const no = { cancelled: 'This payout request is already cancelled.', denied: 'This payout was not approved, and the amount already went back to your balance.', paid: 'This payout was already sent, so it cannot be cancelled.',
+      approved: 'This payout is already approved, so it can no longer be cancelled. Contact support if you need to stop it.', failed: 'This payout was approved but could not be sent, so it can no longer be cancelled here. Contact support: we will send it again or return it to your balance.' };
+    if (p.status !== 'requested') bad(no[p.status] || 'This payout can no longer be cancelled.', 409);
+    // a first approval of two is recorded outside the payout row; lock it so an approval and a cancel cannot cross
+    const first = (((await c.one("SELECT v FROM kv WHERE k='payout.firstok' FOR UPDATE")) || {}).v || {})[p.code];
+    if (first) bad('This payout already has its first approval, so it can no longer be cancelled. Contact support if you need to stop it.', 409);
+    // a payout Risk put on hold is being checked: only staff can release or deny it
+    if ((((await c.one("SELECT v FROM kv WHERE k='store.risk.payhold'")) || {}).v || {})[p.code]) bad('This payout is being checked by our team, so it cannot be cancelled right now. Contact support if you need to stop it.', 409);
+    await c.q("UPDATE payouts SET status='cancelled', cancelled_at=now(), note='Cancelled by the trader' WHERE id=$1", [p.id]);
+    await releaseHold(c, p);
+    await notify(c, userId, `Payout ${p.code} cancelled`, `Your ${money(p.amount)} request is cancelled. ${money2(p.gross)} is back in the balance of ${a.id}.`, 'payouts');
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.cancel', p.code, { by: 'trader', account: a.id, gross: Number(p.gross), amount: Number(p.amount) }]);
+    return p;
+  });
+  // Staff: the Risk queue and the back-office bell are built from payout status, so it drops out on their next load; Slack and
+  // outgoing webhooks (payout.updated) hear about it once the cancel is committed
+  { const wu = await db.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:leftwards_arrow_with_hook: Payout ${out.code} cancelled by the trader: ${money(out.amount)} from ${out.account_id} back to the balance`, { payout: out.code, status: 'cancelled', account: out.account_id, number: out.number, gross: Number(out.gross), split: out.split, amount: Number(out.amount), currency: 'USD', rail: out.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
+  return { ok: true, code: out.code, returned: Number(out.gross) };
 }
 
 // opt: { tx } transaction hash or reference saved on a successful send; { sent: true } when the money already left (Rise)
@@ -513,8 +548,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
     } else if (action === 'deny') {
       if (!OPEN_PAY.includes(p.status)) bad('This payout can no longer be denied.');
       await c.q("UPDATE payouts SET status='denied', denied_at=now(), reviewed_by=$2, note=$3 WHERE id=$1", [p.id, actorId, note || '']);
-      await c.q('UPDATE accounts SET balance=balance+$2 WHERE id=$1', [a.id, p.gross]);
-      await syncBatches(c, p.code);
+      await releaseHold(c, p);
       M('paydeny', p.user_id, { amount: money(p.amount), account: a.id, reason: note || 'Support will contact you with details.', url });
       await notify(c, p.user_id, `Payout ${p.code} was not approved`, note || 'Support will contact you with details.', 'payouts');
     } else bad('Unknown action');
@@ -523,4 +557,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   });
 }
 
-module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, reviewPayout, canSend, OPEN_PAY, payoutMethodBlock, accountsForOrder, notify, points, audit };
+module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, OPEN_PAY, payoutMethodBlock, accountsForOrder, notify, points, audit };

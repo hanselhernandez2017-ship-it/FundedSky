@@ -339,6 +339,8 @@
       case 'sendPay': { const ac = acc(S.drawer.id); const amt = Math.floor(Math.min(ac.avail, S.drawer.amt == null ? ac.avail : +S.drawer.amt)); /* whole dollars, as the server pays */ const m = METHODS[Math.min(S.drawer.m || 0, METHODS.length - 1)]; S.busy = true; render(); run('/api/payouts', { account: ac.id, amount: amt, method: m.id }, `${money(amt)} requested. We review payouts in 1 to 2 business days`, () => { S.busy = false; }); return; }
       case 'pmDef': { const m = METHODS[+k]; if (m) run('/api/payout-methods/' + m.id + '/default', {}, 'Default payout method updated'); return; }
       case 'addWallet': S.drawer = { k: 'method' }; break;
+      case 'poCx': S.poCx = k || null; break;
+      case 'poCxGo': { const p = PAYOUTS.find((x) => x.id === k); if (!p || S.busy) return; S.busy = true; render(); run('/api/payouts/' + encodeURIComponent(p.id) + '/cancel', {}, `Payout ${p.id} cancelled. ${money2(p.gross)} is back in your balance`, () => { S.busy = false; S.poCx = null; }); return; }
       case 'pmRm': S.pmRm = k === '' ? null : (METHODS[+k] || {}).id; break;
       case 'pmRmGo': { const m = METHODS[+k]; S.pmRm = null; if (m) run('/api/payout-methods/' + m.id + '/remove', {}, 'Payout method removed'); return; }
       case 'saveMethod': { const rail = (root.querySelector('#mr') || {}).value; const label = ((root.querySelector('#ml') || {}).value || '').trim();

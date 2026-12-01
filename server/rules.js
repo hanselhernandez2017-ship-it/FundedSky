@@ -173,8 +173,9 @@ function floorShift(cat, a, ovrNew) {
   return round2(base(ovrNew || null) - base(a.ovr || null));
 }
 
-// Phases that take trades: an open account, or a funded account in review. A breached, closed or passed account takes none.
-const TRADING_PHASES = ['active', 'review'];
+// Phases that take trades: only an open account. A funded account in review is paused until Risk decides, and a breached,
+// closed or passed account takes none.
+const TRADING_PHASES = ['active'];
 // Apply a closed trade. Returns { a, events } with a mutated copy.
 // On an account that is not trading the trade changes nothing (no balance move, no second breach): { a, events: [], ignored: true }.
 function applyTrade(cat, a, t) {
