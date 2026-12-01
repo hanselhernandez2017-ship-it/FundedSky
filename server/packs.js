@@ -22,7 +22,7 @@ const DEF = {
   ],
   // fx: what the card does. on: which accounts it can go on.
   cards: [
-    { id: 'c5', r: 'Common', kind: 'Checkout', big: '5%', name: 'Extra 5% Off', desc: 'Five percent off your next evaluation, on top of any live offer.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 5 }, active: true, cost: 0.5 },
+    { id: 'c5', r: 'Common', kind: 'Checkout', big: '5%', name: 'Extra 5% Off', desc: 'Five percent off your next account, on top of any live offer.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 5 }, active: true, cost: 0.5 },
     { id: 'cday', r: 'Common', kind: 'Evaluation', big: '−1 Day', name: 'One Less Trading Day', desc: 'Cuts one day off the minimum trading days on an evaluation.', uses: '1 use', on: 'eval', fx: { t: 'minDays', n: 1 }, active: true, cost: 0.3 },
     { id: 'crs', r: 'Common', kind: 'Checkout', big: '10%', name: '10% Off a Reset', desc: 'Ten percent off your next reset.', uses: '1 use', on: 'checkout', fx: { t: 'resetCoupon', pct: 10 }, active: true, cost: 0.6 },
     { id: 'cnews', r: 'Common', kind: 'Funded', big: 'News', name: 'News Pass', desc: 'Trade through high-impact news windows for one day without a flag.', uses: '1 day', on: 'funded', fx: { t: 'news', days: 1 }, active: true, cost: 0.2 },

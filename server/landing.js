@@ -62,7 +62,7 @@ async function compsAll() {
   const C = require('./comps'); const d = await C.forPublic(); if (!d || !d.comps || !d.comps.length) return null;
   const L = await C.list(); const at = new Map(L.map((c) => [c.id, c]));
   const comps = d.comps.map((c) => { const raw = at.get(c.id) || {}; return { id: c.id, n: c.n, st: c.st, start: c.start, end: c.end, startAt: raw.startAt || '', endAt: raw.endAt || '', size: c.size, prize: c.prize, rule: c.rule || '',
-    prizes: c.prizes || [], entrants: c.total && c.total.entrants ? c.total.entrants : 0, clock: raw.startAt ? C.clockOf(raw) : null,
+    prizes: c.prizes || [], entrants: c.total && c.total.entrants ? c.total.entrants : 0, ranked: c.total && c.total.ranked ? c.total.ranked : 0, clock: raw.startAt ? C.clockOf(raw) : null,
     lb: (c.lb || []).slice(0, 50).map((x) => ({ rank: x.rank, name: x.name, country: x.country, pct: x.pct, pnl: x.pnl })), winners: c.winners || [] }; });
   return { comps, rules: d.rules || [] };
 }
@@ -75,7 +75,7 @@ function compPick(all) {
 // "By the Numbers": real totals for the home page. Demo, mock and test users (@demo/@mock.fundedsky.test) and competition accounts are left out.
 // Each number only shows once it is big enough to be worth showing (MIN); the section needs at least 3 of them.
 // Back Office › Settings › flags.homeStats = false hides it. Cached for 5 minutes.
-const MIN = { paid: 0, payouts: 0, funded: 0, traders: 0, countries: 2 };
+const MIN = { paid: 10000, payouts: 10, funded: 10, traders: 100, countries: 5 };
 let statsCache = null; let statsAt = 0;
 async function statsData() {
   if (statsCache && Date.now() - statsAt < 5 * 60 * 1000) return statsCache.v;
