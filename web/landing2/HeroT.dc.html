@@ -3825,6 +3825,157 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 @media (max-width:1180px) and (min-width:761px){.lp .cx-pz{flex-direction:column;align-items:flex-start;gap:12px}.lp .cx-pz .gx{width:56px;height:56px}.lp .cx-pz .gx .cupi{width:40px}.lp .cx-pz .lb{font-size:15px;overflow-wrap:anywhere}}
 @media (max-width:980px) and (min-width:761px){.lp .cx-pgrid.c4,.lp .cx-pgrid.c5{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
+<style>
+/* ---- Blog: /blog, /blog/category/<slug>, /blog/<slug> and the home page's three newest posts (server/blog.js) ---- */
+.lp .bx-hero{position:relative;overflow:hidden;padding:56px 0 36px}
+.lp .bx-hin{position:relative}
+.lp .bx-h1{max-width:880px}
+.lp .bx-lead{margin:16px 0 0;max-width:640px;font-size:17px;line-height:1.55;color:var(--mu)}
+.lp .bx-main{padding-bottom:72px}
+.lp .bx-cats{margin:8px 0 36px}
+.lp .bx-k{margin:0 0 12px;font-size:13px;font-weight:600;color:var(--mu);letter-spacing:0}
+.lp .bx-chips{display:flex;flex-wrap:wrap;gap:8px}
+.lp .bx-chip{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--ln);background:var(--p1);color:var(--t2);font-size:14px;font-weight:500;white-space:nowrap;transition:border-color .2s ease-out,color .2s ease-out}
+.lp .bx-chip span{font-family:"Geist Mono",ui-monospace,monospace;font-size:12px;color:var(--mu)}
+.lp .bx-chip:hover{border-color:var(--lnh);color:var(--tx)}
+.lp .bx-chip.on{background:var(--skyt);border-color:var(--skyb);color:var(--sky)}
+.lp .bx-chip.on span{color:var(--sky)}
+.lp .bx a:focus-visible,.lp .bl2 a:focus-visible{outline:2px solid var(--sky);outline-offset:2px;border-radius:6px}
+.lp .bx-feat{position:relative;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);margin:0 0 56px;border:1px solid var(--ln);border-radius:16px;background:var(--p1);overflow:hidden;transition:border-color .2s ease-out}
+.lp .bx-feat:hover{border-color:var(--lnh)}
+.lp .bx-fim{position:relative;display:block;min-height:340px;aspect-ratio:16/9;background:var(--p3)}
+.lp .bx-fim img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.lp .bx-fbd{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:12px;padding:40px}
+.lp .bx-fbd .bx-ct{font-size:30px;line-height:1.15;letter-spacing:-.03em}
+.lp .bx-fbd .bx-sm{font-size:15.5px;-webkit-line-clamp:4}
+.lp .bx-go{display:inline-flex;align-items:center;gap:8px;margin-top:6px;font-size:15px;font-weight:600;color:var(--sky)}
+.lp .bx-go svg{width:16px;height:16px;transition:transform .2s ease-out}
+.lp .bx-feat:hover .bx-go svg{transform:translateX(3px)}
+.lp .bx-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:0 0 20px}
+.lp .bx-lh{margin:0;font-size:24px;font-weight:600;letter-spacing:-.02em;color:var(--tx)}
+.lp .bx-bar .btn{height:40px;font-size:14px;padding:0 16px}
+.lp .bx-sort{display:inline-flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--ln);border-radius:8px;background:var(--p1)}
+.lp .bx-sort span{padding:0 8px 0 8px;font-size:13px;color:var(--mu)}
+.lp .bx-sort a{display:inline-flex;align-items:center;height:34px;padding:0 14px;border-radius:6px;font-size:14px;font-weight:500;color:var(--mu)}
+.lp .bx-sort a:hover{color:var(--tx)}
+.lp .bx-sort a.on{background:var(--p3);color:var(--tx);font-weight:600}
+.lp.light .bx-sort a.on{background:var(--bg)}
+.lp .bx-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.lp .bx-card{position:relative;display:flex;flex-direction:column;border:1px solid var(--ln);border-radius:12px;background:var(--p1);overflow:hidden;transition:border-color .2s ease-out}
+.lp .bx-card:hover{border-color:var(--lnh)}
+.lp .bx-card:hover .bx-ct a,.lp .bx-feat:hover .bx-ct a{color:var(--sky)}
+.lp .bx-im{position:relative;display:block;aspect-ratio:16/9;background:var(--p3);overflow:hidden}
+.lp .bx-im img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.lp .bx-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:radial-gradient(70% 90% at 80% 10%,var(--skyt),transparent 70%),var(--p3)}
+.lp .bx-ph i{font-style:normal;font-size:20px;font-weight:600;letter-spacing:-.02em;color:var(--t2);text-align:center}
+.lp .bx-smp{position:absolute;top:10px;left:10px;padding:3px 9px;border-radius:999px;background:var(--wat);color:var(--wa);font-size:11.5px;font-weight:600;font-style:normal}
+.lp .bx-smp.in{position:static}
+.lp .bx-bd{display:flex;flex-direction:column;gap:10px;padding:18px 20px 22px}
+.lp .bx-mt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 0;margin:0;font-size:13px;color:var(--mu)}
+.lp .bx-mt > *+*::before{content:"·";margin:0 8px;color:var(--fa)}
+.lp .bx-cat{position:relative;z-index:1;font-weight:600;color:var(--sky)}
+.lp .bx-cat:hover{text-decoration:underline;text-underline-offset:3px}
+.lp .bx-ct{margin:0;font-size:18px;line-height:1.3;font-weight:600;letter-spacing:-.015em;color:var(--tx)}
+.lp .bx-ct a{color:inherit;transition:color .2s ease-out}
+.lp .bx-ct a::after{content:"";position:absolute;inset:0}
+.lp .bx-ct a:focus-visible{outline:none}
+.lp .bx-card:has(.bx-ct a:focus-visible),.lp .bx-feat:has(.bx-ct a:focus-visible){outline:2px solid var(--sky);outline-offset:2px}
+.lp .bx-sm{margin:0;font-size:14px;line-height:1.55;color:var(--mu);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.lp .bx-empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:56px 24px;border:1px dashed var(--ln);border-radius:12px;text-align:center}
+.lp .bx-empty b{font-size:18px;color:var(--tx)}
+.lp .bx-empty p{margin:0 0 8px;color:var(--mu);font-size:14.5px}
+.lp .bx-empty .btn{height:40px;font-size:14px}
+.lp .bx-pager{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:44px}
+.lp .bx-pager .nums{display:flex;align-items:center;gap:6px}
+.lp .bx-pager a,.lp .bx-pager .ar{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--ln);background:var(--p1);color:var(--t2);font-size:14px;font-weight:500}
+.lp .bx-pager .ar{padding:0 14px}
+.lp .bx-pager a:hover{border-color:var(--lnh);color:var(--tx)}
+.lp .bx-pager a.on{background:var(--pri);border-color:var(--pri);color:var(--priTx);font-weight:600}
+.lp .bx-pager .dis{opacity:.4}
+.lp .bx-pager .gap{color:var(--mu);padding:0 2px}
+/* article */
+.lp .bx-draft{padding:10px 20px;background:var(--wat);color:var(--wa);font-size:14px;text-align:center}
+.lp .bx-col{max-width:760px;margin:0 auto}
+.lp .bx-ah{padding:48px 0 32px}
+.lp .bx-crumb{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--mu)}
+.lp .bx-crumb a{color:var(--mu)}
+.lp .bx-crumb a:last-child{color:var(--sky);font-weight:600}
+.lp .bx-crumb a:hover{color:var(--sky)}
+.lp .bx-at{margin:16px 0 0;font-size:44px;line-height:1.08;font-weight:600;letter-spacing:-.035em;color:var(--tx)}
+.lp .bx-ah .bx-lead{max-width:none;font-size:18px}
+.lp .bx-by{margin-top:20px;font-size:14px}
+.lp .bx-by b{color:var(--tx);font-weight:600}
+.lp .bx-cover{max-width:1236px;margin:0 auto 44px}
+.lp .bx-cover img{width:100%;height:auto;aspect-ratio:1600/840;object-fit:cover;border-radius:16px;background:var(--p3)}
+.lp .bx-cover figcaption{margin-top:10px;font-size:12.5px;color:var(--mu);text-align:center}
+.lp .bx-body{font-size:17px;line-height:1.75;color:var(--t2)}
+.lp .bx-body > :first-child{margin-top:0}
+.lp .bx-body h2,.lp .bx-body h3,.lp .bx-body h4{color:var(--tx);font-weight:600;scroll-margin-top:110px}
+.lp .bx-body h2{margin:48px 0 14px;font-size:28px;line-height:1.2;letter-spacing:-.025em}
+.lp .bx-body h3{margin:36px 0 10px;font-size:21px;line-height:1.3;letter-spacing:-.015em}
+.lp .bx-body h4{margin:28px 0 8px;font-size:17.5px}
+.lp .bx-body p{margin:0 0 20px}
+.lp .bx-body a{color:var(--sky);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.lp .bx-body a:hover{text-decoration-thickness:2px}
+.lp .bx-body strong{color:var(--tx);font-weight:600}
+.lp .bx-body ul,.lp .bx-body ol{margin:0 0 20px;padding-left:24px}
+.lp .bx-body li{margin:8px 0;padding-left:4px}
+.lp .bx-body li::marker{color:var(--sky)}
+.lp .bx-body li > ul,.lp .bx-body li > ol{margin:8px 0 0}
+.lp .bx-body blockquote{margin:28px 0;padding:4px 0 4px 20px;border-left:3px solid var(--sky);color:var(--tx)}
+.lp .bx-body blockquote p:last-child{margin-bottom:0}
+.lp .bx-body code{font-family:"Geist Mono",ui-monospace,monospace;font-size:.86em;padding:.12em .38em;border-radius:6px;background:var(--p3);border:1px solid var(--ln2)}
+.lp .bx-body pre{margin:0 0 20px;padding:16px 18px;border-radius:10px;border:1px solid var(--ln);background:var(--p2);overflow-x:auto;line-height:1.6}
+.lp .bx-body pre code{padding:0;border:0;background:none;font-size:14px}
+.lp .bx-body hr{margin:40px 0;border:0;border-top:1px solid var(--ln)}
+.lp .bx-body .bp-tw{margin:0 0 24px;overflow-x:auto;border:1px solid var(--ln);border-radius:10px}
+.lp .bx-body table{width:100%;border-collapse:collapse;font-size:15px;line-height:1.5}
+.lp .bx-body th,.lp .bx-body td{padding:10px 14px;border-bottom:1px solid var(--ln2);text-align:left;vertical-align:top}
+.lp .bx-body th{background:var(--p2);color:var(--tx);font-weight:600}
+.lp .bx-body tr:last-child td{border-bottom:0}
+.lp .bx-body .bp-img{width:100%;height:auto;margin:8px 0;border-radius:12px}
+.lp .bx-disc{margin:40px 0 0;padding-top:20px;border-top:1px solid var(--ln2);font-size:13px;line-height:1.6;color:var(--mu)}
+.lp .bx-disc a{color:var(--t2);text-decoration:underline;text-underline-offset:2px}
+.lp .bx-cta{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:32px 0 80px;padding:28px;border:1px solid var(--ln);border-radius:16px;background:radial-gradient(60% 120% at 100% 0,var(--skyt),transparent 70%),var(--p1)}
+.lp .bx-cta h2{margin:0 0 6px;font-size:24px;font-weight:600;letter-spacing:-.02em;color:var(--tx)}
+.lp .bx-cta h2 em{font-style:normal;color:var(--sky)}
+.lp .bx-cta p{margin:0;font-size:15px;line-height:1.55;color:var(--mu)}
+.lp .bx-ctas{display:flex;gap:10px;flex:none}
+.lp .bx-ctas .btn{height:44px}
+.lp .bx-ctas svg{width:16px;height:16px}
+.lp .bx-rel{padding:56px 0 80px;border-top:1px solid var(--ln2);background:var(--bg2)}
+.lp .bl2.bx .bx-grid{margin-top:4px}
+.lp .bl2-head .btn svg{width:16px;height:16px}
+@media (max-width:1100px){.lp .bx-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.lp .bx-feat{grid-template-columns:minmax(0,1fr)}.lp .bx-fim{min-height:0}}
+@media (max-width:760px){
+.lp .bx-hero{padding:32px 0 24px}
+.lp .bx-lead{font-size:16px}
+.lp .bx-cats{margin:4px 0 28px}
+.lp .bx-chips{flex-wrap:nowrap;overflow-x:auto;margin:0 -20px;padding:0 20px 4px;scrollbar-width:none}
+.lp .bx-chips::-webkit-scrollbar{display:none}
+.lp .bx-grid{grid-template-columns:minmax(0,1fr);gap:16px}
+.lp .bx-feat{margin-bottom:40px}
+.lp .bx-fbd{padding:22px 20px 24px}
+.lp .bx-fbd .bx-ct{font-size:23px}
+.lp .bx-lh{font-size:20px}
+.lp .bx-pager{gap:6px}
+.lp .bx-pager .ar{padding:0 10px}
+.lp .bx-ah{padding:28px 0 24px}
+.lp .bx-at{font-size:32px}
+.lp .bx-ah .bx-lead{font-size:16.5px}
+.lp .bx-cover{margin-bottom:28px}
+.lp .bx-cover img{border-radius:12px}
+.lp .bx-body{font-size:16.5px;line-height:1.7}
+.lp .bx-body h2{font-size:24px;margin-top:40px}
+.lp .bx-body h3{font-size:19px}
+.lp .bx-cta{flex-direction:column;align-items:stretch;padding:22px 20px;margin-bottom:56px}
+.lp .bx-ctas{flex-direction:column}
+.lp .bx-ctas .btn{width:100%;height:48px}
+.lp .bx-rel{padding:40px 0 56px}
+.lp .bl2-head{flex-direction:column;align-items:flex-start}
+}
+@media (prefers-reduced-motion:reduce){.lp .bx *,.lp .bx{transition:none !important}}
+</style>
 </helmet>
 <div class="lp {{ themeCls }}">
 <a class="sk-link" href="#main">Skip to Content</a>
@@ -4176,16 +4327,10 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </div>
 </section>
-<sc-if value="{{ mock }}" hint-placeholder-val="{{ true }}"><section class="bl2" aria-labelledby="bl2-h">
+<sc-if value="{{ bg.homeOn }}" hint-placeholder-val="{{ true }}"><section class="bl2 bx" aria-labelledby="bl2-h">
 <div class="ht-wrap">
-<div class="bl2-head"><div><span class="ht-pill">Blog</span><h2 id="bl2-h">Everything You Need to <em>Trade with an Edge</em></h2></div><a class="btn" href="/faq">Visit the Help Center</a></div>
-<div class="bl2-grid">
-<div class="bl2-col"><span class="bl2-k">Featured</span>
-<div class="bl2-feat"><span class="im"><img src="/_blob/8bf2d20b01a4227502c975b73481b965" alt=""><span class="ov"><b>Pass your<br><em>evaluation</em></b></span></span>
-<span class="mt"><i>Guides</i>Coming Soon</span><b class="tt">How to Pass a Futures Evaluation</b><span class="ds">Profit targets, end-of-day drawdown, consistency and the rules that end the most accounts, explained step by step.</span></div></div>
-<div class="bl2-col"><span class="bl2-k">Popular</span>
-<div class="bl2-list"><sc-for list="{{ bl.posts }}" as="b" hint-placeholder-count="4"><div class="bl2-row"><span class="mt"><i>{{ b.cat }}</i>Coming Soon</span><b>{{ b.t }}</b></div></sc-for></div></div>
-</div>
+<div class="bl2-head"><div><span class="ht-pill">Blog</span><h2 id="bl2-h">Everything You Need to <em>Trade with an Edge</em></h2></div><a class="btn" href="{{ u.blog }}">Read the Blog <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
+<div class="bx-grid"><sc-for list="{{ bg.home }}" as="c" hint-placeholder-count="3"><article class="bx-card"><span class="bx-im"><sc-if value="{{ c.hasImg }}" hint-placeholder-val="{{ true }}"><img src="{{ c.img }}" alt="" width="800" height="450" loading="lazy" decoding="async"></sc-if><sc-if value="{{ c.noImg }}" hint-placeholder-val="{{ false }}"><span class="bx-ph" aria-hidden="true"><i>{{ c.cat }}</i></span></sc-if><sc-if value="{{ c.smp }}" hint-placeholder-val="{{ false }}"><em class="bx-smp">Sample</em></sc-if></span><div class="bx-bd"><p class="bx-mt"><a class="bx-cat" href="{{ c.catHref }}">{{ c.cat }}</a><span>{{ c.date }}</span><span>{{ c.read }}</span></p><h3 class="bx-ct"><a href="{{ c.href }}">{{ c.title }}</a></h3><p class="bx-sm">{{ c.summary }}</p></div></article></sc-for></div>
 </div>
 </section></sc-if>
 <section class="fq2" id="faq" aria-labelledby="fq2-h">
@@ -4738,6 +4883,62 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </section>
 </div>
 </sc-if>
+<sc-if value="{{ isBlog }}" hint-placeholder-val="{{ false }}">
+<div class="bx">
+<section class="bx-hero" id="top" aria-labelledby="bx-h">
+<div class="ht-bg" aria-hidden="true"></div>
+<div class="ht-wrap bx-hin">
+<p class="ht-eye"><b>{{ bg.eye }}</b></p>
+<h1 class="ht-h bx-h1" id="bx-h">{{ bg.h1a }} <em>{{ bg.h1b }}</em></h1>
+<p class="bx-lead">{{ bg.lead }}</p>
+</div>
+</section>
+<div class="ht-wrap bx-main">
+<sc-if value="{{ bg.hasCats }}" hint-placeholder-val="{{ true }}"><nav class="bx-cats" aria-labelledby="bx-ch"><h2 class="bx-k" id="bx-ch">Browse by Category</h2><div class="bx-chips"><sc-for list="{{ bg.cats }}" as="k" hint-placeholder-count="7"><a class="{{ k.cls }}" href="{{ k.href }}" aria-current="{{ k.cur }}">{{ k.label }}<sc-if value="{{ k.hasN }}" hint-placeholder-val="{{ true }}"><span>{{ k.n }}</span></sc-if></a></sc-for></div></nav></sc-if>
+<sc-if value="{{ bg.hasFeat }}" hint-placeholder-val="{{ true }}"><article class="bx-feat" aria-labelledby="bx-fh">
+<span class="bx-fim"><sc-if value="{{ bg.feat.hasImg }}" hint-placeholder-val="{{ true }}"><img src="{{ bg.feat.imgL }}" alt="" width="1600" height="840" decoding="async"></sc-if><sc-if value="{{ bg.feat.noImg }}" hint-placeholder-val="{{ false }}"><span class="bx-ph" aria-hidden="true"><i>{{ bg.feat.cat }}</i></span></sc-if><sc-if value="{{ bg.feat.smp }}" hint-placeholder-val="{{ false }}"><em class="bx-smp">Sample</em></sc-if></span>
+<div class="bx-fbd"><span class="ht-pill">Featured</span><p class="bx-mt"><a class="bx-cat" href="{{ bg.feat.catHref }}">{{ bg.feat.cat }}</a><span>{{ bg.feat.date }}</span><span>{{ bg.feat.read }}</span></p>
+<h2 class="bx-ct" id="bx-fh"><a href="{{ bg.feat.href }}">{{ bg.feat.title }}</a></h2><p class="bx-sm">{{ bg.feat.summary }}</p><span class="bx-go">Read the Article <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+</article></sc-if>
+<div class="bx-bar"><h2 class="bx-lh">{{ bg.listH }}</h2><sc-if value="{{ bg.hasPosts }}" hint-placeholder-val="{{ true }}"><div class="bx-sort" role="group" aria-label="Sort Articles"><span>Sort</span><sc-for list="{{ bg.sorts }}" as="o" hint-placeholder-count="2"><a class="{{ o.cls }}" href="{{ o.href }}" aria-current="{{ o.cur }}">{{ o.label }}</a></sc-for></div></sc-if></div>
+<sc-if value="{{ bg.hasPosts }}" hint-placeholder-val="{{ true }}"><div class="bx-grid"><sc-for list="{{ bg.posts }}" as="c" hint-placeholder-count="6"><article class="bx-card"><span class="bx-im"><sc-if value="{{ c.hasImg }}" hint-placeholder-val="{{ true }}"><img src="{{ c.img }}" alt="" width="800" height="450" loading="lazy" decoding="async"></sc-if><sc-if value="{{ c.noImg }}" hint-placeholder-val="{{ false }}"><span class="bx-ph" aria-hidden="true"><i>{{ c.cat }}</i></span></sc-if><sc-if value="{{ c.smp }}" hint-placeholder-val="{{ false }}"><em class="bx-smp">Sample</em></sc-if></span><div class="bx-bd"><p class="bx-mt"><a class="bx-cat" href="{{ c.catHref }}">{{ c.cat }}</a><span>{{ c.date }}</span><span>{{ c.read }}</span></p><h3 class="bx-ct"><a href="{{ c.href }}">{{ c.title }}</a></h3><p class="bx-sm">{{ c.summary }}</p></div></article></sc-for></div></sc-if>
+<sc-if value="{{ bg.noPosts }}" hint-placeholder-val="{{ false }}"><div class="bx-empty"><b>{{ bg.emH }}</b><p>{{ bg.emP }}</p><a class="btn" href="/blog">All Articles</a></div></sc-if>
+<sc-if value="{{ bg.pager.show }}" hint-placeholder-val="{{ true }}"><nav class="bx-pager" aria-label="Blog Pages">
+<sc-if value="{{ bg.pager.hasPrev }}" hint-placeholder-val="{{ false }}"><a class="ar" href="{{ bg.pager.prev }}" rel="prev">← Newer</a></sc-if><sc-if value="{{ bg.pager.noPrev }}" hint-placeholder-val="{{ true }}"><span class="ar dis" aria-hidden="true">← Newer</span></sc-if>
+<span class="nums"><sc-for list="{{ bg.pager.nums }}" as="n" hint-placeholder-count="3"><sc-if value="{{ n.gap }}" hint-placeholder-val="{{ false }}"><span class="gap" aria-hidden="true">…</span></sc-if><sc-if value="{{ n.num }}" hint-placeholder-val="{{ true }}"><a class="{{ n.cls }}" href="{{ n.href }}" aria-current="{{ n.cur }}" aria-label="{{ n.aria }}">{{ n.label }}</a></sc-if></sc-for></span>
+<sc-if value="{{ bg.pager.hasNext }}" hint-placeholder-val="{{ true }}"><a class="ar" href="{{ bg.pager.next }}" rel="next">Older →</a></sc-if><sc-if value="{{ bg.pager.noNext }}" hint-placeholder-val="{{ false }}"><span class="ar dis" aria-hidden="true">Older →</span></sc-if>
+</nav></sc-if>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ isPost }}" hint-placeholder-val="{{ false }}">
+<div class="bx bx-post">
+<sc-if value="{{ bg.draft }}" hint-placeholder-val="{{ false }}"><div class="bx-draft" role="note"><b>Draft Preview.</b> Only staff can see this page. It goes live when it is published in Back Office › Blog.</div></sc-if>
+<article class="bx-art" id="top" aria-labelledby="bx-ph">
+<header class="ht-wrap"><div class="bx-col bx-ah">
+<nav class="bx-crumb" aria-label="Breadcrumb"><a href="{{ u.blog }}">Blog</a><span aria-hidden="true">/</span><a href="{{ bg.p.catHref }}">{{ bg.p.cat }}</a></nav>
+<h1 class="bx-at" id="bx-ph">{{ bg.p.title }}</h1>
+<p class="bx-lead">{{ bg.p.summary }}</p>
+<p class="bx-mt bx-by"><b>{{ bg.p.author }}</b><time datetime="{{ bg.p.iso }}">{{ bg.p.date }}</time><span>{{ bg.p.read }}</span><sc-if value="{{ bg.p.hasUpd }}" hint-placeholder-val="{{ false }}"><span>Updated {{ bg.p.updated }}</span></sc-if><sc-if value="{{ bg.smp }}" hint-placeholder-val="{{ false }}"><em class="bx-smp in">Sample</em></sc-if></p>
+</div></header>
+<sc-if value="{{ bg.p.hasImg }}" hint-placeholder-val="{{ true }}"><figure class="ht-wrap bx-cover"><img src="{{ bg.p.imgL }}" alt="" width="1600" height="840" decoding="async"><sc-if value="{{ bg.p.hasCredit }}" hint-placeholder-val="{{ true }}"><figcaption>{{ bg.p.credit }}</figcaption></sc-if></figure></sc-if>
+<div class="ht-wrap"><div class="bx-col">
+<div class="bx-body"><dc-import name="BlogBody"></dc-import></div>
+<p class="bx-disc">{{ bg.disc }} See the <a href="/risk-disclosure">Risk Disclosure</a>.</p>
+<aside class="bx-cta" aria-labelledby="bx-cth"><div><h2 id="bx-cth">Ready to Trade <em>Our Capital?</em></h2><p>Pass one evaluation, or go Instant and skip it. One-time payment, and you keep up to {{ lv.split }}% of the profit.</p></div><div class="bx-ctas"><a class="btn pri" href="{{ u.plans }}">See the Plans <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a class="btn" href="/rules">Read the Rules</a></div></aside>
+</div></div>
+</article>
+<sc-if value="{{ bg.hasRel }}" hint-placeholder-val="{{ true }}"><section class="bx-rel" aria-labelledby="bx-rh"><div class="ht-wrap"><div class="bx-bar"><h2 class="bx-lh" id="bx-rh">Related Articles</h2><a class="btn" href="{{ u.blog }}">All Articles</a></div><div class="bx-grid"><sc-for list="{{ bg.rel }}" as="c" hint-placeholder-count="3"><article class="bx-card"><span class="bx-im"><sc-if value="{{ c.hasImg }}" hint-placeholder-val="{{ true }}"><img src="{{ c.img }}" alt="" width="800" height="450" loading="lazy" decoding="async"></sc-if><sc-if value="{{ c.noImg }}" hint-placeholder-val="{{ false }}"><span class="bx-ph" aria-hidden="true"><i>{{ c.cat }}</i></span></sc-if><sc-if value="{{ c.smp }}" hint-placeholder-val="{{ false }}"><em class="bx-smp">Sample</em></sc-if></span><div class="bx-bd"><p class="bx-mt"><a class="bx-cat" href="{{ c.catHref }}">{{ c.cat }}</a><span>{{ c.date }}</span><span>{{ c.read }}</span></p><h3 class="bx-ct"><a href="{{ c.href }}">{{ c.title }}</a></h3><p class="bx-sm">{{ c.summary }}</p></div></article></sc-for></div></div></section></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{ bg.on }}" hint-placeholder-val="{{ false }}"><section class="nl2" aria-labelledby="bx-nl">
+<div class="ht-wrap nl2-in">
+<h2 id="bx-nl">Get New Articles by Email</h2>
+<p>One email a week with new guides, rule updates and deals.</p>
+<form class="nl2-f" onSubmit="{{ nl.submit }}"><label for="bx-nle" class="sr">Email address</label><input id="bx-nle" type="email" placeholder="Enter your email" autocomplete="email" required><button type="submit" class="btn pri">{{ nl.btn }}</button></form><sc-if value="{{ nl.hasMsg }}" hint-placeholder-val="{{ false }}"><p class="{{ nl.msgCls }}" role="status">{{ nl.msg }}</p></sc-if>
+<small>No spam. Unsubscribe anytime. See our <a href="/privacy">Privacy Policy</a>.</small>
+</div>
+</section></sc-if>
 </main>
 <footer class="ft2">
 <div class="ht-wrap">
@@ -4748,7 +4949,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 <nav class="ft2-cols" aria-label="Footer">
 <div><b>Trade</b><a href="{{ u.plans }}">Pricing</a><sc-if value="{{ fx.packs }}" hint-placeholder-val="{{ true }}"><a href="{{ u.packs }}">Packs</a></sc-if><a href="/rules">Trading Rules</a><sc-if value="{{ fx.comps }}" hint-placeholder-val="{{ true }}"><a href="{{ u.competitions }}">Competitions</a></sc-if><a href="/checkout">Checkout</a></div>
-<div><b>Company</b><sc-if value="{{ fx.aff }}" hint-placeholder-val="{{ true }}"><a href="{{ u.affiliates }}">Affiliates</a></sc-if><a href="/status">Status</a><a href="/login">Log In</a><a href="/signup">Sign Up</a></div>
+<div><b>Company</b><sc-if value="{{ fx.aff }}" hint-placeholder-val="{{ true }}"><a href="{{ u.affiliates }}">Affiliates</a></sc-if><sc-if value="{{ fx.blog }}" hint-placeholder-val="{{ true }}"><a href="{{ u.blog }}">Blog</a></sc-if><a href="/status">Status</a><a href="/login">Log In</a><a href="/signup">Sign Up</a></div>
 <div><b>Support</b><a href="/faq">Help Center</a><a href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Live Chat</a><a href="mailto:support@fundedsky.com">Email Us</a></div>
 <div><b>Legal</b><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund-policy">Refunds</a><a href="/risk-disclosure">Risk Disclosure</a><a href="/cookies">Cookies</a><a href="#cookies" onClick="{{ u.cookies }}">Cookie Settings</a><a href="/funded-trader-agreement">Funded Trader Agreement</a><a href="/affiliate-terms">Affiliate Terms</a></div>
 </nav>
@@ -4759,7 +4960,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </footer>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"page":{"editor":"enum","options":["home","packs","competitions","affiliates"],"default":"home"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":10715}}'>
+<script type="text/x-dc" data-dc-script data-props='{"page":{"editor":"enum","options":["home","packs","competitions","affiliates","blog","post"],"default":"home"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":10715}}'>
 class Component extends DCLogic {
   constructor(p) { super(p); this.state = { i: 0, n: 0 }; }
   componentDidMount() {
@@ -4788,12 +4989,14 @@ class Component extends DCLogic {
     const theme0 = () => { if (!LV) return this.props.theme || 'dark'; try { const c = window.fsCookieGet && fsCookieGet('fs_theme'); if (c === 'light' || c === 'dark') return c; } catch (e) { /* no cookie */ } if (LV.theme) return LV.theme; try { return localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) { return 'dark'; } };
     const light = (this.state.theme ?? theme0()) === 'light'; const L = light ? 1 : 0;
     // Page links: real addresses on the website; on the design canvas (no window.__LP) the matching board, so Play mode moves between boards
-    const BOARD = { home: 'HeroNew', packs: 'PacksPage', competitions: 'CompetitionsPage', affiliates: 'AffiliatesPage' };
+    const BOARD = { home: 'HeroNew', packs: 'PacksPage', competitions: 'CompetitionsPage', affiliates: 'AffiliatesPage', blog: 'BlogPage', post: 'BlogPost' };
     const onPhone = typeof window !== 'undefined' && window.innerWidth <= 760;
     const lnk = (pg, hash) => (LV ? (pg === 'home' ? '/' : '/' + pg) + (hash ? '#' + hash : '') : BOARD[pg] + (onPhone ? 'Mobile' : '') + (light ? 'Light' : '') + '.dc.html' + (hash ? '#' + hash : ''));
-    const isSub = ['packs', 'competitions', 'affiliates'].includes(this.props.page);
+    const isSub = ['packs', 'competitions', 'affiliates', 'blog', 'post'].includes(this.props.page);
+    // the blog: the Blog link shows once it has a published post (window.__LP.blogHome, from server/blog.js); on the canvas it always shows
+    const BGH = LV ? !!(LV.blogHome && LV.blogHome.has) : true; const navPage = this.props.page === 'post' ? 'blog' : this.props.page;
     // feature switches (Back Office › Settings): the server sends window.__LP.flags; on the canvas everything is on
-    const FXF = (LV && LV.flags) || {}; const FXN = { packs: FXF.packs, competitions: FXF.competitions, affiliates: FXF.affiliates }; const fx = { packs: FXF.packs !== false, comps: FXF.competitions !== false, aff: FXF.affiliates !== false };
+    const FXF = (LV && LV.flags) || {}; const FXN = { packs: FXF.packs, competitions: FXF.competitions, affiliates: FXF.affiliates, blog: BGH }; const fx = { packs: FXF.packs !== false, comps: FXF.competitions !== false, aff: FXF.affiliates !== false, blog: BGH };
     const lnkH = (hash) => (isSub ? lnk('home', hash) : '#' + hash);
     const flipTheme = () => { const t = light ? 'dark' : 'light'; this.setState({ theme: t }); if (LV) { document.documentElement.dataset.theme = t; try { localStorage.setItem('fs_theme', t); } catch (e) { /* private mode */ } if (window.fsCookie) fsCookie('fs_theme', t); } };
     const money = (v) => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
@@ -5035,8 +5238,8 @@ class Component extends DCLogic {
       themeCls: light ? 'light' : '', img, lv, live: !!LV, sample: !LV, mock: !LV || !!LV.preview, yes: true,
       s_hero: Object.assign({ showPromo: !!PR && !promoX, promoTitle: lv.promoTitle, promoShort: lv.promoShort, promoPct: lv.promoPct, promoCode: lv.promoCode, promoWhere: lv.promoWhere,
         closePromo: () => { this.setState({ promoX: true }); if (LV && PR && window.fsCookie) fsCookie('fs_promo_x', PR.code, 90 * 86400); } }, (() => {
-        const on = ['packs', 'competitions', 'affiliates'].includes(this.props.page) ? this.props.page : (this.state.navOn || 'top'); const open = !!this.state.menu;
-        const L = [[isSub ? lnk('home') : '#top', 'Home', 'top'], [lnkH('how'), 'How It Works', 'how'], [lnkH('plans'), 'Pricing', 'plans'], [lnk('packs'), 'Packs', 'packs'], [lnk('competitions'), 'Competitions', 'competitions'], [lnk('affiliates'), 'Affiliates', 'affiliates'], [lnkH('faq'), 'FAQ', 'faq']].filter((x) => FXN[x[2]] !== false);
+        const on = ['packs', 'competitions', 'affiliates', 'blog'].includes(navPage) ? navPage : (this.state.navOn || 'top'); const open = !!this.state.menu;
+        const L = [[isSub ? lnk('home') : '#top', 'Home', 'top'], [lnkH('how'), 'How It Works', 'how'], [lnkH('plans'), 'Pricing', 'plans'], [lnk('packs'), 'Packs', 'packs'], [lnk('competitions'), 'Competitions', 'competitions'], [lnk('affiliates'), 'Affiliates', 'affiliates'], [lnk('blog'), 'Blog', 'blog'], [lnkH('faq'), 'FAQ', 'faq']].filter((x) => FXN[x[2]] !== false);
         const lock = (o) => { try { document.documentElement.style.overflow = o ? 'hidden' : ''; } catch (e) { /* no document */ } }; const close = () => { lock(false); this.setState({ menu: false }); };
         const me = LV && LV.me;
         return { barCls: (!PR || promoX ? 'no-promo' : 'has-promo') + (open ? ' menu-on' : ''),
@@ -5129,19 +5332,51 @@ class Component extends DCLogic {
         submit: (e) => { if (e && e.preventDefault) e.preventDefault(); const f = e && e.target && e.target.closest ? e.target.closest('form') : null; const inp = f ? f.querySelector('input[type=email]') : null; const email = inp ? inp.value.trim() : '';
           if (!LV) { this.setState({ nl: { ok: true, msg: 'You are on the list. (Sample: nothing is sent from the canvas.)' } }); return; }
           this.setState({ nl: { busy: true } });
-          fetch('/api/newsletter', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) }).then((r) => r.json().then((j) => ({ r, j })))
-            .then(({ r, j }) => { if (r.ok) { if (inp) inp.value = ''; this.setState({ nl: { ok: true, msg: 'You are on the list. Watch your inbox for the next deal.' } }); } else this.setState({ nl: { msg: j.error || 'Something went wrong. Try again.' } }); })
+          fetch('/api/newsletter', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, src: ['blog', 'post'].includes(this.props.page) ? 'blog' : undefined }) }).then((r) => r.json().then((j) => ({ r, j })))
+            .then(({ r, j }) => { if (r.ok) { if (inp) inp.value = ''; this.setState({ nl: { ok: true, msg: ['blog', 'post'].includes(this.props.page) ? 'You are on the list. New articles arrive in your inbox.' : 'You are on the list. Watch your inbox for the next deal.' } }); } else this.setState({ nl: { msg: j.error || 'Something went wrong. Try again.' } }); })
             .catch(() => this.setState({ nl: { msg: 'Something went wrong. Try again.' } })); } }; })(),
+      // The blog (server/blog.js): the list (/blog, /blog/category/<slug>) and the article (/blog/<slug>) get their posts in
+      // window.__LP.blog, every page gets the three newest in window.__LP.blogHome. On the canvas: sample posts, tagged Sample.
+      bg: (() => {
+        const PGN = this.props.page ?? 'home';
+        const SMP = [['How End-of-Day Drawdown Works', 'Risk Management'], ['Your First Week on a Funded Account', 'Funded Trader Life'], ['Five Habits That Keep a Daily Loss Small', 'Trading Psychology'], ['What a Futures Evaluation Measures', 'Prop Firm Basics'], ['Requesting Your First Payout', 'Payouts and Profit'], ['Picking an Account Size', 'Getting Started']]
+          .map(([title, cat], j) => ({ slug: 'sample-' + j, href: '#', title, summary: 'Sample summary on the canvas. The live blog shows the real articles written in Back Office › Blog.', cat, catHref: '#', date: 'Dec ' + (1 + j) + ', 2026', iso: '', read: (4 + j) + ' min read', img: '', imgL: '', hasImg: false, credit: '' }));
+        const cardOf = (c) => Object.assign({}, c, { hasImg: !!(c.hasImg && c.img), noImg: !(c.hasImg && c.img), smp: !LV });
+        const H = LV ? (LV.blogHome || { has: false, latest: [] }) : { has: true, latest: SMP.slice(0, 3) };
+        const SC = ['Getting Started', 'Prop Firm Basics', 'Risk Management', 'Trading Psychology', 'Funded Trader Life', 'Payouts and Profit'].map((name) => ({ name, slug: '', href: '#', n: 2 }));
+        const D = LV ? (LV.blog || null) : PGN === 'post' ? { kind: 'post', draft: false, cats: SC, post: Object.assign({}, SMP[0], { author: 'FundedSky Team', updated: '' }), related: SMP.slice(1, 4) }
+          : PGN === 'blog' ? { kind: 'index', has: true, cats: SC, cat: null, feat: SMP[0], posts: SMP.slice(1), page: 1, pages: 2, sort: 'newest', total: 14 } : null;
+        const d = D && D.kind === 'index' ? D : null; const P = D && D.kind === 'post' ? D : null;
+        const base = d && d.cat ? d.cat.href : '/blog';
+        const q = (pg, so) => { if (!LV) return '#'; const a = []; if (pg > 1) a.push('page=' + pg); if (so === 'oldest') a.push('sort=oldest'); return base + (a.length ? '?' + a.join('&') : ''); };
+        const pager = (() => { if (!d || d.pages < 2) return { show: false, nums: [] }; const n = d.pages, c = d.page; const set = [...new Set([1, n, c - 1, c, c + 1].filter((x) => x >= 1 && x <= n))].sort((a, b) => a - b); const nums = [];
+          set.forEach((x, i) => { if (i && x - set[i - 1] > 1) nums.push({ gap: true, num: false }); nums.push({ gap: false, num: true, label: String(x), href: q(x, d.sort), cls: x === c ? 'on' : '', cur: x === c ? 'page' : false, aria: 'Page ' + x }); });
+          return { show: true, nums, hasPrev: c > 1, noPrev: c <= 1, hasNext: c < n, noNext: c >= n, prev: q(c - 1, d.sort), next: q(c + 1, d.sort) }; })();
+        const cats = d ? [{ label: 'All Articles', href: LV ? '/blog' : '#', n: '', hasN: false, cls: 'bx-chip' + (d.cat ? '' : ' on'), cur: d.cat ? false : 'page' }].concat((d.cats || []).map((k) => ({ label: k.name, href: k.href, n: String(k.n), hasN: true, cls: 'bx-chip' + (d.cat && d.cat.slug === k.slug ? ' on' : ''), cur: d.cat && d.cat.slug === k.slug ? 'page' : false }))) : [];
+        const posts = d ? d.posts.map(cardOf) : []; const p = P ? Object.assign(cardOf(P.post), { hasCredit: !!P.post.credit, hasUpd: !!P.post.updated }) : null;
+        return {
+          on: PGN === 'blog' || PGN === 'post', homeOn: H.has && H.latest.length > 0, home: H.latest.map(cardOf), smp: !LV,
+          eye: d && d.cat ? 'Blog · ' + d.cat.n + (d.cat.n === 1 ? ' Article' : ' Articles') : 'Guides for Futures Traders', h1a: d && d.cat ? '' : 'The FundedSky', h1b: d && d.cat ? d.cat.name : 'Blog',
+          lead: 'How evaluations work, how to manage risk and your own head, and what life on a funded account looks like. Written by the FundedSky team.',
+          hasCats: cats.length > 2, cats, hasFeat: !!(d && d.feat), feat: d && d.feat ? cardOf(d.feat) : {},
+          listH: d && d.sort === 'oldest' ? 'Oldest Articles First' : d && d.cat ? 'Latest in ' + d.cat.name : 'Latest Articles',
+          sorts: d ? [['newest', 'Newest'], ['oldest', 'Oldest']].map(([v, l]) => ({ label: l, href: q(1, v), cls: d.sort === v ? 'on' : '', cur: d.sort === v ? 'page' : false })) : [],
+          hasPosts: posts.length > 0, posts, noPosts: !!d && !posts.length && !d.feat,
+          emH: d && d.has ? 'No Articles Here Yet' : 'The Blog Opens Soon', emP: d && d.has ? 'Nothing in this category yet. Browse all articles instead.' : 'Our first guides are on the way. Join the email list below to hear when they are out.',
+          pager, p: p || {}, isP: !!p, draft: !!(P && P.draft), hasRel: !!(P && P.related.length), rel: P ? P.related.map(cardOf) : [],
+          disc: 'FundedSky accounts trade in a simulated environment with simulated funds. Trading futures carries a high risk of loss, and past or simulated results do not guarantee future results. This article is for education only and is not investment advice.'
+        };
+      })(),
       bl: { posts: [
         { cat: 'Rules', min: '6 min read', t: 'End-of-Day Drawdown, Explained' },
         { cat: 'Plans', min: '5 min read', t: 'Essential, Prime or Instant: Which Plan Fits You' },
         { cat: 'Payouts', min: '4 min read', t: 'How Payouts Work, From Request to USDC' },
         { cat: 'Rules', min: '3 min read', t: 'What Happens When You Hit the Daily Loss Limit' }
       ] },
-      nav: (() => { const on = ['packs', 'competitions', 'affiliates'].includes(this.props.page) ? this.props.page : (this.state.navOn || 'top');
-        const L = [[isSub ? lnk('home') : '#top', 'Home', 'top'], [lnkH('how'), 'How It Works', 'how'], [lnkH('plans'), 'Pricing', 'plans'], [lnk('packs'), 'Packs', 'packs'], [lnk('competitions'), 'Competitions', 'competitions'], [lnk('affiliates'), 'Affiliates', 'affiliates'], [lnkH('faq'), 'FAQ', 'faq']].filter((x) => FXN[x[2]] !== false);
+      nav: (() => { const on = ['packs', 'competitions', 'affiliates', 'blog'].includes(navPage) ? navPage : (this.state.navOn || 'top');
+        const L = [[isSub ? lnk('home') : '#top', 'Home', 'top'], [lnkH('how'), 'How It Works', 'how'], [lnkH('plans'), 'Pricing', 'plans'], [lnk('packs'), 'Packs', 'packs'], [lnk('competitions'), 'Competitions', 'competitions'], [lnk('affiliates'), 'Affiliates', 'affiliates'], [lnk('blog'), 'Blog', 'blog'], [lnkH('faq'), 'FAQ', 'faq']].filter((x) => FXN[x[2]] !== false);
         return { links: L.map(([href, label, id]) => ({ href, label, cur: on === id ? 'location' : 'false', cls: on === id ? 'on' : '', pcls: on === id ? 'on' : '' })) }; })(),
-      isHome: !['packs', 'competitions', 'affiliates'].includes(this.props.page ?? 'home'), isAff: (this.props.page ?? 'home') === 'affiliates', photoCredit: ({ packs: 'Photos by Maiye Jeremiah, Vitaly Gariev and Karl Moore on Unsplash', affiliates: 'Photos by Samsung UK, Allen Taylor and Videodeck on Unsplash', competitions: 'Photos on Unsplash' })[this.props.page] || 'Photos by Christian Velitchkov, Adam Nowakowski and Seyi Ariyo on Unsplash', isComp: (this.props.page ?? 'home') === 'competitions', isPacks: (this.props.page ?? 'home') === 'packs',
+      isHome: !['packs', 'competitions', 'affiliates', 'blog', 'post'].includes(this.props.page ?? 'home'), isBlog: this.props.page === 'blog', isPost: this.props.page === 'post', isAff: (this.props.page ?? 'home') === 'affiliates', photoCredit: ({ packs: 'Photos by Maiye Jeremiah, Vitaly Gariev and Karl Moore on Unsplash', affiliates: 'Photos by Samsung UK, Allen Taylor and Videodeck on Unsplash', competitions: 'Photos on Unsplash', blog: 'Photos on Unsplash', post: 'Photos on Unsplash' })[this.props.page] || 'Photos by Christian Velitchkov, Adam Nowakowski and Seyi Ariyo on Unsplash', isComp: (this.props.page ?? 'home') === 'competitions', isPacks: (this.props.page ?? 'home') === 'packs',
       pk: (() => {
         const RN = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic']; const RC = ['#9C9693', '#5FD39B', '#7CC4FF', '#B9A2FF', '#F2C46D', '#F2777F'];
         const TINT = { takeoff: 'rgba(76,155,232,.6)', climb: 'rgba(63,203,147,.55)', jet: 'rgba(142,108,240,.6)', strato: 'rgba(245,192,78,.55)', orbit: L ? 'rgba(120,132,150,.55)' : 'rgba(220,227,236,.45)' };
@@ -5196,7 +5431,7 @@ class Component extends DCLogic {
       })(),
       fx,
       co: { name: String((LV && LV.co && LV.co.legal) || 'Funded Sky LLC'), year: String((LV && LV.co && LV.co.year) || '2026') },
-      u: (() => { const o = { home: isSub ? lnk('home') : '#top', packs: lnk('packs'), competitions: lnk('competitions'), affiliates: lnk('affiliates') }; ['plans', 'how', 'faq', 'traders', 'certificates'].forEach((k) => { o[k] = lnkH(k); });
+      u: (() => { const o = { home: isSub ? lnk('home') : '#top', packs: lnk('packs'), competitions: lnk('competitions'), affiliates: lnk('affiliates'), blog: lnk('blog') }; ['plans', 'how', 'faq', 'traders', 'certificates'].forEach((k) => { o[k] = lnkH(k); });
         o.cookies = (e) => { if (e && e.preventDefault) e.preventDefault(); if (window.FSCONSENT) window.FSCONSENT.open(); }; o.chat = (e) => { if (!window.$crisp) return; if (e && e.preventDefault) e.preventDefault(); window.$crisp.push(['do', 'chat:open']); }; return o; })(),
       cur: { url: s.url, title: s.title, desc: s.desc, go: ({ Packs: lnk('packs'), Rewards: lnk('packs'), Competitions: lnk('competitions') })[s.label] || '', goL: ({ Packs: 'See the Packs', Rewards: 'See the Packs', Competitions: 'See Competitions' })[s.label] || '', hasGo: ['Packs', 'Rewards', 'Competitions'].includes(s.label) },
       curList: [{ desk: s.desk[L], mob: s.mob[L], imgCls: s.pad ? 'pad k' + this.state.n : 'k' + this.state.n }],

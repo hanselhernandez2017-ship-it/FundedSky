@@ -89,7 +89,7 @@ setInterval(() => hits.clear(), 10 * 60 * 1000).unref();
 app.post('/api/newsletter', limit(5, 60 * 1000, 'newsletter'), async (req, res) => {
   try { const e = String((req.body || {}).email || '').trim().toLowerCase().slice(0, 160);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return res.status(400).json({ error: 'Enter a valid email address.' });
-    await require('./maillist').subscribe(req, { email: e }, 'home');
+    await require('./maillist').subscribe(req, { email: e }, (req.body || {}).src === 'blog' ? 'blog' : 'home');
     res.json({ ok: true }); } catch (err) { if (err && err.status === 400) return res.status(400).json({ error: err.message }); console.error(err); res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); }
 });
 // The home page welcome popup (server/maillist.js): its offer for a visitor who is not logged in, and joining the list from it
@@ -462,7 +462,7 @@ function blockedPage(req) { const hd = fs.readFileSync(path.join(__dirname, 'mfa
 // Files whose address changes when they change (?v=build, or named by their content under /lp2) are kept by browsers for a year
 app.use('/static', express.static(path.join(DIST, 'static'), { maxAge: '1h', setHeaders: (res, fp) => { const q = (res.req && res.req.query) || {}; if (q.v || /[\\/]lp2[\\/][0-9a-f]{32}\.\w+$/.test(fp)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
 // Visitor counting for Analytics: one count per browser per day on public pages, with the traffic source (first touch kept in fs_src).
-const VPAGES = new Set(['/', '/checkout', '/checkout/payment', '/signup', '/login', '/terms', '/privacy', '/refund-policy', '/rules', '/faq', '/status']);
+const VPAGES = new Set(['/', '/checkout', '/checkout/payment', '/signup', '/login', '/terms', '/privacy', '/refund-policy', '/rules', '/faq', '/status', '/blog']);
 function srcOf(req) {
   const q = req.query || {}; const ref = String(req.get('referer') || ''); let host = ''; try { host = ref ? new URL(ref).hostname.replace(/^www\./, '') : ''; } catch (e) { /* bad referer */ }
   const us = String(q.utm_source || '').toLowerCase(), um = String(q.utm_medium || '').toLowerCase();
@@ -507,6 +507,34 @@ app.get('/', safe(async (req, res) => {
 app.get('/competitions', safe(async (req, res) => { const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; if (fl.competitions === false) return res.redirect('/'); await require('./landing').page(req, res, publicCatalog, req.user || null, 'competitions.html'); }));
 app.get('/affiliates', safe(async (req, res) => { const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; if (fl.affiliates === false) return res.redirect('/'); await require('./landing').page(req, res, publicCatalog, req.user || null, 'affiliates.html'); }));
 app.get('/packs', safe(async (req, res) => { if (!(await require('./packs').enabled())) return res.redirect('/'); await require('./landing').page(req, res, publicCatalog, req.user || null, 'packs.html'); }));
+// Blog (server/blog.js): the list at /blog (?page=, ?sort=oldest), a category at /blog/category/<slug>, an article at /blog/<slug>.
+// The page is the site's own design (blog.html, post.html); the posts ride in window.__LP.blog. A draft opens only for signed-in staff,
+// as a preview that search engines never index. An unknown article, category or page is a 404.
+const blogNotFound = (res) => res.status(404).sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found'));
+const blogList = safe(async (req, res) => {
+  const BL = require('./blog'); const sort = req.query.sort === 'oldest' ? 'oldest' : 'newest';
+  const d = await BL.indexData({ cat: req.params.cat || null, page: req.query.page == null ? 1 : String(req.query.page), sort }); if (!d) return blogNotFound(res);
+  const base = req.params.cat ? d.cat.href : '/blog'; const def = require('./seo').meta('/blog') || {};
+  const nth = d.page > 1 ? ` (Page ${d.page})` : '';
+  res.locals.seo = d.cat ? { path: base, title: `${d.cat.name} Articles${nth} | FundedSky Blog`, desc: `FundedSky articles on ${d.cat.name.toLowerCase()}: practical guides for futures traders working toward a funded account.`, index: d.cat.n > 0 && sort === 'newest' }
+    : { path: base, title: d.page > 1 ? `FundedSky Blog${nth}` : def.title, desc: def.desc, index: d.has && sort === 'newest' && def.index !== false };
+  // page 2 and on are their own address (?page=2); the sort order is not, so the oldest-first list is left out of search results
+  if (d.page > 1) res.locals.seo.path = base + '?page=' + d.page;
+  await require('./landing').page(req, res, publicCatalog, req.user || null, 'blog.html', { blog: d }, BL.noscript(d));
+});
+app.get('/blog', blogList);
+app.get('/blog/category/:cat', blogList);
+app.get('/blog/:slug', safe(async (req, res) => {
+  const BL = require('./blog'); const staff = auth.staffOk(req.user);
+  const d = await BL.postData(req.params.slug, staff); if (!d) return blogNotFound(res);
+  const p = d.post; const img = p.cover ? BL.sized(p.cover, 1200, 630) : '';
+  res.locals.seo = { path: p.href, title: p.seoTitle || `${p.title} | FundedSky Blog`, desc: p.seoDesc || p.summary, index: !d.draft, type: 'article', image: img || undefined, imageAlt: p.title,
+    ld: [{ '@type': 'BlogPosting', headline: p.title.slice(0, 110), description: p.seoDesc || p.summary, image: img || undefined, datePublished: p.iso, dateModified: p.updatedIso, articleSection: p.cat, author: p.author === BL.AUTHOR ? { '@id': '#org' } : { '@type': 'Person', name: p.author }, publisher: { '@id': '#org' }, mainEntityOfPage: { '@id': '#page' } }] };
+  // a draft preview is never kept by a browser or a cache (landing.page sets this as its final Cache-Control)
+  if (d.draft) res.locals.noStore = true;
+  const { cover, ...pub } = p;
+  await require('./landing').page(req, res, publicCatalog, req.user || null, 'post.html', { blog: Object.assign({}, d, { post: pub }) }, BL.noscript(d));
+}));
 const themed = (f) => (req, res) => { const lt = /(?:^|;\s*)fs_theme=light/.test(req.headers.cookie || ''); const ff = typeof f === 'function' ? f(req) : f; res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', 'private, no-cache'); sendDist(res, lt ? ff.replace('.html', '-light.html') : ff); };
 app.get('/checkout', themed('checkout.html'));
 app.get('/checkout/payment', themed((req) => (req.user ? 'payment-member.html' : 'payment.html')));
@@ -599,11 +627,16 @@ app.get('/leaderboard', async (req, res, next) => {
 });
 // Public pages for search engines and Crisp's AI agent crawler (the home page is drawn in the browser, so these list what to read)
 // every public page that search engines may list (Back Office > Analytics > SEO can hide one)
-const SITE_PAGES = () => Object.keys(require('./seo').PAGES).filter((p) => (require('./seo').meta(p) || {}).index !== false && !['/login', '/signup', '/status', '/checkout'].includes(p));
+const SITE_PAGES = () => Object.keys(require('./seo').PAGES).filter((p) => (require('./seo').meta(p) || {}).index !== false && !['/login', '/signup', '/status', '/checkout', '/blog'].includes(p));
 // Addresses use the host that was asked for (fundedsky.com), not PUBLIC_URL, so a crawler keeps them as the same site
 // (only one of our own hosts, server/seo.js ownHost: any other Host header gets PUBLIC_URL, so a cache cannot keep a stranger's host)
 const siteOf = (req) => (require('./seo').ownHost(req.get('host')) ? req.protocol + '://' + req.get('host').toLowerCase().replace(/^www\./, '') : require('./auth').BASE());
-app.get('/sitemap.xml', safe(async (req, res) => { const b = siteOf(req); const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; const off = ['packs', 'competitions', 'affiliates'].filter((k) => fl[k] === false).map((k) => '/' + k); res.type('application/xml').set('Cache-Control', 'public, max-age=300').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + SITE_PAGES().filter((p) => !off.includes(p)).map((p) => `<url><loc>${b}${p === '/' ? '/' : p}</loc></url>`).join('') + '</urlset>\n'); }));
+// The blog adds itself, its categories with posts and every published post (none while it has no posts; drafts never).
+// /blog is left out when it is hidden in Analytics > SEO, and its categories and posts are still listed.
+app.get('/sitemap.xml', safe(async (req, res) => { const b = siteOf(req); const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; const off = ['packs', 'competitions', 'affiliates'].filter((k) => fl[k] === false).map((k) => '/' + k);
+  const bx = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  const blog = (await require('./blog').sitemap().catch((e) => { console.error('sitemap blog', e.message); return []; })).filter((x) => x.path !== '/blog' || (require('./seo').meta('/blog') || {}).index !== false);
+  res.type('application/xml').set('Cache-Control', 'public, max-age=300').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + SITE_PAGES().filter((p) => !off.includes(p)).map((p) => `<url><loc>${b}${p === '/' ? '/' : p}</loc></url>`).join('') + blog.map((x) => `<url><loc>${bx(b + x.path)}</loc><lastmod>${new Date(x.mod).toISOString().slice(0, 10)}</lastmod></url>`).join('') + '</urlset>\n'); }));
 // browsers and some link previews ask for /favicon.ico even when the page names an icon
 app.get('/favicon.ico', (req, res) => res.set('Cache-Control', 'public, max-age=86400').type('image/x-icon').sendFile(require('path').join(__dirname, '..', 'web', 'runtime', 'favicon.ico')));
 app.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`User-agent: *\nDisallow: /app\nDisallow: /admin\nDisallow: /api/\nSitemap: ${siteOf(req)}/sitemap.xml\n`));

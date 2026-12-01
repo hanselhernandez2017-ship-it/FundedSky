@@ -41,7 +41,7 @@ async function publicCfg(req) {
 const newCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; const b = crypto.randomBytes(6); for (const x of b) s += A[x % A.length]; return 'WELCOME-' + s; };
 const okEmail = (e) => /^[^\s@<>()",;:]{1,64}@[^\s@<>()",;:]+\.[a-z]{2,24}$/i.test(e) && e.length <= 160;
 
-// Join from the popup (src 'popup', with the offer) or the footer (src 'home', no offer)
+// Join from the popup (src 'popup', with the offer), the footer (src 'home', no offer) or the blog's signup (src 'blog', no offer)
 async function subscribe(req, body, src) {
   await init(); body = body || {};
   if (body.website) return { ok: true }; // the hidden field only bots fill in

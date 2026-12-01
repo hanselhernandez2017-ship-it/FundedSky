@@ -26,6 +26,7 @@ const PAGES = {
   '/affiliate-terms': { n: 'Affiliate Terms', title: 'Affiliate Terms | FundedSky', desc: 'The terms of the FundedSky affiliate program: commission, payouts and how to promote FundedSky.' },
   '/cookies': { n: 'Cookie Policy', title: 'Cookie Policy | FundedSky', desc: 'The cookies FundedSky uses, what each one does, how long it lasts and how to control them.' },
   '/legal': { n: 'Legal', title: 'Legal Documents | FundedSky', desc: 'FundedSky Terms of Service, Privacy Policy, Refund Policy, Risk Disclosure and other agreements.' },
+  '/blog': { n: 'Blog', title: 'Futures Prop Trading Blog: Guides and Tips | FundedSky', desc: 'Guides from FundedSky on passing a futures evaluation, managing risk, trading psychology, payouts and life as a funded trader.' },
   '/status': { n: 'System Status', title: 'System Status | FundedSky', desc: 'Live status of the FundedSky website, checkout, trader dashboard and payments.' }
 };
 // Pages search engines should leave out: private, one-time or behind a sign-in. They keep a plain title.
@@ -59,21 +60,26 @@ function meta(p) {
   return null;
 }
 
-function jsonLd(req, p, m) {
+// extra: more nodes for the graph from the page itself (a blog article adds its BlogPosting); '#org' in them is this site's organization
+function jsonLd(req, p, m, extra) {
   const site = origin(req).replace(/^http:\/\/(?!localhost)/, 'https://');
   const org = { '@type': 'Organization', '@id': site + '/#org', name: BRAND, url: site + '/', logo: site + '/static/icon-512.png' };
   const graph = [org];
   if (p === '/') graph.push({ '@type': 'WebSite', '@id': site + '/#site', name: BRAND, url: site + '/', publisher: { '@id': site + '/#org' } });
-  graph.push({ '@type': 'WebPage', name: m.title, description: m.desc || undefined, url: urlOf(req, p), isPartOf: { '@id': site + '/#site' } });
+  graph.push({ '@type': 'WebPage', '@id': urlOf(req, p) + '#page', name: m.title, description: m.desc || undefined, url: urlOf(req, p), isPartOf: { '@id': site + '/#site' } });
+  (extra || []).forEach((x) => graph.push(JSON.parse(JSON.stringify(x).replace(/"#org"/g, JSON.stringify(site + '/#org')).replace(/"#page"/g, JSON.stringify(urlOf(req, p) + '#page')))));
   return `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replace(/</g, '\\u003c')}</script>`;
 }
 
 // Rewrites the <head> of an HTML page: removes the tags this file owns and adds the right ones
 function apply(req, res, html) {
   refresh();
-  const p = req.path || '/';
+  // A page that works out its own tags (the blog's categories, pages and articles) sets res.locals.seo:
+  // { title, desc, path (the address to call its own), index, type ('article'), image (an absolute address, 1200x630), imageAlt, ld (extra graph nodes) }
+  const L = (res.locals && res.locals.seo) || null;
+  const p = (L && L.path) || req.path || '/';
   const status = res.statusCode || 200;
-  let m = status === 200 ? meta(p) : { title: null, desc: '', index: false };
+  let m = status !== 200 ? { title: null, desc: '', index: false } : L ? { title: L.title, desc: L.desc || '', index: L.index !== false } : meta(p);
   if (!m) return html;
   let out = html;
   if (m.title) out = out.replace(/<title>[\s\S]*?<\/title>/i, '');
@@ -82,18 +88,18 @@ function apply(req, res, html) {
   const own = status === 200 && /^\/cert\//.test(p);
   if (own) out = out.replace(/<meta\s+name="robots"[^>]*>/gi, '');
   else out = out.replace(/<meta\s+(name|property)="(description|robots|og:[a-z_:]+|twitter:[a-z_:]+)"[^>]*>/gi, '').replace(/<link\s+rel="canonical"[^>]*>/gi, '');
-  const img = urlOf(req, '/static/og.png?v=2').replace(/^https?:\/\/(app|checkout|admin)\./, (x) => x.replace(/(app|checkout|admin)\./, ''));
+  const img = L && L.image ? L.image : urlOf(req, '/static/og.png?v=2').replace(/^https?:\/\/(app|checkout|admin)\./, (x) => x.replace(/(app|checkout|admin)\./, ''));
   const tags = [];
   if (m.title) tags.push(`<title>${esc(m.title)}</title>`);
   if (!m.index) tags.push('<meta name="robots" content="noindex, nofollow">');
   else {
     const url = urlOf(req, p);
     tags.push(`<meta name="description" content="${esc(m.desc)}">`, `<link rel="canonical" href="${esc(url)}">`,
-      `<meta property="og:type" content="website">`, `<meta property="og:site_name" content="${BRAND}">`, `<meta property="og:title" content="${esc(m.title)}">`, `<meta property="og:description" content="${esc(m.desc)}">`,
+      `<meta property="og:type" content="${L && L.type === 'article' ? 'article' : 'website'}">`, `<meta property="og:site_name" content="${BRAND}">`, `<meta property="og:title" content="${esc(m.title)}">`, `<meta property="og:description" content="${esc(m.desc)}">`,
       `<meta property="og:url" content="${esc(url)}">`, `<meta property="og:image" content="${esc(img)}">`, '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">',
-      `<meta property="og:image:alt" content="FundedSky: trade our capital, keep 90% of the profit">`,
+      `<meta property="og:image:alt" content="${esc(L && L.image ? L.imageAlt || m.title : 'FundedSky: trade our capital, keep 90% of the profit')}">`,
       '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${esc(m.title)}">`, `<meta name="twitter:description" content="${esc(m.desc)}">`, `<meta name="twitter:image" content="${esc(img)}">`,
-      jsonLd(req, p, m));
+      jsonLd(req, p, m, L && L.ld));
   }
   if (!/apple-touch-icon/.test(out)) tags.push('<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=2">');
   return out.replace(/<head([^>]*)>/i, (h) => h + tags.join(''));

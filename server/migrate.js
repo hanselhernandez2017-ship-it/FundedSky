@@ -59,6 +59,9 @@ async function migrate() {
     if (views && typeof views === 'object') { const nv = {}; Object.entries(views).forEach(([k, n]) => { const to = map[k] && map[k].length === 1 ? map[k][0] : k; nv[to] = (nv[to] || 0) + Number(n || 0); }); await db.q("UPDATE kv SET v=$1 WHERE k='certviews'", [JSON.stringify(nv)]); }
     await db.q("INSERT INTO kv(k,v) VALUES('mig.certs.ids','true'::jsonb) ON CONFLICT (k) DO NOTHING");
   }
+  // The blog's first articles (server/blog-seed), once, on a database whose blog has never had a post (server/blog.js seed).
+  // A problem with them is logged and the app starts anyway; the blog is just empty until it is fixed.
+  await require('./blog').seed().catch((e) => console.error('Blog seed skipped:', e.message));
 }
 module.exports = { migrate };
 if (require.main === module) migrate().then(() => { console.log('migrated'); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });
