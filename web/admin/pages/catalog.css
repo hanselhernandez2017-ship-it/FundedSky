@@ -262,3 +262,5 @@ table.t{width:100%;border-collapse:collapse}
 /* the top bar now also holds search, theme and the bell: the stats strip (same numbers as the Overview tiles) steps aside when it would be cut off */
 @media (max-width:1700px){.fsbo .tb .tb-mid .tb-stats{display:none}}
 @media (max-width:1360px){.fsbo .tb>.envchip.hm,.fsbo .tb>.pill.hm{display:none}.fsbo .tb .glbs{width:34px;padding:0;justify-content:center}.fsbo .tb .glbs .lg{display:none}}
+/* phones: the Publish count hides at zero and the top bar icons are a little smaller, so the title "Checkout Catalog" has room beside Publish */
+@media (max-width:480px){.fsbo .tb>.pill.pri .cc.z{display:none}.fsbo .tb .glb{gap:4px}.fsbo .tb .glb>.glbs,.fsbo .tb .glb>.glbn{width:30px}}

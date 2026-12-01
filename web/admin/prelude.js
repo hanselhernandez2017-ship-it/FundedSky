@@ -55,6 +55,16 @@
   F.daysIso = (n) => { const [y, m, d] = F.isoET(Date.now()).split('-').map(Number); return Array.from({ length: n }, (_, k) => new Date(Date.UTC(y, m - 1, d - (n - 1 - k))).toISOString().slice(0, 10)); };
   F.series = (rows, key, fn, n) => { const days = F.daysIso(n || 30); const m = {}; rows.forEach((r) => { if (!r[key]) return; const k = F.isoET(r[key]); m[k] = (m[k] || 0) + (fn ? fn(r) : 1); }); return days.map((d) => Math.round((m[d] || 0) * 100) / 100); };
   F.sum = (a) => a.reduce((s, x) => s + x, 0);
+  // Audit rows: say what a user.update did (lock, unlock, ban, KYC, credits, role, edits) from the row's metadata instead of "User update"
+  F.auditWhat = (action, meta) => { const A = String(action || '').replace(/^ui\./, ''); const m = meta || {}; const was = m.was || {};
+    if (A !== 'user.update') return A.replace(/[._]/g, ' ').replace(/^./, (c) => c.toUpperCase());
+    if (m.status === 'suspended') return 'Locked Account';
+    if (m.status === 'banned') return 'Banned User';
+    if (m.status === 'active') return was.status === 'banned' ? 'Ban Lifted' : was.status === 'suspended' ? 'Unlocked Account' : 'Unlocked Account or Ban Lifted';
+    if (m.kyc_status) return ({ verified: 'KYC Approved', rejected: 'KYC Rejected', submitted: 'KYC Set to Waiting', none: 'KYC Cleared' })[m.kyc_status] || 'KYC Changed';
+    if (m.points !== undefined) return 'Credits Changed';
+    if (m.role) return 'Role Changed';
+    const f = Object.keys(m).filter((k) => k !== 'was' && k !== 'reason'); return f.length ? 'Profile Edited (' + f.join(', ') + ')' : 'Profile Edited'; };
   F.today = (d) => !!d && F.isoET(d) === F.isoET(Date.now());
   F.greet = () => { const h = F.et(Date.now()).getHours(); return h < 12 ? 'Good Morning' : h < 18 ? 'Good Afternoon' : 'Good Evening'; };
   F.longDate = () => new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: TZ });
