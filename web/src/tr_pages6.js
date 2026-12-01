@@ -4,7 +4,7 @@
   const PKS = { tab: (KEEP.pk && KEEP.pk.tab) || (new URLSearchParams(location.search).get('tab')) || 'shop', sel: null, open: null, stage: 'tear', flipped: [], wait: [], fx: [], dl: [], edge: '', revErr: '', cur: [], packUid: null, tok: 0, filter: (KEEP.pk && KEEP.pk.filter) || 'all', useId: null, target: null, justApplied: '', useErr: '', busy: false, bundle: null, dropIdx: 0 };
   if (!['shop', 'col', 'credits', 'hist'].includes(PKS.tab)) PKS.tab = 'shop';
   let PKF = [];
-  const pkSet = (o) => { Object.assign(PKS, o); render(); };
+  const pkSet = (o) => { Object.assign(PKS, o); if (o && o.tab) { try { const q = new URLSearchParams(location.search); q.set('tab', PKS.tab); history.replaceState(history.state, '', location.pathname + '?' + q + location.hash); } catch (e) { } } render(); };
   async function pkReload() { try { FS.PACKS = await API('/api/packs'); S.pts = FS.PACKS.bal; ME.pts = FS.PACKS.bal; } catch (e) { /* keep what we have */ } render(); }
   // Closing the use-card sheet (the X, the backdrop or Escape): reload what changed, and the dashboard too after a card went on an account
   function pkCloseUse() { const c = PKS.useId != null && FS.PACKS ? FS.PACKS.own.find((x) => x.uid === PKS.useId) : null; const fresh = PKS.newAcct || (c && c.st !== 'ready' && ['failed', 'eval', 'funded', 'any'].includes(c.on)); pkSet({ useId: null, target: null, justApplied: '', useErr: '' }); if (fresh) { PKS.newAcct = false; window.__FSrefresh(keep({ pk: { tab: PKS.tab, filter: PKS.filter } })); /* stay on the tab and filter the trader was on */ } else pkReload(); }
