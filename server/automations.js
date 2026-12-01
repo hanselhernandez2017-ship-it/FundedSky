@@ -9,7 +9,15 @@ const cents = (v) => '$' + round2(v).toLocaleString('en-US', { minimumFractionDi
 const BASE = () => require('./auth').BASE();
 async function once(key) { const r = await db.one('INSERT INTO auto_sent(key) VALUES($1) ON CONFLICT DO NOTHING RETURNING key', [key]); return !!r; }
 const K = (s) => '$' + Number(s) / 1000 + 'K';
+// One run at a time, across app instances too: a kv flag with the start time and the run's id. A flag older than 30 minutes is from a
+// run that crashed and is taken over. A run that finds the flag held does nothing ({ skipped: 'running' }).
+const LOCK_SQL = "INSERT INTO kv(k,v) VALUES('automations.running', jsonb_build_object('at', now(), 'by', $1::text)) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v, updated_at=now() WHERE (kv.v->>'at') IS NULL OR (kv.v->>'at')::timestamptz < now() - interval '30 minutes' RETURNING k";
 async function run() {
+  const by = require('crypto').randomBytes(8).toString('hex');
+  if (!(await db.one(LOCK_SQL, [by]))) return { skipped: 'running' };
+  try { return await runOnce(); } finally { await db.q("DELETE FROM kv WHERE k='automations.running' AND v->>'by' = $1", [by]).catch((e) => console.error('automations unlock', e.message)); }
+}
+async function runOnce() {
   // competitions start and end on their dates (Eastern Time)
   const sched = await require('./comps').schedule().catch((e) => { console.error('comps schedule', e.message); return {}; });
   await require('./comps').sync().catch((e) => console.error('comps sync', e.message));
@@ -21,7 +29,7 @@ async function run() {
   try { const n = await require('./mail').releaseHeld(); if (n) out.mailReleased = n; } catch (e) { console.error('releaseHeld', e.message); }
   // once a day (Eastern Time): files on tickets solved more than 6 months ago are deleted (the messages stay)
   try { if (await once('fileprune:' + new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }))) { const n = await require('./files').prune(); if (n) out.filesRemoved = n; } } catch (e) { console.error('file retention', e.message); }
-  const acc = await db.all("SELECT a.*, u.email, u.first, u.status FROM accounts a JOIN users u ON u.id=a.user_id WHERE u.email NOT LIKE '%.fundedsky.test' AND a.phase IN ('active','passed','breached','review')");
+  const acc = await db.all("SELECT a.*, u.email, u.first, u.status, u.kyc_status FROM accounts a JOIN users u ON u.id=a.user_id WHERE u.email NOT LIKE '%.fundedsky.test' AND a.phase IN ('active','passed','breached','review')");
   for (const a of acc) {
     if (a.status === 'banned') continue;
     const url = BASE() + '/app#account?acct=' + a.id; const r = R.rulesFor(cat, a); const profit = Number(a.balance) - Number(a.start_bal);
@@ -41,7 +49,10 @@ async function run() {
     if (a.kind === 'funded' && a.phase === 'active') {
       if (a.funded_at && a.parent_id && new Date(a.funded_at) < new Date(Date.now() - 86400e3) && new Date(a.funded_at) > new Date(Date.now() - 7 * 86400e3) && await once('certificate:' + a.id)) { mail.t('certificate', a.user_id, { account: a.id, size: K(a.size), url: BASE() + '/app#rewards?tab=certs' }); hit('certificate'); }
       { const cp = Number(a.balance) - Number(a.cycle_profit_start || a.start_bal); if (cp > 0 && (a.cycle_win_days || 0) >= (r.winDays || 5) && Number(a.cycle_best) > (r.consistency / 100) * cp && await once('fconsistency:' + a.id + ':' + (a.payout_count || 0))) { mail.t('consistency', a.user_id, { account: a.id, size: K(a.size), what: 'request a payout', share_n: String(Math.round(Number(a.cycle_best) / cp * 100)), limit: r.consistency + '%', url }); hit('consistency'); } }
-      if (!(a.payout_count > 0)) { const pend = await db.one("SELECT 1 FROM payouts WHERE account_id=$1 AND status IN ('requested','approved')", [a.id]); const q = R.payoutQuote(cat, a, { pending: !!pend }); if (q.ok && await once('eligible:' + a.id)) { mail.t('eligible', a.user_id, { account: a.id, amount: money(q.max), split: q.split + '%', url: BASE() + '/app#payouts' }); hit('eligible'); } }
+      if (!(a.payout_count > 0)) { const pend = await db.one("SELECT 1 FROM payouts WHERE account_id=$1 AND status IN ('requested','approved')", [a.id]); const q = R.payoutQuote(cat, a, { pending: !!pend }); if (q.ok && await once('eligible:' + a.id)) { mail.t('eligible', a.user_id, { account: a.id, amount: money(q.max), split: q.split + '%', url: BASE() + '/app#payouts' }); hit('eligible');
+          // Identity check (kyc), once per trader, only with a newly eligible account (never to accounts that qualified before), and only
+          // when kyc_status is none (never started, or a non-final rejection asked them to try again). Payouts need a verified identity.
+          if (a.kyc_status === 'none' && await once('kyc:' + a.user_id)) { mail.t('kyc', a.user_id, { url: BASE() + '/app#settings?tab=identity' }); hit('kyc'); } } }
     }
     if (a.kind === 'evaluation' && a.phase === 'breached' && a.breached_at) {
       const since = Date.now() - new Date(a.breached_at);

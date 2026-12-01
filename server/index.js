@@ -221,7 +221,8 @@ T.post('/payout-methods', h(async (req) => {
   // The full wallet address or Rise email is stored encrypted for Finance; traders and other staff only see the masked label. The keyed hash finds one destination saved by several traders.
   await db.q("INSERT INTO payout_methods(user_id,rail,label,is_default,unlock_at,dest,dest_hash) VALUES($1,$2,$3,$4, now() + interval '48 hours',$5,$6)", [req.user.id, rail, label, n === 0, I.enc(rail === 'USDC' ? raw : norm), I.mac(rail + ':' + norm)]);
   await core.notify(null, req.user.id, 'New payout method added', `${label}. It can be used in 48 hours. If this wasn't you, contact support now.`, 'settings?tab=pay');
-  if (rail === 'Rise') { const r = await flows.riseInvite(req.user, norm); if (r === 'invited') await core.notify(null, req.user.id, 'Check your email for a Rise invite', 'Finish Rise onboarding so we can send your payouts.', 'settings?tab=pay'); }
+  // A Rise invite went out: the bell, and the Set Up Rise email (risesetup) with the masked Rise address it went to
+  if (rail === 'Rise') { const r = await flows.riseInvite(req.user, norm); if (r === 'invited') { await core.notify(null, req.user.id, 'Check your email for a Rise invite', 'Finish Rise onboarding so we can send your payouts.', 'settings?tab=pay'); require('./mail').t('risesetup', req.user.id, { rise_email: label.replace(/^Rise · /, ''), url: require('./auth').BASE() + '/app#settings?tab=pay' }); } }
 }));
 // Only the trader's own methods: an id that is not a number is refused, an id that is not theirs is not found (and changes nothing)
 const ownMethod = async (req) => { if (!/^\d{1,9}$/.test(String(req.params.id))) bad('Unknown payout method'); const m = await db.one('SELECT * FROM payout_methods WHERE id=$1 AND user_id=$2', [+req.params.id, req.user.id]); if (!m) bad('Payout method not found', 404); return m; };

@@ -581,7 +581,7 @@ function router(h) {
     // Closing an account that is already closed would move its breach date and reason, so it is refused (before any approval is asked for).
     // The trader's bell and email (acctclosed) never show the staff reason: it can hold internal notes or Risk alert ids. It stays on the account and in the audit log.
     if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(a.phase)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); } { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q(`UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2, sim = COALESCE(sim, '{}'::jsonb) || '{"staffClosed":true}' WHERE id=$1`, [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, 'Our risk team reviewed this account and closed it. Contact support with questions.', 'account?acct=' + id); require('./mail').t('acctclosed', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
-    else if (act === 'reinstate') { need(req.user, 'risk'); if (a.phase !== 'breached') { await dropStale(req, 'reinstate:' + id, 'The account is no longer closed (breached).'); bad('Only a closed (breached) account can be reinstated.'); } { const w = await secondPerson(req, 'reinstate', id, { reason: clean(req.body.reason, 200) }, `Reinstate ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } const ri = await reinstate(id, req.user.id); await core.notify(null, a.user_id, `${id} was reinstated`, 'Your account is active again at its balance from the start of the day it closed.' + voidTxt(ri.voided), 'account?acct=' + id); require('./mail').t('reinstated', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
+    else if (act === 'reinstate') { need(req.user, 'risk'); if (a.phase !== 'breached') { await dropStale(req, 'reinstate:' + id, 'The account is no longer closed (breached).'); bad('Only a closed (breached) account can be reinstated.'); } { const w = await secondPerson(req, 'reinstate', id, { reason: clean(req.body.reason, 200) }, `Reinstate ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } const ri = await reinstate(id, req.user.id); await core.notify(null, a.user_id, `${id} was reinstated`, 'Your account is active again at its balance from the start of the day it closed.' + voidTxt(ri.voided), 'account?acct=' + id); require('./mail').t('reinstated', a.user_id, { account: id, voided: voidTxt(ri.voided).trim(), url: require('./auth').BASE() + '/app#account?acct=' + id }); }
     // Pause and resume tell the trader in their dashboard bell (no email, no reason). A repeat (double click, a second tab) changes nothing and tells no one.
     // Only open accounts (active, in review, or passed and waiting for the agreement) can be paused or resumed. Payouts are only
     // mentioned to the trader on funded accounts: evaluations have none.
@@ -1079,12 +1079,36 @@ function router(h) {
       db.all("SELECT o.id, o.to_email, o.subject, o.template, o.status, o.created_at, o.ext_id, o.events, o.user_id, u.tid, u.first, u.last FROM outbox o LEFT JOIN users u ON u.id=o.user_id OR (o.user_id IS NULL AND u.email=o.to_email) WHERE o.created_at > now() - interval '30 days' ORDER BY o.id DESC LIMIT 1500"),
       Promise.resolve(null)]);
     const live = await require('./fills').samples().catch(() => ({})); const SF = Object.assign({}, M.DEFS.SAMPLE_FOR); Object.keys(live).forEach((k) => { SF[k] = Object.assign({}, SF[k], live[k]); }); // previews use the live sale, rules and platform settings
-    return { defs: Object.assign({}, M.DEFS, { SAMPLE_FOR: SF }), byDay, logs, sample: await M.sample(null, req.user) }; }));
+    // announce: the emails staff can send to traders from the board (Send to Traders), with the audiences and platforms to pick from
+    const plats = (await db.all('SELECT DISTINCT platform FROM accounts WHERE platform IS NOT NULL ORDER BY 1')).map((x) => x.platform);
+    return { defs: Object.assign({}, M.boardDefs(), { SAMPLE_FOR: SF }), byDay, logs, sample: await M.sample(null, req.user), announce: { keys: M.ANNOUNCE, audiences: M.AUDIENCES, platforms: plats, can: can(req.user, 'support', 'risk') } }; }));
   // The board's preview: the exact HTML the server sends (server/mail.js render), with sample values and any unsaved edits
   r.post('/emails/preview', h(async (req) => { const M = require('./mail'); const key = String(req.body.key || ''); const C = await M.cfg(); const base = M.tplOf(C, key); if (!base) bad('Unknown email');
     const d0 = req.body.draft && typeof req.body.draft === 'object' ? req.body.draft : {}; const d = {}; ['n', 'w', 'fr', 'mk', 's', 'p', 'e', 'h', 'a', 'b', 'cta', 'n2'].forEach((k) => { if (d0[k] !== undefined) d[k] = d0[k]; });
     const e = Object.assign({}, base, d, { id: base.id, flow: base.flow }); const vars = Object.assign(await M.sample(key, req.user), { url: require('./auth').BASE() + '/app', unsub: '#', prefs: '#' });
     return { html: M.render(e, vars, C.brand) }; }));
+  // Send to Traders: an announcement email (outage, holiday hours, platform change) to an audience. preview: true only counts and
+  // shows the subject. The send runs in the background (one gated send per trader); its start and its result are in the audit log.
+  // The same announcement twice within 10 minutes (a double click, a second tab) is refused.
+  r.post('/emails/announce', h(async (req) => { need(req.user, 'support', 'risk'); const M = require('./mail'); const b = req.body || {};
+    const key = String(b.key || ''); const A = M.ANNOUNCE[key]; if (!A) bad('This email cannot be sent from here.');
+    const aud = String(b.audience || ''); if (!A.aud.includes(aud)) bad('Pick who gets it.');
+    const plats = (await db.all('SELECT DISTINCT platform FROM accounts WHERE platform IS NOT NULL')).map((x) => x.platform); const v0 = b.vars && typeof b.vars === 'object' ? b.vars : {}; const v = {};
+    let plat = ''; if (A.plat) { plat = clean(b.platform, 40); if (!plats.includes(plat)) bad(`Pick a platform for ${A.plat.label}.`); v[A.plat.k] = plat; }
+    for (const f of A.f) { const x = clean(v0[f.k], f.type === 'platform' ? 40 : f.max || 200).trim(); if (f.req && !x) bad(`Fill in ${f.label}.`); if (f.type === 'platform' && x && !plats.includes(x)) bad(`Pick a platform for ${f.label}.`); v[f.k] = x; }
+    for (const f of A.f) { const g = f.pair && A.f.find((y) => y.k === f.pair); if (g && !v[f.k] !== !v[g.k]) bad(`Fill in both ${f.label} and ${g.label}, or leave both empty.`); }
+    if (key === 'platswitch' && v.platform === v.old_platform) bad('Moving To must be a different platform.');
+    const C = await M.cfg(); const e = M.tplOf(C, key); if (!e || !e.on) bad('This email is turned off on the Emails board. Turn it on first.');
+    const list = await M.announceTo(key, aud, plat); const off = list.filter((u) => u.off).length;
+    const sample = M.announceVars(key, v, list[0] || { first: req.user.first, accts: ['FS-50K-10432'] }); const subject = String(e.s).replace(/\{(\w+)\}/g, (m, k) => (sample[k] != null ? sample[k] : '')).replace(/\s+/g, ' ').trim();
+    if (b.preview) return { n: list.length, off, subject, audience: M.AUDIENCES[aud] };
+    if (!list.length) bad('Nobody is in this audience.');
+    const sig = require('crypto').createHash('sha256').update(JSON.stringify([key, aud, plat, v])).digest('hex').slice(0, 24);
+    const fresh = await db.one('INSERT INTO auto_sent(key) VALUES($1) ON CONFLICT (key) DO UPDATE SET at=now() WHERE auto_sent.at < now() - interval \'10 minutes\' RETURNING key', ['announce:' + sig]);
+    if (!fresh) bad('This same announcement was sent in the last 10 minutes. Check Email Logs before sending it again.');
+    await core.audit(req.user.id, 'email.announce', key, { audience: aud, platform: plat || undefined, n: list.length, settingsOff: off, subject, vars: v });
+    setImmediate(() => M.announceSend(key, v, list).then((r2) => core.audit(req.user.id, 'email.announce.done', key, Object.assign({ audience: aud, n: list.length, subject }, r2)), (er) => console.error('announce', key, er.message)));
+    return { n: list.length, off, subject }; }));
   r.post('/emails/test', h(async (req) => { const M = require('./mail'); const key = String(req.body.key || ''); const C = await M.cfg(); const base = M.tplOf(C, key); if (!base) bad('Unknown email');
     const d = req.body.draft && typeof req.body.draft === 'object' ? req.body.draft : {}; const e = Object.assign({}, base, d, { flow: base.flow });
     const vars = Object.assign(await M.sample(key, req.user), { url: require('./auth').BASE() + '/app' }); const f = (t) => String(t || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : ''));
