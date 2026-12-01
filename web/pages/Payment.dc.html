@@ -161,6 +161,7 @@ class Component extends DCLogic {
   }
   async componentDidMount() {
     const me = await FSX.me(); if (me) { location.replace('/checkout/payment' + location.search); return; }
+    if (DC.qs('order')) { location.replace('/login?next=' + encodeURIComponent('/checkout/payment' + location.search)); return; }
     FSPAY.config().then((cfg) => { this.setState({ cfg }); FSPAY.boot(null); });
     try { const sum = await FSX.checkout.load(false); if (sum.empty) { location.replace('/checkout'); return; } this.setState({ sum, err: sum.note || '' }); } catch (e) { this.setState({ err: e.message }); }
   }
