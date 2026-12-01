@@ -60,15 +60,19 @@ function shareCookies(req, res, next) {
 }
 
 // A trader signed in before subdomains existed has a cookie for fundedsky.com alone; give it to every subdomain once.
+// (Sign-ins since then set fs_dom=1 with the cookie, in auth.setCookie, so they never come here.)
+// The new cookie keeps the persistence of the sign-in: staff and "Keep Me Logged In" sessions last for the time left, and a
+// trader session made without it (SESS_H.short hours from created_at) stays a session cookie that ends with the browser.
 async function upgradeSession(req, res, next) {
   const base = BASE(); if (!base || !req.sess || /(?:^|;\s*)fs_dom=1/.test(req.headers.cookie || '')) return next();
   if (!kindOf(hostOf(req), base)) return next();
   try {
-    const r = await require('./db').one('SELECT EXTRACT(EPOCH FROM (expires_at - now()))::int AS left FROM sessions WHERE token=$1', [req.sess]);
+    const r = await require('./db').one('SELECT EXTRACT(EPOCH FROM (expires_at - now()))::int AS left, EXTRACT(EPOCH FROM (expires_at - created_at))::int AS life FROM sessions WHERE token=$1', [req.sess]);
     const left = r && r.left > 0 ? r.left : 0;
     if (left) {
-      const secure = String(process.env.PUBLIC_URL || '').startsWith('https') ? '; Secure' : '';
-      res.append('Set-Cookie', [`fs_sess=${req.sess}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${left}${secure}`, `fs_dom=1; Path=/; Max-Age=${left}; SameSite=Lax${secure}`]);
+      const auth = require('./auth');
+      const keep = auth.STAFF.includes(req.user && req.user.role) || r.life > auth.SESS_H.short * 3600;
+      res.append('Set-Cookie', auth.sessCookies(req.sess, keep ? left : 0));
     }
   } catch (e) { /* the trader signs in again on the subdomain */ }
   next();

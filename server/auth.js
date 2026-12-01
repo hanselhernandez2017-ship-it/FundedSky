@@ -8,10 +8,17 @@ const BASE = () => process.env.PUBLIC_URL || 'http://localhost:' + (process.env.
 // The trader behind a referral link code (a trader's own code, or an active affiliate's code); null when unknown
 async function refOf(refCode) { if (!refCode) return null; const r = await db.one('SELECT id FROM users WHERE ref_code=$1', [clean(refCode, 40)]); if (r) return r.id; const al = ((await db.one("SELECT v FROM kv WHERE k='list.affiliates'")) || {}).v || []; const m = al.find((x) => x.code && String(x.code).toUpperCase() === String(refCode).toUpperCase() && x.status === 'active'); return m ? m.user : null; }
 function parseCookies(h) { const o = {}; (h || '').split(';').forEach((p) => { const i = p.indexOf('='); if (i > 0) { const v = p.slice(i + 1).trim(); let d = v; try { d = decodeURIComponent(v); } catch (e) { /* a garbled cookie is kept as sent instead of failing every request */ } o[p.slice(0, i).trim()] = d; } }); return o; }
-function setCookie(res, token, days = 30) {
-  const secure = BASE().startsWith('https') ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${days ? '; Max-Age=' + Math.round(days * 86400) : ''}${secure}`);
+// The sign-in cookie and its fs_dom marker always go together with the same lifetime. fs_dom tells hosts.upgradeSession the
+// cookie is already shared with every subdomain, so it is never rewritten. secs > 0 keeps both that long; 0 makes both
+// session cookies that end when the browser closes ("Keep Me Logged In" off).
+function sessCookies(token, secs) {
+  const secure = BASE().startsWith('https') ? '; Secure' : ''; const age = secs > 0 ? '; Max-Age=' + Math.round(secs) : '';
+  return [`${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${age}${secure}`, `fs_dom=1; Path=/; SameSite=Lax${age}${secure}`];
 }
+function setCookie(res, token, days = 30) { res.setHeader('Set-Cookie', sessCookies(token, days * 86400)); }
+// Session lengths in hours. Staff and "Keep Me Logged In" cookies last as long as the session; a trader session without it is
+// SESS_H.short long in the database and its cookie ends when the browser closes.
+const SESS_H = { staff: 12, keep: 720, short: 24 };
 // Staff sessions last 12 hours; traders 30 days, or until the browser closes without "Keep Me Logged In"
 // "New sign-in" email the first time a browser and system we have not seen signs in (not on sign-up)
 function deviceOf(ua) { ua = String(ua || ''); const b = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /python|curl|node/i.test(ua) ? 'an app' : 'a browser';
@@ -29,10 +36,10 @@ async function startSession(req, res, user, opt = {}) {
   // a new login replaces the session this browser had (another account's, or an old one of the same account)
   if (req.sess) await db.q('DELETE FROM sessions WHERE token=$1', [req.sess]).catch(() => {});
   const token = rid(32); const staff = STAFF.includes(user.role); const keep = !(req.body && req.body.remember === false);
-  const hours = staff ? 12 : keep ? 720 : 24;
+  const hours = staff ? SESS_H.staff : keep ? SESS_H.keep : SESS_H.short;
   await db.q("INSERT INTO sessions(token,user_id,ua,ip,expires_at,mfa,bknote) VALUES($1,$2,$3,$4, now() + ($5 || ' hours')::interval, $6, $7)", [token, user.id, clean(req.headers['user-agent'], 300), clean(req.ip, 80), String(hours), !!opt.mfa, !!opt.backup]);
   await db.q('UPDATE users SET last_login=now() WHERE id=$1', [user.id]);
-  setCookie(res, token, staff ? 0.5 : keep ? 30 : 0);
+  setCookie(res, token, staff || keep ? hours / 24 : 0);
 }
 async function loadUser(req, res, next) {
   const t = parseCookies(req.headers.cookie)[COOKIE];
@@ -134,7 +141,7 @@ async function login(req, res) {
 const loginFails = new Map();
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password-' + Date.now(), 10);
 async function mfaLogin(req, res) { const r = await require('./mfa').challenge(req.body.ticket, req.body.code); if (r.user.status === 'banned') bad('This account is closed. Contact support.', 403); if (STAFF.includes(r.user.role) && r.user.status === 'suspended') bad('Your back office access is suspended. Ask an admin to turn it back on.', 403); await startSession(req, res, r.user, { mfa: true, login: true, backup: r.backup && r.user.role === 'trader' }); return { ok: true, role: r.user.role, backupLeft: r.backup ? r.left : undefined }; }
-async function logout(req, res) { if (req.sess) await db.q('DELETE FROM sessions WHERE token=$1', [req.sess]); res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; Max-Age=0`); return { ok: true }; }
+async function logout(req, res) { if (req.sess) await db.q('DELETE FROM sessions WHERE token=$1', [req.sess]); res.setHeader('Set-Cookie', [`${COOKIE}=; Path=/; Max-Age=0`, 'fs_dom=; Path=/; Max-Age=0']); return { ok: true }; }
 async function forgot(req) {
   const email = clean(req.body.email, 200).toLowerCase();
   const u = await db.one('SELECT * FROM users WHERE email=$1', [email]);
@@ -258,4 +265,4 @@ async function changePassword(req) {
   mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   return { ok: true };
 }
-module.exports = { createAccount, staffRoleFor, seenDevice, makeToken, loginFails, staffInviteSend, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };
+module.exports = { sessCookies, SESS_H, createAccount, staffRoleFor, seenDevice, makeToken, loginFails, staffInviteSend, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };
