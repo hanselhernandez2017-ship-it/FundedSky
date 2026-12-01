@@ -36,6 +36,77 @@ async function pointsTotals(uid, balance) {
   return t;
 }
 
+// One trading account as its trader sees it: rules, status, progress, payout checks and the balance curve. boot() builds the
+// dashboard with it, and the back office account view (server/admin.js, GET /accounts/:id/full) uses the same function, so staff see
+// exactly the numbers the trader sees. C: { pays: the trader's payouts, ordById: their orders by id, cbOrders: orders with a chargeback,
+// accts: all their accounts, compsAll: competitions, today: tradeDate(), dd: this account's days, trs: this account's trades }
+function acctView(cat, a, C) {
+  const { pays, ordById, cbOrders, accts, compsAll, today } = C; const OPEN = core.OPEN_PAY;
+  const r = R.rulesFor(cat, a); const p0 = cat.plans.find((x) => x.id === a.plan) || { name: a.plan, short: a.plan }; const cmp = a.comp ? (compsAll.find((x) => x.id === a.comp) || { n: 'Competition' }) : null; const p = cmp ? { name: cmp.n, short: 'Competition' } : p0;
+  const o = ordById[a.order_id]; const s = core.feesOf(cat, a, o); // the fees this account was sold with
+  const bal = Number(a.balance), start = Number(a.start_bal);
+  const breached = a.phase === 'breached';
+  const kind = breached ? 'breached' : a.kind;
+  const opn = pays.filter((x) => x.account_id === a.id && OPEN.includes(x.status)); const stop = a.kind === 'funded' ? R.payoutStop(a, R.cbFor(a, cbOrders)) : '';
+  const pendGross = opn.reduce((s2, x) => s2 + Number(x.gross), 0);
+  const q = a.kind === 'funded' ? R.payoutQuote(cat, a, { pending: opn.some((x) => x.status !== 'failed'), failed: opn.some((x) => x.status === 'failed'), held: pendGross, stop }) : null;
+  const pend = opn[0];
+  const today_pnl = a.today_date === today ? Number(a.today_pnl) : 0;
+  const floorGap = bal + pendGross - Number(a.floor); // money held for an unpaid payout still counts as in the account
+  let status = 'On Track', st = 'ok';
+  if (breached) { status = 'Breached'; st = 'no'; }
+  else if (a.phase === 'passed') { status = 'Passed'; st = 'ok'; }
+  else if (a.phase === 'review') { status = 'In Review'; st = 'sk'; }
+  else if (a.phase === 'active' && a.sim && a.sim.paused) { status = 'Paused'; st = 'wa'; }
+  else if (a.halted_today) { status = 'Paused Today'; st = 'no'; }
+  else if (a.kind === 'funded' && q && q.ok) status = 'Payout Ready';
+  else if (a.kind === 'funded' && pend && pend.status === 'failed') { status = 'Payout Not Sent'; st = 'no'; }
+  else if (a.kind === 'funded' && pend) status = 'Payout in Review';
+  else if (a.kind === 'funded') status = 'Funded';
+  if (!breached && a.phase === 'active' && !a.halted_today && !(a.sim && a.sim.paused) && (floorGap < r.maxLoss * 0.3 || (!r.dllOff && r.dll > 0 && today_pnl < -r.dll * 0.5))) { status = 'Careful'; st = 'no'; } // a pause is the stronger state: Paused Today wins
+  const dd = C.dd || [];
+  const curve = [start].concat(dd.map((d) => Number(d.eod_balance)));
+  if (a.today_date === today && today_pnl) curve.push(bal);
+  const steps = [];
+  const sp = a.steps || {};
+  if (sp.passed) steps.push(['Passed', shortDate(sp.passed)]);
+  if (sp.agreement) steps.push(['Agreement Signed', shortDate(sp.agreement)]);
+  if (sp.activation) steps.push(['Activation Fee Paid', shortDate(sp.activation)]);
+  if (sp.funded) steps.push(['Funded Account Created', shortDate(sp.funded)]);
+  const x = {
+    id: a.id, kind, base: a.kind, phase: a.phase, pid: a.plan, instant: a.plan === 'instant', size: K(a.size), sz: a.size, platform: a.platform,
+    bal: round2(bal), held: pendGross, start, today: round2(today_pnl), dllUsed: Math.max(0, -today_pnl), days: a.days_traded, best: Number(a.best_day),
+    status, st, bought: shortDate(a.created_at), order: o ? o.code : '', peak: Number(a.peak_eod), addons: a.addons || [],
+    cycle: (a.payout_count || 0) + 1, paid: Number(a.paid_total), payouts: a.payout_count || 0, funded: a.funded_at ? shortDate(a.funded_at) : '', steps,
+    closed: a.breached_at ? shortDate(a.breached_at) : a.closed_at ? shortDate(a.closed_at) : '', breach: a.breach_reason || '',
+    plan: p.name, planShort: p.short, rv: 1, dll: r.dllOff ? 0 : r.dll, dllOff: !!r.dllOff || !r.dll, dllMode: r.dllMode, ddAmt: r.maxLoss, ddLabel: { eod: 'Max Loss (Trailing, End of Day)', intraday: 'Max Loss (Trailing, Intraday)', static: 'Max Loss (Static)' }[r.ddType] || 'Max Loss (Trailing, End of Day)', ct: R.allowedContracts(r, a), ctMax: r.fullContracts || r.contracts, scaling: !!r.scaling, minDays: r.minDays || 0, consOff: !!r.consOff, newsTxt: r.news ? `No new orders ${r.news.win} min before and after` : 'Allowed', holdTxt: r.overnight === false ? `Flat by ${require('./ruletable').t12(r.closeAt)} ET each day` : r.weekend === false ? `Flat by ${require('./ruletable').t12(r.closeAt)} ET Friday` : 'Allowed', scalpTxt: r.scalp ? `Trades under ${r.scalp.hold}s: max ${r.scalp.pct}% of profit` : 'Allowed', idleDays: r.inactivity || 0,
+    cons: r.consistency, split: r.split || cat.fundedCommon.split, buffer: r.kind === 'funded' ? (r.buffer != null ? r.buffer : r.cushion) || 0 : 0,
+    floor: Number(a.floor), price: s.price, activation: s.activation || 0, payoutMin: r.payoutMin, winDayMin: r.winDayMin, freeResets: a.free_resets, resetAddon: (a.addons || []).includes('reset'), resets: a.reset_count,
+    halted: a.halted_today, comp: a.comp || null, curve, created: a.created_at, parent: a.parent_id,
+    // since: the day the current attempt began (bought, or the last reset); resets from before reset_at was saved start at the first day left
+    since: String(new Date(a.reset_at || (a.reset_count > 0 && dd.length ? dd[0].day + 'T12:00:00Z' : a.created_at)).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })), attempt: (a.reset_count || 0) + 1,
+    // a funded account from an evaluation: the evaluation's own purchase (its order is the activation fee, or none)
+    ...(() => { const pa = a.parent_id && accts.find((y) => y.id === a.parent_id); const po = pa && ordById[pa.order_id]; return pa ? { pBought: shortDate(pa.created_at), pOrder: po ? po.code : '' } : {}; })(),
+    dl: dd.map((d) => ({ iso: d.day, pnl: Number(d.pnl) })).concat(a.today_date === today && today_pnl ? [{ iso: today, pnl: round2(today_pnl) }] : []),
+    maxQty: (C.trs || []).reduce((m, t) => Math.max(m, t.qty), 0), posViol: (C.trs || []).filter((t) => t.over_limit != null).length
+  };
+  if (a.kind === 'evaluation') {
+    x.target = start + r.target; x.goal = r.target;
+    const profit = bal - start; x.consNow = profit > 0 ? Math.round((x.best / profit) * 100) : 0;
+    x.checks = R.evalChecks(cat, a);
+    x.resetPrice = s.reset;
+    if (a.phase === 'passed') { const fr = R.rulesFor(cat, Object.assign({}, a, { kind: 'funded', payout_count: 0 })); x.fLock = fr.lockAt; x.fReview = fr.reviewAfter || null; } // the funded rules the agreement quotes
+  } else {
+    x.target = start + (r.instant && !(a.payout_count > 0) ? r.goal : Math.ceil(r.payoutMin / (r.split / 100)) + r.cushion);
+    x.goal = r.goal || 0;
+    x.avail = q && q.ok ? q.max : 0; x.maxAvail = q ? q.max : 0; x.quote = q; x.cap = r.cap; x.lifetime = r.lifetime; x.winDays = a.cycle_win_days; x.needWin = (a.addons || []).includes('daily') ? 1 : r.winDays;
+    if ((a.addons || []).includes('daily')) x.consOff = true; // Daily Payouts: one winning day per cycle, so the best-day rule does not apply (rules.payoutQuote)
+    const cp = q ? q.cycleProfit : 0; x.consNow = cp > 0 ? Math.round((Number(a.cycle_best) / cp) * 100) : 0;
+    x.pending = pend ? { code: pend.code, amt: Number(pend.amount), st: pend.status } : null; x.pendAll = opn.map((y) => ({ code: y.code, amt: Number(y.amount), gross: Number(y.gross), st: y.status })); x.stop = stop;
+  }
+  return x;
+}
+
 async function boot(user, sessToken, host) {
   await require('./comps').syncSoon().catch((e) => console.error('comps sync', e.message));
   const cat = await core.catalog();
@@ -87,68 +158,7 @@ async function boot(user, sessToken, host) {
   const compsAll = ((await content.all()).competitions || []);
   const ACC = []; const HIST = [];
   for (const a of accts) {
-    const r = R.rulesFor(cat, a); const p0 = cat.plans.find((x) => x.id === a.plan) || { name: a.plan, short: a.plan }; const cmp = a.comp ? (compsAll.find((x) => x.id === a.comp) || { n: 'Competition' }) : null; const p = cmp ? { name: cmp.n, short: 'Competition' } : p0;
-    const o = ordById[a.order_id]; const s = core.feesOf(cat, a, o); // the fees this account was sold with
-    const bal = Number(a.balance), start = Number(a.start_bal);
-    const breached = a.phase === 'breached';
-    const kind = breached ? 'breached' : a.kind;
-    const opn = pays.filter((x) => x.account_id === a.id && OPEN.includes(x.status)); const stop = a.kind === 'funded' ? R.payoutStop(a, R.cbFor(a, cbOrders)) : '';
-    const pendGross = opn.reduce((s2, x) => s2 + Number(x.gross), 0);
-    const q = a.kind === 'funded' ? R.payoutQuote(cat, a, { pending: opn.some((x) => x.status !== 'failed'), failed: opn.some((x) => x.status === 'failed'), held: pendGross, stop }) : null;
-    const pend = opn[0];
-    const today_pnl = a.today_date === today ? Number(a.today_pnl) : 0;
-    const floorGap = bal + pendGross - Number(a.floor); // money held for an unpaid payout still counts as in the account
-    let status = 'On Track', st = 'ok';
-    if (breached) { status = 'Breached'; st = 'no'; }
-    else if (a.phase === 'passed') { status = 'Passed'; st = 'ok'; }
-    else if (a.phase === 'review') { status = 'In Review'; st = 'sk'; }
-    else if (a.phase === 'active' && a.sim && a.sim.paused) { status = 'Paused'; st = 'wa'; }
-    else if (a.halted_today) { status = 'Paused Today'; st = 'no'; }
-    else if (a.kind === 'funded' && q && q.ok) status = 'Payout Ready';
-    else if (a.kind === 'funded' && pend && pend.status === 'failed') { status = 'Payout Not Sent'; st = 'no'; }
-    else if (a.kind === 'funded' && pend) status = 'Payout in Review';
-    else if (a.kind === 'funded') status = 'Funded';
-    if (!breached && a.phase === 'active' && !a.halted_today && !(a.sim && a.sim.paused) && (floorGap < r.maxLoss * 0.3 || (!r.dllOff && r.dll > 0 && today_pnl < -r.dll * 0.5))) { status = 'Careful'; st = 'no'; } // a pause is the stronger state: Paused Today wins
-    const dd = daysBy[a.id] || [];
-    const curve = [start].concat(dd.map((d) => Number(d.eod_balance)));
-    if (a.today_date === today && today_pnl) curve.push(bal);
-    const steps = [];
-    const sp = a.steps || {};
-    if (sp.passed) steps.push(['Passed', shortDate(sp.passed)]);
-    if (sp.agreement) steps.push(['Agreement Signed', shortDate(sp.agreement)]);
-    if (sp.activation) steps.push(['Activation Fee Paid', shortDate(sp.activation)]);
-    if (sp.funded) steps.push(['Funded Account Created', shortDate(sp.funded)]);
-    const x = {
-      id: a.id, kind, base: a.kind, phase: a.phase, pid: a.plan, instant: a.plan === 'instant', size: K(a.size), sz: a.size, platform: a.platform,
-      bal: round2(bal), held: pendGross, start, today: round2(today_pnl), dllUsed: Math.max(0, -today_pnl), days: a.days_traded, best: Number(a.best_day),
-      status, st, bought: shortDate(a.created_at), order: o ? o.code : '', peak: Number(a.peak_eod), addons: a.addons || [],
-      cycle: (a.payout_count || 0) + 1, paid: Number(a.paid_total), payouts: a.payout_count || 0, funded: a.funded_at ? shortDate(a.funded_at) : '', steps,
-      closed: a.breached_at ? shortDate(a.breached_at) : a.closed_at ? shortDate(a.closed_at) : '', breach: a.breach_reason || '',
-      plan: p.name, planShort: p.short, rv: 1, dll: r.dllOff ? 0 : r.dll, dllOff: !!r.dllOff || !r.dll, dllMode: r.dllMode, ddAmt: r.maxLoss, ddLabel: { eod: 'Max Loss (Trailing, End of Day)', intraday: 'Max Loss (Trailing, Intraday)', static: 'Max Loss (Static)' }[r.ddType] || 'Max Loss (Trailing, End of Day)', ct: R.allowedContracts(r, a), ctMax: r.fullContracts || r.contracts, scaling: !!r.scaling, minDays: r.minDays || 0, consOff: !!r.consOff, newsTxt: r.news ? `No new orders ${r.news.win} min before and after` : 'Allowed', holdTxt: r.overnight === false ? `Flat by ${require('./ruletable').t12(r.closeAt)} ET each day` : r.weekend === false ? `Flat by ${require('./ruletable').t12(r.closeAt)} ET Friday` : 'Allowed', scalpTxt: r.scalp ? `Trades under ${r.scalp.hold}s: max ${r.scalp.pct}% of profit` : 'Allowed', idleDays: r.inactivity || 0,
-      cons: r.consistency, split: r.split || cat.fundedCommon.split, buffer: r.kind === 'funded' ? (r.buffer != null ? r.buffer : r.cushion) || 0 : 0,
-      floor: Number(a.floor), price: s.price, activation: s.activation || 0, payoutMin: r.payoutMin, winDayMin: r.winDayMin, freeResets: a.free_resets, resetAddon: (a.addons || []).includes('reset'), resets: a.reset_count,
-      halted: a.halted_today, comp: a.comp || null, curve, created: a.created_at, parent: a.parent_id,
-      // since: the day the current attempt began (bought, or the last reset); resets from before reset_at was saved start at the first day left
-      since: String(new Date(a.reset_at || (a.reset_count > 0 && dd.length ? dd[0].day + 'T12:00:00Z' : a.created_at)).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })), attempt: (a.reset_count || 0) + 1,
-      // a funded account from an evaluation: the evaluation's own purchase (its order is the activation fee, or none)
-      ...(() => { const pa = a.parent_id && accts.find((y) => y.id === a.parent_id); const po = pa && ordById[pa.order_id]; return pa ? { pBought: shortDate(pa.created_at), pOrder: po ? po.code : '' } : {}; })(),
-      dl: dd.map((d) => ({ iso: d.day, pnl: Number(d.pnl) })).concat(a.today_date === today && today_pnl ? [{ iso: today, pnl: round2(today_pnl) }] : []),
-      maxQty: (tradesBy[a.id] || []).reduce((m, t) => Math.max(m, t.qty), 0), posViol: (tradesBy[a.id] || []).filter((t) => t.over_limit != null).length
-    };
-    if (a.kind === 'evaluation') {
-      x.target = start + r.target; x.goal = r.target;
-      const profit = bal - start; x.consNow = profit > 0 ? Math.round((x.best / profit) * 100) : 0;
-      x.checks = R.evalChecks(cat, a);
-      x.resetPrice = s.reset;
-      if (a.phase === 'passed') { const fr = R.rulesFor(cat, Object.assign({}, a, { kind: 'funded', payout_count: 0 })); x.fLock = fr.lockAt; x.fReview = fr.reviewAfter || null; } // the funded rules the agreement quotes
-    } else {
-      x.target = start + (r.instant && !(a.payout_count > 0) ? r.goal : Math.ceil(r.payoutMin / (r.split / 100)) + r.cushion);
-      x.goal = r.goal || 0;
-      x.avail = q && q.ok ? q.max : 0; x.maxAvail = q ? q.max : 0; x.quote = q; x.cap = r.cap; x.lifetime = r.lifetime; x.winDays = a.cycle_win_days; x.needWin = (a.addons || []).includes('daily') ? 1 : r.winDays;
-      if ((a.addons || []).includes('daily')) x.consOff = true; // Daily Payouts: one winning day per cycle, so the best-day rule does not apply (rules.payoutQuote)
-      const cp = q ? q.cycleProfit : 0; x.consNow = cp > 0 ? Math.round((Number(a.cycle_best) / cp) * 100) : 0;
-      x.pending = pend ? { code: pend.code, amt: Number(pend.amount), st: pend.status } : null; x.pendAll = opn.map((y) => ({ code: y.code, amt: Number(y.amount), gross: Number(y.gross), st: y.status })); x.stop = stop;
-    }
+    const x = acctView(cat, a, { pays, ordById, cbOrders, accts, compsAll, today, dd: daysBy[a.id] || [], trs: tradesBy[a.id] || [] });
     (a.phase === 'closed' ? HIST : ACC).push(x);
   }
 
@@ -251,4 +261,4 @@ async function migrateOrderNames() {
     if (ch) await db.q('UPDATE orders SET lines=$2 WHERE id=$1', [o.id, JSON.stringify(L)]); }
   await db.q("INSERT INTO kv(k,v) VALUES('mig.orders.names','true'::jsonb) ON CONFLICT (k) DO NOTHING");
 }
-module.exports = { migrateOrderNames, certId, certIdOld, boot, certOff, LIFE, lifeCerts, myCodes, pointsPage };
+module.exports = { migrateOrderNames, certId, certIdOld, boot, acctView, certOff, LIFE, lifeCerts, myCodes, pointsPage };

@@ -226,11 +226,11 @@ function startUsers(root) {
     { id: 'staff', n: 'Staff Access', tabs: [['roles', 'Roles'], ['team', 'Team']] },
     { id: 'aud', n: 'Audit Log', tabs: [['audit', 'Audit Log']] },
     { id: 'set', n: 'Settings', tabs: [['settings', 'Settings']] }];
-  const areaOf = (v) => (v === 'user' ? AREAS[2] : AREAS.find((x) => x.tabs && x.tabs.some((t) => t[0] === v)) || AREAS[1]);
+  const areaOf = (v) => (v === 'user' || v === 'acct' ? AREAS[2] : AREAS.find((x) => x.tabs && x.tabs.some((t) => t[0] === v)) || AREAS[1]);
   const lastTab = {};
   const navHtml = () => { const cur = areaOf(S.view); return AREAS.map((x) => { if (x.h) return `<h6>${x.h}</h6>`; const c = x.b && x.b(); return `<button class="ni ${cur === x ? 'on' : ''}" data-act="area" data-k="${x.id}">${x.n}${c != null ? `<i class="${x.bad && c ? 'bad' : ''}">${c}</i>` : ''}</button>`; }).join(''); };
   const mnavHtml = () => { const cur = areaOf(S.view); let o = ''; let open = false; AREAS.forEach((x) => { if (x.h) { if (open) o += '</optgroup>'; o += `<optgroup label="${x.h}">`; open = true; } else { const c = x.b && x.b(); o += `<option value="a:${x.id}" ${cur === x ? 'selected' : ''}>${x.n}${c != null ? ' (' + c + ')' : ''}</option>`; } }); return o + '</optgroup>'; };
-  const subtabs = () => { if (S.view === 'user') return ''; const x = areaOf(S.view); lastTab[x.id] = S.view; if (x.tabs.length < 2) return ''; return `<div class="subt" role="tablist" aria-label="${x.n}">${x.tabs.map((t) => { const c = t[2] && t[2](); return `<button role="tab" aria-selected="${S.view === t[0]}" class="${S.view === t[0] ? 'on' : ''}" data-act="go" data-v="${t[0]}">${t[1]}${c != null ? `<i>${c}</i>` : ''}</button>`; }).join('')}</div>`; };
+  const subtabs = () => { if (S.view === 'user' || S.view === 'acct') return ''; const x = areaOf(S.view); lastTab[x.id] = S.view; if (x.tabs.length < 2) return ''; return `<div class="subt" role="tablist" aria-label="${x.n}">${x.tabs.map((t) => { const c = t[2] && t[2](); return `<button role="tab" aria-selected="${S.view === t[0]}" class="${S.view === t[0] ? 'on' : ''}" data-act="go" data-v="${t[0]}">${t[1]}${c != null ? `<i>${c}</i>` : ''}</button>`; }).join('')}</div>`; };
 
   // ---------- overview ----------
   // Overview numbers are counted by the server over every user; the loaded rows are only used until that answer arrives
@@ -328,8 +328,8 @@ function startUsers(root) {
       <div class="card"><div class="ch"><h3>History</h3></div><div class="cb"><div class="tl2">${k.history.map((h) => `<div><i></i><div><b>${esc(h[1])}</b><p>${esc(h[2])} · ${h[0]}</p></div></div>`).join('')}</div></div></div></div></div>`;
   }
   function pAccounts(u, d) {
-    return `<div class="card"><div class="ch"><h3>Trading Accounts</h3><span class="lab">${d.accts.length}</span><div class="r">${XL('Risk', 'traders?trader=' + u.uid, 'Limits in Risk')}${XL('Platforms', 'accounts', 'Logins in Platforms')}</div></div>${d.accts.length ? `<div class="tsc"><table class="t"><thead><tr><th>Account</th><th>Plan</th><th>Platform</th><th class="num">Balance</th><th>Started</th><th>Status</th><th></th></tr></thead><tbody>${d.accts.map((a, i) => `<tr><td class="nw mono"><span class="szo">${SZB(a.size, 28, 'u' + a.id, ['Breached', 'Expired'].includes(a.st))}${a.id}</span></td><td class="nw">${esc(a.plan)} ${a.size / 1000}K</td><td class="nw">${a.plat}</td><td class="num nw">${money(a.bal)}</td><td class="nw hint">${a.started}</td><td><span class="b ${a.st === 'Funded' ? 'sched' : a.st === 'Active' ? 'live' : a.st === 'Passed' ? 'live' : a.st === 'Breached' ? 'err' : 'ended'}">${a.st}</span></td><td class="num nw"><div class="il">${['Breached', 'Expired'].includes(a.st) ? `<button class="pill sm" data-act="acc" data-k="reset" data-i="${i}">Reset</button>` : ''}${a.st === 'Active' ? `<button class="pill sm" data-act="acc" data-k="extend" data-i="${i}">Add 14 Days</button>` : ''}<button class="pill sm" data-act="acc" data-k="creds" data-i="${i}">Resend Platform Login</button></div></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No trading accounts yet.</div>'}</div>
-      <p class="hint">Limits, trades and closing accounts are handled in the Risk board.</p>`;
+    return `<div class="card"><div class="ch"><h3>Trading Accounts</h3><span class="lab">${d.accts.length}</span><div class="r">${XL('Risk', 'traders?trader=' + u.uid, 'Limits in Risk')}${XL('Platforms', 'accounts', 'Logins in Platforms')}</div></div>${d.accts.length ? `<div class="tsc"><table class="t"><thead><tr><th>Account</th><th>Plan</th><th>Platform</th><th class="num">Balance</th><th>Started</th><th>Status</th><th></th></tr></thead><tbody>${d.accts.map((a, i) => `<tr class="lk" data-act="acvOpen" data-id="${esc(a.id)}" title="Open ${esc(a.id)}"><td class="nw mono"><span class="szo">${SZB(a.size, 28, 'u' + a.id, ['Breached', 'Expired'].includes(a.st))}<button class="lnk mono" data-act="acvOpen" data-id="${esc(a.id)}">${a.id}</button></span></td><td class="nw">${esc(a.plan)} ${a.size / 1000}K</td><td class="nw">${a.plat}</td><td class="num nw">${money(a.bal)}</td><td class="nw hint">${a.started}</td><td><span class="b ${a.st === 'Funded' ? 'sched' : a.st === 'Active' ? 'live' : a.st === 'Passed' ? 'live' : a.st === 'Breached' ? 'err' : 'ended'}">${a.st}</span></td><td class="num nw"><div class="il">${['Breached', 'Expired'].includes(a.st) ? `<button class="pill sm" data-act="acc" data-k="reset" data-i="${i}">Reset</button>` : ''}${a.st === 'Active' ? `<button class="pill sm" data-act="acc" data-k="extend" data-i="${i}">Add 14 Days</button>` : ''}<button class="pill sm" data-act="acc" data-k="creds" data-i="${i}">Resend Platform Login</button></div></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No trading accounts yet.</div>'}</div>
+      <p class="hint">Click an account to see its numbers, trades and history, and to add or remove balance, close, reinstate, pause or reset it.</p>`;
   }
   function pPayments(u, d) {
     return `<div class="two wl"><div class="card m0"><div class="ch"><h3>Orders</h3><span class="lab">${money(u.spent)} Total</span><div class="r">${XL('Finance', 'ledger', 'Ledger in Finance')}</div></div><div class="tsc"><table class="t"><thead><tr><th>Order</th><th>Date</th><th>Item</th><th>Paid With</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead><tbody>${d.orders.map((o, i) => `<tr><td class="nw mono">${o.id}</td><td class="nw hint">${o.when}</td><td class="nw">${esc(o.item)}</td><td class="nw">${esc(o.method)}</td><td class="num nw">${money(o.amt)}</td><td><span class="b ${o.st === 'Paid' ? 'live' : o.st === 'Refunded' ? 'ended' : 'err'}">${o.st}</span></td><td class="num">${o.st === 'Paid' ? `<button class="pill sm" data-act="refund" data-i="${i}">Refund</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7"><div class="empty">No orders.</div></td></tr>'}</tbody></table></div></div>
@@ -428,9 +428,297 @@ function startUsers(root) {
       <div class="two"><div class="card m0"><div class="ch"><h3>Privacy</h3></div><div class="cb fg">${sw('mask', 'Hide Personal Details Until Asked', 'Date of birth, address and documents')}${sw('reason', 'Ask for a Reason Before Showing Documents')}<div class="srow"><span>Keep KYC Documents After an Account Closes</span><select data-bind="set.retain" style="width:140px">${[['1', '1 Year'], ['5', '5 Years'], ['7', '7 Years']].map(([v, l]) => `<option value="${v}" ${C.retain === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div></div>
       <div class="card m0"><div class="ch"><h3>Login Security</h3></div><div class="cb fg">${sw('staff2fa', 'Staff Need Two-Step Login')}<div class="srow"><span>Lock a User After Failed Logins</span><input type="number" min="3" max="20" value="${C.lockAfter}" data-bind="set.lockAfter" style="width:90px" aria-label="Failed logins"></div><div class="srow"><span>Log Staff Out After</span><select data-bind="set.timeout" style="width:140px">${[['15', '15 Minutes'], ['30', '30 Minutes'], ['60', '1 Hour']].map(([v, l]) => `<option value="${v}" ${C.timeout === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div></div></div>`; }
 
+  // ---------- trading account view (#acct?id=..&tab=..) ----------
+  // One trading account: read from GET /accounts/:id/full (the numbers come from the same function as the trader's own dashboard)
+  // and its trades a page at a time from /accounts/:id/trades. The Tools tab is a list of rows (ACV_TOOLS); each row says who may use
+  // it, when it applies and what it does, and runs one existing POST route from a confirm drawer with a required reason.
+  // More tools (advance phase, extend, change platform login, per-account rules) are added as more rows.
+  const AV = {}; let AV_DIRTY = false;
+  Object.assign(S, { aid: null, atab: 'overview', afrom: '', ato: '', asym: '', aatt: 0, aexp: 0, acFrom: '' });
+  const ATABS = [['overview', 'Overview'], ['trades', 'Trades'], ['days', 'Daily Results'], ['history', 'History'], ['tools', 'Tools']];
+  const usd = (v) => (Number(v) < 0 ? '−' : '') + '$' + Math.abs(Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const sgn = (v) => (Number(v) > 0 ? '+' : '') + usd(v);
+  const pnlc = (v) => (Number(v) < 0 ? 'dn' : Number(v) > 0 ? 'up' : '');
+  const dLab = (iso) => { const p = String(iso || '').slice(0, 10).split('-').map(Number); if (p.length < 3 || !p[0]) return '—'; return MON[p[1] - 1] + ' ' + p[2] + (p[0] !== new Date().getFullYear() ? ', ' + p[0] : ''); };
+  const acvHash = () => 'acct?id=' + encodeURIComponent(S.aid) + (S.atab !== 'overview' ? '&tab=' + S.atab : '');
+  function acvLoad() {
+    const id = S.aid; if (!id) return; const c = AV[id] = AV[id] || {}; if (c.busy) return; c.busy = true; c.err = '';
+    F.api('/accounts/' + encodeURIComponent(id) + '/full').then((d) => { AV[id] = { d }; if (S.view === 'acct' && S.aid === id) render(); })
+      .catch((e) => { AV[id] = { d: c.d, err: e.message }; if (S.view === 'acct' && S.aid === id) render(); });
+  }
+  function openAcct(id, tab) {
+    const pv = S.view; S.acFrom = pv === 'user' ? S.uid : '';
+    if (pv === 'user' && S.uid) F.markFrom('user?id=' + encodeURIComponent(S.uid) + (S.ptab !== 'overview' ? '&tab=' + S.ptab : '')); else if (pv && pv !== 'acct') F.markFrom(pv);
+    Object.assign(S, { view: 'acct', aid: id, atab: tab || 'overview', drawer: null, menu: false, aatt: 0, aexp: 0, afrom: '', ato: '', asym: '' });
+    F.mark(acvHash(), true); acvLoad(); const m = root.querySelector('.main'); if (m) m.scrollTop = 0;
+  }
+  // What the account is, in the words the back office uses
+  const acvKind = (a) => (a.comp ? 'Competition' : a.plan === 'instant' ? 'Instant Funding' : a.kind === 'funded' ? 'Funded' : 'Evaluation');
+  const ACV_PH = { active: ['Active', 'live'], passed: ['Passed', 'live'], review: ['In Review', 'sched'], breached: ['Breached', 'err'], closed: ['Closed', 'ended'] };
+  const acvBar = (pct, cls) => `<div class="avbar"><i class="${cls || ''}" style="width:${Math.max(0, Math.min(100, pct || 0)).toFixed(1)}%"></i></div>`;
+  const acvRow = (label, val, pct, cls, sub) => `<div><div class="rowl"><span>${label}</span><b>${val}</b></div>${pct == null ? '' : acvBar(pct, cls)}${sub ? `<small class="hint avsub">${sub}</small>` : ''}</div>`;
+  function acvBack(d) {
+    const nm = d ? d.owner.name : 'Trading Accounts';
+    return `<button class="lnk bk2" data-act="acv" data-k="back">← ${esc(nm)}</button>`;
+  }
+  function vAcct() {
+    const c = AV[S.aid] || {}; const d = c.d;
+    if (!d) return `${acvBack(null)}<div class="card"><div class="empty emp2">${c.err ? `<b>${c.err === 'Account not found' ? 'No Trading Account With That ID' : 'Could Not Load This Account'}</b><p class="hint">${esc(c.err === 'Account not found' ? `${S.aid ? `Nothing matches ${S.aid}. It may have been typed wrong.` : 'The address has no account ID in it.'}` : c.err)}</p>${S.aid ? `<button class="pill sm" data-act="acv" data-k="reload">Try Again</button>` : ''}` : `<b>Loading ${esc(S.aid)}…</b>`}</div></div>`;
+    const v = d.view, a = d.row, o = d.owner, f = d.flags; const ph = ACV_PH[a.phase] || [a.phase, 'plain'];
+    const stc = { ok: 'live', no: 'err', wa: 'draft', sk: 'sched' }[v.st] || 'plain';
+    const badges = [`<span class="b plain">${acvKind(a)}</span>`, `<span class="b ${ph[1]}">${ph[0]}</span>`];
+    if (v.status && v.status !== ph[0] && !['breached', 'closed'].includes(a.phase)) badges.push(`<span class="b ${stc}" title="What the trader sees on their dashboard">${esc(v.status)}</span>`);
+    if (f.paused && v.status !== 'Paused') badges.push('<span class="b draft">New Trades Paused</span>');
+    if (f.disputePause) badges.push('<span class="b err">Paused for a Payment Dispute</span>');
+    if (f.staffClosed && ['breached', 'closed'].includes(a.phase)) badges.push('<span class="b err">Closed by Staff</span>');
+    if (f.halted && v.status !== 'Paused Today') badges.push('<span class="b err">Daily Limit Hit Today</span>');
+    const meta = [`<span>${esc(v.plan)} · ${F.K(a.size)}</span>`, `<span>${esc(a.platform)}</span>`, `<span>Owner <button class="lnk" data-act="acv" data-k="owner">${esc(o.name)}</button> <span class="mono">${esc(o.tid || '')}</span></span>`,
+      `<span>Started ${dLab(F.isoET(d.at.created))}</span>`, d.attempt > 1 ? `<span>Attempt ${d.attempt}</span>` : '', v.order ? `<span>Order <span class="mono">${esc(v.order)}</span></span>` : '',
+      `<span>Platform Login: ${d.platLive ? 'Connection Live' : 'Simulated Feed, Login Not Sent Yet'}</span>`].filter(Boolean);
+    const wait = d.waiting.map((p) => `<div class="ubn warn"><span><b>Waiting for a Second Person:</b> ${esc(p.desc)}. Asked by ${esc(p.by)}, ${esc(F.when(p.at))}.</span>${p.canApprove ? `<button class="pill sm" data-act="acv" data-k="approve" data-id="${esc(p.key)}">Approve</button>` : ''}${p.mine || F.can() ? `<button class="pill sm" data-act="acv" data-k="withdraw" data-id="${esc(p.key)}">${p.mine ? 'Withdraw' : 'Decline'}</button>` : ''}</div>`).join('');
+    const closed = ['breached', 'closed'].includes(a.phase) ? `<div class="ubn bad"><span><b>${a.phase === 'breached' ? 'Breached' : 'Closed'}${d.at.breached || d.at.closed ? ' ' + esc(F.when(d.at.breached || d.at.closed)) : ''}.</b> ${esc(v.breach || (a.phase === 'closed' ? (a.kind === 'evaluation' && d.at.funded ? 'Passed and moved to a funded account.' : 'No longer trading.') : 'Rule broken.'))}</span></div>` : '';
+    const body = { overview: acvOverview, trades: acvTrades, days: acvDays, history: acvHistory, tools: acvTools }[S.atab] || acvOverview;
+    return `${acvBack(d)}
+      <div class="card uhd avhd"><div class="uhd1"><span class="avsz">${SZB(a.size, 44, 'av' + a.id, ['breached', 'closed'].includes(a.phase))}</span><div class="uhdn"><div class="il"><h1 title="${esc(a.id)}">${esc(a.id)}</h1>${badges.join('')}</div>
+        <div class="uhdm">${meta.join('')}</div></div>
+        <div class="uhda"><button class="pill" data-act="acv" data-k="tab" data-v="tools">Account Tools</button>${XL('Risk', 'accounts?acct=' + encodeURIComponent(a.id), 'Open in Risk', 'pill')}</div></div>
+        ${closed}${wait}${c.err ? `<div class="ubn bad"><span>Could not refresh: ${esc(c.err)}</span><button class="pill sm" data-act="acv" data-k="reload">Try Again</button></div>` : ''}</div>
+      <div class="subt ptabs atabs" role="tablist" aria-label="Trading account">${ATABS.map(([k, l]) => `<button role="tab" aria-selected="${S.atab === k}" class="${S.atab === k ? 'on' : ''}" data-act="acv" data-k="tab" data-v="${k}">${l}${k === 'tools' && d.waiting.length ? `<i class="bad">${d.waiting.length}</i>` : ''}</button>`).join('')}</div>
+      ${body(d)}`;
+  }
+  // Per-Account Rules: a rule's value in words, and the Override mark (with the plan's value) for a rule set on this account only
+  const ACV_RN = { dll: 'Daily Loss Limit', maxLoss: 'Max Loss', target: 'Profit Target', goal: 'Profit Goal Before First Payout', contracts: 'Max Contracts', minDays: 'Minimum Trading Days', consistency: 'Consistency' };
+  const ruleTxt = (k, v) => (k === 'dll' ? (Number(v) ? usd(v) : 'No Limit') : k === 'consistency' ? (Number(v) ? v + '%' : 'Off') : ['contracts', 'minDays'].includes(k) ? String(v) : usd(v));
+  const acvOv = (d, k) => (d.rules && d.rules.ovr && d.rules.ovr[k] != null ? ` <span class="b draft avov" title="Set for this account only. The plan's value is ${esc(ruleTxt(k, d.rules.plan[k]))}.">Override</span>` : '');
+  const acvOvSub = (d, k) => (d.rules && d.rules.ovr && d.rules.ovr[k] != null ? ` · plan ${esc(ruleTxt(k, d.rules.plan[k]))}` : '');
+  function acvOverview(d) {
+    const v = d.view, a = d.row; const q = v.quote || null; const ev = a.kind === 'evaluation'; const open = !['breached', 'closed'].includes(a.phase);
+    const room = v.bal + (v.held || 0) - v.floor; const profit = v.bal - v.start; const goal = v.target - v.start;
+    const roomPct = v.ddAmt ? room / v.ddAmt * 100 : 0; const roomCls = roomPct < 35 ? 'no' : roomPct < 80 ? 'wa' : 'ok';
+    const tiles = [['Balance', usd(v.bal), v.held ? `Plus ${usd(v.held)} held for a payout` : 'Equity the same: no open positions', ''],
+      ["Today's P&L", sgn(v.today), `${pl(d.tradesToday, 'trade')} today`, pnlc(v.today)],
+      ['Starting Balance', usd(v.start), `Highest end of day ${usd(v.peak)}`, ''],
+      ['Room Above Floor', open ? usd(room) : '—', `Floor ${usd(v.floor)}`, open && roomCls === 'no' ? 'dn' : ''],
+      [ev ? 'Profit' : 'Profit Since Start', sgn(profit), ev ? `Target ${usd(goal)}` : q ? `This cycle ${sgn(q.cycleProfit)}` : '', pnlc(profit)],
+      ['Days Traded', ev && v.minDays ? `${v.days} of ${v.minDays}` : String(v.days), `Best day ${usd(v.best)}`, '']];
+    const dllLeft = Math.max(0, v.dll - v.dllUsed);
+    const lim = [acvRow(esc(v.ddLabel) + acvOv(d, 'maxLoss'), open ? `${usd(room)} left of ${usd(v.ddAmt)}` : 'Account closed', open ? roomPct : 0, roomCls, `Floor ${usd(v.floor)} · highest end of day ${usd(v.peak)}${v.held ? ` · ${usd(v.held)} held for a payout counts as in the account` : ''}${acvOvSub(d, 'maxLoss')}`),
+      v.dllOff ? acvRow('Daily Loss Limit' + acvOv(d, 'dll'), 'No Limit', null, '', 'This account has no daily loss limit.' + acvOvSub(d, 'dll')) : !open ? acvRow('Daily Loss Limit' + acvOv(d, 'dll'), 'Account closed', 0, '', `${usd(v.dll)} a day${v.dllMode === 'breach' ? ', reaching it fails the account' : ''}${acvOvSub(d, 'dll')}`) : acvRow('Daily Loss Limit' + acvOv(d, 'dll'), `${usd(v.dllUsed)} used of ${usd(v.dll)}`, v.dll ? v.dllUsed / v.dll * 100 : 0, v.dllUsed >= v.dll ? 'no' : v.dllUsed / v.dll > 0.6 ? 'wa' : 'ok', `${usd(dllLeft)} left today · ${v.dllMode === 'breach' ? 'reaching it fails the account' : 'reaching it pauses trading until 6:00 PM ET'}${v.halted ? ' · reached today' : ''}${acvOvSub(d, 'dll')}`)];
+    if (ev) lim.push(acvRow('Profit Target' + acvOv(d, 'target'), `${sgn(profit)} of ${usd(goal)}`, goal ? Math.max(0, profit) / goal * 100 : 0, profit >= goal ? 'ok' : '', (profit >= goal ? 'Target reached' : `${usd(Math.max(0, goal - profit))} to go`) + acvOvSub(d, 'target')));
+    else if (v.instant && !(v.payouts > 0) && v.goal) lim.push(acvRow('Profit Goal Before First Payout' + acvOv(d, 'goal'), `${sgn(profit)} of ${usd(v.goal)}`, Math.max(0, profit) / v.goal * 100, profit >= v.goal ? 'ok' : '', acvOvSub(d, 'goal').replace(/^ · /, '')));
+    if (ev) lim.push(acvRow('Days Traded' + acvOv(d, 'minDays'), `${v.days} of ${v.minDays || 0} minimum`, v.minDays ? v.days / v.minDays * 100 : 100, v.days >= (v.minDays || 0) ? 'ok' : '', acvOvSub(d, 'minDays').replace(/^ · /, '')));
+    lim.push(acvRow((ev ? 'Best Day and Consistency' : 'Best Day This Cycle') + acvOv(d, 'consistency'), v.consOff ? 'No Consistency Rule' : `${v.consNow}% of ${ev ? 'profit' : 'cycle profit'}`, v.consOff ? null : v.consNow, v.consOff ? '' : v.consNow <= v.cons ? 'ok' : 'no', (v.consOff ? `Best day ${usd(v.best)}` : `Best day must be ${v.cons}% or less. Best day ${usd(ev ? v.best : (d.row.cycle || {}).best || 0)}.`) + acvOvSub(d, 'consistency')));
+    lim.push(acvRow('Contracts Allowed Now' + acvOv(d, 'contracts'), `${v.ct} of ${v.ctMax}`, null, '', `${v.scaling ? 'Scaling plan on' : 'No scaling plan'}${v.posViol ? ` · ${pl(v.posViol, 'trade')} above the limit` : ''}${acvOvSub(d, 'contracts')}`));
+    const nOv = d.rules && d.rules.ovr ? Object.keys(d.rules.ovr).length : 0; const clr = acvTool('clear');
+    const ovHd = nOv ? `<span class="b draft">${pl(nOv, 'Rule')} Overridden</span><div class="r"><button class="pill sm" data-act="acv" data-k="tool" data-v="clear" ${acvToolWhy(d, clr) ? `disabled aria-disabled="true" title="${esc(acvToolWhy(d, clr))}"` : ''}>Clear Overrides</button></div>` : `<span class="lab">${esc(v.ddLabel.replace(/^Max Loss \(|\)$/g, ''))}</span>`;
+    const ck = (ok, label, sub) => `<div class="ck2 ${ok ? '' : 'f'}"><i>${ok ? '✓' : '✕'}</i><div><b>${esc(label)}</b>${sub ? `<div class="hint">${sub}</div>` : ''}</div></div>`;
+    let right;
+    if (ev) { const C = v.checks || {}; const rows = [ck(C.target && C.target.ok, 'Profit Target', C.target ? `${sgn(C.target.have)} of ${usd(C.target.need)}` : ''), ck(C.days && C.days.ok, 'Minimum Trading Days', C.days ? `${C.days.have} of ${C.days.need}` : ''), ck(C.consistency && C.consistency.ok, 'Consistency', C.consistency ? (C.consistency.off ? 'No consistency rule on this account' : `Best day ${C.consistency.have}% of profit, needs ${C.consistency.need}% or less`) : '')];
+      if (C.scalp) rows.push(ck(C.scalp.ok, 'Short Trades', `${usd(C.scalp.have)} profit from trades held under ${C.scalp.hold}s, up to ${usd(C.scalp.need)}`));
+      right = `<div class="card m0"><div class="ch"><h3>Evaluation Progress</h3><span class="b ${a.phase === 'passed' ? 'live' : 'plain'}">${a.phase === 'passed' ? 'Passed' : 'Not Passed Yet'}</span></div><div class="cb"><div class="chks">${rows.join('')}</div><p class="hint" style="margin:12px 0 0">The same checks the trader sees. An evaluation passes at the end of a day when all of them are met.</p></div></div>`; }
+    else { const ok = q && q.ok;
+      right = `<div class="card m0"><div class="ch"><h3>Payout Eligibility</h3><span class="b ${ok ? 'live' : 'draft'}">${ok ? 'Can Ask for a Payout' : 'Not Eligible Yet'}</span></div><div class="cb">
+        <div class="kv"><div><span>Available Now</span><b>${usd(v.avail || 0)}</b></div><div><span>Available When Rules Are Met</span><b>${usd(v.maxAvail || 0)}</b></div><div><span>Profit Split</span><b>${v.split}%</b></div><div><span>Payout Cap</span><b>${v.cap ? usd(v.cap) : '—'}</b></div><div><span>Paid Out So Far</span><b>${usd(v.paid)} · ${pl(v.payouts, 'payout')}</b></div>${v.pending ? `<div><span>Open Payout</span><b>${esc(v.pending.code)} · ${usd(v.pending.amt)}</b></div>` : ''}</div>
+        ${q && q.reasons.length ? `<div class="sec avwhy"><h4>Why Not</h4><ul>${q.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+        ${q ? `<div class="chks" style="margin-top:10px">${q.checks.map((x) => ck(x.ok, x.label, acvCk(x))).join('')}</div>` : ''}</div></div>`; }
+    return `<div class="tiles t6">${tiles.map(([l, val, s, cl]) => `<div class="tile"><span>${l}</span><b class="${cl}">${val}</b><small>${esc(s)}</small></div>`).join('')}</div>
+      <div class="two eq"><div class="card m0"><div class="ch"><h3>Limits and Progress</h3>${ovHd}</div><div class="cb avpr">${lim.join('')}</div></div>${right}</div>
+      <div class="card" style="margin-top:14px"><div class="ch"><h3>Balance Over Time</h3><span class="lab">${d.attempt > 1 ? 'This Attempt, ' : ''}End of Each Day</span><div class="r lab avlg"><i class="b1"></i>Balance<i class="b2"></i>Floor${ev ? '<i class="b3"></i>Target' : ''}</div></div><div class="cb">${acvChart(d)}</div></div>`;
+  }
+  // Balance at the end of each day of this attempt (and now, for a day still open), with the max-loss floor and the target
+  function acvChart(d) {
+    const v = d.view; const pts = [{ l: 'Start', b: v.start, f: v.start - v.ddAmt }].concat(d.days.map((x) => ({ l: dLab(x.day), b: x.eod, f: x.floor })));
+    if (d.today && (v.today || d.tradesToday) && !d.days.some((x) => x.day === d.today)) pts.push({ l: 'Now', b: v.bal, f: v.floor });
+    if (pts.length < 2) return '<div class="empty">No trading days yet. The chart starts after the first day closes.</div>';
+    const ev = d.row.kind === 'evaluation'; const tgt = ev ? v.target : null;
+    const all = pts.map((p) => p.b).concat(pts.map((p) => p.f), [v.start], tgt ? [tgt] : []); const lo = Math.min(...all), hi = Math.max(...all); const rg = hi - lo || 1;
+    const W = 800, H = 240, L = 64, R = 12, T = 12, B = 26; const x = (i) => L + i / (pts.length - 1) * (W - L - R); const y = (val) => T + (H - T - B) * (1 - (val - lo) / rg);
+    const line = (k) => pts.map((p, i) => `${x(i).toFixed(1)},${y(p[k]).toFixed(1)}`).join(' ');
+    const hz = (val, cls) => `<line x1="${L}" x2="${W - R}" y1="${y(val).toFixed(1)}" y2="${y(val).toFixed(1)}" class="${cls}"/>`;
+    const dots = pts.length <= 120 ? pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.b).toFixed(1)}" r="3" class="bd"><title>${esc(p.l)}: ${usd(p.b)} (floor ${usd(p.f)})</title></circle>`).join('') : '';
+    return `<svg viewBox="0 0 ${W} ${H}" class="avch" role="img" aria-label="Balance at the end of each day, from ${usd(pts[0].b)} to ${usd(pts[pts.length - 1].b)}">
+      ${hz(v.start, 'st')}${tgt ? hz(tgt, 'tg') : ''}<polyline points="${line('f')}" class="fl"/><polyline points="${line('b')}" class="bl"/>${dots}
+      <text x="${L - 8}" y="${(T + 4).toFixed(0)}" text-anchor="end">${usd(hi).replace(/\.00$/, '')}</text><text x="${L - 8}" y="${(H - B).toFixed(0)}" text-anchor="end">${usd(lo).replace(/\.00$/, '')}</text>
+      <text x="${L}" y="${H - 6}">${esc(pts[0].l)}</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${esc(pts[pts.length - 1].l)}</text></svg>`;
+  }
+  // One payout check's numbers, as the rule engine gives them (rules.payoutQuote)
+  function acvCk(x) {
+    if (x.k === 'min') return `${usd(x.have)} available, at least ${usd(x.need)}`;
+    if (x.k === 'open') return x.have ? `${usd(x.have)} held` : '';
+    if (x.k === 'buffer' || x.k === 'goal') return `${sgn(x.have)} of ${usd(x.need)}`;
+    if (x.k === 'cons' || x.k === 'scalp') return `${x.have}% now, ${x.need}% or less`;
+    if (x.k === 'gap') return `${x.have} of ${x.need} days`;
+    return `${x.have} of ${x.need}`;
+  }
+  function acvTrades(d) {
+    const st = F.paged('acvtr', '/accounts/' + encodeURIComponent(d.row.id) + '/trades', { acct: d.row.id, attempt: S.aatt || '', from: S.afrom, to: S.ato, sym: S.asym, per: 50 }, () => { if (S.view === 'acct' && S.atab === 'trades') render(); });
+    const rows = st.rows || []; const M = st.meta || {}; const syms = M.symbols || [];
+    const atts = [[0, `Current Attempt${d.attempt > 1 ? ' (' + d.attempt + ')' : ''}`]].concat(d.attempts.map((x) => [x.attempt, `Attempt ${x.attempt}, Before Reset`]));
+    const filt = S.afrom || S.ato || S.asym;
+    return `<div class="card"><div class="ch lgf avf"><h3>Trades</h3>${d.attempts.length ? `<select data-av="aatt" aria-label="Attempt">${atts.map(([k, l]) => `<option value="${k}" ${+S.aatt === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
+        <label class="avfl"><span>From</span><input type="date" data-av="afrom" value="${esc(S.afrom)}" aria-label="From date"></label><label class="avfl"><span>To</span><input type="date" data-av="ato" value="${esc(S.ato)}" aria-label="To date"></label>
+        <select data-av="asym" aria-label="Market"><option value="">All Markets</option>${syms.concat(S.asym && !syms.includes(S.asym) ? [S.asym] : []).map((s) => `<option ${S.asym === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+        ${filt ? '<button class="lnk" data-act="acv" data-k="clearf">Clear Filters</button>' : ''}<div class="r lab">${st.rows ? `${st.total.toLocaleString('en-US')} ${st.total === 1 ? 'trade' : 'trades'} · <b class="${pnlc(M.sum)}">${sgn(M.sum || 0)}</b>` : ''}</div></div>
+      ${!st.rows ? F.pagedEmpty(st, 'trades') : `<div class="tsc"><table class="t"><thead><tr><th>Time ET</th><th>Market</th><th>Side</th><th class="num">Contracts</th><th class="num">Held</th><th>Setup</th><th class="num">P&amp;L</th></tr></thead><tbody>${rows.length ? rows.map((t) => `<tr><td class="nw">${dLab(t.day)} <span class="hint">${F.time(t.ts)}</span></td><td class="nw mono">${esc(t.instrument)}</td><td class="nw">${/buy|long/i.test(t.side) ? 'Long' : 'Short'}</td><td class="num nw">${t.qty}${t.over != null ? ` <span class="b err" title="Above the ${t.over} contract limit">Over ${t.over}</span>` : ''}</td><td class="num nw">${t.hold >= 120 ? Math.round(t.hold / 60) + ' h' : t.hold + ' min'}</td><td class="nw hint">${esc(t.tag || '—')}</td><td class="num nw mono ${pnlc(t.pnl)}">${sgn(t.pnl)}</td></tr>`).join('') : `<tr><td colspan="7"><div class="empty">${filt ? (S.afrom && S.ato && S.afrom > S.ato ? 'From date is after To date.' : 'No trades match these filters.') : 'No trades on this attempt yet.'}</div></td></tr>`}</tbody></table></div>${F.pager('acvtr')}`}</div>`;
+  }
+  function acvDays(d) {
+    const v = d.view; const list = d.days.slice().reverse().map((x) => ({ ...x }));
+    if (d.today && (v.today || d.tradesToday) && !d.days.some((x) => x.day === d.today)) list.unshift({ day: d.today, pnl: v.today, n: d.tradesToday, eod: v.bal, floor: v.floor, open: true });
+    const page = F.lpage('acvdays', list, () => render(), 50, S.aid + '|' + list.length);
+    const wins = d.days.filter((x) => x.n > 0 && x.pnl > 0).length, losses = d.days.filter((x) => x.n > 0 && x.pnl < 0).length;
+    return `<div class="tiles t4" style="margin-bottom:14px">${[['Days Traded', String(v.days), `${wins} up · ${losses} down`], ['Best Day', usd(v.best), v.consOff ? 'No consistency rule' : `${v.consNow}% of profit`], ['Worst Day', usd(Math.min(0, ...d.days.map((x) => x.pnl))), 'Closed days'], ['Average Day', d.days.length ? sgn(F.sum(d.days.map((x) => x.pnl)) / d.days.length) : '—', `Over ${pl(d.days.length, 'closed day')}`]].map(([l, val, s]) => `<div class="tile"><span>${l}</span><b>${val}</b><small>${esc(s)}</small></div>`).join('')}</div>
+      <div class="card"><div class="ch"><h3>Daily Results</h3><span class="lab">${d.attempt > 1 ? `Attempt ${d.attempt}. Earlier attempts are in History.` : 'Each trading day closes at 6:00 PM ET'}</span></div>${list.length ? `<div class="tsc"><table class="t"><thead><tr><th>Day</th><th class="num">Trades</th><th class="num">P&amp;L</th><th class="num">End Balance</th><th class="num">Floor</th><th class="num">Room Above Floor</th></tr></thead><tbody>${page.map((x) => `<tr><td class="nw">${dLab(x.day)}${x.open ? ' <span class="b sched">Open</span>' : ''}</td><td class="num">${x.n}</td><td class="num nw mono ${pnlc(x.pnl)}">${sgn(x.pnl)}</td><td class="num nw mono">${usd(x.eod)}</td><td class="num nw mono">${usd(x.floor)}</td><td class="num nw mono">${usd(x.eod - x.floor)}</td></tr>`).join('')}</tbody></table></div>${list.length > 50 ? F.pager('acvdays') : ''}` : '<div class="empty">No trading days on this attempt yet.</div>'}</div>`;
+  }
+  // Audit entries in plain words: [what happened, detail]
+  const ACV_ACT = { 'account.adjust': 'Balance Adjusted', 'account.breach': 'Account Closed by Staff', 'account.reinstate': 'Account Reinstated', 'account.pause': 'New Trades Paused', 'account.resume': 'Trading Resumed', 'account.reset': 'Reset by Staff', 'account.fund': 'Funded Account Created by Staff', 'account.fastforward': 'Simulated Days Added', 'account.advance': 'Advanced to Passed by Staff', 'account.extend': 'Inactivity Limit Extended', 'account.rules': 'Account Rules Changed', 'account.rules_clear': 'Rule Overrides Cleared', 'approval.request': 'Asked for a Second Approval', 'approval.approve': 'Second Approval Given', 'approval.reject': 'Approval Request Declined', 'rule.position': 'Position Size Rule Broken', 'payout.approve1': 'Payout First Approval', 'payout.approve': 'Payout Approved', 'payout.pay': 'Payout Sent', 'payout.deny': 'Payout Denied', 'payout.fail': 'Payout Marked Not Sent', 'payout.retry': 'Payout Sent Again', 'payout.release': 'Payout Hold Released', 'payout.back': 'Payout Sent Back', 'payout.address': 'Payout Address Viewed' };
+  function acvWhat(l) {
+    const m = l.meta || {}; const A = l.action; const t = ACV_ACT[A] || A.replace(/^payout\./, 'Payout ').replace(/[._]/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+    const det = [];
+    if (A === 'account.adjust') det.push(sgn(m.amount)); if (A === 'account.extend') det.push(`${pl(m.days, 'day')} added, ${m.before} → ${m.after} days without a trade${m.staffTotal != null ? `, ${m.staffTotal} staff days in total` : ''}`); if (/^account\.rules/.test(A) && m.change) det.push(m.change.replace(/^(Change rules on|Clear the rule overrides on) \S+:? ?/, '')); if (/^account\.rules/.test(A) && m.floor) det.push(`floor ${usd(m.floor.from)} → ${usd(m.floor.to)}`); if (A === 'rule.position') det.push(`${m.qty} contracts on ${m.instrument || 'a trade'}, limit ${m.limit}`);
+    if (/^approval\./.test(A) && m.desc) det.push(m.desc); if (/^payout\./.test(A)) det.push(l.target);
+    if (m.reason) det.push(m.reason); if (m.note) det.push(m.note); if (m.asked) det.push('asked by ' + m.asked); if (m.first && A === 'approval.approve') det.push('asked by ' + m.first); if (m.staffIssued) det.push('free, issued by staff');
+    return [t, det.filter(Boolean).join(' · ')];
+  }
+  function acvHistory(d) {
+    const v = d.view, a = d.row; const staff = d.log.filter((l) => l.by !== 'System');
+    const ev = [['Account Opened', `${esc(v.plan)} ${F.K(a.size)} on ${esc(a.platform)}${v.order ? ' · order ' + esc(v.order) : ''}`, d.at.created]];
+    if (d.at.passed) ev.push(['Passed', 'Met every evaluation rule', d.at.passed]); if (d.at.funded) ev.push(['Funded', '', d.at.funded]);
+    if (d.at.reset) ev.push([`Reset, Attempt ${d.attempt} Started`, '', d.at.reset]); if (d.at.breached) ev.push(['Breached', esc(v.breach || ''), d.at.breached]); if (d.at.closed) ev.push(['Closed', '', d.at.closed]);
+    d.told.forEach((n) => ev.push(['Trader Told: ' + esc(n.title), esc(n.body), n.at, 'tell']));
+    d.log.filter((l) => l.by === 'System').forEach((l) => { const w = acvWhat(l); ev.push([esc(w[0]), esc(w[1]), l.at, 'sys']); });
+    staff.forEach((l) => { const w = acvWhat(l); ev.push([esc(w[0]) + ' by ' + esc(l.by), esc(w[1]), l.at, 'staff']); });
+    ev.sort((x, y) => new Date(y[2]) - new Date(x[2]));
+    const PST = { requested: ['Waiting', 'sched'], approved: ['Approved', 'live'], paid: ['Paid', 'live'], denied: ['Denied', 'err'], failed: ['Not Sent', 'err'] };
+    const cur = `<tr><td class="nw"><b>Attempt ${d.attempt}</b> <span class="b live">Current</span></td><td class="nw hint">${d.at.reset ? 'Since ' + dLab(F.isoET(d.at.reset)) : 'Since ' + dLab(F.isoET(d.at.created))}</td><td class="num">${d.days.length}</td><td class="num nw mono ${pnlc(v.bal - v.start)}">${sgn(v.bal - v.start)}</td><td class="num nw mono">${usd(v.bal)}</td><td class="num nw"><button class="pill sm" data-act="acv" data-k="attTrades" data-v="0">Trades</button></td></tr>`;
+    const old = d.attempts.map((x) => { const last = x.days[x.days.length - 1]; const pnl = x.days.length ? F.sum(x.days.map((y) => y.pnl)) : x.tradePnl || 0;
+      return `<tr><td class="nw"><b>Attempt ${x.attempt}</b></td><td class="nw hint">${x.days.length ? dLab(x.days[0].day) + ' – ' + dLab(last.day) : x.first ? dLab(x.first) + ' – ' + dLab(x.last) : 'No trading days'}</td><td class="num">${x.days.length}</td><td class="num nw mono ${pnlc(pnl)}">${sgn(pnl)}</td><td class="num nw mono">${last ? usd(last.eod) : '—'}</td><td class="num nw"><div class="il"><button class="pill sm" data-act="acv" data-k="attTrades" data-v="${x.attempt}">Trades</button>${x.days.length ? `<button class="pill sm" data-act="acv" data-k="attDays" data-v="${x.attempt}" aria-expanded="${S.aexp === x.attempt}">${S.aexp === x.attempt ? 'Hide Days' : 'Days'}</button>` : ''}</div></td></tr>${S.aexp === x.attempt ? `<tr class="avsubr"><td colspan="6"><table class="t"><thead><tr><th>Day</th><th class="num">Trades</th><th class="num">P&amp;L</th><th class="num">End Balance</th><th class="num">Floor</th></tr></thead><tbody>${x.days.slice().reverse().map((y) => `<tr><td class="nw">${dLab(y.day)}</td><td class="num">${y.n}</td><td class="num nw mono ${pnlc(y.pnl)}">${sgn(y.pnl)}</td><td class="num nw mono">${usd(y.eod)}</td><td class="num nw mono">${usd(y.floor)}</td></tr>`).join('')}</tbody></table></td></tr>` : ''}`; }).join('');
+    return `<div class="card"><div class="ch"><h3>Attempts and Resets</h3><span class="lab">${a.resets ? pl(a.resets, 'reset') : 'Never reset'}${a.freeResets ? ` · ${pl(a.freeResets, 'free reset')} left` : ''}</span></div><div class="tsc"><table class="t"><thead><tr><th>Attempt</th><th>Dates</th><th class="num">Days</th><th class="num">P&amp;L</th><th class="num">Balance</th><th></th></tr></thead><tbody>${cur}${old}</tbody></table></div>${a.resets && !d.attempts.length ? '<p class="hint" style="margin:0;padding:12px 16px">Resets from before history was kept have no saved trades.</p>' : ''}</div>
+      <div class="card"><div class="ch"><h3>Payouts</h3><span class="lab">${pl(d.payouts.length, 'payout')}</span><div class="r">${XL('Risk', 'payouts', 'Payouts in Risk')}</div></div>${d.payouts.length ? `<div class="tsc"><table class="t"><thead><tr><th>Payout</th><th>Asked</th><th class="num">Profit</th><th class="num">Split</th><th class="num">To Trader</th><th>Method</th><th>Status</th><th>Done</th></tr></thead><tbody>${d.payouts.map((p) => `<tr><td class="nw">${XL('Risk', 'payouts?payout=' + encodeURIComponent(p.code), esc(p.code), 'lnk mono')} <span class="hint">#${p.number}</span></td><td class="nw hint">${dLab(F.isoET(p.requested))}</td><td class="num nw mono">${usd(p.gross)}</td><td class="num">${p.split}%</td><td class="num nw mono">${usd(p.amount)}</td><td class="nw">${esc(p.method || p.rail || '—')}</td><td><span class="b ${(PST[p.status] || ['', 'plain'])[1]}">${(PST[p.status] || [p.status])[0]}</span></td><td class="nw hint">${p.paid ? dLab(F.isoET(p.paid)) : p.denied ? dLab(F.isoET(p.denied)) : p.approved ? dLab(F.isoET(p.approved)) : '—'}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${a.kind === 'funded' ? 'No payouts asked for yet.' : 'Evaluations have no payouts.'}</div>`}</div>
+      <div class="card"><div class="ch"><h3>Staff Actions</h3><span class="lab">From the audit log</span></div>${staff.length ? `<div class="tsc"><table class="t"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>${F.lpage('acvlog', staff, () => render(), 25, S.aid + '|' + staff.length).map((l) => { const w = acvWhat(l); return `<tr><td class="nw hint">${esc(F.when(l.at))}</td><td class="nw">${esc(l.by)}${l.role ? ` <span class="hint">${esc(RN[l.role] || l.role)}</span>` : ''}</td><td class="nw"><b>${esc(w[0])}</b></td><td class="avdet">${esc(w[1]) || '<span class="hint">—</span>'}</td></tr>`; }).join('')}</tbody></table></div>${staff.length > 25 ? F.pager('acvlog') : ''}` : '<div class="empty">No staff actions on this account yet.</div>'}</div>
+      <div class="card"><div class="ch"><h3>Timeline</h3><span class="lab">What happened, newest first, with what the trader was told</span></div><div class="cb"><div class="tl2 tlx">${ev.slice(0, S.atl === S.aid ? ev.length : 30).map((e) => `<div><i class="${e[3] === 'staff' ? 'staff' : e[3] === 'tell' ? 'email' : 'trade'}"></i><div><b>${e[0]}</b><p>${[e[1], esc(F.when(e[2]))].filter(Boolean).join(' · ')}</p></div></div>`).join('')}</div>${ev.length > 30 && S.atl !== S.aid ? `<button class="pill sm" data-act="acv" data-k="tlall" style="margin-top:10px">Show All ${ev.length}</button>` : ''}</div></div>`;
+  }
+  // ---- Tools: one row each. role: who may use it (admins always can); off(d): why it does not apply now, or ''.
+  // kind: the second-person rule it falls under on the server (Team > Approval Rules), if any.
+  const ACV_TOOLS = [
+    { k: 'add', n: 'Add Balance', d: 'Credit money to the balance, for example after a platform error.', role: ['risk'], who: 'risk staff', verb: 'add balance', kind: 'adjust', off: (d) => (['breached', 'closed'].includes(d.row.phase) ? 'The account is closed. Reinstate it first.' : '') },
+    { k: 'remove', n: 'Remove Balance', d: 'Take money off the balance, for example to undo a mistaken credit.', role: ['risk'], who: 'risk staff', verb: 'remove balance', kind: 'adjust', dng: true, off: (d) => (['breached', 'closed'].includes(d.row.phase) ? 'The account is closed. Reinstate it first.' : '') },
+    { k: 'close', n: 'Close Account (Breach)', d: 'Stop the account for good, for a rule break found in review.', role: ['risk'], who: 'risk staff', verb: 'close accounts', kind: 'close', dng: true, off: (d) => (['breached', 'closed'].includes(d.row.phase) ? 'The account is already closed.' : '') },
+    { k: 'reinstate', n: 'Reinstate', d: 'Reopen a breached account at its balance from the start of the day it closed.', role: ['risk'], who: 'risk staff', verb: 'reinstate accounts', kind: 'reinstate', off: (d) => (d.row.phase !== 'breached' ? (d.row.phase === 'closed' ? 'Closed accounts (passed to funded, or closed with a ban) cannot be reinstated here.' : 'Only a breached account can be reinstated.') : '') },
+    // The same checks as the server (open phases only); payouts are only mentioned on funded accounts
+    { k: 'pause', n: 'Pause New Trades', d: (d) => (d.row.kind === 'evaluation' ? 'The trader cannot open new trades on this account.' : 'The trader cannot open new trades on this account; payouts on it pause too.'), role: ['risk'], who: 'risk staff', verb: 'pause accounts', off: (d) => (d.flags.paused ? '' : !['active', 'review', 'passed'].includes(d.row.phase) ? 'Only an open account can be paused.' : ''), swap: (d) => d.flags.paused },
+    { k: 'resume', n: 'Resume Trading', d: (d) => (d.row.kind === 'evaluation' ? 'New trades are allowed again.' : 'New trades and payouts are allowed again.'), role: ['risk'], who: 'risk staff', verb: 'resume accounts', hidden: (d) => !d.flags.paused, off: (d) => (!['active', 'review', 'passed'].includes(d.row.phase) ? 'Only an open account can be resumed.' : '') },
+    { k: 'reset', n: 'Reset Account', d: 'Start a fresh attempt at the full starting balance, free. This attempt moves to History.', role: ['support'], who: 'support staff', verb: 'reset accounts', dng: true,
+      off: (d) => { const a = d.row; if (a.kind !== 'evaluation') return 'Only evaluations can be reset.'; if (a.comp) return 'Competition accounts cannot be reset.'; if (d.flags.staffClosed) return 'Closed by FundedSky: it cannot be reset. Reinstate it if the closure was a mistake.'; if (a.phase === 'passed') return 'A passed evaluation cannot be reset.'; if (!['active', 'breached'].includes(a.phase)) return 'A closed account cannot be reset.'; return ''; } },
+    // The same checks as the server (server/admin.js advanceWhy)
+    { k: 'advance', n: 'Advance Phase', d: 'Pass this evaluation now, as if it had met every rule at the end of a day. The funded account follows the usual agreement and activation fee.', role: ['risk'], who: 'risk staff', verb: 'advance accounts', kind: 'advance',
+      off: (d) => { const a = d.row; if (a.comp) return 'Competition accounts are ranked on their leaderboard and never pass.'; if (a.kind !== 'evaluation') return 'Funded accounts have no next phase.'; if (a.phase === 'passed') return 'Already passed. The funded account is created when the trader signs the agreement (and pays the activation fee, if the plan has one).'; if (a.phase === 'breached') return 'The account is breached. Reinstate it first if the breach was a mistake.'; if (a.phase !== 'active') return 'The account is closed.'; if (d.flags.paused) return 'Resume the account before advancing it.'; if (d.flags.disputePause) return 'A payment dispute on this trader\'s order is open. Wait for it to close before advancing the account.'; return ''; } },
+    // Support may add at most ext.cap days in total to one account (staff extensions only, not cards); then only Risk or an admin can (the server checks too)
+    { k: 'extend', n: 'Extend', d: (d) => `Give the trader more days before the inactivity rule closes the account. Accounts have no end date; going too long without a trade is the only time limit. ${acvExtTxt(d)}`, role: ['support', 'risk'], who: 'support or risk staff', verb: 'extend accounts',
+      off: (d) => (d.row.phase !== 'active' ? 'Only an active account can be given more time.' : !(d.rules && d.rules.idle) ? 'This account has no time limit: no inactivity rule, and evaluations do not expire.' : !F.can('risk') && acvExt(d).left <= 0 ? `Support can extend an account by ${acvExt(d).cap} days in total, and all ${acvExt(d).cap} are used. Ask Risk or an admin to extend it further.` : '') },
+    { k: 'rules', n: 'Per-Account Rules', d: 'Change this account\'s own limits (daily loss, max loss, target, contracts and more) without changing its plan.', role: ['risk'], who: 'risk staff', verb: 'change account rules', kind: 'rules',
+      off: (d) => (!['active', 'review'].includes(d.row.phase) ? (d.row.phase === 'passed' ? 'This evaluation has passed: its rules no longer apply.' : 'The account is closed. Reinstate it first.') : '') },
+    { k: 'clear', n: 'Clear Overrides', d: 'Put every rule back to the plan\'s value.', role: ['risk'], who: 'risk staff', verb: 'change account rules', kind: 'rules', dng: true, hidden: (d) => !(d.rules && d.rules.ovr),
+      off: (d) => (!['active', 'review'].includes(d.row.phase) ? 'The account is closed. Its overrides no longer matter.' : '') }
+  ];
+  const acvTool = (k) => ACV_TOOLS.find((t) => t.k === k);
+  // Staff extension days used on this account, of the Support allowance (server/admin.js EXT_CAP), and the most this person may add now
+  const acvExt = (d) => { const e = (d.rules && d.rules.ext) || { used: 0, cap: 90, left: 90 }; return Object.assign({}, e, { max: F.can('risk') ? 90 : Math.min(90, e.left) }); };
+  const acvExtTxt = (d) => { const e = acvExt(d); return `Staff have added ${pl(e.used, 'day')} so far; Support can add ${e.left ? `${e.left} more` : 'no more'} (${e.cap} in total)${e.left ? '' : ', after which only Risk or an admin can extend'}.`; };
+  // Why a tool cannot be used now (role, account state, a request waiting for a second person), or ''
+  const acvToolWhy = (d, t) => { const p = t.kind && d.waiting.find((w) => w.kind === t.kind);
+    return !F.can(...t.role) ? `Only ${t.who} and admins can ${t.verb}.` : t.off(d) || (p ? `Waiting for a second person: ${p.desc} (asked by ${p.by}). ${p.mine ? 'A different person must approve it.' : 'Approve or decline it at the top of this page.'}` : ''); };
+  function acvTools(d) {
+    const rows = ACV_TOOLS.filter((t) => !(t.hidden && t.hidden(d)) && !(t.swap && t.swap(d))).map((t) => {
+      const why = acvToolWhy(d, t);
+      const two = t.kind && d.two[t.kind] ? 'Needs a second person: another risk reviewer or an admin approves it before it happens.' : '';
+      return `<div class="avtl"><div><b>${t.n}</b><p>${typeof t.d === 'function' ? t.d(d) : t.d}</p>${why ? `<p class="hint avoff">${esc(why)}</p>` : two ? `<p class="hint">${two}</p>` : ''}</div>
+        <button class="pill ${t.dng ? 'dng' : ''}" data-act="acv" data-k="tool" data-v="${t.k}" ${why ? 'disabled aria-disabled="true"' : ''}>${t.n.replace(/ \(Breach\)$/, '')}</button></div>`; }).join('');
+    return `<div class="card"><div class="ch"><h3>Account Tools</h3><span class="lab">Each one asks for a reason, is saved in the audit log and shows in History</span></div><div>${rows}</div></div>
+      <p class="hint">Who can do what: Risk adds or removes balance, closes, reinstates, pauses and advances accounts and sets their own rules; Support resets evaluations; Support and Risk extend them (Support up to 90 days in total per account); admins can do everything. Finance can view this page.</p>`;
+  }
+  // The confirm drawer for one tool: what will happen in one line, the amount (balance tools), a required reason
+  function acvDrawer() {
+    const d = (AV[S.aid] || {}).d; const t = acvTool(S.drawer.t); if (!d || !t) return '';
+    const v = d.view, o = d.owner; const bal = (k) => (k === 'add' || k === 'remove');
+    const two = t.kind && d.two[t.kind];
+    const R0 = d.rules || { keys: [], plan: {}, now: {} }; const told = ' They get a dashboard notification with the amount, not your reason.';
+    const fx = { add: `Adds money to ${esc(d.row.id)}'s balance. The floor stays at ${usd(v.floor)}.${told}`, remove: `Takes money off ${esc(d.row.id)}'s balance. The floor stays at ${usd(v.floor)}.${told}`,
+      close: `Closes ${esc(d.row.id)} now. Trading stops and ${esc(o.name)} gets a notification with your reason.`,
+      reinstate: `Reopens ${esc(d.row.id)} at its balance from the start of the day it closed, and emails ${esc(o.name)}.`,
+      pause: d.row.kind === 'evaluation' ? `${esc(o.name)} can no longer open new trades on ${esc(d.row.id)} until it is resumed. They get a dashboard notification saying so, without your reason.` : `${esc(o.name)} can no longer open new trades on ${esc(d.row.id)}, and payouts on it pause, until it is resumed. They get a dashboard notification saying so, without your reason.`,
+      resume: d.row.kind === 'evaluation' ? `${esc(o.name)} can open new trades on ${esc(d.row.id)} again, and gets a dashboard notification.` : `${esc(o.name)} can open new trades and ask for payouts on ${esc(d.row.id)} again, and gets a dashboard notification.${d.flags.disputePause ? ' It was paused for a payment dispute; payouts stay paused until the dispute closes.' : ''}`,
+      advance: `Passes ${esc(d.row.id)} now, the same way as a pass at the end of a trading day: ${esc(o.name)} gets the You Passed notification, 500 credits, the Passed certificate, and <b>the Passed and Funded Agreement emails</b>. The funded account is created when they sign the agreement${v.activation ? ` and pay the ${usd(v.activation)} activation fee` : ''}.`,
+      extend: `Raises ${esc(d.row.id)}'s inactivity limit, so it closes only after more days without a trade. This lasts for the life of the account, like an extra-time card. ${esc(o.name)} sees the new limit on their dashboard and gets a notification with the days, not your reason.`,
+      rules: `Sets ${esc(d.row.id)}'s own limits. The plan does not change, and nor do other accounts. The rules engine and ${esc(o.name)}'s dashboard use these numbers from now on. A rule set back to the plan's value stops being an override. Once it is made, ${esc(o.name)} gets a notification listing the changes, not your reason.`,
+      clear: `Puts every rule on ${esc(d.row.id)} back to the plan's value: ${Object.keys(R0.ovr || {}).map((k) => `${ACV_RN[k]} ${esc(ruleTxt(k, R0.ovr[k]))} → ${esc(ruleTxt(k, R0.plan[k]))}`).join(', ')}.${R0.ovr && R0.ovr.maxLoss != null ? ' The floor moves with the max loss.' : ''} Once it is made, ${esc(o.name)} gets a notification listing the changes, not your reason.`,
+      reset: `Starts ${esc(d.row.id)} again at ${usd(v.start)} with no charge: balance, floor, days and trades start over, and this attempt's trades move to History. ${esc(o.name)} gets a notification and an email.` }[t.k];
+    const body = `<p class="lead">${fx}</p>
+      ${bal(t.k) ? `<div class="fl"><label for="avamt">Amount</label><input id="avamt" type="number" inputmode="decimal" min="0.01" max="100000" step="0.01" placeholder="For example 250" value="${esc(S.drawer.amt || '')}"><span class="hint" id="avprev">${acvPrev(d, t.k, S.drawer.amt)}</span></div>` : ''}
+      ${t.k === 'extend' ? `<div class="fl"><label for="avdays">Days to Add</label><input id="avdays" type="number" inputmode="numeric" min="1" max="${acvExt(d).max}" step="1" placeholder="For example 14" value="${esc(S.drawer.days || '')}"><span class="hint" id="avprev">${acvIdle(d, S.drawer.days)}</span><span class="hint">${acvExtTxt(d)}</span></div>` : ''}
+      ${t.k === 'rules' ? `<div class="avrg">${R0.keys.map((k) => { const cur = S.drawer.rv && S.drawer.rv[k] != null ? S.drawer.rv[k] : R0.now[k]; const ov = R0.ovr && R0.ovr[k] != null;
+        return `<div class="fl"><label for="avr_${k}">${ACV_RN[k]}${['dll', 'maxLoss', 'target', 'goal'].includes(k) ? ' ($)' : k === 'consistency' ? ' (%)' : ''}${ov ? ' <span class="b draft">Override</span>' : ''}</label><input id="avr_${k}" data-rule="${k}" type="number" inputmode="${['contracts', 'minDays'].includes(k) ? 'numeric' : 'decimal'}" min="0" step="${['contracts', 'minDays'].includes(k) ? '1' : 'any'}" value="${esc(String(cur))}"><span class="hint">Plan: ${esc(ruleTxt(k, R0.plan[k]))}${k === 'dll' ? ' · 0 means no daily limit' : k === 'consistency' ? ' · 0 means no consistency rule' : k === 'maxLoss' ? ' · the floor moves by the change' : k === 'contracts' && R0.scaling ? ' · the scaling plan still applies under it' : ''}</span></div>`; }).join('')}</div>
+        <p class="hint" style="margin:0">A value here replaces the plan's value and any card perk for that rule, on this account only. A change that would put the account at or past a limit right now is refused.</p>` : ''}
+      <div class="fl"><label for="avwhy">Reason</label><textarea id="avwhy" rows="3" maxlength="200" placeholder="${t.k === 'close' ? 'The trader sees this' : 'Saved in the audit log'}">${esc(S.drawer.why || '')}</textarea>${t.k === 'close' ? '<span class="hint">Shown to the trader in their notification.</span>' : ''}</div>
+      ${two ? '<p class="hint" style="margin:0">The two-person rule is on: this is saved as a request, and nothing changes until a different risk reviewer or an admin approves it, here or in Team › Approvals.</p>' : ''}`;
+    const ok = two ? 'Ask for Approval' : { add: 'Add Balance', remove: 'Remove Balance', close: 'Close Account', reinstate: 'Reinstate', pause: 'Pause New Trades', resume: 'Resume Trading', reset: 'Reset Account', advance: 'Advance to Passed', extend: 'Extend', rules: 'Save Rules', clear: 'Clear Overrides' }[t.k];
+    return `<div class="drw-bg" data-act="closeDrw"></div><div class="drw" role="dialog" aria-label="${esc(t.n)}"><div class="drw-h"><h3>${esc(t.n)}</h3><button class="ic" data-act="closeDrw" style="margin-left:auto" aria-label="Close">✕</button></div><div class="drw-b fg">${body}</div><div class="drw-f"><button class="pill" data-act="closeDrw">Cancel</button><button class="pill ${t.dng ? 'dng' : 'pri'}" data-act="acv" data-k="do">${ok}</button></div></div>`;
+  }
+  // The inactivity limit before and after, shown under the days as they are typed
+  function acvIdle(d, raw) {
+    const now = (d.rules && d.rules.idle) || 0; const n = /^\d{1,2}$/.test(String(raw || '').trim()) ? +raw : 0;
+    const plan = (d.rules && d.rules.idlePlan) || now; const was = now !== plan ? ` (the plan's ${plan}, already extended)` : '';
+    const mx = acvExt(d).max;
+    if (n > mx && n <= 90) return `<span class="dn">Support can add at most ${pl(mx, 'more day')} to this account. Ask Risk or an admin for more.</span>`;
+    if (!(n >= 1 && n <= mx)) return `Closes after ${now} days without a trade now${was}. Add 1 to ${mx} days.`;
+    return `Closes after ${now} → <b>${now + n}</b> days without a trade${was}.`;
+  }
+  // The balance before and after, shown under the amount as it is typed
+  function acvPrev(d, k, raw) {
+    const v = d.view; const n = Math.round(Number(raw) * 100) / 100; if (!raw || !(n > 0)) return `Balance now ${usd(v.bal)}.`;
+    const nb = Math.round((v.bal + (k === 'remove' ? -n : n)) * 100) / 100;
+    return `Balance ${usd(v.bal)} → <b>${usd(nb)}</b>.${k === 'remove' && nb + (v.held || 0) <= v.floor ? ` <span class="dn">That is at or under the floor of ${usd(v.floor)}: the account closes on its next trade.</span>` : ''}`;
+  }
+  function acvClick(el, k) {
+    const d = (AV[S.aid] || {}).d; const id = S.aid;
+    if (k === 'tab') { S.atab = el.dataset.v; S.drawer = null; F.mark(acvHash()); const m = root.querySelector('.main'); if (m) m.scrollTop = 0; return true; }
+    if (k === 'reload') { acvLoad(); return true; }
+    if (k === 'back') { if (S.acFrom && history.length > 1) { history.back(); return false; } if (d) return acvToUser(d, 'accounts'); S.view = 'users'; F.mark('users', true); return true; }
+    if (k === 'owner') { if (d) return acvToUser(d, ''); return false; }
+    if (k === 'clearf') { S.afrom = S.ato = S.asym = ''; return true; }
+    if (k === 'attTrades') { S.aatt = +el.dataset.v || 0; S.afrom = S.ato = S.asym = ''; S.atab = 'trades'; F.mark(acvHash()); return true; }
+    if (k === 'tlall') { S.atl = S.aid; return true; }
+    if (k === 'attDays') { S.aexp = S.aexp === +el.dataset.v ? 0 : +el.dataset.v; return true; }
+    if (!d) return false;
+    if (k === 'tool') { const t = acvTool(el.dataset.v); if (!t || acvToolWhy(d, t)) return false; S.drawer = { k: 'acv', t: t.k }; return true; }
+    if (k === 'approve' || k === 'withdraw') { const p = d.waiting.find((w) => w.key === el.dataset.id); if (!p) return false;
+      const yes = k === 'approve'; F.confirm(yes ? 'Approve: ' + p.desc : (p.mine ? 'Withdraw Your Request' : 'Decline This Request'), yes ? `This happens now, as ${p.by} asked${p.reason ? ` (“${p.reason}”)` : ''}. Your name is saved as the second person.` : `${p.desc}. Nothing changes on the account; the request leaves the queue.`, yes ? 'Approve' : p.mine ? 'Withdraw' : 'Decline', yes && p.kind === 'close')
+        .then((y) => { if (!y) return; F.api('/approvals/' + encodeURIComponent(p.key) + '/' + (yes ? 'approve' : 'reject'), {}).then(() => acvDone(yes ? 'Approved and done' : 'Request removed')).catch((e) => toast(e.message)); });
+      return false; }
+    if (k === 'do') { const t = acvTool(S.drawer && S.drawer.t); if (!t) return false; const why = val('#avwhy'); const raw = val('#avamt'); S.drawer.why = why; S.drawer.amt = raw;
+      let body = { reason: why }; let path = '/accounts/' + encodeURIComponent(id) + '/' + ({ add: 'adjust', remove: 'adjust', close: 'breach', clear: 'rules' }[t.k] || t.k);
+      if (t.k === 'extend') { const dv = val('#avdays'); S.drawer.days = dv; const mx = acvExt(d).max; if (!/^\d{1,2}$/.test(dv) || +dv < 1 || +dv > 90) { F.drawerErr('Enter a whole number of days from 1 to 90.', '#avdays'); return false; } if (+dv > mx) { F.drawerErr(`Support can extend an account by ${acvExt(d).cap} days in total: you can add up to ${pl(mx, 'more day')}. Ask Risk or an admin for more.`, '#avdays'); return false; } body = { days: +dv, reason: why }; }
+      if (t.k === 'clear') body = { clear: true, reason: why };
+      if (t.k === 'rules') { const set = {}; let bad = ''; S.drawer.rv = {};
+        root.querySelectorAll('[data-rule]').forEach((inp) => { const rk = inp.dataset.rule; const x = inp.value.trim(); S.drawer.rv[rk] = x; const n = Number(x); if (x === '' || !Number.isFinite(n) || n < 0) { bad = bad || rk; return; } set[rk] = n; });
+        if (bad) { F.drawerErr(`Enter a number for ${ACV_RN[bad]} (0 or more).`, '#avr_' + bad); return false; }
+        const R0 = d.rules || { keys: [], now: {}, ovr: null }; if (R0.keys.every((rk) => Number(set[rk]) === Number(R0.now[rk]))) { F.drawerErr('Nothing changed. Edit at least one rule.', '#avr_' + R0.keys[0]); return false; }
+        body = { set, reason: why }; }
+      if (t.k === 'add' || t.k === 'remove') { const n = Number(raw); if (!raw || !Number.isFinite(n) || n <= 0) { F.drawerErr('Enter an amount above $0, like 250 or 99.50.', '#avamt'); return false; } if (n > 100000) { F.drawerErr('Enter an amount up to $100,000.', '#avamt'); return false; } if (Math.round(n * 100) !== Math.round(n * 1e6) / 1e4) { F.drawerErr('Use at most two decimals for the amount.', '#avamt'); return false; }
+        body = { amount: t.k === 'remove' ? -n : n, reason: why }; }
+      if (!why) { F.drawerErr('Write a reason. It is saved in the audit log.', '#avwhy'); return false; }
+      const msg = { add: `${usd(body.amount)} added to ${id}`, remove: `${usd(-body.amount)} removed from ${id}`, close: `${id} closed`, reinstate: `${id} reinstated`, pause: `${id}: new trades paused`, resume: `${id}: trading resumed`, reset: `${id} reset to ${usd(d.view.start)}`, advance: `${id} advanced to Passed`, extend: `${id}: ${pl(body.days || 0, 'more day')} before inactivity closes it`, rules: `${id}: rules saved`, clear: `${id}: overrides cleared` }[t.k];
+      F.drawerSave(F.api(path, body), (r) => { S.drawer = null; acvDone(r && r.second ? r.msg : msg); });
+      return false; }
+    return false;
+  }
+  // To the owner's profile; after a change made here the page reloads there, so the profile's lists are fresh
+  function acvToUser(d, tab) { const uid = d.owner.tid || String(d.owner.id); if (AV_DIRTY) { F.mark('user?id=' + encodeURIComponent(uid) + (tab ? '&tab=' + tab : ''), true); location.reload(); return false; } openUser(uid, tab || undefined); return true; }
+  // After a change: the account is read again, its trades list starts over, and the profile reloads when staff go back to it
+  function acvDone(msg) { AV_DIRTY = true; const st = F.pageState('acvtr'); if (st) st.sig = null; acvLoad(); toast(msg); }
+
   // ---------- drawers ----------
   function drawer() {
-    if (!S.drawer) return ''; const u = u0(); const k = S.drawer.k; let t = '', body = '', foot = '';
+    if (!S.drawer) return ''; if (S.drawer.k === 'acv') return acvDrawer(); const u = u0(); const k = S.drawer.k; let t = '', body = '', foot = '';
     const reasons = ['KYC review', 'Support ticket', 'Risk alert', 'Payout review', 'Chargeback', 'Legal request'];
     const rsel = `<div class="fl"><label for="drr">Reason</label><select id="drr">${reasons.map((r) => `<option>${r}</option>`).join('')}</select></div><div class="fl"><label for="drn">Ticket, Alert or Case Number</label><input id="drn" placeholder="Optional, for example T-4821"></div>`;
     if (k === 'revealimg') { t = 'Show Document Photos'; body = `<p class="lead">${esc(u.name)}'s ID photos and selfie will be fetched from ${PROV} and shown to you. Your name, the reason and the time are written to the audit log, and each photo you open full size is logged too.</p>${rsel}`; foot = `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill pri" data-act="doReveal" data-k="revealimg">Show Photos</button>`; }
@@ -450,7 +738,7 @@ function startUsers(root) {
   const searchResults = (q) => { q = q.toLowerCase(); return USERS.filter((u) => (u.name + u.email + u.id + u.phone + (u.d ? u.d.accts.map((a) => a.id).join(' ') : '')).toLowerCase().includes(q)).slice(0, 7); };
   function render() {
     const keep = {}; ['.main', '.drw-b'].forEach((s) => { const el = root.querySelector(s); if (el) keep[s] = el.scrollTop; });
-    const views = { overview: vOverview, users: vUsers, user: vUser, kycq: vKycQ, kycall: vKycAll, changes: vChanges, data: vData, kprov: vProv, kctry: vCtry, kdocs: vDocs, roles: vRoles, team: vTeam, audit: vAudit, settings: vSettings };
+    const views = { overview: vOverview, users: vUsers, user: vUser, acct: vAcct, kycq: vKycQ, kycall: vKycAll, changes: vChanges, data: vData, kprov: vProv, kctry: vCtry, kdocs: vDocs, roles: vRoles, team: vTeam, audit: vAudit, settings: vSettings };
     const iu = S.imp && uById(S.imp.uid);
     root.innerHTML = `<div class="tb"><a class="pill bk" href="AdminHome.dc.html" aria-label="Back to Admin">←<span class="lg"> Back to Admin</span></a><span class="tb-t">Users</span>
       <div class="tb-mid hm"><div class="tb-stats"><div><span>Traders</span><b>${(UC('traders', USERS.length)).toLocaleString('en-US')}</b></div><div><span>Verified</span><b>${UC('verifiedUsers', USERS.filter((u) => u.kyc === 'verified').length).toLocaleString('en-US')}</b></div><div><span>KYC Waiting</span><b class="${UC('kycQueue', kycQ().length) ? 'warnt' : ''}">${UC('kycQueue', kycQ().length)}</b></div><div><span>Open Requests</span><b>${openCh().length + openDr().length}</b></div><div><span>Locked</span><b>${UC('lockedUsers', USERS.filter((u) => u.st === 'Locked').length)}</b></div></div></div>
@@ -478,6 +766,8 @@ function startUsers(root) {
       case 'go': S.nouser = null; F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.drawer = null; break;
       case 'area': { S.nouser = null; const x = AREAS.find((y) => y.id === k); S.view = lastTab[x.id] || x.tabs[0][0]; S.drawer = null; break; }
       case 'user': openUser(id); break;
+      case 'acvOpen': openAcct(id); break;
+      case 'acv': if (!acvClick(el, k)) return; break;
       case 'review': openUser(id, 'identity', 'kycq'); break;
       case 'ptab': S.ptab = k; S.menu = false; if (S.uid) F.mark('user?id=' + encodeURIComponent(S.uid) + (k !== 'overview' ? '&tab=' + k : '')); break;
       case 'risk': location.href = 'AdminRisk.dc.html'; return;
@@ -521,7 +811,7 @@ function startUsers(root) {
         if (k === 'next') { openUser(id, 'identity', 'kycq'); break; }
         return;
       case 'doResub': { const what = [...root.querySelectorAll('[data-rs]:checked')].map((x) => x.parentElement.textContent.trim()); if (!what.length) { toast('Pick at least one document.'); return; } LVD(F.api('/users/' + u.uid, { kyc_status: 'none' }).then(() => F.put('users.kycmeta', Object.assign({}, KMETA, { [u.uid]: { st: 'resubmit', why: 'New documents needed: ' + what.join(', '), by: ME, at: new Date().toISOString() } }))).then(() => F.api('/users/' + u.uid + '/notify', { title: 'We need new documents', body: `Please send again: ${what.join(', ')}. Open Settings, Identity to upload them.`, link: 'settings?tab=identity' })), 'Request sent'); return; }
-      case 'acc': { const ac = detail(u).accts[+el.dataset.i]; if (k === 'reset') { F.confirm('Reset ' + ac.id, `Resets the account to ${money(ac.size)} for free.`, 'Reset Account', true).then((y) => { if (y) LV(F.api('/accounts/' + ac.id + '/reset', {}), `${ac.id} reset to ${money(ac.size)}`); }); return; } if (k === 'extend') { toast('Evaluations have no time limit, so there is nothing to extend.'); return; } toast('Accounts trade on the simulated feed. There is no platform login to send yet.'); return; }
+      case 'acc': { const ac = detail(u).accts[+el.dataset.i]; if (k === 'reset') { openAcct(ac.id, 'tools'); break; } if (k === 'extend') { toast('Evaluations have no time limit, so there is nothing to extend.'); return; } toast('Accounts trade on the simulated feed. There is no platform login to send yet.'); return; }
       case 'refund': { const o = detail(u).orders[+el.dataset.i]; if (!el.dataset.sure) { el.dataset.sure = '1'; el.textContent = `Refund ${money(o.amt)}?`; return; } LV(F.api('/orders/' + o.id + '/refund', { note: 'Refunded from the user profile' }), `${money(o.amt)} refunded`); return; }
       case 'linkOk': { const l = ext(u, detail(u)).links[+el.dataset.i]; const v = Object.assign({}, LINKOK, { [u.uid]: (LINKOK[u.uid] || []).concat([l.id]) }); LV(F.put('users.linkok', v), 'Marked not related. Logged.'); return; }
       case 'sess': { const ss = detail(u).sessions[+el.dataset.i]; if (!ss || !ss.sid) return; F.confirm('End Session', `That device is logged out of ${u.name}'s account.`, 'End Session', true).then((y) => { if (y) LV(F.api('/users/' + u.uid + '/sessions/' + ss.sid + '/end', {}), 'That session was ended'); }); return; }
@@ -553,19 +843,28 @@ function startUsers(root) {
     }
     render();
   });
-  root.addEventListener('input', (ev) => { const el = ev.target; if (el.dataset.cnt) { if (S.drawer) S.drawer[el.id === 'tks' ? 'subj' : 'msg'] = el.value; const c = el.parentNode.querySelector('.cnt'); if (c) c.textContent = `${el.value.length.toLocaleString('en-US')} / ${el.maxLength.toLocaleString('en-US')}`; return; } const lv = el.dataset.live; if (!lv) return; S[lv] = el.value; S.focus = { k: el.dataset.key, s: el.selectionStart }; render(); });
+  root.addEventListener('input', (ev) => { const el = ev.target;
+    if ((el.id === 'avamt' || el.id === 'avwhy' || el.id === 'avdays') && S.drawer && S.drawer.k === 'acv') { S.drawer[{ avamt: 'amt', avwhy: 'why', avdays: 'days' }[el.id]] = el.value; const pv = root.querySelector('#avprev'); const d = (AV[S.aid] || {}).d; if (pv && d && el.id === 'avamt') pv.innerHTML = acvPrev(d, S.drawer.t, el.value); if (pv && d && el.id === 'avdays') pv.innerHTML = acvIdle(d, el.value); return; }
+    if (el.dataset.rule && S.drawer && S.drawer.k === 'acv') { S.drawer.rv = S.drawer.rv || {}; S.drawer.rv[el.dataset.rule] = el.value; return; }
+    if (el.dataset.cnt) { if (S.drawer) S.drawer[el.id === 'tks' ? 'subj' : 'msg'] = el.value; const c = el.parentNode.querySelector('.cnt'); if (c) c.textContent = `${el.value.length.toLocaleString('en-US')} / ${el.maxLength.toLocaleString('en-US')}`; return; } const lv = el.dataset.live; if (!lv) return; S[lv] = el.value; S.focus = { k: el.dataset.key, s: el.selectionStart }; render(); });
   root.addEventListener('change', (ev) => {
     const el = ev.target;
     if (el.id === 'mnavsel') { const x = AREAS.find((y) => 'a:' + y.id === el.value); if (!x) return; S.view = lastTab[x.id] || x.tabs[0][0]; S.drawer = null; render(); const m = root.querySelector('.main'); if (m) m.scrollTop = 0; return; }
     if (el.dataset.role) { el.checked = !el.checked; toast('What each role can do is set in Team and Approvals.'); return; }
     if (el.dataset.team) { const st = BO.users.filter((y) => y.role !== 'trader')[+el.dataset.team]; const rk = { Admin: 'admin', Risk: 'risk', Support: 'support', Finance: 'finance', Owner: 'admin' }[el.value]; if (!st || !rk) return; F.confirm('Change Role', `Changes ${F.full(st)} to ${el.value}. It takes effect right away.`, 'Change Role').then((y) => { if (y) LV(F.api('/staff/' + st.id + '/role', { role: rk }), 'Role changed'); }); render(); return; }
+    if (el.dataset.av) { S[el.dataset.av] = el.dataset.av === 'aatt' ? +el.value || 0 : el.value; render(); return; }
     const b = el.dataset.bind; if (!b) return;
     if (b === 'us') S.us = el.value; else if (b.startsWith('set.')) { const kk = b.slice(4); S.set[kk] = el.type === 'number' ? +el.value : el.value; audit(ME, 'Setting Changed', kk); }
     render();
   });
   document.addEventListener('keydown', (ev) => { if (!root.isConnected) return; if (ev.key === 'Escape' && S.kimg) { S.kimg = null; render(); return; } if (ev.key === 'Escape' && (S.drawer || S.gq || S.menu)) { S.drawer = null; S.gq = ''; S.menu = false; render(); } });
 
-  function ROUTE(hv, P) { S.nouser = null; if (hv === 'user') { const q = (P.id || P.name || '').toLowerCase(); const byId = USERS.find((x) => x.id.toLowerCase() === q || String(x.uid) === q); const byName = byId || !P.name ? [] : USERS.filter((x) => x.name.toLowerCase() === q || x.short.toLowerCase() === q); const u = byId || (byName.length === 1 ? byName[0] : null); if (!u && byName.length > 1) { S.view = 'users'; S.uq = String(P.name).replace(/\s+\S\.$/, ''); } if (u && !fullU(u)) { history.replaceState(null, '', location.pathname + location.search + '#user?id=' + encodeURIComponent(u.id) + (P.tab ? '&tab=' + P.tab : '')); location.reload(); return; } if (u) { S.uid = u.id; S.view = 'user'; S.ptab = P.tab || 'overview'; } else if (byName.length < 2) { S.view = 'users'; S.nouser = P.id || P.name || ''; } return; } if (hv) S.view = hv; }
+  function ROUTE(hv, P) { S.nouser = null;
+    // a trading account (#acct?id=..&tab=..); after a change made there, the profile reloads so its lists are fresh
+    if (hv === 'acct' && !P.id) { AV[''] = { err: 'Account not found' }; Object.assign(S, { view: 'acct', aid: '', atab: 'overview', drawer: null }); return; }
+    if (hv === 'acct' && P.id) { P.id = P.id.toUpperCase(); if (S.aid !== P.id) Object.assign(S, { aatt: 0, aexp: 0, afrom: '', ato: '', asym: '' }); S.view = 'acct'; S.aid = P.id; S.atab = ATABS.some((t) => t[0] === P.tab) ? P.tab : 'overview'; acvLoad(); return; }
+    if (hv === 'user' && AV_DIRTY) { location.reload(); return; }
+    if (hv === 'user') { const q = (P.id || P.name || '').toLowerCase(); const byId = USERS.find((x) => x.id.toLowerCase() === q || String(x.uid) === q); const byName = byId || !P.name ? [] : USERS.filter((x) => x.name.toLowerCase() === q || x.short.toLowerCase() === q); const u = byId || (byName.length === 1 ? byName[0] : null); if (!u && byName.length > 1) { S.view = 'users'; S.uq = String(P.name).replace(/\s+\S\.$/, ''); } if (u && !fullU(u)) { history.replaceState(null, '', location.pathname + location.search + '#user?id=' + encodeURIComponent(u.id) + (P.tab ? '&tab=' + P.tab : '')); location.reload(); return; } if (u) { S.uid = u.id; S.view = 'user'; S.ptab = P.tab || 'overview'; } else if (byName.length < 2) { S.view = 'users'; S.nouser = P.id || P.name || ''; } return; } if (hv) S.view = hv; }
   // deep links: Board.dc.html#view?key=value
   const DEEP = () => { try { const raw = decodeURIComponent((location.hash || '').slice(1)); if (!raw) return; const [hv, hq] = raw.split('?'); const P = {}; (hq || '').split('&').forEach((kv) => { const [k, v] = kv.split('='); if (k) P[k] = v || ''; }); ROUTE(hv, P); } catch (e) { /* no deep link */ } };
   DEEP();

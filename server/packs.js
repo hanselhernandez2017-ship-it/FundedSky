@@ -333,6 +333,9 @@ async function useCard(user, cardUid, body) {
       const perks = Object.assign({}, a.perks || {}); const used = perks.cards || [];
       // a card that would change nothing is refused, so it is not burned
       const RU = require('./rules'); const now = RU.rulesFor(cat, a); const plain = RU.rulesFor(cat, Object.assign({}, a, { perks: {} }));
+      // a rule FundedSky set for this one account (accounts.ovr, listed in now.ovr) replaces any card perk for it, so the card is refused
+      const OVR_OF = { minDays: 'minDays', evalCons: 'consistency', payCons: 'consistency' };
+      if (OVR_OF[fx.t] && now.ovr && now.ovr[OVR_OF[fx.t]] != null) bad('This account has custom rules set by FundedSky, so this card wouldn\'t change anything.');
       if (fx.t === 'minDays') { if (!(now.minDays > 0)) bad('This evaluation has no minimum trading days left to cut. Keep the card for another one.'); perks.minDaysOff = (perks.minDaysOff || 0) + num(fx.n, 1); }
       else if (fx.t === 'evalCons') { if (perks.evalCons) bad('Consistency is already off on this account.'); perks.evalCons = true; }
       else if (fx.t === 'news') { if (!plain.news) bad('This account has no news rule, so the card would change nothing.'); perks.newsUntil = new Date(Math.max(Date.now(), perks.newsUntil ? Date.parse(perks.newsUntil) : 0) + num(fx.days, 1) * 864e5).toISOString(); }

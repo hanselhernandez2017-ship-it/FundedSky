@@ -72,7 +72,7 @@
     const all = Object.assign({}, params, { page: st.want }); const sig = JSON.stringify(all);
     if (st.sig !== sig) { st.sig = sig; st.loading = true; clearTimeout(st.t);
       st.t = setTimeout(() => { const q = new URLSearchParams(Object.entries(all).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, String(v)])).toString();
-        F.api(path + (q ? '?' + q : '')).then((j) => { if (st.sig !== sig) return; Object.assign(st, { rows: j.rows || [], total: j.total || 0, page: j.page || 0, per: j.per || 50, loading: false, err: '' }); st.redraw && st.redraw(); })
+        F.api(path + (q ? '?' + q : '')).then((j) => { if (st.sig !== sig) return; Object.assign(st, { rows: j.rows || [], total: j.total || 0, page: j.page || 0, per: j.per || 50, meta: j, loading: false, err: '' }); st.redraw && st.redraw(); })
           .catch((e) => { if (st.sig !== sig) return; st.loading = false; st.err = e.message; st.redraw && st.redraw(); }); }, st.rows ? 250 : 0); }
     return st; };
   F.pager = (key) => { const st = PG[key]; if (!st || !st.rows) return ''; const a = st.total ? st.page * st.per + 1 : 0; const z = Math.min(st.total, (st.page + 1) * st.per); const last = Math.max(0, Math.ceil(st.total / st.per) - 1);
@@ -209,6 +209,10 @@
   F.flash = (m) => { try { sessionStorage.setItem('fs_bo_flash', JSON.stringify({ m: String(m || ''), at: Date.now() })); } catch (e) { /* storage off */ } };
   setTimeout(() => { let x = null; try { x = JSON.parse(sessionStorage.getItem('fs_bo_flash') || 'null'); sessionStorage.removeItem('fs_bo_flash'); } catch (e) { x = null; } if (!x || !x.m || Date.now() - x.at > 20000) return;
     const root = document.getElementById('fsbo'); const h = document.createElement('div'); h.className = 'fsbo fsflash' + (root && root.classList.contains('light') ? ' light' : ''); h.innerHTML = '<div class="toast" role="status"></div>'; h.firstChild.textContent = x.m; (root && root.parentNode ? root.parentNode : document.body).appendChild(h); setTimeout(() => h.remove(), 3200); }, 400);
+  // Swipe a drawer down or right (past 80px) to close it like Cancel; ignored for swipes that start on a field or in a scrolling area
+  (() => { let t = null; const scrolls = (el, d) => { for (; el && el.nodeType === 1 && !el.classList.contains('drw'); el = el.parentElement) { const o = getComputedStyle(el); if (/(auto|scroll)/.test(d === 'y' ? o.overflowY : o.overflowX) && (d === 'y' ? el.scrollHeight > el.clientHeight + 1 : el.scrollWidth > el.clientWidth + 1)) return true; } return false; };
+    document.addEventListener('touchstart', (ev) => { const dr = ev.target.closest && ev.target.closest('.drw'); if (!dr || ev.touches.length !== 1 || ev.target.closest('input,textarea,select,[contenteditable]')) { t = null; return; } const p = ev.touches[0]; t = { dr, x: p.clientX, y: p.clientY, el: ev.target }; }, { passive: true });
+    document.addEventListener('touchend', (ev) => { const s = t; t = null; if (!s || !s.dr.isConnected || s.dr.getAttribute('aria-busy') === 'true') return; const p = ev.changedTouches[0]; const dx = p.clientX - s.x, dy = p.clientY - s.y; const down = dy > 80 && dy > Math.abs(dx) * 1.5; const right = dx > 80 && dx > Math.abs(dy) * 1.5; if (!down && !right) return; if (scrolls(s.el, down ? 'y' : 'x')) return; const b = [...s.dr.querySelectorAll('.drw-f button')].find((x) => /^cancel$/i.test(x.textContent.trim())) || s.dr.querySelector('.drw-h .ic'); if (b && !b.disabled) b.click(); }, { passive: true }); })();
   // A yes or no question in the same drawer
   F.confirm = (title, text, ok, dng) => F.form({ title, intro: text, ok: ok || 'Confirm', dng: !!dng }).then((v) => !!v);
   // Something to read or copy (a full address, a key shown once)

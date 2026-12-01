@@ -465,6 +465,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_fails INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_locked_until TIMESTAMPTZ;
 -- When an evaluation was last reset (core.resetAccount): its current attempt, and its line on the Combined Balance chart, start here
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS reset_at TIMESTAMPTZ;
+-- Per-account rule overrides set by Risk in the back office (server/rules.js overridden): { k: account kind, v: { rule: value } }, NULL = none
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ovr JSONB;
 -- Home page newsletter sign-ups (Back Office › Users can export them later)
 CREATE TABLE IF NOT EXISTS newsletter (email TEXT PRIMARY KEY, src TEXT NOT NULL DEFAULT 'home', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), unsub_at TIMESTAMPTZ);
 

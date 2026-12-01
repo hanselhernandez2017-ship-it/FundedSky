@@ -75,15 +75,18 @@ async function closeAccountDay(c, a, dayIso) {
     ON CONFLICT (account_id,day) DO UPDATE SET pnl=$3,n_trades=$4,eod_balance=$5,floor=$6,closed=true`, [a.id, dayIso, day.pnl, n, day.eod_balance, day.floor]);
   await c.q(`UPDATE accounts SET days_traded=$2,best_day=$3,peak_eod=$4,floor=$5,cycle_win_days=$6,cycle_best=$7,phase=$8,passed_at=$9,steps=$10,today_pnl=0,halted_today=false WHERE id=$1`,
     [a.id, na.days_traded, na.best_day, na.peak_eod, na.floor, na.cycle_win_days || 0, na.cycle_best || 0, na.phase, na.passed_at || null, JSON.stringify(na.steps || {})]);
-  for (const e of events) if (e.type === 'pass') {
-    const fee = core.feesOf(cat, a).activation;
-    await core.notify(c, a.user_id, `You passed ${a.id}!`, fee ? `Sign the funded agreement and pay the $${fee} activation fee to get your funded account.` : 'Sign the funded agreement to get your funded account.', 'account?acct=' + a.id);
-    await core.points(c, a.user_id, 500, 'Passed ' + a.id);
-    require('./mail').t('passed', a.user_id, { account: a.id, size: core.kLabel(a.size), platform: a.platform, ...require('./fills').passVars(fee), url: require('./auth').BASE() + '/app#account?acct=' + a.id });
-    await core.agreementReady(c, a); // the agreement can be signed right after passing; identity is checked before the first payout
-    { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [a.user_id]); require('./integrations').alert('pass', `:tada: ${a.id} passed the evaluation`, { account: a.id, plan: a.plan, size: a.size, platform: a.platform, balance: Number(na.balance != null ? na.balance : a.balance), daysTraded: na.days_traded, passedAt: na.passed_at || new Date().toISOString(), user: wu ? { id: wu.tid, email: wu.email } : null }); }
-  }
+  for (const e of events) if (e.type === 'pass') await afterPass(c, cat, a, na);
   return { ...na, today_pnl: 0, halted_today: false };
+}
+// Everything that follows an evaluation passing: the trader's notification, 500 credits, the Passed and Agreement emails, and the
+// team alert. a: the account before it passed, na: after. The back office's Advance Phase tool (server/admin.js) uses this too.
+async function afterPass(c, cat, a, na) {
+  const fee = core.feesOf(cat, a).activation;
+  await core.notify(c, a.user_id, `You passed ${a.id}!`, fee ? `Sign the funded agreement and pay the $${fee} activation fee to get your funded account.` : 'Sign the funded agreement to get your funded account.', 'account?acct=' + a.id);
+  await core.points(c, a.user_id, 500, 'Passed ' + a.id);
+  require('./mail').t('passed', a.user_id, { account: a.id, size: core.kLabel(a.size), platform: a.platform, ...require('./fills').passVars(fee), url: require('./auth').BASE() + '/app#account?acct=' + a.id });
+  await core.agreementReady(c, a); // the agreement can be signed right after passing; identity is checked before the first payout
+  { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [a.user_id]); require('./integrations').alert('pass', `:tada: ${a.id} passed the evaluation`, { account: a.id, plan: a.plan, size: a.size, platform: a.platform, balance: Number(na.balance != null ? na.balance : a.balance), daysTraded: na.days_traded, passedAt: na.passed_at || new Date().toISOString(), user: wu ? { id: wu.tid, email: wu.email } : null }); }
 }
 
 // Close any account whose trading date has rolled over
@@ -199,4 +202,4 @@ function start() {
   setInterval(() => db.q("DELETE FROM jobs_log WHERE created_at < now() - interval '3 days'").catch(() => {}), 3600000);
   setTimeout(() => tick().catch((e) => console.error('sim tick', e.message)), 3000);
 }
-module.exports = { start, tick, rollover, fastForward, ingestTrade, closeAccountDay, marketOpen, makeTrade };
+module.exports = { start, tick, rollover, fastForward, ingestTrade, closeAccountDay, afterPass, marketOpen, makeTrade };

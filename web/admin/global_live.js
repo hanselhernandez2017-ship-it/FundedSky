@@ -40,7 +40,7 @@
       const m = (s) => String(s).toLowerCase().includes(q);
       const tr = IX.traders.filter((t) => m(t[0]) || m(t[1])).slice(0, 6).map((t) => [t[1], t[2] + ' · Trader', '/admin/users#user?id=' + encodeURIComponent(t[3] || t[0]), 'us']);
       const pg = IX.pages.filter((p) => m(p[0]) || m(p[1])).slice(0, 8).map((p) => [p[0], p[1], p[2], 'pg']);
-      const ac = IX.accts.filter(m).slice(0, 5).map((a) => [a, 'Trading account · Risk', 'AdminRisk.dc.html#accounts?acct=' + a, 'ac']);
+      const ac = IX.accts.filter(m).slice(0, 5).map((a) => [a, 'Trading account', 'AdminUsers.dc.html#acct?id=' + encodeURIComponent(a), 'ac']);
       const po = IX.pos.filter(m).slice(0, 5).map((a) => [a, 'Payout · Risk review', 'AdminRisk.dc.html#payouts?payout=' + a, 'po']);
       const tk = IX.tks.filter((t) => m('#' + t[0]) || m(t[1])).slice(0, 5).map((t) => ['#' + t[0] + ' ' + t[1], 'Support ticket', 'AdminSupport.dc.html#inbox?q=open&t=' + t[0], 'tk']);
       const cb = IX.cbs.filter((c) => m(c[0]) || m(c[1]) || m(c[2])).slice(0, 4).map((c) => [c[0] + ' · ' + c[1], c[2] + ' · Dispute', 'AdminDisputes.dc.html#open?cb=' + c[0], 'cb']);
@@ -50,7 +50,7 @@
       const sv = G.srv && G.srv.q === q ? G.srv.d : null;
       if (sv) { const add = (list, row) => { if (!list.some((x) => x[2] === row[2])) list.push(row.concat([1])); }; const nm = (x) => `${x.first || ''} ${x.last || ''}`.trim();
         (sv.users || []).filter((u) => u.role === 'trader').forEach((u) => add(tr, [nm(u), (u.country || u.email) + ' · Trader', '/admin/users#user?id=' + encodeURIComponent(u.tid), 'us']));
-        (sv.accounts || []).forEach((a) => add(ac, [a.id, nm(a) + ' · Trading account · Risk', '/admin/risk#accounts?acct=' + a.id, 'ac']));
+        (sv.accounts || []).forEach((a) => add(ac, [a.id, nm(a) + ' · Trading account', '/admin/users#acct?id=' + encodeURIComponent(a.id), 'ac']));
         (sv.payouts || []).forEach((a) => add(po, [a.code, nm(a) + ' · Payout · Risk review', '/admin/risk#payouts?payout=' + a.code, 'po']));
         (sv.tickets || []).forEach((t) => add(tk, ['#' + t.id + ' ' + t.subject, 'Support ticket', '/admin/support#inbox?q=open&t=' + t.id, 'tk']));
         (sv.orders || []).forEach((o) => add(od, [o.code, [nm(o), o.total != null ? '$' + Number(o.total).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '', o.status].filter(Boolean).join(' · ') + ' · Order', '/admin/finance#ledger?o=' + encodeURIComponent(o.code), 'od'])); }

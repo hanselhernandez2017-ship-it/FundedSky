@@ -581,3 +581,36 @@ button.tile span{font-size:12.5px;color:var(--mu)}button.tile b{display:block;fo
 .fsbo .kim-h{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--ln)}.fsbo .kim-h a{margin-left:auto}
 .fsbo .kim-b{flex:1;min-height:0;display:grid;place-items:center;padding:16px;background:#0B0B0E}.fsbo .kim-b img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
 .fsbo .kdoc .b.err{background:var(--not);color:var(--no)}
+
+/* Trading Account view (Users > profile > Trading Accounts > an account, #acct?id=..) */
+.fsbo .avhd .uhd1{align-items:flex-start}.fsbo .avsz{flex:none;display:inline-flex}.fsbo .avhd .uhda{flex-wrap:wrap;justify-content:flex-end}
+.fsbo .avhd .uhdn h1{font-family:ui-monospace,Menlo,monospace;letter-spacing:-.01em}
+.fsbo .avpr{display:flex;flex-direction:column;gap:16px}.fsbo .avsub{display:block;margin-top:6px;color:var(--mu)}
+.fsbo .avbar{height:8px;border-radius:4px;background:var(--ln);overflow:hidden;margin-top:6px}.fsbo .avbar i{display:block;height:100%;background:var(--sky)}
+.fsbo .avbar i.ok{background:var(--ok)}.fsbo .avbar i.wa{background:var(--wa)}.fsbo .avbar i.no{background:var(--no)}
+.fsbo .avwhy{margin-top:12px}.fsbo .avwhy h4{color:var(--wa)}.fsbo .avwhy ul{margin:0;padding-left:18px;font-size:13.5px;line-height:1.6;color:var(--t2)}
+.fsbo .avch{display:block;width:100%;height:auto;max-height:280px}.fsbo .avch text{fill:var(--mu);font-size:11px;font-family:inherit}
+.fsbo .avch .bl{fill:none;stroke:var(--sky);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}.fsbo .avch .bd{fill:var(--sky)}
+.fsbo .avch .fl{fill:none;stroke:var(--no);stroke-width:1.5;stroke-dasharray:5 4;vector-effect:non-scaling-stroke}
+.fsbo .avch .st{stroke:var(--fa);stroke-width:1;stroke-dasharray:2 4}.fsbo .avch .tg{stroke:var(--ok);stroke-width:1.5;stroke-dasharray:6 4}
+.fsbo .avlg i{display:inline-block;width:12px;height:3px;border-radius:2px;margin:0 6px 0 12px;vertical-align:middle}.fsbo .avlg i.b1{background:var(--sky);margin-left:0}.fsbo .avlg i.b2{background:var(--no)}.fsbo .avlg i.b3{background:var(--ok)}
+.fsbo .avf h3{margin-right:4px}.fsbo .avf .avfl{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mu)}.fsbo .avf input[type=date]{width:auto;min-width:150px}
+.fsbo .avtl{display:flex;align-items:center;gap:16px;padding:14px 16px;border-bottom:1px solid var(--ln2)}.fsbo .avtl:last-child{border-bottom:0}
+.fsbo .avtl>div{flex:1;min-width:0}.fsbo .avtl b{font-weight:600;font-size:14px}.fsbo .avtl p{margin:3px 0 0;font-size:13px;color:var(--t2);line-height:1.45}.fsbo .avtl p.hint{color:var(--mu)}.fsbo .avtl p.avoff{color:var(--wa)}
+.fsbo .avtl .pill{flex:none;min-width:150px;justify-content:center}
+.fsbo .avsubr>td{padding:0 0 8px 24px;background:var(--p2)}.fsbo .avsubr .t td,.fsbo .avsubr .t th{padding:7px 12px}.fsbo .avdet{white-space:normal;min-width:220px;color:var(--t2)}
+.fsbo .avhd .ubn{margin-top:14px}
+@media (max-width:900px){
+  .fsbo .avhd .uhd1{flex-wrap:wrap}.fsbo .avhd .uhda{width:100%;justify-content:flex-start}
+  .fsbo .avtl{flex-wrap:wrap}.fsbo .avtl .pill{width:100%;min-height:40px}
+  .fsbo .avf .avfl{width:100%}.fsbo .avf .avfl input{flex:1}.fsbo .avf select{width:100%}
+}
+@media (prefers-reduced-motion:reduce){.fsbo .avbar i{transition:none}}
+.fsbo .avtl .pill[disabled],.fsbo .uhda .pill[disabled]{opacity:.45;cursor:not-allowed}
+
+@media (max-width:480px){.subt.atabs{gap:0;padding:0 8px}.subt.atabs button{padding:0 9px;gap:6px;font-size:13px}}
+/* Per-Account Rules: the Override mark in Limits, and the rule fields in the drawer (two columns, one on a phone).
+   Every rule label is as tall as the Override badge, so the inputs line up whether or not a label carries one. */
+.fsbo .avov{margin-left:6px;font-size:11px;padding:1px 7px;vertical-align:1px}
+.fsbo .avrg{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}.fsbo .avrg .fl{margin:0}.fsbo .avrg .fl>label{display:flex;align-items:center;flex-wrap:wrap;min-height:22px}.fsbo .avrg label .b{margin-left:4px;font-size:11px;padding:1px 6px}
+@media (max-width:520px){.fsbo .avrg{grid-template-columns:1fr}}

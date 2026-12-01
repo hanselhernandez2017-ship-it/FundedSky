@@ -31,7 +31,25 @@ function perked(R, a) {
   if (P.idleDays && R.inactivity) R.inactivity += P.idleDays;
   R.perks = P; return R;
 }
-function rulesFor(cat0, a) { return perked(rulesFor0(cat0, a), a); }
+// Per-account rule overrides set by Risk (Back Office > Users > a trading account > Tools > Per-Account Rules), kept in
+// accounts.ovr as { k: the account kind they were set for, v: { rule: value } }. They replace the plan's value (and any card perk) for
+// this one account. They only apply to the kind they were set on, so an evaluation's overrides never reach the funded rules quoted
+// from it. R.ovr lists the rules that are overridden (absent when there are none, so accounts without overrides read exactly as before).
+const OVR_KEYS = ['dll', 'maxLoss', 'target', 'goal', 'contracts', 'minDays', 'consistency'];
+function overridden(R, a) {
+  const O = a && a.ovr; if (!O || typeof O !== 'object' || !O.v || typeof O.v !== 'object' || (O.k && O.k !== R.kind)) return R;
+  const v = O.v; const n = (k) => (v[k] == null || v[k] === '' || !Number.isFinite(Number(v[k])) ? null : Number(v[k])); const used = {};
+  R = Object.assign({}, R);
+  if (n('dll') != null) { R.dllOff = !(n('dll') > 0); R.dll = R.dllOff ? 0 : n('dll'); used.dll = n('dll'); }
+  if (n('maxLoss') > 0) { R.maxLoss = n('maxLoss'); used.maxLoss = R.maxLoss; }
+  if (n('target') > 0 && R.kind === 'evaluation') { R.target = n('target'); used.target = R.target; }
+  if (n('goal') != null && R.instant) { R.goal = n('goal'); used.goal = R.goal; }
+  if (n('contracts') >= 1) { R.fullContracts = Math.floor(n('contracts')); R.contracts = R.fullContracts; R.half = false; used.contracts = R.contracts; }
+  if (n('minDays') != null && R.kind === 'evaluation') { R.minDays = Math.max(0, Math.floor(n('minDays'))); used.minDays = R.minDays; }
+  if (n('consistency') != null) { const c = n('consistency'); R.consOff = !(c > 0 && c < 100); R.consistency = R.consOff ? 100 : c; used.consistency = c; }
+  if (Object.keys(used).length) R.ovr = used; return R;
+}
+function rulesFor(cat0, a) { return overridden(perked(rulesFor0(cat0, a), a), a); }
 function rulesFor0(cat0, a) {
   const cat = catFor(cat0, a);
   const R0 = rulesBase(cat, a); const o = (((cat.planRules || {})[a.plan]) || {})[a.size];
@@ -117,8 +135,8 @@ function rulesBase(cat, a) {
 }
 
 // Fresh account values for a new evaluation / funded / instant account
-function initialState(cat, { plan, size, kind, rs }) {
-  const r = rulesFor(cat, { plan, size, kind, payout_count: 0, rs });
+function initialState(cat, { plan, size, kind, rs, ovr }) {
+  const r = rulesFor(cat, { plan, size, kind, payout_count: 0, rs, ovr });
   return { start_bal: size, balance: size, peak_eod: size, floor: size - r.maxLoss, cycle_profit_start: size };
 }
 
@@ -133,6 +151,14 @@ function trailFloor(cat, a, peak) {
     else fl = Math.min(fl, lock);
   }
   return round2(Math.max(Number(a.floor), fl));
+}
+
+// How far the max-loss floor moves when an account's overrides change from a.ovr to ovrNew: the floor each set of rules gives from the
+// same highest end-of-day balance, compared. Moving the saved floor by the difference keeps whatever else already moved it (a lock
+// after a payout, a reinstatement), and a floor that has stopped trailing stays where it is.
+function floorShift(cat, a, ovrNew) {
+  const base = (o) => trailFloor(cat, Object.assign({}, a, { ovr: o, floor: -1e15 }), Number(a.peak_eod));
+  return round2(base(ovrNew || null) - base(a.ovr || null));
 }
 
 // Apply a closed trade. Returns { a, events } with a mutated copy.
@@ -259,4 +285,4 @@ function payoutStop(a, cb) {
   if (a.sim && a.sim.paused) return 'Payouts on this account are paused. Contact support';
   return ''; }
 
-module.exports = { cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, payoutQuote };
+module.exports = { OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, payoutQuote };

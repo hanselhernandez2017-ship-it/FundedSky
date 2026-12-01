@@ -10,6 +10,9 @@ const I = require('./integrations');
 const { bad, clean, shortDate, ago, round2, tradeDate } = require('./util');
 
 const can = (u, ...roles) => u.role === 'admin' || roles.includes(u.role);
+// Money in trader notifications: $1,234.50 and +$500.00 / -$500.00
+const usd2 = (v) => '$' + Math.abs(Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const sgnUsd = (v) => (Number(v) < 0 ? '-' : '+') + usd2(v);
 const need = (u, ...roles) => { if (!can(u, ...roles)) bad('Your role cannot do this.', 403); };
 
 // Reinstate a breached account at its balance from the start of the breach day, whenever the reinstate happens.
@@ -58,16 +61,19 @@ const LIST_ROLES = { announcements: ['support'], macros: ['support'], blocklist:
 const cellSafe = (v) => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
 
 // ---- Two-person approvals (Team > Approval Rules). The first person's request waits; a different person completes it
-// from Team > Approvals or by doing the same action. Each rule can be switched off in Team.
+// from Team > Approvals or by doing the same action. Each rule can be switched off in Team, except the ones in ALWAYS_TWO.
 const APK = 'approvals.pending';
 const soloStaff = async () => (await db.one("SELECT count(*)::int n FROM users WHERE role<>'trader' AND status='active'")).n < 2;
-async function ruleOn(kind) { if (await soloStaff()) return false; const r = ((await db.one("SELECT v FROM kv WHERE k='store.team.rules'")) || {}).v || {}; if (r[kind] === false) return false;
+// The owner's rule: Advance Phase and Per-Account Rules (and Clear Overrides) always need a second person, whatever the Team switch
+// or solo-staff mode says. With only one active staff member such a request waits until someone else joins.
+const ALWAYS_TWO = ['advance', 'rules'];
+async function ruleOn(kind) { if (ALWAYS_TWO.includes(kind)) return true; if (await soloStaff()) return false; const r = ((await db.one("SELECT v FROM kv WHERE k='store.team.rules'")) || {}).v || {}; if (r[kind] === false) return false;
   if (kind === 'close' || kind === 'reinstate') { const rs = ((await db.one("SELECT v FROM kv WHERE k='store.risk.settings'")) || {}).v || {}; if ((kind === 'close' ? rs.twoClose : rs.twoReinstate) === false) return false; }
   return true; }
 async function pendingAll() { return ((await db.one('SELECT v FROM kv WHERE k=$1', [APK])) || {}).v || {}; }
 async function pendingSave(v) { await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [APK, JSON.stringify(v)]); }
 // Who may be the second person for each kind of request (admins can be for all of them). Matches who may do the action itself.
-const APPROVERS = { ban: ['support', 'risk'], unban: ['support', 'risk'], kyc: ['risk', 'support'], kycok: ['risk', 'support'], close: ['risk'], reinstate: ['risk'], email: ['support'], adjust: ['risk'] };
+const APPROVERS = { ban: ['support', 'risk'], unban: ['support', 'risk'], kyc: ['risk', 'support'], kycok: ['risk', 'support'], close: ['risk'], reinstate: ['risk'], email: ['support'], adjust: ['risk'], advance: ['risk'], rules: ['risk'] };
 const canApprove = (u, p) => !!(u && p && p.by !== u.id && can(u, ...(APPROVERS[p.kind] || [])));
 // Returns null when the action should go ahead now; otherwise the waiting request. A request is only completed by a different
 // person whose role may approve it, and it leaves the queue the moment it is completed.
@@ -78,6 +84,8 @@ async function secondPerson(req, kind, target, payload, desc) {
   if (!canApprove(req.user, p)) bad('Your role cannot approve this.', 403);
   delete all[key]; await pendingSave(all); await core.audit(req.user.id, 'approval.approve', key, { desc: p.desc, first: p.byName, firstId: p.by }); req.approvedFrom = p; return null;
 }
+// A waiting request that can no longer be applied (the account changed while it waited) leaves the queue, logged as declined with why
+async function dropStale(req, key, why) { const all = await pendingAll(); const p = all[key]; if (!p) return; delete all[key]; await pendingSave(all); await core.audit(req.user.id, 'approval.reject', key, { desc: p.desc, first: p.byName, reason: why, auto: true }); }
 
 // ---- Catalog price and rule approvals. Publishing a catalog whose prices or rules differ from the live one needs approval
 // from an active staff member whose role has "Approve Price Changes" (catalog Permissions; admins always can) and who did not
@@ -151,7 +159,7 @@ async function ticketData() {
 const acctRow = (cat, a, openBy, cbBy) => {
     const stop = R.payoutStop(a, R.cbFor(a, cbBy[a.user_id])); const q = a.kind === 'funded' ? R.payoutQuote(cat, a, Object.assign({ stop }, openBy[a.id] || {})) : null; const rr = R.rulesFor(cat, a); const daily = (a.addons || []).includes('daily');
     const cyc = q ? { profit: q.cycleProfit, best: Number(a.cycle_best), win: a.cycle_win_days, needWin: daily ? 1 : rr.winDays, cons: rr.consOff || daily ? null : rr.consistency, checks: q.checks, owed: q.max, owedAll: Math.max(0, Math.floor(Math.min(q.withdrawable * q.split / 100, q.lifetimeLeft))), withdrawable: q.withdrawable } : null;
-    return { id: a.id, comp: a.comp || null, parent: a.parent_id || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, demo: /@demo\.fundedsky\.test$/.test(a.email) };
+    return { id: a.id, comp: a.comp || null, parent: a.parent_id || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, ...(rr.ovr ? { ovr: rr.ovr } : {}), avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, demo: /@demo\.fundedsky\.test$/.test(a.email) };
   };
 // Accounts for a paged back-office list, with the open payouts and chargebacks their rows need
 async function acctRows(cat, rows) {
@@ -280,7 +288,7 @@ function router(h) {
       (SELECT count(*) FROM accounts WHERE kind='evaluation' AND phase='active')::int "evalLive",
       (SELECT count(*) FROM accounts WHERE phase='breached' AND breached_at >= ${T0})::int "breachedToday",
       (SELECT count(*) FROM users WHERE role='trader' AND kyc_status='verified')::int "verifiedUsers", (SELECT count(*) FROM users WHERE role='trader' AND status IN ('suspended','banned'))::int "lockedUsers",
-      (SELECT count(*) FROM (SELECT balance, floor, today_pnl, COALESCE(rs->'o'->(CASE WHEN kind='evaluation' THEN 'eval' ELSE 'funded' END)->>'maxLoss', rs->'e'->>'maxLoss')::numeric ml, COALESCE(rs->'o'->(CASE WHEN kind='evaluation' THEN 'eval' ELSE 'funded' END)->>'dll', rs->'e'->>'dll')::numeric dll FROM accounts WHERE phase='active') x WHERE (balance - floor) <= 0.3 * ml OR -today_pnl >= 0.7 * dll)::int "nearLimit", (SELECT count(*) FROM accounts WHERE phase='passed')::int "passedWaiting",
+      (SELECT count(*) FROM (SELECT balance, floor, today_pnl, COALESCE(CASE WHEN ovr->>'k'=kind THEN ovr->'v'->>'maxLoss' END, rs->'o'->(CASE WHEN kind='evaluation' THEN 'eval' ELSE 'funded' END)->>'maxLoss', rs->'e'->>'maxLoss')::numeric ml, CASE WHEN ovr->>'k'=kind AND ovr->'v' ? 'dll' THEN NULLIF((ovr->'v'->>'dll')::numeric, 0) ELSE COALESCE(rs->'o'->(CASE WHEN kind='evaluation' THEN 'eval' ELSE 'funded' END)->>'dll', rs->'e'->>'dll')::numeric END dll FROM accounts WHERE phase='active') x WHERE (balance - floor) <= 0.3 * ml OR -today_pnl >= 0.7 * dll)::int "nearLimit", (SELECT count(*) FROM accounts WHERE phase='passed')::int "passedWaiting",
       (SELECT count(*) FROM users WHERE kyc_status='submitted')::int "kycQueue", (SELECT count(*) FROM tickets WHERE status <> 'solved')::int "openTickets", (SELECT count(*) FROM outbox WHERE status='failed' AND created_at > now() - interval '24 hours')::int "mailFailed24", (SELECT count(*) FROM outbox WHERE status IN ('sent','delivered','opened','clicked','bounced','complaint') AND created_at > now() - interval '24 hours')::int "mailSent24",
       (SELECT count(*) FROM payouts WHERE status='requested')::int "toReview", (SELECT count(*) FROM payouts WHERE status='approved')::int "toSend"`);
     counts.loaded = { users: users.length, orders: orders.length, accounts: accounts.length, payouts: payouts.length }; counts.cap = CAP;
@@ -342,25 +350,207 @@ function router(h) {
     await core.audit(req.user.id, 'user.update', u.tid, Object.assign({}, b, { was: { status: u.status, kyc_status: u.kyc_status } }));
   }));
 
+  // ---- Trading Account view (Users > profile > Trading Accounts > an account; /admin/users#acct?id=..). Every staff role can read it.
+  // The numbers come from trader.acctView, the function that builds the trader's own dashboard, so staff see what the trader sees.
+  // Trades are paged from /accounts/:id/trades; the account's tools reuse the POST routes below.
+  r.get('/accounts/:id/full', h(async (req) => { need(req.user, 'support', 'risk', 'finance');
+    const id = clean(req.params.id, 40); const a = await db.one('SELECT a.*, u.email, u.first, u.last, u.tid, u.status AS ustatus FROM accounts a JOIN users u ON u.id=a.user_id WHERE a.id=$1', [id]); if (!a) bad('Account not found', 404);
+    // Opening an account is a look at its owner's data: the same user.view entry as the profile (one per person and trader every 30 minutes)
+    if (!(await db.one("SELECT 1 FROM audit WHERE actor_id=$1 AND action='user.view' AND target=$2 AND created_at > now() - interval '30 minutes' LIMIT 1", [req.user.id, String(a.user_id)]))) await core.audit(req.user.id, 'user.view', String(a.user_id), {});
+    const cat = await core.catalog(); const today = tradeDate();
+    const [pays, orders, parent, days, trs, nToday, oldDays, oldTr, told, comps, platLive] = await Promise.all([
+      db.all('SELECT * FROM payouts WHERE account_id=$1 ORDER BY requested_at DESC', [id]),
+      db.all('SELECT * FROM orders WHERE user_id=$1 AND status<>$2 ORDER BY created_at DESC', [a.user_id, 'canceled']),
+      a.parent_id ? db.one('SELECT * FROM accounts WHERE id=$1', [a.parent_id]) : null,
+      db.all('SELECT * FROM days WHERE account_id=$1 ORDER BY day', [id]),
+      // the trader's dashboard reads the last two years of trades for the largest position and position-rule breaks
+      db.all("SELECT qty, over_limit FROM trades WHERE account_id=$1 AND day > (now() - interval '730 days')::date", [id]),
+      db.one('SELECT count(*)::int n FROM trades WHERE account_id=$1 AND day=$2', [id, today]),
+      db.all('SELECT attempt, day, pnl, n_trades, eod_balance, floor FROM days_reset WHERE account_id=$1 ORDER BY attempt, day', [id]),
+      db.all('SELECT attempt, count(*)::int n, COALESCE(sum(pnl),0)::float pnl, min(day)::text first, max(day)::text last FROM trades_reset WHERE account_id=$1 GROUP BY attempt', [id]),
+      db.all('SELECT title, body, created_at FROM notifications WHERE user_id=$1 AND go=$2 ORDER BY id DESC LIMIT 100', [a.user_id, 'account?acct=' + id]),
+      content.all().then((c) => c.competitions || []),
+      require('./fills').platLive(a.platform)
+    ]);
+    const ordById = Object.fromEntries(orders.map((o) => [o.id, o]));
+    const view = require('./trader').acctView(cat, a, { pays, ordById, cbOrders: orders.filter((o) => o.meta && o.meta.chargeback), accts: [a, parent].filter(Boolean), compsAll: comps, today, dd: days, trs });
+    const row = (await acctRows(cat, [a]))[0];
+    // Staff actions on this account and its payouts, approvals asked for it, and automatic rule events (rule.position)
+    const log = await db.all(`SELECT l.created_at at, l.action, l.target, l.meta, s.first, s.last, s.role FROM audit l LEFT JOIN users s ON s.id=l.actor_id
+      WHERE l.target=$1 OR (l.action LIKE 'approval.%' AND l.target LIKE '%:' || $1) OR l.target = ANY($2::text[]) ORDER BY l.id DESC LIMIT 300`, [id, pays.map((p) => p.code)]);
+    const waiting = Object.values(await pendingAll()).filter((p) => p.target === id && ['close', 'reinstate', 'adjust', 'advance', 'rules'].includes(p.kind))
+      .map((p) => ({ key: p.key, kind: p.kind, desc: p.desc, by: p.byName, at: p.at, amount: p.payload && p.payload.amount, reason: p.payload && p.payload.reason, mine: p.by === req.user.id, canApprove: canApprove(req.user, p) }));
+    const two = { close: await ruleOn('close'), reinstate: await ruleOn('reinstate'), adjust: await ruleOn('adjust'), advance: await ruleOn('advance'), rules: await ruleOn('rules') };
+    // Per-Account Rules: each rule's plan value, its value now, which are overridden, and the inactivity limit (for Extend)
+    const rNow = R.rulesFor(cat, a); const rPlan = R.rulesFor(cat, Object.assign({}, a, { ovr: null }));
+    const rules = { keys: ruleKeys(rPlan), plan: ruleVals(rPlan), now: ruleVals(rNow), ovr: (rNow.ovr && a.ovr && a.ovr.v) || null, dllMode: rNow.dllMode, ddType: rNow.ddType, scaling: !!rNow.scaling, idle: rNow.inactivity || 0, idlePlan: R.rulesFor(cat, Object.assign({}, a, { perks: {}, ovr: null })).inactivity || 0, ext: { used: staffExt(a), cap: EXT_CAP, left: Math.max(0, EXT_CAP - staffExt(a)) } };
+    const att = {}; oldDays.forEach((d) => { (att[d.attempt] = att[d.attempt] || { attempt: d.attempt, days: [] }).days.push({ day: d.day, pnl: d.pnl, n: d.n_trades, eod: d.eod_balance, floor: d.floor }); });
+    oldTr.forEach((t) => { Object.assign(att[t.attempt] = att[t.attempt] || { attempt: t.attempt, days: [] }, { trades: t.n, tradePnl: t.pnl, first: t.first, last: t.last }); });
+    return { view, row, today, tradesToday: nToday.n, platLive, two, waiting, rules,
+      owner: { id: a.user_id, tid: a.tid, name: `${a.first} ${a.last || ''}`.trim(), email: a.email, status: a.ustatus },
+      flags: { paused: !!(a.sim && a.sim.paused), disputePause: (a.sim && a.sim.pausedFor) || '', staffClosed: !!(a.sim && a.sim.staffClosed), halted: !!a.halted_today },
+      at: { created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, reset: a.reset_at, lastTrade: a.last_trade_at, lastPayout: a.last_payout_at },
+      days: days.map((d) => ({ day: d.day, pnl: Number(d.pnl), n: d.n_trades, eod: Number(d.eod_balance), floor: Number(d.floor) })),
+      attempt: (a.reset_count || 0) + 1, attempts: Object.values(att).sort((x, y) => y.attempt - x.attempt),
+      payouts: pays.map((p) => ({ code: p.code, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), status: p.status, rail: p.rail, method: p.method, note: p.note, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at })),
+      told: told.map((n) => ({ title: n.title, body: n.body, at: n.created_at })),
+      log: log.map((l) => ({ at: l.at, action: l.action, target: l.target, meta: l.meta || {}, by: l.first ? `${l.first} ${l.last || ''}`.trim() : 'System', role: l.role || '' })) };
+  }));
+  // The account's trades, newest first, a page at a time (per at most 100). attempt: an attempt before a reset (trades_reset).
+  // from / to: trade dates (YYYY-MM-DD, Eastern), sym: one market.
+  r.get('/accounts/:id/trades', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const { per, page, off } = pageOf(req);
+    const id = clean(req.params.id, 40); const a = await db.one('SELECT reset_count FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
+    const cur = (a.reset_count || 0) + 1; const want = parseInt(req.query.attempt, 10); const old = Number.isInteger(want) && want >= 1 && want < cur; const T = old ? 'trades_reset' : 'trades';
+    const p = [id]; const w = ['account_id=$1']; if (old) { p.push(want); w.push('attempt=$' + p.length); }
+    const syms = (await db.all(`SELECT instrument FROM ${T} WHERE ${w.join(' AND ')} GROUP BY 1 ORDER BY count(*) DESC LIMIT 40`, p.slice())).map((x) => x.instrument);
+    const dt = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
+    if (dt(req.query.from)) { p.push(dt(req.query.from)); w.push('day >= $' + p.length); }
+    if (dt(req.query.to)) { p.push(dt(req.query.to)); w.push('day <= $' + p.length); }
+    const sym = clean(req.query.sym, 16); if (sym) { p.push(sym); w.push('instrument=$' + p.length); }
+    p.push(per, off);
+    const rows = await db.all(`SELECT id, ts, day::text AS day, instrument, side, qty, pnl::float AS pnl, hold_min, tag, ${old ? 'NULL::int' : 'over_limit'} AS over_limit, count(*) OVER() AS _total, sum(pnl) OVER()::float AS _sum
+      FROM ${T} WHERE ${w.join(' AND ')} ORDER BY ts DESC, id DESC LIMIT $${p.length - 1} OFFSET $${p.length}`, p);
+    return { rows: rows.map((x) => ({ id: x.id, ts: x.ts, day: x.day, instrument: x.instrument, side: x.side, qty: x.qty, pnl: x.pnl, hold: x.hold_min, tag: x.tag, over: x.over_limit })), total: rows.length ? Number(rows[0]._total) : 0, sum: rows.length ? round2(rows[0]._sum) : 0, page, per, symbols: syms, attempt: old ? want : cur };
+  }));
+
   // Balance Adjustments (Risk): one person asks, a different risk reviewer or admin applies it. Registered before /accounts/:id/:action.
   r.post('/accounts/:id/adjust', h(async (req) => { need(req.user, 'risk'); const id = clean(req.params.id, 40); if (!(await db.one('SELECT 1 FROM accounts WHERE id=$1', [id]))) bad('Account not found', 404);
     const amt = round2(Number(req.body.amount)); if (!amt || !Number.isFinite(amt) || Math.abs(amt) > 100000) bad('Enter an amount up to $100,000.'); const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.');
     const p = (await pendingAll())['adjust:' + id]; if (p && p.by !== req.user.id && Number(p.payload.amount) !== amt) bad(`Another adjustment of $${p.payload.amount} is waiting for this account. Approve or decline it first.`);
     const w = await secondPerson(req, 'adjust', id, { amount: amt, reason: why }, `Adjust ${id} by ${amt < 0 ? '-' : ''}$${Math.abs(amt).toLocaleString('en-US')}: ${why}`); if (w) return w;
     const by = req.approvedFrom ? req.approvedFrom.payload : { reason: why };
-    await db.q('UPDATE accounts SET balance=balance+$2 WHERE id=$1', [id, amt]); await core.audit(req.user.id, 'account.adjust', id, { amount: amt, reason: by.reason || why, asked: req.approvedFrom ? req.approvedFrom.byName : undefined }); return { ok: true, applied: true }; }));
+    const nb = await db.one('UPDATE accounts SET balance=balance+$2 WHERE id=$1 RETURNING user_id, balance', [id, amt]); await core.audit(req.user.id, 'account.adjust', id, { amount: amt, reason: by.reason || why, asked: req.approvedFrom ? req.approvedFrom.byName : undefined });
+    // The trader is told in their dashboard bell once the change is made (never while it waits for approval); the staff reason stays internal
+    await core.notify(null, nb.user_id, `Balance adjusted on ${id}: ${sgnUsd(amt)}`, `FundedSky ${amt > 0 ? 'added' : 'removed'} ${usd2(Math.abs(amt))} ${amt > 0 ? 'to' : 'from'} this account. The balance is now ${Number(nb.balance) < 0 ? '-' : ''}${usd2(nb.balance)}.`, 'account?acct=' + id);
+    return { ok: true, applied: true }; }));
+  // ---- More account tools (Trading Account view > Tools). Each needs a reason, is checked again inside a locked transaction,
+  // and is saved in the audit log, which the account's History reads. Registered before /accounts/:id/:action.
+
+  // Advance Phase (Risk; a second person when the Team rule is on): an active evaluation passes now, through the same code as a pass
+  // at the end of a trading day (sim.afterPass: the trader's notification, 500 credits, the Passed and Agreement-ready EMAILS, the team
+  // alert; the Passed certificate follows from passed_at). The funded account then comes from the agreement and any activation fee,
+  // as after every pass. Funded, competition, passed and closed accounts are refused, and so are paused ones (by staff or for a dispute).
+  const advanceWhy = (a) => (a.comp ? 'Competition accounts are ranked on their leaderboard and never pass, so they cannot be advanced.'
+    : a.kind !== 'evaluation' ? 'Funded accounts have no next phase.'
+    : a.phase === 'passed' ? 'This evaluation has already passed. The funded account is created when the trader signs the agreement (and pays the activation fee, if the plan has one).'
+    : a.phase === 'breached' ? 'This account is breached. Reinstate it first if the breach was a mistake.'
+    : a.phase !== 'active' ? 'This account is closed and cannot be advanced.'
+    : a.sim && a.sim.paused ? 'Resume the account before advancing it.'
+    : a.sim && a.sim.pausedFor ? 'A payment dispute on this trader\'s order is open. Wait for it to close before advancing the account.' : '');
+  const OPEN_PHASES = ['active', 'review', 'passed'];
+  // Extend: the most days Support may add to one account in total (staff extensions only; see the route below)
+  const EXT_CAP = 90;
+  const staffExt = (a) => Math.max(0, Number((a.perks || {}).staffIdleDays) || 0);
+  r.post('/accounts/:id/advance', h(async (req) => { need(req.user, 'risk'); const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
+    const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.');
+    const no = advanceWhy(a); if (no) { await dropStale(req, 'advance:' + id, no); bad(no); }
+    const w = await secondPerson(req, 'advance', id, { reason: why }, `Advance ${id} to Passed: ${why}`); if (w) return w;
+    const cat = await core.catalog();
+    await db.tx(async (c) => { const b = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [id]); const no2 = advanceWhy(b); if (no2) bad(no2);
+      const steps = Object.assign({}, b.steps || {}, { passed: new Date().toISOString() });
+      const na = await c.one("UPDATE accounts SET phase='passed', passed_at=now(), steps=$2 WHERE id=$1 RETURNING *", [id, JSON.stringify(steps)]);
+      await sim.afterPass(c, cat, b, na); });
+    await core.audit(req.user.id, 'account.advance', id, { reason: why, from: 'active', to: 'passed', asked: req.approvedFrom ? req.approvedFrom.byName : undefined });
+    return { ok: true, phase: 'passed' }; }));
+
+  // Extend (Support or Risk; no second person: no money moves). Accounts have no end date. The one time limit is the inactivity rule
+  // (closed after N days without a trade, server/automations.js), so this raises that limit for this account by a number of days,
+  // the same way an extra-time card does (accounts.perks.idleDays, read by rules.perked). Only for active accounts that have the rule.
+  // Support may add at most EXT_CAP days in total over the account's life; beyond that only Risk or an admin can extend. The cards and
+  // staff share perks.idleDays (the days rules.perked adds to the limit), so staff days are also counted on their own in
+  // perks.staffIdleDays, which only this route writes (every staff extension counts, whoever made it; a card's days never do).
+  r.post('/accounts/:id/extend', h(async (req) => { need(req.user, 'support', 'risk'); const id = clean(req.params.id, 40); if (!(await db.one('SELECT 1 FROM accounts WHERE id=$1', [id]))) bad('Account not found', 404);
+    const raw = String(req.body.days == null ? '' : req.body.days).trim(); const days = /^\d{1,3}$/.test(raw) ? +raw : 0; if (!(days >= 1 && days <= 90)) bad('Enter a whole number of days from 1 to 90.');
+    const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.');
+    const cat = await core.catalog();
+    const out = await db.tx(async (c) => { const a = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [id]);
+      if (a.phase !== 'active') bad('Only an active account can be given more time.');
+      const r0 = R.rulesFor(cat, a); if (!(r0.inactivity > 0)) bad('This account has no time limit: it has no inactivity rule and evaluations do not expire.');
+      const used = staffExt(a); const left = Math.max(0, EXT_CAP - used);
+      if (!can(req.user, 'risk') && used + days > EXT_CAP) bad(left ? `Support can extend an account by ${EXT_CAP} days in total, and ${used} are used: you can add up to ${left} more. Ask Risk or an admin for more.` : `Support can extend an account by ${EXT_CAP} days in total, and all ${EXT_CAP} are used. Ask Risk or an admin to extend it further.`, 403);
+      const p0 = a.perks || {}; const perks = Object.assign({}, p0, { idleDays: (Number(p0.idleDays) || 0) + days, staffIdleDays: used + days });
+      await c.q('UPDATE accounts SET perks=$2 WHERE id=$1', [id, JSON.stringify(perks)]);
+      return { user: a.user_id, before: r0.inactivity, after: R.rulesFor(cat, Object.assign({}, a, { perks })).inactivity, staffTotal: used + days }; });
+    await core.audit(req.user.id, 'account.extend', id, { days, reason: why, before: out.before, after: out.after, staffTotal: out.staffTotal });
+    // The trader is told in their dashboard bell, without the staff reason
+    await core.notify(null, out.user, `${id}: ${days} more inactivity ${days === 1 ? 'day' : 'days'}`, `FundedSky gave this account more time. It now closes only after ${out.after} days without a trade.`, 'account?acct=' + id);
+    return { ok: true, before: out.before, after: out.after, staffTotal: out.staffTotal, staffLeft: Math.max(0, EXT_CAP - out.staffTotal) }; }));
+
+  // Per-Account Rules (Risk; a second person when the Team rule is on): this one account's limits, without touching its plan.
+  // Saved in accounts.ovr and applied by rules.rulesFor, so the rules engine, the trader's dashboard and every board read the same
+  // numbers. A rule set back to the plan's value stops being an override; { clear: true } removes them all. A new max loss moves
+  // the floor by the same amount the rules would (rules.floorShift); a change that would leave the account at or past a limit now
+  // is refused, so it never closes an account by itself.
+  const RULE_N = { dll: 'Daily Loss Limit', maxLoss: 'Max Loss', target: 'Profit Target', goal: 'Profit Goal Before First Payout', contracts: 'Max Contracts', minDays: 'Minimum Trading Days', consistency: 'Consistency (Best Day %)' };
+  const ruleKeys = (r) => ['dll', 'maxLoss'].concat(r.kind === 'evaluation' ? ['target', 'minDays'] : r.instant ? ['goal'] : [], ['contracts', 'consistency']);
+  // The value each rule has now, in the numbers staff type (0 = no daily limit, 0 = no consistency rule)
+  const ruleVals = (r) => ({ dll: r.dllOff ? 0 : r.dll, maxLoss: r.maxLoss, target: r.target, goal: r.goal || 0, contracts: r.contracts, minDays: r.minDays || 0, consistency: r.consOff ? 0 : r.consistency });
+  const ruleTxt = (k, v) => (k === 'dll' ? (v ? usd2(v) : 'No Limit') : k === 'consistency' ? (v ? v + '%' : 'Off') : ['contracts', 'minDays'].includes(k) ? String(v) : usd2(v));
+  function rulesPlan(cat, a, b) {
+    const plain = R.rulesFor(cat, Object.assign({}, a, { ovr: null })); const keys = ruleKeys(plain); const pv = ruleVals(plain);
+    if (b.clear === true || b.clear === 'true') return { plain, keys, next: null };
+    const set = b.set && typeof b.set === 'object' ? b.set : bad('Enter the rules to change.'); const size = Number(a.size); const v = {};
+    Object.keys(set).forEach((k) => { if (!keys.includes(k)) bad(`${RULE_N[k] || 'That rule'} does not apply to this account.`); });
+    for (const k of keys) { if (set[k] == null || set[k] === '') continue; const n = Number(set[k]); const whole = ['contracts', 'minDays'].includes(k);
+      if (!Number.isFinite(n) || n < 0 || (whole && !Number.isInteger(n)) || Math.round(n * 100) !== Math.round(n * 1e6) / 1e4) bad(`Enter ${whole ? 'a whole number' : 'an amount'} for ${RULE_N[k]}.`);
+      const lim = { dll: [0, size], maxLoss: [1, size / 2], target: [1, size], goal: [0, size], contracts: [1, 200], minDays: [0, 60], consistency: [0, 100] }[k];
+      if (n < lim[0] || n > lim[1]) bad(`${RULE_N[k]} must be from ${k === 'consistency' || whole ? lim[0] : usd2(lim[0])} to ${k === 'consistency' ? '100' : whole ? lim[1] : usd2(lim[1])}.`);
+      const val = k === 'consistency' && n >= 100 ? 0 : n; if (val !== pv[k]) v[k] = val; }
+    return { plain, keys, next: Object.keys(v).length ? { k: plain.kind, v } : null };
+  }
+  // (key order does not count: the saved copy comes back from jsonb in its own order)
+  const ovrSame = (x, y) => stable((x && x.v) || null) === stable((y && y.v) || null);
+  // What the change does in words, for the approval queue and the audit log
+  const rulesDesc = (id, a, next, pv) => { if (!next) return `Clear the rule overrides on ${id} (back to the plan's rules)`; const was = (a.ovr && a.ovr.v) || {};
+    const ch = Object.keys(Object.assign({}, was, next.v)).map((k) => [k, was[k] != null ? was[k] : pv[k], next.v[k] != null ? next.v[k] : pv[k]]).filter((x) => x[1] !== x[2]).map(([k, f, t]) => `${RULE_N[k]} ${ruleTxt(k, f)} → ${ruleTxt(k, t)}`); return `Change rules on ${id}: ${ch.join(', ')}`; };
+  // Each rule that changes, in the words the trader sees on their dashboard (was: the old overrides, nv: the new ones, pv: the plan's values)
+  const ruleCh = (was, nv, pv) => Object.keys(Object.assign({}, was, nv)).map((k) => [k, was[k] != null ? was[k] : pv[k], nv[k] != null ? nv[k] : pv[k]]).filter((x) => x[1] !== x[2] && RULE_N[x[0]]).map(([k, f, t]) => `${RULE_N[k]} ${ruleTxt(k, f)} → ${ruleTxt(k, t)}`);
+  // Why a change cannot be made on the account as it is now, or ''
+  async function rulesStop(c, cat, a, next, clear) {
+    if (!['active', 'review'].includes(a.phase)) return a.phase === 'passed' ? 'This evaluation has passed: its rules no longer apply.' : 'This account is closed. Reinstate it first.';
+    if (ovrSame(a.ovr, next)) return clear ? 'This account has no rule overrides to clear.' : 'Those are already this account\'s rules. Change at least one.';
+    const held = (await c.one('SELECT COALESCE(sum(gross),0)::float n FROM payouts WHERE account_id=$1 AND status = ANY($2)', [a.id, core.OPEN_PAY])).n;
+    const shift = R.floorShift(cat, a, next); const floor = round2(Number(a.floor) + shift); const eq = round2(Number(a.balance) + held);
+    if (shift > 0 && floor >= eq) return `That max loss puts the floor at ${usd2(floor)}, at or above the account's ${usd2(eq)}: it would close on its next trade. Use a larger max loss, or close the account instead.`;
+    const nr = R.rulesFor(cat, Object.assign({}, a, { ovr: next })); const lost = a.today_date === tradeDate() ? -Number(a.today_pnl) : 0;
+    if (!nr.dllOff && nr.dll > 0 && lost >= nr.dll && !a.halted_today) return `Today's loss of ${usd2(lost)} is already over a ${usd2(nr.dll)} daily limit: the account would ${nr.dllMode === 'breach' ? 'fail' : 'pause'} on its next trade. Pick a higher limit.`;
+    return { shift, floor };
+  }
+  r.post('/accounts/:id/rules', h(async (req) => { need(req.user, 'risk'); const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
+    const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.');
+    const cat = await core.catalog(); const pl = rulesPlan(cat, a, req.body || {}); const pv = ruleVals(pl.plain);
+    const clear = !pl.next && (req.body.clear === true || req.body.clear === 'true');
+    const p = (await pendingAll())['rules:' + id];
+    // A change that cannot be made now is refused; the waiting request leaves the queue only when it is this same change (it went stale)
+    { const st = await rulesStop(db, cat, a, pl.next, clear); if (typeof st === 'string') { if (p && ovrSame(p.payload.next, pl.next)) await dropStale(req, 'rules:' + id, st); bad(st); } }
+    if (p && p.by !== req.user.id && !ovrSame(p.payload.next, pl.next)) bad('A different rules change is waiting for this account. Approve or decline it first.');
+    const payload = pl.next ? { set: pl.next.v, reason: why, next: pl.next } : { clear: true, reason: why, next: null };
+    const w = await secondPerson(req, 'rules', id, payload, rulesDesc(id, a, pl.next, pv)); if (w) return w;
+    const out = await db.tx(async (c) => { const b = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [id]); const st = await rulesStop(c, cat, b, pl.next, clear); if (typeof st === 'string') bad(st);
+      await c.q('UPDATE accounts SET ovr=$2, floor=$3 WHERE id=$1', [id, pl.next ? JSON.stringify(pl.next) : null, st.floor]);
+      return { user: b.user_id, was: b.ovr ? b.ovr.v : null, floor: st.shift ? { from: Number(b.floor), to: st.floor } : undefined, desc: rulesDesc(id, b, pl.next, pv), ch: ruleCh((b.ovr && b.ovr.v) || {}, pl.next ? pl.next.v : {}, pv) }; });
+    await core.audit(req.user.id, pl.next ? 'account.rules' : 'account.rules_clear', id, { reason: why, set: pl.next ? pl.next.v : null, was: out.was, change: out.desc, floor: out.floor, asked: req.approvedFrom ? req.approvedFrom.byName : undefined });
+    // The trader is told in their dashboard bell once the change is made (never while it waits for approval), without the staff reason
+    await core.notify(null, out.user, `Rules updated on ${id}`, `${pl.next ? 'FundedSky changed this account\'s rules' : 'This account is back on its plan\'s rules'}${out.ch.length ? ': ' + out.ch.join(', ') : ''}.${out.floor ? ` The floor is now ${usd2(out.floor.to)}.` : ''} See Rules for This Account for the full list.`, 'account?acct=' + id);
+    return { ok: true, ovr: pl.next ? pl.next.v : null, floor: out.floor ? out.floor.to : undefined }; }));
   r.post('/accounts/:id/:action', h(async (req) => {
     const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
     const act = req.params.action;
-    if (act === 'breach') { need(req.user, 'risk'); { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q(`UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2, sim = COALESCE(sim, '{}'::jsonb) || '{"staffClosed":true}' WHERE id=$1`, [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, clean(req.body.reason, 200) || 'Closed by risk review. Contact support with questions.', 'account?acct=' + id); }
-    else if (act === 'reinstate') { need(req.user, 'risk'); if (a.phase !== 'breached') bad('Only a closed (breached) account can be reinstated.'); { const w = await secondPerson(req, 'reinstate', id, {}, `Reinstate ${id}`); if (w) return w; } await reinstate(id); await db.q("UPDATE accounts SET sim = sim - 'staffClosed' WHERE id=$1", [id]); await core.notify(null, a.user_id, `${id} was reinstated`, 'Your account is active again at its balance from the start of the day it closed.', 'account?acct=' + id); require('./mail').t('reinstated', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
-    else if (act === 'pause') { need(req.user, 'risk'); await db.q("UPDATE accounts SET sim = sim || '{\"paused\":true}' WHERE id=$1", [id]); }
-    else if (act === 'resume') { need(req.user, 'risk'); await db.q("UPDATE accounts SET sim = sim - 'paused' WHERE id=$1", [id]); }
+    // Closing an account that is already closed would move its breach date and reason, so it is refused (before any approval is asked for)
+    if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(a.phase)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); } { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q(`UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2, sim = COALESCE(sim, '{}'::jsonb) || '{"staffClosed":true}' WHERE id=$1`, [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, clean(req.body.reason, 200) || 'Closed by risk review. Contact support with questions.', 'account?acct=' + id); }
+    else if (act === 'reinstate') { need(req.user, 'risk'); if (a.phase !== 'breached') { await dropStale(req, 'reinstate:' + id, 'The account is no longer closed (breached).'); bad('Only a closed (breached) account can be reinstated.'); } { const w = await secondPerson(req, 'reinstate', id, { reason: clean(req.body.reason, 200) }, `Reinstate ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await reinstate(id); await db.q("UPDATE accounts SET sim = sim - 'staffClosed' WHERE id=$1", [id]); await core.notify(null, a.user_id, `${id} was reinstated`, 'Your account is active again at its balance from the start of the day it closed.', 'account?acct=' + id); require('./mail').t('reinstated', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
+    // Pause and resume tell the trader in their dashboard bell (no email, no reason). A repeat (double click, a second tab) changes nothing and tells no one.
+    // Only open accounts (active, in review, or passed and waiting for the agreement) can be paused or resumed. Payouts are only
+    // mentioned to the trader on funded accounts: evaluations have none.
+    else if (act === 'pause') { need(req.user, 'risk'); if (!OPEN_PHASES.includes(a.phase)) bad('Only an open account can be paused.'); if (a.sim && a.sim.paused) bad('New trades on this account are already paused.'); await db.q("UPDATE accounts SET sim = sim || '{\"paused\":true}' WHERE id=$1", [id]); await core.notify(null, a.user_id, `New trades paused on ${id}`, a.kind === 'evaluation' ? 'You cannot open new trades on this account until FundedSky resumes it. Contact support with any questions.' : 'You cannot open new trades on this account, and payouts on it are paused, until FundedSky resumes it. Contact support with any questions.', 'account?acct=' + id); }
+    else if (act === 'resume') { need(req.user, 'risk'); if (!OPEN_PHASES.includes(a.phase)) bad('Only an open account can be resumed.'); if (!(a.sim && a.sim.paused)) bad('This account is not paused.'); await db.q("UPDATE accounts SET sim = sim - 'paused' WHERE id=$1", [id]); await core.notify(null, a.user_id, `Trading resumed on ${id}`, a.kind === 'evaluation' ? 'You can open new trades on this account again.' : a.sim.pausedFor ? 'You can open new trades on this account again. Payouts on it stay paused while a payment dispute on your order is reviewed.' : 'You can open new trades and ask for payouts on this account again.', 'account?acct=' + id); }
     else if (act === 'fastforward') { need(req.user); return sim.fastForward(id, parseInt(req.body.days, 10) || 5); }
-    else if (act === 'reset') { need(req.user, 'support'); await db.tx((c) => core.resetAccount(c, id, a.user_id)); }
+    // Same rule as the page's Reset Account tool, with its plain messages; core.resetAccount checks again inside the transaction
+    else if (act === 'reset') { need(req.user, 'support'); if (a.kind !== 'evaluation') bad('Only evaluations can be reset. Funded accounts cannot be reset.'); if (a.comp) bad('Competition accounts cannot be reset.'); if (a.sim && a.sim.staffClosed) bad('Closed by FundedSky: it cannot be reset. Reinstate it if the closure was a mistake.'); if (a.phase === 'passed') bad('A passed evaluation cannot be reset.'); if (!['active', 'breached'].includes(a.phase)) bad('A closed account cannot be reset.'); await db.tx((c) => core.resetAccount(c, id, a.user_id)); }
     else if (act === 'fund') { need(req.user, 'risk'); if (a.phase !== 'passed') bad('Account has not passed.'); await db.tx((c) => core.activateFunded(c, id, a.user_id, null)); }
     else bad('Unknown action');
-    await core.audit(req.user.id, 'account.' + act, id, req.body);
+    // a reset done here is free and issued by staff (a trader's own reset is a paid order); the audit entry says so
+    await core.audit(req.user.id, 'account.' + act, id, Object.assign({}, req.body, act === 'reset' ? { staffIssued: true, charge: 0 } : {}));
   }));
 
   r.post('/payouts/:code/rise', h(async (req) => { need(req.user, 'finance'); return require('./flows').riseSend(req.user.id, req.params.code); }));
@@ -974,6 +1164,7 @@ function router(h) {
     if (['ban', 'unban', 'kyc', 'kycok'].includes(p.kind)) return run(`/users/${+p.target}`);
     if (p.kind === 'email') return run(`/users/${+p.target}/details`, 'PUT');
     if (p.kind === 'adjust') return run(`/accounts/${encodeURIComponent(p.target)}/adjust`);
+    if (p.kind === 'advance' || p.kind === 'rules') return run(`/accounts/${encodeURIComponent(p.target)}/${p.kind}`);
     bad('Unknown request'); }));
   // A trader who lost their phone: Support or Risk turns their Two-Step Login off (logs them out everywhere and emails them)
   r.post('/users/:id/mfa-reset', h(async (req) => { need(req.user, 'support', 'risk'); const id = +req.params.id; const u = await db.one('SELECT id, tid, role, mfa_on FROM users WHERE id=$1', [id]); if (!u) bad('User not found', 404); if (u.role !== 'trader') bad('Staff two-step login is reset in Team.'); if (!u.mfa_on) bad('Two-Step Login is already off for this trader.');
