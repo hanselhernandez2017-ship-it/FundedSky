@@ -31,11 +31,15 @@ function salePromo(cat, now = new Date()) {
 }
 function saleVars(cat, p) {
   if (!p) return null;
-  const ev = (cat.plans || []).filter((x) => x.active !== false && x.id !== 'instant' && x.kind !== 'funded'); const on = Array.isArray(p.plans) && p.plans.length ? (cat.plans || []).filter((x) => p.plans.includes(x.id) && x.active !== false) : ev;
-  const all = ev.every((x) => on.includes(x)) && on.every((x) => ev.includes(x));
-  const names = on.map((x) => x.short || String(x.name || x.id).replace(/ Plan$/, '')); const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || 'every';
+  // the plans and noun follow the shared rule (web/runtime/plantext.js): "Essential and Prime evaluations"; an empty list is every plan on sale
+  const PT = require('../web/runtime/plantext.js'); const what = `${PT.text(cat.plans, p.plans)} ${PT.noun(cat.plans, p.plans).toLowerCase()}`;
   const ends = p.ends ? fmtDay(new Date(p.ends + 'T17:00:00Z')) : '';
-  return { sale_name: p.name || p.code, pct: Number(p.pct) + '%', code: String(p.code).toUpperCase(), sale_what: all ? 'every evaluation' : `${list} evaluations`, sale_on: all ? 'every evaluation, every size' : `${list} evaluations, every size`, sale_until: ends ? `, through ${ends}` : '' };
+  return { sale_name: p.name || p.code, pct: Number(p.pct) + '%', code: String(p.code).toUpperCase(), sale_what: what, sale_on: `${what}, every size`, sale_until: ends ? `, through ${ends}` : '' };
+}
+// The "agreement" email quotes the funded account the evaluation opens (core.agreementReady): the preview uses the same live rules
+function agreementVars(cat, a) {
+  const R = require('./rules'); const r = R.fundedOf(cat, a); const wd = r.daily ? 1 : (r.winDays || 5);
+  return { split: R.splitText(r), payout_rule: `${wd} winning ${wd === 1 ? 'day' : 'days'} of $${r.winDayMin || 100}+ for each payout` };
 }
 // The optional activation-fee step in the "You Passed" email (left out when the plan has no fee)
 const passVars = (fee) => ({ fee_step: fee ? 'Pay the activation fee' : '', fee_line: fee ? `A one-time fee of $${Number(fee).toLocaleString('en-US')} on your plan.` : '' });
@@ -45,6 +49,6 @@ async function samples() {
   const p0 = (cat.plans || []).find((p) => p.active !== false && p.kind === 'evaluation' && p.id !== 'instant'); if (!p0) return {};
   const z = ((p0.sizes || []).find((x) => x.size === 50000 && x.active !== false) || (p0.sizes || [])[0] || {}).size || 50000;
   const lim = R.rulesFor(cat, { plan: p0.id, size: z, kind: 'evaluation' }).inactivity || 30; const lv = await loginVars('Tradovate');
-  return { ready: lv, funded: lv, passed: passVars(core.feesOf(cat, { plan: p0.id, size: z }).activation), firstday: newsVars(cat, p0.id, z), inactive1: idleVars(lim, lim - 7), inactive2: Object.assign({ account: 'FS-50K-10432' }, idleVars(lim, lim - 3)), sale: saleVars(cat, salePromo(cat)) || {} };
+  return { ready: lv, funded: lv, passed: passVars(core.feesOf(cat, { plan: p0.id, size: z }).activation), firstday: newsVars(cat, p0.id, z), inactive1: idleVars(lim, lim - 7), inactive2: Object.assign({ account: 'FS-50K-10432' }, idleVars(lim, lim - 3)), sale: saleVars(cat, salePromo(cat)) || {}, agreement: Object.assign({ account: 'FS-' + Math.round(z / 1000) + 'K-10432' }, agreementVars(cat, { plan: p0.id, size: z, addons: [] })) };
 }
-module.exports = { passVars, samples, platLive, loginVars, newsVars, idleVars, salePromo, saleVars, dayWord };
+module.exports = { passVars, agreementVars, samples, platLive, loginVars, newsVars, idleVars, salePromo, saleVars, dayWord };

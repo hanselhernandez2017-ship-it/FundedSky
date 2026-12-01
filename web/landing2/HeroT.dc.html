@@ -4831,7 +4831,7 @@ class Component extends DCLogic {
     const endD = PR && PR.ends ? new Date(PR.ends + 'T12:00:00') : null; const endTxt = endD ? endD.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
     const lv = {
       ctaOff: PR ? ' – ' + PR.pct + '% Off' : '', promoOn: !!PR, promoTitle: PR ? PR.title : '', promoShort: PR ? PR.short : '', promoPct: PR ? PR.pct : '', promoCode: PR ? PR.code : '',
-      promoWhere: PR ? PNAME(PR.plans) : '', promoEnd: endTxt, promoHasEnd: !!PR && !!endTxt, promoEndsTxt: endTxt ? ' · ends ' + endTxt : '',
+      promoWhere: PR ? (PR.where || PNAME(PR.plans)) : '', promoEnd: endTxt, promoHasEnd: !!PR && !!endTxt, promoEndsTxt: endTxt ? ' · ends ' + endTxt : '',
       split: allF.length ? Math.min(...allF.map((f) => f.split)) : 90, winDays: allF.length ? Math.max(...allF.map((f) => f.winDays || 0)) : 5,
       fromPrice: (() => { const v = Math.min(...(evP.length ? evP : PL).flatMap((p) => p.price.map((x) => offP(p, x)))); return Number.isInteger(v) ? String(v) : v.toFixed(2); })(),
       maxK: Kof(Math.max(...allSizes)), minK: Kof(Math.min(...allSizes)),

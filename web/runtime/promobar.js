@@ -47,12 +47,13 @@
     const bar = document.createElement('div'); bar.className = 'fspb'; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Current offer');
     const names = (ids) => { const n = ids.map((id) => id.charAt(0).toUpperCase() + id.slice(1)); return n; };
     const joinNames = (n, ids) => (n.length > 1 ? n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] : n.join('')) + (ids.indexOf('instant') >= 0 ? ' Accounts' : ' Evaluations');
-    const where = joinNames(names(p.plans || []), p.plans || []);
+    // p.where is the server's wording (web/runtime/plantext.js); the rest is for an older server that did not send it
+    const where = p.where || joinNames(names(p.plans || []), p.plans || []);
     const href = '/checkout?promo=' + encodeURIComponent(p.code);
     bar.innerHTML = `<a href="${esc(href)}"><span class="in"><span class="big"><b class="n">${esc(p.pct)}%</b><span class="u">Off</span></span><span class="rule" aria-hidden="true"></span><span class="txt"><span class="nm">${esc(p.title)}</span><b class="ln"><span class="wh">${esc(where)}</span></b><span class="mini"><i>Code</i><span class="mono">${esc(p.code)}</span></span></span><span class="tk"><span class="cl">Code</span><span class="cv mono">${esc(p.code)}</span></span></span></a>`
       + '<button type="button" class="x" aria-label="Close Offer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>';
     // plan ids become the names the home page shows
-    fetch('/api/catalog', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((c) => { const el = bar.querySelector('.wh'); if (!c || !c.plans || !el) return; const nm = (p.plans || []).map((id) => { const q = c.plans.find((x) => x.id === id); return q ? (q.short || q.name) : id; }); if (nm.length) el.textContent = joinNames(nm, p.plans || []); }).catch(() => {});
+    if (!p.where) fetch('/api/catalog', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((c) => { const el = bar.querySelector('.wh'); if (!c || !c.plans || !el) return; const nm = (p.plans || []).map((id) => { const q = c.plans.find((x) => x.id === id); return q ? (q.short || q.name) : id; }); if (nm.length) el.textContent = joinNames(nm, p.plans || []); }).catch(() => {});
     bar.querySelector('.x').addEventListener('click', () => { if (window.fsCookie) window.fsCookie('fs_promo_x', p.code, 90 * 86400); bar.remove(); });
     document.body.insertBefore(bar, document.body.firstChild);
   }

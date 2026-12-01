@@ -238,7 +238,9 @@ async function boot(user, sessToken, host) {
   const instP = cat.plans.find((p) => p.id === 'instant' && p.active); const instT = instP ? RT.planTable(cat, 'instant') : null;
   const INSTRULES = instT ? instT.rows : null; const INSTSIZES = instT ? instT.sizes : [];
   const nowIso = bizDate();
-  const PROMOS = (cat.promos || []).filter((p) => p.active && !(Number(p.total) === 1) && (!p.ends || p.ends >= nowIso)).map((p) => ({ code: p.code, n: p.name, d: p.desc, pct: p.pct, plans: p.plans, when: (p.starts ? shortDate(p.starts + 'T12:00:00Z') : '') + (p.ends ? ' to ' + shortDate(p.ends + 'T12:00:00Z') : ''), ends: p.ends ? shortDate(p.ends + 'T12:00:00Z') : '', live: !p.starts || p.starts <= nowIso, note: p.once ? 'One use per trader. Not combined with bundles.' : '' }));
+  // which plans each promotion covers and how they are named: the shared rule (web/runtime/plantext.js); an empty list is every plan on sale
+  const PT = require('../web/runtime/plantext.js');
+  const PROMOS = (cat.promos || []).filter((p) => p.active && !(Number(p.total) === 1) && (!p.ends || p.ends >= nowIso)).map((p) => ({ code: p.code, n: p.name, d: p.desc, pct: p.pct, plans: PT.ids(cat.plans, p.plans), names: PT.text(cat.plans, p.plans), noun: PT.noun(cat.plans, p.plans), when: (p.starts ? shortDate(p.starts + 'T12:00:00Z') : '') + (p.ends ? ' to ' + shortDate(p.ends + 'T12:00:00Z') : ''), ends: p.ends ? shortDate(p.ends + 'T12:00:00Z') : '', live: !p.starts || p.starts <= nowIso, note: p.once ? 'One use per trader. Not combined with bundles.' : '' }));
 
   return {
     payPaused: !!paySw.payouts, CAL: require('./calendar').calendar(),

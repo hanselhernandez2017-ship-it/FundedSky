@@ -155,6 +155,12 @@ function startAnalytics(root) {
     T.sales = T.net + T.resetRev + T.renew + T.act + T.cred; T.revenue = T.sales - T.rfp; T.customers = custIn(a, b) * scale; T.netAfter = T.revenue - T.cbAmt - T.payAmt;
     return T;
   }
+  // Revenue by Plan: what was actually paid (after discounts) in the range, split over plans by the server (orders[].pa), for the same orders
+  // Revenue counts (paid in the range and not refunded since), so the rows sum to the Revenue tile. Credit packs have no plan.
+  function revByPlan(a, b) { const by = {};
+    AN.orders.forEach((o) => { if (isTest(o.u) || (S.set.test && o.pv === 'test' && !USERS[o.u])) return; if (o.p == null || o.p < a || o.p > b || o.status !== 'paid') return;
+      Object.entries(o.pa || {}).forEach(([k, v]) => { if (S.plan !== 'all' && k !== S.plan) return; by[k] = (by[k] || 0) + v; }); });
+    return Object.entries(by).map(([k, v]) => [PLAN[k] ? PLAN[k][0] : k === 'credits' ? 'Credit Packs' : 'Other', v]).filter((x) => x[1] > 0).sort((x, y) => y[1] - x[1]); }
   // first-time buyers whose first paid order falls in the range
   const FIRST = (() => { const f = {}; AN.orders.forEach((o) => { if (o.p != null && ['paid', 'refunded'].includes(o.status) && (f[o.u] == null || o.p < f[o.u].p)) f[o.u] = o; }); return f; })();
   function custIn(a, b) { let n = 0; Object.entries(FIRST).forEach(([u, o]) => { if (isTest(+u)) return; if (o.p >= a && o.p <= b && (S.plan === 'all' || ((o.items || [])[0] || {}).plan === S.plan)) n++; }); return n; }
@@ -264,7 +270,7 @@ function startAnalytics(root) {
   function vOverview() {
     const T = cur(), P = prev(); const s = series(S.metric); const idxNote = (i) => s.bs.findIndex((b) => b.i != null && i >= b.a && i <= b.b);
     const notes = S.range === 'today' ? [] : [...NOTES, ...UNOTES.map((u) => [u.i, u.t])].map((q) => [idxNote(q[0]), q[1]]).filter((q) => q[0] >= 0);
-    const byPlan = PK.map((k) => [PLAN[k][0], SKUS.reduce((a, sk, j) => a + (sk[0] === k ? T.sku[j] * sk[3] : 0), 0)]).filter((x) => x[1] > 0);
+    const byPlan = revByPlan(...rng2().slice(0, 2));
     const chRev = CH.map((c, k) => [c[1], T.chr[k]]).sort((a, b) => b[1] - a[1]).slice(0, 6);
     const goalsM = goalProgress().slice(0, 3);
     const ins = insights(T, P);
