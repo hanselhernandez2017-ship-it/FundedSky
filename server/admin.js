@@ -99,7 +99,7 @@ function catSig(c) {
     resetPct: c.resetPct == null ? null : Number(c.resetPct), maxPromoPct: Number(c.maxPromoPct || 30), roles: ((c.x || {}).roles || {}).grid || null };
   return require('crypto').createHash('sha256').update(stable(body)).digest('hex').slice(0, 40);
 }
-const CAT_ROLE = { finance: 'Finance', risk: 'Risk', support: 'Support', marketing: 'Marketing' };
+const CAT_ROLE = { finance: 'Finance', risk: 'Risk', support: 'Support' };
 function canApprovePrice(u, cat) {
   if (!u || !u.id || u.role === 'trader' || (u.status && u.status !== 'active')) return false; if (u.role === 'admin') return true;
   const name = CAT_ROLE[u.role]; if (!name) return false; const R = ((cat && cat.x) || {}).roles;

@@ -123,9 +123,11 @@ async function build(publicCatalog) {
   const CAT = { plans: pub.plans, evalRules: pub.evalRules, evalCommon: pub.evalCommon, fundedCommon: pub.fundedCommon, fundedCaps: pub.fundedCaps, instantRules: pub.instantRules, instantCommon: pub.instantCommon, instantCaps: pub.instantCaps, addons: pub.addons || {}, bundles: pub.bundles || [], bundleMode: pub.bundleMode, bundleLadder: pub.bundleLadder, maxDiscountPct: pub.maxDiscountPct, packLadder: pub.packLadder || null, credits: pub.credits || null, rules: pub.rules, resetPct: pub.resetPct };
   // analytics: the PostHog project key from Back Office › Settings › Integrations (a public key, the same one the checkout uses)
   const ph = await require('./integrations').cfg('posthog').catch(() => null);
+  // maintenance mode (Settings): the same message the checkout shows, as a banner on the public pages
+  const mt = ((await db.one("SELECT v FROM kv WHERE k='settings.maint'")) || {}).v || {};
   // live chat: the Crisp website ID (public), unless chat on the website is switched off in Support settings
   const cr = await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
-  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, stats, certs, videos, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, stats, certs, videos, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 // One rebuild at a time: when the cache runs out, the first request rebuilds it and everyone else gets the previous copy meanwhile

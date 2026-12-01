@@ -349,7 +349,7 @@ function startEmails(root) {
   // ---------- render ----------
   const toast = (t) => { S.toast = t; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = ''; render(); }, 2400); };
   function render() {
-    const T = totals(); const m = root.querySelector('.main'); const st = m ? m.scrollTop : 0; const pb = root.querySelector('.ep-b'); const pst = pb ? pb.scrollTop : 0;
+    const T = totals(); const m = root.querySelector('.main'); const st = m ? m.scrollTop : 0; const pb = root.querySelector('.ep-b'); const pst = pb && !S.epTop ? pb.scrollTop : 0; S.epTop = false;
     const views = { flow: vFlow, list: vList, logs: vLogs, domain: vDomain, rules: vRules, brand: vBrand, supp: vSupp };
     const isFlow = S.view === 'flow';
     root.innerHTML = `<div class="tb"><a class="pill bk" href="AdminHome.dc.html" aria-label="Back to Admin">←<span class="lg"> Back to Admin</span></a><span class="tb-t">Emails</span>
@@ -380,7 +380,7 @@ function startEmails(root) {
       case 'flow': { S.panel = false; if (S.view === 'flow' && S.flow === id) S.open[id] = !S.open[id]; else { S.open = { [id]: true }; S.flow = id; S.view = 'flow'; const first = emailsIn(FLOWS.find((f) => f.id === id))[0]; if (first) { S.sel = first.id; S.who.row = -1; } } break; }
       case 'pick': { const f = flowOf(id); S.view = 'flow'; if (S.flow !== f.id) S.open = {}; S.flow = f.id; S.open[f.id] = true; S.sel = id; S.panel = true; S.who.row = -1; if (S.edit && S.edit.id !== id) S.edit = null; if (S.tab === 'edit' && !E[id].custom) S.tab = S.tab; break; }
       case 'closePanel': S.panel = false; break;
-      case 'tab': S.tab = k; break;
+      case 'tab': S.tab = k; S.epTop = true; break;
       case 'emOn': { const x = E[id]; x.on = !x.on; if (x.draft && x.on) x.draft = false; saveState(); toast(`${x.n} ${x.on ? 'turned on' : 'turned off'}`); return; }
       case 'flowOn': { const f = FLOWS.find((x) => x.id === id); f.paused = !f.paused; saveState(); toast(f.paused ? `${f.name} paused. Always-on emails still send.` : `${f.name} is on.`); return; }
       case 'dev': S.dev = k; break;

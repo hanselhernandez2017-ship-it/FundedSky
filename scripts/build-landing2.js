@@ -22,6 +22,10 @@ module.exports = function buildLanding2({ HEAD, out }) {
   s.src = ph.host.replace('.i.posthog', '-assets.i.posthog') + '/static/array.js';
   s.onload = function () { if (window.posthog && window.posthog.init) window.posthog.init(ph.key, { api_host: ph.host, person_profiles: 'identified_only', capture_pageview: true, capture_pageleave: true }); };
   document.head.appendChild(s); })();
+// maintenance mode: the same message the checkout shows, as a banner above the page (text only, no markup)
+(function () { var m = window.__LP && window.__LP.maint; if (!m || document.getElementById('fs-ann')) return; var LT = document.documentElement.dataset.theme === 'light'; var d = document.createElement('div'); d.id = 'fs-ann'; d.setAttribute('role', 'status');
+  d.style.cssText = 'position:relative;z-index:60;font:500 13px "Mona Sans",system-ui;text-align:center;padding:9px 16px;border-bottom:1px solid ' + (LT ? '#E1E4E9' : '#26262A') + ';background:' + (LT ? '#FBF1DD' : '#3A2A10') + ';color:' + (LT ? '#8A5A00' : '#F2C46D');
+  d.textContent = String(m); document.body.prepend(d); })();
 // the logo and Home go to the very top of the page (offer banner included)
 document.addEventListener('click', function (e) { var a = e.target.closest && e.target.closest('a[href="#top"]'); if (!a) return; e.preventDefault();
   var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches; window.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });

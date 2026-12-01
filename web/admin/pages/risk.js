@@ -139,7 +139,7 @@ function startRisk(root) {
   const BL = (BO.lists && BO.lists.blocklist) || [];
   const BK = { ip: 'IP Range', email: 'Email', payout: 'Payout Wallet', card: 'Card', device: 'Device', document: 'Identity Document' };
   const BLOCKS = BL.filter((x) => x.type !== 'watch').map((x) => ({ k: BK[x.type] || x.type, v: x.value, why: x.why || '', by: x.by || '—', d: F.md(x.at), raw: x }));
-  const AUDIT = (BO.audit || []).filter((a) => /^account|^payout|^store\.risk|^list\.blocklist|^user\.update|^dispute/.test(a.action)).map((a) => [F.when(a.at), a.by, a.action.replace(/[._]/g, ' ').replace(/^./, (c) => c.toUpperCase()), a.target || '']);
+  const AUDIT = (BO.audit || []).filter((a) => /^account|^payout|^store\.risk|^list\.blocklist|^user\.update|^dispute/.test(a.action)).map((a) => [F.when(a.at), a.by, F.auditWhat(a.action, a.meta), a.target || '']);
   // =================== extra tools ===================
   const WATCH = F.st('risk.watch', []);
   const CASES = F.st('risk.cases', []);
