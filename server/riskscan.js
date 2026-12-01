@@ -17,10 +17,14 @@ const tET = (d) => new Date(d).toLocaleTimeString('en-US', { hour12: false, time
 const money = (v) => (v < 0 ? '−' : '+') + '$' + Math.abs(Math.round(v)).toLocaleString('en-US');
 const short = (u) => `${u.first} ${(u.last || '').charAt(0)}.`;
 
-async function scan() {
+// opts.dryRun: run the detectors over the last opts.days days (default 7) and return what they would raise, without storing or announcing anything.
+// opts.only + opts.th: try one detector with other thresholds.
+async function scan(opts) {
+  opts = opts || {};
   const cfg = Object.assign({}, DEF, (await kv('store.risk.detectors')) || {});
   Object.keys(DEF).forEach((k) => { cfg[k] = Object.assign({}, DEF[k], cfg[k] || {}); });
-  const since = new Date(Date.now() - 7 * 864e5);
+  if (opts.only && DEF[opts.only] && Array.isArray(opts.th)) cfg[opts.only] = Object.assign({}, cfg[opts.only], { on: true, th: opts.th.map((v, i) => (Number.isFinite(Number(v)) ? Number(v) : cfg[opts.only].th[i])) });
+  const since = new Date(Date.now() - (opts.dryRun ? Math.max(1, Math.min(90, Number(opts.days) || 7)) : 7) * 864e5);
   const [trades, accts, users, sess, methods, payouts, orders, content] = await Promise.all([
     db.all('SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min, a.user_id, a.size, a.plan, a.kind FROM trades t JOIN accounts a ON a.id=t.account_id WHERE t.ts > $1 ORDER BY t.ts', [since]),
     db.all('SELECT id, user_id, plan, size, kind, phase, start_bal::float start_bal, balance::float balance, funded_at, created_at, payout_count, rs, ovr FROM accounts'),
@@ -96,6 +100,7 @@ async function scan() {
     rows.forEach((o) => { if (o.pr) add('review:pay:' + o.code, 'review', [], [o.user_id], `Order ${o.code} was paid but held: ${o.pr.why}`, { h: ['Order', 'Processor', 'Charged'], rows: [[o.code, String(o.pr.provider || ''), o.pr.charged ? `${(Number(o.pr.charged.amount) / 100).toFixed(2)} ${String(o.pr.charged.currency || '').toUpperCase()}` : 'Unknown']] }, `Approve it as it is (POST /api/admin/orders/${o.code}/review {"action":"approve"}) or refund it ({"action":"refund"}).`, o.pr.at);
       if (o.rf && (o.rf.items || []).length) add('review:refund:' + o.code, 'review', o.rf.accounts || [], [o.user_id], `Order ${o.code} was ${o.rf.chargeback ? 'charged back' : 'refunded'} after cards from its free packs were used. ${o.rf.items.length} ${o.rf.items.length === 1 ? 'thing' : 'things'} could not be taken back automatically.`, { h: ['Card', 'Used On', 'What Happened'], rows: o.rf.items.slice(0, 12).map((x) => [String(x.card || ''), String(x.on || ''), String(x.what || '')]) }, 'Check what the trader kept and close or adjust it by hand if needed.', o.at); }); }
 
+  if (opts.dryRun) { const mine = opts.only ? out.filter((x) => x.type === opts.only) : out; return { dryRun: true, days: Math.round((Date.now() - since) / 864e5), alerts: mine.length, keys: mine.slice(0, 20).map((x) => x.key) }; }
   // merge with stored alerts, keep staff decisions
   const old = (await kv('store.risk.alerts')) || []; const byKey = Object.fromEntries(old.map((a) => [a.key, a])); let n = old.reduce((m, a) => Math.max(m, +String(a.id).replace(/\D/g, '') || 0), 1000);
   const merged = out.map((x) => { const o = byKey[x.key]; if (o) return Object.assign({}, o, { sum: x.sum, ev: x.ev, accts: x.accts, uids: x.uids, traders: x.traders, sev: x.sev, last: x.when }); n++; return Object.assign(x, { id: 'RK-' + n, st: 'new', ag: null, first: x.when, last: x.when }); });
