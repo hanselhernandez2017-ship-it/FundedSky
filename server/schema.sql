@@ -509,3 +509,20 @@ CREATE TABLE IF NOT EXISTS trades_void (
   voided_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS trades_void_acct ON trades_void(account_id, day);
+-- Privacy data exports (server/dataexport.js, Dec 1). One row per "Copy of My Data" request (req_id is its DR- id). data holds
+-- the JSON file until it is downloaded or expires (then NULL, with removed_at). token_hash is the SHA-256 of the one-time
+-- download token minted when the trader presses Download; the token itself is never stored.
+CREATE TABLE IF NOT EXISTS data_exports (
+  id SERIAL PRIMARY KEY,
+  req_id TEXT NOT NULL UNIQUE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  data BYTEA,
+  size INTEGER NOT NULL DEFAULT 0,
+  token_hash TEXT UNIQUE,
+  created_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  downloaded_at TIMESTAMPTZ,
+  removed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS data_exports_user ON data_exports(user_id, created_at DESC);

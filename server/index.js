@@ -181,7 +181,7 @@ app.post('/api/cart/price', limit(60, 60000), h(async (req) => { const out = awa
 // ---------- trader ----------
 const T = express.Router(); T.use((req, res, next) => (req.path.startsWith('/admin/') ? next('router') : auth.needUser(req, res, next)));
 // A suspended trader can sign in, read their dashboard and talk to support, but cannot buy, get paid or redeem
-T.use((req, res, next) => { if (req.method !== 'POST' || !req.user || req.user.status !== 'suspended') return next(); if (/^\/(tickets|privacy-request|articles|notifications|settings|password|profile|kyc|tax|sessions|journal|courses)/.test(req.path)) return next(); return res.status(403).json({ error: 'Your account is suspended. Contact support for details.' }); });
+T.use((req, res, next) => { if (req.method !== 'POST' || !req.user || req.user.status !== 'suspended') return next(); if (/^\/(tickets|privacy-request|privacy\/export|articles|notifications|settings|password|profile|kyc|tax|sessions|journal|courses)/.test(req.path)) return next(); return res.status(403).json({ error: 'Your account is suspended. Contact support for details.' }); });
 T.get('/trader/boot', h(async (req) => { const host = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/^https?:\/\//, ''); return trader.boot(req.user, req.sess, host); }));
 const maintOn = async () => { const r = await db.one("SELECT v FROM kv WHERE k='settings.maint'"); return r && r.v.on ? r.v.msg : ''; };
 // Feature switches from Settings: off means hidden in the dashboard and refused here
@@ -275,6 +275,7 @@ const DR_KIND = {
 };
 T.post('/privacy-request', h(async (req) => {
   const SUP = require('./support'); const K = DR_KIND[req.body.type === 'delete' ? 'delete' : req.body.type === 'marketing' ? 'marketing' : 'export'];
+  if (K.type === 'Copy of My Data' && await require('./dataexport').readyFor(req.user.id)) bad('Your data export is ready. Download it in Settings › Privacy.');
   // The queue is one kv list: it is locked while the request is checked and added, so a double click cannot add two
   const out = await db.tx(async (c) => {
     await c.q("INSERT INTO kv(k,v) VALUES('store.users.datareq','[]'::jsonb) ON CONFLICT (k) DO NOTHING");
@@ -296,6 +297,9 @@ T.post('/privacy-request', h(async (req) => {
   await core.audit(req.user.id, 'privacy.request', out.id, { type: K.type, ticket: out.ticket });
   return out;
 }));
+// Data export download (server/dataexport.js): Download mints a one-time token, then the file is fetched with it (POST body) while signed in
+T.post('/privacy/export/link', limit(10, 60000, 'dexp-link'), h((req) => require('./dataexport').link(req.user)));
+T.post('/privacy/export/download', limit(10, 60000, 'dexp-dl'), async (req, res) => { try { await require('./dataexport').download(req, res); } catch (e) { console.error('data export download', e.message); if (!res.headersSent) res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); } });
 T.post('/articles/stat', limit(30, 60000), h(async (req) => { await require('./support').articleStat(req.body.t, req.body.kind, req.user.id); }));
 const SETTING_KEYS = ['nEmail', 'nSms', 'nPush', 'nNews', 'nMkt', 'nComp', 'mfaPay', 'certFull']; // certFull: full name on certificates (Settings › Privacy)
 T.post('/settings', h(async (req) => { const o = {}; for (const k of SETTING_KEYS) if (k in req.body) o[k] = !!req.body[k]; await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [req.user.id, JSON.stringify(o)]); }));
