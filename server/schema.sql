@@ -573,3 +573,45 @@ CREATE TABLE IF NOT EXISTS blog_posts (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS blog_posts_pub ON blog_posts(status, published_at DESC);
+
+-- Scheduled marketing email campaigns (server/campaigns.js; Back Office › Emails › Campaigns). send_at is a moment in time; staff
+-- pick it in New York time. body: { headline, intro, offer: { title, text }, cta: { label, url }, fine }.
+CREATE TABLE IF NOT EXISTS campaigns (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  preheader TEXT NOT NULL DEFAULT '',
+  tpl TEXT NOT NULL DEFAULT 'standard',
+  body JSONB NOT NULL DEFAULT '{}'::jsonb,
+  send_at TIMESTAMPTZ,
+  audience TEXT NOT NULL DEFAULT 'subscribers',
+  promo TEXT,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'scheduled', 'sending', 'sent', 'cancelled', 'failed', 'held')),
+  hold_reason TEXT,
+  note TEXT,
+  last_error TEXT,
+  stats JSONB NOT NULL DEFAULT '{}'::jsonb,
+  claim TEXT,
+  claim_at TIMESTAMPTZ,
+  created_by INTEGER,
+  updated_by INTEGER,
+  scheduled_by INTEGER,
+  cancelled_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  scheduled_at TIMESTAMPTZ,
+  started_at TIMESTAMPTZ,
+  sent_at TIMESTAMPTZ,
+  cancelled_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS campaigns_due ON campaigns(status, send_at);
+-- One row per campaign and address (lowercased), written before the email is queued: nobody gets the same campaign twice
+CREATE TABLE IF NOT EXISTS campaign_sends (
+  campaign_id INTEGER NOT NULL,
+  email TEXT NOT NULL,
+  user_id INTEGER,
+  outbox_id INTEGER,
+  error TEXT,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (campaign_id, email)
+);

@@ -62,6 +62,8 @@ app.use((req, res, next) => { if (!req.path.startsWith('/api')) return next(); c
   const keys = Object.keys(REQSTAT.hours).sort(); while (keys.length > 25) delete REQSTAT.hours[keys.shift()]; }); next(); });
 // Back office settings such as the catalog version history can be larger than other requests
 app.use('/api/admin/store', express.json({ limit: '2mb' }));
+// A year of marketing campaigns imported from one JSON file (server/campaigns.js importMany)
+app.use('/api/admin/campaigns/import', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '200kb' }));
 app.use((err, req, res, next) => (err && (err.type === 'entity.too.large' || err.status === 413) ? res.status(413).json({ error: 'This is too large to save. Remove some entries and try again.' }) : err && err.type === 'entity.parse.failed' ? res.status(400).json({ error: 'The request was not valid JSON.' }) : next(err)));
 app.use(require('./hosts').shareCookies);

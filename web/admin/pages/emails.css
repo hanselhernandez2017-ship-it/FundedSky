@@ -553,3 +553,10 @@ button.tile span{font-size:12.5px;color:var(--mu)}button.tile b{display:block;fo
 
 /* === drawers are full width on a phone (after the desktop widths above) === */
 @media (max-width:860px){.drw-bg{inset:0}.drw{top:0;left:0;right:0;width:auto;z-index:31}}
+/* Campaigns (Emails › Campaigns) */
+.cpaud{margin-left:auto;white-space:nowrap}.cpaud b{color:var(--tx);font-weight:600}
+.cpsech{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}.cpsech h4{margin:0}
+.drw-f.cpf{flex-wrap:wrap}
+.cpdrw .capnote{margin:0}
+@media (max-width:1100px){.cpaud{white-space:normal;margin-left:0}}
+@media (max-width:700px){.drw-f.cpf{justify-content:stretch}.drw-f.cpf .pill{flex:1 1 calc(50% - 8px);justify-content:center}}

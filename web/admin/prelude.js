@@ -148,6 +148,8 @@
     (BO.hooks || []).filter((h) => !h.ok).slice(0, 3).forEach((h, i) => add('wh' + i + h.created_at, 'System', 'Webhook failed', `${h.provider} · ${h.event}`, h.created_at, '/admin/health#hooks', 1));
     // Finance's Monday batch suggestion (server/aml.js suggestBatch), while some of its payouts are still waiting to be sent
     { const sg = F.st('finance.suggested', null); const left = sg && (sg.codes || []).filter((c) => BO.payouts.some((p) => p.code === c && p.status === 'approved')); if (sg && left.length && F.within(sg.at, 7)) add('sb' + sg.day, 'Payments', 'Suggested payout batch ready', `${left.length} approved ${left.length === 1 ? 'payout' : 'payouts'} to send · Finance, Batches`, sg.at, '/admin/finance#batches'); }
+    // marketing campaigns held because their promo was not live at send time (server/campaigns.js), until they are scheduled again or cancelled
+    (F.st('emails.campheld', []) || []).filter((c) => c && c.id && F.within(c.at, 14)).slice(0, 5).forEach((c) => add('cph' + c.id, 'Emails', 'Campaign held: promo not live', `${c.name}${c.promo ? ' · ' + c.promo : ''}`, c.at, '/admin/emails#campaigns?id=' + c.id, 1));
     BO.accounts.filter((a) => a.phase === 'active' && a.dll && a.today < 0 && -a.today / a.dll >= 0.8).slice(0, 5).forEach((a) => add('dll' + a.id, 'Risk', 'Account near daily loss limit', `${a.id} · ${a.name} · ${Math.round(-a.today / a.dll * 100)}% used`, BO.now, '/admin/risk#accounts?acct=' + a.id));
     return N.sort((a, b) => b.at - a.at);
   };

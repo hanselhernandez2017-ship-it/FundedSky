@@ -144,7 +144,7 @@ function startEmails(root) {
   }
 
   // ---------- nav ----------
-  const TOOLS = [['list', 'Email List'], ['logs', 'Email Logs'], ['domain', 'Sending Domain'], ['rules', 'Sending Rules'], ['brand', 'Brand and Footer'], ['supp', 'Suppression List']];
+  const TOOLS = [['campaigns', 'Campaigns'], ['list', 'Email List'], ['logs', 'Email Logs'], ['domain', 'Sending Domain'], ['rules', 'Sending Rules'], ['brand', 'Brand and Footer'], ['supp', 'Suppression List']];
   function navHtml() {
     let h = '<h6>Flows</h6>';
     FLOWS.forEach((f) => {
@@ -152,7 +152,7 @@ function startEmails(root) {
       h += `<button class="ng ${S.view === 'flow' && S.flow === f.id ? 'on' : ''} ${open ? 'open' : ''}" data-act="flow" data-id="${f.id}" aria-expanded="${!!open}"><span class="chv">${CHEV}</span><span class="ngt">${esc(f.name)}</span><i>${on} of ${es.length} On</i></button>`;
       if (open) h += `<div class="ngl">${es.map((e) => `<button class="ni sub ${S.view === 'flow' && S.sel === e.id ? 'on' : ''}" data-act="pick" data-id="${e.id}"><span class="dot" style="background:${e.draft ? 'var(--wa)' : isOn(e) ? 'var(--ok)' : 'var(--fa)'}"></span><span class="nit">${esc(e.n)}</span></button>`).join('')}</div>`;
     });
-    h += '<h6>Tools</h6>' + TOOLS.map(([v, l]) => `<button class="ni ${S.view === v ? 'on' : ''}" data-act="go" data-v="${v}">${l}${v === 'logs' ? `<i>${LOGS.filter((x) => ['Failed', 'Bounced'].includes(x.st)).length}</i>` : v === 'supp' ? `<i>${S.supp.length}</i>` : ''}</button>`).join('');
+    h += '<h6>Tools</h6>' + TOOLS.map(([v, l]) => `<button class="ni ${S.view === v ? 'on' : ''}" data-act="go" data-v="${v}">${l}${v === 'logs' ? `<i>${LOGS.filter((x) => ['Failed', 'Bounced'].includes(x.st)).length}</i>` : v === 'supp' ? `<i>${S.supp.length}</i>` : v === 'campaigns' && CP.d ? `<i>${CP.d.list.filter((c) => ['scheduled', 'held'].includes(c.status)).length}</i>` : ''}</button>`).join('');
     return h;
   }
   function mnavHtml() {
@@ -357,6 +357,132 @@ function startEmails(root) {
         <div class="tsc"><table class="t"><thead><tr><th>Email</th><th>Joined</th><th>From</th><th>Welcome Code</th><th>Status</th><th>Account</th><th>Code Used On</th><th></th></tr></thead><tbody>${st.rows ? rows || '<tr><td colspan="8" class="empty">Nobody here yet.</td></tr>' : '<tr><td colspan="8" class="empty">Loading…</td></tr>'}</tbody></table></div>${F.pager('em.list')}</div>
       <p class="hint">The welcome email is in Newsletters and Sales › Email List Welcome. Unsubscribing here also turns off marketing emails for their account, if they have one.</p>`;
   }
+  // ---------- Campaigns: scheduled marketing emails (server/campaigns.js) ----------
+  // The list, a details drawer (preview, Schedule, Cancel, Duplicate, Send Test to Me), an editor drawer and a JSON import.
+  // Send times are New York time. Every staff role can read; Support and admins change things (the server checks it again).
+  const CP = { d: null, err: '', f: 'all', open: null, ed: null, pv: null, pvHtml: {}, dev: 'desktop' };
+  const cpLoad = () => F.api('/campaigns').then((d) => { CP.d = d; CP.err = ''; render(); }).catch((x) => { CP.err = x.message; render(); });
+  const CPB = { draft: 'plain', scheduled: 'sched', sending: 'draft', sent: 'live', cancelled: 'ret', failed: 'err', held: 'err' };
+  const cpFind = (id) => ((CP.d && CP.d.list) || []).find((c) => String(c.id) === String(id));
+  const cpDraftOf = (c) => ({ name: c.name, subject: c.subject, preheader: c.preheader, template: c.template || 'standard', sendAt: c.sendAtEt || '', audience: c.audience, promo: c.promo || '',
+    body: { headline: (c.body || {}).headline || '', intro: (c.body || {}).intro || '', offer: { title: ((c.body || {}).offer || {}).title || '', text: ((c.body || {}).offer || {}).text || '' }, cta: { label: ((c.body || {}).cta || {}).label || '', url: ((c.body || {}).cta || {}).url || '' }, finePrint: (c.body || {}).fine || '' } });
+  const cpNew = () => ({ name: '', subject: '', preheader: '', template: 'standard', sendAt: '', audience: 'subscribers', promo: '', body: { headline: '', intro: '', offer: { title: '', text: '' }, cta: { label: '', url: '' }, finePrint: '' } });
+  const cpCan = () => !!(CP.d && CP.d.can);
+  // The rendered email for a campaign (saved or being edited), fetched once per version and kept
+  function cpPreview(draft, dev) {
+    if (!cpCan()) return '<div class="em-ld">Only Support and admins can preview campaigns.</div>';
+    const k = JSON.stringify(draft); const h = CP.pvHtml[k];
+    if (h === undefined) { CP.pvHtml[k] = null; F.api('/campaigns/preview', { draft }).then((r) => { CP.pvHtml[k] = r; render(); }).catch((x) => { CP.pvHtml[k] = { err: x.message }; render(); }); }
+    if (!h) return '<div class="em-ld">Loading preview…</div>';
+    if (h.err) return `<div class="em-ld">${esc(h.err)}</div>`;
+    return `${h.warnings && h.warnings.length ? `<div class="unsaved">${esc(h.warnings[0])}</div>` : ''}<div class="inbox"><div><span>From</span><b>${esc(SENDERS.hello ? SENDERS.hello[0] : 'FundedSky')} <em>&lt;${esc(SENDERS.hello ? SENDERS.hello[1] : 'hello@fundedsky.com')}&gt;</em></b></div><div><span>Subject</span><b>${esc(h.subject || '—')}</b></div><div><span>Preview Text</span><b class="mu">${esc(h.preheader || '—')}</b></div></div><div class="pvw ${dev}"><iframe class="em-fr ${dev === 'phone' ? 'ph' : ''}" title="Campaign preview" scrolling="no" sandbox="allow-same-origin" srcdoc="${esc(h.html)}"></iframe></div>`;
+  }
+  const cpRecip = (c) => (c.recipients == null ? '—' : num(c.recipients));
+  function vCamps() {
+    if (!CP.d && !CP.err) { cpLoad(); return '<div class="ph"><div><h1>Campaigns</h1><p>Loading…</p></div></div>'; }
+    if (CP.err && !CP.d) return `<div class="ph"><div><h1>Campaigns</h1><p>${esc(CP.err)}</p></div></div>`;
+    const D = CP.d; const all = D.list; const n = (s) => all.filter((c) => c.status === s).length;
+    const list = all.filter((c) => CP.f === 'all' || c.status === CP.f || (CP.f === 'sent' && c.status === 'sending'));
+    const held = all.filter((c) => c.status === 'held');
+    const tiles = [['scheduled', 'Scheduled', 'Waiting for their time'], ['draft', 'Drafts', 'Not scheduled yet'], ['held', 'Held', 'Promo not live'], ['sent', 'Sent', 'All time']];
+    const rows = list.map((c) => `<tr class="lk" data-act="cpOpen" data-id="${c.id}"><td><b>${esc(c.name)}</b><div class="hint">${esc(c.subject || 'No subject yet')}</div></td>
+      <td class="nw">${c.sendAtLabel ? esc(c.sendAtLabel) : '<span class="hint">Not set</span>'}</td><td class="nw">${esc(c.audienceLabel)}</td>
+      <td class="num nw">${cpRecip(c)}${['sent', 'sending', 'cancelled'].includes(c.status) && c.sentN ? `<div class="hint">${num(c.sentN)} sent</div>` : ''}</td>
+      <td class="nw">${c.promo ? `<span class="mono">${esc(c.promo)}</span>` : '—'}</td>
+      <td><span class="b ${CPB[c.status] || 'plain'}">${esc(c.statusLabel)}</span>${c.note ? `<div class="hint">${esc(c.note)}</div>` : ''}</td></tr>`).join('');
+    return `<div class="ph"><div><h1>Campaigns</h1><p>Scheduled marketing emails. They go only to people who agreed to marketing, never to unsubscribed, suppressed or test addresses. Times are New York time.</p></div>
+        ${cpCan() ? '<div class="act"><button class="pill" data-act="cpImport">Import JSON</button><button class="pill pri" data-act="cpNew">New Campaign</button></div>' : ''}</div>
+      ${cpCan() ? '' : '<div class="capnote" role="note"><span>Only Support and admins can create, schedule or cancel campaigns. You can see the list.</span></div>'}
+      ${held.length ? `<div class="capnote" role="alert"><span><b>${held.length === 1 ? '1 campaign is' : held.length + ' campaigns are'} held because the linked promo is not live.</b> ${esc(held[0].name)}: ${esc(held[0].hold || '')} Edit the promo or the campaign, then schedule it again.</span></div>` : ''}
+      ${S.rules.pauseMk || S.rules.test ? `<div class="capnote" role="note"><span><b>${S.rules.pauseMk ? 'Marketing is paused' : 'Test Mode is on'} in Sending Rules.</b> Scheduled campaigns wait and go out once it is turned off.</span></div>` : ''}
+      <div class="tiles">${tiles.map(([k, l, s2]) => `<button class="tile lk ${CP.f === k ? 'sel' : ''}" data-act="cpF" data-k="${k}"><span>${l}</span><b>${num(n(k) + (k === 'sent' ? n('sending') : 0))}</b><small>${CP.f === k ? 'Filtering below' : s2}</small></button>`).join('')}</div>
+      <div class="card"><div class="ch lgf"><div class="seg">${[['all', 'All'], ['draft', 'Drafts'], ['scheduled', 'Scheduled'], ['held', 'Held'], ['sent', 'Sent'], ['cancelled', 'Cancelled']].map(([k, l]) => `<button class="${CP.f === k ? 'on' : ''}" data-act="cpF" data-k="${k}">${l}</button>`).join('')}</div>
+        <div class="r hint cpaud">Right now: ${Object.entries(D.audiences).map(([k, l]) => `${esc(l)} <b>${num(D.counts[k] || 0)}</b>`).join(' · ')}</div></div>
+        <div class="tsc"><table class="t"><thead><tr><th>Campaign</th><th>Send Time (ET)</th><th>Audience</th><th class="num">Recipients</th><th>Promo</th><th>Status</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="empty">${all.length ? 'No campaigns match.' : 'No campaigns yet. Create one, or import a calendar from a JSON file.'}</td></tr>`}</tbody></table></div></div>
+      <p class="hint">Recipients is who would get it if it went now (it is worked out again at send time); for sent campaigns it is who it went to. Each address gets a campaign once. Every campaign email has a one-click unsubscribe link.</p>
+      <input type="file" id="cpfile" accept="application/json,.json" hidden>
+      ${cpDrawer()}${cpEditor()}${cpModal()}`;
+  }
+  function cpDrawer() {
+    const c = CP.open && cpFind(CP.open); if (!c || CP.ed) return ''; const st = c.status; const can = cpCan();
+    const kv = [['Status', `<span class="b ${CPB[st] || 'plain'}">${esc(c.statusLabel)}</span>`], ['Send Time', esc(c.sendAtLabel || 'Not set')], ['Audience', esc(c.audienceLabel)], ['Recipients', cpRecip(c) + (c.sentN ? ` (${num(c.sentN)} sent)` : '')], ['Promo Code', c.promo ? `<span class="mono">${esc(c.promo)}</span>` : 'None'],
+      ['Created', esc([c.createdBy, c.createdAt ? F.md(c.createdAt) : ''].filter(Boolean).join(' · '))]];
+    if (c.scheduledAt && st !== 'draft') kv.push(['Scheduled By', esc([c.scheduledBy, F.md(c.scheduledAt)].filter(Boolean).join(' · '))]);
+    if (c.sentAt) kv.push(['Finished', esc(F.when ? F.when(c.sentAt) : F.md(c.sentAt))]);
+    if (c.cancelledAt) kv.push(['Cancelled By', esc([c.cancelledBy, F.md(c.cancelledAt)].filter(Boolean).join(' · '))]);
+    // what Schedule does next: a held or failed campaign that already reached people resumes at once (the server, campaigns.schedule)
+    const next = c.sentN ? `${num(c.sentN)} already went out. Resume Now sends it at once to the people it has not reached${st === 'held' ? ', once the promo is live again' : ''}; nobody gets it twice.` : 'Nothing went out. Edit it to pick a new send time, then schedule it.';
+    const note = st === 'held' ? `<div class="capnote" role="alert"><span><b>Held: Promo Not Live.</b> ${esc(c.hold || '')} ${next}</span></div>` : st === 'failed' ? `<div class="capnote" role="alert"><span><b>Stopped with an error.</b> ${esc(c.err || '')} ${next}</span></div>` : c.note ? `<div class="capnote" role="note"><span>${esc(c.note)}</span></div>` : '';
+    const btn = (act, label, cls) => `<button class="pill ${cls || ''}" data-act="${act}" data-id="${c.id}">${label}</button>`;
+    const acts = can ? [['draft', 'scheduled', 'held', 'failed'].includes(st) && !c.sentN ? btn('cpEdit', 'Edit') : '', btn('cpTest', 'Send Test to Me'), btn('cpDup', 'Duplicate'), ['draft', 'scheduled', 'held', 'sending'].includes(st) ? btn('cpCancel', 'Cancel Campaign', 'dng') : '', ['draft', 'held', 'failed'].includes(st) ? btn('cpSched', ['held', 'failed'].includes(st) && c.sentN ? 'Resume Now' : 'Schedule', 'pri') : ''].join('') : '<span class="hint">Only Support and admins can change campaigns.</span>';
+    return `<div class="drw-bg" data-act="cpClose"></div><div class="drw cpdrw" role="dialog" aria-label="Campaign details"><div class="drw-h"><h3>${esc(c.name)}</h3><button class="ic" data-act="cpClose" style="margin-left:auto" aria-label="Close">✕</button></div><div class="drw-b">
+      ${note}<div class="sec"><h4>Campaign</h4><div class="kv">${kv.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div></div>
+      <div class="sec"><div class="cpsech"><h4>Preview</h4><button class="pill sm" data-act="cpFull" data-id="${c.id}">Open Full Size</button></div>${cpPreview(cpDraftOf(c), 'desktop')}</div>
+    </div><div class="drw-f cpf">${acts}</div></div>`;
+  }
+  function cpEditor() {
+    if (!CP.ed) return ''; const d = CP.ed.f; const D = CP.d; const b = d.body;
+    const inp = (k, l, v, o = {}) => `<div class="fl"><label for="cp-${k}">${l}</label>${o.ta ? `<textarea id="cp-${k}" rows="${o.rows || 4}" maxlength="${o.max || 2000}" data-live="cp.${k}" data-key="cp${k}" placeholder="${esc(o.ph || '')}">${esc(v)}</textarea>` : `<input id="cp-${k}" type="${o.type || 'text'}" maxlength="${o.max || 300}" value="${esc(v)}" data-live="cp.${k}" data-key="cp${k}" placeholder="${esc(o.ph || '')}">`}${o.hint ? `<span class="hint">${o.hint}</span>` : ''}</div>`;
+    const promos = D.promos.map((p) => [p.code, `${p.code} · ${p.name}${p.pct ? ' · ' + p.pct : ''}${!p.active ? ' (Off)' : p.starts || p.ends ? ` (${p.starts || '…'} to ${p.ends || '…'})` : ''}`]);
+    const sel = (k, l, opts, v, hint) => `<div class="fl"><label for="cp-${k}">${l}</label><select id="cp-${k}" data-bind="cp.${k}">${opts.map(([val, lab]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
+    const merge = Object.keys(D.merge).map((k) => `<button class="chip" data-act="copyMerge" data-k="{${k}}" title="${esc(D.merge[k])}">{${k}}</button>`).join('');
+    return `<div class="drw-bg" data-act="cpEdClose"></div><div class="drw cpdrw" role="dialog" aria-label="${CP.ed.id ? 'Edit campaign' : 'New campaign'}"><div class="drw-h"><h3>${CP.ed.id ? 'Edit Campaign' : 'New Campaign'}</h3><button class="ic" data-act="cpEdClose" style="margin-left:auto" aria-label="Close">✕</button></div><div class="drw-b fg">
+      ${CP.ed.was && CP.ed.was !== 'draft' ? `<p class="hint">Saving puts this ${CP.ed.was} campaign back to Draft. Schedule it again when it is ready.</p>` : ''}
+      ${inp('name', 'Name', d.name, { max: 120, ph: 'January Kickoff', hint: 'Only staff see the name.' })}
+      ${inp('subject', 'Subject', d.subject, { max: 150 })}${inp('preheader', 'Preview Text', d.preheader, { max: 200, hint: 'Shown next to the subject in the inbox.' })}
+      <div class="fg2">${inp('sendAt', 'Send Time (New York)', d.sendAt, { type: 'datetime-local', hint: 'Eastern Time, whatever your own time zone.' })}${sel('audience', 'Audience', Object.entries(D.audiences), d.audience, 'Only people who agreed to marketing.')}</div>
+      ${sel('promo', 'Promo Code', [['', 'None']].concat(promos), d.promo, 'The promo must be live at the send time, or the campaign is held and not sent.')}
+      ${inp('headline', 'Headline', b.headline, { max: 150 })}
+      ${inp('intro', 'Intro', b.intro, { ta: true, rows: 5, max: 4000, ph: 'Leave a blank line between paragraphs' })}
+      <div class="fg2">${inp('offerTitle', 'Offer Title', b.offer.title, { max: 80, ph: 'Optional' })}${inp('offerText', 'Offer Text', b.offer.text, { max: 400, ph: 'Optional' })}</div>
+      <div class="fg2">${inp('ctaLabel', 'Button Label', b.cta.label, { max: 40, ph: 'Shop the Sale' })}${inp('ctaUrl', 'Button Link', b.cta.url, { max: 500, ph: '/checkout or https://…' })}</div>
+      ${inp('fine', 'Fine Print', b.finePrint, { ta: true, rows: 2, max: 1000, ph: 'Optional' })}
+      <div class="fl"><label>Merge Fields</label><div class="chips">${merge}</div><span class="hint">Click to copy, then paste into any field. {code} and {pct} need a promo code.</span></div>
+    </div><div class="drw-f cpf"><button class="pill" data-act="cpEdClose">Cancel</button><button class="pill" data-act="cpEdPreview">Preview</button><button class="pill" data-act="cpEdTest">Send Test to Me</button><button class="pill pri" data-act="cpSave">Save Draft</button></div></div>`;
+  }
+  function cpModal() {
+    if (!CP.pv) return '';
+    return `<div class="mdl-bg" data-act="cpPvClose"></div><div class="mdl" role="dialog" aria-label="Campaign preview"><div class="mdl-h"><b>${esc(CP.pv.name || 'Campaign')}</b><div class="seg">${[['desktop', 'Desktop'], ['phone', 'Phone']].map(([k, l]) => `<button class="${CP.dev === k ? 'on' : ''}" data-act="cpDev" data-k="${k}">${l}</button>`).join('')}</div><button class="ic" data-act="cpPvClose" aria-label="Close">✕</button></div><div class="mdl-b">${cpPreview(CP.pv.draft, CP.dev)}</div></div>`;
+  }
+  // the editor's fields, as the server takes them
+  const CPF = { name: ['name'], subject: ['subject'], preheader: ['preheader'], sendAt: ['sendAt'], audience: ['audience'], promo: ['promo'], headline: ['body', 'headline'], intro: ['body', 'intro'], offerTitle: ['body', 'offer', 'title'], offerText: ['body', 'offer', 'text'], ctaLabel: ['body', 'cta', 'label'], ctaUrl: ['body', 'cta', 'url'], fine: ['body', 'finePrint'] };
+  const cpSet = (k, v) => { const p = CPF[k]; if (!p || !CP.ed) return; let o = CP.ed.f; for (let i = 0; i < p.length - 1; i++) o = o[p[i]]; o[p[p.length - 1]] = v; };
+  // An error from the server, shown in the editor next to the field it is about
+  const cpSel = (m) => { m = String(m || '').toLowerCase(); return /button link/.test(m) ? '#cp-ctaUrl' : /button/.test(m) ? '#cp-ctaLabel' : /send time|clocks|yyyy/.test(m) ? '#cp-sendAt' : /promo/.test(m) ? '#cp-promo' : /subject/.test(m) ? '#cp-subject' : /headline/.test(m) ? '#cp-headline' : /intro/.test(m) ? '#cp-intro' : /audience/.test(m) ? '#cp-audience' : /name/.test(m) && !/merge/.test(m) ? '#cp-name' : null; };
+  const cpRun = (pr, ok) => { F.drawerBusy(true); pr.then((r) => { F.drawerBusy(false); ok(r); }, (e) => { F.drawerBusy(false); F.drawerErr((e && e.message) || 'Something went wrong. Try again.', cpSel(e && e.message)); }); };
+  const cpAfter = (c, msg) => { toast(msg); cpLoad(); if (c && c.id) CP.open = c.id; };
+  function cpAct(a, id, k) {
+    const c = id ? cpFind(id) : null;
+    switch (a) {
+      case 'cpF': CP.f = CP.f === k && k !== 'all' ? 'all' : k; return true;
+      case 'cpOpen': CP.open = id; F.markFrom('campaigns'); F.mark('campaigns?id=' + id, true); return true;
+      case 'cpClose': CP.open = null; F.mark('campaigns'); return true;
+      case 'cpNew': CP.ed = { id: null, f: cpNew() }; return true;
+      case 'cpEdit': if (!c) return false; CP.ed = { id: c.id, was: c.status, f: cpDraftOf(c) }; return true;
+      case 'cpEdClose': CP.ed = null; return true;
+      case 'cpSave': { const ed = CP.ed; cpRun(F.api(ed.id ? '/campaigns/' + ed.id : '/campaigns', ed.f, ed.id ? 'PUT' : 'POST'), (r) => { CP.ed = null; cpAfter(r, (ed.id ? 'Saved as a draft' : 'Campaign created as a draft') + (r.warnings && r.warnings.length ? '. Note: ' + r.warnings[0] : '')); }); return false; }
+      case 'cpEdPreview': CP.pv = { name: CP.ed.f.name || 'New Campaign', draft: JSON.parse(JSON.stringify(CP.ed.f)) }; return true;
+      case 'cpFull': if (!c) return false; CP.pv = { name: c.name, draft: cpDraftOf(c) }; return true;
+      case 'cpPvClose': CP.pv = null; return true;
+      case 'cpDev': CP.dev = k; return true;
+      case 'cpEdTest': cpRun(F.api('/campaigns/test', { draft: CP.ed.f }), (r) => toast('Test sent to ' + r.to)); return false;
+      case 'cpTest': if (!c) return false; F.api('/campaigns/test', { draft: cpDraftOf(c) }).then((r) => toast('Test sent to ' + r.to)).catch((x) => toast(x.message)); return false;
+      case 'cpSched': { if (!c) return false; const rs = ['held', 'failed'].includes(c.status) && c.sentN;
+        F.confirm((rs ? 'Resume ' : 'Schedule ') + c.name, rs ? `It starts again within a minute or two and goes only to the people in ${c.audienceLabel} it has not reached (${num(c.sentN)} already sent)${c.promo ? `. The promo ${c.promo} must be live now` : ''}. You can cancel it while it sends.` : `It goes to ${c.audienceLabel} (${cpRecip(c)} right now) on ${c.sendAtLabel || 'its send time'}${c.promo ? `, with the promo ${c.promo}` : ''}. You can cancel it until then.`, rs ? 'Resume Now' : 'Schedule').then((y) => { if (!y) return; F.api('/campaigns/' + c.id + '/schedule', {}).then((r) => cpAfter(r, r.resume ? 'Resuming: it carries on within a minute or two' : 'Scheduled for ' + r.sendAtLabel)).catch((x) => F.form({ title: 'Could Not Schedule', intro: x.message, only: 'OK' })); }); return false; }
+      case 'cpCancel': if (!c) return false; F.confirm('Cancel ' + c.name, c.status === 'sending' ? 'It stops before the next email goes out. Emails already sent stay sent.' : 'It will not be sent. You can duplicate it later to use it again.', 'Cancel Campaign', true).then((y) => { if (!y) return; F.api('/campaigns/' + c.id + '/cancel', {}).then((r) => cpAfter(r, 'Campaign cancelled')).catch((x) => toast(x.message)); }); return false;
+      case 'cpDup': if (!c) return false; F.confirm('Duplicate ' + c.name, 'A copy is made as a draft, with the same content and audience.', 'Duplicate').then((y) => { if (!y) return; F.api('/campaigns/' + c.id + '/duplicate', {}).then((r) => cpAfter(r, 'Copy made as a draft')).catch((x) => toast(x.message)); }); return false;
+      case 'cpImport': { const fi = root.querySelector('#cpfile'); if (fi) { fi.value = ''; fi.click(); } return false; }
+      default: return false;
+    }
+  }
+  function cpImportFile(file) {
+    if (!file) return; if (file.size > 2e6) { toast('That file is over 2 MB.'); return; }
+    file.text().then((t) => { let items; try { items = JSON.parse(t); } catch (e) { F.form({ title: 'Not a JSON File', intro: 'The file could not be read as JSON. It must hold an array of campaigns.', only: 'OK' }); return; }
+      const n = Array.isArray(items) ? items.length : 0;
+      F.confirm('Import ' + (n === 1 ? '1 Campaign' : num(n) + ' Campaigns'), `From ${file.name}. Every campaign is checked first; if any has a problem nothing is imported. They are saved as drafts, never scheduled.`, 'Import').then((y) => { if (!y) return;
+        F.api('/campaigns/import', items).then((r) => { cpLoad(); F.form({ title: `Imported ${num(r.created)} ${r.created === 1 ? 'Draft' : 'Drafts'}`, intro: r.warnings.length ? 'Check these before scheduling: ' + r.warnings.join(' ') : 'Review each one, then schedule it.', only: 'Done' }); })
+          .catch((x) => F.form({ title: 'Nothing Was Imported', intro: x.message, only: 'OK' })); }); });
+  }
   function vSupp() {
     const c = (k) => S.supp.filter((x) => x.k === k).length;
     return `<div class="ph"><div><h1>Suppression List</h1><p>Addresses that won't get some or all emails. Bounces and spam reports are added automatically.</p></div></div>
@@ -373,7 +499,7 @@ function startEmails(root) {
   const toast = (t) => { S.toast = t; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = ''; render(); }, 2400); };
   function render() {
     const T = totals(); const m = root.querySelector('.main'); const st = m ? m.scrollTop : 0; const pb = root.querySelector('.ep-b'); const pst = pb && !S.epTop ? pb.scrollTop : 0; S.epTop = false;
-    const views = { flow: vFlow, list: vList, logs: vLogs, domain: vDomain, rules: vRules, brand: vBrand, supp: vSupp };
+    const views = { flow: vFlow, campaigns: vCamps, list: vList, logs: vLogs, domain: vDomain, rules: vRules, brand: vBrand, supp: vSupp };
     const isFlow = S.view === 'flow';
     root.innerHTML = `<div class="tb"><a class="pill bk" href="AdminHome.dc.html" aria-label="Back to Admin">←<span class="lg"> Back to Admin</span></a><span class="tb-t">Emails</span>
       <div class="tb-mid hm"><div class="tb-stats"><div><span>Sent Today</span><b>${num(T.today)}</b></div><div><span>Sent, 7 Days</span><b>${num(T.week)}</b></div><div><span>Sent, 30 Days</span><b>${num(T.sent)}</b></div><div><span>Opened, 30 Days</span><b>${pct(T.open, T.sent)}</b></div><div><span>Clicked, 30 Days</span><b>${pct(T.click, T.sent)}</b></div><div><span>Failed, 30 Days</span><b class="${T.fail30 ? 'bad' : ''}">${num(T.fail30)}</b></div></div></div>
@@ -394,7 +520,7 @@ function startEmails(root) {
     if (el.tagName === 'INPUT' && el.type !== 'checkbox') return;
     const a = el.dataset.act, id = el.dataset.id, k = el.dataset.k, i = +el.dataset.i; const e = cur();
     switch (a) {
-      case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.logs.row = null; S.panel = false; break;
+      case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.logs.row = null; S.panel = false; if (S.view === 'campaigns') { CP.open = null; CP.ed = null; if (CP.d) cpLoad(); } break;
       case 'mlF': ML.f = k; break;
       case 'mlUnsub': F.confirm('Unsubscribe This Address', 'They stop getting marketing emails from the list. Account emails still reach them.', 'Unsubscribe', true).then((y) => { if (!y) return; F.api('/maillist/' + id + '/unsubscribe', {}).then(() => { toast('Unsubscribed'); F.pageState('em.list').sig = null; mlLoad(); }).catch((x) => toast(x.message)); }); return;
       case 'mlPreview': { const p = (ML.sum.packs || []).find((x) => x.id === ML.set.pack); const fill = (t) => String(t || '').replace(/\{pct\}/g, String(+ML.set.pct)).replace(/\{pack\}/g, p ? p.name : 'pack'); if (window.FSWELCOME) window.FSWELCOME.show({ pct: +ML.set.pct, title: fill(ML.set.title), text: fill(ML.set.text), button: ML.set.button, pack: p ? { id: p.id, name: p.name } : null }, { preview: true }); else toast('The preview could not load. Refresh the page.'); return; }
@@ -433,6 +559,8 @@ function startEmails(root) {
       case 'copy': try { navigator.clipboard.writeText(k); } catch (x) { /* clipboard blocked */ } toast('Copied'); return;
       case 'rule': S.rules[k] = !S.rules[k]; break;
       case 'suppDel': { const x = S.supp.splice(i, 1)[0]; saveSupp(); toast(`${x.a} removed`); return; }
+      case 'cpOpen': case 'cpClose': case 'cpNew': case 'cpEdit': case 'cpEdClose': case 'cpSave': case 'cpEdPreview': case 'cpFull': case 'cpPvClose': case 'cpEdTest': case 'cpTest': case 'cpSched': case 'cpCancel': case 'cpDup': case 'cpImport': case 'cpF': case 'cpDev':
+        if (cpAct(a, id, k)) break; return;
       case 'suppAdd': { const inp = root.querySelector('#suppadd'); const v = (inp.value || '').trim(); if (!/^\S+@\S+\.\S+$/.test(v)) { toast('Enter a full email address.'); return; } S.supp.unshift({ a: v, k: 'Unsubscribed', why: 'Added by ' + ME, d: F.md(new Date()), at: new Date().toISOString() }); saveSupp(); toast(`${v} added`); return; }
       default: return;
     }
@@ -445,6 +573,8 @@ function startEmails(root) {
     else if (o === 'who') { S.who.q = el.value; S.who.row = -1; }
     else if (o === 'logs') S.logs.q = el.value;
     else if (o === 'ml') ML.q = el.value;
+    // the campaign editor keeps what is typed without drawing the page again (nothing else on screen depends on it)
+    else if (o === 'cp') { cpSet(k, el.value); return; }
     else if (o === 'brand') S.brand[k] = el.value;
     S.focus = { k: el.dataset.key, s: el.selectionStart };
     render();
@@ -452,16 +582,18 @@ function startEmails(root) {
   root.addEventListener('change', (ev) => {
     const el = ev.target;
     if (el.id === 'mnavsel') { const [t, v] = el.value.split(':'); if (t === 'f') { S.view = 'flow'; S.flow = v; S.open = { [v]: true }; const first = emailsIn(FLOWS.find((f) => f.id === v))[0]; if (first) S.sel = first.id; S.panel = false; } else S.view = v; render(); const m = root.querySelector('.main'); if (m) m.scrollTop = 0; return; }
+    if (el.id === 'cpfile') { cpImportFile(el.files && el.files[0]); return; }
     const b = el.dataset.bind; if (!b) return; const [o, k] = b.split('.');
+    if (o === 'cp') { cpSet(k, el.value); return; }
     if (o === 'ef') startEdit(cur())[k] = el.value;
     else if (o === 'logs') S.logs[k] = el.value;
     else if (o === 'ml') { ML.set[k] = el.type === 'checkbox' ? el.checked : el.value; ML.msg = ''; }
     else if (o === 'rules') S.rules[k] = el.type === 'checkbox' ? el.checked : el.value;
     render();
   });
-  document.addEventListener('keydown', (ev) => { if (!root.isConnected) return; if (ev.key === 'Escape') { if (S.full) S.full = false; else if (S.logs.row) S.logs.row = null; else if (S.panel) S.panel = false; else return; render(); } });
+  document.addEventListener('keydown', (ev) => { if (!root.isConnected) return; if (ev.key === 'Escape') { if (document.querySelector('.fsask')) return; if (CP.pv) CP.pv = null; else if (CP.ed) CP.ed = null; else if (CP.open && S.view === 'campaigns') { CP.open = null; F.mark('campaigns'); } else if (S.full) S.full = false; else if (S.logs.row) S.logs.row = null; else if (S.panel) S.panel = false; else return; render(); } });
 
-  function ROUTE(hv, P) { if (hv) S.view = hv; if (P.flow) { S.flow = P.flow; S.open[P.flow] = true; } }
+  function ROUTE(hv, P) { if (hv) S.view = hv; if (P.flow) { S.flow = P.flow; S.open[P.flow] = true; } if (hv === 'campaigns') { CP.open = /^\d{1,9}$/.test(P.id || '') ? P.id : null; CP.ed = null; CP.pv = null; } }
   // deep links: Board.dc.html#view?key=value
   const DEEP = () => { try { const raw = decodeURIComponent((location.hash || '').slice(1)); if (!raw) return; const [hv, hq] = raw.split('?'); const P = {}; (hq || '').split('&').forEach((kv) => { const [k, v] = kv.split('='); if (k) P[k] = v || ''; }); ROUTE(hv, P); } catch (e) { /* no deep link */ } };
   DEEP();
