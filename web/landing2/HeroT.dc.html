@@ -4171,7 +4171,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="ht-plat"><div class="ht-wrap"><span>Trade on</span><b>Tradovate</b><b>NinjaTrader</b><b>TradingView</b><b>Rithmic</b></div></div>
 <sc-if value="{{ st.on }}" hint-placeholder-val="{{ true }}"><section class="st2" aria-labelledby="st2-h">
 <div class="ht-wrap">
-<div class="st2-head"><span class="ht-pill">{{ st.pill }}</span><h2 id="st2-h">FundedSky, <em>By the Numbers</em></h2><p>{{ st.note }}</p></div>
+<div class="st2-head"><sc-if value="{{ st.tag }}" hint-placeholder-val="{{ false }}"><span class="ht-pill">{{ st.pill }}</span></sc-if><h2 id="st2-h">FundedSky, <em>By the Numbers</em></h2><p>{{ st.note }}</p></div>
 <div class="st2-grid"><sc-for list="{{ st.items }}" as="x" hint-placeholder-count="4"><div class="{{ x.cls }}"><span class="ic">{{ x.ic }}</span><b>{{ x.v }}</b><span class="k">{{ x.k }}</span><small>{{ x.s }}</small></div></sc-for></div>
 </div>
 </section></sc-if>
@@ -5119,8 +5119,8 @@ class Component extends DCLogic {
         if (R.funded >= (M.funded || 0)) I.push({ ic: '✓', v: n(R.funded), k: 'Funded Accounts', s: 'Passed evaluations and Instant accounts', cls: 'st2-it' });
         if (R.traders >= (M.traders || 0)) I.push({ ic: '◎', v: n(R.traders), k: 'Traders Signed Up', s: R.countries >= (M.countries || 0) ? 'From ' + n(R.countries) + (R.countries === 1 ? ' country' : ' countries') : 'And counting', cls: 'st2-it' });
         if (R.reviewH != null) I.push({ ic: '⏱', v: (R.reviewH < 48 ? Math.round(R.reviewH) + 'h' : Math.round(R.reviewH / 24) + ' days'), k: 'Average Payout Review', s: 'Over the last 90 days', cls: 'st2-it' });
-        const SMPN = !LV || !!R.sample; return { on: I.length >= 3, items: I, pill: SMPN ? 'Sample Numbers' : 'Live From Our Records',
-          note: !LV ? 'Sample numbers on the canvas. The live site shows real totals.' : SMPN ? 'Sample numbers while FundedSky is being set up. Real totals replace them soon.' : 'Real totals from our own records, updated every few minutes.' };
+        const SMPN = !LV || !!R.sample; return { on: I.length >= 3, items: I, tag: SMPN, pill: 'Sample Numbers',
+          note: !LV ? 'Sample numbers on the canvas. The live site shows real totals.' : SMPN ? 'Sample numbers while FundedSky is being set up. Real totals replace them soon.' : 'Totals from our own records, updated every few minutes.' };
       })(),
       af: (() => {
         const T0 = [['Bronze', 'Starting tier', '10', '5'], ['Silver', '100+ sales in 90 days', '12', '8'], ['Gold', '250+ sales in 90 days', '15', '10']];

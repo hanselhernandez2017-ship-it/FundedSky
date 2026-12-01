@@ -82,8 +82,9 @@ const MIN = { paid: 0, payouts: 0, funded: 0, traders: 0, countries: 2 };
 let statsCache = null; let statsAt = 0;
 async function statsData() {
   if (statsCache && Date.now() - statsAt < 5 * 60 * 1000) return statsCache.v;
-  // The owner wants the back office totals, mock data included. While any mock data is counted the section carries a visible
-  // "Sample Numbers" tag (standing rule 3); it becomes "Live From Our Records" once mock data is wiped. Demo and QA test users stay out.
+  // The owner wants the back office totals, mock data included, untagged while the site is in testing (checkout off).
+  // Once a payment processor is connected and mock data is still counted, the "Sample Numbers" tag comes back on its own (standing rule 3).
+  // Demo and QA test users stay out.
   const real = (a) => `(${a}.email LIKE '%@mock.fundedsky.test' OR (${a}.email NOT LIKE '%.test' AND ${a}.email NOT LIKE '%@example.com' AND ${a}.email NOT LIKE '%.example'))`;
   const r = await db.one(`SELECT
     (SELECT count(*) FROM users u WHERE u.role='trader' AND ${real('u')})::int AS traders,
@@ -98,7 +99,7 @@ async function statsData() {
   const affP = (((await db.one("SELECT v FROM kv WHERE k='store.affiliate.payments'")) || {}).v || []).filter((x) => x && Number(x.amount) > 0);
   const aff = { partners: affL.length, paid: Math.round(affP.reduce((t, x) => t + Number(x.amount), 0)), payments: affP.length };
   const mock = (await db.one("SELECT count(*)::int n FROM users WHERE email LIKE '%@mock.fundedsky.test'")).n;
-  const v = { aff, sample: mock > 0, traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= 1 && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
+  const v = { aff, sample: mock > 0 && require('./payments').enabled(), traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= 1 && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
   statsCache = { v }; statsAt = Date.now(); return v;
 }
 
