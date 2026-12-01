@@ -36,7 +36,7 @@ Rules:
   size** as the wordmark.
 - **Badge style:** weight 650, letter-spacing −0.03em, padding .08em .28em .14em, radius .26em, background `#7CC4FF`, text `#08080A`.
   It looks the same in both themes.
-- **Gap:** about 6px between wordmark and badge.
+- **Gap:** about 6px between wordmark and badge (4.8px in emails, the owner's choice).
 - **Favicon:** "FS" in brand blue on black.
 
 ## Shape and spacing
