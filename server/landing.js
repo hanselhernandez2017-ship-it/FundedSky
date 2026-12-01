@@ -71,14 +71,14 @@ function compPick(all) {
   return L.find((x) => x.st === 'live' || x.st === 'running') || L.find((x) => x.st === 'upcoming') || L.filter((x) => x.st === 'ended' || x.st === 'done').slice(-1)[0] || null;
 }
 
-// "By the Numbers": real totals for the home page. Demo/test users and competition accounts are left out.
+// "By the Numbers": real totals for the home page. Demo, mock and test users (@demo/@mock.fundedsky.test) and competition accounts are left out.
 // Each number only shows once it is big enough to be worth showing (MIN); the section needs at least 3 of them.
 // Back Office › Settings › flags.homeStats = false hides it. Cached for 5 minutes.
 const MIN = { paid: 0, payouts: 0, funded: 0, traders: 0, countries: 2 };
 let statsCache = null; let statsAt = 0;
 async function statsData() {
   if (statsCache && Date.now() - statsAt < 5 * 60 * 1000) return statsCache.v;
-  const real = (a) => `${a}.email NOT LIKE '%@demo.fundedsky.test'`;
+  const real = (a) => `${a}.email NOT LIKE '%@demo.fundedsky.test' AND ${a}.email NOT LIKE '%@mock.fundedsky.test' AND ${a}.email NOT LIKE '%.test' AND ${a}.email NOT LIKE '%@example.com' AND ${a}.email NOT LIKE '%.example'`;
   const r = await db.one(`SELECT
     (SELECT count(*) FROM users u WHERE u.role='trader' AND ${real('u')})::int AS traders,
     (SELECT count(DISTINCT u.country) FROM users u WHERE u.role='trader' AND u.country<>'' AND ${real('u')})::int AS countries,

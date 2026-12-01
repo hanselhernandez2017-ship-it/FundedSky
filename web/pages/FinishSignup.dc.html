@@ -16,6 +16,7 @@ a{color:#7CC4FF}a:hover{color:#A9D8FF}
 .fs-auth.wide{grid-template-columns:minmax(0,54fr) minmax(0,46fr)}
 #dc-root{min-width:0}
 .au{min-height:100vh;display:flex;flex-direction:column;padding:28px 56px 32px;box-sizing:border-box;background:#08080A;color:#F4F2F1;font-family:'Mona Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.skip{position:absolute;left:12px;top:-60px;z-index:100;background:#fff;color:#111113;border:1px solid #7CC4FF;padding:10px 16px;border-radius:6px;font-size:14px;font-weight:600;text-decoration:none}.skip:focus{top:12px}
 .au-top{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .au-logo{display:inline-flex;align-items:center;gap:6px;text-decoration:none;min-height:44px}
 .au-logo b{font-weight:700;font-size:22px;letter-spacing:-.045em;color:#F4F2F1;line-height:1}
@@ -84,8 +85,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 </style>
 </helmet>
 <div class="au">
+<a class="skip" href="#main">Skip to Content</a>
 <div class="au-top"><a class="au-logo" href="/" aria-label="FundedSky home"><b>fundedsky</b><i>futures</i></a></div>
-<div class="au-wrap">
+<main id="main" class="au-wrap">
 <sc-if value="{{ loading }}" hint-placeholder-val="{{ false }}"><p class="au-lead" role="status">Loading…</p></sc-if>
 <sc-if value="{{ gone }}" hint-placeholder-val="{{ false }}">
 <span class="au-ic warn" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span>
@@ -114,7 +116,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 <p class="au-note">Not you? <a href="/signup" style="font-weight: 550; text-decoration: none;">Use a different account</a></p>
 </form>
 </sc-if>
-</div>
+</main>
 <div class="au-foot"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><span>Your details are encrypted</span><span aria-hidden="true">·</span><a href="/privacy">Privacy</a></div>
 </div>
 </x-dc>

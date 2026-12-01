@@ -44,6 +44,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .shd{display:flex;flex-direction:column;gap:12px;max-width:720px;margin:0 0 40px}
 
 /* ---------- buttons (dashboard .btn) ---------- */
+.lp .sk-link{position:absolute;left:12px;top:-60px;z-index:1000;background:#fff;color:#111113;border:1px solid #7CC4FF;padding:10px 16px;border-radius:6px;font-size:14px;font-weight:600;text-decoration:none}.lp .sk-link:focus{top:12px}
 .lp .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 20px;border-radius:6px;font-size:15px;font-weight:600;white-space:nowrap;border:1px solid var(--ln);background:transparent;color:var(--tx);cursor:pointer;transition:background .15s,border-color .15s}
 .lp .btn:hover{border-color:var(--lnh)}
 .lp .btn.pri{background:var(--pri);color:var(--priTx);border-color:var(--pri)}
@@ -3829,6 +3830,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </style>
 </helmet>
 <div class="lp {{ themeCls }}">
+<a class="sk-link" href="#main">Skip to Content</a>
 <section class="x-hero x-hero-promo" aria-label="Current offer">
 <sc-if value="{{ s_hero.showPromo }}" hint-placeholder-val="{{ true }}">
 <a class="promo" href="{{ u.plans }}"><span class="pr-in"><span class="pr-big"><b class="pr-n">{{ s_hero.promoPct }}%</b><span class="pr-u">Off</span></span><span class="pr-rule" aria-hidden="true"></span><span class="pr-txt"><span class="pr-nm">{{ s_hero.promoTitle }}</span><b class="pr-ln">{{ s_hero.promoWhere }} Evaluations</b><span class="pr-mini"><i>Code</i><span class="mono">{{ s_hero.promoCode }}</span></span></span><span class="pr-tk"><span class="pr-cl">Code</span><span class="pr-cv mono">{{ s_hero.promoCode }}</span></span><span class="pr-cta">Shop Now<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></span></span></a>
@@ -3859,6 +3861,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </nav>
 </sc-if>
 </section>
+<main id="main">
 <sc-if value="{{ isHome }}" hint-placeholder-val="{{ true }}">
 <section class="ht" id="top" aria-labelledby="ht-h">
 <div class="ht-bg" aria-hidden="true"></div>
@@ -4176,7 +4179,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </div>
 </section>
-<sc-if value="{{ yes }}" hint-placeholder-val="{{ true }}"><section class="bl2" aria-labelledby="bl2-h">
+<sc-if value="{{ mock }}" hint-placeholder-val="{{ true }}"><section class="bl2" aria-labelledby="bl2-h">
 <div class="ht-wrap">
 <div class="bl2-head"><div><span class="ht-pill">Blog</span><h2 id="bl2-h">Everything You Need to <em>Trade with an Edge</em></h2></div><a class="btn" href="/faq">Visit the Help Center</a></div>
 <div class="bl2-grid">
@@ -4738,6 +4741,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </section>
 </div>
 </sc-if>
+</main>
 <footer class="ft2">
 <div class="ht-wrap">
 <div class="ft2-top">

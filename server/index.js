@@ -554,7 +554,7 @@ app.get('/leaderboard', async (req, res, next) => {
 });
 // Public pages for search engines and Crisp's AI agent crawler (the home page is drawn in the browser, so these list what to read)
 // every public page that search engines may list (Back Office > Analytics > SEO can hide one)
-const SITE_PAGES = () => Object.keys(require('./seo').PAGES).filter((p) => (require('./seo').meta(p) || {}).index !== false && !['/login', '/signup', '/status'].includes(p));
+const SITE_PAGES = () => Object.keys(require('./seo').PAGES).filter((p) => (require('./seo').meta(p) || {}).index !== false && !['/login', '/signup', '/status', '/checkout'].includes(p));
 // Addresses use the host that was asked for (fundedsky.com), not PUBLIC_URL, so a crawler keeps them as the same site
 // (only one of our own hosts, server/seo.js ownHost: any other Host header gets PUBLIC_URL, so a cache cannot keep a stranger's host)
 const siteOf = (req) => (require('./seo').ownHost(req.get('host')) ? req.protocol + '://' + req.get('host').toLowerCase().replace(/^www\./, '') : require('./auth').BASE());

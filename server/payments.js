@@ -337,12 +337,11 @@ function stripeMethod(pi) {
 // What Stripe actually took, for the amount check in settle: a PaymentIntent's amount received, or a Checkout page's total
 const piCharged = (pi) => (pi ? { amount: pi.amount_received != null ? pi.amount_received : pi.amount, currency: pi.currency } : null);
 const sessCharged = (s) => (s ? { amount: s.amount_total, currency: s.currency } : null);
-// A card was declined: remember why, tell staff, and email the trader once per order
+// A card was declined: remember why and tell staff
 async function declined(o, reason) {
   await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ lastDecline: reason || 'Declined', declinedAt: new Date().toISOString() })]);
   const u = await db.one('SELECT email, tid FROM users WHERE id=$1', [o.user_id]); I.alert('decline', `:warning: Card declined on ${o.code} (${u ? u.email : ''}): ${reason || 'declined'}`, { order: o.code, kind: o.kind, total: Number(o.total), currency: 'USD', reason: reason || 'Declined', provider: o.provider || null, user: u ? { id: u.tid, email: u.email } : null });
-  if (!(o.meta && o.meta.payfailSent)) { await db.q("UPDATE orders SET meta = meta || '{\"payfailSent\":true}'::jsonb WHERE id=$1", [o.id]); const it = (o.items || [])[0] || {}; const cat = await core.catalog();
-    require('./mail').t('payfail', o.user_id, { reason: reason || 'Declined by the bank', plan: ((core.planDef(cat, it.plan) || {}).short) || (o.lines && o.lines[0] && o.lines[0].label) || 'Your', size: it.size ? core.kLabel(it.size) : '', amount: '$' + Number(o.total).toFixed(2), url: require('./auth').BASE() + '/checkout/payment?order=' + o.code }); }
+  // No card-declined email template exists yet. The payout-failed one must not be used here, so staff are alerted and the trader sees the decline on the payment page.
 }
 
 // ---------- Checks again when an order is opened or paid ----------

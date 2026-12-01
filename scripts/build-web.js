@@ -90,10 +90,13 @@ function startReset(root) {
 ${js}
 }
 (async function () {
-  var r = await fetch('/api/trader/boot', { credentials: 'same-origin' });
-  if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); return; }
-  window.__FS = await r.json(); var root = document.getElementById('rsroot'); root.dataset.mobile = innerWidth <= 760 ? '1' : '0';
-  document.getElementById('fsload').remove(); startReset(root);
+  try {
+    var r = await fetch('/api/trader/boot', { credentials: 'same-origin' });
+    if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); return; }
+    if (!r.ok) throw new Error('boot ' + r.status);
+    window.__FS = await r.json(); var root = document.getElementById('rsroot'); root.dataset.mobile = innerWidth <= 760 ? '1' : '0';
+    document.getElementById('fsload').remove(); startReset(root);
+  } catch (e) { console.error(e); var l = document.getElementById('fsload'); if (l) l.innerHTML = '<div role="alert" style="text-align:center">We could not load your account. <a href="" style="color:#7CC4FF">Try Again</a></div>'; }
 })();
 </script></body></html>`;
   out('reset.html', RESET('dark')); out('reset-light.html', lighten(RESET('light')));

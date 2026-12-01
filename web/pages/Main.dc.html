@@ -111,6 +111,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <p class="fs-steps" style="margin: 0; font-stretch: 125%; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: #9C9693; font-weight: 500;">Step 1 of 3</p>
 <h1 class="fs-h1" style="margin: 0; font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.03em;">Choose Your Account. <span style="color: #7CC4FF;">Earn Your Funding.</span></h1>
 <p class="fs-lead" style="margin: 0; font-size: 17px; line-height: 26px; color: #D4CFCD;">{{ leadText }}</p>
+<sc-if value="{{ catErr }}" hint-placeholder-val="{{ false }}"><div><button type="button" onClick="{{ retryCat }}" style="background: #FFFFFF; color: #111113; border: 0; border-radius: 4px; padding: 10px 18px; font-size: 14px; font-weight: 600; cursor: pointer;">Try Again</button></div></sc-if>
 </div>
 
 <sc-if value="{{ multi }}" hint-placeholder-val="{{ false }}">
@@ -286,7 +287,10 @@ class Component extends DCLogic {
   }
   async componentDidMount() {
     const qpAuto = () => !!DC.qs('plan');
-    const [cat, me] = await Promise.all([FSX.loadCatalog(), FSX.me(), window.FSPAY ? FSPAY.config().catch(() => null) : null]);
+    let cat; let me;
+    try { [cat, me] = await Promise.all([FSX.loadCatalog(), FSX.me(), window.FSPAY ? FSPAY.config().catch(() => null) : null]); } catch (e) { this.setState({ catErr: true }); return; }
+    if (!cat || !cat.plans || !cat.plans.length) { this.setState({ catErr: true }); return; }
+    this.setState({ catErr: false });
     const cart = this.state.cart.map((c) => this.fix(cat, c));
     this.setState({ cat, me, cart });
     this.reprice();
@@ -295,6 +299,7 @@ class Component extends DCLogic {
     if (!this.state.promo && (!this._hadCart || qpAuto(this) || !this._noAuto)) DC.api('/api/promo').then((r) => { const p = r && r.promo; if (p && p.code && !this.state.promo && !(this.state.promoInput || '').trim()) { this.setState({ promo: p.code, promoInput: p.code, promoAuto: true }); this.reprice(); } }).catch(() => {});
     if (me) DC.api('/api/checkout/codes').then((r) => this.setState({ codes: (r && r.codes) || [] })).catch(() => {});
   }
+  retryCat() { this.setState({ catErr: false }); this.componentDidMount(); }
   fix(cat, c) { const p = cat.plans.find((x) => x.id === c.plan) || cat.plans.find((x) => x.badge) || cat.plans[0]; const sz = p.sizes.find((z) => z.size === Number(c.size)) ? Number(c.size) : p.sizes[Math.min(1, p.sizes.length - 1)].size; const addons = {}; Object.keys(c.addons || {}).forEach((k) => { if (c.addons[k] && p.addons.includes(k)) addons[k] = true; }); return Object.assign({}, c, { plan: p.id, size: sz, platform: p.platforms.includes(c.platform) ? c.platform : (p.defPlatform && p.platforms.includes(p.defPlatform) ? p.defPlatform : p.platforms[0]), addons }); }
   // a code that was refused for this cart (wrong size, wrong plan) and is still in the box is tried again when the cart changes
   retryCode() { const st = this.state; const v = this._refused; if (v && !st.promo && (st.promoInput || '').trim() === v) this.setState({ promo: v, promoOk: false }); }
@@ -319,7 +324,7 @@ class Component extends DCLogic {
           // a code that was working before this one stays on: a mistyped code never removes a discount the trader already had
           const wasGood = this._good && st.promo.trim().toUpperCase() === this._good.trim().toUpperCase(); if (wasGood) this._good = ''; const keep = wasGood ? '' : (this._good || '');
           const cartOnly = /does not apply|not for this|only for|plan|size|account/i.test(String(e.message || '')) && !/first purchase|not valid|expired|used/i.test(String(e.message || ''));
-          this._promoErr = st.promoAuto && !used && cartOnly ? `${st.promo.toUpperCase()} does not apply to this cart. It is applied again when you pick an account it covers.` : e.message; this._refused = st.promo; this.setState({ promo: keep, promoOk: !!keep, promoMsg: this._promoErr }); this.reprice(); } else this.setState({ priceErr: '' }); }
+          this._promoErr = st.promoAuto && !used && cartOnly ? `${st.promo.toUpperCase()} does not apply to this cart. It is applied again when you pick an account it covers.` : e.message; this._refused = st.promo; this.setState({ promo: keep, promoOk: !!keep, promoMsg: this._promoErr }); this.reprice(); } else { this.setState({ priceErr: 'We could not work out the price right now. Please try again in a moment.' }); clearTimeout(this._rt); this._rt = setTimeout(() => this.reprice(), 8000); } }
     }, 120);
   }
   renderVals() {
@@ -328,7 +333,7 @@ class Component extends DCLogic {
     const mt = (window.FSPAY && FSPAY.cfg && FSPAY.cfg.maint) || '';
     const on = { bg: '#13202E', bd: '#7CC4FF', sub: '#D4CFCD', fg: '#F4F2F1', ring: '6px solid #7CC4FF' };
     const off = { bg: '#111113', bd: '#26262A', sub: '#9C9693', fg: '#D4CFCD', ring: '1.5px solid #3A3A40' };
-    const empty = { showBundles: false, noBundles: false, noBundlesTxt: '', bundleSub: '', bundleLead: '', bundleCls: 'fs-g3', bundleCols: 'repeat(3, minmax(0, 1fr))', hasAddons: false, leadText: 'Pick an account, a size and your platform.', hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], platforms: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: '1', ctaOff: 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
+    const empty = { showBundles: false, noBundles: false, noBundlesTxt: '', bundleSub: '', bundleLead: '', bundleCls: 'fs-g3', bundleCols: 'repeat(3, minmax(0, 1fr))', hasAddons: false, leadText: st.catErr ? 'We could not load the plans. Check your connection and try again.' : 'Pick an account, a size and your platform.', catErr: !!st.catErr, retryCat: () => this.retryCat(), hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], platforms: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: st.catErr ? 'Unavailable' : 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: st.catErr ? '.45' : '1', ctaOff: st.catErr ? 'true' : 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
     if (!cat) return empty;
     const cur = st.cart.find((c) => c.id === st.active) || st.cart[0];
     const P = (id) => cat.plans.find((p) => p.id === id);
@@ -418,7 +423,7 @@ class Component extends DCLogic {
     const act = actL.length ? ' ' + actL.map((x) => 'The ' + K(x.z.size) + ' ' + x.p.short + ' account has a one-time activation fee of ' + M(x.z.activation) + ' when it passes.').filter((v, i, a) => a.indexOf(v) === i).join(' ') : '';
     const next = st.me ? '/checkout/payment' : '/checkout/payment';
     return {
-      leadText: 'Pick an account, a size and your platform. ' + (isI ? 'The ' + pc.name + ' is funded from day one: reach the profit goal, then request a payout.' : 'Pass the evaluation to get a funded account.'),
+      catErr: false, retryCat: () => {}, leadText: 'Pick an account, a size and your platform. ' + (isI ? 'The ' + pc.name + ' is funded from day one: reach the profit goal, then request a payout.' : 'Pass the evaluation to get a funded account.'),
       // bundles and add-ons are for evaluations: the Instant Plan has neither
       showBundles: pc.kind !== 'funded' && bundles.length > 0, noBundles: pc.kind === 'funded' && bundles.length > 0, noBundlesTxt: 'Bundle savings are for ' + cat.plans.filter((p) => p.kind !== 'funded').map((p) => p.short).join(' and ') + ' evaluations. Free packs still come with multi-account orders.', hasAddons: addons.length > 0,
       bundleSub: LAD ? 'Stacks With Your Code' : 'Buy More, Pay Less', bundleLead: LAD ? `Each extra ${(P(cur.plan) || {}).short || ''} account costs less. Any sizes count.${cat.maxDiscountPct ? ` Up to ${cat.maxDiscountPct}% off in total.` : ''}`.replace('  ', ' ') : '', bundleCls: LAD && ladTiles.length > 3 ? 'fs-g4l' : 'fs-g3', bundleCols: LAD && ladTiles.length > 3 ? 'repeat(' + ladTiles.length + ', minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
