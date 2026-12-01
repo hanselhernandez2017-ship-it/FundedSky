@@ -4365,7 +4365,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <a class="bl2-feat" href="{{ bg.homeFeat.href }}"><span class="im"><sc-if value="{{ bg.homeFeat.hasImg }}" hint-placeholder-val="{{ true }}"><img src="{{ bg.homeFeat.img }}" alt="" width="800" height="450" loading="lazy" decoding="async"></sc-if><sc-if value="{{ bg.homeFeat.ovOn }}" hint-placeholder-val="{{ true }}"><span class="ov"><b>{{ bg.homeFeat.cat }}</b></span></sc-if></span>
 <span class="mt"><i>{{ bg.homeFeat.cat }}</i>{{ bg.homeFeat.date }}</span><b class="tt">{{ bg.homeFeat.title }}</b><span class="ds">{{ bg.homeFeat.summary }}</span></a></div>
 <div class="bl2-col"><span class="bl2-k">Latest</span>
-<div class="bl2-list"><sc-for list="{{ bg.homeRest }}" as="b" hint-placeholder-count="2"><a class="bl2-row" href="{{ b.href }}"><span class="mt"><i>{{ b.cat }}</i>{{ b.date }}</span><b>{{ b.title }}</b></a></sc-for></div></div>
+<div class="bl2-list"><sc-for list="{{ bg.homeRest }}" as="b" hint-placeholder-count="4"><a class="bl2-row" href="{{ b.href }}"><span class="mt"><i>{{ b.cat }}</i>{{ b.date }}</span><b>{{ b.title }}</b></a></sc-for></div></div>
 </div>
 </div>
 </section></sc-if>

@@ -78,7 +78,7 @@ function startBoard(root) {
     if (D.error) return `${ph('Blog Posts', esc(D.error))}`;
     const L = filtered(); const pub = D.posts.filter((p) => p.status === 'published');
     const acts = `<a class="pill" href="${SITE}/blog" target="_blank" rel="noopener">View the Blog ↗</a>${CAN ? '<button class="pill pri" data-act="newPost">New Post</button>' : ''}`;
-    return `${ph('Blog Posts', `Articles on the website at <span class="mono">/blog</span>. Published posts show on the blog, in search results and (the three newest) on the home page. Drafts are only visible here.`, acts)}${roleNote()}
+    return `${ph('Blog Posts', `Articles on the website at <span class="mono">/blog</span>. Published posts show on the blog, in search results and (the five newest) on the home page. Drafts are only visible here.`, acts)}${roleNote()}
       <div class="card m0"><div class="ch lgf bgf"><input type="search" class="bgq" placeholder="Search Posts" aria-label="Search posts" value="${esc(S.q)}" data-live="q" data-key="bgq">
         ${seg('fst', [['all', 'All ' + D.posts.length], ['published', 'Published ' + pub.length], ['draft', 'Drafts ' + (D.posts.length - pub.length)]])}
         ${sel('fcat', [['all', 'All Categories']].concat(D.cats.map((c) => [c, c])), S.fcat, 'Filter by category', 190)}</div>

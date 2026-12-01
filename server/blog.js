@@ -395,8 +395,8 @@ async function postData(slug, staff) {
   const same = others.filter((x) => x.category === r.category); const more = same.length >= 3 ? same.slice(0, 4) : same.concat(others.filter((x) => x.category !== r.category)).slice(0, 4);
   return { kind: 'post', moreH: same.length >= 3 ? 'More in ' + r.category : 'Latest Articles', more: more.map(card), has: rows.length > 0, draft, cats: C.filter((c) => c.n > 0), post: Object.assign(card(r), { html: draft ? render(r.body) : htmlOf(r), toc: tocOf(draft ? render(r.body) : htmlOf(r)), author: r.author || AUTHOR, updated: r.updated_at && r.published_at && new Date(r.updated_at) - new Date(r.published_at) > 864e5 ? dateTxt(r.updated_at) : '', updatedIso: new Date(r.updated_at).toISOString(), seoTitle: r.seo_title, seoDesc: r.seo_description, share: shareImg(r) }), related };
 }
-// For the home page: are there posts at all, and the three newest
-async function homeData() { const rows = await published(); return { has: rows.length > 0, latest: rows.slice(0, 3).map(card) }; }
+// For the home page: are there posts at all, and the five newest (one featured, four in the list, as the original design)
+async function homeData() { const rows = await published(); return { has: rows.length > 0, latest: rows.slice(0, 5).map(card) }; }
 // For the sitemap: the blog, its categories with posts, and every published post
 async function sitemap() { const rows = await published(); if (!rows.length) return []; const C = await catList(rows);
   return [{ path: '/blog', mod: rows[0].updated_at }].concat(C.filter((c) => c.n).map((c) => ({ path: c.href, mod: rows.find((r) => r.category === c.name).updated_at })), rows.map((r) => ({ path: '/blog/' + r.slug, mod: r.updated_at }))); }
