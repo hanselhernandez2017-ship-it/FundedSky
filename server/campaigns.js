@@ -130,8 +130,8 @@ async function counts() { await require('./maillist').init(); const out = {}; fo
 
 // ---------- the email ----------
 const paras = (t) => String(t || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
-// The campaign as an email design for mail.render (the Night sale layout: the promo's percent, the offer block as a coupon with the
-// promo's dates), the intro as paragraphs, the button, small print
+// The campaign as an email design for mail.render (the sale layout: the promo's percent as a large "35% Off", the offer block with
+// the code and the promo's dates), the intro as paragraphs, the button, small print
 function design(c) {
   const b = c.body || {}; const o = b.offer || {}; const cta = b.cta || {};
   return { id: 'campaign', mk: 1, ld: 1, flow: 'marketing', fr: 'hello', s: c.subject || '', p: c.preheader || '', e: c.promo ? '{sale_name}' : 'News', h: b.headline || '', b: paras(b.intro),

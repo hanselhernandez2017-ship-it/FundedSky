@@ -1243,12 +1243,11 @@ function router(h) {
     // announce: the emails staff can send to traders from the board (Send to Traders), with the audiences and platforms to pick from
     const plats = (await db.all('SELECT DISTINCT platform FROM accounts WHERE platform IS NOT NULL ORDER BY 1')).map((x) => x.platform);
     return { defs: Object.assign({}, M.boardDefs(), { SAMPLE_FOR: SF }), byDay, logs, sample: await M.sample(null, req.user), announce: { keys: M.ANNOUNCE, audiences: M.AUDIENCES, platforms: plats, can: can(req.user, 'support', 'risk') } }; }));
-  // The board's preview: the exact HTML the server sends (server/mail.js render), with sample values and any unsaved edits.
-  // dark: true shows it as a dark-mode mail app does (mail.asDark), for staff only.
+  // The board's preview: the exact HTML the server sends (server/mail.js render), with sample values and any unsaved edits
   r.post('/emails/preview', h(async (req) => { need(req.user, 'support'); const M = require('./mail'); const key = String(req.body.key || ''); const C = await M.cfg(); const base = M.tplOf(C, key); if (!base) bad('Unknown email');
     const d0 = req.body.draft && typeof req.body.draft === 'object' ? req.body.draft : {}; const d = {}; ['n', 'w', 'fr', 'mk', 's', 'p', 'e', 'h', 'a', 'b', 'cta', 'n2'].forEach((k) => { if (d0[k] !== undefined) d[k] = d0[k]; });
     const e = Object.assign({}, base, d, { id: base.id, flow: base.flow }); const vars = Object.assign(await M.sample(key, req.user), { url: require('./auth').BASE() + '/app', unsub: '#', prefs: '#' });
-    const html = M.render(e, vars, C.brand); return { html: req.body.dark === true ? M.asDark(html) : html }; }));
+    return { html: M.render(e, vars, C.brand) }; }));
   // Send to Traders: an announcement email (outage, holiday hours, platform change) to an audience. preview: true only counts and
   // shows the subject. The send runs in the background (one gated send per trader); its start and its result are in the audit log.
   // The same announcement twice within 10 minutes (a double click, a second tab) is refused.

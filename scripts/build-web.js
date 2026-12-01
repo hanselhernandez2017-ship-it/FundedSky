@@ -8,9 +8,10 @@ fs.mkdirSync(path.join(DIST, 'static'), { recursive: true }); fs.mkdirSync(path.
 fs.copyFileSync(require.resolve('morphdom/dist/morphdom-umd.min.js'), path.join(DIST, 'static', 'morphdom.js'));
 fs.copyFileSync(path.join(RT, 'dc.js'), path.join(DIST, 'static', 'dc.js'));
 for (const f of fs.readdirSync(RT)) if (/\.(js|css|svg|png|ico|woff2)$/.test(f) && f !== 'dc.js') fs.copyFileSync(path.join(RT, f), path.join(DIST, 'static', f));
-// the old email header images (web/runtime/mail). New emails no longer use them, but emails already sent load them from
-// /static/mail/, so they stay served.
-fs.mkdirSync(path.join(DIST, 'static', 'mail'), { recursive: true }); for (const f of fs.readdirSync(path.join(RT, 'mail'))) if (/\.jpg$/.test(f)) fs.copyFileSync(path.join(RT, 'mail', f), path.join(DIST, 'static', 'mail', f));
+// the email images (web/runtime/mail, served from /static/mail/): the icons of the current design in e/ (tools/mail/icons.py),
+// and the old header images, which emails already sent still load. Each folder one level deep, .jpg and .png only.
+for (const sub of ['', 'e']) { const src = path.join(RT, 'mail', sub); const dst = path.join(DIST, 'static', 'mail', sub); if (!fs.existsSync(src)) continue;
+  fs.mkdirSync(dst, { recursive: true }); for (const f of fs.readdirSync(src)) if (/\.(jpg|png)$/.test(f)) fs.copyFileSync(path.join(src, f), path.join(dst, f)); }
 // the home page's product screenshots (web/runtime/lp, a dark and a light version of each)
 fs.mkdirSync(path.join(DIST, 'static', 'lp2'), { recursive: true }); for (const f of fs.readdirSync(path.join(RT, 'lp2'))) if (/\.(webp|mp4)$/.test(f)) fs.copyFileSync(path.join(RT, 'lp2', f), path.join(DIST, 'static', 'lp2', f));
 fs.mkdirSync(path.join(DIST, 'static', 'lp'), { recursive: true }); for (const f of fs.readdirSync(path.join(RT, 'lp'))) if (/\.webp$/.test(f)) fs.copyFileSync(path.join(RT, 'lp', f), path.join(DIST, 'static', 'lp', f));

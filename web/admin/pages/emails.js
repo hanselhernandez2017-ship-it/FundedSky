@@ -114,7 +114,7 @@ function startEmails(root) {
   const flowStats = (f) => { const es = emailsIn(f); const sent = es.reduce((a, e) => a + e.sent, 0); const w = (k) => sent ? Math.round(es.reduce((a, e) => a + e.sent * e[k], 0) / sent) : 0; return { sent, open: w('open'), click: w('click') }; };
 
   const S = {
-    view: 'flow', flow: 'signup', sel: 'welcome', open: { signup: true }, tab: 'preview', dev: 'desktop', dark: false, full: false, panel: false,
+    view: 'flow', flow: 'signup', sel: 'welcome', open: { signup: true }, tab: 'preview', dev: 'desktop', full: false, panel: false,
     edit: null, who: { q: '', f: 'all', row: -1 }, range: 30, toast: '',
     logs: { status: 'all', q: '', em: 'all', row: null },
     rules: Object.assign({ quiet: true, qFrom: '21:00', qTo: '08:00', capDay: '1', capWeek: '3', pauseMk: false, noMkAfterBreach: true, test: false, testTo: (BO.me || {}).email || '', failover: true }, F.st('emails.rules', {})),
@@ -133,12 +133,11 @@ function startEmails(root) {
   // The preview is the exact email the server sends (POST /emails/preview renders it with server/mail.js), drawn in a frame.
   // Each version (the email plus any unsaved edits) is fetched once and kept, so redraws while editing stay instant.
   const PV = {}; const PVT = {};
-  // Only support and admins can render previews (the server refuses others), so other roles get a note instead of a refused call.
-  // dark: the email as a dark-mode mail app shows it (the Dark switch on the Preview tab and the full size view).
-  function emailHtml(e, dev, dark) { CUR = e.id; const id = e.id || 'welcome';
+  // Only support and admins can render previews (the server refuses others), so other roles get a note instead of a refused call
+  function emailHtml(e, dev) { CUR = e.id; const id = e.id || 'welcome';
     if (!F.can('support')) return '<div class="em-ld">Only support and admins can preview emails.</div>';
-    const d = {}; EDITF.forEach((k) => { if (e[k] !== undefined) d[k] = e[k]; }); const k = id + '|' + (dark ? 'dark|' : '') + JSON.stringify(d); const h = PV[k];
-    if (h === undefined) { PV[k] = null; clearTimeout(PVT[id]); if (PVT[id + '#k'] && PV[PVT[id + '#k']] === null) delete PV[PVT[id + '#k']]; PVT[id + '#k'] = k; PVT[id] = setTimeout(() => F.api('/emails/preview', { key: id, draft: d, dark: !!dark }).then((r) => { PV[k] = r.html; render(); }).catch(() => { PV[k] = ''; render(); }), 200); }
+    const d = {}; EDITF.forEach((k) => { if (e[k] !== undefined) d[k] = e[k]; }); const k = id + '|' + JSON.stringify(d); const h = PV[k];
+    if (h === undefined) { PV[k] = null; clearTimeout(PVT[id]); if (PVT[id + '#k'] && PV[PVT[id + '#k']] === null) delete PV[PVT[id + '#k']]; PVT[id + '#k'] = k; PVT[id] = setTimeout(() => F.api('/emails/preview', { key: id, draft: d }).then((r) => { PV[k] = r.html; render(); }).catch(() => { PV[k] = ''; render(); }), 200); }
     if (h === '') return '<div class="em-ld">The preview could not load. Try again in a moment.</div>';
     if (!h) return '<div class="em-ld">Loading preview…</div>';
     return `<iframe class="em-fr ${dev === 'phone' ? 'ph' : ''}" title="Email preview" scrolling="no" srcdoc="${esc(h)}"></iframe>`;
@@ -193,14 +192,12 @@ function startEmails(root) {
       <div class="ep-b">${body}</div>`;
   }
   const sender = (e) => SENDERS[e.fr] || SENDERS.hello;
-  // Light or Dark: how the email looks in a mail app set to light or dark mode (milestones, offers and competitions are always dark)
-  const themeSeg = () => `<div class="seg" role="group" aria-label="Preview theme"><button class="${S.dark ? '' : 'on'}" data-act="theme" data-k="light" aria-pressed="${!S.dark}">Light</button><button class="${S.dark ? 'on' : ''}" data-act="theme" data-k="dark" aria-pressed="${S.dark}">Dark</button></div>`;
   function inbox(d) { CUR = d.id; const s = sender(d); return `<div class="inbox"><div><span>From</span><b>${esc(s[0])} <em>&lt;${esc(s[1])}&gt;</em></b></div><div><span>Subject</span><b>${fe(d.s)}</b></div><div><span>Preview Text</span><b class="mu">${fe(d.p)}</b></div></div>`; }
   function tPreview(e) {
     const d = draftOf(e);
-    return `<div class="pvact"><button class="pill" data-act="test">Send Me a Test</button>${AN.keys[e.id] ? `<button class="pill" data-act="announce" ${AN.can ? '' : 'disabled title="Only Support, Risk and admins can send this to traders"'}>Send to Traders</button>` : ''}<button class="pill" data-act="full">Open Full Size</button><div class="seg" role="group" aria-label="Preview size"><button class="${S.dev === 'desktop' ? 'on' : ''}" data-act="dev" data-k="desktop">Desktop</button><button class="${S.dev === 'phone' ? 'on' : ''}" data-act="dev" data-k="phone">Phone</button></div>${themeSeg()}</div>
+    return `<div class="pvact"><button class="pill" data-act="test">Send Me a Test</button>${AN.keys[e.id] ? `<button class="pill" data-act="announce" ${AN.can ? '' : 'disabled title="Only Support, Risk and admins can send this to traders"'}>Send to Traders</button>` : ''}<button class="pill" data-act="full">Open Full Size</button><div class="seg" role="group" aria-label="Preview size"><button class="${S.dev === 'desktop' ? 'on' : ''}" data-act="dev" data-k="desktop">Desktop</button><button class="${S.dev === 'phone' ? 'on' : ''}" data-act="dev" data-k="phone">Phone</button></div></div>
       ${d !== e ? '<div class="unsaved">Showing unsaved changes from Edit.</div>' : ''}
-      ${inbox(d)}<div class="pvw ${S.dev}">${emailHtml(d, S.dev, S.dark)}</div>`;
+      ${inbox(d)}<div class="pvw ${S.dev}">${emailHtml(d, S.dev)}</div>`;
   }
   function tNumbers(e) {
     const X = statFor(e, S.range); const sent = X.sent; const del = Math.round(sent * (1 - X.bounce / 100));
@@ -495,7 +492,7 @@ function startEmails(root) {
   }
   function fullModal() {
     if (!S.full) return ''; const d = draftOf(cur());
-    return `<div class="mdl-bg" data-act="closeFull"></div><div class="mdl" role="dialog" aria-label="Full size preview"><div class="mdl-h"><b>${esc(d.n)}</b><div class="seg">${[['desktop', 'Desktop'], ['phone', 'Phone']].map(([k, l]) => `<button class="${S.dev === k ? 'on' : ''}" data-act="dev" data-k="${k}">${l}</button>`).join('')}</div>${themeSeg()}<button class="ic" data-act="closeFull" aria-label="Close">✕</button></div><div class="mdl-b">${inbox(d)}<div class="pvw ${S.dev} big">${emailHtml(d, S.dev, S.dark)}</div></div></div>`;
+    return `<div class="mdl-bg" data-act="closeFull"></div><div class="mdl" role="dialog" aria-label="Full size preview"><div class="mdl-h"><b>${esc(d.n)}</b><div class="seg">${[['desktop', 'Desktop'], ['phone', 'Phone']].map(([k, l]) => `<button class="${S.dev === k ? 'on' : ''}" data-act="dev" data-k="${k}">${l}</button>`).join('')}</div><button class="ic" data-act="closeFull" aria-label="Close">✕</button></div><div class="mdl-b">${inbox(d)}<div class="pvw ${S.dev} big">${emailHtml(d, S.dev)}</div></div></div>`;
   }
 
   // ---------- render ----------
@@ -536,7 +533,6 @@ function startEmails(root) {
       case 'emOn': { const x = E[id]; x.on = !x.on; if (x.draft && x.on) x.draft = false; saveState(); toast(`${x.n} ${x.on ? 'turned on' : 'turned off'}`); return; }
       case 'flowOn': { const f = FLOWS.find((x) => x.id === id); f.paused = !f.paused; saveState(); toast(f.paused ? `${f.name} paused. Always-on emails still send.` : `${f.name} is on.`); return; }
       case 'dev': S.dev = k; break;
-      case 'theme': S.dark = k === 'dark'; break;
       case 'announce': annSend(e); return;
       case 'test': { const d = S.edit && S.edit.id === e.id ? S.edit.f : null; F.api('/emails/test', { key: e.id, draft: d ? Object.fromEntries(EDITF.map((k2) => [k2, d[k2]])) : null }).then((r2) => toast(`Test of "${e.n}" sent to ${r2.to}`)).catch((x) => toast(x.message)); return; }
       case 'full': S.full = true; break;

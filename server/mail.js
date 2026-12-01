@@ -28,15 +28,15 @@ function tplOf(C, key) {
   e.flow = flow.id; e.on = e.req || ((st.on || {})[key] !== false && !(st.paused || {})[flow.id]);
   return e;
 }
-// ---------- email design: "C · Mood" ----------
-// Every email belongs to a family, and the family picks the surface, so the kind of email is clear at a glance in the inbox:
-//   Paper  (receipts, account updates, security): a light card that follows the reader's light or dark mode.
-//   Signal (alerts): a light card whose top is a status panel in the level's tint (sky heads-up, amber warning, red decision),
-//          with a limit meter where the send passes the numbers (dailywarn, ddwarn, consistency). No numbers, no meter.
-//   Night  (milestones, offers and news, competitions, the sale and scheduled campaigns): always dark, the night sky hero.
-// Built as inline-styled tables, 600px wide. Outlook (Word) gets a fixed 600px ghost table and flat colours: the Night hero is
-// flat #0A1426 where gradients are ignored. Staff-written messages (plainHtml) and custom templates are Account Updates (Offers when
-// marked marketing).
+// ---------- email design: "E · Minimal" ----------
+// White and centred, light only: the logo, one thin line icon for the kind of email, a large light headline, a short paragraph and
+// one near-black button. Details a trader needs (amounts, account IDs, dates, steps, limits) follow quietly under the paragraph, and
+// receipts keep their rows. There are no dark colours or dark-mode styles: mail apps that darken email do it themselves.
+// Every email belongs to a family; the family picks the icon and the highlight colour of the headline's second line:
+//   receipts, updates, security, offers (and the sale and scheduled campaigns), competitions: brand blue; milestones: green;
+//   alerts: by level, a heads-up blue, a warning amber, an account decision red (a callout on any other email tints it the same way).
+// Built as inline-styled tables, 600px wide; Outlook (Word) gets a fixed 600px ghost table. Staff-written messages (plainHtml) and
+// custom templates are Account Updates (Offers when marked marketing).
 const FAMILIES = {
   receipts: ['order', 'refund', 'resetdone', 'actfee', 'renewsoon', 'renewok', 'subcancel', 'cardexp', 'cardfail', 'renewfail1', 'renewfail2', 'renewpause', 'payreq', 'payok', 'payretry', 'payfail', 'risesetup', 'taxform', 'commission', 'affstatement', 'affpaid'],
   updates: ['welcome', 'ready', 'firstday', 'halfway', 'target', 'inactive1', 'agreement', 'kyc', 'kycmore', 'kycok', 'holiday', 'platswitch', 'maint', 'ticket', 'reply', 'closed', 'notice', 'appeal', 'appealdec', 'affapplied', 'unlocked', 'reinstated'],
@@ -50,167 +50,154 @@ const FAMILY_OF = {}; Object.keys(FAMILIES).forEach((fam) => FAMILIES[fam].forEa
 const familyOf = (e) => FAMILY_OF[e.id] || (e.mk ? 'offers' : 'updates');
 // Alerts come in three levels, so a heads-up never looks like a closed account
 const ALERT_LEVEL = { news: 'info', outage: 'info', review: 'info', dailywarn: 'warn', ddwarn: 'warn', consistency: 'warn', inactive2: 'warn', strategy: 'warn', payhold: 'warn', paydeny: 'warn', kycno: 'closed', breach: 'closed', fbreach: 'closed', acctclosed: 'closed', suspended: 'closed', banned: 'closed' };
-const surfaceOf = (fam) => (fam === 'alerts' ? 'signal' : ['milestones', 'offers', 'competitions'].includes(fam) ? 'night' : 'paper');
-// Design-system colours (docs/areas/design-system.md). skyTx: the light-theme blue for small text (#1C84DE is too faint on white).
-const ML = { bg: '#F4F5F7', p1: '#FFFFFF', ln: '#E1E4E9', ln2: '#ECEEF2', tx: '#101216', t2: '#2B2E34', mu: '#5E636C', sky: '#1C84DE', skyTx: '#1565AD', ok: '#0A7449', no: '#BF2A3B', wa: '#8F5E00',
-  skyt: '#E6F2FB', skytLn: '#C9E1F5', wat: '#FFF7EA', watLn: '#F2D9A9', not: '#FDF0F1', notLn: '#F3C4CA', panel: '#F7F8FA' };
-const MD = { bg: '#08080A', p1: '#111113', p2: '#18181A', ln: '#26262A', tx: '#F4F2F1', t2: '#D4CFCD', mu: '#9C9693', sky: '#7CC4FF', skyTx: '#7CC4FF', ok: '#5FD39B', no: '#F2777F', wa: '#F2C46D',
-  skyt: '#0E1A26', skytLn: '#1F3A55', wat: '#1E1A12', watLn: '#5C4A22', not: '#211315', notLn: '#5E2A31' };
-// Competition medals: the trophy metals of the trader app (web/src/tr_art.js CUPS; cert.js uses the same tones by place).
-// Gold only ever appears here, for 1st place.
-const METAL = { gold: ['#FFF4CC', '#F5C04E', '#B9780F', '#5A3A06'], silver: ['#FFFFFF', '#CDD3DE', '#8790A2', '#2E333E'], bronze: ['#FBE1C8', '#D99560', '#93522A', '#40200C'] };
-const metalOf = (place) => METAL[{ 1: 'gold', 2: 'silver', 3: 'bronze' }[parseInt(place, 10)]] || null;
-const FONT = "font-family:'Mona Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
-const MONO = "font-family:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,'Courier New',monospace";
+// Design-system light colours (docs/areas/design-system.md). skyTx: the blue for text (#1C84DE is too faint on white for text; it
+// is used for icons and bars only). Every text colour here is 4.5:1 or better on white.
+const ML = { tx: '#101216', t2: '#2B2E34', mu: '#5E636C', fa: '#646A73', ln2: '#ECEEF2', sky: '#1C84DE', skyTx: '#1565AD', ok: '#0A7449', no: '#BF2A3B', wa: '#8F5E00' };
+// The icons: web/runtime/mail/e/<name>.png (drawn by tools/mail/icons.py, 96px shown at 48px), served from /static/mail/e/.
+// alt: shown where images are blocked. tone: the headline highlight colour that goes with the icon.
+const ICONS = {
+  receipt: ['Receipt'], update: ['Account update'], milestone: ['Milestone', 'ok'], security: ['Security'], offer: ['Offer'], competition: ['Competition'],
+  'alert-info': ['Heads-up'], 'alert-warn': ['Warning', 'wa'], 'alert-closed': ['Account decision', 'no'],
+  welcome: ['Welcome'], limit: ['Limit warning', 'wa'], payout: ['Payout', 'ok'], certificate: ['Certificate', 'ok'], support: ['Support'],
+  medal: ['Medal'], 'medal-gold': ['Gold medal'], 'medal-silver': ['Silver medal'], 'medal-bronze': ['Bronze medal']
+};
+const FAMILY_ICON = { receipts: 'receipt', updates: 'update', milestones: 'milestone', security: 'security', offers: 'offer', competitions: 'competition' };
+const KEY_ICON = { welcome: 'welcome', dailywarn: 'limit', ddwarn: 'limit', consistency: 'limit', paysent: 'payout', eligible: 'payout', payok: 'payout', payretry: 'payout', affpaid: 'payout', certificate: 'certificate', paycert: 'certificate', ticket: 'support', reply: 'support', closed: 'support' };
+const LEVEL_ICON = { info: 'alert-info', warn: 'alert-warn', closed: 'alert-closed' };
+// Competition medals by place: gold only ever for 1st, silver 2nd, bronze 3rd; 4th and lower (or no place) a plain medal
+const medalOf = (place) => ({ 1: 'medal-gold', 2: 'medal-silver', 3: 'medal-bronze' }[parseInt(place, 10)] || 'medal');
+function iconOf(e, vars, fam) {
+  if (e.ic && Object.prototype.hasOwnProperty.call(ICONS, e.ic)) return e.ic;
+  if (e.id === 'compwin') return medalOf(String(vars.place || '').trim());
+  if (KEY_ICON[e.id]) return KEY_ICON[e.id];
+  if (fam === 'alerts') return LEVEL_ICON[ALERT_LEVEL[e.id] || 'warn'];
+  // a callout (a refused card, a payout that came back) tints any other email by its level
+  if (e.al) return e.al[0] === 'bad' ? 'alert-closed' : 'alert-warn';
+  return FAMILY_ICON[fam] || 'update';
+}
+// System fonts only (no font links)
+const FONT = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const MONO = "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono','Courier New',monospace";
 // Title Case for a merged heading part (a merge value such as {sale_what} arrives lowercase)
 const titleCase = (s) => String(s).replace(/\.$/, '').replace(/(^|[\s(\-])([a-z])(\w*)/g, (m, p, a, b) => (/^(a|an|and|of|the|to|in|on|for|or|at|by)$/.test(a + b) ? m : p + a.toUpperCase() + b)).replace(/^\w/, (c) => c.toUpperCase());
-// money, codes and ids in the facts table use the mono face
+// money, codes and ids in the rows use the mono face
 const isMono = (v) => /^[−\-+]?\$[\d,.]+[KM]?$|^[A-Z]{2,}[0-9]*-[A-Z0-9-]+$|^#?\d[\d,.]*$|·\s*[−\-]\$/.test(String(v).trim());
-// The logo: lowercase wordmark, then the "futures" badge at the same size, #7CC4FF with near-black text in both themes
-const mailLogo = (size, ink, cls) => `<span style="white-space:nowrap"><span class="${cls}" style="${FONT};font-weight:700;font-size:${size}px;line-height:1.2;letter-spacing:-0.045em;color:${ink}">fundedsky</span><span class="x-badge" style="${FONT};display:inline-block;margin-left:6px;background:#7CC4FF;color:#08080A;font-weight:650;font-size:${size}px;line-height:1.1;letter-spacing:-0.03em;padding:.08em .28em .14em;border-radius:.26em;vertical-align:baseline">futures</span></span>`;
-// A button whose cell carries the colour, so it still shows where link padding is ignored (Outlook)
-const mailButton = (label, url, bg, fg, cls, tcls) => `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 4px"><tr><td class="${cls}" bgcolor="${bg}" style="border-radius:6px;background:${bg}"><a href="${esc(url)}" class="${tcls}" style="${FONT};display:inline-block;padding:0 24px;line-height:48px;font-size:15px;font-weight:650;color:${fg};text-decoration:none;border-radius:6px">${esc(label)}</a></td></tr></table>`;
-// A meter (limit used): pct 0-100, a left caption (stressed) and a right caption, in the alert level's colour
-function mailMeter(pct, left, right, LV) {
-  const w = Math.max(2, Math.min(100, pct)).toFixed(0);
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 0"><tr><td class="c-trk" bgcolor="#FFFFFF" style="height:10px;font-size:0;line-height:0;border-radius:5px;background:#FFFFFF;border:1px solid ${LV.ln}"><table role="presentation" width="${w}%" cellpadding="0" cellspacing="0"><tr><td class="${LV.mc}" bgcolor="${LV.fg}" style="height:10px;font-size:0;line-height:0;border-radius:5px;background:${LV.fg}">&nbsp;</td></tr></table></td></tr></table>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 0"><tr><td class="x-ink" style="${FONT};font-size:13px;font-weight:650;color:${ML.tx}">${esc(left)}</td><td align="right" class="x-mu" style="${FONT};font-size:13px;color:${ML.mu}">${esc(right)}</td></tr></table>`;
+// The logo: lowercase wordmark, then the "futures" badge at the same size, #7CC4FF with near-black text
+const mailLogo = (size, ink) => `<span style="white-space:nowrap"><span style="${FONT};font-weight:700;font-size:${size}px;line-height:1.2;letter-spacing:-0.045em;color:${ink}">fundedsky</span><span class="e-badge" style="${FONT};display:inline-block;margin-left:6px;background:#7CC4FF;color:#08080A;font-weight:650;font-size:${size}px;line-height:1.1;letter-spacing:-0.03em;padding:.08em .28em .14em;border-radius:.26em;vertical-align:baseline">futures</span></span>`;
+// The button: near-black, centred; the cell carries the colour so it still shows where link padding is ignored (Outlook)
+const mailButton = (label, url) => `<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto"><tr><td bgcolor="${ML.tx}" style="border-radius:6px;background:${ML.tx}"><a href="${esc(url)}" style="${FONT};display:inline-block;padding:0 26px;line-height:48px;font-size:15px;font-weight:650;color:#FFFFFF;text-decoration:none;border-radius:6px">${esc(label)}</a></td></tr></table>`;
+// A thin limit bar (pct 0-100) with its caption under it, centred
+function mailMeter(pct, cap, col) {
+  const w = Math.round(Math.max(2, Math.min(100, pct))); const cell = (c, x) => `<td${x}bgcolor="${c}" style="background:${c};height:4px;font-size:0;line-height:0">&nbsp;</td>`;
+  return `<table role="presentation" width="100%" align="center" cellpadding="0" cellspacing="0" style="max-width:300px;margin:0 auto;border-collapse:collapse"><tr>${cell(col, w < 100 ? ` width="${w}%" ` : ' ')}${w < 100 ? cell(ML.ln2, ' ') : ''}</tr></table>
+<div style="margin-top:8px;${FONT};font-size:12.5px;line-height:1.5;font-weight:500;color:${ML.mu}">${esc(cap)}</div>`;
 }
-// The limit meter of an alert, only from numbers the send passed (never made up): today's loss, the drawdown room, the best-day share
-function alertMeter(e, vars, pg) {
+// The limit bar of an alert, only from numbers the send passed (never made up): today's loss, the drawdown room
+function alertMeter(e, vars) {
   const n = (s) => parseFloat(String(s == null ? '' : s).replace(/[^0-9.]/g, ''));
-  if (e.id === 'dailywarn' && n(vars.lost) > 0 && n(vars.limit) > 0) return { pct: n(vars.lost) / n(vars.limit) * 100, left: `${vars.lost} of ${vars.limit} used`, right: vars.left ? `${vars.left} left today` : '' };
-  if (e.id === 'ddwarn' && n(vars.dd_used) > 0 && n(vars.dd_limit) > 0) return { pct: n(vars.dd_used) / n(vars.dd_limit) * 100, left: `${vars.dd_used} of ${vars.dd_limit} drawdown used`, right: vars.left ? `${vars.left} left` : '' };
-  if (pg && pg.has) return { pct: pg.pct, left: pg.cap, right: pg.label };
+  if (e.id === 'dailywarn' && n(vars.lost) > 0 && n(vars.limit) > 0) return { pct: n(vars.lost) / n(vars.limit) * 100, cap: `${vars.lost} of ${vars.limit} used${vars.left ? ` · ${vars.left} left today` : ''}` };
+  if (e.id === 'ddwarn' && n(vars.dd_used) > 0 && n(vars.dd_limit) > 0) return { pct: n(vars.dd_used) / n(vars.dd_limit) * 100, cap: `${vars.dd_used} of ${vars.dd_limit} drawdown used${vars.left ? ` · ${vars.left} left` : ''}` };
   return null;
+}
+// The sale's dates (sale_from, sale_to: fills.saleDates) as one line; '' when the send has none
+function saleWhen(vars, long) {
+  const fr = String(vars.sale_from || '').trim(); const to = String(vars.sale_to || '').trim();
+  return fr && to ? `${long ? 'Sale runs ' : ''}${fr} – ${to}` : to ? `Ends ${to}` : fr ? `Starts ${fr}` : '';
 }
 
 // The email as HTML. e: the template (emaildefs.json, with any board edits; e.id its key), vars: the merge values, brand: the footer
-// settings from cfg(). The same inputs and footer as before: sign-off, links, why they get it (Unsubscribe and Email Preferences on
+// settings from cfg(). The footer is the same on every email: sign-off, links, why they get it (Unsubscribe and Email Preferences on
 // marketing), company line and address, legal line.
 function render(e, vars, brand) {
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : ''));
   const base = require('./auth').BASE();
-  const fam = familyOf(e); const sf = surfaceOf(fam); const night = sf === 'night'; const K = night ? MD : ML;
-  // on Night the colours are fixed; on Paper and Signal the x-* classes switch them in dark-mode mail apps
-  const c = (cls) => (night ? '' : cls);
-  const h = f(e.h).trim(); const a = f(e.a).trim(); const eyebrow = f(e.e).trim();
+  const fam = familyOf(e); const icon = iconOf(e, vars, fam); const tone = ML[ICONS[icon][1] || 'skyTx'];
+  const h = f(e.h).trim(); const a = f(e.a).trim();
   const rows = (e.r || []).map(([k, v]) => [f(k), f(v).trim()]).filter(([, v]) => v);
   const creds = rows.some(([k]) => /^(username|password|server|login)$/i.test(k));
   const ti = rows.findIndex(([k]) => /^total/i.test(k));
   const paras = [].concat(e.b || []).map((p) => f(p).trim()).filter(Boolean);
   // a step whose title fills to nothing is left out (an optional step, like the activation fee)
-  const steps = (e.st || []).map(([t, d]) => [f(t).trim(), f(d)]).filter(([t]) => t);
-  const pg = e.pg ? { has: true, label: f(e.pg[0]), cap: f(e.pg[3]), pct: Math.max(0, Math.min(100, (+f(e.pg[1]) || 0) / (+f(e.pg[2]) || 1) * 100)) } : null;
+  const steps = (e.st || []).map(([t, d]) => [f(t).trim(), f(d).trim()]).filter(([t]) => t);
+  const pg = e.pg ? { label: f(e.pg[0]), cap: f(e.pg[3]), pct: Math.max(0, Math.min(100, (+f(e.pg[1]) || 0) / (+f(e.pg[2]) || 1) * 100)) } : null;
   const url = vars.url || '';
   const support = brand.support && !/^\[/.test(brand.support) ? brand.support : 'support@fundedsky.com';
   // e.ld (campaigns): only https links to fundedsky.com and its subdomains become links; any other address stays plain text
-  const linkify = (s) => esc(s).replace(/\n/g, '<br>').replace(/https?:\/\/(?:[^\s<&"]|&amp;)*[^\s<&".,)]/g, (u) => (e.ld && !/^https:\/\/([a-z0-9-]+\.)*fundedsky\.com([/?#]|$)/i.test(u) ? u : `<a href="${u}" class="${night ? 'c-n' : 'x-acc'}" style="color:${K.skyTx};text-decoration:underline">${u}</a>`));
-  const para = (t) => `<p class="${c('x-soft')}" style="margin:0 0 16px;${FONT};font-size:15.5px;line-height:1.65;color:${K.t2}">${linkify(t)}</p>`;
-  // the logo and the label share one row; the gap between them is small so the row fits 375px even where media queries are ignored
-  const logoRow = (label, labCol, labCls) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="x-pad x-logo" style="padding:24px 0 0 40px">${night ? mailLogo(18, MD.tx, 'c-n') : mailLogo(18, ML.tx, 'x-ink')}</td><td class="x-pad x-lab" align="right" style="padding:24px 40px 0 12px;${FONT};font-size:13px;font-weight:600"><span class="${labCls}" style="color:${labCol}">${esc(label)}</span></td></tr></table>`;
+  const linkify = (s) => esc(s).replace(/\n/g, '<br>').replace(/https?:\/\/(?:[^\s<&"]|&amp;)*[^\s<&".,)]/g, (u) => (e.ld && !/^https:\/\/([a-z0-9-]+\.)*fundedsky\.com([/?#]|$)/i.test(u) ? u : `<a href="${u}" style="color:${ML.skyTx};font-weight:600;text-decoration:underline">${u}</a>`));
+  // staff-written messages (e.left) read as a letter, left-aligned under the centred headline
+  const para = (t, i, all) => `<p style="margin:0 auto ${i < all.length - 1 ? 16 : 0}px;max-width:440px;${FONT};font-size:16px;line-height:1.65;color:${ML.mu};text-align:${e.left ? 'left' : 'center'}">${linkify(t)}</p>`;
 
-  // ---- the top of the card ----
-  let top = ''; let usedPg = false;
-  if (sf === 'paper') {
-    const hi = fam === 'updates' ? [ML.sky, 'x-sky'] : [ML.tx, 'x-ink'];
-    top = `<tr><td>${logoRow(fam === 'security' ? 'Security' : eyebrow, ML.mu, 'x-mu')}</td></tr>
-<tr><td class="x-pad" style="padding:30px 40px 0"><h1 class="x-ink c-h1" style="margin:0 0 14px;${FONT};font-size:${fam === 'security' ? 24 : 30}px;line-height:1.15;font-weight:650;letter-spacing:-0.025em;color:${ML.tx}">${esc(h)}${a ? ` <span class="${hi[1]}" style="color:${hi[0]}">${esc(a)}</span>` : ''}</h1></td></tr>`;
-  } else if (sf === 'signal') {
-    const lvl = ALERT_LEVEL[e.id] || 'warn';
-    const LV = { info: { name: 'Heads-Up', bg: ML.skyt, ln: ML.skytLn, fg: ML.skyTx, bc: 'x-skyt', tc: 'x-acc', mc: 'c-mi' }, warn: { name: 'Warning', bg: ML.wat, ln: ML.watLn, fg: ML.wa, bc: 'x-wat', tc: 'x-wa', mc: 'c-mw' }, closed: { name: 'Account Decision', bg: ML.not, ln: ML.notLn, fg: ML.no, bc: 'x-not', tc: 'x-no', mc: 'c-mn' } }[lvl];
-    const mt = alertMeter(e, vars, pg); if (mt && pg && mt.left === pg.cap) usedPg = true;
-    top = `<tr><td class="${LV.bc}" bgcolor="${LV.bg}" style="background:${LV.bg};border-bottom:1px solid ${LV.ln};border-radius:15px 15px 0 0">${logoRow(eyebrow || 'Risk Alert', ML.mu, 'x-mu')}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="x-pad" style="padding:26px 40px 28px"><div class="${LV.tc}" style="${FONT};font-size:13px;font-weight:650;color:${LV.fg}"><span class="${LV.mc}" style="display:inline-block;width:8px;height:8px;border-radius:4px;background:${LV.fg};margin-right:8px;vertical-align:1px"></span>${LV.name}</div>
-<h1 class="x-ink c-h1" style="margin:10px 0 0;${FONT};font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-0.025em;color:${ML.tx}">${esc(h)}${a ? ' ' + esc(a) : ''}</h1>${mt ? mailMeter(mt.pct, mt.left, mt.right, LV) : ''}</td></tr></table></td></tr>`;
+  // ---- the headline ----
+  // the sale layout (a large light "35% Off") when the heading leads with {pct} (the sale, the list welcome) or a campaign's promo has a percent
+  const pct = String(vars.pct || '').trim(); const lead = String(e.h || '').match(/^\s*\{pct\}(%?\s*Off\b)?/i);
+  const bigPct = !pct ? '' : e.id === 'campaign' ? `${pct} Off` : lead ? f(lead[0]).trim().replace(/^(.*?)(\s*Off)?$/i, '$1 Off') : '';
+  let head;
+  if (bigPct) {
+    const sub = e.id === 'campaign' ? h : titleCase(`${f(String(e.h || '').slice(lead[0].length)).trim()} ${a}`.trim());
+    const eyebrow = f(e.e).trim();
+    head = `${eyebrow ? `<div style="margin:28px 0 0;${FONT};font-size:13px;font-weight:500;color:${ML.skyTx}">${esc(eyebrow)}</div>` : ''}<h1 style="margin:${eyebrow ? 10 : 32}px 0 24px;${FONT};font-weight:300;color:${ML.tx};text-align:center;text-wrap:balance"><span class="e-xl" style="display:block;font-size:76px;line-height:1;letter-spacing:-0.045em">${esc(bigPct)}</span>${sub ? `<span class="${sub.length > 34 ? 'e-subs' : 'e-sub'}" style="display:block;margin-top:12px;font-size:${sub.length > 34 ? 24 : 30}px;line-height:1.2;letter-spacing:-0.025em;color:${ML.skyTx}">${esc(sub)}</span>` : ''}</h1>`;
   } else {
-    // Night: the sale layout (a big percent) when the heading leads with {pct} (the sale email) or a campaign's promo has a percent
-    const bigPct = String(vars.pct || '').trim() && (e.id === 'campaign' || /^\s*\{pct\}/.test(String(e.h || ''))) ? String(vars.pct).trim() : '';
-    let hero; let centered = false; let label = eyebrow;
-    if (bigPct) {
-      const line = e.id === 'campaign' ? h : titleCase(`${f(String(e.h || '').replace(/^\s*\{pct\}/, '')).trim()} ${a}`.trim());
-      hero = `<div class="c-xl" style="${FONT};font-size:112px;line-height:.92;font-weight:650;letter-spacing:-0.055em;color:${MD.sky}">${esc(bigPct)}</div>${line ? `<div class="c-h2" style="margin-top:10px;${FONT};font-size:36px;line-height:1.08;font-weight:600;letter-spacing:-0.035em;color:${MD.tx}">${esc(line)}</div>` : ''}`;
-    } else if (fam === 'competitions') {
-      // the place medal only where the send passed a place (compwin); 4th and lower get a plain medal, never a metal
-      const place = String(vars.place || '').trim(); const m = metalOf(place); centered = true; label = 'Competition Result';
-      const medal = !place || e.id !== 'compwin' ? '' : `<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:0 auto 18px"><tr><td align="center"><div style="width:92px;height:92px;line-height:92px;border-radius:46px;background:${m ? m[1] : MD.p2};border:4px solid ${m ? m[0] : MD.sky};text-align:center;${FONT};font-size:30px;font-weight:750;letter-spacing:-0.03em;color:${m ? m[3] : MD.tx}">${esc(place)}</div></td></tr></table>
-<div style="margin-bottom:6px;${FONT};font-size:13px;font-weight:600;color:${MD.mu}">${esc(vars.competition || '')}</div>`;
-      hero = `${medal}<div class="c-h1" style="${FONT};font-size:40px;line-height:1.06;font-weight:600;letter-spacing:-0.035em;color:${MD.tx}">${esc(h)}${a ? ` <span style="color:${MD.sky}">${esc(a)}</span>` : ''}</div>`;
-    } else {
-      const hiC = fam === 'milestones' ? MD.ok : MD.sky;
-      hero = `<div class="c-h1" style="${FONT};font-size:${fam === 'milestones' ? 48 : 40}px;line-height:1.04;font-weight:600;letter-spacing:-0.035em;color:${MD.tx}">${esc(h)}${a ? `<br><span style="color:${hiC}">${esc(fam === 'offers' ? titleCase(a) : a)}</span>` : ''}</div>`;
-    }
-    top = `<tr><td bgcolor="#0A1426" style="background:#0A1426;background-image:radial-gradient(120% 90% at 50% 0%,#14284A 0%,#0A1426 45%,#08080A 100%);border-radius:15px 15px 0 0">${logoRow(label, MD.sky, 'c-n')}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="x-pad"${centered ? ' align="center"' : ''} style="padding:${bigPct ? 34 : 40}px 40px 40px;${centered ? 'text-align:center;' : ''}">${hero}</td></tr></table>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td bgcolor="#7CC4FF" style="height:1px;font-size:0;line-height:0;background:#7CC4FF;background-image:linear-gradient(90deg,#111113 0%,#7CC4FF 50%,#111113 100%)">&nbsp;</td></tr></table></td></tr>`;
+    // the size follows the longest line, so long headings stay a few lines tall
+    const L = Math.max(h.length, a.length); const sz = L <= 24 ? [50, 'e-h1'] : L <= 34 ? [42, 'e-h1m'] : [36, 'e-h1s'];
+    head = `<h1 class="${sz[1]}" style="margin:32px 0 24px;${FONT};font-size:${sz[0]}px;font-weight:300;line-height:1.1;letter-spacing:-0.035em;color:${ML.tx};text-align:center;text-wrap:balance">${esc(h)}${a ? `${h ? '<br>' : ''}<span style="color:${tone}">${esc(a)}</span>` : ''}</h1>`;
   }
 
-  // ---- body modules ----
-  // the callout (warning or problem); on an alert it is the lead statement instead, the status panel already carries the colour
-  const al = !e.al ? '' : fam === 'alerts'
-    ? `<p class="x-ink" style="margin:0 0 16px;${FONT};font-size:16.5px;line-height:1.6;font-weight:500;color:${ML.tx}">${esc(f(e.al[1]))}</p>`
-    : (() => { const bad = e.al[0] === 'bad'; return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="${bad ? 'x-not' : 'x-wat'}" style="margin:2px 0 18px;border-radius:12px;background:${bad ? ML.not : ML.wat};border:1px solid ${bad ? ML.notLn : ML.watLn};border-collapse:separate"><tr><td class="x-ink" style="padding:16px 20px;${FONT};font-size:15px;line-height:1.6;color:${ML.tx}">${esc(f(e.al[1]))}</td></tr></table>`; })();
-  const pgH = !pg || usedPg ? '' : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="${c('x-panel')}" style="margin:2px 0 20px;border-radius:12px;background:${night ? MD.p2 : ML.panel};border:1px solid ${K.ln};border-collapse:separate"><tr><td style="padding:20px 22px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="${c('x-mu')}" style="${FONT};font-size:13px;color:${K.mu}">${esc(pg.label)}</td><td align="right" class="${c('x-acc')}" style="${FONT};font-size:13px;font-weight:650;color:${K.skyTx}">${pg.pct.toFixed(0)}%</td></tr></table>
-<div class="${c('x-ink')}" style="margin:8px 0 14px;${FONT};font-size:26px;line-height:1.15;font-weight:650;letter-spacing:-0.02em;color:${K.tx}">${esc(pg.cap)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="${c('c-trk2')}" bgcolor="${K.ln}" style="height:8px;font-size:0;line-height:0;border-radius:4px;background:${K.ln}"><table role="presentation" width="${Math.max(2, pg.pct).toFixed(0)}%" cellpadding="0" cellspacing="0"><tr><td class="${c('c-bar')}" bgcolor="${K.sky}" style="height:8px;font-size:0;line-height:0;border-radius:4px;background:${K.sky}">&nbsp;</td></tr></table></td></tr></table></td></tr></table>`;
-  const rowsH = !rows.length ? '' : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 24px">${fam === 'receipts' ? `<tr><td colspan="2" class="${c('x-mu x-line')}" style="padding:0 0 10px;border-bottom:1px solid ${K.ln};${FONT};font-size:12.5px;font-weight:600;color:${K.mu}">Summary</td></tr>` : ''}${rows.map(([k, v], i) => {
-    const pn = night ? MD.p2 : ML.panel; const ln = night ? MD.ln : ML.ln2;
-    if (i === ti) return `<tr><td class="${c('x-ink x-panel')}" style="white-space:nowrap;padding:16px;background:${pn};border-radius:10px 0 0 10px;${FONT};font-size:15px;font-weight:650;color:${K.tx}">${esc(k)}</td><td align="right" class="${c('x-ink x-panel')}" style="padding:14px 16px;background:${pn};border-radius:0 10px 10px 0;${MONO};font-size:24px;font-weight:600;color:${K.tx}">${esc(v)}</td></tr>`;
-    return `<tr><td class="${c('x-mu x-line')}" style="white-space:nowrap;padding:12px 12px 12px 0;border-bottom:1px solid ${ln};${FONT};font-size:14.5px;color:${K.mu}">${esc(k)}</td><td align="right" class="${c('x-ink x-line')}" style="padding:12px 0;border-bottom:1px solid ${ln};${isMono(v) || (creds && !/platform|server/i.test(k)) ? MONO + ';font-size:14px' : FONT + ';font-size:14.5px'};font-weight:550;color:${K.tx}">${esc(v)}</td></tr>`;
-  }).join('')}</table>`;
-  const stepsH = !steps.length ? '' : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px">${steps.map(([t, d], i) => `<tr><td width="44" valign="top" style="padding:0 0 18px"><div class="${night ? '' : 'c-stepn'}" style="width:28px;height:28px;line-height:28px;border-radius:14px;background:${night ? (fam === 'milestones' ? MD.ok : MD.sky) : ML.tx};color:${night ? MD.bg : '#FFFFFF'};text-align:center;${FONT};font-size:13px;font-weight:700">${fam === 'milestones' ? '&#10003;' : i + 1}</div></td><td valign="top" style="padding:3px 0 18px"><div class="${c('x-ink')}" style="${FONT};font-size:15.5px;font-weight:650;color:${K.tx}">${esc(t)}</div><div class="${c('x-mu')}" style="margin-top:3px;${FONT};font-size:14px;line-height:1.55;color:${K.mu}">${esc(d)}</div></td></tr>`).join('')}</table>`;
+  // ---- the details, each a quiet block under the paragraph ----
+  const blocks = [];
+  // the callout (what happened, or what is at stake) leads the text, a shade darker than the paragraph
+  const al = e.al ? f(e.al[1]).trim() : '';
+  const copy = (al ? `<p style="margin:0 auto ${paras.length ? 16 : 0}px;max-width:440px;${FONT};font-size:16px;line-height:1.6;font-weight:500;color:${ML.t2};text-align:center">${esc(al)}</p>` : '') + paras.map(para).join('');
+  if (copy) blocks.push(copy);
+  const mt = fam === 'alerts' ? alertMeter(e, vars) : null;
+  if (mt) blocks.push(mailMeter(mt.pct, mt.cap, tone));
+  if (pg) blocks.push(mailMeter(pg.pct, `${pg.label} · ${pg.cap}${/%/.test(pg.cap) ? '' : ` · ${pg.pct.toFixed(0)}%`}`, fam === 'alerts' ? tone : ML.sky));
   const cd = e.c ? f(e.c).trim() : '';
-  const codeH = !cd ? '' : night
-    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 20px;border-collapse:separate"><tr><td style="padding:16px 24px;border-radius:12px;background:#0E1A26;border:1px dashed ${MD.sky};${MONO};font-size:26px;font-weight:600;letter-spacing:.06em;color:${MD.tx}">${esc(cd)}</td></tr></table>`
-    : `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 20px;border-collapse:separate"><tr><td class="x-panel x-ink" style="padding:16px 24px;border-radius:12px;background:${ML.panel};border:1px solid ${ML.ln};${MONO};font-size:30px;font-weight:600;letter-spacing:.3em;color:${ML.tx}">${esc(cd)}</td></tr></table>${e.id === 'confirm' ? `<p class="x-mu" style="margin:-8px 0 20px;${FONT};font-size:13px;color:${ML.mu}">Expires in 30 minutes</p>` : ''}`;
-  // the coupon: the sale email's code, or a campaign's offer block (title, text, code; each optional), with the sale's dates
-  let coupon = '';
+  if (cd) blocks.push(`<div style="${MONO};font-size:34px;line-height:1.2;font-weight:500;letter-spacing:.3em;padding-left:.3em;color:${ML.tx}">${esc(cd)}</div>${e.id === 'confirm' ? `<div style="margin-top:8px;${FONT};font-size:13px;color:${ML.mu}">Expires in 30 minutes</div>` : ''}`);
+  // the offer: a campaign's offer block (title, text, code; each optional) or the sale email's code, with the sale's dates
   { const ob = e.ob ? e.ob.map((x) => f(x).trim()) : null; const isSale = e.id === 'sale';
     const t = ob ? ob[0] : ''; const d = ob ? ob[1] : ''; const code = ob ? ob[2] : isSale ? String(vars.code || '').trim() : '';
-    const fr = String(vars.sale_from || '').trim(); const to = String(vars.sale_to || '').trim();
-    const when = fr && to ? ['Sale Runs', `${fr} – ${to}`] : to ? ['Ends', to] : fr ? ['Starts', fr] : null;
-    if (t || d || (code && (isSale || ob))) {
-      const head = t || d ? `<tr><td colspan="2" style="padding:0 0 ${code ? 14 : 0}px">${t ? `<div style="${FONT};font-size:19px;line-height:1.3;font-weight:650;letter-spacing:-0.01em;color:${MD.tx}">${esc(t)}</div>` : ''}${d ? `<div style="margin-top:${t ? 6 : 0}px;${FONT};font-size:14.5px;line-height:1.6;color:${MD.t2}">${esc(d)}</div>` : ''}</td></tr>` : '';
-      const line = !code ? '' : `<tr><td class="x-stack" valign="bottom" style="${FONT};font-size:13px;color:${MD.mu}">Code<div style="margin-top:2px;${MONO};font-size:24px;font-weight:600;letter-spacing:.04em;color:${MD.tx}">${esc(code)}</div></td>${when ? `<td class="x-stack" align="right" valign="bottom" style="padding-left:12px;${FONT};font-size:13px;color:${MD.mu}">${when[0]}<div style="margin-top:2px;${FONT};font-size:22px;font-weight:650;letter-spacing:-0.02em;color:${MD.tx}">${esc(when[1])}</div></td>` : ''}</tr>`;
-      coupon = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px;border-collapse:separate"><tr><td bgcolor="#0E1A26" style="padding:18px 20px;border:1px dashed ${MD.sky};border-radius:12px;background:#0E1A26"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${head}${line}</table></td></tr></table>`;
-    } }
-  const cta = !e.cta ? '' : night ? mailButton(f(e.cta), url, '#F4F2F1', '#08080A', '', '') : mailButton(f(e.cta), url, ML.tx, '#FFFFFF', 'x-btn', 'x-btnt');
-  const n2 = e.n2 ? `<p class="${c('x-mu')}" style="margin:18px 0 0;${FONT};font-size:13px;line-height:1.55;color:${K.mu}">${esc(f(e.n2))}</p>` : '';
-  const sign = `<div class="${c('x-line')}" style="margin:30px 0 0;padding:22px 0 28px;border-top:1px solid ${K.ln}"><div class="${c('x-soft')}" style="${FONT};font-size:14.5px;color:${K.t2}">The FundedSky team</div><div class="${c('x-mu')}" style="margin-top:4px;${FONT};font-size:13.5px;line-height:1.55;color:${K.mu}">Questions? Write to <a href="mailto:${esc(support)}" class="${night ? 'c-n' : 'x-acc'}" style="color:${K.skyTx};font-weight:600;text-decoration:none">${esc(support)}</a> or chat with us from your dashboard.</div></div>`;
-  const body = `<tr><td class="x-pad" style="padding:${sf === 'paper' ? 0 : 30}px 40px 8px">${al}${paras.map(para).join('')}${coupon}${codeH}${pgH}${rowsH}${stepsH}${cta}${n2}${sign}</td></tr>`;
+    const when = code ? saleWhen(vars) : '';
+    const top = (t ? `<div style="${FONT};font-size:17px;line-height:1.35;font-weight:500;color:${ML.tx}">${esc(t)}</div>` : '') + (d ? `<div style="margin:${t ? 6 : 0}px auto 0;max-width:420px;${FONT};font-size:15px;line-height:1.6;color:${ML.mu}">${esc(d)}</div>` : '');
+    const cdH = !code ? '' : `<div style="${FONT};font-size:13px;font-weight:500;color:${ML.mu}">Code</div><div style="margin-top:4px;${MONO};font-size:26px;line-height:1.25;font-weight:500;letter-spacing:.14em;padding-left:.14em;color:${ML.tx}">${esc(code)}</div>${when ? `<div style="margin-top:6px;${FONT};font-size:13px;font-weight:500;color:${ML.mu}">${esc(when)}</div>` : ''}`;
+    if (top || cdH) blocks.push(top + (top && cdH ? '<div style="height:24px;line-height:24px;font-size:0">&nbsp;</div>' : '') + cdH); }
+  // rows: a receipt's run the full width; on any other email they sit in a narrower centred column
+  if (rows.length) blocks.push(`<table role="presentation" width="100%" align="center" cellpadding="0" cellspacing="0" style="${fam === 'receipts' ? '' : 'max-width:400px;'}margin:0 auto;border-collapse:collapse;border-bottom:1px solid ${ML.ln2}">${rows.map(([k, v], i) => { const tot = i === ti; const mono = isMono(v) || (creds && !/platform|server/i.test(k));
+    return `<tr><td align="left" valign="top" style="padding:10px 12px 10px 0;border-top:1px solid ${ML.ln2};white-space:nowrap;text-align:left;${FONT};font-size:13.5px;line-height:1.5;font-weight:${tot ? 600 : 400};color:${tot ? ML.t2 : ML.mu}">${esc(k)}</td><td align="right" valign="top" style="padding:10px 0;border-top:1px solid ${ML.ln2};text-align:right;${mono ? MONO : FONT};font-size:${tot ? 15 : 13.5}px;line-height:1.5;font-weight:${tot ? 600 : 500};color:${ML.tx}">${esc(v)}</td></tr>`; }).join('')}</table>`);
+  if (steps.length) blocks.push(`<table role="presentation" width="100%" align="center" cellpadding="0" cellspacing="0" style="max-width:400px;margin:0 auto">${steps.map(([t, d], i) => `<tr><td align="center" style="padding:${i ? 22 : 0}px 0 0;text-align:center"><div style="${FONT};font-size:12.5px;font-weight:600;letter-spacing:.06em;color:${ML.skyTx}">${String(i + 1).padStart(2, '0')}</div><div style="margin-top:4px;${FONT};font-size:15.5px;line-height:1.4;font-weight:500;color:${ML.tx}">${esc(t)}</div>${d ? `<div style="margin-top:3px;${FONT};font-size:14px;line-height:1.55;color:${ML.mu}">${esc(d)}</div>` : ''}</td></tr>`).join('')}</table>`);
+  if (e.cta) blocks.push(mailButton(f(e.cta), url));
+  const gap = '<div style="height:36px;line-height:36px;font-size:0">&nbsp;</div>';
+  const n2 = e.n2 ? `<p style="margin:24px auto 0;max-width:420px;${FONT};font-size:13px;line-height:1.55;color:${ML.mu};text-align:center">${esc(f(e.n2))}</p>` : '';
+  const iconAlt = ICONS[icon][0];
+  const main = `<img src="${esc(base)}/static/mail/e/${icon}.png" width="48" height="48" alt="${esc(iconAlt)}" style="display:block;margin:0 auto;width:48px;height:48px;border:0;${FONT};font-size:11px;font-weight:500;line-height:1.2;color:${ML.mu};text-align:center">${head}${blocks.join(gap)}${n2}`;
 
-  // ---- the footer (the same content on every surface) ----
-  const fc = night ? { logo: MD.t2, logoCls: 'c-n', link: MD.t2, linkCls: 'c-n', mu: MD.mu, muCls: 'c-n' } : { logo: ML.t2, logoCls: 'x-soft', link: ML.t2, linkCls: 'x-soft', mu: ML.mu, muCls: 'x-mu' };
-  const fl = (href, t, w) => `<a href="${esc(href)}" class="${w ? fc.linkCls : fc.muCls}" style="color:${w ? fc.link : fc.mu};text-decoration:${w ? 'none;font-weight:600' : 'underline'}">${t}</a>`;
-  const foot = `<div style="margin-bottom:12px">${mailLogo(15, fc.logo, fc.logoCls)}</div>
+  // ---- the sign-off and the footer ----
+  const sign = `<div style="${FONT};font-size:14px;font-weight:500;color:${ML.t2}">The FundedSky team</div><div style="margin-top:4px;${FONT};font-size:13.5px;line-height:1.55;color:${ML.mu}">Questions? Write to <a href="mailto:${esc(support)}" style="color:${ML.skyTx};font-weight:600;text-decoration:none">${esc(support)}</a> or chat with us from your dashboard.</div>`;
+  const fl = (href, t, strong) => `<a href="${esc(href)}" style="color:${strong ? ML.t2 : ML.mu};text-decoration:${strong ? 'none;font-weight:600' : 'underline'}">${t}</a>`;
+  const foot = `<div style="margin-bottom:12px">${mailLogo(15, ML.t2)}</div>
 <div style="margin-bottom:10px">${fl(base + '/app', 'Dashboard', 1)} &nbsp;·&nbsp; ${fl(base + '/rules', 'Rules', 1)} &nbsp;·&nbsp; ${fl(base + '/faq', 'FAQ', 1)} &nbsp;·&nbsp; ${fl('mailto:' + support, 'Support', 1)}</div>
 <div style="margin-bottom:6px">${e.mk ? `You're getting this because you opted in to offers. ${fl(vars.unsub || '', 'Unsubscribe')}${vars.prefs ? ` · ${fl(vars.prefs, 'Email Preferences')}` : ''}` : "You're getting this because you have a FundedSky account. Account emails can't be turned off."}</div>
 <div style="margin-bottom:6px">${[brand.name || 'FundedSky', brand.address].filter((x) => x && !/^\[/.test(x)).map(esc).join(' · ')}</div><div>${esc(brand.legal)}</div>`;
 
-  const pageBg = night ? MD.bg : ML.bg; const cardBg = night ? MD.p1 : ML.p1; const scheme = night ? 'dark' : 'light dark';
-  const css = `:root{color-scheme:${scheme};supported-color-schemes:${scheme}}
-body{margin:0;padding:0;-webkit-text-size-adjust:100%;text-size-adjust:100%}table{border-collapse:separate;mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none}a{text-decoration:none}td,h1,p,div{overflow-wrap:break-word;word-wrap:break-word}
-@media (prefers-color-scheme:dark){.x-page{background:${MD.bg}!important}.x-card{background:${MD.p1}!important;border-color:${MD.ln}!important}.x-panel{background:${MD.p2}!important;border-color:${MD.ln}!important}.x-ink{color:${MD.tx}!important}.x-soft{color:${MD.t2}!important}.x-mu{color:${MD.mu}!important}.x-acc{color:${MD.sky}!important}.x-sky{color:${MD.sky}!important}.x-wa{color:${MD.wa}!important}.x-no{color:${MD.no}!important}.x-line{border-color:${MD.ln}!important}.x-btn{background:${MD.tx}!important}.x-btnt{color:${MD.bg}!important}.x-skyt{background:${MD.skyt}!important;border-color:${MD.skytLn}!important}.x-wat{background:${MD.wat}!important;border-color:${MD.watLn}!important}.x-not{background:${MD.not}!important;border-color:${MD.notLn}!important}.x-badge{background:#7CC4FF!important;color:#08080A!important}.c-bar{background:${MD.sky}!important}.c-trk2{background:${MD.ln}!important}.c-trk{background:${MD.p1}!important;border-color:${MD.ln}!important}.c-mw{background:${MD.wa}!important}.c-mn{background:${MD.no}!important}.c-mi{background:${MD.sky}!important}.c-stepn{background:${MD.tx}!important;color:${MD.bg}!important}}
-[data-ogsc] .x-ink{color:${MD.tx}!important}[data-ogsc] .x-soft{color:${MD.t2}!important}[data-ogsc] .x-mu{color:${MD.mu}!important}[data-ogsc] .x-acc{color:${MD.sky}!important}[data-ogsc] .x-badge{color:#08080A!important}
-@media (max-width:620px){.x-pad{padding-left:24px!important;padding-right:24px!important}.x-outer{padding:0!important}.x-card,.c-ncard{border-radius:0!important;border-left:0!important;border-right:0!important}.x-stack{display:block!important;width:100%!important;text-align:left!important;padding-top:10px!important;padding-left:0!important}.x-lab{font-size:12px!important;padding-left:8px!important}.x-logo{padding-right:0!important}.c-h1{font-size:30px!important}.c-h2{font-size:28px!important}.c-xl{font-size:88px!important}}`;
-  return `<!doctype html><html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="x-apple-disable-message-reformatting"><meta name="color-scheme" content="${scheme}"><meta name="supported-color-schemes" content="${scheme}"><title>${esc(f(e.s).replace(/\s+/g, ' ').trim())}</title><!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]--><style>${css}</style></head><body class="${c('x-page')}" style="margin:0;padding:0;background:${pageBg};${FONT}">
+  const css = `body{margin:0;padding:0;-webkit-text-size-adjust:100%;text-size-adjust:100%}table{border-collapse:separate;mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none;-ms-interpolation-mode:bicubic}a{text-decoration:none}td,h1,p,div{overflow-wrap:break-word;word-wrap:break-word}
+@media (max-width:620px){.e-outer{padding-left:0!important;padding-right:0!important}.e-col{padding-left:24px!important;padding-right:24px!important}.e-gap{padding-top:64px!important}.e-h1{font-size:36px!important}.e-h1m{font-size:32px!important}.e-h1s{font-size:28px!important}.e-xl{font-size:60px!important}.e-sub{font-size:26px!important}.e-subs{font-size:22px!important}}`;
+  return `<!doctype html><html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta name="color-scheme" content="only light"><meta name="supported-color-schemes" content="light"><style>:root{color-scheme:only light}[data-ogsc] .e-badge{color:#08080A!important}[data-ogsb] .e-badge{background:#7CC4FF!important}</style><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="x-apple-disable-message-reformatting"><title>${esc(f(e.s).replace(/\s+/g, ' ').trim())}</title><!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]--><style>${css}</style></head><body style="margin:0;padding:0;background:#FFFFFF;${FONT}">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${esc(f(e.p))}&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="${c('x-page')}" bgcolor="${pageBg}" style="background:${pageBg}"><tr><td align="center" class="x-outer" style="padding:28px 12px 36px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#FFFFFF" style="background:#FFFFFF"><tr><td align="center" class="e-outer" style="padding:8px 12px 56px">
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px">
-<tr><td class="${night ? 'c-ncard' : 'x-card'}" bgcolor="${cardBg}" style="background:${cardBg};border:1px solid ${K.ln};border-radius:16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${top}${body}</table></td></tr>
-<tr><td align="center" class="${c('x-mu')} x-pad" style="padding:26px 24px 0;${FONT};font-size:12px;line-height:1.6;color:${K.mu}">${foot}</td></tr>
+<tr><td align="center" style="padding:40px 24px 0">${mailLogo(16, ML.tx)}</td></tr>
+<tr><td align="center" class="e-col e-gap" style="padding:104px 64px 0;text-align:center">${main}</td></tr>
+<tr><td align="center" class="e-col e-gap" style="padding:104px 64px 0;text-align:center">${sign}</td></tr>
+<tr><td class="e-col" style="padding:40px 64px 0"><div style="border-top:1px solid ${ML.ln2};font-size:0;line-height:0">&nbsp;</div></td></tr>
+<tr><td align="center" class="e-col" style="padding:24px 64px 0;${FONT};font-size:12px;line-height:1.6;color:${ML.mu};text-align:center">${foot}</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table></body></html>`;
 }
-// Staff preview of a light email as a dark-mode mail app shows it (Apple Mail, iOS Mail, Outlook for Mac): the dark-mode rules always on.
-// Night emails are already dark. Only for the Emails board preview; never sent.
-const asDark = (html) => String(html).replace(/@media \(prefers-color-scheme:dark\)/g, '@media all');
 function text(e, vars) {
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : ''));
   const rows = (e.r || []).map(([k, v]) => [f(k), f(v).trim()]).filter(([, v]) => v);
-  return [f(e.h) + (e.a ? ' ' + f(e.a) : ''), e.pg ? `${f(e.pg[0])}: ${f(e.pg[3])}` : '', e.al ? f(e.al[1]) : '', ...[].concat(e.b || []).map(f), e.c ? f(e.c) : '', rows.map(([k, v]) => `${k}: ${v}`).join('\n'), e.ob ? e.ob.map((x, i) => (i === 2 && f(x).trim() ? 'Code: ' : '') + f(x).trim()).filter((x) => x && x !== 'Code: ').join('\n') : '', (e.st || []).filter(([t]) => f(t).trim()).map(([t, d], i) => `${i + 1}. ${f(t)}: ${f(d)}`).join('\n'), e.cta && vars.url ? `${f(e.cta)}: ${vars.url}` : '', e.n2 ? f(e.n2) : ''].filter(Boolean).join('\n\n');
+  return [f(e.h) + (e.a ? ' ' + f(e.a) : ''), e.pg ? `${f(e.pg[0])}: ${f(e.pg[3])}` : '', e.al ? f(e.al[1]) : '', ...[].concat(e.b || []).map(f), e.c ? f(e.c) : '', rows.map(([k, v]) => `${k}: ${v}`).join('\n'), e.ob ? e.ob.map((x, i) => (i === 2 && f(x).trim() ? 'Code: ' : '') + f(x).trim()).filter((x) => x && x !== 'Code: ').join('\n') : '', (e.id === 'sale' && String(vars.code || '').trim()) || (e.ob && f(e.ob[2]).trim()) ? saleWhen(vars, 1) : '', familyOf(e) === 'alerts' && alertMeter(e, vars) ? alertMeter(e, vars).cap : '', (e.st || []).filter(([t]) => f(t).trim()).map(([t, d], i) => `${i + 1}. ${f(t)}: ${f(d)}`).join('\n'), e.cta && vars.url ? `${f(e.cta)}: ${vars.url}` : '', e.n2 ? f(e.n2) : ''].filter(Boolean).join('\n\n');
 }
 // Realistic sample values for previews and test sends: the shared sample, the template's own overrides, and live plan rules where a template lists them
 async function sample(key, user) {
@@ -285,11 +272,12 @@ async function retryFailed() {
 }
 // A staff-written message (Send Email, Resend, the staff invite) in the same layout as the templates. The subject and body are
 // passed as merge values, never as template text, so a "{word}" a person typed stays as typed; each blank-line block is a paragraph
-// and its links are clickable. It uses the Account Updates layout (Paper); kind picks the label (staffinvite: Security, else Support).
+// and its links are clickable. It uses the Account Updates layout, with the text left-aligned like a letter; kind picks the icon
+// (staffinvite: Security, else Support).
 function plainHtml(subject, body, kind, brand) {
   const parts = String(body == null ? '' : body).replace(/\r\n?/g, '\n').split(/\n{2,}/).map((x) => x.trim()).filter(Boolean);
   const vars = { subject: String(subject == null ? '' : subject) }; parts.forEach((x, i) => { vars['p' + i] = x; });
-  return render({ id: '', s: '{subject}', e: kind === 'staffinvite' ? 'Security' : 'Support', h: '{subject}', b: parts.map((x, i) => '{p' + i + '}') }, vars, brand || BRAND0);
+  return render({ id: '', ic: kind === 'staffinvite' ? 'security' : 'support', left: 1, s: '{subject}', e: kind === 'staffinvite' ? 'Security' : 'Support', h: '{subject}', b: parts.map((x, i) => '{p' + i + '}') }, vars, brand || BRAND0);
 }
 // One-click unsubscribe links are signed so nobody can unsubscribe someone else
 const crypto = require('crypto');
@@ -469,4 +457,4 @@ async function hook(req, res) {
   }
   res.json({ ok: true });
 }
-module.exports = { retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, asDark, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
+module.exports = { retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
