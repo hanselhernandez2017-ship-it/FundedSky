@@ -110,5 +110,7 @@ async function scan() {
   return { alerts: merged.length, fresh: fresh.length };
 }
 let timer = null;
-function start() { if (timer) return; const run = () => scan().catch((e) => console.error('risk scan', e.message)); timer = setInterval(run, 10 * 60000); setTimeout(run, 20000); }
-module.exports = { scan, start, DEF };
+let first = null;
+function start() { if (timer) return; const run = () => scan().catch((e) => console.error('risk scan', e.message)); timer = setInterval(run, 10 * 60000); first = setTimeout(run, 20000); }
+function stop() { clearInterval(timer); clearTimeout(first); timer = null; }
+module.exports = { scan, start, stop, DEF };

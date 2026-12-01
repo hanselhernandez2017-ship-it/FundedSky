@@ -127,14 +127,50 @@ async function deliver({ to, subject, body, html, template, from, status, uid, u
   if (/\.fundedsky\.test$/i.test(String(to || ''))) status = status || 'suppressed';
   const row = await db.one('INSERT INTO outbox(to_email,subject,body,template,status,user_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id', [to, subject, body, template || '', status || (key ? 'queued' : 'logged'), uid || null]);
   if (status || !key) { if (!key) console.log(`[mail] ${to} · ${subject}`); return row.id; }
+  let msg = null;
   try {
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify(await message({ to, subject, body, html, template, from, unsub }, c)) });
+    msg = await message({ to, subject, body, html, template, from, unsub }, c);
+    const r = await resendPost(key, msg, row.id);
     const j = await r.json().catch(() => ({}));
     await db.q('UPDATE outbox SET status=$2, ext_id=$3 WHERE id=$1', [row.id, r.ok ? 'sent' : 'failed', j.id || null]);
     // Each send records whether Resend took it (Health, Settings and the Emails board show a failing provider as failing), and a refusal keeps Resend's reason
-    if (!r.ok) { console.error('resend', j.message || r.status); const why = `Resend refused the message (${String(j.message || j.name || r.status).slice(0, 200)})`; await db.q("UPDATE outbox SET events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]).catch(() => {}); I.seen('resend', false, why); } else I.seen('resend', true);
-  } catch (e) { const why = `Could not reach Resend (${(e && e.cause && e.cause.code) || (e && e.name === 'TimeoutError' ? 'timed out' : (e && e.message) || 'no answer')})`; await db.q("UPDATE outbox SET status='failed', events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]); I.seen('resend', false, why); }
+    if (!r.ok) { console.error('resend', j.message || r.status); const why = `Resend refused the message (${String(j.message || j.name || r.status).slice(0, 200)})`; await db.q("UPDATE outbox SET events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]).catch(() => {}); I.seen('resend', false, why); if (retryable(r.status)) await keepForRetry(row.id, msg, template); } else I.seen('resend', true);
+  } catch (e) { const why = reachWhy(e); await db.q("UPDATE outbox SET status='failed', events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]); I.seen('resend', false, why); if (msg) await keepForRetry(row.id, msg, template).catch(() => {}); }
   return row.id;
+}
+// One post to Resend: 15 seconds at most, and the outbox id as the Idempotency-Key, so a retry of a send that Resend took but did
+// not answer in time is not delivered twice (Resend keeps keys for 24 hours)
+const resendPost = (key, msg, id) => fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'Idempotency-Key': 'fs-outbox-' + id }, body: JSON.stringify(msg), signal: AbortSignal.timeout(15000) });
+const reachWhy = (e) => `Could not reach Resend (${(e && e.cause && e.cause.code) || (e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'timed out' : (e && e.message) || 'no answer')})`;
+// Worth trying again: Resend was busy (429) or failing (5xx). A 4xx refusal (bad address, bad key) would fail the same way again.
+const retryable = (st) => st === 429 || st >= 500;
+const RETRY_MIN = [5, 30, 120];
+// Never retried: emails with a code or link that expires within hours, or that only make sense at once (a sign-in alert, a "code
+// ends soon" reminder), and test sends. A late copy would confuse; the person asks for a new one instead.
+const NO_RETRY = ['pwreset', 'confirm', 'newlogin', 'twofa', 'staffinvite', 'emailchg', 'abandon2'];
+const noRetry = (template) => NO_RETRY.includes(String(template || '')) || /^test:/.test(String(template || ''));
+const keepForRetry = (id, msg, template) => (noRetry(template) ? Promise.resolve() : db.q("UPDATE outbox SET retry=$2, retry_at=now() + ($3 || ' minutes')::interval WHERE id=$1", [id, JSON.stringify(msg), String(RETRY_MIN[0])]));
+// Failed sends kept by deliver go again from automations: up to 3 more tries, 5 minutes, 30 minutes and 2 hours apart. Rows are
+// claimed with SKIP LOCKED and their next time pushed ahead first, so two runs never send the same row. The saved message is
+// cleared once it is sent or out of tries (the outbox keeps the text and the failure reasons). A row is dropped instead when its
+// template is never retried (NO_RETRY, also for rows saved before that list), or when the same email to the same address went
+// out again later (staff pressed Resend on the Emails board, or the app sent it again).
+async function retryFailed() {
+  const c = await I.cfg('resend').catch(() => null); const key = (c && c.apiKey) || process.env.RESEND_API_KEY; if (!key) return 0;
+  await db.q(`UPDATE outbox o SET retry=NULL, retry_at=NULL WHERE o.retry_at IS NOT NULL AND (o.template = ANY($1) OR o.template LIKE 'test:%'
+    OR EXISTS (SELECT 1 FROM outbox n WHERE n.id > o.id AND lower(n.to_email)=lower(o.to_email) AND n.subject=o.subject AND n.status IN ('sent','queued','logged','delivered','opened','clicked','bounced','complaint')))`, [NO_RETRY]);
+  const rows = await db.all("UPDATE outbox SET retry_at = now() + interval '20 minutes' WHERE id IN (SELECT id FROM outbox WHERE retry_at <= now() AND status='failed' AND retry IS NOT NULL ORDER BY retry_at LIMIT 50 FOR UPDATE SKIP LOCKED) RETURNING id, retry, tries");
+  let sent = 0;
+  for (const x of rows) {
+    const tries = (x.tries || 0) + 1; let why = '', again = true;
+    try { const r = await resendPost(key, x.retry, x.id); const j = await r.json().catch(() => ({}));
+      if (r.ok) { await db.q("UPDATE outbox SET status='sent', ext_id=$2, tries=$3, retry=NULL, retry_at=NULL WHERE id=$1", [x.id, j.id || null, tries]); I.seen('resend', true); sent++; continue; }
+      why = `Resend refused the message (${String(j.message || j.name || r.status).slice(0, 200)})`; again = retryable(r.status); } catch (e) { why = reachWhy(e); }
+    const more = again && tries < 3;
+    await db.q("UPDATE outbox SET tries=$2, retry_at=CASE WHEN $3::boolean THEN now() + ($4 || ' minutes')::interval END, retry=CASE WHEN $3::boolean THEN retry END, events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$5::text,'retry',$2::int)) WHERE id=$1", [x.id, tries, more, String(RETRY_MIN[Math.min(tries, 2)]), why]);
+    I.seen('resend', false, why);
+  }
+  return sent;
 }
 // A staff-written message (Send Email, Resend, the staff invite) in the same layout as the templates. The subject and body are
 // passed as merge values, never as template text, so a "{word}" a person typed stays as typed; each blank-line block is a paragraph
@@ -322,4 +358,4 @@ async function hook(req, res) {
   }
   res.json({ ok: true });
 }
-module.exports = { deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
+module.exports = { retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };

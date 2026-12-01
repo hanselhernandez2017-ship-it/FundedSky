@@ -251,11 +251,14 @@ async function audit(actorId, action, target, meta) {
   await db.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId || null, action, target || '', meta || {}]);
 }
 
-// Fulfil a paid order (idempotent)
+// Fulfil a paid order (idempotent). The order row is locked for the whole transaction and meta.fulfilled is set in it, so two callers
+// at once (the payment path and the automations sweep, payments.sweepUnfulfilled) fulfil it once. Only a paid order is fulfilled.
+// already: true when this call did nothing (fulfilled before, or not paid), so the caller skips the receipt and alerts.
 async function fulfilOrder(orderId) {
   return db.tx(async (c) => {
     const o = await c.one('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [orderId]);
-    if (!o || o.meta.fulfilled) return o;
+    if (!o) return null;
+    if ((o.meta || {}).fulfilled || o.status !== 'paid') return { ...o, accounts: ((o.meta || {}).accounts) || [], already: true };
     const cat = await catalog(); const made = [];
     if (o.kind === 'evaluation' || o.kind === 'instant' || o.kind === 'mixed') {
       for (const it of o.items) for (let i = 0; i < it.qty; i++) {

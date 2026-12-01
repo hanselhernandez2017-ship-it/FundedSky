@@ -529,3 +529,21 @@ CREATE TABLE IF NOT EXISTS data_exports (
   removed_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS data_exports_user ON data_exports(user_id, created_at DESC);
+-- Hardening (Dec 1). Session tokens and one-time link tokens (reset, mfa, staffinv) are stored as their SHA-256 (hashed=true);
+-- rows made before keep the raw token (hashed=false) and still work until auth.hashOld hashes them (shortly after boot, and in
+-- every automations run). Email confirmation codes (kind verify) stay as they are.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS hashed BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS hashed BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS tokens_expires ON tokens(expires_at);
+CREATE INDEX IF NOT EXISTS error_log_at ON error_log(created_at);
+CREATE INDEX IF NOT EXISTS webhook_log_at ON webhook_log(created_at);
+CREATE INDEX IF NOT EXISTS outbox_at ON outbox(created_at);
+-- Rate limits and decline caps that must survive a restart (server/guard.js): one fixed-window counter per key
+CREATE TABLE IF NOT EXISTS rate_counts (k TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0, until TIMESTAMPTZ NOT NULL);
+CREATE INDEX IF NOT EXISTS rate_counts_until ON rate_counts(until);
+-- Email sends Resend could not take, retried by automations (mail.retryFailed): the message as posted, the retries made, the next try
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS retry JSONB;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS retry_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS outbox_retry ON outbox(retry_at) WHERE retry_at IS NOT NULL;

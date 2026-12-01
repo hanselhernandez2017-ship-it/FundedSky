@@ -18,12 +18,13 @@ async function run() {
   try { return await runOnce(); } finally { await db.q("DELETE FROM kv WHERE k='automations.running' AND v->>'by' = $1", [by]).catch((e) => console.error('automations unlock', e.message)); }
 }
 async function runOnce() {
+  const out0 = await housekeeping();
   // competitions start and end on their dates (Eastern Time)
   const sched = await require('./comps').schedule().catch((e) => { console.error('comps schedule', e.message); return {}; });
   await require('./comps').sync().catch((e) => console.error('comps sync', e.message));
   // today's rank of every ranked entrant (Rank Over Time on the Competitions page); the same day is overwritten, never added twice
   await require('./comps').snapshot().catch((e) => console.error('comps snapshot', e.message));
-  const cat = await core.catalog(); const out = {}; if (sched.started) out.compsStarted = sched.started; if (sched.ended) out.compsEnded = sched.ended; const mrules = (await mail.cfg()).rules;
+  const cat = await core.catalog(); const out = out0; if (sched.started) out.compsStarted = sched.started; if (sched.ended) out.compsEnded = sched.ended; const mrules = (await mail.cfg()).rules;
   const hit = (k) => { out[k] = (out[k] || 0) + 1; };
   try { const n = await require('./support').autoClose(); if (n) out.ticketsClosed = n; } catch (e) { console.error('autoClose', e.message); }
   try { const n = await require('./mail').releaseHeld(); if (n) out.mailReleased = n; } catch (e) { console.error('releaseHeld', e.message); }
@@ -103,5 +104,36 @@ async function runOnce() {
   // Credits never expire: bought credits are stored value, and earned credits share the same balance.
   return out;
 }
-function start() { setTimeout(() => run().catch((e) => console.error('automations', e.message)), 20000); setInterval(() => run().catch((e) => console.error('automations', e.message)), 15 * 60 * 1000).unref(); }
-module.exports = { run, start };
+// Money and safety work that must not wait behind the emails below; each step is on its own so one failure does not stop the rest
+async function housekeeping() {
+  const out = {};
+  const step = async (name, fn) => { try { const n = await fn(); if (n) out[name] = n; } catch (e) { console.error('automations ' + name, e.message); } };
+  // paid orders a crash or restart left unfulfilled (server/payments.js)
+  await step('ordersRecovered', () => require('./payments').sweepUnfulfilled());
+  // emails Resend could not take (timeouts, 429, 5xx) are sent again with backoff (server/mail.js)
+  await step('mailRetried', () => mail.retryFailed());
+  // sessions and one-time links made before tokens were stored hashed, or by a server still on the old code during a deploy
+  // (not in the first 2 minutes after start-up: during a deploy the old server may still look sessions up by the raw token)
+  if (process.uptime() > 120) await step('tokensHashed', () => require('./auth').hashOld());
+  await step('pruned', () => prune());
+  return out;
+}
+// Retention. Logs and sent-email rows are kept 180 days. Sessions are kept until 90 days after they expire, because the fraud
+// checks read the addresses of the last 90 days of sign-ins (affiliates.js, riskscan.js). One-time links go 7 days after they
+// expire. Rate counters go once their window is over. Deleted in batches so no table is locked for long.
+const PRUNE = [
+  ['error_log', "created_at < now() - interval '180 days'"], ['webhook_log', "created_at < now() - interval '180 days'"],
+  ['outbox', "created_at < now() - interval '180 days'"], ['sessions', "expires_at < now() - interval '90 days'", 'token'],
+  ['tokens', "expires_at < now() - interval '7 days'", 'token'], ['rate_counts', "until < now() - interval '1 day'", 'k']];
+async function prune() {
+  let n = 0;
+  for (const [t, where, key = 'id'] of PRUNE) for (let i = 0; i < 20; i++) { const r = await db.q(`DELETE FROM ${t} WHERE ${key} IN (SELECT ${key} FROM ${t} WHERE ${where} LIMIT 5000)`); n += r.rowCount; if (r.rowCount < 5000) break; }
+  return n;
+}
+// The timers and the run in progress, so a shutdown (index.js) can stop new runs and wait for the current one
+let timers = []; let current = null;
+function tick() { if (stopped) return; current = run().catch((e) => console.error('automations', e.message)).finally(() => { current = null; }); }
+let stopped = false;
+function start() { timers = [setTimeout(tick, 20000), setInterval(tick, 15 * 60 * 1000)]; timers.forEach((t) => t.unref()); }
+function stop() { stopped = true; timers.forEach((t) => clearTimeout(t)); timers = []; return current || Promise.resolve(); }
+module.exports = { run, start, stop, prune };

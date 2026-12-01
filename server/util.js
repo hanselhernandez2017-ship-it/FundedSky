@@ -46,6 +46,8 @@ const uaLabel = (ua) => { ua = String(ua || '');
   const o = /iPhone|iPad/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Mac OS/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : '';
   return b && o ? `${b} on ${o}` : b || (o ? `Browser on ${o}` : 'Unknown Device'); };
 // Public id of a session for the Settings list: a hash, so the page never holds any part of the session token
+// What is stored for a session or one-time link token: its SHA-256, so a copy of the database cannot be used to sign in (auth.js)
+const tokHash = (t) => crypto.createHash('sha256').update(String(t), 'utf8').digest('hex');
 const sessId = (token) => crypto.createHash('sha256').update('fs-sess:' + String(token)).digest('hex').slice(0, 16);
 // A person's name as it may appear in an email heading or on a page: letters (any language), spaces, apostrophes, dots and hyphens,
 // at most 40 characters. Anything that looks like a link or an address is dropped first, so a sign-up with someone else's email
@@ -54,4 +56,4 @@ const safeName = (s) => String(s == null ? '' : s).replace(/\b(?:https?:\/\/|www
   .replace(/[^\p{L}\p{M}' .-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 40).trim();
 // The same rule at sign-up: a name with anything else in it is refused, so what is stored is what is shown
 const nameOk = (s) => /^[\p{L}\p{M}][\p{L}\p{M}' .-]{0,39}$/u.test(String(s || '')) && !/(https?:|www\.|\.\w{2,}\/|@)/i.test(String(s || '')) && !/[\p{L}\d-]{2,}\.[\p{L}]{2,}/u.test(String(s || '')); // nothing shaped like a domain
-module.exports = { safeName, nameOk, sessId, uaLabel, rid, money, money2, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, HttpError, bad, ET };
+module.exports = { tokHash, safeName, nameOk, sessId, uaLabel, rid, money, money2, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, HttpError, bad, ET };

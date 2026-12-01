@@ -15,6 +15,7 @@ const { migrate } = require('./migrate');
 const { HttpError, bad, clean, round2, emailOk } = require('./util');
 
 const app = express();
+const SHUTDOWN = { on: false };
 // Client address (req.ip) for the staff network allowlist, the blocklist and rate limits. On Railway exactly one proxy (its edge)
 // sits in front of the app and it overwrites X-Forwarded-For, so trust one hop there. Anywhere else nothing is trusted by default,
 // or anyone could choose their own address with that header. TRUST_PROXY (a hop count, or false) overrides this.
@@ -28,6 +29,14 @@ app.set('trust proxy', /^\d+$/.test(TP) ? +TP : TP === 'true' ? 1 : TP === 'fals
 let ipLogged = !(process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
 app.use((req, res, next) => { if (!ipLogged && req.path.startsWith('/api/')) { ipLogged = true; console.log(`[proxy check] trust proxy=${JSON.stringify(app.get('trust proxy'))} req.ip=${req.ip} x-forwarded-for=${JSON.stringify(req.get('x-forwarded-for') || '')} cf-connecting-ip=${JSON.stringify(req.get('cf-connecting-ip') || '')} peer=${req.socket && req.socket.remoteAddress}`); } next(); });
 app.disable('x-powered-by');
+// Every answer carries a request id (Railway's own id when it sends one), and every 5xx is logged with it in one line: method, path
+// without the query (it can hold reset tokens), status and time. While shutting down, keep-alive connections are told to close.
+app.use((req, res, next) => {
+  const given = String(req.get('x-railway-request-id') || req.get('x-request-id') || ''); req.id = /^[A-Za-z0-9._-]{8,80}$/.test(given) ? given : require('crypto').randomBytes(8).toString('hex');
+  res.setHeader('X-Request-Id', req.id); if (SHUTDOWN.on) res.setHeader('Connection', 'close'); const t0 = Date.now();
+  res.on('finish', () => { if (res.statusCode >= 500) console.error(`[5xx] ${req.id} ${req.method} ${req.hostname || ''}${req.path} ${res.statusCode} ${Date.now() - t0}ms`); });
+  next();
+});
 // gzip for pages, scripts and API answers (the home page goes from 766 KB to about 140 KB; videos and images are left as they are)
 app.use(require('compression')({ threshold: 1024 }));
 // HTTPS sites tell browsers to keep using HTTPS for a year (this host only: subdomains served elsewhere are not affected)
@@ -188,6 +197,12 @@ const maintOn = async () => { const r = await db.one("SELECT v FROM kv WHERE k='
 const flagOn = async (k) => ((((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {})[k]) !== false;
 const needFlag = (k, msg) => async (req, res, next) => { try { if (await flagOn(k)) return next(); res.status(403).json({ error: msg }); } catch (e) { next(e); } };
 T.post('/agreements/accept', h(async (req) => require('./legal').accept(req.user, Array.isArray(req.body.keys) ? req.body.keys : null)));
+// Card testing (server/guard.js): limits on making and paying orders and on pack buys, counted in the database per address, trader
+// and order, and the decline caps checked before a card is charged
+const G = require('./guard');
+T.post(['/orders', '/orders/reset', '/orders/activation', '/orders/credits'], G.limit('order'));
+T.post('/orders/:code/pay', G.limit('pay'), G.payGate);
+T.post('/packs/buy', G.limit('packs'));
 T.post(['/orders', '/orders/reset', '/orders/activation', '/orders/credits', '/payouts', '/accounts/:id/agreement'], (req, res, next) => require('./legal').guard(req, res, next));
 // Packs and credits (switched by settings.flags.packs)
 const PK = require('./packs');
@@ -622,7 +637,25 @@ migrate().then(async () => {
   if (I.keyWarning()) db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', ['startup', 'SECURITY: ' + I.keyWarning()]).catch(() => {});
   // MOCK_DATA=seed or wipe (server/mock.js): pre-launch sample data, run once the server is up so start-up is not held back
   setTimeout(() => require('./mock').run().catch((e) => console.error('[mock]', e)), 8000);
-  app.listen(PORT, () => console.log('FundedSky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
+  const server = app.listen(PORT, () => console.log('FundedSky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
   sim.start(); require('./riskscan').start(); require('./automations').start();
+  // Sessions and one-time links saved before tokens were hashed are hashed in place. Not at once: during a deploy the old server
+  // still answers for a short time and looks sessions up by the raw token. Until then this server accepts both (auth.loadUser).
+  setTimeout(() => auth.hashOld().then((n) => n && console.log('Tokens hashed: ' + n)).catch((e) => console.error('token hashing', e.message)), 120000).unref();
+  // Graceful shutdown (Railway sends SIGTERM before it stops a deploy): stop taking connections, let requests in progress finish
+  // (20 seconds at most), stop the timers and the automations run, then close the database pool. A second signal exits at once.
+  const stop = async (sig) => {
+    if (SHUTDOWN.on) { console.error('Second ' + sig + ': exiting now'); process.exit(1); }
+    SHUTDOWN.on = true; console.log(sig + ': shutting down'); const until = Date.now() + 20000;
+    const closed = new Promise((ok) => server.close(ok)); server.closeIdleConnections();
+    sim.stop(); require('./riskscan').stop(); const auto = require('./automations').stop();
+    const left = () => new Promise((ok) => setTimeout(ok, Math.max(0, until - Date.now())));
+    await Promise.race([Promise.all([closed, auto]), left()]);
+    server.closeAllConnections();
+    await db.pool.end().catch((e) => console.error('db close', e.message));
+    console.log('Shutdown complete'); process.exit(0);
+  };
+  process.once('SIGTERM', () => { stop('SIGTERM'); process.on('SIGTERM', () => stop('SIGTERM')); });
+  process.once('SIGINT', () => { stop('SIGINT'); process.on('SIGINT', () => stop('SIGINT')); });
 }).catch((e) => { console.error('Startup failed', e); process.exit(1); });
 module.exports = app;

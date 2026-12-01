@@ -316,7 +316,14 @@ async function markPaid(o, provider, ref, method, fp, charged, approved) {
   const s = await settle(o, { provider, ref, method, fp, charged, approved });
   if (!s) return null; if (!s.row) return 'review';
   o = s.row; // the order as it was locked and paid
-  await core.fulfilOrder(o.id);
+  // settle has committed 'paid'; if the server stops before this line, sweepUnfulfilled (automations) finishes the order.
+  // Whoever actually fulfils it (this call or the sweeper) sends the alert and the receipt, so they go once.
+  const f = await core.fulfilOrder(o.id);
+  if (f && !f.already) await afterPaid(o, provider, method);
+  return 'paid';
+}
+// What follows a fulfilled payment: the staff alert, closing other reset orders for the account, and the receipt email
+async function afterPaid(o, provider, method) {
   { const wu = await db.one('SELECT tid, email FROM users WHERE id=$1', [o.user_id]); const fo = await db.one('SELECT meta FROM orders WHERE id=$1', [o.id]);
     I.alert('order', `:moneybag: New order ${o.code}: $${Number(o.total).toFixed(2)} (${o.lines.filter((l) => l.kind === 'plan').map((l) => l.label).join(', ')}) via ${provider}`, { order: o.code, kind: o.kind, status: 'paid', currency: 'USD', subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), promo: o.promo || null, provider, method: method || null, lines: (o.lines || []).map((l) => ({ label: l.label, kind: l.kind || 'plan', amount: Number(l.amount) })), accounts: ((fo && fo.meta && fo.meta.accounts) || (o.meta && o.meta.account ? [o.meta.account] : [])), user: wu ? { id: wu.tid, email: wu.email } : null, paidAt: o.paid_at }); }
   if (o.kind === 'reset') await closeOtherResets(o); // (its Free Reset, if it used one, was used up in settle)
@@ -325,7 +332,31 @@ async function markPaid(o, provider, ref, method, fp, charged, approved) {
     // Finance > Invoices and Receipts: the receipt email can be switched off
     const rcp = ((await db.one("SELECT v FROM kv WHERE k='store.finance.settings'")) || {}).v || {};
     if (rcp.receipts !== false) await require('./mail').sendT('order', u.email, { first_name: u.first, order: o.code, plan: pl, size: it.size && !multi && !nm ? core.kLabel(it.size) : '', platform: multi ? '' : it.platform || '', addons: adds.join(', '), discount: Number(o.discount) > 0 ? `${o.promo ? o.promo + ' · ' : ''}−${money2(o.discount)}` : '', total: money2(o.total), paid_with: method || provider, next: o.kind === 'credits' ? 'Your credits are in your balance now.' : o.kind === 'reset' ? 'Your account is back to its starting balance and ready to trade.' : o.kind === 'activation' ? 'Your funded account is being created now.' : (o.items || []).length > 1 || Number(it.qty) > 1 ? 'Your accounts are being created now. Login details arrive in separate emails, usually within a minute.' : o.kind === 'evaluation' ? 'Your evaluation account is being created now. Login details arrive in a separate email, usually within a minute.' : 'Your account is being created now. Login details arrive in a separate email, usually within a minute.', url: `${BASE()}/app#billing` }, { uid: o.user_id }); }
-  return 'paid';
+}
+// Paid orders that were never fulfilled: settle commits 'paid' in one transaction and fulfilOrder runs in a second one, so a crash or
+// restart between them leaves a paid order with no accounts (and the processor stops retrying once we answered). Run by automations:
+// orders paid more than 2 minutes ago (time for the normal path to finish) and within 7 days. fulfilOrder locks the order row and
+// skips an order that is already fulfilled, so a sweep racing the normal path fulfils it once. An order that keeps failing is tried
+// up to 5 times, with a staff alert on the first failure.
+async function sweepUnfulfilled() {
+  const rows = await db.all(`SELECT id, code FROM orders WHERE status='paid' AND NOT (COALESCE(meta, '{}'::jsonb) ? 'fulfilled') AND NOT (COALESCE(meta, '{}'::jsonb) ? 'demo')
+    AND provider IS DISTINCT FROM 'mock' AND paid_at < now() - interval '2 minutes' AND paid_at > now() - interval '7 days' AND COALESCE((meta->'fulfilFail'->>'n')::int, 0) < 5 ORDER BY paid_at LIMIT 50`);
+  let n = 0;
+  for (const r of rows) {
+    try {
+      const f = await core.fulfilOrder(r.id); if (!f || f.already) continue;
+      await core.audit(null, 'order.fulfil_recovered', r.code, { accounts: f.accounts || [], paidAt: f.paid_at });
+      // a free order (finishFree) has no alert or receipt; it only closes the account's other reset orders
+      if (f.provider === 'none') { if (f.kind === 'reset') await closeOtherResets(f); } else await afterPaid(f, f.provider, f.pay_method);
+      n++;
+    } catch (e) {
+      const fail = await db.one("UPDATE orders SET meta = meta || jsonb_build_object('fulfilFail', jsonb_build_object('n', COALESCE((meta->'fulfilFail'->>'n')::int, 0) + 1, 'msg', $2::text, 'at', now())) WHERE id=$1 RETURNING (meta->'fulfilFail'->>'n')::int n", [r.id, String((e && e.message) || e).slice(0, 300)]).catch(() => null);
+      console.error('fulfil sweep', r.code, e && e.message);
+      await core.audit(null, 'order.fulfil_failed', r.code, { error: String((e && e.message) || e).slice(0, 300), attempt: fail ? fail.n : null }).catch(() => {});
+      if (fail && fail.n === 1) I.alert('order', `:rotating_light: Order ${r.code} is paid but could not be fulfilled: ${String((e && e.message) || e).slice(0, 200)}. It is retried automatically; check it in Orders.`, { order: r.code, status: 'unfulfilled', reason: String((e && e.message) || e).slice(0, 300) });
+    }
+  }
+  return n;
 }
 
 function stripeMethod(pi) {
@@ -346,9 +377,14 @@ function declineText(raw) {
   if (/cvc|cvv|security code|avs|zip|postal|address|incorrect|invalid card|card number|mismatch|no match|did ?n.?t match|does ?n.?t match/.test(t)) return "Card details didn't match";
   return 'Declined by your bank';
 }
-// A card was declined: remember why and tell staff
-async function declined(o, reason) {
+// A card was declined: remember why and tell staff. eventId: the processor's id for this decline (a repeated webhook counts once).
+// It counts toward the decline caps (server/guard.js); when this order reaches its cap, a payment started at Stripe is stopped,
+// so its client secret cannot be used to try more cards without coming back through POST /orders/:code/pay.
+async function declined(o, reason, eventId) {
   await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ lastDecline: reason || 'Declined', declinedAt: new Date().toISOString() })]);
+  try { const caps = await require('./guard').countDecline(o, eventId);
+    if (caps.includes('o')) { const cur = await db.one('SELECT * FROM orders WHERE id=$1', [o.id]); if (cur && cur.provider === 'stripe') await stopPayment(cur).catch((e) => console.error('decline cap stop', o.code, e.message)); } }
+  catch (e) { console.error('decline count', o.code, e.message); }
   const u = await db.one('SELECT email, tid FROM users WHERE id=$1', [o.user_id]); I.alert('decline', `:warning: Card declined on ${o.code} (${u ? u.email : ''}): ${reason || 'declined'}`, { order: o.code, kind: o.kind, total: Number(o.total), currency: 'USD', reason: reason || 'Declined', provider: o.provider || null, user: u ? { id: u.tid, email: u.email } : null });
   // The card-payment email (cardfail; payfail is the payout email), once per order. The flag is checked and set in one UPDATE, so the
   // processor's webhook and the payment page reporting the same decline send one email. mail.t skips demo traders and applies
@@ -496,7 +532,7 @@ async function payOrderNow(user, code, body) {
     const u = await db.one('SELECT * FROM users WHERE id=$1', [user.id]);
     const r = await I.nmi(c, { type: 'sale', amount: total.toFixed(2), currency: 'USD', payment_token: body.token, orderid: o.code, order_description: o.lines.map((l) => l.label).join(', ').slice(0, 250), email: u.email, first_name: u.first, last_name: u.last, country: u.country, ipaddress: body.ip || '', descriptor: c.descriptor || '' });
     if (r.response === '1') { return (await markPaid(o, 'tailoredpay', r.transactionid, `Card ${r.cc_number ? '•••• ' + String(r.cc_number).slice(-4) : ''}`.trim(), r.cc_number ? cardFp('nmi|' + r.cc_number + '|' + (r.cc_exp || '')) : null, { amount: Math.round(total * 100), currency: 'usd' })) === 'review' ? { pending: true, review: true, code: o.code } : { paid: true, code: o.code }; }
-    await declined(o, r.responsetext || 'Declined');
+    await declined(o, r.responsetext || 'Declined', r.transactionid ? 'nmi:' + r.transactionid : null);
     const e = new Error((r.response === '2' ? 'Your card was declined: ' : 'The payment could not be processed: ') + (r.responsetext || 'try another card') + (MODE.card === 'tailoredpay' && MODE.stripe ? '. You can also pay with our backup processor.' : '')); e.status = 402; e.fallback = MODE.card === 'tailoredpay' && MODE.stripe; throw e;
   }
   const stripe = await stripeClient();
@@ -583,7 +619,7 @@ async function webhook(req, res) {
     if (ev.type === 'payment_intent.payment_failed') {
       const pi = ev.data.object; const err = (pi.last_payment_error && pi.last_payment_error.message) || 'Declined';
       const o = pi.metadata && pi.metadata.order ? await db.one('SELECT o.*, u.email FROM orders o JOIN users u ON u.id=o.user_id WHERE o.code=$1', [pi.metadata.order]) : null;
-      if (o) await declined(o, err);
+      if (o) await declined(o, err, ev.id);
     }
     if (ev.type === 'charge.refunded' && ev.data.object.refunded) {
       const ch = ev.data.object; const o = await db.one("SELECT * FROM orders WHERE provider='stripe' AND status='paid' AND provider_ref=$1", [ch.payment_intent]);
@@ -835,4 +871,4 @@ ${neg.length ? `<tr class="sum"><td>Subtotal</td><td class="am">${m(sub)}</td></
 </main></div></body></html>`;
 }
 
-module.exports = { declineText, testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid };
+module.exports = { declineText, testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid, sweepUnfulfilled };

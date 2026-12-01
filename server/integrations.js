@@ -8,7 +8,9 @@ const KEY = crypto.createHash('sha256').update(process.env.SECRETS_KEY || proces
 // every stored secret and payout destination. In production that is reported loudly at start-up, in the error log and on the
 // back office Health board (admin.js /health). The server still starts: refusing would take the site down, and data saved so far
 // was encrypted with the DATABASE_URL key. Setting SECRETS_KEY later is safe for reading: dec below falls back to that old key,
-// so old values still open (they are written with the new key when next saved). Keyed hashes (mac) do change: see security-fixes.md.
+// so old values still open (they are written with the new key when next saved). Keyed hashes (mac) do change: payout_methods.dest_hash
+// rows saved before no longer match the same wallet or Rise email saved after (duplicate checks miss them until they are saved again),
+// and Crisp's user verification signature changes (crisp.js sigFor).
 const PROD = process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
 const keyWarning = () => (!process.env.SECRETS_KEY && PROD ? 'SECRETS_KEY is not set. Stored secrets, payout destinations and tax details are encrypted with a key derived from DATABASE_URL. Set SECRETS_KEY (a long random value) in the server settings.' : '');
 if (keyWarning()) console.error('[SECURITY WARNING] ' + keyWarning());

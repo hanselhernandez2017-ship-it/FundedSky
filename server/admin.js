@@ -1137,6 +1137,7 @@ function router(h) {
     await M.deliverRaw({ to: req.user.email, subject: '[Test] ' + f(e.s), body: M.text(e, vars), html: M.render(e, vars, C.brand), template: 'test:' + key, from: M.DEFS.SENDERS[e.fr], uid: req.user.id }); await core.audit(req.user.id, 'email.test', key, {}); return { to: req.user.email }; }));
   r.post('/emails/resend/:id', h(async (req) => { need(req.user, 'support'); const o = await db.one('SELECT * FROM outbox WHERE id=$1', [+req.params.id]); if (!o) bad('Message not found', 404);
     const sup = ((await db.one("SELECT v FROM kv WHERE k='store.emails.supp'")) || {}).v || []; if (sup.some((x) => String(x.a).toLowerCase() === o.to_email.toLowerCase() && x.k === 'Bounced')) bad('This address is on the suppression list. Remove it first.');
+    await db.q('UPDATE outbox SET retry=NULL, retry_at=NULL WHERE id=$1', [o.id]); /* staff sent it again by hand: no automatic retry of the old row as well */
     await require('./mail').send(o.to_email, o.subject, o.body, o.template); await core.audit(req.user.id, 'email.resend', String(o.id), {}); }));
   r.get('/emails/domain', h(async () => { const c = await require('./integrations').cfg('resend').catch(() => null); const key = (c && c.apiKey) || process.env.RESEND_API_KEY; if (!key) return { connected: false, from: (c && c.from) || '' };
     const H = { Authorization: 'Bearer ' + key }; const l = await fetch('https://api.resend.com/domains', { headers: H }).then((r2) => r2.json()).catch(() => ({}));

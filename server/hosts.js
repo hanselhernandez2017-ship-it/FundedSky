@@ -72,7 +72,7 @@ async function upgradeSession(req, res, next) {
     if (left) {
       const auth = require('./auth');
       const keep = auth.STAFF.includes(req.user && req.user.role) || r.life > auth.SESS_H.short * 3600;
-      res.append('Set-Cookie', auth.sessCookies(req.sess, keep ? left : 0));
+      res.append('Set-Cookie', auth.sessCookies(req.sessTok, keep ? left : 0));
     }
   } catch (e) { /* the trader signs in again on the subdomain */ }
   next();

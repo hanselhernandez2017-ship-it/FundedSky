@@ -195,11 +195,11 @@ async function redate(c, accountId, today) {
   await c.q("UPDATE accounts SET created_at = LEAST(created_at, ($2::date - 1)::timestamptz), today_date=$3 WHERE id=$1", [accountId, first, today]);
 }
 
-let timer = null;
+let timer = null; const timers = [];
 function start() {
   if (timer || process.env.SIM_FEED === 'off') return;
   const run = () => tick().then((n) => db.q('INSERT INTO jobs_log(job,ok,detail) VALUES($1,true,$2)', ['feed.tick', n + ' trades'])).catch((e) => { console.error('sim tick', e.message); db.q('INSERT INTO jobs_log(job,ok,detail) VALUES($1,false,$2)', ['feed.tick', e.message]).catch(() => {}); });
-  timer = setInterval(run, 60000);
+  timer = setInterval(run, 60000); timers.push(timer);
   // Daily service status for the System Health uptime bars (worst status seen each day)
   const healthDay = async () => { try { const I = require('./integrations'); const list = await I.list(); const d = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const row = await db.one("SELECT v FROM kv WHERE k='store.health.days'"); const v = (row && row.v) || {};
     const lastTick = await db.one("SELECT created_at, ok FROM jobs_log WHERE job='feed.tick' ORDER BY id DESC LIMIT 1"); const day = v[d] = v[d] || {}; const worse = (k, st) => { const o = { ok: 0, w: 1, d: 2 }; if (day[k] === undefined || o[st] > o[day[k]]) day[k] = st; };
@@ -208,15 +208,17 @@ function start() {
     // A service whose real calls are failing counts as down that day; one switched on but never checked is not tracked
     list.filter((x) => x.enabled).forEach((x) => { const st = x.status === 'live' ? 'ok' : x.status === 'error' ? 'd' : x.lastError ? 'w' : null; if (st) worse(x.name, st); });
     Object.keys(v).sort().slice(0, -90).forEach((k) => delete v[k]); await db.q("INSERT INTO kv(k,v) VALUES('store.health.days',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(v)]); } catch (e) { console.error('health day', e.message); } };
-  setInterval(healthDay, 5 * 60000); setTimeout(healthDay, 15000);
+  timers.push(setInterval(healthDay, 5 * 60000), setTimeout(healthDay, 15000));
   // Payout liability snapshot once a day (what funded traders could ask for right now), for Analytics
   const liabDay = async () => { try { const d = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const row = await db.one("SELECT v FROM kv WHERE k='store.analytics.liab'"); const L = (row && row.v) || []; if (L.length && L[L.length - 1].d === d) return;
     const cat = await core.catalog(); const R = require('./rules'); const acc = await db.all("SELECT * FROM accounts WHERE kind='funded' AND phase NOT IN ('breached','closed')"); let v = 0; for (const a of acc) { try { const q = R.payoutQuote ? R.payoutQuote(cat, a) : null; v += q ? q.max : Math.max(0, (Number(a.balance) - Number(a.start_bal)) * 0.9); } catch (e) { /* skip */ } }
     // Same definition as the boards (web/admin/prelude.js F.liability): withdrawable now + payouts requested or approved and not yet paid
     { const o = await db.one("SELECT COALESCE(sum(amount),0)::float s FROM payouts WHERE status IN ('requested','approved')"); v += Number((o && o.s) || 0); }
     L.push({ d, v: Math.round(v), n: acc.length }); await db.q("INSERT INTO kv(k,v) VALUES('store.analytics.liab',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [JSON.stringify(L.slice(-400))]); } catch (e) { console.error('liab', e.message); } };
-  setInterval(liabDay, 60 * 60000); setTimeout(liabDay, 20000);
-  setInterval(() => db.q("DELETE FROM jobs_log WHERE created_at < now() - interval '3 days'").catch(() => {}), 3600000);
-  setTimeout(() => tick().catch((e) => console.error('sim tick', e.message)), 3000);
+  timers.push(setInterval(liabDay, 60 * 60000), setTimeout(liabDay, 20000));
+  timers.push(setInterval(() => db.q("DELETE FROM jobs_log WHERE created_at < now() - interval '3 days'").catch(() => {}), 3600000));
+  timers.push(setTimeout(() => tick().catch((e) => console.error('sim tick', e.message)), 3000));
 }
-module.exports = { start, tick, rollover, fastForward, ingestTrade, closeAccountDay, afterPass, marketOpen, makeTrade };
+// Shutdown (index.js): no new feed ticks or snapshots
+function stop() { timers.splice(0).forEach((t) => clearTimeout(t)); timer = null; }
+module.exports = { start, stop, tick, rollover, fastForward, ingestTrade, closeAccountDay, afterPass, marketOpen, makeTrade };
