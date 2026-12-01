@@ -20,6 +20,7 @@ Node.js + Express + Postgres. Entry is `server/index.js`. The schema is in `serv
 | Affiliates: list, apply, commission, payouts | `server/affiliates.js` |
 | Packs and credits, competitions, certificates | `server/packs.js`, `comps.js`, `certs.js` |
 | Mock data | `server/mock.js`, `seed.js` (`MOCK_DATA=wipe` before launch) |
+| Card-testing defences: rate limits on orders and payments, decline caps (counters in `rate_counts`) | `server/guard.js` |
 
 ## Rules for this area
 - **Who works here:** money, sign-in, sessions, KYC, payouts, commission, schema and webhooks are **senior-dev** work and need **reviewer** sign-off.
@@ -33,3 +34,5 @@ Node.js + Express + Postgres. Entry is `server/index.js`. The schema is in `serv
 - **Checking changes:** run `node --check server/<file>.js` after every edit. Restart with `tools/dev/up.sh` and test the endpoint with curl using `--resolve <host>:80:127.0.0.1 -b fs_sess=<token>`.
   In a lane (`docs/lanes.md`), restart with `tools/dev/lane.sh up <name>` and use the lane's port in place of 80.
 - **Lanes and `DEV_HOST_PORT`:** `server/hosts.js` adds `DEV_HOST_PORT` to the subdomain addresses it builds (`urlFor`) so lane redirects keep their port. It is set only by `lane.sh` and is ignored in production and on Railway.
+- **Session and link tokens are stored hashed** (`sessions.token` and `tokens.token` hold the SHA-256; `req.sess` is that key, `req.sessTok` the cookie). A test session inserted with a raw token (`hashed=false`) still works and is hashed by the server soon after.
+- **Paid but not fulfilled:** `payments.sweepUnfulfilled` (automations) finishes paid orders without `meta.fulfilled` after 2 minutes; `core.fulfilOrder` is idempotent and returns `already: true` when it did nothing.

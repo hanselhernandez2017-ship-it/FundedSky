@@ -101,6 +101,8 @@ cmd_up() {
     setsid nohup node "$@" server/index.js >"/tmp/lane-$name-srv.log" 2>&1 </dev/null & echo $! >"$(pidfile "$name")")
   for _ in $(seq 1 30); do curl -s -o /dev/null --resolve "$DOMAIN:$PORT:127.0.0.1" "http://$DOMAIN:$PORT/" && break; sleep 1; done
   # keep the local test sessions from expiring
+  # (sessions are stored by the SHA-256 of their token; a row inserted with a raw token, hashed=false, still works and is hashed by
+  # the server within 2 minutes to 15 minutes. To add one by hand: insert token=encode(sha256('<token>'::bytea),'hex'), hashed=true)
   $PSQL "$DB" -tAc "update sessions set expires_at=now()+interval '30 days' where expires_at > now() - interval '60 days'" >/dev/null 2>&1 || true
   curl -s -o /dev/null -w "lane $name http://$DOMAIN:$PORT %{http_code}\n" --resolve "$DOMAIN:$PORT:127.0.0.1" "http://$DOMAIN:$PORT/" || echo "lane $name not answering, see /tmp/lane-$name-srv.log"
 }

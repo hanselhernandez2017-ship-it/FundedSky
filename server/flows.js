@@ -28,7 +28,18 @@ async function sumsubHook(req, res) {
     const dg = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 32);
     const dup = await db.tx(async (t) => { await t.q("INSERT INTO kv(k,v) VALUES('hooks.seen.sumsub','[]'::jsonb) ON CONFLICT (k) DO NOTHING"); const r = await t.one("SELECT v FROM kv WHERE k='hooks.seen.sumsub' FOR UPDATE"); const list = Array.isArray(r && r.v) ? r.v : [];
       if (list.includes(dg)) return true; await t.q("UPDATE kv SET v=$1, updated_at=now() WHERE k='hooks.seen.sumsub'", [JSON.stringify([dg].concat(list).slice(0, 1000))]); return false; });
-    if (dup) { await pay.hookLog('sumsub', 'repeat ignored', true, ev.type || ''); return res.json({ ok: true, ignored: 'repeat' }); } }
+    if (dup) { await pay.hookLog('sumsub', 'repeat ignored', true, ev.type || ''); return res.json({ ok: true, ignored: 'repeat' }); }
+    // The event is marked seen before it is handled (so two deliveries at once are handled once). If handling fails, the mark is
+    // taken back and Sumsub gets a 500, so its retry is handled instead of being dropped as a repeat.
+    try { await sumsubHandle(ev); }
+    catch (e) {
+      await db.q("UPDATE kv SET v = COALESCE((SELECT jsonb_agg(x ORDER BY i) FROM jsonb_array_elements(v) WITH ORDINALITY AS e(x, i) WHERE x <> to_jsonb($1::text)), '[]'::jsonb), updated_at=now() WHERE k='hooks.seen.sumsub'", [dg]).catch((e2) => console.error('sumsub unmark', e2.message));
+      console.error('sumsub hook', ev.type, e && e.message); await pay.hookLog('sumsub', ev.type, false, String((e && e.message) || e).slice(0, 300)); return res.status(500).json({ ok: false });
+    } }
+  await pay.hookLog('sumsub', ev.type, true, ev.externalUserId); res.json({ ok: true });
+}
+// What a verified Sumsub event changes (sumsubHook has checked the signature, its age and that it is new)
+async function sumsubHandle(ev) {
   const uid = parseInt(String(ev.externalUserId || '').replace(/^fs-/, ''), 10);
   if (uid) {
     if (ev.type === 'applicantReviewed') {
@@ -40,7 +51,6 @@ async function sumsubHook(req, res) {
     }
     if (ev.type === 'applicantPending' || ev.type === 'applicantCreated') await db.q("UPDATE users SET kyc_status='submitted' WHERE id=$1 AND kyc_status<>'verified'", [uid]);
   }
-  await pay.hookLog('sumsub', ev.type, true, ev.externalUserId); res.json({ ok: true });
 }
 
 // ---------- Identity details from Sumsub ----------

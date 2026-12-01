@@ -50,7 +50,7 @@ async function failed(uid) {
 const cleared = (uid) => db.q('UPDATE users SET mfa_fails=0, mfa_locked_until=NULL WHERE id=$1 AND (mfa_fails<>0 OR mfa_locked_until IS NOT NULL)', [uid]);
 // Second step of sign-in
 async function challenge(ticket, code) {
-  const t = await db.one("SELECT * FROM tokens WHERE token=$1 AND kind='mfa' AND used=false AND expires_at > now()", [clean(ticket, 100)]);
+  const A = require('./auth'); const t = await db.one(`SELECT * FROM tokens WHERE ${A.tokWhere()} AND kind='mfa' AND used=false AND expires_at > now()`, A.tokArgs(ticket));
   if (!t) bad('Your login timed out. Enter your password again.', 401);
   await notLocked(t.user_id); // checked before the code, so a right guess during the lock does not get in
   const u = await db.one('SELECT * FROM users WHERE id=$1', [t.user_id]);

@@ -1,7 +1,7 @@
 const bcrypt = require('bcryptjs');
 const db = require('./db');
 const mail = require('./mail');
-const { rid, bad, clean, emailOk, nameOk } = require('./util');
+const { rid, bad, clean, emailOk, nameOk, tokHash } = require('./util');
 const COOKIE = 'fs_sess';
 const BASE = () => process.env.PUBLIC_URL || 'http://localhost:' + (process.env.PORT || 3000);
 
@@ -37,24 +37,28 @@ async function startSession(req, res, user, opt = {}) {
   if (req.sess) await db.q('DELETE FROM sessions WHERE token=$1', [req.sess]).catch(() => {});
   const token = rid(32); const staff = STAFF.includes(user.role); const keep = !(req.body && req.body.remember === false);
   const hours = staff ? SESS_H.staff : keep ? SESS_H.keep : SESS_H.short;
-  await db.q("INSERT INTO sessions(token,user_id,ua,ip,expires_at,mfa,bknote) VALUES($1,$2,$3,$4, now() + ($5 || ' hours')::interval, $6, $7)", [token, user.id, clean(req.headers['user-agent'], 300), clean(req.ip, 80), String(hours), !!opt.mfa, !!opt.backup]);
+  // only the token's hash is stored; the browser keeps the token itself
+  await db.q("INSERT INTO sessions(token,hashed,user_id,ua,ip,expires_at,mfa,bknote) VALUES($1,true,$2,$3,$4, now() + ($5 || ' hours')::interval, $6, $7)", [tokHash(token), user.id, clean(req.headers['user-agent'], 300), clean(req.ip, 80), String(hours), !!opt.mfa, !!opt.backup]);
   await db.q('UPDATE users SET last_login=now() WHERE id=$1', [user.id]);
   setCookie(res, token, staff || keep ? hours / 24 : 0);
 }
+// req.sess is the session's key in the database (the token's hash, or the raw token on a row not hashed yet); every query on
+// sessions uses it. req.sessTok is the cookie value itself, only for writing the cookie again (hosts.upgradeSession).
 async function loadUser(req, res, next) {
-  const t = parseCookies(req.headers.cookie)[COOKIE];
-  req.user = null; req.sess = null;
+  const t0 = parseCookies(req.headers.cookie)[COOKIE]; const t = typeof t0 === 'string' && t0.length <= 200 ? t0 : '';
+  req.user = null; req.sess = null; req.sessTok = null;
   if (t) {
-    const r = await db.one('SELECT s.token, s.mfa AS sess_mfa, s.seen_at AS seen_at_s, u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=$1 AND s.expires_at > now()', [t]);
+    // a raw token matches only a row that was never hashed, so a hash read from the database is no use as a cookie
+    const r = await db.one('SELECT s.token, s.mfa AS sess_mfa, s.seen_at AS seen_at_s, u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE (s.token=$1 OR (s.token=$2 AND NOT s.hashed)) AND s.expires_at > now()', [tokHash(t), t]);
     // Suspended staff lose their back-office sessions (traders who are suspended can still sign in to a limited dashboard)
     if (r && STAFF.includes(r.role) && r.status === 'suspended') { await db.q('DELETE FROM sessions WHERE user_id=$1', [r.id]); return next(); }
     if (r && r.status !== 'banned') {
       if (STAFF.includes(r.role)) { const { sec, nets } = await staffPolicy(req); const mins = parseInt(sec.timeout, 10);
-        if (mins > 0 && r.seen_at_s && Date.now() - new Date(r.seen_at_s) > mins * 60000) { await db.q('DELETE FROM sessions WHERE token=$1', [t]); return next(); }
+        if (mins > 0 && r.seen_at_s && Date.now() - new Date(r.seen_at_s) > mins * 60000) { await db.q('DELETE FROM sessions WHERE token=$1', [r.token]); return next(); }
         if (sec.ipOnly && nets.length && !nets.some((x) => ipIn(req.ip, x))) r.netBlocked = true; }
-      req.user = r; req.sess = t;
+      req.user = r; req.sess = r.token; req.sessTok = t;
       // last seen is written at most once a minute per session (it was a write on every request)
-      if (!r.seen_at_s || Date.now() - new Date(r.seen_at_s) > 60000) db.q('UPDATE sessions SET seen_at=now() WHERE token=$1', [t]).catch(() => {}); }
+      if (!r.seen_at_s || Date.now() - new Date(r.seen_at_s) > 60000) db.q('UPDATE sessions SET seen_at=now() WHERE token=$1', [r.token]).catch(() => {}); }
   }
   next();
 }
@@ -70,10 +74,21 @@ async function staffPolicy(req) { const sec = ((await db.one("SELECT v FROM kv W
 const needStaff = (req, res, next) => (staffOk(req.user) ? next() : !req.user ? res.status(401).json({ error: 'Please log in.' }) : req.user && req.user.netBlocked ? res.status(403).json({ error: 'The back office only opens from your company network. Ask an admin to add this network in Team.' }) : req.user && STAFF.includes(req.user.role) ? res.status(403).json({ error: 'Set up two-step login first.', mfa: 'setup' }) : res.status(403).json({ error: 'Staff only' }));
 const needAdmin = (req, res, next) => (req.user && req.user.role === 'admin' ? next() : res.status(403).json({ error: 'Admins only' }));
 
+// One-time link and ticket tokens (reset, mfa): the hash is stored, the token goes in the link. tokWhere matches a token the way
+// loadUser matches a session: by its hash, or as itself on a row made before hashing (hashed=false).
 async function makeToken(userId, kind, hours) {
   const t = rid(24);
-  await db.q(`INSERT INTO tokens(token,user_id,kind,expires_at) VALUES($1,$2,$3, now() + ($4 || ' hours')::interval)`, [t, userId, kind, String(hours)]);
+  await db.q(`INSERT INTO tokens(token,hashed,user_id,kind,expires_at) VALUES($1,true,$2,$3, now() + ($4 || ' hours')::interval)`, [tokHash(t), userId, kind, String(hours)]);
   return t;
+}
+const tokWhere = (col = 'token') => `(${col}=$1 OR (${col}=$2 AND NOT hashed))`;
+const tokArgs = (t) => { const v = clean(t, 100); return [tokHash(v), v]; };
+// Sessions and one-time tokens saved before hashing (or by a server still on the old code during a deploy) are hashed in place.
+// Run shortly after start-up and in every automations run. Email codes (kind verify) are looked up by user and code, not hashed.
+async function hashOld() {
+  const a = await db.q("UPDATE sessions SET token=encode(sha256(convert_to(token,'UTF8')),'hex'), hashed=true WHERE NOT hashed");
+  const b = await db.q("UPDATE tokens SET token=encode(sha256(convert_to(token,'UTF8')),'hex'), hashed=true WHERE NOT hashed AND kind<>'verify'");
+  return a.rowCount + b.rowCount;
 }
 async function blockedReq(req, email) {
   const bl = ((await db.one("SELECT v FROM kv WHERE k='list.blocklist'")) || {}).v || []; const ip = String(req.ip || '').replace(/^::ffff:/, ''); const em = String(email || '').toLowerCase();
@@ -149,9 +164,9 @@ async function forgot(req) {
   return { ok: true };
 }
 // Lets the reset page say at once when a link is bad, used or expired (before the person types a new password)
-async function resetCheck(req) { const t = await db.one("SELECT 1 FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token=$1 AND t.kind='reset' AND t.used=false AND t.expires_at > now() AND u.status<>'banned'", [clean(req.body.token, 100)]); return { ok: !!t }; }
+async function resetCheck(req) { const t = await db.one(`SELECT 1 FROM tokens t JOIN users u ON u.id=t.user_id WHERE ${tokWhere('t.token')} AND t.kind='reset' AND t.used=false AND t.expires_at > now() AND u.status<>'banned'`, tokArgs(req.body.token)); return { ok: !!t }; }
 async function resetPassword(req, res) {
-  const t = await db.one("SELECT * FROM tokens WHERE token=$1 AND kind='reset' AND used=false AND expires_at > now()", [clean(req.body.token, 100)]);
+  const t = await db.one(`SELECT * FROM tokens WHERE ${tokWhere()} AND kind='reset' AND used=false AND expires_at > now()`, tokArgs(req.body.token));
   if (!t) bad('This reset link has expired. Ask for a new one.');
   const pass = String(req.body.password || ''); pwRule(pass);
   await db.q('UPDATE users SET pass_hash=$2 WHERE id=$1', [t.user_id, await bcrypt.hash(pass, 10)]);
@@ -193,12 +208,12 @@ const ROLE_NAME = { admin: 'Admin', support: 'Support', risk: 'Risk', finance: '
 async function staffInviteSend(u, role, byName) {
   const t = rid(24);
   await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='staffinv' AND used=false", [u.id]);
-  await db.q("INSERT INTO tokens(token,user_id,kind,expires_at,email) VALUES($1,$2,'staffinv', now() + interval '7 days', $3)", [t, u.id, String(u.email).toLowerCase()]);
+  await db.q("INSERT INTO tokens(token,hashed,user_id,kind,expires_at,email) VALUES($1,true,$2,'staffinv', now() + interval '7 days', $3)", [tokHash(t), u.id, String(u.email).toLowerCase()]);
   await mail.send(u.email, 'Confirm your FundedSky team access', `Hi ${u.first || 'there'},\n\n${byName || 'An admin'} invited this email address to the FundedSky back office with the ${ROLE_NAME[role] || role} role.\n\nTo accept, open this link and press Accept (it works for 7 days):\n${BASE()}/staff-invite?token=${t}\n\nIf you did not expect this, ignore this email. Nothing changes unless you accept.\n\nFundedSky`, 'staffinvite');
 }
 async function staffInviteAccept(token) {
   return db.tx(async (c) => {
-    const t = await c.one("SELECT * FROM tokens WHERE token=$1 AND kind='staffinv' AND used=false AND expires_at > now() FOR UPDATE", [clean(token, 100)]);
+    const t = await c.one(`SELECT * FROM tokens WHERE ${tokWhere()} AND kind='staffinv' AND used=false AND expires_at > now() FOR UPDATE`, tokArgs(token));
     if (!t) return { err: 'This invitation link has expired or was already used. Ask the admin who invited you to send it again.' };
     const u = await c.one('SELECT id, email, verified, role FROM users WHERE id=$1 FOR UPDATE', [t.user_id]);
     if (!u || !u.verified || String(u.email).toLowerCase() !== t.email) return { err: 'This invitation is for a different email address. Ask the admin who invited you to send it again.' };
@@ -265,4 +280,4 @@ async function changePassword(req) {
   mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   return { ok: true };
 }
-module.exports = { sessCookies, SESS_H, createAccount, staffRoleFor, seenDevice, makeToken, loginFails, staffInviteSend, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };
+module.exports = { hashOld, tokWhere, tokArgs, sessCookies, SESS_H, createAccount, staffRoleFor, seenDevice, makeToken, loginFails, staffInviteSend, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };
