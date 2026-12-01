@@ -81,7 +81,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 <div class="au">
 <div class="au-top"><a class="au-logo" href="/" aria-label="FundedSky home"><b>fundedsky</b><i>futures</i></a></div>
 <div class="au-wrap w">
-<h1 class="au-h1">Create your account.</h1>
+<h1 class="au-h1">Create Your Account.</h1>
 <p class="au-lead">One account for every evaluation, funded account and payout.</p>
 <form class="au-form" onSubmit="{{ submitForm }}">
 <sc-if value="{{ err }}" hint-placeholder-val="{{ false }}"><div role="alert" class="au-alert "><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg><span>{{ err }}</span></div></sc-if>
@@ -108,9 +108,16 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"mobileLinks":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1100}}'>
 class Component extends DCLogic {
-  constructor(props) { super(props); this.state = { first: '', last: '', email: (() => { const e = String(DC.qs('email') || '').trim().slice(0, 160); return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : ''; })(), pw: '', country: 'United States', dial: 'US', dialTouched: false, phone: '', offers: false, show: false, agreed: false, submitted: false, busy: false, err: '' }; }
+  constructor(props) { super(props); this.state = { first: '', last: '', email: Component.okEmail(DC.qs('email')), pw: '', country: 'United States', dial: 'US', dialTouched: false, phone: '', offers: false, show: false, agreed: false, submitted: false, busy: false, err: '' }; }
   
-  componentDidMount() { DC.api('/api/auth/providers').then((r) => this.setState({ google: !!(r && r.google) })).catch(() => {}); }
+  static okEmail(v) { const e = String(v || '').trim().slice(0, 160); return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : ''; }
+  // The address to fill in: an older ?email= link still works (the address then leaves the address bar straight away);
+  // otherwise the home page welcome popup's short-lived cookie, read once (the server clears it). A typed address always wins.
+  componentDidMount() {
+    DC.api('/api/auth/providers').then((r) => this.setState({ google: !!(r && r.google) })).catch(() => {});
+    if (DC.qs('email') != null) { try { const u = new URL(location.href); u.searchParams.delete('email'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the address stays */ } DC.api('/api/welcome/handoff', {}).catch(() => {}); return; }
+    DC.api('/api/welcome/handoff', {}).then((r) => { const e = Component.okEmail(r && r.email); if (e && !this.state.email) this.setState({ email: e }); }).catch(() => {});
+  }
   async submit() {
     this.setState({ submitted: true });
     const v = this.renderVals(); if (!v.valid || this.state.busy) return;

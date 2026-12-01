@@ -373,7 +373,7 @@ function startEmails(root) {
     switch (a) {
       case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.logs.row = null; S.panel = false; break;
       case 'mlF': ML.f = k; break;
-      case 'mlUnsub': F.api('/maillist/' + id + '/unsubscribe', {}).then(() => { toast('Unsubscribed'); F.pageState('em.list').sig = null; mlLoad(); }).catch((x) => toast(x.message)); return;
+      case 'mlUnsub': F.confirm('Unsubscribe This Address', 'They stop getting marketing emails from the list. Account emails still reach them.', 'Unsubscribe', true).then((y) => { if (!y) return; F.api('/maillist/' + id + '/unsubscribe', {}).then(() => { toast('Unsubscribed'); F.pageState('em.list').sig = null; mlLoad(); }).catch((x) => toast(x.message)); }); return;
       case 'mlPreview': { const p = (ML.sum.packs || []).find((x) => x.id === ML.set.pack); const fill = (t) => String(t || '').replace(/\{pct\}/g, String(+ML.set.pct)).replace(/\{pack\}/g, p ? p.name : 'pack'); if (window.FSWELCOME) window.FSWELCOME.show({ pct: +ML.set.pct, title: fill(ML.set.title), text: fill(ML.set.text), button: ML.set.button, pack: p ? { id: p.id, name: p.name } : null }, { preview: true }); else toast('The preview could not load. Refresh the page.'); return; }
       case 'mlSave': ML.busy = true; ML.msg = ''; render(); F.api('/maillist/settings', { on: ML.set.on, pct: +ML.set.pct, pack: ML.set.pack, days: +ML.set.days, delay: +ML.set.delay, title: ML.set.title, text: ML.set.text, button: ML.set.button }, 'PUT')
         .then((o) => { ML.busy = false; ML.set = Object.assign({}, o); ML.msg = 'Saved. The home page uses the new offer from the next visit.'; toast('Welcome offer saved'); }).catch((x) => { ML.busy = false; ML.msg = x.message; render(); }); return;

@@ -79,13 +79,15 @@
       + '<p class="err" role="alert" hidden></p><button class="go" type="submit">' + esc(cfg.button) + '</button></form>'
       + '<button class="no" type="button" data-no>No thanks</button>';
   }
+  // Create My Account: sign-up fills in the address from a short-lived cookie the server set with this answer
+  // (POST /api/welcome/handoff), never from the link, so the address stays out of analytics, logs and Referer headers
   function done(cfg, r) {
-    if (r.again) return '<h2 id="fsw-h">You\'re Already on the List</h2><p>We just emailed your welcome code to you again. Check your inbox, and your spam folder just in case.</p><div class="row"><a class="pri" href="/signup?email=' + encodeURIComponent(r.email || '') + '">Create My Account</a></div>';
+    if (r.again) return '<h2 id="fsw-h">You\'re Already on the List</h2><p>We just emailed your welcome code to you again. Check your inbox, and your spam folder just in case.</p><div class="row"><a class="pri" href="/signup">Create My Account</a></div>';
     var exp = r.expires ? new Date(r.expires).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     return '<h2 id="fsw-h">Here\'s Your Code</h2><p>' + (r.pct ? esc(r.pct) + '% off your first evaluation' + (exp ? ', until ' + esc(exp) : '') + '. We also emailed it to you.' : 'We emailed it to you too.') + '</p>'
       + '<div class="fsw-code"><b>' + esc(r.code) + '</b><button type="button" data-copy>Copy</button></div>'
       + (r.pack ? '<p>Create your account with this email and confirm it to get your free ' + esc(r.pack) + '.</p>' : '')
-      + '<div class="row"><a class="pri" href="/signup?email=' + encodeURIComponent(r.email || '') + '">Create My Account</a><a class="sec" href="/checkout?promo=' + encodeURIComponent(r.code) + '">Use It Now</a></div>';
+      + '<div class="row"><a class="pri" href="/signup">Create My Account</a><a class="sec" href="/checkout?promo=' + encodeURIComponent(r.code) + '">Use It Now</a></div>';
   }
   function show(cfg, opt) {
     opt = opt || {}; if (el) return;
@@ -114,7 +116,7 @@
       fetch('/api/welcome', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: em, consent: true, website: f.website.value }) })
         .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
         .then(function (x) { if (!x.ok) { b.disabled = false; b.textContent = cfg.button; fail(x.j.error || 'Something went wrong. Try again.'); return; }
-          put({ joined: true }); x.j.email = em; el.querySelector('.fsw-b').innerHTML = done(cfg, x.j); var h = el.querySelector('#fsw-h'); if (h) { h.tabIndex = -1; h.focus(); } })
+          put({ joined: true }); el.querySelector('.fsw-b').innerHTML = done(cfg, x.j); var h = el.querySelector('#fsw-h'); if (h) { h.tabIndex = -1; h.focus(); } })
         .catch(function () { b.disabled = false; b.textContent = cfg.button; fail('Could not reach FundedSky. Check your connection and try again.'); });
     });
     // phone: drag the sheet down to close it (from its top edge, or from anywhere once its own scrolling is at the top)

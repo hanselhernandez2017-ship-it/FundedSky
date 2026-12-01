@@ -85,9 +85,24 @@ app.post('/api/newsletter', limit(5, 60 * 1000, 'newsletter'), async (req, res) 
 });
 // The home page welcome popup (server/maillist.js): its offer for a visitor who is not logged in, and joining the list from it
 app.get('/api/welcome', async (req, res) => { try { res.set('Cache-Control', 'no-store'); res.json(await require('./maillist').publicCfg(req)); } catch (e) { console.error(e); res.json({ on: false }); } });
+// The popup's Create My Account button opens sign-up (app.<base>) with the address already filled in. The address never goes in
+// the link (it would land in page-view analytics, server logs and Referer headers): it rides in a 10-minute cookie that only
+// /api/welcome/* receives (HttpOnly, SameSite=Lax, Secure on https, shared with the subdomains by hosts.shareCookies).
+// Sign-up reads it once with POST /api/welcome/handoff, which clears it.
+const WELCOME_EMAIL = 'fs_wem';
+const welcomeCookie = (v, age) => `${WELCOME_EMAIL}=${v}; Path=/api/welcome; HttpOnly; SameSite=Lax; Max-Age=${age}${String(process.env.PUBLIC_URL || '').startsWith('https') ? '; Secure' : ''}`;
 app.post('/api/welcome', limit(5, 10 * 60 * 1000, 'welcome'), async (req, res) => {
-  try { res.json(await require('./maillist').subscribe(req, req.body || {}, 'popup')); }
+  try { const b = req.body || {}; const out = await require('./maillist').subscribe(req, b, 'popup');
+    // not for the hidden bot field (subscribe ignored that request)
+    if (out && out.ok && !b.website) res.append('Set-Cookie', welcomeCookie(encodeURIComponent(String(b.email || '').trim().toLowerCase().slice(0, 160)), 600));
+    res.json(out); }
   catch (err) { if (err && err.status && err.status < 500) return res.status(err.status).json({ error: err.message }); console.error(err); res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); }
+});
+app.post('/api/welcome/handoff', (req, res) => {
+  res.set('Cache-Control', 'no-store'); let e = '';
+  try { e = String(auth.parseCookies(req.headers.cookie)[WELCOME_EMAIL] || '').trim().slice(0, 160); } catch (x) { e = 'bad'; /* a mangled cookie: clear it */ }
+  if (e) res.append('Set-Cookie', welcomeCookie('', 0));
+  res.json({ email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : null });
 });
 
 const h = (fn) => async (req, res) => {

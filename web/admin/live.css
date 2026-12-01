@@ -62,3 +62,7 @@ select{-webkit-appearance:none!important;-moz-appearance:none!important;appearan
 @media (max-width:480px){.fsbo .seg{flex-wrap:wrap;overflow:visible;max-width:100%}}
 /* the open list in system colors: light text on the browser's white list made every option look blank */
 select option,select optgroup{color:CanvasText;background-color:Canvas}
+
+/* a banner under the top bar (Maintenance Mode Is On) takes its own row, so it is not stretched and the board keeps the rest */
+.fsbo:has(>.impb){grid-template-rows:56px auto minmax(0,1fr)}
+@media (max-width:860px){.fsbo:has(>.impb){grid-template-rows:56px auto auto minmax(0,1fr)}}

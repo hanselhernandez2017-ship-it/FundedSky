@@ -163,6 +163,10 @@
   F.find = (q) => F.api('/find?q=' + encodeURIComponent(q));
   // ---- One form drawer for every board, instead of the browser's prompt boxes. Resolves with the values, or null when closed.
   // fields: { k, label, value, type: text | textarea | number | date | select | copy, options, hint, req, max, check(v, all) => message }
+  // A transparent cover over the page for a moment after a drawer closes, so the second click of a double-click cannot land on what is underneath
+  F.shield = (ms) => { const sh = document.createElement('div'); sh.setAttribute('aria-hidden', 'true'); sh.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:transparent;cursor:default'; const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); }; ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach((t) => sh.addEventListener(t, stop, true)); document.body.appendChild(sh); setTimeout(() => sh.remove(), ms || 450); };
+  // Any button in a board drawer's footer covers the page briefly after the click, so a double-click cannot reach the page once the drawer is gone
+  document.addEventListener('click', (ev) => { const b = ev.target.closest && ev.target.closest('.drw-f button'); if (!b || b.closest('.fsask')) return; setTimeout(() => F.shield(350), 0); });
   F.form = (o) => new Promise((resolve) => {
     const root = document.getElementById('fsbo'); const E = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const host = document.createElement('div'); host.className = 'fsbo fsask' + (root && root.classList.contains('light') ? ' light' : ''); const fields = o.fields || [];
@@ -174,7 +178,7 @@
       <div class="drw-b fg">${o.intro ? `<p class="hint askintro">${E(o.intro)}</p>` : ''}${fields.map(fld).join('')}<p class="askerr" role="alert" hidden></p></div>
       <div class="drw-f">${o.only ? `<button class="pill pri" data-ask="x">${E(o.only)}</button>` : `<button class="pill" data-ask="x">Cancel</button><button class="pill ${o.dng ? 'dng' : 'pri'}" data-ask="ok">${E(o.ok || 'Save')}</button>`}</div></div>`;
     (root && root.parentNode ? root.parentNode : document.body).appendChild(host);
-    const done = (v) => { document.removeEventListener('keydown', onKey, true); host.remove(); resolve(v); };
+    const done = (v) => { document.removeEventListener('keydown', onKey, true); host.querySelectorAll('button').forEach((b) => { b.disabled = true; }); F.shield(); host.remove(); resolve(v); };
     const submit = () => { const out = {}; const err = host.querySelector('.askerr'); let msg = '';
       fields.forEach((f, i) => { const el = host.querySelector('#fsask' + i); out[f.k] = String(el.value == null ? '' : el.value).trim(); });
       fields.forEach((f) => { if (msg) return; const v = out[f.k]; if (f.req && !v) msg = typeof f.req === 'string' ? f.req : `Fill in ${f.label}`; else if (f.type === 'number' && v !== '' && isNaN(+v)) msg = `${f.label} must be a number`; else if (f.check) msg = f.check(v, out) || ''; });
@@ -200,7 +204,7 @@
     return true; };
   document.addEventListener('input', (ev) => { const t = ev.target; if (t && t.getAttribute && t.getAttribute('aria-invalid') === 'true' && t.closest('.drw')) t.removeAttribute('aria-invalid'); }, true);
   // Run a save from a drawer: on success close() runs (the board closes the drawer and confirms); on failure the drawer stays as it is with the error shown in it
-  F.drawerSave = (promise, close, sel) => { F.drawerBusy(true); return Promise.resolve(promise).then((r) => { close(r); return r; }, (e) => { F.drawerBusy(false); if (!F.drawerErr((e && e.message) || 'Something went wrong. Try again.', sel)) throw e; }); };
+  F.drawerSave = (promise, close, sel) => { F.drawerBusy(true); return Promise.resolve(promise).then((r) => { F.shield(); close(r); return r; }, (e) => { F.drawerBusy(false); if (!F.drawerErr((e && e.message) || 'Something went wrong. Try again.', sel)) throw e; }); };
   // A confirmation that survives the reload a board does after saving ("Ticket #12 opened"): shown once on the next page load
   F.flash = (m) => { try { sessionStorage.setItem('fs_bo_flash', JSON.stringify({ m: String(m || ''), at: Date.now() })); } catch (e) { /* storage off */ } };
   setTimeout(() => { let x = null; try { x = JSON.parse(sessionStorage.getItem('fs_bo_flash') || 'null'); sessionStorage.removeItem('fs_bo_flash'); } catch (e) { x = null; } if (!x || !x.m || Date.now() - x.at > 20000) return;

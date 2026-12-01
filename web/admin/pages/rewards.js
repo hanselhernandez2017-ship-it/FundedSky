@@ -196,14 +196,14 @@ function startBoard(root) {
     click: (a, el, id, k) => { switch (a) {
       case 'tplT': { const v = Object.assign({}, TPLON); const cur = TPL.find((x) => x[0] === k)[2]; v[k] = !cur; F.put('rewards.templates', v).then(done(`${k} certificates ${v[k] ? 'on' : 'off'}`)).catch((e) => toast(e.message)); return 0; }
       case 'certPv': S.cv = id; setTimeout(() => { const n = root.querySelector('.certpc'); if (n) n.scrollIntoView({ block: 'start' }); }, 80); return 1;
-      case 'revoke': if (!confirm('Revoke this certificate? Its public link will say it is no longer valid.')) return 0; F.put('rewards.revoked', REV.concat([id])).then(done('Certificate revoked')).catch((e) => toast(e.message)); return 0;
+      case 'revoke': F.confirm('Revoke Certificate', 'Revoke this certificate? Its public link will say it is no longer valid.', 'Revoke', true).then((y) => { if (!y) return; F.put('rewards.revoked', REV.concat([id])).then(done('Certificate revoked')).catch((e) => toast(e.message)); }); return 0;
       case 'unrevoke': F.put('rewards.revoked', REV.filter((x) => x !== id)).then(done('Certificate restored')).catch((e) => toast(e.message)); return 0;
       case 'rwAdd': S.rw = { k: null, n: '', d: '', pts: 1500, type: 'discount', value: 10, resets: false, err: '' }; S.drawer = 'rw'; return 1;
       case 'rwEd': { const r2 = RWD[+k]; const [t, v] = typeOf(r2); S.rw = { k: +k, n: r2.n, d: r2.d || '', pts: r2.pts, type: t || 'discount', value: v || (t ? 0 : 10), resets: !!r2.resets, err: '' }; S.drawer = 'rw'; return 1; }
       case 'rwSave': { const f = S.rw; if (f.type === 'free_eval' && !SIZES.includes(Number(f.value))) f.value = SIZES[0]; f.err = rwCheck(f); if (f.err) return 1;
         const o = { id: f.k == null ? 'r' + Date.now().toString(36) : RWD[f.k].id, n: String(f.n).trim(), d: String(f.d || '').trim(), pts: Number(f.pts), type: f.type, value: ['discount', 'free_eval', 'split'].includes(f.type) ? Number(f.value) : 0 }; if (f.type === 'discount' && f.resets) o.resets = true; if (f.k != null && RWD[f.k].tag) o.tag = RWD[f.k].tag;
         const v = RWD.slice(); if (f.k == null) v.push(o); else v[f.k] = o; F.api('/content/rewards', { value: v }, 'PUT').then(done(f.k == null ? 'Reward added' : 'Reward saved')).catch((e) => { f.err = e.message; render(); }); return 0; }
-      case 'rwDel': if (!confirm('Remove this reward from the catalog? Codes traders already hold keep working.')) return 0; saveRw(RWD.filter((x, i) => i !== +k), 'Reward removed'); return 0;
+      case 'rwDel': F.confirm('Remove Reward', 'Remove this reward from the catalog? Codes traders already hold keep working.', 'Remove Reward', true).then((y) => { if (!y) return; saveRw(RWD.filter((x, i) => i !== +k), 'Reward removed'); }); return 0;
       default: return 0; } },
     change: (el) => { if (el.dataset.bind === 'rw.type') { S.rw.type = el.value; S.rw.value = el.value === 'discount' ? 10 : el.value === 'free_eval' ? SIZES[0] : el.value === 'split' ? 95 : 0; S.rw.err = ''; return true; } if (el.dataset.bind === 'rw.resets') { S.rw.resets = el.checked; return true; } if (el.dataset.bind === 'rw.value' && el.tagName === 'SELECT') { S.rw.value = +el.value; return true; } return false; },
     drawer: (d) => (d === 'rw' && S.rw ? rwForm() : null) };

@@ -81,7 +81,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 <div class="au-wrap">
 <sc-if value="{{ notDone }}" hint-placeholder-val="{{ true }}">
 <span class="au-ic acc" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="m3 7 9 6 9-6"></path></svg></span>
-<h1 class="au-h1">Confirm your email.</h1>
+<h1 class="au-h1">Confirm Your Email.</h1>
 <p class="au-lead">We sent a 6-digit code to <b>{{ email }}</b>. It works for 30 minutes.</p>
 <form class="au-form" onSubmit="{{ submitForm }}">
 <sc-if value="{{ hasErr }}" hint-placeholder-val="{{ false }}"><div role="alert" class="au-alert "><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg><span>{{ codeErr }}</span></div></sc-if>
@@ -98,7 +98,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 </sc-if>
 <sc-if value="{{ done }}" hint-placeholder-val="{{ false }}">
 <span class="au-ic ok" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 3 3 5-6"></path></svg></span>
-<h1 class="au-h1">Email confirmed.</h1>
+<h1 class="au-h1">Email Confirmed.</h1>
 <p class="au-lead" role="status">You’re all set. Pick your first evaluation or look around your dashboard.</p>
 <div class="au-form">
 <a class="au-btn" href="{{ checkoutHref }}">Choose a Plan</a>

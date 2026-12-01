@@ -1131,6 +1131,7 @@ function startCatalog(root) {
   // saved in between, the server refuses (409) and the page says so instead of overwriting their edits.
   const canon = (o) => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((a, x) => { a[x] = v[x]; return a; }, {}) : v));
   let lastDraft = canon(draftOf()); let saving = null; let touched = false; let draftRev = DRAFT && DRAFT.rev ? DRAFT.rev : null;
+  document.addEventListener('keydown', (ev) => { if (!root.isConnected) return; if (ev.key === 'Escape' && S.drawer) { S.drawer = null; render(); } });
   const NAV_ACTS = new Set(['go', 'openPlan', 'goCheck', 'side', 'closeDrw', 'pvFrom', 'exportCat', 'toggleNav', 'reloadDraft']);
   root.addEventListener('input', (e) => { if (!e.target.closest('#mnavsel')) touched = true; }, true);
   root.addEventListener('change', (e) => { if (e.target.id !== 'mnavsel') touched = true; }, true);

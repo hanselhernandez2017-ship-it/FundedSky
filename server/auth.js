@@ -7,7 +7,7 @@ const BASE = () => process.env.PUBLIC_URL || 'http://localhost:' + (process.env.
 
 // The trader behind a referral link code (a trader's own code, or an active affiliate's code); null when unknown
 async function refOf(refCode) { if (!refCode) return null; const r = await db.one('SELECT id FROM users WHERE ref_code=$1', [clean(refCode, 40)]); if (r) return r.id; const al = ((await db.one("SELECT v FROM kv WHERE k='list.affiliates'")) || {}).v || []; const m = al.find((x) => x.code && String(x.code).toUpperCase() === String(refCode).toUpperCase() && x.status === 'active'); return m ? m.user : null; }
-function parseCookies(h) { const o = {}; (h || '').split(';').forEach((p) => { const i = p.indexOf('='); if (i > 0) o[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); }); return o; }
+function parseCookies(h) { const o = {}; (h || '').split(';').forEach((p) => { const i = p.indexOf('='); if (i > 0) { const v = p.slice(i + 1).trim(); let d = v; try { d = decodeURIComponent(v); } catch (e) { /* a garbled cookie is kept as sent instead of failing every request */ } o[p.slice(0, i).trim()] = d; } }); return o; }
 function setCookie(res, token, days = 30) {
   const secure = BASE().startsWith('https') ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${days ? '; Max-Age=' + Math.round(days * 86400) : ''}${secure}`);

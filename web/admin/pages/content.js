@@ -210,7 +210,7 @@ function startBoard(root) {
       case 'nwClear': F.confirm('Clear the Week', 'This removes every event on the calendar so you can enter the new week. Traders see that this week is not listed until you add events.', 'Clear All Events', true).then((y) => { if (y) putC('news', [], 'Calendar cleared'); }); return 0;
       case 'pubNote': { const n = (C('notes') || []).slice(); n[+k] = Object.assign({}, n[+k], { st: 'published', at: new Date().toISOString() }); putC('notes', n, 'Published. Traders see it under What\'s New.'); return 0; }
       case 'editP': { const p = PAGES[+k]; const saved = PG[p[5]]; S.edit = { page: +k, title: (saved && saved.title) || p[0], txt: (saved && saved.txt) || '' }; S.view = 'editor';
-        if (!saved && p[4] !== 'Made From the Catalog') fetch(p[1]).then((r2) => r2.text()).then((h) => { const d = new DOMParser().parseFromString(h, 'text/html'); const m = d.querySelector('main'); if (!m) return; const parts = []; m.querySelectorAll('h2,p').forEach((e2) => { if (e2.classList.contains('n') || e2.querySelector('a[href="/"]')) return; parts.push(e2.tagName === 'H2' ? '# ' + e2.textContent.trim() : e2.textContent.trim()); }); if (!S.edit.txt) { S.edit.txt = parts.join('\n\n'); render(); } }).catch(() => {});
+        if (!saved && p[4] !== 'Made From the Catalog') F.api('/pagetext/' + p[5]).then((r2) => r2.html).then((h) => { const d = new DOMParser().parseFromString(h, 'text/html'); const m = d.querySelector('main'); if (!m) return; const parts = []; m.querySelectorAll('h2,p').forEach((e2) => { if (e2.classList.contains('n') || e2.querySelector('a[href="/"]')) return; parts.push(e2.tagName === 'H2' ? '# ' + e2.textContent.trim() : e2.textContent.trim()); }); if (!S.edit.txt) { S.edit.txt = parts.join('\n\n'); render(); } }).catch(() => {});
         return 1; }
       case 'saveDraft': case 'publishP': { const p = PAGES[S.edit.page]; const rec = { title: S.edit.title, txt: S.edit.txt, status: a === 'publishP' ? 'Published' : 'Draft', at: new Date().toISOString(), by: F.me() }; const all = Object.assign({}, PG, { [p[5]]: rec });
         // Keep the saved page in this session too, so editing another page does not overwrite it
@@ -218,7 +218,7 @@ function startBoard(root) {
       case 'newCourse': S.co = { k: -1, id: 'c' + Date.now().toString(36), n: '', d: '', tag: 'Skills', min: 10, status: 'Draft', les: [{ t: '', x: '' }], dirty: false }; S.drawer = { co: 1 }; return 1;
       case 'coEd': { const c = C('courses')[+k]; if (!c) return 0; S.co = { k: +k, id: c.id, n: c.n || '', d: c.d || '', tag: c.tag || '', min: c.min || 10, status: c.status === 'Draft' ? 'Draft' : 'Published', les: lesOf(c.id, parseInt(c.l, 10) || 0), dirty: false }; S.drawer = { co: 1 }; return 1; }
       case 'coLesAdd': S.co.les.push({ t: '', x: '' }); S.co.dirty = true; setTimeout(() => { const n = root.querySelector('#clt' + (S.co.les.length - 1)); if (n) { n.scrollIntoView({ block: 'center' }); n.focus(); } }, 30); return 1;
-      case 'coLesDel': { const l = S.co.les[+k]; if (l && (l.t.trim() || l.x.trim()) && !confirm('Remove this lesson and its text?')) return 0; S.co.les.splice(+k, 1); S.co.dirty = true; return 1; }
+      case 'coLesDel': { const l = S.co.les[+k]; const rm = () => { S.co.les.splice(+k, 1); S.co.dirty = true; render(); }; if (l && (l.t.trim() || l.x.trim())) { F.confirm('Remove This Lesson', 'The lesson and its text are removed from this course.', 'Remove Lesson', true).then((y) => { if (y) rm(); }); return 0; } rm(); return 0; }
       case 'coLesUp': case 'coLesDown': { const j = +k + (a === 'coLesUp' ? -1 : 1); const L = S.co.les; if (j < 0 || j >= L.length) return 0; const t = L[+k]; L[+k] = L[j]; L[j] = t; S.co.dirty = true; return 1; }
       case 'coSave': { const co = S.co; if (co.busy) return 0; const n = String(co.n).trim(); if (!n) { toast('Give the course a name.'); return 0; }
         const les = co.les.map((l) => ({ t: String(l.t).trim(), x: String(l.x).trim() })); if (les.some((l) => !l.t)) { toast('Every lesson needs a title.'); return 0; }
@@ -226,8 +226,8 @@ function startBoard(root) {
         if (co.status === 'Published' && !les.length) { toast('Add at least one lesson before you publish.'); return 0; }
         const list = C('courses').slice(); const rec = Object.assign({}, co.k >= 0 ? list[co.k] : { id: co.id, hue: list.length % 6 }, { n, d: String(co.d).trim(), tag: String(co.tag).trim() || 'Skills', min, l: les.length, status: co.status }); if (co.k >= 0) list[co.k] = rec; else list.push(rec);
         co.busy = true; F.api('/content/lessons', { value: Object.assign({}, LES, { [rec.id]: les }) }, 'PUT').then(() => F.api('/content/courses', { value: list }, 'PUT')).then(() => { S.drawer = null; done('Course saved')(); }).catch((e) => { co.busy = false; toast(e.message); }); return 1; }
-      case 'coDel': { const co = S.co; if (co.busy || co.k < 0) return 0; if (!confirm(`Delete ${co.n || 'this course'} and its lessons? Traders will no longer see it. Credits already paid stay with them.`)) return 0; const L = Object.assign({}, LES); delete L[co.id];
-        co.busy = true; F.api('/content/courses', { value: C('courses').filter((x, j) => j !== co.k) }, 'PUT').then(() => F.api('/content/lessons', { value: L }, 'PUT')).then(() => { S.drawer = null; done('Course deleted')(); }).catch((e) => { co.busy = false; toast(e.message); }); return 1; }
+      case 'coDel': { const co = S.co; if (co.busy || co.k < 0) return 0; F.confirm(`Delete ${co.n || 'This Course'}`, 'The course and its lessons are deleted. Traders will no longer see it. Credits already paid stay with them.', 'Delete Course', true).then((y) => { if (!y) return; const L = Object.assign({}, LES); delete L[co.id];
+        co.busy = true; render(); F.api('/content/courses', { value: C('courses').filter((x, j) => j !== co.k) }, 'PUT').then(() => F.api('/content/lessons', { value: L }, 'PUT')).then(() => { S.drawer = null; done('Course deleted')(); }).catch((e) => { co.busy = false; render(); toast(e.message); }); }); return 0; }
       case 'vRetry': S.vErr = ''; S.vids = null; return 1;
       case 'vNew': vOpen(null); return 1;
       case 'vEdit': { const x = (S.vids || [])[+k]; if (!x) return 0; vOpen(x); return 1; }
@@ -267,7 +267,7 @@ function startBoard(root) {
   // ===== shared admin kit (part B: shell, render, events) =====
   // Course editor: typing marks the form as changed, so closing it by mistake asks first
   root.addEventListener('input', (ev) => { if (S.co && String(ev.target.dataset.bind || '').startsWith('co.')) S.co.dirty = true; });
-  const keepCo = () => !!(S.drawer && S.drawer.co && S.co && S.co.dirty && !S.co.busy && !confirm('Close without saving your changes to this course?'));
+  const keepCo = () => { if (!(S.drawer && S.drawer.co && S.co && S.co.dirty && !S.co.busy)) return false; F.confirm('Close Without Saving', 'Your changes to this course are lost.', 'Close Without Saving', true).then((y) => { if (y) { S.co.dirty = false; S.drawer = null; S.gq = ''; render(); } }); return true; };
   const AREAS = APP.areas;
   const areaOf = (v) => AREAS.find((x) => x.tabs && x.tabs.some((t) => t[0] === v)) || AREAS.find((x) => x.tabs);
   const lastTab = {};

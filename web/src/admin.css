@@ -150,7 +150,7 @@ table.t{width:100%;border-collapse:collapse}
 .drw-bg{inset:56px 0 0 220px}.drw{right:0}
 }
 @media (max-width:860px){
-.fsbo{grid-template-rows:56px auto 1fr}
+.fsbo{grid-template-rows:56px auto minmax(0,1fr)}
 .tb{gap:10px;padding:0 12px}
 .tb .lg,.tb .hm{display:none}.pill .sm{display:inline}
 .tb-t{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}

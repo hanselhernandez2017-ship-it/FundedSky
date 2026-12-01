@@ -627,7 +627,8 @@
 
 /* top bar: title and search on the left; clock, credits, theme, bell and avatar on the right, evenly spaced, the clock always the same size.
    The open space between search and clock absorbs longer page titles */
-.fsbo .top>.clk{margin-left:auto;margin-right:0;flex:none}
+/* the clock's hover background reaches 12px past each side, so the credits sit 12px beyond that edge, like the other top bar gaps */
+.fsbo .top>.clk{margin-left:auto;margin-right:12px;flex:none}
 @media (min-width:1361px){.fsbo .top .srch{flex:none;width:240px;min-width:0}}
 @media (max-width:1360px) and (min-width:941px){.fsbo .top .srch{margin-left:24px;margin-right:0}}
 /* affiliate application: the platform's logo before each channel */
@@ -668,3 +669,5 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 }
 /* narrow phones (380px and under, incl. the 375px iPhones): the logo steps down a little so the header row (logo + four buttons) never runs past the screen */
 @media (max-width:380px){.fsbo .mtop .logo b{font-size:17px!important}.fsbo .mtop .logo i{font-size:17px!important}}
+/* sidebar: with no offer card, Buy Account keeps the same breathing room from the last menu item */
+.fsbo .side .nav+.sbuy{margin-top:18px}
