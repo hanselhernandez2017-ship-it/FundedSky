@@ -17,10 +17,13 @@ height:1180px;display:grid;grid-template-rows:56px 1fr;background:var(--bg);colo
 .pill.pri[disabled]{background:#3A3A40;border-color:#3A3A40;color:#9C9693;cursor:not-allowed}
 .pill.sm{height:28px;padding:0 10px;font-size:12px}
 .pill.dng{color:var(--no)}.pill.dng:hover{border-color:var(--no)}
-.tb-t{font-size:17px;font-weight:600;letter-spacing:-.02em}
-.tb-mid{flex:1;display:flex;justify-content:center;min-width:0}
-.tb-stats{display:flex;align-items:center;height:38px;padding:0 2px;border:1px solid var(--ln);border-radius:10px;background:var(--p2);white-space:nowrap}
+/* the board name keeps its full width; the stats pill gets what is left and shows only the stats that fit whole
+   (one that does not fit wraps to a hidden second line), so it never covers the name or the buttons */
+.tb-t{font-size:17px;font-weight:600;letter-spacing:-.02em;flex:none;white-space:nowrap}
+.tb-mid{flex:1;display:flex;justify-content:center;min-width:0;overflow:hidden}
+.tb-stats{display:flex;flex-wrap:wrap;align-items:center;align-content:flex-start;height:38px;max-width:100%;overflow:hidden;padding:0 2px;border:1px solid var(--ln);border-radius:10px;background:var(--p2);white-space:nowrap}
 .tb-stats div{display:flex;align-items:baseline;gap:8px;padding:0 16px;line-height:1}.tb-stats div+div{border-left:1px solid var(--ln)}
+.tb-stats div{height:36px;line-height:36px}
 .tb-stats span{font-size:12.5px;color:var(--mu)}.tb-stats b{font-size:15px;font-weight:600}
 .igs{display:flex;align-items:center;gap:6px}
 .ig{all:unset;box-sizing:border-box;position:relative;width:34px;height:34px;border-radius:9px;border:1px solid var(--ln);background:var(--p2);display:grid;place-items:center;cursor:pointer;transition:border-color .15s}
@@ -139,6 +142,10 @@ table.t{width:100%;border-collapse:collapse}
 .ph .act{flex-wrap:nowrap;justify-content:flex-end;flex:none}
 .ph>div:first-child{min-width:0}
 @media (max-width:1500px){.tb-stats div:nth-child(3){display:none}}
+/* up to 1700 wide the pill has no room for all six: Late and First Reply step aside (Late or Due Soon is in the Inbox list) */
+@media (max-width:1700px){.tb-stats div:nth-child(3),.tb-stats div:nth-child(4){display:none}}
+/* 1381 to 1500 wide: Open, Solved Today and Satisfaction (Unassigned is also in the Inbox list on the left) */
+@media (max-width:1500px){.tb-stats div:nth-child(2){display:none}}
 @media (max-width:1380px){.tb-stats{display:none}}
 @media (max-width:1060px){.igs{display:none}}
 @media (max-width:1280px){

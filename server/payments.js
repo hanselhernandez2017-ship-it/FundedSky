@@ -341,7 +341,12 @@ const sessCharged = (s) => (s ? { amount: s.amount_total, currency: s.currency }
 async function declined(o, reason) {
   await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ lastDecline: reason || 'Declined', declinedAt: new Date().toISOString() })]);
   const u = await db.one('SELECT email, tid FROM users WHERE id=$1', [o.user_id]); I.alert('decline', `:warning: Card declined on ${o.code} (${u ? u.email : ''}): ${reason || 'declined'}`, { order: o.code, kind: o.kind, total: Number(o.total), currency: 'USD', reason: reason || 'Declined', provider: o.provider || null, user: u ? { id: u.tid, email: u.email } : null });
-  // No card-declined email template exists yet. The payout-failed one must not be used here, so staff are alerted and the trader sees the decline on the payment page.
+  // The card-payment email (cardfail; payfail is the payout email), once per order. The flag is checked and set in one UPDATE, so the
+  // processor's webhook and the payment page reporting the same decline send one email. mail.t skips demo traders and applies
+  // the template's rules (required, suppression list, test mode).
+  const first = await db.one("UPDATE orders SET meta = COALESCE(meta, '{}'::jsonb) || '{\"payfailSent\":true}'::jsonb WHERE id=$1 AND NOT (COALESCE(meta, '{}'::jsonb) ? 'payfailSent') RETURNING id", [o.id]);
+  if (first) { const item = (o.lines || []).filter((l) => l.kind === 'plan' || !l.kind).map((l) => l.label).join(', ') || ((o.lines || [])[0] || {}).label || '';
+    require('./mail').t('cardfail', o.user_id, { order: o.code, reason: reason || 'Declined by the bank', plan: item, size: '', amount: '$' + Number(o.total).toFixed(2), url: require('./auth').BASE() + '/checkout/payment?order=' + o.code }); }
 }
 
 // ---------- Checks again when an order is opened or paid ----------

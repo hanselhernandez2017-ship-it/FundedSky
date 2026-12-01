@@ -30,7 +30,7 @@ function tplOf(C, key) {
 }
 // Which header an email gets: its flow's kind, with a few emails that need a different emblem or colour
 const KIND_OF_FLOW = { signup: 'welcome', orders: 'receipt', abandon: 'checkout', progress: 'evaluation', breach: 'closed', funded: 'funded', payouts: 'payouts', billing: 'billing', security: 'security', rules: 'rules', platforms: 'platforms', affiliates: 'affiliates', support: 'support', marketing: 'news', competitions: 'competitions' };
-const KIND_OF_MAIL = { confirm: 'security', ready: 'evaluation', firstday: 'evaluation', payfail: 'payissue', refund: 'receipt', dailywarn: 'risk', ddwarn: 'risk', consistency: 'risk', inactive2: 'risk', resetoffer: 'evaluation', winback: 'evaluation', resetdone: 'receipt', passed: 'milestone', certificate: 'milestone', kyc: 'verify', kycok: 'verify', kycmore: 'verify', kycno: 'verify', fbreach: 'closed', paycert: 'milestone', payhold: 'payissue', paydeny: 'payissue', renewfail1: 'billwarn', renewfail2: 'billwarn', renewpause: 'billwarn', cardexp: 'billwarn', renewok: 'receipt', newlogin: 'login', review: 'risk', strategy: 'risk', suspended: 'closed', banned: 'closed', news: 'risk', outage: 'risk' };
+const KIND_OF_MAIL = { confirm: 'security', ready: 'evaluation', firstday: 'evaluation', payfail: 'payissue', cardfail: 'billwarn', refund: 'receipt', dailywarn: 'risk', ddwarn: 'risk', consistency: 'risk', inactive2: 'risk', resetoffer: 'evaluation', winback: 'evaluation', resetdone: 'receipt', passed: 'milestone', certificate: 'milestone', kyc: 'verify', kycok: 'verify', kycmore: 'verify', kycno: 'verify', fbreach: 'closed', paycert: 'milestone', payhold: 'payissue', paydeny: 'payissue', renewfail1: 'billwarn', renewfail2: 'billwarn', renewpause: 'billwarn', cardexp: 'billwarn', renewok: 'receipt', newlogin: 'login', review: 'risk', strategy: 'risk', suspended: 'closed', acctclosed: 'closed', banned: 'closed', news: 'risk', outage: 'risk' };
 const KIND_LABEL = { security: 'Security', login: 'Security', welcome: 'Welcome', receipt: 'Receipt', billing: 'Billing', billwarn: 'Billing', checkout: 'Checkout', evaluation: 'Evaluation', risk: 'Risk Alert', closed: 'Account Closed', funded: 'Funded', milestone: 'Milestone', verify: 'Verification', payouts: 'Payouts', payissue: 'Payouts', rules: 'Rules', platforms: 'Platforms', affiliates: 'Affiliates', support: 'Support', news: 'News', competitions: 'Competitions' };
 const kindOf = (e) => KIND_OF_MAIL[e.id] || KIND_OF_FLOW[e.flow] || (e.mk ? 'news' : 'welcome');
 // Email layout: a light page that dark-mode mail apps switch to dark (the classes below), a header image for the kind of email,
@@ -43,10 +43,10 @@ function render(e, vars, brand) {
   const mono = "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
   const base = require('./auth').BASE();
   const kind = kindOf(e); const label = KIND_LABEL[kind] || 'FundedSky';
-  const rows = (e.r || []).map(([k, v]) => [f(k), f(v)]).filter(([, v]) => v.trim());
+  const rows = (e.r || []).map(([k, v]) => [f(k), f(v).trim()]).filter(([, v]) => v);
   const paras = [].concat(e.b || []).filter((p) => f(p).trim());
   const P = (html) => `<p class="x-soft" style="margin:0 0 16px;font-size:15.5px;line-height:1.65;color:${C.soft}">${html}</p>`;
-  const linkify = (s) => s.replace(/\n/g, '<br>').replace(/https?:\/\/[^\s<&"]+[^\s<&".,)]/g, (u) => `<a href="${u}" style="color:${C.acc}">${u}</a>`);
+  const linkify = (s) => s.replace(/\n/g, '<br>').replace(/https?:\/\/(?:[^\s<&"]|&amp;)*[^\s<&".,)]/g, (u) => `<a href="${u}" style="color:${C.acc}">${u}</a>`);
   // an alert (warning or problem) as a callout with a round mark
   const al = e.al ? (() => { const bad = e.al[0] === 'bad'; const tone = bad ? ['#FDF0F1', '#F3C4CA', '#C02A3B'] : ['#FFF7EA', '#F2D9A9', '#C27C0E'];
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="x-${bad ? 'bad' : 'warn'}" style="margin:2px 0 18px;border-radius:12px;background:${tone[0]};border:1px solid ${tone[1]};border-collapse:separate"><tr><td width="46" valign="top" style="padding:16px 0 16px 16px"><div style="width:28px;height:28px;line-height:28px;border-radius:14px;background:${tone[2]};color:#fff;text-align:center;font-weight:700;font-size:16px">!</div></td><td class="x-ink" style="padding:16px 18px 16px 8px;font-size:14.5px;line-height:1.6;color:${C.ink}">${fe(e.al[1])}</td></tr></table>`; })() : '';
@@ -98,7 +98,7 @@ ${e.n2 ? `<p class="x-mu" style="margin:18px 0 0;font-size:13px;line-height:1.55
 }
 function text(e, vars) {
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : ''));
-  const rows = (e.r || []).map(([k, v]) => [f(k), f(v)]).filter(([, v]) => v.trim());
+  const rows = (e.r || []).map(([k, v]) => [f(k), f(v).trim()]).filter(([, v]) => v);
   return [f(e.h) + (e.a ? ' ' + f(e.a) : ''), e.pg ? `${f(e.pg[0])}: ${f(e.pg[3])}` : '', e.al ? f(e.al[1]) : '', ...[].concat(e.b || []).map(f), e.c ? f(e.c) : '', rows.map(([k, v]) => `${k}: ${v}`).join('\n'), (e.st || []).filter(([t]) => f(t).trim()).map(([t, d], i) => `${i + 1}. ${f(t)}: ${f(d)}`).join('\n'), e.cta && vars.url ? `${f(e.cta)}: ${vars.url}` : '', e.n2 ? f(e.n2) : ''].filter(Boolean).join('\n\n');
 }
 // Realistic sample values for previews and test sends: the shared sample, the template's own overrides, and live plan rules where a template lists them
@@ -121,7 +121,7 @@ async function deliver({ to, subject, body, html, template, from, status, uid, u
   let fromH = base; if (from) { const dom = (base.match(/@([^>\s]+)/) || [])[1]; if (dom) fromH = `${from[0]} <${from[1].split('@')[0]}@${dom}>`; }
   try {
     // tag values may only hold letters, numbers, _ and - (a test send's template is test:key)
-    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: fromH, to: [to], subject, text: body, html: html || plainHtml(subject, body), tags: template ? [{ name: 'template', value: String(template).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 256) }] : undefined, headers: unsub ? { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined }) });
+    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: fromH, to: [to], subject, text: body, html: html || plainHtml(subject, body, template, (await cfg().catch(() => null) || {}).brand), tags: template ? [{ name: 'template', value: String(template).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 256) }] : undefined, headers: unsub ? { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined }) });
     const j = await r.json().catch(() => ({}));
     await db.q('UPDATE outbox SET status=$2, ext_id=$3 WHERE id=$1', [row.id, r.ok ? 'sent' : 'failed', j.id || null]);
     // Each send records whether Resend took it (Health, Settings and the Emails board show a failing provider as failing), and a refusal keeps Resend's reason
@@ -129,9 +129,13 @@ async function deliver({ to, subject, body, html, template, from, status, uid, u
   } catch (e) { const why = `Could not reach Resend (${(e && e.cause && e.cause.code) || (e && e.name === 'TimeoutError' ? 'timed out' : (e && e.message) || 'no answer')})`; await db.q("UPDATE outbox SET status='failed', events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]); I.seen('resend', false, why); }
   return row.id;
 }
-function plainHtml(subject, body) {
-  const linked = esc(body).replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" style="color:#7CC4FF">$1</a>').replace(/\n/g, '<br>');
-  return render({ s: subject, h: subject, b: [], flow: '' }, {}, BRAND0).replace('<div style="padding:16px 26px 28px">', `<div style="padding:16px 26px 28px"><div style="font-size:14.5px;line-height:1.6;color:#D4CFCD">${linked}</div>`);
+// A staff-written message (Send Email, Resend, the staff invite) in the same layout as the templates. The subject and body are
+// passed as merge values, never as template text, so a "{word}" a person typed stays as typed; each blank-line block is a paragraph
+// and its links are clickable. kind picks the header (staffinvite: Security, anything else: Support).
+function plainHtml(subject, body, kind, brand) {
+  const parts = String(body == null ? '' : body).replace(/\r\n?/g, '\n').split(/\n{2,}/).map((x) => x.trim()).filter(Boolean);
+  const vars = { subject: String(subject == null ? '' : subject) }; parts.forEach((x, i) => { vars['p' + i] = x; });
+  return render({ id: '', s: '{subject}', h: '{subject}', b: parts.map((x, i) => '{p' + i + '}'), flow: kind === 'staffinvite' ? 'security' : 'support' }, vars, brand || BRAND0);
 }
 // One-click unsubscribe links are signed so nobody can unsubscribe someone else
 const crypto = require('crypto');
@@ -161,22 +165,32 @@ async function gate(e, key, u, C) {
   if (key === 'news') return st.nNews === false ? 'skip' : 'send';
   return st.nEmail === false ? 'skip' : 'send';
 }
-// Marketing held for quiet hours goes out when automations run after quiet hours end
-async function releaseHeld() { const list = (await kv('mail.held')) || []; if (!list.length) return 0; const C = await cfg(); const keep = []; let n = 0;
-  for (const h of list) { const u = await db.one('SELECT id, country FROM users WHERE id=$1', [h.uid]); if (u && quietNow(C.rules, u.country) && new Date(h.at) > new Date(Date.now() - 864e5)) { keep.push(h); continue; } if (u) { await sendT(h.key, h.to, h.vars, Object.assign({}, h.opt, { released: true })); n++; } }
-  await db.q("INSERT INTO kv(k,v) VALUES('mail.held',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(keep)]); return n; }
+// Marketing held for quiet hours goes out when automations run after quiet hours end.
+// The held list (kv mail.held) is only changed in single statements, so sends and releases running at once never lose an email:
+// a hold appends in one UPDATE, and a release takes the whole list and empties it in one locked UPDATE (a second release at the
+// same time gets an empty list). What is still in quiet hours, or fails to send, is appended back.
+const HOLD_SQL = "INSERT INTO kv(k,v) VALUES('mail.held',$1::jsonb) ON CONFLICT (k) DO UPDATE SET v = (CASE WHEN jsonb_typeof(kv.v)='array' THEN kv.v ELSE '[]'::jsonb END) || $1::jsonb, updated_at=now()";
+const hold = (items) => (items.length ? db.q(HOLD_SQL, [JSON.stringify(items)]) : null);
+async function releaseHeld() {
+  const r = await db.one("WITH cur AS (SELECT v FROM kv WHERE k='mail.held' FOR UPDATE) UPDATE kv SET v='[]'::jsonb, updated_at=now() FROM cur WHERE kv.k='mail.held' AND jsonb_typeof(cur.v)='array' AND jsonb_array_length(cur.v) > 0 RETURNING cur.v");
+  const list = (r && r.v) || []; if (!list.length) return 0; const C = await cfg(); const keep = []; let n = 0;
+  for (const h of list) {
+    try { const u = await db.one('SELECT id, country FROM users WHERE id=$1', [h.uid]); if (u && quietNow(C.rules, u.country) && new Date(h.at) > new Date(Date.now() - 864e5)) { keep.push(h); continue; } if (u) { await sendT(h.key, h.to, h.vars, Object.assign({}, h.opt, { released: true })); n++; } } catch (e) { console.error('releaseHeld', h.key, e.message); keep.push(h); }
+  }
+  await hold(keep); return n; }
 // Templated send. vars: merge fields ({first_name}, {account}, ...) and url for the button.
 async function sendT(key, to, vars = {}, opt = {}) {
   const C = await cfg(); const e = tplOf(C, key);
   if (!e) return;
   if (!e.on && !opt.force) return;
   const u = opt.uid ? await db.one('SELECT id, country, settings FROM users WHERE id=$1', [opt.uid]) : await db.one('SELECT id, country, settings FROM users WHERE lower(email)=lower($1)', [String(to)]);
-  if (!opt.force) { const g = await gate(e, key, u, C); if (g === 'skip') return; if (g === 'hold' && !opt.released) { const list = (await kv('mail.held')) || []; list.push({ key, to, vars, opt: { uid: u.id }, uid: u.id, at: new Date().toISOString() }); await db.q("INSERT INTO kv(k,v) VALUES('mail.held',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(list)]); return; } }
+  if (!opt.force) { const g = await gate(e, key, u, C); if (g === 'skip') return; if (g === 'hold' && !opt.released) { await hold([{ key, to, vars, opt: { uid: u.id }, uid: u.id, at: new Date().toISOString() }]); return; } }
   if (e.mk && u) { vars = Object.assign({ unsub: await unsubLink(u.id), prefs: require('./auth').BASE() + '/app#settings?tab=notif' }, vars); }
   const addr = String(to).toLowerCase(); const sup = C.supp.find((x) => String(x.a).toLowerCase() === addr);
   let status = null;
-  // (security emails skip the suppression list too: Support can edit that list, and must not be able to silence a trader's alerts)
-  if (sup && (sup.k === 'Bounced' || e.mk) && !SECURE.has(key)) status = 'suppressed';
+  // A bounced address gets nothing; a spam complaint stops marketing and the optional emails (req not set, like a staff notice),
+  // while required account emails still go. Security emails skip the list too: Support can edit it, and must not be able to silence a trader's alerts.
+  if (sup && (sup.k === 'Bounced' || e.mk || !e.req) && !SECURE.has(key)) status = 'suppressed';
   if (e.mk && C.rules.pauseMk && !opt.force) return;
   // Test mode sends email to the test address instead of the trader. Security emails never go there: a code, a reset link or a
   // sign-in alert belongs to the account's owner only, so they always go to the real address (or are only logged).
@@ -185,7 +199,7 @@ async function sendT(key, to, vars = {}, opt = {}) {
   // a name typed by whoever signed up is shown only as a plain name (no links, at most 40 characters): util.safeName
   if (V.first_name != null) V.first_name = require('./util').safeName(V.first_name) || 'there';
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (V[k] != null ? V[k] : ''));
-  return deliver({ to: dest, subject: f(e.s), body: text(e, V), html: render(e, V, C.brand), template: key, from: DEFS.SENDERS[e.fr] || DEFS.SENDERS.hello, status, uid: opt.uid || (u && u.id), unsub: e.mk ? V.unsub : undefined });
+  return deliver({ to: dest, subject: f(e.s).replace(/\s+/g, ' ').trim(), body: text(e, V), html: render(e, V, C.brand), template: key, from: DEFS.SENDERS[e.fr] || DEFS.SENDERS.hello, status, uid: opt.uid || (u && u.id), unsub: e.mk ? V.unsub : undefined });
 }
 // Fire-and-forget templated email to a user by id.
 function t(key, userId, vars = {}, opt) {
@@ -220,4 +234,4 @@ async function hook(req, res) {
   }
   res.json({ ok: true });
 }
-module.exports = { deliverRaw: deliver, hook,  send, sendT, t, render, cfg, company, text, sample, tplOf, DEFS, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
+module.exports = { deliverRaw: deliver, hook, send, sendT, plainHtml, t, render, cfg, company, text, sample, tplOf, DEFS, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };

@@ -45,7 +45,8 @@ async function run() {
     }
     if (a.kind === 'evaluation' && a.phase === 'breached' && a.breached_at) {
       const since = Date.now() - new Date(a.breached_at);
-      if (since < 3 * 86400e3 && (since >= 86400e3 || !mrules.noMkAfterBreach) && !(await db.one("SELECT 1 FROM orders WHERE user_id=$1 AND status='paid' AND paid_at > $2", [a.user_id, a.breached_at])) && await once('resetoffer:' + a.id)) { /* the reset fee stored on the account: the one reset checkout charges */ const price = Number((core.feesOf(cat, a) || {}).reset) || 0; mail.t('resetoffer', a.user_id, { account: a.id, size: K(a.size), price: money(price), url: BASE() + '/reset?acct=' + a.id }); hit('resetoffer'); }
+      // an account closed by staff (Close Account) cannot be reset, so it gets no reset offer (the 30-day winback below still applies)
+      if (!(a.sim && a.sim.staffClosed) && since < 3 * 86400e3 && (since >= 86400e3 || !mrules.noMkAfterBreach) && !(await db.one("SELECT 1 FROM orders WHERE user_id=$1 AND status='paid' AND paid_at > $2", [a.user_id, a.breached_at])) && await once('resetoffer:' + a.id)) { /* the reset fee stored on the account: the one reset checkout charges */ const price = Number((core.feesOf(cat, a) || {}).reset) || 0; mail.t('resetoffer', a.user_id, { account: a.id, size: K(a.size), price: money(price), url: BASE() + '/reset?acct=' + a.id }); hit('resetoffer'); }
       if (since > 30 * 86400e3) { const after = await db.one("SELECT 1 FROM orders WHERE user_id=$1 AND status='paid' AND paid_at > $2", [a.user_id, a.breached_at]); const active = await db.one("SELECT 1 FROM accounts WHERE user_id=$1 AND phase='active'", [a.user_id]);
         if (!after && !active && await once('winback:' + a.user_id)) { mail.t('winback', a.user_id, { url: BASE() + '/checkout' }); hit('winback'); } }
     }

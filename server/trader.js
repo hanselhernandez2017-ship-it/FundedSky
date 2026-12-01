@@ -40,6 +40,8 @@ async function pointsTotals(uid, balance) {
 // dashboard with it, and the back office account view (server/admin.js, GET /accounts/:id/full) uses the same function, so staff see
 // exactly the numbers the trader sees. C: { pays: the trader's payouts, ordById: their orders by id, cbOrders: orders with a chargeback,
 // accts: all their accounts, compsAll: competitions, today: tradeDate(), dd: this account's days, trs: this account's trades }
+// An account closed by staff shows this instead of the staff reason, which can hold internal notes or Risk alert ids (the reason stays for staff and in the audit log)
+const STAFF_CLOSED = 'Closed after a review by our risk team';
 function acctView(cat, a, C) {
   const { pays, ordById, cbOrders, accts, compsAll, today } = C; const OPEN = core.OPEN_PAY;
   const r = R.rulesFor(cat, a); const p0 = cat.plans.find((x) => x.id === a.plan) || { name: a.plan, short: a.plan }; const cmp = a.comp ? (compsAll.find((x) => x.id === a.comp) || { n: 'Competition' }) : null; const p = cmp ? { name: cmp.n, short: 'Competition' } : p0;
@@ -78,7 +80,7 @@ function acctView(cat, a, C) {
     bal: round2(bal), held: pendGross, start, today: round2(today_pnl), dllUsed: Math.max(0, -today_pnl), days: a.days_traded, best: Number(a.best_day),
     status, st, bought: shortDate(a.created_at), order: o ? o.code : '', peak: Number(a.peak_eod), addons: a.addons || [],
     cycle: (a.payout_count || 0) + 1, paid: Number(a.paid_total), payouts: a.payout_count || 0, funded: a.funded_at ? shortDate(a.funded_at) : '', steps,
-    closed: a.breached_at ? shortDate(a.breached_at) : a.closed_at ? shortDate(a.closed_at) : '', breach: a.breach_reason || '',
+    closed: a.breached_at ? shortDate(a.breached_at) : a.closed_at ? shortDate(a.closed_at) : '', breach: a.sim && a.sim.staffClosed ? STAFF_CLOSED : a.breach_reason || '',
     plan: p.name, planShort: p.short, rv: 1, dll: r.dllOff ? 0 : r.dll, dllOff: !!r.dllOff || !r.dll, dllMode: r.dllMode, ddAmt: r.maxLoss, ddLabel: { eod: 'Max Loss (Trailing, End of Day)', intraday: 'Max Loss (Trailing, Intraday)', static: 'Max Loss (Static)' }[r.ddType] || 'Max Loss (Trailing, End of Day)', ct: R.allowedContracts(r, a), ctMax: r.fullContracts || r.contracts, scaling: !!r.scaling, minDays: r.minDays || 0, consOff: !!r.consOff, newsTxt: r.news ? `No new orders ${r.news.win} min before and after` : 'Allowed', holdTxt: r.overnight === false ? `Flat by ${require('./ruletable').t12(r.closeAt)} ET each day` : r.weekend === false ? `Flat by ${require('./ruletable').t12(r.closeAt)} ET Friday` : 'Allowed', scalpTxt: r.scalp ? `Trades under ${r.scalp.hold}s: max ${r.scalp.pct}% of profit` : 'Allowed', idleDays: r.inactivity || 0,
     cons: r.consistency, split: r.split || cat.fundedCommon.split, buffer: r.kind === 'funded' ? (r.buffer != null ? r.buffer : r.cushion) || 0 : 0,
     floor: Number(a.floor), price: s.price, activation: s.activation || 0, payoutMin: r.payoutMin, winDayMin: r.winDayMin, freeResets: a.free_resets, resetAddon: (a.addons || []).includes('reset'), resets: a.reset_count,
