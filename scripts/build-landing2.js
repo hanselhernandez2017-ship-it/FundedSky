@@ -17,11 +17,13 @@ module.exports = function buildLanding2({ HEAD, out }) {
   // the sample certificates are drawn by the same certificate design the trader app uses
   const certReg = `if (window.DCR && window.FSCERT) window.DCR.COMP.Certificate = function (p) { var n = p.who || 'Alex Rivera'; return window.FSCERT.render({ kind: p.kind || 'payout', tone: p.tone || '', what: p.what, amount: p.amount, size: p.size, place: p.place, rank: p.rank, of: p.of, name: n, first: n.split(' ')[0], date: p.date || 'Sample', id: p.id || 'CF-SAMPLE' }, 'lp-' + (p.kind || 'payout') + (p.rank || '')); };`;
   const tail = `
-// analytics: PostHog with the project key from the back office; Global Privacy Control turns it off (Cookie Policy)
-(function () { var ph = window.__LP && window.__LP.ph; if (!ph || !ph.key || navigator.globalPrivacyControl === true) return; var s = document.createElement('script'); s.async = true; s.crossOrigin = 'anonymous';
+// analytics: PostHog with the project key from the back office. It loads only after the visitor accepts analytics cookies (web/runtime/consent.js);
+// Global Privacy Control keeps it off (Cookie Policy)
+(function () { var ph = window.__LP && window.__LP.ph; if (!ph || !ph.key || navigator.globalPrivacyControl === true) return; var go = function () { if (window.__fsph) return; window.__fsph = 1; var s = document.createElement('script'); s.async = true; s.crossOrigin = 'anonymous';
   s.src = ph.host.replace('.i.posthog', '-assets.i.posthog') + '/static/array.js';
   s.onload = function () { if (window.posthog && window.posthog.init) window.posthog.init(ph.key, { api_host: ph.host, person_profiles: 'identified_only', capture_pageview: true, capture_pageleave: true }); };
-  document.head.appendChild(s); })();
+  document.head.appendChild(s); };
+  var yes = function () { return /(?:^|; )fs_consent=a1/.test(document.cookie); }; if (yes()) go(); else window.addEventListener('fs-consent', function () { if (yes()) go(); }); })();
 // maintenance mode: the same message the checkout shows, as a banner above the page (text only, no markup)
 (function () { var m = window.__LP && window.__LP.maint; if (!m || document.getElementById('fs-ann')) return; var LT = document.documentElement.dataset.theme === 'light'; var d = document.createElement('div'); d.id = 'fs-ann'; d.setAttribute('role', 'status');
   d.style.cssText = 'position:relative;z-index:60;font:500 13px "Mona Sans",system-ui;text-align:center;padding:9px 16px;border-bottom:1px solid ' + (LT ? '#E1E4E9' : '#26262A') + ';background:' + (LT ? '#FBF1DD' : '#3A2A10') + ';color:' + (LT ? '#8A5A00' : '#F2C46D');
@@ -41,7 +43,7 @@ document.addEventListener('click', function (e) { var a = e.target.closest && e.
       + `<script>window.__LP=/*__LP_DATA__*/null;(function(){var t=(window.__LP&&window.__LP.theme)||null;try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||t}catch(e){}if(!t)t=window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t})();</script>`
       + `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F4F5F7}${css}</style>`);
     out(file, `${head}<body><div id="dc-root"></div><template id="dc-tpl">${tpl}</template>
-<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script><script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script>
+<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script><script src="/static/consent.js" defer></script><script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script>
 <script>
 ${certReg}
 ${code}

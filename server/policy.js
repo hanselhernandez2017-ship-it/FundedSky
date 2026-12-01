@@ -24,11 +24,40 @@ const TOP_CSS = CSS(false).split('\n').slice(2).join('');
 // with no theme chosen yet, follow the device (same as the home page), before the first paint
 const THEME_JS = '<script>try{if(!/(^|;\\s*)fs_theme=/.test(document.cookie)&&matchMedia("(prefers-color-scheme: light)").matches)document.documentElement.classList.add("lt")}catch(e){}</script>';
 const light = (req) => /(?:^|;\s*)fs_theme=light/.test((req && req.headers && req.headers.cookie) || '');
+
+// Company line and feature switches for the footer: read from Settings in the background, so page() stays synchronous
+const WARN = 'All FundedSky accounts trade in a simulated environment with simulated funds. Trading futures carries a high risk of loss, and past results do not guarantee future results. Simulated results have inherent limitations. Nothing on this site is investment advice.';
+let CO = { legal: 'Funded Sky LLC', year: String(new Date().getFullYear()), flags: {} }; let coAt = 0;
+function coRefresh() {
+  if (Date.now() - coAt < 30000) return; coAt = Date.now();
+  let db; try { db = require('./db'); } catch (e) { return; }
+  Promise.all([db.one("SELECT v FROM kv WHERE k='settings.company'"), db.one("SELECT v FROM kv WHERE k='settings.flags'")]).then(([c, f]) => { const v = (c && c.v) || {}; const y = String(v.year || '').trim();
+    CO = { legal: String(v.legal || v.legalName || '').trim() || 'Funded Sky LLC', year: /^\d{4}$/.test(y) ? y : String(new Date().getFullYear()), flags: (f && f.v) || {} }; }).catch(() => {});
+}
+const FOOT_CSS = '.ft2{--t2:var(--tx);--sky:var(--lk);margin-top:56px;border-top:1px solid var(--ln2);padding:56px 24px 32px;font-size:14px;line-height:1.5}.ft2 a{text-decoration:none}.ft2-in{max-width:1200px;margin:0 auto}'
+  + '.ft2 .ht-logo{display:inline-flex;align-items:center;gap:6px;color:var(--hd);min-height:44px}.ft2 .ht-logo b{font-weight:700;font-size:22px;letter-spacing:-.045em;line-height:1}.ft2 .ht-logo i{font-style:normal;background:#7CC4FF;color:#08080A;font-weight:650;font-size:22px;padding:.08em .28em .14em;border-radius:.26em;letter-spacing:-.03em;line-height:1}'
+  + '.ft2-top{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,3fr);gap:56px;align-items:start}.ft2-brand{display:flex;flex-direction:column;gap:14px}.ft2-brand p{margin:0;font-size:14px;color:var(--mu);max-width:42ch;line-height:1.55}'
+  + '.ft2-cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:32px}.ft2-cols div{display:flex;flex-direction:column;gap:10px}.ft2-cols b{font-size:14px;font-weight:600;color:var(--hd);margin-bottom:4px}.ft2-cols a{font-size:14px;color:var(--mu);min-height:32px;display:flex;align-items:center;line-height:1.35;overflow-wrap:anywhere}.ft2-cols a:hover{color:var(--hd)}'
+  + '.ft2-legal{margin:40px 0 0;padding-top:24px;border-top:1px solid var(--ln2);font-size:12.5px;line-height:20px;color:var(--mu)}.ft2-legal a{color:var(--tx);text-decoration:underline;text-underline-offset:2px;padding:12px 0;margin:-12px 0}'
+  + '.ft2-bot{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:20px;font-size:13px;color:var(--mu)}.ft2-top-btn{display:inline-flex;align-items:center;gap:6px;color:var(--tx);font-weight:600;white-space:nowrap;flex:none}.ft2-top-btn svg{width:14px;height:14px}'
+  + '@media (max-width:1000px){.ft2-top{grid-template-columns:1fr;gap:36px}}@media (max-width:760px){.ft2{padding:44px 20px 28px}.ft2-cols{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 20px}.ft2-cols a,.ft2-top-btn{min-height:44px}.ft2-bot{flex-direction:column;align-items:flex-start}}';
+// The same footer as the home page (HeroT): brand, link columns, simulated-trading warning, company line
+function footer(noDb) {
+  if (!noDb) coRefresh(); const f = CO.flags || {};
+  return '<footer class="ft2"><div class="ft2-in"><div class="ft2-top"><div class="ft2-brand"><a class="ht-logo" href="/"><b>fundedsky</b><i>futures</i></a><p>Futures evaluations and funded accounts. Pay once, trade our capital, keep up to 90% of the profit.</p></div>'
+    + '<nav class="ft2-cols" aria-label="Footer"><div><b>Trade</b><a href="/#plans">Pricing</a>' + (f.packs === false ? '' : '<a href="/packs">Packs</a>') + '<a href="/rules">Trading Rules</a>' + (f.competitions === false ? '' : '<a href="/competitions">Competitions</a>') + '<a href="/checkout">Checkout</a></div>'
+    + '<div><b>Company</b>' + (f.affiliates === false ? '' : '<a href="/affiliates">Affiliates</a>') + '<a href="/status">Status</a><a href="/login">Log In</a><a href="/signup">Sign Up</a></div>'
+    + '<div><b>Support</b><a href="/faq">Help Center</a><a href="mailto:support@fundedsky.com">Email Us</a></div>'
+    + '<div><b>Legal</b><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund-policy">Refunds</a><a href="/risk-disclosure">Risk Disclosure</a><a href="/cookies">Cookies</a><a href="#cookies" data-fs-cookies>Cookie Settings</a><a href="/funded-trader-agreement">Funded Trader Agreement</a><a href="/affiliate-terms">Affiliate Terms</a></div></nav></div>'
+    + '<p class="ft2-legal">' + esc(WARN) + ' FundedSky is a brand of ' + esc(CO.legal) + '. See the <a href="/risk-disclosure">Risk Disclosure</a>.</p>'
+    + '<div class="ft2-bot"><span>© ' + esc(CO.year) + ' ' + esc(CO.legal) + '</span><a class="ft2-top-btn" href="#top">Back to Top <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></a></div></div></footer><script src="/static/consent.js" defer></script>';
+}
+const RISK_NOTE = '<p class="n" style="margin:14px 0 0">' + esc(WARN.replace(' Nothing on this site is investment advice.', '')) + ' See the <a href="/risk-disclosure">Risk Disclosure</a>.</p>';
 // body is HTML that is already escaped
 function page({ title, note, body, req, wide, css }) {
-  return `<!doctype html><html lang="en"${light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FundedSky: ${esc(title)}</title>${THEME_JS}<link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&display=swap"><style>${CSS(wide)}${css || ''}</style></head><body><main>${TOP_FOR(req)}<h1>${esc(title)}</h1>${note ? `<p class="n">${note}</p>` : ''}${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"${light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FundedSky: ${esc(title)}</title>${THEME_JS}<link rel="icon" href="/static/favicon.svg?v=2" type="image/svg+xml"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&display=swap"><style>${CSS(wide)}${FOOT_CSS}${css || ''}</style></head><body><main>${TOP_FOR(req)}<h1>${esc(title)}</h1>${note ? `<p class="n">${note}</p>` : ''}${body}</main>${footer()}</body></html>`;
 }
 // Staff text: blank line between paragraphs, a line starting with # is a heading
 const fromText = (txt) => String(txt || '').split(/\n\n+/).map((para) => (/^#+\s/.test(para) ? `<h2>${esc(para.replace(/^#+\s*/, ''))}</h2>` : `<p>${esc(para).replace(/\n/g, '<br>')}</p>`)).join('');
 const builtIn = (slug, support) => { const p = POL[slug]; if (!p) return null; return { title: p[0], note: `Plain-language summary. Questions: <a href="mailto:${esc(support)}">${esc(support)}</a>`, body: p[1].map(([h, t]) => `<h2>${esc(h)}</h2><p>${esc(t).replace('{support}', `<a href="mailto:${esc(support)}">${esc(support)}</a>`).replace(/\{(rules|refund|resources)\}/g, (m, k) => LINKS[k])}</p>`).join('') }; };
-module.exports = { THEME_JS, POL, page, fromText, builtIn, esc, light, CSS, VARS, TOP, TOP_FOR, TOP_CSS };
+module.exports = { WARN, RISK_NOTE, FOOT_CSS, footer, coInfo: () => { coRefresh(); return CO; }, coInfoFresh: async () => { coAt = 0; coRefresh(); return { legal: CO.legal, year: CO.year }; }, THEME_JS, POL, page, fromText, builtIn, esc, light, CSS, VARS, TOP, TOP_FOR, TOP_CSS };
