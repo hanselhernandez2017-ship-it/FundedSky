@@ -126,7 +126,7 @@ async function login(req, res) {
   // Wrong passwords are counted per email and address (10 in 15 minutes), so someone else cannot lock a person out of their account
   // just by typing wrong passwords for their email. A much higher count per email (50) still slows guessing from many addresses.
   const M = require('./mfa'); const ipk = email + '|' + String(req.ip || ''); const fails = loginFails.get(ipk) || 0; const all = loginFails.get(email) || 0;
-  if (fails >= 10 || all >= 50) bad('Too many wrong tries. Wait 15 minutes or reset your password.', 429);
+  if (fails >= await lockAfter() || all >= 50) bad('Too many wrong tries. Wait 15 minutes or reset your password.', 429);
   const okPw = await bcrypt.compare(String(req.body.password || ''), u ? u.pass_hash : DUMMY_HASH);
   if (!u || !okPw) { for (const k of [ipk, email]) { loginFails.set(k, (loginFails.get(k) || 0) + 1); setTimeout(() => { const v = loginFails.get(k); if (v > 1) loginFails.set(k, v - 1); else loginFails.delete(k); }, 15 * 60000).unref(); } bad('That email and password do not match.', 401); }
   loginFails.delete(ipk);
@@ -139,8 +139,11 @@ async function login(req, res) {
   return { ok: true, role: u.role, mfaSetup: STAFF.includes(u.role) };
 }
 const loginFails = new Map();
+// Users > Settings > Lock Login After Wrong Passwords: how many wrong passwords from one network lock that email for 15 minutes (3 to 20, 10 if unset)
+const lockAfterOf = (v) => { const n = Number(v); return Number.isInteger(n) && n >= 3 && n <= 20 ? n : 10; };
+const lockAfter = async () => lockAfterOf((((await db.one("SELECT v FROM kv WHERE k='store.users.settings'")) || {}).v || {}).lockAfter);
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password-' + Date.now(), 10);
-async function mfaLogin(req, res) { const r = await require('./mfa').challenge(req.body.ticket, req.body.code); if (r.user.status === 'banned') bad('This account is closed. Contact support.', 403); if (STAFF.includes(r.user.role) && r.user.status === 'suspended') bad('Your back office access is suspended. Ask an admin to turn it back on.', 403); await startSession(req, res, r.user, { mfa: true, login: true, backup: r.backup && r.user.role === 'trader' }); return { ok: true, role: r.user.role, backupLeft: r.backup ? r.left : undefined }; }
+async function mfaLogin(req, res) { const r = await require('./mfa').challenge(req.body.ticket, req.body.code); if (r.user.status === 'banned') bad('This account is closed. Contact support.', 403); if (STAFF.includes(r.user.role) && r.user.status === 'suspended') bad('Your back office access is suspended. Ask an admin to turn it back on.', 403); if (r.user.status === 'suspended') bad(`This account is locked while our team reviews it. Reply to the email we sent you, or write to ${(await mail.cfg()).brand.support}.`, 403); await startSession(req, res, r.user, { mfa: true, login: true, backup: r.backup && r.user.role === 'trader' }); return { ok: true, role: r.user.role, backupLeft: r.backup ? r.left : undefined }; }
 async function logout(req, res) { if (req.sess) await db.q('DELETE FROM sessions WHERE token=$1', [req.sess]); res.setHeader('Set-Cookie', [`${COOKIE}=; Path=/; Max-Age=0`, 'fs_dom=; Path=/; Max-Age=0']); return { ok: true }; }
 async function forgot(req) {
   const email = clean(req.body.email, 200).toLowerCase();
@@ -195,6 +198,12 @@ async function staffInviteSend(u, role, byName) {
   await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='staffinv' AND used=false", [u.id]);
   await db.q("INSERT INTO tokens(token,user_id,kind,expires_at,email) VALUES($1,$2,'staffinv', now() + interval '7 days', $3)", [t, u.id, String(u.email).toLowerCase()]);
   await mail.send(u.email, 'Confirm your FundedSky team access', `Hi ${u.first || 'there'},\n\n${byName || 'An admin'} invited this email address to the FundedSky back office with the ${ROLE_NAME[role] || role} role.\n\nTo accept, open this link and press Accept (it works for 7 days):\n${BASE()}/staff-invite?token=${t}\n\nIf you did not expect this, ignore this email. Nothing changes unless you accept.\n\nFundedSky`, 'staffinvite');
+}
+// The invite page names the role before anyone presses Accept (reads only; the link stays unused)
+async function staffInvitePeek(token) {
+  const t = await db.one("SELECT user_id, email FROM tokens WHERE token=$1 AND kind='staffinv' AND used=false AND expires_at > now()", [clean(token, 100)]); if (!t) return null;
+  const inv = ((((await db.one("SELECT v FROM kv WHERE k='store.team.invites'")) || {}).v) || []).find((x) => String(x.email).toLowerCase() === t.email && new Date(x.at) > new Date(Date.now() - 7 * 864e5));
+  return inv && STAFF.includes(inv.role) ? { role: ROLE_NAME[inv.role] || inv.role, by: inv.byName || '' } : null;
 }
 async function staffInviteAccept(token) {
   return db.tx(async (c) => {
@@ -265,4 +274,4 @@ async function changePassword(req) {
   mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   return { ok: true };
 }
-module.exports = { sessCookies, SESS_H, createAccount, staffRoleFor, seenDevice, makeToken, loginFails, staffInviteSend, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };
+module.exports = { sessCookies, SESS_H, createAccount, staffRoleFor, seenDevice, makeToken, loginFails, lockAfterOf, staffInviteSend, staffInvitePeek, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };

@@ -56,8 +56,11 @@ async function checkLimits(user, items) {
     if (+l.cap) { const sold = (await db.one("SELECT COALESCE(sum((it->>'qty')::int),0)::int n FROM orders o, jsonb_array_elements(o.items) it WHERE o.status='paid' AND o.kind IN ('evaluation','instant','mixed') AND it->>'plan'=$1 AND o.paid_at >= date_trunc('month', now())", [pid])).n; if (sold + qty > +l.cap) bad(`The ${pn} plan is sold out for this month.`); }
   }
 }
-// Maintenance mode (Settings): every purchase and payment is refused with the maintenance message
-async function maintGuard() { const r = await db.one("SELECT v FROM kv WHERE k='settings.maint'"); if (r && r.v && r.v.on) bad(String(r.v.msg || '').trim() || 'Purchases are paused for maintenance. Try again soon.', 503); }
+// Maintenance mode (Settings): every purchase and payment is refused with the maintenance message. Staff signed in through two-step
+// login (auth.staffOk) still get through, as Settings › Maintenance Mode promises, so they can test checkout; each time is logged.
+async function maintGuard(user, what) { const r = await db.one("SELECT v FROM kv WHERE k='settings.maint'"); if (!(r && r.v && r.v.on)) return;
+  if (user && require('./auth').staffOk(user)) { await require('./core').audit(user.id, 'maint.staff_bypass', String(user.id), { what: what || 'purchase' }); return; }
+  bad(String(r.v.msg || '').trim() || 'Purchases are paused for maintenance. Try again soon.', 503); }
 // A one-use code (reward or card) belongs to one unpaid order at a time: coupons.order_id is set when an order is made with the
 // code (or the code is added to it) and the code is used up when that order is paid. A newer order takes the code over: it comes
 // off the older unpaid order, which is priced again without it, so the code can never discount two orders. That covers orders
@@ -107,7 +110,7 @@ function createOrder(user, body, noCard) {
   });
 }
 async function createOrderNow(user, body, noCard) {
-  await maintGuard();
+  await maintGuard(user, 'order');
   body = body || {};
   const priced = await core.priceCart(body.items, { promo: body.promo, coupon: body.coupon, userId: user.id, noCard });
   // the cart was changed (another tab) or priced differently since the page showed it: nothing is made or charged, the page shows the new total and asks again
@@ -195,7 +198,7 @@ async function saveRepriced(o, priced, meta) {
     [o.id, JSON.stringify(priced.lines), JSON.stringify(priced.items || []), priced.subtotal, priced.discount, priced.total, priced.promo || null, JSON.stringify(Object.assign({ pricedAt: new Date().toISOString() }, meta || {}))]);
 }
 async function createResetOrder(user, body) {
-  await maintGuard();
+  await maintGuard(user, 'reset order');
   body = body || {};
   const a = await resetTarget(user, body.account);
   const { priced, meta } = await priceReset(user, a, body);
@@ -210,7 +213,7 @@ async function createResetOrder(user, body) {
 }
 
 async function createActivationOrder(user, body) {
-  await maintGuard();
+  await maintGuard(user, 'activation order');
   const id = clean(body.account, 40);
   const a = await db.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2', [id, user.id]);
   if (!a || a.phase !== 'passed') bad('This account is not waiting for activation.');
@@ -436,7 +439,7 @@ async function freshen(user, o, strict) {
 }
 // A reward code from an email or the Rewards page, put on an unpaid account order (the checkout reminder link does this)
 async function applyCode(user, code, body) {
-  await maintGuard();
+  await maintGuard(user, 'code');
   return serial(user.id, async () => {
     const o = await db.one('SELECT * FROM orders WHERE code=$1 AND user_id=$2', [clean(code, 30), user.id]);
     if (!o) bad('Order not found', 404);
@@ -469,7 +472,7 @@ function payOrder(user, code, body) { return serial(user.id, async () => {
   const capped = pc && ((await core.catalog()).promos || []).some((p) => String(p.code || '').toUpperCase() === pc && Number(p.total) > 0);
   return capped ? serial('promo:' + pc, () => payOrderNow(user, code, body || {})) : payOrderNow(user, code, body || {}); }); }
 async function payOrderNow(user, code, body) {
-  await maintGuard();
+  await maintGuard(user, 'payment');
   await refreshMode();
   let o = await db.one('SELECT * FROM orders WHERE code=$1 AND user_id=$2', [clean(code, 30), user.id]);
   if (!o) bad('Order not found', 404);
