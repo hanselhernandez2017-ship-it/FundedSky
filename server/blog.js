@@ -287,6 +287,8 @@ async function indexData(o) {
     feat: feat && page === 1 ? card(feat) : null, posts: list.slice((page - 1) * PER, page * PER).map(card), page, pages, sort, per: PER };
 }
 // /blog/<slug>: published posts for everyone; drafts only for signed-in staff (a preview, never indexed)
+// the h2 headings of an article (their ids come from render) for the On This Page list
+function tocOf(html) { const o = []; String(html || '').replace(/<h2 id="([^"]+)">(.*?)<\/h2>/g, (m, id, t) => { o.push({ id, text: t.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"') }); return m; }); return o; }
 async function postData(slug, staff) {
   const s = slugify(slug); if (!s || s !== String(slug).toLowerCase()) return null;
   const rows = await published(); let r = rows.find((x) => x.slug === s); let draft = false;
@@ -295,7 +297,8 @@ async function postData(slug, staff) {
   const others = rows.filter((x) => x.id !== r.id);
   const related = others.filter((x) => x.category === r.category).concat(others.filter((x) => x.category !== r.category)).slice(0, 3).map(card);
   const C = await catList(rows);
-  return { kind: 'post', has: rows.length > 0, draft, cats: C.filter((c) => c.n > 0), post: Object.assign(card(r), { html: draft ? render(r.body) : htmlOf(r), author: r.author || AUTHOR, updated: r.updated_at && r.published_at && new Date(r.updated_at) - new Date(r.published_at) > 864e5 ? dateTxt(r.updated_at) : '', updatedIso: new Date(r.updated_at).toISOString(), seoTitle: r.seo_title, seoDesc: r.seo_description, cover: r.cover_url }), related };
+  const same = others.filter((x) => x.category === r.category); const more = same.length >= 3 ? same.slice(0, 4) : same.concat(others.filter((x) => x.category !== r.category)).slice(0, 4);
+  return { kind: 'post', moreH: same.length >= 3 ? 'More in ' + r.category : 'Latest Articles', more: more.map(card), has: rows.length > 0, draft, cats: C.filter((c) => c.n > 0), post: Object.assign(card(r), { html: draft ? render(r.body) : htmlOf(r), toc: tocOf(draft ? render(r.body) : htmlOf(r)), author: r.author || AUTHOR, updated: r.updated_at && r.published_at && new Date(r.updated_at) - new Date(r.published_at) > 864e5 ? dateTxt(r.updated_at) : '', updatedIso: new Date(r.updated_at).toISOString(), seoTitle: r.seo_title, seoDesc: r.seo_description, cover: r.cover_url }), related };
 }
 // For the home page: are there posts at all, and the three newest
 async function homeData() { const rows = await published(); return { has: rows.length > 0, latest: rows.slice(0, 3).map(card) }; }

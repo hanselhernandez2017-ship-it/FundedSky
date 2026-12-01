@@ -3897,8 +3897,9 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .bx-pager .gap{color:var(--mu);padding:0 2px}
 /* article */
 .lp .bx-draft{padding:10px 20px;background:var(--wat);color:var(--wa);font-size:14px;text-align:center}
-.lp .bx-col{max-width:760px;margin:0 auto}
-.lp .bx-ah{padding:48px 0 32px}
+.lp .bx-lay{display:grid;grid-template-columns:minmax(0,780px) minmax(280px,1fr);column-gap:48px;align-items:stretch}
+.lp .bx-mn{min-width:0}
+.lp .bx-ah{padding:48px 0 28px}
 .lp .bx-crumb{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--mu)}
 .lp .bx-crumb a{color:var(--mu)}
 .lp .bx-crumb a:last-child{color:var(--sky);font-weight:600}
@@ -3907,9 +3908,36 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .bx-ah .bx-lead{max-width:none;font-size:18px}
 .lp .bx-by{margin-top:20px;font-size:14px}
 .lp .bx-by b{color:var(--tx);font-weight:600}
-.lp .bx-cover{max-width:1236px;margin:0 auto 44px}
-.lp .bx-cover img{width:100%;height:auto;aspect-ratio:1600/840;object-fit:cover;border-radius:16px;background:var(--p3)}
-.lp .bx-cover figcaption{margin-top:10px;font-size:12.5px;color:var(--mu);text-align:center}
+.lp .bx-cover{margin:0 0 40px}
+.lp .bx-cover img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:12px;background:var(--p3)}
+.lp .bx-cover figcaption{margin-top:10px;font-size:12.5px;color:var(--mu)}
+.lp .bx-sd{padding:48px 0 0;min-width:0}
+.lp .bx-sdi{position:sticky;top:105px;display:flex;flex-direction:column;gap:16px;max-height:calc(100vh - 129px);overflow-y:auto;scrollbar-width:thin;padding:2px}
+.lp .bx-toc,.lp .bx-gf,.lp .bx-pop{border:1px solid var(--ln);border-radius:12px;background:var(--p1);padding:18px 20px}
+.lp .bx-toc h2,.lp .bx-pop h2,.lp .bx-toc summary{margin:0 0 12px;font-size:15px;font-weight:600;letter-spacing:-.01em;color:var(--tx)}
+.lp .bx-toc ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:0}
+.lp .bx-tocd ol{max-height:34vh;overflow-y:auto;scrollbar-width:thin}
+.lp .bx-toc a{display:block;padding:4px 12px;margin-left:-12px;border-left:2px solid transparent;border-radius:0 6px 6px 0;font-size:14px;line-height:1.4;color:var(--mu);transition:color .15s,background .15s}
+.lp .bx-toc a:hover{color:var(--tx)}
+.lp .bx-toc a.on{color:var(--sky);border-left-color:var(--sky);background:var(--skyt);font-weight:600}
+.lp .bx-tocm{display:none}
+.lp .bx-gf{background:radial-gradient(70% 120% at 100% 0,var(--skyt),transparent 70%),var(--p1)}
+.lp .bx-gf h2{margin:0 0 8px;font-size:22px;font-weight:600;letter-spacing:-.02em;color:var(--tx)}
+.lp .bx-gf h2 em{font-style:normal;color:var(--sky)}
+.lp .bx-gf p{margin:0 0 16px;font-size:14.5px;line-height:1.55;color:var(--mu)}
+.lp .bx-gf .bx-gfp{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:10px 12px;border:1px dashed var(--skyb);border-radius:8px;font-size:13.5px;color:var(--tx)}
+.lp .bx-gf .bx-gfp .mono{font-family:"Geist Mono",ui-monospace,monospace;font-weight:600;color:var(--sky)}
+.lp .bx-gf .btn{width:100%;height:44px}
+.lp .bx-gf .btn svg{width:16px;height:16px}
+.lp .bx-pop ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.lp .bx-pop a{display:flex;gap:12px;align-items:center;color:var(--tx)}
+.lp .bx-pop .th{flex:none;width:76px;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:var(--p3)}
+.lp .bx-pop .th img{display:block;width:100%;height:100%;object-fit:cover}
+.lp .bx-pop .tx{display:flex;flex-direction:column;gap:3px;min-width:0}
+.lp .bx-pop b{font-size:14px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.lp .bx-pop small{font-size:12.5px;color:var(--mu)}
+.lp .bx-pop a:hover b{color:var(--sky)}
+.lp .bx-pop a:focus-visible,.lp .bx-toc a:focus-visible,.lp .bx-toc summary:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 .lp .bx-body{font-size:17px;line-height:1.75;color:var(--t2)}
 .lp .bx-body > :first-child{margin-top:0}
 .lp .bx-body h2,.lp .bx-body h3,.lp .bx-body h4{color:var(--tx);font-weight:600;scroll-margin-top:110px}
@@ -3938,15 +3966,21 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .bx-body .bp-img{width:100%;height:auto;margin:8px 0;border-radius:12px}
 .lp .bx-disc{margin:40px 0 0;padding-top:20px;border-top:1px solid var(--ln2);font-size:13px;line-height:1.6;color:var(--mu)}
 .lp .bx-disc a{color:var(--t2);text-decoration:underline;text-underline-offset:2px}
-.lp .bx-cta{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:32px 0 80px;padding:28px;border:1px solid var(--ln);border-radius:16px;background:radial-gradient(60% 120% at 100% 0,var(--skyt),transparent 70%),var(--p1)}
-.lp .bx-cta h2{margin:0 0 6px;font-size:24px;font-weight:600;letter-spacing:-.02em;color:var(--tx)}
-.lp .bx-cta h2 em{font-style:normal;color:var(--sky)}
-.lp .bx-cta p{margin:0;font-size:15px;line-height:1.55;color:var(--mu)}
-.lp .bx-ctas{display:flex;gap:10px;flex:none}
-.lp .bx-ctas .btn{height:44px}
-.lp .bx-ctas svg{width:16px;height:16px}
+.lp .bx-art{padding-bottom:24px}
 .lp .bx-rel{padding:56px 0 80px;border-top:1px solid var(--ln2);background:var(--bg2)}
-@media (max-width:1100px){.lp .bx-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.lp .bx-feat{grid-template-columns:minmax(0,1fr)}.lp .bx-fim{min-height:0}}
+@media (max-width:1100px){.lp .bx-lay{column-gap:40px}.lp .bx-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.lp .bx-feat{grid-template-columns:minmax(0,1fr)}.lp .bx-fim{min-height:0}}
+@media (max-width:1000px){
+.lp .bx-lay{grid-template-columns:minmax(0,1fr)}
+.lp .bx-sd{padding:8px 0 56px}
+.lp .bx-sdi{position:static;max-height:none;overflow:visible}
+.lp .bx-tocd{display:none}
+.lp .bx-tocm{display:block;margin:0 0 28px;padding:0}
+.lp .bx-tocm summary{display:flex;align-items:center;justify-content:space-between;margin:0;min-height:48px;padding:0 16px;cursor:pointer;list-style:none}
+.lp .bx-tocm summary::-webkit-details-marker{display:none}
+.lp .bx-tocm summary::after{content:"";width:8px;height:8px;border-right:2px solid var(--mu);border-bottom:2px solid var(--mu);transform:rotate(45deg);transition:transform .2s ease-out}
+.lp .bx-tocm[open] summary::after{transform:rotate(225deg)}
+.lp .bx-tocm ol{padding:0 16px 14px 28px}
+}
 @media (max-width:760px){
 .lp .bx-hero{padding:32px 0 24px}
 .lp .bx-lead{font-size:16px}
@@ -3960,17 +3994,13 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .bx-lh{font-size:20px}
 .lp .bx-pager{gap:6px}
 .lp .bx-pager .ar{padding:0 10px}
-.lp .bx-ah{padding:28px 0 24px}
+.lp .bx-ah{padding:28px 0 20px}
 .lp .bx-at{font-size:32px}
 .lp .bx-ah .bx-lead{font-size:16.5px}
 .lp .bx-cover{margin-bottom:28px}
-.lp .bx-cover img{border-radius:12px}
 .lp .bx-body{font-size:16.5px;line-height:1.7}
 .lp .bx-body h2{font-size:24px;margin-top:40px}
 .lp .bx-body h3{font-size:19px}
-.lp .bx-cta{flex-direction:column;align-items:stretch;padding:22px 20px;margin-bottom:56px}
-.lp .bx-ctas{flex-direction:column}
-.lp .bx-ctas .btn{width:100%;height:48px}
 .lp .bx-rel{padding:40px 0 56px}
 .lp .bl2-head{flex-direction:column;align-items:flex-start}
 }
@@ -4921,18 +4951,25 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="bx bx-post">
 <sc-if value="{{ bg.draft }}" hint-placeholder-val="{{ false }}"><div class="bx-draft" role="note"><b>Draft Preview.</b> Only staff can see this page. It goes live when it is published in Back Office › Blog.</div></sc-if>
 <article class="bx-art" id="top" aria-labelledby="bx-ph">
-<header class="ht-wrap"><div class="bx-col bx-ah">
+<div class="ht-wrap bx-lay">
+<div class="bx-mn">
+<header class="bx-ah">
 <nav class="bx-crumb" aria-label="Breadcrumb"><a href="{{ u.blog }}">Blog</a><span aria-hidden="true">/</span><a href="{{ bg.p.catHref }}">{{ bg.p.cat }}</a></nav>
 <h1 class="bx-at" id="bx-ph">{{ bg.p.title }}</h1>
 <p class="bx-lead">{{ bg.p.summary }}</p>
 <p class="bx-mt bx-by"><b>{{ bg.p.author }}</b><time datetime="{{ bg.p.iso }}">{{ bg.p.date }}</time><span>{{ bg.p.read }}</span><sc-if value="{{ bg.p.hasUpd }}" hint-placeholder-val="{{ false }}"><span>Updated {{ bg.p.updated }}</span></sc-if><sc-if value="{{ bg.smp }}" hint-placeholder-val="{{ false }}"><em class="bx-smp in">Sample</em></sc-if></p>
-</div></header>
-<sc-if value="{{ bg.p.hasImg }}" hint-placeholder-val="{{ true }}"><figure class="ht-wrap bx-cover"><img src="{{ bg.p.imgL }}" alt="" width="1600" height="840" decoding="async"><sc-if value="{{ bg.p.hasCredit }}" hint-placeholder-val="{{ true }}"><figcaption>{{ bg.p.credit }}</figcaption></sc-if></figure></sc-if>
-<div class="ht-wrap"><div class="bx-col">
+</header>
+<sc-if value="{{ bg.hasToc }}" hint-placeholder-val="{{ true }}"><details class="bx-toc bx-tocm"><summary>On This Page</summary><ol><sc-for list="{{ bg.toc }}" as="t" hint-placeholder-count="4"><li><a class="{{ t.cls }}" href="{{ t.href }}" onClick="{{ t.go }}">{{ t.text }}</a></li></sc-for></ol></details></sc-if>
+<sc-if value="{{ bg.p.hasImg }}" hint-placeholder-val="{{ true }}"><figure class="bx-cover"><img src="{{ bg.p.imgL }}" alt="" width="1600" height="900" decoding="async"><sc-if value="{{ bg.p.hasCredit }}" hint-placeholder-val="{{ true }}"><figcaption>{{ bg.p.credit }}</figcaption></sc-if></figure></sc-if>
 <div class="bx-body"><dc-import name="BlogBody"></dc-import></div>
 <p class="bx-disc">{{ bg.disc }} See the <a href="/risk-disclosure">Risk Disclosure</a>.</p>
-<aside class="bx-cta" aria-labelledby="bx-cth"><div><h2 id="bx-cth">Ready to Trade <em>Our Capital?</em></h2><p>Pass one evaluation, or go Instant and skip it. One-time payment, and you keep up to {{ lv.split }}% of the profit.</p></div><div class="bx-ctas"><a class="btn pri" href="{{ u.plans }}">See the Plans <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a class="btn" href="/rules">Read the Rules</a></div></aside>
-</div></div>
+</div>
+<aside class="bx-sd" aria-label="Article Sidebar"><div class="bx-sdi">
+<sc-if value="{{ bg.hasToc }}" hint-placeholder-val="{{ true }}"><nav class="bx-toc bx-tocd" aria-labelledby="bx-toch"><h2 id="bx-toch">On This Page</h2><ol><sc-for list="{{ bg.toc }}" as="t" hint-placeholder-count="4"><li><a class="{{ t.cls }}" href="{{ t.href }}" onClick="{{ t.go }}">{{ t.text }}</a></li></sc-for></ol></nav></sc-if>
+<section class="bx-gf" aria-labelledby="bx-cth"><h2 id="bx-cth">Get <em>Funded</em></h2><p>Pass one evaluation, or go Instant and skip it. Plans from ${{ lv.fromPrice }}, one-time payment, and you keep up to {{ lv.split }}% of the profit.</p><sc-if value="{{ lv.promoOn }}" hint-placeholder-val="{{ true }}"><p class="bx-gfp"><span>{{ lv.promoShort }}</span><span class="mono">Code {{ lv.promoCode }}</span></p></sc-if><a class="btn pri" href="{{ u.plans }}">Get Funded <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></section>
+<sc-if value="{{ bg.hasMore }}" hint-placeholder-val="{{ true }}"><section class="bx-pop" aria-labelledby="bx-poph"><h2 id="bx-poph">{{ bg.moreH }}</h2><ul><sc-for list="{{ bg.more }}" as="c" hint-placeholder-count="4"><li><a href="{{ c.href }}"><span class="th"><sc-if value="{{ c.hasImg }}" hint-placeholder-val="{{ true }}"><img src="{{ c.img }}" alt="" width="800" height="450" loading="lazy" decoding="async"></sc-if></span><span class="tx"><b>{{ c.title }}</b><small>{{ c.date }}</small></span></a></li></sc-for></ul></section></sc-if>
+</div></aside>
+</div>
 </article>
 <sc-if value="{{ bg.hasRel }}" hint-placeholder-val="{{ true }}"><section class="bx-rel" aria-labelledby="bx-rh"><div class="ht-wrap"><div class="bx-bar"><h2 class="bx-lh" id="bx-rh">Related Articles</h2><a class="btn" href="{{ u.blog }}">All Articles</a></div><div class="bx-grid"><sc-for list="{{ bg.rel }}" as="c" hint-placeholder-count="3"><article class="bx-card"><span class="bx-im"><sc-if value="{{ c.hasImg }}" hint-placeholder-val="{{ true }}"><img src="{{ c.img }}" alt="" width="800" height="450" loading="lazy" decoding="async"></sc-if><sc-if value="{{ c.noImg }}" hint-placeholder-val="{{ false }}"><span class="bx-ph" aria-hidden="true"><i>{{ c.cat }}</i></span></sc-if><sc-if value="{{ c.smp }}" hint-placeholder-val="{{ false }}"><em class="bx-smp">Sample</em></sc-if></span><div class="bx-bd"><p class="bx-mt"><a class="bx-cat" href="{{ c.catHref }}">{{ c.cat }}</a><span>{{ c.date }}</span><span>{{ c.read }}</span></p><h3 class="bx-ct"><a href="{{ c.href }}">{{ c.title }}</a></h3><p class="bx-sm">{{ c.summary }}</p></div></article></sc-for></div></div></section></sc-if>
 </div>
@@ -4979,7 +5016,8 @@ class Component extends DCLogic {
     const ctr = () => { const b = document.querySelector('.px-shelf button.on'); const sh = b && b.closest('.px-shelf'); if (sh && window.innerWidth <= 960) sh.scrollLeft += b.getBoundingClientRect().left - sh.getBoundingClientRect().left - (sh.clientWidth - b.clientWidth) / 2; }; this._shelf = setTimeout(ctr, 60); this._shelf2 = setTimeout(ctr, 500);
     this._spy = () => { const line = 120; let cur = 'top';
       ids.forEach((id) => { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top - line <= 0) cur = id; });
-      if (cur !== this.state.navOn) this.setState({ navOn: cur }); };
+      let tc = ''; if (this.props.page === 'post') { document.querySelectorAll('.bx-body h2[id]').forEach((el) => { if (el.getBoundingClientRect().top - 140 <= 0) tc = el.id; }); }
+      if (cur !== this.state.navOn || (this.props.page === 'post' && tc !== (this.state.tocOn || ''))) this.setState({ navOn: cur, tocOn: tc }); };
     window.addEventListener('scroll', this._spy, { passive: true }); this._spy();
     this._t = setInterval(() => { this.setState({ i: (this.state.i + 1) % 6, n: this.state.n + 1 }); }, 6000);
     // hero showcase: swipe left/right on phones and tablets (the dots and the timer still work)
@@ -5370,7 +5408,7 @@ class Component extends DCLogic {
           sorts: d ? [['newest', 'Newest'], ['oldest', 'Oldest']].map(([v, l]) => ({ label: l, href: q(1, v), cls: d.sort === v ? 'on' : '', cur: d.sort === v ? 'page' : false })) : [],
           hasPosts: posts.length > 0, posts, noPosts: !!d && !posts.length && !d.feat,
           emH: d && d.has ? 'No Articles Here Yet' : 'The Blog Opens Soon', emP: d && d.has ? 'Nothing in this category yet. Browse all articles instead.' : 'Our first guides are on the way. Join the email list below to hear when they are out.',
-          pager, p: p || {}, isP: !!p, draft: !!(P && P.draft), hasRel: !!(P && P.related.length), rel: P ? P.related.map(cardOf) : [],
+          pager, p: p || {}, isP: !!p, draft: !!(P && P.draft), toc: P ? (P.post.toc || []).map((t) => ({ text: t.text, href: '#' + t.id, cls: this.state.tocOn === t.id ? 'on' : '', go: (ev) => { const el = document.getElementById(t.id); if (!el) return; ev.preventDefault(); const rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; el.scrollIntoView({ behavior: rm ? 'auto' : 'smooth', block: 'start' }); try { history.replaceState(null, '', '#' + t.id); } catch (e) { /* no history */ } this.setState({ tocOn: t.id }); const dt = ev.currentTarget && ev.currentTarget.closest && ev.currentTarget.closest('details'); if (dt) dt.removeAttribute('open'); } })) : [], hasToc: !!(P && (P.post.toc || []).length > 1), more: P ? (P.more || []).map(cardOf) : [], hasMore: !!(P && (P.more || []).length), moreH: P ? (P.moreH || 'Latest Articles') : '', hasRel: !!(P && P.related.length), rel: P ? P.related.map(cardOf) : [],
           disc: 'FundedSky accounts trade in a simulated environment with simulated funds. Trading futures carries a high risk of loss, and past or simulated results do not guarantee future results. This article is for education only and is not investment advice.'
         };
       })(),
