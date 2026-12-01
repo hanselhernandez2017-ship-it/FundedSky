@@ -283,9 +283,9 @@ class Component extends DCLogic {
     // a plan picked on the home page (?plan=prime&size=50000&platform=Tradovate) starts a fresh cart with that account
     const qline = qp ? [{ id: 1, plan: qp, size: Number(DC.qs('size')) || 50000, platform: DC.qs('platform') || '', addons: {}, qty: 1 }] : null;
     this.state = { cat: null, cart: qline || (saved && saved.cart && saved.cart.length ? saved.cart : [{ id: 1, plan: 'prime', size: 50000, platform: '', addons: {}, qty: 1 }]), active: 1, nextId: 9, promo: qpromo || (saved && saved.promo) || '', promoInput: qpromo || (saved && saved.promo) || '', priced: null, promoMsg: '', promoOk: false, promoAuto: !!qpromo || !!(!qpromo && saved && saved.promo && saved.auto), me: null, codes: [] };
-    this.state.active = this.state.cart[0].id; this.state.nextId = Math.max(...this.state.cart.map((c) => c.id)) + 1;
+    this.state.active = (!qp && saved && saved.cart && saved.cart.some((c) => c.id === saved.active)) ? saved.active : this.state.cart[0].id; this.state.nextId = Math.max(...this.state.cart.map((c) => c.id)) + 1;
     // the link's plan and code are applied once: they go into the saved cart and leave the address, so Back and refresh keep the cart
-    if (qp || qpromo) { FSX.cart.set({ cart: this.state.cart, promo: qpromo ? '' : ((saved && saved.promo) || ''), auto: qpromo ? true : !!(saved && saved.auto), dropped: this._dropped, noAuto: !!(saved && saved.noAuto) }); try { const u = new URL(location.href); ['plan', 'size', 'platform', 'promo'].forEach((k) => u.searchParams.delete(k)); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* keep the address */ } }
+    if (qp || qpromo) { FSX.cart.set({ cart: this.state.cart, promo: qpromo ? '' : ((saved && saved.promo) || ''), auto: qpromo ? true : !!(saved && saved.auto), dropped: this._dropped, noAuto: !!(saved && saved.noAuto), active: this.state.active }); try { const u = new URL(location.href); ['plan', 'size', 'platform', 'promo'].forEach((k) => u.searchParams.delete(k)); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* keep the address */ } }
   }
   async componentDidMount() {
     const qpAuto = () => !!this._qpAuto;
@@ -312,12 +312,13 @@ class Component extends DCLogic {
     this._t = setTimeout(async () => {
       const st = this.state; if (!st.cat) return;
       const items = st.cart.map((c) => ({ plan: c.plan, size: c.size, platform: c.platform, addons: Object.keys(c.addons).filter((k) => c.addons[k]), qty: c.qty }));
-      FSX.cart.set({ cart: st.cart, promo: st.promoOk || !st.promo ? st.promo : '', auto: !!st.promoAuto, dropped: this._dropped || '', noAuto: !!st.noAuto });
+      FSX.cart.set({ cart: st.cart, promo: st.promoOk || !st.promo ? st.promo : '', auto: !!st.promoAuto, dropped: this._dropped || '', noAuto: !!st.noAuto, active: st.active });
+      if (!items.length) { this.setState({ priced: null, priceErr: '' }); return; }
       // why the last code was refused stays under the box until the trader tries another code or changes the cart
       const why = this._promoErr || ''; this._promoErr = '';
       try { const priced = await DC.api('/api/cart/price', { items, promo: st.promo || undefined }); if (st.promo) this._good = st.promo; this.setState({ priced, priceErr: '', promoOk: !!st.promo, promoWhy: st.promo ? why : '', promoMsg: st.promo ? ((priced.applied && priced.applied.type === 'promo') || [priced.promo, priced.coupon].some((c) => c && String(c).toUpperCase() === st.promo.trim().toUpperCase()) ? `${st.promo.toUpperCase()} applied.` : priced.applied ? `Your ${priced.applied.label.split(':')[0].toLowerCase()} saves more, so we used that instead.` : '') : why });
         // save again now that the code is confirmed, so the payment page and the order use it
-        if (st.promo) FSX.cart.set({ cart: st.cart, promo: st.promo, auto: !!st.promoAuto, dropped: this._dropped || '', noAuto: !!st.noAuto }); }
+        if (st.promo) FSX.cart.set({ cart: st.cart, promo: st.promo, auto: !!st.promoAuto, dropped: this._dropped || '', noAuto: !!st.noAuto, active: st.active }); }
       catch (e) { const fo = st.promo && (st.codes || []).find((c) => c.kind === 'free_eval' && c.size && String(c.code).toUpperCase() === st.promo.trim().toUpperCase() && !st.cart.some((x) => x.size === c.size)); if (fo) { this._refused = st.promo; this._promoErr = ''; this.setState({ promo: '', promoOk: false, promoMsg: '', freeOffer: { code: fo.code, size: fo.size } }); this.reprice(); return; }
         // no answer from the server (offline, timed out): the total on screen is out of date, so Continue waits and the price is tried again
         if (!e.status && /fetch|network|load failed/i.test(String(e.message || ''))) { this.setState({ priceErr: 'Could not update the price. Check your connection. Trying again…' }); clearTimeout(this._rt); this._rt = setTimeout(() => this.reprice(), 3000); return; }
@@ -367,7 +368,7 @@ class Component extends DCLogic {
       return { title: p.short + ' · ' + K(c.size), sub: [c.platform].concat(picked).join(' · '), qty: c.qty, bd: editing && many ? '#7CC4FF' : '#26262A', editing: editing && many, notEditing: !editing, removable: many, atMin: c.qty <= 1, atMax: c.qty >= 5,
         inc: () => this.setCart(st.cart.map((x) => (x.id === c.id ? Object.assign({}, x, { qty: Math.min(5, x.qty + 1) }) : x))),
         dec: () => this.setCart(st.cart.map((x) => (x.id === c.id ? Object.assign({}, x, { qty: Math.max(1, x.qty - 1) }) : x))),
-        edit: () => this.setState({ active: c.id }),
+        edit: () => { this.setState({ active: c.id }); const sv = FSX.cart.get(); if (sv) FSX.cart.set(Object.assign({}, sv, { active: c.id })); },
         remove: () => { const rest = st.cart.filter((x) => x.id !== c.id); this.setCart(rest, { active: editing ? rest[0].id : st.active }); } };
     });
     const pr = st.priced;

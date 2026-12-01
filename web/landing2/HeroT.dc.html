@@ -4096,7 +4096,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </section>
 <section class="ed2" aria-labelledby="ed2-h">
 <div class="ht-wrap">
-<div class="ed2-head"><span class="ht-pill">Built In</span><h2 id="ed2-h">You Don't Just <em>Get Funded.</em><br>You Get an Edge.</h2><p>Built into your dashboard, plus free packs with 2+ accounts.</p></div>
+<div class="ed2-head"><span class="ht-pill">Built In</span><h2 id="ed2-h">You Don't Just <em>Get Funded.</em><br>You Get an Edge.</h2><p>Built into your dashboard<sc-if value="{{ fx.packs }}" hint-placeholder-val="{{ true }}">, plus free packs with 2+ accounts</sc-if>.</p></div>
 <div class="ed2-grid">
 <sc-if value="{{ fx.packs }}" hint-placeholder-val="{{ true }}"><article class="ed2-t wide g-sky">
 <div class="ed2-tx"><h3>Open Packs.<br><em>Change Your Account.</em></h3><p>Buy two or more accounts and open packs of real perks: discounts, free resets, rule removals and free accounts.</p><a class="btn pri" href="{{ u.packs }}">See the Packs</a></div>
