@@ -529,3 +529,29 @@ CREATE TABLE IF NOT EXISTS data_exports (
   removed_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS data_exports_user ON data_exports(user_id, created_at DESC);
+-- Blog (server/blog.js, Dec 1). Articles for /blog, written in Back Office › Blog or imported with tools/blog/import.js.
+-- body is markdown; it is turned into safe HTML when a page is served (raw HTML never reaches the page). category is one of the
+-- names in kv 'blog.categories'. cover_url is an images.unsplash.com address only. read_min is worked out from the body on save.
+-- published_at is set the first time a post is published and kept if it is taken down and published again.
+CREATE TABLE IF NOT EXISTS blog_posts (
+  id SERIAL PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  cover_url TEXT NOT NULL DEFAULT '',
+  cover_credit TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT 'FundedSky Team',
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
+  featured BOOLEAN NOT NULL DEFAULT false,
+  seo_title TEXT NOT NULL DEFAULT '',
+  seo_description TEXT NOT NULL DEFAULT '',
+  read_min INTEGER NOT NULL DEFAULT 1,
+  published_at TIMESTAMPTZ,
+  created_by INTEGER,
+  updated_by INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS blog_posts_pub ON blog_posts(status, published_at DESC);

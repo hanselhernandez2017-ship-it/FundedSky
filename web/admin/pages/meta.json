@@ -13,6 +13,13 @@
   ],
   "title": "FundedSky admin: analytics"
  },
+ "blog": {
+  "boot": "window.__BLOG = await fetch('/api/admin/blog', { credentials: 'same-origin' }).then((r) => r.json().then((j) => (r.ok ? j : { error: j.error || 'Could not load the blog.' }))).catch(() => null); startBoard(root); startGlobal(root, 'blog');",
+  "links": [
+   "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;family=Geist+Mono:wght@400;500&amp;display=swap\">"
+  ],
+  "title": "FundedSky admin: blog"
+ },
  "catalog": {
   "boot": "startCatalog(root); startGlobal(root, 'catalog');",
   "links": [

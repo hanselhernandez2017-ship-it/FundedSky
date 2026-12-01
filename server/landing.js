@@ -120,6 +120,8 @@ async function build(publicCatalog) {
   const stats = flags.homeStats === false ? null : await statsData().catch(() => null);
   const certs = await certsData().catch((e) => { console.error('home certs', e.message); return []; });
   const videos = await require('./videos').publicList().catch((e) => { console.error('home videos', e.message); return []; });
+  // the blog: whether it has posts (the Blog link in the nav and footer) and the three newest for the home page section
+  const blogHome = await require('./blog').homeData().catch((e) => { console.error('home blog', e.message); return { has: false, latest: [] }; });
   const CAT = { plans: pub.plans, evalRules: pub.evalRules, evalCommon: pub.evalCommon, fundedCommon: pub.fundedCommon, fundedCaps: pub.fundedCaps, instantRules: pub.instantRules, instantCommon: pub.instantCommon, instantCaps: pub.instantCaps, addons: pub.addons || {}, bundles: pub.bundles || [], bundleMode: pub.bundleMode, bundleLadder: pub.bundleLadder, maxDiscountPct: pub.maxDiscountPct, packLadder: pub.packLadder || null, credits: pub.credits || null, rules: pub.rules, resetPct: pub.resetPct };
   // analytics: the PostHog project key from Back Office › Settings › Integrations (a public key, the same one the checkout uses)
   const ph = await require('./integrations').cfg('posthog').catch(() => null);
@@ -127,7 +129,7 @@ async function build(publicCatalog) {
   const mt = ((await db.one("SELECT v FROM kv WHERE k='settings.maint'")) || {}).v || {};
   // live chat: the Crisp website ID (public), unless chat on the website is switched off in Support settings
   const cr = await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
-  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, stats, certs, videos, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, stats, certs, videos, blogHome, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 // One rebuild at a time: when the cache runs out, the first request rebuilds it and everyone else gets the previous copy meanwhile
@@ -144,8 +146,10 @@ function clear() { gen++; cache = null; certCache = null; statsCache = null; }
 // JSON that is safe inside a <script> element
 const inScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 
-// file: home.html (the home page) or packs.html (the Packs page); both are built from the same design (scripts/build-landing2.js)
-async function page(req, res, publicCatalog, user, file) {
+// file: home.html (the home page), packs.html, competitions.html, affiliates.html, blog.html or post.html; all are built from the
+// same design (scripts/build-landing2.js). extra: more data for this page only (the blog's posts); noscript: a plain copy of the
+// page's text for visitors and crawlers without JavaScript (HTML the caller made safe).
+async function page(req, res, publicCatalog, user, file, extra, noscript) {
   file = file || 'home.html'; let H = HTML[file];
   if (!H || Date.now() - H.at > 60000) { H = HTML[file] = { html: fs.readFileSync(path.join(DIST, file), 'utf8'), at: Date.now() }; }
   const html = H.html;
@@ -158,9 +162,10 @@ async function page(req, res, publicCatalog, user, file) {
     // staff preview: signed in as anyone other than a trader, the page also shows the sections that still hold mock-up content
   // (video wall, press logos, blog, newsletter). Visitors and traders never see them.
   const preview = !!(user && user.role && user.role !== 'trader');
-  let out = html.replace('/*__LP_DATA__*/null', inScript(Object.assign({}, d, { me, theme, chatMe, preview })));
+  let out = html.replace('/*__LP_DATA__*/null', inScript(Object.assign({}, d, extra || {}, { me, theme, chatMe, preview })));
+  if (noscript) out = out.replace('<div id="dc-root"></div>', () => '<div id="dc-root"></div><noscript>' + noscript + '</noscript>');
   if (theme) out = out.replace('<html lang="en"', `<html lang="en" data-theme="${theme}"`);
-  res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', 'private, max-age=0');
+  res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', res.locals && res.locals.noStore ? 'private, no-store' : 'private, max-age=0');
   res.type('html').send(out);
 }
 

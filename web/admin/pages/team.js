@@ -127,9 +127,9 @@ function startBoard(root) {
   const MEM = staff.map((u) => [F.full(u), u.email, roleOf(u), null, F.dayLabel(u.last_login), 'Password', u.id, u.status || 'active']);
   const INVS = F.st('team.invites', []);
   const INV = INVS.map((x) => [x.email, RN[x.role] || x.role, x.byName, F.md(x.at), new Date(x.at) > new Date(Date.now() - 7 * 864e5) ? `${x.waiting === 'verify' ? 'Has an account, email not confirmed yet. ' : x.waiting === 'confirm' ? 'Has an account. Waiting for them to accept the link we emailed. ' : ''}Expires ${F.md(new Date(new Date(x.at).getTime() + 7 * 864e5))}` : 'Expired']);
-  const BOARDS = ['Users', 'Risk', 'Finance', 'Platforms', 'Support', 'Emails', 'Analytics', 'Catalog', 'Affiliates', 'Compliance', 'Competitions', 'Rewards', 'Content', 'Settings', 'Team'];
+  const BOARDS = ['Users', 'Risk', 'Finance', 'Platforms', 'Support', 'Emails', 'Analytics', 'Catalog', 'Affiliates', 'Compliance', 'Competitions', 'Rewards', 'Content', 'Settings', 'Team', 'Blog'];
   // E = edit, S = some actions (listed in the hint), V = view. Kept in step with the role checks in server/admin.js.
-  const ROLES = { Admin: 'E'.repeat(15), Finance: 'SSEVSVEVSVVVVVS', Risk: 'EESSSVESVEVVVVS', Support: 'ESSSEEEVVSEEEVS' };
+  const ROLES = { Admin: 'E'.repeat(16), Finance: 'SSEVSVEVSVVVVVSV', Risk: 'EESSSVESVEVVVVSV', Support: 'ESSSEEEVVSEEEVSE' };
   const ua = (s) => { s = s || ''; const br = /Edg/.test(s) ? 'Edge' : /Chrome/.test(s) ? 'Chrome' : /Firefox/.test(s) ? 'Firefox' : /Safari/.test(s) ? 'Safari' : 'Browser'; const os = /iPhone/.test(s) ? 'iPhone' : /Android/.test(s) ? 'Android' : /Mac/.test(s) ? 'Mac' : /Windows/.test(s) ? 'Windows' : /Linux/.test(s) ? 'Linux' : 'a computer'; return `${br} on ${os}`; };
   const SESSR = (BO.staffSessions || []).filter((s) => F.within(s.seen_at, 14));
   const SESS = SESSR.map((s) => [F.full(F.user(s.user_id)), ua(s.ua), s.ip || '—', F.ago(s.seen_at) === 'Just now' ? 'Now' : F.ago(s.seen_at) + (/min|hour/.test(F.ago(s.seen_at)) ? ' ago' : ''), s.user_id === BO.me.id, s.user_id]);

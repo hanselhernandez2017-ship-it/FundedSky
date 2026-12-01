@@ -332,7 +332,7 @@ function startEmails(root) {
     const d = (v) => (v ? new Date(v).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
     const W = ML.set; const packs = ML.sum.packs || [];
     const fld = (k, l, type, extra) => `<div class="fl"><label for="ml-${k}">${l}</label><input id="ml-${k}" type="${type}" value="${esc(W[k])}" data-bind="ml.${k}" ${extra || ''} ${adm ? '' : 'disabled'}></div>`;
-    const rows = (st.rows || []).map((x) => `<tr><td><b class="mono">${esc(x.email)}</b>${x.country ? `<div class="hint">${esc(String(x.country).toUpperCase())}</div>` : ''}</td><td class="nw">${d(x.created_at)}</td><td>${x.src === 'popup' ? 'Popup' : 'Footer'}</td>
+    const rows = (st.rows || []).map((x) => `<tr><td><b class="mono">${esc(x.email)}</b>${x.country ? `<div class="hint">${esc(String(x.country).toUpperCase())}</div>` : ''}</td><td class="nw">${d(x.created_at)}</td><td>${x.src === 'popup' ? 'Popup' : x.src === 'blog' ? 'Blog' : 'Footer'}</td>
       <td class="nw">${x.code ? `<span class="mono">${esc(x.code)}</span><div class="hint">${x.pct}% off · until ${d(x.code_expires)}</div>` : '—'}</td>
       <td>${x.unsub_at ? '<span class="b off">Unsubscribed</span>' : '<span class="b live">On the List</span>'}</td>
       <td>${x.uid ? `<a href="/admin/users#user?id=${x.uid}">${esc([x.first, x.last].filter(Boolean).join(' ') || 'Trader')}</a>${x.pack_at ? '<div class="hint">Pack given</div>' : ''}` : '<span class="hint">No account yet</span>'}</td>

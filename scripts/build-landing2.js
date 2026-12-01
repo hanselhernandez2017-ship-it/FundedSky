@@ -1,4 +1,4 @@
-// Builds the home page (web/dist/home.html), the Packs page (web/dist/packs.html), the Competitions page (web/dist/competitions.html) and the Affiliates page (web/dist/affiliates.html) from the design file
+// Builds the home page (web/dist/home.html), the Packs page (web/dist/packs.html), the Competitions page (web/dist/competitions.html), the Affiliates page (web/dist/affiliates.html) and the blog (web/dist/blog.html, post.html) from the design file
 // web/landing2/HeroT.dc.html, the same file the design canvas draws ("Landing (New)"). Copy it over from the canvas to update the site.
 // The design reads the back office data from window.__LP when it is on the website (the server puts it into the page, server/landing.js),
 // and falls back to its sample numbers on the canvas. This script only lifts the styles, the template and the logic out of the file,
@@ -16,6 +16,8 @@ module.exports = function buildLanding2({ HEAD, out }) {
   const code = blob(/<script type="text\/x-dc" data-dc-script[^>]*>([\s\S]*?)<\/script>/.exec(src)[1]);
   // the sample certificates are drawn by the same certificate design the trader app uses
   const certReg = `if (window.DCR && window.FSCERT) window.DCR.COMP.Certificate = function (p) { var n = p.who || 'Alex Rivera'; return window.FSCERT.render({ kind: p.kind || 'payout', tone: p.tone || '', what: p.what, amount: p.amount, size: p.size, place: p.place, rank: p.rank, of: p.of, name: n, first: n.split(' ')[0], date: p.date || 'Sample', id: p.id || 'CF-SAMPLE' }, 'lp-' + (p.kind || 'payout') + (p.rank || '')); };`;
+  // the blog article's body: HTML made safe on the server (server/blog.js render), put into the page as it is
+  const blogReg = `if (window.DCR) window.DCR.COMP.BlogBody = function () { var b = window.__LP && window.__LP.blog; return (b && b.post && b.post.html) || ''; };`;
   const tail = `
 // analytics: PostHog with the project key from the back office; Global Privacy Control turns it off (Cookie Policy)
 (function () { var ph = window.__LP && window.__LP.ph; if (!ph || !ph.key || navigator.globalPrivacyControl === true) return; var s = document.createElement('script'); s.async = true; s.crossOrigin = 'anonymous';
@@ -44,6 +46,7 @@ document.addEventListener('click', function (e) { var a = e.target.closest && e.
 <script src="/static/morphdom.js"></script><script src="/static/dc.js"></script><script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script>
 <script>
 ${certReg}
+${blogReg}
 ${code}
 DC.mount(Component, ${JSON.stringify(props)});
 ${file === 'home.html' ? '</script><script src="/static/welcome.js" defer></script><script>' : ''}
@@ -53,5 +56,8 @@ ${tail}
   page('home.html', 'FundedSky: Trade Our Capital. Keep 90% of the Profit.', 'Trade a funded futures account. Pass one evaluation, or go Instant and skip it. One-time payment, no monthly fees, payouts reviewed in 1 to 2 business days.', { page: 'home' });
   page('packs.html', 'FundedSky Packs: Open a Pack, Change Your Account', 'Three cards in every pack: discounts, free resets, fewer trading days and rule removals. Free packs come with every multi-account order.', { page: 'packs' });
   page('competitions.html', 'FundedSky Competitions: Trade for Free, Win a Funded Account', 'Free trading competitions with a practice account. See the live leaderboard, the prizes and past winners. The top traders win funded accounts.', { page: 'competitions' });
+  // the blog list and the article page (server/index.js /blog routes); their titles and tags are set per page by server/seo.js
+  page('blog.html', 'FundedSky Blog', 'Guides on futures evaluations, risk, trading psychology and payouts.', { page: 'blog' });
+  page('post.html', 'FundedSky Blog', 'Guides on futures evaluations, risk, trading psychology and payouts.', { page: 'post' });
   page('affiliates.html', 'FundedSky Affiliates: Share FundedSky, Earn on Every Sale', 'Join the FundedSky affiliate program. Your buyers get a discount with your code, and you earn commission on every paid order, paid through Rise.', { page: 'affiliates' });
 };

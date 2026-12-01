@@ -886,6 +886,17 @@ function router(h) {
   r.put('/videos/:id', h(async (req) => { need(req.user, 'support'); const o = await V.update(req.params.id, req.body || {}); await core.audit(req.user.id, 'video.update', req.params.id, { live: req.body && req.body.live }); return o; }));
   r.post('/videos/order', h(async (req) => { need(req.user, 'support'); return V.order((req.body || {}).ids); }));
   r.delete('/videos/:id', h(async (req) => { need(req.user, 'support'); const o = await V.remove(req.params.id); await core.audit(req.user.id, 'video.delete', req.params.id, { name: o.name }); return o; }));
+  // Blog (server/blog.js): every staff role can read the posts; admin and support write them (the same people who run Content).
+  // Every change is in the audit log (blog.create, blog.update, blog.publish, blog.unpublish, blog.delete, blog.categories).
+  { const BL = require('./blog');
+    r.get('/blog', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); return { posts: await BL.listAll(), cats: await BL.cats(), activity: await BL.activity(), canEdit: can(req.user, 'support'), per: BL.PER }; }));
+    r.post('/blog', h(async (req) => { need(req.user, 'support'); return { post: await BL.save(null, req.body || {}, req.user.id) }; }));
+    r.put('/blog/:id', h(async (req) => { need(req.user, 'support'); return { post: await BL.save(req.params.id, req.body || {}, req.user.id) }; }));
+    r.post('/blog/:id/publish', h(async (req) => { need(req.user, 'support'); return { post: await BL.setStatus(req.params.id, 'published', req.user.id) }; }));
+    r.post('/blog/:id/unpublish', h(async (req) => { need(req.user, 'support'); return { post: await BL.setStatus(req.params.id, 'draft', req.user.id) }; }));
+    r.delete('/blog/:id', h(async (req) => { need(req.user, 'support'); return BL.remove(req.params.id, req.user.id); }));
+    r.put('/blog-categories', h(async (req) => { need(req.user, 'support'); return { cats: await BL.saveCats((req.body || {}).cats, req.user.id) }; }));
+    r.post('/blog/preview', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const b = req.body || {}; if (typeof b.body !== 'string' || b.body.length > 100000) bad('Nothing to preview.'); return { html: BL.render(b.body), read: BL.readMin(b.body) }; })); }
   r.put('/content/:key', h(async (req) => { need(req.user, 'support'); if (!content.keys.includes(req.params.key)) bad('Unknown content section', 400); if (req.params.key === 'competitions') await require('./comps').save(req.body.value, req.user.id); else await content.set(req.params.key, req.body.value); await core.audit(req.user.id, 'content.update', req.params.key, {}); }));
   // Competitions: the ranking, winners and every status change are worked out here on the server (server/comps.js)
   { const CP = require('./comps'); const cid = (req) => clean(req.params.id, 30);

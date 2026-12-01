@@ -1,5 +1,5 @@
 // Subdomains. One app serves every host; BASE_DOMAIN (for example fundedsky.com) switches this on.
-//   fundedsky.com            home page, rules, FAQ, legal pages, status, leaderboard, certificates
+//   fundedsky.com            home page, rules, FAQ, legal pages, status, leaderboard, certificates, blog (/blog, /blog/<slug>)
 //   app.fundedsky.com        trader dashboard at clean paths (/journal, /payouts), plus log in, sign up and password pages
 //   checkout.fundedsky.com   checkout at clean paths (/, /payment, /confirmed, /credits)
 //   admin.fundedsky.com      back office at clean paths (/users, /payouts)
@@ -21,11 +21,13 @@ function kindOf(host, base) {
   return null;
 }
 // pages that live on the main domain, whichever host links to them
-const ROOT = /^\/(terms|privacy|refund-policy|risk-disclosure|funded-trader-agreement|affiliate-terms|cookies|cookie-policy|legal|staff-invite|rules|faq|status|leaderboard|unsubscribe|packs|competitions|affiliates)$|^\/cert\//;
+const ROOT = /^\/(terms|privacy|refund-policy|risk-disclosure|funded-trader-agreement|affiliate-terms|cookies|cookie-policy|legal|staff-invite|rules|faq|status|leaderboard|unsubscribe|packs|competitions|affiliates|blog)$|^\/cert\/|^\/blog\//;
 // on app.<base> and admin.<base> these names are their own boards (dashboard pages, back office boards), not the public pages of the same name
 const APP_OWN = /^\/(packs|competitions|affiliates)$/;
+// on admin.<base> only: /blog (and /blog/) is the Blog board (Back Office › Blog). The dashboard has no blog, so app.<base>/blog goes to the public blog.
+const ADMIN_OWN = /^\/blog\/?$/;
 // a path that already names its part of the site (an old link, or a link from another part)
-const known = (p, kind) => ((kind === 'app' || kind === 'admin') && APP_OWN.test(p) ? false : p === '/app' || p.startsWith('/app/') || p === '/checkout' || p.startsWith('/checkout/') || p === '/admin' || p.startsWith('/admin/') || p === '/admin-2fa' || AUTH.has(p) || ROOT.test(p));
+const known = (p, kind) => (((kind === 'app' || kind === 'admin') && APP_OWN.test(p)) || (kind === 'admin' && ADMIN_OWN.test(p)) ? false : p === '/app' || p.startsWith('/app/') || p === '/checkout' || p.startsWith('/checkout/') || p === '/admin' || p.startsWith('/admin/') || p === '/admin-2fa' || AUTH.has(p) || ROOT.test(p));
 // the path the routes know, from the host and the path asked for
 function internal(kind, p) {
   if (kind === 'root' || kind === 'www' || known(p, kind)) return p;
