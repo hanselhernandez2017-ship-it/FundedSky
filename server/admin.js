@@ -17,18 +17,56 @@ const need = (u, ...roles) => { if (!can(u, ...roles)) bad('Your role cannot do 
 
 // Reinstate a breached account at its balance from the start of the breach day, whenever the reinstate happens.
 // The breach day's loss comes from its trades, so a dispute decided days later still gets the loss back and keeps its floor.
-const reinstate = async (id) => {
-  const a = await db.one("SELECT id, phase, balance, floor, breach_reason, today_pnl, today_date::text td, ((breached_at AT TIME ZONE 'America/New_York')::date)::text bdt, (SELECT max(day)::text FROM trades WHERE account_id=accounts.id) bd FROM accounts WHERE id=$1", [id]);
+// A losing breach day is undone, so its trades stop counting: they move to trades_void (reason 'reinstate') and that day's closed
+// row in days (if the day was already rolled over) goes with them. The balance, days, the Journal and the back office then agree.
+// The inactivity clock restarts at the reinstatement (reinstated_at, read by automations.js). Both reinstate paths (the account
+// tool and a closure review) come through here. actor: the staff member who made it happen (for the audit entry).
+// The floor and high-water mark as a trading day opened: the snapshot sim.ingestTrade saves on the day's first trade; for days
+// traded before it was saved, the previous closed day's floor and highest close (or the starting floor on the first day)
+const dayOpen = async (c, cat, a, day) => {
+  const s = (a.sim || {}).dayOpen; if (s && s.day === day) return { floor: Number(s.floor), peak: Number(s.peak), from: 'snapshot' };
+  const prev = await c.one('SELECT floor::float f, (SELECT max(eod_balance)::float FROM days WHERE account_id=$1 AND day < $2) pk FROM days WHERE account_id=$1 AND day < $2 ORDER BY day DESC LIMIT 1', [a.id, day]);
+  if (prev) return { floor: Number(prev.f), peak: Math.max(Number(a.start_bal), Number(prev.pk)), from: 'days' };
+  return { floor: round2(Number(a.start_bal) - R.rulesFor(cat, a).maxLoss), peak: Number(a.start_bal), from: 'start' };
+};
+const voidTxt = (n) => (n ? ` The ${n === 1 ? 'trade' : n + ' trades'} from that day no longer ${n === 1 ? 'counts' : 'count'} toward your balance or stats.` : '');
+const reinstate = (id, actor) => db.tx(async (c) => {
+  const a = await c.one("SELECT *, today_date::text td, ((breached_at AT TIME ZONE 'America/New_York')::date)::text bdt, (SELECT max(day)::text FROM trades WHERE account_id=accounts.id) bd FROM accounts WHERE id=$1 FOR UPDATE", [id]);
   if (!a || a.phase !== 'breached') bad('Only a closed (breached) account can be reinstated.');
   // Loss rules break on the last trading day: its trades say what was lost. Closures for other reasons (inactivity, staff) lost nothing.
   const lossRule = /^(Max loss|Daily loss limit)/i.test(a.breach_reason || '');
-  const tr = lossRule && a.bd ? await db.one('SELECT count(*)::int n, COALESCE(sum(pnl),0)::float s FROM trades WHERE account_id=$1 AND day=$2', [id, a.bd]) : { n: 0, s: 0 };
+  const tr = lossRule && a.bd ? await c.one('SELECT count(*)::int n, COALESCE(sum(pnl),0)::float s FROM trades WHERE account_id=$1 AND day=$2', [id, a.bd]) : { n: 0, s: 0 };
   const lost = !lossRule ? 0 : tr.n ? Number(tr.s) : a.td && a.td === a.bdt ? Number(a.today_pnl) : 0;
   const bal = round2(Number(a.balance) - Math.min(0, lost));
-  // The floor stays where it was before the breach; only if the restored balance would still sit on or under it is it moved below
-  await db.q(`UPDATE accounts SET phase='active', breach_reason=NULL, balance=$2, floor=LEAST(floor, $2::numeric - 1),
-    today_pnl = CASE WHEN today_date::text IN ($3, $4) THEN 0 ELSE today_pnl END, halted_today=false, breached_at=NULL WHERE id=$1`, [id, bal, a.bd || '', a.bdt || '']);
-};
+  // Only a day that lost money is given back; a day that ended up (intraday trailing) keeps its trades and its balance
+  const undo = tr.n > 0 && lost < 0;
+  let gone = null;
+  if (undo) {
+    await c.q(`INSERT INTO trades_void(trade_id,account_id,ts,day,instrument,side,qty,pnl,hold_min,tag,note,over_limit,reason,phase,voided_by)
+      SELECT id,account_id,ts,day,instrument,side,qty,pnl,hold_min,tag,note,over_limit,'reinstate','breached',$3 FROM trades WHERE account_id=$1 AND day=$2 ORDER BY id`, [id, a.bd, actor || null]);
+    await c.q('DELETE FROM trades WHERE account_id=$1 AND day=$2', [id, a.bd]);
+    gone = await c.one('DELETE FROM days WHERE account_id=$1 AND day=$2 RETURNING n_trades', [id, a.bd]);
+  }
+  // Intraday trailing: the floor and high-water mark go back to where they stood when the breach day opened, so that day's intraday
+  // high (undone trades, or a day that ended up) no longer holds the floor up. A balance kept from a day that ended up counts as a close.
+  let fl = null, pk = null, op = null;
+  const cat = await core.catalog();
+  if (lossRule && a.bd && R.rulesFor(cat, a).ddType === 'intraday') {
+    op = await dayOpen(c, cat, a, a.bd);
+    const held = (await c.one('SELECT COALESCE(sum(gross),0)::float n FROM payouts WHERE account_id=$1 AND status = ANY($2)', [id, core.OPEN_PAY])).n;
+    pk = round2(Math.max(op.peak, bal + held)); fl = R.trailFloor(cat, Object.assign({}, a, { floor: op.floor }), pk);
+  }
+  // today_pnl is the sum of the live trades of today_date: less the undone trades when they were today's; a loss with no trades on
+  // record (the old fallback) is cleared as before; any other closure keeps the day's trades, so it keeps their P&L
+  const tp = undo ? (a.td === a.bd ? round2(Number(a.today_pnl) - Number(tr.s)) : Number(a.today_pnl)) : lossRule && !tr.n && a.td && a.td === a.bdt ? 0 : Number(a.today_pnl);
+  // Otherwise the floor stays where it was before the breach; only if the restored balance would still sit on or under it is it moved
+  // below. A breach day already closed counted as a trading day; it no longer does.
+  const row = await c.one(`UPDATE accounts SET phase='active', breach_reason=NULL, balance=$2, floor=LEAST(COALESCE($5::numeric, floor), $2::numeric - 1), peak_eod=COALESCE($6::numeric, peak_eod), today_pnl=$3,
+    days_traded=GREATEST(0, days_traded - $4::int), halted_today=false, breached_at=NULL, reinstated_at=now(), sim = COALESCE(sim, '{}'::jsonb) - 'staffClosed' WHERE id=$1 RETURNING floor::float, peak_eod::float`, [id, bal, tp, gone && gone.n_trades > 0 ? 1 : 0, fl, pk]);
+  const floorMeta = Number(row.floor) !== Number(a.floor) ? { from: Number(a.floor), to: Number(row.floor), peak: { from: Number(a.peak_eod), to: Number(row.peak_eod) }, dayOpen: op ? op.from : undefined } : undefined;
+  if (undo || floorMeta) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actor || null, undo ? 'account.trades_voided' : 'account.reinstate_floor', id, { reason: 'reinstate', day: a.bd, trades: undo ? tr.n : 0, pnl: undo ? round2(tr.s) : 0, balance: { from: Number(a.balance), to: bal }, dayRowRemoved: !!gone, floor: floorMeta }]);
+  return { voided: undo ? tr.n : 0, day: undo ? a.bd : null, restored: round2(bal - Number(a.balance)) };
+});
 
 // Settings that make the site less safe, shown at the top of the Health board (and logged at start-up)
 function healthWarnings() { const out = []; const kw = I.keyWarning(); if (kw) out.push(kw);
@@ -372,6 +410,8 @@ function router(h) {
       content.all().then((c) => c.competitions || []),
       require('./fills').platLive(a.platform)
     ]);
+    // Trades that do not count (undone by a reinstatement, or arrived after the account stopped trading): kept for audit only
+    const voided = await db.all('SELECT reason, phase, count(*)::int n, COALESCE(sum(pnl),0)::float pnl, min(day)::text first, max(day)::text last FROM trades_void WHERE account_id=$1 GROUP BY reason, phase ORDER BY reason, phase', [id]);
     const ordById = Object.fromEntries(orders.map((o) => [o.id, o]));
     const view = require('./trader').acctView(cat, a, { pays, ordById, cbOrders: orders.filter((o) => o.meta && o.meta.chargeback), accts: [a, parent].filter(Boolean), compsAll: comps, today, dd: days, trs });
     const row = (await acctRows(cat, [a]))[0];
@@ -389,9 +429,9 @@ function router(h) {
     return { view, row, today, tradesToday: nToday.n, platLive, two, waiting, rules,
       owner: { id: a.user_id, tid: a.tid, name: `${a.first} ${a.last || ''}`.trim(), email: a.email, status: a.ustatus },
       flags: { paused: !!(a.sim && a.sim.paused), disputePause: (a.sim && a.sim.pausedFor) || '', staffClosed: !!(a.sim && a.sim.staffClosed), halted: !!a.halted_today },
-      at: { created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, reset: a.reset_at, lastTrade: a.last_trade_at, lastPayout: a.last_payout_at },
+      at: { created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, reset: a.reset_at, reinstated: a.reinstated_at, lastTrade: a.last_trade_at, lastPayout: a.last_payout_at },
       days: days.map((d) => ({ day: d.day, pnl: Number(d.pnl), n: d.n_trades, eod: Number(d.eod_balance), floor: Number(d.floor) })),
-      attempt: (a.reset_count || 0) + 1, attempts: Object.values(att).sort((x, y) => y.attempt - x.attempt),
+      attempt: (a.reset_count || 0) + 1, attempts: Object.values(att).sort((x, y) => y.attempt - x.attempt), voided,
       payouts: pays.map((p) => ({ code: p.code, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), status: p.status, rail: p.rail, method: p.method, note: p.note, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at })),
       told: told.map((n) => ({ title: n.title, body: n.body, at: n.created_at })),
       log: log.map((l) => ({ at: l.at, action: l.action, target: l.target, meta: l.meta || {}, by: l.first ? `${l.first} ${l.last || ''}`.trim() : 'System', role: l.role || '' })) };
@@ -538,7 +578,7 @@ function router(h) {
     const act = req.params.action;
     // Closing an account that is already closed would move its breach date and reason, so it is refused (before any approval is asked for)
     if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(a.phase)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); } { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q(`UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2, sim = COALESCE(sim, '{}'::jsonb) || '{"staffClosed":true}' WHERE id=$1`, [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, clean(req.body.reason, 200) || 'Closed by risk review. Contact support with questions.', 'account?acct=' + id); }
-    else if (act === 'reinstate') { need(req.user, 'risk'); if (a.phase !== 'breached') { await dropStale(req, 'reinstate:' + id, 'The account is no longer closed (breached).'); bad('Only a closed (breached) account can be reinstated.'); } { const w = await secondPerson(req, 'reinstate', id, { reason: clean(req.body.reason, 200) }, `Reinstate ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await reinstate(id); await db.q("UPDATE accounts SET sim = sim - 'staffClosed' WHERE id=$1", [id]); await core.notify(null, a.user_id, `${id} was reinstated`, 'Your account is active again at its balance from the start of the day it closed.', 'account?acct=' + id); require('./mail').t('reinstated', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
+    else if (act === 'reinstate') { need(req.user, 'risk'); if (a.phase !== 'breached') { await dropStale(req, 'reinstate:' + id, 'The account is no longer closed (breached).'); bad('Only a closed (breached) account can be reinstated.'); } { const w = await secondPerson(req, 'reinstate', id, { reason: clean(req.body.reason, 200) }, `Reinstate ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } const ri = await reinstate(id, req.user.id); await core.notify(null, a.user_id, `${id} was reinstated`, 'Your account is active again at its balance from the start of the day it closed.' + voidTxt(ri.voided), 'account?acct=' + id); require('./mail').t('reinstated', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
     // Pause and resume tell the trader in their dashboard bell (no email, no reason). A repeat (double click, a second tab) changes nothing and tells no one.
     // Only open accounts (active, in review, or passed and waiting for the agreement) can be paused or resumed. Payouts are only
     // mentioned to the trader on funded accounts: evaluations have none.
@@ -1045,14 +1085,15 @@ function router(h) {
     await core.audit(req.user.id, 'review.propose', k, { decision }); }));
   r.post('/reviews/:tid/confirm', h(async (req) => { need(req.user, 'risk'); const { t } = await revTicket(req.params.tid); const k = 'BR-' + t.id; const v = await revs(); const rv = v[k];
     if (!rv || rv.st !== 'second') bad('Nothing is waiting for a second reviewer.'); if (rv.firstId === req.user.id) bad('A different person must confirm this decision.', 403);
-    if (rv.decision === 'reinstated') { const a = await db.one('SELECT * FROM accounts WHERE id=$1', [rv.acct]); if (!a || a.phase !== 'breached') bad('The account is no longer closed.'); await reinstate(a.id); }
+    let ri = { voided: 0 };
+    if (rv.decision === 'reinstated') { const a = await db.one('SELECT * FROM accounts WHERE id=$1', [rv.acct]); if (!a || a.phase !== 'breached') bad('The account is no longer closed.'); ri = await reinstate(a.id, req.user.id); }
     v[k] = Object.assign({}, rv, { st: rv.decision, second: req.user.first, secondId: req.user.id, decidedAt: new Date().toISOString() }); await saveRevs(v);
     const u = await db.one('SELECT id, email, first FROM users WHERE id=$1', [t.user_id]);
-    const msg = rv.decision === 'reinstated' ? `Hi ${u.first}, we reviewed the closure of ${rv.acct} and reinstated it. It's active again at its balance from the start of that day.${rv.note ? '\n\n' + rv.note : ''}` : `Hi ${u.first}, we reviewed the closure of ${rv.acct}. The trades show the rule was broken, so the closure stands.${rv.note ? '\n\n' + rv.note : ''}\n\nYou can reset the account from its page.`;
+    const msg = rv.decision === 'reinstated' ? `Hi ${u.first}, we reviewed the closure of ${rv.acct} and reinstated it. It's active again at its balance from the start of that day.${voidTxt(ri.voided)}${rv.note ? '\n\n' + rv.note : ''}` : `Hi ${u.first}, we reviewed the closure of ${rv.acct}. The trades show the rule was broken, so the closure stands.${rv.note ? '\n\n' + rv.note : ''}\n\nYou can reset the account from its page.`;
     await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,$2,true,$3)', [t.id, req.user.id, msg]);
     await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,internal,body) VALUES($1,$2,true,true,$3)', [t.id, req.user.id, `${k} decided: ${rv.decision === 'reinstated' ? 'account reinstated' : 'closure upheld'} by ${rv.first} and ${req.user.first}.`]);
     await db.q("UPDATE tickets SET status='solved', updated_at=now() WHERE id=$1", [t.id]);
-    await core.notify(null, u.id, rv.decision === 'reinstated' ? `${rv.acct} was reinstated` : `Review of ${rv.acct} finished`, msg.slice(0, 140), 'support?tkt=' + t.id);
+    await core.notify(null, u.id, rv.decision === 'reinstated' ? `${rv.acct} was reinstated` : `Review of ${rv.acct} finished`, rv.decision === 'reinstated' ? `It's active again at its balance from the start of the day it closed.${voidTxt(ri.voided)}` : msg.slice(0, 140), 'support?tkt=' + t.id);
     await require('./mail').sendT('appealdec', u.email, { first_name: u.first, decision_short: rv.decision === 'reinstated' ? `${rv.acct} is open again.` : 'The closure stands.', decision: msg, url: `${require('./auth').BASE()}/app#support?tkt=${t.id}` }, { uid: u.id });
     await require('./support').onSolved(t);
     await core.audit(req.user.id, 'review.confirm', k, { decision: rv.decision }); return v[k]; }));

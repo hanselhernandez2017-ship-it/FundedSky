@@ -33,6 +33,19 @@ function makeTrade(cat, a, when) {
 
 // Apply one trade to an account inside a transaction (the entry point a real connector would use)
 async function ingestTrade(c, a, t, day) {
+  // The trade is applied to the account as it is now, under lock, never to the caller's copy (which may be stale). A fill for an
+  // account that is not trading (breached, closed, passed) is kept in trades_void for audit and changes nothing: no balance move,
+  // no second breach, no notification, email or webhook.
+  const cur = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [a.id]);
+  if (!cur) return a;
+  a = cur;
+  if (!R.TRADING_PHASES.includes(a.phase)) {
+    await c.q("INSERT INTO trades_void(account_id,ts,day,instrument,side,qty,pnl,hold_min,tag,reason,phase) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'closed',$10)", [a.id, t.ts || new Date(), day, t.instrument, t.side, t.qty, t.pnl, t.hold_min || 0, t.tag || '', a.phase]);
+    return a;
+  }
+  // The floor and high-water mark as the trading day opened (sim.dayOpen, saved on its first trade): a reinstatement that undoes
+  // the day puts them back (admin.js reinstate), so an intraday high from undone trades never keeps the floor raised
+  const open = (a.sim || {}).dayOpen; const opening = open && open.day === day ? null : JSON.stringify({ day, floor: Number(a.floor), peak: Number(a.peak_eod) });
   const cat = await core.catalog();
   // Money held for a payout that is not paid yet still counts as in the account for the max loss floor
   const held = (await c.one('SELECT COALESCE(sum(gross),0)::float n FROM payouts WHERE account_id=$1 AND status = ANY($2)', [a.id, core.OPEN_PAY])).n;
@@ -40,7 +53,8 @@ async function ingestTrade(c, a, t, day) {
   const over = events.find((e) => e.type === 'position');
   const swf = ((await c.one("SELECT v FROM kv WHERE k='store.risk.switches'")) || {}).v || {}; if (swf.freeze && na.phase === 'breached' && a.phase !== 'breached') { na.phase = a.phase; na.breached_at = null; na.breach_reason = null; na.halted_today = true; for (let i = events.length - 1; i >= 0; i--) if (events[i].type === 'breach') events.splice(i, 1); }
   await c.q('INSERT INTO trades(account_id,ts,day,instrument,side,qty,pnl,hold_min,tag,over_limit) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [a.id, t.ts, day, t.instrument, t.side, t.qty, t.pnl, t.hold_min, t.tag, over ? over.limit : null]);
-  await c.q('UPDATE accounts SET balance=$2, today_pnl=$3, halted_today=$4, phase=$5, breached_at=$6, breach_reason=$7, floor=$8, peak_eod=$9, scalp_profit=$10, cycle_scalp=$11, last_trade_at=$12 WHERE id=$1', [a.id, na.balance, na.today_pnl, na.halted_today, na.phase, na.breached_at || null, na.breach_reason || null, na.floor, na.peak_eod, na.scalp_profit || 0, na.cycle_scalp || 0, na.last_trade_at || new Date()]);
+  await c.q(`UPDATE accounts SET balance=$2, today_pnl=$3, halted_today=$4, phase=$5, breached_at=$6, breach_reason=$7, floor=$8, peak_eod=$9, scalp_profit=$10, cycle_scalp=$11, last_trade_at=$12,
+    sim = CASE WHEN $13::jsonb IS NULL THEN sim ELSE jsonb_set(COALESCE(sim, '{}'::jsonb), '{dayOpen}', $13::jsonb) END WHERE id=$1`, [a.id, na.balance, na.today_pnl, na.halted_today, na.phase, na.breached_at || null, na.breach_reason || null, na.floor, na.peak_eod, na.scalp_profit || 0, na.cycle_scalp || 0, na.last_trade_at || new Date(), opening]);
   for (const e of events) {
     if (e.type === 'breach') { { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [a.user_id]); require('./integrations').outHooks('breach', `${a.id} broke a rule`, { account: a.id, kind: a.kind, plan: a.plan, size: a.size, rule: String(e.msg || '').split(/[:.(]/)[0].trim() || 'Account rule', reason: String(e.msg || ''), balance: Number(na.balance), floor: Number(na.floor || a.floor), breachedAt: na.breached_at || new Date().toISOString(), user: wu ? { id: wu.tid, email: wu.email } : null }); }
       require('./mail').t(a.kind === 'funded' ? 'fbreach' : 'breach', a.user_id, { account: a.id, size: core.kLabel(a.size), platform: a.platform, rule: (({ 'Max loss': 'Max Loss', 'Daily loss limit': 'Daily Loss Limit' })[String(e.msg || '').split(/[:.(]/)[0].trim()] || String(e.msg || '').split(/[:.(]/)[0].trim()) || 'Account rule', floor: '$' + Math.round(na.floor || a.floor).toLocaleString('en-US'), balance: '$' + Math.round(na.balance).toLocaleString('en-US'), time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', url: require('./auth').BASE() + '/app#account?acct=' + a.id }); await core.notify(c, a.user_id, `${a.id} breached`, e.msg + (a.kind === 'funded' ? '. Funded accounts cannot be reset. The account is closed.' : a.comp ? '. The account is closed.' : '. You can reset it from the account page.'), 'account?acct=' + a.id); if (a.kind === 'funded') require('./integrations').alert('breach', `:red_circle: Funded account ${a.id} breached`); }
@@ -141,7 +155,8 @@ async function fastForward(accountId, nDays) {
     for (let i = 0; i < nDays && a.phase === 'active'; i++) {
       do d = new Date(d.getTime() + 86400000); while ([0, 6].includes(d.getUTCDay()));
       const iso = d.toISOString().slice(0, 10);
-      a = { ...a, today_pnl: 0, halted_today: false };
+      // a new virtual day starts clean (ingestTrade reads the account from the database, so this is saved there)
+      await c.q('UPDATE accounts SET today_pnl=0, halted_today=false WHERE id=$1', [a.id]); a = { ...a, today_pnl: 0, halted_today: false };
       if (Math.random() < (a.sim.activity || 0.8)) {
         const nt = 2 + Math.floor(Math.random() * 4);
         for (let k = 0; k < nt && a.phase === 'active' && !a.halted_today; k++) {
