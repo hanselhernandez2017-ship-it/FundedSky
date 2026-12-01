@@ -7,7 +7,7 @@ const { certId, certIdOld, certOff, LIFE, lifeCerts } = require('./certs');
 const content = require('./content');
 const I = require('./integrations');
 const flows = require('./flows');
-const { shortDate, longDate, ago, tradeDate, round2, sessId } = require('./util');
+const { shortDate, longDate, ago, tradeDate, bizDate, round2, sessId } = require('./util');
 
 const K = (s) => s / 1000 + 'K';
 const uaLabel = require('./util').uaLabel;
@@ -230,7 +230,7 @@ async function boot(user, sessToken, host) {
   const PLANRULES = RULESETS.length ? RULESETS[0].rows : [];
   const instP = cat.plans.find((p) => p.id === 'instant' && p.active); const instT = instP ? RT.planTable(cat, 'instant') : null;
   const INSTRULES = instT ? instT.rows : null; const INSTSIZES = instT ? instT.sizes : [];
-  const nowIso = new Date().toISOString().slice(0, 10);
+  const nowIso = bizDate();
   const PROMOS = (cat.promos || []).filter((p) => p.active && !(Number(p.total) === 1) && (!p.ends || p.ends >= nowIso)).map((p) => ({ code: p.code, n: p.name, d: p.desc, pct: p.pct, plans: p.plans, when: (p.starts ? shortDate(p.starts + 'T12:00:00Z') : '') + (p.ends ? ' to ' + shortDate(p.ends + 'T12:00:00Z') : ''), ends: p.ends ? shortDate(p.ends + 'T12:00:00Z') : '', live: !p.starts || p.starts <= nowIso, note: p.once ? 'One use per trader. Not combined with bundles.' : '' }));
 
   return {

@@ -25,7 +25,7 @@ function idleVars(limit, idle, now = new Date()) {
 }
 // The sale running now (or the next one), for the sale email: name, percent, code, end date and which plans
 function salePromo(cat, now = new Date()) {
-  const day = now.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const day = require('./util').bizDate(now);
   const L = (cat.promos || []).filter((p) => p && p.code && p.active !== false && Number(p.pct) > 0 && !(Number(p.total) === 1) && (!p.ends || p.ends >= day));
   return L.find((p) => !p.starts || p.starts <= day) || L.sort((a, b) => String(a.starts).localeCompare(String(b.starts)))[0] || null;
 }

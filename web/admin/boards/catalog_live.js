@@ -16,7 +16,7 @@
     views: { plans: vPlans, rules: vRules, addons: vAddons, promos: vPromos }, route: () => {},
     click: (a, el, id, k) => { const c = C(); switch (a) {
       case 'tog': c.plans[+k].active = !c.plans[+k].active; return 1;
-      case 'pAdd': c.promos.unshift({ code: 'NEWCODE', name: 'New code', pct: 10, plans: c.plans.map((p) => p.id), starts: new Date().toISOString().slice(0, 10), ends: new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10), once: true, active: false, desc: '' }); return 1;
+      case 'pAdd': c.promos.unshift({ code: 'NEWCODE', name: 'New code', pct: 10, plans: c.plans.map((p) => p.id), starts: new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), ends: new Date(Date.now() + 7 * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), once: true, active: false, desc: '' }); return 1;
       case 'pDel': c.promos.splice(+k, 1); return 1;
       case 'discard': S.cat = null; return 1;
       case 'save': L.act(() => API('/catalog', c, 'PUT'), 'Saved. The site shows the new prices now.', () => { S.cat = null; }); return 0;

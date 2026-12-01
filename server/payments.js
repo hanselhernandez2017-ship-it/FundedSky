@@ -4,7 +4,7 @@
 const db = require('./db');
 const core = require('./core');
 const R = require('./rules');
-const { bad, clean, money2, longDate, round2, HttpError } = require('./util');
+const { bad, clean, money2, longDate, round2, HttpError, bizDate } = require('./util');
 const { BASE } = require('./auth');
 
 const I = require('./integrations');
@@ -149,7 +149,7 @@ async function priceReset(user, a, body) {
   lines.push({ label: `${core.kLabel(a.size)} ${pn} · Reset`, amount: base, kind: 'plan' }); subtotal += base;
   if (a.free_resets > 0) { lines.push({ label: 'Free Reset (your add-on)', amount: -base, kind: 'discount' }); discount += base; }
   // automatic promotions set to apply to resets (Back Office › Promotions › Applies To: Resets), unless resets of this size can't be discounted
-  else if ((((((cat.x || {}).fees || {})[a.plan] || {})[a.size] || {}).resetDiscountable) !== false) { const today = new Date().toISOString().slice(0, 10); const cap = Number(cat.maxPromoPct || 30);
+  else if ((((((cat.x || {}).fees || {})[a.plan] || {})[a.size] || {}).resetDiscountable) !== false) { const today = bizDate(); const cap = Number(cat.maxPromoPct || 30);
     const best = (cat.autos || []).map(core.normPromo).filter((p) => p.lines.reset && p.active && !(p.starts && today < p.starts) && !(p.ends && today > p.ends) && (!p.plans.length || p.plans.includes(a.plan)) && (!p.sizes.length || p.sizes.includes(Number(a.size))) && ['percent', 'fixed'].includes(p.vtype))
       .map((p) => ({ p, off: round2(Math.min(base, p.vtype === 'percent' ? base * Math.min(p.value, cap) / 100 : p.value, p.maxOff || Infinity)) })).sort((x, y) => y.off - x.off)[0];
     if (best && best.off > 0) { lines.push({ label: best.p.name, amount: -best.off, kind: 'discount' }); discount += best.off; } }

@@ -19,6 +19,14 @@ function etParts(d = new Date()) {
   const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: ET, hour12: false, weekday: 'short', hour: '2-digit', minute: '2-digit' }).formatToParts(d).forEach((x) => { p[x.type] = x.value; });
   return { wd: p.weekday, h: +p.hour % 24, m: +p.minute };
 }
+// Business date, YYYY-MM-DD on the New York calendar (midnight to midnight ET, no 6 PM roll like tradeDate).
+// Every promo, code and sale `starts`/`ends` day is judged on it, so the home banner, /api/promo, the trader promo card
+// and the price check agree on when an offer ends.
+const BDF = new Intl.DateTimeFormat('en-US', { timeZone: ET, year: 'numeric', month: '2-digit', day: '2-digit' });
+function bizDate(d = new Date()) {
+  const p = {}; BDF.formatToParts(new Date(d)).forEach((x) => { p[x.type] = x.value; });
+  return `${p.year}-${p.month}-${p.day}`;
+}
 const shortDate = (d) => (d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: ET }) : '');
 const longDate = (d) => (d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: ET }) : '');
 const dayLabel = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -46,4 +54,4 @@ const safeName = (s) => String(s == null ? '' : s).replace(/\b(?:https?:\/\/|www
   .replace(/[^\p{L}\p{M}' .-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 40).trim();
 // The same rule at sign-up: a name with anything else in it is refused, so what is stored is what is shown
 const nameOk = (s) => /^[\p{L}\p{M}][\p{L}\p{M}' .-]{0,39}$/u.test(String(s || '')) && !/(https?:|www\.|\.\w{2,}\/|@)/i.test(String(s || '')) && !/[\p{L}\d-]{2,}\.[\p{L}]{2,}/u.test(String(s || '')); // nothing shaped like a domain
-module.exports = { safeName, nameOk, sessId, uaLabel, rid, money, money2, round2, tradeDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, HttpError, bad, ET };
+module.exports = { safeName, nameOk, sessId, uaLabel, rid, money, money2, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, HttpError, bad, ET };

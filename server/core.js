@@ -1,7 +1,7 @@
 // Core services: catalog, pricing, orders, accounts, payouts, notifications, points.
 const db = require('./db');
 const R = require('./rules');
-const { round2, bad, money, tradeDate } = require('./util');
+const { round2, bad, money, tradeDate, bizDate } = require('./util');
 
 let CAT = null, CAT_AT = 0;
 async function catalog(force) {
@@ -38,7 +38,7 @@ function promoFor(cat, code, planId, now = new Date()) {
   if (!code) return null;
   const p = (cat.promos || []).find((x) => x.code.toUpperCase() === String(code).toUpperCase() && x.active);
   if (!p) return null;
-  const d = now.toISOString().slice(0, 10);
+  const d = bizDate(now);
   if ((p.starts && d < p.starts) || (p.ends && d > p.ends)) return null;
   if (planId && p.plans && p.plans.length && !p.plans.includes(planId)) return { ...p, applies: false };
   return { ...p, applies: true };
@@ -60,7 +60,7 @@ const liveOn = (p, d) => p.active && !(p.starts && d < p.starts) && !(p.ends && 
 // Free-account rewards and competition evaluation prizes are for evaluations: never an Instant (funded from day one) account
 const isEvalPlan = (cat, id) => { const p = planDef(cat, id); return !!p && p.kind !== 'funded' && id !== 'instant'; };
 async function priceCart(items, { promo, coupon, userId, country, kind, ref, noCard, anyUse } = {}) {
-  const cat = await catalog(); const today = new Date().toISOString().slice(0, 10);
+  const cat = await catalog(); const today = bizDate();
   if (!Array.isArray(items) || !items.length) bad('Your cart is empty.');
   if (items.length > 10) bad('Too many accounts in one order.');
   const comps = []; const accts = []; const norm = []; const notes = []; let count = 0;

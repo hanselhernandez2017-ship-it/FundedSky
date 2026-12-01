@@ -12,7 +12,8 @@ const DIST = path.join(__dirname, '..', 'web', 'dist');
 const TTL = 30 * 1000;
 let cache = null; let cacheAt = 0; const HTML = {};
 
-const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+// promo dates are judged on the shared business date (New York), the same one the price check uses
+const today = () => require('./util').bizDate();
 const pctOf = (s) => parseFloat(String(s == null ? '' : s).replace(/[^0-9.]/g, '')) || 0;
 
 // The promo the home page shows: the same one the trader dashboard shows (the first live percent-off promo)
