@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS payouts (
   amount NUMERIC(12,2) NOT NULL,
   method TEXT NOT NULL DEFAULT '',
   rail TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'requested',      -- requested | approved | paid | denied
+  status TEXT NOT NULL DEFAULT 'requested',      -- requested | approved | paid | failed | denied | cancelled
   batch TEXT,
   note TEXT NOT NULL DEFAULT '',
   reviewed_by INTEGER,
@@ -359,6 +359,8 @@ ALTER TABLE payouts ADD COLUMN IF NOT EXISTS dest TEXT;
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS tries INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS failed_at TIMESTAMPTZ;
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS approvers JSONB NOT NULL DEFAULT '[]';
+-- status 'cancelled': the trader took the request back before any approval (core.cancelPayout); the held gross went back to the balance
+ALTER TABLE payouts ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
 
 -- Course credits: one ledger row per trader per course, ever (ref = 'course:<id>')
 CREATE UNIQUE INDEX IF NOT EXISTS points_log_course_once ON points_log(user_id, ref) WHERE ref LIKE 'course:%';
@@ -489,6 +491,7 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS reinstated_at TIMESTAMPTZ;
 -- Trades that do not count, kept for audit only: never in balances, days, the Journal, stats or risk checks.
 -- reason 'reinstate': the breach-day trades a reinstatement undid (moved out of trades; trade_id is their old trades.id).
 -- reason 'closed': a fill that arrived while the account was not trading (breached, closed or passed); phase says which.
+-- reason 'review': a fill that arrived while a funded account was in review (trading is paused until Risk decides).
 CREATE TABLE IF NOT EXISTS trades_void (
   id BIGSERIAL PRIMARY KEY,
   trade_id BIGINT,

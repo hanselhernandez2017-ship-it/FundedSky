@@ -1,4 +1,4 @@
-// Simulated market feed. Generates closed trades for active accounts during market hours,
+// Simulated market feed. Generates closed trades for active accounts only (never in review) during market hours,
 // runs end-of-day closes, and can fast-forward accounts for testing.
 // A real platform connector (Tradovate, Rithmic, ProjectX) would call ingestTrade() instead.
 const db = require('./db');
@@ -34,13 +34,13 @@ function makeTrade(cat, a, when) {
 // Apply one trade to an account inside a transaction (the entry point a real connector would use)
 async function ingestTrade(c, a, t, day) {
   // The trade is applied to the account as it is now, under lock, never to the caller's copy (which may be stale). A fill for an
-  // account that is not trading (breached, closed, passed) is kept in trades_void for audit and changes nothing: no balance move,
-  // no second breach, no notification, email or webhook.
+  // account that is not trading (breached, closed, passed, or in review) is kept in trades_void for audit and changes nothing: no
+  // balance move, no second breach, no notification, email or webhook. reason 'review' for an account in review, else 'closed'.
   const cur = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [a.id]);
   if (!cur) return a;
   a = cur;
   if (!R.TRADING_PHASES.includes(a.phase)) {
-    await c.q("INSERT INTO trades_void(account_id,ts,day,instrument,side,qty,pnl,hold_min,tag,reason,phase) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'closed',$10)", [a.id, t.ts || new Date(), day, t.instrument, t.side, t.qty, t.pnl, t.hold_min || 0, t.tag || '', a.phase]);
+    await c.q("INSERT INTO trades_void(account_id,ts,day,instrument,side,qty,pnl,hold_min,tag,reason,phase) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [a.id, t.ts || new Date(), day, t.instrument, t.side, t.qty, t.pnl, t.hold_min || 0, t.tag || '', a.phase === 'review' ? 'review' : 'closed', a.phase]);
     return a;
   }
   // The floor and high-water mark as the trading day opened (sim.dayOpen, saved on its first trade): a reinstatement that undoes
@@ -111,6 +111,8 @@ async function rollover() {
     await db.tx(async (c) => {
       const a = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [id]);
       if (!a || a.today_date >= today) return;
+      // A day with trades is closed into its days row. On an account that is not active (in review, breached) closeDay only records
+      // the day: the floor, high-water mark and phase move for active accounts only, so a rollover never breaches or moves them.
       if (a.phase === 'active' || a.today_pnl != 0) await closeAccountDay(c, a, a.today_date);
       await c.q('UPDATE accounts SET today_date=$2, today_pnl=0, halted_today=false WHERE id=$1', [id, today]);
     });
