@@ -23,7 +23,8 @@ function livePromo(cat) {
   const p = (cat.promos || []).find((x) => x.active && Number(x.pct) > 0 && !(Number(x.total) === 1) && (!x.ends || x.ends >= t) && (!x.starts || x.starts <= t));
   if (!p) return null;
   const name = String(p.name || 'Offer');
-  return { title: name, short: `${p.pct}% Off Evaluations`, code: String(p.code || '').toUpperCase(), pct: Number(p.pct), plans: (p.plans && p.plans.length ? p.plans : cat.plans.filter((x) => x.kind === 'evaluation').map((x) => x.id)), ends: p.ends || '', withBundles: !!p.withBundles };
+  const plans = (p.plans && p.plans.length ? p.plans : cat.plans.filter((x) => x.kind === 'evaluation').map((x) => x.id));
+  return { title: name, short: `${p.pct}% Off ${plans.includes('instant') ? 'Accounts' : 'Evaluations'}`, code: String(p.code || '').toUpperCase(), pct: Number(p.pct), plans, ends: p.ends || '', withBundles: !!p.withBundles };
 }
 
 // Two example draws per pack for the demo opener on the home page, picked from the pack's own odds:

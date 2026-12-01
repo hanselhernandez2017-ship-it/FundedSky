@@ -115,19 +115,21 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 @media (prefers-reduced-motion:reduce){.lp *{animation-duration:.01s !important;animation-iteration-count:1 !important;transition:none !important}}
 
 /* ---------- promo (in flow) + sticky header + menu panel ---------- */
-.lp .x-hero-promo{--hp:64px;--pln:rgba(8,8,10,.22)}
+.lp .x-hero-promo{--hp:64px;--pg:68px;--pln:rgba(8,8,10,.22)}
+@media (max-width:1100px){.lp .x-hero-promo{--pg:40px}}
+@media (max-width:760px){.lp .x-hero-promo{--pg:20px}}
 .lp.light .x-hero-promo{--pln:rgba(8,8,10,.32)}
 .lp .x-hero-bar{--hh:81px;position:sticky;top:0;z-index:60}
 .lp .x-hero-main ~ [id]{scroll-margin-top:85px}
 
 .lp .x-hero .promo{--pbg:#7CC4FF;--ptx:#08080A;--pmu:#26394A;--pln:rgba(8,8,10,.22);position:relative;display:block;height:var(--hp);background:var(--pbg);color:var(--ptx);text-decoration:none;overflow:hidden}
 .lp.light .x-hero .promo{--pbg:#1C84DE;--pmu:#08080A;--pln:rgba(8,8,10,.32)}
-.lp .x-hero .pr-in{display:flex;align-items:center;gap:20px;max-width:1400px;height:100%;margin:0 auto;padding:0 54px 0 68px}
+.lp .x-hero .pr-in{display:flex;align-items:center;gap:20px;max-width:1400px;height:100%;margin:0 auto;padding:0 calc(var(--pg) + 38px) 0 var(--pg)}
 .lp .x-hero .pr-big{flex:none;display:inline-flex;align-items:baseline;gap:6px}
 .lp .x-hero .pr-n{font-size:40px;line-height:1;font-weight:800;font-stretch:125%;letter-spacing:-.045em}
 .lp .x-hero .pr-u{font-size:20px;line-height:1;font-weight:750;font-stretch:112%;letter-spacing:-.02em}
 .lp .x-hero .pr-rule{flex:none;width:1px;height:32px;background:var(--pln)}
-.lp .x-hero .pr-txt{flex:1;display:flex;flex-direction:column;min-width:0;gap:1px}
+.lp .x-hero .pr-txt{flex:0 1 auto;display:flex;flex-direction:column;min-width:0;gap:1px}
 .lp .x-hero .pr-nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;line-height:16px;font-weight:600;color:var(--pmu);letter-spacing:.005em}
 .lp .x-hero .pr-ln{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px;line-height:21px;font-weight:650;letter-spacing:-.01em}
 .lp .x-hero .pr-tk{position:relative;flex:none;display:inline-flex;align-items:center;gap:10px;height:40px;padding:0 16px;border:1px solid rgba(124,196,255,.5);border-radius:10px;background:#0B1626;color:#fff;box-shadow:0 4px 10px rgba(8,8,10,.38),0 1px 2px rgba(8,8,10,.4)}
@@ -137,10 +139,6 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .x-hero .pr-cl{padding-right:10px;border-right:1px dashed rgba(124,196,255,.45);font-size:12px;line-height:16px;font-weight:500;color:#9FC6EA}
 .lp .x-hero .pr-cv{font-size:17px;line-height:20px;font-weight:700;letter-spacing:.07em;color:#fff}
 .lp .x-hero .pr-mini{display:none}
-.lp .x-hero .pr-cta{flex:none;display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 16px;border-radius:6px;background:#08080A;color:#fff;font-size:14.5px;font-weight:600;transition:background .15s ease-out}
-.lp .x-hero .pr-cta svg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){width:16px;height:16px;display:block;transition:transform .15s ease-out}
-.lp .x-hero .promo:hover .pr-cta{background:#26262A}
-.lp .x-hero .promo:hover .pr-cta svg{transform:translateX(2px)}
 .lp .x-hero .promo:focus-visible{outline:2px solid #08080A;outline-offset:-4px;border-radius:8px}
 
 .lp .x-hero .hd{height:var(--hh);background:color-mix(in srgb,var(--bg) 90%,transparent);-webkit-backdrop-filter:blur(16px) saturate(1.4);backdrop-filter:blur(16px) saturate(1.4);border-bottom:1px solid var(--ln2)}
@@ -378,21 +376,20 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 
 /* ---------- offer bar close button ---------- */
 .lp .x-hero-promo{position:relative}
-.lp .x-hero .pr-x{position:absolute;z-index:2;right:8px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:transparent;color:#08080A;cursor:pointer}
-.lp .x-hero .pr-x:hover{background:rgba(8,8,10,.12)}
+.lp .x-hero .pr-x{position:absolute;z-index:2;right:calc(max(0px,(100% - 1400px) / 2) + var(--pg));top:50%;transform:translateY(-50%);display:grid;place-items:center;width:14px;height:14px;padding:0;border:0;background:transparent;color:#08080A;cursor:pointer}
+.lp .x-hero .pr-x::before{content:"";position:absolute;inset:-13px;border-radius:50%;transition:background .15s}
+.lp .x-hero .pr-x:hover::before{background:rgba(8,8,10,.12)}
 .lp .x-hero .pr-x:focus-visible{outline:2px solid #08080A;outline-offset:1px}
-.lp .x-hero .pr-x svg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){width:18px;height:18px;display:block}
+.lp .x-hero .pr-x svg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){width:14px;height:14px;display:block}
 @media (max-width:760px){
- .lp .x-hero .pr-in{gap:12px;padding:0 56px 0 16px}
+ .lp .x-hero .pr-in{gap:12px;padding:0 calc(var(--pg) + 30px) 0 var(--pg)}
  .lp .x-hero .pr-n{font-size:32px}.lp .x-hero .pr-u{font-size:16px}.lp .x-hero .pr-rule{height:30px}
- .lp .x-hero .pr-ln,.lp .x-hero .pr-tk,.lp .x-hero .pr-cta{display:none}
+ .lp .x-hero .pr-ln,.lp .x-hero .pr-tk{display:none}
  .lp .x-hero .pr-mini{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;max-width:100%;height:24px;padding:0 8px;margin-top:2px;border:1px solid rgba(124,196,255,.5);border-radius:7px;background:#0B1626;color:#fff;box-shadow:0 2px 5px rgba(8,8,10,.38);font-size:13px;line-height:16px;font-weight:700;letter-spacing:.04em;white-space:nowrap;overflow:hidden}
  .lp .x-hero .pr-mini i{font-style:normal;font-family:'Mona Sans',system-ui,sans-serif;font-size:11.5px;font-weight:500;letter-spacing:0;color:#9FC6EA}
  .lp .x-hero .pr-mini span{overflow:hidden;text-overflow:ellipsis}
- .lp .x-hero .pr-x{right:0;top:0;bottom:0;transform:none;width:44px;height:auto;border-radius:0;border-left:1px solid var(--pln)}
- .lp .x-hero .pr-x::before{content:"";position:absolute;inset:0;margin:auto;width:44px;height:44px}
 }
-@media (max-width:360px){.lp .x-hero .pr-in{gap:10px;padding:0 52px 0 12px}.lp .x-hero .pr-n{font-size:28px}.lp .x-hero .pr-u{font-size:14px}.lp .x-hero .pr-mini{letter-spacing:0;padding:0 6px}.lp .x-hero .pr-mini i{display:none}}
+@media (max-width:360px){.lp .x-hero .pr-in{gap:10px}.lp .x-hero .pr-n{font-size:28px}.lp .x-hero .pr-u{font-size:14px}.lp .x-hero .pr-mini{letter-spacing:0;padding:0 6px}.lp .x-hero .pr-mini i{display:none}}
 
 /* ---------- shared ---------- */
 .lp .x-how{position:relative;padding:128px 0 120px;isolation:isolate}
@@ -3833,8 +3830,8 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <a class="sk-link" href="#main">Skip to Content</a>
 <section class="x-hero x-hero-promo" aria-label="Current offer">
 <sc-if value="{{ s_hero.showPromo }}" hint-placeholder-val="{{ true }}">
-<a class="promo" href="{{ u.plans }}"><span class="pr-in"><span class="pr-big"><b class="pr-n">{{ s_hero.promoPct }}%</b><span class="pr-u">Off</span></span><span class="pr-rule" aria-hidden="true"></span><span class="pr-txt"><span class="pr-nm">{{ s_hero.promoTitle }}</span><b class="pr-ln">{{ s_hero.promoWhere }} Evaluations</b><span class="pr-mini"><i>Code</i><span class="mono">{{ s_hero.promoCode }}</span></span></span><span class="pr-tk"><span class="pr-cl">Code</span><span class="pr-cv mono">{{ s_hero.promoCode }}</span></span><span class="pr-cta">Shop Now<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></span></span></a>
-<button type="button" class="pr-x" aria-label="Close Offer" onClick="{{ s_hero.closePromo }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+<a class="promo" href="{{ u.plans }}"><span class="pr-in"><span class="pr-big"><b class="pr-n">{{ s_hero.promoPct }}%</b><span class="pr-u">Off</span></span><span class="pr-rule" aria-hidden="true"></span><span class="pr-txt"><span class="pr-nm">{{ s_hero.promoTitle }}</span><b class="pr-ln">{{ s_hero.promoWhere }}</b><span class="pr-mini"><i>Code</i><span class="mono">{{ s_hero.promoCode }}</span></span></span><span class="pr-tk"><span class="pr-cl">Code</span><span class="pr-cv mono">{{ s_hero.promoCode }}</span></span></span></a>
+<button type="button" class="pr-x" aria-label="Close Offer" onClick="{{ s_hero.closePromo }}"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13"></path></svg></button>
 </sc-if>
 </section>
 <section class="x-hero x-hero-bar {{ s_hero.barCls }}" aria-label="Site header">
@@ -4816,7 +4813,7 @@ class Component extends DCLogic {
     const allF = RULES ? PL.flatMap((p) => p.sizes.map((z) => ((RULES[p.id] || {})[z] || {}).funded).filter(Boolean)) : [];
     const allSizes = PL.flatMap((p) => p.sizes);
     const evP = PL.filter((p) => p.eval);
-    const PNAME = (ids) => ids.map((id) => (PL.find((p) => p.id === id) || { name: id }).name).join(' and ');
+    const PNAME = (ids) => { const n = ids.map((id) => (PL.find((p) => p.id === id) || { name: id }).name); return (n.length > 1 ? n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] : n.join('')) + (ids.indexOf('instant') >= 0 ? ' Accounts' : ' Evaluations'); };
     // multi-account bundles (Catalog › Bundles) and the free packs that come with them (Packs › Pack ladder)
     const BUN = LV ? (LV.CAT.bundles || []) : [{ min: 2, pct: 10 }, { min: 3, pct: 15 }, { min: 5, pct: 20 }];
     // the bundle ladder (Catalog › Bundles): each extra account of the same plan costs less, on top of any promo code, up to a total cap
