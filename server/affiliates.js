@@ -228,7 +228,7 @@ async function payAll(actor, core, dry) {
   for (const x of L) { const f = figures(x, await tierOf(x, T, os), os, st, pays); if (!(f.owed > 0)) continue; const code = up(x.code);
     if (f.owed < min) { skipped.push({ user: x.user, code, amount: f.owed, why: 'Below the minimum payout' }); continue; }
     const u = await db.one('SELECT tax_status FROM users WHERE id=$1', [x.user]); if (taxOn && (!u || u.tax_status !== 'on_file')) { skipped.push({ user: x.user, code, amount: f.owed, why: 'Tax form missing' }); continue; }
-    // the default method first, else another of the affiliate's own: never one still in its 48-hour safety hold or on a rail Finance switched off (core.payoutMethodBlock, as for trader payouts)
+    // the default method first, else another of the affiliate's own: never one still in its safety hold or on a rail Finance switched off (core.payoutMethodBlock, as for trader payouts)
     const ms = await db.all('SELECT rail, label, unlock_at FROM payout_methods WHERE user_id=$1 ORDER BY is_default DESC, id', [x.user]); let m = null; let why = 'No payout method on file';
     for (const c of ms) { const b = await core.payoutMethodBlock(c); if (!b) { m = c; break; } if (c === ms[0]) why = b; }
     if (!m) { skipped.push({ user: x.user, code, amount: f.owed, why }); continue; }

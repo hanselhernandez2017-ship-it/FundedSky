@@ -365,12 +365,17 @@ async function signAgreement(userId, accountId) {
 // Payouts that still hold their gross out of the balance: in review, ready to send, or sent back by the provider
 const OPEN_PAY = ['requested', 'approved', 'failed'];
 
-// Why money cannot go to this payout method right now, or '' when it can: a method in its 48-hour safety hold, a rail Finance
-// no longer offers (Finance > Payout Rails, kv store.finance.rails) or USDC with crypto payouts switched off (settings.flags).
+// Finance > Settings > Wait 48 Hours After a Payout Method Changes (store.finance.settings.hold48, on unless an admin switched it off):
+// the hours a newly added payout method waits before money can go to it. It is set on the method when it is added (unlock_at), so
+// methods already waiting keep their wait when the setting changes.
+async function methodHoldHours(c) { const fs = ((await (c || db).one("SELECT v FROM kv WHERE k='store.finance.settings'")) || {}).v || {}; return fs.hold48 === false ? 0 : 48; }
+// Why money cannot go to this payout method right now, or '' when it can: a method still in its safety hold (unlock_at, set from
+// methodHoldHours when the method was added, so the length follows Finance > Settings), a rail Finance no longer offers
+// (Finance > Payout Rails, kv store.finance.rails) or USDC with crypto payouts switched off (settings.flags).
 async function payoutMethodBlock(m, c) {
   const q = c || db;
   if (!m) return 'No payout method on file';
-  if (new Date(m.unlock_at) > new Date()) return 'Payout method still in its 48-hour safety hold';
+  if (new Date(m.unlock_at) > new Date()) return `Payout method still in its safety hold until ${new Date(m.unlock_at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })} ET`;
   const off = ((await q.one("SELECT v FROM kv WHERE k='store.finance.rails'")) || {}).v || {};
   if (off[String(m.rail || '').toLowerCase()] === false) return `${m.rail} payouts are switched off`;
   if (/usdc/i.test(m.rail) && (((await q.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}).cryptoPayouts === false) return 'USDC payouts are switched off';
@@ -407,7 +412,10 @@ async function sendCheck(c, p, a) {
   const st = await payStop(c, a); if (st) bad(st);
   await leaveCheck(a, p);
   if (((await kvv(c, 'store.risk.switches')) || {}).payouts) bad('Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.');
-  const cap = Number(((await kvv(c, 'store.finance.settings')) || {}).dailyCap || 50000);
+  // Compliance holds stop sending too (approving already refuses them), so an approved payout cannot go out in a batch or by Mark Sent
+  if (((await kvv(c, 'store.compliance.holds')) || []).includes(p.user_id)) bad('Payouts for this trader are held by Compliance.');
+  // Finance's daily sending limit (Settings, Most Sent per Day). Not set: $50,000. 0 means no limit, as with Risk's approval cap.
+  const dc = ((await kvv(c, 'store.finance.settings')) || {}).dailyCap; const cap = Number(dc == null || dc === '' ? 50000 : dc);
   if (cap > 0) { const sent = (await c.one("SELECT COALESCE(sum(amount),0)::float n FROM payouts WHERE status='paid' AND (paid_at AT TIME ZONE 'America/New_York')::date = $1::date", [etDay()])).n;
     if (sent + Number(p.amount) > cap) bad(`Sending this goes over the daily limit of ${money(cap)} (${money(sent)} sent today). Send it tomorrow or raise the limit in Finance Settings.`); }
 }
@@ -448,8 +456,8 @@ async function requestPayout(userId, accountId, amount, methodId) {
     const m = Number.isInteger(methodId) ? await c.one('SELECT * FROM payout_methods WHERE id=$1 AND user_id=$2', [methodId, userId]) : null;
     // a method id that is not one of this trader's is "not found"; "add one first" only when the trader has none at all
     if (!m) bad((await c.one('SELECT 1 FROM payout_methods WHERE user_id=$1 LIMIT 1', [userId])) ? 'Payout method not found.' : 'Add a payout method first.');
-    // the same checks as affiliate payouts: the 48-hour safety hold, a rail Finance switched off, USDC with crypto payouts off
-    { const why = await payoutMethodBlock(m, c); if (why) bad(/safety hold/.test(why) ? 'This payout method is still in its 48-hour safety hold.' : why + ' right now. Pick another payout method.'); }
+    // the same checks as affiliate payouts: the safety hold after a method is added, a rail Finance switched off, USDC with crypto payouts off
+    { const why = await payoutMethodBlock(m, c); if (why) bad(/safety hold/.test(why) ? why.replace(/^Payout method/, 'This payout method is') + '.' : why + ' right now. Pick another payout method.'); }
     const gross = round2(net / (qd.split / 100));
     // a payout can only be requested once the email and the identity are verified, so nothing waits in review for them (checked last, after the eligibility rules)
     const who = await c.one('SELECT verified, kyc_status FROM users WHERE id=$1', [userId]);
@@ -560,4 +568,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   });
 }
 
-module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, OPEN_PAY, payoutMethodBlock, accountsForOrder, notify, points, audit };
+module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, OPEN_PAY, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };

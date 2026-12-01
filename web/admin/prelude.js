@@ -124,6 +124,18 @@
     cbs: (BO.disputes || []).map((d) => { const u = F.user(d.user); return [d.id, F.short(u), d.reason]; }),
     cls: []
   });
+  // ---- Tax form: ONE wording for Risk, Finance, Users and Compliance. The server decides whether a form is required before a payout
+  // (flows.taxRequired: Track1099 connected and Compliance's Hold Payouts Until a Tax Form Is on File not switched off) and sends it as BO.taxReq.
+  //   on:   a W-9 or W-8BEN is on file (through Track1099 or the dashboard form)
+  //   need: required and not on file, so payouts are held
+  //   off:  not checked, because Track1099 is not connected
+  //   opt:  Track1099 is connected but Compliance does not hold payouts for it
+  // Returns { k, label, cls } with cls a badge class, and fail true only when a payout is really stopped.
+  F.tax = (u) => { const on = !!u && (u.tax_status === 'on_file' || u.tax === 'on_file');
+    if (on) return { k: 'on', label: 'Tax Form: On File', short: 'On File', cls: 'live', fail: false };
+    if (!BO.taxOn) return { k: 'off', label: 'Not Checked: Track1099 not connected', short: 'Not Checked', cls: 'plain', fail: false };
+    if (BO.taxReq === false) return { k: 'opt', label: 'Tax Form: Not Required (Compliance does not hold payouts for it)', short: 'Not Required', cls: 'plain', fail: false };
+    return { k: 'need', label: 'Tax Form: Required, Not on File', short: 'Required, Missing', cls: 'err', fail: true }; };
   // Bell notifications worked out from live data
   F.notes = () => {
     const N = []; const add = (id, cat, t, s, at, href, bad) => N.push({ id, cat, t, s, ago: F.ago(at), href, bad: bad ? 1 : 0, at: new Date(at || Date.now()).getTime() });
@@ -134,6 +146,8 @@
     (BO.disputes || []).filter((d) => d.status === 'open').forEach((d) => add('cb' + d.id, 'Disputes', d.due ? `Chargeback due ${F.md(d.due)}` : 'Chargeback opened', `${d.id} · ${d.order}`, d.opened, '/admin/disputes#open?cb=' + d.id, 1));
     (BO.integrations || []).filter((x) => x.enabled && x.status !== 'live' && x.lastError).forEach((x) => add('int' + x.id, 'System', `${x.name} needs attention`, x.lastError, x.lastCheck, '/admin/settings#int', 1));
     (BO.hooks || []).filter((h) => !h.ok).slice(0, 3).forEach((h, i) => add('wh' + i + h.created_at, 'System', 'Webhook failed', `${h.provider} · ${h.event}`, h.created_at, '/admin/health#hooks', 1));
+    // Finance's Monday batch suggestion (server/aml.js suggestBatch), while some of its payouts are still waiting to be sent
+    { const sg = F.st('finance.suggested', null); const left = sg && (sg.codes || []).filter((c) => BO.payouts.some((p) => p.code === c && p.status === 'approved')); if (sg && left.length && F.within(sg.at, 7)) add('sb' + sg.day, 'Payments', 'Suggested payout batch ready', `${left.length} approved ${left.length === 1 ? 'payout' : 'payouts'} to send · Finance, Batches`, sg.at, '/admin/finance#batches'); }
     BO.accounts.filter((a) => a.phase === 'active' && a.dll && a.today < 0 && -a.today / a.dll >= 0.8).slice(0, 5).forEach((a) => add('dll' + a.id, 'Risk', 'Account near daily loss limit', `${a.id} · ${a.name} · ${Math.round(-a.today / a.dll * 100)}% used`, BO.now, '/admin/risk#accounts?acct=' + a.id));
     return N.sort((a, b) => b.at - a.at);
   };

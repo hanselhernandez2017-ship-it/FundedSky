@@ -89,11 +89,13 @@ const loose = (n) => (Number.isFinite(n) ? n : Infinity);
 const RESTRAINTS = {
   'risk.settings': [['payoutTwo', 'raise the payout amount that needs two approvers', (v) => loose(Number(v || 5000))], ['dailyCap', 'raise or switch off the daily payout approval cap', (v) => { const n = Number(v == null ? 50000 : v); return n > 0 ? loose(n) : Infinity; }],
     ['twoClose', 'switch off the second person for closing accounts', (v) => (v === false ? 1 : 0)], ['twoReinstate', 'switch off the second person for reinstating accounts', (v) => (v === false ? 1 : 0)]],
-  'finance.settings': [['twoAbove', 'raise the batch amount that needs a second person', (v) => loose(Number(v || 5000))], ['dailyCap', 'raise the daily sending limit', (v) => loose(Number(v || 50000))]]
+  // Finance's daily sending limit: not set is $50,000 and 0 is no limit (core.sendCheck), the same reading as Risk's approval cap
+  'finance.settings': [['twoAbove', 'raise the batch amount that needs a second person', (v) => loose(Number(v || 5000))], ['dailyCap', 'raise or switch off the daily sending limit', (v) => { const n = Number(v == null || v === '' ? 50000 : v); return n > 0 ? loose(n) : Infinity; }],
+    ['hold48', 'switch off the 48-hour wait after a payout method changes', (v) => (v === false ? 1 : 0)]]
 };
 const loosened = (k, before, after) => { for (const [f, what, eff] of RESTRAINTS[k] || []) if (eff((after || {})[f]) > eff((before || {})[f])) return what; return ''; };
 // Settings whose changes are kept in the audit log with the old and new values
-const AUDIT_FULL = ['emails.rules', 'risk.settings', 'finance.settings', 'disputes.settings'];
+const AUDIT_FULL = ['emails.rules', 'risk.settings', 'finance.settings', 'compliance.holds', 'compliance.amlrules', 'disputes.settings'];
 const LIST_ROLES = { announcements: ['support'], macros: ['support'], blocklist: ['risk', 'support'], countries: ['risk'], incidents: ['support', 'risk', 'finance'], affiliates: [], docs: ['support'], complaints: ['support', 'risk'] };
 // Spreadsheet apps run cells that start with = + - @ as formulas
 const cellSafe = (v) => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
@@ -332,7 +334,7 @@ function router(h) {
     counts.loaded = { users: users.length, orders: orders.length, accounts: accounts.length, payouts: payouts.length }; counts.cap = CAP;
     counts.capped = { users: counts.users > users.length, orders: counts.orders > orders.length, accounts: counts.accounts > accounts.length, payouts: counts.payouts > payouts.length, emails: counts.emails > outbox.length };
     return {
-      settings, disputes, lists, store: storeV, clicks, integrations, hooks, live, counts, approvals: Object.values(((await db.one("SELECT v FROM kv WHERE k='approvals.pending'")) || { v: {} }).v).map((p) => ({ ...p, canApprove: canApprove(req.user, p) })), payFirst: ((await db.one("SELECT v FROM kv WHERE k='payout.firstok'")) || { v: {} }).v, staffMfa: await db.all("SELECT id, mfa_on FROM users WHERE role<>'trader'"), staffSessions: (await db.all("SELECT s.user_id, s.ua, s.ip, s.created_at, s.seen_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role<>'trader' ORDER BY s.seen_at DESC LIMIT 100")).map((x) => (['admin', 'risk'].includes(req.user.role) ? x : { ...x, ip: 'Risk only' })), taxOn: await I.on('track1099'), contentDefault: require('./content-seed.json'), newsWeek: content.newsWeek((await content.all()).news), newsRule: require('./ruletable').summary(cat).news,
+      settings, disputes, lists, store: storeV, clicks, integrations, hooks, live, counts, approvals: Object.values(((await db.one("SELECT v FROM kv WHERE k='approvals.pending'")) || { v: {} }).v).map((p) => ({ ...p, canApprove: canApprove(req.user, p) })), payFirst: ((await db.one("SELECT v FROM kv WHERE k='payout.firstok'")) || { v: {} }).v, staffMfa: await db.all("SELECT id, mfa_on FROM users WHERE role<>'trader'"), staffSessions: (await db.all("SELECT s.user_id, s.ua, s.ip, s.created_at, s.seen_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role<>'trader' ORDER BY s.seen_at DESC LIMIT 100")).map((x) => (['admin', 'risk'].includes(req.user.role) ? x : { ...x, ip: 'Risk only' })), taxOn: await I.on('track1099'), taxReq: await require('./flows').taxRequired(), contentDefault: require('./content-seed.json'), newsWeek: content.newsWeek((await content.all()).news), newsRule: require('./ruletable').summary(cat).news,
       me: { id: req.user.id, first: req.user.first, last: req.user.last, email: req.user.email, role: req.user.role },
       site: (() => { const hs = require('./hosts'); if (hs.BASE()) return hs.urlFor('root', ''); return (req.protocol || 'https') + '://' + String(req.get('host') || '').replace(/^admin\./, ''); })(),
       now: new Date().toISOString(), today: tradeDate(), payments: pay.mode(), catalog: cat,
@@ -661,7 +663,7 @@ function router(h) {
       const two = Number(rs.payoutTwo || 5000); const firsts = (await kvv('payout.firstok')) || {}; const f = firsts[code];
       // A second approval keeps the first person's tax decision; it cannot add its own
       const skipTax = f ? !!f.skipTax : !!req.body.skipTax;
-      if ((await I.on('track1099')) && ((await kvv('store.compliance.settings')) || {}).holdNoForm !== false) { const u = await db.one('SELECT tax_status FROM users WHERE id=$1', [po.user_id]); if (u && u.tax_status !== 'on_file' && !skipTax) bad('No tax form on file for this trader yet.'); }
+      if (await require('./flows').taxRequired()) { const u = await db.one('SELECT tax_status FROM users WHERE id=$1', [po.user_id]); if (u && u.tax_status !== 'on_file' && !skipTax) bad('No tax form on file for this trader yet.'); }
       if (Number(po.amount) > two && (await ruleOn('payout'))) {
         // saved under the payout's row lock, so it cannot land on a request the trader cancelled a moment before (core.cancelPayout)
         // The list is read again under its row lock (made first if missing, so there is a row to lock), so two first approvals
@@ -713,7 +715,7 @@ function router(h) {
     // A payout belongs to one open batch at a time
     const inOpen = new Set(((await store('batches')) || []).filter((x) => x.status !== 'sent').flatMap((x) => x.codes || [])); const ps = ps0.filter((p) => !inOpen.has(p.code));
     if (!ps.length) bad(ps0.length === 1 ? `${ps0[0].code} is already in an open batch.` : 'Every selected payout is already in an open batch.');
-    const taxOn = await I.on('track1099'); const ok = ps.filter((p) => !taxOn || p.tax_status === 'on_file');
+    const taxOn = await require('./flows').taxRequired(); const ok = ps.filter((p) => !taxOn || p.tax_status === 'on_file');
     if (!ok.length) bad('Every selected payout is missing a tax form.');
     const fs2 = (await store('finance.settings')) || {}; const limit = Number(fs2.twoAbove || 5000); const amount = ok.reduce((s2, p) => s2 + Number(p.amount), 0);
     const list = (await store('batches')) || []; const id = 'PB-' + String(100 + list.length + 1);
@@ -1254,6 +1256,8 @@ function router(h) {
   // Pay All Due: the amounts are worked out and checked on the server. Affiliates with no payout method, a missing tax form or less than the minimum are skipped and listed.
   let PAYING = false;
   r.post('/affiliates/pay-all', h(async (req) => { need(req.user, 'finance'); if (PAYING) bad('A payout run is already going. Try again in a moment.'); PAYING = true; try { return await require('./affiliates').payAll(req.user, core, !!(req.body && req.body.dry)); } finally { PAYING = false; } }));
+  // ---- Compliance > Monitoring: run the rules now (they also run with the automations every 15 minutes, server/aml.js) ----
+  r.post('/compliance/check', h(async (req) => { need(req.user, 'risk'); return require('./aml').scan(req.user.id); }));
   // ---- Disputes ----
   r.post('/disputes', h(async (req) => { need(req.user, 'finance', 'support'); const o = await db.one('SELECT * FROM orders WHERE code=$1', [clean(req.body.order, 30)]); if (!o) bad('Order not found'); const id = 'CB-' + Date.now().toString(36).toUpperCase();
     // A refunded order already gave the money back: a chargeback on top would count it twice in the Ledger (the refund side refuses the reverse, payments.refundPreview)
@@ -1289,7 +1293,11 @@ function router(h) {
           if (o.status === 'paid') await PK.onRefund(o, { external: true, chargeback: true }).catch((e) => console.error('packs chargeback', e));
           const earned = o.kind === 'credits' ? 0 : Math.floor(Number(o.total)); if (earned > 0 && o.status === 'paid') { const u0 = await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) await core.points(null, o.user_id, -take, 'Chargeback ' + o.code, 'chargeback'); }
         } else if ((v.paused || []).length) await core.notify(null, o.user_id, 'Your accounts are open again', `The dispute on order ${o.code} is closed. Trading and payouts are back on.`, 'accounts'); } }
-    await db.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [k, JSON.stringify(v)]); await core.audit(req.user.id, 'dispute.update', v.id, { status: v.status }); }));
+    // Disputes > Settings > Block the Card: a lost or accepted chargeback puts the card, the email and the latest public IP on the Blocklist
+    if (ended && req.body.status !== 'won') v.blocked = await require('./disputes').blockAfter(v, req.user.id);
+    await db.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [k, JSON.stringify(v)]); await core.audit(req.user.id, 'dispute.update', v.id, { status: v.status }); return { blocked: v.blocked || null }; }));
+  // Build (or build again) the evidence pack for a dispute on the server: Disputes > Build Evidence Pack, and Send Evidence
+  r.post('/disputes/:id/pack', h(async (req) => { need(req.user, 'finance', 'support'); const id = clean(req.params.id, 40); const pack = await require('./disputes').savePack(id, req.user.id); if (!pack) bad('Dispute not found', 404); return { pack }; }));
   // ---- Health and fraud data ----
   r.get('/health', h(async () => { const [errors, jobs, hooks, db1] = await Promise.all([db.all('SELECT * FROM error_log ORDER BY id DESC LIMIT 200'), db.all('SELECT * FROM jobs_log ORDER BY id DESC LIMIT 200'), db.all('SELECT * FROM webhook_log ORDER BY id DESC LIMIT 200'), db.one("SELECT pg_database_size(current_database())::bigint size, (SELECT count(*) FROM trades)::int trades")]);
     const RS = global.FS_REQSTAT || { hours: {}, routes: {} }; const all = [].concat(...Object.values(RS.hours).map((x) => x.ms)).sort((a, c) => a - c); const tot = Object.values(RS.hours).reduce((s2, x) => s2 + x.n, 0); const fail = Object.values(RS.hours).reduce((s2, x) => s2 + x.fail, 0);
