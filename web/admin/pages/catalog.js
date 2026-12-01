@@ -20,9 +20,9 @@ function startCatalog(root) {
     const addonIds = [...new Set(Object.keys(cat.addons || {}).concat((X.addons || []).map((a) => a.id)))];
     const plans = cat.plans.map((p, k) => { const xp = XP[p.id] || {};
       return { id: p.id, name: p.short || p.name, full: p.name, kind: p.kind, slug: xp.slug || p.id, badge: p.badge || '', billing: xp.billing || 'one-time', status: p.active ? 'live' : (xp.status === 'draft' ? 'draft' : 'hidden'), sort: xp.sort || k + 1, desc: p.desc || '',
-        sizes: SIZES.map((sz) => { const z = p.sizes.find((y) => y.size === sz); const xz = (xp.sizes || {})[sz] || {}; return { size: sz, price: z ? z.price : (xz.price || 0), compare: xz.compare == null ? null : xz.compare, floor: xz.floor || 0, active: !!z, sched: xz.sched || null, act: z ? (z.activation || 0) : (xz.act || 0), rst: z ? (z.reset == null ? null : z.reset) : (xz.rst == null ? null : xz.rst) }; }),
+        sizes: SIZES.map((sz) => { const z = p.sizes.find((y) => y.size === sz); const xz = (xp.sizes || {})[sz] || {}; return { size: sz, price: z ? z.price : (xz.price || 0), compare: xz.compare == null ? null : xz.compare, floor: z ? (+z.floor || 0) : (+xz.floor || 0), active: !!z, sched: xz.sched || null, act: z ? (z.activation || 0) : (xz.act || 0), rst: z ? (z.reset == null ? null : z.reset) : (xz.rst == null ? null : xz.rst) }; }),
         platforms: Object.fromEntries(Object.keys(PLAT_NAME).map((id) => [id, (p.platforms || []).includes(PLAT_NAME[id])])), defPlatform: xp.defPlatform || PLAT_ID[(p.platforms || [])[0]] || 'tradovate',
-        addons: Object.fromEntries(addonIds.map((a) => [a, (p.addons || []).includes(a)])), bundles: xp.bundles || { tier: true } }; });
+        addons: Object.fromEntries(addonIds.map((a) => [a, (p.addons || []).includes(a)])), bundles: xp.bundles || Object.assign({ tier: true }, Object.fromEntries(Object.keys(p.bundleOff || {}).filter((b) => p.bundleOff[b]).map((b) => [b, false]))) }; });
     const addons = addonIds.map((id) => { const a = (cat.addons || {})[id]; const xa = (X.addons || []).find((y) => y.id === id) || {}; return a ? { id, name: a.name, pricing: a.flat != null ? 'flat' : 'percent', value: a.flat != null ? a.flat : a.pct, discountable: a.discountable !== false, effect: a.desc || '', status: 'live' } : Object.assign({ status: 'off' }, xa); });
     const tierB = (cat.bundles || []).slice().sort((a, b) => a.min - b.min);
     const bundles = (X.bundles || []).filter((b) => b.type !== 'tier').concat(tierB.length || (X.bundles || []).some((b) => b.type === 'tier') ? [Object.assign({ id: 'tier', name: 'Multi-Account Savings', type: 'tier', samePlan: false, stacks: true, uses: 0 }, (X.bundles || []).find((b) => b.type === 'tier') || {}, { tiers: tierB.map((b) => ({ min: b.min, pct: b.pct })), status: tierB.length ? 'live' : 'off' })] : []);
@@ -42,14 +42,30 @@ function startCatalog(root) {
   }
   const VERS = F.st('catalog.versions', []);
   const DRAFT = F.st('catalog.draft', null);
+  // A draft is loaded only when the live catalog is exactly the one it started from: the snapshot it saved (snap), or for drafts saved
+  // before snapshots, the catalog published as its base version. If live changed since (a newer version, or an edit made outside this
+  // page without a new version), the draft is set aside and can be merged back (staleLoad), so it never reverts promotions, dates or prices.
+  const SNAP = DRAFT && DRAFT.s ? (DRAFT.snap || (VERS.find((v) => v.v === DRAFT.base && v.cat) || {}).cat || null) : null;
+  const DRIFT = !!(DRAFT && DRAFT.s && DRAFT.base === (LIVE.version || 1) && SNAP && canonJ(SNAP) !== canonJ(LIVE));
+  const DRAFT_ON = !!(DRAFT && DRAFT.s && DRAFT.base === (LIVE.version || 1) && !DRIFT);
   const S = Object.assign({ view: 'overview', planId: LIVE.plans[0].id, drawer: null, sideOpen: false, promoFilter: 'all', ruleFilter: 'all', toast: '', changes: [], history: VERS.map((v) => ({ v: v.v, text: v.text, who: v.who, when: v.when, count: v.count })) },
-    fromCat(LIVE), DRAFT && DRAFT.base === (LIVE.version || 1) ? DRAFT.s : {});
+    fromCat(LIVE), DRAFT_ON ? DRAFT.s : {});
+  // The live catalog as this page reads it, before any draft: floors, bundle switches and promotions start from here
+  const LIVE0 = fromCat(LIVE);
+  // Floor prices come from the live catalog. A draft keeps its own floor only for a size someone edited (floorSet).
+  // Drafts saved before format 2 read every floor as $0 and every bundle switch as on, so those are reset to live.
+  function liveFloors(S0, old) {
+    S0.plans.forEach((p) => { const lp = LIVE0.plans.find((x) => x.id === p.id); if (!lp) return;
+      p.sizes.forEach((z) => { const lz = lp.sizes.find((y) => y.size === z.size); if (lz && !z.floorSet) z.floor = lz.floor; });
+      if (old) p.bundles = JSON.parse(JSON.stringify(lp.bundles)); });
+  }
+  liveFloors(S, DRAFT_ON && !(DRAFT.s.fmt >= 2));
   S.tester = S.tester || { lines: [{ plan: S.plans[0].id, size: (S.plans[0].sizes.find((z) => z.active) || S.plans[0].sizes[0]).size, platform: S.plans[0].defPlatform, addons: [], qty: 1 }], code: '', newTrader: true, affiliate: false };
   { const lp = F.st('catalog.labPrice', null); if (lp && lp.plan) { const pl = S.plans.find((x) => x.id === lp.plan); const z = pl && pl.sizes.find((y) => y.size === lp.size); if (z) { S.changes.unshift({ id: 'c' + Date.now().toString(36), area: 'Prices', text: `${pl.name} $${lp.size / 1000}K price from the Price Lab`, who: lp.by || 'Price Lab', when: F.md(lp.at), before: '$' + z.price, after: '$' + lp.price, approve: true, approved: false }); z.price = lp.price; } F.put('catalog.labPrice', null).catch(() => {}); } }
   // Live rule sets are re-read from the live catalog (older drafts kept fields worked out by an earlier version of this page)
   S.rules.forEach((r) => { if (r.status === 'live' && r.ph) Object.keys(r).filter((k) => /^[ef]_/.test(k)).forEach((k) => { delete r[k]; }); });
   // A draft started from an older version is set aside (not loaded) so it can't undo what was published since; it can be brought back
-  const STALE = DRAFT && DRAFT.s && DRAFT.base !== (LIVE.version || 1) && ((DRAFT.s.changes || []).length) ? DRAFT : null;
+  const STALE = DRAFT && DRAFT.s && !DRAFT_ON && ((DRAFT.s.changes || []).length) ? DRAFT : null;
   if (!S.history.some((h) => h.v === S.version)) S.history.unshift({ v: S.version, text: S.history.length ? 'Published outside the Back Office (system update, API or script)' : 'Catalog as it is live now', who: 'FundedSky', when: '', count: 0 });
   S.history.sort((a, b) => b.v - a.v);
   const plan = (id) => S.plans.find((p) => p.id === id);
@@ -65,7 +81,10 @@ function startCatalog(root) {
     if (p.total && p.uses >= p.total) return ['Used Up', 'ended'];
     return ['Live', 'live'];
   };
-  const log = (area, text, ex = {}) => { if (ex.before != null && ex.before === ex.after) return; S.changes.unshift({ id: uid('c'), area, text, who: ME, whoId: BO.me.id, when: 'Just now', before: ex.before, after: ex.after, approve: !!ex.approve, approved: false }); };
+  // Areas whose changes alter what the server's approval check compares (prices, floors, fees, rules, discounts, what is on sale, permissions):
+  // their rows say Waiting unless the call says otherwise, so the change table agrees with "needs approval"
+  const APPROVE_AREAS = new Set(['Prices', 'Rule Sets', 'Promotions', 'Codes', 'Bundles', 'Add-Ons', 'Sizes', 'Availability', 'Permissions', 'Publishing', 'Import']);
+  const log = (area, text, ex = {}) => { if (ex.before != null && ex.before === ex.after) return; S.changes.unshift({ id: uid('c'), area, text, who: ME, whoId: BO.me.id, when: 'Just now', before: ex.before, after: ex.after, approve: ex.approve !== undefined ? !!ex.approve : APPROVE_AREAS.has(area), approved: false }); };
   const toast = (t) => { S.toast = t; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = ''; render(); }, 2200); };
 
   // ---------- checks before publish ----------
@@ -208,7 +227,7 @@ function startCatalog(root) {
 
   // ---------- publishing: draft to the live catalog ----------
   const DRAFT_KEYS = ['plans', 'platforms', 'addons', 'bundles', 'ladder', 'promos', 'rules', 'changes', 'fees', 'upgrades', 'content', 'limits', 'agreements', 'campaigns', 'tests', 'batches', 'currencies', 'tax', 'roles', 'tester'];
-  const draftOf = () => { const o = {}; DRAFT_KEYS.forEach((k) => { o[k] = S[k]; }); o.recovery = { on: S.recovery.on, delay: S.recovery.delay, pct: S.recovery.pct, expiry: S.recovery.expiry, oneTime: S.recovery.oneTime, firstOnly: S.recovery.firstOnly }; return o; };
+  const draftOf = () => { const o = { fmt: 2 }; DRAFT_KEYS.forEach((k) => { o[k] = S[k]; }); o.recovery = { on: S.recovery.on, delay: S.recovery.delay, pct: S.recovery.pct, expiry: S.recovery.expiry, oneTime: S.recovery.oneTime, firstOnly: S.recovery.firstOnly }; return o; };
   function toCat0() {
     const c = JSON.parse(JSON.stringify(LIVE)); const live = (p, z) => S.rules.filter((r) => r.plan === p && r.size === z && (r.status === 'live' || r.status === 'draft')).sort((a, b) => b.version - a.version)[0];
     c.plans = S.plans.slice().sort((x, y) => (+x.sort || 0) - (+y.sort || 0)).map((p) => { const old = LIVE.plans.find((x) => x.id === p.id) || {}; return { id: p.id, name: old.name && old.short === p.name ? old.name : p.name + ' Plan', short: p.name, kind: p.kind || old.kind || 'evaluation', desc: p.desc, badge: p.badge, active: p.status === 'live', defPlatform: PLAT_NAME[p.defPlatform] || undefined, bundleOff: Object.fromEntries(S.bundles.filter((b) => (p.bundles || {})[b.id] === false).map((b) => [b.id, true])),
@@ -235,8 +254,66 @@ function startCatalog(root) {
     const c = toCat0(); const B = baseCat(); const same = (a, b) => a !== undefined && JSON.stringify(a) === JSON.stringify(b); const cp = (v) => JSON.parse(JSON.stringify(v));
     Object.keys(c.planRules || {}).forEach((pid) => Object.keys(c.planRules[pid]).forEach((z) => { const lv = ((LIVE.planRules || {})[pid] || {})[z]; if (lv && same(c.planRules[pid][z], ((B.planRules || {})[pid] || {})[z])) c.planRules[pid][z] = cp(lv); }));
     ['evalRules', 'instantRules', 'instantCaps'].forEach((k) => Object.keys(c[k] || {}).forEach((z) => { const lv = (LIVE[k] || {})[z]; if (lv && same(c[k][z], (B[k] || {})[z])) c[k][z] = cp(lv); }));
+    // Permissions are part of the approval check: when they are unchanged and the live catalog has none saved, none are published either
+    if (c.x && !(LIVE.x || {}).roles && canonJ(c.x.roles) === canonJ(DEF_ROLES)) delete c.x.roles;
+    Object.keys(c).concat(Object.keys(LIVE)).filter((k, i, a) => a.indexOf(k) === i && k !== 'x' && k !== 'version').forEach((k) => { const v = keepLive(c[k], B[k], LIVE[k], k); if (v === undefined) delete c[k]; else c[k] = v; });
     return c; }
-  function publish(text, count, cat) { const c = cat || toCat(); return flushDraft().then(() => F.api('/catalog', c, 'PUT')).then(() => { const v = { v: c.version, text, who: ME, when: new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }), count, cat: c }; return F.put('catalog.versions', [v].concat(VERS).slice(0, 15)); }).then(() => F.put('catalog.draft', null)).then(() => { toast(`Published v${c.version}. The checkout is updated.`); setTimeout(() => location.reload(), 700); }).catch((x) => toast(x.message)); }
+  // Everything this draft did not change is published exactly as it is live. The page's own reading of the live catalog can differ from it
+  // in field order, defaults and wording (cur and base differ from live the same way), so any part where the draft (cur) equals the live
+  // catalog read back unchanged (base) takes the live value, down to single fields. Lists are matched by their key (plans by id, sizes by size).
+  const LIST_KEY = { plans: 'id', sizes: 'size', promos: 'code', autos: 'name', bundles: 'min', bundleRules: 'id' };
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  function canonJ(o) { return JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((a, x) => { a[x] = v[x]; return a; }, {}) : v)); }
+  function keepLive(cur, base, live, key) {
+    const cp = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+    if (canonJ(cur) === canonJ(base)) return cp(live);
+    if (live === undefined || base === undefined) return cur;
+    if (Array.isArray(cur) && Array.isArray(base) && Array.isArray(live) && LIST_KEY[key]) { const id = LIST_KEY[key]; const f = (arr, v) => arr.find((x) => isObj(x) && x[id] === v);
+      return cur.map((x) => { if (!isObj(x)) return x; const b = f(base, x[id]), l = f(live, x[id]); return b && l ? keepLive(x, b, l, null) : x; }); }
+    if (isObj(cur) && isObj(base) && isObj(live)) { const o = {};
+      Object.keys(cur).forEach((k) => { const v = keepLive(cur[k], base[k], live[k], k); if (v !== undefined) o[k] = v; });
+      Object.keys(live).forEach((k) => { if (!(k in cur) && !(k in base)) o[k] = cp(live[k]); });
+      return o; }
+    return cur;
+  }
+  // Sizes that have a floor price live and would lose it, or have it set to $0, in this catalog (the server refuses those without confirmFloorDrop)
+  function floorDrops(c) { const out = [];
+    (LIVE.plans || []).forEach((lp) => { const np = (c.plans || []).find((x) => x.id === lp.id); if (!np) return;
+      (lp.sizes || []).forEach((lz) => { const nz = (np.sizes || []).find((y) => y.size === lz.size); if (nz && +lz.floor > 0 && !(+nz.floor > 0)) out.push(`${lp.short || lp.name} ${K(lz.size)} (${money(+lz.floor)})`); }); });
+    return out; }
+  // What in this catalog differs from the live one in the parts the server's approval check compares (server/admin.js catSig):
+  // shown on the approval card and in the approve drawer, so "needs approval" always says what it is about
+  function priceDiffs(c) { const out = []; const J = canonJ; const nm = (p) => p.short || p.name || p.id; const m = (v, none) => (v == null || (none && !(+v > 0)) ? 'None' : money(+v));
+    (c.plans || []).forEach((p) => { const lp = (LIVE.plans || []).find((x) => x.id === p.id); if (!lp) { out.push(`New plan ${nm(p)}`); return; }
+      if (!!p.active !== !!lp.active) out.push(`${nm(p)} ${p.active ? 'goes on sale' : 'comes off sale'}`);
+      if ((p.kind || null) !== (lp.kind || null)) out.push(`${nm(p)} plan type`);
+      if (J(p.addons || []) !== J(lp.addons || [])) out.push(`${nm(p)} add-ons offered`);
+      if (J(p.bundleOff || {}) !== J(lp.bundleOff || {})) out.push(`${nm(p)} bundle discounts`);
+      [...new Set((p.sizes || []).concat(lp.sizes || []).map((z) => z.size))].sort((a, b) => a - b).forEach((sz) => { const z = (p.sizes || []).find((y) => y.size === sz), lz = (lp.sizes || []).find((y) => y.size === sz); const w = `${nm(p)} ${K(sz)}`;
+        if (!z) { out.push(`${w} comes off sale`); return; } if (!lz) { out.push(`${w} goes on sale at ${money(+z.price)}`); return; }
+        if (+z.price !== +lz.price) out.push(`${w} price ${m(lz.price)} → ${m(z.price)}`);
+        if (+(z.floor || 0) !== +(lz.floor || 0)) out.push(`${w} floor price ${m(lz.floor, 1)} → ${m(z.floor, 1)}`);
+        if (+(z.activation || 0) !== +(lz.activation || 0)) out.push(`${w} activation fee ${m(lz.activation, 1)} → ${m(z.activation, 1)}`);
+        if ((z.reset == null ? null : +z.reset) !== (lz.reset == null ? null : +lz.reset)) out.push(`${w} reset price ${m(lz.reset)} → ${m(z.reset)}`);
+        const sc = (x) => (x.sched && x.sched.price ? [+x.sched.price, x.sched.at || null] : null); if (J(sc(z)) !== J(sc(lz))) out.push(`${w} scheduled price`); }); });
+    (LIVE.plans || []).forEach((lp) => { if (!(c.plans || []).some((x) => x.id === lp.id)) out.push(`${nm(lp)} removed`); });
+    const pk = (q) => q.code || q.name; const pr = (L) => Object.fromEntries((L || []).map((q) => [pk(q), q]));
+    [['promos', 'Promotion'], ['autos', 'Automatic promotion']].forEach(([k, t]) => { const A = pr(LIVE[k]), B = pr(c[k]);
+      Object.keys(B).forEach((id) => { if (!A[id]) out.push(`${t} ${id} added`); else if (J(A[id]) !== J(B[id])) { const f = [...new Set(Object.keys(A[id]).concat(Object.keys(B[id])))].filter((x) => J(A[id][x]) !== J(B[id][x])); out.push(`${t} ${id}: ${f.join(', ')}`); } });
+      Object.keys(A).forEach((id) => { if (!B[id]) out.push(`${t} ${id} removed`); }); });
+    const DEF = { bundleMode: 'ladder', maxDiscountPct: 50, maxPromoPct: 30, bundleSamePlan: false };
+    [['addons', 'Add-on prices'], ['planRules', 'Rule sets'], ['evalRules', 'Evaluation rules'], ['instantRules', 'Instant rules'], ['evalCommon', 'Evaluation rules'], ['fundedCommon', 'Funded rules'], ['fundedCaps', 'Payout limits'], ['instantCommon', 'Instant rules'], ['instantCaps', 'Instant payout limits'],
+      ['bundles', 'Bundle discounts'], ['bundleRules', 'Bundle discounts'], ['bundleSamePlan', 'Bundle discounts'], ['bundleMode', 'Bundle ladder'], ['bundleLadder', 'Bundle ladder'], ['maxDiscountPct', 'Most off in total'], ['resetPct', 'Reset price'], ['maxPromoPct', 'Promotion cap']]
+      .forEach(([k, t]) => { const a = LIVE[k] == null ? DEF[k] : LIVE[k], b = c[k] == null ? DEF[k] : c[k]; if (J(a == null ? null : a) !== J(b == null ? null : b) && !out.includes(t)) out.push(t); });
+    if (J(((LIVE.x || {}).roles || {}).grid || null) !== J(((c.x || {}).roles || {}).grid || null)) out.push('Permissions');
+    return out; }
+  let PUBLISHED = false;
+  function publish(text, count) { const c = toCat(); const drops = floorDrops(c);
+    const msg = `This puts v${c.version} live on the checkout now, with ${count === 1 ? '1 change' : count + ' changes'}. Orders already placed keep their prices.` + (drops.length ? ` It also removes the floor price on ${drops.join(', ')}, so discounts can take ${drops.length === 1 ? 'that size' : 'those sizes'} lower than before.` : '');
+    return F.confirm(`Publish v${c.version}`, msg, drops.length ? 'Publish and Remove Floors' : `Publish v${c.version}`, !!drops.length).then((y) => { if (!y) return;
+      return flushDraft().then(() => F.api('/catalog', drops.length ? Object.assign({ confirmFloorDrop: true }, c) : c, 'PUT')).then(() => { PUBLISHED = true; const v = { v: c.version, text, who: ME, when: new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }), count, cat: c }; return F.put('catalog.versions', [v].concat(VERS).slice(0, 15)); })
+        .then(() => F.api('/store/catalog.draft', { value: null, prevRev: draftRev }, 'PUT').catch((e) => console.warn('draft not cleared', e.message)))
+        .then(() => { toast(`Published v${c.version}. The checkout is updated.`); setTimeout(() => location.reload(), 700); }).catch((x) => toast(x.message)); }); }
   // ---------- views ----------
   const sw = (on, act, data, label) => `<button type="button" class="sw ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${esc(label || '')}" data-act="${act}" ${data}></button>`;
   const badgeSt = (s) => s === 'live' ? '<span class="b live">Live</span>' : s === 'draft' ? '<span class="b draft">Draft</span>' : '<span class="b ret">Retired</span>';
@@ -479,13 +556,14 @@ function startCatalog(root) {
 
   // ================= EXTENSIONS =================
   // Approvals are decided by the server (Team › Approval Rules and Permissions › Approve Price Changes); S.appr is its answer for this draft
-  const XX = LIVE.x || {}; const DX = (DRAFT && DRAFT.base === (LIVE.version || 1) && DRAFT.s) || {};
+  const XX = LIVE.x || {}; const DX = (DRAFT_ON && DRAFT.s) || {};
   const pick = (k, d) => (DX[k] !== undefined ? DX[k] : XX[k] !== undefined ? XX[k] : d);
   // Reset price and activation fee per size: a draft keeps its own values; otherwise they are the live size's fees
   function feesFor(plans, fees, fromDraft) { fees = fees || {};
     plans.forEach((p) => { fees[p.id] = fees[p.id] || {}; p.sizes.forEach((z) => { const f = fees[p.id][z.size] || {}; const live = { activation: z.act || 0, reset: z.rst != null ? z.rst : 0 };
       fees[p.id][z.size] = Object.assign({ renewal: 0, resetDiscountable: true }, f, fromDraft ? Object.assign({}, f.activation == null ? { activation: live.activation } : {}, f.reset === undefined ? { reset: live.reset } : {}) : live); }); });
     return fees; }
+  const DEF_ROLES = { names: ['Owner', 'Finance', 'Marketing', 'Support', 'Risk'], caps: ['View the Catalog', 'Edit Plans and Sizes', 'Change Prices', 'Change Rule Sets', 'Create Promotions and Codes', 'Manage Affiliates', 'Run Price Tests and Campaigns', 'Approve Price Changes', 'Publish', 'Export'], grid: { Finance: [1, 0, 1, 0, 0, 1, 0, 1, 1, 1], Marketing: [1, 0, 0, 0, 1, 1, 1, 0, 0, 0], Support: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0], Risk: [1, 0, 0, 1, 0, 0, 0, 1, 0, 0] } };
   const AFL = (BO.lists && BO.lists.affiliates) || [];
   Object.assign(S, {
     fees: pick('fees', {}), upgrades: pick('upgrades', []), content: pick('content', {}), limits: pick('limits', { maxActive: 5, maxFunded: 3, maxFundedBalance: 450000, blocked: '', vpn: true, plans: {} }),
@@ -496,7 +574,7 @@ function startCatalog(root) {
     currencies: pick('currencies', [{ code: 'USD', name: 'US Dollar', on: true, mode: 'base', rate: 1, round: '1' }, { code: 'EUR', name: 'Euro', on: false, mode: 'auto', rate: 0.92, round: '.99' }, { code: 'GBP', name: 'British Pound', on: false, mode: 'auto', rate: 0.79, round: '.99' }, { code: 'CAD', name: 'Canadian Dollar', on: false, mode: 'auto', rate: 1.39, round: '1' }, { code: 'AUD', name: 'Australian Dollar', on: false, mode: 'fixed', rate: 1.53, round: '1' }]),
     tax: pick('tax', [{ name: 'European Union VAT', on: false, inclusive: true }, { name: 'United Kingdom VAT', on: false, inclusive: true }, { name: 'Australia GST', on: false, inclusive: true }, { name: 'Canada GST/HST', on: false, inclusive: false }, { name: 'US Sales Tax', on: false, inclusive: false }]),
     recovery: Object.assign({ on: true, delay: 2, pct: 10, expiry: 48, oneTime: true, firstOnly: true }, pick('recovery', {}), (() => { const ob = (BO.outbox || []).filter((m) => ['abandon1', 'abandon2'].includes(m.template)); const rec = paidOrders.filter((o) => ob.some((m) => m.to_email === o.email && new Date(m.created_at) < new Date(o.paid || o.created))); return { sent: ob.length, opened: ob.filter((m) => ['opened', 'clicked'].includes(m.status)).length, recovered: rec.length, revenue: Math.round(rec.reduce((a, o) => a + o.total, 0)) }; })()),
-    roles: pick('roles', { names: ['Owner', 'Finance', 'Marketing', 'Support', 'Risk'], caps: ['View the Catalog', 'Edit Plans and Sizes', 'Change Prices', 'Change Rule Sets', 'Create Promotions and Codes', 'Manage Affiliates', 'Run Price Tests and Campaigns', 'Approve Price Changes', 'Publish', 'Export'], grid: { Finance: [1, 0, 1, 0, 0, 1, 0, 1, 1, 1], Marketing: [1, 0, 0, 0, 1, 1, 1, 0, 0, 0], Support: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0], Risk: [1, 0, 0, 1, 0, 0, 0, 1, 0, 0] } }),
+    roles: pick('roles', JSON.parse(JSON.stringify(DEF_ROLES))),
     preview: { device: 'desktop', plan: S.plans[0].id, size: (S.plans[0].sizes.find((z) => z.active) || S.plans[0].sizes[0]).size, platform: S.plans[0].defPlatform, addons: [], qty: 1, code: '', drafts: false }
   });
   function soldThisMonth(pid) { const m0 = new Date(NOW.getFullYear(), NOW.getMonth(), 1); return paidOrders.filter((o) => ['evaluation', 'instant', 'mixed'].includes(o.kind) && new Date(o.paid || o.created) >= m0).reduce((a, o) => a + (o.items || []).filter((it) => it.plan === pid).reduce((x, it) => x + (it.qty || 1), 0), 0); }
@@ -507,7 +585,29 @@ function startCatalog(root) {
   });
   const awaiting = () => (S.appr ? !!(S.appr.needs && !S.appr.approved) : S.changes.some((c) => c.approve && !c.approved));
   const pending = () => { if (!awaiting()) return []; const f = S.changes.filter((c) => c.approve && !c.approved); return f.length ? f : S.changes.filter((c) => c.approve).concat(S.changes.filter((c) => !c.approve)).slice(0, Math.max(1, S.changes.length)); };
-  const loadCat = (c) => { const n = fromCat(Object.assign({}, LIVE, c)); ['plans', 'platforms', 'addons', 'bundles', 'ladder', 'promos', 'rules'].forEach((k) => { S[k] = n[k]; }); if (c.x) ['upgrades', 'content', 'limits', 'campaigns', 'currencies', 'tax', 'roles'].forEach((k) => { if (c.x[k]) S[k] = JSON.parse(JSON.stringify(c.x[k])); });
+  // A rolled-back or imported catalog brings its own floors: mark the ones that differ from live as edited so a reload keeps them
+  const markFloors = () => S.plans.forEach((p) => { const lp = LIVE0.plans.find((x) => x.id === p.id); p.sizes.forEach((z) => { const lz = lp && lp.sizes.find((y) => y.size === z.size); if (!lz || +lz.floor !== +z.floor) z.floorSet = true; }); });
+  // Loading a draft set aside after a newer publish: a three-way merge against the version it started from (kept in catalog.versions),
+  // so only what that draft changed comes back and everything published since (promotions, dates, prices) stays as it is live
+  const SKIP_EQ = new Set(['id', 'uses', 'accounts', 'sold']);
+  const canonV = (o) => JSON.stringify(o, (k, v) => (SKIP_EQ.has(k) ? undefined : isObj(v) ? Object.keys(v).sort().reduce((a, x) => { a[x] = v[x]; return a; }, {}) : v));
+  const KEY3 = { plans: (x) => x.id, sizes: (x) => x.size, promos: (x) => x.code || x.id, rules: (x) => x.plan + ':' + x.size + ':' + x.version, addons: (x) => x.id, platforms: (x) => x.id, bundles: (x) => x.id };
+  function merge3(b, m, l, key) {
+    if (canonV(m) === canonV(b)) return l; if (canonV(l) === canonV(b)) return m;
+    const kf = KEY3[key];
+    if (kf && Array.isArray(b) && Array.isArray(m) && Array.isArray(l)) { const ix = (A) => new Map(A.filter(isObj).map((x) => [kf(x), x])); const B = ix(b), M = ix(m), L = ix(l); const out = [];
+      l.forEach((x) => { if (!isObj(x)) return; const k = kf(x); if (M.has(k)) out.push(B.has(k) ? merge3(B.get(k), M.get(k), x, null) : M.get(k)); else if (!B.has(k)) out.push(x); else if (canonV(x) !== canonV(B.get(k))) out.push(x); });
+      m.forEach((x) => { if (isObj(x) && !L.has(kf(x)) && !B.has(kf(x))) out.push(x); });
+      return out; }
+    if (isObj(b) && isObj(m) && isObj(l)) { const o = Object.assign({}, l); Object.keys(m).forEach((k) => { o[k] = k in b ? (k in l ? merge3(b[k], m[k], l[k], k) : m[k]) : m[k]; }); Object.keys(b).forEach((k) => { if (!(k in m) && k in l && canonV(l[k]) === canonV(b[k])) delete o[k]; }); return o; }
+    return m;
+  }
+  function loadStale(D) { const old = JSON.parse(JSON.stringify(D.s)); const snap = SNAP;
+    if (!snap) { Object.assign(S, old); return false; }
+    const B0 = fromCat(JSON.parse(JSON.stringify(snap))); const BX = snap.x || {};
+    Object.keys(old).filter((k) => !['changes', 'tester', 'fmt', 'recovery'].includes(k)).forEach((k) => { const b = k in B0 && k !== 'fees' ? B0[k] : BX[k]; S[k] = b === undefined ? old[k] : merge3(JSON.parse(JSON.stringify(b)), old[k], S[k], k); });
+    S.changes = (old.changes || []).concat(S.changes.filter((c) => !(old.changes || []).some((x) => x.id === c.id))); return true; }
+  const loadCat = (c) => { const n = fromCat(Object.assign({}, LIVE, c)); ['plans', 'platforms', 'addons', 'bundles', 'ladder', 'promos', 'rules'].forEach((k) => { S[k] = n[k]; }); markFloors(); if (c.x) ['upgrades', 'content', 'limits', 'campaigns', 'currencies', 'tax', 'roles'].forEach((k) => { if (c.x[k]) S[k] = JSON.parse(JSON.stringify(c.x[k])); });
     S.fees = feesFor(S.plans, JSON.parse(JSON.stringify((c.x && c.x.fees) || {})), false); S.plans.forEach((p) => { S.content[p.id] = S.content[p.id] || { agreement: S.agreements[0], tagline: p.desc, bullets: [], faq: [] }; S.limits.plans = S.limits.plans || {}; S.limits.plans[p.id] = Object.assign({ perTrader: 5, cap: 0, countries: '' }, S.limits.plans[p.id] || {}, { sold: soldThisMonth(p.id) }); }); };
   const campState = (c) => { if (c.paused) return ['Paused', 'ret']; const s = new Date(c.start), e = new Date(c.end); if (s > NOW) return ['Scheduled', 'sched']; if (e < NOW) return ['Ended', 'ended']; return ['Running', 'live']; };
   const fmtDT = (v) => v ? new Date(v).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
@@ -684,7 +784,7 @@ function startCatalog(root) {
     <div class="act"><button class="pill" data-act="exportCat">Export</button><button class="pill" data-act="importCat">Import</button><button class="pill" data-act="discardAll" ${S.changes.length ? '' : 'disabled'}>Discard All</button><button class="pill pri" data-act="publish" ${can ? '' : 'disabled'}>Publish v${S.version + 1}</button></div></div>
     ${staleCard()}${apprCard()}
     <div class="card"><div class="ch"><h3>Unpublished Changes</h3><span class="lab">${S.changes.length}</span></div><div class="tsc"><table class="t"><thead><tr><th>Area</th><th>Change</th><th>Before</th><th>After</th><th>Approval</th><th>By</th><th></th></tr></thead><tbody>${S.changes.map((x) => `<tr><td><span class="b plain">${esc(x.area)}</span></td><td style="min-width:260px">${esc(x.text)}<div class="hint">${esc(x.when)}</div></td><td class="nw" style="color:var(--mu)">${x.before != null ? esc(x.before) : '—'}</td><td class="nw" style="font-weight:600${/^\s*[−-]|^\s*\$\s*[−-]|^\s*\$0(\.0+)?\s*$/.test(String(x.after == null ? '' : x.after)) ? ';color:var(--no)' : ''}">${x.after != null ? esc(x.after) : '—'}</td>
-      <td class="nw">${x.approve ? (x.approved ? `<span class="b live">Approved</span>${x.by2 ? `<div class="hint">${esc(x.by2)}</div>` : ''}` : '<span class="b draft">Waiting</span>') : '<span class="hint">Not Needed</span>'}</td><td class="nw" style="color:var(--mu)">${esc(x.who)}</td><td><button class="ic" title="Discard this change" data-act="dropChange" data-id="${x.id}">✕</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">No draft changes. The checkout matches v' + S.version + '.</td></tr>'}</tbody></table></div></div>
+      <td class="nw">${x.approve && !(S.appr && !S.appr.needs) ? (x.approved ? `<span class="b live">Approved</span>${x.by2 ? `<div class="hint">${esc(x.by2)}</div>` : ''}` : '<span class="b draft">Waiting</span>') : '<span class="hint">Not Needed</span>'}</td><td class="nw" style="color:var(--mu)">${esc(x.who)}</td><td><button class="ic" title="Discard this change" data-act="dropChange" data-id="${x.id}">✕</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">No draft changes. The checkout matches v' + S.version + '.</td></tr>'}</tbody></table></div></div>
     <div class="two eq"><div class="card m0"><div class="ch"><h3>Checks Before Publish</h3><div class="r">${errs.length ? `<span class="b err">${errs.length} Blocking</span>` : '<span class="b live">Ready</span>'}</div></div><div class="cb" style="padding:6px 16px">${ch.map((x) => `<div class="msg"><i style="color:${x.lvl === 'err' ? 'var(--no)' : x.lvl === 'warn' ? 'var(--wa)' : 'var(--sky)'}">${x.lvl === 'err' ? '✕' : x.lvl === 'warn' ? '!' : 'i'}</i><span>${esc(x.text)} <button class="lnk" data-act="goCheck" data-go="${esc(JSON.stringify(x.go))}">Fix</button></span></div>`).join('') || '<div class="empty">Everything checks out.</div>'}</div></div>
     <div class="card m0"><div class="ch"><h3>Version History</h3><span class="lab">Live: v${S.version}</span></div><div class="tsc"><table class="t"><tbody>${S.history.map((h) => `<tr><td class="nw"><span class="mono">v${h.v}</span>${h.v === S.version ? ' <span class="b live" style="margin-left:8px">Live</span>' : ''}</td><td>${esc(h.text)}<div class="hint">${esc([h.who, h.when].filter(Boolean).join(' · '))}</div></td><td class="nw">${h.v !== S.version ? `<button class="lnk" data-act="rollback" data-v="${h.v}">Roll Back</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div></div>
     <p class="hint" style="margin-top:14px">Changes never touch orders already placed: each order line and account keeps the prices, fees and rules it was sold with.</p>`;
@@ -693,11 +793,11 @@ function startCatalog(root) {
     const A = S.appr; if (!A || !A.needs) return '';
     if (A.approved) return `<div class="card" style="border-color:rgba(95,211,155,.4)"><div class="cb" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span class="b live">Approved</span><span style="color:var(--t2);font-size:13.5px">${esc(A.approved.name)} approved these price and rule changes. They can be published now.</span></div></div>`;
     const who = (A.approvers || []).slice(0, 4).join(', ') + ((A.approvers || []).length > 4 ? ` and ${A.approvers.length - 4} more` : '');
-    return `<div class="card" style="border-color:rgba(242,196,109,.45)"><div class="cb" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span class="b draft">Waiting for Approval</span><span style="color:var(--t2);font-size:13.5px;flex:1 1 320px">${A.canApprove ? "This draft changes prices or rules. You didn't edit it, so you can approve it." : `This draft changes prices or rules. Someone whose role can approve price changes, and who didn't edit this draft, must approve it before it can be published.${who ? ' Can approve: ' + esc(who) + '.' : ' Nobody else can approve it right now: give a role "Approve Price Changes" in Permissions.'}`}</span>${A.canApprove ? '<button class="pill sm pri" data-act="approveAll">Approve Changes</button>' : ''}</div></div>`;
+    return `<div class="card" style="border-color:rgba(242,196,109,.45)"><div class="cb" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span class="b draft">Waiting for Approval</span><span style="color:var(--t2);font-size:13.5px;flex:1 1 320px">${(() => { const L = priceDiffs(toCat()); return L.length ? `<b>What changes:</b> ${esc(L.slice(0, 8).join('; '))}${L.length > 8 ? esc(`; and ${L.length - 8} more`) : ''}.<br>` : ''; })()}${A.canApprove ? "This draft changes prices or rules. You didn't edit it, so you can approve it." : `This draft changes prices or rules. Someone whose role can approve price changes, and who didn't edit this draft, must approve it before it can be published.${who ? ' Can approve: ' + esc(who) + '.' : ' Nobody else can approve it right now: give a role "Approve Price Changes" in Permissions.'}`}</span>${A.canApprove ? '<button class="pill sm pri" data-act="approveAll">Approve Changes</button>' : ''}</div></div>`;
   }
   function staleCard() {
     if (!STALE || S.staleDone) return '';
-    return `<div class="card" style="border-color:rgba(242,196,109,.45)"><div class="cb" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span class="b draft">Older Draft Set Aside</span><span style="color:var(--t2);font-size:13.5px;flex:1 1 320px">A draft with ${STALE.s.changes.length} change${STALE.s.changes.length === 1 ? '' : 's'} was started from v${STALE.base}, and v${S.version} has been published since, so it wasn't loaded. Loading it brings back every value in it, including ones changed since v${STALE.base}.</span><button class="pill sm" data-act="staleLoad">Load Older Draft</button><button class="pill sm" data-act="staleDrop">Discard It</button></div></div>`;
+    return `<div class="card" style="border-color:rgba(242,196,109,.45)"><div class="cb" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span class="b draft">Older Draft Set Aside</span><span style="color:var(--t2);font-size:13.5px;flex:1 1 320px">A draft with ${STALE.s.changes.length} change${STALE.s.changes.length === 1 ? '' : 's'} was started from v${STALE.base}, and ${DRIFT ? 'the live catalog was changed outside this page since' : `v${S.version} has been published since`}, so it wasn't loaded. ${SNAP ? `Loading it brings back only what it changed from v${STALE.base}; everything published since stays as it is live.` : `Loading it brings back every value in it, including ones changed since v${STALE.base}.`}</span><button class="pill sm" data-act="staleLoad">Load Older Draft</button><button class="pill sm" data-act="staleDrop">Discard It</button></div></div>`;
   }
 
   function extDrawer(d) {
@@ -795,8 +895,10 @@ function startCatalog(root) {
       case 'recOn': S.recovery.on = !S.recovery.on; log('Abandoned Checkout', `Recovery emails ${S.recovery.on ? 'on' : 'off'}`); return true;
       case 'recFlag': S.recovery[el.dataset.k] = el.checked; log('Abandoned Checkout', 'Recovery settings changed'); return true;
       case 'roleCk': { const g = S.roles.grid[el.dataset.r]; const c = +el.dataset.c; g[c] = g[c] ? 0 : 1; log('Permissions', `${el.dataset.r}: ${g[c] ? 'can' : "can't"} ${S.roles.caps[c].toLowerCase()}`); return true; }
-      case 'approveOne': case 'approveAll': approveDraft(); return 'noRender';
-      case 'staleLoad': { if (!STALE) return 'noRender'; Object.assign(S, JSON.parse(JSON.stringify(STALE.s))); S.fees = feesFor(S.plans, S.fees, true); S.plans.forEach((p) => { S.limits.plans[p.id] = Object.assign({ perTrader: 5, cap: 0, countries: '' }, S.limits.plans[p.id] || {}, { sold: soldThisMonth(p.id) }); }); S.staleDone = true; toast('Older draft loaded. Check it before publishing.'); return true; }
+      case 'approveOne': case 'approveAll': { const L = priceDiffs(toCat()); const n = L.length;
+        F.confirm('Approve Price and Rule Changes', `You are approving ${n ? (n === 1 ? 'this change as it is' : `these ${n} changes as they are`) : 'the price and rule changes in this draft as they are'} now: ${n ? L.slice(0, 12).join('; ') + (n > 12 ? `; and ${n - 12} more` : '') + '.' : 'see Changes and Publishing.'} Anyone who can publish can then put ${n === 1 ? 'it' : 'them'} live. If the draft changes again, it needs a new approval.`, 'Approve Changes')
+          .then((y) => { if (y) approveDraft().then(() => render()); }); return 'noRender'; }
+      case 'staleLoad': { if (!STALE) return 'noRender'; const merged = loadStale(STALE); liveFloors(S, !(STALE.s.fmt >= 2)); S.fees = feesFor(S.plans, S.fees, true); S.plans.forEach((p) => { S.limits.plans[p.id] = Object.assign({ perTrader: 5, cap: 0, countries: '' }, S.limits.plans[p.id] || {}, { sold: soldThisMonth(p.id) }); }); S.staleDone = true; toast(merged ? 'Older draft merged: only its own changes came back. Check it before publishing.' : 'Older draft loaded. Its starting version was not saved, so check every value before publishing.'); return true; }
       case 'staleDrop': S.staleDone = true; return true;
       case 'exportCat': { const blob = new Blob([JSON.stringify(toCat(), null, 2)], { type: 'application/json' }); const a2 = document.createElement('a'); a2.href = URL.createObjectURL(blob); a2.download = 'funded-sky-catalog-v' + S.version + '.json'; document.body.appendChild(a2); a2.click(); setTimeout(() => { URL.revokeObjectURL(a2.href); a2.remove(); }, 500); toast('Catalog downloaded'); return 'noRender'; }
       case 'importCat': S.drawer = { kind: 'import', f: { text: '' } }; return true;
@@ -1021,9 +1123,9 @@ function startCatalog(root) {
         log('Availability', `${name} ${on ? 'switched on for' : 'switched off for'} ${pl.name}`); break; }
       case 'sched': { const z = p.sizes[i]; openDrawer('sched', { i, price: z.price, date: new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10) }); return; }
       case 'unsched': { const z = p.sizes[i]; z.sched = null; log('Prices', `Cancelled scheduled price for ${p.name} ${K(z.size)}`); break; }
-      case 'dupPlan': { const c = JSON.parse(JSON.stringify(p)); c.id = uid('p'); c.name = p.name.replace(']', ' Copy]'); c.slug = p.slug + '-copy'; c.status = 'draft'; c.sort = S.plans.length + 1; S.plans.push(c); c.sizes.forEach((z) => { const r = liveRule(p.id, z.size); if (r) S.rules.push(Object.assign({}, r, { id: uid('r'), plan: c.id, version: 1, status: 'draft', accounts: 0 })); }); S.planId = c.id; log('Plans', `Created ${c.name} as a copy of ${p.name}`); toast('Plan duplicated as a draft'); return; }
-      case 'retirePlan': p.status = 'retired'; log('Plans', `${p.name} retired`); toast('Plan retired: hidden at checkout after publish'); return;
-      case 'restorePlan': p.status = 'draft'; log('Plans', `${p.name} restored as a draft`); break;
+      case 'dupPlan': { const c = JSON.parse(JSON.stringify(p)); c.id = uid('p'); c.name = p.name.replace(']', ' Copy]'); c.slug = p.slug + '-copy'; c.status = 'draft'; c.sort = S.plans.length + 1; S.plans.push(c); c.sizes.forEach((z) => { const r = liveRule(p.id, z.size); if (r) S.rules.push(Object.assign({}, r, { id: uid('r'), plan: c.id, version: 1, status: 'draft', accounts: 0 })); }); S.planId = c.id; log('Plans', `Created ${c.name} as a copy of ${p.name}`, { approve: true }); toast('Plan duplicated as a draft'); return; }
+      case 'retirePlan': p.status = 'retired'; log('Plans', `${p.name} retired`, { approve: true }); toast('Plan retired: hidden at checkout after publish'); return;
+      case 'restorePlan': p.status = 'draft'; log('Plans', `${p.name} restored as a draft`, { approve: true }); break;
       case 'newPlan': openDrawer('newplan', { name: '', billing: 'one-time', copy: '' }); return;
       case 'ruleFilter': S.ruleFilter = el.dataset.k; break;
       case 'promoFilter': S.promoFilter = el.dataset.k; break;
@@ -1076,7 +1178,7 @@ function startCatalog(root) {
       if (extChange(el)) { render(); return; }
       const [o, k] = el.dataset.bind.split('.'); const i = +el.dataset.i;
       if (o === 'plan') { const old = p[k]; p[k] = k === 'sort' ? num(el.value) : el.value; log('Plans', `${p.name}: ${k === 'desc' ? 'description' : k} ${k === 'name' ? 'renamed from ' + old : 'changed to ' + (el.value || 'none')}`); }
-      else if (o === 'size') { const z = p.sizes[i]; const old = z[k]; z[k] = el.value === '' ? (k === 'compare' ? null : 0) : +el.value; log('Prices', `${p.name} ${K(z.size)} ${k === 'price' ? 'price' : k === 'compare' ? 'compare-at price' : 'floor price'}`, { before: old ? money(old) : 'None', after: z[k] ? money(z[k]) : 'None', approve: k !== 'compare' }); }
+      else if (o === 'size') { const z = p.sizes[i]; const old = z[k]; z[k] = el.value === '' ? (k === 'compare' ? null : 0) : +el.value; if (k === 'floor') z.floorSet = true; log('Prices', `${p.name} ${K(z.size)} ${k === 'price' ? 'price' : k === 'compare' ? 'compare-at price' : 'floor price'}`, { before: old ? money(old) : 'None', after: z[k] ? money(z[k]) : 'None', approve: k !== 'compare' }); }
       else if (o === 'ladder') { const L = S.ladder; const v = Math.max(0, Math.min(100, num(el.value))); if (k === 'step') { const old = L.steps[i]; L.steps[i] = v; log('Bundles', `Bundle ladder: account ${i + 1}`, { before: old + '%', after: v + '%' }); } else { const old = L.cap; L.cap = v; log('Bundles', 'Bundle ladder: most off in total', { before: old + '%', after: v + '%' }); } }
       else if (o === 't') { const t = S.tester; if (k === 'code') t.code = el.value; else { const ln = t.lines[i]; if (k === 'plan') { ln.plan = el.value; const pl = plan(el.value); const z = pl.sizes.find((x) => x.active); if (z && !sizeOf(pl.id, ln.size).active) ln.size = z.size; if (!pl.platforms[ln.platform]) ln.platform = pl.defPlatform; } else if (k === 'size' || k === 'qty') ln[k] = +el.value; else ln[k] = el.value; } }
       render(); return;
@@ -1120,7 +1222,7 @@ function startCatalog(root) {
       const np = src ? Object.assign(JSON.parse(JSON.stringify(src)), { id, name: f.name, slug: f.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), status: 'draft', badge: '', sort: S.plans.length + 1, billing: f.billing })
         : { id, name: f.name, slug: f.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), badge: '', billing: f.billing, status: 'draft', sort: S.plans.length + 1, desc: '', sizes: SIZES.map((s) => ({ size: s, price: 0, compare: null, floor: 0, active: false, sched: null })), platforms: { tradovate: true, ninja: false, tv: false, rithmic: false }, defPlatform: 'tradovate', addons: {}, bundles: {} };
       S.plans.push(np); np.sizes.forEach((z) => { const r = src && liveRule(src.id, z.size); S.rules.push(Object.assign({}, r || { target: 0, daily: 0, dd: 0, ddType: 'Trailing EOD', contracts: 0, minDays: 5, consistency: 40, split: 90, payoutMin: 250 }, { id: uid('r'), plan: id, size: z.size, version: 1, status: 'draft', accounts: 0 })); });
-      log('Plans', `Created ${np.name}${src ? ' from ' + src.name : ''}`); S.view = 'plan'; S.planId = id;
+      log('Plans', `Created ${np.name}${src ? ' from ' + src.name : ''}`, { approve: true }); S.view = 'plan'; S.planId = id;
     }
     S.drawer = null; toast('Saved to the draft'); render();
   }
@@ -1136,17 +1238,17 @@ function startCatalog(root) {
   root.addEventListener('input', (e) => { if (!e.target.closest('#mnavsel')) touched = true; }, true);
   root.addEventListener('change', (e) => { if (e.target.id !== 'mnavsel') touched = true; }, true);
   root.addEventListener('click', (e) => { const el = e.target.closest('[data-act]'); if (el && !NAV_ACTS.has(el.dataset.act)) touched = true; }, true);
-  function saveDraft() { if (S.conflict) return Promise.resolve(); const s0 = draftOf(); lastDraft = canon(s0); const v = { base: LIVE.version || 1, s: s0 }; BO.store['catalog.draft'] = v;
+  function saveDraft() { if (S.conflict) return Promise.resolve(); const s0 = draftOf(); lastDraft = canon(s0); const v = { base: LIVE.version || 1, snap: LIVE, s: s0 }; BO.store['catalog.draft'] = v;
     saving = F.api('/store/catalog.draft', { value: Object.assign({ cat: toCat() }, v), prevRev: draftRev }, 'PUT').then((r) => { if (r && r.rev) { draftRev = r.rev; v.rev = r.rev; } const by = {}; (((r || {}).draft || {}).changes || []).forEach((c) => { by[c.id] = c; });
       S.changes.forEach((c) => { const x = by[c.id]; if (x) Object.assign(c, { who: x.who, whoId: x.whoId, approved: !!x.approved, by2: x.by2 }); }); lastDraft = canon(draftOf());
       const was = JSON.stringify(S.appr); if (r && r.approval) S.appr = r.approval; if (JSON.stringify(S.appr) !== was && ['changes', 'overview'].includes(S.view)) render(); })
       .catch((e) => { if (/someone else saved/i.test(e.message)) { S.conflict = e.message; render(); } else console.error(e); }).then(() => { saving = null; });
     return saving; }
   const flushDraft = () => (saving || Promise.resolve()).then(() => (canon(draftOf()) !== lastDraft ? saveDraft() : null)).then(() => { if (S.conflict) throw new Error(S.conflict); });
-  setInterval(() => { if (saving || S.conflict) return; const now = canon(draftOf()); if (now === lastDraft) return; if (!touched) { lastDraft = now; return; } saveDraft(); }, 800);
-  function approveDraft() { return flushDraft().then(() => F.api('/catalog/approve', { cat: toCat() })).then((r) => { S.appr = r.approval; S.changes.forEach((c) => { if (c.approve) { c.approved = true; c.by2 = ME; } }); lastDraft = JSON.stringify(draftOf()); toast('Approved. The draft can be published now.'); }).catch((e) => toast(e.message)); }
+  setInterval(() => { if (saving || S.conflict || PUBLISHED) return; const now = canon(draftOf()); if (now === lastDraft) return; if (!touched) { lastDraft = now; return; } saveDraft(); }, 800);
+  function approveDraft() { return flushDraft().then(() => F.api('/catalog/approve', { cat: toCat() })).then((r) => { S.appr = r.approval; S.changes.forEach((c) => { if (c.approve) { c.approved = true; c.by2 = ME; } }); lastDraft = canon(draftOf()); toast('Approved. The draft can be published now.'); }).catch((e) => toast(e.message)); }
   // The approval state of what is in the draft now (an older draft without a saved signature is saved once to get one)
-  if (DRAFT && DRAFT.base === (LIVE.version || 1) && DRAFT.s && !DRAFT.sig) saveDraft();
+  if (DRAFT_ON && !DRAFT.sig) saveDraft();
   else F.api('/catalog/approval', { cat: toCat() }).then((a) => { S.appr = a; if (['changes', 'overview'].includes(S.view)) render(); }).catch(() => {});
   render();
 }

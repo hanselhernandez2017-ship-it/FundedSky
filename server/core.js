@@ -345,8 +345,8 @@ async function activateFunded(c, accountId, userId, orderId) {
 // "Your funded agreement is ready": once the evaluation is passed and identity is verified.
 // It quotes the funded account this evaluation will open, from its purchase snapshot (rules.fundedOf), not today's catalog.
 async function agreementReady(c, a) {
-  const cat = await catalog(); const r = R.fundedOf(cat, a); const wd = r.daily ? 1 : (r.winDays || 5);
-  M('agreement', a.user_id, { account: a.id, split: R.splitText(r), payout_rule: `${wd} winning ${wd === 1 ? 'day' : 'days'} of $${r.winDayMin || 100}+ for each payout`, url: require('./auth').BASE() + '/app#account?acct=' + a.id });
+  const cat = await catalog();
+  M('agreement', a.user_id, Object.assign({ account: a.id, url: require('./auth').BASE() + '/app#account?acct=' + a.id }, require('./fills').agreementVars(cat, a)));
 }
 async function signAgreement(userId, accountId) {
   return db.tx(async (c) => {

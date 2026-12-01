@@ -162,6 +162,20 @@ function canApprovePrice(u, cat) {
 async function priceApprovers(cat) { return (await db.all("SELECT id, role, status, first, last FROM users WHERE role<>'trader' AND status='active'")).filter((u) => canApprovePrice(u, cat)); }
 // On when the Team rule is on and at least two people could approve (with fewer nobody else could ever approve)
 async function priceRuleOn(cat) { if (!(await ruleOn('price'))) return false; return (await priceApprovers(cat)).length > 1; }
+// An order's paid total split over plans ({ planId: dollars }, summing to the total). Positive lines are weighed by amount: plan lines by
+// their item (or the account an activation fee or reset is for), add-on lines with the plan line before them; discounts and coupons
+// fall pro rata. Orders with no plan (credit packs) go under "credits".
+function planShares(o, accPlan) {
+  const total = Math.round((Number(o.tot) || 0) * 100); if (!total) return {};
+  const items = Array.isArray(o.items) ? o.items : []; const w = {}; let j = 0; let last = null;
+  const own = (items[0] && items[0].plan) || (o.acct && accPlan.get(o.acct)) || null;
+  (Array.isArray(o.lines) ? o.lines : []).forEach((l) => { const amt = Number(l.amount) || 0;
+    if (l.kind === 'plan') { const it = ['evaluation', 'instant', 'mixed'].includes(o.kind) ? items[j++] : null; last = (it && it.plan) || own || (o.kind === 'credits' ? 'credits' : 'other'); }
+    if ((l.kind === 'plan' || l.kind === 'addon') && amt > 0) { const k = last || own || 'other'; w[k] = (w[k] || 0) + amt; } });
+  const keys = Object.keys(w); const sum = keys.reduce((a, k) => a + w[k], 0); if (!keys.length || !sum) return { [own || (o.kind === 'credits' ? 'credits' : 'other')]: total / 100 };
+  const out = {}; let left = total; keys.sort((a, b) => w[b] - w[a]).forEach((k, i) => { const c = i === keys.length - 1 ? left : Math.round(total * w[k] / sum); out[k] = c / 100; left -= c; });
+  return out;
+}
 const kvGet = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v || null;
 async function priceApproval(user, cat) {
   const live = await core.catalog(true); const liveSig = catSig(live); const d = await kvGet('store.catalog.draft'); const cur = !!d && d.base === (live.version || 1);
@@ -882,6 +896,14 @@ function router(h) {
     const cur = await core.catalog(true);
     if (Number(c.version) !== (cur.version || 1) + 1) bad(`The catalog was published as v${cur.version} after this page was opened, so this would overwrite those changes. Reload the page to get v${cur.version}; your draft is kept.`, 409);
     for (const p of c.plans) for (const s of p.sizes) if (!(s.price > 0)) bad(`Every size needs a price (${p.name}).`);
+    // A size that keeps selling but loses its floor price (missing or $0) lets discounts go lower than before: refused unless the
+    // publisher confirmed it (confirmFloorDrop, sent by the page's publish drawer). The flag itself is not saved.
+    const confirmFloors = c.confirmFloorDrop === true; delete c.confirmFloorDrop;
+    const floorDrops = [];
+    for (const lp of cur.plans || []) { const np = c.plans.find((x) => x.id === lp.id); if (!np) continue;
+      for (const lz of lp.sizes || []) { const nz = (np.sizes || []).find((y) => Number(y.size) === Number(lz.size)); if (nz && Number(lz.floor) > 0 && !(Number(nz.floor) > 0)) floorDrops.push(`${lp.short || lp.name} $${Math.round(lz.size / 1000)}K`); } }
+    if (floorDrops.length && !confirmFloors) bad(`This would remove the floor price on ${floorDrops.join(', ')}. Publish again and confirm removing the floors, or put them back.`, 409);
+    for (const p of c.plans) for (const s of p.sizes) if (s.floor != null && (!(Number(s.floor) >= 0) || Number(s.floor) > Number(s.price))) bad(`${p.short || p.name} $${Math.round(s.size / 1000)}K floor price must be between $0 and its price.`);
     // Every size on sale needs its trading rules and payout limits, or accounts of that size can't be priced or paid
     const kK = (n) => '$' + Math.round(n / 1000) + 'K';
     for (const p of c.plans) for (const s of p.sizes) { const inst = p.id === 'instant' || p.kind === 'funded';
@@ -895,7 +917,7 @@ function router(h) {
     if (catSig(c) !== catSig(cur) && (await priceRuleOn(cur))) { const st = await priceApproval(req.user, c);
       if (!st.matches) bad('This catalog does not match the saved draft. Wait a moment for the draft to save, then publish again.');
       if (!st.approved) bad('Price and rule changes need approval from someone with Approve Price Changes who did not edit this draft.'); }
-    await core.saveCatalog(c, req.user.id); await db.q("DELETE FROM kv WHERE k='catalog.approvals'"); await core.audit(req.user.id, 'catalog.update', 'catalog', { version: c.version });
+    await core.saveCatalog(c, req.user.id); await db.q("DELETE FROM kv WHERE k='catalog.approvals'"); await core.audit(req.user.id, 'catalog.update', 'catalog', Object.assign({ version: c.version }, floorDrops.length ? { floorsRemoved: floorDrops } : {}));
   }));
   // Approval state of the draft (the page sends the catalog it would publish)
   r.post('/catalog/approval', h(async (req) => priceApproval(req.user, req.body && req.body.cat && Array.isArray(req.body.cat.plans) ? req.body.cat : null)));
@@ -1161,6 +1183,9 @@ function router(h) {
   r.post('/seo/sitemap', h(async (req) => { need(req.user); const host = require('./hosts').BASE() || String(req.get('host') || '').replace(/^(www|app|checkout|admin)\./, ''); const url = await require('./gsc').submitSitemap('https://' + host); await core.audit(req.user.id, 'seo.sitemap', url, {}); return { url }; }));
   // Live visitors and today's traffic from PostHog (cached and shared; see server/phlive.js)
   r.get('/analytics/live', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); return require('./phlive').get(); }));
+  // Plan Insights: paid payouts of the last 12 months with the plan and size of their account (the boot list of accounts is capped)
+  r.get('/insights/payouts', h(async (req) => { need(req.user, 'support', 'risk', 'finance');
+    return { rows: await db.all("SELECT p.account_id account, p.amount::float amount, p.paid_at paid, a.plan, a.size FROM payouts p LEFT JOIN accounts a ON a.id=p.account_id WHERE p.status='paid' AND p.paid_at > now() - interval '370 days'") }; }));
   r.get('/analytics', h(async () => {
     if (anCache && Date.now() - anCache.t < 60e3) return anCache.v;
     const start = (await db.one("SELECT ((now() AT TIME ZONE 'America/New_York')::date - 729)::text d")).d;
@@ -1168,7 +1193,7 @@ function router(h) {
     const [visits, users, orders, accts, pays, disp, styles, pages, tickets] = await Promise.all([
       db.all(`SELECT (day - '${start}'::date) d, src, camp, country, dev, n FROM visits WHERE day >= '${start}'::date`),
       db.all(`SELECT id, ${D('created_at')} d, country, settings->'src' src, settings->'lsrc' lsrc, email LIKE '%@demo.fundedsky.test' demo, referred_by FROM users WHERE role='trader'`),
-      db.all(`SELECT o.code, o.user_id u, ${D('o.created_at')} c, CASE WHEN o.paid_at IS NULL THEN NULL ELSE ${D('o.paid_at')} END p, CASE WHEN o.refunded_at IS NULL THEN NULL ELSE ${D('o.refunded_at')} END rf, o.kind, o.status, o.items, o.lines, o.discount::float disc, o.total::float tot, o.promo, o.pay_method m, o.provider pv, EXTRACT(HOUR FROM o.paid_at AT TIME ZONE 'America/New_York')::int hr, EXTRACT(ISODOW FROM o.paid_at AT TIME ZONE 'America/New_York')::int dw, o.meta->>'refundNote' rn FROM orders o WHERE o.created_at > now() - interval '731 days'`),
+      db.all(`SELECT o.code, o.user_id u, ${D('o.created_at')} c, CASE WHEN o.paid_at IS NULL THEN NULL ELSE ${D('o.paid_at')} END p, CASE WHEN o.refunded_at IS NULL THEN NULL ELSE ${D('o.refunded_at')} END rf, o.kind, o.status, o.items, o.lines, o.discount::float disc, o.total::float tot, o.promo, o.pay_method m, o.provider pv, EXTRACT(HOUR FROM o.paid_at AT TIME ZONE 'America/New_York')::int hr, EXTRACT(ISODOW FROM o.paid_at AT TIME ZONE 'America/New_York')::int dw, o.meta->>'refundNote' rn, o.meta->>'account' acct FROM orders o WHERE o.created_at > now() - interval '731 days'`),
       db.all(`SELECT a.id, a.user_id u, a.plan, a.size, a.platform, a.kind, a.phase, ${D('a.created_at')} c, CASE WHEN a.passed_at IS NULL THEN NULL ELSE ${D('a.passed_at')} END pa, CASE WHEN a.breached_at IS NULL THEN NULL ELSE ${D('a.breached_at')} END br, a.breach_reason why, a.payout_count pc, a.parent_id par FROM accounts a WHERE a.created_at > now() - interval '731 days'`),
       db.all(`SELECT user_id u, ${D('paid_at')} d, amount::float a, account_id ac FROM payouts WHERE status='paid' AND paid_at > now() - interval '731 days'`),
       db.all("SELECT v FROM kv WHERE k LIKE 'dispute.%'"),
@@ -1176,6 +1201,8 @@ function router(h) {
       db.all(`SELECT (day - '${start}'::date) d, path, n FROM pageviews WHERE day >= '${start}'::date`),
       db.all("SELECT u.id, a.platform FROM tickets t JOIN users u ON u.id=t.user_id LEFT JOIN LATERAL (SELECT platform FROM accounts WHERE user_id=u.id ORDER BY created_at DESC LIMIT 1) a ON true WHERE t.created_at > now() - interval '90 days'")]);
     { const ab = await require('./affiliates').board().catch(() => ({ ord: {} })); orders.forEach((o) => { const x = ab.ord[o.code]; if (x) { o.af = x.aff; o.com = x.com; } delete o.code; }); }
+    // Revenue by Plan: each order's paid total (after discounts) split over the plans its lines are for, so the split sums to Revenue
+    { const accPlan = new Map(accts.map((a) => [a.id, a.plan])); orders.forEach((o) => { o.pa = planShares(o, accPlan); delete o.acct; }); }
     const v = { at: new Date().toISOString(), start, visits, users, orders, accts, pays, disputes: disp.map((x) => x.v).filter((x) => x && x.opened).map((x) => ({ d: Math.floor((new Date(x.opened) - new Date(start + 'T05:00:00Z')) / 864e5), a: Number(x.amount) || 0, st: x.status })), styles, pages, tickets };
     anCache = { t: Date.now(), v }; return v; }));
   // Reports go to staff addresses only; admins can also send them outside the team. Every send is in the audit log.
@@ -1345,7 +1372,9 @@ function router(h) {
       db.one("SELECT count(*)::int n FROM points_log WHERE kind='redeem' AND (created_at AT TIME ZONE 'America/New_York') >= date_trunc('month', now() AT TIME ZONE 'America/New_York')"),
       db.all("SELECT user_id, COALESCE(sum(delta),0)::int n FROM points_log WHERE label LIKE 'Friend%' GROUP BY user_id"),
       db.one("SELECT v FROM kv WHERE k='certviews'")]);
-    return { redemptions: red.map((x) => { const what = String(x.ref || '').split('|')[1] || ''; return { when: x.created_at, user: x.user_id, name: `${x.first} ${(x.last || '').charAt(0)}.`, reward: x.label.replace(/^Redeemed:?\s*/i, ''), cost: -x.delta, what,
+    // whole-database totals for the Overview and Rules (Credits Owed uses the same sum as the Packs board's Credits Outstanding)
+    const tot = await db.one("SELECT (SELECT COALESCE(sum(points),0)::bigint FROM users WHERE points > 0) owed, (SELECT count(*)::int FROM users WHERE points > 0) members, (SELECT count(DISTINCT user_id)::int FROM orders WHERE status='paid') buyers, (SELECT count(DISTINCT o.user_id)::int FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status='paid' AND u.points > 0) \"buyersWith\"");
+    return { tot: { owed: Number(tot.owed), members: tot.members, buyers: tot.buyers, buyersWith: tot.buyersWith }, redemptions: red.map((x) => { const what = String(x.ref || '').split('|')[1] || ''; return { when: x.created_at, user: x.user_id, name: `${x.first} ${(x.last || '').charAt(0)}.`, reward: x.label.replace(/^Redeemed:?\s*/i, ''), cost: -x.delta, what,
       status: what.startsWith('ticket:') ? 'Support Ticket #' + what.slice(7) : what.startsWith('acct:') ? 'On ' + what.slice(5) : x.used ? 'Used' + (x.order_code ? ' on ' + x.order_code : '') : x.used === false ? (x.order_code && x.order_status === 'pending' ? 'Held for ' + x.order_code : 'Code Not Used Yet') : 'Done' }; }),
       counts: byRw, month: month.n, refEarned: Object.fromEntries(refs.map((x) => [x.user_id, x.n])), views: (cv && cv.v) || {}, refSet: await core.referralSettings(), types: require('./content').RW_TYPES, life: require('./trader').LIFE,
       // competition certificates (one per recorded prize place), in the row shape the board lists: id, trader, type, for, issued, user id, what the design draws

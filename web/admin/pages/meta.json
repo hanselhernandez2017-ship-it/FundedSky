@@ -91,7 +91,7 @@
   "title": "FundedSky admin: home"
  },
  "insights": {
-  "boot": "startInsights(root); startGlobal(root, 'insights');",
+  "boot": "window.__INP = await fetch('/api/admin/insights/payouts', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null); startInsights(root); startGlobal(root, 'insights');",
   "links": [
    "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
   ],

@@ -15,6 +15,10 @@ function startInsights(root) {
   const ACC = {}; BO.accounts.forEach((a) => { ACC[a.id] = a; });
   // The window is counted the way Home, Finance and Analytics count it: whole days in Eastern time, today included (30 days = today and the 29 before)
   const inWin = (d, W) => !!d && F.isoET(d) >= F.daysIso(W)[0];
+  // Paid payouts of the last 12 months with their account's plan and size, from the server (GET /api/admin/insights/payouts): the Back Office
+  // list of accounts is capped to the newest ones, so payouts on older funded accounts could not be matched to a plan from it
+  const PAYS = window.__INP && Array.isArray(window.__INP.rows) ? window.__INP.rows.map((x) => Object.assign({ status: 'paid' }, x)) : null;
+  const planOfPay = (x) => (x.plan ? x : ACC[x.account]);
   // Paid orders in the window (refunded ones left out): the same total as "Revenue, 30 Days" on Home, Finance and Analytics. The server counts all of them; the lists may be cut.
   const revTotal = (W) => { const C = BO.counts || {}; const k = { 30: 'rev30', 90: 'rev90', 365: 'rev365' }[W]; return k && C[k] != null ? C[k] : F.sum(BO.orders.filter((o) => o.status === 'paid' && inWin(o.paid, W)).map((o) => o.total)); };
   // Real money for one plan and size, from paid orders in the window: the evaluation itself (a cart with several sizes is shared out by item value),
@@ -27,9 +31,9 @@ function startInsights(root) {
     const acctOf = (o) => ACC[o.account] || ACC[(o.accounts || [])[0]]; const sameSize = (a) => !!a && a.plan === p.id && a.size === z.size;
     const reset = F.sum(paid.filter((o) => o.kind === 'reset' && ((o.items || []).some(isMine) || sameSize(acctOf(o)))).map((o) => o.total));
     const act = F.sum(paid.filter((o) => o.kind === 'activation' && sameSize(acctOf(o))).map((o) => o.total));
-    const paidAcc = new Set(paidPo.filter((x) => sameSize(ACC[x.account])).map((x) => x.account)).size;
+    const paidAcc = new Set(paidPo.filter((x) => sameSize(planOfPay(x))).map((x) => x.account)).size;
     return { evalR, addon, reset, act, paidAcc }; };
-  const buildPlans = (W) => { const inW = (d) => inWin(d, W); const paidPo = BO.payouts.filter((x) => x.status === 'paid' && inW(x.paid)); const all = BO.orders.filter((o) => (o.status === 'paid' || o.status === 'refunded') && ['evaluation', 'instant', 'mixed'].includes(o.kind) && inW(o.paid || o.created));
+  const buildPlans = (W) => { const inW = (d) => inWin(d, W); const paidPo = (PAYS || BO.payouts).filter((x) => x.status === 'paid' && inW(x.paid)); const all = BO.orders.filter((o) => (o.status === 'paid' || o.status === 'refunded') && ['evaluation', 'instant', 'mixed'].includes(o.kind) && inW(o.paid || o.created));
     return BO.catalog.plans.map((p) => ({ id: p.id, kind: p.kind, name: p.short, billing: p.billing === 'monthly' ? 'Monthly' : 'One-Time', badge: p.badge || '', sizes: p.sizes.map((z) => {
       const os = all.filter((o) => (o.items || []).some((it) => it.plan === p.id && +it.size === z.size)); const sold = F.sum(os.map((o) => F.sum((o.items || []).filter((it) => it.plan === p.id && +it.size === z.size).map((it) => it.qty || 1))));
       const list = sold * z.price;
@@ -42,7 +46,7 @@ function startInsights(root) {
       const passed = acc.filter((a) => a.passed || a.phase === 'passed'); const fundedA = BO.accounts.filter((a) => a.kind === 'funded' && a.size === z.size && passed.some((x) => x.id === a.parent || x.user === a.user)); const funded = p.kind === 'funded' ? acc : fundedA; const paidF = funded.filter((a) => a.payouts > 0);
       const resets = BO.orders.filter((o) => o.kind === 'reset' && o.status === 'paid' && acc.some((a) => a.id === o.account || (o.accounts || []).includes(a.id)));
       const addonRev = F.sum(os.map((o) => addV(o) * scale(o) * mine(o) / planV(o)));
-      const payReal = F.sum(paidPo.filter((x) => { const a = ACC[x.account]; return a && a.plan === p.id && a.size === z.size; }).map((x) => x.amount));
+      const payReal = F.sum(paidPo.filter((x) => { const a = planOfPay(x); return a && a.plan === p.id && +a.size === z.size; }).map((x) => x.amount));
       return { size: z.size, sold, payReal, real: realOf(p, z, W, paidPo), passedN: passed.length, fundedN: funded.length, price: z.price, disc: list ? Math.max(0, 1 - net / list) : 0, refund: os.length ? os.filter((o) => o.status === 'refunded').length / os.length : 0, cb: os.length ? (BO.disputes || []).filter((d) => os.some((o) => o.code === d.order)).length / os.length : 0,
         pass: p.kind === 'funded' ? 1 : acc.length ? passed.length / acc.length : 0, funded: p.kind === 'funded' ? 1 : passed.length ? Math.min(1, fundedA.length / passed.length) : 0, paid: funded.length ? paidF.length / funded.length : 0, avgPay: paidF.length ? F.sum(paidF.map((a) => a.paid)) / paidF.length : 0,
         resets: sold ? resets.length / sold : 0, resetP: resets.length ? F.sum(resets.map((o) => o.total)) / resets.length : Math.round(z.price * (BO.catalog.resetPct || 50) / 100), addon: sold ? addonRev / sold : 0, act: z.activation || 0 }; }) })); };
@@ -53,7 +57,7 @@ function startInsights(root) {
 
   // Price Lab: put a draft price into the Checkout Catalog's draft, where it needs approval before it goes live
   function labToCatalog(p, z, L) { const d = F.st('catalog.draft', null); const base = BO.catalog.version || 1; const price = +L.price || z.price;
-    if (d && d.base === base && d.s && d.s.plans) { const dp = d.s.plans.find((x) => x.id === p.id); const dz = dp && dp.sizes.find((y) => y.size === z.size); if (dz) dz.price = price; d.s.changes = [{ id: 'c' + Date.now().toString(36), area: 'Prices', text: `${p.name} ${K(z.size)} price from the Price Lab`, who: ME, when: F.md(new Date()), before: '$' + z.price, after: '$' + price, approve: true, approved: false }].concat(d.s.changes || []); F.put('catalog.draft', d).then(() => toast(`Draft price $${price} for ${p.name} ${K(z.size)} is in the Checkout Catalog. It needs approval there.`)).catch((x) => toast(x.message)); }
+    if (d && d.base === base && d.s && d.s.plans) { const dp = d.s.plans.find((x) => x.id === p.id); const dz = dp && dp.sizes.find((y) => y.size === z.size); if (dz) dz.price = price; d.s.changes = [{ id: 'c' + Date.now().toString(36), area: 'Prices', text: `${p.name} ${K(z.size)} price from the Price Lab`, who: ME, when: F.md(new Date()), before: '$' + z.price, after: '$' + price, approve: true, approved: false }].concat(d.s.changes || []); F.api('/store/catalog.draft', { value: d, prevRev: d.rev }, 'PUT').then(() => toast(`Draft price $${price} for ${p.name} ${K(z.size)} is in the Checkout Catalog. It needs approval there.`)).catch((x) => toast(x.message)); }
     else F.put('catalog.labPrice', { plan: p.id, size: z.size, price, by: ME, at: new Date().toISOString() }).then(() => toast(`Saved $${price} for ${p.name} ${K(z.size)}. Open the Checkout Catalog to add it to the draft.`)).catch((x) => toast(x.message)); }
   // ---------- economics ----------
   function econ(p, z, over) {
