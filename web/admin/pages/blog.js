@@ -61,10 +61,13 @@ function startBoard(root) {
   const RESERVED = ['category', 'page', 'feed', 'rss', 'search', 'tag', 'author', 'new', 'edit', 'admin', 'api'];
   Object.assign(S, { q: '', fst: 'all', fcat: 'all', ed: null, prev: { html: '', read: 0, busy: false, err: '' }, tab: 'write', cats: null, busy: false });
 
-  const blank = () => ({ id: null, title: '', slug: '', slugAuto: true, summary: '', body: '', category: D.cats[0] || '', cover_url: '', cover_credit: '', author: 'FundedSky Team', featured: false, seo_title: '', seo_description: '', status: 'draft', was: null, dirty: false });
-  const fromPost = (p) => Object.assign(blank(), { id: p.id, title: p.title, slug: p.slug, slugAuto: false, summary: p.summary, body: p.body, category: p.category, cover_url: p.cover_url, cover_credit: p.cover_credit, author: p.author, featured: !!p.featured, seo_title: p.seo_title, seo_description: p.seo_description, status: p.status, was: p.updated_at, published_at: p.published_at });
+  const blank = () => ({ id: null, title: '', slug: '', slugAuto: true, summary: '', body: '', category: D.cats[0] || '', cover_style: 'brand', cover_url: '', cover_credit: '', author: 'FundedSky Team', featured: false, seo_title: '', seo_description: '', status: 'draft', was: null, dirty: false });
+  const fromPost = (p) => Object.assign(blank(), { id: p.id, title: p.title, slug: p.slug, slugAuto: false, summary: p.summary, body: p.body, category: p.category, cover_style: p.cover_style === 'photo' ? 'photo' : 'brand', cover_url: p.cover_url, cover_credit: p.cover_credit, author: p.author, featured: !!p.featured, seo_title: p.seo_title, seo_description: p.seo_description, status: p.status, was: p.updated_at, published_at: p.published_at });
   const postOf = (id) => D.posts.find((p) => String(p.id) === String(id));
   const dirtyEd = () => !!(S.ed && S.ed.dirty);
+  // [CONFIRM: …] notes for facts the owner still has to check: the server refuses to publish a post that has any
+  const confirmsOf = (e) => ([e.title, e.summary, e.body, e.seo_title, e.seo_description].join('\n').match(/\[CONFIRM/gi) || []).length;
+  const confirmNote = (n) => `<div class="ubn warn bgconf" role="note"${n ? '' : ' hidden'}><span><b>${n === 1 ? '1 [CONFIRM] Note' : n + ' [CONFIRM] Notes'} to Resolve.</b> This draft has facts marked for checking. Check each one, edit the text, and take out every [CONFIRM: …] note. Publishing is blocked until none are left.</span></div>`;
   // leaving the page with unsaved changes asks first
   window.addEventListener('beforeunload', (e) => { if (dirtyEd()) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -80,7 +83,7 @@ function startBoard(root) {
         ${seg('fst', [['all', 'All ' + D.posts.length], ['published', 'Published ' + pub.length], ['draft', 'Drafts ' + (D.posts.length - pub.length)]])}
         ${sel('fcat', [['all', 'All Categories']].concat(D.cats.map((c) => [c, c])), S.fcat, 'Filter by category', 190)}</div>
       ${table(['Post', 'Category', 'Status', 'Published', ['Read', 'num'], 'Updated', ''], L.map((p) => [
-        `<button class="lnk bgt" data-act="edit" data-id="${p.id}">${esc(p.title)}</button>${p.featured ? ' ' + b('Featured', 'sched') : ''}<div class="hint mono">/blog/${esc(p.slug)}</div>`,
+        `<div class="bgpt"><img class="bgth" src="${esc(/^\//.test(p.cover_thumb || '') ? SITE + p.cover_thumb : p.cover_thumb || 'data:,')}" alt="" width="96" height="54" loading="lazy"><div class="bgpx"><button class="lnk bgt" data-act="edit" data-id="${p.id}">${esc(p.title)}</button>${p.featured ? ' ' + b('Featured', 'sched') : ''}${p.confirms ? ' ' + b(p.confirms + ' To Confirm', 'draft') : ''}<div class="hint mono">/blog/${esc(p.slug)}</div></div></div>`,
         esc(p.category), stB(p), `<span class="hint nw">${p.published_at ? F.md(p.published_at) + ', ' + new Date(p.published_at).getFullYear() : '—'}</span>`, `<span class="nw">${p.read_min} min</span>`, `<span class="hint nw">${F.when(p.updated_at)}</span>`,
         `<span class="il nw">${p.status === 'published' ? `<a class="pill sm" href="${SITE}/blog/${encodeURIComponent(p.slug)}" target="_blank" rel="noopener">View ↗</a>` : `<a class="pill sm" href="${SITE}/blog/${encodeURIComponent(p.slug)}" target="_blank" rel="noopener" title="Staff can open drafts on the site">Preview ↗</a>`}<button class="pill sm" data-act="edit" data-id="${p.id}">${CAN ? 'Edit' : 'Open'}</button></span>`]), { empty: D.posts.length ? 'No posts match these filters.' : CAN ? 'No posts yet. Press New Post to write the first one.' : 'No posts yet.' })}</div>`;
   }
@@ -89,12 +92,23 @@ function startBoard(root) {
   const cnt = (v, n, warn) => { const l = String(v || '').length; return `<span class="hint bgcnt${l > (warn || n) ? ' over' : ''}">${l} / ${warn || n}</span>`; };
   const slugIssue = (e) => { const s = e.slug; if (!s) return 'Needs letters or numbers.'; if (RESERVED.includes(s)) return `"${s}" is reserved for the blog itself.`; const d = D.posts.find((p) => p.slug === s && String(p.id) !== String(e.id)); return d ? `Already used by "${d.title}".` : ''; };
   const coverIssue = (e) => (e.cover_url && !unsplashOk(e.cover_url) ? 'Use an Unsplash image address that starts with https://images.unsplash.com/.' : e.cover_url && !e.cover_credit.trim() ? 'Add the photo credit.' : '');
-  function preview(e) {
+  // the branded cover, drawn by the server from the title, category and slug (the same drawing the website shows), a moment after typing stops
+  let covT = null; let covSeq = 0; S.cov = { key: '', src: '' };
+  const covKey = (e) => [e.title, e.category, e.slug].join('\n');
+  const refreshCover = (now) => { clearTimeout(covT); const go = () => { const e = S.ed; if (!e || e.cover_style === 'photo') return; const key = covKey(e); if (S.cov.key === key) return; const seq = ++covSeq;
+    F.api('/blog/cover-preview?' + new URLSearchParams({ title: e.title, cat: e.category, slug: e.slug })).then((r) => { if (seq !== covSeq) return; S.cov = { key, src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.svg) }; root.querySelectorAll('#bpcov,[data-cov]').forEach((im) => { im.src = S.cov.src; im.classList.remove('ld'); }); }).catch(() => {}); };
+    if (now) go(); else covT = setTimeout(go, 300); };
+  const dlHref = (e) => '/api/admin/blog/cover-download?' + new URLSearchParams({ title: e.title, cat: e.category, slug: e.slug });
+  function coverFig(e, cls) {
+    if (e.cover_style !== 'photo') { if (S.cov.key !== covKey(e)) refreshCover(); return `<figure class="${cls || 'bpf'}"><img ${cls ? 'data-cov' : 'id="bpcov"'} class="gen${S.cov.src ? '' : ' ld'}" src="${S.cov.src || 'data:,'}" alt="Branded cover for this post" width="1600" height="900"></figure>`; }
     const c = e.cover_url && unsplashOk(e.cover_url) ? thumb(e.cover_url).replace('w=480', 'w=1200').replace('h=270', 'h=630') : '';
+    return c ? `<figure class="${cls || 'bpf'}"><img src="${esc(c)}" alt="">${cls ? '' : `<figcaption>${esc(e.cover_credit)}</figcaption>`}</figure>` : `<p class="hint ${cls || 'bpf'}">Add the Unsplash photo address to see the cover.</p>`;
+  }
+  function preview(e) {
     const mins = Math.max(1, Math.round(wordsOf(e.body) / 225));
     return `<div class="bprev" aria-live="off"><div class="bpm"><span class="bpc">${esc(e.category || 'Category')}</span><span>${e.published_at ? F.md(e.published_at) : 'Today'}</span><span>${mins} min read</span></div>
       <h1 class="bph">${esc(e.title || 'Untitled Post')}</h1>${e.summary ? `<p class="bpl">${esc(e.summary)}</p>` : ''}<p class="bpa">${esc(e.author || 'FundedSky Team')}</p>
-      ${c ? `<figure class="bpf"><img src="${esc(c)}" alt=""><figcaption>${esc(e.cover_credit)}</figcaption></figure>` : ''}
+      ${coverFig(e)}
       <div class="bpb" id="bpbody">${S.prev.html || (e.body.trim() ? '<p class="hint">Rendering…</p>' : '<p class="hint">Start writing on the left. The preview shows the article as it looks on the website.</p>')}</div>${S.prev.err ? `<p class="drwerr">${esc(S.prev.err)}</p>` : ''}</div>`;
   }
   function vEdit() {
@@ -106,22 +120,27 @@ function startBoard(root) {
     const f = (k, label, inner, hint) => `<div class="fl"><label for="be_${k}">${label}</label>${inner}${hint || ''}</div>`;
     const inp = (k, attrs) => `<input id="be_${k}" data-ed="${k}" value="${esc(e[k])}" ${attrs || ''} ${dis}>`;
     const form = `<div class="bgform fg">
+      <div class="fl bgci"><label>Cover Image</label>
+        <div class="bgcp">${coverFig(e, 'bgcf')}</div>
+        <div class="bgrow"><span class="hint">${e.cover_style === 'photo' ? 'The Unsplash photo is the cover, with its credit.' : 'Made automatically from the title and category, in the FundedSky style. It updates as you type.'}</span></div>
+        <div class="il bgcb">${e.cover_style === 'photo' ? '' : `<a class="pill" id="bgdl" href="${esc(dlHref(e))}" download="${esc(e.slug || 'cover')}.png">Download PNG</a>`}<button class="pill" data-act="cover" data-k="${e.cover_style === 'photo' ? 'brand' : 'photo'}" ${dis}>${e.cover_style === 'photo' ? 'Use Branded Cover' : 'Use a Photo Instead'}</button></div></div>
+      ${e.cover_style !== 'photo' ? '' : `${f('cover_url', 'Cover Photo (Unsplash Only)', inp('cover_url', 'placeholder="https://images.unsplash.com/photo-…" inputmode="url"'), `<div class="bgrow"><span class="hint ${ci && e.cover_url && !unsplashOk(e.cover_url) ? 'bad' : ''}" id="be_coverh">${e.cover_url && !unsplashOk(e.cover_url) ? esc(ci) : 'Free Unsplash photos only. Copy the image address (images.unsplash.com).'}</span></div>`)}
+      ${f('cover_credit', 'Photo Credit', inp('cover_credit', 'maxlength="140" placeholder="Photo by Jane Doe on Unsplash"'), `<div class="bgrow"><span class="hint ${e.cover_url && !e.cover_credit.trim() ? 'bad' : ''}" id="be_credith">${e.cover_url && !e.cover_credit.trim() ? 'Add the photo credit.' : 'Shows under the cover.'}</span></div>`)}`}
       ${f('title', 'Title', inp('title', 'maxlength="140" placeholder="How to Pass a Futures Evaluation"'), `<div class="bgrow">${cnt(e.title, 140, 70)}</div>`)}
       ${f('slug', 'Address (Slug)', `<div class="bgslug"><span class="mono">/blog/</span><input id="be_slug" data-ed="slug" value="${esc(e.slug)}" maxlength="80" class="mono" ${dis}></div>`, `<div class="bgrow"><span class="hint ${si ? 'bad' : ''}" id="be_slugh">${si ? esc(si) : e.slugAuto ? 'Made from the title. Edit it to choose your own.' : live ? 'Changing the address of a live post breaks links to the old one.' : 'Lowercase letters, numbers and dashes.'}</span></div>`)}
       ${f('summary', 'Summary', `<textarea id="be_summary" data-ed="summary" rows="3" maxlength="320" placeholder="One or two sentences for the blog cards and search results." ${dis}>${esc(e.summary)}</textarea>`, `<div class="bgrow"><span class="hint">Shows on the cards and under the title.</span>${cnt(e.summary, 320, 200)}</div>`)}
       <div class="two bgtwo">${f('category', 'Category', `<select id="be_category" data-ed="category" ${dis}>${D.cats.map((c) => `<option ${c === e.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`)}
         ${f('author', 'Author', inp('author', 'maxlength="80"'))}</div>
       <div class="srow bgfeat"><span>Featured<small class="hint" style="display:block;margin-top:2px">The newest featured post leads the blog page.</small></span><button class="sw ${e.featured ? 'on' : ''}" role="switch" aria-checked="${e.featured}" aria-label="Featured" data-act="feat" ${dis}></button></div>
-      ${f('cover_url', 'Cover Image (Unsplash Only)', inp('cover_url', 'placeholder="https://images.unsplash.com/photo-…" inputmode="url"'), `<div class="bgrow"><span class="hint ${ci && e.cover_url && !unsplashOk(e.cover_url) ? 'bad' : ''}" id="be_coverh">${e.cover_url && !unsplashOk(e.cover_url) ? esc(ci) : 'Free Unsplash photos only. Copy the image address (images.unsplash.com).'}</span></div>`)}
-      ${f('cover_credit', 'Photo Credit', inp('cover_credit', 'maxlength="140" placeholder="Photo by Jane Doe on Unsplash"'), `<div class="bgrow"><span class="hint ${e.cover_url && !e.cover_credit.trim() ? 'bad' : ''}" id="be_credith">${e.cover_url && !e.cover_credit.trim() ? 'Add the photo credit.' : 'Shows under the cover.'}</span></div>`)}
       ${f('body', 'Article (Markdown)', `<textarea id="be_body" data-ed="body" class="bgbody mono" spellcheck="true" placeholder="## A Heading\n\nA paragraph with **bold**, *italic* and a [link](/rules).\n\n- A list item" ${dis}>${esc(e.body)}</textarea>`, `<div class="bgrow"><span class="hint">## heading · **bold** · *italic* · [link](/rules) · - list · 1. list · &gt; quote · | table |. HTML is not allowed.</span><span class="hint" id="be_wc">${wordsOf(e.body).toLocaleString('en-US')} words</span></div>`)}
       <h4 class="sh" style="margin:10px 0 0">Search Results</h4>
       ${f('seo_title', 'SEO Title', inp('seo_title', 'maxlength="70" placeholder="Leave empty to use the title"'), `<div class="bgrow"><span class="hint">Under 60 characters shows whole in Google.</span>${cnt(e.seo_title, 70, 60)}</div>`)}
       ${f('seo_description', 'SEO Description', `<textarea id="be_seo_description" data-ed="seo_description" rows="2" maxlength="170" placeholder="Leave empty to use the summary" ${dis}>${esc(e.seo_description)}</textarea>`, `<div class="bgrow"><span class="hint">Under 160 characters shows whole.</span>${cnt(e.seo_description, 170, 160)}</div>`)}
     </div>`;
+    const nc = confirmsOf(e); const blk = nc ? ' disabled title="Resolve the [CONFIRM] notes first"' : '';
     const foot = ro ? '' : `<div class="bgbar"><span class="hint">${e.id ? (live ? 'Published ' + (e.published_at ? F.md(e.published_at) : '') : 'Draft, not on the website') : 'Not saved yet'}</span><span class="il">
-      ${e.id ? '<button class="pill dng" data-act="del">Delete</button>' : ''}${live ? '<button class="pill" data-act="unpub">Unpublish</button><button class="pill pri" data-act="saveLive">Save Changes</button>' : '<button class="pill" data-act="save">Save Draft</button><button class="pill pri" data-act="pub">Publish</button>'}</span></div>`;
-    return `${head}${roleNote()}<div class="seg bgtabs" role="tablist" aria-label="Editor view"><button role="tab" aria-selected="${S.tab === 'write'}" class="${S.tab === 'write' ? 'on' : ''}" data-act="tab" data-k="write">Write</button><button role="tab" aria-selected="${S.tab === 'preview'}" class="${S.tab === 'preview' ? 'on' : ''}" data-act="tab" data-k="preview">Preview</button></div>
+      ${e.id ? '<button class="pill dng" data-act="del">Delete</button>' : ''}${live ? `<button class="pill" data-act="unpub">Unpublish</button><button class="pill pri" data-act="saveLive"${blk}>Save Changes</button>` : `<button class="pill" data-act="save">Save Draft</button><button class="pill pri" data-act="pub"${blk}>Publish</button>`}</span></div>`;
+    return `${head}${roleNote()}${confirmNote(nc)}<div class="seg bgtabs" role="tablist" aria-label="Editor view"><button role="tab" aria-selected="${S.tab === 'write'}" class="${S.tab === 'write' ? 'on' : ''}" data-act="tab" data-k="write">Write</button><button role="tab" aria-selected="${S.tab === 'preview'}" class="${S.tab === 'preview' ? 'on' : ''}" data-act="tab" data-k="preview">Preview</button></div>
       <div class="bged tab-${S.tab}"><div class="card m0 bgw">${cb(form)}</div><div class="card m0 bgp"><div class="ch"><h3>Preview</h3><span class="lab">As on the website</span></div>${preview(e)}</div></div>${foot}`;
   }
   // the preview body comes from the server's renderer (the same one the website uses), a moment after typing stops
@@ -137,17 +156,20 @@ function startBoard(root) {
     if (k === 'cover_url' || k === 'cover_credit') { const ch = root.querySelector('#be_coverh'); const bad2 = e.cover_url && !unsplashOk(e.cover_url); if (ch) { ch.textContent = bad2 ? 'Use an Unsplash image address that starts with https://images.unsplash.com/.' : 'Free Unsplash photos only. Copy the image address (images.unsplash.com).'; ch.classList.toggle('bad', !!bad2); } const cr = root.querySelector('#be_credith'); if (cr) { const need = e.cover_url && !e.cover_credit.trim(); cr.textContent = need ? 'Add the photo credit.' : 'Shows under the cover.'; cr.classList.toggle('bad', !!need); } }
     const c = el.closest('.fl') && el.closest('.fl').querySelector('.bgcnt'); if (c) { const mx = +c.textContent.split('/')[1]; c.textContent = el.value.length + ' / ' + mx; c.classList.toggle('over', el.value.length > mx); }
     if (k === 'body') { const wc = root.querySelector('#be_wc'); if (wc) wc.textContent = wordsOf(e.body).toLocaleString('en-US') + ' words'; refreshPrev(); }
+    if (['title', 'summary', 'body', 'seo_title', 'seo_description'].includes(k)) { const n = confirmsOf(e); const w = document.createElement('div'); w.innerHTML = confirmNote(n); const cn = root.querySelector('.bgconf'); if (cn) cn.replaceWith(w.firstElementChild);
+      root.querySelectorAll('[data-act="pub"],[data-act="saveLive"]').forEach((bt) => { bt.disabled = !!n; if (n) bt.title = 'Resolve the [CONFIRM] notes first'; else bt.removeAttribute('title'); }); }
+    if (['title', 'slug', 'category'].includes(k) && e.cover_style !== 'photo') { refreshCover(); const dl = root.querySelector('#bgdl'); if (dl) { dl.href = dlHref(e); dl.setAttribute('download', (e.slug || 'cover') + '.png'); } }
     // the preview header (title, summary, cover) follows on the next redraw; redraw it now only for those fields, keeping the body
-    if (['title', 'summary', 'category', 'author', 'cover_url', 'cover_credit'].includes(k)) { const pv = root.querySelector('.bprev'); if (pv) { const w = document.createElement('div'); w.innerHTML = preview(e); pv.replaceWith(w.firstElementChild); } }
+    if (['title', 'summary', 'category', 'author', 'cover_url', 'cover_credit'].includes(k)) { const pv = root.querySelector('.bprev'); if (pv) { const w = document.createElement('div'); w.innerHTML = preview(e); pv.replaceWith(w.firstElementChild); } const cp = root.querySelector('.bgcp'); if (cp && e.cover_style === 'photo') cp.innerHTML = coverFig(e, 'bgcf'); }
   });
-  root.addEventListener('change', (ev) => { const el = ev.target; if (el.dataset && el.dataset.ed === 'category' && S.ed) { S.ed.category = el.value; S.ed.dirty = true; } });
+  root.addEventListener('change', (ev) => { const el = ev.target; if (el.dataset && el.dataset.ed === 'category' && S.ed) { S.ed.category = el.value; S.ed.dirty = true; const bc = root.querySelector('.bpc'); if (bc) bc.textContent = el.value; refreshCover(true); } });
   // Ctrl/Cmd+S saves (a draft as a draft; a live post asks first, like the button)
   document.addEventListener('keydown', (ev) => { if (!root.isConnected || !(ev.metaKey || ev.ctrlKey) || ev.key.toLowerCase() !== 's' || S.view !== 'edit' || !S.ed || !CAN) return; ev.preventDefault(); act(S.ed.status === 'published' ? 'saveLive' : 'save'); });
   // keeps the editor's cursor and scroll when a click redraws the board
   const keepEd = () => { const a = document.activeElement; const ta = root.querySelector('#be_body'); const st = { id: a && a.id, s: a && a.selectionStart, e2: a && a.selectionEnd, top: ta ? ta.scrollTop : 0 };
     Promise.resolve().then(() => { const t2 = root.querySelector('#be_body'); if (t2) t2.scrollTop = st.top; if (st.id && /^be_/.test(st.id)) { const el = root.querySelector('#' + st.id); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(st.s, st.e2); } catch (x) { /* not text */ } } } }); };
 
-  const payload = (status) => { const e = S.ed; return { title: e.title, slug: e.slug, summary: e.summary, body: e.body, category: e.category, cover_url: e.cover_url.trim(), cover_credit: e.cover_credit, author: e.author, featured: e.featured, seo_title: e.seo_title, seo_description: e.seo_description, status, was: e.was }; };
+  const payload = (status) => { const e = S.ed; return { title: e.title, slug: e.slug, summary: e.summary, body: e.body, category: e.category, cover_style: e.cover_style, cover_url: e.cover_url.trim(), cover_credit: e.cover_credit, author: e.author, featured: e.featured, seo_title: e.seo_title, seo_description: e.seo_description, status, was: e.was }; };
   // after a save: the board's list follows, the editor keeps the saved post, and the address says which post is open
   const took = (p, msg) => { const i = D.posts.findIndex((x) => x.id === p.id); if (i >= 0) D.posts[i] = p; else D.posts.unshift(p); D.posts.sort((a, c) => String(c.published_at || c.updated_at).localeCompare(String(a.published_at || a.updated_at))); S.ed = fromPost(p); S.busy = false; F.mark('edit?id=' + p.id); reloadActivity(); toast(msg); };
   const failed = (x) => { S.busy = false; toast(x.message); };
@@ -156,6 +178,7 @@ function startBoard(root) {
   function act(a) {
     const e = S.ed; if (!e || !CAN || S.busy) return;
     if (a === 'save') return send('draft', 'Draft saved');
+    if ((a === 'pub' || a === 'saveLive') && confirmsOf(e)) { toast('Resolve the [CONFIRM] notes before publishing.'); return; }
     if (a === 'pub') return F.confirm('Publish This Post', `"${e.title || 'Untitled'}" goes live at /blog/${e.slug}, in the sitemap, and on the home page while it is one of the three newest posts.`, 'Publish').then((y) => { if (y) send('published', 'Published. It is live on the blog.'); });
     if (a === 'saveLive') return F.confirm('Update the Live Post', `Your changes to "${e.title}" show on the website right away.`, 'Save Changes').then((y) => { if (y) send('published', 'Changes are live'); });
     if (a === 'unpub') { if (e.dirty) { toast('Save or undo your changes first, then unpublish.'); return; } return F.confirm('Unpublish This Post', `"${e.title}" comes off the blog, the home page and the sitemap. Links to /blog/${e.slug} show "not found" until it is published again.`, 'Unpublish', true).then((y) => { if (!y) return; S.busy = true; render(); F.api('/blog/' + e.id + '/unpublish', {}).then((r) => took(r.post, 'Unpublished. It is a draft again.')).catch(failed); }); }
@@ -176,10 +199,10 @@ function startBoard(root) {
   root.addEventListener('input', (ev) => { const el = ev.target; if (el.dataset && el.dataset.cat != null && CAN) { S.cats = S.cats || D.cats.slice(); S.cats[+el.dataset.cat] = el.value; const sv = root.querySelector('[data-act="catSave"]'); if (sv) sv.disabled = false; } });
 
   // ---------- activity ----------
-  const WHAT = { 'blog.create': 'Created', 'blog.update': 'Edited', 'blog.publish': 'Published', 'blog.unpublish': 'Unpublished', 'blog.delete': 'Deleted', 'blog.categories': 'Changed Categories' };
+  const WHAT = { 'blog.create': 'Created', 'blog.update': 'Edited', 'blog.publish': 'Published', 'blog.unpublish': 'Unpublished', 'blog.delete': 'Deleted', 'blog.categories': 'Changed Categories', 'blog.seed': 'Added by the App' };
   function vActivity() {
     return `${ph('Activity', 'Every change to the blog, newest first: who did it and when. The same entries are in the audit log.')}
-      <div class="card m0">${table(['When', 'Who', 'What', 'Post', 'Details'], (D.activity || []).map((a) => { const m = a.meta || {}; return [`<span class="hint nw">${F.when(a.at)}</span>`, esc(a.by), b(WHAT[a.action] || a.action, a.action === 'blog.delete' ? 'err' : a.action === 'blog.publish' ? 'live' : 'plain'), a.action === 'blog.categories' ? '<span class="hint">Category list</span>' : `<span class="mono">/blog/${esc(a.target)}</span>`, `<span class="hint">${esc(m.title || (m.fields ? 'Changed ' + m.fields.join(', ').replace(/_/g, ' ') : m.now ? m.now.join(', ') : ''))}${m.was ? ' (was /blog/' + esc(m.was) + ')' : ''}</span>`]; }), { empty: 'No blog changes yet.' })}</div>`;
+      <div class="card m0">${table(['When', 'Who', 'What', 'Post', 'Details'], (D.activity || []).map((a) => { const m = a.meta || {}; return [`<span class="hint nw">${F.when(a.at)}</span>`, esc(a.by), b(WHAT[a.action] || a.action, a.action === 'blog.delete' ? 'err' : a.action === 'blog.publish' ? 'live' : 'plain'), a.action === 'blog.categories' ? '<span class="hint">Category list</span>' : `<span class="mono">/blog/${esc(a.target)}</span>`, `<span class="hint">${esc(m.title || m.fix || (m.fields ? 'Changed ' + m.fields.join(', ').replace(/_/g, ' ') : m.now ? m.now.join(', ') : ''))}${m.was ? ' (was /blog/' + esc(m.was) + ')' : ''}</span>`]; }), { empty: 'No blog changes yet.' })}</div>`;
   }
 
   const APP = { title: 'Blog', stats: () => [['Published', D.posts.filter((p) => p.status === 'published').length], ['Drafts', D.posts.filter((p) => p.status !== 'published').length], ['Featured', D.posts.filter((p) => p.featured && p.status === 'published').length], ['Categories', D.cats.length]],
@@ -193,6 +216,7 @@ function startBoard(root) {
       case 'backList': leave(() => { S.view = 'posts'; F.mark('posts', true); }); return 1;
       case 'tab': S.tab = k; if (k === 'preview') refreshPrev(true); keepEd(); return 1;
       case 'feat': if (!CAN || !S.ed) return 0; S.ed.featured = !S.ed.featured; S.ed.dirty = true; keepEd(); return 1;
+      case 'cover': if (!CAN || !S.ed || S.ed.cover_style === k) return 0; S.ed.cover_style = k === 'photo' ? 'photo' : 'brand'; S.ed.dirty = true; keepEd(); return 1;
       case 'save': case 'pub': case 'saveLive': case 'unpub': case 'del': act(a); return 0;
       case 'catAdd': S.cats = (S.cats || D.cats.slice()).concat(['']); return 1;
       case 'catDel': { const L = S.cats || D.cats.slice(); L.splice(+k, 1); S.cats = L; return 1; }

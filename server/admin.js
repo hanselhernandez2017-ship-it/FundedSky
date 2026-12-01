@@ -994,6 +994,13 @@ function router(h) {
     r.post('/blog/:id/unpublish', h(async (req) => { need(req.user, 'support'); return { post: await BL.setStatus(req.params.id, 'draft', req.user.id) }; }));
     r.delete('/blog/:id', h(async (req) => { need(req.user, 'support'); return BL.remove(req.params.id, req.user.id); }));
     r.put('/blog-categories', h(async (req) => { need(req.user, 'support'); return { cats: await BL.saveCats((req.body || {}).cats, req.user.id) }; }));
+    // the branded cover for the editor's live preview, from the title, category and slug being typed (nothing is saved)
+    r.get('/blog/cover-preview', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const q = req.query || {}; const s = BL.slugify(String(q.slug || '')) || BL.slugify(String(q.title || '')) || 'new-post';
+      const cv = { title: clean(q.title, 140).replace(/\s+/g, ' ') || 'Untitled Post', cat: clean(q.cat, 40), slug: s };
+      return { svg: require('./blogcover').svg(cv) }; }));
+    r.get('/blog/cover-download', (req, res) => { try { need(req.user, 'support', 'risk', 'finance'); const q = req.query || {}; const s = BL.slugify(String(q.slug || '')) || BL.slugify(String(q.title || '')) || 'new-post'; const BC = require('./blogcover');
+      const buf = BC.png(BC.svg({ title: clean(q.title, 140).replace(/\s+/g, ' ') || 'Untitled Post', cat: clean(q.cat, 40), slug: s }), BC.W);
+      res.set({ 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="' + s + '.png"', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }).send(buf); } catch (e) { res.status(e.status || 400).type('text/plain').send('Not allowed'); } });
     r.post('/blog/preview', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const b = req.body || {}; if (typeof b.body !== 'string' || b.body.length > 100000) bad('Nothing to preview.'); return { html: BL.render(b.body), read: BL.readMin(b.body) }; })); }
   r.put('/content/:key', h(async (req) => { need(req.user, 'support'); if (!content.keys.includes(req.params.key)) bad('Unknown content section', 400); if (req.params.key === 'competitions') await require('./comps').save(req.body.value, req.user.id); else await content.set(req.params.key, req.body.value); await core.audit(req.user.id, 'content.update', req.params.key, {}); }));
   // Competitions: the ranking, winners and every status change are worked out here on the server (server/comps.js)

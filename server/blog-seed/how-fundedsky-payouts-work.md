@@ -24,7 +24,7 @@ To request a payout you need **5 winning days** in the cycle. A winning day is a
 
 | Account Size | Minimum Profit for a Winning Day |
 |---|---|
-| 25K | $150 |
+| 25K | $100 |
 | 50K | $150 |
 | 100K | $200 |
 | 150K | $250 |

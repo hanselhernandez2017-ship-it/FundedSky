@@ -62,6 +62,10 @@ async function migrate() {
   // The blog's first articles (server/blog-seed), once, on a database whose blog has never had a post (server/blog.js seed).
   // A problem with them is logged and the app starts anyway; the blog is just empty until it is fixed.
   await require('./blog').seed().catch((e) => console.error('Blog seed skipped:', e.message));
+  // Seed files added later go in once each as drafts (never published), and a deleted one never comes back (blog.js seedDrafts)
+  await require('./blog').seedDrafts().catch((e) => console.error('Blog seed drafts skipped:', e.message));
+  // One-time: the payouts article's 25K winning-day minimum, $150 to $100 (blog.js fixWinDay25k; kv mig.blog.winday25k)
+  await require('./blog').fixWinDay25k().catch((e) => console.error('Blog 25K fix skipped:', e.message));
 }
 module.exports = { migrate };
 if (require.main === module) migrate().then(() => { console.log('migrated'); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });

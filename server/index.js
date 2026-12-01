@@ -531,15 +531,27 @@ const blogList = safe(async (req, res) => {
 });
 app.get('/blog', blogList);
 app.get('/blog/category/:cat', blogList);
+// Branded covers (server/blogcover.js): /blog/cover/<slug>.svg for the pages, .png for share cards. Published posts only (a draft's
+// for signed-in staff, never cached). The ?v= in the address changes with the title or category, so that address is cached for a year.
+app.get('/blog/cover/:file', safe(async (req, res) => {
+  const m = /^([a-z0-9-]{1,80})\.(svg|png)$/.exec(req.params.file); const BL = require('./blog'); const BC = require('./blogcover');
+  const p = m && await BL.coverPost(m[1], auth.staffOk(req.user)); if (!p) return res.status(404).set('Cache-Control', 'no-store').type('text/plain').send('Not found');
+  const v = BC.version(p);
+  res.set({ 'Content-Type': m[2] === 'svg' ? 'image/svg+xml; charset=utf-8' : 'image/png', ETag: '"' + v + '-' + m[2] + '"', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+    'Cache-Control': p.draft ? 'private, no-store' : req.query.v === v ? 'public, max-age=31536000, immutable' : 'public, max-age=300' });
+  if (p.draft) res.set('Vary', 'Cookie');
+  res.send(BC.get(p, m[2]));
+}));
 app.get('/blog/:slug', safe(async (req, res) => {
   const BL = require('./blog'); const staff = auth.staffOk(req.user);
   const d = await BL.postData(req.params.slug, staff); if (!d) return blogNotFound(res);
-  const p = d.post; const img = p.cover ? BL.sized(p.cover, 1200, 630) : '';
-  res.locals.seo = { path: p.href, title: p.seoTitle || `${p.title} | FundedSky Blog`, desc: p.seoDesc || p.summary, index: !d.draft, type: 'article', image: img || undefined, imageAlt: p.title,
+  // share image: the post's photo, or its branded cover as a PNG on the main domain
+  const p = d.post; const sh = p.share || {}; const img = !sh.url ? '' : sh.url.startsWith('/') ? require('./seo').urlOf(req, sh.url) : sh.url;
+  res.locals.seo = { path: p.href, title: p.seoTitle || `${p.title} | FundedSky Blog`, desc: p.seoDesc || p.summary, index: !d.draft, type: 'article', image: img || undefined, imageW: sh.w, imageH: sh.h, imageAlt: p.title,
     ld: [{ '@type': 'BlogPosting', headline: p.title.slice(0, 110), description: p.seoDesc || p.summary, image: img || undefined, datePublished: p.iso, dateModified: p.updatedIso, articleSection: p.cat, author: p.author === BL.AUTHOR ? { '@id': '#org' } : { '@type': 'Person', name: p.author }, publisher: { '@id': '#org' }, mainEntityOfPage: { '@id': '#page' } }] };
   // a draft preview is never kept by a browser or a cache (landing.page sets this as its final Cache-Control)
   if (d.draft) res.locals.noStore = true;
-  const { cover, ...pub } = p;
+  const { share, ...pub } = p;
   await require('./landing').page(req, res, publicCatalog, req.user || null, 'post.html', { blog: Object.assign({}, d, { post: pub }) }, BL.noscript(d));
 }));
 const themed = (f) => (req, res) => { const lt = /(?:^|;\s*)fs_theme=light/.test(req.headers.cookie || ''); const ff = typeof f === 'function' ? f(req) : f; res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', 'private, no-cache'); sendDist(res, lt ? ff.replace('.html', '-light.html') : ff); };

@@ -75,7 +75,7 @@ function jsonLd(req, p, m, extra) {
 function apply(req, res, html) {
   refresh();
   // A page that works out its own tags (the blog's categories, pages and articles) sets res.locals.seo:
-  // { title, desc, path (the address to call its own), index, type ('article'), image (an absolute address, 1200x630), imageAlt, ld (extra graph nodes) }
+  // { title, desc, path (the address to call its own), index, type ('article'), image (an absolute address, 1200x630 unless imageW and imageH say), imageAlt, ld (extra graph nodes) }
   const L = (res.locals && res.locals.seo) || null;
   const p = (L && L.path) || req.path || '/';
   const status = res.statusCode || 200;
@@ -96,7 +96,7 @@ function apply(req, res, html) {
     const url = urlOf(req, p);
     tags.push(`<meta name="description" content="${esc(m.desc)}">`, `<link rel="canonical" href="${esc(url)}">`,
       `<meta property="og:type" content="${L && L.type === 'article' ? 'article' : 'website'}">`, `<meta property="og:site_name" content="${BRAND}">`, `<meta property="og:title" content="${esc(m.title)}">`, `<meta property="og:description" content="${esc(m.desc)}">`,
-      `<meta property="og:url" content="${esc(url)}">`, `<meta property="og:image" content="${esc(img)}">`, '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">',
+      `<meta property="og:url" content="${esc(url)}">`, `<meta property="og:image" content="${esc(img)}">`, `<meta property="og:image:width" content="${L && L.image && L.imageW ? +L.imageW : 1200}">`, `<meta property="og:image:height" content="${L && L.image && L.imageH ? +L.imageH : 630}">`,
       `<meta property="og:image:alt" content="${esc(L && L.image ? L.imageAlt || m.title : 'FundedSky: trade our capital, keep 90% of the profit')}">`,
       '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${esc(m.title)}">`, `<meta name="twitter:description" content="${esc(m.desc)}">`, `<meta name="twitter:image" content="${esc(img)}">`,
       jsonLd(req, p, m, L && L.ld));
@@ -124,4 +124,4 @@ async function save(path, v) {
   clear(); return list();
 }
 
-module.exports = { ownHost, middleware, apply, meta, list, save, clear, PAGES };
+module.exports = { ownHost, middleware, apply, meta, list, save, clear, PAGES, urlOf };

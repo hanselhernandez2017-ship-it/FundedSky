@@ -3,10 +3,13 @@
 // raw HTML in the markdown never reaches the page (tags are dropped, the rest is escaped), links only go to http(s), mailto or
 // our own paths, and pictures only come from Unsplash. Categories are a fixed list staff can edit (kv 'blog.categories').
 // Public pages read a cached list of published posts (30 seconds; any change from the back office clears it at once).
+// Covers: every post shows the branded cover made from its title and category (server/blogcover.js) unless the post is set to use its
+// Unsplash photo instead. That choice is kv 'blog.coverPhoto', { "<post id>": true } for the posts that use their photo, so no column is needed.
 const fs = require('fs');
 const path = require('path');
 const db = require('./db');
 const { bad, clean } = require('./util');
+const BC = require('./blogcover');
 
 const DEF_CATS = ['Getting Started', 'Prop Firm Basics', 'Risk Management', 'Trading Psychology', 'Funded Trader Life', 'Payouts and Profit', 'FundedSky News'];
 const PER = 9;
@@ -145,9 +148,18 @@ async function saveCats(list, actor) {
 // ---------- posts (back office) ----------
 const COLS = 'id, slug, title, summary, body, category, cover_url, cover_credit, author, status, featured, seo_title, seo_description, read_min, published_at, created_at, updated_at, created_by, updated_by';
 async function listAll() {
-  return db.all(`SELECT ${COLS} FROM blog_posts ORDER BY COALESCE(published_at, updated_at) DESC, id DESC`);
+  const ids = await photoIds();
+  return (await db.all(`SELECT ${COLS} FROM blog_posts ORDER BY COALESCE(published_at, updated_at) DESC, id DESC`)).map((r) => { withStyle(r, ids); r.cover_thumb = usesPhoto(r) ? sized(r.cover_url, 192, 108) : BC.url(coverOf(r), 'svg'); return r; });
 }
 const pid = (id) => { const n = parseInt(id, 10); if (!/^\d{1,9}$/.test(String(id)) || !n) bad('Post not found', 404); return n; };
+
+// [CONFIRM: …] notes left in a draft for facts the owner has to check; a post with any of them cannot be published
+const confirms = (t) => (String(t || '').match(/\[CONFIRM/gi) || []).length;
+// the posts that use their photo as the cover (kv 'blog.coverPhoto'); every other post uses the branded cover
+async function photoIds(c) { const r = await (c || db).one("SELECT v FROM kv WHERE k='blog.coverPhoto'").catch(() => null); return new Set(r && r.v && typeof r.v === 'object' ? Object.keys(r.v).filter((k) => r.v[k] === true) : []); }
+const setPhoto = (id, on, c) => (on ? (c || db).q("INSERT INTO kv(k,v) VALUES('blog.coverPhoto', jsonb_build_object($1::text, true)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($1::text, true), updated_at=now()", [String(id)])
+  : (c || db).q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='blog.coverPhoto' AND v ? $1::text", [String(id)]));
+const withStyle = (row, ids) => Object.assign(row, { cover_style: ids.has(String(row.id)) && row.cover_url ? 'photo' : 'brand', confirms: confirms(row.body) });
 
 // Checks a post from the editor or the import and gives back the row to save (throws a plain-English 400 when something is wrong)
 async function checked(b, id, publishing, c) {
@@ -163,8 +175,11 @@ async function checked(b, id, publishing, c) {
   const credit = clean(b.cover_credit, 140).replace(/\s+/g, ' '); if (cover && !credit) bad('Add the photo credit, like "Photo by Jane Doe on Unsplash".');
   const author = clean(b.author, 80).replace(/\s+/g, ' ') || AUTHOR;
   const seoT = clean(b.seo_title, 70).replace(/\s+/g, ' '); const seoD = clean(b.seo_description, 170).replace(/\s+/g, ' ');
-  if (publishing) { if (!summary) bad('Add a summary before publishing. It shows on the blog cards and in search results.'); if (body.trim().length < 50) bad('Write the article before publishing.'); }
-  return { slug, title, summary, body, category, cover_url: cover ? unsplash(cover).toString() : '', cover_credit: cover ? credit : '', author, featured: !!b.featured, seo_title: seoT, seo_description: seoD, read_min: readMin(body) };
+  if (publishing) { if (!summary) bad('Add a summary before publishing. It shows on the blog cards and in search results.'); if (body.trim().length < 50) bad('Write the article before publishing.');
+    const open = confirms([title, summary, body, seoT, seoD].join('\n')); if (open) bad(`The article still has ${open === 1 ? 'a [CONFIRM: …] note' : open + ' [CONFIRM: …] notes'} for facts to check. Resolve ${open === 1 ? 'it' : 'them'} and take the note${open === 1 ? '' : 's'} out before publishing.`); }
+  // cover: the branded cover unless the post picks its photo (which then needs the Unsplash address above)
+  const photo = b.cover_style === 'photo'; if (photo && !cover) bad('Add the Unsplash photo address, or pick Branded Cover.');
+  return { slug, title, summary, body, category, cover_url: cover ? unsplash(cover).toString() : '', cover_credit: cover ? credit : '', author, featured: !!b.featured, seo_title: seoT, seo_description: seoD, read_min: readMin(body), cover_style: photo ? 'photo' : 'brand' };
 }
 
 // Create (id null) or update a post. b.status 'published' publishes it in the same save; 'draft' takes it down.
@@ -175,6 +190,9 @@ async function save(id, b, actor) {
   if (cur && b.was && new Date(b.was).getTime() !== new Date(cur.updated_at).getTime()) bad('Someone else saved this post after you opened it. Copy your changes, reload, and edit again.', 409);
   // an update that leaves the slug out keeps the post's address (only the editor's slug field changes it)
   if (cur && (b.slug == null || !String(b.slug).trim())) b = Object.assign({}, b, { slug: cur.slug });
+  // the cover choice: an update that leaves it out keeps the post's choice; a new post gets the branded cover
+  const ids = await photoIds(); if (cur) withStyle(cur, ids);
+  if (b.cover_style !== 'photo' && b.cover_style !== 'brand') b = Object.assign({}, b, { cover_style: cur ? cur.cover_style : 'brand' });
   const status = want || (cur ? cur.status : 'draft');
   const v = await checked(b, cur && cur.id, status === 'published');
   const vals = [v.slug, v.title, v.summary, v.body, v.category, v.cover_url, v.cover_credit, v.author, status, v.featured, v.seo_title, v.seo_description, v.read_min, actor || null];
@@ -184,6 +202,8 @@ async function save(id, b, actor) {
   else row = await db.one(`UPDATE blog_posts SET slug=$1,title=$2,summary=$3,body=$4,category=$5,cover_url=$6,cover_credit=$7,author=$8,status=$9,featured=$10,seo_title=$11,seo_description=$12,read_min=$13,updated_by=$14,
     published_at=CASE WHEN $9='published' THEN COALESCE(published_at, now()) ELSE published_at END, updated_at=now() WHERE id=$15 RETURNING ${COLS}`, vals.concat([cur.id]));
   if (!cur) await markSeeded({ at: new Date().toISOString(), by: 'first post', id: row.id });
+  if ((cur ? cur.cover_style : 'brand') !== v.cover_style) await setPhoto(row.id, v.cover_style === 'photo');
+  withStyle(row, new Set(v.cover_style === 'photo' ? [String(row.id)] : []));
   const core = require('./core');
   const changed = cur ? Object.keys(v).filter((k) => k !== 'read_min' && String(cur[k]) !== String(v[k])) : [];
   if (!cur) await core.audit(actor, 'blog.create', row.slug, { id: row.id, title: row.title, status });
@@ -194,11 +214,13 @@ async function save(id, b, actor) {
 }
 async function setStatus(id, status, actor) {
   const cur = await db.one(`SELECT ${COLS} FROM blog_posts WHERE id=$1`, [pid(id)]); if (!cur) bad('Post not found', 404);
+  withStyle(cur, await photoIds());
   if (cur.status === status) return cur;
   return save(cur.id, Object.assign({}, cur, { status, was: null }), actor);
 }
 async function remove(id, actor) {
   const row = await db.one('DELETE FROM blog_posts WHERE id=$1 RETURNING id, slug, title, status', [pid(id)]); if (!row) bad('Post not found', 404);
+  await setPhoto(row.id, false);
   await require('./core').audit(actor, 'blog.delete', row.slug, { id: row.id, title: row.title, status: row.status });
   clear(); return { ok: true };
 }
@@ -225,7 +247,14 @@ const mdFiles = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) =>
 // blog has never had a post. kv 'blog.seeded' remembers it: once it is set (by this seed, by finding posts already there, or by the
 // first post anyone writes) the seed never runs again, so deleting every post does not bring these back.
 // One transaction under a lock: two servers starting together seed once, and a file that fails the checks adds nothing at all.
+// Only the launch articles (LAUNCH) are published this way; every other file arrives as a draft through seedDrafts().
 const SEED_DIR = path.join(__dirname, 'blog-seed');
+const LAUNCH = ['building-a-funded-trader-career', 'consistency-rule-one-big-day', 'daily-stop-plan-before-you-trade', 'drawdown-and-daily-loss-limits-explained', 'first-week-with-a-new-evaluation', 'how-fundedsky-payouts-work',
+  'pass-your-evaluation-step-by-step', 'planning-withdrawals-and-taxes', 'position-sizing-that-protects-profit', 'stop-revenge-trading-after-a-loss', 'trading-under-pressure-near-the-target', 'what-is-a-prop-firm-evaluation'];
+// the slugs of every seed file that has ever gone into this database (kv 'blog.seed.imported'), so a deleted one never comes back
+const imported = async (c) => { const r = await c.one("SELECT v FROM kv WHERE k='blog.seed.imported'"); return r && Array.isArray(r.v) ? r.v : null; };
+const markImported = (list, c) => c.q("INSERT INTO kv(k,v) VALUES('blog.seed.imported',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify([...new Set(list)].sort())]);
+const seedSlug = (f) => { try { const x = fromFile(fs.readFileSync(f, 'utf8')); return slugify(x.slug && String(x.slug).trim() ? x.slug : x.title); } catch (e) { return ''; } };
 const markSeeded = (why, c) => (c || db).q("INSERT INTO kv(k,v) VALUES('blog.seeded',$1) ON CONFLICT (k) DO NOTHING", [JSON.stringify(why)]);
 async function seed() {
   const files = mdFiles(SEED_DIR); if (!files.length) return 0;
@@ -236,6 +265,7 @@ async function seed() {
     if (n) { await markSeeded({ at: new Date().toISOString(), skipped: 'posts were already there', posts: n }, c); return []; }
     const slugs = [];
     for (const f of files) {
+      if (!LAUNCH.includes(seedSlug(f))) continue;
       let v; try { v = await checked(fromFile(fs.readFileSync(f, 'utf8'), 'published'), null, true, c); } catch (e) { throw new Error(`${path.basename(f)}: ${e.message}`); }
       if (slugs.includes(v.slug)) throw new Error(`${path.basename(f)}: the slug ${v.slug} is used by two files`);
       await c.q(`INSERT INTO blog_posts(slug,title,summary,body,category,cover_url,cover_credit,author,status,featured,seo_title,seo_description,read_min,published_at)
@@ -243,11 +273,62 @@ async function seed() {
       slugs.push(v.slug);
     }
     await markSeeded({ at: new Date().toISOString(), seeded: slugs.length }, c);
+    await markImported(((await imported(c)) || []).concat(slugs), c);
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['blog.seed', 'blog-seed', { posts: slugs.length, slugs }]);
     return slugs;
   });
   if (done.length) { clear(); console.log(`Blog: added the ${done.length} articles shipped with the app (server/blog-seed)`); }
   return done.length;
+}
+// Seed files added after the first seed go in once each, as drafts the owner reviews and publishes in Back Office › Blog. Never
+// published here, and never again once imported: kv 'blog.seed.imported' lists every slug that went in, so a deleted draft stays deleted.
+// The first time this runs, the launch articles and every seed slug already in the blog count as imported.
+// A file that fails the checks is skipped (and logged) and tried again on the next start; the others still go in.
+async function seedDrafts() {
+  const files = mdFiles(SEED_DIR); if (!files.length) return [];
+  const done = await db.tx(async (c) => {
+    await c.q("SELECT pg_advisory_xact_lock(hashtext('fundedsky.blog.seed'))");
+    // a database whose blog was never seeded and has no posts gets the launch articles from seed() first
+    if (!(await c.one("SELECT 1 FROM kv WHERE k='blog.seeded'"))) return [];
+    const have = new Set((await c.all('SELECT slug FROM blog_posts')).map((r) => r.slug));
+    let list = await imported(c);
+    if (!list) { list = LAUNCH.concat(files.map(seedSlug).filter((s) => s && have.has(s))); await markImported(list, c); }
+    const added = [];
+    for (const f of files) {
+      const s = seedSlug(f); if (!s || list.includes(s) || added.includes(s)) continue;
+      if (have.has(s)) { list.push(s); continue; }
+      let v; try { v = await checked(fromFile(fs.readFileSync(f, 'utf8'), 'draft'), null, false, c); } catch (e) { console.error(`Blog seed draft skipped, ${path.basename(f)}: ${e.message}`); continue; }
+      if (v.slug !== s) continue;
+      const row = await c.one(`INSERT INTO blog_posts(slug,title,summary,body,category,cover_url,cover_credit,author,status,featured,seo_title,seo_description,read_min)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9,$10,$11,$12) RETURNING id`, [v.slug, v.title, v.summary, v.body, v.category, v.cover_url, v.cover_credit, v.author, v.featured, v.seo_title, v.seo_description, v.read_min]);
+      await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['blog.seed', v.slug, { id: row.id, title: v.title, status: 'draft', confirms: confirms(v.body) }]);
+      added.push(s); list.push(s);
+    }
+    await markImported(list, c);
+    return added;
+  });
+  if (done.length) { clear(); console.log(`Blog: added ${done.length} new seed ${done.length === 1 ? 'article' : 'articles'} as drafts (${done.join(', ')})`); }
+  return done;
+}
+// One-time fix (kv 'mig.blog.winday25k'): the payouts article said a 25K winning day needs $150; the rule (plans2026.js WIN_DAY) is $100.
+// Changes that one table row only, and only while the article still has it; the edit is in the audit log as a system change.
+const WIN25 = { slug: 'how-fundedsky-payouts-work', was: '| 25K | $150 |', now: '| 25K | $100 |' };
+async function fixWinDay25k() {
+  const n = await db.tx(async (c) => {
+    await c.q("SELECT pg_advisory_xact_lock(hashtext('fundedsky.blog.winday25k'))");
+    if (await c.one("SELECT 1 FROM kv WHERE k='mig.blog.winday25k'")) return -1;
+    const r = await c.one('SELECT id, slug, body FROM blog_posts WHERE slug=$1', [WIN25.slug]);
+    const lines = r ? r.body.split('\n') : []; let hits = 0;
+    const out = lines.map((l) => (l.trim() === WIN25.was ? (hits++, l.replace(WIN25.was, WIN25.now)) : l));
+    if (hits) {
+      await c.q('UPDATE blog_posts SET body=$1, updated_at=now() WHERE id=$2', [out.join('\n'), r.id]);
+      await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['blog.update', r.slug, { id: r.id, fields: ['body'], fix: 'Winning-day minimum for 25K: $150 to $100 (the payout rule)', from: WIN25.was, to: WIN25.now, rows: hits }]);
+    }
+    await c.q("INSERT INTO kv(k,v) VALUES('mig.blog.winday25k',$1) ON CONFLICT (k) DO NOTHING", [JSON.stringify({ at: new Date().toISOString(), fixed: hits })]);
+    return hits;
+  });
+  if (n > 0) { clear(); console.log('Blog: fixed the 25K winning-day minimum in ' + WIN25.slug); }
+  return n;
 }
 
 // ---------- public data ----------
@@ -256,6 +337,7 @@ function clear() { pubCache = null; pubAt = 0; try { require('./landing').clear(
 async function published() {
   if (pubCache && Date.now() - pubAt < 30000) return pubCache;
   const rows = await db.all("SELECT id, slug, title, summary, body, category, cover_url, cover_credit, author, featured, seo_title, seo_description, read_min, published_at, updated_at FROM blog_posts WHERE status='published' AND published_at IS NOT NULL ORDER BY published_at DESC, id DESC");
+  const ids = await photoIds(); rows.forEach((r) => withStyle(r, ids));
   pubCache = rows; pubAt = Date.now(); return rows;
 }
 // A published article's HTML, made once per cached list (the list, and so this, is dropped on every save, publish or delete).
@@ -264,9 +346,22 @@ const htmlOf = (r) => (r._html != null ? r._html : (r._html = render(r.body)));
 const dateTxt = (d) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' });
 const catHref = (c) => '/blog/category/' + slugify(c);
 // One post as the cards and the article page show it (text only: the template escapes it)
+// The cover is the branded one (an SVG made from the title and category) unless the post uses its photo; gen tells the page which.
+const coverOf = (r) => ({ slug: r.slug, title: r.title, cat: r.category });
+const usesPhoto = (r) => r.cover_style === 'photo' && !!unsplash(r.cover_url);
 function card(r) {
+  const photo = usesPhoto(r); const gen = photo ? '' : BC.url(coverOf(r), 'svg');
   return { slug: r.slug, href: '/blog/' + r.slug, title: r.title, summary: r.summary, cat: r.category, catHref: catHref(r.category), date: dateTxt(r.published_at || r.updated_at), iso: new Date(r.published_at || r.updated_at).toISOString(),
-    read: r.read_min + ' min read', img: sized(r.cover_url, 800, 450), imgL: sized(r.cover_url, 1600, 840), hasImg: !!r.cover_url, credit: r.cover_credit || '' };
+    read: r.read_min + ' min read', img: photo ? sized(r.cover_url, 800, 450) : gen, imgL: photo ? sized(r.cover_url, 1600, 840) : gen, hasImg: true, gen: !photo, credit: photo ? r.cover_credit || '' : '' };
+}
+// the picture for share cards (og:image): the photo at 1200x630, or the branded cover as a 1600x900 PNG (a path on the main domain)
+const shareImg = (r) => (usesPhoto(r) ? { url: sized(r.cover_url, 1200, 630), w: 1200, h: 630 } : { url: BC.url(coverOf(r), 'png'), w: BC.W, h: BC.H });
+// /blog/cover/<slug>.svg|png: a published post's cover; a draft's only for signed-in staff (its preview page shows it). null: 404.
+async function coverPost(slug, staff) {
+  const s = String(slug || ''); if (!/^[a-z0-9-]{1,80}$/.test(s)) return null;
+  const r = (await published()).find((x) => x.slug === s); if (r) return Object.assign(coverOf(r), { draft: false });
+  if (!staff) return null;
+  const d = await db.one('SELECT slug, title, category FROM blog_posts WHERE slug=$1', [s]); return d ? Object.assign(coverOf(d), { draft: true }) : null;
 }
 async function catList(rows) {
   const C = await cats(); return C.map((name) => ({ name, slug: slugify(name), href: catHref(name), n: rows.filter((r) => r.category === name).length }));
@@ -292,13 +387,13 @@ function tocOf(html) { const o = []; String(html || '').replace(/<h2 id="([^"]+)
 async function postData(slug, staff) {
   const s = slugify(slug); if (!s || s !== String(slug).toLowerCase()) return null;
   const rows = await published(); let r = rows.find((x) => x.slug === s); let draft = false;
-  if (!r && staff) { r = await db.one("SELECT * FROM blog_posts WHERE slug=$1", [s]); draft = !!r; }
+  if (!r && staff) { r = await db.one("SELECT * FROM blog_posts WHERE slug=$1", [s]); draft = !!r; if (r) withStyle(r, await photoIds()); }
   if (!r) return null;
   const others = rows.filter((x) => x.id !== r.id);
   const related = others.filter((x) => x.category === r.category).concat(others.filter((x) => x.category !== r.category)).slice(0, 3).map(card);
   const C = await catList(rows);
   const same = others.filter((x) => x.category === r.category); const more = same.length >= 3 ? same.slice(0, 4) : same.concat(others.filter((x) => x.category !== r.category)).slice(0, 4);
-  return { kind: 'post', moreH: same.length >= 3 ? 'More in ' + r.category : 'Latest Articles', more: more.map(card), has: rows.length > 0, draft, cats: C.filter((c) => c.n > 0), post: Object.assign(card(r), { html: draft ? render(r.body) : htmlOf(r), toc: tocOf(draft ? render(r.body) : htmlOf(r)), author: r.author || AUTHOR, updated: r.updated_at && r.published_at && new Date(r.updated_at) - new Date(r.published_at) > 864e5 ? dateTxt(r.updated_at) : '', updatedIso: new Date(r.updated_at).toISOString(), seoTitle: r.seo_title, seoDesc: r.seo_description, cover: r.cover_url }), related };
+  return { kind: 'post', moreH: same.length >= 3 ? 'More in ' + r.category : 'Latest Articles', more: more.map(card), has: rows.length > 0, draft, cats: C.filter((c) => c.n > 0), post: Object.assign(card(r), { html: draft ? render(r.body) : htmlOf(r), toc: tocOf(draft ? render(r.body) : htmlOf(r)), author: r.author || AUTHOR, updated: r.updated_at && r.published_at && new Date(r.updated_at) - new Date(r.published_at) > 864e5 ? dateTxt(r.updated_at) : '', updatedIso: new Date(r.updated_at).toISOString(), seoTitle: r.seo_title, seoDesc: r.seo_description, share: shareImg(r) }), related };
 }
 // For the home page: are there posts at all, and the three newest
 async function homeData() { const rows = await published(); return { has: rows.length > 0, latest: rows.slice(0, 3).map(card) }; }
@@ -315,4 +410,4 @@ function noscript(d) {
 }
 const DISCLAIMER = 'FundedSky accounts trade in a simulated environment with simulated funds. Trading futures carries a high risk of loss, and past or simulated results do not guarantee future results. This article is for education only and is not investment advice.';
 
-module.exports = { fromFile, mdFiles, seed, SEED_DIR, DEF_CATS, PER, AUTHOR, DISCLAIMER, slugify, unsplash, sized, render, readMin, cats, saveCats, listAll, save, setStatus, remove, activity, published, indexData, postData, homeData, sitemap, noscript, card, clear };
+module.exports = { fromFile, mdFiles, seed, seedDrafts, fixWinDay25k, coverPost, confirms, LAUNCH, SEED_DIR, DEF_CATS, PER, AUTHOR, DISCLAIMER, slugify, unsplash, sized, render, readMin, cats, saveCats, listAll, save, setStatus, remove, activity, published, indexData, postData, homeData, sitemap, noscript, card, clear };

@@ -1,0 +1,11 @@
+FONTLOG for the FundedSky blog cover fonts
+
+fs-cover-sans-560.ttf, fs-cover-sans-650.ttf and fs-cover-sans-700.ttf are Modified Versions of Mona Sans
+(https://github.com/github/mona-sans, Copyright 2022 The Mona Sans Project Authors), licensed under the
+SIL Open Font License 1.1 (OFL.txt in this folder).
+
+Change: static instances of the variable font at wdth 100 and wght 560, 650 and 700, made by
+tools/blog/cover-fonts.py with fontTools. As the licence requires for Modified Versions, they no longer use the
+Reserved Font Name "Mona" and are named "FS Cover Sans <weight>".
+
+Use: server/blogcover.js reads them to measure the cover text and draw it as outlines. They are not served to browsers.
