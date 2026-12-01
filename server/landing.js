@@ -76,13 +76,15 @@ function compPick(all) {
 }
 
 // "By the Numbers": real totals for the home page. Demo, mock and test users (@demo/@mock.fundedsky.test) and competition accounts are left out.
-// Each number only shows once it is big enough to be worth showing (MIN); the section needs at least 3 of them.
+// The owner wants the totals shown as they are (MIN all zero); the section needs at least 3 of them.
 // Back Office › Settings › flags.homeStats = false hides it. Cached for 5 minutes.
-const MIN = { paid: 10000, payouts: 10, funded: 10, traders: 100, countries: 5 };
+const MIN = { paid: 0, payouts: 0, funded: 0, traders: 0, countries: 2 };
 let statsCache = null; let statsAt = 0;
 async function statsData() {
   if (statsCache && Date.now() - statsAt < 5 * 60 * 1000) return statsCache.v;
-  const real = (a) => `${a}.email NOT LIKE '%@demo.fundedsky.test' AND ${a}.email NOT LIKE '%@mock.fundedsky.test' AND ${a}.email NOT LIKE '%.test' AND ${a}.email NOT LIKE '%@example.com' AND ${a}.email NOT LIKE '%.example'`;
+  // The owner wants the back office totals, mock data included. While any mock data is counted the section carries a visible
+  // "Sample Numbers" tag (standing rule 3); it becomes "Live From Our Records" once mock data is wiped. Demo and QA test users stay out.
+  const real = (a) => `(${a}.email LIKE '%@mock.fundedsky.test' OR (${a}.email NOT LIKE '%.test' AND ${a}.email NOT LIKE '%@example.com' AND ${a}.email NOT LIKE '%.example'))`;
   const r = await db.one(`SELECT
     (SELECT count(*) FROM users u WHERE u.role='trader' AND ${real('u')})::int AS traders,
     (SELECT count(DISTINCT u.country) FROM users u WHERE u.role='trader' AND u.country<>'' AND ${real('u')})::int AS countries,
@@ -95,7 +97,8 @@ async function statsData() {
   const affL = (((await db.one("SELECT v FROM kv WHERE k='list.affiliates'")) || {}).v || []).filter((x) => x && x.user && ['active', 'approved'].includes(x.status));
   const affP = (((await db.one("SELECT v FROM kv WHERE k='store.affiliate.payments'")) || {}).v || []).filter((x) => x && Number(x.amount) > 0);
   const aff = { partners: affL.length, paid: Math.round(affP.reduce((t, x) => t + Number(x.amount), 0)), payments: affP.length };
-  const v = { aff, traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= 1 && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
+  const mock = (await db.one("SELECT count(*)::int n FROM users WHERE email LIKE '%@mock.fundedsky.test'")).n;
+  const v = { aff, sample: mock > 0, traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= 1 && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
   statsCache = { v }; statsAt = Date.now(); return v;
 }
 
