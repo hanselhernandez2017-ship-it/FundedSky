@@ -515,7 +515,8 @@ a.lnk{text-decoration:none}a.ali{color:inherit;text-decoration:none}
 @media (max-width:860px){.fsbo .uprow{grid-template-columns:minmax(0,1fr) auto;row-gap:8px}.fsbo .uprow .upb{grid-column:1/-1;grid-row:2}.fsbo .uprow .vzsp,.fsbo .uprow .num{display:none}}
 .fsbo .dcard{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--ln2);cursor:pointer}.fsbo .dcard:hover{background:var(--p3)}.fsbo .dcard:last-child{border-bottom:0}
 .fsbo .dcard b{font-weight:600}.fsbo .dcard .hint{display:block;margin-top:2px}
-.fsbo .stbar{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:10px;border:1px solid var(--ln);background:var(--p2);margin-bottom:14px}.fsbo .stbar i{width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px var(--okt)}.fsbo .stbar.warn i{background:var(--wa);box-shadow:0 0 0 4px var(--wat)}.fsbo .stbar b{font-size:15px;font-weight:600}
+.fsbo .stbar{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:10px;border:1px solid var(--ln);background:var(--p2);margin-bottom:14px}.fsbo .stbar i{width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px var(--okt)}.fsbo .stbar.warn i{background:var(--wa);box-shadow:0 0 0 4px var(--wat)}
+.stbar.bad i{background:var(--no);box-shadow:0 0 0 4px var(--not)}.fsbo .stbar b{font-size:15px;font-weight:600}
 .fsbo .gauges{display:flex;gap:18px;justify-content:space-around;flex-wrap:wrap}
 .fsbo input[type=range]{accent-color:var(--sky);height:4px;padding:0;background:transparent;border:0}
 .fsbo .gline{display:flex;gap:20px;align-items:center}

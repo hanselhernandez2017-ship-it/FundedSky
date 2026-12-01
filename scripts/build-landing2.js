@@ -43,7 +43,7 @@ document.addEventListener('click', function (e) { var a = e.target.closest && e.
       + `<script>window.__LP=/*__LP_DATA__*/null;(function(){var t=(window.__LP&&window.__LP.theme)||null;try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||t}catch(e){}if(!t)t=window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t})();</script>`
       + `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F4F5F7}${css}</style>`);
     out(file, `${head}<body><div id="dc-root"></div><template id="dc-tpl">${tpl}</template>
-<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script><script src="/static/consent.js" defer></script><script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script>
+<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script><script src="/static/consent.js" defer></script><script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script><script src="/static/sitebanner.js" defer></script>
 <script>
 ${certReg}
 ${code}

@@ -334,6 +334,7 @@ function router(h) {
     return {
       settings, disputes, lists, store: storeV, clicks, integrations, hooks, live, counts, approvals: Object.values(((await db.one("SELECT v FROM kv WHERE k='approvals.pending'")) || { v: {} }).v).map((p) => ({ ...p, canApprove: canApprove(req.user, p) })), payFirst: ((await db.one("SELECT v FROM kv WHERE k='payout.firstok'")) || { v: {} }).v, staffMfa: await db.all("SELECT id, mfa_on FROM users WHERE role<>'trader'"), staffSessions: (await db.all("SELECT s.user_id, s.ua, s.ip, s.created_at, s.seen_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role<>'trader' ORDER BY s.seen_at DESC LIMIT 100")).map((x) => (['admin', 'risk'].includes(req.user.role) ? x : { ...x, ip: 'Risk only' })), taxOn: await I.on('track1099'), contentDefault: require('./content-seed.json'), newsWeek: content.newsWeek((await content.all()).news), newsRule: require('./ruletable').summary(cat).news,
       me: { id: req.user.id, first: req.user.first, last: req.user.last, email: req.user.email, role: req.user.role },
+      site: (() => { const hs = require('./hosts'); if (hs.BASE()) return hs.urlFor('root', ''); return (req.protocol || 'https') + '://' + String(req.get('host') || '').replace(/^admin\./, ''); })(),
       now: new Date().toISOString(), today: tradeDate(), payments: pay.mode(), catalog: cat,
       users: users.map((u) => ({ ...u, demo: /@demo\.fundedsky\.test$/.test(u.email), kyc: u.kyc && (u.kyc.name || u.kyc.provider) ? { name: u.kyc.name, dob: u.kyc.dob, country: u.kyc.country, idType: u.kyc.idType, idLast4: u.kyc.idLast4, at: u.kyc.at, provider: u.kyc.provider || undefined } : null })),
       accounts: acctOut,
@@ -891,6 +892,7 @@ function router(h) {
   { const CP = require('./comps'); const cid = (req) => clean(req.params.id, 30);
     r.get('/competitions', h(async (req) => { need(req.user, 'support', 'risk'); await CP.sync().catch(() => {}); return CP.forAdmin(); }));
     r.post('/competitions', h(async (req) => { need(req.user, 'support'); return CP.create(req.body, req.user.id); }));
+    r.post('/competitions/:id/edit', h(async (req) => { need(req.user, 'support'); return CP.edit(cid(req), req.body, req.user.id); }));
     r.post('/competitions/:id/start', h(async (req) => { need(req.user, 'support'); return CP.start(cid(req), req.user.id); }));
     r.post('/competitions/:id/tiers', h(async (req) => { need(req.user, 'support'); return CP.setTiers(cid(req), req.body.tiers, req.user.id); }));
     r.post('/competitions/:id/end', h(async (req) => { need(req.user, 'support'); return CP.end(cid(req), req.user.id); }));
@@ -1105,7 +1107,7 @@ function router(h) {
     const plats = (await db.all('SELECT DISTINCT platform FROM accounts WHERE platform IS NOT NULL ORDER BY 1')).map((x) => x.platform);
     return { defs: Object.assign({}, M.boardDefs(), { SAMPLE_FOR: SF }), byDay, logs, sample: await M.sample(null, req.user), announce: { keys: M.ANNOUNCE, audiences: M.AUDIENCES, platforms: plats, can: can(req.user, 'support', 'risk') } }; }));
   // The board's preview: the exact HTML the server sends (server/mail.js render), with sample values and any unsaved edits
-  r.post('/emails/preview', h(async (req) => { const M = require('./mail'); const key = String(req.body.key || ''); const C = await M.cfg(); const base = M.tplOf(C, key); if (!base) bad('Unknown email');
+  r.post('/emails/preview', h(async (req) => { need(req.user, 'support'); const M = require('./mail'); const key = String(req.body.key || ''); const C = await M.cfg(); const base = M.tplOf(C, key); if (!base) bad('Unknown email');
     const d0 = req.body.draft && typeof req.body.draft === 'object' ? req.body.draft : {}; const d = {}; ['n', 'w', 'fr', 'mk', 's', 'p', 'e', 'h', 'a', 'b', 'cta', 'n2'].forEach((k) => { if (d0[k] !== undefined) d[k] = d0[k]; });
     const e = Object.assign({}, base, d, { id: base.id, flow: base.flow }); const vars = Object.assign(await M.sample(key, req.user), { url: require('./auth').BASE() + '/app', unsub: '#', prefs: '#' });
     return { html: M.render(e, vars, C.brand) }; }));
@@ -1131,7 +1133,7 @@ function router(h) {
     await core.audit(req.user.id, 'email.announce', key, { audience: aud, platform: plat || undefined, n: list.length, settingsOff: off, subject, vars: v });
     setImmediate(() => M.announceSend(key, v, list).then((r2) => core.audit(req.user.id, 'email.announce.done', key, Object.assign({ audience: aud, n: list.length, subject }, r2)), (er) => console.error('announce', key, er.message)));
     return { n: list.length, off, subject }; }));
-  r.post('/emails/test', h(async (req) => { const M = require('./mail'); const key = String(req.body.key || ''); const C = await M.cfg(); const base = M.tplOf(C, key); if (!base) bad('Unknown email');
+  r.post('/emails/test', h(async (req) => { need(req.user, 'support'); const M = require('./mail'); const key = String(req.body.key || ''); const C = await M.cfg(); const base = M.tplOf(C, key); if (!base) bad('Unknown email');
     const d = req.body.draft && typeof req.body.draft === 'object' ? req.body.draft : {}; const e = Object.assign({}, base, d, { flow: base.flow });
     const vars = Object.assign(await M.sample(key, req.user), { url: require('./auth').BASE() + '/app' }); const f = (t) => String(t || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : ''));
     await M.deliverRaw({ to: req.user.email, subject: '[Test] ' + f(e.s), body: M.text(e, vars), html: M.render(e, vars, C.brand), template: 'test:' + key, from: M.DEFS.SENDERS[e.fr], uid: req.user.id }); await core.audit(req.user.id, 'email.test', key, {}); return { to: req.user.email }; }));
@@ -1241,7 +1243,7 @@ function router(h) {
   r.get('/health', h(async () => { const [errors, jobs, hooks, db1] = await Promise.all([db.all('SELECT * FROM error_log ORDER BY id DESC LIMIT 200'), db.all('SELECT * FROM jobs_log ORDER BY id DESC LIMIT 200'), db.all('SELECT * FROM webhook_log ORDER BY id DESC LIMIT 200'), db.one("SELECT pg_database_size(current_database())::bigint size, (SELECT count(*) FROM trades)::int trades")]);
     const RS = global.FS_REQSTAT || { hours: {}, routes: {} }; const all = [].concat(...Object.values(RS.hours).map((x) => x.ms)).sort((a, c) => a - c); const tot = Object.values(RS.hours).reduce((s2, x) => s2 + x.n, 0); const fail = Object.values(RS.hours).reduce((s2, x) => s2 + x.fail, 0);
     const hd = ((await db.one("SELECT v FROM kv WHERE k='store.health.days'")) || {}).v || {};
-    return { errors, jobs, hooks, db: db1, uptime: process.uptime(), memory: process.memoryUsage().rss, node: process.version, market: require('./sim').marketOpen(), p95: all.length ? all[Math.floor(all.length * 0.95)] : 0, failPct: tot ? fail / tot * 100 : 0, reqs: tot, hours: Object.fromEntries(Object.entries(RS.hours).map(([k, v]) => [k, { n: v.n, fail: v.fail, p50: v.ms.slice().sort((a, c) => a - c)[Math.floor(v.ms.length / 2)] || 0 }])), routes: RS.routes, days: hd, warnings: healthWarnings() }; }));
+    return { errors, jobs, hooks: hooks.map((x) => (/ignored$/.test(x.event || '') ? Object.assign({}, x, { ok: true, ignored: true }) : x)), db: db1, uptime: process.uptime(), memory: process.memoryUsage().rss, node: process.version, market: require('./sim').marketOpen(), p95: all.length ? all[Math.floor(all.length * 0.95)] : 0, failPct: tot ? fail / tot * 100 : 0, reqs: tot, hours: Object.fromEntries(Object.entries(RS.hours).map(([k, v]) => [k, { n: v.n, fail: v.fail, p50: v.ms.slice().sort((a, c) => a - c)[Math.floor(v.ms.length / 2)] || 0 }])), routes: RS.routes, days: hd, warnings: healthWarnings() }; }));
   // Rewards board numbers come from the whole ledger. A redemption is a ledger line of kind 'redeem' (ref: reward id | code, ticket or account).
   r.get('/rewards', h(async () => {
     const [red, byRw, month, refs, cv] = await Promise.all([
