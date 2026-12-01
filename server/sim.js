@@ -49,15 +49,16 @@ async function ingestTrade(c, a, t, day) {
   const cat = await core.catalog();
   // Money held for a payout that is not paid yet still counts as in the account for the max loss floor
   const held = (await c.one('SELECT COALESCE(sum(gross),0)::float n FROM payouts WHERE account_id=$1 AND status = ANY($2)', [a.id, core.OPEN_PAY])).n;
-  const { a: na, events } = R.applyTrade(cat, { ...a, held }, t);
+  const { a: na, events } = R.applyTrade(cat, { ...a, held }, t, { eodLoss: await eodLoss(c) });
   const over = events.find((e) => e.type === 'position');
   const swf = ((await c.one("SELECT v FROM kv WHERE k='store.risk.switches'")) || {}).v || {}; if (swf.freeze && na.phase === 'breached' && a.phase !== 'breached') { na.phase = a.phase; na.breached_at = null; na.breach_reason = null; na.halted_today = true; for (let i = events.length - 1; i >= 0; i--) if (events[i].type === 'breach') events.splice(i, 1); }
   await c.q('INSERT INTO trades(account_id,ts,day,instrument,side,qty,pnl,hold_min,tag,over_limit) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [a.id, t.ts, day, t.instrument, t.side, t.qty, t.pnl, t.hold_min, t.tag, over ? over.limit : null]);
   await c.q(`UPDATE accounts SET balance=$2, today_pnl=$3, halted_today=$4, phase=$5, breached_at=$6, breach_reason=$7, floor=$8, peak_eod=$9, scalp_profit=$10, cycle_scalp=$11, last_trade_at=$12,
     sim = CASE WHEN $13::jsonb IS NULL THEN sim ELSE jsonb_set(COALESCE(sim, '{}'::jsonb), '{dayOpen}', $13::jsonb) END WHERE id=$1`, [a.id, na.balance, na.today_pnl, na.halted_today, na.phase, na.breached_at || null, na.breach_reason || null, na.floor, na.peak_eod, na.scalp_profit || 0, na.cycle_scalp || 0, na.last_trade_at || new Date(), opening]);
   for (const e of events) {
-    if (e.type === 'breach') { { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [a.user_id]); require('./integrations').outHooks('breach', `${a.id} broke a rule`, { account: a.id, kind: a.kind, plan: a.plan, size: a.size, rule: String(e.msg || '').split(/[:.(]/)[0].trim() || 'Account rule', reason: String(e.msg || ''), balance: Number(na.balance), floor: Number(na.floor || a.floor), breachedAt: na.breached_at || new Date().toISOString(), user: wu ? { id: wu.tid, email: wu.email } : null }); }
-      require('./mail').t(a.kind === 'funded' ? 'fbreach' : 'breach', a.user_id, { account: a.id, size: core.kLabel(a.size), platform: a.platform, rule: (({ 'Max loss': 'Max Loss', 'Daily loss limit': 'Daily Loss Limit' })[String(e.msg || '').split(/[:.(]/)[0].trim()] || String(e.msg || '').split(/[:.(]/)[0].trim()) || 'Account rule', floor: '$' + Math.round(na.floor || a.floor).toLocaleString('en-US'), balance: '$' + Math.round(na.balance).toLocaleString('en-US'), time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', url: require('./auth').BASE() + '/app#account?acct=' + a.id }); await core.notify(c, a.user_id, `${a.id} breached`, e.msg + (a.kind === 'funded' ? '. Funded accounts cannot be reset. The account is closed.' : a.comp ? '. The account is closed.' : '. You can reset it from the account page.'), 'account?acct=' + a.id); if (a.kind === 'funded') require('./integrations').alert('breach', `:red_circle: Funded account ${a.id} breached`); }
+    if (e.type === 'breach') await onBreach(c, a, na, e);
+    // Close at End of Day: below the floor during the day, told once a day; the rollover decides
+    if (e.type === 'below' && await c.one('INSERT INTO auto_sent(key) VALUES($1) ON CONFLICT DO NOTHING RETURNING key', ['below:' + a.id + ':' + day])) await core.notify(c, a.user_id, `${a.id} is below its max loss floor`, e.msg, 'account?acct=' + a.id);
     if (e.type === 'dll') await core.notify(c, a.user_id, `Daily loss limit reached on ${a.id}`, e.msg, 'account?acct=' + a.id);
     // A trade above the max position size: kept on the trade (trades.over_limit), in the audit log for Risk, and the trader is told once a day
     if (e.type === 'position') { await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['rule.position', a.id, { qty: e.qty, limit: e.limit, day, instrument: t.instrument }]);
@@ -80,16 +81,25 @@ async function ingestTrade(c, a, t, day) {
   return na;
 }
 
+// What a breach sets off: outgoing webhooks, the breach email, the trader's bell and (funded) the team alert. a: the account before it
+// broke the rule, na: after. Used for a breach on a trade (ingestTrade) and one decided at the rollover (closeAccountDay, Close at End of Day).
+async function onBreach(c, a, na, e) { { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [a.user_id]); require('./integrations').outHooks('breach', `${a.id} broke a rule`, { account: a.id, kind: a.kind, plan: a.plan, size: a.size, rule: String(e.msg || '').split(/[:.(]/)[0].trim() || 'Account rule', reason: String(e.msg || ''), balance: Number(na.balance), floor: Number(na.floor || a.floor), breachedAt: na.breached_at || new Date().toISOString(), user: wu ? { id: wu.tid, email: wu.email } : null }); }
+  require('./mail').t(a.kind === 'funded' ? 'fbreach' : 'breach', a.user_id, { account: a.id, size: core.kLabel(a.size), platform: a.platform, rule: (({ 'Max loss': 'Max Loss', 'Daily loss limit': 'Daily Loss Limit' })[String(e.msg || '').split(/[:.(]/)[0].trim()] || String(e.msg || '').split(/[:.(]/)[0].trim()) || 'Account rule', floor: '$' + Math.round(na.floor || a.floor).toLocaleString('en-US'), balance: '$' + Math.round(na.balance).toLocaleString('en-US'), time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', url: require('./auth').BASE() + '/app#account?acct=' + a.id }); await core.notify(c, a.user_id, `${a.id} breached`, e.msg + (a.kind === 'funded' ? '. Funded accounts cannot be reset. The account is closed.' : a.comp ? '. The account is closed.' : '. You can reset it from the account page.'), 'account?acct=' + a.id); if (a.kind === 'funded') require('./integrations').alert('breach', `:red_circle: Funded account ${a.id} breached`); }
+// Risk > Settings > When a Rule Is Broken: 'eod' closes accounts on the max loss floor at the rollover instead of on the trade
+async function eodLoss(c) { return (((await (c || db).one("SELECT v FROM kv WHERE k='store.risk.settings'")) || {}).v || {}).closeWhen === 'eod'; }
+
 async function closeAccountDay(c, a, dayIso) {
   const cat = await core.catalog();
   const n = (await c.one('SELECT count(*)::int n FROM trades WHERE account_id=$1 AND day=$2', [a.id, dayIso])).n;
   const held = (await c.one('SELECT COALESCE(sum(gross),0)::float n FROM payouts WHERE account_id=$1 AND status = ANY($2)', [a.id, core.OPEN_PAY])).n;
-  const { a: na, day, events } = R.closeDay(cat, { ...a, held }, dayIso, n);
+  // the Freeze switch (Risk > Platform Health) stops breaches, so the end-of-day floor check waits too
+  const frozen = !!(((await c.one("SELECT v FROM kv WHERE k='store.risk.switches'")) || {}).v || {}).freeze;
+  const { a: na, day, events } = R.closeDay(cat, { ...a, held }, dayIso, n, { eodLoss: !frozen && await eodLoss(c) });
   if (n > 0) await c.q(`INSERT INTO days(account_id,day,pnl,n_trades,eod_balance,floor,closed) VALUES($1,$2,$3,$4,$5,$6,true)
     ON CONFLICT (account_id,day) DO UPDATE SET pnl=$3,n_trades=$4,eod_balance=$5,floor=$6,closed=true`, [a.id, dayIso, day.pnl, n, day.eod_balance, day.floor]);
-  await c.q(`UPDATE accounts SET days_traded=$2,best_day=$3,peak_eod=$4,floor=$5,cycle_win_days=$6,cycle_best=$7,phase=$8,passed_at=$9,steps=$10,today_pnl=0,halted_today=false WHERE id=$1`,
-    [a.id, na.days_traded, na.best_day, na.peak_eod, na.floor, na.cycle_win_days || 0, na.cycle_best || 0, na.phase, na.passed_at || null, JSON.stringify(na.steps || {})]);
-  for (const e of events) if (e.type === 'pass') await afterPass(c, cat, a, na);
+  await c.q(`UPDATE accounts SET days_traded=$2,best_day=$3,peak_eod=$4,floor=$5,cycle_win_days=$6,cycle_best=$7,phase=$8,passed_at=$9,steps=$10,today_pnl=0,halted_today=false,breached_at=COALESCE($11,breached_at),breach_reason=COALESCE($12,breach_reason) WHERE id=$1`,
+    [a.id, na.days_traded, na.best_day, na.peak_eod, na.floor, na.cycle_win_days || 0, na.cycle_best || 0, na.phase, na.passed_at || null, JSON.stringify(na.steps || {}), na.phase === 'breached' && a.phase !== 'breached' ? na.breached_at : null, na.phase === 'breached' && a.phase !== 'breached' ? na.breach_reason : null]);
+  for (const e of events) { if (e.type === 'pass') await afterPass(c, cat, a, na); if (e.type === 'breach') await onBreach(c, a, na, e); }
   return { ...na, today_pnl: 0, halted_today: false };
 }
 // Everything that follows an evaluation passing: the trader's notification, 500 credits, the Passed and Agreement emails, and the

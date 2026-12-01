@@ -1,41 +1,126 @@
 // Risk detectors. Scans trades, sessions, payout methods, identities and payouts, and keeps alerts in kv store.risk.alerts.
 // Each alert has a stable key so a re-scan updates it instead of making a new one; status set by staff is kept.
+// A detection rule's "What It Does" (act) is carried out once, when the scan raises a NEW alert (act() below):
+//   hold  - the trader's payouts waiting for review go on Risk hold, and new approvals for them are refused until the alert is decided
+//   pause - new trades are paused on the alert's accounts
+//   close - never closes anything on its own (the owner has not approved automatic closes): hold + pause, and the alert is raised
+//           as High with "Recommended: Close the Account" for staff to decide
+// What the scan did is kept in kv risk.auto (by alert key, not reachable through the board store) and undone when staff decide the
+// alert (release), except anything staff held or paused themselves. Mock and demo traders are never acted on.
 const db = require('./db');
 
 const DEF = {
-  hedge: { on: true, th: [5, 3], sev: 'high', act: 'hold' }, copy: { on: true, th: [3, 10], sev: 'high', act: 'hold' }, group: { on: true, th: [3, 5], sev: 'high', act: 'alert' },
-  share: { on: true, th: [2], sev: 'medium', act: 'alert' }, payment: { on: true, th: [2], sev: 'high', act: 'hold' }, hft: { on: true, th: [1, 60], sev: 'medium', act: 'alert' },
-  news: { on: true, th: [2], sev: 'medium', act: 'alert' }, contracts: { on: true, th: [0], sev: 'high', act: 'close' }, martingale: { on: true, th: [3], sev: 'medium', act: 'alert' },
-  allin: { on: true, th: [80], sev: 'low', act: 'alert' }, consistency: { on: true, th: [40], sev: 'low', act: 'hold' }, vpn: { on: true, th: [1], sev: 'medium', act: 'alert' },
-  multi: { on: true, th: [5, 3], sev: 'high', act: 'hold' }, weekend: { on: true, th: [0], sev: 'medium', act: 'close' }, chargeback: { on: true, th: [3], sev: 'medium', act: 'alert' }, payoutpat: { on: false, th: [70], sev: 'medium', act: 'hold' },
+  hedge: { on: true, th: [5, 3], sev: 'high', act: 'alert' }, copy: { on: true, th: [3, 10], sev: 'high', act: 'alert' }, group: { on: true, th: [3, 5], sev: 'high', act: 'alert' },
+  share: { on: true, th: [2], sev: 'medium', act: 'alert' }, payment: { on: true, th: [2], sev: 'high', act: 'alert' }, hft: { on: true, th: [1, 60], sev: 'medium', act: 'alert' },
+  news: { on: true, th: [2], sev: 'medium', act: 'alert' }, contracts: { on: true, th: [0], sev: 'high', act: 'alert' }, martingale: { on: true, th: [3], sev: 'medium', act: 'alert' },
+  allin: { on: true, th: [80], sev: 'low', act: 'alert' }, consistency: { on: true, th: [40], sev: 'low', act: 'alert' }, vpn: { on: true, th: [1], sev: 'medium', act: 'alert' },
+  multi: { on: true, th: [5, 3], sev: 'high', act: 'alert' }, weekend: { on: true, th: [0], sev: 'medium', act: 'alert' }, chargeback: { on: true, th: [3], sev: 'medium', act: 'alert' }, payoutpat: { on: false, th: [70], sev: 'medium', act: 'alert' },
   review: { on: true, th: [0], sev: 'high', act: 'alert' }
 };
+// Every rule is Alert Only until staff choose otherwise (the owner has not decided which rules act on their own). OLD_ACT: the
+// defaults before that, used once by actReset to tell a default the board saved from a choice staff made.
+const OLD_ACT = { hedge: 'hold', copy: 'hold', payment: 'hold', contracts: 'close', consistency: 'hold', multi: 'hold', weekend: 'close', payoutpat: 'hold' };
+// Rule versions: when a detector's logic is corrected, its older alerts that no longer fire are closed with "Closed: rule corrected"
+// (weekend 2: overnight means across the daily close in New York time, weekend across the Friday close; consistency 2: the plan's
+// own rule on the payout cycle; news 2: orders opened inside the plan's news window around releases on the Settings list)
+const RV = { weekend: 2, consistency: 2, news: 2 };
+// Risk > Settings defaults (the board shows the same ones)
+const SET0 = { closeWhen: 'instant', slack: true, email: true, sla: '24', newsList: 'CPI, NFP, FOMC, EIA Crude, GDP, PCE' };
+const OPEN_ST = ['new', 'investigating', 'second'];
+const OPEN_PHASES = ['active', 'review', 'passed'];
+const ACTOR = 'Risk Scan';
 const kv = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v;
 const put = (k, v) => db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [k, JSON.stringify(v)]);
+const settings = async () => Object.assign({}, SET0, (await kv('store.risk.settings')) || {});
 const ET = (d) => new Date(new Date(d).toLocaleString('en-US', { timeZone: 'America/New_York' }));
 const tET = (d) => new Date(d).toLocaleTimeString('en-US', { hour12: false, timeZone: 'America/New_York' });
+const dET = (d) => new Date(d).toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 const money = (v) => (v < 0 ? '−' : '+') + '$' + Math.abs(Math.round(v)).toLocaleString('en-US');
 const short = (u) => `${u.first} ${(u.last || '').charAt(0)}.`;
+// Mock and demo traders (server/mock.js, seed.js): detected like anyone, never acted on
+const isTest = (u) => !u || (u.settings && (u.settings.mock === true || u.settings.demo === true)) || /\.fundedsky\.test$/i.test(String(u.email || ''));
+
+// New York wall-clock parts of an instant, and the instant of a New York wall-clock time (daylight saving included)
+const EFMT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short' });
+const etParts = (t) => { const p = {}; EFMT.formatToParts(new Date(t)).forEach((x) => { p[x.type] = x.value; }); return { y: +p.year, mo: +p.month - 1, d: +p.day, h: +p.hour % 24, mi: +p.minute, wd: p.weekday }; };
+function etInstant(y, mo, d, h, mi) {
+  const want = Date.UTC(y, mo, d, h, mi); let t = want;
+  for (let i = 0; i < 3; i++) { const p = etParts(t); const diff = want - Date.UTC(p.y, p.mo, p.d, p.h, p.mi); if (!diff) break; t += diff; }
+  return t;
+}
+// The daily closes (closeAt, New York time, Monday to Friday) a position open from start to end was held across: [{ at, wd, day }].
+// Closing during the close minute itself (16:55:xx) counts as flat at the close; grace adds minutes after it (detector threshold).
+function closesCrossed(start, end, closeAt, grace) {
+  const [ch, cm] = String(closeAt || '16:55').split(':').map(Number); const s = +new Date(start), e = +new Date(end); const out = [];
+  if (!(e > s)) return out;
+  const p0 = etParts(s), p1 = etParts(e); let day = Date.UTC(p0.y, p0.mo, p0.d); const last = Date.UTC(p1.y, p1.mo, p1.d);
+  for (let i = 0; day <= last && i < 400; i++, day += 864e5) {
+    const dd = new Date(day); const wd = dd.getUTCDay(); if (wd === 0 || wd === 6) continue;
+    const at = etInstant(dd.getUTCFullYear(), dd.getUTCMonth(), dd.getUTCDate(), ch, cm || 0);
+    if (s < at && e >= at + 60000 * (1 + (Number(grace) || 0))) out.push({ at, wd, day });
+  }
+  return out;
+}
+// Held across the Friday close into the weekend: a Friday close was crossed and the position was still open after that Friday
+function overWeekend(crossed, end) { const p1 = etParts(end); const endDay = Date.UTC(p1.y, p1.mo, p1.d); return crossed.some((c) => c.wd === 5 && endDay > c.day); }
+// News releases that count for the News Window detector: those named on Risk > Settings > High-Impact News (common short names
+// match their calendar names); with the list empty, every release marked High in the News Calendar
+const NEWS_ALIAS = { nfp: /non-?farm|payrolls|employment situation/i, 'eia crude': /crude/i, cpi: /\bCPI\b|consumer price/i, ppi: /\bPPI\b|producer price/i, fomc: /\bFOMC\b|fed(eral)? (funds|rate|interest)/i };
+function newsCounts(name, impact, list) {
+  if (!list.length) return /high/i.test(impact || '');
+  return list.some((w) => { const al = NEWS_ALIAS[w.toLowerCase()]; return (al && al.test(name)) || new RegExp('(^|\\W)' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|\\W)', 'i').test(name); });
+}
+
+// One time (kv risk.act_reset): the board saves every rule's settings whenever one rule is changed, so the old defaults (hold,
+// close) were stored for rules nobody chose an action for. A stored action other than Alert Only is kept only when the audit log
+// shows staff picking it for that rule (the What It Does list, or a Thresholds save that changed it from the old default);
+// everything else goes back to Alert Only.
+const LABEL = { alert: ['Alert Only'], hold: ['Hold Payouts'], pause: ['Pause Trading'], close: ['Close the Account', 'Recommend Closing (Holds and Pauses Until Staff Decide)'] };
+const NAMES = { weekend: ['Held Over the Weekend', 'Held Past the Close or Over the Weekend'] };
+async function actReset() {
+  if (!(await db.one("INSERT INTO kv(k,v) VALUES('risk.act_reset', jsonb_build_object('at', now())) ON CONFLICT (k) DO NOTHING RETURNING k"))) return null;
+  const stored = await kv('store.risk.detectors'); const reset = [], kept = [];
+  if (stored && typeof stored === 'object') {
+    const rows = await db.all("SELECT target FROM audit WHERE action='ui.risk.detection_rule_changed' ORDER BY id");
+    const chosen = {};
+    for (const { target } of rows) { const parts = String(target || '').split(' · '); const name = parts[0]; const lab = parts[parts.length - 1];
+      const id = Object.keys(DEF).find((k) => (NAMES[k] || [NAME[k]]).includes(name)); const act = Object.keys(LABEL).find((k) => LABEL[k].includes(lab)); if (!id || !act) continue;
+      // the What It Does list (Name · Label) is always a choice; a Thresholds save (Name · old → new · Label) only when it differs from the old default
+      if (parts.length === 2 || act !== (OLD_ACT[id] || 'alert')) chosen[id] = act; else if (chosen[id] === undefined) chosen[id] = null; }
+    const next = Object.assign({}, stored);
+    Object.keys(next).forEach((id) => { const c = next[id]; if (!c || typeof c !== 'object' || !c.act || c.act === 'alert') return;
+      if (chosen[id] && chosen[id] === c.act) kept.push(id); else { next[id] = Object.assign({}, c, { act: 'alert' }); reset.push(id); } });
+    if (reset.length) await put('store.risk.detectors', next);
+  }
+  await put('risk.act_reset', { at: new Date().toISOString(), reset, kept });
+  await require('./core').audit(null, 'risk.act_reset', reset.join(',') || 'none', { actor: ACTOR, reset, kept, note: 'Rules without a staff choice set to Alert Only' });
+  return { reset, kept };
+}
 
 async function scan() {
+  await actReset();
   const cfg = Object.assign({}, DEF, (await kv('store.risk.detectors')) || {});
   Object.keys(DEF).forEach((k) => { cfg[k] = Object.assign({}, DEF[k], cfg[k] || {}); });
+  const SET = await settings();
   const since = new Date(Date.now() - 7 * 864e5);
-  const [trades, accts, users, sess, methods, payouts, orders, content] = await Promise.all([
+  const [trades, accts, users, sess, methods, payouts, orders, content, heldRows] = await Promise.all([
     db.all('SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min, a.user_id, a.size, a.plan, a.kind FROM trades t JOIN accounts a ON a.id=t.account_id WHERE t.ts > $1 ORDER BY t.ts', [since]),
-    db.all('SELECT id, user_id, plan, size, kind, phase, start_bal::float start_bal, balance::float balance, funded_at, created_at, payout_count, rs, ovr FROM accounts'),
-    db.all("SELECT id, first, last, email, country, kyc, role FROM users WHERE role='trader'"),
+    db.all('SELECT id, user_id, plan, size, kind, phase, start_bal::float start_bal, balance::float balance, funded_at, created_at, payout_count, rs, ovr, perks, addons, cycle_best::float cycle_best, cycle_profit_start::float cycle_profit_start, last_payout_at FROM accounts'),
+    db.all("SELECT id, first, last, email, country, kyc, role, settings FROM users WHERE role='trader'"),
     db.all("SELECT s.user_id, s.ip, s.ua, s.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role='trader'"),
     db.all('SELECT user_id, label, dest_hash FROM payout_methods'),
     db.all("SELECT p.code, p.user_id, p.account_id, p.amount::float amount, p.requested_at, p.status FROM payouts p WHERE p.status IN ('requested','approved')"),
     db.all("SELECT user_id, status, created_at FROM orders WHERE created_at > now() - interval '30 days'"),
-    db.all("SELECT k, v FROM kv WHERE k IN ('content.news')")
+    db.all("SELECT k, v FROM kv WHERE k IN ('content.news')"),
+    db.all("SELECT account_id, COALESCE(sum(gross),0)::float n FROM payouts WHERE status IN ('requested','approved','failed') GROUP BY 1")
   ]);
   const U = Object.fromEntries(users.map((u) => [u.id, u])); const A = Object.fromEntries(accts.map((a) => [a.id, a]));
+  const HELD = Object.fromEntries(heldRows.map((r) => [r.account_id, r.n]));
   const cat = await require('./core').catalog();
   const rules = (a) => { try { return require('./rules').rulesFor(cat, a); } catch (e) { return {}; } };
   const out = [];
-  const add = (key, type, accIds, uids, sum, ev, rec, when) => { if (!cfg[type] || cfg[type].on === false) return; out.push({ key, type, sev: cfg[type].sev, accts: [...new Set(accIds)], uids: [...new Set(uids)], traders: [...new Set(uids)].map((i) => (U[i] ? short(U[i]) : '?')), sum, ev, rec, when: when || new Date().toISOString() }); };
+  // A rule set to close never closes on its own: the alert is High and recommends closing for staff to decide
+  const add = (key, type, accIds, uids, sum, ev, rec, when) => { if (!cfg[type] || cfg[type].on === false) return; const cl = cfg[type].act === 'close'; out.push({ key, type, sev: cl ? 'high' : cfg[type].sev, accts: [...new Set(accIds)], uids: [...new Set(uids)], traders: [...new Set(uids)].map((i) => (U[i] ? short(U[i]) : '?')), sum, ev, rec: cl ? 'Recommended: Close the Account. Needs staff confirmation. ' + rec : rec, when: when || new Date().toISOString() }); };
 
   // copy trading: different traders, same instrument and side within N seconds
   { const N = cfg.copy.th[0] * 1000, min = cfg.copy.th[1]; const pair = {};
@@ -61,25 +146,31 @@ async function scan() {
       // doubling after losses
       let run = 0, best = 0, seq = []; for (let i = 1; i < ts.length; i++) { if (ts[i - 1].pnl < 0 && ts[i].qty >= ts[i - 1].qty * 2) { run++; seq.push(ts[i - 1], ts[i]); best = Math.max(best, run); } else { run = 0; } }
       if (best >= cfg.martingale.th[0]) add('martingale:' + id, 'martingale', [id], [a.user_id], `Position size doubled after a loss ${best} times in a row.`, { h: ['Trade', 'Size', 'Result'], rows: seq.slice(-8).map((t, i) => [String(i + 1), `${t.qty} ${t.instrument}`, money(t.pnl)]) }, 'Within the rules unless it breaks a limit. Watch the account.'); }); }
-  // news windows
-  { const news = ((content.find((c) => c.k === 'content.news') || {}).v || require('./content').seed.news || []).filter((n) => /high/i.test(n[3]) && /\d/.test(n[1])); const yr = new Date().getFullYear(); const W = cfg.news.th[0] * 60000;
+  // news windows: an order opened (the trade's close time less its hold) within the account's own news window (rules.js news.win,
+  // set on each plan) of a release on the Settings list. Accounts whose plan allows news trading are skipped.
+  { const list = String(SET.newsList == null ? SET0.newsList : SET.newsList).split(',').map((s) => s.trim()).filter(Boolean);
+    const news = ((content.find((c) => c.k === 'content.news') || {}).v || require('./content').seed.news || []).filter((n) => /\d/.test(n[1]) && newsCounts(String(n[2] || ''), n[3], list)); const yr = new Date().getFullYear();
     const etDate = (str) => { const d = new Date(str + ' UTC'); if (isNaN(d)) return null; const off = ET(d).getTime() - new Date(d.toLocaleString('en-US', { timeZone: 'UTC' })).getTime(); return new Date(d.getTime() - off); };
     const evs = news.map((n) => { const at = etDate(`${String(n[0]).replace(/^\w+\s/, '')} ${yr} ${n[1]}`); return at ? { at, n: n[2] } : null; }).filter(Boolean);
-    const hits = {}; trades.forEach((t) => { const a = A[t.account_id]; const r = a ? rules(a) : {}; if (a && r.kind && !r.news) return; const w = r.news && r.news.win ? r.news.win * 60000 : W; const e = evs.find((x) => Math.abs(new Date(t.ts) - x.at) <= w); if (e) (hits[t.account_id] = hits[t.account_id] || []).push([t, e]); });
-    Object.entries(hits).forEach(([id, v]) => add('news:' + id + ':' + v[0][1].n, 'news', [id], [v[0][0].user_id], `${v.length} trades within ${cfg.news.th[0]} minutes of ${v[0][1].n}.`, { h: ['Time ET', 'Event', 'Trade'], rows: v.slice(0, 8).map(([t, e]) => [tET(t.ts), e.n, `${t.side} ${t.qty} ${t.instrument}`]) }, 'Check the news rule for this plan. Stops that fill on their own are allowed.', v[0][0].ts)); }
-  // positions held past the daily close or over the weekend, when the account's rules say flat by the close
-  { const hm = (d) => { const x = ET(d); return x.getHours() * 60 + x.getMinutes(); };
-    const hold = {}, wk = {}; trades.forEach((t) => { const a = A[t.account_id]; if (!a) return; const r = rules(a); if (!r.kind) return; const close = String(r.closeAt || '16:55').split(':').map(Number); const cm = close[0] * 60 + close[1];
-      const end = new Date(t.ts), start = new Date(end - (Number(t.hold_min) || 0) * 60000); const s0 = ET(start), e0 = ET(end);
-      const crossed = s0.toDateString() !== e0.toDateString() ? true : (hm(start) < cm && hm(end) > cm);
-      const weekend = s0.getDay() === 5 && (e0.getDay() !== 5 || hm(end) > cm) || [6, 0].includes(e0.getDay()) && e0.getDay() !== s0.getDay();
-      if (weekend && r.weekend === false) (wk[t.account_id] = wk[t.account_id] || []).push(t); else if (crossed && r.overnight === false) (hold[t.account_id] = hold[t.account_id] || []).push(t); });
-    Object.entries(hold).forEach(([id, v]) => add('overnight:' + id, 'weekend', [id], [A[id].user_id], `${v.length} trade${v.length > 1 ? 's' : ''} held past the ${rules(A[id]).closeAt || '16:55'} ET close.`, { h: ['Closed ET', 'Trade', 'Held'], rows: v.slice(0, 8).map((t) => [tET(t.ts), `${t.side} ${t.qty} ${t.instrument}`, `${t.hold_min} min`]) }, 'Positions must be flat by the daily close on this plan.'));
-    Object.entries(wk).forEach(([id, v]) => add('weekend:' + id, 'weekend', [id], [A[id].user_id], `${v.length} trade${v.length > 1 ? 's' : ''} held over the weekend.`, { h: ['Closed ET', 'Trade', 'Held'], rows: v.slice(0, 8).map((t) => [tET(t.ts), `${t.side} ${t.qty} ${t.instrument}`, `${t.hold_min} min`]) }, 'Positions must be flat before the weekend on this plan.')); }
-  // one day carries the profit (funded)
-  { const days = await db.all("SELECT d.account_id, d.day, d.pnl::float pnl FROM days d JOIN accounts a ON a.id=d.account_id WHERE a.kind='funded' AND a.phase IN ('active','review')");
+    const hits = {}, winOf = {}; trades.forEach((t) => { const a = A[t.account_id]; const r = a ? rules(a) : {}; if (a && r.kind && !r.news) return; const wm = r.news && r.news.win ? r.news.win : cfg.news.th[0]; const w = wm * 60000; const opened = new Date(t.ts) - (Number(t.hold_min) || 0) * 60000; const e = evs.find((x) => Math.abs(opened - x.at) <= w); if (e) { (hits[t.account_id] = hits[t.account_id] || []).push([t, e, opened]); winOf[t.account_id] = wm; } });
+    Object.entries(hits).forEach(([id, v]) => add('news:' + id + ':' + v[0][1].n, 'news', [id], [v[0][0].user_id], `${v.length} order${v.length === 1 ? '' : 's'} opened within ${winOf[id]} minute${winOf[id] === 1 ? '' : 's'} of ${v[0][1].n}, inside this plan's news window.`, { h: ['Opened ET', 'Event', 'Trade'], rows: v.slice(0, 8).map(([t, e, op]) => [tET(op), e.n, `${t.side} ${t.qty} ${t.instrument}`]) }, 'Check the news rule for this plan. Stops that fill on their own are allowed.', v[0][0].ts)); }
+  // positions held across the daily close (overnight) or across the Friday close into the weekend, when the account's rules say flat
+  // by the close. Times are New York time; a position opened and closed between two closes (even past midnight) is not overnight.
+  { const hold = {}, wk = {}; trades.forEach((t) => { const a = A[t.account_id]; if (!a) return; const r = rules(a); if (!r.kind || (r.overnight !== false && r.weekend !== false)) return;
+      const end = new Date(t.ts), start = new Date(end - (Number(t.hold_min) || 0) * 60000); const crossed = closesCrossed(start, end, r.closeAt, cfg.weekend.th[0]); if (!crossed.length) return;
+      if (r.weekend === false && overWeekend(crossed, end)) (wk[t.account_id] = wk[t.account_id] || []).push([t, start]); else if (r.overnight === false) (hold[t.account_id] = hold[t.account_id] || []).push([t, start]); });
+    const rows = (v) => v.slice(0, 8).map(([t, s]) => [dET(s), dET(t.ts), `${t.side} ${t.qty} ${t.instrument}`, `${t.hold_min} min`]);
+    Object.entries(hold).forEach(([id, v]) => add('overnight:' + id, 'weekend', [id], [A[id].user_id], `${v.length} trade${v.length > 1 ? 's' : ''} held past the ${rules(A[id]).closeAt || '16:55'} ET daily close.`, { h: ['Opened ET', 'Closed ET', 'Trade', 'Held'], rows: rows(v) }, 'Positions must be flat by the daily close on this plan.', v[v.length - 1][0].ts));
+    Object.entries(wk).forEach(([id, v]) => add('weekend:' + id, 'weekend', [id], [A[id].user_id], `${v.length} trade${v.length > 1 ? 's' : ''} held across the Friday ${rules(A[id]).closeAt || '16:55'} ET close into the weekend.`, { h: ['Opened ET', 'Closed ET', 'Trade', 'Held'], rows: rows(v) }, 'Positions must be flat before the weekend on this plan.', v[v.length - 1][0].ts)); }
+  // one day carries the profit: only on funded accounts whose plan has a consistency rule for payouts (not switched off by a card perk
+  // or override, not on Daily Payouts), measured as the payout quote does it (rules.payoutQuote): the cycle's best day against the
+  // cycle's profit (money held for open payouts counted back in), over the plan's limit and the detector's own share
+  { const days = await db.all("SELECT d.account_id, d.day, d.pnl::float pnl FROM days d JOIN accounts a ON a.id=d.account_id WHERE a.kind='funded' AND a.phase IN ('active','review') AND d.day > COALESCE((a.last_payout_at AT TIME ZONE 'America/New_York')::date, '1900-01-01'::date) ORDER BY d.day");
     const by = {}; days.forEach((d) => { (by[d.account_id] = by[d.account_id] || []).push(d); });
-    Object.entries(by).forEach(([id, ds]) => { const pos = ds.filter((d) => d.pnl > 0); const tot = pos.reduce((s, d) => s + d.pnl, 0); if (tot <= 0) return; const b = pos.sort((x, y) => y.pnl - x.pnl)[0]; const sh = b.pnl / tot * 100; if (sh > cfg.consistency.th[0] && pos.length >= 2 && A[id]) add('consistency:' + id, 'consistency', [id], [A[id].user_id], `Best day is ${Math.round(sh)}% of all profit on this funded account.`, { h: ['Day', 'Profit', 'Share'], rows: pos.slice(0, 5).map((d) => [String(d.day).slice(0, 10), money(d.pnl), Math.round(d.pnl / tot * 100) + '%']) }, 'The consistency rule holds payouts until other days catch up.'); }); }
+    Object.entries(by).forEach(([id, ds]) => { const a = A[id]; if (!a) return; const r = rules(a); if (r.kind !== 'funded' || r.consOff || !(r.consistency > 0 && r.consistency < 100) || (a.addons || []).includes('daily')) return;
+      const cp = a.balance + (HELD[id] || 0) - (a.cycle_profit_start || a.start_bal); const best = a.cycle_best || 0; if (!(cp > 0 && best > 0)) return;
+      const pos = ds.filter((d) => d.pnl > 0); const sh = best / cp * 100; const lim = Math.max(r.consistency, Number(cfg.consistency.th[0]) || 0);
+      if (sh > lim && pos.length >= 2) add('consistency:' + id, 'consistency', [id], [a.user_id], `Best day is ${Math.round(sh)}% of this payout cycle's profit on a funded account. The plan allows ${r.consistency}%.`, { h: ['Day', 'Profit', 'Share of Cycle'], rows: pos.sort((x, y) => y.pnl - x.pnl).slice(0, 5).map((d) => [String(d.day).slice(0, 10), money(d.pnl), Math.round(d.pnl / cp * 100) + '%']) }, 'The consistency rule keeps payouts back until other days catch up. Check what made the big day.'); }); }
   // country mismatch
   users.forEach((u) => { if (u.kyc && u.kyc.country && u.country && u.kyc.country !== u.country) add('vpn:' + u.id, 'vpn', accts.filter((a) => a.user_id === u.id && ['active', 'passed', 'review'].includes(a.phase)).map((a) => a.id), [u.id], `Signed up from ${u.country}, identity document from ${u.kyc.country}.`, { h: ['Signal', 'Country'], rows: [['Sign-up', u.country], ['Identity document', u.kyc.country]] }, 'Ask where they live and trade from.'); });
   // one person over the account limit
@@ -98,17 +189,163 @@ async function scan() {
 
   // merge with stored alerts, keep staff decisions
   const old = (await kv('store.risk.alerts')) || []; const byKey = Object.fromEntries(old.map((a) => [a.key, a])); let n = old.reduce((m, a) => Math.max(m, +String(a.id).replace(/\D/g, '') || 0), 1000);
-  const merged = out.map((x) => { const o = byKey[x.key]; if (o) return Object.assign({}, o, { sum: x.sum, ev: x.ev, accts: x.accts, uids: x.uids, traders: x.traders, sev: x.sev, last: x.when }); n++; return Object.assign(x, { id: 'RK-' + n, st: 'new', ag: null, first: x.when, last: x.when }); });
-  old.filter((a) => !out.some((x) => x.key === a.key)).forEach((a) => merged.push(Object.assign({}, a, { gone: true })));
+  const nowIso = new Date().toISOString();
+  const merged = out.map((x) => { const o = byKey[x.key]; if (o) return Object.assign({}, o, { sum: x.sum, ev: x.ev, rec: x.rec, accts: x.accts, uids: x.uids, traders: x.traders, sev: x.sev, last: x.when, gone: undefined }, RV[x.type] ? { rv: RV[x.type] } : {}); n++; return Object.assign(x, { id: 'RK-' + n, st: 'new', ag: null, first: x.when, last: x.when, raised: nowIso }, RV[x.type] ? { rv: RV[x.type] } : {}); });
+  // A corrected rule: its older alerts that no longer fire and that nobody has decided are closed with a note
+  const corrected = [];
+  old.filter((a) => !out.some((x) => x.key === a.key)).forEach((a) => { const fix = RV[a.type] && (a.rv || 1) < RV[a.type] && ['new', 'investigating'].includes(a.st);
+    if (fix) corrected.push(a.id);
+    merged.push(Object.assign({}, a, { gone: true }, fix ? { st: 'dismissed', rv: RV[a.type], closed: { by: ACTOR, at: nowIso, note: 'Closed: rule corrected' } } : {})); });
   merged.sort((a, b) => String(b.first).localeCompare(String(a.first)));
   // Alerts still firing and alerts a person has decided are always kept; only alerts that cleared on their own without anyone
   // looking are trimmed (newest 300 kept). A hard cap of 5,000 protects the stored list.
+  // What the rule says to do, for alerts raised just now (each alert is acted on once; see act). The alert keeps a short note of it.
+  const fresh = merged.filter((a) => a.st === 'new' && !byKey[a.key]);
+  let acted = 0; for (const a of fresh) { const what = (cfg[a.type] || {}).act; if (['hold', 'pause', 'close'].includes(what)) { try { const r = await act(a, what, U); if (r) { acted++; a.auto = { act: what, held: r.held, paused: r.paused, at: r.at }; } } catch (e) { console.error('risk act', a.id, e.message); } } }
   const kept = merged.filter((a) => !a.gone || a.st !== 'new').concat(merged.filter((a) => a.gone && a.st === 'new').slice(0, 300));
   kept.sort((a, b) => String(b.first).localeCompare(String(a.first)));
   await put('store.risk.alerts', kept.slice(0, 5000));
-  const fresh = merged.filter((a) => a.st === 'new' && !byKey[a.key]); if (fresh.length) require('./integrations').alert('breach', `:mag: ${fresh.length} new risk ${fresh.length === 1 ? 'alert' : 'alerts'}: ${fresh.slice(0, 3).map((a) => a.type).join(', ')}`);
-  return { alerts: merged.length, fresh: fresh.length };
+  if (corrected.length) { await require('./core').audit(null, 'risk.alerts_corrected', String(corrected.length), { actor: ACTOR, note: 'Closed: rule corrected', ids: corrected.slice(0, 200), count: corrected.length });
+    for (const a of old.filter((x) => corrected.includes(x.id))) await release(a.key, ACTOR, 'Closed: rule corrected'); }
+  // High alerts go to the Slack connection (Settings > Integrations) when Risk > Settings > High Alerts to Slack is on
+  const high = fresh.filter((a) => a.sev === 'high'); if (high.length && SET.slack !== false) require('./integrations').alert('risk', `:mag: ${high.length} new high risk ${high.length === 1 ? 'alert' : 'alerts'}: ${high.slice(0, 3).map((a) => `${a.id} ${a.type}`).join(', ')}`);
+  await pruneAuto();
+  return { alerts: merged.length, fresh: fresh.length, acted, corrected: corrected.length };
 }
+
+// ---- What the scan does on its own, and undoing it ----
+// kv risk.auto: { [alert key]: { key, ids, type, act, at, uids, held: [payout codes it held], paused: [accounts it paused],
+//   covers: [accounts it wanted paused], block: payouts held for these traders while open, released: [codes staff released], open } }
+const AUTO = 'risk.auto';
+const HOLDK = 'store.risk.payhold';
+const autoAll = async () => (await kv(AUTO)) || {};
+const autoPut = (key, rec) => db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_object($2::text, $3::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($2::text, $3::jsonb), updated_at=now()", [AUTO, key, JSON.stringify(rec)]);
+// A payout put on hold only if nothing holds it yet (atomic on the stored map). Returns true when this call put it on hold.
+async function holdIfFree(code, entry) {
+  await db.q("INSERT INTO kv(k,v) VALUES($1,'{}'::jsonb) ON CONFLICT (k) DO NOTHING", [HOLDK]);
+  return !!(await db.one('UPDATE kv SET v = v || jsonb_build_object($2::text, $3::jsonb), updated_at=now() WHERE k=$1 AND NOT (v ? $2) RETURNING 1', [HOLDK, code, JSON.stringify(entry)]));
+}
+const autoEntry = (rec) => ({ by: ACTOR, note: `Held by the risk scan for ${rec.ids[rec.ids.length - 1]}`, at: new Date().toISOString(), auto: rec.key, alert: rec.ids[rec.ids.length - 1] });
+const NAME = { hedge: 'Hedging Across Accounts', copy: 'Copy Trading Between Traders', group: 'Group Trading', share: 'Shared Device or IP', payment: 'Shared Card or Payout Wallet', hft: 'Very Short Holds', news: 'News Window Trade', contracts: 'Over Max Contracts', martingale: 'Doubling After Losses', allin: 'Max Size on Every Trade', consistency: 'One Day Carries the Profit', vpn: 'Country Mismatch', multi: 'Over the Account Limit', weekend: 'Held Past the Close or Over the Weekend', chargeback: 'Chargeback Risk', payoutpat: 'Payout Right After Passing', review: 'Order Needs Review' };
+const PAY_BELL = ['A payout on your account is being reviewed', 'Our team is taking a closer look before it is approved. You do not need to do anything. Support will contact you if we need more.'];
+const PAUSE_BELL = (ids) => ['New trades are paused while we review your account', `You cannot open new trades on ${ids.join(', ')} for now. Support will contact you if we need anything.`];
+
+async function act(alert, what, U) {
+  const core = require('./core');
+  const cur = (await autoAll())[alert.key]; if (cur && cur.open) { if (!cur.ids.includes(alert.id)) { cur.ids.push(alert.id); await autoPut(alert.key, cur); } return false; }
+  const uids = (alert.uids || []).filter((i) => U[i] && !isTest(U[i])); if (!uids.length) return false;
+  const rec = { key: alert.key, ids: [alert.id], type: alert.type, act: what, at: new Date().toISOString(), uids, held: [], paused: [], covers: [], block: what !== 'pause', released: [], open: true };
+  // saved first, so a payout requested while this runs is caught by onRequest, and a crash part way never acts twice
+  await autoPut(rec.key, rec);
+  const meta = { actor: ACTOR, alert: alert.id, rule: alert.type, ruleName: NAME[alert.type] || alert.type };
+  const heldBy = {}, pausedBy = {};
+  if (rec.block) for (const p of await db.all("SELECT code, user_id, account_id FROM payouts WHERE user_id = ANY($1) AND status='requested' ORDER BY id", [uids])) {
+    if (!(await holdIfFree(p.code, autoEntry(rec)))) continue;
+    rec.held.push(p.code); (heldBy[p.user_id] = heldBy[p.user_id] || []).push(p.code);
+    await core.audit(null, 'payout.autohold', p.code, Object.assign({ user: p.user_id, account: p.account_id }, meta)); }
+  if (what === 'pause' || what === 'close') for (const id of alert.accts || []) {
+    const a = await db.one('SELECT id, user_id, phase FROM accounts WHERE id=$1', [id]); if (!a || !uids.includes(a.user_id) || !OPEN_PHASES.includes(a.phase)) continue;
+    rec.covers.push(id);
+    // only an account nobody has paused: a staff pause or a dispute pause stays theirs
+    const r = await db.one("UPDATE accounts SET sim = COALESCE(sim,'{}'::jsonb) || jsonb_build_object('paused', true, 'riskPause', $2::text) WHERE id=$1 AND phase = ANY($3) AND (sim->>'paused') IS NULL RETURNING id", [id, rec.key, OPEN_PHASES]);
+    if (!r) continue;
+    rec.paused.push(id); (pausedBy[a.user_id] = pausedBy[a.user_id] || []).push(id);
+    await core.audit(null, 'account.autopause', id, Object.assign({ user: a.user_id }, meta)); }
+  await autoPut(rec.key, rec);
+  for (const uid of Object.keys(heldBy)) await core.notify(null, +uid, PAY_BELL[0], PAY_BELL[1], 'payouts');
+  for (const [uid, ids] of Object.entries(pausedBy)) { const b = PAUSE_BELL(ids); await core.notify(null, +uid, b[0], b[1], 'accounts'); }
+  return rec;
+}
+
+// Undo what the scan did for an alert key, once staff decide the alert (dismiss it, or confirm it with their own action).
+// A payout or account that staff held or paused themselves since is left alone; one another open alert also wants held or paused
+// is handed to that alert instead of being let go.
+async function release(key, by, why) {
+  const core = require('./core'); const all = await autoAll(); const rec = all[key]; if (!rec || !rec.open) return null;
+  rec.open = false; rec.closedAt = new Date().toISOString(); rec.closedBy = by || ''; rec.why = why || '';
+  await autoPut(key, rec);
+  const others = Object.values(all).filter((o) => o.open && o.key !== key);
+  const meta = { actor: ACTOR, alert: rec.ids[rec.ids.length - 1], rule: rec.type, by: by || '', reason: why || '' };
+  const freedPay = {}, freedAcc = {};
+  const holds = (await kv(HOLDK)) || {};
+  for (const code of rec.held) { const e = holds[code]; if (!e || e.auto !== key) continue;
+    const p = await db.one('SELECT code, user_id, account_id, status FROM payouts WHERE code=$1', [code]);
+    const heir = p && p.status === 'requested' && others.find((o) => o.block && o.uids.includes(p.user_id));
+    if (heir) { await db.q("UPDATE kv SET v = jsonb_set(v, ARRAY[$2::text], $3::jsonb), updated_at=now() WHERE k=$1 AND v->$2->>'auto' = $4", [HOLDK, code, JSON.stringify(autoEntry(heir)), key]); heir.held.push(code); await autoPut(heir.key, heir); continue; }
+    const gone = await db.one("UPDATE kv SET v = v - $2::text, updated_at=now() WHERE k=$1 AND v->$2->>'auto' = $3 RETURNING 1", [HOLDK, code, key]);
+    if (!gone) continue;
+    await core.audit(null, 'payout.autorelease', code, meta);
+    if (p && p.status === 'requested') (freedPay[p.user_id] = freedPay[p.user_id] || []).push(code); }
+  for (const id of rec.paused) { const heir = others.find((o) => o.covers.includes(id));
+    if (heir) { const moved = await db.one("UPDATE accounts SET sim = jsonb_set(sim, '{riskPause}', to_jsonb($2::text)) WHERE id=$1 AND sim->>'riskPause' = $3 RETURNING id", [id, heir.key, key]); if (moved) { heir.paused.push(id); await autoPut(heir.key, heir); } continue; }
+    const a = await db.one("UPDATE accounts SET sim = sim - 'paused' - 'riskPause' WHERE id=$1 AND sim->>'riskPause' = $2 RETURNING id, user_id, phase", [id, key]);
+    if (!a) continue;
+    await core.audit(null, 'account.autoresume', id, meta);
+    if (OPEN_PHASES.includes(a.phase)) (freedAcc[a.user_id] = freedAcc[a.user_id] || []).push(id); }
+  for (const [uid, codes] of Object.entries(freedPay)) await core.notify(null, +uid, codes.length === 1 ? `Payout ${codes[0]} is back in review` : 'Your payouts are back in review', 'Our check is done. Your payout continues through the usual review.', 'payouts');
+  for (const [uid, ids] of Object.entries(freedAcc)) await core.notify(null, +uid, `Trading is open again on ${ids.join(', ')}`, 'You can open new trades again.', 'accounts');
+  return rec;
+}
+// The open scan hold that covers this trader's payouts, if any (approval is refused while it lasts, unless staff released this one)
+async function blockFor(userId, code) { return Object.values(await autoAll()).find((o) => o.open && o.block && o.uids.includes(+userId) && !(o.released || []).includes(code)) || null; }
+// Staff released one payout by hand: it stays approvable while the alert is still open
+async function staffReleased(userId, code) { for (const o of Object.values(await autoAll())) if (o.open && o.block && o.uids.includes(+userId) && !(o.released || []).includes(code)) { o.released = (o.released || []).concat([code]); await autoPut(o.key, o); } }
+// A payout requested while a scan hold covers the trader goes straight on hold (the trader gets the same neutral bell)
+async function onRequest(code, userId) {
+  try { const o = await blockFor(userId, code); if (!o) return;
+    if (!(await holdIfFree(code, autoEntry(o)))) return;
+    o.held.push(code); await autoPut(o.key, o);
+    const p = await db.one('SELECT account_id FROM payouts WHERE code=$1', [code]);
+    await require('./core').audit(null, 'payout.autohold', code, { actor: ACTOR, alert: o.ids[o.ids.length - 1], rule: o.type, ruleName: NAME[o.type] || o.type, user: +userId, account: p && p.account_id });
+    await require('./core').notify(null, +userId, PAY_BELL[0], PAY_BELL[1], 'payouts');
+  } catch (e) { console.error('risk onRequest', e.message); }
+}
+// Closed records are kept 90 days for the record
+async function pruneAuto() { const all = await autoAll(); const cut = Date.now() - 90 * 864e5; const old = Object.values(all).filter((o) => !o.open && new Date(o.closedAt || o.at) < cut).map((o) => o.key); if (old.length) await db.q('UPDATE kv SET v = v - $2::text[], updated_at=now() WHERE k=$1', [AUTO, old]); }
+
+// Staff save the alerts list from the Risk board (PUT /store/risk.alerts). The board sends the list it loaded, so: alerts the scan
+// added since are kept, an alert is never put back to New (no staff action does that, so it is a stale copy), and alerts that moved
+// from open to decided are returned so what the scan did for them can be released.
+async function staffSave(list) {
+  if (!Array.isArray(list)) { const e = new Error('Send the alerts as a list.'); e.status = 400; throw e; }
+  const old = (await kv('store.risk.alerts')) || []; const byId = Object.fromEntries(old.map((a) => [a.id, a])); const seen = new Set();
+  const decided = [];
+  const value = list.filter((x) => x && typeof x === 'object' && x.id).map((x) => { seen.add(x.id); const o = byId[x.id]; if (!o) return x;
+    if (x.st === 'new' && o.st !== 'new') return Object.assign({}, x, { st: o.st, closed: o.closed, rv: o.rv, auto: o.auto });
+    if (o.auto && !x.auto) x = Object.assign({}, x, { auto: o.auto });
+    if (OPEN_ST.includes(o.st) && ['dismissed', 'confirmed'].includes(x.st)) decided.push(x);
+    return x; });
+  old.forEach((a) => { if (!seen.has(a.id)) value.push(a); });
+  value.sort((a, b) => String(b.first).localeCompare(String(a.first)));
+  return { value: value.slice(0, 5000), decided };
+}
+async function afterStaffSave(value, decided, by) {
+  for (const x of decided) { if (value.some((y) => y.key === x.key && OPEN_ST.includes(y.st))) continue; await release(x.key, by, x.st === 'dismissed' ? 'Alert dismissed' : 'Alert decided'); }
+}
+
+// ---- Daily summary by email (Risk > Settings > Daily Summary by Email at 6:00 PM ET), to active admin and risk staff ----
+async function dailySummary(force) {
+  const SET = await settings(); if (SET.email === false && !force) return 0;
+  const p = etParts(Date.now()); if (p.h < 18 && !force) return 0;
+  const day = `${p.y}-${String(p.mo + 1).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+  if (!force && !(await db.one('INSERT INTO auto_sent(key) VALUES($1) ON CONFLICT DO NOTHING RETURNING key', ['risksum:' + day]))) return 0;
+  const al = (await kv('store.risk.alerts')) || []; const open = al.filter((a) => OPEN_ST.includes(a.st)); const sla = Number(SET.sla) || 24;
+  const overdue = open.filter((a) => Date.now() - new Date(a.raised || a.first) > sla * 3600e3).length;
+  const today = al.filter((a) => a.raised && Date.now() - new Date(a.raised) < 864e5).length;
+  const auto = (await db.one("SELECT count(*) FILTER (WHERE action='payout.autohold')::int h, count(*) FILTER (WHERE action='account.autopause')::int p FROM audit WHERE action IN ('payout.autohold','account.autopause') AND created_at > now() - interval '24 hours'"));
+  const holds = Object.keys((await kv(HOLDK)) || {}).length;
+  const pays = (await db.one("SELECT count(*)::int n FROM payouts WHERE status='requested'")).n;
+  const closed = (await db.one("SELECT count(*)::int n FROM accounts WHERE breached_at > now() - interval '24 hours'")).n;
+  const sev = (s) => open.filter((a) => a.sev === s).length;
+  const url = require('./hosts').urlFor('admin', '/risk#alerts');
+  const body = `Risk summary for ${new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' })}\n\n` +
+    `Open alerts: ${open.length} (${sev('high')} high, ${sev('medium')} medium, ${sev('low')} low)\nOverdue (open longer than ${sla} hours): ${overdue}\nNew alerts in the last 24 hours: ${today}\n` +
+    `Done by the risk scan in the last 24 hours: ${auto.h} payout${auto.h === 1 ? '' : 's'} held, ${auto.p} account${auto.p === 1 ? '' : 's'} paused\nPayouts on hold: ${holds}\nPayouts waiting for review: ${pays}\nAccounts closed in the last 24 hours: ${closed}\n\nOpen the Risk desk: ${url}`;
+  const staff = await db.all("SELECT email FROM users WHERE role IN ('admin','risk') AND status='active' AND email LIKE '%@%'");
+  const M = require('./mail'); for (const s of staff) await M.send(s.email, `Risk summary: ${open.length} open alert${open.length === 1 ? '' : 's'}${overdue ? `, ${overdue} overdue` : ''}`, body, 'risksum');
+  return staff.length;
+}
+
 let timer = null;
-function start() { if (timer) return; const run = () => scan().catch((e) => console.error('risk scan', e.message)); timer = setInterval(run, 10 * 60000); setTimeout(run, 20000); }
-module.exports = { scan, start, DEF };
+function start() { if (timer) return; const run = () => scan().catch((e) => console.error('risk scan', e.message)).then(() => dailySummary().catch((e) => console.error('risk summary', e.message))); timer = setInterval(run, 10 * 60000); setTimeout(run, 20000); }
+module.exports = { scan, start, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };
