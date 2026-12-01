@@ -93,7 +93,7 @@ const RESTRAINTS = {
 };
 const loosened = (k, before, after) => { for (const [f, what, eff] of RESTRAINTS[k] || []) if (eff((after || {})[f]) > eff((before || {})[f])) return what; return ''; };
 // Settings whose changes are kept in the audit log with the old and new values
-const AUDIT_FULL = ['emails.rules', 'risk.settings', 'finance.settings'];
+const AUDIT_FULL = ['emails.rules', 'risk.settings', 'finance.settings', 'disputes.settings'];
 const LIST_ROLES = { announcements: ['support'], macros: ['support'], blocklist: ['risk', 'support'], countries: ['risk'], incidents: ['support', 'risk', 'finance'], affiliates: [], docs: ['support'], complaints: ['support', 'risk'] };
 // Spreadsheet apps run cells that start with = + - @ as formulas
 const cellSafe = (v) => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
@@ -197,7 +197,7 @@ async function ticketData() {
 const acctRow = (cat, a, openBy, cbBy) => {
     const stop = R.payoutStop(a, R.cbFor(a, cbBy[a.user_id])); const q = a.kind === 'funded' ? R.payoutQuote(cat, a, Object.assign({ stop }, openBy[a.id] || {})) : null; const rr = R.rulesFor(cat, a); const daily = (a.addons || []).includes('daily');
     const cyc = q ? { profit: q.cycleProfit, best: Number(a.cycle_best), win: a.cycle_win_days, needWin: daily ? 1 : rr.winDays, cons: rr.consOff || daily ? null : rr.consistency, checks: q.checks, owed: q.max, owedAll: Math.max(0, Math.floor(Math.min(q.withdrawable * q.split / 100, q.lifetimeLeft))), withdrawable: q.withdrawable } : null;
-    return { id: a.id, comp: a.comp || null, parent: a.parent_id || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, ...(rr.ovr ? { ovr: rr.ovr } : {}), avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, demo: /@demo\.fundedsky\.test$/.test(a.email) };
+    return { id: a.id, comp: a.comp || null, parent: a.parent_id || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, minDays: rr.kind === 'evaluation' ? (rr.minDays || 0) : 0, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, ...(rr.ovr ? { ovr: rr.ovr } : {}), avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, demo: /@demo\.fundedsky\.test$/.test(a.email) };
   };
 // Accounts for a paged back-office list, with the open payouts and chargebacks their rows need
 async function acctRows(cat, rows) {
@@ -240,7 +240,7 @@ function router(h) {
     return { rows: await acctRows(cat, rows), total: rows.length ? Number(rows[0]._total) : 0, page, per }; }));
   // Finance > Ledger: every money movement (sales, resets, activations, refunds, payouts, chargebacks and their fees, affiliate
   // commission), newest first, a page at a time. The same rows the board built from the boot lists, but over the whole database.
-  r.get('/ledger/page', h(async (req) => { need(req.user, 'finance', 'support'); const { per, page, off } = pageOf(req);
+  r.get('/ledger/page', h(async (req) => { need(req.user, 'finance'); const { per, page, off } = pageOf(req);
     const kv = await db.all("SELECT k, v FROM kv WHERE k LIKE 'dispute.%' OR k = 'store.affiliate.payments'");
     const disputes = kv.filter((x) => x.k.startsWith('dispute.')).map((x) => x.v).filter(Boolean); const affPay = ((kv.find((x) => x.k === 'store.affiliate.payments') || {}).v) || [];
     const extra = [].concat(
@@ -722,6 +722,7 @@ function router(h) {
     const out = await I.outHooks(k2, 'Test event from the FundedSky back office', { test: true, note: 'This is a test event. No order, payout or account changed.' }, h0 ? h0.id : null);
     if (!out.length) bad(h0 ? 'This endpoint is turned off or takes no events.' : 'No endpoint is turned on for this event, so nothing was sent.');
     return { sent: out.length, ok: out.filter((x) => x.ok).length, code: out[0].code, ms: out[0].ms, err: out[0].err || '' }; }));
+  require('./riskui')(r, h, { need, acctRows });
   r.post('/risk/scan', h(async (req) => { need(req.user, 'risk'); const out = await require('./riskscan').scan(); await core.audit(req.user.id, 'risk.scan', '', {}); return out; }));
   r.get('/risk/trades', h(async (req) => { const since = Math.max(1, +req.query.days || 1); return db.all(`SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min, a.user_id FROM trades t JOIN accounts a ON a.id=t.account_id WHERE t.ts > now() - ($1 || ' days')::interval ORDER BY t.ts DESC LIMIT 3000`, [String(Math.min(30, since))]); }));
   r.use('/tickets/:id', (req, res, next) => (req.params.id === 'sig' || req.params.id === 'live' || /^\d{1,9}$/.test(req.params.id) ? next() : res.status(404).json({ error: 'Ticket not found' })));
@@ -1058,6 +1059,7 @@ function router(h) {
     await core.audit(req.user.id, 'user.anonymize', u.tid, {}); }));
   // ---- Accounts and trades ----
   r.get('/trades', h(async (req) => { const q = []; const v = []; if (req.query.account) { v.push(clean(req.query.account, 40)); q.push('t.account_id=$' + v.length); } if (req.query.user) { v.push(+req.query.user); q.push('a.user_id=$' + v.length); } if (req.query.instrument) { v.push(clean(req.query.instrument, 10)); q.push('t.instrument=$' + v.length); }
+    if (req.query.today) { v.push(tradeDate()); q.push('t.day=$' + v.length); }
     return db.all(`SELECT t.*, a.user_id, a.plan, a.size FROM trades t JOIN accounts a ON a.id=t.account_id ${q.length ? 'WHERE ' + q.join(' AND ') : ''} ORDER BY t.ts DESC LIMIT 500`, v); }));
   // ---- Support ----
   const ticketOf = async (req) => { need(req.user, 'support', 'risk', 'finance'); const t = await db.one('SELECT * FROM tickets WHERE id=$1', [+req.params.id]); if (!t) bad('Ticket not found', 404); return t; };

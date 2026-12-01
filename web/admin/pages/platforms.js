@@ -112,8 +112,9 @@ function startBoard(root) {
   // ===== Trading Platforms ===== /*LIVE*/
   const F = window.FSG; const BO = F.BO;
   const PLN = [...new Set([].concat(...BO.catalog.plans.map((p) => p.platforms || [])))];
-  const openA = BO.accounts.filter((a) => ['active', 'passed', 'review'].includes(a.phase));
-  const PL = PLN.map((n) => [n, 'off', openA.filter((a) => a.platform === n).length, BO.accounts.filter((a) => a.platform === n && F.within(a.created, 30)).length, 'Not connected yet · accounts trade on the simulated feed']);
+  // Counts come from the database (/risk/stats), not from the capped account list in the boot data; '—' until they load
+  let PST = null; const OPENN = () => (PST ? PST.platforms.reduce((t, x) => t + x.open, 0) : null); const numQ = (v) => (v == null ? '—' : num(v));
+  const PL = PLN.map((n) => [n, 'off', null, null, 'Not connected yet · accounts trade on the simulated feed']);
   const toPA = (a) => ({ id: a.id, t: a.name, uid: a.user, plat: a.platform, sz: a.size / 1000, f: a.kind === 'funded', login: 'Simulated', st: ['active', 'review'].includes(a.phase) ? (a.sim && a.sim.paused ? 'Paused' : 'Active') : a.phase === 'passed' ? 'Passed' : a.phase === 'breached' ? 'Breached' : 'Closed', data: '', sync: 'ok', made: F.dayLabel(a.created) }); const ACCTS = BO.accounts.map(toPA);
   const SETUP = [];
   const STEPS = ['Payment Received', 'Market Data Agreement', 'Creating Account', 'Applying Rules', 'Sending Login'];
@@ -127,10 +128,10 @@ function startBoard(root) {
   S.af = 'all'; S.aq = '';
   const failed = () => SETUP.filter((x) => x.st === 'failed').length;
   const fundedU = BO.users.filter((u) => u.agreements && u.agreements.funded);
-  function vOverview() { const today = BO.accounts.filter((a) => F.today(a.created));
+  function vOverview() {
     return `${ph('Platforms Overview', 'Accounts on each trading platform, how setup is going, and connection health. No trading platform is connected yet, so every account trades on the simulated feed.')}
-      ${tiles([['Active Accounts', num(openA.length), `Across ${PL.filter((p) => p[2]).length} ${PL.filter((p) => p[2]).length === 1 ? 'platform' : 'platforms'}`], ['Opened Today', num(today.length), 'Opened instantly on the simulated feed'], ['Failed Setups', failed(), 'Need a person', failed() ? 'warn' : '', 'setup'], ['Waiting to Be Funded', HAND.length, 'Passed, not yet funded', '', 'handoff'], ['Data Fees This Month', '—', 'No market data vendor connected', '', 'data'], ['Out of Sync', '—', 'Checked once a platform is connected', '', 'sync']], 't6')}
-      <div class="two">${card('Platforms', '', table(['Platform', 'Connection', ['Accounts', 'num nw'], ['Opened, 30 Days', 'num nw']], PL.map((p) => [`<b>${p[0]}</b><div class="hint" style="min-width:190px;margin-top:2px">${p[4]}</div>`, b('Not Connected', 'ret'), num(p[2]), num(p[3])])), r('<button class="lnk" data-act="go" data-v="conn">Connections</button>'))}
+      ${tiles([['Active Accounts', numQ(OPENN()), `Across ${PL.filter((p) => p[2]).length} ${PL.filter((p) => p[2]).length === 1 ? 'platform' : 'platforms'}`], ['Opened Today', numQ(PST ? PST.openedToday : null), 'Opened instantly on the simulated feed'], ['Failed Setups', failed(), 'Need a person', failed() ? 'warn' : '', 'setup'], ['Waiting to Be Funded', HAND.length, 'Passed, not yet funded', '', 'handoff'], ['Data Fees This Month', '—', 'No market data vendor connected', '', 'data'], ['Out of Sync', '—', 'Checked once a platform is connected', '', 'sync']], 't6')}
+      <div class="two">${card('Platforms', '', table(['Platform', 'Connection', ['Accounts', 'num nw'], ['Opened, 30 Days', 'num nw']], PL.map((p) => [`<b>${p[0]}</b><div class="hint" style="min-width:190px;margin-top:2px">${p[4]}</div>`, b('Not Connected', 'ret'), numQ(p[2]), numQ(p[3])])), r('<button class="lnk" data-act="go" data-v="conn">Connections</button>'))}
       ${card('Setup Right Now', '', SETUP.length ? '' : `<div class="empty">Nothing is being set up. On the simulated feed, accounts open the moment payment goes through.</div>`)}</div>`; }
   // every account, a page at a time, searched and filtered on the server
   function vAccounts() { const pst = F.paged('plat.accts', '/accounts/page', { q: S.aq.trim(), plat: S.af === 'all' ? '' : S.af, per: 50 }, render); const L = (pst.rows || []).map(toPA);
@@ -158,7 +159,7 @@ function startBoard(root) {
       <div class="card m0" style="margin-top:14px"><div class="ch"><h3>Platform Logins</h3></div>${cb(`<p class="hint" style="margin:0 0 6px">On: account-ready and funded emails and notifications tell traders to log in with the details shown. Off: they say the platform login arrives by email when the connection goes live.</p><div class="fg">${PLN.map((n) => sw('live' + n.replace(/\W/g, ''), `${n} Connection Is Live`)).join('')}</div>`)}</div>`; }
   const APP = { title: 'Trading Platforms', searchPh: 'Find an Account or Login',
     search: (q) => ACCTS.filter((a) => (a.id + a.t).toLowerCase().includes(q.toLowerCase())).slice(0, 7).map((a) => [a.id + ' · ' + a.t, a.plat, 'findA', a.id]),
-    stats: () => [['Active Accounts', num(openA.length)], ['Failed Setups', failed(), failed() ? 'warnt' : ''], ['Waiting to Be Funded', HAND.length], ['Platforms', 'Not Connected', 'warnt']],
+    stats: () => [['Active Accounts', numQ(OPENN())], ['Failed Setups', failed(), failed() ? 'warnt' : ''], ['Waiting to Be Funded', HAND.length], ['Platforms', 'Not Connected', 'warnt']],
     areas: [{ h: 'Platforms' }, { id: 'ov', n: 'Overview', tabs: [['overview', 'Overview']] }, { id: 'acc', n: 'Accounts', b: () => failed() || null, bad: true, tabs: [['accounts', 'All Accounts'], ['setup', 'Setup Queue', () => failed() || null, 1]] }, { id: 'fund', n: 'Funded Handoff', b: () => HAND.length || null, tabs: [['handoff', 'Ready to Fund', () => HAND.length || null], ['contracts', 'Agreements']] },
       { id: 'data', n: 'Market Data', tabs: [['data', 'Market Data']] }, { id: 'rules', n: 'Rules', tabs: [['rules', 'Rule Templates'], ['sync', 'Out of Sync']] }, { h: 'Setup' }, { id: 'conn', n: 'Connections', tabs: [['conn', 'Connections']] }, { id: 'set', n: 'Settings', tabs: [['settings', 'Settings']] }],
     views: { overview: vOverview, accounts: vAccounts, setup: vSetup, handoff: vHandoff, contracts: vContracts, data: vData, rules: vRules, sync: vSync, conn: vConn, settings: vSettings },
@@ -230,6 +231,7 @@ function startBoard(root) {
   DEEP();
   window.addEventListener('hashchange', () => { if (!root.isConnected) return; if ('drawer' in S) S.drawer = null; DEEP(); render(); const mm = root.querySelector('.main'); if (mm) mm.scrollTop = 0; });
   if (APP.tick) { const tk = setInterval(() => { if (!root.isConnected) { clearInterval(tk); return; } APP.tick(); }, 3000); }
+  F.api('/risk/stats').then((d) => { PST = d; PL.forEach((p) => { const x = d.platforms.find((y) => y.platform === p[0]); p[2] = x ? x.open : 0; p[3] = x ? x.opened30 : 0; }); render(); }).catch(() => {});
   render();
 
 }

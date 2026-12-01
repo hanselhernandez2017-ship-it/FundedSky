@@ -519,7 +519,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
     } else if (action === 'pay') {
       if (!opt.sent) await sendCheck(c, p, a); else if (p.status !== 'approved') bad('Approve the payout first.');
       const tx = opt.tx || null;
-      await c.q("UPDATE payouts SET status='paid', paid_at=now(), batch=COALESCE($2, batch), tx_hash=COALESCE($3, tx_hash), provider_ref=COALESCE(provider_ref, $3) WHERE id=$1", [p.id, batchId || null, tx]);
+      await c.q("UPDATE payouts SET status='paid', paid_at=now(), batch=COALESCE($2, batch), tx_hash=CASE WHEN $4::boolean THEN tx_hash ELSE COALESCE($3::text, tx_hash) END, provider_ref=COALESCE(provider_ref, $3::text) WHERE id=$1", [p.id, batchId || null, tx, /rise/i.test(p.rail || '')]);
       const bt = await syncBatches(c, p.code); if (bt && !batchId) await c.q('UPDATE payouts SET batch=$2 WHERE id=$1', [p.id, bt.id]);
       const r = R.rulesFor(cat, a);
       const count = a.payout_count + 1;
@@ -549,8 +549,8 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       if (!OPEN_PAY.includes(p.status)) bad('This payout can no longer be denied.');
       await c.q("UPDATE payouts SET status='denied', denied_at=now(), reviewed_by=$2, note=$3 WHERE id=$1", [p.id, actorId, note || '']);
       await releaseHold(c, p);
-      M('paydeny', p.user_id, { amount: money(p.amount), account: a.id, reason: note || 'Support will contact you with details.', url });
-      await notify(c, p.user_id, `Payout ${p.code} was not approved`, note || 'Support will contact you with details.', 'payouts');
+      M('paydeny', p.user_id, { amount: money2(p.amount), returned: money2(p.gross), account: a.id, reason: note || 'Support will contact you with details.', url });
+      await notify(c, p.user_id, `Payout ${p.code} was not approved`, `${note || 'Support will contact you with details.'} ${money2(p.gross)} is back in your balance.`, 'payouts');
     } else bad('Unknown action');
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.' + action, p.code, { note, tx: opt.tx || undefined }]);
     return { ok: true };
