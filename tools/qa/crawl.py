@@ -1,6 +1,7 @@
 # Link crawler: visits every page reachable by links as guest, trader and admin on the local subdomain stack
 # (start it with tools/dev/up.sh), and lists pages that 404, throw JS errors, fail an API call or show error text.
 # Usage: python3 tools/qa/crawl.py      -> summary on screen, full result in /tmp/crawl/result.json
+# In a lane (docs/lanes.md): FS_PORT=<lane port> python3 tools/qa/crawl.py   (result in /tmp/crawl-<port>/)
 # Known harmless: /api/cart/price 400 for a trader who already used a promo.
 import asyncio, json, sys, re
 from urllib.parse import urljoin, urlparse, urldefrag
@@ -8,13 +9,23 @@ from playwright.async_api import async_playwright
 BASE='fundedsky.localhost'
 # session tokens for the local database: FS_TRADER_TOKEN / FS_ADMIN_TOKEN, or see tools/dev/test-sessions.local.md
 import os
+FSP=os.environ.get('FS_PORT','').strip()
+if FSP and not (FSP.isdigit() and 1<=int(FSP)<=65535): sys.exit('FS_PORT must be a port number, for example 8101')
+PORT=(':'+FSP) if FSP and FSP!='80' else ''
 ROLES={'guest':None,'trader':os.environ.get('FS_TRADER_TOKEN',''),'admin':os.environ.get('FS_ADMIN_TOKEN','')}
 if not ROLES['trader'] or not ROLES['admin']: sys.exit('Set FS_TRADER_TOKEN and FS_ADMIN_TOKEN (see tools/dev/test-sessions.local.md)')
 START={'guest':['http://fundedsky.localhost/','http://app.fundedsky.localhost/login','http://app.fundedsky.localhost/signup','http://checkout.fundedsky.localhost/'],
        'trader':['http://app.fundedsky.localhost/','http://checkout.fundedsky.localhost/','http://fundedsky.localhost/'],
        'admin':['http://admin.fundedsky.localhost/']}
+if PORT: START={r:[u.replace('.localhost/','.localhost'+PORT+'/') for u in v] for r,v in START.items()}
+OUT='/tmp/crawl'+('-'+PORT[1:] if PORT else '')
 SKIP=re.compile(r'logout|/api/|\.(pdf|csv|zip|png|jpg|svg|ico)(\?|$)|/static/')
-def ours(u): h=urlparse(u).hostname or ''; return h==BASE or h.endswith('.'+BASE)
+# our host on the port being crawled (a lane crawl stays on its lane, not the main server on :80)
+def ours(u):
+    x=urlparse(u); h=x.hostname or ''
+    try: pt=x.port or 80
+    except ValueError: return False
+    return (h==BASE or h.endswith('.'+BASE)) and pt==(int(PORT[1:]) if PORT else 80)
 async def run(role, out):
     async with async_playwright() as p:
         b=await p.chromium.launch(args=['--host-resolver-rules=MAP *.fundedsky.localhost 127.0.0.1, MAP fundedsky.localhost 127.0.0.1'])
@@ -47,7 +58,7 @@ async def run(role, out):
         await b.close()
         out[role]={'pages':seen,'external':sorted(ext),'hardcoded_live':prodlinks}
 async def main():
-    out={}; await asyncio.gather(*[run(r,out) for r in ROLES]); import os; os.makedirs('/tmp/crawl',exist_ok=True); json.dump(out,open('/tmp/crawl/result.json','w'),indent=1)
+    out={}; await asyncio.gather(*[run(r,out) for r in ROLES]); import os; os.makedirs(OUT,exist_ok=True); json.dump(out,open(OUT+'/result.json','w'),indent=1)
     for r,v in out.items():
         P=v['pages']; print(f'== {r}: {len(P)} pages')
         for u,x in P.items():

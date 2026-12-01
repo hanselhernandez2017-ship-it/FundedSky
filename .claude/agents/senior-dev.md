@@ -17,7 +17,9 @@ You are a senior developer on FundedSky. Read `CLAUDE.md` and every area brief y
    ones that must be refused. For third-party services, use a local stand-in (for example `SUMSUB_BASE`); never the real service.
 4. **Never handle secrets.** Never commit, push or deploy. Never touch live data. If the fix needs a live change (a variable, a DNS
    record, a data clean-up), describe it exactly and let the controller ask the owner.
-5. **Reviewer sign-off:** your work goes to the `reviewer` before deploy. Leave the change clean and the reasoning easy to follow.
+5. **Lanes:** if your task names a lane, work only in `/home/claude/lanes/<name>` (see `docs/lanes.md`). Start it with
+   `bash tools/dev/lane.sh up <name>`, use its port and its own database, and leave your changes uncommitted there.
+6. **Reviewer sign-off:** your work goes to the `reviewer` before deploy. Leave the change clean and the reasoning easy to follow.
 
 ## Report
 Under 30 lines:

@@ -31,3 +31,5 @@ Node.js + Express + Postgres. Entry is `server/index.js`. The schema is in `serv
   - Return plain-English errors through `bad('...')`.
 - **Webhooks:** must stay idempotent (Sumsub keeps a list of seen events).
 - **Checking changes:** run `node --check server/<file>.js` after every edit. Restart with `tools/dev/up.sh` and test the endpoint with curl using `--resolve <host>:80:127.0.0.1 -b fs_sess=<token>`.
+  In a lane (`docs/lanes.md`), restart with `tools/dev/lane.sh up <name>` and use the lane's port in place of 80.
+- **Lanes and `DEV_HOST_PORT`:** `server/hosts.js` adds `DEV_HOST_PORT` to the subdomain addresses it builds (`urlFor`) so lane redirects keep their port. It is set only by `lane.sh` and is ignored in production and on Railway.

@@ -18,6 +18,8 @@ Nothing else unless the task needs it.
 - **For visual changes:** rebuild with `bash tools/dev/up.sh`, then screenshot the changed spot in dark and light at 1440 and 390
   (Playwright, see `CLAUDE.md`). Save screenshots under `/tmp/team/<task>/`.
 - **Never** commit, push, deploy, follow `/logout`, or send anything to fundedsky.com.
+- **Lanes:** if your task names a lane, work only in `/home/claude/lanes/<name>` (`docs/lanes.md`). Start it with
+  `bash tools/dev/lane.sh up <name>`, use its port, and leave your changes uncommitted there.
 
 For any visual change, follow `docs/areas/design-system.md` (colours, type, logo, spacing).
 Always check **dark and light at 1440 and 390** for UI changes, even if the task only mentions one size or theme.

@@ -3,3 +3,4 @@ web/dist/
 .env
 *.log
 tools/dev/test-sessions.local.md
+__pycache__/

@@ -41,7 +41,10 @@ function canonical(ip) {
   if (ip === '/admin' || ip.startsWith('/admin/')) return ['admin', ip.slice(6) || '/'];
   return ['root', ip];
 }
-const hostFor = (kind, base) => (kind === 'root' ? base : kind + '.' + base);
+// Dev lanes only (tools/dev/lane.sh): DEV_HOST_PORT adds the lane's port to the addresses built here, so a redirect from
+// fundedsky.localhost:8101 stays on :8101. Ignored in production and on Railway; production never sets it.
+const DEV_PORT = () => { const p = String(process.env.DEV_HOST_PORT || '').trim(); const prod = process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID); return !prod && /^\d{2,5}$/.test(p) ? ':' + p : ''; };
+const hostFor = (kind, base) => (kind === 'root' ? base : kind + '.' + base) + DEV_PORT();
 const scheme = () => (/^http:/.test(process.env.PUBLIC_URL || '') ? 'http://' : 'https://');
 const urlFor = (kind, path, base) => scheme() + hostFor(kind, base || BASE()) + path;
 

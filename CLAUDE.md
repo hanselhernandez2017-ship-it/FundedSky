@@ -19,10 +19,23 @@ unless your task needs it.
   - **design-lead:** new screens, redesigns, "show me options" comparisons on the canvas.
   - **designer:** building an approved design across all variants and states on the canvas.
 - **Design flow:** design-lead shows options on the canvas, the owner picks, designer builds every variant, a developer builds it
-  live, then qa checks it.
+  live, then qa checks it. Ask the owner for a reference or what they dislike before a second round of options.
+- **Departments.** These roles plan or analyse; the controller dispatches the developers.
+  - **eng-lead** (Opus, high, read only): one per area. It splits big requests into parallel tasks with separate files, and checks
+    lane work before the merge.
+  - **risk-analyst** (Sonnet, read only): account and rule analysis on local data.
+  - **marketer** (Sonnet): copy, SEO and campaign drafts. It never sends or posts.
+  - **finance-analyst** (Sonnet, read only): revenue, payout, promo and reconciliation reports on local data.
+- **Parallel work.**
+  - Up to **10 agents at once**. Any agent that edits code works in its own lane (`docs/lanes.md`): its own worktree, branch,
+    server port and database copy. It leaves its changes uncommitted in that lane, as in the main copy.
+  - The controller reviews each lane, commits it to the lane branch and merges it into `main`.
+  - Read-only roles (qa, reviewer, eng-lead, analysts) can share the main copy.
+  - The reviewer and qa run at the same time, not one after the other.
 - **Reviewer sign-off** is required before a deploy that touches money, sign-in or sessions, KYC, payouts, affiliates' commission,
   subdomain routing (`server/hosts.js`), the database schema, or emails sent to traders.
-  Other deploys get a self-check by the controller against the list below.
+  Everything else, such as text, spacing, colours and ordinary UI, is deployed (only when the owner says so) on the controller's
+  self-check against the list below.
 
 ## Standing rules (the owner's, not negotiable)
 1. **Deploy only when the owner says "deploy"** (or "upload those changes"). Deploying is `git push origin main` (Railway builds it).

@@ -21,6 +21,10 @@ areas only when your change depends on it.
 5. **Never** commit, push, deploy, follow `/logout` with a shared token, call third-party services, or send anything to
    fundedsky.com.
 
+If your task names a lane, work only in `/home/claude/lanes/<name>` (see `docs/lanes.md`). Start it with
+`bash tools/dev/lane.sh up <name>`, use the lane's port in every URL, and test against the lane's own database. Leave your changes
+uncommitted there.
+
 For any visual change, follow `docs/areas/design-system.md` (colours, type, logo, spacing).
 Always check **dark and light at 1440 and 390** for UI changes, even if the task only mentions one size or theme.
 
