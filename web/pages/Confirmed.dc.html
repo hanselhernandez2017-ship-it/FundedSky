@@ -79,11 +79,14 @@ a:focus-visible{outline:2px solid #7CC4FF;outline-offset:2px}
 class Component extends DCLogic {
   constructor(props) { super(props); this.state = { o: null, err: '', tries: 0 }; }
   async componentDidMount() { this.poll(); FSX.me().then((me) => this.setState({ me })); }
+  // Site statistics (web/runtime/wa.js): one purchase event once the order shows as paid. The code only stops a reload counting
+  // twice; the server keeps a one-day hash of it, never the code. Queued if wa.js has not started yet.
+  counted(code) { if (this.state.counted) return; this.state.counted = true; (window.fswaQ = window.fswaQ || []).push(['purchase', { o: String(code || '').slice(0, 40) }]); }
   async poll() {
     const code = DC.qs('order'); if (!code) { location.replace('/app'); return; }
     try {
       const o = await DC.api('/api/orders/' + encodeURIComponent(code) + (DC.qs('session_id') ? '?session_id=' + encodeURIComponent(DC.qs('session_id')) : ''));
-      this.setState({ o }); if (o.status === 'paid') FSX.cart.clear();
+      this.setState({ o }); if (o.status === 'paid') { FSX.cart.clear(); this.counted(o.code); }
       if (o.status === 'pending' && this.state.tries < 10) { this.state.tries++; setTimeout(() => this.poll(), 2000); } else if (o.status === 'pending') this.setState({ stopped: true });
     } catch (e) { if (e.status === 401) { location.replace('/login?next=' + encodeURIComponent(location.origin + location.pathname + location.search)); return; } this.setState({ err: e.message }); }
   }

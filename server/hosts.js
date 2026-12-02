@@ -1,5 +1,5 @@
 // Subdomains. One app serves every host; BASE_DOMAIN (for example fundedsky.com) switches this on.
-//   fundedsky.com            home page, rules, FAQ, legal pages, status, leaderboard, certificates, blog (/blog, /blog/<slug>)
+//   fundedsky.com            home page, rules, FAQ, legal pages, credits (/attributions), status, leaderboard, certificates, blog (/blog, /blog/<slug>)
 //   app.fundedsky.com        trader dashboard at clean paths (/journal, /payouts), plus log in, sign up and password pages
 //   checkout.fundedsky.com   checkout at clean paths (/, /payment, /confirmed, /credits)
 //   admin.fundedsky.com      back office at clean paths (/users, /payouts)
@@ -21,7 +21,7 @@ function kindOf(host, base) {
   return null;
 }
 // pages that live on the main domain, whichever host links to them
-const ROOT = /^\/(terms|privacy|refund-policy|risk-disclosure|funded-trader-agreement|affiliate-terms|cookies|cookie-policy|legal|staff-invite|rules|faq|status|leaderboard|unsubscribe|packs|competitions|affiliates|blog)$|^\/cert\/|^\/blog\//;
+const ROOT = /^\/(terms|privacy|refund-policy|risk-disclosure|funded-trader-agreement|affiliate-terms|cookies|cookie-policy|legal|staff-invite|rules|faq|status|leaderboard|unsubscribe|packs|competitions|affiliates|blog|attributions)$|^\/cert\/|^\/blog\//;
 // on app.<base> and admin.<base> these names are their own boards (dashboard pages, back office boards), not the public pages of the same name
 const APP_OWN = /^\/(packs|competitions|affiliates)$/;
 // on admin.<base> only: /blog (and /blog/) is the Blog board (Back Office › Blog). The dashboard has no blog, so app.<base>/blog goes to the public blog.

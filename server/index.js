@@ -67,6 +67,8 @@ app.use('/api/admin/campaigns/import', express.json({ limit: '2mb' }));
 // Marketing beacon: small bodies only, also sent as text/plain by sendBeacon
 app.use('/api/mk/t', express.json({ limit: '4kb', type: ['application/json', 'text/plain'] }));
 app.use('/api/admin/mk/spend/import', express.json({ limit: '3mb' }));
+// Web analytics beacon (server/wa_track.js): 2 KB at most, JSON or text/plain from sendBeacon; a bad body is ignored and still answered 204
+app.use('/api/wa/e', express.json({ limit: '2kb', type: ['application/json', 'text/plain'] }), (err, req, res, next) => res.status(204).end());
 app.use(express.json({ limit: '200kb' }));
 app.use((err, req, res, next) => (err && (err.type === 'entity.too.large' || err.status === 413) ? res.status(413).json({ error: 'This is too large to save. Remove some entries and try again.' }) : err && err.type === 'entity.parse.failed' ? res.status(400).json({ error: 'The request was not valid JSON.' }) : next(err)));
 app.use(require('./hosts').shareCookies);
@@ -447,6 +449,8 @@ T.post('/affiliate/apply', needFlag('affiliates', 'The affiliate program is not 
 // Marketing board (server/mk_track.js): the tracking beacon and /api/admin/mk. Here, because the trader router below signs in
 // every /api path and the /api/admin router answers every /api/admin path.
 require('./mk_track').mount(app, { h, limit });
+// Web analytics (server/wa_track.js): the cookieless beacon /api/wa/e, the 404 hook and /api/admin/wa. Here for the same reason.
+require('./wa_track').mount(app, { h });
 app.use('/api', T);
 
 // ---------- back office ----------
@@ -655,6 +659,12 @@ app.get('/rules', safe(async (req, res, next) => {
     res.send(PO.page({ req, wide: true, title: 'Trading Rules', note: `The rules every new account starts with, straight from our live catalog. Your own accounts show their rules in the dashboard. Questions: <a href="mailto:${sup}">${sup}</a>`, css: 'h2{font-size:21px;margin:36px 0 4px}.tw{overflow-x:auto;border:1px solid var(--ln);border-radius:10px;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:14px;min-width:560px}th,td{padding:10px 14px;border-bottom:1px solid var(--ln2);text-align:right;white-space:nowrap}tbody th{text-align:left;color:var(--mu);font-weight:500}thead th{color:var(--hd)}tr:last-child th,tr:last-child td{border-bottom:0}tr.g th{color:var(--hd);font-weight:600;padding-top:18px;text-align:left}td{white-space:normal;min-width:120px}.rs>input{position:absolute;opacity:0;pointer-events:none}.rs>label{display:none}@media (max-width:700px){main{padding:40px 16px}.rs{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.rs>label{display:block;flex:1;text-align:center;padding:9px 0;border:1px solid var(--ln);border-radius:8px;font-size:14px;font-weight:500;color:var(--mu);cursor:pointer}.rs>input:checked+label{color:var(--hd);border-color:var(--lk);box-shadow:inset 0 0 0 1px var(--lk)}.rs>input:focus-visible+label{outline:2px solid var(--lk);outline-offset:2px}.rs .tw{flex:1 0 100%;margin-top:6px;overflow:visible}table,tbody{display:block;min-width:0}thead{display:none}tr{display:flex;gap:14px;border-bottom:1px solid var(--ln2)}tr:last-child{border-bottom:0}th,td{border-bottom:0;display:block;flex:1 1 0;white-space:normal;min-width:0;overflow-wrap:break-word}tbody th{flex:1.4 1 0}' + [1, 2, 3, 4, 5, 6].map((i) => `.rs>input:nth-of-type(${i}):checked~.tw td:not(:nth-child(${i + 1}))`).join(',') + '{display:none}}', body: `${PO.RISK_NOTE}${tables}<p style="margin-top:32px"><a href="/checkout">Choose an Account</a> · <a href="/terms">Terms of Service</a></p>` })); } catch (err) { next(err); }
 }));
 app.get('/faq', editable('faq'));
+// Credits: the freely licensed data and art the site uses, with the attribution their licences ask for. /credits is the checkout's
+// Buy With Credits page on checkout.<base>, so this page lives at /attributions.
+app.get('/attributions', (req, res) => { res.setHeader('Vary', 'Cookie'); res.send(PO.page({ req, title: 'Credits', note: 'Freely licensed work that FundedSky uses, with the credit each licence asks for.',
+  body: '<h2>IP Geolocation</h2><p>The country, region and city in our own anonymous site statistics come from <a href="https://db-ip.com">IP Geolocation by DB-IP</a> (the IP to City Lite database), licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. The address is looked up on our own server and is never stored.</p>'
+    + '<h2>Country Flags</h2><p>Flags are drawn with art from <a href="https://github.com/jdecked/twemoji">Twemoji</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, through the Twemoji Country Flags font (MIT).</p>'
+    + '<h2>Photos</h2><p>Photos in the blog come from <a href="https://unsplash.com">Unsplash</a> under the Unsplash License. Each photo is credited with its article.</p>' })); });
 // Public competition leaderboard (Back Office > Competitions > Leaderboard > Settings switches it on and off)
 app.get('/leaderboard', async (req, res, next) => {
   try { const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; const d = fl.competitions === false ? null : await require('./comps').forPublic();
@@ -711,7 +721,7 @@ migrate().then(async () => {
   // MOCK_DATA=seed or wipe (server/mock.js): pre-launch sample data, run once the server is up so start-up is not held back
   setTimeout(() => require('./mock').run().catch((e) => console.error('[mock]', e)), 8000);
   const server = app.listen(PORT, () => console.log('FundedSky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
-  sim.start(); require('./riskscan').start(); require('./automations').start(); try { require('./mk_track').start(); } catch (e) { console.error('[mk] start', e.message); }
+  sim.start(); require('./riskscan').start(); require('./automations').start(); try { require('./mk_track').start(); } catch (e) { console.error('[mk] start', e.message); } try { require('./wa_track').start(); } catch (e) { console.error('[wa] start', e.message); }
   // Sessions and one-time links saved before tokens were hashed are hashed in place. Not at once: during a deploy the old server
   // still answers for a short time and looks sessions up by the raw token. Until then this server accepts both (auth.loadUser).
   setTimeout(() => auth.hashOld().then((n) => n && console.log('Tokens hashed: ' + n)).catch((e) => console.error('token hashing', e.message)), 120000).unref();
@@ -721,9 +731,9 @@ migrate().then(async () => {
     if (SHUTDOWN.on) { console.error('Second ' + sig + ': exiting now'); process.exit(1); }
     SHUTDOWN.on = true; console.log(sig + ': shutting down'); const until = Date.now() + 20000;
     const closed = new Promise((ok) => server.close(ok)); server.closeIdleConnections();
-    sim.stop(); require('./riskscan').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message));
+    sim.stop(); require('./riskscan').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
     const left = () => new Promise((ok) => setTimeout(ok, Math.max(0, until - Date.now())));
-    await Promise.race([Promise.all([closed, auto, mk]), left()]);
+    await Promise.race([Promise.all([closed, auto, mk, wa]), left()]);
     server.closeAllConnections();
     await db.pool.end().catch((e) => console.error('db close', e.message));
     console.log('Shutdown complete'); process.exit(0);

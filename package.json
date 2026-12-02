@@ -18,10 +18,14 @@
     "bcryptjs": "^2.4.3",
     "compression": "^1.8.2",
     "express": "^4.21.2",
+    "mmdb-lib": "3.0.5",
     "morphdom": "^2.7.8",
     "opentype.js": "^2.0.0",
     "pg": "^8.13.1",
     "qrcode": "^1.5.4",
     "stripe": "^17.5.0"
+  },
+  "optionalDependencies": {
+    "@ip-location-db/dbip-city-mmdb": "2.3.2026060513"
   }
 }

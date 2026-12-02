@@ -4,6 +4,7 @@ const { DEFAULT_CATALOG } = require('./catalog');
 async function migrate() {
   await db.q(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
   await db.q(fs.readFileSync(path.join(__dirname, 'mk_schema.sql'), 'utf8')); // Marketing board tables (additive, idempotent)
+  await db.q(fs.readFileSync(path.join(__dirname, 'wa_schema.sql'), 'utf8')); // Web analytics tables (additive, idempotent)
   const c = await db.one('SELECT id FROM catalog WHERE id=1');
   if (!c) await db.q('INSERT INTO catalog(id,data) VALUES(1,$1)', [DEFAULT_CATALOG]);
   const seed = require('./seed');
