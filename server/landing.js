@@ -145,9 +145,11 @@ async function build(publicCatalog) {
   const ph = await require('./integrations').cfg('posthog').catch(() => null);
   // maintenance mode (Settings): the same message the checkout shows, as a banner on the public pages
   const mt = ((await db.one("SELECT v FROM kv WHERE k='settings.maint'")) || {}).v || {};
-  // live chat: the Crisp website ID (public), unless chat on the website is switched off in Support settings
-  const cr = await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
-  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, cstats, stats, certs, videos, blogHome, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, co: await require('./policy').coInfoFresh().catch(() => ({})), crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  // live chat, unless chat on the website is switched off in Support settings: Intercom's app ID and region (public values) when
+  // Intercom is on (its Messenger loads only when the visitor clicks Chat With Us), otherwise the Crisp website ID (public)
+  const ic = await require('./intercom').messenger().catch(() => null);
+  const cr = ic ? null : await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
+  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, cstats, stats, certs, videos, blogHome, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, co: await require('./policy').coInfoFresh().catch(() => ({})), crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', intercom: ic && sp.chatCheckout !== false ? { appId: ic.appId, apiBase: ic.apiBase, secure: ic.secure } : null, ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 // One rebuild at a time: when the cache runs out, the first request rebuilds it and everyone else gets the previous copy meanwhile
@@ -180,7 +182,9 @@ async function page(req, res, publicCatalog, user, file, extra, noscript) {
     // staff preview: signed in as anyone other than a trader, the page also shows the sections that still hold mock-up content
   // (video wall, press logos, blog, newsletter). Visitors and traders never see them.
   const preview = !!(user && user.role && user.role !== 'trader');
-  let out = html.replace('/*__LP_DATA__*/null', inScript(Object.assign({}, d, extra || {}, { me, theme, chatMe, preview })));
+  // Intercom: the page only says whether to ask for a Messenger Security token (GET /api/support/intercom-jwt) when the chat opens
+  const intercom = d.intercom ? { appId: d.intercom.appId, apiBase: d.intercom.apiBase, signedIn: !!(user && d.intercom.secure) } : null;
+  let out = html.replace('/*__LP_DATA__*/null', inScript(Object.assign({}, d, extra || {}, { me, theme, chatMe, preview, intercom })));
   if (noscript) out = out.replace('<div id="dc-root"></div>', () => '<div id="dc-root"></div><noscript>' + noscript + '</noscript>');
   if (theme) out = out.replace('<html lang="en"', `<html lang="en" data-theme="${theme}"`);
   res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', res.locals && res.locals.noStore ? 'private, no-store' : 'private, max-age=0');

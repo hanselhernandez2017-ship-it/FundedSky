@@ -429,6 +429,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS tickets_crisp ON tickets(crisp_session) WHERE 
 ALTER TABLE ticket_msgs ADD COLUMN IF NOT EXISTS ext_id TEXT;
 ALTER TABLE ticket_msgs ADD COLUMN IF NOT EXISTS ext_by TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS ticket_msgs_ext ON ticket_msgs(ticket_id, ext_id) WHERE ext_id IS NOT NULL;
+-- Intercom live chat in Support (server/intercom.js): each Intercom conversation is one ticket, found by its conversation id.
+-- ext_id holds Intercom's part id ("src:<id>" for the opening message, "part:<id>" after), so a repeated webhook never adds a message twice.
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS intercom_conv TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS tickets_intercom ON tickets(intercom_conv) WHERE intercom_conv IS NOT NULL;
 -- Journal history kept through resets: a reset moves the ended attempt's trades and days here (attempt 1 is the first try,
 -- attempt 2 the try after the first reset...). Only the Journal reads these; rules, payouts and the live account stats read
 -- trades and days, which hold the current attempt only.

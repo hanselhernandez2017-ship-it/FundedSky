@@ -5518,7 +5518,7 @@ class Component extends DCLogic {
       fx,
       co: { name: String((LV && LV.co && LV.co.legal) || 'Funded Sky LLC'), year: String((LV && LV.co && LV.co.year) || '2026') },
       u: (() => { const o = { home: isSub ? lnk('home') : '#top', packs: lnk('packs'), competitions: lnk('competitions'), affiliates: lnk('affiliates'), blog: lnk('blog') }; ['plans', 'how', 'faq', 'traders', 'certificates'].forEach((k) => { o[k] = lnkH(k); });
-        o.cookies = (e) => { if (e && e.preventDefault) e.preventDefault(); if (window.FSCONSENT) window.FSCONSENT.open(); }; o.chat = (e) => { if (!window.$crisp) return; if (e && e.preventDefault) e.preventDefault(); window.$crisp.push(['do', 'chat:open']); }; return o; })(),
+        o.cookies = (e) => { if (e && e.preventDefault) e.preventDefault(); if (window.FSCONSENT) window.FSCONSENT.open(); }; o.chat = (e) => { if (window.FSCHAT && window.FSCHAT.active()) { if (e && e.preventDefault) e.preventDefault(); window.FSCHAT.open(); return; } if (!window.$crisp) return; if (e && e.preventDefault) e.preventDefault(); window.$crisp.push(['do', 'chat:open']); }; return o; })(),
       cur: { url: s.url, title: s.title, desc: s.desc, go: ({ Packs: lnk('packs'), Rewards: lnk('packs'), Competitions: lnk('competitions') })[s.label] || '', goL: ({ Packs: 'See the Packs', Rewards: 'See the Packs', Competitions: 'See Competitions' })[s.label] || '', hasGo: ['Packs', 'Rewards', 'Competitions'].includes(s.label) },
       curList: [{ desk: s.desk[L], mob: s.mob[L], imgCls: s.pad ? 'pad k' + this.state.n : 'k' + this.state.n }],
       dots: S.map((x, j) => ({ cls: j === i ? 'on p' + (this.state.n % 2) : '', on: j === i, label: 'Show ' + x.label, pick: pick(j) }))
