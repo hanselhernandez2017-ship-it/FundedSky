@@ -217,7 +217,8 @@ async function boot(user, sessToken, host) {
   // Education switched off: no courses or lessons are sent at all. Otherwise only published courses that have lessons.
   const eduOn = (((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}).education !== false;
   const LIVEC = eduOn ? content.liveCourses(C) : [];
-  const COURSES = LIVEC.map(({ lessons, ...c }) => ({ ...c, done: Math.max(0, Math.min(c.l, parseInt(prog[c.id], 10) || 0)) }));
+  // A course with modules counts the lessons marked done by key (dk); an older course counts lessons in order
+  const COURSES = LIVEC.map(({ lessons, ...c }) => { if (c.modules && c.modules.length) { const dk = require('./edu').doneKeys(user.settings, { id: c.id, lessons }); return { ...c, done: dk.length, dk, paid: !!((user.settings || {}).coursesPaid || {})[c.id] }; } return { ...c, done: Math.max(0, Math.min(c.l, parseInt(prog[c.id], 10) || 0)) }; });
   const LESSONS = Object.fromEntries(LIVEC.map((c) => [c.id, c.lessons]));
   // Credits really paid for finished courses, from the ledger
   const eduPts = (await db.one("SELECT COALESCE(sum(delta),0)::int n FROM points_log WHERE user_id=$1 AND delta > 0 AND (ref LIKE 'course:%' OR (ref = '' AND label LIKE 'Finished %'))", [uid])).n;

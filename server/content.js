@@ -7,10 +7,16 @@ const SHAPE = { pages: (v) => v && typeof v === 'object' && !Array.isArray(v), n
   // competitions are checked in full by comps.save; the prize table is rows of [place, prize]
   competitions: (v) => Array.isArray(v) && v.every((c) => c && typeof c === 'object' && !Array.isArray(c) && c.id && c.n),
   cprizes: (v) => Array.isArray(v) && v.length <= 50 && v.every((r) => Array.isArray(r) && r.length === 2 && r.every((x) => typeof x === 'string' && x.trim())) };
-// A lesson is { t: title, x: text }. Older saves hold only the title as a string.
-const lessonOf = (v, i) => { const o = v && typeof v === 'object' ? v : { t: v }; return { t: clean(o.t, 120) || 'Lesson ' + (i + 1), x: clean(o.x, 6000) }; };
-// What traders can open: published courses with at least one lesson. Each comes with exactly c.l lessons.
-const liveCourses = (C) => (C.courses || []).filter((c) => c && c.status !== 'Draft' && c.l > 0).map((c) => ({ ...c, lessons: Array.from({ length: c.l }, (_, i) => lessonOf((((C.lessons || {})[c.id]) || [])[i], i)) }));
+// A lesson is { t: title, x: text }; lessons of a course with modules carry more (key, module, minutes, draft, diagrams): see server/edu.js
+const EDU = require('./edu');
+const lessonOf = EDU.lessonOf;
+// What traders can open: published courses with at least one lesson. A course with modules shows its lessons that are not drafts
+// (l and min are worked out from them); an older course comes with exactly c.l lessons.
+const liveCourses = (C) => (C.courses || []).filter((c) => c && c.status !== 'Draft').map((c) => {
+  const list = ((C.lessons || {})[c.id]) || [];
+  if (c.modules && c.modules.length) return EDU.liveModular(c, list);
+  return c.l > 0 ? { ...c, lessons: Array.from({ length: c.l }, (_, i) => lessonOf(list[i], i)) } : null;
+}).filter((c) => c && c.l > 0);
 // Tidy what the Content board saves. A course cannot be published without lessons.
 const NORM = {
   courses: (v, prev) => { const ids = new Set(); return v.map((c) => {
@@ -20,9 +26,13 @@ const NORM = {
     const l = Math.max(0, Math.min(60, parseInt(c.l, 10) || 0)); let status = c.status === 'Draft' ? 'Draft' : 'Published';
     // A course that was already live with no lessons (an old save) is taken down instead of blocking every other change
     if (status === 'Published' && !l) { const p = (prev || []).find((x) => x && x.id === id); if (p && p.status !== 'Draft' && !(p.l > 0)) status = 'Draft'; else bad(`Add at least one lesson before you publish ${n}.`); }
-    return { ...c, id, n, d: clean(c.d, 200), tag: clean(c.tag, 30) || 'Skills', l, min: Math.max(1, Math.min(600, parseInt(c.min, 10) || 10)), hue: Math.abs(parseInt(c.hue, 10) || 0) % 6, status };
+    const o = { ...c, id, n, d: clean(c.d, 200), tag: clean(c.tag, 30) || 'Skills', l, min: Math.max(1, Math.min(600, parseInt(c.min, 10) || 10)), hue: Math.abs(parseInt(c.hue, 10) || 0) % 6, status };
+    // A course with modules: [{ id, t, d, cover }] and a short note under its description
+    const mods = EDU.modulesOf(c.modules); if (mods) o.modules = mods; else delete o.modules;
+    if (c.note != null) o.note = clean(c.note, 600);
+    return o;
   }); },
-  lessons: (v) => Object.fromEntries(Object.entries(v).filter(([k, a]) => Array.isArray(a) && /^[A-Za-z0-9_-]{1,40}$/.test(k)).map(([k, a]) => [k, a.slice(0, 60).map(lessonOf)]))
+  lessons: (v) => Object.fromEntries(Object.entries(v).filter(([k, a]) => Array.isArray(a) && /^[A-Za-z0-9_-]{1,40}$/.test(k)).map(([k, a]) => [k, EDU.lessonsOf(a)]))
 };
 // Rewards: what a reward does is stored on the reward itself (type and value), so the catalog can be edited without code changes.
 const RW_TYPES = { discount: 'Discount on an Evaluation', free_reset: 'Free Reset', free_eval: 'Free Evaluation Account', split: 'Payout Split Boost', merch: 'Merchandise' };
@@ -62,6 +72,8 @@ async function all() {
   if (cache && Date.now() - at < 20000) return cache;
   const rows = await db.all("SELECT k, v FROM kv WHERE k LIKE 'content.%'");
   const o = { ...seed }; rows.forEach((r) => { o[r.k.slice(8)] = r.v; });
+  // the built-in course's lessons follow the seed until staff edit them (server/edu.js withSeed)
+  o.lessons = EDU.withSeed(o.lessons, seed.lessons);
   cache = o; at = Date.now(); return o;
 }
 async function set(key, value) {
@@ -81,6 +93,8 @@ async function migrateLessons() {
   const cr = await db.one("SELECT v FROM kv WHERE k='content.courses'"); const courses = cr && Array.isArray(cr.v) ? cr.v : seed.courses;
   const L = { ...row.v }; let changed = false;
   for (const [id, sl] of Object.entries(seed.lessons)) {
+    // a course with lesson keys (built from docs/education) is kept up to date by withSeed when it is read, not copied here
+    if (sl.some((x) => x && x.k)) continue;
     const c = courses.find((x) => x && x.id === id); const sc = seed.courses.find((x) => x.id === id); if (!c || !sc) continue;
     const cur = L[id];
     if (cur == null) { if (c.n === sc.n && Number(c.l) === sl.length) { L[id] = sl; changed = true; } continue; }
@@ -105,4 +119,4 @@ function newsWeek(list, now = new Date()) {
 }
 // The rewards traders can redeem: only ones with a known type, a cost above zero and a sane value
 const rewards = async () => ((await all()).rewards || []).map(rewardDef).filter(Boolean);
-module.exports = { all, set, newsWeek, reset, keys: Object.keys(seed), liveCourses, lessonOf, migrateLessons, seed, rewards, rewardDef, RW_TYPES };
+module.exports = { all, set, newsWeek, reset, keys: Object.keys(seed), liveCourses, lessonOf, migrateLessons, seed, rewards, rewardDef, RW_TYPES, withSeedLessons: (L) => EDU.withSeed(L, seed.lessons) };

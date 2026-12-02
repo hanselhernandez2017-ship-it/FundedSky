@@ -1,357 +1,431 @@
 {
  "courses": [
   {
-   "id": "c1",
-   "n": "How Evaluations Work",
-   "d": "Targets, minimum days and what passing means.",
-   "l": 6,
-   "min": 24,
+   "id": "pass-eval",
+   "n": "Pass Your Evaluation",
+   "d": "A plain-language course that teaches you every rule of a FundedSky evaluation, how to stay inside it, and what comes after you pass.",
+   "note": "All figures in this course come from the FundedSky Help Center. FundedSky accounts are simulated, trading carries risk, and passing does not guarantee a payout.",
    "tag": "Start Here",
-   "hue": 0
-  },
-  {
-   "id": "c2",
-   "n": "Drawdown, Explained",
-   "d": "Trailing versus end-of-day, with worked examples.",
-   "l": 5,
-   "min": 19,
-   "tag": "Rules",
-   "hue": 1
-  },
-  {
-   "id": "c3",
-   "n": "Getting Paid",
-   "d": "Payout rules, the split, Rise and crypto.",
-   "l": 4,
-   "min": 15,
-   "tag": "Payouts",
-   "hue": 2
-  },
-  {
-   "id": "c4",
-   "n": "Risk Before Reward",
-   "d": "Sizing so one bad trade never ends an account.",
-   "l": 7,
-   "min": 31,
-   "tag": "Skills",
-   "hue": 3
-  },
-  {
-   "id": "c5",
-   "n": "Trading the Open",
-   "d": "The first 30 minutes after 9:30 AM ET.",
-   "l": 3,
-   "min": 12,
-   "tag": "New",
-   "hue": 4
-  },
-  {
-   "id": "c6",
-   "n": "News Days",
-   "d": "Why the news rule exists and how to plan around it.",
-   "l": 3,
-   "min": 10,
-   "tag": "Rules",
-   "hue": 1
-  },
-  {
-   "id": "c7",
-   "n": "Consistency Rule",
-   "d": "Why one huge day can delay a payout.",
-   "l": 3,
-   "min": 9,
-   "tag": "Payouts",
-   "hue": 2
-  },
-  {
-   "id": "c8",
-   "n": "Platform Setup: Tradovate",
-   "d": "Log in, set your layout and place a test order.",
-   "l": 4,
-   "min": 14,
-   "tag": "Platforms",
-   "hue": 5
-  },
-  {
-   "id": "c9",
-   "n": "Platform Setup: NinjaTrader",
-   "d": "Connect your funded login and charts.",
-   "l": 4,
-   "min": 16,
-   "tag": "Platforms",
-   "hue": 5
-  },
-  {
-   "id": "c10",
-   "n": "Reading Your Journal",
-   "d": "Find the habits that cost you money.",
-   "l": 3,
-   "min": 11,
-   "tag": "Skills",
-   "hue": 3
-  },
-  {
-   "id": "c11",
-   "n": "Futures Basics",
-   "d": "Contracts, ticks, margin and sessions.",
-   "l": 8,
-   "min": 40,
-   "tag": "Start Here",
-   "hue": 0
-  },
-  {
-   "id": "c12",
-   "n": "Trading Psychology",
-   "d": "Tilt, revenge trading and how to stop.",
-   "l": 5,
-   "min": 22,
-   "tag": "Skills",
-   "hue": 3
+   "l": 29,
+   "min": 60,
+   "hue": 0,
+   "status": "Published",
+   "modules": [
+    {
+     "id": "how-the-evaluation-works",
+     "t": "How the Evaluation Works",
+     "d": "The path from evaluation to funded account, the three plans, what you need to pass and what a reset does.",
+     "cover": "path"
+    },
+    {
+     "id": "maximum-loss-limit",
+     "t": "Maximum Loss Limit",
+     "d": "How the end-of-day trailing drawdown sets your floor, how it moves, how to know your room and what a breach means.",
+     "cover": "trail"
+    },
+    {
+     "id": "daily-loss-limit",
+     "t": "Daily Loss Limit",
+     "d": "What the daily limit is, what happens when you reach it and how to plan around it.",
+     "cover": "daily"
+    },
+    {
+     "id": "consistency-rule",
+     "t": "Consistency Rule",
+     "d": "How your best day is measured, to pass and to get paid, and how to spread your profit.",
+     "cover": "consistency"
+    },
+    {
+     "id": "other-rules-that-matter",
+     "t": "Other Rules That Matter",
+     "d": "Trading times and the daily close, news, position size, hedging and prohibited strategies, short holds, minimum days and inactivity.",
+     "cover": "rules"
+    },
+    {
+     "id": "from-passing-to-funded",
+     "t": "From Passing to Funded",
+     "d": "What happens when you pass, identity verification, what changes on a funded account and how Instant accounts differ.",
+     "cover": "funded"
+    },
+    {
+     "id": "getting-paid",
+     "t": "Getting Paid",
+     "d": "When you can request a payout, caps and splits, setup before your first payout, the request and what happens after.",
+     "cover": "payout"
+    }
+   ]
   }
  ],
  "lessons": {
-  "c1": [
+  "pass-eval": [
    {
-    "t": "What an Evaluation Is",
-    "x": "An evaluation is a practice account with a set of rules. You trade it like a real futures account, and we measure two things: whether you can reach a profit target, and whether you can do it without breaking a loss limit.\n\nYou pay once for the evaluation. There is no time limit to finish it, but an account that sits unused for a long time can be closed, so check the Inactivity row in Resources, Rules.\n\nTrading here is simulated. Nothing in an evaluation is a promise that you will pass or earn money. Most accounts that fail do so because of risk, not because of bad ideas."
+    "k": "the-path-from-evaluation-to-funded",
+    "t": "The Path From Evaluation to Funded",
+    "m": "how-the-evaluation-works",
+    "min": 3,
+    "x": "## The Short Version\n\nAn evaluation is a test. You trade a simulated account, reach a profit target and stay inside the rules. If you pass, you move to a simulated funded account. From there you can request payouts when you meet the payout rules.\n\nEvery FundedSky account is simulated. Your trades are not sent to an exchange, and no real money is traded. Your fee pays for access to the service. It is not a deposit.\n\n## The Six Steps\n\n1. Buy an evaluation. You choose a plan and a size from $25K to $150K.\n2. Pay a one-time fee.\n3. Trade the evaluation. Reach the profit target, trade the minimum number of days and stay inside the rules.\n4. Pass. Your account is checked at the end of each trading day.\n5. Verify your identity and sign the Funded Trader Agreement. Your simulated funded account then opens.\n6. Request a payout when the account meets the payout rules.\n\n[[diagram:eval-path]]\n\n## Two Paths\n\nEssential and Prime start as evaluations. Instant accounts skip the evaluation. You buy a simulated funded account and trade it right away, and you must reach a profit goal before your first payout. This course focuses on the evaluation path. Lesson 6.4 covers Instant.\n\n## What Passing Does Not Mean\n\nPassing does not guarantee a payout. A payout is a performance reward calculated from your simulated results. It is not a share of real trading profits, wages or a return on an investment.\n\nWe also tell you plainly that most people who buy an evaluation do not pass it. This course exists to help you understand each rule so that a rule never surprises you.\n\n> [!KEY] Passing is the start, not the finish. Funded accounts have their own payout rules, and no payout is guaranteed.\n\n## Find Your Rules Before You Trade\n\nYour rules are shown at checkout, on the **Trading Rules** page of our website and on the **Rules** tab of your account in the dashboard. An account keeps the rules it was sold with, even if we change the rules for new purchases later.\n\nOpen the **Rules** tab before your first trade. It shows your limits and how close you are to them.\n\n> [!MISTAKE] Starting to trade before reading the Rules tab. Most surprises come from a limit the trader did not know about.\n\n[[quiz]]\nQ: When is your evaluation checked for a pass?\n- [ ] Every time a trade closes\n- [x] At the end of each trading day\n- [ ] Only on Fridays\nWhy: Your account is checked at the end of each trading day.\n\nQ: What does passing an evaluation guarantee?\n- [ ] A payout\n- [x] Nothing about payouts, because they depend on the payout rules and are not guaranteed\n- [ ] A real-money account\nWhy: Accounts are simulated and payouts are performance rewards that are never guaranteed.\n[[/quiz]]",
+    "dia": {
+     "eval-path": {
+      "label": "A $50K Essential evaluation, target $3,000",
+      "steps": [
+       {
+        "t": "Buy Evaluation",
+        "d": "Essential or Prime, $25K to $150K, one-time fee"
+       },
+       {
+        "t": "Trade",
+        "d": "Profit target, minimum days, stay inside the rules"
+       },
+       {
+        "t": "Pass",
+        "d": "Checked at the end of each trading day"
+       },
+       {
+        "t": "Verify Identity and Sign the Funded Trader Agreement"
+       },
+       {
+        "t": "Funded Account"
+       },
+       {
+        "t": "Request Payout"
+       }
+      ],
+      "branch": {
+       "at": 1,
+       "steps": [
+        "Maximum Loss Reached",
+        "Evaluation Fails",
+        "Optional Reset Back to Trade"
+       ]
+      }
+     }
+    },
+    "h": "75c735c12d56"
    },
    {
-    "t": "The Profit Target",
-    "x": "Each account size has a profit target. It is the amount your balance must be above the starting balance for the account to pass. You can see it on your account page, with a bar that shows how far you are.\n\nThe target counts closed profit across all your trading days. There is no bonus for reaching it quickly. A trader who gets there in small, steady steps passes the same way as one who gets there fast, and usually with far less risk of a breach.\n\nA useful habit: divide the target by the number of days you plan to trade, and treat that as a guide for a normal day, not a goal you must force."
+    "k": "the-three-plans-compared",
+    "t": "The Three Plans Compared",
+    "m": "how-the-evaluation-works",
+    "min": 3,
+    "x": "## Why Your Plan Matters\n\nThe rules you must follow depend on your plan and your account size. Two traders with the same size can face different limits. Know which plan you hold before you plan any trade.\n\nWe offer three plans. All are simulated and all are one-time fees.\n\n## Side by Side\n\n| | Essential | Prime | Instant |\n|---|---|---|---|\n| Starts as | Evaluation | Evaluation | Funded account |\n| Daily loss limit | Yes, pauses the day | None | Yes, pauses the day |\n| Consistency to pass | Best day at most 50% of profit | Best day at most 40% of profit | Not applicable |\n| Consistency for payouts | 40% | None | 20% |\n| Minimum trading days | 2 | 3 | Not applicable |\n| Profit split | 90% | 100% on your first payout, then 90% | 90% |\n| Can be reset | Yes | Yes | No |\n\n## Essential\n\nEssential is the lowest-priced plan. It has a daily loss limit that pauses your day, and a lower maximum loss than Prime. It needs 2 minimum trading days.\n\n## Prime\n\nPrime gives you more room. It has a higher maximum loss, no daily loss limit and no consistency rule on funded payouts. It needs 3 minimum trading days, and its evaluation consistency is stricter at 40%.\n\n## Instant\n\nInstant skips the evaluation. You trade a funded account from day one, but you must reach a profit goal before your first payout, and the account cannot be reset.\n\n> [!KEY] More room does not mean more safety. Prime has no daily loss limit, so nothing pauses a bad day for you. You need your own stop.\n\n## Which Is Right for You?\n\nWe cannot tell you which plan will make money for you. Trading carries risk. Use the table to match the rules to how you trade. For example, if you tend to have one big winning day, look closely at the consistency numbers.\n\n[[quiz]]\nQ: Which plan has no daily loss limit?\n- [ ] Essential\n- [x] Prime\n- [ ] Instant\nWhy: Prime has no daily loss limit on the evaluation or the funded account.\n\nQ: Which plan cannot be reset?\n- [ ] Essential\n- [ ] Prime\n- [x] Instant\nWhy: Instant accounts cannot be reset, and neither can funded accounts.\n[[/quiz]]",
+    "h": "288abd9a9a14"
    },
    {
-    "t": "Minimum Trading Days",
-    "x": "You need a minimum number of trading days before an evaluation can pass. A trading day is a day on which you placed at least one trade. The number for your plan is in Resources, Rules, and your account page shows how many you have.\n\nThe trading day runs from 6:00 PM to 5:00 PM Eastern Time. A trade at 7:00 PM on Monday belongs to Tuesday's trading day.\n\nIf you reach the target before you have enough days, keep trading small. You only need to stay above the target and inside the rules until the days are done."
+    "k": "what-you-need-to-pass",
+    "t": "What You Need to Pass",
+    "m": "how-the-evaluation-works",
+    "min": 4,
+    "x": "## Four Conditions\n\nYou pass an Essential or Prime evaluation when all of these are true:\n\n1. Your profit is at or above the profit target.\n2. You have traded at least the minimum number of days.\n3. Your best day is within the consistency rule.\n4. Profit from trades held under 11 seconds is within the short-hold limit.\n\nYour account is checked at the end of each trading day. Instant accounts have no evaluation, so none of this applies to them.\n\n## The Profit Target\n\nThe target is 6% of the account size on both plans.\n\n| Account size | Profit target |\n|---|---|\n| $25,000 | $1,500 |\n| $50,000 | $3,000 |\n| $100,000 | $6,000 |\n| $150,000 | $9,000 |\n\n## Minimum Trading Days\n\n| Plan | Minimum trading days |\n|---|---|\n| Essential | 2 |\n| Prime | 3 |\n\nA trading day counts when you place at least one trade that day. It does not need to be a winning day.\n\n## Consistency\n\nYour best day can only be a set share of your total profit. On Essential it is at most 50%. On Prime it is at most 40%. Module 4 covers this in detail.\n\n## Short Holds\n\nA trade held for under 11 seconds is a short hold. Profit from short holds can be at most 50% of the profit target. Lesson 5.5 covers this.\n\n## Example\n\nExample: a $50K Essential evaluation. The target is $3,000. You need at least 2 trading days. If you finish with $3,000 of profit, your best day can be at most $1,500. Up to $1,500 of the profit can come from trades held under 11 seconds.\n\nYou can see that reaching the target number alone is not enough. A single $3,000 day would miss the consistency rule and the minimum days.\n\n> [!KEY] Hitting the profit target is only one of four conditions. Check all four on your Rules tab.\n\n> [!MISTAKE] Trying to pass in one large day. It breaks the consistency rule and, on both plans, the minimum trading days.\n\n[[quiz]]\nQ: On a $100K evaluation, what is the profit target?\n- [ ] $3,000\n- [x] $6,000\n- [ ] $9,000\nWhy: The target is 6% of the account size, which is $6,000 on $100K.\n\nQ: What counts as a trading day for the minimum days rule?\n- [ ] A day with a winning trade\n- [x] A day when you place at least one trade\n- [ ] A day when your balance reaches a new high\nWhy: A trading day counts when you place at least one trade, and it does not need to be a winning day.\n[[/quiz]]",
+    "h": "4042fbc529a2"
    },
    {
-    "t": "The Two Loss Limits",
-    "x": "Every account has two loss limits, and they work differently.\n\nThe daily loss limit is the most you can lose in one trading day. If you reach it, trading pauses until the next session opens at 6:00 PM ET. The account is not closed.\n\nThe maximum loss limit is a floor under your balance. If your balance touches the floor at any time, the account is breached and the evaluation ends. The Drawdown, Explained course shows exactly how the floor moves.\n\nBoth numbers are on your account page. Know them before your first trade."
+    "k": "if-you-fail-resets-explained",
+    "t": "If You Fail, Resets Explained",
+    "m": "how-the-evaluation-works",
+    "min": 3,
+    "x": "## When an Evaluation Fails\n\nAn evaluation fails when your balance reaches your maximum loss floor. Module 2 explains the floor. Reaching the daily loss limit does not fail the account. It only pauses the day.\n\n## What a Reset Does\n\nYou can reset an Essential or Prime evaluation from your dashboard. A reset puts the account back to its starting balance with the same rules.\n\n- Your balance returns to the account size.\n- Trading days, best day and your profit toward the target start over.\n- The maximum loss floor goes back to its starting level.\n- The rules stay the same.\n- Your earlier trades stay in your Journal.\n\n## What It Costs\n\nOpen the account in your dashboard and go to the reset page. It shows the price before you pay.\n\n| Account size | Essential | Prime |\n|---|---|---|\n| $25,000 | $69 | $105 |\n| $50,000 | $105 | $155 |\n| $100,000 | $169 | $239 |\n| $150,000 | $229 | $315 |\n\nResets are not refundable once bought.\n\n## The Free Reset Add-On\n\nIf you bought the Free Reset add-on at checkout, your first reset is free. The add-on costs 20% of the plan price, rounded to the nearest dollar. It gives you one free reset on that evaluation.\n\n## What Cannot Be Reset\n\n- Instant accounts and funded accounts. If a funded account breaches, it closes.\n- Accounts that FundedSky closed, for example for a rule violation.\n- An evaluation you have already passed.\n\n## Use a Failure as Information\n\nA reset gives you a clean balance, not a different set of rules. Before you start again, look at your Journal. Ask which rule ended the attempt. If it was the maximum loss, plan your daily room (Module 2). If it was the consistency rule, plan your best day (Module 4).\n\n> [!KEY] A reset restores your balance and rules. It does not fix the habit that caused the breach.\n\n[[quiz]]\nQ: Which accounts can be reset?\n- [ ] Funded accounts\n- [x] Essential and Prime evaluations\n- [ ] Instant accounts\nWhy: Only Essential and Prime evaluations can be reset. Funded and Instant accounts cannot.\n\nQ: What happens to your earlier trades after a reset?\n- [ ] They are deleted\n- [x] They stay in your Journal\n- [ ] They count toward the new target\nWhy: Your profit toward the target starts over, but your earlier trades stay in your Journal.\n[[/quiz]]",
+    "h": "9d143a2e9327"
    },
    {
-    "t": "The Consistency Rule",
-    "x": "To pass, your best single day can only be a set share of your total profit. The share for your plan is in the Consistency Rule row in Resources, Rules. The rule is there so that a pass shows repeatable trading, not one lucky session.\n\nIf one day is too large a share of your profit, the account does not fail. It simply cannot pass yet. Keep trading: each further profitable day makes the big day a smaller share of the total.\n\nThe easiest way to stay inside the rule is to keep your position size about the same from day to day."
+    "k": "what-the-maximum-loss-limit-is",
+    "t": "What the Maximum Loss Limit Is",
+    "m": "maximum-loss-limit",
+    "min": 3,
+    "x": "## The Rule That Ends Accounts\n\nEvery FundedSky account has a maximum loss limit. It is an end-of-day trailing drawdown. If your account balance reaches the floor it sets, an evaluation fails and a funded account closes.\n\nIt is the most important rule in this course. The daily loss limit pauses your day. The maximum loss ends the account.\n\n## Where the Floor Starts\n\nYour floor starts at your account size minus the maximum loss for your plan and size.\n\n| Account size | Essential | Prime | Instant |\n|---|---|---|---|\n| $25,000 | $1,000 | $1,250 | $1,000 |\n| $50,000 | $2,000 | $2,500 | $2,000 |\n| $100,000 | $3,000 | $3,500 | $3,000 |\n| $150,000 | $4,500 | $5,000 | $4,500 |\n\nAn Essential or Prime funded account uses the same maximum loss as its evaluation.\n\n## Example\n\nExample: a $50K Essential evaluation. The maximum loss is $2,000, so the floor starts at $48,000. You start with $50,000, so you have $2,000 of room.\n\nOn a $50K Prime evaluation the maximum loss is $2,500, so the floor starts at $47,500.\n\n## Calculate Your Floor Today\n\nDo this before your first trade:\n\n1. Find your account size.\n2. Find the maximum loss for your plan in the table above.\n3. Subtract. That is your starting floor.\n4. Write it down, or check the **Rules** tab, which shows your limits.\n\n## Balance and the Floor\n\nThe rule is written in terms of your account balance reaching the floor.\n\n> [!KEY] Your floor is your account size minus your maximum loss. It is the one number you must never reach.\n\n> [!MISTAKE] Looking at the daily loss limit and ignoring the maximum loss. On Prime there is no daily limit at all, so the maximum loss is the only rule between you and a breach.\n\n[[quiz]]\nQ: A $100K Essential evaluation starts. Where is the floor?\n- [ ] $96,500\n- [x] $97,000\n- [ ] $98,500\nWhy: The maximum loss on a $100K Essential account is $3,000, so the floor starts at $97,000.\n\nQ: What happens when a funded account reaches its floor?\n- [ ] It pauses until the next day\n- [x] It closes\n- [ ] It resets for free\nWhy: A funded account closes when its balance reaches the floor, and funded accounts cannot be reset.\n[[/quiz]]",
+    "draft": true,
+    "h": "c68f31031e0f"
    },
    {
-    "t": "Passing and Getting Funded",
-    "x": "When the target, the minimum days and the consistency rule are all met, the account passes. You will get an email and a notification, and your account page will show the next step.\n\nNext you sign the Funded Trader Agreement in your dashboard. The current plans have no activation fee. An account bought earlier with an activation fee shows it on its account page.\n\nYour funded account then opens with its own rules: a profit split, payout rules and a max loss floor that stops trailing just above your starting balance. Funded accounts are simulated too, and payouts are rewards for performance under those rules. Read the funded column of the rules table before you place your first funded trade."
-   }
-  ],
-  "c2": [
-   {
-    "t": "The Max Loss Floor",
-    "x": "The maximum loss limit is easiest to picture as a floor under your account. Your balance can move anywhere above the floor. If it touches the floor, even for a moment, the account is breached.\n\nWhen the account opens, the floor sits below your starting balance by the max loss amount for your size. You can see both the amount and the current floor on your account page.\n\nDo not count on a trade coming back. If a loss takes your balance to the floor, the account is breached, even if the market turns around a minute later."
+    "k": "how-the-floor-trails",
+    "t": "How the Floor Trails",
+    "m": "maximum-loss-limit",
+    "min": 4,
+    "x": "## The Floor Only Moves Up\n\nThe floor trails your highest end-of-day balance. It is recalculated at the end of the trading day, and it only moves up, never down.\n\nYour floor is always your highest end-of-day balance minus the maximum loss, until it stops trailing.\n\nTwo points matter most:\n\n- The floor moves at the end of the day, not during the day.\n- If you give back profit the next day, the floor stays where it is.\n\n## A Worked Example\n\nExample: a $50K Essential account. The maximum loss is $2,000. The floor starts at $48,000. The table shows what happens when the account closes each day at a new level.\n\n| Day | End-of-day balance | Highest end-of-day balance | Floor |\n|---|---|---|---|\n| Start | $50,000 | $50,000 | $48,000 |\n| 1 | $50,600 | $50,600 | $48,600 |\n| 2 | $51,000 | $51,000 | $49,000 |\n| 3 | $50,400 | $51,000 | $49,000 |\n| 4 | $51,800 | $51,800 | $49,800 |\n\nLook at Day 3. The balance fell, so the floor stayed at $49,000. Your room shrank from $2,000 to $1,400 ($50,400 minus $49,000).\n\n[[diagram:drawdown-trail]]\n\n## When the Floor Stops Trailing\n\nOn funded accounts and Instant accounts, the floor stops trailing when it reaches $100 above your starting balance. After that it stays at that level.\n\nExample: a $50K Essential funded account. The floor stops at $50,100. That happens when your highest end-of-day balance reaches $52,100 ($52,100 minus $2,000). If you close a later day at $52,800, the floor stays at $50,100.\n\nOn evaluations the floor keeps trailing your highest end-of-day balance. It does not lock.\n\n| | Evaluation floor | Funded floor |\n|---|---|---|\n| After Day 5 close at $52,100 | $50,100 | $50,100 (locked) |\n| After Day 6 close at $52,800 | $50,800 | $50,100 (locked) |\n\n## Why Trading Days Matter Here\n\nThe end of the day is when the check and the recalculation happen. A FundedSky trading day runs from 6:00 PM ET to 5:00 PM ET. See Lesson 5.1 for the clock.\n\n> [!KEY] A good day raises your floor. Profit you earn and then lose does not lower the floor again.\n\n> [!MISTAKE] Thinking you can give back a profitable day safely. The floor already moved up when that day closed.\n\n[[quiz]]\nQ: A $50K Essential account closes a day at $51,000, then the next day at $50,400. Where is the floor after the second day?\n- [ ] $48,400\n- [x] $49,000\n- [ ] $48,000\nWhy: The floor trails the highest end-of-day balance ($51,000 minus $2,000) and never moves down.\n\nQ: When does the floor stop trailing on a funded account?\n- [ ] After the first payout\n- [x] When it reaches $100 above the starting balance\n- [ ] It never stops\nWhy: On funded and Instant accounts the floor stops at $100 above your starting balance.\n[[/quiz]]",
+    "draft": true,
+    "dia": {
+     "drawdown-trail": {
+      "label": "$50K Essential",
+      "start": 50000,
+      "maxLoss": 2000,
+      "days": [
+       {
+        "bal": 50600,
+        "floor": 48600
+       },
+       {
+        "bal": 51000,
+        "floor": 49000
+       },
+       {
+        "bal": 50400,
+        "floor": 49000
+       },
+       {
+        "bal": 51800,
+        "floor": 49800
+       },
+       {
+        "bal": 52100,
+        "floor": 50100
+       },
+       {
+        "bal": 52800,
+        "floor": 50100
+       }
+      ],
+      "lockDay": 5,
+      "lockNote": "On a funded account"
+     }
+    },
+    "h": "86f7e1c3c358"
    },
    {
-    "t": "How End-of-Day Trailing Works",
-    "x": "On evaluations the floor trails your highest end-of-day balance. At the end of each trading day, 5:00 PM ET, we look at your closing balance. If it is a new high, the floor moves up by the same amount.\n\nThe floor never moves down. A losing day leaves it where it was.\n\nBecause it only moves at the end of the day, profit you make and give back during the same day does not raise the floor. That is the difference from an intraday trailing drawdown, which follows every new high the moment it happens. The Drawdown Type row in Resources, Rules shows which type your plan uses."
+    "k": "know-your-room-before-every-day",
+    "t": "Know Your Room Before Every Day",
+    "m": "maximum-loss-limit",
+    "min": 4,
+    "x": "## One Number to Check Each Morning\n\nYour room is the distance between your balance and your floor.\n\nRoom = balance minus floor\n\nIf your balance is at its highest end-of-day level, your room equals your maximum loss. If you are below your best close, your room is smaller. Check it before you place your first trade.\n\n## Worked Examples\n\nExample: a $50K Essential evaluation (maximum loss $2,000).\n\n| Situation | Balance | Floor | Room |\n|---|---|---|---|\n| Day 1 start | $50,000 | $48,000 | $2,000 |\n| After a $1,000 profit day | $51,000 | $49,000 | $2,000 |\n| Next day closes at $50,200 | $50,200 | $49,000 | $1,200 |\n\nNotice the third row. The floor stayed at $49,000, so $800 of the room is gone. The next bad day has less space.\n\n## Turn Room Into Trade Size\n\nPlan the most you can lose on a single trade before you place it. Compare that number to your room.\n\nExample: your room is $1,200. If one trade could lose $600, it uses half your room. Two trades like it in a row could use it all.\n\nA few planning habits follow from the rule:\n\n- Know your room in dollars, not in contracts.\n- Decide your maximum loss per trade before you enter, and keep it a small share of your room.\n- When your room shrinks, make your trades smaller. Do not make them bigger to win it back.\n- Stay inside your contract limit. See Lesson 5.3.\n\n## Do Not Gamble the Account\n\nFundedSky prohibits gambling an account, for example by risking most of the allowed loss on one trade, or doubling up after losses (martingale) to hit a target. If we reasonably believe you broke the rules, we may fail or close the affected accounts or deny payouts.\n\n## Plan Your Day on Prime\n\nPrime has no daily loss limit. A single bad day can use your whole room. Set your own daily stop in dollars before you start.\n\n> [!KEY] Check room each morning: balance minus floor. Size your trades so one mistake cannot use most of it.\n\n> [!MISTAKE] Raising your size after a loss to get back to even. Your room is smaller after a loss, so a larger trade is riskier.\n\n[[quiz]]\nQ: Your floor is $49,000 and your balance is $50,200. What is your room?\n- [ ] $2,000\n- [x] $1,200\n- [ ] $49,000\nWhy: Room is balance minus floor, which is $50,200 minus $49,000.\n\nQ: Which habit protects your room best?\n- [ ] Doubling your size after a loss\n- [x] Deciding your maximum loss per trade before you enter\n- [ ] Ignoring your floor until the end of the day\nWhy: Setting a loss per trade ahead of time keeps one trade from using most of your room, and doubling up is prohibited.\n[[/quiz]]",
+    "h": "befe54f88c3a"
    },
    {
-    "t": "A Worked Example",
-    "x": "This example uses round numbers to show the idea. Your own numbers are on your account page.\n\nTake an account that starts at $50,000 with a $2,000 max loss. The floor starts at $48,000. Day 1 closes at $50,600, a new high, so the floor moves to $48,600. Day 2 closes at $50,200. That is not a new high, so the floor stays at $48,600.\n\nNotice what happened to your room. After day 1 you had $2,000 between balance and floor. After day 2 you have $1,600. Losses after a new high cost you room that does not come back until you make another new high."
+    "k": "what-happens-if-you-breach",
+    "t": "What Happens If You Breach",
+    "m": "maximum-loss-limit",
+    "min": 3,
+    "x": "## A Breach Depends on Your Account\n\nIf your balance reaches the floor, the account breaches. What happens next depends on the type of account.\n\n| Account | Result |\n|---|---|\n| Evaluation | The account fails. You can reset it. |\n| Funded account | The account closes. It cannot be reset. |\n| Instant account | The account closes. It cannot be reset. You can buy a new account. |\n\n## On an Evaluation\n\nThe evaluation fails. On Essential and Prime you can reset it. A reset puts the account back to its starting balance with the same rules, and it costs the reset price unless you bought the Free Reset add-on. See Lesson 1.4.\n\n## On a Funded or Instant Account\n\nThe account closes. Funded accounts and Instant accounts cannot be reset.\n\nYou do not owe us anything when a funded account loses. Losses end or reduce the account under the rules, and nothing more.\n\n## Payout Requests Cannot Cause a Breach\n\nWhen you request a payout, we hold the matching amount out of the account while the request is in review. That amount still counts as in the account for your maximum loss. A pending request cannot cause a breach. If the payout is denied, the full amount goes back to your balance.\n\n## Daily Loss Limit on the Same Day\n\nIf you reach the daily loss limit and the maximum loss on the same day, the account breaches. The pause is not a protection against the maximum loss. See Module 3.\n\n## If You Think a Breach Was Wrong\n\nOpen a ticket in **Support** and choose **Breach Dispute**. Explain what happened and include the account number, dates and any evidence. A person reviews your case. We cannot tell you in advance what the outcome will be.\n\n> [!KEY] A breach on an evaluation can be reset. A breach on a funded or Instant account cannot.\n\n[[quiz]]\nQ: What happens when an Essential evaluation reaches its floor?\n- [ ] It pauses until 6:00 PM ET\n- [x] It fails, and you can reset it\n- [ ] It becomes a funded account\nWhy: An evaluation that reaches the floor fails, and Essential and Prime evaluations can be reset.\n\nQ: Do you owe FundedSky money if a funded account reaches its floor?\n- [ ] Yes, the amount lost\n- [x] No\nWhy: You do not owe us anything when a funded account loses.\n[[/quiz]]",
+    "h": "5272f20eee66"
    },
    {
-    "t": "The Daily Loss Limit Is Different",
-    "x": "The daily loss limit and the max loss floor are often confused. The daily limit looks only at today. If your loss for the trading day reaches the limit, trading pauses until the next session opens at 6:00 PM ET, and the account stays open.\n\nThe floor looks at the whole life of the account. Touching it ends the account.\n\nOn a bad day, the daily limit will normally stop you first. That is by design. But the two can be close together after a run of losing days, so check your room to the floor, not only your daily limit, before each session."
+    "k": "what-the-daily-loss-limit-is",
+    "t": "What the Daily Loss Limit Is",
+    "m": "daily-loss-limit",
+    "min": 3,
+    "x": "## A Cap on One Day\n\nThe daily loss limit caps how much you can lose in one trading day. Reaching it pauses your account for the rest of that day. It does not fail or close the account.\n\nThink of it as a circuit breaker. It stops one bad day from getting worse, and it keeps your progress.\n\n## Which Plans Have One\n\n- **Essential:** yes, on the evaluation and on the funded account.\n- **Instant:** yes.\n- **Prime:** no daily loss limit, on the evaluation or the funded account. Prime still has the maximum loss limit.\n\n## The Limit by Size\n\n| Account size | Essential | Instant | Prime |\n|---|---|---|---|\n| $25,000 | $500 | $500 | None |\n| $50,000 | $1,000 | $1,000 | None |\n| $100,000 | $1,500 | $1,500 | None |\n| $150,000 | $2,250 | $2,250 | None |\n\n## Example\n\nExample: a $50K Essential evaluation. The daily loss limit is $1,000. If you lose $1,000 in one trading day, trading stops for that day. The account stays open.\n\n## Two Different Rules\n\n| | Daily loss limit | Maximum loss |\n|---|---|---|\n| What it does | Pauses trading for the day | Fails an evaluation or closes a funded account |\n| Resets | At 6:00 PM ET | Floor moves up at end of day, never down |\n| Prime | None | Yes |\n\n> [!KEY] The daily loss limit pauses your day. The maximum loss ends your account.\n\n[[quiz]]\nQ: What does reaching the daily loss limit do?\n- [ ] Fails the account\n- [x] Pauses trading for the rest of the day\n- [ ] Closes the account\nWhy: Reaching the limit pauses the account for the day, and the account stays open.\n\nQ: What is the daily loss limit on a $100K Essential account?\n- [ ] $1,000\n- [x] $1,500\n- [ ] None\nWhy: A $100K Essential account has a $1,500 daily loss limit.\n[[/quiz]]",
+    "draft": true,
+    "h": "120c72e9e465"
    },
    {
-    "t": "The Floor on a Funded Account",
-    "x": "On a funded account the floor trails the same way at first, then stops. Once it reaches a small amount above your starting balance it stays there for good. The Drawdown Stops Trailing row in Resources, Rules shows the exact point.\n\nThis matters for payouts. A payout takes money out of your balance, which brings your balance closer to the floor. After a payout the floor can be no higher than your starting balance.\n\nBefore you request a payout, look at how much room you will have left afterward. Leaving a cushion in the account is often the difference between a funded account that lasts and one that ends the week after it pays."
-   }
-  ],
-  "c3": [
-   {
-    "t": "Who Can Request a Payout",
-    "x": "Payouts come from funded accounts. To request one you need a set number of winning days in the current payout cycle, and a minimum amount available. A winning day is a day with at least a minimum profit. The numbers for your plan are in the Payouts section of Resources, Rules.\n\nYour best day in the cycle must also be inside the consistency rule for payouts.\n\nYou do not need to work any of this out yourself. The account page shows each requirement with a check mark, and the Request button turns on when all of them are met."
+    "k": "what-happens-when-you-reach-it",
+    "t": "What Happens When You Reach It",
+    "m": "daily-loss-limit",
+    "min": 3,
+    "x": "## The Day Pauses\n\nWhen you reach the daily loss limit, your account is paused. You cannot trade for the rest of that trading day.\n\nTrading is available again when the day resets at 6:00 PM ET. Your account stays open and your progress is kept.\n\n[[diagram:daily-loss]]\n\n## Walk Through an Example\n\nExample: a $50K Essential evaluation. The daily loss limit is $1,000.\n\n1. Your day is up $200.\n2. A losing stretch takes your day to a $1,000 loss.\n3. The account pauses. You cannot place more trades today.\n4. The day resets at 6:00 PM ET, and you can trade again.\n\nThe pause does not erase the loss. Your balance is $1,000 lower, and your maximum loss floor does not move down.\n\n## The Trading Day Window\n\nA FundedSky trading day runs from 6:00 PM ET to 5:00 PM ET. The hour from 5:00 PM to 6:00 PM ET is the daily market break. A new day starts at 6:00 PM ET.\n\nIf you reach the limit late in the afternoon, the pause is short. If you reach it early in the session, you wait out most of the day.\n\n## When the Maximum Loss Also Hits\n\nIf you reach the maximum loss on the same day, the account breaches as described in Module 2. The daily loss limit does not stop a breach.\n\n## Use the Pause Well\n\nA paused day is time to review, not to plan revenge. Before the reset, open your **Journal** and look at the trades that led to the loss.\n\n> [!KEY] The pause lasts until 6:00 PM ET. You lose nothing else, but the loss stays on your balance.\n\n> [!MISTAKE] Treating the pause as a reset of your risk. Your room under the maximum loss is smaller after a loss day.\n\n[[quiz]]\nQ: When can you trade again after a daily loss limit pause?\n- [ ] Immediately\n- [ ] After 24 hours\n- [x] When the day resets at 6:00 PM ET\nWhy: Trading is available again when the trading day resets at 6:00 PM ET.\n\nQ: Does reaching the daily loss limit fail your account?\n- [ ] Yes\n- [x] No, the account stays open and your progress is kept\nWhy: The daily loss limit pauses the day. It never fails the account.\n[[/quiz]]",
+    "draft": true,
+    "dia": {
+     "daily-loss": {
+      "label": "$50K Essential",
+      "limit": 1000,
+      "pts": [
+       200,
+       -300,
+       -600,
+       -1000
+      ],
+      "reset": "6:00 PM ET"
+     }
+    },
+    "h": "bf45e76baf99"
    },
    {
-    "t": "The Profit Split and the Payout Threshold",
-    "x": "The profit split is the share of a withdrawal that you keep. It is 90% on every plan, Instant included. On the Prime Plan your first payout is 100% yours, then 90%. The split for your account is shown on the account page and in the payout window before you confirm.\n\nThere is a minimum payout, so small amounts cannot be requested one by one. There is also a cap per payout by account size, and a lifetime cap per account.\n\nRemember that a payout lowers your balance. After it is paid, your max loss floor can be no higher than your starting balance, so plan what you leave in the account."
+    "k": "planning-around-the-daily-limit",
+    "t": "Planning Around the Daily Limit",
+    "m": "daily-loss-limit",
+    "min": 3,
+    "x": "## Two Limit Days Reach the Floor on Essential\n\nOn Essential, the maximum loss is exactly twice the daily loss limit at every size.\n\n| Account size | Daily loss limit | Maximum loss | Ratio |\n|---|---|---|---|\n| $25,000 | $500 | $1,000 | 2 to 1 |\n| $50,000 | $1,000 | $2,000 | 2 to 1 |\n| $100,000 | $1,500 | $3,000 | 2 to 1 |\n| $150,000 | $2,250 | $4,500 | 2 to 1 |\n\nExample: a $50K Essential evaluation starts at $50,000 with a floor of $48,000. You lose the full $1,000 on Day 1 and the account pauses. You lose the full $1,000 on Day 2. Your balance is $48,000, which is your floor. The evaluation fails.\n\nThis assumes no profitable days in between. If your floor has risen, you have less room, and it takes fewer losses.\n\n## The Limit Is a Safety Net\n\nDo not plan to use the whole daily limit. It is the point where your account is stopped. You should stop sooner.\n\nPractical habits:\n\n1. Set a personal daily stop that is smaller than the limit.\n2. Decide your stop before the session, not after a loss.\n3. After a loss day, check your room (Lesson 2.3) before you trade again.\n4. If you hit the limit, close your laptop and review your Journal.\n\n## If You Trade Prime\n\nPrime has no daily loss limit. Nothing pauses your day for you. Your only protection is the maximum loss limit and your own stop.\n\nExample: a $50K Prime evaluation has a $2,500 maximum loss and no daily limit. A single bad day could use all your room.\n\nA personal daily stop is not optional on Prime. Write it in dollars and keep to it.\n\n> [!KEY] Set your own daily stop below the daily loss limit. On Prime, set one even though no limit exists.\n\n> [!MISTAKE] Using the whole daily limit every day. On Essential, two full-limit days in a row take you to the floor.\n\n[[quiz]]\nQ: On a $50K Essential account, you lose the full daily loss limit on two days in a row with no profit in between. What happens?\n- [ ] You are paused both days and nothing else\n- [x] Your balance reaches the $48,000 floor and the evaluation fails\n- [ ] The account resets for free\nWhy: Two $1,000 losses take you from $50,000 to $48,000, which is the floor.\n\nQ: Which plan relies entirely on your own daily stop?\n- [ ] Essential\n- [x] Prime\nWhy: Prime has no daily loss limit, so nothing pauses a bad day.\n[[/quiz]]",
+    "h": "d8f0840ef72d"
    },
    {
-    "t": "Rise or Crypto: Which to Choose",
-    "x": "You can be paid in two ways. Rise sends the money to your bank account in your local currency. USDC is sent to a crypto wallet address that you give us.\n\nAdd your payout method under Settings, Payout Methods, before you need it. A new method is held for 48 hours before it can be used. This protects you if someone else gets into your account.\n\nIf you choose USDC, check the wallet address and network carefully. A crypto transfer to a wrong address cannot be reversed. If you are not used to wallets, Rise is the simpler choice."
+    "k": "what-the-consistency-rule-is",
+    "t": "What the Consistency Rule Is",
+    "m": "consistency-rule",
+    "min": 3,
+    "x": "## One Day Cannot Carry the Account\n\nThe consistency rule says no single day can make up more than a set share of your total profit. It stops one lucky day from carrying a whole evaluation or payout.\n\nYou are not failing the rule by having a big day. You only need enough other profit around it.\n\n## Where It Applies\n\nThe rule applies in two places:\n\n- **To pass an evaluation.** Your best day must be at most a set share of your total profit.\n- **To request a payout.** Your best day in the payout cycle must be at most a set share of that cycle's profit.\n\n## The Numbers by Plan\n\n| Plan | To pass an evaluation | To request a payout |\n|---|---|---|\n| Essential | Best day at most 50% | Best day at most 40% |\n| Prime | Best day at most 40% | No consistency rule |\n| Instant | Not applicable (no evaluation) | Best day at most 20% |\n\nWith the Daily Payouts add-on, each payout cycle is one winning day, so the consistency rule does not apply to payouts.\n\n## Example\n\nExample: an Essential evaluation with $3,000 of total profit. Your best day can be at most $1,500.\n\n## What Happens If You Break It\n\nYou do not fail the account. A day that is too large only holds you back. You keep trading, and the share falls as you add profitable days.\n\nThe **Rules** tab of your account shows your current share. Check it often.\n\n> [!KEY] Breaking the consistency rule never fails your account. It delays your pass or your payout until the share falls.\n\n[[quiz]]\nQ: What is the consistency limit to pass a Prime evaluation?\n- [ ] 50%\n- [x] 40%\n- [ ] 20%\nWhy: On Prime, your best day must be at most 40% of your total profit to pass.\n\nQ: What happens if your best day is too large?\n- [ ] The account fails\n- [ ] The account closes\n- [x] You are held back until the share falls\nWhy: You do not fail the account. A day that is too large only holds you back.\n[[/quiz]]",
+    "draft": true,
+    "h": "89f135c65a6f"
    },
    {
-    "t": "What Happens After You Request",
-    "x": "Before your first payout we check your identity once. You need a passport, driver's license or national ID, and the name must match your payout method. You can do this early under Settings, Identity.\n\nEach request is reviewed by our team, usually within 1 to 2 business days. We check the trading in the cycle against the rules. Then the payout is sent by the method you chose.\n\nYou can follow every step on the Payouts page. When a payout is paid, a new cycle starts: winning days and best day begin again from zero."
-   }
-  ],
-  "c4": [
-   {
-    "t": "Why Accounts Really Fail",
-    "x": "Most accounts do not fail because the trader could not find good trades. They fail on one or two days when size was too big, a stop was moved, or a loss was chased.\n\nLook at any breached account in the journal and the pattern is usually the same: many normal days, then one day several times larger than the rest.\n\nThis course is about removing that day. The rules of the account already tell you how much you can lose. Risk management is the work of making sure no single trade, and no single day, can use up that amount."
+    "k": "consistency-when-passing",
+    "t": "Consistency When Passing",
+    "m": "consistency-rule",
+    "min": 4,
+    "x": "## How the Check Works\n\nYou pass an evaluation only when your best day is within the consistency limit for your plan. Essential allows a best day up to 50% of total profit. Prime allows up to 40%.\n\nThe check runs at the end of each trading day, along with the profit target and the minimum trading days.\n\n## A Worked Example\n\nExample: a $50K Essential evaluation. The profit target is $3,000. The table shows five hypothetical days.\n\n| Day | Profit |\n|---|---|\n| 1 | $300 |\n| 2 | $450 |\n| 3 | $1,800 |\n| 4 | $250 |\n| 5 | $200 |\n| Total | $3,000 |\n\nYour best day is Day 3 at $1,800. That is 60% of your $3,000 total. The Essential limit is 50%, so the rule is not met.\n\n[[diagram:consistency]]\n\n## How Far Away Are You?\n\nDivide your best day by the share limit. The result is the total profit you need.\n\n- Essential: $1,800 divided by 0.50 is $3,600.\n- Prime: $1,800 divided by 0.40 is $4,500.\n\nIn the example you need $3,600 of total profit, so $600 more from other days, if the best day stays at $1,800. You do not need to do anything dramatic. You keep trading with small, steady days.\n\n## Plan the Other Way Around\n\nWork from the target. Your best day should not be more than the limit share of the profit you plan to end with.\n\n| Plan | Share | Largest best day if you finish at a $3,000 total |\n|---|---|---|\n| Essential | 50% | $1,500 |\n| Prime | 40% | $1,200 |\n\n## Interaction With Minimum Days\n\nThe profit target, the minimum trading days and the consistency rule work together. On Prime with a $3,000 total, the days $1,200, $1,200 and $600 meet the 3 minimum days and the 40% limit.\n\n> [!KEY] Divide your best day by the limit to find the total profit you need. The share falls as you add profitable days.\n\n> [!MISTAKE] Pushing size to finish the target in one or two big days. It breaks the consistency rule, and it puts your maximum loss room at risk.\n\n[[quiz]]\nQ: An Essential evaluation has $3,000 of total profit and a best day of $1,800. Does it meet the consistency rule?\n- [ ] Yes, because the target is reached\n- [x] No, because $1,800 is 60% of $3,000 and the limit is 50%\n- [ ] Yes, because the limit is 60%\nWhy: The Essential limit is a best day of at most 50% of total profit, which is $1,500 at $3,000.\n\nQ: What total profit makes a $1,800 best day fit the Prime limit of 40%?\n- [ ] $3,600\n- [x] $4,500\n- [ ] $720\nWhy: $1,800 divided by 0.40 is $4,500.\n[[/quiz]]",
+    "dia": {
+     "consistency": {
+      "label": "$50K Essential",
+      "target": 3000,
+      "days": [
+       300,
+       450,
+       1800,
+       250,
+       200
+      ],
+      "total": 3000,
+      "limitPct": 50,
+      "need": 3600,
+      "plan": "Essential"
+     }
+    },
+    "h": "265ad9036b9c"
    },
    {
-    "t": "Sizing From Your Daily Loss Limit",
-    "x": "Start with your daily loss limit and work backward. Decide how many losing trades in a row you want to be able to take before the day is over. Three or four is a common choice.\n\nDivide the daily limit by that number, and then leave some space, because fills are not perfect. The result is the most you should risk on one trade.\n\nAs an example with round numbers: with a $1,000 daily limit and room for four losses, you would risk no more than about $200 per trade. Your position size then comes from your stop distance: the risk per trade divided by what the stop costs per contract."
+    "k": "consistency-for-payouts",
+    "t": "Consistency for Payouts",
+    "m": "consistency-rule",
+    "min": 4,
+    "x": "## A New Cycle, A New Check\n\nAfter you are funded, the consistency rule applies again when you request a payout. This time it looks at your best day in the payout cycle against that cycle's profit.\n\n| Plan | Best day at most |\n|---|---|\n| Essential | 40% of the cycle's profit |\n| Prime | No consistency rule |\n| Instant | 20% of the cycle's profit |\n\nAfter each payout, the cycle starts again. Winning days and the consistency count reset.\n\n## Winning Days\n\nYou need 5 winning days in a cycle. A winning day is a day with at least this much profit.\n\n| Account size | Essential | Prime | Instant |\n|---|---|---|---|\n| $25,000 | $100 | $150 | $150 |\n| $50,000 | $150 | $150 | $150 |\n| $100,000 | $200 | $200 | $200 |\n| $150,000 | $250 | $250 | $250 |\n\n## Examples\n\nExample: a $50K Essential funded account. A cycle has $2,500 of profit. The best day can be at most 40%, which is $1,000.\n\nExample: a $50K Instant account. The same $2,500 cycle allows a best day of at most 20%, which is $500. Because the limit is 20% and you need 5 winning days, your profit has to be spread across at least 5 days of similar size.\n\n## Daily Payouts Add-On\n\nWith the Daily Payouts add-on, one winning day is enough for a request, and the consistency rule does not apply. Caps, the $250 minimum and the $100 buffer still apply. The add-on costs 35% of the plan price and carries over to your funded account when you pass.\n\n## Plan Your Cycle\n\n1. Know your plan's payout limit (40%, none or 20%).\n2. Know the winning-day minimum for your size.\n3. Aim for steady winning days instead of one very large day.\n4. Check the **Rules** tab to see your current share.\n\n> [!KEY] In a payout cycle your best day is measured against that cycle's profit only, and it starts fresh after each payout.\n\n[[quiz]]\nQ: An Instant account has $2,500 of profit in a payout cycle. What is the largest allowed best day?\n- [ ] $1,000\n- [x] $500\n- [ ] $1,250\nWhy: Instant allows a best day of at most 20% of the cycle's profit, which is $500 on $2,500.\n\nQ: Which plan has no consistency rule for payouts?\n- [ ] Essential\n- [x] Prime\n- [ ] Instant\nWhy: Prime has no consistency rule on funded payouts.\n[[/quiz]]",
+    "h": "ef619b2b8a1c"
    },
    {
-    "t": "Stops That Respect Drawdown",
-    "x": "A stop that is not in the market is only an intention. Place the stop order when you enter, at a price that makes sense on the chart, and size the trade to fit it. Do not pick the size first and squeeze the stop to match.\n\nCheck your room to the max loss floor before each session. If you have less room than usual, your normal size may be too big even if it fits the daily limit.\n\nDo not widen a stop once the trade is on. In fast markets a stop can fill worse than its price, so keep a margin between your planned loss and your limits."
+    "k": "spreading-your-profit-across-days",
+    "t": "Spreading Your Profit Across Days",
+    "m": "consistency-rule",
+    "min": 3,
+    "x": "## Your Best-Day Ceiling\n\nThe consistency rule gives you a ceiling for any single day. If you plan to finish at the profit target, this table shows the largest best day each plan allows.\n\n| Account size | Profit target | Essential, best day up to 50% | Prime, best day up to 40% |\n|---|---|---|---|\n| $25,000 | $1,500 | $750 | $600 |\n| $50,000 | $3,000 | $1,500 | $1,200 |\n| $100,000 | $6,000 | $3,000 | $2,400 |\n| $150,000 | $9,000 | $4,500 | $3,600 |\n\nIf you finish with more than the target, you can have a larger best day. But the safest plan is to treat these numbers as a daily ceiling.\n\n## Four Habits That Help\n\n1. **Set a daily profit ceiling.** Decide in advance the day's number at which you stop or size down.\n2. **Plan for the minimum days.** You need 2 trading days on Essential and 3 on Prime, and spreading profit across more days keeps your share lower.\n3. **Keep your size steady.** Larger size on a good day makes one day stand out.\n4. **Check the Rules tab.** It shows your current share.\n\n## What to Do After a Big Day\n\nSuppose you hit an unusually large day. You have two good options:\n\n- Keep trading at your normal size. Each profitable day lowers the share.\n- Stay out of unnecessary risk. A big day raises your maximum loss floor at the end of the day, so you do not want to give it back through oversized trades.\n\nDo not try to force the share down by trading larger. Gambling an account, for example by risking most of the allowed loss on one trade, is prohibited.\n\n## A Calm Way to Think About It\n\nThe consistency rule rewards a repeatable approach. If your process works, steady days add up. If your results come from one or two outsized days, the rule asks for more evidence.\n\n> [!KEY] Use your plan's percentage as a daily ceiling. A steady day-to-day approach passes more smoothly than a single large one.\n\n> [!MISTAKE] Raising size after a big day to build even more profit. It increases both the best-day share and the chance of a breach.\n\n[[quiz]]\nQ: On a $100K Prime evaluation finishing at the $6,000 target, what is the largest best day allowed?\n- [ ] $3,000\n- [x] $2,400\n- [ ] $1,200\nWhy: Prime allows a best day of at most 40% of total profit, and 40% of $6,000 is $2,400.\n\nQ: What should you do after an unusually large day?\n- [ ] Double your size to catch up\n- [x] Keep trading steady days so the share falls\nWhy: The share falls as you add profitable days, and increasing size to force it is a risk to your account.\n[[/quiz]]",
+    "h": "547c93482baa"
    },
    {
-    "t": "Scaling Up After a Green Week",
-    "x": "A good week is the most common time to raise size, and one of the more dangerous. The max loss floor has moved up with your balance, so you may have less room than you feel you have.\n\nIf you want to trade bigger, raise size in small steps and only after a set number of days at the current size. If the larger size has a losing week, go back down a step.\n\nSome accounts limit how many contracts you can hold until your profit reaches certain levels, and funded accounts may be limited until the first payout. Check the Maximum Position Size and Contract Scaling rows in Resources, Rules."
+    "k": "trading-times-and-the-daily-close",
+    "t": "Trading Times and the Daily Close",
+    "m": "other-rules-that-matter",
+    "min": 3,
+    "x": "## The Trading Day\n\nA FundedSky trading day runs from 6:00 PM ET to 5:00 PM ET. The hour from 5:00 PM to 6:00 PM ET is the daily market break. A new day starts at 6:00 PM ET.\n\n[[diagram:trading-day]]\n\n## The Close Time\n\n- All positions must be closed by **4:55 PM ET** every trading day.\n- No positions can be held overnight.\n- No positions can be held over the weekend.\n\nThis applies to evaluations, funded accounts and Instant accounts. Holding a position past the close time is prohibited conduct, and we may fail, close or pause the affected accounts or deny payouts.\n\n## Why the Day Matters\n\nThe trading day sets four things:\n\n- **Close time.** You must be flat by 4:55 PM ET.\n- **Daily loss limit.** A pause ends when the day resets at 6:00 PM ET.\n- **End-of-day balance.** Your maximum loss floor moves at the end of the day.\n- **Minimum trading days.** A day counts when you place at least one trade.\n\n## Market Holidays\n\nThe markets close or end early on some holidays. The **News Calendar** in **Resources** shows each holiday, with a \"Market Closed\" or \"Early Close\" time. The Resources page also has **Trading Hours**.\n\n## Build a Closing Routine\n\nDo not wait for the last minute. A few habits help:\n\n1. Start winding down well before 4:55 PM ET.\n2. Check the News Calendar for early closes on holidays.\n3. On Fridays, remember nothing can be held over the weekend.\n\n> [!KEY] Be flat by 4:55 PM ET every day. Nothing is held overnight or over the weekend.\n\n> [!MISTAKE] Treating 5:00 PM ET as the deadline. The close time is 4:55 PM ET.\n\n[[quiz]]\nQ: By what time must all positions be closed?\n- [ ] 5:00 PM ET\n- [x] 4:55 PM ET\n- [ ] 6:00 PM ET\nWhy: All positions must be closed by 4:55 PM ET every trading day.\n\nQ: When does a new trading day start?\n- [ ] 12:00 AM ET\n- [ ] 9:30 AM ET\n- [x] 6:00 PM ET\nWhy: The trading day runs from 6:00 PM ET to 5:00 PM ET, and a new day starts at 6:00 PM ET.\n[[/quiz]]",
+    "draft": true,
+    "dia": {
+     "trading-day": {
+      "open": "6:00 PM",
+      "flat": "4:55 PM",
+      "close": "5:00 PM",
+      "reset": "6:00 PM",
+      "floor": true
+     }
+    },
+    "h": "49cda8525415"
    },
    {
-    "t": "Red Day Rules",
-    "x": "Decide what a bad day looks like before you have one. Write down a personal daily stop that is smaller than the account's daily loss limit, for example half of it, and a maximum number of losing trades.\n\nWhen you reach either one, stop for the day. Close the platform. The market opens again at 6:00 PM ET, and the account will still be there.\n\nA red day that stops early is a normal cost of trading. A red day that reaches the account's limits leaves you with less room for every day after it."
+    "k": "news-trading",
+    "t": "News Trading",
+    "m": "other-rules-that-matter",
+    "min": 3,
+    "x": "## News on an Evaluation\n\nNews trading is allowed on Essential and Prime evaluations. There is no restricted window while you are in the evaluation.\n\nOnce an account is funded, there is a restricted window around high-impact news.\n\n## The Rule by Account Type\n\n| Account | News rule |\n|---|---|\n| Essential and Prime evaluation | Allowed |\n| Essential and Prime funded account | No new orders from 2 minutes before to 2 minutes after high-impact news |\n| Instant account | No new orders from 2 minutes before to 2 minutes after high-impact news |\n\n## The Window\n\nThe restriction is on opening new orders during the window. Positions you already hold can stay open.\n\n[[diagram:news-window]]\n\nExample: a funded account and a high-impact release at 8:30 AM ET. You cannot open new orders from 8:28 AM ET to 8:32 AM ET. A position opened earlier can stay open.\n\n## Where to See the Events\n\nThe **News Calendar** in **Resources** in your dashboard lists the events. Each account also shows its own news rule on its **Rules** tab.\n\n## Build the Habit Early\n\nEvaluations allow news, but funded accounts do not. If you plan to be funded, practice the habit now:\n\n1. Open the News Calendar at the start of each day.\n2. Mark the high-impact events.\n3. Decide in advance whether you will be flat or already positioned before each one.\n\n## If You Trade During the Window\n\nTrading during a restricted news window on a funded account breaks the Terms of Service. We may fail, close or pause the account, or deny a payout.\n\n> [!KEY] Evaluation: news allowed. Funded and Instant: no new orders from 2 minutes before to 2 minutes after high-impact news.\n\n[[quiz]]\nQ: Can you trade high-impact news on an Essential evaluation?\n- [x] Yes, news trading is allowed on evaluations\n- [ ] No, never\n- [ ] Only on Prime\nWhy: News trading is allowed on Essential and Prime evaluations.\n\nQ: On a funded account, how long is the restricted window around a high-impact event?\n- [ ] 30 seconds each side\n- [x] 2 minutes before to 2 minutes after\n- [ ] 15 minutes before only\nWhy: Funded and Instant accounts cannot open new orders from 2 minutes before to 2 minutes after high-impact news.\n[[/quiz]]",
+    "draft": true,
+    "dia": {
+     "news-window": {
+      "release": "8:30 AM",
+      "from": "8:28 AM",
+      "to": "8:32 AM",
+      "before": 2,
+      "after": 2,
+      "inside": [
+       "No new orders on a funded or Instant account",
+       "Positions already open may stay open"
+      ],
+      "outside": "New orders allowed",
+      "sample": true
+     }
+    },
+    "h": "62cb56ec78a0"
    },
    {
-    "t": "Correlated Positions",
-    "x": "Index futures tend to move together. A long position in the S&P 500 contract and another in the Nasdaq contract is, most of the time, one larger bet on the same idea.\n\nCount your risk across everything you hold. If each position risks your full amount per trade, two positions that move together risk double.\n\nThe position size limit on your account applies to all your open contracts together. Trying to cancel out risk with opposite positions across accounts or firms is not allowed and can close an account."
+    "k": "position-size-and-contract-limits",
+    "t": "Position Size and Contract Limits",
+    "m": "other-rules-that-matter",
+    "min": 3,
+    "x": "## A Cap on Contracts\n\nEvery account has a maximum number of contracts you can trade at one time. The limit depends on your plan and your size.\n\n## Maximum Contracts by Size\n\n| Account size | Essential and Prime evaluation | Essential and Prime funded, before first payout | Essential and Prime funded, after first payout | Instant |\n|---|---|---|---|---|\n| $25,000 | 3 | 1 | 3 | 2 |\n| $50,000 | 5 | 2 | 5 | 4 |\n| $100,000 | 10 | 5 | 10 | 8 |\n| $150,000 | 15 | 7 | 15 | 12 |\n\n## Half Size on Funded Accounts\n\nAn Essential or Prime funded account starts at half the evaluation limit, rounded down, until you take your first payout. After the first payout, the full limit applies. Instant accounts trade at their full limit from day one.\n\nExample: a $50K Essential evaluation allows 5 contracts. After you pass, the funded account allows 2 until your first payout, and 5 after.\n\nNotice the $25K size. Half of 3 rounds down to 1.\n\n## If You Go Over the Limit\n\nA trade above your limit is recorded as a rule breach, and you are told. Your account stays open when this happens.\n\nWe review breaches. The Terms of Service say a breach may fail, close or pause an account, or make a payout ineligible.\n\n## Plan Around the Limit\n\n1. Write down your limit for your account type.\n2. Remember it changes when you move to a funded account.\n3. Plan your risk in dollars, then check that the number of contracts fits the limit.\n4. Do not size up to recover after a loss.\n\n> [!KEY] Your contract limit drops by half when you get a funded account, until your first payout.\n\n> [!MISTAKE] Carrying evaluation size into a funded account. The funded limit is lower before your first payout.\n\n[[quiz]]\nQ: A $100K Prime evaluation passes. How many contracts does the funded account allow before the first payout?\n- [ ] 10\n- [x] 5\n- [ ] 8\nWhy: Funded Essential and Prime accounts start at half the evaluation limit, rounded down, until the first payout.\n\nQ: What happens if you place a trade above your limit?\n- [ ] Nothing\n- [x] It is recorded as a rule breach, and we review it\nWhy: A trade above the limit is recorded as a rule breach and may lead to failure, closure, pause or an ineligible payout.\n[[/quiz]]",
+    "draft": true,
+    "h": "f9a80be67c36"
    },
    {
-    "t": "Review: Build Your Plan",
-    "x": "Put the course on one page. Write down: your risk per trade in dollars, your personal daily stop, your maximum number of losing trades in a day, and the size you trade now.\n\nAdd the two numbers from your account page that you must never reach: the daily loss limit and the current max loss floor.\n\nThen add one rule for good weeks, such as how many days at one size before you increase. Keep the page where you can see it while you trade, and check your journal each week to see whether you followed it."
-   }
-  ],
-  "c5": [
-   {
-    "t": "What Happens at 9:30",
-    "x": "The US stock market opens at 9:30 AM Eastern Time. Index futures trade almost all day, but volume jumps at this moment because stock orders that built up overnight are filled.\n\nFor the first minutes, prices move quickly and the gap between the bid and the ask can be wider than usual. A market order may fill further away than you expect.\n\nThe open also sets the tone. The high and low made in the first part of the session are prices many traders watch for the rest of the day."
+    "k": "hedging-and-prohibited-strategies",
+    "t": "Hedging and Prohibited Strategies",
+    "m": "other-rules-that-matter",
+    "min": 4,
+    "x": "## A Test of Your Own Skill\n\nFundedSky is a test of your own trading skill. You must not do the following, or help anyone else do them.\n\n## Not Allowed\n\n- Let anyone else trade, log in to or manage your accounts, or trade anyone else's account.\n- Open more than one FundedSky account, use false identities, or use someone else's identity or payment method.\n- Coordinate trades with other people, copy trades between accounts held by different people, or use signals or trade copiers to trade the same positions as someone else.\n- Hedge across your accounts, or with another firm, to profit whichever way the market moves.\n- Exploit the simulated environment. Examples are latency or price-feed arbitrage, trading on data errors or delayed prices, tick scalping that relies on simulated fills, or any strategy that would not work in a real market.\n- Use high-frequency trading, or software that sends orders at a speed or volume no person could.\n- Gamble an account, for example by risking most of the allowed loss on one trade or doubling up after losses (martingale) to hit a target.\n- Trade during restricted news windows on funded accounts, or hold positions past the close time.\n- Hide your location with a VPN or proxy to get around a country restriction or our fraud checks.\n- Use a chargeback instead of asking for a refund.\n\n## What Hedging Means\n\nHedging means holding opposite positions in order to profit whichever way the market moves. It is prohibited:\n\n- across your own FundedSky accounts, or\n- between a FundedSky account and an account at another firm.\n\nOur systems check for hedging patterns, and our team reviews accounts and payouts.\n\n## One Account, Several Evaluations\n\nYou can have one FundedSky account, which is your login. Inside it you can hold several evaluations and funded accounts. Opening a second FundedSky account is not allowed. One order can include up to 10 accounts.\n\n## What Is Allowed\n\nYou may use your own automated strategy on your own account if it follows the Terms and the rules. You must be able to explain any strategy you use if we ask.\n\n## What We May Do\n\nIf we reasonably believe you broke these rules, we may fail or close the affected accounts, deny or reverse payouts, cancel rewards and close your FundedSky account. Where we can, we tell you why. You can reply to the decision for a second review by a different team member.\n\n## When You Are Unsure\n\nIf you are not sure whether a strategy fits the rules, ask **Support** before you use it. It is cheaper than losing an account.\n\n> [!KEY] Your account must reflect your own trading, in your own name, with strategies that would work in a real market.\n\n> [!MISTAKE] Running opposite positions on two of your accounts to be safe. That is hedging, and it is prohibited.\n\n[[quiz]]\nQ: Which of these is allowed?\n- [ ] Copying trades between accounts held by different people\n- [ ] Holding opposite positions on two of your own accounts to profit either way\n- [x] Using your own automated strategy on your own account, if it follows the rules\nWhy: Your own automated strategy is allowed if it follows the Terms and the rules, and you can explain it.\n\nQ: How many FundedSky accounts (logins) can one person have?\n- [x] One\n- [ ] Two\n- [ ] As many as they like\nWhy: You can have one FundedSky account. Inside it you can hold several evaluations and funded accounts.\n[[/quiz]]",
+    "h": "bafdfe7da1f6"
    },
    {
-    "t": "Opening Range and Volume",
-    "x": "The opening range is the high and low of the first minutes after 9:30. Traders use different lengths, often 5, 15 or 30 minutes. Pick one and keep it the same so your results can be compared.\n\nA move outside the range with strong volume shows that one side is in control for now. A move outside on weak volume fails more often and comes back inside.\n\nNone of this is a signal by itself. It is a map. Decide beforehand what you will do at the edges of the range and where your stop goes, and size the trade from that stop."
+    "k": "short-holds-minimum-days-and-inactivity",
+    "t": "Short Holds, Minimum Days and Inactivity",
+    "m": "other-rules-that-matter",
+    "min": 3,
+    "x": "## Short Holds\n\nA trade held for under 11 seconds is a short hold. Profit from short holds only counts up to a limit.\n\n- **To pass an evaluation:** profit from trades held under 11 seconds can be at most 50% of the profit target.\n- **For a payout:** profit from trades held under 11 seconds can be at most 50% of the payout cycle's profit.\n\nThe same limit applies on every plan and size.\n\nExample: a $50K evaluation with a $3,000 target. Up to $1,500 of your profit can come from trades held under 11 seconds.\n\n## If You Go Over\n\nYou do not breach the account. On an evaluation, the pass check will not clear while profit from short holds is above the limit. On a funded account, a payout is held back until the short-hold share of the cycle's profit is back at or under 50%. The **Rules** tab shows where you stand.\n\nStrategies that rely on simulated fills or tick scalping are also prohibited. See Lesson 5.4.\n\n## Minimum Trading Days\n\n| Plan | Minimum trading days |\n|---|---|\n| Essential | 2 |\n| Prime | 3 |\n\nA trading day counts when you place at least one trade that day. It does not need to be a winning day.\n\nPlan for it. If you reach the target early, you may still need to trade another day before you pass.\n\n## Inactivity\n\nAn account with no trades for 29 days is closed. This applies to evaluations, funded accounts and Instant accounts.\n\nTo avoid it, place a trade on the account before the 29 days run out. We send reminder emails that show how many days are left and the closing date. If it closes, you can no longer trade it. Refunds follow the Refund Policy on our website.\n\n> [!KEY] Place at least one trade every 29 days on every account you hold, including funded accounts you are not actively trading.\n\n> [!MISTAKE] Buying several evaluations and forgetting the ones you set aside. Each one closes after 29 days with no trades.\n\n[[quiz]]\nQ: How many days without a trade closes an account?\n- [ ] 14\n- [x] 29\n- [ ] 60\nWhy: An account with no trades for 29 days is closed.\n\nQ: On a $50K evaluation with a $3,000 target, what is the most profit that can come from trades held under 11 seconds?\n- [ ] $3,000\n- [x] $1,500\n- [ ] $500\nWhy: Profit from short holds can be at most 50% of the profit target.\n[[/quiz]]",
+    "h": "91145a1fbf14"
    },
    {
-    "t": "When to Sit Out",
-    "x": "Some opens are not worth trading. If a high-impact event is on the news calendar at or near 9:30 or 10:00, funded and Instant accounts cannot open new orders in the window around it. Evaluations may trade, but the minutes on each side are often erratic.\n\nSit out when the first moves are larger than your normal stop can handle. Trading smaller is fine. Trading the same size with a wider stop is how a daily loss limit is reached in ten minutes.\n\nAlso sit out if you are already down for the day from the overnight session. The open rewards a clear head, and a missed open costs nothing."
-   }
-  ],
-  "c6": [
-   {
-    "t": "Why the News Rule Exists",
-    "x": "Scheduled reports such as jobs numbers, inflation data and central bank decisions can move futures prices a long way in a few seconds. In those moments there are few orders in the market, so fills can be far from the price you asked for.\n\nA trade placed into a release is close to a coin flip with a very large stake. It tells us little about how you trade, and it can end an account in one tick.\n\nOn funded and Instant accounts the news rule takes those seconds out. It protects your account as much as it protects the firm. Evaluations may trade through news, but the same risks apply."
+    "k": "what-happens-when-you-pass",
+    "t": "What Happens When You Pass",
+    "m": "from-passing-to-funded",
+    "min": 3,
+    "x": "## You Move to a Funded Account\n\nWhen you pass an Essential or Prime evaluation, you move to a simulated funded account on the same plan and size. There is no activation fee.\n\n## The Steps\n\n1. **Pass the evaluation.** Your account is checked at the end of each trading day.\n2. **Verify your identity.** We send you the funded agreement once the evaluation is passed and your identity is verified.\n3. **Sign the Funded Trader Agreement** in your dashboard.\n4. **Receive your funded account.** It is a new account with its own ID. Your evaluation closes. We email you the details.\n5. **Trade within the rules.** The funded account starts at the account size with the rules it was sold with.\n\n## What Carries Over\n\n- The same plan, size and rules snapshot from your purchase.\n- The Daily Payouts add-on, if you bought it.\n\nNo perks or per-account changes carry over.\n\n## Your Evaluation Closes\n\nThe evaluation closes when the funded account opens. Your funded account is a new account with its own ID, so look for it in your dashboard under **Accounts**.\n\n## What You Do Right Now\n\n- Open the new account and read the **Rules** tab.\n- Note what is different. Funded accounts have payout rules and a news restriction, and Essential and Prime start at half size until the first payout.\n- Start your identity and payout setup early. See Lessons 6.2 and 7.3.\n\n## A Reminder\n\nFunded accounts are simulated. No real money is traded, and payouts are performance rewards. Passing does not guarantee a payout.\n\n> [!KEY] Your funded account is a new account with its own ID, opened after you sign the Funded Trader Agreement.\n\n[[quiz]]\nQ: What happens to your evaluation when the funded account opens?\n- [ ] It keeps running next to it\n- [x] It closes\n- [ ] It resets\nWhy: The funded account is a new account with its own ID, and your evaluation closes.\n\nQ: Is there an activation fee when you pass?\n- [ ] Yes, it depends on size\n- [x] No\nWhy: Every plan is a one-time payment, with no activation fee when you pass.\n[[/quiz]]",
+    "draft": true,
+    "h": "3cde11f4c339"
    },
    {
-    "t": "The Window and What Counts",
-    "x": "On funded and Instant accounts you cannot open new orders from 2 minutes before to 2 minutes after a high-impact event. Evaluations may trade through news. The News Trading row in Resources, Rules shows the rule for every plan, and each account shows its own on its Rules tab.\n\nPositions you already hold can stay open through the event. The rule is about new orders inside the window.\n\nOnly events marked High on the news calendar count. The calendar is in Resources, News Calendar, with times in Eastern Time. Medium events are shown so you know about them, but they do not block orders."
+    "k": "verifying-your-identity",
+    "t": "Verifying Your Identity",
+    "m": "from-passing-to-funded",
+    "min": 3,
+    "x": "## Why We Verify\n\nWe verify your identity once, before your first payout. You cannot request a payout until you are verified, but you do not need to verify to buy or trade. We may also ask you to verify again later, and our risk team may ask when needed.\n\n## What You Need\n\n- A passport, driver's license or national ID card.\n- Your legal name exactly as on the ID, your date of birth (you must be 18 or older) and your country of residence.\n- The ID number, exactly as on the document.\n- Possibly a phone camera for a selfie or short video.\n\nYour name must match your FundedSky account, your tax form and your payout method.\n\n## How to Do It\n\n1. Go to **Settings**, then **Identity**.\n2. Select **Verify My Identity**.\n3. Fill in the details and select **Submit for Review**, or follow the steps in the verification window.\n4. Watch the status: Send Your Details, Team Review, Verified.\n\n## How Long It Takes\n\nMost checks finish in a few minutes. If yours needs a manual review, we reply within 1 business day. The dashboard shows Identity in Review until then, and Identity Verified when done. We email you either way.\n\n## If It Is Not Approved\n\n**Settings**, then **Identity** shows the reason. Fix the problem and send your details again. If you think the decision is wrong, reply to the email within 14 days. Payouts cannot be sent until you are verified.\n\n## Do It Early\n\nVerification is one of several steps before your first payout. Doing it as soon as you can means a mistake in a document does not delay your request later.\n\nCheck these before you submit:\n\n- The name matches exactly across your account, tax form and payout method.\n- Your country matches your ID.\n- The ID number is typed exactly as on the document.\n\n> [!KEY] Your legal name must match across your FundedSky account, your ID, your tax form and your payout method.\n\n> [!MISTAKE] Waiting until you want a payout to verify. A mismatch found then delays the request.\n\n[[quiz]]\nQ: Which of these must match your FundedSky account name?\n- [ ] Only your ID\n- [x] Your ID, your tax form and your payout method\n- [ ] Only your payout method\nWhy: Your name must match your FundedSky account, your tax form and your payout method.\n\nQ: If a manual review is needed, how soon do we reply?\n- [ ] Within 14 days\n- [x] Within 1 business day\n- [ ] Within 1 hour\nWhy: If your check needs a manual review, we reply within 1 business day.\n[[/quiz]]",
+    "draft": true,
+    "h": "9489656df86b"
    },
    {
-    "t": "Planning Your Day Around News",
-    "x": "Open the news calendar before each session and note the times of the High events. Set an alarm for five minutes before each one.\n\nDecide ahead of time what you will do with open trades. You may hold through the event, but your stop may fill at a worse price if the market jumps. Many traders close or reduce before the window.\n\nAfter the window ends, wait for the market to settle before you place a new order. Be careful with resting orders too: an order that you placed earlier and that is triggered inside the window can still count as a new order."
-   }
-  ],
-  "c7": [
-   {
-    "t": "What the Rule Measures",
-    "x": "The consistency rule compares your best single day with your total profit. Your best day may only be a set share of the total.\n\nThere are two versions. One applies to passing an evaluation. The other applies to each funded payout cycle. The share depends on the plan, and Prime funded accounts have no consistency rule. The numbers for your plan are in the Consistency Rule rows in Resources, Rules.\n\nThe rule does not close an account. It only decides whether you can pass or request a payout yet. Your account page shows your best day and where you stand."
+    "k": "what-changes-on-a-funded-account",
+    "t": "What Changes on a Funded Account",
+    "m": "from-passing-to-funded",
+    "min": 4,
+    "x": "## Same Plan, New Rules to Watch\n\nA funded account keeps your plan and size. It also keeps the rules it was sold with. But some rules work differently once you are funded.\n\n## Evaluation Versus Funded\n\n| | Evaluation | Funded (Essential and Prime) |\n|---|---|---|\n| What you work toward | The 6% profit target | The payout rules |\n| News | Allowed | No new orders 2 minutes before or after high-impact news |\n| Position size | Full limit | Half size, rounded down, until your first payout |\n| Maximum loss floor | Keeps trailing your highest end-of-day balance | Stops trailing at $100 above your starting balance |\n| Consistency | 50% Essential, 40% Prime (to pass) | 40% Essential, none on Prime (to request a payout) |\n| If you breach the maximum loss | Fails, can be reset | Closes, cannot be reset |\n\n## Rules That Stay the Same\n\n- The maximum loss amount is the same as your evaluation.\n- Essential keeps its daily loss limit. Prime has none.\n- The 4:55 PM ET close time applies to every account.\n- The 29-day inactivity rule applies to every account.\n- Short-hold profit counts only up to 50% of the cycle's profit for payouts.\n\n## Example\n\nExample: a $50K Essential account.\n\n| | Evaluation | Funded |\n|---|---|---|\n| Maximum loss | $2,000 | $2,000 |\n| Daily loss limit | $1,000 | $1,000 |\n| Maximum contracts | 5 | 2 before first payout, then 5 |\n| News | Allowed | 2-minute window |\n| Floor stops trailing at | Does not stop | $50,100 |\n\n## Your Floor Can Lock\n\nOn a funded account, the floor stops trailing when it reaches $100 above your starting balance. On a $50K account that is $50,100. After that, your floor stays there. See Lesson 2.2.\n\n## No Safety Net\n\nFunded accounts cannot be reset. If the account reaches its floor, it closes. You do not owe us anything, but you would need a new account.\n\n## Trade Like You Plan to Be Funded Before You Are\n\nPractice the funded habits in your evaluation: the news window, the half size and the close time. Then they are not new when you pass.\n\n> [!KEY] On a funded account, the news window applies, you trade half size until the first payout, and a breach closes the account for good.\n\n[[quiz]]\nQ: What happens to your position size when an Essential evaluation becomes a funded account?\n- [ ] It doubles\n- [x] It starts at half the evaluation limit, rounded down, until your first payout\n- [ ] It stays the same\nWhy: Essential and Prime funded accounts start at half size until the first payout.\n\nQ: Can a funded account be reset after a breach?\n- [ ] Yes, for a fee\n- [x] No\nWhy: Funded accounts and Instant accounts cannot be reset. A breached funded account closes.\n[[/quiz]]",
+    "h": "60870942b4a4"
    },
    {
-    "t": "A Worked Example",
-    "x": "This example uses a 40% share to show the idea. Check the share for your own account.\n\nSay your profit in the cycle is $2,000 and your best day made $1,000. That day is 50% of the total, which is over 40%, so a payout cannot be requested yet.\n\nTo bring a $1,000 day down to 40%, the total needs to reach $2,500, because 1,000 divided by 2,500 is 0.40. So you need another $500 of profit from other days, with none of them larger than $1,000."
+    "k": "instant-accounts-and-the-profit-goal",
+    "t": "Instant Accounts and the Profit Goal",
+    "m": "from-passing-to-funded",
+    "min": 3,
+    "x": "## Funded From Day One\n\nThe Instant plan skips the evaluation. You buy a simulated funded account and trade it right away. Before your first payout, the account must reach a profit goal.\n\nInstant accounts have no reset, no add-ons and no multi-account bundle discount. A refund is possible only within 14 days and only if no trade has been placed.\n\n## Instant Rules by Size\n\n| | $25K | $50K | $100K | $150K |\n|---|---|---|---|---|\n| Profit goal before first payout | $1,500 | $3,000 | $6,000 | $9,000 |\n| Maximum loss (end-of-day trailing) | $1,000 | $2,000 | $3,000 | $4,500 |\n| Daily loss limit (pauses the day) | $500 | $1,000 | $1,500 | $2,250 |\n| Maximum contracts | 2 | 4 | 8 | 12 |\n| Winning day (at least) | $150 | $150 | $200 | $250 |\n\n## How It Differs From an Evaluation\n\n- **Consistency:** none to pass, because there is no evaluation. For payouts, your best day must be at most 20% of the cycle's profit.\n- **News:** no new orders 2 minutes before or after high-impact news, from day one.\n- **Position size:** full limit from day one.\n- **Floor:** stops trailing when it reaches $100 above your starting balance.\n- **Breach:** the account closes and cannot be reset. You can buy a new account.\n\n## Plan the Goal\n\nExample: a $50K Instant account. The profit goal is $3,000, the maximum loss is $2,000 and the daily loss limit is $1,000.\n\nYour room is $2,000. The goal is 1.5 times your room. Two full-limit loss days in a row reach the floor, just as on Essential.\n\nBecause the account is funded, you are inside the payout rules from the first trade. Keep your best day small compared with the cycle's profit.\n\n## Remember\n\nReaching the profit goal does not guarantee a payout. Trading carries risk. Instant accounts are simulated.\n\n> [!KEY] Instant has no evaluation to learn on and no reset. Every rule applies from your first trade.\n\n[[quiz]]\nQ: What must an Instant account reach before the first payout?\n- [ ] 5 winning days only\n- [x] The profit goal for its size\n- [ ] A reset\nWhy: Instant accounts must reach the profit goal for their size before the first payout.\n\nQ: What is the profit goal on a $100K Instant account?\n- [ ] $3,000\n- [x] $6,000\n- [ ] $9,000\nWhy: The goals are $1,500, $3,000, $6,000 and $9,000 for the four sizes.\n[[/quiz]]",
+    "h": "cb767d5914f5"
    },
    {
-    "t": "Fixing a Day That Is Too Big",
-    "x": "If one day is too large a share, keep trading at your normal size. Each further profitable day raises the total and lowers the share of the big day. You do not need to do anything special, and you should not take extra risk to hurry it.\n\nTo avoid the problem, keep size steady and consider a personal cap on daily profit. When you reach it, stop for the day.\n\nA very large day usually means size was larger than normal. The same size on a losing day would have done the same damage in the other direction, which is the real reason to avoid it."
-   }
-  ],
-  "c8": [
-   {
-    "t": "Your Login and the Simulated Feed",
-    "x": "Platform connections are being set up. Until yours is ready, your account trades on the FundedSky simulated feed, and your dashboard shows every trade and checks every rule in the same way.\n\nWhen your connection is ready we email your platform login. Your account number is the one shown on your account page.\n\nKeep your login private. Accounts are for one person, and sharing access can close an account. If you chose the wrong platform, you can switch once per account before your first trade by contacting support."
+    "k": "when-you-can-request-a-payout",
+    "t": "When You Can Request a Payout",
+    "m": "getting-paid",
+    "min": 4,
+    "x": "## Only Funded Accounts Can Request\n\nOnly funded accounts can request payouts. That means an account you got by passing an Essential or Prime evaluation, or an Instant account. You can have one open request per account at a time.\n\nA payout is a performance reward calculated from your funded account's simulated results. It is not a share of real trading profits, wages or a return on an investment.\n\n## The Payout Rules\n\nEach payout must meet every rule for your plan and size. The **Rules** tab on your account shows yours and how close you are.\n\n| Rule | Essential | Prime | Instant |\n|---|---|---|---|\n| Winning days per payout | 5 | 5 | 5 |\n| Best day vs cycle profit | At most 40% | None | At most 20% |\n| Buffer to keep above starting balance | $100 | $100 | $100 |\n| Minimum payout | $250 | $250 | $250 |\n| Profit goal before first payout | None | None | Yes, by size |\n\n## Winning Days\n\nA winning day is a day with at least this profit.\n\n| Account size | Essential | Prime | Instant |\n|---|---|---|---|\n| $25,000 | $100 | $150 | $150 |\n| $50,000 | $150 | $150 | $150 |\n| $100,000 | $200 | $200 | $200 |\n| $150,000 | $250 | $250 | $250 |\n\n## The Buffer\n\nYour balance must stay at least $100 above your starting balance after the payout. On a $50K account, that means your balance must stay at $50,100 or more.\n\n## Short Trades\n\nProfit from trades held under 11 seconds counts for payouts only up to 50% of the cycle's profit.\n\n## Daily Payouts Add-On\n\nWith the Daily Payouts add-on, one winning day is enough for a request, and the consistency rule does not apply. Caps, the $250 minimum and the $100 buffer still apply.\n\n## Check Your Own Progress\n\nExample: a $50K Essential funded account. You need 5 days of at least $150 each. Your best day must be at most 40% of the cycle's profit. You need at least $250 available, and your balance must stay at least $100 above $50,000 after the payout.\n\nAn account that meets every rule shows as **Payout Ready** on **Payouts**.\n\n> [!KEY] A payout needs all of these together: winning days, consistency, buffer, minimum amount and, for Instant, the profit goal.\n\n[[quiz]]\nQ: How many winning days does a standard payout cycle need?\n- [ ] 1\n- [x] 5\n- [ ] 10\nWhy: Each payout needs 5 winning days, or 1 with the Daily Payouts add-on.\n\nQ: What is the smallest payout you can request?\n- [ ] $100\n- [x] $250\n- [ ] $500\nWhy: The minimum payout is $250 on every plan.\n[[/quiz]]",
+    "h": "6a20b415d55a"
    },
    {
-    "t": "Setting Up Your Layout",
-    "x": "Tradovate runs in a web browser, as a desktop app and on a phone. Use one of them as your main screen and learn it well before you add others.\n\nA simple layout is enough: one chart of the contract you trade, an order ticket or price ladder, and a panel that shows open positions and working orders. Make sure you can always see your position and your stop.\n\nSet the default order quantity to the smallest size you trade. Many oversized trades start with a default nobody checked."
+    "k": "caps-splits-and-review",
+    "t": "Caps, Splits and Review",
+    "m": "getting-paid",
+    "min": 4,
+    "x": "## The Profit Split\n\nYou keep 90% of each payout. On Prime you keep 100% of your first payout, then 90%.\n\n| Plan | Profit split |\n|---|---|\n| Essential | 90% |\n| Prime | 100% of your first payout, then 90% |\n| Instant | 90% |\n\n## Payout Caps\n\nThe cap is the most you can request in one payout. The first 3 payouts use the \"First 3\" cap, and later ones use the \"Later\" cap. \"Lifetime\" is the most an account can be paid before it moves to review.\n\n| Plan and size | First 3 | Later | Lifetime |\n|---|---|---|---|\n| Essential 25K | $750 | $1,000 | $5,000 |\n| Essential 50K | $1,500 | $2,000 | $10,000 |\n| Essential 100K | $2,000 | $2,500 | $12,500 |\n| Essential 150K | $2,500 | $3,000 | $15,000 |\n| Prime 25K | $1,500 | $1,500 | $7,500 |\n| Prime 50K | $2,500 | $2,500 | $12,500 |\n| Prime 100K | $3,000 | $3,000 | $15,000 |\n| Prime 150K | $3,500 | $3,500 | $17,500 |\n| Instant 25K | $1,000 | $1,500 | $5,000 |\n| Instant 50K | $2,000 | $2,500 | $10,000 |\n| Instant 100K | $2,500 | $3,000 | $12,500 |\n| Instant 150K | $3,000 | $3,500 | $15,000 |\n\nExample: a $50K Essential funded account. Payouts 1 to 3 are capped at $1,500 each. After that, each is capped at $2,000.\n\n## Review After Several Payouts\n\nAfter 5 payouts, or when an account's total payouts reach its lifetime level, the account moves to review. Our risk team contacts you about the next step. While in review you may not be able to trade it or request payouts.\n\n## Plan Around the Caps\n\n- Look up your cap for your plan and size before you plan a request.\n- The cap is the most you can request in one payout, however large the cycle profit is.\n- Plan for review. The account's 5th payout is the point where we speak to you about next steps.\n\n> [!KEY] A payout is limited by your cap, your buffer and your lifetime level. After 5 payouts the account goes to review.\n\n[[quiz]]\nQ: What is the cap for each of the first 3 payouts on a $100K Essential funded account?\n- [ ] $2,500\n- [x] $2,000\n- [ ] $3,000\nWhy: Essential 100K has a \"First 3\" cap of $2,000 and a \"Later\" cap of $2,500.\n\nQ: What happens after 5 payouts?\n- [ ] Nothing\n- [x] The account moves to review, and our risk team contacts you\nWhy: After 5 payouts, or at the lifetime level, the account moves to review.\n[[/quiz]]",
+    "draft": true,
+    "h": "d69f538a3165"
    },
    {
-    "t": "Placing a Test Order",
-    "x": "Every order in your account counts. There is no separate practice mode inside an evaluation, so a test trade is a real trade for your rules, your trading days and your balance.\n\nFor your first order, use one micro contract in a quiet part of the session. Place a limit order a little away from the price, check that it appears as a working order, then cancel it.\n\nNext, enter with one contract and place a stop order straight away. Watch the position and the stop appear, then close the trade and confirm that both are gone. Check that the trade shows on your dashboard."
+    "k": "getting-set-up-before-your-first-payout",
+    "t": "Getting Set Up Before Your First Payout",
+    "m": "getting-paid",
+    "min": 4,
+    "x": "## Five Things to Have in Place\n\nBefore your first payout you need all of the following:\n\n1. A verified email address.\n2. Identity verification. See Lesson 6.2.\n3. A payout method that is past its 48-hour hold.\n4. A tax form: W-9 for US persons, W-8BEN for everyone else.\n5. The same name on your identity check, tax form and payout method as on your FundedSky account.\n\nOpen **Settings**, then **Payout Methods**, to see a checklist called **Before Your First Payout**. **Settings** also shows an Account Setup score for email, identity, payout method and tax form.\n\n## Payout Methods\n\nFundedSky supports two payout methods. Payouts are sent through our payout provider, Rise, or in USDC to a wallet you control.\n\n| Method | What you enter | How you are paid |\n|---|---|---|\n| Rise | The email of your Rise account | Bank transfer in your local currency |\n| USDC Wallet | Your wallet address, starting with 0x | USDC to your own wallet |\n\nWe cannot send payouts to anyone but you.\n\n## Add a Method\n\n1. Open **Settings**, then **Payout Methods**.\n2. Choose the type.\n3. Enter the Rise account email or the wallet address.\n4. Select **Add Method**.\n\nYou can keep up to 5 methods and choose a default.\n\n## Rise\n\nIf you do not have a Rise account yet, enter your email. We send you an invite. Accept it and finish Rise onboarding so we can send your payouts. Setup takes about 5 minutes.\n\n## USDC Wallet\n\nUse your own USDC wallet on Ethereum or Base. Check every character. A payout sent to a wrong address cannot be returned.\n\n## The 48-Hour Hold\n\nA new or changed payout method can be used after a 48-hour safety hold. We email you when you add one. If you did not add it, contact support right away.\n\n## Fees and Currency\n\nPayouts are paid in US dollars or the equivalent. Rise or the network may charge fees, which can reduce the amount you receive.\n\n## Do It on Day One\n\nNone of these steps depend on your winning days. Do them as soon as you are funded. Then the 48-hour hold and any manual identity review are finished before you reach 5 winning days.\n\n> [!KEY] Set up your email, identity, payout method and tax form before you need them. The payout method needs 48 hours before it can be used.\n\n> [!MISTAKE] Adding your payout method on the day you want to request. The 48-hour hold means you wait.\n\n[[quiz]]\nQ: After you add a new payout method, how long is the safety hold?\n- [ ] 1 hour\n- [x] 48 hours\n- [ ] 14 days\nWhy: A new or changed payout method can be used after a 48-hour safety hold.\n\nQ: Which tax form do non-US persons provide?\n- [ ] W-9\n- [x] W-8BEN\nWhy: A W-9 is for US persons and a W-8BEN is for everyone else.\n[[/quiz]]",
+    "h": "4670a500e42c"
    },
    {
-    "t": "Brackets and Closing Out",
-    "x": "A bracket order adds a stop and a target to your entry at the same time. When one of them fills, the other is cancelled. Using a bracket means you are never in a trade without a stop.\n\nLearn where the button that closes all positions and cancels all orders is before you need it. After you close a trade, check that no working orders are left. A forgotten stop can open a new position later.\n\nAt the end of each session, compare the platform with your dashboard. If something does not match, send a ticket with your account number and the time of the trade."
-   }
-  ],
-  "c9": [
-   {
-    "t": "Before You Connect",
-    "x": "NinjaTrader is a desktop program for Windows. With FundedSky it connects through Tradovate, so the login we send you is the one you use for the connection.\n\nPlatform connections are being set up. Until yours is ready, your account trades on the FundedSky simulated feed and your dashboard shows every trade. We email your login when the connection is ready.\n\nInstall the program from the official NinjaTrader website and update it before your first session. Do it on a day you are not trading, so that setup problems do not cost you a session."
+    "k": "requesting-a-payout-and-what-happens-next",
+    "t": "Requesting a Payout and What Happens Next",
+    "m": "getting-paid",
+    "min": 4,
+    "x": "## Request It\n\nYou request a payout from **Payouts** in your dashboard, once your funded account meets the payout rules and your setup is complete.\n\n1. Open **Payouts** in your dashboard. An account that meets every rule shows as **Payout Ready**.\n2. Choose the account.\n3. Select the request button.\n4. Enter the amount you want to receive, in whole dollars. It must be at least $250 and no more than the maximum shown.\n5. Choose your payout method.\n6. Confirm the request.\n\nWe hold the matching amount out of the account while the request is in review. It still counts as in the account for your maximum loss, so a pending request cannot cause a breach. If the payout is denied, the full amount goes back to your balance.\n\n## The Four Steps\n\nYour request moves through four stages. You get an email or a notification at every step.\n\n1. **Requested.** We email you that we got your request.\n2. **Risk Review.** We check the trades against the payout rules and look for prohibited conduct. We may ask you questions, which can make a review take longer.\n3. **Approved.** The email says it goes out to your payout method today.\n4. **Sent in Batch.** Payouts are sent through Rise, or in USDC to your wallet. We email you when it is sent.\n\nYou can cancel a request while it is waiting for review. Once it is on hold, our team is checking it and it cannot be cancelled.\n\n## Usual Times\n\n| Step | Usual time |\n|---|---|\n| Payout review | 1 to 2 business days |\n| Sent in the next payout batch after approval | Same day as approval |\n| Arrival | Usually 1 to 3 business days after approval |\n| Payout put on hold for a closer look | Update within 3 business days |\n| Appeal of a decision | Decided within 5 business days by a different reviewer |\n\nBusiness days are Monday to Friday. These are usual times, not promises.\n\n## Things That Can Slow a Payout\n\n- Identity verification or a tax form still missing.\n- A payout method still in its 48-hour hold.\n- A payment dispute on the order that bought the account. Payouts are paused while it is reviewed.\n- Provider or network delays, or bank processing times.\n\n## If You Cannot Request Yet\n\nThe Payout window lists the checks you still need. Examples are the number of winning days this cycle, best day at or under your consistency limit, profit above the $100 buffer and at least $250 available. If a check looks wrong, contact support from the **Support** page.\n\n## If It Is Not Approved or Not Sent\n\n- **Not approved:** the full amount we set aside goes back to your account balance, and we tell you why.\n- **Could not be sent:** your money stays set aside. Check your payout details, then reply or contact support.\n\n> [!KEY] Review usually takes 1 to 2 business days, and an approved payout usually arrives 1 to 3 business days after approval.\n\n[[quiz]]\nQ: How long does payout review usually take?\n- [ ] A few minutes\n- [x] 1 to 2 business days\n- [ ] 30 days\nWhy: Payout review usually takes 1 to 2 business days.\n\nQ: Can a pending payout request cause a breach of your maximum loss?\n- [ ] Yes\n- [x] No, because the held amount still counts as in the account for your maximum loss\nWhy: The held amount counts as in the account for the maximum loss, so a pending request cannot cause a breach.\n[[/quiz]]",
+    "h": "3ecd1ff2c03d"
    },
    {
-    "t": "Connecting Your Account",
-    "x": "In NinjaTrader you add a connection once, using the login from our email, and then connect to it at the start of each session. Use the login exactly as we sent it.\n\nAfter you connect, find your FundedSky account number in the list of accounts. It should match the number on your account page. NinjaTrader also has its own built-in practice accounts. Trades placed there do not count toward your evaluation, so always check which account is selected before you send an order.\n\nIf the connection fails, check your internet and the login first. Then send a ticket with your account number and the exact error text."
-   },
-   {
-    "t": "Charts and the Order Panel",
-    "x": "Open one chart for the contract you trade and pick the current contract month. A chart of an expired month will show no new prices.\n\nYou can place orders from the chart or from a price ladder. Choose one and use it every time, so that entering and closing a trade becomes routine.\n\nSet the default quantity to your smallest size. Set up an order template that attaches a stop and a target to each entry, and test it with one micro contract. Remember that every order in your account is a real trade for your rules."
-   },
-   {
-    "t": "A Safe First Session",
-    "x": "Before the session, check three things: the connection shows as connected, the selected account is your FundedSky account, and the chart shows the current contract month.\n\nTrade your smallest size for the whole first session. The aim is to learn the platform, not to make progress on the target.\n\nWhen you finish, confirm that you have no open position and no working orders. Then compare the platform with your dashboard. If you ever lose the connection with a trade open, reconnect first, and if that fails contact support right away with your account number."
-   }
-  ],
-  "c10": [
-   {
-    "t": "What the Journal Records",
-    "x": "Your journal is built from your trades without any work from you. Open the Journal page to see a calendar with the result of each trading day, and click a day to see its trades.\n\nFor each day you can add a note. Use it. Write what you planned, what you did, and how you felt, in two or three lines. The numbers show what happened. The note is the only record of why.\n\nWrite the note on the same day. After a week, memory turns every loss into bad luck and every win into skill."
-   },
-   {
-    "t": "Finding the Patterns",
-    "x": "Once you have a few weeks of trades, look for groups, not single trades. Compare your results by time of day, by day of the week, by contract and by position size.\n\nTypical findings: most losses come after a certain hour, the third trade after two losses is nearly always a loser, or larger size has a worse result than normal size.\n\nLook at your biggest losing days one by one and read the notes. Ask what they have in common. Be careful with small samples. Five trades prove nothing. Wait until a pattern has shown up many times before you act on it."
-   },
-   {
-    "t": "One Change at a Time",
-    "x": "Pick the one habit that costs you the most and write a rule for it. For example: no new trades after two losses in a row, or no trades in the last hour.\n\nFollow the rule for two weeks and change nothing else. Then go back to the journal and compare. If you change three things at once you will not know which one made the difference.\n\nSet a fixed time each week for this review. Twenty minutes is enough. Traders who review regularly tend to find that the fix is to stop doing something, not to add something new."
-   }
-  ],
-  "c11": [
-   {
-    "t": "What a Futures Contract Is",
-    "x": "A futures contract is an agreement to buy or sell something at a set price on a future date. The something can be a stock index, oil, gold and many other things. Contracts trade on an exchange with standard sizes and rules.\n\nDay traders do not hold contracts until that date. They buy and sell the contract itself and take the difference in price as a profit or a loss.\n\nYou can sell first as easily as you can buy first. Buying first is called going long and gains when the price rises. Selling first is called going short and gains when the price falls."
-   },
-   {
-    "t": "Ticks and Points",
-    "x": "Each contract moves in steps called ticks. A tick is the smallest price change the exchange allows, and each tick is worth a fixed amount of money.\n\nFor the E-mini S&P 500, symbol ES, one tick is 0.25 index points and is worth $12.50. Four ticks make one point, worth $50. For the E-mini Nasdaq-100, symbol NQ, one tick is 0.25 points and is worth $5, so one point is worth $20.\n\nAlways think of a trade in dollars. A 10 point stop on one ES contract risks $500 before fees. Know the tick value of anything you trade before you place the first order."
-   },
-   {
-    "t": "Minis and Micros",
-    "x": "Micro contracts are one tenth the size of the E-mini contracts. On the Micro E-mini S&P 500, symbol MES, a point is worth $5. On the Micro E-mini Nasdaq-100, symbol MNQ, a point is worth $2.\n\nMicros let you choose your risk in small steps. Ten micros equal one mini, so three micros is a size you cannot reach with minis at all.\n\nIf you are new, or your room to the max loss floor is small, trade micros. Check how micros count toward the position limit for your account in Resources, Rules."
-   },
-   {
-    "t": "Margin and Leverage",
-    "x": "In a normal futures account, margin is the deposit a broker holds while you have a position open. It is much smaller than the value of the contract, which is why futures are called leveraged: a small price move is a large move compared with the deposit.\n\nIn a FundedSky account you do not post margin. The limits that matter are your maximum position size, your daily loss limit and your max loss floor.\n\nLeverage works in both directions. The same size that makes a good day large makes a bad day large. Size is the one thing fully under your control."
-   },
-   {
-    "t": "The Trading Day and Sessions",
-    "x": "Futures trade almost around the clock from Sunday evening to Friday afternoon. The trading day runs from 6:00 PM to 5:00 PM Eastern Time, with a one-hour break from 5:00 to 6:00 PM.\n\nYour daily loss limit and your trading day follow the same clock. They reset at 6:00 PM ET, when the next session opens, not at midnight.\n\nActivity changes through the day. The evening and overnight hours are usually quieter. The New York session, from 9:30 AM to 4:00 PM ET, has the most volume. The hours for each session and the market holidays are in Resources, Hours."
-   },
-   {
-    "t": "Order Types",
-    "x": "A market order fills right away at the best price available. You are sure to get in or out, but not sure of the price.\n\nA limit order fills only at your price or better. You are sure of the price, but not sure it will fill.\n\nA stop order waits until the market reaches a price and then becomes a market order. It is most often used to close a losing trade. In a fast market it can fill beyond the stop price. That difference is called slippage, and it is why you leave space between your planned loss and your limits."
-   },
-   {
-    "t": "Expiration and Rollover",
-    "x": "Each futures contract has an expiration month. Index futures expire four times a year, in March, June, September and December. The month is part of the symbol.\n\nShortly before a contract expires, most trading moves to the next month. This is called the roll. After the roll the old contract has little volume and wide gaps between bid and ask.\n\nTrade the month with the most volume, often called the front month. Around roll dates, check that your chart and your order ticket show the same month, and do not hold a position in a contract that is about to expire."
-   },
-   {
-    "t": "Reading Price and Volume",
-    "x": "A quote has two prices. The bid is the best price someone will pay. The ask is the best price someone will sell at. The gap between them is the spread. A market order to buy fills at the ask, and one to sell fills at the bid.\n\nVolume is the number of contracts traded. High volume usually means a narrow spread and fills close to the price you see. Low volume means the opposite.\n\nBefore you trade any contract, look at its spread and volume at the time of day you plan to trade. A good idea in a thin market can still be a bad trade."
-   }
-  ],
-  "c12": [
-   {
-    "t": "What Tilt Looks Like",
-    "x": "Tilt is trading from emotion instead of from your plan. It usually starts after a loss that feels unfair, a missed move, or a string of small losses.\n\nThe signs are easy to see in others and hard to see in yourself: trades come faster, size grows, stops get moved, and setups you would normally skip start to look good enough.\n\nLearn your own early signs and write them down. The moment you notice one is the moment to step away, because your judgment will not get better while you stay in the chair."
-   },
-   {
-    "t": "Revenge Trading",
-    "x": "Revenge trading is trying to win a loss back right away, often with more size. It feels like taking control. In practice it turns one planned loss into several unplanned ones.\n\nThe market does not know what you lost. The next trade has the same odds as any other, and your state of mind makes those odds worse.\n\nTwo rules help. After two losses in a row, take a break of at least fifteen minutes away from the screen. And never raise size on the same day as a loss. Both are simple to follow if you decide them before the session and not during it."
-   },
-   {
-    "t": "Use the Limits as a Plan",
-    "x": "The daily loss limit pauses your trading when it is reached. Do not treat it as your stop for the day. If you trade until the account stops you, every bad day costs the maximum.\n\nSet your own daily stop below it, and a maximum number of trades. When you reach either, the day is over.\n\nKeep your account's numbers in front of you: the daily loss limit, the max loss floor and your room to each. Decisions are calmer when the facts are on the screen and you are not working them out in the middle of a trade."
-   },
-   {
-    "t": "After a Big Win",
-    "x": "A large win can do as much harm as a large loss. It brings a feeling that you cannot be wrong, and the next trades are often bigger and less careful.\n\nOn an end-of-day trailing account, a big day also lifts the max loss floor at the close. If you give part of it back the next day, you have less room than before. A big day can also be too large a share of your profit under the consistency rule.\n\nAfter a win well above your normal day, stop for the day. Come back the next session at your normal size."
-   },
-   {
-    "t": "A Routine That Holds",
-    "x": "A routine takes decisions out of the moments when you make them badly. Before the session: check the news calendar, your room to the daily limit and the floor, and your plan for the day.\n\nDuring the session: one size, a stop on every trade, and a break after two losses. After the session: a short journal note on what you did and whether you followed your rules.\n\nJudge each day by whether you followed the plan, not by the profit or loss. Results over a week or a month come from doing the same sound things each day. No routine can promise a profit, but it removes the mistakes that end most accounts."
+    "k": "after-your-payout",
+    "t": "After Your Payout",
+    "m": "getting-paid",
+    "min": 3,
+    "x": "## A New Cycle Starts\n\nAfter a payout, the payout cycle starts again. Winning days and the consistency count reset.\n\nOn Essential and Prime funded accounts you trade at half position size until your first payout. After the first payout, the full limit applies. See Lesson 5.3.\n\n## What to Do Next\n\n1. Check your new position limit on the **Rules** tab.\n2. Check that your balance is at least $100 above your starting balance.\n3. Start counting winning days for the next cycle.\n\n## When a Payout Can Be Denied or Reversed\n\nWe may deny, reduce or reverse a payout if any of these apply:\n\n- The account did not meet the rules.\n- The payout came from prohibited conduct or an error in data or systems.\n- You gave false information or failed the identity check.\n- The purchase was charged back or refunded.\n- Paying would break the law.\n\nWe tell you the reason. If you disagree, reply to our decision, and a different team member reviews it. An appeal is decided within 5 business days.\n\n## Review After 5 Payouts\n\nAfter 5 payouts, or when an account's total payouts reach its lifetime level, the account moves to review. Our risk team contacts you about the next step. While in review you may not be able to trade it or request payouts.\n\n## Taxes\n\nPayouts may be taxable income where you live. You are responsible for reporting them and paying any tax. We may report payouts to tax authorities, for example on Form 1099-NEC for US persons.\n\n## Keep Your Expectations Realistic\n\nOne payout does not mean you will receive more. Payouts depend on the payout rules for your plan. Trading carries risk, accounts are simulated and passing never guarantees a payout.\n\nKeep trading the way that got you here. Know your floor, respect your limits and spread your profit across days.\n\n> [!KEY] Each payout starts a new cycle. A payout does not guarantee another one.\n\n[[quiz]]\nQ: What happens to your winning days after a payout?\n- [ ] They carry over\n- [x] They reset for the next cycle\nWhy: After a payout the cycle starts again, and winning days and the consistency count reset.\n\nQ: Which of these can lead us to deny or reverse a payout?\n- [ ] Requesting on a Monday\n- [x] Prohibited conduct or a failed identity check\n- [ ] Using Rise\nWhy: We may deny, reduce or reverse a payout for reasons such as prohibited conduct or failing the identity check.\n[[/quiz]]",
+    "draft": true,
+    "h": "51396e576943"
    }
   ]
  },
@@ -611,7 +685,7 @@
    "size": "$100K practice account",
    "entry": "Free",
    "players": 0,
-   "prize": "3 \u00d7 $50K Funded Accounts",
+   "prize": "3 × $50K Funded Accounts",
    "rule": "Most profit in dollars over the month",
    "startAt": "2026-12-01",
    "endAt": "2026-12-31",

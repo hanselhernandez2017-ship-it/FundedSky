@@ -374,12 +374,26 @@ T.post('/courses/:id/lesson', needFlag('education', 'Courses are switched off ri
   // settings.coursesPaid remembers it, and the ledger has one row per course (unique ref 'course:<id>').
   const c = content.liveCourses(await content.all()).find((x) => x.id === req.params.id); if (!c) bad('Course not found', 404);
   const want = req.body && req.body.lesson != null ? parseInt(req.body.lesson, 10) : null;
-  return db.tx(async (t) => {
+  // A course with modules: lessons are marked by key, in any order (settings.courseLessons). A draft lesson cannot be marked.
+  // settings.courses keeps the count of lessons done, as for older courses. The course is finished when every lesson traders
+  // can see is done; a lesson published later makes it unfinished again, but never pays twice.
+  const keyed = !!(c.modules && c.modules.length);
+  const key = keyed ? (req.body && req.body.key != null ? clean(req.body.key, 60) : want != null && c.lessons[want - 1] ? c.lessons[want - 1].k : '') : '';
+  if (keyed && !c.lessons.some((l) => l.k === key)) bad('That lesson is not in this course.', 404);
+  const r = await db.tx(async (t) => {
     const u = await t.one('SELECT settings FROM users WHERE id=$1 FOR UPDATE', [req.user.id]); const st = (u && u.settings) || {};
-    const prev = Math.max(0, Math.min(c.l, parseInt((st.courses || {})[c.id], 10) || 0));
-    // The page says which lesson it is marking, so a repeated click or a retry does not skip ahead
-    if (want != null && want !== prev + 1) return { done: prev, paid: false };
-    const done = Math.min(c.l, prev + 1); const pay = done >= c.l && prev < c.l && !(st.coursesPaid || {})[c.id];
+    let prev, done;
+    if (keyed) {
+      const had = require('./edu').doneKeys(st, c); prev = had.length; if (had.includes(key)) return { done: prev, paid: false };
+      const keys = [...new Set([...(((st.courseLessons || {})[c.id]) || []).filter((k) => typeof k === 'string'), key])].slice(-200); done = prev + 1;
+      await t.q("UPDATE users SET settings = jsonb_set(COALESCE(settings,'{}'::jsonb), '{courseLessons}', COALESCE(settings->'courseLessons','{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb)) WHERE id=$1", [req.user.id, c.id, JSON.stringify(keys)]);
+    } else {
+      prev = Math.max(0, Math.min(c.l, parseInt((st.courses || {})[c.id], 10) || 0));
+      // The page says which lesson it is marking, so a repeated click or a retry does not skip ahead
+      if (want != null && want !== prev + 1) return { done: prev, paid: false };
+      done = Math.min(c.l, prev + 1);
+    }
+    const pay = done >= c.l && prev < c.l && !(st.coursesPaid || {})[c.id];
     await t.q("UPDATE users SET settings = jsonb_set(COALESCE(settings,'{}'::jsonb), '{courses}', COALESCE(settings->'courses','{}'::jsonb) || jsonb_build_object($2::text, $3::int)) WHERE id=$1", [req.user.id, c.id, done]);
     let paid = false;
     if (pay) {
@@ -389,6 +403,9 @@ T.post('/courses/:id/lesson', needFlag('education', 'Courses are switched off ri
     }
     return { done, paid };
   });
+  // the credits are already paid and recorded in the ledger: a failed audit write must not show the trader an error
+  if (r.paid) await core.audit(req.user.id, 'course.finished', c.id, { course: c.n, lessons: c.l, credits: 100 }).catch((e) => console.error('course.finished audit failed', e.message));
+  return r;
 }));
 T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off right now'), h(async (req) => {
   // what a reward gives comes from the reward itself (type and value in the catalog); one with no usable effect is not in this list

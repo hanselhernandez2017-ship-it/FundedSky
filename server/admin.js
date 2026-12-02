@@ -376,7 +376,8 @@ function router(h) {
       tickets: TD.out,
       outbox, audit: auditRows.map((a) => ({ at: a.created_at, by: a.first ? `${a.first} ${a.last}` : (a.meta && a.meta.actor) || 'System', action: a.action, target: a.target, meta: a.meta })),
       methods: methods.map((m) => ({ user: m.user_id, rail: m.rail, label: m.label, def: m.is_default, unlock: m.unlock_at, created: m.created_at })),
-      daily, content: Object.fromEntries(notes.map((n) => [n.k.slice(8), n.v]))
+      // stored content as saved; stored lessons show the built-in course as traders get it (server/edu.js withSeed)
+      daily, content: Object.fromEntries(notes.map((n) => [n.k.slice(8), n.k === 'content.lessons' ? content.withSeedLessons(n.v) : n.v]))
     };
   }));
 
