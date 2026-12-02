@@ -556,7 +556,7 @@
    "entry": "Free",
    "players": 0,
    "prize": "$150K Funded Account + 9 more",
-   "rule": "Best return in 4 days",
+   "rule": "Most profit in dollars over 4 days",
    "startAt": "2026-11-27",
    "endAt": "2026-11-30",
    "prizes": [
@@ -612,7 +612,7 @@
    "entry": "Free",
    "players": 0,
    "prize": "3 \u00d7 $50K Funded Accounts",
-   "rule": "Best profit with no day above 30% of total",
+   "rule": "Most profit in dollars over the month",
    "startAt": "2026-12-01",
    "endAt": "2026-12-31",
    "prizes": [

@@ -48,7 +48,7 @@ We may require two-step login for some actions, and we may sign you out or pause
 
 **Prices.** Prices are in U.S. dollars and are one-time fees unless checkout clearly says otherwise. We may change prices at any time for future purchases. Prices may not include taxes or charges your bank adds, such as foreign transaction fees.
 
-**Discounts.** Promo codes, bundle discounts, reward codes and other offers have the conditions shown with them. Unless an offer says otherwise: only one code applies per order, codes and bundle discounts do not combine (checkout applies whichever saves you more), codes have no cash value, can expire, and cannot be exchanged, transferred or sold. We may cancel a code that was shared publicly without our permission or obtained by abuse.
+**Discounts.** Promo codes, bundle discounts, reward codes and other offers have the conditions shown with them. Unless an offer says otherwise: only one code applies per order, a code combines with the bundle discount, and the bundle discount is reduced so that sales, codes and bundle savings together stay within the limit shown at checkout (currently 50% of the accounts' list price); reward codes are not counted toward this limit, codes have no cash value, can expire, and cannot be exchanged, transferred or sold. We may cancel a code that was shared publicly without our permission or obtained by abuse.
 
 **Payment.** Payments are handled by our payment processors, such as Stripe for cards and wallets and Confirmo for crypto. We do not store your full card number. Your payment is also subject to the processor's terms. We may cancel or refuse an order, for example because of a pricing error, suspected fraud, a sanctions concern or a breach of these Terms. If we cancel a paid order, we refund it.
 
@@ -81,7 +81,7 @@ FundedSky is a test of your own trading skill. You must not, and must not help a
 - Exploit the simulated environment, for example latency or price-feed arbitrage, trading on data errors or delayed prices, tick scalping that relies on simulated fills, or any strategy that would not work in a real market
 - Use high-frequency trading, or any software that sends orders at a speed or volume no person could
 - Gamble an account, for example by risking most of the allowed loss on a single trade or doubling up after losses (martingale) to hit a target
-- Trade during restricted news windows on funded accounts, or hold positions past the close time, as the rules describe
+- Place new orders during restricted news windows on funded accounts, or hold positions past the close time, as the rules describe
 - Hide your location, for example with a VPN or proxy, to get around a country restriction or our fraud checks
 - Use a chargeback or payment dispute instead of asking for a refund, or use a card or wallet you are not authorized to use
 - Interfere with, scrape, reverse engineer, overload or try to get unauthorized access to FundedSky or anyone else's account

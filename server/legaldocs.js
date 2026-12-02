@@ -9,8 +9,8 @@ const fs = require('fs');
 const path = require('path');
 const PO = require('./policy');
 
-const EFFECTIVE = '2026-11-29';
-const VERSION = '2.0';
+const EFFECTIVE = '2026-12-02';
+const VERSION = '2.1';
 const LEGAL_NAME = 'Funded Sky LLC';
 
 // slug, file, address, short name for the menu, search description

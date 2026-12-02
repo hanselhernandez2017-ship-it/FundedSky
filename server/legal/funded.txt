@@ -15,7 +15,7 @@ Each funded account has the rules of its plan and size at the time it was bought
 - **Maximum loss:** an end-of-day trailing maximum loss. It follows your highest end-of-day balance and, once your balance is far enough above the start, stops trailing at the level shown in your rules. If the account's balance reaches the maximum loss level, the account closes
 - **Daily loss limit**, on plans that have one: reaching it pauses the account for the rest of that trading day. It does not close the account
 - **Position size:** the maximum number of contracts. Some plans start at half size until your first payout
-- **News rule:** no opening or closing trades within the window around major scheduled economic releases shown in your rules
+- **News rule:** no new orders within the window around major scheduled economic releases shown in your rules
 - **Close time:** all positions must be closed by the close time each trading day (4:55 PM Eastern Time unless your rules say otherwise). No positions over weekends
 - **Short holds:** profit from trades held for less than the time shown in your rules counts only up to the share shown for payout purposes
 - **Inactivity:** an account with no trades for the number of days shown in your rules closes
