@@ -143,6 +143,9 @@ function sync(why) {
       const raw = await fetchRaw();
       if (!raw) { st.error = 'Intercom is switched off or has no access token, so the last copy is kept.'; return; }
       const b = build(raw); const old = await load();
+      { const tally = (arr, f) => arr.reduce((o, x) => { const k = String(f(x)); o[k] = (o[k] || 0) + 1; return o; }, {}); const A = raw.articles || []; const C = raw.collections || []; const cids = new Set(C.map((c) => String(c.id)));
+        st.raw = { collections: C.length, articles: A.length, states: tally(A, (x) => x && x.state), parentTypes: tally(A, (x) => x && x.parent_type), parentInCollections: A.filter((x) => x && cids.has(String(x.parent_id))).length, collectionParents: tally(C, (x) => (x && x.parent_id == null ? 'top' : 'child')) }; }
+      if (!b.articles.length) throw new Error('Intercom answered but no published article matched a Help Center collection (see raw counts).');
       if (!b.articles.length && old && old.articles.length) throw new Error('Intercom returned no published articles, so the last copy is kept.');
       const v = { fetchedAt: new Date().toISOString(), source: raw.source, collections: b.collections, articles: b.articles };
       await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [KEY, JSON.stringify(v)]);
@@ -181,7 +184,7 @@ async function has(id) { const d = await load(); return !!(d && d.articles.some(
 // Back Office: when the copy was made, how many articles it has and whether the last refresh worked (no keys)
 async function status() {
   const d = await load().catch(() => null); const on = !!fixtureDir() || !!(await I.cfg('intercom').then((c) => c && c.accessToken).catch(() => null));
-  return { home: HOME, on, source: d ? d.source : null, at: d ? d.fetchedAt : null, articles: d ? d.articles.length : 0, collections: d ? d.collections.length : 0, lastTry: st.lastTry ? new Date(st.lastTry).toISOString() : null, error: st.error || '', running: !!running,
+  return { home: HOME, on, source: d ? d.source : null, at: d ? d.fetchedAt : null, articles: d ? d.articles.length : 0, collections: d ? d.collections.length : 0, lastTry: st.lastTry ? new Date(st.lastTry).toISOString() : null, error: st.error || '', raw: st.raw || null, running: !!running,
     list: d ? d.articles.map((a) => ({ id: a.id, title: a.title, collection: (d.collections.find((c) => c.id === a.collectionId) || {}).name || '', url: a.url })) : [] };
 }
 
