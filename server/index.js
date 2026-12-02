@@ -64,6 +64,8 @@ app.use((req, res, next) => { if (!req.path.startsWith('/api')) return next(); c
 app.use('/api/admin/store', express.json({ limit: '2mb' }));
 // A year of marketing campaigns imported from one JSON file (server/campaigns.js importMany)
 app.use('/api/admin/campaigns/import', express.json({ limit: '2mb' }));
+// Marketing beacon: small bodies only, also sent as text/plain by sendBeacon
+app.use('/api/mk/t', express.json({ limit: '4kb', type: ['application/json', 'text/plain'] }));
 app.use(express.json({ limit: '200kb' }));
 app.use((err, req, res, next) => (err && (err.type === 'entity.too.large' || err.status === 413) ? res.status(413).json({ error: 'This is too large to save. Remove some entries and try again.' }) : err && err.type === 'entity.parse.failed' ? res.status(400).json({ error: 'The request was not valid JSON.' }) : next(err)));
 app.use(require('./hosts').shareCookies);
@@ -441,6 +443,9 @@ T.post('/kyc', h(async (req) => {
   await db.q("UPDATE users SET kyc=$2, kyc_status='submitted' WHERE id=$1 AND kyc_status NOT IN ('verified','submitted')", [req.user.id, k]);
 }));
 T.post('/affiliate/apply', needFlag('affiliates', 'The affiliate program is not taking applications right now'), h((req) => require('./affiliates').apply(req.user, req.body || {}, core)));
+// Marketing board (server/mk_track.js): the tracking beacon and /api/admin/mk. Here, because the trader router below signs in
+// every /api path and the /api/admin router answers every /api/admin path.
+require('./mk_track').mount(app, { h, limit });
 app.use('/api', T);
 
 // ---------- back office ----------
@@ -705,7 +710,7 @@ migrate().then(async () => {
   // MOCK_DATA=seed or wipe (server/mock.js): pre-launch sample data, run once the server is up so start-up is not held back
   setTimeout(() => require('./mock').run().catch((e) => console.error('[mock]', e)), 8000);
   const server = app.listen(PORT, () => console.log('FundedSky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
-  sim.start(); require('./riskscan').start(); require('./automations').start();
+  sim.start(); require('./riskscan').start(); require('./automations').start(); try { require('./mk_track').start(); } catch (e) { console.error('[mk] start', e.message); }
   // Sessions and one-time links saved before tokens were hashed are hashed in place. Not at once: during a deploy the old server
   // still answers for a short time and looks sessions up by the raw token. Until then this server accepts both (auth.loadUser).
   setTimeout(() => auth.hashOld().then((n) => n && console.log('Tokens hashed: ' + n)).catch((e) => console.error('token hashing', e.message)), 120000).unref();
@@ -715,9 +720,9 @@ migrate().then(async () => {
     if (SHUTDOWN.on) { console.error('Second ' + sig + ': exiting now'); process.exit(1); }
     SHUTDOWN.on = true; console.log(sig + ': shutting down'); const until = Date.now() + 20000;
     const closed = new Promise((ok) => server.close(ok)); server.closeIdleConnections();
-    sim.stop(); require('./riskscan').stop(); const auto = require('./automations').stop();
+    sim.stop(); require('./riskscan').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message));
     const left = () => new Promise((ok) => setTimeout(ok, Math.max(0, until - Date.now())));
-    await Promise.race([Promise.all([closed, auto]), left()]);
+    await Promise.race([Promise.all([closed, auto, mk]), left()]);
     server.closeAllConnections();
     await db.pool.end().catch((e) => console.error('db close', e.message));
     console.log('Shutdown complete'); process.exit(0);
