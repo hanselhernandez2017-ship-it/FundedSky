@@ -97,6 +97,13 @@
   ],
   "title": "FundedSky admin: plan insights"
  },
+ "marketing": {
+  "boot": "startBoard(root); startGlobal(root, 'marketing');",
+  "links": [
+   "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&amp;display=swap\">"
+  ],
+  "title": "FundedSky admin: marketing"
+ },
  "platforms": {
   "boot": "startBoard(root); startGlobal(root, 'platforms');",
   "links": [
