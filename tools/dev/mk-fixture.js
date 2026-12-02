@@ -278,7 +278,7 @@ async function seedAll(c) {
 async function wipe(c) {
   await c.query('BEGIN');
   try {
-    const users = (await c.query("SELECT id FROM users WHERE email LIKE $1 AND settings->>'mkfixture' = 'true'", ['%@' + EMAIL_DOMAIN])).rows.map((r) => r.id);
+    const users = (await c.query("SELECT id FROM users WHERE (email LIKE $1 OR tid LIKE 'MKF-U%') AND settings->>'mkfixture' = 'true'", ['%@' + EMAIL_DOMAIN])).rows.map((r) => r.id);
     const ev = (await c.query("SELECT id FROM mk_events WHERE user_id = ANY($1) OR order_code LIKE 'MKF-O%' OR meta->>'mkfixture' = 'true'", [users])).rows.map((r) => r.id);
     const st = ((await c.query("SELECT v FROM kv WHERE k='mkfixture.state'")).rows[0] || {}).v || {};
     const n = {};

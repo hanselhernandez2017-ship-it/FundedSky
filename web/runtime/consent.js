@@ -79,6 +79,12 @@
     open: function () { last = document.activeElement; draw(true); },
     onAnalytics: function (fn) { if (okA()) { try { fn(); } catch (e) { /* ignore */ } } else waiting.push(fn); }
   };
+  /* Marketing board beacon (/static/mk.js, server/mk_track.js): loads only once analytics is allowed, with this script's build stamp */
+  var ver = (document.currentScript && document.currentScript.src.split('?')[1]) || '';
+  window.FSCONSENT.onAnalytics(function () {
+    if (document.querySelector('script[data-fs-mk]')) return;
+    var s = document.createElement('script'); s.src = '/static/mk.js' + (ver ? '?' + ver : ''); s.async = true; s.setAttribute('data-fs-mk', '1'); (document.head || document.documentElement).appendChild(s);
+  });
   var start = function () {
     var skip = false; try { skip = sessionStorage.getItem('fs_consent_x') === '1'; } catch (e) { /* storage off */ }
     if (!read() && !skip && !document.querySelector('.fsck')) draw(false);

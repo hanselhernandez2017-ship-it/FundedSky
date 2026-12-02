@@ -47,6 +47,14 @@ CREATE INDEX IF NOT EXISTS mk_touches_vid_at ON mk_touches (vid, at);
 CREATE INDEX IF NOT EXISTS mk_touches_user_at ON mk_touches (user_id, at);
 CREATE INDEX IF NOT EXISTS mk_touches_day ON mk_touches (day);
 CREATE INDEX IF NOT EXISTS mk_touches_platform_day ON mk_touches (platform, day);
+-- At most one 'visit' per browser per ET day (the beacon inserts with ON CONFLICT DO NOTHING). Made once: any duplicates from
+-- before the index existed are removed first, keeping the earliest.
+DO $$ BEGIN
+  IF to_regclass('mk_touches_visit_day') IS NULL THEN
+    DELETE FROM mk_touches a USING mk_touches b WHERE a.kind = 'visit' AND b.kind = 'visit' AND a.vid = b.vid AND a.day = b.day AND a.id > b.id;
+    CREATE UNIQUE INDEX IF NOT EXISTS mk_touches_visit_day ON mk_touches (vid, day) WHERE kind = 'visit';
+  END IF;
+END $$;
 
 -- Money and sign-up ledger, read from orders and kv dispute.* by mk_track.syncLedger(). ext_key makes every copy happen once:
 -- 'signup:<uid>', 'purchase:<code>', 'refund:<code>', 'cb:<disputeId>', 'cbwon:<disputeId>'.
@@ -65,6 +73,7 @@ CREATE TABLE IF NOT EXISTS mk_events (
 );
 CREATE INDEX IF NOT EXISTS mk_events_user_at ON mk_events (user_id, at);
 CREATE INDEX IF NOT EXISTS mk_events_day ON mk_events (day);
+CREATE INDEX IF NOT EXISTS mk_events_order ON mk_events (order_code);
 
 -- Credit for each event under each attribution model. touch_id 0 = unattributed. Dimensions are copied from the touch.
 CREATE TABLE IF NOT EXISTS mk_credit (

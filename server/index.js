@@ -66,6 +66,7 @@ app.use('/api/admin/store', express.json({ limit: '2mb' }));
 app.use('/api/admin/campaigns/import', express.json({ limit: '2mb' }));
 // Marketing beacon: small bodies only, also sent as text/plain by sendBeacon
 app.use('/api/mk/t', express.json({ limit: '4kb', type: ['application/json', 'text/plain'] }));
+app.use('/api/admin/mk/spend/import', express.json({ limit: '3mb' }));
 app.use(express.json({ limit: '200kb' }));
 app.use((err, req, res, next) => (err && (err.type === 'entity.too.large' || err.status === 413) ? res.status(413).json({ error: 'This is too large to save. Remove some entries and try again.' }) : err && err.type === 'entity.parse.failed' ? res.status(400).json({ error: 'The request was not valid JSON.' }) : next(err)));
 app.use(require('./hosts').shareCookies);
