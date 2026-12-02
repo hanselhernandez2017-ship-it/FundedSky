@@ -696,3 +696,14 @@ a.lnk{text-decoration:none}a.ali{color:inherit;text-decoration:none}
 
 .mkps{flex-wrap:wrap}.mkps button{display:inline-flex;align-items:center;gap:6px}.mkps svg{flex:none}
 @media (max-width:860px){.mkps button span{display:none}.mkps button:first-child span{display:inline}.mkps button{min-width:44px;justify-content:center}}
+
+/* Tracking master switch: Overview and Sync strip, confirm drawer, Sending Settings row */
+.fsbo .stbar.mktr .pill{margin-left:auto;flex:none;white-space:nowrap}
+.mkwarn{display:grid;gap:4px;padding:12px 14px;border-radius:10px;border:1px solid var(--wa);background:var(--wat);margin:0 0 16px;font-size:13.5px;line-height:1.5}
+.mkwarn b{color:var(--tx)}.mkwarn span{color:var(--t2)}
+.mkul{margin:0 0 16px;padding-left:18px;display:grid;gap:6px;font-size:13.5px;line-height:1.5;color:var(--t2)}
+.mkack{display:flex;gap:10px;align-items:flex-start;cursor:pointer;font-size:13.5px;color:var(--tx)}
+.mktrow{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 14px;border:1px solid var(--ln);border-radius:10px;margin-bottom:16px}
+.mktrow b{margin-right:6px}.mktrow .hint{display:block;margin-top:4px}.mktrow .pill{flex:none;white-space:nowrap}
+@media (max-width:860px){.mktrow{flex-wrap:wrap}.mktrow .pill{width:100%}}
+.drw-b .mkli{margin:0 0 6px}

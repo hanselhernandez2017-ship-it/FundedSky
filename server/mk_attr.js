@@ -303,7 +303,7 @@ async function report(q = {}) {
 
 // ---------- summary ----------
 async function summary(q = {}) {
-  const r = range(q); const model = modelOf(q.model); const args = [r.from, r.to];
+  const r = range(q); const model = modelOf(q.model); const args = [r.from, r.to]; const st = await settings();
   const [ev, days, spend, af, ltv, cons, anon, matched] = await upTo(MAXQ, [
     () => db.one(`SELECT COALESCE(SUM(amount) FILTER (WHERE kind = 'purchase'), 0)::float revenue, COALESCE(-SUM(amount) FILTER (WHERE kind = 'refund'), 0)::float refunds,
       COALESCE(-SUM(amount) FILTER (WHERE kind IN ('chargeback','chargeback_won')), 0)::float chargebacks, (count(*) FILTER (WHERE kind = 'purchase'))::int orders,
@@ -328,7 +328,7 @@ async function summary(q = {}) {
     totals: { spend: totSpend, revenue: r2(ev.revenue), refunds: r2(ev.refunds), chargebacks: r2(ev.chargebacks), netRevenue: net, orders: ev.orders, newCustomers: ev.newc, returningCustomers: ev.retc,
       roas: div(net, totSpend), cac: div(totSpend, ev.newc), ltv90: ltv.n ? r2(ltv.v) : null },
     byDay,
-    tracking: { consentedVisitors: cons.n, anonVisits: anon.n, matchRate: ev.orders ? r4(matched.n / ev.orders) : null, unattributedOrders: ev.orders - matched.n } };
+    tracking: { enabled: st.tracking === true, consentedVisitors: cons.n, anonVisits: anon.n, matchRate: ev.orders ? r4(matched.n / ev.orders) : null, unattributedOrders: ev.orders - matched.n } };
 }
 
 // ---------- cohorts ----------

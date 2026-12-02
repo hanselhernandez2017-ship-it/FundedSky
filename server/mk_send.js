@@ -11,6 +11,8 @@
 //     are read from the user's latest sessions row at send time and never stored. Keys come from integrations.cfg() at call
 //     time and are never stored, returned or logged (errors are scrubbed of key values). Payloads are purged after 30 days.
 //   - Never KYC, date of birth or ID data. Test users (*.fundedsky.test), test-card and no-charge orders are never sent.
+//   - Master switch (settings.tracking, mk_track): while it is off, enqueue writes nothing, drain sends nothing (rows already
+//     queued wait, and go dead once past the platform's window) and Retry is refused. Events from that time are never queued.
 //
 // API versions and formats, from the official docs below. VERSIONS was checked against them on Dec 1 2026. A live
 // Test Connection (Settings › Integrations) on each platform is still required before sending is turned on. The pages:
@@ -52,13 +54,14 @@ const PURGE_DAYS = 30;
 
 // §2.1 defaults, used when mk_track has no settings() yet
 const DEFAULTS = {
+  tracking: false,
   send: { meta: { purchase: true, signup: true }, google: { purchase: true, signup: true }, tiktok: { purchase: true, signup: true }, x: { purchase: true, signup: true } },
   requireTouch: true, windowDays: 28, lookbackDays: 90, halfLifeDays: 7, breakEvenRoas: 1, targetCac: null,
 };
 function merge(v) {
   const o = Object.assign({}, DEFAULTS, v || {}); const send = {};
   for (const p of Object.keys(PLATFORMS)) send[p] = Object.assign({}, DEFAULTS.send[p], ((v || {}).send || {})[p] || {});
-  o.send = send; return o;
+  o.send = send; o.tracking = o.tracking === true; return o;
 }
 async function settings() {
   try { const t = require('./mk_track'); if (typeof t.settings === 'function') return merge(await t.settings()); } catch (e) { /* fall back to kv */ }
@@ -300,6 +303,7 @@ async function enqueue(events, { only } = {}) {
   const ids = [...new Set((events || []).map((e) => Number(e && typeof e === 'object' ? e.id : e)).filter((n) => Number.isFinite(n) && n > 0))];
   if (!ids.length) return { added: 0, skipped: 0 };
   const st = await settings(); const active = []; const cfgs = {};
+  if (!st.tracking) return { added: 0, skipped: 0, off: true };
   for (const p of Object.keys(PLATFORMS)) if ((!only || only.includes(p)) && (cfgs[p] = await cfgOf(p))) active.push(p);
   // Sign-ups need their own conversion on Google and X (optional fields): without one, sign-ups are skipped, not retried
   const noSignup = { google: !String((cfgs.google || {}).signupAction || '').trim(), x: !String((cfgs.x || {}).signupEventId || '').trim() };
@@ -372,6 +376,7 @@ async function purge() {
 // never send it twice. Returns { sent, failed, dead, waiting, skipped }.
 async function drain({ limit = 50 } = {}) {
   if (Date.now() - purgedAt > 3600000) await purge().catch((e) => console.error('[mk_send] purge', e.message));
+  if (!(await settings()).tracking) return { sent: 0, failed: 0, dead: 0, waiting: 0, skipped: 0, off: true };
   const lim = Math.max(1, Math.min(500, Number(limit) || 50));
   const rows = await db.all(`UPDATE mk_outbox SET next_at = now() + interval '10 minutes' WHERE id IN (SELECT id FROM mk_outbox WHERE status IN ('queued','failed') AND next_at <= now() ORDER BY next_at, id LIMIT $1 FOR UPDATE SKIP LOCKED)
     RETURNING id, platform, event_kind, event_id, mk_event_id, payload, attempts`, [lim]);
@@ -420,6 +425,7 @@ async function retry(id) {
   if (row.status === 'skipped') bad('This was skipped and is not sent: ' + (row.last_error || 'no consent or matching visit.'));
   if (row.status === 'queued') bad('This is already waiting to be sent.');
   if (!row.payload) bad('The details of this send were removed after 30 days, so it cannot be sent again.');
+  if (!(await settings()).tracking) bad('Tracking is off, so nothing is sent to ad platforms. Turn tracking on first.');
   if (!row.payload.adjustment && !(await consentNow(row.user_id))) {
     await db.q("UPDATE mk_outbox SET status='skipped', payload=NULL, last_error=$2 WHERE id=$1", [id, WITHDRAWN]);
     bad(WITHDRAWN);
@@ -512,7 +518,7 @@ function routes(r, ctx) {
       FROM mk_outbox o LEFT JOIN mk_events e ON e.id=o.mk_event_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY o.id DESC LIMIT ${PAGE + 1} OFFSET ${page * PAGE}`, args);
     const st = await settings();
     return {
-      settings: { send: st.send, requireTouch: st.requireTouch, windowDays: st.windowDays },
+      settings: { send: st.send, requireTouch: st.requireTouch, windowDays: st.windowDays, tracking: st.tracking },
       platforms: await platformsView(st),
       rows: rows.slice(0, PAGE).map((x) => ({ id: x.id, platform: x.platform, event: x.event_kind, eventId: x.event_id, orderCode: x.order_code || null, status: x.status, attempts: x.attempts, lastError: x.last_error || '', nextAt: ['queued', 'failed'].includes(x.status) ? x.next_at : null, sentAt: x.sent_at, createdAt: x.created_at })),
       page, more: rows.length > PAGE,
@@ -525,7 +531,8 @@ function routes(r, ctx) {
     await audit(req.user.id, 'mk.sync.retry', 'mk_outbox:' + id, { platform: out.platform, eventId: out.eventId, from: out.from });
     return { ok: true };
   }));
-  // { send: { meta: { purchase, signup }, ... }, requireTouch, windowDays }
+  // { send: { meta: { purchase, signup }, ... }, requireTouch, windowDays, tracking } (each optional). tracking is the master
+  // switch for person-level tracking; each change is audited as mk.tracking.on or mk.tracking.off.
   r.post('/sync/settings', h(async (req) => {
     need(req.user, MSG);
     const b = req.body || {}; const cur = await settings(); const next = JSON.parse(JSON.stringify(cur));
@@ -539,11 +546,13 @@ function routes(r, ctx) {
     }
     if (b.requireTouch !== undefined) { if (typeof b.requireTouch !== 'boolean') bad('Choose on or off for "Only with a visit from that platform".'); next.requireTouch = b.requireTouch; }
     if (b.windowDays !== undefined) { const w = Number(b.windowDays); if (!Number.isInteger(w) || w < 1 || w > 90) bad('The window must be a whole number of days from 1 to 90.'); next.windowDays = w; }
-    const row = await db.one("SELECT v FROM kv WHERE k='mk.settings'"); const stored = Object.assign({}, (row && row.v) || {}, { send: next.send, requireTouch: next.requireTouch, windowDays: next.windowDays });
+    if (b.tracking !== undefined) { if (typeof b.tracking !== 'boolean') bad('Choose on or off for tracking.'); next.tracking = b.tracking; }
+    const row = await db.one("SELECT v FROM kv WHERE k='mk.settings'"); const stored = Object.assign({}, (row && row.v) || {}, { send: next.send, requireTouch: next.requireTouch, windowDays: next.windowDays, tracking: next.tracking === true });
     await db.q("INSERT INTO kv(k, v, updated_at) VALUES('mk.settings', $1, now()) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [stored]);
-    await audit(req.user.id, 'mk.sync.settings', 'mk.settings', { before: { send: cur.send, requireTouch: cur.requireTouch, windowDays: cur.windowDays }, after: { send: next.send, requireTouch: next.requireTouch, windowDays: next.windowDays } });
+    if (b.send !== undefined || b.requireTouch !== undefined || b.windowDays !== undefined) await audit(req.user.id, 'mk.sync.settings', 'mk.settings', { before: { send: cur.send, requireTouch: cur.requireTouch, windowDays: cur.windowDays }, after: { send: next.send, requireTouch: next.requireTouch, windowDays: next.windowDays } });
+    if (next.tracking !== cur.tracking) await audit(req.user.id, next.tracking ? 'mk.tracking.on' : 'mk.tracking.off', 'mk.settings', { before: cur.tracking, after: next.tracking });
     const s = await settings();
-    return { settings: { send: s.send, requireTouch: s.requireTouch, windowDays: s.windowDays } };
+    return { settings: { send: s.send, requireTouch: s.requireTouch, windowDays: s.windowDays, tracking: s.tracking } };
   }));
 }
 

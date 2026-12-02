@@ -7,6 +7,9 @@
 // Kept per visitor: a random id (fs_vid, HttpOnly, 13 months), first and last seen, device type and country. Per touch: when,
 // the channel, campaign names and ids, the ad click id, the landing path (never a query string) and the referring host.
 // Never kept here: IP address, user agent, full URLs, KYC data.
+// Master switch: settings().tracking (default false). While it is off the beacon keeps nothing and sets no cookie, browsers are
+// not linked to traders and mk_send queues and sends nothing. Withdrawal (forget) always works. The ledger, credits and spend
+// keep running: they read only our own orders.
 //
 // One worker (start/stop) holds kv mk.running. Every 60 s: syncLedger -> mk_attr.rebuild (new events only) -> mk_send.enqueue ->
 // mk_send.drain. Every 6 h: mk_spend.pull. Daily after 03:00 ET: a full ledger pass, a full mk_attr.rebuild, mk_insights.compute, prune. Modules from other lanes are optional.
@@ -32,15 +35,20 @@ const MACROS = {
 };
 
 // ---------- settings shared by every marketing module ----------
-const DEFAULTS = { send: { meta: { purchase: true, signup: true }, google: { purchase: true, signup: true }, tiktok: { purchase: true, signup: true }, x: { purchase: true, signup: true } }, requireTouch: true, windowDays: 28, lookbackDays: 90, halfLifeDays: 7, breakEvenRoas: 1, targetCac: null };
+// tracking: the master switch for person-level tracking (beacon, identity linking, sending to ad platforms). Off until an admin
+// turns it on (Marketing › Overview) once the privacy and cookie policy update is approved. Only the boolean true turns it on.
+const DEFAULTS = { tracking: false, send: { meta: { purchase: true, signup: true }, google: { purchase: true, signup: true }, tiktok: { purchase: true, signup: true }, x: { purchase: true, signup: true } }, requireTouch: true, windowDays: 28, lookbackDays: 90, halfLifeDays: 7, breakEvenRoas: 1, targetCac: null };
 // kv mk.settings over the defaults (send is merged per platform). Always a fresh object.
 async function settings() {
   const row = await db.one("SELECT v FROM kv WHERE k='mk.settings'"); const s = (row && row.v && typeof row.v === 'object') ? row.v : {};
   const out = JSON.parse(JSON.stringify(DEFAULTS));
   Object.keys(out).forEach((k) => { if (k !== 'send' && s[k] !== undefined) out[k] = s[k]; });
   if (s.send && typeof s.send === 'object') Object.keys(out.send).forEach((p) => { if (s.send[p] && typeof s.send[p] === 'object') Object.assign(out.send[p], s.send[p]); });
+  out.tracking = out.tracking === true;
   return out;
 }
+// The master switch, read fresh each time (one kv row), so turning it off stops new touches at once
+const trackingOn = async () => (await settings()).tracking === true;
 
 // Credits for one trader rebuilt after the current request has been answered, never inside it (a rebuild can take a while
 // and holds pool connections). Errors are logged.
@@ -117,6 +125,7 @@ async function record(req, body) {
   if (!consentOk(req)) return null;
   if (/bot|crawl|spider|preview/i.test(req.get('user-agent') || '')) return null;
   if (req.user && req.user.id && req.user.role !== 'trader') return null;
+  if (!(await trackingOn())) return null;
   const b = body && typeof body === 'object' ? body : {};
   let page; try { page = new URL(str(b.u, 2000)); } catch (e) { return null; }
   if (!/^https?:$/.test(page.protocol) || !ourHost(req, page.hostname.toLowerCase())) return null;
@@ -154,8 +163,10 @@ async function record(req, body) {
 // ---------- identity ----------
 // Links a browser to the trader signed in on it: the visitor and its touches made before sign-in get the user id, then that
 // trader's credits are rebuilt. A browser later used by another trader moves to them; touches already linked stay with the first.
+// Does nothing while tracking is off ({ off: true }).
 async function linkUser(vid, userId) {
   if (!VID_RE.test(vid || '') || !userId) return { linked: false };
+  if (!(await trackingOn())) return { linked: false, off: true };
   const v = await db.one('SELECT user_id, withdrawn_at FROM mk_visitors WHERE vid=$1', [vid]);
   if (!v || v.withdrawn_at) return { linked: false };
   const moved = v.user_id !== userId;
@@ -186,7 +197,7 @@ async function forget(vid) {
 // conversions sent (or given up) more than 30 days ago. Credits keep their copied dimensions, so old reports still add up.
 async function prune() {
   let touches = 0; let n;
-  do { n = (await db.q("DELETE FROM mk_touches WHERE id IN (SELECT id FROM mk_touches WHERE day < ((now() AT TIME ZONE '${TZ}')::date - interval '13 months')::date LIMIT 5000)")).rowCount; touches += n; } while (n === 5000);
+  do { n = (await db.q(`DELETE FROM mk_touches WHERE id IN (SELECT id FROM mk_touches WHERE day < ((now() AT TIME ZONE '${TZ}')::date - interval '13 months')::date LIMIT 5000)`)).rowCount; touches += n; } while (n === 5000);
   const visitors = (await db.q("DELETE FROM mk_visitors WHERE user_id IS NULL AND last_at < now() - interval '13 months'")).rowCount;
   const payloads = (await db.q("UPDATE mk_outbox SET payload = NULL WHERE payload IS NOT NULL AND status IN ('sent','dead','skipped') AND created_at < now() - interval '30 days'")).rowCount;
   return { touches, visitors, payloads };
@@ -388,7 +399,8 @@ const LINKED = new Set(); const FORGOT = new Set();
 // Runs on every request after sign-in is read.
 // A withdrawn browser (a0 or GPC) is forgotten first; its cookie is cleared only once that worked, so a failure keeps the cookie
 // and the next request tries again. FORGOT remembers ids already forgotten by this process.
-// A consented browser with a signed-in trader is linked to them in the background (once per process per pair).
+// A consented browser with a signed-in trader is linked to them in the background (once per process per pair; while tracking
+// is off the pair is not remembered, so it links once tracking is turned on). Withdrawal works whether tracking is on or off.
 function identity(req, res, next) {
   let vid = ''; let out = false;
   try { vid = auth.parseCookies(req.headers.cookie || '').fs_vid || ''; out = !!vid && withdrawn(req); } catch (e) { vid = ''; }
@@ -403,7 +415,7 @@ function identity(req, res, next) {
   try {
     if (consentOk(req) && req.user && req.user.id && req.user.role === 'trader') {
       const k = req.user.id + ':' + vid;
-      if (!LINKED.has(k)) { if (LINKED.size > 50000) LINKED.clear(); LINKED.add(k); linkUser(vid, req.user.id).catch((e) => { LINKED.delete(k); console.error('[mk] link', e.message); }); }
+      if (!LINKED.has(k)) { if (LINKED.size > 50000) LINKED.clear(); LINKED.add(k); linkUser(vid, req.user.id).then((x) => { if (x && x.off) LINKED.delete(k); }, (e) => { LINKED.delete(k); console.error('[mk] link', e.message); }); }
     }
   } catch (e) { console.error('[mk] identity', e && e.message); }
   next();
@@ -433,4 +445,4 @@ function routes(r, { h, need }) {
   r.post('/links/:id/delete', h(async (req) => { need(req.user, L); return deleteLink(req.user, req.params.id); }));
 }
 
-module.exports = { mount, settings, DEFAULTS, consentOk, classify, record, linkUser, syncLedger, journeys, journey, MACROS, buildUrl, listLinks, createLink, deleteLink, forget, prune, start, stop, routes };
+module.exports = { mount, settings, trackingOn, DEFAULTS, consentOk, classify, record, linkUser, syncLedger, journeys, journey, MACROS, buildUrl, listLinks, createLink, deleteLink, forget, prune, start, stop, routes };
