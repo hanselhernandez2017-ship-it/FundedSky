@@ -2367,6 +2367,19 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .bl2-row b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){grid-column:1;font-size:16.5px;font-weight:600;letter-spacing:-.01em}
 .lp .bl2-row svg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){grid-column:2;grid-row:1 / span 2;width:18px;height:18px;color:var(--mu);transition:transform .2s,color .2s}
 .lp .bl2-row:hover b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){color:var(--sky)}.lp .bl2-row:hover svg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transform:translateX(3px);color:var(--sky)}
+/* home page blog block: a clear hover on desktop so each article reads as clickable (owner, Dec 2) */
+.lp .bl2-feat{transition:transform .22s ease,border-color .22s ease,box-shadow .22s ease}
+.lp .bl2-feat img:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transition:transform .45s ease}
+.lp .bl2-feat .tt{transition:color .2s ease}
+.lp .bl2-row{border-radius:10px;transition:background-color .2s ease,padding .2s ease}
+@media (hover:hover) and (pointer:fine){
+.lp .bl2-feat:hover{transform:translateY(-4px);border-color:var(--sky);box-shadow:0 18px 40px -22px rgba(0,0,0,.6)}
+.lp .bl2-feat:hover img:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transform:scale(1.04)}
+.lp .bl2-feat:hover .tt{color:var(--sky)}
+.lp .bl2-row:hover{background:var(--p1);padding-left:14px;padding-right:12px}
+}
+.lp .bl2-feat:focus-visible,.lp .bl2-row:focus-visible{outline:2px solid var(--sky);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){.lp .bl2-feat,.lp .bl2-feat img:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)),.lp .bl2-row{transition:none}.lp .bl2-feat:hover{transform:none}.lp .bl2-feat:hover img:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transform:none}}
 @media (max-width:900px){.lp .sp2-in,.lp .bl2-grid{grid-template-columns:minmax(0,1fr);gap:32px}}
 @media (max-width:760px){.lp .sp2,.lp .bl2{padding:0 0 64px}.lp .sp2-tx h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)),.lp .bl2-head h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:28px}.lp .bl2-head{flex-direction:column;align-items:flex-start}.lp .bl2-feat .ov b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:22px}.lp .sp2-map .bub{left:30%;top:4%;font-size:12px}}
 
@@ -5437,7 +5450,7 @@ class Component extends DCLogic {
         const pager = (() => { if (!d || d.pages < 2) return { show: false, nums: [] }; const n = d.pages, c = d.page; const set = [...new Set([1, n, c - 1, c, c + 1].filter((x) => x >= 1 && x <= n))].sort((a, b) => a - b); const nums = [];
           set.forEach((x, i) => { if (i && x - set[i - 1] > 1) nums.push({ gap: true, num: false }); nums.push({ gap: false, num: true, label: String(x), href: q(x, d.sort), cls: x === c ? 'on' : '', cur: x === c ? 'page' : false, aria: 'Page ' + x }); });
           return { show: true, nums, hasPrev: c > 1, noPrev: c <= 1, hasNext: c < n, noNext: c >= n, prev: q(c - 1, d.sort), next: q(c + 1, d.sort) }; })();
-        const cats = d ? [{ label: 'All Articles', href: LV ? '/blog' : '#', n: String((d.cats || []).reduce((t, k) => t + (Number(k.n) || 0), 0)), hasN: (d.cats || []).length > 0, cls: 'bx-chip' + (d.cat ? '' : ' on'), cur: d.cat ? false : 'page' }].concat((d.cats || []).map((k) => ({ label: k.name, href: k.href, n: String(k.n), hasN: true, cls: 'bx-chip' + (d.cat && d.cat.slug === k.slug ? ' on' : ''), cur: d.cat && d.cat.slug === k.slug ? 'page' : false }))) : [];
+        const cats = d ? [{ label: 'All', href: LV ? '/blog' : '#', n: String((d.cats || []).reduce((t, k) => t + (Number(k.n) || 0), 0)), hasN: (d.cats || []).length > 0, cls: 'bx-chip' + (d.cat ? '' : ' on'), cur: d.cat ? false : 'page' }].concat((d.cats || []).map((k) => ({ label: k.name, href: k.href, n: String(k.n), hasN: true, cls: 'bx-chip' + (d.cat && d.cat.slug === k.slug ? ' on' : ''), cur: d.cat && d.cat.slug === k.slug ? 'page' : false }))) : [];
         const posts = d ? d.posts.map(cardOf) : []; const p = P ? Object.assign(cardOf(P.post), { hasCredit: !!P.post.credit, hasUpd: !!P.post.updated }) : null;
         return {
           on: PGN === 'blog' || PGN === 'post', homeOn: H.has && H.latest.length > 0, home: H.latest.map(cardOf), homeFeat: cardOf(H.latest[0] || SMP[0]), homeRest: H.latest.slice(1).map(cardOf), smp: !LV,

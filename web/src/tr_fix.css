@@ -671,3 +671,5 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 @media (max-width:380px){.fsbo .mtop .logo b{font-size:17px!important}.fsbo .mtop .logo i{font-size:17px!important}}
 /* sidebar: with no offer card, Buy Account keeps the same breathing room from the last menu item */
 .fsbo .side .nav+.sbuy{margin-top:18px}
+/* bell badge sits up and out from the bell so the number never touches it (owner, Dec 2) */
+.ib i{top:-8px;right:-7px}
