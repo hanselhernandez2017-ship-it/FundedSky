@@ -289,22 +289,24 @@
   }
 
   // ---------- the course page ----------
-  function edProgress(c, mods) {
-    const L = edLessons(c); const left = L.filter((l) => !edDone(c, l.k)).reduce((s, l) => s + (l.min || 0), 0); const pct = c.l ? Math.round((c.done / c.l) * 100) : 0;
-    const seg = mods.map((m) => `<div style="--n:${m.ls.length}">${m.ls.map((l) => `<i class="${edDone(c, l.k) ? 'y' : ''}"></i>`).join('')}</div>`).join('');
-    return `<div class="pp"><div class="r1"><span>Course Progress</span><span class="mono">${c.done} of ${c.l} Lessons</span></div><div class="edbig mono">${pct}%</div>
-      <div class="edseg" aria-hidden="true">${seg}</div><div class="edsegl" aria-hidden="true">${mods.map((m) => `<span class="mono" style="--n:${m.ls.length}">${ed2(m.n)}</span>`).join('')}</div>
-      <div class="edkv"><div><b class="mono">${mods.filter((m) => m.st === 'done').length} of ${mods.length}</b><span>Modules Done</span></div><div><b class="mono">${c.done} of ${c.l}</b><span>Lessons Done</span></div><div><b class="mono">${left ? edMin(left).replace(' min', ' m') : '0 m'}</b><span>Time Left</span></div></div></div>`;
+  function edHero(c, mods, bad) {
+    const L = edLessons(c); const left = L.filter((l) => !edDone(c, l.k)).reduce((x, l) => x + (l.min || 0), 0); const pct = c.l ? Math.round((c.done / c.l) * 100) : 0;
+    const next = L.find((l) => !edDone(c, l.k)); const btn = !next ? 'Review Any Lesson' : c.done > 0 ? 'Continue Lesson' : 'Start Course'; const k = (next || L[0]).k;
+    const mdone = mods.filter((m) => m.st === 'done').length;
+    const viz = `<div class="hviz">${donut([{ v: c.done, c: 'var(--sky)' }, { v: Math.max(0, c.l - c.done), c: 'var(--ln)' }], pct + '%', 'complete', { s: 172, w: 4.5 })}${legend([{ c: 'var(--sky)', l: 'Lessons Done', t: String(c.done) }, { c: 'var(--ln)', l: 'Lessons Left', t: String(Math.max(0, c.l - c.done)) }])}</div>`;
+    return `<div class="sec first"><div class="hgrid"><div><div class="eyebrow">Education</div><h2 class="hero">${esc(c.n)}, <em class="s">Rule by Rule.</em></h2>
+      <p class="lede">${esc(c.d)} ${c.paid ? 'You earned 100 credits for finishing it.' : 'Finish the course to earn 100 credits, once.'}</p><div class="hbtns"><a class="btn pri" href="${edHref(k)}" data-act="edOpen" data-id="${esc(k)}">${btn}</a></div>${c.note ? `<p class="small">${esc(c.note)}</p>` : ''}</div>${viz}</div>
+      <div style="margin-top:28px">${stats([['Modules Done', `${mdone} of ${mods.length}`, 'Course modules'], ['Lessons Done', `${c.done} of ${c.l}`, 'Across the course'], ['Time Left', left ? edMin(left) : '0 min', 'To finish the course'], ['Credits', '100', c.paid ? 'Earned' : 'For finishing']])}</div></div>`;
   }
-  function edCont(c, mods) {
+  function edCont(c, mods, bad) {
     const L = edLessons(c); const next = L.find((l) => !edDone(c, l.k)); const mob = edMob();
-    let eb, h, sub, btn, pr, cov, k;
-    if (!next) { eb = 'Course Complete'; h = `All ${mods.length} Modules Done`; sub = `You finished ${c.n}. Every lesson stays here to revisit.${c.paid ? ' You earned 100 credits for it.' : ''}`; btn = 'Review Any Lesson'; pr = ['Course Progress', c.l, c.l]; cov = mods[mods.length - 1].cover; k = L[0].k; }
-    else { const m = mods.find((x) => x.id === next.m) || mods[0]; const started = c.done > 0; eb = started ? `Continue Where You Left Off · Module ${ed2(m.n)}` : `Start Here · Module ${ed2(m.n)}`; h = m.t; sub = `Lesson ${next.no}: ${next.t} · ${next.min || 5} min`; btn = started ? 'Continue Lesson' : 'Start Course'; pr = started ? ['Module Progress', m.dn, m.ls.length] : ['Course Progress', 0, c.l]; cov = m.cover; k = next.k; }
+    let hd, lab, h, sub, btn, pr, cov, k;
+    if (!next) { hd = 'Course Complete'; lab = 'Every Lesson Stays Here'; h = `All ${mods.length} Modules Done`; sub = `You finished ${c.n}. Every lesson stays here to revisit.${c.paid ? ' You earned 100 credits for it.' : ''}`; btn = 'Review Any Lesson'; pr = ['Course Progress', c.l, c.l]; cov = mods[mods.length - 1].cover; k = L[0].k; }
+    else { const m = mods.find((x) => x.id === next.m) || mods[0]; const started = c.done > 0; hd = started ? 'Pick Up Where You Left Off' : 'Start Here'; lab = `Module ${ed2(m.n)}`; h = m.t; sub = `Lesson ${next.no}: ${next.t} · ${next.min || 5} min`; btn = started ? 'Continue Lesson' : 'Start Course'; pr = started ? ['Module Progress', m.dn, m.ls.length] : ['Course Progress', 0, c.l]; cov = m.cover; k = next.k; }
     const pct = pr[2] ? (pr[1] / pr[2]) * 100 : 0;
-    return `<div class="cont"><span class="cv">${edCover(cov)}</span><div><div class="eyebrow">${esc(eb)}</div><h3>${esc(h)}</h3><p>${esc(sub)}</p>
+    return `<div class="sec ed">${bad || ''}${sh(hd, lab)}<div class="cont"><span class="cv">${edCover(cov)}</span><div><h3>${esc(h)}</h3><p>${esc(sub)}</p>
       <div class="pr"><span>${pr[0]}</span><span class="mono">${pr[1]} of ${pr[2]}</span></div><div class="bar"><i class="${pct >= 100 ? 'ok' : ''}" style="width:${pct.toFixed(1)}%"></i></div>
-      <div class="acts"><a class="btn pri" href="${edHref(k)}" data-act="edOpen" data-id="${esc(k)}">${btn}</a>${mob ? '' : '<button class="btn ghost" data-act="edAll">See All Lessons</button>'}</div></div></div>`;
+      <div class="acts"><a class="btn" href="${edHref(k)}" data-act="edOpen" data-id="${esc(k)}">${btn}</a>${mob ? '' : '<button class="btn ghost" data-act="edAll">See All Lessons</button>'}</div></div></div></div>`;
   }
   function edRows(c, mods) {
     const mob = edMob();
@@ -318,14 +320,12 @@
     const c = edCourse(); const others = COURSES.filter((x) => x !== c && x.l > 0);
     if (c && S.lesson && edFind(S.lesson)) return pLesson();
     if (!c && !others.length) return `<div class="sec first"><div class="eyebrow">Education</div><h2 class="hero">Learn the Rules <em class="s">Before</em> They Cost You.</h2></div><div class="sec"><div class="empty" style="padding:48px 20px">${ico('education', 'width="22" height="22"')}<b>No Courses Right Now</b><span>New courses will show up here. Until then, every rule for every plan is in Resources.</span><a class="btn sm pri" href="#resources?tab=rules" style="margin-top:8px">See the Rules</a></div></div>`;
-    const more = others.length ? `<div class="edsh"><h3>${c ? 'More Courses' : 'Courses'}</h3><span class="mono">${others.length} Course${others.length === 1 ? '' : 's'}</span></div><div class="mods">${others.map((x, i) => { const fin = x.done >= x.l; return `<button class="mr" data-act="course" data-id="${esc(x.id)}"><span class="no mono">${ed2(i + 1)}</span>${edMob() ? '' : `<span class="cv">${edCover('', true)}</span>`}<div><b>${esc(x.n)}</b><p>${esc(x.d)}</p></div>${edMob() ? edI('right', '1.8', 'ch') : `<span class="meta mono">${x.l} Lessons · ${x.min} min</span>`}<div class="st">${fin ? `<span class="tag ok">${edI('check', '2.4')}Done</span>` : x.done ? `<span class="mono">${x.done} of ${x.l}</span><div class="bar"><i style="width:${((x.done / x.l) * 100).toFixed(0)}%"></i></div>` : '<span>Not Started</span>'}</div>${edMob() ? '' : edI('right', '1.8', 'ch')}</button>`; }).join('')}</div>` : '';
-    if (!c) return `<div class="ed"><div class="eyebrow">Education</div><h2 class="hx">Learn the Rules <em>Before</em> They Cost You.</h2>${more}</div>`;
+    const more = others.length ? `<div class="sec ed">${sh(c ? 'More Courses' : 'Courses', `${others.length} Course${others.length === 1 ? '' : 's'}`)}<div class="mods">${others.map((x, i) => { const fin = x.done >= x.l; return `<button class="mr" data-act="course" data-id="${esc(x.id)}"><span class="no mono">${ed2(i + 1)}</span>${edMob() ? '' : `<span class="cv">${edCover('', true)}</span>`}<div><b>${esc(x.n)}</b><p>${esc(x.d)}</p></div>${edMob() ? edI('right', '1.8', 'ch') : `<span class="meta mono">${x.l} Lessons · ${x.min} min</span>`}<div class="st">${fin ? `<span class="tag ok">${edI('check', '2.4')}Done</span>` : x.done ? `<span class="mono">${x.done} of ${x.l}</span><div class="bar"><i style="width:${((x.done / x.l) * 100).toFixed(0)}%"></i></div>` : '<span>Not Started</span>'}</div>${edMob() ? '' : edI('right', '1.8', 'ch')}</button>`; }).join('')}</div></div>` : '';
+    if (!c) return `<div class="sec first"><div class="eyebrow">Education</div><h2 class="hero">Learn the Rules <em class="s">Before</em> They Cost You.</h2></div>${more}`;
     const mods = edMods(c);
     const bad = S.lessonBad ? `<div class="note" role="status" style="margin:0 0 20px">${ico('info')}<div>That lesson is not available right now. Pick up the course below.</div></div>` : '';
-    const head = `<div><div class="eyebrow">Education <span>· ${COURSES.length} Course${COURSES.length === 1 ? '' : 's'} · ${mods.length} Modules</span></div><h2 class="hx">${esc(c.n)}, <em>Rule by Rule.</em></h2>
-      <p class="edlede">${esc(c.d)} ${c.paid ? 'You earned 100 credits for finishing it.' : 'Finish the course to earn 100 credits, once.'}</p>${c.note ? `<p class="small">${esc(c.note)}</p>` : ''}</div>`;
-    return `<div class="ed">${bad}<div class="edh">${head}${edProgress(c, mods)}</div>${edCont(c, mods)}
-      <div class="edsh"><h3>Modules</h3><span class="mono">${c.l} Lessons · ${edMin(c.min)}</span></div>${edRows(c, mods)}${more}</div>`;
+    return `${edHero(c, mods)}${edCont(c, mods, bad)}
+      <div class="sec ed" id="ed-modsec">${sh('Modules', `${c.l} Lessons · ${edMin(c.min)}`)}${edRows(c, mods)}</div>${more}`;
   }
 
   // ---------- one lesson, as a full page ----------
@@ -339,13 +339,12 @@
     const markBtn = done ? `<span class="btn eddn" aria-disabled="true">${edI('check', '2.4')}Completed</span>` : `<button class="btn" data-act="edMark" data-id="${esc(l.k)}" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Saving…' : 'Mark Complete'}</button>`;
     const nextBtn = next ? `<a class="btn pri" href="${edHref(next.k)}" data-act="edOpen" data-id="${esc(next.k)}">Next Lesson${edI('right', '2')}</a>` : `<a class="btn pri" href="${edHref('')}" data-act="edOpen" data-id="">Back to Course</a>`;
     const pg = `<span class="edpg"><span class="mono">Lesson ${inMod + 1} of ${m.ls.length}</span><span class="bar"><i style="width:${(((inMod + 1) / m.ls.length) * 100).toFixed(0)}%"></i></span></span>`;
+    const back = `<a class="lk hc-back" href="${edHref('')}" data-act="edOpen" data-id="">${ico('back', 'width="13" height="13"')} Back to ${esc(c.n)}</a>`;
     if (mob) {
-      const top = `<div class="lbar"><a class="edib" href="${edHref('')}" data-act="edOpen" data-id="" aria-label="Back to the course">${edI('left', '2')}</a><span>${ed2(m.n)} ${esc(m.t)}</span><span class="sp"></span><span class="mono mu">${inMod + 1} of ${m.ls.length}</span></div>`;
-      return `<div class="ed p">${top}${main}<details class="rail-m"><summary>${esc(m.t)}: ${m.dn} of ${m.ls.length} Done</summary>${rail}</details><div class="ftp">${pg}${markBtn}${nextBtn}${prev ? `<a class="btn ghost wide" href="${edHref(prev.k)}" data-act="edOpen" data-id="${esc(prev.k)}">${edI('left', '2')}Previous Lesson</a>` : ''}</div></div>`;
+      return `<div class="sec first ed p">${back}${main}<details class="rail-m"><summary>${esc(m.t)}: ${m.dn} of ${m.ls.length} Done</summary>${rail}</details><div class="ftp">${pg}${markBtn}${nextBtn}${prev ? `<a class="btn ghost wide" href="${edHref(prev.k)}" data-act="edOpen" data-id="${esc(prev.k)}">${edI('left', '2')}Previous Lesson</a>` : ''}</div></div>`;
     }
-    const crumb = `<nav class="crumb" aria-label="Breadcrumb"><a href="${edHref('')}" data-act="edOpen" data-id="">Education</a>${edI('right')}<a href="${edHref('')}" data-act="edOpen" data-id="">${esc(c.n)}</a>${edI('right')}<span>${ed2(m.n)} ${esc(m.t)}</span></nav>`;
     const foot = `<div class="ft">${prev ? `<a class="btn ghost" href="${edHref(prev.k)}" data-act="edOpen" data-id="${esc(prev.k)}">${edI('left', '2')}Previous Lesson</a>` : `<a class="btn ghost" href="${edHref('')}" data-act="edOpen" data-id="">${edI('left', '2')}All Modules</a>`}<span class="sp"></span>${pg}${markBtn}${nextBtn}</div>`;
-    return `<div class="ed">${crumb}<div class="lgrid">${main}${rail}</div>${foot}</div>`;
+    return `<div class="sec first ed">${back}<div class="lgrid">${main}${rail}</div>${foot}</div>`;
   }
   // After each draw: mark tables that are wider than their box (.edov) and whether they are scrolled to the end (.edend); .ov is the app's drawer overlay
   function edTw() { root.querySelectorAll('.ed .tw').forEach((t) => { const f = () => t.classList.toggle('edend', t.scrollLeft + t.clientWidth >= t.scrollWidth - 2); t.classList.toggle('edov', t.scrollWidth > t.clientWidth + 1); f(); t.onscroll = f; }); }

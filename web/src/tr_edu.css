@@ -1,12 +1,12 @@
-/* ===== Education, Direction A "Instrument" (tr_edu.js): fine-line charts on a grid, mono numbers, spec-sheet rows ===== */
+/* ===== Education (tr_edu.js): shared dashboard hero, headings and rows; A-style fine-line charts ===== */
 /* --skyg is the graphic blue (brand #7CC4FF dark, #1C84DE light); --sky stays the dashboard's text blue (#1565AD on light) */
 .fsbo{--skyg:#7CC4FF;--skyt2:rgba(124,196,255,.22);--grid:rgba(244,242,241,.06);--grid2:rgba(244,242,241,.11);--lnh:#3A3A40}
 .fsbo.light{--skyg:#1C84DE;--skyt2:rgba(28,132,222,.2);--grid:rgba(16,18,22,.055);--grid2:rgba(16,18,22,.1);--lnh:#C9CED6}
 .fsbo .ed{color:var(--tx)}
 .fsbo .ed h2,.fsbo .ed h3,.fsbo .ed h4,.fsbo .ed h5,.fsbo .ed p{margin:0}
 .fsbo .ed a{text-decoration:none}
-.fsbo .ed .mono{font-family:'Geist Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;font-size:inherit;letter-spacing:0}
-.fsbo .ed .eyebrow{font-size:13px;font-weight:500;color:var(--sky);margin:0}
+.fsbo .ed .mono{font-family:inherit;font-variant-numeric:tabular-nums;font-size:inherit;letter-spacing:0}
+.fsbo .ed .eyebrow{font-size:13px;font-weight:500;color:var(--sky);margin:0 0 8px}
 .fsbo .ed .eyebrow span{color:var(--mu)}
 .fsbo .ed .eyebrow .tag{margin-left:6px;vertical-align:1px}
 .fsbo .ed .tag{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--skyt);color:var(--sky)}
@@ -21,42 +21,22 @@
 .fsbo .ed .bar{height:6px;border-radius:3px;background:var(--ln);overflow:hidden}
 .fsbo .ed .bar i{display:block;height:100%;border-radius:3px;background:var(--skyg)}
 .fsbo .ed .bar i.ok{background:var(--ok)}
-/* course page */
-.fsbo .ed .edh{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:40px;align-items:start}
-.fsbo .ed h2.hx{font-size:44px;line-height:1.04;font-weight:600;letter-spacing:-.035em;margin:12px 0 14px}
-.fsbo .ed h2.hx em{font-style:normal;color:var(--sky)}
-.fsbo .ed .edlede{font-size:15.5px;line-height:24px;color:var(--t2);max-width:560px}
-.fsbo .ed .small{font-size:12.5px;line-height:18px;color:var(--mu);max-width:560px;margin-top:12px}
-.fsbo .ed .pp{border:1px solid var(--ln);border-radius:12px;background:var(--p1);padding:20px}
-.fsbo .ed .pp .r1{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:var(--mu)}
-.fsbo .ed .pp .edbig{font-size:44px;font-weight:500;letter-spacing:-.04em;color:var(--tx);line-height:1;margin-top:10px}
-.fsbo .ed .edseg{display:flex;gap:6px;margin:16px 0 6px;border:0;padding:0;border-radius:0}
-.fsbo .ed .edseg div{display:flex;gap:2px;flex:var(--n)}
-.fsbo .ed .edseg i{flex:1;height:14px;border-radius:2px;background:var(--ln)}
-.fsbo .ed .edseg i.y{background:var(--skyg)}
-.fsbo .ed .edsegl{display:flex;gap:6px;font-size:10.5px;color:var(--mu)}
-.fsbo .ed .edsegl span{flex:var(--n)}
-.fsbo .ed .edkv{display:grid;grid-template-columns:repeat(3,1fr);margin-top:16px;border-top:1px solid var(--ln2);padding-top:14px;gap:12px}
-.fsbo .ed .edkv b{display:block;font-size:15px;font-weight:500;color:var(--tx)}
-.fsbo .ed .edkv span{font-size:12px;color:var(--mu)}
-.fsbo .ed .cont{display:grid;grid-template-columns:360px minmax(0,1fr);gap:32px;align-items:center;margin-top:32px;padding:20px;border:1px solid var(--ln);border-radius:12px;background:var(--p1)}
-.fsbo .ed .cont h3{font-size:24px;font-weight:600;letter-spacing:-.02em;margin:6px 0}
+/* course page: the hero is the shared .hero card (tr_panel.css) */
+.fsbo .ed .small{font-size:12.5px;line-height:18px;color:var(--mu);max-width:560px;margin-top:14px}
+.fsbo .hgrid .small{font-size:12.5px;line-height:18px;color:var(--mu);max-width:560px;margin:14px 0 0}
+.fsbo .ed .cont{display:grid;grid-template-columns:320px minmax(0,1fr);gap:28px;align-items:center;padding:16px;border:1px solid var(--ln);border-radius:14px;background:linear-gradient(160deg,var(--p2),var(--p1))}
+.fsbo .ed .cont h3{font-size:20px;font-weight:600;letter-spacing:-.02em;margin:0 0 6px}
 .fsbo .ed .cont p{color:var(--t2);font-size:14.5px}
 .fsbo .ed .cont .pr{display:flex;justify-content:space-between;font-size:13px;color:var(--mu);margin:18px 0 8px}
 .fsbo .ed .cont .acts{display:flex;gap:10px;margin-top:20px;align-items:center}
-.fsbo .ed .cv{border-radius:8px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--ln);background:var(--bg);display:block}
+.fsbo .ed .cv{border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--ln);background:var(--p1);display:block}
 .fsbo .ed .cv svg{display:block;width:100%;height:auto}
-.fsbo .ed .edsh{display:flex;align-items:baseline;justify-content:space-between;margin:44px 0 12px;scroll-margin-top:88px}
-.fsbo .ed .edsh h3{font-size:18px;font-weight:600;letter-spacing:-.01em}
-.fsbo .ed .edsh span{font-size:13px;color:var(--mu)}
-.fsbo .ed .mods{border:1px solid var(--ln);border-radius:12px;background:var(--p1);overflow:hidden;scroll-margin-top:88px}
-.fsbo .ed .mr{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:40px 128px minmax(0,1fr) 140px 170px 20px;gap:20px;align-items:center;padding:14px 20px;border-top:1px solid var(--ln2);width:100%;text-align:left;transition:background .15s ease-out}
+.fsbo .ed .mods{scroll-margin-top:88px;margin-top:-6px}
+.fsbo .ed .mr{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:40px 128px minmax(0,1fr) 140px 170px 20px;gap:20px;align-items:center;padding:14px 0;border-top:1px solid var(--ln2);width:100%;text-align:left;transition:background .15s ease-out}
 .fsbo .ed .mr:first-child{border-top:0}
-.fsbo .ed .mr:hover{background:var(--p2)}
-.fsbo .ed .mr.cur{background:var(--skyt)}
+.fsbo .ed .mr:hover{background:color-mix(in srgb,var(--p2) 70%,transparent);margin:0 -12px;padding-left:12px;padding-right:12px;width:calc(100% + 24px);border-radius:10px}
 .fsbo .ed .mr:focus-visible{outline:2px solid var(--sky);outline-offset:-2px}
 .fsbo .ed .mr .no{font-size:14px;color:var(--mu)}
-.fsbo .ed .mr.cur .no{color:var(--sky)}
 .fsbo .ed .mr b{display:block;font-size:15.5px;font-weight:600;color:var(--tx)}
 .fsbo .ed .mr p{font-size:13.5px;color:var(--mu);line-height:19px;margin-top:2px}
 .fsbo .ed .mr .meta{font-size:12.5px;color:var(--mu)}
@@ -64,19 +44,15 @@
 .fsbo .ed .mr .st .bar{width:100%}
 .fsbo .ed .mr svg.ch{width:16px;height:16px;color:var(--mu)}
 /* lesson page */
-.fsbo .ed .crumb{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mu);margin-bottom:24px;flex-wrap:wrap}
-.fsbo .ed .crumb svg{width:14px;height:14px}
-.fsbo .ed .crumb a{color:var(--mu)}
-.fsbo .ed .crumb a:hover{color:var(--tx)}
 .fsbo .ed .lgrid{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:48px;align-items:start}
 .fsbo .ed .lmain{min-width:0;max-width:760px}
-.fsbo .ed .lh{font-size:36px;line-height:1.08;font-weight:600;letter-spacing:-.03em;margin:10px 0 18px}
+.fsbo .ed .lh{font-size:28px;line-height:1.15;font-weight:600;letter-spacing:-.025em;margin:0 0 18px}
 .fsbo .ed .body{font-size:16px;line-height:26px;color:var(--t2);margin:0 0 14px;max-width:700px}
 .fsbo .ed .body b{color:var(--tx);font-weight:600}
 .fsbo .ed .body a,.fsbo .ed .call a,.fsbo .ed .quiz a{color:var(--sky)}
 .fsbo .ed ul.body,.fsbo .ed ol.body{padding-left:22px}
 .fsbo .ed ul.body li,.fsbo .ed ol.body li{margin:4px 0;padding-left:4px}
-.fsbo .ed ol.body li::marker{font-family:'Geist Mono',ui-monospace,monospace;color:var(--mu);font-size:14px}
+.fsbo .ed ol.body li::marker{color:var(--mu)}
 .fsbo .ed ul.body li::marker{color:var(--mu)}
 .fsbo .ed h3.st{font-size:20px;font-weight:600;letter-spacing:-.015em;margin:36px 0 10px;scroll-margin-top:88px}
 .fsbo .ed h4.st2{font-size:16px;font-weight:600;margin:24px 0 8px}
@@ -157,28 +133,17 @@
 .fsbo .ed .edpg{font-size:13px;color:var(--mu);display:flex;align-items:center;gap:10px}
 .fsbo .ed .ft .edpg .bar{width:120px;height:4px}
 @media (min-width:1649px){.fsbo .ed .ft{margin-right:-68px;padding-right:68px}}
-@media (max-width:1360px) and (min-width:861px){.fsbo .ed .ft{margin-left:-40px;margin-right:-28px;padding-left:40px;padding-right:28px}.fsbo .ed .edh{grid-template-columns:minmax(0,1fr) 340px;gap:28px}.fsbo .ed .cont{grid-template-columns:280px minmax(0,1fr);gap:24px}.fsbo .ed .mr{grid-template-columns:32px 96px minmax(0,1fr) 120px 20px;gap:16px}.fsbo .ed .mr .meta{display:none}.fsbo .ed .lgrid{grid-template-columns:minmax(0,1fr) 240px;gap:32px}}
-@media (max-width:1100px) and (min-width:861px){.fsbo .ed .edh{grid-template-columns:1fr}.fsbo .ed .lgrid{grid-template-columns:1fr}.fsbo .ed .rail{position:static}}
+@media (max-width:1360px) and (min-width:861px){.fsbo .ed .ft{margin-left:-40px;margin-right:-28px;padding-left:40px;padding-right:28px}.fsbo .ed .cont{grid-template-columns:280px minmax(0,1fr);gap:24px}.fsbo .ed .mr{grid-template-columns:32px 96px minmax(0,1fr) 120px 20px;gap:16px}.fsbo .ed .mr .meta{display:none}.fsbo .ed .lgrid{grid-template-columns:minmax(0,1fr) 240px;gap:32px}}
+@media (max-width:1100px) and (min-width:861px){.fsbo .ed .lgrid{grid-template-columns:1fr}.fsbo .ed .rail{position:static}}
 /* phone (the app switches to its phone layout at 860px) */
 @media (max-width:860px){
-  .fsbo .ed .edh{display:block}
-  .fsbo .ed h2.hx{font-size:32px}
-  .fsbo .ed .pp{margin-top:20px;padding:16px}
-  .fsbo .ed .pp .edbig{font-size:36px}
   .fsbo .ed .cont{grid-template-columns:1fr;gap:16px;padding:14px;margin-top:20px}
   .fsbo .ed .cont h3{font-size:21px}
   .fsbo .ed .cont .acts .btn.pri{flex:1;height:44px}
-  .fsbo .ed .edsh{margin-top:32px}
   .fsbo .ed .mr{grid-template-columns:30px minmax(0,1fr) 16px;gap:4px 12px;padding:14px;min-height:44px}
   .fsbo .ed .mr .st{grid-column:2;flex-direction:row;align-items:center;gap:10px;margin-top:6px}
   .fsbo .ed .mr .st .bar{flex:1;width:auto}
   .fsbo .ed .mr p{font-size:12.5px}
-  .fsbo .ed .lbar{display:flex;align-items:center;gap:10px;height:48px;margin:-8px -16px 16px;padding:0 16px;border-bottom:1px solid var(--ln);font-size:14px;color:var(--t2)}
-  .fsbo .ed .lbar .sp{flex:1}
-  .fsbo .ed .lbar .edib{width:40px;height:40px;display:grid;place-items:center;border-radius:8px;box-shadow:inset 0 0 0 1px var(--ln);color:var(--t2);flex:none}
-  .fsbo .ed .lbar .edib svg{width:18px;height:18px}
-  .fsbo .ed .lbar span:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .fsbo .ed .lbar .mu{font-size:13px;color:var(--mu)}
   .fsbo .ed .lh{font-size:28px}
   .fsbo .ed .body{font-size:15.5px;line-height:25px}
   .fsbo .ed .fig{margin-left:-16px;margin-right:-16px;border-radius:0;border-left:0;border-right:0}
@@ -223,4 +188,4 @@
 .fsbo .ed .k-sky{stroke:var(--skyg)}.fsbo .ed .k-no{stroke:var(--no)}.fsbo .ed .k-ok{stroke:var(--ok)}.fsbo .ed .k-mu{stroke:var(--mu)}.fsbo .ed .k-fa{stroke:var(--fa)}.fsbo .ed .k-ln{stroke:var(--ln)}.fsbo .ed .k-grid{stroke:var(--grid2)}.fsbo .ed .k-tx{stroke:var(--tx)}.fsbo .ed .k-bg{stroke:var(--bg)}
 .fsbo .ed .f-sky{fill:var(--skyg)}.fsbo .ed .f-skyt{fill:var(--skyt)}.fsbo .ed .f-skyt2{fill:var(--skyt2)}.fsbo .ed .f-no{fill:var(--no)}.fsbo .ed .f-not{fill:var(--not)}.fsbo .ed .f-ok{fill:var(--ok)}.fsbo .ed .f-okt{fill:var(--okt)}.fsbo .ed .f-mu{fill:var(--mu)}.fsbo .ed .f-tx{fill:var(--tx)}.fsbo .ed .f-t2{fill:var(--t2)}.fsbo .ed .f-bg{fill:var(--bg)}.fsbo .ed .f-p1{fill:var(--p1)}.fsbo .ed .f-p2{fill:var(--p2)}.fsbo .ed .f-ln{fill:var(--ln)}.fsbo .ed .f-skytx{fill:var(--sky)}.fsbo .ed .f-none{fill:none}
 .fsbo .ed svg text{font-family:'Mona Sans',system-ui,sans-serif}
-.fsbo .ed svg text.m{font-family:'Geist Mono',ui-monospace,monospace}
+.fsbo .ed svg text.m{font-family:'Mona Sans',system-ui,sans-serif}
