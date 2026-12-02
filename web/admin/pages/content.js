@@ -120,7 +120,7 @@ function startBoard(root) {
   const ANN = AL.map((a, i) => ({ i, id: a.id || 'AN-' + (AL.length - i), t: a.title, body: a.body || '', where: WH(a.where), who: a.who || 'Everyone', st: stA(a), when: stA(a) === 'scheduled' ? F.when(a.starts) : stA(a) === 'ended' ? (a.ends && /^\d{4}-\d{2}-\d{2}$/.test(a.ends) ? F.md(a.ends + 'T12:00:00Z') : 'Ended') : a.at ? 'Since ' + F.md(a.at) : 'Live', kind: a.kind || 'Banner', raw: a }));
   const NOTES = (C('notes') || []).map((n) => ({ v: n.st === 'draft' ? 'Draft' : F.md(n.at), t: n.t, items: n.items || [], st: n.st }));
   const PG = C('pages') || {};
-  const PAGES = [['Terms of Service', '/terms', 'terms'], ['Privacy Policy', '/privacy', 'privacy'], ['Refund Policy', '/refund-policy', 'refund-policy'], ['Rules', '/rules', 'rules'], ['Frequently Asked Questions', '/faq', 'faq']].map(([n, url, slug]) => { const p = PG[slug] || {}; return [p.title || n, url, p.at ? F.md(p.at) : '—', p.by || (slug === 'rules' ? 'Catalog' : 'Built in'), p.status || (slug === 'rules' ? 'Made From the Catalog' : 'Published'), slug]; });
+  const PAGES = [['Terms of Service', '/terms', 'terms'], ['Privacy Policy', '/privacy', 'privacy'], ['Refund Policy', '/refund-policy', 'refund-policy'], ['Rules', '/rules', 'rules']].map(([n, url, slug]) => { const p = PG[slug] || {}; return [p.title || n, url, p.at ? F.md(p.at) : '—', p.by || (slug === 'rules' ? 'Catalog' : 'Built in'), p.status || (slug === 'rules' ? 'Made From the Catalog' : 'Published'), slug]; });
   S.edit = { page: 0, txt: '', title: '' }; S.anf = 'live';
   const live = () => ANN.filter((x) => x.st === 'live').length;
   // ===== Trader Videos: the home page video wall (server/videos.js) =====

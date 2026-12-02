@@ -1018,6 +1018,9 @@ function router(h) {
       const buf = BC.png(BC.svg({ title: clean(q.title, 140).replace(/\s+/g, ' ') || 'Untitled Post', cat: clean(q.cat, 40), slug: s }), BC.W);
       res.set({ 'Content-Type': 'image/png', 'Content-Disposition': 'attachment; filename="' + s + '.png"', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }).send(buf); } catch (e) { res.status(e.status || 400).type('text/plain').send('Not allowed'); } });
     r.post('/blog/preview', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const b = req.body || {}; if (typeof b.body !== 'string' || b.body.length > 100000) bad('Nothing to preview.'); return { html: BL.render(b.body), read: BL.readMin(b.body) }; })); }
+  // Help Center (server/helpcenter.js): articles are written in Intercom; the back office shows the copy's state and can refresh it
+  r.get('/help/status', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); return require('./helpcenter').status(); }));
+  r.post('/help/refresh', h(async (req) => { need(req.user, 'support'); const out = await require('./helpcenter').sync('staff'); await core.audit(req.user.id, 'help.refresh', 'helpcenter', { ok: !out.error, articles: out.articles, error: out.error || undefined }); return out; }));
   r.put('/content/:key', h(async (req) => { need(req.user, 'support'); if (!content.keys.includes(req.params.key)) bad('Unknown content section', 400); if (req.params.key === 'competitions') await require('./comps').save(req.body.value, req.user.id); else await content.set(req.params.key, req.body.value); await core.audit(req.user.id, 'content.update', req.params.key, {}); }));
   // Competitions: the ranking, winners and every status change are worked out here on the server (server/comps.js)
   { const CP = require('./comps'); const cid = (req) => clean(req.params.id, 30);

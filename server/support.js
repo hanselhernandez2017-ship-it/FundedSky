@@ -93,8 +93,12 @@ async function autoClose() { const s = await settings(); const days = parseInt(s
   return rows.length; }
 
 // Help Center reading stats. Only published articles count, and each trader has one vote per article (they can change it).
-async function articleStat(title, kind, uid) { if (!['view', 'yes', 'no'].includes(kind) || typeof title !== 'string') return; title = title.slice(0, 200); if (!title) return;
-  const arts = ((await require('./content').all()).articles || []).filter((a) => a[3] !== 'Draft'); if (!arts.some((a) => a[1] === title)) bad('Article not found', 404);
+// Help Center articles (server/helpcenter.js, from Intercom) are keyed 'ic:<article id>' in the stats and in article_votes.title;
+// a plain title is an old built-in article (content.articles), kept so earlier stats and votes still add up.
+async function articleStat(ref, kind, uid) { if (!['view', 'yes', 'no'].includes(kind)) return; let title;
+  if (ref && typeof ref === 'object') { const id = String(ref.id == null ? '' : ref.id); if (!/^\d{1,20}$/.test(id) || !(await require('./helpcenter').has(id))) bad('Article not found', 404); title = 'ic:' + id; }
+  else { if (typeof ref !== 'string') return; title = ref.slice(0, 200); if (!title) return;
+    const arts = ((await require('./content').all()).articles || []).filter((a) => a[3] !== 'Draft'); if (!arts.some((a) => a[1] === title)) bad('Article not found', 404); }
   await db.tx(async (c) => { const r = (await c.one("SELECT v FROM kv WHERE k='store.support.articlestats' FOR UPDATE")) || { v: {} }; const v = r.v || {}; const a = Object.assign({ views: 0, yes: 0, no: 0 }, v[title] || {});
     if (kind === 'view') a.views++;
     else { const old = uid ? await c.one('SELECT vote FROM article_votes WHERE user_id=$1 AND title=$2', [uid, title]) : null; if (old && old.vote === kind) return;

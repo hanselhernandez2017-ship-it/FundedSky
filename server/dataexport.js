@@ -36,6 +36,8 @@ async function kv(c, k) { const r = await c.one('SELECT v FROM kv WHERE k=$1', [
 // The file: the trader's own data only. c is a db or transaction handle.
 async function build(c, uid) {
   const u = await c.one('SELECT * FROM users WHERE id=$1', [uid]); if (!u) bad('User not found', 404);
+  // Help Center votes are saved as 'ic:<Intercom article id>' (server/support.js): the file shows the article's title
+  const hc = await require('./helpcenter').load().catch(() => null); const helpTitle = (t) => { const m = /^ic:(\d+)$/.exec(String(t)); const a = m && hc && hc.articles.find((x) => x.id === m[1]); return a ? a.title : m ? 'Help Center article ' + m[1] : t; };
   const [accts, orders, pays, methods, tickets, notes, plog, packs, cards, coupons, sessions, outbox, votes, ranks, news] = await Promise.all([
     c.all('SELECT * FROM accounts WHERE user_id=$1 ORDER BY created_at', [uid]),
     c.all('SELECT * FROM orders WHERE user_id=$1 ORDER BY created_at', [uid]),
@@ -154,7 +156,7 @@ async function build(c, uid) {
     competitions: { entries: settings.comps || {}, ranksByDay: ranks.map((r) => ({ competition: r.comp, day: r.day, rank: r.rk, of: r.n, pnl: num(r.pnl) })) },
     logins: { sessions, devices },
     emailsWeSent: outbox.map((o) => ({ subject: noCodes(o.subject), template: o.template, status: o.status, at: iso(o.created_at) })),
-    articleVotes: votes.map((v) => ({ article: v.title, vote: v.vote, at: iso(v.updated_at) })),
+    articleVotes: votes.map((v) => ({ article: helpTitle(v.title), vote: v.vote, at: iso(v.updated_at) })),
     requests: { privacy: dreq, accountChanges: chg },
     activityLog: audit.map((a) => { const on = auditOn(a); const d = auditMeta(a); if (!on) delete d.req; return { at: iso(a.created_at), by: who(a), action: a.action, on, details: d }; })
   };

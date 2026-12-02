@@ -335,7 +335,11 @@ T.post('/privacy-request', h(async (req) => {
 // Data export download (server/dataexport.js): Download mints a one-time token, then the file is fetched with it (POST body) while signed in
 T.post('/privacy/export/link', limit(10, 60000, 'dexp-link'), h((req) => require('./dataexport').link(req.user)));
 T.post('/privacy/export/download', limit(10, 60000, 'dexp-dl'), async (req, res) => { try { await require('./dataexport').download(req, res); } catch (e) { console.error('data export download', e.message); if (!res.headersSent) res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); } });
-T.post('/articles/stat', limit(30, 60000), h(async (req) => { await require('./support').articleStat(req.body.t, req.body.kind, req.user.id); }));
+// Help Center (server/helpcenter.js): views and Yes/No votes by Intercom article id (an old built-in title still counts)
+T.post('/articles/stat', limit(120, 60000), h(async (req) => { await require('./support').articleStat(req.body.id != null ? { id: req.body.id } : req.body.t, req.body.kind, req.user.id); }));
+// One Help Center article, sanitized when it was copied from Intercom; and body-text search over the copy. Never calls Intercom.
+T.get('/help/article/:id', h(async (req, res) => { if (!/^\d{1,20}$/.test(req.params.id)) bad('Article not found', 404); const a = await require('./helpcenter').article(req.params.id); if (!a) bad('Article not found', 404); res.set('Cache-Control', 'private, max-age=300'); return a; }));
+T.get('/help/search', limit(60, 60000, 'help-search'), h(async (req) => ({ ids: await require('./helpcenter').search(clean(String(req.query.q || ''), 120)) })));
 const SETTING_KEYS = ['nEmail', 'nSms', 'nPush', 'nNews', 'nMkt', 'nComp', 'mfaPay', 'certFull']; // certFull: full name on certificates (Settings › Privacy)
 T.post('/settings', h(async (req) => { const o = {}; for (const k of SETTING_KEYS) if (k in req.body) o[k] = !!req.body[k]; await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [req.user.id, JSON.stringify(o)]); }));
 T.post('/profile', h(async (req) => { const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err); await db.q("UPDATE users SET phone=$2, settings=COALESCE(settings,'{}'::jsonb)||jsonb_build_object('phoneIso',$3::text) WHERE id=$1", [req.user.id, ph.phone, ph.iso]); return { ok: true, phone: ph.phone }; }));
@@ -486,7 +490,7 @@ function blockedPage(req) { const hd = fs.readFileSync(path.join(__dirname, 'mfa
 // Files whose address changes when they change (?v=build, or named by their content under /lp2) are kept by browsers for a year
 app.use('/static', express.static(path.join(DIST, 'static'), { maxAge: '1h', setHeaders: (res, fp) => { const q = (res.req && res.req.query) || {}; if (q.v || /[\\/]lp2[\\/][0-9a-f]{32}\.\w+$/.test(fp)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
 // Visitor counting for Analytics: one count per browser per day on public pages, with the traffic source (first touch kept in fs_src).
-const VPAGES = new Set(['/', '/checkout', '/checkout/payment', '/signup', '/login', '/terms', '/privacy', '/refund-policy', '/rules', '/faq', '/status', '/blog']);
+const VPAGES = new Set(['/', '/checkout', '/checkout/payment', '/signup', '/login', '/terms', '/privacy', '/refund-policy', '/rules', '/status', '/blog']);
 function srcOf(req) {
   const q = req.query || {}; const ref = String(req.get('referer') || ''); let host = ''; try { host = ref ? new URL(ref).hostname.replace(/^www\./, '') : ''; } catch (e) { /* bad referer */ }
   const us = String(q.utm_source || '').toLowerCase(), um = String(q.utm_medium || '').toLowerCase();
@@ -663,7 +667,8 @@ app.get('/rules', safe(async (req, res, next) => {
     const sup = e((await require('./mail').company()).support); res.setHeader('Vary', 'Cookie');
     res.send(PO.page({ req, wide: true, title: 'Trading Rules', note: `The rules every new account starts with, straight from our live catalog. Your own accounts show their rules in the dashboard. Questions: <a href="mailto:${sup}">${sup}</a>`, css: 'h2{font-size:21px;margin:36px 0 4px}.tw{overflow-x:auto;border:1px solid var(--ln);border-radius:10px;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:14px;min-width:560px}th,td{padding:10px 14px;border-bottom:1px solid var(--ln2);text-align:right;white-space:nowrap}tbody th{text-align:left;color:var(--mu);font-weight:500}thead th{color:var(--hd)}tr:last-child th,tr:last-child td{border-bottom:0}tr.g th{color:var(--hd);font-weight:600;padding-top:18px;text-align:left}td{white-space:normal;min-width:120px}.rs>input{position:absolute;opacity:0;pointer-events:none}.rs>label{display:none}@media (max-width:700px){main{padding:40px 16px}.rs{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.rs>label{display:block;flex:1;text-align:center;padding:9px 0;border:1px solid var(--ln);border-radius:8px;font-size:14px;font-weight:500;color:var(--mu);cursor:pointer}.rs>input:checked+label{color:var(--hd);border-color:var(--lk);box-shadow:inset 0 0 0 1px var(--lk)}.rs>input:focus-visible+label{outline:2px solid var(--lk);outline-offset:2px}.rs .tw{flex:1 0 100%;margin-top:6px;overflow:visible}table,tbody{display:block;min-width:0}thead{display:none}tr{display:flex;gap:14px;border-bottom:1px solid var(--ln2)}tr:last-child{border-bottom:0}th,td{border-bottom:0;display:block;flex:1 1 0;white-space:normal;min-width:0;overflow-wrap:break-word}tbody th{flex:1.4 1 0}' + [1, 2, 3, 4, 5, 6].map((i) => `.rs>input:nth-of-type(${i}):checked~.tw td:not(:nth-child(${i + 1}))`).join(',') + '{display:none}}', body: `${PO.RISK_NOTE}${tables}<p style="margin-top:32px"><a href="/checkout">Choose an Account</a> · <a href="/terms">Terms of Service</a></p>` })); } catch (err) { next(err); }
 }));
-app.get('/faq', editable('faq'));
+// The FAQ moved to the Help Center (help.fundedsky.com, Intercom), which the dashboard's Support > Help Center also shows
+app.get('/faq', (req, res) => res.redirect(301, require('./helpcenter').HOME));
 // Credits: the freely licensed data and art the site uses, with the attribution their licences ask for. /credits is the checkout's
 // Buy With Credits page on checkout.<base>, so this page lives at /attributions.
 app.get('/attributions', (req, res) => { res.setHeader('Vary', 'Cookie'); res.send(PO.page({ req, title: 'Credits', note: 'Freely licensed work that FundedSky uses, with the credit each licence asks for.',
@@ -726,7 +731,7 @@ migrate().then(async () => {
   // MOCK_DATA=seed or wipe (server/mock.js): pre-launch sample data, run once the server is up so start-up is not held back
   setTimeout(() => require('./mock').run().catch((e) => console.error('[mock]', e)), 8000);
   const server = app.listen(PORT, () => console.log('FundedSky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
-  sim.start(); require('./riskscan').start(); require('./automations').start(); try { require('./mk_track').start(); } catch (e) { console.error('[mk] start', e.message); } try { require('./wa_track').start(); } catch (e) { console.error('[wa] start', e.message); }
+  sim.start(); require('./riskscan').start(); require('./automations').start(); require('./helpcenter').start(); try { require('./mk_track').start(); } catch (e) { console.error('[mk] start', e.message); } try { require('./wa_track').start(); } catch (e) { console.error('[wa] start', e.message); }
   // Sessions and one-time links saved before tokens were hashed are hashed in place. Not at once: during a deploy the old server
   // still answers for a short time and looks sessions up by the raw token. Until then this server accepts both (auth.loadUser).
   setTimeout(() => auth.hashOld().then((n) => n && console.log('Tokens hashed: ' + n)).catch((e) => console.error('token hashing', e.message)), 120000).unref();
@@ -736,7 +741,7 @@ migrate().then(async () => {
     if (SHUTDOWN.on) { console.error('Second ' + sig + ': exiting now'); process.exit(1); }
     SHUTDOWN.on = true; console.log(sig + ': shutting down'); const until = Date.now() + 20000;
     const closed = new Promise((ok) => server.close(ok)); server.closeIdleConnections();
-    sim.stop(); require('./riskscan').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
+    sim.stop(); require('./riskscan').stop(); require('./helpcenter').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
     const left = () => new Promise((ok) => setTimeout(ok, Math.max(0, until - Date.now())));
     await Promise.race([Promise.all([closed, auto, mk, wa]), left()]);
     server.closeAllConnections();

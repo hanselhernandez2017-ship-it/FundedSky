@@ -35,7 +35,8 @@
   const LB = FS.LB;
   const COMPS = FS.COMPS;
   const CPRIZES = FS.CPRIZES;
-  const ARTICLES = FS.ARTICLES;
+  // Help Center list from help.fundedsky.com (server/helpcenter.js): collections and article titles only; bodies load when opened
+  const HELP = FS.HELP || { home: 'https://help.fundedsky.com/en/', at: null, collections: [], articles: [] };
   const TOPICS = FS.TOPICS;
   const TICKETS = FS.TICKETS;
   const SESS = FS.SESS;

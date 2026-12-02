@@ -256,7 +256,7 @@ function render(e, vars, brand) {
   const sign = row(`<div style="${FONT};font-size:14.5px;font-weight:600;color:${ML.tx}">The FundedSky team</div><div style="margin-top:4px;${FONT};font-size:13.5px;line-height:1.55;color:${ML.mu}">Questions? Write to <a href="mailto:${esc(support)}" style="color:${ML.skyTx};font-weight:600;text-decoration:none">${esc(support)}</a> or chat with us from your dashboard.</div>`, '36px 24px 0');
   const fl = (href, t, strong) => `<a href="${esc(href)}" style="color:${strong ? ML.t2 : ML.mu};text-decoration:${strong ? 'none;font-weight:600' : 'underline'}">${t}</a>`;
   const foot = `<div style="margin-bottom:12px">${mailLogo(15, ML.t2)}</div>
-<div style="margin-bottom:10px">${fl(base + '/app', 'Dashboard', 1)} &nbsp;·&nbsp; ${fl(base + '/rules', 'Rules', 1)} &nbsp;·&nbsp; ${fl(base + '/faq', 'FAQ', 1)} &nbsp;·&nbsp; ${fl('mailto:' + support, 'Support', 1)}</div>
+<div style="margin-bottom:10px">${fl(base + '/app', 'Dashboard', 1)} &nbsp;·&nbsp; ${fl(base + '/rules', 'Rules', 1)} &nbsp;·&nbsp; ${fl('https://help.fundedsky.com/en/', 'Help Center', 1)} &nbsp;·&nbsp; ${fl('mailto:' + support, 'Support', 1)}</div>
 <div style="margin-bottom:6px">${e.mk ? `You're getting this because you opted in to offers. ${fl(vars.unsub || '', 'Unsubscribe')}${vars.prefs ? ` · ${fl(vars.prefs, 'Email Preferences')}` : ''}` : "You're getting this because you have a FundedSky account. Account emails can't be turned off."}</div>
 <div style="margin-bottom:6px">${[brand.name || 'FundedSky', brand.address].filter((x) => x && !/^\[/.test(x)).map(esc).join(' · ')}</div><div>${esc(brand.legal)}</div>`;
 

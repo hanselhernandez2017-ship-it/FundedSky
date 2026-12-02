@@ -115,7 +115,7 @@
     ACC.forEach((x) => out.push(['Accounts', `$${x.size} ${kindWord(x)} · ${x.id}`, `${x.plan} · ${money(x.bal)} · ${x.status}`, `#account?acct=${x.id}`, 'accounts', x]));
     PAYOUTS.forEach((p) => out.push(['Payouts', `${p.id} · ${money(p.amt)}`, `${p.st === 'paid' ? 'Sent ' + p.paid : p.st === 'denied' ? 'Not approved, requested ' + p.req : p.st === 'failed' ? 'Could not be sent, requested ' + p.req : p.st === 'cancelled' ? 'Cancelled by you, requested ' + p.req : (p.stage === 'approved' ? 'Approved' : p.hold ? 'On hold' : 'In review') + ', requested ' + p.req} · ${p.method}`, '#payouts', 'payouts']));
     ORDERS.forEach((o) => out.push(['Orders', `${o.id} · ${o.what}`, `${o.d} · ${o.st}`, '#billing?order=' + encodeURIComponent(o.id), 'billing', null, o.what, o]));
-    ARTICLES.forEach(([c2, t]) => out.push(['Help Articles', t, c2, '#support?art=' + encodeURIComponent(t), 'support']));
+    HELP.articles.forEach((a) => out.push(['Help Articles', a.title, (HELP.collections.find((c2) => c2.id === a.collectionId) || {}).name || 'Help Center', '#support?art=' + a.id, 'support']));
     if (FLAG('education')) COURSES.forEach((c2) => out.push(['Courses', c2.n, `${c2.l} lessons · ${c2.tag}`, '#education?course=' + encodeURIComponent(c2.id), 'education']));
     COMPS.filter((x) => x.st !== 'done').forEach((x) => out.push(['Competitions', x.n, `${x.start} to ${x.end} · ${x.entry}`, '#competitions', 'competitions']));
     // Settings and Resources sections, with the words traders search for (the 8th value is searched, never shown)

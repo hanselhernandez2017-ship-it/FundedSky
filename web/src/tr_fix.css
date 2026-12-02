@@ -673,3 +673,67 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 .fsbo .side .nav+.sbuy{margin-top:18px}
 /* bell badge sits up and out from the bell so the number never touches it (owner, Dec 2) */
 .ib i{top:-8px;right:-7px}
+/* Support > Help Center: collections, article lists and articles from help.fundedsky.com (tr_pages3.js hcView) */
+.fsbo .hc-srch{max-width:560px;margin-bottom:28px}
+.fsbo .hc-srch input{width:100%}
+.fsbo .ftl.hc-cols{grid-template-columns:repeat(3,minmax(0,1fr))}
+.fsbo .ftl.hc-cols>a{gap:6px}
+.fsbo .ftl.hc-cols>a>span:not(.chp):not(.hc-n){line-height:1.5}
+.fsbo .ftl.hc-cols .hc-n{margin-top:auto;padding-top:6px;color:var(--fa);font-size:12px}
+.fsbo .hc-talk{max-width:760px}
+.fsbo .hc-2{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:56px;align-items:start}
+.fsbo .hc-row{color:inherit;text-decoration:none;cursor:pointer}
+.fsbo .hc-row:hover b,.fsbo .hc-row:focus-visible b{color:var(--sky)}
+.fsbo .hc-row .t b{font-weight:550}
+.fsbo .hc-go{color:var(--fa)}
+.fsbo .hc-go svg{transform:rotate(180deg);transition:transform .15s ease-out}
+.fsbo .hc-row:hover .hc-go{color:var(--sky)}
+.fsbo .hc-row:hover .hc-go svg{transform:rotate(180deg) translateX(-2px)}
+.fsbo .hc-back{display:inline-flex;align-items:center;gap:6px;margin-bottom:18px;min-height:32px}
+.fsbo .hc-ch{display:flex;gap:14px;align-items:flex-start;margin-bottom:8px}
+.fsbo .hc-ch .chp{flex:none;width:36px;height:36px;margin-top:4px}
+.fsbo .hc-main .eyebrow a{color:inherit;text-decoration:none}
+.fsbo .hc-main .eyebrow a:hover{text-decoration:underline}
+.fsbo .hc-h{font-size:28px;font-weight:600;letter-spacing:-.025em;line-height:1.15;margin:0 0 8px;color:var(--tx)}
+.fsbo .hc-desc{margin:0 0 20px;color:var(--mu);font-size:15px;line-height:1.55;max-width:760px}
+.fsbo .hc-main{max-width:780px;min-width:0}
+.fsbo .hc-body{font-size:15px;line-height:1.7;color:var(--t2);overflow-wrap:anywhere;padding-top:20px;border-top:1px solid var(--ln)}
+.fsbo .hc-body p{margin:0}
+.fsbo .hc-body h1,.fsbo .hc-body h2{font-size:20px;line-height:1.3;font-weight:600;letter-spacing:-.015em;color:var(--tx);margin:12px 0 8px}
+.fsbo .hc-body h3{font-size:17px;line-height:1.35;font-weight:600;color:var(--tx);margin:10px 0 6px}
+.fsbo .hc-body h4{font-size:15px;font-weight:600;color:var(--tx);margin:8px 0 4px}
+.fsbo .hc-body>:first-child{margin-top:0}
+.fsbo .hc-body ul,.fsbo .hc-body ol{margin:4px 0;padding-left:22px}
+.fsbo .hc-body li{margin:5px 0;padding-left:2px}
+.fsbo .hc-body li::marker{color:var(--fa)}
+.fsbo .hc-body b,.fsbo .hc-body strong{color:var(--tx);font-weight:600}
+.fsbo .hc-body a{color:var(--sky);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.fsbo .hc-body a:hover{text-decoration-thickness:2px}
+.fsbo .hc-body img{display:block;max-width:100%;height:auto;border-radius:12px;border:1px solid var(--ln);background:var(--p2)}
+.fsbo .hc-body .intercom-container{margin:4px 0}
+.fsbo .hc-body .hc-tw{overflow-x:auto;margin:8px 0;border:1px solid var(--ln);border-radius:10px}
+.fsbo .hc-body table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.5}
+.fsbo .hc-body th,.fsbo .hc-body td{padding:10px 14px;text-align:left;vertical-align:top;border-bottom:1px solid var(--ln2);overflow-wrap:normal;min-width:7em}
+.fsbo .hc-body th{color:var(--tx);font-weight:600;font-size:12.5px;border-bottom-color:var(--ln);white-space:nowrap}
+.fsbo .hc-body tr:last-child td{border-bottom:0}
+.fsbo .hc-body td:not(:first-child){font-variant-numeric:tabular-nums}
+.fsbo .hc-body blockquote{margin:10px 0;padding:2px 0 2px 14px;border-left:2px solid var(--sky);color:var(--mu)}
+.fsbo .hc-body code{font-family:"Geist Mono",ui-monospace,monospace;font-size:13px;padding:1px 5px;border-radius:5px;background:var(--ln2)}
+.fsbo .hc-body pre{overflow-x:auto;padding:12px 14px;border-radius:10px;background:var(--ln2)}
+.fsbo .hc-body pre code{padding:0;background:none}
+.fsbo .hc-body hr{border:0;border-top:1px solid var(--ln);margin:20px 0}
+.fsbo .hc-foot{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;margin-top:32px;padding-top:20px;border-top:1px solid var(--ln)}
+.fsbo .hc-vote,.fsbo .hc-acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.fsbo .hc-acts{justify-content:center;margin-top:8px}
+.fsbo .hc-more{display:flex;flex-direction:column}
+.fsbo .hc-more a{padding:10px 0;border-bottom:1px solid var(--ln2);color:var(--t2);text-decoration:none;font-size:14px;line-height:1.45}
+.fsbo .hc-more a:last-child{border-bottom:0}
+.fsbo .hc-more a:hover{color:var(--sky)}
+.fsbo .hc-more a.lk{color:var(--sky);font-size:13.5px}
+.fsbo .hc-load{display:flex;flex-direction:column;gap:12px;padding-top:24px;border-top:1px solid var(--ln)}
+.fsbo .hc-load i{display:block;height:14px;border-radius:6px;background:var(--ln2);animation:hcPulse 1.2s ease-in-out infinite}
+.fsbo .hc-load i:nth-child(2){width:86%}.fsbo .hc-load i:nth-child(3){width:64%}
+@keyframes hcPulse{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.fsbo .hc-load i{animation:none}.fsbo .hc-go svg{transition:none}}
+@media (max-width:1100px){.fsbo .ftl.hc-cols{grid-template-columns:repeat(2,minmax(0,1fr))}.fsbo .hc-2{grid-template-columns:minmax(0,1fr) 260px;gap:40px}}
+@media (max-width:860px){.fsbo .ftl.hc-cols{grid-template-columns:minmax(0,1fr)}.fsbo .hc-2{grid-template-columns:minmax(0,1fr);gap:0}.fsbo .hc-2>aside{border-top:1px solid var(--ln);padding-top:28px;margin-top:32px}.fsbo .hc-h{font-size:24px}.fsbo .hc-body{font-size:15px}.fsbo .hc-back{min-height:40px}.fsbo .hc-foot{flex-direction:column;align-items:flex-start}}

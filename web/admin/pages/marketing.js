@@ -131,7 +131,7 @@ function startBoard(root) {
   const ADP = ['meta', 'google', 'tiktok', 'x'];
   const INTEG = { meta: 'meta_capi', google: 'google_ads', tiktok: 'tiktok_events', x: 'x_conversions' };
   const MACROS = { meta: { campaign: '{{campaign.id}}', adset: '{{adset.id}}', ad: '{{ad.id}}', creative: '' }, google: { campaign: '{campaignid}', adset: '{adgroupid}', ad: '{creative}', creative: '' }, tiktok: { campaign: '__CAMPAIGN_ID__', adset: '__AID__', ad: '__CID__', creative: '' }, x: null };
-  const PAGES = [['/', 'Home'], ['/signup', 'Sign Up'], ['/rules', 'Rules'], ['/faq', 'FAQ'], ['/blog', 'Blog'], ['custom', 'Other Page']];
+  const PAGES = [['/', 'Home'], ['/signup', 'Sign Up'], ['/rules', 'Rules'], ['/blog', 'Blog'], ['custom', 'Other Page']];
   const SITE = 'https://fundedsky.com';
   const TODAY = F.isoET(Date.now());
   const iso = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
