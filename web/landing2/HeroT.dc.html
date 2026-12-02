@@ -2337,6 +2337,8 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .sp2-st div:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:flex;flex-direction:column;gap:2px}
 .lp .sp2-st dt{font-size:16px;font-weight:600;color:var(--tx)}
 .lp .sp2-st dd{margin:0;font-size:12.5px;color:var(--mu)}
+.lp .sp2-st a:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:flex;flex-direction:column;gap:2px;color:inherit;text-decoration:none}
+.lp .sp2-st a:hover dt:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){color:var(--sky)}
 .lp .sp2-tx .btn{height:42px}
 /* ---- Blog ---- */
 .lp .bl2{padding:0 0 96px}
@@ -4374,7 +4376,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <span class="ht-pill">Support</span>
 <h2 id="sp2-h">Real Human Support,<br><em>When You Need It</em></h2>
 <p>Ask in the live chat on every page of your dashboard. You get an answer right away, and a person takes over whenever you ask.</p>
-<dl class="sp2-st"><div><dt>Live Chat</dt><dd>In your dashboard</dd></div><div><dt>Email</dt><dd>support@fundedsky.com</dd></div><div><dt>Help Center</dt><dd>Rules and how-tos</dd></div></dl>
+<dl class="sp2-st"><div><dt>Live Chat</dt><dd>In your dashboard</dd></div><div><dt>Email</dt><dd>support@fundedsky.com</dd></div><div><a href="https://help.fundedsky.com" target="_blank" rel="noopener"><dt>Help Center</dt><dd>Rules and how-tos</dd></a></div></dl>
 <a class="btn" href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Get Help</a>
 </div>
 </div>
@@ -4398,7 +4400,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="{{ q.cls }}"><h3><button type="button" aria-expanded="{{ q.open }}" onClick="{{ q.toggle }}"><span>{{ q.q }}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></h3>
 <sc-if value="{{ q.open }}" hint-placeholder-val="{{ false }}"><p>{{ q.a }}</p></sc-if></div>
 </sc-for></div>
-<p class="fq2-more">Still have a question? <a href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Chat with us</a> or read the <a href="/faq">Help Center</a></p>
+<p class="fq2-more">Still have a question? <a href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Chat with us</a> or <a href="https://help.fundedsky.com" target="_blank" rel="noopener">Visit Help Center</a></p>
 </div>
 </section>
 <section class="fc2" aria-labelledby="fc2-h">
@@ -5021,7 +5023,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <nav class="ft2-cols" aria-label="Footer">
 <div><b>Trade</b><a href="{{ u.plans }}">Pricing</a><sc-if value="{{ fx.packs }}" hint-placeholder-val="{{ true }}"><a href="{{ u.packs }}">Packs</a></sc-if><a href="/rules">Trading Rules</a><sc-if value="{{ fx.comps }}" hint-placeholder-val="{{ true }}"><a href="{{ u.competitions }}">Competitions</a></sc-if><a href="/checkout">Checkout</a></div>
 <div><b>Company</b><sc-if value="{{ fx.aff }}" hint-placeholder-val="{{ true }}"><a href="{{ u.affiliates }}">Affiliates</a></sc-if><sc-if value="{{ fx.blog }}" hint-placeholder-val="{{ true }}"><a href="{{ u.blog }}">Blog</a></sc-if><a href="/status">Status</a><a href="/login">Log In</a><a href="/signup">Sign Up</a></div>
-<div><b>Support</b><a href="/faq">Help Center</a><a href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Live Chat</a><a href="mailto:support@fundedsky.com">Email Us</a></div>
+<div><b>Support</b><a href="/faq">FAQ</a><a href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Live Chat</a><a href="mailto:support@fundedsky.com">Email Us</a><a href="https://help.fundedsky.com" target="_blank" rel="noopener">Help Center</a></div>
 <div><b>Legal</b><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund-policy">Refunds</a><a href="/risk-disclosure">Risk Disclosure</a><a href="/cookies">Cookies</a><a href="#cookies" onClick="{{ u.cookies }}">Cookie Settings</a><a href="/funded-trader-agreement">Funded Trader Agreement</a><a href="/affiliate-terms">Affiliate Terms</a></div>
 </nav>
 </div>
