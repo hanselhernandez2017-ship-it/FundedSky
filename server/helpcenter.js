@@ -118,7 +118,9 @@ function build(raw) {
   const byId = new Map(cols.map((c) => [c.id, c]));
   const topOf = (id) => { let c = byId.get(id); for (let i = 0; c && c.parent && byId.has(c.parent) && i < 10; i++) c = byId.get(c.parent); return c || null; };
   const tops = cols.filter((c) => !c.parent || !byId.has(c.parent)).sort((a, b) => a.order - b.order);
-  const pub = (raw.articles || []).filter((a) => a && a.state === 'published' && a.id != null && (a.parent_type == null || a.parent_type === 'collection') && a.parent_id != null && byId.has(String(a.parent_id)));
+  // The list endpoint can leave parent_id empty and give the collections only in parent_ids
+  const parentOf = (a) => { const ids = [a.parent_id].concat(Array.isArray(a.parent_ids) ? a.parent_ids : []).filter((x) => x != null).map(String); return ids.find((x) => byId.has(x)) || null; };
+  const pub = (raw.articles || []).filter((a) => a && a.state === 'published' && a.id != null && (a.parent_type == null || a.parent_type === 'collection') && parentOf(a)).map((a) => Object.assign({}, a, { parent_id: parentOf(a) }));
   const ctx = { arts: new Set(pub.map((a) => String(a.id))), cols: new Set(tops.map((c) => c.id)) };
   const articles = pub.map((a) => { const html = sanitize(a.body, ctx); const top = topOf(String(a.parent_id));
     return { id: String(a.id), title: String(a.title || '').slice(0, 300), description: String(a.description || '').slice(0, 600), collectionId: top.id, url: /^https:\/\//.test(String(a.url || '')) ? String(a.url) : HOME, updatedAt: Number.isFinite(Number(a.updated_at)) && Number(a.updated_at) > 0 ? new Date(Number(a.updated_at) * 1000).toISOString() : null, html, text: textOf(html).slice(0, 20000) }; });
@@ -144,7 +146,7 @@ function sync(why) {
       if (!raw) { st.error = 'Intercom is switched off or has no access token, so the last copy is kept.'; return; }
       const b = build(raw); const old = await load();
       { const tally = (arr, f) => arr.reduce((o, x) => { const k = String(f(x)); o[k] = (o[k] || 0) + 1; return o; }, {}); const A = raw.articles || []; const C = raw.collections || []; const cids = new Set(C.map((c) => String(c.id)));
-        st.raw = { collections: C.length, articles: A.length, states: tally(A, (x) => x && x.state), parentTypes: tally(A, (x) => x && x.parent_type), parentInCollections: A.filter((x) => x && cids.has(String(x.parent_id))).length, collectionParents: tally(C, (x) => (x && x.parent_id == null ? 'top' : 'child')) }; }
+        st.raw = { collections: C.length, articles: A.length, states: tally(A, (x) => x && x.state), parentTypes: tally(A, (x) => x && x.parent_type), parentInCollections: A.filter((x) => x && cids.has(String(x.parent_id))).length, parentIdsInCollections: A.filter((x) => x && Array.isArray(x.parent_ids) && x.parent_ids.some((y) => cids.has(String(y)))).length, collectionParents: tally(C, (x) => (x && x.parent_id == null ? 'top' : 'child')) }; }
       if (!b.articles.length) throw new Error('Intercom answered but no published article matched a Help Center collection (see raw counts).');
       if (!b.articles.length && old && old.articles.length) throw new Error('Intercom returned no published articles, so the last copy is kept.');
       const v = { fetchedAt: new Date().toISOString(), source: raw.source, collections: b.collections, articles: b.articles };
