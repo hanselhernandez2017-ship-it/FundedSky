@@ -852,10 +852,347 @@ function startAnalytics(root) {
       ${UNOTES.length ? `<h4 class="sh">Your Team's Notes</h4>${UNOTES.map((u, k) => `<div class="srow"><span>${fmtD(D[u.i].dt)} · ${esc(u.t)} <span class="hint">${esc(u.by)}</span></span><button class="lnk" data-act="noteDel" data-k="${k}">Remove</button></div>`).join('')}` : ''}</div>
       <div class="drw-f"><button class="pill" data-act="closeDrw">Cancel</button><button class="pill pri" data-act="noteSave">Add Note</button></div></div>`; } return _drawer0(); };
 
-  function ROUTE(hv, P) { if (hv) S.view = hv; }
+  // ---------- Traffic (cookieless web analytics): Realtime, Overview, Acquisition, Pages, Audience, Technology ----------
+  // Data comes from /api/admin/wa/*. State lives in TR and in the address: #traffic-overview?from=..&to=..&compare=prev&interval=day&f_channel=organic
+  const TR_TABS = [['traffic-realtime', 'Realtime'], ['traffic-overview', 'Traffic Overview'], ['traffic-acquisition', 'Acquisition'], ['traffic-pages', 'Pages'], ['traffic-audience', 'Audience'], ['traffic-tech', 'Technology']];
+  AREAS.splice(2, 0, { id: 'traffic', n: 'Traffic', tabs: TR_TABS });
+  const isTr = (v) => /^traffic-/.test(String(v));
+  const TR_DIMS = [['channel', 'Channel'], ['source', 'Source'], ['medium', 'Medium'], ['campaign', 'Campaign'], ['path', 'Page'], ['entry', 'Entry Page'], ['country', 'Country'], ['city', 'City'], ['device', 'Device'], ['browser', 'Browser'], ['os', 'OS'], ['lang', 'Language'], ['host', 'Site']];
+  const TR_DIML = Object.fromEntries(TR_DIMS);
+  const TR_TABBY = { 'traffic-acquisition': ['channel', 'source', 'medium', 'campaign', 'referrer', 'term'], 'traffic-pages': ['page', 'entry', 'exit', 'notfound'], 'traffic-audience': ['country', 'region', 'city', 'lang', 'newret'], 'traffic-tech': ['device', 'browser', 'os', 'screen'] };
+  const TR_BYL = { channel: 'Channel', source: 'Source', medium: 'Medium', campaign: 'Campaign', referrer: 'Referrer', term: 'Search Term', page: 'Top Pages', entry: 'Entry Pages', exit: 'Exit Pages', notfound: '404 Pages', country: 'Country', region: 'Region', city: 'City', lang: 'Language', newret: 'New vs Returning', device: 'Device', browser: 'Browser', os: 'Operating System', screen: 'Screen Size' };
+  const TR_INTV = [['hour', 'Hour'], ['day', 'Day'], ['week', 'Week'], ['month', 'Month']];
+  const trToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const trAdd = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const TR = { from: trAdd(trToday(), -29), to: trToday(), cmp: true, interval: 'day', f: {}, by: {}, sort: {}, path: '', metric: 'visitors', cache: {}, busy: {}, csv: {}, at: 0 };
+  const trPresets = () => { const t = trToday(); return [['today', 'Today', t, t], ['yday', 'Yesterday', trAdd(t, -1), trAdd(t, -1)], ['7', '7 Days', trAdd(t, -6), t], ['30', '30 Days', trAdd(t, -29), t], ['90', '90 Days', trAdd(t, -89), t], ['365', '12 Months', trAdd(t, -364), t]]; };
+  const trBy = () => (TR_TABBY[S.view] ? (TR.by[S.view] && TR_TABBY[S.view].includes(TR.by[S.view]) ? TR.by[S.view] : TR_TABBY[S.view][0]) : '');
+  const trNz = (f) => (v) => (v == null || (typeof v === 'number' && !isFinite(v)) ? '—' : f(v));
+  const trPct = trNz((v) => pct(v));
+  const trDur = trNz((s) => { s = Math.round(s); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'; });
+  const trNum = trNz(num);
+  const trDec = trNz((v) => v.toFixed(2));
+  const trCountry = (c) => { c = String(c == null ? '' : c); return c.length === 2 ? regionName(c) : c || 'Unknown'; };
+  const trKeyL = (k) => (k === '' || k == null ? '(Not Set)' : String(k));
+  const trLab = (t, iv) => { const m = /^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d))?/.exec(String(t)); if (!m) return String(t); const mo = MON[+m[2] - 1], d = +m[3];
+    if (iv === 'hour') { const h = +(m[4] || 0); return `${mo} ${d}, ${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`; }
+    if (iv === 'month') return `${mo} ${m[1]}`;
+    if (iv === 'week') return `Week of ${mo} ${d}`;
+    return `${mo} ${d}`; };
+  const trRangeL = () => { const p = trPresets().find((x) => x[2] === TR.from && x[3] === TR.to); const f = (s) => trLab(s, 'day') + ', ' + s.slice(0, 4); return p ? p[1] : TR.from === TR.to ? f(TR.from) : f(TR.from) + ' to ' + f(TR.to); };
+
+  // query string: range (unless norange), the extra params and the section's filters
+  function trQS(extra, o) {
+    const p = [];
+    if (!(o && o.norange)) p.push('from=' + TR.from, 'to=' + TR.to);
+    Object.entries(extra || {}).forEach(([k, v]) => { if (v != null && v !== '') p.push(k + '=' + encodeURIComponent(v)); });
+    Object.entries(TR.f).forEach(([k, v]) => p.push('f_' + k + '=' + encodeURIComponent(v)));
+    return p.join('&');
+  }
+  function trFetch(key, ep, q) {
+    if (TR.busy[key]) return;
+    TR.busy[key] = 1;
+    F.api('/wa/' + ep + '?' + q).then((d) => { TR.cache[key] = { d, at: Date.now() }; })
+      .catch((e) => { const old = TR.cache[key]; TR.cache[key] = old && old.d ? Object.assign({}, old, { stale: e.message || 'Could not refresh' }) : { err: e.message || 'Could not load this report.' }; })
+      .finally(() => { delete TR.busy[key]; const c = TR.cache[key]; if (c && c.err && /busy|try again/i.test(c.err)) setTimeout(() => { if (TR.cache[key] && TR.cache[key].err) { delete TR.cache[key]; if (root.isConnected && isTr(S.view)) render(); } }, 5000); if (root.isConnected && isTr(S.view)) render(); });
+  }
+  function trGet(ep, extra, o) {
+    const q = trQS(extra, o), key = ep + '?' + q;
+    const c = TR.cache[key];
+    if (c) return c;
+    if (Object.keys(TR.cache).length > 80) TR.cache = {};
+    trFetch(key, ep, q);
+    return null;
+  }
+  const trHash = () => {
+    const p = [];
+    if (S.view !== 'traffic-realtime') p.push('from=' + TR.from, 'to=' + TR.to);
+    if (S.view === 'traffic-overview') p.push('compare=' + (TR.cmp ? 'prev' : 'none'), 'interval=' + TR.interval);
+    if (TR_TABBY[S.view]) p.push('by=' + trBy());
+    if (S.view === 'traffic-pages' && TR.path) p.push('path=' + encodeURIComponent(TR.path));
+    Object.entries(TR.f).forEach(([k, v]) => p.push('f_' + k + '=' + encodeURIComponent(v)));
+    return S.view + (p.length ? '?' + p.join('&') : '');
+  };
+  function trFromHash() {
+    const raw = (location.hash || '').slice(1), qi = raw.indexOf('?');
+    if (qi < 0) { if (S.view === 'traffic-pages') TR.path = ''; return; }
+    const P = {};
+    raw.slice(qi + 1).split('&').forEach((kv) => { const i = kv.indexOf('='); if (i < 1) return; try { P[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' ')); } catch (e) { P[kv.slice(0, i)] = kv.slice(i + 1); } });
+    const ok = (s) => /^\d{4}-\d\d-\d\d$/.test(s || '');
+    if (ok(P.from)) TR.from = P.from;
+    if (ok(P.to)) TR.to = P.to;
+    if (TR.from > TR.to) { const t = TR.from; TR.from = TR.to; TR.to = t; }
+    if (S.view === 'traffic-overview') { TR.cmp = P.compare !== 'none'; if (TR_INTV.some((x) => x[0] === P.interval)) TR.interval = P.interval; }
+    if (TR_TABBY[S.view] && TR_TABBY[S.view].includes(P.by)) TR.by[S.view] = P.by;
+    if (S.view === 'traffic-pages') TR.path = P.path || '';
+    TR.f = {};
+    Object.keys(P).forEach((k) => { if (/^f_/.test(k) && TR_DIML[k.slice(2)] && P[k] !== '') TR.f[k.slice(2)] = P[k]; });
+  }
+  const trMark = (push) => { F.mark(trHash(), !!push); render(); };
+
+  // ----- pieces -----
+  const trKey = (dim, val, label) => {
+    const l = esc(label == null ? trKeyL(val) : label);
+    if (!dim || val == null || val === '') return `<span>${l}</span>`;
+    const on = TR.f[dim] === String(val);
+    return `<button class="trv${on ? ' on' : ''}" data-act="trf" data-d="${dim}" data-v="${esc(val)}" title="${on ? 'Remove the' : 'Filter by'} ${esc(TR_DIML[dim])}: ${esc(val)}" aria-pressed="${on}">${l}</button>`;
+  };
+  function trTable(id, cols, rows, o = {}) {
+    const so = TR.sort[id];
+    let rs = rows.slice();
+    if (so) { const c = cols.find((x) => x.k === so.k); if (c) rs.sort((a, b) => { const x = c.v(a), y = c.v(b); const r = typeof x === 'string' || typeof y === 'string' ? String(x == null ? '' : x).localeCompare(String(y == null ? '' : y)) : (x == null ? -Infinity : x) - (y == null ? -Infinity : y); return so.dir === 'asc' ? r : -r; }); }
+    const cv = (c, r) => { const v = c.v(r); return v == null ? '' : typeof v === 'number' ? Math.round(v * 100) / 100 : v; };
+    const cc = cols.filter((c) => !c.nocsv);
+    TR.csv[id] = { name: o.name || id, rows: [cc.map((c) => c.l), ...rs.map((r) => cc.map((c) => cv(c, r)))] };
+    const bc = cols.find((c) => c.bar);
+    const mx = bc ? Math.max(1, ...rs.map((r) => +bc.v(r) || 0)) : 1;
+    const sum = bc ? (o.total && o.total[bc.k] != null ? o.total[bc.k] : rs.reduce((a, r) => a + (+bc.v(r) || 0), 0)) : 0;
+    const th = cols.map((c) => { const on = so && so.k === c.k; return `<th class="${c.num ? 'num' : ''}" aria-sort="${on ? (so.dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button class="trsb${on ? ' on' : ''}" data-act="trsort" data-id="${id}" data-k="${c.k}">${esc(c.l)}<i>${on ? (so.dir === 'asc' ? '▲' : '▼') : ''}</i></button></th>`; }).join('');
+    const cell = (c, r) => { const v = c.v(r); const t = c.h ? c.h(r) : (c.f || ((x) => esc(x == null ? '' : x)))(v);
+      if (c.bar) { const w = Math.max(0, Math.min(100, (+v || 0) / mx * 100)); const sh = sum ? (+v || 0) / sum * 100 : 0; return `<div class="trsh" title="${sh.toFixed(1)}% of the total"><span>${t}</span><div class="trbar"><i style="width:${w.toFixed(1)}%"></i></div></div>`; }
+      return t; };
+    const body = rs.map((r) => `<tr>${cols.map((c) => `<td class="${c.num ? 'num' : ''}${c.nw ? ' nw' : ''}">${cell(c, r)}</td>`).join('')}</tr>`).join('');
+    const tot = o.total ? `<tr class="trtot">${cols.map((c, i) => { if (!i) return '<td>Total</td>'; let v = null; try { v = c.v(o.total); } catch (e) { v = null; } return `<td class="${c.num ? 'num' : ''}">${v == null ? '—' : (c.f ? c.f(v) : esc(v))}</td>`; }).join('')}</tr>` : '';
+    return `<div class="tsc"><table class="t trt"><thead><tr>${th}</tr></thead><tbody>${body || `<tr><td colspan="${cols.length}" class="empty">${o.empty || trEmptyMsg()}</td></tr>`}${rs.length ? tot : ''}</tbody></table></div>`;
+  }
+  const trEmptyMsg = () => (Object.keys(TR.f).length ? 'Nothing matches these filters in this period. Remove a filter or widen the dates.' : 'No traffic recorded for this period yet. Visits show here a minute after they happen.');
+  const trAttr = (a) => (a && a.text ? `<p class="hint trattr"><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.text)}</a> · <a href="${esc(a.licenceUrl)}" target="_blank" rel="noopener">${esc(a.licence)}</a></p>` : '');
+  const trCsvBtn = (id) => `<button class="pill sm" data-act="trcsv" data-id="${id}">Export CSV</button>`;
+  const trCard = (title, lab, body, csvId) => card(title, lab, body, csvId ? `<div class="r">${trCsvBtn(csvId)}</div>` : '');
+  const trSeg = (items, cur, act, attr) => `<div class="seg" role="group">${items.map(([k, l]) => `<button class="${String(cur) === String(k) ? 'on' : ''}" data-act="${act}" data-k="${k}" aria-pressed="${String(cur) === String(k)}">${l}</button>`).join('')}</div>`;
+  const trLoading = (title) => `<div class="card m0"><div class="cb"><p class="hint" style="margin:0" role="status">Loading ${title}…</p></div></div>`;
+  const trError = (msg) => /busy|try again/i.test(msg) ? `<div class="card m0"><div class="cb" role="status"><p style="margin:0 0 8px;font-weight:600">Traffic reports are busy right now.</p><p class="hint" style="margin:0 0 10px">Trying again in a few seconds.</p><button class="pill sm" data-act="trrefresh">Try Now</button></div></div>` : `<div class="card m0"><div class="cb" role="alert"><p style="margin:0 0 8px;color:var(--wa);font-weight:600">${esc(msg)}</p><p class="hint" style="margin:0 0 10px">Web analytics could not be read just now.</p><button class="pill sm" data-act="trrefresh">Try Again</button></div></div>`;
+  const trStale = (r) => (r && r.stale ? `<p class="hint" style="margin:0 0 10px;color:var(--wa)">Could not refresh just now (${esc(r.stale)}). Showing the last numbers we had.</p>` : '');
+  const trNone = (d) => `<div class="card m0"><div class="cb trnone"><b>${Object.keys(TR.f).length ? 'No Traffic Matches These Filters' : 'No Traffic Recorded Yet'}</b><p class="hint" style="margin:6px 0 12px">${Object.keys(TR.f).length ? 'Nothing in this period matches the filters above.' : 'Visits to the website, checkout and dashboard show here a minute after they happen. Staff, bots and the back office are not counted.'}</p>${Object.keys(TR.f).length ? '<button class="pill sm" data-act="trclear">Clear Filters</button>' : ''}</div></div>`;
+
+  // the filter bar: date range and compare, add filter, removable chips, export
+  function trBar(o = {}) {
+    const rt = S.view === 'traffic-realtime';
+    const pr = trPresets().find((x) => x[2] === TR.from && x[3] === TR.to);
+    const dates = rt ? '' : `<div class="seg" role="group" aria-label="Date range">${trPresets().map((p) => `<button class="${pr && pr[0] === p[0] ? 'on' : ''}" data-act="trrange" data-k="${p[0]}">${p[1]}</button>`).join('')}</div>
+      <span class="trdt"><input type="date" data-trd="from" value="${TR.from}" max="${TR.to}" aria-label="From date"><span class="hint">to</span><input type="date" data-trd="to" value="${TR.to}" max="${trToday()}" aria-label="To date"></span>
+      ${o.cmp ? `<label class="il cmpl"><button class="sw ${TR.cmp ? 'on' : ''}" role="switch" aria-checked="${TR.cmp}" aria-label="Compare to previous period" data-act="trcmp"></button>Compare to Previous Period</label>` : ''}`;
+    const chips = Object.entries(TR.f).map(([k, v]) => `<span class="trchip"><b>${esc(TR_DIML[k])}</b>${esc(v)}<button data-act="trfx" data-d="${k}" aria-label="Remove ${esc(TR_DIML[k])} filter">✕</button></span>`).join('');
+    return `<div class="fbar trbarw">${dates}<span class="fbr"><span class="hint">${rt ? 'Live · Eastern Time' : trRangeL() + ' · Eastern Time'}</span><button class="pill sm" data-act="trrefresh">Refresh</button>${rt ? '' : '<button class="pill sm" data-act="trexport">Export CSV</button>'}</span></div>
+      <div class="trfl"><span class="trfa"><select id="trfd" aria-label="Filter by">${TR_DIMS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input id="trfv" placeholder="Value, for example organic" aria-label="Filter value" autocomplete="off"><button class="pill sm" data-act="tradd">Add Filter</button></span>${chips}${chips ? '<button class="lnk" data-act="trclear">Clear All</button>' : '<span class="hint">Click any value in a table to filter this whole section.</span>'}</div>`;
+  }
+  const trTop = (title, sub, o) => ph(title, sub) + trBar(o);
+  const trSegBy = () => { const by = trBy(); return trSeg(TR_TABBY[S.view].map((k) => [k, TR_BYL[k]]), by, 'trby'); };
+
+  // ----- Realtime -----
+  function vTrRealtime() {
+    const head = trTop('Realtime', 'Who is on the website right now. Refreshes every 15 seconds.');
+    const r = trGet('realtime', {}, { norange: true });
+    if (!r) return head + trLoading('realtime');
+    if (r.err) return head + trError(r.err);
+    const d = r.d || {};
+    const now = (d.now || {}).visitors || 0;
+    const pm = (d.perMinute || []).slice(-30);
+    const pad = Array.from({ length: 30 - pm.length }, () => ({ v: 0, l: '' })).concat(pm.map((x) => ({ v: +x.visitors || 0, l: x.m })));
+    const mx = Math.max(1, ...pad.map((x) => x.v));
+    const lab = (x, i) => { const t = new Date(x.l); return isNaN(t) || typeof x.l === 'number' ? `${30 - i} min ago` : t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }); };
+    const bars = `<div class="trmin">${pad.map((x, i) => `<div title="${esc(lab(x, i))}: ${x.v} visitor${x.v === 1 ? '' : 's'}" style="height:${Math.max(3, x.v / mx * 100)}%" class="${x.v ? 'on' : ''}"></div>`).join('')}</div><div class="rowl hint" style="margin-top:6px"><span>30 minutes ago</span><span>Now</span></div>`;
+    const list = (arr, dim, nm, lbl) => (arr && arr.length ? `<div class="trlist">${arr.map((x) => { const v = x.visitors || 0, m = Math.max(1, ...arr.map((y) => y.visitors || 0)); return `<div class="trli"><div class="rowl">${trKey(dim, x[nm], lbl ? lbl(x[nm]) : undefined)}<b>${num(v)}</b></div><div class="split"><i style="width:${(v / m * 100).toFixed(1)}%"></i></div></div>`; }).join('')}</div>` : '<p class="hint" style="margin:0">Nothing right now.</p>');
+    const feed = (d.feed || []).map((e) => `<div class="trfe"><span class="hint nw">${esc(secAgo(e.at))}</span><span class="trfp"><b>${esc(e.path || '/')}</b><span class="hint">${esc([e.source, e.device].filter(Boolean).join(' · '))}</span></span><span class="nw hint">${esc(trCountry(e.country))}</span></div>`).join('');
+    const ago = r.at ? Math.max(0, Math.round((Date.now() - r.at) / 1000)) : 0;
+    return head + trStale(r) + `<div class="trtiles2"><div class="tile trbig"><span><i class="trdot${now ? ' on' : ''}"></i>Visitors Right Now</span><b>${num(now)}</b><small>Active in the last few minutes · updated ${ago < 5 ? 'just now' : ago + 's ago'}</small></div>
+      ${card('Visitors per Minute', 'Last 30 minutes', `<div class="cb">${bars}</div>`)}</div>
+      <div class="three">${card('Top Pages', 'Visitors now', `<div class="cb">${list(d.pages, 'path', 'path')}</div>`)}${card('Top Sources', 'Visitors now', `<div class="cb">${list(d.sources, 'source', 'source', trKeyL)}</div>`)}${card('Top Countries', 'Visitors now', `<div class="cb">${list(d.countries, 'country', 'country', trCountry)}${trAttr(d.attribution)}</div>`)}</div>
+      <div style="margin-top:14px">${card('Live Feed', 'Last 20 page views', `<div class="cb trfeed">${feed || '<p class="hint" style="margin:0">No page views in the last few minutes.</p>'}</div>`)}</div>`;
+  }
+
+  // ----- Traffic Overview -----
+  const TR_M = { visitors: ['Visitors', trNum, false], sessions: ['Sessions', trNum, false], pageviews: ['Pageviews', trNum, false], viewsPerSession: ['Views per Session', trDec, false], bounceRate: ['Bounce Rate', trPct, true], avgDuration: ['Average Duration', trDur, false] };
+  const trVps = (t) => (t && t.viewsPerSession != null ? t.viewsPerSession : t && t.sessions ? t.pageviews / t.sessions : null);
+  const trMv = (s, m) => (m === 'viewsPerSession' ? (s.sessions ? s.pageviews / s.sessions : null) : s[m]);
+  function vTrOverview() {
+    const head = trTop('Traffic Overview', 'Visitors, sessions and pageviews across the website, checkout and dashboard. Counted without cookies.', { cmp: true });
+    const r = trGet('overview', { compare: TR.cmp ? 'prev' : '', interval: TR.interval });
+    if (!r) return head + trLoading('traffic');
+    if (r.err) return head + trError(r.err);
+    const d = r.d || {}, T = d.totals || {}, P = TR.cmp ? d.prev : null;
+    if (!T.visitors && !T.pageviews && !(d.series || []).some((x) => x.visitors || x.pageviews)) return head + trNone(d);
+    const val = (t, k) => (k === 'viewsPerSession' ? trVps(t) : t[k]);
+    const kp = (k) => { const m = TR_M[k]; const c = val(T, k), p = P ? val(P, k) : null; return `<button class="tile trk lk ${TR.metric === k ? 'sel' : ''}" data-act="trmetric" data-k="${k}" aria-pressed="${TR.metric === k}"><span>${m[0]}</span><b>${m[1](c)}</b><small>${P ? `${delta(c, p, m[2])} <span class="hint">vs ${m[1](p)}</span>` : ''}</small></button>`; };
+    const nv = T.newVisitors || 0, rv = T.returningVisitors || 0, tv = nv + rv;
+    const nrCard = `<div class="tile trk"><span>New vs Returning</span><b>${tv ? pct(nv / tv * 100, 0) : '—'} <em>new</em></b><small>${num(nv)} new · ${num(rv)} returning${P && P.newVisitors != null ? ` ${delta(nv, P.newVisitors)}` : ''}</small><div class="split trnr"><i style="width:${tv ? nv / tv * 100 : 0}%"></i></div></div>`;
+    const m = TR.metric, M2 = TR_M[m];
+    const ser = d.series || [], ps = TR.cmp && d.prevSeries ? d.prevSeries : null;
+    const labels = ser.map((x) => trLab(x.t, TR.interval));
+    const cur = ser.map((x) => trMv(x, m));
+    const sers = [{ v: cur }];
+    if (ps) sers.push({ v: ser.map((x, i) => (ps[i] ? trMv(ps[i], m) : null)), cls: 'cmp', dash: true });
+    TR.csv.series = { name: 'traffic-over-time', rows: [['Period', ...Object.keys(TR_M).map((k) => TR_M[k][0]), ...(ps ? ['Previous Visitors'] : [])], ...ser.map((x, i) => [trLab(x.t, TR.interval), ...Object.keys(TR_M).map((k) => { const v = trMv(x, k); return v == null ? '' : Math.round(v * 100) / 100; }), ...(ps ? [ps[i] ? ps[i].visitors : ''] : [])])] };
+    const chart = ser.length ? lineChart('trov', labels, sers, (v) => (M2[1] === trDur ? trDur(v) : M2[1] === trPct ? Math.round(v) + '%' : M2[1] === trDec ? v.toFixed(1) : num(v)), { h: 260 }) : '<p class="empty">No data for this period.</p>';
+    const ev = d.events || [];
+    const evT = trTable('events', [{ k: 'name', l: 'Event', v: (x) => x.name, h: (x) => `<b>${esc(String(x.name).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()))}</b>` }, { k: 'count', l: 'Count', num: 1, bar: 1, v: (x) => x.count, f: trNum }, { k: 'visitors', l: 'Visitors', num: 1, v: (x) => x.visitors, f: trNum }], ev, { name: 'events', empty: 'No events yet. Sign-up starts, checkout starts and purchases show here when they happen.' });
+    return head + trStale(r) + `<div class="trtiles">${['visitors', 'sessions', 'pageviews', 'viewsPerSession', 'bounceRate', 'avgDuration'].map(kp).join('')}${nrCard}</div>
+      <div class="card m0" style="margin-top:14px"><div class="ch"><h3>${M2[0]}</h3><span class="lab">By ${TR_INTV.find((x) => x[0] === TR.interval)[1]}</span><div class="r trch">${ps ? '<span class="lgl"><span><i class="l1"></i>This Period</span><span><i class="l2"></i>Previous</span></span>' : ''}${trCsvBtn('series')}</div></div><div class="cb"><div class="trtool">${trSeg(Object.keys(TR_M).map((k) => [k, TR_M[k][0]]), m, 'trmetric')}${trSeg(TR_INTV, TR.interval, 'trint')}</div>${chart}</div></div>
+      <div style="margin-top:14px">${trCard('Events', 'Sign-ups, checkouts, purchases and clicks', evT, 'events')}</div>`;
+  }
+
+  // ----- Acquisition -----
+  const TR_CONV = [['signup', 'Sign-Ups'], ['checkout', 'Checkouts'], ['purchase', 'Purchases']];
+  function trGsc() {
+    if (SEO_S) return SEO_S;
+    if (TR.gsc) return TR.gsc;
+    if (!TR.gscBusy) { TR.gscBusy = 1; F.api('/seo/search?days=28').then((x) => { TR.gsc = x; }).catch((e) => { TR.gsc = { failed: true, msg: e.message }; }).finally(() => { TR.gscBusy = 0; if (root.isConnected && S.view === 'traffic-acquisition') render(); }); }
+    return null;
+  }
+  function trGscCard() {
+    const R = trGsc();
+    if (!R) return card('Search Console Queries', 'Google', '<div class="cb"><p class="hint" style="margin:0">Loading…</p></div>');
+    if (R.ready === false) return card('Search Console Queries', 'Not connected', `<div class="cb trnone"><p style="margin:0 0 8px"><b>Connect Search Console</b> to see the searches people use on Google before they reach FundedSky. Google hides these from website analytics.</p><p class="hint" style="margin:0">Add it in ${XL('Settings', 'int', 'Settings › Integrations')}, then it shows here and in <button class="lnk" data-act="go" data-v="seo">SEO</button>.</p></div>`);
+    if (R.failed) return card('Search Console Queries', '', `<div class="cb"><p style="margin:0;color:var(--wa)">${esc(R.msg || 'Search Console did not answer.')}</p></div>`);
+    const qs = R.queries || [];
+    const t = trTable('gsc', [{ k: 'key', l: 'Search', v: (x) => x.key, h: (x) => `<b>${esc(x.key)}</b>` }, { k: 'clicks', l: 'Clicks', num: 1, bar: 1, v: (x) => x.clicks, f: trNum }, { k: 'impressions', l: 'Impressions', num: 1, v: (x) => x.impressions, f: trNum }, { k: 'ctr', l: 'Click Rate', num: 1, v: (x) => (x.ctr == null ? null : x.ctr * 100), f: trPct }, { k: 'position', l: 'Position', num: 1, v: (x) => x.position, f: trNz((v) => v.toFixed(1)) }], qs, { name: 'search-console-queries', empty: 'No searches yet. Google needs a few days after a site is added.' });
+    return trCard('Search Console Queries', 'Last 28 days · from Google, not filtered by the bar above', t, 'gsc');
+  }
+  function vTrAcquisition() {
+    const by = trBy();
+    const head = trTop('Acquisition', 'Where visitors come from, and what they go on to do.');
+    const r = trGet('acquisition', { by, limit: 100 });
+    const seg = `<div class="trsegw">${trSegBy()}</div>`;
+    if (!r) return head + seg + trLoading('acquisition');
+    if (r.err) return head + seg + trError(r.err);
+    const d = r.d || {}, rows = d.rows || [], dim = ['channel', 'source', 'medium', 'campaign'].includes(by) ? by : '';
+    const cols = [{ k: 'key', l: TR_BYL[by], v: (x) => trKeyL(x.key), h: (x) => (dim ? trKey(dim, x.key) : esc(trKeyL(x.key))) },
+      { k: 'visitors', l: 'Visitors', num: 1, bar: 1, v: (x) => x.visitors, f: trNum }, { k: 'sessions', l: 'Sessions', num: 1, v: (x) => x.sessions, f: trNum },
+      { k: 'bounceRate', l: 'Bounce Rate', num: 1, v: (x) => x.bounceRate, f: trPct }, { k: 'avgDuration', l: 'Avg Duration', num: 1, v: (x) => x.avgDuration, f: trDur }, { k: 'pagesPerSession', l: 'Pages per Session', num: 1, v: (x) => x.pagesPerSession, f: trDec },
+      ...TR_CONV.map(([k, l]) => ({ k: 'c_' + k, l, num: 1, v: (x) => (x.conversions ? x.conversions[k] : null), f: trNum }))];
+    const tbl = trTable('acq', cols, rows, { name: 'acquisition-' + by, total: rows.length ? d.totals : null });
+    const gsc = by === 'term' ? `<div style="margin-top:14px">${trGscCard()}</div>` : '';
+    return head + seg + trStale(r) + trCard(TR_BYL[by], `${rows.length} ${rows.length === 1 ? 'row' : 'rows'} · ${trRangeL()}`, tbl, 'acq') + gsc;
+  }
+
+  // ----- Pages and the page flow -----
+  function vTrFlow() {
+    const head = trTop('Pages', 'Where visitors come from and go next, for one page.');
+    const r = trGet('paths', { path: TR.path });
+    const back = `<div class="trcrumb"><button class="lnk" data-act="trflowx">← All Pages</button><span class="hint">Page Flow</span></div>`;
+    if (!r) return head + back + trLoading('page flow');
+    if (r.err) return head + back + trError(r.err);
+    const d = r.d || {}, bf = d.before || [], af = d.after || [];
+    const sb = bf.reduce((a, x) => a + (x.sessions || 0), 0), sa = af.reduce((a, x) => a + (x.sessions || 0), 0);
+    TR.csv.flow = { name: 'page-flow' + TR.path.replace(/\W+/g, '-'), rows: [['Direction', 'Page', 'Sessions'], ...bf.map((x) => ['Before', x.path, x.sessions]), ...af.map((x) => ['After', x.path, x.sessions])] };
+    const lbl = (p, before) => (p === '(exit)' ? 'Left the Site' : p === '(entry)' || p === '(direct)' || (before && (p === '' || p == null)) ? 'Entered the Site' : p);
+    const col = (arr, tot, before) => (arr.length ? `<div class="trlist">${arr.map((x) => { const real = x.path && !/^\(/.test(x.path); const v = x.sessions || 0, mxv = Math.max(1, ...arr.map((y) => y.sessions || 0)); return `<div class="trli"><div class="rowl">${real ? `<button class="trv" data-act="trflow" data-v="${esc(x.path)}" title="Open the flow for this page">${esc(lbl(x.path, before))}</button>` : `<span class="hint">${esc(lbl(x.path, before))}</span>`}<b>${num(v)} <em class="hint">${tot ? (v / tot * 100).toFixed(0) + '%' : ''}</em></b></div><div class="split"><i style="width:${(v / mxv * 100).toFixed(1)}%"></i></div></div>`; }).join('')}</div>` : '<p class="hint" style="margin:0">No sessions in this period.</p>');
+    return head + back + trStale(r) + `<div class="trflow">${card('Before', 'Pages people came from', `<div class="cb">${col(bf, sb, true)}</div>`)}<div class="trarr" aria-hidden="true">→</div><div class="card m0 trmid"><div class="ch"><h3>This Page</h3></div><div class="cb"><b class="mono trpath">${esc(d.path || TR.path)}</b><p class="hint" style="margin:8px 0 12px">${num(sb)} sessions arrived · ${num(sa)} sessions left from here</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="pill sm" data-act="trf" data-d="path" data-v="${esc(TR.path)}">Filter Section by This Page</button>${trCsvBtn('flow')}</div></div></div><div class="trarr" aria-hidden="true">→</div>${card('After', 'Where they went next', `<div class="cb">${col(af, sa, false)}</div>`)}</div>`;
+  }
+  function vTrPages() {
+    if (TR.path) return vTrFlow();
+    const by = trBy();
+    const head = trTop('Pages', 'Which pages people see, enter on, leave from and fail to find. Click a page to see where visitors come from and go next.');
+    const r = trGet('pages', { by, limit: 100 });
+    const seg = `<div class="trsegw">${trSegBy()}</div>`;
+    if (!r) return head + seg + trLoading('pages');
+    if (r.err) return head + seg + trError(r.err);
+    const d = r.d || {}, rows = d.rows || [];
+    const pg = (x) => `<button class="trv trpg" data-act="trflow" data-v="${esc(x.path)}" title="Open the page flow"><span class="mono">${esc(x.path)}</span></button>${x.title ? `<div class="hint trti">${esc(x.title)}</div>` : ''}`;
+    const fil = { k: 'f', l: 'Filter', v: () => '', h: (x) => `<button class="lnk" data-act="trf" data-d="${by === 'entry' ? 'entry' : 'path'}" data-v="${esc(x.path)}">Filter</button>`, nw: 1, nocsv: 1 };
+    const first = { k: 'path', l: by === 'notfound' ? 'Missing Page' : 'Page', v: (x) => x.path, h: pg };
+    const cols = by === 'notfound' ? [first, { k: 'count', l: 'Hits', num: 1, bar: 1, v: (x) => x.count, f: trNum }, fil]
+      : by === 'exit' ? [first, { k: 'exits', l: 'Exits', num: 1, bar: 1, v: (x) => x.exits, f: trNum }, { k: 'visitors', l: 'Visitors', num: 1, v: (x) => x.visitors, f: trNum }, { k: 'pageviews', l: 'Pageviews', num: 1, v: (x) => x.pageviews, f: trNum }, fil]
+      : [first, { k: 'visitors', l: 'Visitors', num: 1, bar: 1, v: (x) => x.visitors, f: trNum }, { k: 'pageviews', l: 'Pageviews', num: 1, v: (x) => x.pageviews, f: trNum }, { k: 'avgTime', l: 'Avg Time on Page', num: 1, v: (x) => x.avgTime, f: trDur }, ...(by === 'entry' ? [{ k: 'bounceRate', l: 'Bounce Rate', num: 1, v: (x) => x.bounceRate, f: trPct }] : []), fil];
+    const tbl = trTable('pages', cols, rows, { name: 'pages-' + by, total: null, empty: by === 'notfound' ? 'No missing pages hit in this period. That is good news.' : undefined });
+    return head + seg + trStale(r) + trCard(TR_BYL[by], `${rows.length} ${rows.length === 1 ? 'page' : 'pages'} · ${trRangeL()}`, tbl, 'pages');
+  }
+
+  // ----- Audience -----
+  function trAudTable(id, by, rows, tot, extra) {
+    const dim = { country: 'country', city: 'city', lang: 'lang' }[by] || '';
+    const nm = (k) => (by === 'country' ? trCountry(k) : by === 'newret' ? ({ new: 'New Visitors', returning: 'Returning Visitors' }[String(k).toLowerCase()] || trKeyL(k)) : trKeyL(k));
+    const cols = [{ k: 'key', l: TR_BYL[by], v: (x) => nm(x.key), h: (x) => (dim ? trKey(dim, x.key, nm(x.key)) : esc(nm(x.key))) + (x.country && (by === 'region' || by === 'city') ? ` <span class="hint">${esc(trCountry(x.country))}</span>` : '') },
+      { k: 'visitors', l: 'Visitors', num: 1, bar: 1, v: (x) => x.visitors, f: trNum }, { k: 'sessions', l: 'Sessions', num: 1, v: (x) => x.sessions, f: trNum }, { k: 'bounceRate', l: 'Bounce Rate', num: 1, v: (x) => x.bounceRate, f: trPct }, { k: 'avgDuration', l: 'Avg Duration', num: 1, v: (x) => x.avgDuration, f: trDur }];
+    return trTable(id, cols, rows, { name: id + '-' + by, total: rows.length ? tot : null });
+  }
+  function vTrAudience() {
+    const by = trBy();
+    const head = trTop('Audience', 'Where visitors are and what language they use. Locations come from an offline lookup; no address is kept.');
+    const seg = `<div class="trsegw">${trSegBy()}</div>`;
+    const r = trGet('audience', { by, limit: 100 });
+    const rc = by === 'country' ? r : trGet('audience', { by: 'country', limit: 100 });
+    if (!r || !rc) return head + seg + trLoading('audience');
+    if (r.err) return head + seg + trError(r.err);
+    const d = r.d || {}, rows = d.rows || [];
+    const pts = rc.d ? (rc.d.rows || []).map((x) => ({ n: trCountry(x.key), v: x.visitors || 0, lab: num(x.visitors || 0) + ' visitors' })).filter((p) => p.v > 0 && VZ.CC[p.n]) : [];
+    const mapC = card('Visitors Around the World', trRangeL(), `<div class="cb">${pts.length ? VZ.map(pts, { label: 'Visitors by country', mw: 1100 }) : `<p class="hint" style="margin:0">${rc.err ? esc(rc.err) : 'No located visitors in this period.'}</p>`}</div>`);
+    const at = d.attribution || (rc.d || {}).attribution;
+    return head + seg + trStale(r) + mapC + `<div style="margin-top:14px">${trCard(TR_BYL[by], `${rows.length} ${rows.length === 1 ? 'row' : 'rows'} · ${trRangeL()}`, trAudTable('aud', by, rows, d.totals), 'aud')}</div>${['country', 'region', 'city'].includes(by) ? trAttr(at) : ''}`;
+  }
+
+  // ----- Technology -----
+  function vTrTech() {
+    const by = trBy();
+    const head = trTop('Technology', 'The devices, browsers and screens visitors use.');
+    const seg = `<div class="trsegw">${trSegBy()}</div>`;
+    const r = trGet('tech', { by, limit: 100 });
+    if (!r) return head + seg + trLoading('technology');
+    if (r.err) return head + seg + trError(r.err);
+    const d = r.d || {}, rows = d.rows || [];
+    const dim = { device: 'device', browser: 'browser', os: 'os' }[by] || '';
+    const cols = [{ k: 'key', l: TR_BYL[by], v: (x) => trKeyL(x.key), h: (x) => (dim ? trKey(dim, x.key, String(trKeyL(x.key)).replace(/^./, (c) => c.toUpperCase())) : esc(by === 'screen' ? (/^\d+\+?$/.test(x.key) ? x.key + ' px' : trKeyL(x.key)) : trKeyL(x.key))) },
+      { k: 'visitors', l: 'Visitors', num: 1, bar: 1, v: (x) => x.visitors, f: trNum }, { k: 'sessions', l: 'Sessions', num: 1, v: (x) => x.sessions, f: trNum }, { k: 'bounceRate', l: 'Bounce Rate', num: 1, v: (x) => x.bounceRate, f: trPct }, { k: 'avgDuration', l: 'Avg Duration', num: 1, v: (x) => x.avgDuration, f: trDur }];
+    return head + seg + trStale(r) + trCard(TR_BYL[by], `${rows.length} ${rows.length === 1 ? 'row' : 'rows'} · ${trRangeL()}`, trTable('tech', cols, rows, { name: 'technology-' + by, total: rows.length ? d.totals : null }), 'tech');
+  }
+
+  // ----- wiring -----
+  Object.assign(X.views, { 'traffic-realtime': () => { TR.csv = {}; return vTrRealtime(); }, 'traffic-overview': () => { TR.csv = {}; return vTrOverview(); }, 'traffic-acquisition': () => { TR.csv = {}; return vTrAcquisition(); }, 'traffic-pages': () => { TR.csv = {}; return vTrPages(); }, 'traffic-audience': () => { TR.csv = {}; return vTrAudience(); }, 'traffic-tech': () => { TR.csv = {}; return vTrTech(); } });
+  const trDl = (id) => { const c = TR.csv[id]; if (!c) { toast('Nothing to export yet.'); return; } csvDl(c.name + ' ' + TR.from + ' to ' + TR.to, c.rows); };
+  function trAddFilter() {
+    const dm = root.querySelector('#trfd'), vl = root.querySelector('#trfv');
+    if (!dm || !vl) return;
+    const v = vl.value.trim();
+    if (!v) { vl.focus(); return; }
+    TR.f[dm.value] = v;
+    trMark(true);
+  }
+  root.addEventListener('click', (ev) => {
+    const el = ev.target.closest('[data-act]');
+    if (!el || !root.contains(el)) return;
+    const a = el.dataset.act, k = el.dataset.k;
+    if ((a === 'go' || a === 'area') && isTr(S.view)) { F.mark(trHash(), a === 'area'); return; }
+    if (!/^tr/.test(a)) return;
+    switch (a) {
+      case 'trf': { const dm = el.dataset.d, v = el.dataset.v; if (TR.f[dm] === v) delete TR.f[dm]; else TR.f[dm] = v; if (S.view === 'traffic-pages' && TR.path && dm === 'path') TR.path = ''; trMark(true); break; }
+      case 'trfx': delete TR.f[el.dataset.d]; trMark(true); break;
+      case 'trclear': TR.f = {}; trMark(true); break;
+      case 'tradd': trAddFilter(); break;
+      case 'trrange': { const p = trPresets().find((x) => x[0] === k); if (p) { TR.from = p[2]; TR.to = p[3]; if (p[0] === 'today' || p[0] === 'yday') TR.interval = 'hour'; else if (TR.interval === 'hour') TR.interval = 'day'; } trMark(false); break; }
+      case 'trcmp': TR.cmp = !TR.cmp; trMark(false); break;
+      case 'trint': TR.interval = k; trMark(false); break;
+      case 'trmetric': TR.metric = k; render(); break;
+      case 'trby': TR.by[S.view] = k; trMark(true); break;
+      case 'trsort': { const id = el.dataset.id, o = TR.sort[id]; TR.sort[id] = o && o.k === k ? { k, dir: o.dir === 'asc' ? 'desc' : 'asc' } : { k, dir: k === 'key' || k === 'path' ? 'asc' : 'desc' }; render(); break; }
+      case 'trflow': TR.path = el.dataset.v; trMark(true); break;
+      case 'trflowx': TR.path = ''; trMark(true); break;
+      case 'trrefresh': TR.cache = {}; render(); break;
+      case 'trcsv': trDl(el.dataset.id); break;
+      case 'trexport': { const first = Object.keys(TR.csv)[0]; trDl(first); break; }
+      default: break;
+    }
+  });
+  root.addEventListener('change', (ev) => {
+    const el = ev.target;
+    if (!el.dataset || !el.dataset.trd) return;
+    const v = el.value;
+    if (!/^\d{4}-\d\d-\d\d$/.test(v)) return;
+    TR[el.dataset.trd] = v;
+    if (TR.from > TR.to) { if (el.dataset.trd === 'from') TR.to = v; else TR.from = v; }
+    trMark(false);
+  });
+  root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target && ev.target.id === 'trfv') { ev.preventDefault(); trAddFilter(); } });
+  setInterval(() => {
+    if (!root.isConnected || S.view !== 'traffic-realtime' || document.hidden) return;
+    const q = trQS({}, { norange: true });
+    trFetch('realtime?' + q, 'realtime', q);
+  }, 15000);
+
+  function ROUTE(hv, P) { if (hv) { S.view = hv; if (isTr(hv)) trFromHash(); } }
   // deep links: Board.dc.html#view?key=value
   const DEEP = () => { try { const raw = decodeURIComponent((location.hash || '').slice(1)); if (!raw) return; const [hv, hq] = raw.split('?'); const P = {}; (hq || '').split('&').forEach((kv) => { const [k, v] = kv.split('='); if (k) P[k] = v || ''; }); ROUTE(hv, P); } catch (e) { /* no deep link */ } };
   DEEP();
+  if (isTr(S.view)) F.mark(trHash(), false);
   window.addEventListener('hashchange', () => { if (!root.isConnected) return; if ('drawer' in S) S.drawer = null; DEEP(); render(); const mm = root.querySelector('.main'); if (mm) mm.scrollTop = 0; });
   render();
 

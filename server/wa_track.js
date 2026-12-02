@@ -236,7 +236,6 @@ async function collect(req, body) {
 
 // The 404 hook: a page not found, asked for by a real browser (it sends Sec-Fetch-Dest: document, which scanners rarely do)
 async function notFound(req) {
-  if (!allowed(req)) return;
   if (skipReason(req)) return;
   if (String(req.get('sec-fetch-dest') || '') !== 'document') return;
   const proto = req.protocol || 'http';
@@ -354,6 +353,7 @@ function pageHook(req, res, next) {
   res.send = function (body) { if (res.statusCode !== 200 && typeof body === 'string' && /^\s*<!doctype html/i.test(body) && !body.includes(OFF)) body = body.replace(/<head([^>]*)>/i, (h) => h + OFF); return send.call(this, body); };
   res.on('finish', () => {
     if (res.statusCode !== 404 || !/text\/html/i.test(String(res.getHeader('content-type') || ''))) return;
+    if (!allowed(req)) return;
     queued(() => notFound(req)).catch((e) => console.error('[wa] 404', e && e.message));
   });
   next();
