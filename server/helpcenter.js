@@ -114,7 +114,7 @@ async function fetchRaw() {
 // The copy the dashboard reads: top-level collections by order (articles in a sub-collection count under its top collection),
 // published articles in the order the API returned them, bodies sanitized
 function build(raw) {
-  const cols = (raw.collections || []).filter((c) => c && c.id != null).map((c) => ({ id: String(c.id), parent: c.parent_id == null ? null : String(c.parent_id), name: String(c.name || '').slice(0, 200), description: String(c.description || '').slice(0, 500), url: String(c.url || ''), order: Number(c.order) || 0 }));
+  const cols = (raw.collections || []).filter((c) => c && c.id != null).map((c) => ({ id: String(c.id), parent: c.parent_id == null ? null : String(c.parent_id), name: decode(String(c.name || '')).slice(0, 200), description: decode(String(c.description || '')).slice(0, 500), url: String(c.url || ''), order: Number(c.order) || 0 }));
   const byId = new Map(cols.map((c) => [c.id, c]));
   const topOf = (id) => { let c = byId.get(id); for (let i = 0; c && c.parent && byId.has(c.parent) && i < 10; i++) c = byId.get(c.parent); return c || null; };
   const tops = cols.filter((c) => !c.parent || !byId.has(c.parent)).sort((a, b) => a.order - b.order);
@@ -123,7 +123,7 @@ function build(raw) {
   const pub = (raw.articles || []).filter((a) => a && a.state === 'published' && a.id != null && (a.parent_type == null || a.parent_type === 'collection') && parentOf(a)).map((a) => Object.assign({}, a, { parent_id: parentOf(a) }));
   const ctx = { arts: new Set(pub.map((a) => String(a.id))), cols: new Set(tops.map((c) => c.id)) };
   const articles = pub.map((a) => { const html = sanitize(a.body, ctx); const top = topOf(String(a.parent_id));
-    return { id: String(a.id), title: String(a.title || '').slice(0, 300), description: String(a.description || '').slice(0, 600), collectionId: top.id, url: /^https:\/\//.test(String(a.url || '')) ? String(a.url) : HOME, updatedAt: Number.isFinite(Number(a.updated_at)) && Number(a.updated_at) > 0 ? new Date(Number(a.updated_at) * 1000).toISOString() : null, html, text: textOf(html).slice(0, 20000) }; });
+    return { id: String(a.id), title: decode(String(a.title || '')).slice(0, 300), description: decode(String(a.description || '')).slice(0, 600), collectionId: top.id, url: /^https:\/\//.test(String(a.url || '')) ? String(a.url) : HOME, updatedAt: Number.isFinite(Number(a.updated_at)) && Number(a.updated_at) > 0 ? new Date(Number(a.updated_at) * 1000).toISOString() : null, html, text: textOf(html).slice(0, 20000) }; });
   const collections = tops.map((c) => ({ id: c.id, name: c.name, description: c.description, url: /^https:\/\//.test(c.url) ? c.url : HOME, count: articles.filter((a) => a.collectionId === c.id).length })).filter((c) => c.count > 0);
   return { collections, articles };
 }
