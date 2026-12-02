@@ -9,18 +9,19 @@
   if (window.FSCHAT) return;
   var C = null, btn = null, note = null, booted = false, opening = false, shown = false, jwtAt = 0, failed = false;
   var MARK = 'fs_ic_uid';
-  var css = '.fschat{position:fixed;right:20px;bottom:20px;z-index:1800;display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 18px 0 14px;margin:0;border:0;border-radius:999px;background:#7CC4FF;color:#08080A;font:600 14px/1 "Mona Sans",system-ui,-apple-system,sans-serif;letter-spacing:.01em;cursor:pointer;box-shadow:0 10px 28px -10px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.06);transition:transform .15s ease,bottom .2s ease,opacity .15s ease;-webkit-tap-highlight-color:transparent}'
-    + 'html[data-theme=light] .fschat{background:#1C84DE;color:#fff;box-shadow:0 10px 24px -12px rgba(16,18,22,.45)}'
-    + '.fschat:hover{transform:translateY(-1px)}.fschat:active{transform:translateY(0)}'
+  // a round chat bubble in the brand blue with Intercom's message icon in black (owner's choice, Dec 2); Intercom itself still loads only on click
+  var css = '.fschat{position:fixed;right:20px;bottom:20px;z-index:1800;display:flex;align-items:center;justify-content:center;width:56px;height:56px;padding:0;margin:0;border:0;border-radius:50%;background:#7CC4FF;color:#08080A;--fsb:#7CC4FF;cursor:pointer;box-shadow:0 10px 28px -10px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.06);transition:transform .15s ease,opacity .15s ease}'
+    + 'html[data-theme=light] .fschat{background:#1C84DE;--fsb:#1C84DE;box-shadow:0 10px 24px -12px rgba(16,18,22,.45)}'
+    + '.fschat:hover{transform:scale(1.06)}.fschat:active{transform:scale(1)}'
     + '.fschat:focus-visible{outline:2px solid #7CC4FF;outline-offset:3px}html[data-theme=light] .fschat:focus-visible{outline-color:#1C84DE}'
     + '.fschat svg{flex:none;display:block}.fschat[aria-busy=true]{cursor:progress}.fschat[aria-busy=true] svg{animation:fschatP 1s ease-in-out infinite}'
-    + '.fschat b{position:absolute;top:-3px;right:-3px;width:12px;height:12px;border-radius:50%;background:#F26D6D;border:2px solid #08080A;display:none}html[data-theme=light] .fschat b{border-color:#fff}.fschat.unread b{display:block}'
+    + '.fschat b{position:absolute;top:0;right:0;width:14px;height:14px;border-radius:50%;background:#F26D6D;border:2px solid #08080A;display:none}html[data-theme=light] .fschat b{border-color:#fff}.fschat.unread b{display:block}'
     + '.fschat.off{opacity:0;pointer-events:none;visibility:hidden}'
     + '.fschat-note{position:fixed;right:20px;z-index:1800;max-width:260px;padding:10px 12px;border-radius:10px;background:#18181A;color:#F4F2F1;border:1px solid #26262A;font:500 13px/1.45 "Mona Sans",system-ui,sans-serif;box-shadow:0 10px 28px -12px rgba(0,0,0,.7)}'
     + 'html[data-theme=light] .fschat-note{background:#fff;color:#101216;border-color:#E1E4E9;box-shadow:0 10px 24px -12px rgba(16,18,22,.3)}'
-    + '@media (max-width:600px){.fschat{right:16px;height:44px;padding:0 16px 0 13px;font-size:13.5px}.fschat-note{right:16px}}'
+    + '@media (max-width:600px){.fschat{right:16px;width:52px;height:52px}.fschat-note{right:16px}}'
     + '@keyframes fschatP{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.fschat{transition:none}.fschat[aria-busy=true] svg{animation:none}}@media print{.fschat,.fschat-note{display:none}}';
-  var ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/></svg>';
+  var ICON = '<svg width="28" height="28" viewBox="2 3 28 28" aria-hidden="true"><path fill="currentColor" d="M9 5h14a5 5 0 0 1 5 5v16.6c0 .9-1 1.4-1.7.8L22.6 24H9a5 5 0 0 1-5-5V10a5 5 0 0 1 5-5z"/><path d="M10.5 17.6c1.4 1.3 3.3 2 5.5 2s4.1-.7 5.5-2" stroke="var(--fsb)" stroke-width="1.9" stroke-linecap="round" fill="none"/></svg>';
 
   // Intercom's own cookies for this workspace (intercom-session-<app id>, intercom-device-id-<app id>), on this host and every parent domain
   function clearCookies(appId) {
@@ -44,7 +45,7 @@
       rs.forEach(function (r) { if (r.bottom > H - b - BH - 8 && r.top < H - b + 4) { var nb = Math.round(H - r.top + 12); if (nb > b) { b = nb; moved = true; } } }); }
     if (b > H * 0.4) hide = true;
     btn.style.bottom = b + 'px'; btn.classList.toggle('off', hide || shown);
-    if (note) note.style.bottom = (b + 56) + 'px';
+    if (note) note.style.bottom = (b + 68) + 'px';
   }
   var raf = 0; function soon() { if (!raf) raf = requestAnimationFrame(function () { raf = 0; place(); }); }
 
@@ -103,7 +104,7 @@
       if (btn) return true;
       if (!document.getElementById('fschat-css')) { var st = document.createElement('style'); st.id = 'fschat-css'; st.textContent = css; document.head.appendChild(st); }
       btn = document.createElement('button'); btn.type = 'button'; btn.className = 'fschat'; btn.setAttribute('aria-label', 'Chat With Us'); btn.setAttribute('aria-busy', 'false');
-      btn.innerHTML = ICON + '<span>Chat With Us</span><b aria-hidden="true"></b>';
+      btn.innerHTML = ICON + '<b aria-hidden="true"></b>';
       btn.addEventListener('click', function () { open(); });
       document.body.appendChild(btn);
       window.addEventListener('scroll', soon, { passive: true }); window.addEventListener('resize', soon);
