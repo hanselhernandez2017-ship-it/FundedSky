@@ -47,7 +47,17 @@ const PROVIDERS = {
   slack: { name: 'Slack', cat: 'Alerts', role: 'Team alerts', desc: 'New orders, payout requests, breaches and tickets posted to a channel.', docs: 'https://api.slack.com/messaging/webhooks',
     fields: [['webhookUrl', 'Incoming Webhook URL', 'secret']] },
   discord: { name: 'Discord', cat: 'Alerts', role: 'Community announcements', desc: 'Payout announcements to your community channel.', docs: 'https://support.discord.com/hc/en-us/articles/228383668',
-    fields: [['webhookUrl', 'Channel Webhook URL', 'secret']] }
+    fields: [['webhookUrl', 'Channel Webhook URL', 'secret']] },
+  // Ad platforms (server/mk_send.js sends sales and sign-ups, server/mk_spend.js reads daily spend). Only people who accepted
+  // analytics cookies and came from that platform are sent, as hashed email and phone.
+  meta_capi: { name: 'Meta Conversions API', cat: 'Advertising', role: 'Sales to Facebook and Instagram ads', desc: 'Sends purchases and sign-ups (hashed email and phone, consented visitors only) to Meta, and reads daily ad spend for the Marketing board.', docs: 'https://developers.facebook.com/docs/marketing-api/conversions-api/get-started',
+    fields: [['pixelId', 'Pixel (Dataset) ID', 'text'], ['accessToken', 'Conversions API Access Token', 'secret'], ['adAccountId', 'Ad Account ID (act_…, for spend)', 'text', ''], ['testEventCode', 'Test Event Code (optional, for Test Connection)', 'text', '']] },
+  google_ads: { name: 'Google Ads', cat: 'Advertising', role: 'Sales to Google ads', desc: 'Uploads purchases and sign-ups as offline conversions with enhanced conversions (consented visitors only), retracts refunds and chargebacks, and reads daily ad spend.', docs: 'https://developers.google.com/google-ads/api/docs/conversions/upload-clicks',
+    fields: [['customerId', 'Customer ID (123-456-7890)', 'text'], ['loginCustomerId', 'Manager Account ID (optional)', 'text', ''], ['developerToken', 'Developer Token', 'secret'], ['clientId', 'OAuth Client ID', 'text'], ['clientSecret', 'OAuth Client Secret', 'secret'], ['refreshToken', 'OAuth Refresh Token', 'secret'], ['purchaseAction', 'Purchase Conversion Action ID', 'text', ''], ['signupAction', 'Sign-Up Conversion Action ID (optional)', 'text', '']] },
+  tiktok_events: { name: 'TikTok Events API', cat: 'Advertising', role: 'Sales to TikTok ads', desc: 'Sends purchases and sign-ups (hashed email and phone, consented visitors only) to TikTok, and reads daily ad spend.', docs: 'https://business-api.tiktok.com/portal/docs?id=1771100865818625',
+    fields: [['pixelCode', 'Pixel Code', 'text'], ['accessToken', 'Events API Access Token', 'secret'], ['advertiserId', 'Advertiser ID (for spend)', 'text', ''], ['testEventCode', 'Test Event Code (optional, for Test Connection)', 'text', '']] },
+  x_conversions: { name: 'X Conversions API', cat: 'Advertising', role: 'Sales to X ads', desc: 'Sends purchases and sign-ups (hashed email and phone, consented visitors only) to X. Import X spend as a CSV on the Marketing board.', docs: 'https://developer.x.com/en/docs/x-ads-api/measurement/web-conversions/conversion-api',
+    fields: [['adsAccountId', 'Ads Account ID', 'text'], ['pixelId', 'Pixel ID', 'text'], ['purchaseEventId', 'Purchase Event ID (tw-…)', 'text', ''], ['signupEventId', 'Sign-Up Event ID (optional)', 'text', ''], ['consumerKey', 'API Key (Consumer Key)', 'text'], ['consumerSecret', 'API Key Secret (Consumer Secret)', 'secret'], ['accessToken', 'Access Token', 'secret'], ['accessSecret', 'Access Token Secret', 'secret']] }
 };
 
 let cache = null, at = 0;
@@ -191,7 +201,12 @@ const TESTS = {
     if (!/^\d+$/.test(String(c.projectId || '').trim())) throw new Error('Tracking is on, but the project ID should be a number. Find it in PostHog > Settings > Project.');
     await require('./phlive').test(c); return 'Tracking is on, and Analytics can read live visitors'; },
   async slack(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: ':white_check_mark: FundedSky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Slack returned ' + r.status); return 'Test message posted'; },
-  async discord(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'FundedSky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Discord returned ' + r.status); return 'Test message posted'; }
+  async discord(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'FundedSky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Discord returned ' + r.status); return 'Test message posted'; },
+  // Ad platforms: server/mk_send.js test() (Meta and TikTok test event codes, Google validateOnly, X account read; mock locally)
+  async meta_capi(c) { return require('./mk_send').test('meta_capi', c); },
+  async google_ads(c) { return require('./mk_send').test('google_ads', c); },
+  async tiktok_events(c) { return require('./mk_send').test('tiktok_events', c); },
+  async x_conversions(c) { return require('./mk_send').test('x_conversions', c); }
 };
 async function test(id) {
   const r = (await load())[id]; if (!r) throw new Error('Save the settings first.');
