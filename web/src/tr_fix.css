@@ -672,7 +672,7 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 /* sidebar: with no offer card, Buy Account keeps the same breathing room from the last menu item */
 .fsbo .side .nav+.sbuy{margin-top:18px}
 /* bell badge sits up and out from the bell so the number never touches it (owner, Dec 2); needs .fsbo to beat tr.css */
-.fsbo .ib i{top:-9px;right:-9px;box-shadow:0 0 0 2px var(--bg,#0B0D10)}
+.fsbo .ib i{top:-5px;right:-5px;box-shadow:0 0 0 2px var(--bg,#0B0D10);display:flex;align-items:center;justify-content:center;padding:0 5px;height:18px;min-width:18px;line-height:18px;text-box:none;font-variant-numeric:tabular-nums}
 /* Support > Help Center: collections, article lists and articles from help.fundedsky.com (tr_pages3.js hcView) */
 .fsbo .hc-srch{max-width:560px;margin-bottom:28px}
 .fsbo .hc-srch input{width:100%}
