@@ -4,6 +4,8 @@
 // - Signed in: the Messenger boots with a Messenger Security JWT from GET /api/support/intercom-jwt (signed by the server).
 // - Not signed in: it boots with no identity, and an identity left over from an earlier sign-in on this browser is cleared first.
 // - FSCHAT.shutdown() on log out ends the Intercom session.
+// While the Messenger is open the button stays (down chevron, closes it) except on phones, where the Messenger is full screen.
+// The Messenger panel is lifted above the button with Intercom's vertical_padding/horizontal_padding.
 // The button sits bottom-right and moves up above the cookie banner, checkout's sticky Pay bar and the dashboard's phone tab bar.
 (function () {
   if (window.FSCHAT) return;
@@ -17,12 +19,16 @@
     + '.fschat svg{flex:none;display:block}.fschat[aria-busy=true]{cursor:progress}.fschat[aria-busy=true] svg{animation:fschatP 1s ease-in-out infinite}'
     + '.fschat b{position:absolute;top:0;right:0;width:14px;height:14px;border-radius:50%;background:#F26D6D;border:2px solid #08080A;display:none}html[data-theme=light] .fschat b{border-color:#fff}.fschat.unread b{display:block}'
     + '.fschat.off{opacity:0;pointer-events:none;visibility:hidden}'
+    + '.fschat .fsc-i{display:flex;align-items:center;justify-content:center;transition:opacity .2s ease,transform .2s ease}.fschat .fsc-x{position:absolute;inset:0;opacity:0;transform:rotate(-90deg) scale(.6)}'
+    + '.fschat.open .fsc-c{opacity:0;transform:rotate(90deg) scale(.6)}.fschat.open .fsc-x{opacity:1;transform:none}.fschat.open b{display:none}'
     + '.fschat-note{position:fixed;right:20px;z-index:1800;max-width:260px;padding:10px 12px;border-radius:10px;background:#18181A;color:#F4F2F1;border:1px solid #26262A;font:500 13px/1.45 "Mona Sans",system-ui,sans-serif;box-shadow:0 10px 28px -12px rgba(0,0,0,.7)}'
     + 'html[data-theme=light] .fschat-note{background:#fff;color:#101216;border-color:#E1E4E9;box-shadow:0 10px 24px -12px rgba(16,18,22,.3)}'
     + '@media (max-width:600px){.fschat{right:16px;width:52px;height:52px}.fschat-note{right:16px}}'
-    + '@keyframes fschatP{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.fschat{transition:none}.fschat[aria-busy=true] svg{animation:none}}@media print{.fschat,.fschat-note{display:none}}';
+    + '@keyframes fschatP{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.fschat,.fschat .fsc-i{transition:none}.fschat[aria-busy=true] svg{animation:none}}@media print{.fschat,.fschat-note{display:none}}';
   var ICON = '<svg width="28" height="28" viewBox="2 3 28 28" aria-hidden="true"><path fill="currentColor" d="M9 5h14a5 5 0 0 1 5 5v16.6c0 .9-1 1.4-1.7.8L22.6 24H9a5 5 0 0 1-5-5V10a5 5 0 0 1 5-5z"/><path d="M10.5 17.6c1.4 1.3 3.3 2 5.5 2s4.1-.7 5.5-2" stroke="var(--fsb)" stroke-width="1.9" stroke-linecap="round" fill="none"/></svg>';
 
+  var CHEV = '<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M7 11l7 7 7-7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>';
+  var lastPad = -1;
   // Intercom's own cookies for this workspace (intercom-session-<app id>, intercom-device-id-<app id>), on this host and every parent domain
   function clearCookies(appId) {
     var names = ['intercom-session-' + appId, 'intercom-id-' + appId, 'intercom-device-id-' + appId];
@@ -44,9 +50,17 @@
     for (var moved = true, n = 0; moved && n < 5; n++) { moved = false;
       rs.forEach(function (r) { if (r.bottom > H - b - BH - 8 && r.top < H - b + 4) { var nb = Math.round(H - r.top + 12); if (nb > b) { b = nb; moved = true; } } }); }
     if (b > H * 0.4) hide = true;
-    btn.style.bottom = b + 'px'; btn.classList.toggle('off', hide || shown);
+    btn.style.bottom = b + 'px';
+    // on a phone the Messenger is full screen, so our button steps aside while it is open; on larger screens it stays as the close button
+    btn.classList.toggle('off', hide || (shown && phone));
+    btn.classList.toggle('open', shown);
+    btn.setAttribute('aria-label', shown ? 'Close Chat' : 'Chat With Us'); btn.setAttribute('aria-expanded', shown ? 'true' : 'false');
+    pad(b, phone);
     if (note) note.style.bottom = (b + 68) + 'px';
   }
+  // Messenger offsets: with hide_default_launcher the panel sits vertical_padding above the screen bottom, so lift it over our button (button height + 16px gap)
+  function pads(b, phone) { return { vertical_padding: b + (phone ? 52 : 56) + 16, horizontal_padding: phone ? 16 : 20 }; }
+  function pad(b, phone) { if (!booted || typeof window.Intercom !== 'function') return; var p = pads(b, phone); if (p.vertical_padding === lastPad) return; lastPad = p.vertical_padding; try { window.Intercom('update', p); } catch (e) { /* not ready */ } }
   var raf = 0; function soon() { if (!raf) raf = requestAnimationFrame(function () { raf = 0; place(); }); }
 
   function say(msg) { if (!note) { note = document.createElement('div'); note.className = 'fschat-note'; note.setAttribute('role', 'status'); document.body.appendChild(note); }
@@ -67,6 +81,7 @@
     setMark(who);
     var ic = function () { ic.c(arguments); }; ic.q = []; ic.c = function (a) { ic.q.push(a); }; window.Intercom = ic;
     var s = { api_base: C.apiBase, app_id: C.appId, hide_default_launcher: true };
+    var bt = btn ? parseInt(btn.style.bottom, 10) : 20, pp = pads(bt || 20, window.innerWidth <= 600); lastPad = pp.vertical_padding; s.vertical_padding = pp.vertical_padding; s.horizontal_padding = pp.horizontal_padding;
     if (tok) s.intercom_user_jwt = tok;
     window.Intercom('boot', s);
     window.Intercom('onShow', function () { shown = true; busy(false); place(); });
@@ -104,8 +119,8 @@
       if (btn) return true;
       if (!document.getElementById('fschat-css')) { var st = document.createElement('style'); st.id = 'fschat-css'; st.textContent = css; document.head.appendChild(st); }
       btn = document.createElement('button'); btn.type = 'button'; btn.className = 'fschat'; btn.setAttribute('aria-label', 'Chat With Us'); btn.setAttribute('aria-busy', 'false');
-      btn.innerHTML = ICON + '<b aria-hidden="true"></b>';
-      btn.addEventListener('click', function () { open(); });
+      btn.innerHTML = '<span class="fsc-i fsc-c">' + ICON + '</span><span class="fsc-i fsc-x">' + CHEV + '</span><b aria-hidden="true"></b>';
+      btn.addEventListener('click', function () { if (shown && booted && typeof window.Intercom === 'function') window.Intercom('hide'); else open(); });
       document.body.appendChild(btn);
       window.addEventListener('scroll', soon, { passive: true }); window.addEventListener('resize', soon);
       setInterval(place, 1000); place();
@@ -120,7 +135,7 @@
     // on log out: end the Intercom session (and its cookies) so the next person on this browser starts fresh
     shutdown: function () {
       try { if (booted && typeof window.Intercom === 'function') window.Intercom('shutdown'); } catch (e) { /* not loaded */ }
-      if (C) clearCookies(C.appId); setMark(''); booted = false; shown = false;
+      if (C) clearCookies(C.appId); setMark(''); booted = false; shown = false; lastPad = -1; place();
     }
   };
 })();
