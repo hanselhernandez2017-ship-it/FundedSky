@@ -34,8 +34,12 @@ module.exports = function buildLanding2({ HEAD, out }) {
 document.addEventListener('click', function (e) { var a = e.target.closest && e.target.closest('a[href="#top"]'); if (!a) return; e.preventDefault();
   var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches; window.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
   try { history.replaceState(null, '', location.pathname + location.search); } catch (x) { /* old browser */ } });
-// live chat: Crisp, loaded after the page is up so it never slows the first paint (same identity rules as the dashboard)
-(function () { var LP = window.__LP || {}; if (!LP.crisp) return; var go = function () { window.$crisp = window.$crisp || []; window.CRISP_WEBSITE_ID = LP.crisp; var m = LP.chatMe;
+// live chat: Intercom when it is on. Only our own Chat With Us button is drawn (web/runtime/fschat.js); Intercom's script loads when
+// it is clicked. A signed-in trader gets a Messenger Security token from the server at that moment, never in this page.
+(function () { var LP = window.__LP || {}; if (!LP.intercom || !window.FSCHAT) return; var go = function () { window.FSCHAT.mount(LP.intercom); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); })();
+// otherwise Crisp, loaded after the page is up so it never slows the first paint (same identity rules as the dashboard)
+(function () { var LP = window.__LP || {}; if (!LP.crisp || LP.intercom) return; var go = function () { window.$crisp = window.$crisp || []; window.CRISP_WEBSITE_ID = LP.crisp; var m = LP.chatMe;
     if (m) { window.$crisp.push(['set', 'session:data', [[['fs_uid', m.id], ['fs_sig', m.sig]]]]); if (m.email) window.$crisp.push(['set', 'user:email', [m.email]]); if (m.name) window.$crisp.push(['set', 'user:nickname', [m.name]]); }
     var s = document.createElement('script'); s.src = 'https://client.crisp.chat/l.js'; s.async = true; document.head.appendChild(s); };
   if (document.readyState === 'complete') setTimeout(go, 1200); else window.addEventListener('load', function () { setTimeout(go, 1200); }); })();`;
@@ -45,7 +49,7 @@ document.addEventListener('click', function (e) { var a = e.target.closest && e.
       + `<script>window.__LP=/*__LP_DATA__*/null;(function(){var t=(window.__LP&&window.__LP.theme)||null;try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||t}catch(e){}if(!t)t=window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t})();</script>`
       + `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F4F5F7}${css}</style>`);
     out(file, `${head}<body><div id="dc-root"></div><template id="dc-tpl">${tpl}</template>
-<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script><script src="/static/consent.js" defer></script><script src="/static/wa.js" defer></script><script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script><script src="/static/sitebanner.js" defer></script>
+<script src="/static/morphdom.js"></script><script src="/static/dc.js"></script><script src="/static/fschat.js"></script><script src="/static/consent.js" defer></script><script src="/static/wa.js" defer></script><script src="/static/packart.js"></script><script src="/static/sizeart.js"></script><script src="/static/cert.js"></script><script src="/static/sitebanner.js" defer></script>
 <script>
 ${certReg}
 ${blogReg}

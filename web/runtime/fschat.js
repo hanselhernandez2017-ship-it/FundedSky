@@ -1,0 +1,125 @@
+// Live chat launcher for Intercom (served as /static/fschat.js on the website, checkout and trader dashboard; never the back office).
+// Our own small "Chat With Us" button is drawn first. Intercom's script is fetched and booted only when the visitor clicks it,
+// so Intercom sets no cookies and loads nothing until then.
+// - Signed in: the Messenger boots with a Messenger Security JWT from GET /api/support/intercom-jwt (signed by the server).
+// - Not signed in: it boots with no identity, and an identity left over from an earlier sign-in on this browser is cleared first.
+// - FSCHAT.shutdown() on log out ends the Intercom session.
+// The button sits bottom-right and moves up above the cookie banner, checkout's sticky Pay bar and the dashboard's phone tab bar.
+(function () {
+  if (window.FSCHAT) return;
+  var C = null, btn = null, note = null, booted = false, opening = false, shown = false, jwtAt = 0, failed = false;
+  var MARK = 'fs_ic_uid';
+  var css = '.fschat{position:fixed;right:20px;bottom:20px;z-index:1800;display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 18px 0 14px;margin:0;border:0;border-radius:999px;background:#7CC4FF;color:#08080A;font:600 14px/1 "Mona Sans",system-ui,-apple-system,sans-serif;letter-spacing:.01em;cursor:pointer;box-shadow:0 10px 28px -10px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.06);transition:transform .15s ease,bottom .2s ease,opacity .15s ease;-webkit-tap-highlight-color:transparent}'
+    + 'html[data-theme=light] .fschat{background:#1C84DE;color:#fff;box-shadow:0 10px 24px -12px rgba(16,18,22,.45)}'
+    + '.fschat:hover{transform:translateY(-1px)}.fschat:active{transform:translateY(0)}'
+    + '.fschat:focus-visible{outline:2px solid #7CC4FF;outline-offset:3px}html[data-theme=light] .fschat:focus-visible{outline-color:#1C84DE}'
+    + '.fschat svg{flex:none;display:block}.fschat[aria-busy=true]{cursor:progress}.fschat[aria-busy=true] svg{animation:fschatP 1s ease-in-out infinite}'
+    + '.fschat b{position:absolute;top:-3px;right:-3px;width:12px;height:12px;border-radius:50%;background:#F26D6D;border:2px solid #08080A;display:none}html[data-theme=light] .fschat b{border-color:#fff}.fschat.unread b{display:block}'
+    + '.fschat.off{opacity:0;pointer-events:none;visibility:hidden}'
+    + '.fschat-note{position:fixed;right:20px;z-index:1800;max-width:260px;padding:10px 12px;border-radius:10px;background:#18181A;color:#F4F2F1;border:1px solid #26262A;font:500 13px/1.45 "Mona Sans",system-ui,sans-serif;box-shadow:0 10px 28px -12px rgba(0,0,0,.7)}'
+    + 'html[data-theme=light] .fschat-note{background:#fff;color:#101216;border-color:#E1E4E9;box-shadow:0 10px 24px -12px rgba(16,18,22,.3)}'
+    + '@media (max-width:600px){.fschat{right:16px;height:44px;padding:0 16px 0 13px;font-size:13.5px}.fschat-note{right:16px}}'
+    + '@keyframes fschatP{50%{opacity:.35}}@media (prefers-reduced-motion:reduce){.fschat{transition:none}.fschat[aria-busy=true] svg{animation:none}}@media print{.fschat,.fschat-note{display:none}}';
+  var ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z"/></svg>';
+
+  // Intercom's own cookies for this workspace (intercom-session-<app id>, intercom-device-id-<app id>), on this host and every parent domain
+  function clearCookies(appId) {
+    var names = ['intercom-session-' + appId, 'intercom-id-' + appId, 'intercom-device-id-' + appId];
+    var parts = location.hostname.split('.'); var doms = [''];
+    for (var i = 0; i < parts.length - 1; i++) doms.push('; domain=.' + parts.slice(i).join('.'));
+    names.forEach(function (n) { doms.forEach(function (d) { document.cookie = n + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/' + d; }); });
+  }
+  function getMark() { try { return localStorage.getItem(MARK) || ''; } catch (e) { return ''; } }
+  function setMark(v) { try { if (v) localStorage.setItem(MARK, v); else localStorage.removeItem(MARK); } catch (e) { /* private mode */ } }
+  // The user_id inside the server's JWT (who the Messenger will be), to notice a different person on the same browser
+  function uidOf(tok) { try { var p = tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'); return String(JSON.parse(atob(p + '==='.slice((p.length + 3) % 4))).user_id || ''); } catch (e) { return ''; } }
+
+  function vis(el) { if (!el || !el.isConnected) return null; var s = getComputedStyle(el); if (s.display === 'none' || s.visibility === 'hidden') return null; var r = el.getBoundingClientRect(); return r.width && r.height ? r : null; }
+  // Lift the button above anything along the bottom of the screen (cookie banner, checkout's Pay bar, the dashboard's tab bar on a
+  // phone; they can sit on top of each other). On a phone the button waits until the cookie choice is made, and it also hides if it would end up high on the screen.
+  function place() {
+    if (!btn) return; var H = window.innerHeight, phone = window.innerWidth <= 600, b = phone ? 16 : 20, hide = false, BH = 44;
+    var rs = [].slice.call(document.querySelectorAll('.fsck, .fs-bar, .bnav')).map(function (el) { var r = vis(el); if (r && phone && el.classList.contains('fsck')) hide = true; return r; }).filter(function (r) { return r && r.top < H; });
+    for (var moved = true, n = 0; moved && n < 5; n++) { moved = false;
+      rs.forEach(function (r) { if (r.bottom > H - b - BH - 8 && r.top < H - b + 4) { var nb = Math.round(H - r.top + 12); if (nb > b) { b = nb; moved = true; } } }); }
+    if (b > H * 0.4) hide = true;
+    btn.style.bottom = b + 'px'; btn.classList.toggle('off', hide || shown);
+    if (note) note.style.bottom = (b + 56) + 'px';
+  }
+  var raf = 0; function soon() { if (!raf) raf = requestAnimationFrame(function () { raf = 0; place(); }); }
+
+  function say(msg) { if (!note) { note = document.createElement('div'); note.className = 'fschat-note'; note.setAttribute('role', 'status'); document.body.appendChild(note); }
+    note.textContent = msg; place(); clearTimeout(say.t); say.t = setTimeout(function () { if (note) { note.remove(); note = null; } }, 7000); }
+  function busy(on) { if (btn) btn.setAttribute('aria-busy', on ? 'true' : 'false'); }
+
+  function token() {
+    if (!C || !C.signedIn) return Promise.resolve(null);
+    return fetch('/api/support/intercom-jwt', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { return j && j.jwt ? j.jwt : null; }).catch(function () { return null; });
+  }
+  function loadWidget() {
+    return new Promise(function (res, rej) { var s = document.createElement('script'); s.async = true; s.src = 'https://widget.intercom.io/widget/' + encodeURIComponent(C.appId); s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  }
+  function boot(tok) {
+    var who = tok ? uidOf(tok) : '';
+    // someone else was signed in to the chat on this browser (or nobody is now): start from a clean Intercom session
+    if (getMark() && getMark() !== who) clearCookies(C.appId);
+    setMark(who);
+    var ic = function () { ic.c(arguments); }; ic.q = []; ic.c = function (a) { ic.q.push(a); }; window.Intercom = ic;
+    var s = { api_base: C.apiBase, app_id: C.appId, hide_default_launcher: true };
+    if (tok) s.intercom_user_jwt = tok;
+    window.Intercom('boot', s);
+    window.Intercom('onShow', function () { shown = true; busy(false); place(); });
+    window.Intercom('onHide', function () { shown = false; place(); if (btn) btn.focus({ preventScroll: true }); });
+    window.Intercom('onUnreadCountChange', function (n) { if (btn) btn.classList.toggle('unread', n > 0); });
+    window.Intercom('show');
+    booted = true; jwtAt = Date.now();
+    return loadWidget();
+  }
+  function open() {
+    if (!C) return false;
+    if (booted) {
+      // the token lasts an hour: give the Messenger a fresh one before it runs out
+      if (C.signedIn && Date.now() - jwtAt > 50 * 60000) token().then(function (t) { if (t) { jwtAt = Date.now(); window.Intercom('update', { intercom_user_jwt: t }); } window.Intercom('show'); });
+      else window.Intercom('show');
+      return true;
+    }
+    if (opening) return true; opening = true; busy(true);
+    token().then(boot).then(function () {
+      setTimeout(function () { if (!shown) { busy(false); } }, 8000);
+    }).catch(function () {
+      failed = true; booted = false; busy(false); try { delete window.Intercom; } catch (e) { window.Intercom = undefined; }
+      say('Live chat could not load. Check your connection or ad blocker and try again.');
+    }).then(function () { opening = false; });
+    return true;
+  }
+
+  window.FSCHAT = {
+    // cfg: { appId, apiBase, signedIn } from /api/public-config or the home page data. Draws the button once.
+    mount: function (cfg) {
+      if (!cfg || !cfg.appId || !/^[a-z0-9]{4,16}$/i.test(cfg.appId)) return false;
+      C = { appId: cfg.appId, apiBase: cfg.apiBase || 'https://api-iam.intercom.io', signedIn: !!cfg.signedIn };
+      // signed out (for example through a /logout link): an identity left from before is cleared before anyone opens the chat
+      if (!C.signedIn && getMark()) { clearCookies(C.appId); setMark(''); }
+      if (btn) return true;
+      if (!document.getElementById('fschat-css')) { var st = document.createElement('style'); st.id = 'fschat-css'; st.textContent = css; document.head.appendChild(st); }
+      btn = document.createElement('button'); btn.type = 'button'; btn.className = 'fschat'; btn.setAttribute('aria-label', 'Chat With Us'); btn.setAttribute('aria-busy', 'false');
+      btn.innerHTML = ICON + '<span>Chat With Us</span><b aria-hidden="true"></b>';
+      btn.addEventListener('click', function () { open(); });
+      document.body.appendChild(btn);
+      window.addEventListener('scroll', soon, { passive: true }); window.addEventListener('resize', soon);
+      setInterval(place, 1000); place();
+      return true;
+    },
+    // where the button is not shown (chat switched off for this part of the site): still clear an identity left from before
+    forget: function (cfg) { if (cfg && cfg.appId && !cfg.signedIn && getMark()) { clearCookies(cfg.appId); setMark(''); } },
+    active: function () { return !!C; },
+    open: open,
+    isOpen: function () { return shown; },
+    failed: function () { return failed; },
+    // on log out: end the Intercom session (and its cookies) so the next person on this browser starts fresh
+    shutdown: function () {
+      try { if (booted && typeof window.Intercom === 'function') window.Intercom('shutdown'); } catch (e) { /* not loaded */ }
+      if (C) clearCookies(C.appId); setMark(''); booted = false; shown = false;
+    }
+  };
+})();

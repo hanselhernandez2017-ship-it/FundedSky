@@ -54,6 +54,8 @@ app.post('/api/hooks/confirmo', raw, (req, res) => pay.confirmoHook(req, res).ca
 app.post('/api/hooks/sumsub', raw, (req, res) => flows.sumsubHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
 app.post('/api/hooks/resend', raw, (req, res) => require('./mail').hook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
 app.post('/api/hooks/crisp', raw, (req, res) => require('./crisp').hook(req, res).catch((e) => { console.error(e); if (!res.headersSent) res.status(500).end(); }));
+// Intercom live chat (server/intercom.js): X-Hub-Signature is checked against the raw body, so this sits before the JSON parser
+app.post('/api/hooks/intercom', raw, (req, res) => require('./intercom').hook(req, res).catch((e) => { console.error('Intercom hook', e.message); if (!res.headersSent) res.status(500).json({ error: 'Could not save it. Send it again.' }); }));
 app.post('/api/hooks/rise', raw, (req, res) => flows.riseHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
 // Request timings for System Health: last 24 hours in hourly buckets, kept in memory
 const REQSTAT = global.FS_REQSTAT = { hours: {}, routes: {} };
@@ -147,9 +149,10 @@ app.get('/api/catalog', h(() => publicCatalog()));
 app.get('/api/landing', h(() => require('./landing').data(publicCatalog)));
 // The live offer for the bar at the top of the checkout (the same promo the home page and the dashboard show)
 app.get('/api/promo', h(async () => ({ promo: require('./landing').livePromo(await core.catalog()) })));
-app.get('/api/public-config', h(async (req) => { const m = await pay.refreshMode(); const crisp = await I.cfg('crisp'); const ph = await I.cfg('posthog'); const ss = await I.cfg('sumsub');
+// Live chat: Intercom when it is on (its Messenger loads only when the visitor clicks Chat With Us), otherwise Crisp
+app.get('/api/public-config', h(async (req) => { const m = await pay.refreshMode(); const ic = await require('./intercom').messenger(); const crisp = ic ? null : await I.cfg('crisp'); const ph = await I.cfg('posthog'); const ss = await I.cfg('sumsub');
   const kv2 = await db.all("SELECT k, v FROM kv WHERE k IN ('settings.flags','settings.maint')"); const g = (k) => (kv2.find((r) => r.k === k) || {}).v || {};
-  return { announcements: await require('./announce').banners(req.user || null), flags: g('settings.flags'), maint: g('settings.maint').on ? g('settings.maint').msg : '', card: m.card, stripePk: m.stripePk || '', backup: m.backup || '', stripeBackup: m.backup === 'stripe', crypto: m.crypto, live: m.live, tokenizationKey: m.tokenizationKey || '', gatewayUrl: m.gatewayUrl || '', crisp: crisp ? crisp.websiteId : '', crispUser: crisp ? require('./crisp').identity(req.user) : null, support: await require('./support').publicInfo(), posthog: ph ? { key: ph.projectKey, host: ph.host } : null, sumsub: !!ss }; }));
+  return { announcements: await require('./announce').banners(req.user || null), flags: g('settings.flags'), maint: g('settings.maint').on ? g('settings.maint').msg : '', card: m.card, stripePk: m.stripePk || '', backup: m.backup || '', stripeBackup: m.backup === 'stripe', crypto: m.crypto, live: m.live, tokenizationKey: m.tokenizationKey || '', gatewayUrl: m.gatewayUrl || '', crisp: crisp ? crisp.websiteId : '', crispUser: crisp ? require('./crisp').identity(req.user) : null, intercom: ic ? { appId: ic.appId, apiBase: ic.apiBase, signedIn: !!(req.user && ic.secure) } : null, support: await require('./support').publicInfo(), posthog: ph ? { key: ph.projectKey, host: ph.host } : null, sumsub: !!ss }; }));
 app.get('/api/me', h(async (req) => (req.user ? { user: { email: req.user.email, first: req.user.first, last: req.user.last, role: req.user.role, verified: req.user.verified, country: req.user.country } } : { user: null })));
 app.post('/api/auth/signup', limit(8, 60000), h((req, res) => auth.signup(req, res)));
 app.post('/api/auth/login', limit(10, 60000), h((req, res) => auth.login(req, res)));
@@ -451,6 +454,8 @@ T.post('/affiliate/apply', needFlag('affiliates', 'The affiliate program is not 
 require('./mk_track').mount(app, { h, limit });
 // Web analytics (server/wa_track.js): the cookieless beacon /api/wa/e, the 404 hook and /api/admin/wa. Here for the same reason.
 require('./wa_track').mount(app, { h });
+// Intercom Messenger Security: a short-lived JWT naming the signed-in user (server/intercom.js). Behind needUser; never cached.
+T.get('/support/intercom-jwt', h(async (req, res) => { res.set('Cache-Control', 'no-store'); return require('./intercom').jwt(req.user); }));
 app.use('/api', T);
 
 // ---------- back office ----------

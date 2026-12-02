@@ -94,7 +94,7 @@ cmd_up() {
   stop "$name"
   port_busy "$PORT" && die "port $PORT is taken by another process"
   # same as up.sh: no Stripe, Resend or Railway vars; email, chat and analytics stay off in the lane database
-  $PSQL "$DB" -qtAc "update integrations set enabled=false where id in ('resend','crisp','posthog')" >/dev/null 2>&1 || true
+  $PSQL "$DB" -qtAc "update integrations set enabled=false where id in ('resend','crisp','intercom','posthog')" >/dev/null 2>&1 || true
   (cd "$dir" || exit 1; env -u STRIPE_SECRET_KEY -u STRIPE_WEBHOOK_SECRET -u RESEND_API_KEY -u RAILWAY_ENVIRONMENT -u RAILWAY_ENVIRONMENT_NAME -u RAILWAY_PROJECT_ID \
     NODE_ENV=development DATABASE_URL="postgres://postgres@localhost:5433/$DB" PORT="$PORT" ADMIN_EMAILS=admin@example.com \
     PUBLIC_URL="http://$DOMAIN:$PORT" BASE_DOMAIN="$DOMAIN" DEV_HOST_PORT="$PORT" \

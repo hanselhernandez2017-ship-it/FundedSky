@@ -328,7 +328,7 @@ function router(h) {
     const users = await db.all(`SELECT id,tid,email,first,last,country,(COALESCE(NULLIF(phone, ''), settings->'affApp'->>'phone') IS NOT NULL) AS "hasPhone",role,verified,mfa_on,status,kyc_status,kyc,tax_status,rise_status,points,ref_code,referred_by,settings - 'notes' - 'reviews' - 'phoneIso' - 'googleSub' AS settings,agreements,created_at,last_login FROM users
       WHERE id IN (SELECT id FROM users ORDER BY created_at DESC LIMIT $1) OR role<>'trader' OR kyc_status='submitted' OR (settings->>'affApplied') = 'true' OR id = ANY($2::int[]) ORDER BY created_at DESC`, [CAP.users, [...own]]);
     const methods = await db.all('SELECT * FROM payout_methods WHERE id IN (SELECT id FROM payout_methods ORDER BY created_at DESC LIMIT 2000) OR user_id = ANY($1::int[]) ORDER BY created_at DESC', [[...new Set(wantU.concat(payouts.filter((p) => core.OPEN_PAY.includes(p.status)).map((p) => p.user_id)))]]);
-    const integrations = (await I.list()).map((x) => ({ id: x.id, name: x.name, cat: x.cat, enabled: x.enabled, status: x.status, lastError: x.lastError, lastCheck: x.lastCheck }));
+    const integrations = (await I.list()).map((x) => ({ id: x.id, name: x.name, cat: x.cat, enabled: x.enabled, status: x.status, lastError: x.lastError, lastCheck: x.lastCheck, note: x.note || undefined }));
     const hooks = await db.all("SELECT provider, event, ok, created_at, CASE WHEN provider LIKE 'out:%' THEN detail ELSE '' END detail FROM webhook_log ORDER BY id DESC LIMIT 200");
     const live = await db.one(`SELECT
       (SELECT count(DISTINCT s.user_id) FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role='trader' AND s.seen_at > now() - interval '5 minutes')::int online,
@@ -876,13 +876,16 @@ function router(h) {
     need(req.user, 'support', 'risk', 'finance');
     const t = await db.one('SELECT * FROM tickets WHERE id=$1', [+req.params.id]); if (!t) bad('Ticket not found', 404);
     const body = clean(req.body.body, 5000); const nf = Array.isArray(req.body.files) ? req.body.files.length : 0; if (!body && !nf) bad('Write a reply first.');
-    // Live chat: the reply goes into the Crisp chat (the trader sees it there, and Crisp emails it if they left)
-    if (t.crisp_session) { if (nf) bad('Files cannot be sent into a live chat yet. Send the text, or attach the file in Crisp.'); if (!body) bad('Write a reply first.');
-      const fp = await require('./crisp').reply(t, body, req.user.first);
-      await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,body,ext_id) VALUES($1,$2,true,$3,$4) ON CONFLICT DO NOTHING', [t.id, req.user.id, body, fp]);
+    // Live chat: the reply goes into the Intercom conversation or the Crisp chat (the trader sees it there, and the chat
+    // service emails it if they left)
+    if (t.intercom_conv || t.crisp_session) { const CH = t.intercom_conv ? require('./intercom') : require('./crisp'); const chName = t.intercom_conv ? 'Intercom' : 'Crisp';
+      if (nf) bad(`Files cannot be sent into a live chat yet. Send the text, or attach the file in ${chName}.`); if (!body) bad('Write a reply first.');
+      const fp = await CH.reply(t, body, req.user.first);
+      if (t.intercom_conv) await CH.saveSent(t, req.user.id, body, fp);
+      else await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,body,ext_id) VALUES($1,$2,true,$3,$4) ON CONFLICT DO NOTHING', [t.id, req.user.id, body, fp]);
       await db.q('UPDATE tickets SET status=$2, updated_at=now(), assignee=COALESCE(assignee,$3) WHERE id=$1', [t.id, req.body.solve ? 'solved' : 'pending', req.user.id]);
-      if (req.body.solve) await require('./crisp').setState(t, true);
-      await core.audit(req.user.id, 'ticket.reply', String(t.id), { solve: !!req.body.solve, chat: true }); return; }
+      if (req.body.solve) await CH.setState(t, true);
+      await core.audit(req.user.id, 'ticket.reply', String(t.id), { solve: !!req.body.solve, chat: chName }); return; }
     await db.tx(async (c) => { const m = await c.one('INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,$2,true,$3) RETURNING id', [t.id, req.user.id, body]); await require('./files').attach(c, req.user, t.id, m.id, require('./files').fileIds(req.body)); });
     await db.q('UPDATE tickets SET status=$2, updated_at=now(), assignee=COALESCE(assignee,$3) WHERE id=$1', [t.id, req.body.solve ? 'solved' : 'pending', req.user.id]);
     const msgTxt = body || `We added ${nf === 1 ? 'a file' : nf + ' files'} to your ticket.`; await core.notify(null, t.user_id, 'Support replied: ' + t.subject, msgTxt.length > 140 ? msgTxt.slice(0, 139).replace(/\s+\S*$/, '') + '…' : msgTxt, 'support?tkt=' + t.id);
@@ -891,7 +894,7 @@ function router(h) {
     await require('./mail').sendT('reply', u.email, { first_name: u.first, ticket: t.id, subject: t.subject, agent: req.user.first, snippet: msgTxt.slice(0, 90), message: msgTxt, rate_line: rate ? SUP.RATE_LINE : '', url: `${require('./auth').BASE()}/app#support?tkt=${t.id}${rate ? '&rate=1' : ''}` }, { uid: t.user_id });
     await core.audit(req.user.id, 'ticket.reply', String(t.id), { solve: !!req.body.solve, files: nf || undefined });
   }));
-  r.post('/tickets/:id/status', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const st = req.body.status === undefined ? 'open' : req.body.status; if (!['open', 'pending', 'solved', 'hold'].includes(st)) bad('Pick a status: open, pending, solved or on hold.'); const t = await db.one('SELECT * FROM tickets WHERE id=$1', [+req.params.id]); if (!t) bad('Ticket not found', 404); await db.q('UPDATE tickets SET status=$2, updated_at=now() WHERE id=$1', [t.id, st]); if (t.crisp_session) { if ((st === 'solved') !== (t.status === 'solved')) await require('./crisp').setState(t, st === 'solved'); } else if (st === 'solved' && t.status !== 'solved') await require('./support').onSolved(t); await core.audit(req.user.id, 'ticket.status', String(t.id), { status: st }); }));
+  r.post('/tickets/:id/status', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const st = req.body.status === undefined ? 'open' : req.body.status; if (!['open', 'pending', 'solved', 'hold'].includes(st)) bad('Pick a status: open, pending, solved or on hold.'); const t = await db.one('SELECT * FROM tickets WHERE id=$1', [+req.params.id]); if (!t) bad('Ticket not found', 404); await db.q('UPDATE tickets SET status=$2, updated_at=now() WHERE id=$1', [t.id, st]); if (t.intercom_conv || t.crisp_session) { if ((st === 'solved') !== (t.status === 'solved')) await require(t.intercom_conv ? './intercom' : './crisp').setState(t, st === 'solved'); } else if (st === 'solved' && t.status !== 'solved') await require('./support').onSolved(t); await core.audit(req.user.id, 'ticket.status', String(t.id), { status: st }); }));
 
   r.put('/catalog', h(async (req) => {
     need(req.user);

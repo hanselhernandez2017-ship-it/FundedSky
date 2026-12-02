@@ -38,6 +38,9 @@ const PROVIDERS = {
     fields: [['apiKey', 'API Key (re_…)', 'secret'], ['from', 'From Address', 'text', 'FundedSky <no-reply@fundedsky.com>'], ['replyTo', 'Reply-To', 'text', 'support@fundedsky.com'], ['webhookSecret', 'Webhook Signing Secret (whsec_…)', 'secret']] },
   crisp: { name: 'Crisp', cat: 'Support', role: 'Live chat', desc: 'Chat on the website, checkout and trader dashboard. With an API token, chats land in Support and your replies go back to the chat.', docs: 'https://docs.crisp.chat/guides/rest-api/authentication/website-token/', main: 'websiteId',
     fields: [['websiteId', 'Website ID', 'text'], ['tokenId', 'API Token Identifier (Settings > Workspace Settings > Advanced configuration)', 'text', ''], ['tokenKey', 'API Token Key', 'secret']] },
+  // Intercom (server/intercom.js) takes Crisp's place for live chat: when both are on, only Intercom's Messenger loads
+  intercom: { name: 'Intercom', cat: 'Support', role: 'Live chat', desc: 'Chat on the website, checkout and trader dashboard, loaded only when a visitor clicks Chat With Us. Chats land in Support and your replies go back to the chat. When Crisp is also on, Intercom is used.', docs: 'https://developers.intercom.com/docs/build-an-integration/learn-more/authentication', main: 'appId',
+    fields: [['appId', 'App ID (Settings > Installation > Web, app_id)', 'text'], ['region', 'Region (where your workspace is hosted)', 'select', 'us', ['us', 'eu', 'au']], ['accessToken', 'Access Token (Developer Hub > your app > Authentication)', 'secret'], ['clientSecret', 'Client Secret (Developer Hub > your app > Basic information; signs webhooks)', 'secret'], ['messengerSecret', 'Messenger Security Secret (Settings > Security > Messenger)', 'secret'], ['enforced', 'Messenger Security Enforced (switch to Yes only after turning on Enforce under Messenger Security in Intercom; until then chats are never linked to trader accounts)', 'select', 'No', ['No', 'Yes']], ['adminId', 'Admin ID (the teammate replies from Support are sent as)', 'text', '']] },
   posthog: { name: 'PostHog', cat: 'Analytics', role: 'Website tracking', desc: 'Visits, sources and checkout funnel. With a personal API key, Analytics shows who is on the site right now and what they are doing.', docs: 'https://posthog.com/docs/api/queries', main: 'projectKey',
     fields: [['projectKey', 'Project API Key (phc_…)', 'text'], ['host', 'Host', 'text', 'https://us.i.posthog.com'], ['projectId', 'Project ID (numbers, from PostHog project settings)', 'text', ''], ['personalKey', 'Personal API Key (phx_…, Query Read permission)', 'secret']] },
   searchconsole: { name: 'Google Search Console', cat: 'Analytics', role: 'Search traffic', desc: 'What people search on Google to find the site: clicks, impressions, rankings and top pages, in Analytics > SEO.', docs: 'https://developers.google.com/webmaster-tools/v1/how-tos/authorizing', main: 'serviceKey',
@@ -76,12 +79,19 @@ async function cfg(id) {
 async function on(id) { return !!(await cfg(id)); }
 // What the back office shows for a saved secret: the last 4 characters, or the account name of a saved Google key file
 const keyHint = (v) => { if (/^\s*\{/.test(v)) { try { const j = JSON.parse(v); if (j.client_email) return 'Saved key for ' + j.client_email; } catch (e) { /* not JSON */ } } return '••••' + v.slice(-4); };
+// Intercom and Crisp both on: only Intercom's Messenger loads, and both cards say so
+// Intercom without Messenger Security confirmed (secret saved and Enforced set to Yes): chats come in as guests, never linked to a trader
+const chatNote = (id, rows) => { const on = (k) => !!(rows[k] && rows[k].enabled); const both = on('intercom') && on('crisp');
+  const ic = rows.intercom; const unlinked = id === 'intercom' && ic && (!ic.config.messengerSecret || ic.config.enforced !== 'Yes');
+  const warn = unlinked ? 'Chats won\'t be linked to trader accounts until Enforce is on: save the Messenger Security Secret, turn on Enforce in Intercom, then set Messenger Security Enforced to Yes.' : '';
+  const both1 = !both ? '' : id === 'intercom' ? 'Crisp is also on. Intercom is used for live chat; Crisp\'s chat does not load anywhere.' : id === 'crisp' ? 'Intercom is on, so Crisp\'s chat does not load anywhere. Existing Crisp chats in Support can still be answered.' : '';
+  return [warn, both1].filter(Boolean).join(' '); };
 // Safe view for the back office: secrets masked
 async function list() {
   const rows = await load();
   return Object.entries(PROVIDERS).map(([id, p]) => {
     const r = rows[id] || { config: {}, enabled: false };
-    return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '',
+    return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '', note: chatNote(id, rows),
       fields: p.fields.map(([k, label, type, def, opts]) => ({ k, label, type, opts: opts || null, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? keyHint(dec(r.config[k]) || '') : '' })) };
   });
 }
@@ -109,7 +119,7 @@ async function seen(id, ok, err) { try { const r = (await load())[id]; if (!r ||
 
 // Crisp web hooks are not signed: the address carries this key instead (server/crisp.js checks it)
 const crispHookKey = () => mac('crisp-hook').slice(0, 32);
-const WEBHOOKS = { stripe: '/api/hooks/stripe', confirmo: '/api/hooks/confirmo', sumsub: '/api/hooks/sumsub', rise: '/api/hooks/rise', resend: '/api/hooks/resend' };
+const WEBHOOKS = { intercom: '/api/hooks/intercom', stripe: '/api/hooks/stripe', confirmo: '/api/hooks/confirmo', sumsub: '/api/hooks/sumsub', rise: '/api/hooks/rise', resend: '/api/hooks/resend' };
 
 // ---------- provider calls ----------
 const T = (ms) => AbortSignal.timeout(ms || 15000);
@@ -188,6 +198,8 @@ const TESTS = {
     if (r.status === 401 || r.status === 403) throw new Error('Crisp rejected the API token. Generate a new one in Crisp > Settings > Workspace Settings > Advanced configuration.');
     if (!r.ok) throw new Error('Crisp returned ' + r.status);
     return 'Chat is on, and Support can answer chats. Add the Webhook Address below in Crisp > Settings > Website Settings > Advanced configuration > Web Hooks'; },
+  // Intercom: GET /me with the access token (server/intercom.js)
+  async intercom(c) { return require('./intercom').test(c); },
   async searchconsole(c) { return require('./gsc').test(c); },
   // Google answers a made-up code with invalid_grant when the ID and secret are right, and invalid_client when they are not
   async google(c) { if (!/\.apps\.googleusercontent\.com$/.test(String(c.clientId || '').trim())) throw new Error('The Client ID should end in .apps.googleusercontent.com.');
@@ -211,7 +223,7 @@ const TESTS = {
 async function test(id) {
   const r = (await load())[id]; if (!r) throw new Error('Save the settings first.');
   const c = {}; for (const [k, , type, def] of PROVIDERS[id].fields) { const v = r.config[k]; c[k] = type === 'secret' ? dec(v) : (v == null || v === '' ? def || '' : v); }
-  const missing = PROVIDERS[id].fields.filter(([k, , type]) => type === 'secret' && !c[k] && !['webhookSecret', 'callbackPassword', 'tokenKey', 'personalKey'].includes(k)).map((f) => f[1]);
+  const missing = PROVIDERS[id].fields.filter(([k, , type]) => type === 'secret' && !c[k] && !['webhookSecret', 'callbackPassword', 'tokenKey', 'personalKey'].concat(id === 'intercom' ? ['clientSecret', 'messengerSecret'] : []).includes(k)).map((f) => f[1]);
   if (missing.length) { await mark(id, false, 'Missing: ' + missing.join(', ')); throw new Error('Missing: ' + missing.join(', ')); }
   try { let msg = await TESTS[id](c); await mark(id, true, ''); if (!r.enabled) msg = String(msg).replace(/^Tracking is on/, 'The key works') + '. It is switched off: click Turn On to use it.'; return msg; } catch (e) { await mark(id, false, e.message); throw e; }
 }

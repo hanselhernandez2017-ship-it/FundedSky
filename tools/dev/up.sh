@@ -17,6 +17,8 @@ for p in $(cat "$PIDF" 2>/dev/null) $(pgrep -f "server/index.js" || true); do
   [ -r "/proc/$p/environ" ] && tr '\0' ' ' <"/proc/$p/cmdline" | grep -q "server/index.js" && tr '\0' '\n' <"/proc/$p/environ" | grep -qx "PORT=80" && kill "$p" 2>/dev/null || true
 done
 rm -f "$PIDF"
+# email, live chat and analytics stay off in the local database so tests never reach real people (as tools/dev/lane.sh does)
+psql -h /tmp -p 5433 -U postgres fs -qtAc "update integrations set enabled=false where id in ('resend','crisp','intercom','posthog')" >/dev/null 2>&1 || true
 # wait for port 80 to be free before starting (up to 10 s)
 for i in $(seq 1 40); do (exec 3<>/dev/tcp/127.0.0.1/80) 2>/dev/null || break; sleep 0.25; done
 (exec 3<>/dev/tcp/127.0.0.1/80) 2>/dev/null && { echo "port 80 is still taken by another process; stop it and rerun"; exit 1; }
