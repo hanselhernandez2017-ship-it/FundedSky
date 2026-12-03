@@ -142,10 +142,19 @@ const HERO_ALT = { receipt: 'A paper receipt with a blue check seal', 'receipt-p
   hardhat: 'A blue hard hat with a silver wrench', compass: 'A silver and blue compass', pumpkin: 'A glossy orange pumpkin with a green stem and curly vine',
   flagfold: 'A folded American flag resting on a pearl base', bag: 'A black FundedSky shopping bag with a small pearl tag', laptop: 'A silver laptop showing a shopping cart on a blue screen',
   tag: 'A pearl FundedSky price tag with a blue string', stopwatch: 'A silver stopwatch with a blue ring',
-  jan: 'A glossy icy-blue snowflake with a smaller one beside it', feb: 'A pearl mug of hot cocoa with a blue band and marshmallows', mar: 'A blue and white kite flying on a curving string',
-  apr: 'An open blue umbrella with glossy raindrops', may: 'Pink, white and coral tulips in a pearl pot', jun: 'A bright yellow sun with soft rays and a small white cloud',
-  jul: 'A small sailboat with a white and blue sail on a gentle blue wave', aug: 'A glossy yellow sunflower with a green stem', sep: 'Two glossy acorns with a small oak leaf',
-  oct: 'Three autumn maple leaves in orange, red and amber', nov: 'A slice of pumpkin pie with cream on a pearl plate', dec: 'A snow globe with a snowy fir tree on a blue base' };
+  // monthly sales (tools/mail/hart_occ_f.py)
+  jan: 'A silver FundedSky price tag with a small tag behind it', jan48: 'A silver stopwatch with a cool-grey ring',
+  feb: 'A rose-pink FundedSky gift card with a bow', feb48: 'A silver stopwatch with a rose-pink ring',
+  mar: 'A fresh green FundedSky trader card on a pearl card', mar48: 'A silver stopwatch with a fresh green ring',
+  apr: 'A spring-green FundedSky price tag with a small tag behind it', apr48: 'A silver stopwatch with a spring-green ring',
+  may: 'A lilac FundedSky gift card with a bow', may48: 'A silver stopwatch with a lilac ring',
+  jun: 'A coral FundedSky trader card on a pearl card', jun48: 'A silver stopwatch with a coral ring',
+  jul: 'A brand-blue FundedSky price tag with a small tag behind it', jul48: 'A silver stopwatch with a brand-blue ring',
+  aug: 'A teal FundedSky gift card with a bow', aug48: 'A silver stopwatch with a teal ring',
+  sep: 'A terracotta FundedSky trader card on a pearl card', sep48: 'A silver stopwatch with a terracotta ring',
+  oct: 'An orange FundedSky price tag with a small tag behind it', oct48: 'A silver stopwatch with an orange ring',
+  nov: 'A burgundy FundedSky gift card with a bow', nov48: 'A silver stopwatch with a burgundy ring',
+  dec: 'A deep navy FundedSky trader card on a pearl card', dec48: 'A silver stopwatch with a deep navy ring' };
 // shown height at 600 wide (the padlock is the smaller security object)
 const HERO_H = { padlock: 240 };
 // System fonts only (no font links)

@@ -135,7 +135,8 @@ const paras = (t) => String(t || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map
 // The campaign as an email design for mail.render (the sale layout: the promo's percent as a large "35% Off", the offer block with
 // the code and the promo's dates), the intro as paragraphs, the button, small print
 // The picture for a campaign: the one picked on the campaign, else by occasion from its name, subject and headline (the first match
-// wins, so a Cyber Monday email that mentions Black Friday still gets the laptop), else the month's picture for a monthly sale, a stopwatch for any other sale
+// wins, so a Cyber Monday email that mentions Black Friday still gets the laptop), else the month's colour for a monthly sale (its tag, gift card or trader card, its stopwatch
+// when ending), a stopwatch for any other sale
 // that is ending, a price tag for any other sale, the newspaper for news. Keys are objects in tools/mail/hart.py (web/runtime/mail/h/<key>.jpg).
 const OCCASIONS = [[/cyber monday|\bcyber\b/i, 'laptop'], [/black friday/i, 'bag'], [/new year|\bnye\b/i, 'champagne'], [/christmas|xmas/i, 'ornament'],
   [/\bmlk\b|martin luther king/i, 'dove'], [/valentine/i, 'heart'], [/presidents?['’]?\s*day/i, 'rosette'], [/st\.? patrick/i, 'clover'], [/memorial day/i, 'flag'],
@@ -148,8 +149,7 @@ const ARTS = { '': 'Automatic (by Occasion)', tag: 'Price Tag (Monthly Sale)', s
   clover: 'Four-Leaf Clover (St. Patrick\'s Day)', flag: 'US Flag (Memorial Day)', juneteenth: 'Juneteenth Emblem', fireworks: 'Fireworks (Independence Day)',
   beachball: 'Beach Ball (Summer)', apple: 'Apple and Books (Back to School)', hardhat: 'Hard Hat (Labor Day)', compass: 'Compass (Columbus Day)',
   pumpkin: 'Pumpkin (Halloween)',
-  jan: 'Snowflake (January)', feb: 'Hot Cocoa (February)', mar: 'Kite (March)', apr: 'Umbrella (April)', may: 'Tulips (May)', jun: 'Sun (June)',
-  jul: 'Sailboat (July)', aug: 'Sunflower (August)', sep: 'Acorns (September)', oct: 'Autumn Leaves (October)', nov: 'Pie (November)', dec: 'Snow Globe (December)', flagfold: 'Folded Flag (Veterans Day)', bag: 'Shopping Bag (Black Friday)', laptop: 'Laptop (Cyber Monday)' };
+  jan: 'January: Price Tag', jan48: 'January: Stopwatch', feb: 'February: Gift Card', feb48: 'February: Stopwatch', mar: 'March: Trader Card', mar48: 'March: Stopwatch', apr: 'April: Price Tag', apr48: 'April: Stopwatch', may: 'May: Gift Card', may48: 'May: Stopwatch', jun: 'June: Trader Card', jun48: 'June: Stopwatch', jul: 'July: Price Tag', jul48: 'July: Stopwatch', aug: 'August: Gift Card', aug48: 'August: Stopwatch', sep: 'September: Trader Card', sep48: 'September: Stopwatch', oct: 'October: Price Tag', oct48: 'October: Stopwatch', nov: 'November: Gift Card', nov48: 'November: Stopwatch', dec: 'December: Trader Card', dec48: 'December: Stopwatch', flagfold: 'Folded Flag (Veterans Day)', bag: 'Shopping Bag (Black Friday)', laptop: 'Laptop (Cyber Monday)' };
 const MONTHS = { january: 'jan', february: 'feb', march: 'mar', april: 'apr', may: 'may', june: 'jun', july: 'jul', august: 'aug', september: 'sep', october: 'oct', november: 'nov', december: 'dec' };
 const MONTH_RE = new RegExp(`\\b(${Object.keys(MONTHS).join('|')})\\b`, 'i');
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -158,10 +158,12 @@ function artOf(c) {
   // the name first, then the subject, then the headline: a Black Friday email that says "through Cyber Monday" keeps the bag
   for (const f of [c.name, c.subject, b.headline]) { const hit = OCCASIONS.find(([re]) => re.test(String(f || ''))); if (hit) return hit[1]; }
   // no holiday: the month's own picture (a monthly sale's launch and its last 48 hours), by the full month name
-  for (const f of [c.name, b.headline, c.subject]) { const m = MONTH_RE.exec(String(f || '')); if (m) return MONTHS[m[1].toLowerCase()]; }
   const t = [c.name, c.subject, b.headline].join(' \n ');
+  const ending = /last 48|48 hours|ends soon|ending soon|last chance|last day|ends tonight/i.test(t);
+  // the month's colour: its tag, gift card or trader card for the launch, its stopwatch for the last 48 hours
+  for (const f of [c.name, b.headline, c.subject]) { const m = MONTH_RE.exec(String(f || '')); if (m) return MONTHS[m[1].toLowerCase()] + (ending ? '48' : ''); }
   if (!c.promo) return 'newspaper';
-  return /last 48|48 hours|ends soon|ending soon|last chance|last day|ends tonight/i.test(t) ? 'stopwatch' : 'tag';
+  return ending ? 'stopwatch' : 'tag';
 }
 function design(c) {
   const b = c.body || {}; const o = b.offer || {}; const cta = b.cta || {};

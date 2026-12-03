@@ -118,7 +118,7 @@ test('a campaign shows the picture for its occasion, and every picture has its i
     ['Memorial Day Sale 2027 Launch', 'flag'], ['Juneteenth Sale 2027 Launch', 'juneteenth'], ['Independence Day Sale 2027 Launch (JULY4TH30)', 'fireworks'],
     ['Summer Sale 2027 Launch', 'beachball'], ['Back to School Sale 2027 Launch (BTS30)', 'apple'], ['Labor Day Sale 2027 Launch', 'hardhat'], ['Columbus Day Sale 2027 Launch', 'compass'],
     ['Halloween Sale 2027 Last Day', 'pumpkin'], ['Veterans Day Sale 2027 Launch', 'flagfold'], ['Black Friday 2027 Early Access Teaser', 'bag'], ['Cyber Monday 2027 Last Chance', 'laptop'],
-    ['March 2027 Sale Launch', 'mar'], ['March 2027 Sale Last 48 Hours', 'mar'], ['December 2026 Sale Last 48 Hours', 'dec'],
+    ['March 2027 Sale Launch', 'mar'], ['March 2027 Sale Last 48 Hours', 'mar48'], ['December 2026 Sale Last 48 Hours', 'dec48'],
     ['Spring Flash Sale', 'tag'], ['Spring Flash Sale Last 48 Hours', 'stopwatch'], ['Memorial Day Holiday Sale', 'flag'], ['Labor Day Sale: Last of Summer', 'hardhat']];
   for (const [name, want] of cases) assert.equal(CA.artOf(c(name, 'X')), want, name);
   assert.equal(CA.artOf(c('Product News', null)), 'newspaper');
