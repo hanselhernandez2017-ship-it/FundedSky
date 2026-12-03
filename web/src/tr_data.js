@@ -47,9 +47,12 @@
   const COUPONS = FS.COUPONS;
   const CAPS = FS.caps;
   const PLAN_SHORT = (pid) => (planOf(pid).short || planOf(pid).n);
+  // when the request never reached the server (offline, dropped connection), the trader sees this instead of the browser's "Failed to fetch"
+  const NETERR = "We couldn't reach FundedSky. Check your connection and try again.";
+  const netFail = () => { const x = new Error(NETERR); x.net = true; throw x; };
   // API helper: every mutation goes to the server, then the page reloads its data
   async function API(path, body, method) {
-    const r = await fetch(path, { method: method || (body ? 'POST' : 'GET'), headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+    const r = await fetch(path, { method: method || (body ? 'POST' : 'GET'), headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' }).catch(netFail);
     let j = {}; try { j = await r.json(); } catch (e) { /* no body */ }
     if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); throw new Error('Please log in.'); }
     if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.');

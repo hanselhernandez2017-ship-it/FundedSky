@@ -34,11 +34,13 @@
     if (!el) return; var n = 0;
     if (innerWidth <= 720) { var b = document.querySelector('.fs-bar'); if (b && b.offsetHeight > 0) { var r = b.getBoundingClientRect(); if (r.top < innerHeight && r.bottom > 0) n = Math.max(0, Math.round(innerHeight - r.top)); } }
     el.style.bottom = n ? n + 'px' : ''; el.classList.toggle('lift', n > 0);
+    /* the space the banner takes at the bottom of the screen, as --fsck-h on <html>: open panels (the phone menu) pad by it so nothing ends up under the banner */
+    try { document.documentElement.style.setProperty('--fsck-h', Math.max(0, Math.round(innerHeight - el.getBoundingClientRect().top)) + 'px'); } catch (e) { /* old browser */ }
   }
   addEventListener('resize', lift); addEventListener('scroll', lift, { passive: true });
   var esc = function (e) { if (e.key === 'Escape' && el) { e.preventDefault(); close(false); } };
   function close(refocus) {
-    if (!el) return; el.remove(); el = null; clearInterval(tick); document.removeEventListener('keydown', esc);
+    if (!el) return; el.remove(); el = null; clearInterval(tick); document.removeEventListener('keydown', esc); try { document.documentElement.style.removeProperty('--fsck-h'); } catch (e) { /* old browser */ }
     if (refocus && last && last.focus) { try { last.focus(); } catch (e) { /* gone */ } }
   }
   function choose(v) { write(v); close(true); try { window.dispatchEvent(new CustomEvent('fs-consent', { detail: v })); } catch (e) { /* old browser */ } fire(); }

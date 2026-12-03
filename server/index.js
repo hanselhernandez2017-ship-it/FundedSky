@@ -234,7 +234,7 @@ app.post('/api/auth/verify', limit(10, 60000), h((req) => auth.verifyEmail(req))
 app.post('/api/auth/resend', auth.needUser, limit(4, 60000), h((req) => auth.resendVerify(req)));
 app.post('/api/auth/email', auth.needUser, limit(4, 60000), h((req) => auth.changeEmail(req)));
 // The trader's own unused codes that work at checkout, for the one-tap chips under the code field (nothing when logged out or rewards are off)
-app.get('/api/checkout/codes', h(async (req) => ({ codes: req.user ? (await trader.myCodes(req.user.id, await flagOn('rewards'))).filter((c) => c.co && !c.used).map((c) => ({ code: c.code, label: c.label, kind: c.kind, pct: c.pct, size: c.kind === 'free_eval' ? c.size || 25000 : undefined })) : [] })));
+app.get('/api/checkout/codes', h(async (req) => ({ codes: req.user ? (await trader.myCodes(req.user.id, await flagOn('rewards'))).filter((c) => c.co && !c.used).map((c) => ({ code: c.code, label: c.label, kind: c.kind, pct: c.pct, size: c.kind === 'free_eval' ? c.size || 25000 : undefined, evalOnly: c.ev || undefined })) : [] })));
 app.post('/api/cart/price', limit(60, 60000), h(async (req) => { const out = await core.priceCart(req.body.items, { promo: req.body.promo, coupon: req.body.coupon, userId: req.user && req.user.id, ref: req.user ? null : await auth.refOf(auth.parseCookies(req.headers.cookie).fs_ref) });
   // the same limits the order is checked against (blocked countries, caps), so checkout can say why before payment
   if (req.user) { try { await pay.checkLimits(req.user, out.items); } catch (e) { if (!e.status || e.status >= 500) throw e; out.blocked = e.message; } }
@@ -385,12 +385,15 @@ T.post('/articles/stat', limit(120, 60000), h(async (req) => { await require('./
 T.get('/help/article/:id', h(async (req, res) => { if (!/^\d{1,20}$/.test(req.params.id)) bad('Article not found', 404); const a = await require('./helpcenter').article(req.params.id); if (!a) bad('Article not found', 404); res.set('Cache-Control', 'private, max-age=300'); return a; }));
 T.get('/help/search', limit(60, 60000, 'help-search'), h(async (req) => ({ ids: await require('./helpcenter').search(clean(String(req.query.q || ''), 120)) })));
 const SETTING_KEYS = ['nEmail', 'nSms', 'nPush', 'nNews', 'nMkt', 'nComp', 'mfaPay', 'certFull']; // certFull: full name on certificates (Settings › Privacy)
+// each switch is true or false (the strings "true" and "false" too); anything else is refused, so "false" can never be saved as on
+const onOff = (v) => (v === true || v === false ? v : /^(true|false)$/i.test(String(v)) && typeof v === 'string' ? v.toLowerCase() === 'true' : null);
 // The trader's own switches and phone number go in the audit log (their profile log) when they change: which switch, old and new;
-// the phone only by its last 4 digits
-T.post('/settings', h(async (req) => { const o = {}; for (const k of SETTING_KEYS) if (k in req.body) o[k] = !!req.body[k]; await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [req.user.id, JSON.stringify(o)]);
+// the phone only by its last 4 digits ('none' when removed)
+const phoneLog = (req, to) => { const last4 = (v) => (v ? '•••' + String(v).replace(/\D/g, '').slice(-4) : 'none'); return to !== (req.user.phone || '') ? core.audit(req.user.id, 'trader.phone', req.user.tid, { from: last4(req.user.phone), to: last4(to) }) : null; };
+T.post('/settings', h(async (req) => { const o = {}; for (const k of SETTING_KEYS) if (k in req.body) { const v = onOff(req.body[k]); if (v === null) bad('Each setting must be on or off (true or false).'); o[k] = v; } await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [req.user.id, JSON.stringify(o)]);
   const was = req.user.settings || {}; const ch = Object.keys(o).filter((k) => o[k] !== (was[k] === undefined ? undefined : !!was[k])); if (ch.length) await core.audit(req.user.id, 'trader.settings', req.user.tid, { changes: Object.fromEntries(ch.map((k) => [k, { from: was[k] === undefined ? null : !!was[k], to: o[k] }])) }); }));
-T.post('/profile', h(async (req) => { const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err); await db.q("UPDATE users SET phone=$2, settings=COALESCE(settings,'{}'::jsonb)||jsonb_build_object('phoneIso',$3::text) WHERE id=$1", [req.user.id, ph.phone, ph.iso]);
-  const last4 = (v) => (v ? '•••' + String(v).replace(/\D/g, '').slice(-4) : 'none'); if (ph.phone !== req.user.phone) await core.audit(req.user.id, 'trader.phone', req.user.tid, { from: last4(req.user.phone), to: last4(ph.phone) }); return { ok: true, phone: ph.phone }; }));
+// an empty phone number removes it (it is optional); anything typed must be a valid number for the picked country
+T.post('/profile', h(async (req) => { if (!String(req.body.phone == null ? '' : req.body.phone).trim()) { await db.q("UPDATE users SET phone='' WHERE id=$1", [req.user.id]); await phoneLog(req, ''); return { ok: true, phone: '' }; } const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err); await db.q("UPDATE users SET phone=$2, settings=COALESCE(settings,'{}'::jsonb)||jsonb_build_object('phoneIso',$3::text) WHERE id=$1", [req.user.id, ph.phone, ph.iso]); await phoneLog(req, ph.phone); return { ok: true, phone: ph.phone }; }));
 T.post('/password', h((req) => auth.changePassword(req)));
 // The id is the hash shown in the sessions list (util.sessId), never part of the token itself
 T.post('/sessions/:id/revoke', h(async (req) => { const p = String(req.params.id || ''); if (!/^[a-f0-9]{16}$/.test(p)) bad('Unknown session'); const { sessId } = require('./util');
@@ -459,6 +462,8 @@ T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off righ
   // what a reward gives comes from the reward itself (type and value in the catalog); one with no usable effect is not in this list
   const r = (await content.rewards()).find((x) => x.id === req.params.id); if (!r) bad('Reward not found', 404);
   const b = req.body || {}; const uid = req.user.id; let ship = null;
+  // affordability first, so a trader short of credits hears that (not "Pick a size."); it is checked again under the row lock below
+  const have = await db.one('SELECT points FROM users WHERE id=$1', [uid]); if (!have || have.points < r.pts) bad('You need more credits for this reward.');
   if (r.type === 'merch') { const need = (k, n, lab) => { const v = clean(b[k], n); if (!v) bad('Add ' + lab); return v; }; if (!['S', 'M', 'L', 'XL', 'XXL'].includes(b.size)) bad('Pick a size.');
     ship = { size: b.size, name: need('name', 80, 'the name for the parcel'), line1: need('line1', 120, 'your street address'), line2: clean(b.line2, 120), city: need('city', 80, 'your city'), region: clean(b.region, 80), postal: need('postal', 20, 'your postal code'), country: need('country', 60, 'your country') }; }
   return db.tx(async (c) => {

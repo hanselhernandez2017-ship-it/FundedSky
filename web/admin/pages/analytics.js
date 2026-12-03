@@ -766,7 +766,7 @@ function startAnalytics(root) {
   // ---------- SEO: Google Search Console + page titles and descriptions ----------
   let SEO_P = null, SEO_S = null, SEO_ERR = '', SEO_BUSY = false;
   const seoLoad = (force) => { if (SEO_BUSY) return; SEO_BUSY = true; S.seoDays = S.seoDays || 28;
-    Promise.all([F.api('/seo/pages').then((r) => { SEO_P = r.pages; }), F.api('/seo/search?days=' + S.seoDays).then((r) => { SEO_S = r; SEO_ERR = ''; }).catch((e) => { SEO_S = { ready: true, failed: true }; SEO_ERR = e.message; })])
+    Promise.all([F.api('/seo/pages').then((r) => { SEO_P = r.pages; }), F.api('/seo/search?days=' + S.seoDays).then((r) => { SEO_S = r; SEO_ERR = r && r.failed ? (r.msg || 'Search Console did not answer.') : ''; }).catch((e) => { SEO_S = { ready: true, failed: true }; SEO_ERR = e.message; })])
       .catch((e) => { SEO_ERR = e.message; }).finally(() => { SEO_BUSY = false; if (S.view === 'seo' && root.isConnected) render(); }); };
   const chg = (a, b, inv) => { if (b == null || !isFinite(b) || !b || a == null) return ''; const d = (a - b) / b * 100; if (!isFinite(d) || Math.abs(d) < 0.5) return '<span class="hint">no change</span>'; const good = inv ? d < 0 : d > 0; return `<span style="color:${good ? 'var(--ok, #5FD39B)' : 'var(--wa)'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(0)}%</span> <span class="hint">vs previous</span>`; };
   const posFmt = (p) => (p == null ? '—' : p.toFixed(1));

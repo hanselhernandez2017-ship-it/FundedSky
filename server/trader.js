@@ -16,7 +16,7 @@ const tLabel = (ts) => new Date(ts).toLocaleTimeString('en-US', { hour: 'numeric
 // A trader's reward and card codes. co: works at checkout, rs: works on a reset. Expired codes are left out.
 async function myCodes(uid, rewardsOn = true) {
   const rows = await db.all("SELECT * FROM coupons WHERE user_id=$1 AND COALESCE(expires_at, created_at + interval '90 days') > now() ORDER BY created_at DESC", [uid]);
-  return rows.filter((c) => rewardsOn || c.source === 'card').map((c) => ({ code: c.code, label: c.label, used: c.used, kind: c.kind, pct: Number(c.pct), exp: longDate(c.expires_at || new Date(new Date(c.created_at).getTime() + 90 * 86400000)), co: ['discount', 'free_eval'].includes(c.kind), rs: c.kind === 'free_reset' || c.kind === 'reset_discount' || (c.kind === 'discount' && (c.source === 'card' || !!(c.meta || {}).resets)), size: Number(c.size || (c.meta || {}).size) || 0 }));
+  return rows.filter((c) => rewardsOn || c.source === 'card').map((c) => ({ code: c.code, label: c.label, used: c.used, kind: c.kind, pct: Number(c.pct), exp: longDate(c.expires_at || new Date(new Date(c.created_at).getTime() + 90 * 86400000)), co: ['discount', 'free_eval'].includes(c.kind), rs: c.kind === 'free_reset' || c.kind === 'reset_discount' || (c.kind === 'discount' && (c.source === 'card' || !!(c.meta || {}).resets)), size: Number(c.size || (c.meta || {}).size) || 0, ev: c.kind === 'discount' && c.source !== 'staff' }));
 }
 // Credits History: 25 lines a page, newest first, with the number of lines in all
 const PTS_PAGE = 25;

@@ -108,7 +108,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 
 <section class="fs-col" style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 36px;">
 <div style="display: flex; flex-direction: column; gap: 10px;">
-<p class="fs-steps" style="margin: 0; font-stretch: 125%; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: #9C9693; font-weight: 500;">Step 1 of 3</p>
+<p class="fs-steps" style="margin: 0; font-size: 13px; letter-spacing: 0; color: #9C9693; font-weight: 500;">Step 1 of 3</p>
 <h1 class="fs-h1" style="margin: 0; font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.03em;">Choose Your Account. <span style="color: #7CC4FF;">Earn Your Funding.</span></h1>
 <p class="fs-lead" style="margin: 0; font-size: 17px; line-height: 26px; color: #D4CFCD;">{{ leadText }}</p>
 <sc-if value="{{ catErr }}" hint-placeholder-val="{{ false }}"><div><button type="button" onClick="{{ retryCat }}" style="background: #FFFFFF; color: #111113; border: 0; border-radius: 4px; padding: 10px 18px; font-size: 14px; font-weight: 600; cursor: pointer;">Try Again</button></div></sc-if>
@@ -193,7 +193,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <sc-if value="{{ goal.open }}" hint-placeholder-val="{{ false }}"><span style="position: absolute; right: -8px; top: -8px; z-index: 9; width: 28px; height: 28px; border-radius: 14px; box-shadow: 0 4px 10px rgba(0,0,0,.35); background: #7CC4FF; color: #08080A; display: flex; align-items: center; justify-content: center;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"></path></svg></span></sc-if>
 </div>
 <div class="fs-gtx" style="flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 6px;">
-<p style="margin: 0; font-stretch: 125%; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: #9C9693; font-weight: 500; color: #7CC4FF;">{{ goal.eyebrow }}</p>
+<p style="margin: 0; font-size: 13px; letter-spacing: 0; color: #9C9693; font-weight: 500; color: #7CC4FF;">{{ goal.eyebrow }}</p>
 <p style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -0.01em;">{{ goal.title }}</p>
 <p style="margin: 0; font-size: 13px; line-height: 18px; color: #9C9693;">{{ goal.sub }}</p>
 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 8px;">
@@ -202,9 +202,9 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </div>
 </div>
 <div class="fs-gval" style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; text-align: right;">
-<p style="margin: 0; font-stretch: 125%; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: #9C9693; font-weight: 500;">Pack Value</p>
+<p style="margin: 0; font-size: 13px; letter-spacing: 0; color: #9C9693; font-weight: 500;">Pack Value</p>
 <span style="font-family: 'Geist Mono', monospace; font-size: 26px; line-height: 28px; font-weight: 500; color: #9C9693; text-decoration: line-through;">{{ goal.worth }}</span>
-<button type="button" onClick="{{ goal.act }}" style="border: 0; font: inherit; font-size: 10px; line-height: 1; font-weight: 600; font-stretch: 112%; letter-spacing: 0.08em; text-transform: uppercase; padding: 7px 11px 8px; border-radius: 999px; background: {{ goal.pillBg }}; color: {{ goal.pillFg }}; cursor: {{ goal.cursor }};">{{ goal.pill }}</button>
+<button type="button" onClick="{{ goal.act }}" style="border: 0; font: inherit; font-size: 12px; line-height: 1; font-weight: 600; letter-spacing: 0; padding: 7px 11px 8px; border-radius: 999px; background: {{ goal.pillBg }}; color: {{ goal.pillFg }}; cursor: {{ goal.cursor }};">{{ goal.pill }}</button>
 </div>
 </div>
 </div>
@@ -223,7 +223,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 
 <aside id="order" class="fs-aside" style="flex: 1 1 340px; min-width: 0; position: sticky; top: 24px; background: #18181A; border: 1px solid #26262A; border-radius: 8px; padding: 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px;">
 <div style="display: flex; justify-content: space-between; align-items: baseline;">
-<p style="margin: 0; font-stretch: 125%; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: #9C9693; font-weight: 500;">Your Order</p>
+<p style="margin: 0; font-size: 13px; letter-spacing: 0; color: #9C9693; font-weight: 500;">Your Order</p>
 <span style="font-size: 12px; color: #9C9693;">{{ accountsLabel }}</span>
 </div>
 
@@ -305,12 +305,15 @@ class Component extends DCLogic {
     if (this._autoOk) this.autoPromo();
     this.reprice();
     // a logged-in trader's own unused reward codes, offered as one-tap chips under the code field
-    if (me) DC.api('/api/checkout/codes').then((r) => this.setState({ codes: (r && r.codes) || [] })).catch(() => {});
+    if (me) this._codesP = DC.api('/api/checkout/codes').then((r) => this.setState({ codes: (r && r.codes) || [] })).catch(() => {});
   }
   // the cart's total before discounts, worked out as core.priceCart does (account prices and add-ons); null when it cannot be told
   cartSub(cart) { const cat = this.state.cat; if (!cat) return null; let n = 0; for (const c of cart) { const p = cat.plans.find((x) => x.id === c.plan); const s = p && p.sizes.find((z) => z.size === Number(c.size)); if (!s) return null; const q = Math.max(1, Number(c.qty) || 1); const u = Number(s.price) || 0; n += u * q; Object.keys(c.addons || {}).filter((k) => c.addons[k] && cat.addons && cat.addons[k]).forEach((k) => { const a = cat.addons[k]; n += (a.flat != null && Number(a.flat) > 0 ? Number(a.flat) : Math.round(u * (Number(a.pct) || 0) / 100)) * q; }); } return n; }
   // does the live offer cover this cart (a line on one of its plans and sizes, and at least its smallest cart)? true for any other code (the server decides those)
-  covers(code, cart) { const p = this._live; if (!p || String(p.code).toUpperCase() !== String(code || '').trim().toUpperCase()) return true; const pl = Array.isArray(p.plans) ? p.plans : []; const sz = Array.isArray(p.sizes) ? p.sizes.map(Number) : [];
+  // the trader's own % reward or card comes off Essential and Prime only (core.priceCart pctBase), so it does not cover a cart of Instant accounts
+  covers(code, cart) { const own = (this.state.codes || []).find((c) => c.evalOnly && String(c.code).toUpperCase() === String(code || '').trim().toUpperCase()); const cat = this.state.cat;
+    if (own && cat) return cart.some((c) => { const pl = cat.plans.find((x) => x.id === c.plan); return !!pl && pl.kind !== 'funded' && c.plan !== 'instant'; });
+    const p = this._live; if (!p || String(p.code).toUpperCase() !== String(code || '').trim().toUpperCase()) return true; const pl = Array.isArray(p.plans) ? p.plans : []; const sz = Array.isArray(p.sizes) ? p.sizes.map(Number) : [];
     if (!cart.some((c) => (!pl.length || pl.includes(c.plan)) && (!sz.length || sz.includes(Number(c.size))))) return false; const sub = Number(p.minCart) > 0 ? this.cartSub(cart) : null; return sub == null || sub >= Number(p.minCart); }
   // the live offer goes on by itself only when it covers at least one line, so it is tried again when the cart changes
   autoPromo() { const st = this.state; const p = this._live; if (!p || st.promo || st.noAuto || (st.promoInput || '').trim() || String(p.code).toUpperCase() === this._dropped || !this.covers(p.code, st.cart)) return; this.setState({ promo: p.code, promoInput: p.code, promoAuto: true }); }
@@ -334,6 +337,8 @@ class Component extends DCLogic {
   reprice() {
     clearTimeout(this._t);
     this._t = setTimeout(async () => {
+      // a code in the box is checked against the trader's own codes first, so wait for that list once
+      if (this._codesP && this.state.promo) await this._codesP;
       const st = this.state; if (!st.cat) return;
       const items = st.cart.map((c) => ({ plan: c.plan, size: c.size, platform: c.platform, addons: Object.keys(c.addons).filter((k) => c.addons[k]), qty: c.qty }));
       FSX.cart.set({ cart: st.cart, promo: st.promoOk || !st.promo ? st.promo : '', auto: !!st.promoAuto, dropped: this._dropped || '', noAuto: !!st.noAuto, active: st.active });
@@ -345,7 +350,9 @@ class Component extends DCLogic {
       try { const priced = await DC.api('/api/cart/price', { items, promo: st.promo || undefined }); if (st.promo) this._good = st.promo; this.setState({ priced, priceErr: '', promoOk: !!st.promo, promoWhy: st.promo ? why : '', promoMsg: st.promo ? ((priced.applied && priced.applied.type === 'promo') || [priced.promo, priced.coupon].some((c) => c && String(c).toUpperCase() === st.promo.trim().toUpperCase()) ? `${st.promo.toUpperCase()} applied.` : priced.applied ? `Your ${priced.applied.label.split(':')[0].toLowerCase()} saves more, so we used that instead.` : '') : why });
         // save again now that the code is confirmed, so the payment page and the order use it
         if (st.promo) FSX.cart.set({ cart: st.cart, promo: st.promo, auto: !!st.promoAuto, dropped: this._dropped || '', noAuto: !!st.noAuto, active: st.active }); }
-      catch (e) { const fo = st.promo && (st.codes || []).find((c) => c.kind === 'free_eval' && c.size && String(c.code).toUpperCase() === st.promo.trim().toUpperCase() && !st.cart.some((x) => x.size === c.size)); if (fo) { this._refused = st.promo; this._promoErr = ''; this.setState({ promo: '', promoOk: false, promoMsg: '', freeOffer: { code: fo.code, size: fo.size } }); this.reprice(); return; }
+      // too many price checks in a minute (429): not a verdict on the code, so the code stays in the box, the total waits and the price is asked again on its own
+      catch (e) { if (e.status === 429) { this.setState({ priceErr: 'Too many tries. Wait a moment, the price updates on its own.' }); clearTimeout(this._rt); this._rt = setTimeout(() => this.reprice(), 10000); return; }
+        const fo = st.promo && (st.codes || []).find((c) => c.kind === 'free_eval' && c.size && String(c.code).toUpperCase() === st.promo.trim().toUpperCase() && !st.cart.some((x) => x.size === c.size)); if (fo) { this._refused = st.promo; this._promoErr = ''; this.setState({ promo: '', promoOk: false, promoMsg: '', freeOffer: { code: fo.code, size: fo.size } }); this.reprice(); return; }
         // no answer from the server (offline, timed out): the total on screen is out of date, so Continue waits and the price is tried again
         if (!e.status && /fetch|network|load failed/i.test(String(e.message || ''))) { this.setState({ priceErr: 'Could not update the price. Check your connection. Trying again…' }); clearTimeout(this._rt); this._rt = setTimeout(() => this.reprice(), 3000); return; }
         if (st.promo && st.promoAuto && /already used|first purchase|fully used/i.test(String(e.message || ''))) { this._dropped = st.promo.trim().toUpperCase(); this._promoErr = ''; this._refused = ''; this._good = ''; this.setState({ promo: '', promoInput: '', promoOk: false, promoMsg: '', promoWhy: '', priceErr: '' }); this.reprice(); return; }

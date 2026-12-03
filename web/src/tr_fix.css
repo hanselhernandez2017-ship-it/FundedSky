@@ -816,3 +816,5 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 .fsbo .prof .avb{border-radius:50%}
 .fsbo .sethero .avb{border-radius:50%!important}
 .fsbo .hc-2.one{grid-template-columns:minmax(0,1fr)}
+/* Competitions › Live: the podium stands on a floor line, with room before the leaderboard table (it read as cut off) */
+.fsbo .podium2{border-bottom:1px solid var(--ln);margin-bottom:24px}
