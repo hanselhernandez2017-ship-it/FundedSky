@@ -42,6 +42,10 @@ app.use(require('compression')({ threshold: 1024 }));
 // HTTPS sites tell browsers to keep using HTTPS for a year (this host only: subdomains served elsewhere are not affected)
 // No includeSubDomains (Dec 2 audit, 10b): not every fundedsky.com subdomain is ours to vouch for (help. is Intercom's, and mail
 // providers' link-tracking or DNS-only names may exist). Add it only after every DNS name under fundedsky.com is confirmed on HTTPS.
+// Checked again Dec 3 from the code (not from DNS): fundedsky.com, www., app., checkout. and admin. are this app (HTTPS on Railway);
+// help. (Intercom) is linked as https only but its certificate cannot be confirmed from here; Resend's open/click tracking may use a
+// custom link domain under fundedsky.com; status. and api. appear only on design boards. Still left out. Never add preload.
+// tools/qa/hooks_once.test.js guards this line.
 const HSTS = /^https:/.test(process.env.PUBLIC_URL || '');
 app.use((req, res, next) => { if (HSTS) res.setHeader('Strict-Transport-Security', 'max-age=31536000'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin'); res.setHeader('X-Frame-Options', 'SAMEORIGIN'); next(); });
 // Changes sent from another website are refused. The session cookie is SameSite=Lax, which stops cross-site posts in modern

@@ -645,6 +645,7 @@ async function webhook(req, res) {
   try { ev = stripe.webhooks.constructEvent(req.body, req.headers['stripe-signature'], secret); } catch (e) { await H.refused('stripe', req, 'bad signature'); return res.status(400).send('bad signature'); }
   try {
     const r = await H.once('stripe', ev.id, () => stripeEvent(stripe, ev));
+    if (r.busy) return H.busy(res, 'stripe', ev.id);
     await H.log('stripe', r.repeat ? 'repeat ignored' : ev.type, true, JSON.stringify({ event: ev.id, object: (ev.data && ev.data.object && ev.data.object.id) || null }));
     res.json({ received: true });
   } catch (e) { console.error('webhook', ev.type, e && e.message); await H.log('stripe', ev.type, false, String((e && e.message) || e).slice(0, 200)); res.status(500).send('error'); }
