@@ -35,10 +35,11 @@ const has = (s) => (t) => String(t).includes(s);
 test('Slack alerts: &, < and > are escaped; emoji codes kept', async () => {
   const I = require(S('integrations.js'));
   assert.equal(I.slackEsc('a <!channel> <https://x.example|Click> & <@U1>'), 'a &lt;!channel&gt; &lt;https://x.example|Click&gt; &amp; &lt;@U1&gt;');
+  // Slack addresses must be hooks.slack.com (server/netguard.js), so the post is caught by a stand-in fetch, never sent
   let got = null; let done; const arrived = new Promise((ok) => { done = ok; });
-  const srv = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { got = JSON.parse(b); res.end('ok'); done(); }); });
-  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
-  const url = `http://127.0.0.1:${srv.address().port}/hook`;
+  const url = 'https://hooks.slack.com/services/T000/B000/standin';
+  const realFetch = global.fetch;
+  global.fetch = async (u, o) => { if (String(u) === url) { got = JSON.parse(o.body); done(); return new Response('ok'); } return realFetch(u, o); };
   STUBS = [
     [has("k='settings.alerts'"), { v: {} }],
     [has('SELECT * FROM integrations'), [{ id: 'slack', enabled: true, config: { webhookUrl: I.enc(url) } }]]
@@ -46,7 +47,7 @@ test('Slack alerts: &, < and > are escaped; emoji codes kept', async () => {
   I.bust();
   await I.alert('ticket', ':speech_balloon: New ticket #7 via Sky chat: Hi <!channel> see <https://evil.example|Reset> & more');
   await Promise.race([arrived, new Promise((ok) => setTimeout(ok, 3000))]);
-  srv.close();
+  global.fetch = realFetch;
   assert.ok(got, 'the alert reached the stand-in webhook');
   assert.equal(got.text, ':speech_balloon: New ticket #7 via Sky chat: Hi &lt;!channel&gt; see &lt;https://evil.example|Reset&gt; &amp; more');
   assert.ok(!/[<>]/.test(got.text));
