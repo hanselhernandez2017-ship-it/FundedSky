@@ -126,7 +126,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <a href="{{ backHref }}" style="font-size: 13px; display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; padding: 0 6px; box-sizing: border-box;">Edit</a>
 </div>
 <div style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; border-top: 1px solid #26262A; padding-top: 16px;">
-<sc-for list="{{ lines }}" as="l"><div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: {{ l.color }};"><span>{{ l.label }}</span><span style="font-family: 'Geist Mono', monospace; white-space: nowrap;">{{ l.amount }}</span></div></sc-for>
+<sc-for list="{{ lines }}" as="l"><div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: {{ l.color }};"><span style="min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span>{{ l.label }}</span><sc-if value="{{ l.note }}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; color: #9C9693;">{{ l.note }}</span></sc-if></span><span style="flex: none; font-family: 'Geist Mono', monospace; white-space: nowrap;">{{ l.amount }}</span></div></sc-for>
 <div class="fs-total" style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px;"><span style="font-size: 16px; font-weight: 600;">Total Today</span><span style="font-family: 'Geist Mono', monospace; font-size: 26px; font-weight: 500;">{{ total }}</span></div>
 </div>
 <div class="fs-cta" style="display: flex; flex-direction: column; gap: 8px;">

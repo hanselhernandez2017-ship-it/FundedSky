@@ -157,16 +157,18 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // maxDiscountPct (default 50%) of the accounts' list price: the bundle gives way first. Reward codes and cards are not counted.
   const LADDER = (cat.bundleMode || 'ladder') === 'ladder' ? (Array.isArray(cat.bundleLadder) && cat.bundleLadder.length ? cat.bundleLadder.map((x) => Math.max(0, Math.min(100, Number(x) || 0))) : [0, 10, 15, 20, 100]) : null;
   const CAP = Math.max(0, Math.min(100, Number(cat.maxDiscountPct == null ? 50 : cat.maxDiscountPct)));
-  const ladder = (C, sav) => { const by = {}; bAccts.forEach((a) => { const pl = planDef(cat, a.plan); if (!pl || pl.kind === 'funded' || !elig(a.plan, 'tier')) return; (by[a.plan] = by[a.plan] || []).push(a); });
+  // Every plan whose bundle switch is on (Catalog › Plans › Bundles, kept as plan.bundleOff) is in the ladder, Instant included (owner, Dec 2)
+  const ladder = (C, sav) => { const by = {}; bAccts.forEach((a) => { const pl = planDef(cat, a.plan); if (!pl || !elig(a.plan, 'tier')) return; (by[a.plan] = by[a.plan] || []).push(a); });
     const per = {}; C.filter((c) => c.type === 'base').forEach((c) => { per[c.li] = c.rem / norm[c.li].qty; }); // what one account of each line costs after codes
     const take = {}; const free = {}; let n = 0;
-    Object.values(by).forEach((arr) => { if (arr.length < 2) return; arr.slice().sort((x, y) => y.price - x.price || x.li - y.li).forEach((a, i) => { const pct = LADDER[i % LADDER.length]; if (!pct) return; take[a.li] = (take[a.li] || 0) + per[a.li] * pct / 100; if (pct >= 100) free[a.li] = (free[a.li] || 0) + 1; }); n = Math.max(n, arr.length); });
+    Object.values(by).forEach((arr) => { if (arr.length < 2) return; arr.slice().sort((x, y) => y.price - x.price || x.li - y.li).forEach((a, i) => { const pct = LADDER[i % LADDER.length]; if (!pct) return; take[a.li] = (take[a.li] || 0) + per[a.li] * pct / 100; if (pct >= 100) free[a.li] = (free[a.li] || 0) + 1; }); n += arr.length; });
     // a free account is free: its share of the line's minimum price (Catalog › floor) does not apply; partial discounts keep the floor
     let got = 0; C.filter((c) => c.type === 'base' && take[c.li]).forEach((c) => { const fl = Math.max(0, c.floor - (free[c.li] || 0) * c.floor / norm[c.li].qty); const t = round2(Math.min(take[c.li], Math.max(0, c.rem - fl))); c.rem = round2(c.rem - t); c.bundled = true; got += t; });
-    got = round2(got); if (got > 0) sav.push({ label: `Bundle Savings: ${n} Accounts`, amount: got, type: 'bundle' }); };
+    // a short label that fits one line in the order summary; n is every account in a bundle (each plan's group of 2 or more)
+    got = round2(got); if (got > 0) sav.push({ label: `Bundle · ${n} Accounts`, amount: got, type: 'bundle' }); };
   const capIt = (C, sav) => { const list = comps.filter((c) => c.type === 'base').reduce((t, c) => t + c.amt, 0); const max = round2(list * CAP / 100); const tot = round2(sav.reduce((t, x) => t + x.amount, 0));
     const over = round2(tot - max); const b = sav.find((x) => x.type === 'bundle'); if (!(over > 0) || !b) return;
-    let back = Math.min(over, b.amount); b.amount = round2(b.amount - back); b.capped = true; b.label += ` (capped at ${CAP}% off)`;
+    let back = Math.min(over, b.amount); b.amount = round2(b.amount - back); b.capped = true; b.note = `Capped at ${CAP}% off in total`;
     C.filter((c) => c.type === 'base' && c.bundled).sort((x, y) => y.li - x.li).forEach((c) => { if (back <= 0) return; const r = Math.min(back, c.amt - c.rem); c.rem = round2(c.rem + r); back = round2(back - r); });
     if (!(b.amount > 0)) sav.splice(sav.indexOf(b), 1); };
   const run = (useBundle) => { const C = comps.map((c) => Object.assign({}, c)); const sav = []; let bun = null;
@@ -181,9 +183,15 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // a valid code that the bundle beats is not an error: the cart keeps the better deal and says so
   if (beaten && codeP) { const nb = bAccts.filter((x) => R.bun.hit.includes(x.li)).length; notes.push(`Your ${nb > 1 ? nb + '-account ' : ''}bundle saves more than this code, so we applied the bundle.`); }
   if (codeP && !R.codeGot && !beaten) bad(R.why || 'That code does not apply to the plans in your cart.');
-  const lines = comps.map((c) => ({ label: c.label, amount: c.amt, kind: c.type === 'base' ? 'plan' : 'addon' })).concat(R.sav.map((x) => ({ label: x.label, amount: -x.amount, kind: 'discount' })));
+  // note: detail shown small under a discount line (summary, payment page, receipt), e.g. the bundle held back by the total cap
+  const lines = comps.map((c) => ({ label: c.label, amount: c.amt, kind: c.type === 'base' ? 'plan' : 'addon' })).concat(R.sav.map((x) => Object.assign({ label: x.label, amount: -x.amount, kind: 'discount' }, x.note ? { note: x.note } : {})));
   let discount = round2(R.sav.reduce((n, x) => n + x.amount, 0)); let applied = R.sav.length ? { type: R.sav[R.sav.length - 1].type, label: R.sav.map((x) => x.label).join(' + ') } : null;
   if (codeP && codeP.aff) applied = Object.assign(applied || {}, { type: 'affiliate', code: affRow.code, affiliate: affRow.user });
+  // What a % reward or card comes off: what is still owed on the evaluation plan lines (Essential, Prime) after codes and bundles; never
+  // Instant accounts (owner, Dec 2) and never add-ons (the card is "off your next account"). Codes issued by staff keep applying to the
+  // whole order; free-account rewards (free_eval) are priced on their own below. The one basis for a typed code, a card picked automatically at the
+  // cart and the same card priced again at pay (payments.js repriceCart passes it as coupon), so the quote and the charge agree.
+  const pctBase = (c) => { const left = round2(sub - discount); return c.source === 'staff' ? left : Math.min(left, round2(R.C.filter((x) => x.type === 'base' && isEvalPlan(cat, x.plan)).reduce((t, x) => t + Number(x.rem || 0), 0))); };
   // reward code from the rewards store (credits)
   let autoCard = false;
   if (coupon) {
@@ -191,9 +199,8 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     if (!c) bad('That reward code is not valid.'); coupon = c.code;
     if (c.expires_at ? new Date(c.expires_at) < new Date() : new Date(c.created_at) < new Date(Date.now() - 90 * 86400000)) bad(c.expires_at ? 'That code has expired.' : 'That reward code has expired (codes last 90 days).');
     const left = round2(sub - discount);
-    // a % reward or card ("10% Off Any Evaluation") comes off what is still owed on evaluations only, never Instant accounts or add-ons.
-    // Codes issued by staff keep applying to the whole order.
-    if (c.kind === 'discount') { const evalLeft = c.source === 'staff' ? left : Math.min(left, round2(R.C.filter((x) => x.type === 'base' && isEvalPlan(cat, x.plan)).reduce((t, x) => t + Number(x.rem || 0), 0)));
+    // a % reward or card ("10% Off Any Evaluation"): see pctBase
+    if (c.kind === 'discount') { const evalLeft = pctBase(c);
       if (!(evalLeft > 0)) bad('This reward is for evaluations. Add an evaluation to your cart to use it.');
       const d = round2(evalLeft * Number(c.pct) / 100); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
     else if (c.kind === 'free_eval') { // one free account of the reward's size, on whichever cart line has that size
@@ -205,8 +212,9 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   } else if (userId && !noCard && (await require('./packs').enabled())) {
     // a discount card the trader saved for checkout comes off automatically, best one first
     const cc = await db.one("SELECT * FROM coupons WHERE user_id=$1 AND used=false AND source='card' AND kind='discount' AND (expires_at IS NULL OR expires_at > now()) ORDER BY pct DESC, created_at LIMIT 1", [userId]);
-    const left = round2(sub - discount);
-    if (cc && left > 0) { const d = round2(left * Number(cc.pct) / 100); discount += d; lines.push({ label: cc.label, amount: -d, kind: 'coupon' }); applied = { ...(applied || {}), coupon: cc.code }; coupon = cc.code; autoCard = true; }
+    // on the same basis as the card typed or priced again at pay (pctBase): a cart with nothing it can come off keeps the card for later
+    const base = cc ? pctBase(cc) : 0;
+    if (cc && base > 0) { const d = round2(base * Number(cc.pct) / 100); discount += d; lines.push({ label: cc.label, amount: -d, kind: 'coupon' }); applied = { ...(applied || {}), coupon: cc.code }; coupon = cc.code; autoCard = true; }
   }
   const total = Math.max(0, round2(sub - discount));
   // firstOnly: a discount for a first order only is in this price (checked again when the order is paid, payments.js settle)

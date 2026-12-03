@@ -211,14 +211,15 @@ function startCatalog(root) {
       else if (best && !pr.withBundles && comps.filter((c) => !c.bundled && c.type === 'base').length === 0) msgs.push(['✕', `Code ${code} doesn't stack with bundles, and every line is in ${best.b.name}`]);
       else { const got = applyPromo(pr, `Code: ${pr.code}`); if (got) msgs.push(['✓', `Code ${code} applied${best && !pr.withBundles ? ', skipping lines in the bundle' : ''}`]); else msgs.push(['✕', `Code ${code} has nothing to apply to in this cart`]); }
     }
-    if (S.ladder.on) { const L = S.ladder.steps; const by = {}; accounts.forEach((a) => { if (plan(a.plan).kind === 'funded') return; (by[a.plan] = by[a.plan] || []).push(a); });
+    // the same ladder as core.priceCart: every plan whose Multi-Account Savings switch is on (Instant included when it is on)
+    if (S.ladder.on) { const L = S.ladder.steps; const by = {}; accounts.forEach((a) => { if ((plan(a.plan).bundles || {}).tier === false) return; (by[a.plan] = by[a.plan] || []).push(a); });
       const per = {}; comps.filter((c) => c.type === 'base').forEach((c) => { per[c.li] = c.rem / c.qty; }); const take = {}; const free = {}; let n = 0;
-      Object.values(by).forEach((arr) => { if (arr.length < 2) return; n = Math.max(n, arr.length); arr.slice().sort((x, y) => y.price - x.price || x.li - y.li).forEach((a, i) => { const pct = +L[i % L.length] || 0; if (!pct) return; take[a.li] = (take[a.li] || 0) + per[a.li] * pct / 100; if (pct >= 100) free[a.li] = (free[a.li] || 0) + 1; }); });
+      Object.values(by).forEach((arr) => { if (arr.length < 2) return; n += arr.length; arr.slice().sort((x, y) => y.price - x.price || x.li - y.li).forEach((a, i) => { const pct = +L[i % L.length] || 0; if (!pct) return; take[a.li] = (take[a.li] || 0) + per[a.li] * pct / 100; if (pct >= 100) free[a.li] = (free[a.li] || 0) + 1; }); });
       let got = 0; comps.filter((c) => c.type === 'base' && take[c.li]).forEach((c) => { const fl = Math.max(0, c.floor - (free[c.li] || 0) * c.floor / c.qty); const t = Math.round(Math.min(take[c.li], Math.max(0, c.rem - fl)) * 100) / 100; c.rem -= t; c.bundled = true; got += t; });
       if (got > 0) { const list = comps.filter((c) => c.type === 'base').reduce((t, c) => t + c.amt, 0); const max = Math.round(list * S.ladder.cap) / 100; const tot = savings.reduce((t, x) => t + x[1], 0) + got;
         let back = Math.max(0, Math.min(got, Math.round((tot - max) * 100) / 100)); const kept = Math.round((got - back) * 100) / 100;
         comps.filter((c) => c.type === 'base' && c.bundled).sort((x, y) => y.li - x.li).forEach((c) => { if (back <= 0) return; const r = Math.min(back, c.amt - c.rem); c.rem += r; back -= r; });
-        if (kept > 0) savings.push([`Bundle Savings: ${n} Accounts${kept < got ? ` (capped at ${S.ladder.cap}% off)` : ''}`, kept]);
+        if (kept > 0) savings.push([`Bundle · ${n} Accounts`, kept].concat(kept < got ? [`Capped at ${S.ladder.cap}% off in total`] : []));
         msgs.push(['✓', kept < got ? `Bundle ladder applied, then held to ${S.ladder.cap}% off in total` : `Bundle ladder applied after the code`]); } }
     comps.forEach((c) => { if (c.type === 'base' && c.rem <= c.floor + 0.001 && c.amt > c.floor && savings.length) msgs.push(['!', `${c.label} hit its floor price of ${money(c.floor / c.qty)} per account`]); });
     const total = comps.reduce((n, c) => n + c.rem, 0);
@@ -536,7 +537,7 @@ function startCatalog(root) {
     <div class="card m0"><div class="ch"><h3>Quote</h3><span class="lab">${q.accounts} Account${q.accounts === 1 ? '' : 's'}</span></div><div class="cb" style="padding-top:6px">
       ${q.comps.map((c) => `<div class="qrow"><span>${esc(c.label)}${c.type === 'base' && c.qty > 1 ? ' × ' + c.qty : ''}</span><span>${money(c.amt)}</span></div>`).join('')}
       <div class="qrow" style="color:var(--mu)"><span>Subtotal</span><span>${money(q.sub)}</span></div>
-      ${q.savings.map(([l, v]) => `<div class="qrow sv"><span>${esc(l)}</span><span>−${money(v)}</span></div>`).join('')}
+      ${q.savings.map(([l, v, nt]) => `<div class="qrow sv"><span>${esc(l)}${nt ? `<small class="qn">${esc(nt)}</small>` : ''}</span><span>−${money(v)}</span></div>`).join('')}
       <div class="qrow tot"><span>Total</span><span>${money(q.total)}</span></div>
       <div style="margin-top:12px;border-top:1px solid var(--ln);padding-top:8px">${q.msgs.map(([i, m]) => `<div class="msg"><i style="color:${i === '✓' ? 'var(--ok)' : i === '!' ? 'var(--wa)' : 'var(--no)'}">${i}</i><span>${esc(m)}</span></div>`).join('') || '<div class="msg"><i>·</i><span>No discounts apply to this cart.</span></div>'}</div>
     </div></div></div>`;
@@ -698,7 +699,7 @@ function startCatalog(root) {
     const right = `<div style="border:1px solid var(--ln);border-radius:12px;padding:16px;background:var(--p2)"><b style="font-size:15px">Your Order</b>
       <div style="display:flex;align-items:center;gap:10px;margin:12px 0"><span style="font-size:13px;color:var(--mu)">How Many?</span><button class="ic" data-act="pvQty" data-d="-1" style="border:1px solid var(--ln)">−</button><b>${pv.qty}</b><button class="ic" data-act="pvQty" data-d="1" style="border:1px solid var(--ln)">+</button></div>
       ${q.comps.map((c) => `<div class="qrow"><span>${esc(c.label)}</span><span>${money(c.amt)}</span></div>`).join('')}
-      ${q.savings.map(([l, v]) => `<div class="qrow sv"><span>${esc(l)}</span><span>−${money(v)}</span></div>`).join('')}
+      ${q.savings.map(([l, v, nt]) => `<div class="qrow sv"><span>${esc(l)}${nt ? `<small class="qn">${esc(nt)}</small>` : ''}</span><span>−${money(v)}</span></div>`).join('')}
       <div class="qrow tot"><span>Total</span><span>${money(q.total)}</span></div>
       <input value="${esc(pv.code)}" placeholder="Promo Code" data-bind="pv.code" style="margin-top:8px" aria-label="Promo Code">
       <div style="margin-top:12px;height:44px;border-radius:4px;background:#fff;color:#111113;display:grid;place-items:center;font-weight:600">Continue to Payment</div>

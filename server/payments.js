@@ -839,7 +839,8 @@ function receiptHtml({ o, u, co, staff }) {
   const parts = (t) => { const q = (/ × (\d+)$/.exec(t) || [])[1]; const base = q ? t.replace(/ × \d+$/, '') : t; const pm = /^(.*?)\s*\(([^)]+)\)$/.exec(base); const [a, ...b] = (pm ? pm[1] : base).split(' · ');
     return { name: a, sub: [pm ? pm[2].charAt(0).toUpperCase() + pm[2].slice(1) : '', b.join(' · '), q ? q + (/Credits/.test(t) ? '' : ' accounts') : ''].filter(Boolean).join(' · ') }; };
   const item = (l, i) => { const p = parts(String(l.label || '')); return `<tr><td class="it">${icon(l, i)}<span><b>${e(p.name)}</b>${p.sub ? `<small>${e(p.sub)}</small>` : ''}</span></td><td class="am">${m(l.amount)}</td></tr>`; };
-  const off = (l) => `<tr class="off"><td>${e(l.label)}</td><td class="am">${m(l.amount)}</td></tr>`;
+  // a discount's detail (core.priceCart line note, e.g. the bundle held to the total cap) goes small under its label
+  const off = (l) => `<tr class="off"><td>${e(l.label)}${l.note ? `<small>${e(l.note)}</small>` : ''}</td><td class="am">${m(l.amount)}</td></tr>`;
   const sub = pos.reduce((t, l) => t + Number(l.amount), 0);
   const pill = st === 'paid' ? '<span class="pill ok">Paid</span>' : st === 'refunded' ? '<span class="pill rf">Refunded</span>' : '<span class="pill due">Not Paid</span>';
   const lead = st === 'paid' ? `Paid on ${e(when)}${o.pay_method ? ` with ${e(o.pay_method)}` : ''}.` : st === 'refunded' ? `Paid on ${e(when)}, refunded on ${e(longDate(o.refunded_at))}.${o.meta && o.meta.refundTook ? ` With this refund: ${e(o.meta.refundTook)}.` : ''}` : 'This order has not been paid yet. No money was taken.';
@@ -865,7 +866,7 @@ function receiptHtml({ o, u, co, staff }) {
 table{width:calc(100% - 72px);margin:8px 36px 0;border-collapse:collapse}th{font-size:12.5px;font-weight:500;color:#6B7079;text-align:left;padding:14px 0 8px}th:last-child{text-align:right}
 td{padding:14px 0;border-top:1px solid #F0F1F3;vertical-align:middle}td.am{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:500}
 .it{display:flex;align-items:center;gap:14px}.it>svg,.it .ni{flex:none;width:36px;height:36px}.it .ni{border-radius:9px;background:#F1F2F4}.it b{display:block;font-weight:600}.it small{display:block;color:#6B7079;font-size:13px}
-tr.off td{color:#0E7A4F;padding:9px 0;border-top:0}tr.off td:first-child{padding-left:50px}
+tr.off td{color:#0E7A4F;padding:9px 0;border-top:0}.off small{display:block;color:#6B7079;font-size:12px;line-height:16px}tr.off td:first-child{padding-left:50px}
 tr.sum td{color:#3C4047;border-top:1px solid #E3E5E9}tr.tot td{font-size:19px;font-weight:700;border-top:1.5px solid #111316;padding:16px 0}tr.rfd td{color:#4A4F57;border-top:0;padding-top:0}
 .ft{display:grid;grid-template-columns:1.2fr 1fr;gap:20px 32px;margin:26px 36px 0;padding:22px 0 28px;border-top:1px solid #EDEEF1;font-size:13.5px;color:#4A4F57}
 .ft b{display:block;color:#111316;font-weight:600;margin-bottom:4px}.ft a{color:#1569B3}.fine{margin:0;padding:16px 36px 22px;background:#FAFAFB;border-top:1px solid #EDEEF1;font-size:12.5px;color:#6B7079}
