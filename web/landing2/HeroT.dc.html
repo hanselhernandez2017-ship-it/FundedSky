@@ -3314,6 +3314,8 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .nl2-f input:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){border-radius:6px}
 .lp .cp2-info h3:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-weight:600;font-size:22px}
 .lp .cp2-lb{align-self:start}
+/* home: leaderboard card matches the competition card height on desktop (owner, Dec 2) */
+@media (min-width:901px){.lp .cp2-lb{align-self:stretch}}
 .lp .tf-tag:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){padding:4px 10px}
 .lp .fq2-i button:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){padding-left:0;padding-right:0}
 .lp .ht-list li:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){align-items:flex-start}.lp .ht-list svg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){margin-top:4px}
@@ -5063,7 +5065,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <details class="ft2-c"><summary>Trade</summary><div class="ft2-l"><a href="{{ u.plans }}">Pricing</a><sc-if value="{{ fx.packs }}" hint-placeholder-val="{{ true }}"><a href="{{ u.packs }}">Packs</a></sc-if><a href="/rules">Trading Rules</a><sc-if value="{{ fx.comps }}" hint-placeholder-val="{{ true }}"><a href="{{ u.competitions }}">Competitions</a></sc-if><a href="/checkout">Checkout</a></div></details>
 <details class="ft2-c"><summary>Company</summary><div class="ft2-l"><sc-if value="{{ fx.aff }}" hint-placeholder-val="{{ true }}"><a href="{{ u.affiliates }}">Affiliates</a></sc-if><sc-if value="{{ fx.blog }}" hint-placeholder-val="{{ true }}"><a href="{{ u.blog }}">Blog</a></sc-if><a href="/status">Status</a><a href="/login">Log In</a><a href="/signup">Sign Up</a></div></details>
 <details class="ft2-c"><summary>Support</summary><div class="ft2-l"><a href="https://help.fundedsky.com/en/" target="_blank" rel="noopener">Help Center</a><a href="mailto:support@fundedsky.com" onClick="{{ u.chat }}">Live Chat</a><a href="mailto:support@fundedsky.com">Email Us</a></div></details>
-<details class="ft2-c"><summary>Legal</summary><div class="ft2-l"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund-policy">Refunds</a><a href="/risk-disclosure">Risk Disclosure</a><a href="/legal">All Legal Documents</a></div></details>
+<details class="ft2-c"><summary>Legal</summary><div class="ft2-l"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund-policy">Refunds</a><a href="/funded-trader-agreement">Funded Trader Agreement</a><a href="/legal">All Legal Documents</a></div></details>
 <script>(function(){var m=matchMedia("(min-width:761px)"),d=document.querySelectorAll(".ft2-c");function f(){for(var i=0;i<d.length;i++)d[i].open=m.matches}f();m.addEventListener("change",f)})()</script>
 </nav>
 </div>
