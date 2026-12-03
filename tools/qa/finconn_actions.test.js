@@ -27,7 +27,7 @@ const db = require(path.join(__dirname, '..', '..', 'server', 'db.js'));
 const ACT = '/api/intercom/fin/actions/';
 const NAMES = ['resend-receipt', 'password-reset', 'resend-verification', 'identity-link', 'open-ticket', 'two-step-reminder', 'email-notifications'];
 const A = { id: 20294, tid: 'T-30678' }; // qatrader1: happy paths
-let B = null; let D = null; let E = null; // B: a second mock trader (cooldowns, suspended); D: a third one (per-trader rate limit); E: a fourth with a paid order (suppression list)
+let B = null; let D = null; let E = null; let F = null; // B: a second mock trader (cooldowns, suspended); D: a third one (per-trader rate limit); E: a fourth with a paid order (suppression list); F: one with a paid $0 order
 
 function req(method, p, headers, body) {
   return new Promise((ok, no) => {
@@ -50,16 +50,17 @@ test.before(async () => {
     || await db.one("SELECT id, tid FROM users WHERE role='trader' AND status='active' AND email LIKE '%.fundedsky.test' AND id<>$1 ORDER BY id LIMIT 1", [A.id]);
   D = await db.one("SELECT id, tid FROM users WHERE role='trader' AND status='active' AND email LIKE '%.fundedsky.test' AND id NOT IN ($1,$2) ORDER BY id LIMIT 1", [A.id, B.id]);
   E = await db.one("SELECT u.id, u.tid FROM users u WHERE u.role='trader' AND u.status='active' AND u.email LIKE '%.fundedsky.test' AND u.id NOT IN ($1,$2,$3) AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.status='paid' AND o.paid_at IS NOT NULL AND o.provider NOT IN ('none')) ORDER BY u.id LIMIT 1", [A.id, B.id, D.id]);
+  F = await db.one("SELECT u.id, u.tid FROM users u WHERE u.role='trader' AND u.status='active' AND u.id NOT IN ($1,$2,$3,$4) AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.status='paid' AND o.paid_at IS NOT NULL AND o.provider='none') ORDER BY u.id LIMIT 1", [A.id, B.id, D.id, E.id]);
   saved.kv = await db.one("SELECT v FROM kv WHERE k='intercom.fin'");
   saved.acts = await db.one("SELECT v FROM kv WHERE k='intercom.fin.actions'");
   saved.ic = await db.one("SELECT * FROM integrations WHERE id='intercom'");
   saved.fin = await db.one("SELECT v FROM kv WHERE k='store.finance.settings'");
   // the suppression list is the table email_suppressions (it was the kv list store.emails.supp)
   saved.supp = { v: (await db.all('SELECT email AS a, kind AS k, why, src, d, created_at FROM email_suppressions ORDER BY id')) };
-  saved.users = await db.all('SELECT id, status, verified, settings FROM users WHERE id = ANY($1)', [[A.id, B.id, D.id, E.id]]);
+  saved.users = await db.all('SELECT id, status, verified, settings FROM users WHERE id = ANY($1)', [[A.id, B.id, D.id, E.id].concat(F ? [F.id] : [])]);
   saved.maxOut = (await db.one('SELECT COALESCE(max(id),0)::int n FROM outbox')).n;
   saved.maxTicket = (await db.one('SELECT COALESCE(max(id),0)::int n FROM tickets')).n;
-  await clearCounters([A.id, B.id, D.id, E.id]);
+  await clearCounters([A.id, B.id, D.id, E.id].concat(F ? [F.id] : []));
 });
 test.after(async () => {
   const put = (k, row) => (row ? db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2', [k, JSON.stringify(row.v)]) : db.q('DELETE FROM kv WHERE k=$1', [k]));
@@ -158,6 +159,16 @@ test('resend-receipt: own paid order, test mode, cooldown, ownership, other stat
   await db.q('DELETE FROM rate_counts WHERE k=$1', ['fin:rcptu:' + A.id]);
 });
 
+test('resend-receipt: a $0 order has a receipt too, sent again as a copy', async (t) => {
+  if (!F) return t.skip('no trader with a paid $0 order in this database');
+  const o = await db.one("SELECT id, code FROM orders WHERE user_id=$1 AND status='paid' AND provider='none' ORDER BY created_at DESC LIMIT 1", [F.id]);
+  const r = await act('resend-receipt', { user_id: F.tid, order_code: o.code }); assert.equal(r.status, 200, r.text);
+  assert.notEqual(r.json.result, 'free');
+  // locally nothing leaves (no Resend key): the copy is in the outbox and Sky says it did not go out
+  assert.ok(['not_sent', 'test_mode'].includes(r.json.result), r.text);
+  const rows = (await outboxSince(F.id, 'order')).filter((x) => x.body.includes(o.code)); assert.equal(rows.length, 1);
+  assert.match(rows[0].body, /copy of your receipt/i); assert.match(rows[0].body, /\$0\.00/); assert.match(rows[0].body, /No charge/);
+});
 test('resend-receipt: an address on the suppression list is told so, and can ask again', async () => {
   const o = await db.one("SELECT id, code FROM orders WHERE user_id=$1 AND status='paid' AND paid_at IS NOT NULL AND provider NOT IN ('none') ORDER BY created_at DESC LIMIT 1", [E.id]);
   const email = (await db.one('SELECT email FROM users WHERE id=$1', [E.id])).email;

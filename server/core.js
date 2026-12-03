@@ -445,7 +445,7 @@ async function staffFund(actorId, accountId, reason) {
   if (out.order) {
     const f = await fulfilOrder(out.order);
     // the receipt and staff alert never undo or hide that the account opened: a failure there is logged, and the audit row below is still written
-    if (f && !f.already && f.provider !== 'none') { try { await require('./payments').afterPaid(f, f.provider, f.pay_method); } catch (e) { console.error('staffFund afterPaid', out.order, e.message); } }
+    if (f && !f.already) { try { const P = require('./payments'); if (f.provider === 'none') await P.afterFree(f); else await P.afterPaid(f, f.provider, f.pay_method); } catch (e) { console.error('staffFund afterPaid', out.order, e.message); } }
     const kid = await db.one('SELECT id FROM accounts WHERE parent_id=$1', [out.a.id]); if (!kid) bad('The paid activation order did not open the funded account. Nothing changed.');
     await AU(db, 'account.fund', out.a.id, Object.assign(out.meta, { funded: kid.id, orderId: out.order, via: f && !f.already ? 'activation order, fulfilled by this click' : 'activation order, fulfilled by the payment' }));
     return { ok: true, funded: kid.id };

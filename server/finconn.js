@@ -325,7 +325,6 @@ const RUN = {
     const ref = o.code;
     if (o.status === 'refunded') return [200, { ok: false, result: 'refunded', ref, message: 'That order was refunded, so there is no receipt to send again. Its details are in Dashboard > Billing.' }];
     if (o.status !== 'paid' || !o.paid_at) return [200, { ok: false, result: 'not_paid', ref, message: 'That order was not paid, so it has no receipt.' }];
-    if (o.provider === 'none') return [200, { ok: false, result: 'free', ref, message: 'That order was free, so no receipt email goes with it. It is listed in Dashboard > Billing.' }];
     const rcp = ((await db.one("SELECT v FROM kv WHERE k='store.finance.settings'")) || {}).v || {};
     if (rcp.receipts === false) return [200, { ok: false, result: 'off', ref, message: 'Receipt emails are switched off right now. The receipt can be opened from Dashboard > Billing.' }];
     // 5 receipts an hour per trader in all, and each order once every 10 minutes. Each counter is taken first and checked after
