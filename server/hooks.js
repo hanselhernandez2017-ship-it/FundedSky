@@ -8,6 +8,10 @@
 // - once(provider, eventId, fn): each provider event is handled once (table webhook_events). The id is claimed before handling,
 //   marked done after it, and given back if handling fails, so the provider's retry is handled instead of being dropped as a repeat.
 //   A claim more than 10 minutes old that never finished (the server stopped in between) can be taken again.
+//   A repeat of an event already done is answered 200 (busy() is not used); a repeat that arrives while the first delivery is still
+//   being handled gets { busy: true }, answered with busy(): 503 and Retry-After, never a 2xx or 4xx. Providers take a 2xx as delivered
+//   and many take a 4xx as final, so either would lose the event if the first attempt then failed.
+// - busy(res, provider, id): the retryable answer for an event still in progress
 // - refused(): a refused request is logged at most once a minute per provider, so a flood cannot fill webhook_log
 // - log(): ids and event types only, never names, emails or secrets
 const crypto = require('crypto');
@@ -64,17 +68,33 @@ const hmac = (alg, key, data, enc) => crypto.createHmac(alg, key).update(data).d
 function fresh(ts, windowSec) { if (ts == null || !/^\d{1,12}$/.test(String(ts).trim())) return false; const n = Number(ts); return Number.isFinite(n) && Math.abs(Date.now() / 1000 - n) <= windowSec; }
 
 // ---------- each event once ----------
-async function claim(provider, id) { if (!id) return true;
-  return !!(await db.one(`INSERT INTO webhook_events(provider,event_id) VALUES($1,$2) ON CONFLICT (provider, event_id) DO UPDATE SET created_at=now()
-    WHERE NOT webhook_events.done AND webhook_events.created_at < now() - interval '10 minutes' RETURNING id`, [provider, String(id).slice(0, 200)])); }
-async function done(provider, id) { if (id) await db.q('UPDATE webhook_events SET done=true WHERE provider=$1 AND event_id=$2', [provider, String(id).slice(0, 200)]); }
-async function release(provider, id) { if (id) await db.q('DELETE FROM webhook_events WHERE provider=$1 AND event_id=$2', [provider, String(id).slice(0, 200)]).catch((e) => console.error('webhook release', provider, e.message)); }
-// Runs fn once per (provider, id). Returns { repeat: true } for an event already handled; a failure gives the id back and rethrows.
+const STALE = "interval '10 minutes'";
+const key = (id) => String(id).slice(0, 200);
+// 'new': this request handles it; 'done': already handled; 'busy': another request is handling it (or a claim under 10 minutes old
+// whose server stopped). A claim given back between the two statements reads as busy, so the provider simply retries.
+async function claim(provider, id) { if (!id) return 'new';
+  const got = await db.one(`INSERT INTO webhook_events(provider,event_id) VALUES($1,$2) ON CONFLICT (provider, event_id) DO UPDATE SET created_at=now()
+    WHERE NOT webhook_events.done AND webhook_events.created_at < now() - ${STALE} RETURNING id`, [provider, key(id)]);
+  if (got) return 'new';
+  const row = await db.one('SELECT done FROM webhook_events WHERE provider=$1 AND event_id=$2', [provider, key(id)]);
+  return row && row.done ? 'done' : 'busy'; }
+async function done(provider, id) { if (id) await db.q('UPDATE webhook_events SET done=true WHERE provider=$1 AND event_id=$2', [provider, key(id)]); }
+async function release(provider, id) { if (id) await db.q('DELETE FROM webhook_events WHERE provider=$1 AND event_id=$2', [provider, key(id)]).catch((e) => console.error('webhook release', provider, e.message)); }
+// Runs fn once per (provider, id). Returns { repeat: true } for an event already handled, { busy: true } for one being handled right
+// now (answer it with busy()); a failure gives the id back and rethrows.
 async function once(provider, id, fn) {
-  if (!(await claim(provider, id))) return { repeat: true };
+  const c = await claim(provider, id);
+  if (c === 'done') return { repeat: true };
+  if (c === 'busy') return { busy: true };
   let out; try { out = await fn(); } catch (e) { await release(provider, id); throw e; }
-  // handled and committed: a failure to mark it done is only logged (the claim then counts as taken for 10 minutes)
+  // handled and committed: a failure to mark it done is only logged (the claim then counts as in progress for 10 minutes)
   await done(provider, id).catch((e) => console.error('webhook done', provider, e.message)); return { out };
 }
+// The answer for { busy: true }: 503 with Retry-After, so the provider sends it again (a 2xx would count as delivered, a 4xx as final)
+const RETRY_AFTER = 60;
+async function busy(res, provider, id) {
+  await log(provider, 'in progress, retry asked', true, JSON.stringify({ event: String(id || '').slice(0, 60) }));
+  res.set('Retry-After', String(RETRY_AFTER)); return res.status(503).json({ ok: false, retry: true, error: 'This event is still being handled. Send it again later.' });
+}
 
-module.exports = { PROD, MAX_BODY, raw, ipLimit, refused, log, stored, same, hmac, fresh, claim, release, once };
+module.exports = { PROD, MAX_BODY, RETRY_AFTER, raw, ipLimit, refused, log, stored, same, hmac, fresh, claim, release, once, busy };

@@ -42,6 +42,7 @@ async function sumsubHook(req, res) {
   // so Sumsub's retry is handled instead of being dropped as a repeat
   try { r = await H.once('sumsub', dg, () => sumsubHandle(ev, c)); }
   catch (e) { console.error('sumsub hook', type, e && e.message); await H.log('sumsub', type, false, String((e && e.message) || e).slice(0, 200)); return res.status(500).json({ ok: false }); }
+  if (r.busy) return H.busy(res, 'sumsub', dg);
   if (r.repeat) { await H.log('sumsub', 'repeat ignored', true, type); return res.json({ ok: true, ignored: 'repeat' }); }
   const out = r.out || {};
   await H.log('sumsub', type, true, JSON.stringify({ user: String(ev.externalUserId || '').slice(0, 30), applicant: String(ev.applicantId || '').slice(0, 40), applied: out.applied || null, skipped: out.skipped || undefined, from: out.from || undefined }));

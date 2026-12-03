@@ -613,6 +613,7 @@ async function hook(req, res) {
   let ev; try { ev = JSON.parse(body); } catch (e) { res.status(400).end(); return; }
   const kind = String((ev && ev.type) || '').replace('email.', ''); const d = (ev && ev.data) || {};
   const r = await H.once('resend', id, () => resendEvent(ev, kind, d));
+  if (r.busy) return H.busy(res, 'resend', id);
   await H.log('resend', r.repeat ? 'repeat ignored' : ev.type, true, JSON.stringify({ email_id: d.email_id || null, svix: id.slice(0, 60) }));
   res.json({ ok: true });
 }
