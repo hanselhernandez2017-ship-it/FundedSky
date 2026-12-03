@@ -34,12 +34,14 @@ function tplOf(C, key) {
 // warning, a calm grey for an account decision) and the lead sentence. Then one polished object rendered on white for the email's
 // moment (HERO_OF below), up to three big figures in a row (STATS: merge values only, never made up), one quiet grey tile with the
 // detail (a limit bar, steps, the code, the offer, the rows; receipts keep every row), the near-black button, sign-off and footer.
-// Every email belongs to a family; the family picks the object and the tone:
-//   receipts: a receipt slip (with a blue check seal once the thing is done); updates: the blue trader card (a calendar for market
-//   hours, a clock for maintenance); milestones (green): trophy, funded card, payout slip, coin stack, framed certificate;
-//   alerts by level: a blue dial for a heads-up, an amber dial for a warning, a calm hourglass for a decision (no figures);
-//   security: a smaller padlock, no figures; offers: a pearl gift card (the percent stays live text, never in the image);
-//   competitions: a medal (gold only for 1st, silver 2nd, bronze 3rd, plain otherwise); staff-written messages: no object.
+// Every email belongs to a family; the family picks the tone and the default object, and HERO_OF picks the object by topic first:
+//   receipts: a receipt slip (with a blue check seal once the thing is done); updates: each one by topic in HERO_OF (support chat
+//   bubbles, the identity card, the trader card for an account, a calendar for market hours, ...); milestones (green): trophy,
+//   funded card, payout slip, coin stack, framed certificate; alerts by level: a blue dial for a heads-up, an amber dial for a
+//   warning, a calm hourglass for a decision (no figures), unless the topic has its own object (a review, the identity check);
+//   security: a smaller padlock, no figures; offers: a pearl gift card when there is an offer (the percent stays live text, never
+//   in the image), else by topic (the trader card, the newspaper); competitions: a medal (gold only for 1st, silver 2nd, bronze
+//   3rd, plain otherwise); staff-written messages: no object. Anything not covered gets the sealed envelope, never an unrelated object.
 // The objects (web/runtime/mail/h, drawn by tools/mail/hart.py, served from /static/mail/h/) carry no numbers and sit in a white
 // cell; blocked, the cell shows a light tint with the alt text and the email reads the same. Inline-styled tables, 600px wide;
 // Outlook (Word) gets a fixed 600px ghost table.
@@ -94,8 +96,22 @@ const STATS = {
   abandon1: [['{pct}', 'Off With Your Code'], ['{hours}', 'Hours to Use It']], abandon2: [['{pct}', 'Off With Your Code']], resetoffer: [['{price}', 'To Start Again']],
   compwin: [['{place}', '{competition}']]
 };
-// The object per email (web/runtime/mail/h/<name>.jpg, 1200px wide for the 600px slot). None carries a number.
-const HERO_OF = { holiday: 'calendar', maint: 'clock', passed: 'trophy', funded: 'card-funded', paysent: 'payslip', paycert: 'payslip', certificate: 'certificate', eligible: 'coins', brief: 'card', product: 'card', reviewask: 'card' };
+// The object per email (web/runtime/mail/h/<name>.jpg, 1200px wide for the 600px slot). None carries a number. Each object stands for
+// one topic, so an email never shows something unrelated (docs/plans/email-art-audit.md):
+//   card: a trading account (ready, reinstated, choosing or resetting one); chat: support tickets; envelope: a message from the team;
+//   key: getting in (welcome, unlocked); idcard: the identity check; clipboard: paperwork to read, fill in or sign; target: the profit
+//   target; screen: the trading platforms; link: the affiliate program; newspaper: briefs and news; magnifier: something under review;
+//   rating: asking for a review; calendar, clock: market hours, maintenance.
+// Every email that is not a receipt, a security email, an alert, an offer or a competition is listed here; tools/qa/mail_hero.test.js
+// fails when one is not.
+const HERO_OF = {
+  welcome: 'key', ready: 'card', firstday: 'clipboard', halfway: 'target', target: 'target', inactive1: 'hourglass', agreement: 'clipboard',
+  kyc: 'idcard', kycmore: 'idcard', kycok: 'idcard-ok', kycno: 'idcard', holiday: 'calendar', news: 'calendar', platswitch: 'screen', outage: 'screen', maint: 'clock',
+  ticket: 'chat', reply: 'chat', closed: 'chat', notice: 'envelope', appeal: 'hourglass', appealdec: 'envelope', unlocked: 'key', suspended: 'padlock', reinstated: 'card',
+  review: 'magnifier', payhold: 'magnifier', paydeny: 'receipt-plain', risesetup: 'clipboard', taxform: 'clipboard', affpaid: 'payslip',
+  affapplied: 'link', affok: 'link', passed: 'trophy', funded: 'card-funded', paysent: 'payslip', paycert: 'certificate', certificate: 'certificate', eligible: 'coins',
+  firstbuy: 'card', resetoffer: 'card', winback: 'target', brief: 'newspaper', product: 'newspaper', reviewask: 'rating'
+};
 // receipts for something done (the slip gets the blue check seal); the rest (a fee to pay, a card that failed) show the plain slip
 const RECEIPT_DONE = new Set(['order', 'refund', 'resetdone', 'renewok', 'payreq', 'payok', 'commission', 'affstatement', 'affpaid', 'subcancel']);
 // Competition medals by place: gold only ever for 1st, silver 2nd, bronze 3rd; 4th and lower (or no place) a plain medal
@@ -107,11 +123,15 @@ function heroOf(e, fam, vars) {
   if (fam === 'security' || e.ic === 'security') return 'padlock';
   if (fam === 'receipts') return RECEIPT_DONE.has(e.id) && !e.al ? 'receipt' : 'receipt-plain';
   if (fam === 'alerts') return { info: 'dial-blue', warn: 'dial-amber', closed: 'hourglass' }[levelOf(e)];
-  if (fam === 'offers') return e.id === 'campaign' && !String(vars.pct || '').trim() && !e.ob ? 'card' : 'gift';
+  // the gift card only with an offer: a campaign with a promo or an offer block, any other marketing email whose template carries a
+  // code or a percent; marketing that is only news (a campaign without a promo, an email added on the board) shows the newspaper
+  if (fam === 'offers') return (e.id === 'campaign' ? String(vars.pct || '').trim() || e.ob : /\{(pct|code)\}/.test(JSON.stringify(e))) ? 'gift' : 'newspaper';
   if (fam === 'competitions') return 'medal';
-  return 'card';
+  // anything else (an email added on the board, a new template not yet in HERO_OF): the sealed envelope, which fits any message
+  return 'envelope';
 }
-const HERO_ALT = { receipt: 'A paper receipt with a blue check seal', 'receipt-plain': 'A paper receipt', card: 'A blue FundedSky trader card', 'card-funded': 'A blue FundedSky trader card marked Funded', calendar: 'A desk calendar with one day marked', clock: 'A silver desk clock', trophy: 'A gold trophy', payslip: 'A payout slip with a green sent seal', coins: 'Stacks of silver coins', certificate: 'A framed certificate', 'dial-amber': 'A gauge with its needle in the amber zone', 'dial-blue': 'A blue gauge', hourglass: 'A glass hourglass', padlock: 'A blue padlock', gift: 'A pearl gift card with a blue ribbon', 'medal-gold': 'A gold medal', 'medal-silver': 'A silver medal', 'medal-bronze': 'A bronze medal', medal: 'A medal' };
+const HERO_ALT = { receipt: 'A paper receipt with a blue check seal', 'receipt-plain': 'A paper receipt', card: 'A blue FundedSky trader card', 'card-funded': 'A blue FundedSky trader card marked Funded', calendar: 'A desk calendar with one day marked', clock: 'A silver desk clock', trophy: 'A gold trophy', payslip: 'A payout slip with a green sent seal', coins: 'Stacks of silver coins', certificate: 'A framed certificate', 'dial-amber': 'A gauge with its needle in the amber zone', 'dial-blue': 'A blue gauge', hourglass: 'A glass hourglass', padlock: 'A blue padlock', gift: 'A pearl gift card with a blue ribbon', 'medal-gold': 'A gold medal', 'medal-silver': 'A silver medal', 'medal-bronze': 'A bronze medal', medal: 'A medal',
+  chat: 'Two chat bubbles, one from the FundedSky team', envelope: 'A sealed FundedSky envelope', key: 'A key with a blue bow and a FundedSky tag', idcard: 'An identity card', 'idcard-ok': 'An identity card with a blue check seal', clipboard: 'A clipboard with a checklist and a pen', target: 'A target with a dart in the middle', screen: 'A trading screen with a candle chart', link: 'Two linked chain links', newspaper: 'A folded FundedSky newspaper', magnifier: 'A magnifying glass over a page', rating: 'A review card with five blue stars' };
 // shown height at 600 wide (the padlock is the smaller security object)
 const HERO_H = { padlock: 240 };
 // System fonts only (no font links)
@@ -169,8 +189,9 @@ function render(e, vars, brand) {
   // staff-written messages (plainHtml): the headline and their text, no object or figures
   const staff = !!e.left; const plainHead = fam === 'security' || e.ic === 'security';
   // a heading's merge values in Title Case like the heading around them ("in 3 days" becomes "in 3 Days"); a name stays as typed, and
-  // headings staff write (campaigns, staff messages) stay exactly as written
-  const fh = e.ld || e.left ? f : (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (vars[k] == null ? '' : (k === 'first_name' || k === 'title' || k === 'competition' || k === 'name') ? vars[k] : String(vars[k]).replace(/(^|[\s(\-])([a-z])(\w*)/g, (x, p, c, r) => (/^(a|an|and|of|the|to|in|on|for|or|at|by)$/.test(c + r) ? x : p + c.toUpperCase() + r))));
+  // headings staff write (campaigns, staff messages) stay exactly as written. A value glued to the end of a word (the plural "s" of
+  // "Day{days_s}") is left as it is, so the heading reads "2 More Days", not "2 More DayS".
+  const fh = e.ld || e.left ? f : (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k, at, all) => (vars[k] == null ? '' : (k === 'first_name' || k === 'title' || k === 'competition' || k === 'name' || /\w/.test(all[at - 1] || '')) ? vars[k] : String(vars[k]).replace(/(^|[\s(\-])([a-z])(\w*)/g, (x, p, c, r) => (/^(a|an|and|of|the|to|in|on|for|or|at|by)$/.test(c + r) ? x : p + c.toUpperCase() + r))));
   const h = fh(e.h).trim(); const a = fh(e.a).trim(); const tag = f(e.e).trim();
   const rows = (e.r || []).map(([k, v]) => [f(k), f(v).trim()]).filter(([, v]) => v);
   const creds = rows.some(([k]) => /^(username|password|server|login)$/i.test(k));
@@ -553,4 +574,4 @@ async function hook(req, res) {
   }
   res.json({ ok: true });
 }
-module.exports = { retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
+module.exports = { heroOf, toneOf, HERO_OF, HERO_ALT, FAMILY_OF, retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };

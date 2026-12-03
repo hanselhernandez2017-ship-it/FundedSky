@@ -3,10 +3,11 @@ Each is a rendered object on white, drawn as SVG and shot in Chromium at 2x: 120
 Shapes follow the round 5 H · Launch design the owner picked (drawn for a 552px slot), widened to 600.
 No number is drawn into any image: amounts, percents and places are live HTML text in the email (the medals carry a star, the dials
 no reading, the gift card no percent). Gold only on the trophy and the 1st place medal.
-Usage: python3 tools/mail/hart.py"""
+Usage: python3 tools/mail/hart.py [name ...]   (no names: every object)"""
 import io
 import math
 import os
+import sys
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
@@ -39,6 +40,10 @@ DEFS = '''<defs>
 <linearGradient id="coinEdge" x1="0" x2="1"><stop offset="0" stop-color="#8C939D"/><stop offset=".3" stop-color="#E9EDF2"/><stop offset=".55" stop-color="#C3CAD3"/><stop offset="1" stop-color="#7E8691"/></linearGradient>
 <linearGradient id="green" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0A7449"/><stop offset="1" stop-color="#19A56B"/></linearGradient>
 <linearGradient id="frame" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2B2E34"/><stop offset=".5" stop-color="#101216"/><stop offset="1" stop-color="#3A3E46"/></linearGradient>
+<linearGradient id="screenG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16181D"/><stop offset="1" stop-color="#0B0C0F"/></linearGradient>
+<linearGradient id="flap" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F6F8FB"/><stop offset="1" stop-color="#E3E8EF"/></linearGradient>
+<linearGradient id="chainS" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F4F6F9"/><stop offset=".5" stop-color="#C3CAD3"/><stop offset="1" stop-color="#8C939D"/></linearGradient>
+<linearGradient id="starB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7CC4FF"/><stop offset="1" stop-color="#1C84DE"/></linearGradient>
 </defs>'''
 
 
@@ -294,6 +299,190 @@ def clock():
         f'<path d="M{cx - 80},{cy - 60} A{r - 4},{r - 4} 0 0 1 {cx - 10},{cy - r + 5}" fill="none" stroke="#FFFFFF" stroke-opacity=".9" stroke-width="3" stroke-linecap="round"/>', 120)
 
 
+LINES = lambda x, y, ws, gap=16, h=7, c='#D5DAE1': ''.join(f'<rect x="{x}" y="{y + i * gap}" width="{w}" height="{h}" rx="{h / 2}" fill="{c}"/>' for i, w in enumerate(ws))
+
+
+def chat():
+    """Support: two speech bubbles, the team's white one (with the logo and its reply as grey lines) and the trader's blue one
+    (typing dots). Tickets opened, replied to and closed."""
+    back = ('<g filter="url(#drop)" transform="rotate(-3 240 120)">'
+            '<path d="M150,52 H330 a24,24 0 0 1 24,24 V150 a24,24 0 0 1 -24,24 H196 L164,202 L170,174 H150 a24,24 0 0 1 -24,-24 V76 a24,24 0 0 1 24,-24 Z" fill="url(#paper)" stroke="#E1E4E9"/>'
+            f'{logo(150, 88, 12)}{LINES(150, 108, [170, 140, 96], 18)}</g>')
+    front = ('<g filter="url(#drop)" transform="rotate(4 330 210)">'
+             '<path d="M268,150 H410 a24,24 0 0 1 24,24 V236 a24,24 0 0 1 -24,24 H404 L410,286 L378,260 H268 a24,24 0 0 1 -24,-24 V174 a24,24 0 0 1 24,-24 Z" fill="url(#blueCard)"/>'
+             '<path d="M268,150 H410 a24,24 0 0 1 24,24 V236 a24,24 0 0 1 -24,24 H404 L410,286 L378,260 H268 a24,24 0 0 1 -24,-24 V174 a24,24 0 0 1 24,-24 Z" fill="url(#gloss)"/>'
+             '<circle cx="306" cy="205" r="9" fill="#FFFFFF"/><circle cx="339" cy="205" r="9" fill="#FFFFFF" fill-opacity=".8"/><circle cx="372" cy="205" r="9" fill="#FFFFFF" fill-opacity=".6"/></g>')
+    return stage(back + front, 150)
+
+
+def envelope():
+    """A sealed envelope with a blue seal: a message from the team, and the topic-neutral object for any email without its own."""
+    fs = '<text x="0" y="6" text-anchor="middle" font-family="' + FONT + '" font-size="17" font-weight="800" letter-spacing="-0.5" fill="#FFFFFF">FS</text>'
+    return stage(
+        '<g transform="rotate(-5 276 168)" filter="url(#drop)">'
+        '<rect x="136" y="80" width="280" height="176" rx="14" fill="url(#paper)" stroke="#E1E4E9"/>'
+        '<path d="M140,250 L262,170 M412,250 L290,170" stroke="#DCE1E8" stroke-width="2" stroke-linecap="round"/>'
+        '<path d="M138,90 a12,12 0 0 1 10,-10 H404 a12,12 0 0 1 10,10 L292,182 a24,24 0 0 1 -32,0 Z" fill="url(#flap)" stroke="#D5DAE1"/>'
+        f'{logo(156, 236, 11, "#5E636C")}'
+        f'{seal(276, 172, "#1C84DE", fs)}</g>', 140)
+
+
+def idcard(ok=False):
+    """An identity card: a photo panel with a plain silhouette (no real person), grey lines for the details, no numbers.
+    ok: a blue check seal once the identity is verified."""
+    x, y, w, h = 136, 78, 300, 190
+    face = (f'<rect x="{x + 22}" y="{y + 62}" width="84" height="100" rx="10" fill="#DCEBFA"/>'
+            f'<circle cx="{x + 64}" cy="{y + 100}" r="19" fill="#7CC4FF"/>'
+            f'<path d="M{x + 30},{y + 162} C{x + 32},{y + 132} {x + 46},{y + 124} {x + 64},{y + 124} C{x + 82},{y + 124} {x + 96},{y + 132} {x + 98},{y + 162} Z" fill="#7CC4FF"/>')
+    front = (f'<g transform="rotate(-6 286 173)" filter="url(#drop)">'
+             f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="18" fill="url(#pearl)" stroke="#FFFFFF"/>'
+             f'<path d="M{x},{y + 18} a18,18 0 0 1 18,-18 H{x + w - 18} a18,18 0 0 1 18,18 V{y + 44} H{x} Z" fill="url(#blueCard)"/>'
+             f'{logo(x + 22, y + 29, 12, "#FFFFFF")}'
+             f'{face}<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="18" fill="url(#gloss)"/>'
+             f'{LINES(x + 124, y + 74, [120, 90, 136, 70], 20, 8, "#C9D5E3")}'
+             f'<rect x="{x + 124}" y="{y + 156}" width="150" height="6" rx="3" fill="#DCE5EF"/>'
+             f'{seal(x + w - 18, y + h - 14, "#1C84DE", CHECK) if ok else ""}</g>')
+    back = '<g transform="rotate(5 300 170)" opacity=".95"><rect x="160" y="76" width="300" height="190" rx="18" fill="#DCEBFA"/></g>'
+    return stage(back + front, 150)
+
+
+def clipboard():
+    """Paperwork: a clipboard with a checklist (two rows ticked), a signature line and a pen. Agreements, forms, the rules to read."""
+    row = lambda i, done: (f'<rect x="220" y="{122 + i * 34}" width="18" height="18" rx="5" fill="{"#1C84DE" if done else "#FFFFFF"}" stroke="{"#1C84DE" if done else "#B7C2CF"}" stroke-width="2"/>'
+                           + (f'<path d="M224,{131 + i * 34} l4,4 l7,-8" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>' if done else '')
+                           + f'<rect x="248" y="{127 + i * 34}" width="{[86, 70, 94][i]}" height="8" rx="4" fill="#D5DAE1"/>')
+    board = ('<g transform="rotate(-4 276 170)" filter="url(#drop)">'
+             '<rect x="196" y="40" width="168" height="250" rx="14" fill="url(#blueCard)"/><rect x="196" y="40" width="168" height="250" rx="14" fill="url(#gloss)"/>'
+             '<rect x="208" y="62" width="144" height="216" rx="4" fill="url(#paper)"/>'
+             f'{logo(220, 102, 10)}'
+             + row(0, True) + row(1, True) + row(2, False) +
+             '<path d="M222,256 c8,-12 14,-12 16,-4 c2,8 8,6 13,-3 c5,-9 11,-8 11,1 c0,6 6,6 12,0" fill="none" stroke="#5E636C" stroke-width="2" stroke-linecap="round"/>'
+             '<rect x="220" y="264" width="120" height="1.5" fill="#C3C9D2"/>'
+             '<rect x="246" y="28" width="68" height="28" rx="8" fill="url(#silver)" stroke="#9AA2AD"/><circle cx="280" cy="36" r="5" fill="#FFFFFF" stroke="#9AA2AD"/></g>')
+    pen = ('<g transform="rotate(32 392 196)" filter="url(#dropS)">'
+           '<rect x="382" y="96" width="18" height="170" rx="9" fill="url(#frame)"/><rect x="382" y="96" width="18" height="34" rx="9" fill="url(#silver)"/>'
+           '<path d="M382,262 h18 l-9,26 z" fill="url(#silver)"/><path d="M389,280 h4 l-2,8 z" fill="#101216"/>'
+           '<rect x="397" y="104" width="4" height="56" rx="2" fill="#C3CAD3"/></g>')
+    return stage(board + pen, 130)
+
+
+def target():
+    """A target with a dart in the middle: the profit target, and another shot at it."""
+    cx, cy = 266, 166
+    rings = ''.join(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{c}"/>' for r, c in [(118, 'url(#silver)'), (108, '#FFFFFF'), (90, '#1C84DE'), (72, '#FFFFFF'), (54, '#7CC4FF'), (36, '#FFFFFF'), (18, '#1565AD')])
+    dart = ('<g filter="url(#dropS)">'
+            f'<line x1="{cx + 4}" y1="{cy - 4}" x2="{cx + 112}" y2="{cy - 112}" stroke="#101216" stroke-width="7" stroke-linecap="round"/>'
+            f'<path d="M{cx + 100},{cy - 100} l30,-6 l-12,18 z M{cx + 100},{cy - 100} l6,-30 l12,18 z" fill="#7CC4FF" stroke="#1C84DE" stroke-width="1.5" stroke-linejoin="round"/>'
+            f'<path d="M{cx + 112},{cy - 112} l24,-4 l-10,14 z M{cx + 112},{cy - 112} l4,-24 l10,14 z" fill="#1C84DE"/>'
+            f'<circle cx="{cx + 4}" cy="{cy - 4}" r="5" fill="url(#silver)"/></g>')
+    return stage(f'<g filter="url(#drop)">{rings}</g>'
+                 f'<path d="M{cx - 92},{cy - 50} A106,106 0 0 1 {cx - 30},{cy - 104}" fill="none" stroke="#FFFFFF" stroke-opacity=".9" stroke-width="3" stroke-linecap="round"/>' + dart, 130)
+
+
+def screen():
+    """A trading screen on a stand, with a candle chart and no numbers: the trading platforms (a move, an incident)."""
+    candles = ''; mids = []
+    for i, (o, c, hi, lo) in enumerate([(70, 58, 52, 76), (58, 64, 50, 70), (64, 48, 44, 68), (48, 40, 34, 52), (40, 50, 36, 56), (50, 34, 28, 54), (34, 26, 20, 38), (26, 32, 22, 40), (32, 18, 14, 36)]):
+        x = 164 + i * 27; up = c < o; col = '#5FD39B' if up else '#F2777F'; y0 = 112
+        candles += (f'<line x1="{x + 6}" y1="{y0 + hi * 1.4:.0f}" x2="{x + 6}" y2="{y0 + lo * 1.4:.0f}" stroke="{col}" stroke-width="2"/>'
+                    f'<rect x="{x}" y="{y0 + min(o, c) * 1.4:.0f}" width="12" height="{max(3, abs(o - c) * 1.4):.0f}" rx="2" fill="{col}"/>')
+        mids.append((x + 6, y0 + (o + c) / 2 * 1.4 + 22))
+    line = 'M' + ' L'.join(f'{x},{y:.0f}' for x, y in mids)
+    return stage(
+        '<path d="M262,252 h28 l8,30 h-44 z" fill="url(#silver)"/><rect x="216" y="278" width="120" height="12" rx="6" fill="url(#marble)" stroke="#D5DAE1"/>'
+        '<g filter="url(#drop)"><rect x="126" y="48" width="300" height="208" rx="16" fill="url(#frame)"/>'
+        '<rect x="138" y="60" width="276" height="184" rx="6" fill="url(#screenG)"/>'
+        '<rect x="138" y="60" width="276" height="22" rx="6" fill="#1C1E24"/><circle cx="152" cy="71" r="3.5" fill="#3A3E46"/><circle cx="164" cy="71" r="3.5" fill="#3A3E46"/><circle cx="176" cy="71" r="3.5" fill="#3A3E46"/>'
+        f'{logo(388, 75, 8, "#D4CFCD", cx=376)}'
+        + ''.join(f'<line x1="150" y1="{112 + k * 34}" x2="402" y2="{112 + k * 34}" stroke="#26262A" stroke-width="1"/>' for k in range(4)) +
+        f'<path d="{line}" fill="none" stroke="#7CC4FF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity=".9"/>{candles}'
+        '<rect x="126" y="48" width="300" height="208" rx="16" fill="url(#gloss)" opacity=".5"/></g>', 120)
+
+
+def link():
+    """Two linked chain links, one blue and one silver: the affiliate link that ties a partner's audience to FundedSky."""
+    # each link is a stadium 170 x 84; the blue one's right end runs through the silver one's left end, the two ends crossing at
+    # (0, -30) and (0, 30). Both are drawn, then the blue one again only around the upper crossing, so it passes over the silver
+    # link there and under it at the lower crossing.
+    a = '<rect x="-158" y="-42" width="170" height="84" rx="42" fill="none" stroke-width="17"/>'
+    b = '<rect x="-12" y="-42" width="170" height="84" rx="42" fill="none" stroke-width="17"/>'
+    hi = lambda x0, x1: f'<path d="M{x0},-42 H{x1}" fill="none" stroke="#FFFFFF" stroke-opacity=".7" stroke-width="4" stroke-linecap="round"/>'
+    return stage(
+        '<defs><clipPath id="xover"><circle cx="0" cy="-31" r="15"/></clipPath>'
+        '<filter id="dropL" x="-40%" y="-120%" width="180%" height="340%"><feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#0B2540" flood-opacity=".16"/></filter></defs>'
+        '<g transform="translate(276 160) rotate(-22)" filter="url(#dropL)">'
+        f'<g stroke="url(#blueCard)">{a}</g>{hi(-110, -40)}<g stroke="url(#chainS)">{b}</g>{hi(40, 110)}'
+        f'<g clip-path="url(#xover)" stroke="url(#blueCard)">{a}</g></g>', 150)
+
+
+def newspaper():
+    """A folded newspaper with the logo on the masthead, a headline bar, columns and a small chart: briefs, news and product updates."""
+    col = lambda x, y, n: LINES(x, y, [92 - (i % 3) * 10 for i in range(n)], 13, 6, '#D5DAE1')
+    front = ('<g transform="rotate(-6 276 166)" filter="url(#drop)">'
+             '<rect x="146" y="48" width="236" height="246" rx="6" fill="url(#paper)" stroke="#E1E4E9"/>'
+             f'{logo(264, 86, 14, cx=264)}'
+             '<rect x="164" y="98" width="200" height="2" fill="#101216"/><rect x="164" y="104" width="200" height="1" fill="#101216"/>'
+             '<rect x="164" y="118" width="176" height="14" rx="4" fill="#101216"/><rect x="164" y="140" width="124" height="14" rx="4" fill="#101216"/>'
+             '<rect x="164" y="166" width="96" height="62" rx="4" fill="#DCEBFA"/>'
+             '<path d="M170,216 L190,200 L206,208 L226,184 L254,176" fill="none" stroke="#1C84DE" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'
+             f'{col(272, 168, 5)}{col(164, 240, 3)}{col(272, 240, 3)}</g>')
+    back = '<g transform="rotate(4 300 170)"><rect x="176" y="56" width="236" height="240" rx="6" fill="#EEF1F5" stroke="#E1E4E9"/></g>'
+    return stage(back + front, 140)
+
+
+def key():
+    """A key with a blue bow on a ring, with a FundedSky tag: you're in (a new account, an account unlocked)."""
+    teeth = 'M346,158 h86 v12 h-10 v14 h-10 v-14 h-8 v20 h-10 v-20 h-8 v10 h-10 v-10 h-30 z'
+    tag = ('<g transform="rotate(10 190 236)" filter="url(#dropS)">'
+           '<path d="M132,212 h128 a10,10 0 0 1 10,10 v32 a10,10 0 0 1 -10,10 h-128 l-18,-26 z" fill="url(#paper)" stroke="#D5DAE1"/>'
+           '<circle cx="132" cy="238" r="5" fill="#FFFFFF" stroke="#B7C2CF" stroke-width="2"/>'
+           f'{logo(204, 243, 10, cx=204)}</g>')
+    return stage(
+        '<path d="M214,136 C188,116 156,124 146,150 C138,172 136,210 132,236" fill="none" stroke="url(#silver)" stroke-width="6" stroke-linecap="round"/>'
+        + tag +
+        '<g transform="rotate(-16 300 160)" filter="url(#drop)">'
+        '<rect x="300" y="150" width="140" height="20" rx="6" fill="url(#silver)" stroke="#9AA2AD"/>'
+        f'<path d="{teeth}" fill="url(#silver)" stroke="#9AA2AD"/>'
+        '<rect x="306" y="157" width="128" height="4" rx="2" fill="#AEB5BF"/>'
+        '<circle cx="262" cy="160" r="58" fill="url(#blueCard)"/><circle cx="262" cy="160" r="58" fill="url(#gloss)"/>'
+        '<circle cx="262" cy="160" r="42" fill="none" stroke="#FFFFFF" stroke-opacity=".3" stroke-width="2"/>'
+        '<circle cx="262" cy="160" r="28" fill="none" stroke="#FFFFFF" stroke-opacity=".2" stroke-width="2"/>'
+        '<circle cx="230" cy="150" r="13" fill="#FFFFFF"/></g>'
+        '<path d="M214,136 C222,142 226,150 224,158" fill="none" stroke="url(#silver)" stroke-width="6" stroke-linecap="round"/>', 150)
+
+
+def magnifier():
+    """A magnifying glass over a page of trades: something is being looked at more closely (trades under review, a payout on hold)."""
+    page = ('<g transform="rotate(-5 250 168)" filter="url(#drop)">'
+            '<rect x="150" y="44" width="200" height="248" rx="8" fill="url(#paper)" stroke="#E1E4E9"/>'
+            f'{logo(170, 78, 10)}<rect x="170" y="92" width="160" height="1.5" fill="#E1E4E9"/>'
+            + ''.join(f'<rect x="170" y="{108 + i * 20}" width="{[56, 44, 60, 50, 40, 58, 46, 52][i]}" height="7" rx="3.5" fill="#D5DAE1"/>'
+                      f'<rect x="{330 - [30, 38, 26, 34, 40, 28, 36, 30][i]}" y="{108 + i * 20}" width="{[30, 38, 26, 34, 40, 28, 36, 30][i]}" height="7" rx="3.5" fill="#C3C9D2"/>' for i in range(8))
+            + '</g>')
+    cx, cy, r = 318, 150, 64
+    glass = ('<g filter="url(#drop)">'
+             f'<line x1="{cx + 46}" y1="{cy + 46}" x2="{cx + 108}" y2="{cy + 108}" stroke="url(#frame)" stroke-width="22" stroke-linecap="round"/>'
+             f'<line x1="{cx + 40}" y1="{cy + 40}" x2="{cx + 58}" y2="{cy + 58}" stroke="url(#silver)" stroke-width="16"/>'
+             f'<circle cx="{cx}" cy="{cy}" r="{r + 10}" fill="url(#silver)"/><circle cx="{cx}" cy="{cy}" r="{r}" fill="#F4F9FF"/>'
+             f'<rect x="{cx - 44}" y="{cy - 18}" width="70" height="12" rx="6" fill="#C3C9D2"/><rect x="{cx - 44}" y="{cy + 8}" width="88" height="12" rx="6" fill="#1C84DE" fill-opacity=".85"/>'
+             f'<rect x="{cx - 44}" y="{cy + 34}" width="56" height="12" rx="6" fill="#D5DAE1"/>'
+             f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="url(#glass)" opacity=".45"/>'
+             f'<path d="M{cx - 44},{cy - 30} A{r - 10},{r - 10} 0 0 1 {cx - 4},{cy - 52}" fill="none" stroke="#FFFFFF" stroke-opacity=".95" stroke-width="5" stroke-linecap="round"/></g>')
+    return stage(page + glass, 140)
+
+
+def rating():
+    """A review card with five blue stars and no score: asking a trader for a review (never a rating we made up)."""
+    star = lambda x, s: f'<g transform="translate({x} 176) scale({s})"><path d="{STAR}" fill="url(#starB)" stroke="#1565AD" stroke-width="1.2" stroke-linejoin="round"/></g>'
+    return stage(
+        '<g transform="rotate(-5 276 166)" filter="url(#drop)">'
+        '<path d="M144,74 H408 a20,20 0 0 1 20,20 V226 a20,20 0 0 1 -20,20 H232 L196,278 L202,246 H144 a20,20 0 0 1 -20,-20 V94 a20,20 0 0 1 20,-20 Z" fill="url(#pearl)" stroke="#FFFFFF"/>'
+        '<path d="M144,74 H408 a20,20 0 0 1 20,20 V226 a20,20 0 0 1 -20,20 H232 L196,278 L202,246 H144 a20,20 0 0 1 -20,-20 V94 a20,20 0 0 1 20,-20 Z" fill="url(#gloss)"/>'
+        f'{logo(148, 110, 12)}'
+        + ''.join(star(170 + i * 53, 0.78) for i in range(5)) +
+        f'{LINES(148, 214, [150, 100], 14, 7, "#C9DDF2")}</g>', 150)
+
+
 ART = {
     'receipt': lambda: receipt(True), 'receipt-plain': lambda: receipt(False),
     'card': cards, 'card-funded': lambda: cards('Funded'), 'calendar': calendar, 'clock': clock,
@@ -301,6 +490,8 @@ ART = {
     'dial-amber': lambda: dial('warn'), 'dial-blue': lambda: dial('info'), 'hourglass': hourglass,
     'padlock': padlock, 'gift': gift,
     'medal-gold': lambda: medal('gold'), 'medal-silver': lambda: medal('silver'), 'medal-bronze': lambda: medal('bronze'), 'medal': lambda: medal('plain'),
+    'chat': chat, 'envelope': envelope, 'idcard': idcard, 'idcard-ok': lambda: idcard(True), 'clipboard': clipboard, 'target': target,
+    'screen': screen, 'link': link, 'newspaper': newspaper, 'key': key, 'magnifier': magnifier, 'rating': rating,
 }
 
 
@@ -314,12 +505,17 @@ def save(png, path):
     return im.size
 
 
-def main():
+def main(names):
+    """names: only these objects (python3 tools/mail/hart.py chat envelope), else all of them"""
+    bad = [n for n in names if n not in ART]
+    assert not bad, f'unknown object: {bad}'
     os.makedirs(OUT, exist_ok=True)
     with sync_playwright() as p:
         b = p.chromium.launch()
         pg = b.new_page(device_scale_factor=2)
         for name, fn in ART.items():
+            if names and name not in names:
+                continue
             svg = fn()
             h = HS if name == 'padlock' else H
             pg.set_viewport_size({'width': W, 'height': h})
@@ -334,4 +530,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    main(sys.argv[1:])

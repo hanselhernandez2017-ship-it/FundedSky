@@ -4,3 +4,4 @@ web/dist/
 *.log
 tools/dev/test-sessions.local.md
 __pycache__/
+docs/plans/email-art/
