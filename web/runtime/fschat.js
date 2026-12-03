@@ -11,8 +11,8 @@
   if (window.FSCHAT) return;
   var C = null, btn = null, note = null, booted = false, opening = false, shown = false, jwtAt = 0, failed = false;
   var MARK = 'fs_ic_uid';
-  // a round chat bubble in the brand blue with Intercom's message icon in black (owner's choice, Dec 2); Intercom itself still loads only on click
-  var css = '.fschat{position:fixed;right:20px;bottom:20px;z-index:1800;display:flex;align-items:center;justify-content:center;width:56px;height:56px;padding:0;margin:0;border:0;border-radius:50%;background:#7CC4FF;color:#08080A;--fsb:#7CC4FF;cursor:pointer;box-shadow:0 10px 28px -10px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.06);transition:transform .15s ease,opacity .15s ease}'
+  // a round chat bubble in the brand blue with Intercom's default message icon in white (owner's choice, Dec 2); Intercom itself still loads only on click
+  var css = '.fschat{position:fixed;right:20px;bottom:20px;z-index:1800;display:flex;align-items:center;justify-content:center;width:56px;height:56px;padding:0;margin:0;border:0;border-radius:50%;background:#7CC4FF;color:#fff;--fsb:#7CC4FF;cursor:pointer;box-shadow:0 10px 28px -10px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.06);transition:transform .15s ease,opacity .15s ease}'
     + 'html[data-theme=light] .fschat{background:#1C84DE;--fsb:#1C84DE;box-shadow:0 10px 24px -12px rgba(16,18,22,.45)}'
     + '.fschat:hover{transform:scale(1.06)}.fschat:active{transform:scale(1)}'
     + '.fschat:focus-visible{outline:2px solid #7CC4FF;outline-offset:3px}html[data-theme=light] .fschat:focus-visible{outline-color:#1C84DE}'
