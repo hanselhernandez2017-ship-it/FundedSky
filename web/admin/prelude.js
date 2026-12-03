@@ -255,6 +255,24 @@
     platforms: ['proBlock', 'autoCreate', 'autoReset', 'closeInactive'], rewards: ['refOn'], risk: ['twoClose', 'twoReinstate'],
     support: ['email', 'chatDash', 'chatCheckout', 'discord', 'linkReview'], team: ['newDevice', 'ipOnly']
   };
+  // Which staff roles may save a setting: the server sends its own list (STORE_ROLES) in the boot data, so this can never drift from it
+  F.storeWho = (k) => { const m = (BO.storeRoles || []).find((x) => new RegExp(x[0]).test(k)); return m ? m[1] : []; };
+  F.canStore = (k) => BO.me.role === 'admin' || F.storeWho(k).includes(BO.me.role);
+  // The store key a board's setting switches save to (users: Accepted Documents is its own key)
+  F.setKeyOf = (board, act) => (board === 'users' && act === 'docT' ? 'users.docs' : board === 'team' ? 'team.security' : ['users', 'affiliates', 'competitions', 'compliance', 'disputes', 'finance', 'platforms', 'rewards', 'risk', 'support'].includes(board) ? board + '.settings' : '');
+  // A switch the role cannot save is shown as its value (On or Off) with the standard note, as KYC Setup does, not as a switch that fails with a 403
+  F.roNote = (roles) => { const nm = roles.map((r) => r.charAt(0).toUpperCase() + r.slice(1)); return 'Only admins' + (nm.length > 1 ? ', ' + nm.slice(0, -1).join(', ') + ' and ' + nm[nm.length - 1] : nm.length ? ' and ' + nm[0] : '') + ' can change these.'; };
+  (() => { let busy = false, q = 0;
+    const run = () => { q = 0; if (busy || !BO.me || !document.body) return; busy = true;
+      try { const board = location.pathname.replace(/\/+$/, '').split('/').pop().toLowerCase();
+        document.querySelectorAll('button.sw[data-act="setT"],button.sw[data-act="docT"]').forEach((el) => { const key = F.setKeyOf(board, el.dataset.act); if (!key || F.canStore(key)) return;
+          const on = el.getAttribute('aria-checked') === 'true'; const b = document.createElement('span'); b.className = 'b ' + (on ? 'live' : 'ended'); b.textContent = el.dataset.act === 'docT' ? (on ? 'Accepted' : 'Not Accepted') : (on ? 'On' : 'Off'); b.setAttribute('data-ro', '1');
+          const card = el.closest('.card') || el.parentElement; el.replaceWith(b);
+          if (card && !card.querySelector(':scope [data-ronote]') ) { const p = document.createElement('p'); p.className = 'hint'; p.setAttribute('data-ronote', '1'); p.style.cssText = 'margin:8px 0 0'; p.textContent = F.roNote(F.storeWho(key)); (card.querySelector('.cb') || card).appendChild(p); } });
+      } finally { busy = false; } };
+    const go = () => { if (!q) q = requestAnimationFrame(run); };
+    const start = () => { new MutationObserver(go).observe(document.body, { childList: true, subtree: true }); go(); };
+    if (document.body) start(); else document.addEventListener('DOMContentLoaded', start); })();
   (() => { let pass = null;
     document.addEventListener('click', (ev) => { const el = ev.target.closest && ev.target.closest('[data-act="setT"],[data-act="docT"]'); if (!el || el.disabled) return;
       if (pass === el) { pass = null; return; }

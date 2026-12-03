@@ -616,6 +616,8 @@ a.lnk{text-decoration:none}a.ali{color:inherit;text-decoration:none}
 .fsgl .glnf{display:flex;justify-content:space-between;padding:11px 16px;border-top:1px solid var(--ln);font-size:12.5px}.fsgl .glnf a{color:var(--sky);text-decoration:none}.fsgl .glnf span{color:var(--fa)}
 @media (max-width:860px){.fsbo .glbs{width:34px;padding:0;justify-content:center}.fsgl .glk{top:12px}.fsgl .glnp{right:12px;left:12px;width:auto}.fsgl .glkr a{grid-template-columns:minmax(0,1fr) auto}.fsgl .glkr .s{grid-column:1;grid-row:2;margin-top:-6px}.fsgl .glkr em{grid-row:1/3;grid-column:2}.fsgl .glkf span:nth-child(-n+2){display:none}}
 .fsbo .glth{color:var(--mu)}
+/* Audit Log on a phone: each entry stacks (when and who, board and what, then the detail) so the Detail text is reachable without sideways scrolling */
+@media (max-width:640px){.fsbo .t.aud thead{display:none}.fsbo .t.aud,.fsbo .t.aud tbody{display:block;width:100%}.fsbo .t.aud tr{display:block;padding:10px 14px;border-bottom:1px solid var(--ln2)}.fsbo .t.aud tr:last-child{border-bottom:0}.fsbo .t.aud td{display:inline-block;border:0;padding:2px 8px 2px 0;white-space:normal;vertical-align:baseline}.fsbo .t.aud td:nth-child(4){font-size:13px}.fsbo .t.aud td:nth-child(5){display:block;padding:4px 0 0;word-break:break-word}.fsbo .t.aud td:nth-child(5):empty{display:none}.fsbo .t.aud td[colspan]{display:block}}
 </style>
 
 

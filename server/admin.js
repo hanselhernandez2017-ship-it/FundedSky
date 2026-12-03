@@ -85,6 +85,13 @@ const STORE_ROLES = [
   // emails.rules holds test mode and its test address, which can send every email somewhere else: admins only
   [/^emails\.rules$/, []], [/^(emails|rewards|competitions)\./, ['support']], [/^analytics\./, ['support', 'risk', 'finance']], [/^health\./, ['support', 'risk', 'finance']]
 ];
+// Settings-type keys: a save records which fields changed, from and to (non-secret values only), for the Audit Log
+const SETTING_KEY = /\.(settings|security|rules|amlrules|holds)$/;
+const SECRET_FIELD = /key|secret|token|passw|hash|dsn|signature|webhook|url|emailTo|address/i;
+const auditVal = (v) => { if (v === undefined || v === null) return null; if (typeof v === 'object') { const t = JSON.stringify(v); return t.length > 120 ? t.slice(0, 117) + '...' : t; } return typeof v === 'string' ? v.slice(0, 120) : v; };
+function settingChanges(was, now) { const a = was && typeof was === 'object' ? was : {}; const b = now && typeof now === 'object' ? now : {}; const out = {}; let more = 0;
+  for (const f of new Set([...Object.keys(a), ...Object.keys(b)])) { if (JSON.stringify(a[f]) === JSON.stringify(b[f])) continue; if (SECRET_FIELD.test(f)) { out[f] = { from: '(hidden)', to: '(hidden)' }; continue; } if (Object.keys(out).length >= 12) { more++; continue; } out[f] = { from: auditVal(a[f]), to: auditVal(b[f]) }; }
+  return Object.keys(out).length ? Object.assign({ changes: out }, more ? { more } : {}) : {}; }
 const storeRoles = (k) => { const m = STORE_ROLES.find(([re]) => re.test(k)); return m ? m[1] : []; };
 // Settings that hold a role back: two-person approval limits and daily caps. Risk and Finance save their own settings, so they
 // may make these stricter, but only an admin may loosen them (raise a limit, turn a cap or a second approval off).
@@ -375,6 +382,8 @@ function router(h) {
     return {
       settings, disputes, lists, store: Object.assign(storeV, { 'emails.supp': await require('./mail').suppList() }), clicks, integrations, hooks, live, counts, approvals: Object.values(((await db.one("SELECT v FROM kv WHERE k='approvals.pending'")) || { v: {} }).v).map((p) => ({ ...p, canApprove: canApprove(req.user, p) })), payFirst: ((await db.one("SELECT v FROM kv WHERE k='payout.firstok'")) || { v: {} }).v, staffMfa: await db.all("SELECT id, mfa_on FROM users WHERE role<>'trader'"), staffSessions: (await db.all("SELECT s.user_id, s.ua, s.ip, s.created_at, s.seen_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role<>'trader' ORDER BY s.seen_at DESC LIMIT 100")).map((x) => (['admin', 'risk'].includes(req.user.role) ? x : { ...x, ip: 'Risk only' })), taxOn: await I.on('track1099'), taxReq: await require('./flows').taxRequired(), contentDefault: require('./content-seed.json'), newsWeek: content.newsWeek((await content.all()).news), newsRule: require('./ruletable').summary(cat).news,
       me: { id: req.user.id, first: req.user.first, last: req.user.last, email: req.user.email, role: req.user.role },
+      // Which roles may save each setting (the same list the PUT /store/:key check uses), so boards show read-only what a role cannot save
+      storeRoles: STORE_ROLES.map(([re, roles]) => [re.source, roles]),
       site: (() => { const hs = require('./hosts'); if (hs.BASE()) return hs.urlFor('root', ''); return (req.protocol || 'https') + '://' + String(req.get('host') || '').replace(/^admin\./, ''); })(),
       now: new Date().toISOString(), today: tradeDate(), payments: pay.mode(), catalog: cat,
       users: users.map((u) => { const st = u.settings; if (st && st.affApp && st.affApp.phone) st.affApp = Object.assign({}, st.affApp, { phone: undefined, phoneGiven: true }); return { ...u, demo: /@demo\.fundedsky\.test$/.test(u.email), kyc: kycPub(u.kyc) }; }), privacy: await privacyOf(),
@@ -849,7 +858,8 @@ function router(h) {
   r.put('/store/:key', h(async (req) => { const k = clean(req.params.key, 60); if (!/^[a-z0-9_.-]+$/i.test(k)) bad('Bad key'); if (k === 'competitions.winners' || k === 'competitions.dq') bad('Winners and disqualifications are changed from the Competitions board.'); need(req.user, ...storeRoles(k)); const A = require('./auth');
     // the suppression list lives in its own table (mail.suppSet), one row per address
     if (k === 'emails.supp') { const r = await require('./mail').suppSet(req.body.value); await core.audit(req.user.id, 'store.emails.supp', k, r); return { ok: true }; }
-    const before = AUDIT_FULL.includes(k) ? ((await db.one('SELECT v FROM kv WHERE k=$1', ['store.' + k])) || {}).v || {} : null;
+    const isSet = AUDIT_FULL.includes(k) || SETTING_KEY.test(k);
+    const prior = isSet ? ((await db.one('SELECT v FROM kv WHERE k=$1', ['store.' + k])) || {}).v || {} : null; const before = AUDIT_FULL.includes(k) ? prior : null;
     if (RESTRAINTS[k] && req.user.role !== 'admin') { const lo = loosened(k, before, req.body.value); if (lo) bad(`Only an admin can ${lo}. You can make it stricter.`, 403); }
     if (k === 'team.security' && req.body.value && req.body.value.ipOnly) { const nets = ((await db.one("SELECT v FROM kv WHERE k='store.team.networks'")) || {}).v || []; if (!nets.some((x) => A.netRule(x))) bad('Add at least one network first.'); if (!nets.some((x) => A.ipIn(req.ip, x))) bad('Your current network is not on the list. Add it first so you are not locked out.'); }
     // Allowed networks: only real addresses or ranges, and while the allowlist is on the list must keep the network you are on now
@@ -870,7 +880,7 @@ function router(h) {
     const RS = require('./riskscan'); let decided = null; if (k === 'risk.alerts') { const sv = await RS.staffSave(req.body.value); req.body.value = sv.value; decided = sv.decided; }
     if (k === 'catalog.draft') { await draftRevOk(req.body); req.body.value = await stampDraft(req.user, req.body.value); } await putStore(k, req.body.value);
     if (decided && decided.length) await RS.afterStaffSave(req.body.value, decided, `${req.user.first} ${req.user.last || ''}`.trim());
-    await core.audit(req.user.id, 'store.' + k, k, before ? { before, after: req.body.value } : {}); if (k === 'catalog.draft') return { ok: true, rev: req.body.value ? req.body.value.rev : null, draft: req.body.value && { changes: ((req.body.value.s || {}).changes || []).map((c) => ({ id: c.id, who: c.who, whoId: c.whoId, approved: c.approved, by2: c.by2 })) }, approval: await priceApproval(req.user) }; }));
+    await core.audit(req.user.id, 'store.' + k, k, Object.assign(before ? { before, after: req.body.value } : {}, isSet ? settingChanges(prior, req.body.value) : {})); if (k === 'catalog.draft') return { ok: true, rev: req.body.value ? req.body.value.rev : null, draft: req.body.value && { changes: ((req.body.value.s || {}).changes || []).map((c) => ({ id: c.id, who: c.who, whoId: c.whoId, approved: c.approved, by2: c.by2 })) }, approval: await priceApproval(req.user) }; }));
   // ---- Packs and credits ----
   const PK = require('./packs');
   r.get('/packs', h(async (req) => { need(req.user, 'support', 'finance', 'risk'); return PK.adminData(); }));
