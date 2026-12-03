@@ -21,6 +21,15 @@ The owner reviews designs on a canvas artifact before they go live:
   - `HeroT` is a copy of `web/landing2/HeroT.dc.html`.
   - `WelcomePopup*` boards embed `web/runtime/welcome.js` between `/* The home page welcome popup` and its closing `})();`.
 
+## Slim boards (Dec 3)
+Back Office, Trader Dashboard and most Sign In and Checkout boards load shared files from `project/shared/` (hashed names:
+`fonts.*.css`, `admin.*.css|js`, `trader.*.css|js`) instead of each carrying its own copy (the canvas went from 163 MB to 61 MB).
+- Build full-size boards as before, then slim them: `bash /tmp/team/canvas-slim/tools/slim_all.sh --list <list_files json> --canvas <canvas.json>`
+  (or `FS_SLIM=1` on the builders). Check with `tools/diff.py`: every board must report `px 0`. Details: `/tmp/team/canvas-slim/NOTES.md`
+  (session-local; if it's gone, rebuild the tools before touching these boards).
+- Published boards are the slim copies: compare sha256 with the slim output, not `pub/`.
+- The canvas is at the 512-file cap: adding boards means removing old ones in the same publish.
+
 ## Publishing
 1. **Before patching a board you didn't just build:** call `list_files` and compare each board's sha256 with your local copy. Never publish an older copy over a newer board.
 2. **Stage:** copy the files to `/home/claude/canvas/pub/`.
