@@ -226,13 +226,15 @@ async function authed(req, send, rec) {
   if (!(await enforced())) { await rec(503, ''); send(503, { error: 'Messenger Security is not confirmed as enforced, so user IDs cannot be trusted. Turn on Enforce in Intercom, then set Messenger Security Enforced to Yes in Back Office > Settings > Integrations > Intercom.' }); return false; }
   return true;
 }
-// The trader the call is about (raw: the user_id input, users.tid), with a per-trader limit (bucket). Staff, banned and deleted
-// (anonymised) profiles are "not found", the same as an unknown id. Returns the users row, or answers and returns null.
+// The trader the call is about (raw: the user_id input, users.tid), with a per-trader limit (bucket). Banned and deleted
+// (anonymised) profiles, and staff profiles without trading accounts of their own, are "not found", the same as an unknown id. Returns the users row, or answers and returns null.
 async function traderOf(raw, bucket, send, rec) {
   const tid = typeof raw === 'string' && ID_RE.test(raw) ? raw : '';
   if (tid && over(bucket, tid, true)) { send(429, { error: 'Too many requests for this user. Wait a minute and try again.' }); return null; }
   const u = tid ? await db.one('SELECT * FROM users WHERE tid=$1', [tid]) : null;
-  if (!u || u.role !== 'trader' || !['active', 'suspended'].includes(u.status)) { await rec(404, tid); send(404, { error: 'No trader found for this user.' }); return null; }
+  // staff profiles are served only when they trade on their own accounts (owner, Dec 2): their own data, nothing staff-only
+  const trades = u && u.role !== 'trader' ? !!(await db.one('SELECT 1 FROM accounts WHERE user_id=$1 LIMIT 1', [u.id])) : true;
+  if (!u || !trades || !['active', 'suspended'].includes(u.status)) { await rec(404, tid); send(404, { error: 'No trader found for this user.' }); return null; }
   return u;
 }
 
