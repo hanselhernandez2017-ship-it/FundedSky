@@ -91,7 +91,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <legend style="font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 14px; padding: 0;">Logged In As</legend>
 <div style="min-height: 72px; box-sizing: border-box; background: #111113; border: 1px solid #26262A; border-radius: 8px; padding: 14px 16px; display: flex; align-items: center; gap: 14px;">
 <span style="flex: none; width: 44px; height: 44px; border-radius: 22px; background: #26262A; color: #F4F2F1; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center;">{{ ini }}</span>
-<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 15px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere;">{{ fullName }}</span><span style="font-size: 13px; line-height: 18px; color: #9C9693;">{{ emailLine }}</span></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 15px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere;">{{ fullName }}</span><span title="{{ emailLine }}" style="font-size: 13px; line-height: 18px; color: #9C9693; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ emailLine }}</span></span>
 <a href="{{ guestHref }}" style="flex: none; min-height: 44px; display: flex; align-items: center; font-size: 13px; font-weight: 500;">Not You?</a>
 </div>
 <p style="margin: 0; font-size: 13px; line-height: 18px; color: #9C9693;">{{ activeNote }}</p>
@@ -130,7 +130,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <a href="{{ backHref }}" style="font-size: 13px; display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; padding: 0 6px; box-sizing: border-box;">{{ editLabel }}</a>
 </div>
 <div style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; border-top: 1px solid #26262A; padding-top: 16px;">
-<sc-for list="{{ lines }}" as="l"><div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: {{ l.color }};"><span>{{ l.label }}</span><span style="font-family: 'Geist Mono', monospace; white-space: nowrap;">{{ l.amount }}</span></div></sc-for>
+<sc-for list="{{ lines }}" as="l"><div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: {{ l.color }};"><span style="min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span>{{ l.label }}</span><sc-if value="{{ l.note }}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; color: #9C9693;">{{ l.note }}</span></sc-if></span><span style="flex: none; font-family: 'Geist Mono', monospace; white-space: nowrap;">{{ l.amount }}</span></div></sc-for>
 <div class="fs-total" style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px;"><span style="font-size: 16px; font-weight: 600;">Total Today</span><span style="font-family: 'Geist Mono', monospace; font-size: 26px; font-weight: 500;">{{ total }}</span></div>
 </div>
 <div class="fs-cta" style="display: flex; flex-direction: column; gap: 8px;">

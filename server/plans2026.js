@@ -53,7 +53,8 @@ function buildCatalog(old) {
   cat.plans = [
     plan('essential', 'Essential Plan', 'Essential', 'evaluation', '', 'The lowest price to get funded. A daily loss limit that pauses the day, never ends it.', ALL, ['reset', 'daily']),
     plan('prime', 'Prime Plan', 'Prime', 'evaluation', 'Most Popular', 'More room and no daily loss limit. Your first payout is 100% yours.', ALL, ['reset', 'daily']),
-    // Instant is already funded: no evaluation, so no bundle discount (its margin is thin) and no reset
+    // Instant is already funded: no evaluation, so no reset. This one-time update also left it out of the bundle (bundleOff); since Dec 2
+    // Instant is in the bundle (owner): its Catalog › Plans › Bundles switch is on, and core.priceCart follows that switch only
     plan('instant', 'Instant Plan', 'Instant', 'funded', 'Skip the Evaluation', 'Funded from day one. Hit the goal, then get paid.', ['Tradovate', 'NinjaTrader', 'TradingView'], [], { bundleOff: { tier: true } })
   ];
   cat.addons = Object.assign({}, cat.addons, {

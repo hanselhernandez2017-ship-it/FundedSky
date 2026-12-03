@@ -61,9 +61,11 @@ function S_pricing(c) {
     };
   });
 
-  // Buy More, Save More: bundles are for evaluations, so Instant shows the example on the main evaluation plan
+  // Buy More, Save More: the plans in the bundle follow each plan's Catalog switch (plan.bundle in /api/catalog, Instant included when on);
+  // a plan that is not in it shows the example on the main bundle plan
   const r2 = (v) => Math.round(v * 100) / 100;
-  const bPlan = isEval ? plan : (c.evalPlans.find((p) => p.badge) || c.evalPlans[0] || plan);
+  const inBun = (p) => p.bundle !== false; const bunPlans = plans.filter(inBun);
+  const bPlan = inBun(plan) ? plan : (bunPlans.find((p) => p.badge) || bunPlans[0] || plan);
   const exZ = bPlan.sizes.find((z) => z.size === 50000) || bPlan.sizes[Math.min(1, bPlan.sizes.length - 1)];
   // Checkout applies the bundle to full prices; a promo only stacks on bundled accounts when it allows bundles (core.js).
   const pricingStack = !!(c.showPromo && PROMO.withBundles);
@@ -79,9 +81,9 @@ function S_pricing(c) {
   // add-on text from the catalog (Back Office › Catalog › Add-ons); Instant has none
   const pricingAddonInfo = { reset: 'One free restart if an evaluation breaches', daily: 'Request a payout after any winning day' };
   const addons = (plan.addons || []).filter((k) => CAT.addons[k]).map((k) => ({ name: CAT.addons[k].name, pct: '+' + CAT.addons[k].pct + '%', d: CAT.addons[k].desc || pricingAddonInfo[k] || '' }));
-  const evNames = c.evalPlans.map((p) => p.short || p.name).join(' and ');
-  const bundleNote = (isEval ? '' : 'Bundles are for ' + evNames + ' evaluations. ') + 'Example: $' + K(exZ.size) + ' ' + (bPlan.short || bPlan.name) + ' at full price' + (pricingNoMix ? '. Not with ' + PROMO.code + '.' : '.');
-  const bundleNoMix = pricingNoMix ? 'Bundle savings use full prices and don’t combine with code ' + PROMO.code + '. Checkout applies whichever saves more.' : 'Bundle savings apply to evaluation accounts and don’t combine with codes. Checkout applies whichever saves more.';
+  const bunNames = bunPlans.map((p) => p.short || p.name).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  const bundleNote = (inBun(plan) ? '' : 'Bundles are for ' + bunNames + ' accounts. ') + 'Example: $' + K(exZ.size) + ' ' + (bPlan.short || bPlan.name) + ' at full price' + (pricingNoMix ? '. Not with ' + PROMO.code + '.' : '.');
+  const bundleNoMix = pricingNoMix ? 'Bundle savings use full prices and don’t combine with code ' + PROMO.code + '. Checkout applies whichever saves more.' : 'Bundle savings apply to ' + bunNames + ' accounts and don’t combine with codes. Checkout applies whichever saves more.';
 
   // Rules comparison: pick a plan, then (on an evaluation plan) the evaluation or the funded account it leads to
   const rs = sizes.includes(st.pricingRsize) ? st.pricingRsize : sizes[0];

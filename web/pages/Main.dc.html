@@ -41,10 +41,10 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 @media (max-width: 760px){
 .fs-hdr>a:first-child{min-height:44px}
 .fs-steps,.fs-secure{display:none!important}
-.fs-g4p{display:flex!important;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:10px!important;margin:0 -20px;padding:0 20px 2px;scroll-padding:0 20px}
-.fs-g4p::-webkit-scrollbar{display:none}
+.fs-g4p,.fs-bnc{display:flex!important;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:10px!important;margin:0 -20px;padding:0 20px 2px;scroll-padding:0 20px}
+.fs-g4p::-webkit-scrollbar,.fs-bnc::-webkit-scrollbar{display:none}
 .fs-dots{display:flex;justify-content:center;gap:6px;margin-top:-2px}.fs-dots i{display:block;height:6px;border-radius:3px;transition:width .2s,background .2s}
-.fs-lt{flex:0 0 calc((100vw - 40px) * .6);scroll-snap-align:start;scroll-snap-stop:always;min-height:0!important;padding:12px!important}
+.fs-lt,.fs-bt{flex:0 0 calc((100vw - 40px) * .6);scroll-snap-align:start;scroll-snap-stop:always;min-height:0!important;padding:12px!important}
 .fs-fph{flex-direction:column;align-items:flex-start!important}
 .fs-gc{display:grid!important;grid-template-columns:minmax(0,1fr);gap:12px 14px!important;padding:16px!important;align-items:start!important}
 .fs-gcv{grid-column:1 / -1;margin:0 auto}
@@ -163,14 +163,15 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <sc-if value="{{ showBundles }}">
 <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px;"><h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em;">Bundles</h2><span style="font-size: 13px; color: #9C9693;">{{ bundleSub }}</span></div>
 <sc-if value="{{ bundleLead }}"><p style="margin: -4px 0 0; font-size: 13px; line-height: 18px; color: #9C9693;">{{ bundleLead }}</p></sc-if>
-<div class="{{ bundleCls }}" style="display: grid; grid-template-columns: {{ bundleCols }}; gap: 12px;">
+<div class="{{ bundleCls }} fs-bnc" onScroll="{{ bunScroll }}" style="display: grid; grid-template-columns: {{ bundleCols }}; gap: 12px;">
 <sc-for list="{{ bundles }}" as="b" hint-placeholder-count="3">
-<button type="button" class="fs-opt" aria-pressed="{{ b.on }}" onClick="{{ b.pick }}" style="min-height: 76px; text-align: left; background: {{ b.bg }}; border: 1px solid {{ b.bd }}; border-radius: 8px; padding: 16px; box-sizing: border-box; color: #F4F2F1; font: inherit; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; cursor: pointer;">
+<button type="button" class="fs-opt fs-bt" aria-pressed="{{ b.on }}" onClick="{{ b.pick }}" style="min-height: 76px; text-align: left; background: {{ b.bg }}; border: 1px solid {{ b.bd }}; border-radius: 8px; padding: 16px; box-sizing: border-box; color: #F4F2F1; font: inherit; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; cursor: pointer;">
 <span style="display: flex; flex-direction: column; gap: 4px; white-space: nowrap;"><span style="font-size: 16px; line-height: 20px; font-weight: 600;">{{ b.buy }}</span><span style="font-size: 13px; line-height: 18px; color: #5FD39B;">{{ b.get }}</span></span>
 <span style="flex: none; font-size: 12px; font-weight: 600; color: {{ b.cta }};">{{ b.state }}</span>
 </button>
 </sc-for>
 </div>
+<div class="fs-dots" aria-hidden="true"><sc-for list="{{ bunDots }}" as="d" hint-placeholder-count="4"><i style="width: {{ d.w }}; background: {{ d.c }};"></i></sc-for></div>
 </sc-if><sc-if value="{{ noBundles }}"><p style="margin: 0; font-size: 13px; line-height: 18px; color: #9C9693;">{{ noBundlesTxt }}</p></sc-if>
 <sc-if value="{{ hasLadder }}">
 <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 12px;">
@@ -255,7 +256,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 
 <div style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; border-top: 1px solid #26262A; padding-top: 16px;">
 <sc-for list="{{ lines }}" as="l" hint-placeholder-count="2">
-<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: {{ l.color }};"><span>{{ l.label }}</span><span style="font-family: 'Geist Mono', monospace;">{{ l.amount }}</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: {{ l.color }};"><span style="min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span>{{ l.label }}</span><sc-if value="{{ l.note }}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; color: #9C9693;">{{ l.note }}</span></sc-if></span><span style="flex: none; font-family: 'Geist Mono', monospace; white-space: nowrap;">{{ l.amount }}</span></div>
 </sc-for>
 <div class="fs-total" style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px;"><span style="font-size: 16px; font-weight: 600;">Total Today</span><span style="font-family: 'Geist Mono', monospace; font-size: 26px; font-weight: 500;">{{ total }}</span></div>
 </div>
@@ -314,6 +315,17 @@ class Component extends DCLogic {
   // the live offer goes on by itself only when it covers at least one line, so it is tried again when the cart changes
   autoPromo() { const st = this.state; const p = this._live; if (!p || st.promo || st.noAuto || (st.promoInput || '').trim() || String(p.code).toUpperCase() === this._dropped || !this.covers(p.code, st.cart)) return; this.setState({ promo: p.code, promoInput: p.code, promoAuto: true }); }
   retryCat() { this.setState({ catErr: false }); this.componentDidMount(); }
+  componentDidUpdate() { this.carSync(); }
+  // Phone only (where packs and bundles are sliders): when the cart changes which card the trader gets, the slider moves to it.
+  // It moves once per change, so a trader's own swipe is left alone; it scrolls the slider only, never the page; reduced motion jumps.
+  // A repaint that rebuilds a slider (a new cart line) puts it back at the start: it is returned to where it was (S.left, kept by every
+  // scroll event in carScroll), only when it sits at the start, was elsewhere, and nobody scrolled it in the last 250ms.
+  carSync() { const T = this._carT; if (!T) return; const mq = (q) => !!(window.matchMedia && window.matchMedia(q).matches); const phone = mq('(max-width: 760px)'); const calm = mq('(prefers-reduced-motion: reduce)'); const car = this._car = this._car || {};
+    [['fs-g4p', 'lad'], ['fs-bnc', 'bun']].forEach(([cls, k]) => { const el = document.querySelector('.' + cls); if (!el || T[k] == null) { car[k] = {}; return; } const S = car[k] = car[k] || {};
+      const first = S.want === undefined; const moved = S.want !== T[k]; S.want = T[k]; const max = el.scrollWidth - el.clientWidth; if (!phone || max <= 0) { S.left = el.scrollLeft; return; }
+      const kids = el.children; const c = kids[Math.min(T[k], kids.length - 1)]; if (!c || !kids[0]) return; const goal = Math.max(0, Math.min(max, c.offsetLeft - kids[0].offsetLeft));
+      if (moved) { S.left = goal; S.at = Date.now(); if (Math.abs(el.scrollLeft - goal) < 2) return; if (el.scrollTo) el.scrollTo({ left: goal, behavior: calm || first ? 'auto' : 'smooth' }); else el.scrollLeft = goal; return; }
+      if (el.scrollLeft < 2 && S.left >= 2 && Date.now() - (S.at || 0) > 250) el.scrollLeft = Math.min(max, S.left); }); }
   fix(cat, c) { const p = cat.plans.find((x) => x.id === c.plan) || cat.plans.find((x) => x.badge) || cat.plans[0]; const sz = p.sizes.find((z) => z.size === Number(c.size)) ? Number(c.size) : p.sizes[Math.min(1, p.sizes.length - 1)].size; const addons = {}; Object.keys(c.addons || {}).forEach((k) => { if (c.addons[k] && p.addons.includes(k)) addons[k] = true; }); return Object.assign({}, c, { plan: p.id, size: sz, platform: p.platforms.includes(c.platform) ? c.platform : (p.defPlatform && p.platforms.includes(p.defPlatform) ? p.defPlatform : p.platforms[0]), addons }); }
   // a code that was refused for this cart (wrong size, wrong plan) and is still in the box is tried again when the cart changes
   retryCode() { const st = this.state; const v = this._refused; if (v && !st.promo && (st.promoInput || '').trim() === v) this.setState({ promo: v, promoOk: false }); }
@@ -351,7 +363,7 @@ class Component extends DCLogic {
     const mt = (window.FSPAY && FSPAY.cfg && FSPAY.cfg.maint) || '';
     const on = { bg: '#13202E', bd: '#7CC4FF', sub: '#D4CFCD', fg: '#F4F2F1', ring: '6px solid #7CC4FF' };
     const off = { bg: '#111113', bd: '#26262A', sub: '#9C9693', fg: '#D4CFCD', ring: '1.5px solid #3A3A40' };
-    const empty = { showBundles: false, noBundles: false, noBundlesTxt: '', bundleSub: '', bundleLead: '', bundleCls: 'fs-g3', bundleCols: 'repeat(3, minmax(0, 1fr))', hasAddons: false, leadText: st.catErr ? 'We could not load the plans. Check your connection and try again.' : 'Pick an account, a size and your platform.', catErr: !!st.catErr, retryCat: () => this.retryCat(), hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], platforms: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: st.catErr ? 'Unavailable' : 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: st.catErr ? '.45' : '1', ctaOff: st.catErr ? 'true' : 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
+    const empty = { showBundles: false, noBundles: false, noBundlesTxt: '', bundleSub: '', bundleLead: '', bundleCls: 'fs-g3', bundleCols: 'repeat(3, minmax(0, 1fr))', bunDots: [], bunScroll: () => {}, hasAddons: false, leadText: st.catErr ? 'We could not load the plans. Check your connection and try again.' : 'Pick an account, a size and your platform.', catErr: !!st.catErr, retryCat: () => this.retryCat(), hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], platforms: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: st.catErr ? 'Unavailable' : 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: st.catErr ? '.45' : '1', ctaOff: st.catErr ? 'true' : 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
     if (!cat) return empty;
     const cur = st.cart.find((c) => c.id === st.active) || st.cart[0];
     const P = (id) => cat.plans.find((p) => p.id === id);
@@ -365,12 +377,14 @@ class Component extends DCLogic {
     const count = st.cart.reduce((n, c) => n + c.qty, 0);
     // a bundle only says Applied when its saving is in the summary (a promo code that saves more replaces it)
     const prB = st.priced; const bunNames = (cat.bundles || []).map((b) => b.buy).filter(Boolean).concat([cat.bundleName || 'Multi-Account Savings']); const bunIn = !prB || prB.lines.some((l) => l.amount < 0 && bunNames.some((n) => String(l.label).indexOf(n + ':') === 0));
-    const evCount = st.cart.filter((c) => (P(c.plan) || {}).kind !== 'funded').reduce((n, c) => n + c.qty, 0); // only evaluations count toward a bundle
+    // a plan is in the bundle when its Catalog switch is on (plan.bundle from /api/catalog, as core.priceCart checks it)
+    const inBun = (id) => (P(id) || {}).bundle !== false;
+    const evCount = st.cart.filter((c) => inBun(c.plan)).reduce((n, c) => n + c.qty, 0);
     const topMin = Math.max(0, ...(cat.bundles || []).filter((b) => evCount >= b.min).map((b) => b.min)); // only the highest tier reached is the trader's bundle
     const codeName = (((prB && prB.applied && prB.applied.label) || '').split(':')[0] || '').trim();
     // the bundle ladder (server/core.js): each extra account of the same plan costs less; the tiles are the steps, and they stack with a code
     const LAD = (cat.bundleMode || 'ladder') === 'ladder' ? (cat.bundleLadder || [0, 10, 15, 20, 100]) : null;
-    const samePlanN = st.cart.filter((c) => c.plan === cur.plan && (P(c.plan) || {}).kind !== 'funded').reduce((n, c) => n + c.qty, 0);
+    const samePlanN = st.cart.filter((c) => c.plan === cur.plan && inBun(c.plan)).reduce((n, c) => n + c.qty, 0);
     const nth = (i) => ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'][i] || (i + 1) + 'th';
     const ladTiles = LAD ? LAD.map((pct, i) => ({ pct: +pct || 0, pos: i + 1 })).filter((x) => x.pct > 0).map((x) => { const got = samePlanN >= x.pos; const need = x.pos - samePlanN;
       return Object.assign({ buy: nth(x.pos - 1) + ' Account', get: x.pct >= 100 ? 'Free' : x.pct + '% Off' }, got ? on : off, { on: got, state: got ? 'Applied' : `Add ${need} More`, cta: got ? '#7CC4FF' : '#9C9693', pick: () => { if (!got) this.setCart(st.cart.map((c) => (c.id === cur.id ? Object.assign({}, c, { qty: Math.min(5, c.qty + need) }) : c))); } }); }) : null;
@@ -386,7 +400,7 @@ class Component extends DCLogic {
         remove: () => { const rest = st.cart.filter((x) => x.id !== c.id); this.setCart(rest, { active: editing ? rest[0].id : st.active }); } };
     });
     const pr = st.priced;
-    const lines = pr ? pr.lines.map((l) => ({ label: l.label, amount: l.free ? 'Free' : l.amount < 0 ? '−' + M(-l.amount) : M(l.amount), color: l.free ? '#7CC4FF' : l.amount < 0 ? '#5FD39B' : l.kind === 'addon' ? '#9C9693' : '#D4CFCD' })) : [];
+    const lines = pr ? pr.lines.map((l) => ({ label: l.label, note: l.note || '', amount: l.free ? 'Free' : l.amount < 0 ? '−' + M(-l.amount) : M(l.amount), color: l.free ? '#7CC4FF' : l.amount < 0 ? '#5FD39B' : l.kind === 'addon' ? '#9C9693' : '#D4CFCD' })) : [];
     const isI = pc.kind === 'funded';
     const r = ((cat.rules || {})[pc.id] || {})[cur.size] || (isI ? Object.assign({ target: cat.instantRules[cur.size].goal }, cat.instantRules[cur.size]) : cat.evalRules[cur.size]);
     const rules = { targetLabel: isI ? 'Profit Goal' : 'Profit Target', target: M(r.target), maxLossLabel: 'Max Loss', maxLoss: M(r.maxLoss), dllLabel: 'Daily Loss', dll: r.dllOff || !r.dll ? 'None' : M(r.dll), contracts: r.contracts,
@@ -406,7 +420,8 @@ class Component extends DCLogic {
     // Free packs with the order (Back Office › Packs › Checkout Rewards). Hidden when packs are switched off.
     const LD = cat.packLadder; const hasLadder = !!(LD && LD.tiers && LD.tiers.length);
     const CHIP = { takeoff: ['linear-gradient(120deg,#3D8BDB,#123B6E)', 'rgba(76,155,232,.3)', '#BFE3FF'], climb: ['linear-gradient(120deg,#1E9A6E,#0A3D2B)', 'rgba(21,128,92,.3)', '#B8F5DA'], jet: ['linear-gradient(120deg,#7454E0,#2A1670)', 'rgba(142,108,240,.32)', '#DCD0FF'], strato: ['linear-gradient(120deg,#D9A030,#6B4508)', 'rgba(245,192,78,.32)', '#FFF1C4'], orbit: ['linear-gradient(120deg,#8E97A8,#2A303B)', 'rgba(126,135,152,.3)', 'white'] };
-    let ladder = [], goal = {}, packNudge = '', ladDots = [];
+    let ladder = [], goal = {}, packNudge = '', ladDots = [], ladAt = null;
+    const dotsOf = (li, n) => (n < 2 ? [] : Array.from({ length: n }, (t, i) => ({ w: i === Math.min(li, n - 1) ? '18px' : '6px', c: i === Math.min(li, n - 1) ? '#7CC4FF' : '#3A3A40' })));
     if (hasLadder) {
       const LAD = LD.tiers; const PKD = (k) => LD.packs.find((x) => x.id === k) || { id: k, short: k, usd: 0 };
       const nAcc = st.cart.filter((c) => LD.plans[c.plan] !== false).reduce((n, c) => n + c.qty, 0);
@@ -433,19 +448,24 @@ class Component extends DCLogic {
         act: () => { if (gotTop || !curOk) return; let need = leftN; const cart = st.cart.map((c) => { if (c.id !== cur.id || !need) return c; const add = Math.min(need, 5 - c.qty); need -= add; return Object.assign({}, c, { qty: c.qty + add }); }); let nid = st.nextId; while (need > 0) { const q = Math.min(5, need); cart.push({ id: nid++, plan: cur.plan, size: cur.size, platform: cur.platform, addons: {}, qty: q }); need -= q; } this.setCart(cart, { nextId: nid }); },
         line: gotTop ? '#7CC4FF' : '#3A3A40', bg: gotTop ? '#13202E' : '#111113', fx: gotTop ? 'none' : 'saturate(.35) brightness(.7)' };
       packNudge = !curOk && !nAcc ? `Free packs come with ${okTxt} accounts` : !curOk && nextT ? `${okTxt} accounts count toward free packs` : nextT ? `Add ${nextT.n - nAcc} more for ${title(nextT)}` : 'Top reward unlocked';
-      const li = st.ladIdx || 0; const ladN = st.ladN || LAD.length; ladDots = ladN < 2 ? [] : Array.from({ length: ladN }, (t, i) => ({ w: i === Math.min(li, ladN - 1) ? '18px' : '6px', c: i === Math.min(li, ladN - 1) ? '#7CC4FF' : '#3A3A40' }));
+      ladDots = dotsOf(st.ladIdx || 0, st.ladN || LAD.length); ladAt = tier ? LAD.indexOf(tier) : 0;
     }
-    const ladScroll = (e) => { const el = e.target && e.target.classList && e.target.classList.contains('fs-g4p') ? e.target : e.currentTarget; if (!el || !el.children) return; const max = el.scrollWidth - el.clientWidth; const k = el.children; const step = k.length > 1 ? k[1].offsetLeft - k[0].offsetLeft : 162; const n = max <= 0 ? 1 : k.length; const i = max <= 0 ? 0 : el.scrollLeft >= max - 4 ? n - 1 : Math.min(n - 1, Math.round(el.scrollLeft / step)); if (i !== (st.ladIdx || 0) || n !== st.ladN) this.setState({ ladIdx: i, ladN: n }); };
+    // the phone sliders (free packs, bundles): the dots follow the card in view
+    const carScroll = (cls, ik, nk) => (e) => { const el = e.target && e.target.classList && e.target.classList.contains(cls) ? e.target : e.currentTarget; if (!el || !el.children) return; const car = this._car = this._car || {}; const ck = cls === 'fs-bnc' ? 'bun' : 'lad'; const S = car[ck] = car[ck] || {}; S.left = el.scrollLeft; S.at = Date.now(); const max = el.scrollWidth - el.clientWidth; const k = el.children; const step = k.length > 1 ? k[1].offsetLeft - k[0].offsetLeft : 162; const n = max <= 0 ? 1 : k.length; const i = max <= 0 ? 0 : el.scrollLeft >= max - 4 ? n - 1 : Math.min(n - 1, Math.round(el.scrollLeft / step)); if (i !== (st[ik] || 0) || n !== st[nk]) this.setState({ [ik]: i, [nk]: n }); };
+    const ladScroll = carScroll('fs-g4p', 'ladIdx', 'ladN'); const bunScroll = carScroll('fs-bnc', 'bunIdx', 'bunN');
+    const bunDots = dotsOf(st.bunIdx || 0, st.bunN || bundles.length); let bunAt = 0; bundles.forEach((b, i) => { if (b.on) bunAt = i; });
+    // the card each slider should show (carSync, after the paint): the pack tier the cart reaches, the last bundle step it gets
+    this._carT = { lad: ladAt, bun: bundles.length ? bunAt : null };
     // an activation fee is charged after passing only on sizes that have one (none on the current plans): say which, and how much
     const actL = st.cart.map((c) => ({ p: P(c.plan), z: (P(c.plan).sizes.find((z) => z.size === c.size) || {}) })).filter((x) => x.z.activation > 0);
     const act = actL.length ? ' ' + actL.map((x) => 'The ' + K(x.z.size) + ' ' + x.p.short + ' account has a one-time activation fee of ' + M(x.z.activation) + ' when it passes.').filter((v, i, a) => a.indexOf(v) === i).join(' ') : '';
     const next = st.me ? '/checkout/payment' : '/checkout/payment';
     return {
       catErr: false, retryCat: () => {}, leadText: 'Pick an account, a size and your platform. ' + (isI ? 'The ' + pc.name + ' is funded from day one: reach the profit goal, then request a payout.' : 'Pass the evaluation to get a funded account.'),
-      // bundles and add-ons are for evaluations: the Instant Plan has neither
-      showBundles: pc.kind !== 'funded' && bundles.length > 0, noBundles: pc.kind === 'funded' && bundles.length > 0, noBundlesTxt: 'Bundle savings are for ' + cat.plans.filter((p) => p.kind !== 'funded').map((p) => p.short).join(' and ') + ' evaluations. Free packs still come with multi-account orders.', hasAddons: addons.length > 0,
+      // bundles are shown on every plan whose bundle switch is on (Instant too, when it is on); add-ons only where the plan has them
+      showBundles: inBun(pc.id) && bundles.length > 0, noBundles: !inBun(pc.id) && bundles.length > 0 && cat.plans.some((p) => inBun(p.id)), noBundlesTxt: 'Bundle savings are for ' + cat.plans.filter((p) => inBun(p.id)).map((p) => p.short).join(' and ') + ' accounts. Free packs still come with multi-account orders.', hasAddons: addons.length > 0,
       bundleSub: LAD ? 'Stacks With Your Code' : 'Buy More, Pay Less', bundleLead: LAD ? `Each extra ${(P(cur.plan) || {}).short || ''} account costs less. Any sizes count.${cat.maxDiscountPct ? ` Up to ${cat.maxDiscountPct}% off in total.` : ''}`.replace('  ', ' ') : '', bundleCls: LAD && ladTiles.length > 3 ? 'fs-g4l' : 'fs-g3', bundleCols: LAD && ladTiles.length > 3 ? 'repeat(' + ladTiles.length + ', minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
-      plans, sizes, platforms, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladDots, ladScroll,
+      plans, sizes, platforms, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladDots, ladScroll, bunDots, bunScroll,
       multi: many, lineCount: st.cart.length, activeIndex: st.cart.findIndex((c) => c.id === cur.id) + 1,
       activeLabel: pc.short + ' · ' + K(cur.size), activeQty: cur.qty, atMin: cur.qty <= 1, atMax: cur.qty >= 5,
       inc: () => this.updActive((c) => ({ qty: Math.min(5, c.qty + 1) })), dec: () => this.updActive((c) => ({ qty: Math.max(1, c.qty - 1) })),

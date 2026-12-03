@@ -112,7 +112,7 @@ table.t{width:100%;border-collapse:collapse}
 .att em{font-style:normal;min-width:28px;height:28px;border-radius:8px;border:1px solid var(--ln);display:grid;place-items:center;font-size:12.5px;font-weight:600}
 .att em.hot{border-color:rgba(242,119,127,.5);color:var(--no)}.att em.warm{border-color:rgba(242,196,109,.5);color:var(--wa)}
 .qrow{display:flex;justify-content:space-between;gap:12px;padding:8px 0;font-size:13.5px;border-bottom:1px solid var(--ln2)}
-.qrow.sv{color:var(--ok)}.qrow.tot{font-size:16px;font-weight:600;border-bottom:0;padding-top:12px}
+.qrow.sv{color:var(--ok)}.qrow .qn{display:block;color:var(--mu);font-size:12px;line-height:16px}.qrow.tot{font-size:16px;font-weight:600;border-bottom:0;padding-top:12px}
 .msg{display:flex;gap:8px;font-size:12.5px;line-height:1.45;color:var(--t2);padding:6px 0}.msg i{font-style:normal;width:16px;flex:none;text-align:center}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#fff;color:#111113;font-weight:600;font-size:13.5px;padding:10px 16px;border-radius:8px;z-index:40;box-shadow:0 12px 32px rgba(0,0,0,.4)}
 .empty{padding:28px;text-align:center;color:var(--mu);font-size:13.5px}
