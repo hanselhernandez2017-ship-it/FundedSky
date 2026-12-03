@@ -85,8 +85,10 @@ async function check(x, full, cat) {
   const b0 = x.body && typeof x.body === 'object' && !Array.isArray(x.body) ? x.body : {};
   const offer = b0.offer && typeof b0.offer === 'object' ? b0.offer : {}; const cta = b0.cta && typeof b0.cta === 'object' ? b0.cta : {};
   const v = { name: TXT(x.name, 120), subject: TXT(x.subject, 150).replace(/\s+/g, ' '), preheader: TXT(x.preheader, 200).replace(/\s+/g, ' '), tpl: TXT(x.template || 'standard', 30),
-    body: { headline: TXT(b0.headline, 150), intro: TXT(b0.intro, 4000), offer: { title: TXT(offer.title, 80), text: TXT(offer.text, 400) }, cta: { label: TXT(cta.label, 40), url: TXT(cta.url, 500) }, fine: TXT(b0.finePrint != null ? b0.finePrint : b0.fine, 1000) },
+    body: { headline: TXT(b0.headline, 150), intro: TXT(b0.intro, 4000), offer: { title: TXT(offer.title, 80), text: TXT(offer.text, 400) }, cta: { label: TXT(cta.label, 40), url: TXT(cta.url, 500) }, fine: TXT(b0.finePrint != null ? b0.finePrint : b0.fine, 1000), art: TXT(b0.art, 30) },
     audience: TXT(x.audience || 'subscribers', 30), promo: TXT(x.promo, 40).toUpperCase() || null, send_at: null };
+  if (!own(ARTS, v.body.art)) e(`Unknown picture "${v.body.art}". Pick one from the Picture list.`);
+  if (!v.body.art) delete v.body.art;
   if (!v.name) e('Give the campaign a name.');
   if (!TEMPLATES[v.tpl]) e(`Unknown template "${v.tpl}". Use ${Object.keys(TEMPLATES).join(', ')}.`);
   if (!AUDIENCES[v.audience]) e(`Unknown audience "${v.audience}". Use ${Object.keys(AUDIENCES).join(', ')}.`);
@@ -132,9 +134,32 @@ async function counts() { await require('./maillist').init(); const out = {}; fo
 const paras = (t) => String(t || '').replace(/\r\n?/g, '\n').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
 // The campaign as an email design for mail.render (the sale layout: the promo's percent as a large "35% Off", the offer block with
 // the code and the promo's dates), the intro as paragraphs, the button, small print
+// The picture for a campaign: the one picked on the campaign, else by occasion from its name, subject and headline (the first match
+// wins, so a Cyber Monday email that mentions Black Friday still gets the laptop), else a stopwatch for a sale that is ending, a price
+// tag for any other sale, the newspaper for news. Keys are objects in tools/mail/hart.py (web/runtime/mail/h/<key>.jpg).
+const OCCASIONS = [[/cyber monday|\bcyber\b/i, 'laptop'], [/black friday/i, 'bag'], [/new year|\bnye\b/i, 'champagne'], [/christmas|xmas/i, 'ornament'],
+  [/\bmlk\b|martin luther king/i, 'dove'], [/valentine/i, 'heart'], [/presidents?['’]?\s*day/i, 'rosette'], [/st\.? patrick/i, 'clover'], [/memorial day/i, 'flag'],
+  [/juneteenth/i, 'juneteenth'], [/independence day|july 4|4th of july|fourth of july/i, 'fireworks'], [/back to school/i, 'apple'],
+  [/labor day/i, 'hardhat'], [/columbus|indigenous peoples/i, 'compass'], [/halloween/i, 'pumpkin'], [/veterans? day/i, 'flagfold'],
+  // broad words last, so "Labor Day: Last of Summer" keeps the hard hat and a "Memorial Day Holiday Sale" never gets the ornament
+  [/summer/i, 'beachball'], [/holiday sale/i, 'ornament']];
+const ARTS = { '': 'Automatic (by Occasion)', tag: 'Price Tag (Monthly Sale)', stopwatch: 'Stopwatch (Ending Soon)', gift: 'Gift Card', newspaper: 'Newspaper (News)',
+  ornament: 'Christmas Ornament', champagne: 'New Year Champagne', dove: 'Dove (MLK Day)', heart: 'Heart (Valentine\'s Day)', rosette: 'Rosette (Presidents\' Day)',
+  clover: 'Four-Leaf Clover (St. Patrick\'s Day)', flag: 'US Flag (Memorial Day)', juneteenth: 'Juneteenth Emblem', fireworks: 'Fireworks (Independence Day)',
+  beachball: 'Beach Ball (Summer)', apple: 'Apple and Books (Back to School)', hardhat: 'Hard Hat (Labor Day)', compass: 'Compass (Columbus Day)',
+  pumpkin: 'Pumpkin (Halloween)', flagfold: 'Folded Flag (Veterans Day)', bag: 'Shopping Bag (Black Friday)', laptop: 'Laptop (Cyber Monday)' };
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+function artOf(c) {
+  const b = c.body || {}; if (b.art && own(ARTS, b.art)) return b.art;
+  // the name first, then the subject, then the headline: a Black Friday email that says "through Cyber Monday" keeps the bag
+  for (const f of [c.name, c.subject, b.headline]) { const hit = OCCASIONS.find(([re]) => re.test(String(f || ''))); if (hit) return hit[1]; }
+  const t = [c.name, c.subject, b.headline].join(' \n ');
+  if (!c.promo) return 'newspaper';
+  return /last 48|48 hours|ends soon|ending soon|last chance|last day|ends tonight/i.test(t) ? 'stopwatch' : 'tag';
+}
 function design(c) {
   const b = c.body || {}; const o = b.offer || {}; const cta = b.cta || {};
-  return { id: 'campaign', mk: 1, ld: 1, flow: 'marketing', fr: 'hello', s: c.subject || '', p: c.preheader || '', e: c.promo ? '{sale_name}' : 'News', h: b.headline || '', b: paras(b.intro),
+  return { id: 'campaign', art: artOf(c), mk: 1, ld: 1, flow: 'marketing', fr: 'hello', s: c.subject || '', p: c.preheader || '', e: c.promo ? '{sale_name}' : 'News', h: b.headline || '', b: paras(b.intro),
     ob: o.title || o.text || c.promo ? [o.title || '', o.text || '', c.promo ? '{code}' : ''] : null, cta: cta.label && cta.url ? cta.label : '', n2: b.fine || '' };
 }
 const absUrl = (u) => (!u ? '' : /^\//.test(u) ? require('./auth').BASE() + u : u);
@@ -164,7 +189,7 @@ async function list() {
   const rows = await db.all(SEL + ' ORDER BY COALESCE(c.send_at, c.created_at) DESC, c.id DESC LIMIT 1000'); const cnt = await counts();
   const cat = await require('./core').catalog();
   const promos = (cat.promos || []).map((p) => ({ code: String(p.code || '').toUpperCase(), name: p.name || p.code, active: p.active !== false, starts: p.starts || p.start || '', ends: p.ends || p.end || '', pct: pctOf(p) })).filter((p) => p.code);
-  return { list: rows.map((r) => pub(r, cnt)), counts: cnt, audiences: AUDIENCES, templates: TEMPLATES, statuses: STATUS, merge: MERGE, promos };
+  return { list: rows.map((r) => pub(r, cnt)), counts: cnt, audiences: AUDIENCES, arts: ARTS, templates: TEMPLATES, statuses: STATUS, merge: MERGE, promos };
 }
 async function get(id) { const r = await db.one(SEL + ' WHERE c.id=$1', [parseInt(id, 10) || 0]); if (!r) bad('Campaign not found', 404); return r; }
 
@@ -357,4 +382,4 @@ function tick() { if (stopped || current) return; current = runDue().catch((e) =
 function start() { timer = setInterval(tick, 60e3); timer.unref(); }
 function stop() { stopped = true; clearInterval(timer); return current || Promise.resolve(); }
 
-module.exports = { AUDIENCES, TEMPLATES, STATUS, MERGE, etToDate, etInput, etLabel, check, audience, counts, design, list, get, create, update, schedule, cancel, duplicate, importMany, previewOf, sendTest, runDue, promoLive, start, stop };
+module.exports = { AUDIENCES, ARTS, OCCASIONS, artOf, TEMPLATES, STATUS, MERGE, etToDate, etInput, etLabel, check, audience, counts, design, list, get, create, update, schedule, cancel, duplicate, importMany, previewOf, sendTest, runDue, promoLive, start, stop };

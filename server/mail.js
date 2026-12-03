@@ -119,6 +119,8 @@ const medalOf = (place) => ({ 1: 'medal-gold', 2: 'medal-silver', 3: 'medal-bron
 function heroOf(e, fam, vars) {
   if (e.left) return '';
   if (e.id === 'compwin') return medalOf(String(vars.place || '').trim());
+  // a campaign's picture is picked by campaigns.artOf (by occasion, or the one chosen on the campaign)
+  if (e.id === 'campaign' && e.art && own(HERO_ALT, e.art)) return e.art;
   if (own(HERO_OF, e.id)) return HERO_OF[e.id];
   if (fam === 'security' || e.ic === 'security') return 'padlock';
   if (fam === 'receipts') return RECEIPT_DONE.has(e.id) && !e.al ? 'receipt' : 'receipt-plain';
@@ -131,7 +133,15 @@ function heroOf(e, fam, vars) {
   return 'envelope';
 }
 const HERO_ALT = { receipt: 'A paper receipt with a blue check seal', 'receipt-plain': 'A paper receipt', card: 'A blue FundedSky trader card', 'card-funded': 'A blue FundedSky trader card marked Funded', calendar: 'A desk calendar with one day marked', clock: 'A silver desk clock', trophy: 'A gold trophy', payslip: 'A payout slip with a green sent seal', coins: 'Stacks of silver coins', certificate: 'A framed certificate', 'dial-amber': 'A gauge with its needle in the amber zone', 'dial-blue': 'A blue gauge', hourglass: 'A glass hourglass', padlock: 'A blue padlock', gift: 'A pearl gift card with a blue ribbon', 'medal-gold': 'A gold medal', 'medal-silver': 'A silver medal', 'medal-bronze': 'A bronze medal', medal: 'A medal',
-  chat: 'Two chat bubbles, one from the FundedSky team', envelope: 'A sealed FundedSky envelope', key: 'A key with a blue bow and a FundedSky tag', idcard: 'An identity card', 'idcard-ok': 'An identity card with a blue check seal', clipboard: 'A clipboard with a checklist and a pen', target: 'A target with a dart in the middle', screen: 'A trading screen with a candle chart', link: 'Two linked chain links', newspaper: 'A folded FundedSky newspaper', magnifier: 'A magnifying glass over a page', rating: 'A review card with five blue stars' };
+  chat: 'Two chat bubbles, one from the FundedSky team', envelope: 'A sealed FundedSky envelope', key: 'A key with a blue bow and a FundedSky tag', idcard: 'An identity card', 'idcard-ok': 'An identity card with a blue check seal', clipboard: 'A clipboard with a checklist and a pen', target: 'A target with a dart in the middle', screen: 'A trading screen with a candle chart', link: 'Two linked chain links', newspaper: 'A folded FundedSky newspaper', magnifier: 'A magnifying glass over a page', rating: 'A review card with five blue stars',
+  // sale occasions (campaigns.artOf; tools/mail/hart_occ_*.py)
+  ornament: 'A glossy blue Christmas bauble with a smaller pearl one and a sprig of fir', champagne: 'Two champagne flutes clinking, with blue and silver confetti',
+  dove: 'A white dove in flight carrying an olive branch', heart: 'A glossy red heart with a smaller pearl-pink heart', rosette: 'A red, white and blue ribbon rosette with a white star',
+  clover: 'A glossy green four-leaf clover', flag: 'A waving American flag on a silver pole', juneteenth: 'A round silver medallion with a white star, blue above and red below',
+  fireworks: 'Red, silver and blue fireworks bursting', beachball: 'A glossy blue, white and coral beach ball with sunglasses', apple: 'A red apple with a leaf on a stack of books',
+  hardhat: 'A blue hard hat with a silver wrench', compass: 'A silver and blue compass', pumpkin: 'A glossy orange pumpkin with a green stem and curly vine',
+  flagfold: 'A folded American flag resting on a pearl base', bag: 'A black FundedSky shopping bag with a small pearl tag', laptop: 'A silver laptop showing a shopping cart on a blue screen',
+  tag: 'A pearl FundedSky price tag with a blue string', stopwatch: 'A silver stopwatch with a blue ring' };
 // shown height at 600 wide (the padlock is the smaller security object)
 const HERO_H = { padlock: 240 };
 // System fonts only (no font links)

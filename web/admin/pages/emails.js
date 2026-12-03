@@ -368,8 +368,8 @@ function startEmails(root) {
   const CPB = { draft: 'plain', scheduled: 'sched', sending: 'draft', sent: 'live', cancelled: 'ret', failed: 'err', held: 'err' };
   const cpFind = (id) => ((CP.d && CP.d.list) || []).find((c) => String(c.id) === String(id));
   const cpDraftOf = (c) => ({ name: c.name, subject: c.subject, preheader: c.preheader, template: c.template || 'standard', sendAt: c.sendAtEt || '', audience: c.audience, promo: c.promo || '',
-    body: { headline: (c.body || {}).headline || '', intro: (c.body || {}).intro || '', offer: { title: ((c.body || {}).offer || {}).title || '', text: ((c.body || {}).offer || {}).text || '' }, cta: { label: ((c.body || {}).cta || {}).label || '', url: ((c.body || {}).cta || {}).url || '' }, finePrint: (c.body || {}).fine || '' } });
-  const cpNew = () => ({ name: '', subject: '', preheader: '', template: 'standard', sendAt: '', audience: 'subscribers', promo: '', body: { headline: '', intro: '', offer: { title: '', text: '' }, cta: { label: '', url: '' }, finePrint: '' } });
+    body: { headline: (c.body || {}).headline || '', intro: (c.body || {}).intro || '', offer: { title: ((c.body || {}).offer || {}).title || '', text: ((c.body || {}).offer || {}).text || '' }, cta: { label: ((c.body || {}).cta || {}).label || '', url: ((c.body || {}).cta || {}).url || '' }, finePrint: (c.body || {}).fine || '', art: (c.body || {}).art || '' } });
+  const cpNew = () => ({ name: '', subject: '', preheader: '', template: 'standard', sendAt: '', audience: 'subscribers', promo: '', body: { headline: '', intro: '', offer: { title: '', text: '' }, cta: { label: '', url: '' }, finePrint: '', art: '' } });
   const cpCan = () => !!(CP.d && CP.d.can);
   // The rendered email for a campaign (saved or being edited), fetched once per version and kept
   function cpPreview(draft, dev) {
@@ -435,6 +435,7 @@ function startEmails(root) {
       ${inp('subject', 'Subject', d.subject, { max: 150 })}${inp('preheader', 'Preview Text', d.preheader, { max: 200, hint: 'Shown next to the subject in the inbox.' })}
       <div class="fg2">${inp('sendAt', 'Send Time (New York)', d.sendAt, { type: 'datetime-local', hint: 'Eastern Time, whatever your own time zone.' })}${sel('audience', 'Audience', Object.entries(D.audiences), d.audience, 'Only people who agreed to marketing.')}</div>
       ${sel('promo', 'Promo Code', [['', 'None']].concat(promos), d.promo, 'The promo must be live at the send time, or the campaign is held and not sent.')}
+      ${D.arts ? sel('art', 'Picture', Object.entries(D.arts), b.art || '', 'Automatic picks it from the occasion in the name or subject: a pumpkin for Halloween, a stopwatch for the last 48 hours.') : ''}
       ${inp('headline', 'Headline', b.headline, { max: 150 })}
       ${inp('intro', 'Intro', b.intro, { ta: true, rows: 5, max: 4000, ph: 'Leave a blank line between paragraphs' })}
       <div class="fg2">${inp('offerTitle', 'Offer Title', b.offer.title, { max: 80, ph: 'Optional' })}${inp('offerText', 'Offer Text', b.offer.text, { max: 400, ph: 'Optional' })}</div>
@@ -448,10 +449,10 @@ function startEmails(root) {
     return `<div class="mdl-bg" data-act="cpPvClose"></div><div class="mdl" role="dialog" aria-label="Campaign preview"><div class="mdl-h"><b>${esc(CP.pv.name || 'Campaign')}</b><div class="seg">${[['desktop', 'Desktop'], ['phone', 'Phone']].map(([k, l]) => `<button class="${CP.dev === k ? 'on' : ''}" data-act="cpDev" data-k="${k}">${l}</button>`).join('')}</div><button class="ic" data-act="cpPvClose" aria-label="Close">✕</button></div><div class="mdl-b">${cpPreview(CP.pv.draft, CP.dev)}</div></div>`;
   }
   // the editor's fields, as the server takes them
-  const CPF = { name: ['name'], subject: ['subject'], preheader: ['preheader'], sendAt: ['sendAt'], audience: ['audience'], promo: ['promo'], headline: ['body', 'headline'], intro: ['body', 'intro'], offerTitle: ['body', 'offer', 'title'], offerText: ['body', 'offer', 'text'], ctaLabel: ['body', 'cta', 'label'], ctaUrl: ['body', 'cta', 'url'], fine: ['body', 'finePrint'] };
+  const CPF = { name: ['name'], subject: ['subject'], preheader: ['preheader'], sendAt: ['sendAt'], audience: ['audience'], promo: ['promo'], headline: ['body', 'headline'], intro: ['body', 'intro'], offerTitle: ['body', 'offer', 'title'], offerText: ['body', 'offer', 'text'], ctaLabel: ['body', 'cta', 'label'], ctaUrl: ['body', 'cta', 'url'], fine: ['body', 'finePrint'], art: ['body', 'art'] };
   const cpSet = (k, v) => { const p = CPF[k]; if (!p || !CP.ed) return; let o = CP.ed.f; for (let i = 0; i < p.length - 1; i++) o = o[p[i]]; o[p[p.length - 1]] = v; };
   // An error from the server, shown in the editor next to the field it is about
-  const cpSel = (m) => { m = String(m || '').toLowerCase(); return /button link/.test(m) ? '#cp-ctaUrl' : /button/.test(m) ? '#cp-ctaLabel' : /send time|clocks|yyyy/.test(m) ? '#cp-sendAt' : /promo/.test(m) ? '#cp-promo' : /subject/.test(m) ? '#cp-subject' : /headline/.test(m) ? '#cp-headline' : /intro/.test(m) ? '#cp-intro' : /audience/.test(m) ? '#cp-audience' : /name/.test(m) && !/merge/.test(m) ? '#cp-name' : null; };
+  const cpSel = (m) => { m = String(m || '').toLowerCase(); return /button link/.test(m) ? '#cp-ctaUrl' : /button/.test(m) ? '#cp-ctaLabel' : /send time|clocks|yyyy/.test(m) ? '#cp-sendAt' : /promo/.test(m) ? '#cp-promo' : /subject/.test(m) ? '#cp-subject' : /headline/.test(m) ? '#cp-headline' : /intro/.test(m) ? '#cp-intro' : /audience/.test(m) ? '#cp-audience' : /picture/.test(m) ? '#cp-art' : /name/.test(m) && !/merge/.test(m) ? '#cp-name' : null; };
   const cpRun = (pr, ok) => { F.drawerBusy(true); pr.then((r) => { F.drawerBusy(false); ok(r); }, (e) => { F.drawerBusy(false); F.drawerErr((e && e.message) || 'Something went wrong. Try again.', cpSel(e && e.message)); }); };
   const cpAfter = (c, msg) => { toast(msg); cpLoad(); if (c && c.id) CP.open = c.id; };
   function cpAct(a, id, k) {

@@ -108,3 +108,24 @@ test('a merge value glued to a word keeps its case in the heading ("2 More Days"
   assert.match(html, /2 More Days\./);
   assert.doesNotMatch(html, /DayS/);
 });
+
+// Sale campaigns: each occasion its own picture (owner, Dec 3: "all the promotion emails have the same graphics")
+test('a campaign shows the picture for its occasion, and every picture has its image and alt text', () => {
+  const CA = require('../../server/campaigns');
+  const c = (name, promo, art) => ({ name, subject: '', promo, body: art ? { headline: '', art } : { headline: '' } });
+  const cases = [['Holiday Sale 2026 Launch (HOLIDAY30)', 'ornament'], ['New Year Sale 2027 Last Day (NYE30)', 'champagne'], ['MLK Day Sale 2027 Launch (MLK30)', 'dove'],
+    ["Valentine's Day Sale 2027 Launch (VDAY30)", 'heart'], ["Presidents' Day Sale 2027 Launch (PRES30)", 'rosette'], ["St. Patrick's Day Sale 2027 Launch (STPAT30)", 'clover'],
+    ['Memorial Day Sale 2027 Launch', 'flag'], ['Juneteenth Sale 2027 Launch', 'juneteenth'], ['Independence Day Sale 2027 Launch (JULY4TH30)', 'fireworks'],
+    ['Summer Sale 2027 Launch', 'beachball'], ['Back to School Sale 2027 Launch (BTS30)', 'apple'], ['Labor Day Sale 2027 Launch', 'hardhat'], ['Columbus Day Sale 2027 Launch', 'compass'],
+    ['Halloween Sale 2027 Last Day', 'pumpkin'], ['Veterans Day Sale 2027 Launch', 'flagfold'], ['Black Friday 2027 Early Access Teaser', 'bag'], ['Cyber Monday 2027 Last Chance', 'laptop'],
+    ['March 2027 Sale Launch', 'tag'], ['March 2027 Sale Last 48 Hours', 'stopwatch']];
+  for (const [name, want] of cases) assert.equal(CA.artOf(c(name, 'X')), want, name);
+  assert.equal(CA.artOf(c('Product News', null)), 'newspaper');
+  assert.equal(CA.artOf(c('Halloween Sale 2027 Launch', 'X', 'gift')), 'gift', 'the picture picked on the campaign wins');
+  for (const k of Object.keys(CA.ARTS).filter(Boolean)) {
+    assert.ok(M.HERO_ALT[k], `no alt text for ${k}`);
+    assert.ok(fs.existsSync(path.join(IMG, k + '.jpg')), `missing ${k}.jpg`);
+    const e = CA.design(c('Spring Sale', 'X', k));
+    assert.equal(M.heroOf(e, 'offers', { pct: '25%' }), k);
+  }
+});
