@@ -381,8 +381,12 @@ T.post('/articles/stat', limit(120, 60000), h(async (req) => { await require('./
 T.get('/help/article/:id', h(async (req, res) => { if (!/^\d{1,20}$/.test(req.params.id)) bad('Article not found', 404); const a = await require('./helpcenter').article(req.params.id); if (!a) bad('Article not found', 404); res.set('Cache-Control', 'private, max-age=300'); return a; }));
 T.get('/help/search', limit(60, 60000, 'help-search'), h(async (req) => ({ ids: await require('./helpcenter').search(clean(String(req.query.q || ''), 120)) })));
 const SETTING_KEYS = ['nEmail', 'nSms', 'nPush', 'nNews', 'nMkt', 'nComp', 'mfaPay', 'certFull']; // certFull: full name on certificates (Settings › Privacy)
-T.post('/settings', h(async (req) => { const o = {}; for (const k of SETTING_KEYS) if (k in req.body) o[k] = !!req.body[k]; await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [req.user.id, JSON.stringify(o)]); }));
-T.post('/profile', h(async (req) => { const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err); await db.q("UPDATE users SET phone=$2, settings=COALESCE(settings,'{}'::jsonb)||jsonb_build_object('phoneIso',$3::text) WHERE id=$1", [req.user.id, ph.phone, ph.iso]); return { ok: true, phone: ph.phone }; }));
+// The trader's own switches and phone number go in the audit log (their profile log) when they change: which switch, old and new;
+// the phone only by its last 4 digits
+T.post('/settings', h(async (req) => { const o = {}; for (const k of SETTING_KEYS) if (k in req.body) o[k] = !!req.body[k]; await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [req.user.id, JSON.stringify(o)]);
+  const was = req.user.settings || {}; const ch = Object.keys(o).filter((k) => o[k] !== (was[k] === undefined ? undefined : !!was[k])); if (ch.length) await core.audit(req.user.id, 'trader.settings', req.user.tid, { changes: Object.fromEntries(ch.map((k) => [k, { from: was[k] === undefined ? null : !!was[k], to: o[k] }])) }); }));
+T.post('/profile', h(async (req) => { const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err); await db.q("UPDATE users SET phone=$2, settings=COALESCE(settings,'{}'::jsonb)||jsonb_build_object('phoneIso',$3::text) WHERE id=$1", [req.user.id, ph.phone, ph.iso]);
+  const last4 = (v) => (v ? '•••' + String(v).replace(/\D/g, '').slice(-4) : 'none'); if (ph.phone !== req.user.phone) await core.audit(req.user.id, 'trader.phone', req.user.tid, { from: last4(req.user.phone), to: last4(ph.phone) }); return { ok: true, phone: ph.phone }; }));
 T.post('/password', h((req) => auth.changePassword(req)));
 // The id is the hash shown in the sessions list (util.sessId), never part of the token itself
 T.post('/sessions/:id/revoke', h(async (req) => { const p = String(req.params.id || ''); if (!/^[a-f0-9]{16}$/.test(p)) bad('Unknown session'); const { sessId } = require('./util');
@@ -472,6 +476,7 @@ T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off righ
     }
     await c.q("INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,$3,'redeem',$4)", [uid, 'Redeemed ' + r.n, -r.pts, r.id + '|' + ref]);
     await c.q('UPDATE users SET points=points-$2 WHERE id=$1', [uid, r.pts]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [uid, 'reward.redeem', req.user.tid, { reward: r.id, name: r.n, type: r.type, credits: r.pts, ref }]);
     return Object.assign({ type: r.type, name: r.n }, out);
   });
 }));
@@ -507,7 +512,9 @@ T.post('/kyc', h(async (req) => {
   const idType = ID_TYPES.find((x) => x === clean(b.idType, 40)); if (!idType) bad('Choose your ID type.');
   const idn = clean(b.idNumber, 40).replace(/[\s-]/g, ''); if (!/^[A-Za-z0-9]{5,20}$/.test(idn) || !/\d/.test(idn)) bad('Enter the ID number exactly as it is on the document (5 to 20 letters and numbers).');
   const k = { name, dob, country: crow[0], idType, idLast4: idn.slice(-4), at: new Date().toISOString() };
-  await db.q("UPDATE users SET kyc=$2, kyc_status='submitted' WHERE id=$1 AND kyc_status NOT IN ('verified','submitted')", [req.user.id, k]);
+  const sent = await db.one("UPDATE users SET kyc=$2, kyc_status='submitted' WHERE id=$1 AND kyc_status NOT IN ('verified','submitted') RETURNING id", [req.user.id, k]);
+  // logged without the ID number or date of birth (the profile shows those only with a reason)
+  if (sent) await core.audit(req.user.id, 'kyc.submit', req.user.tid, { via: 'form', idType, country: crow[0] });
 }));
 T.post('/affiliate/apply', needFlag('affiliates', 'The affiliate program is not taking applications right now'), h((req) => require('./affiliates').apply(req.user, req.body || {}, core)));
 // Marketing board (server/mk_track.js): the tracking beacon and /api/admin/mk. Here, because the trader router below signs in

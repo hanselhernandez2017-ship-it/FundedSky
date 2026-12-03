@@ -1,0 +1,40 @@
+{"id":"packs.grant.risk","ok":true,"what":"risk cannot grant packs","detail":403}
+{"id":"packs.grant.noreason","ok":true,"what":"grant needs a reason","detail":"400 {\"error\":\"Add a reason.\"}"}
+{"id":"packs.grant","ok":true,"what":"support grants a pack, logged","detail":"200 {\"ok\":true,\"value\":2500}"}
+{"id":"packs.grant.profile","ok":true,"what":"pack grant shows on the trader profile log"}
+{"id":"packs.open.other","ok":true,"what":"another trader cannot open my pack","detail":404}
+{"id":"packs.open","ok":true,"what":"trader opens the pack","detail":"200 {\"pack\":13,\"cards\":[{\"uid\":28,\"revealed\":false},{\"uid\":29,\"revealed\":false},{\"uid\":30,\"revealed\":false}],\"left\":3}"}
+{"id":"packs.card.revoke","ok":true,"what":"support removes an unused card, logged","detail":"{\"ok\":true}"}
+{"id":"credits.order","ok":true,"what":"credits order created","detail":"200 {\"code\":\"FS-ORD-24740\",\"total\":10}"}
+{"id":"credits.pay","ok":true,"what":"credits added after payment","detail":"{\"paid\":true,\"code\":\"FS-ORD-24740\"}"}
+{"id":"credits.refundinfo","ok":true,"what":"credits refund info","detail":200}
+{"id":"credits.refund","ok":true,"what":"credits order refunded","detail":"200 {\"ok\":true,\"closed\":[],\"denied\":[],\"credits\":1000}"}
+{"id":"reward.redeem","ok":true,"what":"redeem 10% reward: code, ledger, credits down","detail":"{\"type\":\"discount\",\"name\":\"10% Off Any Evaluation\",\"code\":\"FS-R1-F1575D\"}"}
+{"id":"reward.redeem.audit","ok":true,"what":"reward redemption in the audit log"}
+{"id":"reward.poor","ok":true,"what":"not enough credits refused","detail":400}
+{"id":"reward.unknown","ok":true,"what":"unknown reward 404","detail":404}
+{"id":"course.finish","ok":true,"what":"finishing a course pays 100 credits once","detail":"{\"done\":17,\"paid\":true}"}
+{"id":"course.once","ok":true,"what":"no second payment"}
+{"id":"journal.note","ok":true,"what":"journal note saved","detail":200}
+{"id":"journal.future","ok":true,"what":"future day refused","detail":400}
+{"id":"profile.phone","ok":true,"what":"phone updated","detail":"{\"ok\":true,\"phone\":\"+1 2025550142\"}"}
+{"id":"profile.phone.audit","ok":true,"what":"phone change in the audit log"}
+{"id":"unsub.bad","ok":true,"what":"forged unsubscribe link changes nothing","detail":400}
+{"id":"unsub","ok":true,"what":"signed one-click unsubscribe turns marketing off","detail":200}
+{"id":"newsletter","ok":true,"what":"newsletter sign-up","detail":"200 {\"ok\":true}"}
+{"id":"newsletter.bad","ok":true,"what":"bad email refused","detail":400}
+{"id":"campaign.finance","ok":true,"what":"finance cannot create campaigns","detail":403}
+{"id":"campaign.create","ok":true,"what":"support creates a campaign, logged","detail":"200 {\"id\":2,\"name\":\"Night campaign\",\"subject\":\"Night subject\",\"preheader\":\"\",\"template\":\"standard\",\"body\":{\"cta\":{\"url\":\"\",\"label\":\"\"},\"fine\":\"\",\"intro\":\"\",\"offer\":{\"text\":\"\",\"title\":\"\"},\"headline\":\"\"},\"a"}
+{"id":"campaign.cancel","ok":true,"what":"cancel a draft campaign answers plainly","detail":"200 {\"id\":2,\"name\":\"Night campaign\",\"subject\":\"Night subject\",\"preheader\":\"\",\"template\":\"standard\",\"body\":{\"cta\":{\"url\":\"\",\""}
+{"id":"blog.create","ok":true,"what":"support writes a post","detail":"200 {\"post\":{\"id\":55,\"slug\":\"night-post\",\"title\":\"Night post\",\"summary\":\"\",\"body\":\"Hello **world**\",\"category\":\"Getting Started\",\"cover_url\":\"\",\"cover_credit\":\"\",\"a"}
+{"id":"blog.publish","ok":false,"what":"publish, logged","detail":"400 {\"error\":\"Add a summary before publishing. It shows on the blog cards and in search results.\"}"}
+{"id":"blog.delete","ok":true,"what":"delete post","detail":200}
+{"id":"blog.finance","ok":true,"what":"finance cannot write posts","detail":403}
+{"id":"catalog.risk","ok":true,"what":"risk cannot publish the catalog","detail":403}
+{"id":"catalog.publish","ok":true,"what":"admin publishes the same catalog as a new version, logged","detail":"200 {\"ok\":true}"}
+{"id":"catalog.stale","ok":true,"what":"publishing an old version refused","detail":409}
+{"id":"catalog.price.approval","ok":true,"what":"a price change needs someone else to approve it first","detail":"400 {\"error\":\"Essential $25K floor price must be between $0 and its price.\"}"}
+{"id":"session.expired","ok":true,"what":"expired session refused","detail":401}
+{"id":"staff.suspend","ok":true,"what":"suspending a staff member ends back-office access","detail":{"before":200,"after":401}}
+{"id":"staff.suspend.support","ok":true,"what":"support cannot change a staff status","detail":403}
+{"id":"switch.trading","ok":true,"what":"Pause Trading switch: no simulated trades","detail":"{\"trades\":0}"}

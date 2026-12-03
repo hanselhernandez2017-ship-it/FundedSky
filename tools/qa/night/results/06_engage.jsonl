@@ -1,0 +1,67 @@
+{"id":"ticket.open","ok":true,"what":"trader opens a ticket with its first message","detail":"200 {\"id\":15} topic=Payouts"}
+{"id":"ticket.open.email","ok":true,"what":"ticket acknowledgement email"}
+{"id":"ticket.open.nosubject","ok":true,"what":"subject required","detail":400}
+{"id":"ticket.reply.other","ok":true,"what":"another trader cannot reply on it","detail":404}
+{"id":"ticket.rate.open","ok":true,"what":"cannot rate an open ticket","detail":400}
+{"id":"ticket.note","ok":true,"what":"internal note, logged"}
+{"id":"ticket.note.hidden","ok":true,"what":"trader never sees the internal note","detail":"{\"id\":15,\"s\":\"Night ticket\",\"cat\":\"Payouts\",\"ch\":\"Web\",\"st\":\"open\",\"rating\":null,\"upd\":\"Just now\",\"msgs\":[[\"me\",\"My account shows the wrong balance after the reset.\",\"Wed 11:54 PM\",[]],[\"them\",\"Thanks"}
+{"id":"ticket.assign","ok":true,"what":"assign to me, logged"}
+{"id":"ticket.assign.trader","ok":true,"what":"cannot assign to a trader","detail":400}
+{"id":"ticket.priority","ok":true,"what":"priority set"}
+{"id":"ticket.category","ok":true,"what":"topic set","detail":"{\"ok\":true}"}
+{"id":"ticket.reply","ok":true,"what":"staff reply: pending, bell, email, logged","detail":"{\"ok\":true}"}
+{"id":"ticket.trader.reply","ok":true,"what":"trader reply reopens","detail":"{\"ok\":true}"}
+{"id":"ticket.solve","ok":true,"what":"reply and solve","detail":"{\"ok\":true}"}
+{"id":"ticket.rate.bad","ok":true,"what":"bad rating reopens","detail":"{\"reopened\":true}"}
+{"id":"ticket.status","ok":true,"what":"finance can solve via status, logged","detail":"{\"ok\":true}"}
+{"id":"ticket.status.bad","ok":true,"what":"unknown status refused","detail":400}
+{"id":"ticket.staff.create","ok":true,"what":"staff opens a ticket for a trader: emailed, logged","detail":"{\"id\":16}"}
+{"id":"ticket.staff.greeting","ok":true,"what":"a greeting alone is refused","detail":400}
+{"id":"ticket.live","ok":true,"what":"live ticket list","detail":200}
+{"id":"ticket.badid","ok":true,"what":"bad ticket id 404","detail":404}
+{"id":"review.mark","ok":true,"what":"ticket marked as breach review","detail":"{\"ok\":true}"}
+{"id":"review.propose","ok":true,"what":"support proposes reinstate","detail":"{\"ok\":true}"}
+{"id":"review.confirm.support","ok":true,"what":"support cannot confirm","detail":403}
+{"id":"review.confirm","ok":true,"what":"risk confirms: reinstated, logged, decision email","detail":"{\"at\":\"2026-12-03T04:54:18.254Z\",\"st\":\"reinstated\",\"acct\":\"FS-25K-4194\",\"note\":\"platform outage\",\"first\":\"QA\",\"firstId\":30496,\"decision\":\"reinstated\",\"second\":\"QA\",\"secondId\":30497,\"decidedAt\":\"2026-12-03T04:54:18.262Z\"}"}
+{"id":"notif.read.other","ok":true,"what":"another trader cannot mark mine read"}
+{"id":"notif.read","ok":true,"what":"mark one read"}
+{"id":"notif.readall","ok":true,"what":"mark all read"}
+{"id":"settings.save","ok":true,"what":"notification switches saved, unknown keys ignored"}
+{"id":"settings.mfaPay.audit","ok":true,"what":"turning off the payout 2FA switch (mfaPay) leaves a trace"}
+{"id":"privacy.marketing","ok":true,"what":"stop marketing switches nMkt off at once","detail":"{\"id\":\"DR-1003\",\"ticket\":17}"}
+{"id":"privacy.dup","ok":true,"what":"same request twice refused","detail":400}
+{"id":"privacy.done","ok":true,"what":"support closes it, logged","detail":"{\"ok\":true,\"note\":\"Unsubscribed from all marketing.\"}"}
+{"id":"privacy.export.generate","ok":true,"what":"staff generate the export","detail":"200 {\"ok\":true,\"note\":\"Export generated Dec 2, 2026.\",\"expires\":\"2026-12-10T04:54:18.610Z\"}"}
+{"id":"privacy.export.link","ok":true,"what":"trader gets a download token","detail":"{\"url\":\"/api/privacy/export/download\",\"t\":\"ae1dN_cqj7M94Z1wZjREbofjrWCHqlCrq5kuzq82Kfc\"}"}
+{"id":"privacy.export.download","ok":true,"what":"trader downloads their data","detail":200}
+{"id":"privacy.export.other","ok":true,"what":"another trader cannot use the token","detail":404}
+{"id":"content.finance","ok":true,"what":"finance cannot edit content","detail":403}
+{"id":"content.news","ok":true,"what":"support saves the news calendar, logged","detail":"200 {\"ok\":true}"}
+{"id":"content.audit.detail","ok":true,"what":"content change keeps what changed in the audit log"}
+{"id":"content.unknown","ok":true,"what":"unknown content section refused","detail":400}
+{"id":"announce.save","ok":true,"what":"support saves an announcement","detail":"200 {\"ok\":true}"}
+{"id":"comp.create.risk","ok":true,"what":"risk cannot create a competition","detail":403}
+{"id":"comp.create","ok":true,"what":"support creates a competition, logged","detail":"200 {\"id\":\"C-10\",\"n\":\"Night Cup\",\"st\":\"upcoming\",\"start\":\"Dec 2\",\"end\":\"Dec 13\",\"startAt\":\"2026-12-02\",\"endAt\":\"2026-12-13\",\"size\":\"$50K practice account\",\"entry\":\"Free\",\"players\":0,\"prizes\":[{\"type\":\"cre"}
+{"id":"comp.start","ok":true,"what":"start, logged","detail":"{\"started\":true}"}
+{"id":"comp.join","ok":true,"what":"trader joins and gets a competition account","detail":"{\"account\":\"FS-50K-2845\"}"}
+{"id":"comp.join.twice","ok":true,"what":"joining twice gives one account"}
+{"id":"comp.noreset","ok":true,"what":"competition account cannot be reset","detail":400}
+{"id":"comp.dq","ok":true,"what":"risk disqualifies: account closed, logged","detail":"{\"ok\":true}"}
+{"id":"comp.undq","ok":true,"what":"undo disqualification reopens","detail":"{\"ok\":true}"}
+{"id":"comp.end","ok":true,"what":"end, logged","detail":"200 {\"ended\":true,\"winners\":[]}"}
+{"id":"comp.winners","ok":true,"what":"winners stored on end","detail":0}
+{"id":"comp.join.over","ok":true,"what":"cannot join an ended competition","detail":400}
+{"id":"aff.apply","ok":true,"what":"trader applies","detail":"{\"ok\":true,\"at\":\"2026-12-03T04:54:18.890Z\"}"}
+{"id":"aff.apply.trace","ok":true,"what":"application email (async)"}
+{"id":"aff.apply.twice","ok":true,"what":"second application refused","detail":400}
+{"id":"aff.add.support","ok":true,"what":"only admins approve affiliates","detail":403}
+{"id":"aff.add","ok":true,"what":"admin approves with a code, logged","detail":"{\"ok\":true}"}
+{"id":"aff.add.email","ok":true,"what":"approval email (affok)"}
+{"id":"aff.signup.ref","ok":true,"what":"sign-up with the code links the buyer to the affiliate","detail":30538}
+{"id":"aff.commission","ok":true,"what":"paid order earns the affiliate commission","detail":{"aff":30538,"com":14.16}}
+{"id":"aff.payall.dry","ok":true,"what":"Pay All Due dry run","detail":"200 {\"paid\":[],\"skipped\":[{\"user\":26241,\"code\":\"HANNAHE42\",\"amount\":641,\"why\":\"No payout method on file\"},{\"user\":21508,\"code\":\"MATEOC34\",\"amount\":511.6,\"why\":\"No payout method on file\"},{\"user\":25296,\"co"}
+{"id":"aff.payall.support","ok":true,"what":"support cannot pay affiliates","detail":403}
+{"id":"aff.pause","ok":true,"what":"pause affiliate","detail":"{\"ok\":true}"}
+{"id":"aff.payments.locked","ok":true,"what":"affiliate payments list cannot be hand-edited","detail":403}
+{"id":"aff.refund","ok":true,"what":"refund takes the commission back (board shows refunded)","detail":{"com":14.16,"st":"refunded"}}
+{"id":"aff.self","ok":true,"what":"affiliate cannot use own code","detail":"400 {\"error\":\"That promo code is not valid.\"}"}

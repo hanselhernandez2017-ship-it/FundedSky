@@ -137,7 +137,9 @@ function startBoard(root) {
   const BOARDOF = (a) => (a = a.replace(/^ui\./, ''), /^payout|^order|^refund|^store\.finance|^batch/.test(a) ? 'Finance' : /^account|^trade|^dispute/.test(a) ? 'Risk' : /^user|^kyc|^coupon/.test(a) ? 'Users' : /^staff|^store\.team/.test(a) ? 'Team' : /^content|^list\.ann/.test(a) ? 'Content' : 'Settings');
   const AL = { Finance: 'Finance#batches', Risk: 'Risk#audit', Users: 'Users#audit', Team: 'Team#audit', Content: 'Content#ann', Settings: 'Settings#del' };
   const words = (a) => a.replace(/^ui\./, '').replace(/[._]/g, ' ').replace(/^./, (c) => c.toUpperCase());
-  const AUD = (BO.audit || []).map((a) => [F.when(a.at), a.by, BOARDOF(a.action), (a.action === 'user.update' ? F.auditWhat(a.action, a.meta) : words(a.action)), a.target || '']);
+  // settings and content saves keep what changed (meta.changes: key, before, after); the first three show next to the target
+  const chg = (m) => { const l = Object.entries((m && m.changes) || {}).map(([k, c]) => (c && typeof c === 'object' ? `${k}: ${c.from == null ? '—' : c.from} → ${c.to == null ? '—' : c.to}` : `${k}: ${c}`)); const more = l.length - 3 + ((m && m.more) || 0); return l.slice(0, 3).join('; ') + (more > 0 ? ` (+${more} more)` : ''); };
+  const AUD = (BO.audit || []).map((a) => [F.when(a.at), a.by, BOARDOF(a.action), (a.action === 'user.update' ? F.auditWhat(a.action, a.meta) : words(a.action)), [a.target || '', chg(a.meta)].filter(Boolean).join(' · ')]);
   Object.assign(S.set, { sso: false, twofa: false, ipOnly: false, timeout: '30', newDevice: true }, F.st('team.security', {}));
   if (F.can()) F.watch(() => S.set, 'team.security');
   S.af = 'waiting'; S.aub = 'all'; S.role = 'Support';

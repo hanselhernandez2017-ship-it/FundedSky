@@ -1,0 +1,55 @@
+{"id":"cart.price","ok":true,"what":"cart price for one $50K essential","detail":"{\"items\":[{\"plan\":\"essential\",\"size\":50000,\"platform\":\"Tradovate\",\"addons\":[],\"qty\":1,\"unit\":149,\"activation\":0,\"reset\":105}],\"lines\":[{\"label\":\"$50K Essential · Evaluation\",\"amount\":149,\"kind\":\"plan\""}
+{"id":"cart.bundle","ok":true,"what":"bundle discount on three accounts","detail":{"total":409.75,"discount":37.25}}
+{"id":"cart.badsize","ok":true,"what":"unknown size refused","detail":"400 {\"error\":\"That size is not offered on the Essential Plan.\"}"}
+{"id":"cart.addons","ok":true,"what":"add-ons priced in","detail":231}
+{"id":"cart.badpromo","ok":true,"what":"unknown promo code does not discount","detail":"400 {\"error\":\"That promo code is not valid.\"}"}
+{"id":"cart.negqty","ok":true,"what":"negative quantity cannot lower the price","detail":"200 {\"items\":[{\"plan\":\"essential\",\"size\":50000,\"platform\":\"Tradovate\",\"addons\":[],\"qty\":1,\"unit\":149,\"activation\":0,\"reset\":105}],\"lines\":[{\"label\":\"$50K Essential "}
+{"id":"cart.clientprice","ok":true,"what":"prices sent by the browser are ignored","detail":149}
+{"id":"coupon.other","ok":true,"what":"another trader cannot use a personal code","detail":"400 {\"error\":\"That reward code is not valid.\"}"}
+{"id":"coupon.order","ok":true,"what":"coupon takes 20% off the order","detail":"{\"code\":\"FS-ORD-24733\",\"total\":119.2,\"mode\":\"test\"}"}
+{"id":"coupon.held","ok":true,"what":"code held for the order until paid"}
+{"id":"coupon.pay","ok":true,"what":"pay the coupon order","detail":"{\"paid\":true,\"code\":\"FS-ORD-24733\"}"}
+{"id":"coupon.used","ok":true,"what":"code used up after payment"}
+{"id":"coupon.reuse","ok":true,"what":"used code cannot be used again","detail":"400 {\"error\":\"That reward code is not valid.\"}"}
+{"id":"coupon.free","ok":true,"what":"free-evaluation code makes a free order that completes","detail":"{\"code\":\"FS-ORD-24734\",\"total\":0,\"paid\":true,\"accounts\":[\"FS-25K-9413\"]}"}
+{"id":"order.pay","ok":true,"what":"two-account order paid and fulfilled","detail":"paid"}
+{"id":"order.trace","ok":false,"what":"receipt email and one ready email per account"}
+{"id":"order.points","ok":true,"what":"purchase credits in the ledger"}
+{"id":"receipt.own","ok":true,"what":"trader opens own receipt","detail":200}
+{"id":"receipt.other","ok":true,"what":"another trader gets 404 on the receipt","detail":404}
+{"id":"receipt.staff","ok":true,"what":"finance opens any receipt","detail":200}
+{"id":"order.other","ok":true,"what":"another trader cannot read the order","detail":404}
+{"id":"order.paytwice","ok":true,"what":"paying again changes nothing","detail":"{\"paid\":true,\"code\":\"FS-ORD-24735\"}"}
+{"id":"pay.decline","ok":true,"what":"declined card leaves the order unpaid","detail":"402 {\"error\":\"Your card was declined: try another card.\"}"}
+{"id":"pay.decline.trace","ok":true,"what":"decline recorded (order meta or guard counter)"}
+{"id":"pay.expired","ok":true,"what":"expired card refused","detail":400}
+{"id":"pay.other","ok":true,"what":"another trader cannot pay my order","detail":404}
+{"id":"refund.preview","ok":true,"what":"refund preview lists the accounts it closes","detail":"{\"code\":\"FS-ORD-24735\",\"total\":283.1,\"kind\":\"evaluation\",\"blocked\":\"\",\"accounts\":[{\"id\":\"FS-25K-2192\",\"funded\":false,\"phase\":\"active\",\"trades\":0},{\"id\":\"FS-25K-6730\",\"funded\":false,\"phase\":\"active\",\"t"}
+{"id":"refund.risk","ok":true,"what":"risk cannot refund","detail":403}
+{"id":"refund.support.limit","ok":true,"what":"support over its refund limit is refused ($298 > $150)","detail":"403 {\"error\":\"This refund is over your limit of $150. Send it for approval instead.\"}"}
+{"id":"refund","ok":true,"what":"finance refunds the order","detail":"200 {\"ok\":true,\"closed\":[\"FS-25K-2192\",\"FS-25K-6730\"],\"denied\":[],\"credits\":1415}"}
+{"id":"refund.accounts","ok":true,"what":"refund closes its accounts","detail":[{"phase":"closed"},{"phase":"closed"}]}
+{"id":"refund.credits","ok":true,"what":"refund takes back purchase credits"}
+{"id":"refund.trace","ok":true,"what":"refund email, audit, bell"}
+{"id":"refund.twice","ok":true,"what":"second refund refused","detail":400}
+{"id":"refund.receipt","ok":true,"what":"receipt shows the refund","detail":200}
+{"id":"refund.support","ok":true,"what":"support refunds a $99 order (within $150)","detail":"200 {\"ok\":true,\"closed\":[\"FS-25K-2891\"],\"denied\":[],\"credits\":495}"}
+{"id":"dispute.open","ok":true,"what":"dispute recorded, account paused, logged","detail":"{\"id\":\"CB-MX72ZSFD\"}"}
+{"id":"dispute.norefund","ok":true,"what":"open chargeback blocks a refund","detail":400}
+{"id":"dispute.lost","ok":true,"what":"lost chargeback closes the account, logged","detail":{"st":200,"a3b":{"phase":"closed"}}}
+{"id":"dispute.final","ok":true,"what":"decided dispute cannot be changed","detail":400}
+{"id":"dispute.pack","ok":true,"what":"evidence pack builds","detail":"200 {\"pack\":{\"at\":\"2026-12-03T04:55:19.496Z\",\"ev\":{\"terms\":true,\"kyc\":false,\"logins\":false,\"trades\":false,\"emails\":false},\"t"}
+{"id":"dispute.blocklist","ok":true,"what":"lost chargeback blocklist per Disputes settings (setting dependent)"}
+{"id":"maint.on","ok":true,"what":"admin turns maintenance on, logged"}
+{"id":"maint.trader","ok":true,"what":"trader purchase refused with the message","detail":"503 {\"error\":\"Night maintenance\"}"}
+{"id":"maint.public","ok":true,"what":"public config shows the banner text"}
+{"id":"maint.staff","ok":true,"what":"staff with 2FA session can still test checkout","detail":"200 {\"code\":\"FS-ORD-24739\",\"total\":99,\"mode\":\"test\"}"}
+{"id":"switch.sales","ok":true,"what":"Pause Sales switch stops new orders","detail":503}
+{"id":"blocklist.save","ok":true,"what":"risk adds to the blocklist, logged","detail":200}
+{"id":"blocklist.order","ok":true,"what":"blocked email cannot order","detail":403}
+{"id":"blocklist.finance","ok":true,"what":"finance cannot edit the blocklist","detail":403}
+{"id":"order.applycode.bad","ok":true,"what":"bad code on an order refused","detail":"400 {\"error\":\"That reward code is not valid.\"}"}
+{"id":"flag.rewards","ok":true,"what":"rewards switched off: redeem refused","detail":403}
+{"id":"flag.comps","ok":true,"what":"competitions off: join refused","detail":403}
+{"id":"flag.aff","ok":true,"what":"affiliates off: apply refused","detail":403}
+{"id":"flag.audit.detail","ok":true,"what":"feature switch changes keep before/after in the audit log"}

@@ -46,6 +46,7 @@ async function startSession(req, res, user, opt = {}) {
   else await db.q("INSERT INTO sessions(token,hashed,user_id,ua,ip,expires_at,mfa,bknote) VALUES($1,true,$2,$3,$4, now() + ($5 || ' hours')::interval, $6, $7)", vals);
   await db.q('UPDATE users SET last_login=now() WHERE id=$1', [user.id]);
   setCookie(res, token, staff || keep ? hours / 24 : 0);
+  if (opt.login) authLog(user.id, 'auth.login', req, { mfa: !!opt.mfa || undefined, backup: !!opt.backup || undefined, google: /google/i.test(String(req.originalUrl || req.path || '')) || undefined });
   return true;
 }
 // req.sess is the session's key in the database (the token's hash, or the raw token on a row not hashed yet); every query on
@@ -152,6 +153,7 @@ async function login(req, res) {
   const M = require('./mfa'); const ipk = email + '|' + String(req.ip || ''); const fails = loginFails.get(ipk) || 0; const all = loginFails.get(email) || 0;
   if (fails >= await lockAfter() || all >= 50) bad('Too many wrong tries. Wait 15 minutes or reset your password.', 429);
   const okPw = await bcrypt.compare(String(req.body.password || ''), u ? u.pass_hash : DUMMY_HASH);
+  if (u && !okPw) authLog(u.id, 'auth.login.fail', req, { why: 'wrong password' });
   if (!u || !okPw) { for (const k of [ipk, email]) { loginFails.set(k, (loginFails.get(k) || 0) + 1); setTimeout(() => { const v = loginFails.get(k); if (v > 1) loginFails.set(k, v - 1); else loginFails.delete(k); }, 15 * 60000).unref(); } bad('That email and password do not match.', 401); }
   loginFails.delete(ipk);
   if (u.status === 'banned') bad('This account is closed. Contact support.', 403);
@@ -168,12 +170,19 @@ const limitsOff = () => process.env.QA_NO_LIMIT === '1' && process.env.NODE_ENV 
 const lockAfterOf = (v) => { const n = Number(v); return Number.isInteger(n) && n >= 3 && n <= 20 ? n : 10; };
 const lockAfter = async () => lockAfterOf((((await db.one("SELECT v FROM kv WHERE k='store.users.settings'")) || {}).v || {}).lockAfter);
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password-' + Date.now(), 10);
+// Sign-in events in the audit log, on the user's TID (their profile log): device and address, never the password.
+// Written without waiting and never fails the sign-in itself. Admins and Risk see the address; other staff see the device.
+function authLog(uid, action, req, meta) {
+  const m = Object.assign(req ? { ip: clean(req.ip, 80) || undefined, device: require('./util').uaLabel(req.get ? req.get('user-agent') : '') } : {}, meta || {});
+  return db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT id, $2, tid, $3 FROM users WHERE id=$1', [uid, action, m]).catch((e) => console.error('auth audit', action, e.message));
+}
 async function mfaLogin(req, res) { const r = await require('./mfa').challenge(req.body.ticket, req.body.code); if (r.user.status === 'banned') bad('This account is closed. Contact support.', 403); if (STAFF.includes(r.user.role) && r.user.status === 'suspended') bad('Your back office access is suspended. Ask an admin to turn it back on.', 403); if (r.user.status === 'suspended') bad(`This account is locked while our team reviews it. Reply to the email we sent you, or write to ${(await mail.cfg()).brand.support}.`, 403); if (!(await startSession(req, res, r.user, { mfa: true, login: true, backup: r.backup && r.user.role === 'trader', passHash: r.user.pass_hash }))) bad('Your login timed out. Enter your password again.', 401); return { ok: true, role: r.user.role, backupLeft: r.backup ? r.left : undefined }; }
 async function logout(req, res) { if (req.sess) await db.q('DELETE FROM sessions WHERE token=$1', [req.sess]); res.setHeader('Set-Cookie', [`${COOKIE}=; Path=/; Max-Age=0`, 'fs_dom=; Path=/; Max-Age=0']); return { ok: true }; }
 async function forgot(req) {
   const email = clean(req.body.email, 200).toLowerCase();
   const u = await db.one('SELECT * FROM users WHERE email=$1', [email]);
   // the link is made and sent after the answer, so an address with an account takes no longer to answer than one without
+  if (u && u.status !== 'banned' && req.get) authLog(u.id, 'auth.reset.request', req, {});
   if (u && u.status !== 'banned') makeToken(u.id, 'reset', 0.5).then((t) => mail.sendT('pwreset', email, { first_name: u.first, url: `${BASE()}/reset-password?token=${t}` }, { uid: u.id })).catch((e) => console.error('forgot-password email', e.message));
   return { ok: true };
 }
@@ -187,6 +196,7 @@ async function resetPassword(req, res) {
   await db.q("UPDATE users SET pass_hash=$2, settings = COALESCE(settings,'{}'::jsonb) || jsonb_build_object('noPassword', false, 'pwSetAt', now()::text) WHERE id=$1", [t.user_id, await bcrypt.hash(pass, 10)]);
   await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='reset'", [t.user_id]);
   await db.q('DELETE FROM sessions WHERE user_id=$1', [t.user_id]);
+  authLog(t.user_id, 'auth.password.reset', req, { by: 'email link' });
   const u = await db.one('SELECT * FROM users WHERE id=$1', [t.user_id]); { const em = String(u.email).toLowerCase(); for (const k of [...loginFails.keys()]) if (k === em || k.startsWith(em + '|')) loginFails.delete(k); }
   mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   if (u.status === 'banned' || u.status === 'suspended') return { ok: true, relogin: true };
@@ -263,8 +273,12 @@ async function verifyEmail(req) {
   });
   if (r.wrong) { if (require('./mfa').bump('v' + req.user.id) >= 6) await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='verify'", [req.user.id]); bad('That code is wrong or has expired. Send a new one.'); }
   if (r.other) bad(`That code was sent to a different email address. Use the newest code we sent to ${r.email}, or send a new one.`);
+  // a new address staff changed it to (admin.js PUT /users/:id/details) is a re-confirmation: no welcome, offer or staff role again
+  if (!r.was && (await db.one("UPDATE users SET settings = settings - 'reconfirm' WHERE id=$1 AND settings ? 'reconfirm' RETURNING id", [r.id]))) { r.was = true; authLog(r.id, 'auth.email.confirm', req, { email: r.email }); }
   // the staff role an address is entitled to is read for the address that was just confirmed
-  if (!r.was && r.role === 'trader') { const sr = await staffRoleFor(r.email); if (sr) await db.q('UPDATE users SET role=$2 WHERE id=$1 AND email=$3', [r.id, sr, r.email]); }
+  if (!r.was && r.role === 'trader') { const inv = ((((await db.one("SELECT v FROM kv WHERE k='store.team.invites'")) || {}).v) || []).find((x) => String(x.email).toLowerCase() === r.email); const sr = await staffRoleFor(r.email);
+    // logged like the Google path (google.js user.staff_role): who became what, how, and who invited them
+    if (sr && (await db.one('UPDATE users SET role=$2 WHERE id=$1 AND email=$3 RETURNING id', [r.id, sr, r.email]))) await authLog(r.id, 'user.staff_role', null, { role: sr, via: 'email confirmation', invitedBy: sr === 'admin' && !inv ? 'ADMIN_EMAILS' : inv ? inv.byName || inv.by : undefined }); }
   if (!r.was) mail.t('welcome', r.id, { url: BASE() + '/checkout' });
   // the welcome offer's free pack, when this address joined the email list (server/maillist.js)
   if (!r.was) require('./maillist').onVerified(r.id, r.email).catch((e) => console.error('maillist', e.message));
@@ -303,6 +317,7 @@ async function changePassword(req) {
   if (await bcrypt.compare(pass, u.pass_hash)) bad('Your new password must be different from your current one.');
   await db.q('UPDATE users SET pass_hash=$2 WHERE id=$1', [u.id, await bcrypt.hash(pass, 10)]);
   await db.q('DELETE FROM sessions WHERE user_id=$1 AND token<>$2', [u.id, req.sess]);
+  authLog(u.id, 'auth.password.change', req, { otherSessionsEnded: true });
   await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='reset'", [u.id]);
   mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   return { ok: true };

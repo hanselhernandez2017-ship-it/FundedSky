@@ -307,7 +307,8 @@ function router(h) {
       db.all(`SELECT p.*, u.email, u.first, u.last, u.tid, u.kyc_status, u.tax_status, u.rise_status, u.country FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.id IN (SELECT id FROM payouts ORDER BY requested_at DESC LIMIT $1) OR p.status = ANY($2::text[]) OR p.code = ANY($3::text[]) OR p.user_id = ANY($4::int[]) ORDER BY p.requested_at DESC`, [CAP.payouts, core.OPEN_PAY, wantP, wantU]),
       ticketData(),
       db.all('SELECT id,to_email,subject,template,status,created_at FROM outbox ORDER BY created_at DESC LIMIT 300'),
-      db.all('SELECT a.*, u.first, u.last, u.email FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.created_at DESC LIMIT 300'),
+      // sign-in rows (auth.*) and a trader's own settings (trader.*) are on that trader's profile log, so they never push staff actions out of these 300
+      db.all("SELECT a.*, u.first, u.last, u.email FROM audit a LEFT JOIN users u ON u.id=a.actor_id WHERE a.action NOT LIKE 'auth.%' AND a.action NOT LIKE 'trader.%' ORDER BY a.created_at DESC LIMIT 300"),
       db.all("SELECT day, sum(pnl)::float pnl, sum(n_trades)::int n, count(*)::int accts FROM days WHERE day > (now() - interval '90 days')::date GROUP BY day ORDER BY day"),
       db.all("SELECT k, v FROM kv WHERE k LIKE 'content.%'")
     ]);
@@ -407,6 +408,7 @@ function router(h) {
         await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [req.user.id, 'user.points', String(u.id), { value: String(Math.max(0, d)), delta: d, reason: why }]); });
       await core.notify(null, u.id, d > 0 ? `${d.toLocaleString('en-US')} credits added` : `${Math.abs(d).toLocaleString('en-US')} credits removed`, `Our team adjusted your credits: ${why}`, 'rewards'); }
     if (sets.length) await db.q(`UPDATE users SET ${sets.join(',')} WHERE id=$1`, vals);
+    if (b.role !== undefined && b.role !== u.role) await db.q('DELETE FROM sessions WHERE user_id=$1', [u.id]);
     const kycNew = b.kyc_status !== undefined && b.kyc_status !== u.kyc_status; const why = clean(b.reason, 200);
     // The staff reason is kept for staff (rejectNote, the audit log); the trader is told a neutral line, never a cause we did not check
     if (b.kyc_status === 'rejected' && kycNew) await db.q("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || jsonb_build_object('rejectReason', $2::text, 'rejectNote', $3::text, 'rejectedAt', now()::text) WHERE id=$1", [u.id, KYC_NO_LINE, why]);
@@ -416,8 +418,9 @@ function router(h) {
     if (b.status === 'suspended' && u.status !== 'suspended') require('./mail').t('suspended', u.id, { account: 'Your FundedSky account' });
     // The lock email promised to tell the trader when the review is done
     if (b.status === 'active' && u.status === 'suspended') { await core.notify(null, u.id, 'Your account is unlocked', 'Our review is done. You can log in, buy accounts, ask for payouts and redeem credits again.', 'dashboard'); require('./mail').t('unlocked', u.id, { url: require('./auth').BASE() + '/app' }); }
-    // A ban closes every open trading account and tells the trader, as the Ban drawer says
-    if (b.status === 'banned' && u.status !== 'banned') { const shut = await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Account closed by FundedSky' WHERE user_id=$1 AND phase IN ('active','passed','review') RETURNING id", [u.id]); require('./mail').t('banned', u.id, { accounts: shut.length ? shut.map((x) => x.id).join(', ') : 'None open' }); }
+    // A ban closes every open trading account and tells the trader, as the Ban drawer says. Open payout requests are denied first and
+    // their held profit released (core.closeTrader, as a refund does); the trader is told a neutral line, never the staff reason.
+    if (b.status === 'banned' && u.status !== 'banned') { const shut = (await core.closeTrader(req.user.id, u.id, 'Banned' + (clean(b.reason, 200) ? ': ' + clean(b.reason, 200) : ''), 'Not paid: your account was closed by FundedSky. Contact support with any questions.')).closed; require('./mail').t('banned', u.id, { accounts: shut.length ? shut.join(', ') : 'None open' }); }
     // The staff note for a lock or ban is written when it actually happens (after any second approval), never while it waits
     const staffNote = async (body) => db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_array($2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || $2::jsonb", ['note.user.' + u.id, JSON.stringify({ by: req.user.first + ' ' + req.user.last, at: new Date().toISOString(), body })]);
     if (b.status === 'banned' && u.status !== 'banned') await staffNote('Banned: ' + (clean(b.reason, 200) || 'No reason given') + (req.approvedFrom ? ` (asked by ${req.approvedFrom.byName}, approved by ${req.user.first} ${req.user.last})` : ''));
@@ -636,7 +639,9 @@ function router(h) {
         await c.q("UPDATE accounts SET phase='active', reinstated_at=now(), halted_today=false WHERE id=$1", [id]); });
       await core.notify(null, a.user_id, `Trading is open again on ${id}`, 'Our review is done. You can trade on this account again. Payouts follow the usual payout rules.', 'account?acct=' + id);
       await core.audit(req.user.id, 'account.endreview', id, { reason: why, from: 'review', to: 'active' }); return { ok: true, phase: 'active' }; }
-    else if (act === 'fastforward') { need(req.user); return sim.fastForward(id, parseInt(req.body.days, 10) || 5); }
+    else if (act === 'fastforward') { need(req.user); const days = Math.max(1, Math.min(30, parseInt(req.body.days, 10) || 5)); const out = await sim.fastForward(id, days);
+      // it writes simulated trading history, so the audit log says who did it and what it changed
+      const af = (await db.one('SELECT balance, phase FROM accounts WHERE id=$1', [id])) || {}; await core.audit(req.user.id, 'account.fastforward', id, { days, balance: { from: Number(a.balance), to: Number(af.balance) }, phase: a.phase !== af.phase ? { from: a.phase, to: af.phase } : undefined }); return out; }
     // Same rule as the page's Reset Account tool, with its plain messages; core.resetAccount checks again inside the transaction
     else if (act === 'reset') { need(req.user, 'support'); if (a.kind !== 'evaluation') bad('Only evaluations can be reset. Funded accounts cannot be reset.'); if (a.comp) bad('Competition accounts cannot be reset.'); if (a.sim && a.sim.staffClosed) bad('Closed by FundedSky: it cannot be reset. Reinstate it if the closure was a mistake.'); if (a.phase === 'passed') bad('A passed evaluation cannot be reset.'); if (!['active', 'breached'].includes(a.phase)) bad('A closed account cannot be reset.'); await db.tx((c) => core.resetAccount(c, id, a.user_id)); }
     else if (act === 'fund') { need(req.user, 'risk'); if (a.phase !== 'passed') bad('Account has not passed.'); await db.tx((c) => core.activateFunded(c, id, a.user_id, null)); }
@@ -884,10 +889,12 @@ function router(h) {
   r.put('/settings/company', (req, res, next) => { const b = req.body || {}; const v = { legal: clean(b.legal || b.legalName, 160), brand: clean(b.brand, 60) || 'FundedSky', address: clean(b.address, 240), taxId: clean(b.taxId, 60), support: clean(b.support || b.supportEmail, 160).toLowerCase() }; if (v.support && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.support)) return res.status(400).json({ error: 'Enter a valid support email.' }); req.body = v; next(); });
   r.put('/settings/:key', h(async (req, res, next) => {
     const key = req.params.key; if (!['company', 'flags', 'maint', 'alerts', 'affiliate'].includes(key)) bad('Unknown setting');
-    need(req.user); await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', ['settings.' + key, JSON.stringify(req.body || {})]);
-    await core.audit(req.user.id, 'settings.' + key, key, {});
+    need(req.user); const was = ((await db.one('SELECT v FROM kv WHERE k=$1', ['settings.' + key])) || {}).v;
+    await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', ['settings.' + key, JSON.stringify(req.body || {})]);
+    await core.audit(req.user.id, 'settings.' + key, key, core.changeOf(was, req.body || {}));
   }));
-  r.put('/settings-alerts-legacy', h(async (req) => { need(req.user); await db.q("INSERT INTO kv(k,v) VALUES('settings.alerts',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(req.body || {})]); }));
+  r.put('/settings-alerts-legacy', h(async (req) => { need(req.user); const was = ((await db.one("SELECT v FROM kv WHERE k='settings.alerts'")) || {}).v; await db.q("INSERT INTO kv(k,v) VALUES('settings.alerts',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(req.body || {})]);
+    await core.audit(req.user.id, 'settings.alerts', 'alerts', Object.assign({ via: 'legacy' }, core.changeOf(was, req.body || {}))); }));
   r.post('/users/:id/tax', h(async (req) => { need(req.user, 'finance', 'support', 'risk'); const st = req.body.status === undefined ? 'requested' : req.body.status; if (!['none', 'requested', 'on_file'].includes(st)) bad('Unknown tax form status'); if (!(await db.one("SELECT 1 FROM users WHERE id=$1 AND role='trader'", [+req.params.id || 0]))) bad('Trader not found', 404); await db.q('UPDATE users SET tax_status=$2 WHERE id=$1', [+req.params.id, st]); await core.audit(req.user.id, 'user.tax', String(req.params.id), { st });
     if (st === 'requested') { const on = await I.on('track1099'); await core.notify(null, +req.params.id, 'Please send your tax form', 'We need a tax form on file before we can send payouts. Open Settings, Tax Form to fill it in.', 'settings?tab=tax'); require('./mail').t('taxform', +req.params.id, { url: require('./auth').BASE() + '/app#settings?tab=tax' }); return { sent: on, emailed: true }; } }));
   r.post('/orders/:code/refund', h(async (req) => { need(req.user, 'finance', 'support');
@@ -1050,7 +1057,9 @@ function router(h) {
   // Help Center (server/helpcenter.js): articles are written in Intercom; the back office shows the copy's state and can refresh it
   r.get('/help/status', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); return require('./helpcenter').status(); }));
   r.post('/help/refresh', h(async (req) => { need(req.user, 'support'); const out = await require('./helpcenter').sync('staff'); await core.audit(req.user.id, 'help.refresh', 'helpcenter', { ok: !out.error, articles: out.articles, error: out.error || undefined }); return out; }));
-  r.put('/content/:key', h(async (req) => { need(req.user, 'support'); if (!content.keys.includes(req.params.key)) bad('Unknown content section', 400); if (req.params.key === 'competitions') await require('./comps').save(req.body.value, req.user.id); else await content.set(req.params.key, req.body.value); await core.audit(req.user.id, 'content.update', req.params.key, {}); }));
+  r.put('/content/:key', h(async (req) => { need(req.user, 'support'); if (!content.keys.includes(req.params.key)) bad('Unknown content section', 400);
+    const was = ((await db.one('SELECT v FROM kv WHERE k=$1', ['content.' + req.params.key])) || { v: content.seed[req.params.key] }).v;
+    if (req.params.key === 'competitions') await require('./comps').save(req.body.value, req.user.id); else await content.set(req.params.key, req.body.value); await core.audit(req.user.id, 'content.update', req.params.key, core.changeOf(was, ((await db.one('SELECT v FROM kv WHERE k=$1', ['content.' + req.params.key])) || {}).v)); }));
   // Competitions: the ranking, winners and every status change are worked out here on the server (server/comps.js)
   { const CP = require('./comps'); const cid = (req) => clean(req.params.id, 30);
     r.get('/competitions', h(async (req) => { need(req.user, 'support', 'risk'); await CP.sync().catch(() => {}); return CP.forAdmin(); }));
@@ -1094,12 +1103,16 @@ function router(h) {
       const w = await secondPerson(req, 'email', String(u.id), { first: b.first, last: b.last, email, phone: b.phone, country: b.country }, `Change the email for ${u.first} ${u.last} (${u.tid}) to ${email}`); if (w) return w; }
     if (email !== u.email) { const mask = (e) => e.replace(/^(.)[^@]*(@.*)$/, '$1***$2'); require('./mail').sendT('emailchg', u.email, { first_name: u.first, old_email: mask(u.email), new_email: mask(email), url: require('./auth').BASE() + '/app#support' }, { uid: u.id, force: true }).catch(() => {}); await db.q('DELETE FROM sessions WHERE user_id=$1', [u.id]); }
     await db.q('UPDATE users SET first=$2,last=$3,email=$4,phone=$5,country=$6 WHERE id=$1', [u.id, clean(b.first || u.first, 60), clean(b.last || u.last, 60), email, phone, crow ? crow[0] : country]);
+    // The new sign-in address is unconfirmed until its owner types the code sent there (auth.verifyEmail; payouts wait for it).
+    // reconfirm tells verifyEmail this is not a first confirmation (no welcome email, offer or staff role again).
+    if (email !== u.email) { const nu = await db.one("UPDATE users SET verified=false, settings = COALESCE(settings,'{}'::jsonb) || jsonb_build_object('reconfirm', now()::text) WHERE id=$1 RETURNING *", [u.id]); await require('./auth').resendVerify({ user: nu }).catch((e) => console.error('email change code', e.message)); }
     await core.audit(req.user.id, 'user.details', u.tid, { from: { first: u.first, last: u.last, email: u.email }, to: { first: clean(b.first || u.first, 60), last: clean(b.last || u.last, 60), email } }); }));
   r.post('/users/:id/signout', h(async (req) => { need(req.user, 'support', 'risk'); { const tu = await db.one('SELECT role FROM users WHERE id=$1', [+req.params.id]); if (tu && tu.role !== 'trader' && tu && +req.params.id !== req.user.id) need(req.user); } await db.q('DELETE FROM sessions WHERE user_id=$1', [+req.params.id]); await core.audit(req.user.id, 'user.signout', String(req.params.id), {}); }));
   // End one session (Sign-Ins table); the same people who can sign a user out everywhere can do this
   r.post('/users/:id/sessions/:sid/end', h(async (req) => { need(req.user, 'support', 'risk'); { const tu = await db.one('SELECT role FROM users WHERE id=$1', [+req.params.id]); if (tu && tu.role !== 'trader' && +req.params.id !== req.user.id) need(req.user); } const r0 = await db.one('DELETE FROM sessions WHERE user_id=$1 AND substr(md5(token),1,16)=$2 RETURNING user_id', [+req.params.id, clean(req.params.sid, 20)]); if (!r0) bad('That session already ended.', 404); await core.audit(req.user.id, 'user.signout.one', String(req.params.id), {}); }));
   r.post('/users/:id/reset-password', h(async (req) => { need(req.user, 'support'); { const tu = await db.one('SELECT role FROM users WHERE id=$1', [+req.params.id]); if (tu && tu.role !== 'trader') need(req.user); } const u = await db.one('SELECT email FROM users WHERE id=$1', [+req.params.id]); if (!u) bad('User not found', 404); await require('./auth').forgot({ body: { email: u.email } }); await core.audit(req.user.id, 'user.reset_password', String(req.params.id), {}); }));
   r.post('/users/:id/note', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const body = clean(req.body.body, 2000); if (!body) bad('Write a note first.');
+    if (!(await db.one('SELECT 1 FROM users WHERE id=$1', [+req.params.id || 0]))) bad('User not found', 404);
     await db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_array($2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || $2::jsonb", ['note.user.' + (+req.params.id), JSON.stringify({ by: req.user.first + ' ' + req.user.last, uid: req.user.id, at: new Date().toISOString(), body })]); await core.audit(req.user.id, 'user.note', String(+req.params.id), { len: body.length }); }));
   // Delete one staff note (picked by the time it was written). Admins can delete any note; anyone else only their own.
   // Notes written before authors were stored by id are matched on the author's name.
@@ -1182,8 +1195,15 @@ function router(h) {
     if (!(await db.one("SELECT 1 FROM audit WHERE actor_id=$1 AND action='user.view' AND target=$2 AND created_at > now() - interval '30 minutes' LIMIT 1", [req.user.id, String(id)]))) await core.audit(req.user.id, 'user.view', String(id), {});
     // What staff did on this user, with what changed (profile Staff Views; also real events for the Journey tab)
     const tid = (await db.one('SELECT tid, verified FROM users WHERE id=$1', [id])) || {};
-    const acts = await db.all(`SELECT a.created_at at, a.action, a.target, a.meta, s.first, s.last FROM audit a LEFT JOIN users s ON s.id=a.actor_id
-      WHERE a.target=$1 OR (a.target=$2 AND (a.action LIKE 'user.%' OR a.action LIKE 'ui.user.%' OR a.action LIKE 'staff.%')) OR (a.target LIKE '%:' || $2 AND a.action LIKE 'approval.%') ORDER BY a.id DESC LIMIT 200`, [tid.tid || '', String(id)]);
+    // Also: codes issued to them, packs granted, their privacy requests, and (for a trader) what they did themselves (payout
+    // requests, agreement, rewards). Sign-ins are read apart (the newest 50), so a trader who logs in daily keeps staff actions in view.
+    const role = ((await db.one('SELECT role FROM users WHERE id=$1', [id])) || {}).role;
+    const acts = (await db.all(`SELECT a.id, a.created_at at, a.action, a.target, a.meta, s.first, s.last FROM audit a LEFT JOIN users s ON s.id=a.actor_id
+      WHERE a.action NOT LIKE 'auth.%' AND (a.target=$1 OR (a.target=$2 AND (a.action LIKE 'user.%' OR a.action LIKE 'ui.user.%' OR a.action LIKE 'staff.%' OR a.action LIKE 'packs.%' OR a.action LIKE 'privacy.%')) OR (a.target LIKE '%:' || $2 AND a.action LIKE 'approval.%')
+        OR (a.action IN ('coupon.issue', 'privacy.done') AND a.meta->>'user' = $2) OR (a.actor_id = $3 AND $4 = 'trader')) ORDER BY a.id DESC LIMIT 200`, [tid.tid || '', String(id), id, role || '']))
+      .concat(await db.all("SELECT a.id, a.created_at at, a.action, a.target, a.meta, s.first, s.last FROM audit a LEFT JOIN users s ON s.id=a.actor_id WHERE a.target=$1 AND a.action LIKE 'auth.%' ORDER BY a.id DESC LIMIT 50", [tid.tid || ''])).sort((x, y) => y.id - x.id);
+    // sign-in addresses are for Risk and admins, as in the Sign-Ins table above
+    if (!['admin', 'risk'].includes(req.user.role)) acts.forEach((a) => { if (a.meta && a.meta.ip) a.meta = Object.assign({}, a.meta, { ip: 'Risk only' }); });
     // Saved payout methods (labels are stored masked, like "Rise · qu•••@example.com") and the rails past payouts went out on
     const pm = await db.all('SELECT rail, label, is_default def FROM payout_methods WHERE user_id=$1 ORDER BY is_default DESC, created_at DESC', [id]);
     const used = await db.all("SELECT method, rail, max(COALESCE(paid_at, requested_at)) at FROM payouts WHERE user_id=$1 AND status IN ('paid','approved','requested') GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 5", [id]);
@@ -1221,10 +1241,12 @@ function router(h) {
   r.post('/datareq/:id/export/file', async (req, res) => { try { need(req.user); const why = clean((req.body || {}).reason, 300); if (!why) bad('Say why you need the trader\'s file.'); const DX = require('./dataexport'); const f = await DX.adminFile(req.user, clean(req.params.id, 20), why); DX.send(res, f.data, f.name); }
     catch (e) { if (!e.status) console.error('data export file', e.message); if (!res.headersSent) res.status(e.status || 500).set('Cache-Control', 'no-store').json({ error: e.status ? e.message : 'Something went wrong. Try again in a minute.' }); } });
   r.post('/users/:id/anonymize', h(async (req) => { need(req.user); const id = +req.params.id; const u = await db.one('SELECT * FROM users WHERE id=$1', [id]); if (!u) bad('User not found', 404); if (u.role !== 'trader') bad('Staff accounts cannot be deleted here.');
-    await db.q("UPDATE users SET email=$2, first='Deleted', last='User', phone='', kyc='{}'::jsonb, status='banned', kyc_ref=NULL, tax_ref=NULL, mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, settings=settings - 'affWhere' - 'affAudience' - 'notes' - 'reviews' - 'src' - 'lsrc' WHERE id=$1", [id, 'deleted-' + id + '@deleted.fundedsky.invalid']);
+    // trading stops first: open payouts are denied (held profit released, the trader told) and every open account closes, as for a ban
+    const shut = await core.closeTrader(req.user.id, id, 'Personal data deleted at the trader\'s request', 'Not paid: your account was closed when your personal data was deleted. Contact support with any questions.');
+    await db.q("UPDATE users SET email=$2, first='Deleted', last='User', phone='', kyc='{}'::jsonb, status='banned', kyc_ref=NULL, tax_ref=NULL, mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, settings=settings - 'affWhere' - 'affAudience' - 'notes' - 'reviews' - 'src' - 'lsrc' - 'reconfirm' WHERE id=$1", [id, 'deleted-' + id + '@deleted.fundedsky.invalid']);
     await db.q("UPDATE ticket_msgs SET body='[Deleted at the trader''s request]' WHERE author_id=$1", [id]); await db.q('DELETE FROM ticket_files WHERE owner_id=$1 OR ticket_id IN (SELECT id FROM tickets WHERE user_id=$1)', [id]); await db.q("UPDATE outbox SET to_email=$2 WHERE user_id=$1 OR lower(to_email)=lower($3)", [id, 'deleted-' + id + '@deleted.fundedsky.invalid', u.email]); await db.q('DELETE FROM sessions WHERE user_id=$1', [id]); await db.q('DELETE FROM payout_methods WHERE user_id=$1', [id]); await db.q('DELETE FROM kv WHERE k=$1', ['note.user.' + id]); await db.q('DELETE FROM kv WHERE k=$1', ['taxform.' + id]); await db.q('DELETE FROM data_exports WHERE user_id=$1', [id]);
     try { const MK = require('./mk_track'); for (const v of await db.all('SELECT DISTINCT vid FROM (SELECT vid FROM mk_visitors WHERE user_id=$1 UNION SELECT vid FROM mk_touches WHERE user_id=$1) x', [id])) await MK.forget(v.vid); } catch (e) { console.error('[mk] anonymize', e.message); }
-    await core.audit(req.user.id, 'user.anonymize', u.tid, {}); }));
+    await core.audit(req.user.id, 'user.anonymize', u.tid, { closed: shut.closed, denied: shut.denied }); }));
   // ---- Accounts and trades ----
   r.get('/trades', h(async (req) => { const q = []; const v = []; if (req.query.account) { v.push(clean(req.query.account, 40)); q.push('t.account_id=$' + v.length); } if (req.query.user) { v.push(+req.query.user); q.push('a.user_id=$' + v.length); } if (req.query.instrument) { v.push(clean(req.query.instrument, 10)); q.push('t.instrument=$' + v.length); }
     if (req.query.today) { v.push(tradeDate()); q.push('t.day=$' + v.length); }
@@ -1456,7 +1478,10 @@ function router(h) {
     // two people saving the same code at once: the second one is told it exists (never a server error)
     if (!(await db.one("INSERT INTO coupons(code,user_id,pct,label,kind,source,size) VALUES($1,$2,$3,$4,$5,'staff',$6) ON CONFLICT (code) DO NOTHING RETURNING code", [code, uid, kind === 'discount' ? pctv : 0, lab, kind, size]))) bad('That code already exists. Pick another one.');
     await core.notify(null, uid, 'You have a new reward', lab === 'Issued by staff' ? 'A code was added to your account.' : lab, 'rewards'); await core.audit(req.user.id, 'coupon.issue', code, { user: uid, kind, pct: kind === 'discount' ? pctv : 0, label: lab, size }); return { code }; }));
-  r.post('/staff/:id/role', h(async (req) => { need(req.user); const role = req.body.role; if (!['trader', 'admin', 'support', 'risk', 'finance'].includes(role)) bad('Unknown role'); if (+req.params.id === req.user.id) bad('You cannot change your own role.'); await db.q('UPDATE users SET role=$2 WHERE id=$1', [+req.params.id, role]); if (role === 'trader') await db.q('DELETE FROM sessions WHERE user_id=$1', [+req.params.id]); await core.audit(req.user.id, 'staff.role', String(req.params.id), { role }); }));
+  r.post('/staff/:id/role', h(async (req) => { need(req.user); const role = req.body.role; if (!['trader', 'admin', 'support', 'risk', 'finance'].includes(role)) bad('Unknown role'); if (+req.params.id === req.user.id) bad('You cannot change your own role.');
+    const tu = await db.one('SELECT role FROM users WHERE id=$1', [+req.params.id || 0]); if (!tu) bad('User not found', 404);
+    // any change of role ends the person's sessions (as an accepted invite does), so the new role starts from a fresh sign-in
+    await db.q('UPDATE users SET role=$2 WHERE id=$1', [+req.params.id, role]); if (role !== tu.role) await db.q('DELETE FROM sessions WHERE user_id=$1', [+req.params.id]); await core.audit(req.user.id, 'staff.role', String(req.params.id), { role, was: tu.role }); }));
   r.post('/approvals/:key/:act', h(async (req) => { const all = await pendingAll(); const key = decodeURIComponent(req.params.key); const p = all[key]; if (!p) bad('This request was already handled.', 404);
     if (req.params.act === 'reject') { if (p.by !== req.user.id && !canApprove(req.user, p)) bad('Your role cannot decline this.', 403); delete all[key]; await pendingSave(all); await core.audit(req.user.id, 'approval.reject', key, { desc: p.desc, first: p.byName }); return { ok: true }; }
     if (req.params.act !== 'approve') bad('Unknown request');
@@ -1520,6 +1545,8 @@ function router(h) {
       accounts: { cols: ['id', 'created_at', 'user_id', 'plan', 'size', 'kind', 'phase', 'start_bal', 'balance', 'floor', 'days_traded', 'payout_count', 'paid_total', 'passed_at', 'breached_at', 'breach_reason'], sql: `SELECT id, ${ET('created_at')}, user_id, plan, size, kind, phase, start_bal, balance, floor, days_traded, payout_count, paid_total, ${ET('passed_at')}, ${ET('breached_at')}, breach_reason FROM accounts${mo ? ` WHERE ${inMonth('created_at')}` : ''} ORDER BY created_at` } };
     if (!Q[w]) return res.status(404).end(); const rows = Q[w].rows ? await Q[w].rows() : await db.all(Q[w].sql, mo ? [mo] : []);
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    // every download is logged: who (a person, or a read-only API key by name), which file, the month filter and how many rows
+    await core.audit(req.user.id || null, 'export.csv', w, { month: mo || 'all', rows: rows.length, via: req.user.id === 0 ? 'api key' : 'staff', actor: req.user.id === 0 ? 'API key: ' + req.user.last : undefined });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="fundedsky-${w}-${mo || today}.csv"`); res.send(csv(Q[w].cols, rows)); } catch (e) { console.error('export', e.message); res.status(500).send('error'); } });
   return r;
 }
