@@ -5102,7 +5102,7 @@ class Component extends DCLogic {
     // On the website the server puts the back office data into window.__LP (server/landing.js); on the design canvas there is none,
     // so every block below falls back to the sample numbers it was designed with.
     const LV = (typeof window !== 'undefined' && window.__LP && window.__LP.CAT) ? window.__LP : null;
-    const theme0 = () => { if (!LV) return this.props.theme || 'dark'; try { const c = window.fsCookieGet && fsCookieGet('fs_theme'); if (c === 'light' || c === 'dark') return c; } catch (e) { /* no cookie */ } if (LV.theme) return LV.theme; try { return localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) { return 'dark'; } };
+    const theme0 = () => { if (!LV) return this.props.theme || 'dark'; try { const c = window.fsCookieGet && fsCookieGet('fs_theme'); if (c === 'light' || c === 'dark') return c; } catch (e) { /* no cookie */ } if (LV.theme) return LV.theme; try { return localStorage.getItem('fs_theme') || 'dark'; } catch (e) { return 'dark'; } };
     const light = (this.state.theme ?? theme0()) === 'light'; const L = light ? 1 : 0;
     // Page links: real addresses on the website; on the design canvas (no window.__LP) the matching board, so Play mode moves between boards
     const BOARD = { home: 'HeroNew', packs: 'PacksPage', competitions: 'CompetitionsPage', affiliates: 'AffiliatesPage', blog: 'BlogPage', post: 'BlogPost' };
