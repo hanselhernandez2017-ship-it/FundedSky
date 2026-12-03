@@ -21,10 +21,10 @@ const appr = (tok, key) => A(tok, 'POST', `/approvals/${encodeURIComponent(key)}
     return (await one('SELECT phase FROM accounts WHERE id=$1', [id])).phase === 'passed'; };
 
   // ---- A. plan with an activation fee
-  const b = await L.buy(t.tok, [{ plan: 'essential', size: 50000, platform: 'Tradovate', addons: [], qty: 1 }, { plan: 'prime', size: 50000, platform: 'Tradovate', addons: [], qty: 3 }]);
+  const b = await L.buy(t.tok, [{ plan: 'essential', size: 50000, platform: 'Tradovate', addons: [], qty: 1 }, { plan: 'prime', size: 50000, platform: 'Tradovate', addons: [], qty: 5 }]);
   const [F1] = b.accounts.filter((x) => /50K/.test(x)); const fees = await sql('SELECT id, plan, fees FROM accounts WHERE id = ANY($1)', [b.accounts]);
   const EF = (fees.find((x) => x.plan === 'essential') || {}).id; const PR = fees.filter((x) => x.plan === 'prime').map((x) => x.id);
-  rec('setup', EF && PR.length === 3 && Number(fees.find((x) => x.id === EF).fees.activation) === 149, 'fee account and three no-fee accounts', fees);
+  rec('setup', EF && PR.length === 5 && Number(fees.find((x) => x.id === EF).fees.activation) === 149, 'fee account and five no-fee accounts', fees);
   rec('pass.fee', await pass(EF), 'Advance Phase passes the fee account', '');
   let r = await A(TOK.support, 'GET', `/accounts/${EF}/fund`); rec('preview.support', r.status === 403, 'support cannot preview Fund', r.status);
   r = await A(TOK.support, 'POST', `/accounts/${EF}/fund`, { reason: 'x' }); rec('fund.support', r.status === 403, 'support cannot Fund', r.status);
@@ -88,6 +88,32 @@ const appr = (tok, key) => A(tok, 'POST', `/approvals/${encodeURIComponent(key)}
   rec('fund.paid', r.status === 200 && r.json.funded === (k3 || {}).id && ao2.meta.fulfilled === true && k3.order_id === ao.id, 'opens through the paid order', r.text);
   rec('fund.paid.once', Number((await one('SELECT count(*) n FROM accounts WHERE parent_id=$1', [P3])).n) === 1, 'one funded account only', '');
 
+  // ---- E. race (reviewer): the fee is paid while Fund waits for the account lock. Fund must open it only through fulfilOrder,
+  // so the checkout's own fulfilOrder that follows does nothing (already) instead of failing with a charged, unfulfilled order.
+  process.env.DATABASE_URL = `postgres://postgres@localhost:5433/${L.DBN}`; const core = require('../../../server/core');
+  const lockRow = async (id) => { const c = await L.pool.connect(); await c.query('BEGIN'); await c.query('SELECT 1 FROM accounts WHERE id=$1 FOR UPDATE', [id]); return c; };
+  const P4 = PR[3]; await pass(P4); await sql("UPDATE accounts SET fees = fees || '{\"activation\":149}'::jsonb, steps = steps || jsonb_build_object('agreement', now()::text) WHERE id=$1", [P4]);
+  await api('app', 'POST', '/api/orders/activation', { tok: t.tok, body: { account: P4 } });
+  const ro = await one("SELECT * FROM orders WHERE kind='activation' AND status='pending' AND meta->>'account'=$1 ORDER BY id DESC LIMIT 1", [P4]);
+  ob = await L.maxId('outbox'); au = await L.maxId('audit'); const pt = await L.maxId('points_log');
+  let lk = await lockRow(P4); let fp = A(TOK.risk, 'POST', `/accounts/${P4}/fund`, { reason: 'race: paid meanwhile' }); await L.wait(800);
+  await sql("UPDATE orders SET status='paid', paid_at=now() WHERE id=$1", [ro.id]); await lk.query('COMMIT'); lk.release();
+  r = await fp; let k4 = await kid(P4); let fo = null, ferr = ''; try { fo = await core.fulfilOrder(ro.id); } catch (e) { ferr = e.message; }
+  const ro2 = await one('SELECT meta FROM orders WHERE id=$1', [ro.id]); await L.wait(400);
+  rec('race.paid', r.status === 200 && k4 && r.json.funded === k4.id && k4.order_id === ro.id && ro2.meta.fulfilled === true, 'Fund opens it through the paid order', r.text);
+  rec('race.paid.checkout', !ferr && fo && fo.already === true, 'the checkout fulfilOrder after it is a no-op, not an error', ferr || fo);
+  rec('race.paid.once', Number((await one('SELECT count(*) n FROM accounts WHERE parent_id=$1', [P4])).n) === 1 && Number((await one("SELECT count(*) n FROM points_log WHERE user_id=$1 AND label='Activation Fee' AND id>$2", [t.id, pt])).n) === 1, 'one funded account, credits once', '');
+  rec('race.paid.receipt', !!(await one("SELECT 1 FROM outbox WHERE id>$1 AND template='order' AND to_email=$2", [ob, t.email])), 'receipt email sent (by whoever fulfilled)', '');
+  aud = await L.auditSince(au, 'account.fund', P4); rec('race.paid.audit', aud && aud.meta.orderId === ro.id && aud.meta.funded === k4.id && aud.meta.reason === 'race: paid meanwhile', 'audited with the order id', aud);
+
+  // ---- F. race: the trader's signature opens it while Fund waits: Fund does nothing and logs account.fund_noop
+  const P5 = PR[4]; await pass(P5); au = await L.maxId('audit');
+  lk = await lockRow(P5); fp = A(TOK.risk, 'POST', `/accounts/${P5}/fund`, { reason: 'race: signed meanwhile' }); await L.wait(800);
+  const wrap = { q: (q, p) => lk.query(q, p), one: async (q, p) => (await lk.query(q, p)).rows[0] || null, all: async (q, p) => (await lk.query(q, p)).rows };
+  const fid5 = await core.activateFunded(wrap, P5, t.id, null); await lk.query('COMMIT'); lk.release();
+  r = await fp; aud = await L.auditSince(au, 'account.fund_noop', P5);
+  rec('race.noop', r.status === 200 && r.json.funded === fid5 && r.json.already === true && aud && aud.meta.funded === fid5 && !(await L.auditSince(au, 'account.fund', P5)), 'already funded: fund_noop, not account.fund', r.text);
+  rec('race.noop.once', Number((await one('SELECT count(*) n FROM accounts WHERE parent_id=$1', [P5])).n) === 1, 'one funded account only', '');
   } finally { await setFee(was); await L.wait(16000); }
-  await S.done();
+  await S.done(); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -238,10 +238,13 @@ async function ticketData() {
 }
 
 // One account as the back-office boards show it: balances, rules and payout status (the boot lists and the paged lists use the same rows)
-const acctRow = (cat, a, openBy, cbBy) => {
+// The purchase orders of passed evaluations, so their activation fee is read as the Fund drawer and the trader see it (core.feesOf with the order)
+const passedOrds = async (rows) => { const ids = [...new Set(rows.filter((a) => a.phase === 'passed' && a.order_id).map((a) => a.order_id))]; if (!ids.length) return {};
+  return Object.fromEntries((await db.all('SELECT id, items FROM orders WHERE id = ANY($1::int[])', [ids])).map((o) => [o.id, o])); };
+const acctRow = (cat, a, openBy, cbBy, ordBy) => {
     const stop = R.payoutStop(a, R.cbFor(a, cbBy[a.user_id])); const q = a.kind === 'funded' ? R.payoutQuote(cat, a, Object.assign({ stop }, openBy[a.id] || {})) : null; const rr = R.rulesFor(cat, a); const daily = (a.addons || []).includes('daily');
     const cyc = q ? { profit: q.cycleProfit, best: Number(a.cycle_best), win: a.cycle_win_days, needWin: daily ? 1 : rr.winDays, cons: rr.consOff || daily ? null : rr.consistency, checks: q.checks, owed: q.max, owedAll: Math.max(0, Math.floor(Math.min(q.withdrawable * q.split / 100, q.lifetimeLeft))), withdrawable: q.withdrawable } : null;
-    return { id: a.id, comp: a.comp || null, parent: a.parent_id || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, minDays: rr.kind === 'evaluation' ? (rr.minDays || 0) : 0, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, ...(rr.ovr ? { ovr: rr.ovr } : {}), avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, ...(a.phase === 'passed' ? { actFee: core.feesOf(cat, a).activation } : {}), demo: /@demo\.fundedsky\.test$/.test(a.email) };
+    return { id: a.id, comp: a.comp || null, parent: a.parent_id || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, minDays: rr.kind === 'evaluation' ? (rr.minDays || 0) : 0, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, ...(rr.ovr ? { ovr: rr.ovr } : {}), avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, ...(a.phase === 'passed' ? { actFee: core.feesOf(cat, a, (ordBy || {})[a.order_id] || null).activation } : {}), demo: /@demo\.fundedsky\.test$/.test(a.email) };
   };
 // Accounts for a paged back-office list, with the open payouts and chargebacks their rows need
 async function acctRows(cat, rows) {
@@ -251,7 +254,8 @@ async function acctRows(cat, rows) {
   const openBy = {}; pays.forEach((p) => { const o = openBy[p.account_id] = openBy[p.account_id] || { held: 0, pending: false, failed: false }; o.held += Number(p.gross); if (p.status === 'failed') o.failed = true; else o.pending = true; });
   const cbs = await db.all("SELECT * FROM orders WHERE user_id = ANY($1::int[]) AND meta ? 'chargeback'", [us]);
   const cbBy = {}; cbs.forEach((o) => { (cbBy[o.user_id] = cbBy[o.user_id] || []).push(o); });
-  return rows.map((a) => acctRow(cat, a, openBy, cbBy));
+  const ordBy = await passedOrds(rows);
+  return rows.map((a) => acctRow(cat, a, openBy, cbBy, ordBy));
 }
 function router(h) {
   const r = express.Router();
@@ -330,7 +334,8 @@ function router(h) {
     // Open payouts hold money out of the balance; chargebacks and pauses stop payouts
     const openBy = {}; payouts.filter((p) => core.OPEN_PAY.includes(p.status)).forEach((p) => { const o = openBy[p.account_id] = openBy[p.account_id] || { held: 0, pending: false, failed: false }; o.held += Number(p.gross); if (p.status === 'failed') o.failed = true; else o.pending = true; });
     const cbBy = {}; orders.filter((o) => o.meta && o.meta.chargeback).forEach((o) => { (cbBy[o.user_id] = cbBy[o.user_id] || []).push(o); });
-    const acctOut = accounts.map((a) => acctRow(cat, a, openBy, cbBy));
+    const ordBy = await passedOrds(accounts);
+    const acctOut = accounts.map((a) => acctRow(cat, a, openBy, cbBy, ordBy));
     const affB = await require('./affiliates').board().catch((e) => { console.error('affiliate board', e.message); return { sum: {}, ord: {}, self: [], owed: [] }; });
     const kvs = await db.all("SELECT k, v FROM kv WHERE k LIKE 'settings.%' OR k LIKE 'dispute.%' OR k LIKE 'list.%' OR k LIKE 'store.%' OR k LIKE 'refclicks.%'");
     const settings = {}; const disputes = [];

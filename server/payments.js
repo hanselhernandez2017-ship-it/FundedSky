@@ -949,4 +949,4 @@ ${neg.length ? `<tr class="sum"><td>Subtotal</td><td class="am">${m(sub)}</td></
 </main></div></body></html>`;
 }
 
-module.exports = { recheckConfirmo, receiptMail, declineText, testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid, sweepUnfulfilled };
+module.exports = { recheckConfirmo, afterPaid, receiptMail, declineText, testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid, sweepUnfulfilled };
