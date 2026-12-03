@@ -95,7 +95,7 @@ async function setup(user, sess) {
 async function enable(user, sess, code, password) {
   const u = await db.one('SELECT * FROM users WHERE id=$1', [user.id]); if (u.mfa_on) bad('Two-step login is already on.'); await notLocked(u.id);
   await reauth(u, sess, password);
-  const step = checkCode(u.mfa_secret, code); if (step === false || !(await useStep(u.id, step))) { if (step === false && (await failed(u.id))) bad(lockMsg(LOCK_MIN), 429); bad(step === false ? 'That code is not right. Check the time on your phone and try again.' : 'That code was just used. Wait for the next one.'); }
+  const step = checkCode(u.mfa_secret, code); if (step === false || !(await useStep(u.id, step))) { if (step === false && (await failed(u.id))) bad(lockMsg(LOCK_MIN), 429); bad(step === false ? 'That code is not right. Check the time on your phone and try again.' : 'That code was already used. Wait for the next code in your app.'); }
   await cleared(u.id);
   const trader = u.role === 'trader'; const codes = await newCodes(u.id, trader ? 10 : 8, true);
   await db.q('UPDATE sessions SET mfa=true WHERE token=$1', [sess]); await db.q('DELETE FROM sessions WHERE user_id=$1 AND token<>$2', [u.id, sess]);

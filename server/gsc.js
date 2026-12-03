@@ -10,7 +10,7 @@ const b64u = (b) => Buffer.from(b).toString('base64').replace(/=+$/, '').replace
 // Errors reach the board with their own message and status (HttpError), never a generic 500
 const err = (m, status) => new (require('./util').HttpError)(status || 502, m);
 // fetch that turns "no answer" (no network, DNS, timeout) into a clear message and records Search Console as failing
-const reach = async (url, opt) => { try { return await fetch(url, opt); } catch (e) { const why = (e && e.cause && e.cause.code) || (e && e.name === 'TimeoutError' ? 'timed out' : (e && e.message) || 'no answer'); I.seen('searchconsole', false, `Could not reach Google (${why})`); throw err("Can't reach Google Search Console right now. Search numbers come back by themselves once Google answers.", 502); } };
+const reach = async (url, opt) => { try { return await fetch(url, opt); } catch (e) { const why = (e && e.cause && e.cause.code) || (e && e.name === 'TimeoutError' ? 'timed out' : (e && e.message) || 'no answer'); I.seen('searchconsole', false, `Could not reach Google (${why})`); const x = err("Can't reach Google Search Console right now. Search numbers come back by themselves once Google answers.", 502); x.unreachable = true; throw x; } };
 
 function keyOf(c) {
   let k; try { k = JSON.parse(String(c.serviceKey || '').trim()); } catch (e) { throw err('The service account key is not valid JSON. Paste the whole contents of the .json key file.', 400); }
@@ -55,7 +55,9 @@ async function report(days) {
     query(c, day(start), day(end), ['query'], 50), query(c, day(start), day(end), ['page'], 25),
     query(c, day(start), day(end), ['country'], 10), query(c, day(start), day(end), ['device'], 5),
     call(c, 'GET', '/sitemaps').then((j) => j.sitemap || []).catch(() => [])
-  ]).catch((e) => { if (e && e.status !== 502) I.seen('searchconsole', false, e.message); throw e; });
+  ]).catch((e) => { if (e && e.unreachable) return [e]; if (e && e.status !== 502) I.seen('searchconsole', false, e.message); throw e; });
+  // Google did not answer (no network, DNS, timeout): a known state, not a failed request, so the board gets 200 with failed + the message
+  if (byDay instanceof Error) return { ready: true, failed: true, unreachable: true, msg: byDay.message };
   const row = (r) => ({ key: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position });
   cache = { ready: true, at: new Date().toISOString(), property: site(c), days, from: day(start), to: day(end), total: sum(byDay), prev: sum(prev),
     byDay: byDay.map((r) => ({ d: r.keys[0], clicks: r.clicks, impressions: r.impressions })), queries: queries.map(row), pages: pages.map(row), countries: countries.map(row), devices: devices.map(row),

@@ -33,7 +33,7 @@
       const saved = FSX.cart.get();
       if (!saved || !saved.cart || !saved.cart.length) return { empty: true, cat };
       const items = saved.cart.map((c) => ({ plan: c.plan, size: c.size, platform: c.platform, addons: Object.keys(c.addons || {}).filter((k) => c.addons[k]), qty: c.qty }));
-      let priced; let note = ''; try { priced = await DC.api('/api/cart/price', { items, promo: saved.promo || undefined }); } catch (e) { if (!saved.promo) throw e; note = `Code ${String(saved.promo).toUpperCase()} was taken off: ${e.message}`; priced = await DC.api('/api/cart/price', { items }); FSX.cart.set(Object.assign({}, saved, { promo: '' })); }
+      let priced; let note = ''; try { priced = await DC.api('/api/cart/price', { items, promo: saved.promo || undefined }); } catch (e) { if (!saved.promo || e.status === 429) throw e; note = `Code ${String(saved.promo).toUpperCase()} was taken off: ${e.message}`; priced = await DC.api('/api/cart/price', { items }); FSX.cart.set(Object.assign({}, saved, { promo: '' })); }
       const lines = priced.lines.map(lineOut);
       // the free packs line comes from the server with the priced cart (kind 'packs')
       const P = (id) => cat.plans.find((p) => p.id === id);

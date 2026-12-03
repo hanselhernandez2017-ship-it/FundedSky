@@ -69,14 +69,16 @@ async function compsAll() {
     lb: (c.lb || []).slice(0, 50).map((x) => ({ rank: x.rank, name: x.name, country: x.country, pct: x.pct, pnl: x.pnl })), winners: c.winners || [] }; });
   return { comps, rules: d.rules || [] };
 }
+// Standing rule 3 (owner, Dec 1): mock data is shown untagged while checkout is off (testing); once a live payment processor is on
+// and mock records remain, every section built from them carries the Sample tag (numbers, leaderboards, certificates, affiliates).
+async function mockSample() { const mock = (await db.one("SELECT count(*)::int n FROM users WHERE email LIKE '%@mock.fundedsky.test'")).n; return mock > 0 && require('./payments').enabled(); }
 // "Competitions, by the Numbers": totals from the same competition records (held = live plus ended, entries = entrants summed, prizes = places in ended ones).
 // Tagged as sample on the same rule as the home page numbers.
 async function compStats(all) {
   if (!all) return null; const L = all.comps; const ended = L.filter((x) => x.st !== 'live' && x.st !== 'running' && x.st !== 'upcoming'); const live = L.filter((x) => x.st === 'live' || x.st === 'running');
   const held = ended.concat(live); if (!held.length) return null;
   const pz = ended.reduce((a, x) => a.concat(x.prizes || []), []);
-  const mock = (await db.one("SELECT count(*)::int n FROM users WHERE email LIKE '%@mock.fundedsky.test'")).n;
-  return { held: held.length, ended: ended.length, live: live.length, entries: held.reduce((t, x) => t + (x.entrants || 0), 0), prizes: pz.length, funded: pz.filter((x) => x.type === 'funded').length, sample: mock > 0 && require('./payments').enabled() };
+  return { held: held.length, ended: ended.length, live: live.length, entries: held.reduce((t, x) => t + (x.entrants || 0), 0), prizes: pz.length, funded: pz.filter((x) => x.type === 'funded').length, sample: await mockSample() };
 }
 // The one the home page shows: the live one, else the next one, else the last one that finished.
 function compPick(all) {
@@ -107,8 +109,7 @@ async function statsData() {
   const affL = (((await db.one("SELECT v FROM kv WHERE k='list.affiliates'")) || {}).v || []).filter((x) => x && x.user && ['active', 'approved'].includes(x.status));
   const affP = (((await db.one("SELECT v FROM kv WHERE k='store.affiliate.payments'")) || {}).v || []).filter((x) => x && Number(x.amount) > 0);
   const aff = { partners: affL.length, paid: Math.round(affP.reduce((t, x) => t + Number(x.amount), 0)), payments: affP.length };
-  const mock = (await db.one("SELECT count(*)::int n FROM users WHERE email LIKE '%@mock.fundedsky.test'")).n;
-  const v = { aff, sample: mock > 0 && require('./payments').enabled(), traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= 1 && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
+  const v = { aff, sample: await mockSample(), traders: r.traders, countries: r.countries, funded: r.funded, payouts: r.payouts, paid: Math.round(r.paid), reviewH: r.reviewed >= 1 && r.review_h != null ? Math.round(r.review_h * 10) / 10 : null, min: MIN };
   statsCache = { v }; statsAt = Date.now(); return v;
 }
 
@@ -149,7 +150,7 @@ async function build(publicCatalog) {
   // Intercom is on (its Messenger loads only when the visitor clicks Chat With Us), otherwise the Crisp website ID (public)
   const ic = await require('./intercom').messenger().catch(() => null);
   const cr = ic ? null : await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
-  return { CAT, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, cstats, stats, certs, videos, blogHome, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, co: await require('./policy').coInfoFresh().catch(() => ({})), crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', intercom: ic && sp.chatCheckout !== false ? { appId: ic.appId, apiBase: ic.apiBase, secure: ic.secure } : null, ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  return { CAT, sample: await mockSample().catch(() => true), PROMO: livePromo(cat), packs: pk, comp, comps: compsD, cstats, stats, certs, videos, blogHome, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, co: await require('./policy').coInfoFresh().catch(() => ({})), crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', intercom: ic && sp.chatCheckout !== false ? { appId: ic.appId, apiBase: ic.apiBase, secure: ic.secure } : null, ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 // One rebuild at a time: when the cache runs out, the first request rebuilds it and everyone else gets the previous copy meanwhile

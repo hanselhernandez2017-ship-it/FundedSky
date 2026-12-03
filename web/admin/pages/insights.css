@@ -18,7 +18,9 @@ height:1180px;display:grid;grid-template-rows:56px 1fr;background:var(--bg);colo
 .pill.sm{height:28px;padding:0 10px;font-size:12px}
 .pill.dng{color:var(--no)}.pill.dng:hover{border-color:var(--no)}
 .tb-t{font-size:17px;font-weight:600;letter-spacing:-.02em}
-.tb-mid{flex:1;display:flex;justify-content:center;min-width:0}
+/* the stats strip shares the bar with the title and the global search, theme and bell: it drops columns to fit the room it has (container queries below), never covering the title or the range chip */
+.tb-t{flex:none}
+.tb-mid{flex:1;display:flex;justify-content:center;min-width:0;container-type:inline-size;overflow:hidden}
 .tb-stats{display:flex;align-items:center;height:38px;padding:0 2px;border:1px solid var(--ln);border-radius:10px;background:var(--p2);white-space:nowrap}
 .tb-stats div{display:flex;align-items:baseline;gap:8px;padding:0 16px;line-height:1}.tb-stats div+div{border-left:1px solid var(--ln)}
 .tb-stats span{font-size:12.5px;color:var(--mu)}.tb-stats b{font-size:15px;font-weight:600}
@@ -138,8 +140,10 @@ table.t{width:100%;border-collapse:collapse}
 .side-bg{display:none}
 .ph .act{flex-wrap:nowrap;justify-content:flex-end;flex:none}
 .ph>div:first-child{min-width:0}
-@media (max-width:1500px){.tb-stats div:nth-child(3){display:none}}
-@media (max-width:1380px){.tb-stats{display:none}}
+@container (max-width:770px){.tb-stats div:nth-child(3){display:none}}
+@container (max-width:630px){.tb-stats div:nth-child(5){display:none}}
+@container (max-width:500px){.tb-stats div:nth-child(2){display:none}}
+@container (max-width:350px){.tb-stats{display:none}}
 @media (max-width:1060px){.igs{display:none}}
 @media (max-width:1280px){
 .body{grid-template-columns:220px minmax(0,1fr)!important}
