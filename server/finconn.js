@@ -1,4 +1,5 @@
-// Sky Data Connector: a read-only summary of one trader's own account data for Intercom's Fin AI agent ("Sky").
+// Sky Data Connector: a read-only summary of one trader's own account data for Intercom's Fin AI agent ("Sky"), and a few
+// low-risk actions Sky can do for that trader (POST /api/intercom/fin/actions/<name>, see "actions" below).
 // Intercom calls GET /api/intercom/fin/summary?user_id=<id> from its servers (a Data connector set up in Intercom), with
 // Authorization: Bearer <token>. Owner's setup steps: docs/integrations/intercom-sky-connector.md.
 //
@@ -20,7 +21,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const core = require('./core');
 const R = require('./rules');
-const { round2, tradeDate, ET } = require('./util');
+const { round2, tradeDate, ET, clean, bad } = require('./util');
 
 const KV = 'intercom.fin';
 const PATH = '/api/intercom/fin/summary';
@@ -33,11 +34,12 @@ const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
 // Intercom calls from a small set of shared addresses for every chat, so wrong tokens never lock anyone out: a request with the
 // right token is never slowed by other callers' wrong ones.
 // - ok:   right token, per address, 600 a minute (counts right-token requests only, so wrong ones cannot fill it)
-// - user: right token, per trader, 20 a minute
+// - user: right token, per trader, 20 a minute (summary)
+// - act:  right token, per trader, 20 a minute (actions; each action has its own cooldowns on top)
 // - bad:  wrong or missing token, per address, 10 a minute: further wrong ones from that address get 429 (right ones still pass)
 // - badAll: wrong or missing token, all addresses, 50 in 10 minutes: further wrong ones still get 401 at once, but are no longer
 //   written to the audit log, so a flood costs one database read each and nothing more
-const LIM = { ok: [600, 60000], user: [20, 60000], bad: [10, 60000], badAll: [50, 600000] };
+const LIM = { ok: [600, 60000], user: [20, 60000], act: [20, 60000], bad: [10, 60000], badAll: [50, 600000] };
 const hits = new Map();
 // Counts one request (add) and says whether the bucket is now over its limit. A bucket holds at most limit+1 times, so a flood
 // does not grow memory.
@@ -61,7 +63,7 @@ async function enforced() {
 // What the Settings panel shows: never the token or its hash
 async function status() {
   const c = await conf(); const base = require('./auth').BASE().replace(/\/$/, '');
-  return { url: base + PATH, set: !!c.hash, tail: c.hash ? c.tail || '' : '', madeAt: c.at || null, madeBy: c.by || null, last: c.last || null, enforced: await enforced() };
+  return { url: base + PATH, actionsUrl: base + ACT_PATH, set: !!c.hash, tail: c.hash ? c.tail || '' : '', madeAt: c.at || null, madeBy: c.by || null, last: c.last || null, enforced: await enforced(), actions: await actList() };
 }
 // A new token replaces the old one at once. The plain token is returned to the admin once and never stored.
 async function rotate(actorId) {
@@ -195,44 +197,233 @@ async function summary(u) {
   };
 }
 
-// ---------- the endpoint ----------
+// ---------- the gate (summary and actions) ----------
 // Every answer: no caching, a small JSON body. Every call except a rate-limited one is written to the audit log (user id and
 // result code only) and to the panel's "last call". The Authorization header and the answer are never logged.
-async function record(code, tid) {
+async function record(code, tid, act) {
   try {
-    await core.audit(null, 'intercom.fin.call', tid || '', { code });
+    if (act) await core.audit(null, 'intercom.fin.action', tid || '', Object.assign({ action: act.name, code, result: act.result || null }, act.ref ? { ref: act.ref } : {}));
+    else await core.audit(null, 'intercom.fin.call', tid || '', { code });
     // only "last" is changed in place: rewriting the whole value could put back a token rotated at the same moment
-    await db.q("UPDATE kv SET v=jsonb_set(v, '{last}', $2::jsonb), updated_at=now() WHERE k=$1", [KV, JSON.stringify({ at: new Date().toISOString(), code })]);
+    await db.q("UPDATE kv SET v=jsonb_set(v, '{last}', $2::jsonb), updated_at=now() WHERE k=$1", [KV, JSON.stringify(Object.assign({ at: new Date().toISOString(), code }, act ? { action: act.name } : {}))]);
   } catch (e) { console.error('intercom.fin record', e.message); }
 }
+// Token, calling address and Messenger Security, in that order. Returns true, or answers and returns false.
+// rec(code, tid): writes the audit row for this kind of call.
+async function authed(req, send, rec) {
+  const ip = String(req.ip || '');
+  const c = await conf();
+  // not set up: nothing to audit (no connector exists), and an unknown caller cannot make the server write anything
+  if (!c.hash) { send(503, { error: 'The data connector is not set up.' }); return false; }
+  const m = TOKEN_RE.exec(String(req.get('authorization') || ''));
+  const ok = !!m && crypto.timingSafeEqual(sha(m[1]), Buffer.from(c.hash, 'hex'));
+  if (!ok) {
+    if (over('bad', ip, true)) { send(429, { error: 'Too many requests. Wait a minute and try again.' }); return false; }
+    if (!over('badAll', '*', true)) await rec(401, '');
+    send(401, { error: 'Not authorized.' }); return false;
+  }
+  if (over('ok', ip, true)) { send(429, { error: 'Too many requests. Wait a minute and try again.' }); return false; }
+  if (!(await enforced())) { await rec(503, ''); send(503, { error: 'Messenger Security is not confirmed as enforced, so user IDs cannot be trusted. Turn on Enforce in Intercom, then set Messenger Security Enforced to Yes in Back Office > Settings > Integrations > Intercom.' }); return false; }
+  return true;
+}
+// The trader the call is about (raw: the user_id input, users.tid), with a per-trader limit (bucket). Staff, banned and deleted
+// (anonymised) profiles are "not found", the same as an unknown id. Returns the users row, or answers and returns null.
+async function traderOf(raw, bucket, send, rec) {
+  const tid = typeof raw === 'string' && ID_RE.test(raw) ? raw : '';
+  if (tid && over(bucket, tid, true)) { send(429, { error: 'Too many requests for this user. Wait a minute and try again.' }); return null; }
+  const u = tid ? await db.one('SELECT * FROM users WHERE tid=$1', [tid]) : null;
+  if (!u || u.role !== 'trader' || !['active', 'suspended'].includes(u.status)) { await rec(404, tid); send(404, { error: 'No trader found for this user.' }); return null; }
+  return u;
+}
+
+// ---------- the summary endpoint ----------
 async function handler(req, res) {
   res.set('Cache-Control', 'no-store');
   const send = (code, body) => res.status(code).json(body);
   if (req.method !== 'GET') { res.set('Allow', 'GET'); return send(405, { error: 'Use GET.' }); }
-  const ip = String(req.ip || '');
-  const c = await conf();
-  // not set up: nothing to audit (no connector exists), and an unknown caller cannot make the server write anything
-  if (!c.hash) return send(503, { error: 'The data connector is not set up.' });
-  const m = TOKEN_RE.exec(String(req.get('authorization') || ''));
-  const ok = !!m && crypto.timingSafeEqual(sha(m[1]), Buffer.from(c.hash, 'hex'));
-  if (!ok) {
-    if (over('bad', ip, true)) return send(429, { error: 'Too many requests. Wait a minute and try again.' });
-    if (!over('badAll', '*', true)) await record(401, '');
-    return send(401, { error: 'Not authorized.' });
-  }
-  if (over('ok', ip, true)) return send(429, { error: 'Too many requests. Wait a minute and try again.' });
-  if (!(await enforced())) { await record(503, ''); return send(503, { error: 'Messenger Security is not confirmed as enforced, so user IDs cannot be trusted. Turn on Enforce in Intercom, then set Messenger Security Enforced to Yes in Back Office > Settings > Integrations > Intercom.' }); }
-  const raw = req.query.user_id;
-  const tid = typeof raw === 'string' && ID_RE.test(raw) ? raw : '';
-  if (tid && over('user', tid, true)) return send(429, { error: 'Too many requests for this user. Wait a minute and try again.' });
-  const u = tid ? await db.one('SELECT * FROM users WHERE tid=$1', [tid]) : null;
-  // staff, banned and deleted (anonymised) profiles are "not found", the same as an unknown id
-  if (!u || u.role !== 'trader' || !['active', 'suspended'].includes(u.status)) { await record(404, tid); return send(404, { error: 'No trader found for this user.' }); }
+  const rec = (code, tid) => record(code, tid);
+  if (!(await authed(req, send, rec))) return;
+  const u = await traderOf(req.query.user_id, 'user', send, rec); if (!u) return;
   const out = await summary(u);
   if (u.status === 'suspended') out.profileNote = 'This trader\'s profile is suspended: new purchases and payout requests are blocked. Hand the conversation to a teammate for anything about the suspension.';
-  await record(200, tid);
+  await record(200, u.tid);
   return send(200, out);
 }
 const route = (req, res) => handler(req, res).catch((e) => { console.error('intercom.fin', e.message); if (!res.headersSent) res.status(500).json({ error: 'Something went wrong. Try again.' }); });
 
-module.exports = { PATH, route, status, rotate, remove, summary };
+// ---------- actions (Sky actions, phase 1) ----------
+// POST /api/intercom/fin/actions/<name> with a JSON body { user_id, ... }: a few low-risk tasks Sky does for the signed-in trader,
+// after the trader confirms in the chat. Same token, gate, lookup and audit as the summary. Each action is off until an admin
+// switches it on in the Sky Data Connector panel (kv 'intercom.fin.actions'); off answers 403.
+// None of them changes an email address, a password, a payout method, money or rules. Emails go only to the address on file
+// (through the app's own send paths, so the outbox, the template switches and the suppression list apply), and the address is
+// only ever shown masked. Each answer is { ok, result, message } plus a few fields; message is one plain sentence Sky can say.
+// Repeats within a cooldown answer "already sent" (counters in rate_counts, like guard.js, so a restart does not reset them).
+// The audit row holds the action, the result and, where there is one, the order code, ticket number or setting changed; never
+// any text the trader or Sky wrote.
+const ACT_KV = 'intercom.fin.actions';
+const ACT_PATH = '/api/intercom/fin/actions';
+// label and desc: the panel's list. suspended: allowed for a suspended trader.
+const ACTIONS = {
+  'resend-receipt': { label: 'Resend a Receipt', desc: 'Emails the receipt for one of the trader\'s paid orders again (once per order every 10 minutes).', suspended: true },
+  'password-reset': { label: 'Password Reset Email', desc: 'Sends the usual password reset link to the email on file (once every 15 minutes).', suspended: true },
+  'resend-verification': { label: 'Resend Email Verification', desc: 'Sends a new email confirmation code if the address is not confirmed yet (once every 15 minutes).', suspended: true },
+  'identity-link': { label: 'Identity Verification Link', desc: 'Gives the link to start or continue identity verification, or says it is already approved.', suspended: false },
+  'open-ticket': { label: 'Open a Support Ticket', desc: 'Opens a ticket in Support with Sky\'s summary of the chat, marked Sky chat (3 an hour per trader).', suspended: true },
+  'two-step-reminder': { label: 'Two-Step Login Reminder', desc: 'Gives the link to turn on two-step login, or says it is already on.', suspended: false },
+  'email-notifications': { label: 'Email Notification Switches', desc: 'Lists or switches the trader\'s optional emails (the same switches as Settings > Notifications; 20 changes an hour). Receipts, payout and security emails always stay on.', suspended: false }
+};
+async function actSwitches() { return ((await db.one('SELECT v FROM kv WHERE k=$1', [ACT_KV])) || {}).v || {}; }
+async function actList() { const on = await actSwitches(); return Object.entries(ACTIONS).map(([name, a]) => ({ name, label: a.label, desc: a.desc, on: on[name] === true, suspended: a.suspended })); }
+// One switch changed in place, so two admins switching different actions at once never undo each other
+async function setAction(actorId, name, on) {
+  if (!Object.hasOwn(ACTIONS, name)) bad('Unknown action.');
+  await db.q("INSERT INTO kv(k,v,updated_at) VALUES($1, jsonb_build_object($2::text, $3::boolean), now()) ON CONFLICT (k) DO UPDATE SET v = (CASE WHEN jsonb_typeof(kv.v)='object' THEN kv.v ELSE '{}'::jsonb END) || jsonb_build_object($2::text, $3::boolean), updated_at=now()", [ACT_KV, name, !!on]);
+  await core.audit(actorId, 'intercom.fin.action.switch', name, { on: !!on });
+  return actList();
+}
+
+// a***@gmail.com
+const mask = (e) => { const [a, d] = String(e || '').split('@'); return a && d ? a.slice(0, 1) + '***@' + d : 'the email on file'; };
+const str = (v, n) => (typeof v === 'string' || typeof v === 'number' ? clean(String(v), n) : '');
+// Text Sky collected: plain, no angle brackets (they would be markup or links in a Slack alert), at most n characters
+const plain = (v, n, oneLine) => { let t = typeof v === 'string' ? clean(v, n * 2).replace(/[<>]/g, '') : ''; if (oneLine) t = t.replace(/\s+/g, ' '); return t.replace(/[ \t]+/g, ' ').trim().slice(0, n).trim(); };
+const yes = (v) => (v === true || /^(true|on|yes|1)$/i.test(String(v == null ? '' : v).trim()) ? true : v === false || v === 0 || /^(false|off|no|0)$/i.test(String(v == null ? '' : v).trim()) ? false : null);
+const link = (p) => require('./auth').BASE().replace(/\/$/, '') + p;
+const later = (secs) => { const m = Math.max(1, Math.ceil(secs / 60)); return m >= 60 ? 'about an hour' : `about ${m} minute${m === 1 ? '' : 's'}`; };
+// Cooldown counters (guard.bump). gone: a send that did not happen gives its count back, so a retry is not told "already sent".
+const guard = () => require('./guard');
+const unbump = (k) => db.q('UPDATE rate_counts SET n = GREATEST(0, n - 1) WHERE k=$1', [k]);
+
+// The optional emails a trader may switch, as in the dashboard's Settings > Notifications (and in its /api/settings list).
+// Receipts, payout, security and other required emails are not on this list: they always go.
+const NOTIF = [
+  { type: 'progress', key: 'nEmail', name: 'Progress Emails', about: 'Target updates, reminders and tips', def: true, also: ['progress emails', 'progress'] },
+  { type: 'news', key: 'nNews', name: 'News Reminders', about: 'Before restricted news', def: true, also: ['news reminders', 'news'] },
+  { type: 'competitions', key: 'nComp', name: 'Competitions', about: 'A notice when a new competition opens, and an email when one you entered ends', def: true, also: ['competition'] },
+  { type: 'offers', key: 'nMkt', name: 'Offers and Sales', about: 'Discount codes and new plans', def: false, also: ['offers and sales', 'marketing', 'promotions', 'sales', 'discounts'] }
+];
+// What the switches really cover (mail.js gate): required emails (receipts and billing, payouts, security) ignore every switch.
+// Progress Emails (nEmail) is the switch for every other optional account email that is not news or marketing, so turning it off
+// stops more than progress updates; covers lists those emails by name from the templates themselves.
+const ALWAYS = 'Receipts and billing emails, payout emails and security emails (password resets, sign-in alerts, two-step login and email codes) always come through and cannot be switched off.';
+const PROGRESS_ALSO = 'Progress Emails also covers the other optional account updates: the welcome email, trading progress and inactivity reminders, "you can request a payout", holiday, platform, maintenance and outage notices, affiliate application and commission emails, competition results (these also need Competitions on), "was this solved?" after a ticket, and messages from our team.';
+const progressCovers = () => { const E = require('./mail').DEFS.E; return Object.keys(E).filter((k) => !E[k].req && !E[k].mk && !E[k].hide && k !== 'news').map((k) => E[k].n); };
+const REQUIRED_RE = /receipt|payout|security|password|login|verif|identity|kyc|billing|invoice|transactional|account notice/i;
+const notifOf = (v) => { const q = String(v || '').trim().toLowerCase(); return q ? NOTIF.find((n) => n.type === q || n.key.toLowerCase() === q || n.also.includes(q)) : null; };
+const notifState = (u) => NOTIF.map((n) => ({ type: n.type, name: n.name, about: n.about, covers: n.key === 'nEmail' ? progressCovers() : undefined, on: (u.settings || {})[n.key] == null ? n.def : u.settings[n.key] === true }));
+
+const RUN = {
+  async 'resend-receipt'(u, b) {
+    const code = str(b.order_code, 40).toUpperCase().replace(/\s+/g, '');
+    if (!code) return [400, { ok: false, result: 'missing', message: 'I need the order code, like FS-ORD-12345. It is in Dashboard > Billing.' }];
+    const o = /^[A-Z0-9-]{3,40}$/.test(code) ? await db.one('SELECT * FROM orders WHERE code=$1 AND user_id=$2', [code, u.id]) : null;
+    // someone else's order is "not found", the same as a code that does not exist
+    if (!o) return [404, { ok: false, result: 'not_found', message: 'I could not find that order on your profile. Check the code in Dashboard > Billing.' }];
+    const ref = o.code;
+    if (o.status === 'refunded') return [200, { ok: false, result: 'refunded', ref, message: 'That order was refunded, so there is no receipt to send again. Its details are in Dashboard > Billing.' }];
+    if (o.status !== 'paid' || !o.paid_at) return [200, { ok: false, result: 'not_paid', ref, message: 'That order was not paid, so it has no receipt.' }];
+    if (o.provider === 'none') return [200, { ok: false, result: 'free', ref, message: 'That order was free, so no receipt email goes with it. It is listed in Dashboard > Billing.' }];
+    const rcp = ((await db.one("SELECT v FROM kv WHERE k='store.finance.settings'")) || {}).v || {};
+    if (rcp.receipts === false) return [200, { ok: false, result: 'off', ref, message: 'Receipt emails are switched off right now. The receipt can be opened from Dashboard > Billing.' }];
+    // 5 receipts an hour per trader in all, and each order once every 10 minutes. Each counter is taken first and checked after
+    // (atomic, so calls at the same moment cannot both pass); a call that does not send gives back what it took.
+    const ku = 'fin:rcptu:' + u.id; const all = await guard().bump(ku, 3600);
+    if (all.n > 5) { await unbump(ku); return [200, { ok: false, result: 'limit', ref, message: `I have sent several receipts in the last hour. I can send more in ${later(all.left)}, or they can be opened from Dashboard > Billing.` }]; }
+    const k = 'fin:rcpt:' + o.id; const c = await guard().bump(k, 600);
+    if (c.n > 1) { await unbump(ku); return [200, { ok: true, result: 'already_sent', ref, sentTo: mask(u.email), message: `I already sent that receipt to ${mask(u.email)} a few minutes ago. Check the spam folder too; I can send it again in ${later(c.left)}.` }]; }
+    const why = {}; const id = await require('./payments').receiptMail(o, o.provider, o.pay_method, { copy: true, report: why });
+    // held by the email rules (quiet hours): it goes out by itself when they end, so it counts as sent
+    if (!id && why.status === 'held') return [200, { ok: true, result: 'queued', ref, sentTo: mask(u.email), message: `The receipt for ${o.code} is queued and will arrive at ${mask(u.email)} shortly.` }];
+    if (!id || id === 'off') { await unbump(k); await unbump(ku); return [200, { ok: false, result: 'not_sent', ref, message: 'I could not send the receipt right now. It can be opened from Dashboard > Billing.' }]; }
+    return [200, { ok: true, result: 'sent', ref, sentTo: mask(u.email), message: `Done. I sent the receipt for ${o.code} to ${mask(u.email)}. It can take a few minutes to arrive.` }];
+  },
+  async 'password-reset'(u) {
+    const k = 'fin:pwreset:' + u.id; const c = await guard().bump(k, 900);
+    if (c.n > 1) return [200, { ok: true, result: 'already_sent', sentTo: mask(u.email), message: `I already sent a reset link to ${mask(u.email)} a few minutes ago. Check the spam folder too; I can send another in ${later(c.left)}.` }];
+    // the public Forgot Password flow itself: the same link, template and expiry
+    await require('./auth').forgot({ body: { email: u.email } });
+    return [200, { ok: true, result: 'sent', sentTo: mask(u.email), message: `I sent a password reset link to ${mask(u.email)}. It works for 30 minutes.` }];
+  },
+  async 'resend-verification'(u) {
+    if (u.verified) return [200, { ok: true, result: 'already_verified', message: 'Your email address is already confirmed. Nothing else is needed.' }];
+    const k = 'fin:verify:' + u.id; const c = await guard().bump(k, 900);
+    if (c.n > 1) return [200, { ok: true, result: 'already_sent', sentTo: mask(u.email), message: `I already sent a new code to ${mask(u.email)} a few minutes ago. Check the spam folder too; I can send another in ${later(c.left)}.` }];
+    // the dashboard's own Resend Code: a new 6-digit code (older ones stop working), valid for 30 minutes
+    await require('./auth').resendVerify({ user: u });
+    return [200, { ok: true, result: 'sent', sentTo: mask(u.email), message: `I sent a new confirmation code to ${mask(u.email)}. Enter it in your dashboard within 30 minutes.` }];
+  },
+  async 'identity-link'(u) {
+    const url = link('/app#settings?tab=identity');
+    if (u.kyc_status === 'verified') return [200, { ok: true, result: 'already_verified', message: 'Your identity is already verified. Nothing else is needed for payouts on that side.' }];
+    if (u.kyc_status === 'submitted') return [200, { ok: true, result: 'in_review', link: url, message: 'Your identity check is in review; we reply within 1 business day. You can see its status in Settings > Identity.' }];
+    if (u.kyc_status === 'rejected') return [200, { ok: true, result: 'action_needed', link: url, message: 'We could not verify the details sent last time. Open Settings > Identity to see why and send them again.' }];
+    return [200, { ok: true, result: 'link', link: url, message: 'You can start identity verification in Settings > Identity. It takes about 3 minutes with a photo ID and your phone camera.' }];
+  },
+  async 'open-ticket'(u, b) {
+    const subject = plain(b.subject, 120, true); const summary0 = plain(b.summary, 2000);
+    if (!subject || !summary0) return [400, { ok: false, result: 'missing', message: 'I need a short subject and a summary of the problem to open a ticket.' }];
+    const cat = (await require('./support').topic(typeof b.category === 'string' ? b.category : '')) || 'General';
+    const c = await guard().bump('fin:ticket:' + u.id, 3600);
+    if (c.n > 3) return [200, { ok: false, result: 'limit', message: `Three tickets were already opened from chat in the last hour. Our team will see them; I can open another in ${later(c.left)}.` }];
+    const t = await require('./support').openTicket(u, { subject, body: summary0, category: cat, channel: 'Sky chat', note: 'Opened by Sky (the Intercom Fin AI agent) in a signed-in Messenger chat, after the trader confirmed. The first message is Sky\'s summary of the chat.' });
+    return [200, { ok: true, result: 'created', ref: '#' + t.id, ticket: { code: '#' + t.id, link: link('/app#support?tkt=' + t.id) }, message: `I opened ticket #${t.id} for you. Our team replies there and by email; you can follow it in Dashboard > Support > Tickets.` }];
+  },
+  async 'two-step-reminder'(u) {
+    if (u.mfa_on) return [200, { ok: true, result: 'already_on', message: 'Two-step login is already on for your profile.' }];
+    return [200, { ok: true, result: 'link', link: link('/app#settings?tab=security'), message: 'Two-step login is off. You can turn it on in Settings > Security with an authenticator app; it takes about a minute.' }];
+  },
+  async 'email-notifications'(u, b) {
+    const list = () => notifState(u);
+    const note = ALWAYS;
+    const raw = str(b.type, 60); const on = yes(b.on);
+    if (!raw) {
+      if (on != null) return [400, { ok: false, result: 'missing', notifications: list(), message: 'Which email should I switch? The choices are ' + NOTIF.map((n) => n.name).join(', ') + '.' }];
+      return [200, { ok: true, result: 'listed', notifications: list(), note, message: 'Here are your optional emails: ' + list().map((n) => `${n.name} ${n.on ? 'on' : 'off'}`).join(', ') + '. ' + ALWAYS }];
+    }
+    const n = notifOf(raw);
+    if (!n) {
+      if (REQUIRED_RE.test(raw)) return [200, { ok: false, result: 'required', notifications: list(), message: note }];
+      return [400, { ok: false, result: 'unknown_type', notifications: list(), message: 'I can switch these emails: ' + NOTIF.map((x) => x.name).join(', ') + '.' }];
+    }
+    const now = list().find((x) => x.type === n.type);
+    // Progress Emails covers more than its name says: Sky says so whenever it is asked about or switched
+    const extra = n.key === 'nEmail' ? ' ' + PROGRESS_ALSO : '';
+    if (on == null) return [200, { ok: true, result: 'listed', ref: n.key, notifications: [now], message: `${n.name} ${now.on ? 'are on' : 'are off'}.${extra}` }];
+    if (now.on === on) return [200, { ok: true, result: 'unchanged', ref: n.key, notifications: [now], message: `${n.name} ${on ? 'are already on' : 'are already off'}.${extra}` }];
+    const c = await guard().bump('fin:notif:' + u.id, 3600);
+    if (c.n > 20) return [200, { ok: false, result: 'limit', ref: n.key, message: `That is a lot of changes in one hour. I can change it in ${later(c.left)}, or you can in Settings > Notifications.` }];
+    // the same update as the dashboard's switch (POST /api/settings)
+    await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [u.id, JSON.stringify({ [n.key]: on })]);
+    return [200, { ok: true, result: on ? 'on' : 'off', ref: n.key, notifications: [Object.assign({}, now, { on })], note: ALWAYS, message: `Done. ${n.name} ${on ? 'are on' : 'are off'} now.${extra} You can change it any time in Settings > Notifications.` }];
+  }
+};
+
+async function actHandler(req, res) {
+  res.set('Cache-Control', 'no-store');
+  const name = String(req.params.name || ''); const known = Object.hasOwn(ACTIONS, name);
+  // what the error handler (actRoute) audits if this call throws
+  const act = req.finAct = { name: known ? name : 'unknown', tid: '' };
+  const send = (code, body) => res.status(code).json(body.error ? { ok: false, message: body.error } : body);
+  if (req.method !== 'POST') { res.set('Allow', 'POST'); return send(405, { error: 'Use POST.' }); }
+  const rec = (code, tid) => record(code, tid, { name: act.name, result: 'refused' });
+  if (!(await authed(req, send, rec))) return;
+  if (!known) { await rec(404, ''); return send(404, { error: 'Unknown action.' }); }
+  if ((await actSwitches())[name] !== true) { await record(403, '', { name, result: 'off' }); return send(403, { ok: false, result: 'off', message: 'This action is turned off.' }); }
+  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const u = await traderOf(b.user_id != null ? b.user_id : req.query.user_id, 'act', send, rec); if (!u) return; act.tid = u.tid;
+  if (u.status === 'suspended' && !ACTIONS[name].suspended) { await record(403, u.tid, { name, result: 'suspended' }); return send(403, { ok: false, result: 'not_available', message: 'I cannot do that for your profile right now. A teammate can help; I can hand the chat over.' }); }
+  const [code, out] = await RUN[name](u, b);
+  await record(code, u.tid, { name, result: out.result, ref: out.ref });
+  delete out.ref;
+  return send(code, out);
+}
+const actRoute = (req, res) => actHandler(req, res).catch(async (e) => {
+  const st = e && e.status && e.status < 500 ? e.status : 500;
+  if (st === 500) console.error('intercom.fin action', e && e.message);
+  // the result code only (never the error text, which can hold what was sent); a throw before the gate is not audited
+  if (req.finAct) await record(st, req.finAct.tid, { name: req.finAct.name, result: 'error' });
+  if (!res.headersSent) res.status(st).json({ ok: false, message: st === 500 ? 'Something went wrong. Try again in a minute.' : String(e.message) });
+});
+
+module.exports = { PATH, ACT_PATH, ACTIONS, route, actRoute, status, rotate, remove, summary, actList, setAction };

@@ -434,19 +434,22 @@ async function releaseHeld() {
   }
   return n; }
 // Templated send. vars: merge fields ({first_name}, {account}, ...) and url for the button (else the template's ln path, else /app).
+// Returns the outbox id, or nothing when nothing was queued. opt.report (an object): told why nothing was queued, in
+// report.status: 'off' (template or marketing switched off), 'skipped' (the trader's switches or caps) or 'held' (quiet hours;
+// it goes out when they end).
 async function sendT(key, to, vars = {}, opt = {}) {
-  const C = await cfg(); const e = tplOf(C, key);
-  if (!e) return;
-  if (!e.on && !opt.force) return;
+  const C = await cfg(); const e = tplOf(C, key); const why = (st) => { if (opt.report && typeof opt.report === 'object') opt.report.status = st; };
+  if (!e) return why('off');
+  if (!e.on && !opt.force) return why('off');
   const u = opt.uid ? await db.one('SELECT id, country, settings FROM users WHERE id=$1', [opt.uid]) : await db.one('SELECT id, country, settings FROM users WHERE lower(email)=lower($1)', [String(to)]);
-  if (!opt.force) { const g = await gate(e, key, u, C); if (g === 'skip') return; if (g === 'hold' && !opt.released) { await hold([{ key, to, vars, opt: { uid: u.id }, uid: u.id, at: new Date().toISOString() }]); return; } }
+  if (!opt.force) { const g = await gate(e, key, u, C); if (g === 'skip') return why('skipped'); if (g === 'hold' && !opt.released) { await hold([{ key, to, vars, opt: { uid: u.id }, uid: u.id, at: new Date().toISOString() }]); return why('held'); } }
   if (e.mk && u) { vars = Object.assign({ unsub: await unsubLink(u.id), prefs: require('./auth').BASE() + '/app#settings?tab=notif' }, vars); }
   const addr = String(to).toLowerCase(); const sup = C.supp.find((x) => String(x.a).toLowerCase() === addr);
   let status = null;
   // A bounced address gets nothing. A spam complaint (or an unsubscribe on the list) stops marketing only: account notices and
   // required emails still go. Security emails skip the list too: Support can edit it, and must not be able to silence a trader's alerts.
   if (sup && (sup.k === 'Bounced' || e.mk) && !SECURE.has(key)) status = 'suppressed';
-  if (e.mk && C.rules.pauseMk && !opt.force) return;
+  if (e.mk && C.rules.pauseMk && !opt.force) return why('off');
   // Test mode sends email to the test address instead of the trader. Security emails never go there: a code, a reset link or a
   // sign-in alert belongs to the account's owner only, so they always go to the real address (or are only logged).
   let dest = to; if (C.rules.test && !opt.force && !SECURE.has(key)) { if (C.rules.testTo && /@/.test(C.rules.testTo) && !/\[/.test(C.rules.testTo)) dest = C.rules.testTo; else status = status || 'test'; }

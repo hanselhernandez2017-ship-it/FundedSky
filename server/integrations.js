@@ -254,15 +254,18 @@ async function outHooks(kind, text, data, only) {
     }
     return out; } catch (e) { return []; /* never break the caller */ }
 }
+// Slack reads <...> as links, mentions (<!channel>, <@U123>) and dates, and & starts an entity. Alert texts carry what traders
+// typed (ticket subjects, names), so the three are escaped as Slack asks; emoji codes like :moneybag: still work.
+const slackEsc = (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 async function alert(kind, text, data) {
   // Webhook endpoints have their own event choice, so they do not follow the alert switches
   if (data) outHooks(kind, text, data);
   try {
     const set = (await db.one("SELECT v FROM kv WHERE k='settings.alerts'")) || { v: {} };
     if (set.v[kind] === false) return;
-    const s = await cfg('slack'); if (s && s.webhookUrl && set.v['slack_' + kind] !== false) fetch(s.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), signal: T(8000) }).catch(() => {});
+    const s = await cfg('slack'); if (s && s.webhookUrl && set.v['slack_' + kind] !== false) fetch(s.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: slackEsc(text) }), signal: T(8000) }).catch(() => {});
   } catch (e) { /* alerts never break the caller */ }
 }
 async function announce(text) { try { const d = await cfg('discord'); if (d && d.webhookUrl) fetch(d.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text }), signal: T(8000) }).catch(() => {}); } catch (e) { /* ignore */ } }
 
-module.exports = { seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };
+module.exports = { slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };

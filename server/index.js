@@ -201,6 +201,8 @@ app.post('/api/cart/price', limit(60, 60000), h(async (req) => { const out = awa
 // servers with a bearer token, never with a session, so it sits before the trader router (which would ask for a sign-in).
 // Every method is answered here: anything but GET gets 405.
 app.all(require('./finconn').PATH, (req, res) => require('./finconn').route(req, res));
+// Sky actions (server/finconn.js): a few low-risk tasks Sky does for the signed-in trader (POST only, each switched on by an admin)
+app.all(require('./finconn').ACT_PATH + '/:name', (req, res) => require('./finconn').actRoute(req, res));
 
 // ---------- trader ----------
 const T = express.Router(); T.use((req, res, next) => (req.path.startsWith('/admin/') ? next('router') : auth.needUser(req, res, next)));
@@ -279,17 +281,9 @@ T.post('/notifications/read', h(async (req) => { if (req.body.all) await db.q('U
 // Ticket ids are whole numbers; anything else is not a ticket
 T.use('/tickets/:id', (req, res, next) => (/^\d{1,9}$/.test(req.params.id) ? next() : res.status(404).json({ error: 'Ticket not found' })));
 T.post('/tickets', limit(5, 10 * 60000), h(async (req) => { // each new ticket sends an email and a staff alert
-  const SUP = require('./support');
-  if (req.body.subject != null && typeof req.body.subject !== 'string') bad('Add a subject.'); const s = clean(req.body.subject, 160); if (!s) bad('Add a subject.');
-  if (req.body.body != null && typeof req.body.body !== 'string') bad('Add a few details so we can help.'); const body = clean(req.body.body, 5000); if (!body) bad('Add a few details so we can help.');
-  const cat = await SUP.topic(req.body.category); if (!cat) bad('Pick a topic from the list.');
-  // The ticket and its first message are saved together, so a ticket can never exist without a message
-  const t = await db.tx(async (c) => { const x = await c.one('INSERT INTO tickets(user_id,subject,category,channel) VALUES($1,$2,$3,$4) RETURNING id', [req.user.id, s, cat, 'Web']); const m = await c.one('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3) RETURNING id', [x.id, req.user.id, body]); await FILES.attach(c, req.user, x.id, m.id, FILES.fileIds(req.body)); return x; });
-  const r = await SUP.onTraderMessage(t.id, body, { isNew: true }); const ss = await SUP.settings();
-  // One email per new ticket: a breach dispute linked to a closed account already got the appeal email (support.onTraderMessage)
-  if (!r.review) require('./mail').t('ticket', req.user.id, { ticket: t.id, subject: s, reply_time: r.afterHours ? SUP.ahReply(ss) : SUP.replyText(ss), url: require('./auth').BASE() + '/app#support?tkt=' + t.id });
-  I.alert('ticket', `:speech_balloon: New ticket #${t.id}${r.urgent ? ' (urgent)' : ''}: ${s}`);
-  return { id: t.id };
+  if (req.body.subject != null && typeof req.body.subject !== 'string') bad('Add a subject.');
+  if (req.body.body != null && typeof req.body.body !== 'string') bad('Add a few details so we can help.');
+  return require('./support').openTicket(req.user, { subject: req.body.subject, body: req.body.body, category: req.body.category, files: FILES.fileIds(req.body) });
 }));
 T.post('/tickets/:id/reply', h(async (req) => {
   const t = await db.one('SELECT * FROM tickets WHERE id=$1 AND user_id=$2', [+req.params.id, req.user.id]); if (!t) bad('Ticket not found', 404);

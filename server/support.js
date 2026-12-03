@@ -111,10 +111,27 @@ async function articleStat(ref, kind, uid) { if (!['view', 'yes', 'no'].includes
 const BOARD_TOPICS = ['Payouts', 'Breach Dispute', 'Billing and Refunds', 'Identity Check', 'Platform and Login', 'Rules Question', 'Account Changes', 'Affiliates', 'Risk Flag', 'General'];
 async function topic(v) { if (v == null || v === '') return 'General'; if (typeof v !== 'string') return null; const all = BOARD_TOPICS.concat(((await require('./content').all()).topics || []).map(String)); return all.find((x) => x.toLowerCase() === v.trim().toLowerCase()) || null; }
 
+// A new ticket from a trader: the dashboard's Support > New Ticket (channel Web) and Sky in the Intercom chat (server/finconn.js,
+// channel 'Sky chat'). Each new ticket sends the trader one email and staff one alert. files: uploaded file ids (dashboard only).
+// note: an internal line for staff only, saved with the ticket. Returns { id }.
+async function openTicket(user, { subject, body, category, channel = 'Web', files, note } = {}) {
+  const { clean } = require('./util');
+  const s = clean(subject, 160); if (!s) bad('Add a subject.');
+  const text = clean(body, 5000); if (!text) bad('Add a few details so we can help.');
+  const cat = await topic(category); if (!cat) bad('Pick a topic from the list.');
+  // The ticket and its first message are saved together, so a ticket can never exist without a message
+  const t = await db.tx(async (c) => { const x = await c.one('INSERT INTO tickets(user_id,subject,category,channel) VALUES($1,$2,$3,$4) RETURNING id', [user.id, s, cat, channel]); const m = await c.one('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3) RETURNING id', [x.id, user.id, text]); await require('./files').attach(c, user, x.id, m.id, files); if (note) await c.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,internal,body) VALUES($1,NULL,true,true,$2)', [x.id, clean(note, 500)]); return x; });
+  const r = await onTraderMessage(t.id, text, { isNew: true }); const ss = await settings();
+  // One email per new ticket: a breach dispute linked to a closed account already got the appeal email (onTraderMessage)
+  if (!r.review) require('./mail').t('ticket', user.id, { ticket: t.id, subject: s, reply_time: r.afterHours ? ahReply(ss) : replyText(ss), url: require('./auth').BASE() + '/app#support?tkt=' + t.id });
+  require('./integrations').alert('ticket', `:speech_balloon: New ticket #${t.id}${r.urgent ? ' (urgent)' : ''}${channel !== 'Web' ? ' via ' + channel : ''}: ${s}`);
+  return { id: t.id };
+}
+
 // One-time repair, safe to run on every start: older tickets saved without any message get a placeholder first message, so every list and thread has something to show
 async function fixEmptyTickets() { const r = await db.q("INSERT INTO ticket_msgs(ticket_id,author_id,staff,body,created_at) SELECT t.id, CASE WHEN t.channel='Email' AND t.assignee IS NOT NULL THEN t.assignee ELSE t.user_id END, (t.channel='Email' AND t.assignee IS NOT NULL), '(No message)', t.created_at FROM tickets t WHERE NOT EXISTS (SELECT 1 FROM ticket_msgs m WHERE m.ticket_id=t.id)"); return r.rowCount; }
 
 // Refund limit for a staff member from the Team tab
 async function refundLimit(user) { const a = (await kv('store.support.agents')) || {}; const x = a[user.id]; if (x && x.limit != null) return +x.limit; return user.role === 'admin' ? 500 : user.role === 'risk' ? 0 : 150; }
 
-module.exports = { ahReply, nextOpenText, settings, publicInfo, onTraderMessage, onSolved, RATE_LINE, autoClose, articleStat, topic, fixEmptyTickets, refundLimit, isOpenNow, hoursText, replyText, catKey, setKv };
+module.exports = { openTicket, ahReply, nextOpenText, settings, publicInfo, onTraderMessage, onSolved, RATE_LINE, autoClose, articleStat, topic, fixEmptyTickets, refundLimit, isOpenNow, hoursText, replyText, catKey, setKv };
