@@ -73,7 +73,9 @@
       // No chat on checkout (owner's choice, 2026-12-01): no Crisp bubble and no Intercom button, so no chat script ever runs on the payment page.
       const inCheckout = /^\/checkout(\/|$)/.test(location.pathname) || /^checkout\./.test(location.hostname);
       const inApp = /^\/app/.test(location.pathname) || /^app\./.test(location.hostname);
-      const chatOk = inCheckout ? false : inApp ? sp.chatDash !== false : sp.chatCheckout !== false;
+      // No chat on the sign-in screens (Log In, Sign Up, Forgot and Reset Password, Verify Email): the page holds the .fs-auth layout (scripts/build-web.js)
+      const inAuth = !!document.querySelector('.fs-auth');
+      const chatOk = inCheckout || inAuth ? false : inApp ? sp.chatDash !== false : sp.chatCheckout !== false;
       // Intercom when it is on (the server then sends no Crisp ID); its script loads only when the visitor clicks Chat With Us
       if (c.intercom && window.FSCHAT && chatOk) window.FSCHAT.mount(c.intercom);
       else if (c.intercom && window.FSCHAT) window.FSCHAT.forget(c.intercom);

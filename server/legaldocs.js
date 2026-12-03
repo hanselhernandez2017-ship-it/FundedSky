@@ -96,12 +96,12 @@ async function render(slug, req) {
   const doc = load(d[1]); const T = await tokens();
   const toc = `<nav class="lg-toc" aria-label="On this page"><details open><summary>Jump to section <em data-cur></em></summary><b>On this page</b><div class="lg-bar" aria-hidden="true"><i></i></div><ol>${doc.sections.map((s) => `<li><a href="#${slugify(s.h)}">${PO.esc(s.h)}</a></li>`).join('')}</ol></details></nav>`;
   const body = doc.sections.map((s, i) => `<section id="${slugify(s.h)}"><h2><span>${i + 1}.</span>${PO.esc(s.h)}</h2>${blocks(s.body, T)}</section>`).join('');
-  return PO.page({ req, wide: true, css: CSS, title: doc.title,
+  return PO.page({ req, chat: true, wide: true, css: CSS, title: doc.title,
     note: `Effective ${fmtDate(EFFECTIVE)} · Version ${VERSION}`,
     body: `<p class="lg-lead">${inline(PO.esc(doc.lead), T)}</p><div class="lg-grid">${toc}<article class="lg-doc">${body}</article></div>${more(slug)}<script>${SPY}</script>` });
 }
 async function index(req) {
-  return PO.page({ req, wide: true, css: CSS, title: 'Legal', note: `Effective ${fmtDate(EFFECTIVE)}`,
+  return PO.page({ req, chat: true, wide: true, css: CSS, title: 'Legal', note: `Effective ${fmtDate(EFFECTIVE)}`,
     body: `<p class="lg-lead">The agreements and policies that apply when you use FundedSky. Questions: ${(await tokens()).support}</p><div class="lg-idx">${DOCS.map(([, , url, n, desc]) => `<a href="${url}"><b>${n}</b><span>${PO.esc(desc)}</span></a>`).concat(`<a href="/rules"><b>Trading Rules</b><span>The live rules for every plan and account size.</span></a>`).join('')}</div>` });
 }
 module.exports = { DOCS, EFFECTIVE, VERSION, render, index, load };
