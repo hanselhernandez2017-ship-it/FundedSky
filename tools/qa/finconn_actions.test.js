@@ -186,7 +186,9 @@ test('resend-receipt: an address on the suppression list is told so, and can ask
 
 test('password-reset: the public reset email, once per 15 minutes', async () => {
   const r = await act('password-reset', { user_id: A.tid }); assert.equal(r.status, 200, r.text); assert.equal(r.json.result, 'sent');
-  const rows = await outboxSince(A.id, 'pwreset'); assert.equal(rows.length, 1); assert.match(rows[0].body, /reset-password\?token=/);
+  // the reset email is queued without waiting (auth.forgot, so timing doesn't reveal accounts): wait up to 3 s for its outbox row
+  let rows = []; for (let i = 0; i < 30 && !rows.length; i++) { rows = await outboxSince(A.id, 'pwreset'); if (!rows.length) await new Promise((ok) => setTimeout(ok, 100)); }
+  assert.equal(rows.length, 1); assert.match(rows[0].body, /reset-password\?token=/);
   assert.ok(await db.one("SELECT 1 FROM tokens WHERE user_id=$1 AND kind='reset' AND created_at >= $2", [A.id, START]));
   const again = await act('password-reset', { user_id: A.tid }); assert.equal(again.json.result, 'already_sent');
   assert.equal((await outboxSince(A.id, 'pwreset')).length, 1);
