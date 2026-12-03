@@ -46,10 +46,23 @@ app.use((req, res, next) => { if (HSTS) res.setHeader('Strict-Transport-Security
 // browsers; this also covers browsers that ignore it. Webhooks come from servers, which do not send Sec-Fetch-Site.
 app.use((req, res, next) => { if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
   if (req.get('sec-fetch-site') === 'cross-site' && !/^\/api\/(hooks|stripe)\//.test(req.path)) return res.status(403).json({ error: 'This request came from another website and was blocked.' }); next(); });
-// A baseline content security policy for every page: no plugins, no <base> tricks, no framing by other sites
-app.use((req, res, next) => { if (!res.getHeader('Content-Security-Policy')) res.setHeader('Content-Security-Policy', "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"); next(); });
+// The content security policy for every page: no plugins, no <base> tricks, no framing by other sites, and scripts only from this
+// site and the services it really uses. Inline scripts stay allowed (the pages are built with them); the host list is what stops a
+// changed setting from loading a script from somewhere else. Third-party scripts, all loaded on demand:
+//   card gateway Collect.js (netguard.js allowlist) and its Apple Pay and Google Pay scripts; Stripe.js; Crisp and Intercom chat;
+//   PostHog (after analytics consent); Sumsub's identity check. Pages and files that set their own stricter policy keep theirs.
+// CSP_REPORT_ONLY=1 (server settings) turns the script list into a report-only header if a provider starts loading from a new host.
+const SCRIPT_HOSTS = [...require('./netguard').gatewayCsp(), 'https://pay.google.com', 'https://applepay.cdn-apple.com',
+  'https://js.stripe.com', 'https://*.js.stripe.com', 'https://client.crisp.chat', 'https://settings.crisp.chat',
+  'https://widget.intercom.io', 'https://js.intercomcdn.com', 'https://app.intercom.io',
+  'https://us-assets.i.posthog.com', 'https://eu-assets.i.posthog.com', 'https://us.i.posthog.com', 'https://eu.i.posthog.com', 'https://static.sumsub.com'];
+const CSP_BASE = "object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
+const CSP_SCRIPTS = `script-src 'self' 'unsafe-inline' ${SCRIPT_HOSTS.join(' ')}; worker-src 'self' blob:`;
+app.use((req, res, next) => { if (res.getHeader('Content-Security-Policy')) return next();
+  if (process.env.CSP_REPORT_ONLY === '1') { res.setHeader('Content-Security-Policy', CSP_BASE); res.setHeader('Content-Security-Policy-Report-Only', CSP_SCRIPTS); } else res.setHeader('Content-Security-Policy', CSP_BASE + '; ' + CSP_SCRIPTS);
+  next(); });
 const raw = express.raw({ type: '*/*', limit: '1mb' });
-app.post(['/api/stripe/webhook', '/api/hooks/stripe'], raw, (req, res) => pay.webhook(req, res));
+app.post(['/api/stripe/webhook', '/api/hooks/stripe'], raw, (req, res) => Promise.resolve().then(() => pay.webhook(req, res)).catch((e) => { console.error('Stripe hook', e && e.message); if (!res.headersSent) res.status(500).end(); }));
 app.post('/api/hooks/confirmo', raw, (req, res) => pay.confirmoHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
 app.post('/api/hooks/sumsub', raw, (req, res) => flows.sumsubHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
 app.post('/api/hooks/resend', raw, (req, res) => require('./mail').hook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
@@ -482,8 +495,13 @@ app.use('/api', T);
 // ---------- back office ----------
 // Read-only API keys made in Settings: they can download the CSV exports
 app.use('/api/admin/export', async (req, res, next) => { const m = /^Bearer (fsk_[A-Za-z0-9]+)$/.exec(req.headers.authorization || ''); if (!m || req.method !== 'GET') return next();
-  try { const hsh = require('crypto').createHash('sha256').update(m[1]).digest('hex'); const row = await db.one("SELECT v FROM kv WHERE k='store.apikeys'"); const keys = (row && row.v) || []; const k = keys.find((x) => x.hash === hsh && !x.revoked); if (!k) return res.status(401).json({ error: 'Unknown API key' });
-    k.last = new Date().toISOString(); await db.q("UPDATE kv SET v=$1 WHERE k='store.apikeys'", [JSON.stringify(keys)]); req.user = { id: 0, role: 'finance', first: 'API key', last: k.name, email: '' }; next(); } catch (e) { next(e); } });
+  // One statement finds the key and stamps its last use on that entry only, so a revoke saved at the same moment is never undone,
+  // and a key revoked a moment ago no longer matches (revoked holds a date once set)
+  try { const hsh = require('crypto').createHash('sha256').update(m[1]).digest('hex');
+    const k = await db.one(`UPDATE kv SET v = (SELECT jsonb_agg(CASE WHEN e->>'hash' = $1 THEN jsonb_set(e, '{last}', to_jsonb($2::text)) ELSE e END ORDER BY i) FROM jsonb_array_elements(kv.v) WITH ORDINALITY x(e, i))
+      WHERE k='store.apikeys' AND jsonb_typeof(v)='array' AND EXISTS (SELECT 1 FROM jsonb_array_elements(kv.v) e WHERE e->>'hash' = $1 AND COALESCE(e->'revoked', 'null'::jsonb) IN ('null'::jsonb, 'false'::jsonb, '""'::jsonb))
+      RETURNING (SELECT e->>'name' FROM jsonb_array_elements(v) e WHERE e->>'hash' = $1 LIMIT 1) AS name`, [hsh, new Date().toISOString()]);
+    if (!k) return res.status(401).json({ error: 'Unknown API key' }); req.user = { id: 0, role: 'finance', first: 'API key', last: k.name || '', email: '' }; next(); } catch (e) { next(e); } });
 // a coarse cap on back-office changes per address (reads are not limited)
 app.use('/api/admin', (req, res, next) => (req.method === 'GET' ? next() : limit(240, 60000, 'admin-write')(req, res, next)));
 app.use('/api/admin', (req, res, next) => (req.user && req.user.id === 0 ? next() : auth.needStaff(req, res, next)), admin.router(h));
