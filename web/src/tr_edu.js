@@ -341,7 +341,7 @@
     const pg = `<span class="edpg"><span class="mono">Lesson ${inMod + 1} of ${m.ls.length}</span><span class="bar"><i style="width:${(((inMod + 1) / m.ls.length) * 100).toFixed(0)}%"></i></span></span>`;
     const back = `<a class="lk hc-back" href="${edHref('')}" data-act="edOpen" data-id="">${ico('back', 'width="13" height="13"')} Back to ${esc(c.n)}</a>`;
     if (mob) {
-      return `<div class="sec first ed p">${back}${main}<details class="rail-m"><summary>${esc(m.t)}: ${m.dn} of ${m.ls.length} Done</summary>${rail}</details><div class="ftp">${pg}${markBtn}${nextBtn}${prev ? `<a class="btn ghost wide" href="${edHref(prev.k)}" data-act="edOpen" data-id="${esc(prev.k)}">${edI('left', '2')}Previous Lesson</a>` : ''}</div></div>`;
+      return `<div class="sec first ed p">${back}${main}<details class="rail-m"><summary>${esc(m.t)}: ${m.dn} of ${m.ls.length} Done</summary>${rail}</details><div class="ftp${prev ? '' : ' np'}" data-fs-overlay="bar">${pg}${prev ? `<a class="btn ghost pv" href="${edHref(prev.k)}" data-act="edOpen" data-id="${esc(prev.k)}" aria-label="Previous Lesson">${edI('left', '2')}<span class="tx">Previous Lesson</span></a>` : ''}${markBtn}${nextBtn}</div></div>`;
     }
     const foot = `<div class="ft">${prev ? `<a class="btn ghost" href="${edHref(prev.k)}" data-act="edOpen" data-id="${esc(prev.k)}">${edI('left', '2')}Previous Lesson</a>` : `<a class="btn ghost" href="${edHref('')}" data-act="edOpen" data-id="">${edI('left', '2')}All Modules</a>`}<span class="sp"></span>${pg}${markBtn}${nextBtn}</div>`;
     return `<div class="sec first ed">${back}<div class="lgrid">${main}${rail}</div>${foot}</div>`;

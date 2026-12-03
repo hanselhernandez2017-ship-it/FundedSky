@@ -175,11 +175,15 @@
   .fsbo .ed .rail-m .rail{position:static;padding:0 4px 4px}
   .fsbo .ed .rail-m .bx{border:0;padding:4px 12px 8px}
   .fsbo .ed .rail-m .toc{display:none}
-  .fsbo .ed .ftp{margin:24px -16px 0;border-top:1px solid var(--ln);border-bottom:1px solid var(--ln);background:var(--p1);padding:12px 16px 16px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
-  .fsbo .ed .ftp .btn{height:44px}
-  .fsbo .ed .ftp .wide{grid-column:span 2}
-  .fsbo .ed .ftp .edpg{grid-column:span 2;font-size:12.5px}
+  /* phone: the lesson footer is a sticky bar at the bottom of the screen, in place of the tab bar (hidden while a lesson is open) */
+  .fsbo .ed .ftp{position:sticky;bottom:0;z-index:45;margin:24px -16px 0;border-top:1px solid var(--ln);background:var(--p1);padding:10px 16px calc(12px + env(safe-area-inset-bottom));display:grid;grid-template-columns:44px 1fr 1fr;gap:8px 10px;box-shadow:0 -10px 28px -16px rgba(0,0,0,.5)}
+  .fsbo .ed .ftp.np{grid-template-columns:1fr 1fr}
+  .fsbo .ed .ftp .btn{height:44px;padding-left:10px;padding-right:10px;white-space:nowrap}
+  .fsbo .ed .ftp .pv{padding:0;justify-content:center}.fsbo .ed .ftp .pv .tx{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .fsbo .ed .ftp .edpg{grid-column:1/-1;font-size:12.5px}
   .fsbo .ed .ftp .edpg .bar{flex:1;height:4px}
+  .fsbo:has(.ed .ftp) .bnav{display:none}
+  .fsbo .content:has(.ed .ftp){padding-bottom:0}.fsbo .sec.ed.p{padding-bottom:0!important}
 }
 @media (prefers-reduced-motion:reduce){.fsbo .ed .mr,.fsbo .ed .o{transition:none}}
 /* a table wider than its box fades at the cut edge until it is scrolled to the end (classes set by edTw in tr_edu.js) */

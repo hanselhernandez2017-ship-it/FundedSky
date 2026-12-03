@@ -6,6 +6,7 @@
 // - FSCHAT.shutdown() on log out ends the Intercom session.
 // While the Messenger is open the button stays (down chevron, closes it) except on phones, where the Messenger is full screen.
 // The Messenger panel is lifted above the button with Intercom's vertical_padding/horizontal_padding.
+// It also hides while any overlay (dialog, drawer, sheet, popover, menu, toast) is open, see overlayOpen().
 // The button sits bottom-right and moves up above the cookie banner, checkout's sticky Pay bar and the dashboard's phone tab bar.
 (function () {
   if (window.FSCHAT) return;
@@ -42,6 +43,25 @@
   function uidOf(tok) { try { var p = tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'); return String(JSON.parse(atob(p + '==='.slice((p.length + 3) % 4))).user_id || ''); } catch (e) { return ''; } }
 
   function vis(el) { if (!el || !el.isConnected) return null; var s = getComputedStyle(el); if (s.display === 'none' || s.visibility === 'hidden') return null; var r = el.getBoundingClientRect(); return r.width && r.height ? r : null; }
+  // ONE general rule for "something is open over the page": the bubble steps aside while any overlay is showing (modal, drawer, sheet,
+  // popover, menu, search palette, toast, the mobile nav menu). On a phone any open overlay hides it; on larger screens only one that
+  // covers the bubble's corner does. Overlays are found by role (dialog, alertdialog, aria-modal, menu), by the data-fs-overlay attribute
+  // (put it on anything else that floats over the page), and by the dashboard's own classes. Nothing needs registering: the check runs on
+  // every DOM change, so it also comes back by itself when the overlay closes (Escape, backdrop, route change). Code can also hold it
+  // down explicitly with FSCHAT.hide(reason) and release it with FSCHAT.show(reason).
+  var OVS = '[role=dialog],[role=alertdialog],[role=menu],[aria-modal=true],[data-fs-overlay],.fsbo .ov,.fsbo .more,.fsbo .palov,.fsbo .scrim,.fsbo .toast,.fsbo .pko,.fsw-bg,.menu-btn[aria-expanded=true]';
+  var holds = {};
+  function overlayOpen(phone, b, W, H) {
+    for (var k in holds) if (holds[k]) return true;
+    var size = phone ? 52 : 56, m = phone ? 16 : 20, me = { l: W - m - size - 4, r: W - m + 4, t: H - b - size - 4, b: H - b + 4 };
+    var list = document.querySelectorAll(OVS);
+    for (var i = 0; i < list.length; i++) { var el = list[i];
+      if (el === btn || el === note || (btn && btn.contains(el)) || (el.closest && el.closest('.fsck, .fschat-note'))) continue;
+      var r = vis(el); if (!r) continue;
+      if (phone) return true;
+      if (r.right > me.l && r.left < me.r && r.bottom > me.t && r.top < me.b) return true; }
+    return false;
+  }
   // Lift the button above anything along the bottom of the screen (cookie banner, checkout's Pay bar, the dashboard's tab bar on a
   // phone; they can sit on top of each other). On a phone the button waits until the cookie choice is made, and it also hides if it would end up high on the screen.
   function place() {
@@ -50,7 +70,8 @@
     for (var moved = true, n = 0; moved && n < 5; n++) { moved = false;
       rs.forEach(function (r) { if (r.bottom > H - b - BH - 8 && r.top < H - b + 4) { var nb = Math.round(H - r.top + 12); if (nb > b) { b = nb; moved = true; } } }); }
     if (b > H * 0.4) hide = true;
-    btn.style.bottom = b + 'px';
+    if (!hide && overlayOpen(phone, b, window.innerWidth, H)) hide = true;
+    if (btn.style.bottom !== b + 'px') btn.style.bottom = b + 'px';
     // on a phone the Messenger is full screen, so our button steps aside while it is open; on larger screens it stays as the close button
     btn.classList.toggle('off', hide || (shown && phone));
     btn.classList.toggle('open', shown);
@@ -124,12 +145,16 @@
       document.body.appendChild(btn);
       window.addEventListener('scroll', soon, { passive: true }); window.addEventListener('resize', soon);
       setInterval(place, 1000); place();
+      if (window.MutationObserver) new MutationObserver(function (ms) { for (var i = 0; i < ms.length; i++) { var t = ms[i].target; if (t !== btn && t !== note && !(btn && btn.contains(t))) { soon(); return; } } }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'aria-expanded', 'aria-hidden'] });
       return true;
     },
     // where the button is not shown (chat switched off for this part of the site): still clear an identity left from before
     forget: function (cfg) { if (cfg && cfg.appId && !cfg.signedIn && getMark()) { clearCookies(cfg.appId); setMark(''); } },
     active: function () { return !!C; },
     open: open,
+    // hold the button hidden for a reason (any string) and release it; it is hidden while at least one reason is held
+    hide: function (why) { holds[why || 'x'] = true; place(); },
+    show: function (why) { delete holds[why || 'x']; place(); },
     isOpen: function () { return shown; },
     failed: function () { return failed; },
     // on log out: end the Intercom session (and its cookies) so the next person on this browser starts fresh
