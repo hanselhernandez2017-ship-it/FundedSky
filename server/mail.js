@@ -141,7 +141,11 @@ const HERO_ALT = { receipt: 'A paper receipt with a blue check seal', 'receipt-p
   fireworks: 'Red, silver and blue fireworks bursting', beachball: 'A glossy blue, white and coral beach ball with sunglasses', apple: 'A red apple with a leaf on a stack of books',
   hardhat: 'A blue hard hat with a silver wrench', compass: 'A silver and blue compass', pumpkin: 'A glossy orange pumpkin with a green stem and curly vine',
   flagfold: 'A folded American flag resting on a pearl base', bag: 'A black FundedSky shopping bag with a small pearl tag', laptop: 'A silver laptop showing a shopping cart on a blue screen',
-  tag: 'A pearl FundedSky price tag with a blue string', stopwatch: 'A silver stopwatch with a blue ring' };
+  tag: 'A pearl FundedSky price tag with a blue string', stopwatch: 'A silver stopwatch with a blue ring',
+  jan: 'A glossy icy-blue snowflake with a smaller one beside it', feb: 'A pearl mug of hot cocoa with a blue band and marshmallows', mar: 'A blue and white kite flying on a curving string',
+  apr: 'An open blue umbrella with glossy raindrops', may: 'Pink, white and coral tulips in a pearl pot', jun: 'A bright yellow sun with soft rays and a small white cloud',
+  jul: 'A small sailboat with a white and blue sail on a gentle blue wave', aug: 'A glossy yellow sunflower with a green stem', sep: 'Two glossy acorns with a small oak leaf',
+  oct: 'Three autumn maple leaves in orange, red and amber', nov: 'A slice of pumpkin pie with cream on a pearl plate', dec: 'A snow globe with a snowy fir tree on a blue base' };
 // shown height at 600 wide (the padlock is the smaller security object)
 const HERO_H = { padlock: 240 };
 // System fonts only (no font links)

@@ -43,24 +43,24 @@ def pumpkin():
 
 def flagfold():
     cells = ''
-    rows = [(108, 1), (136, 2), (164, 3), (192, 4), (216, 5)]
+    rows = [(150, 1), (172, 2), (194, 3), (216, 4), (238, 5)]
     for y, n in rows:
         for i in range(n):
             x = 276 + (i - (n - 1) / 2) * 34
-            cells += f'<path transform="translate({x:.1f} {y}) scale(.34)" d="{STAR}" fill="#FFFFFF"/>'
-    tri = 'M276,60 Q282,60 285,66 L396,234 Q402,246 388,246 L164,246 Q150,246 156,234 L267,66 Q270,60 276,60z'
-    stripes = ''.join(f'<rect x="140" y="{244 + i * 3.4}" width="280" height="3.4" fill="{"#C8283C" if i % 2 == 0 else "#FFFFFF"}"/>' for i in range(5))
-    body = ('<defs><linearGradient id="flagfold-blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#17407E"/><stop offset=".5" stop-color="#1F5BB0"/><stop offset="1" stop-color="#12306A"/></linearGradient>'
+            cells += f'<path transform="translate({x:.1f} {y}) scale(.27)" d="{STAR}" fill="#FFFFFF"/>'
+    tri = 'M276,122 L416,262 L136,262z'
+    layers = ''.join(f'<rect x="130" y="{248 + i * 3.5}" width="292" height="1.2" fill="#0B2A5E" opacity=".35"/>' for i in range(4))
+    body = ('<defs><linearGradient id="flagfold-blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B4C94"/><stop offset=".5" stop-color="#2160B8"/><stop offset="1" stop-color="#12306A"/></linearGradient>'
             '<clipPath id="flagfold-clip"><path d="' + tri + '"/></clipPath>'
-            '<linearGradient id="flagfold-shade" x1="0" x2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".22"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity=".25"/></linearGradient></defs>'
-            '<g filter="url(#drop)"><rect x="132" y="262" width="288" height="26" rx="13" fill="url(#pearl)" stroke="#FFFFFF"/><rect x="132" y="262" width="288" height="26" rx="13" fill="url(#gloss)"/>'
-            '<g transform="rotate(-7 276 256)">'
+            '<linearGradient id="flagfold-edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3F78CC"/><stop offset="1" stop-color="#17407E"/></linearGradient>'
+            '<linearGradient id="flagfold-shade" x1="0" x2="1"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".2"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity=".22"/></linearGradient></defs>'
+            '<g filter="url(#drop)"><rect x="112" y="262" width="328" height="26" rx="13" fill="url(#pearl)" stroke="#FFFFFF"/><rect x="112" y="262" width="328" height="26" rx="13" fill="url(#gloss)"/>'
             f'<g clip-path="url(#flagfold-clip)"><path d="{tri}" fill="url(#flagfold-blue)"/>{cells}'
-            ''
-            f'<path d="{tri}" fill="url(#flagfold-shade)"/></g>'
-            f'<path d="{tri}" fill="none" stroke="#FFFFFF" stroke-width="3"/>'
-            f'<g transform="translate(0 0)"><clipPath id="flagfold-c2"><rect x="150" y="244" width="250" height="17" rx="3"/></clipPath><g clip-path="url(#flagfold-c2)">{stripes}</g></g>'
-            '</g></g>' + spark(110, 100, 10) + spark(450, 110, 9) + spark(470, 230, 6) + spark(96, 220, 6))
+            f'<path d="{tri}" fill="url(#flagfold-shade)"/>'
+            f'<rect x="130" y="246" width="292" height="16" fill="url(#flagfold-edge)"/>{layers}'
+            '<rect x="130" y="246" width="292" height="1.5" fill="#FFFFFF" opacity=".5"/></g>'
+            f'<path d="{tri}" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linejoin="round"/>'
+            '</g>' + spark(110, 100, 10) + spark(470, 120, 9) + spark(490, 232, 6) + spark(96, 220, 6))
     return stage(body, 150)
 
 
