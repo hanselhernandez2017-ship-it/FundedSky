@@ -88,15 +88,19 @@ const CSP_SCRIPTS = `script-src 'self' 'unsafe-inline' ${SCRIPT_HOSTS.join(' ')}
 app.use((req, res, next) => { if (res.getHeader('Content-Security-Policy')) return next();
   if (process.env.CSP_REPORT_ONLY === '1') { res.setHeader('Content-Security-Policy', CSP_BASE); res.setHeader('Content-Security-Policy-Report-Only', CSP_SCRIPTS); } else res.setHeader('Content-Security-Policy', CSP_BASE + '; ' + CSP_SCRIPTS);
   next(); });
-const raw = express.raw({ type: '*/*', limit: '1mb' });
-app.post(['/api/stripe/webhook', '/api/hooks/stripe'], raw, (req, res) => Promise.resolve().then(() => pay.webhook(req, res)).catch((e) => { console.error('Stripe hook', e && e.message); if (!res.headersSent) res.status(500).end(); }));
-app.post('/api/hooks/confirmo', raw, (req, res) => pay.confirmoHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
-app.post('/api/hooks/sumsub', raw, (req, res) => flows.sumsubHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
-app.post('/api/hooks/resend', raw, (req, res) => require('./mail').hook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
-app.post('/api/hooks/crisp', raw, (req, res) => require('./crisp').hook(req, res).catch((e) => { console.error(e); if (!res.headersSent) res.status(500).end(); }));
+// Incoming webhooks (server/hooks.js): raw body of at most 256 KB (Intercom 1 MB: a conversation can be long; signatures are checked
+// on the exact bytes) and a per-address limit. They sit before the JSON parser.
+const hooks = require('./hooks');
+const hookErr = (name) => (res) => (e) => { console.error(name + ' hook', (e && e.message) || e); if (!res.headersSent) res.status(500).end(); };
+app.use(['/api/hooks', '/api/stripe/webhook'], hooks.ipLimit);
+app.post(['/api/stripe/webhook', '/api/hooks/stripe'], hooks.raw('stripe'), (req, res) => pay.webhook(req, res).catch(hookErr('stripe')(res)));
+app.post('/api/hooks/confirmo', hooks.raw('confirmo'), (req, res) => pay.confirmoHook(req, res).catch(hookErr('confirmo')(res)));
+app.post('/api/hooks/sumsub', hooks.raw('sumsub'), (req, res) => flows.sumsubHook(req, res).catch(hookErr('sumsub')(res)));
+app.post('/api/hooks/resend', hooks.raw('resend'), (req, res) => require('./mail').hook(req, res).catch(hookErr('resend')(res)));
+app.post('/api/hooks/crisp', hooks.raw('crisp'), (req, res) => require('./crisp').hook(req, res).catch(hookErr('crisp')(res)));
 // Intercom live chat (server/intercom.js): X-Hub-Signature is checked against the raw body, so this sits before the JSON parser
-app.post('/api/hooks/intercom', raw, (req, res) => require('./intercom').hook(req, res).catch((e) => { console.error('Intercom hook', e.message); if (!res.headersSent) res.status(500).json({ error: 'Could not save it. Send it again.' }); }));
-app.post('/api/hooks/rise', raw, (req, res) => flows.riseHook(req, res).catch((e) => { console.error(e); res.status(500).end(); }));
+app.post('/api/hooks/intercom', hooks.raw('intercom', '1mb'), (req, res) => require('./intercom').hook(req, res).catch((e) => { console.error('Intercom hook', e.message); if (!res.headersSent) res.status(500).json({ error: 'Could not save it. Send it again.' }); }));
+app.post('/api/hooks/rise', hooks.raw('rise'), (req, res) => flows.riseHook(req, res).catch(hookErr('rise')(res)));
 // Request timings for System Health: last 24 hours in hourly buckets, kept in memory
 const REQSTAT = global.FS_REQSTAT = { hours: {}, routes: {} };
 app.use((req, res, next) => { if (!req.path.startsWith('/api')) return next(); const t0 = process.hrtime.bigint(); res.on('finish', () => { const ms = Number(process.hrtime.bigint() - t0) / 1e6; const hk = new Date().toISOString().slice(0, 13); const hb = REQSTAT.hours[hk] = REQSTAT.hours[hk] || { n: 0, fail: 0, ms: [] }; hb.n++; if (res.statusCode >= 500) hb.fail++; if (hb.ms.length < 2000) hb.ms.push(ms);
@@ -282,7 +286,7 @@ T.post('/orders/:code/code', limit(20, 60000), h((req) => pay.applyCode(req.user
 T.post('/orders/activation', h((req) => pay.createActivationOrder(req.user, req.body)));
 T.get('/orders/:code', h((req) => pay.getOrder(req.user, req.params.code, req.query.session_id)));
 // An order made before its email or network was put on the Blocklist cannot be paid either (the same check as making an order)
-T.post('/orders/:code/pay', h(async (req) => { if (await auth.blockedReq(req, req.user.email)) bad('This purchase could not be completed. Contact support.', 403); return pay.payOrder(req.user, req.params.code, req.body); }));
+T.post('/orders/:code/pay', h(async (req) => { if (await auth.blockedReq(req, req.user.email)) bad('This purchase could not be completed. Contact support.', 403); return pay.payOrder(req.user, req.params.code, req.body, { ip: req.ip }); }));
 T.get('/orders/:code/receipt', async (req, res) => { try { res.type('html').send(await pay.receipt(req.user, req.params.code)); } catch (e) { res.status(404).send('Not found'); } });
 T.post('/accounts/:id/agreement', h(async (req) => { const r = await core.signAgreement(req.user.id, req.params.id); if (r.activation) { const o = await pay.createActivationOrder(req.user, { account: req.params.id }); return { checkout: '/checkout/payment?order=' + o.code }; } return r; }));
 T.post('/payouts', limit(10, 60000, 'payouts'), h(async (req) => { const sw = ((await db.one("SELECT v FROM kv WHERE k='store.risk.switches'")) || {}).v || {}; if (sw.payouts) bad('Payout requests are paused for a short time. Try again later.', 503); const out = await core.requestPayout(req.user.id, clean(req.body.account, 40), req.body.amount, parseInt(req.body.method, 10)); await require('./riskscan').onRequest(out.code, req.user.id); return out; }));

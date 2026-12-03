@@ -262,6 +262,30 @@ CREATE TABLE IF NOT EXISTS webhook_log (
   detail TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Incoming webhook events already handled (server/hooks.js once): a repeat or a replay of the same event id is handled once.
+-- Kept 35 days (automations prune), longer than any provider retries or than the replay windows.
+CREATE TABLE IF NOT EXISTS webhook_events (
+  id BIGSERIAL PRIMARY KEY,
+  provider TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (provider, event_id)
+);
+CREATE INDEX IF NOT EXISTS webhook_events_at ON webhook_events(created_at);
+-- done: handled to the end. A claim that is not done and older than 10 minutes (the server stopped while handling it) can be taken again.
+ALTER TABLE webhook_events ADD COLUMN IF NOT EXISTS done BOOLEAN NOT NULL DEFAULT FALSE;
+-- Email suppression list (server/mail.js): one row per address, any letter case. Bounced blocks every email except security ones;
+-- Complained and Unsubscribed block marketing only. Replaces the kv list store.emails.supp (moved over once by migrate.js).
+CREATE TABLE IF NOT EXISTS email_suppressions (
+  id BIGSERIAL PRIMARY KEY,
+  email TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'Bounced',
+  why TEXT NOT NULL DEFAULT '',
+  src TEXT NOT NULL DEFAULT 'staff',
+  d TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS email_suppressions_email ON email_suppressions(lower(email));
 ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_ref TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tax_status TEXT NOT NULL DEFAULT 'none';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS tax_ref TEXT;

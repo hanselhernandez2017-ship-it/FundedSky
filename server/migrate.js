@@ -12,6 +12,20 @@ async function migrate() {
   await require('./mig_e').run(); // stored copy that still has old wording (Nov 27 decisions: test card label, news casing, refund days, paired approval switches)
   // Tickets saved without a first message (possible before the ticket and message were saved together) get a placeholder
   { const n = await require('./support').fixEmptyTickets(); if (n) console.log(`Support: added a placeholder message to ${n} ticket${n === 1 ? '' : 's'} that had none`); }
+  // The email suppression list moves from the kv list store.emails.supp to the email_suppressions table (one row per address, no cap),
+  // and the Sumsub events already seen (kv hooks.seen.sumsub) to webhook_events. Each kv row is removed once moved, in the same
+  // transaction, so this runs again only if an older server wrote the kv row back during a deploy (then it moves what it added).
+  await db.tx(async (t) => {
+    const s = await t.one("SELECT v FROM kv WHERE k='store.emails.supp' FOR UPDATE");
+    if (s) { let n = 0; let skipped = 0; for (const x of Array.isArray(s.v) ? s.v : []) { const a = String((x && x.a) || '').trim(); if (!/^[^\s@]+@[^\s@]+$/.test(a) || a.length > 320) { skipped++; continue; }
+        // a date that cannot be read becomes now (never a failed boot)
+        let at = null; try { if (x.at) { const d = new Date(x.at); if (!isNaN(d.getTime())) at = d.toISOString(); } } catch (e) { at = null; }
+        const r = await t.one("INSERT INTO email_suppressions(email,kind,why,src,d,created_at) VALUES($1,$2,$3,'kv',$4,COALESCE($5::timestamptz, now())) ON CONFLICT ((lower(email))) DO NOTHING RETURNING id", [a, String(x.k || 'Bounced').slice(0, 30), String(x.why || '').slice(0, 300), x.d ? String(x.d).slice(0, 30) : null, at]); if (r) n++; }
+      await t.q("DELETE FROM kv WHERE k='store.emails.supp'"); if (n) console.log(`Emails: moved ${n} suppressed address${n === 1 ? '' : 'es'} to email_suppressions`); if (skipped) console.log(`Emails: skipped ${skipped} suppression entr${skipped === 1 ? 'y' : 'ies'} that had no valid address`); }
+    const h = await t.one("SELECT v FROM kv WHERE k='hooks.seen.sumsub' FOR UPDATE");
+    if (h) { for (const dg of Array.isArray(h.v) ? h.v : []) if (/^[a-f0-9]{16,64}$/.test(String(dg))) await t.q("INSERT INTO webhook_events(provider,event_id,done) VALUES('sumsub',$1,true) ON CONFLICT (provider, event_id) DO NOTHING", ['body:' + dg]);
+      await t.q("DELETE FROM kv WHERE k='hooks.seen.sumsub'"); }
+  });
   // One-time: every plan counts toward free packs at checkout (Instant was left out at first)
   if (!(await db.one("SELECT 1 FROM kv WHERE k='mig.packs.instant'"))) {
     await db.q("UPDATE kv SET v = jsonb_set(v, '{ladder,plans,instant}', 'true'::jsonb, true) WHERE k='packs.config' AND v ? 'ladder'");
