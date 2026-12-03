@@ -738,3 +738,73 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 @media (max-width:1100px){.fsbo .ftl.hc-cols{grid-template-columns:repeat(2,minmax(0,1fr))}.fsbo .hc-2{grid-template-columns:minmax(0,1fr) 260px;gap:40px}}
 @media (max-width:860px){.fsbo .ftl.hc-cols{grid-template-columns:minmax(0,1fr)}.fsbo .hc-2{grid-template-columns:minmax(0,1fr);gap:0}.fsbo .hc-2>aside{border-top:1px solid var(--ln);padding-top:28px;margin-top:32px}.fsbo .hc-h{font-size:24px}.fsbo .hc-body{font-size:15px}.fsbo .hc-back{min-height:40px}.fsbo .hc-foot{flex-direction:column;align-items:flex-start}}
 .fsbo .vzr b i.inf{font-style:normal;font-size:30px;line-height:20px;height:20px;display:block;font-weight:500;transform:translateY(-1px)}
+
+/* ===== Collapsible sidebar: Slim Icon Rail (desktop only, 861px and up). State: <html data-sb="c"> (set before first paint by the head script in build-web.js; saved as localStorage fs_sb) ===== */
+.fsbo .sbt,.fsbo .fsq,.fsbo .sbofr,.fsbo .sbuy .pl{display:none}
+.fsbo .avb{all:unset;box-sizing:border-box;display:flex;border-radius:50%;pointer-events:none}
+.fsbo .sbtip{position:fixed;z-index:60;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:6px;background:var(--tx);color:var(--bg);font-size:13px;font-weight:500;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.28);transform:translateY(-50%);pointer-events:none}
+.fsbo.light .sbtip{box-shadow:0 8px 24px rgba(16,18,22,.18)}
+.fsbo .sbtip::before{content:'';position:absolute;left:-4px;top:50%;width:8px;height:8px;background:inherit;transform:translateY(-50%) rotate(45deg);border-radius:1px}
+.fsbo .sbtip em{font-style:normal;font-size:10.5px;font-weight:600;height:18px;min-width:18px;padding:0 5px;border-radius:4px;display:inline-grid;place-items:center;background:rgba(127,127,127,.28);color:inherit}
+.fsbo .sbtip em.n{background:var(--sky);color:#08080A}
+.fsbo.light .sbtip em.n{color:#fff}
+.fsbo .sbtip small{font-size:12px;opacity:.7;font-weight:500}
+.fsbo .sbtip .sbk,.fsbo .sbk{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:4px;border:1px solid currentColor;background:none;font:600 11px/1 'Geist Mono',monospace;opacity:.7;color:inherit}
+.fsbo .sbmenu .sbk{margin-left:auto;color:var(--mu)}
+@media (min-width:861px){
+  .fsbo .side{overflow-x:hidden;transition:width .2s ease-out,padding .2s ease-out}
+  .fsbo .side .logo{position:relative}
+  .fsbo .sbt{display:grid;place-items:center;position:fixed;z-index:41;top:22px;left:234px;width:28px;height:28px;padding:0;border-radius:999px;background:var(--p1);border:1px solid var(--ln);color:var(--mu);cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.18);transition:left .2s ease-out,color .15s,border-color .15s}
+  .fsbo.light .sbt{box-shadow:0 2px 6px rgba(16,18,22,.12)}
+  .fsbo .sbt:hover,.fsbo .sbt:focus-visible{color:var(--tx);border-color:var(--sky)}
+  .fsbo .sbt:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+  .fsbo .sbt svg{width:16px;height:16px}.fsbo .sbt .ex{display:none}
+  html[data-sbx] .fsbo .side .lb,html[data-sbx] .fsbo .side .bl{animation:sbfade .2s ease-out}
+  @keyframes sbfade{from{opacity:0}to{opacity:1}}
+  .fsbo .side .lb,.fsbo .side .bl{white-space:nowrap}
+  /* the page keeps its expanded width and sits in the middle of the room that is left (it never stretches) */
+  .fsbo .content{max-width:min(1400px,calc(100vw - 248px));margin-left:auto;margin-right:auto}
+  .fsbo .top{padding-left:calc(40px + max(0px,(100% - min(1400px,100vw - 248px)) / 2));padding-right:calc(28px + max(0px,(100% - min(1400px,100vw - 248px)) / 2))}
+}
+@media (min-width:1361px){.fsbo .top{padding-left:calc(68px + max(0px,(100% - min(1400px,100vw - 248px)) / 2));padding-right:calc(40px + max(0px,(100% - min(1400px,100vw - 248px)) / 2))}}
+@media (min-width:1649px){.fsbo .top{padding-right:calc(68px + max(0px,(100% - min(1400px,100vw - 248px)) / 2))}}
+@media (min-width:861px) and (max-height:960px){.fsbo .sbt{top:18px}}
+@media (min-width:861px) and (max-height:840px){.fsbo .sbt{top:14px}}
+@media (min-width:861px){
+  html[data-sb=c] .fsbo .sbt{left:50px}
+  html[data-sb=c] .fsbo .sbt .cl{display:none}html[data-sb=c] .fsbo .sbt .ex{display:block}
+  html[data-sb=c] .fsbo .side{width:64px;padding-left:0;padding-right:0;align-items:center}
+  html[data-sb=c] .fsbo .side .logo{width:100%;padding:2px 0 16px;justify-content:center}
+  html[data-sb=c] .fsbo .side .logo b,html[data-sb=c] .fsbo .side .logo i{display:none}
+  html[data-sb=c] .fsbo .side .fsq{display:block;width:32px;height:32px}
+  html[data-sb=c] .fsbo .side .nav{align-items:center;width:100%}
+  html[data-sb=c] .fsbo .side .ni{position:relative;width:44px;height:40px;padding:0;gap:0;justify-content:center;flex:none}
+  html[data-sb=c] .fsbo .side .ni .lb{display:none}
+  html[data-sb=c] .fsbo .side .ni svg{width:20px;height:20px}
+  html[data-sb=c] .fsbo .side .ni.on::before{content:'';position:absolute;left:-10px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--sky)}
+  html[data-sb=c] .fsbo .side .ni em{position:absolute;top:2px;right:3px;margin:0;height:16px;min-width:16px;padding:0 4px;border-radius:999px;font-size:9.5px;line-height:16px;box-sizing:border-box;text-align:center;background:var(--tx);color:var(--bg);box-shadow:0 0 0 2px var(--p1)}
+  html[data-sb=c] .fsbo .side .ni.on em{box-shadow:0 0 0 2px var(--p3)}
+  html[data-sb=c] .fsbo .side .ni em.n{font-size:0;width:8px;height:8px;min-width:8px;padding:0;top:9px;right:10px;background:var(--sky)}
+  html[data-sb=c] .fsbo .side .sdiv{width:24px;margin:10px auto}
+  html[data-sb=c] .fsbo .side .promo{display:none}
+  html[data-sb=c] .fsbo .side .sbofr{display:grid;place-items:center;flex:none;width:40px;height:40px;margin:16px auto 0;border-radius:10px;color:var(--sky);background:var(--skyt);border:1px solid rgba(124,196,255,.28)}
+  html[data-sb=c] .fsbo.light .side .sbofr{border-color:rgba(21,101,173,.3)}
+  html[data-sb=c] .fsbo .side .sbofr svg{width:18px;height:18px}
+  html[data-sb=c] .fsbo .side .sbofr:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+  html[data-sb=c] .fsbo .side .sbuy{display:grid;place-items:center;width:40px;height:40px;padding:0;border-radius:999px;margin:16px auto 14px;box-shadow:0 12px 0 var(--p1);flex:none}
+  html[data-sb=c] .fsbo .side .sbuy .bl{display:none}
+  html[data-sb=c] .fsbo .side .sbuy .pl{display:block;width:18px;height:18px;line-height:0;font-style:normal}
+  html[data-sb=c] .fsbo .side .sbuy .pl svg{display:block;width:18px;height:18px;margin:0}
+  html[data-sb=c] .fsbo .side .me{width:100%;margin:0;padding:12px 0;justify-content:center;box-sizing:border-box}
+  html[data-sb=c] .fsbo .side .me>div{display:none}
+  html[data-sb=c] .fsbo .side .avb{pointer-events:auto;cursor:pointer}
+  html[data-sb=c] .fsbo .side .avb:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+  html[data-sb=c] .fsbo .side .avb[aria-expanded=true] .av{box-shadow:0 0 0 2px var(--sky)}
+  .fsbo .pmenu.sbmenu{position:fixed;left:72px!important;right:auto!important;top:auto!important;bottom:8px!important;width:300px;max-height:calc(100vh - 16px);overflow:auto;z-index:60;animation:none}
+  .fsbo .sbmenu .pmh>div{min-width:0}.fsbo .sbmenu .pmh span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fsbo .sbmenu .pml>button .sbk{margin-left:auto}
+}
+@media (min-width:861px) and (max-height:900px){html[data-sb=c] .fsbo .side .ni{height:36px}}
+@media (min-width:861px) and (max-height:820px){html[data-sb=c] .fsbo .side .ni{height:32px}html[data-sb=c] .fsbo .side .sdiv{margin:7px auto}html[data-sb=c] .fsbo .side .sbofr{margin-top:10px}html[data-sb=c] .fsbo .side .sbuy{margin:10px auto}}
+@media (prefers-reduced-motion:reduce){.fsbo .side,.fsbo .sbt{transition:none!important}html[data-sbx] .fsbo .side .lb,html[data-sbx] .fsbo .side .bl{animation:none}}
+@media (max-width:860px){.fsbo .sbt,.fsbo .sbmenu{display:none!important}}
