@@ -2,6 +2,8 @@
 // stored encrypted (AES-256-GCM, key from SECRETS_KEY) and read here at call time.
 const crypto = require('crypto');
 const db = require('./db');
+const NG = require('./netguard');
+const { HttpError } = require('./util');
 
 const KEY = crypto.createHash('sha256').update(process.env.SECRETS_KEY || process.env.DATABASE_URL || 'fundedsky-dev').digest();
 // Without SECRETS_KEY the key comes from DATABASE_URL, so anyone who has the database address (or a dump that includes it) can read
@@ -71,9 +73,16 @@ async function load() {
 }
 const bust = () => { cache = null; };
 // Decrypted config for server use; null when the integration is off or incomplete
+// A saved address that is not on its allowlist (netguard.js: gateway, PostHog host, Slack and Discord) makes the whole
+// integration count as not configured, so nothing is sent there and checkout never loads a script from it.
+const badField = (id, c) => { for (const k of Object.keys(NG.FIELD_RULES[id] || {})) { const x = NG.checkField(id, k, c[k]); if (!x.ok) return x.msg; } return ''; };
+const badSeen = {};
 async function cfg(id) {
   const r = (await load())[id]; if (!r || !r.enabled) return null;
   const out = {}; for (const [k, , type, def] of PROVIDERS[id].fields) { const v = r.config[k]; out[k] = type === 'secret' ? dec(v) : (v == null || v === '' ? def || '' : v); }
+  const why = badField(id, out);
+  if (why) { if (Date.now() - (badSeen[id] || 0) > 600000) { badSeen[id] = Date.now(); console.error(`[integrations] ${id} is treated as off: ${why}`); } return null; }
+  for (const k of Object.keys(NG.FIELD_RULES[id] || {})) out[k] = NG.checkField(id, k, out[k]).value;
   return out;
 }
 async function on(id) { return !!(await cfg(id)); }
@@ -91,16 +100,22 @@ async function list() {
   const rows = await load();
   return Object.entries(PROVIDERS).map(([id, p]) => {
     const r = rows[id] || { config: {}, enabled: false };
-    return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '', note: chatNote(id, rows),
+    const addrBad = NG.FIELD_RULES[id] ? badField(id, Object.fromEntries(Object.keys(NG.FIELD_RULES[id]).map((k) => [k, (p.fields.find((f) => f[0] === k) || [])[2] === 'secret' ? dec(r.config[k] || '') : r.config[k]]))) : '';
+    const note0 = chatNote(id, rows); const note = addrBad ? ('This service is treated as off until the address is fixed. ' + addrBad + (note0 ? ' ' + note0 : '')) : note0;
+    return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '', note,
       fields: p.fields.map(([k, label, type, def, opts]) => ({ k, label, type, opts: opts || null, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? keyHint(dec(r.config[k]) || '') : '' })) };
   });
 }
+// Saves the settings and returns what changed for the audit log: old and new values for shown fields, and only
+// set, replaced or cleared for secrets (never their values).
 async function save(id, body, actor) {
   const p = PROVIDERS[id]; if (!p) throw new Error('Unknown integration');
-  const r = (await load())[id] || { config: {} }; const conf = { ...r.config };
+  const r = (await load())[id] || { config: {} }; const conf = { ...r.config }; const changes = {};
+  const short = (x) => String(x == null ? '' : x).slice(0, 200);
   for (const [k, , type] of p.fields) {
-    if (!(k in (body.config || {}))) continue; const v = String(body.config[k] ?? '').trim();
-    if (type === 'secret') { if (v) conf[k] = enc(v); else if (body.clear && body.clear.includes(k)) delete conf[k]; } else conf[k] = v;
+    if (!(k in (body.config || {}))) continue; let v = String(body.config[k] ?? '').trim();
+    const chk = NG.checkField(id, k, v); if (!chk.ok) throw new HttpError(400, chk.msg); if (v) v = chk.value;
+    if (type === 'secret') { if (v) { changes[k] = r.config[k] ? 'replaced' : 'set'; conf[k] = enc(v); } else if (body.clear && body.clear.includes(k) && r.config[k]) { changes[k] = 'cleared'; delete conf[k]; } } else { if (short(r.config[k]) !== short(v)) changes[k] = { from: short(r.config[k]), to: short(v) }; conf[k] = v; }
   }
   // Connecting a service for the first time (its main key saved where none was before) switches it on, so a saved key is a working one.
   // A service someone turned off stays off until they turn it on again.
@@ -109,6 +124,8 @@ async function save(id, body, actor) {
   const enabled = body.enabled === undefined ? (!!r.enabled || firstConnect) : !!body.enabled;
   await db.q(`INSERT INTO integrations(id,config,enabled,updated_by,updated_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT (id) DO UPDATE SET config=$2, enabled=$3, updated_by=$4, updated_at=now()`, [id, conf, enabled, actor || null]);
   bust(); try { require('./landing').clear(); } catch (e) { /* the home page picks it up within 30 seconds */ }
+  if (!!r.enabled !== enabled) changes.enabled = { from: !!r.enabled, to: enabled };
+  return changes;
 }
 async function mark(id, ok, err) { await db.q("UPDATE integrations SET status=$2, last_check=now(), last_error=$3 WHERE id=$1", [id, ok ? 'live' : 'error', err || '']); bust(); }
 // Real calls to a service (not only the Test button in Settings) record whether it answered, so Health, Settings, Home's status list and the
@@ -225,6 +242,8 @@ async function test(id) {
   const c = {}; for (const [k, , type, def] of PROVIDERS[id].fields) { const v = r.config[k]; c[k] = type === 'secret' ? dec(v) : (v == null || v === '' ? def || '' : v); }
   const missing = PROVIDERS[id].fields.filter(([k, , type]) => type === 'secret' && !c[k] && !['webhookSecret', 'callbackPassword', 'tokenKey', 'personalKey'].concat(id === 'intercom' ? ['clientSecret', 'messengerSecret'] : []).includes(k)).map((f) => f[1]);
   if (missing.length) { await mark(id, false, 'Missing: ' + missing.join(', ')); throw new Error('Missing: ' + missing.join(', ')); }
+  const why = badField(id, c); if (why) { await mark(id, false, why); throw new Error(why); }
+  for (const k of Object.keys(NG.FIELD_RULES[id] || {})) c[k] = NG.checkField(id, k, c[k]).value;
   try { let msg = await TESTS[id](c); await mark(id, true, ''); if (!r.enabled) msg = String(msg).replace(/^Tracking is on/, 'The key works') + '. It is switched off: click Turn On to use it.'; return msg; } catch (e) { await mark(id, false, e.message); throw e; }
 }
 
@@ -241,7 +260,8 @@ async function sendHook(h, ev, payload, secrets) {
   const headers = { 'Content-Type': 'application/json', 'User-Agent': 'FundedSky-Webhooks/1', 'X-FundedSky-Event': ev, 'X-FundedSky-Delivery': payload.id };
   if (sec) headers['X-FundedSky-Signature'] = `t=${t},v1=${crypto.createHmac('sha256', sec).update(t + '.' + body).digest('hex')}`;
   const t0 = Date.now(); let code = 0, err = '';
-  try { const r = await fetch(h.url, { method: 'POST', headers, body, redirect: 'manual', signal: T(10000) }); code = r.status; } catch (e) { err = e.name === 'TimeoutError' ? 'Timed out after 10 s' : 'Could not connect'; }
+  // netguard.postJSON refuses private and internal addresses, checked in the connection's own DNS lookup, and follows no redirects
+  try { const r = await NG.postJSON(h.url, { headers, body, timeout: 10000 }); code = r.status; } catch (e) { err = e.code === 'FS_REFUSED' ? 'Refused: ' + e.message : e.name === 'TimeoutError' ? 'Timed out after 10 s' : 'Could not connect'; }
   const ok = code >= 200 && code < 300;
   await db.q('INSERT INTO webhook_log(provider,event,ok,detail) VALUES($1,$2,$3,$4)', ['out:' + hookHost(h.url), ev, ok, JSON.stringify({ code, ms: Date.now() - t0, url: h.url, hook: id, delivery: payload.id, err: err || undefined, signed: !!sec })]).catch(() => {});
   return { ok, code, ms: Date.now() - t0, err };
