@@ -59,8 +59,29 @@ async function challenge(ticket, code) {
   await db.q('UPDATE tokens SET used=true WHERE token=$1', [t.token]); await cleared(u.id);
   return { user: u, backup: ok === 'backup', left: (u.mfa_backup || []).length };
 }
-async function setup(user) {
-  const u = await db.one('SELECT mfa_on, mfa_secret FROM users WHERE id=$1', [user.id]); if (u.mfa_on) bad('Two-step login is already on.');
+// Turning two-step login on proves it is the account's owner, not just someone holding the session (a stolen cookie would
+// otherwise lock the owner out with a phone of its own). Accounts with a password type it, as for turning it off. Accounts with
+// no password of their own (made with Google and never given one with Forgot Password, or taken back from an unconfirmed
+// sign-up in google.js) cannot type one, so their session must be a fresh sign-in: made in the last FRESH_MIN minutes.
+// A session made before the account was linked to Google (settings.googleLinkedAt) never counts.
+const FRESH_MIN = 10;
+const noPassword = (u) => { const st = (u && u.settings) || {}; return st.noPassword === true || (st.signup === 'google' && !st.pwSetAt); };
+async function sessOf(u, sess) {
+  const s = await db.one(`SELECT created_at < COALESCE((SELECT (settings->>'googleLinkedAt')::timestamptz FROM users WHERE id=$2), '-infinity') AS stale,
+    created_at > now() - ($3 || ' minutes')::interval AS fresh FROM sessions WHERE token=$1 AND user_id=$2`, [String(sess || ''), u.id, String(FRESH_MIN)]);
+  if (!s) bad('Please log in.', 401); return s;
+}
+async function reauth(u, sess, password) {
+  const s = await sessOf(u, sess); if (s.stale) bad('Log in again, then turn on Two-Step Login.', 403);
+  if (noPassword(u)) { if (!s.fresh) bad(`For your safety, log in again with Google (or set a password with Forgot Password), then turn on Two-Step Login within ${FRESH_MIN} minutes.`, 403); return; }
+  await tooMany(u.id);
+  if (typeof password !== 'string' || !password) bad('Enter your password.');
+  if (!(await bcrypt.compare(password, u.pass_hash))) { bump('u' + u.id); bad('Your password is not right.'); }
+}
+async function setup(user, sess) {
+  const u = await db.one('SELECT id, mfa_on, mfa_secret, settings FROM users WHERE id=$1', [user.id]); if (u.mfa_on) bad('Two-step login is already on.');
+  // what the page asks for: the password, or (no password) whether this sign-in is still fresh enough
+  const pw = !noPassword(u); const ss = pw ? null : await sessOf(u, sess); const fresh = pw ? true : !!ss.fresh && !ss.stale;
   // Reopening setup (a reload or a second tab) shows the same key, so a QR code already scanned keeps working
   // With SECRETS_KEY set, new authenticator keys are stored encrypted (integrations.enc). Keys saved in plain text before keep
   // working, since dec returns a value without the enc: prefix as it is, and nothing existing is rewritten. Without SECRETS_KEY
@@ -69,16 +90,17 @@ async function setup(user) {
   let secret = I.dec(u.mfa_secret); if (!secret) { secret = b32enc(crypto.randomBytes(20)); const w = await db.one('UPDATE users SET mfa_secret=$2 WHERE id=$1 AND mfa_secret IS NULL AND mfa_on=false RETURNING mfa_secret', [user.id, seal(secret)]); if (!w) secret = I.dec((await db.one('SELECT mfa_secret FROM users WHERE id=$1', [user.id])).mfa_secret); }
   const uri = `otpauth://totp/${encodeURIComponent('FundedSky:' + user.email)}?secret=${secret}&issuer=${encodeURIComponent('FundedSky')}&digits=6&period=30`;
   const qr = await require('qrcode').toString(uri, { type: 'svg', margin: 1, color: { dark: '#111113', light: '#FFFFFF' } });
-  return { secret: secret.replace(/(.{4})/g, '$1 ').trim(), uri, qr };
+  return { secret: secret.replace(/(.{4})/g, '$1 ').trim(), uri, qr, password: pw, fresh, freshMin: FRESH_MIN };
 }
-async function enable(user, sess, code) {
+async function enable(user, sess, code, password) {
   const u = await db.one('SELECT * FROM users WHERE id=$1', [user.id]); if (u.mfa_on) bad('Two-step login is already on.'); await notLocked(u.id);
+  await reauth(u, sess, password);
   const step = checkCode(u.mfa_secret, code); if (step === false || !(await useStep(u.id, step))) { if (step === false && (await failed(u.id))) bad(lockMsg(LOCK_MIN), 429); bad(step === false ? 'That code is not right. Check the time on your phone and try again.' : 'That code was just used. Wait for the next one.'); }
   await cleared(u.id);
   const trader = u.role === 'trader'; const codes = await newCodes(u.id, trader ? 10 : 8, true);
   await db.q('UPDATE sessions SET mfa=true WHERE token=$1', [sess]); await db.q('DELETE FROM sessions WHERE user_id=$1 AND token<>$2', [u.id, sess]);
   require('./mail').t('twofa', u.id, { url: require('./auth').BASE() + (trader ? '/app#settings?tab=security' : '/admin') });
-  if (trader) await require('./core').audit(u.id, 'user.mfa_on', u.tid, {});
+  await require('./core').audit(u.id, 'user.mfa_on', u.tid, { by: noPassword(u) ? 'fresh sign-in' : 'password' });
   return { codes };
 }
 // One-time backup codes (shown once, kept hashed). Traders get 10, staff 8.
@@ -107,6 +129,7 @@ async function regen(user, code) {
 }
 // Back office reset for a trader who lost their phone: off, logged out everywhere, told by email
 async function resetTrader(uid) { await reset(uid); require('./mail').t('twofaoff', uid, { time: when(), by: 'FundedSky Support', url: require('./auth').BASE() + '/forgot-password' }); }
-async function reset(uid) { await db.q('UPDATE users SET mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, mfa_step=0, mfa_fails=0, mfa_locked_until=NULL WHERE id=$1', [uid]); await db.q('DELETE FROM sessions WHERE user_id=$1', [uid]); }
+// c: a transaction client, when the reset is part of a larger change (google.js reclaim)
+async function reset(uid, c) { c = c || db; await c.q('UPDATE users SET mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, mfa_step=0, mfa_fails=0, mfa_locked_until=NULL WHERE id=$1', [uid]); await c.q('DELETE FROM sessions WHERE user_id=$1', [uid]); }
 
-module.exports = { totp, checkCode, challenge, setup, enable, reset, b32enc, stepNow, bump, turnOff, regen, resetTrader };
+module.exports = { totp, checkCode, challenge, setup, enable, reset, b32enc, stepNow, bump, turnOff, regen, resetTrader, noPassword, FRESH_MIN };

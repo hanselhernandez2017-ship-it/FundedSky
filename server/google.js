@@ -71,9 +71,20 @@ async function callback(req, res) {
   if (u) {
     if (u.status === 'banned') return fail(res, 'closed');
     if (u.status === 'suspended') return fail(res, auth.STAFF.includes(u.role) ? 'staffoff' : 'review');
+    if (!u.verified) {
+      // Never confirmed: whoever signed up may not own the inbox. Google just showed this person does, so the account is cleared
+      // of what that sign-up set up (reclaim) before it is theirs; only then can a staff role it is entitled to be given
+      const done = await reclaim(u, String(p.sub));
+      if (done) {
+        await require('./core').audit(u.id, 'user.google_reclaim', u.tid, done);
+        if (done.openPayouts) require('./integrations').alert('user', `${u.tid} was taken back by the owner of its email with Google. It has ${done.openPayouts} open payout request${done.openPayouts === 1 ? '' : 's'} made before that: check them in Payouts.`).catch(() => {});
+        if (u.role === 'trader') { const sr = await auth.staffRoleFor(u.email); if (sr) { await db.q('UPDATE users SET role=$2 WHERE id=$1', [u.id, sr]); await require('./core').audit(u.id, 'user.staff_role', u.tid, { role: sr, via: 'google' }); } }
+      }
+    }
     // Google confirmed the address, so the account is tied to this Google account and its email counts as confirmed
     await db.q("UPDATE users SET settings = COALESCE(settings,'{}'::jsonb) || jsonb_build_object('googleSub', $2::text), verified = true WHERE id=$1", [u.id, String(p.sub)]);
-    if (!u.verified && u.role === 'trader') { const sr = await auth.staffRoleFor(u.email); if (sr) await db.q('UPDATE users SET role=$2 WHERE id=$1', [u.id, sr]); }
+    // read again: a reclaim turned two-step login off and may have given a staff role
+    u = await db.one('SELECT * FROM users WHERE id=$1', [u.id]);
     if (u.mfa_on) { const ticket = await auth.makeToken(u.id, 'mfa', 0.1); return res.redirect('/login?mfa=' + encodeURIComponent(ticket) + (s.next ? '&next=' + encodeURIComponent(s.next) : '')); }
     await auth.startSession(req, res, u, { login: true });
     return res.redirect(s.next || (auth.STAFF.includes(u.role) ? '/admin' : '/app'));
@@ -84,6 +95,26 @@ async function callback(req, res) {
     JSON.stringify({ email, sub: String(p.sub), first: clean(p.given_name, 60), last: clean(p.family_name, 60), picture: /^https:\/\/[\w.-]+\.googleusercontent\.com\//.test(String(p.picture || '')) ? String(p.picture).slice(0, 400) : '', next: s.next, ref: s.ref, at: Date.now() })]);
   res.append('Set-Cookie', cookie('fs_gsu', t, 30));
   return res.redirect('/finish-signup');
+}
+
+// An unconfirmed account (anyone can sign up with any address) that its inbox's owner now signs in to with Google. Everything
+// the earlier sign-up set up goes, in one transaction with the user row locked, before the account is linked and confirmed:
+// every session, the password (a random one nobody knows: the owner signs in with Google and can set one with Forgot Password),
+// two-step login (mfa.reset), unused links and sign-in tickets, and payout methods (an account is never unconfirmed again once
+// confirmed, so every method on it was added while unconfirmed). googleLinkedAt (database time) lets mfa.enable refuse any
+// session older than this. Returns what was removed, for the audit log, or null when the account was confirmed in the meantime.
+async function reclaim(u, sub) {
+  const hash = await bcrypt.hash(rid(32), 10); const core = require('./core');
+  return db.tx(async (c) => {
+    const x = await c.one('SELECT id, verified, mfa_on FROM users WHERE id=$1 FOR UPDATE', [u.id]); if (!x || x.verified) return null;
+    const ss = await c.q('DELETE FROM sessions WHERE user_id=$1', [u.id]);
+    await require('./mfa').reset(u.id, c);
+    const pm = await c.all('DELETE FROM payout_methods WHERE user_id=$1 RETURNING label', [u.id]);
+    const tk = await c.q('UPDATE tokens SET used=true WHERE user_id=$1 AND used=false', [u.id]);
+    const open = await c.one('SELECT count(*)::int n FROM payouts WHERE user_id=$1 AND status = ANY($2)', [u.id, core.OPEN_PAY]);
+    await c.q("UPDATE users SET pass_hash=$2, verified=true, settings = COALESCE(settings,'{}'::jsonb) || jsonb_build_object('googleSub', $3::text, 'googleLinkedAt', now()::text, 'noPassword', true) WHERE id=$1", [u.id, hash, sub]);
+    return { sessions: ss.rowCount, mfaWasOn: !!x.mfa_on, payoutMethods: pm.map((r) => r.label), links: tk.rowCount, openPayouts: open.n };
+  });
 }
 
 async function pendingOf(req) {

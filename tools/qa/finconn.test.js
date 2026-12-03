@@ -36,7 +36,7 @@ function req(method, p, headers) {
 const sum = (id, tok) => req('GET', PATH + (id == null ? '' : '?user_id=' + encodeURIComponent(id)), tok ? { Authorization: 'Bearer ' + tok } : {});
 function admPost(p, sess) {
   return new Promise((ok, no) => {
-    const r = http.request({ host: '127.0.0.1', port: PORT, method: 'POST', path: '/api/admin' + p, headers: { Host: 'admin.fundedsky.localhost:' + PORT, Cookie: 'fs_sess=' + sess, 'Content-Type': 'application/json' } }, (res) => {
+    const r = http.request({ host: '127.0.0.1', port: PORT, method: 'POST', path: '/api/admin' + p, headers: { Host: 'admin.fundedsky.localhost:' + PORT, Origin: 'http://admin.fundedsky.localhost:' + PORT, Cookie: 'fs_sess=' + sess, 'Content-Type': 'application/json' } }, (res) => {
       let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => { let j = null; try { j = JSON.parse(b); } catch (e) { j = null; } ok({ status: res.statusCode, json: j }); });
     });
     r.on('error', no); r.end('{}');

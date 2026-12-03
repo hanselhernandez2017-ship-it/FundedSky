@@ -20,6 +20,9 @@
   label{display:block;font-size:13px;color:#9C9693;margin-bottom:6px}
   input{width:100%;height:48px;background:#111113;border:1px solid #26262A;border-radius:4px;padding:0 14px;color:#F4F2F1;font:600 20px ui-monospace,Menlo,monospace;letter-spacing:.3em;text-align:center}
   input:focus{outline:2px solid #7CC4FF;outline-offset:1px}
+  input.pw{font:400 15px/1.5 "Mona Sans",system-ui,-apple-system,sans-serif;letter-spacing:normal;text-align:left;margin-bottom:4px}
+  label.gap{margin-top:14px}
+  .btn{display:flex;align-items:center;justify-content:center;width:100%;height:48px;margin-top:14px;background:#fff;color:#111113;border-radius:4px;font-weight:600;text-decoration:none}
   button{width:100%;height:48px;margin-top:14px;background:#fff;color:#111113;border:0;border-radius:4px;font-family:inherit;font-size:15px;font-weight:600;cursor:pointer}
   button:disabled{opacity:.5;cursor:default}
   .row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 4px}
@@ -44,19 +47,29 @@
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   api('/api/auth/mfa/setup').then(function (s) {
+    // An account with no password (signed up with Google) proves it is the owner by a fresh Google sign-in instead
+    if (s.password === false && s.fresh === false) {
+      app.innerHTML = '<h1>Log In Again First</h1><p>Your account signs in with Google and has no password. To show it is you, log in again with Google, then set up two-step login within ' + (s.freshMin || 10) + ' minutes.</p>' +
+        '<a class="btn" href="/api/auth/google/start?next=' + encodeURIComponent('/admin-2fa?next=' + encodeURIComponent(next)) + '">Continue With Google</a>' +
+        '<div class="foot"><a href="/logout">Log Out</a></div>';
+      return;
+    }
+    var askPw = s.password !== false;
     app.innerHTML = '<h1>Set Up Two-Step Login</h1><p>The back office shows trader details, so every staff account needs a code from your phone as well as a password.</p>' +
       '<ol class="steps"><li>Open an authenticator app on your phone, such as Google Authenticator, 1Password or Authy.</li><li>Scan this code, or type the key below.</li><li>Enter the six-digit code the app shows.</li></ol>' +
       '<div class="qr" aria-label="QR code for your authenticator app">' + s.qr + '</div>' +
       '<div class="key" aria-label="Setup key">' + esc(s.secret).split(' ').map(function (g) { return '<span>' + g + '</span>'; }).join(' ') + '</div>' +
       '<label for="code">Code From Your App</label><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">' +
+      (askPw ? '<label for="pw" class="gap">Your Password</label><input id="pw" class="pw" type="password" autocomplete="current-password">' : '') +
       '<div class="err" id="err" role="alert"></div><button id="go">Turn On Two-Step Login</button>' +
       '<div class="foot"><a href="/logout">Log Out</a></div>';
-    var inp = document.getElementById('code'), btn = document.getElementById('go'), err = document.getElementById('err');
+    var inp = document.getElementById('code'), pwi = document.getElementById('pw'), btn = document.getElementById('go'), err = document.getElementById('err');
     inp.focus();
     function submit() {
       var code = inp.value.replace(/\D/g, ''); if (code.length !== 6) { err.textContent = 'Enter the six-digit code from your app.'; return; }
+      if (pwi && !pwi.value) { err.textContent = 'Enter your password.'; pwi.focus(); return; }
       btn.disabled = true; err.textContent = '';
-      api('/api/auth/mfa/enable', { code: code }).then(function (r) {
+      api('/api/auth/mfa/enable', pwi ? { code: code, password: pwi.value } : { code: code }).then(function (r) {
         app.innerHTML = '<h1>Save Your Backup Codes</h1><p>If you lose your phone, each of these codes lets you in once. Keep them somewhere safe, like a password manager. You will not see them again.</p>' +
           '<div class="codes">' + r.codes.map(function (c) { return '<span>' + esc(c) + '</span>'; }).join('') + '</div>' +
           '<div class="row"><button id="copy" type="button">Copy Codes</button><button id="dl" type="button">Download Codes</button></div>' +
@@ -65,9 +78,9 @@
         document.getElementById('copy').onclick = function () { var b = this; (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { b.textContent = 'Copied'; }, function () { b.textContent = 'Copy Failed'; }); };
         document.getElementById('dl').onclick = function () { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain' })); a.download = 'funded-sky-backup-codes.txt'; document.body.appendChild(a); a.click(); a.remove(); };
         document.getElementById('done').onclick = function () { location.href = next; };
-      }).catch(function (e) { btn.disabled = false; err.textContent = e.message; inp.select(); });
+      }).catch(function (e) { btn.disabled = false; err.textContent = e.message; if (pwi && /password/i.test(e.message)) { pwi.value = ''; pwi.focus(); } else inp.select(); });
     }
-    btn.onclick = submit; inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
+    btn.onclick = submit; inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); }); if (pwi) pwi.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
   }).catch(function (e) {
     // Two-step login is already on, but this session was started without a code: the only way in is a fresh sign-in with the code
     if (/already on/i.test(e.message)) { app.innerHTML = '<h1>Two-Step Login</h1><p>Two-step login is already on for your account. To open the Back Office, log in again with your password and the code from your app.</p><button id="again">Log In Again</button>'; document.getElementById('again').onclick = function () { location.href = '/logout?next=' + encodeURIComponent('/login?next=' + encodeURIComponent(next)); }; return; }
