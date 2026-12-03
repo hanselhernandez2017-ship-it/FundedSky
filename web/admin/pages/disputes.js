@@ -232,6 +232,9 @@ function startBoard(root) {
     if (el.id === 'mnavsel') { const x = AREAS.find((y) => 'a:' + y.id === el.value); if (!x) return; S.view = lastTab[x.id] || x.tabs[0][0]; S.drawer = null; render(); const m = root.querySelector('.main'); if (m) m.scrollTop = 0; return; }
     if (APP.change && APP.change(el)) { render(); return; }
     const bd = el.dataset.bind; if (!bd) return;
+    // Refund Automatically Under decides refunds without a person: ask when the value is committed, from then to now; Cancel puts the old value back and saves nothing
+    if (bd === 'set.refUnder') { const was = +S.set.refUnder || 0; const n = Number(el.value); if (el.value === '' || !isFinite(n) || n < 0) { toast('Enter an amount of $0 or more.'); el.value = was; return; } if (n === was) { el.value = was; return; }
+      F.confirmChange('Refund Automatically Under', money(was), money(n), 'Confirm').then((y) => { if (!y) { el.value = was; render(); return; } S.set.refUnder = n; audit('Setting Changed', 'refUnder'); render(); }); return; }
     if (el.dataset.quiet) { setPath(bd, el.type === 'number' ? +el.value : el.value); return; }
     setPath(bd, el.type === 'number' ? +el.value : el.type === 'checkbox' ? el.checked : el.value); if (bd.startsWith('set.')) audit('Setting Changed', bd.slice(4)); render(); });
   root.addEventListener('mousemove', (ev) => { const w = ev.target.closest('.chw'); if (!w) return; const c = CHARTS[w.dataset.chart]; if (!c) return; const area = w.querySelector('.cha'); const rc = area.getBoundingClientRect();

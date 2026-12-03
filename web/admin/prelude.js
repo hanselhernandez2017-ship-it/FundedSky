@@ -251,8 +251,8 @@
   // Not on the list, so they still switch at once: display filters, staff notifications and support-desk preferences. Maintenance Mode asks in settings.js.
   F.ASK_SET = {
     users: ['mask', 'reason', 'docT'], affiliates: ['hold30', 'selfRef', 'autoApprove'], competitions: ['pubLb', 'hideName', 'showCtry', 'kycWin'],
-    compliance: ['holdNoForm', 'reaccept'], disputes: ['autoEv', 'autoRef', 'cbBlock', 'cbPause', 'cbEmail'], finance: ['receipts', 'hold48'],
-    platforms: ['proBlock', 'autoCreate', 'autoReset', 'closeInactive'], rewards: ['refOn'], risk: ['twoClose', 'twoReinstate'],
+    compliance: ['holdNoForm', 'reaccept'], disputes: ['autoEv', 'autoRef', 'cbBlock', 'cbPause', 'cbEmail'], finance: ['receipts', 'hold48', 'autoBatch'],
+    platforms: ['proBlock', 'autoCreate', 'autoReset', 'closeInactive', 'retrySetup', 'live*'], rewards: ['refOn'], risk: ['twoClose', 'twoReinstate', 'email'],
     support: ['email', 'chatDash', 'chatCheckout', 'discord', 'linkReview'], team: ['newDevice', 'ipOnly']
   };
   // Which staff roles may save a setting: the server sends its own list (STORE_ROLES) in the boot data, so this can never drift from it
@@ -277,7 +277,7 @@
     document.addEventListener('click', (ev) => { const el = ev.target.closest && ev.target.closest('[data-act="setT"],[data-act="docT"]'); if (!el || el.disabled) return;
       if (pass === el) { pass = null; return; }
       const board = location.pathname.replace(/\/+$/, '').split('/').pop().toLowerCase(); const doc = el.dataset.act === 'docT'; const k = doc ? 'docT' : el.dataset.k;
-      if (!(F.ASK_SET[board] || []).includes(k)) return;
+      if (!(F.ASK_SET[board] || []).some((x) => x === k || (x.slice(-1) === '*' && String(k).indexOf(x.slice(0, -1)) === 0))) return;
       ev.preventDefault(); ev.stopImmediatePropagation();
       const on = el.getAttribute('aria-checked') === 'true'; const h3 = el.closest('.card') && el.closest('.card').querySelector('.ch h3');
       const label = (!doc && h3 ? h3.textContent.trim() + ': ' : '') + String(el.getAttribute('aria-label') || k).replace(/^Accept /, '');

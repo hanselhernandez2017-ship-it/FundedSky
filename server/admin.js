@@ -83,7 +83,10 @@ const STORE_ROLES = [
   // linked-account marks and change requests: Support and Risk. Any other users.* key (users.datareq is kept by the server): admins.
   [/^users\.(docs|settings)$/, ['risk']], [/^users\.(kycmeta|linkok|tags|changes)$/, ['support', 'risk']],
   // emails.rules holds test mode and its test address, which can send every email somewhere else: admins only
-  [/^emails\.rules$/, []], [/^(emails|rewards|competitions)\./, ['support']], [/^analytics\./, ['support', 'risk', 'finance']], [/^health\./, ['support', 'risk', 'finance']]
+  // Email templates (emails.tpl, the custom emails and on/off state in emails.state, the footer in emails.brand) and referral rewards
+  // (rewards.settings: Refer a Friend switch, friend offer and credits) and certificate templates (rewards.templates): admins only.
+  // Support still keeps the suppression list, held-campaign notes and certificate revokes (emails.supp, emails.campheld, rewards.revoked).
+  [/^emails\.(rules|tpl|state|brand)$/, []], [/^rewards\.(settings|templates)$/, []], [/^(emails|rewards|competitions)\./, ['support']], [/^analytics\./, ['support', 'risk', 'finance']], [/^health\./, ['support', 'risk', 'finance']]
 ];
 // Settings-type keys: a save records which fields changed, from and to (non-secret values only), for the Audit Log
 const SETTING_KEY = /\.(settings|security|rules|amlrules|holds)$/;

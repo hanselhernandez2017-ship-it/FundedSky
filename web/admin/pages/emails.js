@@ -78,6 +78,8 @@ function startEmails(root) {
   const FLOWS = EMD.defs.FLOWS.map((f) => ({ ...f, lanes: f.lanes.map((l) => l.slice()), paused: !!ST.paused[f.id] }));
   Object.entries(ST.customFlow).forEach(([k, at]) => { const f = FLOWS.find((x) => x.id === at.flow); if (f && E[k]) (f.lanes[at.lane] || f.lanes[0]).push('E:' + k); });
   const saveState = () => { const on = {}; Object.values(E).forEach((e) => { if (!e.req && !e.on) on[e.id] = false; }); const paused = {}; FLOWS.forEach((f) => { if (f.paused) paused[f.id] = true; }); const custom = {}; const customFlow = {}; Object.values(E).filter((e) => e.custom).forEach((e) => { custom[e.id] = { n: e.n, w: e.w, fr: e.fr, s: e.s, p: e.p, e: e.e, h: e.h, a: e.a, b: e.b, cta: e.cta, n2: e.n2, mk: e.mk, draft: e.draft }; const f = FLOWS.find((x) => x.lanes.some((l) => l.includes('E:' + e.id))); if (f) customFlow[e.id] = { flow: f.id, lane: f.lanes.findIndex((l) => l.includes('E:' + e.id)) }; }); const hist = {}; Object.values(E).forEach((e) => { if (e.hist && e.hist.length) hist[e.id] = e.hist.slice(0, 20); }); return F.put('emails.state', { on, paused, custom, customFlow, hist }).catch((x) => toast(x.message)); };
+  // Templates, the footer and which emails send are changed by admins only (STORE_ROLES: emails.tpl, emails.state, emails.brand)
+  const CAN_TPL = F.canStore('emails.tpl'); const TPL_NOTE = 'Only admins can change email templates.';
   const EDITF = ['n', 'w', 'fr', 'mk', 's', 'p', 'e', 'h', 'a', 'b', 'cta', 'n2'];
   // logs from the outbox
   const STMAP = { queued: 'Queued', sent: 'Sent', delivered: 'Delivered', opened: 'Opened', clicked: 'Clicked', bounced: 'Bounced', complaint: 'Complaint', failed: 'Failed', suppressed: 'Suppressed', logged: 'Not Sent', test: 'Test Mode' };
@@ -174,8 +176,8 @@ function startEmails(root) {
   }
   function vFlow() {
     const f = FLOWS.find((x) => x.id === S.flow); const st = flowStats(f); const opt = emailsIn(f).filter((e) => !e.req).length;
-    const lanes = f.lanes.map((l, li) => `<div class="lane">${l.map((s, i) => node(s, f, li, i === l.length - 1)).join('<div class="cn"></div>')}<div class="cn"></div><div class="nd end"><span>Flow Ends</span><button class="lnk" data-act="addEmail" data-id="${f.id}" data-i="${li}">+ Add Email</button></div></div>`).join('');
-    return `<div class="fh"><div class="fht"><h1>${esc(f.name)}</h1><p>${esc(f.desc)}</p></div><div class="fhr"><div class="ms"><span>Sent</span><b>${num(st.sent)}</b></div><div class="ms"><span>Opened</span><b>${pct(st.open, st.sent)}</b></div><div class="ms"><span>Clicked</span><b>${pct(st.click, st.sent)}</b></div>${opt ? `<label class="wf">Whole Flow<button class="sw ${f.paused ? '' : 'on'}" data-act="flowOn" data-id="${f.id}" role="switch" aria-checked="${!f.paused}" aria-label="Whole flow on or off"></button></label>` : '<span class="b plain lock" title="Every email here is required">Always On</span>'}</div></div>
+    const lanes = f.lanes.map((l, li) => `<div class="lane">${l.map((s, i) => node(s, f, li, i === l.length - 1)).join('<div class="cn"></div>')}<div class="cn"></div><div class="nd end"><span>Flow Ends</span>${CAN_TPL ? `<button class="lnk" data-act="addEmail" data-id="${f.id}" data-i="${li}">+ Add Email</button>` : ''}</div></div>`).join('');
+    return `<div class="fh"><div class="fht"><h1>${esc(f.name)}</h1><p>${esc(f.desc)}</p></div><div class="fhr"><div class="ms"><span>Sent</span><b>${num(st.sent)}</b></div><div class="ms"><span>Opened</span><b>${pct(st.open, st.sent)}</b></div><div class="ms"><span>Clicked</span><b>${pct(st.click, st.sent)}</b></div>${opt ? (CAN_TPL ? `<label class="wf">Whole Flow<button class="sw ${f.paused ? '' : 'on'}" data-act="flowOn" data-id="${f.id}" role="switch" aria-checked="${!f.paused}" aria-label="Whole flow on or off"></button></label>` : `<span class="b ${f.paused ? 'ended' : 'live'}" data-ro="1" title="${TPL_NOTE}">${f.paused ? 'Flow Paused' : 'Flow On'}</span>`) : '<span class="b plain lock" title="Every email here is required">Always On</span>'}</div></div>
       ${f.paused ? '<div class="fbar">This flow is paused. Always-on emails in it still send.</div>' : ''}
       <div class="cv"><div class="lanes ${f.lanes.length === 1 ? 'one' : ''}">${lanes}</div></div>`;
   }
@@ -187,7 +189,7 @@ function startEmails(root) {
     const e = cur(); if (!e) return '';
     const tabs = [['preview', 'Preview'], ['numbers', 'Numbers'], ['who', 'Who Got It'], ['edit', 'Edit']];
     const body = { preview: tPreview, numbers: tNumbers, who: tWho, edit: tEdit }[S.tab](e);
-    return `<div class="ep-h"><div class="ep-t"><div class="ep-tt"><h2>${esc(e.n)}</h2><p>${esc(e.w)}</p></div>${e.req ? '<span class="b plain lock" title="Required: this email always sends">Always On</span>' : `<button class="sw ${e.on ? 'on' : ''}" data-act="emOn" data-id="${e.id}" role="switch" aria-checked="${e.on}" aria-label="Email on or off"></button>`}<button class="ic epx" data-act="closePanel" aria-label="Close">✕</button></div>
+    return `<div class="ep-h"><div class="ep-t"><div class="ep-tt"><h2>${esc(e.n)}</h2><p>${esc(e.w)}</p></div>${e.req ? '<span class="b plain lock" title="Required: this email always sends">Always On</span>' : (CAN_TPL ? `<button class="sw ${e.on ? 'on' : ''}" data-act="emOn" data-id="${e.id}" role="switch" aria-checked="${e.on}" aria-label="Email on or off"></button>` : `<span class="b ${e.on ? 'live' : 'ended'}" data-ro="1" title="${TPL_NOTE}">${e.on ? 'On' : 'Off'}</span>`)}<button class="ic epx" data-act="closePanel" aria-label="Close">✕</button></div>
       <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-k="${k}" role="tab" aria-selected="${S.tab === k}">${l}${k === 'edit' && S.edit && S.edit.id === e.id ? '<i class="udot"></i>' : ''}</button>`).join('')}</div></div>
       <div class="ep-b">${body}</div>`;
   }
@@ -225,7 +227,8 @@ function startEmails(root) {
   function tEdit(e) {
     const d = draftOf(e); const ed = !!(S.edit && S.edit.id === e.id);
     const fld = (k, l, ph, ta) => `<div class="fl"><label>${l}</label>${ta ? `<textarea data-live="ef.${k}" data-key="ef${k}" placeholder="${esc(ph || '')}">${esc([].concat(d[k] || []).join('\n\n'))}</textarea>` : `<input value="${esc(d[k] || '')}" data-live="ef.${k}" data-key="ef${k}" placeholder="${esc(ph || '')}">`}</div>`;
-    return `<div class="fg">
+    const RO = (h) => (CAN_TPL ? h : `<p class="hint" data-ronote="1" style="margin:0 0 4px">${TPL_NOTE}</p>` + h.replace(/<(input|textarea|select) /g, '<$1 disabled ').replace(/(data-act="efType"[^>]*?)>/g, '$1 disabled>'));
+    return RO(`<div class="fg">
       <div class="fg2"><div class="fl"><label>From</label><select data-bind="ef.fr">${Object.entries(SENDERS).map(([k, [n, a]]) => `<option value="${k}" ${d.fr === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div><div class="fl"><label>Type</label><div class="seg">${[['tx', 'Account Email'], ['mk', 'Marketing']].map(([k, l]) => `<button class="${(d.mk ? 'mk' : 'tx') === k ? 'on' : ''}" data-act="efType" data-k="${k}" ${e.req ? 'disabled' : ''}>${l}</button>`).join('')}</div></div></div>
       ${fld('w', 'When It Sends', 'Describe the trigger')}
       ${fld('s', 'Subject')}${fld('p', 'Preview Text', 'Shown next to the subject in the inbox')}
@@ -235,10 +238,10 @@ function startEmails(root) {
       ${fld('n2', 'Small Print', 'Optional')}
       ${d.r || d.st || d.c || d.pg || d.al ? `<div class="hint">This email also has ${[d.r && 'a details table', d.st && 'numbered steps', d.c && 'a one-time code', d.pg && 'a progress bar', d.al && 'a warning box'].filter(Boolean).join(', ')}, filled in automatically for each trader.</div>` : ''}
       <div class="fl"><label>Merge Fields</label><div class="chips">${MERGE.map(([t, l]) => `<button class="chip" data-act="copyMerge" data-k="${t}" title="${l}">${t}</button>`).join('')}</div><span class="hint">Click to copy, then paste into any field above.</span></div>
-      <div class="edact"><button class="pill pri" data-act="saveEdit" ${ed ? '' : 'disabled'}>Save Changes</button><button class="pill" data-act="discardEdit" ${ed ? '' : 'disabled'}>Discard</button>${e.custom ? '<button class="pill dng" data-act="delEmail">Delete Email</button>' : ''}<span class="hint" style="margin-left:auto">${ed ? 'Unsaved changes' : 'Version ' + e.v}</span></div>
+      <div class="edact">${CAN_TPL ? `<button class="pill pri" data-act="saveEdit" ${ed ? '' : 'disabled'}>Save Changes</button><button class="pill" data-act="discardEdit" ${ed ? '' : 'disabled'}>Discard</button>${e.custom ? '<button class="pill dng" data-act="delEmail">Delete Email</button>' : ''}` : ''}<span class="hint" style="margin-left:auto">${ed ? 'Unsaved changes' : 'Version ' + e.v}</span></div>
       <div class="sec"><h4>Live Preview</h4>${inbox(d)}<div class="pvw desktop">${emailHtml(d, 'desktop')}</div></div>
       <div class="card m0"><div class="ch"><h3>Version History</h3></div><table class="t"><tbody>${[...e.hist, { v: 1, who: e.custom ? (e.by || ME) : 'FundedSky', when: e.custom ? (e.at ? F.md(e.at) : '') : 'At launch', text: e.custom ? 'Created' : 'Wording at launch' }].slice(0, 6).map((h) => `<tr><td class="nw mono">v${h.v}</td><td>${esc(h.text)}<div class="hint">${esc(h.who)} · ${esc(h.when)}</div></td></tr>`).join('')}</tbody></table></div>
-    </div>`;
+    </div>`);
   }
 
   // ---------- Send to Traders: an announcement (outage, holiday hours, platform change) to an audience ----------
@@ -312,16 +315,16 @@ function startEmails(root) {
       <div class="card" style="margin-top:14px"><div class="ch"><h3>Test Mode</h3><span class="lab">${R.test ? 'On: No Trader Gets Anything' : 'Off'}</span><div class="r"><button class="sw ${R.test ? 'on' : ''}" data-act="rule" data-k="test" role="switch" aria-checked="${R.test}" aria-label="Test mode"></button></div></div><div class="cb fg"><div class="fl"><label>Send Everything To</label><input value="${esc(R.testTo)}" data-bind="rules.testTo"></div><span class="hint">Every email, account emails included, goes to this inbox instead of the trader. Use it on staging, never in production.</span></div></div>`;
   }
   function vBrand() {
-    const B = S.brand;
-    return `<div class="ph"><div><h1>Brand and Footer</h1><p>The header and footer every email shares. Changes apply to all ${Object.keys(E).length} emails. Logo and colors come from ${XL('Settings', 'brand', 'Settings')}.</p></div></div>
-      <div class="two wl"><div class="card m0"><div class="ch"><h3>Footer</h3></div><div class="cb fg">
+    const B = S.brand; const RO = (h) => (CAN_TPL ? h : h.replace(/<(input|textarea) /g, '<$1 disabled '));
+    return RO(`<div class="ph"><div><h1>Brand and Footer</h1><p>The header and footer every email shares. Changes apply to all ${Object.keys(E).length} emails. Logo and colors come from ${XL('Settings', 'brand', 'Settings')}.</p></div></div>
+      <div class="two wl"><div class="card m0"><div class="ch"><h3>Footer</h3></div><div class="cb fg">${CAN_TPL ? '' : `<p class="hint" data-ronote="1" style="margin:0">${TPL_NOTE}</p>`}
         <div class="fl"><label>Company Address</label><input value="${esc(B.address)}" data-live="brand.address" data-key="baddr"><span class="hint">Required by anti-spam laws in most countries.</span></div>
         <div class="fl"><label>Support Email</label><input value="${esc(B.support)}" data-live="brand.support" data-key="bsup"></div>
         <div class="fl"><label>Legal Line</label><textarea data-live="brand.legal" data-key="blegal">${esc(B.legal)}</textarea></div>
         <div class="fg2"><div class="fl"><label>X</label><input value="${esc(B.x)}" data-live="brand.x" data-key="bx"></div><div class="fl"><label>Discord</label><input value="${esc(B.discord)}" data-live="brand.discord" data-key="bd"></div></div>
         <div class="fl"><label>Header</label><div class="brandrow"><span class="em-logo">fundedsky<i>futures</i></span><span class="hint">Logo and sky accent come from the FundedSky design system.</span></div></div>
       </div></div>
-      <div class="card m0"><div class="ch"><h3>Preview</h3><span class="lab">Welcome to FundedSky</span></div><div class="cb"><div class="pvw desktop">${emailHtml(E.welcome, 'desktop')}</div></div></div></div>`;
+      <div class="card m0"><div class="ch"><h3>Preview</h3><span class="lab">Welcome to FundedSky</span></div><div class="cb"><div class="pvw desktop">${emailHtml(E.welcome, 'desktop')}</div></div></div></div>`);
   }
   // ---------- Email List: the home page popup's members and its welcome offer (server/maillist.js) ----------
   const ML = { f: 'all', q: '', sum: null, set: null, busy: false, err: '' };
@@ -530,8 +533,8 @@ function startEmails(root) {
       case 'pick': { const f = flowOf(id); S.view = 'flow'; if (S.flow !== f.id) S.open = {}; S.flow = f.id; S.open[f.id] = true; S.sel = id; S.panel = true; S.who.row = -1; if (S.edit && S.edit.id !== id) S.edit = null; if (S.tab === 'edit' && !E[id].custom) S.tab = S.tab; break; }
       case 'closePanel': S.panel = false; break;
       case 'tab': S.tab = k; S.epTop = true; break;
-      case 'emOn': { const x = E[id]; x.on = !x.on; if (x.draft && x.on) x.draft = false; saveState(); toast(`${x.n} ${x.on ? 'turned on' : 'turned off'}`); return; }
-      case 'flowOn': { const f = FLOWS.find((x) => x.id === id); f.paused = !f.paused; saveState(); toast(f.paused ? `${f.name} paused. Always-on emails still send.` : `${f.name} is on.`); return; }
+      case 'emOn': if (!CAN_TPL) return; { const x = E[id]; x.on = !x.on; if (x.draft && x.on) x.draft = false; saveState(); toast(`${x.n} ${x.on ? 'turned on' : 'turned off'}`); return; }
+      case 'flowOn': if (!CAN_TPL) return; { const f = FLOWS.find((x) => x.id === id); f.paused = !f.paused; saveState(); toast(f.paused ? `${f.name} paused. Always-on emails still send.` : `${f.name} is on.`); return; }
       case 'dev': S.dev = k; break;
       case 'announce': annSend(e); return;
       case 'test': { const d = S.edit && S.edit.id === e.id ? S.edit.f : null; F.api('/emails/test', { key: e.id, draft: d ? Object.fromEntries(EDITF.map((k2) => [k2, d[k2]])) : null }).then((r2) => toast(`Test of "${e.n}" sent to ${r2.to}`)).catch((x) => toast(x.message)); return; }
@@ -540,15 +543,15 @@ function startEmails(root) {
       case 'range': S.range = +k; break;
       case 'whoF': S.who.f = k; S.who.row = -1; break;
       case 'whoRow': S.who.row = S.who.row === i ? -1 : i; break;
-      case 'efType': if (e.req) return; startEdit(e).mk = k === 'mk' ? 1 : 0; break;
+      case 'efType': if (e.req || !CAN_TPL) return; startEdit(e).mk = k === 'mk' ? 1 : 0; break;
       case 'copyMerge': try { navigator.clipboard.writeText(k); } catch (x) { /* clipboard blocked */ } toast(`Copied ${k}`); return;
-      case 'saveEdit': { if (!S.edit) return; const f = S.edit.f; const keep = { id: e.id, sent: e.sent, open: e.open, click: e.click, bounce: e.bounce, unsub: e.unsub, on: e.on, hist: e.hist, custom: e.custom, draft: e.draft, req: e.req };
+      case 'saveEdit': if (!CAN_TPL) return; { if (!S.edit) return; const f = S.edit.f; const keep = { id: e.id, sent: e.sent, open: e.open, click: e.click, bounce: e.bounce, unsub: e.unsub, on: e.on, hist: e.hist, custom: e.custom, draft: e.draft, req: e.req };
         Object.assign(e, f, keep); e.v += 1; e.hist.unshift({ v: e.v, who: ME, when: F.md(new Date()), text: 'Edited wording' }); S.edit = null;
         const T2 = Object.assign({}, F.st('emails.tpl', {})); const base = EMD.defs.E[e.id]; if (base) { const o = {}; EDITF.forEach((k2) => { if (JSON.stringify(e[k2]) !== JSON.stringify(base[k2])) o[k2] = e[k2]; }); if (Object.keys(o).length) T2[e.id] = o; else delete T2[e.id]; }
         F.put('emails.tpl', T2).then(() => saveState()).then(() => toast(`Saved. Version ${e.v} sends from now on.`)).catch((x) => toast(x.message)); render(); return; }
       case 'discardEdit': S.edit = null; break;
-      case 'delEmail': { const f = flowOf(e.id); f.lanes.forEach((l) => { const j = l.indexOf('E:' + e.id); if (j >= 0) l.splice(j, 1); }); delete E[e.id]; S.sel = (emailsIn(f)[0] || {}).id; S.edit = null; S.tab = 'preview'; saveState(); toast('Email deleted'); return; }
-      case 'addEmail': { const f = FLOWS.find((x) => x.id === id); const nid = uid('custom'); E[nid] = { id: nid, n: 'New Email', w: 'Set when this sends', fr: 'hello', s: 'A note from FundedSky', p: 'Write a short preview line.', e: 'FundedSky', h: 'Write your headline,', a: '{first_name}.', b: ['Write the message here.'], cta: '', sent: 0, open: 0, click: 0, bounce: 0, unsub: 0, on: false, draft: true, custom: true, v: 1, hist: [], by: ME, at: new Date().toISOString() }; f.lanes[i].push('E:' + nid); saveState(); S.sel = nid; S.tab = 'edit'; S.panel = true; startEdit(E[nid]); toast('New email added as a draft. It stays off until you turn it on.'); return; }
+      case 'delEmail': if (!CAN_TPL) return; { const f = flowOf(e.id); f.lanes.forEach((l) => { const j = l.indexOf('E:' + e.id); if (j >= 0) l.splice(j, 1); }); delete E[e.id]; S.sel = (emailsIn(f)[0] || {}).id; S.edit = null; S.tab = 'preview'; saveState(); toast('Email deleted'); return; }
+      case 'addEmail': if (!CAN_TPL) return; { const f = FLOWS.find((x) => x.id === id); const nid = uid('custom'); E[nid] = { id: nid, n: 'New Email', w: 'Set when this sends', fr: 'hello', s: 'A note from FundedSky', p: 'Write a short preview line.', e: 'FundedSky', h: 'Write your headline,', a: '{first_name}.', b: ['Write the message here.'], cta: '', sent: 0, open: 0, click: 0, bounce: 0, unsub: 0, on: false, draft: true, custom: true, v: 1, hist: [], by: ME, at: new Date().toISOString() }; f.lanes[i].push('E:' + nid); saveState(); S.sel = nid; S.tab = 'edit'; S.panel = true; startEdit(E[nid]); toast('New email added as a draft. It stays off until you turn it on.'); return; }
       case 'logF': S.logs.status = S.logs.status === k ? 'all' : k; break;
       case 'logRow': S.logs.row = id; break;
       case 'closeLog': S.logs.row = null; break;
