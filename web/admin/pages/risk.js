@@ -403,7 +403,7 @@ function startRisk(root) {
         resets: sold ? resets.length / sold : 0, resetP: resets.length ? F.sum(resets.map((o) => o.total)) / resets.length : Math.round(z.price * (BO.catalog.resetPct || 50) / 100), addon: sold ? addonRev / sold : 0, act: z.activation || 0 }; }) })); };
   let PLANS = buildPlans(90);
   const COST = Object.assign({ proc: 4.2, procFix: 0.3, platEval: 0, platFunded: 0, data: 0, kyc: 1.9, affShare: 0, affRate: 10, cbFee: 15 }, F.st('risk.costs', {}));
-  setInterval(() => { const cur = JSON.stringify(COST); if (cur !== COST._last) { if (COST._last) F.put('risk.costs', JSON.parse(cur)).catch(() => {}); Object.defineProperty(COST, '_last', { value: cur, writable: true, enumerable: false }); } }, 1000);
+  setInterval(() => { const cur = JSON.stringify(COST); if (cur !== COST._last) { if (COST._last) F.put('risk.costs', JSON.parse(cur)).catch((e) => { F.notice('Cost assumptions not saved: ' + e.message + ' Your change will be undone when the page reloads.', ['Reload', () => location.reload()]); }); Object.defineProperty(COST, '_last', { value: cur, writable: true, enumerable: false }); } }, 1000);
   const COST_LABELS = { proc: ['Card Processing (%)', 'Of every payment'], procFix: ['Card Processing per Payment ($)', 'Fixed part of each charge'], platEval: ['Platform Fee per Evaluation ($)', 'Simulator seat for the evaluation'], platFunded: ['Platform Fee per Funded Account ($)', 'Per funded account, for its lifetime'], data: ['Market Data per Account ($)', 'Exchange data passed through'], kyc: ['Identity Check per Trader ($)', 'Charged per check'], affShare: ['Sales Through Affiliates (%)', 'Share of evaluation revenue'], affRate: ['Affiliate Commission (%)', 'Paid on the amount after discounts'], cbFee: ['Chargeback Fee ($)', 'Charged by the processor per dispute'] };
 
   // Price Lab: put a draft price into the Checkout Catalog's draft, where it needs approval before it goes live
@@ -871,8 +871,8 @@ function startRisk(root) {
       case 'blockAdd': { const v = noteVal('#bkv'); if (!v) { toast('Enter what to block.'); return; } const kk = root.querySelector('#bkk').value; const ty = Object.entries(BK).find(([, l]) => l === kk); LV(F.api('/list/blocklist', { value: BL.concat([{ type: ty ? ty[0] : String(kk).toLowerCase(), value: v, why: noteVal('#bkw') || 'Added by hand', by: ME, at: new Date().toISOString() }]) }, 'PUT'), 'Blocked'); return; }
       case 'blockDel': { const b2 = BLOCKS[+el.dataset.i]; if (!b2) return; LV(F.api('/list/blocklist', { value: BL.filter((x) => x !== b2.raw) }, 'PUT'), 'Removed from the Blocklist'); return; }
       case 'exportAudit': { const rows = [['When', 'Who', 'What', 'Detail']].concat(AUDIT); window.FSG.csvDl('risk-audit.csv', rows); return; }
-      case 'setT': S.set[k] = !S.set[k]; F.put('risk.settings', S.set).catch(() => {}); audit(ME, 'Setting changed', k); break;
-      case 'setV': S.set[k] = el.dataset.v; F.put('risk.settings', S.set).catch(() => {}); audit(ME, 'Setting changed', `${k} · ${el.dataset.v}`); break;
+      case 'setT': S.set[k] = !S.set[k]; F.put('risk.settings', S.set).catch((e) => { F.notice('Not saved: ' + e.message + ' Your change will be undone when the page reloads.', ['Reload', () => location.reload()]); }); audit(ME, 'Setting changed', k); break;
+      case 'setV': S.set[k] = el.dataset.v; F.put('risk.settings', S.set).catch((e) => { F.notice('Not saved: ' + e.message + ' Your change will be undone when the page reloads.', ['Reload', () => location.reload()]); }); audit(ME, 'Setting changed', `${k} · ${el.dataset.v}`); break;
       default: { const r = extClick(a, el) || PI.click(a, el); if (!r) return; if (r === 'noRender') { render(); return; } }
     }
     render();
@@ -886,7 +886,7 @@ function startRisk(root) {
     const b = el.dataset.bind; if (!b) return;
     if (b === 'acs') S.acs = el.value; else if (b === 'alt') S.alt = el.value;
     else if (b.startsWith('det.')) { const d = DETECTORS.find((z) => z.id === el.dataset.id); d[b.slice(4)] = el.value; audit(ME, 'Detection rule changed', `${d.n} · ${b.slice(4) === 'sev' ? 'severity ' + SEV[el.value][0] : ACTS[el.value]}`); F.put('risk.detectors', Object.fromEntries(DETECTORS.map((x) => [x.id, { on: x.on, sev: x.sev, act: x.act, th: x.th.map((t) => t[1]) }]))).then(() => toast('Saved and logged')).catch((e) => toast(e.message)); return; }
-    else if (b.startsWith('set.')) { const k = b.slice(4); S.set[k] = el.type === 'number' ? +el.value : el.value; F.put('risk.settings', S.set).catch(() => {}); audit(ME, 'Setting changed', k); }
+    else if (b.startsWith('set.')) { const k = b.slice(4); S.set[k] = el.type === 'number' ? +el.value : el.value; F.put('risk.settings', S.set).catch((e) => { F.notice('Not saved: ' + e.message + ' Your change will be undone when the page reloads.', ['Reload', () => location.reload()]); }); audit(ME, 'Setting changed', k); }
     render();
   });
   document.addEventListener('keydown', (ev) => { if (!root.isConnected) return; if (ev.key === 'Escape' && (S.drawer || S.gq)) { S.drawer = null; S.gq = ''; render(); } });
