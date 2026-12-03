@@ -100,7 +100,7 @@ function apply(req, res, html) {
       '<meta name="twitter:card" content="summary_large_image">', `<meta name="twitter:title" content="${esc(m.title)}">`, `<meta name="twitter:description" content="${esc(m.desc)}">`, `<meta name="twitter:image" content="${esc(img)}">`,
       jsonLd(req, p, m, L && L.ld));
   }
-  if (!/apple-touch-icon/.test(out)) tags.push('<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=2">');
+  if (!/apple-touch-icon/.test(out)) tags.push('<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=3">');
   return out.replace(/<head([^>]*)>/i, (h) => h + tags.join(''));
 }
 
