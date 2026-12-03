@@ -36,7 +36,10 @@ Back Office, Trader Dashboard and most Sign In and Checkout boards load shared f
 - **How the canvas loads files:** it fetches each board's `<head>` files itself and hands them over as `blob:` URLs. The board's own
   address is not the project folder, so a file a board loads LATER (by script) must be resolved against
   `new URL('project/', window.parent.document.baseURI)`, never `./`. `support.js` has no address at all (it's the board's first script).
-- No nested `<iframe>` boards: they don't render on the canvas. Sign In and Checkout therefore stay as separate boards.
+- Sign In and Checkout are 4 working boards each too (`SignInApp*`, `CheckoutApp*`): each screen is drawn into the board by the canvas runtime,
+  with a Screens strip on top. No nested `<iframe>` boards: they don't render on the canvas.
+- A board must list in its template (e.g. a hidden `sc-if`) every component its screens import (SizeBadge, PackCover, Certificate),
+  or the canvas won't hand them over.
 - Check how boards look in the real viewer with the artifact-emulator skill (`/home/claude/canvas/look.sh <page id>` in this session).
 
 ## Publishing
