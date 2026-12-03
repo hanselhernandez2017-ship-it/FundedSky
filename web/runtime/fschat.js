@@ -29,7 +29,16 @@
   var ICON = '<svg width="28" height="28" viewBox="2 3 28 28" aria-hidden="true"><path fill="currentColor" d="M9 5h14a5 5 0 0 1 5 5v16.6c0 .9-1 1.4-1.7.8L22.6 24H9a5 5 0 0 1-5-5V10a5 5 0 0 1 5-5z"/><path d="M10.5 17.6c1.4 1.3 3.3 2 5.5 2s4.1-.7 5.5-2" stroke="var(--fsb)" stroke-width="1.9" stroke-linecap="round" fill="none"/></svg>';
 
   var CHEV = '<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M7 11l7 7 7-7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>';
-  var lastPad = -1;
+  var lastPad = -1, lastTheme = '';
+  // the site's current theme on every surface: <html data-theme> (website, checkout, dashboard) or <html class="lt"> (policy pages); none means dark
+  function siteTheme() { var h = document.documentElement, t = h.getAttribute('data-theme'); if (t === 'light' || t === 'dark') return t; return h.classList.contains('lt') ? 'light' : 'dark'; }
+  // keep our own button (it reads html[data-theme]) and the Messenger's theme_mode in step with the site
+  function syncTheme() {
+    var t = siteTheme(), h = document.documentElement;
+    if (h.getAttribute('data-theme') !== t) h.setAttribute('data-theme', t);
+    if (t === lastTheme) return; lastTheme = t;
+    if (booted && typeof window.Intercom === 'function') { try { window.Intercom('update', { theme_mode: t }); } catch (e) { /* not ready */ } }
+  }
   // Intercom's own cookies for this workspace (intercom-session-<app id>, intercom-device-id-<app id>), on this host and every parent domain
   function clearCookies(appId) {
     var names = ['intercom-session-' + appId, 'intercom-id-' + appId, 'intercom-device-id-' + appId];
@@ -101,7 +110,8 @@
     if (getMark() && getMark() !== who) clearCookies(C.appId);
     setMark(who);
     var ic = function () { ic.c(arguments); }; ic.q = []; ic.c = function (a) { ic.q.push(a); }; window.Intercom = ic;
-    var s = { api_base: C.apiBase, app_id: C.appId, hide_default_launcher: true };
+    var s = { api_base: C.apiBase, app_id: C.appId, hide_default_launcher: true, theme_mode: siteTheme() };
+    lastTheme = s.theme_mode;
     var bt = btn ? parseInt(btn.style.bottom, 10) : 20, pp = pads(bt || 20, window.innerWidth <= 600); lastPad = pp.vertical_padding; s.vertical_padding = pp.vertical_padding; s.horizontal_padding = pp.horizontal_padding;
     if (tok) s.intercom_user_jwt = tok;
     window.Intercom('boot', s);
@@ -138,6 +148,7 @@
       // signed out (for example through a /logout link): an identity left from before is cleared before anyone opens the chat
       if (!C.signedIn && getMark()) { clearCookies(C.appId); setMark(''); }
       if (btn) return true;
+      syncTheme();
       if (!document.getElementById('fschat-css')) { var st = document.createElement('style'); st.id = 'fschat-css'; st.textContent = css; document.head.appendChild(st); }
       btn = document.createElement('button'); btn.type = 'button'; btn.className = 'fschat'; btn.setAttribute('aria-label', 'Chat With Us'); btn.setAttribute('aria-busy', 'false');
       btn.innerHTML = '<span class="fsc-i fsc-c">' + ICON + '</span><span class="fsc-i fsc-x">' + CHEV + '</span><b aria-hidden="true"></b>';
@@ -145,6 +156,7 @@
       document.body.appendChild(btn);
       window.addEventListener('scroll', soon, { passive: true }); window.addEventListener('resize', soon);
       setInterval(place, 1000); place();
+      if (window.MutationObserver) new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
       if (window.MutationObserver) new MutationObserver(function (ms) { for (var i = 0; i < ms.length; i++) { var t = ms[i].target; if (t !== btn && t !== note && !(btn && btn.contains(t))) { soon(); return; } } }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'aria-expanded', 'aria-hidden'] });
       return true;
     },
@@ -155,6 +167,7 @@
     // hold the button hidden for a reason (any string) and release it; it is hidden while at least one reason is held
     hide: function (why) { holds[why || 'x'] = true; place(); },
     show: function (why) { delete holds[why || 'x']; place(); },
+    siteTheme: siteTheme,
     isOpen: function () { return shown; },
     failed: function () { return failed; },
     // on log out: end the Intercom session (and its cookies) so the next person on this browser starts fresh

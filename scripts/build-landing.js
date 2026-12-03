@@ -26,7 +26,7 @@ var AFF_TIERS = LP.AFF_TIERS || [];
 if (window.DCR && window.FSCERT) window.DCR.COMP.Certificate = function (p) { return window.FSCERT.render({ kind: p.kind || 'payout', tone: p.tone || '', what: p.what, amount: p.amount, size: p.size, name: 'Alex Rivera', first: 'Alex', date: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), id: 'CF-SAMPLE' }, 'lp-' + (p.kind || 'payout')); };
 ${secs.map((s) => s.js).join('\n')}
 function lpPromoClosed() { return !!PROMO && !!window.fsCookieGet && fsCookieGet('fs_promo_x') === PROMO.code; }
-function lpTheme0() { try { const c = window.fsCookieGet && fsCookieGet('fs_theme'); if (c === 'light' || c === 'dark') return c; } catch (e) { /* no cookie */ } if (LP.theme) return LP.theme; try { return localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) { return 'dark'; } }
+function lpTheme0() { try { const c = window.fsCookieGet && fsCookieGet('fs_theme'); if (c === 'light' || c === 'dark') return c; } catch (e) { /* no cookie */ } if (LP.theme) return LP.theme; try { return localStorage.getItem('fs_theme') || 'dark'; } catch (e) { return 'dark'; } }
 function lpSaveTheme(t) {
   document.documentElement.dataset.theme = t;
   try { localStorage.setItem('fs_theme', t); } catch (e) { /* private mode */ }

@@ -35,12 +35,12 @@ const out = (f, s) => { if (/\.html$/.test(f)) s = s.replace(/((?:src|href)="\/s
   const js = ['viz.js', 'tr_data.js', 'tr_app.js', 'tr_art.js', 'tr_viz.js', 'tr_pages1.js', 'tr_edu.js', 'tr_pages2.js', 'tr_pages4.js', 'tr_pages5.js', 'tr_pages6.js', 'tr_pages3.js'].map(rd).join('\n');
   const html = `${HEAD('FundedSky', `<style>html,body{margin:0;background:#08080A}html[data-theme=light],html[data-theme=light] body{background:#F6F5F3}${css}
 .fsload{position:fixed;inset:0;display:grid;place-items:center;font:500 14px 'Mona Sans',system-ui;color:#9C9693}html[data-theme=light] .fsload{color:#5E636C}</style>${CERT_FONT}
-<script>(function(){var t='dark';try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')}catch(e){}document.documentElement.dataset.theme=t;try{if(localStorage.getItem('fs_sb')==='c')document.documentElement.dataset.sb='c'}catch(e){}})();</script>`)}
+<script>(function(){var t='dark';try{t=fsCookieGet('fs_theme')||localStorage.getItem('fs_theme')||'dark'}catch(e){}document.documentElement.dataset.theme=t;try{if(localStorage.getItem('fs_sb')!=='e')document.documentElement.dataset.sb='c'}catch(e){document.documentElement.dataset.sb='c'}})();</script>`)}
 <body><div class="fsbo" id="fsbo"></div><div class="fsload" id="fsload">Loading your dashboard…</div>
 <script src="/static/fschat.js"></script><script src="/static/pay.js"></script><script src="/static/morphdom.js"></script><script src="/static/packart.js"></script><script src="/static/cert.js"></script><script src="/static/sizeart.js"></script><script src="/static/share.js"></script><script src="/static/wa.js" defer></script>
 <script>
 (function () {
-  var t = 'dark'; try { t = fsCookieGet('fs_theme') || localStorage.getItem('fs_theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); } catch (e) {}
+  var t = 'dark'; try { t = fsCookieGet('fs_theme') || localStorage.getItem('fs_theme') || 'dark'; } catch (e) {}
   document.documentElement.dataset.theme = t; fsCookie('fs_theme', t);
 })();
 function startTrader(root) {
@@ -82,7 +82,7 @@ const { lighten } = require('./lighten');
 const { SELECT_CSS } = require('./select-css');
 // The checkout comes in a light and a dark file; the server picks one from the fs_theme cookie. If the file on screen is not the
 // theme the visitor chose (an older copy from the browser's cache, or no cookie yet), save the choice and reload once.
-const THEME_JS = (want) => `<script>(function(){var c=fsCookieGet('fs_theme'),t='dark';try{t=c||localStorage.getItem('fs_theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark')}catch(e){}document.documentElement.dataset.theme='${want}';if(c!==t)fsCookie('fs_theme',t);var k='fs_th_r';try{if(t!=='${want}'){if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,'1');location.reload();}}else sessionStorage.removeItem(k)}catch(e){}})();</script>`;
+const THEME_JS = (want) => `<script>(function(){var c=fsCookieGet('fs_theme'),t='dark';try{t=c||localStorage.getItem('fs_theme')||'dark'}catch(e){}document.documentElement.dataset.theme='${want}';if(c!==t)fsCookie('fs_theme',t);var k='fs_th_r';try{if(t!=='${want}'){if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,'1');location.reload();}}else sessionStorage.removeItem(k)}catch(e){}})();</script>`;
 // ---------- reset checkout ----------
 {
   const css = rd('rs.css'); const js = rd('tr_data.js') + rd('rs_app.js');
@@ -143,7 +143,7 @@ require('./build-landing2')({ HEAD, out });
 
 // ---------- 404 ----------
 // one file for both themes: the class is set from the trader's saved theme before the page paints
-out('404.html', `${HEAD('FundedSky: Page Not Found', `<meta name="fs-wa" content="off"><script>(function(){/* the same order as every other page: the cookie first, then this browser's saved choice, then the system */var t=(document.cookie.match(/(?:^|; )fs_theme=([^;]*)/)||[])[1]||'';try{t=t||localStorage.getItem('fs_theme')||''}catch(e){}if(!t)t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';if(t==='light')document.documentElement.className='lt'})();</script><style>${require('../server/policy').VARS}body{margin:0;background:var(--bg);color:var(--hd);font-family:"Mona Sans",system-ui;line-height:1.6}main{max-width:720px;margin:0 auto;padding:56px 24px}${require('../server/policy').TOP_CSS}${require('../server/policy').FOOT_CSS}a{color:var(--lk)}</style>`)}<body><main>${require('../server/policy').TOP}<p style="color:var(--mu);margin:28px 0 4px">404</p><h1 style="margin:0 0 12px;font-size:28px;line-height:1.2">This Page Doesn't Exist.</h1><p style="margin:0"><a href="/">Go to the Home Page</a> · <a href="/checkout">Buy an Account</a> · <a href="/app">Your Dashboard</a></p></main>${require('../server/policy').footer(true)}</body></html>`);
+out('404.html', `${HEAD('FundedSky: Page Not Found', `<meta name="fs-wa" content="off"><script>(function(){/* the same order as every other page: the cookie first, then this browser's saved choice, then dark */var t=(document.cookie.match(/(?:^|; )fs_theme=([^;]*)/)||[])[1]||'';try{t=t||localStorage.getItem('fs_theme')||''}catch(e){}if(t==='light')document.documentElement.className='lt'})();</script><style>${require('../server/policy').VARS}body{margin:0;background:var(--bg);color:var(--hd);font-family:"Mona Sans",system-ui;line-height:1.6}main{max-width:720px;margin:0 auto;padding:56px 24px}${require('../server/policy').TOP_CSS}${require('../server/policy').FOOT_CSS}a{color:var(--lk)}</style>`)}<body><main>${require('../server/policy').TOP}<p style="color:var(--mu);margin:28px 0 4px">404</p><h1 style="margin:0 0 12px;font-size:28px;line-height:1.2">This Page Doesn't Exist.</h1><p style="margin:0"><a href="/">Go to the Home Page</a> · <a href="/checkout">Buy an Account</a> · <a href="/app">Your Dashboard</a></p></main>${require('../server/policy').footer(true)}</body></html>`);
 
 // ---------- back office ----------
 if (fs.existsSync(path.join(__dirname, 'build-admin.js'))) require('./build-admin.js')({ SRC, DIST, HEAD, out, rd });

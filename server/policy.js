@@ -22,7 +22,8 @@ const TOP_FOR = (req) => '<div class="tp"><a class="lg" href="/" aria-label="Fun
 const TOP = TOP_FOR(null).replace('<a href="/login">Log In</a>', '<a href="/app">Dashboard</a>');
 const TOP_CSS = CSS(false).split('\n').slice(2).join('');
 // with no theme chosen yet, follow the device (same as the home page), before the first paint
-const THEME_JS = '<script>try{if(!/(^|;\\s*)fs_theme=/.test(document.cookie)&&matchMedia("(prefers-color-scheme: light)").matches)document.documentElement.classList.add("lt")}catch(e){}</script>';
+// no saved choice means dark (the OS setting is ignored)
+const THEME_JS = '';
 const light = (req) => /(?:^|;\s*)fs_theme=light/.test((req && req.headers && req.headers.cookie) || '');
 
 // Company line and feature switches for the footer: read from Settings in the background, so page() stays synchronous
