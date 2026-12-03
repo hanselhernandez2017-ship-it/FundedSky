@@ -402,6 +402,63 @@ async function signAgreement(userId, accountId) {
   });
 }
 
+// Back office Fund (Platforms › Funded Handoff; POST /api/admin/accounts/:id/fund). Staff never skip a trader's step: a passed
+// evaluation opens its funded account only when the Funded Trader Agreement is signed on this account AND the activation fee it was
+// sold with (feesOf, as the dashboard and payments.createActivationOrder read it) is paid, or it has none.
+// fundState: what is done and what is still missing. need: 'agreement' and/or 'fee'; opens: nothing is missing.
+async function fundState(c, a) {
+  const cat = await catalog(); const ord = a.order_id ? await c.one('SELECT items FROM orders WHERE id=$1', [a.order_id]) : null;
+  const fee = feesOf(cat, a, ord).activation; const signed = (a.steps || {}).agreement || null;
+  const paid = fee ? await c.one("SELECT id, code, meta FROM orders WHERE kind='activation' AND status='paid' AND user_id=$1 AND meta->>'account'=$2 ORDER BY id DESC LIMIT 1", [a.user_id, a.id]) : null;
+  const need = [].concat(signed ? [] : ['agreement'], fee && !paid ? ['fee'] : []);
+  return { account: a.id, phase: a.phase, fee, signed, paid: paid ? paid.code : null, paidId: paid ? paid.id : null, paidFulfilled: !!(paid && (paid.meta || {}).fulfilled), need, opens: !need.length };
+}
+// Fund: when both steps are done the funded account opens now, as usual (the Funded email and bell): activateFunded when no fee is
+// due; when the fee was paid, ONLY through fulfilOrder on the paid activation order (after the lock is let go: it locks the order
+// and is idempotent), so the checkout or the sweeper racing this click fulfils it once and the receipt, credits and commission follow
+// whoever did (afterPaid, as payments.sweepUnfulfilled does). Otherwise nothing opens: the trader is asked again, in the bell and by
+// email, for exactly what is missing (the Agreement email, or the Activation Fee Due email once signed), and the funded account opens
+// on its own when they sign (and pay), as after every pass. The same ask is not sent twice within 15 minutes.
+// Audited: account.fund (opened), account.fund_ask (asked) or account.fund_noop (already funded), with the staff member, the
+// account and the reason.
+async function staffFund(actorId, accountId, reason) {
+  const a0 = await db.one('SELECT * FROM accounts WHERE id=$1', [accountId]); if (!a0) bad('Account not found', 404);
+  if (a0.phase !== 'passed') { const kid = await db.one('SELECT id FROM accounts WHERE parent_id=$1', [a0.id]); bad(kid ? `This evaluation is already funded: ${kid.id}.` : 'Account has not passed.'); }
+  const AU = (c, action, id, meta) => c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, action, id, meta]);
+  const out = await db.tx(async (c) => {
+    const a = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [accountId]);
+    const kid = await c.one('SELECT id FROM accounts WHERE parent_id=$1', [a.id]);
+    const st = await fundState(c, a); const meta = { reason, fee: st.fee, signed: st.signed || undefined, paidOrder: st.paid || undefined };
+    // funded meanwhile (the trader signed or paid): nothing to do, and the log says so
+    if (kid) { await AU(c, 'account.fund_noop', a.id, Object.assign(meta, { funded: kid.id })); return { funded: kid.id, noop: true }; }
+    if (a.phase !== 'passed') bad('This account is no longer waiting to be funded.');
+    if (st.opens && st.paidId) { if (st.paidFulfilled) bad(`Activation order ${st.paid} is marked fulfilled but no funded account exists. Check the order before funding.`); return { order: st.paidId, meta, a }; }
+    if (st.opens) { const fid = await activateFunded(c, a.id, a.user_id, null); await AU(c, 'account.fund', a.id, Object.assign(meta, { funded: fid })); return { funded: fid }; }
+    const last = await c.one("SELECT created_at FROM audit WHERE action='account.fund_ask' AND target=$1 AND meta->'waitingFor'=$2::jsonb AND created_at > now() - interval '15 minutes' ORDER BY id DESC LIMIT 1", [a.id, JSON.stringify(st.need)]);
+    if (last) bad(`The trader was already asked at ${etTime(last.created_at)}. Nothing was sent again.`);
+    await AU(c, 'account.fund_ask', a.id, Object.assign(meta, { waitingFor: st.need }));
+    return { st, a };
+  });
+  if (out.funded) return { ok: true, funded: out.funded, already: out.noop || undefined };
+  if (out.order) {
+    const f = await fulfilOrder(out.order);
+    // the receipt and staff alert never undo or hide that the account opened: a failure there is logged, and the audit row below is still written
+    if (f && !f.already && f.provider !== 'none') { try { await require('./payments').afterPaid(f, f.provider, f.pay_method); } catch (e) { console.error('staffFund afterPaid', out.order, e.message); } }
+    const kid = await db.one('SELECT id FROM accounts WHERE parent_id=$1', [out.a.id]); if (!kid) bad('The paid activation order did not open the funded account. Nothing changed.');
+    await AU(db, 'account.fund', out.a.id, Object.assign(out.meta, { funded: kid.id, orderId: out.order, via: f && !f.already ? 'activation order, fulfilled by this click' : 'activation order, fulfilled by the payment' }));
+    return { ok: true, funded: kid.id };
+  }
+  const { st, a } = out; const url = require('./auth').BASE() + '/app#account?acct=' + a.id; const fee = st.fee;
+  if (st.need.includes('agreement')) {
+    await notify(null, a.user_id, `Sign your funded agreement for ${a.id}`, fee ? `Sign the funded agreement and pay the ${money(fee)} activation fee to get your funded account.` : 'Sign the funded agreement to get your funded account.', 'account?acct=' + a.id);
+    await agreementReady(null, a);
+  } else {
+    await notify(null, a.user_id, `Pay the activation fee for ${a.id}`, `You signed the funded agreement. Pay the ${money(fee)} activation fee to open your funded account.`, 'account?acct=' + a.id);
+    M('actfee', a.user_id, { account: a.id, plan: await pName(a.plan), size: kLabel(a.size), fee: money(fee), url });
+  }
+  return { ok: true, waiting: st.need, fee };
+}
+
 // Payouts that still hold their gross out of the balance: in review, ready to send, or sent back by the provider
 const OPEN_PAY = ['requested', 'approved', 'failed'];
 
@@ -610,4 +667,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   });
 }
 
-module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };
+module.exports = { feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };

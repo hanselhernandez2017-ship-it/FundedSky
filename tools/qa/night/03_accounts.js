@@ -105,8 +105,11 @@ const appr = (tok, key) => A(tok, 'POST', `/approvals/${encodeURIComponent(key)}
   r = await A(TOK.support, 'POST', `/accounts/${E2}/fund`, {});
   rec('acct.fund.support', r.status === 403, 'support cannot fund', r.status);
   r = await A(TOK.risk, 'POST', `/accounts/${E2}/fund`, {});
-  rec('acct.fund', r.status === 200 && !!(await one("SELECT 1 FROM accounts WHERE parent_id=$1 AND kind='funded'", [E2])) && !!(await hist(E2, 'account.fund')), 'fund creates the funded account, history', r.text);
-  rec('acct.fund.agreement', !!(await one("SELECT 1 FROM users WHERE id=$1 AND agreements ? 'funded'", [t.id])) , 'funded trader has a signed agreement on file');
+  rec('acct.fund.reason', r.status === 400, 'fund needs a reason', r.status);
+  r = await A(TOK.risk, 'POST', `/accounts/${E2}/fund`, { reason: 'night' });
+  rec('acct.fund', r.status === 200 && !(await one("SELECT 1 FROM accounts WHERE parent_id=$1 AND kind='funded'", [E2])) && (r.json.waiting || []).includes('agreement') && !!(await hist(E2, 'account.fund_ask')), 'fund on an unsigned account opens nothing and asks the trader to sign, history', r.text);
+  r = await api('app', 'POST', `/api/accounts/${E2}/agreement`, { tok: t.tok, body: {} });
+  rec('acct.fund.agreement', !!(await one("SELECT 1 FROM accounts WHERE parent_id=$1 AND kind='funded'", [E2])) && !!(await one("SELECT 1 FROM users WHERE id=$1 AND agreements ? 'funded'", [t.id])), 'the funded account opens only when the trader signs', r.text);
 
   // ---- breach from a trade, then a paid reset
   process.env.DATABASE_URL = `postgres://postgres@localhost:5433/${L.DBN}`;
