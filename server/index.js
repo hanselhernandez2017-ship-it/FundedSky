@@ -40,12 +40,39 @@ app.use((req, res, next) => {
 // gzip for pages, scripts and API answers (the home page goes from 766 KB to about 140 KB; videos and images are left as they are)
 app.use(require('compression')({ threshold: 1024 }));
 // HTTPS sites tell browsers to keep using HTTPS for a year (this host only: subdomains served elsewhere are not affected)
+// No includeSubDomains (Dec 2 audit, 10b): not every fundedsky.com subdomain is ours to vouch for (help. is Intercom's, and mail
+// providers' link-tracking or DNS-only names may exist). Add it only after every DNS name under fundedsky.com is confirmed on HTTPS.
 const HSTS = /^https:/.test(process.env.PUBLIC_URL || '');
 app.use((req, res, next) => { if (HSTS) res.setHeader('Strict-Transport-Security', 'max-age=31536000'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin'); res.setHeader('X-Frame-Options', 'SAMEORIGIN'); next(); });
-// Changes sent from another website are refused. The session cookie is SameSite=Lax, which already stops this in modern
-// browsers; this also covers browsers that ignore it. Webhooks come from servers, which do not send Sec-Fetch-Site.
-app.use((req, res, next) => { if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
-  if (req.get('sec-fetch-site') === 'cross-site' && !/^\/api\/(hooks|stripe)\//.test(req.path)) return res.status(403).json({ error: 'This request came from another website and was blocked.' }); next(); });
+// Changes sent from another website are refused. The session cookie is SameSite=Lax, which stops cross-site posts in modern
+// browsers, but "same site" includes every *.fundedsky.com host, some of which we do not run (help.fundedsky.com is Intercom's).
+// So a change (anything but GET, HEAD, OPTIONS) must name one of our own pages as where it came from: the Origin header, or the
+// Referer when a browser leaves Origin out. Ours: this request's own host, fundedsky.com and www., app., checkout., admin. on
+// BASE_DOMAIN, PUBLIC_URL's host, and outside production the *.fundedsky.localhost dev hosts, localhost and 127.0.0.1 (any port,
+// for lanes). A request with neither header (curl, a script) is refused too.
+// Exempt, because servers send them with their own proof instead of a cookie: webhooks (/api/hooks/*, /api/stripe/*, each signed),
+// the Sky connector and actions for Intercom (/api/intercom/fin/*, bearer token) and one-click unsubscribe from mail providers
+// (POST /unsubscribe, RFC 8058, a signed link).
+const CSRF_FREE = /^\/api\/(hooks|stripe|intercom\/fin)\/|^\/unsubscribe\/?$/;
+const PROD = () => process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
+function ownHosts() {
+  const set = new Set(); const add = (b) => { b = String(b || '').trim().toLowerCase().replace(/^\.+|\/.*$/g, ''); if (!b) return; set.add(b); for (const p of ['www', 'app', 'checkout', 'admin']) set.add(p + '.' + b); };
+  add('fundedsky.com'); add(process.env.BASE_DOMAIN);
+  try { if (process.env.PUBLIC_URL) set.add(new URL(process.env.PUBLIC_URL).hostname.toLowerCase()); } catch (e) { /* a bad PUBLIC_URL adds nothing */ }
+  return set;
+}
+function sameOrigin(req) {
+  const o = req.get('origin'); const src = o != null ? o : req.get('referer'); if (!src || src === 'null') return false;
+  // in production every page of ours is https, so an http page is never ours
+  let u; try { u = new URL(src); } catch (e) { return false; } if (!(u.protocol === 'https:' || (u.protocol === 'http:' && !PROD()))) return false;
+  // the page's own host and port, as the browser asked for this one
+  if (u.host.toLowerCase() === String(req.get('host') || '').toLowerCase()) return true;
+  const hn = u.hostname.toLowerCase();
+  if (!PROD() && (hn === 'localhost' || hn === '127.0.0.1' || hn === 'fundedsky.localhost' || hn.endsWith('.fundedsky.localhost'))) return true;
+  return ownHosts().has(hn);
+}
+app.use((req, res, next) => { if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS' || CSRF_FREE.test(req.path)) return next();
+  if (!sameOrigin(req)) return res.status(403).json({ error: 'This request came from another website and was blocked.' }); next(); });
 // The content security policy for every page: no plugins, no <base> tricks, no framing by other sites, and scripts only from this
 // site and the services it really uses. Inline scripts stay allowed (the pages are built with them); the host list is what stops a
 // changed setting from loading a script from somewhere else. Third-party scripts, all loaded on demand:
@@ -178,11 +205,11 @@ app.get('/api/auth/google/callback', limit(20, 60000), (req, res, next) => requi
 app.get('/api/auth/google/pending', h((req) => require('./google').pending(req)));
 app.post('/api/auth/google/finish', limit(8, 60000), h((req, res) => require('./google').finish(req, res)));
 const needStaffUser = (req, res, next) => (req.user && auth.STAFF.includes(req.user.role) ? next() : res.status(403).json({ error: 'Staff only' }));
-app.get('/api/auth/mfa/setup', needStaffUser, h((req) => require('./mfa').setup(req.user)));
-app.post('/api/auth/mfa/enable', needStaffUser, limit(10, 60000), h((req) => require('./mfa').enable(req.user, req.sess, req.body.code)));
+app.get('/api/auth/mfa/setup', needStaffUser, h((req) => require('./mfa').setup(req.user, req.sess)));
+app.post('/api/auth/mfa/enable', needStaffUser, limit(10, 60000), h((req) => require('./mfa').enable(req.user, req.sess, req.body.code, req.body.password)));
 // Trader Two-Step Login (Settings > Security): optional, the same authenticator codes and backup codes as staff
-app.get('/api/auth/2fa/setup', auth.needUser, h((req) => require('./mfa').setup(req.user)));
-app.post('/api/auth/2fa/enable', auth.needUser, limit(10, 60000), h((req) => require('./mfa').enable(req.user, req.sess, req.body.code)));
+app.get('/api/auth/2fa/setup', auth.needUser, h((req) => require('./mfa').setup(req.user, req.sess)));
+app.post('/api/auth/2fa/enable', auth.needUser, limit(10, 60000), h((req) => require('./mfa').enable(req.user, req.sess, req.body.code, req.body.password)));
 app.post('/api/auth/2fa/disable', auth.needUser, limit(10, 60000), h((req) => require('./mfa').turnOff(req.user, req.body.password, req.body.code)));
 app.post('/api/auth/2fa/backup', auth.needUser, limit(10, 60000), h((req) => require('./mfa').regen(req.user, req.body.code)));
 // Hides the "You used a backup code. N left." notice for this login
@@ -299,7 +326,7 @@ T.post('/tickets', limit(5, 10 * 60000), h(async (req) => { // each new ticket s
   if (req.body.body != null && typeof req.body.body !== 'string') bad('Add a few details so we can help.');
   return require('./support').openTicket(req.user, { subject: req.body.subject, body: req.body.body, category: req.body.category, files: FILES.fileIds(req.body) });
 }));
-T.post('/tickets/:id/reply', h(async (req) => {
+T.post('/tickets/:id/reply', limit(10, 60000, 'tkt-reply'), h(async (req) => {
   const t = await db.one('SELECT * FROM tickets WHERE id=$1 AND user_id=$2', [+req.params.id, req.user.id]); if (!t) bad('Ticket not found', 404);
   const body = typeof req.body.body === 'string' ? clean(req.body.body, 5000) : ''; const nf = Array.isArray(req.body.files) ? req.body.files.length : 0; if (!body && !nf) bad('Write a reply first.');
   await db.tx(async (c) => { const m = await c.one('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3) RETURNING id', [t.id, req.user.id, body]); await FILES.attach(c, req.user, t.id, m.id, FILES.fileIds(req.body)); });
@@ -498,6 +525,8 @@ app.use('/api/admin/export', async (req, res, next) => { const m = /^Bearer (fsk
   // One statement finds the key and stamps its last use on that entry only, so a revoke saved at the same moment is never undone,
   // and a key revoked a moment ago no longer matches (revoked holds a date once set)
   try { const hsh = require('crypto').createHash('sha256').update(m[1]).digest('hex');
+    // Team > Security > Allowed Networks covers keys too: with "only from allowed networks" on, a key works only from those networks (checked first, so a refused call never stamps its last use)
+    { const { sec, nets } = await auth.staffPolicy(req); if (sec.ipOnly && nets.length && !nets.some((x) => auth.ipIn(req.ip, x))) return res.status(403).json({ error: 'This API key only works from your company network. Ask an admin to add this network in Team, Security, Allowed Networks.' }); }
     const k = await db.one(`UPDATE kv SET v = (SELECT jsonb_agg(CASE WHEN e->>'hash' = $1 THEN jsonb_set(e, '{last}', to_jsonb($2::text)) ELSE e END ORDER BY i) FROM jsonb_array_elements(kv.v) WITH ORDINALITY x(e, i))
       WHERE k='store.apikeys' AND jsonb_typeof(v)='array' AND EXISTS (SELECT 1 FROM jsonb_array_elements(kv.v) e WHERE e->>'hash' = $1 AND COALESCE(e->'revoked', 'null'::jsonb) IN ('null'::jsonb, 'false'::jsonb, '""'::jsonb))
       RETURNING (SELECT e->>'name' FROM jsonb_array_elements(v) e WHERE e->>'hash' = $1 LIMIT 1) AS name`, [hsh, new Date().toISOString()]);

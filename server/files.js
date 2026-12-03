@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const { bad } = require('./util');
 
-const MAX = 5 * 1024 * 1024; const PER_MSG = 3;
+const MAX = 5 * 1024 * 1024; const PER_MSG = 3; const DAY_BYTES = 50 * 1024 * 1024;
 const TYPES = { png: ['image/png', ['png']], jpeg: ['image/jpeg', ['jpg', 'jpeg']], webp: ['image/webp', ['webp']], gif: ['image/gif', ['gif']], pdf: ['application/pdf', ['pdf']] };
 // What the first bytes say the file is (null: not a type we take)
 function sniff(b) {
@@ -34,6 +34,13 @@ async function upload(user, buf, rawName) {
   if (!ext || !TYPES[kind][1].includes(ext.toLowerCase())) bad(`This file's name does not match what is inside it. ${ALLOWED}`, 415);
   await db.q("DELETE FROM ticket_files WHERE msg_id IS NULL AND created_at < now() - interval '1 day'");
   const held = (await db.one('SELECT count(*)::int n FROM ticket_files WHERE owner_id=$1 AND msg_id IS NULL', [user.id])).n; if (held >= (user.role === 'trader' ? 12 : 60)) bad('You have too many files waiting to be sent. Send your message or remove some files first.', 429);
+  // A trader can upload DAY_BYTES a day (a 24-hour counter in rate_counts, from their first upload, that removing a file does not lower), so the database
+  // cannot be filled by uploading and removing files. Staff are not capped. The count is added before the file is saved, in one
+  // statement, so uploads at the same moment cannot pass the cap together.
+  if (user.role === 'trader' && !(await db.one(`INSERT INTO rate_counts(k,n,until) VALUES($1, $2, now() + interval '1 day')
+    ON CONFLICT (k) DO UPDATE SET n = CASE WHEN rate_counts.until <= now() THEN EXCLUDED.n ELSE rate_counts.n + EXCLUDED.n END,
+      until = CASE WHEN rate_counts.until <= now() THEN EXCLUDED.until ELSE rate_counts.until END
+    WHERE rate_counts.until <= now() OR rate_counts.n + EXCLUDED.n <= $3 RETURNING n`, ['upbytes:' + user.id, buf.length, DAY_BYTES]))) bad(`You have uploaded ${DAY_BYTES / 1048576} MB of files today, the most for one day. Try again tomorrow, or describe the problem in words for now.`, 429);
   const key = crypto.randomBytes(16).toString('hex'); const sha = crypto.createHash('sha256').update(buf).digest('hex');
   await db.q('INSERT INTO ticket_files(key,owner_id,name,mime,size,sha256,data) VALUES($1,$2,$3,$4,$5,$6,$7)', [key, user.id, name, TYPES[kind][0], buf.length, sha, buf]);
   return { id: key, name, mime: TYPES[kind][0], size: buf.length };
@@ -78,4 +85,4 @@ async function serve(req, res) {
     'Cache-Control': 'private, max-age=300', 'Cross-Origin-Resource-Policy': 'same-origin', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', ETag: '"' + f.sha256 + '"' });
   res.end(f.data);
 }
-module.exports = { MAX, PER_MSG, KEEP_MONTHS, sniff, safeName, upload, remove, attach, fileIds, forTickets, prune, serve };
+module.exports = { MAX, PER_MSG, DAY_BYTES, KEEP_MONTHS, sniff, safeName, upload, remove, attach, fileIds, forTickets, prune, serve };

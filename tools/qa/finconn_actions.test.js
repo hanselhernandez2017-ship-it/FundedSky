@@ -40,7 +40,7 @@ function req(method, p, headers, body) {
 }
 let TOKEN = '';
 const act = (name, body, tok) => req('POST', ACT + name, tok === null ? {} : { Authorization: 'Bearer ' + (tok || TOKEN) }, body || {});
-const adm = (p, sess, body) => req('POST', '/api/admin' + p, { Host: 'admin.fundedsky.localhost:' + PORT, Cookie: 'fs_sess=' + sess }, body || {});
+const adm = (p, sess, body) => req('POST', '/api/admin' + p, { Host: 'admin.fundedsky.localhost:' + PORT, Origin: 'http://admin.fundedsky.localhost:' + PORT, Cookie: 'fs_sess=' + sess }, body || {});
 const outboxSince = (uid, tpl) => db.all('SELECT * FROM outbox WHERE user_id=$1 AND template=$2 AND id > $3 ORDER BY id', [uid, tpl, saved.maxOut]);
 
 const saved = { kv: null, acts: null, ic: null, fin: null, supp: null, users: [], maxOut: 0, maxTicket: 0 }; const START = new Date();

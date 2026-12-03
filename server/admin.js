@@ -744,25 +744,45 @@ function router(h) {
     }
     return res;
   }
+  // Batches are decided under a lock on the batch list (kv store.batches, SELECT ... FOR UPDATE): which payouts are already in an
+  // open batch, the batch id, and today's total sent without a second person are read and the new batch is saved in one
+  // transaction, so two batches made at once cannot both pass under the daily limit or take the same payout. The money is sent
+  // after that (Rise calls are not made while holding the lock), then the batch's result is saved under the lock again.
+  const BKEY = 'store.batches';
+  const lockBatches = async (c) => { await c.q("INSERT INTO kv(k,v) VALUES($1,'[]'::jsonb) ON CONFLICT (k) DO NOTHING", [BKEY]); const r2 = await c.one('SELECT v FROM kv WHERE k=$1 FOR UPDATE', [BKEY]); return (r2 && Array.isArray(r2.v)) ? r2.v : []; };
+  const saveBatches = (c, list) => c.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [BKEY, JSON.stringify(list)]);
+  // next free id, from the highest one used (ids stay unique even if an old batch is ever taken out of the list)
+  const nextBatchId = (list) => 'PB-' + String(Math.max(100, ...list.map((x) => parseInt(String(x.id || '').replace(/^PB-/, ''), 10)).filter((n) => Number.isFinite(n))) + 1);
+  const batchDone = (bt, r3) => { bt.status = !r3.sent.length && !r3.failed.length ? 'manual' : r3.failed.length || r3.held.length ? 'partial' : 'sent'; bt.sentAt = new Date().toISOString(); bt.fail = r3.failed.length; bt.sentN = r3.sent.length; bt.manual = r3.held; };
+  const saveBatchResult = (bt) => db.tx(async (c) => { const list = await lockBatches(c); const i2 = list.findIndex((x) => x.id === bt.id); if (i2 >= 0) list[i2] = bt; else list.unshift(bt); await saveBatches(c, list); });
   r.post('/batches', h(async (req) => { need(req.user, 'finance'); const codes = (Array.isArray(req.body.codes) ? req.body.codes : []).map((c2) => clean(c2, 30));
     if (((await store('risk.switches')) || {}).payouts) bad('Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.');
     const ps0 = await db.all("SELECT p.code, p.amount, u.tax_status FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.code = ANY($1) AND p.status='approved'", [codes]); if (!ps0.length) bad('Pick payouts that are ready to send.');
-    // A payout belongs to one open batch at a time
-    const inOpen = new Set(((await store('batches')) || []).filter((x) => x.status !== 'sent').flatMap((x) => x.codes || [])); const ps = ps0.filter((p) => !inOpen.has(p.code));
-    if (!ps.length) bad(ps0.length === 1 ? `${ps0[0].code} is already in an open batch.` : 'Every selected payout is already in an open batch.');
-    const taxOn = await require('./flows').taxRequired(); const ok = ps.filter((p) => !taxOn || p.tax_status === 'on_file');
-    if (!ok.length) bad('Every selected payout is missing a tax form.');
-    const fs2 = (await store('finance.settings')) || {}; const limit = Number(fs2.twoAbove || 5000); const amount = ok.reduce((s2, p) => s2 + Number(p.amount), 0);
-    const list = (await store('batches')) || []; const id = 'PB-' + String(100 + list.length + 1);
-    // The limit counts every batch sent today without a second person (Eastern days), so splitting a batch does not get around it
-    const etDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const today = etDay(Date.now());
-    const soloToday = list.filter((x) => x.at && etDay(x.at) === today && x.status !== 'waiting' && !x.approver).reduce((s2, x) => s2 + Number(x.amount || 0), 0);
-    const bt = { id, codes: ok.map((p) => p.code), n: ok.length, amount, by: req.user.id, byName: req.user.first + ' ' + req.user.last, at: new Date().toISOString(), status: amount + soloToday > limit && (await ruleOn('batch')) ? 'waiting' : 'sending', held: ps.length - ok.length, dayTotal: amount + soloToday, skipped: ps0.length - ps.length };
-    if (bt.status === 'sending') { const r3 = await sendBatch(req.user.id, bt); bt.status = !r3.sent.length && !r3.failed.length ? 'manual' : r3.failed.length || r3.held.length ? 'partial' : 'sent'; bt.sentAt = new Date().toISOString(); bt.fail = r3.failed.length; bt.sentN = r3.sent.length; bt.manual = r3.held; }
-    list.unshift(bt); await putStore('batches', list); await core.audit(req.user.id, 'payout.batch', id, { amount, n: bt.n }); return bt; }));
-  r.post('/batches/:id/approve', h(async (req) => { need(req.user, 'finance'); const list = (await store('batches')) || []; const bt = list.find((x) => x.id === req.params.id); if (!bt) bad('Batch not found', 404); if (bt.status !== 'waiting') bad('This batch is not waiting for approval.');
-    if (bt.by === req.user.id && !(await soloStaff())) bad('A second person must approve this batch.'); if (((await store('risk.switches')) || {}).payouts) bad('Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.'); bt.approver = req.user.first + ' ' + req.user.last;
-    const r3 = await sendBatch(req.user.id, bt); bt.status = !r3.sent.length && !r3.failed.length ? 'manual' : r3.failed.length || r3.held.length ? 'partial' : 'sent'; bt.sentAt = new Date().toISOString(); bt.fail = r3.failed.length; bt.sentN = r3.sent.length; bt.manual = r3.held; await putStore('batches', list); await core.audit(req.user.id, 'payout.batch.approve', bt.id, {}); return bt; }));
+    const taxOn = await require('./flows').taxRequired(); const fs2 = (await store('finance.settings')) || {}; const limit = Number(fs2.twoAbove || 5000); const twoOn = await ruleOn('batch');
+    const bt = await db.tx(async (c) => {
+      const list = await lockBatches(c);
+      // A payout belongs to one open batch at a time
+      const inOpen = new Set(list.filter((x) => x.status !== 'sent').flatMap((x) => x.codes || [])); const ps = ps0.filter((p) => !inOpen.has(p.code));
+      if (!ps.length) bad(ps0.length === 1 ? `${ps0[0].code} is already in an open batch.` : 'Every selected payout is already in an open batch.');
+      const ok = ps.filter((p) => !taxOn || p.tax_status === 'on_file');
+      if (!ok.length) bad('Every selected payout is missing a tax form.');
+      const amount = ok.reduce((s2, p) => s2 + Number(p.amount), 0);
+      // The limit counts every batch sent today without a second person (Eastern days), so splitting a batch does not get around it
+      const etDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const today = etDay(Date.now());
+      const soloToday = list.filter((x) => x.at && etDay(x.at) === today && x.status !== 'waiting' && !x.approver).reduce((s2, x) => s2 + Number(x.amount || 0), 0);
+      const b2 = { id: nextBatchId(list), codes: ok.map((p) => p.code), n: ok.length, amount, by: req.user.id, byName: req.user.first + ' ' + req.user.last, at: new Date().toISOString(), status: amount + soloToday > limit && twoOn ? 'waiting' : 'sending', held: ps.length - ok.length, dayTotal: amount + soloToday, skipped: ps0.length - ps.length };
+      list.unshift(b2); await saveBatches(c, list); return b2;
+    });
+    await core.audit(req.user.id, 'payout.batch', bt.id, { amount: bt.amount, n: bt.n, status: bt.status });
+    if (bt.status === 'sending') { batchDone(bt, await sendBatch(req.user.id, bt)); await saveBatchResult(bt); }
+    return bt; }));
+  r.post('/batches/:id/approve', h(async (req) => { need(req.user, 'finance');
+    if (((await store('risk.switches')) || {}).payouts) bad('Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.');
+    const solo = await soloStaff();
+    // waiting -> sending under the lock, so two people approving at once send it once
+    const bt = await db.tx(async (c) => { const list = await lockBatches(c); const b2 = list.find((x) => x.id === req.params.id); if (!b2) bad('Batch not found', 404); if (b2.status !== 'waiting') bad('This batch is not waiting for approval.');
+      if (b2.by === req.user.id && !solo) bad('A second person must approve this batch.'); b2.approver = req.user.first + ' ' + req.user.last; b2.status = 'sending'; await saveBatches(c, list); return b2; });
+    batchDone(bt, await sendBatch(req.user.id, bt)); await saveBatchResult(bt); await core.audit(req.user.id, 'payout.batch.approve', bt.id, {}); return bt; }));
   r.post('/apikeys', h(async (req) => { need(req.user); const raw = 'fsk_' + require('crypto').randomBytes(24).toString('hex'); const row = await db.one("SELECT v FROM kv WHERE k='store.apikeys'"); const keys = (row && row.v) || [];
     keys.push({ id: 'key_' + require('crypto').randomBytes(6).toString('hex'), name: clean(req.body.name, 60) || 'API key', hash: require('crypto').createHash('sha256').update(raw).digest('hex'), tail: raw.slice(-4), access: 'Read exports', by: req.user.first + ' ' + req.user.last, at: new Date().toISOString(), last: null }); await putStore('apikeys', keys); await core.audit(req.user.id, 'apikey.create', clean(req.body.name, 60), {}); return { key: raw }; }));
   // Keys are found by id. Older keys have none: then the list position must still match the key's last 4 and creation time.

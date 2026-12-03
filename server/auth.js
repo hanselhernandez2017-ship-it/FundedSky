@@ -38,9 +38,15 @@ async function startSession(req, res, user, opt = {}) {
   const token = rid(32); const staff = STAFF.includes(user.role); const keep = !(req.body && req.body.remember === false);
   const hours = staff ? SESS_H.staff : keep ? SESS_H.keep : SESS_H.short;
   // only the token's hash is stored; the browser keeps the token itself
-  await db.q("INSERT INTO sessions(token,hashed,user_id,ua,ip,expires_at,mfa,bknote) VALUES($1,true,$2,$3,$4, now() + ($5 || ' hours')::interval, $6, $7)", [tokHash(token), user.id, clean(req.headers['user-agent'], 300), clean(req.ip, 80), String(hours), !!opt.mfa, !!opt.backup]);
+  // opt.passHash (a password sign-in): the session is made only while the account still has the password that was checked, with a
+  // share lock on the user row. google.js reclaim changes the password under an update lock, so a password sign-in racing it
+  // either finishes first (and its session is deleted by the reclaim) or finds the password changed and gets no session.
+  const vals = [tokHash(token), user.id, clean(req.headers['user-agent'], 300), clean(req.ip, 80), String(hours), !!opt.mfa, !!opt.backup];
+  if (opt.passHash) { if (!(await db.one("INSERT INTO sessions(token,hashed,user_id,ua,ip,expires_at,mfa,bknote) SELECT $1,true,$2,$3,$4, now() + ($5 || ' hours')::interval, $6, $7 FROM (SELECT id FROM users WHERE id=$2 AND pass_hash=$8 FOR SHARE) x RETURNING user_id", vals.concat([opt.passHash])))) return false; }
+  else await db.q("INSERT INTO sessions(token,hashed,user_id,ua,ip,expires_at,mfa,bknote) VALUES($1,true,$2,$3,$4, now() + ($5 || ' hours')::interval, $6, $7)", vals);
   await db.q('UPDATE users SET last_login=now() WHERE id=$1', [user.id]);
   setCookie(res, token, staff || keep ? hours / 24 : 0);
+  return true;
 }
 // req.sess is the session's key in the database (the token's hash, or the raw token on a row not hashed yet); every query on
 // sessions uses it. req.sessTok is the cookie value itself, only for writing the cookie again (hosts.upgradeSession).
@@ -128,7 +134,10 @@ async function signup(req, res) {
   const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err);
   const rc = await db.one("SELECT v FROM kv WHERE k='list.countries'"); if (rc && (rc.v || []).some((c) => c.blocked && String(c.name || '').trim().toLowerCase() === country.toLowerCase())) bad('FundedSky is not available in ' + country + ' yet.');
   if (await blockedReq(req, email)) bad('We could not create an account. Contact support if you think this is a mistake.');
-  if (await db.one('SELECT 1 FROM users WHERE email=$1', [email])) bad('An account with this email already exists. Log in instead.');
+  // Sign-up makes the account and signs in at once (checkout pays straight after it), so an address with an account cannot get the
+  // same answer as a new one. To slow anyone checking which addresses have accounts, this answer is given 5 times an hour per
+  // network address (counted in the database, server/guard.js); after that, sign-up from there waits.
+  if (await db.one('SELECT 1 FROM users WHERE email=$1', [email])) { if (!limitsOff() && (await require('./guard').bump('signup-dup:' + String(req.ip || ''), 3600)).n > 5) bad('Too many sign-up tries. Wait an hour, or log in if you already have an account.', 429); bad('An account with this email already exists. Log in instead.'); }
   const u = await createAccount(req, { email, passHash: await bcrypt.hash(pass, 10), first, last, country, ph, offers: req.body.offers === true, refund: b.refund === true, ref: req.body.ref });
   require('./integrations').alert('user', `New sign-up: ${first} ${last} from ${country || 'unknown country'}`, { user: { id: u.tid, email: u.email, first: u.first, last: u.last, country: u.country || null }, referredBy: u.referred_by ? true : false, createdAt: u.created_at });
   await sendVerify(u);
@@ -150,20 +159,22 @@ async function login(req, res) {
   if (u.status === 'suspended') bad(`This account is locked while our team reviews it. Reply to the email we sent you, or write to ${(await mail.cfg()).brand.support}.`, 403);
   // Staff always, traders when they turned on Two-Step Login in Settings > Security: the code step comes next
   if (u.mfa_on) { const ticket = await makeToken(u.id, 'mfa', 0.1); return { ok: true, mfa: true, ticket, role: u.role }; }
-  await startSession(req, res, u, { login: true });
+  if (!(await startSession(req, res, u, { login: true, passHash: u.pass_hash }))) bad('That email and password do not match.', 401);
   return { ok: true, role: u.role, mfaSetup: STAFF.includes(u.role) };
 }
 const loginFails = new Map();
+const limitsOff = () => process.env.QA_NO_LIMIT === '1' && process.env.NODE_ENV !== 'production';
 // Users > Settings > Lock Login After Wrong Passwords: how many wrong passwords from one network lock that email for 15 minutes (3 to 20, 10 if unset)
 const lockAfterOf = (v) => { const n = Number(v); return Number.isInteger(n) && n >= 3 && n <= 20 ? n : 10; };
 const lockAfter = async () => lockAfterOf((((await db.one("SELECT v FROM kv WHERE k='store.users.settings'")) || {}).v || {}).lockAfter);
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password-' + Date.now(), 10);
-async function mfaLogin(req, res) { const r = await require('./mfa').challenge(req.body.ticket, req.body.code); if (r.user.status === 'banned') bad('This account is closed. Contact support.', 403); if (STAFF.includes(r.user.role) && r.user.status === 'suspended') bad('Your back office access is suspended. Ask an admin to turn it back on.', 403); if (r.user.status === 'suspended') bad(`This account is locked while our team reviews it. Reply to the email we sent you, or write to ${(await mail.cfg()).brand.support}.`, 403); await startSession(req, res, r.user, { mfa: true, login: true, backup: r.backup && r.user.role === 'trader' }); return { ok: true, role: r.user.role, backupLeft: r.backup ? r.left : undefined }; }
+async function mfaLogin(req, res) { const r = await require('./mfa').challenge(req.body.ticket, req.body.code); if (r.user.status === 'banned') bad('This account is closed. Contact support.', 403); if (STAFF.includes(r.user.role) && r.user.status === 'suspended') bad('Your back office access is suspended. Ask an admin to turn it back on.', 403); if (r.user.status === 'suspended') bad(`This account is locked while our team reviews it. Reply to the email we sent you, or write to ${(await mail.cfg()).brand.support}.`, 403); if (!(await startSession(req, res, r.user, { mfa: true, login: true, backup: r.backup && r.user.role === 'trader', passHash: r.user.pass_hash }))) bad('Your login timed out. Enter your password again.', 401); return { ok: true, role: r.user.role, backupLeft: r.backup ? r.left : undefined }; }
 async function logout(req, res) { if (req.sess) await db.q('DELETE FROM sessions WHERE token=$1', [req.sess]); res.setHeader('Set-Cookie', [`${COOKIE}=; Path=/; Max-Age=0`, 'fs_dom=; Path=/; Max-Age=0']); return { ok: true }; }
 async function forgot(req) {
   const email = clean(req.body.email, 200).toLowerCase();
   const u = await db.one('SELECT * FROM users WHERE email=$1', [email]);
-  if (u && u.status !== 'banned') { const t = await makeToken(u.id, 'reset', 0.5); await mail.sendT('pwreset', email, { first_name: u.first, url: `${BASE()}/reset-password?token=${t}` }, { uid: u.id }); }
+  // the link is made and sent after the answer, so an address with an account takes no longer to answer than one without
+  if (u && u.status !== 'banned') makeToken(u.id, 'reset', 0.5).then((t) => mail.sendT('pwreset', email, { first_name: u.first, url: `${BASE()}/reset-password?token=${t}` }, { uid: u.id })).catch((e) => console.error('forgot-password email', e.message));
   return { ok: true };
 }
 // Lets the reset page say at once when a link is bad, used or expired (before the person types a new password)
@@ -172,7 +183,8 @@ async function resetPassword(req, res) {
   const t = await db.one(`SELECT * FROM tokens WHERE ${tokWhere()} AND kind='reset' AND used=false AND expires_at > now()`, tokArgs(req.body.token));
   if (!t) bad('This reset link has expired. Ask for a new one.');
   const pass = String(req.body.password || ''); pwRule(pass);
-  await db.q('UPDATE users SET pass_hash=$2 WHERE id=$1', [t.user_id, await bcrypt.hash(pass, 10)]);
+  // the account now has a password of its own (mfa.noPassword: a Google account asks for it from now on)
+  await db.q("UPDATE users SET pass_hash=$2, settings = COALESCE(settings,'{}'::jsonb) || jsonb_build_object('noPassword', false, 'pwSetAt', now()::text) WHERE id=$1", [t.user_id, await bcrypt.hash(pass, 10)]);
   await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='reset'", [t.user_id]);
   await db.q('DELETE FROM sessions WHERE user_id=$1', [t.user_id]);
   const u = await db.one('SELECT * FROM users WHERE id=$1', [t.user_id]); { const em = String(u.email).toLowerCase(); for (const k of [...loginFails.keys()]) if (k === em || k.startsWith(em + '|')) loginFails.delete(k); }
@@ -270,13 +282,19 @@ async function changeEmail(req) {
   const email = clean(req.body.email, 200).toLowerCase(); if (!emailOk(email)) bad('Enter a valid email address.');
   if (email === u.email) return resendVerify(req);
   if (await blockedReq(req, email)) bad('We could not use that email. Contact support if you think this is a mistake.');
-  if (await db.one('SELECT 1 FROM users WHERE email=$1', [email])) bad('An account with this email already exists. Log in instead.');
+  // An address that already has an account gets the same answer as any other, so this cannot be used to find out who has one.
+  // Nothing changes here; that inbox is told it already has an account (at most once in 6 hours, so this cannot flood it).
+  if (await db.one('SELECT 1 FROM users WHERE email=$1', [email])) {
+    if ((await require('./guard').bump('email-taken:' + email, 6 * 3600)).n === 1) mail.send(email, 'You already have a FundedSky account', `Hi,\n\nSomeone asked to use this email address for a new FundedSky account. This address already has an account, so nothing was changed.\n\nIf it was you, log in to your existing account at ${BASE()}/login. Forgot your password? Reset it at ${BASE()}/forgot-password.\n\nIf it was not you, you can ignore this email.\n\nFundedSky`, 'emailtaken').catch(() => {});
+    return { ok: true, email };
+  }
   // the new email and its code are saved together with the user row locked, so a code being confirmed at the same moment waits
   // and then finds it was for the old address
   const nu = await db.tx(async (c) => { const x = await c.one('SELECT id FROM users WHERE id=$1 AND verified=false FOR UPDATE', [u.id]); if (!x) return null;
     const row = await c.one('UPDATE users SET email=$2 WHERE id=$1 AND verified=false RETURNING *', [u.id, email]); return { row, code: await issueVerify(c, row) }; });
   if (!nu) bad('Your email is already confirmed.');
-  await mailVerify(nu.row, nu.code); return { ok: true, email };
+  // sent after the answer, like the note to an address that has an account, so both answers take the same time
+  mailVerify(nu.row, nu.code).catch((e) => console.error('change-email code', e.message)); return { ok: true, email };
 }
 async function changePassword(req) {
   const u = await db.one('SELECT * FROM users WHERE id=$1', [req.user.id]);
@@ -289,4 +307,4 @@ async function changePassword(req) {
   mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   return { ok: true };
 }
-module.exports = { hashOld, tokWhere, tokArgs, sessCookies, SESS_H, createAccount, staffRoleFor, seenDevice, makeToken, loginFails, lockAfterOf, staffInviteSend, staffInvitePeek, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };
+module.exports = { staffPolicy, hashOld, tokWhere, tokArgs, sessCookies, SESS_H, createAccount, staffRoleFor, seenDevice, makeToken, loginFails, lockAfterOf, staffInviteSend, staffInvitePeek, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };
