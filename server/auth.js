@@ -295,6 +295,8 @@ async function changeEmail(req) {
   if (req.body.email != null && typeof req.body.email !== 'string') bad('Enter a valid email address.');
   const email = clean(req.body.email, 200).toLowerCase(); if (!emailOk(email)) bad('Enter a valid email address.');
   if (email === u.email) return resendVerify(req);
+  // an address our team changed it to (two people approved it) is confirmed with its code or changed by support, never re-pointed here
+  if (u.settings && u.settings.reconfirm) bad('Our team changed your email to this address. Enter the code we sent there, or contact support to change it.');
   if (await blockedReq(req, email)) bad('We could not use that email. Contact support if you think this is a mistake.');
   // An address that already has an account gets the same answer as any other, so this cannot be used to find out who has one.
   // Nothing changes here; that inbox is told it already has an account (at most once in 6 hours, so this cannot flood it).
@@ -304,9 +306,9 @@ async function changeEmail(req) {
   }
   // the new email and its code are saved together with the user row locked, so a code being confirmed at the same moment waits
   // and then finds it was for the old address
-  const nu = await db.tx(async (c) => { const x = await c.one('SELECT id FROM users WHERE id=$1 AND verified=false FOR UPDATE', [u.id]); if (!x) return null;
-    const row = await c.one('UPDATE users SET email=$2 WHERE id=$1 AND verified=false RETURNING *', [u.id, email]); return { row, code: await issueVerify(c, row) }; });
-  if (!nu) bad('Your email is already confirmed.');
+  const nu = await db.tx(async (c) => { const x = await c.one("SELECT id FROM users WHERE id=$1 AND verified=false AND NOT (COALESCE(settings,'{}'::jsonb) ? 'reconfirm') FOR UPDATE", [u.id]); if (!x) return null;
+    const row = await c.one("UPDATE users SET email=$2 WHERE id=$1 AND verified=false AND NOT (COALESCE(settings,'{}'::jsonb) ? 'reconfirm') RETURNING *", [u.id, email]); return { row, code: await issueVerify(c, row) }; });
+  if (!nu) bad('Your email is already confirmed, or our team changed it. Contact support to change it.');
   // sent after the answer, like the note to an address that has an account, so both answers take the same time
   mailVerify(nu.row, nu.code).catch((e) => console.error('change-email code', e.message)); return { ok: true, email };
 }

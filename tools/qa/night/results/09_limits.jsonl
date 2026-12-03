@@ -1,8 +1,0 @@
-{"id":"limit.login","ok":true,"what":"wrong passwords lock the email after the Users > Settings limit (lockAfter)","detail":[401,401,401,401,401,429,429,429,429,429,429]}
-{"id":"limit.login.lock","ok":true,"what":"right password also waits while locked","detail":429}
-{"id":"limit.forgot","ok":true,"what":"forgot limited to 5 a minute","detail":[200,200,200,200,200,429]}
-{"id":"limit.forgot.email","ok":true,"what":"no reset emails for unknown addresses"}
-{"id":"limit.tickets","ok":true,"what":"six tickets in a row: the sixth is refused","detail":[200,200,200,200,200,429]}
-{"id":"limit.mfa.ticket","ok":true,"what":"login with 2FA gives a ticket","detail":"200 {\"ok\":true,\"mfa\":true,\"ticket\":\"-C-TwYUMkKEvrhQIZ4UKkXD0-PzNvUIl\",\"role\":\"trader\"}"}
-{"id":"limit.mfa.lock","ok":true,"what":"10 wrong 2FA codes lock two-step login","detail":[401,401,401,401,401,401,401,401,401,429]}
-{"id":"limit.mfa.notice","ok":true,"what":"owner told by email and bell"}

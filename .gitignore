@@ -5,3 +5,4 @@ web/dist/
 tools/dev/test-sessions.local.md
 __pycache__/
 docs/plans/email-art/
+tools/qa/night/results/

@@ -255,16 +255,26 @@ async function points(c, userId, delta, label, kind) {
   await (c || db).q('INSERT INTO points_log(user_id,label,delta,kind) VALUES($1,$2,$3,$4)', [userId, label, delta, kind || (delta > 0 ? 'earned' : 'refund')]);
   await (c || db).q('UPDATE users SET points=points+$1 WHERE id=$2', [delta, userId]);
 }
-// A ban or a deletion of personal data stops everything the trader has running. Open payout requests are denied first, as for a
-// refund or a lost chargeback: the held profit goes back to the account, the trader is told (note), and payout.deny is logged.
+// A ban or a deletion of personal data stops everything the trader has running. Payouts nobody has started sending (requested, or
+// failed) with no provider reference are denied, as for a refund: the held profit goes back to the account, the trader is told
+// (note), payout.deny is logged, and their hold and first-approval entries are cleared as the Deny button does. Approved payouts,
+// and any with a provider reference, may already be on their way: they are left to Finance (left), with a staff note and an alert.
 // Then every open account closes. Logged on each account (its History) and once on the trader (profile log).
+const DENY_ON_CLOSE = ['requested', 'failed'];
 async function closeTrader(actorId, userId, why, note) {
-  const denied = [];
-  for (const p of await db.all('SELECT code FROM payouts WHERE user_id=$1 AND status = ANY($2) ORDER BY id', [userId, OPEN_PAY])) { try { await reviewPayout(actorId, p.code, 'deny', note); denied.push(p.code); } catch (e) { console.error('close trader payout', p.code, e.message); } }
+  const denied = []; const left = [];
+  for (const p of await db.all('SELECT code, status, provider_ref FROM payouts WHERE user_id=$1 AND status = ANY($2) ORDER BY id', [userId, OPEN_PAY])) {
+    if (!DENY_ON_CLOSE.includes(p.status) || p.provider_ref) { left.push(p.code); continue; }
+    // denyOnly: checked again under the payout's row lock, so one approved in the meantime is left alone
+    try { await reviewPayout(actorId, p.code, 'deny', note, null, { denyOnly: DENY_ON_CLOSE }); denied.push(p.code); } catch (e) { left.push(p.code); console.error('close trader payout', p.code, e.message); } }
+  if (denied.length) await db.q("UPDATE kv SET v = v - $1::text[], updated_at=now() WHERE k IN ('store.risk.payhold', 'payout.firstok')", [denied]);
+  if (left.length) { const u = await db.one('SELECT tid FROM users WHERE id=$1', [userId]); const msg = `${why}. Not denied automatically, check with Finance: ${left.join(', ')} (approved or already with the payout provider).`;
+    await db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_array($2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || $2::jsonb", ['note.user.' + userId, JSON.stringify({ by: 'System', at: new Date().toISOString(), body: msg })]);
+    require('./integrations').alert('payout', `:warning: ${u ? u.tid : 'A trader'} was closed (${why}). Payouts left for Finance to send or deny: ${left.join(', ')}`).catch(() => {}); }
   const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Account closed by FundedSky' WHERE user_id=$1 AND phase IN ('active','passed','review') RETURNING id", [userId])).map((x) => x.id);
   for (const id of closed) await audit(actorId, 'account.close', id, { reason: why });
-  if (closed.length || denied.length) await db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT $1, $2, tid, $4 FROM users WHERE id=$3', [actorId || null, 'user.accounts_closed', userId, { reason: why, closed, denied }]);
-  return { closed, denied };
+  if (closed.length || denied.length || left.length) await db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT $1, $2, tid, $4 FROM users WHERE id=$3', [actorId || null, 'user.accounts_closed', userId, { reason: why, closed, denied, left }]);
+  return { closed, denied, left };
 }
 // What changed between two saved values, for the audit log: { changes: { key: { from, to } } } for top-level keys (list items by
 // their id, else their place), the same shape as integration.update; values are cut to 160 characters, at most 25 keys
@@ -589,6 +599,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       await notify(c, p.user_id, `Payout ${p.code} is being sent again`, `${money(p.amount)} to ${p.method}.`, 'payouts');
     } else if (action === 'deny') {
       if (!OPEN_PAY.includes(p.status)) bad('This payout can no longer be denied.');
+      if (opt.denyOnly && (!opt.denyOnly.includes(p.status) || p.provider_ref)) bad('This payout is approved or already with the payout provider. Finance decides it.');
       await c.q("UPDATE payouts SET status='denied', denied_at=now(), reviewed_by=$2, note=$3 WHERE id=$1", [p.id, actorId, note || '']);
       await releaseHold(c, p);
       M('paydeny', p.user_id, { amount: money2(p.amount), returned: money2(p.gross), account: a.id, reason: note || 'Support will contact you with details.', url });
