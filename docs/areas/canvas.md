@@ -30,6 +30,15 @@ Back Office, Trader Dashboard and most Sign In and Checkout boards load shared f
 - Published boards are the slim copies: compare sha256 with the slim output, not `pub/`.
 - The canvas is at the 512-file cap: adding boards means removing old ones in the same publish.
 
+## Compact boards (Dec 3)
+- Trader Dashboard and Back Office are 4 working boards each (`TraderApp*`, `AdminApp*`): the app's own menu switches pages inside the
+  board, routed in memory (a board that changes its own address is stopped by the canvas: "the preview document navigated itself").
+- **How the canvas loads files:** it fetches each board's `<head>` files itself and hands them over as `blob:` URLs. The board's own
+  address is not the project folder, so a file a board loads LATER (by script) must be resolved against
+  `new URL('project/', window.parent.document.baseURI)`, never `./`. `support.js` has no address at all (it's the board's first script).
+- No nested `<iframe>` boards: they don't render on the canvas. Sign In and Checkout therefore stay as separate boards.
+- Check how boards look in the real viewer with the artifact-emulator skill (`/home/claude/canvas/look.sh <page id>` in this session).
+
 ## Publishing
 1. **Before patching a board you didn't just build:** call `list_files` and compare each board's sha256 with your local copy. Never publish an older copy over a newer board.
 2. **Stage:** copy the files to `/home/claude/canvas/pub/`.
