@@ -279,7 +279,7 @@ async function verifyEmail(req) {
   if (!r.was && r.role === 'trader') { const inv = ((((await db.one("SELECT v FROM kv WHERE k='store.team.invites'")) || {}).v) || []).find((x) => String(x.email).toLowerCase() === r.email); const sr = await staffRoleFor(r.email);
     // logged like the Google path (google.js user.staff_role): who became what, how, and who invited them
     if (sr && (await db.one('UPDATE users SET role=$2 WHERE id=$1 AND email=$3 RETURNING id', [r.id, sr, r.email]))) await authLog(r.id, 'user.staff_role', null, { role: sr, via: 'email confirmation', invitedBy: sr === 'admin' && !inv ? 'ADMIN_EMAILS' : inv ? inv.byName || inv.by : undefined }); }
-  if (!r.was) mail.t('welcome', r.id, { url: BASE() + '/checkout' });
+  if (!r.was) require('./fills').sendWelcome(r.id);
   // the welcome offer's free pack, when this address joined the email list (server/maillist.js)
   if (!r.was) require('./maillist').onVerified(r.id, r.email).catch((e) => console.error('maillist', e.message));
   return { ok: true };

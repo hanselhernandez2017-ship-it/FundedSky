@@ -155,7 +155,7 @@ async function finish(req, res) {
   const sr = await auth.staffRoleFor(p.email); if (sr) await db.q('UPDATE users SET role=$2 WHERE id=$1', [u0.id, sr]);
   const u = await db.one('SELECT * FROM users WHERE id=$1', [u0.id]);
   require('./integrations').alert('user', `New sign-up: ${first} ${last} from ${country} (Google)`, { user: { id: u.tid, email: u.email, first: u.first, last: u.last, country: u.country || null }, referredBy: !!u.referred_by, createdAt: u.created_at });
-  require('./mail').t('welcome', u.id, { url: BASE() + '/checkout' });
+  require('./fills').sendWelcome(u.id);
   await auth.startSession(req, res, u);
   res.append('Set-Cookie', cookie('fs_gsu', '', 0));
   return { ok: true, next: p.next || (auth.STAFF.includes(u.role) ? '/admin' : '/app') };
