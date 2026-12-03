@@ -234,7 +234,7 @@ app.post('/api/auth/verify', limit(10, 60000), h((req) => auth.verifyEmail(req))
 app.post('/api/auth/resend', auth.needUser, limit(4, 60000), h((req) => auth.resendVerify(req)));
 app.post('/api/auth/email', auth.needUser, limit(4, 60000), h((req) => auth.changeEmail(req)));
 // The trader's own unused codes that work at checkout, for the one-tap chips under the code field (nothing when logged out or rewards are off)
-app.get('/api/checkout/codes', h(async (req) => ({ codes: req.user ? (await trader.myCodes(req.user.id, await flagOn('rewards'))).filter((c) => c.co && !c.used).map((c) => ({ code: c.code, label: c.label, kind: c.kind, pct: c.pct, size: c.kind === 'free_eval' ? c.size || 25000 : undefined })) : [] })));
+app.get('/api/checkout/codes', h(async (req) => ({ codes: req.user ? (await trader.myCodes(req.user.id, await flagOn('rewards'))).filter((c) => c.co && !c.used).map((c) => ({ code: c.code, label: c.label, kind: c.kind, pct: c.pct, size: c.kind === 'free_eval' ? c.size || 25000 : undefined, evalOnly: c.ev || undefined })) : [] })));
 app.post('/api/cart/price', limit(60, 60000), h(async (req) => { const out = await core.priceCart(req.body.items, { promo: req.body.promo, coupon: req.body.coupon, userId: req.user && req.user.id, ref: req.user ? null : await auth.refOf(auth.parseCookies(req.headers.cookie).fs_ref) });
   // the same limits the order is checked against (blocked countries, caps), so checkout can say why before payment
   if (req.user) { try { await pay.checkLimits(req.user, out.items); } catch (e) { if (!e.status || e.status >= 500) throw e; out.blocked = e.message; } }
@@ -385,8 +385,15 @@ T.post('/articles/stat', limit(120, 60000), h(async (req) => { await require('./
 T.get('/help/article/:id', h(async (req, res) => { if (!/^\d{1,20}$/.test(req.params.id)) bad('Article not found', 404); const a = await require('./helpcenter').article(req.params.id); if (!a) bad('Article not found', 404); res.set('Cache-Control', 'private, max-age=300'); return a; }));
 T.get('/help/search', limit(60, 60000, 'help-search'), h(async (req) => ({ ids: await require('./helpcenter').search(clean(String(req.query.q || ''), 120)) })));
 const SETTING_KEYS = ['nEmail', 'nSms', 'nPush', 'nNews', 'nMkt', 'nComp', 'mfaPay', 'certFull']; // certFull: full name on certificates (Settings › Privacy)
-T.post('/settings', h(async (req) => { const o = {}; for (const k of SETTING_KEYS) if (k in req.body) o[k] = !!req.body[k]; await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [req.user.id, JSON.stringify(o)]); }));
-T.post('/profile', h(async (req) => { const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err); await db.q("UPDATE users SET phone=$2, settings=COALESCE(settings,'{}'::jsonb)||jsonb_build_object('phoneIso',$3::text) WHERE id=$1", [req.user.id, ph.phone, ph.iso]); return { ok: true, phone: ph.phone }; }));
+// each switch is true or false (the strings "true" and "false" too); anything else is refused, so "false" can never be saved as on
+const onOff = (v) => (v === true || v === false ? v : /^(true|false)$/i.test(String(v)) && typeof v === 'string' ? v.toLowerCase() === 'true' : null);
+// The trader's own switches and phone number go in the audit log (their profile log) when they change: which switch, old and new;
+// the phone only by its last 4 digits ('none' when removed)
+const phoneLog = (req, to) => { const last4 = (v) => (v ? '•••' + String(v).replace(/\D/g, '').slice(-4) : 'none'); return to !== (req.user.phone || '') ? core.audit(req.user.id, 'trader.phone', req.user.tid, { from: last4(req.user.phone), to: last4(to) }) : null; };
+T.post('/settings', h(async (req) => { const o = {}; for (const k of SETTING_KEYS) if (k in req.body) { const v = onOff(req.body[k]); if (v === null) bad('Each setting must be on or off (true or false).'); o[k] = v; } await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [req.user.id, JSON.stringify(o)]);
+  const was = req.user.settings || {}; const ch = Object.keys(o).filter((k) => o[k] !== (was[k] === undefined ? undefined : !!was[k])); if (ch.length) await core.audit(req.user.id, 'trader.settings', req.user.tid, { changes: Object.fromEntries(ch.map((k) => [k, { from: was[k] === undefined ? null : !!was[k], to: o[k] }])) }); }));
+// an empty phone number removes it (it is optional); anything typed must be a valid number for the picked country
+T.post('/profile', h(async (req) => { if (!String(req.body.phone == null ? '' : req.body.phone).trim()) { await db.q("UPDATE users SET phone='' WHERE id=$1", [req.user.id]); await phoneLog(req, ''); return { ok: true, phone: '' }; } const ph = require('./phone').parse(req.body.phoneIso, req.body.phone); if (ph.err) bad(ph.err); await db.q("UPDATE users SET phone=$2, settings=COALESCE(settings,'{}'::jsonb)||jsonb_build_object('phoneIso',$3::text) WHERE id=$1", [req.user.id, ph.phone, ph.iso]); await phoneLog(req, ph.phone); return { ok: true, phone: ph.phone }; }));
 T.post('/password', h((req) => auth.changePassword(req)));
 // The id is the hash shown in the sessions list (util.sessId), never part of the token itself
 T.post('/sessions/:id/revoke', h(async (req) => { const p = String(req.params.id || ''); if (!/^[a-f0-9]{16}$/.test(p)) bad('Unknown session'); const { sessId } = require('./util');
@@ -455,6 +462,8 @@ T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off righ
   // what a reward gives comes from the reward itself (type and value in the catalog); one with no usable effect is not in this list
   const r = (await content.rewards()).find((x) => x.id === req.params.id); if (!r) bad('Reward not found', 404);
   const b = req.body || {}; const uid = req.user.id; let ship = null;
+  // affordability first, so a trader short of credits hears that (not "Pick a size."); it is checked again under the row lock below
+  const have = await db.one('SELECT points FROM users WHERE id=$1', [uid]); if (!have || have.points < r.pts) bad('You need more credits for this reward.');
   if (r.type === 'merch') { const need = (k, n, lab) => { const v = clean(b[k], n); if (!v) bad('Add ' + lab); return v; }; if (!['S', 'M', 'L', 'XL', 'XXL'].includes(b.size)) bad('Pick a size.');
     ship = { size: b.size, name: need('name', 80, 'the name for the parcel'), line1: need('line1', 120, 'your street address'), line2: clean(b.line2, 120), city: need('city', 80, 'your city'), region: clean(b.region, 80), postal: need('postal', 20, 'your postal code'), country: need('country', 60, 'your country') }; }
   return db.tx(async (c) => {
@@ -476,6 +485,7 @@ T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off righ
     }
     await c.q("INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,$3,'redeem',$4)", [uid, 'Redeemed ' + r.n, -r.pts, r.id + '|' + ref]);
     await c.q('UPDATE users SET points=points-$2 WHERE id=$1', [uid, r.pts]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [uid, 'reward.redeem', req.user.tid, { reward: r.id, name: r.n, type: r.type, credits: r.pts, ref }]);
     return Object.assign({ type: r.type, name: r.n }, out);
   });
 }));
@@ -511,7 +521,9 @@ T.post('/kyc', h(async (req) => {
   const idType = ID_TYPES.find((x) => x === clean(b.idType, 40)); if (!idType) bad('Choose your ID type.');
   const idn = clean(b.idNumber, 40).replace(/[\s-]/g, ''); if (!/^[A-Za-z0-9]{5,20}$/.test(idn) || !/\d/.test(idn)) bad('Enter the ID number exactly as it is on the document (5 to 20 letters and numbers).');
   const k = { name, dob, country: crow[0], idType, idLast4: idn.slice(-4), at: new Date().toISOString() };
-  await db.q("UPDATE users SET kyc=$2, kyc_status='submitted' WHERE id=$1 AND kyc_status NOT IN ('verified','submitted')", [req.user.id, k]);
+  const sent = await db.one("UPDATE users SET kyc=$2, kyc_status='submitted' WHERE id=$1 AND kyc_status NOT IN ('verified','submitted') RETURNING id", [req.user.id, k]);
+  // logged without the ID number or date of birth (the profile shows those only with a reason)
+  if (sent) await core.audit(req.user.id, 'kyc.submit', req.user.tid, { via: 'form', idType, country: crow[0] });
 }));
 T.post('/affiliate/apply', needFlag('affiliates', 'The affiliate program is not taking applications right now'), h((req) => require('./affiliates').apply(req.user, req.body || {}, core)));
 // Marketing board (server/mk_track.js): the tracking beacon and /api/admin/mk. Here, because the trader router below signs in
@@ -798,6 +810,8 @@ migrate().then(async () => {
   if (I.keyWarning()) db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', ['startup', 'SECURITY: ' + I.keyWarning()]).catch(() => {});
   // MOCK_DATA=seed or wipe (server/mock.js): pre-launch sample data, run once the server is up so start-up is not held back
   setTimeout(() => require('./mock').run().catch((e) => console.error('[mock]', e)), 8000);
+  // Audit log indexes are built in the background once the server is up (migrate.js auditIndexes)
+  setTimeout(() => require('./migrate').auditIndexes().catch((e) => console.error('[audit indexes]', e && e.message)), 15000);
   const server = app.listen(PORT, () => console.log('FundedSky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
   sim.start(); require('./riskscan').start(); require('./automations').start(); require('./helpcenter').start(); try { require('./mk_track').start(); } catch (e) { console.error('[mk] start', e.message); } try { require('./wa_track').start(); } catch (e) { console.error('[wa] start', e.message); }
   // Sessions and one-time links saved before tokens were hashed are hashed in place. Not at once: during a deploy the old server

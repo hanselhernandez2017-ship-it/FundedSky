@@ -71,7 +71,12 @@ async function callback(req, res) {
   if (u) {
     if (u.status === 'banned') return fail(res, 'closed');
     if (u.status === 'suspended') return fail(res, auth.STAFF.includes(u.role) ? 'staffoff' : 'review');
-    if (!u.verified) {
+    // A confirmed account whose sign-in email staff changed (admin.js PUT /users/:id/details sets settings.reconfirm): it is not a
+    // fresh sign-up, so nothing is reclaimed and no staff role is given. Google showing this person owns the new inbox confirms it,
+    // as the emailed code would (auth.verifyEmail); a Google account found by its link but with another address confirms nothing.
+    const reconfirm = !u.verified && !!(u.settings && u.settings.reconfirm); const sameInbox = String(u.email || '').toLowerCase() === email;
+    if (reconfirm) { if (sameInbox && (await db.one("UPDATE users SET settings = settings - 'reconfirm' WHERE id=$1 AND settings ? 'reconfirm' RETURNING id", [u.id]))) await require('./core').audit(u.id, 'auth.email.confirm', u.tid, { email: u.email, via: 'google' }); }
+    else if (!u.verified) {
       // Never confirmed: whoever signed up may not own the inbox. Google just showed this person does, so the account is cleared
       // of what that sign-up set up (reclaim) before it is theirs; only then can a staff role it is entitled to be given
       const done = await reclaim(u, String(p.sub));
@@ -82,7 +87,7 @@ async function callback(req, res) {
       }
     }
     // Google confirmed the address, so the account is tied to this Google account and its email counts as confirmed
-    await db.q("UPDATE users SET settings = COALESCE(settings,'{}'::jsonb) || jsonb_build_object('googleSub', $2::text), verified = true WHERE id=$1", [u.id, String(p.sub)]);
+    await db.q("UPDATE users SET settings = COALESCE(settings,'{}'::jsonb) || jsonb_build_object('googleSub', $2::text), verified = (verified OR $3) WHERE id=$1", [u.id, String(p.sub), !reconfirm || sameInbox]);
     // read again: a reclaim turned two-step login off and may have given a staff role
     u = await db.one('SELECT * FROM users WHERE id=$1', [u.id]);
     if (u.mfa_on) { const ticket = await auth.makeToken(u.id, 'mfa', 0.1); return res.redirect('/login?mfa=' + encodeURIComponent(ticket) + (s.next ? '&next=' + encodeURIComponent(s.next) : '')); }

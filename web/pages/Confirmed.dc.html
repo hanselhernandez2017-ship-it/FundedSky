@@ -54,7 +54,7 @@ a:focus-visible{outline:2px solid #7CC4FF;outline-offset:2px}
 <main class="fs-main" style="max-width: 760px; margin: 0 auto; padding: 64px 32px; display: flex; flex-direction: column; gap: 36px; box-sizing: border-box;">
 <div style="display: flex; flex-direction: column; gap: 14px;">
 <span style="width: 48px; height: 48px; border-radius: 24px; background: #13202E; color: #7CC4FF; display: flex; align-items: center; justify-content: center;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg></span>
-<p style="margin: 0; font-stretch: 125%; font-size: 11px; line-height: 16px; letter-spacing: 0.16em; text-transform: uppercase; color: #9C9693; font-weight: 500;">{{ eyebrow }}</p>
+<p style="margin: 0; font-size: 13px; line-height: 16px; letter-spacing: 0; color: #9C9693; font-weight: 500;">{{ eyebrow }}</p>
 <h1 class="fs-h1" style="margin: 0; font-size: 56px; line-height: 58px; font-weight: 600; letter-spacing: -0.035em;">{{ h1a }}<span style="color: #7CC4FF;">{{ h1b }}</span></h1>
 <p class="fs-lead" style="margin: 0; font-size: 17px; line-height: 26px; color: #D4CFCD;">{{ lead }}</p>
 </div>
@@ -105,7 +105,7 @@ class Component extends DCLogic {
     const isInst = o.kind === 'instant', isMixed = o.kind === 'mixed';
     if (isCred) return { ...ME, showSteps: true,
       homeHref: '/home', dashHref: '/app/packs', rulesHref: '/app/packs?tab=col', h1a: 'Credits Added. ', h1b: 'Open a Pack.', cta1: 'Go to Packs', cta2: 'See My Cards', stepA: 'Credits & Payment', stepC: 'Done', threeSteps: false, stepN: '2',
-      eyebrow: paid ? 'Payment Received · Order ' + o.code : 'Waiting for payment · Order ' + o.code,
+      eyebrow: paid ? 'Payment Received · Order ' + o.code : 'Waiting for Payment · Order ' + o.code,
       lead: !paid ? 'We have not received the payment yet. This page updates on its own.' : `${fmt(o.credits)} credits are in your account. Your balance is now ${fmt(o.balance)} credits.`,
       s1t: 'Pick a Pack', s1d: 'Five packs, each with its own odds. Every pack holds three cards.',
       s2t: 'Flip Your Cards', s2d: 'Discounts, free resets, fewer trading days, rule removals and free accounts.',
@@ -115,7 +115,7 @@ class Component extends DCLogic {
     return { ...ME, showSteps: true,
       h1a: "You're In. ", h1b: "Let's Trade.", cta1: 'Go to Dashboard', cta2: 'Read the Rules', stepA: 'Choose Account', stepC: 'Start Trading', threeSteps: true, stepN: '3', rulesHref: '/app/resources?tab=rules',
       homeHref: '/home', dashHref: n === 1 && !isReset ? '/app/account?acct=' + encodeURIComponent(o.accounts[0]) : '/app',
-      eyebrow: !o ? (this.state.err || 'Checking your payment…') : paid ? 'Payment Received · Order ' + o.code : 'Waiting for payment · Order ' + o.code,
+      eyebrow: !o ? (this.state.err || 'Checking Your Payment…') : paid ? 'Payment Received · Order ' + o.code : 'Waiting for Payment · Order ' + o.code,
       lead: !o ? '' : !paid ? 'We have not received the payment yet. This page updates on its own.' : isAct ? `Your funded account ${o.accounts[0] || ''} is ready in your dashboard.` : isReset ? `${o.account} is back to its starting balance.` : `${n === 1 ? 'Your ' + (first ? String(first.label).replace(/\s*·\s*/g, ' ') : '') + ' account is' : n + ' accounts are'} ready in your dashboard: ${o.accounts.join(', ')}.${packsLine}`,
       s1t: 'Open Your Dashboard', s1d: 'Every account, its rules and its live progress are there.',
       s2t: 'Start Trading', s2d: 'Trades on your account come from the FundedSky simulated feed while platform connections are set up. Your platform login arrives by email once your platform connection is set up.',

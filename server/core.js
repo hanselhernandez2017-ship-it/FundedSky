@@ -255,6 +255,36 @@ async function points(c, userId, delta, label, kind) {
   await (c || db).q('INSERT INTO points_log(user_id,label,delta,kind) VALUES($1,$2,$3,$4)', [userId, label, delta, kind || (delta > 0 ? 'earned' : 'refund')]);
   await (c || db).q('UPDATE users SET points=points+$1 WHERE id=$2', [delta, userId]);
 }
+// A ban or a deletion of personal data stops everything the trader has running. Payouts nobody has started sending (requested, or
+// failed) with no provider reference are denied, as for a refund: the held profit goes back to the account, the trader is told
+// (note), payout.deny is logged, and their hold and first-approval entries are cleared as the Deny button does. Approved payouts,
+// and any with a provider reference, may already be on their way: they are left to Finance (left), with a staff note and an alert.
+// Then every open account closes. Logged on each account (its History) and once on the trader (profile log).
+const DENY_ON_CLOSE = ['requested', 'failed'];
+async function closeTrader(actorId, userId, why, note) {
+  const denied = []; const left = [];
+  for (const p of await db.all('SELECT code, status, provider_ref FROM payouts WHERE user_id=$1 AND status = ANY($2) ORDER BY id', [userId, OPEN_PAY])) {
+    if (!DENY_ON_CLOSE.includes(p.status) || p.provider_ref) { left.push(p.code); continue; }
+    // denyOnly: checked again under the payout's row lock, so one approved in the meantime is left alone
+    try { await reviewPayout(actorId, p.code, 'deny', note, null, { denyOnly: DENY_ON_CLOSE }); denied.push(p.code); } catch (e) { left.push(p.code); console.error('close trader payout', p.code, e.message); } }
+  if (denied.length) await db.q("UPDATE kv SET v = v - $1::text[], updated_at=now() WHERE k IN ('store.risk.payhold', 'payout.firstok')", [denied]);
+  if (left.length) { const u = await db.one('SELECT tid FROM users WHERE id=$1', [userId]); const msg = `${why}. Not denied automatically, check with Finance: ${left.join(', ')} (approved or already with the payout provider).`;
+    await db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_array($2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || $2::jsonb", ['note.user.' + userId, JSON.stringify({ by: 'System', at: new Date().toISOString(), body: msg })]);
+    require('./integrations').alert('payout', `:warning: ${u ? u.tid : 'A trader'} was closed (${why}). Payouts left for Finance to send or deny: ${left.join(', ')}`).catch(() => {}); }
+  const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Account closed by FundedSky' WHERE user_id=$1 AND phase IN ('active','passed','review') RETURNING id", [userId])).map((x) => x.id);
+  for (const id of closed) await audit(actorId, 'account.close', id, { reason: why });
+  if (closed.length || denied.length || left.length) await db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT $1, $2, tid, $4 FROM users WHERE id=$3', [actorId || null, 'user.accounts_closed', userId, { reason: why, closed, denied, left }]);
+  return { closed, denied, left };
+}
+// What changed between two saved values, for the audit log: { changes: { key: { from, to } } } for top-level keys (list items by
+// their id, else their place), the same shape as integration.update; values are cut to 160 characters, at most 25 keys
+const shortVal = (v) => { if (v === undefined) return null; const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > 160 ? s.slice(0, 157) + '...' : s; };
+function changeOf(before, after) {
+  const key = (x, i) => (x && typeof x === 'object' && (x.id != null || x.key != null) ? String(x.id != null ? x.id : x.key) : String(i));
+  const asMap = (v) => (Array.isArray(v) ? Object.fromEntries(v.map((x, i) => [key(x, i), x])) : v && typeof v === 'object' ? v : v === undefined || v === null ? {} : { value: v });
+  const A = asMap(before); const B = asMap(after); const ks = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter((k) => JSON.stringify(A[k]) !== JSON.stringify(B[k]));
+  return { changes: Object.fromEntries(ks.slice(0, 25).map((k) => [k, { from: shortVal(A[k]), to: shortVal(B[k]) }])), more: ks.length > 25 ? ks.length - 25 : undefined };
+}
 async function audit(actorId, action, target, meta) {
   await db.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId || null, action, target || '', meta || {}]);
 }
@@ -364,7 +394,9 @@ async function signAgreement(userId, accountId) {
     await c.q('UPDATE accounts SET steps=$2 WHERE id=$1', [a.id, steps]);
     await c.q("UPDATE users SET agreements = agreements || $2 WHERE id=$1", [userId, JSON.stringify({ funded: new Date().toISOString() })]);
     const cat = await catalog(); const ord = a.order_id ? await c.one('SELECT items FROM orders WHERE id=$1', [a.order_id]) : null; const fee = feesOf(cat, a, ord).activation;
-    if (!fee) { const id = await activateFunded(c, a.id, userId, null); return { funded: id }; }
+    // the trader's signature is in the audit log (the account's History), with the funded account it opened or the fee still due
+    if (!fee) { const id = await activateFunded(c, a.id, userId, null); await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'account.agreement', a.id, { by: 'trader', funded: id }]); return { funded: id }; }
+    if (!(a.steps && a.steps.agreement)) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'account.agreement', a.id, { by: 'trader', fee }]);
     if (!(a.steps && a.steps.agreement)) M('actfee', userId, { account: a.id, plan: await pName(a.plan), size: kLabel(a.size), fee: money(fee), url: require('./auth').BASE() + '/app#account?acct=' + a.id });
     return { activation: fee };
   });
@@ -480,6 +512,7 @@ async function requestPayout(userId, accountId, amount, methodId) {
     // Hold the gross amount out of the account while in review. Until it is paid the held money still counts as in the account for
     // the max loss floor (sim.ingestTrade adds it back), so a hold never causes a breach; a denied payout returns it in full.
     await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, gross]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail }]);
     M('payreq', userId, { amount: money(net), account: a.id, time: etTime(), url: require('./auth').BASE() + '/app#payouts' });
     await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. Reviewed in 1 to 2 business days.`, 'payouts');
     { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:hourglass: Payout ${code} requested: ${money(net)} from ${a.id} (${m.rail})`, { payout: code, status: 'requested', account: a.id, number: qd.number, gross: Number(gross), split: qd.split, amount: Number(net), currency: 'USD', rail: m.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
@@ -566,6 +599,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       await notify(c, p.user_id, `Payout ${p.code} is being sent again`, `${money(p.amount)} to ${p.method}.`, 'payouts');
     } else if (action === 'deny') {
       if (!OPEN_PAY.includes(p.status)) bad('This payout can no longer be denied.');
+      if (opt.denyOnly && (!opt.denyOnly.includes(p.status) || p.provider_ref)) bad('This payout is approved or already with the payout provider. Finance decides it.');
       await c.q("UPDATE payouts SET status='denied', denied_at=now(), reviewed_by=$2, note=$3 WHERE id=$1", [p.id, actorId, note || '']);
       await releaseHold(c, p);
       M('paydeny', p.user_id, { amount: money2(p.amount), returned: money2(p.gross), account: a.id, reason: note || 'Support will contact you with details.', url });
@@ -576,4 +610,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   });
 }
 
-module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, OPEN_PAY, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };
+module.exports = { feesOf, feesNow, agreementReady, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };

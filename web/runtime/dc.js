@@ -55,7 +55,8 @@
     const vals = comp.renderVals ? comp.renderVals() : {};
     const html = render(tpl, vals);
     const next = document.createElement('div'); next.innerHTML = html;
-    if (window.morphdom) window.morphdom(root, next, { childrenOnly: true, onBeforeElUpdated: (from, to) => { if (from.hasAttribute && from.hasAttribute('data-keep')) return false; if (from === document.activeElement && (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') && from.type !== 'checkbox' && from.type !== 'radio') { to.value = from.value; } return true; } });
+    // <details data-keep-open> is opened and closed by the visitor, not by the template: a re-render keeps it as it is, with its summary's aria-expanded
+    if (window.morphdom) window.morphdom(root, next, { childrenOnly: true, onBeforeElUpdated: (from, to) => { if (from.hasAttribute && from.hasAttribute('data-keep')) return false; if (from.tagName === 'DETAILS' && from.hasAttribute('data-keep-open')) { to.open = from.open; const a = from.querySelector('summary'), b = to.querySelector('summary'); if (a && b && a.hasAttribute('aria-expanded')) b.setAttribute('aria-expanded', a.getAttribute('aria-expanded')); } if (from === document.activeElement && (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') && from.type !== 'checkbox' && from.type !== 'radio') { to.value = from.value; } return true; } });
     else root.innerHTML = html;
     root._fns = FNS;
     if (comp.componentDidUpdate) comp.componentDidUpdate();
