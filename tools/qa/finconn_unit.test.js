@@ -83,6 +83,8 @@ test('mail.sendT reports what happened to the email, and still returns the outbo
   let kvs = {}; let nextId = 100; const rows = {};
   STUBS = [
     [(t, p) => has('SELECT v FROM kv WHERE k=$1')(t), (t, p) => (Object.hasOwn(kvs, p[0]) ? { v: kvs[p[0]] } : null)],
+    // the suppression list (table email_suppressions, looked up by address in any letter case), filled from kvs['store.emails.supp']
+    [has('FROM email_suppressions WHERE lower(email)=lower($1)'), (t, p) => { const x = (kvs['store.emails.supp'] || []).find((y) => String(y.a).toLowerCase() === String(p[0]).toLowerCase()); return x ? { k: x.k } : null; }],
     [has('FROM users WHERE id=$1'), { id: 9, country: 'US', settings: {} }],
     [has('INSERT INTO outbox'), (t, p) => { const id = ++nextId; rows[id] = { to: p[0], status: p[4] }; return { id }; }],
     [has('UPDATE outbox SET status=$2'), (t, p) => { rows[p[0]].status = p[1]; return null; }],

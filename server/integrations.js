@@ -98,11 +98,13 @@ const chatNote = (id, rows) => { const on = (k) => !!(rows[k] && rows[k].enabled
 // Safe view for the back office: secrets masked
 async function list() {
   const rows = await load();
+  // Crisp's webhook key: once an admin made a new one (crisp.js rotateHookKey) only its hash is kept, so the address cannot be shown again
+  const crispKey = await require('./crisp').hookKeyInfo().catch(() => null);
   return Object.entries(PROVIDERS).map(([id, p]) => {
     const r = rows[id] || { config: {}, enabled: false };
     const addrBad = NG.FIELD_RULES[id] ? badField(id, Object.fromEntries(Object.keys(NG.FIELD_RULES[id]).map((k) => [k, (p.fields.find((f) => f[0] === k) || [])[2] === 'secret' ? dec(r.config[k] || '') : r.config[k]]))) : '';
     const note0 = chatNote(id, rows); const note = addrBad ? ('This service is treated as off until the address is fixed. ' + addrBad + (note0 ? ' ' + note0 : '')) : note0;
-    return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '', note,
+    return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey && !crispKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '', hookKeyAt: id === 'crisp' && crispKey ? crispKey.at : undefined, note,
       fields: p.fields.map(([k, label, type, def, opts]) => ({ k, label, type, opts: opts || null, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? keyHint(dec(r.config[k]) || '') : '' })) };
   });
 }
@@ -155,7 +157,7 @@ const SUMSUB_BASE = process.env.NODE_ENV !== 'production' && process.env.SUMSUB_
 async function sumsub(c, method, path, obj) {
   const body = obj ? JSON.stringify(obj) : '';
   const r = await fetch(SUMSUB_BASE + path, { method, headers: sumsubSign(c, method, path, body), body: body || undefined, signal: T() });
-  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.description || j.message || 'Sumsub error ' + r.status); return j;
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.description || j.message || 'Sumsub error ' + r.status), { sumsubStatus: r.status }); return j;
 }
 // A file from Sumsub (a document photo or selfie): the bytes and their type, never parsed as JSON
 async function sumsubFile(c, path) {

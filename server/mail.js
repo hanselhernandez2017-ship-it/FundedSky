@@ -10,11 +10,11 @@ const BRAND0 = { address: '', support: 'support@fundedsky.com', legal: 'All Fund
 const RULES0 = { quiet: true, qFrom: '21:00', qTo: '08:00', capDay: '1', capWeek: '3', pauseMk: false, noMkAfterBreach: true, test: false, testTo: '', failover: true };
 
 async function cfg() {
-  const [tpl, state, rules, brand, supp] = await Promise.all(['tpl', 'state', 'rules', 'brand', 'supp'].map((k) => kv('store.emails.' + k)));
+  const [tpl, state, rules, brand] = await Promise.all(['tpl', 'state', 'rules', 'brand'].map((k) => kv('store.emails.' + k)));
   const co = await company();
   // Company Details fill the footer; a value typed in the Emails board's Brand and Footer wins when it differs from the default
   const b1 = Object.assign({}, brand || {}); ['address', 'support', 'legal'].forEach((k) => { if (!b1[k] || !String(b1[k]).trim() || b1[k] === BRAND0[k]) delete b1[k]; });
-  return { tpl: tpl || {}, state: state || {}, rules: Object.assign({}, RULES0, rules || {}), brand: Object.assign({}, BRAND0, { name: co.legal || co.brand, address: co.address, support: co.support }, b1), supp: supp || [] };
+  return { tpl: tpl || {}, state: state || {}, rules: Object.assign({}, RULES0, rules || {}), brand: Object.assign({}, BRAND0, { name: co.legal || co.brand, address: co.address, support: co.support }, b1) };
 }
 // Settings > Company Details (older saves used supportEmail / legalName)
 async function company() {
@@ -476,7 +476,7 @@ async function sendT(key, to, vars = {}, opt = {}) {
   const u = opt.uid ? await db.one('SELECT id, country, settings FROM users WHERE id=$1', [opt.uid]) : await db.one('SELECT id, country, settings FROM users WHERE lower(email)=lower($1)', [String(to)]);
   if (!opt.force) { const g = await gate(e, key, u, C); if (g === 'skip') return why('skipped'); if (g === 'hold' && !opt.released) { await hold([{ key, to, vars, opt: { uid: u.id }, uid: u.id, at: new Date().toISOString() }]); return why('held'); } }
   if (e.mk && u) { vars = Object.assign({ unsub: await unsubLink(u.id), prefs: require('./auth').BASE() + '/app#settings?tab=notif' }, vars); }
-  const addr = String(to).toLowerCase(); const sup = C.supp.find((x) => String(x.a).toLowerCase() === addr);
+  const sup = await suppOf(to);
   let status = null;
   // A bounced address gets nothing. A spam complaint (or an unsubscribe on the list) stops marketing only: account notices and
   // required emails still go. Security emails skip the list too: Support can edit it, and must not be able to silence a trader's alerts.
@@ -549,29 +549,57 @@ function t(key, userId, vars = {}, opt) {
 }
 // Plain send (kept for staff-written messages). Pass a template key to use a design instead.
 async function send(to, subject, body, template = '') { return deliver({ to, subject, body, template }); }
+// ---------- Suppression list (table email_suppressions, one row per address in any letter case) ----------
+// Bounced: nothing is sent except security emails. Complained or Unsubscribed: marketing only. Shown and edited on the Emails board.
+const SUPP_RE = /^[^\s@]+@[^\s@]+$/;
+async function suppOf(to) { const a = String(to || '').trim(); if (!a) return null; return db.one('SELECT kind AS k FROM email_suppressions WHERE lower(email)=lower($1)', [a]); }
+async function suppList() { return (await db.all('SELECT email, kind, why, d, created_at FROM email_suppressions ORDER BY created_at DESC, id DESC')).map((r) => ({ a: r.email, k: r.kind, why: r.why, at: new Date(r.created_at).toISOString(), d: r.d || undefined })); }
+// One address added, never a second row; an address already on the list keeps its entry. Returns true when it was added.
+async function suppAdd(email, kind, why, src) { const a = String(email || '').trim(); if (!SUPP_RE.test(a) || a.length > 320) return false;
+  return !!(await db.one('INSERT INTO email_suppressions(email,kind,why,src) VALUES($1,$2,$3,$4) ON CONFLICT ((lower(email))) DO NOTHING RETURNING id', [a, String(kind || 'Bounced').slice(0, 30), String(why || '').slice(0, 300), String(src || 'staff').slice(0, 20)])); }
+// The Emails board saves the whole list (PUT /store/emails.supp). Addresses in it are added or updated, addresses left out are
+// removed, except a bounce or complaint Resend reported in the last 15 minutes: the board was probably loaded before it arrived, and
+// a save from that older copy must not quietly take it off. Returns what changed, for the audit log.
+async function suppSet(list) {
+  if (!Array.isArray(list)) require('./util').bad('Send the suppression list as a list of addresses.');
+  const rows = new Map(); for (const x of list) { const a = String((x && x.a) || '').trim(); if (!SUPP_RE.test(a) || a.length > 320) continue; if (!rows.has(a.toLowerCase())) rows.set(a.toLowerCase(), { a, k: String(x.k || 'Unsubscribed').slice(0, 30), why: String(x.why || '').slice(0, 300), d: x.d ? String(x.d).slice(0, 30) : null }); }
+  return db.tx(async (t) => {
+    const added = []; const changed = [];
+    for (const r of rows.values()) {
+      const o = await t.one(`INSERT INTO email_suppressions(email,kind,why,src,d) VALUES($1,$2,$3,'staff',$4) ON CONFLICT ((lower(email))) DO UPDATE SET kind=EXCLUDED.kind, why=EXCLUDED.why
+        WHERE email_suppressions.kind IS DISTINCT FROM EXCLUDED.kind OR email_suppressions.why IS DISTINCT FROM EXCLUDED.why RETURNING (xmax = 0) AS ins`, [r.a, r.k, r.why, r.d]);
+      if (o) (o.ins ? added : changed).push(r.a); }
+    const removed = (await t.all(`DELETE FROM email_suppressions WHERE NOT (lower(email) = ANY($1::text[])) AND NOT (src='resend' AND created_at > now() - interval '15 minutes') RETURNING email`, [[...rows.keys()]])).map((r) => r.email);
+    return { added: added.slice(0, 50), changed: changed.slice(0, 50), removed: removed.slice(0, 50), counts: { added: added.length, changed: changed.length, removed: removed.length } };
+  });
+}
+
 // Resend webhook (Svix-signed): delivered, opened, clicked, bounced, complained. Bounces and spam reports go on the suppression list.
+// Checked with the saved signing secret even while Resend is switched off; the signature is compared in constant time, the timestamp
+// must be a number within 10 minutes, and each svix-id is handled once (server/hooks.js).
 async function hook(req, res) {
-  const c = await I.cfg('resend').catch(() => null); const secret = c && c.webhookSecret; const body = req.body.toString('utf8');
-  const id = req.get('svix-id'), ts = req.get('svix-timestamp'), sig = req.get('svix-signature') || '';
-  if (!secret) { res.status(400).json({ error: 'Add the webhook signing secret in Settings > Integrations > Resend.' }); return; }
-  const want = require('crypto').createHmac('sha256', Buffer.from(String(secret).replace(/^whsec_/, ''), 'base64')).update(`${id}.${ts}.${body}`).digest('base64');
-  if (!sig.split(' ').some((x) => x.split(',')[1] === want) || Math.abs(Date.now() / 1000 - +ts) > 600) { res.status(401).end(); return; }
-  const ev = JSON.parse(body); const kind = String(ev.type || '').replace('email.', ''); const d = ev.data || {};
-  await db.q('INSERT INTO webhook_log(provider,event,ok,detail) VALUES($1,$2,$3,$4)', ['resend', ev.type, true, JSON.stringify({ email_id: d.email_id })]).catch(() => {});
-  const map = { delivered: 'delivered', opened: 'opened', clicked: 'clicked', bounced: 'bounced', complained: 'complaint', delivery_delayed: null, sent: null };
-  const st = map[kind];
-  if (d.email_id) {
-    const row = await db.one('SELECT id, status, to_email FROM outbox WHERE ext_id=$1', [d.email_id]);
-    if (row) {
-      const rank = { queued: 0, logged: 0, sent: 1, delivered: 2, opened: 3, clicked: 4, bounced: 5, complaint: 5, failed: 5 };
-      const next = st && (rank[st] || 0) >= (rank[row.status] || 0) ? st : row.status;
-      await db.q("UPDATE outbox SET status=$2, events = events || $3::jsonb WHERE id=$1", [row.id, next, JSON.stringify([{ k: kind, at: ev.created_at || new Date().toISOString(), link: d.click && d.click.link, why: d.bounce && d.bounce.message }])]);
-      if (kind === 'bounced' || kind === 'complained') {
-        const cur = (await kv('store.emails.supp')) || [];
-        if (!cur.some((x) => String(x.a).toLowerCase() === row.to_email.toLowerCase())) { cur.unshift({ a: row.to_email, k: kind === 'bounced' ? 'Bounced' : 'Complained', why: kind === 'bounced' ? ((d.bounce && d.bounce.message) || 'Bounced') : 'Marked as spam', at: new Date().toISOString() }); await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2', ['store.emails.supp', JSON.stringify(cur.slice(0, 5000))]); }
-      }
-    }
-  }
+  const H = require('./hooks');
+  const c = await H.stored('resend'); const secret = c && c.webhookSecret; const body = req.body.toString('utf8');
+  const id = String(req.get('svix-id') || ''), ts = req.get('svix-timestamp'), sig = String(req.get('svix-signature') || '');
+  if (!secret) { await H.refused('resend', req, 'not configured'); res.status(400).json({ error: 'Add the webhook signing secret in Settings > Integrations > Resend.' }); return; }
+  const want = H.hmac('sha256', Buffer.from(String(secret).replace(/^whsec_/, ''), 'base64'), `${id}.${ts}.${body}`, 'base64');
+  const okSig = !!id && id.length <= 200 && sig.split(' ').some((x) => { const [v, s1] = x.split(','); return v === 'v1' && H.same(s1, want); });
+  if (!okSig || !H.fresh(ts, 600)) { await H.refused('resend', req, okSig ? 'old or missing timestamp' : 'bad signature'); res.status(401).end(); return; }
+  let ev; try { ev = JSON.parse(body); } catch (e) { res.status(400).end(); return; }
+  const kind = String((ev && ev.type) || '').replace('email.', ''); const d = (ev && ev.data) || {};
+  const r = await H.once('resend', id, () => resendEvent(ev, kind, d));
+  await H.log('resend', r.repeat ? 'repeat ignored' : ev.type, true, JSON.stringify({ email_id: d.email_id || null, svix: id.slice(0, 60) }));
   res.json({ ok: true });
 }
-module.exports = { heroOf, toneOf, HERO_OF, HERO_ALT, FAMILY_OF, retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
+async function resendEvent(ev, kind, d) {
+  const map = { delivered: 'delivered', opened: 'opened', clicked: 'clicked', bounced: 'bounced', complained: 'complaint', delivery_delayed: null, sent: null };
+  const st = map[kind];
+  if (!d.email_id) return;
+  const row = await db.one('SELECT id, status, to_email FROM outbox WHERE ext_id=$1', [d.email_id]);
+  if (!row) return;
+  const rank = { queued: 0, logged: 0, sent: 1, delivered: 2, opened: 3, clicked: 4, bounced: 5, complaint: 5, failed: 5 };
+  const next = st && (rank[st] || 0) >= (rank[row.status] || 0) ? st : row.status;
+  await db.q("UPDATE outbox SET status=$2, events = events || $3::jsonb WHERE id=$1", [row.id, next, JSON.stringify([{ k: kind, at: ev.created_at || new Date().toISOString(), link: d.click && d.click.link, why: d.bounce && d.bounce.message }])]);
+  if (kind === 'bounced' || kind === 'complained') await suppAdd(row.to_email, kind === 'bounced' ? 'Bounced' : 'Complained', kind === 'bounced' ? ((d.bounce && d.bounce.message) || 'Bounced') : 'Marked as spam', 'resend');
+}
+module.exports = { suppOf, suppList, suppAdd, suppSet, heroOf, toneOf, HERO_OF, HERO_ALT, FAMILY_OF, retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };

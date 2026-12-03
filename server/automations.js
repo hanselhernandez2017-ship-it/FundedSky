@@ -118,6 +118,8 @@ async function housekeeping() {
   const step = async (name, fn) => { try { const n = await fn(); if (n) out[name] = n; } catch (e) { console.error('automations ' + name, e.message); } };
   // paid orders a crash or restart left unfulfilled (server/payments.js)
   await step('ordersRecovered', () => require('./payments').sweepUnfulfilled());
+  // crypto orders still pending: Confirmo is asked for the invoice, and a paid one is settled (a missed or refused webhook)
+  await step('cryptoRechecked', () => require('./payments').recheckConfirmo());
   // emails Resend could not take (timeouts, 429, 5xx) are sent again with backoff (server/mail.js)
   await step('mailRetried', () => mail.retryFailed());
   // sessions and one-time links made before tokens were stored hashed, or by a server still on the old code during a deploy
@@ -132,7 +134,8 @@ async function housekeeping() {
 const PRUNE = [
   ['error_log', "created_at < now() - interval '180 days'"], ['webhook_log', "created_at < now() - interval '180 days'"],
   ['outbox', "created_at < now() - interval '180 days'"], ['sessions', "expires_at < now() - interval '90 days'", 'token'],
-  ['tokens', "expires_at < now() - interval '7 days'", 'token'], ['rate_counts', "until < now() - interval '1 day'", 'k']];
+  ['tokens', "expires_at < now() - interval '7 days'", 'token'], ['rate_counts', "until < now() - interval '1 day'", 'k'],
+  ['webhook_events', "created_at < now() - interval '35 days'"]];
 async function prune() {
   let n = 0;
   for (const [t, where, key = 'id'] of PRUNE) for (let i = 0; i < 20; i++) { const r = await db.q(`DELETE FROM ${t} WHERE ${key} IN (SELECT ${key} FROM ${t} WHERE ${where} LIMIT 5000)`); n += r.rowCount; if (r.rowCount < 5000) break; }
