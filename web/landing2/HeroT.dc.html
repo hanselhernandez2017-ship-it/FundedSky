@@ -2012,7 +2012,6 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 /* As Seen On under the hero of Packs, Competitions and Affiliates: ruled top and bottom like the Trade On strip (.ht-plat) */
 .lp .pr2.pr2-rule{padding:0;border-top:1px solid var(--ln2);border-bottom:1px solid var(--ln2)}
 .lp .pr2-rule .pr2-in{justify-content:center;min-height:76px;box-sizing:border-box;padding-top:22px;padding-bottom:22px}
-.lp .pr2-rule+.ht-plat{border-top:0}
 @media (max-width:760px){.lp .pr2.pr2-rule{padding:0}.lp .pr2-rule .pr2-in{padding-top:16px;padding-bottom:16px}}
 
 /* ---- Pricing ---- */
@@ -4676,11 +4675,6 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </div>
 </section>
-<sc-if value="{{ yes }}" hint-placeholder-val="{{ true }}"><section class="pr2 pr2-rule" aria-label="As seen on">
-<div class="ht-wrap pr2-in"><span class="pr2-k">As Seen On</span>
-<div class="pr2-logos"><span class="l1">Investing<i>.com</i></span><span class="l2">BENZINGA</span><span class="l3">BUSINESS INSIDER</span><span class="l4">stocktwits</span><span class="l5">yahoo<i>!</i>finance</span><span class="l6">AP</span></div>
-</div>
-</section></sc-if>
 <div class="ht-plat"><div class="ht-wrap"><span>Trade on</span><b>Tradovate</b><b>NinjaTrader</b><b>TradingView</b><b>Rithmic</b></div></div>
 <sc-if value="{{ cst.on }}" hint-placeholder-val="{{ true }}"><section class="st2" aria-labelledby="cst-h">
 <div class="ht-wrap">
@@ -4710,6 +4704,11 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </div>
 </section>
+<sc-if value="{{ yes }}" hint-placeholder-val="{{ true }}"><section class="pr2 pr2-rule" aria-label="As seen on">
+<div class="ht-wrap pr2-in"><span class="pr2-k">As Seen On</span>
+<div class="pr2-logos"><span class="l1">Investing<i>.com</i></span><span class="l2">BENZINGA</span><span class="l3">BUSINESS INSIDER</span><span class="l4">stocktwits</span><span class="l5">yahoo<i>!</i>finance</span><span class="l6">AP</span></div>
+</div>
+</section></sc-if>
 
 <section class="cx-board" id="cx-board" aria-labelledby="cx-bh">
 <div class="ht-wrap">
