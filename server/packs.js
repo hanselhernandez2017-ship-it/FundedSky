@@ -368,7 +368,7 @@ async function ladderLine(items) {
   if (!(await enabled())) return null; const cfg = await config(); const t = ladderFor(cfg, items); if (!t || !(t.packs.length || t.credits)) return null;
   const full = t.packs.length >= 3 && new Set(t.packs).size === t.packs.length;
   const what = full ? 'The Full Pack Stack' : [summarize(cfg, t.packs)].concat(t.credits ? [t.credits.toLocaleString('en-US') + ' Credits'] : []).filter(Boolean).join(' + ');
-  return { label: 'Free Packs: ' + what, amount: 0, kind: 'packs', free: true };
+  return { label: what, amount: 0, kind: 'packs', free: true };
 }
 // Called inside fulfilOrder's transaction for paid account orders
 async function grantForOrder(c, o) {
