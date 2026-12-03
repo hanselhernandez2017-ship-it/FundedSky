@@ -567,8 +567,12 @@ button.tile span{font-size:12.5px;color:var(--mu)}button.tile b{display:block;fo
 .uhdn .il{display:flex;max-width:100%}
 .uhdn .il h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;min-width:0}
 .ck2.n i{background:var(--p3);color:var(--mu)}
-/* Profile tabs wrap onto a second row on wide screens instead of running off the edge */
-@media (min-width:901px){.subt.ptabs{flex-wrap:wrap;overflow:visible}.subt.ptabs button{padding:0 11px}}
+/* Profile tabs stay on one row and scroll sideways like every other tab strip; FSG.tabInView (prelude.js) keeps the open tab in view
+   and fades the edge that hides more tabs (classes tabfl / tabfr) */
+@media (min-width:901px){.subt.ptabs button{padding:0 11px}}
+.subt.tabfr{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent)}
+.subt.tabfl{-webkit-mask-image:linear-gradient(90deg,transparent,#000 56px);mask-image:linear-gradient(90deg,transparent,#000 56px)}
+.subt.tabfl.tabfr{-webkit-mask-image:linear-gradient(90deg,transparent,#000 56px,#000 calc(100% - 56px),transparent);mask-image:linear-gradient(90deg,transparent,#000 56px,#000 calc(100% - 56px),transparent)}
 
 /* identity document photos from Sumsub (Identity tab) */
 .fsbo .kdocs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:0 0 4px}

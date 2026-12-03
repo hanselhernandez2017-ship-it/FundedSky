@@ -119,7 +119,7 @@
     traders: BO.users.filter((u) => u.role === 'trader').slice(0, 600).map((u) => [F.short(u), F.full(u), u.country || '', u.tid]),
     accts: BO.accounts.slice(0, 1500).map((a) => a.id),
     pos: BO.payouts.slice(0, 600).map((p) => p.code),
-    ords: (BO.orders || []).slice(0, 1500).map((o) => o.code).filter(Boolean),
+    ords: (BO.orders || []).slice(0, 1500).filter((o) => o.code).map((o) => [o.code, o.name || '', o.total, o.status || '']),
     tks: BO.tickets.slice(0, 400).map((t) => [String(t.id), t.subject]),
     cbs: (BO.disputes || []).map((d) => { const u = F.user(d.user); return [d.id, F.short(u), d.reason]; }),
     cls: []
@@ -204,7 +204,7 @@
         : f.type === 'copy' ? `<div class="askcopy"><input id="${id}" class="mono" readonly value="${E(v)}"><button type="button" class="pill sm" data-askcopy="${id}">Copy</button></div>` : `<input id="${id}" type="${f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'}" ${f.type === 'number' ? 'step="any" inputmode="decimal"' : ''} maxlength="${f.max || 300}" value="${E(v)}" ${f.ph ? `placeholder="${E(f.ph)}"` : ''}>`;
       return `<div class="fl"><label for="${id}">${E(f.label)}</label>${inp}${f.hint ? `<span class="hint">${E(f.hint)}</span>` : ''}</div>`; };
     host.innerHTML = `<div class="drw-bg" data-ask="x"></div><div class="drw" role="dialog" aria-modal="true" aria-label="${E(o.title)}"><div class="drw-h"><h3>${E(o.title)}</h3><button class="ic" data-ask="x" style="margin-left:auto" aria-label="Close">✕</button></div>
-      <div class="drw-b fg">${o.intro ? `<p class="hint askintro">${E(o.intro)}</p>` : ''}${fields.map(fld).join('')}<p class="askerr" role="alert" hidden></p></div>
+      <div class="drw-b fg">${o.change ? `<div class="askchg"><span class="hint">${E(o.change[0])}</span><b><span>${E(o.change[1])}</span><span aria-hidden="true">→</span><span class="sr">to</span><span>${E(o.change[2])}</span></b></div>` : ''}${o.intro ? `<p class="hint askintro">${E(o.intro)}</p>` : ''}${fields.map(fld).join('')}<p class="askerr" role="alert" hidden></p></div>
       <div class="drw-f">${o.only ? `<button class="pill pri" data-ask="x">${E(o.only)}</button>` : `<button class="pill" data-ask="x">Cancel</button><button class="pill ${o.dng ? 'dng' : 'pri'}" data-ask="ok">${E(o.ok || 'Save')}</button>`}</div></div>`;
     (root && root.parentNode ? root.parentNode : document.body).appendChild(host);
     const done = (v) => { document.removeEventListener('keydown', onKey, true); host.querySelectorAll('button').forEach((b) => { b.disabled = true; }); F.shield(); host.remove(); resolve(v); };
@@ -244,6 +244,42 @@
     document.addEventListener('touchend', (ev) => { const s = t; t = null; if (!s || !s.dr.isConnected || s.dr.getAttribute('aria-busy') === 'true') return; const p = ev.changedTouches[0]; const dx = p.clientX - s.x, dy = p.clientY - s.y; const down = dy > 80 && dy > Math.abs(dx) * 1.5; const right = dx > 80 && dx > Math.abs(dy) * 1.5; if (!down && !right) return; if (scrolls(s.el, down ? 'y' : 'x')) return; const b = [...s.dr.querySelectorAll('.drw-f button')].find((x) => /^cancel$/i.test(x.textContent.trim())) || s.dr.querySelector('.drw-h .ic'); if (b && !b.disabled) b.click(); }, { passive: true }); })();
   // A yes or no question in the same drawer
   F.confirm = (title, text, ok, dng) => F.form({ title, intro: text, ok: ok || 'Confirm', dng: !!dng }).then((v) => !!v);
+  // A setting that changes from one value to another: the drawer shows the setting and "from → to", with Cancel and Confirm
+  F.confirmChange = (what, from, to, ok, note) => F.form({ title: 'Confirm Change', change: [what, from, to], intro: note || 'This takes effect as soon as you confirm. The change is kept in the audit log.', ok: ok || 'Confirm' }).then((v) => !!v);
+  // Setting switches that change a business rule, money, privacy or compliance behaviour ask first (back-office.md: write actions confirm in
+  // a drawer). One list for every board, by the board's address and the switch's data-k; data-act docT is Users > KYC Setup > Accepted Documents.
+  // Not on the list, so they still switch at once: display filters, staff notifications and support-desk preferences. Maintenance Mode asks in settings.js.
+  F.ASK_SET = {
+    users: ['mask', 'reason', 'docT'], affiliates: ['hold30', 'selfRef', 'autoApprove'], competitions: ['pubLb', 'hideName', 'showCtry', 'kycWin'],
+    compliance: ['holdNoForm', 'reaccept'], disputes: ['autoEv', 'autoRef', 'cbBlock', 'cbPause', 'cbEmail'], finance: ['receipts', 'hold48'],
+    platforms: ['proBlock', 'autoCreate', 'autoReset', 'closeInactive'], rewards: ['refOn'], risk: ['twoClose', 'twoReinstate'],
+    support: ['email', 'chatDash', 'chatCheckout', 'discord', 'linkReview'], team: ['newDevice', 'ipOnly']
+  };
+  (() => { let pass = null;
+    document.addEventListener('click', (ev) => { const el = ev.target.closest && ev.target.closest('[data-act="setT"],[data-act="docT"]'); if (!el || el.disabled) return;
+      if (pass === el) { pass = null; return; }
+      const board = location.pathname.replace(/\/+$/, '').split('/').pop().toLowerCase(); const doc = el.dataset.act === 'docT'; const k = doc ? 'docT' : el.dataset.k;
+      if (!(F.ASK_SET[board] || []).includes(k)) return;
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      const on = el.getAttribute('aria-checked') === 'true'; const h3 = el.closest('.card') && el.closest('.card').querySelector('.ch h3');
+      const label = (!doc && h3 ? h3.textContent.trim() + ': ' : '') + String(el.getAttribute('aria-label') || k).replace(/^Accept /, '');
+      const sel = doc ? `[data-act="docT"][data-i="${el.dataset.i}"]` : `[data-act="setT"][data-k="${k}"]`;
+      const ask = doc ? F.confirmChange('Accepted Documents: ' + label, on ? 'Accepted' : 'Not Accepted', on ? 'Not Accepted' : 'Accepted', on ? 'Stop Accepting' : 'Accept')
+        : F.confirmChange(label, on ? 'On' : 'Off', on ? 'Off' : 'On', on ? 'Turn Off' : 'Turn On');
+      ask.then((y) => { if (!y) return; const again = document.querySelector(sel) || el; if (!again.isConnected || (again.getAttribute('aria-checked') === 'true') !== on) return; pass = again; again.click(); pass = null; }); }, true); })();
+  // A tab strip that runs wider than the screen scrolls sideways in one row: keep where it was scrolled to (left) after a redraw, bring the
+  // open tab fully into view (centred the first time), fade the edge that hides more tabs, and let a mouse wheel scroll it sideways.
+  F.tabInView = (strip, left) => { if (!strip) return; if (left) strip.scrollLeft = left;
+    const edge = () => { const more = strip.scrollWidth > strip.clientWidth + 1; strip.classList.toggle('tabfl', more && strip.scrollLeft > 2); strip.classList.toggle('tabfr', more && strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 2); };
+    const fit = (centre) => { const on = strip.querySelector('[aria-selected="true"]');
+      if (on && strip.isConnected && strip.scrollWidth > strip.clientWidth + 1) { const sr = strip.getBoundingClientRect(); const r = on.getBoundingClientRect(); const pad = 32;
+        if (centre) strip.scrollLeft += r.left + r.width / 2 - (sr.left + sr.width / 2); else if (r.left < sr.left + pad) strip.scrollLeft -= sr.left + pad - r.left; else if (r.right > sr.right - pad) strip.scrollLeft += r.right - (sr.right - pad); }
+      edge(); };
+    fit(left == null);
+    // the web font can arrive after the first draw and widen the tabs: fit again once it has
+    if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => fit(left == null));
+    strip.addEventListener('scroll', edge, { passive: true });
+    strip.addEventListener('wheel', (ev) => { if (Math.abs(ev.deltaY) <= Math.abs(ev.deltaX) || strip.scrollWidth <= strip.clientWidth + 1) return; const max = strip.scrollWidth - strip.clientWidth; if ((ev.deltaY < 0 && strip.scrollLeft <= 0) || (ev.deltaY > 0 && strip.scrollLeft >= max - 1)) return; ev.preventDefault(); strip.scrollLeft += ev.deltaY; }, { passive: false }); };
   // Something to read or copy (a full address, a key shown once)
   F.show = (title, text, label, value) => F.form({ title, intro: text, fields: [{ k: 'v', label, value, type: 'copy' }], only: 'Done' });
   // ---- Drawers behave as modal dialogs on every board: aria-modal, focus moves in when one opens, Tab stays inside, and focus goes back to what opened it on close.

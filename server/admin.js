@@ -76,7 +76,12 @@ function healthWarnings() { const out = []; const kw = I.keyWarning(); if (kw) o
 // Which staff roles may save each back-office setting (admins can save all of them)
 const STORE_ROLES = [
   [/^catalog\.draft$/, ['risk']], [/^support\.(agents|reviews)$/, []], [/^support\./, ['support']], [/^finance\.refunds$/, ['finance', 'support']], [/^finance\./, ['finance']],
-  [/^affiliate\.payments$/, ['finance']], [/^(risk|fraud|compliance)\./, ['risk']], [/^disputes\./, ['finance', 'support']], [/^users\./, ['support', 'risk']],
+  // Disputes > Settings decides refunds, account pauses and card blocks after a chargeback: Finance. Support logs early warnings.
+  [/^affiliate\.payments$/, ['finance']], [/^(risk|fraud|compliance)\./, ['risk']], [/^disputes\.settings$/, ['finance']], [/^disputes\./, ['finance', 'support']],
+  // Users > KYC Setup > Accepted Documents and Users > Settings (privacy, login lock) are policy: Risk, which also sets the blocked
+  // countries (LIST_ROLES.countries); RESTRAINTS lets Risk only make users.settings stricter. Records saved by KYC decisions, tags,
+  // linked-account marks and change requests: Support and Risk. Any other users.* key (users.datareq is kept by the server): admins.
+  [/^users\.(docs|settings)$/, ['risk']], [/^users\.(kycmeta|linkok|tags|changes)$/, ['support', 'risk']],
   // emails.rules holds test mode and its test address, which can send every email somewhere else: admins only
   [/^emails\.rules$/, []], [/^(emails|rewards|competitions)\./, ['support']], [/^analytics\./, ['support', 'risk', 'finance']], [/^health\./, ['support', 'risk', 'finance']]
 ];
@@ -94,11 +99,13 @@ const RESTRAINTS = {
     ['hold48', 'switch off the 48-hour wait after a payout method changes', (v) => (v === false ? 1 : 0)]],
   // Users > Settings: personal details stay hidden and need a reason unless an admin says otherwise; the login lock (auth.lockAfter) only an admin raises
   'users.settings': [['mask', 'show personal details without asking', (v) => (v === false ? 1 : 0)], ['reason', 'show personal details or documents without a reason', (v) => (v === false ? 1 : 0)],
-    ['lockAfter', 'allow more wrong passwords before the login lock', (v) => require('./auth').lockAfterOf(v)]]
+    ['lockAfter', 'allow more wrong passwords before the login lock', (v) => require('./auth').lockAfterOf(v)]],
+  // Competitions > Leaderboard Settings (server/comps.js reads both as on unless set to false): full names in public and prizes without KYC
+  'competitions.settings': [['hideName', 'show full last names on the leaderboard', (v) => (v === false ? 1 : 0)], ['kycWin', 'give prizes to winners who have not passed KYC', (v) => (v === false ? 1 : 0)]]
 };
 const loosened = (k, before, after) => { for (const [f, what, eff] of RESTRAINTS[k] || []) if (eff((after || {})[f]) > eff((before || {})[f])) return what; return ''; };
 // Settings whose changes are kept in the audit log with the old and new values
-const AUDIT_FULL = ['emails.rules', 'risk.settings', 'finance.settings', 'compliance.holds', 'compliance.amlrules', 'disputes.settings', 'users.settings'];
+const AUDIT_FULL = ['emails.rules', 'risk.settings', 'finance.settings', 'compliance.holds', 'compliance.amlrules', 'disputes.settings', 'users.settings', 'competitions.settings'];
 // Users > Settings > Privacy, as the server applies it: both on unless an admin turned them off
 // What a trader is told when their identity check is rejected by staff (email, notice and Settings, Identity)
 const KYC_NO_LINE = require('./flows').KYC_NO_LINE;
@@ -307,7 +314,7 @@ function router(h) {
       db.all(`SELECT p.*, u.email, u.first, u.last, u.tid, u.kyc_status, u.tax_status, u.rise_status, u.country FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.id IN (SELECT id FROM payouts ORDER BY requested_at DESC LIMIT $1) OR p.status = ANY($2::text[]) OR p.code = ANY($3::text[]) OR p.user_id = ANY($4::int[]) ORDER BY p.requested_at DESC`, [CAP.payouts, core.OPEN_PAY, wantP, wantU]),
       ticketData(),
       db.all('SELECT id,to_email,subject,template,status,created_at FROM outbox ORDER BY created_at DESC LIMIT 300'),
-      db.all('SELECT a.*, u.first, u.last, u.email FROM audit a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.created_at DESC LIMIT 300'),
+      db.all("SELECT a.*, u.first, u.last, u.email, t.tid AS t_tid, t.first AS t_first, t.last AS t_last FROM (SELECT * FROM audit ORDER BY created_at DESC LIMIT 300) a LEFT JOIN users u ON u.id=a.actor_id LEFT JOIN users t ON a.action LIKE 'user.%' AND t.id = CASE WHEN a.target ~ '^[0-9]{1,9}$' THEN a.target::int END ORDER BY a.created_at DESC"),
       db.all("SELECT day, sum(pnl)::float pnl, sum(n_trades)::int n, count(*)::int accts FROM days WHERE day > (now() - interval '90 days')::date GROUP BY day ORDER BY day"),
       db.all("SELECT k, v FROM kv WHERE k LIKE 'content.%'")
     ]);
@@ -375,7 +382,9 @@ function router(h) {
       aff: { sum: affB.sum, self: affB.self, owed: affB.owed },
       payouts: payouts.map((p) => ({ code: p.code, account: p.account_id, user: p.user_id, tid: p.tid, name: `${p.first} ${p.last}`, email: p.email, country: p.country, kyc: p.kyc_status, tax: p.tax_status, rise: p.rise_status, tx: p.tx_hash, ref: p.provider_ref, hasDest: !!p.dest, tries: p.tries || 0, failedAt: p.failed_at, approvers: (p.approvers || []).map((x) => ({ id: x.id, name: x.name, note: x.note })), number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), method: p.method, rail: p.rail, status: p.status, batch: p.batch, note: p.note, reviewer: p.reviewed_by, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
       tickets: TD.out,
-      outbox, audit: auditRows.map((a) => ({ at: a.created_at, by: a.first ? `${a.first} ${a.last}` : (a.meta && a.meta.actor) || 'System', action: a.action, target: a.target, meta: a.meta })),
+      outbox, audit: auditRows.map((a) => ({ at: a.created_at, by: a.first ? `${a.first} ${a.last}` : (a.meta && a.meta.actor) || 'System', action: a.action, target: a.target, meta: a.meta,
+        // user.* rows that name the trader by numeric id (user.view): their name and T-id for the Detail column
+        targetName: a.t_tid ? `${`${a.t_first || ''} ${a.t_last || ''}`.trim()} (${a.t_tid})` : undefined })),
       methods: methods.map((m) => ({ user: m.user_id, rail: m.rail, label: m.label, def: m.is_default, unlock: m.unlock_at, created: m.created_at })),
       // stored content as saved; stored lessons show the built-in course as traders get it (server/edu.js withSeed)
       daily, content: Object.fromEntries(notes.map((n) => [n.k.slice(8), n.k === 'content.lessons' ? content.withSeedLessons(n.v) : n.v]))
@@ -1166,13 +1175,17 @@ function router(h) {
   }));
   // Search Everything: people, accounts, payouts, orders and tickets found in SQL, whatever their age
   r.get('/find', h(async (req) => {
-    const q = clean(req.query.q, 80).trim(); if (q.length < 2) return { users: [], accounts: [], payouts: [], orders: [], tickets: [] }; const l = likeQ(q); const idq = q.replace(/^#/, '');
+    const q = clean(req.query.q, 80).trim(); if (q.length < 2) return { users: [], accounts: [], payouts: [], orders: [], tickets: [] }; const l = likeQ(q);
+    // A ticket number: "#2", "ticket 2", "TKT-2". It never matches a trader's numeric id.
+    const tk = /^(?:#|ticket\s*#?\s*|tkt-?\s*)(\d{1,9})$/i.exec(q); const idq = tk ? tk[1] : q.replace(/^#/, '');
+    // A trader by numeric id ("20294") or by T-id ("T-10401"); "T-20294" also finds user 20294 when no trader has that T-id
+    const tn = /^t-(\d{1,9})$/i.exec(q); const uid = tk ? '' : tn ? tn[1] : /^\d{1,9}$/.test(q) ? q : '';
     const [users, accounts, payouts, orders, tickets] = await Promise.all([
-      db.all(`SELECT id, tid, first, last, email, country, role FROM users u WHERE lower(first || ' ' || last) LIKE $1 OR lower(email) LIKE $1 OR lower(tid) LIKE $1 OR id::text = $2 ORDER BY (lower(email) = $3 OR lower(tid) = $3) DESC, COALESCE(last_login, created_at) DESC LIMIT 8`, [l, idq, q.toLowerCase()]),
+      db.all(`SELECT id, tid, first, last, email, country, role FROM users u WHERE lower(first || ' ' || last) LIKE $1 OR lower(email) LIKE $1 OR lower(tid) LIKE $1 OR (id::text = $2 AND NOT EXISTS (SELECT 1 FROM users x WHERE lower(x.tid) = $3)) ORDER BY (lower(email) = $3 OR lower(tid) = $3) DESC, COALESCE(last_login, created_at) DESC LIMIT 8`, [l, uid, q.toLowerCase()]),
       db.all('SELECT a.id, a.user_id "user", u.first, u.last FROM accounts a JOIN users u ON u.id=a.user_id WHERE lower(a.id) LIKE $1 ORDER BY a.created_at DESC LIMIT 6', [l]),
       db.all('SELECT p.code, p.status, p.user_id "user", u.first, u.last FROM payouts p JOIN users u ON u.id=p.user_id WHERE lower(p.code) LIKE $1 ORDER BY p.requested_at DESC LIMIT 6', [l]),
       db.all('SELECT o.code, o.status, o.total::float total, o.user_id "user", u.first, u.last FROM orders o JOIN users u ON u.id=o.user_id WHERE lower(o.code) LIKE $1 ORDER BY o.created_at DESC LIMIT 6', [l]),
-      db.all('SELECT t.id, t.subject FROM tickets t WHERE t.id::text = $2 OR lower(t.subject) LIKE $1 ORDER BY t.updated_at DESC LIMIT 6', [l, idq])
+      db.all('SELECT t.id, t.subject FROM tickets t WHERE t.id::text = $2 OR lower(t.subject) LIKE $1 ORDER BY (t.id::text = $2) DESC, t.updated_at DESC LIMIT 6', [l, idq])
     ]);
     return { users, accounts, payouts, orders, tickets };
   }));

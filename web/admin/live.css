@@ -23,6 +23,12 @@ select{-webkit-appearance:none!important;-moz-appearance:none!important;appearan
 .fsbo.fsask .askerr{margin:0;color:var(--no);font-size:13px;font-weight:600}
 .fsbo.fsask .askintro{margin:0;font-size:13.5px;line-height:1.5}
 .fsbo.fsask .askcopy{display:flex;gap:8px;align-items:center}.fsbo.fsask .askcopy input{flex:1;min-width:0}
+/* "from → to" line of a confirmed setting change (FSG.confirmChange) */
+.fsbo.fsask .askchg{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--ln);border-radius:10px;background:var(--p2)}
+.fsbo.fsask .askchg>span{font-size:12.5px}
+.fsbo.fsask .askchg b{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:15px;font-weight:600;color:var(--tx)}
+.fsbo.fsask .askchg b span:first-child{color:var(--mu);font-weight:500}
+.fsbo.fsask .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .fsbo.fsask .fl input,.fsbo.fsask .fl select,.fsbo.fsask .fl textarea{width:100%;box-sizing:border-box}
 @media(max-width:640px){.fsbo.fsask .drw{left:0!important;width:auto}}
 .fsbo .capnote{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 14px;padding:10px 14px;border:1px solid var(--ln);border-radius:10px;background:var(--p1);font-size:13px;line-height:1.45;color:var(--mu)}

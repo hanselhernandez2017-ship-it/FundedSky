@@ -38,23 +38,30 @@
       if (!q) { const rec = (ST('recent') || []).slice(0, 5); if (rec.length) out.push(['Recent', rec]);
         out.push(['Jump To', IX.pages.filter((p) => p[1] === 'Board').map((p) => [p[0], 'Board', p[2], 'pg'])]); return out; }
       const m = (s) => String(s).toLowerCase().includes(q);
-      const tr = IX.traders.filter((t) => m(t[0]) || m(t[1])).slice(0, 6).map((t) => [t[1], t[2] + ' · Trader', '/admin/users#user?id=' + encodeURIComponent(t[3] || t[0]), 'us']);
+      // A ticket number ("#2", "ticket 2", "TKT-2") puts that ticket first; "T-20294" is a trader's T-id (server /find also tries it as a numeric user id)
+      const tq = /^(?:#|ticket\s*#?\s*|tkt-?\s*)(\d{1,9})$/.exec(q); const tidq = /^t-\d{1,9}$/.test(q);
+      const usd = (u) => (tidq && String(u.tid || '').toLowerCase() !== q ? `User ID ${u.id} · ${u.tid}` : [u.tid, u.country || u.email].filter(Boolean).join(' · ')) + ' · Trader';
+      const money2 = (v) => (v != null && v !== '' && !isNaN(v) ? '$' + Number(v).toLocaleString('en-US', Number.isInteger(Number(v)) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '');
+      const tr = IX.traders.filter((t) => m(t[0]) || m(t[1]) || (t[3] && m(t[3]))).slice(0, 6).map((t) => [t[1], [t[3], t[2]].filter(Boolean).join(' · ') + ' · Trader', '/admin/users#user?id=' + encodeURIComponent(t[3] || t[0]), 'us']);
       const pg = IX.pages.filter((p) => m(p[0]) || m(p[1])).slice(0, 8).map((p) => [p[0], p[1], p[2], 'pg']);
       const ac = IX.accts.filter(m).slice(0, 5).map((a) => [a, 'Trading account', 'AdminUsers.dc.html#acct?id=' + encodeURIComponent(a), 'ac']);
       const po = IX.pos.filter(m).slice(0, 5).map((a) => [a, 'Payout · Risk review', 'AdminRisk.dc.html#payouts?payout=' + a, 'po']);
-      const tk = IX.tks.filter((t) => m('#' + t[0]) || m(t[1])).slice(0, 5).map((t) => ['#' + t[0] + ' ' + t[1], 'Support ticket', 'AdminSupport.dc.html#inbox?q=open&t=' + t[0], 'tk']);
+      const tk = IX.tks.filter((t) => (tq && t[0] === tq[1]) || m('#' + t[0]) || m(t[1])).sort((a, c) => (tq ? (c[0] === tq[1]) - (a[0] === tq[1]) : 0)).slice(0, 5).map((t) => ['#' + t[0] + ' ' + t[1], 'Support ticket', 'AdminSupport.dc.html#inbox?q=open&t=' + t[0], 'tk']);
       const cb = IX.cbs.filter((c) => m(c[0]) || m(c[1]) || m(c[2])).slice(0, 4).map((c) => [c[0] + ' · ' + c[1], c[2] + ' · Dispute', 'AdminDisputes.dc.html#open?cb=' + c[0], 'cb']);
       const cl = IX.cls.filter((c) => m(c[0]) || m(c[1])).slice(0, 4).map((c) => [c[0], c[1] + ' · Linked accounts', 'AdminFraud.dc.html#network?cl=' + c[0], 'cl']);
-      const od = (IX.ords || []).filter(m).slice(0, 5).map((c) => [c, 'Order · Finance', '/admin/finance#ledger?o=' + encodeURIComponent(c), 'od']);
+      const od = (IX.ords || []).filter((c) => m(c[0])).slice(0, 5).map((c) => [c[0], [c[1], money2(c[2]), c[3]].filter(Boolean).join(' · ') + ' · Order', '/admin/finance#ledger?o=' + encodeURIComponent(c[0]), 'od']);
       // Matches found by the server across every trader, account, payout and ticket, not only the rows this board has loaded
       const sv = G.srv && G.srv.q === q ? G.srv.d : null;
       if (sv) { const add = (list, row) => { if (!list.some((x) => x[2] === row[2])) list.push(row.concat([1])); }; const nm = (x) => `${x.first || ''} ${x.last || ''}`.trim();
-        (sv.users || []).filter((u) => u.role === 'trader').forEach((u) => add(tr, [nm(u), (u.country || u.email) + ' · Trader', '/admin/users#user?id=' + encodeURIComponent(u.tid), 'us']));
+        (sv.users || []).filter((u) => u.role === 'trader').forEach((u) => add(tr, [nm(u), usd(u), '/admin/users#user?id=' + encodeURIComponent(u.tid), 'us']));
         (sv.accounts || []).forEach((a) => add(ac, [a.id, nm(a) + ' · Trading account', '/admin/users#acct?id=' + encodeURIComponent(a.id), 'ac']));
         (sv.payouts || []).forEach((a) => add(po, [a.code, nm(a) + ' · Payout · Risk review', '/admin/risk#payouts?payout=' + a.code, 'po']));
         (sv.tickets || []).forEach((t) => add(tk, ['#' + t.id + ' ' + t.subject, 'Support ticket', '/admin/support#inbox?q=open&t=' + t.id, 'tk']));
-        (sv.orders || []).forEach((o) => add(od, [o.code, [nm(o), o.total != null ? '$' + Number(o.total).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '', o.status].filter(Boolean).join(' · ') + ' · Order', '/admin/finance#ledger?o=' + encodeURIComponent(o.code), 'od'])); }
-      [['Traders', tr], ['Pages', pg], ['Orders', od], ['Accounts', ac], ['Payouts', po], ['Tickets', tk], ['Disputes', cb], ['Linked Accounts', cl]].forEach((g) => { if (g[1].length) out.push(g); });
+        (sv.orders || []).forEach((o) => add(od, [o.code, [nm(o), money2(o.total), o.status].filter(Boolean).join(' · ') + ' · Order', '/admin/finance#ledger?o=' + encodeURIComponent(o.code), 'od'])); }
+      if (tq) tk.sort((a, c) => (c[0].startsWith('#' + tq[1] + ' ')) - (a[0].startsWith('#' + tq[1] + ' ')));
+      const groups = [['Traders', tr], ['Pages', pg], ['Orders', od], ['Accounts', ac], ['Payouts', po], ['Tickets', tk], ['Disputes', cb], ['Linked Accounts', cl]];
+      if (tq) groups.unshift(groups.splice(5, 1)[0]);
+      groups.forEach((g) => { if (g[1].length) out.push(g); });
       return out; };
     const TAG = { us: 'Trader', pg: 'Page', od: 'Order', ac: 'Account', po: 'Payout', tk: 'Ticket', cb: 'Dispute', cl: 'Cluster' };
     const flat = () => results().flatMap((g) => g[1]);
@@ -70,7 +77,7 @@
       if (G.open === 'svc') { const fo = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.igf : null; h.innerHTML = svcHtml(); if (fo) { const e2 = h.querySelector(`[data-igf="${fo}"]`); if (e2) { e2.focus(); if (e2.setSelectionRange && e2.type !== 'select-one') e2.setSelectionRange(e2.value.length, e2.value.length); } } return; }
       if (G.open === 'search') { const gs = results(); let k = -1; const n = gs.reduce((a, g) => a + g[1].length, 0); G.i = Math.max(0, Math.min(G.i, n - 1));
         h.innerHTML = `<div class="glbg" data-gx="close"></div><div class="glk" role="dialog" aria-label="Search everything"><div class="glki">${ICS}<input id="glq" placeholder="Search traders, orders, accounts, payouts, tickets, pages…" value="${E(G.q)}" autocomplete="off" aria-label="Search everything"><kbd>Esc</kbd></div>
-          <div class="glkr">${gs.length && n ? gs.map((g) => `<h6>${g[0]}</h6>${g[1].map((r) => { k++; return `<a href="${r[2]}" class="${k === G.i ? 'on' : ''}" data-gi="${k}"><span class="t">${E(r[0])}</span><span class="s">${E(r[1])}</span><em>${TAG[r[3]] || ''}</em></a>`; }).join('')}`).join('') : `<p class="glke">Nothing matches “${E(G.q)}”. Try a name, an order like FS-ORD-, an account like FS-100K, PO-, CB- or a ticket number.</p>`}</div>
+          <div class="glkr">${gs.length && n ? gs.map((g) => `<h6>${g[0]}</h6>${g[1].map((r) => { k++; return `<a href="${r[2]}" class="${k === G.i ? 'on' : ''}" data-gi="${k}"><span class="t">${E(r[0])}</span><span class="s">${E(r[1])}</span><em>${TAG[r[3]] || ''}</em></a>`; }).join('')}`).join('') : `<p class="glke">Nothing matches “${E(G.q)}”. Try a name, a trader ID like T-10401, an order like FS-ORD-, an account like FS-100K, PO-, CB- or a ticket number like #12.</p>`}</div>
           <div class="glkf"><span><kbd>↑</kbd><kbd>↓</kbd> Move</span><span><kbd>Enter</kbd> Open</span><span>Searches every board</span></div></div>`;
         const inp = h.querySelector('#glq'); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
         const on = h.querySelector('.glkr a.on'); if (on) on.scrollIntoView({ block: 'nearest' }); return; }
