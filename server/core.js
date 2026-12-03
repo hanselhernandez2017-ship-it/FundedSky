@@ -261,6 +261,8 @@ async function points(c, userId, delta, label, kind) {
 // and any with a provider reference, may already be on their way: they are left to Finance (left), with a staff note and an alert.
 // Then every open account closes. Logged on each account (its History) and once on the trader (profile log).
 const DENY_ON_CLOSE = ['requested', 'failed'];
+// breach_reason of an account closeTrader closed: Finance can still Mark Sent a payout it left (payStop, opt.closedOk)
+const CLOSED_BY_FS = 'Account closed by FundedSky';
 async function closeTrader(actorId, userId, why, note) {
   const denied = []; const left = [];
   for (const p of await db.all('SELECT code, status, provider_ref FROM payouts WHERE user_id=$1 AND status = ANY($2) ORDER BY id', [userId, OPEN_PAY])) {
@@ -271,7 +273,7 @@ async function closeTrader(actorId, userId, why, note) {
   if (left.length) { const u = await db.one('SELECT tid FROM users WHERE id=$1', [userId]); const msg = `${why}. Not denied automatically, check with Finance: ${left.join(', ')} (approved or already with the payout provider).`;
     await db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_array($2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || $2::jsonb", ['note.user.' + userId, JSON.stringify({ by: 'System', at: new Date().toISOString(), body: msg })]);
     require('./integrations').alert('payout', `:warning: ${u ? u.tid : 'A trader'} was closed (${why}). Payouts left for Finance to send or deny: ${left.join(', ')}`).catch(() => {}); }
-  const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Account closed by FundedSky' WHERE user_id=$1 AND phase IN ('active','passed','review') RETURNING id", [userId])).map((x) => x.id);
+  const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$2 WHERE user_id=$1 AND phase IN ('active','passed','review') RETURNING id", [userId, CLOSED_BY_FS])).map((x) => x.id);
   for (const id of closed) await audit(actorId, 'account.close', id, { reason: why });
   if (closed.length || denied.length || left.length) await db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT $1, $2, tid, $4 FROM users WHERE id=$3', [actorId || null, 'user.accounts_closed', userId, { reason: why, closed, denied, left }]);
   return { closed, denied, left };
@@ -489,10 +491,14 @@ async function accountsForOrder(o, c) {
     OR parent_id IN (SELECT id FROM accounts WHERE order_id=$2 AND user_id=$3)) ORDER BY created_at`, [bought, o.id, o.user_id]);
 }
 const kvv = async (c, k) => ((await c.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v;
-// Why money cannot move on this account now: a dispute, a lost chargeback, a pause, or the account is closed
-async function payStop(c, a) {
+// Why money cannot move on this account now: a dispute, a lost chargeback, a pause, or the account is closed.
+// opt.closedOk (Mark Sent only): an account closed because the trader was banned or deleted (closeTrader) does not stop it. closeTrader
+// leaves approved payouts to Finance because the money may already be on its way, so Finance must be able to record it as sent.
+// Every other stop (dispute, chargeback, pause, breach, any other closure) still applies, and batches and Rise sends still refuse.
+const closedByUs = (a) => a.phase === 'closed' && a.breach_reason === CLOSED_BY_FS;
+async function payStop(c, a, opt) {
   const os = await c.all("SELECT id, meta FROM orders WHERE user_id=$1 AND meta ? 'chargeback'", [a.user_id]);
-  return R.payoutStop(a, R.cbFor(a, os)) || (['closed', 'breached'].includes(a.phase) ? `This account is ${a.phase}${a.breach_reason ? ' (' + a.breach_reason + ')' : ''}. Deny the payout instead.` : '');
+  return R.payoutStop(a, R.cbFor(a, os)) || (['closed', 'breached'].includes(a.phase) && !(opt && opt.closedOk && closedByUs(a)) ? `This account is ${a.phase}${a.breach_reason ? ' (' + a.breach_reason + ')' : ''}. Deny the payout instead.` : '');
 }
 const etDay = (d) => new Date(d || Date.now()).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 // The held gross is already out of accounts.balance, so the balance is what is left once the payout is paid. Paying must leave the
@@ -504,9 +510,9 @@ async function leaveCheck(a, p) {
   if (left < fl + buf) bad(`The account lost money after this payout was requested. Paying ${money(p.amount)} would leave ${money(left)}, ${left <= fl ? `at or under the max loss floor of ${money(fl)}` : `less than the ${money(buf)} buffer above the ${money(fl)} floor`}. Deny the payout instead: the full amount goes back to the balance and the trader can request again.`);
 }
 // Checks before money is sent (Mark Sent, a batch, Rise): status, account, the Pause Payouts switch and Finance's daily limit
-async function sendCheck(c, p, a) {
+async function sendCheck(c, p, a, opt) {
   if (p.status !== 'approved') bad('Approve the payout first.');
-  const st = await payStop(c, a); if (st) bad(st);
+  const st = await payStop(c, a, opt); if (st) bad(st);
   await leaveCheck(a, p);
   if (((await kvv(c, 'store.risk.switches')) || {}).payouts) bad('Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.');
   // Compliance holds stop sending too (approving already refuses them), so an approved payout cannot go out in a batch or by Mark Sent
@@ -534,7 +540,8 @@ async function releaseHold(c, p) {
   await syncBatches(c, p.code);
 }
 
-async function requestPayout(userId, accountId, amount, methodId) {
+// opt.code: the Two-Step for Payouts code (mfa.payCode), when the trader has it on
+async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
   return db.tx(async (c) => {
     const cat = await catalog();
     const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
@@ -562,6 +569,8 @@ async function requestPayout(userId, accountId, amount, methodId) {
     if (who.kyc_status !== 'verified') bad(who.kyc_status === 'submitted' ? 'Your identity check is in review. You can request a payout once it is approved.' : 'Verify your identity before requesting a payout.', 403);
     // with the tax form provider connected, a W-9 or W-8BEN must be on file first (the same hold staff approval applies, flows.taxRequired)
     if (await require('./flows').taxRequired()) { const tx = await c.one('SELECT tax_status FROM users WHERE id=$1', [userId]); if (!tx || tx.tax_status !== 'on_file') bad('Put your tax form on file before requesting a payout. Fill it in from Settings, Tax Form.', 403); }
+    // Two-Step for Payouts, checked last so a request refused for another reason does not use up the trader's code
+    const twoStep = await require('./mfa').payCode(userId, opt.code, 'request a payout');
     // the code is taken only after every check has passed: a sequence number is never given back, so a refused request would leave a gap
     const code = 'PO-' + (await c.one("SELECT nextval('seq_payout') n")).n;
     await c.q(`INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,dest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
@@ -569,7 +578,7 @@ async function requestPayout(userId, accountId, amount, methodId) {
     // Hold the gross amount out of the account while in review. Until it is paid the held money still counts as in the account for
     // the max loss floor (sim.ingestTrade adds it back), so a hold never causes a breach; a denied payout returns it in full.
     await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, gross]);
-    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail }]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, twoStep: twoStep || undefined }]);
     M('payreq', userId, { amount: money(net), account: a.id, time: etTime(), url: require('./auth').BASE() + '/app#payouts' });
     await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. Reviewed in 1 to 2 business days.`, 'payouts');
     { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:hourglass: Payout ${code} requested: ${money(net)} from ${a.id} (${m.rail})`, { payout: code, status: 'requested', account: a.id, number: qd.number, gross: Number(gross), split: qd.split, amount: Number(net), currency: 'USD', rail: m.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
@@ -606,7 +615,8 @@ async function cancelPayout(userId, code) {
   return { ok: true, code: out.code, returned: Number(out.gross) };
 }
 
-// opt: { tx } transaction hash or reference saved on a successful send; { sent: true } when the money already left (Rise)
+// opt: { tx } transaction hash or reference saved on a successful send; { sent: true } when the money already left (Rise);
+// { closedOk: true } Mark Sent by staff, allowed on an account closeTrader closed (payStop)
 async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   return db.tx(async (c) => {
     const p = await c.one('SELECT * FROM payouts WHERE code=$1 FOR UPDATE', [code]);
@@ -626,18 +636,20 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       M('payok', p.user_id, { amount: money(p.amount), method: p.method, url });
       await notify(c, p.user_id, `Payout ${p.code} approved`, `${money(p.amount)} is being sent to ${p.method}.`, 'payouts');
     } else if (action === 'pay') {
-      if (!opt.sent) await sendCheck(c, p, a); else if (p.status !== 'approved') bad('Approve the payout first.');
+      if (!opt.sent) await sendCheck(c, p, a, { closedOk: !!opt.closedOk }); else if (p.status !== 'approved') bad('Approve the payout first.');
+      // a payout recorded on an account closed with the trader (banned or deleted): the account stays closed, no credits, no public post
+      const shut = closedByUs(a); if (shut) opt.closedAccount = CLOSED_BY_FS;
       const tx = opt.tx || null;
       await c.q("UPDATE payouts SET status='paid', paid_at=now(), batch=COALESCE($2, batch), tx_hash=CASE WHEN $4::boolean THEN tx_hash ELSE COALESCE($3::text, tx_hash) END, provider_ref=COALESCE(provider_ref, $3::text) WHERE id=$1", [p.id, batchId || null, tx, /rise/i.test(p.rail || '')]);
       const bt = await syncBatches(c, p.code); if (bt && !batchId) await c.q('UPDATE payouts SET batch=$2 WHERE id=$1', [p.id, bt.id]);
       const r = R.rulesFor(cat, a);
       const count = a.payout_count + 1;
-      const phase = r.reviewAfter && count >= r.reviewAfter ? 'review' : a.phase;
+      const phase = !shut && r.reviewAfter && count >= r.reviewAfter ? 'review' : a.phase;
       await c.q(`UPDATE accounts SET payout_count=$2, paid_total=paid_total+$3, floor=${r.ddType === 'static' ? 'floor' : 'LEAST(floor, start_bal)'}, cycle_profit_start=balance, cycle_win_days=0, cycle_best=0, cycle_scalp=0, last_payout_at=now(), phase=$4, perks = perks - 'payCons' - 'splitOnce' WHERE id=$1`, [a.id, count, p.amount, phase]);
-      await points(c, p.user_id, 250, 'Payout ' + p.code);
+      if (!shut) await points(c, p.user_id, 250, 'Payout ' + p.code);
       M('paysent', p.user_id, { amount: money(p.amount), method: p.method, ref: p.provider_ref || tx || p.code, url });
       await notify(c, p.user_id, `Payout ${p.code} sent`, `${money(p.amount)} sent to ${p.method}.`, 'payouts');
-      const I2 = require('./integrations'); { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [p.user_id]); I2.alert('payout', `:white_check_mark: Payout ${p.code} sent: ${money(p.amount)}`, { payout: p.code, status: 'paid', account: a.id, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), currency: 'USD', rail: p.rail, method: p.method, ref: p.provider_ref || null, user: wu ? { id: wu.tid, email: wu.email } : null }); } I2.announce(`Another payout sent: ${money(p.amount)} to a ${a.size / 1000}K ${a.plan === 'instant' ? 'Instant' : 'funded'} trader. Congrats!`);
+      const I2 = require('./integrations'); { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [p.user_id]); I2.alert('payout', `:white_check_mark: Payout ${p.code} sent: ${money(p.amount)}`, { payout: p.code, status: 'paid', account: a.id, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), currency: 'USD', rail: p.rail, method: p.method, ref: p.provider_ref || null, user: wu ? { id: wu.tid, email: wu.email } : null }); } if (!shut) I2.announce(`Another payout sent: ${money(p.amount)} to a ${a.size / 1000}K ${a.plan === 'instant' ? 'Instant' : 'funded'} trader. Congrats!`);
     } else if (action === 'fail') {
       if (p.status !== 'approved') bad('Only payouts ready to send can be marked failed.');
       const why = note || 'Sending failed';
@@ -662,7 +674,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       M('paydeny', p.user_id, { amount: money2(p.amount), returned: money2(p.gross), account: a.id, reason: note || 'Support will contact you with details.', url });
       await notify(c, p.user_id, `Payout ${p.code} was not approved`, `${note || 'Support will contact you with details.'} ${money2(p.gross)} is back in your balance.`, 'payouts');
     } else bad('Unknown action');
-    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.' + action, p.code, { note, tx: opt.tx || undefined }]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.' + action, p.code, { note, tx: opt.tx || undefined, closedAccount: opt.closedAccount || undefined }]);
     return { ok: true };
   });
 }

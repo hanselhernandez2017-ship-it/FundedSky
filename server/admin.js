@@ -758,7 +758,8 @@ function router(h) {
       if (/rise/i.test(po.rail) && tx.length < 4) bad('Add the Rise payment reference.'); }
     // A denied payout always carries a reason: it is kept on record and shown to the trader
     if (action === 'deny' && !clean(req.body.note, 300).trim()) bad('Add a note that says why this payout is denied.');
-    const done = await core.reviewPayout(req.user.id, code, action, clean(req.body.note, 300), null, { tx: tx || null });
+    // Mark Sent (closedOk): Finance can record an approved payout as sent even when the trader was banned or deleted since (core.payStop)
+    const done = await core.reviewPayout(req.user.id, code, action, clean(req.body.note, 300), null, { tx: tx || null, closedOk: action === 'pay' });
     // A denied payout leaves the hold list quietly: payout.deny is its audit entry
     if (action === 'deny') await db.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='store.risk.payhold' AND v ? $1", [code]);
     return done;

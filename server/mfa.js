@@ -127,9 +127,21 @@ async function regen(user, code) {
   await db.q('UPDATE sessions SET bknote=false WHERE user_id=$1', [u.id]); // new codes: the "You used a backup code" notice has done its job
   return { codes: await newCodes(u.id, u.role === 'trader' ? 10 : 8) };
 }
+// Two-Step for Payouts (the trader's settings.mfaPay; on unless they switched it off, as at sign-up): a trader with Two-Step Login on
+// enters a fresh code from their app, or a backup code, to request a payout or to switch this off. Two-Step Login off: nothing to ask.
+// A wrong code counts toward the same lockout as logging in (failed) and is logged (payout.mfa_fail), since it can mean a stolen session.
+const payNeedsCode = (u) => !!(u && u.role === 'trader' && u.mfa_on) && ((u.settings || {}).mfaPay !== false);
+async function payCode(userId, code, what) {
+  const u = await db.one('SELECT * FROM users WHERE id=$1', [userId]); if (!payNeedsCode(u)) return null;
+  await notLocked(u.id);
+  if (!String(code || '').trim()) bad(`Enter the code from your authenticator app to ${what}. Two-Step for Payouts is on for your account.`, 403);
+  const ok = await verify(u, code);
+  if (!ok) { await require('./core').audit(u.id, 'payout.mfa_fail', u.tid, { for: what }); if (await failed(u.id)) bad(lockMsg(LOCK_MIN), 429); bad('That code is not right, or it was already used. Wait for the next code in your app and try again.'); }
+  await cleared(u.id); return ok === 'backup' ? 'backup code' : 'app code';
+}
 // Back office reset for a trader who lost their phone: off, logged out everywhere, told by email
 async function resetTrader(uid) { await reset(uid); require('./mail').t('twofaoff', uid, { time: when(), by: 'FundedSky Support', url: require('./auth').BASE() + '/forgot-password' }); }
 // c: a transaction client, when the reset is part of a larger change (google.js reclaim)
 async function reset(uid, c) { c = c || db; await c.q('UPDATE users SET mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, mfa_step=0, mfa_fails=0, mfa_locked_until=NULL WHERE id=$1', [uid]); await c.q('DELETE FROM sessions WHERE user_id=$1', [uid]); }
 
-module.exports = { totp, checkCode, challenge, setup, enable, reset, b32enc, stepNow, bump, turnOff, regen, resetTrader, noPassword, FRESH_MIN };
+module.exports = { totp, checkCode, challenge, setup, enable, reset, b32enc, stepNow, bump, turnOff, regen, resetTrader, noPassword, payNeedsCode, payCode, FRESH_MIN };

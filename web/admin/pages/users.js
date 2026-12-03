@@ -158,7 +158,7 @@ function startUsers(root) {
       if (A === 'user.note') return ['Note Added', m.len ? m.len + ' characters' : ''];
       if (A === 'user.notify') return ['Message Sent', m.t || ''];
       if (A === 'user.signout') return ['Logged Out Everywhere', '']; if (A === 'user.signout.one') return ['Ended One Session', ''];
-      if (A === 'user.reset_password') return ['Password Reset Sent', '']; if (A === 'user.mfa_reset') return ['Two-Step Login Reset', m.reason || '']; if (A === 'user.mfa_on') return ['Turned On Two-Step Login', '']; if (A === 'user.mfa_off') return ['Turned Off Two-Step Login', ''];
+      if (A === 'user.reset_password') return ['Password Reset Sent', '']; if (A === 'user.mfa_reset') return ['Two-Step Login Reset', m.reason || '']; if (A === 'user.mfa_on') return ['Turned On Two-Step Login', '']; if (A === 'user.mfa_off') return ['Turned Off Two-Step Login', '']; if (A === 'payout.mfa_fail') return ['Wrong Two-Step Code', 'Trying to ' + (m.for || 'request a payout')];
       if (A === 'user.documents.view') return ['Viewed Documents', m.reason || '']; if (A === 'user.details.view') return ['Viewed Hidden Details', m.reason || ''];
       if (/^approval\./.test(A)) return [{ request: 'Asked for Approval', approve: 'Approved', reject: 'Declined' }[A.slice(9)] || 'Approval', (m.desc || '') + (m.first && A !== 'approval.request' ? ` (asked by ${m.first})` : '')];
       // sign-in events, the trader's own actions and automatic decisions (server: auth.js, index.js, core.js)
