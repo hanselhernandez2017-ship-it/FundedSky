@@ -785,6 +785,9 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
   html[data-sb=c] .fsbo .side .ni em{position:absolute;top:2px;right:3px;margin:0;height:16px;min-width:16px;padding:0 4px;border-radius:999px;font-size:9.5px;line-height:16px;box-sizing:border-box;text-align:center;background:var(--tx);color:var(--bg);box-shadow:0 0 0 2px var(--p1)}
   html[data-sb=c] .fsbo .side .ni.on em{box-shadow:0 0 0 2px var(--p3)}
   html[data-sb=c] .fsbo .side .ni em.n{font-size:0;width:8px;height:8px;min-width:8px;padding:0;top:9px;right:10px;background:var(--sky)}
+  /* rail badges sit clear of the icon, up and to the right (owner, Dec 2); icon box is x12-32, y10-30 in the 44x40 item */
+  html[data-sb=c] .fsbo .side .ni em{top:0;right:-5px;display:grid;place-items:center;height:16px;min-width:16px;padding:0 4px;font-size:10px;line-height:1;text-box:none;font-variant-numeric:tabular-nums;font-stretch:100%}
+  html[data-sb=c] .fsbo .side .ni em.n{top:5px;right:3px;width:8px;height:8px;min-width:8px;padding:0}
   html[data-sb=c] .fsbo .side .sdiv{width:24px;margin:10px auto}
   html[data-sb=c] .fsbo .side .promo{display:none}
   html[data-sb=c] .fsbo .side .sbofr{display:grid;place-items:center;flex:none;width:40px;height:40px;margin:16px auto 0;border-radius:10px;color:var(--sky);background:var(--skyt);border:1px solid rgba(124,196,255,.28)}
