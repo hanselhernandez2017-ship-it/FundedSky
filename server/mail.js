@@ -300,22 +300,28 @@ async function message({ to, subject, body, html, template, from, unsub }, c) {
   // tag values may only hold letters, numbers, _ and - (a test send's template is test:key)
   return { from: fromH, to: [to], reply_to: await replyTo(), subject, text: body, html: html || plainHtml(subject, body, template, (await cfg().catch(() => null) || {}).brand), tags: template ? [{ name: 'template', value: String(template).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 256) }] : undefined, headers: unsub ? { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } : undefined };
 }
-async function deliver({ to, subject, body, html, template, from, status, uid, unsub }) {
+// report (optional object): given the status the outbox row ends with ('sent', 'failed', 'logged' with no Resend key, or the
+// status passed in: 'suppressed', 'test'), reason 'demo' when a *.fundedsky.test address suppressed it here, and retry true when a
+// failed send was kept to go again (Resend busy or down: see retryFailed). The return value is the outbox id either way.
+async function deliver({ to, subject, body, html, template, from, status, uid, unsub, report }) {
+  const rep = (st) => { if (report && typeof report === 'object') report.status = st; };
+  const kept = () => { if (report && typeof report === 'object') report.retry = true; };
   const c = await I.cfg('resend').catch(() => null);
   const key = (c && c.apiKey) || process.env.RESEND_API_KEY;
   // demo and mock traders (*.fundedsky.test) never get real email: the message is logged as suppressed
-  if (/\.fundedsky\.test$/i.test(String(to || ''))) status = status || 'suppressed';
+  if (/\.fundedsky\.test$/i.test(String(to || '')) && !status) { status = 'suppressed'; if (report && typeof report === 'object') report.reason = 'demo'; }
   const row = await db.one('INSERT INTO outbox(to_email,subject,body,template,status,user_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id', [to, subject, body, template || '', status || (key ? 'queued' : 'logged'), uid || null]);
+  rep(status || (key ? 'queued' : 'logged'));
   if (status || !key) { if (!key) console.log(`[mail] ${to} · ${subject}`); return row.id; }
   let msg = null;
   try {
     msg = await message({ to, subject, body, html, template, from, unsub }, c);
     const r = await resendPost(key, msg, row.id);
     const j = await r.json().catch(() => ({}));
-    await db.q('UPDATE outbox SET status=$2, ext_id=$3 WHERE id=$1', [row.id, r.ok ? 'sent' : 'failed', j.id || null]);
+    await db.q('UPDATE outbox SET status=$2, ext_id=$3 WHERE id=$1', [row.id, r.ok ? 'sent' : 'failed', j.id || null]); rep(r.ok ? 'sent' : 'failed');
     // Each send records whether Resend took it (Health, Settings and the Emails board show a failing provider as failing), and a refusal keeps Resend's reason
-    if (!r.ok) { console.error('resend', j.message || r.status); const why = `Resend refused the message (${String(j.message || j.name || r.status).slice(0, 200)})`; await db.q("UPDATE outbox SET events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]).catch(() => {}); I.seen('resend', false, why); if (retryable(r.status)) await keepForRetry(row.id, msg, template); } else I.seen('resend', true);
-  } catch (e) { const why = reachWhy(e); await db.q("UPDATE outbox SET status='failed', events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]); I.seen('resend', false, why); if (msg) await keepForRetry(row.id, msg, template).catch(() => {}); }
+    if (!r.ok) { console.error('resend', j.message || r.status); const why = `Resend refused the message (${String(j.message || j.name || r.status).slice(0, 200)})`; await db.q("UPDATE outbox SET events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]).catch(() => {}); I.seen('resend', false, why); if (retryable(r.status) && await keepForRetry(row.id, msg, template)) kept(); } else I.seen('resend', true);
+  } catch (e) { rep('failed'); const why = reachWhy(e); await db.q("UPDATE outbox SET status='failed', events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]); I.seen('resend', false, why); if (msg && await keepForRetry(row.id, msg, template).catch(() => false)) kept(); }
   return row.id;
 }
 // One post to Resend: 15 seconds at most, and the outbox id as the Idempotency-Key, so a retry of a send that Resend took but did
@@ -329,7 +335,8 @@ const RETRY_MIN = [5, 30, 120];
 // ends soon" reminder), and test sends. A late copy would confuse; the person asks for a new one instead.
 const NO_RETRY = ['pwreset', 'confirm', 'newlogin', 'twofa', 'staffinvite', 'emailchg', 'abandon2'];
 const noRetry = (template) => NO_RETRY.includes(String(template || '')) || /^test:/.test(String(template || ''));
-const keepForRetry = (id, msg, template) => (noRetry(template) ? Promise.resolve() : db.q("UPDATE outbox SET retry=$2, retry_at=now() + ($3 || ' minutes')::interval WHERE id=$1", [id, JSON.stringify(msg), String(RETRY_MIN[0])]));
+// resolves true when the row was kept for another try, false when its template is never retried
+const keepForRetry = (id, msg, template) => (noRetry(template) ? Promise.resolve(false) : db.q("UPDATE outbox SET retry=$2, retry_at=now() + ($3 || ' minutes')::interval WHERE id=$1", [id, JSON.stringify(msg), String(RETRY_MIN[0])]).then(() => true));
 // Failed sends kept by deliver go again from automations: up to 3 more tries, 5 minutes, 30 minutes and 2 hours apart. Rows are
 // claimed with SKIP LOCKED and their next time pushed ahead first, so two runs never send the same row. The saved message is
 // cleared once it is sent or out of tries (the outbox keeps the text and the failure reasons). A row is dropped instead when its
@@ -434,9 +441,13 @@ async function releaseHeld() {
   }
   return n; }
 // Templated send. vars: merge fields ({first_name}, {account}, ...) and url for the button (else the template's ln path, else /app).
-// Returns the outbox id, or nothing when nothing was queued. opt.report (an object): told why nothing was queued, in
-// report.status: 'off' (template or marketing switched off), 'skipped' (the trader's switches or caps) or 'held' (quiet hours;
-// it goes out when they end).
+// Returns the outbox id, or nothing when nothing was queued. opt.report (an object): told what happened, in report.status:
+// - nothing queued: 'off' (template or marketing switched off), 'skipped' (the trader's switches or caps) or 'held' (quiet hours;
+//   it goes out when they end);
+// - queued (the outbox row's final status, see deliver): 'sent', 'failed', 'logged' (no Resend key), 'test' (test mode without a
+//   test address) or 'suppressed' (report.reason: the suppression list's kind, such as 'bounced', or 'demo' for *.fundedsky.test);
+// - report.retry is true when a failed send was kept to go again by itself;
+// - report.testTo is true when test mode sent it to the test address instead of the trader.
 async function sendT(key, to, vars = {}, opt = {}) {
   const C = await cfg(); const e = tplOf(C, key); const why = (st) => { if (opt.report && typeof opt.report === 'object') opt.report.status = st; };
   if (!e) return why('off');
@@ -448,16 +459,16 @@ async function sendT(key, to, vars = {}, opt = {}) {
   let status = null;
   // A bounced address gets nothing. A spam complaint (or an unsubscribe on the list) stops marketing only: account notices and
   // required emails still go. Security emails skip the list too: Support can edit it, and must not be able to silence a trader's alerts.
-  if (sup && (sup.k === 'Bounced' || e.mk) && !SECURE.has(key)) status = 'suppressed';
+  if (sup && (sup.k === 'Bounced' || e.mk) && !SECURE.has(key)) { status = 'suppressed'; if (opt.report && typeof opt.report === 'object') opt.report.reason = String(sup.k || 'list').toLowerCase(); }
   if (e.mk && C.rules.pauseMk && !opt.force) return why('off');
   // Test mode sends email to the test address instead of the trader. Security emails never go there: a code, a reset link or a
   // sign-in alert belongs to the account's owner only, so they always go to the real address (or are only logged).
-  let dest = to; if (C.rules.test && !opt.force && !SECURE.has(key)) { if (C.rules.testTo && /@/.test(C.rules.testTo) && !/\[/.test(C.rules.testTo)) dest = C.rules.testTo; else status = status || 'test'; }
+  let dest = to; if (C.rules.test && !opt.force && !SECURE.has(key)) { if (C.rules.testTo && /@/.test(C.rules.testTo) && !/\[/.test(C.rules.testTo)) { dest = C.rules.testTo; if (opt.report && typeof opt.report === 'object') opt.report.testTo = true; } else status = status || 'test'; }
   const base = require('./auth').BASE(); const V = Object.assign({ url: base + (e.ln || '/app') }, vars);
   // a name typed by whoever signed up is shown only as a plain name (no links, at most 40 characters): util.safeName
   if (V.first_name != null) V.first_name = require('./util').safeName(V.first_name) || 'there';
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (V[k] != null ? V[k] : ''));
-  return deliver({ to: dest, subject: f(e.s).replace(/\s+/g, ' ').trim(), body: text(e, V), html: render(e, V, C.brand), template: key, from: DEFS.SENDERS[e.fr] || DEFS.SENDERS.hello, status, uid: opt.uid || (u && u.id), unsub: e.mk ? V.unsub : undefined });
+  return deliver({ to: dest, subject: f(e.s).replace(/\s+/g, ' ').trim(), body: text(e, V), html: render(e, V, C.brand), template: key, from: DEFS.SENDERS[e.fr] || DEFS.SENDERS.hello, status, uid: opt.uid || (u && u.id), unsub: e.mk ? V.unsub : undefined, report: opt.report });
 }
 // The Emails board's designs, without the ones marked hide (templates for features that don't exist yet, like monthly renewals).
 // A hidden email is kept in emaildefs.json and still renders; it is only left off the board, with any lane that has no other email.

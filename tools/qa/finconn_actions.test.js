@@ -6,10 +6,11 @@
 //
 // Local only: refuses any database that is not fs_<lane> on localhost, and NODE_ENV=production. Session tokens come from
 // tools/dev/test-sessions.local.md (FS_ADMIN_TOKEN is needed for the switch tests; without it the switches are set in the database).
-// Emails only reach the outbox: locally there is no Resend key, and the test traders have *.fundedsky.test addresses (suppressed).
-// It saves and puts back: the connector's kv rows, the Intercom integrations row, Finance's receipt switch, and the test traders'
-// status, verified flag and settings. It deletes what it made: outbox rows, reset and verify tokens, tickets, audit rows and the
-// cooldown counters. Per-trader limits live in the server's memory: run it once per server start (bash tools/dev/lane.sh up <name>).
+// Emails only reach the outbox: locally there is no Resend key, and the test traders have *.fundedsky.test addresses (suppressed),
+// so resend-receipt answers test_mode here. The suppression-list case puts trader E's address on the list and takes it off again.
+// It saves and puts back: the connector's kv rows, the Intercom integrations row, Finance's receipt switch, the email suppression
+// list, and the test traders' status, verified flag and settings. It deletes what it made: outbox rows, reset and verify tokens,
+// tickets, audit rows and the cooldown counters. Per-trader limits live in the server's memory: run it once per server start (bash tools/dev/lane.sh up <name>).
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -26,7 +27,7 @@ const db = require(path.join(__dirname, '..', '..', 'server', 'db.js'));
 const ACT = '/api/intercom/fin/actions/';
 const NAMES = ['resend-receipt', 'password-reset', 'resend-verification', 'identity-link', 'open-ticket', 'two-step-reminder', 'email-notifications'];
 const A = { id: 20294, tid: 'T-30678' }; // qatrader1: happy paths
-let B = null; let D = null; // B: a second mock trader (cooldowns, suspended); D: a third one (per-trader rate limit)
+let B = null; let D = null; let E = null; // B: a second mock trader (cooldowns, suspended); D: a third one (per-trader rate limit); E: a fourth with a paid order (suppression list)
 
 function req(method, p, headers, body) {
   return new Promise((ok, no) => {
@@ -42,24 +43,26 @@ const act = (name, body, tok) => req('POST', ACT + name, tok === null ? {} : { A
 const adm = (p, sess, body) => req('POST', '/api/admin' + p, { Host: 'admin.fundedsky.localhost:' + PORT, Cookie: 'fs_sess=' + sess }, body || {});
 const outboxSince = (uid, tpl) => db.all('SELECT * FROM outbox WHERE user_id=$1 AND template=$2 AND id > $3 ORDER BY id', [uid, tpl, saved.maxOut]);
 
-const saved = { kv: null, acts: null, ic: null, fin: null, users: [], maxOut: 0, maxTicket: 0 }; const START = new Date();
+const saved = { kv: null, acts: null, ic: null, fin: null, supp: null, users: [], maxOut: 0, maxTicket: 0 }; const START = new Date();
 const clearCounters = (ids) => db.q("DELETE FROM rate_counts WHERE k ~ ('^fin:[a-z]+:(' || $1 || ')$') OR k LIKE 'fin:rcpt:%'", [ids.join('|')]);
 test.before(async () => {
   B = await db.one("SELECT id, tid FROM users WHERE id=20301 AND role='trader' AND status='active' AND email LIKE '%.fundedsky.test'")
     || await db.one("SELECT id, tid FROM users WHERE role='trader' AND status='active' AND email LIKE '%.fundedsky.test' AND id<>$1 ORDER BY id LIMIT 1", [A.id]);
   D = await db.one("SELECT id, tid FROM users WHERE role='trader' AND status='active' AND email LIKE '%.fundedsky.test' AND id NOT IN ($1,$2) ORDER BY id LIMIT 1", [A.id, B.id]);
+  E = await db.one("SELECT u.id, u.tid FROM users u WHERE u.role='trader' AND u.status='active' AND u.email LIKE '%.fundedsky.test' AND u.id NOT IN ($1,$2,$3) AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.status='paid' AND o.paid_at IS NOT NULL AND o.provider NOT IN ('none')) ORDER BY u.id LIMIT 1", [A.id, B.id, D.id]);
   saved.kv = await db.one("SELECT v FROM kv WHERE k='intercom.fin'");
   saved.acts = await db.one("SELECT v FROM kv WHERE k='intercom.fin.actions'");
   saved.ic = await db.one("SELECT * FROM integrations WHERE id='intercom'");
   saved.fin = await db.one("SELECT v FROM kv WHERE k='store.finance.settings'");
-  saved.users = await db.all('SELECT id, status, verified, settings FROM users WHERE id = ANY($1)', [[A.id, B.id, D.id]]);
+  saved.supp = await db.one("SELECT v FROM kv WHERE k='store.emails.supp'");
+  saved.users = await db.all('SELECT id, status, verified, settings FROM users WHERE id = ANY($1)', [[A.id, B.id, D.id, E.id]]);
   saved.maxOut = (await db.one('SELECT COALESCE(max(id),0)::int n FROM outbox')).n;
   saved.maxTicket = (await db.one('SELECT COALESCE(max(id),0)::int n FROM tickets')).n;
-  await clearCounters([A.id, B.id, D.id]);
+  await clearCounters([A.id, B.id, D.id, E.id]);
 });
 test.after(async () => {
   const put = (k, row) => (row ? db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2', [k, JSON.stringify(row.v)]) : db.q('DELETE FROM kv WHERE k=$1', [k]));
-  await put('intercom.fin', saved.kv); await put('intercom.fin.actions', saved.acts); await put('store.finance.settings', saved.fin);
+  await put('intercom.fin', saved.kv); await put('intercom.fin.actions', saved.acts); await put('store.finance.settings', saved.fin); await put('store.emails.supp', saved.supp);
   if (saved.ic) await db.q('UPDATE integrations SET config=$2, enabled=$3 WHERE id=$1', ['intercom', saved.ic.config, saved.ic.enabled]); else await db.q("DELETE FROM integrations WHERE id='intercom'");
   for (const u of saved.users) await db.q('UPDATE users SET status=$2, verified=$3, settings=$4 WHERE id=$1', [u.id, u.status, u.verified, JSON.stringify(u.settings)]);
   const ids = saved.users.map((u) => u.id);
@@ -121,14 +124,21 @@ test('unknown, staff and banned users: one generic 404', async () => {
   assert.equal(bodies.size, 1);
 });
 
-test('resend-receipt: own paid order sent once, cooldown, ownership, other states', async () => {
-  const o = await db.one("SELECT code FROM orders WHERE user_id=$1 AND status='paid' AND provider NOT IN ('none') ORDER BY created_at DESC LIMIT 1", [A.id]);
+const count = async (k) => ((await db.one('SELECT n FROM rate_counts WHERE k=$1', [k])) || { n: 0 }).n;
+const setSupp = async (list) => db.q("INSERT INTO kv(k,v) VALUES('store.emails.supp',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [JSON.stringify(list)]);
+test('resend-receipt: own paid order, test mode, cooldown, ownership, other states', async () => {
+  const o = await db.one("SELECT id, code FROM orders WHERE user_id=$1 AND status='paid' AND provider NOT IN ('none') ORDER BY created_at DESC LIMIT 1", [A.id]);
+  // locally nothing leaves (no Resend key, a *.fundedsky.test address): Sky must not say it was sent, and gives the counts back
   const r = await act('resend-receipt', { user_id: A.tid, order_code: o.code.toLowerCase() }); assert.equal(r.status, 200, r.text);
-  assert.equal(r.json.ok, true); assert.equal(r.json.result, 'sent'); assert.match(r.json.sentTo, /^.\*\*\*@/); assert.match(r.json.message, new RegExp(o.code));
+  assert.equal(r.json.ok, false); assert.equal(r.json.result, 'test_mode'); assert.match(r.json.message, /test mode/); assert.doesNotMatch(r.json.message, /Done|I sent/);
   const email = (await db.one('SELECT email FROM users WHERE id=$1', [A.id])).email; assert.ok(!r.text.includes(email), 'never the full address');
-  let rows = await outboxSince(A.id, 'order'); assert.equal(rows.length, 1); assert.match(rows[0].body, new RegExp(o.code)); assert.match(rows[0].body, /copy of your receipt/i); assert.equal(rows[0].to_email, email);
+  let rows = await outboxSince(A.id, 'order'); assert.equal(rows.length, 1); assert.match(rows[0].body, new RegExp(o.code)); assert.match(rows[0].body, /copy of your receipt/i); assert.equal(rows[0].to_email, email); assert.equal(rows[0].status, 'suppressed');
+  assert.equal(await count('fin:rcpt:' + o.id), 0); assert.equal(await count('fin:rcptu:' + A.id), 0);
+  // the per-order cooldown: a receipt that went out in the last 10 minutes is not sent again
+  await db.q("INSERT INTO rate_counts(k,n,until) VALUES($1,1,now()+interval '10 minutes') ON CONFLICT (k) DO UPDATE SET n=1, until=now()+interval '10 minutes'", ['fin:rcpt:' + o.id]);
   const again = await act('resend-receipt', { user_id: A.tid, order_code: o.code }); assert.equal(again.json.result, 'already_sent'); assert.equal(again.json.ok, true);
   rows = await outboxSince(A.id, 'order'); assert.equal(rows.length, 1, 'not sent twice');
+  await db.q('DELETE FROM rate_counts WHERE k=$1', ['fin:rcpt:' + o.id]);
   // someone else's order: not found, the same as a made-up one
   const other = await db.one("SELECT code FROM orders WHERE user_id<>$1 AND status='paid' LIMIT 1", [A.id]);
   const x1 = await act('resend-receipt', { user_id: A.tid, order_code: other.code }); const x2 = await act('resend-receipt', { user_id: A.tid, order_code: 'FS-ORD-0' });
@@ -144,6 +154,34 @@ test('resend-receipt: own paid order sent once, cooldown, ownership, other state
   assert.equal((await db.one('SELECT n FROM rate_counts WHERE k=$1', ['fin:rcptu:' + A.id])).n, 5);
   assert.equal((await outboxSince(A.id, 'order')).length, 1);
   await db.q('DELETE FROM rate_counts WHERE k=$1', ['fin:rcptu:' + A.id]);
+});
+
+test('resend-receipt: an address on the suppression list is told so, and can ask again', async () => {
+  const o = await db.one("SELECT id, code FROM orders WHERE user_id=$1 AND status='paid' AND paid_at IS NOT NULL AND provider NOT IN ('none') ORDER BY created_at DESC LIMIT 1", [E.id]);
+  const email = (await db.one('SELECT email FROM users WHERE id=$1', [E.id])).email;
+  const base = (saved.supp && Array.isArray(saved.supp.v) ? saved.supp.v : []).filter((x) => String(x.a).toLowerCase() !== email.toLowerCase());
+  const n0 = (await outboxSince(E.id, 'order')).length;
+  try {
+    await setSupp([{ a: email.toUpperCase(), k: 'Bounced', why: 'test' }].concat(base));
+    for (let i = 0; i < 2; i++) {
+      const r = await act('resend-receipt', { user_id: E.tid, order_code: o.code }); assert.equal(r.status, 200, r.text);
+      assert.equal(r.json.ok, false); assert.equal(r.json.result, 'email_blocked', 'call ' + i);
+      assert.match(r.json.sentTo, /^.\*\*\*@/); assert.match(r.json.message, /bounced or were blocked/); assert.match(r.json.message, /teammate/);
+      assert.ok(!r.text.includes(email) && !r.text.toLowerCase().includes(email.toLowerCase()), 'never the full address');
+      // nothing kept back: the cooldown and the hourly count are given back, so a second ask is answered the same, not "already sent"
+      assert.equal(await count('fin:rcpt:' + o.id), 0); assert.equal(await count('fin:rcptu:' + E.id), 0);
+    }
+    const rows = await outboxSince(E.id, 'order'); assert.equal(rows.length, n0 + 2); assert.ok(rows.slice(n0).every((x) => x.status === 'suppressed'));
+    // a spam complaint stops marketing only: a receipt still goes (here test mode, as the address is a demo one)
+    await setSupp([{ a: email, k: 'Complained', why: 'test' }].concat(base));
+    const c = await act('resend-receipt', { user_id: E.tid, order_code: o.code }); assert.equal(c.json.result, 'test_mode', c.text);
+  } finally {
+    await setSupp(base);
+  }
+  // off the list again: back to the normal local answer
+  const r2 = await act('resend-receipt', { user_id: E.tid, order_code: o.code }); assert.equal(r2.json.result, 'test_mode', r2.text);
+  const au = await db.all("SELECT meta FROM audit WHERE action='intercom.fin.action' AND target=$1 AND created_at >= $2", [E.tid, START]);
+  assert.ok(au.some((x) => x.meta.action === 'resend-receipt' && x.meta.result === 'email_blocked' && x.meta.ref === o.code));
 });
 
 test('password-reset: the public reset email, once per 15 minutes', async () => {
@@ -245,7 +283,7 @@ test('audit: every call, action and result only, never the text', async () => {
     for (const k of Object.keys(x.meta)) assert.ok(['action', 'code', 'result', 'ref'].includes(k), 'audit key ' + k);
     const t = JSON.stringify(x); assert.ok(!/Need help|Line one|question|@/.test(t), 'no payload text: ' + t); assert.ok(!t.includes(TOKEN));
   }
-  assert.ok(au.some((x) => x.target === A.tid && x.meta.action === 'resend-receipt' && x.meta.result === 'sent' && /^FS-ORD-/.test(x.meta.ref)));
+  assert.ok(au.some((x) => x.target === A.tid && x.meta.action === 'resend-receipt' && x.meta.result === 'test_mode' && /^FS-ORD-/.test(x.meta.ref)));
   assert.ok(au.some((x) => x.meta.code === 403 && x.meta.result === 'off'));
   assert.ok(au.some((x) => x.meta.code === 401));
 });

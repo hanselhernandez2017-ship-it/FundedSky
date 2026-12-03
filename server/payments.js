@@ -336,7 +336,7 @@ async function afterPaid(o, provider, method) {
 }
 // The receipt email for a paid order (template 'order'). copy: sent again at the trader's request (Sky, server/finconn.js), so the
 // last line says it is a copy instead of what happens next. Returns the outbox id; 'off' when Finance switched receipt emails off;
-// nothing when nothing was queued (opt.report, an object, is told why: see mail.sendT).
+// nothing when nothing was queued (opt.report, an object, is told what happened to it: see mail.sendT).
 async function receiptMail(o, provider, method, opt = {}) {
   const u = await db.one('SELECT email, first FROM users WHERE id=$1', [o.user_id]);
   { const cat = await core.catalog(); const it = (o.items || [])[0] || {}; const multi = (o.items || []).length > 1 || Number(it.qty) > 1 || o.kind === 'reset' || o.kind === 'activation'; const nm = o.kind === 'credits' ? '' : o.lines.filter((l) => l.kind === 'plan' || !l.kind).map((l) => l.label).join(', '); /* the order's name, as Billing shows it: "$25K Essential · Evaluation" */ const pl = nm || (it.plan || multi ? (multi ? o.lines.filter((l) => l.kind === 'plan' || !l.kind).map((l) => l.label).join(', ') || (o.lines[0] || {}).label || (o.kind === 'reset' ? 'Reset' : 'Activation Fee') : ((core.planDef(cat, it.plan) || {}).name || it.plan)) : (o.kind === 'reset' ? 'Reset' : o.kind === 'credits' ? (o.lines[0] || {}).label || 'Credits' : o.kind === 'activation' ? 'Activation Fee' : o.kind)); const adds = o.lines.filter((l) => l.kind === 'addon').map((l) => l.label);

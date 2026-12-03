@@ -337,7 +337,17 @@ const RUN = {
     const why = {}; const id = await require('./payments').receiptMail(o, o.provider, o.pay_method, { copy: true, report: why });
     // held by the email rules (quiet hours): it goes out by itself when they end, so it counts as sent
     if (!id && why.status === 'held') return [200, { ok: true, result: 'queued', ref, sentTo: mask(u.email), message: `The receipt for ${o.code} is queued and will arrive at ${mask(u.email)} shortly.` }];
-    if (!id || id === 'off') { await unbump(k); await unbump(ku); return [200, { ok: false, result: 'not_sent', ref, message: 'I could not send the receipt right now. It can be opened from Dashboard > Billing.' }]; }
+    // Queued is not the same as sent (why.status is the outbox row's final status, see mail.sendT). Anything that did not go out
+    // gives back both counts, so the trader can ask again once it is fixed.
+    const back = async () => { await unbump(k); await unbump(ku); };
+    // on the suppression list (a bounce; a spam complaint stops marketing only, so it never blocks a receipt)
+    if (id && why.status === 'suppressed' && why.reason !== 'demo') { await back(); return [200, { ok: false, result: 'email_blocked', ref, sentTo: mask(u.email), message: `I could not send it: our emails to ${mask(u.email)} bounced or were blocked, so that address can't receive our emails right now. A teammate can check the address with you and turn emails back on; I can pass you to one. Once that is fixed, ask me again. The receipt can also be opened from Dashboard > Billing.` }]; }
+    // test mode (no email leaves this server, or it goes to the test address instead), or a demo account
+    if (id && (why.status === 'test' || why.testTo || why.reason === 'demo')) { await back(); return [200, { ok: false, result: 'test_mode', ref, message: 'Email is in test mode here, so the receipt was not sent to you. It can be opened from Dashboard > Billing.' }]; }
+    // Resend busy or out of reach: the send was kept and goes again by itself in a few minutes, so both counts stay taken
+    if (id && why.status === 'failed' && why.retry) return [200, { ok: true, result: 'queued', ref, sentTo: mask(u.email), message: `The receipt for ${o.code} is queued and will arrive at ${mask(u.email)} shortly.` }];
+    // nothing went out and nothing will: no email provider ('logged'), or a final failure
+    if (!id || id === 'off' || why.status === 'failed' || why.status === 'logged') { await back(); return [200, { ok: false, result: 'not_sent', ref, message: 'I could not send the receipt right now. It can be opened from Dashboard > Billing.' }]; }
     return [200, { ok: true, result: 'sent', ref, sentTo: mask(u.email), message: `Done. I sent the receipt for ${o.code} to ${mask(u.email)}. It can take a few minutes to arrive.` }];
   },
   async 'password-reset'(u) {
