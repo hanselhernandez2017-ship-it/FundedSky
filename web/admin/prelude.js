@@ -269,6 +269,9 @@
           const on = el.getAttribute('aria-checked') === 'true'; const b = document.createElement('span'); b.className = 'b ' + (on ? 'live' : 'ended'); b.textContent = el.dataset.act === 'docT' ? (on ? 'Accepted' : 'Not Accepted') : (on ? 'On' : 'Off'); b.setAttribute('data-ro', '1');
           const card = el.closest('.card') || el.parentElement; el.replaceWith(b);
           if (card && !card.querySelector(':scope [data-ronote]') ) { const p = document.createElement('p'); p.className = 'hint'; p.setAttribute('data-ronote', '1'); p.style.cssText = 'margin:8px 0 0'; p.textContent = F.roNote(F.storeWho(key)); (card.querySelector('.cb') || card).appendChild(p); } });
+        document.querySelectorAll('input[type=number][data-bind^="set."],input[type=number][data-bind^="cost."],input[type=number][data-bind^="pi.cost."]').forEach((el) => { const bd = el.getAttribute('data-bind'); const key = bd.indexOf('set.') === 0 ? F.setKeyOf(board, 'setT') : 'risk.costs'; if (!key || F.canStore(key)) return;
+          const b = document.createElement('span'); b.className = 'b plain'; b.setAttribute('data-ro', '1'); b.textContent = el.value; const card = el.closest('.card') || el.parentElement; el.replaceWith(b);
+          if (card && !card.querySelector(':scope [data-ronote]')) { const p = document.createElement('p'); p.className = 'hint'; p.setAttribute('data-ronote', '1'); p.style.cssText = 'margin:8px 0 0'; p.textContent = F.roNote(F.storeWho(key)); (card.querySelector('.cb') || card).appendChild(p); } });
       } finally { busy = false; } };
     const go = () => { if (!q) q = requestAnimationFrame(run); };
     const start = () => { new MutationObserver(go).observe(document.body, { childList: true, subtree: true }); go(); };
