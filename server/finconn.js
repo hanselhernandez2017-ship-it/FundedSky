@@ -422,7 +422,9 @@ async function actHandler(req, res) {
   if (!(await authed(req, send, rec))) return;
   if (!known) { await rec(404, ''); return send(404, { error: 'Unknown action.' }); }
   if ((await actSwitches())[name] !== true) { await record(403, '', { name, result: 'off' }); return send(403, { ok: false, result: 'off', message: 'This action is turned off.' }); }
-  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const b0 = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  // an optional input Sky left empty can arrive as its own Intercom placeholder text ("{{type}}"): treat it as not given
+  const b = Object.fromEntries(Object.entries(b0).filter(([, v]) => !(typeof v === 'string' && /^\s*\{\{[^{}]*\}\}\s*$/.test(v))));
   const u = await traderOf(b.user_id != null ? b.user_id : req.query.user_id, 'act', send, rec); if (!u) return; act.tid = u.tid;
   if (u.status === 'suspended' && !ACTIONS[name].suspended) { await record(403, u.tid, { name, result: 'suspended' }); return send(403, { ok: false, result: 'not_available', message: 'I cannot do that for your profile right now. A teammate can help; I can hand the chat over.' }); }
   const [code, out] = await RUN[name](u, b);
