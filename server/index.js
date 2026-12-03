@@ -625,7 +625,7 @@ app.get('/packs', safe(async (req, res) => { if (!(await require('./packs').enab
 // Blog (server/blog.js): the list at /blog (?page=, ?sort=oldest), a category at /blog/category/<slug>, an article at /blog/<slug>.
 // The page is the site's own design (blog.html, post.html); the posts ride in window.__LP.blog. A draft opens only for signed-in staff,
 // as a preview that search engines never index. An unknown article, category or page is a 404.
-const blogNotFound = (res) => res.status(404).sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found'));
+const blogNotFound = (res) => res.status(404).set('X-Robots-Tag', 'noindex').sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found'));
 const blogList = safe(async (req, res) => {
   const BL = require('./blog'); const sort = req.query.sort === 'oldest' ? 'oldest' : 'newest';
   const d = await BL.indexData({ cat: req.params.cat || null, page: req.query.page == null ? 1 : String(req.query.page), sort }); if (!d) return blogNotFound(res);
@@ -683,7 +683,7 @@ const editable = (slug) => safe(async (req, res) => {
   if (p && p.status === 'Published' && p.txt) { const d = p.at && new Date(p.at); return res.send(PO.page({ req, chat: true, title: p.title || slug, note: d && !isNaN(d) ? 'Last updated ' + PO.esc(d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })) : '', body: PO.fromText(p.txt) })); }
   const bi = PO.builtIn(slug, (await require('./mail').company()).support);
   if (bi) return res.send(PO.page(Object.assign({ req, chat: true }, bi)));
-  res.status(404).sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found'));
+  res.status(404).set('X-Robots-Tag', 'noindex').sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found'));
 });
 // One-click unsubscribe from marketing emails (signed link in every marketing email)
 async function unsub(req, res) {
@@ -765,7 +765,7 @@ app.get('/attributions', (req, res) => { res.setHeader('Vary', 'Cookie'); res.se
 // Public competition leaderboard (Back Office > Competitions > Leaderboard > Settings switches it on and off)
 app.get('/leaderboard', async (req, res, next) => {
   try { const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; const d = fl.competitions === false ? null : await require('./comps').forPublic();
-    if (!d) return res.status(404).sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found'));
+    if (!d) return res.status(404).set('X-Robots-Tag', 'noindex').sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found'));
     const e = PO.esc; const m = (v) => (v < 0 ? '−' : v > 0 ? '+' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const tbl = (c) => (c.lb && c.lb.length ? `<div class="tw"><table><thead><tr><th>Rank</th><th>Trader</th><th>Country</th><th>Return</th><th>Profit</th></tr></thead><tbody>${c.lb.map((x) => `<tr><td>#${x.rank}</td><th>${e(x.name)}</th><td>${e(x.country)}</td><td>${((v) => { const t = Math.abs(v).toFixed(2); return (t === '0.00' ? '' : v > 0 ? '+' : '\u2212') + t + '%'; })(Number(x.pct || 0))}</td><td>${m(x.pnl)}</td></tr>`).join('')}</tbody></table></div>${c.total.ranked > c.lb.length ? `<p class="n">Showing the top ${c.lb.length} of ${c.total.ranked} ranked traders.</p>` : ''}` : '<p class="n">Nobody has traded yet.</p>');
     const sec = (c) => `<h2>${e(c.n)}</h2><p class="n">${c.st === 'live' ? 'Live now' : c.st === 'ended' ? 'Finished' : 'Coming up'} · ${e(c.start)} to ${e(c.end)} · ${e(c.size)} · ${e(c.prize)}</p>${c.st === 'ended' && c.winners && c.winners.length ? `<p>${c.winners.map((w) => `<b>${e(w.place)}</b> ${e(w.name)}, ${e(w.prize)}`).join(' · ')}</p>` : ''}${c.st === 'upcoming' ? '' : tbl(c)}`;
@@ -796,7 +796,7 @@ app.get('/reset', needPage(false), (req, res, next) => themed('reset.html')(req,
 app.get('/app/packs', safe(async (req, res, next) => { if (!(await require('./packs').enabled())) return res.redirect('/app'); next(); }));
 app.get(['/app', '/app/*'], needPage(false), page('app.html'));
 app.get(['/admin', '/admin/*'], needPage(true), (req, res) => { const dc = /^Admin([A-Za-z]+?)(?:Light)?\.dc\.html$/.exec((req.params[0] || '').split('/')[0]); if (dc) return res.redirect('/admin/' + dc[1].toLowerCase()); const b = ((req.params[0] || 'home').split('/')[0] || 'home').replace(/[^a-z]/g, ''); const f = path.join(DIST, 'admin', b + '.html'); if (fs.existsSync(f)) return res.sendFile(f); res.redirect('/admin/home'); });
-app.use((req, res) => (req.path.startsWith('/api/') || req.path === '/api' ? res.status(404).json({ error: 'Not found' }) : res.status(404).sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found')))); // unknown API routes answer in JSON, like every other API error
+app.use((req, res) => (req.path.startsWith('/api/') || req.path === '/api' ? res.status(404).json({ error: 'Not found' }) : res.status(404).set('X-Robots-Tag', 'noindex').sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found')))); // unknown API routes answer in JSON, like every other API error
 // Last stop for anything a page or middleware threw: a short answer with no stack trace, and a line in the log and in System Health for real faults
 app.use((err, req, res, next) => { const st = err && err.status >= 400 && err.status < 500 ? err.status : 500;
   if (st === 500) { console.error(req.method, req.path, err); db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', [req.method + ' ' + String(req.path).slice(0, 200), String((err && err.message) || err).slice(0, 500)]).catch(() => {}); }

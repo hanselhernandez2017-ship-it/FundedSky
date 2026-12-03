@@ -142,8 +142,8 @@ require('./build-landing2')({ HEAD, out });
 { const PO = require('../server/policy'); for (const slug of Object.keys(PO.POL)) { const p = PO.builtIn(slug, 'support@fundedsky.com'); out(slug + '.html', PO.page(p)); } }
 
 // ---------- 404 ----------
-// one file for both themes: the class is set from the trader's saved theme before the page paints
-out('404.html', `${HEAD('FundedSky: Page Not Found', `<meta name="fs-wa" content="off"><script>(function(){/* the same order as every other page: the cookie first, then this browser's saved choice, then dark */var t=(document.cookie.match(/(?:^|; )fs_theme=([^;]*)/)||[])[1]||'';try{t=t||localStorage.getItem('fs_theme')||''}catch(e){}if(t==='light')document.documentElement.className='lt'})();</script><style>${require('../server/policy').VARS}body{margin:0;background:var(--bg);color:var(--hd);font-family:"Mona Sans",system-ui;line-height:1.6}main{max-width:720px;margin:0 auto;padding:56px 24px}${require('../server/policy').TOP_CSS}${require('../server/policy').FOOT_CSS}a{color:var(--lk)}</style>`)}<body><main>${require('../server/policy').TOP}<p style="color:var(--mu);margin:28px 0 4px">404</p><h1 style="margin:0 0 12px;font-size:28px;line-height:1.2">This Page Doesn't Exist.</h1><p style="margin:0"><a href="/">Go to the Home Page</a> · <a href="/checkout">Buy an Account</a> · <a href="/app">Your Dashboard</a></p></main>${require('../server/policy').footer(true)}</body></html>`);
+// one file for both themes and every host (scripts/build-404.js): the home page's header and footer around a not-found hero
+require('./build-404')({ HEAD, out });
 
 // ---------- back office ----------
 if (fs.existsSync(path.join(__dirname, 'build-admin.js'))) require('./build-admin.js')({ SRC, DIST, HEAD, out, rd });

@@ -183,7 +183,8 @@ async function page(req, res) {
   if (!ok) {
     // Not found: 404. Revoked: 410 (it existed and was taken back). Nothing about the trader is shown either way.
     const PO = require('./policy');
-    return res.status(gone ? 410 : 404).send(PO.page({ req, title: gone ? 'Certificate No Longer Valid' : 'Certificate Not Found', css: '.m{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-size:.92em;color:var(--hd);overflow-wrap:anywhere}', body: gone ? '<p>This certificate is no longer valid. FundedSky took it back, so it no longer confirms a result.</p>' : `<p>No certificate has the ID <span class="m">${e(asked)}</span>. Check the ID and try again.</p>` }).replace('<head>', '<head><meta name="robots" content="noindex">'));
+    if (!gone) return res.status(404).set('X-Robots-Tag', 'noindex').sendFile(require('path').join(__dirname, '..', 'web', 'dist', '404.html'), (e) => e && res.status(404).send('Not found'));
+    return res.status(410).send(PO.page({ req, title: gone ? 'Certificate No Longer Valid' : 'Certificate Not Found', css: '.m{font-family:"Geist Mono",ui-monospace,Menlo,monospace;font-size:.92em;color:var(--hd);overflow-wrap:anywhere}', body: gone ? '<p>This certificate is no longer valid. FundedSky took it back, so it no longer confirms a result.</p>' : `<p>No certificate has the ID <span class="m">${e(asked)}</span>. Check the ID and try again.</p>` }).replace('<head>', '<head><meta name="robots" content="noindex">'));
   }
   const ttl = headline(c); const title = `${c.d.name} · ${ttl} · FundedSky Certificate`; const desc = `${sentence(c)} Verified by FundedSky, certificate ${c.id}, issued ${c.date}.`;
   const say = `${ttl} at FundedSky: ${sentence(c)}`;

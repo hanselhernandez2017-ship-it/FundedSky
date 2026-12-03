@@ -1,0 +1,55 @@
+.lp .nf-moon{display:none}.lp.light .nf-sun{display:none}.lp.light .nf-moon{display:inline}
+.lp .nf-sun,.lp .nf-moon{line-height:0}
+.lp .nf{position:relative;overflow:hidden}
+.lp .nf .ht-h em{font-style:normal;color:var(--sky)}
+.lp .nf-lead{margin:16px 0 0;font-size:16px;line-height:1.55;color:var(--mu);max-width:520px}
+.lp .nf-path{font-family:'Geist Mono',ui-monospace,monospace;font-size:.9em;color:var(--t2);background:var(--p3);border:1px solid var(--ln);border-radius:6px;padding:1px 6px;overflow-wrap:anywhere;word-break:break-word}
+.lp .nf .ht-pill{margin-bottom:16px}
+.lp.light .nf .ht-pill,.lp.light .nf-sm a,.lp.light .nf-k{color:#1763AE}
+.lp .nf-ctas{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.lp .nf-sm{margin:20px 0 0;font-size:14px;color:var(--mu)}
+.lp .nf-sm a{color:var(--sky);text-decoration:none;font-weight:600}
+.lp .nf-sm a:hover{text-decoration:underline;text-underline-offset:3px}
+.lp .nf a:focus-visible,.lp .nf button:focus-visible,.lp .nf input:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.lp .nf-ar{width:18px;height:18px;flex:none;color:var(--mu);transition:transform .2s ease-out,color .2s ease-out}
+.lp .nf a:hover .nf-ar{transform:translateX(3px);color:var(--sky)}
+.lp .nf-ic{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--skyt);color:var(--sky);flex:none}
+.lp .nf-ic svg{width:19px;height:19px}
+.lp.light .nf-ic{color:#1763AE}
+@media (prefers-reduced-motion:reduce){.lp .nf *{transition:none!important;animation:none!important}}
+
+.lp .nfA{padding:72px 0 96px}
+.lp .nfA-bg{position:absolute;inset:0;pointer-events:none;background:radial-gradient(50% 60% at 50% 18%,rgba(124,196,255,.14),transparent 70%)}
+.lp.light .nfA-bg{background:radial-gradient(50% 60% at 50% 18%,rgba(28,132,222,.09),transparent 70%)}
+.lp .nfA-hero{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center}
+.lp .nfA-hero .nf-lead{margin-left:auto;margin-right:auto}
+.lp .nfA-hero .nf-ctas{justify-content:center}
+.lp .nfA-num{font-size:184px;line-height:.9;font-weight:650;letter-spacing:-.06em;font-variant-numeric:tabular-nums;margin:0 0 20px;
+  background:linear-gradient(180deg,var(--sky) 0%,color-mix(in srgb,var(--sky) 55%,transparent) 55%,color-mix(in srgb,var(--sky) 0%,transparent) 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lp .nfA-cards{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:72px}
+.lp .nfA-c{position:relative;display:flex;flex-direction:column;gap:4px;padding:24px 24px 22px;border-radius:20px;border:1px solid var(--ln);text-decoration:none;color:inherit;overflow:hidden;
+  background:radial-gradient(90% 70% at 50% 0%,rgba(124,196,255,.08),transparent 70%),linear-gradient(180deg,var(--p2),var(--p1));transition:border-color .2s ease-out}
+.lp.light .nfA-c{background:linear-gradient(180deg,var(--p2),var(--p1))}
+.lp .nfA-c::after{content:"";position:absolute;left:24px;right:24px;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(124,196,255,.5),transparent)}
+.lp.light .nfA-c::after{background:linear-gradient(90deg,transparent,rgba(28,132,222,.35),transparent)}
+.lp .nfA-c:hover{border-color:var(--lnh)}
+.lp .nfA-c .nf-ic{margin-bottom:14px}
+.lp .nfA-c b{font-size:16px;font-weight:600;color:var(--tx)}
+.lp .nfA-c small{font-size:13.5px;line-height:1.45;color:var(--mu);padding-right:28px}
+.lp .nfA-c .nf-ar{position:absolute;right:22px;bottom:22px}
+@media (max-width:1100px){.lp .nfA-cards{grid-template-columns:1fr 1fr}}
+@media (max-width:760px){
+ .lp .nfA{padding:40px 0 56px}
+ .lp .nfA-num{font-size:112px;margin-bottom:16px}
+ .lp .nfA-hero .ht-h{font-size:34px}
+ .lp .nfA-hero .nf-lead{font-size:15px}
+ .lp .nfA-hero .nf-ctas{flex-direction:column;align-self:stretch}
+ .lp .nfA-hero .nf-ctas .btn{width:100%}
+ .lp .nfA-cards{grid-template-columns:1fr;gap:10px;margin-top:40px}
+ .lp .nfA-c{display:grid;grid-template-columns:36px 1fr 18px;column-gap:14px;row-gap:2px;align-items:center;padding:14px 16px;border-radius:14px}
+ .lp .nfA-c .nf-ic{grid-row:1 / span 2;margin:0}
+ .lp .nfA-c b{grid-column:2;font-size:15px}
+ .lp .nfA-c small{grid-column:2;padding:0;font-size:13px}
+ .lp .nfA-c .nf-ar{position:static;grid-column:3;grid-row:1 / span 2}
+}
+.lp .x-hero .panel[hidden]{display:none!important}

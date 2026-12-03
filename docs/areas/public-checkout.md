@@ -8,7 +8,8 @@
 | Home page (one big template) | `web/landing2/HeroT.dc.html`, built by `scripts/build-landing2.js`, served by `server/landing.js` |
 | Welcome email popup (10% offer) | `web/runtime/welcome.js` (canvas boards embed a copy: see canvas brief) |
 | Share sheet, pack art, size badges | `web/runtime/share.js`, `packart.js`, `sizeart.js` |
-| Rules, FAQ, Terms, Privacy and other legal pages, Status, 404 | `server/policy.js` (page shell, header `TOP_FOR`), routes in `server/index.js`, texts in `server/legal/`, `server/legaldocs.js` |
+| Page Not Found (404) | `scripts/build-404.js` builds `web/dist/404.html` from the home page's CSS, header and footer (`web/landing2/HeroT.dc.html`) plus `web/landing2/notfound.css` |
+| Rules, FAQ, Terms, Privacy and other legal pages, Status | `server/policy.js` (page shell, header `TOP_FOR`), routes in `server/index.js`, texts in `server/legal/`, `server/legaldocs.js` |
 | Public certificate pages `/cert/:id` | `server/certs.js` |
 | Page titles, meta and og tags | `server/seo.js` |
 | Checkout templates | `web/pages/Main.dc.html` (cart), `Payment.dc.html`, `PaymentLoggedIn.dc.html`, `Credits.dc.html` (credit packs), `Confirmed.dc.html` |
