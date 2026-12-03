@@ -111,7 +111,7 @@ function startBoard(root) {
   const days30 = Array.from({ length: 30 }, (_, k) => day(29 - k));
   // ===== Certificates and Rewards ===== /*LIVE*/
   const F = window.FSG; const BO = F.BO;
-  let RW = { redemptions: [], counts: [], month: 0, refEarned: {}, views: {}, refSet: { pts: 1000 }, types: {}, life: [10000, 25000, 50000, 100000], compCerts: [], certFull: [], certHost: '' }; F.api('/rewards').then((d) => { RW = d; if (S.set.refPts == null) S.set.refPts = d.refSet.pts; render(); }).catch(() => {});
+  let RW = { redemptions: [], counts: [], month: 0, refEarned: {}, views: {}, refSet: { pts: 1000 }, types: {}, life: [10000, 25000, 50000, 100000], compCerts: [], certFull: [], certHost: '' }; F.api('/rewards').then((d) => { RW = d; if (S.set.refPts == null && (!F.canStore || F.canStore('rewards.settings'))) S.set.refPts = d.refSet.pts; render(); }).catch(() => {});
   const REV = F.st('rewards.revoked', []);
   const cid = (s) => { s = String(s); return 'CF-' + s.charAt(0).toUpperCase() + s.slice(1).replace(/^(PO|FS)-/, '').replace(/:/g, '-').replace(/[^A-Za-z0-9-]/g, '').replace(/^(\d+K)-/, '$1'); }; // unique: built from the payout code or account ID, same as server/trader.js certId
   const TPLON = F.st('rewards.templates', {});

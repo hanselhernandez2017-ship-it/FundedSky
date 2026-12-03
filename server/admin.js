@@ -1083,7 +1083,7 @@ function router(h) {
   // Help Center (server/helpcenter.js): articles are written in Intercom; the back office shows the copy's state and can refresh it
   r.get('/help/status', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); return require('./helpcenter').status(); }));
   r.post('/help/refresh', h(async (req) => { need(req.user, 'support'); const out = await require('./helpcenter').sync('staff'); await core.audit(req.user.id, 'help.refresh', 'helpcenter', { ok: !out.error, articles: out.articles, error: out.error || undefined }); return out; }));
-  r.put('/content/:key', h(async (req) => { need(req.user, 'support'); if (!content.keys.includes(req.params.key)) bad('Unknown content section', 400);
+  r.put('/content/:key', h(async (req) => { need(req.user, 'support'); if (req.params.key === 'earn') need(req.user); if (!content.keys.includes(req.params.key)) bad('Unknown content section', 400);
     const was = ((await db.one('SELECT v FROM kv WHERE k=$1', ['content.' + req.params.key])) || { v: content.seed[req.params.key] }).v;
     if (req.params.key === 'competitions') await require('./comps').save(req.body.value, req.user.id); else await content.set(req.params.key, req.body.value); await core.audit(req.user.id, 'content.update', req.params.key, core.changeOf(was, ((await db.one('SELECT v FROM kv WHERE k=$1', ['content.' + req.params.key])) || {}).v)); }));
   // Competitions: the ranking, winners and every status change are worked out here on the server (server/comps.js)
