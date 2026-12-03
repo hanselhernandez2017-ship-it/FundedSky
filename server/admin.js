@@ -852,6 +852,10 @@ function router(h) {
   r.get('/integrations', h(async (req) => { need(req.user); const hooks = await db.all('SELECT * FROM webhook_log ORDER BY id DESC LIMIT 100'); const alerts = await db.one("SELECT v FROM kv WHERE k='settings.alerts'"); return { list: await I.list(), hooks, alerts: alerts ? alerts.v : {}, base: require('./auth').BASE() }; }));
   r.put('/integrations/:id', h(async (req) => { need(req.user); await I.save(req.params.id, req.body, req.user.id); await require('./payments').refreshMode(); await core.audit(req.user.id, 'integration.update', req.params.id, { enabled: req.body.enabled }); return { list: await I.list() }; }));
   r.post('/integrations/:id/test', h(async (req) => { need(req.user); try { const msg = await I.test(req.params.id); return { ok: true, msg }; } catch (e) { bad(e.message || 'Connection failed', 400); } }));
+  // Sky Data Connector for Intercom Fin (server/finconn.js), admin only: status, a new token (shown once, only its hash kept), remove it
+  r.get('/integrations/intercom/fin', h(async (req) => { need(req.user); return require('./finconn').status(); }));
+  r.post('/integrations/intercom/fin/rotate', h(async (req, res) => { need(req.user); res.set('Cache-Control', 'no-store'); return require('./finconn').rotate(req.user.id); }));
+  r.post('/integrations/intercom/fin/remove', h(async (req) => { need(req.user); await require('./finconn').remove(req.user.id); return require('./finconn').status(); }));
   // Company Details: keep the known fields, one support email key (older saves used supportEmail / legalName)
   r.put('/settings/company', (req, res, next) => { const b = req.body || {}; const v = { legal: clean(b.legal || b.legalName, 160), brand: clean(b.brand, 60) || 'FundedSky', address: clean(b.address, 240), taxId: clean(b.taxId, 60), support: clean(b.support || b.supportEmail, 160).toLowerCase() }; if (v.support && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.support)) return res.status(400).json({ error: 'Enter a valid support email.' }); req.body = v; next(); });
   r.put('/settings/:key', h(async (req, res, next) => {

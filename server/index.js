@@ -197,6 +197,11 @@ app.post('/api/cart/price', limit(60, 60000), h(async (req) => { const out = awa
   { const fl = await require('./packs').ladderLine(out.items).catch(() => null); if (fl) out.lines = out.lines.concat([fl]); }
   return out; }));
 
+// Sky Data Connector (server/finconn.js): Intercom's Fin reads one trader's own account summary, read only. Called by Intercom's
+// servers with a bearer token, never with a session, so it sits before the trader router (which would ask for a sign-in).
+// Every method is answered here: anything but GET gets 405.
+app.all(require('./finconn').PATH, (req, res) => require('./finconn').route(req, res));
+
 // ---------- trader ----------
 const T = express.Router(); T.use((req, res, next) => (req.path.startsWith('/admin/') ? next('router') : auth.needUser(req, res, next)));
 // A suspended trader can sign in, read their dashboard and talk to support, but cannot buy, get paid or redeem
