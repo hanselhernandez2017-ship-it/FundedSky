@@ -54,7 +54,8 @@ test.before(async () => {
   saved.acts = await db.one("SELECT v FROM kv WHERE k='intercom.fin.actions'");
   saved.ic = await db.one("SELECT * FROM integrations WHERE id='intercom'");
   saved.fin = await db.one("SELECT v FROM kv WHERE k='store.finance.settings'");
-  saved.supp = await db.one("SELECT v FROM kv WHERE k='store.emails.supp'");
+  // the suppression list is the table email_suppressions (it was the kv list store.emails.supp)
+  saved.supp = { v: (await db.all('SELECT email AS a, kind AS k, why, src, d, created_at FROM email_suppressions ORDER BY id')) };
   saved.users = await db.all('SELECT id, status, verified, settings FROM users WHERE id = ANY($1)', [[A.id, B.id, D.id, E.id]]);
   saved.maxOut = (await db.one('SELECT COALESCE(max(id),0)::int n FROM outbox')).n;
   saved.maxTicket = (await db.one('SELECT COALESCE(max(id),0)::int n FROM tickets')).n;
@@ -62,7 +63,7 @@ test.before(async () => {
 });
 test.after(async () => {
   const put = (k, row) => (row ? db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2', [k, JSON.stringify(row.v)]) : db.q('DELETE FROM kv WHERE k=$1', [k]));
-  await put('intercom.fin', saved.kv); await put('intercom.fin.actions', saved.acts); await put('store.finance.settings', saved.fin); await put('store.emails.supp', saved.supp);
+  await put('intercom.fin', saved.kv); await put('intercom.fin.actions', saved.acts); await put('store.finance.settings', saved.fin); await setSupp(saved.supp.v, true);
   if (saved.ic) await db.q('UPDATE integrations SET config=$2, enabled=$3 WHERE id=$1', ['intercom', saved.ic.config, saved.ic.enabled]); else await db.q("DELETE FROM integrations WHERE id='intercom'");
   for (const u of saved.users) await db.q('UPDATE users SET status=$2, verified=$3, settings=$4 WHERE id=$1', [u.id, u.status, u.verified, JSON.stringify(u.settings)]);
   const ids = saved.users.map((u) => u.id);
@@ -125,7 +126,8 @@ test('unknown, staff and banned users: one generic 404', async () => {
 });
 
 const count = async (k) => ((await db.one('SELECT n FROM rate_counts WHERE k=$1', [k])) || { n: 0 }).n;
-const setSupp = async (list) => db.q("INSERT INTO kv(k,v) VALUES('store.emails.supp',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [JSON.stringify(list)]);
+const setSupp = async (list, exact) => db.tx(async (t) => { await t.q('DELETE FROM email_suppressions');
+  for (const x of list) await t.q('INSERT INTO email_suppressions(email,kind,why,src,d,created_at) VALUES($1,$2,$3,$4,$5,COALESCE($6::timestamptz, now())) ON CONFLICT ((lower(email))) DO NOTHING', [x.a, x.k || 'Bounced', x.why || '', (exact && x.src) || 'staff', x.d || null, (exact && x.created_at) || null]); });
 test('resend-receipt: own paid order, test mode, cooldown, ownership, other states', async () => {
   const o = await db.one("SELECT id, code FROM orders WHERE user_id=$1 AND status='paid' AND provider NOT IN ('none') ORDER BY created_at DESC LIMIT 1", [A.id]);
   // locally nothing leaves (no Resend key, a *.fundedsky.test address): Sky must not say it was sent, and gives the counts back

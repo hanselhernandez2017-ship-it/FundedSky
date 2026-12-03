@@ -35,18 +35,34 @@ function textOf(d) {
 async function whoIs(c, sid) {
   let meta = {}; try { meta = (await call(c, 'GET', '/conversation/' + sid + '/meta')) || {}; } catch (e) { /* keep what the hook gave */ }
   const data = meta.data || {}; let uid = null;
-  if (/^\d{1,9}$/.test(String(data.fs_uid || '')) && data.fs_sig === sigFor(data.fs_uid)) { const u = await db.one('SELECT id FROM users WHERE id=$1', [+data.fs_uid]); if (u) uid = u.id; }
+  if (/^\d{1,9}$/.test(String(data.fs_uid || '')) && require('./hooks').same(String(data.fs_sig || ''), sigFor(data.fs_uid))) { const u = await db.one('SELECT id FROM users WHERE id=$1', [+data.fs_uid]); if (u) uid = u.id; }
   return { uid, name: (meta.nickname || '').slice(0, 120) || null, email: (meta.email || '').slice(0, 200) || null };
 }
 
 const subjectOf = (t) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > 80 ? s.slice(0, 79).replace(/\s+\S*$/, '') + '…' : s || 'Live chat'; };
 
+// The web hook address carries a key (Crisp does not sign its web hooks). An admin makes a random key in Settings > Integrations >
+// Crisp (rotateHookKey): it is shown once and only its SHA-256 is kept (kv crisp.hookkey), and the previous key stops working.
+// Until the first key is made, the older key derived from SECRETS_KEY (integrations.crispHookKey) is still accepted, so the
+// address already pasted in Crisp keeps working after a deploy.
+const keyHash = (k) => require('crypto').createHash('sha256').update(String(k)).digest('hex');
+async function hookKeyInfo() { const r = await db.one("SELECT v FROM kv WHERE k='crisp.hookkey'"); return r && r.v && r.v.hash ? r.v : null; }
+async function hookKeyOk(key) {
+  const H = require('./hooks'); if (!key || key.length > 128) return false;
+  const k = await hookKeyInfo();
+  return k ? H.same(keyHash(key), k.hash) : H.same(key, I.crispHookKey());
+}
+async function rotateHookKey(actorId) {
+  const key = require('crypto').randomBytes(24).toString('hex'); const at = new Date().toISOString();
+  await db.q("INSERT INTO kv(k,v) VALUES('crisp.hookkey',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify({ hash: keyHash(key), at, by: actorId || null })]);
+  await require('./core').audit(actorId || null, 'crisp.hookkey.rotate', 'crisp', { at });
+  return { url: require('./auth').BASE() + '/api/hooks/crisp?key=' + key, at };
+}
+
 // Web hook from Crisp. Answer fast (Crisp waits about 2 seconds), then do the work.
 async function hook(req, res) {
   const c = await conf(); const key = String(req.query.key || '');
-  const want = String(I.crispHookKey() || ''); // compared in constant time
-  const kb = Buffer.from(key), wb = Buffer.from(want);
-  if (!c || kb.length !== 32 || wb.length !== 32 || !require('crypto').timingSafeEqual(kb, wb)) return res.status(403).end();
+  if (!c || !(await hookKeyOk(key))) { await require('./hooks').refused('crisp', req, c ? 'bad key' : 'not configured'); return res.status(403).end(); }
   let ev; try { ev = JSON.parse(Buffer.isBuffer(req.body) ? req.body.toString('utf8') : JSON.stringify(req.body)); } catch (e) { return res.status(400).end(); }
   res.status(200).end();
   if (!ev || ev.website_id !== c.websiteId) return;
@@ -99,4 +115,4 @@ async function reply(t, body, agent) {
 // Solved or reopened on the board: same state in Crisp. A failure here never blocks the board.
 async function setState(t, solved) { try { const c = await conf(); if (c && t.crisp_session) await call(c, 'PATCH', '/conversation/' + t.crisp_session + '/state', { state: solved ? 'resolved' : 'unresolved' }); } catch (e) { console.error('Crisp state', e.message); } }
 
-module.exports = { hook, reply, setState, identity, headers, ready, handle, sigFor };
+module.exports = { hookKeyInfo, rotateHookKey, hook, reply, setState, identity, headers, ready, handle, sigFor };

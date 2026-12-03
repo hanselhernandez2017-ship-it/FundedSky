@@ -116,7 +116,7 @@ async function audienceSql(aud, skipFor) {
   if (aud === 'neverbought') W.push("(c.uid IS NULL OR NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id=c.uid AND o.status IN ('paid','refunded')))");
   if (rules.noMkAfterBreach) W.push("(c.uid IS NULL OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=c.uid AND a.breached_at > now() - interval '24 hours'))");
   if (skipFor) W.push(`NOT EXISTS (SELECT 1 FROM campaign_sends s WHERE s.campaign_id=${parseInt(skipFor, 10)} AND s.email=c.email)`);
-  return `WITH supp AS (SELECT DISTINCT lower(trim(x->>'a')) a FROM kv, jsonb_array_elements(CASE WHEN jsonb_typeof(kv.v)='array' THEN kv.v ELSE '[]'::jsonb END) x WHERE kv.k='store.emails.supp'),
+  return `WITH supp AS (SELECT DISTINCT lower(trim(email)) a FROM email_suppressions),
     acct AS (SELECT DISTINCT ON (lower(u.email)) lower(u.email) email, u.id uid, u.first, u.role, u.status, u.verified, u.settings FROM users u ORDER BY lower(u.email), u.id),
     nl AS (SELECT DISTINCT ON (lower(n.email)) lower(n.email) email, n.id nid, n.unsub_at, n.consent_at FROM newsletter n ORDER BY lower(n.email), n.unsub_at NULLS FIRST, n.consent_at NULLS LAST),
     c AS (SELECT COALESCE(a.email, n.email) email, a.uid, a.first, CASE WHEN n.unsub_at IS NULL AND n.consent_at IS NOT NULL THEN n.nid END nid FROM acct a FULL OUTER JOIN nl n ON n.email = a.email

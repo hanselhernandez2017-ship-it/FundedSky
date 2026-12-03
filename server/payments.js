@@ -10,7 +10,12 @@ const { BASE } = require('./auth');
 const I = require('./integrations');
 let MODE = { card: 'test', stripe: false, crypto: false, live: false };
 const stripeCache = {};
-async function stripeClient() { const c = await I.cfg('stripe'); const key = (c && c.secretKey) || process.env.STRIPE_SECRET_KEY; if (!key) return null; return stripeCache[key] || (stripeCache[key] = require('stripe')(key)); }
+// STRIPE_BASE / CONFIRMO_BASE: stand-ins for tests on a laptop only (never used in production, like SUMSUB_BASE)
+const DEV_ONLY = process.env.NODE_ENV !== 'production' && !process.env.RAILWAY_ENVIRONMENT_NAME && !process.env.RAILWAY_ENVIRONMENT && !process.env.RAILWAY_PROJECT_ID;
+const STRIPE_BASE = DEV_ONLY && process.env.STRIPE_BASE ? new URL(process.env.STRIPE_BASE) : null;
+const CONFIRMO_BASE = DEV_ONLY && process.env.CONFIRMO_BASE ? process.env.CONFIRMO_BASE.replace(/\/$/, '') : 'https://confirmo.net';
+const stripeFor = (key) => stripeCache[key] || (stripeCache[key] = require('stripe')(key, STRIPE_BASE ? { host: STRIPE_BASE.hostname, port: STRIPE_BASE.port || undefined, protocol: STRIPE_BASE.protocol.replace(':', '') } : undefined));
+async function stripeClient() { const c = await I.cfg('stripe'); const key = (c && c.secretKey) || process.env.STRIPE_SECRET_KEY; if (!key) return null; return stripeFor(key); }
 async function refreshMode() {
   const tp = await I.cfg('tailoredpay'); const st = await stripeClient(); const sc = (await I.cfg('stripe')) || {}; const cf = await I.cfg('confirmo');
   const tpOn = !!(tp && tp.securityKey && tp.tokenizationKey); const pk = sc.publishableKey || process.env.STRIPE_PUBLISHABLE_KEY || '';
@@ -288,6 +293,8 @@ async function settle(o, how) {
       const want = Math.round(Number(cur.total) * 100);
       if (!how.charged || !Number.isFinite(Number(how.charged.amount))) why.push('The processor did not say how much it charged');
       else if (Number(how.charged.amount) !== want || String(how.charged.currency || '').toLowerCase() !== 'usd') why.push(`${(Number(how.charged.amount) / 100).toFixed(2)} ${String(how.charged.currency || '?').toUpperCase()} was charged, but the order total is ${money2(cur.total)}`);
+      // the money already went back (a refund made before the success event was handled): nothing is opened, Finance decides
+      if (how.charged && Number(how.charged.refunded) > 0) why.push(`${(Number(how.charged.refunded) / 100).toFixed(2)} of this payment was already refunded at the processor`);
       why.push(...(await codeProblems(c, cur)));
       // a card put on the Blocklist after a chargeback (server/disputes.js): the payment is held for a person instead of opening accounts
       { const bl = await require('./disputes').cardBlocked(c, how.fp); if (bl) why.push(`This card (${bl.value}) is on the Blocklist${bl.why ? ': ' + bl.why : ''}. Refund it unless you are sure`); }
@@ -378,7 +385,8 @@ function stripeMethod(pi) {
   return `${c.wallet ? ({ apple_pay: 'Apple Pay', google_pay: 'Google Pay' }[c.wallet.type] || brand) + ' · ' : ''}${brand} •••• ${c.last4}`;
 }
 // What Stripe actually took, for the amount check in settle: a PaymentIntent's amount received, or a Checkout page's total
-const piCharged = (pi) => (pi ? { amount: pi.amount_received != null ? pi.amount_received : pi.amount, currency: pi.currency } : null);
+const piRefunded = (pi) => { const ch = pi && pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null; return ch ? (ch.refunded ? Math.max(Number(ch.amount_refunded) || 0, Number(ch.amount) || 1) : Number(ch.amount_refunded) || 0) : 0; };
+const piCharged = (pi) => (pi ? Object.assign({ amount: pi.amount_received != null ? pi.amount_received : pi.amount, currency: pi.currency }, piRefunded(pi) > 0 ? { refunded: piRefunded(pi) } : {}) : null);
 const sessCharged = (s) => (s ? { amount: s.amount_total, currency: s.currency } : null);
 // The decline reason as the trader reads it in the cardfail email. The processor's own text (Stripe's message, NMI's responsetext)
 // can be technical or odd, so it only goes to staff (lastDecline, the alert); the trader gets one of these plain lines.
@@ -512,11 +520,12 @@ async function applyCode(user, code, body) {
 // One payment at a time per trader. An order with a promo code that has a total-use limit also waits its turn behind every other
 // order paying with that code, so the limit is checked against orders that have finished paying (two traders paying in the same
 // moment could otherwise both get the last use).
-function payOrder(user, code, body) { return serial(user.id, async () => {
+// ctx.ip: the buyer's address as the server sees it (req.ip, behind the trusted proxy), for the gateway's fraud checks
+function payOrder(user, code, body, ctx) { return serial(user.id, async () => {
   const o = await db.one("SELECT promo FROM orders WHERE code=$1 AND user_id=$2 AND status='pending'", [clean(code, 30), user.id]); const pc = o && o.promo ? String(o.promo).toUpperCase() : '';
   const capped = pc && ((await core.catalog()).promos || []).some((p) => String(p.code || '').toUpperCase() === pc && Number(p.total) > 0);
-  return capped ? serial('promo:' + pc, () => payOrderNow(user, code, body || {})) : payOrderNow(user, code, body || {}); }); }
-async function payOrderNow(user, code, body) {
+  return capped ? serial('promo:' + pc, () => payOrderNow(user, code, body || {}, ctx || {})) : payOrderNow(user, code, body || {}, ctx || {}); }); }
+async function payOrderNow(user, code, body, ctx = {}) {
   await maintGuard(user, 'payment');
   await refreshMode();
   let o = await db.one('SELECT * FROM orders WHERE code=$1 AND user_id=$2', [clean(code, 30), user.id]);
@@ -532,9 +541,10 @@ async function payOrderNow(user, code, body) {
   // Crypto through Confirmo
   if (method === 'crypto') {
     const c = await I.cfg('confirmo'); if (!c) bad('Crypto checkout is not available right now. Use a card.');
-    const r = await fetch('https://confirmo.net/api/v3/invoices', { method: 'POST', headers: { Authorization: 'Bearer ' + c.apiKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ invoice: { amount: total, currencyFrom: 'USD' }, settlement: { currency: c.settlement || null }, product: { name: `FundedSky ${o.code}`, description: o.lines.map((l) => l.label).join(', ').slice(0, 200) }, reference: o.code, customerEmail: user.email, notifyUrl: `${BASE()}/api/hooks/confirmo`, returnUrl: `${BASE()}/checkout/confirmed?order=${o.code}` }) });
+    const r = await fetch(CONFIRMO_BASE + '/api/v3/invoices', { method: 'POST', headers: { Authorization: 'Bearer ' + c.apiKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ invoice: { amount: total, currencyFrom: 'USD' }, settlement: { currency: c.settlement || null }, product: { name: `FundedSky ${o.code}`, description: o.lines.map((l) => l.label).join(', ').slice(0, 200) }, reference: o.code, customerEmail: user.email, notifyUrl: `${BASE()}/api/hooks/confirmo`, returnUrl: `${BASE()}/checkout/confirmed?order=${o.code}` }) });
     const j = await r.json().catch(() => ({})); if (!r.ok || !j.url) bad('Crypto checkout failed to start: ' + (j.message || r.status));
-    await db.q("UPDATE orders SET provider='confirmo', provider_ref=$2 WHERE id=$1", [o.id, j.id]);
+    // a new invoice: an expired or failed earlier one no longer describes this order (recheckConfirmo skips orders marked cryptoStatus)
+    await db.q("UPDATE orders SET provider='confirmo', provider_ref=$2, meta = meta - 'cryptoStatus' WHERE id=$1", [o.id, j.id]);
     return { redirect: j.url };
   }
   // Cards through TailoredPay (NMI gateway) with a Collect.js token
@@ -542,7 +552,7 @@ async function payOrderNow(user, code, body) {
     if (!body.token) bad('Card details are missing. Enter your card again.');
     const c = await I.cfg('tailoredpay');
     const u = await db.one('SELECT * FROM users WHERE id=$1', [user.id]);
-    const r = await I.nmi(c, { type: 'sale', amount: total.toFixed(2), currency: 'USD', payment_token: body.token, orderid: o.code, order_description: o.lines.map((l) => l.label).join(', ').slice(0, 250), email: u.email, first_name: u.first, last_name: u.last, country: u.country, ipaddress: body.ip || '', descriptor: c.descriptor || '' });
+    const r = await I.nmi(c, { type: 'sale', amount: total.toFixed(2), currency: 'USD', payment_token: body.token, orderid: o.code, order_description: o.lines.map((l) => l.label).join(', ').slice(0, 250), email: u.email, first_name: u.first, last_name: u.last, country: u.country, ipaddress: require('./auth').normIp(ctx.ip) || '', descriptor: c.descriptor || '' });
     if (r.response === '1') { return (await markPaid(o, 'tailoredpay', r.transactionid, `Card ${r.cc_number ? '•••• ' + String(r.cc_number).slice(-4) : ''}`.trim(), r.cc_number ? cardFp('nmi|' + r.cc_number + '|' + (r.cc_exp || '')) : null, { amount: Math.round(total * 100), currency: 'usd' })) === 'review' ? { pending: true, review: true, code: o.code } : { paid: true, code: o.code }; }
     await declined(o, r.responsetext || 'Declined', r.transactionid ? 'nmi:' + r.transactionid : null);
     const e = new Error((r.response === '2' ? 'Your card was declined: ' : 'The payment could not be processed: ') + (r.responsetext || 'try another card') + (MODE.card === 'tailoredpay' && MODE.stripe ? '. You can also pay with our backup processor.' : '')); e.status = 402; e.fallback = MODE.card === 'tailoredpay' && MODE.stripe; throw e;
@@ -614,46 +624,96 @@ async function getOrder(user, code, sessionId) {
 }
 
 async function hookLog(provider, event, ok, detail) { await db.q('INSERT INTO webhook_log(provider,event,ok,detail) VALUES($1,$2,$3,$4)', [provider, event || '', ok, String(detail || '').slice(0, 500)]).catch(() => {}); }
+// Stripe. Checked with the saved signing secret even while Stripe is switched off in Settings (a payment can still complete), each
+// event id is handled once (webhook_events), and an answer of 2xx means it was handled. A success that arrives after the payment
+// was already refunded (events out of order) is held for review instead of opening accounts (settle).
 async function webhook(req, res) {
-  const c = await I.cfg('stripe'); const secret = (c && c.webhookSecret) || process.env.STRIPE_WEBHOOK_SECRET; const stripe = await stripeClient();
-  if (!stripe || !secret) return res.status(400).send('webhook not configured');
+  const H = require('./hooks');
+  const c = (await H.stored('stripe')) || {}; const secret = c.webhookSecret || process.env.STRIPE_WEBHOOK_SECRET; const key = c.secretKey || process.env.STRIPE_SECRET_KEY;
+  if (!key || !secret) { await H.refused('stripe', req, 'not configured'); return res.status(400).send('webhook not configured'); }
+  const stripe = stripeFor(key);
   let ev;
-  try { ev = stripe.webhooks.constructEvent(req.body, req.headers['stripe-signature'], secret); } catch (e) { await hookLog('stripe', 'bad signature', false, e.message); return res.status(400).send('bad signature'); }
+  try { ev = stripe.webhooks.constructEvent(req.body, req.headers['stripe-signature'], secret); } catch (e) { await H.refused('stripe', req, 'bad signature'); return res.status(400).send('bad signature'); }
   try {
-    if (ev.type === 'checkout.session.completed' && ev.data.object.payment_status === 'paid') {
-      const s = ev.data.object; const o = await db.one('SELECT * FROM orders WHERE code=$1', [s.metadata && s.metadata.order]);
-      if (o) await markPaid(o, 'stripe', s.payment_intent || s.id, 'Card via Stripe', null, sessCharged(s));
-    }
-    if (ev.type === 'payment_intent.succeeded') {
-      const pi = ev.data.object; const o = pi.metadata && pi.metadata.order ? await db.one('SELECT * FROM orders WHERE code=$1', [pi.metadata.order]) : null;
-      if (o && o.status === 'pending') { const full = await stripe.paymentIntents.retrieve(pi.id, { expand: ['latest_charge'] }).catch(() => pi); await markPaid(o, 'stripe', pi.id, stripeMethod(full), stripeFp(full), piCharged(full)); }
-    }
-    if (ev.type === 'payment_intent.payment_failed') {
-      const pi = ev.data.object; const err = (pi.last_payment_error && pi.last_payment_error.message) || 'Declined';
-      const o = pi.metadata && pi.metadata.order ? await db.one('SELECT o.*, u.email FROM orders o JOIN users u ON u.id=o.user_id WHERE o.code=$1', [pi.metadata.order]) : null;
-      if (o) await declined(o, err, ev.id);
-    }
-    if (ev.type === 'charge.refunded' && ev.data.object.refunded) {
-      const ch = ev.data.object; const o = await db.one("SELECT * FROM orders WHERE provider='stripe' AND status='paid' AND provider_ref=$1", [ch.payment_intent]);
-      if (o) await refund(null, o.code, 'Refunded in Stripe', { external: true });
-    }
-    if (ev.type === 'charge.dispute.created') { const d = ev.data.object; await recordDispute('stripe', d.payment_intent || d.charge, Number(d.amount) / 100, d.reason, d.id); }
-    await hookLog('stripe', ev.type, true, ''); res.json({ received: true });
-  } catch (e) { console.error('webhook', e); await hookLog('stripe', ev.type, false, e.message); res.status(500).send('error'); }
+    const r = await H.once('stripe', ev.id, () => stripeEvent(stripe, ev));
+    await H.log('stripe', r.repeat ? 'repeat ignored' : ev.type, true, JSON.stringify({ event: ev.id, object: (ev.data && ev.data.object && ev.data.object.id) || null }));
+    res.json({ received: true });
+  } catch (e) { console.error('webhook', ev.type, e && e.message); await H.log('stripe', ev.type, false, String((e && e.message) || e).slice(0, 200)); res.status(500).send('error'); }
 }
-async function confirmoHook(req, res) {
-  const c = await I.cfg('confirmo'); if (!c) return res.status(400).send('not configured');
-  const raw = req.body.toString('utf8'); const sig = String(req.headers['bp-signature'] || '').toLowerCase();
-  const exp = require('crypto').createHash('sha256').update(raw + (c.callbackPassword || ''), 'utf8').digest('hex');
-  // compared in constant time, so the signature cannot be guessed a character at a time from response timings
-  if (!c.callbackPassword || !/^[a-f0-9]{64}$/.test(sig) || !require('crypto').timingSafeEqual(Buffer.from(exp, 'hex'), Buffer.from(sig, 'hex'))) { await hookLog('confirmo', 'bad signature', false, ''); return res.status(400).send('bad signature'); }
-  const inv = JSON.parse(raw);
-  const o = await db.one('SELECT * FROM orders WHERE code=$1 OR provider_ref=$2', [inv.reference || '', inv.id || '']);
+async function stripeEvent(stripe, ev) {
+  if (ev.type === 'checkout.session.completed' && ev.data.object.payment_status === 'paid') {
+    const s = ev.data.object; const o = await db.one('SELECT * FROM orders WHERE code=$1', [s.metadata && s.metadata.order]);
+    if (o && o.status === 'pending') {
+      // the payment behind the page, as Stripe has it now: a refund made in the meantime holds the order for review
+      const pi = s.payment_intent ? await stripe.paymentIntents.retrieve(typeof s.payment_intent === 'string' ? s.payment_intent : s.payment_intent.id, { expand: ['latest_charge'] }) : null;
+      const ch = sessCharged(s); if (ch && pi && piRefunded(pi) > 0) ch.refunded = piRefunded(pi);
+      await markPaid(o, 'stripe', (pi && pi.id) || s.payment_intent || s.id, pi ? stripeMethod(pi) : 'Card via Stripe', pi ? stripeFp(pi) : null, ch);
+    }
+  }
+  if (ev.type === 'payment_intent.succeeded') {
+    const pi = ev.data.object; const o = pi.metadata && pi.metadata.order ? await db.one('SELECT * FROM orders WHERE code=$1', [pi.metadata.order]) : null;
+    // read again from Stripe (a failure answers 500 and Stripe retries): its current state, with the charge and any refund on it
+    if (o && o.status === 'pending') { const full = await stripe.paymentIntents.retrieve(pi.id, { expand: ['latest_charge'] }); if (full.status === 'succeeded') await markPaid(o, 'stripe', pi.id, stripeMethod(full), stripeFp(full), piCharged(full)); }
+  }
+  if (ev.type === 'payment_intent.payment_failed') {
+    const pi = ev.data.object; const err = (pi.last_payment_error && pi.last_payment_error.message) || 'Declined';
+    const o = pi.metadata && pi.metadata.order ? await db.one('SELECT o.*, u.email FROM orders o JOIN users u ON u.id=o.user_id WHERE o.code=$1', [pi.metadata.order]) : null;
+    if (o) await declined(o, err, ev.id);
+  }
+  if (ev.type === 'charge.refunded' && ev.data.object.refunded) {
+    const ch = ev.data.object; const o = ch.payment_intent ? await db.one("SELECT * FROM orders WHERE provider='stripe' AND status='paid' AND provider_ref=$1", [ch.payment_intent]) : null;
+    if (o) await refund(null, o.code, 'Refunded in Stripe', { external: true });
+  }
+  if (ev.type === 'charge.dispute.created') { const d = ev.data.object; await recordDispute('stripe', d.payment_intent || d.charge, Number(d.amount) / 100, d.reason, d.id); }
+}
+// What a Confirmo invoice (from its webhook, or read back from Confirmo by recheckConfirmo) changes on its order: the order whose code
+// is the invoice's reference (set by us when checkout started; an older invoice for the same order still counts, since the trader may
+// have paid it), else the Confirmo order saved with this invoice id.
+async function confirmoApply(inv, via) {
+  if (!inv || !inv.id) return { skipped: 'no invoice' };
+  const o = await db.one("SELECT * FROM orders WHERE code=$1 OR (provider='confirmo' AND provider_ref=$2) ORDER BY (code=$1) DESC LIMIT 1", [String(inv.reference || ''), String(inv.id)]);
+  if (!o) return { skipped: 'no order' };
   // the amount the invoice was for (merchantAmount, in the order's currency) must be the order total; settle checks it
   const ma = inv.merchantAmount || null; const charged = ma && ma.amount != null && Number.isFinite(Number(ma.amount)) ? { amount: Math.round(Number(ma.amount) * 100), currency: ma.currency } : null;
-  if (o && inv.status === 'paid') await markPaid(o, 'confirmo', inv.id, 'Crypto via Confirmo', null, charged);
-  if (o && ['expired', 'error', 'blocked'].includes(inv.status) && o.status === 'pending') await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ cryptoStatus: inv.status })]);
-  await hookLog('confirmo', inv.status, true, inv.reference || inv.id); res.json({ ok: true });
+  if (inv.status === 'paid') { const r = await markPaid(o, 'confirmo', inv.id, 'Crypto via Confirmo', null, charged); if (r && via === 'recheck') await core.audit(null, 'order.crypto_recheck', o.code, { invoice: inv.id, result: r }); return { order: o.code, result: r }; }
+  // only the order's current invoice marks it (an older invoice expiring says nothing about the one the trader is paying now)
+  if (['expired', 'error', 'blocked'].includes(inv.status) && o.status === 'pending') await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1 AND provider='confirmo' AND provider_ref=$3", [o.id, JSON.stringify({ cryptoStatus: inv.status }), String(inv.id)]);
+  return { order: o.code, status: inv.status };
+}
+async function confirmoHook(req, res) {
+  const H = require('./hooks');
+  // checked with the saved password even while Confirmo is switched off in Settings (an invoice can be paid late)
+  const c = await H.stored('confirmo');
+  if (!c || !c.callbackPassword) { await H.refused('confirmo', req, 'not configured'); return res.status(400).send('not configured'); }
+  const raw = req.body.toString('utf8'); const sig = String(req.headers['bp-signature'] || '').toLowerCase();
+  const exp = require('crypto').createHash('sha256').update(raw + c.callbackPassword, 'utf8').digest('hex');
+  // compared in constant time, so the signature cannot be guessed a character at a time from response timings
+  if (!/^[a-f0-9]{64}$/.test(sig) || !H.same(sig, exp)) { await H.refused('confirmo', req, 'bad signature'); return res.status(400).send('bad signature'); }
+  let inv; try { inv = JSON.parse(raw); } catch (e) { return res.status(400).send('not json'); }
+  const r = await confirmoApply(inv, 'hook');
+  await H.log('confirmo', String((inv && inv.status) || ''), true, JSON.stringify({ invoice: (inv && inv.id) || null, order: r.order || null, skipped: r.skipped }));
+  res.json({ ok: true });
+}
+// Crypto orders still waiting: Confirmo is asked for each invoice and a paid one is settled through the same path as the webhook
+// (settle checks the amount, with the order locked). Covers a webhook that was missed, refused or sent while the server was down.
+// Run by automations every 15 minutes: orders started 10 minutes to 7 days ago, at most 30 a run. Uses the saved API key even
+// while Confirmo is switched off, as money may already have been paid.
+async function recheckConfirmo() {
+  const c = await require('./hooks').stored('confirmo'); if (!c || !c.apiKey) return 0;
+  const rows = await db.all(`SELECT id, code, provider_ref FROM orders WHERE status='pending' AND provider='confirmo' AND provider_ref IS NOT NULL AND NOT (COALESCE(meta,'{}'::jsonb) ? 'payReview')
+    AND NOT (COALESCE(meta,'{}'::jsonb) ? 'cryptoStatus') AND created_at < now() - interval '10 minutes' AND created_at > now() - interval '7 days' ORDER BY created_at LIMIT 30`);
+  let n = 0;
+  for (const o of rows) {
+    try {
+      const r = await fetch(CONFIRMO_BASE + '/api/v3/invoices/' + encodeURIComponent(o.provider_ref), { headers: { Authorization: 'Bearer ' + c.apiKey, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) { console.error('confirmo recheck', o.code, r.status); continue; }
+      const inv = await r.json();
+      // only the invoice this order was made for
+      if (String(inv.id) !== String(o.provider_ref) || String(inv.reference) !== String(o.code)) { console.error('confirmo recheck', o.code, 'invoice does not match the order'); continue; }
+      const out = await confirmoApply(inv, 'recheck'); if (out.result) n++;
+    } catch (e) { console.error('confirmo recheck', o.code, e && e.message); }
+  }
+  return n;
 }
 // A dispute was saved as kv dispute.<id> on a paid order: the order is marked (meta.chargeback 'open', which stops refunds and payouts,
 // payments.refundPreview and rules.cbFor), and with Disputes > Settings the trader's accounts are paused and the trader is told.
@@ -671,7 +731,9 @@ async function disputeOpened(o, id) {
 }
 
 async function recordDispute(provider, ref, amount, reason, id) {
-  const o = await db.one('SELECT * FROM orders WHERE provider_ref=$1 OR provider_ref LIKE $2', [ref, '%' + ref]);
+  // the order paid through this processor with exactly this reference (a missing reference matches nothing)
+  ref = String(ref || '').trim(); if (!id) return;
+  const o = ref ? await db.one('SELECT * FROM orders WHERE provider=$1 AND provider_ref=$2 ORDER BY id DESC LIMIT 1', [provider, ref]) : null;
   // A chargeback on an order whose money already went back (a refund, or a refund after a payment review) is still recorded, since the
   // bank opened it, but flagged: staff contest it with the refund proof, closing it settles nothing again (admin.js PUT /disputes),
   // and the Ledger leaves its amount out so the money is not counted twice (only the dispute fee is real)
@@ -797,7 +859,7 @@ async function reviewOrder(actorId, code, action, note) {
   if (action === 'approve') { const r = await markPaid(o, rv.provider, rv.ref, rv.method, rv.fp || null, rv.charged, actorId); await core.audit(actorId, 'order.review.approve', o.code, { why: rv.why, note: clean(note, 300) }); return { ok: r === 'paid', status: r }; }
   if (action !== 'refund') bad('Choose approve or refund.');
   let manual = '';
-  if (rv.provider === 'stripe' && rv.ref) { const stripe = await stripeClient(); if (!stripe) bad('Stripe is not connected, so this refund cannot be sent.'); const pi = String(rv.ref).startsWith('cs_') ? (await stripe.checkout.sessions.retrieve(rv.ref)).payment_intent : rv.ref; await stripe.refunds.create({ payment_intent: pi }); }
+  if (rv.provider === 'stripe' && rv.ref) { const stripe = await stripeClient(); if (!stripe) bad('Stripe is not connected, so this refund cannot be sent.'); const pi = String(rv.ref).startsWith('cs_') ? (await stripe.checkout.sessions.retrieve(rv.ref)).payment_intent : rv.ref; if (rv.charged && Number(rv.charged.refunded) >= Number(rv.charged.amount) && Number(rv.charged.amount) > 0) manual = 'Already refunded in Stripe before the payment was recorded'; else await stripe.refunds.create({ payment_intent: pi }).catch((e) => { if (e && e.code === 'charge_already_refunded') manual = 'Already refunded in Stripe'; else throw e; }); }
   else if (rv.provider === 'tailoredpay' && rv.ref) { const c = await I.cfg('tailoredpay'); if (!c) bad('TailoredPay is not connected, so this refund cannot be sent.'); const r = await I.nmi(c, { type: 'refund', transactionid: rv.ref }); if (r.response !== '1') { const v = await I.nmi(c, { type: 'void', transactionid: rv.ref }); if (v.response !== '1') bad('The gateway refused the refund: ' + (r.responsetext || v.responsetext)); } }
   else if (rv.provider !== 'test') manual = 'Send the crypto refund by hand from Confirmo';
   await db.q("UPDATE orders SET status='canceled', meta = meta || $2 WHERE id=$1 AND status='pending'", [o.id, JSON.stringify({ canceledWhy: 'Payment refunded after review', reviewed: { by: actorId, at: new Date().toISOString(), action: 'refund', note: clean(note, 300), manual } })]);
@@ -887,4 +949,4 @@ ${neg.length ? `<tr class="sum"><td>Subtotal</td><td class="am">${m(sub)}</td></
 </main></div></body></html>`;
 }
 
-module.exports = { receiptMail, declineText, testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid, sweepUnfulfilled };
+module.exports = { recheckConfirmo, receiptMail, declineText, testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid, sweepUnfulfilled };

@@ -12,47 +12,100 @@ const KYC_NO_LINE = "We couldn't verify your identity with the details provided.
 async function sumsubToken(user) {
   const c = await I.cfg('sumsub'); if (!c) bad('Identity checks are not switched on yet. Use the form instead.');
   const j = await I.sumsub(c, 'POST', '/resources/accessTokens/sdk', { userId: 'fs-' + user.id, levelName: c.levelName, ttlInSecs: 1800, applicantIdentifiers: { email: user.email } });
-  if (user.kyc_status === 'none' || user.kyc_status === 'rejected') await db.q("UPDATE users SET kyc_status='submitted', kyc_ref='fs-' || id WHERE id=$1", [user.id]);
+  // only a trader who has not started is marked submitted here: a final rejection stays rejected (a check that may be tried again
+  // is 'none'), and Sumsub's own events move the status from now on
+  await db.q("UPDATE users SET kyc_status='submitted', kyc_ref='fs-' || id WHERE id=$1 AND kyc_status='none'", [user.id]);
   return { token: j.token, level: c.levelName };
 }
+// When Sumsub made the event (createdAtMs "2026-11-29 13:23:19.111", in UTC), in ms; NaN when it is missing
+const sumsubAt = (ev) => { const v = String(ev.createdAtMs || ev.createdAt || ''); return v ? Date.parse(v.replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(v) ? '' : 'Z')) : NaN; };
 async function sumsubHook(req, res) {
-  const c = await I.cfg('sumsub'); if (!c) return res.status(400).send('not configured');
+  const H = require('./hooks');
+  // checked with the saved secret even while Sumsub is switched off in Settings (a result can still arrive)
+  const c = await H.stored('sumsub'); if (!c || !c.webhookSecret) { await H.refused('sumsub', req, 'not configured'); return res.status(400).send('not configured'); }
   // Only SHA-256 or SHA-512 (the sender cannot pick the weak SHA-1), compared in constant time
   const raw = req.body; const alg = String(req.headers['x-payload-digest-alg'] || 'HMAC_SHA256_HEX');
   const h = alg === 'HMAC_SHA512_HEX' ? 'sha512' : alg === 'HMAC_SHA256_HEX' ? 'sha256' : null;
-  const got = String(req.headers['x-payload-digest'] || '').toLowerCase(); const exp = h && c.webhookSecret ? crypto.createHmac(h, c.webhookSecret).update(raw).digest('hex') : '';
-  if (!exp || got.length !== exp.length || !/^[a-f0-9]+$/.test(got) || !crypto.timingSafeEqual(Buffer.from(exp, 'hex'), Buffer.from(got, 'hex'))) { await pay.hookLog('sumsub', 'bad signature', false, ''); return res.status(400).send('bad signature'); }
-  const ev = JSON.parse(raw.toString('utf8'));
-  // An old signed event sent again (a replay) must not change anyone's identity status: the same event is handled once, and events
-  // older than 7 days are ignored (Sumsub's createdAtMs, "2026-11-29 13:23:19.111" in UTC)
-  { const at = Date.parse(String(ev.createdAtMs || ev.createdAt || '').replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(String(ev.createdAtMs || ev.createdAt || '')) ? '' : 'Z'));
-    if (Number.isFinite(at) && Date.now() - at > 7 * 864e5) { await pay.hookLog('sumsub', 'old event ignored', false, ev.type || ''); return res.json({ ok: true, ignored: 'old' }); }
-    const dg = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 32);
-    const dup = await db.tx(async (t) => { await t.q("INSERT INTO kv(k,v) VALUES('hooks.seen.sumsub','[]'::jsonb) ON CONFLICT (k) DO NOTHING"); const r = await t.one("SELECT v FROM kv WHERE k='hooks.seen.sumsub' FOR UPDATE"); const list = Array.isArray(r && r.v) ? r.v : [];
-      if (list.includes(dg)) return true; await t.q("UPDATE kv SET v=$1, updated_at=now() WHERE k='hooks.seen.sumsub'", [JSON.stringify([dg].concat(list).slice(0, 1000))]); return false; });
-    if (dup) { await pay.hookLog('sumsub', 'repeat ignored', true, ev.type || ''); return res.json({ ok: true, ignored: 'repeat' }); }
-    // The event is marked seen before it is handled (so two deliveries at once are handled once). If handling fails, the mark is
-    // taken back and Sumsub gets a 500, so its retry is handled instead of being dropped as a repeat.
-    try { await sumsubHandle(ev); }
-    catch (e) {
-      await db.q("UPDATE kv SET v = COALESCE((SELECT jsonb_agg(x ORDER BY i) FROM jsonb_array_elements(v) WITH ORDINALITY AS e(x, i) WHERE x <> to_jsonb($1::text)), '[]'::jsonb), updated_at=now() WHERE k='hooks.seen.sumsub'", [dg]).catch((e2) => console.error('sumsub unmark', e2.message));
-      console.error('sumsub hook', ev.type, e && e.message); await pay.hookLog('sumsub', ev.type, false, String((e && e.message) || e).slice(0, 300)); return res.status(500).json({ ok: false });
-    } }
-  await pay.hookLog('sumsub', ev.type, true, ev.externalUserId); res.json({ ok: true });
+  const got = String(req.headers['x-payload-digest'] || '').toLowerCase(); const exp = h ? H.hmac(h, c.webhookSecret, raw) : '';
+  if (!exp || !/^[a-f0-9]+$/.test(got) || !H.same(got, exp)) { await H.refused('sumsub', req, 'bad signature'); return res.status(400).send('bad signature'); }
+  let ev; try { ev = JSON.parse(raw.toString('utf8')); } catch (e) { return res.status(400).send('not json'); }
+  if (!ev || typeof ev !== 'object') return res.status(400).send('not json');
+  const type = String(ev.type || '').slice(0, 60);
+  // An old signed event sent again (a replay) must not change anyone's identity status: events older than 7 days are ignored,
+  // and the same event is handled once (webhook_events, by the body's digest)
+  { const at = sumsubAt(ev); if (Number.isFinite(at) && Date.now() - at > 7 * 864e5) { await H.log('sumsub', 'old event ignored', false, type); return res.json({ ok: true, ignored: 'old' }); } }
+  // On the live site, sandbox events and events for another verification level never change a trader
+  if (H.PROD && (ev.sandboxMode === true || (ev.levelName && c.levelName && ev.levelName !== c.levelName))) { await H.log('sumsub', ev.sandboxMode === true ? 'sandbox event ignored' : 'other level ignored', false, type); return res.json({ ok: true, ignored: ev.sandboxMode === true ? 'sandbox' : 'level' }); }
+  const dg = 'body:' + crypto.createHash('sha256').update(raw).digest('hex').slice(0, 32);
+  let r;
+  // marked seen before it is handled (two deliveries at once are handled once); a failure takes the mark back and answers 500,
+  // so Sumsub's retry is handled instead of being dropped as a repeat
+  try { r = await H.once('sumsub', dg, () => sumsubHandle(ev, c)); }
+  catch (e) { console.error('sumsub hook', type, e && e.message); await H.log('sumsub', type, false, String((e && e.message) || e).slice(0, 200)); return res.status(500).json({ ok: false }); }
+  if (r.repeat) { await H.log('sumsub', 'repeat ignored', true, type); return res.json({ ok: true, ignored: 'repeat' }); }
+  const out = r.out || {};
+  await H.log('sumsub', type, true, JSON.stringify({ user: String(ev.externalUserId || '').slice(0, 30), applicant: String(ev.applicantId || '').slice(0, 40), applied: out.applied || null, skipped: out.skipped || undefined, from: out.from || undefined }));
+  res.json({ ok: true });
 }
-// What a verified Sumsub event changes (sumsubHook has checked the signature, its age and that it is new)
-async function sumsubHandle(ev) {
-  const uid = parseInt(String(ev.externalUserId || '').replace(/^fs-/, ''), 10);
-  if (uid) {
-    if (ev.type === 'applicantReviewed') {
-      const ans = ev.reviewResult && ev.reviewResult.reviewAnswer;
-      if (ans === 'GREEN') kycSync(uid).catch((e) => console.error('kyc details', uid, e.message));
-      if (ans === 'GREEN') { await db.q("UPDATE users SET kyc_status='verified', kyc = kyc || $2 WHERE id=$1", [uid, JSON.stringify({ provider: 'Sumsub', applicantId: ev.applicantId, at: new Date().toISOString() })]); require('./mail').t('kycok', uid, { url: require('./auth').BASE() + '/app#payouts' }); await core.notify(null, uid, 'Identity verified', 'You can now receive payouts.', 'settings?tab=identity'); }
-      if (ans === 'RED') { const final = ev.reviewResult.reviewRejectType === 'FINAL'; await db.q('UPDATE users SET kyc_status=$2 WHERE id=$1', [uid, final ? 'rejected' : 'none']); require('./mail').t(final ? 'kycno' : 'kycmore', uid, { reason: String(ev.reviewResult.moderationComment || KYC_NO_LINE).slice(0, 200), url: require('./auth').BASE() + '/app#settings?tab=identity' }); await core.notify(null, uid, final ? 'We could not verify your identity' : 'Your identity check needs another look', (ev.reviewResult.moderationComment || 'Open Settings, Identity to try again.').slice(0, 200), 'settings?tab=identity'); I.alert('kyc', `:x: Identity check failed for user ${uid} (${final ? 'final' : 'retry allowed'})`); }
-      if (ans === 'GREEN' || ans === 'RED') { const wu = await db.one('SELECT tid, email, kyc_status FROM users WHERE id=$1', [uid]); if (wu) require('./integrations').outHooks('kyc', `Identity check ${wu.kyc_status}`, { user: { id: wu.tid, email: wu.email }, status: wu.kyc_status, provider: 'Sumsub', answer: ans, at: new Date().toISOString() }); }
-    }
-    if (ev.type === 'applicantPending' || ev.type === 'applicantCreated') await db.q("UPDATE users SET kyc_status='submitted' WHERE id=$1 AND kyc_status<>'verified'", [uid]);
+// The applicant as Sumsub has it now. Events can arrive late or out of order, so what is applied is Sumsub's current review, not the
+// event's. { from: 'sumsub', review } normally; { from: 'event' } when the saved App Token cannot read applicants (401/403: the
+// event is used, guarded by its time); { skip } when the applicant is not this trader's. Sumsub down or failing: throws (500, retried).
+async function applicantNow(c, ev, uid) {
+  const id = String(ev.applicantId || '');
+  if (!c.appToken || !c.secretKey || !/^[A-Za-z0-9_-]{6,64}$/.test(id)) return { from: 'event' };
+  let j; try { j = await I.sumsub(c, 'GET', '/resources/applicants/' + id + '/one'); }
+  catch (e) {
+    if (e && (e.sumsubStatus === 401 || e.sumsubStatus === 403)) return { from: 'event', why: 'token cannot read applicants' };
+    if (e && e.sumsubStatus === 404) return { skip: 'applicant not found' };
+    throw e;
   }
+  if (String(j.externalUserId || '') !== 'fs-' + uid) return { skip: 'applicant belongs to another user' };
+  const rv = j.review || {}; const lvl = rv.levelName || j.levelName || '';
+  if (require('./hooks').PROD && lvl && c.levelName && lvl !== c.levelName) return { skip: 'other level' };
+  return { from: 'sumsub', review: rv, applicantId: j.id || id };
+}
+// Sets the trader's status and returns what it was before (null: no such trader)
+async function kycSet(uid, status, patch) {
+  return db.one(`UPDATE users u SET kyc_status=$2, kyc = COALESCE(u.kyc,'{}'::jsonb) || $3::jsonb FROM (SELECT id, kyc_status AS prev FROM users WHERE id=$1 FOR UPDATE) p
+    WHERE u.id=p.id RETURNING p.prev, u.tid`, [uid, status, JSON.stringify(patch || {})]);
+}
+// What a verified Sumsub event changes (sumsubHook has checked the signature, its age and that it is new). The trader, the emails
+// and the alerts change only when the status actually changes, so a repeat or a late event sends nothing twice.
+async function sumsubHandle(ev, c) {
+  const ext = String(ev.externalUserId || ''); const uid = /^fs-\d{1,9}$/.test(ext) ? parseInt(ext.slice(3), 10) : 0;
+  if (!uid) return { skipped: 'no trader' };
+  if (!['applicantReviewed', 'applicantPending', 'applicantCreated'].includes(ev.type)) return { skipped: 'type' };
+  const now = await applicantNow(c, ev, uid);
+  if (now.skip) return { skipped: now.skip };
+  const at = sumsubAt(ev); let state;
+  if (now.from === 'sumsub') {
+    state = now.review;
+    if (Number.isFinite(at)) await db.q("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || jsonb_build_object('lastEventAt', GREATEST(COALESCE((kyc->>'lastEventAt')::bigint, 0), $2::bigint)) WHERE id=$1", [uid, at]);
+  } else {
+    // only the event to go on: one older than the last event applied for this trader is skipped
+    if (Number.isFinite(at) && !(await db.one("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || jsonb_build_object('lastEventAt', $2::bigint) WHERE id=$1 AND COALESCE((kyc->>'lastEventAt')::bigint, 0) <= $2 RETURNING id", [uid, at]))) return { skipped: 'older than the last event', from: 'event' };
+    state = ev.type === 'applicantReviewed' ? { reviewStatus: 'completed', reviewResult: ev.reviewResult || {} } : { reviewStatus: 'pending' };
+  }
+  const rr = (state && state.reviewResult) || {}; const ans = state && state.reviewStatus === 'completed' ? rr.reviewAnswer : null;
+  const applicantId = now.applicantId || ev.applicantId || null; let applied = null; let r = null;
+  if (ans === 'GREEN') {
+    r = await kycSet(uid, 'verified', { provider: 'Sumsub', applicantId, at: new Date().toISOString() }); applied = 'verified';
+    kycSync(uid).catch((e) => console.error('kyc details', uid, e.message));
+    if (r && r.prev !== 'verified') { require('./mail').t('kycok', uid, { url: require('./auth').BASE() + '/app#payouts' }); await core.notify(null, uid, 'Identity verified', 'You can now receive payouts.', 'settings?tab=identity'); }
+  } else if (ans === 'RED') {
+    const final = rr.reviewRejectType === 'FINAL'; applied = final ? 'rejected' : 'none';
+    r = await kycSet(uid, applied, { provider: 'Sumsub', applicantId });
+    if (r && r.prev !== applied) { require('./mail').t(final ? 'kycno' : 'kycmore', uid, { reason: String(rr.moderationComment || KYC_NO_LINE).slice(0, 200), url: require('./auth').BASE() + '/app#settings?tab=identity' }); await core.notify(null, uid, final ? 'We could not verify your identity' : 'Your identity check needs another look', String(rr.moderationComment || 'Open Settings, Identity to try again.').slice(0, 200), 'settings?tab=identity'); I.alert('kyc', `:x: Identity check failed for user ${uid} (${final ? 'final' : 'retry allowed'})`); }
+  } else if (state && state.reviewStatus) {
+    // not reviewed yet (created, pending, queued, on hold): waiting for Sumsub. A verified trader stays verified until a new result.
+    const p = await db.one(`UPDATE users u SET kyc_status='submitted' FROM (SELECT id, kyc_status AS prev FROM users WHERE id=$1 FOR UPDATE) p WHERE u.id=p.id AND p.prev NOT IN ('verified','submitted') RETURNING p.prev, u.tid`, [uid]);
+    if (p) { r = p; applied = 'submitted'; }
+  }
+  if (r && r.prev !== applied) {
+    await core.audit(null, 'kyc.sumsub', r.tid || String(uid), { from: r.prev, to: applied, event: ev.type, source: now.from, applicant: applicantId, reject: ans === 'RED' ? rr.reviewRejectType || null : undefined });
+    if (ans === 'GREEN' || ans === 'RED') { const wu = await db.one('SELECT tid, email, kyc_status FROM users WHERE id=$1', [uid]); if (wu) I.outHooks('kyc', `Identity check ${wu.kyc_status}`, { user: { id: wu.tid, email: wu.email }, status: wu.kyc_status, provider: 'Sumsub', answer: ans, at: new Date().toISOString() }); }
+  }
+  return { applied: r && r.prev !== applied ? applied : null, from: now.from };
 }
 
 // ---------- Identity details from Sumsub ----------
@@ -204,14 +257,17 @@ async function riseSend(actorId, code, batchId) {
   return { ok: true, tx };
 }
 async function riseHook(req, res) {
-  const c = await I.cfg('rise'); if (!c || !c.webhookSecret) return res.status(400).send('not configured');
-  try {
-    const { WebhookValidator } = await import('@riseworks/sdk');
-    const ev = new WebhookValidator(c.webhookSecret).validateEvent(req.body.toString('utf8'), req.headers['x-rise-signature']);
-    const t = ev.event_type || ''; const email = ev.data && (ev.data.email || (ev.data.user && ev.data.user.email));
-    if (/invite\.(accepted|completed)/.test(t) && email) await db.q("UPDATE users SET rise_status='active' WHERE lower(email)=lower($1) OR id IN (SELECT user_id FROM payout_methods WHERE rail='Rise' AND dest_hash=$2)", [email, I.mac('Rise:' + String(email).toLowerCase())]);
-    await pay.hookLog('rise', t, true, email || ''); res.json({ received: true });
-  } catch (e) { await pay.hookLog('rise', 'bad signature', false, e.message); res.status(400).send('bad signature'); }
+  const H = require('./hooks');
+  // checked with the saved secret even while Rise is switched off in Settings
+  const c = await H.stored('rise'); if (!c || !c.webhookSecret) { await H.refused('rise', req, 'not configured'); return res.status(400).send('not configured'); }
+  let ev;
+  try { const { WebhookValidator } = await import('@riseworks/sdk'); ev = new WebhookValidator(c.webhookSecret).validateEvent(req.body.toString('utf8'), req.headers['x-rise-signature']); }
+  catch (e) { await H.refused('rise', req, 'bad signature'); return res.status(400).send('bad signature'); }
+  const t = String(ev.event_type || '').slice(0, 80); const email = ev.data && (ev.data.email || (ev.data.user && ev.data.user.email));
+  let tids = [];
+  if (/invite\.(accepted|completed)/.test(t) && email) tids = (await db.all("UPDATE users SET rise_status='active' WHERE lower(email)=lower($1) OR id IN (SELECT user_id FROM payout_methods WHERE rail='Rise' AND dest_hash=$2) RETURNING tid", [email, I.mac('Rise:' + String(email).toLowerCase())])).map((x) => x.tid);
+  // the log names traders by id, never by email
+  await H.log('rise', t, true, tids.length ? JSON.stringify({ users: tids.slice(0, 5) }) : ''); res.json({ received: true });
 }
 
 module.exports = { KYC_NO_LINE, kycSync, taxRequired, sumsubToken, sumsubHook, kycDocs, kycImage, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };
