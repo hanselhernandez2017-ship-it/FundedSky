@@ -5228,7 +5228,7 @@ class Component extends DCLogic {
         // The band under the hero: the program's own records (on the website) or sample numbers (canvas), plus program facts
         const st = (() => { const A = LV ? ((LV.stats || {}).aff || null) : { partners: 56, paid: 21480, payments: 55 }; const n = (v) => Number(v || 0).toLocaleString('en-US');
           const big = (v) => (v >= 1e6 ? '$' + (Math.floor(v / 1e4) / 100).toFixed(2).replace(/\.?0+$/, '') + 'M' : v >= 1e4 ? '$' + Math.floor(v / 1e3) + 'K' : '$' + n(v)); const I = [];
-          if (A && A.paid >= 1000 && A.payments >= 5) I.push({ ic: '$', v: big(A.paid), k: 'Commission Paid', s: 'Across ' + n(A.payments) + ' payments to partners', cls: 'st2-it hl' });
+          if (A && A.paid >= 1000 && A.payments >= 5) I.push({ ic: '$', v: big(A.paid), k: 'Commission Paid', s: 'Across ' + n(A.payments) + ' payments to partners', cls: 'st2-it gold' });
           if (A && A.partners >= 10) I.push({ ic: '◎', v: n(A.partners), k: 'Active Partners', s: 'Approved and sharing their code', cls: 'st2-it' });
           // (the hero already shows the top commission and the buyer discount, so the band shows the rest)
           I.push({ ic: '◈', v: String(T.length), k: T.length === 1 ? 'Tier' : 'Tiers', s: T.map((t) => t.name).join(', ') + ', by sales in 90 days', cls: 'st2-it' });
@@ -5540,7 +5540,7 @@ class Component extends DCLogic {
           st: (() => { const per = CR.perDollar || 100; const lo = Math.min(...PK.map((x) => x.price)); const best = PK.reduce((b, x) => ((x.odds[5] || 0) > (b.odds[5] || 0) ? x : b), PK[0]); const myth = best.odds[5] || 0;
             // (the hero already shows cards per pack, the number of packs and the cards to collect, so the band shows the rest)
             const top = LAD.length ? LAD[LAD.length - 1] : null;
-            const I = [{ ic: '$', v: money(lo / per), k: 'Packs From', s: 'Paid with credits, which you also earn on orders', cls: 'st2-it hl' },
+            const I = [{ ic: '$', v: money(lo / per), k: 'Packs From', s: 'Paid with credits, which you also earn on orders', cls: 'st2-it gold' },
               { ic: '◈', v: String(RN.length), k: 'Rarities', s: 'Every pack shows its odds before you open', cls: 'st2-it' }];
             if (myth > 0) I.push({ ic: '✦', v: '1 in ' + Math.round(100 / myth).toLocaleString('en-US'), k: 'Mythic Odds', s: 'Per card, in the ' + best.name, cls: 'st2-it' });
             if (top) I.push({ ic: '+', v: top.packs.length + (top.packs.length === 1 ? ' Pack' : ' Packs'), k: 'Free With ' + top.n + ' Accounts', s: 'Multi-account orders add free packs', cls: 'st2-it' });
