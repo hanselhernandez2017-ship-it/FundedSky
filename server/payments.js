@@ -242,8 +242,15 @@ async function finishFree(o) {
   if (s && s.refuse) { await cancelOrder(o, s.refuse); bad(`${s.refuse.replace(/\.$/, '')}. This order was cancelled and you have not been charged. Start a new checkout.`, 409); }
   if (!s || !s.row) { const cur = await db.one('SELECT status, meta FROM orders WHERE id=$1', [o.id]); return { code: o.code, total: 0, paid: !!cur && cur.status === 'paid', accounts: (cur && cur.meta && cur.meta.accounts) || [] }; }
   const r = await core.fulfilOrder(o.id);
-  if (o.kind === 'reset') await closeOtherResets(o);
+  // whoever fulfils it (this call, the sweeper or a staff Fund click) sends the receipt, so it goes once
+  if (r && !r.already) await afterFree(r); else if (o.kind === 'reset') await closeOtherResets(o);
   return { code: o.code, total: 0, paid: true, accounts: r.accounts };
+}
+// What follows fulfilling a free order (provider 'none'): closing the account's other reset orders and the normal receipt, showing
+// the discount and a $0.00 total. No staff alert, as before. The receipt never undoes or hides the order: a failure is only logged.
+async function afterFree(o) {
+  if (o.kind === 'reset') await closeOtherResets(o);
+  try { await receiptMail(o, 'none', o.pay_method || 'No charge'); } catch (e) { console.error('free order receipt', o.code, e && e.message); }
 }
 
 // ---------- Marking an order paid ----------
@@ -350,7 +357,9 @@ async function receiptMail(o, provider, method, opt = {}) {
     // Finance > Invoices and Receipts: the receipt email can be switched off
     const rcp = ((await db.one("SELECT v FROM kv WHERE k='store.finance.settings'")) || {}).v || {};
     if (rcp.receipts === false) return 'off';
-    return require('./mail').sendT('order', u.email, { first_name: u.first, order: o.code, plan: pl, size: it.size && !multi && !nm ? core.kLabel(it.size) : '', platform: multi ? '' : it.platform || '', addons: adds.join(', '), discount: Number(o.discount) > 0 ? `${o.promo ? o.promo + ' · ' : ''}−${money2(o.discount)}` : '', total: money2(o.total), paid_with: method || provider, next: opt.copy ? 'This is a copy of your receipt, sent again at your request.' : o.kind === 'credits' ? 'Your credits are in your balance now.' : o.kind === 'reset' ? 'Your account is back to its starting balance and ready to trade.' : o.kind === 'activation' ? 'Your funded account is being created now.' : (o.items || []).length > 1 || Number(it.qty) > 1 ? 'Your accounts are being created now. Your platform login arrives by email once your platform connection is set up.' : o.kind === 'evaluation' ? 'Your evaluation account is being created now. Your platform login arrives by email once your platform connection is set up.' : 'Your account is being created now. Your platform login arrives by email once your platform connection is set up.', url: `${BASE()}/app#billing` }, Object.assign({ uid: o.user_id }, opt.report ? { report: opt.report } : {})); }
+    // what the discount was: the promo code, or else the order's own discount lines (a reward code, a Free Reset, bundle savings)
+    const offWhat = o.promo || (o.lines || []).filter((l) => (l.kind === 'discount' || l.kind === 'coupon') && Number(l.amount) < 0).map((l) => l.label).join(', ');
+    return require('./mail').sendT('order', u.email, { first_name: u.first, order: o.code, plan: pl, size: it.size && !multi && !nm ? core.kLabel(it.size) : '', platform: multi ? '' : it.platform || '', addons: adds.join(', '), discount: Number(o.discount) > 0 ? `${offWhat ? offWhat + ' · ' : ''}−${money2(o.discount)}` : '', total: money2(o.total), paid_with: method || provider, next: opt.copy ? 'This is a copy of your receipt, sent again at your request.' : o.kind === 'credits' ? 'Your credits are in your balance now.' : o.kind === 'reset' ? 'Your account is back to its starting balance and ready to trade.' : o.kind === 'activation' ? 'Your funded account is being created now.' : (o.items || []).length > 1 || Number(it.qty) > 1 ? 'Your accounts are being created now. Your platform login arrives by email once your platform connection is set up.' : o.kind === 'evaluation' ? 'Your evaluation account is being created now. Your platform login arrives by email once your platform connection is set up.' : 'Your account is being created now. Your platform login arrives by email once your platform connection is set up.', url: `${BASE()}/app#billing` }, Object.assign({ uid: o.user_id }, opt.report ? { report: opt.report } : {})); }
 }
 // Paid orders that were never fulfilled: settle commits 'paid' in one transaction and fulfilOrder runs in a second one, so a crash or
 // restart between them leaves a paid order with no accounts (and the processor stops retrying once we answered). Run by automations:
@@ -365,8 +374,8 @@ async function sweepUnfulfilled() {
     try {
       const f = await core.fulfilOrder(r.id); if (!f || f.already) continue;
       await core.audit(null, 'order.fulfil_recovered', r.code, { accounts: f.accounts || [], paidAt: f.paid_at });
-      // a free order (finishFree) has no alert or receipt; it only closes the account's other reset orders
-      if (f.provider === 'none') { if (f.kind === 'reset') await closeOtherResets(f); } else await afterPaid(f, f.provider, f.pay_method);
+      // a free order (finishFree) has no staff alert; it gets its receipt and closes the account's other reset orders
+      if (f.provider === 'none') await afterFree(f); else await afterPaid(f, f.provider, f.pay_method);
       n++;
     } catch (e) {
       const fail = await db.one("UPDATE orders SET meta = meta || jsonb_build_object('fulfilFail', jsonb_build_object('n', COALESCE((meta->'fulfilFail'->>'n')::int, 0) + 1, 'msg', $2::text, 'at', now())) WHERE id=$1 RETURNING (meta->'fulfilFail'->>'n')::int n", [r.id, String((e && e.message) || e).slice(0, 300)]).catch(() => null);
@@ -949,4 +958,4 @@ ${neg.length ? `<tr class="sum"><td>Subtotal</td><td class="am">${m(sub)}</td></
 </main></div></body></html>`;
 }
 
-module.exports = { recheckConfirmo, afterPaid, receiptMail, declineText, testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid, sweepUnfulfilled };
+module.exports = { recheckConfirmo, afterPaid, afterFree, receiptMail, declineText, testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid, sweepUnfulfilled };
