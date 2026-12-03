@@ -82,14 +82,15 @@ async function migrate() {
   await require('./blog').seedDrafts().catch((e) => console.error('Blog seed drafts skipped:', e.message));
   // One-time: the payouts article's 25K winning-day minimum, $150 to $100 (blog.js fixWinDay25k; kv mig.blog.winday25k)
   await require('./blog').fixWinDay25k().catch((e) => console.error('Blog 25K fix skipped:', e.message));
-  await auditIndexes();
 }
 // Audit log indexes, for the profile log (target), "what did this person do" (actor_id) and the newest-first feeds (created_at).
 // Built CONCURRENTLY so a deploy never blocks audit writes (every sign-in and action writes one) while it builds. That cannot
 // run inside schema.sql: it is sent as one multi-statement query, which Postgres runs as a single transaction, and
 // CONCURRENTLY refuses to run in one. So each is its own statement here. A concurrent build that was interrupted (a restart
 // mid-build) leaves an INVALID index that IF NOT EXISTS would skip forever, so an invalid one is dropped and built again.
-// A failure is logged and never stops the server starting; the next start tries again.
+// A failure is logged and never stops the server starting; the next start tries again. It runs after the server is listening
+// (index.js), not inside migrate(): a concurrent build waits for older open transactions (the old instance during a deploy),
+// and holding start-up for it could run past Railway's health check.
 const AUDIT_IDX = [['audit_target_id', '(target, id DESC)'], ['audit_actor_id', '(actor_id, id DESC)'], ['audit_created', '(created_at DESC)']];
 async function auditIndexes() {
   for (const [name, cols] of AUDIT_IDX) {
@@ -100,5 +101,5 @@ async function auditIndexes() {
     } catch (e) { console.error('audit index', name, e.message); }
   }
 }
-module.exports = { migrate };
+module.exports = { migrate, auditIndexes };
 if (require.main === module) migrate().then(() => { console.log('migrated'); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });
