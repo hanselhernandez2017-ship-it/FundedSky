@@ -568,6 +568,8 @@ async function announceSend(key, v, list) {
 }
 // Fire-and-forget templated email to a user by id.
 function t(key, userId, vars = {}, opt) {
+  // Discord (server/discord.js onMail): the plugins see the email too (DM alerts). Never throws and never delays the email.
+  try { require('./discord').onMail(key, userId, vars); } catch (e) { console.error('mail.t discord', e.message); }
   setImmediate(async () => {
     try { const u = await db.one('SELECT email, first FROM users WHERE id=$1', [userId]); if (!u || /\.fundedsky\.test$/i.test(u.email)) return; await sendT(key, u.email, Object.assign({ first_name: u.first }, vars), Object.assign({ uid: userId }, opt || {})); } catch (e) { console.error('mail.t', key, e.message); }
   });

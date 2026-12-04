@@ -147,6 +147,7 @@ async function prune() {
 let timers = []; let current = null;
 function tick() { if (stopped) return; current = run().catch((e) => console.error('automations', e.message)).finally(() => { current = null; }); }
 let stopped = false;
-function start() { timers = [setTimeout(tick, 20000), setInterval(tick, 15 * 60 * 1000)]; timers.forEach((t) => t.unref()); require('./campaigns').start(); }
-function stop() { stopped = true; timers.forEach((t) => clearTimeout(t)); timers = []; return Promise.all([current || Promise.resolve(), require('./campaigns').stop()]); }
+// The Discord bot's 1-minute clock (server/discord.js) starts and stops with these
+function start() { timers = [setTimeout(tick, 20000), setInterval(tick, 15 * 60 * 1000)]; timers.forEach((t) => t.unref()); require('./campaigns').start(); require('./discord').startClock(); }
+function stop() { stopped = true; timers.forEach((t) => clearTimeout(t)); timers = []; return Promise.all([current || Promise.resolve(), require('./campaigns').stop(), require('./discord').stopClock()]); }
 module.exports = { run, start, stop, prune, once };

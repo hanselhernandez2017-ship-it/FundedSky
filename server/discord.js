@@ -21,6 +21,28 @@
 // 5. Interactions (POST /discord/interactions, index.js): Ed25519 signature on the raw body with the Public Key, PING, /link,
 //    the Open a Ticket button (a private thread in the support channel with the trader added and the Moderator role pinged) and
 //    the I Agree to the Rules button (the Member role).
+// 6. Plugins (phase 2): each feature module (server/dc_*.js, MODS below) exports one plugin object; this file dispatches to it.
+//    Every part is optional. A plugin whose shape is wrong is skipped with a logged error; the rest of the bot keeps working.
+//    {
+//      commands:      { <name>: { def: <Discord command JSON without name>, run: async (ctx) => Answer } }
+//      autocomplete:  { <command name>: async (ctx) => [{ name, value }] }     at most 25 kept; must answer in 2.5 s
+//      components:    { <custom_id prefix>: async (ctx) => Answer }            buttons, selects and modal submits; the text
+//                     before the first ':' is a namespace owned by one plugin ('fs' is the core's); longest prefix wins
+//      tick:          async (c) => n                       every 15 minutes (automations.js), after the core steps
+//      clock:         async (c, at) => n                   every minute, one server per minute (D.minute); at = etParts()
+//      onMail:        async (key, userId, vars, c) => void mail.t() of the alert emails in MAIL_KEYS only, real traders only
+//                                                          (no mock or .fundedsky.test users), in the background
+//      onLink:        async (userId, discordId, c) => void after Link Discord (background)
+//      forget:        async (userId, discordId) => void    personal data deleted: delete or blank this plugin's rows
+//      forTrader:     async (user, c) => object|null       added to the dashboard's DISCORD.x.<plugin>
+//      adminActions:  { <act>: { roles: ['support', ...], method: 'POST', run: async (staffUser, input, req) => json } }
+//      traderActions: { <act>: { method: 'POST', run: async (user, input, req) => json } }      GET or POST only
+//                     method 'GET' needs readOnly: true (and readOnly: true means GET): a GET never changes anything.
+//                     A suspended trader may use readOnly actions only (xGuard).
+//    }
+//    Answer = { now: <interaction response>, later?: async () => void } (deferred(fn) builds one). ctx: see ctxOf().
+//    Routes: /api/admin/discord/x/<plugin>/<act> (need() with the action's roles; admins always) and /api/discord/x/<plugin>/<act>.
+//    <plugin> is the module name without dc_ (account, alerts, ...). Actions audit their own changes (core.audit).
 const crypto = require('crypto');
 const db = require('./db');
 const NG = require('./netguard');
@@ -34,11 +56,23 @@ const K = (n) => '$' + Number(n) / 1000 + 'K';
 const etDay = (d = new Date()) => new Date(d).toLocaleDateString('en-CA', { timeZone: ET });
 const etHour = (d = new Date()) => Number(new Intl.DateTimeFormat('en-US', { timeZone: ET, hour: 'numeric', hourCycle: 'h23' }).format(d)) % 24;
 const cut = (s, n) => { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : s; };
-// Overridable in tests (tools/qa/discord.test.js): the once() claim, giving a claim back, the clock for waits
+// The Eastern Time wall clock for a moment: { now, minute (UTC 'YYYY-MM-DDTHH:MM', the clock's claim), day ('YYYY-MM-DD' ET),
+// hour, min, hm ('HH:MM' ET, 24-hour), dow (0 Sunday to 6 Saturday, ET), weekday }
+const ETF = new Intl.DateTimeFormat('en-US', { timeZone: ET, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23' });
+const DOW = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+function etParts(d = new Date()) {
+  const now = new Date(d); const p = Object.fromEntries(ETF.formatToParts(now).map((x) => [x.type, x.value])); const hour = Number(p.hour) % 24; const min = Number(p.minute); const dow = DOW[p.weekday];
+  return { now, minute: now.toISOString().slice(0, 16), day: `${p.year}-${p.month}-${p.day}`, hour, min, hm: String(hour).padStart(2, '0') + ':' + p.minute, dow, weekday: dow >= 1 && dow <= 5 };
+}
+// A Discord timestamp: every member sees it in their own time zone. style: t, T, d, D, f (default), F, R
+const tstamp = (d, style) => `<t:${Math.floor(new Date(d).getTime() / 1000)}:${/^[tTdDfFR]$/.test(style || '') ? style : 'f'}>`;
+// Overridable in tests (tools/qa/discord.test.js, dc_core.test.js): the once() claim, giving a claim back, the clock for waits, and
+// the clock's per-minute claim (one kv row moved forward minute by minute, so two servers never both run the same minute)
 const D = {
   claim: (k) => require('./automations').once(k),
   release: (k) => db.q('DELETE FROM auto_sent WHERE key=$1', [k]).then(() => true),
-  sleep: (ms) => new Promise((r) => setTimeout(r, ms))
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  minute: async (m) => !!(await db.one("INSERT INTO kv(k,v) VALUES('discord.clock', jsonb_build_object('m', $1::text)) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v, updated_at=now() WHERE (kv.v->>'m') IS NULL OR (kv.v->>'m') < $1::text RETURNING k", [m]))
 };
 
 // ---------- settings ----------
@@ -106,6 +140,13 @@ const embed = (o) => Object.assign({ color: BLUE }, o, { title: o.title ? cut(o.
 // Send a message to a mapped channel. mentions: Discord user ids that may be pinged (everything else, @everyone included, is not).
 async function send(channelId, msg, files, mentions, roles) {
   return call('POST', `/channels/${channelId}/messages`, { json: Object.assign({}, msg, { allowed_mentions: { parse: [], users: mentions || [], roles: roles || [] } }), files, reason: 'FundedSky post' });
+}
+// A direct message to one Discord user (they must share the server and allow DMs from its members). Discord's refusal comes back
+// as a DiscordError (code 50007: cannot DM this user), which the caller backs off on; never retried here.
+async function dm(discordId, msg, files) {
+  if (!/^\d{17,20}$/.test(String(discordId || ''))) throw new Error('No Discord account to message');
+  const ch = await call('POST', '/users/@me/channels', { json: { recipient_id: String(discordId) } });
+  return call('POST', `/channels/${ch.id}/messages`, { json: Object.assign({}, msg, { allowed_mentions: { parse: [] } }), files });
 }
 // Records a failure where Settings, Health and the top bar show it, never with a secret (Discord's message and the path only)
 const failed = (what, e) => { const msg = `${what}: ${e.status ? 'Discord said ' + (e.message || e.status) : 'Discord did not answer'}`; console.error('[discord]', msg, safePath(e.path)); I.seen('discord', false, msg); };
@@ -231,7 +272,12 @@ async function dropRoles(c, discordId, reason, keepAgreed, first) {
 }
 async function forTrader(u) {
   const c = await conf(); const on = oauthReady(c);
-  return { on, linked: !!u.discord_id, username: u.discord_username || '', linkedAt: u.discord_linked_at || null, share: !!u.discord_share_wins, open: on ? 'https://discord.com/channels/' + c.guildId : '' };
+  const out = { on, linked: !!u.discord_id, username: u.discord_username || '', linkedAt: u.discord_linked_at || null, share: !!u.discord_share_wins, open: on ? 'https://discord.com/channels/' + c.guildId : '' };
+  // Each plugin's part of the dashboard (Settings): DISCORD.x.<plugin>. Only present when a plugin returns something.
+  const x = {};
+  for (const p of plugins().values()) { if (!p.forTrader) continue; try { const v = await p.forTrader(u, c); if (v != null) x[p.name] = v; } catch (e) { console.error('[discord] forTrader ' + p.name, e.message); } }
+  if (Object.keys(x).length) out.x = x;
+  return out;
 }
 async function start(req, res) {
   if (!req.user) return res.redirect(appUrl('/login?next=' + encodeURIComponent('/settings?tab=profile')));
@@ -267,6 +313,7 @@ async function callback(req, res) {
   catch (e) { joined = false; failed('Add to server', e); }
   tok = null;
   if (joined) await syncUser(req.user.id, true).catch((e) => failed('Role sync', e));
+  fanout('onLink', req.user.id, me.id, c);
   return back(joined ? 'linked' : 'nojoin');
 }
 async function unlink(user) {
@@ -284,6 +331,21 @@ function forgetRoles(discordId) {
   const work = bot().then((c) => dropRoles(c, discordId, 'Personal data deleted', false, false));
   Promise.race([work, new Promise((r) => setTimeout(r, 30000).unref())]).catch((e) => console.error('[discord] forget', e.message));
 }
+// Personal data deleted (admin.js anonymize): the roles come off in the background (forgetRoles), the ticket rows this file wrote go,
+// then every plugin's forget hook runs (their own rows), each capped at 20 seconds. Runs whether or not Discord was linked (a
+// plugin may hold rows by user id only). Returns { failed: [the parts that could not finish] } for the audit entry; never throws.
+async function forget(uid, discordId) {
+  const left = []; const id = /^\d{17,20}$/.test(String(discordId || '')) ? String(discordId) : null;
+  if (id) forgetRoles(id);
+  // Their tickets: by account, and those opened by their Discord account before it was linked (no account on the row)
+  try { await db.q('DELETE FROM discord_tickets WHERE ($1::int IS NOT NULL AND user_id=$1::int) OR ($2::text IS NOT NULL AND user_id IS NULL AND discord_id=$2::text)', [uid || null, id]); } catch (e) { left.push('tickets'); console.error('[discord] forget tickets', e.message); }
+  for (const p of plugins().values()) {
+    if (!p.forget) continue;
+    try { await capped(Promise.resolve().then(() => p.forget(uid || null, id)), 20000, 'forget ' + p.name); } catch (e) { left.push(p.name); console.error('[discord] forget ' + p.name, e.message); }
+  }
+  return { failed: left };
+}
+const capped = (pr, ms, what) => { let t; return Promise.race([pr, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(what + ' took too long')), ms); t.unref(); })]).finally(() => clearTimeout(t)); };
 async function setShare(user, on) {
   if (typeof on !== 'boolean') bad('Choose on or off.');
   const u = await db.one('SELECT tid, discord_id, discord_share_wins FROM users WHERE id=$1', [user.id]); if (!u.discord_id && on) bad('Link your Discord account first.');
@@ -470,16 +532,39 @@ async function postPanel(actor, kind, text) {
   catch (e) { failed('Panel post', e); bad('Discord did not take the post: ' + (e.message || 'no answer') + '.', 502); }
 }
 const COMMANDS = [{ name: 'link', type: 1, description: 'Link your Discord to your FundedSky account to get your trader roles', dm_permission: false }];
+// Every command the server should have: the core's and each plugin's, sorted by name. A bulk overwrite (PUT) sends the whole list,
+// so a command a plugin no longer has is removed from Discord too.
+function commandList() {
+  const out = COMMANDS.slice();
+  for (const p of plugins().values()) for (const [name, x] of Object.entries(p.commands || {})) out.push(Object.assign({ type: 1, dm_permission: false }, x.def, { name }));
+  return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+// JSON with sorted keys, so the same list always gives the same hash
+const stable = (v) => (Array.isArray(v) ? '[' + v.map(stable).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v));
+// The list's hash, with the application and server: a change in any of them means the server's commands are out of date
+const commandHash = (c, list) => crypto.createHash('sha256').update(stable({ app: c.appId, guild: c.guildId, list })).digest('hex').slice(0, 20);
+const putCommands = (c, list) => call('PUT', `/applications/${c.appId}/guilds/${c.guildId}/commands`, { token: c.botToken, json: list });
 async function registerCommands(actor) {
   const c = await bot(); if (!c || !/^\d{17,20}$/.test(c.appId || '')) bad('Save the Application ID, Bot Token and Server ID first.');
-  try { const r = await call('PUT', `/applications/${c.appId}/guilds/${c.guildId}/commands`, { token: c.botToken, json: COMMANDS }); await require('./core').audit(actor, 'discord.commands', c.guildId, { commands: (r || []).map((x) => x.name) }); return { ok: true, n: (r || []).length }; }
+  const list = commandList();
+  try { const r = await putCommands(c, list); await D.claim('dc:cmds:' + commandHash(c, list)).catch(() => false); await require('./core').audit(actor, 'discord.commands', c.guildId, { commands: (r || []).map((x) => x.name) }); return { ok: true, n: (r || []).length }; }
   catch (e) { failed('Register commands', e); bad('Discord did not register the commands: ' + (e.message || 'no answer') + '. Check the Application ID and that the bot was added with the applications.commands scope.', 502); }
+}
+// 15-minute run: registers the commands again when the list (a deploy added or changed a command), the Application ID or the
+// Server ID changed since the last registration. Claimed once per hash, so two servers do not both send it, and a refusal (the
+// applications.commands scope missing) is not repeated every 15 minutes: it shows in Settings, and Register Commands retries it.
+async function autoCommands(c) {
+  if (!/^\d{17,20}$/.test(c.appId || '')) return 0;
+  const list = commandList(); const key = 'dc:cmds:' + commandHash(c, list);
+  if (!(await D.claim(key))) return 0;
+  try { const r = await putCommands(c, list); await require('./core').audit(null, 'discord.commands', c.guildId, { commands: (r || []).map((x) => x.name), auto: true }); I.seen('discord', true); return (r || []).length || 1; }
+  catch (e) { if (retryable(e)) await D.release(key).catch(() => {}); failed('Register commands', e); return 0; }
 }
 // Channels and roles of the server, for the pickers in the Keys drawer (works before the integration is switched on)
 async function guildLists() {
   const c = await stored(); if (!c || !c.botToken || !/^\d{17,20}$/.test(c.guildId || '')) bad('Save the Bot Token and Server ID first.');
   try { const [chs, rs] = await Promise.all([call('GET', `/guilds/${c.guildId}/channels`, { token: c.botToken }), call('GET', `/guilds/${c.guildId}/roles`, { token: c.botToken })]);
-    return { channels: (chs || []).filter((x) => [0, 5, 15].includes(x.type)).sort((a, b) => a.position - b.position).map((x) => ({ id: x.id, name: x.name })), roles: (rs || []).filter((x) => x.name !== '@everyone' && !x.managed).sort((a, b) => b.position - a.position).map((x) => ({ id: x.id, name: x.name })) }; }
+    return { channels: (chs || []).filter((x) => [0, 5, 13, 15].includes(x.type)).sort((a, b) => a.position - b.position).map((x) => ({ id: x.id, name: x.name })), roles: (rs || []).filter((x) => x.name !== '@everyone' && !x.managed).sort((a, b) => b.position - a.position).map((x) => ({ id: x.id, name: x.name })) }; }
   catch (e) { bad('Discord did not list the server: ' + (e.message || 'no answer') + '. Check the Bot Token, the Server ID and that the bot is in the server.', 502); }
 }
 // Settings › Test: the token (GET /users/@me), the server, every mapped channel the bot must see, every mapped role, and the bot's
@@ -504,7 +589,15 @@ async function test(c) {
 const EPH = 64;
 const reply = (content) => ({ type: 4, data: { content, flags: EPH, allowed_mentions: { parse: [] } } });
 // Edit the deferred reply ("thinking…") with the answer. Interaction webhooks use the interaction token, not the bot token.
-const finish = (appId, token, content) => call('PATCH', `/webhooks/${appId}/${token}/messages/@original`, { auth: 'none', json: { content, allowed_mentions: { parse: [] } }, first: true });
+// content: the text, or a message body ({ content, embeds, components }); mentions never ping.
+const finish = (appId, token, content) => call('PATCH', `/webhooks/${appId}/${token}/messages/@original`, { auth: 'none', json: Object.assign(typeof content === 'string' ? { content } : Object.assign({}, content), { allowed_mentions: { parse: [] } }), first: true });
+// A deferred, private answer: Discord shows "thinking…" at once (it allows 3 seconds), then fn's result replaces it (a string or a
+// message body). If fn throws, the member sees a plain apology and the error is logged without the interaction token.
+function deferred(it, fn, what) {
+  return { now: { type: 5, data: { flags: EPH } }, later: async () => {
+    let out; try { out = await fn(); } catch (e) { if (e instanceof DiscordError) failed(what || 'Command', e); else console.error('[discord] ' + (what || 'command'), e.message); out = (e && e.status && e.status < 500 && !(e instanceof DiscordError) && e.message) || 'Something went wrong. Try again in a minute.'; }
+    await finish(it.application_id, it.token, out == null ? 'Done.' : out); } };
+}
 async function rulesGate(c, it) {
   const uid = it.member && it.member.user && it.member.user.id; const rid = role(c, 'member');
   if (!rid) return { now: reply('Setup is not finished yet. Ask a moderator for access.') };
@@ -525,7 +618,9 @@ async function openTicket(c, it) {
       const name = ('Ticket ' + String(u.global_name || u.username || u.id).replace(/[^\p{L}\p{N} ._-]/gu, '')).slice(0, 90);
       const th = await call('POST', `/channels/${sup}/threads`, { token: c.botToken, json: { name, type: 12, invitable: false, auto_archive_duration: 10080 }, reason: 'Ticket opened', first: true });
       await call('PUT', `/channels/${th.id}/thread-members/${u.id}`, { token: c.botToken, first: true });
-      await call('POST', `/channels/${th.id}/messages`, { token: c.botToken, json: { content: `<@${u.id}> thanks for reaching out. Tell us what you need here${mod ? `, and <@&${mod}> will reply in this thread` : ''}. Never share your password or card details.`, allowed_mentions: { parse: [], users: [u.id], roles: mod ? [mod] : [] } }, first: true });
+      await call('POST', `/channels/${th.id}/messages`, { token: c.botToken, json: { content: `<@${u.id}> thanks for reaching out. Tell us what you need here${mod ? `, and <@&${mod}> will reply in this thread` : ''}. Never share your password or card details.`, allowed_mentions: { parse: [], users: [u.id], roles: mod ? [mod] : [] }, components: [{ type: 1, components: [{ type: 2, style: 2, label: 'Close Ticket', custom_id: 'tk:close' }] }] }, first: true });
+      // The ticket on record (transcripts, Close Ticket and personal-data deletion use it); a failure here never stops the ticket
+      await db.q('INSERT INTO discord_tickets(thread_id, channel_id, discord_id, user_id, name) VALUES($1, $2, $3::text, (SELECT id FROM users WHERE discord_id=$3::text), $4) ON CONFLICT (thread_id) DO NOTHING', [th.id, sup, u.id, name]).catch((e) => console.error('[discord] ticket row', e.message));
       if (chan(c, 'mod_log')) send(chan(c, 'mod_log'), { content: `Ticket opened by <@${u.id}>: <#${th.id}>` }).catch(() => {});
       msg = `Your ticket is open: <#${th.id}>`;
     } catch (e) { failed('Open a Ticket', e); msg = 'We could not open a ticket just now. Try again in a minute, or email support@fundedsky.com.'; }
@@ -539,7 +634,17 @@ async function handle(c, it, on) {
   if (it.type === 2 && it.data && it.data.name === 'link') return { now: reply(`Link your Discord in your FundedSky dashboard to get your Evaluation or Funded Trader role: ${settingsUrl()}`) };
   if (it.type === 3 && it.data && it.data.custom_id === 'fs:rules') return rulesGate(c, it);
   if (it.type === 3 && it.data && it.data.custom_id === 'fs:ticket') return openTicket(c, it);
+  const r = await dispatch(c, it); if (r) return r;
+  if (it.type === 4) return { now: { type: 8, data: { choices: [] } } };
+  if (it.type === 3 && it.data && it.data.custom_id === 'tk:close') return closeAsked(c, it);
+  if (it.type === 2) return { now: reply('That command is no longer in use.') };
   return { now: reply('That button is no longer in use.') };
+}
+// Close Ticket before a plugin handles it (dc_live, transcripts): Moderators are told in the Mod Log, once per ticket
+async function closeAsked(c, it) {
+  const th = String(it.channel_id || ''); const ml = chan(c, 'mod_log');
+  if (ml && /^\d{17,20}$/.test(th) && (await D.claim('dc:tkclose:' + th))) send(ml, { content: `<@${it.member.user.id}> asked to close <#${th}>.` }).catch((e) => failed('Close Ticket', e));
+  return { now: reply('Thanks. A moderator will close this ticket.') };
 }
 async function interactions(req, res) {
   const c = await stored(); const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
@@ -550,6 +655,139 @@ async function interactions(req, res) {
   res.json(out.now);
   if (out.later) out.later().catch((e) => failed('Interaction', e));
 }
+
+// ---------- plugins (section 6 at the top) ----------
+const MODS = ['dc_account', 'dc_alerts', 'dc_content', 'dc_giveaway', 'dc_safety', 'dc_live', 'dc_ops'];
+const HOOKS = ['tick', 'clock', 'onMail', 'onLink', 'forget', 'forTrader'];
+const STAFF_ROLES = ['admin', 'support', 'risk', 'finance'];
+const METHODS = ['GET', 'POST', 'PUT', 'DELETE'];
+const TRADER_METHODS = ['GET', 'POST'];
+// The emails the plugins see (DM alerts): KYC, pass, drawdown and daily-loss warnings, breaches, payout status. Nothing else.
+const MAIL_KEYS = new Set(['kyc', 'kycmore', 'passed', 'ddwarn', 'dailywarn', 'breach', 'fbreach', 'payok', 'paysent', 'payhold', 'paydeny']);
+let REG = null;
+// Checks one plugin against the others already in reg and adds it (throws on a wrong shape or a clash: nothing of it is added)
+function addPlugin(reg, mod, p) {
+  if (!/^dc_[a-z][a-z0-9]{0,20}$/.test(mod)) throw new Error('plugin module names are dc_<word>');
+  if (!p || typeof p !== 'object') throw new Error('exports no plugin object');
+  const name = mod.slice(3); const fn = (v) => typeof v === 'function'; const obj = (v) => v == null || (typeof v === 'object' && !Array.isArray(v));
+  for (const k of HOOKS) if (p[k] != null && !fn(p[k])) throw new Error(k + ' must be a function');
+  for (const k of ['commands', 'autocomplete', 'components', 'adminActions', 'traderActions']) if (!obj(p[k])) throw new Error(k + ' must be an object');
+  const taken = new Set(COMMANDS.map((x) => x.name)); const spaces = new Map([['fs', 'core']]);
+  for (const q of reg.values()) { Object.keys(q.commands || {}).forEach((k) => taken.add(k)); Object.keys(q.components || {}).forEach((k) => spaces.set(k.split(':')[0], q.name)); }
+  for (const [k, x] of Object.entries(p.commands || {})) {
+    if (!/^[a-z0-9_-]{1,32}$/.test(k)) throw new Error(`command ${k}: lowercase, 1 to 32 characters`);
+    if (taken.has(k)) throw new Error(`command /${k} is already registered`);
+    if (!x || !fn(x.run) || !x.def || typeof x.def !== 'object' || !x.def.description) throw new Error(`command ${k}: needs { def: { description, ... }, run }`);
+  }
+  for (const [k, f] of Object.entries(p.autocomplete || {})) if (!fn(f) || !(p.commands || {})[k]) throw new Error(`autocomplete ${k}: a function for one of this plugin's own commands`);
+  for (const [k, f] of Object.entries(p.components || {})) {
+    if (!/^[a-z][a-z0-9_]{0,15}:[A-Za-z0-9_:.-]{0,40}$/.test(k) || !fn(f)) throw new Error(`component ${k}: '<namespace>:<rest>' and a function`);
+    const ns = k.split(':')[0]; if (spaces.has(ns) && spaces.get(ns) !== name) throw new Error(`component namespace ${ns}: belongs to ${spaces.get(ns)}`);
+  }
+  for (const side of ['adminActions', 'traderActions']) for (const [k, a] of Object.entries(p[side] || {})) {
+    if (!/^[a-z][a-z0-9_-]{0,40}$/.test(k) || !a || !fn(a.run)) throw new Error(`${side} ${k}: a lowercase name and { run }`);
+    const ms = side === 'traderActions' ? TRADER_METHODS : METHODS; const m = a.method || (a.readOnly === true ? 'GET' : 'POST');
+    if (!ms.includes(m)) throw new Error(`${side} ${k}: method is one of ${ms.join(', ')}`);
+    if ((m === 'GET') !== (a.readOnly === true)) throw new Error(`${side} ${k}: GET is for readOnly: true actions only, and readOnly actions use GET`);
+    if (side === 'adminActions' && a.roles != null && (!Array.isArray(a.roles) || a.roles.some((r) => !STAFF_ROLES.includes(r)))) throw new Error(`adminActions ${k}: roles are staff roles (${STAFF_ROLES.join(', ')})`);
+  }
+  reg.set(name, Object.assign({}, p, { name, mod }));
+}
+// The plugins, loaded on first use (they require this file for its helpers, so not at load time)
+function plugins() {
+  if (REG) return REG; const reg = new Map();
+  for (const mod of MODS) { try { addPlugin(reg, mod, require('./' + mod)); } catch (e) { console.error(`[discord] plugin ${mod} skipped: ${e.message}`); } }
+  REG = reg; return REG;
+}
+// Tests only: add a plugin (refused as a real one would be), or go back to the real ones
+const _use = (mod, p) => addPlugin(plugins(), mod, p);
+const _reset = () => { REG = null; };
+// Runs one hook in every plugin that has it, in the background; each failure is logged on its own
+function fanout(hook, ...args) {
+  let ps; try { ps = [...plugins().values()].filter((p) => p[hook]); } catch (e) { return; } if (!ps.length) return;
+  setImmediate(async () => { for (const p of ps) { try { await p[hook](...args); } catch (e) { console.error(`[discord] ${hook} ${p.name}`, e.message); } } });
+}
+// mail.js t(): every templated email to a trader is offered to the plugins (DM alerts). Never throws, never delays the email.
+function onMail(key, userId, vars) {
+  try { if (!userId || !MAIL_KEYS.has(key) || ![...plugins().values()].some((p) => p.onMail)) return;
+    setImmediate(async () => { try { const c = await bot(); if (!c) return; if (!(await db.one(`SELECT 1 FROM users u WHERE u.id=$1 AND ${REAL_USER}`, [userId]))) return; for (const p of plugins().values()) { if (!p.onMail) continue; try { await p.onMail(key, userId, vars || {}, c); } catch (e) { console.error('[discord] onMail ' + p.name, e.message); } } } catch (e) { console.error('[discord] onMail', e.message); } });
+  } catch (e) { console.error('[discord] onMail', e.message); }
+}
+// A back office (side 'admin') or dashboard (side 'trader') action: { roles, method, run } or null. Admin actions with no roles
+// declared are for admins only.
+function action(side, name, act) {
+  const p = plugins().get(String(name || '')); const a = p && (side === 'admin' ? p.adminActions : p.traderActions); const x = a && Object.prototype.hasOwnProperty.call(a, act) ? a[act] : null;
+  return x ? { roles: (x.roles || []).filter((r) => r !== 'admin'), method: x.method || (x.readOnly === true ? 'GET' : 'POST'), readOnly: x.readOnly === true, run: x.run, plugin: p.name } : null;
+}
+// /api/discord/x for a suspended trader: reads (GET, HEAD) only. Mounted before the route in index.js, next to the suspended guard
+// there, on purpose: plugin actions are never on that guard's allow list.
+function xGuard(req, res, next) {
+  if (req.user && req.user.status === 'suspended' && req.method !== 'GET' && req.method !== 'HEAD') return res.status(403).json({ error: 'Your account is suspended. Contact support for details.' });
+  next();
+}
+// The options of a slash command, flattened: { sub: 'group sub' or '', opts: { name: value }, focused: { name, value } or null }
+function optsOf(options) {
+  const out = { sub: [], opts: {}, focused: null };
+  const walk = (list) => { for (const o of list || []) { if (o.type === 1 || o.type === 2) { out.sub.push(o.name); walk(o.options); } else { out.opts[o.name] = o.value; if (o.focused) out.focused = { name: o.name, value: o.value }; } } };
+  walk(options); out.sub = out.sub.join(' '); return out;
+}
+// What a plugin's command, autocomplete or component handler gets
+function ctxOf(c, it, extra) {
+  const user = (it.member && it.member.user) || {}; const d = it.data || {}; const o = optsOf(d.options);
+  return Object.assign({ c, it, user, uid: user.id, member: it.member, roles: (it.member && it.member.roles) || [], guildId: it.guild_id, channelId: it.channel_id, command: d.name || '', sub: o.sub, opts: o.opts, focused: o.focused, customId: d.custom_id || '', args: '', values: d.values || [],
+    fields: Object.fromEntries((d.components || []).flatMap((row) => row.components || [row.component]).filter(Boolean).map((x) => [x.custom_id, x.value])),
+    // The FundedSky account linked to this Discord account, or null
+    trader: () => db.one('SELECT id, tid, first, status, role, email, settings, discord_id, discord_share_wins, kyc_status FROM users WHERE discord_id=$1', [String(user.id || '')]),
+    reply, deferred: (fn, what) => deferred(it, fn, what) }, extra || {});
+}
+const SORRY = 'Something went wrong. Try again in a minute.';
+// Sends an interaction to the plugin that owns it; null when none does
+async function dispatch(c, it) {
+  const d = it.data || {}; const ps = [...plugins().values()];
+  if (it.type === 2 || it.type === 4) {
+    const p = ps.find((q) => q.commands && Object.prototype.hasOwnProperty.call(q.commands, d.name)); if (!p) return null;
+    if (it.type === 4) {
+      const f = p.autocomplete && p.autocomplete[d.name]; if (!f) return { now: { type: 8, data: { choices: [] } } };
+      let ch = []; try { ch = await capped(Promise.resolve().then(() => f(ctxOf(c, it))), 2500, 'autocomplete ' + d.name); } catch (e) { console.error('[discord] autocomplete ' + p.name, e.message); }
+      return { now: { type: 8, data: { choices: (Array.isArray(ch) ? ch : []).filter((x) => x && x.name != null && x.value != null).slice(0, 25).map((x) => ({ name: cut(x.name, 100), value: typeof x.value === 'number' ? x.value : cut(x.value, 100) })) } } };
+    }
+    return answer(p, d.name, () => p.commands[d.name].run(ctxOf(c, it)));
+  }
+  if (it.type === 3 || it.type === 5) {
+    const id = String(d.custom_id || ''); let best = null;
+    for (const p of ps) for (const k of Object.keys(p.components || {})) if (id.startsWith(k) && (!best || k.length > best.k.length)) best = { p, k };
+    if (!best) return null;
+    return answer(best.p, best.k, () => best.p.components[best.k](ctxOf(c, it, { args: id.slice(best.k.length) })));
+  }
+  return null;
+}
+async function answer(p, what, fn) {
+  try { const r = await fn(); if (r && r.now && typeof r.now.type === 'number') return r; throw new Error('no answer'); }
+  catch (e) { console.error(`[discord] ${p.name} ${what}`, e.message); return { now: reply(e && e.status && e.status < 500 && !(e instanceof DiscordError) ? e.message : SORRY) }; }
+}
+
+// ---------- every minute ----------
+// For posts that go out at a set time (calendar, bells, tips, recap, live reminders). One server runs each minute: the kv row
+// discord.clock is moved forward to this minute (D.minute), so a second server, or a second run in the same minute, does nothing.
+// Plugins still claim each post with postOnce (a key with the day or the event), and must catch up: test a window ('09:30' <= hm
+// < '10:00'), not one exact minute, because a restart or a slow minute can skip one.
+let clockT = null, clockRun = null, clockStopped = false;
+async function clock(now = new Date()) {
+  const ps = [...plugins().values()].filter((p) => p.clock); if (!ps.length) return { skipped: 'none' };
+  const c = await bot(); if (!c) return { skipped: 'off' };
+  const at = etParts(now); if (!(await D.minute(at.minute))) return { skipped: 'claimed' };
+  const out = {};
+  for (const p of ps) { try { const n = await p.clock(c, at); if (n) out[p.name] = n; } catch (e) { console.error('[discord] clock ' + p.name, e.message); } }
+  return out;
+}
+// Started and stopped with the automations (automations.js start and stop), 2 seconds after each minute begins
+function startClock() {
+  if (clockT) return; clockStopped = false;
+  const arm = () => { clockT = setTimeout(fire, 60000 - (Date.now() % 60000) + 2000); clockT.unref(); };
+  const fire = () => { if (clockStopped) return; arm(); if (clockRun) return; clockRun = clock().catch((e) => console.error('[discord] clock', e.message)).finally(() => { clockRun = null; }); };
+  arm();
+}
+function stopClock() { clockStopped = true; clearTimeout(clockT); clockT = null; return clockRun || Promise.resolve(); }
 
 let nightly = null;
 // Back office Check Roles Now: starts the forced check in the background and returns at once ({ started } or { running })
@@ -573,9 +811,17 @@ async function tick() {
   await step('discordAnnouncements', postAnnouncements);
   await step('discordDeals', postCampaigns);
   await step('discordComps', postComps);
+  // The slash commands, again when a deploy changed them; then each plugin's own 15-minute work
+  await step('discordCommands', () => autoCommands(c));
+  for (const p of plugins().values()) if (p.tick) await step('dc_' + p.name, () => p.tick(c));
   return out;
 }
 
-module.exports = { optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
+// Shared helpers for the plugins: call, send, dm, embed, cut, K, BLUE, ET, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role,
+// postOnce, idKey, since, REAL_USER, optedIn, optedMap, appUrl, siteUrl, settingsUrl, abs, failed, retryable, DiscordError, reply,
+// deferred, finish, EPH, D (claims), capped
+module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role, embed, dm, since, REAL_USER, optedIn, appUrl, siteUrl, settingsUrl, abs, failed, reply, deferred, finish, EPH, capped,
+  plugins, action, xGuard, MAIL_KEYS, dispatch, onMail, forget, clock, startClock, stopClock, commandList, commandHash, autoCommands, MODS, _use, _reset,
+  optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
   start, callback, unlink, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
   markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: Q, _idle };

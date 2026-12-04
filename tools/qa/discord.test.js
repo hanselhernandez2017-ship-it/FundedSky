@@ -349,4 +349,5 @@ test('rule changes: a short summary from the diff of the rule tables', () => {
   assert.deepEqual(DC.ruleDiff(a, JSON.parse(JSON.stringify(a))), [], 'nothing changed, nothing posted');
 });
 
-test.after(async () => { try { await require('../../server/db').pool.end(); } catch (e) { /* no database */ } });
+// The ticket test writes its ticket row (discord_tickets) when a local database is set: removed here
+test.after(async () => { if (DB_OK) { try { await require('../../server/db').q("DELETE FROM discord_tickets WHERE thread_id='800000000000000001'"); } catch (e) { /* table not there yet */ } } try { await require('../../server/db').pool.end(); } catch (e) { /* no database */ } });

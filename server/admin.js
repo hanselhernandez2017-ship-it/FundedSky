@@ -922,6 +922,11 @@ function router(h) {
   r.post('/integrations/discord/commands', h(async (req) => { need(req.user); return require('./discord').registerCommands(req.user.id); }));
   r.post('/integrations/discord/panel', h(async (req) => { need(req.user); const b = req.body || {}; return require('./discord').postPanel(req.user.id, String(b.kind || ''), b.text); }));
   r.post('/integrations/discord/status', h(async (req) => { need(req.user); return require('./discord').postStatus(req.user.id, req.body || {}); }));
+  // Discord plugin actions (server/dc_*.js adminActions): one route for all of them, each with the staff roles it declares (admins
+  // always; none declared means admins only) and its own method. The action validates its input and writes its own audit entry.
+  r.all('/discord/x/:mod/:act', h(async (req, res) => { const a = require('./discord').action('admin', req.params.mod, req.params.act); if (!a) bad('There is no such Discord action.', 404);
+    need(req.user, ...a.roles); if (req.method !== a.method || (a.method === 'GET' && !a.readOnly)) bad(`Send this as ${a.method}.`, 405);
+    res.set('Cache-Control', 'no-store'); return a.run(req.user, a.method === 'GET' ? req.query : (req.body || {}), req); }));
   r.post('/integrations/discord/sync', h(async (req) => { need(req.user); const r2 = require('./discord').syncAllBackground(req.user.id); if (r2.started) await core.audit(req.user.id, 'discord.sync', 'discord', {}); return r2; }));
   // Sky Data Connector for Intercom Fin (server/finconn.js), admin only: status, a new token (shown once, only its hash kept), remove it
   r.get('/integrations/intercom/fin', h(async (req) => { need(req.user); return require('./finconn').status(); }));
@@ -1301,13 +1306,14 @@ function router(h) {
     await db.q("UPDATE users SET status='banned' WHERE id=$1", [id]); await db.q('DELETE FROM sessions WHERE user_id=$1', [id]);
     const shut = await core.closeTrader(req.user.id, id, 'Personal data deleted at the trader\'s request', 'Not paid: your account was closed when your personal data was deleted. Contact support with any questions.');
     if (shut.left.length) bad(`The trader is banned and their accounts are closed, but ${shut.left.join(', ')} could not be denied automatically (approved in the meantime, or with the payout provider). Send or deny ${shut.left.length === 1 ? 'it' : 'them'} in Risk, Payouts, then delete the personal data.`, 409);
-    // Discord: the community roles come off in the background (server/discord.js forgetRoles, capped, never holds this up); the
-    // link itself is cleared in the update below whatever Discord does
-    const dcGone = !!u.discord_id; if (dcGone) require('./discord').forgetRoles(u.discord_id);
+    // Discord: started before the update below clears the link, so a failure later in this deletion can never leave the community
+    // roles on; it takes them off in the background and deletes the bot's own rows (tickets, and each plugin's). Awaited for the audit.
+    const dcGone = !!u.discord_id; const dcForget = require('./discord').forget(id, u.discord_id || null).catch((e) => ({ failed: ['all: ' + e.message] }));
     await db.q("UPDATE users SET email=$2, first='Deleted', last='User', phone='', kyc='{}'::jsonb, status='banned', kyc_ref=NULL, tax_ref=NULL, mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, discord_id=NULL, discord_username=NULL, discord_linked_at=NULL, discord_share_wins=false, discord_roles=NULL, discord_left_at=NULL, settings=settings - 'affWhere' - 'affAudience' - 'notes' - 'reviews' - 'src' - 'lsrc' - 'reconfirm' WHERE id=$1", [id, 'deleted-' + id + '@deleted.fundedsky.invalid']);
     await db.q("UPDATE ticket_msgs SET body='[Deleted at the trader''s request]' WHERE author_id=$1", [id]); await db.q('DELETE FROM ticket_files WHERE owner_id=$1 OR ticket_id IN (SELECT id FROM tickets WHERE user_id=$1)', [id]); await db.q("UPDATE outbox SET to_email=$2 WHERE user_id=$1 OR lower(to_email)=lower($3)", [id, 'deleted-' + id + '@deleted.fundedsky.invalid', u.email]); await db.q('DELETE FROM sessions WHERE user_id=$1', [id]); await db.q('DELETE FROM payout_methods WHERE user_id=$1', [id]); await db.q('DELETE FROM kv WHERE k=$1', ['note.user.' + id]); await db.q('DELETE FROM kv WHERE k=$1', ['taxform.' + id]); await db.q('DELETE FROM data_exports WHERE user_id=$1', [id]);
     try { const MK = require('./mk_track'); for (const v of await db.all('SELECT DISTINCT vid FROM (SELECT vid FROM mk_visitors WHERE user_id=$1 UNION SELECT vid FROM mk_touches WHERE user_id=$1) x', [id])) await MK.forget(v.vid); } catch (e) { console.error('[mk] anonymize', e.message); }
-    await core.audit(req.user.id, 'user.anonymize', u.tid, { closed: shut.closed, denied: shut.denied, discordUnlinked: dcGone || undefined }); }));
+    const dcF = await dcForget;
+    await core.audit(req.user.id, 'user.anonymize', u.tid, { closed: shut.closed, denied: shut.denied, discordUnlinked: dcGone || undefined, discordForgetFailed: dcF.failed.length ? dcF.failed : undefined }); }));
   // ---- Accounts and trades ----
   r.get('/trades', h(async (req) => { const q = []; const v = []; if (req.query.account) { v.push(clean(req.query.account, 40)); q.push('t.account_id=$' + v.length); } if (req.query.user) { v.push(+req.query.user); q.push('a.user_id=$' + v.length); } if (req.query.instrument) { v.push(clean(req.query.instrument, 10)); q.push('t.instrument=$' + v.length); }
     if (req.query.today) { v.push(tradeDate()); q.push('t.day=$' + v.length); }
@@ -1613,4 +1619,4 @@ function router(h) {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="fundedsky-${w}-${mo || today}.csv"`); res.send(csv(Q[w].cols, rows)); } catch (e) { console.error('export', e.message); res.status(500).send('error'); } });
   return r;
 }
-module.exports = { router };
+module.exports = { router, healthWarnings };
