@@ -148,10 +148,15 @@ function ruleRows(a, x, cm) {
       ...(x.instant && !x.payouts && x.goal ? [((gp, met) => ['Profit Goal Before First Payout', money(x.goal), met ? 'Reached' : signed(gp) + ' so far, ' + money(x.goal - gp) + ' to go', met ? 'OK' : 'In Progress'])(prof + (x.held || 0), prof + (x.held || 0) >= x.goal || x.held > 0)] : []),
       ...(x.buffer ? [['Buffer', money(x.buffer) + ' stays in the account', prof > x.buffer ? money(prof - x.buffer) + ' above the buffer' : money(x.buffer - prof) + ' to reach the buffer', prof > x.buffer ? 'OK' : 'In Progress']] : []),
       ['Profit Split', x.split + '% to you', x.keep ? x.keep.txt : 'Applies to each payout', 'OK'],
-      ['Payout Cap', money(x.cap) + ' this payout', money(x.paid) + ' paid of ' + (isFinite(x.lifetime) && x.lifetime != null ? money(x.lifetime) + ' lifetime' : 'no lifetime limit'), 'OK']]
+      ['Payout Cap', money(x.cap) + ' this payout' + (x.capFirst && x.capLater && x.capFirst !== x.capLater ? ` (${money(x.capFirst)} on payouts 1 to 3, then ${money(x.capLater)})` : ''), money(x.paid) + ' paid of ' + (isFinite(x.lifetime) && x.lifetime != null ? money(x.lifetime) + ' lifetime' : 'no lifetime limit'), 'OK'],
+      ...(x.profitPct && x.quote ? [['Most per Payout', x.profitPct + '% of your profit', money(x.quote.profitMax || 0) + ' allowed now', 'OK']] : [])]
       : [['Profit Target', money(x.target - x.start), signed(prof), x.bal >= x.target ? 'OK' : 'In Progress'],
         ['Minimum Trading Days', x.minDays > 0 ? String(x.minDays) : 'No Minimum', x.days + ' traded', x.days >= x.minDays ? 'OK' : 'In Progress'],
-        ['Consistency (to Pass)', x.consOff ? 'None' : x.cons + '% of profit', x.consOff ? '—' : x.consNow + '%', x.consOff || x.consNow <= x.cons ? 'OK' : 'Over']];
+        ['Consistency (to Pass)', x.consOff ? 'None' : x.cons + '% of profit', x.consOff ? '—' : x.consNow + '%', x.consOff || x.consNow <= x.cons ? 'OK' : 'Over'],
+        // the same after-passing rows as the dashboard's Rules tab: the activation fee and the funded payout limits
+        ['Activation Fee', x.activation ? money(x.activation) + ' when you pass' : 'None', x.activation ? 'Paid once, before the funded account opens' : '—', 'OK'],
+        ...(x.fCaps && x.fCaps.first ? [['Funded Payout Caps', x.fCaps.later && x.fCaps.later !== x.fCaps.first ? `${money(x.fCaps.first)} on payouts 1 to 3, then ${money(x.fCaps.later)}` : money(x.fCaps.first), x.fCaps.profitPct ? `Up to ${x.fCaps.profitPct}% of your profit per payout` : '—', 'OK']] : []),
+        ...(x.keepEval ? [['Keep 100%', `100% on your first ${x.keepEval.of} payouts`, `Then ${x.keepEval.then}%, once funded`, 'OK']] : [])];
   rows.push(['Daily Loss Limit', x.dllOff ? 'No Limit' : money(x.dll) + (x.dllMode === 'breach' ? ' (fails the account)' : ''), money(x.dllUsed) + ' used today', x.dllOff || x.dllUsed < x.dll ? 'OK' : 'Reached']);
   rows.push([x.ddLabel || 'Max Loss (Trailing, End of Day)', money(x.ddAmt), money(Math.max(0, room)) + ' room left', room > 0 ? 'OK' : 'In Progress']);
   rows.push(['News Rule', x.newsTxt || 'See Resources', x.newsTxt === 'Allowed' ? 'You may trade news' : 'High-impact events only', 'OK']);

@@ -59,3 +59,58 @@ profit from trades held under 11 seconds capped at 50%.
 
 Payouts ÷ revenue (target under 40%), pass rate per plan, share of funded accounts paid, average discount,
 chargebacks. Never change rules retroactively; new rules apply to new purchases only.
+
+# 2027 Lineup (Dec 2026, new purchases only)
+
+Applied once by `server/lineup2027.js` on server start (kv `migr.lineup2027.v1`, claimed before the change, so two servers starting
+together apply it once and a later edit or roll back is never overwritten). It adds a catalog version and a Versions entry (plus an
+entry for the catalog before it, so Catalog › Versions can roll back). Built from the research report "Futures prop firm plans and
+add-ons" (recommended lineup) and the owner's Starter plan. **Accounts already sold keep their rule snapshot, fees and add-ons.**
+
+## Why
+
+At the paid rates futures firms now publish (28.5% / 33% / 39% of funded traders paid at Tradeify / Topstep / MFFU), the launch
+lineup modelled at about 75% payouts-to-revenue against the 40% target. The recommended lineup models at about 46% (base case),
+mainly from a market-standard "up to 50% of profit per payout" rule, caps sized to the price, and add-ons that pay out rarely.
+
+## Plans (25K / 50K / 100K / 150K)
+
+| | Starter (new) | Essential | Prime | Instant |
+|---|---|---|---|---|
+| Price (one-time) | $49 / $79 / $129 / $179 | $99 / **$159** / $239 / $329 | $149 / **$229** / $339 / $449 | $349 / $499 / $669 / $829 |
+| Activation fee (after passing) | **$129 / $149 / $199 / $249** | none | none | none |
+| Reset (about 70%) | $35 / $55 / $90 / $125 | $69 / **$111** / $169 / $229 | $105 / **$160** / $239 / $315 | none |
+| Floor (no discount below) | $25 / $40 / $65 / $90 | $50 / $80 / $120 / $165 | $75 / $115 / $170 / $225 | $175 / $250 / $335 / $415 |
+| Evaluation and funded rules | Same as Essential | unchanged | unchanged | unchanged |
+| Each payout | **Up to 50% of profit** | **Up to 50% of profit** | **Up to 50% of profit** | **Up to 50% of profit** |
+| Caps, payouts 1-3 | $500 / $1,000 / $1,500 / $2,000 | $750 / **$1,250** / $2,000 / $2,500 | **$1,000 / $1,750 / $2,500 / $3,000** | **$750 / $1,500 / $2,000 / $2,500** |
+| Caps, payout 4 on | $750 / $1,500 / $2,000 / $2,500 | $1,000 / $2,000 / $2,500 / $3,000 | $1,500 / $2,500 / $3,000 / $3,500 | $1,000 / $2,000 / $2,500 / $3,000 |
+| Paid before live review | $3,750 / $7,500 / $10,000 / $12,500 | $5K / $10K / $12.5K / $15K | $7.5K / $12.5K / $15K / $17.5K | $5K / $10K / $12.5K / $15K |
+| Bundles | Yes | Yes | Yes | **No** |
+| Keep 100% | 20% ($10 / $16 / $26 / $36) | 20% ($20 / $32 / $48 / $66) | 15% ($22 / $34 / $51 / $67) | 25% ($87 / $125 / $167 / $207) |
+
+Bold: changed from the launch plans. Starter's later caps follow the report's one-step tiering (as Instant: +$250 at 25K, +$500 above),
+and its live-review total is Essential's scaled by the later-cap ratio; both are proposals the owner can change in Catalog › Rule Sets.
+
+- **Up to 50% of profit per payout** (`funded.profitPct` 50, `rules.payoutQuote`): of the account's profit at the time (balance over
+  the starting balance), at most 50% leaves the account in one payout (the gross amount, before the split). The cap, buffer and
+  lifetime limit still apply; whichever is lowest sets the payout. Example: $3,000 profit on 100K Essential pays at most $1,350.
+- **Activation fee** (Starter): the existing flow. Pass, sign the Funded Trader Agreement, then Pay Activation Fee
+  (`payments.createActivationOrder`); the funded account opens only when that order is paid (`core.activateFunded` from `fulfilOrder`).
+  Never discounted, never part of the evaluation order. Shown on the plan cards, checkout, rules, receipt, pass email and dashboard.
+
+## Add-ons
+
+- **Keep 100%** (`split100`) on every plan, priced per plan (`addons.split100.pctBy`). On an evaluation it is written into the
+  evaluation's snapshot, survives a reset (same account row) and the funded account opens with it (100% on payouts 1-3, then the
+  plan's split). On Prime it extends the 100% first payout to the first 3.
+- **Free Reset and Daily Payouts retired** for new purchases (`forSale: false`): not sold at checkout or on a reset, but their
+  definitions stay, and accounts that bought them keep them. A publish that leaves out an add-on puts it back as retired.
+- **A second add-on** (the report suggests Consistency Relief) can be switched on in Back Office › Catalog › Add-Ons with no code
+  change: price per plan, Offered On, and Rule Effect (+N points on every consistency limit, written into the snapshot at purchase).
+
+## Watch
+
+The report's watch list: payouts ÷ revenue by purchase cohort (target under 40%; trigger at 50%), paid share per account, average
+payout ÷ cap (the 50% rule's effect, assumed 55%), Instant paid share at day 60 (trigger 25%), add-on attach rates, and Starter's
+activation conversion (passes that pay the fee).

@@ -9,7 +9,7 @@ const BRAND = 'FundedSky';
 // Public pages: what search engines show. Titles stay under 60 characters and descriptions under 160, so Google shows them whole.
 const PAGES = {
   '/': { n: 'Home', title: 'Futures Prop Firm: Get Funded, Keep 90% of the Profit | FundedSky', desc: 'Get a funded futures account with FundedSky. Pass one evaluation or go Instant and skip it, then trade our capital and keep 90% of the profit, with 100% of your first payout on Prime.' },
-  '/checkout': { n: 'Choose Your Account', title: 'Buy a Futures Evaluation or Instant Account | FundedSky', desc: 'Pick your plan and account size: an Essential or Prime evaluation, or an Instant funded account. See the price and the rules before you pay.' },
+  '/checkout': { n: 'Choose Your Account', title: 'Buy a Futures Evaluation or Instant Account | FundedSky', desc: 'Pick your plan and account size: a Starter, Essential or Prime evaluation, or an Instant funded account. See the price, any activation fee and the rules before you pay.' },
   '/packs': { n: 'Packs', title: 'Evaluation Packs: Bundle Accounts and Save | FundedSky', desc: 'Buy FundedSky evaluation accounts in packs and save. See what each pack includes and what it costs before you pay.' },
   '/competitions': { n: 'Competitions', title: 'Free Futures Trading Competitions | FundedSky', desc: 'Join free FundedSky trading competitions on practice accounts. See the prizes, the rules and the live leaderboard.' },
   '/affiliates': { n: 'Affiliate Program', title: 'Affiliate Program: Earn Commission on Every Trader | FundedSky', desc: 'Join the FundedSky affiliate program. Share your link, earn commission when traders you refer buy, and get paid on a schedule.' },

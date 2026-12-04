@@ -48,6 +48,8 @@ async function runOnce() {
   for (const a of acc) {
     if (held && held.lost) { out.stopped = 'lease lost'; return out; }
     if (a.status === 'banned') continue;
+    // a passed evaluation waiting for the trader: the agreement to sign, or the activation fee to pay (it never expires)
+    if (a.phase === 'passed') { try { const k = await passedReminders(a, cat); if (k) hit(k); } catch (e) { console.error('passed reminder', a.id, e.message); } }
     const url = BASE() + '/app#account?acct=' + a.id; const r = R.rulesFor(cat, a); const profit = Number(a.balance) - Number(a.start_bal);
     // Inactivity rule: no trade for the set number of days closes the account (warned 3 days before).
     // The clock runs from the latest of the last trade, opening, funding, a reset and a reinstatement (a reinstated account starts afresh).
@@ -163,4 +165,36 @@ let stopped = false;
 // The Discord bot's 1-minute clock (server/discord.js) starts and stops with these
 function start() { timers = [setTimeout(tick, 20000), setInterval(tick, 15 * 60 * 1000)]; timers.forEach((t) => t.unref()); require('./campaigns').start(); require('./discord').startClock(); }
 function stop() { stopped = true; timers.forEach((t) => clearTimeout(t)); timers = []; return Promise.all([current || Promise.resolve(), require('./campaigns').stop(), require('./discord').stopClock()]); }
-module.exports = { run, start, stop, prune, once, lastActive, disputePaused };
+// Reminders for a passed evaluation that is waiting on the trader. A passed account never expires; these only remind.
+//  - agreement not signed: 1 day and 3 days after passing (email "agreeremind" and the bell)
+//  - activation fee not paid: 1, 3 and 7 days after signing (email "actremind" and the bell); none once a payment for it has
+//    arrived (paid, or held for review) or the funded account is open
+// Each stage goes once (auto_sent "agreeremind:<account>:<stage>"). Only the latest stage that is due is sent, so an account found
+// late (passed a week ago) gets one reminder, not three. The emails are not required ones: they follow the trader's Progress Emails
+// switch (mail gate), and the bell follows In-App Notifications (core.notify). Returns the reminder key sent, or ''.
+const SIGN_DAYS = [1, 3]; const PAY_DAYS = [1, 3, 7];
+async function passedReminders(a, cat, now = Date.now()) {
+  if (a.phase !== 'passed' || a.comp) return '';
+  const st = a.steps || {}; const ago = (t) => (now - new Date(t).getTime()) / 864e5;
+  const top = (days, at) => { const d = days.filter((x) => ago(at) >= x); return d.length ? d[d.length - 1] : null; };
+  const go = 'account?acct=' + a.id; const url = BASE() + '/app#' + go;
+  const fills = require('./fills'); const pn = ((cat.plans || []).find((p) => p.id === a.plan) || {}).name || a.plan;
+  if (!st.agreement) {
+    const at = a.passed_at || st.passed; if (!at) return ''; const d = top(SIGN_DAYS, at); if (d == null) return '';
+    if (!(await once(`agreeremind:${a.id}:${d}d`))) return '';
+    const v = fills.remindVars(cat, a, at, pn);
+    mail.t('agreeremind', a.user_id, Object.assign({}, v, { url }));
+    await core.notify(db, a.user_id, `Sign your funded agreement for ${a.id}`, `You passed ${v.since}. Sign the funded agreement${v.fee_then} to open your funded account.`, go);
+    return 'agreeremind';
+  }
+  const ord = a.order_id ? await db.one('SELECT items FROM orders WHERE id=$1', [a.order_id]) : null; const fee = Number(core.feesOf(cat, a, ord).activation) || 0; if (!fee) return '';
+  if (await db.one("SELECT 1 FROM orders WHERE kind='activation' AND meta->>'account'=$1 AND (status='paid' OR (status='pending' AND meta ? 'payReview')) LIMIT 1", [a.id])) return '';
+  if (await db.one('SELECT 1 FROM accounts WHERE parent_id=$1', [a.id])) return '';
+  const d = top(PAY_DAYS, st.agreement); if (d == null) return '';
+  if (!(await once(`actremind:${a.id}:${d}d`))) return '';
+  const v = fills.remindVars(cat, a, st.agreement, pn);
+  mail.t('actremind', a.user_id, Object.assign({}, v, { fee: money(fee), url }));
+  await core.notify(db, a.user_id, `Pay the activation fee for ${a.id}`, `Pay the ${money(fee)} activation fee to open your funded account.`, go);
+  return 'actremind';
+}
+module.exports = { run, start, stop, prune, once, lastActive, disputePaused, passedReminders, SIGN_DAYS, PAY_DAYS };

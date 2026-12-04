@@ -47,7 +47,7 @@ function tplOf(C, key) {
 // Outlook (Word) gets a fixed 600px ghost table.
 const FAMILIES = {
   receipts: ['order', 'refund', 'resetdone', 'actfee', 'renewsoon', 'renewok', 'subcancel', 'cardexp', 'cardfail', 'renewfail1', 'renewfail2', 'renewpause', 'payreq', 'payok', 'payretry', 'payfail', 'risesetup', 'taxform', 'commission', 'affstatement', 'affpaid'],
-  updates: ['welcome', 'ready', 'firstday', 'halfway', 'target', 'inactive1', 'agreement', 'kyc', 'kycmore', 'kycok', 'holiday', 'platswitch', 'maint', 'ticket', 'reply', 'closed', 'notice', 'appeal', 'appealdec', 'affapplied', 'unlocked', 'reinstated'],
+  updates: ['welcome', 'ready', 'firstday', 'halfway', 'target', 'inactive1', 'agreement', 'agreeremind', 'actremind', 'kyc', 'kycmore', 'kycok', 'holiday', 'platswitch', 'maint', 'ticket', 'reply', 'closed', 'notice', 'appeal', 'appealdec', 'affapplied', 'unlocked', 'reinstated'],
   milestones: ['passed', 'funded', 'certificate', 'eligible', 'paysent', 'paycert', 'affok'],
   alerts: ['dailywarn', 'ddwarn', 'consistency', 'inactive2', 'news', 'outage', 'review', 'strategy', 'payhold', 'paydeny', 'kycno', 'breach', 'fbreach', 'acctclosed', 'suspended', 'banned'],
   security: ['confirm', 'pwreset', 'pwchanged', 'newlogin', 'twofa', 'twofaoff', 'emailchg', 'delreq', 'export'],
@@ -82,7 +82,7 @@ function toneOf(e, fam) {
 // The big figures per email: [value, label], both filled from the send's merge values. A figure shows only when its value holds a
 // digit and is at most 12 characters (else the rows and text below still carry it); up to three in a row.
 const STATS = {
-  order: [['{total}', 'Total Paid'], ['{size}', '{plan}']], refund: [['{amount}', 'Refunded']], resetdone: [['{paid}', 'Paid']], actfee: [['{fee}', 'Activation Fee']],
+  order: [['{total}', 'Total Paid'], ['{size}', '{plan}']], refund: [['{amount}', 'Refunded']], resetdone: [['{paid}', 'Paid']], actfee: [['{fee}', 'Activation Fee']], actremind: [['{fee}', 'Activation Fee']],
   cardfail: [['{amount}', 'Not Charged']], payreq: [['{amount}', 'Requested']], payok: [['{amount}', 'Approved']], payretry: [['{amount}', 'Being Sent Again']],
   payfail: [['{amount}', 'Came Back']], commission: [['{amount}', 'You Earned']], affstatement: [['{owed}', 'Owed to You']], affpaid: [['{amount}', 'On Its Way']],
   ready: [['{size}', '{acct_kind} Account']], halfway: [['{profit}', 'Profit So Far'], ['{target}', 'Profit Target']],
@@ -105,7 +105,7 @@ const STATS = {
 // Every email that is not a receipt, a security email, an alert, an offer or a competition is listed here; tools/qa/mail_hero.test.js
 // fails when one is not.
 const HERO_OF = {
-  welcome: 'key', ready: 'card', firstday: 'clipboard', halfway: 'target', target: 'target', inactive1: 'hourglass', agreement: 'clipboard',
+  welcome: 'key', ready: 'card', firstday: 'clipboard', halfway: 'target', target: 'target', inactive1: 'hourglass', agreement: 'clipboard', agreeremind: 'clipboard', actremind: 'clipboard',
   kyc: 'idcard', kycmore: 'idcard', kycok: 'idcard-ok', kycno: 'idcard', holiday: 'calendar', news: 'calendar', platswitch: 'screen', outage: 'screen', maint: 'clock',
   ticket: 'chat', reply: 'chat', closed: 'chat', notice: 'envelope', appeal: 'hourglass', appealdec: 'envelope', unlocked: 'key', suspended: 'padlock', reinstated: 'card',
   review: 'magnifier', payhold: 'magnifier', paydeny: 'receipt-plain', risesetup: 'clipboard', taxform: 'clipboard', affpaid: 'payslip',
@@ -301,7 +301,7 @@ function render(e, vars, brand) {
   const fl = (href, t, strong) => `<a href="${esc(href)}" style="color:${strong ? ML.t2 : ML.mu};text-decoration:${strong ? 'none;font-weight:600' : 'underline'}">${t}</a>`;
   const foot = `<div style="margin-bottom:12px">${mailLogo(15, ML.t2)}</div>
 <div style="margin-bottom:10px">${fl(base + '/app', 'Dashboard', 1)} &nbsp;·&nbsp; ${fl(base + '/rules', 'Rules', 1)} &nbsp;·&nbsp; ${fl('https://help.fundedsky.com/en/', 'Help Center', 1)} &nbsp;·&nbsp; ${fl('mailto:' + support, 'Support', 1)}</div>
-<div style="margin-bottom:6px">${e.mk ? `You're getting this because you opted in to offers. ${fl(vars.unsub || '', 'Unsubscribe')}${vars.prefs ? ` · ${fl(vars.prefs, 'Email Preferences')}` : ''}` : "You're getting this because you have a FundedSky account. Account emails can't be turned off."}</div>
+<div style="margin-bottom:6px">${e.mk ? `You're getting this because you opted in to offers. ${fl(vars.unsub || '', 'Unsubscribe')}${vars.prefs ? ` · ${fl(vars.prefs, 'Email Preferences')}` : ''}` : (e.req ? "You're getting this because you have a FundedSky account. Account emails can't be turned off." : `You're getting this because you have a FundedSky account. ${fl(base + '/app#settings?tab=notif', 'Turn these off in Email Preferences')}.`)}</div>
 <div style="margin-bottom:6px">${[brand.name || 'FundedSky', brand.address].filter((x) => x && !/^\[/.test(x)).map(esc).join(' · ')}</div><div>${esc(brand.legal)}</div>`;
 
   const css = `body{margin:0;padding:0;-webkit-text-size-adjust:100%;text-size-adjust:100%}table{border-collapse:separate;mso-table-lspace:0;mso-table-rspace:0}img{border:0;outline:none;-ms-interpolation-mode:bicubic}a{text-decoration:none}td,h1,p,div{overflow-wrap:break-word;word-wrap:break-word}
