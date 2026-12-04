@@ -778,7 +778,7 @@ async function interactions(req, res) {
 }
 
 // ---------- plugins (section 6 at the top) ----------
-const MODS = ['dc_account', 'dc_alerts', 'dc_content', 'dc_giveaway', 'dc_safety', 'dc_live', 'dc_ops'];
+const MODS = ['dc_account', 'dc_alerts', 'dc_content', 'dc_giveaway', 'dc_safety', 'dc_live', 'dc_ops', 'dc_recog'];
 const HOOKS = ['tick', 'clock', 'stop', 'onMail', 'onLink', 'forget', 'forTrader'];
 const STAFF_ROLES = ['admin', 'support', 'risk', 'finance'];
 const METHODS = ['GET', 'POST', 'PUT', 'DELETE'];
