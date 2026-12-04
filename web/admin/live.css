@@ -72,3 +72,10 @@ select option,select optgroup{color:CanvasText;background-color:Canvas}
 /* a banner under the top bar (Maintenance Mode Is On) takes its own row, so it is not stretched and the board keeps the rest */
 .fsbo:has(>.impb){grid-template-rows:56px auto minmax(0,1fr)}
 @media (max-width:860px){.fsbo:has(>.impb){grid-template-rows:56px auto auto minmax(0,1fr)}}
+
+/* a board the signed-in role does not use: the note alone, centred under the top bar (scripts/build-admin.js deny) */
+.fsbo .body.bo-deny{display:block!important;overflow:auto}
+.fsbo .bo-deny .main{max-width:640px;margin:48px auto;padding:0 20px;overflow:visible}
+.fsbo .bo-deny .empty{padding:32px 24px;text-align:center}
+.fsbo .bo-deny .empty b{display:block;font-size:17px;margin-bottom:6px;color:var(--tx)}
+.fsbo .bo-deny .empty p{margin:8px 0 0}

@@ -624,6 +624,12 @@ function startRisk(root) {
     { id: 'rules', n: 'Rules', tabs: [['detect', 'Detection Rules', () => DETECTORS.filter((d) => d.on).length], ['blocks', 'Blocklist', () => BLOCKS.length]] },
     { id: 'aud', n: 'Audit Log', tabs: [['audit', 'Audit Log']] },
     { id: 'set', n: 'Settings', tabs: [['settings', 'Settings']] }];
+  // Finance opens Risk for payout reviews, chargebacks, adjustments, profitability and exposure. The desk, investigations and
+  // detection rules are Risk's: the server does not send their data to Finance (server/boroles.js), so they are left out here.
+  const RISK_ONLY = ['desk', 'inv', 'rules'];
+  const NOT_MINE = F.can('risk') ? [] : [].concat(...AREAS.filter((x) => RISK_ONLY.includes(x.id)).map((x) => x.tabs.map((t) => t[0])));
+  if (NOT_MINE.length) { for (let i = AREAS.length - 1; i >= 0; i--) if (RISK_ONLY.includes(AREAS[i].id)) AREAS.splice(i, 1); }
+  const HOME_VIEW = NOT_MINE.length ? 'payouts' : 'desk';
   const areaOf = (v) => AREAS.find((x) => x.tabs && x.tabs.some((t) => t[0] === v)) || AREAS[1];
   const lastTab = {};
   const navHtml = () => { const cur = areaOf(S.view); return AREAS.map((x) => { if (x.h) return `<h6>${x.h}</h6>`; const c = x.b && x.b(); return `<button class="ni ${cur === x ? 'on' : ''}" data-act="area" data-k="${x.id}">${x.n}${c != null ? `<i class="${x.bad && c ? 'bad' : ''}">${c}</i>` : ''}</button>`; }).join(''); };
@@ -812,7 +818,7 @@ function startRisk(root) {
       ${Object.values(SWITCHES).some(Boolean) ? `<button class="envchip kchip" data-act="go" data-v="health">${Object.entries(SWITCHES).filter(([, v]) => v).length} Emergency Switch${Object.values(SWITCHES).filter(Boolean).length > 1 ? 'es' : ''} On</button>` : ''}
       <span class="livec hm"><i></i>Live · <span id="rkclock">${clock()}</span> ET</span>
       <button class="pill" data-act="go" data-v="audit">Audit Log</button></div>
-    <div class="body"><div class="mnav"><select id="mnavsel" aria-label="Go to section">${mnavHtml()}</select></div><nav class="nav" aria-label="Risk">${navHtml()}</nav><main class="main">${subtabs()}${(views[S.view] || views[(S.view = 'desk')])()}</main></div>
+    <div class="body"><div class="mnav"><select id="mnavsel" aria-label="Go to section">${mnavHtml()}</select></div><nav class="nav" aria-label="Risk">${navHtml()}</nav><main class="main">${subtabs()}${(views[S.view] && !NOT_MINE.includes(S.view) ? views[S.view] : views[(S.view = HOME_VIEW)])()}</main></div>
     ${drawer()}${S.toast ? `<div class="toast" role="status">${esc(S.toast)}</div>` : ''}`;
     Object.entries(keep).forEach(([s, v]) => { const el = root.querySelector(s); if (el) el.scrollTop = v; });
     if (S.focus) { const el = root.querySelector(`[data-key="${S.focus.k}"]`); if (el) { el.focus(); try { el.setSelectionRange(S.focus.s, S.focus.s); } catch (x) { /* not text */ } } S.focus = null; }

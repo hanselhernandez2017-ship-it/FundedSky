@@ -329,7 +329,9 @@ function startEmails(root) {
   // ---------- Email List: the home page popup's members and its welcome offer (server/maillist.js) ----------
   const ML = { f: 'all', q: '', sum: null, set: null, busy: false, err: '' };
   const mlLoad = () => F.api('/maillist?per=10').then((j) => { ML.sum = j; if (!ML.set) ML.set = Object.assign({}, j.settings); render(); }).catch((x) => { ML.err = x.message; render(); });
+  // The email list and the suppression list hold people's addresses: Support's (the server sends them to Support and admins only)
   function vList() {
+    if (!F.can('support')) return `<div class="ph"><div><h1>Email List</h1></div></div><div class="card m0"><div class="empty"><b>Only Admins and Support</b><p class="hint">The email list and its welcome offer are kept by Support.</p></div></div>`;
     if (!ML.sum && !ML.err) { mlLoad(); return '<div class="ph"><div><h1>Email List</h1><p>Loading…</p></div></div>'; }
     if (ML.err && !ML.sum) return `<div class="ph"><div><h1>Email List</h1><p>${esc(ML.err)}</p></div></div>`;
     const T = ML.sum.stats; const st = F.paged('em.list', '/maillist', { f: ML.f, q: ML.q }, render); const adm = F.can();
@@ -488,6 +490,7 @@ function startEmails(root) {
           .catch((x) => F.form({ title: 'Nothing Was Imported', intro: x.message, only: 'OK' })); }); });
   }
   function vSupp() {
+    if (!F.can('support')) return `<div class="ph"><div><h1>Suppression List</h1></div></div><div class="card m0"><div class="empty"><b>Only Admins and Support</b><p class="hint">The addresses that get no email are kept by Support.</p></div></div>`;
     const c = (k) => S.supp.filter((x) => x.k === k).length;
     return `<div class="ph"><div><h1>Suppression List</h1><p>Addresses that won't get some or all emails. Bounces and spam reports are added automatically.</p></div></div>
       <div class="tiles t3">${[['Bounced', 'Get nothing until removed'], ['Complained', 'Get account emails only'], ['Unsubscribed', 'Get account emails only']].map(([k, s]) => `<div class="tile"><span>${k === 'Complained' ? 'Spam Reports' : k}</span><b>${c(k)}</b><small>${s}</small></div>`).join('')}</div>

@@ -26,6 +26,42 @@ Helpers in `prelude.js`:
 - **Auditing:** anything that reveals personal data (ID numbers, document photos) asks for a reason and writes to the audit log.
 - **Write actions:** confirm in a drawer; never fire on a single click.
 
+## Who Opens Which Board (least privilege)
+`server/boroles.js` is the one list (`BOARDS`). Admins open everything. A role opens a board when that board holds its work
+(the `need()` roles on the board's write routes) or what its own work reads. The boot data, the board's direct reads and the page
+itself follow the list: a board a role does not use shows **Not Available for Your Role** (`scripts/build-admin.js` `deny`) before
+any of its data is fetched, and Home's tiles, Needs a Person, the bell and Search Everything leave it out.
+
+| Board | Support | Risk | Finance | Why |
+|---|---|---|---|---|
+| Home, Users, Support, Team, Analytics, Health, Blog, Packs, Compliance | yes | yes | yes | tickets, notes, approvals, incidents, tax requests for every role; Analytics and Health are open to all staff on purpose |
+| Risk | no | yes | yes | Finance denies and sends back payouts; it does not see the desk, investigations or detection rules |
+| Trading Platforms, Payout Insights | no | yes | yes | handoff and stats (`/risk/stats` risk, finance) |
+| Fraud | yes | yes | no | blocklist (`LIST_ROLES.blocklist`); `GET /fraud` stays Risk only |
+| Catalog | no | yes | no | `catalog.draft` |
+| Finance and Payouts, Chargebacks and Disputes | yes | no | yes | refunds and disputes (finance, support); Overview and Ledger stay Finance only |
+| Affiliates | no | no | yes | Pay All Due, `affiliate.payments` |
+| Emails | yes | yes | no | Risk sends progress announcements; the email list and suppression list stay Support's |
+| Content, Rewards, Community | yes | no | no | support writes |
+| Competitions | yes | yes | no | `GET /competitions` support, risk |
+| Marketing, Settings | no | no | no | admin only |
+
+Inside boards a role opens, parts that are not its work show a note, never an empty list: Finance on Risk (no desk, alerts, cases,
+links, trade search, rules), Support and Finance on Compliance (no Monitoring), Finance on Users (no KYC Reviews, Privacy Requests
+or identity details), non-admins on Team (no Invitations or Login and Security).
+
+**Boot data per role** (`bootFor`; admins unchanged apart from `boards`):
+- `store`: the keys a role may save (`STORE_ROLES`) plus `STORE_READ`; any new key starts readable only by its writers. Support and
+  Finance get the open risk alerts in short form (no evidence); others get only the approval limits from `finance.settings` and `risk.settings`.
+- `audit`: only rows of boards the role opens (`AUDIT_BOARDS`); integrations, keys, webhooks, settings, marketing and Discord rows stay with admins.
+- `integrations`: status only (no error text); `hooks`, `staffMfa`: admins only; `aff`: Finance.
+- `users`: no `rise_status`, `settings.compsAt` or `settings.mock` (no board reads them); Finance gets the identity check's status and date only.
+- `accounts`: no `sim` or `cycle` for a role without Risk or Platforms. `outbox` stays for every role (Support context, chargeback evidence).
+
+Direct reads use `needBoard(req.user, ...boards)` in `admin.js` (`/accounts/page`, `/risk/trades`, `/trades`, `/insights/payouts`,
+`/users/search`, `/users/stats`, `/users/:id/extra`, `/emails`, `/campaigns`, `/rewards`). Adding a board or a role: change `BOARDS`
+first, then the board's notes, and check every role.
+
 ## How to check
 - **Sign in as:** the admin session and the support session for role differences.
 - **Coverage:** open the board fresh, with its `#area` deep link, after refresh, and with Back. Dark and light; 1440 and 390.

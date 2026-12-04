@@ -205,6 +205,9 @@ function startBoard(root) {
     // Then: Alert or Hold Payouts for a live rule (saved with the rule switches, compliance.amlrules.act)
     change: (el) => { const k = el.dataset.aml; if (!k) return false; F.put('compliance.amlrules', Object.assign({}, ARON, { act: Object.assign({}, ACT, { [k]: el.value }) })).then(done(el.value === 'hold' ? 'New alerts from this rule hold the trader\'s payouts' : 'New alerts from this rule only alert')).catch((e) => toast(e.message)); return false; },
     drawer: () => null };
+  // Transaction monitoring (AML alerts and their rules) is Risk's work: the server sends its data to Risk and admins only
+  // (server/boroles.js), so other roles see a note in its place, never an empty list that looks like a clean check
+  if (!F.can('risk')) { APP.areas = APP.areas.filter((x) => x.id !== 'aml'); const note = (t) => () => `<div class="ph"><div><h1>${t}</h1></div></div><div class="card m0"><div class="empty"><b>Only Admins and Risk</b><p class="hint">Transaction monitoring is handled by Risk. Ask a Risk teammate about a trader's alerts.</p></div></div>`; APP.views.aml = note('Transaction Monitoring'); APP.views.amlrules = note('Monitoring Rules'); const st0 = APP.stats; APP.stats = () => st0().filter((x) => x[0] !== 'Monitoring Alerts'); }
   // ===== shared admin kit (part B: shell, render, events) =====
   const AREAS = APP.areas;
   const areaOf = (v) => AREAS.find((x) => x.tabs && x.tabs.some((t) => t[0] === v)) || AREAS.find((x) => x.tabs);
