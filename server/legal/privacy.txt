@@ -10,6 +10,7 @@ This policy covers our website, your dashboard, checkout, emails, support chat a
 **Information you give us**
 - **Account details:** name, email address, password (stored only as a secure hash), country of residence, phone number and your preferences
 - **Sign-in with Google:** if you choose Continue with Google, Google shares your name, email address, profile picture and a Google account identifier with us. We do not get your Google password or access to your Gmail, Drive or contacts
+- **Discord (optional):** if you link your Discord account, your Discord user ID and username, the roles we give you, your alert and Share My Wins choices, and the messages in support tickets you open or write in on our Discord server
 - **Identity verification:** before your first payout, our verification provider collects your ID document, a selfie or short video, and your address, and checks them. This can involve biometric information (a scan of your facial features) to match your selfie to your ID and to confirm you are a live person. See "Identity verification and biometrics" below
 - **Tax information:** the details on your W-9 or W-8BEN form, which can include your taxpayer identification number, such as a Social Security number
 - **Payout details:** the payout method you choose and what it needs, such as your account with our payout provider or a crypto wallet address
@@ -33,7 +34,7 @@ This policy covers our website, your dashboard, checkout, emails, support chat a
 We use personal information to:
 - **Run your account and provide the service:** create your account, sign you in, deliver your evaluations and accounts, connect them to your trading platform, apply the rules, show your results, and send receipts and service messages
 - **Pay you:** review payout requests, verify your identity, collect tax forms, send payouts and keep payout records
-- **Prevent fraud and abuse:** detect shared accounts, multiple identities, payment fraud, copy trading between different people, hedging and other conduct our Terms prohibit, and protect your account
+- **Prevent fraud and abuse:** detect shared accounts, multiple identities, payment fraud, copy trading between different people, hedging and other conduct our Terms prohibit, and protect your account, including spotting people who impersonate our staff and banned users who rejoin our Discord server
 - **Meet legal obligations:** keep financial and tax records, file tax forms such as 1099-NEC where required, screen against sanctions lists, respond to lawful requests, and handle disputes and chargebacks
 - **Support you:** answer messages and chats and fix problems
 - **Improve FundedSky:** understand how people use the site and dashboard, measure our marketing and fix bugs
@@ -61,10 +62,11 @@ We share it only as needed with:
   - Support chat: Crisp
   - Product analytics: PostHog
   - Sign-in: Google, if you choose Continue with Google
+  - Community: Discord, if you link your Discord account (to give you roles, send the alerts you chose, and post your wins only if you turn on Share My Wins)
   - Internal alerts: Slack, for notices to our team about orders, payouts and risk
 - **Trading platforms and data providers** such as Tradovate, NinjaTrader, TradingView and Rithmic, which need your name, email and country to set up your trading login and may have to report data use to exchanges
 - **The person who referred you**, who can see that you signed up and, for affiliates, that you placed a paid order and its value, but not your contact details or trading activity
-- **Public pages you choose:** if you share a certificate or take part in a public competition leaderboard, the name and results shown there are public
+- **Public pages you choose:** if you share a certificate or take part in a public competition leaderboard, the name and results shown there are public. Turning on Share My Wins on Discord makes your name and wins visible to our Discord members
 - **Professional advisers** such as lawyers, accountants and auditors, under confidentiality
 - **Authorities and others when required:** to comply with law, a court order or a lawful request from a government or regulator, to enforce our Terms, or to protect the rights, safety and property of you, us or others
 - **A buyer or successor** if we are involved in a merger, acquisition, financing or sale of all or part of our business, under the same protections as this policy
@@ -80,6 +82,10 @@ We keep personal information only as long as we need it for the purposes above:
 - **Tax forms:** 7 years after the tax year they relate to
 - **Support messages and chats:** 3 years after the conversation ends
 - **Marketing preferences:** until you unsubscribe, then only a record that you opted out
+- **Discord link:** until you unlink it or ask us to delete your data
+- **Discord ticket transcripts:** 1 year after the ticket closes
+- **Discord scam-protection flags:** names are removed 90 days after a flag is resolved
+- **Banned accounts:** if your account is closed for breaking our Terms, we keep a one-way scrambled fingerprint of each Discord account you linked for 2 years after the ban, only to recognize it if it rejoins our server
 - **Device and usage logs:** up to 2 years, unless needed longer for a security or fraud investigation
 
 When we no longer need information, we delete or anonymize it. We may keep information longer if the law requires it or if it is needed for an ongoing dispute or investigation.
