@@ -61,7 +61,7 @@ app.use((req, res, next) => { if (HSTS) res.setHeader('Strict-Transport-Security
 const CSRF_FREE = /^\/api\/(hooks|stripe|intercom\/fin)\/|^\/unsubscribe\/?$|^\/discord\/interactions\/?$/;
 const PROD = () => process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
 function ownHosts() {
-  const set = new Set(); const add = (b) => { b = String(b || '').trim().toLowerCase().replace(/^\.+|\/.*$/g, ''); if (!b) return; set.add(b); for (const p of ['www', 'app', 'checkout', 'admin']) set.add(p + '.' + b); };
+  const set = new Set(); const add = (b) => { b = String(b || '').trim().toLowerCase().replace(/^\.+|\/.*$/g, ''); if (!b) return; set.add(b); for (const p of ['www', 'app', 'checkout', 'admin', 'trade']) set.add(p + '.' + b); };
   add('fundedsky.com'); add(process.env.BASE_DOMAIN);
   try { if (process.env.PUBLIC_URL) set.add(new URL(process.env.PUBLIC_URL).hostname.toLowerCase()); } catch (e) { /* a bad PUBLIC_URL adds nothing */ }
   return set;
@@ -111,7 +111,7 @@ app.post('/api/hooks/rise', hooks.raw('rise'), (req, res) => flows.riseHook(req,
 app.post('/discord/interactions', hooks.ipLimit, hooks.raw('discord', '64kb'), (req, res) => require('./discord').interactions(req, res).catch((e) => { console.error('Discord interaction', e.message); if (!res.headersSent) res.status(500).end(); }));
 // Request timings for System Health: last 24 hours in hourly buckets, kept in memory
 const REQSTAT = global.FS_REQSTAT = { hours: {}, routes: {} };
-app.use((req, res, next) => { if (!req.path.startsWith('/api')) return next(); const t0 = process.hrtime.bigint(); res.on('finish', () => { const ms = Number(process.hrtime.bigint() - t0) / 1e6; const hk = new Date().toISOString().slice(0, 13); const hb = REQSTAT.hours[hk] = REQSTAT.hours[hk] || { n: 0, fail: 0, ms: [] }; hb.n++; if (res.statusCode >= 500) hb.fail++; if (hb.ms.length < 2000) hb.ms.push(ms);
+app.use((req, res, next) => { if (!req.path.startsWith('/api') || req.path === '/api/trade/stream') return next(); const t0 = process.hrtime.bigint(); res.on('finish', () => { const ms = Number(process.hrtime.bigint() - t0) / 1e6; const hk = new Date().toISOString().slice(0, 13); const hb = REQSTAT.hours[hk] = REQSTAT.hours[hk] || { n: 0, fail: 0, ms: [] }; hb.n++; if (res.statusCode >= 500) hb.fail++; if (hb.ms.length < 2000) hb.ms.push(ms);
   const rk = req.path.replace(/\/[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*/g, '/:id').split('/').slice(0, 4).join('/'); if (res.statusCode >= 400) { const r2 = REQSTAT.routes[rk] = REQSTAT.routes[rk] || {}; r2[hk] = (r2[hk] || 0) + 1; }
   const keys = Object.keys(REQSTAT.hours).sort(); while (keys.length > 25) delete REQSTAT.hours[keys.shift()]; }); next(); });
 // The back office API answers only on admin.<base> (server/hosts.js adminApiOnly), before anything reads the body or the session
@@ -580,6 +580,8 @@ T.post('/affiliate/apply', needFlag('affiliates', 'The affiliate program is not 
 // Marketing board (server/mk_track.js): the tracking beacon and /api/admin/mk. Here, because the trader router below signs in
 // every /api path and the /api/admin router answers every /api/admin path.
 require('./mk_track').mount(app, { h, limit });
+// FundedSky Trade (trade.<base>): markets, prices, the live stream and the Practice account's orders (server/trade/api.js)
+require('./trade/api').mount(app, { h, limit });
 // Web analytics (server/wa_track.js): the cookieless beacon /api/wa/e, the 404 hook and /api/admin/wa. Here for the same reason.
 require('./wa_track').mount(app, { h });
 // Intercom Messenger Security: a short-lived JWT naming the signed-in user (server/intercom.js). Behind needUser; never cached.
@@ -822,6 +824,7 @@ app.get('/faq', (req, res) => res.redirect(301, require('./helpcenter').HOME));
 app.get('/attributions', (req, res) => { res.setHeader('Vary', 'Cookie'); res.send(PO.page({ req, chat: true, title: 'Credits', note: 'Freely licensed work that FundedSky uses, with the credit each licence asks for.',
   body: '<h2>IP Geolocation</h2><p>The country, region and city in our own anonymous site statistics come from <a href="https://db-ip.com">IP Geolocation by DB-IP</a> (the IP to City Lite database), licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. The address is looked up on our own server and is never stored.</p>'
     + '<h2>Country Flags</h2><p>Flags are drawn with art from <a href="https://github.com/jdecked/twemoji">Twemoji</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, through the Twemoji Country Flags font (MIT).</p>'
+    + '<h2>Charts</h2><p>Charts on FundedSky Trade are drawn with <a href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™</a> (TradingView Lightweight Charts™ Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/">https://www.tradingview.com/</a>), licensed under the <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> (<a href="/static/lwc-LICENSE.txt">licence text</a>).</p>'
     + '<h2>Photos</h2><p>Photos in the blog come from <a href="https://unsplash.com">Unsplash</a> under the Unsplash License. Each photo is credited with its article.</p>' })); });
 // Public competition leaderboard (Back Office > Competitions > Leaderboard > Settings switches it on and off)
 app.get('/leaderboard', async (req, res, next) => {
@@ -847,7 +850,8 @@ app.get('/sitemap.xml', safe(async (req, res) => { const b = siteOf(req); const 
   res.type('application/xml').set('Cache-Control', 'public, max-age=300').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + SITE_PAGES().filter((p) => !off.includes(p)).map((p) => `<url><loc>${b}${p === '/' ? '/' : p}</loc></url>`).join('') + blog.map((x) => `<url><loc>${bx(b + x.path)}</loc><lastmod>${new Date(x.mod).toISOString().slice(0, 10)}</lastmod></url>`).join('') + '</urlset>\n'); }));
 // browsers and some link previews ask for /favicon.ico even when the page names an icon
 app.get('/favicon.ico', (req, res) => res.set('Cache-Control', 'public, max-age=86400').type('image/x-icon').sendFile(require('path').join(__dirname, '..', 'web', 'runtime', 'favicon.ico')));
-app.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(`User-agent: *\nDisallow: /app\nDisallow: /admin\nDisallow: /api/\nSitemap: ${siteOf(req)}/sitemap.xml\n`));
+// trade.<base> is an application screen with live prices: nothing on it is for search engines (its page also says noindex)
+app.get('/robots.txt', (req, res) => { res.type('text/plain').set('Cache-Control', 'public, max-age=3600'); const H = require('./hosts'); const b = H.BASE(); if (b && H.kindOf(String(req.hostname || '').toLowerCase(), b) === 'trade') return res.send('User-agent: *\nDisallow: /\n'); res.send(`User-agent: *\nDisallow: /app\nDisallow: /admin\nDisallow: /trade\nDisallow: /api/\nSitemap: ${siteOf(req)}/sitemap.xml\n`); });
 app.get('/logout', safe(async (req, res) => { if (req.get('sec-fetch-site') === 'cross-site') return res.redirect('/login'); await auth.logout(req, res); const n = String(req.query.next || '/login'); res.redirect(/^\/(?![\/\\])/.test(n) && !/[\u0000-\u001f\\]/.test(n) ? n : '/login'); }));
 app.get('/forgot-password', (req, res) => themed('forgot.html')(req, res));
 app.get('/reset-password', (req, res) => themed('reset-password.html')(req, res));
@@ -856,6 +860,13 @@ app.get('/finish-signup', (req, res) => (req.user ? res.redirect('/app') : theme
 app.get('/reset', needPage(false), (req, res, next) => themed('reset.html')(req, res, next));
 app.get('/app/packs', safe(async (req, res, next) => { if (!(await require('./packs').enabled())) return res.redirect('/app'); next(); }));
 app.get(['/app', '/app/*'], needPage(false), page('app.html'));
+// FundedSky Trade: open to everyone (signed out it is read only); /trade/<MARKET-ID> opens that market. Its own stricter CSP:
+// scripts and styles from this site (plus Google Fonts), and connect-src 'self' for the API and the live stream (server-sent events).
+const TRADE_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+// While the platform is off (production until TRADE_ON=1, server/trade/feed.js enabled) it shows a Coming Soon page instead.
+app.get(['/trade', '/trade/:m'], (req, res, next) => { if (req.params.m && !require('./trade/instruments').ID_RE.test(req.params.m)) return next(); res.setHeader('Content-Security-Policy', TRADE_CSP); res.setHeader('X-Frame-Options', 'DENY'); res.setHeader('Cache-Control', 'private, no-cache');
+  if (!require('./trade/feed').enabled()) { const H = require('./hosts'); const b = H.BASE(); const u = (kind, p) => (b ? H.urlFor(kind, p, b) : p); return res.type('html').send(distHtml('trade-soon.html').replace('__HOME__', u('root', '/')).replace('__APP__', u('app', '/')).replace('__CHECKOUT__', u('checkout', '/'))); }
+  sendDist(res, 'trade.html'); });
 app.get(['/admin', '/admin/*'], needPage(true), (req, res) => { const dc = /^Admin([A-Za-z]+?)(?:Light)?\.dc\.html$/.exec((req.params[0] || '').split('/')[0]); if (dc) return res.redirect('/admin/' + dc[1].toLowerCase()); const b = ((req.params[0] || 'home').split('/')[0] || 'home').replace(/[^a-z]/g, ''); const f = path.join(DIST, 'admin', b + '.html'); if (fs.existsSync(f)) return res.sendFile(f); res.redirect('/admin/home'); });
 app.use((req, res) => (req.path.startsWith('/api/') || req.path === '/api' ? res.status(404).json({ error: 'Not found' }) : res.status(404).set('X-Robots-Tag', 'noindex').sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found')))); // unknown API routes answer in JSON, like every other API error
 // Last stop for anything a page or middleware threw: a short answer with no stack trace, and a line in the log and in System Health for real faults
@@ -900,6 +911,7 @@ db.job(() => migrate()).then(() => db.job(async () => {
   setTimeout(() => require('./mock').run().catch((e) => console.error('[mock]', e)), 8000);
   // Audit log indexes are built in the background once the server is up (migrate.js auditIndexes)
   setTimeout(() => require('./migrate').auditIndexes().catch((e) => console.error('[audit indexes]', e && e.message)), 15000);
+  require('./trade/api').start().catch((e) => console.error('[trade] start', e.message));
   sim.start(); require('./riskscan').start(); require('./automations').start(); require('./helpcenter').start(); try { require('./mk_track').start(); } catch (e) { console.error('[mk] start', e.message); } try { require('./wa_track').start(); } catch (e) { console.error('[wa] start', e.message); }
   // Sessions and one-time links saved before tokens were hashed are hashed in place. Not at once: during a deploy the old server
   // still answers for a short time and looks sessions up by the raw token. Until then this server accepts both (auth.loadUser).
@@ -913,7 +925,7 @@ db.job(() => migrate()).then(() => db.job(async () => {
     if (SHUTDOWN.on) { console.error('Second ' + sig + ': exiting now'); process.exit(1); }
     SHUTDOWN.on = true; console.log(sig + ': shutting down'); const until = Date.now() + ms;
     const closed = new Promise((ok) => server.close(ok)); server.closeIdleConnections();
-    sim.stop(); require('./riskscan').stop(); require('./helpcenter').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
+    require('./trade/api').stop(); sim.stop(); require('./riskscan').stop(); require('./helpcenter').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
     const left = () => new Promise((ok) => setTimeout(ok, Math.max(0, until - Date.now())));
     await Promise.race([Promise.all([closed, auto, mk, wa]), left()]);
     server.closeAllConnections();

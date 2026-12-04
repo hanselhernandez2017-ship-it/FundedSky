@@ -65,7 +65,7 @@ function sync(){var l=t==='light';lp.classList.toggle('light',l);root.dataset.th
 sync();
 b.addEventListener('click',function(){t=t==='light'?'dark':'light';sync();try{localStorage.setItem('fs_theme',t)}catch(e){}if(window.fsCookie)fsCookie('fs_theme',t)});
 /* on the local copy (fundedsky.localhost) the links stay on the local hosts and port */
-var h=location.hostname,base=h.replace(/^(app|checkout|admin|www)\\./,'');
+var h=location.hostname,base=h.replace(/^(app|checkout|admin|trade|www)\\./,'');
 if(/(^|\\.)localhost$/.test(base)){var pt=location.port?':'+location.port:'';document.querySelectorAll('a[href^="https://fundedsky.com"],a[href^="https://app.fundedsky.com"]').forEach(function(a){a.setAttribute('href',a.getAttribute('href').replace(/^https:\\/\\/(app\\.)?fundedsky\\.com/,function(m,p){return location.protocol+'//'+(p||'')+base+pt}))})}
 /* the address that was not found: text only, never markup, cut at 80 characters */
 var p=location.host+location.pathname;if(p.length>80)p=p.slice(0,79)+'\\u2026';

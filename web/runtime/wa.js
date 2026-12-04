@@ -68,7 +68,7 @@
     if (typeof name !== 'string' || !/^[a-z][a-z0-9_]{1,39}$/.test(name)) return;
     send({ n: name, u: addr(), p: props && typeof props === 'object' ? props : undefined });
   };
-  var base = L.hostname.replace(/^(www|app|checkout|admin)\./, '');
+  var base = L.hostname.replace(/^(www|app|checkout|admin|trade)\./, '');
   function ours(h) { h = String(h || '').toLowerCase(); return h === base || h.slice(-(base.length + 1)) === '.' + base; }
   var p0 = function () { return L.pathname.replace(/\/+$/, '') || '/'; };
   var signupSeen = false;

@@ -13,6 +13,7 @@ Node.js + Express + Postgres. Entry is `server/index.js`. The schema is in `serv
 | Prices, notifications, audit log | `server/core.js` (`priceCart`, `notify`, `audit`) |
 | Payments, Stripe, receipts, refunds | `server/payments.js` |
 | Trading rules engine, simulated feed | `server/rules.js`, `ruletable.js`, `sim.js` |
+| FundedSky Trade (trade.<base>): Hyperliquid price feed, simulated perps engine, its API and stream | `server/trade/` (brief: `docs/areas/trade.md`) |
 | Third-party keys and calls (Sumsub, Rise, Track1099, Crisp, etc.) | `server/integrations.js`, configured in Back Office › Settings › Integrations |
 | KYC (Sumsub): webhook, copying verified details (`kycSync`), document photos (`kycDocs`, `kycImage`) | `server/flows.js` |
 | Emails: `mail.sendT(key, to, vars)`, templates | `server/mail.js`, templates in `server/emaildefs.json` (one line JSON; edit by load + dump with `ensure_ascii=False`) |

@@ -10,7 +10,7 @@
     async loadCatalog() { if (!FS.catalog) FS.catalog = await DC.api('/api/catalog'); return FS.catalog; },
     async me() { try { return (await DC.api('/api/me')).user; } catch (e) { return null; } },
     // where to go after signing in: a path on this site, or a full address on one of its own subdomains (checkout., admin.); null otherwise
-    safeNext(n) { if (!n || /[\u0000-\u001f\\]/.test(n)) return null; if (/^\/(?![\/\\])/.test(n)) return n; try { const u = new URL(n); const b = location.hostname.replace(/^(app|checkout|admin|www)\./, ''); if (u.protocol === location.protocol && (u.hostname === b || u.hostname.endsWith('.' + b))) return u.href; } catch (e) { /* not an address */ } return null; },
+    safeNext(n) { if (!n || /[\u0000-\u001f\\]/.test(n)) return null; if (/^\/(?![\/\\])/.test(n)) return n; try { const u = new URL(n); const b = location.hostname.replace(/^(app|checkout|admin|trade|www)\./, ''); if (u.protocol === location.protocol && (u.hostname === b || u.hostname.endsWith('.' + b))) return u.href; } catch (e) { /* not an address */ } return null; },
     next() { return FS.safeNext(DC.qs('next')) || '/app'; }
   };
   window.FSX = FS;

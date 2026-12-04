@@ -9,7 +9,7 @@
   var read = function () { var m = document.cookie.match(new RegExp('(?:^|; )' + K + '=([^;]*)')); return m && /^a[01]$/.test(m[1]) ? m[1] : ''; };
   var write = function (v) {
     try {
-      var h = location.hostname, b = h.replace(/^(app|checkout|admin|www)\./, ''), d = b.indexOf('.') > 0 && !/(\.railway\.app)$/.test(b) && !/^[\d.]+$/.test(b) ? '; Domain=.' + b : '';
+      var h = location.hostname, b = h.replace(/^(app|checkout|admin|trade|www)\./, ''), d = b.indexOf('.') > 0 && !/(\.railway\.app)$/.test(b) && !/^[\d.]+$/.test(b) ? '; Domain=.' + b : '';
       if (d) document.cookie = K + '=; Path=/; Max-Age=0';
       document.cookie = K + '=' + v + '; Path=/; Max-Age=' + AGE + '; SameSite=Lax' + d + (location.protocol === 'https:' ? '; Secure' : '');
     } catch (e) { /* cookies off */ }
