@@ -23,8 +23,39 @@ const decWith = (k, s) => { const b = Buffer.from(s.slice(4), 'base64'); const d
 const dec = (s) => { if (!s || !String(s).startsWith('enc:')) return s; try { return decWith(KEY, s); } catch (e) { if (OLDKEY) { try { return decWith(OLDKEY, s); } catch (e2) { /* neither key */ } } return ''; } };
 
 // Discord channel and role maps: [key, label]. Keys are what server/discord.js asks for (ch_payouts, role_funded).
-const DC_CHANNELS = [['announcements', 'Announcements'], ['payouts', 'Wins and Payouts'], ['rules_updates', 'Rule Updates'], ['deals', 'Deals'], ['competitions', 'Competitions'], ['funded_news', 'Funded News (funded traders only)'], ['status', 'Status'], ['mod_log', 'Mod Log'], ['support', 'Support (tickets open as private threads here)'], ['rules', 'Rules (the I Agree to the Rules button)']];
-const DC_ROLES = [['member', 'Member'], ['evaluation', 'Evaluation'], ['funded', 'Funded Trader'], ['moderator', 'Moderator (pinged on new tickets)']];
+const DC_CHANNELS = [['announcements', 'Announcements'], ['payouts', 'Wins and Payouts'], ['rules_updates', 'Rule Updates'], ['deals', 'Deals'], ['competitions', 'Competitions'], ['funded_news', 'Funded News (funded traders only)'], ['status', 'Status'], ['mod_log', 'Mod Log'], ['support', 'Support (tickets open as private threads here)'], ['rules', 'Rules (the I Agree to the Rules button)'],
+  ['calendar', 'Economic Calendar (weekday list and news warnings)'], ['market', 'Market Bells (open, close and holiday notices)'], ['recap', 'Weekly Recap (Fridays)'], ['blog_tips', 'Blog and Daily Tip'], ['giveaways', 'Giveaways'], ['live', 'Live Trading Room (a Stage channel)'], ['welcome', 'Welcome']];
+const DC_ROLES_FIXED = [['member', 'Member'], ['evaluation', 'Evaluation'], ['funded', 'Funded Trader'], ['moderator', 'Moderator (pinged on new tickets)'],
+  ['paid1', 'Paid Out (first payout)'], ['paid5', 'Paid 5×'], ['paid10', 'Paid 10×'], ['champion', 'Competition Champion'], ['veteran', 'Veteran (first order 6 or more months ago)'], ['live_ping', 'Live Ping (opt-in, pinged before live sessions)']];
+// Size roles: one per account size in the catalog (role_size_<dollars>, e.g. role_size_50000), every plan and every size, on sale or
+// not, so a trader still holding a size that was taken off sale keeps a role. Also every role_size_<n> that has a role ID saved, even
+// once its size is gone from the catalog, so role sync (dc-roles) can still take that role off traders. Built from the default catalog
+// at start-up and from the saved catalog and settings each time the settings are read (load), so a new size gets its field without a
+// deploy. DC_ROLES is changed in place: discord.js reads it.
+const sizeOk = (n) => Number.isInteger(n) && n > 0 && n <= 10000000;
+const catSizes = (cat) => { const s = new Set(); for (const p of (cat && cat.plans) || []) for (const z of (p && p.sizes) || []) { const n = Number(z && z.size); if (sizeOk(n)) s.add(n); } return s; };
+// The sizes with a role ID saved in the Discord settings (role_size_<n> with a value)
+const savedSizes = (config) => new Set(Object.keys(config || {}).map((k) => /^role_size_(\d{1,8})$/.exec(k)).filter((m) => m && String(config[m[0]] || '').trim()).map((m) => Number(m[1])).filter(sizeOk));
+// [key, label] for each size: the catalog's, then saved ones no longer in it (labelled so the owner can see why it is still there)
+const dcSizeRoles = (cat, config) => { const inCat = catSizes(cat); const all = new Set([...inCat, ...savedSizes(config)]);
+  return [...all].sort((a, b) => a - b).map((n) => ['size_' + n, '$' + n / 1000 + 'K Account (size role' + (inCat.has(n) ? '' : ', no longer in the catalog') + ')']); };
+let dcCat = require('./catalog').DEFAULT_CATALOG; let dcConf = {};
+const DC_ROLES = DC_ROLES_FIXED.concat(dcSizeRoles(dcCat, dcConf));
+// The size-role keys role sync manages (size_<n>: catalog sizes plus saved ones), as of the last settings read
+const dcSizeKeys = () => DC_ROLES.filter(([k]) => /^size_\d+$/.test(k)).map(([k]) => k);
+function dcFields() {
+  return [['botToken', 'Bot Token (Bot > Reset Token)', 'secret', '', null, { sec: 'Developer Portal' }], ['appId', 'Application ID (General Information)', 'text', ''], ['publicKey', 'Public Key (General Information)', 'text', ''], ['clientId', 'OAuth Client ID (OAuth2)', 'text', ''], ['clientSecret', 'OAuth Client Secret (OAuth2)', 'secret'], ['guildId', 'Server ID (right-click the server > Copy Server ID)', 'text', ''],
+    ...DC_CHANNELS.map(([k, l], i) => ['ch_' + k, l, 'text', '', null, Object.assign({ pick: 'channel' }, i ? {} : { sec: 'Channels' })]),
+    ...DC_ROLES.map(([k, l], i) => ['role_' + k, l, 'text', '', null, Object.assign({ pick: 'role' }, i ? {} : { sec: 'Roles' })]),
+    ['webhookUrl', 'Channel Webhook URL (old setup, used only when no bot token is saved)', 'secret', '', null, { sec: 'Fallback' }]];
+}
+// The size roles of the saved catalog and the saved Discord settings (either may be left out: the last one seen is kept). DC_ROLES and
+// the Discord fields are rebuilt only when the list of sizes changed.
+function dcSizesFrom(cat, config) {
+  if (cat && Array.isArray(cat.plans) && cat.plans.length) dcCat = cat; if (config) dcConf = config;
+  const next = DC_ROLES_FIXED.concat(dcSizeRoles(dcCat, dcConf)); if (next.length === DC_ROLES.length && next.every((x, i) => x[0] === DC_ROLES[i][0])) return false;
+  DC_ROLES.splice(0, DC_ROLES.length, ...next); PROVIDERS.discord.fields = dcFields(); return true;
+}
 // Field types: text (shown), secret (write-only, masked), select
 const PROVIDERS = {
   tailoredpay: { name: 'TailoredPay', cat: 'Payments', role: 'Backup card processor', desc: 'Optional. Offered to the buyer when Stripe declines a card. Becomes the main processor only if Stripe is not connected.', docs: 'https://www.tailoredpay.com',
@@ -58,10 +89,7 @@ const PROVIDERS = {
   // fill it from the server's own channel or role list). Channel and role IDs are picked here, never written into the code.
   // The old Channel Webhook URL still works on its own: payout posts go there (plain text, never naming anyone) when no bot is set up.
   discord: { name: 'Discord', cat: 'Community', role: 'Community server bot', desc: 'Posts payouts, newly funded traders, announcements, rule changes, deals, competitions and status to your Discord server, gives traders their Evaluation and Funded Trader roles, and runs the ticket and rules buttons.', docs: 'https://discord.com/developers/applications', main: 'botToken',
-    fields: [['botToken', 'Bot Token (Bot > Reset Token)', 'secret', '', null, { sec: 'Developer Portal' }], ['appId', 'Application ID (General Information)', 'text', ''], ['publicKey', 'Public Key (General Information)', 'text', ''], ['clientId', 'OAuth Client ID (OAuth2)', 'text', ''], ['clientSecret', 'OAuth Client Secret (OAuth2)', 'secret'], ['guildId', 'Server ID (right-click the server > Copy Server ID)', 'text', ''],
-      ...DC_CHANNELS.map(([k, l], i) => ['ch_' + k, l, 'text', '', null, Object.assign({ pick: 'channel' }, i ? {} : { sec: 'Channels' })]),
-      ...DC_ROLES.map(([k, l], i) => ['role_' + k, l, 'text', '', null, Object.assign({ pick: 'role' }, i ? {} : { sec: 'Roles' })]),
-      ['webhookUrl', 'Channel Webhook URL (old setup, used only when no bot token is saved)', 'secret', '', null, { sec: 'Fallback' }]] },
+    fields: dcFields() },
   // Ad platforms (server/mk_send.js sends sales and sign-ups, server/mk_spend.js reads daily spend). Only people who accepted
   // analytics cookies and came from that platform are sent, as hashed email and phone.
   meta_capi: { name: 'Meta Conversions API', cat: 'Advertising', role: 'Sales to Facebook and Instagram ads', desc: 'Sends purchases and sign-ups (hashed email and phone, consented visitors only) to Meta, and reads daily ad spend for the Marketing board.', docs: 'https://developers.facebook.com/docs/marketing-api/conversions-api/get-started',
@@ -78,6 +106,9 @@ let cache = null, at = 0;
 async function load() {
   if (cache && Date.now() - at < 10000) return cache;
   const rows = await db.all('SELECT * FROM integrations');
+  // Discord size roles follow the saved catalog (a catalog that cannot be read keeps the last list)
+  let cat = null; try { cat = await require('./core').catalog(); } catch (e) { /* keeps the catalog sizes it had */ }
+  try { dcSizesFrom(cat, (rows.find((r) => r.id === 'discord') || { config: {} }).config || {}); } catch (e) { console.error('[integrations] discord size roles', e.message); }
   const o = {}; rows.forEach((r) => { o[r.id] = r; }); cache = o; at = Date.now(); return o;
 }
 const bust = () => { cache = null; };
@@ -310,4 +341,4 @@ async function alert(kind, text, data) {
 // Plain text to the old Discord channel webhook (the fallback server/discord.js uses when no bot token is saved). No mentions ever.
 async function announce(text) { try { const d = await cfg('discord'); if (d && d.webhookUrl) return fetch(d.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }), signal: T(8000) }).then((r) => r.ok, () => false); } catch (e) { /* ignore */ } return false; }
 
-module.exports = { DC_CHANNELS, DC_ROLES, slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };
+module.exports = { DC_CHANNELS, DC_ROLES, dcSizeRoles, dcSizesFrom, dcSizeKeys, slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };

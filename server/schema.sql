@@ -656,3 +656,106 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS discord_roles JSONB;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS discord_left_at TIMESTAMPTZ;
 -- one FundedSky account per Discord account
 CREATE UNIQUE INDEX IF NOT EXISTS users_discord_id ON users(discord_id) WHERE discord_id IS NOT NULL;
+
+-- Discord bot phase 2 (server/discord.js and its plugins server/dc_*.js). Every table is written by one plugin; personal data in
+-- them goes when a trader's data is deleted (discord.forget, each plugin's forget hook). Discord ids are TEXT (snowflakes).
+-- Foreign keys to users never block a hard delete (demo purge): entries go with the user, every other link is set to NULL.
+-- Giveaways (dc_giveaway): started by an admin; the prize is a free evaluation of $50K or less; at most 3 winners. The limits
+-- across giveaways (2 live at once, 6 codes a month) are checked in code. The draw (crypto.randomInt) records the number of entries
+-- and a SHA-256 of the entry list here and in the audit log; drawn once (auto_sent dc:gw:draw:<id>).
+CREATE TABLE IF NOT EXISTS discord_giveaways (
+  id SERIAL PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  prize_kind TEXT NOT NULL DEFAULT 'free_eval' CHECK (prize_kind = 'free_eval'),
+  prize_plan TEXT NOT NULL,
+  prize_size INTEGER NOT NULL CHECK (prize_size > 0 AND prize_size <= 50000),
+  winners INTEGER NOT NULL DEFAULT 1 CHECK (winners BETWEEN 1 AND 3),
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','live','drawn','cancelled')),
+  channel_id TEXT,
+  message_id TEXT,                               -- the post with the Enter button
+  starts_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ends_at TIMESTAMPTZ NOT NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  drawn_at TIMESTAMPTZ,
+  drawn_by INTEGER REFERENCES users(id) ON DELETE SET NULL,         -- NULL: drawn by the clock when it ended
+  entry_count INTEGER,
+  entries_sha256 TEXT,
+  cancelled_at TIMESTAMPTZ,
+  cancelled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  meta JSONB NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS discord_giveaways_status ON discord_giveaways(status, ends_at);
+-- One entry per FundedSky account. place, coupon_code and dm_at are set for winners (coupon bound to the account, 30 days).
+CREATE TABLE IF NOT EXISTS discord_giveaway_entries (
+  giveaway_id INTEGER NOT NULL REFERENCES discord_giveaways(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  entered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  place INTEGER,
+  coupon_code TEXT REFERENCES coupons(code) ON DELETE SET NULL,
+  dm_at TIMESTAMPTZ,
+  PRIMARY KEY (giveaway_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS discord_giveaway_entries_user ON discord_giveaway_entries(user_id);
+-- Tickets (discord.js writes the row when the thread opens; dc_live closes it and saves the transcript). transcript: up to 2,000
+-- messages [{ id, at, author: { id, name, bot }, content, files: [file names] }] (attachments as names only). Kept 1 year after
+-- closing (purge in dc_live), and deleted with the trader's personal data.
+CREATE TABLE IF NOT EXISTS discord_tickets (
+  thread_id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  discord_id TEXT NOT NULL,                      -- who opened it
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,          -- their linked FundedSky account when it opened, if any
+  name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at TIMESTAMPTZ,
+  closed_by TEXT,                                -- Discord id of whoever closed it
+  transcript JSONB,
+  msg_count INTEGER NOT NULL DEFAULT 0,
+  truncated BOOLEAN NOT NULL DEFAULT FALSE       -- more than 2,000 messages: the first 2,000 were kept
+);
+CREATE INDEX IF NOT EXISTS discord_tickets_user ON discord_tickets(user_id);
+CREATE INDEX IF NOT EXISTS discord_tickets_discord ON discord_tickets(discord_id);
+CREATE INDEX IF NOT EXISTS discord_tickets_closed ON discord_tickets(closed_at) WHERE closed_at IS NOT NULL;
+-- Scam protection flags for the Mod Log (dc_safety): impersonation of a staff name, a banned trader's Discord account, and so on.
+-- dkey is discord.idKey(discord id), a keyed hash that survives a data deletion (discord_id and username are blanked then), so a
+-- banned trader's Discord account can still be recognised. One flag per kind and account; a repeat updates seen_at.
+CREATE TABLE IF NOT EXISTS discord_flags (
+  id SERIAL PRIMARY KEY,
+  kind TEXT NOT NULL,                            -- impersonation | banned
+  dkey TEXT NOT NULL,
+  discord_id TEXT,
+  username TEXT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  detail JSONB NOT NULL DEFAULT '{}',            -- e.g. the staff name it looks like
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','dismissed','actioned')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  posted_at TIMESTAMPTZ,                         -- when it went to the Mod Log
+  resolved_at TIMESTAMPTZ,
+  resolved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS discord_flags_one ON discord_flags(kind, dkey);
+CREATE INDEX IF NOT EXISTS discord_flags_open ON discord_flags(status, created_at);
+-- Live sessions (dc_live): Discord scheduled events in the Live Trading Room Stage channel, created from the back office.
+-- Reminders 24 hours and 15 minutes before are claimed with auto_sent keys that include starts_at, so a moved session is reminded again.
+CREATE TABLE IF NOT EXISTS live_sessions (
+  id SERIAL PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  host TEXT NOT NULL DEFAULT '',
+  starts_at TIMESTAMPTZ NOT NULL,
+  ends_at TIMESTAMPTZ,
+  channel_id TEXT,
+  event_id TEXT,                                 -- Discord scheduled event id
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','live','done','cancelled')),
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  cancelled_at TIMESTAMPTZ,
+  meta JSONB NOT NULL DEFAULT '{}'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS live_sessions_event ON live_sessions(event_id) WHERE event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS live_sessions_starts ON live_sessions(status, starts_at);

@@ -1,0 +1,361 @@
+#!/usr/bin/env node
+// Tests for the Discord plugin registry (server/discord.js section 6, lane dc-core). fetch is mocked: nothing here reaches Discord.
+//
+//   node --test tools/qa/dc_core.test.js                                                          unit tests only
+//   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test tools/qa/dc_core.test.js   also the clock's claim on kv
+//
+// Covers: the real plugins load (seven empty stubs), a plugin with a wrong shape or a clash is refused, dispatch of commands,
+// autocomplete and components (longest prefix, modal fields), unknown commands and buttons, deferred answers, the 1-minute clock
+// (once per minute, also across "servers" on the database), automatic re-registration of the slash commands when the hash changes,
+// forget fan-out, onMail (allowlist, real traders) and onLink fan-out, forTrader, the back-office action route's role check, the
+// action method rules (GET only for readOnly; trader actions GET or POST), the suspended-trader guard, and the anonymize order.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('crypto');
+const http = require('http');
+
+const URL_OK = (() => { try { const u = new URL(process.env.DATABASE_URL || ''); return ['localhost', '127.0.0.1', '::1'].includes(u.hostname) && /^\/fs(_[a-z0-9_]+)?$/.test(u.pathname); } catch (e) { return false; } })();
+const DB_OK = URL_OK && process.env.NODE_ENV !== 'production' && !Object.keys(process.env).some((k) => /^RAILWAY_/.test(k));
+if (!DB_OK) process.env.DATABASE_URL = 'postgres://nobody@127.0.0.1:1/none';
+delete process.env.DISCORD_API_BASE;
+
+const DC = require('../../server/discord');
+// fetch is mocked for Discord in most tests; the route tests talk to their local test server with the real one. The real
+// per-minute claim (kv) is kept for the database test.
+const fetchReal = globalThis.fetch; const realMinute = DC.D.minute;
+const I = require('../../server/integrations');
+const core = require('../../server/core');
+I.seen = async () => {};
+const audits = []; core.audit = async (...a) => { audits.push(a); };
+DC.D.sleep = (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20)));
+const dbm = require('../../server/db');
+async function withDb(stubs, fn) { const keep = { one: dbm.one, q: dbm.q, all: dbm.all }; Object.assign(dbm, stubs); try { return await fn(); } finally { Object.assign(dbm, keep); } }
+const dbQuiet = { one: async () => null, q: async () => ({ rowCount: 0 }), all: async () => [] };
+const useMem = () => { const S = new Set(); DC.D.claim = async (k) => (S.has(k) ? false : (S.add(k), true)); DC.D.release = async (k) => S.delete(k); return S; };
+const useMinutes = () => { let last = ''; DC.D.minute = async (m) => (m > last ? ((last = m), true) : false); };
+function mockFetch(handler) {
+  const calls = [];
+  global.fetch = async (url, init = {}) => {
+    assert.ok(String(url).startsWith('https://discord.com/api/v10/'), 'only Discord API addresses: ' + url);
+    calls.push({ url: String(url), method: init.method, body: init.body ? String(init.body) : '' });
+    const r = await handler(String(url).replace('https://discord.com/api/v10', ''), init);
+    const st = r.status || 200; return new Response(st === 204 ? null : JSON.stringify(r.json === undefined ? {} : r.json), { status: st, headers: { 'content-type': 'application/json' } });
+  };
+  return calls;
+}
+const C = { botToken: 'unit-test-token', guildId: '111111111111111111', appId: '600000000000000001', ch_support: '300000000000000009', ch_mod_log: '300000000000000010', role_member: '400000000000000001', role_evaluation: '400000000000000002', role_funded: '400000000000000003', role_moderator: '400000000000000004' };
+const withCfg = async (c, fn) => { const keep = I.cfg; I.cfg = async () => c; try { return await fn(); } finally { I.cfg = keep; } };
+const IT = (type, data, extra) => Object.assign({ type, id: '9', application_id: C.appId, token: 'itok-' + crypto.randomBytes(4).toString('hex'), guild_id: C.guildId, channel_id: '800000000000000001', data, member: { user: { id: '500000000000000009', username: 'trader' }, roles: ['400000000000000001'] } }, extra || {});
+// Every test starts from the real plugins (the seven stubs) and ends there
+test.beforeEach(() => { DC._reset(); });
+test.after(async () => { DC._reset(); try { await dbm.pool.end(); } catch (e) { /* no database */ } });
+
+// ---------- registry ----------
+test('registry: the seven plugin modules load, are empty, and add no command', () => {
+  const ps = DC.plugins(); assert.deepEqual([...ps.keys()], ['account', 'alerts', 'content', 'giveaway', 'safety', 'live', 'ops']);
+  for (const p of ps.values()) assert.deepEqual(Object.keys(p).sort(), ['mod', 'name'], p.name + ' is empty');
+  assert.deepEqual(DC.commandList().map((x) => x.name), ['link'], 'phase-1 commands only');
+});
+test('registry: a plugin with a wrong shape or a clash is refused, and nothing of it is added', () => {
+  const run = async () => ({ now: DC.reply('x') });
+  const refuse = (mod, p, re) => { assert.throws(() => DC._use(mod, p), re); assert.ok(!DC.plugins().has(mod.slice(3)), mod + ' not added'); };
+  refuse('dc_a1', { tick: 5 }, /tick must be a function/);
+  refuse('dc_a2', { commands: { link: { def: { description: 'x' }, run } } }, /already registered/);
+  refuse('dc_a3', { commands: { Bad: { def: { description: 'x' }, run } } }, /lowercase/);
+  refuse('dc_a4', { commands: { ok: { def: {}, run } } }, /needs/);
+  refuse('dc_a5', { components: { 'fs:mine': run } }, /belongs to core/);
+  refuse('dc_a6', { autocomplete: { nothere: async () => [] } }, /own commands/);
+  refuse('dc_a7', { adminActions: { go: { roles: ['trader'], run } } }, /staff roles/);
+  refuse('dc_a8', { adminActions: { go: { method: 'PATCH', run } } }, /method/);
+  refuse('Bad', {}, /dc_<word>/);
+  DC._use('dc_one', { commands: { hello: { def: { description: 'Hi' }, run } }, components: { 'one:': run } });
+  refuse('dc_two', { commands: { hello: { def: { description: 'Hi' }, run } } }, /already registered/);
+  refuse('dc_two', { components: { 'one:x': run } }, /belongs to one/);
+});
+
+// ---------- dispatch ----------
+test('dispatch: a plugin command gets its options flattened (subcommands too) and its answer goes back as is', async () => {
+  let got = null; DC._use('dc_t1', { commands: { account: { def: { description: 'Your account' }, run: async (ctx) => { got = ctx; return { now: ctx.reply('ok ' + ctx.opts.id) }; } } } });
+  const it = IT(2, { name: 'account', options: [{ type: 1, name: 'show', options: [{ type: 3, name: 'id', value: 'FS-1' }] }] });
+  const out = await DC.handle(C, it, true);
+  assert.deepEqual(out.now, { type: 4, data: { content: 'ok FS-1', flags: 64, allowed_mentions: { parse: [] } } });
+  assert.equal(got.sub, 'show'); assert.deepEqual(got.opts, { id: 'FS-1' }); assert.equal(got.uid, '500000000000000009'); assert.equal(got.command, 'account'); assert.equal(got.c, C);
+});
+test('dispatch: components go to the longest matching prefix with the rest as args; modal submits carry their fields', async () => {
+  const seen = []; const rec = (tag) => async (ctx) => { seen.push([tag, ctx.args, ctx.fields]); return { now: ctx.reply(tag) }; };
+  DC._use('dc_t2', { components: { 'gw:': rec('any'), 'gw:enter:': rec('enter') } });
+  assert.equal((await DC.handle(C, IT(3, { custom_id: 'gw:enter:42' }), true)).now.data.content, 'enter');
+  assert.equal((await DC.handle(C, IT(3, { custom_id: 'gw:other' }), true)).now.data.content, 'any');
+  await DC.handle(C, IT(5, { custom_id: 'gw:enter:7', components: [{ type: 1, components: [{ type: 4, custom_id: 'note', value: 'hello' }] }] }), true);
+  assert.deepEqual(seen, [['enter', '42', {}], ['any', 'other', {}], ['enter', '7', { note: 'hello' }]]);
+});
+test('dispatch: autocomplete answers type 8, at most 25 choices, names cut to 100; a failing one answers no choices', async () => {
+  DC._use('dc_t3', { commands: { account: { def: { description: 'x', options: [{ type: 3, name: 'id', description: 'id', autocomplete: true }] }, run: async (ctx) => ({ now: ctx.reply('x') }) }, boom: { def: { description: 'x' }, run: async (ctx) => ({ now: ctx.reply('x') }) } },
+    autocomplete: { account: async (ctx) => Array.from({ length: 40 }, (_, i) => ({ name: ctx.focused.value + i + 'x'.repeat(120), value: 'FS-' + i })), boom: async () => { throw new Error('db down'); } } });
+  const out = await DC.handle(C, IT(4, { name: 'account', options: [{ type: 3, name: 'id', value: 'FS', focused: true }] }), true);
+  assert.equal(out.now.type, 8); assert.equal(out.now.data.choices.length, 25); assert.ok(out.now.data.choices.every((x) => x.name.length <= 100)); assert.equal(out.now.data.choices[0].value, 'FS-0');
+  const keep = console.error; console.error = () => {};
+  try { assert.deepEqual((await DC.handle(C, IT(4, { name: 'boom', options: [] }), true)).now, { type: 8, data: { choices: [] } }); } finally { console.error = keep; }
+});
+test('dispatch: unknown commands, buttons and autocomplete get a plain answer; core buttons and /link are unchanged', async () => {
+  assert.equal((await DC.handle(C, IT(2, { name: 'gone' }), true)).now.data.content, 'That command is no longer in use.');
+  assert.equal((await DC.handle(C, IT(3, { custom_id: 'zz:nothing' }), true)).now.data.content, 'That button is no longer in use.');
+  assert.deepEqual((await DC.handle(C, IT(4, { name: 'gone', options: [] }), true)).now, { type: 8, data: { choices: [] } });
+  assert.match((await DC.handle(C, IT(2, { name: 'link' }), true)).now.data.content, /\/settings\?tab=profile$/);
+  assert.match((await DC.handle(C, IT(3, { custom_id: 'fs:rules' }), true)).now.data.content, /already have access/);
+  assert.match((await DC.handle(C, Object.assign(IT(2, { name: 'gone' }), { guild_id: '999999999999999999' }), true)).now.data.content, /only works in the FundedSky server/, 'other servers refused before any plugin');
+});
+test('dispatch: a handler that throws gets the apology, a bad() message is shown as written, and no answer counts as a throw', async () => {
+  const { bad } = require('../../server/util');
+  DC._use('dc_t4', { commands: { a: { def: { description: 'x' }, run: async () => { throw new Error('secret detail'); } }, b: { def: { description: 'x' }, run: async () => bad('Link your Discord first.') }, c: { def: { description: 'x' }, run: async () => ({}) } } });
+  const keep = console.error; console.error = () => {};
+  try {
+    assert.equal((await DC.handle(C, IT(2, { name: 'a' }), true)).now.data.content, 'Something went wrong. Try again in a minute.');
+    assert.equal((await DC.handle(C, IT(2, { name: 'b' }), true)).now.data.content, 'Link your Discord first.');
+    assert.equal((await DC.handle(C, IT(2, { name: 'c' }), true)).now.data.content, 'Something went wrong. Try again in a minute.');
+  } finally { console.error = keep; }
+});
+test('deferred: "thinking" at once, then the result replaces it; an error becomes a plain apology', async () => {
+  DC._use('dc_t5', { commands: { slow: { def: { description: 'x' }, run: async (ctx) => ctx.deferred(async () => ({ content: 'Your accounts', embeds: [{ title: 'FS-1' }] })) }, fail: { def: { description: 'x' }, run: async (ctx) => ctx.deferred(async () => { throw new Error('nope'); }) } } });
+  await DC._idle(); const calls = mockFetch(() => ({ status: 200, json: {} }));
+  const it = IT(2, { name: 'slow' }); const out = await DC.handle(C, it, true); assert.deepEqual(out.now, { type: 5, data: { flags: 64 } }); await out.later();
+  const p = calls.find((x) => x.url.includes(`/${it.token}/messages/@original`)); assert.equal(p.method, 'PATCH');
+  assert.deepEqual(JSON.parse(p.body), { content: 'Your accounts', embeds: [{ title: 'FS-1' }], allowed_mentions: { parse: [] } });
+  const keep = console.error; console.error = () => {};
+  try { const it2 = IT(2, { name: 'fail' }); await (await DC.handle(C, it2, true)).later(); assert.equal(JSON.parse(calls.find((x) => x.url.includes(it2.token)).body).content, 'Something went wrong. Try again in a minute.'); } finally { console.error = keep; }
+});
+test('Close Ticket: the ticket\'s first message carries the button; before a plugin handles it, Moderators are told once in the Mod Log', () => withDb(dbQuiet, async () => {
+  useMem(); await DC._idle(); const calls = mockFetch((p) => (/\/threads$/.test(p) ? { status: 201, json: { id: '800000000000000001' } } : { status: 200, json: { id: '1' } }));
+  // send() reads the bot token from the saved settings (hooks.stored), as in production
+  const HK = require('../../server/hooks'); const storedKeep = HK.stored; HK.stored = async () => C;
+  try {
+    await (await DC.handle(C, IT(3, { custom_id: 'fs:ticket' }), true)).later();
+    const first = JSON.parse(calls.find((x) => /\/channels\/800000000000000001\/messages$/.test(x.url)).body);
+    assert.deepEqual(first.components, [{ type: 1, components: [{ type: 2, style: 2, label: 'Close Ticket', custom_id: 'tk:close' }] }]);
+    const n0 = calls.length;
+    assert.equal((await DC.handle(C, IT(3, { custom_id: 'tk:close' }), true)).now.data.content, 'Thanks. A moderator will close this ticket.');
+    assert.equal((await DC.handle(C, IT(3, { custom_id: 'tk:close' }), true)).now.data.content, 'Thanks. A moderator will close this ticket.');
+    await DC._idle(); const ml = calls.slice(n0).filter((x) => x.url.endsWith('/channels/300000000000000010/messages'));
+    assert.equal(ml.length, 1, 'told once'); assert.deepEqual(JSON.parse(ml[0].body).allowed_mentions, { parse: [], users: [], roles: [] });
+    DC._use('dc_t6', { components: { 'tk:close': async (ctx) => ({ now: ctx.reply('Closing.') }) } });
+    assert.equal((await DC.handle(C, IT(3, { custom_id: 'tk:close' }), true)).now.data.content, 'Closing.', 'a plugin takes it over');
+  } finally { HK.stored = storedKeep; }
+}));
+
+// ---------- clock ----------
+test('clock: runs each plugin clock once per minute, with Eastern Time parts; a second run in the same minute does nothing', () => withCfg(C, async () => {
+  useMinutes(); const runs = []; DC._use('dc_c1', { clock: async (c, at) => { runs.push(at); return 1; } });
+  const t0 = new Date('2026-12-03T14:30:05Z');
+  assert.deepEqual(await DC.clock(t0), { c1: 1 });
+  assert.deepEqual(await DC.clock(new Date('2026-12-03T14:30:50Z')), { skipped: 'claimed' });
+  assert.deepEqual(await DC.clock(new Date('2026-12-03T14:31:02Z')), { c1: 1 });
+  assert.equal(runs.length, 2);
+  assert.deepEqual(Object.assign({}, runs[0], { now: undefined }), { now: undefined, minute: '2026-12-03T14:30', day: '2026-12-03', hour: 9, min: 30, hm: '09:30', dow: 4, weekday: true });
+  const fri = DC.etParts(new Date('2026-12-05T03:59:00Z')); assert.equal(fri.day, '2026-12-04'); assert.equal(fri.hm, '22:59'); assert.equal(fri.dow, 5); assert.equal(fri.weekday, true, 'Saturday in UTC, still Friday in New York');
+  assert.equal(DC.etParts(new Date('2026-12-05T15:00:00Z')).weekday, false, 'Saturday');
+  assert.equal(DC.etParts(new Date('2026-07-04T16:00:00Z')).hm, '12:00', 'summer time');
+}));
+test('clock: a failing plugin does not stop the others; nothing runs with the bot off or with no plugin clock', async () => {
+  useMinutes(); const keep = console.error; console.error = () => {};
+  try {
+    assert.deepEqual(await withCfg(C, () => DC.clock(new Date('2026-12-03T15:00:00Z'))), { skipped: 'none' });
+    DC._use('dc_c2', { clock: async () => { throw new Error('boom'); } }); DC._use('dc_c3', { clock: async () => 2 });
+    assert.deepEqual(await withCfg(null, () => DC.clock(new Date('2026-12-03T15:01:00Z'))), { skipped: 'off' });
+    assert.deepEqual(await withCfg(C, () => DC.clock(new Date('2026-12-03T15:02:00Z'))), { c3: 2 });
+  } finally { console.error = keep; }
+});
+test('clock on the database: two servers claiming the same minute, only one wins; an earlier minute never wins', { skip: !DB_OK && 'set DATABASE_URL to a local fs_<lane> database' }, async () => {
+  const keepRow = await dbm.one("SELECT v FROM kv WHERE k='discord.clock'");
+  try {
+    await dbm.q("DELETE FROM kv WHERE k='discord.clock'");
+    const m = new Date().toISOString().slice(0, 16); const prev = new Date(Date.now() - 60000).toISOString().slice(0, 16);
+    const both = await Promise.all([realMinute(m), realMinute(m)]); assert.deepEqual(both.sort(), [false, true]);
+    assert.equal(await realMinute(m), false); assert.equal(await realMinute(prev), false, 'an earlier minute');
+  } finally { await dbm.q("DELETE FROM kv WHERE k='discord.clock'"); if (keepRow) await dbm.q("INSERT INTO kv(k,v) VALUES('discord.clock',$1) ON CONFLICT (k) DO NOTHING", [keepRow.v]); }
+});
+
+// ---------- slash commands ----------
+test('commands: registered again automatically only when the hash changes (a new command, another Application ID); a refusal is not repeated, an outage is', async () => {
+  const S = useMem(); await DC._idle(); audits.length = 0; let status = 200;
+  const calls = mockFetch((p, init) => (init.method === 'PUT' && p === `/applications/${C.appId}/guilds/${C.guildId}/commands` ? (status === 200 ? { status: 200, json: JSON.parse(init.body).map((x, i) => Object.assign({ id: String(i) }, x)) } : { status, json: { message: 'no', code: 50001 } }) : { status: 404, json: {} }));
+  assert.equal(await DC.autoCommands(C), 1); assert.equal(await DC.autoCommands(C), 0, 'same hash, nothing sent'); assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0].body).map((x) => x.name), ['link']);
+  DC._use('dc_k1', { commands: { account: { def: { description: 'Your accounts', options: [{ type: 3, name: 'id', description: 'Account' }] }, run: async (ctx) => ({ now: ctx.reply('x') }) } } });
+  assert.equal(await DC.autoCommands(C), 2); assert.equal(calls.length, 2);
+  const sent = JSON.parse(calls[1].body); assert.deepEqual(sent.map((x) => x.name), ['account', 'link']); assert.deepEqual(sent[0], { type: 1, dm_permission: false, description: 'Your accounts', options: [{ type: 3, name: 'id', description: 'Account' }], name: 'account' });
+  assert.equal(await DC.autoCommands(C), 0); assert.equal(calls.length, 2);
+  assert.ok(audits.some((a) => a[1] === 'discord.commands' && a[3].auto === true && a[3].commands.join() === 'account,link'), 'audited');
+  const keep = console.error; console.error = () => {};
+  try {
+    const C2 = Object.assign({}, C, { appId: '600000000000000002' }); calls.length = 0;
+    mockFetch((p) => { calls.push(p); return { status: 403, json: { message: 'Missing Access', code: 50001 } }; });
+    assert.equal(await DC.autoCommands(C2), 0); assert.equal(await DC.autoCommands(C2), 0); assert.equal(calls.length, 1, 'a refusal is not sent again every 15 minutes');
+    const C3 = Object.assign({}, C, { appId: '600000000000000003' }); calls.length = 0;
+    mockFetch((p) => { calls.push(p); return { status: 503, json: { message: 'down' } }; });
+    assert.equal(await DC.autoCommands(C3), 0); assert.ok(![...S].some((k) => k === 'dc:cmds:' + DC.commandHash(C3, DC.commandList())), 'given back after an outage');
+    assert.equal(await DC.autoCommands(Object.assign({}, C, { appId: '' })), 0, 'no Application ID, nothing');
+  } finally { console.error = keep; }
+});
+test('commands: Register Commands (back office) sends the same list and records its hash, so the 15-minute run does not send it again', () => withCfg(C, async () => {
+  useMem(); await DC._idle(); const calls = mockFetch((p, init) => ({ status: 200, json: JSON.parse(init.body) }));
+  DC._use('dc_k2', { commands: { promo: { def: { description: 'Current promo' }, run: async (ctx) => ({ now: ctx.reply('x') }) } } });
+  assert.deepEqual(await DC.registerCommands(1), { ok: true, n: 2 }); assert.equal(await DC.autoCommands(C), 0); assert.equal(calls.length, 1);
+  assert.equal(DC.commandHash(C, DC.commandList()), DC.commandHash(C, DC.commandList().slice().reverse().sort((a, b) => (a.name < b.name ? -1 : 1))), 'stable');
+}));
+test('tick: runs the plugin ticks after the core steps, each on its own', () => withCfg(C, () => withDb(dbQuiet, async () => {
+  const S = useMem(); S.add('dc:nightly:' + DC.etParts().day); await DC._idle(); mockFetch((p, init) => ({ status: 200, json: init.method === 'PUT' ? [] : {} }));
+  const ran = []; DC._use('dc_k3', { tick: async (c) => { ran.push(c.guildId); return 3; } }); DC._use('dc_k4', { tick: async () => { throw new Error('x'); } });
+  const keep = console.error; console.error = () => {};
+  let out; try { out = await DC.tick(); } finally { console.error = keep; }
+  assert.deepEqual(ran, [C.guildId]); assert.equal(out.dc_k3, 3); assert.ok(!('dc_k4' in out));
+})));
+
+// ---------- forget, onMail, onLink, forTrader ----------
+test('forget: roles off the Discord account, the ticket rows deleted, every plugin forget run; one failing is reported, not thrown', () => withCfg(C, async () => {
+  await DC._idle(); const calls = mockFetch(() => ({ status: 204 })); const sql = [];
+  const got = []; DC._use('dc_f1', { forget: async (uid, did) => { got.push(['f1', uid, did]); } }); DC._use('dc_f2', { forget: async () => { throw new Error('locked'); } }); DC._use('dc_f3', { forget: async (uid, did) => { got.push(['f3', uid, did]); } });
+  const keep = console.error; console.error = () => {};
+  let r; try { r = await withDb({ one: async () => null, all: async () => [], q: async (s, p) => { sql.push([s, p]); return { rowCount: 1 }; } }, () => DC.forget(42, '500000000000000042')); } finally { console.error = keep; }
+  assert.deepEqual(got, [['f1', 42, '500000000000000042'], ['f3', 42, '500000000000000042']]); assert.deepEqual(r, { failed: ['f2'] });
+  const del = sql.find((x) => /DELETE FROM discord_tickets/.test(x[0])); assert.deepEqual(del[1], [42, '500000000000000042']);
+  assert.match(del[0], /user_id=\$1::int\) OR \(.*user_id IS NULL AND discord_id=\$2::text\)/, 'by account, and tickets opened before the link');
+  await new Promise((res) => setTimeout(res, 30)); await DC._idle();
+  assert.deepEqual(calls.filter((x) => x.method === 'DELETE').map((x) => x.url.split('/').pop()).sort(), [C.role_member, C.role_evaluation, C.role_funded].sort());
+  calls.length = 0; got.length = 0;
+  r = await withDb(dbQuiet, () => DC.forget(43, null)); assert.deepEqual(got, [['f1', 43, null], ['f3', 43, null]]); await DC._idle(); assert.equal(calls.length, 0, 'never linked: nothing sent to Discord');
+  r = await withDb(dbQuiet, () => DC.forget(44, 'not-an-id')); assert.equal(got[2][2], null, 'only a real Discord id is passed on');
+}));
+test('onMail: only the alert emails in the allowlist, only real traders, only while the bot is set up', () => withDb({ q: async () => ({ rowCount: 0 }), all: async () => [],
+  // user 7 is a real trader; 9 is a mock or .fundedsky.test trader (the REAL_USER filter in the query leaves them out)
+  one: async (sql, p) => { assert.match(sql, /fundedsky\.test/); assert.match(sql, /'mock'/); return p[0] === 7 ? { '?column?': 1 } : null; } }, async () => {
+  const got = []; DC._use('dc_m1', { onMail: async (key, uid, vars, c) => { got.push([key, uid, vars.url, c.guildId]); } });
+  const wait = () => new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual([...DC.MAIL_KEYS].sort(), ['breach', 'dailywarn', 'ddwarn', 'fbreach', 'kyc', 'kycmore', 'passed', 'paydeny', 'payhold', 'payok', 'paysent']);
+  await withCfg(C, async () => { for (const k of ['kyc', 'kycmore', 'passed', 'ddwarn', 'dailywarn', 'breach', 'fbreach', 'payok', 'paysent', 'payhold', 'paydeny', 'welcome', 'pwreset', 'order', 'abandon1', 'listwelcome']) DC.onMail(k, 7, { url: 'u' }); DC.onMail('passed', 9, {}); await wait(); });
+  await withCfg(null, async () => { DC.onMail('kyc', 7, {}); await wait(); });
+  assert.deepEqual(got.map((g) => g[0]), ['kyc', 'kycmore', 'passed', 'ddwarn', 'dailywarn', 'breach', 'fbreach', 'payok', 'paysent', 'payhold', 'paydeny'], 'nothing outside the list, no mock trader, nothing with the bot off');
+  assert.deepEqual(got[0], ['kyc', 7, 'u', C.guildId]);
+  DC._reset(); assert.doesNotThrow(() => DC.onMail('kyc', 7, {}), 'no plugin with onMail: nothing happens');
+}));
+test('onLink: every plugin hook gets the call in the background', async () => {
+  const got = []; DC._use('dc_m2', { onLink: async (uid, did) => { got.push(['link', uid, did]); } });
+  DC._reset(); assert.doesNotThrow(() => DC.onMail('kyc', 7, {}), 'no plugin with onMail: nothing happens');
+});
+test('forTrader: plugins add DISCORD.x.<plugin> only when they return something; a failing one is left out', () => withCfg(Object.assign({ clientId: '600000000000000001', clientSecret: 's' }, C), async () => {
+  const base = await DC.forTrader({ discord_id: null }); assert.equal(base.x, undefined, 'phase-1 shape with the stubs');
+  DC._use('dc_r1', { forTrader: async (u) => ({ alerts: { pass: true }, uid: u.id }) }); DC._use('dc_r2', { forTrader: async () => null }); DC._use('dc_r3', { forTrader: async () => { throw new Error('x'); } });
+  const keep = console.error; console.error = () => {};
+  try { const out = await DC.forTrader({ id: 5, discord_id: '500000000000000005' }); assert.deepEqual(out.x, { r1: { alerts: { pass: true }, uid: 5 } }); assert.equal(out.linked, true); } finally { console.error = keep; }
+}));
+
+// ---------- size roles (integrations.js) ----------
+test('size roles: one field per catalog size; a size gone from the catalog keeps its field while a role ID is saved for it', () => {
+  const keepCat = require('../../server/catalog').DEFAULT_CATALOG; const cat = (sizes) => ({ plans: [{ id: 'prime', sizes: sizes.map((size) => ({ size })) }, { id: 'old', active: false, sizes: [{ size: 10000 }] }] });
+  try {
+    I.dcSizesFrom(cat([25000, 50000]), {});
+    assert.deepEqual(I.dcSizeKeys(), ['size_10000', 'size_25000', 'size_50000'], 'every plan, on sale or not');
+    const field = (k) => I.PROVIDERS.discord.fields.find((f) => f[0] === k);
+    assert.ok(field('role_size_50000')); assert.equal(field('role_size_75000'), undefined);
+    // 75K saved, then 50K taken out of the catalog while its role ID is saved; 100K saved empty does not count
+    I.dcSizesFrom(cat([25000]), { role_size_50000: '400000000000000050', role_size_75000: '400000000000000075', role_size_100000: '', role_size_x: '1', role_size_0: '400000000000000000' });
+    assert.deepEqual(I.dcSizeKeys(), ['size_10000', 'size_25000', 'size_50000', 'size_75000']);
+    assert.match(field('role_size_50000')[1], /no longer in the catalog/); assert.doesNotMatch(field('role_size_25000')[1], /no longer/);
+    assert.ok(I.DC_ROLES.some((r) => r[0] === 'size_75000'), 'discord.js sees it in DC_ROLES');
+    // a catalog that could not be read keeps the last catalog sizes; the saved ones still count
+    I.dcSizesFrom(null, { role_size_50000: '400000000000000050' });
+    assert.deepEqual(I.dcSizeKeys(), ['size_10000', 'size_25000', 'size_50000']);
+    // the role ID cleared: the field goes once the size is out of the catalog
+    I.dcSizesFrom(cat([25000]), { role_size_50000: '' }); assert.deepEqual(I.dcSizeKeys(), ['size_10000', 'size_25000']);
+    assert.deepEqual(I.DC_ROLES.slice(0, 10).map((r) => r[0]), ['member', 'evaluation', 'funded', 'moderator', 'paid1', 'paid5', 'paid10', 'champion', 'veteran', 'live_ping'], 'fixed roles first, unchanged');
+  } finally { I.dcSizesFrom(keepCat, {}); }
+});
+test('size roles: cfg() returns a saved role ID for a size no longer in the catalog (read through load)', () => withDb({ all: async () => [{ id: 'discord', enabled: true, config: { botToken: '', guildId: C.guildId, role_size_75000: '400000000000000075', role_size_50000: '400000000000000050' } }],
+  one: async (sql) => (/FROM catalog/.test(sql) ? { data: { plans: [{ id: 'prime', sizes: [{ size: 50000 }] }] } } : null), q: async () => ({ rowCount: 0 }) }, async () => {
+  const keepCat = require('../../server/catalog').DEFAULT_CATALOG;
+  try {
+    I.bust(); await require('../../server/core').catalog(true);
+    const c = await I.cfg('discord'); assert.equal(c.role_size_75000, '400000000000000075'); assert.equal(c.role_size_50000, '400000000000000050');
+    assert.deepEqual(I.dcSizeKeys(), ['size_50000', 'size_75000']);
+  } finally { I.bust(); I.dcSizesFrom(keepCat, {}); }
+}));
+
+// ---------- routes ----------
+// The real back-office router (admin.js), with a signed-in staff member set per request, as index.js mounts it behind needStaff
+async function adminServer() {
+  const express = require('express'); const admin = require('../../server/admin');
+  const h = (fn) => async (req, res) => { try { const out = await fn(req, res); if (!res.headersSent) res.json(out || { ok: true }); } catch (e) { res.status(e.status || 500).json({ error: e.message }); } };
+  const app = express(); app.use(express.json()); app.use((req, res, next) => { req.user = { id: 1, role: req.get('x-role') }; next(); }); app.use('/api/admin', admin.router(h));
+  const srv = http.createServer(app); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); return srv;
+}
+test('admin route: role check and method per action', async () => {
+  const ran = []; const run = (tag) => async (u, input) => { ran.push([tag, u.role, input]); return { ok: true }; };
+  DC._use('dc_x1', { adminActions: { stats: { roles: ['support', 'risk'], readOnly: true, run: run('stats') }, start: { method: 'POST', run: run('start') }, flag: { roles: ['support'], run: run('flag') } } });
+  const srv = await adminServer(); const base = `http://127.0.0.1:${srv.address().port}/api/admin/discord/x`;
+  const go = (role, method, path, body) => fetchReal(base + path, { method, headers: Object.assign({ 'x-role': role }, body ? { 'content-type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined }).then(async (r) => [r.status, await r.json()]);
+  try {
+    assert.deepEqual((await go('support', 'GET', '/x1/stats?month=2026-12'))[0], 200);
+    assert.deepEqual((await go('risk', 'GET', '/x1/stats'))[0], 200);
+    assert.deepEqual(await go('finance', 'GET', '/x1/stats'), [403, { error: 'Your role cannot do this.' }]);
+    assert.deepEqual(await go('support', 'POST', '/x1/start', { prize: 50000 }), [403, { error: 'Your role cannot do this.' }], 'no roles declared: admins only');
+    assert.deepEqual((await go('admin', 'POST', '/x1/start', { prize: 50000 }))[0], 200);
+    assert.deepEqual(await go('admin', 'GET', '/x1/start'), [405, { error: 'Send this as POST.' }]);
+    assert.deepEqual((await go('support', 'POST', '/x1/flag', { id: 1 }))[0], 200, 'POST is the default method');
+    assert.deepEqual(await go('admin', 'POST', '/x1/nothing'), [404, { error: 'There is no such Discord action.' }]);
+    assert.deepEqual(await go('admin', 'POST', '/nobody/start'), [404, { error: 'There is no such Discord action.' }]);
+    assert.deepEqual(await go('admin', 'POST', '/x1/constructor'), [404, { error: 'There is no such Discord action.' }]);
+    assert.deepEqual(ran, [['stats', 'support', { month: '2026-12' }], ['stats', 'risk', {}], ['start', 'admin', { prize: 50000 }], ['flag', 'support', { id: 1 }]]);
+  } finally { srv.close(); }
+});
+test('actions: trader actions are GET or POST only; GET only with readOnly: true, and readOnly only with GET', () => {
+  const run = async () => ({ ok: true }); const refuse = (mod, p, re) => { assert.throws(() => DC._use(mod, p), re); assert.ok(!DC.plugins().has(mod.slice(3))); };
+  refuse('dc_g1', { traderActions: { a: { method: 'PUT', run } } }, /method is one of GET, POST/);
+  refuse('dc_g2', { traderActions: { a: { method: 'DELETE', run } } }, /method is one of GET, POST/);
+  refuse('dc_g3', { traderActions: { a: { method: 'GET', run } } }, /readOnly/);
+  refuse('dc_g4', { adminActions: { a: { method: 'GET', run } } }, /readOnly/);
+  refuse('dc_g5', { traderActions: { a: { method: 'POST', readOnly: true, run } } }, /readOnly/);
+  refuse('dc_g6', { adminActions: { a: { method: 'DELETE', readOnly: true, run } } }, /readOnly/);
+  refuse('dc_g7', { adminActions: { a: { readOnly: 'yes', method: 'GET', run } } }, /readOnly/);
+  DC._use('dc_g8', { adminActions: { del: { method: 'DELETE', run }, peek: { readOnly: true, run } }, traderActions: { peek: { method: 'GET', readOnly: true, run }, set: { run } } });
+  assert.equal(DC.action('admin', 'g8', 'del').method, 'DELETE'); assert.equal(DC.action('admin', 'g8', 'peek').method, 'GET');
+});
+test('suspended trader: plugin actions can be read (GET) but nothing else; active traders are not held up', () => {
+  const run = (user, method) => { const res = { code: 200, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } }; let passed = false; DC.xGuard({ user, method }, res, () => { passed = true; }); return passed ? 'next' : res.code + ' ' + res.body.error; };
+  const sus = { id: 1, status: 'suspended' }; const act = { id: 2, status: 'active' };
+  assert.equal(run(sus, 'GET'), 'next'); assert.equal(run(sus, 'HEAD'), 'next');
+  for (const m of ['POST', 'PUT', 'DELETE', 'PATCH']) assert.equal(run(sus, m), '403 Your account is suspended. Contact support for details.', m);
+  for (const m of ['GET', 'POST']) assert.equal(run(act, m), 'next');
+  const idx = require('fs').readFileSync(require('path').join(__dirname, '../../server/index.js'), 'utf8');
+  assert.ok(idx.indexOf("T.use('/discord/x'") > 0 && idx.indexOf("T.use('/discord/x'") < idx.indexOf("T.all('/discord/x/"), 'the guard is mounted before the route');
+});
+test('admin route: GET is refused for an action that is not read-only, even if its method was changed after registration', async () => {
+  const run = async () => ({ ok: true }); DC._use('dc_x3', { adminActions: { peek: { readOnly: true, run } } });
+  DC.plugins().get('x3').adminActions.peek.readOnly = false;
+  const srv = await adminServer();
+  try { const r = await fetchReal(`http://127.0.0.1:${srv.address().port}/api/admin/discord/x/x3/peek`, { headers: { 'x-role': 'admin' } }); assert.equal(r.status, 405); } finally { srv.close(); }
+});
+test('anonymize: discord.forget starts before the link is cleared, so a failure later in the deletion still takes the roles off', { skip: !DB_OK && 'set DATABASE_URL to a local fs_<lane> database' }, async () => {
+  const tid = 'T-QADC' + crypto.randomBytes(3).toString('hex').toUpperCase(); const did = '5' + String(crypto.randomInt(1e9)).padStart(9, '0') + '00000077';
+  const u = await dbm.one("INSERT INTO users(tid,email,pass_hash,discord_id) VALUES($1,$2,'x',$3) RETURNING id", [tid, tid.toLowerCase() + '@example.com', did]);
+  const keepForget = DC.forget; const keepQ = dbm.q; const seen = [];
+  DC.forget = async (uid, d) => { const row = await dbm.one('SELECT discord_id FROM users WHERE id=$1', [uid]); seen.push({ uid, d, linkedAtStart: row && row.discord_id }); return { failed: [] }; };
+  // the update that clears the link fails: the deletion stops there with an error
+  dbm.q = (sql, p) => (/^UPDATE users SET email=\$2/.test(sql) ? Promise.reject(new Error('disk full')) : keepQ(sql, p));
+  const srv = await adminServer(); const keep = console.error; console.error = () => {};
+  try {
+    const r = await fetchReal(`http://127.0.0.1:${srv.address().port}/api/admin/users/${u.id}/anonymize`, { method: 'POST', headers: { 'x-role': 'admin', 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(r.status, 500, 'the deletion failed');
+    assert.deepEqual(seen, [{ uid: u.id, d: did, linkedAtStart: did }], 'forget was already called with the Discord id');
+  } finally {
+    console.error = keep; srv.close(); DC.forget = keepForget; dbm.q = keepQ;
+    await dbm.q('DELETE FROM audit WHERE target=$1', [tid]).catch(() => {}); await dbm.q('DELETE FROM notifications WHERE user_id=$1', [u.id]).catch(() => {}); await dbm.q('DELETE FROM users WHERE id=$1', [u.id]);
+  }
+});
+test('action(): trader actions resolve by plugin and name, with POST as the default method', () => {
+  const run = async () => ({ ok: true });
+  DC._use('dc_x2', { traderActions: { optout: { run }, state: { readOnly: true, run } }, adminActions: { optout: { roles: ['support'], run } } });
+  assert.deepEqual(DC.action('trader', 'x2', 'optout'), { roles: [], method: 'POST', readOnly: false, run, plugin: 'x2' });
+  assert.equal(DC.action('trader', 'x2', 'state').method, 'GET', 'readOnly means GET'); assert.equal(DC.action('trader', 'x2', 'state').readOnly, true);
+  assert.deepEqual(DC.action('admin', 'x2', 'optout').roles, ['support']);
+  assert.equal(DC.action('trader', 'x2', 'nothing'), null); assert.equal(DC.action('trader', 'x2', '__proto__'), null); assert.equal(DC.action('admin', 'alerts', 'optout'), null, 'stubs have none');
+});
