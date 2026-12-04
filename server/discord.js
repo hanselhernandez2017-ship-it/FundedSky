@@ -8,9 +8,12 @@
 // 2. Link Discord (OAuth2, scopes identify and guilds.join) from the trader dashboard. The state is tied to the session (an HMAC
 //    of the session key, user, time and a nonce) and used once (auto_sent). Discord's access token is used for /users/@me and to
 //    add the trader to the server, then dropped: no Discord user token is ever stored.
-// 3. Role sync: Member for everyone linked, Evaluation with an open evaluation, Funded Trader with an open funded account
-//    (decide). Run on link, a few seconds after account changes (syncSoon), every 15 minutes for anyone whose roles no longer match
-//    what was last given (users.discord_roles), and once a night for everyone linked (force). Unlink takes them off.
+// 3. Role sync: Member for everyone linked, Evaluation with an open evaluation, Funded Trader with an open funded account, a size
+//    role for each size among the open accounts, Veteran (first paid order 6+ months ago), and with Share My Wins on, the highest
+//    payout milestone reached (Paid Out, Paid 5×, Paid 10×) and Competition Champion (decide; real traders only for these).
+//    Run on link, a few seconds after account changes (syncSoon), every 15 minutes for anyone whose roles no longer match what was
+//    last given (users.discord_roles), and once a night for everyone linked (force). Unlink, re-link and data deletion take every
+//    managed role off (dropRoles).
 // 4. Posts (plain embeds in #7CC4FF): payout paid, Just Funded, announcements, rule changes, campaigns with a promo, competitions
 //    (start, end, a daily leaderboard of real standings) and status updates. Each one is claimed once (automations.once, the
 //    auto_sent table) before it is sent and given back if Discord could not be reached, so a repeat (the immediate trigger and the
@@ -209,24 +212,63 @@ function checkState(state, sessKey, uid, now = Date.now()) {
 }
 
 // ---------- role sync ----------
-const MANAGED = ['member', 'evaluation', 'funded'];
-// The roles a linked trader should have. row: { status, ev (an open evaluation), fu (an open funded account) }
-// Competition practice accounts never count. A banned trader keeps nothing; a suspended one keeps Member only.
-function decide(row) {
-  if (!row || row.status === 'banned') return { member: false, evaluation: false, funded: false };
-  const ok = row.status === 'active';
-  return { member: true, evaluation: ok && !!row.ev, funded: ok && !!row.fu };
+// Every role key role sync gives or takes off: the fixed ones, then one size role per catalog size plus any size role still saved
+// after its size left the catalog (I.dcSizeKeys, as of the last settings read). Moderator and Live Ping are never touched here.
+const FIXED_ROLES = ['member', 'evaluation', 'funded', 'paid1', 'paid5', 'paid10', 'champion', 'veteran'];
+const MANAGED = () => FIXED_ROLES.concat(I.dcSizeKeys());
+// Payout milestones, highest first: only the highest one reached (among the roles picked in Settings) is given
+const PAID = [['paid10', 10], ['paid5', 5], ['paid1', 1]];
+// The roles a linked trader should have, for the keys that can be given (default: every managed key). row (ROLE_SQL):
+// { status, ev (an open evaluation), fu (an open funded account), real (not a mock or test trader), sizes (sizes of the open
+//   accounts), paid (paid payouts), champ (1st place in a competition), vet (first paid order 6 or more months ago),
+//   share (Share My Wins on Discord) }
+// Competition practice accounts never count. A banned trader keeps nothing; a suspended one keeps Member only. Size, milestone,
+// Champion and Veteran roles go to real traders only; milestones and Champion only while Share My Wins is on.
+function decide(row, keys = MANAGED()) {
+  const on = new Set();
+  if (row && row.status !== 'banned') {
+    on.add('member');
+    if (row.status === 'active') {
+      if (row.ev) on.add('evaluation'); if (row.fu) on.add('funded');
+      if (row.real) {
+        for (const n of row.sizes || []) on.add('size_' + Number(n));
+        if (row.vet) on.add('veteran');
+        if (row.share) { const t = PAID.find(([k, n]) => keys.includes(k) && Number(row.paid || 0) >= n); if (t) on.add(t[0]); if (row.champ) on.add('champion'); }
+      }
+    }
+  }
+  return Object.fromEntries(keys.map((k) => [k, on.has(k)]));
 }
-const ROLE_SQL = `SELECT u.id, u.tid, u.discord_id, u.status, u.discord_roles, u.discord_left_at,
+// One statement for everyone linked (the 15-minute run and the nightly check) or, with ' AND u.id=$1' added, for one trader: each
+// part is an indexed lookup on user_id inside the query, never a query per trader. Champion: pos 1 in the stored winners of any
+// competition (mock competitions, M-..., never count); it stays while the result stands.
+const ROLE_SQL = `SELECT u.id, u.tid, u.discord_id, u.status, u.discord_roles, u.discord_left_at, u.discord_share_wins share, (${REAL_USER}) "real",
   EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=u.id AND a.comp IS NULL AND a.kind='evaluation' AND a.phase IN ('active','review','passed')) ev,
-  EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=u.id AND a.comp IS NULL AND a.kind='funded' AND a.phase IN ('active','review')) fu
+  EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=u.id AND a.comp IS NULL AND a.kind='funded' AND a.phase IN ('active','review')) fu,
+  ARRAY(SELECT DISTINCT a.size FROM accounts a WHERE a.user_id=u.id AND a.comp IS NULL AND ((a.kind='evaluation' AND a.phase IN ('active','review','passed')) OR (a.kind='funded' AND a.phase IN ('active','review'))) ORDER BY a.size) sizes,
+  (SELECT count(*) FROM payouts p WHERE p.user_id=u.id AND p.status='paid')::int paid,
+  u.id::text IN (SELECT w->>'uid' FROM kv, jsonb_each(CASE WHEN jsonb_typeof(kv.v)='object' THEN kv.v ELSE '{}'::jsonb END) e(cid, list), jsonb_array_elements(CASE WHEN jsonb_typeof(e.list)='array' THEN e.list ELSE '[]'::jsonb END) w
+    WHERE kv.k='store.competitions.winners' AND e.cid NOT LIKE 'M-%' AND w->>'pos'='1') champ,
+  COALESCE((SELECT min(o.paid_at) FROM orders o WHERE o.user_id=u.id AND o.status='paid' AND o.total > 0) <= now() - interval '6 months', false) vet
   FROM users u WHERE u.discord_id IS NOT NULL`;
-const keysOf = (want) => MANAGED.filter((k) => want[k]);
+// The sizes in the catalog (every plan, on sale or not), or null when it cannot be read (then every size role can be given)
+async function catSizes() {
+  try { const s = new Set(); for (const p of (await require('./core').catalog()).plans || []) for (const z of (p && p.sizes) || []) s.add(Number(z && z.size)); return s.size ? s : null; } catch (e) { return null; }
+}
+// The keys to work with under these settings. manage: every managed key with a role picked (given or taken off). give: those that
+// can be given; a size role whose size left the catalog is only taken off. An unset role key is in neither.
+function roleKeys(c, sizes) {
+  const manage = MANAGED().filter((k) => role(c, k));
+  return { manage, give: manage.filter((k) => !/^size_\d+$/.test(k) || !sizes || sizes.has(Number(k.slice(5)))) };
+}
+const keysOf = (want, K) => K.give.filter((k) => want[k]);
 const same = (a, b) => JSON.stringify((a || []).slice().sort()) === JSON.stringify((b || []).slice().sort());
 // Puts the roles right for one trader. force (link, nightly, Check Roles Now): read the member's roles from Discord and send only
-// what differs from them; otherwise compare with what was last given (users.discord_roles) and send only what changed.
-async function syncRow(c, u, force) {
-  const want = decide(u); const prev = Array.isArray(u.discord_roles) ? u.discord_roles : null; const now = keysOf(want);
+// what differs from them; otherwise compare with what was last given (users.discord_roles: the keys given, picked roles only) and
+// send only what changed. K: roleKeys() (worked out once per run by syncAll).
+async function syncRow(c, u, force, K) {
+  if (!K) K = roleKeys(c, await catSizes());
+  const want = decide(u, K.give); const prev = Array.isArray(u.discord_roles) ? u.discord_roles : null; const now = keysOf(want, K);
   // Not in the server any more (discord_left_at): nothing is sent until they re-link, click I Agree to the Rules, or the nightly
   // check (force) finds them back. Without this, every 15-minute run would try again for ever.
   if (!force && u.discord_left_at) return { changed: false, skipped: 'left' };
@@ -235,10 +277,10 @@ async function syncRow(c, u, force) {
   let have = null;
   if (force) { try { const m = await call('GET', `/guilds/${c.guildId}/members/${u.discord_id}`, { token: c.botToken }); have = new Set((m && m.roles) || []); } catch (e) { if (e.status === 404 && e.code === 10007) return left(); throw e; }
     if (u.discord_left_at) await db.q('UPDATE users SET discord_left_at=NULL WHERE id=$1', [u.id]); }
-  for (const k of MANAGED) {
-    const rid = role(c, k); if (!rid) continue; const had = have ? have.has(rid) : prev ? prev.includes(k) : null;
-    if (had === want[k]) continue;
-    try { await call(want[k] ? 'PUT' : 'DELETE', `/guilds/${c.guildId}/members/${u.discord_id}/roles/${rid}`, { token: c.botToken, reason: 'FundedSky role sync' }); }
+  for (const k of K.manage) {
+    const rid = role(c, k); if (!rid) continue; const had = have ? have.has(rid) : prev ? prev.includes(k) : null; const w = !!want[k];
+    if (had === w) continue;
+    try { await call(w ? 'PUT' : 'DELETE', `/guilds/${c.guildId}/members/${u.discord_id}/roles/${rid}`, { token: c.botToken, reason: 'FundedSky role sync' }); }
     catch (e) { if (e.status === 404 && e.code === 10007) return left(); throw e; }
   }
   await db.q('UPDATE users SET discord_roles=$2 WHERE id=$1', [u.id, JSON.stringify(now)]);
@@ -254,19 +296,23 @@ const soon = new Map();
 function syncSoon(uid) { if (!uid || soon.has(uid)) return; soon.set(uid, setTimeout(() => { soon.delete(uid); syncUser(uid).catch((e) => failed('Role sync', e)); }, 5000).unref()); }
 // Everyone whose roles no longer match (every 15 minutes), or everyone linked (force, nightly)
 async function syncAll(force) {
-  const c = await bot(); if (!c) return 0; let n = 0;
-  for (const u of await db.all(ROLE_SQL)) { const prev = Array.isArray(u.discord_roles) ? u.discord_roles : null; if (!force && (u.discord_left_at || (prev && same(prev, keysOf(decide(u)))))) continue;
-    try { if ((await syncRow(c, u, force)).changed) n++; } catch (e) { failed('Role sync', e); if (!retryable(e)) continue; break; } }
+  const c = await bot(); if (!c) return 0; let n = 0; const K = roleKeys(c, await catSizes());
+  for (const u of await db.all(ROLE_SQL)) { const prev = Array.isArray(u.discord_roles) ? u.discord_roles : null; if (!force && (u.discord_left_at || (prev && same(prev, keysOf(decide(u, K.give), K))))) continue;
+    try { if ((await syncRow(c, u, force, K)).changed) n++; } catch (e) { failed('Role sync', e); if (!retryable(e)) continue; break; } }
   return n;
 }
 
 // ---------- link, unlink, share ----------
-// Takes the community roles off one Discord account. keepAgreed: Member stays for someone who clicked I Agree to the Rules
-// themselves. A member who is not in the server (404) has nothing to take off. Returns the roles that could not be removed.
+// Takes the community roles off one Discord account: every managed role with a role picked (size roles included, those whose size
+// left the catalog too), whatever was last recorded. The member is read once: not in the server (404) means nothing to take off,
+// otherwise only the managed roles they hold are removed; if Discord cannot be read, every managed role is removed as before.
+// keepAgreed: Member stays for someone who clicked I Agree to the Rules themselves. Returns the roles that could not be removed.
 async function dropRoles(c, discordId, reason, keepAgreed, first) {
   const out = []; if (!c || !discordId) return out;
   const agreed = keepAgreed && !!(await db.one('SELECT 1 FROM auto_sent WHERE key=$1', ['dc:agreed:' + idKey(discordId)]));
-  for (const k of MANAGED) { const rid = role(c, k); if (!rid || (k === 'member' && agreed)) continue;
+  let held = null;
+  try { const m = await call('GET', `/guilds/${c.guildId}/members/${discordId}`, { token: c.botToken, first }); if (m && Array.isArray(m.roles)) held = new Set(m.roles); } catch (e) { if (e.status === 404) return out; }
+  for (const k of MANAGED()) { const rid = role(c, k); if (!rid || (k === 'member' && agreed) || (held && !held.has(rid))) continue;
     try { await call('DELETE', `/guilds/${c.guildId}/members/${discordId}/roles/${rid}`, { token: c.botToken, reason, first }); } catch (e) { if (e.status !== 404) { out.push(k); failed('Remove roles', e); } } }
   return out;
 }
@@ -349,7 +395,7 @@ const capped = (pr, ms, what) => { let t; return Promise.race([pr, new Promise((
 async function setShare(user, on) {
   if (typeof on !== 'boolean') bad('Choose on or off.');
   const u = await db.one('SELECT tid, discord_id, discord_share_wins FROM users WHERE id=$1', [user.id]); if (!u.discord_id && on) bad('Link your Discord account first.');
-  if (!!u.discord_share_wins !== on) { await db.q('UPDATE users SET discord_share_wins=$2 WHERE id=$1', [user.id, on]); await require('./core').audit(user.id, 'discord.share', u.tid, { from: !!u.discord_share_wins, to: on }); }
+  if (!!u.discord_share_wins !== on) { await db.q('UPDATE users SET discord_share_wins=$2 WHERE id=$1', [user.id, on]); await require('./core').audit(user.id, 'discord.share', u.tid, { from: !!u.discord_share_wins, to: on }); syncSoon(user.id); }
   return { ok: true, share: on };
 }
 
@@ -521,7 +567,7 @@ async function postStatus(actor, b) {
 }
 const PANELS = {
   ticket: { ch: 'support', label: 'Open a Ticket', style: 1, id: 'fs:ticket', text: 'Need help with your account? Click **Open a Ticket**. A private thread opens here that only you and our team can see.' },
-  rules: { ch: 'rules', label: 'I Agree to the Rules', style: 3, id: 'fs:rules', text: 'Read the server rules above. Then click **I Agree to the Rules** to get access to the rest of the server.' }
+  rules: { ch: 'rules', label: 'I Agree to the Rules', style: 3, id: 'fs:rules', text: 'Read the server rules above. Then click **I Agree to the Rules** to get access to the rest of the server. Staff never DM you first.' }
 };
 async function postPanel(actor, kind, text) {
   const P = PANELS[kind]; if (!P) bad('Pick the ticket panel or the rules panel.'); const c = await bot(); if (!c) bad('Set up the Discord bot first (Bot Token and Server ID).');
@@ -579,7 +625,8 @@ async function test(c) {
   const rs = await call('GET', `/guilds/${c.guildId}/roles`, { token: c.botToken, first: true }).catch(() => []); const pos = new Map((rs || []).map((x) => [x.id, x.position]));
   for (const [k, label] of I.DC_ROLES) { const id = role(c, k); if (id && !pos.has(id)) probs.push(`no role ${label.replace(/ \(.*$/, '')} with that ID`); }
   const mine = await call('GET', `/guilds/${c.guildId}/members/${me.id}`, { token: c.botToken, first: true }).catch(() => null); const top = Math.max(0, ...((mine && mine.roles) || []).map((r) => pos.get(r) || 0));
-  const low = ['member', 'evaluation', 'funded'].filter((k) => role(c, k) && pos.has(role(c, k)) && pos.get(role(c, k)) >= top).map((k) => I.DC_ROLES.find((x) => x[0] === k)[1]);
+  // Every role the bot gives: the synced ones (sizes included) and the opt-in Live Ping role
+  const low = MANAGED().concat('live_ping').filter((k) => role(c, k) && pos.has(role(c, k)) && pos.get(role(c, k)) >= top).map((k) => ((I.DC_ROLES.find((x) => x[0] === k) || [k, k])[1]).replace(/ \(.*$/, ''));
   if (low.length) probs.push(`move the bot's role above ${low.join(', ')} in Server Settings > Roles`);
   if (probs.length) throw new Error(`Connected as ${me.username}, but ${probs.join('; ')}.`);
   return `Connected as ${me.username} to ${g.name}.` + (unset.length ? ` Not picked yet: ${unset.join(', ')}.` : ' Every channel and role checks out.');
@@ -603,7 +650,7 @@ async function rulesGate(c, it) {
   if (!rid) return { now: reply('Setup is not finished yet. Ask a moderator for access.') };
   if ((it.member.roles || []).includes(rid)) return { now: reply('You already have access. Welcome back.') };
   return { now: { type: 5, data: { flags: EPH } }, later: async () => {
-    let msg = "You're in. Welcome to FundedSky.";
+    let msg = "You're in. Welcome to FundedSky. Staff never DM you first — report anyone who does.";
     try { await call('PUT', `/guilds/${c.guildId}/members/${uid}/roles/${rid}`, { token: c.botToken, reason: 'Agreed to the rules', first: true }); await D.claim('dc:agreed:' + idKey(uid)); await db.q('UPDATE users SET discord_left_at=NULL WHERE discord_id=$1 AND discord_left_at IS NOT NULL', [uid]); await require('./core').audit(null, 'discord.rules_agree', 'discord:' + uid, {}); }
     catch (e) { failed('Rules button', e); msg = 'We could not give you access just now. Try again in a minute, or ask a moderator.'; }
     await finish(it.application_id, it.token, msg); } };
@@ -824,4 +871,4 @@ module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, 
   plugins, action, xGuard, MAIL_KEYS, dispatch, onMail, forget, clock, startClock, stopClock, commandList, commandHash, autoCommands, MODS, _use, _reset,
   optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
   start, callback, unlink, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
-  markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: Q, _idle };
+  MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: Q, _idle };
