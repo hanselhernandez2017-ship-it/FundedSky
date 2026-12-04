@@ -196,9 +196,8 @@ async function scan(opts) {
   // Only one scan merges, acts and stores at a time (the automation and Scan Now can overlap). The second waits here for the first
   // to finish, then reads the alerts the first stored, so an alert the first raised is not new again and is never acted on twice.
   // The lock is a transaction advisory lock held on its own connection while the work below runs on the pool as before.
-  // A scan that waited 2 minutes gives up (55P03, lock timeout) with a plain message: Scan Now shows it, the timer only logs it.
-  return db.tx(async (c) => { await c.q("SET LOCAL lock_timeout = '120s'"); await c.q('SELECT pg_advisory_xact_lock(hashtext($1))', ['fundedsky.riskscan.act']); return storeAndAct(); })
-    .catch((e) => { if (e && e.code === '55P03') require('./util').bad('A scan is already running. Try again in a minute.', 409); throw e; });
+  // A scan that waited 2 minutes gives up with a plain message (409): Scan Now shows it, the timer only logs it.
+  return actLocked(storeAndAct);
   async function storeAndAct() {
     // merge with stored alerts, keep staff decisions
     const old = (await kv('store.risk.alerts')) || []; const byKey = Object.fromEntries(old.map((a) => [a.key, a])); let n = old.reduce((m, a) => Math.max(m, +String(a.id).replace(/\D/g, '') || 0), 1000);
@@ -360,8 +359,24 @@ async function dailySummary(force) {
   return staff.length;
 }
 
+// The act lock (see scan). Waiting for it holds no connection: each try is a short transaction with pg_try_advisory_xact_lock,
+// and a lock held by another scan is tried again every 2 seconds, for 2 minutes at most. The transaction that got it stays open,
+// idle, while fn runs on other connections, so it may stay idle for up to 15 minutes (SET LOCAL below raises the idle limit to 15 minutes for this transaction).
+const ACT_KEY = 'fundedsky.riskscan.act'; const BUSY = Symbol('busy');
+async function actLocked(fn, waitMs = 120000) {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const r = await db.tx(async (c) => { await c.q("SET LOCAL idle_in_transaction_session_timeout = '15min'"); const got = await c.one('SELECT pg_try_advisory_xact_lock(hashtext($1)) ok', [ACT_KEY]); return got && got.ok ? fn() : BUSY; });
+    if (r !== BUSY) return r;
+    if (Date.now() >= until) require('./util').bad('A scan is already running. Try again in a minute.', 409);
+    await new Promise((ok) => setTimeout(ok, Math.min(2000, Math.max(0, until - Date.now()))));
+  }
+}
+
 let timer = null;
 let first = null;
-function start() { if (timer) return; const run = () => scan().catch((e) => console.error('risk scan', e.message)).then(() => dailySummary().catch((e) => console.error('risk summary', e.message))); timer = setInterval(run, 10 * 60000); first = setTimeout(run, 20000); }
+// The 10-minute timer never starts a scan while the last one from this server is still going (it skips that turn)
+let running = null;
+function start() { if (timer) return; const run = () => { if (running) return running; running = scan().catch((e) => console.error('risk scan', e.message)).then(() => dailySummary().catch((e) => console.error('risk summary', e.message))).finally(() => { running = null; }); return running; }; timer = setInterval(run, 10 * 60000); first = setTimeout(run, 20000); }
 function stop() { clearInterval(timer); clearTimeout(first); timer = null; first = null; }
-module.exports = { scan, start, stop, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };
+module.exports = { scan, start, stop, actLocked, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };

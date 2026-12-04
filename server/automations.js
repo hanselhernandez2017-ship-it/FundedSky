@@ -12,13 +12,16 @@ const K = (s) => '$' + Number(s) / 1000 + 'K';
 // The start of the inactivity clock: the latest of the last trade, opening, funding, a reset and a reinstatement (also read by
 // dc_alerts.js for the inactivity DM, so both count the same days)
 const lastActive = (a) => new Date(Math.max(...[a.last_trade_at, a.funded_at, a.created_at, (a.steps || {}).reset, a.reset_at, a.reinstated_at].filter(Boolean).map((d) => new Date(d).getTime())));
-// One run at a time, across app instances too: a kv flag with the start time and the run's id. A flag older than 30 minutes is from a
-// run that crashed and is taken over. A run that finds the flag held does nothing ({ skipped: 'running' }).
-const LOCK_SQL = "INSERT INTO kv(k,v) VALUES('automations.running', jsonb_build_object('at', now(), 'by', $1::text)) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v, updated_at=now() WHERE (kv.v->>'at') IS NULL OR (kv.v->>'at')::timestamptz < now() - interval '30 minutes' RETURNING k";
+// One run at a time, across app instances too: a lease in kv 'automations.running' (server/lease.js) with the start time and the
+// run's id, refreshed every minute while the run works. A lease not refreshed for 10 minutes is from a run that crashed and is
+// taken over. A run that finds the lease held does nothing ({ skipped: 'running' }). A run still going after 3 hours stops
+// refreshing it; the account loop then stops at the next account.
+let held = null;
 async function run() {
-  const by = require('crypto').randomBytes(8).toString('hex');
-  if (!(await db.one(LOCK_SQL, [by]))) return { skipped: 'running' };
-  try { return await runOnce(); } finally { await db.q("DELETE FROM kv WHERE k='automations.running' AND v->>'by' = $1", [by]).catch((e) => console.error('automations unlock', e.message)); }
+  const L = await require('./lease').acquire('automations.running', { staleSec: 600, beatSec: 60, maxSec: 3 * 3600 });
+  if (!L) return { skipped: 'running' };
+  held = L;
+  try { return await runOnce(); } finally { if (held === L) held = null; await L.release(); }
 }
 async function runOnce() {
   const out0 = await housekeeping();
@@ -40,6 +43,7 @@ async function runOnce() {
   try { const r = await require('./aml').suggestBatch(); if (r) out.batchSuggested = r.n; } catch (e) { console.error('batch suggestion', e.message); }
   const acc = await db.all("SELECT a.*, u.email, u.first, u.status, u.kyc_status FROM accounts a JOIN users u ON u.id=a.user_id WHERE u.email NOT LIKE '%.fundedsky.test' AND a.phase IN ('active','passed','breached','review')");
   for (const a of acc) {
+    if (held && held.lost) { out.stopped = 'lease lost'; return out; }
     if (a.status === 'banned') continue;
     const url = BASE() + '/app#account?acct=' + a.id; const r = R.rulesFor(cat, a); const profit = Number(a.balance) - Number(a.start_bal);
     // Inactivity rule: no trade for the set number of days closes the account (warned 3 days before).
@@ -47,7 +51,8 @@ async function runOnce() {
     if (a.phase === 'active' && r.inactivity > 0) { const lastAt = lastActive(a); const idle = (Date.now() - lastAt) / 864e5;
       if (idle >= r.inactivity) { const shut = await db.one("UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2 WHERE id=$1 AND phase='active' RETURNING id", [a.id, `Inactivity: no trades for ${r.inactivity} days`]);
         // an automatic decision: logged on the account (its History tab shows "Closed for Inactivity")
-        if (shut) await core.audit(null, 'rule.inactive', a.id, { reason: `Inactivity: no trades for ${r.inactivity} days`, days: r.inactivity, lastTrade: a.last_trade_at || null }); await core.notify(db, a.user_id, `${a.id} closed for inactivity`, `No trades for ${r.inactivity} days.`, 'account?acct=' + a.id); hit('inactiveClosed'); continue; }
+        // only the run whose UPDATE closed it logs and tells the trader (another runner, or staff, may have changed it first)
+        if (shut) { await core.audit(null, 'rule.inactive', a.id, { reason: `Inactivity: no trades for ${r.inactivity} days`, days: r.inactivity, lastTrade: a.last_trade_at || null }); await core.notify(db, a.user_id, `${a.id} closed for inactivity`, `No trades for ${r.inactivity} days.`, 'account?acct=' + a.id); hit('inactiveClosed'); } continue; }
       if (idle >= r.inactivity - 3 && await once('idlewarn:' + a.id + ':' + lastAt.toISOString().slice(0, 10))) { await core.notify(db, a.user_id, `Trade on ${a.id} to keep it open`, `This account closes after ${r.inactivity} days without a trade. Place a trade within ${Math.max(1, Math.ceil(r.inactivity - idle)) === 1 ? '1 day' : Math.max(1, Math.ceil(r.inactivity - idle)) + ' days'}.`, 'account?acct=' + a.id); mail.t('inactive2', a.user_id, Object.assign({ account: a.id, url }, require('./fills').idleVars(r.inactivity, idle))); hit('idleWarned'); }
       else if (idle >= r.inactivity - 7 && idle < r.inactivity - 3 && await once('idle1:' + a.id + ':' + lastAt.toISOString().slice(0, 10))) { mail.t('inactive1', a.user_id, Object.assign({ account: a.id, url }, require('./fills').idleVars(r.inactivity, idle))); hit('idleNudged'); } }
     if (a.kind === 'evaluation' && a.phase === 'active') {

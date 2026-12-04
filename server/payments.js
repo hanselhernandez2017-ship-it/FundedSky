@@ -14,7 +14,7 @@ const stripeCache = {};
 const DEV_ONLY = process.env.NODE_ENV !== 'production' && !process.env.RAILWAY_ENVIRONMENT_NAME && !process.env.RAILWAY_ENVIRONMENT && !process.env.RAILWAY_PROJECT_ID;
 const STRIPE_BASE = DEV_ONLY && process.env.STRIPE_BASE ? new URL(process.env.STRIPE_BASE) : null;
 const CONFIRMO_BASE = DEV_ONLY && process.env.CONFIRMO_BASE ? process.env.CONFIRMO_BASE.replace(/\/$/, '') : 'https://confirmo.net';
-const stripeFor = (key) => stripeCache[key] || (stripeCache[key] = require('stripe')(key, STRIPE_BASE ? { host: STRIPE_BASE.hostname, port: STRIPE_BASE.port || undefined, protocol: STRIPE_BASE.protocol.replace(':', '') } : undefined));
+const stripeFor = (key) => stripeCache[key] || (stripeCache[key] = require('stripe')(key, Object.assign({ timeout: 20000, maxNetworkRetries: 1 }, STRIPE_BASE ? { host: STRIPE_BASE.hostname, port: STRIPE_BASE.port || undefined, protocol: STRIPE_BASE.protocol.replace(':', '') } : {})));
 async function stripeClient() { const c = await I.cfg('stripe'); const key = (c && c.secretKey) || process.env.STRIPE_SECRET_KEY; if (!key) return null; return stripeFor(key); }
 async function refreshMode() {
   const tp = await I.cfg('tailoredpay'); const st = await stripeClient(); const sc = (await I.cfg('stripe')) || {}; const cf = await I.cfg('confirmo');

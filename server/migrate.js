@@ -102,4 +102,4 @@ async function auditIndexes() {
   }
 }
 module.exports = { migrate, auditIndexes };
-if (require.main === module) migrate().then(() => { console.log('migrated'); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });
+if (require.main === module) db.job(() => migrate()).then(() => { console.log('migrated'); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });

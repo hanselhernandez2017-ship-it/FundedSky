@@ -819,11 +819,26 @@ app.use((err, req, res, next) => { const st = err && err.status >= 400 && err.st
   if (res.headersSent) return next(err);
   if (req.path.startsWith('/api/')) return res.status(st).json({ error: st === 500 ? 'Something went wrong on our side. Try again.' : 'That request is not valid.' });
   res.status(st).type('text').send(st === 500 ? 'Something went wrong on our side. Try again.' : st === 404 ? 'Not found' : 'That address is not valid'); });
-// A promise nobody waited for must never stop the server: log it and carry on
-process.on('unhandledRejection', (e) => { console.error('unhandledRejection', e); db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', ['unhandledRejection', String((e && e.message) || e).slice(0, 500)]).catch(() => {}); });
+// Faults nothing caught. Logged with the error's code, message and stack only (a full pg error object also prints the values in
+// its detail), and kept in System Health's error list.
+const fault = (kind, e) => { console.error(kind, (e && e.code) || '', (e && e.stack) || String(e)); return db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', [kind, String((e && e.message) || e).slice(0, 500)]).catch(() => {}); };
+// A promise nobody waited for has only failed its own task (a request already answered, a job step): the process is still sound,
+// so it is logged and the server carries on.
+process.on('unhandledRejection', (e) => { fault('unhandledRejection', e); });
+// A synchronous throw nobody caught (a timer, an event handler) can leave the process half-way through a change, with state that
+// can no longer be trusted. Node's default is to exit at once; here it is logged first, then the server shuts down as for a deploy
+// (requests in progress get up to 10 seconds) and exits with code 1 so Railway starts a fresh one. A second fault exits at once.
+let shutdown = null; let crashed = false;
+process.on('uncaughtException', (e) => {
+  if (crashed) { console.error('uncaughtException during shutdown', (e && e.stack) || String(e)); process.exit(1); }
+  crashed = true; setTimeout(() => process.exit(1), 15000).unref();
+  Promise.race([fault('uncaughtException', e), new Promise((ok) => setTimeout(ok, 2000))]).then(() => (shutdown ? shutdown('uncaughtException', { code: 1, ms: 10000 }) : process.exit(1)));
+});
 
 const PORT = process.env.PORT || 3000;
-migrate().then(async () => {
+// Start-up migrations, back-fills and every background job run on the job pool (db.job, server/db.js): their timers keep it, so
+// they never use the connections requests need. The HTTP server itself is started outside it.
+db.job(() => migrate()).then(() => db.job(async () => {
   // Accounts bought before rule snapshots existed keep the rules in force today from now on
   try { const cat = await core.catalog(true); const RR = require('./rules'); for (const a of await db.all('SELECT id, plan, size FROM accounts WHERE rs IS NULL')) await db.q('UPDATE accounts SET rs=$2 WHERE id=$1', [a.id, RR.snapshot(cat, a.plan, a.size)]); } catch (e) { console.error('rules backfill', e.message); }
   try { if (await require('./planmigr').run()) console.log('Catalog updated: full rule sets'); } catch (e) { console.error('plan update', e.message); }
@@ -835,24 +850,27 @@ migrate().then(async () => {
   setTimeout(() => require('./mock').run().catch((e) => console.error('[mock]', e)), 8000);
   // Audit log indexes are built in the background once the server is up (migrate.js auditIndexes)
   setTimeout(() => require('./migrate').auditIndexes().catch((e) => console.error('[audit indexes]', e && e.message)), 15000);
-  const server = app.listen(PORT, () => console.log('FundedSky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
   sim.start(); require('./riskscan').start(); require('./automations').start(); require('./helpcenter').start(); try { require('./mk_track').start(); } catch (e) { console.error('[mk] start', e.message); } try { require('./wa_track').start(); } catch (e) { console.error('[wa] start', e.message); }
   // Sessions and one-time links saved before tokens were hashed are hashed in place. Not at once: during a deploy the old server
   // still answers for a short time and looks sessions up by the raw token. Until then this server accepts both (auth.loadUser).
   setTimeout(() => auth.hashOld().then((n) => n && console.log('Tokens hashed: ' + n)).catch((e) => console.error('token hashing', e.message)), 120000).unref();
+})).then(() => {
+  const server = app.listen(PORT, () => console.log('FundedSky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
   // Graceful shutdown (Railway sends SIGTERM before it stops a deploy): stop taking connections, let requests in progress finish
-  // (20 seconds at most), stop the timers and the automations run, then close the database pool. A second signal exits at once.
-  const stop = async (sig) => {
+  // (20 seconds at most), stop the timers and the automations run, then close the database pools. A second signal exits at once.
+  // An uncaught exception uses the same path with a shorter wait and exit code 1.
+  const stop = async (sig, { code = 0, ms = 20000 } = {}) => {
     if (SHUTDOWN.on) { console.error('Second ' + sig + ': exiting now'); process.exit(1); }
-    SHUTDOWN.on = true; console.log(sig + ': shutting down'); const until = Date.now() + 20000;
+    SHUTDOWN.on = true; console.log(sig + ': shutting down'); const until = Date.now() + ms;
     const closed = new Promise((ok) => server.close(ok)); server.closeIdleConnections();
     sim.stop(); require('./riskscan').stop(); require('./helpcenter').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
     const left = () => new Promise((ok) => setTimeout(ok, Math.max(0, until - Date.now())));
     await Promise.race([Promise.all([closed, auto, mk, wa]), left()]);
     server.closeAllConnections();
-    await db.pool.end().catch((e) => console.error('db close', e.message));
-    console.log('Shutdown complete'); process.exit(0);
+    await db.end().catch((e) => console.error('db close', e.message));
+    console.log('Shutdown complete'); process.exit(code);
   };
+  shutdown = stop;
   process.once('SIGTERM', () => { stop('SIGTERM'); process.on('SIGTERM', () => stop('SIGTERM')); });
   process.once('SIGINT', () => { stop('SIGINT'); process.on('SIGINT', () => stop('SIGINT')); });
 }).catch((e) => { console.error('Startup failed', e); process.exit(1); });

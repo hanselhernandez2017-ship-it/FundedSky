@@ -211,9 +211,20 @@ async function redate(c, accountId, today) {
 }
 
 let timer = null; const timers = [];
+// One feed tick at a time, and one a minute in total however many app instances run: a tick in progress here is never
+// overlapped (busy), and across instances a lease in kv 'sim.feed' (server/lease.js) is refreshed every 15 seconds while the tick
+// runs and then left in place, so no instance starts another tick until 55 seconds after the last one finished.
+// A tick running more than 10 minutes stops refreshing it. The Back Office tick button (admin.js /sim/tick) calls tick() directly.
+let busy = null;
+async function locked(fn) {
+  if (busy) return;
+  busy = (async () => { const L = await require('./lease').acquire('sim.feed', { staleSec: 55, beatSec: 15, maxSec: 600 }); if (!L) return; try { await fn(); } finally { await L.release({ keep: true }); } })()
+    .catch((e) => console.error('sim lock', e.message)).finally(() => { busy = null; });
+  return busy;
+}
 function start() {
   if (timer || process.env.SIM_FEED === 'off') return;
-  const run = () => tick().then((n) => db.q('INSERT INTO jobs_log(job,ok,detail) VALUES($1,true,$2)', ['feed.tick', n + ' trades'])).catch((e) => { console.error('sim tick', e.message); db.q('INSERT INTO jobs_log(job,ok,detail) VALUES($1,false,$2)', ['feed.tick', e.message]).catch(() => {}); });
+  const run = () => locked(() => tick().then((n) => db.q('INSERT INTO jobs_log(job,ok,detail) VALUES($1,true,$2)', ['feed.tick', n + ' trades'])).catch((e) => { console.error('sim tick', e.message); db.q('INSERT INTO jobs_log(job,ok,detail) VALUES($1,false,$2)', ['feed.tick', e.message]).catch(() => {}); }));
   timer = setInterval(run, 60000); timers.push(timer);
   // Daily service status for the System Health uptime bars (worst status seen each day)
   const healthDay = async () => { try { const I = require('./integrations'); const list = await I.list(); const d = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const row = await db.one("SELECT v FROM kv WHERE k='store.health.days'"); const v = (row && row.v) || {};
@@ -232,7 +243,7 @@ function start() {
     L.push({ d, v: Math.round(v), n: acc.length }); await db.q("INSERT INTO kv(k,v) VALUES('store.analytics.liab',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [JSON.stringify(L.slice(-400))]); } catch (e) { console.error('liab', e.message); } };
   timers.push(setInterval(liabDay, 60 * 60000), setTimeout(liabDay, 20000));
   timers.push(setInterval(() => db.q("DELETE FROM jobs_log WHERE created_at < now() - interval '3 days'").catch(() => {}), 3600000));
-  timers.push(setTimeout(() => tick().catch((e) => console.error('sim tick', e.message)), 3000));
+  timers.push(setTimeout(() => locked(() => tick().catch((e) => console.error('sim tick', e.message))), 3000));
 }
 // Shutdown (index.js): no new feed ticks or snapshots
 function stop() { timers.splice(0).forEach((t) => clearTimeout(t)); timer = null; }
