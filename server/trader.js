@@ -105,8 +105,9 @@ function acctView(cat, a, C) {
     x.target = start + (r.instant && !(a.payout_count > 0) ? r.goal : Math.ceil(r.payoutMin / (r.split / 100)) + r.cushion);
     x.goal = r.goal || 0;
     x.avail = q && q.ok ? q.max : 0; x.maxAvail = q ? q.max : 0; x.quote = q; x.cap = r.cap; x.lifetime = r.lifetime; x.winDays = a.cycle_win_days; x.needWin = (a.addons || []).includes('daily') ? 1 : r.winDays;
+    // the best day counts today's P&L while the day is open (rules.cycleBest), as the payout quote does
     if ((a.addons || []).includes('daily')) x.consOff = true; // Daily Payouts: one winning day per cycle, so the best-day rule does not apply (rules.payoutQuote)
-    const cp = q ? q.cycleProfit : 0; x.consNow = cp > 0 ? Math.round((Number(a.cycle_best) / cp) * 100) : 0;
+    const cp = q ? q.cycleProfit : 0; x.consNow = cp > 0 ? Math.round((R.cycleBest(a) / cp) * 100) : 0;
     x.pending = pend ? { code: pend.code, amt: Number(pend.amount), st: pend.status } : null; x.pendAll = opn.map((y) => ({ code: y.code, amt: Number(y.amount), gross: Number(y.gross), st: y.status })); x.stop = stop;
   }
   return x;

@@ -246,7 +246,7 @@ const passedOrds = async (rows) => { const ids = [...new Set(rows.filter((a) => 
   return Object.fromEntries((await db.all('SELECT id, items FROM orders WHERE id = ANY($1::int[])', [ids])).map((o) => [o.id, o])); };
 const acctRow = (cat, a, openBy, cbBy, ordBy) => {
     const stop = R.payoutStop(a, R.cbFor(a, cbBy[a.user_id])); const q = a.kind === 'funded' ? R.payoutQuote(cat, a, Object.assign({ stop }, openBy[a.id] || {})) : null; const rr = R.rulesFor(cat, a); const daily = (a.addons || []).includes('daily');
-    const cyc = q ? { profit: q.cycleProfit, best: Number(a.cycle_best), win: a.cycle_win_days, needWin: daily ? 1 : rr.winDays, cons: rr.consOff || daily ? null : rr.consistency, checks: q.checks, owed: q.max, owedAll: Math.max(0, Math.floor(Math.min(q.withdrawable * q.split / 100, q.lifetimeLeft))), withdrawable: q.withdrawable } : null;
+    const cyc = q ? { profit: q.cycleProfit, best: R.cycleBest(a), win: a.cycle_win_days, needWin: daily ? 1 : rr.winDays, cons: rr.consOff || daily ? null : rr.consistency, checks: q.checks, owed: q.max, owedAll: Math.max(0, Math.floor(Math.min(q.withdrawable * q.split / 100, q.lifetimeLeft))), withdrawable: q.withdrawable } : null;
     return { id: a.id, comp: a.comp || null, parent: a.parent_id || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, minDays: rr.kind === 'evaluation' ? (rr.minDays || 0) : 0, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, ...(rr.ovr ? { ovr: rr.ovr } : {}), avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, ...(a.phase === 'passed' ? { actFee: core.feesOf(cat, a, (ordBy || {})[a.order_id] || null).activation } : {}), demo: /@demo\.fundedsky\.test$/.test(a.email) };
   };
 // Accounts for a paged back-office list, with the open payouts and chargebacks their rows need
@@ -708,6 +708,7 @@ function router(h) {
   // Release: lifts the hold (staff's or the scan's) so the payout can be approved; one audit entry and one bell, no email
   r.post('/payouts/:code/release', h(async (req) => { need(req.user, 'risk'); const code = clean(req.params.code, 30); const why = clean(req.body.reason, 300).trim();
     const p = await db.one('SELECT code, user_id, status FROM payouts WHERE code=$1', [code]); if (!p) bad('Payout not found', 404);
+    core.selfCheck(req.user.id, p);
     const gone = await db.one("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='store.risk.payhold' AND v ? $1 RETURNING 1", [code]);
     const scan = await require('./riskscan').blockFor(p.user_id, code);
     if (!gone && !scan) bad('This payout is not on hold.');
@@ -721,6 +722,8 @@ function router(h) {
     const po = await db.one('SELECT * FROM payouts WHERE code=$1', [code]); if (!po) bad('Payout not found', 404);
     // Approval decisions are made in Risk; Finance sends, marks failed, retries, and can stop a payout (deny returns the money)
     if (action === 'approve') need(req.user, 'risk'); else if (action === 'deny') need(req.user, 'risk', 'finance'); else need(req.user, 'finance');
+    // never on one's own payout: approve (first or second), Mark Sent, mark failed, retry (core.selfCheck; deny only returns the money)
+    if (action !== 'deny') core.selfCheck(req.user.id, po);
     if (['approve', 'pay'].includes(action) && ((await kvv('store.compliance.holds')) || []).includes(po.user_id)) bad('Payouts for this trader are held by Compliance.');
     let first = null;
     if (action === 'approve') {
@@ -734,6 +737,8 @@ function router(h) {
       if (cap > 0) { const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const done = (await db.one("SELECT COALESCE(sum(amount),0)::float n FROM payouts WHERE approved_at IS NOT NULL AND status IN ('approved','paid','failed') AND (approved_at AT TIME ZONE 'America/New_York')::date = $1::date", [day])).n;
         if (done + Number(po.amount) > cap) bad(`Approving this goes over the daily payout cap of $${cap.toLocaleString('en-US')} ($${done.toLocaleString('en-US')} approved today). Approve it tomorrow or raise the cap in Risk Settings.`); }
       const two = Number(rs.payoutTwo || 5000); const firsts = (await kvv('payout.firstok')) || {}; const f = firsts[code];
+      // a first approval the trader gave on their own payout (saved before the self check) never counts toward the two
+      if (f && Number(f.id) === Number(po.user_id)) bad(core.SELF_PAY, 403);
       // A second approval keeps the first person's tax decision; it cannot add its own
       const skipTax = f ? !!f.skipTax : !!req.body.skipTax;
       if (await require('./flows').taxRequired()) { const u = await db.one('SELECT tax_status FROM users WHERE id=$1', [po.user_id]); if (u && u.tax_status !== 'on_file' && !skipTax) bad('No tax form on file for this trader yet.'); }
@@ -760,7 +765,8 @@ function router(h) {
       if (/rise/i.test(po.rail) && tx.length < 4) bad('Add the Rise payment reference.'); }
     // A denied payout always carries a reason: it is kept on record and shown to the trader
     if (action === 'deny' && !clean(req.body.note, 300).trim()) bad('Add a note that says why this payout is denied.');
-    // Mark Sent (closedOk): Finance can record an approved payout as sent even when the trader was banned or deleted since (core.payStop)
+    // Mark Sent (closedOk): Finance can record an approved payout as sent even when the trader was suspended, banned or deleted since,
+    // because a hand-sent payout may already have left (core.payStop)
     const done = await core.reviewPayout(req.user.id, code, action, clean(req.body.note, 300), null, { tx: tx || null, closedOk: action === 'pay' });
     // A denied payout leaves the hold list quietly: payout.deny is its audit entry
     if (action === 'deny') await db.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='store.risk.payhold' AND v ? $1", [code]);
@@ -774,7 +780,8 @@ function router(h) {
     for (const code of bt.codes) {
       const p = await db.one('SELECT * FROM payouts WHERE code=$1', [code]); if (!p || p.status !== 'approved') continue;
       // Nothing is marked sent unless money actually moved: wallet payouts are sent by hand, and Rise needs its connection
-      try { await core.canSend(code); } catch (e) { res.held.push({ code, why: e.message }); continue; }
+      // the person who made the batch and the person sending it never send their own payout (core.selfCheck)
+      try { core.selfCheck(bt.by, p); await core.canSend(code, actorId); } catch (e) { res.held.push({ code, why: e.message }); continue; }
       if (!/rise/i.test(p.rail)) { res.held.push({ code, why: 'Send by hand, then use Mark Sent with the transaction hash' }); continue; }
       if (!rise) { res.held.push({ code, why: 'Rise is not connected' }); continue; }
       try {
@@ -1454,12 +1461,14 @@ function router(h) {
   r.put('/list/announcements', async (req, res, next) => { try { req.body.value = require('./announce').validate((req.body || {}).value || [], ((await db.one("SELECT v FROM kv WHERE k='list.announcements'")) || {}).v || []); next(); } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong on our side. Try again.' }); } });
   // Announcements marked Post to Discord go out once live: right after a save, and on the 15-minute run for scheduled ones (server/discord.js)
   r.put('/list/announcements', (req, res, next) => { res.on('finish', () => { if (res.statusCode < 300) setTimeout(() => require('./discord').postAnnouncements().catch((e) => console.error('discord announcements', e.message)), 1000).unref(); }); next(); });
-  r.put('/list/:key', h(async (req) => { if (!KV.includes(req.params.key)) bad('Unknown list'); need(req.user, ...(LIST_ROLES[req.params.key] || [])); if (req.params.key === 'affiliates') { await require('./affiliates').saveList(req.body.value, core); await core.audit(req.user.id, 'list.affiliates', '', {}); return; } await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', ['list.' + req.params.key, JSON.stringify(req.body.value || [])]); await core.audit(req.user.id, 'list.' + req.params.key, '', {});
+  r.put('/list/:key', h(async (req) => { if (!KV.includes(req.params.key)) bad('Unknown list'); need(req.user, ...(LIST_ROLES[req.params.key] || [])); if (req.params.key === 'affiliates') { await require('./affiliates').saveList(req.body.value, core, req.user.id); await core.audit(req.user.id, 'list.affiliates', '', {}); return; } await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', ['list.' + req.params.key, JSON.stringify(req.body.value || [])]); await core.audit(req.user.id, 'list.' + req.params.key, '', {});
   }));
   // Affiliates board actions. Each one changes a single affiliate on the list as it is now, so a page left open cannot undo someone else's change.
   r.post('/affiliates/act', h(async (req) => { need(req.user, ...(LIST_ROLES.affiliates || [])); const A = require('./affiliates'); const b = req.body || {}; const uid = +b.user; const op = String(b.op || '');
     const cur = ((await db.one("SELECT v FROM kv WHERE k='list.affiliates'")) || {}).v || []; const mine = cur.find((x) => x && x.user === uid); const rest = cur.filter((x) => x && x.user !== uid);
     if (!uid) bad('Pick a trader.'); let next;
+    // never on one's own record: adding oneself, one's own tier, code or status, or deciding one's own application (affiliates.SELF_AFF)
+    if (Number(req.user.id) === uid) bad(A.SELF_AFF, 403);
     if (op === 'add') { if (mine && mine.status !== 'declined') bad('This trader is already an affiliate.'); next = rest.concat([{ user: uid, code: A.up(b.code), status: 'active', tier: clean(b.tier, 40) || 'Bronze', since: new Date().toISOString(), where: clean(b.where, 200) }]); }
     // Delete Application: the application is removed with no decision and no email; the trader can apply again straight away (for tests and mistaken sends)
     else if (op === 'withdraw') { if (mine && mine.status !== 'declined') bad('This trader is already an affiliate. Pause them instead.'); const u = await db.one('SELECT settings FROM users WHERE id=$1', [uid]); if (!u || !(u.settings || {}).affApplied) bad('There is no application from this trader.');

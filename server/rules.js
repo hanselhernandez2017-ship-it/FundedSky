@@ -258,6 +258,11 @@ function evalChecks(cat, a) {
   };
 }
 
+// The cycle's best day as closeDay will count it: the best closed day this cycle, or the P&L of the day still open when it is higher.
+// today_pnl is the open day's P&L (closeDay folds it into cycle_best and sets it back to 0), so the consistency rule holds mid-day
+// exactly as it will after the close (a positive today_pnl only comes from the day's trades, which is when closeDay counts the day).
+function cycleBest(a) { return Math.max(Number(a.cycle_best) || 0, round2(Number(a.today_pnl) || 0)); }
+
 // Payout quote for a funded / instant account
 function payoutQuote(cat, a, opts = {}) {
   const r = rulesFor(cat, a); const reasons = []; const checks = [];
@@ -269,7 +274,7 @@ function payoutQuote(cat, a, opts = {}) {
   const needDays = daily ? 1 : r.winDays;
   const winOk = (a.cycle_win_days || 0) >= needDays;
   checks.push({ k: 'win', label: `${needDays} winning day${needDays > 1 ? 's' : ''} of $${r.winDayMin}+ this cycle`, ok: winOk, have: Math.min(a.cycle_win_days || 0, needDays), need: needDays });
-  const consPct = cycleProfit > 0 ? Math.round((Number(a.cycle_best) / cycleProfit) * 100) : 0;
+  const best = cycleBest(a); const consPct = cycleProfit > 0 ? Math.round((best / cycleProfit) * 100) : 0;
   // Daily Payouts: each cycle is one winning day, so the best day is always the whole cycle. The consistency rule does not apply.
   if (!r.consOff && !daily) { const consOk = cycleProfit > 0 && consPct <= r.consistency; checks.push({ k: 'cons', label: `Best day at or under ${r.consistency}% of cycle profit`, ok: consOk, have: consPct, need: r.consistency }); }
   // the buffer is checked on the balance after money held for a payout in review (what a new payout would come out of)
@@ -295,7 +300,7 @@ function payoutQuote(cat, a, opts = {}) {
   if (opts.pending || opts.failed) checks.push({ k: 'open', label: opts.failed ? 'Last payout sent or returned to your balance' : 'No other payout in review on this account', ok: false, have: round2(Number(opts.held || 0)), need: 0 });
   return {
     ok: reasons.length === 0, reasons, checks, max: maxNet, split: r.split, cap: r.cap, lifetime: r.lifetime, lifetimeLeft,
-    number: (a.payout_count || 0) + 1, cycleProfit, withdrawable, payoutMin: r.payoutMin
+    number: (a.payout_count || 0) + 1, cycleProfit, best, withdrawable, payoutMin: r.payoutMin
   };
 }
 
@@ -311,4 +316,4 @@ function payoutStop(a, cb) {
   if (a.sim && a.sim.paused) return 'Payouts on this account are paused. Contact support';
   return ''; }
 
-module.exports = { TRADING_PHASES, fundedOf, splitText, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, payoutQuote };
+module.exports = { TRADING_PHASES, fundedOf, splitText, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, cycleBest, payoutQuote };

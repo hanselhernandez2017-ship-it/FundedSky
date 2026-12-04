@@ -494,6 +494,9 @@ T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off righ
     let ref = ''; let out = {};
     if (r.type === 'split') { // a split boost goes on a funded account the trader picks, for its next payout
       const a = await c.one("SELECT * FROM accounts WHERE id=$1 AND user_id=$2 AND kind='funded' AND phase='active' FOR UPDATE", [clean(b.account, 40), uid]); if (!a) bad('Pick one of your funded accounts.');
+      // A payout already open on the account was quoted at the split it had then, and paying it clears the boost (core.reviewPayout):
+      // a boost redeemed now would be lost. Checked under the account lock that requestPayout also takes, so the two cannot cross.
+      if (await c.one('SELECT 1 FROM payouts WHERE account_id=$1 AND status = ANY($2) LIMIT 1', [a.id, core.OPEN_PAY])) bad(`${a.id} has a payout in progress. Redeem the split boost once that payout is sent or returned to your balance.`);
       const now = require('./rules').rulesFor(await core.catalog(), a).split; if (now >= r.value) bad(`${a.id} already pays you ${now}% on its next payout.`);
       await c.q('UPDATE accounts SET perks=$2 WHERE id=$1', [a.id, JSON.stringify(Object.assign({}, a.perks || {}, { splitOnce: r.value }))]);
       await core.notify(c, uid, `${r.value}% split on your next payout`, `Your next payout from ${a.id} is paid at a ${r.value}% split.`, 'account?acct=' + a.id); ref = 'acct:' + a.id; out = { account: a.id, split: r.value };
