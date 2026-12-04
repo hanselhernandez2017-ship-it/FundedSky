@@ -818,3 +818,8 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 .fsbo .hc-2.one{grid-template-columns:minmax(0,1fr)}
 /* Competitions › Live: the podium stands on a floor line, with room before the leaderboard table (it read as cut off) */
 .fsbo .podium2{border-bottom:1px solid var(--ln);margin-bottom:24px}
+
+/* Settings › Profile › Discord (tr_pages3.js dcBlock) */
+.dcb{margin-top:26px}
+.dcb .dcl .e{display:flex;gap:8px;flex:none}
+@media (max-width:600px){.dcb .dcl{flex-wrap:wrap;gap:10px}.dcb .dcl .e{width:100%;justify-content:flex-start}}

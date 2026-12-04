@@ -643,3 +643,16 @@ CREATE TABLE IF NOT EXISTS campaign_sends (
   at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (campaign_id, email)
 );
+-- Discord (server/discord.js): a trader's linked Discord account (OAuth2 identify + guilds.join; Discord's access token is used once
+-- and never stored), whether payout and funding posts may name them, and the community roles last given to them by role sync
+-- (keys of the role map: member, evaluation, funded), so the 15-minute check only calls Discord when something changed.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS discord_id TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS discord_username TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS discord_linked_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS discord_share_wins BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS discord_roles JSONB;
+-- set when Discord says the linked account is not in the server: role sync skips them until they re-link, click I Agree to the
+-- Rules, or the nightly check finds them back
+ALTER TABLE users ADD COLUMN IF NOT EXISTS discord_left_at TIMESTAMPTZ;
+-- one FundedSky account per Discord account
+CREATE UNIQUE INDEX IF NOT EXISTS users_discord_id ON users(discord_id) WHERE discord_id IS NOT NULL;

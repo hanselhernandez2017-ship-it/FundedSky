@@ -22,6 +22,9 @@ const mac = (s) => crypto.createHmac('sha256', KEY).update(String(s)).digest('he
 const decWith = (k, s) => { const b = Buffer.from(s.slice(4), 'base64'); const d = crypto.createDecipheriv('aes-256-gcm', k, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'); };
 const dec = (s) => { if (!s || !String(s).startsWith('enc:')) return s; try { return decWith(KEY, s); } catch (e) { if (OLDKEY) { try { return decWith(OLDKEY, s); } catch (e2) { /* neither key */ } } return ''; } };
 
+// Discord channel and role maps: [key, label]. Keys are what server/discord.js asks for (ch_payouts, role_funded).
+const DC_CHANNELS = [['announcements', 'Announcements'], ['payouts', 'Wins and Payouts'], ['rules_updates', 'Rule Updates'], ['deals', 'Deals'], ['competitions', 'Competitions'], ['funded_news', 'Funded News (funded traders only)'], ['status', 'Status'], ['mod_log', 'Mod Log'], ['support', 'Support (tickets open as private threads here)'], ['rules', 'Rules (the I Agree to the Rules button)']];
+const DC_ROLES = [['member', 'Member'], ['evaluation', 'Evaluation'], ['funded', 'Funded Trader'], ['moderator', 'Moderator (pinged on new tickets)']];
 // Field types: text (shown), secret (write-only, masked), select
 const PROVIDERS = {
   tailoredpay: { name: 'TailoredPay', cat: 'Payments', role: 'Backup card processor', desc: 'Optional. Offered to the buyer when Stripe declines a card. Becomes the main processor only if Stripe is not connected.', docs: 'https://www.tailoredpay.com',
@@ -51,8 +54,14 @@ const PROVIDERS = {
     fields: [['clientId', 'Client ID (ends in .apps.googleusercontent.com)', 'text'], ['clientSecret', 'Client Secret (GOCSPX-…)', 'secret']] },
   slack: { name: 'Slack', cat: 'Alerts', role: 'Team alerts', desc: 'New orders, payout requests, breaches and tickets posted to a channel.', docs: 'https://api.slack.com/messaging/webhooks',
     fields: [['webhookUrl', 'Incoming Webhook URL', 'secret']] },
-  discord: { name: 'Discord', cat: 'Alerts', role: 'Community announcements', desc: 'Payout announcements to your community channel.', docs: 'https://support.discord.com/hc/en-us/articles/228383668',
-    fields: [['webhookUrl', 'Channel Webhook URL', 'secret']] },
+  // Discord bot (server/discord.js). The 6th item of a field is { sec } (a heading in the Keys drawer) and { pick } (the drawer can
+  // fill it from the server's own channel or role list). Channel and role IDs are picked here, never written into the code.
+  // The old Channel Webhook URL still works on its own: payout posts go there (plain text, never naming anyone) when no bot is set up.
+  discord: { name: 'Discord', cat: 'Community', role: 'Community server bot', desc: 'Posts payouts, newly funded traders, announcements, rule changes, deals, competitions and status to your Discord server, gives traders their Evaluation and Funded Trader roles, and runs the ticket and rules buttons.', docs: 'https://discord.com/developers/applications', main: 'botToken',
+    fields: [['botToken', 'Bot Token (Bot > Reset Token)', 'secret', '', null, { sec: 'Developer Portal' }], ['appId', 'Application ID (General Information)', 'text', ''], ['publicKey', 'Public Key (General Information)', 'text', ''], ['clientId', 'OAuth Client ID (OAuth2)', 'text', ''], ['clientSecret', 'OAuth Client Secret (OAuth2)', 'secret'], ['guildId', 'Server ID (right-click the server > Copy Server ID)', 'text', ''],
+      ...DC_CHANNELS.map(([k, l], i) => ['ch_' + k, l, 'text', '', null, Object.assign({ pick: 'channel' }, i ? {} : { sec: 'Channels' })]),
+      ...DC_ROLES.map(([k, l], i) => ['role_' + k, l, 'text', '', null, Object.assign({ pick: 'role' }, i ? {} : { sec: 'Roles' })]),
+      ['webhookUrl', 'Channel Webhook URL (old setup, used only when no bot token is saved)', 'secret', '', null, { sec: 'Fallback' }]] },
   // Ad platforms (server/mk_send.js sends sales and sign-ups, server/mk_spend.js reads daily spend). Only people who accepted
   // analytics cookies and came from that platform are sent, as hashed email and phone.
   meta_capi: { name: 'Meta Conversions API', cat: 'Advertising', role: 'Sales to Facebook and Instagram ads', desc: 'Sends purchases and sign-ups (hashed email and phone, consented visitors only) to Meta, and reads daily ad spend for the Marketing board.', docs: 'https://developers.facebook.com/docs/marketing-api/conversions-api/get-started',
@@ -105,18 +114,22 @@ async function list() {
     const addrBad = NG.FIELD_RULES[id] ? badField(id, Object.fromEntries(Object.keys(NG.FIELD_RULES[id]).map((k) => [k, (p.fields.find((f) => f[0] === k) || [])[2] === 'secret' ? dec(r.config[k] || '') : r.config[k]]))) : '';
     const note0 = chatNote(id, rows); const note = addrBad ? ('This service is treated as off until the address is fixed. ' + addrBad + (note0 ? ' ' + note0 : '')) : note0;
     return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey && !crispKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '', hookKeyAt: id === 'crisp' && crispKey ? crispKey.at : undefined, note,
-      fields: p.fields.map(([k, label, type, def, opts]) => ({ k, label, type, opts: opts || null, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? keyHint(dec(r.config[k]) || '') : '' })) };
+      fields: p.fields.map(([k, label, type, def, opts, x]) => ({ k, label, type, opts: opts || null, sec: (x && x.sec) || undefined, pick: (x && x.pick) || undefined, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? keyHint(dec(r.config[k]) || '') : '' })) };
   });
 }
 // Saves the settings and returns what changed for the audit log: old and new values for shown fields, and only
 // set, replaced or cleared for secrets (never their values).
+// Discord IDs are numbers (17 to 20 digits) and the Public Key is 64 hex characters: anything else is a paste of the wrong value
+const dcFieldBad = (k, v, label) => { if (/^(appId|clientId|guildId|ch_|role_)/.test(k) && !/^\d{17,20}$/.test(v)) return `${String(label).replace(/ \(.*$/, '')} should be a Discord ID: 17 to 20 digits. Turn on Developer Mode in Discord (User Settings > Advanced), then right-click and Copy ID.`;
+  if (k === 'publicKey' && !/^[0-9a-f]{64}$/i.test(v)) return 'The Public Key is 64 letters and numbers. Copy it from the Developer Portal > General Information.'; return ''; };
 async function save(id, body, actor) {
   const p = PROVIDERS[id]; if (!p) throw new Error('Unknown integration');
   const r = (await load())[id] || { config: {} }; const conf = { ...r.config }; const changes = {};
   const short = (x) => String(x == null ? '' : x).slice(0, 200);
-  for (const [k, , type] of p.fields) {
+  for (const [k, label, type] of p.fields) {
     if (!(k in (body.config || {}))) continue; let v = String(body.config[k] ?? '').trim();
     const chk = NG.checkField(id, k, v); if (!chk.ok) throw new HttpError(400, chk.msg); if (v) v = chk.value;
+    if (id === 'discord' && v) { const why = dcFieldBad(k, v, label); if (why) throw new HttpError(400, why); }
     if (type === 'secret') { if (v) { changes[k] = r.config[k] ? 'replaced' : 'set'; conf[k] = enc(v); } else if (body.clear && body.clear.includes(k) && r.config[k]) { changes[k] = 'cleared'; delete conf[k]; } } else { if (short(r.config[k]) !== short(v)) changes[k] = { from: short(r.config[k]), to: short(v) }; conf[k] = v; }
   }
   // Connecting a service for the first time (its main key saved where none was before) switches it on, so a saved key is a working one.
@@ -127,6 +140,8 @@ async function save(id, body, actor) {
   await db.q(`INSERT INTO integrations(id,config,enabled,updated_by,updated_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT (id) DO UPDATE SET config=$2, enabled=$3, updated_by=$4, updated_at=now()`, [id, conf, enabled, actor || null]);
   bust(); try { require('./landing').clear(); } catch (e) { /* the home page picks it up within 30 seconds */ }
   if (!!r.enabled !== enabled) changes.enabled = { from: !!r.enabled, to: enabled };
+  // Discord: the moment it is set up is fixed now, so the first payout after setup is posted (server/discord.js markSince)
+  if (id === 'discord' && enabled && (conf.botToken || conf.webhookUrl)) await require('./discord').markSince().catch(() => {});
   return changes;
 }
 async function mark(id, ok, err) { await db.q("UPDATE integrations SET status=$2, last_check=now(), last_error=$3 WHERE id=$1", [id, ok ? 'live' : 'error', err || '']); bust(); }
@@ -232,7 +247,11 @@ const TESTS = {
     if (!/^\d+$/.test(String(c.projectId || '').trim())) throw new Error('Tracking is on, but the project ID should be a number. Find it in PostHog > Settings > Project.');
     await require('./phlive').test(c); return 'Tracking is on, and Analytics can read live visitors'; },
   async slack(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: ':white_check_mark: FundedSky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Slack returned ' + r.status); return 'Test message posted'; },
-  async discord(c) { const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'FundedSky is connected to this channel.' }), signal: T() }); if (!r.ok) throw new Error('Discord returned ' + r.status); return 'Test message posted'; },
+  // Discord: with a bot token, GET /users/@me and a look at every mapped channel and role (server/discord.js test, posts nothing).
+  // With only the old webhook address, a test message to that channel as before.
+  async discord(c) { if (c.botToken) return require('./discord').test(c);
+    if (!c.webhookUrl) throw new Error('Missing: Bot Token');
+    const r = await fetch(c.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'FundedSky is connected to this channel.', allowed_mentions: { parse: [] } }), signal: T() }); if (!r.ok) throw new Error('Discord returned ' + r.status); return 'Test message posted. Add a Bot Token to use the FundedSky bot'; },
   // Ad platforms: server/mk_send.js test() (Meta and TikTok test event codes, Google validateOnly, X account read; mock locally)
   async meta_capi(c) { return require('./mk_send').test('meta_capi', c); },
   async google_ads(c) { return require('./mk_send').test('google_ads', c); },
@@ -242,7 +261,7 @@ const TESTS = {
 async function test(id) {
   const r = (await load())[id]; if (!r) throw new Error('Save the settings first.');
   const c = {}; for (const [k, , type, def] of PROVIDERS[id].fields) { const v = r.config[k]; c[k] = type === 'secret' ? dec(v) : (v == null || v === '' ? def || '' : v); }
-  const missing = PROVIDERS[id].fields.filter(([k, , type]) => type === 'secret' && !c[k] && !['webhookSecret', 'callbackPassword', 'tokenKey', 'personalKey'].concat(id === 'intercom' ? ['clientSecret', 'messengerSecret'] : []).includes(k)).map((f) => f[1]);
+  const missing = id === 'discord' ? [] : PROVIDERS[id].fields.filter(([k, , type]) => type === 'secret' && !c[k] && !['webhookSecret', 'callbackPassword', 'tokenKey', 'personalKey'].concat(id === 'intercom' ? ['clientSecret', 'messengerSecret'] : []).includes(k)).map((f) => f[1]);
   if (missing.length) { await mark(id, false, 'Missing: ' + missing.join(', ')); throw new Error('Missing: ' + missing.join(', ')); }
   const why = badField(id, c); if (why) { await mark(id, false, why); throw new Error(why); }
   for (const k of Object.keys(NG.FIELD_RULES[id] || {})) c[k] = NG.checkField(id, k, c[k]).value;
@@ -288,6 +307,7 @@ async function alert(kind, text, data) {
     const s = await cfg('slack'); if (s && s.webhookUrl && set.v['slack_' + kind] !== false) fetch(s.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: slackEsc(text) }), signal: T(8000) }).catch(() => {});
   } catch (e) { /* alerts never break the caller */ }
 }
-async function announce(text) { try { const d = await cfg('discord'); if (d && d.webhookUrl) fetch(d.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text }), signal: T(8000) }).catch(() => {}); } catch (e) { /* ignore */ } }
+// Plain text to the old Discord channel webhook (the fallback server/discord.js uses when no bot token is saved). No mentions ever.
+async function announce(text) { try { const d = await cfg('discord'); if (d && d.webhookUrl) return fetch(d.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }), signal: T(8000) }).then((r) => r.ok, () => false); } catch (e) { /* ignore */ } return false; }
 
-module.exports = { slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };
+module.exports = { DC_CHANNELS, DC_ROLES, slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };

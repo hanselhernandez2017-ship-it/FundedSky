@@ -84,6 +84,8 @@ async function ingestTrade(c, a, t, day) {
 // What a breach sets off: outgoing webhooks, the breach email, the trader's bell and (funded) the team alert. a: the account before it
 // broke the rule, na: after. Used for a breach on a trade (ingestTrade) and one decided at the rollover (closeAccountDay, Close at End of Day).
 async function onBreach(c, a, na, e) {
+  // Discord: the Evaluation or Funded Trader role comes off a few seconds after this commits when nothing else qualifies (server/discord.js)
+  require('./discord').syncSoon(a.user_id);
   // an automatic decision: logged on the account (its History tab shows "Breached by Rule") with the rule and the numbers
   await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['rule.breach', a.id, { reason: String(e.msg || na.breach_reason || ''), balance: Number(na.balance), floor: Number(na.floor || a.floor) }]);
   { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [a.user_id]); require('./integrations').outHooks('breach', `${a.id} broke a rule`, { account: a.id, kind: a.kind, plan: a.plan, size: a.size, rule: String(e.msg || '').split(/[:.(]/)[0].trim() || 'Account rule', reason: String(e.msg || ''), balance: Number(na.balance), floor: Number(na.floor || a.floor), breachedAt: na.breached_at || new Date().toISOString(), user: wu ? { id: wu.tid, email: wu.email } : null }); }

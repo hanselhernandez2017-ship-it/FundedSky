@@ -635,3 +635,6 @@ a.lnk{text-decoration:none}a.ali{color:inherit;text-decoration:none}
 .vck2{display:flex;gap:10px;align-items:flex-start;margin:12px 0 0;cursor:pointer}.vck2 input{width:18px;height:18px;flex:none;margin:1px 0 0;padding:0;accent-color:var(--sky)}.vck2 b{display:block;font-size:13.5px;font-weight:600}.vck2 small{display:block;margin-top:2px}
 .vbar{height:6px;border-radius:3px;background:var(--p3);overflow:hidden;margin-top:16px}.vbar i{display:block;height:100%;background:var(--sky);transition:width .2s}
 @media (max-width:860px){.vrow{grid-template-columns:54px minmax(0,1fr)}.vrow .il{grid-column:1 / -1;justify-content:flex-start}}
+
+/* Announcement drawer: Post to Discord options */
+.dcopt{gap:4px}.dcopt .chkl{display:flex;align-items:center;gap:8px;font-weight:600;margin-top:6px;cursor:pointer}.dcopt .chkl input{width:16px;height:16px;flex:none;margin:0;accent-color:var(--sky)}.dcopt .hint{margin:0 0 4px 24px}

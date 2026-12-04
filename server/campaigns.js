@@ -309,6 +309,8 @@ async function runDue() {
       try { const r = await sendOne(id, by, until); out.sent += r.sent || 0; if (r.held) out.held++; if (r.done) out.done++; }
       catch (e) { console.error('campaign', id, e.message); await failed(id, by, e.message); }
     }
+    // A campaign with a promo code that just went out is posted once to the Discord deals channel (server/discord.js)
+    if (due.length) require('./discord').postCampaigns().catch((e) => console.error('discord deals', e.message));
   } finally { await db.q("DELETE FROM kv WHERE k='campaigns.running' AND v->>'by' = $1", [by]).catch((e) => console.error('campaigns unlock', e.message)); }
   return out;
 }

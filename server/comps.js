@@ -291,7 +291,7 @@ async function start(id, actor) {
     // accounts closed when this competition was set back to upcoming (or reopened after it ended) open again with it
     await t.q("UPDATE accounts SET phase='active', closed_at=NULL, breach_reason=NULL WHERE comp=$1 AND phase='closed' AND breach_reason='Competition ended'", [id]); return true; });
   content.reset();
-  if (made) { await core.audit(actor || null, 'competition.start', id, { auto: !actor }); await sync(); }
+  if (made) { await core.audit(actor || null, 'competition.start', id, { auto: !actor }); await sync(); require('./discord').compsSoon(); }
   return { started: made };
 }
 
@@ -310,6 +310,8 @@ async function end(id, actor) {
   if (!r) return { ended: false, winners: ((await kvGet('store.competitions.winners')) || {})[id] || [] };
   await core.audit(actor || null, 'competition.end', id, { auto: !actor, winners: r.winners.map((w) => [w.place, w.uid, w.prize]), tierBonuses: r.bonus.size, tierCredits: [...r.bonus.values()].reduce((s2, x) => s2 + x.bonus, 0) });
   await tellEnd(r.c, r.B, r.winners, r.bonus).catch((e) => console.error('comps tellEnd', e.message));
+  // Discord competitions channel: the results post (server/discord.js; the 15-minute run catches it too)
+  require('./discord').compsSoon();
   return { ended: true, winners: r.winners };
 }
 // A prize place comes with a certificate (server/certs.js builds it from the stored winner): its ID and public link, or null when

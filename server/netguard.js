@@ -43,6 +43,21 @@ function checkField(id, k, v) {
   const r = ruleFor(id, k); if (!r || v == null || v === '') return { ok: true, value: v };
   const out = r.ok(String(v).trim()); return out ? { ok: true, value: out } : { ok: false, msg: r.msg };
 }
+// ---------- Discord bot API (server/discord.js) ----------
+// Every bot, OAuth and interaction follow-up call is built here from a path, so it can only reach https://discord.com/api/v10.
+// DISCORD_API_BASE points at a local stand-in for tests on a laptop (http://127.0.0.1:<port> or localhost only); it is ignored in
+// production and on Railway.
+const DISCORD_API = 'https://discord.com/api/v10';
+const IS_PROD = () => process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
+const discordBase = () => { const s = String(process.env.DISCORD_API_BASE || '').replace(/\/+$/, ''); return !IS_PROD() && /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}(\/[\w/.-]*)?$/.test(s) ? s : DISCORD_API; };
+// The full address for an API path such as /channels/123/messages. Refuses anything that is not a plain path (no scheme, host,
+// "..", query tricks or spaces): the path is the only part a caller chooses.
+function discordUrl(p) {
+  const s = String(p || '');
+  if (!/^\/[A-Za-z0-9_@\-./]*(\?[A-Za-z0-9_=&%.-]*)?$/.test(s) || /\.\.|\/\//.test(s)) throw refuse('Not a Discord API path.');
+  return discordBase() + s;
+}
+
 // Script hosts every allowed gateway can serve Collect.js from, for the Content-Security-Policy
 const gatewayCsp = () => GATEWAY_HOSTS.concat(extraGateways()).map((h) => 'https://' + h).concat(GATEWAY_SUFFIXES.map((s) => 'https://*' + s));
 
@@ -116,4 +131,4 @@ function postJSON(url, { headers, body, timeout } = {}) {
   });
 }
 
-module.exports = { RULES, FIELD_RULES, ruleFor, checkField, gatewayCsp, POSTHOG_HOSTS, blockedIp, hookUrl, checkHook, postJSON, guardedLookup, PRIVATE_MSG, _m: M };
+module.exports = { discordUrl, discordBase, DISCORD_API, RULES, FIELD_RULES, ruleFor, checkField, gatewayCsp, POSTHOG_HOSTS, blockedIp, hookUrl, checkHook, postJSON, guardedLookup, PRIVATE_MSG, _m: M };
