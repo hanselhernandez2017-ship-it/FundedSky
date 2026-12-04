@@ -42,10 +42,14 @@ function saleVars(cat, p) {
 // The "agreement" email quotes the funded account the evaluation opens (core.agreementReady): the preview uses the same live rules
 function agreementVars(cat, a) {
   const R = require('./rules'); const r = R.fundedOf(cat, a); const wd = r.daily ? 1 : (r.winDays || 5);
-  return { split: R.splitText(r), payout_rule: `${wd} winning ${wd === 1 ? 'day' : 'days'} of $${r.winDayMin || 100}+ for each payout` };
+  // the funded account's own limits and the fee this evaluation was sold with (its snapshot and fees, never today's catalog)
+  const usd = (v) => '$' + Number(v).toLocaleString('en-US'); const fee = Number(require('./core').feesOf(cat, a).activation) || 0;
+  const caps = r.capFirst ? (r.capLater && r.capLater !== r.capFirst ? `${usd(r.capFirst)} on payouts 1 to 3, then ${usd(r.capLater)}` : usd(r.capFirst)) : '';
+  return { split: R.splitText(r), payout_rule: `${wd} winning ${wd === 1 ? 'day' : 'days'} of $${r.winDayMin || 100}+ for each payout`, caps, per_payout: r.profitPct ? `${r.profitPct}% of your profit` : '',
+    fee_due: fee ? `${usd(fee)}, paid once after you sign` : '', fee: fee ? usd(fee) : '' };
 }
 // The optional activation-fee step in the "You Passed" email (left out when the plan has no fee)
-const passVars = (fee) => ({ fee_step: fee ? 'Pay the activation fee' : '', fee_line: fee ? `A one-time fee of $${Number(fee).toLocaleString('en-US')} on your plan.` : '' });
+const passVars = (fee) => ({ fee_step: fee ? 'Pay the activation fee' : '', fee_line: fee ? `A one-time fee of $${Number(fee).toLocaleString('en-US')}, set when you bought this account. Pay it from your dashboard with Pay Activation Fee, and your funded account opens.` : '' });
 // The welcome email goes to a trader who has not bought yet, so it names the best ongoing profit split any live plan offers ("up to 90%"),
 // not one plan's split. The ongoing split is used (rules asked for a late payout, so a higher first-payout split is never quoted). No split in the catalog: the
 // sentence is left out ({welcome_pitch} is the whole closing sentence).
@@ -61,12 +65,21 @@ async function sendWelcome(userId) {
   let v = welcomeVars(null); try { v = welcomeVars(await require('./core').catalog()); } catch (e) { console.error('welcomeVars', e.message); }
   require('./mail').t('welcome', userId, Object.assign({ url: require('./auth').BASE() + '/checkout' }, v));
 }
+// The passed-account reminders (automations.js): "agreeremind" while the agreement is unsigned, "actremind" while the activation fee
+// is unpaid. since: when it passed or was signed, in words ("yesterday", "3 days ago"); the terms come from agreementVars.
+function remindVars(cat, a, at, planName) {
+  const d = Math.max(1, Math.floor((Date.now() - new Date(at).getTime()) / 864e5)); const v = agreementVars(cat, a);
+  return Object.assign({}, v, { account: a.id, size: '$' + Number(a.size) / 1000 + 'K', plan: planName || a.plan, since: d === 1 ? 'yesterday' : `${d} days ago`,
+    fee_then: v.fee ? ` and pay the one-time ${v.fee} activation fee` : '' });
+}
 // Sample values for previews and test sends on the Emails board, from the live settings
 async function samples() {
   const core = require('./core'); const R = require('./rules'); const cat = await core.catalog();
   const p0 = (cat.plans || []).find((p) => p.active !== false && p.kind === 'evaluation' && p.id !== 'instant'); if (!p0) return {};
   const z = ((p0.sizes || []).find((x) => x.size === 50000 && x.active !== false) || (p0.sizes || [])[0] || {}).size || 50000;
   const lim = R.rulesFor(cat, { plan: p0.id, size: z, kind: 'evaluation' }).inactivity || 30; const lv = await loginVars('Tradovate');
-  return { welcome: welcomeVars(cat), ready: lv, funded: lv, passed: passVars(core.feesOf(cat, { plan: p0.id, size: z }).activation), firstday: newsVars(cat, p0.id, z), inactive1: idleVars(lim, lim - 7), inactive2: Object.assign({ account: 'FS-50K-10432' }, idleVars(lim, lim - 3)), sale: saleVars(cat, salePromo(cat)) || {}, agreement: Object.assign({ account: 'FS-' + Math.round(z / 1000) + 'K-10432' }, agreementVars(cat, { plan: p0.id, size: z, addons: [] })) };
+  return { welcome: welcomeVars(cat), ready: lv, funded: lv, passed: passVars(core.feesOf(cat, { plan: p0.id, size: z }).activation), firstday: newsVars(cat, p0.id, z), inactive1: idleVars(lim, lim - 7), inactive2: Object.assign({ account: 'FS-50K-10432' }, idleVars(lim, lim - 3)), sale: saleVars(cat, salePromo(cat)) || {}, agreement: Object.assign({ account: 'FS-' + Math.round(z / 1000) + 'K-10432' }, agreementVars(cat, { plan: p0.id, size: z, addons: [] })),
+    agreeremind: remindVars(cat, { id: 'FS-' + Math.round(z / 1000) + 'K-10432', plan: p0.id, size: z, addons: [] }, new Date(Date.now() - 864e5), p0.name),
+    actremind: remindVars(cat, { id: 'FS-' + Math.round(z / 1000) + 'K-10432', plan: p0.id, size: z, addons: [] }, new Date(Date.now() - 3 * 864e5), p0.name) };
 }
-module.exports = { welcomeVars, sendWelcome, passVars, agreementVars, samples, platLive, loginVars, newsVars, idleVars, salePromo, saleVars, saleDates, dayWord };
+module.exports = { welcomeVars, sendWelcome, passVars, agreementVars, remindVars, samples, platLive, loginVars, newsVars, idleVars, salePromo, saleVars, saleDates, dayWord };

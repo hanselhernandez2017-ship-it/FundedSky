@@ -118,4 +118,4 @@ async function run() {
   await core.audit(null, 'catalog.plans2026', 'catalog', { version: cat.version });
   return true;
 }
-module.exports = { run, buildCatalog, buildPacks, rulesFor };
+module.exports = { run, buildCatalog, buildPacks, rulesFor, PRICE };

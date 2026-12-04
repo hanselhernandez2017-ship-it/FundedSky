@@ -30,6 +30,24 @@ function feesOf(cat, a, ord) {
   const reset = f.reset != null ? Number(f.reset) : line && line.reset != null ? Number(line.reset) : s && s.reset ? Number(s.reset) : xs.rst ? Number(xs.rst) : xf.reset ? Number(xf.reset) : Math.round(price * (cat.resetPct || 50) / 100);
   return { price, activation, reset, onSale: !!s };
 }
+// Add-ons (catalog addons[id]): { name, desc, pct, pctBy?, flat?, discountable?, forSale?, fx? }.
+// pctBy: a percent per plan ({ starter: 20, prime: 15 }), else pct for every plan. forSale: false is a retired add-on: never sold
+// again (checkout, resets), but kept in the catalog because accounts that bought it still read its name and keep its effect.
+const addonOnSale = (def) => !!def && def.forSale !== false;
+function addonPct(def, planId) { const by = def && def.pctBy && typeof def.pctBy === 'object' ? def.pctBy[planId] : null; return by != null && by !== '' && Number.isFinite(Number(by)) ? Number(by) : Number((def && def.pct) || 0); }
+// The price of one add-on on one account of a plan whose size costs unit (whole dollars, as every add-on is priced)
+function addonAmt(def, planId, unit) { return def.flat != null && Number(def.flat) > 0 ? Number(def.flat) : Math.round(Number(unit) * addonPct(def, planId) / 100); }
+// The activation fees an evaluation order's accounts owe later (Starter), from the order's own lines (the fee each was sold with):
+// [{ fee: '+$149', amount: 149, txt: 'activation fee when you pass (not charged today)' }]. The payment page, the "You're In" page,
+// the receipt and Billing all say it the same way. Other order kinds, and plans with no fee, give an empty list.
+function actNotes(cat, items, kind) {
+  if (kind && !['evaluation', 'mixed'].includes(kind)) return [];
+  const L = (Array.isArray(items) ? items : []).filter((i) => Number(i && i.activation) > 0); const many = (Array.isArray(items) ? items : []).length > 1; const out = [];
+  for (const i of L) { const p = planDef(cat, i.plan) || {}; const amount = Number(i.activation);
+    const t = { fee: '+$' + amount.toLocaleString('en-US'), amount, txt: 'activation fee ' + (many ? `on ${p.short || String(i.plan).charAt(0).toUpperCase() + String(i.plan).slice(1)} $${Number(i.size) / 1000}K ` : '') + 'when you pass (not charged today)' };
+    if (!out.some((x) => x.fee === t.fee && x.txt === t.txt)) out.push(t); }
+  return out;
+}
 // Fees to keep on a new account of this size, as the catalog has them now
 function feesNow(cat, plan, size) { const s = sizeDef(cat, plan, size); if (!s) return null; const price = priceOf(s); return { price, activation: Number(s.activation || 0), reset: s.reset ? Number(s.reset) : Math.round(price * (cat.resetPct || 50) / 100) }; }
 const M = (...a) => require('./mail').t(...a);
@@ -74,13 +92,13 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     const qty = Math.max(1, Math.min(5, parseInt(it.qty, 10) || 1));
     if (it.platform && !p.platforms.includes(it.platform)) bad(`${it.platform} is not offered on the ${p.name}.`);
     const platform = it.platform || p.defPlatform || p.platforms[0];
-    // Keep 100% is for Instant only (rules.keep100Ok), even if the Catalog offers it on another plan
-    const addons = (it.addons || []).filter((x) => p.addons.includes(x) && cat.addons[x] && (x !== KEEP100.id || keep100Ok(p)));
+    // only add-ons the plan offers and that are still for sale (a retired add-on, addonOnSale, is never sold again)
+    const addons = (it.addons || []).filter((x) => p.addons.includes(x) && addonOnSale(cat.addons[x]) && (x !== KEEP100.id || keep100Ok(p)));
     (it.addons || []).filter((x) => !addons.includes(x)).forEach((x) => notes.push(`${(cat.addons[x] || {}).name || 'An add-on'} is not offered on the ${p.name}, so it was taken out of your cart.`));
     const unit = priceOf(s); count += qty;
     comps.push({ li, type: 'base', plan: p.id, size: s.size, label: `${kLabel(s.size)} ${p.short} · ${p.kind === 'funded' ? 'Funded Account' : 'Evaluation'}${qty > 1 ? ' × ' + qty : ''}`, amt: unit * qty, rem: unit * qty, floor: Number(s.floor || 0) * qty });
     for (let i = 0; i < qty; i++) accts.push({ li, plan: p.id, size: s.size, price: unit });
-    for (const ad of addons) { const a = cat.addons[ad]; const amt = round2((a.flat != null && Number(a.flat) > 0 ? Number(a.flat) : Math.round(unit * a.pct / 100)) * qty);
+    for (const ad of addons) { const a = cat.addons[ad]; const amt = round2(addonAmt(a, p.id, unit) * qty);
       comps.push({ li, type: 'addon', aid: ad, plan: p.id, size: s.size, label: `${a.name}${qty > 1 ? ' × ' + qty : ''}`, amt, rem: amt, floor: 0, discountable: a.discountable !== false }); }
     const fz = feesNow(cat, p.id, s.size); norm.push({ plan: p.id, size: s.size, platform, addons, qty, unit, activation: fz.activation, reset: fz.reset });
   });
@@ -242,9 +260,14 @@ async function createAccount(c, { userId, orderId, plan, size, platform, addons,
   const cat = await catalog(); const fee = fees || feesNow(cat, plan, size);
   let snap = rs || R.snapshot(cat, plan, size);
   const k = kind || (plan === 'instant' ? 'funded' : 'evaluation');
-  // Keep 100% (Instant add-on): 100% split on the first 3 payouts, written into this account's rule snapshot (rules.keep100Snap).
-  // Only a new account bought with it gets it; the add-on stays on the account's add-on list for the dashboard and Back Office.
-  if ((addons || []).includes(R.KEEP100.id)) { if (k === 'funded' && R.keep100Ok(planDef(cat, plan) || { id: plan })) snap = R.keep100Snap(snap); else addons = addons.filter((x) => x !== R.KEEP100.id); }
+  // Keep 100%: 100% split on the first 3 payouts, written into this account's rule snapshot (rules.keep100Snap), on every plan. On an
+  // evaluation it goes into the evaluation's snapshot (its funded rules); the funded account opens from that snapshot (rs, passed in by
+  // activateFunded, already carrying it) and a reset keeps the same row and snapshot. Only an account bought with it gets it; the add-on
+  // stays on the account's add-on list for the dashboard and Back Office.
+  if ((addons || []).includes(R.KEEP100.id)) { if (R.keep100Ok(planDef(cat, plan) || { id: plan })) { if (!(rs && rs.keep100)) snap = R.keep100Snap(snap); } else addons = addons.filter((x) => x !== R.KEEP100.id); }
+  // Rule effects of other add-ons (catalog addons[id].fx, rules.addonFxSnap), applied once at purchase; a funded account opened from an
+  // evaluation already has them in the snapshot it is given
+  for (const x of addons || []) if (x !== R.KEEP100.id && !(snap.fx && snap.fx[x]) && cat.addons && cat.addons[x]) snap = R.addonFxSnap(snap, x, cat.addons[x]);
   const id = await newAccountId(c, size);
   const st = R.initialState(cat, { plan, size, kind: k, rs: snap });
   const freeResets = (addons || []).includes('reset') ? 1 : 0;
@@ -252,7 +275,7 @@ async function createAccount(c, { userId, orderId, plan, size, platform, addons,
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
   [id, userId, orderId || null, parentId || null, plan, size, platform || 'Tradovate', k, st.start_bal, st.balance, st.peak_eod, st.floor, st.cycle_profit_start, JSON.stringify(addons || []), freeResets, tradeDate(), simTraits(k), k === 'funded' ? new Date() : null, snap, fee ? JSON.stringify(fee) : null]);
   // the account's History shows the split it was sold with (Keep 100%)
-  if (snap.keep100) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [null, 'account.keep100', id, { order: orderId || null, splitFirst: snap.o.funded.splitFirst, splitFirstCount: snap.o.funded.splitFirstCount, then: R.rulesFor(cat, { plan, size, kind: k, payout_count: 1e6, rs: snap }).split }]);
+  if (snap.keep100 && !(rs && rs.keep100)) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [null, 'account.keep100', id, { order: orderId || null, splitFirst: snap.o.funded.splitFirst, splitFirstCount: snap.o.funded.splitFirstCount, then: R.rulesFor(cat, { plan, size, kind: k, payout_count: 1e6, rs: snap }).split }]);
   // Discord role sync (server/discord.js) a few seconds after this commits (a new evaluation or funded account)
   require('./discord').syncSoon(userId);
   return id;
@@ -383,7 +406,9 @@ async function activateFunded(c, accountId, userId, orderId) {
   if (a.phase !== 'passed') bad('This account has not passed yet.');
   const existing = await c.one('SELECT id FROM accounts WHERE parent_id=$1', [a.id]);
   if (existing) return existing.id;
-  const id = await createAccount(c, { userId, orderId, plan: a.plan, size: a.size, platform: a.platform, addons: (a.addons || []).filter((x) => x === 'daily'), kind: 'funded', parentId: a.id, rs: a.rs || undefined, fees: a.fees || feesOf(cat0, a) });
+  // the add-ons bought with the evaluation carry over (rules.carriedAddons: Daily Payouts on older accounts, Keep 100%, any add-on
+  // with rule effects); their effects are already in the evaluation's snapshot (a.rs), which the funded account opens with
+  const id = await createAccount(c, { userId, orderId, plan: a.plan, size: a.size, platform: a.platform, addons: R.carriedAddons(a.addons), kind: 'funded', parentId: a.id, rs: a.rs || undefined, fees: a.fees || feesOf(cat0, a) });
   const steps = { ...(a.steps || {}), funded: new Date().toISOString(), ...(orderId ? { activation: new Date().toISOString() } : {}) };
   await c.q("UPDATE accounts SET phase='closed', closed_at=now(), steps=$2 WHERE id=$1", [a.id, steps]);
   await c.q('UPDATE accounts SET steps=$2 WHERE id=$1', [id, steps]);
@@ -416,6 +441,8 @@ async function signAgreement(userId, accountId) {
     if (!fee) { const id = await activateFunded(c, a.id, userId, null); await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'account.agreement', a.id, { by: 'trader', funded: id }]); return { funded: id }; }
     if (!(a.steps && a.steps.agreement)) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'account.agreement', a.id, { by: 'trader', fee }]);
     if (!(a.steps && a.steps.agreement)) M('actfee', userId, { account: a.id, plan: await pName(a.plan), size: kLabel(a.size), fee: money(fee), url: require('./auth').BASE() + '/app#account?acct=' + a.id });
+    // the bell too (the same words as the dashboard's Pay Activation Fee step), once, on the first signature
+    if (!(a.steps && a.steps.agreement)) await notify(c, userId, `Pay the activation fee for ${a.id}`, `You signed the funded agreement. Pay the ${money(fee)} activation fee to open your funded account.`, 'account?acct=' + a.id);
     return { activation: fee };
   });
 }
@@ -764,4 +791,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   return out;
 }
 
-module.exports = { feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };
+module.exports = { actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };

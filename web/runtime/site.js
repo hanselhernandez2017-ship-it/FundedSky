@@ -19,6 +19,12 @@
 (function () {
   const M = (v) => FSX.money(v);
   const lineOut = (l) => ({ label: l.label, note: l.note || '', amount: l.free ? 'Free' : l.amount < 0 ? '−' + M(-l.amount) : M(l.amount), color: document.documentElement.dataset.theme === 'light' ? (l.free ? '#0F66BA' : l.amount < 0 ? '#0A7245' : l.kind === 'addon' ? '#5E636C' : '#2B2E34') : (l.free ? '#7CC4FF' : l.amount < 0 ? '#5FD39B' : l.kind === 'addon' ? '#9C9693' : '#D4CFCD') });
+  // The activation fees a cart or an order's lines owe later, one note each: "+$149 activation fee when you pass (not charged today)".
+  // Fees come from the plan's size (a cart) or the order line itself (an order: the fee it was sold with). Plans with no fee add nothing.
+  FSX.actNotes = function (cat, items) { const P = (id) => ((cat && cat.plans) || []).find((p) => p.id === id) || {}; const many = (items || []).length > 1;
+    const out = []; (items || []).forEach((i) => { const fee = i.activation != null ? Number(i.activation) : Number(((P(i.plan).sizes || []).find((z) => z.size === Number(i.size)) || {}).activation || 0);
+      if (!(fee > 0)) return; const t = { fee: '+$' + fee.toLocaleString('en-US'), txt: 'activation fee ' + (many ? 'on ' + (P(i.plan).short || i.plan) + ' $' + Number(i.size) / 1000 + 'K ' : '') + 'when you pass (not charged today)' };
+      if (!out.some((x) => x.fee === t.fee && x.txt === t.txt)) out.push(t); }); return out; };
   FSX.checkout = {
     async load(member) {
       const cat = await FSX.loadCatalog();
@@ -40,10 +46,12 @@
       const n = items.reduce((s, i) => s + i.qty, 0);
       const first = items[0]; const p0 = P(first.plan);
       return { cat, source: 'cart', items, note, cartKey: FSX.cart.key(items, note ? '' : saved.promo), promo: priced.promo || (priced.autoCard ? null : priced.coupon), lines, total: priced.total,
+        // an activation fee due after passing (Starter) is said in the order summary on the payment page too; never part of this total
+        act: FSX.actNotes(cat, items),
         title: n > 1 ? n + ' Accounts' : `${p0.short} · $${first.size / 1000}K`, sub: n > 1 ? items.map((i) => `${P(i.plan).short} $${i.size / 1000}K${i.qty > 1 ? ' × ' + i.qty : ''}`).join(', ') : [first.platform].concat(first.addons.map((k) => cat.addons[k].name)).join(' · ') };
     },
     fromOrder(o, cat) {
-      return { cat, source: 'order', code: o.code, status: o.status, note: o.note || '', lines: o.lines.map(lineOut), total: o.total, kind: o.kind, account: o.account || '',
+      return { cat, act: o.act || (['evaluation', 'mixed'].includes(o.kind) ? FSX.actNotes(cat, o.items || []) : []), source: 'order', code: o.code, status: o.status, note: o.note || '', lines: o.lines.map(lineOut), total: o.total, kind: o.kind, account: o.account || '',
         title: o.kind === 'activation' ? 'Activation Fee' : o.kind === 'reset' ? 'Account Reset' : o.kind === 'credits' ? ((o.lines[0] || {}).label || 'Credits').replace(/ \(.*\)$/, '') : 'Order ' + o.code, sub: o.kind === 'activation' ? 'For ' + (o.account || '') : o.lines.filter((l) => l.kind === 'plan').map((l) => l.label).join(', ') };
     },
     async pay(sum, st) {

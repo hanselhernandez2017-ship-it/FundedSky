@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Keep 100% (Instant add-on 'split100', server/keep100.js, rules.KEEP100): the trader keeps 100% of the profit on the first 3 paid
-// payouts, then the plan's split.
+// Keep 100% (add-on 'split100', server/keep100.js, rules.KEEP100): the trader keeps 100% of the profit on the first 3 paid
+// payouts, then the plan's split. Instant only when it was added (Dec 2026); on every plan since the 2027 lineup
+// (server/lineup2027.js, priced per plan; tests tools/qa/lineup2027.test.js), so the live-catalog checks here follow that.
 //   - catalog: added once and only where missing (an edited add-on keeps its name, text and price; Essential and Prime never get it)
 //   - pricing: 25% of the size price in whole dollars like every add-on ($87 / $125 / $167 / $207), with a bundle, a promo code and
 //     at the 50% floor exactly as the other add-ons are treated; not offered on Essential or Prime (taken out of the cart)
@@ -60,8 +61,8 @@ test('pricing math: 25% of each Instant price, rounded to whole dollars as every
   // the same rounding the existing add-ons get (Daily Payouts 35% of a $149 Essential is $52, not $52.15)
   assert.equal(Math.round(149 * CAT.addons.daily.pct / 100), 52);
 });
-test('offered on Instant only: keep100Ok', () => {
-  for (const p of CAT.plans) assert.equal(R.keep100Ok(p), p.id === 'instant', p.id);
+test('offered on every plan since the 2027 lineup: keep100Ok', () => {
+  for (const p of CAT.plans) assert.equal(R.keep100Ok(p), true, p.id);
 });
 test('snapshot: splitFirst 100 / splitFirstCount 3 on the funded rules, on a copy (the catalog is untouched)', () => {
   const s0 = R.snapshot(CAT, 'instant', 50000); const s = R.keep100Snap(s0);
@@ -164,10 +165,10 @@ test.after(async () => {
   try { await db.pool.end(); } catch (e) { /* no database */ }
 });
 
-dbt('migration: the live catalog has it on Instant only, and a second run changes nothing', async () => {
+dbt('migration: the live catalog has it (on every plan since the 2027 lineup), and a second run changes nothing', async () => {
   const cat = await core.catalog(true);
   assert.equal(cat.addons.split100.name, 'Keep 100%'); assert.equal(cat.addons.split100.pct, 25);
-  for (const p of cat.plans) assert.equal((p.addons || []).includes('split100'), p.id === 'instant', p.id);
+  for (const p of cat.plans) assert.equal((p.addons || []).includes('split100'), true, p.id);
   const v = cat.version; assert.equal(await K.run(), false); assert.equal((await core.catalog(true)).version, v);
 });
 dbt('migration: never brought back after the Catalog takes it off Instant, and never overwrites an edit', async () => {
@@ -192,20 +193,20 @@ dbt('pricing: all 4 sizes, server re-pricing (core.priceCart)', async () => {
     const two = await core.priceCart([item('instant', z, ['split100'], 2)]); assert.equal(line(two, 'Keep 100% × 2').amount, 2 * ADDON[z]);
   }
 });
-dbt('not offered on Essential or Prime: taken out of the cart with a note', async () => {
-  for (const [pl, nm] of [['essential', 'Essential Plan'], ['prime', 'Prime Plan']]) {
+dbt('on Essential and Prime since the 2027 lineup (20% and 15%); a plan the Catalog does not list it on takes it out with a note', async () => {
+  for (const [pl, amt] of [['essential', 32], ['prime', 34]]) {
     const pr = await core.priceCart([item(pl, 50000, ['split100'])]);
-    assert.equal(pr.lines.some((l) => l.kind === 'addon'), false, pl); assert.deepEqual(pr.items[0].addons, []); assert.deepEqual(pr.notes, [`Keep 100% is not offered on the ${nm}, so it was taken out of your cart.`]);
+    assert.equal(line(pr, 'Keep 100%').amount, amt, pl); assert.deepEqual(pr.items[0].addons, ['split100']); assert.deepEqual(pr.notes, []);
   }
-  // even if the Catalog lists it on Prime, the cart takes it out (and the account would never get it)
-  await withCatalog((c) => { c.plans.find((p) => p.id === 'prime').addons.push('split100'); }, async () => {
-    const pr = await core.priceCart([item('prime', 50000, ['split100'])]); assert.deepEqual(pr.items[0].addons, []); assert.equal(pr.notes.length, 1);
+  await withCatalog((c) => { const pp = c.plans.find((p) => p.id === 'prime'); pp.addons = pp.addons.filter((x) => x !== 'split100'); }, async () => {
+    const pr = await core.priceCart([item('prime', 50000, ['split100'])]); assert.deepEqual(pr.items[0].addons, []); assert.deepEqual(pr.notes, ['Keep 100% is not offered on the Prime Plan, so it was taken out of your cart.']);
   });
 });
 dbt('bundle, promo code and the 50% floor: Keep 100% is treated exactly like Daily Payouts', async () => {
   await withCatalog((c) => {
     const ip = c.plans.find((p) => p.id === 'instant'); ip.bundleOff = {}; ip.addons = ['split100', 'daily']; c.bundleMode = 'ladder'; c.bundleLadder = [0, 10, 15, 20, 100]; c.maxDiscountPct = 50;
-    c.addons.daily = Object.assign({}, c.addons.daily, { pct: 25 });
+    // Daily Payouts is retired since the 2027 lineup: put back on sale here only, to compare the two add-ons
+    c.addons.daily = Object.assign({}, c.addons.daily, { pct: 25, forSale: true });
     c.promos = (c.promos || []).concat([{ code: TAG + 'P', name: 'Keep Test', pct: 30, active: true, plans: [] }, { code: TAG + 'A', name: 'Keep Test Add-Ons', pct: 30, active: true, plans: [], lines: { base: true, addon: true } }, { code: TAG + 'F', name: 'Keep Test Fixed', vtype: 'fixed', value: 400, active: true, plans: [], lines: { base: true, addon: true } }]);
   }, async () => {
     const both = async (addon, opt, qty) => core.priceCart([item('instant', 50000, [addon], qty)], opt);
@@ -235,9 +236,9 @@ dbt('purchase: the snapshot gets splitFirst 100 / 3; without the add-on it does 
   const p = await buy(T.id, [item('instant', 50000, [])]); const pa = await row(p.accounts[0]);
   assert.deepEqual(pa.addons, []); assert.equal(pa.rs.o.funded.splitFirst, undefined); assert.equal(pa.rs.keep100, undefined);
   assert.equal(await db.one("SELECT 1 FROM audit WHERE action='account.keep100' AND target=$1", [pa.id]), null);
-  // an evaluation never gets it, even when an order line carries it (createAccount drops it)
+  // an evaluation gets it too since the 2027 lineup: in its snapshot's funded rules, for the funded account it opens
   const ev = await db.tx((c) => core.createAccount(c, { userId: T.id, plan: 'prime', size: 50000, platform: 'Tradovate', addons: ['split100'] })); made.accounts.push(ev);
-  const er = await row(ev); assert.deepEqual(er.addons, []); assert.equal(er.rs.keep100, undefined);
+  const er = await row(ev); assert.deepEqual(er.addons, ['split100']); assert.ok(er.rs.keep100); assert.equal(er.rs.o.funded.splitFirstCount, 3);
 });
 dbt('payouts 1-4 at 100, 100, 100, 90; a denied payout does not count; the dashboard counts down', async () => {
   const b = await buy(T.id, [item('instant', 50000, ['split100'])]); const id = b.accounts[0]; const cat = await core.catalog(true);
@@ -304,11 +305,12 @@ e2e('guest checkout price, logged-in order and pay, dashboard shows Keep 100%', 
   assert.equal(bt.json.ADDONS.split100[0], 'Keep 100%');
   const oh = bt.json.ORDERS.find((y) => y.id === o.json.code); assert.ok(oh.lines.some(([l, amt]) => l === 'Keep 100%' && amt === 125), 'Billing order lines');
 });
-e2e('Back Office Catalog: publishing Keep 100% on an evaluation plan is refused', async () => {
+e2e('Back Office Catalog: Keep 100% on an evaluation plan publishes (2027 lineup), a retired add-on on a plan is refused', async () => {
   // a finished back-office sign-in: two-step login on, and this session passed it
   await db.q('UPDATE users SET mfa_on=true WHERE id=$1', [STAFF.id]);
-  const tok = await mkSession(STAFF.id, true); const cat = await core.catalog(true); const c = JSON.parse(JSON.stringify(cat)); c.version = (cat.version || 1) + 1; c.plans.find((p) => p.id === 'essential').addons.push('split100');
+  const tok = await mkSession(STAFF.id, true); const cat = await core.catalog(true); const c = JSON.parse(JSON.stringify(cat)); c.version = (cat.version || 1) + 1; c.plans.find((p) => p.id === 'essential').addons.push('daily');
   const r = await api('admin', 'PUT', '/api/admin/catalog', tok, c);
-  assert.equal(r.status, 400, r.text); assert.match(r.json.error, /Keep 100% is for the Instant Plan only\. Take it off Essential Plan\./);
+  assert.equal(r.status, 400, r.text); assert.match(r.json.error, /A retired add-on can't be offered\. Take it off Essential/);
   assert.equal((await core.catalog(true)).version, cat.version, 'not published');
+  assert.ok(cat.plans.filter((p) => p.kind === 'evaluation').every((p) => p.addons.includes('split100')), 'on every evaluation plan in the live catalog');
 });

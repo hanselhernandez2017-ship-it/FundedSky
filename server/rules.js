@@ -98,6 +98,8 @@ function phaseRules(R, P, a) {
     if (P.daysBetween != null) R.daysBetween = Number(P.daysBetween) || 0;
     if ('buffer' in P) R.buffer = num(P.buffer);
     if (P.reviewAfter != null) R.reviewAfter = Number(P.reviewAfter) || null;
+    // Per payout, at most this % of the account's profit leaves the account (2027 lineup: 50). Absent on older rule sets: no limit.
+    if ('profitPct' in P) { const pp = num(P.profitPct); R.profitPct = pp > 0 && pp < 100 ? pp : null; }
   }
   return R;
 }
@@ -135,10 +137,12 @@ function rulesBase(cat, a) {
 }
 
 // The rules of the funded account a passed evaluation opens (core.activateFunded): the same plan and size, the evaluation's purchase
-// snapshot (a.rs), only the Daily Payouts add-on, and no perks or overrides (none are copied across). The agreement quotes these.
+// snapshot (a.rs), the add-ons that carry over (carriedAddons: all but Free Reset), and no perks or overrides (none are copied across).
+// The agreement quotes these.
+const carriedAddons = (list) => (Array.isArray(list) ? list : []).filter((x) => x !== 'reset');
 function fundedOf(cat, a) {
-  const addons = (a.addons || []).filter((x) => x === 'daily');
-  return Object.assign(rulesFor(cat, { plan: a.plan, size: a.size, kind: 'funded', payout_count: 0, rs: a.rs || null, addons }), { daily: addons.length > 0 });
+  const addons = carriedAddons(a.addons);
+  return Object.assign(rulesFor(cat, { plan: a.plan, size: a.size, kind: 'funded', payout_count: 0, rs: a.rs || null, addons }), { daily: addons.includes('daily') });
 }
 // The profit split in words: "100% on your first payout, then 90%", or "90%"
 function splitText(r) {
@@ -153,9 +157,10 @@ function splitText(r) {
 // (payout_count goes up on Mark Sent / Rise; a denied, cancelled or failed payout does not count). The split and count are fixed
 // here, not in the catalog: Back Office › Catalog edits the add-on's name, description and price only.
 const KEEP100 = { id: 'split100', splitFirst: 100, splitFirstCount: 3 };
-// Only on plans that are funded from day one (Instant). An evaluation's snapshot is copied to the funded account it opens, so the
-// add-on is never put on one (core.priceCart takes it out of the cart, the Catalog publish refuses it).
-const keep100Ok = (plan) => !!plan && (plan.id === 'instant' || plan.kind === 'funded');
+// On every plan since the 2027 lineup (owner, Dec 2026). On an evaluation it is written into the evaluation's snapshot at purchase
+// (its funded rules), and that snapshot is what the funded account opens with (core.activateFunded) and what a reset keeps, so the
+// run of 100% payouts starts on the funded account. A plan whose own first-payout split is longer (none today) keeps its own.
+const keep100Ok = (plan) => !!plan && !!plan.id;
 // The snapshot with Keep 100% on its funded rules (a copy: the catalog's own rule set is never changed). A plan whose own first-payout
 // split is already higher or longer keeps it: the add-on only ever raises the split, never lowers it, and never shortens the run.
 function keep100Snap(snap) {
@@ -163,6 +168,23 @@ function keep100Snap(snap) {
   const f = s.o.funded = Object.assign({}, s.o.funded || {}); const own = f.splitFirst != null && f.splitFirstCount != null;
   f.splitFirst = Math.max(KEEP100.splitFirst, own ? Number(f.splitFirst) || 0 : 0); f.splitFirstCount = Math.max(KEEP100.splitFirstCount, own ? Number(f.splitFirstCount) || 0 : 0);
   s.keep100 = { splitFirst: KEEP100.splitFirst, splitFirstCount: KEEP100.splitFirstCount, at: new Date().toISOString() };
+  return s;
+}
+// Rule effects an add-on can carry in the catalog (addons[id].fx), so a new add-on can be switched on from Back Office › Catalog
+// with no code change. Only these keys are read; anything else is ignored:
+//   consistencyAdd: N  raises every consistency limit on the account (evaluation and funded) by N points, at most to 99%. A phase
+//                      with no consistency rule stays without one.
+// Applied once, at purchase, to the account's own rule snapshot (a copy), so accounts sold before or without it never change, and
+// a later catalog edit of the add-on never reaches an account already sold. s.fx lists what was applied, per add-on.
+const FX_KEYS = ['consistencyAdd'];
+function fxOf(def) { const fx = def && def.fx && typeof def.fx === 'object' ? def.fx : null; if (!fx) return null; const out = {};
+  const ca = Number(fx.consistencyAdd); if (Number.isFinite(ca) && ca > 0 && ca <= 50) out.consistencyAdd = Math.round(ca);
+  return Object.keys(out).length ? out : null; }
+function addonFxSnap(snap, id, def) {
+  const fx = fxOf(def); if (!fx) return snap;
+  const s = JSON.parse(JSON.stringify(snap || {})); s.o = s.o && typeof s.o === 'object' ? s.o : {};
+  if (fx.consistencyAdd) for (const ph of ['eval', 'funded']) { const P = s.o[ph]; if (!P || typeof P !== 'object') continue; const c = P.consistency == null || P.consistency === '' ? null : Number(P.consistency); if (c > 0 && c < 100) P.consistency = Math.min(99, c + fx.consistencyAdd); }
+  s.fx = Object.assign({}, s.fx, { [id]: Object.assign({ at: new Date().toISOString() }, fx) });
   return s;
 }
 // Keep 100% on an account: { of, used, left, then } from its own rules (r = rulesFor(cat, a)), or null without the add-on.
@@ -318,8 +340,11 @@ function payoutQuote(cat, a, opts = {}) {
     checks.push({ k: 'goal', label: `Profit goal of $${r.goal.toLocaleString('en-US')} before the first payout`, ok: goalOk, have: round2(bal + Number(opts.held || 0) - start), need: r.goal });
   }
   const withdrawable = Math.max(0, round2(bal - start - (r.buffer != null ? r.buffer : r.cushion)));
+  // Up to profitPct% of profit per request (2027 lineup, 50%): of the account's profit now (balance over the starting balance), at
+  // most this share leaves the account in one payout (the gross amount, before the split). The rest stays in the account.
+  const profitMax = r.profitPct > 0 ? Math.max(0, round2(Math.max(0, bal - start) * r.profitPct / 100)) : null;
   const lifetimeLeft = Math.max(0, r.lifetime - Number(a.paid_total || 0));
-  const maxNet = Math.max(0, Math.floor(Math.min(withdrawable * r.split / 100, r.cap, lifetimeLeft)));
+  const maxNet = Math.max(0, Math.floor(Math.min((profitMax != null ? Math.min(withdrawable, profitMax) : withdrawable) * r.split / 100, r.cap, lifetimeLeft)));
   const minOk = maxNet >= r.payoutMin;
   checks.push({ k: 'min', label: `At least $${r.payoutMin} available`, ok: minOk, have: maxNet, need: r.payoutMin });
   if (a.phase !== 'active') reasons.push(a.phase === 'review' ? `This account is under review after ${r.reviewAfter || 6} payouts` : 'Account is not active');
@@ -332,7 +357,10 @@ function payoutQuote(cat, a, opts = {}) {
   if (opts.pending || opts.failed) checks.push({ k: 'open', label: opts.failed ? 'Last payout sent or returned to your balance' : 'No other payout in review on this account', ok: false, have: round2(Number(opts.held || 0)), need: 0 });
   return {
     ok: reasons.length === 0, reasons, checks, max: maxNet, split: r.split, cap: r.cap, lifetime: r.lifetime, lifetimeLeft,
-    number: (a.payout_count || 0) + 1, cycleProfit, best, withdrawable, payoutMin: r.payoutMin
+    number: (a.payout_count || 0) + 1, cycleProfit, best, withdrawable, payoutMin: r.payoutMin,
+    // the 50%-of-profit limit, when the account has one: the share, and what it allows after the split (net, whole dollars)
+    profitPct: r.profitPct || null, profitMax: profitMax != null ? Math.max(0, Math.floor(profitMax * r.split / 100)) : null,
+    limitBy: profitMax != null && Math.floor(profitMax * r.split / 100) <= Math.min(Math.floor(withdrawable * r.split / 100), r.cap, Math.floor(lifetimeLeft)) ? 'profit' : null
   };
 }
 
@@ -348,4 +376,4 @@ function payoutStop(a, cb) {
   if (a.sim && a.sim.paused) return 'Payouts on this account are paused. Contact support';
   return ''; }
 
-module.exports = { TRADING_PHASES, fundedOf, splitText, KEEP100, keep100Ok, keep100Snap, keep100Of, keep100Text, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, cycleBest, payoutQuote };
+module.exports = { TRADING_PHASES, fundedOf, carriedAddons, splitText, KEEP100, keep100Ok, keep100Snap, FX_KEYS, fxOf, addonFxSnap, keep100Of, keep100Text, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, cycleBest, payoutQuote };

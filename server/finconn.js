@@ -95,7 +95,7 @@ function statusOf(a, x, accts) {
     const child = accts.find((y) => y.parent_id === a.id);
     return { status: 'closed', reason: x.breach || (child ? `Evaluation finished; it became funded account ${child.id}` : 'Closed'), at: when(a.closed_at) };
   }
-  if (a.phase === 'passed') return { status: 'passed', reason: 'Evaluation passed. Next: sign the Funded Trader Agreement on the account page to get the funded account', at: when(a.passed_at) };
+  if (a.phase === 'passed') return { status: 'passed', reason: x.activation ? (x.steps.some((s) => s[0] === 'Agreement Signed') ? `Evaluation passed and the agreement is signed. Next: pay the ${usd(x.activation)} activation fee (Pay Activation Fee on the account page) to open the funded account` : `Evaluation passed. Next: sign the Funded Trader Agreement on the account page, then pay the ${usd(x.activation)} activation fee to open the funded account`) : 'Evaluation passed. Next: sign the Funded Trader Agreement on the account page to get the funded account', at: when(a.passed_at) };
   if (a.phase === 'review') return { status: 'in review', reason: 'Under review by our team after reaching the payout review point', at: null };
   if (a.sim && a.sim.pausedFor) return { status: 'paused', reason: 'Paused while a payment dispute on the order is reviewed', at: null };
   if (a.sim && a.sim.paused) return { status: 'paused', reason: 'Paused by our team. Contact support for details', at: null };
@@ -124,6 +124,10 @@ function account(cat, a, x, accts) {
     out.tradingDays = { done: x.days, required: x.minDays };
     const ck = x.checks || {};
     out.consistency = x.consOff ? 'none' : { bestDayPctOfProfit: x.consNow, limitPct: x.cons, scope: 'whole evaluation' };
+    // the one-time activation fee this evaluation was sold with (Starter), due only after passing; the funded payout limits it leads to
+    out.activationFee = x.activation ? { amount: usd(x.activation), when: 'Only after passing, before the funded account opens', paid: x.steps.some((s) => s[0] === 'Activation Fee Paid') } : 'none';
+    if (x.fCaps && x.fCaps.first) out.fundedPayoutLimits = { capPayouts1to3: usd(x.fCaps.first), capAfter: usd(x.fCaps.later || x.fCaps.first), perPayoutShareOfProfitPct: x.fCaps.profitPct || null };
+    if (x.keepEval) out.keep100 = { text: x.keepEval.txt, splitAfter: x.keepEval.then };
     out.passChecks = [['Profit target', ck.target], ['Minimum trading days', ck.days], ['Consistency', ck.consistency && !ck.consistency.off ? ck.consistency : null]].filter((c) => c[1]).map(([label, c]) => ({ label, met: !!c.ok }));
   } else {
     out.tradingDays = { done: x.days, required: null };
@@ -150,7 +154,10 @@ function payoutState(cat, a, x, who) {
     checks: (q.checks || []).map((c) => ({ label: c.label, met: !!c.ok, have: c.have, need: c.need })),
     availableNow: usd(q.ok ? q.max : 0), maxIfEligible: usd(q.max || 0), minimum: usd(q.payoutMin || r.payoutMin),
     split: R.splitText(r), nextPayoutNumber: q.number || (a.payout_count || 0) + 1, nextPayoutSplitPct: r.split,
-    // Keep 100% (Instant add-on): how many of its 100% payouts are left (paid payouts only)
+    // the 2027 lineup's limit: each payout takes at most this share of the account's profit (null on older accounts: no such limit)
+    perPayoutShareOfProfitPct: q.profitPct || null, perPayoutProfitLimit: q.profitMax != null ? usd(q.profitMax) : null, limitedByProfitShare: q.limitBy === 'profit',
+    payoutCap: { thisPayout: usd(r.cap || 0), payouts1to3: usd(r.capFirst || r.cap || 0), after: usd(r.capLater || r.cap || 0) },
+    // Keep 100%: how many of its 100% payouts are left (paid payouts only)
     ...((k) => (k ? { keep100: { payoutsLeft: k.left, of: k.of, splitAfter: k.then, text: R.keep100Text(k) } } : {}))(R.keep100Of(a, r)),
     pending: x.pendAll && x.pendAll.length ? x.pendAll.map((p) => ({ code: p.code, amount: usd(p.amt), status: payStatus(p.st) })) : []
   };

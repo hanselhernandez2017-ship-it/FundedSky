@@ -1021,9 +1021,19 @@ function router(h) {
       const R = (inst ? c.instantRules : c.evalRules) || {}, CAP = (inst ? c.instantCaps : c.fundedCaps) || {};
       if (!R[s.size]) bad(`${p.short || p.name} ${kK(s.size)} has no rule set. Create one in Rule Sets first.`);
       if (!CAP[s.size] || !(CAP[s.size].first > 0)) bad(`${p.short || p.name} ${kK(s.size)} has no payout limits. Add them in Rule Sets first.`); }
-    // Keep 100% (rules.KEEP100) changes a funded account's split from day one: Instant only. An evaluation's rule snapshot is copied
-    // to the funded account it opens, so offering it on an evaluation plan would be sold and never given.
-    { const k1 = R.KEEP100.id; const bad1 = c.plans.filter((p) => (p.addons || []).includes(k1) && !R.keep100Ok(p)); if (bad1.length) bad(`${(c.addons && c.addons[k1] && c.addons[k1].name) || 'Keep 100%'} is for the Instant Plan only. Take it off ${bad1.map((p) => p.name || p.id).join(', ')}.`); }
+    // Add-ons that accounts already bought are never deleted from the catalog: accounts read their name (and an older snapshot may rely
+    // on it). One missing from what is published is put back as retired (forSale: false), not for sale, and the publish says so in
+    // the audit log. A retired add-on can't be offered on a plan.
+    const keptAddons = [];
+    { c.addons = c.addons && typeof c.addons === 'object' ? c.addons : {};
+      for (const [id, def] of Object.entries(cur.addons || {})) if (!c.addons[id]) { c.addons[id] = Object.assign({}, def, { forSale: false }); keptAddons.push(id); }
+      for (const [id, def] of Object.entries(c.addons)) {
+        if (def.pctBy != null && (typeof def.pctBy !== 'object' || Array.isArray(def.pctBy))) bad(`${def.name || id}: the price per plan could not be read.`);
+        for (const [pid, v] of Object.entries(def.pctBy || {})) if (v !== null && v !== '' && !(Number(v) >= 0 && Number(v) <= 100)) bad(`${def.name || id}: the percent for ${pid} must be between 0 and 100.`);
+        if (def.fx != null && !R.fxOf(def) && Object.keys(def.fx || {}).length) bad(`${def.name || id}: its rule effect could not be read. Use a consistency raise between 1 and 50 points, or none.`);
+      }
+      const off = c.plans.filter((p) => (p.addons || []).some((x) => c.addons[x] && c.addons[x].forSale === false));
+      if (off.length) bad(`A retired add-on can't be offered. Take it off ${off.map((p) => p.short || p.name || p.id).join(', ')}, or set the add-on live again.`); }
     // The promotion cap covers codes and automatic promotions
     const cap = Number(c.maxPromoPct || 30); const pctOf = (pr) => ((pr.vtype || 'percent') === 'percent' ? Number(pr.value != null ? pr.value : pr.pct) || 0 : 0);
     for (const pr of (c.promos || []).concat(c.autos || [])) if (pctOf(pr) > cap || Number(pr.pct || 0) > cap) bad(`Promotions are capped at ${cap}% off (${pr.name || pr.code || 'promotion'}).`);
@@ -1033,7 +1043,7 @@ function router(h) {
       if (!st.approved) bad('Price and rule changes need approval from someone with Approve Price Changes who did not edit this draft.'); }
     await core.saveCatalog(c, req.user.id); await db.q("DELETE FROM kv WHERE k='catalog.approvals'");
     // Discord rule-updates channel (server/discord.js), only once the catalog is saved: a short summary of what changed in the rule tables, once per version
-    require('./discord').rulesChanged(cur, c).catch((e) => console.error('discord rules', e.message)); await core.audit(req.user.id, 'catalog.update', 'catalog', Object.assign({ version: c.version }, floorDrops.length ? { floorsRemoved: floorDrops } : {}));
+    require('./discord').rulesChanged(cur, c).catch((e) => console.error('discord rules', e.message)); await core.audit(req.user.id, 'catalog.update', 'catalog', Object.assign({ version: c.version }, floorDrops.length ? { floorsRemoved: floorDrops } : {}, keptAddons.length ? { addonsKeptRetired: keptAddons } : {}));
   }));
   // Approval state of the draft (the page sends the catalog it would publish)
   r.post('/catalog/approval', h(async (req) => priceApproval(req.user, req.body && req.body.cat && Array.isArray(req.body.cat.plans) ? req.body.cat : null)));

@@ -30,10 +30,15 @@ function planTable(cat, planId) {
   const pay = [
     row('Profit Split', (r, z) => { const l = fr4(z); return r.splitFirstCount && r.split !== l.split ? (r.splitFirstCount === 1 ? `${r.split}% on the first payout, then ${l.split}%` : `${r.split}% on the first ${r.splitFirstCount} payouts, then ${l.split}%`) : r.split + '%'; }, fr),
     row('Payout Cap, Payouts 1 to 3', (r) => fmt(r.capFirst), fr), row('Payout Cap After That', (r) => fmt(r.capLater), fr),
+    // the 2027 lineup's limit per request (rules.payoutQuote profitPct); rule sets without it have no limit
+    row('Most per Payout', (r) => (r.profitPct ? `${r.profitPct}% of your profit` : 'No limit'), fr),
     row('Lifetime Payouts per Account', (r) => (r.lifetime && isFinite(r.lifetime) ? fmt(r.lifetime) : 'No Limit'), fr), row('Minimum Payout', (r) => fmt(r.payoutMin), fr),
     row('Winning Days per Payout', (r) => `${r.winDays} of ${fmt(r.winDayMin)}+`, fr), row('Days Between Payouts', (r) => (r.daysBetween ? String(r.daysBetween) : 'Any time'), fr),
     row('Buffer', (r) => { const b = r.buffer != null ? r.buffer : r.cushion; return b ? fmt(b) : 'No Buffer'; }, fr)];
-  const rows = inst ? [['Funded Account'], ...phase(er, false), ['Payouts'], ...pay] : [['Evaluation'], ...phase(er, true), ['Funded Account'], ...phase(fr, false), ['Payouts'], ...pay];
+  // the one-time activation fee an evaluation plan charges after passing, before the funded account opens (sizes[].activation)
+  const actFee = (z) => Number((pl.sizes.find((y) => y.size === z) || {}).activation || 0);
+  const act = !inst ? [['Activation Fee', ...sizes.map((z) => (actFee(z) ? `${fmt(actFee(z))} when you pass` : 'None'))]] : [];
+  const rows = inst ? [['Funded Account'], ...phase(er, false), ['Payouts'], ...pay] : [['Evaluation'], ...phase(er, true), ...act, ['Funded Account'], ...phase(fr, false), ['Payouts'], ...pay];
   return { plan: pl, inst, sizes, rows };
 }
 // Sentences that sit around the tables (news rule, consistency, where the floor stops, profit split), built from the same rules so the
