@@ -112,7 +112,11 @@ async function runOnce() {
       if (await once('abandon1:' + o.user_id + ':' + (rec.oneTime ? 'x' : o.code))) {
         const code = 'BACK-' + Math.random().toString(36).slice(2, 7).toUpperCase();
         await db.q("INSERT INTO coupons(code,user_id,pct,label,kind,expires_at) VALUES($1,$2,$3,$4,'discount', now() + ($5 || ' hours')::interval)", [code, o.user_id, +rec.pct || 10, `Checkout reminder: ${+rec.pct || 10}% off`, String(+rec.expiry || 48)]);
-        mail.t('abandon1', o.user_id, { size: it.size ? K(it.size) : 'evaluation', plan: ((core.planDef(cat, it.plan) || {}).short) || '', platform: it.platform || '', price: cents(Number(o.total) * (1 - (+rec.pct || 10) / 100)), code, pct: (+rec.pct || 10) + '%', hours: String(+rec.expiry || 48), url: BASE() + '/checkout/payment?order=' + o.code + '&code=' + encodeURIComponent(code) }); hit('abandon1');
+        // the price with the code, as checkout will charge it (core.priceCart, whole dollars); if it can't be priced, the same % off rounded down
+        const items = (o.items || []).map((i) => ({ plan: i.plan, size: i.size, platform: i.platform, addons: i.addons, qty: i.qty })); let price = null;
+        for (const promo of o.promo ? [o.promo, undefined] : [undefined]) { if (price != null) break; try { price = (await core.priceCart(items, { promo, coupon: code, userId: o.user_id })).total; } catch (e) { /* tried again without the order's promo, then estimated */ } }
+        if (price == null) price = core.wDown(Number(o.total) * (1 - (+rec.pct || 10) / 100));
+        mail.t('abandon1', o.user_id, { size: it.size ? K(it.size) : 'evaluation', plan: ((core.planDef(cat, it.plan) || {}).short) || '', platform: it.platform || '', price: cents(price), code, pct: (+rec.pct || 10) + '%', hours: String(+rec.expiry || 48), url: BASE() + '/checkout/payment?order=' + o.code + '&code=' + encodeURIComponent(code) }); hit('abandon1');
       } else {
         const c = await db.one("SELECT * FROM coupons WHERE user_id=$1 AND used=false AND label LIKE 'Checkout reminder%' AND expires_at > now() ORDER BY created_at DESC LIMIT 1", [o.user_id]);
         if (c && new Date(c.expires_at) - Date.now() < 12 * 3600e3 && await once('abandon2:' + c.code)) { mail.t('abandon2', o.user_id, { code: c.code, pct: Number(c.pct) + '%', full: cents(o.total), url: BASE() + '/checkout/payment?order=' + o.code + '&code=' + encodeURIComponent(c.code) }); hit('abandon2'); }

@@ -10,7 +10,7 @@ const CARD = { card: '4242424242424242', exp: '12/30', cvc: '123' };
 
   // ---- pricing
   let r = await api('checkout', 'POST', '/api/cart/price', { body: { items: [it('essential', 50000)] } });
-  rec('cart.price', r.status === 200 && r.json.total === 149, 'cart price for one $50K essential', r.text.slice(0, 200));
+  rec('cart.price', r.status === 200 && r.json.total === 159, 'cart price for one $50K essential', r.text.slice(0, 200));
   r = await api('checkout', 'POST', '/api/cart/price', { body: { items: [it('essential', 50000, 3)] } });
   const bundle = r.json; rec('cart.bundle', r.status === 200 && bundle.total < 149 * 3 && bundle.discount > 0, 'bundle discount on three accounts', { total: bundle && bundle.total, discount: bundle && bundle.discount });
   r = await api('checkout', 'POST', '/api/cart/price', { body: { items: [it('essential', 12345)] } });
@@ -22,7 +22,7 @@ const CARD = { card: '4242424242424242', exp: '12/30', cvc: '123' };
   r = await api('checkout', 'POST', '/api/cart/price', { body: { items: [it('essential', 50000, -2)] } });
   rec('cart.negqty', r.status === 400 || (r.json && r.json.total >= 0 && r.json.items.every((x) => x.qty >= 1)), 'negative quantity cannot lower the price', r.status + ' ' + r.text.slice(0, 160));
   r = await api('checkout', 'POST', '/api/cart/price', { body: { items: [Object.assign(it('essential', 50000), { unit: 1, price: 1 })] } });
-  rec('cart.clientprice', r.json && r.json.total === 149, 'prices sent by the browser are ignored', r.json && r.json.total);
+  rec('cart.clientprice', r.json && r.json.total === 159, 'prices sent by the browser are ignored', r.json && r.json.total);
 
   // ---- staff code (coupon) at checkout
   r = await A(TOK.support, 'POST', '/coupons', { user: t.id, kind: 'discount', pct: 20, label: 'Night 20' }); const cc = r.json.code;
@@ -31,7 +31,7 @@ const CARD = { card: '4242424242424242', exp: '12/30', cvc: '123' };
   const o1 = await L.buy(t.tok, [it('essential', 50000)].map((x) => x), false);
   r = await api('app', 'POST', '/api/orders', { tok: t.tok, body: { items: [it('essential', 50000)], coupon: cc } });
   const oc = r.json && r.json.code;
-  rec('coupon.order', r.status === 200 && Math.abs(r.json.total - 119.2) < 0.01, 'coupon takes 20% off the order', r.text);
+  rec('coupon.order', r.status === 200 && r.json.total === 127, 'coupon takes 20% off the order ($127.20 rounded down)', r.text);
   rec('coupon.held', !!(await one('SELECT 1 FROM coupons WHERE code=$1 AND order_id IS NOT NULL AND used=false', [cc])), 'code held for the order until paid');
   r = await api('checkout', 'POST', `/api/orders/${oc}/pay`, { tok: t.tok, body: CARD });
   rec('coupon.pay', r.status === 200 && r.json.paid === true, 'pay the coupon order', r.text);

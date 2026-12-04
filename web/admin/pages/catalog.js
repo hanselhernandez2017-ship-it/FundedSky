@@ -130,6 +130,9 @@ function startCatalog(root) {
 
   // ---------- pricing engine ----------
   function quote(t) {
+    // whole dollars, as checkout charges (server core.wholeTake): a discounted line is rounded down, never under its floor rounded up
+    const wDown = (v) => Math.floor(v + 1e-6), wUp = (v) => Math.ceil(v - 1e-6);
+    const wholeTake = (rem, raw, floor) => { if (!(raw > 0) || !(rem > 0)) return 0; const after = Math.max(Math.min(rem, wUp(floor || 0)), wDown(rem - raw), 0); return Math.max(0, Math.round((rem - after) * 100) / 100); };
     const msgs = []; const comps = []; let accounts = [];
     t.lines.forEach((ln, li) => {
       const p = plan(ln.plan); const z = sizeOf(ln.plan, ln.size);
@@ -167,9 +170,9 @@ function startCatalog(root) {
       if (off > 0 && (!best || off > best.off)) best = { b, off, hit };
     });
     if (best) {
-      let left = best.off;
-      comps.filter((c) => c.type === 'base' && best.hit.includes(c.li)).forEach((c) => { const take = Math.min(left, Math.max(0, c.rem - c.floor)); c.rem -= take; left -= take; c.bundled = true; });
-      savings.push([`Bundle: ${best.b.name}`, best.off - left]);
+      const off = wUp(best.off); let left = off;
+      comps.filter((c) => c.type === 'base' && best.hit.includes(c.li)).forEach((c) => { const take = wholeTake(c.rem, left, c.floor); c.rem -= take; left = Math.max(0, left - take); c.bundled = true; });
+      savings.push([`Bundle: ${best.b.name}`, off - left]);
       msgs.push(['✓', `${best.b.name} applied: it gave the lowest total of the bundles this cart qualifies for`]);
     }
     const applyPromo = (pr, label) => {
@@ -185,8 +188,8 @@ function startCatalog(root) {
           if (c.type === 'addon' && (!pr.lines.addon || !c.discountable)) return;
           take = pr.vtype === 'percent' ? c.rem * pr.value / 100 : pr.vtype === 'fixed' ? Math.min(c.rem, pr.value) : 0;
         }
-        take = Math.min(take, Math.max(0, c.rem - c.floor));
-        if (pr.maxOff) take = Math.min(take, pr.maxOff - tot);
+        take = wholeTake(c.rem, take, c.floor);
+        if (pr.maxOff && take > pr.maxOff - tot) take = Math.max(0, c.rem - wUp(c.rem - Math.max(0, pr.maxOff - tot)));
         take = Math.max(0, Math.round(take * 100) / 100);
         c.rem -= take; tot += take;
       });
@@ -215,8 +218,8 @@ function startCatalog(root) {
     if (S.ladder.on) { const L = S.ladder.steps; const by = {}; accounts.forEach((a) => { if ((plan(a.plan).bundles || {}).tier === false) return; (by[a.plan] = by[a.plan] || []).push(a); });
       const per = {}; comps.filter((c) => c.type === 'base').forEach((c) => { per[c.li] = c.rem / c.qty; }); const take = {}; const free = {}; let n = 0;
       Object.values(by).forEach((arr) => { if (arr.length < 2) return; n += arr.length; arr.slice().sort((x, y) => y.price - x.price || x.li - y.li).forEach((a, i) => { const pct = +L[i % L.length] || 0; if (!pct) return; take[a.li] = (take[a.li] || 0) + per[a.li] * pct / 100; if (pct >= 100) free[a.li] = (free[a.li] || 0) + 1; }); });
-      let got = 0; comps.filter((c) => c.type === 'base' && take[c.li]).forEach((c) => { const fl = Math.max(0, c.floor - (free[c.li] || 0) * c.floor / c.qty); const t = Math.round(Math.min(take[c.li], Math.max(0, c.rem - fl)) * 100) / 100; c.rem -= t; c.bundled = true; got += t; });
-      if (got > 0) { const list = comps.filter((c) => c.type === 'base').reduce((t, c) => t + c.amt, 0); const max = Math.round(list * S.ladder.cap) / 100; const tot = savings.reduce((t, x) => t + x[1], 0) + got;
+      let got = 0; comps.filter((c) => c.type === 'base' && take[c.li]).forEach((c) => { const fl = Math.max(0, c.floor - (free[c.li] || 0) * c.floor / c.qty); const t = wholeTake(c.rem, take[c.li], fl); c.rem -= t; c.bundled = true; got += t; });
+      if (got > 0) { const list = comps.filter((c) => c.type === 'base').reduce((t, c) => t + c.amt, 0); const max = wDown(list * S.ladder.cap / 100); const tot = savings.reduce((t, x) => t + x[1], 0) + got;
         let back = Math.max(0, Math.min(got, Math.round((tot - max) * 100) / 100)); const kept = Math.round((got - back) * 100) / 100;
         comps.filter((c) => c.type === 'base' && c.bundled).sort((x, y) => y.li - x.li).forEach((c) => { if (back <= 0) return; const r = Math.min(back, c.amt - c.rem); c.rem += r; back -= r; });
         if (kept > 0) savings.push([`Bundle · ${n} Accounts`, kept].concat(kept < got ? [`Capped at ${S.ladder.cap}% off in total`] : []));

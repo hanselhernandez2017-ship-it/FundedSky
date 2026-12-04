@@ -4,7 +4,7 @@
 const db = require('./db');
 const core = require('./core');
 const R = require('./rules');
-const { bad, clean, money2, longDate, round2, HttpError, bizDate } = require('./util');
+const { bad, clean, money2, usd, usdFor, longDate, round2, HttpError, bizDate } = require('./util');
 const { BASE } = require('./auth');
 
 const I = require('./integrations');
@@ -119,7 +119,7 @@ async function createOrderNow(user, body, noCard) {
   body = body || {};
   const priced = await core.priceCart(body.items, { promo: body.promo, coupon: body.coupon, userId: user.id, noCard });
   // the cart was changed (another tab) or priced differently since the page showed it: nothing is made or charged, the page shows the new total and asks again
-  if (offTotal(body, priced.total)) { const e = new HttpError(409, `Your order is now ${money2(priced.total)}, not the ${money2(body.total)} shown. Check the total and press Pay to confirm.`); e.repriced = true; e.total = priced.total; throw e; }
+  if (offTotal(body, priced.total)) { const e = new HttpError(409, `Your order is now ${usd(priced.total)}, not the ${usd(body.total)} shown. Check the total and press Pay to confirm.`); e.repriced = true; e.total = priced.total; throw e; }
   // one use per trader for promo codes marked "once"
   if (priced.promo) {
     const cat = await core.catalog(); const p = cat.promos.find((x) => x.code === priced.promo);
@@ -145,6 +145,7 @@ async function resetTarget(user, id) {
 }
 // Price a reset on the server: the fee the account was sold with, the Free Reset add-on, reset promotions, add-ons and a reward code.
 // The /reset summary, the order and the check at payment all use this, so the page always shows what is charged.
+// Every discount leaves the reset at whole dollars, rounded down (core.wholeTake), as checkout does.
 async function priceReset(user, a, body) {
   body = body || {};
   const cat = await core.catalog(); const ord = a.order_id ? await db.one('SELECT items FROM orders WHERE id=$1', [a.order_id]) : null; const fz = core.feesOf(cat, a, ord);
@@ -160,7 +161,7 @@ async function priceReset(user, a, body) {
   // automatic promotions set to apply to resets (Back Office › Promotions › Applies To: Resets), unless resets of this size can't be discounted
   else if ((((((cat.x || {}).fees || {})[a.plan] || {})[a.size] || {}).resetDiscountable) !== false) { const today = bizDate(); const cap = Number(cat.maxPromoPct || 30);
     const best = (cat.autos || []).map(core.normPromo).filter((p) => p.lines.reset && p.active && !(p.starts && today < p.starts) && !(p.ends && today > p.ends) && (!p.plans.length || p.plans.includes(a.plan)) && (!p.sizes.length || p.sizes.includes(Number(a.size))) && ['percent', 'fixed'].includes(p.vtype))
-      .map((p) => ({ p, off: round2(Math.min(base, p.vtype === 'percent' ? base * Math.min(p.value, cap) / 100 : p.value, p.maxOff || Infinity)) })).sort((x, y) => y.off - x.off)[0];
+      .map((p) => ({ p, off: Math.min(core.wholeTake(base, p.vtype === 'percent' ? base * Math.min(p.value, cap) / 100 : p.value, 0), p.maxOff ? Math.floor(p.maxOff) : Infinity) })).sort((x, y) => y.off - x.off)[0];
     if (best && best.off > 0) { lines.push({ label: best.p.name, amount: -best.off, kind: 'discount' }); discount += best.off; } }
   for (const ad of addons) { const def = cat.addons[ad]; const amt = core.addonAmt(def, a.plan, fz.price); lines.push({ label: def.name, amount: amt, kind: 'addon' }); subtotal += amt; }
   let code = clean(body.coupon, 40); let auto = false;
@@ -172,7 +173,7 @@ async function priceReset(user, a, body) {
     if (c.expires_at ? new Date(c.expires_at) < new Date() : new Date(c.created_at) < new Date(Date.now() - 90 * 86400000)) bad('That code has expired.');
     // a discount code is for evaluations: it works on a reset only when it is a card, or its reward says it also covers resets
     const onResets = c.kind === 'reset_discount' || (c.kind === 'discount' && (c.source === 'card' || (c.meta || {}).resets));
-    const d = c.kind === 'free_reset' ? Math.max(0, base - (a.free_resets > 0 ? base : 0)) : onResets ? round2((subtotal - discount) * Number(c.pct) / 100) : 0;
+    const d = c.kind === 'free_reset' ? Math.max(0, base - (a.free_resets > 0 ? base : 0)) : onResets ? core.wholeTake(round2(subtotal - discount), (subtotal - discount) * Number(c.pct) / 100, 0) : 0;
     if (!d) bad(c.kind === 'free_reset' ? 'Your Free Reset add-on already covers this reset. Keep the code for next time.' : c.kind === 'discount' || c.kind === 'free_eval' ? 'That code is for a new evaluation, not a reset.' : 'That code does not apply to resets.');
     lines.push({ label: c.label, amount: -d, kind: 'coupon' }); discount += d; code = c.code;
   }
@@ -441,11 +442,13 @@ async function receiptMail(o, provider, method, opt = {}) {
     const rcp = ((await db.one("SELECT v FROM kv WHERE k='store.finance.settings'")) || {}).v || {};
     if (rcp.receipts === false) return 'off';
     // accounts sold with an activation fee (Starter): the receipt says it is due only after passing, as checkout did
-    const actTxt = ['evaluation', 'mixed'].includes(o.kind) ? [...new Set((o.items || []).filter((x) => Number(x.activation) > 0).map((x) => `${core.kLabel(x.size)} ${(core.planDef(cat, x.plan) || {}).short || x.plan}: ${money2(x.activation).replace(/\.00$/, '')}`))] : [];
+    const actTxt = ['evaluation', 'mixed'].includes(o.kind) ? [...new Set((o.items || []).filter((x) => Number(x.activation) > 0).map((x) => `${core.kLabel(x.size)} ${(core.planDef(cat, x.plan) || {}).short || x.plan}: ${usd(x.activation)}`))] : [];
     const actLine = actTxt.length ? ` A one-time activation fee is due only when you pass, before your funded account opens (${actTxt.join(', ')}).` : '';
     // what the discount was: the promo code, or else the order's own discount lines (a reward code, a Free Reset, bundle savings)
     const offWhat = o.promo || (o.lines || []).filter((l) => (l.kind === 'discount' || l.kind === 'coupon') && Number(l.amount) < 0).map((l) => l.label).join(', ');
-    return require('./mail').sendT('order', u.email, { first_name: u.first, order: o.code, plan: pl, size: it.size && !multi && !nm ? core.kLabel(it.size) : '', platform: multi ? '' : it.platform || '', addons: adds.join(', '), discount: Number(o.discount) > 0 ? `${offWhat ? offWhat + ' · ' : ''}−${money2(o.discount)}` : '', total: money2(o.total), paid_with: method || provider, next: opt.copy ? 'This is a copy of your receipt, sent again at your request.' : o.kind === 'credits' ? 'Your credits are in your balance now.' : o.kind === 'reset' ? 'Your account is back to its starting balance and ready to trade.' : o.kind === 'activation' ? 'Your funded account is being created now.' : ((o.items || []).length > 1 || Number(it.qty) > 1 ? 'Your accounts are being created now. Your platform login arrives by email once your platform connection is set up.' : o.kind === 'evaluation' ? 'Your evaluation account is being created now. Your platform login arrives by email once your platform connection is set up.' : 'Your account is being created now. Your platform login arrives by email once your platform connection is set up.') + actLine, url: `${BASE()}/app#billing` }, Object.assign({ uid: o.user_id }, opt.report ? { report: opt.report } : {})); }
+    // whole-dollar orders read "$110", not "$110.00"; an older order with cents keeps them (util.usdFor)
+    const m$ = usdFor([o.total, o.discount]);
+    return require('./mail').sendT('order', u.email, { first_name: u.first, order: o.code, plan: pl, size: it.size && !multi && !nm ? core.kLabel(it.size) : '', platform: multi ? '' : it.platform || '', addons: adds.join(', '), discount: Number(o.discount) > 0 ? `${offWhat ? offWhat + ' · ' : ''}−${m$(o.discount)}` : '', total: m$(o.total), paid_with: method || provider, next: opt.copy ? 'This is a copy of your receipt, sent again at your request.' : o.kind === 'credits' ? 'Your credits are in your balance now.' : o.kind === 'reset' ? 'Your account is back to its starting balance and ready to trade.' : o.kind === 'activation' ? 'Your funded account is being created now.' : ((o.items || []).length > 1 || Number(it.qty) > 1 ? 'Your accounts are being created now. Your platform login arrives by email once your platform connection is set up.' : o.kind === 'evaluation' ? 'Your evaluation account is being created now. Your platform login arrives by email once your platform connection is set up.' : 'Your account is being created now. Your platform login arrives by email once your platform connection is set up.') + actLine, url: `${BASE()}/app#billing` }, Object.assign({ uid: o.user_id }, opt.report ? { report: opt.report } : {})); }
 }
 // Paid orders that were never fulfilled: settle commits 'paid' in one transaction and fulfilOrder runs in a second one, so a crash or
 // restart between them leaves a paid order with no accounts (and the processor stops retrying once we answered). Run by automations:
@@ -508,7 +511,7 @@ async function declined(o, reason, eventId) {
   // the template's rules (required, suppression list, test mode).
   const first = await db.one("UPDATE orders SET meta = COALESCE(meta, '{}'::jsonb) || '{\"payfailSent\":true}'::jsonb WHERE id=$1 AND NOT (COALESCE(meta, '{}'::jsonb) ? 'payfailSent') RETURNING id", [o.id]);
   if (first) { const item = (o.lines || []).filter((l) => l.kind === 'plan' || !l.kind).map((l) => l.label).join(', ') || ((o.lines || [])[0] || {}).label || '';
-    require('./mail').t('cardfail', o.user_id, { order: o.code, reason: declineText(reason), plan: item, size: '', amount: '$' + Number(o.total).toFixed(2), url: require('./auth').BASE() + '/checkout/payment?order=' + o.code }); }
+    require('./mail').t('cardfail', o.user_id, { order: o.code, reason: declineText(reason), plan: item, size: '', amount: usd(o.total), url: require('./auth').BASE() + '/checkout/payment?order=' + o.code }); }
 }
 
 // ---------- Checks again when an order is opened or paid ----------
@@ -521,7 +524,7 @@ const EXPIRE_MS = 24 * 3600e3; // an unpaid order keeps its price for 24 hours; 
 const isStale = (o) => Date.now() - new Date((o.meta && o.meta.pricedAt) || o.created_at).getTime() > EXPIRE_MS;
 const gone = (msg) => bad(msg, 409);
 const cancelOrder = (o, why) => stopAndCancel(o, why);
-const changedErr = (o, why, stale) => { const e = new HttpError(409, `${why ? why.replace(/[.\s]+$/, '') + '. ' : (stale ? 'This order was more than a day old, so it was priced again. ' : 'Prices changed after this order was made. ')}Your order is now ${money2(o.total)}. Check the total and pay again.`); e.repriced = true; e.total = Number(o.total); return e; };
+const changedErr = (o, why, stale) => { const e = new HttpError(409, `${why ? why.replace(/[.\s]+$/, '') + '. ' : (stale ? 'This order was more than a day old, so it was priced again. ' : 'Prices changed after this order was made. ')}Your order is now ${usd(o.total)}. Check the total and pay again.`); e.repriced = true; e.total = Number(o.total); return e; };
 // Account orders: price the same cart again. A code that no longer applies is taken off (the reason is kept for the message).
 async function repriceCart(user, o) {
   const meta = o.meta || {}; const items = (o.items || []).map((i) => ({ plan: i.plan, size: i.size, platform: i.platform, addons: i.addons, qty: i.qty }));
@@ -1123,8 +1126,8 @@ async function refund(actorId, code, note, opt = {}) {
   const closedLine = await (async () => { if (!closed.length) return ''; const rows = await db.all('SELECT id, kind, plan, parent_id FROM accounts WHERE id = ANY($1) ORDER BY id', [closed]);
     const word = (x) => (x.plan === 'instant' ? 'Instant account' : x.kind === 'funded' ? 'funded account' : 'evaluation account'); const kinds = [...new Set(rows.map(word))];
     return kinds.length === 1 ? `The ${kinds[0]}${rows.length > 1 ? 's' : ''} on this order (${rows.map((x) => x.id).join(', ')}) ${rows.length > 1 ? 'are' : 'is'} closed.` : `These accounts on this order are closed: ${rows.map((x) => `${x.id} (${word(x)})`).join(', ')}.`; })().catch(() => '');
-  require('./mail').t('refund', o.user_id, { amount: money2(o.total), order: o.code, paid_with: o.pay_method || 'Original payment method', closed_line: closedLine, url: `${BASE()}/app#billing` });
-  await core.notify(null, o.user_id, `Refund for ${o.code}`, `${money2(o.total)} is on its way back to your original payment method.${o.kind === 'reset' && pv.reset ? ` Your account ${pv.reset.id} stays open.` : ''}${tookTxt ? ' With this refund: ' + tookTxt + '.' : ''}`, 'billing');
+  require('./mail').t('refund', o.user_id, { amount: usd(o.total), order: o.code, paid_with: o.pay_method || 'Original payment method', closed_line: closedLine, url: `${BASE()}/app#billing` });
+  await core.notify(null, o.user_id, `Refund for ${o.code}`, `${usd(o.total)} is on its way back to your original payment method.${o.kind === 'reset' && pv.reset ? ` Your account ${pv.reset.id} stays open.` : ''}${tookTxt ? ' With this refund: ' + tookTxt + '.' : ''}`, 'billing');
   await core.audit(actorId, 'order.refund', o.code, { note: reason, closed, denied, credits: took, creditsShort: creditsShort || undefined, confirmed: !!opt.confirm });
   return { ok: true, closed, denied, credits: took };
 }
@@ -1172,7 +1175,9 @@ async function receipt(user, code) {
 }
 function receiptHtml({ o, u, co, staff }) {
   const e = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const m = (v) => (Number(v) < 0 ? '−' : '') + money2(Math.abs(Number(v) || 0)); // the minus sign goes in front of the dollar sign
+  // the minus sign goes in front of the dollar sign; a whole-dollar order has no ".00" anywhere, an older one with cents keeps them on every line (util.usdFor)
+  const m$ = usdFor([o.total, o.subtotal, o.discount].concat((Array.isArray(o.lines) ? o.lines : []).map((l) => l.amount)));
+  const m = (v) => (Number(v) < 0 ? '−' : '') + m$(Math.abs(Number(v) || 0));
   const SZ = require('../web/runtime/sizeart.js');
   const lines = Array.isArray(o.lines) ? o.lines : [];
   const pos = lines.filter((l) => !(Number(l.amount) < 0)), neg = lines.filter((l) => Number(l.amount) < 0);

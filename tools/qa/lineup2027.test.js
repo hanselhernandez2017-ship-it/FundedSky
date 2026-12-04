@@ -274,21 +274,21 @@ dbt('prices: every plan and size, alone and with Keep 100% at its plan\'s percen
   }
 });
 dbt('bundles: Starter, Essential and Prime in the ladder (each plan on its own); Instant out', async () => {
-  const s2 = await core.priceCart([item('starter', 50000, [], 2)]); assert.equal(disc(s2), 7.9); assert.equal(s2.total, 150.1);
-  const e3 = await core.priceCart([item('essential', 50000, [], 3)]); assert.equal(disc(e3), Math.round((15.9 + 23.85) * 100) / 100);
+  const s2 = await core.priceCart([item('starter', 50000, [], 2)]); assert.equal(disc(s2), 8); assert.equal(s2.total, 150); // $7.90 off, the line rounded down to whole dollars (owner, Dec 4)
+  const e3 = await core.priceCart([item('essential', 50000, [], 3)]); assert.equal(disc(e3), 40); assert.equal(e3.total, 437); // $15.90 + $23.85 off, the line ($437.25) rounded down
   const i2 = await core.priceCart([item('instant', 50000, [], 2)]); assert.equal(disc(i2), 0); assert.equal(i2.total, 998);
   const mix = await core.priceCart([item('starter', 50000), item('essential', 50000)]); assert.equal(disc(mix), 0, 'each plan counts on its own');
 });
 dbt('promo codes: capped at 30%, never below the floor (half the price); the activation fee is never in the order', async () => {
   await withCatalog((c) => { c.promos = (c.promos || []).concat([{ code: TAG + 'P', name: 'Lineup Test', pct: 50, active: true, plans: [] }, { code: TAG + 'F', name: 'Lineup Fixed', vtype: 'fixed', value: 60, active: true, plans: [] }, { code: TAG + 'S', name: 'Lineup Starter', pct: 20, active: true, plans: ['starter'] }]); }, async () => {
-    const p = await core.priceCart([item('starter', 50000)], { promo: TAG + 'P' }); assert.equal(disc(p), 23.7, '30% cap, not 50%'); assert.equal(p.total, 55.3);
+    const p = await core.priceCart([item('starter', 50000)], { promo: TAG + 'P' }); assert.equal(disc(p), 24, '30% cap, not 50%'); assert.equal(p.total, 55, '$55.30 rounded down');
     const f = await core.priceCart([item('starter', 50000)], { promo: TAG + 'F' }); assert.equal(f.total, 40, '$60 off stops at the $40 floor');
     const f25 = await core.priceCart([item('starter', 25000)], { promo: TAG + 'F' }); assert.equal(f25.total, 25);
     const e = await core.priceCart([item('essential', 50000)], { promo: TAG + 'F' }); assert.equal(e.total, 99);
-    const s = await core.priceCart([item('starter', 100000)], { promo: TAG + 'S' }); assert.equal(s.total, 103.2);
+    const s = await core.priceCart([item('starter', 100000)], { promo: TAG + 'S' }); assert.equal(s.total, 103, '$103.20 rounded down');
     await assert.rejects(core.priceCart([item('prime', 50000)], { promo: TAG + 'S' }), /does not apply/);
     // with a bundle: the code first, then the ladder, everything together at most 50% of list
-    const b = await core.priceCart([item('starter', 25000, [], 5)], { promo: TAG + 'P' }); assert.ok(disc(b) <= 5 * 49 / 2 + 0.001, String(disc(b)));
+    const b = await core.priceCart([item('starter', 25000, [], 5)], { promo: TAG + 'P' }); assert.ok(disc(b) <= Math.floor(5 * 49 / 2), String(disc(b))); assert.ok(Number.isInteger(b.total), String(b.total));
     for (const x of [p, f, s, b]) assert.equal(x.lines.some((l) => /activation/i.test(l.label)), false);
   });
 });
