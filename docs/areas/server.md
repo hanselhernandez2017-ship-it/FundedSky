@@ -19,7 +19,7 @@ Node.js + Express + Postgres. Entry is `server/index.js`. The schema is in `serv
 | Email list, welcome codes | `server/maillist.js` |
 | Affiliates: list, apply, commission, payouts | `server/affiliates.js` |
 | Packs and credits, competitions, certificates | `server/packs.js`, `comps.js`, `certs.js` |
-| Mock data | `server/mock.js`, `seed.js` (`MOCK_DATA=wipe` before launch) |
+| Mock data | `server/mock.js`, `seed.js` (`MOCK_DATA=wipe` before launch, one transaction; `MOCK_DATA=wipe-dry` or `node tools/dev/mock-wipe-dry.js` prints what it would do and rolls back; report in kv `mock.wipe.report`; tests `tools/qa/mock_wipe.test.js`). Mock affiliates and mock referrers never earn from real orders (`affiliates.isMock`) |
 | Card-testing defences: rate limits on orders and payments, decline caps (counters in `rate_counts`) | `server/guard.js` |
 | Discord bot: REST client (queue, 429, netguard-only addresses), Link Discord (OAuth2), role sync, community posts, interactions (`POST /discord/interactions`, Ed25519) | `server/discord.js`; owner setup in `docs/integrations/discord.md`; tests `tools/qa/discord.test.js` |
 | Certificate PNGs for Discord (named, and anonymous with no name or ID) | `server/certs.js` (`png`, `forPost`) |

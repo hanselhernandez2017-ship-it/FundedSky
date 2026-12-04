@@ -38,6 +38,9 @@ function ago(d) {
 // Text from a request: objects and arrays are not text, and control characters (the database refuses NUL) are dropped; line breaks and tabs stay
 const clean = (s, n = 500) => (s == null || (typeof s === 'object' && !(s instanceof Date)) ? '' : String(s)).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, n);
 const emailOk = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+// Addresses at fundedsky.test (and its subdomains: mock., demo., ...) belong to generated test data. Nobody may sign up with one or
+// change to one, so a real person can never look like mock data (server/mock.js deletes mock traders).
+const reservedEmail = (e) => /@([a-z0-9-]+\.)*fundedsky\.(test|invalid)$/i.test(String(e || '').trim());
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const bad = (msg, status = 400) => { throw new HttpError(status, msg); };
 // Short device name from a user agent, e.g. "Edge on Windows"; tools and scripts that are not browsers show as "Unknown Device"
@@ -62,4 +65,4 @@ const maskEmail = (e) => { const s = String(e == null ? '' : e).trim(); const at
 // values in the row, such as an email address); anything else gives its stack (or message).
 const errLine = (e) => { if (e && typeof e === 'object' && /^[0-9A-Z]{5}$/.test(String(e.code || '')) && ('severity' in e || 'routine' in e)) return 'pg ' + e.code + (e.constraint ? ' ' + e.constraint : '');
   return String((e && (e.stack || e.message)) || e); };
-module.exports = { maskEmail, errLine, tokHash, safeName, nameOk, sessId, uaLabel, rid, money, money2, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, HttpError, bad, ET };
+module.exports = { maskEmail, errLine, tokHash, safeName, nameOk, sessId, uaLabel, rid, money, money2, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, reservedEmail, HttpError, bad, ET };

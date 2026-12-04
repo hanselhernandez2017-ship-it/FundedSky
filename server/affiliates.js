@@ -34,7 +34,11 @@ async function tierOf(x, T, os) {
 async function byUser(uid) { return (await list()).find((x) => x.user === uid && x.status === 'active') || null; }
 // An affiliate whether active or paused (a paused affiliate is still not an ordinary referrer)
 async function any(uid) { return (await list()).find((x) => x.user === uid) || null; }
-async function byCode(code) { const c = up(code); if (!c) return null; return (await list()).find((x) => x.status === 'active' && up(x.code) === c) || null; }
+// Mock data (server/mock.js): a seeded affiliate, or any affiliate or referrer whose account is a mock trader. Their codes and links
+// are refused for real buyers, and they never earn from a real order, so nothing real is owed to mock data when it is wiped.
+async function isMockUser(uid, q) { if (!uid) return false; const M = require('./mock'); return !!(await (q || db).one(`SELECT 1 FROM users u WHERE ${M.MOCK_WHERE} AND u.id=$2`, [M.LIKE, Number(uid)])); }
+async function isMock(x, q) { return !!x && (x.mock === true || (await isMockUser(x.user, q))); }
+async function byCode(code) { const c = up(code); if (!c) return null; const x = (await list()).find((y) => y.status === 'active' && up(y.code) === c) || null; return x && !(await isMock(x)) ? x : null; }
 // Who else uses a code: another affiliate, a promotion, or a trader's personal link. Empty when the code is free.
 async function codeTaken(code, uid, L) {
   const c = up(code); if (!c) return 'nobody yet, but it is empty';
@@ -87,11 +91,14 @@ async function selfSignals(buyerId, otherId, cardFp) {
 // commission when they are an affiliate, or the one-time credit reward when they are a trader. Never both for one order.
 async function onPaid(c, o, core) {
   const buyer = await c.one('SELECT id, referred_by FROM users WHERE id=$1', [o.user_id]); const L = await list(); const st = await settings(); const meta = {};
-  const typed = o.meta && o.meta.affiliate ? L.find((x) => x.user === Number(o.meta.affiliate) && x.user !== buyer.id) : null;
+  const typed0 = o.meta && o.meta.affiliate ? L.find((x) => x.user === Number(o.meta.affiliate) && x.user !== buyer.id) : null;
+  // a mock affiliate's code never attaches the buyer to it (the order still records the skip below)
+  const typed = typed0 && !(await isMock(typed0, c)) ? typed0 : null;
   // attribution starts when an order is paid: a buyer nobody referred belongs to the affiliate whose code they paid with
   if (typed && !buyer.referred_by) { await c.q('UPDATE users SET referred_by=$2 WHERE id=$1 AND referred_by IS NULL', [buyer.id, typed.user]); buyer.referred_by = typed.user; }
-  const af = typed || (buyer.referred_by ? L.find((x) => x.user === buyer.referred_by) : null); const fp = (o.meta && o.meta.cardFp) || null;
-  if (af) {
+  const af = typed || typed0 || (buyer.referred_by ? L.find((x) => x.user === buyer.referred_by) : null); const fp = (o.meta && o.meta.cardFp) || null;
+  if (af && (await isMock(af, c))) meta.comm = { aff: null, skip: 'mock', of: af.user };
+  else if (af) {
     const self = st.selfRef !== false ? await selfSignals(buyer.id, af.user, fp) : [];
     if (af.status !== 'active') meta.comm = { aff: null, skip: 'paused', of: af.user };
     else if (self.length) { meta.comm = { aff: null, skip: 'self', of: af.user }; meta.selfRef = { of: af.user, why: self, aff: true }; }
@@ -99,7 +106,7 @@ async function onPaid(c, o, core) {
       if (amt > 0) { await core.notify(c, af.user, `You earned ${money2(amt)} commission`, `${t.rate}% of order ${o.code}.${st.hold30 !== false ? ' It\'s paid after the 30-day refund window.' : ''}`, 'affiliates'); require('./mail').t('commission', af.user, { amount: money2(amt), order: o.code, order_total: money2(o.total), code: up(af.code), rate: t.rate + '%', url: require('./auth').BASE() + '/app#affiliates' }); } }
   } else { meta.comm = { aff: null };
     // a free order (a free-account code or a prize) earns the referrer nothing: the reward waits for the friend's first order that cost money
-    if (buyer.referred_by && o.kind !== 'reset' && o.kind !== 'credits' && Number(o.total) > 0) {
+    if (buyer.referred_by && o.kind !== 'reset' && o.kind !== 'credits' && Number(o.total) > 0 && !(await isMockUser(buyer.referred_by, c))) {
       const RS = await core.referralSettings();
       // once per friend: their first paid order that no affiliate earned commission on
       const prev = await c.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND status='paid' AND id<>$2 AND total > 0 AND kind NOT IN ('reset','credits') AND (meta->'comm'->>'aff') IS NULL", [o.user_id, o.id]);
@@ -252,4 +259,4 @@ async function payAll(actor, core, dry) {
   if (!dry) await core.audit(actor && actor.id, 'affiliate.payall', new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), { paid: paid.length, total: r2(paid.reduce((s, p) => s + p.amount, 0)), skipped: skipped.slice(0, 200).map((k) => ({ user: k.user, code: k.code, amount: k.amount, why: k.why })) });
   return { paid, skipped, total: r2(paid.reduce((s, p) => s + p.amount, 0)) };
 }
-module.exports = { tiers, settings, list, byUser, any, byCode, tierOf, summary, board, orders, up, codeTaken, freeCode, seenDevice, selfSignals, onPaid, onRefund, checkRefundRate, saveList, SELF_AFF, apply, payAll, REAPPLY_DAYS };
+module.exports = { tiers, settings, list, byUser, any, byCode, isMock, isMockUser, tierOf, summary, board, orders, up, codeTaken, freeCode, seenDevice, selfSignals, onPaid, onRefund, checkRefundRate, saveList, SELF_AFF, apply, payAll, REAPPLY_DAYS };

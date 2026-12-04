@@ -146,7 +146,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // (a guest who came through a referral link sees the same discount before signing up: ref is the referrer from the link)
   const refBy = u ? (u.n === 0 ? u.referred_by : null) : (ref || null);
   if (!codeP && refBy) { const af = await AFF.any(refBy);
-    if (af) { if (af.status === 'active') { const t = await AFF.tierOf(af); if (t.disc) refP = Object.assign(normPromo({ code: AFF.up(af.code), pct: t.disc }), { label: `Code ${AFF.up(af.code)}: ${t.disc}% off`, ref: true }); } }
+    if (af) { if (af.status === 'active' && !(await AFF.isMock(af))) { const t = await AFF.tierOf(af); if (t.disc) refP = Object.assign(normPromo({ code: AFF.up(af.code), pct: t.disc }), { label: `Code ${AFF.up(af.code)}: ${t.disc}% off`, ref: true }); } }
     // buying for yourself through your own link doesn't count: no friend discount when the buyer and the referrer share a device, phone or card
     else if (RS.on && RS.pct && (!userId || !(await AFF.selfSignals(userId, refBy)).length)) refP = Object.assign(normPromo({ code: '', pct: RS.pct }), { label: `Friend referral: ${RS.pct}% off your first order`, ref: true }); }
   const one = codeP || refP;

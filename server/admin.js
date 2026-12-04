@@ -1156,7 +1156,7 @@ function router(h) {
     if (u.role !== 'trader') need(req.user);
     // Names go into emails and documents as typed, so markup characters are refused here
     if (/[<>]/.test(String(b.first || '') + String(b.last || ''))) bad('Names cannot contain < or >.');
-    const email = clean(b.email || u.email, 200).toLowerCase(); if (!require('./util').emailOk(email)) bad('Enter a valid email address.'); if (email !== u.email && (await db.one('SELECT 1 FROM users WHERE email=$1', [email]))) bad('Another user has that email.');
+    const email = clean(b.email || u.email, 200).toLowerCase(); if (!require('./util').emailOk(email)) bad('Enter a valid email address.'); if (email !== u.email && (await db.one('SELECT 1 FROM users WHERE email=$1', [email]))) bad('Another user has that email.'); if (email !== u.email && require('./util').reservedEmail(email)) bad('Addresses at fundedsky.test are for test data. Enter the trader\'s own email address.');
     // Checked before any second-approval request is queued, so a request that could never be applied is refused now
     // Country from the same list as sign-up; phone checked and stored the way Settings stores it
     const PH = require('./phone'); const country = clean(b.country || u.country, 60); const crow = PH.DIAL.find((x) => x[0].toLowerCase() === country.toLowerCase()); if (country !== u.country && !crow) bad('Pick a country from the list.');
