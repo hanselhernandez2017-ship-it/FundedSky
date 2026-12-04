@@ -52,8 +52,8 @@ test.beforeEach(() => { DC._reset(); });
 test.after(async () => { DC._reset(); try { await dbm.pool.end(); } catch (e) { /* no database */ } });
 
 // ---------- registry ----------
-test('registry: the eight plugin modules load and keep /link', () => {
-  const ps = DC.plugins(); assert.deepEqual([...ps.keys()], ['account', 'alerts', 'content', 'market', 'giveaway', 'safety', 'live', 'ops']);
+test('registry: the plugin modules load and keep /link', () => {
+  const ps = DC.plugins(); assert.deepEqual([...ps.keys()], ['account', 'alerts', 'content', 'market', 'giveaway', 'safety', 'live', 'ops', 'engage', 'recog', 'help']);
   for (const p of ps.values()) { assert.ok(p.name && p.mod, p.name + ' loaded'); }
   assert.ok(DC.commandList().map((x) => x.name).includes('link'), '/link is always registered');
 });
