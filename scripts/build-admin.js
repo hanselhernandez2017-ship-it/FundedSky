@@ -10,7 +10,14 @@ module.exports = ({ SRC, DIST, HEAD, out, rd }) => {
   const links = (s) => s.replace(/Admin(\w+?)(?:Light)?\.dc\.html/g, (m, b) => '/admin/' + b.toLowerCase())
     .replace("const ME = '[Your Name]';", 'const ME = window.FSG.me();').replace("const RV2 = '[Second Reviewer]';", "const RV2 = 'Second Reviewer';")
     .replace(/new Date\(2026, 10, 22 - ago\)/g, 'new Date(Date.now() - ago * 864e5)').replace(/d\.getFullYear\(\) !== 2026/g, 'd.getFullYear() !== new Date().getFullYear()');
-  const boot = (call) => `
+  // Each board's name, for the note a role sees on a board it does not use (server/boroles.js decides which boards each role opens)
+  const NAMES = { affiliates: 'Affiliates', analytics: 'Analytics', blog: 'Blog', catalog: 'Catalog', community: 'Community', competitions: 'Competitions', compliance: 'Compliance and Tax', content: 'Announcements and Content', disputes: 'Chargebacks and Disputes', emails: 'Emails', finance: 'Finance and Payouts', fraud: 'Fraud and Multi-Accounting', health: 'System Health', home: 'Home', insights: 'Payout Insights', marketing: 'Marketing', platforms: 'Trading Platforms', rewards: 'Certificates and Rewards', risk: 'Risk', settings: 'Settings', support: 'Support', team: 'Team and Approvals', users: 'Users' };
+  // A board the role does not use: a plain note in the board's own frame, before any of the board's data is fetched
+  const deny = (key, call) => { const g = /startGlobal\(root, '(\w+)'\)/.exec(call); const nm = JSON.stringify(NAMES[key] || key);
+    return `if (Array.isArray(window.__BO.boards) && !window.__BO.boards.includes(${JSON.stringify(key)})) { const ld = document.getElementById('fsload'); if (ld) ld.remove(); const root = document.getElementById('fsbo'); const role = String((window.__BO.me || {}).role || ''); const rn = role.charAt(0).toUpperCase() + role.slice(1);
+    root.innerHTML = '<div class="tb"><a class="pill bk" href="/admin" aria-label="Back to Admin">←<span class="lg"> Back to Admin</span></a><span class="tb-t">' + ${nm} + '</span><div class="tb-mid"></div></div><div class="body bo-deny"><main class="main"><div class="card m0"><div class="empty"><b>Not Available for Your Role</b><p class="hint">' + ${nm} + ' is not part of the ' + rn + ' role, so its data is not loaded. Ask an admin if you need something from it.</p><p><a class="pill" href="/admin">Back to Admin</a></p></div></div></main></div>';
+    ${g ? `startGlobal(root, '${g[1]}');` : ''} return; }`; };
+  const boot = (call, key) => `
 (async function () {
   // What to load: bigger lists after Load More (kept for this browser tab), and the trader, account, payout or order named in the link
   window.__BOQ = function () { const p = new URLSearchParams();
@@ -23,6 +30,7 @@ module.exports = ({ SRC, DIST, HEAD, out, rd }) => {
   if (r.status === 403) { location.href = '/app'; return; }
   window.__BO = await r.json(); window.__BO_DEF = ${fs.readFileSync(path.join(__dirname, '..', 'server', 'content-seed.json'), 'utf8')};
   ${ra('prelude.js')}
+  ${key ? deny(key, call) : ''}
   const ld = document.getElementById('fsload'); if (ld) ld.remove();
   const root = document.getElementById('fsbo');
   ${call}
@@ -44,7 +52,7 @@ module.exports = ({ SRC, DIST, HEAD, out, rd }) => {
 <script>
 ${links(js)}
 ${m.boot.includes('startGlobal') ? glob : ''}
-${boot(m.boot)}
+${boot(m.boot, key)}
 </script></body></html>`;
     out('admin/' + key + '.html', html); built.push(key);
   }

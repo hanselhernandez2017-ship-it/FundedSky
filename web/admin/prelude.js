@@ -151,7 +151,9 @@
     // marketing campaigns held because their promo was not live at send time (server/campaigns.js), until they are scheduled again or cancelled
     (F.st('emails.campheld', []) || []).filter((c) => c && c.id && F.within(c.at, 14)).slice(0, 5).forEach((c) => add('cph' + c.id, 'Emails', 'Campaign held: promo not live', `${c.name}${c.promo ? ' · ' + c.promo : ''}`, c.at, '/admin/emails#campaigns?id=' + c.id, 1));
     BO.accounts.filter((a) => a.phase === 'active' && a.dll && a.today < 0 && -a.today / a.dll >= 0.8).slice(0, 5).forEach((a) => add('dll' + a.id, 'Risk', 'Account near daily loss limit', `${a.id} · ${a.name} · ${Math.round(-a.today / a.dll * 100)}% used`, BO.now, '/admin/risk#accounts?acct=' + a.id));
-    return N.sort((a, b) => b.at - a.at);
+    // only notes that lead to a board this role opens (server/boroles.js), and no identity queue for a role without identity work
+    const bs = Array.isArray(BO.boards) ? BO.boards : null; const noId = !F.can('support', 'risk');
+    return N.filter((n) => { const m = /^\/admin\/(\w+)/.exec(n.href || ''); return (!bs || !m || bs.includes(m[1])) && !(noId && /#kycq/.test(n.href || '')); }).sort((a, b) => b.at - a.at);
   };
   // CSV files built in the browser: every cell quoted, and text that a spreadsheet would run as a formula (=, +, -, @, tab, return) gets a leading '
   F.csvCell = (v) => { let t = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(t) && !/^-?\d+(\.\d+)?$/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
