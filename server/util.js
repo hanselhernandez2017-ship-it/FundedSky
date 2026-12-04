@@ -56,4 +56,10 @@ const safeName = (s) => String(s == null ? '' : s).replace(/\b(?:https?:\/\/|www
   .replace(/[^\p{L}\p{M}' .-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 40).trim();
 // The same rule at sign-up: a name with anything else in it is refused, so what is stored is what is shown
 const nameOk = (s) => /^[\p{L}\p{M}][\p{L}\p{M}' .-]{0,39}$/u.test(String(s || '')) && !/(https?:|www\.|\.\w{2,}\/|@)/i.test(String(s || '')) && !/[\p{L}\d-]{2,}\.[\p{L}]{2,}/u.test(String(s || '')); // nothing shaped like a domain
-module.exports = { tokHash, safeName, nameOk, sessId, uaLabel, rid, money, money2, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, HttpError, bad, ET };
+// For logs: an email address shown as its first character and its domain (j***@example.com), never in full
+const maskEmail = (e) => { const s = String(e == null ? '' : e).trim(); const at = s.lastIndexOf('@'); return at > 0 ? s[0] + '***' + s.slice(at) : (s ? '***' : ''); };
+// For logs: an error as one line. A Postgres error gives its code and constraint only (its message and detail can quote the
+// values in the row, such as an email address); anything else gives its stack (or message).
+const errLine = (e) => { if (e && typeof e === 'object' && /^[0-9A-Z]{5}$/.test(String(e.code || '')) && ('severity' in e || 'routine' in e)) return 'pg ' + e.code + (e.constraint ? ' ' + e.constraint : '');
+  return String((e && (e.stack || e.message)) || e); };
+module.exports = { maskEmail, errLine, tokHash, safeName, nameOk, sessId, uaLabel, rid, money, money2, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, HttpError, bad, ET };

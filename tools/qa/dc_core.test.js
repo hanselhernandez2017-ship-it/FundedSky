@@ -359,6 +359,8 @@ test('anonymize: discord.forget starts before the link is cleared, so a failure 
   DC.forget = async (uid, d) => { const row = await dbm.one('SELECT discord_id FROM users WHERE id=$1', [uid]); seen.push({ uid, d, linkedAtStart: row && row.discord_id }); return { failed: [] }; };
   // the update that clears the link fails: the deletion stops there with an error
   dbm.q = (sql, p) => (/^UPDATE users SET email=\$2/.test(sql) ? Promise.reject(new Error('disk full')) : keepQ(sql, p));
+  // the update runs inside the deletion's transaction (db.tx) since the night-privacy lane
+  const keepTx = dbm.tx; dbm.tx = (fn) => keepTx((c) => fn(Object.assign({}, c, { q: (sql, p) => (/^UPDATE users SET email=\$2/.test(sql) ? Promise.reject(new Error('disk full')) : c.q(sql, p)) })));
   const srv = await adminServer(); const keep = console.error; console.error = () => {};
   try {
     const r = await fetchReal(`http://127.0.0.1:${srv.address().port}/api/admin/users/${u.id}/anonymize`, { method: 'POST', headers: { 'x-role': 'admin', 'content-type': 'application/json' }, body: '{}' });
@@ -366,7 +368,7 @@ test('anonymize: discord.forget starts before the link is cleared, so a failure 
     for (let i = 0; i < 100 && !seen.length; i++) await new Promise((ok) => setTimeout(ok, 10));
     assert.deepEqual(seen, [{ uid: u.id, d: did, linkedAtStart: did }], 'forget was already called with the Discord id');
   } finally {
-    console.error = keep; srv.close(); DC.forget = keepForget; dbm.q = keepQ;
+    console.error = keep; srv.close(); DC.forget = keepForget; dbm.q = keepQ; dbm.tx = keepTx;
     await dbm.q('DELETE FROM audit WHERE target=$1', [tid]).catch(() => {}); await dbm.q('DELETE FROM notifications WHERE user_id=$1', [u.id]).catch(() => {}); await dbm.q('DELETE FROM users WHERE id=$1', [u.id]);
   }
 });

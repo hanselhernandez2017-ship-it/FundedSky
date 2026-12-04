@@ -74,9 +74,13 @@ async function kycSet(uid, status, patch) {
 }
 // What a verified Sumsub event changes (sumsubHook has checked the signature, its age and that it is new). The trader, the emails
 // and the alerts change only when the status actually changes, so a repeat or a late event sends nothing twice.
+// A trader whose personal data was deleted (admin.js anonymize) never gets details back from Sumsub: a late event or a staff Sync KYC
+// would otherwise copy their name and documents in again
+const deletedUser = async (uid) => !!(await db.one("SELECT 1 FROM users WHERE id=$1 AND email LIKE '%@deleted.fundedsky.invalid'", [uid]));
 async function sumsubHandle(ev, c) {
   const ext = String(ev.externalUserId || ''); const uid = /^fs-\d{1,9}$/.test(ext) ? parseInt(ext.slice(3), 10) : 0;
   if (!uid) return { skipped: 'no trader' };
+  if (await deletedUser(uid)) return { skipped: 'personal data deleted' };
   if (!['applicantReviewed', 'applicantPending', 'applicantCreated'].includes(ev.type)) return { skipped: 'type' };
   // sumsubHook refuses an event with no time; checked again here so the older-than-the-last-event guard below can never be skipped
   const at = sumsubAt(ev); if (!Number.isFinite(at)) return { skipped: 'no event time' };
@@ -119,6 +123,7 @@ async function sumsubHandle(ev, c) {
 const ISO3 = Object.fromEntries('AFGAF AGOAO ALBAL ANDAD AREAE ARGAR ARMAM ATGAG AUSAU AUTAT AZEAZ BDIBI BELBE BENBJ BFABF BGDBD BGRBG BHRBH BHSBS BIHBA BLRBY BLZBZ BOLBO BRABR BRBBB BRNBN BTNBT BWABW CAFCF CANCA CHECH CHLCL CHNCN CIVCI CMRCM CODCD COGCG COLCO COMKM CPVCV CRICR CUBCU CYPCY CZECZ DEUDE DJIDJ DMADM DNKDK DOMDO DZADZ ECUEC EGYEG ERIER ESPES ESTEE ETHET FINFI FJIFJ FRAFR FSMFM GABGA GBRGB GEOGE GHAGH GINGN GMBGM GNBGW GNQGQ GRCGR GRDGD GTMGT GUYGY HKGHK HNDHN HRVHR HTIHT HUNHU IDNID INDIN IRLIE IRNIR IRQIQ ISLIS ISRIL ITAIT JAMJM JORJO JPNJP KAZKZ KENKE KGZKG KHMKH KIRKI KNAKN KORKR KWTKW LAOLA LBNLB LBRLR LBYLY LCALC LIELI LKALK LSOLS LTULT LUXLU LVALV MACMO MARMA MCOMC MDAMD MDGMG MDVMV MEXMX MHLMH MKDMK MLIML MLTMT MMRMM MNEME MNGMN MOZMZ MRTMR MUSMU MWIMW MYSMY NAMNA NERNE NGANG NICNI NLDNL NORNO NPLNP NRUNR NZLNZ OMNOM PAKPK PANPA PERPE PHLPH PLWPW PNGPG POLPL PRIPR PRKKP PRTPT PRYPY PSEPS QATQA ROURO RUSRU RWARW SAUSA SDNSD SENSN SGPSG SLBSB SLESL SLVSV SMRSM SOMSO SRBRS SSDSS STPST SURSR SVKSK SVNSI SWESE SWZSZ SYCSC SYRSY TCDTD TGOTG THATH TJKTJ TKMTM TLSTL TONTO TTOTT TUNTN TURTR TUVTV TWNTW TZATZ UGAUG UKRUA URYUY USAUS UZBUZ VATVA VCTVC VENVE VNMVN VUTVU WSMWS YEMYE ZAFZA ZMBZM ZWEZW XKXXK'.split(' ').map((x) => [x.slice(0, 3), x.slice(3)]));
 const countryName = (c) => { c = String(c || '').toUpperCase(); const a2 = c.length === 3 ? ISO3[c] : c; const row = require('./phone').DIAL.find((x) => x[1] === a2); return row ? row[0] : ''; };
 async function kycSync(uid) {
+  if (await deletedUser(uid)) bad('This trader\'s personal data was deleted. Nothing is copied from Sumsub.', 409);
   const { c, id } = await applicantOf(uid);
   let j; try { j = await I.sumsub(c, 'GET', '/resources/applicants/' + id + '/one'); } catch (e) { bad(/permission|401|403|forbidden|unauthori/i.test(e.message) ? "Sumsub refused: the App Token can't read applicant data. Give it the permission View applicant's personal data." : 'Sumsub did not answer: ' + e.message, 502); }
   const fx = j.fixedInfo || {}; const inf = j.info || {}; const docs = [].concat(inf.idDocs || []).filter((d) => d && d.idDocType && !/SELFIE|UTILITY|BANK/.test(d.idDocType));
@@ -275,4 +280,4 @@ async function riseHook(req, res) {
   await H.log('rise', t, true, tids.length ? JSON.stringify({ users: tids.slice(0, 5) }) : ''); res.json({ received: true });
 }
 
-module.exports = { KYC_NO_LINE, kycSync, taxRequired, sumsubToken, sumsubHook, kycDocs, kycImage, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };
+module.exports = { KYC_NO_LINE, kycSync, sumsubHandle, taxRequired, sumsubToken, sumsubHook, kycDocs, kycImage, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };

@@ -349,16 +349,25 @@ async function message({ to, subject, body, html, template, from, unsub }, c) {
 // report (optional object): given the status the outbox row ends with ('sent', 'failed', 'logged' with no Resend key, or the
 // status passed in: 'suppressed', 'test'), reason 'demo' when a *.fundedsky.test address suppressed it here, and retry true when a
 // failed send was kept to go again (Resend busy or down: see retryFailed). The return value is the outbox id either way.
-async function deliver({ to, subject, body, html, template, from, status, uid, unsub, report }) {
+// One-time links and codes are never stored. For the security emails (SECURE) the outbox keeps the text with the value of any
+// token= or code= in a link, and the codes passed in secrets (the sign-up code), replaced by [hidden]; what goes to Resend is unchanged.
+const HIDDEN = '[hidden]';
+function maskStored(s, template, secrets) {
+  let t = String(s == null ? '' : s); if (!SECURE.has(String(template || ''))) return t;
+  t = t.replace(/([?&](?:token|code)=)[^&\s"'<>)\]]+/gi, '$1' + HIDDEN);
+  for (const x of secrets || []) if (x != null && String(x).length >= 4) t = t.split(String(x)).join(HIDDEN);
+  return t;
+}
+async function deliver({ to, subject, body, html, template, from, status, uid, unsub, report, secrets }) {
   const rep = (st) => { if (report && typeof report === 'object') report.status = st; };
   const kept = () => { if (report && typeof report === 'object') report.retry = true; };
   const c = await I.cfg('resend').catch(() => null);
   const key = (c && c.apiKey) || process.env.RESEND_API_KEY;
   // demo and mock traders (*.fundedsky.test) never get real email: the message is logged as suppressed
   if (/\.fundedsky\.test$/i.test(String(to || '')) && !status) { status = 'suppressed'; if (report && typeof report === 'object') report.reason = 'demo'; }
-  const row = await db.one('INSERT INTO outbox(to_email,subject,body,template,status,user_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id', [to, subject, body, template || '', status || (key ? 'queued' : 'logged'), uid || null]);
+  const row = await db.one('INSERT INTO outbox(to_email,subject,body,template,status,user_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id', [to, maskStored(subject, template, secrets), maskStored(body, template, secrets), template || '', status || (key ? 'queued' : 'logged'), uid || null]);
   rep(status || (key ? 'queued' : 'logged'));
-  if (status || !key) { if (!key) console.log(`[mail] ${to} · ${subject}`); return row.id; }
+  if (status || !key) { if (!key) console.log(`[mail] ${require('./util').maskEmail(to)} · ${template || 'message'} · outbox ${row.id}`); return row.id; }
   let msg = null;
   try {
     msg = await message({ to, subject, body, html, template, from, unsub }, c);
@@ -514,7 +523,7 @@ async function sendT(key, to, vars = {}, opt = {}) {
   // a name typed by whoever signed up is shown only as a plain name (no links, at most 40 characters): util.safeName
   if (V.first_name != null) V.first_name = require('./util').safeName(V.first_name) || 'there';
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (V[k] != null ? V[k] : ''));
-  return deliver({ to: dest, subject: f(e.s).replace(/\s+/g, ' ').trim(), body: text(e, V), html: render(e, V, C.brand), template: key, from: DEFS.SENDERS[e.fr] || DEFS.SENDERS.hello, status, uid: opt.uid || (u && u.id), unsub: e.mk ? V.unsub : undefined, report: opt.report });
+  return deliver({ to: dest, subject: f(e.s).replace(/\s+/g, ' ').trim(), body: text(e, V), html: render(e, V, C.brand), template: key, from: DEFS.SENDERS[e.fr] || DEFS.SENDERS.hello, status, uid: opt.uid || (u && u.id), unsub: e.mk ? V.unsub : undefined, report: opt.report, secrets: V.code != null ? [V.code] : undefined });
 }
 // The Emails board's designs, without the ones marked hide (templates for features that don't exist yet, like monthly renewals).
 // A hidden email is kept in emaildefs.json and still renders; it is only left off the board, with any lane that has no other email.
@@ -623,11 +632,13 @@ async function resendEvent(ev, kind, d) {
   const map = { delivered: 'delivered', opened: 'opened', clicked: 'clicked', bounced: 'bounced', complained: 'complaint', delivery_delayed: null, sent: null };
   const st = map[kind];
   if (!d.email_id) return;
-  const row = await db.one('SELECT id, status, to_email FROM outbox WHERE ext_id=$1', [d.email_id]);
+  const row = await db.one('SELECT id, status, to_email, template FROM outbox WHERE ext_id=$1', [d.email_id]);
   if (!row) return;
+  // a clicked reset, invite or sign-up link is stored like the email itself: its token or code hidden (maskStored)
+  const link = d.click && d.click.link ? maskStored(d.click.link, row.template) : undefined;
   const rank = { queued: 0, logged: 0, sent: 1, delivered: 2, opened: 3, clicked: 4, bounced: 5, complaint: 5, failed: 5 };
   const next = st && (rank[st] || 0) >= (rank[row.status] || 0) ? st : row.status;
-  await db.q("UPDATE outbox SET status=$2, events = events || $3::jsonb WHERE id=$1", [row.id, next, JSON.stringify([{ k: kind, at: ev.created_at || new Date().toISOString(), link: d.click && d.click.link, why: d.bounce && d.bounce.message }])]);
+  await db.q("UPDATE outbox SET status=$2, events = events || $3::jsonb WHERE id=$1", [row.id, next, JSON.stringify([{ k: kind, at: ev.created_at || new Date().toISOString(), link, why: d.bounce && d.bounce.message }])]);
   if (kind === 'bounced' || kind === 'complained') await suppAdd(row.to_email, kind === 'bounced' ? 'Bounced' : 'Complained', kind === 'bounced' ? ((d.bounce && d.bounce.message) || 'Bounced') : 'Marked as spam', 'resend');
 }
-module.exports = { suppOf, suppList, suppAdd, suppSet, heroOf, toneOf, HERO_OF, HERO_ALT, FAMILY_OF, retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
+module.exports = { maskStored, HIDDEN, _resendEvent: resendEvent, suppOf, suppList, suppAdd, suppSet, heroOf, toneOf, HERO_OF, HERO_ALT, FAMILY_OF, retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };

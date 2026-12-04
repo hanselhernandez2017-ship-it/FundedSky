@@ -366,10 +366,10 @@ test('retention: names go NAME_DAYS after resolution or last sighting, the dkey 
   await dbm.q("UPDATE discord_flags SET status='dismissed', resolved_at=now()-interval '91 days' WHERE id=$1", [rows[0].id]);
   await dbm.q("UPDATE discord_flags SET seen_at=now()-interval '91 days' WHERE id=$1", [rows[1].id]);
   await dbm.q("UPDATE discord_flags SET status='dismissed', resolved_at=now()-interval '10 days' WHERE id=$1", [rows[2].id]);
-  await P.tick();
+  await P.retention();
   const a = await dbm.all('SELECT * FROM discord_flags ORDER BY id'); assert.equal(a[0].discord_id, null); assert.equal(a[0].username, null); assert.equal(a[0].detail.name, undefined); assert.equal(a[0].detail.sig, sig); assert.equal(a[0].dkey, DC.idKey(rows[0].discord_id));
   assert.equal(a[1].discord_id, null, 'open and not seen for 90 days'); assert.ok(a[2].discord_id, 'resolved 10 days ago: kept');
-  await dbm.q("INSERT INTO discord_flags(kind,dkey,detail,created_at) VALUES('banned_link','old','{}'::jsonb, now()-interval '731 days'), ('banned_link','new','{}'::jsonb, now()-interval '729 days')"); await P.tick();
+  await dbm.q("INSERT INTO discord_flags(kind,dkey,detail,created_at) VALUES('banned_link','old','{}'::jsonb, now()-interval '731 days'), ('banned_link','new','{}'::jsonb, now()-interval '729 days')"); await P.retention();
   assert.deepEqual((await dbm.all("SELECT dkey FROM discord_flags WHERE kind='banned_link'")).map((r) => r.dkey), ['new']);
 });
 
@@ -438,8 +438,8 @@ test('legacy bans (no audit status) are flagged by a one-off backfill, claimed o
 test('retention of banned rows counts from banned_at, and a re-ban resets it', { skip: !DB_OK }, async () => {
   await reset(); const b = await user('ret2', { status: 'banned', discord_id: nid(60) }); await note(b, 'Banned: x'); await run();
   const f = await dbm.one("SELECT * FROM discord_flags WHERE kind='banned_link'"); assert.ok(Math.abs(new Date(f.detail.banned_at) - Date.now()) < 60000);
-  await dbm.q("UPDATE discord_flags SET detail=jsonb_set(detail,'{banned_at}', to_jsonb((now()-interval '729 days')::text))"); await P.tick(); assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags')).n, 1);
-  await dbm.q("UPDATE discord_flags SET detail=jsonb_set(detail,'{banned_at}', to_jsonb((now()-interval '731 days')::text))"); await P.tick(); assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags')).n, 0, 'two years after the ban, though the row is new');
+  await dbm.q("UPDATE discord_flags SET detail=jsonb_set(detail,'{banned_at}', to_jsonb((now()-interval '729 days')::text))"); await P.retention(); assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags')).n, 1);
+  await dbm.q("UPDATE discord_flags SET detail=jsonb_set(detail,'{banned_at}', to_jsonb((now()-interval '731 days')::text))"); await P.retention(); assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags')).n, 0, 'two years after the ban, though the row is new');
   await run(); assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags')).n, 1, 'still banned: flagged again with a fresh date');
   await dbm.q("UPDATE users SET status='active' WHERE id=$1", [b.id]); await note(b, 'Ban lifted'); await run(); await dbm.q("UPDATE discord_flags SET detail=jsonb_set(detail,'{banned_at}', to_jsonb((now()-interval '5 days')::text))");
   await dbm.q("UPDATE users SET status='banned' WHERE id=$1", [b.id]); await note(b, 'Banned: again'); await run(); const g = await dbm.one('SELECT * FROM discord_flags'); assert.equal(g.status, 'open'); assert.ok(Math.abs(new Date(g.detail.banned_at) - Date.now()) < 60000, 'reset on reopen');

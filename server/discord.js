@@ -40,6 +40,8 @@
 //      dm:            [<custom_id prefix>, ...]            those of its own components also taken from a DM (ctx.member null,
 //                                                          ctx.roles [], ctx.user from it.user); check who clicked in the handler
 //      tick:          async (c) => n                       every 15 minutes (automations.js), after the core steps
+//      retention:     async () => n                        once a day (privacy.daily via retention() below), whether or not the bot is set
+//                                                          up: deletes or blanks this plugin's old rows, never calls Discord
 //      clock:         async (c, at) => n                   every minute, one server per minute (D.minute); at = etParts()
 //      stop:          async () => void                     the automations stopped (shutdown): finish or end any work the plugin runs detached
 //      onMail:        async (key, userId, vars, c) => void mail.t() of the alert emails in MAIL_KEYS only, real traders only
@@ -906,7 +908,7 @@ async function interactions(req, res) {
 
 // ---------- plugins (section 6 at the top) ----------
 const MODS = ['dc_account', 'dc_alerts', 'dc_content', 'dc_market', 'dc_giveaway', 'dc_safety', 'dc_live', 'dc_ops', 'dc_engage', 'dc_recog', 'dc_help'];
-const HOOKS = ['tick', 'clock', 'stop', 'onMail', 'onLink', 'forget', 'forTrader'];
+const HOOKS = ['tick', 'retention', 'clock', 'stop', 'onMail', 'onLink', 'forget', 'forTrader'];
 const STAFF_ROLES = ['admin', 'support', 'risk', 'finance'];
 const METHODS = ['GET', 'POST', 'PUT', 'DELETE'];
 const TRADER_METHODS = ['GET', 'POST'];
@@ -1043,6 +1045,14 @@ function stopClock() {
   return Promise.all([clockRun || Promise.resolve()].concat(ps.map((p) => capped(Promise.resolve().then(() => p.stop()), 10000, 'stop ' + p.name).catch((e) => console.error('[discord] stop ' + p.name, e.message)))));
 }
 
+// The plugins' retention hooks (privacy policy periods), once a day from privacy.daily (automations), run even when the bot is not
+// set up or switched off, so the promised deletions never stop. Returns { n, failed: [plugin names] }.
+async function retention() {
+  const out = { n: 0, failed: [] };
+  for (const p of plugins().values()) { if (!p.retention) continue; try { out.n += Number(await p.retention()) || 0; } catch (e) { out.failed.push(p.name); console.error('[discord] retention ' + p.name, e.message); } }
+  return out;
+}
+
 let nightly = null;
 // Back office Check Roles Now: starts the forced check in the background and returns at once ({ started } or { running })
 function syncAllBackground(actor) {
@@ -1078,4 +1088,4 @@ module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, 
   plugins, action, xGuard, MAIL_KEYS, dispatch, onMail, forget, clock, startClock, stopClock, commandList, commandHash, autoCommands, MODS, _use, _reset,
   optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, lastStatus, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
   start, callback, unlink, pastIds, forgetAudit, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
-  inDm, fit, _timing: timing, MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: { HI, LO, hold }, _idle };
+  inDm, fit, _timing: timing, MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, retention, PANELS, COMMANDS, D, _q: { HI, LO, hold }, _idle };

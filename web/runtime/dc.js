@@ -94,6 +94,10 @@
     if (!r.ok) { let m = String(j.error || 'Something went wrong. Try again.'); if (!/^\/api\/admin/.test(path) && /[A-Za-z0-9)%]$/.test(m)) m += '.'; const e = new Error(m); e.status = r.status; e.fallback = !!j.fallback; e.repriced = !!j.repriced; throw e; }
     return j;
   }
-  const qs = (k) => new URLSearchParams(location.search).get(k);
-  window.DCLogic = DCLogic; window.DC = { mount, schedule, api, qs, esc };
+  // A one-time link's token or code is taken out of the address bar before any other script runs (LINK_JS in scripts/build-web.js)
+  // and kept in window.__FSQ for the page
+  const qs = (k) => { const v = new URLSearchParams(location.search).get(k); if (v != null) return v; const s = window.__FSQ; return s && Object.prototype.hasOwnProperty.call(s, k) ? s[k] : null; };
+  window.DCLogic = DCLogic; // The link was used or is bad: this tab forgets it (the sessionStorage copy LINK_JS keeps for a reload)
+  const linkDone = () => { try { sessionStorage.removeItem('fs_link:' + location.pathname); } catch (e) { /* storage off */ } window.__FSQ = {}; };
+  window.DC = { mount, schedule, api, qs, esc, linkDone };
 })();

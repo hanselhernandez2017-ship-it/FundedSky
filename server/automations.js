@@ -139,6 +139,8 @@ async function housekeeping() {
   // (not in the first 2 minutes after start-up: during a deploy the old server may still look sessions up by the raw token)
   if (process.uptime() > 120) await step('tokensHashed', () => require('./auth').hashOld());
   await step('pruned', () => prune());
+  // once a day: the retention periods the privacy policy promises (server/privacy.js), Discord's included, whether or not the bot is set up
+  await step('retention', () => require('./privacy').daily());
   return out;
 }
 // Retention. Logs and sent-email rows are kept 180 days. Sessions are kept until 90 days after they expire, because the fraud

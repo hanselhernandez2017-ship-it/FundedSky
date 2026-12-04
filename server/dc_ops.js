@@ -6,7 +6,7 @@
 //    attachment file names, saves them to discord_tickets (transcript = { messages, meta }, msg_count, truncated, closed_at,
 //    closed_by, status closed), posts a short closing note, then archives and locks the thread. If the thread cannot be read the
 //    ticket stays open. Without the Message Content intent, other people's messages come back with empty content: the transcript is
-//    saved anyway, meta.note says so, and the Mod Log gets one reminder a day. The tick deletes transcripts closed over a year ago.
+//    saved anyway, meta.note says so, and the Mod Log gets one reminder a day. retention() (daily, bot or not) deletes transcripts closed over a year ago.
 //    Needs Read Message History and Manage Threads. Admin actions (admin and support): transcripts (list) and transcript (one).
 // 2. Status alerts (clock, every minute). Checks reuse what the site already records, no new probes: healthWarnings (admin.js),
 //    the payment integrations' status, the error log (500s since the previous check on checkout and sign-in routes) and the trade feed's
@@ -192,7 +192,9 @@ async function forget(uid, discordId, opts) {
   for (const id of new Set(ids)) await db.q("DELETE FROM discord_tickets WHERE transcript->'messages' @> jsonb_build_array(jsonb_build_object('author_id', $1::text))", [id]);
 }
 
-async function tick() {
+// Retention (privacy policy: transcripts 1 year after the ticket closes). Run once a day by privacy.daily through discord.retention,
+// whether or not the bot is set up; database only, no Discord call.
+async function retention() {
   const r = await db.q("DELETE FROM discord_tickets WHERE closed_at IS NOT NULL AND closed_at < now() - interval '1 year'");
   return (r && r.rowCount) || 0;
 }
@@ -200,6 +202,6 @@ async function tick() {
 module.exports = {
   commands: { close: { def: { description: 'Close this ticket and save a transcript' }, run: closeTicket } },
   components: { 'tk:close': closeTicket },
-  clock: status, tick, forget, adminActions,
+  clock: status, retention, forget, adminActions,
   _t: { readThread, intentOff, keep, isAdmin, status, probe, X, CAP, NOTE_INTENT }
 };

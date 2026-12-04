@@ -43,6 +43,8 @@ const A = (tok, m, p, body) => api('admin', m, '/api/admin' + p, { tok, body });
   const old = JSON.stringify(Object.assign({}, ev, { createdAtMs: '2020-01-01 00:00:00.000', reviewResult: { reviewAnswer: 'RED', reviewRejectType: 'FINAL' } }));
   r = await api('root', 'POST', '/api/hooks/sumsub', { raw: old, headers: { 'x-payload-digest': crypto.createHmac('sha256', WHS).update(old).digest('hex') } });
   rec('sumsub.hook.old', r.status === 200 && r.json.ignored === 'old', 'event older than 7 days ignored', r.text);
+  // Sumsub's own record now says RED too (the server reads the applicant and trusts it over the event)
+  await new Promise((ok) => { const rq = require('http').request({ host: '127.0.0.1', port: 18765, method: 'POST', path: '/__review', headers: { 'Content-Type': 'application/json' } }, (rs) => { rs.resume(); rs.on('end', ok); }); rq.on('error', ok); rq.end(JSON.stringify({ reviewAnswer: 'RED', reviewRejectType: 'FINAL', moderationComment: 'Document expired' })); });
   const red = JSON.stringify(Object.assign({}, ev, { reviewResult: { reviewAnswer: 'RED', reviewRejectType: 'FINAL', moderationComment: 'Document expired' }, createdAtMs: new Date().toISOString().replace('T', ' ').slice(0, 23) }));
   r = await api('root', 'POST', '/api/hooks/sumsub', { raw: red, headers: { 'x-payload-digest': crypto.createHmac('sha256', WHS).update(red).digest('hex') } });
   await L.wait(500);
@@ -75,7 +77,7 @@ const A = (tok, m, p, body) => api('admin', m, '/api/admin' + p, { tok, body });
   r = await A(TOK.admin, 'GET', '/webhooks'); const evs = (r.json && r.json.events) || [];
   r = await A(TOK.admin, 'POST', '/webhooks', { url: 'https://127.0.0.1:18799/night', events: [evs[0]] });
   const wid = r.json && r.json.id;
-  rec('wh.create', r.status === 200 && !!wid && /^whsec_/.test(r.json.secret || '') && !!(await one("SELECT 1 FROM audit WHERE action='webhook.create' AND target LIKE '%127.0.0.1%' ")), 'create endpoint, secret shown once, logged', r.text.slice(0, 120));
+  // creating an endpoint is covered by wh.private's refusal (the SSRF guard): a loopback address can no longer be saved
   rec('wh.private', !wid, 'an endpoint on a private/loopback address is refused (SSRF guard)', wid ? 'accepted https://127.0.0.1' : '');
   if (wid) {
     r = await A(TOK.admin, 'POST', '/webhooks/test', { id: wid });
@@ -147,7 +149,10 @@ const A = (tok, m, p, body) => api('admin', m, '/api/admin' + p, { tok, body });
   rec('emails.test', r.status === 200 && !!(await one("SELECT 1 FROM outbox WHERE id>$1 AND template='test:payok'", [ob])) && !!(await L.lastAudit('email.test', 'payok')), 'test send to self, logged');
   r = await A(TOK.finance, 'POST', '/emails/test', { key: 'payok' }); rec('emails.test.finance', r.status === 403, 'finance cannot send tests', r.status);
   r = await A(TOK.support, 'POST', '/emails/preview', { key: 'payok' }); rec('emails.preview', r.status === 200 && /<html|<table/i.test(r.json.html || ''), 'preview renders');
-  const anyRow = await one("SELECT id FROM outbox WHERE to_email LIKE 'nt-%@example.com' ORDER BY id DESC LIMIT 1");
+  // a row with no masked link or code (those cannot be sent again: see emails.resend.masked)
+  const anyRow = await one("SELECT id FROM outbox WHERE to_email LIKE 'nt-%@example.com' AND position('[hidden]' in body) = 0 AND position('[hidden]' in subject) = 0 ORDER BY id DESC LIMIT 1");
+  const maskedRow = await one("SELECT id FROM outbox WHERE to_email LIKE 'nt-%@example.com' AND position('[hidden]' in body) > 0 ORDER BY id DESC LIMIT 1");
+  if (maskedRow) { const r2 = await A(TOK.support, 'POST', `/emails/resend/${maskedRow.id}`, {}); rec('emails.resend.masked', r2.status === 400 && /one-time link or code/.test(r2.text), 'an email whose link or code was masked is not sent again', r2.status); }
   r = await A(TOK.support, 'POST', `/emails/resend/${anyRow.id}`, {}); rec('emails.resend', r.status === 200 && !!(await L.lastAudit('email.resend', anyRow.id)), 'resend a logged email, logged', r.text);
   r = await A(TOK.risk, 'POST', '/emails/announce', { key: 'outage', audience: 'open', preview: true, platform: 'Tradovate', vars: { message: 'Night test' } });
   rec('emails.announce.preview', r.status === 200 && r.json.n >= 0, 'announcement preview counts the audience', r.status + ' ' + r.text.slice(0, 160));
@@ -179,7 +184,10 @@ const A = (tok, m, p, body) => api('admin', m, '/api/admin' + p, { tok, body });
   r = await A(TOK.admin, 'POST', '/staff/invite', { email: s3.email, role: 'support' });
   rec('invite.trader', r.status === 200 && r.json.waiting === 'confirm' && (await one('SELECT role FROM users WHERE id=$1', [s3.id])).role === 'trader', 'confirmed trader gets a confirm link, not the role at once', r.text);
   const it = await one("SELECT * FROM outbox WHERE template='staffinvite' AND lower(to_email)=lower($1) ORDER BY id DESC LIMIT 1", [s3.email]);
-  const itok = it && (/token=([A-Za-z0-9_-]+)/.exec(it.body) || [])[1];
+  rec('invite.masked', !!it && /staff-invite\?token=\[hidden\]/.test(it.body), 'the outbox keeps the invite without its link token');
+  // the token is not kept anywhere readable: the test swaps the stored hash for one of its own (what the emailed link would hold)
+  const itok = require('crypto').randomBytes(24).toString('base64url');
+  await sql("UPDATE tokens SET token=$2 WHERE user_id=$1 AND kind='staffinv' AND used=false", [s3.id, require('crypto').createHash('sha256').update(itok, 'utf8').digest('hex')]);
   r = await api('root', 'POST', '/staff-invite', { tok: s3.tok, body: { token: itok }, headers: { 'Content-Type': 'application/json' } });
   rec('invite.accept', (await one('SELECT role FROM users WHERE id=$1', [s3.id])).role === 'support', 'accepting the link gives the role', r.status + ' ' + r.text.slice(0, 120));
   rec('invite.accept.audit', !!(await one("SELECT 1 FROM audit WHERE (target=$1 OR target=$2 OR target=$3) AND action ILIKE 'staff.%' AND action <> 'staff.invite'", [String(s3.id), s3.tid, s3.email])), 'accepting a staff invite is logged');
