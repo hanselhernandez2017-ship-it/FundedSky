@@ -52,12 +52,10 @@
 const db = require('./db');
 const DC = require('./discord');
 
-const TYPES = { dd: ['ddwarn', 'dailywarn'], pass: ['passed'], breach: ['breach', 'fbreach'], payout: ['payok', 'paysent', 'payhold', 'paydeny'], kyc: ['kyc', 'kycmore'] };
+const TYPES = { dd: ['ddwarn', 'dailywarn'], pass: ['passed'], breach: ['breach', 'fbreach'], payout: ['payok', 'paysent', 'payhold', 'paydeny'], kyc: ['kyc', 'kycmore'], followup: [] };
 // The phase 3 types (no email behind them; sent from tick), each with its own switch
 const MORE = ['paywin', 'idle', 'evalend'];
 const TYPE_KEYS = Object.keys(TYPES).concat(MORE);
-const TYPES = { dd: ['ddwarn', 'dailywarn'], pass: ['passed'], breach: ['breach', 'fbreach'], payout: ['payok', 'paysent', 'payhold', 'paydeny'], kyc: ['kyc', 'kycmore'], followup: [] };
-const TYPE_KEYS = Object.keys(TYPES);
 const TYPE_OF = {}; for (const [t, ks] of Object.entries(TYPES)) for (const k of ks) TYPE_OF[k] = t;
 const BLOCK_DAYS = 7;
 const REMIND_DAYS = 3;

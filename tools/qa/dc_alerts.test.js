@@ -231,8 +231,7 @@ test('switches: forTrader shows every type on by default, linked traders only; s
   const F = fakeUsers([{ id: 10, discord_id: '500000000000000010' }, { id: 11 }]);
   await withDb(F.db, async () => {
     assert.equal(await AL.forTrader({ id: 11 }), null, 'not linked: nothing');
-    assert.deepEqual(await AL.forTrader({ id: 10, discord_id: '500000000000000010' }), { types: { dd: true, pass: true, breach: true, payout: true, kyc: true, paywin: true, idle: true, evalend: true }, blocked: false, until: null });
-    assert.deepEqual(await AL.forTrader({ id: 10, discord_id: '500000000000000010' }), { types: { dd: true, pass: true, breach: true, payout: true, kyc: true, followup: true }, blocked: false, until: null });
+    assert.deepEqual(await AL.forTrader({ id: 10, discord_id: '500000000000000010' }), { types: { dd: true, pass: true, breach: true, payout: true, kyc: true, paywin: true, idle: true, evalend: true, followup: true }, blocked: false, until: null });
     const set = AL.traderActions.set.run;
     assert.deepEqual(await set({ id: 10 }, { type: 'dd', on: false }), { ok: true, type: 'dd', on: false });
     assert.deepEqual(F.U.get(10).settings.dcAlerts, { dd: false });

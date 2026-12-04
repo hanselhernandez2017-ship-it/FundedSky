@@ -684,7 +684,7 @@ async function autoCommands(c) {
 async function guildLists() {
   const c = await stored(); if (!c || !c.botToken || !/^\d{17,20}$/.test(c.guildId || '')) bad('Save the Bot Token and Server ID first.');
   try { const [chs, rs] = await Promise.all([call('GET', `/guilds/${c.guildId}/channels`, { token: c.botToken }), call('GET', `/guilds/${c.guildId}/roles`, { token: c.botToken })]);
-    return { channels: (chs || []).filter((x) => [0, 5, 13, 15].includes(x.type)).sort((a, b) => a.position - b.position).map((x) => ({ id: x.id, name: x.name })), roles: (rs || []).filter((x) => x.name !== '@everyone' && !x.managed).sort((a, b) => b.position - a.position).map((x) => ({ id: x.id, name: x.name })) }; }
+    return { channels: (chs || []).filter((x) => [0, 2, 5, 13, 15].includes(x.type)).sort((a, b) => a.position - b.position).map((x) => ({ id: x.id, name: x.name })), roles: (rs || []).filter((x) => x.name !== '@everyone' && !x.managed).sort((a, b) => b.position - a.position).map((x) => ({ id: x.id, name: x.name })) }; }
   catch (e) { bad('Discord did not list the server: ' + (e.message || 'no answer') + '. Check the Bot Token, the Server ID and that the bot is in the server.', 502); }
 }
 // Settings › Test: the token (GET /users/@me), the server, every mapped channel the bot must see, every mapped role, and the bot's
