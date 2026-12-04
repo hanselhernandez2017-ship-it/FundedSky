@@ -24,7 +24,7 @@ const dec = (s) => { if (!s || !String(s).startsWith('enc:')) return s; try { re
 
 // Discord channel and role maps: [key, label]. Keys are what server/discord.js asks for (ch_payouts, role_funded).
 const DC_CHANNELS = [['announcements', 'Announcements'], ['payouts', 'Wins and Payouts'], ['rules_updates', 'Rule Updates'], ['deals', 'Deals'], ['competitions', 'Competitions'], ['funded_news', 'Funded News (funded traders only)'], ['status', 'Status'], ['mod_log', 'Mod Log'], ['support', 'Support (tickets open as private threads here)'], ['rules', 'Rules (the I Agree to the Rules button)'],
-  ['calendar', 'Economic Calendar (weekday list and news warnings)'], ['market', 'Market Bells (open, close and holiday notices)'], ['recap', 'Weekly Recap (Fridays)'], ['blog_tips', 'Blog and Daily Tip'], ['giveaways', 'Giveaways'], ['live', 'Live Trading Room (a Stage channel)'], ['welcome', 'Welcome']];
+  ['calendar', 'Economic Calendar (weekday list and news warnings)'], ['market', 'Market Bells (open, close and holiday notices)'], ['recap', 'Weekly and Monthly Recap'], ['blog_tips', 'Blog and Daily Tip'], ['giveaways', 'Giveaways'], ['live', 'Live Trading Room (a Stage channel)'], ['welcome', 'Welcome']];
 DC_CHANNELS.push(['journal', 'Trading Journal (a Forum channel: a daily post)'], ['community', 'Community (the weekly poll and rules quiz)']);
 DC_CHANNELS.push(['stats_paid', 'Paid Out Counter (a locked voice channel, renamed daily)'], ['stats_members', 'Members Counter (a locked voice channel, renamed daily)']);
 DC_CHANNELS.push(['help_watch', 'Help Center Watch (the bot answers questions here with an article)'], ['help_watch2', 'Help Center Watch 2 (a second channel, optional)']);

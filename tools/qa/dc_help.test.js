@@ -18,7 +18,7 @@ const U1 = '600000000000000001', U2 = '600000000000000002', U3 = '60000000000000
 const EPOCH = 1420070400000n;
 const sid = (ms, n = 0) => String(((BigInt(ms) - EPOCH) << 22n) + BigInt(n));
 const TAG = 'dchelp' + Date.now().toString(36);
-const THREADS = ['70000000000010' + '0001', '70000000000010' + '0002', '70000000000010' + '0003', '70000000000010' + '0004', '70000000000010' + '0005'];
+const THREADS = ['70000000000010' + '0001', '70000000000010' + '0002', '70000000000010' + '0003', '70000000000010' + '0004', '70000000000010' + '0005', '70000000000010' + '0006', '70000000000010' + '0007', '70000000000010' + '0008'];
 
 const log = []; const S = { msgs: {}, members: {}, refuse: new Set() };
 const srv = http.createServer((req, res) => {
@@ -31,7 +31,7 @@ const srv = http.createServer((req, res) => {
       const all = (S.msgs[m[1]] || []).filter((x) => m[3] == null || BigInt(x.id) > BigInt(m[3])).sort((a, c) => (BigInt(a.id) < BigInt(c.id) ? 1 : -1));
       return send(200, all.slice(0, Number(m[2])));
     }
-    if (req.method === 'GET' && (m = /^\/guilds\/\d+\/members\/(\d+)$/.exec(path))) return S.members[m[1]] ? send(200, S.members[m[1]]) : send(404, { code: 10007, message: 'Unknown Member' });
+    if (req.method === 'GET' && (m = /^\/guilds\/\d+\/members\/(\d+)$/.exec(path))) return S.membersDown ? send(503, { message: 'down' }) : S.members[m[1]] ? send(200, S.members[m[1]]) : send(404, { code: 10007, message: 'Unknown Member' });
     if (req.method === 'POST' && path === '/users/@me/channels') return S.refuse.has(body.recipient_id) ? send(403, { code: 50007, message: 'Cannot send messages to this user' }) : send(200, { id: 'dm' + body.recipient_id });
     if (req.method === 'POST' && /\/messages$/.test(path)) return send(200, { id: '80000000000000' + (1000 + log.length) });
     return send(200, {});
@@ -75,12 +75,12 @@ test('first run sets the cursor and never answers the backlog', async () => {
   const cur = (await dbm.one("SELECT v FROM kv WHERE k='discord.helpwatch'")).v; assert.equal(cur[CH1], S.msgs[CH1][0].id); assert.equal(cur[CH2], '0');
 });
 
-test('a strong match gets a plain reply that pings only the asker; the database holds no message text', async () => {
+test('a strong match gets a plain reply that pings nobody; the database holds no message text', async () => {
   reset(); const id = fresh(2); S.msgs[CH1].push(msg(id, U1, 'How do payouts work?'));
   assert.equal(await P._t.watch(C), 1);
   const p = posts()[0]; assert.equal(p.path, `/channels/${CH1}/messages`);
   assert.match(p.body.content, /How Payouts Work/); assert.match(p.body.content, /articles\/1-how-payouts-work/);
-  assert.deepEqual(p.body.message_reference, { message_id: id, fail_if_not_exists: false }); assert.deepEqual(p.body.allowed_mentions, { parse: [], users: [U1], roles: [] });
+  assert.deepEqual(p.body.message_reference, { message_id: id, fail_if_not_exists: false }); assert.deepEqual(p.body.allowed_mentions, { parse: [], users: [], roles: [] }); assert.ok(!p.body.allowed_mentions.replied_user && !/<@/.test(p.body.content), 'no ping');
   const dump = JSON.stringify(await dbm.all('SELECT k, v FROM kv WHERE k LIKE $1', ['discord.%'])) + JSON.stringify(await dbm.all("SELECT key FROM auto_sent WHERE key LIKE 'dc:hlp:%'"));
   assert.ok(!/payouts work/i.test(dump), 'no message text stored');
   reset(); assert.equal(await P._t.watch(C), 0, 'the cursor moved on: nothing read twice'); assert.equal(posts().length, 0);
@@ -125,11 +125,11 @@ const dms = () => log.filter((x) => x.method === 'POST' && /^\/channels\/dm/.tes
 test('follow-up: after 24 hours only, one DM with Yes and No buttons, once', async () => {
   reset(); const d = '610000000000000001'; await mkUser('a', { discord: d });
   await mkTicket(THREADS[0], d, 23); await mkTicket(THREADS[1], d, 30);
-  assert.equal(await P.tick(), 1);
+  assert.equal(await P.tick(C), 1);
   const m = dms(); assert.equal(m.length, 1); assert.match(m[0].path, new RegExp('dm' + d)); assert.equal(m[0].body.embeds[0].title, 'Did This Solve It?');
   const b = m[0].body.components[0].components; assert.deepEqual(b.map((x) => x.custom_id), ['hlp:y:' + THREADS[1], 'hlp:n:' + THREADS[1]]); assert.deepEqual(b.map((x) => x.emoji.name), ['👍', '👎']);
   assert.ok((await follow(THREADS[1])).sentAt); assert.equal(await follow(THREADS[0]), null);
-  log.length = 0; assert.equal(await P.tick(), 0); assert.equal(dms().length, 0, 'never twice');
+  log.length = 0; assert.equal(await P.tick(C), 0); assert.equal(dms().length, 0, 'never twice');
 });
 
 test('follow-up: opt-out, closed DMs back-off, banned, old tickets', async () => {
@@ -137,11 +137,32 @@ test('follow-up: opt-out, closed DMs back-off, banned, old tickets', async () =>
   await mkUser('off', { discord: off, settings: { dcAlerts: { followup: false } } }); await mkUser('blk', { discord: blk }); await mkUser('ban', { discord: ban, status: 'banned' });
   await mkTicket(THREADS[2], off, 30); await mkTicket(THREADS[3], blk, 30); await mkTicket(THREADS[4], ban, 30); S.refuse.add(blk);
   await mkTicket('70000000000019' + '0001', off, 24 * 9); 
-  assert.equal(await P.tick(), 0);
+  assert.equal(await P.tick(C), 0);
   assert.equal((await follow(THREADS[2])).skipped, 'off'); assert.equal((await follow(THREADS[3])).skipped, 'blocked'); assert.equal((await follow(THREADS[4])).skipped, 'account');
   const u = await dbm.one("SELECT settings FROM users WHERE discord_id=$1", [blk]); assert.ok(u.settings.dcDmBlocked, 'the existing back-off is set');
   assert.equal(log.filter((x) => x.path === '/users/@me/channels').length, 1, 'only the refused attempt'); assert.equal(await follow('70000000000019' + '0001'), null, 'older than 7 days: never');
   await dbm.q("DELETE FROM discord_tickets WHERE thread_id='70000000000019' || '0001'");
+});
+
+test('follow-up: never to an opener with the Moderator or Admin role; Discord down waits for the next run', async () => {
+  reset(); const R_ADM = '500000000000000003'; const CA = Object.assign({}, C, { role_admin: R_ADM });
+  const mod = '610000000000000011', adm = '610000000000000012', plain = '610000000000000013';
+  S.members[mod] = { roles: [R_MOD] }; S.members[adm] = { roles: [R_ADM] }; S.members[plain] = { roles: [] };
+  // The moderator has a trader account; the admin and the plain member have none linked
+  await mkUser('mod', { discord: mod });
+  await mkTicket(THREADS[5], mod, 30); await mkTicket(THREADS[6], adm, 30); await mkTicket(THREADS[7], plain, 30);
+  assert.equal(await P.tick(CA), 1);
+  assert.deepEqual(dms().map((x) => x.path), ['/channels/dm' + plain + '/messages'], 'only the member without a staff role');
+  assert.equal((await follow(THREADS[5])).skipped, 'staff'); assert.equal((await follow(THREADS[6])).skipped, 'staff'); assert.ok((await follow(THREADS[7])).sentAt);
+  log.length = 0; assert.equal(await P.tick(CA), 0); assert.equal(dms().length, 0, 'never asked later either');
+  await dbm.q("DELETE FROM discord_tickets WHERE thread_id = ANY($1)", [THREADS.slice(5)]);
+  // Discord does not answer the member lookup: nothing is sent or marked, and the next run asks again
+  reset(); await mkTicket(THREADS[7], plain, 30); S.membersDown = true;
+  const keepErr = console.error; console.error = () => {};
+  try { assert.equal(await P.tick(CA), 0); } finally { S.membersDown = false; console.error = keepErr; }
+  assert.equal(dms().length, 0); assert.equal(await follow(THREADS[7]), null);
+  assert.equal(await P.tick(CA), 1); assert.ok((await follow(THREADS[7])).sentAt);
+  await dbm.q("DELETE FROM discord_tickets WHERE thread_id = ANY($1)", [THREADS.slice(5)]);
 });
 
 test('the switch is a dc_alerts type, set through the same action', async () => {

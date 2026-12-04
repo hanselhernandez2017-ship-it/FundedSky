@@ -38,17 +38,20 @@
 //   idle     Inactivity Warning: when automations.js warns that an account closes for inactivity (its idlewarn:<account>:<day>
 //            claim, 3 days before the plan's limit, once per stretch without a trade), from the email's own template (inactive2)
 //            and the plan's rule (rules.rulesFor .inactivity). Only while the account is still open and untraded since; warnings
-//            from the last 48 hours. Claimed as dc:al:idle:<account>:<day>.
+//            from the last 48 hours. Claimed as dc:al:idle:<account>:<day>. The first run (dc:al:idle:seed) claims every warning
+//            from the last 48 hours without a DM, so nothing from before the deploy goes out.
 //   evalend  Evaluation Ended: a kind note 2 to 48 hours after an evaluation fails (breached; not competitions, not closed by staff),
 //            with a link to Education (to the dashboard when Education is switched off). No offer and no discount code. Once per
-//            account (dc:al:evalend:<account>) and at most one a day per trader.
+//            account (dc:al:evalend:<account>) and at most one a day per trader. The first run (dc:al:evalend:seed) claims every
+//            evaluation that failed in the last 48 hours without a DM, so nothing from before the deploy goes out.
 //   Welcome series: a DM 1 day and 3 days after someone joins the server, while they have not linked a FundedSky account. The bot
 //            has no gateway, so joins come from List Guild Members (REST, the same call dc_safety.js pages; needs the Server Members
-//            intent; a 403 is left to dc_safety's Mod Log note): up to 10 pages of 1000 a run, from its own cursor (kv
-//            dc.alerts.welcome). Only members who joined after the series first ran. Never bots, members holding the Moderator or
-//            Admin Discord role, anyone linked now, or anyone who ever linked (audit discord.link). Each member gets at most these 2,
-//            ever (dc:al:welcome<1|3>:<idKey>, a keyed hash, never the Discord id). There is no Settings switch: these members have no
-//            account to hold one, and the DM says it is 1 of 2. A refusal (50007) on day 1 also takes day 3's claim (no second try).
+//            intent; a 403 is left to dc_safety's Mod Log note): up to 10 pages of 1000 a run, from its own cursor (in memory, per
+//            server: no Discord id is stored; kv dc.alerts.welcome holds only when the series began). Only members who joined after
+//            the series first ran. Never bots, members holding the Moderator or Admin Discord role, anyone linked now, or anyone
+//            who ever linked (audit discord.link). Each member gets at most these 2, ever (dc:al:welcome<1|3>:<idKey>, a keyed hash,
+//            never the Discord id). There is no Settings switch: these members have no account to hold one, and the DM says it is
+//            1 of 2. A refusal (50007) on day 1 also takes day 3's claim (no second try).
 const db = require('./db');
 const DC = require('./discord');
 
@@ -272,7 +275,16 @@ const IDLE_DUE = `SELECT split_part(s.key, ':', 2) AS acct, split_part(s.key, ':
     AND ${TARGET} AND ${SWITCH_SQL('idle')} AND ${NOT_BLOCKED_SQL}
     AND NOT EXISTS (SELECT 1 FROM auto_sent d WHERE d.key = 'dc:al:idle:' || split_part(s.key, ':', 2) || ':' || split_part(s.key, ':', 3))
   ORDER BY s.at LIMIT 200`;
+// The first run: every warning of the last 48 hours (whoever it was for) is claimed without a DM
+const IDLE_SEED = `SELECT split_part(key, ':', 2) AS acct, split_part(key, ':', 3) AS day FROM auto_sent WHERE key LIKE 'idlewarn:%' AND at > $1::timestamptz - make_interval(hours => ${IDLE_WINDOW_H})`;
+// Claims seedKey once; the first time, claims each key of the rows and returns true (the caller sends nothing this run)
+async function seeded(seedKey, sql, keyOf) {
+  if (!(await DC.D.claim(seedKey))) return false;
+  try { for (const r of await db.all(sql, [A.now().toISOString()])) { const k = keyOf(r); if (k) await DC.D.claim(k); } } catch (e) { await DC.D.release(seedKey).catch(() => {}); throw e; }
+  return true;
+}
 async function idleWarnings(pace) {
+  if (await seeded('dc:al:idle:seed', IDLE_SEED, (r) => (isAcct(r.acct) && /^\d{4}-\d{2}-\d{2}$/.test(String(r.day)) ? `dc:al:idle:${r.acct}:${r.day}` : null))) return 0;
   const now = A.now(); const rows = (await db.all(IDLE_DUE, [now.toISOString(), (await DC.since()).toISOString()])).filter((r) => isAcct(r.acct) && /^\d{4}-\d{2}-\d{2}$/.test(String(r.day)));
   if (!rows.length) return 0;
   const R = require('./rules'); const cat = await require('./core').catalog(); const lastActive = require('./automations').lastActive;
@@ -313,7 +325,10 @@ function evalEndMessage(u, row, edu) {
   return DC.embed({ title: 'Your Evaluation Has Ended', url, description: lines.join('\n') + `\n\n[${edu ? 'Open Education' : 'Open Dashboard'}](${url})`,
     fields: [{ name: 'Account', value: md(row.acct), inline: true }], footer: { text: FOOTER }, timestamp: stamp() });
 }
+// The first run: every evaluation that failed in the last 48 hours (up to now, whoever it was) is claimed without a DM
+const EVALEND_SEED = `SELECT a.id AS acct FROM accounts a WHERE a.kind='evaluation' AND a.phase='breached' AND a.breached_at > $1::timestamptz - make_interval(hours => ${EVALEND_WINDOW_H})`;
 async function evalEnded(pace) {
+  if (await seeded('dc:al:evalend:seed', EVALEND_SEED, (r) => (isAcct(r.acct) ? 'dc:al:evalend:' + r.acct : null))) return 0;
   const now = A.now(); const rows = (await db.all(EVALEND_DUE, [now.toISOString(), (await DC.since()).toISOString()])).filter((r) => isAcct(r.acct));
   if (!rows.length) return 0;
   const edu = await eduOn(); let n = 0;
@@ -334,16 +349,19 @@ const welcomeKey = (n, id) => `dc:al:welcome${n}:${DC.idKey(id)}`;
 function welcomeMessage(n) {
   const url = DC.settingsUrl(); const how = 'Open Settings › Profile in your dashboard and click Link Discord, or type /link in the server.';
   if (n === 1) return DC.embed({ title: 'Welcome to the FundedSky Community', url, description: `Thanks for joining the FundedSky Discord.\nIf you have a FundedSky account, link it to get your Evaluation or Funded Trader role and private alerts about your accounts. ${how}\n\n[Link My Account](${url})`,
-    footer: { text: 'This is 1 of 2 welcome messages. The second comes in 2 days, then no more.' }, timestamp: stamp() });
+    footer: { text: 'This is 1 of 2 welcome messages: one more message comes in a couple of days.' }, timestamp: stamp() });
   return DC.embed({ title: 'Link Your FundedSky Account', url, description: `A quick reminder from FundedSky: linking your account gives you your trader role and private alerts about drawdown, payouts and more. ${how}\n\n[Link My Account](${url})`,
     footer: { text: 'This is our last welcome message. We won\'t send more.' }, timestamp: stamp() });
 }
+// Where the member list read stopped (the last member's Discord id), per server, in memory only: no Discord id is stored between
+// runs. A restart starts the list again from the top; the claims keep anyone from a second DM.
+const cursor = new Map();
 // The members due a welcome DM, from one run of the member list: [{ id, n }]
 async function welcomeDue(c) {
   const now = A.now(); let st = (await kvGet('dc.alerts.welcome')) || {};
   // The first run only notes the time: members already in the server are never swept up
-  if (!st.since || isNaN(Date.parse(st.since))) { await kvSet('dc.alerts.welcome', { since: now.toISOString(), after: '0' }); return []; }
-  const since = new Date(st.since); let after = /^\d{1,20}$/.test(String(st.after || '')) ? String(st.after) : '0';
+  if (!st.since || isNaN(Date.parse(st.since))) { await kvSet('dc.alerts.welcome', { since: now.toISOString() }); return []; }
+  const since = new Date(st.since); const g = String(c.guildId); let after = /^\d{1,20}$/.test(String(cursor.get(g) || '')) ? cursor.get(g) : '0';
   const mods = [DC.role(c, 'moderator'), SNOWFLAKE.test(String(c.role_admin || '')) ? String(c.role_admin) : ''].filter(Boolean);
   const self = String(c.clientId || ''); const due = []; let pages = 0, done = false, last = after;
   while (pages < WELCOME_PAGES) {
@@ -364,7 +382,9 @@ async function welcomeDue(c) {
     if (list.length < PAGE) { done = true; break; }
     after = last;
   }
-  await kvSet('dc.alerts.welcome', { since: st.since, after: done ? '0' : last });
+  cursor.set(g, done ? '0' : last);
+  // Older versions kept the cursor in kv: drop it
+  if ('after' in st) await kvSet('dc.alerts.welcome', { since: st.since });
   if (!due.length) return [];
   // Anyone linked now, or who ever linked (their discord.link entries; after a data deletion the keyed hash), is left out
   const ids = due.map((d) => d.id); const keys = ids.map((x) => DC.idKey(x));
@@ -436,5 +456,5 @@ module.exports = {
   traderActions: { set: { method: 'POST', run: (user, input) => setAlert(user, input) } },
   // Tests only
   _t: { TYPES, TYPE_OF, PARTS, A, wants, blockedUntil, messageOf, fill, unitOf, dayKey, claimOf, md, lineSafe, onMail, deliver, setAlert, KYC_DUE, linkOf,
-    MORE, TYPE_KEYS, kycTick, pacer, PAY_ACCTS, payKey, eligibleNow, payMessage, payWindows, IDLE_DUE, idleWarnings, EVALEND_DUE, evalEndMessage, evalEnded, welcomeMessage, welcomeDue, welcomeKey, welcome, WELCOME }
+    MORE, TYPE_KEYS, kycTick, pacer, PAY_ACCTS, payKey, eligibleNow, payMessage, payWindows, IDLE_DUE, IDLE_SEED, idleWarnings, EVALEND_DUE, EVALEND_SEED, evalEndMessage, evalEnded, welcomeMessage, welcomeDue, welcomeKey, welcome, WELCOME, cursor }
 };

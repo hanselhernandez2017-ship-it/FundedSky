@@ -71,11 +71,14 @@ function etParts(d = new Date()) {
 }
 // A Discord timestamp: every member sees it in their own time zone. style: t, T, d, D, f (default), F, R
 const tstamp = (d, style) => `<t:${Math.floor(new Date(d).getTime() / 1000)}:${/^[tTdDfFR]$/.test(style || '') ? style : 'f'}>`;
-// Overridable in tests (tools/qa/discord.test.js, dc_core.test.js): the once() claim, giving a claim back, the clock for waits, and
+// Overridable in tests (tools/qa/discord.test.js, dc_core.test.js): the once() claim, giving a claim back, whether a key is already
+// claimed, the clock for waits, and
 // the clock's per-minute claim (one kv row moved forward minute by minute, so two servers never both run the same minute)
 const D = {
   claim: (k) => require('./automations').once(k),
   release: (k) => db.q('DELETE FROM auto_sent WHERE key=$1', [k]).then(() => true),
+  // Already claimed (a post that went out): lets a caller skip its queries before claiming
+  taken: (k) => db.one('SELECT 1 FROM auto_sent WHERE key=$1', [k]).then((r) => !!r),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   minute: async (m) => !!(await db.one("INSERT INTO kv(k,v) VALUES('discord.clock', jsonb_build_object('m', $1::text)) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v, updated_at=now() WHERE (kv.v->>'m') IS NULL OR (kv.v->>'m') < $1::text RETURNING k", [m]))
 };

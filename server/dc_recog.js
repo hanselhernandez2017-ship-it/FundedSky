@@ -12,11 +12,12 @@
 //      per channel; a failed rename is tried again on the next tick (15 minutes, under Discord's 2 renames per 10 minutes).
 //   5. Monthly recap (channel recap): the 1st from 9:00 AM ET, the previous month's payouts paid (count and $), accounts funded and
 //      evaluations passed. Zero lines are left out; nothing is posted when all are zero.
-// Who is named: real traders only (REAL_USER: no mock or test traders), status active, still in the server, linked with Share My
-// Wins on. Everyone else is left out of the leaderboard, Trader of the Month and milestones (not shown as "a trader").
+// Who is named: real traders only (REAL_USER: no mock or test traders; role trader, so staff never are), status active, still in
+// the server, linked with Share My Wins on. Everyone else is left out of the leaderboard, Trader of the Month and milestones (not shown as "a trader").
 // Profit % for a trader: the sum of daily P&L (days, and days_reset for attempts reset since) over the window, divided by the sum
 // of the sizes of their accounts that traded in it. Competition accounts never count. Only a positive % is ranked.
-// Every post is claimed with postOnce; the clock tests a time window, so a restart or a slow minute still posts, once.
+// Every post is claimed with postOnce; the clock tests a time window, so a restart or a slow minute still posts, once. A post that
+// already went out is checked first (D.taken), so its ranking or totals are not queried again every minute of the window.
 const db = require('./db');
 const DC = () => require('./discord');
 const GOLD = 0xF5CD7A;
@@ -47,7 +48,7 @@ async function since() {
   const r = await db.one("SELECT v FROM kv WHERE k='discord.recog.since'"); return new Date(r.v);
 }
 // The traders who may be named (alias u)
-const NAMED = () => `${DC().REAL_USER} AND u.status='active' AND u.discord_id IS NOT NULL AND u.discord_share_wins AND u.discord_left_at IS NULL`;
+const NAMED = () => `${DC().REAL_USER} AND u.role='trader' AND u.status='active' AND u.discord_id IS NOT NULL AND u.discord_share_wins AND u.discord_left_at IS NULL`;
 
 // ---------- leaderboard and Trader of the Month ----------
 // Ranked traders for the trading days from..to (dates, inclusive): [{ uid, discordId, pct }], best first, positive only.
@@ -75,15 +76,17 @@ function tomMessage(r, ym) {
 
 async function leaderboardPost(c, at) {
   const D = DC(); const ch = D.chan(c, 'payouts'); if (!ch || at.dow !== 1 || at.hm < '09:00' || at.hm >= '12:00') return 0;
+  const key = 'dc:recog:lb:' + at.day; if (await D.D.taken(key)) return 0;
   const from = plusDays(at.day, -7); const to = plusDays(at.day, -3); const rows = await ranking(from, to, 10); if (!rows.length) return 0;
   const m = leaderboardMessage(rows, from, to);
-  return posted(await D.postOnce('dc:recog:lb:' + at.day, 'Weekly leaderboard post', () => D.send(ch, m.json, null, m.mentions))) ? 1 : 0;
+  return posted(await D.postOnce(key, 'Weekly leaderboard post', () => D.send(ch, m.json, null, m.mentions))) ? 1 : 0;
 }
 async function tomPost(c, at) {
   const D = DC(); const ch = D.chan(c, 'payouts'); if (!ch || !at.day.endsWith('-01') || at.hm < '10:00' || at.hm >= '13:00') return 0;
-  const pm = prevMonth(at.day); const [r] = await ranking(pm.first, pm.last, 1, TOM_GATE); if (!r) return 0;
+  const pm = prevMonth(at.day); const key = 'dc:recog:tom:' + pm.ym; if (await D.D.taken(key)) return 0;
+  const [r] = await ranking(pm.first, pm.last, 1, TOM_GATE); if (!r) return 0;
   const m = tomMessage(r, pm.ym);
-  return posted(await D.postOnce('dc:recog:tom:' + pm.ym, 'Trader of the Month post', () => D.send(ch, m.json, null, m.mentions))) ? 1 : 0;
+  return posted(await D.postOnce(key, 'Trader of the Month post', () => D.send(ch, m.json, null, m.mentions))) ? 1 : 0;
 }
 
 // ---------- monthly recap ----------
@@ -102,9 +105,10 @@ function recapLines(t, money) {
 }
 async function recapPost(c, at) {
   const D = DC(); const ch = D.chan(c, 'recap'); if (!ch || !at.day.endsWith('-01') || at.hm < '09:00' || at.hm >= '12:00') return 0;
-  const pm = prevMonth(at.day); const lines = recapLines(await monthTotals(etInstant(pm.first, '00:00').toISOString(), etInstant(pm.next, '00:00').toISOString()), require('./util').money);
+  const pm = prevMonth(at.day); const key = 'dc:recog:month:' + pm.ym; if (await D.D.taken(key)) return 0;
+  const lines = recapLines(await monthTotals(etInstant(pm.first, '00:00').toISOString(), etInstant(pm.next, '00:00').toISOString()), require('./util').money);
   if (!lines.length) return 0;
-  return posted(await D.postOnce('dc:recog:month:' + pm.ym, 'Monthly recap post', () => D.send(ch, { embeds: [D.embed({ title: 'Monthly Recap', description: `${monthName(pm.ym)} at FundedSky.\n\n` + lines.join('\n') })] }))) ? 1 : 0;
+  return posted(await D.postOnce(key, 'Monthly recap post', () => D.send(ch, { embeds: [D.embed({ title: 'Monthly Recap', description: `${monthName(pm.ym)} at FundedSky.\n\n` + lines.join('\n') })] }))) ? 1 : 0;
 }
 
 // ---------- milestones ----------

@@ -6,7 +6,8 @@
 //    backlog is never answered. A message that looks like a question (ends with ?, or starts with how, what, when, why, can, do or
 //    is) is searched in the Help Center (the same search /faq uses, dc_account faqMatches). Only a strong match gets a reply: at
 //    least 2 meaningful words in the question and at least 2 of them in the article's title (or the title is the question). The reply
-//    is a plain reply to that message with the article title and link, pinging only the person who asked.
+//    is a plain reply to that message with the article title and link. It pings nobody: no mention in the text, and the reply
+//    itself does not notify the asker (allowed_mentions empty, replied_user off).
 //    Limits (kept in memory, so a restart resets them): one reply per member per 10 minutes, 30 replies an hour overall. Never to bots
 //    or webhooks, never to staff (the Moderator or Admin role, or a FundedSky staff account linked to that Discord account), never
 //    to a message older than 10 minutes. Message text is held in memory for the run only; the database holds the cursor ids and
@@ -17,7 +18,8 @@
 //    It?", with Yes (thumbs up) and No (thumbs down) buttons (custom_id hlp:y:<thread>, hlp:n:<thread>). Only tickets closed in the
 //    last 7 days and after the bot was set up. One DM per ticket (claimed once as dc:hlp:fu:<thread>). Skipped for a trader who
 //    switched the Ticket Follow-Up alert off (users.settings.dcAlerts.followup = false, the same switches as dc_alerts), who is
-//    backed off because Discord refused DMs (dc_alerts deliver: 50007, 7 days), who is banned, left the server or is a mock account.
+//    backed off because Discord refused DMs (dc_alerts deliver: 50007, 7 days), who is banned, left the server or is a mock account,
+//    or who holds the Moderator or Admin role in the server (staff who opened a ticket are not asked; { skipped: 'staff' }).
 //    The answer is kept on the ticket row: discord_tickets.transcript.meta.followup = { sentAt, answer: 'up'|'down', answeredAt } or
 //    { skipped: <why> }. The back office Ticket Transcripts tab shows the rate (satisfaction), from the transcripts action in dc_ops.
 const db = require('./db');
@@ -64,10 +66,15 @@ const byId = (a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : BigInt(a.id) > BigInt
 const watched = (c) => ['help_watch', 'help_watch2'].map((k) => DC.chan(c, k)).filter((x, i, l) => x && l.indexOf(x) === i);
 async function getCursors() { const r = await db.one('SELECT v FROM kv WHERE k=$1', [KEY]); return r && r.v && typeof r.v === 'object' ? r.v : {}; }
 const putCursor = (ch, id) => db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_object($2::text, $3::text)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($2::text, $3::text), updated_at=now()", [KEY, ch, id]);
+// Holds the Moderator or Admin role in the server (read from Discord; someone no longer in the server holds neither)
+async function staffRole(c, discordId) {
+  const roles = STAFF_ROLE_KEYS.map((k) => DC.role(c, k)).filter(Boolean); if (!roles.length) return false;
+  const m = await DC.call('GET', `/guilds/${c.guildId}/members/${discordId}`, { token: c.botToken }).catch((e) => { if (e instanceof DC.DiscordError && e.status === 404) return { roles: [], gone: true }; throw e; });
+  const mine = new Set((m && m.roles) || []); return roles.some((r) => mine.has(r));
+}
 // Staff: the Moderator or Admin role in the server, or a FundedSky staff account linked to this Discord account
 async function isStaff(c, authorId) {
-  const m = await DC.call('GET', `/guilds/${c.guildId}/members/${authorId}`, { token: c.botToken }).catch((e) => { if (e instanceof DC.DiscordError && e.status === 404) return { roles: [], gone: true }; throw e; });
-  const mine = new Set((m && m.roles) || []); if (STAFF_ROLE_KEYS.some((k) => { const r = DC.role(c, k); return r && mine.has(r); })) return true;
+  if (await staffRole(c, authorId)) return true;
   const u = await db.one("SELECT 1 FROM users WHERE discord_id=$1 AND role <> 'trader'", [String(authorId)]); return !!u;
 }
 const allowed = (authorId, now) => {
@@ -85,7 +92,7 @@ async function handle(c, ch, m, now) {
   if (await isStaff(c, m.author.id)) return false;
   if (!(await DC.D.claim('dc:hlp:reply:' + m.id))) return false;
   try {
-    await DC.send(ch, { content: `Here is an article that may answer that:\n${replyText(a)}`, message_reference: { message_id: m.id, fail_if_not_exists: false } }, undefined, [m.author.id]);
+    await DC.send(ch, { content: `Here is an article that may answer that:\n${replyText(a)}`, message_reference: { message_id: m.id, fail_if_not_exists: false } });
   } catch (e) { if (DC.retryable(e)) await DC.D.release('dc:hlp:reply:' + m.id).catch(() => {}); DC.failed('Help Center answer', e); return false; }
   mem.byMember.set(m.author.id, now); mem.hour.push(now); require('./integrations').seen('discord', true); return true;
 }
@@ -114,7 +121,7 @@ const followup = (thread) => ({ components: [{ type: 1, components: [
   { type: 2, style: 3, label: 'Yes', emoji: { name: '👍' }, custom_id: 'hlp:y:' + thread },
   { type: 2, style: 4, label: 'No', emoji: { name: '👎' }, custom_id: 'hlp:n:' + thread }] }] });
 const setFollow = (thread, v, onlyUnset) => db.one("UPDATE discord_tickets SET transcript = COALESCE(transcript,'{}'::jsonb) || jsonb_build_object('meta', COALESCE(transcript->'meta','{}'::jsonb) || jsonb_build_object('followup', COALESCE(transcript->'meta'->'followup','{}'::jsonb) || $2::jsonb)) WHERE thread_id=$1" + (onlyUnset === 'answer' ? " AND transcript->'meta'->'followup'->>'answer' IS NULL AND transcript->'meta'->'followup'->>'sentAt' IS NOT NULL" : " AND transcript->'meta'->'followup' IS NULL") + ' RETURNING thread_id', [thread, JSON.stringify(v)]);
-async function tick() {
+async function tick(c) {
   const D = DC; const alerts = require('./dc_alerts'); const AT = alerts._t;
   const since = (await D.since()).toISOString();
   const rows = await db.all(`SELECT thread_id, discord_id, name FROM discord_tickets WHERE status='closed' AND discord_id ~ '^\\d{17,20}$' AND transcript->'meta'->'followup' IS NULL
@@ -126,6 +133,9 @@ async function tick() {
     if (u && (!u.real || u.role !== 'trader' || u.status === 'banned' || u.discord_left_at)) { await setFollow(r.thread_id, { skipped: 'account' }, 'new'); continue; }
     if (u && !AT.wants(u.settings, 'followup')) { await setFollow(r.thread_id, { skipped: 'off' }, 'new'); continue; }
     if (u && AT.blockedUntil(u.settings, new Date(A.now()))) { await setFollow(r.thread_id, { skipped: 'blocked' }, 'new'); continue; }
+    // A Moderator or Admin who opened a ticket is not asked. Discord not answering: try again next run.
+    let staff; try { staff = !!(c && /^\d{17,20}$/.test(String(c.guildId || '')) && (await staffRole(c, r.discord_id))); } catch (e) { DC.failed('Ticket follow-up', e); break; }
+    if (staff) { await setFollow(r.thread_id, { skipped: 'staff' }, 'new'); continue; }
     const msg = D.embed({ title: 'Did This Solve It?', description: `Your support ticket${r.name ? ` “${String(r.name).replace(/[*_~`|<>[\]\\]/g, '\\$&').slice(0, 80)}”` : ''} was closed yesterday. Let us know if we got it sorted.`, footer: { text: 'Turn this message off in Settings › Profile › Discord Alerts.' } });
     if (tries++) await D.D.sleep(1000);
     const target = u || { id: null, discord_id: r.discord_id, settings: {} };
@@ -161,5 +171,5 @@ module.exports = {
   components: { 'hlp:': answerButton },
   satisfaction,
   // Tests only
-  _t: { isQuestion, keyWords, match, handle, watch, A, mem, resetMem, allowed, isStaff, followup, answerButton, snowMs, MAX_AGE, MEMBER_GAP, HOURLY_MAX, KEY }
+  _t: { isQuestion, keyWords, match, handle, watch, A, mem, resetMem, allowed, isStaff, staffRole, followup, answerButton, snowMs, MAX_AGE, MEMBER_GAP, HOURLY_MAX, KEY }
 };
