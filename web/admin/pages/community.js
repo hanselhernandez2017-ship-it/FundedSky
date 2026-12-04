@@ -112,6 +112,9 @@ function startBoard(root) {
   // ===== Community ===== /*LIVE*/
   const F = window.FSG; const BO = F.BO;
   const ADMIN = BO.me.role === 'admin';
+  const STAFF = ADMIN || BO.me.role === 'support';
+  // An example time a week from now, in Eastern Time, for the giveaway form
+  const EXAMPLE = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + 7 * 864e5)) + ' 20:00';
   const DCI = (BO.integrations || []).find((x) => x.id === 'discord');
   const SETUP = !!(DCI && DCI.enabled);
   const API = '/discord/x/';
@@ -140,16 +143,19 @@ function startBoard(root) {
   // Loads one list once; force reloads it. Every state (loading, error, ok) is drawn by view().
   function load(key, path, force) {
     const x = D[key] = D[key] || {};
-    if (x.st === 'load' || (x.st && !force)) return x;
-    x.st = 'load';
-    F.api(API + path).then((j) => { x.d = j; x.st = 'ok'; x.err = ''; }).catch((e) => { x.st = 'err'; x.err = (e && e.message) || 'Something went wrong. Try again.'; }).then(() => render());
+    if (x.st === 'load' || x.busy) { if (force) x.again = true; return x; }
+    if (x.st && !force) return x;
+    // A reload keeps the current table on screen until the new data arrives, so it doesn't flicker
+    if (force && x.d) x.busy = true; else x.st = 'load';
+    F.api(API + path).then((j) => { x.d = j; x.st = 'ok'; x.err = ''; }).catch((e) => { x.st = 'err'; x.err = (e && e.message) || 'Something went wrong. Try again.'; }).then(() => { x.busy = false; if (x.again) { x.again = false; load(key, path, true); } render(); });
     return x;
   }
   const retry = (key) => `<button class="pill sm" data-act="reload" data-id="${key}">Try Again</button>`;
   // The body of every tab: setup, loading, error, then the content
   function view(title, sub, key, path, body, act) {
     const head = ph(title, sub, '');
-    if (!SETUP) return `${head}<div class="card m0"><div class="empty cm-empty"><b>Discord Is Not Connected</b><p class="hint">Save the Bot Token and Server ID first, then this page fills in.</p><a class="pill pri" href="/admin/settings#int">Open Settings › Integrations</a></div></div>`;
+    if (!STAFF) return `${head}<div class="card m0"><div class="empty cm-empty"><b>Admins and Support Only</b><p class="hint">Only admins and support can use this page.</p></div></div>`;
+    if (!SETUP) return `${head}<div class="card m0"><div class="empty cm-empty"><b>Discord Is Not Connected</b><p class="hint">${ADMIN ? 'Save the Bot Token and Server ID first, then this page fills in.' : 'An admin needs to connect Discord first, then this page fills in.'}</p>${ADMIN ? '<a class="pill pri" href="/admin/settings#int">Open Settings › Integrations</a>' : ''}</div></div>`;
     const x = load(key, path);
     if (x.st === 'load') return `${head}<div class="card m0"><div class="empty cm-load" role="status" aria-live="polite"><i class="cm-spin" aria-hidden="true"></i>Loading…</div></div>`;
     if (x.st === 'err') return `${head}<div class="card m0"><div class="empty cm-err" role="alert"><b>Could Not Load This</b><p class="hint">${esc(x.err)}</p>${retry(key)}</div></div>`;
@@ -194,11 +200,11 @@ function startBoard(root) {
     const opts = []; (d.prizes || []).forEach((p) => (p.sizes || []).forEach((z) => opts.push([p.plan + '|' + z, `${p.name} ${money0(z)}`])));
     if (!opts.length) { toast('No evaluation plan is on sale, so there is no prize to offer.'); return; }
     const L = d.limits || {};
-    F.form({ title: 'Create Giveaway', intro: `Posts to the Giveaways channel with an Enter button. Eastern Time, as 2026-12-10 20:00. ${L.live || 0} of ${L.maxLive || 2} giveaways are running and ${L.codes || 0} of ${L.maxCodes || 6} codes are used this month.`, ok: 'Review',
+    F.form({ title: 'Create Giveaway', intro: `Posts to the Giveaways channel with an Enter button. Eastern Time, as ${EXAMPLE}. ${L.live || 0} of ${L.maxLive || 2} giveaways are running and ${L.codes || 0} of ${L.maxCodes || 6} codes are used this month.`, ok: 'Review',
       fields: [{ k: 'title', label: 'Title', req: 'Give the giveaway a title.', max: 100 }, { k: 'body', label: 'Description', type: 'textarea', rows: 4, max: 1500 },
         { k: 'prize', label: 'Prize (Free Evaluation)', type: 'select', options: opts }, { k: 'winners', label: 'Winners', type: 'select', options: [['1', '1 Winner'], ['2', '2 Winners'], ['3', '3 Winners']] },
         { k: 'startsAt', label: 'Starts (ET)', ph: 'Blank Starts Now', hint: 'Leave blank to post right away.', check: (v) => (v && !WALL.test(v) ? 'Start as YYYY-MM-DD HH:MM, Eastern Time.' : '') },
-        { k: 'endsAt', label: 'Ends (ET)', ph: '2026-12-10 20:00', req: 'Say when it ends.', check: (v) => (WALL.test(v) ? '' : 'End as YYYY-MM-DD HH:MM, Eastern Time.') }] }).then((v) => {
+        { k: 'endsAt', label: 'Ends (ET)', ph: EXAMPLE, req: 'Say when it ends.', check: (v) => (WALL.test(v) ? '' : 'End as YYYY-MM-DD HH:MM, Eastern Time.') }] }).then((v) => {
       if (!v) return;
       const [plan, size] = v.prize.split('|'); const n = Number(v.winners);
       const body = { title: v.title, body: v.body, plan, size: Number(size), winners: n, endsAt: v.endsAt };
@@ -220,7 +226,7 @@ function startBoard(root) {
   }
   function gwDraw(id) {
     const g = gwFind(id); if (!g) return;
-    F.confirm('Draw Now', `Ends "${g.title}" early and picks ${g.winners} ${g.winners === 1 ? 'winner' : 'winners'} from the ${num(g.entries || 0)} entries who can still win. Codes are made and sent by DM, and the result is posted. This cannot be undone.`, 'Draw Now', false).then((y) => {
+    F.confirm('Draw Now', `Ends "${g.title}" early and picks ${g.winners} ${g.winners === 1 ? 'winner' : 'winners'} from the ${num(g.entries || 0)} entries who can still win. Codes are made and sent by DM, and the result is posted. This cannot be undone.`, 'Draw Now', true).then((y) => {
       if (y) F.api(API + 'giveaway/draw', { id: g.id }).then((r) => { toast(r && r.already ? 'Already drawn' : 'Winners drawn'); load(GW, GW, true); }).catch((e) => toast(e.message));
     });
   }
@@ -245,7 +251,7 @@ function startBoard(root) {
   }
   const lvFields = (s) => [{ k: 'title', label: 'Title', value: s ? s.title : '', req: 'Give the session a title.', max: 100, check: (v) => (v.length < 3 ? 'Use at least 3 characters.' : '') },
     { k: 'description', label: 'Description', type: 'textarea', rows: 4, max: 1000, value: s ? s.description : '' }, { k: 'host', label: 'Host', value: s ? s.host : '', max: 80 },
-    { k: 'startsAt', label: 'Starts (ET)', ph: '2026-12-10 20:00', value: s ? wall(s.startsAt) : '', req: 'Say when it starts.', check: (v) => (WALL.test(v) ? '' : 'Start as YYYY-MM-DD HH:MM, Eastern Time.') },
+    { k: 'startsAt', label: 'Starts (ET)', ph: EXAMPLE, value: s ? wall(s.startsAt) : '', req: 'Say when it starts.', check: (v) => (WALL.test(v) ? '' : 'Start as YYYY-MM-DD HH:MM, Eastern Time.') },
     { k: 'endsAt', label: 'Ends (ET)', ph: 'Optional', value: s ? wall(s.endsAt) : '', hint: 'Optional. At most 24 hours long.', check: (v) => (!v || WALL.test(v) ? '' : 'End as YYYY-MM-DD HH:MM, Eastern Time.') }];
   function lvNew() {
     F.form({ title: 'Create Live Session', intro: 'Creates the Discord event and posts the announcement with a Notify Me button.', ok: 'Create Session', fields: lvFields(null) }).then((v) => {
@@ -312,7 +318,7 @@ function startBoard(root) {
     const dis = act === 'dismiss';
     F.form({ title: dis ? 'Dismiss Flag' : 'Mark Flag Actioned', intro: dis ? 'You checked it and it is fine. It stays dismissed unless the name changes.' : 'You dealt with this account in Discord. Nothing is done there from here.', ok: dis ? 'Dismiss' : 'Mark Actioned',
       fields: [{ k: 'note', label: 'Note', type: 'textarea', rows: 3, max: 500, req: 'Add a short note.' }] }).then((v) => {
-      if (v) F.api(API + 'safety/' + act, { id: Number(id), note: v.note }).then(() => { toast(dis ? 'Flag dismissed' : 'Flag marked actioned'); load('fl:' + S.fl, flPath(), true); }).catch((e) => toast(e.message));
+      if (v) F.api(API + 'safety/' + act, { id: Number(id), note: v.note }).then(() => { toast(dis ? 'Flag dismissed' : 'Flag marked actioned'); Object.keys(D).forEach((k) => { if (k.indexOf('fl:') === 0 && k !== 'fl:' + S.fl) delete D[k]; }); load('fl:' + S.fl, flPath(), true); }).catch((e) => toast(e.message));
     });
   }
 
