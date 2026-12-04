@@ -723,7 +723,7 @@ CREATE INDEX IF NOT EXISTS discord_tickets_closed ON discord_tickets(closed_at) 
 -- banned trader's Discord account can still be recognised. One flag per kind and account; a repeat updates seen_at.
 CREATE TABLE IF NOT EXISTS discord_flags (
   id SERIAL PRIMARY KEY,
-  kind TEXT NOT NULL,                            -- impersonation | banned
+  kind TEXT NOT NULL,                            -- impersonation | banned_link
   dkey TEXT NOT NULL,
   discord_id TEXT,
   username TEXT,
