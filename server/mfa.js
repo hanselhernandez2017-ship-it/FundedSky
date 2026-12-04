@@ -71,12 +71,29 @@ async function sessOf(u, sess) {
     created_at > now() - ($3 || ' minutes')::interval AS fresh FROM sessions WHERE token=$1 AND user_id=$2`, [String(sess || ''), u.id, String(FRESH_MIN)]);
   if (!s) bad('Please log in.', 401); return s;
 }
-async function reauth(u, sess, password) {
-  const s = await sessOf(u, sess); if (s.stale) bad('Log in again, then turn on Two-Step Login.', 403);
-  if (noPassword(u)) { if (!s.fresh) bad(`For your safety, log in again with Google (or set a password with Forgot Password), then turn on Two-Step Login within ${FRESH_MIN} minutes.`, 403); return; }
+// what: the change being confirmed, for the messages ('turn on Two-Step Login', 'add a payout method').
+// Returns how it was confirmed ('password' or 'fresh sign-in'), for the audit log.
+async function reauth(u, sess, password, what) {
+  what = what || 'turn on Two-Step Login';
+  const s = await sessOf(u, sess); if (s.stale) bad(`Log in again, then ${what}.`, 403);
+  if (noPassword(u)) { if (!s.fresh) bad(`For your safety, log in again with Google (or set a password with Forgot Password), then ${what} within ${FRESH_MIN} minutes.`, 403); return 'fresh sign-in'; }
   await tooMany(u.id);
   if (typeof password !== 'string' || !password) bad('Enter your password.');
   if (!(await bcrypt.compare(password, u.pass_hash))) { bump('u' + u.id); bad('Your password is not right.'); }
+  return 'password';
+}
+// Adding a payout method (POST /api/payout-methods) must come from the account's owner, not just from someone holding the
+// session (a stolen cookie, or a script on one of our pages, could otherwise add a wallet of its own and wait out the hold).
+// Two-Step for Payouts on: a fresh code from the app or a backup code (payCode, which logs payout.mfa_fail). Otherwise the
+// password, or for accounts with no password of their own a sign-in made in the last FRESH_MIN minutes (reauth).
+// A wrong password is logged as payout.method.reauth_fail and counts toward the same 10-per-15-minutes limit.
+async function methodReauth(user, sess, body) {
+  const u = await db.one('SELECT * FROM users WHERE id=$1', [user.id]); if (!u) bad('Please log in.', 401);
+  if (payNeedsCode(u)) return payCode(u.id, body && body.code, 'add a payout method');
+  try { return await reauth(u, sess, body && body.password, 'add a payout method'); } catch (e) {
+    if (/password is not right|log in again/i.test(e.message)) await require('./core').audit(u.id, 'payout.method.reauth_fail', u.tid, { why: /password/i.test(e.message) ? 'wrong password' : 'sign-in not fresh' });
+    throw e;
+  }
 }
 async function setup(user, sess) {
   const u = await db.one('SELECT id, mfa_on, mfa_secret, settings FROM users WHERE id=$1', [user.id]); if (u.mfa_on) bad('Two-step login is already on.');
@@ -144,4 +161,4 @@ async function resetTrader(uid) { await reset(uid); require('./mail').t('twofaof
 // c: a transaction client, when the reset is part of a larger change (google.js reclaim)
 async function reset(uid, c) { c = c || db; await c.q('UPDATE users SET mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, mfa_step=0, mfa_fails=0, mfa_locked_until=NULL WHERE id=$1', [uid]); await c.q('DELETE FROM sessions WHERE user_id=$1', [uid]); }
 
-module.exports = { totp, checkCode, challenge, setup, enable, reset, b32enc, stepNow, bump, tooMany, turnOff, regen, resetTrader, noPassword, payNeedsCode, payCode, FRESH_MIN };
+module.exports = { totp, checkCode, challenge, setup, enable, reset, b32enc, stepNow, bump, tooMany, turnOff, regen, resetTrader, noPassword, payNeedsCode, payCode, methodReauth, FRESH_MIN };

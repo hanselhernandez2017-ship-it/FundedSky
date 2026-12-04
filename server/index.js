@@ -114,6 +114,8 @@ const REQSTAT = global.FS_REQSTAT = { hours: {}, routes: {} };
 app.use((req, res, next) => { if (!req.path.startsWith('/api')) return next(); const t0 = process.hrtime.bigint(); res.on('finish', () => { const ms = Number(process.hrtime.bigint() - t0) / 1e6; const hk = new Date().toISOString().slice(0, 13); const hb = REQSTAT.hours[hk] = REQSTAT.hours[hk] || { n: 0, fail: 0, ms: [] }; hb.n++; if (res.statusCode >= 500) hb.fail++; if (hb.ms.length < 2000) hb.ms.push(ms);
   const rk = req.path.replace(/\/[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*/g, '/:id').split('/').slice(0, 4).join('/'); if (res.statusCode >= 400) { const r2 = REQSTAT.routes[rk] = REQSTAT.routes[rk] || {}; r2[hk] = (r2[hk] || 0) + 1; }
   const keys = Object.keys(REQSTAT.hours).sort(); while (keys.length > 25) delete REQSTAT.hours[keys.shift()]; }); next(); });
+// The back office API answers only on admin.<base> (server/hosts.js adminApiOnly), before anything reads the body or the session
+app.use('/api/admin', require('./hosts').adminApiOnly);
 // Back office settings such as the catalog version history can be larger than other requests
 app.use('/api/admin/store', express.json({ limit: '2mb' }));
 // A year of marketing campaigns imported from one JSON file (server/campaigns.js importMany)
@@ -314,11 +316,13 @@ T.post('/payout-methods', h(async (req) => {
   if (await db.one('SELECT 1 FROM payout_methods WHERE user_id=$1 AND dest_hash=$2', [req.user.id, I.mac(rail + ':' + norm)])) bad('You already added this payout method.');
   const n = (await db.one('SELECT count(*)::int n FROM payout_methods WHERE user_id=$1', [req.user.id])).n; if (n >= 5) bad('You can keep up to 5 payout methods. Remove one you no longer use first.');
   // The full wallet address or Rise email is stored encrypted for Finance; traders and other staff only see the masked label. The keyed hash finds one destination saved by several traders.
+  // The owner confirms it (mfa.methodReauth): the Two-Step for Payouts code, or the password (a fresh sign-in for Google-only accounts)
+  const how = await require('./mfa').methodReauth(req.user, req.sess, req.body);
   // The safety wait follows Finance > Settings (core.methodHoldHours: 48 hours, or none if an admin switched it off)
   const waitH = await core.methodHoldHours();
   await db.q("INSERT INTO payout_methods(user_id,rail,label,is_default,unlock_at,dest,dest_hash) VALUES($1,$2,$3,$4, now() + ($7 || ' hours')::interval,$5,$6)", [req.user.id, rail, label, n === 0, I.enc(rail === 'USDC' ? raw : norm), I.mac(rail + ':' + norm), String(waitH)]);
   await core.notify(null, req.user.id, 'New payout method added', `${label}. ${waitH ? `It can be used in ${waitH} hours.` : 'It can be used now.'} If this wasn't you, contact support now.`, 'settings?tab=pay');
-  await core.audit(req.user.id, 'payout.method.add', req.user.tid, { label, waitHours: waitH });
+  await core.audit(req.user.id, 'payout.method.add', req.user.tid, { label, waitHours: waitH, confirmedBy: how });
   // A Rise invite went out: the bell, and the Set Up Rise email (risesetup) with the masked Rise address it went to
   if (rail === 'Rise') { const r = await flows.riseInvite(req.user, norm); if (r === 'invited') { await core.notify(null, req.user.id, 'Check your email for a Rise invite', 'Finish Rise onboarding so we can send your payouts.', 'settings?tab=pay'); require('./mail').t('risesetup', req.user.id, { rise_email: label.replace(/^Rise · /, ''), url: require('./auth').BASE() + '/app#settings?tab=pay' }); } }
 }));

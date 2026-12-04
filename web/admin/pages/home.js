@@ -226,7 +226,7 @@ function startBoard(root) {
   const APP = { title: 'Admin', home: true, searchPh: 'Find a Board',
     search: (q) => BOARDS.filter((x) => (x[1] + x[2]).toLowerCase().includes(q.toLowerCase())).slice(0, 7).map((x) => [x[1], x[2], 'open', x[0]]),
     stats: () => [['Needs a Person', TODO.reduce((s, x) => s + x.c, 0), TODO.length ? 'warnt' : ''], ['Revenue Today', money(M.revToday != null ? M.revToday : F.sum(M.today.map((o) => o.total)))], ['Payout Liability', kmoney(M.liab)], ['Systems', bad().length ? bad().length + ' Need Attention' : 'Normal', bad().length ? 'warnt' : '']],
-    right: () => `<span class="livec hm"><i></i>Live</span><span class="pill nb">${ME}</span>`,
+    right: () => `<span class="livec hm"><i></i>Live</span><span class="pill nb">${esc(ME)}</span>`,
     areas: [{ h: 'Admin' }, { id: 'today', n: 'Today', b: () => TODO.reduce((s, x) => s + x.c, 0), tabs: [['today', 'Today']] }, { id: 'boards', n: 'All Boards', b: () => BOARDS.length, tabs: [['boards', 'All Boards']] }, { id: 'status', n: 'System Status', b: () => bad().length || null, bad: true, tabs: [['status', 'System Status']] }, { id: 'activity', n: 'Activity', tabs: [['activity', 'Activity']] }],
     views: { today: vToday, boards: vBoards, status: vStatus, activity: vActivity },
     click: (a, el, id) => { if (a === 'open') { location.href = id; return 0; } return 0; },
