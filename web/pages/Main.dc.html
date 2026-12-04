@@ -81,6 +81,8 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 .fs-more:after,.fs-gval button:after,.fs-bar a[href="#order"]:after{inset:-13px -8px}
 }
 .fs-gcv .pv{filter:none!important}.fs-gpk{border-radius:2px;box-shadow:0 6px 12px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.4)}
+
+@media (min-width:761px) and (max-width:1180px){.fs-g3{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
 </style>
 </helmet>
 <div style="min-height: 1600px; background: #08080A; color: #F4F2F1; font-family: 'Mona Sans', system-ui, sans-serif;">
@@ -487,7 +489,7 @@ class Component extends DCLogic {
       bundleSub: LAD ? 'Stacks With Your Code' : 'Buy More, Pay Less', bundleLead: LAD ? `Each extra ${(P(cur.plan) || {}).short || ''} account costs less. Any sizes count.${cat.maxDiscountPct ? ` Up to ${cat.maxDiscountPct}% off in total.` : ''}`.replace('  ', ' ') : '', bundleCls: LAD && ladTiles.length > 3 ? 'fs-g4l' : 'fs-g3', bundleCols: LAD && ladTiles.length > 3 ? 'repeat(' + ladTiles.length + ', minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
       // the activation fee of the size being edited, said plainly next to the sizes (Starter): charged only after passing
       actFee: sd.activation ? '+' + M(sd.activation) : '', actNote: sd.activation ? 'when you pass: a one-time activation fee, charged only after you pass and before your funded account opens. Not charged today.' : '',
-      plans, planCols: cat.plans.length === 4 ? 'repeat(2, minmax(0, 1fr))' : 'repeat(' + Math.min(3, cat.plans.length) + ', minmax(0, 1fr))', sizes, platforms, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladDots, ladScroll, bunDots, bunScroll,
+      plans, planCols: 'repeat(' + Math.min(4, cat.plans.length) + ', minmax(0, 1fr))', sizes, platforms, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladDots, ladScroll, bunDots, bunScroll,
       multi: many, lineCount: st.cart.length, activeIndex: st.cart.findIndex((c) => c.id === cur.id) + 1,
       activeLabel: pc.short + ' · ' + K(cur.size), activeQty: cur.qty, atMin: cur.qty <= 1, atMax: cur.qty >= 5,
       inc: () => this.updActive((c) => ({ qty: Math.min(5, c.qty + 1) })), dec: () => this.updActive((c) => ({ qty: Math.max(1, c.qty - 1) })),
