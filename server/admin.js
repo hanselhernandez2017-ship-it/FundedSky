@@ -953,6 +953,9 @@ function router(h) {
   r.post('/integrations/intercom/fin/action', h(async (req) => { need(req.user); const b = req.body || {}; if (typeof b.name !== 'string' || typeof b.on !== 'boolean') bad('Pick an action and on or off.'); await require('./finconn').setAction(req.user.id, b.name, b.on); return require('./finconn').status(); }));
   // Company Details: keep the known fields, one support email key (older saves used supportEmail / legalName)
   r.put('/settings/company', (req, res, next) => { const b = req.body || {}; const v = { legal: clean(b.legal || b.legalName, 160), brand: clean(b.brand, 60) || 'FundedSky', address: clean(b.address, 240), taxId: clean(b.taxId, 60), support: clean(b.support || b.supportEmail, 160).toLowerCase() }; if (v.support && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.support)) return res.status(400).json({ error: 'Enter a valid support email.' }); req.body = v; next(); });
+  // Social links (Settings › Integrations › Social Links): admins only, each an https address on its platform (integrations.socialSave)
+  r.get('/settings/social', h(async (req) => { need(req.user); return { list: await I.socialList() }; }));
+  r.put('/settings/social', h(async (req) => { need(req.user); const changes = await I.socialSave(req.body); if (Object.keys(changes).length) await core.audit(req.user.id, 'settings.social', 'social', changes); return { list: await I.socialList(), changes }; }));
   r.put('/settings/:key', h(async (req, res, next) => {
     const key = req.params.key; if (!['company', 'flags', 'maint', 'alerts', 'affiliate'].includes(key)) bad('Unknown setting');
     need(req.user); const was = ((await db.one('SELECT v FROM kv WHERE k=$1', ['settings.' + key])) || {}).v;

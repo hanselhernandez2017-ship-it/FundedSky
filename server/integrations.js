@@ -28,6 +28,10 @@ const DC_CHANNELS = [['announcements', 'Announcements'], ['payouts', 'Wins and P
 DC_CHANNELS.push(['journal', 'Trading Journal (a Forum channel: a daily post)'], ['community', 'Community (the weekly poll and rules quiz)']);
 DC_CHANNELS.push(['stats_paid', 'Paid Out Counter (a locked voice channel, renamed daily)'], ['stats_members', 'Members Counter (a locked voice channel, renamed daily)']);
 DC_CHANNELS.push(['help_watch', 'Help Center Watch (the bot answers questions here with an article)'], ['help_watch2', 'Help Center Watch 2 (a second channel, optional)']);
+// Channel IDs with a default (used while the field is empty): the Welcome channel, where Sky Bot makes the website's permanent
+// Join the Discord invite (server/community.js)
+const DC_DEFAULTS = { ch_welcome: '1578185583476351006' };
+DC_CHANNELS.find(([k]) => k === 'welcome')[1] = 'Welcome (the website\'s Join the Discord invite is made here)';
 const DC_ROLES_FIXED = [['member', 'Member'], ['evaluation', 'Evaluation'], ['funded', 'Funded Trader'], ['moderator', 'Moderator (pinged on new tickets)'], ['admin', 'Admin (can dismiss scam flags)'],
   ['paid1', 'Paid Out (first payout)'], ['paid5', 'Paid 5×'], ['paid10', 'Paid 10×'], ['champion', 'Competition Champion'], ['veteran', 'Veteran (first order 6 or more months ago)'], ['live_ping', 'Live Ping (opt-in, pinged before live sessions)']];
 // Size roles: one per account size in the catalog (role_size_<dollars>, e.g. role_size_50000), every plan and every size, on sale or
@@ -48,7 +52,7 @@ const DC_ROLES = DC_ROLES_FIXED.concat(dcSizeRoles(dcCat, dcConf));
 const dcSizeKeys = () => DC_ROLES.filter(([k]) => /^size_\d+$/.test(k)).map(([k]) => k);
 function dcFields() {
   return [['botToken', 'Bot Token (Bot > Reset Token)', 'secret', '', null, { sec: 'Developer Portal' }], ['appId', 'Application ID (General Information)', 'text', ''], ['publicKey', 'Public Key (General Information)', 'text', ''], ['clientId', 'OAuth Client ID (OAuth2)', 'text', ''], ['clientSecret', 'OAuth Client Secret (OAuth2)', 'secret'], ['guildId', 'Server ID (right-click the server > Copy Server ID)', 'text', ''],
-    ...DC_CHANNELS.map(([k, l], i) => ['ch_' + k, l, 'text', '', null, Object.assign({ pick: 'channel' }, i ? {} : { sec: 'Channels' })]),
+    ...DC_CHANNELS.map(([k, l], i) => ['ch_' + k, l, 'text', DC_DEFAULTS['ch_' + k] || '', null, Object.assign({ pick: 'channel' }, i ? {} : { sec: 'Channels' })]),
     ...DC_ROLES.map(([k, l], i) => ['role_' + k, l, 'text', '', null, Object.assign({ pick: 'role' }, i ? {} : { sec: 'Roles' })]),
     ['webhookUrl', 'Channel Webhook URL (old setup, used only when no bot token is saved)', 'secret', '', null, { sec: 'Fallback' }]];
 }
@@ -172,7 +176,7 @@ async function save(id, body, actor) {
   const firstConnect = !r.enabled && !r.everOn && mainKey && !r.config[mainKey] && !!conf[mainKey];
   const enabled = body.enabled === undefined ? (!!r.enabled || firstConnect) : !!body.enabled;
   await db.q(`INSERT INTO integrations(id,config,enabled,updated_by,updated_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT (id) DO UPDATE SET config=$2, enabled=$3, updated_by=$4, updated_at=now()`, [id, conf, enabled, actor || null]);
-  bust(); try { require('./landing').clear(); } catch (e) { /* the home page picks it up within 30 seconds */ }
+  bust(); try { require('./landing').clear(); if (id === 'discord') require('./community').clear(); } catch (e) { /* the home page picks it up within 30 seconds */ }
   if (!!r.enabled !== enabled) changes.enabled = { from: !!r.enabled, to: enabled };
   // Discord: the moment it is set up is fixed now, so the first payout after setup is posted (server/discord.js markSince)
   if (id === 'discord' && enabled && (conf.botToken || conf.webhookUrl)) await require('./discord').markSince().catch(() => {});
@@ -344,4 +348,62 @@ async function alert(kind, text, data) {
 // Plain text to the old Discord channel webhook (the fallback server/discord.js uses when no bot token is saved). No mentions ever.
 async function announce(text) { try { const d = await cfg('discord'); if (d && d.webhookUrl) return fetch(d.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }), signal: T(8000) }).then((r) => r.ok, () => false); } catch (e) { /* ignore */ } return false; }
 
-module.exports = { DC_CHANNELS, DC_ROLES, dcSizeRoles, dcSizesFrom, dcSizeKeys, slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };
+// ---------- Social links ----------
+// Back Office › Settings › Integrations › Social Links: the FundedSky accounts the home page's community section links to
+// (server/community.js, GET /api/community). Fields as in PROVIDERS: [key, label, type, default, hosts]. Each value is an https
+// address on that platform's own domain with an account path; it is saved without its query and fragment. Saved in kv settings.social
+// ({ <key>: url, placeholder: [keys] }). A key never saved uses its default; an empty value hides that platform.
+// placeholder: values put in for a preview that the owner has not confirmed. They are never shown in production; an admin confirms
+// one by ticking it in Settings or by saving a different address.
+const SOCIAL = [['x', 'X', 'url', 'https://x.com/fundedsky', ['x.com', 'twitter.com']], ['instagram', 'Instagram', 'url', '', ['instagram.com']],
+  ['facebook', 'Facebook', 'url', '', ['facebook.com']], ['youtube', 'YouTube', 'url', '', ['youtube.com']], ['tiktok', 'TikTok', 'url', '', ['tiktok.com']]];
+const SOC_SEG = /^@?[A-Za-z0-9._-]{1,100}$/;
+function socialUrl(k, v) {
+  const f = SOCIAL.find((x) => x[0] === k); if (!f) return { ok: false, msg: 'Unknown social link.' };
+  v = String(v == null ? '' : v).trim(); if (!v) return { ok: true, value: '' };
+  const ex = `Enter the ${f[1]} address as https://${f[4][0]}/fundedsky.`;
+  if (v.length > 200) return { ok: false, msg: `The ${f[1]} address is too long. ${ex}` };
+  let u; try { u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(v) ? v : 'https://' + v); } catch (e) { return { ok: false, msg: `That is not a web address. ${ex}` }; }
+  if (u.protocol !== 'https:') return { ok: false, msg: `The ${f[1]} address must start with https://. ${ex}` };
+  const host = u.hostname.toLowerCase();
+  if (u.username || u.password || u.port || !f[4].some((d) => host === d || host === 'www.' + d)) return { ok: false, msg: `That is not ${/^[AEIOUX]/.test(f[1]) ? 'an' : 'a'} ${f[1]} address. ${ex}` };
+  const segs = u.pathname.split('/').filter(Boolean);
+  const fbId = k === 'facebook' && segs.length === 1 && segs[0] === 'profile.php' && /^\d{1,30}$/.test(u.searchParams.get('id') || '');
+  if (!segs.length || segs.length > 3 || !segs.every((x) => SOC_SEG.test(x)) || (segs[0] === 'profile.php' && !fbId)) return { ok: false, msg: `Add the account name to the ${f[1]} address. ${ex}` };
+  return { ok: true, value: 'https://' + host + '/' + segs.join('/') + (fbId ? '?id=' + u.searchParams.get('id') : '') };
+}
+// The account name shown on the tile (@fundedsky), or '' when the address has none (a Facebook profile.php link)
+function socialHandle(k, url) {
+  let segs; try { segs = new URL(url).pathname.split('/').filter(Boolean); } catch (e) { return ''; }
+  if (k === 'youtube' && ['channel', 'c', 'user'].includes(segs[0])) segs = segs.slice(1);
+  const h = String(segs[0] || '').replace(/^@/, ''); return h && h !== 'profile.php' ? '@' + h : '';
+}
+const socialRaw = async () => ((await db.one("SELECT v FROM kv WHERE k='settings.social'")) || {}).v || {};
+// What Settings shows: each field with its saved value (or default when never saved) and whether it is an unconfirmed placeholder
+async function socialList(raw) {
+  const v = raw || await socialRaw(); const ph = Array.isArray(v.placeholder) ? v.placeholder : [];
+  return SOCIAL.map(([k, label, , def, hosts]) => ({ k, label, def, host: hosts[0], value: k in v ? String(v[k] || '') : def, placeholder: ph.includes(k) && !!(k in v ? v[k] : def) }));
+}
+// The links the public site may show, in order. Placeholders only outside production, marked as such. raw: kv settings.social (tests)
+const isProd = () => process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
+async function socialPublic(raw) {
+  return (await socialList(raw)).filter((x) => x.value && socialUrl(x.k, x.value).ok && (!x.placeholder || !isProd()))
+    .map((x) => ({ k: x.k, name: x.label, url: x.value, handle: socialHandle(x.k, x.value), placeholder: x.placeholder || undefined }));
+}
+// Saves the links an admin sent (body.links { key: url }, body.confirm [keys]); returns what changed for the audit log
+async function socialSave(body) {
+  const b = body || {}; const links = b.links && typeof b.links === 'object' ? b.links : {}; const confirm = Array.isArray(b.confirm) ? b.confirm.map(String) : [];
+  const was = await socialRaw(); const cur = await socialList(); const next = {}; const changes = {};
+  for (const x of cur) {
+    let v = x.value; if (x.k in links) { const r = socialUrl(x.k, links[x.k]); if (!r.ok) throw new HttpError(400, r.msg); v = r.value; }
+    next[x.k] = v; if (v !== x.value) changes[x.k] = { from: x.value, to: v };
+  }
+  const ph = (Array.isArray(was.placeholder) ? was.placeholder : []).filter((k) => next[k] && !confirm.includes(k) && !changes[k]);
+  const phWas = Array.isArray(was.placeholder) ? was.placeholder : []; const confirmed = phWas.filter((k) => !ph.includes(k));
+  if (confirmed.length) changes.placeholderOff = confirmed;
+  await db.q("INSERT INTO kv(k,v) VALUES('settings.social',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(Object.assign(next, ph.length ? { placeholder: ph } : {}))]);
+  try { require('./community').clear(); require('./landing').clear(); } catch (e) { /* the home page picks it up within 10 minutes */ }
+  return changes;
+}
+
+module.exports = { SOCIAL, socialUrl, socialHandle, socialList, socialPublic, socialSave, DC_DEFAULTS, DC_CHANNELS, DC_ROLES, dcSizeRoles, dcSizesFrom, dcSizeKeys, slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };

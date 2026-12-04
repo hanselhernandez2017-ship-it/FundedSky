@@ -4054,6 +4054,129 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 }
 @media (prefers-reduced-motion:reduce){.lp .bx *,.lp .bx{transition:none !important}}
 </style>
+<style>
+/* ---- Community (home, between Blog and FAQ): design R3 "The Bento Grid" (canvas round 4) with the social tiles.
+   Data: window.__LP.community (server/community.js, GET /api/community): the Discord invite and the configured social links. ---- */
+.lp .cm3{position:relative;padding:0 0 112px}
+.lp .cm3 h2,.lp .cm3 h3,.lp .cm3 p{margin:0}
+.lp .cm3 .si{width:19px;height:19px;fill:currentColor;flex:none}
+.lp .cm3 .eb{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--sky)}
+.lp .cm3 .eb .si{width:16px;height:16px}
+.lp .cm3 .ar{width:18px;height:18px;flex:none}
+.lp .cm3-head{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:48px;align-items:end;margin-bottom:40px}
+.lp section.cm3 .cm3-head h2,.lp.light section.cm3 .cm3-head h2{margin-top:16px;font-size:76px;line-height:.96;font-weight:700;letter-spacing:-.052em;background:none;-webkit-text-fill-color:currentColor;color:var(--tx)}
+.lp section.cm3 .cm3-head h2 em,.lp.light section.cm3 .cm3-head h2 em{font-style:normal;color:var(--sky);-webkit-text-fill-color:currentColor}
+.lp .cm3-head p{font-size:17px;line-height:26px;color:var(--mu);padding-bottom:6px}
+.lp .cm3-g{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:300px 300px;grid-auto-rows:minmax(200px,auto);gap:16px}
+.lp .cm3-t{position:relative;overflow:hidden;border-radius:16px;background:linear-gradient(180deg,rgba(255,255,255,.035),transparent 60%),var(--p1);border:1px solid var(--ln);padding:26px 28px;display:flex;flex-direction:column;color:var(--tx);text-decoration:none}
+.lp.light .cm3-t{background:var(--p1)}
+.lp .cm3-t .lab{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:600;color:var(--mu)}
+.lp .cm3-t .lab img{width:24px;height:24px;border-radius:7px}
+.lp .cm3-t h3{font-size:26px;line-height:1.08;font-weight:650;letter-spacing:-.035em;color:var(--tx)}
+.lp .cm3-t .ft{margin-top:auto;font-size:13.5px;line-height:19px;color:var(--mu)}
+/* Discord: the photo tile, dark in both themes */
+.lp .cm3-a{grid-column:span 6;grid-row:span 2;padding:40px;background:#05070B;color:#F4F2F1;border-color:rgba(255,255,255,.1);isolation:isolate}
+.lp.light .cm3-a{background:#05070B}
+.lp .cm3-a>img.bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:45% 40%;z-index:-2}
+.lp .cm3-a:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(4,6,10,.15) 0%,rgba(4,6,10,.35) 40%,rgba(4,6,10,.94) 82%)}
+.lp .cm3-a .ico{width:112px;height:112px;border-radius:23.5%;box-shadow:0 0 0 1px rgba(255,255,255,.28),0 30px 70px -18px rgba(0,0,0,.85),0 0 80px -20px rgba(124,196,255,.55)}
+.lp .cm3-a .ttl{margin-top:auto}
+.lp .cm3-a .ttl .eb{color:#7CC4FF}
+.lp .cm3-a h3,.lp.light .cm3-a h3{margin-top:12px;font-size:56px;line-height:.98;font-weight:700;letter-spacing:-.05em;color:#F4F2F1}
+.lp .cm3-a p{margin-top:14px;max-width:460px;font-size:16.5px;line-height:25px;color:#D4CFCD}
+.lp .cm3-a .dbtns{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.lp .cm3-a .dbtn{display:inline-flex;align-items:center;gap:10px;height:48px;padding:0 24px;font-size:15px;text-decoration:none}
+.lp .cm3-a .btn.pri,.lp.light .cm3-a .btn.pri{background:#FFFFFF;color:#111113;border-color:#FFFFFF;box-shadow:0 0 0 1px rgba(124,196,255,.55),0 0 30px -2px rgba(124,196,255,.6)}
+.lp .cm3-a .btn.pri:hover{background:#E8E6E5;border-color:#E8E6E5}
+.lp .cm3-a .btn.pri:focus-visible{outline:2px solid #7CC4FF;outline-offset:3px}
+/* Trading Journal: the wide tile */
+.lp .cm3-b{grid-column:span 6}
+.lp .cm3-b h3{margin-top:20px;font-size:34px;line-height:1.04;font-weight:700;letter-spacing:-.045em}
+.lp .cm3-b h3 span{display:block;color:var(--mu)}
+.lp .cm3-b .row{display:flex;align-items:flex-end;gap:28px;margin-top:auto}
+.lp .cm3-b .tm{flex:none;font-size:58px;line-height:.9;font-weight:700;letter-spacing:-.055em;font-variant-numeric:tabular-nums;color:var(--tx)}
+.lp .cm3-b .tm small{font-size:22px;letter-spacing:-.02em;color:var(--sky);margin-left:6px}
+.lp .cm3-b .ft{margin-top:0;max-width:360px}
+.lp .cm3-b .ft b{display:block;margin-bottom:2px;color:var(--t2);font-weight:600}
+.lp .cm3-c,.lp .cm3-d{grid-column:span 3}
+.lp .cm3-c .roles{display:flex;flex-direction:column;gap:7px;margin-top:18px}
+.lp .cm3 .rp{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;padding:6px 12px 7px 10px;border-radius:999px;background:var(--p3);border:1px solid var(--ln);font-size:14px;font-weight:650;line-height:18px;color:var(--tx);box-shadow:0 10px 24px -14px rgba(0,0,0,.6)}
+.lp.light .cm3 .rp{box-shadow:0 8px 18px -14px rgba(16,24,40,.35)}
+.lp .cm3 .rp:before{content:"";width:10px;height:10px;border-radius:50%;background:var(--dot,var(--sky))}
+.lp .cm3 .rp.ok{--dot:var(--ok)}
+.lp .cm3 .rp.mu{--dot:#9C9693}
+.lp .cm3 .roles .rp:nth-child(2){margin-left:18px}.lp .cm3 .roles .rp:nth-child(3){margin-left:36px}.lp .cm3 .roles .rp:nth-child(4){margin-left:54px}
+.lp .cm3-d .cmd{margin-top:18px;display:flex;align-items:center;height:48px;padding:0 14px;border-radius:10px;background:var(--p3);border:1px solid var(--skyb);font-family:"Geist Mono",monospace;font-size:19px;color:var(--tx);box-shadow:0 0 0 4px var(--skyt)}
+.lp .cm3-d .cmd .cur{width:2px;height:22px;margin-left:2px;background:var(--sky)}
+.lp .cm3-d .opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.lp .cm3-d .opts span{font-family:"Geist Mono",monospace;font-size:13px;padding:4px 8px;border-radius:6px;background:var(--p3);color:var(--t2);border:1px solid var(--ln2)}
+.lp .cm3-d .ft{display:flex;align-items:center;gap:7px}
+.lp .cm3-d .ft svg{width:15px;height:15px;flex:none}
+/* Social tiles: one row under the bento, as many as are set up (3, 2 or 1 across); none means no row */
+.lp .cm3-s{grid-column:span 4;min-height:200px;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto 1fr;column-gap:16px;transition:border-color .2s,transform .2s}
+.lp .cm3-g.n2 .cm3-s{grid-column:span 6}
+.lp .cm3-g.n1 .cm3-s{grid-column:span 12;min-height:140px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:22px}
+.lp .cm3-s:hover{border-color:var(--lnh);transform:translateY(-2px)}
+.lp .cm3-s:focus-within{outline:2px solid var(--sky);outline-offset:2px}
+.lp .cm3-s .wm{position:absolute;right:-30px;top:-44px;width:210px;height:210px;color:var(--tx);opacity:.07;pointer-events:none;z-index:-1}
+.lp .cm3-g.n1{grid-auto-rows:minmax(140px,auto)}
+.lp .cm3-g.n1 .cm3-s .wm{right:190px;top:-36px}
+.lp .cm3-s .gi-w{display:grid;place-items:center;width:52px;height:52px;border-radius:14px;background:var(--p3);border:1px solid var(--ln);color:var(--tx)}
+.lp .cm3-s .gi{width:26px;height:26px}
+.lp .cm3-s .gi-w{grid-column:1;grid-row:1}
+.lp .cm3-s .nm{grid-column:1;grid-row:2;align-self:end;padding-top:18px;min-width:0}
+.lp .cm3-g.n1 .cm3-s{grid-template-rows:auto}
+.lp .cm3-g.n1 .cm3-s .gi-w,.lp .cm3-g.n1 .cm3-s .nm,.lp .cm3-g.n1 .cm3-s .go{grid-row:1;grid-column:auto;align-self:center}
+.lp .cm3-g.n1 .cm3-s .nm{padding:0}
+.lp .cm3-s .hd{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:6px;font-size:14px;font-weight:600;color:var(--t2)}
+.lp .cm3-s .phd{font-style:normal;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px dashed var(--lnh);color:var(--mu)}
+.lp .cm3-s .go{grid-column:2;grid-row:2;align-self:end;display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:6px;border:1px solid var(--ln);background:var(--p1);font-size:14.5px;font-weight:600;color:var(--tx);text-decoration:none;transition:border-color .2s,color .2s}
+.lp .cm3-g.n1 .cm3-s .go{height:44px;padding:0 18px}
+/* the whole tile opens the link (the Follow link's own area is stretched over it) */
+.lp .cm3-s .go:after{content:"";position:absolute;inset:0;border-radius:16px}
+.lp .cm3-s:hover .go{border-color:var(--sky);color:var(--sky)}
+.lp .cm3-s .go:focus-visible{outline:none}
+@media (max-width:1100px){
+.lp .cm3-head{grid-template-columns:1fr;gap:16px;margin-bottom:32px}
+.lp section.cm3 .cm3-head h2,.lp.light section.cm3 .cm3-head h2{font-size:60px}
+.lp .cm3-head p{max-width:560px}
+.lp .cm3-c,.lp .cm3-d{grid-column:span 6}
+.lp .cm3-g{grid-template-rows:auto}
+.lp .cm3-a{grid-column:span 12;grid-row:auto;min-height:480px}
+.lp .cm3-b{grid-column:span 12;min-height:260px}
+.lp .cm3-c,.lp .cm3-d{min-height:280px}
+}
+@media (max-width:760px){
+.lp .cm3{padding:0 0 72px}
+.lp .cm3-head{grid-template-columns:1fr;gap:14px;margin-bottom:24px}
+.lp section.cm3 .cm3-head h2,.lp.light section.cm3 .cm3-head h2{font-size:46px}
+.lp .cm3-head p{font-size:15.5px;line-height:24px}
+.lp .cm3-g,.lp .cm3-g.n1{grid-template-columns:1fr;grid-template-rows:none;grid-auto-rows:auto;gap:12px}
+.lp .cm3-a,.lp .cm3-b,.lp .cm3-c,.lp .cm3-d,.lp .cm3-s,.lp .cm3-g.n1 .cm3-s,.lp .cm3-g.n2 .cm3-s{grid-column:auto;grid-row:auto}
+.lp .cm3-a{min-height:520px;padding:24px}
+.lp .cm3-a .ico{width:84px;height:84px}
+.lp .cm3-a h3,.lp.light .cm3-a h3{font-size:40px}
+.lp .cm3-a p{font-size:15px;line-height:23px}
+.lp .cm3-a .dbtns{flex-direction:column}
+.lp .cm3-a .dbtn{justify-content:center;width:100%}
+.lp .cm3-t{padding:22px}
+.lp .cm3-b{min-height:0}
+.lp .cm3-b h3{font-size:28px;margin-top:18px}
+.lp .cm3-b .row{flex-direction:column;align-items:flex-start;gap:14px;margin-top:22px}
+.lp .cm3-c,.lp .cm3-d{min-height:0}
+.lp .cm3-c .ft,.lp .cm3-d .ft{margin-top:16px}
+.lp .cm3-s,.lp .cm3-g.n1 .cm3-s{min-height:0;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto;align-items:center;gap:14px;padding:16px 16px 16px 18px}
+.lp .cm3-s .wm{display:none}
+.lp .cm3-s .gi-w{width:44px;height:44px;border-radius:12px}
+.lp .cm3-s .gi{width:22px;height:22px}
+.lp .cm3-s .gi-w,.lp .cm3-s .nm,.lp .cm3-s .go{grid-row:1;grid-column:auto;align-self:center}
+.lp .cm3-s .nm{padding:0;min-width:0}
+.lp .cm3-s h3{font-size:20px}
+.lp .cm3-s .hd{margin-top:2px;font-size:13px;flex-wrap:wrap;gap:6px}
+.lp .cm3-s .go,.lp .cm3-g.n1 .cm3-s .go{height:40px;padding:0 14px}
+}
+@media (prefers-reduced-motion:reduce){.lp .cm3-s,.lp .cm3-s .go{transition:none}.lp .cm3-s:hover{transform:none}}
+</style>
 </helmet>
 <div class="lp {{ themeCls }}">
 <a class="sk-link" href="#main">Skip to Content</a>
@@ -4414,6 +4537,27 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <span class="mt"><i>{{ bg.homeFeat.cat }}</i>{{ bg.homeFeat.date }}</span><b class="tt">{{ bg.homeFeat.title }}</b><span class="ds">{{ bg.homeFeat.summary }}</span></a></div>
 <div class="bl2-col"><span class="bl2-k">Latest</span>
 <div class="bl2-list"><sc-for list="{{ bg.homeRest }}" as="b" hint-placeholder-count="4"><a class="bl2-row" href="{{ b.href }}"><span class="mt"><i>{{ b.cat }}</i>{{ b.date }}</span><b>{{ b.title }}</b></a></sc-for></div></div>
+</div>
+</div>
+</section></sc-if>
+<sc-if value="{{ cm.on }}" hint-placeholder-val="{{ true }}"><section class="cm3" id="community" aria-labelledby="cm3-h">
+<div class="ht-wrap">
+<div class="cm3-head"><div><span class="eb"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>The FundedSky Discord</span><h2 id="cm3-h">Everything Around the Trade, <em>in One Server.</em></h2></div><p>The official community for FundedSky futures traders. Talk markets, share your wins, and get help from the team.</p></div>
+<div class="{{ cm.gcls }}">
+<div class="cm3-t cm3-a"><img class="bg" src="/_blob/49a729ad6f8da5fd759b833d44e49ac1" alt="" width="1600" height="633" loading="lazy" decoding="async"><img class="ico" src="/_blob/e1686e1601c1ac8d4ad623835d916189" alt="" width="112" height="112" loading="lazy" decoding="async">
+<div class="ttl"><span class="eb"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>Discord</span><h3>Join the FundedSky Discord</h3><p>Read the rules, get your role, then say hi in general.</p><div class="dbtns"><a class="btn pri dbtn" href="{{ cm.invite }}" target="_blank" rel="noopener"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg><span>Join the Discord</span></a></div></div></div>
+<div class="cm3-t cm3-b"><span class="lab"><img src="/_blob/2adfa501f9b4928b4412386b56d9eb11" alt="" width="24" height="24" loading="lazy">Trading Journal</span>
+<h3>Plan Before the Open. <span>Review After the Close.</span></h3>
+<div class="row"><div class="tm">7:00<small>AM ET</small></div><p class="ft"><b>Weekdays from 7:00 AM ET, except market holidays.</b> Sky Bot opens a new journal thread for Today’s Plan and Today’s Review.</p></div></div>
+<div class="cm3-t cm3-c"><span class="lab"><img src="/_blob/c73d66c7500a1709d531684c614dcab3" alt="" width="24" height="24" loading="lazy">Trader Roles</span>
+<div class="roles"><span class="rp">Evaluation</span><span class="rp">Funded Trader</span><span class="rp ok">Paid Out</span><span class="rp mu">Veteran</span></div>
+<span class="ft">Your roles follow your account once you type /link.</span></div>
+<div class="cm3-t cm3-d"><span class="lab"><img src="/_blob/a4855cfd69bffccef428cf37461b5fc2" alt="" width="24" height="24" loading="lazy" style="border-radius:50%">Sky Bot Commands</span>
+<div class="cmd" aria-hidden="true">/account<span class="cur"></span></div><div class="opts"><span>/rules</span><span>/faq</span><span>/promo</span><span>/refer</span></div>
+<span class="ft"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Only you see the answer.</span></div>
+<sc-for list="{{ cm.socials }}" as="s" hint-placeholder-count="3"><div class="{{ s.cls }}"><sc-if value="{{ s.isX }}" hint-placeholder-val="{{ true }}"><svg class="wm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5l12 14M18 5L6 19"/></svg></sc-if><sc-if value="{{ s.isIg }}" hint-placeholder-val="{{ false }}"><svg class="wm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="3.8"/><circle cx="17" cy="7" r=".9" fill="currentColor" stroke="none"/></svg></sc-if><sc-if value="{{ s.isFb }}" hint-placeholder-val="{{ false }}"><svg class="wm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M15.5 8H14a2.5 2.5 0 0 0-2.5 2.5V20.5M9 13h5.5"/></svg></sc-if><span class="gi-w"><sc-if value="{{ s.isX }}" hint-placeholder-val="{{ true }}"><svg class="gi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5l12 14M18 5L6 19"/></svg></sc-if><sc-if value="{{ s.isIg }}" hint-placeholder-val="{{ false }}"><svg class="gi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="3.8"/><circle cx="17" cy="7" r=".9" fill="currentColor" stroke="none"/></svg></sc-if><sc-if value="{{ s.isFb }}" hint-placeholder-val="{{ false }}"><svg class="gi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M15.5 8H14a2.5 2.5 0 0 0-2.5 2.5V20.5M9 13h5.5"/></svg></sc-if></span>
+<div class="nm"><h3>{{ s.name }}</h3><span class="hd">{{ s.handle }}<sc-if value="{{ s.ph }}" hint-placeholder-val="{{ false }}"><em class="phd">Placeholder</em></sc-if></span></div>
+<a class="go" href="{{ s.url }}" target="_blank" rel="noopener" aria-label="{{ s.aria }}">Follow<svg class="ar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div></sc-for>
 </div>
 </div>
 </section></sc-if>
@@ -5184,6 +5328,17 @@ class Component extends DCLogic {
     const EMB0 = { star: '<path d="M60 36l4.4 9 9.9 1.4-7.2 7 1.7 9.8L60 58.6l-8.8 4.6 1.7-9.8-7.2-7 9.9-1.4z"/>', bolt: '<path d="M63 33L50 52h9l-3 15 13-20h-9z"/>', snow: '<g stroke-width="3" stroke-linecap="round" fill="none"><path d="M60 36v28M48 43l24 14M72 43L48 57"/><path d="M55 38l5 4 5-4M55 62l5-4 5 4"/></g>', bars: '<path d="M48 62V52h6v10zM57 62V44h6v18zM66 62V38h6v24z"/>' };
     const cupSvg0 = (k, e) => { const c = CUPS0[k] || CUPS0.gold; return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 140"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + c[0] + '"/><stop offset=".38" stop-color="' + c[1] + '"/><stop offset=".78" stop-color="' + c[2] + '"/><stop offset="1" stop-color="' + c[3] + '"/></linearGradient><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + c[2] + '"/><stop offset="1" stop-color="' + c[3] + '"/></linearGradient><radialGradient id="h" cx=".5" cy=".4" r=".6"><stop offset="0" stop-color="' + c[1] + '" stop-opacity=".55"/><stop offset="1" stop-color="' + c[1] + '" stop-opacity="0"/></radialGradient></defs><ellipse cx="60" cy="62" rx="58" ry="58" fill="url(#h)"/><path d="M32 26H20c-6 0-9 5-8 11 2 12 11 19 22 21" fill="none" stroke="url(#g)" stroke-width="6" stroke-linecap="round"/><path d="M88 26h12c6 0 9 5 8 11-2 12-11 19-22 21" fill="none" stroke="url(#g)" stroke-width="6" stroke-linecap="round"/><path d="M30 16h60v30c0 22-13 38-30 40-17-2-30-18-30-40z" fill="url(#g)"/><path d="M30 16h60v6H30z" fill="#fff" fill-opacity=".25"/><path d="M37 24c0 20 5 36 14 46-12-4-17-22-17-46z" fill="#fff" fill-opacity=".35"/><g fill="' + c[3] + '" stroke="' + c[3] + '" fill-opacity=".85">' + (EMB0[e] || EMB0.star) + '</g><path d="M54 86h12v12H54z" fill="url(#b)"/><path d="M42 98h36l5 14H37z" fill="url(#g)"/><rect x="30" y="112" width="60" height="14" rx="3" fill="url(#b)"/><rect x="40" y="116" width="40" height="6" rx="1.5" fill="#fff" fill-opacity=".22"/><path d="M100 8l1.6 4.4L106 14l-4.4 1.6L100 20l-1.6-4.4L94 14l4.4-1.6z" fill="#fff" fill-opacity=".9"/></svg>'); };
     return {
+      cm: (() => {
+        // Community section (design R3): the Discord invite and the social links from window.__LP.community (server/community.js,
+        // Back Office › Settings › Integrations › Social Links). Only X, Instagram and Facebook get a tile; each shows only when set up.
+        // On the canvas: the fallback invite, X, and Instagram and Facebook marked as placeholders.
+        const C = LV ? (LV.community || null) : { invite: 'https://discord.gg/UU7EjU85n', socials: [{ k: 'x', name: 'X', url: 'https://x.com/fundedsky', handle: '@fundedsky' }, { k: 'instagram', name: 'Instagram', url: 'https://instagram.com/fundedsky', handle: '@fundedsky', placeholder: true }, { k: 'facebook', name: 'Facebook', url: 'https://facebook.com/fundedsky', handle: '@fundedsky', placeholder: true }] };
+        const inv = C && /^https:\/\/discord\.gg\/[A-Za-z0-9-]{2,32}$/.test(String(C.invite || '')) ? C.invite : 'https://discord.gg/UU7EjU85n';
+        const TILE = ['x', 'instagram', 'facebook'];
+        const so = ((C && C.socials) || []).filter((x) => x && TILE.includes(x.k) && /^https:\/\//.test(String(x.url || ''))).sort((a, b) => TILE.indexOf(a.k) - TILE.indexOf(b.k)).slice(0, 3)
+          .map((x) => ({ name: String(x.name || ''), handle: String(x.handle || ''), url: x.url, ph: !!x.placeholder, isX: x.k === 'x', isIg: x.k === 'instagram', isFb: x.k === 'facebook', cls: 'cm3-t cm3-s cm3-' + x.k, aria: 'Follow FundedSky on ' + x.name + (x.handle ? ', ' + x.handle : '') + ' (opens in a new tab)' }));
+        return { on: true, invite: inv, socials: so, gcls: 'cm3-g n' + so.length };
+      })(),
       cst: (() => {
         const R = LV ? (LV.cstats || null) : { held: 5, entries: 3000, prizes: 25, funded: 12 };
         if (!R) return { on: false, items: [] };
