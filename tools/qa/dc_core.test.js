@@ -406,6 +406,14 @@ test('anonymize after Unlink: link, unlink, re-link, then deletion removes the t
     const opened = await T(X1, null, [X1]); const wrote1 = await T(Y, null, [Y, X1]); const wrote2 = await T(Y, null, [X2, Y]); const wrote3 = await T(Y, null, [X3]);
     const otherOnly = await T(Y, null, [Y]); const bNow = await T(Y, null, [X9]); const bLater = await T(Y, null, [X8]);
     await dbm.q("INSERT INTO discord_flags(kind, dkey, discord_id, username) VALUES('impersonation',$1,$2,'x'),('impersonation',$3,$4,'y')", [DC.idKey(X1), X1, DC.idKey(X9), X9]);
+    // other entries of theirs naming an account or a username, and entries of B (the same accounts) that must stay as they are
+    const nm = (x) => 'u' + x.slice(-4);
+    const extra = async (actor, action, tid, meta) => (await dbm.one('INSERT INTO audit(actor_id, action, target, meta) VALUES($1,$2,$3,$4) RETURNING id', [actor, action, tid, meta])).id;
+    const eNote = await extra(null, 'support.note', A.tid, { about: X1, kept: 'plain text' });
+    const eAlert = await extra(A.id, 'discord.alerts', A.tid, { type: 'payout', username: nm(X2), name: nm(X1), shown: nm(X2), on: true });
+    const eUpd = await extra(null, 'user.update', A.tid, { reason: nm(X2), points: 3 });
+    const bBefore = await dbm.all('SELECT id, meta FROM audit WHERE target=$1 ORDER BY id', [B.tid]);
+    assert.ok(bBefore.some((r) => r.meta.discord === X8) && bBefore.some((r) => r.meta.discord === X9 && r.meta.username === nm(X9)), "B's entries name X8 and X9");
     // only an admin may delete personal data
     let r = await fetchReal(`http://127.0.0.1:${srv.address().port}/api/admin/users/${A.id}/anonymize`, { method: 'POST', headers: { 'x-role': 'support', 'content-type': 'application/json' }, body: '{}' });
     assert.equal(r.status, 403); assert.ok(await ticket(opened), 'support: nothing deleted');
@@ -419,6 +427,25 @@ test('anonymize after Unlink: link, unlink, re-link, then deletion removes the t
     assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags WHERE dkey=$1', [DC.idKey(X9)])).n, 1, "the other user's account kept");
     const dels = calls.filter((x) => x.method === 'DELETE').map((x) => x.url); assert.ok(dels.length && dels.every((u) => u.includes('/members/' + X3 + '/')), 'roles off the current link only');
     const au = await dbm.one("SELECT meta FROM audit WHERE action='user.anonymize' AND target=$1", [A.tid]); assert.equal(au.meta.discordPastAccounts, 2); assert.equal(au.meta.discordUnlinked, true);
+    // the audit log: A's Discord entries keep their rows (action, time, actor) but no id or username; B's are untouched
+    const ids = [X1, X2, X3, X8, X9]; const names = ids.map(nm);
+    const aRows = await dbm.all("SELECT id, actor_id, action, meta FROM audit WHERE target=$1 AND action LIKE 'discord.%' ORDER BY id", [A.tid]);
+    assert.ok(aRows.filter((r) => r.action === 'discord.link').length >= 5 && aRows.filter((r) => r.action === 'discord.unlink').length >= 3, 'the rows stay');
+    for (const r of aRows.filter((x) => ['discord.link', 'discord.unlink', 'discord.roles'].includes(x.action))) {
+      assert.equal(r.meta.discord, null, r.action + ' ' + r.id); assert.ok(!r.meta.username && !r.meta.replaced, r.action + ' ' + r.id);
+      assert.ok(ids.map(DC.idKey).includes(r.meta.dkey), 'the keyed hash takes the id\'s place: ' + r.id); if (r.meta.replaced_dkey) assert.ok(ids.map(DC.idKey).includes(r.meta.replaced_dkey));
+      if (r.action !== 'discord.roles') assert.equal(r.actor_id, A.id, 'the actor stays');
+    }
+    for (const r of await dbm.all('SELECT meta FROM audit WHERE target=$1', [A.tid])) { const t = JSON.stringify(r.meta); for (const x of ids) assert.ok(!t.includes(x), 'no Discord id left: ' + t); }
+    const meta = async (id) => (await dbm.one('SELECT meta FROM audit WHERE id=$1', [id])).meta;
+    assert.deepEqual(await meta(eNote), { about: null, kept: 'plain text' }, 'another entry of theirs: the id field blanked, the rest kept');
+    assert.deepEqual(await meta(eAlert), { type: 'payout', username: null, name: null, shown: nm(X2), on: true }, 'username fields only');
+    assert.deepEqual(await meta(eUpd), { reason: nm(X2), points: 3 }, 'a field that merely equals a username is left alone');
+    assert.ok((await dbm.one("SELECT 1 x FROM audit WHERE target=$1 AND action='discord.link' AND meta->>'replaced_dkey'=$2", [A.tid, DC.idKey(X2)])), 'replaced kept as its keyed hash');
+    assert.deepEqual(await dbm.all('SELECT id, meta FROM audit WHERE target=$1 ORDER BY id', [B.tid]), bBefore, "B's entries for the same accounts are untouched");
+    assert.ok(au.meta.discordAuditCleared >= 10, 'the anonymize entry counts them: ' + au.meta.discordAuditCleared);
+    for (const x of ids.concat(names)) assert.ok(!JSON.stringify(au.meta).includes(x), 'the anonymize entry holds counts only');
+    assert.deepEqual(await DC.pastIds(A.id, A.tid), [], 'nothing left to find');
   } finally {
     console.error = keepErr; srv.close(); DC.D.claim = keepClaim; DC.D.release = keepRelease; core.audit = async (...a) => { audits.push(a); };
     await dbm.q('DELETE FROM discord_tickets WHERE thread_id = ANY($1::text[])', [threads]).catch(() => {}); await dbm.q('DELETE FROM discord_flags WHERE dkey = ANY($1::text[])', [[X1, X9].map(DC.idKey)]).catch(() => {});
