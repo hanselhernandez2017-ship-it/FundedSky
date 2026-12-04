@@ -4201,6 +4201,20 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .cm3-s .go,.lp .cm3-g.n1 .cm3-s .go{position:absolute;inset:0;margin:0;width:100%;height:100%;padding:0;border:0;background:none;font-size:0;border-radius:16px}
 }
 @media (prefers-reduced-motion:reduce){.lp .cm3-s,.lp .cm3-s .go{transition:none}.lp .cm3-s:hover{transform:none}}
+
+/* ---- Phones: plan and platform pickers are one row you swipe sideways (web/runtime/swipe.js keeps the picked one in view) ---- */
+@media (max-width:760px){
+.lp .pc2-plans,.lp .pc2-plats{position:relative;display:flex;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain;margin-left:-20px;margin-right:-20px;padding-left:20px;padding-right:20px;scroll-padding-inline:20px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent)}
+.lp .pc2-plans::-webkit-scrollbar,.lp .pc2-plats::-webkit-scrollbar{display:none}
+.lp .pc2-plans.sw-end,.lp .pc2-plats.sw-end,.lp .pc2-plans.sw-none,.lp .pc2-plats.sw-none{-webkit-mask-image:none;mask-image:none}
+.lp .pc2-plans{gap:8px;padding-top:8px;padding-bottom:16px;margin-top:-8px;margin-bottom:-16px}
+.lp .pc2-plans button:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){flex:0 0 40vw;min-width:0;min-height:64px;align-items:flex-start;justify-content:center;padding:10px 14px;scroll-snap-align:start}
+.lp .pc2-plans .t:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){flex-direction:column;align-items:flex-start;gap:6px}
+.lp .pc2-plans i:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:inline-block;white-space:nowrap}
+.lp .pc2-plans small:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:none}
+.lp .pc2-plats{gap:8px;margin:14px -20px 28px;padding-top:6px;padding-bottom:6px}
+.lp .pc2-plats button:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){flex:none;height:44px;padding:0 18px;scroll-snap-align:start;white-space:nowrap}
+}
 </style>
 </helmet>
 <div class="lp {{ themeCls }}">
@@ -4418,8 +4432,8 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <section class="pc2" id="plans" aria-labelledby="pc2-h">
 <div class="ht-wrap">
 <div class="pc2-head"><span class="ht-pill">Plans</span><h2 id="pc2-h">Choose Your <em>FundedSky Account</em></h2></div>
-<div class="pc2-plans" role="radiogroup" aria-label="Plan"><sc-for list="{{ pc.plans }}" as="p" hint-placeholder-count="3"><button type="button" role="radio" aria-checked="{{ p.on }}" class="{{ p.cls }}" onClick="{{ p.pick }}"><span class="t"><b>{{ p.name }}</b><i>{{ p.tag }}</i></span><small>{{ p.sub }}</small></button></sc-for></div>
-<div class="pc2-plats" role="radiogroup" aria-label="Trading platform"><sc-for list="{{ pc.plats }}" as="t" hint-placeholder-count="4"><button type="button" role="radio" aria-checked="{{ t.on }}" class="{{ t.cls }}" onClick="{{ t.pick }}"><span class="dot"></span>{{ t.name }}</button></sc-for></div>
+<div class="pc2-plans" data-swipe role="radiogroup" aria-label="Plan"><sc-for list="{{ pc.plans }}" as="p" hint-placeholder-count="3"><button type="button" role="radio" aria-checked="{{ p.on }}" class="{{ p.cls }}" onClick="{{ p.pick }}"><span class="t"><b>{{ p.name }}</b><i>{{ p.tag }}</i></span><small>{{ p.sub }}</small></button></sc-for></div>
+<div class="pc2-plats" data-swipe role="radiogroup" aria-label="Trading platform"><sc-for list="{{ pc.plats }}" as="t" hint-placeholder-count="4"><button type="button" role="radio" aria-checked="{{ t.on }}" class="{{ t.cls }}" onClick="{{ t.pick }}"><span class="dot"></span>{{ t.name }}</button></sc-for></div>
 <div class="pc2-cards"><sc-for list="{{ pc.cards }}" as="k" hint-placeholder-count="4">
 <article class="{{ k.cls }}">
 <sc-if value="{{ k.pop }}" hint-placeholder-val="{{ false }}"><span class="pc2-pop">Most Popular</span></sc-if>
