@@ -789,8 +789,12 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
   html[data-sb=c] .fsbo .side .ni.on em{box-shadow:0 0 0 3px var(--p3)}
   html[data-sb=c] .fsbo .side .ni em.n{font-size:0;width:8px;height:8px;min-width:8px;padding:0;top:9px;right:10px;background:var(--sky)}
   /* rail badges sit clear of the icon, up and to the right (owner, Dec 2); icon box is x12-32, y10-30 in the 44x40 item */
-  /* Mona Sans digits sit about 1.25px above the box centre: the top padding moves the content box down by that much */
-  html[data-sb=c] .fsbo .side .ni em{top:0;right:-7px;display:grid;place-items:center;height:21px;min-width:21px;padding:2.5px 5px 0;font-size:13px;line-height:1;text-box:none;font-variant-numeric:tabular-nums;font-stretch:100%}
+  /* Mona Sans digits sit about 0.4px above the badge centre. Layout snaps padding to whole pixels, so the number is nudged with a transform
+     (0.4px = one device pixel at 2.5x, rounds to the nearest pixel elsewhere) */
+  html[data-sb=c] .fsbo .side .ni em{top:0;right:-7px;display:grid;place-items:center;height:21px;min-width:21px;padding:0 5px;font-size:13px;line-height:1;text-box:none;font-variant-numeric:tabular-nums;font-stretch:100%}
+  html[data-sb=c] .fsbo .side .ni em .bn{display:block;transform:translateY(.4px)}
+  /* Expanded sidebar: the trimmed number box sits about 0.6px low there */
+  html:not([data-sb=c]) .fsbo .side .ni em .bn{display:block;transform:translateY(-.6px)}
   html[data-sb=c] .fsbo .side .ni em.n{top:7px;right:4px;width:10px;height:10px;min-width:10px;padding:0}
   html[data-sb=c] .fsbo .side .sdiv{width:31px;margin:13px auto}
   html[data-sb=c] .fsbo .side .promo{display:none}

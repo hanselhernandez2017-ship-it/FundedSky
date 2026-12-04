@@ -42,7 +42,7 @@
   PAGES.forEach((g) => { g.items = g.items.filter((x) => FLAG(x[0]) && (x[0] !== 'packs' || !!FS.PACKS)); });
   if (!FS.PACKS) delete TITLES.packs;
   const navItem = ([id, label, bf, cls]) => { const bdg = NEWT && id !== 'competitions' && id !== 'education' ? null : bf ? bf() : null; const on = S.page === id || (id === 'accounts' && (S.page === 'account' || S.page === 'empty'));
-    const al = label + (bdg ? ', ' + String(bdg).replace(/<[^>]*>/g, '') : ''); return `<a class="ni${on ? ' on' : ''}" href="${go(id)}"${on ? ' aria-current="page"' : ''} aria-label="${esc(al)}" data-tip="${esc(label)}">${ico(id)}<span class="lb">${label}</span>${bdg ? `<em class="${cls || ''}">${bdg}</em>` : ''}</a>`; };
+    const al = label + (bdg ? ', ' + String(bdg).replace(/<[^>]*>/g, '') : ''); return `<a class="ni${on ? ' on' : ''}" href="${go(id)}"${on ? ' aria-current="page"' : ''} aria-label="${esc(al)}" data-tip="${esc(label)}">${ico(id)}<span class="lb">${label}</span>${bdg ? `<em class="${cls || ''}"><span class="bn">${bdg}</span></em>` : ''}</a>`; };
   // Market holidays from the server's calendar (FS.CAL, Eastern Time): the same list the engine uses to decide if the market is open
   const CALX = (FS.CAL || []); const isoAdd = (iso, n) => new Date(new Date(iso + 'T12:00:00Z').getTime() + n * 864e5).toISOString().slice(0, 10);
   const holShut = (iso, t) => { const ses = t >= 18 * 3600 ? isoAdd(iso, 1) : iso; return CALX.some((x) => (x.t === 'closed' ? x.d === ses : x.d === iso && t < 18 * 3600 && t >= (Number(x.at.slice(0, 2)) * 60 + Number(x.at.slice(3))) * 60)); };
