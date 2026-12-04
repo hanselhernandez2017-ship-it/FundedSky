@@ -431,7 +431,7 @@ dbt('reminders for a passed account: agreement at 1 and 3 days, activation fee a
   const o = await PAY.createActivationOrder({ id: U2.id, email: U2.email, first: 'Lineup' }, { account: id }); const ord = await db.one('SELECT * FROM orders WHERE code=$1', [o.code]); made.orders.push(ord.id);
   await db.q("UPDATE orders SET meta = meta || '{\"payReview\":{\"why\":\"test\"}}'::jsonb WHERE id=$1", [ord.id]); await sign(7); assert.equal(await R1(), '', 'held payment: no reminder');
   await db.q("UPDATE orders SET meta = meta - 'payReview' WHERE id=$1", [ord.id]); assert.equal(await R1(), 'actremind', 'the 7-day one'); assert.equal(await R1(), '');
-  await settle(); const ar = await outbox(U2.id, 'actremind'); assert.equal(ar.length, 3); assert.match(ar[0].subject, /^Last step: pay the \$149 activation fee$/);
+  await settle(); const ar = await outbox(U2.id, 'actremind'); assert.equal(ar.length, 3); assert.match(ar[0].subject, /^Reminder: your funded account is waiting \(\$149 activation fee\)$/);
   assert.equal((await bells(U2.id, /^Pay the activation fee/)).length, 4, 'the sign bell and 3 reminders');
   // paid: the account closes and nothing more is sent
   await PAY.markPaid(await db.one('SELECT * FROM orders WHERE id=$1', [ord.id]), 'test', 'rem-' + TAG, 'Test Card', null, { amount: 14900, currency: 'usd' });
