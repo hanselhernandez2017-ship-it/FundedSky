@@ -1,12 +1,14 @@
 const bcrypt = require('bcryptjs');
 const db = require('./db');
 const mail = require('./mail');
-const { rid, bad, clean, emailOk, nameOk, tokHash } = require('./util');
+const { rid, bad, clean, emailOk, reservedEmail, nameOk, tokHash } = require('./util');
 const COOKIE = 'fs_sess';
 const BASE = () => process.env.PUBLIC_URL || 'http://localhost:' + (process.env.PORT || 3000);
 
 // The trader behind a referral link code (a trader's own code, or an active affiliate's code); null when unknown
-async function refOf(refCode) { if (!refCode) return null; const r = await db.one('SELECT id FROM users WHERE ref_code=$1', [clean(refCode, 40)]); if (r) return r.id; const al = ((await db.one("SELECT v FROM kv WHERE k='list.affiliates'")) || {}).v || []; const m = al.find((x) => x.code && String(x.code).toUpperCase() === String(refCode).toUpperCase() && x.status === 'active'); return m ? m.user : null; }
+// The referrer behind a guest's link (?ref= or the fs_ref cookie). Mock traders and mock affiliates (server/mock.js) are never a
+// referrer, so a guest cart never shows a friend or affiliate discount through mock data.
+async function refOf(refCode) { if (!refCode) return null; const M = require('./mock'); const r = await db.one(`SELECT u.id FROM users u WHERE u.ref_code=$2 AND NOT (${M.MOCK_WHERE})`, [M.LIKE, clean(refCode, 40)]); if (r) return r.id; const m = await require('./affiliates').byCode(refCode); return m ? m.user : null; }
 function parseCookies(h) { const o = {}; (h || '').split(';').forEach((p) => { const i = p.indexOf('='); if (i > 0) { const v = p.slice(i + 1).trim(); let d = v; try { d = decodeURIComponent(v); } catch (e) { /* a garbled cookie is kept as sent instead of failing every request */ } o[p.slice(0, i).trim()] = d; } }); return o; }
 // The sign-in cookie and its fs_dom marker always go together with the same lifetime. fs_dom tells hosts.upgradeSession the
 // cookie is already shared with every subdomain, so it is never rewritten. secs > 0 keeps both that long; 0 makes both
@@ -107,7 +109,7 @@ const pwRule = (p) => { if (p.replace(/\s/g, '').length < 8 || !/\d/.test(p) || 
 // agreements accepted on the form are saved the same way
 async function createAccount(req, f) {
   const n = (await db.one("SELECT nextval('seq_tid') n")).n;
-  let ref = null; const refCode = f.ref || parseCookies(req.headers.cookie).fs_ref; if (refCode) { const r = await db.one('SELECT id FROM users WHERE upper(ref_code)=upper($1)', [clean(refCode, 40)]); ref = r ? r.id : null; if (!ref) { const m = await require('./affiliates').byCode(refCode); if (m) ref = m.user; } }
+  let ref = null; const refCode = f.ref || parseCookies(req.headers.cookie).fs_ref; if (refCode) { const M = require('./mock'); const r = await db.one(`SELECT u.id FROM users u WHERE upper(u.ref_code)=upper($2) AND NOT (${M.MOCK_WHERE})`, [M.LIKE, clean(refCode, 40)]); ref = r ? r.id : null; if (!ref) { const m = await require('./affiliates').byCode(refCode); if (m) ref = m.user; } }
   // Staff roles (ADMIN_EMAILS or a Team invite) are only given once the email is confirmed
   const role = 'trader';
   const now = new Date().toISOString();
@@ -124,6 +126,7 @@ async function signup(req, res) {
   // Country must be one from the sign-up list (the same list as the phone codes), stored with its usual spelling
   const cRow = require('./phone').DIAL.find((r) => r[0].toLowerCase() === clean(b.country, 60).toLowerCase()); const country = cRow ? cRow[0] : '';
   if (!emailOk(email)) bad('Enter a valid email address.');
+  if (reservedEmail(email)) bad('That email address can\'t be used. Enter your own email address.');
   pwRule(pass);
   // consent is required on every sign-up form (Terms, Privacy Policy, 18 or older): the forms send consent: true when the box is ticked
   if (b.consent !== true) bad('Accept the Terms and Privacy Policy, and confirm you are 18 or older, to create an account.');
@@ -295,6 +298,7 @@ async function changeEmail(req) {
   if (req.body.email != null && typeof req.body.email !== 'string') bad('Enter a valid email address.');
   const email = clean(req.body.email, 200).toLowerCase(); if (!emailOk(email)) bad('Enter a valid email address.');
   if (email === u.email) return resendVerify(req);
+  if (reservedEmail(email)) bad('That email address can\'t be used. Enter your own email address.');
   // an address our team changed it to (two people approved it) is confirmed with its code or changed by support, never re-pointed here
   if (u.settings && u.settings.reconfirm) bad('Our team changed your email to this address. Enter the code we sent there, or contact support to change it.');
   if (await blockedReq(req, email)) bad('We could not use that email. Contact support if you think this is a mistake.');

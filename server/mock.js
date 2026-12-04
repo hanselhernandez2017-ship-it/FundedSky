@@ -2,7 +2,8 @@
 // certificates, so every page (website, dashboard, back office) can be seen full before launch.
 //
 //   MOCK_DATA=seed   creates it once, after the server has started (nothing happens if it is already there)
-//   MOCK_DATA=wipe   removes every mock record
+//   MOCK_DATA=wipe   removes every mock record, in one transaction (see wipe() below for what happens to real rows)
+//   MOCK_DATA=wipe-dry   prints exactly what the wipe would delete and change, then rolls back (also: node tools/dev/mock-wipe-dry.js)
 //
 // Every mock trader has an email at @mock.fundedsky.test and settings.mock = true. Mock competitions have ids starting with
 // "M-" and mock: true. Email to *.fundedsky.test addresses is never sent (server/mail.js), and automations skip them.
@@ -14,6 +15,9 @@ const { rid } = require('./util');
 
 const DOMAIN = 'mock.fundedsky.test';
 const LIKE = '%@' + DOMAIN;
+// A mock trader has BOTH marks: the @mock.fundedsky.test address and settings.mock = true (the seed sets both; sign-up and email
+// changes refuse *.fundedsky.test addresses). Used as SQL with the users row aliased as `u` and $1 = LIKE.
+const MOCK_WHERE = "u.email LIKE $1 AND u.settings->>'mock' = 'true'";
 const N_USERS = 10219; // not a round number on purpose
 
 // ---- small deterministic random, so a re-seed looks the same ----
@@ -202,45 +206,297 @@ async function seed() {
   try { require('./landing').clear(); } catch (e) { /* cache expires on its own */ }
 }
 
-// Remove every mock record. Tables that point at a user or an account are found from the database itself, so a table added later is covered.
-async function wipe() {
-  const ids = (await db.all('SELECT id FROM users WHERE email LIKE $1', [LIKE])).map((r) => r.id);
-  console.log('[mock] wiping', ids.length, 'traders');
-  if (ids.length) {
-    const acc = (await db.all('SELECT id FROM accounts WHERE user_id = ANY($1)', [ids])).map((r) => r.id);
-    const refs = async (tbl) => db.all(`SELECT c.conrelid::regclass::text t, a.attname col FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum = ANY(c.conkey) WHERE c.confrelid=$1::regclass AND c.contype='f'`, [tbl]);
-    await db.q('UPDATE users SET referred_by=NULL WHERE referred_by = ANY($1) AND NOT (id = ANY($1))', [ids]);
-    for (let i = 0; i < acc.length; i += 2000) { const part = acc.slice(i, i + 2000);
-      for (const r of await refs('accounts')) if (r.t !== 'accounts') await db.q(`DELETE FROM ${r.t} WHERE ${r.col} = ANY($1)`, [part]).catch(() => {});
-      await db.q('UPDATE accounts SET parent_id=NULL WHERE parent_id = ANY($1)', [part]); }
-    for (let i = 0; i < acc.length; i += 2000) await db.q('DELETE FROM accounts WHERE id = ANY($1)', [acc.slice(i, i + 2000)]);
-    const U = (await refs('users')).filter((r) => r.t !== 'users');
-    for (let pass = 0; pass < 4; pass++) for (const r of U) await db.q(`DELETE FROM ${r.t} WHERE ${r.col} = ANY($1)`, [ids]).catch(() => {});
-    await db.q('DELETE FROM users WHERE id = ANY($1)', [ids]);
-    await db.q('DELETE FROM kv WHERE k = ANY($1)', [ids.flatMap((i) => ['did.' + i, 'refowed.' + i])]);
+// ---- Wipe: every mock record goes, in ONE transaction. Any failure rolls the whole wipe back and is thrown (nothing is skipped
+// quietly). A dry run does exactly the same work inside the transaction, reports it, and rolls it back.
+//
+// Mock = users at @mock.fundedsky.test (and everything they own), competitions with ids M-<n>, and entries flagged mock: true.
+// Real data is never deleted. The only changes to real rows, each written to the audit log and to kv mock.wipe.report:
+//   - real users referred by a mock trader or affiliate: referred_by is cleared (audit 'mock.wipe.referral')
+//   - real orders whose commission (meta.comm) went to a mock affiliate: the commission is voided, the old value kept in
+//     meta.comm.void (audit 'order.commission.void'; the list is in the report for Finance)
+//   - real competitions that had mock entrants: rank history (comp_ranks) is re-ranked among the real entrants; an ended one has its
+//     winners and tier table recomputed, unless a prize was already sent: then its winners stay as they are (mock entries removed)
+//     and it is flagged for the owner. No prize, credit or payout is ever sent, changed or taken back here.
+// Money records that would be lost with a mock user (paid orders from a real payment provider, payouts with a provider reference,
+// affiliate payments not created by the seed) are copied into the report and flagged.
+const MOCK_COMP = /^M-\d+$/;
+const MOCK_ORDER_PROVIDERS = ['mock', 'test', 'none', ''];
+const WIPE_KV = ['list.affiliates', 'store.affiliate.payments', 'content.competitions', 'store.competitions.winners', 'store.competitions.tiers',
+  'store.competitions.dq', 'certs.featured', 'store.risk.alerts', 'store.compliance.alerts', 'mock.state', 'mock.state.error'];
+class DryRun extends Error {}
+
+// The simulated feed (sim.js) locks accounts one by one while it trades; the wipe locks every mock account at once. Holding the
+// feed's own lease (kv sim.feed, server/lease.js) for the whole wipe keeps the two from ever waiting on each other: no tick starts
+// while the wipe runs, and the wipe waits for a running tick to finish (up to FEED_WAIT_S).
+const FEED_WAIT_S = 180;
+async function feedLease() {
+  const lease = require('./lease'); const until = Date.now() + FEED_WAIT_S * 1000;
+  for (;;) {
+    const L = await lease.acquire('sim.feed', { staleSec: 55, beatSec: 10, maxSec: 3600 }); if (L) return L;
+    if (Date.now() > until) throw new Error(`the simulated feed has been running for over ${FEED_WAIT_S} s; the wipe did not start (nothing was changed). Try again.`);
+    await new Promise((r) => setTimeout(r, 3000));
   }
-  const idSet = new Set(ids);
-  const L = (await getKv('list.affiliates')) || []; await putKv('list.affiliates', L.filter((x) => x && !x.mock && !idSet.has(x.user)));
-  const P = (await getKv('store.affiliate.payments')) || []; await putKv('store.affiliate.payments', P.filter((x) => x && !x.mock && !idSet.has(x.user)));
-  const C = (await getKv('content.competitions')) || []; await putKv('content.competitions', C.filter((c) => c && !c.mock));
-  for (const k of ['store.competitions.winners', 'store.competitions.tiers']) { const W = (await getKv(k)) || {}; const out = {};
-    for (const [cid, v] of Object.entries(W)) { if (/^M-/.test(cid)) continue; out[cid] = Array.isArray(v) ? v.filter((w) => !(w && idSet.has(w.uid))) : v; } await putKv(k, out); }
-  const F = (await getKv('certs.featured')) || []; await putKv('certs.featured', F.filter((x) => !String(x).startsWith('mock:')));
-  await db.q("DELETE FROM kv WHERE k IN ('mock.state','mock.state.error')");
-  try { require('./content').reset(); } catch (e) { /* fine */ }
-  console.log('[mock] wiped');
+}
+// Always on the job pool (server/db.js), wherever it is called from: a script or a test would otherwise get the request pool's 30 s limit
+function wipe(opts) { return db.job(() => wipeRun(opts)); }
+async function wipeRun(opts) {
+  const dry = !!(opts && opts.dry); const out = (opts && opts.log) || console.log;
+  let R = null; const L = await feedLease();
+  try {
+    await db.tx(async (c) => {
+      R = await wipeIn(c, dry);
+      if (L.lost) throw new Error('lost the simulated feed lease during the wipe; rolled back so the feed and the wipe never overlap');
+      if (dry) throw new DryRun('rolled back');
+    });
+  } catch (e) {
+    if (!(e instanceof DryRun)) { console.error('[mock] wipe failed and was rolled back; nothing was changed:', e.message); throw e; }
+  } finally { await L.release(); }
+  if (!dry) {
+    try { require('./content').reset(); } catch (e) { console.error('[mock] content cache reset', e.message); }
+    try { require('./landing').clear(); } catch (e) { console.error('[mock] landing cache reset', e.message); }
+  }
+  out(wipeText(R));
+  return R;
+}
+
+async function wipeIn(c, dry) {
+  const now = new Date().toISOString();
+  const R = { mode: dry ? 'dry-run' : 'wipe', at: now, mock: {}, deleted: {}, nulled: {}, real: { referrals: [], commission: [], competitions: [], parentCleared: [] }, flags: [], archive: {} };
+  const del = (k, n) => { if (n) R.deleted[k] = (R.deleted[k] || 0) + n; };
+  const flag = (kind, text, data) => R.flags.push(Object.assign({ kind, text }, data ? { data } : {}));
+  const exists = async (t) => !!(await c.one('SELECT to_regclass($1) r', ['public.' + t])).r;
+  const audits = [];
+  const audit = (action, target, meta) => audits.push([action, String(target), meta]);
+  // a production-sized wipe deletes a few hundred thousand rows in single statements: allow each up to 15 minutes
+  await c.q("SET LOCAL lock_timeout = '60s'"); await c.q("SET LOCAL statement_timeout = '15min'");
+
+  // 1. what is mock. Locking the mock users and accounts first makes the simulated feed (and anything else) wait for us.
+  const users = await c.all(`SELECT u.id, u.tid, lower(u.email) email FROM users u WHERE ${MOCK_WHERE} ORDER BY u.id FOR UPDATE`, [LIKE]);
+  const U = users.map((r) => r.id); const uset = new Set(U); const isMockUid = (v) => uset.has(Number(v));
+  const tids = users.map((r) => r.tid).filter(Boolean);
+  // rows found by address (no user id) are matched on the mock traders' own addresses, never on the domain alone
+  const emails = users.map((r) => r.email);
+  const acc = (await c.all('SELECT id FROM accounts WHERE user_id = ANY($1) ORDER BY id FOR UPDATE', [U])).map((r) => r.id); const aset = new Set(acc);
+  const K = {}; (await c.all('SELECT k, v FROM kv WHERE k = ANY($1) FOR UPDATE', [WIPE_KV])).forEach((r) => { K[r.k] = r.v; });
+  const st = K['mock.state'] || {}; const stComps = new Set(Array.isArray(st.competitions) ? st.competitions : []);
+  const isMockComp = (id) => MOCK_COMP.test(String(id)) || stComps.has(String(id));
+  const affL = Array.isArray(K['list.affiliates']) ? K['list.affiliates'] : [];
+  const mockAff = affL.filter((x) => x && (x.mock || isMockUid(x.user))); const mockAffIds = new Set(mockAff.map((x) => Number(x.user)));
+  const orderCodes = (await c.all('SELECT code FROM orders WHERE user_id = ANY($1)', [U])).map((r) => r.code);
+  const payoutCodes = (await c.all('SELECT code FROM payouts WHERE user_id = ANY($1) OR account_id = ANY($2)', [U, acc])).map((r) => r.code);
+  const couponCodes = (await c.all('SELECT code FROM coupons WHERE user_id = ANY($1)', [U])).map((r) => r.code);
+  const ticketIds = (await c.all('SELECT id::text id FROM tickets WHERE user_id = ANY($1)', [U])).map((r) => r.id);
+  const half = await c.one("SELECT count(*)::int n FROM users u WHERE u.email LIKE $1 AND COALESCE(u.settings->>'mock', '') <> 'true'", [LIKE]);
+  if (half.n) flag('owner', `${half.n} user(s) have an @${DOMAIN} address but are not marked as mock data (settings.mock). They are NOT deleted; check who they are.`);
+  R.mock = { traders: U.length, accounts: acc.length, affiliates: mockAff.length, orders: orderCodes.length, payouts: payoutCodes.length };
+
+  // 2. money records that would go with a mock user: copied into the report, and flagged
+  const realPaid = await c.all("SELECT code, user_id, total::float total, status, provider, provider_ref, created_at, paid_at, refunded_at FROM orders WHERE user_id = ANY($1) AND paid_at IS NOT NULL AND COALESCE(provider,'') <> ALL($2) ORDER BY id", [U, MOCK_ORDER_PROVIDERS]);
+  if (realPaid.length) { R.archive.orders = realPaid; flag('money', `${realPaid.length} paid order(s) of mock users went through a real payment provider. They are deleted with the mock users; the order details are kept in this report (archive.orders). Check them with Finance.`, realPaid.map((o) => ({ code: o.code, provider: o.provider, total: o.total, status: o.status }))); }
+  // a payout someone acted on (reviewed, put in a batch, sent to a provider or on chain) is not seed data, even on a mock trader
+  const realPayouts = await c.all(`SELECT code, user_id, account_id, amount::float amount, status, method, rail, batch, reviewed_by, provider_ref, tx_hash, requested_at, approved_at, paid_at
+    FROM payouts WHERE user_id = ANY($1) AND (COALESCE(provider_ref,'') <> '' OR reviewed_by IS NOT NULL OR COALESCE(tx_hash,'') <> '' OR COALESCE(batch,'') <> '') ORDER BY id`, [U]);
+  if (realPayouts.length) { R.archive.payouts = realPayouts; flag('money', `${realPayouts.length} payout(s) of mock users were reviewed, batched or sent (reviewed_by, batch, provider_ref or tx_hash set). They are deleted with the mock users; a copy is kept in this report (archive.payouts).`, realPayouts.map((p) => ({ code: p.code, amount: p.amount, status: p.status, batch: p.batch, reviewedBy: p.reviewed_by, ref: p.provider_ref, tx: p.tx_hash }))); }
+
+  // 3. real users referred by a mock trader or affiliate: the referral is cleared (users.referred_by has a foreign key to users)
+  const refs = await c.all(`UPDATE users u SET referred_by = NULL FROM users o WHERE o.id = u.id AND u.referred_by = ANY($1) AND NOT (u.id = ANY($1))
+    RETURNING u.id, u.tid, o.referred_by AS was`, [U]);
+  for (const r of refs) {
+    const isAff = mockAffIds.has(r.was);
+    R.real.referrals.push({ user: r.id, tid: r.tid, referredBy: r.was, affiliate: isAff });
+    audit('mock.wipe.referral', r.id, { tid: r.tid, referredBy: r.was, mockAffiliate: isAff, note: 'The referrer was mock data. The referral was cleared by the mock wipe; nothing was paid or taken back.' });
+  }
+
+  // 4. real orders whose commission went to a mock affiliate: voided (kept in meta.comm.void), listed for Finance
+  const comm = await c.all(`UPDATE orders o SET meta = jsonb_set(o.meta, '{comm}', jsonb_build_object('aff', NULL, 'skip', 'mock', 'of', o.meta->'comm'->'aff', 'void', o.meta->'comm', 'voidAt', $2::text))
+    WHERE (CASE WHEN o.meta->'comm'->>'aff' ~ '^[0-9]+$' THEN (o.meta->'comm'->>'aff')::int END) = ANY($1) AND NOT (o.user_id = ANY($1))
+    RETURNING o.id, o.code, o.user_id, o.status, o.total::float total, o.paid_at, o.meta->'comm'->'void' was`, [U, now]);
+  for (const o of comm) {
+    const w = o.was || {}; const row = { order: o.code, buyer: o.user_id, status: o.status, total: o.total, paidAt: o.paid_at, affiliate: Number(w.aff), code: w.code || '', rate: w.rate == null ? null : Number(w.rate), amount: w.amt == null ? null : Number(w.amt) };
+    R.real.commission.push(row);
+    audit('order.commission.void', o.code, Object.assign({ reason: 'The affiliate was mock data (mock wipe). Commission voided; the old value is kept in meta.comm.void.' }, row));
+  }
+  if (comm.length) flag('finance', `${comm.length} real order(s) had commission recorded for a mock affiliate. It is voided (no affiliate is owed it now). See real.commission.`);
+  const refRw = await c.one("SELECT count(*)::int n FROM orders WHERE (CASE WHEN meta->'refReward'->>'to' ~ '^[0-9]+$' THEN (meta->'refReward'->>'to')::int END) = ANY($1) AND NOT (user_id = ANY($1))", [U]);
+  if (refRw.n) flag('info', `${refRw.n} real order(s) gave referral credits to a mock trader. Those credits go with the mock trader; nothing to undo.`);
+  const pays = Array.isArray(K['store.affiliate.payments']) ? K['store.affiliate.payments'] : [];
+  const realPays = pays.filter((x) => x && !x.mock && isMockUid(x.user));
+  if (realPays.length) flag('finance', `${realPays.length} affiliate payment record(s) for mock affiliates were not made by the seed (someone paid them). They are kept in store.affiliate.payments.`, realPays);
+
+  // 5. competitions: which real ones had mock entrants (read before anything is deleted)
+  const touched = new Set();
+  (await c.all('SELECT DISTINCT comp FROM accounts WHERE id = ANY($1) AND comp IS NOT NULL', [acc])).forEach((r) => touched.add(r.comp));
+  (await c.all("SELECT DISTINCT jsonb_object_keys(settings->'comps') k FROM users WHERE id = ANY($1) AND jsonb_typeof(settings->'comps')='object'", [U])).forEach((r) => touched.add(r.k));
+  (await c.all('SELECT DISTINCT comp FROM comp_ranks WHERE user_id = ANY($1)', [U])).forEach((r) => touched.add(r.comp));
+  for (const k of ['store.competitions.winners', 'store.competitions.tiers', 'store.competitions.dq']) for (const [cid, v] of Object.entries(K[k] || {})) if (Array.isArray(v) && v.some((w) => isMockUid(w && typeof w === 'object' ? w.uid : w))) touched.add(cid);
+  const realTouched = [...touched].filter((id) => !isMockComp(id)).sort();
+  const inMock = await c.one("SELECT count(*)::int n FROM accounts WHERE comp ~ '^M-[0-9]+$' AND NOT (user_id = ANY($1))", [U]);
+  if (inMock.n) flag('owner', `${inMock.n} real account(s) are in a mock competition (M-...). They are left as they are; the competition itself is removed.`);
+
+  // 6. delete: accounts and what hangs off them, then everything that points at a mock user, then the users.
+  //    Foreign keys are read from the database, so a table added later is covered. A real row that still points at a mock row
+  //    (a foreign key with no ON DELETE) stops the wipe with Postgres' error, and the whole transaction rolls back.
+  const fks = await c.all(`SELECT k.conrelid::regclass::text t, a.attname col, k.confrelid::regclass::text p, k.confdeltype::text del
+    FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1] WHERE k.contype = 'f' AND array_length(k.conkey, 1) = 1`);
+  const parentCleared = await c.all('UPDATE accounts SET parent_id = NULL WHERE parent_id = ANY($1) AND NOT (user_id = ANY($2)) RETURNING id', [acc, U]);
+  if (parentCleared.length) { R.real.parentCleared = parentCleared.map((r) => r.id); flag('owner', `${parentCleared.length} real account(s) came from a mock account (parent_id). The link was cleared.`, R.real.parentCleared); }
+  for (const f of fks.filter((x) => x.p === 'accounts' && x.t !== 'accounts')) {
+    if (f.del === 'n' || f.del === 'd') { const n = (await c.one(`SELECT count(*)::int n FROM ${f.t} WHERE ${f.col} = ANY($1)`, [acc])).n; if (n) R.nulled[`${f.t}.${f.col}`] = n; continue; }
+    del(f.t, (await c.q(`DELETE FROM ${f.t} WHERE ${f.col} = ANY($1)`, [acc])).rowCount);
+  }
+  del('accounts', (await c.q('DELETE FROM accounts WHERE id = ANY($1)', [acc])).rowCount);
+  // rows a mock user owns (user_id, or a key that deletes with the user) go; other columns (created_by, resolved_by ...) are emptied by Postgres
+  const toUsers = fks.filter((x) => x.p === 'users' && x.t !== 'users' && x.t !== 'accounts');
+  const own = toUsers.filter((x) => x.col === 'user_id' || x.del === 'a' || x.del === 'r' || x.del === 'c');
+  for (const f of toUsers.filter((x) => !own.includes(x))) { const n = (await c.one(`SELECT count(*)::int n FROM ${f.t} WHERE ${f.col} = ANY($1)`, [U])).n; if (n) R.nulled[`${f.t}.${f.col}`] = n; }
+  const byTable = new Map(); own.forEach((f) => byTable.set(f.t, (byTable.get(f.t) || []).concat(f.col)));
+  for (const t of deleteOrder([...byTable.keys()], fks)) {
+    const where = byTable.get(t).map((col) => `${col} = ANY($1)`).join(' OR ');
+    del(t, (await c.q(`DELETE FROM ${t} WHERE ${where}`, [U])).rowCount);
+  }
+  del('users', (await c.q('DELETE FROM users WHERE id = ANY($1)', [U])).rowCount);
+
+  // 7. tables with no foreign key that hold mock rows
+  const ids = U.map(String);
+  const userActs = '^(user|packs|affiliate|trader|points|mk\\.journey)\\.';
+  del('audit', (await c.q(`DELETE FROM audit WHERE actor_id = ANY($1) OR target = ANY($2) OR (target = ANY($3) AND action ~ $4) OR (target = ANY($5) AND action LIKE 'ticket.%')`,
+    [U, acc.concat(payoutCodes, orderCodes, tids), ids, userActs, ticketIds])).rowCount);
+  del('outbox', (await c.q('DELETE FROM outbox WHERE user_id = ANY($1) OR lower(to_email) = ANY($2)', [U, emails])).rowCount);
+  if (await exists('campaign_sends')) del('campaign_sends', (await c.q('DELETE FROM campaign_sends WHERE user_id = ANY($1) OR lower(email) = ANY($2)', [U, emails])).rowCount);
+  if (await exists('article_votes')) del('article_votes', (await c.q('DELETE FROM article_votes WHERE user_id = ANY($1)', [U])).rowCount);
+  if (await exists('newsletter')) del('newsletter', (await c.q('DELETE FROM newsletter WHERE user_id = ANY($1) OR lower(email) = ANY($2)', [U, emails])).rowCount);
+  if (await exists('email_suppressions')) del('email_suppressions', (await c.q('DELETE FROM email_suppressions WHERE lower(email) = ANY($1)', [emails])).rowCount);
+  del('tokens', (await c.q('DELETE FROM tokens WHERE lower(email) = ANY($1)', [emails])).rowCount);
+  del('tickets (guest)', (await c.q('DELETE FROM tickets WHERE user_id IS NULL AND lower(guest_email) = ANY($1)', [emails])).rowCount);
+  if (await exists('mk_events')) {
+    const ev = (await c.all('DELETE FROM mk_events WHERE user_id = ANY($1) OR order_code = ANY($2) RETURNING id', [U, orderCodes])).map((r) => r.id); del('mk_events', ev.length);
+    const tc = (await exists('mk_touches')) ? (await c.all('DELETE FROM mk_touches WHERE user_id = ANY($1) RETURNING id', [U])).map((r) => r.id) : []; del('mk_touches', tc.length);
+    if (await exists('mk_credit')) del('mk_credit', (await c.q('DELETE FROM mk_credit WHERE event_id = ANY($1) OR touch_id = ANY($2)', [ev, tc])).rowCount);
+    if (await exists('mk_outbox')) del('mk_outbox', (await c.q('DELETE FROM mk_outbox WHERE mk_event_id = ANY($1)', [ev])).rowCount);
+  }
+  // auto_sent keys name an account, payout or coupon (any prefix), or a user id (only the prefixes keyed by user)
+  const uidKeys = ['kyc', 'winback', 'reviewask', 'affstatement', 'firstbuy', 'abandon1'];
+  del('auto_sent', (await c.q("DELETE FROM auto_sent WHERE split_part(key, ':', 2) = ANY($1) OR (split_part(key, ':', 1) = ANY($2) AND split_part(key, ':', 2) = ANY($3))",
+    [acc.concat(payoutCodes, couponCodes), uidKeys, ids])).rowCount);
+
+  // 8. kv
+  const mockCodes = mockAff.map((x) => 'refclicks.' + String(x.code || '').toUpperCase()).filter((k) => k !== 'refclicks.');
+  del('kv (per-user keys, mock affiliate clicks)', (await c.q('DELETE FROM kv WHERE k = ANY($1)', [ids.flatMap((i) => ['did.' + i, 'devices.' + i, 'refowed.' + i, 'note.user.' + i]).concat(mockCodes)])).rowCount);
+  const put = async (k, v) => c.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [k, JSON.stringify(v)]);
+  const listDel = (k, n) => del(`kv ${k}`, n);
+  if (K['list.affiliates']) { const keep = affL.filter((x) => x && !x.mock && !isMockUid(x.user)); listDel('list.affiliates', affL.length - keep.length); await put('list.affiliates', keep); }
+  if (K['store.affiliate.payments']) { const keep = pays.filter((x) => x && !x.mock); listDel('store.affiliate.payments', pays.length - keep.length); await put('store.affiliate.payments', keep); }
+  if (K['certs.featured']) { const F = K['certs.featured']; const keep = F.filter((x) => !String(x).startsWith('mock:')); listDel('certs.featured', F.length - keep.length); await put('certs.featured', keep); }
+  if (Array.isArray(K['store.risk.alerts'])) {
+    let gone = 0, trimmed = 0; const keep = [];
+    for (const a of K['store.risk.alerts']) {
+      const uids = Array.isArray(a && a.uids) ? a.uids : []; const accts = Array.isArray(a && a.accts) ? a.accts : [];
+      const mu = uids.filter(isMockUid); const ma = accts.filter((x) => aset.has(x));
+      if ((uids.length && mu.length === uids.length) || (!uids.length && accts.length && ma.length === accts.length)) { gone++; continue; }
+      if (mu.length || ma.length) { trimmed++; keep.push(Object.assign({}, a, { uids: uids.filter((x) => !isMockUid(x)), accts: accts.filter((x) => !aset.has(x)) })); } else keep.push(a);
+    }
+    listDel('store.risk.alerts', gone); if (trimmed) R.nulled['store.risk.alerts (mock traders taken out of a shared alert)'] = trimmed; await put('store.risk.alerts', keep);
+  }
+  if (K['store.compliance.alerts'] && Array.isArray(K['store.compliance.alerts'].list)) {
+    const L = K['store.compliance.alerts'].list; const keep = L.filter((x) => !(x && isMockUid(x.uid))); listDel('store.compliance.alerts', L.length - keep.length);
+    await put('store.compliance.alerts', Object.assign({}, K['store.compliance.alerts'], { list: keep }));
+  }
+
+  // 9. competitions: mock ones go; real ones with mock entrants are re-ranked
+  const comps = require('./comps');
+  const W = K['store.competitions.winners'] || {}; const TR = K['store.competitions.tiers'] || {}; const DQ = K['store.competitions.dq'] || {};
+  for (const obj of [W, TR, DQ]) for (const cid of Object.keys(obj)) if (isMockComp(cid)) { delete obj[cid]; del('kv competition results (mock competitions)', 1); }
+  for (const cid of Object.keys(DQ)) if (Array.isArray(DQ[cid])) DQ[cid] = DQ[cid].filter((u) => !isMockUid(u));
+  const CL = Array.isArray(K['content.competitions']) ? K['content.competitions'] : [];
+  const CLkeep = CL.filter((x) => !(x && (x.mock || isMockComp(x.id)))); listDel('content.competitions', CL.length - CLkeep.length);
+  if (K['content.competitions']) await put('content.competitions', CLkeep);
+  const shaped = new Map((await comps.list()).map((x) => [x.id, x]));
+  if (realTouched.length) {
+    const rr = await c.q(`UPDATE comp_ranks r SET rk = x.rk, n = x.n FROM (SELECT comp, user_id, day, rank() OVER (PARTITION BY comp, day ORDER BY pnl DESC)::int rk, count(*) OVER (PARTITION BY comp, day)::int n
+      FROM comp_ranks WHERE comp = ANY($1)) x WHERE r.comp = x.comp AND r.user_id = x.user_id AND r.day = x.day AND (r.rk <> x.rk OR r.n <> x.n)`, [realTouched]);
+    if (rr.rowCount) R.nulled['comp_ranks (real entrants re-ranked)'] = rr.rowCount;
+  }
+  for (const cid of realTouched) {
+    const cc = shaped.get(cid); const B = await comps.board(cid, c);
+    const info = { id: cid, name: cc ? cc.n : '', state: cc ? (comps.isOver(cc) ? 'ended' : comps.isLive(cc) ? 'live' : 'upcoming') : 'not in the list', ranked: B.total.ranked, entrants: B.total.entrants };
+    const old = Array.isArray(W[cid]) ? W[cid] : null;
+    if (cc && old) {
+      const proposed = comps.pickWinners(cc, B); const sent = old.filter((w) => w && w.status === 'Sent');
+      if (sent.length) {
+        // results are final once a prize went out (the same rule as disqualify): real winners stay exactly as they are
+        W[cid] = old.filter((w) => !isMockUid(w && w.uid)); info.winners = 'kept (a prize was already sent)';
+        const lostToMock = old.filter((w) => isMockUid(w && w.uid));
+        flag('owner', `${cc.n} (${cid}): a prize was already sent, so its winners were not changed. ${lostToMock.length} place(s) held by mock traders were removed${lostToMock.some((w) => w.status === 'Sent') ? ' (some of those prizes were sent to mock traders)' : ''}. The standings without mock traders are in data.proposed; decide whether to award anything.`,
+          { comp: cid, sent: sent.map((w) => ({ pos: w.pos, uid: w.uid, prize: w.prize, mock: isMockUid(w.uid) })), removed: lostToMock.map((w) => ({ pos: w.pos, prize: w.prize, status: w.status })), proposed: proposed.map((w) => ({ pos: w.pos, uid: w.uid, prize: w.prize, pnl: w.pnl })) });
+      } else {
+        // nothing sent yet: the winners are taken again from the real ranking (a winner who keeps a place keeps its record)
+        W[cid] = proposed.map((p) => { const o = old.find((w) => w && w.uid === p.uid && w.pos === p.pos); return o ? Object.assign({}, o, { rank: p.rank, pnl: p.pnl, of: p.of }) : p; });
+        const fresh = W[cid].filter((p) => !old.some((w) => w && w.uid === p.uid && w.pos === p.pos));
+        info.winners = `recomputed: ${W[cid].length} place(s), ${fresh.length} new`;
+        if (fresh.length) flag('owner', `${cc.n} (${cid}): ${fresh.length} real trader(s) now hold a prize place. Nobody was told and no prize was sent; send them from Back Office › Competitions when you are ready.`, fresh.map((w) => ({ pos: w.pos, uid: w.uid, prize: w.prize, pnl: w.pnl })));
+      }
+      if (TR[cid]) TR[cid] = await comps.tierResults(cc, B, c);
+    } else if (old) W[cid] = old.filter((w) => !isMockUid(w && w.uid));
+    R.real.competitions.push(info);
+  }
+  for (const [k, v] of [['store.competitions.winners', W], ['store.competitions.tiers', TR], ['store.competitions.dq', DQ]]) if (K[k]) await put(k, v);
+
+  // 10. the record: audit entries, the report in kv, and mock.state goes
+  del('kv mock.state', (await c.q("DELETE FROM kv WHERE k IN ('mock.state','mock.state.error')")).rowCount);
+  audit('mock.wipe', dry ? 'dry-run' : 'wipe', { mock: R.mock, deleted: R.deleted, nulled: R.nulled, referrals: R.real.referrals.length, commission: R.real.commission, competitions: R.real.competitions, flags: R.flags.map((f) => f.text) });
+  await c.q('INSERT INTO audit(actor_id, action, target, meta) SELECT NULL, a, t, m FROM unnest($1::text[], $2::text[], $3::jsonb[]) AS x(a, t, m)',
+    [audits.map((a) => a[0]), audits.map((a) => a[1]), audits.map((a) => JSON.stringify(a[2]))]);
+  await put('mock.wipe.report', R);
+  return R;
+}
+
+// Delete children before the tables they point at (foreign keys with no ON DELETE). Throws on a cycle rather than guessing.
+function deleteOrder(tables, fks) {
+  const set = new Set(tables); const before = new Map(tables.map((t) => [t, new Set()]));
+  for (const f of fks) if ((f.del === 'a' || f.del === 'r') && set.has(f.t) && set.has(f.p) && f.t !== f.p) before.get(f.p).add(f.t);
+  const out = []; const done = new Set();
+  while (out.length < tables.length) {
+    const next = tables.filter((t) => !done.has(t) && [...before.get(t)].every((x) => done.has(x))).sort();
+    if (!next.length) throw new Error('mock wipe: foreign keys form a cycle between ' + tables.filter((t) => !done.has(t)).join(', '));
+    next.forEach((t) => { done.add(t); out.push(t); });
+  }
+  return out;
+}
+
+function wipeText(R) {
+  if (!R) return '[mock] wipe: no report';
+  const L = []; const pad = (s, n) => String(s).padEnd(n);
+  L.push(R.mode === 'dry-run' ? '[mock] DRY RUN: this is what the wipe would do. Nothing was changed (rolled back).' : '[mock] WIPED. Report saved in kv mock.wipe.report and the audit log (mock.wipe).');
+  L.push(`  mock: ${R.mock.traders} traders, ${R.mock.accounts} accounts, ${R.mock.orders} orders, ${R.mock.payouts} payouts, ${R.mock.affiliates} affiliates`);
+  L.push('  rows deleted:');
+  Object.entries(R.deleted).sort((a, b) => b[1] - a[1]).forEach(([k, n]) => L.push('    ' + pad(k, 48) + n));
+  if (Object.keys(R.nulled).length) { L.push('  rows changed, not deleted:'); Object.entries(R.nulled).forEach(([k, n]) => L.push('    ' + pad(k, 48) + n)); }
+  L.push(`  real users whose mock referrer was cleared: ${R.real.referrals.length}${R.real.referrals.length ? ' (' + R.real.referrals.slice(0, 20).map((r) => r.tid).join(', ') + (R.real.referrals.length > 20 ? ', ...' : '') + ')' : ''}`);
+  L.push(`  real orders with mock-affiliate commission voided (for Finance): ${R.real.commission.length}`);
+  R.real.commission.slice(0, 50).forEach((o) => L.push(`    ${pad(o.order, 16)} ${pad(o.status, 9)} total ${pad(o.total, 9)} commission ${o.amount == null ? '-' : o.amount} (code ${o.code || '-'}, affiliate ${o.affiliate})`));
+  L.push(`  real competitions re-ranked: ${R.real.competitions.length}`);
+  R.real.competitions.forEach((x) => L.push(`    ${pad(x.id, 6)} ${pad(x.state, 9)} ${x.ranked} ranked of ${x.entrants} real entrants${x.winners ? '; winners ' + x.winners : ''}`));
+  L.push(`  flags for the owner: ${R.flags.length}`);
+  R.flags.forEach((f) => L.push(`    [${f.kind}] ${f.text}`));
+  return L.join('\n');
 }
 
 // Mock accounts that the generator left at or under their floor while still active are closed the way the rules would close them
 // (a real account is closed by the rules engine the moment that happens). Safe to run again.
 async function repair() {
   const r = await db.all(`UPDATE accounts a SET phase='breached', breached_at=COALESCE(a.last_trade_at, now()), breach_reason='Max loss: balance reached the floor'
-    FROM users u WHERE u.id=a.user_id AND u.email LIKE '%@' || $1 AND a.phase='active' AND a.balance <= a.floor RETURNING a.id`, [DOMAIN]);
+    FROM users u WHERE u.id=a.user_id AND ${MOCK_WHERE} AND a.phase='active' AND a.balance <= a.floor RETURNING a.id`, [LIKE]);
   if (r.length) console.log(`[mock] closed ${r.length} mock accounts that were under their floor`);
 }
+// MOCK_DATA=seed | wipe | wipe-dry (prints what the wipe would do and changes nothing)
 async function run() {
-  const m = String(process.env.MOCK_DATA || '').trim().toLowerCase(); if (m !== 'seed' && m !== 'wipe') return;
-  try { if (m === 'seed') { await seed(); await repair(); } else await wipe(); } catch (e) { console.error('[mock] failed', e); await putKv('mock.state.error', { at: new Date().toISOString(), msg: String(e && e.message) }).catch(() => {}); }
+  const m = String(process.env.MOCK_DATA || '').trim().toLowerCase(); if (!['seed', 'wipe', 'wipe-dry'].includes(m)) return;
+  try {
+    if (m === 'seed') { await seed(); await repair(); } else await wipe({ dry: m === 'wipe-dry' });
+  } catch (e) {
+    console.error('[mock] failed', e);
+    if (m !== 'wipe-dry') await putKv('mock.state.error', { at: new Date().toISOString(), mode: m, msg: String(e && e.message) }).catch((e2) => console.error('[mock] could not record the error', e2.message));
+  }
 }
 
-module.exports = { run, seed, wipe, repair, DOMAIN };
+module.exports = { run, seed, wipe, repair, DOMAIN, LIKE, MOCK_WHERE, wipeText };

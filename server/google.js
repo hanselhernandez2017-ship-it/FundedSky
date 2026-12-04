@@ -62,6 +62,8 @@ async function callback(req, res) {
   let p; try { p = await profileFrom(req, c, String(req.query.code || '')); } catch (e) { console.error('Google sign-in:', e.message); return fail(res, 'failed'); }
   const email = clean(p.email, 200).toLowerCase();
   if (!email || p.email_verified !== true) return fail(res, 'unverified');
+  // test-data addresses (*.fundedsky.test) never sign in or sign up
+  if (require('./util').reservedEmail(email)) return fail(res, 'failed');
   res.append('Set-Cookie', cookie('fs_gst', '', 0));
 
   let u = await db.one("SELECT * FROM users WHERE settings->>'googleSub'=$1", [String(p.sub)]);
