@@ -1,0 +1,116 @@
+-- FundedSky Trade (trade.fundedsky.com): simulated perpetuals. Loaded by server/migrate.js after schema.sql.
+-- Additive and idempotent: safe on every boot. Reads and changes no existing table (users is only referenced).
+-- Money and sizes are NUMERIC (read as JS numbers by server/db.js). Every change to an account runs in one transaction that
+-- first locks its trade_accounts row (engine.js), so two orders at once can never spend the same margin.
+
+-- One row per trading account. Phase 1: kind 'practice' only (one per user, $50,000 simulated, resettable).
+-- Phase 2 hook: kind 'eval' | 'funded' with fs_account (accounts.id of the FundedSky account it trades) and rules (a snapshot of
+-- that account's drawdown, daily loss limit and so on); engine.js asks policy.js before every order and after every fill.
+CREATE TABLE IF NOT EXISTS trade_accounts (
+  id BIGSERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'practice',            -- practice | (phase 2) eval | funded
+  fs_account TEXT,                                  -- phase 2: accounts.id this trades; null for practice
+  status TEXT NOT NULL DEFAULT 'active',            -- active | liquidated | closed
+  start_balance NUMERIC NOT NULL,
+  balance NUMERIC NOT NULL,                         -- cash: start + realized P&L - fees + funding
+  lev JSONB NOT NULL DEFAULT '{}',                  -- leverage chosen per market { "BTC-PERP": 10 }
+  rules JSONB NOT NULL DEFAULT '{}',                -- phase 2: prop rules snapshot
+  epoch INTEGER NOT NULL DEFAULT 1,                 -- +1 on every reset; orders, fills and funding keep the epoch they belong to
+  resets INTEGER NOT NULL DEFAULT 0,
+  liquidated_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS trade_accounts_practice_one ON trade_accounts(user_id) WHERE kind = 'practice';
+CREATE INDEX IF NOT EXISTS trade_accounts_user ON trade_accounts(user_id);
+
+-- Orders. cid is the browser's own id for the order: the same cid twice on one account is the same order (a double click, a
+-- retried request), never a second one. type: market | limit | tp | sl. TP and SL are reduce-only triggers on the mark price;
+-- ones placed with an entry order wait (status 'waiting') until that order fills and close the whole position (sz null).
+CREATE TABLE IF NOT EXISTS trade_orders (
+  id BIGSERIAL PRIMARY KEY,
+  acct_id BIGINT NOT NULL REFERENCES trade_accounts(id) ON DELETE CASCADE,
+  epoch INTEGER NOT NULL DEFAULT 1,
+  cid TEXT NOT NULL,
+  market TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+  type TEXT NOT NULL CHECK (type IN ('market', 'limit', 'tp', 'sl')),
+  px NUMERIC,                                       -- limit price
+  trigger_px NUMERIC,                               -- tp / sl
+  trigger_dir TEXT CHECK (trigger_dir IN ('above', 'below')),
+  sz NUMERIC,                                       -- null: the whole position (tp / sl)
+  filled_sz NUMERIC NOT NULL DEFAULT 0,
+  avg_px NUMERIC,
+  lev INTEGER,
+  reduce_only BOOLEAN NOT NULL DEFAULT FALSE,
+  parent_id BIGINT REFERENCES trade_orders(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'open',              -- open | waiting | filled | cancelled | rejected
+  reason TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (acct_id, cid)
+);
+CREATE INDEX IF NOT EXISTS trade_orders_open ON trade_orders(market) WHERE status IN ('open', 'waiting');
+CREATE INDEX IF NOT EXISTS trade_orders_acct ON trade_orders(acct_id, id DESC);
+
+-- Every fill: the audit trail of executions. Rows are added, never changed (the trigger below refuses an UPDATE).
+-- book_px is the best price on our book snapshot when it filled; slip_bps how far the average was from it.
+CREATE TABLE IF NOT EXISTS trade_fills (
+  id BIGSERIAL PRIMARY KEY,
+  acct_id BIGINT NOT NULL REFERENCES trade_accounts(id) ON DELETE CASCADE,
+  epoch INTEGER NOT NULL DEFAULT 1,
+  order_id BIGINT REFERENCES trade_orders(id) ON DELETE CASCADE,  -- orders are only ever deleted with their account
+  market TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+  px NUMERIC NOT NULL,
+  sz NUMERIC NOT NULL CHECK (sz > 0),
+  fee NUMERIC NOT NULL DEFAULT 0,
+  liquidity TEXT NOT NULL DEFAULT 'taker',          -- taker | maker
+  kind TEXT NOT NULL DEFAULT 'trade',               -- trade | tp | sl | liquidation | close
+  realized NUMERIC NOT NULL DEFAULT 0,
+  mark_px NUMERIC,
+  book_px NUMERIC,
+  slip_bps NUMERIC,
+  balance_after NUMERIC,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS trade_fills_acct ON trade_fills(acct_id, id DESC);
+CREATE OR REPLACE FUNCTION trade_fills_no_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'trade_fills rows cannot be changed'; END $$;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trade_fills_ro' AND tgrelid = 'trade_fills'::regclass) THEN
+    CREATE TRIGGER trade_fills_ro BEFORE UPDATE ON trade_fills FOR EACH ROW EXECUTE FUNCTION trade_fills_no_update();
+  END IF;
+END $$;
+
+-- Open positions, net per market (sz > 0 long, < 0 short). A position that goes flat is deleted; its history is in trade_fills.
+-- Cross margin (v1): every position draws on the whole account equity; margin = |sz| x mark / lev.
+CREATE TABLE IF NOT EXISTS trade_positions (
+  acct_id BIGINT NOT NULL REFERENCES trade_accounts(id) ON DELETE CASCADE,
+  market TEXT NOT NULL,
+  sz NUMERIC NOT NULL,
+  entry_px NUMERIC NOT NULL,
+  lev INTEGER NOT NULL,
+  realized NUMERIC NOT NULL DEFAULT 0,
+  funding NUMERIC NOT NULL DEFAULT 0,
+  opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (acct_id, market)
+);
+CREATE INDEX IF NOT EXISTS trade_positions_market ON trade_positions(market);
+
+-- Hourly funding, once per account, market and hour (the unique key makes a rerun of the same hour do nothing)
+CREATE TABLE IF NOT EXISTS trade_funding (
+  id BIGSERIAL PRIMARY KEY,
+  acct_id BIGINT NOT NULL REFERENCES trade_accounts(id) ON DELETE CASCADE,
+  epoch INTEGER NOT NULL DEFAULT 1,
+  market TEXT NOT NULL,
+  hour TIMESTAMPTZ NOT NULL,
+  rate NUMERIC NOT NULL,
+  oracle_px NUMERIC NOT NULL,
+  sz NUMERIC NOT NULL,
+  amount NUMERIC NOT NULL,                          -- added to the balance (negative: paid)
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (acct_id, market, hour)
+);
+CREATE INDEX IF NOT EXISTS trade_funding_acct ON trade_funding(acct_id, id DESC);

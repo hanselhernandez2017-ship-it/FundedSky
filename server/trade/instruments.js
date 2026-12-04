@@ -1,0 +1,65 @@
+// FundedSky Trade: our own market ids and categories, built from Hyperliquid's market lists (server/trade/hl.js parseMeta).
+//
+// Ids are ours and never depend on another dex's list, so an id saved on an order always means the same market:
+//   main dex (crypto perps)       BTC  -> BTC-PERP
+//   HIP-3 dex "xyz" (trade.xyz)   xyz:NVDA -> XYZ-NVDA-PERP   (any later HIP-3 dex: <DEX>-<SYM>-PERP)
+// What traders see is the label (BTC-USD, NVDA-USD) and the name.
+//
+// Categories: everything on the main dex is Crypto. On xyz, a symbol is a Stock, Commodity or Index only when it is on the lists
+// below; anything else (FX pairs, new listings nobody has sorted yet) is left out of the screen and logged once, so a new market
+// never shows up in the wrong place. Delisted markets (isDelisted in the meta) are hidden everywhere.
+// Trending is not a list: the 12 markets with the most 24-hour volume across every category (feed.js).
+'use strict';
+
+const CATS = ['trending', 'crypto', 'stocks', 'commodities', 'indices'];
+const CAT_NAME = { trending: 'Trending', crypto: 'Crypto', stocks: 'Stocks', commodities: 'Commodities', indices: 'Indices' };
+
+// xyz symbols by category (edit here; a symbol on no list stays hidden)
+const XYZ = {
+  stocks: ['NVDA', 'TSLA', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'AMD', 'NFLX', 'COIN', 'PLTR', 'HOOD', 'INTC', 'MSTR', 'ORCL', 'BABA', 'CRCL', 'MU', 'SNDK', 'TSM', 'LLY', 'AVGO', 'UBER', 'SHOP', 'RIVN', 'IBM', 'JPM', 'WMT', 'COST', 'DIS', 'SKHX', 'SMSN', 'XOM'],
+  commodities: ['GOLD', 'SILVER', 'CL', 'BRENTOIL', 'NATGAS', 'COPPER', 'PLATINUM', 'PALLADIUM', 'URANIUM', 'ALUMINIUM'],
+  indices: ['XYZ100', 'SPX', 'US500', 'US30', 'JP225', 'KR200', 'DXY', 'VIX', 'EU50', 'UK100', 'DE40', 'HK50']
+};
+const XYZ_CAT = {}; for (const [c, L] of Object.entries(XYZ)) for (const s of L) XYZ_CAT[s] = c;
+
+// Plain names for the list (a symbol without one shows its symbol)
+const NAMES = {
+  BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana', XRP: 'XRP', DOGE: 'Dogecoin', BNB: 'BNB', ADA: 'Cardano', AVAX: 'Avalanche', LINK: 'Chainlink',
+  LTC: 'Litecoin', DOT: 'Polkadot', SUI: 'Sui', HYPE: 'Hyperliquid', TRX: 'Tron', TON: 'Toncoin', NEAR: 'Near', APT: 'Aptos', ARB: 'Arbitrum',
+  OP: 'Optimism', AAVE: 'Aave', UNI: 'Uniswap', ATOM: 'Cosmos', BCH: 'Bitcoin Cash', ETC: 'Ethereum Classic', FIL: 'Filecoin', INJ: 'Injective',
+  SEI: 'Sei', TIA: 'Celestia', WLD: 'Worldcoin', ENA: 'Ethena', PEPE: 'Pepe', KPEPE: 'Pepe (1k)', KSHIB: 'Shiba Inu (1k)', KBONK: 'Bonk (1k)', WIF: 'dogwifhat', TAO: 'Bittensor', RENDER: 'Render',
+  NVDA: 'Nvidia', TSLA: 'Tesla', AAPL: 'Apple', MSFT: 'Microsoft', GOOGL: 'Alphabet', AMZN: 'Amazon', META: 'Meta', AMD: 'AMD', NFLX: 'Netflix',
+  COIN: 'Coinbase', PLTR: 'Palantir', HOOD: 'Robinhood', INTC: 'Intel', MSTR: 'Strategy', ORCL: 'Oracle', BABA: 'Alibaba', CRCL: 'Circle',
+  MU: 'Micron', SNDK: 'Sandisk', TSM: 'TSMC', LLY: 'Eli Lilly', AVGO: 'Broadcom', UBER: 'Uber', SHOP: 'Shopify', RIVN: 'Rivian', IBM: 'IBM',
+  JPM: 'JPMorgan', WMT: 'Walmart', COST: 'Costco', DIS: 'Disney', SKHX: 'SK Hynix', SMSN: 'Samsung', XOM: 'Exxon Mobil',
+  GOLD: 'Gold', SILVER: 'Silver', CL: 'WTI Crude Oil', BRENTOIL: 'Brent Crude Oil', NATGAS: 'Natural Gas', COPPER: 'Copper', PLATINUM: 'Platinum',
+  PALLADIUM: 'Palladium', URANIUM: 'Uranium', ALUMINIUM: 'Aluminium',
+  XYZ100: 'US Tech 100', SPX: 'S&P 500', US500: 'US 500', US30: 'US 30', JP225: 'Japan 225', KR200: 'Korea 200', DXY: 'US Dollar Index', VIX: 'Volatility Index',
+  EU50: 'Euro 50', UK100: 'UK 100', DE40: 'Germany 40', HK50: 'Hong Kong 50'
+};
+
+const ID_RE = /^[A-Z0-9]{1,20}(-[A-Z0-9]{1,20}){1,2}$/;
+const symOf = (coin) => String(coin).split(':').pop();
+const idOf = (dex, coin) => (dex ? dex.toUpperCase() + '-' : '') + symOf(coin).toUpperCase() + '-PERP';
+const catOf = (dex, coin) => (dex ? XYZ_CAT[symOf(coin).toUpperCase()] || null : 'crypto');
+
+// Hyperliquid prices: at most 5 significant figures and at most (6 - szDecimals) decimals (perps); whole numbers are always valid
+const pxDecimals = (px, szDec) => { const p = Math.abs(+px); if (!(p > 0)) return Math.max(0, 6 - szDec); const intDigits = Math.floor(Math.log10(p)) + 1; return Math.max(0, Math.min(6 - szDec, 5 - intDigits)); };
+const roundPx = (px, szDec) => { const d = pxDecimals(px, szDec); const f = 10 ** d; return Math.round(px * f) / f; };
+const roundSz = (sz, szDec) => { const f = 10 ** szDec; return Math.floor(sz * f + 1e-9) / f; };
+
+// Builds instruments from the parsed metas of each dex: [{ dex, assets: parseMeta(...) }]. levCap is our own leverage ceiling.
+const warned = new Set();
+function build(metas, levCap = 20) {
+  const out = [];
+  for (const { dex, assets } of metas) for (const a of assets || []) {
+    if (!a || !a.coin || a.delisted) continue;
+    const cat = catOf(dex, a.coin);
+    if (!cat) { const k = dex ? a.coin : 'main:' + a.coin; if (!warned.has(k)) { warned.add(k); console.log('[trade] market not on a category list, hidden: ' + k); } continue; }
+    const sym = symOf(a.coin); const id = idOf(dex, a.coin); if (!ID_RE.test(id)) continue;
+    out.push({ id, coin: a.coin, dex: dex || '', sym, label: sym + '-USD', name: NAMES[sym.toUpperCase()] || sym, cat, szDec: a.szDec, hlMaxLev: a.maxLev, maxLev: Math.max(1, Math.min(a.maxLev || 1, levCap)), onlyIsolated: !!a.onlyIsolated });
+  }
+  return out;
+}
+
+module.exports = { CATS, CAT_NAME, XYZ, NAMES, ID_RE, idOf, catOf, symOf, pxDecimals, roundPx, roundSz, build };

@@ -1,0 +1,11 @@
+{"channel":"subscriptionResponse","data":{"method":"subscribe","subscription":{"type":"allMids"}}}
+{"channel":"allMids","data":{"mids":{"BTC":"92461.5","ETH":"3125.85","SOL":"141.21"}}}
+{"channel":"allMids","data":{"dex":"xyz","mids":{"xyz:NVDA":"181.4","xyz:GOLD":"4213.0"}}}
+{"channel":"l2Book","data":{"coin":"ETH","time":1796419621000,"levels":[[{"px":"3125.8","sz":"10.5","n":4},{"px":"3125.6","sz":"3.0","n":2}],[{"px":"3125.9","sz":"7.25","n":3},{"px":"3126.1","sz":"12.0","n":6}]]}}
+{"channel":"trades","data":[{"coin":"ETH","side":"B","px":"3125.9","sz":"1.2","hash":"0xaa","time":1796419621100,"tid":1001,"users":["0x1","0x2"]},{"coin":"ETH","side":"A","px":"3125.8","sz":"0.4","hash":"0xab","time":1796419621150,"tid":1002,"users":["0x3","0x4"]}]}
+{"channel":"candle","data":{"t":1796419620000,"T":1796419679999,"s":"ETH","i":"1m","o":"3125.1","c":"3125.85","h":"3126.2","l":"3124.9","v":"812.4","n":311}}
+{"channel":"activeAssetCtx","data":{"coin":"SOL","ctx":{"funding":"-0.0000031","openInterest":"3100000.12","prevDayPx":"138.12","dayNtlVlm":"532000000.0","premium":"-0.0001","oraclePx":"141.21","markPx":"141.22","midPx":"141.215","impactPxs":["141.2","141.23"],"dayBaseVlm":"3770000.0"}}}
+{"channel":"pong"}
+{"channel":"error","data":"Invalid subscription {\"type\":\"l2Book\",\"coin\":\"NOPE\"}"}
+{"channel":"l2Book","data":{"coin":"ETH","levels":[[]]}}
+this is not json

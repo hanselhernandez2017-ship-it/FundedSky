@@ -1,0 +1,55 @@
+# Area: FundedSky Trade (trade.fundedsky.com)
+
+Our own web trading screen for simulated perpetuals. Phase 1: a free $50,000 Practice account for any signed-in user; signed out,
+the screen is read only. Prices are Hyperliquid's public market data; every fill is simulated on our server.
+**Who works here:** the engine, schema, routing and anything touching money-like numbers is senior-dev work with reviewer sign-off.
+
+## Files
+| What | Where |
+|---|---|
+| Market ids and categories (main dex = Crypto; xyz dex by symbol lists; delisted and unlisted hidden), price/size rounding | `server/trade/instruments.js` |
+| Hyperliquid message parsing and the live transport (REST + one websocket, Node's built-in WebSocket) | `server/trade/hl.js` |
+| Synthetic Hyperliquid for local dev and tests (same message formats, seeded random walks) | `server/trade/replay.js` |
+| Price service: markets, mids, books, prints, candles, bad-tick guard, stale halt, demand subscriptions | `server/trade/feed.js` |
+| Execution engine: orders, fills, margin, P&L, fees, funding, liquidation, row locks | `server/trade/engine.js` |
+| Account rules (phase-2 hook for prop accounts) | `server/trade/policy.js` |
+| HTTP API and the live stream (server-sent events) | `server/trade/api.js` (mounted in `server/index.js`) |
+| Tables `trade_accounts`, `trade_orders`, `trade_fills`, `trade_positions`, `trade_funding` | `server/trade/schema.sql` (loaded by `server/migrate.js`) |
+| The page | `web/trade/trade.js`, `web/trade/trade.css`; built to `web/dist/trade.html` by `scripts/build-web.js` |
+| Chart library (TradingView Lightweight Charts 5.3.0, Apache-2.0, vendored unchanged) | `web/vendor/lightweight-charts/` → `/static/lwc.js`, `/static/lwc-LICENSE.txt` |
+| Tests and Hyperliquid fixtures | `tools/qa/trade_engine.test.js`, `tools/qa/fixtures/hl/` |
+
+## How it fits
+- **Host:** `trade.<base>` is the internal path `/trade` (`server/hosts.js`); `/<MARKET-ID>` opens a market (`/trade/BTC-PERP` inside).
+  `/login` and the other account pages go to `app.`; `/trade` on any other host redirects to `trade.`. The page sends its own CSP
+  (`index.js TRADE_CSP`: `connect-src 'self'`), `X-Frame-Options: DENY`, and is `noindex`; robots.txt on `trade.` disallows everything.
+- **Prices:** browsers never call Hyperliquid. `TRADE_FEED=hyperliquid|replay` (production defaults to hyperliquid, everything else
+  to replay; this sandbox cannot reach api.hyperliquid.xyz). `HL_API_URL`/`HL_WS_URL` point at a 127.0.0.1 stand-in outside
+  production only.
+- **Switch:** production starts the feed and engine only with `TRADE_ON=1` (or `TRADE_FEED` set on purpose); `TRADE_OFF=1` always
+  stops them. While off, `trade.` shows a Coming Soon page (`web/dist/trade-soon.html`) and `/api/trade/*` answers 503.
+- **Hyperliquid weight budget** (`hl.js Budget`, `HL_WEIGHT_PER_MIN`, default 900 of their ~1200 per minute per IP): market list and
+  mids may use all of it, l2Book 85%, candles and recent trades 60%; over budget answers 503 at once. Candles are one cached
+  500-bar series per market and interval (kept current by the candle subscription); 24h stats and recent trades come from
+  memory and are fetched only for watched markets; the public book endpoint is memory-only.
+- **Streams:** at most 500 at once (8 per address); the market-list mids are built once a second and shared.
+- **Guard:** `TRADE_JUMP_PCT` (0.08), `TRADE_CONFIRM_N` (3 prints over 2 s accept a real gap), `TRADE_STALE_MS` (20000: halt).
+  Halted markets refuse orders, do not fill or trigger, and postpone liquidation.
+- **Engine settings:** kv `trade.cfg` (`startBalance`, `takerBps`, `makerBps`, `maxSlipPct`, `minNotional`, `maxOpenOrders`,
+  `defaultLev`, `maxPositionNotional`); `TRADE_LEV_CAP` (20) caps Hyperliquid's per-market maximum leverage.
+- **Mark:** Hyperliquid's mark while under 5 s old, else the last good mid (liquidation and TP/SL).
+- **Margin:** cross margin (v1). Initial = notional / leverage; maintenance = notional / (2 × Hyperliquid max leverage).
+- **Audit:** `trade.account.open`, `trade.account.reset`, `trade.liquidated` in `audit`; every fill in `trade_fills` (UPDATE refused by trigger).
+- **Idempotency:** each order carries the browser's `cid`; the same cid on one account returns the first order.
+
+## Phase 2 (not built): prop accounts
+- `trade_accounts.kind` `eval`/`funded`, `fs_account` = `accounts.id`, `rules` = snapshot from `server/rules.js`.
+- `policy.forAccount(acct)`: `preOrder` (size caps, locks), `afterFill` / `onEquity` (drawdown, daily loss limit → `{ breach }`,
+  which closes everything through `engine.liquidate(acctId, reason)`), all inside the engine's locked transaction.
+- An account picker in the top bar (`#acct-slot`), and results handed to `rules.js` / `core.js` so the dashboard, emails and
+  payouts see them. Checkout and plans stay on `checkout.`; the ticket's Get an Account already links there.
+
+## How to check
+- Lane: `http://trade.fundedsky.localhost:<port>/` signed out and with a trader cookie; both themes (`fs_theme`), 1440 and 390.
+- `DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test tools/qa/trade_engine.test.js`.
+- The crawler starts on `trade.` for guests and traders.

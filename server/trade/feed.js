@@ -1,0 +1,255 @@
+// FundedSky Trade price service: the single source of truth for every price a fill, a trigger, a funding payment or a
+// liquidation uses. Browsers get prices from here only (server/trade/api.js streams them); they never call Hyperliquid.
+//
+//   transport   TRADE_FEED=hyperliquid (hl.live(): one websocket + REST) or replay (replay.create(): synthetic, same formats).
+//               Default: hyperliquid in production, replay everywhere else (this sandbox cannot reach api.hyperliquid.xyz).
+//   markets     metaAndAssetCtxs for the main dex and "xyz" every 15 s -> instruments.build (our ids and categories; delisted
+//               and unlisted ones hidden), plus mark, oracle, funding, previous day price and 24h volume for every market.
+//   live        websocket allMids (main and xyz) always; l2Book, trades, activeAssetCtx and candle only while someone needs them
+//               (a browser watching, an open order or position: watch()/unwatch(), with a 30 s linger before unsubscribing).
+//               While the socket is down, allMids is polled over REST every 2 s; the socket reconnects with backoff.
+//   guard       every mid, mark, book and trade print is checked against the last good mid (Guard below). A jump of more than
+//               TRADE_JUMP_PCT (8%) is ignored, unless TRADE_CONFIRM_N (3) prints agree on the new level over at least 2 s.
+//               A market with no good mid for TRADE_STALE_MS (20 s) is halted: no orders, no fills, no triggers, no liquidation
+//               until a good price arrives again. 'halt' and 'resume' events say so.
+// Events: tick(id) after a good mid; book(id); trades(id, list); ctx(id); candle(id, iv, bar); halt(id); resume(id); markets().
+'use strict';
+
+const EventEmitter = require('events');
+const HL = require('./hl');
+const INS = require('./instruments');
+
+const envNum = (k, d) => { const v = parseFloat(process.env[k]); return Number.isFinite(v) && v > 0 ? v : d; };
+
+// ---------- bad-tick guard ----------
+class Guard {
+  constructor(o = {}) { this.jump = o.jumpPct || 0.08; this.confirmN = o.confirmN || 3; this.confirmMs = o.confirmMs == null ? 2000 : o.confirmMs; this.staleMs = o.staleMs || 20000; this.S = new Map(); this.rejected = 0; }
+  // -> { ok, reason } ; a good price becomes the new reference
+  check(key, px, t = Date.now()) {
+    if (!(px > 0) || !Number.isFinite(px)) { this.rejected++; return { ok: false, reason: 'not a price' }; }
+    const s = this.S.get(key);
+    if (!s) { this.S.set(key, { last: px, at: t, pend: null }); return { ok: true }; }
+    const dev = Math.abs(px / s.last - 1);
+    if (dev <= this.jump) { s.last = px; s.at = t; s.pend = null; return { ok: true }; }
+    // a big move: only accepted once several prints agree on the new level for long enough (a real gap, not one bad tick)
+    if (s.pend && Math.abs(px / s.pend.px - 1) <= this.jump / 4) {
+      s.pend.n++; s.pend.px = px;
+      if (s.pend.n >= this.confirmN && t - s.pend.first >= this.confirmMs) { s.last = px; s.at = t; s.pend = null; return { ok: true, reason: 'confirmed gap' }; }
+    } else s.pend = { px, n: 1, first: t };
+    this.rejected++; return { ok: false, reason: 'jump ' + (dev * 100).toFixed(1) + '%' };
+  }
+  // within the allowed move of the last good price (books and prints are compared, never become the reference)
+  near(key, px) { const s = this.S.get(key); return !!s && px > 0 && Math.abs(px / s.last - 1) <= this.jump; }
+  last(key) { const s = this.S.get(key); return s ? s.last : null; }
+  // the time of the last good price, refreshed when the same price arrives again
+  seen(key, t = Date.now()) { const s = this.S.get(key); if (s) s.at = t; }
+  stale(key, t = Date.now()) { const s = this.S.get(key); return !s || t - s.at > this.staleMs; }
+}
+
+class Feed extends EventEmitter {
+  constructor(o = {}) {
+    super(); this.setMaxListeners(0);
+    this.t = o.transport; this.dexes = o.dexes || ['', 'xyz']; this.levCap = o.levCap || envNum('TRADE_LEV_CAP', 20);
+    this.guard = o.guard || new Guard({ jumpPct: envNum('TRADE_JUMP_PCT', 0.08), confirmN: envNum('TRADE_CONFIRM_N', 3), staleMs: envNum('TRADE_STALE_MS', 20000) });
+    this.inst = new Map(); this.byCoin = new Map(); this.q = new Map(); this.books = new Map(); this.prints = new Map();
+    this.subs = new Map(); this.sock = null; this.timers = []; this.backoff = 1000; this.lastMsg = 0; this.started = false; this.cache = new Map();
+    this.stats = { msgs: 0, rejected: 0, reconnects: 0, restMids: 0 }; this.bars = new Map(); this.markMaxAge = o.markMaxAge || 5000;
+  }
+  get name() { return this.t.name; }
+
+  async start() {
+    if (this.started) return; this.started = true;
+    await this.loadMarkets().catch((e) => this.warn('markets', 'market list: ' + e.message));
+    this.connect();
+    const every = (ms, fn) => { const h = setInterval(() => { Promise.resolve().then(fn).catch((e) => this.warn('feed:' + (fn.name || ms), e.message)); }, ms); if (h.unref) h.unref(); this.timers.push(h); };
+    every(15000, () => this.loadMarkets());
+    every(1000, () => this.checkStale());
+    every(20000, () => { if (this.sock && this.sock.open) this.sock.send(JSON.stringify({ method: 'ping' })); });
+    every(2000, () => (!this.sock || !this.sock.open || Date.now() - this.lastMsg > 10000 ? this.restMids() : null));
+    every(10000, () => { if (this.sock && this.sock.open && Date.now() - this.lastMsg > 45000) { console.log('[trade] websocket silent for 45 s, reconnecting'); this.sock.close(); } });
+  }
+  // one log line per kind of problem per minute (an unreachable Hyperliquid would otherwise log every 2 seconds)
+  warn(key, msg) { const now = Date.now(); this.warned = this.warned || new Map(); const w = this.warned.get(key) || { at: 0, n: 0 };
+    if (now - w.at >= 60000) { console.error(`[trade] ${msg}${w.n ? ` (and ${w.n} more like it in the last minute)` : ''}`); this.warned.set(key, { at: now, n: 0 }); } else { w.n++; this.warned.set(key, w); } }
+  stop() { this.started = false; for (const h of this.timers) clearInterval(h); this.timers = []; if (this.sock) { const s = this.sock; this.sock = null; s.close(); } }
+
+  // ---------- markets ----------
+  async loadMarkets() {
+    const metas = [];
+    for (const dex of this.dexes) { const j = await this.t.info(dex ? { type: 'metaAndAssetCtxs', dex } : { type: 'metaAndAssetCtxs' }); metas.push({ dex, assets: HL.parseMeta(j) }); }
+    const list = INS.build(metas, this.levCap); const seen = new Set(); const now = Date.now();
+    const ctxByCoin = new Map(); for (const m of metas) for (const a of m.assets) ctxByCoin.set(a.coin, a.ctx);
+    for (const ins of list) {
+      seen.add(ins.id); this.inst.set(ins.id, ins); this.byCoin.set(ins.coin, ins.id);
+      const q = this.q.get(ins.id) || { id: ins.id, mid: null, midAt: 0, mark: null, markAt: 0, halted: false, bid: null, ask: null };
+      const c = ctxByCoin.get(ins.coin) || {};
+      if (q.mid == null && (c.mid || c.mark)) { const p = c.mid || c.mark; if (this.guard.check(ins.id, p, now).ok) { q.mid = p; q.midAt = now; } }
+      if (c.mark && (q.mid == null || this.guard.near(ins.id, c.mark))) { q.mark = c.mark; q.markAt = now; }
+      if (c.oracle) q.oracle = c.oracle; if (c.funding != null) q.funding = c.funding; if (c.prevDayPx) q.prevDayPx = c.prevDayPx; if (c.dayNtlVlm != null) q.dayNtlVlm = c.dayNtlVlm; if (c.oi != null) q.oi = c.oi;
+      this.q.set(ins.id, q);
+    }
+    // a market that left the list (delisted, or taken off a category list) is halted and hidden
+    for (const id of [...this.inst.keys()]) if (!seen.has(id)) { const q = this.q.get(id); if (q && !q.halted) { q.halted = true; q.haltWhy = 'delisted'; this.emit('halt', id); } this.inst.delete(id); }
+    this.marketsAt = now; this.emit('markets');
+  }
+  list() { return [...this.inst.values()]; }
+  instrument(id) { return this.inst.get(id) || null; }
+  trending(n = 12) { return this.list().map((i) => [i.id, (this.q.get(i.id) || {}).dayNtlVlm || 0]).sort((a, b) => b[1] - a[1]).slice(0, n).map((x) => x[0]); }
+
+  // ---------- socket ----------
+  connect() {
+    if (!this.started) return;
+    try {
+      this.sock = this.t.socket({
+        onOpen: () => { this.backoff = 1000; this.lastMsg = Date.now(); for (const dex of this.dexes) this.sock.send(HL.subMsg(dex ? { type: 'allMids', dex } : { type: 'allMids' })); for (const s of this.subs.values()) if (s.n > 0 || s.linger) this.sock.send(HL.subMsg(s.sub)); },
+        onMessage: (raw) => this.onMessage(raw),
+        onClose: (why) => { if (!this.started) return; this.stats.reconnects++; const wait = this.backoff; this.backoff = Math.min(30000, this.backoff * 2); console.log(`[trade] ${this.t.name} socket ${why}; reconnecting in ${wait / 1000}s`); const h = setTimeout(() => this.connect(), wait); if (h.unref) h.unref(); }
+      });
+    } catch (e) { console.error('[trade] socket', e.message); const h = setTimeout(() => this.connect(), this.backoff); if (h.unref) h.unref(); this.backoff = Math.min(30000, this.backoff * 2); }
+  }
+  onMessage(raw) {
+    this.lastMsg = Date.now(); this.stats.msgs++;
+    const m = HL.parseMessage(raw); const now = Date.now();
+    if (m.kind === 'mids') return this.takeMids(m.mids, now);
+    if (m.kind === 'book') return this.takeBook(m.book, now);
+    if (m.kind === 'trades') { const by = new Map(); for (const x of m.trades) { const id = this.byCoin.get(x.coin); if (!id || !this.guard.near(id, x.px)) continue; if (!by.has(id)) by.set(id, []); by.get(id).push(x); }
+      for (const [id, L] of by) { const P = this.prints.get(id) || []; P.push(...L); if (P.length > 60) P.splice(0, P.length - 60); this.prints.set(id, P); this.emit('trades', id, L); } return; }
+    if (m.kind === 'ctx') return this.takeCtx(m.coin, m.ctx, now);
+    if (m.kind === 'candle') { const id = this.byCoin.get(m.candle.coin); if (id && this.guard.near(id, m.candle.c)) { this.liveBar(id, m.candle); this.emit('candle', id, m.candle.iv, m.candle); } return; }
+    if (m.kind === 'error') console.log('[trade] feed error message: ' + m.msg);
+  }
+  takeMids(mids, now = Date.now()) {
+    for (const [coin, px] of Object.entries(mids)) {
+      const id = this.byCoin.get(coin); if (!id) continue; const q = this.q.get(id); if (!q) continue;
+      if (px === q.mid) { this.guard.seen(id, now); q.midAt = now; this.resume(id, q); continue; }
+      const g = this.guard.check(id, px, now);
+      if (!g.ok) { this.stats.rejected++; continue; }
+      if (g.reason) console.log(`[trade] ${id}: price gap accepted after confirmation (${q.mid} -> ${px})`);
+      q.mid = px; q.midAt = now; this.resume(id, q); this.emit('tick', id);
+    }
+  }
+  takeBook(b, now = Date.now()) {
+    const id = this.byCoin.get(b.coin); if (!id || !b.bids.length || !b.asks.length) return;
+    const bb = b.bids[0][0], ba = b.asks[0][0];
+    if (bb >= ba || !this.guard.near(id, (bb + ba) / 2)) { this.stats.rejected++; return; }
+    this.books.set(id, { bids: b.bids, asks: b.asks, t: now }); const q = this.q.get(id); if (q) { q.bid = bb; q.ask = ba; q.bookAt = now; }
+    this.emit('book', id);
+  }
+  takeCtx(coin, c, now = Date.now()) {
+    const id = this.byCoin.get(coin); if (!id || !c) return; const q = this.q.get(id); if (!q) return;
+    if (c.mark && this.guard.near(id, c.mark)) { q.mark = c.mark; q.markAt = now; } else if (c.mark) this.stats.rejected++;
+    if (c.oracle && this.guard.near(id, c.oracle)) q.oracle = c.oracle; if (c.funding != null) q.funding = c.funding;
+    if (c.prevDayPx) q.prevDayPx = c.prevDayPx; if (c.dayNtlVlm != null) q.dayNtlVlm = c.dayNtlVlm; if (c.oi != null) q.oi = c.oi;
+    this.emit('ctx', id);
+  }
+  resume(id, q) { if (q.halted && q.haltWhy !== 'delisted') { q.halted = false; q.haltWhy = ''; console.log(`[trade] ${id}: prices fresh again, trading resumed`); this.emit('resume', id); } }
+  checkStale(now = Date.now()) {
+    for (const [id, q] of this.q) { if (q.halted || !this.inst.has(id)) continue; if (this.guard.stale(id, now)) { q.halted = true; q.haltWhy = 'stale'; console.log(`[trade] ${id}: no good price for ${Math.round(this.guard.staleMs / 1000)} s, trading halted`); this.emit('halt', id); } }
+  }
+  // REST fallback while the socket is down: never two at once, and failures logged at most once a minute
+  async restMids() {
+    if (this.restBusy) return; this.restBusy = true; this.stats.restMids++;
+    try { for (const dex of this.dexes) { const j = await this.t.info(dex ? { type: 'allMids', dex } : { type: 'allMids' }); this.takeMids(HL.parseMids(j)); } }
+    catch (e) { this.warn('restMids', 'prices over REST: ' + e.message); }
+    finally { this.restBusy = false; }
+  }
+
+  // ---------- demand-driven subscriptions ----------
+  subKey(sub) { return JSON.stringify(sub); }
+  watch(id, kind, iv) {
+    const ins = this.inst.get(id); if (!ins) return false;
+    const sub = kind === 'candle' ? { type: 'candle', coin: ins.coin, interval: iv } : { type: kind === 'book' ? 'l2Book' : kind === 'ctx' ? 'activeAssetCtx' : 'trades', coin: ins.coin };
+    const k = this.subKey(sub); const s = this.subs.get(k) || { sub, n: 0, linger: null };
+    if (s.linger) { clearTimeout(s.linger); s.linger = null; } else if (!s.n && this.sock && this.sock.open) this.sock.send(HL.subMsg(sub));
+    s.n++; this.subs.set(k, s); return true;
+  }
+  unwatch(id, kind, iv) {
+    const ins = this.inst.get(id); if (!ins) return;
+    const sub = kind === 'candle' ? { type: 'candle', coin: ins.coin, interval: iv } : { type: kind === 'book' ? 'l2Book' : kind === 'ctx' ? 'activeAssetCtx' : 'trades', coin: ins.coin };
+    const k = this.subKey(sub); const s = this.subs.get(k); if (!s || !s.n) return; s.n--;
+    if (!s.n) { s.linger = setTimeout(() => { s.linger = null; if (!s.n) { this.subs.delete(k); if (this.sock && this.sock.open) this.sock.send(HL.subMsg(sub, false)); } }, 30000); if (s.linger.unref) s.linger.unref(); }
+  }
+
+  // someone (a browser, an open order or a position) is subscribed to this market right now
+  watched(id) { const ins = this.inst.get(id); if (!ins) return false; for (const s of this.subs.values()) if (s.sub.coin === ins.coin && (s.n > 0 || s.linger)) return true; return false; }
+
+  // ---------- reads ----------
+  // mark: Hyperliquid's mark while it is fresh (5 s), else the last good mid, so liquidation and TP/SL never act on an old mark
+  quote(id) {
+    const q = this.q.get(id); if (!q) return null; const now = Date.now(); const b = this.books.get(id); const fresh = b && now - b.t < 5000;
+    const mark = q.mark && now - q.markAt <= this.markMaxAge ? q.mark : q.mid;
+    return { id, mid: q.mid, mark: mark || q.mid, oracle: q.oracle || q.mark || q.mid, funding: q.funding || 0, prevDayPx: q.prevDayPx || null, dayNtlVlm: q.dayNtlVlm || 0, oi: q.oi || 0,
+      bid: fresh ? b.bids[0][0] : q.mid, ask: fresh ? b.asks[0][0] : q.mid, halted: !!q.halted || q.mid == null, haltWhy: q.mid == null ? 'no price' : q.haltWhy || '', midAt: q.midAt };
+  }
+  // a book no older than maxAge ms: the live one, else one REST read (also checked by the guard); null when none can be had
+  async bookFor(id, maxAge = 3000) {
+    const b = this.books.get(id); if (b && Date.now() - b.t <= maxAge) return b;
+    const ins = this.inst.get(id); if (!ins) return null;
+    try { const j = HL.parseBook(await this.t.info({ type: 'l2Book', coin: ins.coin })); if (j) this.takeBook(j); } catch (e) { console.error('[trade] l2Book', id, e.message); }
+    const b2 = this.books.get(id); return b2 && Date.now() - b2.t <= maxAge ? b2 : null;
+  }
+  book(id) { return this.books.get(id) || null; }
+  // recent prints: from memory (the trades subscription); one REST read, cached 30 s, only for a market someone is watching
+  async recentTrades(id) {
+    const P = this.prints.get(id) || []; if (P.length >= 20 || !this.watched(id)) return P.slice(-50);
+    const ins = this.inst.get(id); if (!ins) return [];
+    const R = await this.cached('rt:' + id, 30000, async () => HL.parseTrades(await this.t.info({ type: 'recentTrades', coin: ins.coin })).filter((x) => this.guard.near(id, x.px)).slice(-50)).catch(() => []);
+    return R.concat(P).sort((a, b) => a.t - b.t).slice(-50);
+  }
+  // Candles: always the last BARS bars per market and interval (one cache entry each; callers slice what they need). The newest
+  // bar is kept current by the candle subscription (liveBar), so a watched chart is refetched only when its cache is old and has
+  // had no live bar for 15 s. Fetches are low priority in the weight budget (hl.js Budget).
+  async candles(id, iv, n = Feed.BARS) {
+    const ins = this.inst.get(id); if (!ins || !HL.IV_MS[iv]) return [];
+    const k = id + '|' + iv; const c = this.bars.get(k); const now = Date.now(); const ttl = iv === '1m' ? 20000 : iv === '5m' ? 60000 : 120000;
+    if (c && c.bars && (now - c.at < ttl || now - c.live < 15000)) return c.bars.slice(-n);
+    if (c && c.p) return (await c.p).slice(-n);
+    const ms = HL.IV_MS[iv]; const req = { coin: ins.coin, interval: iv, startTime: now - ms * Feed.BARS, endTime: now };
+    const e = c || {}; e.p = this.t.info({ type: 'candleSnapshot', req }).then((j) => (j || []).map(HL.parseCandle).filter(Boolean)); this.bars.set(k, e);
+    try { const bars = await e.p; Object.assign(e, { bars, at: Date.now(), live: e.live || 0 }); if (this.bars.size > 3000) this.bars.clear(); return bars.slice(-n); }
+    catch (err) { if (e.bars) return e.bars.slice(-n); this.bars.delete(k); throw err; } finally { e.p = null; }
+  }
+  liveBar(id, b) {
+    const e = this.bars.get(id + '|' + b.iv); if (!e || !e.bars || !e.bars.length) return; const L = e.bars; const last = L[L.length - 1];
+    if (b.t === last.t) L[L.length - 1] = b; else if (b.t > last.t) { L.push(b); if (L.length > Feed.BARS) L.shift(); } e.live = Date.now();
+  }
+  // 24-hour high and low: from the cached hourly bars and the live mid; fetched only for a market someone is watching
+  async stats24(id) {
+    const q = this.q.get(id) || {}; const e = this.bars.get(id + '|1h'); let L = e && e.bars ? e.bars : null;
+    if (!L && this.watched(id)) L = await this.candles(id, '1h').catch(() => null);
+    const lst = (L || []).filter((x) => x.t > Date.now() - 24 * 3600e3 - 3600e3).slice(-24);
+    if (!lst.length) return { high: null, low: null };
+    return { high: Math.max(...lst.map((x) => x.h), q.mid || 0), low: Math.min(...lst.map((x) => x.l), q.mid || Infinity) };
+  }
+  async cached(k, ms, fn) {
+    const c = this.cache.get(k); if (c && Date.now() - c.at < ms) return c.p;
+    const p = fn(); this.cache.set(k, { at: Date.now(), p }); if (this.cache.size > 2000) this.cache.clear();
+    try { return await p; } catch (e) { this.cache.delete(k); throw e; }
+  }
+}
+
+// The process-wide feed (lazy). TRADE_FEED picks the transport; production defaults to Hyperliquid.
+let FEED = null;
+function mode() {
+  const v = String(process.env.TRADE_FEED || '').toLowerCase(); const prod = process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
+  // Made-up prices are never served on the live site: replay is for local copies only.
+  if (prod) return 'hyperliquid';
+  if (v === 'hyperliquid' || v === 'replay') return v; return 'replay';
+}
+function get() {
+  if (FEED) return FEED;
+  const m = mode(); const transport = m === 'hyperliquid' ? HL.live() : require('./replay').create();
+  FEED = new Feed({ transport }); console.log('[trade] price feed: ' + m); return FEED;
+}
+const set = (f) => { FEED = f; };
+
+Feed.BARS = 500;
+// Production starts the feed and engine only when asked: TRADE_ON=1, or TRADE_FEED set on purpose. TRADE_OFF=1 always wins.
+// Outside production they run unless TRADE_OFF=1. While off, trade.<base> shows a Coming Soon page and /api/trade answers 503.
+function enabled() {
+  if (process.env.TRADE_OFF === '1') return false;
+  const prod = process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
+  return !prod || process.env.TRADE_ON === '1' || String(process.env.TRADE_FEED || '').trim().toLowerCase() === 'hyperliquid';
+}
+
+module.exports = { Guard, Feed, get, set, mode, enabled };

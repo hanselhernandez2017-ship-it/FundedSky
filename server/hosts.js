@@ -3,18 +3,19 @@
 //   app.fundedsky.com        trader dashboard at clean paths (/journal, /payouts), plus log in, sign up and password pages
 //   checkout.fundedsky.com   checkout at clean paths (/, /payment, /confirmed, /credits)
 //   admin.fundedsky.com      back office at clean paths (/users, /payouts)
+//   trade.fundedsky.com      FundedSky Trade, the web trading platform (/ and /<MARKET-ID>; server/trade, web/trade), path /trade inside
 // Inside the app every page keeps its old path (/app/journal, /checkout/payment, /admin/users): a request on a subdomain is
 // rewritten to that path before the routes see it, and a page asked for on the wrong host (an old link, an email, a Stripe
 // return) is redirected to the right one. /api and /static answer on every host, so webhooks and fetches never move.
 // Cookies the server sets are shared by every subdomain (Domain=.fundedsky.com), so a sign-in on one is a sign-in on all.
 const BASE = () => String(process.env.BASE_DOMAIN || '').trim().toLowerCase().replace(/^\.+|\/.*$/g, '');
-const SUBS = { app: 'app', checkout: 'checkout', admin: 'admin' };
+const SUBS = { app: 'app', checkout: 'checkout', admin: 'admin', trade: 'trade' };
 // pages that live on app.<base> under their own path (sign-in and account pages)
 const AUTH = new Set(['/login', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/finish-signup', '/logout', '/reset']);
 const PASS = /^\/(api|static)(\/|$)|^\/favicon\.ico$|^\/robots\.txt$|^\/sitemap\.xml$/;
 
 function hostOf(req) { return String(req.headers.host || '').toLowerCase().split(':')[0].replace(/\.+$/, ''); }
-// which part of the site a host is: 'root', 'app', 'checkout', 'admin', 'www', or null for any other host (Railway's own address)
+// which part of the site a host is: 'root', 'app', 'checkout', 'admin', 'trade', 'www', or null for any other host (Railway's own address)
 function kindOf(host, base) {
   if (!base) return null; if (host === base) return 'root'; if (host === 'www.' + base) return 'www';
   if (host.endsWith('.' + base)) { const sub = host.slice(0, -base.length - 1); return SUBS[sub] || null; }
@@ -27,11 +28,11 @@ const APP_OWN = /^\/(packs|competitions|affiliates)$/;
 // on admin.<base> only: /blog (and /blog/) is the Blog board (Back Office › Blog). The dashboard has no blog, so app.<base>/blog goes to the public blog.
 const ADMIN_OWN = /^\/blog\/?$/;
 // a path that already names its part of the site (an old link, or a link from another part)
-const known = (p, kind) => (((kind === 'app' || kind === 'admin') && APP_OWN.test(p)) || (kind === 'admin' && ADMIN_OWN.test(p)) ? false : p === '/app' || p.startsWith('/app/') || p === '/checkout' || p.startsWith('/checkout/') || p === '/admin' || p.startsWith('/admin/') || p === '/admin-2fa' || AUTH.has(p) || ROOT.test(p));
+const known = (p, kind) => (((kind === 'app' || kind === 'admin') && APP_OWN.test(p)) || (kind === 'admin' && ADMIN_OWN.test(p)) ? false : p === '/app' || p.startsWith('/app/') || p === '/checkout' || p.startsWith('/checkout/') || p === '/admin' || p.startsWith('/admin/') || p === '/admin-2fa' || p === '/trade' || p.startsWith('/trade/') || AUTH.has(p) || ROOT.test(p));
 // the path the routes know, from the host and the path asked for
 function internal(kind, p) {
   if (kind === 'root' || kind === 'www' || known(p, kind)) return p;
-  const pre = kind === 'app' ? '/app' : kind === 'checkout' ? '/checkout' : kind === 'admin' ? '/admin' : '';
+  const pre = kind === 'app' ? '/app' : kind === 'checkout' ? '/checkout' : kind === 'admin' ? '/admin' : kind === 'trade' ? '/trade' : '';
   return p === '/' ? pre : pre + p;
 }
 // where a known path belongs: [part of the site, the path shown there]
@@ -41,6 +42,7 @@ function canonical(ip) {
   if (ip === '/checkout' || ip.startsWith('/checkout/')) return ['checkout', ip.slice(9) || '/'];
   if (ip === '/admin-2fa') return ['admin', '/admin-2fa'];
   if (ip === '/admin' || ip.startsWith('/admin/')) return ['admin', ip.slice(6) || '/'];
+  if (ip === '/trade' || ip.startsWith('/trade/')) return ['trade', ip.slice(6) || '/'];
   return ['root', ip];
 }
 // Dev lanes only (tools/dev/lane.sh): DEV_HOST_PORT adds the lane's port to the addresses built here, so a redirect from
@@ -91,7 +93,10 @@ function route(req, res, next) {
   // (not on admin.<base>, where /home is the back office's own home board)
   if (req.path === '/home' && (req.method === 'GET' || req.method === 'HEAD') && !(base && kindOf(hostOf(req), base) === 'admin')) return res.redirect(302, base ? urlFor('root', '/', base) : '/');
   if (!base) return next();
-  const kind = kindOf(hostOf(req), base); if (!kind) return next();
+  const kind = kindOf(hostOf(req), base);
+  // a subdomain of ours that is none of our parts (a typo, an old or future name) sends page views to the home page instead of
+  // serving pages under a host whose cookie is the shared one
+  if (!kind) { const h = hostOf(req); if (h.endsWith('.' + base) && (req.method === 'GET' || req.method === 'HEAD') && !PASS.test(req.path)) return res.redirect(302, urlFor('root', '/', base)); return next(); }
   const q = req.url.indexOf('?') >= 0 ? req.url.slice(req.url.indexOf('?')) : '';
   // www sends page views to the main domain; API calls and webhooks (POSTs lose their body on a redirect) are served as they are
   if (kind === 'www' && (req.method === 'GET' || req.method === 'HEAD') && !PASS.test(req.path)) return res.redirect(301, urlFor('root', req.path, base) + q);
@@ -111,7 +116,10 @@ function route(req, res, next) {
 // scripts may already call on fundedsky.com.
 function adminApiOnly(req, res, next) {
   const base = BASE(); if (!base) return next();
-  const kind = kindOf(hostOf(req), base); if (!kind || kind === 'admin') return next();
+  const h = hostOf(req); const kind = kindOf(h, base);
+  // A host that is ours by name but not one of our parts (an unknown or future subdomain of the base) is refused too: its
+  // cookie is the shared one, so it must not reach the back office.
+  if (kind === 'admin' || (!kind && h !== base && !h.endsWith('.' + base))) return next();
   if (req.method === 'GET' && req.path.startsWith('/export/') && /^Bearer fsk_[A-Za-z0-9]+$/.test(req.headers.authorization || '')) return next();
   res.set('Cache-Control', 'no-store');
   return res.status(403).json({ error: 'The back office only works on ' + hostFor('admin', base) + '.' });

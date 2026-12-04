@@ -32,7 +32,7 @@ const PAGES = {
 const PRIVATE = [
   [/^\/checkout\/payment$/, 'Payment'], [/^\/checkout\/confirmed$/, 'Order Confirmed'], [/^\/checkout\/credits$/, 'Buy With Credits'],
   [/^\/(forgot-password|reset-password)$/, 'Reset Your Password'], [/^\/reset$/, 'Reset Your Account'], [/^\/verify-email$/, 'Verify Your Email'], [/^\/finish-signup$/, 'Finish Setting Up'], [/^\/unsubscribe$/, 'Email Preferences'],
-  [/^\/app(\/|$)/, 'Dashboard'], [/^\/admin/, 'Back Office'], [/^\/cert\//, null]
+  [/^\/app(\/|$)/, 'Dashboard'], [/^\/trade(\/|$)/, 'Trade'], [/^\/admin/, 'Back Office'], [/^\/cert\//, null]
 ];
 
 let over = {}, overAt = 0, loading = null;
