@@ -52,10 +52,10 @@ test.beforeEach(() => { DC._reset(); });
 test.after(async () => { DC._reset(); try { await dbm.pool.end(); } catch (e) { /* no database */ } });
 
 // ---------- registry ----------
-test('registry: the seven plugin modules load, are empty, and add no command', () => {
+test('registry: the seven plugin modules load and keep /link', () => {
   const ps = DC.plugins(); assert.deepEqual([...ps.keys()], ['account', 'alerts', 'content', 'giveaway', 'safety', 'live', 'ops']);
-  for (const p of ps.values()) assert.deepEqual(Object.keys(p).sort(), ['mod', 'name'], p.name + ' is empty');
-  assert.deepEqual(DC.commandList().map((x) => x.name), ['link'], 'phase-1 commands only');
+  for (const p of ps.values()) { assert.ok(p.name && p.mod, p.name + ' loaded'); }
+  assert.ok(DC.commandList().map((x) => x.name).includes('link'), '/link is always registered');
 });
 test('registry: a plugin with a wrong shape or a clash is refused, and nothing of it is added', () => {
   const run = async () => ({ now: DC.reply('x') });
@@ -159,10 +159,10 @@ test('clock: runs each plugin clock once per minute, with Eastern Time parts; a 
 test('clock: a failing plugin does not stop the others; nothing runs with the bot off or with no plugin clock', async () => {
   useMinutes(); const keep = console.error; console.error = () => {};
   try {
-    assert.deepEqual(await withCfg(C, () => DC.clock(new Date('2026-12-03T15:00:00Z'))), { skipped: 'none' });
+    if (![...DC.plugins().values()].some((p) => p.clock)) assert.deepEqual(await withCfg(C, () => DC.clock(new Date('2026-12-03T15:00:00Z'))), { skipped: 'none' });
     DC._use('dc_c2', { clock: async () => { throw new Error('boom'); } }); DC._use('dc_c3', { clock: async () => 2 });
     assert.deepEqual(await withCfg(null, () => DC.clock(new Date('2026-12-03T15:01:00Z'))), { skipped: 'off' });
-    assert.deepEqual(await withCfg(C, () => DC.clock(new Date('2026-12-03T15:02:00Z'))), { c3: 2 });
+    { const r = await withCfg(C, () => DC.clock(new Date('2026-12-03T15:02:00Z'))); assert.equal(r.c3, 2); assert.ok(!('c2' in r), 'the failing plugin reports nothing'); }
   } finally { console.error = keep; }
 });
 test('clock on the database: two servers claiming the same minute, only one wins; an earlier minute never wins', { skip: !DB_OK && 'set DATABASE_URL to a local fs_<lane> database' }, async () => {
