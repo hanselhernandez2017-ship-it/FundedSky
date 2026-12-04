@@ -1471,7 +1471,7 @@ function router(h) {
     await A.saveList(next, core); await core.audit(req.user.id, 'affiliate.' + op, String(uid), { code: b.code ? A.up(b.code) : undefined, status: b.status, tier: b.tier, reason: op === 'decline' ? clean(b.reason, 300) : undefined }); return { ok: true }; }));
   // A code nobody else uses, for the approve and invite forms
   r.get('/affiliates/code', h(async (req) => { const A = require('./affiliates'); const uid = +req.query.user || 0; const code = A.up(req.query.code); const who = await A.codeTaken(code, uid); return { code, taken: who || '', free: who ? await A.freeCode(code, uid) : code }; }));
-  // Pay All Due: the amounts are worked out and checked on the server. Affiliates with no payout method, a missing tax form or less than the minimum are skipped and listed.
+  // Pay All Due: the amounts are worked out and checked on the server. Affiliates with no payout method, a missing tax form, less than the minimum, or a banned, suspended or deleted account are skipped and listed.
   let PAYING = false;
   r.post('/affiliates/pay-all', h(async (req) => { need(req.user, 'finance'); if (PAYING) bad('A payout run is already going. Try again in a moment.'); PAYING = true; try { return await require('./affiliates').payAll(req.user, core, !!(req.body && req.body.dry)); } finally { PAYING = false; } }));
   // ---- Compliance > Monitoring: run the rules now (they also run with the automations every 15 minutes, server/aml.js) ----
@@ -1488,32 +1488,64 @@ function router(h) {
     // mark the order, pause the trader's accounts and tell them (shared with processor webhooks, payments.disputeOpened)
     await pay.disputeOpened(o, id);
     await core.audit(req.user.id, 'dispute.open', id, { order: o.code }); return { id }; }));
-  r.put('/disputes/:id', h(async (req) => { need(req.user, 'finance', 'support'); const k = 'dispute.' + clean(req.params.id, 40); const row = await db.one('SELECT v FROM kv WHERE k=$1', [k]); if (!row) bad('Dispute not found', 404);
-    const v = { ...row.v }; if (req.body.status) { if (!['open', 'evidence', 'submitted', 'won', 'lost', 'accepted'].includes(req.body.status)) bad('Unknown status');
+  // Closing a dispute (won, lost or accepted) happens once. The dispute's kv row is locked FOR UPDATE, and the status, the order's
+  // chargeback mark, the accounts that open again or close, and the credits taken back are written in that one transaction. A second
+  // close waits for the lock, then finds the dispute decided and is refused, so the clawback, the referral reversal and the Blocklist
+  // run once. Deciding moves money and closes accounts, so only Finance (and admins) can do it; Support can still add notes and evidence.
+  const DECIDED = ['won', 'lost', 'accepted'];
+  r.put('/disputes/:id', h(async (req) => { need(req.user, 'finance', 'support'); const k = 'dispute.' + clean(req.params.id, 40); const b = req.body || {};
+    if (b.status && !['open', 'evidence', 'submitted', 'won', 'lost', 'accepted'].includes(b.status)) bad('Unknown status');
+    const res = await db.tx(async (c) => {
+      const row = await c.one('SELECT v FROM kv WHERE k=$1 FOR UPDATE', [k]); if (!row) bad('Dispute not found', 404);
+      const v = { ...row.v };
       // A decided dispute stays decided: its accounts and credits were already settled
-      if (['won', 'lost', 'accepted'].includes(row.v.status) && req.body.status !== row.v.status) bad(`This dispute was already closed as ${row.v.status}. It cannot be changed.`); v.status = req.body.status; } if (req.body.ev && typeof req.body.ev === 'object') v.ev = req.body.ev; if (req.body.evidence) v.evidence = (v.evidence || []).concat([{ at: new Date().toISOString(), by: req.user.first, text: clean(req.body.evidence, 1000) }]); if (['won', 'lost', 'accepted'].includes(req.body.status)) v.closed = new Date().toISOString(); if (req.body.status === 'submitted') v.submitted = new Date().toISOString();
-    const ended = ['won', 'lost', 'accepted'].includes(req.body.status) && !['won', 'lost', 'accepted'].includes(row.v.status);
-    if (ended && v.order) { const o = await db.one('SELECT * FROM orders WHERE code=$1', [v.order]);
-      // Paused accounts open again; a lost or accepted chargeback closes what the order bought and takes back what it earned
-      for (const id of v.paused || []) await db.q("UPDATE accounts SET sim = sim - 'paused' - 'pausedFor' WHERE id=$1 AND sim->>'pausedFor'=$2", [id, v.id]);
-      if (o) { await db.q("UPDATE orders SET meta = meta || jsonb_build_object('chargeback', $2::text) WHERE id=$1", [o.id, req.body.status]);
-        // a chargeback on an order that was already refunded: the refund closed its accounts, denied its payouts and took back its
-        // credits, so nothing is settled a second time (recordDispute flags it as afterRefund)
-        if (v.afterRefund || o.status === 'refunded') { /* already settled by the refund */ }
-        else if (req.body.status !== 'won') {
-          // Close what the order bought and the funded accounts that came from it, and settle their open payouts
-          const all = (await core.accountsForOrder(o)).map((x) => x.id);
-          const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Chargeback' WHERE id = ANY($1) AND phase IN ('active','passed','review') RETURNING id", [all])).map((x) => x.id);
-          for (const p of await db.all('SELECT code FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [all, core.OPEN_PAY])) await core.reviewPayout(req.user.id, p.code, 'deny', `Not paid: the payment for order ${o.code} was charged back`).catch(() => {});
-          if (closed.length) await core.notify(null, o.user_id, closed.length > 1 ? 'Accounts closed after a chargeback' : 'Account closed after a chargeback', `The payment for order ${o.code} was charged back, so ${closed.join(', ')} ${closed.length > 1 ? 'are' : 'is'} closed. Contact support if you think this is a mistake.`, 'accounts');
-          // a charged-back credits order: the credits come out, and packs opened with them are undone where every card is still unused
-          // (an account order: its unopened free packs and unused cards go, and what used cards gave is undone or listed for review)
-          if (o.status === 'paid') await PK.onRefund(o, { external: true, chargeback: true }).catch((e) => console.error('packs chargeback', e));
-          const earned = o.kind === 'credits' ? 0 : Math.floor(Number(o.total)); if (earned > 0 && o.status === 'paid') { const u0 = await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) await core.points(null, o.user_id, -take, 'Chargeback ' + o.code, 'chargeback'); }
-        } else if ((v.paused || []).length) await core.notify(null, o.user_id, 'Your accounts are open again', `The dispute on order ${o.code} is closed. Trading and payouts are back on.`, 'accounts'); } }
+      if (b.status) { if (DECIDED.includes(row.v.status) && b.status !== row.v.status) bad(`This dispute was already closed as ${row.v.status}. It cannot be changed.`); v.status = b.status; }
+      // the same close sent again (a double click, or a second person at the same moment) changes nothing and is not logged twice
+      if (DECIDED.includes(row.v.status) && b.status === row.v.status && !b.evidence && !(b.ev && typeof b.ev === 'object')) bad(`This dispute was already closed as ${row.v.status}.`);
+      const ended = DECIDED.includes(b.status) && !DECIDED.includes(row.v.status);
+      if (ended && !can(req.user, 'finance')) bad('Only Finance can close a dispute as won, lost or accepted. You can still add notes and evidence.', 403);
+      if (b.ev && typeof b.ev === 'object') v.ev = b.ev; if (b.evidence) v.evidence = (v.evidence || []).concat([{ at: new Date().toISOString(), by: req.user.first, text: clean(b.evidence, 1000) }]); if (ended) v.closed = new Date().toISOString(); if (b.status === 'submitted') v.submitted = new Date().toISOString();
+      const out = { v, ended, o: null, settle: false, all: [], closed: [], took: 0, short: 0 };
+      if (ended && v.order) { const o = await c.one('SELECT * FROM orders WHERE code=$1', [v.order]); out.o = o;
+        // Paused accounts open again. The inactivity clock restarts now (reinstated_at, automations.js), so the paused days never count.
+        for (const id of v.paused || []) await c.q("UPDATE accounts SET sim = sim - 'paused' - 'pausedFor', reinstated_at = CASE WHEN sim ? 'paused' THEN now() ELSE reinstated_at END WHERE id=$1 AND sim->>'pausedFor'=$2", [id, v.id]);
+        if (o) { await c.q("UPDATE orders SET meta = meta || jsonb_build_object('chargeback', $2::text) WHERE id=$1", [o.id, v.status]);
+          // a chargeback on an order that was already refunded: the refund closed its accounts, denied its payouts and took back its
+          // credits, so nothing is settled a second time (recordDispute flags it as afterRefund)
+          if (v.afterRefund || o.status === 'refunded') { /* already settled by the refund */ }
+          else if (v.status !== 'won') {
+            // Close what the order bought and the funded accounts that came from it (their open payouts are denied after the commit)
+            out.all = (await core.accountsForOrder(o, c)).map((x) => x.id);
+            out.closed = (await c.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Chargeback' WHERE id = ANY($1) AND phase IN ('active','passed','review') RETURNING id", [out.all])).map((x) => x.id);
+            // Take back exactly the credits the order earned (meta.earned, or the old 1 per $1 for orders from before), as payments.refund does
+            const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total)));
+            if (earned > 0 && o.status === 'paid') { const u0 = await c.one('SELECT points FROM users WHERE id=$1 FOR UPDATE', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) await core.points(c, o.user_id, -take, 'Chargeback ' + o.code, 'chargeback'); out.took = take; out.short = earned - take; }
+            out.settle = true;
+          } else if ((v.paused || []).length) await core.notify(c, o.user_id, 'Your accounts are open again', `The dispute on order ${o.code} is closed. Trading and payouts are back on.`, 'accounts'); } }
+      await c.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [k, JSON.stringify(v)]);
+      return out;
+    });
+    // After the commit. Only the request that decided the dispute gets here with ended set, so each step below runs once.
+    // Each step has its own try/catch so one failure does not skip the rest; the audit entry is written last, always, with the
+    // steps that failed (settleErrors) and the payouts that could not be denied (payoutsNotDenied), and Finance gets an alert.
+    const { v, o } = res; let pk = {}; const errs = []; const notDenied = [];
+    const step = async (name, fn) => { try { await fn(); } catch (e) { errs.push(name); console.error('dispute ' + v.id + ' ' + name, e); } };
+    if (res.settle) {
+      let pays = [];
+      await step('payout lookup', async () => { pays = await db.all('SELECT code FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [res.all, core.OPEN_PAY]); });
+      for (const p of pays) await step('deny payout ' + p.code, async () => { try { await core.reviewPayout(req.user.id, p.code, 'deny', `Not paid: the payment for order ${o.code} was charged back`); } catch (e) { notDenied.push(p.code); throw e; } });
+      if (res.closed.length) await step('notify', () => core.notify(null, o.user_id, res.closed.length > 1 ? 'Accounts closed after a chargeback' : 'Account closed after a chargeback', `The payment for order ${o.code} was charged back, so ${res.closed.join(', ')} ${res.closed.length > 1 ? 'are' : 'is'} closed. Contact support if you think this is a mistake.`, 'accounts'));
+      // a charged-back credits order: the credits come out, and packs opened with them are undone where every card is still unused
+      // (an account order: its unopened free packs and unused cards go, and what used cards gave is undone or listed for review)
+      if (o.status === 'paid') await step('packs', async () => { pk = (await PK.onRefund(o, { external: true, chargeback: true })) || {}; });
+      // the referrer's reward or the affiliate's commission is taken back, and the chargeback counts toward the affiliate's refund-rate pause
+      await step('affiliates', () => require('./affiliates').onRefund(o, core));
+    }
     // Disputes > Settings > Block the Card: a lost or accepted chargeback puts the card, the email and the latest public IP on the Blocklist
-    if (ended && req.body.status !== 'won') v.blocked = await require('./disputes').blockAfter(v, req.user.id);
-    await db.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [k, JSON.stringify(v)]); await core.audit(req.user.id, 'dispute.update', v.id, { status: v.status }); return { blocked: v.blocked || null }; }));
+    if (res.ended && v.status !== 'won') await step('blocklist', async () => { try { v.blocked = await require('./disputes').blockAfter(v, req.user.id); } catch (e) { v.blocked = { failed: true }; throw e; } finally { await db.q("UPDATE kv SET v = v || jsonb_build_object('blocked', $2::jsonb), updated_at=now() WHERE k=$1", [k, JSON.stringify(v.blocked || null)]); } });
+    if (errs.length) I.alert('dispute', `:warning: Dispute ${v.id}${o ? ' on ' + o.code : ''} closed as ${v.status}, but some steps failed: ${errs.join(', ')}.${notDenied.length ? ` Payouts not denied, deny them by hand: ${notDenied.join(', ')}.` : ''}`).catch(() => {});
+    await core.audit(req.user.id, 'dispute.update', v.id, Object.assign({ status: v.status }, res.settle ? { order: o.code, closed: res.closed, credits: res.took + (Number(pk.credits) || 0), creditsShort: res.short || undefined } : {}, errs.length ? { settleErrors: errs } : {}, notDenied.length ? { payoutsNotDenied: notDenied } : {}));
+    return { blocked: v.blocked || null, settleErrors: errs.length ? errs : undefined }; }));
   // Build (or build again) the evidence pack for a dispute on the server: Disputes > Build Evidence Pack, and Send Evidence
   r.post('/disputes/:id/pack', h(async (req) => { need(req.user, 'finance', 'support'); const id = clean(req.params.id, 40); const pack = await require('./disputes').savePack(id, req.user.id); if (!pack) bad('Dispute not found', 404); return { pack }; }));
   // ---- Health and fraud data ----

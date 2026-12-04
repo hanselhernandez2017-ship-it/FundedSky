@@ -110,9 +110,9 @@ async function onPaid(c, o, core) {
   }
   await c.q('UPDATE orders SET meta = meta || $2 WHERE id=$1', [o.id, JSON.stringify(meta)]);
 }
-// ---- Refunded order: take back what it earned others ----
+// ---- Refunded or charged-back order (a lost or accepted dispute, admin.js): take back what it earned others ----
 async function onRefund(o, core) {
-  const m = (await db.one('SELECT meta FROM orders WHERE id=$1', [o.id])).meta || {}; const buyer = await db.one('SELECT referred_by FROM users WHERE id=$1', [o.user_id]);
+  const m = (await db.one('SELECT meta FROM orders WHERE id=$1', [o.id])).meta || {}; const how = ['lost', 'accepted'].includes(m.chargeback) ? 'charged back' : 'refunded'; const buyer = await db.one('SELECT referred_by FROM users WHERE id=$1', [o.user_id]);
   // the referrer's credit reward: the amount that was given (the configured reward for orders from before it was recorded), never below a zero balance
   let rw = m.refReward && m.refReward.back == null ? m.refReward : null;
   if (!rw && !m.comm && buyer && buyer.referred_by && o.kind !== 'reset' && o.kind !== 'credits' && !(await any(buyer.referred_by))) {
@@ -125,23 +125,26 @@ async function onRefund(o, core) {
     if (take > 0) await core.points(c, rw.to, -take, 'Friend\'s order refunded');
     if (rest > 0) { const k = 'refowed.' + rw.to; const cur = ((await c.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v || { owed: 0, log: [] }; cur.owed = (cur.owed || 0) + rest; cur.log = (cur.log || []).concat([{ order: o.code, pts: rest, at: new Date().toISOString() }]).slice(-50); await putKv(k, cur, c); }
     await c.q('UPDATE orders SET meta = meta || $2 WHERE id=$1', [o.id, JSON.stringify({ refReward: { to: rw.to, pts: rw.pts, back: take, owed: rest } })]);
-    await core.notify(c, rw.to, 'A referred order was refunded', rest > 0 ? `The ${n(rw.pts)} credits for that referral were taken back. You had ${n(take)} left, so your balance is now zero.` : `The ${n(rw.pts)} credits for that referral were taken back.`, 'affiliates');
+    await core.notify(c, rw.to, `A referred order was ${how}`, rest > 0 ? `The ${n(rw.pts)} credits for that referral were taken back. You had ${n(take)} left, so your balance is now zero.` : `The ${n(rw.pts)} credits for that referral were taken back.`, 'affiliates');
   });
   // the affiliate's commission: tell them, show any amount already paid out as a carry-over, and apply the refund-rate rule
   const aff = m.comm ? m.comm.aff : (buyer && buyer.referred_by && (await any(buyer.referred_by)) ? buyer.referred_by : null);
   if (aff) { const sm = await summary(aff); const amt = m.comm && m.comm.amt != null ? Number(m.comm.amt) : sm ? r2(Number(o.total) * sm.rate / 100) : 0;
-    if (sm && amt > 0) await core.notify(null, aff, `${money2(amt)} commission taken back`, `Order ${o.code} was refunded.${sm.over > 0 ? ` You were already paid for it, so ${money2(sm.over)} comes off your next payouts.` : ''}`, 'affiliates');
+    if (sm && amt > 0) await core.notify(null, aff, `${money2(amt)} commission taken back`, `Order ${o.code} was ${how}.${sm.over > 0 ? ` You were already paid for it, so ${money2(sm.over)} comes off your next payouts.` : ''}`, 'affiliates');
     await checkRefundRate(aff, core); }
 }
 // Rules and Fraud: pause an affiliate whose refund rate is above the limit (needs 5 or more orders, so one early refund does not pause anyone)
 async function checkRefundRate(uid, core) {
   const st = await settings(); const lim = Number(st.maxRefund); if (!(lim > 0)) return false;
   const all = (await kv('list.affiliates')) || []; const x = all.find((y) => y && y.user === uid && y.status === 'active'); if (!x) return false;
-  const os = (await orders([uid])).filter((o) => o.aff === uid); const ref = os.filter((o) => o.status === 'refunded').length; if (os.length < 5 || ref / os.length * 100 <= lim) return false;
-  const now = new Date().toISOString(); const rate = Math.round(ref / os.length * 1000) / 10;
+  const os = (await orders([uid])).filter((o) => o.aff === uid);
+  // lost or accepted chargebacks count as refunds here (orders() leaves them out, as they earn no commission), with the same attribution
+  const cb = (await db.one("SELECT count(*)::int n FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('paid','refunded') AND o.paid_at IS NOT NULL AND o.meta->>'chargeback' IN ('lost','accepted') AND ((o.meta ? 'comm' AND (o.meta->'comm'->>'aff')::int = $1) OR (NOT o.meta ? 'comm' AND u.referred_by = $1))", [uid])).n;
+  const all1 = os.length + cb; const ref = os.filter((o) => o.status === 'refunded').length + cb; if (all1 < 5 || ref / all1 * 100 <= lim) return false;
+  const now = new Date().toISOString(); const rate = Math.round(ref / all1 * 1000) / 10;
   await putKv('list.affiliates', all.map((y) => (y === x ? Object.assign({}, y, { status: 'paused', pausedWhy: `Refund rate ${rate}% is above ${lim}%`, pauses: (y.pauses || []).concat([{ from: now }]) }) : y)));
   await core.audit(null, 'affiliate.autopause', String(uid), { rate, limit: lim });
-  await core.notify(null, uid, 'Your affiliate account is paused', 'Too many of your buyers\' orders were refunded. Orders earn no commission while it is paused. Contact support to talk about it.', 'affiliates');
+  await core.notify(null, uid, 'Your affiliate account is paused', 'Too many of your buyers\' orders were refunded or charged back. Orders earn no commission while it is paused. Contact support to talk about it.', 'affiliates');
   return true;
 }
 // ---- Staff save the affiliates list: the server checks codes and keeps the fields it owns ----
@@ -226,8 +229,11 @@ async function payAll(actor, core, dry) {
   const L = await list(); const st = await settings(); const T = await tiers(); const os = await orders(null, L); const pays = ((await kv('store.affiliate.payments')) || []).slice();
   const taxOn = await require('./integrations').on('track1099'); const paid = []; const skipped = []; const now = new Date().toISOString(); const min = Number(st.minPayout) || 0;
   for (const x of L) { const f = figures(x, await tierOf(x, T, os), os, st, pays); if (!(f.owed > 0)) continue; const code = up(x.code);
+    const u = await db.one('SELECT tax_status, status FROM users WHERE id=$1', [x.user]);
+    // a banned, suspended or deleted account is never paid by the run: Finance looks at it on its own (listed as skipped, with the reason)
+    if (u && ['banned', 'suspended', 'deleted'].includes(u.status)) { skipped.push({ user: x.user, code, amount: f.owed, why: `Account ${u.status}` }); continue; }
     if (f.owed < min) { skipped.push({ user: x.user, code, amount: f.owed, why: 'Below the minimum payout' }); continue; }
-    const u = await db.one('SELECT tax_status FROM users WHERE id=$1', [x.user]); if (taxOn && (!u || u.tax_status !== 'on_file')) { skipped.push({ user: x.user, code, amount: f.owed, why: 'Tax form missing' }); continue; }
+    if (taxOn && (!u || u.tax_status !== 'on_file')) { skipped.push({ user: x.user, code, amount: f.owed, why: 'Tax form missing' }); continue; }
     // the default method first, else another of the affiliate's own: never one still in its safety hold or on a rail Finance switched off (core.payoutMethodBlock, as for trader payouts)
     const ms = await db.all('SELECT rail, label, unlock_at FROM payout_methods WHERE user_id=$1 ORDER BY is_default DESC, id', [x.user]); let m = null; let why = 'No payout method on file';
     for (const c of ms) { const b = await core.payoutMethodBlock(c); if (!b) { m = c; break; } if (c === ms[0]) why = b; }
