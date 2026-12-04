@@ -283,9 +283,13 @@ function startBoard(root) {
       b(t.status === 'open' ? 'Open' : 'Closed', t.status === 'open' ? 'draft' : 'plain'), `<span class="hint nw">${esc(ts(t.openedAt))}</span>`, `<span class="hint nw">${esc(ts(t.closedAt))}</span>`,
       `<span class="mono">${num(t.messages || 0)}</span>${t.truncated ? '<div class="hint">First 2,000 only</div>' : ''}`, `<button class="pill sm" data-act="trOpen" data-id="${esc(t.id)}">View</button>`];
   }
+  function trTile(x) {
+    if (!x) return '';
+    return tiles([['Ticket Satisfaction', x.rate == null ? 'No Answers Yet' : x.rate + '%', x.rate == null ? `${num(x.sent || 0)} follow-up${x.sent === 1 ? '' : 's'} sent` : `${num(x.up)} of ${num(x.answered)} said it solved it`]], 't4');
+  }
   function vTr() {
     return view('Ticket Transcripts', 'Saved copies of closed Discord support tickets. Kept for one year and deleted with the trader\'s personal data. Files are listed by name only.', 'tr:' + S.tr, trPath(), (d) =>
-      `<div class="card m0"><div class="ch lgf">${seg('tr', [['all', 'All'], ['open', 'Open'], ['closed', 'Closed']])}</div>${ctable(['Ticket', 'Status', 'Opened', 'Closed', ['Messages', 'num'], ''], (d.tickets || []).map(trRow), 'No tickets saved yet.')}</div>`);
+      `${trTile(d.satisfaction)}<div class="card m0"><div class="ch lgf">${seg('tr', [['all', 'All'], ['open', 'Open'], ['closed', 'Closed']])}</div>${ctable(['Ticket', 'Status', 'Opened', 'Closed', ['Messages', 'num'], ''], (d.tickets || []).map(trRow), 'No tickets saved yet.')}</div>`);
   }
   function trDrawer(id) {
     const x = load('tr#' + id, 'ops/transcript?id=' + encodeURIComponent(id));

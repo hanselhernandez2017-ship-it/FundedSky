@@ -31,7 +31,7 @@
 const db = require('./db');
 const DC = require('./discord');
 
-const TYPES = { dd: ['ddwarn', 'dailywarn'], pass: ['passed'], breach: ['breach', 'fbreach'], payout: ['payok', 'paysent', 'payhold', 'paydeny'], kyc: ['kyc', 'kycmore'] };
+const TYPES = { dd: ['ddwarn', 'dailywarn'], pass: ['passed'], breach: ['breach', 'fbreach'], payout: ['payok', 'paysent', 'payhold', 'paydeny'], kyc: ['kyc', 'kycmore'], followup: [] };
 const TYPE_KEYS = Object.keys(TYPES);
 const TYPE_OF = {}; for (const [t, ks] of Object.entries(TYPES)) for (const k of ks) TYPE_OF[k] = t;
 const BLOCK_DAYS = 7;
@@ -114,22 +114,23 @@ const claimOf = (key, uid, vars) => { const po = payoutOf(key, vars); return po 
 
 // ---------- sending ----------
 // Claims every key in order (all or none), sends, and settles the claims. Returns 'sent', 'dup', 'blocked' or 'failed'.
-async function deliver(u, keys, msg, what) {
+async function deliver(u, keys, msg, what, extra) {
   const got = [];
   for (const k of keys) { if (!(await DC.D.claim(k))) { for (const g of got) await DC.D.release(g).catch(() => {}); return 'dup'; } got.push(k); }
-  try { await DC.dm(u.discord_id, { embeds: [msg] }); } catch (e) {
+  try { await DC.dm(u.discord_id, Object.assign({ embeds: [msg] }, extra || {})); } catch (e) {
     if (e instanceof DC.DiscordError && e.code === 50007) { await block(u, what); return 'blocked'; }
     if (DC.retryable(e)) for (const g of got) await DC.D.release(g).catch(() => {});
     DC.failed('Discord alert', e); return 'failed';
   }
   // Sent: the claims stay whatever happens next
   Promise.resolve().then(() => require('./integrations').seen('discord', true)).catch(() => {});
-  if (u.settings && u.settings.dcDmBlocked) await db.q("UPDATE users SET settings = settings - 'dcDmBlocked' WHERE id=$1", [u.id]).catch((e) => console.error('[discord] alerts unblock', e.message));
+  if (u.id && u.settings && u.settings.dcDmBlocked) await db.q("UPDATE users SET settings = settings - 'dcDmBlocked' WHERE id=$1", [u.id]).catch((e) => console.error('[discord] alerts unblock', e.message));
   return 'sent';
 }
 // Discord can't DM them: no DMs for 7 days, shown in Settings, and in the audit log
 async function block(u, what) {
   const at = A.now();
+  if (!u.id) return;
   await db.q("UPDATE users SET settings = COALESCE(settings,'{}'::jsonb) || jsonb_build_object('dcDmBlocked', $2::text) WHERE id=$1", [u.id, at.toISOString()]);
   await require('./core').audit(null, 'discord.alerts.blocked', u.tid, { alert: what, until: new Date(at.getTime() + BLOCK_DAYS * 86400e3).toISOString() });
 }

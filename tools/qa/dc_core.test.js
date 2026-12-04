@@ -53,7 +53,7 @@ test.after(async () => { DC._reset(); try { await dbm.pool.end(); } catch (e) { 
 
 // ---------- registry ----------
 test('registry: the seven plugin modules load and keep /link', () => {
-  const ps = DC.plugins(); assert.deepEqual([...ps.keys()], ['account', 'alerts', 'content', 'giveaway', 'safety', 'live', 'ops']);
+  const ps = DC.plugins(); assert.deepEqual([...ps.keys()], ['account', 'alerts', 'content', 'giveaway', 'safety', 'live', 'ops', 'help']);
   for (const p of ps.values()) { assert.ok(p.name && p.mod, p.name + ' loaded'); }
   assert.ok(DC.commandList().map((x) => x.name).includes('link'), '/link is always registered');
 });

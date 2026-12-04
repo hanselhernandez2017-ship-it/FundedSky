@@ -90,7 +90,7 @@ test.after(async () => { delete process.env.DISCORD_API_BASE; stand.close(); try
 // ---------- mapping and message ----------
 test('mapping: every allowlisted alert email has exactly one type, and nothing else does', () => {
   assert.deepEqual(Object.keys(T.TYPE_OF).sort(), [...DC.MAIL_KEYS].sort());
-  assert.deepEqual(T.TYPES, { dd: ['ddwarn', 'dailywarn'], pass: ['passed'], breach: ['breach', 'fbreach'], payout: ['payok', 'paysent', 'payhold', 'paydeny'], kyc: ['kyc', 'kycmore'] });
+  assert.deepEqual(T.TYPES, { dd: ['ddwarn', 'dailywarn'], pass: ['passed'], breach: ['breach', 'fbreach'], payout: ['payok', 'paysent', 'payhold', 'paydeny'], kyc: ['kyc', 'kycmore'], followup: [] });
   assert.deepEqual(Object.keys(T.PARTS).sort(), [...DC.MAIL_KEYS].sort(), 'a DM shape for every email');
   const alerts = DC.plugins().get('alerts'); assert.ok(alerts && alerts.onMail && alerts.tick && alerts.forTrader && alerts.traderActions.set, 'the plugin loads with its hooks');
 });
@@ -231,7 +231,7 @@ test('switches: forTrader shows every type on by default, linked traders only; s
   const F = fakeUsers([{ id: 10, discord_id: '500000000000000010' }, { id: 11 }]);
   await withDb(F.db, async () => {
     assert.equal(await AL.forTrader({ id: 11 }), null, 'not linked: nothing');
-    assert.deepEqual(await AL.forTrader({ id: 10, discord_id: '500000000000000010' }), { types: { dd: true, pass: true, breach: true, payout: true, kyc: true }, blocked: false, until: null });
+    assert.deepEqual(await AL.forTrader({ id: 10, discord_id: '500000000000000010' }), { types: { dd: true, pass: true, breach: true, payout: true, kyc: true, followup: true }, blocked: false, until: null });
     const set = AL.traderActions.set.run;
     assert.deepEqual(await set({ id: 10 }, { type: 'dd', on: false }), { ok: true, type: 'dd', on: false });
     assert.deepEqual(F.U.get(10).settings.dcAlerts, { dd: false });
