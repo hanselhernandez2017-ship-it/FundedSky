@@ -81,8 +81,8 @@ async function dropPending(o) {
 }
 async function holdCoupon(user, o, code) {
   for (let i = 0; i < 4; i++) {
-    if (await db.one('UPDATE coupons SET order_id=$3 WHERE code=$1 AND user_id=$2 AND used=false AND (order_id IS NULL OR order_id=$3) RETURNING code', [code, user.id, o.id])) return;
-    const c = await db.one('SELECT used, order_id FROM coupons WHERE code=$1 AND user_id=$2', [code, user.id]); if (!c || c.used) break;
+    if (await db.one("UPDATE coupons SET order_id=$3 WHERE code=$1 AND user_id=$2 AND used=false AND NOT (meta ? 'revoked') AND (order_id IS NULL OR order_id=$3) RETURNING code", [code, user.id, o.id])) return;
+    const c = await db.one('SELECT used, order_id, meta FROM coupons WHERE code=$1 AND user_id=$2', [code, user.id]); if (c && (c.meta || {}).revoked) bad('That code was withdrawn.'); if (!c || c.used) break;
     const prev = await db.one('SELECT * FROM orders WHERE id=$1', [c.order_id]);
     if (prev && prev.status === 'paid' && (prev.meta || {}).coupon === code) break;
     if (holds(prev, code)) {
@@ -283,6 +283,8 @@ async function codeProblems(c, o) {
   if (meta.coupon) {
     const k = await c.one('SELECT * FROM coupons WHERE code=$1 FOR UPDATE', [meta.coupon]);
     if (!k || k.user_id !== o.user_id) why.push(`Reward code ${meta.coupon} does not belong to this trader`);
+    // withdrawn after the order was priced (a giveaway place drawn again, dc_giveaway.js): nothing is given for it
+    else if ((k.meta || {}).revoked) why.push(`Reward code ${meta.coupon} was withdrawn`);
     else if ((k.used && k.order_id !== o.id) || (k.order_id && k.order_id !== o.id)) why.push(`Reward code ${meta.coupon} was already used or moved to another order`);
   }
   return why;

@@ -97,7 +97,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // a free account from a reward code doesn't count toward a bundle (owner decision Nov 27): one account of the reward's size is left out
   let bAccts = accts;
   if (coupon && userId) { const c0 = await db.one("SELECT kind, size, meta FROM coupons WHERE upper(code)=upper($1) AND user_id=$2", [String(coupon).trim(), userId]);
-    if (c0 && c0.kind === 'free_eval') { const fz = Number(c0.size) || Number((c0.meta || {}).size) || 25000; const k = accts.findIndex((x) => x.size === fz && isEvalPlan(cat, x.plan)); if (k >= 0) bAccts = accts.filter((x, i) => i !== k); } }
+    if (c0 && c0.kind === 'free_eval') { const fz = Number(c0.size) || Number((c0.meta || {}).size) || 25000; const fp = (c0.meta || {}).plan; const k = accts.findIndex((x) => x.size === fz && isEvalPlan(cat, x.plan) && (!fp || x.plan === fp)); if (k >= 0) bAccts = accts.filter((x, i) => i !== k); } }
   const bestBundle = () => { let best = null; const accts = bAccts;
     bundleDefs.forEach((b) => { let off = 0; let hit = [];
       if (b.type === 'tier') { const by = {}; accts.forEach((a) => { if (elig(a.plan, b.id)) (by[b.samePlan ? a.plan : 'all'] = by[b.samePlan ? a.plan : 'all'] || []).push(a); });
@@ -204,7 +204,10 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
       if (!(evalLeft > 0)) bad('This reward is for evaluations. Add an evaluation to your cart to use it.');
       const d = round2(evalLeft * Number(c.pct) / 100); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
     else if (c.kind === 'free_eval') { // one free account of the reward's size, on whichever cart line has that size
-      const size = Number(c.size) || Number((c.meta || {}).size) || 25000; const li = norm.findIndex((x) => x.size === size && isEvalPlan(cat, x.plan)); if (li < 0) bad(`This reward is for a ${kLabel(size)} evaluation. Add one to your cart to use it.`);
+      const size = Number(c.size) || Number((c.meta || {}).size) || 25000; const fp = (c.meta || {}).plan; const li = norm.findIndex((x) => x.size === size && isEvalPlan(cat, x.plan) && (!fp || x.plan === fp));
+      // a code with meta.plan (giveaway prizes, dc_giveaway.js) is for that exact plan and size only; codes without one work on any evaluation plan of the size
+      if (li < 0 && fp) { const pd = planDef(cat, fp); bad(`This code is for the Free ${kLabel(size)} ${(pd && (pd.short || pd.name)) || fp} Evaluation.`); }
+      if (li < 0) bad(`This reward is for a ${kLabel(size)} evaluation. Add one to your cart to use it.`);
       const b = R.C.find((x) => x.type === 'base' && x.li === li); const d = Math.min(left, round2(b.rem / norm[li].qty)); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
     else if (c.kind === 'free_reset' || c.kind === 'reset_discount') bad('This code is for a reset. Use it when you reset an account.');
     else bad('This reward can\'t be used at checkout.');
