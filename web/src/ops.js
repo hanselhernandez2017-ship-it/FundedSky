@@ -18,7 +18,7 @@
   const phaseB = (a) => (a.phase === 'breached' ? b('Breached', 'err') : a.phase === 'passed' ? b('Passed', 'live') : a.phase === 'closed' ? b('Closed', 'ended') : a.phase === 'review' ? b('In Review', 'sched') : a.kind === 'funded' ? b(a.plan === 'instant' ? 'Instant' : 'Funded', 'live') : b('Evaluation', 'sched'));
   const kycB = (k) => (k === 'verified' ? b('Verified', 'live') : k === 'submitted' ? b('In Review', 'sched') : k === 'rejected' ? b('Rejected', 'err') : b('Not Started', 'plain'));
   const poB = (s) => (s === 'paid' ? b('Sent', 'live') : s === 'approved' ? b('Approved', 'sched') : s === 'denied' ? b('Denied', 'err') : s === 'cancelled' ? b('Cancelled', 'ended') : s === 'failed' ? b('Not Sent', 'err') : b('To Review', 'draft'));
-  const ordB = (s) => (s === 'paid' ? b('Paid', 'live') : s === 'refunded' ? b('Refunded', 'ended') : s === 'pending' ? b('Not Paid', 'draft') : b(s, 'err'));
+  const ordB = (s) => (s === 'paid' ? b('Paid', 'live') : s === 'refunded' ? b('Refunded', 'ended') : s === 'refunding' ? b('Refunding', 'sched') : s === 'pending' ? b('Not Paid', 'draft') : b(s, 'err'));
   const tkB = (s) => (s === 'open' ? b('Open', 'draft') : s === 'pending' ? b('Replied', 'sched') : b('Solved', 'live'));
   const real = (x) => !x.demo;
   S.showDemo = S.showDemo == null ? true : S.showDemo;

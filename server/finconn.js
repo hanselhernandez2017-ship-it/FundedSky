@@ -156,7 +156,7 @@ function payoutState(cat, a, x, who) {
 const payStatus = (s) => ({ requested: 'in review', approved: 'approved, being sent', paid: 'paid', failed: 'could not be sent', denied: 'denied', cancelled: 'cancelled' }[s] || s);
 const KYC = { verified: ['approved', 'Identity verified. Payouts are open as far as identity is concerned'], submitted: ['in review', 'Submitted; the check is in review'], rejected: ['action needed', ''], none: ['not started', 'Not started yet. Needed before the first payout: Dashboard > Settings > Identity'] };
 const ORDER_KIND = { evaluation: 'Evaluation', instant: 'Instant', reset: 'Reset', activation: 'Activation fee', mixed: 'Evaluation and Instant', credits: 'Credits' };
-const ORDER_ST = { paid: 'paid', refunded: 'refunded', pending: 'not paid yet', failed: 'payment failed' };
+const ORDER_ST = { paid: 'paid', refunded: 'refunded', refunding: 'being refunded', pending: 'not paid yet', failed: 'payment failed' };
 
 // The summary for one trader (users row). Read only.
 async function summary(u) {

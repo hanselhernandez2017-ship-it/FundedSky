@@ -305,7 +305,7 @@ function router(h) {
     if (req.query.q) { p.push(likeP(req.query.q)); w.push(`(tx.id ILIKE $${p.length} OR tx.ref ILIKE $${p.length} OR tx.who ILIKE $${p.length})`); }
     p.push(per, off);
     const rows = await db.all(`WITH tx AS (
-        SELECT 'TX-S' || regexp_replace(o.code, '^FS-ORD-', '') id, CASE o.kind WHEN 'reset' THEN 'Reset' WHEN 'activation' THEN 'Activation' WHEN 'renewal' THEN 'Renewal' ELSE 'Sale' END ty, o.total::float amt, u.first || ' ' || u.last who, o.code ref, o.paid_at at, o.user_id uid FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('paid','refunded') AND o.paid_at IS NOT NULL
+        SELECT 'TX-S' || regexp_replace(o.code, '^FS-ORD-', '') id, CASE o.kind WHEN 'reset' THEN 'Reset' WHEN 'activation' THEN 'Activation' WHEN 'renewal' THEN 'Renewal' ELSE 'Sale' END ty, o.total::float amt, u.first || ' ' || u.last who, o.code ref, o.paid_at at, o.user_id uid FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('paid','refunding','refunded') AND o.paid_at IS NOT NULL
         UNION ALL SELECT 'TX-R' || regexp_replace(o.code, '^FS-ORD-', ''), 'Refund', -COALESCE((o.meta->>'refundAmount')::numeric, o.total)::float, u.first || ' ' || u.last, o.code, o.refunded_at, o.user_id FROM orders o JOIN users u ON u.id=o.user_id WHERE o.refunded_at IS NOT NULL AND o.total > 0
         UNION ALL SELECT 'TX-P' || regexp_replace(p.code, '^PO-', ''), 'Payout', -p.amount::float, u.first || ' ' || u.last, p.code || COALESCE(' · ' || p.batch, ''), p.paid_at, p.user_id FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.status='paid' AND p.paid_at IS NOT NULL
         UNION ALL SELECT x.id, x.ty, x.amt, COALESCE(NULLIF(x.who, ''), (SELECT u.first || ' ' || u.last FROM orders o JOIN users u ON u.id=o.user_id WHERE o.code = split_part(x.ref, ' · ', 1) LIMIT 1), ''), x.ref, x.at, x.uid FROM jsonb_to_recordset($1::jsonb) AS x(id text, ty text, amt float, who text, ref text, at timestamptz, uid int))
@@ -1500,64 +1500,40 @@ function router(h) {
     // mark the order, pause the trader's accounts and tell them (shared with processor webhooks, payments.disputeOpened)
     await pay.disputeOpened(o, id);
     await core.audit(req.user.id, 'dispute.open', id, { order: o.code }); return { id }; }));
-  // Closing a dispute (won, lost or accepted) happens once. The dispute's kv row is locked FOR UPDATE, and the status, the order's
-  // chargeback mark, the accounts that open again or close, and the credits taken back are written in that one transaction. A second
-  // close waits for the lock, then finds the dispute decided and is refused, so the clawback, the referral reversal and the Blocklist
-  // run once. Deciding moves money and closes accounts, so only Finance (and admins) can do it; Support can still add notes and evidence.
+  // Closing a dispute (won, lost or accepted) happens once, in payments.disputeClosed, the same function the processor's
+  // charge.dispute.closed event uses: the kv row is locked FOR UPDATE, the status, the order's chargeback mark, the accounts that open
+  // again or close and the credits taken back are written in one transaction, and the payouts, packs, affiliates and Blocklist steps
+  // run once after it. A second close (a double click, a second person, or the processor's event) finds the dispute decided and is
+  // refused here. Deciding moves money and closes accounts, so only Finance (and admins) can do it; Support can still add notes and evidence.
   const DECIDED = ['won', 'lost', 'accepted'];
-  r.put('/disputes/:id', h(async (req) => { need(req.user, 'finance', 'support'); const k = 'dispute.' + clean(req.params.id, 40); const b = req.body || {};
-    if (b.status && !['open', 'evidence', 'submitted', 'won', 'lost', 'accepted'].includes(b.status)) bad('Unknown status');
-    const res = await db.tx(async (c) => {
+  r.put('/disputes/:id', h(async (req) => { need(req.user, 'finance', 'support'); const id = clean(req.params.id, 40); const k = 'dispute.' + id; const b = req.body || {};
+    if (b.status && !['open', 'evidence', 'submitted', ...DECIDED].includes(b.status)) bad('Unknown status');
+    const hasNotes = !!b.evidence || !!(b.ev && typeof b.ev === 'object');
+    // the notes and evidence sent with this change, saved under the dispute's row lock
+    const edit = (v) => { if (b.ev && typeof b.ev === 'object') v.ev = b.ev; if (b.evidence) v.evidence = (v.evidence || []).concat([{ at: new Date().toISOString(), by: req.user.first, text: clean(b.evidence, 1000) }]); };
+    const now = await db.one('SELECT v FROM kv WHERE k=$1', [k]); if (!now) bad('Dispute not found', 404);
+    if (DECIDED.includes(b.status) && !DECIDED.includes(now.v.status)) {
+      if (!can(req.user, 'finance')) bad('Only Finance can close a dispute as won, lost or accepted. You can still add notes and evidence.', 403);
+      const r = await pay.disputeClosed(id, b.status, req.user.id, { via: 'staff', edit });
+      if (r.missing) bad('Dispute not found', 404);
+      // decided by someone else (or the processor) a moment before
+      if (r.already) bad(r.status === b.status ? `This dispute was already closed as ${r.status}.` : `This dispute was already closed as ${r.status}. It cannot be changed.`);
+      return { blocked: r.blocked || null, settleErrors: r.settleErrors };
+    }
+    // Notes, evidence and the open, evidence and submitted steps
+    const v = await db.tx(async (c) => {
       const row = await c.one('SELECT v FROM kv WHERE k=$1 FOR UPDATE', [k]); if (!row) bad('Dispute not found', 404);
       const v = { ...row.v };
       // A decided dispute stays decided: its accounts and credits were already settled
       if (b.status) { if (DECIDED.includes(row.v.status) && b.status !== row.v.status) bad(`This dispute was already closed as ${row.v.status}. It cannot be changed.`); v.status = b.status; }
       // the same close sent again (a double click, or a second person at the same moment) changes nothing and is not logged twice
-      if (DECIDED.includes(row.v.status) && b.status === row.v.status && !b.evidence && !(b.ev && typeof b.ev === 'object')) bad(`This dispute was already closed as ${row.v.status}.`);
-      const ended = DECIDED.includes(b.status) && !DECIDED.includes(row.v.status);
-      if (ended && !can(req.user, 'finance')) bad('Only Finance can close a dispute as won, lost or accepted. You can still add notes and evidence.', 403);
-      if (b.ev && typeof b.ev === 'object') v.ev = b.ev; if (b.evidence) v.evidence = (v.evidence || []).concat([{ at: new Date().toISOString(), by: req.user.first, text: clean(b.evidence, 1000) }]); if (ended) v.closed = new Date().toISOString(); if (b.status === 'submitted') v.submitted = new Date().toISOString();
-      const out = { v, ended, o: null, settle: false, all: [], closed: [], took: 0, short: 0 };
-      if (ended && v.order) { const o = await c.one('SELECT * FROM orders WHERE code=$1', [v.order]); out.o = o;
-        // Paused accounts open again. The inactivity clock restarts now (reinstated_at, automations.js), so the paused days never count.
-        for (const id of v.paused || []) await c.q("UPDATE accounts SET sim = sim - 'paused' - 'pausedFor', reinstated_at = CASE WHEN sim ? 'paused' THEN now() ELSE reinstated_at END WHERE id=$1 AND sim->>'pausedFor'=$2", [id, v.id]);
-        if (o) { await c.q("UPDATE orders SET meta = meta || jsonb_build_object('chargeback', $2::text) WHERE id=$1", [o.id, v.status]);
-          // a chargeback on an order that was already refunded: the refund closed its accounts, denied its payouts and took back its
-          // credits, so nothing is settled a second time (recordDispute flags it as afterRefund)
-          if (v.afterRefund || o.status === 'refunded') { /* already settled by the refund */ }
-          else if (v.status !== 'won') {
-            // Close what the order bought and the funded accounts that came from it (their open payouts are denied after the commit)
-            out.all = (await core.accountsForOrder(o, c)).map((x) => x.id);
-            out.closed = (await c.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Chargeback' WHERE id = ANY($1) AND phase IN ('active','passed','review') RETURNING id", [out.all])).map((x) => x.id);
-            // Take back exactly the credits the order earned (meta.earned, or the old 1 per $1 for orders from before), as payments.refund does
-            const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total)));
-            if (earned > 0 && o.status === 'paid') { const u0 = await c.one('SELECT points FROM users WHERE id=$1 FOR UPDATE', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) await core.points(c, o.user_id, -take, 'Chargeback ' + o.code, 'chargeback'); out.took = take; out.short = earned - take; }
-            out.settle = true;
-          } else if ((v.paused || []).length) await core.notify(c, o.user_id, 'Your accounts are open again', `The dispute on order ${o.code} is closed. Trading and payouts are back on.`, 'accounts'); } }
+      if (DECIDED.includes(row.v.status) && b.status === row.v.status && !hasNotes) bad(`This dispute was already closed as ${row.v.status}.`);
+      edit(v); if (b.status === 'submitted') v.submitted = new Date().toISOString();
       await c.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [k, JSON.stringify(v)]);
-      return out;
+      return v;
     });
-    // After the commit. Only the request that decided the dispute gets here with ended set, so each step below runs once.
-    // Each step has its own try/catch so one failure does not skip the rest; the audit entry is written last, always, with the
-    // steps that failed (settleErrors) and the payouts that could not be denied (payoutsNotDenied), and Finance gets an alert.
-    const { v, o } = res; let pk = {}; const errs = []; const notDenied = [];
-    const step = async (name, fn) => { try { await fn(); } catch (e) { errs.push(name); console.error('dispute ' + v.id + ' ' + name, e); } };
-    if (res.settle) {
-      let pays = [];
-      await step('payout lookup', async () => { pays = await db.all('SELECT code FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [res.all, core.OPEN_PAY]); });
-      for (const p of pays) await step('deny payout ' + p.code, async () => { try { await core.reviewPayout(req.user.id, p.code, 'deny', `Not paid: the payment for order ${o.code} was charged back`); } catch (e) { notDenied.push(p.code); throw e; } });
-      if (res.closed.length) await step('notify', () => core.notify(null, o.user_id, res.closed.length > 1 ? 'Accounts closed after a chargeback' : 'Account closed after a chargeback', `The payment for order ${o.code} was charged back, so ${res.closed.join(', ')} ${res.closed.length > 1 ? 'are' : 'is'} closed. Contact support if you think this is a mistake.`, 'accounts'));
-      // a charged-back credits order: the credits come out, and packs opened with them are undone where every card is still unused
-      // (an account order: its unopened free packs and unused cards go, and what used cards gave is undone or listed for review)
-      if (o.status === 'paid') await step('packs', async () => { pk = (await PK.onRefund(o, { external: true, chargeback: true })) || {}; });
-      // the referrer's reward or the affiliate's commission is taken back, and the chargeback counts toward the affiliate's refund-rate pause
-      await step('affiliates', () => require('./affiliates').onRefund(o, core));
-    }
-    // Disputes > Settings > Block the Card: a lost or accepted chargeback puts the card, the email and the latest public IP on the Blocklist
-    if (res.ended && v.status !== 'won') await step('blocklist', async () => { try { v.blocked = await require('./disputes').blockAfter(v, req.user.id); } catch (e) { v.blocked = { failed: true }; throw e; } finally { await db.q("UPDATE kv SET v = v || jsonb_build_object('blocked', $2::jsonb), updated_at=now() WHERE k=$1", [k, JSON.stringify(v.blocked || null)]); } });
-    if (errs.length) I.alert('dispute', `:warning: Dispute ${v.id}${o ? ' on ' + o.code : ''} closed as ${v.status}, but some steps failed: ${errs.join(', ')}.${notDenied.length ? ` Payouts not denied, deny them by hand: ${notDenied.join(', ')}.` : ''}`).catch(() => {});
-    await core.audit(req.user.id, 'dispute.update', v.id, Object.assign({ status: v.status }, res.settle ? { order: o.code, closed: res.closed, credits: res.took + (Number(pk.credits) || 0), creditsShort: res.short || undefined } : {}, errs.length ? { settleErrors: errs } : {}, notDenied.length ? { payoutsNotDenied: notDenied } : {}));
-    return { blocked: v.blocked || null, settleErrors: errs.length ? errs : undefined }; }));
+    await core.audit(req.user.id, 'dispute.update', v.id || id, { status: v.status });
+    return { blocked: v.blocked || null }; }));
   // Build (or build again) the evidence pack for a dispute on the server: Disputes > Build Evidence Pack, and Send Evidence
   r.post('/disputes/:id/pack', h(async (req) => { need(req.user, 'finance', 'support'); const id = clean(req.params.id, 40); const pack = await require('./disputes').savePack(id, req.user.id); if (!pack) bad('Dispute not found', 404); return { pack }; }));
   // ---- Health and fraud data ----
@@ -1651,7 +1627,7 @@ function router(h) {
     const inMonth = (col) => `to_char(${col} AT TIME ZONE 'America/New_York', 'YYYY-MM') = $1`;
     const mo = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : '';
     const Q = {
-      orders: { cols: ['code', 'paid_at', 'refunded_at', 'created_at', 'email', 'kind', 'subtotal', 'discount', 'total', 'promo', 'status', 'provider', 'pay_method'], sql: `SELECT o.code, ${ET('o.paid_at')}, ${ET('o.refunded_at')}, ${ET('o.created_at')}, u.email, o.kind, o.subtotal, o.discount, o.total, o.promo, o.status, o.provider, o.pay_method FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('paid','refunded') AND o.paid_at IS NOT NULL${mo ? ` AND (${inMonth('o.paid_at')} OR (o.refunded_at IS NOT NULL AND ${inMonth('o.refunded_at')}))` : ''} ORDER BY o.paid_at, o.id` },
+      orders: { cols: ['code', 'paid_at', 'refunded_at', 'created_at', 'email', 'kind', 'subtotal', 'discount', 'total', 'promo', 'status', 'provider', 'pay_method'], sql: `SELECT o.code, ${ET('o.paid_at')}, ${ET('o.refunded_at')}, ${ET('o.created_at')}, u.email, o.kind, o.subtotal, o.discount, o.total, o.promo, o.status, o.provider, o.pay_method FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('paid','refunding','refunded') AND o.paid_at IS NOT NULL${mo ? ` AND (${inMonth('o.paid_at')} OR (o.refunded_at IS NOT NULL AND ${inMonth('o.refunded_at')}))` : ''} ORDER BY o.paid_at, o.id` },
       payouts: { cols: ['code', 'paid_at', 'requested_at', 'approved_at', 'email', 'country', 'account_id', 'number', 'gross', 'split', 'amount', 'method', 'rail', 'status', 'batch', 'tx_hash'], sql: `SELECT p.code, ${ET('p.paid_at')}, ${ET('p.requested_at')}, ${ET('p.approved_at')}, u.email, u.country, p.account_id, p.number, p.gross, p.split, p.amount, p.method, p.rail, p.status, p.batch, p.tx_hash FROM payouts p JOIN users u ON u.id=p.user_id${mo ? ` WHERE p.status='paid' AND ${inMonth('p.paid_at')}` : ''} ORDER BY COALESCE(p.paid_at, p.requested_at), p.id` },
       // every commission in one file: what was paid out (Paid), what is owed (Cleared, past the hold) and what is still On Hold, with refunded ones kept for the record
       commission: { cols: ['id', 'date', 'status', 'email', 'code', 'order', 'amount', 'method', 'ref', 'paid_by'], rows: async () => {
