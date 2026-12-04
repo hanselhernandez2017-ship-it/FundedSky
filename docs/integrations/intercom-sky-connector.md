@@ -1,10 +1,10 @@
-# Sky Data Connector (Intercom Fin)
+# Sky Bot Data Connector (Intercom Fin)
 
-Sky, the Fin AI agent in Intercom, can look up the **signed-in trader's own** account data through an Intercom Data connector,
-and do a few low-risk tasks for that trader (see **Sky Actions** below). Code: `server/finconn.js`. Panel: Back Office › Settings ›
-Integrations › Connected Services › **Sky Data Connector** (admins only).
+Sky Bot, the Fin AI agent in Intercom, can look up the **signed-in trader's own** account data through an Intercom Data connector,
+and do a few low-risk tasks for that trader (see **Sky Bot Actions** below). Code: `server/finconn.js`. Panel: Back Office › Settings ›
+Integrations › Connected Services › **Sky Bot Data Connector** (admins only).
 
-## What Sky gets
+## What Sky Bot gets
 `GET https://fundedsky.com/api/intercom/fin/summary?user_id=<Intercom User ID>` returns one trader's:
 - **accounts**: code, plan, size, kind, status with a plain reason, balance, start balance, profit, profit target and progress,
   max loss (type, floor, room left), daily loss limit and what is used today, trading days, consistency, contract limit,
@@ -21,9 +21,9 @@ code only).
 ## Before you start
 1. **Messenger Security must be enforced.** In Back Office › Settings › Integrations › Intercom the Messenger Security Secret
    is saved, Enforce is on in Intercom (Settings › Workspace › Security › Messenger), and **Messenger Security Enforced** is
-   set to **Yes**. Until then the connector answers 503 and Sky gets nothing. This is what stops a chat from claiming another
+   set to **Yes**. Until then the connector answers 503 and Sky Bot gets nothing. This is what stops a chat from claiming another
    trader's account.
-2. In the **Sky Data Connector** panel, click **Generate Token**. Copy the token from the window. It is shown once and
+2. In the **Sky Bot Data Connector** panel, click **Generate Token**. Copy the token from the window. It is shown once and
    FundedSky only keeps a fingerprint of it. Keep it only in Intercom (do not paste it into chat, email or documents).
    Copy the **Endpoint URL** from the same panel.
 
@@ -53,13 +53,13 @@ Settings › Integrations › **Data connectors** › **New** › **Create from 
    email address or phone number, which is not proof of who they are. In Fin's guidance it helps to add: "Rule definitions come
    from the Help Center; this connector gives only the trader's own numbers."
 7. **Security tab:** require **JWT-authenticated users only** (identity verified by Messenger Security) and set the audience to
-   **logged-in users** *(check in Intercom)*. Together with step 6, Sky only ever looks up the trader who is signed in to
+   **logged-in users** *(check in Intercom)*. Together with step 6, Sky Bot only ever looks up the trader who is signed in to
    fundedsky.com and chatting in the Messenger. Intercom requires JWT authentication before the connector can go live.
 8. Save and set it live.
 
 ## Testing
 - **Do not create a test trader on the live site** (no new mock data on live). Test with **your own trader profile**: sign in to
-  fundedsky.com with it, open the chat, and ask Sky about your accounts. For Intercom's test request, use that profile's
+  fundedsky.com with it, open the chat, and ask Sky Bot about your accounts. For Intercom's test request, use that profile's
   trader ID (like `T-12345`, shown in the back office user profile) in `user_id`. A trader profile that already exists and is
   owned by staff works too. Never use a customer's ID.
 - Expected answers: **200** with the summary; **404** for an unknown ID, a staff profile or a closed profile;
@@ -70,17 +70,17 @@ Settings › Integrations › **Data connectors** › **New** › **Create from 
 
 ## Changing or removing the token
 - **Rotate Token** makes a new one; the old one stops working at once. Paste the new one into the connector in Intercom
-  straight after, or Sky's lookups fail with 401 until you do.
+  straight after, or Sky Bot's lookups fail with 401 until you do.
 - **Remove Token** switches the connector off (503) until a new token is made.
 - Turning Intercom off in Connected Services, or setting Messenger Security Enforced back to No, also stops the connector.
 
-## Sky Actions
-Seven tasks Sky can do for the signed-in trader, each as its own Data connector in Intercom. They use the **same token** and the
+## Sky Bot Actions
+Seven tasks Sky Bot can do for the signed-in trader, each as its own Data connector in Intercom. They use the **same token** and the
 same checks as the summary (Messenger Security enforced, the trader found by User ID, staff, banned and closed profiles never
 found). None of them changes an email address, a password, a payout method, money or trading rules. Emails go only to the
-address on file and Sky is only ever told it masked (like `a***@gmail.com`).
+address on file and Sky Bot is only ever told it masked (like `a***@gmail.com`).
 
-**Each action is off until you switch it on** in the Sky Data Connector panel (Actions list, admins only). While it is off,
+**Each action is off until you switch it on** in the Sky Bot Data Connector panel (Actions list, admins only). While it is off,
 FundedSky answers **403** "This action is turned off.", even if the connector is live in Intercom. Switch one on here only once
 its connector is set up and tested in Intercom; switch it off here to stop it at once.
 
@@ -96,17 +96,17 @@ Settings › Integrations › **Data connectors** › **New** › **Create from 
 - **Description:** what is written for each action below. Every one tells Fin to **confirm with the trader before calling**.
 - **Fin tab:** **Messenger (web chat) only**. **Security tab:** **JWT-authenticated users only**, audience logged-in users.
   The same reasons as the summary: elsewhere a sender can be spoofed.
-- **Response:** short JSON: `ok` (true or false), `result` (a short code), `message` (one plain sentence Sky can say), and a few
+- **Response:** short JSON: `ok` (true or false), `result` (a short code), `message` (one plain sentence Sky Bot can say), and a few
   fields per action. Keep the whole response available to Fin. Expected answers: **200** (also for "already sent", "already on"
   and limits: read `ok` and `message`), **400** (a missing input), **403** (action off, or not allowed for this profile),
   **404** (no trader for that user, or an order not on their profile), **401**, **429** (more than 20 action calls a minute for
   one trader), **503** (as for the summary).
-- **Repeats are safe.** Each action has its own cooldown; inside it Sky gets a friendly "already sent" (`result: already_sent`)
+- **Repeats are safe.** Each action has its own cooldown; inside it Sky Bot gets a friendly "already sent" (`result: already_sent`)
   and nothing is sent twice.
 - **Suspended traders** can only use: Resend a Receipt, Password Reset Email, Resend Email Verification and Open a Support
   Ticket. The others answer 403 with a line offering a teammate.
 - **Audit:** every call is written to the audit log as `intercom.fin.action` with the trader ID, the action, the result and,
-  where there is one, the order code, ticket number or switch changed. Never what the trader or Sky wrote.
+  where there is one, the order code, ticket number or switch changed. Never what the trader or Sky Bot wrote.
 
 ### 1. Resend a Receipt (`resend-receipt`)
 - **Name:** `FundedSky Resend Receipt`. **URL:** `…/api/intercom/fin/actions/resend-receipt`.
@@ -148,7 +148,7 @@ Settings › Integrations › **Data connectors** › **New** › **Create from 
   Write a short subject and a clear summary, read them back to the trader and confirm before calling. Give the trader the
   ticket number from the answer.`
 - **What it does:** opens a ticket in our own Support inbox, the same one the trader sees in Dashboard › Support › Tickets, with
-  channel **Sky chat** and an internal note for staff that Sky opened it. The usual "we got your message" email and staff alert
+  channel **Sky Bot chat** and an internal note for staff that Sky Bot opened it. The usual "we got your message" email and staff alert
   follow. Subject up to 120 characters on one line, summary up to 2,000; angle brackets are removed. Unknown category: General.
   Returns `ticket.code` (like `#1234`) and `ticket.link`. 3 tickets an hour per trader.
 
@@ -168,7 +168,7 @@ Settings › Integrations › **Data connectors** › **New** › **Create from 
 - **What it does:** the same switches as Dashboard › Settings › Notifications: Progress Emails, News Reminders, Competitions,
   Offers and Sales (`notifications` lists each with `on`). Asking to stop receipts, payout or security emails answers
   `result: required` and changes nothing. 20 changes an hour per trader.
-- **What the switches really cover** (Sky's answers say this too):
+- **What the switches really cover** (Sky Bot's answers say this too):
   - **Always on:** receipts and billing emails, payout emails, and security emails (password resets, sign-in alerts, two-step
     login and email codes). No switch affects them.
   - **Progress Emails** is the switch for every other optional account email except news and offers: the welcome email,

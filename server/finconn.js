@@ -271,7 +271,7 @@ const ACTIONS = {
   'password-reset': { label: 'Password Reset Email', desc: 'Sends the usual password reset link to the email on file (once every 15 minutes).', suspended: true },
   'resend-verification': { label: 'Resend Email Verification', desc: 'Sends a new email confirmation code if the address is not confirmed yet (once every 15 minutes).', suspended: true },
   'identity-link': { label: 'Identity Verification Link', desc: 'Gives the link to start or continue identity verification, or says it is already approved.', suspended: false },
-  'open-ticket': { label: 'Open a Support Ticket', desc: 'Opens a ticket in Support with Sky\'s summary of the chat, marked Sky chat (3 an hour per trader).', suspended: true },
+  'open-ticket': { label: 'Open a Support Ticket', desc: 'Opens a ticket in Support with Sky Bot\'s summary of the chat, marked Sky Bot chat (3 an hour per trader).', suspended: true },
   'two-step-reminder': { label: 'Two-Step Login Reminder', desc: 'Gives the link to turn on two-step login, or says it is already on.', suspended: false },
   'email-notifications': { label: 'Email Notification Switches', desc: 'Lists or switches the trader\'s optional emails (the same switches as Settings > Notifications; 20 changes an hour). Receipts, payout and security emails always stay on.', suspended: false }
 };
@@ -377,7 +377,7 @@ const RUN = {
     const cat = (await require('./support').topic(typeof b.category === 'string' ? b.category : '')) || 'General';
     const c = await guard().bump('fin:ticket:' + u.id, 3600);
     if (c.n > 3) return [200, { ok: false, result: 'limit', message: `Three tickets were already opened from chat in the last hour. Our team will see them; I can open another in ${later(c.left)}.` }];
-    const t = await require('./support').openTicket(u, { subject, body: summary0, category: cat, channel: 'Sky chat', note: 'Opened by Sky (the Intercom Fin AI agent) in a signed-in Messenger chat, after the trader confirmed. The first message is Sky\'s summary of the chat.' });
+    const t = await require('./support').openTicket(u, { subject, body: summary0, category: cat, channel: 'Sky chat', note: 'Opened by Sky Bot (the Intercom Fin AI agent) in a signed-in Messenger chat, after the trader confirmed. The first message is Sky Bot\'s summary of the chat.' });
     return [200, { ok: true, result: 'created', ref: '#' + t.id, ticket: { code: '#' + t.id, link: link('/app#support?tkt=' + t.id) }, message: `I opened ticket #${t.id} for you. Our team replies there and by email; you can follow it in Dashboard > Support > Tickets.` }];
   },
   async 'two-step-reminder'(u) {
