@@ -855,7 +855,7 @@ function router(h) {
     if (!out.length) bad(h0 ? 'This endpoint is turned off or takes no events.' : 'No endpoint is turned on for this event, so nothing was sent.');
     return { sent: out.length, ok: out.filter((x) => x.ok).length, code: out[0].code, ms: out[0].ms, err: out[0].err || '' }; }));
   require('./riskui')(r, h, { need, acctRows });
-  r.post('/risk/scan', h(async (req) => { need(req.user, 'risk'); const out = await require('./riskscan').scan(); await core.audit(req.user.id, 'risk.scan', '', {}); return out; }));
+  r.post('/risk/scan', h(async (req) => { need(req.user, 'risk'); const out = await db.job(() => require('./riskscan').scan()); await core.audit(req.user.id, 'risk.scan', '', {}); return out; }));
   r.get('/risk/trades', h(async (req) => { const since = Math.max(1, +req.query.days || 1); return db.all(`SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min, a.user_id FROM trades t JOIN accounts a ON a.id=t.account_id WHERE t.ts > now() - ($1 || ' days')::interval ORDER BY t.ts DESC LIMIT 3000`, [String(Math.min(30, since))]); }));
   r.use('/tickets/:id', (req, res, next) => (req.params.id === 'sig' || req.params.id === 'live' || /^\d{1,9}$/.test(req.params.id) ? next() : res.status(404).json({ error: 'Ticket not found' })));
   // Trader search for the Support board's New Ticket drawer: every trader, by name, email or ID
@@ -1124,8 +1124,8 @@ function router(h) {
     r.post('/competitions/:id/disqualify', h(async (req) => { need(req.user, 'support', 'risk'); return CP.disqualify(cid(req), req.body.user, req.body.undo !== true, req.user.id); }));
     r.post('/competitions/:id/prizes/:pos/send', h(async (req) => { need(req.user, 'support'); return CP.sendPrize(cid(req), req.params.pos, req.user.id); })); }
 
-  r.post('/sim/tick', h(async (req) => { need(req.user); return { trades: await sim.tick() }; }));
-  r.post('/automations/run', h(async (req) => { need(req.user); return require('./automations').run(); }));
+  r.post('/sim/tick', h(async (req) => { need(req.user); return { trades: await db.job(() => sim.tick()) }; }));
+  r.post('/automations/run', h(async (req) => { need(req.user); return db.job(() => require('./automations').run()); }));
   r.post('/demo/purge', h(async (req) => {
     need(req.user);
     const ids = (await db.all("SELECT id FROM users WHERE email LIKE '%@demo.fundedsky.test'")).map((x) => x.id);
@@ -1411,9 +1411,9 @@ function router(h) {
     await db.q('UPDATE outbox SET retry=NULL, retry_at=NULL WHERE id=$1', [o.id]); /* staff sent it again by hand: no automatic retry of the old row as well */
     await require('./mail').send(o.to_email, o.subject, o.body, o.template); await core.audit(req.user.id, 'email.resend', String(o.id), {}); }));
   r.get('/emails/domain', h(async () => { const c = await require('./integrations').cfg('resend').catch(() => null); const key = (c && c.apiKey) || process.env.RESEND_API_KEY; if (!key) return { connected: false, from: (c && c.from) || '' };
-    const H = { Authorization: 'Bearer ' + key }; const l = await fetch('https://api.resend.com/domains', { headers: H }).then((r2) => r2.json()).catch(() => ({}));
+    const H = { Authorization: 'Bearer ' + key }; const l = await fetch('https://api.resend.com/domains', { headers: H, signal: AbortSignal.timeout(10000) }).then((r2) => r2.json()).catch(() => ({}));
     const doms = l.data || []; const want = (((c && c.from) || '').match(/@([^>\s]+)/) || [])[1]; const d0 = doms.find((d) => d.name === want) || doms[0];
-    const det = d0 ? await fetch('https://api.resend.com/domains/' + d0.id, { headers: H }).then((r2) => r2.json()).catch(() => null) : null;
+    const det = d0 ? await fetch('https://api.resend.com/domains/' + d0.id, { headers: H, signal: AbortSignal.timeout(10000) }).then((r2) => r2.json()).catch(() => null) : null;
     return { connected: true, from: (c && c.from) || '', domains: doms.map((d) => ({ name: d.name, status: d.status, created: d.created_at, region: d.region })), domain: det && { name: det.name, status: det.status, created: det.created_at, region: det.region, records: (det.records || []).map((x) => ({ rec: x.record, type: x.type, name: x.name, value: x.value, status: x.status })) } }; }));
   r.post('/tickets/:id/category', h(async (req) => { const t = await ticketOf(req); const cat = await require('./support').topic(req.body.category); if (!cat) bad('Pick a topic from the list.'); await db.q('UPDATE tickets SET category=$2, updated_at=now() WHERE id=$1', [t.id, cat]); await core.audit(req.user.id, 'ticket.category', String(t.id), { category: cat }); }));
   // An internal note can carry up to 3 files, with the same rules as a reply. The trader never sees the note or its files (GET /api/files answers 404).
