@@ -237,11 +237,11 @@ test('/close works the same inside a ticket thread; a read failure leaves it ope
   reset(); out = await DC.dispatch(C, cmd('300000000000000001')); await out.later(); await DC._idle(); assert.equal((await row(th)).status, 'closed');
 });
 
-test('retention: transcripts closed over a year ago are deleted by the tick', async () => {
+test('retention: transcripts closed over a year ago are deleted by the daily retention hook', async () => {
   await dbm.q("DELETE FROM discord_tickets WHERE thread_id LIKE '70000000000000%'");
   for (const [n, age] of [[20, '13 months'], [21, '11 months']]) await dbm.q("INSERT INTO discord_tickets(thread_id, channel_id, discord_id, status, closed_at, transcript) VALUES($1,$2,'300000000000000001','closed', now() - $3::interval, '{}')", [TH(n), SUPPORT, age]);
   await openTicket(22); await dbm.q("UPDATE discord_tickets SET opened_at = now() - interval '2 years' WHERE thread_id=$1", [TH(22)]);
-  assert.equal(await P.tick(), 1); assert.equal(await row(TH(20)), null); assert.ok(await row(TH(21))); assert.ok(await row(TH(22)), 'an open ticket is never deleted');
+  assert.equal(await P.retention(), 1); assert.equal(await row(TH(20)), null); assert.ok(await row(TH(21))); assert.ok(await row(TH(22)), 'an open ticket is never deleted');
 });
 
 test('admin: transcripts list and one', async () => {

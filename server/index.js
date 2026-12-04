@@ -151,10 +151,10 @@ app.post('/api/newsletter', limit(5, 60 * 1000, 'newsletter'), async (req, res) 
   try { const e = String((req.body || {}).email || '').trim().toLowerCase().slice(0, 160);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return res.status(400).json({ error: 'Enter a valid email address.' });
     await require('./maillist').subscribe(req, { email: e }, (req.body || {}).src === 'blog' ? 'blog' : 'home');
-    res.json({ ok: true }); } catch (err) { if (err && err.status === 400) return res.status(400).json({ error: err.message }); console.error(err); res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); }
+    res.json({ ok: true }); } catch (err) { if (err && err.status === 400) return res.status(400).json({ error: err.message }); console.error('newsletter', require('./util').errLine(err)); res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); }
 });
 // The home page welcome popup (server/maillist.js): its offer for a visitor who is not logged in, and joining the list from it
-app.get('/api/welcome', async (req, res) => { try { res.set('Cache-Control', 'no-store'); res.json(await require('./maillist').publicCfg(req)); } catch (e) { console.error(e); res.json({ on: false }); } });
+app.get('/api/welcome', async (req, res) => { try { res.set('Cache-Control', 'no-store'); res.json(await require('./maillist').publicCfg(req)); } catch (e) { console.error('welcome', require('./util').errLine(e)); res.json({ on: false }); } });
 // The popup's Create My Account button opens sign-up (app.<base>) with the address already filled in. The address never goes in
 // the link (it would land in page-view analytics, server logs and Referer headers): it rides in a 10-minute cookie that only
 // /api/welcome/* receives (HttpOnly, SameSite=Lax, Secure on https, shared with the subdomains by hosts.shareCookies).
@@ -166,7 +166,7 @@ app.post('/api/welcome', limit(5, 10 * 60 * 1000, 'welcome'), async (req, res) =
     // not for the hidden bot field (subscribe ignored that request)
     if (out && out.ok && !b.website) res.append('Set-Cookie', welcomeCookie(encodeURIComponent(String(b.email || '').trim().toLowerCase().slice(0, 160)), 600));
     res.json(out); }
-  catch (err) { if (err && err.status && err.status < 500) return res.status(err.status).json({ error: err.message }); console.error(err); res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); }
+  catch (err) { if (err && err.status && err.status < 500) return res.status(err.status).json({ error: err.message }); console.error('welcome join', require('./util').errLine(err)); res.status(500).json({ error: 'Something went wrong. Try again in a minute.' }); }
 });
 app.post('/api/welcome/handoff', (req, res) => {
   res.set('Cache-Control', 'no-store'); let e = '';
@@ -716,9 +716,11 @@ async function unsub(req, res) {
 app.get('/unsubscribe', safe(unsub)); app.post('/unsubscribe', express.urlencoded({ extended: false }), safe(unsub));
 // Team invite for an existing trader account (auth.staffInviteSend): the link opens a page with an Accept button, so a mail
 // scanner that opens links cannot accept for the person. Pressing it gives the role.
+// The token leaves the address bar at once (it rides in the form below), so it is not in the history or a shared screenshot
+const NO_TOKEN_URL = '<script>try{history.replaceState(null,\'\',location.pathname)}catch(e){}</script>';
 app.get('/staff-invite', safe(async (req, res) => { const t = String(req.query.token || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 100); res.setHeader('Cache-Control', 'no-store'); const inv = await auth.staffInvitePeek(t);
-  if (!inv) { res.status(400).send(PO.page({ req, title: 'Invitation Not Valid', body: '<p>This invitation link has expired, was already used or was withdrawn. Ask the admin who invited you to send it again.</p>' }).replace('<head>', '<head><meta name="robots" content="noindex">')); return; }
-  res.send(PO.page({ req, title: 'Join the FundedSky Team', body: `<p>${inv.by ? PO.esc(inv.by) + ' invited you' : 'You were invited'} to the FundedSky back office with the <b>${PO.esc(inv.role)}</b> role. Press Accept to take it. You will be asked to sign in again and to set up two-step login for the back office.</p><form method="post" action="/staff-invite"><input type="hidden" name="token" value="${PO.esc(t)}"><p><button type="submit" style="font:inherit;font-weight:600;padding:10px 20px;border-radius:8px;cursor:pointer">Accept</button></p></form><p>If you did not expect this, close this page. Nothing changes.</p>` }).replace('<head>', '<head><meta name="robots" content="noindex">')); }));
+  if (!inv) { res.status(400).send(PO.page({ req, title: 'Invitation Not Valid', body: '<p>This invitation link has expired, was already used or was withdrawn. Ask the admin who invited you to send it again.</p>' + NO_TOKEN_URL }).replace('<head>', '<head><meta name="robots" content="noindex">')); return; }
+  res.send(PO.page({ req, title: 'Join the FundedSky Team', body: `<p>${inv.by ? PO.esc(inv.by) + ' invited you' : 'You were invited'} to the FundedSky back office with the <b>${PO.esc(inv.role)}</b> role. Press Accept to take it. You will be asked to sign in again and to set up two-step login for the back office.</p><form method="post" action="/staff-invite"><input type="hidden" name="token" value="${PO.esc(t)}"><p><button type="submit" style="font:inherit;font-weight:600;padding:10px 20px;border-radius:8px;cursor:pointer">Accept</button></p></form><p>If you did not expect this, close this page. Nothing changes.</p>${NO_TOKEN_URL}` }).replace('<head>', '<head><meta name="robots" content="noindex">')); }));
 app.post('/staff-invite', limit(10, 60000), express.urlencoded({ extended: false }), safe(async (req, res) => { const r = await auth.staffInviteAccept(req.body && req.body.token); res.setHeader('Cache-Control', 'no-store');
   if (!r.err) await core.audit(r.user, 'staff.invite.accept', r.email, { role: r.role, by: r.by });
   res.status(r.err ? 400 : 200).send(PO.page({ req, title: r.err ? 'Invitation Not Valid' : 'Welcome to the Team', body: r.err ? `<p>${PO.esc(r.err)}</p>` : `<p>You now have ${PO.esc(auth.ROLE_NAME[r.role] || r.role)} access. <a href="/login?next=/admin">Log in to the back office</a>.</p>` })); }));
@@ -818,13 +820,13 @@ app.get(['/admin', '/admin/*'], needPage(true), (req, res) => { const dc = /^Adm
 app.use((req, res) => (req.path.startsWith('/api/') || req.path === '/api' ? res.status(404).json({ error: 'Not found' }) : res.status(404).set('X-Robots-Tag', 'noindex').sendFile(path.join(DIST, '404.html'), (e) => e && res.status(404).send('Not found')))); // unknown API routes answer in JSON, like every other API error
 // Last stop for anything a page or middleware threw: a short answer with no stack trace, and a line in the log and in System Health for real faults
 app.use((err, req, res, next) => { const st = err && err.status >= 400 && err.status < 500 ? err.status : 500;
-  if (st === 500) { console.error(req.method, req.path, err); db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', [req.method + ' ' + String(req.path).slice(0, 200), String((err && err.message) || err).slice(0, 500)]).catch(() => {}); }
+  if (st === 500) { console.error(req.method, req.path, require('./util').errLine(err)); db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', [req.method + ' ' + String(req.path).slice(0, 200), String(err && err.severity ? require('./util').errLine(err) : (err && err.message) || err).slice(0, 500)]).catch(() => {}); }
   if (res.headersSent) return next(err);
   if (req.path.startsWith('/api/')) return res.status(st).json({ error: st === 500 ? 'Something went wrong on our side. Try again.' : 'That request is not valid.' });
   res.status(st).type('text').send(st === 500 ? 'Something went wrong on our side. Try again.' : st === 404 ? 'Not found' : 'That address is not valid'); });
-// Faults nothing caught. Logged with the error's code, message and stack only (a full pg error object also prints the values in
-// its detail), and kept in System Health's error list.
-const fault = (kind, e) => { console.error(kind, (e && e.code) || '', (e && e.stack) || String(e)); return db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', [kind, String((e && e.message) || e).slice(0, 500)]).catch(() => {}); };
+// Faults nothing caught. Logged as one line (util.errLine: a Postgres error gives its code and constraint only, as its message and
+// detail can quote row values; anything else its stack), and kept in System Health's error list.
+const fault = (kind, e) => { const line = require('./util').errLine(e); console.error(kind, line); return db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', [kind, String(e && e.severity ? line : (e && e.message) || e).slice(0, 500)]).catch(() => {}); };
 // A promise nobody waited for has only failed its own task (a request already answered, a job step): the process is still sound,
 // so it is logged and the server carries on.
 process.on('unhandledRejection', (e) => { fault('unhandledRejection', e); });

@@ -133,7 +133,7 @@ async function build(publicCatalog) {
   const pub = await publicCatalog();
   const flags = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {};
   const pk = await packsData().catch(() => null);
-  const compsD = flags.competitions === false ? null : await compsAll().catch((e) => { console.error(e); return null; });
+  const compsD = flags.competitions === false ? null : await compsAll().catch((e) => { console.error('landing comps', require('./util').errLine(e)); return null; });
   const cstats = await compStats(compsD).catch(() => null);
   const comp0 = compPick(compsD); const comp = comp0 ? Object.assign({}, comp0, { prizes: comp0.prizes.slice(0, 3), lb: comp0.lb.slice(0, 7) }) : null;
   const stats = flags.homeStats === false ? null : await statsData().catch(() => null);

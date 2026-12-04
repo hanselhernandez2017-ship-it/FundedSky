@@ -41,7 +41,7 @@ const { api, sql, one, rec: _r } = L;
   rec('auth.verify.anon', r.status === 401, 'verify while logged out refused', r.status);
   const vt = await one("SELECT token FROM tokens WHERE user_id=$1 AND kind='verify' AND used=false ORDER BY created_at DESC LIMIT 1", [u.id]);
   const code = vt && vt.token.split(':')[1];
-  rec('auth.verify.code.in.email', conf && code && conf.body.includes(code), 'the confirm email carries the code');
+  rec('auth.verify.code.masked', conf && code && !conf.body.includes(code) && !conf.subject.includes(code) && conf.body.includes('[hidden]'), 'the outbox keeps the confirm email without the code (mail.maskStored)');
   r = await api('app', 'POST', '/api/auth/verify', { tok, body: { code } });
   const u2 = await one('SELECT verified FROM users WHERE id=$1', [u.id]);
   rec('auth.verify', r.status === 200 && u2.verified === true, 'right code confirms the email', r.status + ' ' + r.text);
@@ -100,8 +100,10 @@ const { api, sql, one, rec: _r } = L;
   rec('auth.forgot.nouser', r.status === 200, 'forgot for unknown email answers the same', r.status);
   await L.wait(800); // the reset email is sent after the answer since the secauth merge
   const pr = await one("SELECT * FROM outbox WHERE id>$1 AND template='pwreset' AND user_id=$2", [ob3, u.id]);
-  const rt = pr && (/token=([A-Za-z0-9_-]+)/.exec(pr.body) || [])[1];
-  rec('auth.forgot.email', !!rt, 'reset email with link token in outbox');
+  rec('auth.forgot.email', !!pr && /reset-password\?token=\[hidden\]/.test(pr.body) && !/token=(?!\[hidden\])[A-Za-z0-9_-]/.test(pr.body), 'reset email in outbox, its link token masked');
+  // the outbox no longer holds the token: the test makes its own reset link the way auth.makeToken does (only the hash is stored)
+  const rt = require('crypto').randomBytes(24).toString('base64url');
+  await sql("INSERT INTO tokens(token,hashed,user_id,kind,expires_at) VALUES($1,true,$2,'reset', now() + interval '30 minutes')", [require('crypto').createHash('sha256').update(rt, 'utf8').digest('hex'), u.id]);
   r = await api('root', 'POST', '/api/auth/reset/check', { body: { token: rt } });
   rec('auth.reset.check', r.json && r.json.ok === true, 'reset link checks as valid');
   r = await api('root', 'POST', '/api/auth/reset/check', { body: { token: 'bogus' } });

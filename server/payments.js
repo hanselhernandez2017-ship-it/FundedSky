@@ -844,10 +844,10 @@ async function refund(actorId, code, note, opt = {}) {
   // take back exactly the credits the order earned (meta.earned), or the old 1-per-$1 for orders from before
   const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total))); if (earned > 0) { const u0 = await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) { await core.points(null, o.user_id, -take, 'Refund ' + o.code, 'refund'); took += take; } if (earned > take) creditsShort = earned - take; }
   // Packs: bought credits come back out, free packs from this order that are still unopened are removed with unused cards from them
-  const pk = (await require('./packs').onRefund(o).catch((e) => { console.error('packs refund', e); return {}; })) || {};
+  const pk = (await require('./packs').onRefund(o).catch((e) => { console.error('packs refund', require('./util').errLine(e)); return {}; })) || {};
   took += Number(pk.credits) || 0;
   // the referrer's reward or the affiliate's commission for this order is taken back (server/affiliates.js)
-  await require('./affiliates').onRefund(o, core).catch((e) => console.error('affiliate refund', e));
+  await require('./affiliates').onRefund(o, core).catch((e) => console.error('affiliate refund', require('./util').errLine(e)));
   // Open payouts on the accounts being closed are denied first (the trader is told), then the accounts close.
   // A reset order closes nothing: its account was bought with another order.
   const denied = [];

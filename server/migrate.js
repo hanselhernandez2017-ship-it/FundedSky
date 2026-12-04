@@ -91,7 +91,9 @@ async function migrate() {
 // A failure is logged and never stops the server starting; the next start tries again. It runs after the server is listening
 // (index.js), not inside migrate(): a concurrent build waits for older open transactions (the old instance during a deploy),
 // and holding start-up for it could run past Railway's health check.
-const AUDIT_IDX = [['audit_target_id', '(target, id DESC)'], ['audit_actor_id', '(actor_id, id DESC)'], ['audit_created', '(created_at DESC)']];
+const AUDIT_IDX = [['audit_target_id', '(target, id DESC)'], ['audit_actor_id', '(actor_id, id DESC)'], ['audit_created', '(created_at DESC)'],
+  // the daily retention (privacy.js) finds entries that still hold an address or device without reading the whole log
+  ['audit_ipdev', "(created_at) WHERE meta ? 'ip' OR meta ? 'device'"]];
 async function auditIndexes() {
   for (const [name, cols] of AUDIT_IDX) {
     try {

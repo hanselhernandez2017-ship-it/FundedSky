@@ -291,7 +291,8 @@ function clock(c) {
 module.exports = {
   clock,
   stop: async () => { stopping = true; await (running || Promise.resolve()); },
-  tick: async () => { await sweep(); return 0; },
+  // Retention (90-day flag names, 2-year ban fingerprints): once a day from privacy.daily, whether or not the bot is set up
+  retention: async () => { await sweep(); return 0; },
   components: { 'safety:dismiss:': dismissButton },
   adminActions: {
     list: { roles: ['support'], readOnly: true, method: 'GET', run: async (staff, q) => {
