@@ -37,7 +37,8 @@
 //      onMail:        async (key, userId, vars, c) => void mail.t() of the alert emails in MAIL_KEYS only, real traders only
 //                                                          (no mock or .fundedsky.test users), in the background
 //      onLink:        async (userId, discordId, c) => void after Link Discord (background)
-//      forget:        async (userId, discordId, { wasBanned }) => void    personal data deleted (wasBanned: banned before the deletion began): delete or blank this plugin's rows
+//      forget:        async (userId, discordId, { wasBanned, pastIds }) => void    personal data deleted (wasBanned: banned before the deletion began;
+//                     discordId: the current link or null; pastIds: Discord ids they linked before): delete or blank this plugin's rows
 //      forTrader:     async (user, c) => object|null       added to the dashboard's DISCORD.x.<plugin>
 //      adminActions:  { <act>: { roles: ['support', ...], method: 'POST', run: async (staffUser, input, req) => json } }
 //      traderActions: { <act>: { method: 'POST', run: async (user, input, req) => json } }      GET or POST only
@@ -381,18 +382,44 @@ function forgetRoles(discordId) {
   const work = bot().then((c) => dropRoles(c, discordId, 'Personal data deleted', false, false));
   Promise.race([work, new Promise((r) => setTimeout(r, 30000).unref())]).catch((e) => console.error('[discord] forget', e.message));
 }
+// The Discord accounts a trader linked before their current one (Unlink, or a re-link to another account), for a data deletion:
+// users.discord_id holds only the current one. From data already kept: the audit log's discord.link (discord, replaced),
+// discord.unlink and discord.roles entries for the trader, and the ticket and flag rows that carry their account. Left out: the
+// current link, and any account another FundedSky user holds now or held after this one did (the newest link, unlink, role sync or
+// replaced-by-a-re-link entry for that account names someone else): that data is theirs, not this trader's.
+async function pastIds(uid, tid) {
+  if (!uid) return [];
+  const rows = await db.all(`WITH had AS (
+      SELECT meta->>'discord' AS id FROM audit WHERE $2::text <> '' AND target=$2::text AND action IN ('discord.link','discord.unlink','discord.roles')
+      UNION SELECT meta->>'replaced' FROM audit WHERE $2::text <> '' AND target=$2::text AND action='discord.link'
+      UNION SELECT discord_id FROM discord_tickets WHERE user_id=$1
+      UNION SELECT discord_id FROM discord_flags WHERE user_id=$1),
+    ids AS (SELECT id FROM had WHERE id ~ '^[0-9]{17,20}$' AND id NOT IN (SELECT discord_id FROM users WHERE id=$1 AND discord_id IS NOT NULL)),
+    ev AS (SELECT a.id, a.target, a.meta->>'discord' AS did FROM audit a WHERE a.action IN ('discord.link','discord.unlink','discord.roles') AND a.meta->>'discord' IN (SELECT id FROM ids)
+      UNION ALL SELECT a.id, a.target, a.meta->>'replaced' FROM audit a WHERE a.action='discord.link' AND a.meta->>'replaced' IN (SELECT id FROM ids)),
+    last AS (SELECT DISTINCT ON (did) did, target FROM ev ORDER BY did, id DESC)
+    SELECT i.id FROM ids i WHERE NOT EXISTS (SELECT 1 FROM users o WHERE o.discord_id=i.id AND o.id<>$1)
+      AND NOT EXISTS (SELECT 1 FROM last l WHERE l.did=i.id AND l.target<>$2::text) ORDER BY i.id`, [uid, String(tid || '')]);
+  return rows.map((r) => r.id);
+}
 // opts.wasBanned: the trader was banned before the deletion began (anonymize bans everyone first; the plugins cannot tell otherwise).
+// opts.pastIds: the Discord accounts they linked before (pastIds() above; anonymize reads them before it changes anything). Their
+// rows go as well: tickets opened, transcripts written in, flags. Roles are not taken off them (Unlink did that already) and no
+// new record is made for them (the dc_safety ban fingerprint is for the current link only, as before).
 // Personal data deleted (admin.js anonymize): the roles come off in the background (forgetRoles), the ticket rows this file wrote go,
 // then every plugin's forget hook runs (their own rows), each capped at 20 seconds. Runs whether or not Discord was linked (a
 // plugin may hold rows by user id only). Returns { failed: [the parts that could not finish] } for the audit entry; never throws.
 async function forget(uid, discordId, opts) {
-  const left = []; const id = /^\d{17,20}$/.test(String(discordId || '')) ? String(discordId) : null;
+  const ok = (x) => /^\d{17,20}$/.test(String(x || ''));
+  const left = []; const id = ok(discordId) ? String(discordId) : null;
+  const past = [...new Set(((opts && Array.isArray(opts.pastIds)) ? opts.pastIds : []).filter(ok).map(String))].filter((x) => x !== id);
+  const all = (id ? [id] : []).concat(past);
   if (id) forgetRoles(id);
-  // Their tickets: by account, and those opened by their Discord account before it was linked (no account on the row)
-  try { await db.q('DELETE FROM discord_tickets WHERE ($1::int IS NOT NULL AND user_id=$1::int) OR ($2::text IS NOT NULL AND user_id IS NULL AND discord_id=$2::text)', [uid || null, id]); } catch (e) { left.push('tickets'); console.error('[discord] forget tickets', e.message); }
+  // Their tickets: by account, and those opened by any Discord account of theirs while it was not linked (no account on the row)
+  try { await db.q('DELETE FROM discord_tickets WHERE ($1::int IS NOT NULL AND user_id=$1::int) OR (user_id IS NULL AND discord_id = ANY($2::text[]))', [uid || null, all]); } catch (e) { left.push('tickets'); console.error('[discord] forget tickets', e.message); }
   for (const p of plugins().values()) {
     if (!p.forget) continue;
-    try { await capped(Promise.resolve().then(() => p.forget(uid || null, id, { wasBanned: !!(opts && opts.wasBanned) })), 20000, 'forget ' + p.name); } catch (e) { left.push(p.name); console.error('[discord] forget ' + p.name, e.message); }
+    try { await capped(Promise.resolve().then(() => p.forget(uid || null, id, { wasBanned: !!(opts && opts.wasBanned), pastIds: past.slice() })), 20000, 'forget ' + p.name); } catch (e) { left.push(p.name); console.error('[discord] forget ' + p.name, e.message); }
   }
   return { failed: left };
 }
@@ -879,5 +906,5 @@ async function tick() {
 module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role, embed, dm, since, REAL_USER, optedIn, appUrl, siteUrl, settingsUrl, abs, failed, reply, deferred, finish, EPH, capped,
   plugins, action, xGuard, MAIL_KEYS, dispatch, onMail, forget, clock, startClock, stopClock, commandList, commandHash, autoCommands, MODS, _use, _reset,
   optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, lastStatus, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
-  start, callback, unlink, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
+  start, callback, unlink, pastIds, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
   MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: Q, _idle };

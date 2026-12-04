@@ -276,8 +276,13 @@ module.exports = {
   // Personal data deleted (opts.wasBanned: the trader was really banned BEFORE the deletion began: anonymize bans everyone as its
   // first step, so the status in the database no longer says). A banned trader's flag stays with its dkey (so the account still
   // matches) but loses the id and names; anyone else's flags of every kind are deleted.
+  // Another user's ban flag (banned_link with a different user_id) is never deleted or blanked here, even when it carries this
+  // Discord account (a banned trader's account later linked by someone else): that fingerprint is theirs.
+  // opts.pastIds (Discord accounts they linked before): treated like the current one, except that no ban flag is ever made for them
+  // (only the current link gets one, as before); a ban flag they already have keeps its dkey and loses the id and name.
   forget: async (uid, discordId, opts) => {
     const key = discordId ? DC().idKey(discordId) : null;
+    const past = ((opts && opts.pastIds) || []).map(String).filter((x) => SNOWFLAKE.test(x) && x !== String(discordId || ''));
     let ban = !!(opts && opts.wasBanned);
     // A trader banned before the audit log carried statuses has a flag made by the one-off backfill: kept too
     // The backfilled flag counts only while the ban stands: not closed as lifted, the user still banned, and the last audit status not active
@@ -288,9 +293,14 @@ module.exports = {
     if (ban) {
       if (key) await db.q("INSERT INTO discord_flags(kind, dkey, user_id, detail) VALUES('banned_link',$1,$2,$3::jsonb) ON CONFLICT (kind, dkey) DO NOTHING", [key, uid || null, JSON.stringify({ reason: 'Linked Discord account of a banned trader', in: false, banned_at: new Date().toISOString() })]);
       await db.q("DELETE FROM discord_flags WHERE kind <> 'banned_link' AND (($1::int IS NOT NULL AND user_id=$1::int) OR ($2::text IS NOT NULL AND (discord_id=$2::text OR dkey=$3::text)))", [uid || null, discordId || null, key]);
-      await db.q("UPDATE discord_flags SET discord_id=NULL, username=NULL, detail = detail - 'name' WHERE kind='banned_link' AND (($1::int IS NOT NULL AND user_id=$1::int) OR ($2::text IS NOT NULL AND discord_id=$2::text))", [uid || null, discordId || null]);
+      await db.q("UPDATE discord_flags SET discord_id=NULL, username=NULL, detail = detail - 'name' WHERE kind='banned_link' AND (($1::int IS NOT NULL AND user_id=$1::int) OR ($2::text IS NOT NULL AND discord_id=$2::text)) AND (user_id IS NULL OR user_id=$1::int)", [uid || null, discordId || null]);
     } else {
-      await db.q("DELETE FROM discord_flags WHERE ($1::int IS NOT NULL AND user_id=$1::int) OR ($2::text IS NOT NULL AND (discord_id=$2::text OR dkey=$3::text))", [uid || null, discordId || null, key]);
+      await db.q("DELETE FROM discord_flags WHERE (($1::int IS NOT NULL AND user_id=$1::int) OR ($2::text IS NOT NULL AND (discord_id=$2::text OR dkey=$3::text))) AND NOT (kind='banned_link' AND user_id IS NOT NULL AND user_id IS DISTINCT FROM $1::int)", [uid || null, discordId || null, key]);
+    }
+    if (past.length) {
+      const pk = past.map((x) => DC().idKey(x));
+      await db.q("DELETE FROM discord_flags WHERE (discord_id = ANY($1::text[]) OR dkey = ANY($2::text[])) AND NOT (kind='banned_link' AND ($3::boolean OR (user_id IS NOT NULL AND user_id IS DISTINCT FROM $4::int)))", [past, pk, ban, uid || null]);
+      await db.q("UPDATE discord_flags SET discord_id=NULL, username=NULL, detail = detail - 'name' WHERE kind='banned_link' AND discord_id = ANY($1::text[]) AND (user_id IS NULL OR user_id=$2::int)", [past, uid || null]);
     }
   },
   _t: { fold, suspect, namesOf, scan, bannedLinks, impersonation, flagMessage, dismissButton, resolve, sweep, esc, backfill, isTitle, idle: () => running || Promise.resolve(), consts: { NAME_DAYS, BANNED_DAYS } }

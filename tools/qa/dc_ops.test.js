@@ -364,6 +364,13 @@ test('close: an old ticket with no row gets its opener, and forget deletes trans
   await P.forget(null, '300000000000000042'); assert.equal(await row(th), null); assert.equal(await row(th2), null);
   const th3 = TH(52); await dbm.q("INSERT INTO discord_tickets(thread_id, channel_id, discord_id, status) VALUES($1,$2,'300000000000000101','open')", [th3, SUPPORT]); await P.forget(null, '300000000000000042'); assert.ok(await row(th3));
 });
+test('forget after Unlink: transcripts written by Discord accounts linked before (pastIds) go too, with or without a current link', async () => {
+  const mk = async (n, author) => { const th = TH(n); await dbm.q('DELETE FROM discord_tickets WHERE thread_id=$1', [th]); await dbm.q("INSERT INTO discord_tickets(thread_id, channel_id, discord_id, status, closed_at, transcript) VALUES($1,$2,'300000000000000100','closed',now(),$3)", [th, SUPPORT, JSON.stringify({ messages: [{ author_id: '300000000000000100', content: 'hi' }, { author_id: author, content: 'x' }] })]); return th; };
+  const a = await mk(53, '300000000000000061'), b = await mk(54, '300000000000000062'), c = await mk(55, '300000000000000063'), keep = await mk(56, '300000000000000064');
+  await P.forget(7, null, { pastIds: ['300000000000000061', 'nope'] }); assert.equal(await row(a), null); assert.ok(await row(b));
+  await P.forget(7, '300000000000000063', { pastIds: ['300000000000000062'] }); assert.equal(await row(b), null); assert.equal(await row(c), null); assert.ok(await row(keep), 'someone else');
+  await dbm.q('DELETE FROM discord_tickets WHERE thread_id=$1', [keep]);
+});
 test('admin: viewing one transcript is audited', async () => {
   const th = await openTicket(60); mkMsgs(2); await closeBtn(th, '300000000000000001'); await dbm.q("DELETE FROM audit WHERE action='discord.transcript.view'");
   await DC.action('admin', 'ops', 'transcript').run(admin, { id: th }); assert.equal((await dbm.one("SELECT count(*)::int n FROM audit WHERE action='discord.transcript.view' AND target=$1", [th])).n, 1);
