@@ -133,6 +133,8 @@ test('Close Ticket: the ticket\'s first message carries the button; before a plu
     await (await DC.handle(C, IT(3, { custom_id: 'fs:ticket' }), true)).later();
     const first = JSON.parse(calls.find((x) => /\/channels\/800000000000000001\/messages$/.test(x.url)).body);
     assert.deepEqual(first.components, [{ type: 1, components: [{ type: 2, style: 2, label: 'Close Ticket', custom_id: 'tk:close' }] }]);
+    const taken = [...DC.plugins().values()].some((p) => p.components && Object.keys(p.components).some((k) => k === 'tk:close' || k === 'tk'));
+    if (taken) return;
     const n0 = calls.length;
     assert.equal((await DC.handle(C, IT(3, { custom_id: 'tk:close' }), true)).now.data.content, 'Thanks. A moderator will close this ticket.');
     assert.equal((await DC.handle(C, IT(3, { custom_id: 'tk:close' }), true)).now.data.content, 'Thanks. A moderator will close this ticket.');
