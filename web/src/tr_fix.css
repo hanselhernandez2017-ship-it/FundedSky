@@ -823,3 +823,8 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 .dcb{margin-top:26px}
 .dcb .dcl .e{display:flex;gap:8px;flex:none}
 @media (max-width:600px){.dcb .dcl{flex-wrap:wrap;gap:10px}.dcb .dcl .e{width:100%;justify-content:flex-start}}
+/* Settings › Profile › Discord › Discord Alerts (tr_pages3.js dcAlerts) */
+.fsbo .dcb .dca{margin-top:24px}
+.fsbo .dcb .dca h3{margin:0 0 4px;font-size:15px;font-weight:600;color:var(--tx)}
+.fsbo .dcb .dca>p.mu{margin:0 0 10px;font-size:13px}
+.fsbo .dcb .dca .note{margin:6px 0 8px}.fsbo .dcb .dca .note>div{display:flex;flex-direction:column;gap:3px;min-width:0}

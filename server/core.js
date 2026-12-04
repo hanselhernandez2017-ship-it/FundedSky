@@ -638,7 +638,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       const approvers = (opt.first ? [opt.first] : []).concat([{ id: actorId, name: who ? `${who.first} ${who.last || ''}`.trim() : '', note: note || '', at: new Date().toISOString() }]);
       const notes = approvers.map((x) => x.note).filter(Boolean).join(' · ');
       await c.q("UPDATE payouts SET status='approved', approved_at=now(), reviewed_by=$2, note=$3, approvers=$4 WHERE id=$1", [p.id, actorId, notes, JSON.stringify(approvers)]);
-      M('payok', p.user_id, { amount: money(p.amount), method: p.method, url });
+      M('payok', p.user_id, { amount: money(p.amount), method: p.method, url, payout: p.code });
       await notify(c, p.user_id, `Payout ${p.code} approved`, `${money(p.amount)} is being sent to ${p.method}.`, 'payouts');
     } else if (action === 'pay') {
       if (!opt.sent) await sendCheck(c, p, a, { closedOk: !!opt.closedOk }); else if (p.status !== 'approved') bad('Approve the payout first.');
