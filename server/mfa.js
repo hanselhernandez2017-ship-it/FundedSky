@@ -144,4 +144,4 @@ async function resetTrader(uid) { await reset(uid); require('./mail').t('twofaof
 // c: a transaction client, when the reset is part of a larger change (google.js reclaim)
 async function reset(uid, c) { c = c || db; await c.q('UPDATE users SET mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, mfa_step=0, mfa_fails=0, mfa_locked_until=NULL WHERE id=$1', [uid]); await c.q('DELETE FROM sessions WHERE user_id=$1', [uid]); }
 
-module.exports = { totp, checkCode, challenge, setup, enable, reset, b32enc, stepNow, bump, turnOff, regen, resetTrader, noPassword, payNeedsCode, payCode, FRESH_MIN };
+module.exports = { totp, checkCode, challenge, setup, enable, reset, b32enc, stepNow, bump, tooMany, turnOff, regen, resetTrader, noPassword, payNeedsCode, payCode, FRESH_MIN };

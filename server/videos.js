@@ -96,7 +96,8 @@ async function remove(id) {
 async function serve(req, res) {
   await init();
   const m = /^(\d{1,9})\.(mp4|webm|mov|jpg)$/.exec(req.params.file || ''); if (!m) return res.status(404).end();
-  const staff = !!(req.user && req.user.role && req.user.role !== 'trader');
+  // hidden videos: only a staff session that passed two-step login from an allowed network (the same check as the back office)
+  const staff = require('./auth').staffOk(req.user);
   const v = await db.one(`SELECT id, live, mime, size, poster_mime, ${m[2] === 'jpg' ? 'poster' : 'NULL poster'} FROM trader_videos WHERE id=$1`, [+m[1]]);
   if (!v || (!v.live && !staff)) return res.status(404).end();
   res.set('X-Content-Type-Options', 'nosniff');

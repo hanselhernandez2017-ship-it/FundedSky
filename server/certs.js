@@ -105,24 +105,43 @@ async function compAll() {
   return out;
 }
 
+// Lookup index for /cert/:id. A public ID is a keyed hash, so it cannot be turned back into a payout code or an account ID, and
+// a plain ID is easier to match than to parse. Instead of reading every paid payout and every passed or funded account on each
+// request (nightly finding A10), one pass maps every public, plain and old ID to its record. It is kept in memory and rebuilt
+// when an ID is not in it, at most once every IDX_MS (and in any case after IDX_MAX), so unknown IDs cost one scan per interval
+// however many are asked for. A hit is then read by its own key and checked again, so a record that changed since (a payout no
+// longer paid, an account reset) is judged by the database, never by the index.
+const IDX_MS = 30000; const IDX_MAX = 10 * 60000; let IDX = null; let idxRun = null;
+async function buildIdx() {
+  await secret(); const pub = new Map(); const raw = new Map(); const old = new Map(); const by = {};
+  const add = (src, row) => { const key = certId(src); raw.set(key, row); pub.set(pubOf(key), key); const o = certIdOld(src); if (!old.has(o)) old.set(o, []); old.get(o).push(key); };
+  for (const p of await db.all("SELECT code, user_id, amount, paid_at FROM payouts WHERE status='paid'")) { add('o' + p.code, p.code); (by[p.user_id] = by[p.user_id] || []).push(p); }
+  for (const [uid, ps] of Object.entries(by)) for (const x of lifeCerts(+uid, ps)) pub.set(pubOf(x.id), x.id);
+  for (const a of await db.all('SELECT id, kind, funded_at IS NOT NULL AS f, passed_at IS NOT NULL AS p FROM accounts WHERE funded_at IS NOT NULL OR passed_at IS NOT NULL')) {
+    if (a.kind === 'funded' && a.f) add('f' + a.id, a.id);
+    if (a.p) add('p' + a.id, a.id);
+  }
+  IDX = { pub, raw, old, at: Date.now() }; return IDX;
+}
+async function idx(fresh) { const age = IDX ? Date.now() - IDX.at : Infinity; if (age < (fresh ? IDX_MS : IDX_MAX)) return IDX; return idxRun || (idxRun = buildIdx().finally(() => { idxRun = null; })); }
+// Looks a value up in the index, rebuilding it once (if old enough) when it is not there
+async function inIdx(get) { const v = get(await idx(false)); return v !== undefined ? v : get(await idx(true)); }
+
 // Find one by its public ID. The letter after CF- says where to look.
 // A public ID is looked for among the records of its kind; a plain ID is found directly and marked viaOld (page() decides who may see it)
 async function find(id) {
   id = clean(id, 40); if (!/^CF-[OFPLC][A-Za-z0-9_-]{1,34}$/.test(id)) return null; await secret();
-  if (isPub(id)) { const off = await certOff(); const t = id.charAt(3); let key = null;
-    if (t === 'O' && !off.Payout) { for (const p of await db.all("SELECT code FROM payouts WHERE status='paid'")) if (pubOf(certId('o' + p.code)) === id) { key = certId('o' + p.code); break; } }
-    else if (t === 'F' && !off.Funded) { for (const a of await db.all("SELECT id FROM accounts WHERE kind='funded' AND funded_at IS NOT NULL")) if (pubOf(certId('f' + a.id)) === id) { key = certId('f' + a.id); break; } }
-    else if (t === 'P' && !off.Passed) { for (const a of await db.all('SELECT id FROM accounts WHERE passed_at IS NOT NULL')) if (pubOf(certId('p' + a.id)) === id) { key = certId('p' + a.id); break; } }
-    else if (t === 'L' && !off['Lifetime Payouts']) { const by = {}; for (const p of await db.all("SELECT user_id, amount, paid_at FROM payouts WHERE status='paid'")) (by[p.user_id] = by[p.user_id] || []).push(p);
-      for (const [uid, ps] of Object.entries(by)) { const hit = lifeCerts(+uid, ps).find((x) => pubOf(x.id) === id); if (hit) { key = hit.id; break; } } }
-    return key ? findKey(key) : null; }
+  if (isPub(id)) { const off = await certOff(); const t = id.charAt(3); const name = { O: 'Payout', F: 'Funded', P: 'Passed', L: 'Lifetime Payouts' }[t];
+    if (off[name]) return null; const key = await inIdx((I) => I.pub.get(id));
+    return key && key.charAt(3) === t ? findKey(key) : null; }
   const c = await findKey(id); if (c && c.id !== c.key) c.viaOld = true; return c;
 }
 async function findKey(id) {
   const off = await certOff(); const t = id.charAt(3); let c = null; let uid = null;
-  if (t === 'O' && !off.Payout) { for (const p of await db.all("SELECT p.code, p.amount, p.paid_at, p.user_id, a.size FROM payouts p LEFT JOIN accounts a ON a.id=p.account_id WHERE p.status='paid'")) if (certId('o' + p.code) === id) { c = one.payout(p); break; } }
-  else if (t === 'F' && !off.Funded) { for (const a of await db.all("SELECT id, user_id, size, kind, plan, comp, funded_at FROM accounts WHERE kind='funded' AND funded_at IS NOT NULL AND parent_id IS NOT NULL")) if (certId('f' + a.id) === id) { c = one.funded(a); break; } }
-  else if (t === 'P' && !off.Passed) { for (const a of await db.all('SELECT id, user_id, size, kind, plan, comp, passed_at FROM accounts WHERE passed_at IS NOT NULL')) if (certId('p' + a.id) === id) { c = one.passed(a, await require('./core').catalog().catch(() => null)); break; } }
+  const rawOf = () => (/^CF-[OFP]/.test(id) ? inIdx((I) => I.raw.get(id)) : null);
+  if (t === 'O' && !off.Payout) { const code = await rawOf(); const p = code && await db.one("SELECT p.code, p.amount, p.paid_at, p.user_id, a.size FROM payouts p LEFT JOIN accounts a ON a.id=p.account_id WHERE p.code=$1 AND p.status='paid'", [code]); if (p && certId('o' + p.code) === id) c = one.payout(p); }
+  else if (t === 'F' && !off.Funded) { const aid = await rawOf(); const a = aid && await db.one("SELECT id, user_id, size, kind, plan, comp, funded_at FROM accounts WHERE id=$1 AND kind='funded' AND funded_at IS NOT NULL AND parent_id IS NOT NULL", [aid]); if (a && certId('f' + a.id) === id) c = one.funded(a); }
+  else if (t === 'P' && !off.Passed) { const aid = await rawOf(); const a = aid && await db.one('SELECT id, user_id, size, kind, plan, comp, passed_at FROM accounts WHERE id=$1 AND passed_at IS NOT NULL', [aid]); if (a && certId('p' + a.id) === id) c = one.passed(a, await require('./core').catalog().catch(() => null)); }
   else if (t === 'L' && !off['Lifetime Payouts']) { const m = /^CF-L(\d+)-(\d+)$/.exec(id); uid = m ? +m[1] : null;
     if (uid) { const hit = lifeCerts(uid, await db.all("SELECT amount, paid_at FROM payouts WHERE status='paid' AND user_id=$1", [uid])).find((x) => x.id === id); if (hit) c = one.life(hit, uid); } }
   else if (t === 'C' && !off.Competition) { const p = compCertParse(id); const w = p && ((await compWinners())[p.comp] || []).find((x) => x && x.pos === p.pos);
@@ -132,12 +151,7 @@ async function findKey(id) {
 }
 // A link made before certificate IDs were unique (CF- and five digits): it still opens when only one certificate ever had that number
 async function findOld(id) {
-  id = clean(id, 20); if (!/^CF-\d{5}$/.test(id)) return null; const hits = [];
-  for (const p of await db.all("SELECT code FROM payouts WHERE status='paid'")) if (certIdOld('o' + p.code) === id) hits.push(certId('o' + p.code));
-  for (const a of await db.all('SELECT id, kind, funded_at, passed_at FROM accounts WHERE funded_at IS NOT NULL OR passed_at IS NOT NULL')) {
-    if (a.kind === 'funded' && a.funded_at && certIdOld('f' + a.id) === id) hits.push(certId('f' + a.id));
-    if (a.passed_at && certIdOld('p' + a.id) === id) hits.push(certId('p' + a.id));
-  }
+  id = clean(id, 20); if (!/^CF-\d{5}$/.test(id)) return null; const hits = (await inIdx((I) => I.old.get(id))) || [];
   return hits.length === 1 ? find(hits[0]) : null;
 }
 const revoked = async () => { const v = ((await db.one("SELECT v FROM kv WHERE k='store.rewards.revoked'").catch(() => null)) || {}).v; return Array.isArray(v) ? v : []; };

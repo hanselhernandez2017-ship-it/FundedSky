@@ -178,13 +178,25 @@ function authLog(uid, action, req, meta) {
 }
 async function mfaLogin(req, res) { const r = await require('./mfa').challenge(req.body.ticket, req.body.code); if (r.user.status === 'banned') bad('This account is closed. Contact support.', 403); if (STAFF.includes(r.user.role) && r.user.status === 'suspended') bad('Your back office access is suspended. Ask an admin to turn it back on.', 403); if (r.user.status === 'suspended') bad(`This account is locked while our team reviews it. Reply to the email we sent you, or write to ${(await mail.cfg()).brand.support}.`, 403); if (!(await startSession(req, res, r.user, { mfa: true, login: true, backup: r.backup && r.user.role === 'trader', passHash: r.user.pass_hash }))) bad('Your login timed out. Enter your password again.', 401); return { ok: true, role: r.user.role, backupLeft: r.backup ? r.left : undefined }; }
 async function logout(req, res) { if (req.sess) await db.q('DELETE FROM sessions WHERE token=$1', [req.sess]); res.setHeader('Set-Cookie', [`${COOKIE}=; Path=/; Max-Age=0`, 'fs_dom=; Path=/; Max-Age=0']); return { ok: true }; }
-async function forgot(req) {
+// opt.staff: Back Office › Send Reset Link (a staff member chose to send it; not counted toward the hourly cap)
+async function forgot(req, opt = {}) {
   const email = clean(req.body.email, 200).toLowerCase();
   const u = await db.one('SELECT * FROM users WHERE email=$1', [email]);
   // the link is made and sent after the answer, so an address with an account takes no longer to answer than one without
-  if (u && u.status !== 'banned' && req.get) authLog(u.id, 'auth.reset.request', req, {});
-  if (u && u.status !== 'banned') makeToken(u.id, 'reset', 0.5).then((t) => mail.sendT('pwreset', email, { first_name: u.first, url: `${BASE()}/reset-password?token=${t}` }, { uid: u.id })).catch((e) => console.error('forgot-password email', e.message));
+  if (u && u.status !== 'banned') resetMail(req, u, email, !!opt.staff).catch((e) => console.error('forgot-password email', e.message));
   return { ok: true };
+}
+// At most RESET_CAP reset emails an hour per address (counted in the database, server/guard.js), so nobody can flood an inbox with
+// them. Past the cap nothing is sent and the answer stays the same, so it says nothing about whether the address has an account.
+// A new link withdraws the earlier unused ones: only the latest reset email works.
+const RESET_CAP = 3;
+async function resetMail(req, u, email, staff) {
+  const capped = !staff && !limitsOff() && (await require('./guard').bump('forgot:' + require('crypto').createHash('sha256').update(String(email).toLowerCase()).digest('hex').slice(0, 32), 3600)).n > RESET_CAP;
+  if (req.get) authLog(u.id, 'auth.reset.request', req, capped ? { sent: false, why: 'more than ' + RESET_CAP + ' an hour' } : {});
+  if (capped) return;
+  await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='reset' AND used=false", [u.id]);
+  const t = await makeToken(u.id, 'reset', 0.5);
+  await mail.sendT('pwreset', email, { first_name: u.first, url: `${BASE()}/reset-password?token=${t}` }, { uid: u.id });
 }
 // Lets the reset page say at once when a link is bad, used or expired (before the person types a new password)
 async function resetCheck(req) { const t = await db.one(`SELECT 1 FROM tokens t JOIN users u ON u.id=t.user_id WHERE ${tokWhere('t.token')} AND t.kind='reset' AND t.used=false AND t.expires_at > now() AND u.status<>'banned'`, tokArgs(req.body.token)); return { ok: !!t }; }
@@ -313,8 +325,11 @@ async function changeEmail(req) {
   mailVerify(nu.row, nu.code).catch((e) => console.error('change-email code', e.message)); return { ok: true, email };
 }
 async function changePassword(req) {
-  const u = await db.one('SELECT * FROM users WHERE id=$1', [req.user.id]);
-  if (!(await bcrypt.compare(String(req.body.current || ''), u.pass_hash))) bad('Your current password is not right.');
+  const u = await db.one('SELECT * FROM users WHERE id=$1', [req.user.id]); const M = require('./mfa');
+  // wrong current passwords count toward the same 10-per-15-minutes limit as Turn Off Two-Step Login (mfa.js), so a stolen session
+  // cannot be used to guess the password
+  await M.tooMany(u.id);
+  if (!(await bcrypt.compare(String(req.body.current || ''), u.pass_hash))) { M.bump('u' + u.id); bad('Your current password is not right.'); }
   const pass = String(req.body.password || ''); pwRule(pass);
   if (await bcrypt.compare(pass, u.pass_hash)) bad('Your new password must be different from your current one.');
   await db.q('UPDATE users SET pass_hash=$2 WHERE id=$1', [u.id, await bcrypt.hash(pass, 10)]);
