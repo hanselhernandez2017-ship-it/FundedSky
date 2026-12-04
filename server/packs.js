@@ -341,7 +341,8 @@ async function useCard(user, cardUid, body) {
       else if (fx.t === 'news') { if (!plain.news) bad('This account has no news rule, so the card would change nothing.'); perks.newsUntil = new Date(Math.max(Date.now(), perks.newsUntil ? Date.parse(perks.newsUntil) : 0) + num(fx.days, 1) * 864e5).toISOString(); }
       else if (fx.t === 'idle') { if (!plain.inactivity) bad('This account has no inactivity rule, so the card would change nothing.'); perks.idleDays = (perks.idleDays || 0) + num(fx.days, 30); }
       else if (fx.t === 'payCons') { if (perks.payCons) bad('Your next payout already skips consistency.'); perks.payCons = true; }
-      else if (fx.t === 'split') { if (fx.to) { if (perks.splitTo >= fx.to) bad('This account already has that split.'); perks.splitTo = num(fx.to, 100); } else { if ((now.split || 0) >= 100) bad('This account already keeps 100% of profits.'); perks.splitAdd = (perks.splitAdd || 0) + num(fx.add, 5); } }
+      // a permanent +split card is pointless only if the split stays 100% after a first-payouts run too (Prime's first payout, Keep 100%)
+      else if (fx.t === 'split') { if (fx.to) { if (perks.splitTo >= fx.to) bad('This account already has that split.'); perks.splitTo = num(fx.to, 100); } else { if ((now.split || 0) >= 100 && (RU.rulesFor(cat, Object.assign({}, a, { payout_count: Math.max(Number(a.payout_count) || 0, Number(now.splitFirstCount) || 0), perks: Object.assign({}, a.perks || {}, { splitOnce: undefined }) })).split || 0) >= 100) bad('This account already keeps 100% of profits.'); perks.splitAdd = (perks.splitAdd || 0) + num(fx.add, 5); } }
       else if (fx.t === 'balance') { await c.q('UPDATE accounts SET balance=balance+$2 WHERE id=$1', [a.id, num(fx.amt)]); }
       else if (fx.t === 'reset') { await core.resetAccount(c, a.id, user.id, 0); }
       else bad('This card cannot be used yet.');

@@ -42,6 +42,10 @@ profit from trades held under 11 seconds capped at 50%.
 - Bundles (evaluations only): 2 accounts 10%, 3 accounts 15%, 5 accounts 20%. Codes don't stack with bundles
   (the better deal applies). Promo codes capped at 30%. Every size has a floor at 50% of its price.
 - Add-ons: Free Reset 20% of the price, Daily Payouts 35% (Essential and Prime).
+- Keep 100% (Instant only, added Dec 2026 by `server/keep100.js`, once, only if missing): 25% of the price ($87 / $125 / $167 / $207,
+  whole dollars like every add-on). 100% split on the first 3 paid payouts, then the plan's split. Written into the account's rule
+  snapshot at purchase (`rules.keep100Snap`: `splitFirst` 100, `splitFirstCount` 3); the dashboard shows how many are left.
+  Tests `tools/qa/keep100.test.js`.
 
 ## Packs and credits
 

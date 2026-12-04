@@ -149,7 +149,9 @@ function payoutState(cat, a, x, who) {
     account: a.id, canRequestNow: reasons.length === 0, reasons,
     checks: (q.checks || []).map((c) => ({ label: c.label, met: !!c.ok, have: c.have, need: c.need })),
     availableNow: usd(q.ok ? q.max : 0), maxIfEligible: usd(q.max || 0), minimum: usd(q.payoutMin || r.payoutMin),
-    split: R.splitText(r), nextPayoutNumber: q.number || (a.payout_count || 0) + 1,
+    split: R.splitText(r), nextPayoutNumber: q.number || (a.payout_count || 0) + 1, nextPayoutSplitPct: r.split,
+    // Keep 100% (Instant add-on): how many of its 100% payouts are left (paid payouts only)
+    ...((k) => (k ? { keep100: { payoutsLeft: k.left, of: k.of, splitAfter: k.then, text: R.keep100Text(k) } } : {}))(R.keep100Of(a, r)),
     pending: x.pendAll && x.pendAll.length ? x.pendAll.map((p) => ({ code: p.code, amount: usd(p.amt), status: payStatus(p.st) })) : []
   };
 }

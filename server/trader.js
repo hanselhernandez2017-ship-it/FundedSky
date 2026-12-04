@@ -103,6 +103,8 @@ function acctView(cat, a, C) {
       x.fPay = { winDays: fr.daily ? 1 : fr.winDays, winDayMin: fr.winDayMin, cons: fr.consOff || fr.daily ? 0 : fr.consistency, split: R.splitText(fr), payoutMin: fr.payoutMin, dd: fr.ddType }; }
   } else {
     x.target = start + (r.instant && !(a.payout_count > 0) ? r.goal : Math.ceil(r.payoutMin / (r.split / 100)) + r.cushion);
+    // Keep 100% (Instant add-on): { of, used, left, then } and its line ("Keep 100%: 2 of 3 payouts left"); paid payouts only
+    { const k = R.keep100Of(a, r); if (k) x.keep = Object.assign(k, { txt: R.keep100Text(k) }); }
     x.goal = r.goal || 0;
     x.avail = q && q.ok ? q.max : 0; x.maxAvail = q ? q.max : 0; x.quote = q; x.cap = r.cap; x.lifetime = r.lifetime; x.winDays = a.cycle_win_days; x.needWin = (a.addons || []).includes('daily') ? 1 : r.winDays;
     // the best day counts today's P&L while the day is open (rules.cycleBest), as the payout quote does

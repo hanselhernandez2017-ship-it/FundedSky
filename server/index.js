@@ -886,6 +886,7 @@ db.job(() => migrate()).then(() => db.job(async () => {
   try { const cat = await core.catalog(true); const RR = require('./rules'); for (const a of await db.all('SELECT id, plan, size FROM accounts WHERE rs IS NULL')) await db.q('UPDATE accounts SET rs=$2 WHERE id=$1', [a.id, RR.snapshot(cat, a.plan, a.size)]); } catch (e) { console.error('rules backfill', e.message); }
   try { if (await require('./planmigr').run()) console.log('Catalog updated: full rule sets'); } catch (e) { console.error('plan update', e.message); }
   try { if (await require('./plans2026').run()) console.log('Catalog updated: launch plans'); } catch (e) { console.error('launch plans update', e.message); }
+  try { if (await require('./keep100').run()) console.log('Catalog updated: Keep 100% add-on'); } catch (e) { console.error('keep 100% add-on update', e.message); }
   try { const n = await flows.taxEncryptOld(); if (n) console.log('Tax forms encrypted: ' + n); } catch (e) { console.error('tax form encryption', e.message); }
   // A missing SECRETS_KEY in production is logged loudly and kept in System Health's error list (integrations.js keyWarning)
   if (I.keyWarning()) db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', ['startup', 'SECURITY: ' + I.keyWarning()]).catch(() => {});

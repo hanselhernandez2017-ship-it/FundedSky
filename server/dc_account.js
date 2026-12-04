@@ -118,6 +118,7 @@ function accountEmbed(a, x, pay, now, cm, u) {
   else if (!isFunded(x)) { const tgt = x.target - x.start; F.push(field('Profit Target', `${signed(prof)} of ${money(tgt)}\n${prof >= tgt ? 'Reached' : money(tgt - prof) + ' to go'}`, true)); }
   else if (x.instant && !x.payouts && x.goal) { const gp = prof + (x.held || 0); const met = gp >= x.goal || x.held > 0; F.push(field('Profit Goal Before First Payout', `${signed(gp)} of ${money(x.goal)}\n${met ? 'Reached' : money(x.goal - Math.max(0, gp)) + ' to go'}`, true)); }
   else F.push(field('Withdrawable Now', `${money(x.avail)} at your ${x.split}% split\nMinimum ${money(x.payoutMin)}`, true));
+  if (x.keep && isFunded(x)) F.push(field('Keep 100%', x.keep.left > 0 ? `${x.keep.left} of ${x.keep.of} payouts left at 100%` : `All ${x.keep.of} used, ${x.keep.then}% from now on`, true));
   F.push(field('Payout Eligibility', eligibility(a, x, pay, u), false));
   return DC().embed({ title: titleOf(x, a), description: `**${x.status}**`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id)), fields: F });
 }
@@ -146,7 +147,7 @@ function ruleRows(a, x, cm) {
       ['Consistency (Payouts)', x.consOff ? 'None' : x.cons + '% of cycle profit', x.consOff ? '—' : x.consNow + '%', x.consOff || x.consNow <= x.cons ? 'OK' : 'Over'],
       ...(x.instant && !x.payouts && x.goal ? [((gp, met) => ['Profit Goal Before First Payout', money(x.goal), met ? 'Reached' : signed(gp) + ' so far, ' + money(x.goal - gp) + ' to go', met ? 'OK' : 'In Progress'])(prof + (x.held || 0), prof + (x.held || 0) >= x.goal || x.held > 0)] : []),
       ...(x.buffer ? [['Buffer', money(x.buffer) + ' stays in the account', prof > x.buffer ? money(prof - x.buffer) + ' above the buffer' : money(x.buffer - prof) + ' to reach the buffer', prof > x.buffer ? 'OK' : 'In Progress']] : []),
-      ['Profit Split', x.split + '% to you', 'Applies to each payout', 'OK'],
+      ['Profit Split', x.split + '% to you', x.keep ? x.keep.txt : 'Applies to each payout', 'OK'],
       ['Payout Cap', money(x.cap) + ' this payout', money(x.paid) + ' paid of ' + (isFinite(x.lifetime) && x.lifetime != null ? money(x.lifetime) + ' lifetime' : 'no lifetime limit'), 'OK']]
       : [['Profit Target', money(x.target - x.start), signed(prof), x.bal >= x.target ? 'OK' : 'In Progress'],
         ['Minimum Trading Days', x.minDays > 0 ? String(x.minDays) : 'No Minimum', x.days + ' traded', x.days >= x.minDays ? 'OK' : 'In Progress'],
