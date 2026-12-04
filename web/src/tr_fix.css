@@ -753,8 +753,11 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 .fsbo .sbmenu .sbk{margin-left:auto;color:var(--mu)}
 @media (min-width:861px){
   .fsbo .side{overflow-x:hidden;transition:width .2s ease-out,padding .2s ease-out}
+  /* the announcement banner (#fs-ann, web/runtime/pay.js) scrolls with the page above the sticky sidebar: --fs-ann-y is how much of it is
+     still on screen, so the sidebar fits below it and the fixed collapse toggle stays next to the FS mark */
+  .fsbo .side{height:calc(100vh - var(--fs-ann-y, 0px))}
   .fsbo .side .logo{position:relative}
-  .fsbo .sbt{display:grid;place-items:center;position:fixed;z-index:41;top:22px;left:234px;width:28px;height:28px;padding:0;border-radius:999px;background:var(--p1);border:1px solid var(--ln);color:var(--mu);cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.18);transition:left .2s ease-out,color .15s,border-color .15s}
+  .fsbo .sbt{display:grid;place-items:center;position:fixed;z-index:41;top:calc(22px + var(--fs-ann-y, 0px));left:234px;width:28px;height:28px;padding:0;border-radius:999px;background:var(--p1);border:1px solid var(--ln);color:var(--mu);cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.18);transition:left .2s ease-out,color .15s,border-color .15s}
   .fsbo.light .sbt{box-shadow:0 2px 6px rgba(16,18,22,.12)}
   .fsbo .sbt:hover,.fsbo .sbt:focus-visible{color:var(--tx);border-color:var(--sky)}
   .fsbo .sbt:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
@@ -768,8 +771,8 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 }
 @media (min-width:1361px){.fsbo .top{padding-left:calc(68px + max(0px,(100% - min(1400px,100vw - 248px)) / 2));padding-right:calc(40px + max(0px,(100% - min(1400px,100vw - 248px)) / 2))}}
 @media (min-width:1649px){.fsbo .top{padding-right:calc(68px + max(0px,(100% - min(1400px,100vw - 248px)) / 2))}}
-@media (min-width:861px) and (max-height:960px){.fsbo .sbt{top:18px}}
-@media (min-width:861px) and (max-height:840px){.fsbo .sbt{top:14px}}
+@media (min-width:861px) and (max-height:960px){.fsbo .sbt{top:calc(18px + var(--fs-ann-y, 0px))}}
+@media (min-width:861px) and (max-height:840px){.fsbo .sbt{top:calc(14px + var(--fs-ann-y, 0px))}}
 @media (min-width:861px){
   html[data-sb=c] .fsbo .sbt{left:66px}
   html[data-sb=c] .fsbo .sbt .cl{display:none}html[data-sb=c] .fsbo .sbt .ex{display:block}
