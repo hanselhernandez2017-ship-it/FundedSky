@@ -169,6 +169,8 @@ async function satisfaction() {
 module.exports = {
   clock, tick,
   components: { 'hlp:': answerButton },
+  // The follow-up DM's Yes and No buttons come from a DM (no server, no member): discord.js takes them only because they are listed here
+  dm: ['hlp:'],
   satisfaction,
   // Tests only
   _t: { isQuestion, keyWords, match, handle, watch, A, mem, resetMem, allowed, isStaff, staffRole, followup, answerButton, snowMs, MAX_AGE, MEMBER_GAP, HOURLY_MAX, KEY }

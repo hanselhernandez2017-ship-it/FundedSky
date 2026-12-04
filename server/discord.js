@@ -24,6 +24,12 @@
 // 5. Interactions (POST /discord/interactions, index.js): Ed25519 signature on the raw body with the Public Key, PING, /link,
 //    the Open a Ticket button (a private thread in the support channel with the trader added and the Moderator role pinged) and
 //    the I Agree to the Rules button (the Member role).
+//    Timing: Discord needs the first answer within 3 seconds, or the interaction token dies and every follow-up fails with Unknown
+//    Webhook (10015); follow-ups also stop working 15 minutes after the interaction. interactions() answers within D.budget: a
+//    handler still busy by then gets a private defer (type 5) and its answer is delivered as an edit of that reply (late()).
+//    finish() never uses a token whose first answer was late, whose first answer has no reply to edit, or that is near 15 minutes old.
+//    DMs: a button on a message the bot sent in a DM carries user (no guild, no member). Only the component prefixes a plugin lists
+//    in dm are taken from a DM; every other interaction must come from the FundedSky server.
 // 6. Plugins (phase 2): each feature module (server/dc_*.js, MODS below) exports one plugin object; this file dispatches to it.
 //    Every part is optional. A plugin whose shape is wrong is skipped with a logged error; the rest of the bot keeps working.
 //    {
@@ -31,6 +37,8 @@
 //      autocomplete:  { <command name>: async (ctx) => [{ name, value }] }     at most 25 kept; must answer in 2.5 s
 //      components:    { <custom_id prefix>: async (ctx) => Answer }            buttons, selects and modal submits; the text
 //                     before the first ':' is a namespace owned by one plugin ('fs' is the core's); longest prefix wins
+//      dm:            [<custom_id prefix>, ...]            those of its own components also taken from a DM (ctx.member null,
+//                                                          ctx.roles [], ctx.user from it.user); check who clicked in the handler
 //      tick:          async (c) => n                       every 15 minutes (automations.js), after the core steps
 //      clock:         async (c, at) => n                   every minute, one server per minute (D.minute); at = etParts()
 //      stop:          async () => void                     the automations stopped (shutdown): finish or end any work the plugin runs detached
@@ -80,6 +88,8 @@ const D = {
   // Already claimed (a post that went out): lets a caller skip its queries before claiming
   taken: (k) => db.one('SELECT 1 FROM auto_sent WHERE key=$1', [k]).then((r) => !!r),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  // How long an interaction handler may take before the first answer becomes a defer (Discord allows 3 seconds in all)
+  budget: 2000,
   minute: async (m) => !!(await db.one("INSERT INTO kv(k,v) VALUES('discord.clock', jsonb_build_object('m', $1::text)) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v, updated_at=now() WHERE (kv.v->>'m') IS NULL OR (kv.v->>'m') < $1::text RETURNING k", [m]))
 };
 
@@ -109,13 +119,15 @@ async function pump() {
   try { while (Q.length) { const j = Q.shift(); try { j.resolve(await j.fn()); } catch (e) { j.reject(e); } } } finally { busy = false; }
 }
 // One request. opt: { token (bot token; default the saved one), auth: 'bot' | 'bearer' | 'none', bearer, json, form (urlencoded),
-// files: [{ name, data: Buffer, type }], reason (audit log reason in Discord), first (jump the queue) }
+// files: [{ name, data: Buffer, type }], reason (audit log reason in Discord), first (jump the queue),
+// until (a time in ms: not sent after it, for interaction tokens; throws an Error with expired: true instead) }
 async function call(method, path, opt = {}) {
   const url = NG.discordUrl(path);
   let token = opt.token; if (opt.auth !== 'none' && opt.auth !== 'bearer' && !token) { const c = await stored(); token = c && c.botToken; if (!token) throw new Error('Add the Bot Token in Settings › Integrations › Discord.'); }
   const run = async () => {
     for (let attempt = 0; attempt < 4; attempt++) {
       const wait = pauseUntil - Date.now(); if (wait > 0) await D.sleep(Math.min(wait, 30000));
+      if (opt.until && Date.now() > opt.until) throw Object.assign(new Error('The interaction token expired before this request could be sent'), { expired: true });
       const headers = { 'User-Agent': UA };
       if (opt.auth === 'bearer') headers.Authorization = 'Bearer ' + opt.bearer; else if (opt.auth !== 'none') headers.Authorization = 'Bot ' + token;
       if (opt.reason) headers['X-Audit-Log-Reason'] = encodeURIComponent(cut(opt.reason, 400));
@@ -712,15 +724,45 @@ async function test(c) {
 // ---------- interactions ----------
 const EPH = 64;
 const reply = (content) => ({ type: 4, data: { content, flags: EPH, allowed_mentions: { parse: [] } } });
+// ---------- interaction timing (section 5) ----------
+// Per interaction, in memory only (keyed by the parsed interaction object, never by its token): when it arrived (at), until when
+// its token may be used (until: 15 minutes after Discord made it, less a margin), when and with which type the first answer went
+// (sent, first), and why the token is unusable (dead: 'late' when the first answer took over 3 seconds).
+const FIRST_LIMIT = 3000; const TOKEN_LIFE = 15 * 60000; const TOKEN_MARGIN = 30000;
+const TIMES = new WeakMap();
+// When Discord made the interaction, from its snowflake id (0 when the id is not a plausible recent one)
+const snowAt = (id) => { try { const ms = Number((BigInt(String(id)) >> 22n) + 1420070400000n); return Math.abs(Date.now() - ms) < 864e5 ? ms : 0; } catch (e) { return 0; } };
+function timing(it, at) {
+  let t = TIMES.get(it); if (t) return t; const now = at || Date.now(); const born = Math.min(now, snowAt(it && it.id) || now);
+  t = { at: now, until: born + TOKEN_LIFE - TOKEN_MARGIN, sent: 0, first: 0, dead: '' }; if (it && typeof it === 'object') TIMES.set(it, t); return t;
+}
+// What an interaction was, safe to log: the command name, or the custom_id's first two parts (never ids of people, never the token)
+const whatOf = (it) => { const d = (it && it.data) || {}; return String(it && (it.type === 2 || it.type === 4) ? '/' + (d.name || '') : String(d.custom_id || '').split(':').slice(0, 2).join(':')).replace(/[^A-Za-z0-9_:/.-]/g, '').slice(0, 40) || 'interaction'; };
+// The first answers that leave a reply of ours at @original: a message (4), a defer (5), and 0 when the first answer is not known
+// (handle() called directly). After 6 or 7, @original is the message the button is on (a panel the bot posted with send()), and
+// after 9 (a modal) or 8 there is none: finish() writes an answer for the member, so it never edits those.
+const EDITABLE = [0, 4, 5];
+function skipped(it, why) { const t = timing(it); console.error(`[discord] Interaction: follow-up not sent (${why}), ${whatOf(it)}, first answer type ${t.first || '?'} after ${t.sent ? t.sent - t.at + ' ms' : '?'}`); return null; }
 // Edit the deferred reply ("thinking…") with the answer. Interaction webhooks use the interaction token, not the bot token.
-// content: the text, or a message body ({ content, embeds, components }); mentions never ping.
-const finish = (appId, token, content) => call('PATCH', `/webhooks/${appId}/${token}/messages/@original`, { auth: 'none', json: Object.assign(typeof content === 'string' ? { content } : Object.assign({}, content), { allowed_mentions: { parse: [] } }), first: true });
+// content: the text, or a message body ({ content, embeds, components }); mentions never ping. Resolves null without calling
+// Discord when the token is no longer usable (see timing above); Discord's own refusals are thrown as before.
+async function finish(it, content) {
+  const t = timing(it);
+  if (t.dead) return skipped(it, 'the first answer missed Discord\'s 3 seconds');
+  if (!EDITABLE.includes(t.first)) return skipped(it, 'the first answer has no reply to edit');
+  if (Date.now() > t.until) return skipped(it, 'the token is older than 15 minutes');
+  const json = Object.assign(typeof content === 'string' ? { content } : Object.assign({}, content), { allowed_mentions: { parse: [] } });
+  try { return await call('PATCH', `/webhooks/${it.application_id}/${it.token}/messages/@original`, { auth: 'none', json, first: true, until: t.until }); }
+  catch (e) { if (e && e.expired) return skipped(it, 'the token expired while waiting to send'); throw e; }
+}
+// fn returns this when it already gave the final answer itself (finish), so the reply is not edited again
+const ANSWERED = Symbol('answered');
 // A deferred, private answer: Discord shows "thinking…" at once (it allows 3 seconds), then fn's result replaces it (a string or a
-// message body). If fn throws, the member sees a plain apology and the error is logged without the interaction token.
+// message body, or ANSWERED). If fn throws, the member sees a plain apology and the error is logged without the interaction token.
 function deferred(it, fn, what) {
   return { now: { type: 5, data: { flags: EPH } }, later: async () => {
-    let out; try { out = await fn(); } catch (e) { if (e instanceof DiscordError) failed(what || 'Command', e); else console.error('[discord] ' + (what || 'command'), e.message); out = (e && e.status && e.status < 500 && !(e instanceof DiscordError) && e.message) || 'Something went wrong. Try again in a minute.'; }
-    await finish(it.application_id, it.token, out == null ? 'Done.' : out); } };
+    let out; try { out = await fn(); if (out === ANSWERED) return; } catch (e) { if (e instanceof DiscordError) failed(what || 'Command', e); else console.error('[discord] ' + (what || 'command'), e.message); out = (e && e.status && e.status < 500 && !(e instanceof DiscordError) && e.message) || 'Something went wrong. Try again in a minute.'; }
+    await finish(it, out == null ? 'Done.' : out); } };
 }
 async function rulesGate(c, it) {
   const uid = it.member && it.member.user && it.member.user.id; const rid = role(c, 'member');
@@ -730,7 +772,7 @@ async function rulesGate(c, it) {
     let msg = "You're in. Welcome to FundedSky. Staff never DM you first — report anyone who does.";
     try { await call('PUT', `/guilds/${c.guildId}/members/${uid}/roles/${rid}`, { token: c.botToken, reason: 'Agreed to the rules', first: true }); await D.claim('dc:agreed:' + idKey(uid)); await db.q('UPDATE users SET discord_left_at=NULL WHERE discord_id=$1 AND discord_left_at IS NOT NULL', [uid]); await require('./core').audit(null, 'discord.rules_agree', 'discord:' + uid, {}); }
     catch (e) { failed('Rules button', e); msg = 'We could not give you access just now. Try again in a minute, or ask a moderator.'; }
-    await finish(it.application_id, it.token, msg); } };
+    await finish(it, msg); } };
 }
 async function openTicket(c, it) {
   const u = it.member && it.member.user; const sup = chan(c, 'support'); const mod = role(c, 'moderator');
@@ -748,12 +790,14 @@ async function openTicket(c, it) {
       if (chan(c, 'mod_log')) send(chan(c, 'mod_log'), { content: `Ticket opened by <@${u.id}>: <#${th.id}>` }).catch(() => {});
       msg = `Your ticket is open: <#${th.id}>`;
     } catch (e) { failed('Open a Ticket', e); msg = 'We could not open a ticket just now. Try again in a minute, or email support@fundedsky.com.'; }
-    await finish(it.application_id, it.token, msg); } };
+    await finish(it, msg); } };
 }
 // Decides the answer to one verified interaction: { now: the HTTP answer, later: work after answering (deferred replies) }
 async function handle(c, it, on) {
   if (it.type === 1) return { now: { type: 1 } };
   if (!on) return { now: reply('The FundedSky bot is switched off right now.') };
+  // A button on a bot message in a DM (ticket follow-up): only the prefixes a plugin lists in dm (section 6)
+  if (inDm(it)) return (await dispatch(c, it, true)) || { now: reply('This only works in the FundedSky server.') };
   if (!it.guild_id || it.guild_id !== c.guildId || !it.member || !it.member.user) return { now: reply('This only works in the FundedSky server.') };
   if (it.type === 2 && it.data && it.data.name === 'link') return { now: reply(`Link your Discord in your FundedSky dashboard to get your Evaluation or Funded Trader role: ${settingsUrl()}`) };
   if (it.type === 3 && it.data && it.data.custom_id === 'fs:rules') return rulesGate(c, it);
@@ -770,14 +814,60 @@ async function closeAsked(c, it) {
   if (ml && /^\d{17,20}$/.test(th) && (await D.claim('dc:tkclose:' + th))) send(ml, { content: `<@${it.member.user.id}> asked to close <#${th}>.` }).catch((e) => failed('Close Ticket', e));
   return { now: reply('Thanks. A moderator will close this ticket.') };
 }
+// A component or modal submit from the bot's DM with one user: no guild, no member, only user (context 1 when Discord sends it)
+const inDm = (it) => !it.guild_id && !it.member && !!(it.user && /^\d{17,20}$/.test(String(it.user.id || ''))) && (it.type === 3 || it.type === 5) && (it.context == null || it.context === 1);
+// The first answers Discord takes for each interaction type (1 PING, 2 command, 3 component, 4 autocomplete, 5 modal submit)
+const FITS = { 1: [1], 2: [4, 5, 9], 3: [4, 5, 6, 7, 9], 4: [8], 5: [4, 5, 6, 7] };
+// An answer of the wrong type would be refused by Discord (and kill the token): a plain apology instead, its later work kept
+function fit(it, out) {
+  if (out && out.now && (FITS[it.type] || []).includes(out.now.type)) return out;
+  console.error(`[discord] Interaction: answer type ${out && out.now && out.now.type} does not fit interaction type ${it.type}, ${whatOf(it)}`);
+  return Object.assign({}, out, { now: it.type === 4 ? { type: 8, data: { choices: [] } } : reply(SORRY) });
+}
+// The first answer, and when it went
+function respond(res, it, now) {
+  res.json(now); const t = timing(it); t.sent = Date.now(); t.first = now.type; const ms = t.sent - t.at;
+  if (ms > FIRST_LIMIT) t.dead = 'late';
+  if (ms > 1000) console.error(`[discord] Interaction: first answer took ${ms} ms, ${whatOf(it)}`);
+}
+// Work after the first answer failed. Unknown Webhook (10015) means the token was dead: log the timings that explain why.
+function laterFailed(it, e) {
+  failed('Interaction', e); if (!(e && e.code === 10015)) return; const t = timing(it);
+  console.error(`[discord] Interaction token refused: ${whatOf(it)}, first answer type ${t.first || '?'} after ${t.sent ? t.sent - t.at + ' ms' : '?'}, follow-up ${Math.round((Date.now() - t.at) / 1000)} s after it arrived`);
+}
+// The handler's answer after the budget, when a private defer (type 5) already went: delivered as an edit of that reply
+async function late(c, it, o) {
+  const now = (o && o.now) || {}; const d = now.data || {}; const then = () => (o && o.later ? o.later() : null);
+  // autocomplete: the empty list already went, and there is nothing to edit
+  if (it.type === 4) return null;
+  if (now.type === 5 || now.type === 6) return o.later ? o.later() : finish(it, 'Done.');
+  if (now.type === 4) { const body = Object.assign({}, d); delete body.flags; delete body.tts; await finish(it, body); return then(); }
+  if (now.type === 7) {
+    // The message the button is on (the bot's own, in the server or a DM) is updated with the bot token; the private reply says Done.
+    const m = it.message; if (m && /^\d{17,20}$/.test(String(m.id || '')) && /^\d{17,20}$/.test(String(it.channel_id || ''))) {
+      try { await call('PATCH', `/channels/${it.channel_id}/messages/${m.id}`, { token: c.botToken, json: Object.assign({}, d, { allowed_mentions: { parse: [] } }), first: true }); } catch (e) { failed('Interaction message update', e); }
+    }
+    await finish(it, typeof d.content === 'string' && d.content ? d.content : 'Done.'); return then();
+  }
+  // a modal (9) cannot follow a defer
+  return finish(it, 'That took too long. Try again in a minute.');
+}
 async function interactions(req, res) {
+  const at = Date.now();
   const c = await stored(); const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
   if (!c || !c.publicKey || !authentic(c.publicKey, req.get('x-signature-ed25519'), req.get('x-signature-timestamp'), raw)) { require('./hooks').refused('discord', req, 'bad signature'); return res.status(401).send('invalid request signature'); }
   let it; try { it = JSON.parse(raw.toString('utf8')); } catch (e) { return res.status(400).end(); }
-  const on = !!(await bot());
-  const out = await handle(c, it, on);
-  res.json(out.now);
-  if (out.later) out.later().catch((e) => failed('Interaction', e));
+  if (!it || typeof it !== 'object') return res.status(400).end();
+  if (it.type === 1) return res.json({ type: 1 });
+  timing(it, at);
+  // The handler races the budget (counted from arrival, the signature check included): Discord must hear back within 3 seconds
+  const work = (async () => fit(it, await handle(c, it, !!(await bot()))))();
+  let timer; const left = Math.max(0, D.budget - (Date.now() - at));
+  const out = await Promise.race([work, new Promise((r) => { timer = setTimeout(() => r(null), left); })]); clearTimeout(timer);
+  if (out) { respond(res, it, out.now); if (out.later) out.later().catch((e) => laterFailed(it, e)); return; }
+  respond(res, it, it.type === 4 ? { type: 8, data: { choices: [] } } : { type: 5, data: { flags: EPH } });
+  console.error(`[discord] Interaction: handler took over ${D.budget} ms, deferred, ${whatOf(it)}`);
+  work.then((o) => late(c, it, o), (e) => { console.error('[discord] Interaction', e.message); return it.type === 4 ? null : finish(it, SORRY); }).catch((e) => laterFailed(it, e));
 }
 
 // ---------- plugins (section 6 at the top) ----------
@@ -808,6 +898,7 @@ function addPlugin(reg, mod, p) {
     if (!/^[a-z][a-z0-9_]{0,15}:[A-Za-z0-9_:.-]{0,40}$/.test(k) || !fn(f)) throw new Error(`component ${k}: '<namespace>:<rest>' and a function`);
     const ns = k.split(':')[0]; if (spaces.has(ns) && spaces.get(ns) !== name) throw new Error(`component namespace ${ns}: belongs to ${spaces.get(ns)}`);
   }
+  if (p.dm != null && (!Array.isArray(p.dm) || p.dm.some((k) => typeof k !== 'string' || !Object.prototype.hasOwnProperty.call(p.components || {}, k)))) throw new Error('dm lists some of this plugin\'s own component prefixes');
   for (const side of ['adminActions', 'traderActions']) for (const [k, a] of Object.entries(p[side] || {})) {
     if (!/^[a-z][a-z0-9_-]{0,40}$/.test(k) || !a || !fn(a.run)) throw new Error(`${side} ${k}: a lowercase name and { run }`);
     const ms = side === 'traderActions' ? TRADER_METHODS : METHODS; const m = a.method || (a.readOnly === true ? 'GET' : 'POST');
@@ -857,17 +948,18 @@ function optsOf(options) {
 }
 // What a plugin's command, autocomplete or component handler gets
 function ctxOf(c, it, extra) {
-  const user = (it.member && it.member.user) || {}; const d = it.data || {}; const o = optsOf(d.options);
-  return Object.assign({ c, it, user, uid: user.id, member: it.member, roles: (it.member && it.member.roles) || [], guildId: it.guild_id, channelId: it.channel_id, command: d.name || '', sub: o.sub, opts: o.opts, focused: o.focused, customId: d.custom_id || '', args: '', values: d.values || [],
+  const user = (it.member && it.member.user) || it.user || {}; const d = it.data || {}; const o = optsOf(d.options);
+  return Object.assign({ c, it, user, uid: user.id, member: it.member || null, roles: (it.member && it.member.roles) || [], guildId: it.guild_id, channelId: it.channel_id, command: d.name || '', sub: o.sub, opts: o.opts, focused: o.focused, customId: d.custom_id || '', args: '', values: d.values || [],
     fields: Object.fromEntries((d.components || []).flatMap((row) => row.components || [row.component]).filter(Boolean).map((x) => [x.custom_id, x.value])),
     // The FundedSky account linked to this Discord account, or null
     trader: () => db.one('SELECT id, tid, first, status, role, email, settings, discord_id, discord_share_wins, kyc_status FROM users WHERE discord_id=$1', [String(user.id || '')]),
     reply, deferred: (fn, what) => deferred(it, fn, what) }, extra || {});
 }
 const SORRY = 'Something went wrong. Try again in a minute.';
-// Sends an interaction to the plugin that owns it; null when none does
-async function dispatch(c, it) {
+// Sends an interaction to the plugin that owns it; null when none does. dm: from a DM, only components listed in a plugin's dm.
+async function dispatch(c, it, dm) {
   const d = it.data || {}; const ps = [...plugins().values()];
+  if (dm && !(it.type === 3 || it.type === 5)) return null;
   if (it.type === 2 || it.type === 4) {
     const p = ps.find((q) => q.commands && Object.prototype.hasOwnProperty.call(q.commands, d.name)); if (!p) return null;
     if (it.type === 4) {
@@ -879,7 +971,7 @@ async function dispatch(c, it) {
   }
   if (it.type === 3 || it.type === 5) {
     const id = String(d.custom_id || ''); let best = null;
-    for (const p of ps) for (const k of Object.keys(p.components || {})) if (id.startsWith(k) && (!best || k.length > best.k.length)) best = { p, k };
+    for (const p of ps) for (const k of Object.keys(p.components || {})) if (id.startsWith(k) && (!dm || (p.dm || []).includes(k)) && (!best || k.length > best.k.length)) best = { p, k };
     if (!best) return null;
     return answer(best.p, best.k, () => best.p.components[best.k](ctxOf(c, it, { args: id.slice(best.k.length) })));
   }
@@ -948,8 +1040,8 @@ async function tick() {
 // Shared helpers for the plugins: call, send, dm, embed, cut, K, BLUE, ET, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role,
 // postOnce, idKey, since, REAL_USER, optedIn, optedMap, appUrl, siteUrl, settingsUrl, abs, failed, retryable, DiscordError, reply,
 // deferred, finish, EPH, D (claims), capped
-module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role, embed, dm, since, REAL_USER, optedIn, appUrl, siteUrl, settingsUrl, abs, failed, reply, deferred, finish, EPH, capped,
+module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role, embed, dm, since, REAL_USER, optedIn, appUrl, siteUrl, settingsUrl, abs, failed, reply, deferred, finish, ANSWERED, EPH, capped,
   plugins, action, xGuard, MAIL_KEYS, dispatch, onMail, forget, clock, startClock, stopClock, commandList, commandHash, autoCommands, MODS, _use, _reset,
   optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, lastStatus, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
   start, callback, unlink, pastIds, forgetAudit, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
-  MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: Q, _idle };
+  inDm, fit, _timing: timing, MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: Q, _idle };
