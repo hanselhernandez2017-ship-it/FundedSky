@@ -13,7 +13,7 @@ const SUBS = { app: 'app', checkout: 'checkout', admin: 'admin' };
 const AUTH = new Set(['/login', '/signup', '/forgot-password', '/reset-password', '/verify-email', '/finish-signup', '/logout', '/reset']);
 const PASS = /^\/(api|static)(\/|$)|^\/favicon\.ico$|^\/robots\.txt$|^\/sitemap\.xml$/;
 
-function hostOf(req) { return String(req.headers.host || '').toLowerCase().split(':')[0]; }
+function hostOf(req) { return String(req.headers.host || '').toLowerCase().split(':')[0].replace(/\.+$/, ''); }
 // which part of the site a host is: 'root', 'app', 'checkout', 'admin', 'www', or null for any other host (Railway's own address)
 function kindOf(host, base) {
   if (!base) return null; if (host === base) return 'root'; if (host === 'www.' + base) return 'www';
@@ -104,4 +104,17 @@ function route(req, res, next) {
   next();
 }
 
-module.exports = { BASE, kindOf, internal, canonical, urlFor, shareCookies, upgradeSession, route, AUTH };
+// The back office API (/api/admin/*) answers only on admin.<base>. The session cookie is shared by every subdomain, so without
+// this a script running on the public site, app. or checkout. could call the back office with a staff member's sign-in.
+// Allowed as before: no BASE_DOMAIN (one host serves everything), a host that is not ours by name (Railway's own address,
+// whose cookie is its own), and the read-only CSV export with an API key (Bearer fsk_..., no cookie involved), which
+// scripts may already call on fundedsky.com.
+function adminApiOnly(req, res, next) {
+  const base = BASE(); if (!base) return next();
+  const kind = kindOf(hostOf(req), base); if (!kind || kind === 'admin') return next();
+  if (req.method === 'GET' && req.path.startsWith('/export/') && /^Bearer fsk_[A-Za-z0-9]+$/.test(req.headers.authorization || '')) return next();
+  res.set('Cache-Control', 'no-store');
+  return res.status(403).json({ error: 'The back office only works on ' + hostFor('admin', base) + '.' });
+}
+
+module.exports = { BASE, kindOf, internal, canonical, urlFor, shareCookies, upgradeSession, route, adminApiOnly, AUTH };

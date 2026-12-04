@@ -3,7 +3,11 @@
 (function () {
   const BOOL = new Set(['checked', 'disabled', 'selected', 'readonly', 'required', 'hidden', 'open', 'multiple', 'autofocus']);
   const EVT = { onclick: 'click', onchange: 'change', oninput: 'input', onsubmit: 'submit', onkeydown: 'keydown', onblur: 'focusout', onfocus: 'focusin', onscroll: 'scroll' };
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // Control characters (U+0000-U+001F except tab, newline, CR; and U+007F) never reach the page: U+0001 starts the raw-HTML marker below, so data must not carry it.
+  const CTL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+  const esc = (s) => String(s == null ? '' : s).replace(CTL, '').replace(/[&<>"'{}]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '{': '&#123;', '}': '&#125;' }[c]));
+  // A fresh random marker for each render pass, so text in the data can never forge one.
+  const nonce = () => { const a = new Uint32Array(2); if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(a); else { a[0] = Math.random() * 4294967296; a[1] = Math.random() * 4294967296; } return a[0].toString(36) + a[1].toString(36); };
   function get(path, ctx) {
     path = path.trim();
     if (path === 'true') return true; if (path === 'false') return false;
@@ -25,11 +29,14 @@
     });
   }
   function interp(text, ctx) {
-    // design components (<dc-import name="PackCover" ...>) come from packart.js when the page loads it
-    if (window.DCR) text = text.replace(/<dc-import\b([^>]*)><\/dc-import>/g, (m, a) => { const pr = {}; a.replace(/([\w-]+)="([^"]*)"/g, (x, k, v) => { const e = /^\{\{(.*)\}\}$/.exec(v.trim()); pr[k] = e ? get(e[1], ctx) : v; }); const c = window.DCR.COMP[pr.name]; return c ? '\u0001' + encodeURIComponent(c(pr)) + '\u0002' : ''; });
+    // design components (<dc-import name="PackCover" ...>) come from packart.js when the page loads it.
+    // Their HTML is parked in RAW behind a random marker and put back after escaping; esc() strips U+0001, so data can't forge the marker.
+    const RAW = []; const MK = '\u0001' + nonce() + ':';
+    if (window.DCR) text = text.replace(/<dc-import\b([^>]*)><\/dc-import>/g, (m, a) => { const pr = {}; a.replace(/([\w-]+)="([^"]*)"/g, (x, k, v) => { const e = /^\{\{(.*)\}\}$/.exec(v.trim()); pr[k] = e ? get(e[1], ctx) : v; }); const c = window.DCR.COMP[pr.name]; if (!c) return ''; RAW.push(c(pr)); return MK + (RAW.length - 1) + '\u0002'; });
     // attributes inside tags first, then text
     text = text.replace(/<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s>=]+(?:="[^"]*")?)*)\s*(\/?)>/g, (m, tag, rest, sl) => `<${tag}${attrs(rest, ctx)}${sl ? ' /' : ''}>`);
-    return text.replace(/\{\{([^}]*)\}\}/g, (m, e) => { const v = get(e, ctx); return typeof v === 'function' ? '' : esc(v); }).replace(/\u0001([^\u0002]*)\u0002/g, (m, x) => decodeURIComponent(x));
+    text = text.replace(/\{\{([^}]*)\}\}/g, (m, e) => { const v = get(e, ctx); return typeof v === 'function' ? '' : esc(v); });
+    return RAW.length ? text.replace(new RegExp(MK + '(\\d+)\u0002', 'g'), (m, i) => RAW[+i]) : text;
   }
   const OPEN = /<(sc-for|sc-if)\b([^>]*)>/g;
   function render(t, ctx) {
@@ -95,8 +102,8 @@
     return j;
   }
   // A one-time link's token or code is taken out of the address bar before any other script runs (LINK_JS in scripts/build-web.js)
-  // and kept in window.__FSQ for the page
-  const qs = (k) => { const v = new URLSearchParams(location.search).get(k); if (v != null) return v; const s = window.__FSQ; return s && Object.prototype.hasOwnProperty.call(s, k) ? s[k] : null; };
+  // and kept in window.__FSQ for the page. Control characters are removed (see CTL above).
+  const qs = (k) => { let v = new URLSearchParams(location.search).get(k); if (v == null) { const s = window.__FSQ; v = s && Object.prototype.hasOwnProperty.call(s, k) ? s[k] : null; } return v == null ? v : String(v).replace(CTL, ''); };
   window.DCLogic = DCLogic; // The link was used or is bad: this tab forgets it (the sessionStorage copy LINK_JS keeps for a reload)
   const linkDone = () => { try { sessionStorage.removeItem('fs_link:' + location.pathname); } catch (e) { /* storage off */ } window.__FSQ = {}; };
   window.DC = { mount, schedule, api, qs, esc, linkDone };

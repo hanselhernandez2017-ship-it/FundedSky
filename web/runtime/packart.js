@@ -1,7 +1,11 @@
 /* FundedSky pack art and a small template renderer shared by the trader app and the checkout.
    PackCover and PackCard are the design components (sc-if, sc-for, {{ }}, dc-import) rendered to HTML strings. */
 (function () {
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // Control characters (U+0000-U+001F except tab, newline, CR; and U+007F) never reach the page: U+0001 starts the raw-HTML marker in interp(), so data must not carry it.
+  const CTL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+  const esc = (s) => String(s == null ? '' : s).replace(CTL, '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // A fresh random marker for each render pass, so text in the data can never forge one.
+  const nonce = () => { const a = new Uint32Array(2); const cr = typeof crypto !== 'undefined' && crypto.getRandomValues ? crypto : null; if (cr) cr.getRandomValues(a); else { a[0] = Math.random() * 4294967296; a[1] = Math.random() * 4294967296; } return a[0].toString(36) + a[1].toString(36); };
   const BOOL = new Set(['checked', 'disabled', 'selected', 'readonly', 'required', 'hidden', 'open', 'multiple', 'autofocus']);
   const EVT = { onclick: 'click', onscroll: 'scroll', onchange: 'change', oninput: 'input' };
   function get(path, ctx) {
@@ -24,10 +28,12 @@
     const c = COMP[props.name]; return c ? c(props) : '';
   }
   function interp(text, ctx, F) {
-    text = text.replace(/<dc-import\b([^>]*)><\/dc-import>/g, (m, a) => '\u0001' + encodeURIComponent(imp(a, ctx)) + '\u0002');
+    // nested components' HTML is parked in RAW behind a random marker and put back after escaping; esc() strips U+0001, so data can't forge the marker
+    const RAW = []; const MK = '\u0001' + nonce() + ':';
+    text = text.replace(/<dc-import\b([^>]*)><\/dc-import>/g, (m, a) => { RAW.push(imp(a, ctx)); return MK + (RAW.length - 1) + '\u0002'; });
     text = text.replace(/<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s>=]+(?:="[^"]*")?)*)\s*(\/?)>/g, (m, tag, rest, sl) => `<${tag}${attrs(rest, ctx, F)}${sl ? ' /' : ''}>`);
     text = text.replace(/\{\{([^}]*)\}\}/g, (m, e) => { const v = get(e, ctx); return typeof v === 'function' ? '' : esc(v); });
-    return text.replace(/\u0001([^\u0002]*)\u0002/g, (m, x) => decodeURIComponent(x));
+    return RAW.length ? text.replace(new RegExp(MK + '(\\d+)\u0002', 'g'), (m, i) => RAW[+i]) : text;
   }
   function render(t, ctx, F) {
     let out = ''; let pos = 0; const OPEN = /<(sc-for|sc-if)\b([^>]*)>/g;
