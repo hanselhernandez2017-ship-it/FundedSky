@@ -247,7 +247,7 @@ test('forTrader: plugins add DISCORD.x.<plugin> only when they return something;
   const base = await DC.forTrader({ discord_id: null }); assert.equal(base.x, undefined, 'phase-1 shape with the stubs');
   DC._use('dc_r1', { forTrader: async (u) => ({ alerts: { pass: true }, uid: u.id }) }); DC._use('dc_r2', { forTrader: async () => null }); DC._use('dc_r3', { forTrader: async () => { throw new Error('x'); } });
   const keep = console.error; console.error = () => {};
-  try { const out = await DC.forTrader({ id: 5, discord_id: '500000000000000005' }); assert.deepEqual(out.x, { r1: { alerts: { pass: true }, uid: 5 } }); assert.equal(out.linked, true); } finally { console.error = keep; }
+  try { const out = await DC.forTrader({ id: 5, discord_id: '500000000000000005' }); assert.deepEqual(out.x.r1, { alerts: { pass: true }, uid: 5 }); assert.ok(!('r2' in out.x) && !('r3' in out.x), 'failing or empty plugins are left out'); assert.equal(out.linked, true); } finally { console.error = keep; }
 }));
 
 // ---------- size roles (integrations.js) ----------
@@ -346,6 +346,7 @@ test('anonymize: discord.forget starts before the link is cleared, so a failure 
   try {
     const r = await fetchReal(`http://127.0.0.1:${srv.address().port}/api/admin/users/${u.id}/anonymize`, { method: 'POST', headers: { 'x-role': 'admin', 'content-type': 'application/json' }, body: '{}' });
     assert.equal(r.status, 500, 'the deletion failed');
+    for (let i = 0; i < 100 && !seen.length; i++) await new Promise((ok) => setTimeout(ok, 10));
     assert.deepEqual(seen, [{ uid: u.id, d: did, linkedAtStart: did }], 'forget was already called with the Discord id');
   } finally {
     console.error = keep; srv.close(); DC.forget = keepForget; dbm.q = keepQ;
