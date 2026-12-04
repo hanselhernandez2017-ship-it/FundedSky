@@ -65,10 +65,13 @@ async function closeTicket(ctx) {
     const key = 'dc:tkclosing:' + th;
     if (!(await D.D.claim(key))) return 'This ticket is already being closed.';
     let ok = false;
-    try { return await finishClose(ctx, c, th, row, key, (v) => { ok = v; }); } finally { if (!ok) await D.D.release(key).catch(() => {}); }
+    try { return await finishClose(ctx, c, th, row, key, (v) => { ok = v; }, (msg) => D.finish(ctx.it, msg)); } finally { if (!ok) await D.D.release(key).catch(() => {}); }
   }, 'Close Ticket');
 }
-async function finishClose(ctx, c, th, row, key, mark) {
+// say(text): edits the private reply now. It is used before the thread is archived and locked: the reply lives in this thread, and
+// Discord no longer takes an edit to it once the thread is locked (the Dec 4 Unknown Webhook). Returns D.ANSWERED when the reply
+// is final, so deferred() does not edit it again.
+async function finishClose(ctx, c, th, row, key, mark, say) {
   const D = DC();
   {
     let read; try { read = await readThread(c, th); } catch (e) { if (e instanceof D.DiscordError) { D.failed('Close Ticket', e); return 'Discord would not let the bot read this thread, so it was left open. The bot needs View Channel and Read Message History. A moderator will close it.'; } throw e; }
@@ -85,9 +88,11 @@ async function finishClose(ctx, c, th, row, key, mark) {
     if (note && ml) D.postOnce('dc:tk:intent:' + D.etDay(), 'Ticket transcript note', () => D.send(ml, { embeds: [D.embed({ title: 'Message Content Intent Is Off', description: 'A ticket transcript came back with no message text. ' + NOTE_INTENT + ' Transcripts are saved with file names and times only until then.' })] })).catch(() => {});
     let tail = '';
     try { await D.send(th, { content: `Ticket closed by <@${ctx.uid}>. A transcript was saved for staff.` }); } catch (e) { D.failed('Close Ticket', e); }
-    try { await D.call('PATCH', `/channels/${th}`, { token: c.botToken, json: { archived: true, locked: true }, reason: 'Ticket closed' }); } catch (e) { D.failed('Close Ticket', e); tail = ' The thread could not be archived: the bot needs Manage Threads.'; }
     if (ml) D.send(ml, { content: `<@${ctx.uid}> closed <#${th}>${row.discord_id ? ` (opened by <@${row.discord_id}>)` : ''}: ${read.messages.length} messages saved${read.truncated ? `, first ${CAP} only` : ''}.` }).catch((e) => D.failed('Close Ticket', e));
-    return 'Ticket closed.' + tail;
+    if (say) { try { await say('Ticket closed.'); } catch (e) { D.failed('Close Ticket', e); } }
+    try { await D.call('PATCH', `/channels/${th}`, { token: c.botToken, json: { archived: true, locked: true }, reason: 'Ticket closed' }); } catch (e) { D.failed('Close Ticket', e); tail = ' The thread could not be archived: the bot needs Manage Threads.'; }
+    // Archived and locked: the reply is final. Not archived: the thread is still open, so the reply can still be edited with the note.
+    return say && !tail ? D.ANSWERED : 'Ticket closed.' + tail;
   }
 }
 
