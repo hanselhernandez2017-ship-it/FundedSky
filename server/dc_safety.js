@@ -8,8 +8,9 @@
 //      any form, and "Support", "Admin", "Moderator", "Staff" as the whole name. Real staff and the bot are skipped. One row per
 //      member and kind (unique kind + dkey, dkey = idKey of the Discord id); posted once; after a dismissal it is raised again only
 //      when the names change (detail.sig is a hash of them).
-//   2. Banned traders. A linked Discord account of a user with status banned is flagged once (kind banned_link). The dkey is kept
-//      when the data is deleted, so the account still matches a member afterwards (forget keeps the dkey, nulls the id and name).
+//   2. Banned traders. Every Discord account a user with status banned linked is flagged once (kind banned_link): the current link,
+//      and those linked before (discord.pastIds: never an account another user holds now or linked later). The dkey is kept when the
+//      data is deleted, so the account still matches a member afterwards (forget keeps the dkey, nulls the id and name).
 //   3. Needs the Server Members privileged intent ON in the Developer Portal. A 403 from List Guild Members is not a crash: one Mod
 //      Log note a day.
 // Back office: /api/admin/discord/x/safety/list (GET), /dismiss and /action (POST {id, note}); admin and support.
@@ -157,17 +158,44 @@ async function backfill() {
   return n;
 }
 
-// Flags the linked Discord accounts of really banned traders (quietly: the Mod Log post comes when the account is in the server) and
-// closes the open flag of anyone whose ban was lifted
+// The ban flag of one Discord account of a banned trader: made, or opened again after a lifted ban (dismissed with the note Ban
+// lifted). Returns the row id when it did either. The scan takes a lifted row over for the trader banned now (user_id), so the old
+// owner's lifted ban does not close it again on the next run. mine (a deletion): only a lifted row already this trader's is opened
+// again, so a deletion never takes over or blanks another user's row.
+const BAN_REASON = 'Linked Discord account of a banned trader'; const PAST_REASON = 'Discord account a banned trader linked before';
+function banFlag(dkey, discordId, username, uid, detail, mine) {
+  return db.one(`INSERT INTO discord_flags(kind, dkey, discord_id, username, user_id, detail) VALUES('banned_link',$1,$2,$3,$4,$5::jsonb)
+    ON CONFLICT (kind, dkey) DO UPDATE SET status='open', resolved_at=NULL, resolved_by=NULL, posted_at=NULL, note='', seen_at=now(), discord_id=EXCLUDED.discord_id, username=EXCLUDED.username, user_id=EXCLUDED.user_id, detail=EXCLUDED.detail
+    WHERE discord_flags.status='dismissed' AND discord_flags.note='Ban lifted' AND (NOT $6::boolean OR discord_flags.user_id IS NOT DISTINCT FROM EXCLUDED.user_id) RETURNING id`,
+    [dkey, discordId || null, username || null, uid || null, JSON.stringify(detail), !!mine]);
+}
+
+// Flags the Discord accounts of really banned traders (quietly: the Mod Log post comes when the account is in the server) and
+// closes the open flags of anyone whose ban was lifted. The current link on every run. The accounts linked before
+// (discord.pastIds, which reads the audit log) once per ban and again each day, so a row the 2-year retention removed while the ban
+// stands comes back as the current link's does: kv dc.safety.past = { <user id>: { at: the ban time, ran: when last tried, failed } }.
+// At most PAST_PER_RUN traders' past accounts are read per run (the first run after an upgrade spreads over several), and a failed
+// read is tried again the next day, not every run.
+const PAST_PER_RUN = 25;
 async function bannedLinks() {
-  let n = 0; await backfill();
-  const rows = await db.all(`SELECT u.id, u.discord_id, u.discord_username, l.at FROM users u ${LAST} WHERE u.status='banned' AND u.discord_id IS NOT NULL AND l.s='banned'`);
+  let n = 0; await backfill(); const D = DC();
+  const rows = await db.all(`SELECT u.id, u.tid, u.discord_id, u.discord_username, l.at FROM users u ${LAST} WHERE u.status='banned' AND l.s='banned'
+    AND (u.discord_id IS NOT NULL OR EXISTS (SELECT 1 FROM audit a WHERE a.target=u.tid AND a.action IN ('discord.link','discord.unlink','discord.roles'))) ORDER BY u.id`);
+  const done = (await kvGet('dc.safety.past')) || {}; const keep = {}; let checks = 0;
   for (const u of rows) {
-    const ins = await db.one(`INSERT INTO discord_flags(kind, dkey, discord_id, username, user_id, detail) VALUES('banned_link',$1,$2,$3,$4,$5::jsonb)
-      ON CONFLICT (kind, dkey) DO UPDATE SET status='open', resolved_at=NULL, resolved_by=NULL, posted_at=NULL, note='', seen_at=now(), discord_id=EXCLUDED.discord_id, username=EXCLUDED.username, detail=EXCLUDED.detail
-      WHERE discord_flags.status='dismissed' AND discord_flags.note='Ban lifted' RETURNING id`, [DC().idKey(u.discord_id), u.discord_id, u.discord_username || null, u.id, JSON.stringify({ reason: 'Linked Discord account of a banned trader', name: u.discord_username || '', in: false, banned_at: new Date(u.at).toISOString() })]);
-    if (ins) n++;
+    const at = new Date(u.at).toISOString(); const det = (name, past) => Object.assign({ reason: past ? PAST_REASON : BAN_REASON, name: name || '', in: false, banned_at: at }, past ? { past: true } : {});
+    if (u.discord_id && await banFlag(D.idKey(u.discord_id), u.discord_id, u.discord_username, u.id, det(u.discord_username))) n++;
+    const prev = done[u.id]; if (prev && prev.at === at && Date.now() - Date.parse(prev.ran) < 864e5) { keep[u.id] = prev; continue; }
+    if (checks >= PAST_PER_RUN) { if (prev) keep[u.id] = prev; continue; }
+    checks++; keep[u.id] = { at, ran: new Date().toISOString() };
+    try {
+      const ids = await D.pastIds(u.id, u.tid);
+      // The name each account had when they last linked it (their own discord.link entries)
+      const names = ids.length ? new Map((await db.all("SELECT DISTINCT ON (meta->>'discord') meta->>'discord' AS d, meta->>'username' AS n FROM audit WHERE target=$1 AND action='discord.link' AND meta->>'discord' = ANY($2::text[]) ORDER BY meta->>'discord', id DESC", [u.tid, ids])).map((r) => [r.d, r.n])) : new Map();
+      for (const x of ids) if (await banFlag(D.idKey(x), x, names.get(x), u.id, det(names.get(x), true))) n++;
+    } catch (e) { keep[u.id].failed = true; console.error('[discord] safety past links', e.message); }
   }
+  if (JSON.stringify(keep) !== JSON.stringify(done)) await kvSet('dc.safety.past', keep);
   await db.q(`UPDATE discord_flags f SET status='dismissed', resolved_at=now(), note='Ban lifted' FROM users u ${LAST} WHERE f.kind='banned_link' AND f.status='open' AND u.id=f.user_id AND (u.status <> 'banned' OR COALESCE(l.s, 'banned') <> 'banned')`);
   return n;
 }
@@ -198,8 +226,9 @@ async function impersonation(c) {
       if (staffIds.has(id) || (self && id === self)) continue;
       const names = namesOf(m); const dkey = D.idKey(id);
       // A banned trader's account (known by its dkey even after the data was deleted): flagged when it is in the server, again on a rejoin
-      const b = banned.get(dkey);
-      if (b && b.status !== 'actioned') {
+      // Not after the ban was lifted (closed with the note Ban lifted): that account is no longer a banned trader's
+      const b = banned.get(dkey); const lifted = b && b.status === 'dismissed' && b.note === 'Ban lifted';
+      if (b && b.status !== 'actioned' && !lifted) {
         if (!(b.detail || {}).in) { const re = await db.one("UPDATE discord_flags SET status='open', detail=jsonb_set(detail,'{in}','true'), posted_at=NULL, resolved_at=NULL, resolved_by=NULL, seen_at=now() WHERE id=$1 AND COALESCE(detail->>'in','') <> 'true' RETURNING *", [b.id]); if (re) { n++; await postFlag(c, Object.assign({}, re, { discord_id: re.discord_id || id })); } }
         else await db.q('UPDATE discord_flags SET seen_at=now() WHERE id=$1', [b.id]);
       }
@@ -278,8 +307,9 @@ module.exports = {
   // matches) but loses the id and names; anyone else's flags of every kind are deleted.
   // Another user's ban flag (banned_link with a different user_id) is never deleted or blanked here, even when it carries this
   // Discord account (a banned trader's account later linked by someone else): that fingerprint is theirs.
-  // opts.pastIds (Discord accounts they linked before): treated like the current one, except that no ban flag is ever made for them
-  // (only the current link gets one, as before); a ban flag they already have keeps its dkey and loses the id and name.
+  // opts.pastIds (Discord accounts they linked before; discord.pastIds leaves out any another user holds now or linked later): treated
+  // like the current one. A banned trader's old accounts get the ban flag too (dkey only), and one they already have keeps its dkey
+  // and loses the id and name.
   forget: async (uid, discordId, opts) => {
     const key = discordId ? DC().idKey(discordId) : null;
     const past = ((opts && opts.pastIds) || []).map(String).filter((x) => SNOWFLAKE.test(x) && x !== String(discordId || ''));
@@ -291,7 +321,9 @@ module.exports = {
       ban = !!lg && (await DC().lastStatus(lg.tid)) !== 'active';
     }
     if (ban) {
-      if (key) await db.q("INSERT INTO discord_flags(kind, dkey, user_id, detail) VALUES('banned_link',$1,$2,$3::jsonb) ON CONFLICT (kind, dkey) DO NOTHING", [key, uid || null, JSON.stringify({ reason: 'Linked Discord account of a banned trader', in: false, banned_at: new Date().toISOString() })]);
+      const det = { reason: BAN_REASON, in: false, banned_at: new Date().toISOString() };
+      if (key) await banFlag(key, null, null, uid, det, true);
+      for (const x of past) await banFlag(DC().idKey(x), null, null, uid, Object.assign({}, det, { reason: PAST_REASON, past: true }), true);
       await db.q("DELETE FROM discord_flags WHERE kind <> 'banned_link' AND (($1::int IS NOT NULL AND user_id=$1::int) OR ($2::text IS NOT NULL AND (discord_id=$2::text OR dkey=$3::text)))", [uid || null, discordId || null, key]);
       await db.q("UPDATE discord_flags SET discord_id=NULL, username=NULL, detail = detail - 'name' WHERE kind='banned_link' AND (($1::int IS NOT NULL AND user_id=$1::int) OR ($2::text IS NOT NULL AND discord_id=$2::text)) AND (user_id IS NULL OR user_id=$1::int)", [uid || null, discordId || null]);
     } else {
@@ -303,5 +335,5 @@ module.exports = {
       await db.q("UPDATE discord_flags SET discord_id=NULL, username=NULL, detail = detail - 'name' WHERE kind='banned_link' AND discord_id = ANY($1::text[]) AND (user_id IS NULL OR user_id=$2::int)", [past, uid || null]);
     }
   },
-  _t: { fold, suspect, namesOf, scan, bannedLinks, impersonation, flagMessage, dismissButton, resolve, sweep, esc, backfill, isTitle, idle: () => running || Promise.resolve(), consts: { NAME_DAYS, BANNED_DAYS } }
+  _t: { PAST_PER_RUN, fold, suspect, namesOf, scan, bannedLinks, impersonation, flagMessage, dismissButton, resolve, sweep, esc, backfill, isTitle, idle: () => running || Promise.resolve(), consts: { NAME_DAYS, BANNED_DAYS } }
 };

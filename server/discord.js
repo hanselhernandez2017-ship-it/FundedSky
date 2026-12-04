@@ -386,26 +386,68 @@ function forgetRoles(discordId) {
 // users.discord_id holds only the current one. From data already kept: the audit log's discord.link (discord, replaced),
 // discord.unlink and discord.roles entries for the trader, and the ticket and flag rows that carry their account. Left out: the
 // current link, and any account another FundedSky user holds now or held after this one did (the newest link, unlink, role sync or
-// replaced-by-a-re-link entry for that account names someone else): that data is theirs, not this trader's.
+// replaced-by-a-re-link entry for that account names someone else): that data is theirs, not this trader's. A deleted user's
+// entries name the account by its keyed hash only (dkey, replaced_dkey: forgetAudit below), and still count as theirs here.
+const DC_KINDS = ['discord.link', 'discord.unlink', 'discord.roles'];
 async function pastIds(uid, tid) {
   if (!uid) return [];
-  const rows = await db.all(`WITH had AS (
-      SELECT meta->>'discord' AS id FROM audit WHERE $2::text <> '' AND target=$2::text AND action IN ('discord.link','discord.unlink','discord.roles')
+  tid = String(tid || '');
+  const had = (await db.all(`SELECT DISTINCT id FROM (
+      SELECT meta->>'discord' AS id FROM audit WHERE $2::text <> '' AND target=$2::text AND action = ANY($3::text[])
       UNION SELECT meta->>'replaced' FROM audit WHERE $2::text <> '' AND target=$2::text AND action='discord.link'
       UNION SELECT discord_id FROM discord_tickets WHERE user_id=$1
-      UNION SELECT discord_id FROM discord_flags WHERE user_id=$1),
-    ids AS (SELECT id FROM had WHERE id ~ '^[0-9]{17,20}$' AND id NOT IN (SELECT discord_id FROM users WHERE id=$1 AND discord_id IS NOT NULL)),
-    ev AS (SELECT a.id, a.target, a.meta->>'discord' AS did FROM audit a WHERE a.action IN ('discord.link','discord.unlink','discord.roles') AND a.meta->>'discord' IN (SELECT id FROM ids)
-      UNION ALL SELECT a.id, a.target, a.meta->>'replaced' FROM audit a WHERE a.action='discord.link' AND a.meta->>'replaced' IN (SELECT id FROM ids)),
+      UNION SELECT discord_id FROM discord_flags WHERE user_id=$1) h
+    WHERE id ~ '^[0-9]{17,20}$' AND id NOT IN (SELECT discord_id FROM users WHERE id=$1 AND discord_id IS NOT NULL)`, [uid, tid, DC_KINDS])).map((r) => r.id);
+  if (!had.length) return [];
+  const rows = await db.all(`WITH m AS (SELECT * FROM unnest($3::text[], $4::text[]) AS m(id, k)),
+    ev AS (SELECT a.id, a.target, m.id AS did FROM audit a JOIN m ON (a.meta->>'discord' = m.id OR a.meta->>'dkey' = m.k) WHERE a.action = ANY($5::text[])
+      UNION ALL SELECT a.id, a.target, m.id FROM audit a JOIN m ON (a.meta->>'replaced' = m.id OR a.meta->>'replaced_dkey' = m.k) WHERE a.action='discord.link'),
     last AS (SELECT DISTINCT ON (did) did, target FROM ev ORDER BY did, id DESC)
-    SELECT i.id FROM ids i WHERE NOT EXISTS (SELECT 1 FROM users o WHERE o.discord_id=i.id AND o.id<>$1)
-      AND NOT EXISTS (SELECT 1 FROM last l WHERE l.did=i.id AND l.target<>$2::text) ORDER BY i.id`, [uid, String(tid || '')]);
+    SELECT m.id FROM m WHERE NOT EXISTS (SELECT 1 FROM users o WHERE o.discord_id=m.id AND o.id<>$1)
+      AND NOT EXISTS (SELECT 1 FROM last l WHERE l.did=m.id AND l.target<>$2::text) ORDER BY m.id`, [uid, tid, had, had.map(idKey), DC_KINDS]);
   return rows.map((r) => r.id);
+}
+// Personal data deleted (admin.js anonymize, AFTER pastIds() and forget(), which read these entries): the trader's own audit entries
+// lose the Discord ids and usernames they hold; the rows themselves (action, time, actor) stay. Their entries: target = their tid,
+// or written by them (actor) under a discord.* action. Another user's entries are never touched, even for the same Discord account.
+//   discord.link, discord.unlink, discord.roles: discord and replaced become null, and the keyed hash takes their place (dkey,
+//   replaced_dkey: idKey(), the scheme of the banned_link fingerprint), so another user's pastIds() still sees who linked the
+//   account last. username is set to null.
+//   Any other entry of theirs: a top-level field whose value is one of their Discord ids (ids: the current link and pastIds, plus
+//   every id named in those three kinds of entry) is set to null, and a username field (username, name, replaced_username) whose
+//   value is one of their Discord usernames (names, plus every username in their discord.link entries). A field that merely
+//   equals a username under another name is left alone.
+// Returns the number of entries changed.
+const NAME_FIELDS = ['username', 'name', 'replaced_username'];
+async function forgetAudit(uid, tid, ids, names) {
+  tid = String(tid || ''); if (!uid || !tid) return 0;
+  const OWN = "(target=$2::text OR (actor_id=$1::int AND action LIKE 'discord.%')) AND jsonb_typeof(meta)='object'";
+  const okId = (x) => /^\d{17,20}$/.test(String(x || ''));
+  const idSet = new Set((ids || []).filter(okId).map(String)); const nameSet = new Set((names || []).filter((x) => x != null && String(x) !== '').map(String));
+  const kinds = await db.all(`SELECT id, action, meta FROM audit WHERE ${OWN} AND action = ANY($3::text[]) ORDER BY id`, [uid, tid, DC_KINDS]);
+  for (const r of kinds) { const m = r.meta; if (okId(m.discord)) idSet.add(String(m.discord)); if (okId(m.replaced)) idSet.add(String(m.replaced)); if (m.username) nameSet.add(String(m.username)); }
+  const others = await db.all(`SELECT id, action, meta FROM audit a WHERE ${OWN} AND NOT (action = ANY($3::text[]))
+    AND EXISTS (SELECT 1 FROM jsonb_each_text(a.meta) e WHERE e.value = ANY($4::text[]) OR (e.key = ANY($5::text[]) AND e.value = ANY($6::text[]))) ORDER BY id`, [uid, tid, DC_KINDS, [...idSet], NAME_FIELDS, [...nameSet]]);
+  let n = 0;
+  for (const r of kinds.concat(others)) {
+    const m = Object.assign({}, r.meta); const kind = DC_KINDS.includes(r.action);
+    if (kind) {
+      for (const [f, k] of [['discord', 'dkey'], ['replaced', 'replaced_dkey']]) { if (okId(m[f])) m[k] = idKey(String(m[f])); if (m[f] != null) m[f] = null; }
+      if (m.username != null) m.username = null;
+    }
+    for (const [f, v] of Object.entries(m)) {
+      if (v == null || typeof v === 'object') continue;
+      if (idSet.has(String(v)) || (NAME_FIELDS.includes(f) && nameSet.has(String(v)))) m[f] = null;
+    }
+    if (JSON.stringify(m) === JSON.stringify(r.meta)) continue;
+    await db.q('UPDATE audit SET meta=$2::jsonb WHERE id=$1', [r.id, JSON.stringify(m)]); n++;
+  }
+  return n;
 }
 // opts.wasBanned: the trader was banned before the deletion began (anonymize bans everyone first; the plugins cannot tell otherwise).
 // opts.pastIds: the Discord accounts they linked before (pastIds() above; anonymize reads them before it changes anything). Their
-// rows go as well: tickets opened, transcripts written in, flags. Roles are not taken off them (Unlink did that already) and no
-// new record is made for them (the dc_safety ban fingerprint is for the current link only, as before).
+// rows go as well: tickets opened, transcripts written in, flags. Roles are not taken off them (Unlink did that already). The one
+// record made for them is the dc_safety ban fingerprint of a banned trader (dkey only), as for the current link.
 // Personal data deleted (admin.js anonymize): the roles come off in the background (forgetRoles), the ticket rows this file wrote go,
 // then every plugin's forget hook runs (their own rows), each capped at 20 seconds. Runs whether or not Discord was linked (a
 // plugin may hold rows by user id only). Returns { failed: [the parts that could not finish] } for the audit entry; never throws.
@@ -906,5 +948,5 @@ async function tick() {
 module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role, embed, dm, since, REAL_USER, optedIn, appUrl, siteUrl, settingsUrl, abs, failed, reply, deferred, finish, EPH, capped,
   plugins, action, xGuard, MAIL_KEYS, dispatch, onMail, forget, clock, startClock, stopClock, commandList, commandHash, autoCommands, MODS, _use, _reset,
   optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, lastStatus, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
-  start, callback, unlink, pastIds, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
+  start, callback, unlink, pastIds, forgetAudit, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
   MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: Q, _idle };

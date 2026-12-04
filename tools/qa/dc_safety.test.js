@@ -197,19 +197,20 @@ test('anonymize route passes the pre-deletion status: forget(id, discordId, { wa
   return DC.forget(5, nid(1), { wasBanned: true }).then(() => DC.forget(6, null, undefined)).then(() => { DC._reset(); assert.deepEqual(seen, [{ wasBanned: true, pastIds: [] }, { wasBanned: false, pastIds: [] }]); });
 });
 
-test('anonymize after Unlink: flags on Discord accounts linked before are deleted, a ban keeps theirs blanked, and no new ban flag is made for them', { skip: !DB_OK }, async () => {
+test('anonymize after Unlink: flags on Discord accounts linked before are deleted, a ban keeps theirs blanked and fingerprints the rest', { skip: !DB_OK }, async () => {
   // a normal trader: impersonation and ban flags on an old account go, someone else's stay
   await reset(); const u = await user('past1', {}); await dbm.q("INSERT INTO discord_flags(kind, dkey, discord_id, username) VALUES('impersonation',$1,$2,'old'),('impersonation',$3,$4,'other')", [DC.idKey(nid(80)), nid(80), DC.idKey(nid(81)), nid(81)]);
   await P.forget(u.id, null, { wasBanned: false, pastIds: [nid(80)] });
   assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags WHERE dkey=$1', [DC.idKey(nid(80))])).n, 0); assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags')).n, 1, 'someone else is untouched');
   // a banned trader: the ban flag of the old account keeps its dkey without the id; its impersonation flag goes; the current link gets
-  // its ban flag as before, the old account none it did not have
+  // its ban flag as before, and an old account without one gets one too (dkey only)
   await reset(); const b = await user('past2', { status: 'banned' }); await note(b, 'Banned: fraud');
   await dbm.q("INSERT INTO discord_flags(kind, dkey, discord_id, username, detail) VALUES('banned_link',$1,$2,'old','{\"name\":\"old\"}'),('impersonation',$1,$2,'old','{}')", [DC.idKey(nid(82)), nid(82)]);
   await P.forget(b.id, nid(84), { wasBanned: true, pastIds: [nid(82), nid(83)] });
   const f = await dbm.one("SELECT * FROM discord_flags WHERE kind='banned_link' AND dkey=$1", [DC.idKey(nid(82))]); assert.equal(f.discord_id, null); assert.equal(f.username, null); assert.equal(f.detail.name, undefined);
   assert.equal((await dbm.one("SELECT count(*)::int n FROM discord_flags WHERE kind='impersonation'")).n, 0);
-  assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags WHERE dkey=$1', [DC.idKey(nid(83))])).n, 0, 'no ban flag made for an old account');
+  const g = await dbm.one('SELECT * FROM discord_flags WHERE dkey=$1', [DC.idKey(nid(83))]); assert.ok(g, 'ban flag made for an old account');
+  assert.equal(g.kind, 'banned_link'); assert.equal(g.user_id, b.id); assert.equal(g.discord_id, null); assert.equal(g.username, null); assert.equal(g.detail.name, undefined); assert.equal(g.detail.past, true);
   assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags WHERE dkey=$1', [DC.idKey(nid(84))])).n, 1, 'the current link: as before');
   // not banned: the old ban flag goes too
   await reset(); const n2 = await user('past3', { status: 'banned' }); await dbm.q("INSERT INTO discord_flags(kind, dkey, discord_id) VALUES('banned_link',$1,$2)", [DC.idKey(nid(85)), nid(85)]);
@@ -235,6 +236,126 @@ test("another user's ban flag on the same Discord account survives a deletion: p
   // an ownerless ban flag (the owner row gone) on their account is still theirs to clear, as before
   await reset(); const a2 = await user('own0', {}); await dbm.q("INSERT INTO discord_flags(kind, dkey, discord_id) VALUES('banned_link',$1,$2)", [K, X]);
   await P.forget(a2.id, null, { wasBanned: false, pastIds: [X] }); assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags')).n, 0);
+});
+
+// Audit entries as discord.js writes them (link, unlink) for a user, oldest first
+const linkLog = async (u, steps) => { for (const [act, id, name] of steps) await dbm.q("INSERT INTO audit(actor_id, action, target, meta) SELECT id, $2, tid, $3::jsonb FROM users WHERE id=$1", [u.id, act, JSON.stringify(act === 'discord.link' ? { discord: id, username: name } : { discord: id })]); };
+const flagOf = (id) => dbm.one("SELECT * FROM discord_flags WHERE kind='banned_link' AND dkey=$1", [DC.idKey(id)]);
+const tidOf = async (u) => (await dbm.one('SELECT tid FROM users WHERE id=$1', [u.id])).tid;
+
+test('ban fingerprint on every account: linked X, unlinked, linked Y, banned: both flagged; never one another user holds or linked later; lift and re-ban', { skip: !DB_OK }, async () => {
+  await reset(); const X = nid(110), Y = nid(111), Z = nid(112), W = nid(113);
+  const a = await user('every', { discord_id: Y, name: 'yname' }); const o = await user('every-o', { discord_id: Z }); const o2 = await user('every-o2', {});
+  // Z: theirs before, held by another user now. W: theirs before, linked by another user later (and unlinked).
+  await linkLog(a, [['discord.link', X, 'xname'], ['discord.unlink', X], ['discord.link', Z, 'zname'], ['discord.unlink', Z], ['discord.link', W, 'wname'], ['discord.unlink', W], ['discord.link', Y, 'yname']]);
+  await linkLog(o2, [['discord.link', W, 'w2'], ['discord.unlink', W]]);
+  assert.equal(await run(), 0, 'not banned: nothing'); assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags')).n, 0);
+  await dbm.q("UPDATE users SET status='banned' WHERE id=$1", [a.id]); await note(a, 'Banned: fraud');
+  assert.equal(await run(), 2, 'X and Y'); const fx = await flagOf(X), fy = await flagOf(Y);
+  assert.equal(fx.user_id, a.id); assert.equal(fx.discord_id, X); assert.equal(fx.username, 'xname'); assert.equal(fx.detail.past, true); assert.equal(fx.status, 'open'); assert.ok(fx.detail.banned_at);
+  assert.equal(fy.user_id, a.id); assert.equal(fy.discord_id, Y); assert.equal(fy.detail.past, undefined);
+  assert.equal(await flagOf(Z), null, 'held by another user now: never'); assert.equal(await flagOf(W), null, 'linked by another user later: never');
+  assert.equal(await run(), 0, 'once'); assert.equal(modPosts().length, 0, 'quiet until the account is in the server');
+  MEM = [U(X, 'x_again')]; assert.equal(await run(), 1); assert.equal(modPosts().length, 1); assert.match(modPosts()[0].body.embeds[0].description, new RegExp('<@' + X + '>'));
+  assert.match(JSON.stringify(modPosts()[0].body.embeds[0].fields), /linked before/);
+  // lifting the ban closes both, as for the current link
+  await dbm.q("UPDATE users SET status='active' WHERE id=$1", [a.id]); await note(a, 'Ban lifted'); MEM = []; await run();
+  for (const id of [X, Y]) { const f = await flagOf(id); assert.equal(f.status, 'dismissed', id); assert.equal(f.note, 'Ban lifted'); }
+  assert.equal((await dbm.one("SELECT count(*)::int n FROM discord_flags WHERE status='open'")).n, 0);
+  // banned again: both open again
+  await dbm.q("UPDATE users SET status='banned' WHERE id=$1", [a.id]); await note(a, 'Banned: again'); assert.equal(await run(), 2);
+  for (const id of [X, Y]) assert.equal((await flagOf(id)).status, 'open', id);
+  // the past accounts are read once per ban and then daily: a row the retention removed comes back the next day
+  await dbm.q('DELETE FROM discord_flags WHERE dkey=$1', [DC.idKey(X)]); assert.equal(await run(), 0, 'same ban, same day: not read again');
+  await dbm.q("UPDATE kv SET v=jsonb_set(v, ARRAY[$1::text,'ran'], to_jsonb((now()-interval '25 hours')::text)) WHERE k='dc.safety.past'", [String(a.id)]); assert.equal(await run(), 1); assert.ok(await flagOf(X));
+});
+
+test('ban fingerprint: anonymizing a banned trader keeps the dkey of every account (no id or name), and the audit log loses them', { skip: !DB_OK }, async () => {
+  const X = nid(120), Y = nid(121), Z = nid(122);
+  for (const scanned of [true, false]) {
+    await reset(); const a = await user('anon' + scanned, { discord_id: Y, name: 'yname' }); const o = await user('anon-o' + scanned, { discord_id: Z });
+    await linkLog(a, [['discord.link', X, 'xname'], ['discord.unlink', X], ['discord.link', Z, 'zname'], ['discord.unlink', Z], ['discord.link', Y, 'yname']]);
+    await linkLog(o, [['discord.link', Z, 'zz']]);
+    await dbm.q("UPDATE users SET status='banned' WHERE id=$1", [a.id]); await note(a, 'Banned: fraud'); if (scanned) assert.equal(await run(), 2);
+    // admin.js anonymize: wasBanned and pastIds read first, then the link cleared, forget, then the audit entries
+    const tid = await tidOf(a); const wasBanned = (await DC.lastStatus(tid)) === 'banned'; const past = await DC.pastIds(a.id, tid); assert.deepEqual(past, [X]);
+    await dbm.q('UPDATE users SET discord_id=NULL, discord_username=NULL WHERE id=$1', [a.id]); await P.forget(a.id, Y, { wasBanned, pastIds: past });
+    assert.ok((await DC.forgetAudit(a.id, tid, [Y].concat(past), ['yname'])) >= 5);
+    for (const id of [X, Y]) { const f = await flagOf(id); assert.ok(f, scanned + ' ' + id); assert.equal(f.user_id, a.id); assert.equal(f.discord_id, null); assert.equal(f.username, null); assert.equal(f.detail.name, undefined); }
+    assert.equal(await flagOf(Z), null, 'the account another user holds: never');
+    const t = JSON.stringify(await dbm.all('SELECT meta FROM audit WHERE target=$1', [tid])); for (const x of [X, Y, Z, 'xname', 'yname', 'zname']) assert.ok(!t.includes(x), x);
+    assert.match(JSON.stringify(await dbm.all('SELECT meta FROM audit WHERE target=$1', [await tidOf(o)])), new RegExp(Z + '.*zz'), "the other user's entry is untouched");
+    // later runs make no new named rows, and the old account still matches when it joins
+    assert.equal(await run(), 0); assert.equal((await dbm.one('SELECT count(*)::int n FROM discord_flags WHERE discord_id IS NOT NULL OR username IS NOT NULL')).n, 0);
+    MEM = [U(X, 'back')]; assert.equal(await run(), 1); assert.equal(modPosts().length, 1);
+  }
+});
+
+test("ban fingerprint: a lifted ban flag of another user is taken over by the scan for the trader banned now, never by a deletion", { skip: !DB_OK }, async () => {
+  const X = nid(130); const lifted = async (c) => dbm.q("INSERT INTO discord_flags(kind, dkey, discord_id, username, user_id, status, note, resolved_at, detail) VALUES('banned_link',$1,$2,'cname',$3,'dismissed','Ban lifted',now(),'{\"name\":\"cname\"}')", [DC.idKey(X), X, c.id]);
+  // the scan: C linked X first and was banned, then lifted; A linked X later and is banned now: the row becomes A's and stays open
+  await reset(); let c = await user('tk-c', {}); let a = await user('tk-a', {}); await linkLog(c, [['discord.link', X, 'cname'], ['discord.unlink', X]]); await linkLog(a, [['discord.link', X, 'aname'], ['discord.unlink', X]]); await lifted(c);
+  await dbm.q("UPDATE users SET status='banned' WHERE id=$1", [a.id]); await note(a, 'Banned: x'); assert.equal(await run(), 1);
+  let f = await flagOf(X); assert.equal(f.user_id, a.id); assert.equal(f.status, 'open'); assert.equal(f.username, 'aname'); await run(); assert.equal((await flagOf(X)).status, 'open', 'not closed again by the old owner');
+  // a deletion (never scanned): the other user's lifted row is left exactly as it was
+  await reset(); c = await user('tk-c2', {}); a = await user('tk-a2', {}); await lifted(c);
+  await P.forget(a.id, null, { wasBanned: true, pastIds: [X] }); f = await flagOf(X);
+  assert.equal(f.user_id, c.id); assert.equal(f.status, 'dismissed'); assert.equal(f.discord_id, X); assert.equal(f.username, 'cname'); assert.equal(f.detail.name, 'cname');
+});
+
+test('a flag closed because the ban was lifted is never posted when the account joins; a re-ban posts it again', { skip: !DB_OK }, async () => {
+  await reset(); const X = nid(140), Y = nid(141); const a = await user('lift-post', { discord_id: Y, name: 'yname' }); await linkLog(a, [['discord.link', X, 'xname'], ['discord.unlink', X], ['discord.link', Y, 'yname']]);
+  await dbm.q("UPDATE users SET status='banned' WHERE id=$1", [a.id]); await note(a, 'Banned: x'); assert.equal(await run(), 2);
+  await dbm.q("UPDATE users SET status='active' WHERE id=$1", [a.id]); await note(a, 'Ban lifted'); await run();
+  // both accounts join after the ban was lifted: no post, the flags stay closed as lifted
+  MEM = [U(X, 'x_back'), U(Y, 'y_back')]; assert.equal(await run(), 0); assert.equal(modPosts().length, 0);
+  for (const id of [X, Y]) { const f = await flagOf(id); assert.equal(f.status, 'dismissed', id); assert.equal(f.note, 'Ban lifted'); assert.notEqual(f.detail.in, true); }
+  assert.equal(await run(), 0); assert.equal(modPosts().length, 0, 'not on a later run either');
+  // banned again while both are in the server: posted once each
+  await dbm.q("UPDATE users SET status='banned' WHERE id=$1", [a.id]); await note(a, 'Banned: again'); await run(); assert.equal(modPosts().length, 2);
+  for (const id of [X, Y]) assert.equal((await flagOf(id)).status, 'open', id);
+  // a flag a moderator dismissed is still raised again on a rejoin, as before
+  MEM = []; await run(); await dbm.q("UPDATE discord_flags SET status='dismissed', note='Dismissed in Discord'"); MEM = [U(X, 'x_back')]; assert.equal(await run(), 1); assert.equal(modPosts().length, 3);
+});
+
+test("a deleted user who linked the account later still counts: A's ban never flags it and A's deletion never touches it", { skip: !DB_OK }, async () => {
+  const X = nid(150), Y = nid(151);
+  for (const cBanned of [false, true]) {
+    await reset(); const a = await user('later-a' + cBanned, { discord_id: Y, name: 'yname' }); const c = await user('later-c' + cBanned, {});
+    await linkLog(a, [['discord.link', X, 'aname'], ['discord.unlink', X], ['discord.link', Y, 'yname']]); await linkLog(c, [['discord.link', X, 'cname'], ['discord.unlink', X]]);
+    assert.deepEqual(await DC.pastIds(a.id, await tidOf(a)), [], 'C linked X after A');
+    // C is deleted (anonymize order: wasBanned and pastIds first, then forget, then the audit entries)
+    const ctid = await tidOf(c); if (cBanned) { await dbm.q("UPDATE users SET status='banned' WHERE id=$1", [c.id]); await note(c, 'Banned: x'); }
+    const cPast = await DC.pastIds(c.id, ctid); assert.deepEqual(cPast, [X]);
+    await P.forget(c.id, null, { wasBanned: cBanned, pastIds: cPast }); assert.ok((await DC.forgetAudit(c.id, ctid, cPast, [])) >= 2);
+    assert.ok(!JSON.stringify(await dbm.all('SELECT meta FROM audit WHERE target=$1', [ctid])).includes(X), "C's entries hold no id");
+    assert.deepEqual(await DC.pastIds(a.id, await tidOf(a)), [], 'C still counts as the later holder after the deletion');
+    const cFlag = cBanned ? await flagOf(X) : null; if (cBanned) { assert.equal(cFlag.user_id, c.id); assert.equal(cFlag.discord_id, null); }
+    // X shows up in the server with a suspicious name: an impersonation flag that is nobody's deletion to remove
+    MEM = [U(X, 'FundedSky Helpdesk')]; await run(); assert.equal((await dbm.one("SELECT count(*)::int n FROM discord_flags WHERE kind='impersonation' AND dkey=$1", [DC.idKey(X)])).n, 1);
+    const before = await dbm.all('SELECT * FROM discord_flags WHERE dkey=$1 ORDER BY id', [DC.idKey(X)]);
+    // A is banned: Y is flagged, X is not (or C's flag on it is left as it was)
+    await dbm.q("UPDATE users SET status='banned' WHERE id=$1", [a.id]); await note(a, 'Banned: fraud'); MEM = []; await run();
+    assert.ok(await flagOf(Y)); assert.equal(cBanned ? (await flagOf(X)).user_id : await flagOf(X), cBanned ? c.id : null, 'X is never A\'s');
+    // A is deleted: nothing on X changes
+    const atid = await tidOf(a); const aPast = await DC.pastIds(a.id, atid); assert.deepEqual(aPast, []);
+    await dbm.q('UPDATE users SET discord_id=NULL WHERE id=$1', [a.id]); await P.forget(a.id, Y, { wasBanned: true, pastIds: aPast }); await DC.forgetAudit(a.id, atid, [Y], ['yname']);
+    const after = await dbm.all('SELECT * FROM discord_flags WHERE dkey=$1 ORDER BY id', [DC.idKey(X)]);
+    assert.deepEqual(after.map((f) => [f.id, f.kind, f.user_id, f.discord_id, f.status]), before.map((f) => [f.id, f.kind, f.user_id, f.discord_id, f.status]), 'X untouched (' + cBanned + ')');
+  }
+});
+
+test('past accounts: at most PAST_PER_RUN traders read per run, and a failed read waits a day', { skip: !DB_OK }, async () => {
+  await reset(); const N = T.PAST_PER_RUN + 2; const us = [];
+  for (let i = 0; i < N; i++) { const u = await user('cap' + i, { status: 'banned' }); await linkLog(u, [['discord.link', nid(200 + i), 'n' + i], ['discord.unlink', nid(200 + i)]]); await note(u, 'Banned: x'); us.push(u); }
+  assert.equal(await run(), T.PAST_PER_RUN, 'the first run reads ' + T.PAST_PER_RUN); assert.equal(Object.keys((await dbm.one("SELECT v FROM kv WHERE k='dc.safety.past'")).v).length, T.PAST_PER_RUN);
+  assert.equal(await run(), 2, 'the next run carries on'); assert.equal((await dbm.one("SELECT count(*)::int n FROM discord_flags WHERE kind='banned_link'")).n, N);
+  // a read that throws is recorded and not tried again until the next day
+  await reset(); const f = await user('capfail', { status: 'banned' }); await linkLog(f, [['discord.link', nid(260), 'f'], ['discord.unlink', nid(260)]]); await note(f, 'Banned: x');
+  const keep = DC.pastIds; let calls = 0; DC.pastIds = async () => { calls++; throw new Error('db busy'); }; const keepErr = console.error; console.error = () => {};
+  try { await run(); await run(); } finally { DC.pastIds = keep; console.error = keepErr; }
+  assert.equal(calls, 1, 'tried once'); const e = (await dbm.one("SELECT v FROM kv WHERE k='dc.safety.past'")).v[f.id]; assert.equal(e.failed, true); assert.ok(e.ran);
+  await dbm.q("UPDATE kv SET v=jsonb_set(v, ARRAY[$1::text,'ran'], to_jsonb((now()-interval '25 hours')::text)) WHERE k='dc.safety.past'", [String(f.id)]); assert.equal(await run(), 1, 'the next day it works');
 });
 
 // ---------- retention ----------
