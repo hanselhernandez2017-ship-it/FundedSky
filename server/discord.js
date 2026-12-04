@@ -33,10 +33,11 @@
 //                     before the first ':' is a namespace owned by one plugin ('fs' is the core's); longest prefix wins
 //      tick:          async (c) => n                       every 15 minutes (automations.js), after the core steps
 //      clock:         async (c, at) => n                   every minute, one server per minute (D.minute); at = etParts()
+//      stop:          async () => void                     the automations stopped (shutdown): finish or end any work the plugin runs detached
 //      onMail:        async (key, userId, vars, c) => void mail.t() of the alert emails in MAIL_KEYS only, real traders only
 //                                                          (no mock or .fundedsky.test users), in the background
 //      onLink:        async (userId, discordId, c) => void after Link Discord (background)
-//      forget:        async (userId, discordId) => void    personal data deleted: delete or blank this plugin's rows
+//      forget:        async (userId, discordId, { wasBanned }) => void    personal data deleted (wasBanned: banned before the deletion began): delete or blank this plugin's rows
 //      forTrader:     async (user, c) => object|null       added to the dashboard's DISCORD.x.<plugin>
 //      adminActions:  { <act>: { roles: ['support', ...], method: 'POST', run: async (staffUser, input, req) => json } }
 //      traderActions: { <act>: { method: 'POST', run: async (user, input, req) => json } }      GET or POST only
@@ -162,6 +163,9 @@ async function postOnce(key, what, fn) {
 }
 // auto_sent keys never hold a Discord user id: a keyed hash of it instead (records survive a personal data deletion)
 const idKey = (id) => I.mac('dcuser|' + id).slice(0, 24);
+// The last status the back office set on a trader (the audit log's user.update entries that carry one), or null. The source of truth for
+// whether someone was banned: anonymize sets status banned itself, without such an entry.
+const lastStatus = async (tid) => { const r = await db.one("SELECT meta->>'status' AS s FROM audit WHERE action='user.update' AND target=$1 AND meta ? 'status' ORDER BY id DESC LIMIT 1", [String(tid || '')]); return r ? r.s : null; };
 // When the bot was first set up: nothing that happened before it is posted
 // markSince: called when the integration is saved with a bot token or webhook (integrations.save) and on each 15-minute run while
 // it is set up, so the moment is fixed before the first post rather than by it
@@ -377,17 +381,18 @@ function forgetRoles(discordId) {
   const work = bot().then((c) => dropRoles(c, discordId, 'Personal data deleted', false, false));
   Promise.race([work, new Promise((r) => setTimeout(r, 30000).unref())]).catch((e) => console.error('[discord] forget', e.message));
 }
+// opts.wasBanned: the trader was banned before the deletion began (anonymize bans everyone first; the plugins cannot tell otherwise).
 // Personal data deleted (admin.js anonymize): the roles come off in the background (forgetRoles), the ticket rows this file wrote go,
 // then every plugin's forget hook runs (their own rows), each capped at 20 seconds. Runs whether or not Discord was linked (a
 // plugin may hold rows by user id only). Returns { failed: [the parts that could not finish] } for the audit entry; never throws.
-async function forget(uid, discordId) {
+async function forget(uid, discordId, opts) {
   const left = []; const id = /^\d{17,20}$/.test(String(discordId || '')) ? String(discordId) : null;
   if (id) forgetRoles(id);
   // Their tickets: by account, and those opened by their Discord account before it was linked (no account on the row)
   try { await db.q('DELETE FROM discord_tickets WHERE ($1::int IS NOT NULL AND user_id=$1::int) OR ($2::text IS NOT NULL AND user_id IS NULL AND discord_id=$2::text)', [uid || null, id]); } catch (e) { left.push('tickets'); console.error('[discord] forget tickets', e.message); }
   for (const p of plugins().values()) {
     if (!p.forget) continue;
-    try { await capped(Promise.resolve().then(() => p.forget(uid || null, id)), 20000, 'forget ' + p.name); } catch (e) { left.push(p.name); console.error('[discord] forget ' + p.name, e.message); }
+    try { await capped(Promise.resolve().then(() => p.forget(uid || null, id, { wasBanned: !!(opts && opts.wasBanned) })), 20000, 'forget ' + p.name); } catch (e) { left.push(p.name); console.error('[discord] forget ' + p.name, e.message); }
   }
   return { failed: left };
 }
@@ -705,7 +710,7 @@ async function interactions(req, res) {
 
 // ---------- plugins (section 6 at the top) ----------
 const MODS = ['dc_account', 'dc_alerts', 'dc_content', 'dc_giveaway', 'dc_safety', 'dc_live', 'dc_ops'];
-const HOOKS = ['tick', 'clock', 'onMail', 'onLink', 'forget', 'forTrader'];
+const HOOKS = ['tick', 'clock', 'stop', 'onMail', 'onLink', 'forget', 'forTrader'];
 const STAFF_ROLES = ['admin', 'support', 'risk', 'finance'];
 const METHODS = ['GET', 'POST', 'PUT', 'DELETE'];
 const TRADER_METHODS = ['GET', 'POST'];
@@ -834,7 +839,11 @@ function startClock() {
   const fire = () => { if (clockStopped) return; arm(); if (clockRun) return; clockRun = clock().catch((e) => console.error('[discord] clock', e.message)).finally(() => { clockRun = null; }); };
   arm();
 }
-function stopClock() { clockStopped = true; clearTimeout(clockT); clockT = null; return clockRun || Promise.resolve(); }
+// Waits for the minute in progress and for each plugin's detached work (its optional stop hook), at most 10 seconds each
+function stopClock() {
+  clockStopped = true; clearTimeout(clockT); clockT = null; let ps = []; try { ps = [...plugins().values()].filter((p) => p.stop); } catch (e) { ps = []; }
+  return Promise.all([clockRun || Promise.resolve()].concat(ps.map((p) => capped(Promise.resolve().then(() => p.stop()), 10000, 'stop ' + p.name).catch((e) => console.error('[discord] stop ' + p.name, e.message)))));
+}
 
 let nightly = null;
 // Back office Check Roles Now: starts the forced check in the background and returns at once ({ started } or { running })
@@ -869,6 +878,6 @@ async function tick() {
 // deferred, finish, EPH, D (claims), capped
 module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role, embed, dm, since, REAL_USER, optedIn, appUrl, siteUrl, settingsUrl, abs, failed, reply, deferred, finish, EPH, capped,
   plugins, action, xGuard, MAIL_KEYS, dispatch, onMail, forget, clock, startClock, stopClock, commandList, commandHash, autoCommands, MODS, _use, _reset,
-  optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
+  optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, lastStatus, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
   start, callback, unlink, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
   MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: Q, _idle };
