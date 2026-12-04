@@ -459,7 +459,7 @@ async function sweepUnfulfilled() {
 
 function stripeMethod(pi) {
   const ch = pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null; const c = ch && ch.payment_method_details && ch.payment_method_details.card;
-  if (!c) return 'Card via Stripe';
+  if (!c) return 'Card';
   const brand = { visa: 'Visa', mastercard: 'Mastercard', amex: 'Amex', discover: 'Discover' }[c.brand] || 'Card';
   return `${c.wallet ? ({ apple_pay: 'Apple Pay', google_pay: 'Google Pay' }[c.wallet.type] || brand) + ' · ' : ''}${brand} •••• ${c.last4}`;
 }
@@ -710,7 +710,7 @@ async function getOrder(user, code, sessionId) {
     const ref = sessionId || o.provider_ref;
     if (String(ref).startsWith('pi_')) { const pi = await stripe.paymentIntents.retrieve(ref, { expand: ['latest_charge'] }).catch(() => null); if (pi && pi.status === 'succeeded' && pi.metadata && pi.metadata.order === o.code) { await markPaid(o, 'stripe', pi.id, stripeMethod(pi), stripeFp(pi), piCharged(pi)); o = await db.one('SELECT * FROM orders WHERE id=$1', [o.id]); } }
     else { const s = await stripe.checkout.sessions.retrieve(ref).catch(() => null);
-      if (s && s.payment_status === 'paid' && s.metadata && s.metadata.order === o.code) { await markPaid(o, 'stripe', s.payment_intent || s.id, 'Card via Stripe', null, sessCharged(s)); o = await db.one('SELECT * FROM orders WHERE id=$1', [o.id]); } }
+      if (s && s.payment_status === 'paid' && s.metadata && s.metadata.order === o.code) { await markPaid(o, 'stripe', s.payment_intent || s.id, 'Card', null, sessCharged(s)); o = await db.one('SELECT * FROM orders WHERE id=$1', [o.id]); } }
   }
   // opened again before any payment was started: show today's total (a stale code, a price change, or an order more than a day old)
   let note = ''; if (o.status === 'pending' && !sessionId && !o.provider_ref) { const n = await serial(user.id, async () => freshen(user, await db.one('SELECT * FROM orders WHERE id=$1', [o.id]), false)).catch(() => null); if (n) { note = n.note || ''; o = n; } }
@@ -749,7 +749,7 @@ async function stripeEvent(stripe, ev) {
       // the payment behind the page, as Stripe has it now: a refund made in the meantime holds the order for review
       const pi = s.payment_intent ? await stripe.paymentIntents.retrieve(idOf(s.payment_intent), { expand: ['latest_charge'] }) : null;
       const ch = sessCharged(s); if (ch && pi && piRefunded(pi) > 0) ch.refunded = piRefunded(pi);
-      await markPaid(o, 'stripe', (pi && pi.id) || idOf(s.payment_intent) || s.id, pi ? stripeMethod(pi) : 'Card via Stripe', pi ? stripeFp(pi) : null, ch);
+      await markPaid(o, 'stripe', (pi && pi.id) || idOf(s.payment_intent) || s.id, pi ? stripeMethod(pi) : 'Card', pi ? stripeFp(pi) : null, ch);
     }
   }
   if (ev.type === 'payment_intent.succeeded') {
@@ -795,7 +795,7 @@ async function chargeRefunded(stripe, evCh, again) {
     return;
   }
   if (o.status === 'paid' || staleRefunding(o)) {
-    if (full) return refund(null, o.code, 'Refunded in Stripe', { external: true });
+    if (full) return refund(null, o.code, 'Refunded at the payment processor', { external: true });
     const r = await db.one("UPDATE orders SET meta = meta || jsonb_build_object('processorRefunded', $2::jsonb) WHERE id=$1 AND status='paid' AND COALESCE((meta->'processorRefunded'->>'cents')::int, 0) < $3 RETURNING id", [o.id, JSON.stringify({ cents, amount: amt, at, charge: ch.id }), cents]);
     if (!r) return;
     await core.audit(null, 'order.partial_refund', o.code, { amount: amt, total: Number(o.total), charge: ch.id, via: 'stripe' });
@@ -825,7 +825,7 @@ async function confirmoApply(inv, via) {
   if (!o) return { skipped: 'no order' };
   // the amount the invoice was for (merchantAmount, in the order's currency) must be the order total; settle checks it
   const ma = inv.merchantAmount || null; const charged = ma && ma.amount != null && Number.isFinite(Number(ma.amount)) ? { amount: Math.round(Number(ma.amount) * 100), currency: ma.currency } : null;
-  if (inv.status === 'paid') { const r = await markPaid(o, 'confirmo', inv.id, 'Crypto via Confirmo', null, charged); if (r && via === 'recheck') await core.audit(null, 'order.crypto_recheck', o.code, { invoice: inv.id, result: r }); return { order: o.code, result: r }; }
+  if (inv.status === 'paid') { const r = await markPaid(o, 'confirmo', inv.id, 'Crypto', null, charged); if (r && via === 'recheck') await core.audit(null, 'order.crypto_recheck', o.code, { invoice: inv.id, result: r }); return { order: o.code, result: r }; }
   // only the order's current invoice marks it (an older invoice expiring says nothing about the one the trader is paying now)
   if (['expired', 'error', 'blocked'].includes(inv.status) && o.status === 'pending') await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1 AND provider='confirmo' AND provider_ref=$3", [o.id, JSON.stringify({ cryptoStatus: inv.status }), String(inv.id)]);
   return { order: o.code, status: inv.status };

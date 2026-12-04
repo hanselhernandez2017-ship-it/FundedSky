@@ -210,8 +210,8 @@ class Component extends DCLogic {
     const total = sum ? FSX.money(sum.total) : '…';
     return { ...PH, ...PW,
       methods, isCard: st.method === 'card', isApple: st.method === 'apple', isCrypto: st.method === 'crypto', stripe: !test, testMode: test, sx, cardForm: test || sx, hostedNote: !test && !sx,
-      cardNote: sx ? 'Card details go straight to Stripe. FundedSky never sees your card number.' : 'Test mode: use 4242 4242 4242 4242, any future date and any CVC. No real charge.',
-      appleNote: String(cfg.card).startsWith('stripe') || cfg.stripeBackup ? "You'll confirm with Apple Pay on Stripe's secure page." : 'Apple Pay is not available yet. Use a card.',
+      cardNote: sx ? 'Card details go straight to our secure payment processor. FundedSky never sees your card number.' : 'Test mode: use 4242 4242 4242 4242, any future date and any CVC. No real charge.',
+      appleNote: String(cfg.card).startsWith('stripe') || cfg.stripeBackup ? "You'll confirm with Apple Pay on a secure payment page." : 'Apple Pay is not available yet. Use a card.',
       agreed: st.agreed, notAgreed: !st.agreed, toggleAgree: () => this.setState({ agreed: !st.agreed }),
       f_email: st.email, f_pw: st.pw, f_first: st.first, f_last: st.last, card: st.card, exp: st.exp, cvc: st.cvc,
       set_email: set('email'), set_pw: set('pw'), set_first: set('first'), set_last: set('last'), set_country: (e) => { const v = e.target.value; const c = DIAL.find((x) => x[0] === v); this.setState(Object.assign({ country: v, err: '' }, !st0.dialTouched && c ? { dial: c[1] } : {})); }, set_card: setF('card'), set_exp: setF('exp'), set_cvc: setF('cvc'),
@@ -219,8 +219,8 @@ class Component extends DCLogic {
       sumTitle: sum ? sum.title : 'Loading…', sumSub: sum ? sum.sub : '', lines: sum ? sum.lines : [], total,
       payLabel: st.busy ? 'Working…' : 'Pay ' + total, payLabel0: 'Pay ' + total, payShort: st.busy ? '…' : 'Pay', busy: st.busy, err: st.err, submit: () => this.submit(), fallback: !!st.fallback, payBackup: () => this.submit(true),
       secureNote: tp ? 'Press Pay and enter your card in the secure payment window. FundedSky never sees your card number.' : sx ? '' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
-      cryptoNote: cfg.crypto ? 'Pay with USDC, USDT or other coins on Confirmo\'s secure page. Crypto payments are final.' : 'Crypto checkout is not available yet. Use a card.',
-      trust1: 'Your accounts appear in your dashboard as soon as payment clears', trust2: test ? 'Test mode: no real charge' : tp ? 'Cards processed securely by TailoredPay' : 'Cards processed securely by Stripe',
+      cryptoNote: cfg.crypto ? 'Pay with USDC, USDT or other coins on a secure payment page. Crypto payments are final.' : 'Crypto checkout is not available yet. Use a card.',
+      trust1: 'Your accounts appear in your dashboard as soon as payment clears', trust2: test ? 'Test mode: no real charge' : tp ? 'Cards processed securely' : 'Cards processed securely',
       backHref: '/checkout', loginHref: '/login?next=' + encodeURIComponent('/checkout/payment' + location.search)
     };
   }

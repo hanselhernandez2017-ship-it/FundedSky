@@ -24,7 +24,7 @@ Cookies are small text files a website saves in your browser. Similar technologi
 Some features load services from other companies, which may set their own cookies or collect information directly from your browser under their own privacy policies:
 - **PostHog (analytics):** measures page views, sessions and how features are used, so we can improve the site. Cookies whose names start with ph_ last up to 1 year
 - **Crisp (support chat):** keeps your chat conversation when you use support chat. Cookies whose names start with crisp- last up to 6 months
-- **Stripe (payments):** on checkout, helps prevent payment fraud. See Stripe's cookie policy
+- **Payment processor (payments):** on checkout, our PCI-compliant payment processor uses cookies that help prevent payment fraud
 - **Sumsub (identity verification):** used only during an identity check
 - **Google:** if you choose Continue with Google, Google uses its own cookies to sign you in. Our pages also load fonts from Google Fonts, which receives your IP address but sets no cookies
 
