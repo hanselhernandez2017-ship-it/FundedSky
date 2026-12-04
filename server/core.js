@@ -1,7 +1,7 @@
 // Core services: catalog, pricing, orders, accounts, payouts, notifications, points.
 const db = require('./db');
 const R = require('./rules');
-const { round2, bad, money, money2, tradeDate, bizDate } = require('./util');
+const { round2, bad, money, money2, tradeDate, bizDate, HttpError } = require('./util');
 
 let CAT = null, CAT_AT = 0;
 async function catalog(force) {
@@ -502,21 +502,41 @@ const kvv = async (c, k) => ((await c.one('SELECT v FROM kv WHERE k=$1', [k])) |
 // Why money cannot move on this account now: a dispute, a lost chargeback, a pause, or the account is closed.
 // opt.closedOk (Mark Sent only): an account closed because the trader was banned or deleted (closeTrader) does not stop it. closeTrader
 // leaves approved payouts to Finance because the money may already be on its way, so Finance must be able to record it as sent.
-// Every other stop (dispute, chargeback, pause, breach, any other closure) still applies, and batches and Rise sends still refuse.
+// Every other stop (dispute, chargeback, pause, breach, any other closure) still applies unless staff record a hand-sent payout
+// (HAND_OK below), and batches and Rise sends still refuse.
 const closedByUs = (a) => a.phase === 'closed' && a.breach_reason === CLOSED_BY_FS;
 // A suspended or banned trader's payout is not approved, sent in a batch or by Rise, or retried (the owner of the account owns its
 // payouts). Staff Mark Sent (opt.closedOk) skips this check: a USDC or wallet payout is sent by hand before it is marked, so refusing
 // to record it would leave staff only Deny, which gives the gross back after the money already left (a double payment).
 // SENT_LEFT: what a refused Mark Sent tells staff instead of "deny", since the money may already be gone.
 const SENT_LEFT = "If the money already left, don't deny this payout (a denial gives the amount back to the trader's balance): leave it approved and tell the owner.";
-async function payStop(c, a, opt) {
+// Record Hand-Sent Payout (owner-approved override): staff Mark Sent with { sentAlready: true, reason } (opt.handSent, at least 10
+// characters) records a payout that was already sent by hand past these stops only. Approve, retry, batches, Rise and canSend never
+// pass handSent, so they refuse exactly as before. The payout.pay entry keeps { override, overrides, reason }; Finance is alerted,
+// and Compliance too when its hold was bypassed. Treated like an account closed with the trader: no points, no Discord post, no review.
+// Not overridable: a staff pause of the account (sim.paused), a suspended or banned trader outside Mark Sent, and the daily limit.
+const HAND_OK = ['breached', 'closed', 'dispute', 'chargeback', 'payouts_paused', 'compliance_hold', 'balance'];
+const HAND_MIN = 10;
+const SENT_HAND = "If the money already left, don't deny this payout (a denial gives the amount back to the trader's balance): record it with Record Hand-Sent Payout and give the reason.";
+// Every stop on this account, in the order the first one is reported: { k, msg (staff text before the tail), plain (anyone else) }
+async function payStops(c, a, opt) {
   const os = await c.all("SELECT id, meta FROM orders WHERE user_id=$1 AND meta ? 'chargeback'", [a.user_id]);
   const staffSent = !!(opt && opt.closedOk); const markSent = staffSent && closedByUs(a);
   const u = await c.one('SELECT status FROM users WHERE id=$1', [a.user_id]); const ust = u && ['suspended', 'banned'].includes(u.status) ? u.status : '';
-  const stop = R.payoutStop(a, R.cbFor(a, os)); if (stop) return staffSent ? `${stop}. ${SENT_LEFT}` : stop;
-  return (['closed', 'breached'].includes(a.phase) && !markSent ? `This account is ${a.phase}${a.breach_reason ? ' (' + a.breach_reason + ')' : ''}. ${staffSent ? SENT_LEFT : 'Deny the payout instead, if no money was sent for it.'}` : '')
-    || (ust && !staffSent ? `This trader is ${ust}. Payouts can't be approved, sent or retried while the profile is ${ust}${ust === 'suspended' ? ': lift the suspension first' : ''}. If the money was already sent by hand, record it with Mark Sent; deny only a payout that was never sent.` : '');
+  const cb = R.cbFor(a, os); const sim = a.sim || {}; const out = [];
+  const put = (k, msg, plain) => out.push({ k, msg, plain: plain || msg });
+  // the same three as R.payoutStop (first match is what it returns), each listed so an override names every one it passes
+  if (cb === 'lost') { const m = R.payoutStop({}, 'lost'); put('chargeback', m + '.', m); }
+  if (cb === 'open' || sim.pausedFor) { const m = R.payoutStop({}, 'open'); put('dispute', m + '.', m); }
+  // a dispute pause sets sim.paused and sim.pausedFor (payments.disputeOpened): that is the dispute stop above, not a staff pause
+  if (sim.paused && !sim.pausedFor) { const m = R.payoutStop({ sim: { paused: true } }, ''); put('paused', m + '.', m); }
+  if (['closed', 'breached'].includes(a.phase) && !markSent) { const m = `This account is ${a.phase}${a.breach_reason ? ' (' + a.breach_reason + ')' : ''}.`; put(a.phase, m, m + ' Deny the payout instead, if no money was sent for it.'); }
+  if (ust && !staffSent) put('user', `This trader is ${ust}. Payouts can't be approved, sent or retried while the profile is ${ust}${ust === 'suspended' ? ': lift the suspension first' : ''}. If the money was already sent by hand, record it with Mark Sent; deny only a payout that was never sent.`);
+  return out;
 }
+// What a stop tells staff on Mark Sent (never "deny"), or anyone else (plain)
+const stopText = (s, staffSent) => (!staffSent || s.k === 'user' ? s.plain : `${s.msg} ${HAND_OK.includes(s.k) ? SENT_HAND : SENT_LEFT}`);
+async function payStop(c, a, opt) { const s = (await payStops(c, a, opt))[0]; return s ? stopText(s, !!(opt && opt.closedOk)) : ''; }
 // Staff never move their own payout forward: approve (either of two), send (Mark Sent, a batch, Rise), mark failed or retry.
 // Deny and hold only stop money, so they stay open to them.
 const SELF_PAY = "You can't act on your own payout.";
@@ -525,23 +545,38 @@ const etDay = (d) => new Date(d || Date.now()).toLocaleDateString('en-CA', { tim
 // The held gross is already out of accounts.balance, so the balance is what is left once the payout is paid. Paying must leave the
 // rule's buffer above the max loss floor (after a payout the floor is at most the starting balance). The quote guarantees this at
 // request time; if the trader lost money since, the payout is denied instead (which returns it) and they can ask again for less.
-async function leaveCheck(a, p, staffSent) {
+async function leaveStop(a, p) {
   const r = R.rulesFor(await catalog(), a); const buf = Number(r.buffer != null ? r.buffer : r.cushion || 0);
   const fl = r.ddType === 'static' ? Number(a.floor) : Math.min(Number(a.floor), Number(a.start_bal)); const left = round2(Number(a.balance));
-  if (left < fl + buf) bad(`The account lost money after this payout was requested. Paying ${money(p.amount)} would leave ${money(left)}, ${left <= fl ? `at or under the max loss floor of ${money(fl)}` : `less than the ${money(buf)} buffer above the ${money(fl)} floor`}. ${staffSent ? SENT_LEFT : 'Deny the payout instead: the full amount goes back to the balance and the trader can request again.'}`);
+  if (left >= fl + buf) return null;
+  const m = `The account lost money after this payout was requested. Paying ${money(p.amount)} would leave ${money(left)}, ${left <= fl ? `at or under the max loss floor of ${money(fl)}` : `less than the ${money(buf)} buffer above the ${money(fl)} floor`}.`;
+  return { k: 'balance', msg: m, plain: m + ' Deny the payout instead: the full amount goes back to the balance and the trader can request again.' };
 }
-// Checks before money is sent (Mark Sent, a batch, Rise): status, account, the Pause Payouts switch and Finance's daily limit
+async function leaveCheck(a, p) { const s = await leaveStop(a, p); if (s) bad(s.plain); }
+// Checks before money is sent (Mark Sent, a batch, Rise): status, account, the Pause Payouts switch and Finance's daily limit.
+// Returns the stops a Record Hand-Sent Payout passed (opt.handSent), or [] for an ordinary send.
 async function sendCheck(c, p, a, opt) {
   if (p.status !== 'approved') bad('Approve the payout first.');
-  const st = await payStop(c, a, opt); if (st) bad(st);
-  await leaveCheck(a, p, !!(opt && opt.closedOk));
-  if (((await kvv(c, 'store.risk.switches')) || {}).payouts) bad('Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.');
+  const staffSent = !!(opt && opt.closedOk); const hs = staffSent && opt.handSent ? opt.handSent : null;
+  const hand = !!(hs && String(hs.reason || '').trim().length >= HAND_MIN);
+  const stops = await payStops(c, a, opt);
+  { const lv = await leaveStop(a, p); if (lv) stops.push(lv); }
+  { const m = 'Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.'; if (((await kvv(c, 'store.risk.switches')) || {}).payouts) stops.push({ k: 'payouts_paused', msg: m, plain: m }); }
   // Compliance holds stop sending too (approving already refuses them), so an approved payout cannot go out in a batch or by Mark Sent
-  if (((await kvv(c, 'store.compliance.holds')) || []).includes(p.user_id)) bad('Payouts for this trader are held by Compliance.');
+  { const m = 'Payouts for this trader are held by Compliance.'; if (((await kvv(c, 'store.compliance.holds')) || []).includes(p.user_id)) stops.push({ k: 'compliance_hold', msg: m, plain: m }); }
+  const left = stops.filter((s) => !(hand && HAND_OK.includes(s.k)));
+  if (left.length) {
+    // staff Mark Sent where every stop may be passed: the back office offers Record Hand-Sent Payout (handSent on the error)
+    const canHand = staffSent && stops.every((s) => HAND_OK.includes(s.k));
+    const e = new HttpError(400, stopText(left[0], staffSent) + (canHand && hs && !hand ? ` To record it as hand-sent, give a reason of at least ${HAND_MIN} characters.` : ''));
+    if (canHand) e.handSent = stops.map((s) => s.k);
+    throw e;
+  }
   // Finance's daily sending limit (Settings, Most Sent per Day). Not set: $50,000. 0 means no limit, as with Risk's approval cap.
   const dc = ((await kvv(c, 'store.finance.settings')) || {}).dailyCap; const cap = Number(dc == null || dc === '' ? 50000 : dc);
   if (cap > 0) { const sent = (await c.one("SELECT COALESCE(sum(amount),0)::float n FROM payouts WHERE status='paid' AND (paid_at AT TIME ZONE 'America/New_York')::date = $1::date", [etDay()])).n;
     if (sent + Number(p.amount) > cap) bad(`Sending this goes over the daily limit of ${money(cap)} (${money(sent)} sent today). Send it tomorrow or raise the limit in Finance Settings.`); }
+  return hand ? stops.map((s) => s.k) : [];
 }
 // actorId: the person sending (a batch, Rise): their own payout is refused before any money moves
 async function canSend(code, actorId) { return db.tx(async (c) => { const p = await c.one('SELECT * FROM payouts WHERE code=$1', [code]); if (!p) bad('Payout not found', 404); selfCheck(actorId, p); const a = await c.one('SELECT * FROM accounts WHERE id=$1', [p.account_id]); await sendCheck(c, p, a); return true; }); }
@@ -638,9 +673,11 @@ async function cancelPayout(userId, code) {
 }
 
 // opt: { tx } transaction hash or reference saved on a successful send; { sent: true } when the money already left (Rise);
-// { closedOk: true } Mark Sent by staff, allowed on an account closeTrader closed (payStop)
+// { closedOk: true } Mark Sent by staff, allowed on an account closeTrader closed (payStop);
+// { closedOk: true, handSent: { reason } } Record Hand-Sent Payout: also past the stops in HAND_OK (sendCheck)
 async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
-  return db.tx(async (c) => {
+  let after = null;
+  const out = await db.tx(async (c) => {
     const p = await c.one('SELECT * FROM payouts WHERE code=$1 FOR UPDATE', [code]);
     if (!p) bad('Payout not found', 404);
     // a Rise send (opt.sent) is checked before the money moves (flows.riseSend, canSend), so recording it is never refused here
@@ -660,9 +697,13 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       M('payok', p.user_id, { amount: money(p.amount), method: p.method, url, payout: p.code });
       await notify(c, p.user_id, `Payout ${p.code} approved`, `${money(p.amount)} is being sent to ${p.method}.`, 'payouts');
     } else if (action === 'pay') {
-      if (!opt.sent) await sendCheck(c, p, a, { closedOk: !!opt.closedOk }); else if (p.status !== 'approved') bad('Approve the payout first.');
+      let hand = [];
+      if (!opt.sent) hand = await sendCheck(c, p, a, { closedOk: !!opt.closedOk, handSent: opt.closedOk ? opt.handSent : null }); else if (p.status !== 'approved') bad('Approve the payout first.');
       // a payout recorded on an account closed with the trader (banned or deleted): the account stays closed, no credits, no public post
-      const shut = closedByUs(a); if (shut) opt.closedAccount = CLOSED_BY_FS;
+      if (closedByUs(a)) opt.closedAccount = CLOSED_BY_FS;
+      // a Record Hand-Sent Payout is treated the same way: no points, no Discord post (discord.postPayout reads the override), no review
+      if (hand.length) opt.override = { override: hand[0], overrides: hand, reason: String(opt.handSent.reason).trim().slice(0, 500) };
+      const shut = closedByUs(a) || !!opt.override;
       // the trader's profile status when it was sent (Mark Sent goes through for a suspended or banned trader), kept on the audit entry
       { const us = await c.one('SELECT status FROM users WHERE id=$1', [p.user_id]); if (us && us.status && us.status !== 'active') opt.userStatus = us.status; }
       const tx = opt.tx || null;
@@ -677,7 +718,12 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       await notify(c, p.user_id, `Payout ${p.code} sent`, `${money(p.amount)} sent to ${p.method}.`, 'payouts');
       // The community post (server/discord.js) goes out a few seconds after this commits: the bot's payouts channel, or the old
       // channel webhook as plain text when no bot is set up. Never for an account closed with the trader.
-      const I2 = require('./integrations'); { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [p.user_id]); I2.alert('payout', `:white_check_mark: Payout ${p.code} sent: ${money(p.amount)}`, { payout: p.code, status: 'paid', account: a.id, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), currency: 'USD', rail: p.rail, method: p.method, ref: p.provider_ref || null, user: wu ? { id: wu.tid, email: wu.email } : null }); } if (!shut) require('./discord').payoutSoon(p.code);
+      const I2 = require('./integrations'); const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [p.user_id]);
+      if (opt.override) { const ov = opt.override; const by = await c.one('SELECT first, last FROM users WHERE id=$1', [actorId]); const who = by ? `${by.first} ${by.last || ''}`.trim() : 'Staff';
+        const what = `${p.code} (${money(p.amount)}, ${wu ? wu.tid : 'trader'}, ${a.id})`;
+        after = () => { I2.alert('finance', `:warning: Hand-sent payout recorded past a stop: ${what} by ${who}. Bypassed: ${ov.overrides.join(', ')}. Reason: ${ov.reason}`);
+          if (ov.overrides.includes('compliance_hold')) I2.alert('compliance', `:rotating_light: Compliance hold bypassed: ${what} recorded as hand-sent by ${who}. Reason: ${ov.reason}`); }; }
+      { I2.alert('payout', `:white_check_mark: Payout ${p.code} sent: ${money(p.amount)}`, { payout: p.code, status: 'paid', account: a.id, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), currency: 'USD', rail: p.rail, method: p.method, ref: p.provider_ref || null, user: wu ? { id: wu.tid, email: wu.email } : null }); } if (!shut) require('./discord').payoutSoon(p.code);
     } else if (action === 'fail') {
       if (p.status !== 'approved') bad('Only payouts ready to send can be marked failed.');
       const why = note || 'Sending failed';
@@ -702,9 +748,12 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       M('paydeny', p.user_id, { amount: money2(p.amount), returned: money2(p.gross), account: a.id, reason: note || 'Support will contact you with details.', url });
       await notify(c, p.user_id, `Payout ${p.code} was not approved`, `${note || 'Support will contact you with details.'} ${money2(p.gross)} is back in your balance.`, 'payouts');
     } else bad('Unknown action');
-    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.' + action, p.code, { note, tx: opt.tx || undefined, closedAccount: opt.closedAccount || undefined, userStatus: action === 'pay' ? opt.userStatus || undefined : undefined }]);
-    return { ok: true };
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.' + action, p.code, Object.assign({ note, tx: opt.tx || undefined, closedAccount: opt.closedAccount || undefined, userStatus: action === 'pay' ? opt.userStatus || undefined : undefined }, action === 'pay' && opt.override ? opt.override : {})]);
+    return { ok: true, override: action === 'pay' && opt.override ? opt.override.overrides : undefined };
   });
+  // alerts only once the payout is recorded (a rolled-back send alerts no one)
+  if (after) { try { after(); } catch (e) { console.error('hand-sent alert', e.message); } }
+  return out;
 }
 
 module.exports = { feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };

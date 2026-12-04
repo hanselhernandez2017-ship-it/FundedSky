@@ -728,7 +728,8 @@ function router(h) {
     if (action === 'approve') need(req.user, 'risk'); else if (action === 'deny') need(req.user, 'risk', 'finance'); else need(req.user, 'finance');
     // never on one's own payout: approve (first or second), Mark Sent, mark failed, retry (core.selfCheck; deny only returns the money)
     if (action !== 'deny') core.selfCheck(req.user.id, po);
-    if (['approve', 'pay'].includes(action) && ((await kvv('store.compliance.holds')) || []).includes(po.user_id)) bad('Payouts for this trader are held by Compliance.');
+    // a compliance hold refuses approving here; Mark Sent checks it in core.sendCheck, where a Record Hand-Sent Payout may pass it (and alerts Compliance)
+    if (action === 'approve' && ((await kvv('store.compliance.holds')) || []).includes(po.user_id)) bad('Payouts for this trader are held by Compliance.');
     let first = null;
     if (action === 'approve') {
       if (po.status !== 'requested') bad(po.status === 'cancelled' ? 'The trader cancelled this payout request.' : 'Only requested payouts can be approved.');
@@ -770,8 +771,11 @@ function router(h) {
     // A denied payout always carries a reason: it is kept on record and shown to the trader
     if (action === 'deny' && !clean(req.body.note, 300).trim()) bad('Add a note that says why this payout is denied.');
     // Mark Sent (closedOk): Finance can record an approved payout as sent even when the trader was suspended, banned or deleted since,
-    // because a hand-sent payout may already have left (core.payStop)
-    const done = await core.reviewPayout(req.user.id, code, action, clean(req.body.note, 300), null, { tx: tx || null, closedOk: action === 'pay' });
+    // because a hand-sent payout may already have left (core.payStop). Record Hand-Sent Payout: sentAlready (exactly true) and a reason
+    // of at least 10 characters also pass a breach, a closure, a dispute or chargeback, Pause Payouts, a compliance hold or the
+    // balance check (core.sendCheck, HAND_OK); without both the refusal stays. Finance or admin only (need above), never the trader.
+    const handSent = action === 'pay' && req.body.sentAlready === true ? { reason: clean(req.body.reason, 500) } : null;
+    const done = await core.reviewPayout(req.user.id, code, action, clean(req.body.note, 300), null, { tx: tx || null, closedOk: action === 'pay', handSent });
     // A denied payout leaves the hold list quietly: payout.deny is its audit entry
     if (action === 'deny') await db.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='store.risk.payhold' AND v ? $1", [code]);
     return done;

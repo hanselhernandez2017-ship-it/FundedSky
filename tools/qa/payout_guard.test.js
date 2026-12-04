@@ -9,6 +9,11 @@
 //      closed (closeTrader), and the audit entry keeps the trader's status. A refused Mark Sent never tells staff to deny.
 //   5. A first approval the trader gave on their own payout does not count, and staff never change their own affiliate record.
 //   4. A split boost cannot be redeemed on an account with a payout open (it would be lost when that payout is paid).
+//   6. Record Hand-Sent Payout (core.sendCheck, HAND_OK): staff Mark Sent with sentAlready and a reason of 10+ characters records a
+//      payout past a breach, a closure, a dispute or chargeback, Pause Payouts, a compliance hold or the balance check, with
+//      { override, overrides, reason } on payout.pay, a Finance alert (and a Compliance one for a compliance hold), no points, no
+//      Discord post and no review. Without both the refusal stays; approve, retry, batches and canSend refuse as before; a staff
+//      pause, the daily limit and the self check are never passed; Support and the payout's own trader are refused.
 //
 //   node --test tools/qa/payout_guard.test.js                                                     (pure tests only)
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test tools/qa/payout_guard.test.js
@@ -114,11 +119,12 @@ function api(host, method, path, tok, body) {
     rq.on('error', reject); if (data) rq.write(data); rq.end(); });
 }
 
-let T, S, O, T2, T3, CASE;
+let T, S, O, T2, T3, T4, FIN, SUP, CASE;
 test.before(async () => {
   if (!DB_OK) return;
   T = await mkUser('trader'); T2 = await mkUser('trader2'); T3 = await mkUser('trader3', { points: 10000 });
   S = await mkUser('staffself', { role: 'admin', staff: true }); O = await mkUser('staffother', { role: 'admin', staff: true });
+  T4 = await mkUser('trader4', { points: 40 }); FIN = await mkUser('finance', { role: 'finance', staff: true }); SUP = await mkUser('support', { role: 'support', staff: true });
 });
 test.after(async () => {
   if (DB_OK) {
@@ -131,6 +137,7 @@ test.after(async () => {
       }
       for (const t of ['payouts', 'trades', 'trades_void', 'days']) await db.q(`DELETE FROM ${t} WHERE account_id = ANY($1)`, [ids]).catch((e) => console.error('cleanup', t, e.message));
       await db.q('DELETE FROM accounts WHERE id = ANY($1)', [ids]).catch((e) => console.error('cleanup accounts', e.message));
+      await db.q('DELETE FROM orders WHERE user_id = ANY($1)', [uids]).catch((e) => console.error('cleanup orders', e.message));
       for (const t of ['sessions', 'notifications', 'points_log', 'payout_methods']) await db.q(`DELETE FROM ${t} WHERE user_id = ANY($1)`, [uids]).catch((e) => console.error('cleanup', t, e.message));
       await db.q('DELETE FROM users WHERE id = ANY($1)', [uids]).catch((e) => console.error('cleanup users (left in place)', e.message));
     } catch (e) { console.error('cleanup', e.message); }
@@ -239,6 +246,111 @@ dbt('a refused Mark Sent never tells staff to deny (the money may already have l
   await core.reviewPayout(O.id, code, 'deny', 'test clean-up');
 });
 
+// ---------- Record Hand-Sent Payout ----------
+const HAND = { reason: 'Sent by hand from the treasury wallet before the stop' };
+const REASON10 = /at least 10 characters/;
+const payMeta = async (code) => ((await db.one("SELECT meta FROM audit WHERE action='payout.pay' AND target=$1 ORDER BY id DESC LIMIT 1", [code])) || {}).meta;
+const handSql = async (code) => (await db.one(`SELECT ${require('../../server/discord').HAND_SENT('$1::text')} hand`, [code])).hand;
+const kvGet = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v;
+const kvSet = (k, v) => db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2', [k, JSON.stringify(v)]);
+// Alerts and the Discord post are caught in this process (core calls require('./integrations').alert and discord.payoutSoon)
+function spy() {
+  const I = require('../../server/integrations'); const D = require('../../server/discord'); const a0 = I.alert; const p0 = D.payoutSoon;
+  const got = { alerts: [], posts: [] }; I.alert = async (k, t) => { got.alerts.push([k, String(t)]); }; D.payoutSoon = (c) => { got.posts.push(c); };
+  got.done = () => { I.alert = a0; D.payoutSoon = p0; }; return got;
+}
+// one approved payout (Mark Sent) and one requested payout (approve) on two accounts of the same trader
+async function twoPayouts(U) {
+  const a1 = await mkAcct(U.id); await ready(a1); const p1 = await core.requestPayout(U.id, a1, 500, U.method); await core.reviewPayout(O.id, p1.code, 'approve', '');
+  const a2 = await mkAcct(U.id); await ready(a2); const p2 = await core.requestPayout(U.id, a2, 500, U.method);
+  return { a1, a2, code: p1.code, req: p2.code };
+}
+const acctSet = (ids, sql) => db.q(`UPDATE accounts SET ${sql} WHERE id = ANY($1)`, [ids]);
+// each stop: how it is put on (and taken off), and whether approving refused it before (Pause Payouts only ever stopped sending)
+const STOPS = [
+  { k: 'breached', approve: true, on: (x) => acctSet([x.a1, x.a2], "phase='breached', breached_at=now(), breach_reason='Max loss'"), re: /breached/ },
+  { k: 'closed', approve: true, on: (x) => acctSet([x.a1, x.a2], "phase='closed', closed_at=now(), breach_reason='Closed by staff'"), re: /closed/ },
+  { k: 'dispute', approve: true, on: (x) => acctSet([x.a1, x.a2], "sim = sim || '{\"paused\":true,\"pausedFor\":\"PGT-ORDER\"}'::jsonb"), re: /payment dispute/ },
+  { k: 'chargeback', approve: true, on: (x, U) => db.q("INSERT INTO orders(code,user_id,kind,status,meta) VALUES($1,$2,'evaluation','paid',$3)", [`${TAG}-CB-${x.a1}`, U.id, { chargeback: 'lost', accounts: [x.a1, x.a2] }]), re: /chargeback/ },
+  { k: 'payouts_paused', approve: false, on: async () => { const v = (await kvGet('store.risk.switches')) || {}; await kvSet('store.risk.switches', Object.assign({}, v, { payouts: true })); return async () => kvSet('store.risk.switches', v); }, re: /Pause Payouts/ },
+  { k: 'compliance_hold', approve: false, on: async (x, U) => { const v = (await kvGet('store.compliance.holds')) || []; await kvSet('store.compliance.holds', v.concat([U.id])); return async () => kvSet('store.compliance.holds', v); }, re: /held by Compliance/ },
+  { k: 'balance', approve: true, on: (x) => acctSet([x.a1, x.a2], 'balance=floor'), re: /lost money after this payout was requested/ }
+];
+for (const st of STOPS) {
+  dbt(`Record Hand-Sent Payout past ${st.k}: refused without sentAlready and a reason, recorded with both; approve, retry and canSend still refuse`, async () => {
+    const x = await twoPayouts(T4); const pts0 = (await db.one('SELECT points FROM users WHERE id=$1', [T4.id])).points;
+    const off = await st.on(x, T4); const got = spy();
+    try {
+      if (st.approve) await assert.rejects(core.reviewPayout(O.id, x.req, 'approve', ''), st.re);
+      assert.equal(await pst(x.req), 'requested');
+      // a batch or Rise (canSend): refused as before, and never offered the override
+      await assert.rejects(core.canSend(x.code, O.id), (e) => st.re.test(e.message) && !e.handSent && !/Record Hand-Sent/.test(e.message));
+      // Mark Sent without sentAlready: the refusal stays, never "deny", and the back office is told the override may be offered
+      await assert.rejects(core.reviewPayout(O.id, x.code, 'pay', '', null, { tx: TX(), closedOk: true }), (e) => st.re.test(e.message) && /don't deny/.test(e.message) && Array.isArray(e.handSent) && e.handSent.includes(st.k));
+      // a reason under 10 characters: still refused
+      await assert.rejects(core.reviewPayout(O.id, x.code, 'pay', '', null, { tx: TX(), closedOk: true, handSent: { reason: 'too short' } }), (e) => st.re.test(e.message) && REASON10.test(e.message));
+      await assert.rejects(core.reviewPayout(O.id, x.code, 'pay', '', null, { tx: TX(), closedOk: true, handSent: { reason: '          sent    ' } }), REASON10);
+      assert.equal(await pst(x.code), 'approved'); assert.equal(got.alerts.filter(([k]) => k === 'finance').length, 0);
+      // the handSent override is only read on Mark Sent (closedOk): without it, the same reason changes nothing
+      await assert.rejects(core.reviewPayout(O.id, x.code, 'pay', '', null, { tx: TX(), handSent: HAND }), st.re);
+      // the payout's own trader is refused before any stop is looked at
+      await assert.rejects(core.reviewPayout(T4.id, x.code, 'pay', '', null, { tx: TX(), closedOk: true, handSent: HAND }), SELF);
+      const ph0 = (await row(x.a1)).phase;
+      const out = await core.reviewPayout(O.id, x.code, 'pay', '', null, { tx: TX(), closedOk: true, handSent: HAND });
+      assert.deepEqual(out.override, [st.k]); assert.equal(await pst(x.code), 'paid');
+      const m = await payMeta(x.code); assert.equal(m.override, st.k); assert.deepEqual(m.overrides, [st.k]); assert.equal(m.reason, HAND.reason);
+      // treated like an account closed with the trader: no points, no Discord post (now or on the 15-minute run), no review
+      assert.equal((await db.one('SELECT points FROM users WHERE id=$1', [T4.id])).points, pts0);
+      assert.equal((await db.one('SELECT count(*)::int n FROM points_log WHERE user_id=$1 AND label=$2', [T4.id, 'Payout ' + x.code])).n, 0);
+      assert.deepEqual(got.posts.filter((c) => c === x.code), []); assert.equal(await handSql(x.code), true);
+      const a = await row(x.a1); assert.equal(a.phase, ph0); assert.notEqual(a.phase, 'review'); assert.equal(a.payout_count, 1);
+      // alerts: Finance always, Compliance only when its hold was bypassed
+      const fin = got.alerts.filter(([k, t]) => k === 'finance' && t.includes(x.code)); assert.equal(fin.length, 1); assert.match(fin[0][1], new RegExp(st.k)); assert.match(fin[0][1], /treasury wallet/);
+      assert.equal(got.alerts.filter(([k, t]) => k === 'compliance' && t.includes(x.code)).length, st.k === 'compliance_hold' ? 1 : 0);
+      // retry still refuses (account stops; the switch and the hold never stopped a retry)
+      if (st.approve) { await db.q("UPDATE payouts SET status='failed' WHERE code=$1", [x.req]); await assert.rejects(core.reviewPayout(O.id, x.req, 'retry', ''), st.re); await db.q("UPDATE payouts SET status='requested' WHERE code=$1", [x.req]); }
+    } finally { got.done(); if (typeof off === 'function') await off(); }
+    await core.reviewPayout(O.id, x.req, 'deny', 'test clean-up');
+  });
+}
+
+dbt('Record Hand-Sent Payout: an ordinary Mark Sent with no stop keeps no override and gets points and its Discord post', async () => {
+  const x = await twoPayouts(T4); const got = spy();
+  try {
+    const out = await core.reviewPayout(O.id, x.code, 'pay', '', null, { tx: TX(), closedOk: true, handSent: HAND });
+    assert.equal(out.override, undefined); const m = await payMeta(x.code); assert.equal(m.override, undefined); assert.equal(m.reason, undefined);
+    assert.equal((await db.one('SELECT count(*)::int n FROM points_log WHERE user_id=$1 AND label=$2', [T4.id, 'Payout ' + x.code])).n, 1);
+    assert.deepEqual(got.posts, [x.code]); assert.equal(await handSql(x.code), false); assert.equal(got.alerts.filter(([k]) => k === 'finance' || k === 'compliance').length, 0);
+  } finally { got.done(); }
+  await core.reviewPayout(O.id, x.req, 'deny', 'test clean-up');
+});
+
+dbt('Record Hand-Sent Payout: several stops at once are all named; a staff pause or the daily limit is never passed', async () => {
+  const x = await twoPayouts(T4); const holds = (await kvGet('store.compliance.holds')) || []; const fs0 = await kvGet('store.finance.settings'); const got = spy();
+  try {
+    // a staff pause (no dispute) is not overridable: refused even with a reason, and the back office is not offered the override
+    await acctSet([x.a1], "sim = sim || '{\"paused\":true}'::jsonb");
+    await assert.rejects(core.reviewPayout(O.id, x.code, 'pay', '', null, { tx: TX(), closedOk: true, handSent: HAND }), (e) => /paused/.test(e.message) && !e.handSent && /tell the owner/.test(e.message));
+    // breached and paused: still refused, the staff pause is named, no override offered
+    await acctSet([x.a1], "phase='breached', breach_reason='Max loss'");
+    await assert.rejects(core.reviewPayout(O.id, x.code, 'pay', '', null, { tx: TX(), closedOk: true, handSent: HAND }), (e) => /paused/.test(e.message) && !e.handSent);
+    assert.equal(await pst(x.code), 'approved');
+    await acctSet([x.a1], "sim = sim - 'paused'");
+    // breached and under a compliance hold: both bypassed and named, both alerts
+    await kvSet('store.compliance.holds', holds.concat([T4.id]));
+    // the daily limit still applies to a hand-sent record
+    await kvSet('store.finance.settings', Object.assign({}, fs0 || {}, { dailyCap: 1 }));
+    await assert.rejects(core.reviewPayout(O.id, x.code, 'pay', '', null, { tx: TX(), closedOk: true, handSent: HAND }), /daily limit/);
+    await kvSet('store.finance.settings', fs0 || {});
+    const out = await core.reviewPayout(O.id, x.code, 'pay', '', null, { tx: TX(), closedOk: true, handSent: HAND });
+    assert.deepEqual(out.override, ['breached', 'compliance_hold']);
+    const m = await payMeta(x.code); assert.equal(m.override, 'breached'); assert.deepEqual(m.overrides, ['breached', 'compliance_hold']);
+    assert.equal(got.alerts.filter(([k, t]) => k === 'finance' && t.includes(x.code)).length, 1); assert.equal(got.alerts.filter(([k, t]) => k === 'compliance' && t.includes(x.code)).length, 1);
+    assert.equal((await row(x.a1)).phase, 'breached');
+  } finally { got.done(); await kvSet('store.compliance.holds', holds); if (fs0) await kvSet('store.finance.settings', fs0); }
+  await core.reviewPayout(O.id, x.req, 'deny', 'test clean-up');
+});
+
 // ---------- over HTTP, on a running lane ----------
 e2e('back office: own payout refused on approve (first and second), release, Mark Sent, fail and in a batch', async () => {
   const sTok = await mkSession(S.id, true); const oTok = await mkSession(O.id, true);
@@ -294,4 +406,36 @@ e2e('back office: staff cannot add themselves as an affiliate or change their ow
     assert.equal((await list()).find((x) => x.user === S.id).tier, 'Bronze');
     r = await A(oTok, { op: 'patch', user: S.id, tier: 'Gold' }); assert.equal(r.status, 200, r.text); assert.equal((await list()).find((x) => x.user === S.id).tier, 'Gold');
   } finally { await db.q("UPDATE kv SET v = (SELECT COALESCE(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(v) e WHERE (e->>'user')::int <> $1) WHERE k='list.affiliates'", [S.id]); }
+});
+
+e2e('back office: Record Hand-Sent Payout needs sentAlready (true) and a reason, is Finance or admin only, never the trader; batch and approve still refuse', async () => {
+  const fTok = await mkSession(FIN.id, true); const supTok = await mkSession(SUP.id, true); const oTok = await mkSession(O.id, true); const sTok = await mkSession(S.id, true);
+  const A = (tok, p, body) => api('admin', 'POST', '/api/admin' + p, tok, body || {});
+  const x = await twoPayouts(T4); const holds = (await kvGet('store.compliance.holds')) || [];
+  await acctSet([x.a1], "phase='breached', breached_at=now(), breach_reason='Max loss'"); await kvSet('store.compliance.holds', holds.concat([T4.id]));
+  try {
+    let r = await A(fTok, `/payouts/${x.code}/pay`, { tx: TX() });
+    assert.equal(r.status, 400, r.text); assert.match(r.json.error, /breached/); assert.match(r.json.error, /Record Hand-Sent Payout/); assert.deepEqual(r.json.handSent, ['breached', 'compliance_hold']);
+    r = await A(fTok, `/payouts/${x.code}/pay`, { tx: TX(), sentAlready: true }); assert.equal(r.status, 400); assert.match(r.json.error, REASON10);
+    r = await A(fTok, `/payouts/${x.code}/pay`, { tx: TX(), sentAlready: true, reason: 'too short' }); assert.equal(r.status, 400); assert.match(r.json.error, REASON10);
+    r = await A(fTok, `/payouts/${x.code}/pay`, { tx: TX(), sentAlready: 'true', reason: HAND.reason }); assert.equal(r.status, 400, 'only exactly true'); assert.match(r.json.error, /breached/);
+    r = await A(fTok, `/payouts/${x.code}/pay`, { tx: TX(), reason: HAND.reason }); assert.equal(r.status, 400, 'a reason alone'); assert.match(r.json.error, /breached/);
+    r = await A(supTok, `/payouts/${x.code}/pay`, { tx: TX(), sentAlready: true, reason: HAND.reason }); assert.equal(r.status, 403, 'Support cannot');
+    // a batch holds it with the same refusal as before (no override), and approving on a compliance hold still refuses
+    r = await A(fTok, '/batches', { codes: [x.code] }); assert.equal(r.status, 200, r.text);
+    const held = (r.json.manual || []).find((mm) => mm.code === x.code); assert.ok(held, JSON.stringify(r.json.manual)); assert.match(held.why, /breached/); assert.doesNotMatch(held.why, /Record Hand-Sent/);
+    r = await A(oTok, `/payouts/${x.req}/approve`, { note: 'x' }); assert.equal(r.status, 400); assert.match(r.json.error, /held by Compliance/); assert.equal(await pst(x.req), 'requested');
+    assert.equal(await pst(x.code), 'approved');
+    r = await A(fTok, `/payouts/${x.code}/pay`, { tx: TX(), sentAlready: true, reason: HAND.reason }); assert.equal(r.status, 200, r.text); assert.deepEqual(r.json.override, ['breached', 'compliance_hold']);
+    assert.equal(await pst(x.code), 'paid'); const m = await payMeta(x.code); assert.equal(m.override, 'breached'); assert.equal(m.reason, HAND.reason); assert.equal(await handSql(x.code), true);
+    // Finance's boot carries the entry (the back-office bell's Finance and Compliance notes are built from it)
+    const b = await api('admin', 'GET', '/api/admin/boot', fTok); assert.equal(b.status, 200);
+    assert.ok((b.json.audit || []).some((a) => a.action === 'payout.pay' && a.target === x.code && a.meta && a.meta.override === 'breached'));
+    // staff on their own payout: refused (403) even with sentAlready and a reason
+    const sa = await mkAcct(S.id); await ready(sa); const own = await core.requestPayout(S.id, sa, 400, S.method); await core.reviewPayout(O.id, own.code, 'approve', '');
+    await acctSet([sa], "phase='breached', breach_reason='Max loss'");
+    r = await A(sTok, `/payouts/${own.code}/pay`, { tx: TX(), sentAlready: true, reason: HAND.reason }); assert.equal(r.status, 403); assert.match(r.json.error, SELF); assert.equal(await pst(own.code), 'approved');
+    await core.reviewPayout(O.id, own.code, 'deny', 'test clean-up');
+  } finally { await kvSet('store.compliance.holds', holds); }
+  await core.reviewPayout(O.id, x.req, 'deny', 'test clean-up');
 });

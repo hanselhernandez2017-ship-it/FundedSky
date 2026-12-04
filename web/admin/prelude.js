@@ -13,7 +13,8 @@
       let r; try { r = await fetch('/api/admin' + path, { method: method || (body === undefined ? 'GET' : 'POST'), headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin' }); } catch (e) { throw new Error('Could not reach the server. Check your connection and try again; nothing was saved.'); }
       let j = {}; try { j = await r.json(); } catch (e) { /* empty */ }
       if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname); throw new Error('Log in again.'); }
-      if (!r.ok) throw new Error(j.error || 'Something went wrong');
+      // handSent: the stops a Record Hand-Sent Payout may pass (server/core.js sendCheck), so Finance can offer it
+      if (!r.ok) throw Object.assign(new Error(j.error || 'Something went wrong'), Array.isArray(j.handSent) ? { handSent: j.handSent } : {});
       return j;
     },
     async reload() { const r = await fetch('/api/admin/boot', { credentials: 'same-origin' }); if (r.ok) { const d = await r.json(); Object.keys(d).forEach((k) => { BO[k] = d[k]; }); } },
@@ -150,6 +151,11 @@
     { const sg = F.st('finance.suggested', null); const left = sg && (sg.codes || []).filter((c) => BO.payouts.some((p) => p.code === c && p.status === 'approved')); if (sg && left.length && F.within(sg.at, 7)) add('sb' + sg.day, 'Payments', 'Suggested payout batch ready', `${left.length} approved ${left.length === 1 ? 'payout' : 'payouts'} to send · Finance, Batches`, sg.at, '/admin/finance#batches'); }
     // marketing campaigns held because their promo was not live at send time (server/campaigns.js), until they are scheduled again or cancelled
     (F.st('emails.campheld', []) || []).filter((c) => c && c.id && F.within(c.at, 14)).slice(0, 5).forEach((c) => add('cph' + c.id, 'Emails', 'Campaign held: promo not live', `${c.name}${c.promo ? ' · ' + c.promo : ''}`, c.at, '/admin/emails#campaigns?id=' + c.id, 1));
+    // Record Hand-Sent Payout (server/core.js sendCheck): Finance hears of each one, Compliance (Risk, admins) when its hold was bypassed
+    { const HSL = { breached: 'breached', closed: 'closed', dispute: 'payment dispute', chargeback: 'lost chargeback', payouts_paused: 'Pause Payouts on', compliance_hold: 'compliance hold', balance: 'under the floor buffer' };
+      (BO.audit || []).filter((x) => x.action === 'payout.pay' && x.meta && x.meta.override && F.within(x.at, 7)).slice(0, 5).forEach((x) => { const ks = x.meta.overrides || [x.meta.override]; const sub = `${x.target} · ${ks.map((k) => HSL[k] || k).join(', ')} · ${x.by}`;
+        if (F.can('finance')) add('hs' + x.target, 'Payments', 'Payout recorded as hand-sent past a stop', sub, x.at, '/admin/finance#queue', 1);
+        if (ks.includes('compliance_hold') && F.can('risk')) add('hc' + x.target, 'Risk', 'Compliance hold bypassed by a hand-sent payout', sub, x.at, '/admin/compliance#aml', 1); }); }
     BO.accounts.filter((a) => a.phase === 'active' && a.dll && a.today < 0 && -a.today / a.dll >= 0.8).slice(0, 5).forEach((a) => add('dll' + a.id, 'Risk', 'Account near daily loss limit', `${a.id} · ${a.name} · ${Math.round(-a.today / a.dll * 100)}% used`, BO.now, '/admin/risk#accounts?acct=' + a.id));
     // only notes that lead to a board this role opens (server/boroles.js), and no identity queue for a role without identity work
     const bs = Array.isArray(BO.boards) ? BO.boards : null; const noId = !F.can('support', 'risk');
@@ -194,6 +200,7 @@
   F.find = (q) => F.api('/find?q=' + encodeURIComponent(q));
   // ---- One form drawer for every board, instead of the browser's prompt boxes. Resolves with the values, or null when closed.
   // fields: { k, label, value, type: text | textarea | number | date | select | copy, options, hint, req, max, check(v, all) => message }
+  // warn: [bold first words, rest] shown as a warning box under the intro
   // A transparent cover over the page for a moment after a drawer closes, so the second click of a double-click cannot land on what is underneath
   F.shield = (ms) => { const sh = document.createElement('div'); sh.setAttribute('aria-hidden', 'true'); sh.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:transparent;cursor:default'; const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); }; ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend'].forEach((t) => sh.addEventListener(t, stop, true)); document.body.appendChild(sh); setTimeout(() => sh.remove(), ms || 450); };
   // Any button in a board drawer's footer covers the page briefly after the click, so a double-click cannot reach the page once the drawer is gone
@@ -206,7 +213,7 @@
         : f.type === 'copy' ? `<div class="askcopy"><input id="${id}" class="mono" readonly value="${E(v)}"><button type="button" class="pill sm" data-askcopy="${id}">Copy</button></div>` : `<input id="${id}" type="${f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'}" ${f.type === 'number' ? 'step="any" inputmode="decimal"' : ''} maxlength="${f.max || 300}" value="${E(v)}" ${f.ph ? `placeholder="${E(f.ph)}"` : ''}>`;
       return `<div class="fl"><label for="${id}">${E(f.label)}</label>${inp}${f.hint ? `<span class="hint">${E(f.hint)}</span>` : ''}</div>`; };
     host.innerHTML = `<div class="drw-bg" data-ask="x"></div><div class="drw" role="dialog" aria-modal="true" aria-label="${E(o.title)}"><div class="drw-h"><h3>${E(o.title)}</h3><button class="ic" data-ask="x" style="margin-left:auto" aria-label="Close">✕</button></div>
-      <div class="drw-b fg">${o.change ? `<div class="askchg"><span class="hint">${E(o.change[0])}</span><b><span>${E(o.change[1])}</span><span aria-hidden="true">→</span><span class="sr">to</span><span>${E(o.change[2])}</span></b></div>` : ''}${o.intro ? `<p class="hint askintro">${E(o.intro)}</p>` : ''}${fields.map(fld).join('')}<p class="askerr" role="alert" hidden></p></div>
+      <div class="drw-b fg">${o.change ? `<div class="askchg"><span class="hint">${E(o.change[0])}</span><b><span>${E(o.change[1])}</span><span aria-hidden="true">→</span><span class="sr">to</span><span>${E(o.change[2])}</span></b></div>` : ''}${o.intro ? `<p class="hint askintro">${E(o.intro)}</p>` : ''}${o.warn ? `<p class="askwarn" role="note"><b>${E(o.warn[0])}</b> ${E(o.warn[1] || '')}</p>` : ''}${fields.map(fld).join('')}<p class="askerr" role="alert" hidden></p></div>
       <div class="drw-f">${o.only ? `<button class="pill pri" data-ask="x">${E(o.only)}</button>` : `<button class="pill" data-ask="x">Cancel</button><button class="pill ${o.dng ? 'dng' : 'pri'}" data-ask="ok">${E(o.ok || 'Save')}</button>`}</div></div>`;
     (root && root.parentNode ? root.parentNode : document.body).appendChild(host);
     const done = (v) => { document.removeEventListener('keydown', onKey, true); host.querySelectorAll('button').forEach((b) => { b.disabled = true; }); F.shield(); host.remove(); resolve(v); };
