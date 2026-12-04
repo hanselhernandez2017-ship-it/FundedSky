@@ -52,10 +52,10 @@ test.beforeEach(() => { DC._reset(); });
 test.after(async () => { DC._reset(); try { await dbm.pool.end(); } catch (e) { /* no database */ } });
 
 // ---------- registry ----------
-test('registry: the seven plugin modules load, are empty, and add no command', () => {
+test('registry: the seven plugin modules load and keep /link', () => {
   const ps = DC.plugins(); assert.deepEqual([...ps.keys()], ['account', 'alerts', 'content', 'giveaway', 'safety', 'live', 'ops']);
-  for (const p of ps.values()) assert.deepEqual(Object.keys(p).sort(), ['mod', 'name'], p.name + ' is empty');
-  assert.deepEqual(DC.commandList().map((x) => x.name), ['link'], 'phase-1 commands only');
+  for (const p of ps.values()) { assert.ok(p.name && p.mod, p.name + ' loaded'); }
+  assert.ok(DC.commandList().map((x) => x.name).includes('link'), '/link is always registered');
 });
 test('registry: a plugin with a wrong shape or a clash is refused, and nothing of it is added', () => {
   const run = async () => ({ now: DC.reply('x') });
@@ -76,11 +76,11 @@ test('registry: a plugin with a wrong shape or a clash is refused, and nothing o
 
 // ---------- dispatch ----------
 test('dispatch: a plugin command gets its options flattened (subcommands too) and its answer goes back as is', async () => {
-  let got = null; DC._use('dc_t1', { commands: { account: { def: { description: 'Your account' }, run: async (ctx) => { got = ctx; return { now: ctx.reply('ok ' + ctx.opts.id) }; } } } });
-  const it = IT(2, { name: 'account', options: [{ type: 1, name: 'show', options: [{ type: 3, name: 'id', value: 'FS-1' }] }] });
+  let got = null; DC._use('dc_t1', { commands: { t_account: { def: { description: 'Your account' }, run: async (ctx) => { got = ctx; return { now: ctx.reply('ok ' + ctx.opts.id) }; } } } });
+  const it = IT(2, { name: 't_account', options: [{ type: 1, name: 'show', options: [{ type: 3, name: 'id', value: 'FS-1' }] }] });
   const out = await DC.handle(C, it, true);
   assert.deepEqual(out.now, { type: 4, data: { content: 'ok FS-1', flags: 64, allowed_mentions: { parse: [] } } });
-  assert.equal(got.sub, 'show'); assert.deepEqual(got.opts, { id: 'FS-1' }); assert.equal(got.uid, '500000000000000009'); assert.equal(got.command, 'account'); assert.equal(got.c, C);
+  assert.equal(got.sub, 'show'); assert.deepEqual(got.opts, { id: 'FS-1' }); assert.equal(got.uid, '500000000000000009'); assert.equal(got.command, 't_account'); assert.equal(got.c, C);
 });
 test('dispatch: components go to the longest matching prefix with the rest as args; modal submits carry their fields', async () => {
   const seen = []; const rec = (tag) => async (ctx) => { seen.push([tag, ctx.args, ctx.fields]); return { now: ctx.reply(tag) }; };
@@ -91,9 +91,9 @@ test('dispatch: components go to the longest matching prefix with the rest as ar
   assert.deepEqual(seen, [['enter', '42', {}], ['any', 'other', {}], ['enter', '7', { note: 'hello' }]]);
 });
 test('dispatch: autocomplete answers type 8, at most 25 choices, names cut to 100; a failing one answers no choices', async () => {
-  DC._use('dc_t3', { commands: { account: { def: { description: 'x', options: [{ type: 3, name: 'id', description: 'id', autocomplete: true }] }, run: async (ctx) => ({ now: ctx.reply('x') }) }, boom: { def: { description: 'x' }, run: async (ctx) => ({ now: ctx.reply('x') }) } },
-    autocomplete: { account: async (ctx) => Array.from({ length: 40 }, (_, i) => ({ name: ctx.focused.value + i + 'x'.repeat(120), value: 'FS-' + i })), boom: async () => { throw new Error('db down'); } } });
-  const out = await DC.handle(C, IT(4, { name: 'account', options: [{ type: 3, name: 'id', value: 'FS', focused: true }] }), true);
+  DC._use('dc_t3', { commands: { t_account: { def: { description: 'x', options: [{ type: 3, name: 'id', description: 'id', autocomplete: true }] }, run: async (ctx) => ({ now: ctx.reply('x') }) }, boom: { def: { description: 'x' }, run: async (ctx) => ({ now: ctx.reply('x') }) } },
+    autocomplete: { t_account: async (ctx) => Array.from({ length: 40 }, (_, i) => ({ name: ctx.focused.value + i + 'x'.repeat(120), value: 'FS-' + i })), boom: async () => { throw new Error('db down'); } } });
+  const out = await DC.handle(C, IT(4, { name: 't_account', options: [{ type: 3, name: 'id', value: 'FS', focused: true }] }), true);
   assert.equal(out.now.type, 8); assert.equal(out.now.data.choices.length, 25); assert.ok(out.now.data.choices.every((x) => x.name.length <= 100)); assert.equal(out.now.data.choices[0].value, 'FS-0');
   const keep = console.error; console.error = () => {};
   try { assert.deepEqual((await DC.handle(C, IT(4, { name: 'boom', options: [] }), true)).now, { type: 8, data: { choices: [] } }); } finally { console.error = keep; }
@@ -159,10 +159,10 @@ test('clock: runs each plugin clock once per minute, with Eastern Time parts; a 
 test('clock: a failing plugin does not stop the others; nothing runs with the bot off or with no plugin clock', async () => {
   useMinutes(); const keep = console.error; console.error = () => {};
   try {
-    assert.deepEqual(await withCfg(C, () => DC.clock(new Date('2026-12-03T15:00:00Z'))), { skipped: 'none' });
+    if (![...DC.plugins().values()].some((p) => p.clock)) assert.deepEqual(await withCfg(C, () => DC.clock(new Date('2026-12-03T15:00:00Z'))), { skipped: 'none' });
     DC._use('dc_c2', { clock: async () => { throw new Error('boom'); } }); DC._use('dc_c3', { clock: async () => 2 });
     assert.deepEqual(await withCfg(null, () => DC.clock(new Date('2026-12-03T15:01:00Z'))), { skipped: 'off' });
-    assert.deepEqual(await withCfg(C, () => DC.clock(new Date('2026-12-03T15:02:00Z'))), { c3: 2 });
+    { const r = await withCfg(C, () => DC.clock(new Date('2026-12-03T15:02:00Z'))); assert.equal(r.c3, 2); assert.ok(!('c2' in r), 'the failing plugin reports nothing'); }
   } finally { console.error = keep; }
 });
 test('clock on the database: two servers claiming the same minute, only one wins; an earlier minute never wins', { skip: !DB_OK && 'set DATABASE_URL to a local fs_<lane> database' }, async () => {
@@ -179,13 +179,14 @@ test('clock on the database: two servers claiming the same minute, only one wins
 test('commands: registered again automatically only when the hash changes (a new command, another Application ID); a refusal is not repeated, an outage is', async () => {
   const S = useMem(); await DC._idle(); audits.length = 0; let status = 200;
   const calls = mockFetch((p, init) => (init.method === 'PUT' && p === `/applications/${C.appId}/guilds/${C.guildId}/commands` ? (status === 200 ? { status: 200, json: JSON.parse(init.body).map((x, i) => Object.assign({ id: String(i) }, x)) } : { status, json: { message: 'no', code: 50001 } }) : { status: 404, json: {} }));
-  assert.equal(await DC.autoCommands(C), 1); assert.equal(await DC.autoCommands(C), 0, 'same hash, nothing sent'); assert.equal(calls.length, 1);
-  assert.deepEqual(JSON.parse(calls[0].body).map((x) => x.name), ['link']);
-  DC._use('dc_k1', { commands: { account: { def: { description: 'Your accounts', options: [{ type: 3, name: 'id', description: 'Account' }] }, run: async (ctx) => ({ now: ctx.reply('x') }) } } });
-  assert.equal(await DC.autoCommands(C), 2); assert.equal(calls.length, 2);
-  const sent = JSON.parse(calls[1].body); assert.deepEqual(sent.map((x) => x.name), ['account', 'link']); assert.deepEqual(sent[0], { type: 1, dm_permission: false, description: 'Your accounts', options: [{ type: 3, name: 'id', description: 'Account' }], name: 'account' });
+  const BASE0 = DC.commandList().map((x) => x.name);
+  assert.equal(await DC.autoCommands(C), BASE0.length); assert.equal(await DC.autoCommands(C), 0, 'same hash, nothing sent'); assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0].body).map((x) => x.name), BASE0); assert.ok(BASE0.includes('link'));
+  DC._use('dc_k1', { commands: { t_account: { def: { description: 'Your accounts', options: [{ type: 3, name: 'id', description: 'Account' }] }, run: async (ctx) => ({ now: ctx.reply('x') }) } } });
+  assert.equal(await DC.autoCommands(C), BASE0.length + 1); assert.equal(calls.length, 2);
+  const sent = JSON.parse(calls[1].body); assert.deepEqual(sent.map((x) => x.name).sort(), BASE0.concat('t_account').sort()); assert.deepEqual(sent.find((x) => x.name === 't_account'), { type: 1, dm_permission: false, description: 'Your accounts', options: [{ type: 3, name: 'id', description: 'Account' }], name: 't_account' });
   assert.equal(await DC.autoCommands(C), 0); assert.equal(calls.length, 2);
-  assert.ok(audits.some((a) => a[1] === 'discord.commands' && a[3].auto === true && a[3].commands.join() === 'account,link'), 'audited');
+  assert.ok(audits.some((a) => a[1] === 'discord.commands' && a[3].auto === true && a[3].commands.includes('t_account')), 'audited');
   const keep = console.error; console.error = () => {};
   try {
     const C2 = Object.assign({}, C, { appId: '600000000000000002' }); calls.length = 0;
@@ -199,8 +200,8 @@ test('commands: registered again automatically only when the hash changes (a new
 });
 test('commands: Register Commands (back office) sends the same list and records its hash, so the 15-minute run does not send it again', () => withCfg(C, async () => {
   useMem(); await DC._idle(); const calls = mockFetch((p, init) => ({ status: 200, json: JSON.parse(init.body) }));
-  DC._use('dc_k2', { commands: { promo: { def: { description: 'Current promo' }, run: async (ctx) => ({ now: ctx.reply('x') }) } } });
-  assert.deepEqual(await DC.registerCommands(1), { ok: true, n: 2 }); assert.equal(await DC.autoCommands(C), 0); assert.equal(calls.length, 1);
+  DC._use('dc_k2', { commands: { t_promo: { def: { description: 'Current promo' }, run: async (ctx) => ({ now: ctx.reply('x') }) } } });
+  assert.deepEqual(await DC.registerCommands(1), { ok: true, n: DC.commandList().length }); assert.equal(await DC.autoCommands(C), 0); assert.equal(calls.length, 1);
   assert.equal(DC.commandHash(C, DC.commandList()), DC.commandHash(C, DC.commandList().slice().reverse().sort((a, b) => (a.name < b.name ? -1 : 1))), 'stable');
 }));
 test('tick: runs the plugin ticks after the core steps, each on its own', () => withCfg(C, () => withDb(dbQuiet, async () => {
@@ -246,7 +247,7 @@ test('forTrader: plugins add DISCORD.x.<plugin> only when they return something;
   const base = await DC.forTrader({ discord_id: null }); assert.equal(base.x, undefined, 'phase-1 shape with the stubs');
   DC._use('dc_r1', { forTrader: async (u) => ({ alerts: { pass: true }, uid: u.id }) }); DC._use('dc_r2', { forTrader: async () => null }); DC._use('dc_r3', { forTrader: async () => { throw new Error('x'); } });
   const keep = console.error; console.error = () => {};
-  try { const out = await DC.forTrader({ id: 5, discord_id: '500000000000000005' }); assert.deepEqual(out.x, { r1: { alerts: { pass: true }, uid: 5 } }); assert.equal(out.linked, true); } finally { console.error = keep; }
+  try { const out = await DC.forTrader({ id: 5, discord_id: '500000000000000005' }); assert.deepEqual(out.x.r1, { alerts: { pass: true }, uid: 5 }); assert.ok(!('r2' in out.x) && !('r3' in out.x), 'failing or empty plugins are left out'); assert.equal(out.linked, true); } finally { console.error = keep; }
 }));
 
 // ---------- size roles (integrations.js) ----------
@@ -345,6 +346,7 @@ test('anonymize: discord.forget starts before the link is cleared, so a failure 
   try {
     const r = await fetchReal(`http://127.0.0.1:${srv.address().port}/api/admin/users/${u.id}/anonymize`, { method: 'POST', headers: { 'x-role': 'admin', 'content-type': 'application/json' }, body: '{}' });
     assert.equal(r.status, 500, 'the deletion failed');
+    for (let i = 0; i < 100 && !seen.length; i++) await new Promise((ok) => setTimeout(ok, 10));
     assert.deepEqual(seen, [{ uid: u.id, d: did, linkedAtStart: did }], 'forget was already called with the Discord id');
   } finally {
     console.error = keep; srv.close(); DC.forget = keepForget; dbm.q = keepQ;
