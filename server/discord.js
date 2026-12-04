@@ -544,11 +544,13 @@ async function certFile(kind, ref, named) {
   try { const C = require('./certs'); const c = await C.forPost(kind, ref); if (!c) return null; return { name: 'certificate.png', type: 'image/png', data: C.png(c, !named) }; } catch (e) { console.error('[discord] certificate', e.message); return null; }
 }
 const withImage = (m, f) => { if (!f) m.json.embeds.forEach((e) => { delete e.image; }); return m; };
-// Payouts paid from an account FundedSky closed with the trader (banned, data deleted) are never posted, as before
-const PAY_SQL = `SELECT p.code, p.amount, p.paid_at, p.status, a.size, a.plan, a.kind, a.phase, a.breach_reason, u.id uid, u.discord_id, u.discord_share_wins, u.status ustatus
+// Payouts paid from an account FundedSky closed with the trader (banned, data deleted) are never posted, as before, nor a
+// Record Hand-Sent Payout (core.reviewPayout: its payout.pay audit entry carries the override)
+const HAND_SENT = (col) => `EXISTS (SELECT 1 FROM audit x WHERE x.target=${col} AND x.action='payout.pay' AND x.meta ? 'override')`;
+const PAY_SQL = `SELECT p.code, p.amount, p.paid_at, p.status, a.size, a.plan, a.kind, a.phase, a.breach_reason, u.id uid, u.discord_id, u.discord_share_wins, u.status ustatus, ${HAND_SENT('p.code')} hand
   FROM payouts p JOIN accounts a ON a.id=p.account_id JOIN users u ON u.id=p.user_id WHERE ${REAL_USER}`;
 async function postPayout(code) {
-  const r = await db.one(PAY_SQL + ' AND p.code=$1', [code]); if (!r || r.status !== 'paid' || r.ustatus === 'banned' || (r.phase === 'closed' && r.breach_reason === 'Account closed by FundedSky')) return 'skip';
+  const r = await db.one(PAY_SQL + ' AND p.code=$1', [code]); if (!r || r.status !== 'paid' || r.ustatus === 'banned' || (r.phase === 'closed' && r.breach_reason === 'Account closed by FundedSky') || r.hand) return 'skip';
   if (new Date(r.paid_at) < (await since())) return 'skip';
   const c = await bot();
   if (!c) { const old = await conf(); if (!old || !old.webhookUrl) return 'skip';
@@ -1087,5 +1089,5 @@ async function tick() {
 module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role, embed, dm, since, REAL_USER, optedIn, appUrl, siteUrl, settingsUrl, abs, failed, reply, deferred, finish, ANSWERED, EPH, capped,
   plugins, action, xGuard, MAIL_KEYS, dispatch, onMail, forget, clock, startClock, stopClock, commandList, commandHash, autoCommands, MODS, _use, _reset,
   optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, lastStatus, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
-  start, callback, unlink, pastIds, forgetAudit, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
+  start, callback, unlink, pastIds, forgetAudit, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, HAND_SENT, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
   inDm, fit, _timing: timing, MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, retention, PANELS, COMMANDS, D, _q: { HI, LO, hold }, _idle };

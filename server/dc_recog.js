@@ -123,10 +123,11 @@ const msKey = (kind, uid) => `dc:recog:ms:${kind}:${uid}`;
 // Milestones reached after the plugin's first run and in the last 3 days (a trader who turns Share My Wins on later is not
 // celebrated for something long past), not yet claimed, oldest first, at most 10 a run. The event time is when it happened:
 // the payout that reached it (paid_at), the first pass, or the first paid order's anniversary.
+// A Record Hand-Sent Payout (discord.HAND_SENT) never counts toward a payout milestone.
 async function milestones(from, now) {
   return db.all(`WITH u AS (SELECT u.id, u.discord_id FROM users u WHERE ${NAMED()}),
     pay AS (SELECT p.user_id, p.paid_at, sum(p.amount) OVER (PARTITION BY p.user_id ORDER BY p.paid_at, p.id) cum,
-      row_number() OVER (PARTITION BY p.user_id ORDER BY p.paid_at, p.id) n FROM payouts p JOIN u ON u.id=p.user_id WHERE p.status='paid' AND p.paid_at IS NOT NULL),
+      row_number() OVER (PARTITION BY p.user_id ORDER BY p.paid_at, p.id) n FROM payouts p JOIN u ON u.id=p.user_id WHERE p.status='paid' AND p.paid_at IS NOT NULL AND NOT ${DC().HAND_SENT('p.code')}),
     ev AS (SELECT user_id uid, 'payout1' kind, paid_at at FROM pay WHERE n=1
       UNION ALL SELECT user_id, 'paid10k', min(paid_at) FROM pay WHERE cum >= 10000 GROUP BY user_id
       UNION ALL SELECT user_id, 'paid50k', min(paid_at) FROM pay WHERE cum >= 50000 GROUP BY user_id

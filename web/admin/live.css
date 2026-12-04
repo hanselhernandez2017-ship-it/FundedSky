@@ -22,6 +22,9 @@ select{-webkit-appearance:none!important;-moz-appearance:none!important;appearan
 .fsbo.fsask .drw{position:fixed!important;top:0!important;right:0!important;bottom:0!important;left:auto;width:520px;max-width:100%;z-index:301}
 .fsbo.fsask .askerr{margin:0;color:var(--no);font-size:13px;font-weight:600}
 .fsbo.fsask .askintro{margin:0;font-size:13.5px;line-height:1.5}
+/* warning box in a form drawer (FSG.form warn), e.g. Record Hand-Sent Payout */
+.fsbo.fsask .askwarn{margin:0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--wa) 45%,transparent);border-radius:10px;background:var(--wat,color-mix(in srgb,var(--wa) 12%,transparent));color:var(--tx);font-size:13px;line-height:1.5}
+.fsbo.fsask .askwarn b{color:var(--wa);font-weight:650}
 .fsbo.fsask .askcopy{display:flex;gap:8px;align-items:center}.fsbo.fsask .askcopy input{flex:1;min-width:0}
 /* "from → to" line of a confirmed setting change (FSG.confirmChange) */
 .fsbo.fsask .askchg{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--ln);border-radius:10px;background:var(--p2)}
