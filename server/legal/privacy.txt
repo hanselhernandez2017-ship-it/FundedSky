@@ -54,7 +54,7 @@ We do not sell your personal information, and we do not share it with others for
 We share it only as needed with:
 - **Service providers** that work for us under contract and may use your information only to provide their services to us:
   - Hosting and infrastructure: Railway (our servers and database)
-  - Payments: Stripe (cards and wallets), TailoredPay (backup card processing) and Confirmo (crypto payments)
+  - Payments: our payment providers (PCI-compliant payment processors for cards and wallets, and a crypto payment provider)
   - Payouts: Rise (trader and affiliate payouts)
   - Identity verification: Sumsub
   - Tax forms: Avalara 1099 & W-9 (Track1099)

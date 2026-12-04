@@ -50,7 +50,7 @@ We may require two-step login for some actions, and we may sign you out or pause
 
 **Discounts.** Promo codes, bundle discounts, reward codes and other offers have the conditions shown with them. Unless an offer says otherwise: only one code applies per order, a code combines with the bundle discount, and the bundle discount is reduced so that sales, codes and bundle savings together stay within the limit shown at checkout (currently 50% of the accounts' list price); reward codes are not counted toward this limit, codes have no cash value, can expire, and cannot be exchanged, transferred or sold. We may cancel a code that was shared publicly without our permission or obtained by abuse.
 
-**Payment.** Payments are handled by our payment processors, such as Stripe for cards and wallets and Confirmo for crypto. We do not store your full card number. Your payment is also subject to the processor's terms. We may cancel or refuse an order, for example because of a pricing error, suspected fraud, a sanctions concern or a breach of these Terms. If we cancel a paid order, we refund it.
+**Payment.** Payments for cards, wallets and crypto are handled by our payment processors. Card details go to a PCI-compliant payment processor. We do not store your full card number. Your payment is also subject to the processor's terms. We may cancel or refuse an order, for example because of a pricing error, suspected fraud, a sanctions concern or a breach of these Terms. If we cancel a paid order, we refund it.
 
 **Delivery.** Your account is usually ready within minutes of payment clearing. Your trading login is sent by email and shown in your dashboard.
 
