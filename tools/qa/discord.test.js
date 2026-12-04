@@ -81,12 +81,14 @@ test('OAuth state: a second use of the same state is refused (claimed once)', as
 
 // ---------- role sync decisions ----------
 test('role sync: Member for everyone linked, Evaluation and Funded Trader by open accounts, nothing when banned', () => {
-  assert.deepEqual(DC.decide({ status: 'active', ev: false, fu: false }), { member: true, evaluation: false, funded: false });
-  assert.deepEqual(DC.decide({ status: 'active', ev: true, fu: false }), { member: true, evaluation: true, funded: false });
-  assert.deepEqual(DC.decide({ status: 'active', ev: false, fu: true }), { member: true, evaluation: false, funded: true }, 'funded with no evaluation left drops Evaluation');
-  assert.deepEqual(DC.decide({ status: 'active', ev: true, fu: true }), { member: true, evaluation: true, funded: true });
-  assert.deepEqual(DC.decide({ status: 'suspended', ev: true, fu: true }), { member: true, evaluation: false, funded: false });
-  assert.deepEqual(DC.decide({ status: 'banned', ev: true, fu: true }), { member: false, evaluation: false, funded: false });
+  // the phase-1 roles only (the phase-2 roles: tools/qa/dc_roles.test.js)
+  const B3 = ['member', 'evaluation', 'funded'];
+  assert.deepEqual(DC.decide({ status: 'active', ev: false, fu: false }, B3), { member: true, evaluation: false, funded: false });
+  assert.deepEqual(DC.decide({ status: 'active', ev: true, fu: false }, B3), { member: true, evaluation: true, funded: false });
+  assert.deepEqual(DC.decide({ status: 'active', ev: false, fu: true }, B3), { member: true, evaluation: false, funded: true }, 'funded with no evaluation left drops Evaluation');
+  assert.deepEqual(DC.decide({ status: 'active', ev: true, fu: true }, B3), { member: true, evaluation: true, funded: true });
+  assert.deepEqual(DC.decide({ status: 'suspended', ev: true, fu: true }, B3), { member: true, evaluation: false, funded: false });
+  assert.deepEqual(DC.decide({ status: 'banned', ev: true, fu: true }, B3), { member: false, evaluation: false, funded: false });
 });
 
 // ---------- payout and Just Funded posts ----------
@@ -186,7 +188,7 @@ test('rules button: gives Member and says "You\'re in. Welcome to FundedSky."; c
   assert.equal(put.length, 1); assert.equal(put[0].method, 'PUT'); assert.match(put[0].url, new RegExp(`/guilds/111111111111111111/members/${uid}/roles/400000000000000001$`));
   assert.equal(patch.length, 1); assert.equal(patch[0].method, 'PATCH'); assert.match(patch[0].url, new RegExp(`/webhooks/600000000000000001/${itok}/messages/@original$`)); assert.equal(patch[0].headers.Authorization, undefined);
   assert.ok(calls.indexOf(put[0]) < calls.indexOf(patch[0]), 'role first, then the reply');
-  assert.equal(JSON.parse(patch[0].body).content, "You're in. Welcome to FundedSky.");
+  assert.equal(JSON.parse(patch[0].body).content, "You're in. Welcome to FundedSky. Staff never DM you first — report anyone who does.");
   const again = await DC.handle(C, it(['400000000000000001']), true);
   assert.equal(again.later, undefined); assert.equal(again.now.type, 4); assert.equal(again.now.data.flags, 64); assert.match(again.now.data.content, /already have access/);
 }));
