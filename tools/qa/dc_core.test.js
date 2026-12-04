@@ -268,7 +268,7 @@ test('size roles: one field per catalog size; a size gone from the catalog keeps
     assert.deepEqual(I.dcSizeKeys(), ['size_10000', 'size_25000', 'size_50000']);
     // the role ID cleared: the field goes once the size is out of the catalog
     I.dcSizesFrom(cat([25000]), { role_size_50000: '' }); assert.deepEqual(I.dcSizeKeys(), ['size_10000', 'size_25000']);
-    assert.deepEqual(I.DC_ROLES.slice(0, 10).map((r) => r[0]), ['member', 'evaluation', 'funded', 'moderator', 'paid1', 'paid5', 'paid10', 'champion', 'veteran', 'live_ping'], 'fixed roles first, unchanged');
+    assert.deepEqual(I.DC_ROLES.slice(0, 11).map((r) => r[0]), ['member', 'evaluation', 'funded', 'moderator', 'admin', 'paid1', 'paid5', 'paid10', 'champion', 'veteran', 'live_ping'], 'fixed roles first, unchanged');
   } finally { I.dcSizesFrom(keepCat, {}); }
 });
 test('size roles: cfg() returns a saved role ID for a size no longer in the catalog (read through load)', () => withDb({ all: async () => [{ id: 'discord', enabled: true, config: { botToken: '', guildId: C.guildId, role_size_75000: '400000000000000075', role_size_50000: '400000000000000050' } }],
