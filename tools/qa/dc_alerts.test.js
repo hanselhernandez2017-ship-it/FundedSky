@@ -231,7 +231,7 @@ test('switches: forTrader shows every type on by default, linked traders only; s
   const F = fakeUsers([{ id: 10, discord_id: '500000000000000010' }, { id: 11 }]);
   await withDb(F.db, async () => {
     assert.equal(await AL.forTrader({ id: 11 }), null, 'not linked: nothing');
-    assert.deepEqual(await AL.forTrader({ id: 10, discord_id: '500000000000000010' }), { types: { dd: true, pass: true, breach: true, payout: true, kyc: true }, blocked: false, until: null });
+    assert.deepEqual(await AL.forTrader({ id: 10, discord_id: '500000000000000010' }), { types: { dd: true, pass: true, breach: true, payout: true, kyc: true, paywin: true, idle: true, evalend: true }, blocked: false, until: null });
     const set = AL.traderActions.set.run;
     assert.deepEqual(await set({ id: 10 }, { type: 'dd', on: false }), { ok: true, type: 'dd', on: false });
     assert.deepEqual(F.U.get(10).settings.dcAlerts, { dd: false });
@@ -292,9 +292,9 @@ dbTest('database: the real queries pick linked, real, unverified traders only, a
     await dbm.q("UPDATE users SET discord_id=NULL WHERE id=$1", [backedOld]);
     // 2 days after eligibility: not yet
     assert.equal((await dbm.all(T.KYC_DUE, [new Date(NOW.getTime() - 2 * 86400e3).toISOString(), '2026-01-01T00:00:00Z'])).filter((r) => ids.includes(r.id)).length, 0);
-    // The run sends to every due trader in the database; count only ours
+    // The run sends to every due trader in the database; count only ours (the KYC step only: tick also runs the phase 3 steps, tested in dc_dms.test.js)
     const realDc = (await dbm.one('SELECT discord_id FROM users WHERE id=$1', [real])).discord_id;
-    ST.calls.length = 0; await AL.tick(); await AL.tick(); await DC._idle();
+    ST.calls.length = 0; await T.kycTick(); await T.kycTick(); await DC._idle();
     assert.equal(dms().filter((c) => c.path === `/channels/dm${realDc}/messages`).length, 1, 'one reminder, once');
     assert.ok(await dbm.one('SELECT 1 FROM auto_sent WHERE key=$1', ['dc:al:kycrem:' + real]));
     // The switch through the real SQL
