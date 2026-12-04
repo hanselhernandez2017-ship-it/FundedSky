@@ -3,6 +3,10 @@ const rid = (n = 24) => crypto.randomBytes(n).toString('base64url');
 const money = (v) => '$' + Math.round(Number(v) || 0).toLocaleString('en-US');
 const money2 = (v) => '$' + (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+// A price as buyers see it: whole dollars without ".00" ($110), cents only when the amount really has them (an old order, $110.05)
+const usd = (v) => { const n = round2(v); return Number.isInteger(n) ? money(n) : money2(n); };
+// One formatter for a whole document (a receipt, an email): when every amount on it is whole dollars none shows ".00", otherwise all keep cents
+const usdFor = (list) => ((list || []).every((v) => Number.isInteger(round2(v))) ? money : money2);
 const ET = 'America/New_York';
 // trading date in ET: session opens 6 PM ET, so after 6 PM counts as next day
 const TDF = new Intl.DateTimeFormat('en-US', { timeZone: ET, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' });
@@ -65,4 +69,4 @@ const maskEmail = (e) => { const s = String(e == null ? '' : e).trim(); const at
 // values in the row, such as an email address); anything else gives its stack (or message).
 const errLine = (e) => { if (e && typeof e === 'object' && /^[0-9A-Z]{5}$/.test(String(e.code || '')) && ('severity' in e || 'routine' in e)) return 'pg ' + e.code + (e.constraint ? ' ' + e.constraint : '');
   return String((e && (e.stack || e.message)) || e); };
-module.exports = { maskEmail, errLine, tokHash, safeName, nameOk, sessId, uaLabel, rid, money, money2, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, reservedEmail, HttpError, bad, ET };
+module.exports = { maskEmail, errLine, tokHash, safeName, nameOk, sessId, uaLabel, rid, money, money2, usd, usdFor, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, reservedEmail, HttpError, bad, ET };

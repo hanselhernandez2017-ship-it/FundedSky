@@ -5314,7 +5314,8 @@ class Component extends DCLogic {
     // plans with an activation fee after passing, and the lowest cost to get funded (price plus any activation fee)
     const ACTP = PL.filter((p) => p.act.some((v) => v > 0)); const ACTN = ACTP.map((p) => p.name); const NOACT = PL.filter((p) => !p.act.some((v) => v > 0)).map((p) => p.name);
     const listTxt = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0] || '');
-    const offP = (p, v) => (p.promo ? Math.round(v * (100 - PR.pct)) / 100 : v);
+    // the promo price rounded down to whole dollars, as checkout charges it (core.priceCart)
+    const offP = (p, v) => (p.promo ? Math.floor(v * (100 - PR.pct) / 100 + 1e-6) : v);
     const RULES = LV ? LV.CAT.rules : null; const m0 = (v) => '$' + Number(v).toLocaleString('en-US');
     const allF = RULES ? PL.flatMap((p) => p.sizes.map((z) => ((RULES[p.id] || {})[z] || {}).funded).filter(Boolean)) : [];
     const allSizes = PL.flatMap((p) => p.sizes);
@@ -5424,7 +5425,7 @@ class Component extends DCLogic {
         const m2 = (v) => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const szTabs = allSz.map((z, j) => ({ label: '$' + z / 1000 + 'K', cls: j === SZI ? 'on' : '', on: j === SZI ? 'true' : 'false', pick: () => this.setState({ afSz: j }) }));
         const crows = PL.map((p) => { const j = p.sizes.indexOf(allSz[SZI]); const pr = j >= 0 ? p.price[j] : null; if (pr == null) return null;
-          return { name: p.name, kind: p.eval ? 'Evaluation' : 'Instant Funding', price: m2(pr), pays: m2(pr * (100 - lo.disc) / 100), earn: T.map((t, i) => ({ n: t.name, v: m2(pr * (100 - t.disc) / 100 * t.rate / 100), cls: 'e k-' + KIND[Math.min(i, 2)] })) }; }).filter(Boolean);
+          return { name: p.name, kind: p.eval ? 'Evaluation' : 'Instant Funding', price: usd(pr), pays: usd(Math.floor(pr * (100 - lo.disc) / 100 + 1e-6)), earn: T.map((t, i) => ({ n: t.name, v: m2(Math.floor(pr * (100 - t.disc) / 100 + 1e-6) * t.rate / 100), cls: 'e k-' + KIND[Math.min(i, 2)] })) }; }).filter(Boolean);
         const IC = { yt: '<path d="M3 8.5C3 6.6 4.6 5 6.5 5h11C19.4 5 21 6.6 21 8.5v7c0 1.9-1.6 3.5-3.5 3.5h-11C4.6 19 3 17.4 3 15.5z"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/>', chat: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/>', cap: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>', mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>' };
         const svg = (k) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + IC[k] + '</svg>';
         const who = [['yt', 'YouTubers and Streamers', 'Put your code in the description and on screen. Viewers save on their account, you earn on every sale.'], ['chat', 'Discord and Telegram Communities', 'Pin your link in your server or channel. Every member who buys through it counts toward your tier.'], ['cap', 'Trading Educators', 'Courses, mentoring or live rooms. Give students a discount on the account they practice the rules on.'], ['mail', 'Newsletters and Blogs', 'Write about prop trading and futures? Add your link to reviews, guides and your weekly issue.']].map(([ic, t, d]) => ({ ic: svg(ic), t, d }));

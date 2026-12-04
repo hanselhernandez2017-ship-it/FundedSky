@@ -211,12 +211,14 @@ dbt('bundle, promo code and the 50% floor: Keep 100% is treated exactly like Dai
   }, async () => {
     const both = async (addon, opt, qty) => core.priceCart([item('instant', 50000, [addon], qty)], opt);
     for (const [opt, qty, want] of [
-      // bundle of 2: the 2nd account 10% off its base price ($49.90); the add-on is not bundled
-      [{}, 2, { addon: 250, off: 49.9, total: 998 + 250 - 49.9 }],
+      // bundle of 2: the 2nd account 10% off its base price ($49.90, the line rounded down to whole dollars: $50); the add-on is not bundled
+      [{}, 2, { addon: 250, off: 50, total: 998 + 250 - 50 }],
       // 30% code: base price only, add-ons at full price (the default for codes)
-      [{ promo: TAG + 'P' }, 1, { addon: 125, off: 149.7, total: 499 + 125 - 149.7 }],
+      // ($149.70 off, the line rounded down: $150)
+      [{ promo: TAG + 'P' }, 1, { addon: 125, off: 150, total: 499 + 125 - 150 }],
       // a code that also covers add-ons: 30% off the add-on as well
-      [{ promo: TAG + 'A' }, 1, { addon: 125, off: 149.7 + 37.5, total: 499 + 125 - 149.7 - 37.5 }],
+      // ($37.50 off the add-on, its line rounded down: $38)
+      [{ promo: TAG + 'A' }, 1, { addon: 125, off: 150 + 38, total: 499 + 125 - 150 - 38 }],
       // $400 off: the base stops at its $250 floor, the rest comes off the add-on (an add-on has no floor), as for Daily Payouts
       [{ promo: TAG + 'F' }, 1, { addon: 125, off: 249 + 125, total: 250 }]]) {
       const k = await both('split100', opt, qty); const d = await both('daily', opt, qty);
@@ -225,8 +227,9 @@ dbt('bundle, promo code and the 50% floor: Keep 100% is treated exactly like Dai
     }
     // 5 accounts with a 30% code: everything together stops at 50% of the accounts' list price; the add-ons are paid in full
     const k5 = await both('split100', { promo: TAG + 'P' }, 5); const list = 5 * 499;
-    assert.equal(line(k5, 'Keep 100% × 5').amount, 625); assert.ok(disc(k5) <= list / 2 + 0.001, String(disc(k5))); assert.equal(disc(k5), list / 2);
-    assert.equal(k5.total, list / 2 + 625); assert.equal(k5.total, (await both('daily', { promo: TAG + 'P' }, 5)).total);
+    assert.equal(line(k5, 'Keep 100% × 5').amount, 625); assert.ok(disc(k5) <= list / 2 + 0.001, String(disc(k5))); assert.equal(disc(k5), Math.floor(list / 2));
+    // 50% of $2,495 is $1,247.50: the price stays whole, at the floor rounded up ($1,248)
+    assert.equal(k5.total, Math.ceil(list / 2) + 625); assert.equal(k5.total, (await both('daily', { promo: TAG + 'P' }, 5)).total);
   });
 });
 dbt('purchase: the snapshot gets splitFirst 100 / 3; without the add-on it does not; the audit log has it', async () => {

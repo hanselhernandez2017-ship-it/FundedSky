@@ -11,7 +11,7 @@ const rcpts = (uid, since, code) => sql("SELECT id, subject, body, status FROM o
   const t = await L.mkTrader('free'); const t2 = await L.mkTrader('free2');
   const it = (plan, size, qty = 1) => ({ plan, size, platform: 'Tradovate', addons: [], qty });
 
-  // ---- a free-evaluation code makes a $0 order: one receipt showing the code, the discount and $0.00
+  // ---- a free-evaluation code makes a $0 order: one receipt showing the code, the discount and $0 (whole dollars, no ".00")
   let ob = await L.maxId('outbox');
   let r = await A(TOK.support, 'POST', '/coupons', { user: t.id, kind: 'free_eval', size: 25000, label: 'Night free 25K' }); const fe = r.json && r.json.code;
   const cartKey = 'nt-free-' + Date.now();
@@ -24,7 +24,7 @@ const rcpts = (uid, since, code) => sql("SELECT id, subject, body, status FROM o
   let rows = await rcpts(t.id, ob, code);
   rec('free.receipt', rows.length === 1, 'exactly one receipt for the $0 order', rows.length);
   const body = (rows[0] || {}).body || '';
-  rec('free.receipt.total', /\$0\.00/.test(body) && /No charge/.test(body), 'receipt shows $0.00 paid with No charge', body.slice(0, 600));
+  rec('free.receipt.total', /\$0(?![.\d])/.test(body) && /No charge/.test(body), 'receipt shows $0 paid with No charge', body.slice(0, 600));
   rec('free.receipt.discount', /Night free 25K · −\$\d/.test(body), 'receipt names the code that covered it and the amount off', body.slice(0, 600));
 
   // ---- retries: the same cart again, Pay pressed on the paid free order, the order page: no second receipt
@@ -51,7 +51,7 @@ const rcpts = (uid, since, code) => sql("SELECT id, subject, body, status FROM o
   await L.wait(300);
   rows = await rcpts(t.id, ob, rcode);
   const rb = (rows[0] || {}).body || '';
-  rec('reset.receipt', rows.length === 1 && /\$0\.00/.test(rb) && /Free Reset \(your add-on\) · −\$\d/.test(rb) && /starting balance/.test(rb), 'one reset receipt naming the Free Reset, $0.00', rows.length + ' ' + rb.slice(0, 600));
+  rec('reset.receipt', rows.length === 1 && /\$0(?![.\d])/.test(rb) && /Free Reset \(your add-on\) · −\$\d/.test(rb) && /starting balance/.test(rb), 'one reset receipt naming the Free Reset, $0', rows.length + ' ' + rb.slice(0, 600));
   rec('reset.used', (await one('SELECT free_resets FROM accounts WHERE id=$1', [acct])).free_resets === 0, 'the Free Reset was used once');
 
   // ---- crash between paid and fulfilled: the sweeper fulfils the $0 order and sends its receipt, once
@@ -66,7 +66,7 @@ const rcpts = (uid, since, code) => sql("SELECT id, subject, body, status FROM o
   r = await A(TOK.admin, 'POST', '/automations/run', {});
   await L.wait(300);
   rows = await rcpts(t2.id, ob, scode);
-  rec('sweep.receipt', rows.length === 1 && /\$0\.00/.test(rows[0].body) && /Night sweep free · −\$99\.00/.test(rows[0].body), 'one receipt from the sweeper, not again on the next run', rows.length + ' ' + ((rows[0] || {}).body || '').slice(0, 400));
+  rec('sweep.receipt', rows.length === 1 && /\$0(?![.\d])/.test(rows[0].body) && /Night sweep free · −\$99(?![.\d])/.test(rows[0].body), 'one receipt from the sweeper, not again on the next run', rows.length + ' ' + ((rows[0] || {}).body || '').slice(0, 400));
   rec('sweep.audit', !!(await L.lastAudit('order.fulfil_recovered', scode)), 'the recovery is in the audit log');
 
   // ---- a paid order still gets exactly one receipt (the paid path is unchanged)

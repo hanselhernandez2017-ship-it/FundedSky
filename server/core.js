@@ -67,6 +67,18 @@ function promoFor(cat, code, planId, now = new Date()) {
 async function referralSettings() { const v = ((await db.one("SELECT v FROM kv WHERE k='store.rewards.settings'")) || {}).v || {}; const pctOf = (x) => { const m = String(x || '').match(/(\d+(?:\.\d+)?)\s*%/); return m ? Number(m[1]) : 10; }; return { on: v.refOn !== false, pct: v.refFriend != null ? pctOf(v.refFriend) : 10, pts: v.refPts != null ? Number(v.refPts) : 1000 }; }
 // Effective price of a size right now: a scheduled price switches on by itself at its date
 function priceOf(s, now = new Date()) { const sc = s && s.sched; if (sc && sc.price && sc.at && new Date(sc.at) <= now) return Number(sc.price); return Number(s.price); }
+// Whole-dollar prices (owner, Dec 4): every price a buyer sees or pays is a whole dollar amount, whatever discount applies. A discounted
+// line is rounded DOWN (the buyer never pays more than the advertised % off), but never under its floor rounded UP. The tiny allowance
+// keeps float noise (100 x 0.07 = 7.000000000000001) from costing or giving a dollar.
+const wDown = (v) => Math.floor(Number(v) + 1e-6);
+const wUp = (v) => Math.ceil(Number(v) - 1e-6);
+// What comes off a line now costing rem, for a discount worth raw: rem minus the line's new price, rounded down to whole dollars and kept at
+// or above its floor (rounded up). Never negative; a line already at or under its floor gets nothing more off.
+function wholeTake(rem, raw, floor) {
+  rem = Number(rem) || 0; if (!(Number(raw) > 0) || !(rem > 0)) return 0;
+  const after = Math.max(Math.min(rem, wUp(Number(floor) || 0)), wDown(rem - Number(raw)), 0);
+  return Math.max(0, round2(rem - after));
+}
 // A promotion in one shape (catalog codes may be the simple { code, pct } kind or the full kind from the back office)
 function normPromo(p) {
   const vtype = p.vtype || 'percent'; const value = p.value != null ? Number(p.value) : Number(p.pct || 0);
@@ -135,7 +147,8 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
       else { if (c.type === 'base' && !pr.lines.base) return; if (c.type === 'addon' && (!pr.lines.addon || !c.discountable)) return;
         const pctV = pr.vtype === 'percent' ? Math.min(pr.value, pr.code || pr.auto ? (cat.maxPromoPct || 100) : 100) : 0;
         take = pr.vtype === 'percent' ? c.rem * pctV / 100 : pr.vtype === 'fixed' ? Math.min(c.rem, pr.value) : 0; }
-      take = Math.min(take, Math.max(0, c.rem - c.floor)); if (pr.maxOff) take = Math.min(take, pr.maxOff - tot);
+      // the line is rounded down to whole dollars (wholeTake); a promotion's "up to $X off" (maxOff) still holds, so where it binds the line is rounded up instead
+      take = wholeTake(c.rem, take, c.floor); if (pr.maxOff && take > pr.maxOff - tot) take = Math.max(0, round2(c.rem - wUp(c.rem - Math.max(0, pr.maxOff - tot))));
       take = Math.max(0, round2(take)); c.rem = round2(c.rem - take); tot += take; });
     return round2(tot); };
   const autos = (cat.autos || []).map((p) => Object.assign(normPromo(p), { auto: true })).filter((p) => liveOn(p, today) && (!p.first || firstBuy) && (!p.minCart || sub >= p.minCart) && (!p.countries.length || p.countries.includes(ctry))).sort((a, b) => a.priority - b.priority);
@@ -184,16 +197,16 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     const take = {}; const free = {}; let n = 0;
     Object.values(by).forEach((arr) => { if (arr.length < 2) return; arr.slice().sort((x, y) => y.price - x.price || x.li - y.li).forEach((a, i) => { const pct = LADDER[i % LADDER.length]; if (!pct) return; take[a.li] = (take[a.li] || 0) + per[a.li] * pct / 100; if (pct >= 100) free[a.li] = (free[a.li] || 0) + 1; }); n += arr.length; });
     // a free account is free: its share of the line's minimum price (Catalog › floor) does not apply; partial discounts keep the floor
-    let got = 0; C.filter((c) => c.type === 'base' && take[c.li]).forEach((c) => { const fl = Math.max(0, c.floor - (free[c.li] || 0) * c.floor / norm[c.li].qty); const t = round2(Math.min(take[c.li], Math.max(0, c.rem - fl))); c.rem = round2(c.rem - t); c.bundled = true; got += t; });
+    let got = 0; C.filter((c) => c.type === 'base' && take[c.li]).forEach((c) => { const fl = Math.max(0, c.floor - (free[c.li] || 0) * c.floor / norm[c.li].qty); const t = wholeTake(c.rem, take[c.li], fl); c.rem = round2(c.rem - t); c.bundled = true; got += t; });
     // a short label that fits one line in the order summary; n is every account in a bundle (each plan's group of 2 or more)
     got = round2(got); if (got > 0) sav.push({ label: `Bundle · ${n} Accounts`, amount: got, type: 'bundle' }); };
-  const capIt = (C, sav) => { const list = comps.filter((c) => c.type === 'base').reduce((t, c) => t + c.amt, 0); const max = round2(list * CAP / 100); const tot = round2(sav.reduce((t, x) => t + x.amount, 0));
+  const capIt = (C, sav) => { const list = comps.filter((c) => c.type === 'base').reduce((t, c) => t + c.amt, 0); const max = wDown(list * CAP / 100); const tot = round2(sav.reduce((t, x) => t + x.amount, 0));
     const over = round2(tot - max); const b = sav.find((x) => x.type === 'bundle'); if (!(over > 0) || !b) return;
     let back = Math.min(over, b.amount); b.amount = round2(b.amount - back); b.capped = true; b.note = `Capped at ${CAP}% off in total`;
     C.filter((c) => c.type === 'base' && c.bundled).sort((x, y) => y.li - x.li).forEach((c) => { if (back <= 0) return; const r = Math.min(back, c.amt - c.rem); c.rem = round2(c.rem + r); back = round2(back - r); });
     if (!(b.amount > 0)) sav.splice(sav.indexOf(b), 1); };
   const run = (useBundle) => { const C = comps.map((c) => Object.assign({}, c)); const sav = []; let bun = null;
-    if (useBundle && !LADDER) { bun = bestBundle(); if (bun) { let left = bun.off; C.filter((c) => c.type === 'base' && bun.hit.includes(c.li)).forEach((c) => { const take = Math.min(left, Math.max(0, c.rem - c.floor)); c.rem = round2(c.rem - take); left = round2(left - take); c.bundled = true; }); sav.push({ label: bun.b._label, amount: round2(bun.off - left), type: 'bundle' }); } }
+    if (useBundle && !LADDER) { bun = bestBundle(); if (bun) { const off = wUp(bun.off); let left = off; C.filter((c) => c.type === 'base' && bun.hit.includes(c.li)).forEach((c) => { const take = wholeTake(c.rem, left, c.floor); c.rem = round2(c.rem - take); left = Math.max(0, round2(left - take)); c.bundled = true; }); sav.push({ label: bun.b._label, amount: round2(off - left), type: 'bundle' }); } }
     let excl = false; autos.forEach((pr) => { const got = applyPromo(C, pr); if (got) { sav.push({ label: `${pr.name}`, amount: got, type: 'auto', first: !!pr.first }); if (pr.exclusive) excl = true; } });
     let codeGot = 0; let why = '';
     if (one) { if (excl && codeP) why = 'That code can\'t be combined with the current sale.'; else { codeGot = applyPromo(C, one); if (codeGot) sav.push({ label: one.label || (one.aff ? `Code ${one.code}: ${one.value}% off` : `${one.name}${one.vtype === 'percent' ? `: ${Math.min(one.value, cat.maxPromoPct || 100)}% off` : one.vtype === 'fixed' ? `: ${money(one.value)} off` : ''}`), amount: codeGot, type: one.ref ? 'referral' : one.aff ? 'affiliate' : 'promo', first: !!(one.ref || one.first) }); } }
@@ -223,13 +236,13 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     // a % reward or card ("10% Off Any Evaluation"): see pctBase
     if (c.kind === 'discount') { const evalLeft = pctBase(c);
       if (!(evalLeft > 0)) bad('This reward is for evaluations. Add an evaluation to your cart to use it.');
-      const d = round2(evalLeft * Number(c.pct) / 100); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
+      const d = Math.min(wholeTake(round2(sub - discount), evalLeft * Number(c.pct) / 100, 0), evalLeft); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
     else if (c.kind === 'free_eval') { // one free account of the reward's size, on whichever cart line has that size
       const size = Number(c.size) || Number((c.meta || {}).size) || 25000; const fp = (c.meta || {}).plan; const li = norm.findIndex((x) => x.size === size && isEvalPlan(cat, x.plan) && (!fp || x.plan === fp));
       // a code with meta.plan (giveaway prizes, dc_giveaway.js) is for that exact plan and size only; codes without one work on any evaluation plan of the size
       if (li < 0 && fp) { const pd = planDef(cat, fp); bad(`This code is for the Free ${kLabel(size)} ${(pd && (pd.short || pd.name)) || fp} Evaluation.`); }
       if (li < 0) bad(`This reward is for a ${kLabel(size)} evaluation. Add one to your cart to use it.`);
-      const b = R.C.find((x) => x.type === 'base' && x.li === li); const d = Math.min(left, round2(b.rem / norm[li].qty)); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
+      const b = R.C.find((x) => x.type === 'base' && x.li === li); const d = wholeTake(left, Math.min(left, b.rem / norm[li].qty), 0); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
     else if (c.kind === 'free_reset' || c.kind === 'reset_discount') bad('This code is for a reset. Use it when you reset an account.');
     else bad('This reward can\'t be used at checkout.');
     applied = { ...(applied || {}), coupon: c.code };
@@ -238,7 +251,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     const cc = await db.one("SELECT * FROM coupons WHERE user_id=$1 AND used=false AND source='card' AND kind='discount' AND (expires_at IS NULL OR expires_at > now()) ORDER BY pct DESC, created_at LIMIT 1", [userId]);
     // on the same basis as the card typed or priced again at pay (pctBase): a cart with nothing it can come off keeps the card for later
     const base = cc ? pctBase(cc) : 0;
-    if (cc && base > 0) { const d = round2(base * Number(cc.pct) / 100); discount += d; lines.push({ label: cc.label, amount: -d, kind: 'coupon' }); applied = { ...(applied || {}), coupon: cc.code }; coupon = cc.code; autoCard = true; }
+    if (cc && base > 0) { const d = Math.min(wholeTake(round2(sub - discount), base * Number(cc.pct) / 100, 0), base); discount += d; lines.push({ label: cc.label, amount: -d, kind: 'coupon' }); applied = { ...(applied || {}), coupon: cc.code }; coupon = cc.code; autoCard = true; }
   }
   const total = Math.max(0, round2(sub - discount));
   // firstOnly: a discount for a first order only is in this price (checked again when the order is paid, payments.js settle)
@@ -791,4 +804,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   return out;
 }
 
-module.exports = { actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };
+module.exports = { wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };

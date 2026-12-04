@@ -1007,6 +1007,9 @@ function router(h) {
     const cur = await core.catalog(true);
     if (Number(c.version) !== (cur.version || 1) + 1) bad(`The catalog was published as v${cur.version} after this page was opened, so this would overwrite those changes. Reload the page to get v${cur.version}; your draft is kept.`, 409);
     for (const p of c.plans) for (const s of p.sizes) if (!(s.price > 0)) bad(`Every size needs a price (${p.name}).`);
+    // Prices are whole dollars (owner, Dec 4): checkout rounds every discount to whole dollars from these, so they must be whole themselves
+    for (const p of c.plans) for (const s of p.sizes) for (const [what, v] of [['price', s.price], ['scheduled price', s.sched && s.sched.price], ['activation fee', s.activation], ['reset price', s.reset]]) if (v != null && v !== '' && !Number.isInteger(Number(v))) bad(`${p.short || p.name} $${Math.round(s.size / 1000)}K ${what} must be a whole dollar amount, like 110.`);
+    for (const [id, a] of Object.entries(c.addons || {})) if (a && a.flat != null && a.flat !== '' && Number(a.flat) > 0 && !Number.isInteger(Number(a.flat))) bad(`${a.name || id}: a fixed add-on price must be a whole dollar amount.`);
     // A size that keeps selling but loses its floor price (missing or $0) lets discounts go lower than before: refused unless the
     // publisher confirmed it (confirmFloorDrop, sent by the page's publish drawer). The flag itself is not saved.
     const confirmFloors = c.confirmFloorDrop === true; delete c.confirmFloorDrop;
