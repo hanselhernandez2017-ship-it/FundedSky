@@ -179,10 +179,11 @@ async function status(c, at) {
   return n;
 }
 
-// Personal data deleted: every transcript this Discord account wrote in goes (the core already removes the tickets they opened)
-async function forget(uid, discordId) {
-  if (!/^\d{17,20}$/.test(String(discordId || ''))) return;
-  await db.q("DELETE FROM discord_tickets WHERE transcript->'messages' @> jsonb_build_array(jsonb_build_object('author_id', $1::text))", [String(discordId)]);
+// Personal data deleted: every transcript their Discord accounts wrote in goes, the current link and those linked before
+// (opts.pastIds). The core already removes the tickets they opened.
+async function forget(uid, discordId, opts) {
+  const ids = [discordId].concat((opts && opts.pastIds) || []).map((x) => String(x || '')).filter((x) => /^\d{17,20}$/.test(x));
+  for (const id of new Set(ids)) await db.q("DELETE FROM discord_tickets WHERE transcript->'messages' @> jsonb_build_array(jsonb_build_object('author_id', $1::text))", [id]);
 }
 
 async function tick() {
