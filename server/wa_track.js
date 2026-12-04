@@ -4,10 +4,10 @@
 // agent), cut to 24 hex characters. The salt is random, kept in memory and in kv wa.salt ({ day, salt }), and replaced at ET
 // midnight (the old one is overwritten, so yesterday's vids can never be rebuilt). The IP is used for that hash and for the
 // offline place lookup (server/wa_geo.js), then dropped; the user agent is reduced to device, browser and OS names.
-// "Returning" is read from the existing first-party fs_src cookie (set by index.js on public pages) when its day is before today.
+// "Returning" is read from the existing first-party fs_src cookie (set by index.js on public pages and by POST /api/attr, only after analytics consent) when its day is before today.
 // Not counted: bots (user-agent list, and everything without JavaScript except 404 page loads from a real browser), signed-in
 // staff, the admin host and /admin pages, prefetches, and on live any page that is not on our own hosts.
-// The anonymous visits and pageviews counts in index.js are separate and unchanged.
+// The anonymous visits and pageviews counts in index.js are separate: a visit is counted once per entry (not for same-site referers).
 //
 // Browser side: web/runtime/wa.js posts { n, u, r, t, w, l, d, p } to POST /api/wa/e (always 204).
 //   n 'pageview'  a page was shown (on load and on each in-app route change)

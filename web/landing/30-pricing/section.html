@@ -17,7 +17,7 @@
 <div class="pr-rows"><sc-for list="{{ k.keys }}" as="m" hint-placeholder-count="4"><div class="ui-row"><span>{{ m.k }}</span><span>{{ m.v }}</span></div></sc-for></div>
 <sc-if value="{{ k.open }}" hint-placeholder-val="{{ false }}"><div class="pr-rows" id="{{ k.rid }}"><sc-for list="{{ k.more }}" as="m" hint-placeholder-count="6"><div class="ui-row"><span>{{ m.k }}</span><span>{{ m.v }}</span></div></sc-for></div></sc-if>
 <button type="button" class="lnk pr-tog" aria-expanded="{{ k.open }}" aria-controls="{{ k.rid }}" onClick="{{ k.toggle }}"><span class="bl">{{ k.togLabel }}</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ k.togIcon }}"/></svg></button>
-<a class="btn pri pr-go" href="{{ k.href }}"><span class="bl">Start with {{ k.label }}</span></a>
+<a class="btn pri pr-go" href="{{ k.href }}"><span class="bl">Start With {{ k.label }}</span></a>
 <sc-if value="{{ k.hasSave }}" hint-placeholder-val="{{ true }}"><p class="lbl pr-save">Save <b class="num">${{ k.save }}</b> with code <b class="mono">{{ k.code }}</b></p></sc-if>
 <sc-if value="{{ k.noSave }}" hint-placeholder-val="{{ false }}"><p class="lbl pr-save">One-time payment, no subscription</p></sc-if>
 </article></sc-for></div>

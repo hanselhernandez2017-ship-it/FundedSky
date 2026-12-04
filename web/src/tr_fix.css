@@ -650,7 +650,7 @@
 
 /* logo: the futures badge is set at the wordmark's own size in a box as tall as the wordmark (Tradeify-style proportions, FundedSky colours) */
 .fsbo .logo i{font-size:21px;padding:.08em .28em .14em;border-radius:.26em;letter-spacing:-.03em;font-weight:650;line-height:1}
-.fsbo .mtop .logo i{font-size:19px}
+.fsbo .mtop .logo i{font-size:22px}
 .fsbo .cert .cp .lg i{background:#7CC4FF;color:#08080A;font-weight:650;font-size:1em;padding:.08em .28em .14em;border-radius:.26em;letter-spacing:-.03em;margin-left:.3em}
 /* phone: account cards only slide (88% columns) when there is more than one; a single card or the empty note fills the row */
 @media (max-width:860px){

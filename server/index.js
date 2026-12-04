@@ -161,6 +161,23 @@ app.get('/api/welcome', async (req, res) => { try { res.set('Cache-Control', 'no
 // Sign-up reads it once with POST /api/welcome/handoff, which clears it.
 const WELCOME_EMAIL = 'fs_wem';
 const welcomeCookie = (v, age) => `${WELCOME_EMAIL}=${v}; Path=/api/welcome; HttpOnly; SameSite=Lax; Max-Age=${age}${String(process.env.PUBLIC_URL || '').startsWith('https') ? '; Secure' : ''}`;
+// First acceptance of analytics: the landing request had no consent, so consent.js sends the landing referrer and query once and the
+// source cookies are set here, only when fs_consent=a1 is present and there is no Global Privacy Control.
+app.post('/api/attr', limit(10, 10 * 60 * 1000, 'attr'), express.json({ limit: '2kb', type: ['application/json', 'text/plain'] }), (req, res) => {
+  try {
+    const ck = auth.parseCookies(req.headers.cookie); if (ck.fs_consent !== 'a1' || String(req.get('sec-gpc') || '').trim() === '1') return res.status(204).end();
+    const b = req.body && typeof req.body === 'object' ? req.body : {}; const ref = String(b.ref || '').slice(0, 300); const qs = new URLSearchParams(String(b.qs || '').slice(0, 400).replace(/^\?/, ''));
+    const q = {}; for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'ref', 'gclid', 'msclkid']) { const v = qs.get(k); if (v) q[k] = v.slice(0, 80); }
+    // a referer from our own site with no campaign tags is not a first touch (Accept came after moving between our subdomains): store nothing
+    let rh = ''; try { rh = ref ? new URL(ref).hostname.toLowerCase() : ''; } catch (e) { /* bad referer */ } const bd = require('./hosts').BASE();
+    if (rh && bd && (rh === bd || rh.endsWith('.' + bd)) && !Object.keys(q).length) return res.status(204).end();
+    const src = srcOf({ query: q, get: (h) => (h === 'referer' ? ref : h === 'host' ? req.get('host') : '') }); const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const camp = String(q.utm_campaign || '').slice(0, 60).replace(/[^\w .-]/g, '');
+    const set = []; if (!ck.fs_src) set.push(`fs_src=${encodeURIComponent(JSON.stringify({ s: src, c: camp, at: day }))}; Path=/; Max-Age=${90 * 86400}; SameSite=Lax`);
+    if (src !== 'direct') set.push(`fs_lsrc=${encodeURIComponent(JSON.stringify({ s: src, c: camp, at: day }))}; Path=/; Max-Age=${30 * 86400}; SameSite=Lax`);
+    if (set.length) res.append('Set-Cookie', set);
+  } catch (e) { /* attribution never blocks */ }
+  res.status(204).end();
+});
 app.post('/api/welcome', limit(5, 10 * 60 * 1000, 'welcome'), async (req, res) => {
   try { const b = req.body || {}; const out = await require('./maillist').subscribe(req, b, 'popup');
     // not for the hidden bot field (subscribe ignored that request)
@@ -595,7 +612,7 @@ function blockedPage(req) { const hd = fs.readFileSync(path.join(__dirname, 'mfa
   return hd.slice(0, hd.indexOf('<body>')).replace(/<title>[^<]*<\/title>/, '<title>Network Not Allowed · FundedSky</title>') + `<body><main class="card"><h1>This Network Is Not Allowed</h1><p>The back office only opens from your company network or VPN. You are connecting from <b>${ip || 'an unknown address'}</b>.</p><p>Connect to the office network or VPN and refresh, or ask an admin to add this address in Team, Security, Allowed Networks.</p><p class="foot"><a href="/logout?next=/login">Log Out</a></p></main></body></html>`; }
 // Files whose address changes when they change (?v=build, or named by their content under /lp2) are kept by browsers for a year
 app.use('/static', express.static(path.join(DIST, 'static'), { maxAge: '1h', setHeaders: (res, fp) => { const q = (res.req && res.req.query) || {}; if (q.v || /[\\/]lp2[\\/][0-9a-f]{32}\.\w+$/.test(fp)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
-// Visitor counting for Analytics: one count per browser per day on public pages, with the traffic source (first touch kept in fs_src).
+// Visitor counting for Analytics: one count per browser per day on public pages, with the traffic source (first touch kept in fs_src, only after the visitor accepted analytics).
 const VPAGES = new Set(['/', '/checkout', '/checkout/payment', '/signup', '/login', '/terms', '/privacy', '/refund-policy', '/rules', '/status', '/blog']);
 function srcOf(req) {
   const q = req.query || {}; const ref = String(req.get('referer') || ''); let host = ''; try { host = ref ? new URL(ref).hostname.replace(/^www\./, '') : ''; } catch (e) { /* bad referer */ }
@@ -610,10 +627,17 @@ app.use((req, res, next) => {
   if (!/bot|crawl|spider|preview|headless/i.test(req.get('user-agent') || '')) db.q('INSERT INTO pageviews(day,path,n) VALUES((now() AT TIME ZONE \'America/New_York\')::date,$1,1) ON CONFLICT (day,path) DO UPDATE SET n=pageviews.n+1', [req.path]).catch(() => {});
   try {
     const ck = auth.parseCookies(req.headers.cookie); const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const src = srcOf(req); const camp = String(req.query.utm_campaign || '').slice(0, 60).replace(/[^\w .-]/g, '');
-    const set = []; if (!ck.fs_src) set.push(`fs_src=${encodeURIComponent(JSON.stringify({ s: src, c: camp, at: day }))}; Path=/; Max-Age=${90 * 86400}; SameSite=Lax`);
-    if (src !== 'direct') set.push(`fs_lsrc=${encodeURIComponent(JSON.stringify({ s: src, c: camp, at: day }))}; Path=/; Max-Age=${30 * 86400}; SameSite=Lax`);
-    if (ck.fs_vd !== day && !/bot|crawl|spider|preview|headless/i.test(req.get('user-agent') || '')) {
-      set.push(`fs_vd=${day}; Path=/; Max-Age=${2 * 86400}; SameSite=Lax`);
+    // Attribution cookies are optional: set only after the visitor accepted analytics (fs_consent=a1) and sends no Global Privacy Control.
+    // A visit is counted once per entry for everyone: not when the referer is our own site or one of its subdomains, and with consent
+    // not again the same day (fs_vd). Without consent nothing is stored.
+    const ok = ck.fs_consent === 'a1' && String(req.get('sec-gpc') || '').trim() !== '1'; const bot = /bot|crawl|spider|preview|headless/i.test(req.get('user-agent') || '');
+    let rh = ''; try { const rf = String(req.get('referer') || ''); rh = rf ? new URL(rf).hostname.toLowerCase() : ''; } catch (e) { /* bad referer */ }
+    const bd = require('./hosts').BASE(); const internal = !!rh && !!bd && (rh === bd || rh.endsWith('.' + bd));
+    const set = []; if (ok && !internal && !ck.fs_src) set.push(`fs_src=${encodeURIComponent(JSON.stringify({ s: src, c: camp, at: day }))}; Path=/; Max-Age=${90 * 86400}; SameSite=Lax`);
+    if (ok && src !== 'direct') set.push(`fs_lsrc=${encodeURIComponent(JSON.stringify({ s: src, c: camp, at: day }))}; Path=/; Max-Age=${30 * 86400}; SameSite=Lax`);
+    const entry = !internal && (!ok || ck.fs_vd !== day);
+    if (ok && !bot && ck.fs_vd !== day) set.push(`fs_vd=${day}; Path=/; Max-Age=${2 * 86400}; SameSite=Lax`);
+    if (entry && !bot) {
       const dev = /mobile|iphone|android/i.test(req.get('user-agent') || '') ? 'phone' : 'desktop'; const country = String(req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || req.get('x-country-code') || '').slice(0, 2).toUpperCase();
       db.q('INSERT INTO visits(day,src,camp,country,dev,n) VALUES($1,$2,$3,$4,$5,1) ON CONFLICT (day,src,camp,country,dev) DO UPDATE SET n=visits.n+1', [day, src, camp, country, dev]).catch(() => {});
     }
