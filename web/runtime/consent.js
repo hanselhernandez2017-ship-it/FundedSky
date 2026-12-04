@@ -43,7 +43,10 @@
     if (!el) return; el.remove(); el = null; clearInterval(tick); document.removeEventListener('keydown', esc); try { document.documentElement.style.removeProperty('--fsck-h'); } catch (e) { /* old browser */ }
     if (refocus && last && last.focus) { try { last.focus(); } catch (e) { /* gone */ } }
   }
-  function choose(v) { write(v); close(true); try { window.dispatchEvent(new CustomEvent('fs-consent', { detail: v })); } catch (e) { /* old browser */ } fire(); }
+  /* landing referrer and query of this tab, kept in sessionStorage (tab-only, no cookie) so a later Accept can still credit the first touch */
+  function land() { var o = { ref: document.referrer || '', qs: location.search || '' }; try { var k = 'fs_land', v = sessionStorage.getItem(k); if (v) return JSON.parse(v); sessionStorage.setItem(k, JSON.stringify(o)); } catch (e) { /* storage off */ } return o; }
+  try { land(); } catch (e) { /* ignore */ }
+  function choose(v) { var first = v === 'a1' && read() !== 'a1' && !gpc(); write(v); if (first) { try { fetch('/api/attr', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(land()) }).catch(function () { /* offline */ }); } catch (e) { /* old browser */ } } close(true); try { window.dispatchEvent(new CustomEvent('fs-consent', { detail: v })); } catch (e) { /* old browser */ } fire(); }
   /* phone: drag the card away to close it (the choice stays open and is asked again on the next page) */
   function swipe(card, dir) {
     var g = null, calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
