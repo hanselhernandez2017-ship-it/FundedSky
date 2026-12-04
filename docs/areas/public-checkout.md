@@ -6,6 +6,7 @@
 | What | Where |
 |---|---|
 | Home page (one big template) | `web/landing2/HeroT.dc.html`, built by `scripts/build-landing2.js`, served by `server/landing.js` |
+| Home community section (design R3, between Blog and FAQ): Discord invite and X, Instagram, Facebook tiles | `section.cm3` in `web/landing2/HeroT.dc.html`, data `window.__LP.community` from `server/community.js` |
 | Welcome email popup (10% offer) | `web/runtime/welcome.js` (canvas boards embed a copy: see canvas brief) |
 | Share sheet, pack art, size badges | `web/runtime/share.js`, `packart.js`, `sizeart.js` |
 | Page Not Found (404) | `scripts/build-404.js` builds `web/dist/404.html` from the home page's CSS, header and footer (`web/landing2/HeroT.dc.html`) plus `web/landing2/notfound.css` |

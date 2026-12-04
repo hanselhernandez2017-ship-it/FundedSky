@@ -82,13 +82,14 @@ On the **Bot** page, leave **Public Bot** off. Turn on the two privileged intent
 Use this address, with your Application ID in place of `APP_ID`:
 
 ```
-https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=17953231850496
+https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=17953231850497
 ```
 
-`17953231850496` is these permissions, and nothing else:
+`17953231850497` is these permissions, and nothing else:
 
 | Permission | Why |
 |---|---|
+| Create Invite | The website's permanent Join the Discord invite, made once in the Welcome channel (server/community.js) |
 | View Channels | See the channels it posts in |
 | Send Messages | Posts and panels |
 | Embed Links | The posts are embeds |

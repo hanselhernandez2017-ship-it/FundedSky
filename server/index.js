@@ -219,6 +219,8 @@ async function publicCatalog() { const c = await core.catalog(); const RR = requ
 app.get('/api/catalog', h(() => publicCatalog()));
 // The home page's data (also put into the page itself when it is served): catalog, live promo, packs, affiliate tiers, switches
 app.get('/api/landing', h(() => require('./landing').data(publicCatalog)));
+// The home page's community section: { invite, socials } (server/community.js, cached 10 minutes; also put into the home page itself)
+app.get('/api/community', h(async (req, res) => { const d = await require('./community').data(); res.set('Cache-Control', 'public, max-age=600'); return d; }));
 // The live offer for the bar at the top of the checkout (the same promo the home page and the dashboard show)
 app.get('/api/promo', h(async () => ({ promo: require('./landing').livePromo(await core.catalog()) })));
 // Live chat: Intercom when it is on (its Messenger loads only when the visitor clicks Chat With Us), otherwise Crisp
