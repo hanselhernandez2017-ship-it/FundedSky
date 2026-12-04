@@ -146,6 +146,38 @@ function splitText(r) {
   return (r.split || 90) + '%';
 }
 
+// Keep 100% (Instant add-on, catalog id 'split100', owner Dec 2026): the trader keeps 100% of the profit on the first 3 payouts,
+// then the plan's own split. Bought once, at checkout; it goes into the account's rule snapshot (createAccount -> keep100Snap) as
+// splitFirst / splitFirstCount on the funded rules, the same fields Prime's "100% of the first payout" uses, so every place that
+// reads the split (rulesFor) follows it, and accounts sold before (or without it) never change. The count is paid payouts only
+// (payout_count goes up on Mark Sent / Rise; a denied, cancelled or failed payout does not count). The split and count are fixed
+// here, not in the catalog: Back Office › Catalog edits the add-on's name, description and price only.
+const KEEP100 = { id: 'split100', splitFirst: 100, splitFirstCount: 3 };
+// Only on plans that are funded from day one (Instant). An evaluation's snapshot is copied to the funded account it opens, so the
+// add-on is never put on one (core.priceCart takes it out of the cart, the Catalog publish refuses it).
+const keep100Ok = (plan) => !!plan && (plan.id === 'instant' || plan.kind === 'funded');
+// The snapshot with Keep 100% on its funded rules (a copy: the catalog's own rule set is never changed). A plan whose own first-payout
+// split is already higher or longer keeps it: the add-on only ever raises the split, never lowers it, and never shortens the run.
+function keep100Snap(snap) {
+  const s = JSON.parse(JSON.stringify(snap || {})); s.o = s.o && typeof s.o === 'object' ? s.o : {};
+  const f = s.o.funded = Object.assign({}, s.o.funded || {}); const own = f.splitFirst != null && f.splitFirstCount != null;
+  f.splitFirst = Math.max(KEEP100.splitFirst, own ? Number(f.splitFirst) || 0 : 0); f.splitFirstCount = Math.max(KEEP100.splitFirstCount, own ? Number(f.splitFirstCount) || 0 : 0);
+  s.keep100 = { splitFirst: KEEP100.splitFirst, splitFirstCount: KEEP100.splitFirstCount, at: new Date().toISOString() };
+  return s;
+}
+// Keep 100% on an account: { of, used, left, then } from its own rules (r = rulesFor(cat, a)), or null without the add-on.
+// then: the split after the run (the plan's split, with any permanent card perk; never below what rulesFor pays then).
+function keep100Of(a, r) {
+  if (!a || !(a.addons || []).includes(KEEP100.id) || !r || r.kind !== 'funded') return null;
+  const of = Number(r.splitFirstCount) || KEEP100.splitFirstCount; const used = Math.min(of, Number(a.payout_count) || 0);
+  // the split after the run: the plan's own (splitLater), raised by a permanent card perk as perked() raises it (not splitOnce: next payout only)
+  const P = a.perks && typeof a.perks === 'object' ? a.perks : {}; let then = Number(r.splitLater != null ? r.splitLater : r.split) || 0;
+  if (P.splitTo) then = Math.max(then, Number(P.splitTo)); else if (P.splitAdd) then = Math.min(100, then + Number(P.splitAdd));
+  return { of, used, left: of - used, then };
+}
+// "Keep 100%: 2 of 3 payouts left" / "Keep 100%: all 3 used, 90% from now on"
+function keep100Text(k) { return !k ? '' : k.left > 0 ? `Keep 100%: ${k.left} of ${k.of} payouts left` : `Keep 100%: all ${k.of} used, ${k.then}% from now on`; }
+
 // Fresh account values for a new evaluation / funded / instant account
 function initialState(cat, { plan, size, kind, rs, ovr }) {
   const r = rulesFor(cat, { plan, size, kind, payout_count: 0, rs, ovr });
@@ -316,4 +348,4 @@ function payoutStop(a, cb) {
   if (a.sim && a.sim.paused) return 'Payouts on this account are paused. Contact support';
   return ''; }
 
-module.exports = { TRADING_PHASES, fundedOf, splitText, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, cycleBest, payoutQuote };
+module.exports = { TRADING_PHASES, fundedOf, splitText, KEEP100, keep100Ok, keep100Snap, keep100Of, keep100Text, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, cycleBest, payoutQuote };

@@ -410,14 +410,16 @@ class Component extends DCLogic {
     const lines = pr ? pr.lines.map((l) => ({ label: l.label, note: l.note || '', amount: l.free ? 'Free' : l.amount < 0 ? '−' + M(-l.amount) : M(l.amount), color: l.free ? '#7CC4FF' : l.amount < 0 ? '#5FD39B' : l.kind === 'addon' ? '#9C9693' : '#D4CFCD' })) : [];
     const isI = pc.kind === 'funded';
     const r = ((cat.rules || {})[pc.id] || {})[cur.size] || (isI ? Object.assign({ target: cat.instantRules[cur.size].goal }, cat.instantRules[cur.size]) : cat.evalRules[cur.size]);
+    const keepOn = isI && !!cur.addons.split100 && pc.addons.includes('split100');
     const rules = { targetLabel: isI ? 'Profit Goal' : 'Profit Target', target: M(r.target), maxLossLabel: 'Max Loss', maxLoss: M(r.maxLoss), dllLabel: 'Daily Loss', dll: r.dllOff || !r.dll ? 'None' : M(r.dll), contracts: r.contracts,
-      split: (() => { const t = r.splitText || (isI ? cat.instantCommon.splitFirst + '%, then ' + cat.instantCommon.splitLater + '%' : cat.fundedCommon.split + '%'); const m = /^(\d+)% for the first (\d+), then (\d+)%$/.exec(t); return m ? m[1] + '%, then ' + m[3] + '%' : t; })() };
+      // Keep 100% picked (Instant add-on, server rules.KEEP100): 100% on the first 3 payouts, then the plan's split
+      split: keepOn ? '100%, then ' + (r.split || cat.fundedCommon.split) + '%' : (() => { const t = r.splitText || (isI ? cat.instantCommon.splitFirst + '%, then ' + cat.instantCommon.splitLater + '%' : cat.fundedCommon.split + '%'); const m = /^(\d+)% for the first (\d+), then (\d+)%$/.exec(t); return m ? m[1] + '%, then ' + m[3] + '%' : t; })() };
     const rulesMore = [
       ['Drawdown', { intraday: 'Trailing, Intraday', static: 'Static' }[r.ddType] || 'Trailing, End of Day'],
       isI ? ['Funded', 'From Day One'] : null,
       isI ? ['First Payout', 'After Profit Goal'] : ['Min Trading Days', r.minDays ? String(r.minDays) : 'None'],
       'consistency' in r || 'consOff' in r ? ['Consistency', r.consOff || r.consistency == null ? 'None' : r.consistency + '%'] : null,
-      r.splitText && /for the first/.test(r.splitText) ? ['Split Detail', r.splitText.replace(/^(\d+%) for the first (\d+), then (\d+%)$/, (x, a, n, b) => (n === '1' ? 'First Payout ' + a : 'First ' + n + ' Payouts ' + a) + ', Then ' + b)] : null,
+      keepOn ? ['Split Detail', 'First 3 Payouts 100%, Then ' + (r.split || cat.fundedCommon.split) + '%'] : r.splitText && /for the first/.test(r.splitText) ? ['Split Detail', r.splitText.replace(/^(\d+%) for the first (\d+), then (\d+%)$/, (x, a, n, b) => (n === '1' ? 'First Payout ' + a : 'First ' + n + ' Payouts ' + a) + ', Then ' + b)] : null,
       // the funded account's own rules (an evaluation's differ from the funded account it leads to)
       !isI && r.funded ? ['Funded Consistency', r.funded.consistency ? r.funded.consistency + '%' : 'None'] : null,
       r.funded && r.funded.capFirst ? ['Payout Cap', r.funded.capFirst === r.funded.capLater ? M(r.funded.capFirst) : M(r.funded.capFirst) + ', Then ' + M(r.funded.capLater)] : null,

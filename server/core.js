@@ -1,6 +1,8 @@
 // Core services: catalog, pricing, orders, accounts, payouts, notifications, points.
 const db = require('./db');
 const R = require('./rules');
+// Keep 100% (Instant add-on): bound here because priceCart has its own local R (the priced run)
+const { KEEP100, keep100Ok } = R;
 const { round2, bad, money, money2, tradeDate, bizDate, HttpError } = require('./util');
 
 let CAT = null, CAT_AT = 0;
@@ -72,7 +74,8 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     const qty = Math.max(1, Math.min(5, parseInt(it.qty, 10) || 1));
     if (it.platform && !p.platforms.includes(it.platform)) bad(`${it.platform} is not offered on the ${p.name}.`);
     const platform = it.platform || p.defPlatform || p.platforms[0];
-    const addons = (it.addons || []).filter((x) => p.addons.includes(x) && cat.addons[x]);
+    // Keep 100% is for Instant only (rules.keep100Ok), even if the Catalog offers it on another plan
+    const addons = (it.addons || []).filter((x) => p.addons.includes(x) && cat.addons[x] && (x !== KEEP100.id || keep100Ok(p)));
     (it.addons || []).filter((x) => !addons.includes(x)).forEach((x) => notes.push(`${(cat.addons[x] || {}).name || 'An add-on'} is not offered on the ${p.name}, so it was taken out of your cart.`));
     const unit = priceOf(s); count += qty;
     comps.push({ li, type: 'base', plan: p.id, size: s.size, label: `${kLabel(s.size)} ${p.short} · ${p.kind === 'funded' ? 'Funded Account' : 'Evaluation'}${qty > 1 ? ' × ' + qty : ''}`, amt: unit * qty, rem: unit * qty, floor: Number(s.floor || 0) * qty });
@@ -237,14 +240,19 @@ function simTraits(kind) {
 }
 async function createAccount(c, { userId, orderId, plan, size, platform, addons, kind, parentId, rs, fees }) {
   const cat = await catalog(); const fee = fees || feesNow(cat, plan, size);
-  const snap = rs || R.snapshot(cat, plan, size);
+  let snap = rs || R.snapshot(cat, plan, size);
   const k = kind || (plan === 'instant' ? 'funded' : 'evaluation');
+  // Keep 100% (Instant add-on): 100% split on the first 3 payouts, written into this account's rule snapshot (rules.keep100Snap).
+  // Only a new account bought with it gets it; the add-on stays on the account's add-on list for the dashboard and Back Office.
+  if ((addons || []).includes(R.KEEP100.id)) { if (k === 'funded' && R.keep100Ok(planDef(cat, plan) || { id: plan })) snap = R.keep100Snap(snap); else addons = addons.filter((x) => x !== R.KEEP100.id); }
   const id = await newAccountId(c, size);
   const st = R.initialState(cat, { plan, size, kind: k, rs: snap });
   const freeResets = (addons || []).includes('reset') ? 1 : 0;
   await c.q(`INSERT INTO accounts(id,user_id,order_id,parent_id,plan,size,platform,kind,phase,start_bal,balance,peak_eod,floor,cycle_profit_start,addons,free_resets,today_date,sim,funded_at,rs,fees)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
   [id, userId, orderId || null, parentId || null, plan, size, platform || 'Tradovate', k, st.start_bal, st.balance, st.peak_eod, st.floor, st.cycle_profit_start, JSON.stringify(addons || []), freeResets, tradeDate(), simTraits(k), k === 'funded' ? new Date() : null, snap, fee ? JSON.stringify(fee) : null]);
+  // the account's History shows the split it was sold with (Keep 100%)
+  if (snap.keep100) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [null, 'account.keep100', id, { order: orderId || null, splitFirst: snap.o.funded.splitFirst, splitFirstCount: snap.o.funded.splitFirstCount, then: R.rulesFor(cat, { plan, size, kind: k, payout_count: 1e6, rs: snap }).split }]);
   // Discord role sync (server/discord.js) a few seconds after this commits (a new evaluation or funded account)
   require('./discord').syncSoon(userId);
   return id;
