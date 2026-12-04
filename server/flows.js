@@ -247,7 +247,7 @@ async function riseFindUser(cl, team, email) {
 async function riseSend(actorId, code, batchId) {
   const c = await I.cfg('rise'); if (!c || !c.privateKey) bad('Rise is not connected. Add the keys in Settings, Integrations.');
   const p = await db.one('SELECT p.*, u.email FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.code=$1', [clean(code, 30)]);
-  if (!p) bad('Payout not found', 404); await core.canSend(p.code);
+  if (!p) bad('Payout not found', 404); await core.canSend(p.code, actorId);
   const cl = await I.rise(c);
   // Paid to the Rise email saved with the payout method; older Rise methods have none and use the trader's sign-in email
   const saved = p.dest ? I.dec(p.dest) : ''; const riseTo = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(saved) ? saved : p.email;

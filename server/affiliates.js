@@ -148,8 +148,13 @@ async function checkRefundRate(uid, core) {
   return true;
 }
 // ---- Staff save the affiliates list: the server checks codes and keeps the fields it owns ----
-async function saveList(next, core) {
-  if (!Array.isArray(next)) bad('Bad list'); const prev = ((await kv('list.affiliates')) || []).filter((x) => x && x.user); const now = new Date().toISOString(); const out = []; const fresh = []; const declined = [];
+// Staff never change their own affiliate record (add themselves, or their own status, tier, rate or code): another person does, as with
+// payouts (core.selfCheck). actorId is the staff member saving the whole list (Back Office); a trader's own application passes none.
+const SELF_AFF = "You can't change your own affiliate record.";
+const affKey = (x) => (x ? JSON.stringify([x.status === 'declined' || x.status === 'paused' ? x.status : 'active', String(x.tier || ''), x.rate == null || x.rate === '' ? '' : Number(x.rate), up(x.code)]) : '');
+function selfAff(actorId, prev, next) { if (!actorId) return; const me = (L) => L.find((y) => y && Number(y.user) === Number(actorId)); if (affKey(me(prev)) !== affKey(me(next))) bad(SELF_AFF, 403); }
+async function saveList(next, core, actorId) {
+  if (!Array.isArray(next)) bad('Bad list'); const prev = ((await kv('list.affiliates')) || []).filter((x) => x && x.user); selfAff(actorId, prev, next); const now = new Date().toISOString(); const out = []; const fresh = []; const declined = [];
   for (const raw of next) { if (!raw || !raw.user) continue; const uid = Number(raw.user); if (out.some((y) => y.user === uid)) bad('The same trader is on the list twice.'); const old = prev.find((y) => y.user === uid);
     if (raw.status === 'declined') { const d = { user: uid, status: 'declined', at: (old && old.status === 'declined' && old.at) || now, reason: clean(raw.reason, 300) }; if (old && old.status !== 'declined') bad('This trader is already an affiliate. Pause them instead.'); if (!old && raw.at && Date.now() - new Date(raw.at) > 600000) continue; if (!old) declined.push(d); out.push(d); continue; }
     const was = old && old.status !== 'declined' ? old : null;
@@ -229,6 +234,8 @@ async function payAll(actor, core, dry) {
   const L = await list(); const st = await settings(); const T = await tiers(); const os = await orders(null, L); const pays = ((await kv('store.affiliate.payments')) || []).slice();
   const taxOn = await require('./integrations').on('track1099'); const paid = []; const skipped = []; const now = new Date().toISOString(); const min = Number(st.minPayout) || 0;
   for (const x of L) { const f = figures(x, await tierOf(x, T, os), os, st, pays); if (!(f.owed > 0)) continue; const code = up(x.code);
+    // staff who are also affiliates never pay their own commission: another person in Finance runs it (core.selfCheck)
+    if (actor && Number(actor.id) === Number(x.user)) { skipped.push({ user: x.user, code, amount: f.owed, why: core.SELF_PAY }); continue; }
     const u = await db.one('SELECT tax_status, status FROM users WHERE id=$1', [x.user]);
     // a banned, suspended or deleted account is never paid by the run: Finance looks at it on its own (listed as skipped, with the reason)
     if (u && ['banned', 'suspended', 'deleted'].includes(u.status)) { skipped.push({ user: x.user, code, amount: f.owed, why: `Account ${u.status}` }); continue; }
@@ -245,4 +252,4 @@ async function payAll(actor, core, dry) {
   if (!dry) await core.audit(actor && actor.id, 'affiliate.payall', new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), { paid: paid.length, total: r2(paid.reduce((s, p) => s + p.amount, 0)), skipped: skipped.slice(0, 200).map((k) => ({ user: k.user, code: k.code, amount: k.amount, why: k.why })) });
   return { paid, skipped, total: r2(paid.reduce((s, p) => s + p.amount, 0)) };
 }
-module.exports = { tiers, settings, list, byUser, any, byCode, tierOf, summary, board, orders, up, codeTaken, freeCode, seenDevice, selfSignals, onPaid, onRefund, checkRefundRate, saveList, apply, payAll, REAPPLY_DAYS };
+module.exports = { tiers, settings, list, byUser, any, byCode, tierOf, summary, board, orders, up, codeTaken, freeCode, seenDevice, selfSignals, onPaid, onRefund, checkRefundRate, saveList, SELF_AFF, apply, payAll, REAPPLY_DAYS };

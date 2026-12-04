@@ -99,7 +99,7 @@ async function actReset() {
 
 // opts.dryRun: run the detectors over the last opts.days days (default 7) and return what they would raise, without storing,
 // acting on or announcing anything (no actReset, no holds or pauses, no Slack, no daily summary).
-// opts.only + opts.th: try one detector with other thresholds.
+// opts.only + opts.th: try one detector with other thresholds. opts.key: also say whether that alert key would be raised (hit).
 async function scan(opts) {
   opts = opts || {};
   if (!opts.dryRun) await actReset();
@@ -110,7 +110,7 @@ async function scan(opts) {
   const since = new Date(Date.now() - (opts.dryRun ? Math.max(1, Math.min(90, Number(opts.days) || 7)) : 7) * 864e5);
   const [trades, accts, users, sess, methods, payouts, orders, content, heldRows] = await Promise.all([
     db.all('SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min, a.user_id, a.size, a.plan, a.kind FROM trades t JOIN accounts a ON a.id=t.account_id WHERE t.ts > $1 ORDER BY t.ts', [since]),
-    db.all('SELECT id, user_id, plan, size, kind, phase, start_bal::float start_bal, balance::float balance, funded_at, created_at, payout_count, rs, ovr, perks, addons, cycle_best::float cycle_best, cycle_profit_start::float cycle_profit_start, last_payout_at FROM accounts'),
+    db.all('SELECT id, user_id, plan, size, kind, phase, start_bal::float start_bal, balance::float balance, funded_at, created_at, payout_count, rs, ovr, perks, addons, cycle_best::float cycle_best, cycle_profit_start::float cycle_profit_start, last_payout_at, today_pnl::float today_pnl, today_date FROM accounts'),
     db.all("SELECT id, first, last, email, country, kyc, role, settings FROM users WHERE role='trader'"),
     db.all("SELECT s.user_id, s.ip, s.ua, s.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role='trader'"),
     db.all('SELECT user_id, label, dest_hash FROM payout_methods'),
@@ -172,10 +172,12 @@ async function scan(opts) {
   // cycle's profit (money held for open payouts counted back in), over the plan's limit and the detector's own share
   { const days = await db.all("SELECT d.account_id, d.day, d.pnl::float pnl FROM days d JOIN accounts a ON a.id=d.account_id WHERE a.kind='funded' AND a.phase IN ('active','review') AND d.day > COALESCE((a.last_payout_at AT TIME ZONE 'America/New_York')::date, '1900-01-01'::date) ORDER BY d.day");
     const by = {}; days.forEach((d) => { (by[d.account_id] = by[d.account_id] || []).push(d); });
+    // the day still open counts as a day of the cycle, and in the best day (rules.cycleBest), as the payout quote counts it
+    accts.forEach((a) => { if (a.kind === 'funded' && ['active', 'review'].includes(a.phase) && Number(a.today_pnl) > 0) (by[a.id] = by[a.id] || []).push({ account_id: a.id, day: String(a.today_date || '').slice(0, 10) + ' (open)', pnl: Number(a.today_pnl) }); });
     Object.entries(by).forEach(([id, ds]) => { const a = A[id]; if (!a) return; const r = rules(a); if (r.kind !== 'funded' || r.consOff || !(r.consistency > 0 && r.consistency < 100) || (a.addons || []).includes('daily')) return;
-      const cp = a.balance + (HELD[id] || 0) - (a.cycle_profit_start || a.start_bal); const best = a.cycle_best || 0; if (!(cp > 0 && best > 0)) return;
+      const cp = a.balance + (HELD[id] || 0) - (a.cycle_profit_start || a.start_bal); const best = require('./rules').cycleBest(a); if (!(cp > 0 && best > 0)) return;
       const pos = ds.filter((d) => d.pnl > 0); const sh = best / cp * 100; const lim = Math.max(r.consistency, Number(cfg.consistency.th[0]) || 0);
-      if (sh > lim && pos.length >= 2) add('consistency:' + id, 'consistency', [id], [a.user_id], `Best day is ${Math.round(sh)}% of this payout cycle's profit on a funded account. The plan allows ${r.consistency}%.`, { h: ['Day', 'Profit', 'Share of Cycle'], rows: pos.sort((x, y) => y.pnl - x.pnl).slice(0, 5).map((d) => [String(d.day).slice(0, 10), money(d.pnl), Math.round(d.pnl / cp * 100) + '%']) }, 'The consistency rule keeps payouts back until other days catch up. Check what made the big day.'); }); }
+      if (sh > lim && pos.length >= 2) add('consistency:' + id, 'consistency', [id], [a.user_id], `Best day is ${Math.round(sh)}% of this payout cycle's profit on a funded account. The plan allows ${r.consistency}%.`, { h: ['Day', 'Profit', 'Share of Cycle'], rows: pos.sort((x, y) => y.pnl - x.pnl).slice(0, 5).map((d) => [/open/.test(String(d.day)) ? String(d.day) : String(d.day).slice(0, 10), money(d.pnl), Math.round(d.pnl / cp * 100) + '%']) }, 'The consistency rule keeps payouts back until other days catch up. Check what made the big day.'); }); }
   // country mismatch
   users.forEach((u) => { if (u.kyc && u.kyc.country && u.country && u.kyc.country !== u.country) add('vpn:' + u.id, 'vpn', accts.filter((a) => a.user_id === u.id && ['active', 'passed', 'review'].includes(a.phase)).map((a) => a.id), [u.id], `Signed up from ${u.country}, identity document from ${u.kyc.country}.`, { h: ['Signal', 'Country'], rows: [['Sign-up', u.country], ['Identity document', u.kyc.country]] }, 'Ask where they live and trade from.'); });
   // one person over the account limit
@@ -192,7 +194,7 @@ async function scan(opts) {
     rows.forEach((o) => { if (o.pr) add('review:pay:' + o.code, 'review', [], [o.user_id], `Order ${o.code} was paid but held: ${o.pr.why}`, { h: ['Order', 'Processor', 'Charged'], rows: [[o.code, String(o.pr.provider || ''), o.pr.charged ? `${(Number(o.pr.charged.amount) / 100).toFixed(2)} ${String(o.pr.charged.currency || '').toUpperCase()}` : 'Unknown']] }, `Approve it as it is (POST /api/admin/orders/${o.code}/review {"action":"approve"}) or refund it ({"action":"refund"}).`, o.pr.at);
       if (o.rf && (o.rf.items || []).length) add('review:refund:' + o.code, 'review', o.rf.accounts || [], [o.user_id], `Order ${o.code} was ${o.rf.chargeback ? 'charged back' : 'refunded'} after cards from its free packs were used. ${o.rf.items.length} ${o.rf.items.length === 1 ? 'thing' : 'things'} could not be taken back automatically.`, { h: ['Card', 'Used On', 'What Happened'], rows: o.rf.items.slice(0, 12).map((x) => [String(x.card || ''), String(x.on || ''), String(x.what || '')]) }, 'Check what the trader kept and close or adjust it by hand if needed.', o.at); }); }
 
-  if (opts.dryRun) { const mine = opts.only ? out.filter((x) => x.type === opts.only) : out; return { dryRun: true, days: Math.round((Date.now() - since) / 864e5), alerts: mine.length, keys: mine.slice(0, 20).map((x) => x.key) }; }
+  if (opts.dryRun) { const mine = opts.only ? out.filter((x) => x.type === opts.only) : out; return { dryRun: true, days: Math.round((Date.now() - since) / 864e5), alerts: mine.length, keys: mine.slice(0, 20).map((x) => x.key), ...(opts.key ? { hit: mine.some((x) => x.key === String(opts.key)) } : {}) }; }
   // Only one scan merges, acts and stores at a time (the automation and Scan Now can overlap). The second waits here for the first
   // to finish, then reads the alerts the first stored, so an alert the first raised is not new again and is never acted on twice.
   // The lock is a transaction advisory lock held on its own connection while the work below runs on the pool as before.
