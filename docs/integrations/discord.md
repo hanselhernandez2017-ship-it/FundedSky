@@ -1,23 +1,38 @@
-# Discord Bot: Owner Guide
+# Sky Bot: Owner Guide
 
-The FundedSky bot works in your Discord server. It posts news and results, gives traders their roles, runs the ticket and
+Sky Bot works in your Discord server. It posts news and results, gives traders their roles, runs the ticket and
 rules buttons, sends traders alerts, and helps you spot scam accounts. It uses Discord's HTTP API only (no always-on connection).
 Code: `server/discord.js`. Settings: Back Office › Settings › Integrations › Discord.
 
 You enter every key yourself in the back office. Nobody else needs to see them.
 
+## Sky Bot Look
+
+- **Name:** Sky Bot. The Intercom AI agent is also called Sky Bot.
+- **Avatar:** the crystal-horizon orb.
+- **Profile banner:** Orb Rising.
+- **Server icon:** the crystal FS.
+- **FundedSky account profile banner:** needs Discord Nitro. The file is in the Discord kit at `profile-banners/fundedsky-B@2x.png`.
+
+## Still To Do (Owner)
+
+- Paste the **OAuth Client Secret** into Settings › Integrations › Discord › Keys. Link Discord needs it.
+- Connect a **price feed** for the market brief (see Market Brief below).
+- Get **Nitro** to set the FundedSky account profile banner.
+- Add the social **Connections** on the FundedSky account.
+
 ## Launch Checklist
 
 Work through these in order. Each step links to the section that explains it.
 
-1. **Re-invite the bot** with the new permissions (see [Invite the Bot](#invite-the-bot)). This adds Read Message History,
-   Manage Threads and Create Events. You can also add them to the bot's role by hand.
+1. **Re-invite Sky Bot** with the new permissions (see [Invite Sky Bot](#invite-sky-bot)). This adds Read Message History,
+   Manage Threads and Create Events. You can also add them to Sky Bot's role by hand.
 2. **Turn on the two privileged intents** in the Developer Portal › Bot › Privileged Gateway Intents:
    - **Server Members**. Scam protection needs it to list members. Without it, the Mod Log gets one note a day:
      "Scam Protection Cannot Read Members".
    - **Message Content**. Ticket transcripts need it. Without it, transcripts keep only file names and times, and the Mod Log
      gets one reminder a day.
-3. **Order the roles.** The bot's role must sit above every auto role: Member, Evaluation, Funded Trader, size roles,
+3. **Order the roles.** Sky Bot's role must sit above every auto role: Member, Evaluation, Funded Trader, size roles,
    Paid Out, Paid 5×, Paid 10×, Champion, Veteran and Live Ping. Then press **Test** in Settings › Integrations › Discord.
    It reports any problem.
 4. **Make roles mentionable:** Moderator (for ticket pings) and Live Ping.
@@ -62,7 +77,7 @@ fails.
 
 On the **Bot** page, leave **Public Bot** off. Turn on the two privileged intents from the Launch Checklist (step 2).
 
-### Invite the Bot
+### Invite Sky Bot
 
 Use this address, with your Application ID in place of `APP_ID`:
 
@@ -85,15 +100,23 @@ https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.com
 | Manage Threads | Archives and locks a ticket when it closes |
 | Create Events | Live session events in the live channel |
 
-If the bot is already in the server, you can re-invite it with this address, or add these permissions to the bot's role by hand.
+If Sky Bot is already in the server, you can re-invite it with this address, or add these permissions to Sky Bot's role by hand.
 
 ### Roles: the Order Matters
 
-In Server Settings › Roles, drag the bot's own role (named after the app) **above every role it gives**. Discord only lets a bot
+In Server Settings › Roles, drag Sky Bot's own role (named Sky Bot) **above every role it gives**. Discord only lets Sky Bot
 give or take roles that sit below its own. **Test** in the back office tells you if the order is wrong.
 
-To let new tickets ping Moderators, open the Moderator role and turn on **Allow anyone to @mention this role**. The bot doesn't
+To let new tickets ping Moderators, open the Moderator role and turn on **Allow anyone to @mention this role**. Sky Bot doesn't
 have the Mention Everyone permission, so without this the ping doesn't notify anyone.
+
+### Server Setup Notes
+
+- **Live Ping** must be mentionable.
+- **Counter channels:** the two stats voice channels, 💸 Paid Out and 👥 Members, deny **Connect** to @everyone. Sky Bot's role
+  is allowed **View Channel**, **Manage Channel** and **Connect** on both. Without Connect, Sky Bot can't see them.
+- **Categories:** Sky Bot's role has **View** and **Send** on the Start Here and Learn categories.
+- **Rules gate:** @everyone can't see Community, Learn or Help. Member, Moderator and Sky Bot can.
 
 ### Actions (Settings › Integrations › Discord Bot card)
 
@@ -155,7 +178,7 @@ Answers are always private to the person who asked. Members are limited to 12 co
 
 ## Wins and Payouts Posts
 
-The bot posts these on its own:
+Sky Bot posts these on its own:
 
 | When | Where | What |
 |---|---|---|
@@ -169,7 +192,7 @@ The bot posts these on its own:
 
 Traders are named only if they linked Discord and turned on **Share My Wins on Discord** in Settings › Profile. Otherwise the
 post says "a FundedSky trader", and the certificate has no name and no certificate ID. Each post goes out once. Nothing that
-happened before the bot was first set up is posted, and mock or test traders are never posted.
+happened before Sky Bot was first set up is posted, and mock or test traders are never posted.
 
 Competition posts follow the same rule. The daily leaderboard and the results show an opted-in trader as their @mention, and
 everyone else as "Trader #<rank>", with no name and no country.
@@ -177,13 +200,83 @@ everyone else as "Trader #<rank>", with no name and no country.
 If no Bot Token is saved but the old **Channel Webhook URL** is, payouts still go to that channel as plain text that never names
 anyone. That's how it worked before.
 
+## Phase 3 Features
+
+Channel and schedule details are set for each feature below. All times are ET. Every post uses real data only, and mock and
+test traders are never included.
+
+### Recognition
+
+Named traders appear only if Share My Wins is on. Everyone else is left out.
+
+- **Weekly leaderboard:** Mondays at 9:00 AM ET. The top 10 by profit % for the week (Monday to Friday of the previous week).
+  One line per trader, showing % only, with no dollars. Posted in Wins and Payouts.
+- **Trader of the Month:** the 1st of the month at 10:00 AM ET. The trader with the highest monthly profit %, among those with
+  at least 1 payout or a funded account. Posted in Wins and Payouts.
+- **Milestones:** posted in Wins and Payouts, once per trader per milestone:
+  - first payout
+  - passed evaluation
+  - $10K lifetime payouts
+  - $50K lifetime payouts
+  - 1-year anniversary (first paid order)
+- **Paid Out and Members counters:** two locked voice channels, **💸 Paid Out: $X** and **👥 Members: N**. They are renamed
+  once a day, because Discord limits how often a channel can be renamed.
+- **Monthly recap:** the 1st of the month at 9:00 AM ET, in the Recap channel. It shows the month's real totals: payouts paid
+  (count and $), accounts funded, and evaluations passed. Zero lines are left out.
+
+### Trader DMs
+
+Each DM below has its own switch in trader Settings › Profile › Discord Alerts, except the welcome series.
+
+- **Welcome series:** a DM on day 1 and day 3 to members who haven't linked their FundedSky account. It stops once they link.
+  This one has no switch.
+- **Payout window open:** a DM when an account first becomes eligible to request a payout. Once per eligibility window.
+- **Inactivity warning:** a DM before an account hits its plan's inactivity rule.
+- **Evaluation ended:** a kind DM after a failed evaluation, with an education link. It has **no discount code**.
+- **Ticket follow-up:** a DM 24 hours after a ticket closes: "Did this solve it? 👍 / 👎". The answers are recorded for
+  support stats.
+
+### Community Content
+
+Posted in #general, except the daily journal.
+
+- **Daily journal thread:** weekdays at 7:00 AM ET. A "Today's Plan / Today's Review" post in the trading-journal forum
+  (#trading-journal).
+- **Weekly poll:** Mondays, using Discord's native poll, for example "What are you trading this week?".
+- **Weekly rules quiz:** Wednesdays. 3 questions built from the real plan rules. Answers are posted the next day. The
+  questions are specific to each plan.
+
+### Help Center Auto-Answer
+
+- Sky Bot reads new messages in #general and #faq every minute, using Discord's REST API (it has no always-on connection).
+- If a question matches a help article, Sky Bot replies with the article link.
+- At most one reply per member every 10 minutes. Sky Bot never replies to staff.
+
+### Market Brief
+
+- A pre-market brief and a closing recap for ES, NQ, CL and GC.
+- **Off until a price feed is connected.** Connect it in Settings › Integrations › Price Feed. Until then it posts nothing
+  and gives one Mod Log note.
+
+## Channel Picks
+
+| Feature | Channel |
+|---|---|
+| Trading Journal | #trading-journal (forum) |
+| Community | #general |
+| Paid Out Counter | 💸 Paid Out |
+| Members Counter | 👥 Members |
+| Help Center Watch | #general |
+| Help Center Watch 2 | #faq |
+| Recap | Weekly and Monthly Recap |
+
 ## Trader DM Alerts
 
 - **Types:** near drawdown and daily loss, pass, breach, payout status, and identity check (KYC).
 - **Switches:** each type has its own switch in trader Settings › Profile › Discord Alerts. All are on by default.
 - **Limits:** at most one of each alert per account a day. Payout emails that name their payout go once per payout.
 - **Wording:** a DM uses the email's own wording. Nothing is invented.
-- **Closed DMs:** if a trader's DMs are closed, the bot backs off for 7 days, and Settings shows: "We can't DM you. Allow DMs
+- **Closed DMs:** if a trader's DMs are closed, Sky Bot backs off for 7 days, and Settings shows: "We can't DM you. Allow DMs
   from server members."
 - **KYC reminder:** one DM 3 days after the trader first becomes eligible for a payout, while they are still unverified.
 - **Test traders:** mock and test traders never get DMs.
@@ -193,7 +286,7 @@ anyone. That's how it worked before.
 All times are ET, shown to members in their own local time.
 
 - **Economic calendar:** weekdays from 7:30 AM, built from Back Office › Content › News. Staff must enter the week's news there.
-  If the list is out of date, the bot posts nothing and sends one daily reminder to the Mod Log.
+  If the list is out of date, Sky Bot posts nothing and sends one daily reminder to the Mod Log.
 - **Event warnings:** before CPI, FOMC, NFP and other high-impact events, with a live countdown. All-day events get no warning.
 - **Market bells:** open at 9:30 AM, close at 4:00 PM, or at the early-close time on short days. None on holidays. A holiday or
   short-day notice goes out at 5:00 PM the business day before. All of this follows the holiday list in the calendar code.
@@ -229,7 +322,7 @@ All times are ET, shown to members in their own local time.
 
 ## Scam Protection
 
-The bot only flags. It never kicks, bans or DMs anyone.
+Sky Bot only flags. It never kicks, bans or DMs anyone.
 
 - **Scan:** every 5 minutes, up to 10,000 members per run. It needs the Server Members intent (Launch Checklist, step 2).
 - **Impersonation:** names (username, display name, nickname) that imitate FundedSky or staff, including look-alike letters.
