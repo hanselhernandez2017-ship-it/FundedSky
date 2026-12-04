@@ -12,6 +12,9 @@ const K = (s) => '$' + Number(s) / 1000 + 'K';
 // The start of the inactivity clock: the latest of the last trade, opening, funding, a reset and a reinstatement (also read by
 // dc_alerts.js for the inactivity DM, so both count the same days)
 const lastActive = (a) => new Date(Math.max(...[a.last_trade_at, a.funded_at, a.created_at, (a.steps || {}).reset, a.reset_at, a.reinstated_at].filter(Boolean).map((d) => new Date(d).getTime())));
+// Paused for an open payment dispute (payments.disputeOpened sets sim.paused and sim.pausedFor): the trader cannot trade, so the
+// inactivity clock does not run. Closing the dispute un-pauses and sets reinstated_at (admin.js), so the clock starts again from there.
+const disputePaused = (a) => !!(a.sim && a.sim.paused && a.sim.pausedFor);
 // One run at a time, across app instances too: a kv flag with the start time and the run's id. A flag older than 30 minutes is from a
 // run that crashed and is taken over. A run that finds the flag held does nothing ({ skipped: 'running' }).
 const LOCK_SQL = "INSERT INTO kv(k,v) VALUES('automations.running', jsonb_build_object('at', now(), 'by', $1::text)) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v, updated_at=now() WHERE (kv.v->>'at') IS NULL OR (kv.v->>'at')::timestamptz < now() - interval '30 minutes' RETURNING k";
@@ -44,7 +47,7 @@ async function runOnce() {
     const url = BASE() + '/app#account?acct=' + a.id; const r = R.rulesFor(cat, a); const profit = Number(a.balance) - Number(a.start_bal);
     // Inactivity rule: no trade for the set number of days closes the account (warned 3 days before).
     // The clock runs from the latest of the last trade, opening, funding, a reset and a reinstatement (a reinstated account starts afresh).
-    if (a.phase === 'active' && r.inactivity > 0) { const lastAt = lastActive(a); const idle = (Date.now() - lastAt) / 864e5;
+    if (a.phase === 'active' && r.inactivity > 0 && !disputePaused(a)) { const lastAt = lastActive(a); const idle = (Date.now() - lastAt) / 864e5;
       if (idle >= r.inactivity) { const shut = await db.one("UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2 WHERE id=$1 AND phase='active' RETURNING id", [a.id, `Inactivity: no trades for ${r.inactivity} days`]);
         // an automatic decision: logged on the account (its History tab shows "Closed for Inactivity")
         if (shut) await core.audit(null, 'rule.inactive', a.id, { reason: `Inactivity: no trades for ${r.inactivity} days`, days: r.inactivity, lastTrade: a.last_trade_at || null }); await core.notify(db, a.user_id, `${a.id} closed for inactivity`, `No trades for ${r.inactivity} days.`, 'account?acct=' + a.id); hit('inactiveClosed'); continue; }
@@ -153,4 +156,4 @@ let stopped = false;
 // The Discord bot's 1-minute clock (server/discord.js) starts and stops with these
 function start() { timers = [setTimeout(tick, 20000), setInterval(tick, 15 * 60 * 1000)]; timers.forEach((t) => t.unref()); require('./campaigns').start(); require('./discord').startClock(); }
 function stop() { stopped = true; timers.forEach((t) => clearTimeout(t)); timers = []; return Promise.all([current || Promise.resolve(), require('./campaigns').stop(), require('./discord').stopClock()]); }
-module.exports = { run, start, stop, prune, once, lastActive };
+module.exports = { run, start, stop, prune, once, lastActive, disputePaused };
