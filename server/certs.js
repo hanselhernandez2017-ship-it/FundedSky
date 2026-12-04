@@ -204,4 +204,49 @@ document.getElementById('cp-print').addEventListener('click',function(){window.p
 if(/[?&]print=1(&|$)/.test(location.search)){var go=function(){setTimeout(function(){window.print()},350)};if(document.fonts&&document.fonts.ready)document.fonts.ready.then(go,go);else addEventListener('load',go)}})();</script></body></html>`);
 }
 
-module.exports = { markShared, wasShared, host, certId, certIdOld, compCertId, certOff, LIFE, lifeCerts, nameOf, forUser, compAll, find, findOld, revoked, page, CERT };
+// ---------- PNG for Discord posts (server/discord.js) ----------
+// The page certificate is HTML and CSS, so a picture of it is drawn here as one SVG with the same colours, emblem and words, all
+// text as outlines (server/blogcover.js fonts), then turned into a PNG by resvg. Nothing outside this file and its data is drawn.
+// anon: the variant for traders who did not switch on "Share my wins on Discord": no name, no certificate ID and no verify address
+// (the ID opens the public page, which shows the name), so it says "A FundedSky trader ..." instead.
+const PW = 1200, PH = Math.round(1200 * 707 / 1000);
+function pngSvg(c, anon) {
+  const BC = require('./blogcover'); const d = c.d; const K = CERT.KIND[d.kind] || CERT.KIND.passed; const tone = CERT.TONE[d.tone] ? d.tone : K.tone; const [a1, a2] = CERT.TONE[tone];
+  const stops = [...String(CERT.TONE[tone][3]).matchAll(/(#[0-9A-Fa-f]{6})\s+(\d+)%/g)].map((m) => `<stop offset="${m[2] / 100}" stop-color="${m[1]}"/>`).join('');
+  const T = (text, x, y, size, weight, fill, ls) => BC.textPath(String(text || ''), x, y, size, weight, (ls || 0) * size, fill);
+  const fit = (text, size, weight, maxW) => { let s = size; while (s > 12 && BC.measure(String(text), s, weight, 0) > maxW) s -= 2; return s; };
+  const wrap = (text, size, weight, maxW) => { const out = []; let cur = ''; String(text).split(/\s+/).forEach((w) => { const t = cur ? cur + ' ' + w : w; if (!cur || BC.measure(t, size, weight, 0) <= maxW) cur = t; else { out.push(cur); cur = w; } }); if (cur) out.push(cur); return out; };
+  const title = typeof K.title === 'function' ? K.title(d) : K.title;
+  const line = anon ? `A FundedSky trader ${K.line(d)}` : `${d.first} ${K.line(d)}`;
+  const big = d.kind === 'payout' || d.kind === 'lifetime' ? [d.amount, d.kind === 'payout' ? 'Paid' : 'Lifetime'] : d.kind === 'comp' ? ['#' + d.rank, 'of ' + d.of] : [d.size || '', d.kind === 'funded' ? 'Funded' : 'Evaluation'];
+  let rings = ''; for (let i = 1; i <= 16; i++) rings += `<circle cx="${PW * 0.79}" cy="${PH * 0.35}" r="${i * 41}" fill="none" stroke="#fff" stroke-opacity="${(0.07 - i * 0.003).toFixed(3)}"/>`;
+  const art = CERT.art(K.icon, { a1, a2, rank: d.rank }, 'dcp').replace('<svg viewBox="-100 -100 200 200" aria-hidden="true">', `<svg x="${PW - 470}" y="70" width="400" height="400" viewBox="-100 -100 200 200">`);
+  const L = 80; let y = 210; let mid = '';
+  if (!anon) { mid += T('Awarded to', L, y, 22, 560, '#B9B4B1'); y += 82; const ns = fit(d.name, 72, 700, 640); mid += T(d.name, L, y, ns, 700, '#FFFFFF', -0.02); y += 34; }
+  mid += `<rect x="${L}" y="${y}" width="120" height="3" rx="1.5" fill="${a1}"/>`; y += 62;
+  mid += T(title, L, y, anon ? 52 : 40, 700, anon ? '#FFFFFF' : a1, -0.01); y += anon ? 52 : 44;
+  wrap(line, 24, 560, 640).slice(0, 3).forEach((ln) => { mid += T(ln, L, y, 24, 560, '#D9D5D2'); y += 34; });
+  const foot = [['Date', d.date]].concat(anon ? [] : [['Certificate ID', d.id], ['Verify', (d.host || 'fundedsky.com') + '/cert/' + (d.id || '')]]);
+  let fx = L; let ft = ''; foot.forEach(([k, v]) => { ft += T(k.toUpperCase(), fx, PH - 132, 14, 650, '#8F8985', 0.08) + T(v, fx, PH - 104, 19, 560, '#F4F2F1'); fx += Math.max(220, BC.measure(String(v), 19, 560, 0) + 48); });
+  const dis = wrap('Results are from simulated trading accounts. FundedSky pays performance rewards based on simulated results. Past results do not guarantee future results.', 13, 560, PW - 2 * L);
+  const disT = dis.map((ln, i) => T(ln, L, PH - 58 + i * 18, 13, 560, '#8F8985')).join('');
+  const bs = fit(big[0], 76, 700, 380);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}" viewBox="0 0 ${PW} ${PH}"><defs><linearGradient id="fg" x1="0" y1="0" x2="1" y2="1">${stops}</linearGradient>
+<linearGradient id="sh" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#090A0E" stop-opacity=".96"/><stop offset=".34" stop-color="#090A0E" stop-opacity=".9"/><stop offset=".55" stop-color="#090A0E" stop-opacity=".55"/><stop offset=".72" stop-color="#090A0E" stop-opacity=".12"/><stop offset=".86" stop-color="#090A0E" stop-opacity="0"/></linearGradient>
+<linearGradient id="sb" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#090A0E" stop-opacity=".55"/><stop offset=".34" stop-color="#090A0E" stop-opacity="0"/></linearGradient><clipPath id="cl"><rect width="${PW}" height="${PH}" rx="20"/></clipPath></defs>
+<g clip-path="url(#cl)"><rect width="${PW}" height="${PH}" fill="url(#fg)"/><rect width="${PW}" height="${PH}" fill="url(#sh)"/><rect width="${PW}" height="${PH}" fill="url(#sb)"/>${rings}
+<rect x="22" y="22" width="${PW - 44}" height="${PH - 44}" rx="14" fill="none" stroke="#fff" stroke-opacity=".22"/>
+${BC.logoSVG(L, 62, 30, '#F4F2F1')}${T(K.over.toUpperCase(), L, 150, 16, 650, a1, 0.12)}${mid}${art}
+${T(big[0], PW - 270 - BC.measure(String(big[0]), bs, 700, 0) / 2, 540, bs, 700, '#FFFFFF', -0.02)}${T(big[1].toUpperCase(), PW - 270 - BC.measure(big[1].toUpperCase(), 16, 650, 0.12) / 2, 574, 16, 650, a1, 0.12)}
+${ft}${disT}</g></svg>`;
+}
+// A certificate (from find/findKey) as a PNG Buffer
+function png(c, anon) { const { Resvg } = require('@resvg/resvg-js'); return new Resvg(pngSvg(c, !!anon), { fitTo: { mode: 'width', value: PW }, font: { loadSystemFonts: false } }).render().asPng(); }
+// The certificate for a paid payout (code) or a passed evaluation (account id), ready to draw: null when that kind is switched off
+// in Rewards › Templates, it was revoked, or the record is not there
+async function forPost(kind, ref) {
+  await secret(); const key = kind === 'payout' ? certId('o' + ref) : certId('p' + ref);
+  const c = await findKey(key); if (!c) return null; if ((await revoked()).includes(c.key)) return null; return c;
+}
+
+module.exports = { png, pngSvg, forPost, markShared, wasShared, host, certId, certIdOld, compCertId, certOff, LIFE, lifeCerts, nameOf, forUser, compAll, find, findOld, revoked, page, CERT };

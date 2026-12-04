@@ -41,6 +41,8 @@ function validate(arr, prev = []) {
     const t = clean(a.title, 160); if (!t) bad('Every announcement needs a title.');
     const o = Object.assign({}, a, { id: clean(a.id, 30) || 'AN-' + (arr.length - i), title: t, body: clean(a.body, 600), who: WHO.includes(a.who) ? a.who : 'Everyone', kind: KINDS.includes(a.kind) ? a.kind : 'Banner', live: !!a.live });
     o.where = WHERE.includes(a.where) ? a.where : a.where === 'dashboard' ? 'Dashboard' : a.where === 'site' ? 'Website' : 'Dashboard and Website';
+    // Discord (server/discord.js): Post to Discord (announcements channel) and Post to Funded News (only for the Funded Traders audience), each posted once when live
+    o.discord = a.discord === true; o.discordFunded = a.discordFunded === true && o.who === 'Funded Traders';
     if (a.starts != null && a.starts !== '') { if (isNaN(new Date(a.starts))) bad(`"${t}": the start is not a valid date`); o.starts = new Date(a.starts).toISOString(); } else o.starts = null;
     if (a.ends != null && a.ends !== '') { const e = String(a.ends).slice(0, 10); if (!okDay(e)) bad(`"${t}": the end date is not a valid date`); o.ends = e; if (o.starts && o.live && e < etDay(new Date(o.starts))) bad(`"${t}": the end date is before the start`); } else o.ends = null;
     if (a.link != null && a.link !== '') { const l = clean(a.link, 300); if (!/^(https:\/\/[^\s"<>]+|\/[^\s"<>]*)$/.test(l) || /^\/\//.test(l)) bad(`"${t}": the link must start with https:// or /`); o.link = l; } else delete o.link;

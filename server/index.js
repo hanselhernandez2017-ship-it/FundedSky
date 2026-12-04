@@ -57,7 +57,8 @@ app.use((req, res, next) => { if (HSTS) res.setHeader('Strict-Transport-Security
 // Exempt, because servers send them with their own proof instead of a cookie: webhooks (/api/hooks/*, /api/stripe/*, each signed),
 // the Sky connector and actions for Intercom (/api/intercom/fin/*, bearer token) and one-click unsubscribe from mail providers
 // (POST /unsubscribe, RFC 8058, a signed link).
-const CSRF_FREE = /^\/api\/(hooks|stripe|intercom\/fin)\/|^\/unsubscribe\/?$/;
+// Discord's interactions endpoint (/discord/interactions) is signed with Ed25519 (server/discord.js verify).
+const CSRF_FREE = /^\/api\/(hooks|stripe|intercom\/fin)\/|^\/unsubscribe\/?$|^\/discord\/interactions\/?$/;
 const PROD = () => process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
 function ownHosts() {
   const set = new Set(); const add = (b) => { b = String(b || '').trim().toLowerCase().replace(/^\.+|\/.*$/g, ''); if (!b) return; set.add(b); for (const p of ['www', 'app', 'checkout', 'admin']) set.add(p + '.' + b); };
@@ -105,6 +106,9 @@ app.post('/api/hooks/crisp', hooks.raw('crisp'), (req, res) => require('./crisp'
 // Intercom live chat (server/intercom.js): X-Hub-Signature is checked against the raw body, so this sits before the JSON parser
 app.post('/api/hooks/intercom', hooks.raw('intercom', '1mb'), (req, res) => require('./intercom').hook(req, res).catch((e) => { console.error('Intercom hook', e.message); if (!res.headersSent) res.status(500).json({ error: 'Could not save it. Send it again.' }); }));
 app.post('/api/hooks/rise', hooks.raw('rise'), (req, res) => flows.riseHook(req, res).catch(hookErr('rise')(res)));
+// Discord interactions (server/discord.js): PING, /link, Open a Ticket, I Agree to the Rules. The Ed25519 signature is checked on the
+// raw body, so this sits before the JSON parser. Registered in the Developer Portal as https://fundedsky.com/discord/interactions.
+app.post('/discord/interactions', hooks.ipLimit, hooks.raw('discord', '64kb'), (req, res) => require('./discord').interactions(req, res).catch((e) => { console.error('Discord interaction', e.message); if (!res.headersSent) res.status(500).end(); }));
 // Request timings for System Health: last 24 hours in hourly buckets, kept in memory
 const REQSTAT = global.FS_REQSTAT = { hours: {}, routes: {} };
 app.use((req, res, next) => { if (!req.path.startsWith('/api')) return next(); const t0 = process.hrtime.bigint(); res.on('finish', () => { const ms = Number(process.hrtime.bigint() - t0) / 1e6; const hk = new Date().toISOString().slice(0, 13); const hb = REQSTAT.hours[hk] = REQSTAT.hours[hk] || { n: 0, fail: 0, ms: [] }; hb.n++; if (res.statusCode >= 500) hb.fail++; if (hb.ms.length < 2000) hb.ms.push(ms);
@@ -212,6 +216,10 @@ app.get('/api/auth/google/start', limit(20, 60000), (req, res, next) => require(
 app.get('/api/auth/google/callback', limit(20, 60000), (req, res, next) => require('./google').callback(req, res).catch(next));
 app.get('/api/auth/google/pending', h((req) => require('./google').pending(req)));
 app.post('/api/auth/google/finish', limit(8, 60000), h((req, res) => require('./google').finish(req, res)));
+// Link Discord (server/discord.js) from Settings › Profile: start sends the trader to Discord with a state tied to this session; Discord
+// sends them back to the callback on app.<base> (the address registered in the Developer Portal), which links and returns to Settings
+app.get('/api/discord/start', limit(20, 60000), (req, res, next) => require('./discord').start(req, res).catch(next));
+app.get('/api/discord/callback', limit(20, 60000), (req, res, next) => require('./discord').callback(req, res).catch(next));
 const needStaffUser = (req, res, next) => (req.user && auth.STAFF.includes(req.user.role) ? next() : res.status(403).json({ error: 'Staff only' }));
 app.get('/api/auth/mfa/setup', needStaffUser, h((req) => require('./mfa').setup(req.user, req.sess)));
 app.post('/api/auth/mfa/enable', needStaffUser, limit(10, 60000), h((req) => require('./mfa').enable(req.user, req.sess, req.body.code, req.body.password)));
@@ -388,6 +396,9 @@ T.post('/articles/stat', limit(120, 60000), h(async (req) => { await require('./
 // One Help Center article, sanitized when it was copied from Intercom; and body-text search over the copy. Never calls Intercom.
 T.get('/help/article/:id', h(async (req, res) => { if (!/^\d{1,20}$/.test(req.params.id)) bad('Article not found', 404); const a = await require('./helpcenter').article(req.params.id); if (!a) bad('Article not found', 404); res.set('Cache-Control', 'private, max-age=300'); return a; }));
 T.get('/help/search', limit(60, 60000, 'help-search'), h(async (req) => ({ ids: await require('./helpcenter').search(clean(String(req.query.q || ''), 120)) })));
+// Discord: unlink (takes the community roles off) and Share My Wins on Discord (server/discord.js)
+T.post('/discord/unlink', limit(10, 60000, 'dc-unlink'), h((req) => require('./discord').unlink(req.user)));
+T.post('/discord/share', limit(30, 60000, 'dc-share'), h((req) => require('./discord').setShare(req.user, (req.body || {}).on)));
 const SETTING_KEYS = ['nEmail', 'nSms', 'nPush', 'nNews', 'nMkt', 'nComp', 'mfaPay', 'certFull']; // certFull: full name on certificates (Settings › Privacy)
 // each switch is true or false (the strings "true" and "false" too); anything else is refused, so "false" can never be saved as on
 const onOff = (v) => (v === true || v === false ? v : /^(true|false)$/i.test(String(v)) && typeof v === 'string' ? v.toLowerCase() === 'true' : null);

@@ -29,3 +29,8 @@
 - **Coverage:** check each changed page in dark and light at 1440 and 390, and use `fs_theme=light` cookie on `.fundedsky.localhost`.
 - **Deep links:** load the page URL fresh, refresh it, and use Back.
 - **Logout:** never click Log Out or follow `/logout` with a shared token.
+- **Settings › Profile › Discord** (`tr_pages3.js` `dcBlock`; data `FS.DISCORD` from `server/discord.js forTrader`):
+  - Hidden until the Discord bot and OAuth are set up.
+  - **Link Discord** is a plain link to `/api/discord/start`. The callback returns to `/settings?tab=profile&dc=<result>`; `dcSeen()` shows the toast and removes `dc` from the address.
+  - **Unlink** confirms in a drawer (`dcUnlink`). **Share My Wins on Discord** (`dcShare`, `users.discord_share_wins`, off by default) decides whether payout and Just Funded posts name the trader.
+  - To test the link flow, use the stand-in (`DISCORD_API_BASE`). Don't let the browser load discord.com: read the 302 from `/api/discord/start` and go to the callback with a stand-in code.

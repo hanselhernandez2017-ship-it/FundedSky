@@ -30,3 +30,14 @@ Helpers in `prelude.js`:
 - **Sign in as:** the admin session and the support session for role differences.
 - **Coverage:** open the board fresh, with its `#area` deep link, after refresh, and with Back. Dark and light; 1440 and 390.
 - **Never click** approve, refund, ban, send or delete on the local copy unless that is the task. Open drawers to check, then Cancel.
+
+## Discord
+- **Settings › Integrations › Discord › Keys:**
+  - Grouped into Developer Portal, Channels, Roles and Fallback (the field's `sec`).
+  - **Load Channels and Roles** saves the drawer, then fills the channel and role fields (`pick`) from `GET /integrations/discord/guild`.
+  - The setup addresses (Interactions Endpoint URL, OAuth2 Redirect) come from `discordUrls` in `GET /integrations`.
+- **Discord Bot card** (under Connected Services, admins only): Post Status Update, Post Ticket Panel, Post Rules Panel, Register Commands, Check Roles Now (runs in the background; `discord.sync`, then `discord.sync.done` with the count). Each asks first and is audited (`discord.status`, `discord.panel`, `discord.commands`). Other roles see an "only admins" note.
+- **Content › Announcements drawer:**
+  - **Post to Discord** (`discord`) and **Post to Funded News** (`discordFunded`, only with Who Sees It: Funded Traders). They show only while Discord is connected.
+  - Each posts once when the announcement is live (right after Save, or on the 15-minute run for scheduled ones).
+- **Catalog publish** posts a "Rule Update" summary to the rule-updates channel when the trader-facing rule tables changed.

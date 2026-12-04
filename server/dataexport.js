@@ -128,7 +128,8 @@ async function build(c, uid) {
       leftOut: 'Your sign-in credentials (we only keep a scrambled copy), two-step login keys and backup codes, login and download keys, payment provider references, identity document images, internal staff notes, and other people\'s details (people you referred are shown by initials only).'
     },
     profile: { traderId: u.tid, email: u.email, firstName: u.first, lastName: u.last, country: u.country, phone: u.phone, emailVerified: u.verified, status: u.status, memberSince: iso(u.created_at), lastLogin: iso(u.last_login),
-      twoStepLoginOn: !!u.mfa_on, referralCode: u.ref_code || null, referredByAFriend: !!u.referred_by, creditsBalance: u.points, taxFormStatus: u.tax_status, riseStatus: u.rise_status },
+      twoStepLoginOn: !!u.mfa_on, referralCode: u.ref_code || null, referredByAFriend: !!u.referred_by, creditsBalance: u.points, taxFormStatus: u.tax_status, riseStatus: u.rise_status,
+      discord: u.discord_id ? { id: u.discord_id, username: u.discord_username, linkedAt: iso(u.discord_linked_at), shareWins: !!u.discord_share_wins, roles: u.discord_roles || [] } : null },
     settings,
     consents: { agreements: u.agreements || {}, marketingEmails: settings.nMkt !== false, newsEmails: settings.nNews !== false, newsletter: news ? { source: news.src, joined: iso(news.created_at), unsubscribed: iso(news.unsub_at) } : null },
     identityCheck: { status: u.kyc_status, provider: K.provider || null, checkedAt: K.at || null, name: K.name || null, dateOfBirth: K.dob || null, country: K.country || null, idType: K.idType || null, idLast4: K.idLast4 || null },

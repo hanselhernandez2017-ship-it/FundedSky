@@ -242,6 +242,8 @@ async function createAccount(c, { userId, orderId, plan, size, platform, addons,
   await c.q(`INSERT INTO accounts(id,user_id,order_id,parent_id,plan,size,platform,kind,phase,start_bal,balance,peak_eod,floor,cycle_profit_start,addons,free_resets,today_date,sim,funded_at,rs,fees)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
   [id, userId, orderId || null, parentId || null, plan, size, platform || 'Tradovate', k, st.start_bal, st.balance, st.peak_eod, st.floor, st.cycle_profit_start, JSON.stringify(addons || []), freeResets, tradeDate(), simTraits(k), k === 'funded' ? new Date() : null, snap, fee ? JSON.stringify(fee) : null]);
+  // Discord role sync (server/discord.js) a few seconds after this commits (a new evaluation or funded account)
+  require('./discord').syncSoon(userId);
   return id;
 }
 
@@ -275,6 +277,7 @@ async function closeTrader(actorId, userId, why, note) {
     require('./integrations').alert('payout', `:warning: ${u ? u.tid : 'A trader'} was closed (${why}). Payouts left for Finance to send or deny: ${left.join(', ')}`).catch(() => {}); }
   const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$2 WHERE user_id=$1 AND phase IN ('active','passed','review') RETURNING id", [userId, CLOSED_BY_FS])).map((x) => x.id);
   for (const id of closed) await audit(actorId, 'account.close', id, { reason: why });
+  require('./discord').syncSoon(userId);
   if (closed.length || denied.length || left.length) await db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT $1, $2, tid, $4 FROM users WHERE id=$3', [actorId || null, 'user.accounts_closed', userId, { reason: why, closed, denied, left }]);
   return { closed, denied, left };
 }
@@ -373,6 +376,8 @@ async function activateFunded(c, accountId, userId, orderId) {
   const steps = { ...(a.steps || {}), funded: new Date().toISOString(), ...(orderId ? { activation: new Date().toISOString() } : {}) };
   await c.q("UPDATE accounts SET phase='closed', closed_at=now(), steps=$2 WHERE id=$1", [a.id, steps]);
   await c.q('UPDATE accounts SET steps=$2 WHERE id=$1', [id, steps]);
+  // Discord (server/discord.js): the Just Funded post and the Funded Trader role, a few seconds after this commits
+  { const DC = require('./discord'); DC.fundedSoon(id); DC.syncSoon(userId); }
   const lv = await require('./fills').loginVars(a.platform);
   // the new funded account's own rules (its plan's funded rule set, kept from the evaluation's snapshot)
   const fr = R.fundedOf(await catalog(), a);
@@ -649,7 +654,9 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       if (!shut) await points(c, p.user_id, 250, 'Payout ' + p.code);
       M('paysent', p.user_id, { amount: money(p.amount), method: p.method, ref: p.provider_ref || tx || p.code, url });
       await notify(c, p.user_id, `Payout ${p.code} sent`, `${money(p.amount)} sent to ${p.method}.`, 'payouts');
-      const I2 = require('./integrations'); { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [p.user_id]); I2.alert('payout', `:white_check_mark: Payout ${p.code} sent: ${money(p.amount)}`, { payout: p.code, status: 'paid', account: a.id, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), currency: 'USD', rail: p.rail, method: p.method, ref: p.provider_ref || null, user: wu ? { id: wu.tid, email: wu.email } : null }); } if (!shut) I2.announce(`Another payout sent: ${money(p.amount)} to a ${a.size / 1000}K ${a.plan === 'instant' ? 'Instant' : 'funded'} trader. Congrats!`);
+      // The community post (server/discord.js) goes out a few seconds after this commits: the bot's payouts channel, or the old
+      // channel webhook as plain text when no bot is set up. Never for an account closed with the trader.
+      const I2 = require('./integrations'); { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [p.user_id]); I2.alert('payout', `:white_check_mark: Payout ${p.code} sent: ${money(p.amount)}`, { payout: p.code, status: 'paid', account: a.id, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), currency: 'USD', rail: p.rail, method: p.method, ref: p.provider_ref || null, user: wu ? { id: wu.tid, email: wu.email } : null }); } if (!shut) require('./discord').payoutSoon(p.code);
     } else if (action === 'fail') {
       if (p.status !== 'approved') bad('Only payouts ready to send can be marked failed.');
       const why = note || 'Sending failed';

@@ -21,6 +21,8 @@ Node.js + Express + Postgres. Entry is `server/index.js`. The schema is in `serv
 | Packs and credits, competitions, certificates | `server/packs.js`, `comps.js`, `certs.js` |
 | Mock data | `server/mock.js`, `seed.js` (`MOCK_DATA=wipe` before launch) |
 | Card-testing defences: rate limits on orders and payments, decline caps (counters in `rate_counts`) | `server/guard.js` |
+| Discord bot: REST client (queue, 429, netguard-only addresses), Link Discord (OAuth2), role sync, community posts, interactions (`POST /discord/interactions`, Ed25519) | `server/discord.js`; owner setup in `docs/integrations/discord.md`; tests `tools/qa/discord.test.js` |
+| Certificate PNGs for Discord (named, and anonymous with no name or ID) | `server/certs.js` (`png`, `forPost`) |
 
 ## Rules for this area
 - **Who works here:** money, sign-in, sessions, KYC, payouts, commission, schema and webhooks are **senior-dev** work and need **reviewer** sign-off.
@@ -36,3 +38,13 @@ Node.js + Express + Postgres. Entry is `server/index.js`. The schema is in `serv
 - **Lanes and `DEV_HOST_PORT`:** `server/hosts.js` adds `DEV_HOST_PORT` to the subdomain addresses it builds (`urlFor`) so lane redirects keep their port. It is set only by `lane.sh` and is ignored in production and on Railway.
 - **Session and link tokens are stored hashed** (`sessions.token` and `tokens.token` hold the SHA-256; `req.sess` is that key, `req.sessTok` the cookie). A test session inserted with a raw token (`hashed=false`) still works and is hashed by the server soon after.
 - **Paid but not fulfilled:** `payments.sweepUnfulfilled` (automations) finishes paid orders without `meta.fulfilled` after 2 minutes; `core.fulfilOrder` is idempotent and returns `already: true` when it did nothing.
+- **Discord (`server/discord.js`):**
+  - Settings are in the `discord` integration (`integrations.js`): Bot Token and OAuth Client Secret are secrets; the IDs, the channel map (`ch_*`) and the role map (`role_*`) are plain fields. Never hard-code a channel or role ID.
+  - Every Discord address goes through `netguard.discordUrl` (only `https://discord.com/api/v10`). For tests, use the local stand-in with `DISCORD_API_BASE` (`http://127.0.0.1:<port>`, non-production only). Never call real Discord from a test.
+  - Posts are claimed with `automations.once()` (`auto_sent`, keys `dc:...`) before sending, and released when Discord could not be reached. The 15-minute run (`discord.tick`) catches anything missed. Nothing from before `kv discord.since` is posted, and mock or test traders never are.
+  - Account changes call `discord.syncSoon(userId)` (5 s later, after the commit). The 15-minute run fixes anyone whose `users.discord_roles` no longer matches `decide()`; the nightly run (after 3 AM ET, in the background, outside the automations lock) reads each member's roles and sends only the differences. A trader Discord reports as not in the server gets `discord_left_at` and is skipped until they re-link, click I Agree to the Rules, or the nightly check finds them back.
+  - OAuth callback host: `app.<base>/api/discord/callback` (`/api` answers on every host; the session cookie is shared). The state is an HMAC of the session key, user, time and nonce, valid 10 minutes, used once. Discord user tokens are never stored.
+  - Interactions: `POST /discord/interactions` on the main domain, raw body before the JSON parser, CSRF-exempt (signed), timestamp at most 5 minutes old.
+  - Re-linking to a different Discord account takes the roles off the old one first (`dropRoles`, the same as Unlink). Deleting personal data clears the `discord_*` columns in the anonymize update and removes the roles in the background (`forgetRoles`).
+  - Never log an interaction token: errors keep only `safePath()` (`/webhooks/<appId>/…`). `auto_sent` keys hold a keyed hash of a Discord user id (`idKey`), never the id.
+  - `kv discord.since` is set when the integration is saved with a bot token or webhook, and on each 15-minute run while it is set up.

@@ -648,6 +648,8 @@ function router(h) {
   r.post('/accounts/:id/:action', h(async (req) => {
     const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
     const act = req.params.action;
+    // Discord roles follow whatever this changes (close, reinstate, fund...): checked a few seconds later; nothing is sent when nothing changed
+    require('./discord').syncSoon(a.user_id);
     // Closing an account that is already closed would move its breach date and reason, so it is refused (before any approval is asked for).
     // The trader's bell and email (acctclosed) never show the staff reason: it can hold internal notes or Risk alert ids. It stays on the account and in the audit log.
     if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(a.phase)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); } { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q(`UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2, sim = COALESCE(sim, '{}'::jsonb) || '{"staffClosed":true}' WHERE id=$1`, [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, 'Our risk team reviewed this account and closed it. Contact support with questions.', 'account?acct=' + id); require('./mail').t('acctclosed', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
@@ -911,9 +913,16 @@ function router(h) {
     if (['support', 'risk'].includes(req.user.role)) { const lim = await require('./support').refundLimit(req.user); if (Number(o.total) > lim) bad(`This refund is over your limit of $${lim}. Send it for approval instead.`, 403); }
     return pay.refund(req.user.id, req.params.code, clean(b.note, 300), { takeBack: b.takeBack === true, confirm: true }); }));
   // Integrations (admin only)
-  r.get('/integrations', h(async (req) => { need(req.user); const hooks = await db.all('SELECT * FROM webhook_log ORDER BY id DESC LIMIT 100'); const alerts = await db.one("SELECT v FROM kv WHERE k='settings.alerts'"); return { list: await I.list(), hooks, alerts: alerts ? alerts.v : {}, base: require('./auth').BASE() }; }));
+  r.get('/integrations', h(async (req) => { need(req.user); const hooks = await db.all('SELECT * FROM webhook_log ORDER BY id DESC LIMIT 100'); const alerts = await db.one("SELECT v FROM kv WHERE k='settings.alerts'"); return { list: await I.list(), hooks, alerts: alerts ? alerts.v : {}, base: require('./auth').BASE(), discordUrls: require('./discord').setupUrls() }; }));
   r.put('/integrations/:id', h(async (req) => { need(req.user); const changes = await I.save(req.params.id, req.body, req.user.id); await require('./payments').refreshMode(); await core.audit(req.user.id, 'integration.update', req.params.id, { enabled: req.body.enabled, changes }); return { list: await I.list() }; }));
   r.post('/integrations/:id/test', h(async (req) => { need(req.user); try { const msg = await I.test(req.params.id); return { ok: true, msg }; } catch (e) { bad(e.message || 'Connection failed', 400); } }));
+  // Discord bot (server/discord.js), admin only: channels and roles for the pickers, register the /link command, post the ticket or
+  // rules button panel, post a status update, check every linked trader's roles now. Each write is in the audit log.
+  r.get('/integrations/discord/guild', h(async (req, res) => { need(req.user); res.set('Cache-Control', 'no-store'); return require('./discord').guildLists(); }));
+  r.post('/integrations/discord/commands', h(async (req) => { need(req.user); return require('./discord').registerCommands(req.user.id); }));
+  r.post('/integrations/discord/panel', h(async (req) => { need(req.user); const b = req.body || {}; return require('./discord').postPanel(req.user.id, String(b.kind || ''), b.text); }));
+  r.post('/integrations/discord/status', h(async (req) => { need(req.user); return require('./discord').postStatus(req.user.id, req.body || {}); }));
+  r.post('/integrations/discord/sync', h(async (req) => { need(req.user); const r2 = require('./discord').syncAllBackground(req.user.id); if (r2.started) await core.audit(req.user.id, 'discord.sync', 'discord', {}); return r2; }));
   // Sky Data Connector for Intercom Fin (server/finconn.js), admin only: status, a new token (shown once, only its hash kept), remove it
   r.get('/integrations/intercom/fin', h(async (req) => { need(req.user); return require('./finconn').status(); }));
   // Crisp webhook key (server/crisp.js): a new random key, shown once, only its hash kept; the old key stops working
@@ -996,7 +1005,9 @@ function router(h) {
     if (catSig(c) !== catSig(cur) && (await priceRuleOn(cur))) { const st = await priceApproval(req.user, c);
       if (!st.matches) bad('This catalog does not match the saved draft. Wait a moment for the draft to save, then publish again.');
       if (!st.approved) bad('Price and rule changes need approval from someone with Approve Price Changes who did not edit this draft.'); }
-    await core.saveCatalog(c, req.user.id); await db.q("DELETE FROM kv WHERE k='catalog.approvals'"); await core.audit(req.user.id, 'catalog.update', 'catalog', Object.assign({ version: c.version }, floorDrops.length ? { floorsRemoved: floorDrops } : {}));
+    await core.saveCatalog(c, req.user.id); await db.q("DELETE FROM kv WHERE k='catalog.approvals'");
+    // Discord rule-updates channel (server/discord.js), only once the catalog is saved: a short summary of what changed in the rule tables, once per version
+    require('./discord').rulesChanged(cur, c).catch((e) => console.error('discord rules', e.message)); await core.audit(req.user.id, 'catalog.update', 'catalog', Object.assign({ version: c.version }, floorDrops.length ? { floorsRemoved: floorDrops } : {}));
   }));
   // Approval state of the draft (the page sends the catalog it would publish)
   r.post('/catalog/approval', h(async (req) => priceApproval(req.user, req.body && req.body.cat && Array.isArray(req.body.cat.plans) ? req.body.cat : null)));
@@ -1290,10 +1301,13 @@ function router(h) {
     await db.q("UPDATE users SET status='banned' WHERE id=$1", [id]); await db.q('DELETE FROM sessions WHERE user_id=$1', [id]);
     const shut = await core.closeTrader(req.user.id, id, 'Personal data deleted at the trader\'s request', 'Not paid: your account was closed when your personal data was deleted. Contact support with any questions.');
     if (shut.left.length) bad(`The trader is banned and their accounts are closed, but ${shut.left.join(', ')} could not be denied automatically (approved in the meantime, or with the payout provider). Send or deny ${shut.left.length === 1 ? 'it' : 'them'} in Risk, Payouts, then delete the personal data.`, 409);
-    await db.q("UPDATE users SET email=$2, first='Deleted', last='User', phone='', kyc='{}'::jsonb, status='banned', kyc_ref=NULL, tax_ref=NULL, mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, settings=settings - 'affWhere' - 'affAudience' - 'notes' - 'reviews' - 'src' - 'lsrc' - 'reconfirm' WHERE id=$1", [id, 'deleted-' + id + '@deleted.fundedsky.invalid']);
+    // Discord: the community roles come off in the background (server/discord.js forgetRoles, capped, never holds this up); the
+    // link itself is cleared in the update below whatever Discord does
+    const dcGone = !!u.discord_id; if (dcGone) require('./discord').forgetRoles(u.discord_id);
+    await db.q("UPDATE users SET email=$2, first='Deleted', last='User', phone='', kyc='{}'::jsonb, status='banned', kyc_ref=NULL, tax_ref=NULL, mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, discord_id=NULL, discord_username=NULL, discord_linked_at=NULL, discord_share_wins=false, discord_roles=NULL, discord_left_at=NULL, settings=settings - 'affWhere' - 'affAudience' - 'notes' - 'reviews' - 'src' - 'lsrc' - 'reconfirm' WHERE id=$1", [id, 'deleted-' + id + '@deleted.fundedsky.invalid']);
     await db.q("UPDATE ticket_msgs SET body='[Deleted at the trader''s request]' WHERE author_id=$1", [id]); await db.q('DELETE FROM ticket_files WHERE owner_id=$1 OR ticket_id IN (SELECT id FROM tickets WHERE user_id=$1)', [id]); await db.q("UPDATE outbox SET to_email=$2 WHERE user_id=$1 OR lower(to_email)=lower($3)", [id, 'deleted-' + id + '@deleted.fundedsky.invalid', u.email]); await db.q('DELETE FROM sessions WHERE user_id=$1', [id]); await db.q('DELETE FROM payout_methods WHERE user_id=$1', [id]); await db.q('DELETE FROM kv WHERE k=$1', ['note.user.' + id]); await db.q('DELETE FROM kv WHERE k=$1', ['taxform.' + id]); await db.q('DELETE FROM data_exports WHERE user_id=$1', [id]);
     try { const MK = require('./mk_track'); for (const v of await db.all('SELECT DISTINCT vid FROM (SELECT vid FROM mk_visitors WHERE user_id=$1 UNION SELECT vid FROM mk_touches WHERE user_id=$1) x', [id])) await MK.forget(v.vid); } catch (e) { console.error('[mk] anonymize', e.message); }
-    await core.audit(req.user.id, 'user.anonymize', u.tid, { closed: shut.closed, denied: shut.denied }); }));
+    await core.audit(req.user.id, 'user.anonymize', u.tid, { closed: shut.closed, denied: shut.denied, discordUnlinked: dcGone || undefined }); }));
   // ---- Accounts and trades ----
   r.get('/trades', h(async (req) => { const q = []; const v = []; if (req.query.account) { v.push(clean(req.query.account, 40)); q.push('t.account_id=$' + v.length); } if (req.query.user) { v.push(+req.query.user); q.push('a.user_id=$' + v.length); } if (req.query.instrument) { v.push(clean(req.query.instrument, 10)); q.push('t.instrument=$' + v.length); }
     if (req.query.today) { v.push(tradeDate()); q.push('t.day=$' + v.length); }
@@ -1425,6 +1439,8 @@ function router(h) {
   const KV = ['announcements', 'macros', 'blocklist', 'countries', 'incidents', 'affiliates', 'docs', 'complaints'];
   // Announcements: check dates, link, audience and type before the list is saved
   r.put('/list/announcements', async (req, res, next) => { try { req.body.value = require('./announce').validate((req.body || {}).value || [], ((await db.one("SELECT v FROM kv WHERE k='list.announcements'")) || {}).v || []); next(); } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong on our side. Try again.' }); } });
+  // Announcements marked Post to Discord go out once live: right after a save, and on the 15-minute run for scheduled ones (server/discord.js)
+  r.put('/list/announcements', (req, res, next) => { res.on('finish', () => { if (res.statusCode < 300) setTimeout(() => require('./discord').postAnnouncements().catch((e) => console.error('discord announcements', e.message)), 1000).unref(); }); next(); });
   r.put('/list/:key', h(async (req) => { if (!KV.includes(req.params.key)) bad('Unknown list'); need(req.user, ...(LIST_ROLES[req.params.key] || [])); if (req.params.key === 'affiliates') { await require('./affiliates').saveList(req.body.value, core); await core.audit(req.user.id, 'list.affiliates', '', {}); return; } await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', ['list.' + req.params.key, JSON.stringify(req.body.value || [])]); await core.audit(req.user.id, 'list.' + req.params.key, '', {});
   }));
   // Affiliates board actions. Each one changes a single affiliate on the list as it is now, so a page left open cannot undo someone else's change.

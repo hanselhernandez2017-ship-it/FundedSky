@@ -208,4 +208,4 @@ function get(post, ext) {
   return v;
 }
 
-module.exports = { svg, png, get, url, version, measure, fitTitle, motifOf, W, H, DESIGN };
+module.exports = { svg, png, get, url, version, measure, fitTitle, motifOf, W, H, DESIGN, textPath, logoSVG };
