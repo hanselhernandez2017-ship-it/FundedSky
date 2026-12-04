@@ -48,7 +48,7 @@ test.after(() => { srv.close(); setTimeout(() => process.exit(0), 50).unref(); }
 
 const CH = { payouts: '400000000000000001', recap: '400000000000000002', paid: '400000000000000003', members: '400000000000000004', text: '400000000000000005' };
 const C = { botToken: 'unit-test-token', guildId: '111111111111111111', ch_payouts: CH.payouts, ch_recap: CH.recap, ch_stats_paid: CH.paid, ch_stats_members: CH.members };
-const mem = () => { const S = new Set(); DC.D.claim = async (k) => (S.has(k) ? false : (S.add(k), true)); DC.D.release = async (k) => S.delete(k); return S; };
+const mem = () => { const S = new Set(); DC.D.claim = async (k) => (S.has(k) ? false : (S.add(k), true)); DC.D.release = async (k) => S.delete(k); DC.D.taken = async (k) => S.has(k); return S; };
 const et = (day, hm, off = 5) => new Date(`${day}T${hm}:00-0${off}:00`);
 const at = (day, hm, off) => DC.etParts(et(day, hm, off));
 const to = (ch) => sent.filter((s) => s.ch === ch);
@@ -107,6 +107,18 @@ test('monthly recap: the 1st from 9:00 ET to the recap channel, zero lines left 
   reset(); await withDb({ one: async () => ({ n: 0, total: 0 }) }, async () => { assert.equal(await T.recapPost(C, at('2026-12-01', '09:00')), 0); assert.equal(sent.length, 0); });
 });
 
+test('after a post went out, the ranking and recap queries are not run again; staff are never ranked', async () => {
+  reset(); let n = 0; let sql = '';
+  await withDb({ all: async (s) => { n++; sql = s; return ROWS; }, one: async () => { n++; return { n: 2, total: 100 }; } }, async () => {
+    assert.equal(await T.leaderboardPost(C, at('2026-12-07', '09:00')), 1); const after = n;
+    for (const hm of ['09:01', '09:30', '11:59']) assert.equal(await T.leaderboardPost(C, at('2026-12-07', hm)), 0);
+    assert.equal(n, after, 'no query once the leaderboard is claimed');
+    assert.match(sql, /u\.role='trader'/, 'only traders are ranked');
+    assert.equal(await T.tomPost(C, at('2027-01-01', '10:00')), 1); n = 0; assert.equal(await T.tomPost(C, at('2027-01-01', '10:01')), 0); assert.equal(n, 0);
+    assert.equal(await T.recapPost(C, at('2027-01-01', '09:00')), 1); n = 0; assert.equal(await T.recapPost(C, at('2027-01-01', '09:01')), 0); assert.equal(n, 0);
+  });
+});
+
 test('clock runs all three and survives one failing', async () => {
   reset(); await withDb({ all: async () => { throw new Error('boom'); }, one: async () => ({ n: 1, total: 100 }) }, async () => {
     assert.equal(await P.clock(C, at('2026-12-01', '10:30')), 1, 'the recap still posts when the ranking query fails');
@@ -145,7 +157,7 @@ const TAG = 'dcr' + Date.now().toString(36);
 let did = 600000000000000000n + BigInt(Date.now() % 1000000) * 1000n;
 async function mkUser(kind, o = {}) {
   const share = o.share !== false; const linked = o.linked !== false;
-  const u = await dbm.one("INSERT INTO users(tid, email, pass_hash, settings, status, discord_id, discord_share_wins) VALUES($1,$2,'x',$3,$4,$5,$6) RETURNING id, discord_id", [TAG + kind + (o.x || ''), `${TAG}${kind}${o.x || ''}@${kind === 'test' ? 'x.fundedsky.test' : 'example.com'}`, JSON.stringify(kind === 'mock' ? { mock: 'true' } : {}), o.status || 'active', linked ? String(++did) : null, linked && share]);
+  const u = await dbm.one("INSERT INTO users(tid, email, pass_hash, settings, status, discord_id, discord_share_wins, role) VALUES($1,$2,'x',$3,$4,$5,$6,$7) RETURNING id, discord_id", [TAG + kind + (o.x || ''), `${TAG}${kind}${o.x || ''}@${kind === 'test' ? 'x.fundedsky.test' : 'example.com'}`, JSON.stringify(kind === 'mock' ? { mock: 'true' } : {}), o.status || 'active', linked ? String(++did) : null, linked && share, o.role || 'trader']);
   return u;
 }
 async function mkAcct(uid, id, o = {}) {
@@ -160,10 +172,11 @@ const cleanup = async () => {
   await dbm.q('DELETE FROM users WHERE tid LIKE $1', [TAG + '%']);
 };
 
-dbTest('ranking SQL: opted-in active real traders only, competition accounts out, resets in, positive only, % across accounts', async () => {
+dbTest('ranking SQL: opted-in active real traders only (never staff), competition accounts out, resets in, positive only, % across accounts', async () => {
   try {
     const a = await mkUser('real', { x: 'a' }), b = await mkUser('real', { x: 'b' }), noshare = await mkUser('real', { x: 'ns', share: false }), unlinked = await mkUser('real', { x: 'ul', linked: false });
     const ban = await mkUser('real', { x: 'ban', status: 'banned' }), susp = await mkUser('real', { x: 'sus', status: 'suspended' }), mock = await mkUser('mock'), tst = await mkUser('test'), loser = await mkUser('real', { x: 'lose' });
+    const staff = await mkUser('real', { x: 'staff', role: 'support' });
     // a: two accounts (50K +2,000 and 100K +1,000 over two days) = 3,000 / 150,000 = 2.00%; a competition account never counts
     await mkAcct(a.id, 'a1'); await mkAcct(a.id, 'a2', { size: 100000, kind: 'funded' }); await mkAcct(a.id, 'ac', { comp: 'C-1' });
     await day('a1', '2031-03-03', 1500); await day('a1', '2031-03-07', 500); await day('a2', '2031-03-04', 1000); await day('ac', '2031-03-05', 90000);
@@ -171,9 +184,9 @@ dbTest('ranking SQL: opted-in active real traders only, competition accounts out
     // b: 50K, +1,000 now and +1,500 in an attempt reset since = 5.00%
     await mkAcct(b.id, 'b1'); await day('b1', '2031-03-06', 1000);
     await dbm.q('INSERT INTO days_reset(account_id, attempt, day, pnl, n_trades, eod_balance, floor) VALUES($1,1,$2,1500,2,0,0)', [TAG + 'b1', '2031-03-03']);
-    for (const [u, k] of [[noshare, 'ns'], [unlinked, 'ul'], [ban, 'bn'], [susp, 'su'], [mock, 'mk'], [tst, 'ts']]) { await mkAcct(u.id, k); await day(k, '2031-03-04', 20000); }
+    for (const [u, k] of [[noshare, 'ns'], [unlinked, 'ul'], [ban, 'bn'], [susp, 'su'], [mock, 'mk'], [tst, 'ts'], [staff, 'sf']]) { await mkAcct(u.id, k); await day(k, '2031-03-04', 20000); }
     await mkAcct(loser.id, 'lo'); await day('lo', '2031-03-04', -500);
-    const mine = new Set([a.id, b.id, noshare.id, unlinked.id, ban.id, susp.id, mock.id, tst.id, loser.id]);
+    const mine = new Set([a.id, b.id, noshare.id, unlinked.id, ban.id, susp.id, mock.id, tst.id, loser.id, staff.id]);
     const r = (await T.ranking('2031-03-03', '2031-03-07', 50)).filter((x) => mine.has(x.uid));
     assert.deepEqual(r.map((x) => [x.uid, x.pct]), [[b.id, 5], [a.id, 2]]);
     assert.equal(r[0].discordId, b.discord_id);
@@ -191,8 +204,9 @@ dbTest('ranking SQL: opted-in active real traders only, competition accounts out
 
 dbTest('milestones: once per trader, no backlog, sharing real traders only, the last 3 days', async () => {
   const keepSince = await dbm.one("SELECT v FROM kv WHERE k='discord.recog.since'");
-  const keepClaim = DC.D.claim, keepRel = DC.D.release;
+  const keepClaim = DC.D.claim, keepRel = DC.D.release, keepTaken = DC.D.taken;
   DC.D.claim = (k) => require('../../server/automations').once(k); DC.D.release = (k) => dbm.q('DELETE FROM auto_sent WHERE key=$1', [k]).then(() => true);
+  DC.D.taken = (k) => dbm.one('SELECT 1 FROM auto_sent WHERE key=$1', [k]).then((r) => !!r);
   try {
     await dbm.q("INSERT INTO kv(k,v) VALUES('discord.recog.since', to_jsonb('2031-05-10T00:00:00Z'::text)) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v");
     const now = new Date('2031-05-12T12:00:00Z');
@@ -223,7 +237,7 @@ dbTest('milestones: once per trader, no backlog, sharing real traders only, the 
     // Older than 3 days: nothing
     assert.equal((await T.milestones('2031-05-10T00:00:00Z', new Date('2031-05-20T00:00:00Z'))).filter((x) => mine.has(x.uid)).length, 0);
   } finally {
-    DC.D.claim = keepClaim; DC.D.release = keepRel;
+    DC.D.claim = keepClaim; DC.D.release = keepRel; DC.D.taken = keepTaken;
     if (keepSince) await dbm.q("UPDATE kv SET v=$1 WHERE k='discord.recog.since'", [JSON.stringify(keepSince.v)]); else await dbm.q("DELETE FROM kv WHERE k='discord.recog.since'");
     await cleanup();
   }

@@ -66,7 +66,7 @@ const quiet = async (fn) => { const k = console.error; console.error = () => {};
 const titleCase = (t) => t.split(' ').every((w) => /^([A-Z0-9$]|of|to|on|the|a|an|and|for|in|or|at|by|has)/.test(w));
 
 test.before(async () => { await new Promise((r) => stand.listen(0, '127.0.0.1', r)); process.env.DISCORD_API_BASE = 'http://127.0.0.1:' + stand.address().port; });
-test.beforeEach(() => { ST.calls.length = 0; ST.refuse.clear(); ST.down = false; ST.downDm = false; ST.members = []; ST.membersStatus = 0; audits.length = 0; T.A.now = () => NOW; });
+test.beforeEach(() => { T.cursor.clear(); ST.calls.length = 0; ST.refuse.clear(); ST.down = false; ST.downDm = false; ST.members = []; ST.membersStatus = 0; audits.length = 0; T.A.now = () => NOW; });
 test.after(async () => { delete process.env.DISCORD_API_BASE; stand.close(); try { await dbm.pool.end(); } catch (e) { /* no database */ } });
 
 // ---------- switches ----------
@@ -112,7 +112,7 @@ test('messages: Title Case titles, brand blue, plain copy, the right links, no d
 
 // ---------- Evaluation Ended ----------
 test('Evaluation Ended: once per account, at most one a day per trader, respects the switch and the back-off', async () => {
-  const S = useMem(); DC.since = async () => new Date(0);
+  const S = useMem(); S.add('dc:al:evalend:seed'); DC.since = async () => new Date(0);
   const rows = [
     { acct: 'FS-50K-2001', size: 50000, id: 30, tid: 'T30', first: 'Ann', discord_id: '500000000000000030', settings: {} },
     { acct: 'FS-50K-2002', size: 50000, id: 30, tid: 'T30', first: 'Ann', discord_id: '500000000000000030', settings: {} },
@@ -130,6 +130,32 @@ test('Evaluation Ended: once per account, at most one a day per trader, respects
   assert.ok(S.has('dc:al:evalend:FS-50K-2001') && S.has('dc:al:evalend:FS-50K-2002') && !S.has('dc:al:evalend:FS-50K-2003') && !S.has('dc:al:evalend:FS-50K-2004'));
   await DC._idle(); assert.equal(dms().length, 2); assert.equal(dmTo('500000000000000030').length, 2);
   assert.equal(dms()[0].json.embeds[0].title, 'Your Evaluation Has Ended');
+});
+
+// ---------- first run after the deploy ----------
+test('first run: inactivity warnings and failed evaluations from before the deploy are claimed without a DM', async () => {
+  const S = useMem(); DC.since = async () => new Date(0);
+  const due = [{ acct: 'FS-50K-2201', size: 50000, id: 50, tid: 'T50', first: 'Cy', discord_id: '500000000000000050', settings: {} }];
+  const seedEval = [{ acct: 'FS-50K-2201' }, { acct: 'FS-50K-2202' }, { acct: 'not an account' }];
+  const seedIdle = [{ acct: 'FS-50K-2301', day: '2026-11-04' }, { acct: 'FS-50K-2302', day: 'bad' }];
+  let seedArgs = null;
+  try {
+    await withDb({ one: async () => null, q: async () => ({}), all: async (sql, p) => { if (sql === T.EVALEND_SEED || sql === T.IDLE_SEED) { seedArgs = p; return sql === T.EVALEND_SEED ? seedEval : seedIdle; } return sql === T.EVALEND_DUE ? due : []; } }, async () => {
+      assert.equal(await T.evalEnded(T.pacer(20)), 0, 'first run: no DM');
+      assert.deepEqual(seedArgs, [NOW.toISOString()]);
+      assert.ok(S.has('dc:al:evalend:seed') && S.has('dc:al:evalend:FS-50K-2201') && S.has('dc:al:evalend:FS-50K-2202'));
+      assert.ok(![...S].some((k) => /not an account/.test(k)));
+      assert.equal(await T.evalEnded(T.pacer(20)), 0, 'the seeded account is never sent');
+      assert.equal(await T.idleWarnings(T.pacer(20)), 0, 'first run: no DM');
+      assert.ok(S.has('dc:al:idle:seed') && S.has('dc:al:idle:FS-50K-2301:2026-11-04') && ![...S].some((k) => /2302/.test(k)));
+    });
+  } finally { DC.since = realSince; }
+  await DC._idle(); assert.equal(dms().length, 0);
+  // A seed that fails gives its claim back, so the next run seeds again
+  const S2 = useMem();
+  await withDb({ one: async () => null, q: async () => ({}), all: async () => { throw new Error('db down'); } }, async () => {
+    await assert.rejects(T.evalEnded(T.pacer(20)), /db down/); assert.ok(!S2.has('dc:al:evalend:seed'));
+  });
 });
 
 // ---------- the welcome series ----------
@@ -152,7 +178,7 @@ test('welcome: day 1 and day 3 only, after the series began; never bots, staff, 
     // The first run only notes when the series began: nobody already in the server is messaged
     ST.members = [member('600000000000000001', 30)];
     assert.equal(await T.welcome(C, T.pacer(20)), 0); assert.equal(ST.calls.length, 0, 'not even the member list');
-    assert.equal(st.kv['dc.alerts.welcome'].since, NOW.toISOString());
+    assert.deepEqual(st.kv['dc.alerts.welcome'], { since: NOW.toISOString() }, 'only when the series began');
     // A week on
     st.kv['dc.alerts.welcome'].since = D(24 * 10);
     ST.members = [
@@ -219,7 +245,8 @@ test('welcome: pages through the member list from its own cursor, and the budget
   await withDb(welcomeDb(st), async () => {
     assert.equal(await T.welcome(C, T.pacer(20)), 20, 'at most 20 a run');
     assert.equal(ST.calls.filter((c) => c.method === 'GET').length, 3);
-    assert.equal(st.kv['dc.alerts.welcome'].after, '0', 'a full pass starts again next run');
+    assert.equal(T.cursor.get(C.guildId), '0', 'a full pass starts again next run');
+    assert.deepEqual(st.kv['dc.alerts.welcome'], { since: D(24 * 10) }, 'the old stored cursor is dropped: no Discord id kept between runs');
     assert.equal(await T.welcome(C, T.pacer(20)), 5, 'the rest next run');
   });
   // The dc_safety scan is untouched: its own cursor and throttle keys are not this one
@@ -228,7 +255,7 @@ test('welcome: pages through the member list from its own cursor, and the budget
 
 // ---------- tick ----------
 test('tick: one step failing does not stop the others; mock data paths return quietly', async () => {
-  useMem(); DC.since = async () => new Date(0);
+  const S = useMem(); S.add('dc:al:evalend:seed'); S.add('dc:al:idle:seed'); DC.since = async () => new Date(0);
   const rows = [{ acct: 'FS-50K-2101', size: 50000, id: 40, tid: 'T40', discord_id: '500000000000000040', settings: {} }];
   try {
     await withDb({ one: async () => null, q: async () => ({}), all: async (sql) => { if (sql === T.IDLE_DUE) throw new Error('boom'); return sql === T.EVALEND_DUE ? rows : []; } }, async () => {
@@ -283,12 +310,25 @@ dbTest('database: payout window, inactivity and evaluation ended through the rea
     await dbm.q('UPDATE accounts SET payout_count=1 WHERE id=$1', [pa]); ST.calls.length = 0;
     await T.payWindows(T.pacer(50)); await DC._idle(); assert.equal(dmTo(ann).length, 1); assert.ok(await has(`dc:al:paywin:${pa}:1`));
 
+    // The first run ever of the inactivity and Evaluation Ended DMs: what is already there is used up without a DM
+    const lastDay = (id) => dbm.one('SELECT * FROM accounts WHERE id=$1', [id]).then((a) => require('../../server/automations').lastActive(a).toISOString().slice(0, 10));
+    if (!(await has('dc:al:idle:seed'))) {
+      const old = await acct(uAnn, 'i0', { kind: 'evaluation', last: ago(27), created: ago(40) }); await dbm.q('INSERT INTO auto_sent(key) VALUES($1)', [`idlewarn:${old}:${await lastDay(old)}`]);
+      ST.calls.length = 0; await T.idleWarnings(T.pacer(50)); await T.idleWarnings(T.pacer(50)); await DC._idle();
+      assert.equal(dmTo(ann).length, 0, 'first run: no inactivity DM'); assert.ok(await has('dc:al:idle:seed') && await has(`dc:al:idle:${old}:${await lastDay(old)}`));
+    }
+    if (!(await has('dc:al:evalend:seed'))) {
+      const old = await acct(uAnn, 'e0', { kind: 'evaluation', phase: 'breached', breached: new Date(realNow.getTime() - 3 * 3600e3) });
+      const soon = await acct(uAnn, 'e00', { kind: 'evaluation', phase: 'breached', breached: new Date(realNow.getTime() - 600e3) });
+      ST.calls.length = 0; await T.evalEnded(T.pacer(50)); await T.evalEnded(T.pacer(50)); await DC._idle();
+      assert.equal(dmTo(ann).length, 0, 'first run: no Evaluation Ended DM, and none later for the evaluations already failed');
+      assert.ok(await has('dc:al:evalend:seed') && await has('dc:al:evalend:' + old) && await has('dc:al:evalend:' + soon));
+    }
     // Inactivity: an evaluation with no trade for 27 days (essential: closes after 29), warned by automations.js
     const ia = await acct(uAnn, 'i1', { kind: 'evaluation', last: ago(27), created: ago(40) });
     const iTraded = await acct(uAnn, 'i2', { kind: 'evaluation', last: ago(1), created: ago(40) });
     const iMock = await acct(uMock, 'i3', { kind: 'evaluation', last: ago(27), created: ago(40) });
     const iOff = await acct(uOff, 'i4', { kind: 'evaluation', last: ago(27), created: ago(40) });
-    const lastDay = (id) => dbm.one('SELECT * FROM accounts WHERE id=$1', [id]).then((a) => require('../../server/automations').lastActive(a).toISOString().slice(0, 10));
     for (const id of [ia, iMock, iOff]) await dbm.q('INSERT INTO auto_sent(key) VALUES($1)', [`idlewarn:${id}:${await lastDay(id)}`]);
     // The trader traded after the warning: the old stretch's warning does not count
     await dbm.q('INSERT INTO auto_sent(key) VALUES($1)', [`idlewarn:${iTraded}:${ago(27).toISOString().slice(0, 10)}`]);

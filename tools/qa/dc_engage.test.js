@@ -6,7 +6,8 @@
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test tools/qa/dc_engage.test.js
 //
 // Covers: journal (weekdays 7:00 to noon ET, holidays skipped, forum thread, title, once), weekly poll (Mondays 8:30, native poll,
-// 24 hours, rotation), the quiz (Wednesday noon, 3 questions from the catalog values only, right answer in the options, private
+// 24 hours, rotation), the quiz (Wednesday noon, 3 questions from each plan's own evaluation rules, naming the plan and size, Prime
+// with Prime's values and no daily loss question, right answer in the options, private
 // replies, answers Thursday noon, nothing when no quiz), a missing channel (skipped quietly), and the plugin registration.
 'use strict';
 const test = require('node:test');
@@ -27,7 +28,9 @@ const srv = http.createServer((req, res) => {
 let DC, E, T, CAT; const dbm = require('../../server/db');
 test.before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r)); process.env.DISCORD_API_BASE = 'http://127.0.0.1:' + srv.address().port;
-  DC = require('../../server/discord'); E = require('../../server/dc_engage'); T = E._t; CAT = require('../../server/catalog').DEFAULT_CATALOG;
+  DC = require('../../server/discord'); E = require('../../server/dc_engage'); T = E._t;
+  // The launch catalog (plans2026: Essential, Prime, Instant with full rule sets per plan and size), as the live catalog holds it
+  CAT = require('../../server/plans2026').buildCatalog(require('../../server/catalog').DEFAULT_CATALOG);
   require('../../server/integrations').seen = async () => {};
   const H = require('../../server/hooks'); const keepStored = H.stored; H.stored = async (k) => (k === 'discord' ? { botToken: 'unit-test-token' } : keepStored(k));
   require('../../server/core').catalog = async () => CAT;
@@ -76,17 +79,61 @@ test('poll: Mondays 8:30 AM ET, a native 24-hour poll, rotating', async () => {
   assert.equal(T.POLLS[0][0], 'What are you trading this week?'); assert.deepEqual(T.POLLS[0][1], ['NQ', 'ES', 'CL', 'GC', 'Other']);
 });
 
-test('quiz questions: 3, built only from catalog numbers, the right answer is among the choices', () => {
-  const real = new Set(); const R = CAT.evalRules;
-  for (const s of Object.keys(R)) for (const k of ['maxLoss', 'dll']) real.add('$' + R[s][k].toLocaleString('en-US'));
-  [CAT.evalCommon.consistency, CAT.fundedCommon.consistency].forEach((v) => real.add(v + '%')); [CAT.evalCommon.minDays, CAT.fundedCommon.winDays].forEach((v) => real.add(v + ' days'));
-  for (let w = 0; w < 12; w++) {
-    const qs = T.questions(CAT, new Date(Date.UTC(2026, 10, 30 + w * 7)).toISOString().slice(0, 10)); assert.equal(qs.length, 3);
-    for (const q of qs) { assert.ok(q.opts.length >= 2 && q.opts.length <= 4); for (const o of q.opts) assert.ok(real.has(o), 'real value: ' + o); }
+const mondays = (n) => Array.from({ length: n }, (_, w) => new Date(Date.UTC(2026, 10, 30 + w * 7)).toISOString().slice(0, 10));
+const money = (v) => '$' + v.toLocaleString('en-US');
+const FMT = { drawdown: ['maxLoss', money], 'daily loss': ['dll', money], consistency: ['consistency', (v) => v + '%'], 'minimum days': ['minDays', (v) => v + ' days'] };
+const PLAN = { essential: 'Essential', prime: 'Prime' };
+
+test('quiz questions: 3 a week, each naming its plan and size, the answer is that plan\'s own evaluation rule', () => {
+  const seen = new Set(); const kinds = new Set();
+  for (const m of mondays(24)) {
+    const qs = T.questions(CAT, m); assert.equal(qs.length, 3, m); assert.equal(new Set(qs.map((q) => q.label)).size, 3, 'three different rules');
+    for (const q of qs) {
+      assert.ok(['essential', 'prime'].includes(q.plan), 'evaluation plans only: ' + q.plan);
+      assert.ok(q.q.startsWith(`On a $${q.size / 1000}K ${PLAN[q.plan]} evaluation, `), q.q);
+      const [key, fmt] = FMT[q.label]; const ev = CAT.planRules[q.plan][q.size].eval;
+      assert.equal(q.opts[q.a], fmt(ev[key]), q.q);
+      // Every choice is a real evaluation value of the same rule (any evaluation plan, any size), never a funded one
+      const real = new Set(); for (const p of ['essential', 'prime']) for (const s of [25000, 50000, 100000, 150000]) { const v = CAT.planRules[p][s].eval[key]; if (v != null) real.add(fmt(v)); }
+      assert.ok(q.opts.length >= 2 && q.opts.length <= 4 && new Set(q.opts).size === q.opts.length);
+      for (const o of q.opts) assert.ok(real.has(o), 'real value: ' + o + ' in ' + q.q);
+      seen.add(q.plan + ':' + q.size + ':' + q.label); kinds.add(q.label);
+    }
   }
-  const all = [0, 1, 2, 3].flatMap((w) => T.questions(CAT, new Date(Date.UTC(2026, 10, 30 + w * 7)).toISOString().slice(0, 10)).map((q) => q.label)); assert.ok(['drawdown', 'daily loss', 'consistency', 'minimum days'].every((l) => all.includes(l)));
-  const m = [0, 1, 2, 3].flatMap((w) => T.questions(CAT, new Date(Date.UTC(2026, 10, 30 + w * 7)).toISOString().slice(0, 10))).find((q) => q.label === 'drawdown'); const size = /\$(\d+)K/.exec(m.q)[1] * 1000; assert.equal(m.opts[m.a], '$' + CAT.evalRules[size].maxLoss.toLocaleString('en-US'));
+  assert.deepEqual([...kinds].sort(), ['consistency', 'daily loss', 'drawdown', 'minimum days']);
+  for (const p of ['essential', 'prime']) for (const s of [25000, 50000, 100000, 150000]) assert.ok(seen.has(`${p}:${s}:drawdown`), 'the maximum loss question rotates through every plan and size: ' + p + ' ' + s);
   assert.deepEqual(T.questions({}, '2026-11-30'), [], 'an empty catalog gives no quiz');
+  assert.deepEqual(T.questions(require('../../server/catalog').DEFAULT_CATALOG, '2026-11-30'), [], 'no full rule sets: no quiz (the old shared blocks are never used)');
+});
+
+test('quiz questions: Prime carries Prime\'s values and never gets a daily loss question', () => {
+  const all = mondays(52).flatMap((m) => T.questions(CAT, m)); const prime = all.filter((q) => q.plan === 'prime');
+  assert.ok(!all.some((q) => q.plan === 'prime' && q.label === 'daily loss'), 'Prime has no daily loss limit: no question');
+  assert.ok(all.filter((q) => q.label === 'daily loss').every((q) => q.plan === 'essential'));
+  const dd = prime.find((q) => q.label === 'drawdown' && q.size === 50000); assert.ok(dd, 'a $50K Prime maximum loss question');
+  assert.equal(dd.q, 'On a $50K Prime evaluation, what is the maximum loss?'); assert.equal(dd.opts[dd.a], '$2,500');
+  assert.deepEqual(dd.opts, ['$1,250', '$2,500', '$3,500', '$5,000'], 'the wrong choices are Prime\'s other sizes');
+  const md = prime.find((q) => q.label === 'minimum days'); assert.equal(md.opts[md.a], '3 days'); assert.deepEqual(md.opts, ['2 days', '3 days']);
+  const cs = prime.find((q) => q.label === 'consistency'); assert.equal(cs.opts[cs.a], '40%'); assert.deepEqual(cs.opts, ['40%', '50%']);
+  const es = all.find((q) => q.plan === 'essential' && q.label === 'consistency'); assert.equal(es.opts[es.a], '50%');
+  const ed = all.find((q) => q.plan === 'essential' && q.label === 'minimum days'); assert.equal(ed.opts[ed.a], '2 days');
+  // Funded values (Essential funded consistency 40 equals Prime's evaluation value; funded minimum days 5) never appear
+  assert.ok(!all.some((q) => q.label === 'minimum days' && q.opts.includes('5 days')));
+});
+
+test('quiz questions: a plan with no value for a rule is skipped; one real value alone is no question; nothing invented', () => {
+  const c = JSON.parse(JSON.stringify(CAT));
+  // Prime alone on sale: no daily loss, and consistency and minimum days have no second real value
+  c.plans = c.plans.map((p) => (p.id === 'essential' ? Object.assign({}, p, { active: false }) : p));
+  for (const m of mondays(8)) { const qs = T.questions(c, m); assert.ok(qs.length >= 1 && qs.every((q) => q.plan === 'prime' && q.label === 'drawdown'), m); }
+  // A rule switched off on one size (null or 100% consistency) is left out of the choices and is never asked about
+  const d = JSON.parse(JSON.stringify(CAT)); d.planRules.essential[25000].eval.dll = null; d.planRules.essential[50000].eval.consistency = 100;
+  const all = mondays(24).flatMap((m) => T.questions(d, m));
+  assert.ok(!all.some((q) => q.plan === 'essential' && q.size === 25000 && q.label === 'daily loss'));
+  assert.ok(!all.some((q) => q.plan === 'essential' && q.size === 50000 && q.label === 'consistency'));
+  assert.ok(!all.some((q) => q.opts.includes('$500') || q.opts.includes('100%')));
+  // Instant (funded) is never asked about
+  assert.ok(!mondays(24).flatMap((m) => T.questions(CAT, m)).some((q) => q.plan === 'instant' || /Instant/.test(q.q)));
 });
 
 test('quiz: Wednesday noon post, private replies, Thursday answers, each once', async () => {

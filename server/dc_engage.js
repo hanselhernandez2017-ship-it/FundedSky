@@ -4,7 +4,8 @@
 //   2. Weekly poll (channel community): Mondays from 8:30 AM ET, Discord's own poll, 24 hours, the question taken in turn from a
 //      fixed list.
 //   3. Weekly rules quiz (channel community): Wednesdays from 12:00 PM ET, 3 multiple-choice questions built from the live plan
-//      catalog (drawdown, daily loss, consistency, minimum days; no number is written here). Members answer with buttons and get a
+//      catalog's evaluation rules per plan and size (maximum loss, daily loss, consistency, minimum days; no number is written here),
+//      each naming its plan and size. Members answer with buttons and get a
 //      private (ephemeral) right or wrong. The answers are posted Thursdays from 12:00 PM ET. The quiz is kept in kv (dc:quiz:<Monday>).
 // Every post is claimed with postOnce. The clock tests a time window, so a restart or a slow minute still posts. A channel that is
 // not set is skipped quietly. Embeds are #7CC4FF with Title Case titles.
@@ -40,29 +41,48 @@ async function pollPost(c, at) {
 }
 
 // ---------- 3. rules quiz ----------
-// Each kind returns { q, opts: [text], a: index } from the catalog, or null when the catalog lacks the values
-const num = (x) => (typeof x === 'number' && isFinite(x) ? x : null);
+// Questions come from the live catalog's full rule sets (planRules[plan][size].eval) of the evaluation plans on sale, and each one
+// names its plan and size ("On a $50K Prime evaluation, ..."). The wrong choices are other real values of the same evaluation rule:
+// the same plan's other sizes first, then the other evaluation plans'. Never a funded rule, never a number typed in here. A rule a
+// plan does not have (null or off, such as Prime's daily loss limit) gives no question about that plan; a rule with no second real
+// value gives no question at all. Each kind returns { q, opts: [text], a: index, label, plan, size } or null.
+// A rule's value, or null when the plan has no such rule (consistency 100 or more is off, as in rules.js)
+const val = (ev, key) => { const v = ev[key]; if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) && n > 0 && !(key === 'consistency' && n >= 100) ? n : null; };
 const uniq = (l) => [...new Set(l)];
-function build(label, correct, others, fmt, q) {
-  const all = uniq([correct].concat(others).filter((x) => num(x) != null)).sort((x, y) => x - y).slice(0, 4);
-  if (!all.includes(correct) || all.length < 2) return null; return { q, opts: all.map(fmt), a: all.indexOf(correct), label };
-}
-const KINDS = [
-  (cat, w) => { const sz = bySize(cat, 'maxLoss', w); return sz && build('drawdown', sz.v, sz.all, require('./util').money, `What is the maximum loss limit on a ${K(sz.size)} evaluation?`); },
-  (cat, w) => { const sz = bySize(cat, 'dll', w + 1); return sz && build('daily loss', sz.v, sz.all, require('./util').money, `What is the daily loss limit on a ${K(sz.size)} evaluation?`); },
-  (cat) => { const e = num((cat.evalCommon || {}).consistency); const f = num((cat.fundedCommon || {}).consistency); return e != null && f != null && build('consistency', e, [f], (v) => v + '%', 'What is the consistency rule on an evaluation?'); },
-  (cat) => { const m = num((cat.evalCommon || {}).minDays); const d = num((cat.fundedCommon || {}).winDays); return m != null && d != null && build('minimum days', m, [d], (v) => v + ' days', 'How many trading days do you need at least to pass an evaluation?'); }
-];
 const K = (s) => '$' + s / 1000 + 'K';
-// A size's value for a rule, with every size's value as the other choices
-function bySize(cat, key, w) {
-  const R = cat.evalRules || {}; const sizes = Object.keys(R).map(Number).filter((s) => s > 0 && num((R[s] || {})[key]) != null).sort((a, b) => a - b); if (!sizes.length) return null;
-  const size = pick(sizes, w); return { size, v: R[size][key], all: sizes.map((s) => R[s][key]) };
+const money = (v) => require('./util').money(v);
+const RULES = [
+  { label: 'drawdown', key: 'maxLoss', fmt: money, q: (p) => `On a ${p} evaluation, what is the maximum loss?` },
+  { label: 'daily loss', key: 'dll', fmt: money, q: (p) => `On a ${p} evaluation, what is the daily loss limit?` },
+  { label: 'consistency', key: 'consistency', fmt: (v) => v + '%', q: (p) => `On a ${p} evaluation, what is the consistency rule?` },
+  { label: 'minimum days', key: 'minDays', fmt: (v) => v + ' days', q: (p) => `On a ${p} evaluation, how many trading days do you need at least to pass?` }
+];
+// The evaluation plans and sizes on sale with their evaluation rules, [{ plan, name, size, ev }], ordered by size and then by the
+// catalog's plan order, so the plan changes from one week to the next and the size every few weeks
+function evalSets(cat) {
+  const PR = (cat && cat.planRules) || {}; const out = [];
+  ((cat && cat.plans) || []).forEach((p, i) => {
+    if (!p || p.active === false || p.kind !== 'evaluation' || !PR[p.id]) return;
+    for (const z of p.sizes || []) { const size = Number(z && z.size); const ev = size > 0 && (PR[p.id][size] || {}).eval; if (ev && typeof ev === 'object') out.push({ plan: p.id, name: p.short || p.name || p.id, size, ev, i }); }
+  });
+  return out.sort((x, y) => x.size - y.size || x.i - y.i);
 }
-// 3 questions in turn through the kinds that the catalog can answer
+// One question about rule R, for the n-th set (in turn) of those that have the rule
+function ask(R, sets, n) {
+  const can = sets.filter((x) => val(x.ev, R.key) != null); if (!can.length) return null;
+  const x = pick(can, n); const v = val(x.ev, R.key);
+  const same = can.filter((y) => y.plan === x.plan && y.size !== x.size); const other = can.filter((y) => y.plan !== x.plan).sort((a, b) => (a.size === x.size ? 0 : 1) - (b.size === x.size ? 0 : 1));
+  const wrong = uniq(same.concat(other).map((y) => val(y.ev, R.key))).filter((y) => y !== v).slice(0, 3); if (!wrong.length) return null;
+  const all = [v].concat(wrong).sort((a, b) => a - b);
+  return { q: R.q(`${K(x.size)} ${x.name}`), opts: all.map(R.fmt), a: all.indexOf(v), label: R.label, plan: x.plan, size: x.size };
+}
+// How many times kind k has been asked before week w: week w asks every kind but (w + 3) % 4, so it skips one week in four
+const turn = (w, k) => { const n = RULES.length; return w - Math.max(0, Math.floor((w - ((k + 1) % n) + n - 1) / n)); };
+// 3 questions in turn through the kinds the catalog can answer. Each kind steps to the next plan and size each time it is asked,
+// starting from its own place in the list (so the questions in one week are not all about the same plan)
 function questions(cat, monday) {
-  const w = weekNo(monday); const out = [];
-  for (let i = 0; i < KINDS.length && out.length < 3; i++) { const k = (w + i) % KINDS.length; const q = KINDS[k](cat || {}, w + k); if (q) out.push(q); }
+  const w = weekNo(monday); const sets = evalSets(cat || {}); const out = [];
+  for (let i = 0; i < RULES.length && out.length < 3; i++) { const k = (w + i) % RULES.length; const q = ask(RULES[k], sets, turn(w, k) + k); if (q) out.push(q); }
   return out;
 }
 const quizKey = (monday) => 'dc:quiz:' + monday;
@@ -101,4 +121,4 @@ async function clock(c, at) {
   for (const f of [journalPost, pollPost, quizPost, answersPost]) { try { n += (await f(c, at)) || 0; } catch (e) { console.error('[discord] dc_engage ' + f.name, e.message); } }
   return n;
 }
-module.exports = { clock, components: { [NS]: answer }, _t: { title, weekNo, mondayOf, questions, quizBody, POLLS, journalPost, pollPost, quizPost, answersPost, answer } };
+module.exports = { clock, components: { [NS]: answer }, _t: { title, weekNo, mondayOf, questions, evalSets, quizBody, POLLS, journalPost, pollPost, quizPost, answersPost, answer } };

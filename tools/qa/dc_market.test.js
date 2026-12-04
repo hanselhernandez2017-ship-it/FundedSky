@@ -5,8 +5,8 @@
 //   node --test tools/qa/dc_market.test.js
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test tools/qa/dc_market.test.js
 //
-// Covers: off with no feed (nothing posted, one mod log note a day), a feed returning nothing, the brief window and holidays, the
-// recap time (4:15 PM, early close + 15), stale or missing markets left out, all missing posts nothing, every post claimed once.
+// Covers: off with no feed (nothing posted, one mod log note a week), a connected feed with no fresh prices (one stale note a day),
+// the brief window and holidays, the recap time (4:15 PM, early close + 15), stale or missing markets left out, all missing posts nothing, every post claimed once.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -51,21 +51,29 @@ function fake(day, hm, over = {}) {
   };
 }
 
-test('no feed: nothing to the market channel, one mod log note a day', async () => {
+test('no feed: nothing to the market channel, one mod log note a week', async () => {
   reset();
   assert.equal(P.setFeed(null), undefined); assert.equal(T.feed(), null);
   assert.equal(await P.clock(C, at('2026-12-01', '08:45')), 1);
   assert.equal(to(CH.market).length, 0); assert.equal(to(CH.mod_log).length, 1);
   assert.equal(to(CH.mod_log)[0].body.embeds[0].title, 'Market Brief Is Waiting for a Price Feed');
-  assert.equal(await P.clock(C, at('2026-12-01', '16:15')), 0, 'one note a day');
-  assert.equal(await P.clock(C, at('2026-12-02', '08:50')), 1, 'next day another');
+  assert.equal(await P.clock(C, at('2026-12-01', '16:15')), 0, 'not again the same day');
+  for (const d of ['2026-12-02', '2026-12-03', '2026-12-04']) { assert.equal(await P.clock(C, at(d, '08:50')), 0, d); assert.equal(await P.clock(C, at(d, '16:15')), 0, d); }
+  assert.equal(to(CH.mod_log).length, 1, 'one note for the week');
+  assert.equal(await P.clock(C, at('2026-12-07', '08:50')), 1, 'next week another');
+  assert.equal(to(CH.mod_log)[1].body.embeds[0].title, 'Market Brief Is Waiting for a Price Feed');
 });
 
-test('a feed that returns nothing or throws behaves like no feed', async () => {
+const title0 = (i = 0) => to(CH.mod_log)[i].body.embeds[0].title;
+test('a connected feed that returns nothing or throws: one Market Brief Skipped note a day, never the waiting note', async () => {
   reset(); P.setFeed({ getQuotes: async () => ({}), getSession: async () => null });
   assert.equal(await P.clock(C, at('2026-12-01', '08:50')), 1); assert.equal(to(CH.market).length, 0);
+  assert.equal(title0(), 'Market Brief Skipped: Price Data Was Stale'); assert.match(to(CH.mod_log)[0].body.embeds[0].description, /pre-market brief was not posted/);
+  assert.equal(await P.clock(C, at('2026-12-01', '09:10')), 0, 'not every minute'); assert.equal(await P.clock(C, at('2026-12-01', '16:15')), 0, 'one a day');
+  assert.equal(await P.clock(C, at('2026-12-02', '16:15')), 1, 'the next day'); assert.match(to(CH.mod_log)[1].body.embeds[0].description, /closing recap was not posted/);
   reset(); P.setFeed({ getQuotes: async () => { throw new Error('down'); }, getSession: async () => { throw new Error('down'); } });
   assert.equal(await P.clock(C, at('2026-12-01', '08:50')), 1); assert.equal(to(CH.market).length, 0); assert.equal(to(CH.mod_log).length, 1);
+  assert.equal(title0(), 'Market Brief Skipped: Price Data Was Stale');
   reset(); P.setFeed({ getQuotes: async () => ({}) }); assert.equal(T.feed(), null, 'a feed missing a method is not a feed');
 });
 
@@ -94,6 +102,7 @@ test('brief: stale or missing markets are left out; all missing posts nothing', 
   assert.match(d, /\*\*ES\*\*/); assert.match(d, /\*\*NQ\*\*/); assert.doesNotMatch(d, /\*\*CL\*\*|\*\*GC\*\*/);
   reset(); P.setFeed(fake('2026-12-01', '08:50', { age: { ES: 3600e3, NQ: 3600e3, CL: 3600e3, GC: 3600e3 } }));
   assert.equal(await P.clock(C, at('2026-12-01', '08:50')), 1); assert.equal(to(CH.market).length, 0); assert.equal(to(CH.mod_log).length, 1);
+  assert.equal(title0(), 'Market Brief Skipped: Price Data Was Stale', 'all stale: the stale note');
   reset(); const f = fake('2026-12-01', '08:50'); const q = f.getQuotes; f.getQuotes = async (s) => { const r = await q(s); r.ES.last = NaN; r.NQ.last = null; r.CL.last = '70'; delete r.GC; return r; };
   P.setFeed(f); await P.clock(C, at('2026-12-01', '08:50')); assert.equal(to(CH.market).length, 0, 'bad numbers are not posted');
 });
