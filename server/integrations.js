@@ -27,6 +27,7 @@ const DC_CHANNELS = [['announcements', 'Announcements'], ['payouts', 'Wins and P
   ['calendar', 'Economic Calendar (weekday list and news warnings)'], ['market', 'Market Bells (open, close and holiday notices)'], ['recap', 'Weekly Recap (Fridays)'], ['blog_tips', 'Blog and Daily Tip'], ['giveaways', 'Giveaways'], ['live', 'Live Trading Room (a Stage channel)'], ['welcome', 'Welcome']];
 DC_CHANNELS.push(['journal', 'Trading Journal (a Forum channel: a daily post)'], ['community', 'Community (the weekly poll and rules quiz)']);
 DC_CHANNELS.push(['stats_paid', 'Paid Out Counter (a locked voice channel, renamed daily)'], ['stats_members', 'Members Counter (a locked voice channel, renamed daily)']);
+DC_CHANNELS.push(['help_watch', 'Help Center Watch (the bot answers questions here with an article)'], ['help_watch2', 'Help Center Watch 2 (a second channel, optional)']);
 const DC_ROLES_FIXED = [['member', 'Member'], ['evaluation', 'Evaluation'], ['funded', 'Funded Trader'], ['moderator', 'Moderator (pinged on new tickets)'], ['admin', 'Admin (can dismiss scam flags)'],
   ['paid1', 'Paid Out (first payout)'], ['paid5', 'Paid 5×'], ['paid10', 'Paid 10×'], ['champion', 'Competition Champion'], ['veteran', 'Veteran (first order 6 or more months ago)'], ['live_ping', 'Live Ping (opt-in, pinged before live sessions)']];
 // Size roles: one per account size in the catalog (role_size_<dollars>, e.g. role_size_50000), every plan and every size, on sale or

@@ -96,7 +96,8 @@ const adminActions = {
   transcripts: { roles: ['support'], method: 'GET', readOnly: true, run: async (u, q) => {
     q = q || {}; const st = ['open', 'closed'].includes(q.status) ? q.status : null; const n = Math.min(200, Math.max(1, parseInt(q.limit, 10) || 50)); const off = Math.max(0, parseInt(q.offset, 10) || 0);
     const rows = await db.all("SELECT thread_id, name, discord_id, user_id, status, opened_at, closed_at, closed_by, msg_count, truncated, transcript->'meta'->>'note' note FROM discord_tickets WHERE ($1::text IS NULL OR status=$1) ORDER BY COALESCE(closed_at, opened_at) DESC LIMIT $2 OFFSET $3", [st, n, off]);
-    return { tickets: rows.map(listRow), limit: n, offset: off };
+    let satisfaction = null; try { satisfaction = await require('./dc_help').satisfaction(); } catch (e) { satisfaction = null; }
+    return { tickets: rows.map(listRow), limit: n, offset: off, satisfaction };
   } },
   transcript: { roles: ['support'], method: 'GET', readOnly: true, run: async (u, q) => {
     const id = String((q || {}).id || ''); if (!/^\d{17,20}$/.test(id)) bad('Pick a ticket.');
