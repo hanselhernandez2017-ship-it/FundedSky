@@ -32,7 +32,7 @@ Node.js + Express + Postgres. Entry is `server/index.js`. The schema is in `serv
   - Validate input with `clean()`.
   - Write to the audit log for anything a trader would care about.
   - Return plain-English errors through `bad('...')`.
-- **Webhooks:** must stay idempotent (Sumsub keeps a list of seen events).
+- **Webhooks:** must stay idempotent (Sumsub keeps a list of seen events). Sumsub events with no readable `createdAtMs` are refused (400). The Crisp hook answers only after the event is saved (500 when saving failed). The Crisp chat identity (`fs_sig`) is `<expiry>.<mac of uid|expiry>`, valid 24 hours (`crisp.sigOk`). Tests `tools/qa/crisp.test.js`, `tools/qa/sumsub_hook.test.js`.
 - **Checking changes:** run `node --check server/<file>.js` after every edit. Restart with `tools/dev/up.sh` and test the endpoint with curl using `--resolve <host>:80:127.0.0.1 -b fs_sess=<token>`.
   In a lane (`docs/lanes.md`), restart with `tools/dev/lane.sh up <name>` and use the lane's port in place of 80.
 - **Lanes and `DEV_HOST_PORT`:** `server/hosts.js` adds `DEV_HOST_PORT` to the subdomain addresses it builds (`urlFor`) so lane redirects keep their port. It is set only by `lane.sh` and is ignored in production and on Railway.
@@ -40,6 +40,7 @@ Node.js + Express + Postgres. Entry is `server/index.js`. The schema is in `serv
 - **Paid but not fulfilled:** `payments.sweepUnfulfilled` (automations) finishes paid orders without `meta.fulfilled` after 2 minutes; `core.fulfilOrder` is idempotent and returns `already: true` when it did nothing.
 - **Discord (`server/discord.js`):**
   - Settings are in the `discord` integration (`integrations.js`): Bot Token and OAuth Client Secret are secrets; the IDs, the channel map (`ch_*`) and the role map (`role_*`) are plain fields. Never hard-code a channel or role ID.
+  - REST queue (`call`): one request at a time, in two lines: `first` (someone is waiting: Link Discord, interactions, Settings checks) always before background. A 429, 5xx or no answer puts the job back with a wake-up timer instead of sleeping in the queue; a 429 on a background job holds the background line until its retry time, a global 429 holds both. The Link Discord callback waits at most `D.linkWait` (8 s) in all, then the server join and role sync finish in the background (tests `tools/qa/dc_queue.test.js`).
   - Every Discord address goes through `netguard.discordUrl` (only `https://discord.com/api/v10`). For tests, use the local stand-in with `DISCORD_API_BASE` (`http://127.0.0.1:<port>`, non-production only). Never call real Discord from a test.
   - Posts are claimed with `automations.once()` (`auto_sent`, keys `dc:...`) before sending, and released when Discord could not be reached. The 15-minute run (`discord.tick`) catches anything missed. Nothing from before `kv discord.since` is posted, and mock or test traders never are.
   - Account changes call `discord.syncSoon(userId)` (5 s later, after the commit). The 15-minute run fixes anyone whose `users.discord_roles` no longer matches `decide()`; the nightly run (after 3 AM ET, in the background, outside the automations lock) reads each member's roles and sends only the differences. A trader Discord reports as not in the server gets `discord_left_at` and is skipped until they re-link, click I Agree to the Rules, or the nightly check finds them back.

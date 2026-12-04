@@ -8,7 +8,19 @@ const I = require('./integrations');
 
 const API = 'https://api.crisp.chat/v1/website/';
 const headers = (c) => ({ Authorization: 'Basic ' + Buffer.from(c.tokenId + ':' + c.tokenKey).toString('base64'), 'X-Crisp-Tier': 'website', 'Content-Type': 'application/json' });
-const sigFor = (uid) => I.mac('crisp-user:' + uid).slice(0, 40);
+// The proof that a chat's fs_uid is the signed-in trader: "<expiry>.<mac>", where expiry is a Unix time in seconds SIG_TTL from when
+// the page was served and the mac covers "uid|expiry". A copied signature stops working at its expiry (each page load gives a new
+// one, and a reload links a chat whose signature ran out: session:set_data below). Signatures from before Dec 2026 (the mac of the
+// uid alone, no expiry) are no longer accepted: such a chat opens as a guest ticket until the trader's next page load.
+const SIG_TTL = 24 * 3600;
+const macFor = (uid, exp) => I.mac('crisp-user:' + uid + '|' + exp).slice(0, 40);
+const sigFor = (uid, now = Date.now()) => { const exp = Math.floor(now / 1000) + SIG_TTL; return exp + '.' + macFor(uid, exp); };
+// True when sig is a signature we made for uid that has not expired (an expiry further ahead than SIG_TTL is refused as well)
+function sigOk(uid, sig, now = Date.now()) {
+  const m = /^(\d{10})\.([0-9a-f]{40})$/.exec(String(sig || '')); if (!m || !/^\d{1,9}$/.test(String(uid || ''))) return false;
+  const exp = Number(m[1]); const t = Math.floor(now / 1000); if (exp <= t || exp > t + SIG_TTL + 300) return false;
+  return require('./hooks').same(m[2], macFor(uid, exp));
+}
 // What the dashboard and checkout give Crisp for a signed-in trader
 const identity = (user) => (user ? { id: String(user.id), sig: sigFor(user.id) } : null);
 
@@ -35,7 +47,7 @@ function textOf(d) {
 async function whoIs(c, sid) {
   let meta = {}; try { meta = (await call(c, 'GET', '/conversation/' + sid + '/meta')) || {}; } catch (e) { /* keep what the hook gave */ }
   const data = meta.data || {}; let uid = null;
-  if (/^\d{1,9}$/.test(String(data.fs_uid || '')) && require('./hooks').same(String(data.fs_sig || ''), sigFor(data.fs_uid))) { const u = await db.one('SELECT id FROM users WHERE id=$1', [+data.fs_uid]); if (u) uid = u.id; }
+  if (sigOk(String(data.fs_uid || ''), data.fs_sig)) { const u = await db.one('SELECT id FROM users WHERE id=$1', [+data.fs_uid]); if (u) uid = u.id; }
   return { uid, name: (meta.nickname || '').slice(0, 120) || null, email: (meta.email || '').slice(0, 200) || null };
 }
 
@@ -59,14 +71,19 @@ async function rotateHookKey(actorId) {
   return { url: require('./auth').BASE() + '/api/hooks/crisp?key=' + key, at };
 }
 
-// Web hook from Crisp. Answer fast (Crisp waits about 2 seconds), then do the work.
+// Web hook from Crisp. The event is handled before the answer: 200 once it is saved, 500 when saving failed (logged in webhook_log,
+// ids only), so a failed insert is never reported to Crisp as delivered. Crisp waits about 2 seconds; a slower event is still
+// finished here after Crisp stops waiting. A repeat is harmless: the ticket is one per chat (crisp_session) and a message one per
+// fingerprint (ext_id).
 async function hook(req, res) {
-  const c = await conf(); const key = String(req.query.key || '');
-  if (!c || !(await hookKeyOk(key))) { await require('./hooks').refused('crisp', req, c ? 'bad key' : 'not configured'); return res.status(403).end(); }
+  const H = require('./hooks'); const c = await conf(); const key = String(req.query.key || '');
+  if (!c || !(await hookKeyOk(key))) { await H.refused('crisp', req, c ? 'bad key' : 'not configured'); return res.status(403).end(); }
   let ev; try { ev = JSON.parse(Buffer.isBuffer(req.body) ? req.body.toString('utf8') : JSON.stringify(req.body)); } catch (e) { return res.status(400).end(); }
+  if (!ev || ev.website_id !== c.websiteId) return res.status(200).end();
+  const event = String(ev.event || '').slice(0, 60);
+  try { await handle(c, ev.event, ev.data || {}); }
+  catch (e) { console.error('Crisp hook', event, e.message); await H.log('crisp', event, false, 'not saved: ' + String((e && e.code) || 'error').slice(0, 40)); return res.status(500).end(); }
   res.status(200).end();
-  if (!ev || ev.website_id !== c.websiteId) return;
-  try { await handle(c, ev.event, ev.data || {}); } catch (e) { console.error('Crisp hook', ev.event, e.message); }
 }
 
 async function ticketFor(sid) { return db.one('SELECT * FROM tickets WHERE crisp_session=$1', [sid]); }
@@ -87,8 +104,10 @@ async function handle(c, event, d) {
     }
     if (fp && (await db.one('SELECT 1 FROM ticket_msgs WHERE ticket_id=$1 AND ext_id=$2', [t.id, fp]))) return; // our own reply coming back, or a repeat
     const by = visitor ? null : String((d.user && d.user.nickname) || 'Crisp').slice(0, 60);
-    await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,internal,body,ext_id,ext_by,created_at) VALUES($1,NULL,$2,$3,$4,$5,$6,COALESCE(to_timestamp($7::double precision/1000), now())) ON CONFLICT DO NOTHING',
+    // a repeat delivered while the first is still being handled stops here too (the insert finds the fingerprint already saved)
+    const saved = await db.one('INSERT INTO ticket_msgs(ticket_id,author_id,staff,internal,body,ext_id,ext_by,created_at) VALUES($1,NULL,$2,$3,$4,$5,$6,COALESCE(to_timestamp($7::double precision/1000), now())) ON CONFLICT DO NOTHING RETURNING id',
       [t.id, !visitor, d.type === 'note', text.slice(0, 5000), fp, by, d.timestamp || null]);
+    if (!saved) return;
     // A visitor message (re)opens the ticket; an answer given in Crisp (an agent, or the AI agent) waits on the trader,
     // unless the AI agent handed the chat to the team.
     const handoff = !visitor && /transferred to our support team|team member will|connect you (with|to) (a|our)/i.test(text);
@@ -115,4 +134,4 @@ async function reply(t, body, agent) {
 // Solved or reopened on the board: same state in Crisp. A failure here never blocks the board.
 async function setState(t, solved) { try { const c = await conf(); if (c && t.crisp_session) await call(c, 'PATCH', '/conversation/' + t.crisp_session + '/state', { state: solved ? 'resolved' : 'unresolved' }); } catch (e) { console.error('Crisp state', e.message); } }
 
-module.exports = { hookKeyInfo, rotateHookKey, hook, reply, setState, identity, headers, ready, handle, sigFor };
+module.exports = { hookKeyInfo, rotateHookKey, hook, reply, setState, identity, headers, ready, handle, sigFor, sigOk, SIG_TTL };

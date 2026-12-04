@@ -90,6 +90,8 @@ const D = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   // How long an interaction handler may take before the first answer becomes a defer (Discord allows 3 seconds in all)
   budget: 2000,
+  // How long the Link Discord callback keeps the trader waiting in all (callback(): what is left then finishes in the background)
+  linkWait: 8000,
   minute: async (m) => !!(await db.one("INSERT INTO kv(k,v) VALUES('discord.clock', jsonb_build_object('m', $1::text)) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v, updated_at=now() WHERE (kv.v->>'m') IS NULL OR (kv.v->>'m') < $1::text RETURNING k", [m]))
 };
 
@@ -109,14 +111,35 @@ const safePath = (p) => String(p || '').replace(/^(\/webhooks\/\d+)\/.*$/, '$1/�
 class DiscordError extends Error { constructor(status, body, path) { super((body && body.message) || 'Discord returned ' + status); this.status = status; this.code = body && body.code; this.path = safePath(path); } }
 // A post worth trying again later: Discord did not answer, answered 5xx, or kept saying 429
 const retryable = (e) => !(e instanceof DiscordError) || e.status >= 500 || e.status === 429;
-const Q = []; let busy = false; let pauseUntil = 0; const MAXQ = 500;
+// The queue: one request at a time, in two lines. HI holds 'first' jobs (someone is waiting on a page or a button: Link Discord,
+// interactions, Settings checks), LO everything else (posts, role sync runs, DMs). A ready HI job always goes before LO.
+// Nothing sleeps inside pump: a job Discord answered with 429 (or a 5xx or no answer, tried once more) is put back at the front of its
+// line with a wake-up timer (job.waiting), and the other ready jobs run meanwhile. A 429 on a background job also holds the whole LO
+// line until its retry time (the background keeps the old pace and does not pile more 429s on Discord); a global 429 holds both lines.
+const HI = []; const LO = []; let busy = false; const MAXQ = 500;
+const hold = { all: null, bg: null };
+function holdFor(kind, ms) {
+  const until = Date.now() + ms; if (hold[kind] && hold[kind].until >= until) return;
+  const h = { until }; hold[kind] = h; D.sleep(ms).then(() => { if (hold[kind] === h) hold[kind] = null; pump(); });
+}
 function enqueue(fn, first) {
-  if (Q.length >= MAXQ) return Promise.reject(new Error('Too many Discord requests waiting'));
-  return new Promise((resolve, reject) => { const job = { fn, resolve, reject }; if (first) Q.unshift(job); else Q.push(job); pump(); });
+  if (HI.length + LO.length >= MAXQ) return Promise.reject(new Error('Too many Discord requests waiting'));
+  return new Promise((resolve, reject) => { (first ? HI : LO).push({ fn, resolve, reject, first: !!first, attempt: 0, waiting: false }); pump(); });
+}
+function nextJob() {
+  if (hold.all) return null;
+  for (const L of hold.bg ? [HI] : [HI, LO]) { const i = L.findIndex((j) => !j.waiting); if (i >= 0) return L.splice(i, 1)[0]; }
+  return null;
 }
 async function pump() {
   if (busy) return; busy = true;
-  try { while (Q.length) { const j = Q.shift(); try { j.resolve(await j.fn()); } catch (e) { j.reject(e); } } } finally { busy = false; }
+  try {
+    for (let j = nextJob(); j; j = nextJob()) {
+      let out; try { out = await j.fn(j); } catch (e) { j.reject(e); continue; }
+      if (out && out.again != null) { j.attempt++; j.waiting = true; (j.first ? HI : LO).unshift(j); D.sleep(out.again).then(() => { j.waiting = false; pump(); }); }
+      else j.resolve(out ? out.value : undefined);
+    }
+  } finally { busy = false; }
 }
 // One request. opt: { token (bot token; default the saved one), auth: 'bot' | 'bearer' | 'none', bearer, json, form (urlencoded),
 // files: [{ name, data: Buffer, type }], reason (audit log reason in Discord), first (jump the queue),
@@ -124,38 +147,39 @@ async function pump() {
 async function call(method, path, opt = {}) {
   const url = NG.discordUrl(path);
   let token = opt.token; if (opt.auth !== 'none' && opt.auth !== 'bearer' && !token) { const c = await stored(); token = c && c.botToken; if (!token) throw new Error('Add the Bot Token in Settings › Integrations › Discord.'); }
-  const run = async () => {
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const wait = pauseUntil - Date.now(); if (wait > 0) await D.sleep(Math.min(wait, 30000));
-      if (opt.until && Date.now() > opt.until) throw Object.assign(new Error('The interaction token expired before this request could be sent'), { expired: true });
-      const headers = { 'User-Agent': UA };
-      if (opt.auth === 'bearer') headers.Authorization = 'Bearer ' + opt.bearer; else if (opt.auth !== 'none') headers.Authorization = 'Bot ' + token;
-      if (opt.reason) headers['X-Audit-Log-Reason'] = encodeURIComponent(cut(opt.reason, 400));
-      let body;
-      if (opt.files && opt.files.length) { const fd = new FormData(); fd.append('payload_json', JSON.stringify(Object.assign({}, opt.json || {}, { attachments: opt.files.map((f, i) => ({ id: i, filename: f.name })) })));
-        opt.files.forEach((f, i) => fd.append(`files[${i}]`, new Blob([f.data], { type: f.type || 'application/octet-stream' }), f.name)); body = fd; }
-      else if (opt.form) { headers['Content-Type'] = 'application/x-www-form-urlencoded'; body = new URLSearchParams(opt.form).toString(); }
-      else if (opt.json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(opt.json); }
-      let r;
-      try { r = await fetch(url, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(10000) }); }
-      catch (e) { if (attempt < 1) { await D.sleep(1000); continue; } throw e; }
-      const text = await r.text().catch(() => ''); let j = null; try { j = text ? JSON.parse(text) : null; } catch (e) { j = null; }
-      if (r.status === 429) {
-        const sec = Number((j && j.retry_after) != null ? j.retry_after : r.headers.get('retry-after')) || 1;
-        if ((j && j.global) || r.headers.get('x-ratelimit-global')) pauseUntil = Date.now() + sec * 1000;
-        if (attempt < 3 && sec <= 60) { await D.sleep(Math.ceil(sec * 1000) + 50); continue; }
-        throw new DiscordError(429, j, path);
-      }
-      if (r.status >= 500 && attempt < 1) { await D.sleep(1000); continue; }
-      if (!r.ok) throw new DiscordError(r.status, j, path);
-      return j;
+  const expired = () => Object.assign(new Error('The interaction token expired before this request could be sent'), { expired: true });
+  // One attempt per turn in the queue (job.attempt counts the turns). Returns { value }, or { again: ms } to be put back and tried
+  // again after ms (never past opt.until: that throws expired now); throws when the answer is final.
+  const run = async (job) => {
+    const again = (ms) => { if (opt.until && Date.now() + ms > opt.until) throw expired(); return { again: ms }; };
+    if (opt.until && Date.now() > opt.until) throw expired();
+    const headers = { 'User-Agent': UA };
+    if (opt.auth === 'bearer') headers.Authorization = 'Bearer ' + opt.bearer; else if (opt.auth !== 'none') headers.Authorization = 'Bot ' + token;
+    if (opt.reason) headers['X-Audit-Log-Reason'] = encodeURIComponent(cut(opt.reason, 400));
+    let body;
+    if (opt.files && opt.files.length) { const fd = new FormData(); fd.append('payload_json', JSON.stringify(Object.assign({}, opt.json || {}, { attachments: opt.files.map((f, i) => ({ id: i, filename: f.name })) })));
+      opt.files.forEach((f, i) => fd.append(`files[${i}]`, new Blob([f.data], { type: f.type || 'application/octet-stream' }), f.name)); body = fd; }
+    else if (opt.form) { headers['Content-Type'] = 'application/x-www-form-urlencoded'; body = new URLSearchParams(opt.form).toString(); }
+    else if (opt.json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(opt.json); }
+    let r;
+    try { r = await fetch(url, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(10000) }); }
+    catch (e) { if (job.attempt < 1) return again(1000); throw e; }
+    const text = await r.text().catch(() => ''); let j = null; try { j = text ? JSON.parse(text) : null; } catch (e) { j = null; }
+    if (r.status === 429) {
+      const sec = Number((j && j.retry_after) != null ? j.retry_after : r.headers.get('retry-after')) || 1; const ms = Math.ceil(sec * 1000) + 50;
+      // a global limit holds every request; a limit on a background request holds the background line (interactive ones still go)
+      if ((j && j.global) || r.headers.get('x-ratelimit-global')) holdFor('all', Math.min(ms, 30000)); else if (!job.first) holdFor('bg', Math.min(ms, 60050));
+      if (job.attempt < 3 && sec <= 60) return again(ms);
+      throw new DiscordError(429, j, path);
     }
-    throw new DiscordError(429, null, path);
+    if (r.status >= 500 && job.attempt < 1) return again(1000);
+    if (!r.ok) throw new DiscordError(r.status, j, path);
+    return { value: j };
   };
   return enqueue(run, !!opt.first);
 }
-// Tests only: resolves once no request is waiting or running, and clears a global rate-limit pause left by an earlier test
-const _idle = async () => { while (busy || Q.length) await new Promise((r) => setTimeout(r, 5)); pauseUntil = 0; };
+// Tests only: resolves once no request is waiting or running, and clears a rate-limit hold left by an earlier test
+const _idle = async () => { while (busy || HI.length || LO.length) await new Promise((r) => setTimeout(r, 5)); hold.all = null; hold.bg = null; };
 const embed = (o) => Object.assign({ color: BLUE }, o, { title: o.title ? cut(o.title, 256) : undefined, description: o.description ? cut(o.description, 4000) : undefined });
 // Send a message to a mapped channel. mentions: Discord user ids that may be pinged (everything else, @everyone included, is not).
 async function send(channelId, msg, files, mentions, roles) {
@@ -285,8 +309,9 @@ const keysOf = (want, K) => K.give.filter((k) => want[k]);
 const same = (a, b) => JSON.stringify((a || []).slice().sort()) === JSON.stringify((b || []).slice().sort());
 // Puts the roles right for one trader. force (link, nightly, Check Roles Now): read the member's roles from Discord and send only
 // what differs from them; otherwise compare with what was last given (users.discord_roles: the keys given, picked roles only) and
-// send only what changed. K: roleKeys() (worked out once per run by syncAll).
-async function syncRow(c, u, force, K) {
+// send only what changed. K: roleKeys() (worked out once per run by syncAll). first: someone is waiting (Link Discord), so the
+// requests go in the interactive line of the queue.
+async function syncRow(c, u, force, K, first) {
   if (!K) K = roleKeys(c, await catSizes());
   const want = decide(u, K.give); const prev = Array.isArray(u.discord_roles) ? u.discord_roles : null; const now = keysOf(want, K);
   // Not in the server any more (discord_left_at): nothing is sent until they re-link, click I Agree to the Rules, or the nightly
@@ -295,21 +320,21 @@ async function syncRow(c, u, force, K) {
   if (!force && prev && same(prev, now)) return { changed: false };
   const left = async () => { if (!u.discord_left_at) await db.q("UPDATE users SET discord_roles='[]'::jsonb, discord_left_at=now() WHERE id=$1", [u.id]); return { changed: false, left: true }; };
   let have = null;
-  if (force) { try { const m = await call('GET', `/guilds/${c.guildId}/members/${u.discord_id}`, { token: c.botToken }); have = new Set((m && m.roles) || []); } catch (e) { if (e.status === 404 && e.code === 10007) return left(); throw e; }
+  if (force) { try { const m = await call('GET', `/guilds/${c.guildId}/members/${u.discord_id}`, { token: c.botToken, first }); have = new Set((m && m.roles) || []); } catch (e) { if (e.status === 404 && e.code === 10007) return left(); throw e; }
     if (u.discord_left_at) await db.q('UPDATE users SET discord_left_at=NULL WHERE id=$1', [u.id]); }
   for (const k of K.manage) {
     const rid = role(c, k); if (!rid) continue; const had = have ? have.has(rid) : prev ? prev.includes(k) : null; const w = !!want[k];
     if (had === w) continue;
-    try { await call(w ? 'PUT' : 'DELETE', `/guilds/${c.guildId}/members/${u.discord_id}/roles/${rid}`, { token: c.botToken, reason: 'FundedSky role sync' }); }
+    try { await call(w ? 'PUT' : 'DELETE', `/guilds/${c.guildId}/members/${u.discord_id}/roles/${rid}`, { token: c.botToken, reason: 'FundedSky role sync', first }); }
     catch (e) { if (e.status === 404 && e.code === 10007) return left(); throw e; }
   }
   await db.q('UPDATE users SET discord_roles=$2 WHERE id=$1', [u.id, JSON.stringify(now)]);
   if (!same(prev || [], now) || u.discord_left_at) await require('./core').audit(null, 'discord.roles', u.tid, { discord: u.discord_id, from: prev || [], to: now });
   return { changed: true, roles: now };
 }
-async function syncUser(uid, force) {
+async function syncUser(uid, force, first) {
   const c = await bot(); if (!c) return null; const u = await db.one(ROLE_SQL + ' AND u.id=$1', [uid]); if (!u) return null;
-  return syncRow(c, u, force);
+  return syncRow(c, u, force, null, first);
 }
 // A few seconds after an account changes (the change's transaction has committed by then); several changes at once sync once
 const soon = new Map();
@@ -357,11 +382,14 @@ async function callback(req, res) {
   if (req.query.error) return back(req.query.error === 'access_denied' ? 'denied' : 'failed');
   const nonce = checkState(req.query.state, req.sess, req.user.id); if (!nonce || !(await D.claim('dcstate:' + nonce))) return back('state');
   const c = await conf(); if (!oauthReady(c)) return back('off');
+  // The trader is waiting on this page: the code exchange and the user read are not sent once D.linkWait is up (a rate limit);
+  // the trader is sent back with dc=failed ("Discord did not answer. Try again in a minute")
+  const until = Date.now() + D.linkWait;
   let tok, me;
   try {
-    tok = await call('POST', '/oauth2/token', { auth: 'none', form: { client_id: c.clientId, client_secret: c.clientSecret, grant_type: 'authorization_code', code: String(req.query.code || '').slice(0, 200), redirect_uri: callbackUrl() }, first: true });
+    tok = await call('POST', '/oauth2/token', { auth: 'none', form: { client_id: c.clientId, client_secret: c.clientSecret, grant_type: 'authorization_code', code: String(req.query.code || '').slice(0, 200), redirect_uri: callbackUrl() }, first: true, until });
     if (!tok || !tok.access_token) throw new Error('no token');
-    me = await call('GET', '/users/@me', { auth: 'bearer', bearer: tok.access_token, first: true });
+    me = await call('GET', '/users/@me', { auth: 'bearer', bearer: tok.access_token, first: true, until });
     if (!me || !/^\d{17,20}$/.test(String(me.id || ''))) throw new Error('no user');
   } catch (e) { failed('Link Discord', e); return back('failed'); }
   const name = clean(me.global_name || me.username, 60) || clean(me.username, 60);
@@ -373,14 +401,20 @@ async function callback(req, res) {
   try { await db.q('UPDATE users SET discord_id=$2, discord_username=$3, discord_linked_at=now(), discord_roles=NULL, discord_left_at=NULL WHERE id=$1', [req.user.id, me.id, name]); }
   catch (e) { if (e.code === '23505') return back('taken'); throw e; }
   await require('./core').audit(req.user.id, 'discord.link', req.user.tid, { discord: me.id, username: name, replaced: replaced || undefined, oldRolesLeft: oldLeft.length ? oldLeft : undefined });
-  // Add them to the server (201 added; 204 already a member, when Discord ignores the roles sent, so role sync gives them below)
-  let joined = true;
-  try { await call('PUT', `/guilds/${c.guildId}/members/${me.id}`, { token: c.botToken, json: Object.assign({ access_token: tok.access_token }, role(c, 'member') ? { roles: [role(c, 'member')] } : {}), reason: 'Linked from the FundedSky dashboard', first: true }); }
-  catch (e) { joined = false; failed('Add to server', e); }
-  tok = null;
-  if (joined) await syncUser(req.user.id, true).catch((e) => failed('Role sync', e));
-  fanout('onLink', req.user.id, me.id, c);
-  return back(joined ? 'linked' : 'nojoin');
+  // Add them to the server (201 added; 204 already a member, when Discord ignores the roles sent, so role sync gives them below),
+  // then sync their roles. The trader waits for this only until D.linkWait (8 s, counted from the start) is up: after that they go
+  // back to Settings ("your roles are on their way") and the join and the sync finish in the background, in the interactive line.
+  const access = tok.access_token; tok = null;
+  const rest = (async () => {
+    let joined = true;
+    try { await call('PUT', `/guilds/${c.guildId}/members/${me.id}`, { token: c.botToken, json: Object.assign({ access_token: access }, role(c, 'member') ? { roles: [role(c, 'member')] } : {}), reason: 'Linked from the FundedSky dashboard', first: true }); }
+    catch (e) { joined = false; failed('Add to server', e); }
+    if (joined) await syncUser(req.user.id, true, true).catch((e) => failed('Role sync', e));
+    fanout('onLink', req.user.id, me.id, c);
+    return joined;
+  })();
+  let timer; const joined = await Promise.race([rest, new Promise((r) => { timer = setTimeout(() => r(null), Math.max(0, until - Date.now())); })]); clearTimeout(timer);
+  return back(joined === false ? 'nojoin' : 'linked');
 }
 async function unlink(user) {
   const u = await db.one('SELECT id, tid, discord_id, discord_roles FROM users WHERE id=$1', [user.id]); if (!u || !u.discord_id) bad('Your Discord account is not linked.');
@@ -1044,4 +1078,4 @@ module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, 
   plugins, action, xGuard, MAIL_KEYS, dispatch, onMail, forget, clock, startClock, stopClock, commandList, commandHash, autoCommands, MODS, _use, _reset,
   optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, lastStatus, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
   start, callback, unlink, pastIds, forgetAudit, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,
-  inDm, fit, _timing: timing, MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: Q, _idle };
+  inDm, fit, _timing: timing, MANAGED, ROLE_SQL, roleKeys, markSince, syncAllBackground, postStatus, postPanel, registerCommands, guildLists, test, tick, PANELS, COMMANDS, D, _q: { HI, LO, hold }, _idle };

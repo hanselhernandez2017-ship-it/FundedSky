@@ -32,8 +32,10 @@ async function sumsubHook(req, res) {
   if (!ev || typeof ev !== 'object') return res.status(400).send('not json');
   const type = String(ev.type || '').slice(0, 60);
   // An old signed event sent again (a replay) must not change anyone's identity status: events older than 7 days are ignored,
-  // and the same event is handled once (webhook_events, by the body's digest)
-  { const at = sumsubAt(ev); if (Number.isFinite(at) && Date.now() - at > 7 * 864e5) { await H.log('sumsub', 'old event ignored', false, type); return res.json({ ok: true, ignored: 'old' }); } }
+  // and the same event is handled once (webhook_events, by the body's digest). An event with no readable time (createdAtMs) cannot
+  // be dated, so it is refused (400, logged) rather than let past the age check.
+  { const at = sumsubAt(ev); if (!Number.isFinite(at)) { await H.log('sumsub', 'no event time refused', false, type); return res.status(400).json({ ok: false, error: 'no event time' }); }
+    if (Date.now() - at > 7 * 864e5) { await H.log('sumsub', 'old event ignored', false, type); return res.json({ ok: true, ignored: 'old' }); } }
   // On the live site, sandbox events and events for another verification level never change a trader
   if (H.PROD && (ev.sandboxMode === true || (ev.levelName && c.levelName && ev.levelName !== c.levelName))) { await H.log('sumsub', ev.sandboxMode === true ? 'sandbox event ignored' : 'other level ignored', false, type); return res.json({ ok: true, ignored: ev.sandboxMode === true ? 'sandbox' : 'level' }); }
   const dg = 'body:' + crypto.createHash('sha256').update(raw).digest('hex').slice(0, 32);
@@ -76,15 +78,17 @@ async function sumsubHandle(ev, c) {
   const ext = String(ev.externalUserId || ''); const uid = /^fs-\d{1,9}$/.test(ext) ? parseInt(ext.slice(3), 10) : 0;
   if (!uid) return { skipped: 'no trader' };
   if (!['applicantReviewed', 'applicantPending', 'applicantCreated'].includes(ev.type)) return { skipped: 'type' };
+  // sumsubHook refuses an event with no time; checked again here so the older-than-the-last-event guard below can never be skipped
+  const at = sumsubAt(ev); if (!Number.isFinite(at)) return { skipped: 'no event time' };
   const now = await applicantNow(c, ev, uid);
   if (now.skip) return { skipped: now.skip };
-  const at = sumsubAt(ev); let state;
+  let state;
   if (now.from === 'sumsub') {
     state = now.review;
-    if (Number.isFinite(at)) await db.q("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || jsonb_build_object('lastEventAt', GREATEST(COALESCE((kyc->>'lastEventAt')::bigint, 0), $2::bigint)) WHERE id=$1", [uid, at]);
+    await db.q("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || jsonb_build_object('lastEventAt', GREATEST(COALESCE((kyc->>'lastEventAt')::bigint, 0), $2::bigint)) WHERE id=$1", [uid, at]);
   } else {
     // only the event to go on: one older than the last event applied for this trader is skipped
-    if (Number.isFinite(at) && !(await db.one("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || jsonb_build_object('lastEventAt', $2::bigint) WHERE id=$1 AND COALESCE((kyc->>'lastEventAt')::bigint, 0) <= $2 RETURNING id", [uid, at]))) return { skipped: 'older than the last event', from: 'event' };
+    if (!(await db.one("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || jsonb_build_object('lastEventAt', $2::bigint) WHERE id=$1 AND COALESCE((kyc->>'lastEventAt')::bigint, 0) <= $2 RETURNING id", [uid, at]))) return { skipped: 'older than the last event', from: 'event' };
     state = ev.type === 'applicantReviewed' ? { reviewStatus: 'completed', reviewResult: ev.reviewResult || {} } : { reviewStatus: 'pending' };
   }
   const rr = (state && state.reviewResult) || {}; const ans = state && state.reviewStatus === 'completed' ? rr.reviewAnswer : null;
