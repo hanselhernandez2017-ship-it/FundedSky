@@ -68,7 +68,7 @@ function planNameOf(fs, cat) {
 function labelOf(a, fs, cat) {
   if (a.kind === 'practice') return 'Practice';
   const k = KIND_NAME[a.kind] || 'Account'; if (!fs) return k;
-  return `${planNameOf(fs, cat)} ${fmtK(+fs.size)} ${k}`;
+  return `${String(planNameOf(fs, cat)).replace(/ Plan$/, '')} ${fmtK(+fs.size)} ${k}`;
 }
 const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
 // The account's rule lines (rules.perpsCheck on its snapshot) for the picker; null for Practice and accounts with no snapshot
