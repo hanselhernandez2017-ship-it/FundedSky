@@ -6,7 +6,7 @@ const db = require('./db');
 const core = require('./core');
 const content = require('./content');
 const PW = require('./perpsw');
-const { bad, clean, ET } = require('./util');
+const { bad, clean } = require('./util');
 
 const isLive = (c) => c && (c.st === 'live' || c.st === 'running');
 const isOver = (c) => c && (c.st === 'ended' || c.st === 'done');
@@ -17,9 +17,10 @@ const ordinal = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2
 const kvGet = async (k, q) => ((await (q || db).one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v;
 const kvPut = (k, v, q) => (q || db).q('INSERT INTO kv(k,v,updated_at) VALUES($1,$2,now()) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [k, JSON.stringify(v)]);
 
-// ---- Dates: kept as YYYY-MM-DD (Eastern Time); the short text traders see ("Nov 27") is made from them
+// ---- Dates: kept as YYYY-MM-DD (UTC); the short text traders see ("Nov 27") is made from them
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const todayET = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: ET });
+// Competitions run on the UTC trading day (markets are 24/7): a competition starts at 00:00 UTC on its start date and ends at 00:00 UTC after its end date
+const todayUTC = (d = new Date()) => d.toISOString().slice(0, 10);
 const realDay = (y, m, d) => { const x = new Date(Date.UTC(y, m - 1, d)); return x.getUTCFullYear() === y && x.getUTCMonth() === m - 1 && x.getUTCDate() === d ? x.toISOString().slice(0, 10) : null; };
 // "2026-11-27", "Nov 27" or "Nov 27, 2026" -> "2026-11-27"; null when it is not a real date. Without a year, the nearest one is meant.
 function dayOf(v) {
@@ -28,10 +29,10 @@ function dayOf(v) {
   m = /^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$/.exec(s); if (!m) return null;
   const mo = MON.findIndex((x) => x.toLowerCase() === m[1].toLowerCase()) + 1; if (!mo) return null;
   if (m[3]) return realDay(+m[3], mo, +m[2]);
-  const now = new Date(todayET() + 'T00:00:00Z'); const y = now.getUTCFullYear();
+  const now = new Date(todayUTC() + 'T00:00:00Z'); const y = now.getUTCFullYear();
   return [y - 1, y, y + 1].map((yy) => realDay(yy, mo, +m[2])).filter(Boolean).sort((a, b) => Math.abs(new Date(a) - now) - Math.abs(new Date(b) - now))[0] || null;
 }
-const dayText = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${MON[m - 1]} ${d}${y !== +todayET().slice(0, 4) ? ', ' + y : ''}`; };
+const dayText = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${MON[m - 1]} ${d}${y !== +todayUTC().slice(0, 4) ? ', ' + y : ''}`; };
 
 // ---- Prizes: each competition has its own list, one entry per place. The text traders see is made from it.
 const prizeLabel = (p) => (p.type === 'funded' ? `${K(p.size)} Funded Account` : p.type === 'eval' ? `Free ${K(p.size)} Evaluation` : p.type === 'credits' ? `${Number(p.amount).toLocaleString('en-US')} Credits` : p.note);
@@ -96,7 +97,7 @@ const RULES_TEXT = ['Traders are ranked by profit on their competition account, 
   'Traders with the same profit share the same rank.',
   'When a tie decides who gets a prize, the trader who reached that profit first (the earlier last trade) is placed higher. If that is also equal, the trader who registered first is placed higher.',
   'Prizes go to ranked traders who finish in profit. Traders who have not traded yet are listed without a rank.',
-  'A competition starts at the beginning of its start date and ends at the end of its end date, Eastern Time.'];
+  'A competition starts at the beginning of its start date and ends at the end of its end date, UTC.'];
 
 // One competition in the shape the rest of the app reads. Lenient: older saved rows get their dates and prizes worked out.
 function shape(c, table) {
@@ -132,12 +133,14 @@ async function validate(value) {
 }
 
 // A plan and size the rule engine knows, as close as possible to the competition's size
-function planFor(cat, size) {
-  const evals = cat.plans.filter((p) => p.kind !== 'funded' && p.id !== 'instant');
-  const pref = evals.find((p) => p.id === 'prime') || evals[0];
-  for (const p of [pref, ...evals]) { if (p && p.sizes.some((z) => z.size === size)) return { plan: p.id, size, platform: p.defPlatform && p.platforms.includes(p.defPlatform) ? p.defPlatform : p.platforms[0] }; }
+// Perps only: an active evaluation plan that trades on FundedSky Trade (the competition's own plan if it names one, else Classic)
+const COMP_PLATFORM = 'FundedSky Trade';
+function planFor(cat, size, planId) {
+  const evals = cat.plans.filter((p) => p.kind !== 'funded' && p.id !== 'instant' && p.active !== false && (p.platforms || []).includes(COMP_PLATFORM));
+  const pref = evals.find((p) => p.id === planId) || evals.find((p) => p.id === 'classic') || evals[0]; if (!pref) bad('There is no active FundedSky Trade plan for a competition account.');
+  for (const p of [pref, ...evals]) { if (p && p.sizes.some((z) => z.size === size)) return { plan: p.id, size, platform: COMP_PLATFORM }; }
   const all = pref.sizes.map((z) => z.size).sort((a, b) => Math.abs(a - size) - Math.abs(b - size));
-  return { plan: pref.id, size: all[0], platform: pref.platforms[0] };
+  return { plan: pref.id, size: all[0], platform: COMP_PLATFORM };
 }
 
 let syncing = null;
@@ -192,7 +195,7 @@ async function perpsFollow(compId) {
   return out;
 }
 async function openFor(c, userId, cat) {
-  cat = cat || await core.catalog(); const p = planFor(cat, sizeOf(c));
+  cat = cat || await core.catalog(); const p = planFor(cat, sizeOf(c), c.plan);
   return db.tx(async (t) => {
     const lock = await t.one('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]); if (!lock) return null;
     const have = await t.one('SELECT id FROM accounts WHERE user_id=$1 AND comp=$2', [userId, c.id]); if (have) return have.id;
@@ -291,7 +294,7 @@ async function tierResults(c, B, t) {
   return B.rows.filter((x) => x.state === 'ranked' || net.get(x.uid)).map((x) => { const tr = x.state === 'ranked' ? T[tierIdx(T, x.pnl)] : null; return { uid: x.uid, tier: tr ? tr.key : '', name: tr ? tr.name : '', bonus: tr ? tr.bonus : 0, paid: net.get(x.uid) || 0, pnl: x.pnl, rank: x.rank }; });
 }
 
-// ---- Rank history: one row per ranked entrant per day (Eastern Time). The automations run writes today's row for every
+// ---- Rank history: one row per ranked entrant per day (UTC). The automations run writes today's row for every
 // live competition and overwrites it until the day is over, so each day keeps the rank the trader closed it with.
 async function snapRanks(c, B, day, t) {
   const R = B.rows.filter((x) => x.state === 'ranked'); if (!R.length) return 0;
@@ -299,14 +302,14 @@ async function snapRanks(c, B, day, t) {
     ON CONFLICT (comp,user_id,day) DO UPDATE SET rk=EXCLUDED.rk, n=EXCLUDED.n, pnl=EXCLUDED.pnl`, [c.id, day, R.length, R.map((x) => x.uid), R.map((x) => x.rank), R.map((x) => x.pnl)]);
   return R.length;
 }
-async function snapshot(day) { const today = dayOf(day) || todayET(); let n = 0;
+async function snapshot(day) { const today = dayOf(day) || todayUTC(); let n = 0;
   for (const c of (await list()).filter(isLive)) { if ((c.startAt && today < c.startAt) || (c.endAt && today > c.endAt)) continue; n += await snapRanks(c, await board(c.id), today); }
   return n; }
 
 async function start(id, actor) {
   const made = await locked(id, async (t) => { const L = await stored(t); const c = L.find((x) => x.id === id); if (!c) bad('Competition not found', 404);
     if (isLive(c)) return false; if (isOver(c)) bad('This competition has already ended.');
-    const today = todayET(); c.st = 'live'; if (!c.startAt || c.startAt > today) { c.startAt = today; c.start = dayText(today); } if (!c.endAt || c.endAt < today) { c.endAt = today; c.end = dayText(today); }
+    const today = todayUTC(); c.st = 'live'; if (!c.startAt || c.startAt > today) { c.startAt = today; c.start = dayText(today); } if (!c.endAt || c.endAt < today) { c.endAt = today; c.end = dayText(today); }
     await saveList(L, t);
     // accounts closed when this competition was set back to upcoming (or reopened after it ended) open again with it
     await t.q("UPDATE accounts SET phase='active', closed_at=NULL, breach_reason=NULL WHERE comp=$1 AND phase='closed' AND breach_reason='Competition ended'", [id]); return true; });
@@ -323,7 +326,7 @@ async function end(id, actor) {
     await t.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Competition ended' WHERE comp=$1 AND phase IN ('active','review')", [id]);
     const B = await board(id, t); const winners = pickWinners(c, B); W[id] = winners; await kvPut('store.competitions.winners', W, t);
     const bonus = await payTiers(c, B, t); const TR = (await kvGet('store.competitions.tiers', t)) || {}; TR[id] = await tierResults(c, B, t); await kvPut('store.competitions.tiers', TR, t);
-    const today = todayET(); await snapRanks(c, B, c.endAt && c.endAt < today ? c.endAt : today, t); c.st = 'ended'; if (!c.endAt || c.endAt > today) { c.endAt = today; c.end = dayText(today); } if (c.startAt && c.startAt > c.endAt) { c.startAt = c.endAt; c.start = c.end; }
+    const today = todayUTC(); await snapRanks(c, B, c.endAt && c.endAt < today ? c.endAt : today, t); c.st = 'ended'; if (!c.endAt || c.endAt > today) { c.endAt = today; c.end = dayText(today); } if (c.startAt && c.startAt > c.endAt) { c.startAt = c.endAt; c.start = c.end; }
     await saveList(L, t);
     return { c, B, winners, bonus }; });
   content.reset();
@@ -391,7 +394,7 @@ async function create(b, actor) {
   const startAt = dayOf(b.startAt); const endAt = dayOf(b.endAt);
   if (!clean(b.n, 80)) bad('Give it a name.'); if (!startAt) bad('Pick a start date.'); if (!endAt) bad('Pick an end date.');
   if (endAt < startAt) bad('The end date is before the start date.');
-  if (endAt < todayET()) bad('The end date is in the past.');
+  if (endAt < todayUTC()) bad('The end date is in the past.');
   if (!Array.isArray(b.prizes) || !b.prizes.length) bad('Add at least one prize.');
   const next = await validate([{ id, n: b.n, st: 'upcoming', startAt, endAt, size: b.size, entry: b.entry, prizes: b.prizes, rule: b.rule, tiers: b.tiers }].concat(L));
   await saveList(next); await core.audit(actor || null, 'competition.create', id, { n: next[0].n });
@@ -411,7 +414,7 @@ async function edit(id, b, actor) {
     if (!live && b.startAt !== undefined) { const d = dayOf(b.startAt); if (!d) bad('Pick a start date.'); c.startAt = d; c.start = dayText(d); }
     if (b.endAt !== undefined) { const d = dayOf(b.endAt); if (!d) bad('Pick an end date.'); c.endAt = d; c.end = dayText(d); }
     if (c.endAt < c.startAt) bad('The end date is before the start date.');
-    if (c.endAt < todayET()) bad('The end date is in the past.');
+    if (c.endAt < todayUTC()) bad('The end date is in the past.');
     if (!live && b.prizes !== undefined) { if (!Array.isArray(b.prizes) || !b.prizes.length) bad('Add at least one prize.'); const P = b.prizes.map(cleanPrize); if (P.length > 50) bad('At most 50 prizes.'); c.prizes = P; c.prize = prizeText(P); }
     const next = await validate(L); const nc = next.find((x) => x.id === id); await saveList(next, t);
     const after = { n: nc.n, startAt: nc.startAt, endAt: nc.endAt, rule: nc.rule, prize: nc.prize }; const changed = Object.keys(after).filter((k) => String(after[k]) !== String(before[k]));
@@ -427,9 +430,9 @@ async function setTiers(id, tiers, actor) {
     const T = cleanTiers(tiers, sizeOf(c), c.n); if (T) c.tiers = T; else delete c.tiers; await saveList(L, t); return tiersOf(c); });
   content.reset(); await core.audit(actor || null, 'competition.tiers', id, { tiers: out.map((x) => [x.name, x.need, x.bonus]) }); return { tiers: out };
 }
-// Started and ended on their dates (Eastern Time) by the automations run
-async function schedule() {
-  const today = todayET(); const out = { started: 0, ended: 0 };
+// Started and ended on their dates (UTC) by the automations run
+async function schedule(now) {
+  const today = todayUTC(now); const out = { started: 0, ended: 0 };
   for (const c of await list()) {
     if (c.st === 'upcoming' && c.startAt && c.startAt <= today && (!c.endAt || c.endAt >= today)) { if ((await start(c.id)).started) out.started++; }
     else if (c.st === 'live' && c.endAt && c.endAt < today) { if ((await end(c.id)).ended) out.ended++; }
@@ -498,18 +501,18 @@ async function sendPrize(id, pos, actor) {
 
 // ---- What each screen reads
 const placeRows = (c) => c.prizes.map((p, i) => ({ place: ordinal(i + 1), label: prizeLabel(p), type: p.type }));
-// ---- The clock traders see: whole days are Eastern Time, a competition runs from the start of its first day to the end of its last
+// ---- The clock traders see: whole days are UTC, a competition runs from the start of its first day to the end of its last
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const dayNum = (iso) => Math.round(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5);
 const wdText = (iso) => `${WD[new Date(iso + 'T12:00:00Z').getUTCDay()]} ${dayText(iso)}`;
 function clockOf(c, now = new Date()) {
-  if (!c.startAt || !c.endAt) return null; const today = todayET(now); const p = require('./util').etParts(now); const dayFrac = (p.h * 60 + p.m) / 1440;
+  if (!c.startAt || !c.endAt) return null; const today = todayUTC(now); const dayFrac = (now.getUTCHours() * 60 + now.getUTCMinutes()) / 1440;
   const total = dayNum(c.endAt) - dayNum(c.startAt) + 1; const gone = dayNum(today) - dayNum(c.startAt) + dayFrac; const toStart = dayNum(c.startAt) - dayNum(today);
-  // Time left runs to 11:59 PM ET on the last day, today included: days round up, and under 2 days it is given in hours as well
+  // Time left runs to 11:59 PM UTC on the last day, today included: days round up, and under 2 days it is given in hours as well
   const leftD = dayNum(c.endAt) - dayNum(today) + 1 - dayFrac; const hrs = Math.max(0, Math.ceil(leftD * 24));
   const left = toStart > 0 ? total : Math.max(0, Math.ceil(leftD - 1e-9));
   return { total, day: Math.max(1, Math.min(total, dayNum(today) - dayNum(c.startAt) + 1)), left, hours: toStart <= 0 && hrs < 48 ? hrs : null, pct: Math.max(0, Math.min(100, Math.round(gone / total * 100))), toStart: Math.max(0, toStart),
-    starts: `${wdText(c.startAt)}, 12:00 AM ET`, ends: `${wdText(c.endAt)}, 11:59 PM ET` };
+    starts: `${wdText(c.startAt)}, 12:00 AM UTC`, ends: `${wdText(c.endAt)}, 11:59 PM UTC` };
 }
 // The trader's own competition account: max loss used and limit from the rule engine, and profit at the end of each contest day
 async function mineOf(c, acctId, cat) {
@@ -558,7 +561,7 @@ async function forAdmin() {
   for (const c of await list()) { const B = await board(c.id); const T = tiersOf(c);
     out.push(Object.assign({}, c, { players: B.total.entrants, total: B.total, prizeRows: placeRows(c), winners: W[c.id] || [], tiers: T, tiersCustom: !!c.tiers, tierPaid: TR[c.id] || [],
       rows: B.rows.map((x) => ({ uid: x.uid, acct: x.acct, n: `${x.first} ${(x.last || '').slice(0, 1)}.`, ctry: x.country, kyc: x.kyc, rank: x.rank, pos: x.pos, tied: !!x.tied, tier: x.state === 'ranked' ? T[tierIdx(T, x.pnl)].name : '', pnl: x.pnl, pct: x.pct, dd: x.dd, days: x.days, trades: x.trades, state: x.state, why: x.why, dq: x.dq, flag: dup.has(x.uid) ? 'Same identity as another entrant' : '' })) })); }
-  return { comps: out, settings: await settings(), rules: RULES_TEXT, today: todayET() };
+  return { comps: out, settings: await settings(), rules: RULES_TEXT, today: todayUTC() };
 }
 
-module.exports = { perpsFollow, syncSoon, boardCached, sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, edit, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf, pickWinners, tierResults };
+module.exports = { todayUTC, clockOf, perpsFollow, syncSoon, boardCached, sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, edit, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf, pickWinners, tierResults };
