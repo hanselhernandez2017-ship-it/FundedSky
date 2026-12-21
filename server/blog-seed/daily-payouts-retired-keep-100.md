@@ -1,6 +1,7 @@
 ---
 title: "Daily Payouts Is Retired: What We Offer Instead"
 slug: daily-payouts-retired-keep-100
+era: futures
 category: Payouts and Profit
 summary: "The Daily Payouts add-on is no longer sold. Accounts that have it keep it. Here is what changed, and what Keep 100% offers instead."
 cover: https://images.unsplash.com/photo-1642790106117-e829e14a795f?auto=format&fit=crop&w=1600&q=80

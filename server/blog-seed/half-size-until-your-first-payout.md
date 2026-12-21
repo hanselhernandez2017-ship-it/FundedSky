@@ -1,6 +1,7 @@
 ---
 title: "Half Size Until Your First Payout: How to Plan Around It"
 slug: half-size-until-your-first-payout
+era: futures
 category: Funded Trader Life
 summary: "Essential and Prime funded accounts start at half the maximum position size until the first payout. Here is what that means in contracts, and how to plan your first cycle around it."
 cover: https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=1600&q=80

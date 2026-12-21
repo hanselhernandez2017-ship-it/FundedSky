@@ -1,6 +1,7 @@
 ---
 title: "What Happens After You Pass Your Evaluation"
 slug: what-happens-after-you-pass-your-evaluation
+era: futures
 category: Funded Trader Life
 summary: "You passed. Now what? A plain walk-through of the agreement, the funded account's new rules, half size, the loss floor, the news window and the road to your first payout."
 cover: https://images.unsplash.com/photo-1579621970563-ebec7560ff3e?auto=format&fit=crop&w=1600&q=80

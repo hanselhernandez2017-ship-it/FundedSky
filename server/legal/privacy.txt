@@ -1,10 +1,11 @@
+review: pending
 title: Privacy Policy
 lead: This policy explains what personal information {company} collects when you use FundedSky, why we collect it, who we share it with, how long we keep it and the choices and rights you have.
 
 ## Who is responsible for your information
 {company} ("FundedSky", "we", "us") is responsible for the personal information described in this policy. For people in the European Economic Area and the United Kingdom, we are the "controller" of that information. {addressLine}Questions and requests: {support}.
 
-This policy covers our website, your dashboard, checkout, emails, support chat and the other ways you use FundedSky. It does not cover third-party services you use alongside us, such as your trading platform, which have their own privacy policies.
+This policy covers our website, your dashboard, checkout, emails, support chat and the other ways you use FundedSky. It does not cover third-party services you use alongside us, such as your wallet or payout provider, which have their own privacy policies.
 
 ## What we collect
 **Information you give us**
@@ -19,7 +20,7 @@ This policy covers our website, your dashboard, checkout, emails, support chat a
 
 **Information created when you use FundedSky**
 - **Orders and payments:** what you bought, prices, discounts, and payment results. Our payment processors give us limited card details, such as the brand, last four digits, expiry date, country and a card fingerprint used to detect fraud. We never receive or store your full card number
-- **Trading activity:** every order, fill, position, balance, daily result and rule check on your accounts, and the platform and account numbers you use
+- **Trading activity:** every order, fill, position, balance, daily result and rule check on your accounts, and the FundedSky Trade account numbers you use
 - **Payout history:** requests, reviews, amounts, splits and payment references
 - **Rewards:** credits, packs, cards, points, certificates and competition results
 - **Device and usage information:** IP address, approximate location derived from it (country and region), browser, operating system, device identifiers, the pages you visit, the links you click, and the date and time of your actions
@@ -32,7 +33,7 @@ This policy covers our website, your dashboard, checkout, emails, support chat a
 
 ## Why we use it
 We use personal information to:
-- **Run your account and provide the service:** create your account, sign you in, deliver your evaluations and accounts, connect them to your trading platform, apply the rules, show your results, and send receipts and service messages
+- **Run your account and provide the service:** create your account, sign you in, deliver your evaluations and accounts, run them on FundedSky Trade, apply the rules, show your results, and send receipts and service messages
 - **Pay you:** review payout requests, verify your identity, collect tax forms, send payouts and keep payout records
 - **Prevent fraud and abuse:** detect shared accounts, multiple identities, payment fraud, copy trading between different people, hedging and other conduct our Terms prohibit, and protect your account, including spotting people who impersonate our staff and banned users who rejoin our Discord server
 - **Meet legal obligations:** keep financial and tax records, file tax forms such as 1099-NEC where required, screen against sanctions lists, respond to lawful requests, and handle disputes and chargebacks
@@ -64,7 +65,7 @@ We share it only as needed with:
   - Sign-in: Google, if you choose Continue with Google
   - Community: Discord, if you link your Discord account (to give you roles, send the alerts you chose, and post your wins only if you turn on Share My Wins)
   - Internal alerts: Slack, for notices to our team about orders, payouts and risk
-- **Trading platforms and data providers** such as Tradovate, NinjaTrader, TradingView and Rithmic, which need your name, email and country to set up your trading login and may have to report data use to exchanges
+- **Market data providers** such as Hyperliquid, which supply the prices FundedSky Trade uses.
 - **The person who referred you**, who can see that you signed up and, for affiliates, that you placed a paid order and its value, but not your contact details or trading activity
 - **Public pages you choose:** if you share a certificate or take part in a public competition leaderboard, the name and results shown there are public. Turning on Share My Wins on Discord makes your name and wins visible to our Discord members
 - **Professional advisers** such as lawyers, accountants and auditors, under confidentiality

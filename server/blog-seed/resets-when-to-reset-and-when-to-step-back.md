@@ -1,6 +1,7 @@
 ---
 title: "Resets: When to Reset and When to Step Back"
 slug: resets-when-to-reset-and-when-to-step-back
+era: futures
 category: Getting Started
 summary: "A reset gives you a fresh balance on the same rules. This guide covers what it costs, what it clears, which accounts can use it, and how to decide whether to reset or take a break first."
 cover: https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=1600&q=80

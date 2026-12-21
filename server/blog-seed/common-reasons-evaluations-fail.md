@@ -1,6 +1,7 @@
 ---
 title: "The Most Common Reasons Evaluations Fail, and How to Avoid Them"
 slug: common-reasons-evaluations-fail
+era: futures
 category: Risk Management
 summary: "Most people who buy an evaluation do not pass it. These are the failure patterns worth knowing before you start: loss limits, consistency, size, pressure and plain forgetting."
 cover: https://images.unsplash.com/photo-1535320903710-d993d3d77d29?auto=format&fit=crop&w=1600&q=80

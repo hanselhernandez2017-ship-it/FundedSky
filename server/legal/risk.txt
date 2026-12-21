@@ -1,11 +1,12 @@
+review: pending
 title: Risk Disclosure
-lead: Trading futures is risky, and simulated results can be very different from real ones. Please read this before you buy an evaluation or an account. It is part of our Terms of Service.
+lead: Trading perpetual futures is risky, and simulated results can be very different from real ones. Please read this before you buy an evaluation or an account. It is part of our Terms of Service.
 
 ## Everything on FundedSky is simulated
-Evaluations, Instant accounts and funded accounts on FundedSky are **simulated trading accounts**. Your orders are not sent to an exchange, no real money is traded, and the balances you see are simulated figures. The fee you pay is for access to our evaluation service, not a deposit or an investment. A funded account is a simulated account that can earn performance rewards under the [Funded Trader Agreement](/funded-trader-agreement), not an account holding money for you.
+Evaluations and funded accounts on FundedSky are **simulated trading accounts** on FundedSky Trade, our own platform, which simulates perpetual futures markets priced from Hyperliquid market data. Your orders are not sent to Hyperliquid or any other exchange, no real money is traded, and the balances you see are simulated figures. The fee you pay is for access to our evaluation service, not a deposit or an investment. A funded account is a simulated account that can earn performance rewards under the [Funded Trader Agreement](/funded-trader-agreement), not an account holding money for you.
 
-## Futures trading carries a high risk of loss
-In real markets, trading futures involves substantial risk and is not suitable for everyone. Futures are leveraged: a small price move can cause a large loss, and losses can exceed the money in an account. Prices can move suddenly and sharply, including around economic news, at the market open and close, and when liquidity is thin. Only trade with money you can afford to lose, and consider whether trading is suitable for you in light of your experience, goals and finances.
+## Perpetual futures trading carries a high risk of loss
+In real markets, trading perpetual futures, including crypto perpetuals, involves substantial risk and is not suitable for everyone. Perpetual futures are leveraged: a small price move can cause a large loss, funding payments can add to the cost of holding a position, and losses can exceed the money in an account. Leveraged positions can also be closed out by force when the margin behind them runs out. Crypto markets trade around the clock, every day, so prices can move while you are away. Prices can move suddenly and sharply, including around news, at the open and close of related markets, and when liquidity is thin. Only trade with money you can afford to lose, and consider whether trading is suitable for you in light of your experience, goals and finances.
 
 ## Simulated results have limits
 The following statement applies to all simulated or hypothetical results shown on FundedSky, including evaluation and funded account results, leaderboards, certificates, statistics and examples:
@@ -14,24 +15,24 @@ The following statement applies to all simulated or hypothetical results shown o
 
 In particular, in a simulated account:
 - Orders may fill at prices, sizes and speeds that would not be possible in a real market, especially for large orders, stop orders and fast markets
-- There is no real market impact, queue position or partial fill as there would be on an exchange
-- Platform and data delays, outages and errors can affect results
+- There is no real market impact, queue position or partial fill as there would be on an exchange, and simulated funding and liquidity may differ from the real market
+- Data delays, outages and errors on FundedSky Trade or in the market data it uses can affect results
 - Trading without real money at risk can feel different and lead to different decisions
 
 ## Past results do not predict future results
 Results shown on FundedSky, by you or by other traders, do not mean you or anyone else will get similar results. Most people who buy an evaluation do not pass it. Passing an evaluation does not mean you will receive a payout, and receiving one payout does not mean you will receive more.
 
 ## Payouts depend on rules
-Payouts are rewards we pay from funded accounts that meet the payout rules, such as the number of winning days, the consistency rule, the buffer, the minimum and the caps. Payout rules limit how much and how often you can be paid, and breaking a rule can close an account or make a payout ineligible. Read the [Trading Rules](/rules) for your plan before you buy.
+Payouts are rewards we pay from funded accounts that meet the payout rules, such as the number of profitable days, the best day limit, the minimum and the caps. Payout rules limit how much and how often you can be paid, and breaking a rule can close an account or make a payout ineligible. Read the [Trading Rules](/rules) for your plan before you buy.
 
 ## No advice
-FundedSky does not give investment, trading, financial, tax or legal advice. Our courses, articles, videos, statistics and support answers are general educational information, not a recommendation to buy or sell any contract or to trade in any particular way. You are solely responsible for your trading decisions. Talk to a qualified professional about your own situation.
+FundedSky does not give investment, trading, financial, tax or legal advice. Our courses, articles, videos, statistics and support answers are general educational information, not a recommendation to buy or sell any contract, token or other asset or to trade in any particular way. You are solely responsible for your trading decisions. Talk to a qualified professional about your own situation.
 
 ## Not a regulated financial service
 FundedSky is not a broker, futures commission merchant, introducing broker, commodity trading advisor, commodity pool operator or investment adviser, and is not registered with the Commodity Futures Trading Commission, the National Futures Association or the Securities and Exchange Commission. Because no customer money is traded or held, the protections that apply to customers of regulated firms, such as segregated accounts or investor compensation schemes, do not apply to FundedSky.
 
-## Third-party platforms and data
-You trade on third-party platforms and market data from third-party providers and exchanges. They can be delayed, inaccurate, interrupted or unavailable, which can affect your results and rule checks. See the Terms of Service for how we handle errors and outages.
+## FundedSky Trade and market data
+You trade on FundedSky Trade, which uses market data from Hyperliquid. Our platform and the data can be delayed, inaccurate, interrupted or unavailable, which can affect your results and rule checks. See the Terms of Service for how we handle errors and outages.
 
 ## Taxes
 Payouts may be taxable income where you live. You are responsible for reporting them and paying any tax. We may be required to collect tax forms and report payouts to tax authorities.

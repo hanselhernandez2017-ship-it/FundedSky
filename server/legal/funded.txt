@@ -1,36 +1,34 @@
+review: pending
 title: Funded Trader Agreement
-lead: This agreement applies to every funded account you hold with {company}, whether you got it by passing an evaluation, buying an Instant account or receiving it as a reward. You sign it in your dashboard before your first funded account opens. It is in addition to our Terms of Service.
+lead: This agreement applies to every funded account you hold with {company}, whether you got it by passing an evaluation or receiving it as a reward. You sign it in your dashboard before your first funded account opens. It is in addition to our Terms of Service.
 
 ## What a funded account is
-A funded account is a **simulated** trading account. Your trades are not sent to an exchange and no real money is traded. When your funded account meets the payout rules, we pay you a **performance reward** calculated from its simulated results, under this agreement.
+A funded account is a **simulated** trading account. You trade on FundedSky Trade, our own simulated platform, with prices from Hyperliquid market data. Your trades are not sent to Hyperliquid or any other exchange and no real money is traded. When your funded account meets the payout rules, we pay you a **performance reward** calculated from its simulated results, under this agreement.
 - A payout is a contractual reward for your performance in our program. It is not a share of real trading profits, not wages and not a return on any investment
 - The balance of a funded account is a simulated figure, not money we hold for you, and you cannot withdraw it except through payouts under the rules
 - You do not owe us anything if a funded account loses. Losses end or reduce the account under the rules, nothing more
 
 ## Your relationship with us
-You take part as an independent individual. Nothing in this agreement makes you our employee, agent, partner or joint venturer, and you are not entitled to wages, benefits or reimbursement of expenses. You decide when, how and whether to trade, within the rules. You are responsible for your own equipment, internet access, platform fees not included in your account, and taxes.
+You take part as an independent individual. Nothing in this agreement makes you our employee, agent, partner or joint venturer, and you are not entitled to wages, benefits or reimbursement of expenses. You decide when, how and whether to trade, within the rules. You are responsible for your own equipment, internet access, any costs of your own device and connection, and taxes.
 
 ## The rules of your funded account
 Each funded account has the rules of its plan and size at the time it was bought, shown in your dashboard and on the [Trading Rules](/rules) page. They include:
-- **Maximum loss:** an end-of-day trailing maximum loss. It follows your highest end-of-day balance and, once your balance is far enough above the start, stops trailing at the level shown in your rules. If the account's balance reaches the maximum loss level, the account closes
-- **Daily loss limit**, on plans that have one: reaching it pauses the account for the rest of that trading day. It does not close the account
-- **Position size:** the maximum number of contracts. Some plans start at half size until your first payout
-- **News rule:** no new orders within the window around major scheduled economic releases shown in your rules
-- **Close time:** all positions must be closed by the close time each trading day (4:55 PM Eastern Time unless your rules say otherwise). No positions over weekends
-- **Short holds:** profit from trades held for less than the time shown in your rules counts only up to the share shown for payout purposes
-- **Inactivity:** an account with no trades for the number of days shown in your rules closes
+- **Maximum loss:** a static maximum loss, measured from your starting balance. It does not trail your profit. If your equity falls to the maximum loss level, the account closes
+- **Daily loss limit:** measured from the day's start equity, which is the higher of your balance and your equity at 00:00 UTC. If your equity falls to that day's line, the account closes. The day is a UTC day
+- **Leverage and markets:** the most leverage you can use depends on the market: 10x on BTC and ETH, 5x on the other top 10 crypto markets, 3x on other crypto, 4x on stocks and indices and 8x on metals and energy. Forex is not available. Positions are also limited to a share of each market's open interest, shown in your rules
+- **Funding:** perpetual futures funding applies to open positions on FundedSky Trade and counts toward your equity and your loss limits
+- **No time limit:** there is no time limit and no minimum number of trading days. Weekends are trading days, and positions may be held over them
 - **Prohibited conduct:** everything listed in the Terms of Service, including account sharing, copy trading between different people, hedging and exploiting the simulated environment
 
 ## Payout rules
 You can request a payout from a funded account when it meets all of the payout rules for its plan and size, shown in your dashboard:
-- **Winning days:** the required number of trading days, each with at least the minimum profit, since your last payout (or since the account opened). With the Daily Payouts add-on, fewer winning days are needed, as shown in your rules
-- **Consistency**, on plans that have it: your best day can be no more than the percentage shown of your total profit for the payout cycle
-- **Buffer:** the account must keep a balance above the starting balance by at least the buffer amount after the payout
-- **Goal**, on Instant accounts: the account must first reach its profit goal before the first payout
-- **Minimum and caps:** each payout must be at least the minimum, and no more than the cap for that payout. Some plans have a lower cap for the first payouts and a higher one after
-- **Split:** you receive the percentage of the payout amount shown in your rules, for example 90%. On some plans your first payout is paid at 100%
+- **Profitable days:** your first payout needs 3 profitable days, each ending with a gain of at least 0.5% of your starting balance. After a payout, you need one new profitable day before the next request
+- **Best day limit:** your best day can be no more than 40% of the profit in the payout window. The window starts when the account is funded, or after your last paid payout that left no profit carried forward, and profit already paid inside the window counts toward it
+- **Minimum and caps:** each payout must be at least $50 of your share, and no more than the cap for that payout: 5% of your starting balance for payouts 1 to 3, and 8% after that
+- **Split:** you receive 80% of the payout amount, or 90% if you bought the 90% Split add-on with the evaluation
+- **Fee Back:** if you bought the Fee Back add-on, your evaluation fee is returned with your first payout, on top of your share and not taken from the account
 
-When a payout is paid, the payout cycle starts again: winning days and the consistency count reset, and the maximum loss level may adjust as described in your rules.
+When a payout is paid, the payout window starts again as described above.
 
 ## Requesting and receiving a payout
 **Request.** Request payouts from Payouts in your dashboard. You can have one request open per account at a time. For your security, a newly added or changed payout method can be used after a 48-hour hold.
@@ -46,19 +44,19 @@ When a payout is paid, the payout cycle starts again: winning days and the consi
 ## When we can deny, reduce or reverse a payout
 We may deny or reduce a payout, close the account, or ask you to return a payout already paid, if we reasonably determine that:
 - The account did not meet the rules at the time of the request
-- The payout resulted from prohibited conduct, a data or platform error, or a price that was clearly wrong
+- The payout resulted from prohibited conduct, a data or platform error on FundedSky Trade or in its market data, or a price that was clearly wrong
 - You gave false information or failed the identity check
 - The purchase of the account, or of the evaluation it came from, was charged back, refunded or paid with a card or wallet you were not authorized to use
 - Paying would break the law or a sanctions rule
 
 We tell you the reason. If you disagree, reply to our decision and a different team member will review it.
 
-## Review after several payouts
-After the number of payouts shown in your rules, or when an account's total payouts reach the review level for its size, the account moves to review. Our risk team contacts you about the next step, which may be continuing under the same or adjusted rules, moving to a different arrangement, or closing the account with a final payout of anything you are eligible for. While an account is in review, you may not be able to trade it or request payouts.
+## Review of an account
+When our risk team needs to look at an account, for example after several payouts or when we see signs of prohibited conduct, the account may move to review. Our risk team contacts you about the next step, which may be continuing under the same or adjusted rules, moving to a different arrangement, or closing the account with a final payout of anything you are eligible for. While an account is in review, you may not be able to trade it or request payouts.
 
 ## Changes, closure and transfer
 - We do not change the rules of an existing funded account except as the Terms of Service allow: to follow the law, fix a clear error or stop abuse
-- We may lower an account's position size or pause it if we see a risk to the program, and we tell you why
+- We may lower an account's leverage limits or pause it if we see a risk to the program, and we tell you why
 - You can close a funded account at any time. If it meets the payout rules when you close it, you can request a final payout first
 - Funded accounts cannot be transferred, sold or shared
 

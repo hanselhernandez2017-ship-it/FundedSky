@@ -1,6 +1,7 @@
 ---
 title: "How to Choose Your Account Size: 25K, 50K, 100K or 150K"
 slug: how-to-choose-your-account-size
+era: futures
 category: Getting Started
 summary: "A bigger account is not automatically a better one. Compare the targets, loss limits and contract caps for each FundedSky size, and pick the one that fits how you actually trade."
 cover: https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=1600&q=80

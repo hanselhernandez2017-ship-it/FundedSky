@@ -809,7 +809,10 @@ app.get(['/legal', '/cookie-policy'], safe(async (req, res) => { res.setHeader('
 // Rules page: staff-written text if published in Content, otherwise the live rules for every plan and size from the catalog
 app.get('/rules', safe(async (req, res, next) => {
   const pg = ((await db.one("SELECT v FROM kv WHERE k='content.pages'").catch(() => null)) || {}).v || {}; if (pg.rules && pg.rules.status === 'Published' && pg.rules.txt) return editable('rules')(req, res, next);
-  try { const c = await core.catalog(); const RR = require('./rules'); const e = (x) => String(x == null ? '' : x).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); const m = (v) => '$' + Number(v || 0).toLocaleString('en-US');
+  try { const c = await core.catalog();
+    if (require('./catalog').isPerpsCatalog(c)) { const RP = require('./rulespage'); const sup0 = PO.esc((await require('./mail').company()).support); res.setHeader('Vary', 'Cookie');
+      return res.send(PO.page({ req, chat: true, wide: true, title: 'Trading Rules', note: `The rules every new account starts with, straight from our live catalog. Your own accounts show their rules in the dashboard. Questions: <a href="mailto:${sup0}">${sup0}</a>`, css: RP.CSS, body: `${PO.RISK_NOTE}${RP.body(c)}<p style="margin-top:32px"><a href="/checkout">Choose an Account</a> · <a href="/terms">Terms of Service</a></p>` })); }
+    const RR = require('./rules'); const e = (x) => String(x == null ? '' : x).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); const m = (v) => '$' + Number(v || 0).toLocaleString('en-US');
     const RT = require('./ruletable');
     const tables = c.plans.filter((p) => p.active).map((p, pi) => { const t = RT.planTable(c, p.id); if (!t || !t.sizes.length) return '';
       // On a phone the table shows one size at a time, picked with the size buttons (radio inputs, so it works without scripts)
