@@ -203,7 +203,7 @@ async function page(req, res) {
   const ttl = headline(c); const title = `${c.d.name} · ${ttl} · FundedSky Certificate`; const desc = `${sentence(c)} Verified by FundedSky, certificate ${c.id}, issued ${c.date}.`;
   const say = `${ttl} at FundedSky: ${sentence(c)}`;
   const SH = require('../web/runtime/share.js'); // the same share buttons as the dashboard, with the platforms' own logos
-  const img = require('./auth').BASE().replace(/^(https?:\/\/)(app|checkout|admin)\./, '$1') + '/static/og.png?v=2';
+  const img = require('./auth').BASE().replace(/^(https?:\/\/)(app|checkout|admin)\./, '$1') + '/static/og.png?v=3';
   res.status(200).send(`${head(title, desc, `<meta property="og:url" content="${e(url)}"><meta property="og:image" content="${e(img)}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:image" content="${e(img)}"><link rel="canonical" href="${e(url)}">`)}<style>${PAGE_CSS}${CERT.CSS}${SH.CSS}</style></head>
 <body><main class="cp">${top}<div class="cp-cert">${CERT.render(c.d, 'pub')}</div>
 <h1 class="cp-ver">${OK_ICON}Verified by FundedSky<span class="m">${e(c.id)}</span><span>Issued ${e(c.date)}</span></h1>
