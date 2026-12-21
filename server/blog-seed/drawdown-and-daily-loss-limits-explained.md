@@ -1,6 +1,7 @@
 ---
 title: "Drawdown and Daily Loss Limits Explained With Real Numbers"
 slug: drawdown-and-daily-loss-limits-explained
+era: futures
 category: Prop Firm Basics
 summary: "How FundedSky's end-of-day trailing maximum loss and daily loss limit work, with worked examples and the actual limits for every plan and size."
 cover: https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=1600&q=80

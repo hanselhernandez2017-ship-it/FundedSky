@@ -1,6 +1,7 @@
 ---
 title: "Position Sizing That Protects Profit"
 slug: position-sizing-that-protects-profit
+era: futures
 category: Risk Management
 summary: "Learn to size trades from your loss limit, not your hopes: risk per trade, contract limits and how to scale up without handing profit back."
 cover: https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=1600&q=80

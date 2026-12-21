@@ -1,6 +1,7 @@
 ---
 title: "Building a Funded Trader Career, One Cycle at a Time"
 slug: building-a-funded-trader-career
+era: futures
 category: Funded Trader Life
 summary: "Passing is the start. This guide covers life on a funded account: the first payout, the loss floor, routines, and habits that make a funded account last."
 cover: https://images.unsplash.com/photo-1642790106117-e829e14a795f?auto=format&fit=crop&w=1600&q=80

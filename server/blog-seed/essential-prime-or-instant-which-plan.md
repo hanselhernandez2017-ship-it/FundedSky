@@ -1,6 +1,7 @@
 ---
 title: "Essential, Prime or Instant: Which Plan Fits You?"
 slug: essential-prime-or-instant-which-plan
+era: futures
 category: Prop Firm Basics
 summary: "Essential and Prime are evaluations. Instant is not. Here is how the three FundedSky plans differ on room, daily limits, consistency, split and payout caps, and who each suits."
 cover: https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=1600&q=80

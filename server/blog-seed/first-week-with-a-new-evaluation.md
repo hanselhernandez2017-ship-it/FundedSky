@@ -1,6 +1,7 @@
 ---
 title: "Your First Week With a New Evaluation: A Checklist"
 slug: first-week-with-a-new-evaluation
+era: futures
 category: Getting Started
 summary: "Just bought an evaluation? Use this checklist to read your rules, set your limits and build a routine before you place your first trade."
 cover: https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=1600&q=80

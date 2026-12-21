@@ -1,6 +1,7 @@
 ---
 title: "How to Pass Your Evaluation: A Step-by-Step Plan"
 slug: pass-your-evaluation-step-by-step
+era: futures
 category: Getting Started
 summary: "A calm, practical plan for working through a FundedSky evaluation: know the pass conditions, size the target into small days, and protect your loss limit."
 cover: https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=1600&q=80

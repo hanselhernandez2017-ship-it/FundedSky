@@ -1,6 +1,7 @@
 ---
 title: "The Consistency Rule: Why One Big Day Can Delay Your Payout"
 slug: consistency-rule-one-big-day
+era: futures
 category: Risk Management
 summary: "How the consistency rule works at FundedSky for evaluations, funded accounts and Instant accounts, with worked examples and habits that keep you inside it."
 cover: https://images.unsplash.com/photo-1535320903710-d993d3d77d29?auto=format&fit=crop&w=1600&q=80

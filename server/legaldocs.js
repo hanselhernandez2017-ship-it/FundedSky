@@ -1,6 +1,7 @@
 // The full legal documents (server/legal/*.txt), shown at their own addresses with a table of contents.
 //
-// File format: "title:" and "lead:" lines, then sections that start with "## Heading". Inside a section a blank line starts a
+// File format: "title:", "lead:" and optional "review:" lines (review: pending = the text changed in the perps conversion and the owner or
+// lawyer has not signed it off yet; remove the line once reviewed; REVIEW below lists them, and nothing shows to the public), then sections that start with "## Heading". Inside a section a blank line starts a
 // new paragraph, "- " is a list item ("  - " nested), "! " is a highlighted notice, **bold** and [link](/path) work.
 // {company}, {support}, {addressLine} and {addressBlock} come from Back Office > Settings > Company.
 // When the text changes, raise VERSION and EFFECTIVE, and record the new version in Compliance > Legal Documents so
@@ -18,20 +19,22 @@ const DOCS = [
   ['terms', 'terms.txt', '/terms', 'Terms of Service', 'The agreement that applies when you use FundedSky, buy an evaluation or trade a funded account.'],
   ['privacy', 'privacy.txt', '/privacy', 'Privacy Policy', 'What personal information FundedSky collects, why, who it is shared with, how long it is kept and your rights.'],
   ['refund-policy', 'refund.txt', '/refund-policy', 'Refund Policy', 'When FundedSky evaluations, accounts and credits can be refunded, how to ask and how long it takes.'],
-  ['risk-disclosure', 'risk.txt', '/risk-disclosure', 'Risk Disclosure', 'The risks of futures trading and the limits of simulated trading results on FundedSky.'],
+  ['risk-disclosure', 'risk.txt', '/risk-disclosure', 'Risk Disclosure', 'The risks of perpetual futures trading and the limits of simulated trading results on FundedSky.'],
   ['funded-trader-agreement', 'funded.txt', '/funded-trader-agreement', 'Funded Trader Agreement', 'The agreement for FundedSky funded accounts: rules, payouts, identity checks, reviews and taxes.'],
   ['affiliate-terms', 'affiliate.txt', '/affiliate-terms', 'Affiliate Terms', 'The terms of the FundedSky affiliate program: commission, payouts and how to promote FundedSky.'],
   ['cookies', 'cookies.txt', '/cookies', 'Cookie Policy', 'The cookies FundedSky uses, what each one does, how long it lasts and how to control them.']
 ];
 
 const cache = {};
+// the documents whose text still waits for the owner or lawyer to review it
+const pending = () => DOCS.filter((d) => load(d[1]).review === 'pending').map((d) => d[0]);
 function load(file) {
   if (cache[file]) return cache[file];
   const raw = fs.readFileSync(path.join(__dirname, 'legal', file), 'utf8').replace(/\r/g, '');
   const head = raw.split('\n## ')[0]; const meta = {};
-  head.split('\n').forEach((l) => { const m = /^(title|lead):\s*(.*)$/.exec(l); if (m) meta[m[1]] = m[2]; });
+  head.split('\n').forEach((l) => { const m = /^(title|lead|review):\s*(.*)$/.exec(l); if (m) meta[m[1]] = m[2]; });
   const sections = raw.split('\n## ').slice(1).map((chunk) => { const lines = chunk.split('\n'); return { h: lines[0].trim(), body: lines.slice(1).join('\n').trim() }; });
-  return (cache[file] = { title: meta.title, lead: meta.lead || '', sections });
+  return (cache[file] = { title: meta.title, lead: meta.lead || '', review: meta.review || '', sections });
 }
 
 const slugify = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -104,4 +107,4 @@ async function index(req) {
   return PO.page({ req, chat: true, wide: true, css: CSS, title: 'Legal', note: `Effective ${fmtDate(EFFECTIVE)}`,
     body: `<p class="lg-lead">The agreements and policies that apply when you use FundedSky. Questions: ${(await tokens()).support}</p><div class="lg-idx">${DOCS.map(([, , url, n, desc]) => `<a href="${url}"><b>${n}</b><span>${PO.esc(desc)}</span></a>`).concat(`<a href="/rules"><b>Trading Rules</b><span>The live rules for every plan and account size.</span></a>`).join('')}</div>` });
 }
-module.exports = { DOCS, EFFECTIVE, VERSION, render, index, load };
+module.exports = { DOCS, EFFECTIVE, VERSION, render, index, load, pending };

@@ -1,6 +1,7 @@
 ---
 title: "What Is a Prop Firm Evaluation and How Does It Work?"
 slug: what-is-a-prop-firm-evaluation
+era: futures
 category: Prop Firm Basics
 summary: "A plain-language guide to the prop firm model: simulated accounts, the evaluation, the funded account and payouts, using FundedSky's plans as the example."
 cover: https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1600&q=80

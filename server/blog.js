@@ -153,6 +153,29 @@ async function listAll() {
 }
 const pid = (id) => { const n = parseInt(id, 10); if (!/^\d{1,9}$/.test(String(id)) || !n) bad('Post not found', 404); return n; };
 
+// ---------- futures to perps swap ----------
+// Seed articles carry era: futures (written before the perps conversion) or era: perps (new, shipped as drafts). Nothing is deleted.
+// swapToPerps() takes the published futures articles down to drafts and publishes the perps drafts, once, and records it in
+// kv 'blog.swap.perps'. It runs at boot only when the environment variable BLOG_SWAP_PERPS=1 (the owner's deploy-time choice);
+// otherwise staff do the same by hand in Back Office > Blog, or run it later: node -e "require('./server/blog').swapToPerps('manual')".
+// Pass dry = true to see what would change.
+const eraOf = (era) => mdFiles(SEED_DIR).map((f) => { try { const x = fromFile(fs.readFileSync(f, 'utf8')); return { slug: slugify(x.slug && String(x.slug).trim() ? x.slug : x.title), era: x.era }; } catch (e) { return null; } }).filter((x) => x && x.era === era).map((x) => x.slug);
+async function swapToPerps(actor, dry) {
+  const old = eraOf('futures'); const neu = eraOf('perps');
+  const rows = await db.all('SELECT id, slug, status FROM blog_posts WHERE slug = ANY($1)', [old.concat(neu)]);
+  const down = rows.filter((r) => old.includes(r.slug) && r.status === 'published'); const up = rows.filter((r) => neu.includes(r.slug) && r.status === 'draft');
+  if (dry) return { unpublish: down.map((r) => r.slug), publish: up.map((r) => r.slug) };
+  const failed = [];
+  for (const r of up) { try { await setStatus(r.id, 'published', actor); } catch (e) { failed.push(r.slug + ': ' + e.message); } }
+  if (!failed.length) for (const r of down) await setStatus(r.id, 'draft', actor);
+  await db.q("INSERT INTO kv(k,v) VALUES('blog.swap.perps',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify({ at: new Date().toISOString(), unpublished: failed.length ? [] : down.map((r) => r.slug), published: up.map((r) => r.slug), failed })]);
+  clear(); return { unpublish: failed.length ? [] : down.map((r) => r.slug), publish: up.map((r) => r.slug), failed };
+}
+async function maybeSwap() {
+  if (process.env.BLOG_SWAP_PERPS !== '1') return null;
+  if (await db.one("SELECT 1 FROM kv WHERE k='blog.swap.perps'")) return null;
+  const r = await swapToPerps('boot'); console.log('Blog: futures to perps swap', JSON.stringify(r)); return r;
+}
 // [CONFIRM: …] notes left in a draft for facts the owner has to check; a post with any of them cannot be published
 const confirms = (t) => (String(t || '').match(/\[CONFIRM/gi) || []).length;
 // the posts that use their photo as the cover (kv 'blog.coverPhoto'); every other post uses the branded cover
@@ -230,7 +253,8 @@ async function activity() {
 }
 
 // ---------- articles as markdown files: tools/blog/import.js and the boot seed ----------
-// Front-matter between --- lines (title, slug, category, summary, cover, cover_credit, featured, seo_title, seo_description, author),
+// Front-matter between --- lines (title, slug, category, summary, cover, cover_credit, featured, seo_title, seo_description, author, era),
+// era is 'futures' for the articles written before the perps conversion and 'perps' for the new ones (see swapToPerps below),
 // then the article. Gives the fields save() and checked() take.
 function fromFile(text, status) {
   const t = String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
@@ -239,7 +263,7 @@ function fromFile(text, status) {
   m[1].split('\n').forEach((line) => { const k = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line); if (!k) return; let v = k[2].trim();
     if (v.length > 1 && v.startsWith('"') && v.endsWith('"')) { try { v = JSON.parse(v); } catch (e) { v = v.slice(1, -1); } } else if (v.length > 1 && v.startsWith("'") && v.endsWith("'")) v = v.slice(1, -1).replace(/''/g, "'");
     fm[k[1].toLowerCase()] = v; });
-  return { title: fm.title, slug: fm.slug, category: fm.category, summary: fm.summary, body: m[2].replace(/^\n+/, ''), cover_url: fm.cover || fm.cover_url || '', cover_credit: fm.cover_credit || '', author: fm.author || '', featured: /^(true|yes|1)$/i.test(fm.featured || ''), seo_title: fm.seo_title || '', seo_description: fm.seo_description || '', status: status || 'published' };
+  return { title: fm.title, slug: fm.slug, category: fm.category, summary: fm.summary, body: m[2].replace(/^\n+/, ''), cover_url: fm.cover || fm.cover_url || '', cover_credit: fm.cover_credit || '', author: fm.author || '', featured: /^(true|yes|1)$/i.test(fm.featured || ''), seo_title: fm.seo_title || '', seo_description: fm.seo_description || '', era: fm.era || '', status: status || 'published' };
 }
 const mdFiles = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md') && f.toLowerCase() !== 'readme.md').sort().map((f) => path.join(dir, f)) : []);
 
@@ -308,6 +332,7 @@ async function seedDrafts() {
     return added;
   });
   if (done.length) { clear(); console.log(`Blog: added ${done.length} new seed ${done.length === 1 ? 'article' : 'articles'} as drafts (${done.join(', ')})`); }
+  await maybeSwap().catch((e) => console.error('Blog swap failed:', e.message));
   return done;
 }
 // One-time fix (kv 'mig.blog.winday25k'): the payouts article said a 25K winning day needs $150; the rule (plans2026.js WIN_DAY) is $100.
@@ -408,6 +433,6 @@ function noscript(d) {
   if (d.kind === 'post') { const p = d.post; return `<article><p><a href="/blog">Blog</a> · <a href="${esc(p.catHref)}">${esc(p.cat)}</a></p><h1>${esc(p.title)}</h1><p>${esc(p.date)} · ${esc(p.read)} · ${esc(p.author)}</p>${p.html}<p>${esc(DISCLAIMER)}</p></article>${d.related.length ? `<h2>Related Articles</h2><ul>${d.related.map(li).join('')}</ul>` : ''}`; }
   return `<h1>${esc(d.cat ? d.cat.name : 'FundedSky Blog')}</h1><ul>${(d.feat ? [d.feat] : []).concat(d.posts).map(li).join('')}</ul>${d.page < d.pages ? `<p><a href="?page=${d.page + 1}">Older Articles</a></p>` : ''}`;
 }
-const DISCLAIMER = 'FundedSky accounts trade in a simulated environment with simulated funds. Trading futures carries a high risk of loss, and past or simulated results do not guarantee future results. This article is for education only and is not investment advice.';
+const DISCLAIMER = 'FundedSky accounts trade in a simulated environment with simulated funds. Trading perpetual futures carries a high risk of loss, and past or simulated results do not guarantee future results. This article is for education only and is not investment advice.';
 
-module.exports = { fromFile, mdFiles, seed, seedDrafts, fixWinDay25k, coverPost, confirms, LAUNCH, SEED_DIR, DEF_CATS, PER, AUTHOR, DISCLAIMER, slugify, unsplash, sized, render, readMin, cats, saveCats, listAll, save, setStatus, remove, activity, published, indexData, postData, homeData, sitemap, noscript, card, clear };
+module.exports = { fromFile, mdFiles, seed, seedDrafts, swapToPerps, fixWinDay25k, coverPost, confirms, LAUNCH, SEED_DIR, DEF_CATS, PER, AUTHOR, DISCLAIMER, slugify, unsplash, sized, render, readMin, cats, saveCats, listAll, save, setStatus, remove, activity, published, indexData, postData, homeData, sitemap, noscript, card, clear };

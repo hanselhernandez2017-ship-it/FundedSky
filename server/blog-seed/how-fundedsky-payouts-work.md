@@ -1,6 +1,7 @@
 ---
 title: "How Payouts Work at FundedSky, Step by Step"
 slug: how-fundedsky-payouts-work
+era: futures
 category: Payouts and Profit
 summary: "Winning days, buffer, caps, splits and review: a clear walk-through of what a funded account must meet before you can request a payout, with the real values."
 cover: https://images.unsplash.com/photo-1579621970563-ebec7560ff3e?auto=format&fit=crop&w=1600&q=80

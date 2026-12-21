@@ -1,6 +1,7 @@
 ---
 title: "Trading Around High-Impact News Without Breaking the Rules"
 slug: trading-around-high-impact-news
+era: futures
 category: Risk Management
 summary: "Scheduled news can move futures in seconds. Learn how FundedSky's news rule works on evaluations and funded accounts, and build a plan that keeps you inside it."
 cover: https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=1600&q=80
