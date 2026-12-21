@@ -149,15 +149,6 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </div>
 
 <div style="display: flex; flex-direction: column; gap: 12px;">
-<h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em;">Trading Platform</h2>
-<div class="fs-pills" data-swipe role="group" aria-label="Trading platform" style="display: flex; flex-wrap: wrap; gap: 12px;">
-<sc-for list="{{ platforms }}" as="pl" hint-placeholder-count="4">
-<button type="button" class="fs-opt" aria-pressed="{{ pl.on }}" onClick="{{ pl.pick }}" style="height: 44px; padding: 0 20px; background: {{ pl.bg }}; border: 1px solid {{ pl.bd }}; border-radius: 999px; color: {{ pl.fg }}; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;">{{ pl.label }}</button>
-</sc-for>
-</div>
-</div>
-
-<div style="display: flex; flex-direction: column; gap: 12px;">
 <h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em;">How Many?</h2>
 <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; background: #111113; border: 1px solid #26262A; border-radius: 8px; padding: 14px 16px;">
 <span style="display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 15px; line-height: 20px; font-weight: 500;">{{ activeLabel }}</span><span style="font-size: 13px; line-height: 18px; color: #9C9693;">Each account gets its own login and rules.</span></span>
@@ -290,8 +281,8 @@ class Component extends DCLogic {
     const saved = FSX.cart.get(); this._hadCart = !!saved; this._noAuto = !!(saved && saved.noAuto);
     const qp = DC.qs('plan'); const qpromo = DC.qs('promo'); this._qpAuto = !!qp; this._dropped = (saved && saved.dropped) || '';
     // a plan picked on the home page (?plan=prime&size=50000&platform=Tradovate) starts a fresh cart with that account
-    const qline = qp ? [{ id: 1, plan: qp, size: Number(DC.qs('size')) || 50000, platform: DC.qs('platform') || '', addons: {}, qty: 1 }] : null;
-    this.state = { cat: null, cart: qline || (saved && saved.cart && saved.cart.length ? saved.cart : [{ id: 1, plan: 'prime', size: 50000, platform: '', addons: {}, qty: 1 }]), active: 1, nextId: 9, promo: qpromo || (saved && saved.promo) || '', promoInput: qpromo || (saved && saved.promo) || '', priced: null, promoMsg: '', promoOk: false, promoAuto: !!qpromo || !!(!qpromo && saved && saved.promo && saved.auto), me: null, codes: [] };
+    const qline = qp ? [{ id: 1, plan: qp, size: Number(DC.qs('size')) || 50000, platform: '', addons: {}, qty: 1 }] : null;
+    this.state = { cat: null, cart: qline || (saved && saved.cart && saved.cart.length ? saved.cart : [{ id: 1, plan: '', size: 50000, platform: '', addons: {}, qty: 1 }]), active: 1, nextId: 9, promo: qpromo || (saved && saved.promo) || '', promoInput: qpromo || (saved && saved.promo) || '', priced: null, promoMsg: '', promoOk: false, promoAuto: !!qpromo || !!(!qpromo && saved && saved.promo && saved.auto), me: null, codes: [] };
     this.state.active = (!qp && saved && saved.cart && saved.cart.some((c) => c.id === saved.active)) ? saved.active : this.state.cart[0].id; this.state.nextId = Math.max(...this.state.cart.map((c) => c.id)) + 1;
     // the link's plan and code are applied once: they go into the saved cart and leave the address, so Back and refresh keep the cart
     if (qp || qpromo) { FSX.cart.set({ cart: this.state.cart, promo: qpromo ? '' : ((saved && saved.promo) || ''), auto: qpromo ? true : !!(saved && saved.auto), dropped: this._dropped, noAuto: !!(saved && saved.noAuto), active: this.state.active }); try { const u = new URL(location.href); ['plan', 'size', 'platform', 'promo'].forEach((k) => u.searchParams.delete(k)); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* keep the address */ } }
@@ -338,7 +329,7 @@ class Component extends DCLogic {
       const kids = el.children; const c = kids[Math.min(T[k], kids.length - 1)]; if (!c || !kids[0]) return; const goal = Math.max(0, Math.min(max, c.offsetLeft - kids[0].offsetLeft));
       if (moved) { S.left = goal; S.at = Date.now(); if (Math.abs(el.scrollLeft - goal) < 2) return; if (el.scrollTo) el.scrollTo({ left: goal, behavior: calm || first ? 'auto' : 'smooth' }); else el.scrollLeft = goal; return; }
       if (el.scrollLeft < 2 && S.left >= 2 && Date.now() - (S.at || 0) > 250) el.scrollLeft = Math.min(max, S.left); }); }
-  fix(cat, c) { const p = cat.plans.find((x) => x.id === c.plan) || cat.plans.find((x) => x.badge) || cat.plans[0]; const sz = p.sizes.find((z) => z.size === Number(c.size)) ? Number(c.size) : p.sizes[Math.min(1, p.sizes.length - 1)].size; const addons = {}; Object.keys(c.addons || {}).forEach((k) => { if (c.addons[k] && p.addons.includes(k)) addons[k] = true; }); return Object.assign({}, c, { plan: p.id, size: sz, platform: p.platforms.includes(c.platform) ? c.platform : (p.defPlatform && p.platforms.includes(p.defPlatform) ? p.defPlatform : p.platforms[0]), addons }); }
+  fix(cat, c) { const p = cat.plans.find((x) => x.id === c.plan) || cat.plans.find((x) => x.badge) || cat.plans[0]; const sz = p.sizes.find((z) => z.size === Number(c.size)) ? Number(c.size) : p.sizes[Math.min(1, p.sizes.length - 1)].size; const addons = {}; Object.keys(c.addons || {}).forEach((k) => { if (c.addons[k] && p.addons.includes(k)) addons[k] = true; }); return Object.assign({}, c, { plan: p.id, size: sz, platform: '', addons }); }
   // a code that was refused for this cart (wrong size, wrong plan) and is still in the box is tried again when the cart changes
   retryCode() { const st = this.state; const v = this._refused; if (v && !st.promo && (st.promoInput || '').trim() === v) this.setState({ promo: v, promoOk: false }); }
   updActive(fn) { const cat = this.state.cat; this.setState({ cart: this.state.cart.map((c) => (c.id === this.state.active ? this.fix(cat, Object.assign({}, c, fn(c))) : c)) }); this.retryCode(); if (this._autoOk) this.autoPromo(); this.reprice(); }
@@ -349,7 +340,7 @@ class Component extends DCLogic {
       // a code in the box is checked against the trader's own codes first, so wait for that list once
       if (this._codesP && this.state.promo) await this._codesP;
       const st = this.state; if (!st.cat) return;
-      const items = st.cart.map((c) => ({ plan: c.plan, size: c.size, platform: c.platform, addons: Object.keys(c.addons).filter((k) => c.addons[k]), qty: c.qty }));
+      const items = st.cart.map((c) => ({ plan: c.plan, size: c.size, platform: '', addons: Object.keys(c.addons).filter((k) => c.addons[k]), qty: c.qty }));
       FSX.cart.set({ cart: st.cart, promo: st.promoOk || !st.promo ? st.promo : '', auto: !!st.promoAuto, dropped: this._dropped || '', noAuto: !!st.noAuto, active: st.active });
       if (!items.length) { this.setState({ priced: null, priceErr: '' }); return; }
       // why the last code was refused stays under the box until the trader tries another code or changes the cart
@@ -379,7 +370,7 @@ class Component extends DCLogic {
     const mt = (window.FSPAY && FSPAY.cfg && FSPAY.cfg.maint) || '';
     const on = { bg: '#13202E', bd: '#7CC4FF', sub: '#D4CFCD', fg: '#F4F2F1', ring: '6px solid #7CC4FF' };
     const off = { bg: '#111113', bd: '#26262A', sub: '#9C9693', fg: '#D4CFCD', ring: '1.5px solid #3A3A40' };
-    const empty = { actFee: '', actNote: '', planCols: 'repeat(2, minmax(0, 1fr))', showBundles: false, noBundles: false, noBundlesTxt: '', bundleSub: '', bundleLead: '', bundleCls: 'fs-g3', bundleCols: 'repeat(3, minmax(0, 1fr))', bunDots: [], bunScroll: () => {}, hasAddons: false, leadText: st.catErr ? 'We could not load the plans. Check your connection and try again.' : 'Pick an account, a size and your platform.', catErr: !!st.catErr, retryCat: () => this.retryCat(), hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], platforms: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: st.catErr ? 'Unavailable' : 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: st.catErr ? '.45' : '1', ctaOff: st.catErr ? 'true' : 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
+    const empty = { actFee: '', actNote: '', planCols: 'repeat(2, minmax(0, 1fr))', showBundles: false, noBundles: false, noBundlesTxt: '', bundleSub: '', bundleLead: '', bundleCls: 'fs-g3', bundleCols: 'repeat(3, minmax(0, 1fr))', bunDots: [], bunScroll: () => {}, hasAddons: false, leadText: st.catErr ? 'We could not load the plans. Check your connection and try again.' : 'Pick an account and a size. Every account trades on FundedSky Trade.', catErr: !!st.catErr, retryCat: () => this.retryCat(), hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: st.catErr ? 'Unavailable' : 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: st.catErr ? '.45' : '1', ctaOff: st.catErr ? 'true' : 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
     if (!cat) return empty;
     const cur = st.cart.find((c) => c.id === st.active) || st.cart[0];
     const P = (id) => cat.plans.find((p) => p.id === id);
@@ -388,7 +379,6 @@ class Component extends DCLogic {
     const plans = cat.plans.map((p) => Object.assign({ id: p.id, name: p.name, desc: p.desc, badge: p.badge || '' }, cur.plan === p.id ? on : off, { on: cur.plan === p.id, pick: () => this.updActive(() => ({ plan: p.id })) }));
     const promo = (cat.promos || []).find((x) => st.promoOk && st.promo && x.code === st.promo.toUpperCase());
     const sizes = pc.sizes.map((z) => Object.assign({ size: z.size, label: K(z.size), compare: z.compare ? M(z.compare) : '', price: M(z.price) + (z.activation ? ' + ' + M(z.activation) + ' later' : '') }, cur.size === z.size ? on : off, { on: cur.size === z.size, pick: () => this.updActive(() => ({ size: z.size })) }));
-    const platforms = pc.platforms.map((s) => Object.assign({ label: s }, cur.platform === s ? on : off, { on: cur.platform === s, pick: () => this.updActive(() => ({ platform: s })) }));
     const addons = pc.addons.map((k) => { const a = cat.addons[k]; const sel = !!cur.addons[k]; return Object.assign({ id: k, name: a.name, desc: a.desc, price: '+' + M(this.addonAmt(cat, pc, k, sd.price)) }, sel ? on : off, { on: sel, toggle: () => this.updActive((c) => ({ addons: Object.assign({}, c.addons, { [k]: !sel }) })) }); });
     const count = st.cart.reduce((n, c) => n + c.qty, 0);
     // a bundle only says Applied when its saving is in the summary (a promo code that saves more replaces it)
@@ -409,7 +399,7 @@ class Component extends DCLogic {
     const cart = st.cart.map((c) => {
       const editing = c.id === st.active; const p = P(c.plan);
       const picked = Object.keys(c.addons).filter((k) => c.addons[k]).map((k) => cat.addons[k].name);
-      return { title: p.short + ' · ' + K(c.size), sub: [c.platform].concat(picked).join(' · '), qty: c.qty, bd: editing && many ? '#7CC4FF' : '#26262A', editing: editing && many, notEditing: !editing, removable: many, atMin: c.qty <= 1, atMax: c.qty >= 5,
+      return { title: p.short + ' · ' + K(c.size), sub: picked.join(' · '), qty: c.qty, bd: editing && many ? '#7CC4FF' : '#26262A', editing: editing && many, notEditing: !editing, removable: many, atMin: c.qty <= 1, atMax: c.qty >= 5,
         inc: () => this.setCart(st.cart.map((x) => (x.id === c.id ? Object.assign({}, x, { qty: Math.min(5, x.qty + 1) }) : x))),
         dec: () => this.setCart(st.cart.map((x) => (x.id === c.id ? Object.assign({}, x, { qty: Math.max(1, x.qty - 1) }) : x))),
         edit: () => { this.setState({ active: c.id }); const sv = FSX.cart.get(); if (sv) FSX.cart.set(Object.assign({}, sv, { active: c.id })); },
@@ -421,10 +411,13 @@ class Component extends DCLogic {
     const r = ((cat.rules || {})[pc.id] || {})[cur.size] || (isI ? Object.assign({ target: cat.instantRules[cur.size].goal }, cat.instantRules[cur.size]) : cat.evalRules[cur.size]);
     // Keep 100% picked (every plan since the 2027 lineup, server rules.KEEP100): 100% on the first 3 payouts, then the plan's split
     const keepOn = !!cur.addons.split100 && pc.addons.includes('split100'); const laterSplit = (r.funded && r.funded.split) || r.split || cat.fundedCommon.split;
-    const rules = { targetLabel: isI ? 'Profit Goal' : 'Profit Target', target: M(r.target), maxLossLabel: 'Max Loss', maxLoss: M(r.maxLoss), dllLabel: 'Daily Loss', dll: r.dllOff || !r.dll ? 'None' : M(r.dll), contracts: r.contracts,
+    // a perps rule set carries mode 'perps' (on the rule set or on its eval part); futures sets keep their old labels
+    const perps = r.mode === 'perps' || (r.eval && r.eval.mode === 'perps');
+    const rules = { targetLabel: isI ? 'Profit Goal' : 'Profit Target', target: M(r.target), maxLossLabel: 'Max Loss', maxLoss: M(r.maxLoss), dllLabel: perps ? 'Daily Loss (From Day Start Equity)' : 'Daily Loss', dll: r.dllOff || !r.dll ? 'None' : M(r.dll), contracts: r.contracts,
       split: keepOn ? '100%, then ' + laterSplit + '%' : (() => { const t = r.splitText || (isI ? cat.instantCommon.splitFirst + '%, then ' + cat.instantCommon.splitLater + '%' : cat.fundedCommon.split + '%'); const m = /^(\d+)% for the first (\d+), then (\d+)%$/.exec(t); return m ? m[1] + '%, then ' + m[3] + '%' : t; })() };
     const rulesMore = [
-      ['Drawdown', { intraday: 'Trailing, Intraday', static: 'Static' }[r.ddType] || 'Trailing, End of Day'],
+      perps ? ['Max Loss Type', 'Static, From Starting Balance'] : ['Drawdown', { intraday: 'Trailing, Intraday', static: 'Static' }[r.ddType] || 'Trailing, End of Day'],
+      perps ? ['Time Limit', 'None'] : null,
       isI ? ['Funded', 'From Day One'] : null,
       isI ? ['First Payout', 'After Profit Goal'] : ['Min Trading Days', r.minDays ? String(r.minDays) : 'None'],
       'consistency' in r || 'consOff' in r ? ['Consistency', r.consOff || r.consistency == null ? 'None' : r.consistency + '%'] : null,
@@ -467,7 +460,7 @@ class Component extends DCLogic {
           return { stack: ids.map((id, i) => ({ id, x: (i * step) + 'px', z: i + 1, sc: 'scale(' + k.toFixed(3) + ')' })), vw: ((n - 1) * step + w + 6) + 'px', vh: Math.ceil(73 * k + 4) + 'px' }; })(),
         msgA: gotTop ? 'Unlocked. ' : curOk ? 'Add ' : 'Free packs come with ', msgB: gotTop ? (allKinds(top) ? `All ${top.packs.length} packs` : title(top)) : curOk ? `${leftN} more ${leftN === 1 ? 'account' : 'accounts'}` : okTxt, msgC: gotTop ? (allKinds(top) || top.packs.length > 1 ? ' are free with this order.' : ' is free with this order.') : curOk ? ' to unlock' : ' accounts.',
         pill: gotTop ? 'Free With This Order' : curOk ? `Add ${leftN} to Unlock` : `${okTxt} Only`, pillBg: gotTop ? '#7CC4FF' : '#26262A', pillFg: gotTop ? '#08080A' : '#D4CFCD', cursor: gotTop || !curOk ? 'default' : 'pointer',
-        act: () => { if (gotTop || !curOk) return; let need = leftN; const cart = st.cart.map((c) => { if (c.id !== cur.id || !need) return c; const add = Math.min(need, 5 - c.qty); need -= add; return Object.assign({}, c, { qty: c.qty + add }); }); let nid = st.nextId; while (need > 0) { const q = Math.min(5, need); cart.push({ id: nid++, plan: cur.plan, size: cur.size, platform: cur.platform, addons: {}, qty: q }); need -= q; } this.setCart(cart, { nextId: nid }); },
+        act: () => { if (gotTop || !curOk) return; let need = leftN; const cart = st.cart.map((c) => { if (c.id !== cur.id || !need) return c; const add = Math.min(need, 5 - c.qty); need -= add; return Object.assign({}, c, { qty: c.qty + add }); }); let nid = st.nextId; while (need > 0) { const q = Math.min(5, need); cart.push({ id: nid++, plan: cur.plan, size: cur.size, platform: '', addons: {}, qty: q }); need -= q; } this.setCart(cart, { nextId: nid }); },
         line: gotTop ? '#7CC4FF' : '#3A3A40', bg: gotTop ? '#13202E' : '#111113', fx: gotTop ? 'none' : 'saturate(.35) brightness(.7)' };
       packNudge = !curOk && !nAcc ? `Free packs come with ${okTxt} accounts` : !curOk && nextT ? `${okTxt} accounts count toward free packs` : nextT ? `Add ${nextT.n - nAcc} more for ${title(nextT)}` : 'Top reward unlocked';
       ladDots = dotsOf(st.ladIdx || 0, st.ladN || LAD.length); ladAt = tier ? LAD.indexOf(tier) : 0;
@@ -483,17 +476,17 @@ class Component extends DCLogic {
     const act = actL.length ? ' ' + actL.map((x) => 'The ' + K(x.z.size) + ' ' + x.p.short + ' account has a one-time activation fee of ' + M(x.z.activation) + ' when it passes.').filter((v, i, a) => a.indexOf(v) === i).join(' ') : '';
     const next = st.me ? '/checkout/payment' : '/checkout/payment';
     return {
-      catErr: false, retryCat: () => {}, leadText: 'Pick an account, a size and your platform. ' + (isI ? 'The ' + pc.name + ' is funded from day one: reach the profit goal, then request a payout.' : 'Pass the evaluation to get a funded account.'),
+      catErr: false, retryCat: () => {}, leadText: 'Pick an account and a size. Every account trades on FundedSky Trade. ' + (isI ? 'The ' + pc.name + ' is funded from day one: reach the profit goal, then request a payout.' : 'Pass the evaluation to get a funded account.'),
       // bundles are shown on every plan whose bundle switch is on (Instant too, when it is on); add-ons only where the plan has them
       showBundles: inBun(pc.id) && bundles.length > 0, noBundles: !inBun(pc.id) && bundles.length > 0 && cat.plans.some((p) => inBun(p.id)), noBundlesTxt: 'Bundle savings are for ' + cat.plans.filter((p) => inBun(p.id)).map((p) => p.short).join(' and ') + ' accounts. Free packs still come with multi-account orders.', hasAddons: addons.length > 0,
       bundleSub: LAD ? 'Stacks With Your Code' : 'Buy More, Pay Less', bundleLead: LAD ? `Each extra ${(P(cur.plan) || {}).short || ''} account costs less. Any sizes count.${cat.maxDiscountPct ? ` Up to ${cat.maxDiscountPct}% off in total.` : ''}`.replace('  ', ' ') : '', bundleCls: LAD && ladTiles.length > 3 ? 'fs-g4l' : 'fs-g3', bundleCols: LAD && ladTiles.length > 3 ? 'repeat(' + ladTiles.length + ', minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
       // the activation fee of the size being edited, said plainly next to the sizes (Starter): charged only after passing
       actFee: sd.activation ? '+' + M(sd.activation) : '', actNote: sd.activation ? 'when you pass: a one-time activation fee, charged only after you pass and before your funded account opens. Not charged today.' : '',
-      plans, planCols: 'repeat(' + Math.min(4, cat.plans.length) + ', minmax(0, 1fr))', sizes, platforms, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladDots, ladScroll, bunDots, bunScroll,
+      plans, planCols: 'repeat(' + Math.min(4, cat.plans.length) + ', minmax(0, 1fr))', sizes, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladDots, ladScroll, bunDots, bunScroll,
       multi: many, lineCount: st.cart.length, activeIndex: st.cart.findIndex((c) => c.id === cur.id) + 1,
       activeLabel: pc.short + ' · ' + K(cur.size), activeQty: cur.qty, atMin: cur.qty <= 1, atMax: cur.qty >= 5,
       inc: () => this.updActive((c) => ({ qty: Math.min(5, c.qty + 1) })), dec: () => this.updActive((c) => ({ qty: Math.max(1, c.qty - 1) })),
-      addLine: () => this.setCart(st.cart.concat([{ id: st.nextId, plan: cur.plan, size: cur.size, platform: cur.platform, addons: {}, qty: 1 }]), { active: st.nextId, nextId: st.nextId + 1 }),
+      addLine: () => this.setCart(st.cart.concat([{ id: st.nextId, plan: cur.plan, size: cur.size, platform: '', addons: {}, qty: 1 }]), { active: st.nextId, nextId: st.nextId + 1 }),
       accountsLabel: count + (count === 1 ? ' Account' : ' Accounts'),
       total: pr ? M(pr.total) : '…',
       feeTerms: mt || 'One-time payment, no subscription.' + act, ctaOp: mt || st.priceErr || (pr && pr.blocked) ? '.45' : '1', ctaOff: mt || st.priceErr || (pr && pr.blocked) ? 'true' : 'false',
@@ -501,7 +494,7 @@ class Component extends DCLogic {
       ...(() => { const fo = st.freeOffer && !st.cart.some((x) => x.size === st.freeOffer.size && (!st.freeOffer.plan || x.plan === st.freeOffer.plan)) ? st.freeOffer : null; if (!fo) return { freeOffer: false, freeOfferWhy: '', freeOfferBtn: '', takeFreeOffer: () => {} };
         const pl = (pc.kind !== 'funded' ? [pc] : []).concat(cat.plans.filter((p) => p.kind !== 'funded'), cat.plans).find((p) => (!fo.plan || p.id === fo.plan) && p.sizes.some((z) => z.size === fo.size)); const pn = fo.plan && pl ? ' ' + (pl.short || pl.name) : '';
         return { freeOffer: !!pl, freeOfferWhy: `This code is for a ${K(fo.size)}${pn} account, and your cart has none.`, freeOfferBtn: `Add a ${K(fo.size)}${pn} Account for Free`,
-          takeFreeOffer: () => { if (!pl) return; this._promoErr = ''; this._refused = ''; this.setCart(st.cart.concat([this.fix(cat, { id: st.nextId, plan: pl.id, size: fo.size, platform: cur.platform, addons: {}, qty: 1 })]), { nextId: st.nextId + 1, freeOffer: null, codeBox: true, promo: fo.code, promoInput: fo.code, promoOk: false, promoAuto: false, promoMsg: '' }); } }; })(),
+          takeFreeOffer: () => { if (!pl) return; this._promoErr = ''; this._refused = ''; this.setCart(st.cart.concat([this.fix(cat, { id: st.nextId, plan: pl.id, size: fo.size, platform: '', addons: {}, qty: 1 })]), { nextId: st.nextId + 1, freeOffer: null, codeBox: true, promo: fo.code, promoInput: fo.code, promoOk: false, promoAuto: false, promoMsg: '' }); } }; })(),
       // a discount card saved for checkout comes off on its own: say so under the code box
       ...(() => { const on = !st.promo && !st.promoMsg && !!(pr && pr.autoCard && pr.coupon); const pct = on ? ((st.codes.find((c) => String(c.code).toUpperCase() === String(pr.coupon).toUpperCase()) || {}).pct || Number((/(\d+(?:\.\d+)?)\s*%/.exec((pr.lines.find((l) => l.kind === 'coupon') || {}).label || '') || [])[1]) || 0) : 0;
         return { promoWhy: st.priceErr ? '' : (st.promoWhy || ''), promoWhyColor: st.promoAuto ? '#9C9693' : '#F2777F', promoMsg: st.priceErr || st.promoMsg || (on ? (pct ? `Your ${pct}% card is applied.` : 'Your discount card is applied.') : ''), promoColor: st.priceErr ? '#F2777F' : st.promoOk || on ? '#5FD39B' : st.promoAuto && st.promoMsg ? '#9C9693' : '#F2777F' }; })(),
@@ -522,7 +515,7 @@ class Component extends DCLogic {
       applyPromo: () => { const v = (st.promoInput || '').trim().toUpperCase(); this._promoErr = ''; this.setState({ codeBox: true, freeOffer: null, promoInput: v, promo: v, promoOk: false, promoAuto: false, promoMsg: '', promoWhy: '', noAuto: !v }); this.reprice(); },
       rulesFor: P(cur.plan).short + ' · ' + K(cur.size),
       ...(() => { const note = isI ? '' : (() => { const ev = cat.plans.filter((p) => p.kind !== 'funded' && p.sizes.some((z) => z.size === cur.size)).map((p) => JSON.stringify(((cat.rules || {})[p.id] || {})[cur.size] || null)); return ev.length > 1 && ev.every((x) => x === ev[0]) ? 'Same on Every Evaluation' : ''; })(); const W = '#F4F2F1'; const open = !!st.rulesOpen;
-        const all = [[rules.targetLabel, rules.target], [rules.maxLossLabel, rules.maxLoss], [rules.dllLabel, rules.dll], ['Max Size', rules.contracts + ' Contracts'], ['Profit Split', rules.split, '#5FD39B']].filter(Boolean).concat(rulesMore.map((x) => [x.l, x.v]), note ? [['Applies To', 'Every Evaluation']] : []);
+        const all = [[rules.targetLabel, rules.target], [rules.maxLossLabel, rules.maxLoss], [rules.dllLabel, rules.dll], perps ? null : ['Max Size', rules.contracts + ' Contracts'], ['Profit Split', rules.split, '#5FD39B']].filter(Boolean).concat(rulesMore.map((x) => [x.l, x.v]), note ? [['Applies To', 'Every Evaluation']] : []);
         return { rulesOpen: open, rulesChev: open ? 'on' : '', toggleRules: () => this.setState({ rulesOpen: !open }), rulesAll: all.map((x) => ({ l: x[0], v: x[1], c: x[2] || W })),
           rulesHead: P(cur.plan).short + ' · ' + K(cur.size) + ' Rules', rulesAria: open ? 'Hide the full rules' : 'Show the full rules', rulesSum: open ? [] : [[isI ? 'Goal' : 'Target', rules.target], ['Loss', rules.maxLoss], ['Daily', rules.dll]].concat(!isI && sd.activation ? [['Activation', '+' + M(sd.activation)]] : []).map((x, n, A) => ({ l: x[0], v: x[1], sep: n < A.length - 1 ? ' · ' : '' })) }; })(),
       nextHref: mt || st.priceErr ? '#' : pr && pr.blocked ? '#order' : next, loginHref: st.me ? '/app' : '/login?next=/checkout', loginText: st.me ? 'Dashboard' : 'Log In',
