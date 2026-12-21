@@ -30,8 +30,12 @@ function perpsTable(cat, planId) {
     row('Max Loss Limit', (r, z) => usdPct(r.maxLoss, z) + ', static from your starting balance', get),
     ...LEVN.map(([k, n]) => row('Leverage: ' + n, (r) => (r.lev[k] > 0 ? 'Up to ' + r.lev[k] + 'x' : 'Not offered'), get)),
     row('Open Interest Cap', (r) => pc(r.oiPct) + ' of a market\'s open interest', get)];
+  // a 2-Step plan: both targets (Phase 2's from its own stage 2 rules); the limits shown are Phase 1's, as the checkout shows them
+  const two = !!sizes.length && R.isTwoStep(cat, { plan: planId, size: sizes[0] });
+  const ev2 = (z) => R.rulesFor(cat, { plan: planId, size: z, kind: 'evaluation', stage: 2, payout_count: 0 });
+  const targets = two ? [row('Phase 1 Target', (r, z) => usdPct(r.target, z), ev), row('Phase 2 Target', (r, z) => usdPct(r.target, z), ev2)] : [row('Profit Target', (r, z) => usdPct(r.target, z), ev)];
   const rows = [['Evaluation'],
-    row('Profit Target', (r, z) => usdPct(r.target, z), ev), ...common(ev),
+    ...targets, ...common(ev),
     row('Time Limit', () => 'None', ev), row('Minimum Trading Days', () => 'None', ev), row('Trading Day', () => 'Resets 00:00 UTC, weekends included', ev),
     ['Funded Account'], ...common(fu),
     ['Payouts'],
