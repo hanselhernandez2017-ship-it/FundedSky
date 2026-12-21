@@ -6,6 +6,7 @@ async function migrate() {
   await db.q(fs.readFileSync(path.join(__dirname, 'mk_schema.sql'), 'utf8')); // Marketing board tables (additive, idempotent)
   await db.q(fs.readFileSync(path.join(__dirname, 'wa_schema.sql'), 'utf8')); // Web analytics tables (additive, idempotent)
   await db.q(fs.readFileSync(path.join(__dirname, 'trade', 'schema.sql'), 'utf8')); // FundedSky Trade: simulated perps (additive, idempotent)
+  await qtyNumeric();
   const c = await db.one('SELECT id FROM catalog WHERE id=1');
   if (!c) await db.q('INSERT INTO catalog(id,data) VALUES(1,$1)', [DEFAULT_CATALOG]);
   const seed = require('./seed');
@@ -84,6 +85,44 @@ async function migrate() {
   // One-time: the payouts article's 25K winning-day minimum, $150 to $100 (blog.js fixWinDay25k; kv mig.blog.winday25k)
   await require('./blog').fixWinDay25k().catch((e) => console.error('Blog 25K fix skipped:', e.message));
 }
+// One-time (per table, while it lasts): qty INTEGER -> NUMERIC on trades, trades_reset and trades_void for fractional perps sizes.
+// A type change rewrites the table under an ACCESS EXCLUSIVE lock, so it is not in schema.sql (one transaction with everything else):
+// each table is its own transaction with SET LOCAL lock_timeout, so a busy table (the old instance still writing during a deploy)
+// makes this give up after QTY.lockMs instead of queueing every query behind it. Tried QTY.tries times at boot; a table still busy is
+// skipped with a log line and tried again in the background every QTY.retryMs until it is done (only the futures sim writes trades;
+// perps fills are in trade_fills, so nothing waits on it). It checks the column type first, so it never repeats once done.
+const QTY = { tables: ['trades', 'trades_reset', 'trades_void'], lockMs: 5000, tries: 3, gapMs: 1000, retryMs: 60000, timer: null };
+async function qtyNumeric(opt) {
+  const o = Object.assign({ background: true }, opt || {}); const left = [];
+  for (const t of QTY.tables) {
+    let done = false;
+    for (let i = 1; i <= QTY.tries && !done; i++) {
+      try {
+        done = await db.tx(async (c) => {
+          const col = await c.one("SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = 'qty'", [t]);
+          if (!col || !['integer', 'bigint', 'smallint'].includes(col.data_type)) return true;
+          await c.q(`SET LOCAL lock_timeout = '${QTY.lockMs}ms'`);
+          await c.q(`ALTER TABLE ${t} ALTER COLUMN qty TYPE NUMERIC`);
+          console.log(`[migrate] ${t}.qty changed from ${col.data_type} to NUMERIC`);
+          return true;
+        });
+      } catch (e) {
+        if (e && e.code !== '55P03') { console.error(`[migrate] ${t}.qty to NUMERIC failed: ${e.message}`); break; }
+        console.log(`[migrate] ${t}.qty to NUMERIC: table busy (no lock in ${QTY.lockMs} ms), try ${i} of ${QTY.tries}`);
+        if (i < QTY.tries) await new Promise((r) => setTimeout(r, QTY.gapMs));
+      }
+    }
+    if (!done) left.push(t);
+  }
+  if (left.length && o.background && !QTY.timer) {
+    console.log(`[migrate] qty to NUMERIC skipped for ${left.join(', ')}; trying again every ${QTY.retryMs / 1000} s in the background`);
+    const again = () => { QTY.timer = null; qtyNumeric().then((rest) => { if (!rest.length) console.log('[migrate] qty to NUMERIC done for every table'); }).catch((e) => console.error('[migrate] qty to NUMERIC retry:', e && e.message)); };
+    QTY.timer = setTimeout(again, QTY.retryMs); if (QTY.timer.unref) QTY.timer.unref();
+  }
+  return left;
+}
+// Stops the background retry (shutdown)
+function stopQty() { if (QTY.timer) clearTimeout(QTY.timer); QTY.timer = null; }
 // Audit log indexes, for the profile log (target), "what did this person do" (actor_id) and the newest-first feeds (created_at).
 // Built CONCURRENTLY so a deploy never blocks audit writes (every sign-in and action writes one) while it builds. That cannot
 // run inside schema.sql: it is sent as one multi-statement query, which Postgres runs as a single transaction, and
@@ -104,5 +143,5 @@ async function auditIndexes() {
     } catch (e) { console.error('audit index', name, e.message); }
   }
 }
-module.exports = { migrate, auditIndexes };
+module.exports = { migrate, auditIndexes, qtyNumeric, stopQty, QTY };
 if (require.main === module) db.job(() => migrate()).then(() => { console.log('migrated'); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });

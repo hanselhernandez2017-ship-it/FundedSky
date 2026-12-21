@@ -65,12 +65,13 @@ We share it only as needed with:
   - Sign-in: Google, if you choose Continue with Google
   - Community: Discord, if you link your Discord account (to give you roles, send the alerts you chose, and post your wins only if you turn on Share My Wins)
   - Internal alerts: Slack, for notices to our team about orders, payouts and risk
-- **Market data providers** such as Hyperliquid, which supply the prices FundedSky Trade uses.
 - **The person who referred you**, who can see that you signed up and, for affiliates, that you placed a paid order and its value, but not your contact details or trading activity
 - **Public pages you choose:** if you share a certificate or take part in a public competition leaderboard, the name and results shown there are public. Turning on Share My Wins on Discord makes your name and wins visible to our Discord members
 - **Professional advisers** such as lawyers, accountants and auditors, under confidentiality
 - **Authorities and others when required:** to comply with law, a court order or a lawful request from a government or regulator, to enforce our Terms, or to protect the rights, safety and property of you, us or others
 - **A buyer or successor** if we are involved in a merger, acquisition, financing or sale of all or part of our business, under the same protections as this policy
+
+FundedSky Trade receives market prices from market data providers such as Hyperliquid. That data only comes to us: we do not share your personal information or your trading activity with market data providers.
 
 ## International transfers
 We are based in the United States, and our main service providers store information in the United States and other countries. If you live outside the United States, your information is transferred to and processed in the United States, where data protection laws may differ from yours. For transfers from the EEA, the UK and Switzerland, we rely on the European Commission's Standard Contractual Clauses, the UK addendum, or another lawful transfer mechanism, with additional safeguards where needed.
