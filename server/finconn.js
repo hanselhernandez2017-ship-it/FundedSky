@@ -187,7 +187,7 @@ async function summary(u) {
   // open accounts in full; the 10 most recent breached or closed ones as well
   const open = accts.filter((a) => !['breached', 'closed'].includes(a.phase));
   const ended = accts.filter((a) => ['breached', 'closed'].includes(a.phase)).sort((a, b) => new Date(b.breached_at || b.closed_at || b.created_at) - new Date(a.breached_at || a.closed_at || a.created_at));
-  const shown = open.concat(ended.slice(0, 10));
+  const shown = open.concat(ended.slice(0, 10)); await require('./trade/bridge').preload(shown);
   const views = shown.map((a) => [a, trader.acctView(cat, a, { pays, ordById, cbOrders, accts, compsAll, today, dd: [], trs: [] })]);
   const k = (u.kyc || {});
   const kyc = KYC[u.kyc_status] || KYC.none;

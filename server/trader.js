@@ -169,6 +169,7 @@ async function boot(user, sessToken, host) {
 
   const compsAll = ((await content.all()).competitions || []);
   const ACC = []; const HIST = [];
+  await require('./trade/bridge').preload(accts); // perps payout quotes (rules.payoutQuote) read what this loads
   for (const a of accts) {
     const x = acctView(cat, a, { pays, ordById, cbOrders, accts, compsAll, today, dd: daysBy[a.id] || [], trs: tradesBy[a.id] || [] });
     (a.phase === 'closed' ? HIST : ACC).push(x);

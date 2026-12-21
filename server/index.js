@@ -919,6 +919,8 @@ db.job(() => migrate()).then(() => db.job(async () => {
   // Audit log indexes are built in the background once the server is up (migrate.js auditIndexes)
   setTimeout(() => require('./migrate').auditIndexes().catch((e) => console.error('[audit indexes]', e && e.message)), 15000);
   require('./trade/api').start().catch((e) => console.error('[trade] start', e.message));
+  // FundedSky Trade bridge (server/trade/bridge.js): accounts mirror, trade events outbox, payout quotes, nightly reconcile
+  try { require('./trade/bridge').start(); } catch (e) { console.error('[bridge] start', e.message); }
   sim.start(); require('./riskscan').start(); require('./automations').start(); require('./helpcenter').start(); try { require('./mk_track').start(); } catch (e) { console.error('[mk] start', e.message); } try { require('./wa_track').start(); } catch (e) { console.error('[wa] start', e.message); }
   // Sessions and one-time links saved before tokens were hashed are hashed in place. Not at once: during a deploy the old server
   // still answers for a short time and looks sessions up by the raw token. Until then this server accepts both (auth.loadUser).

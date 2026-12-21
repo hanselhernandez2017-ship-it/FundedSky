@@ -3,6 +3,9 @@ const db = require('./db');
 const R = require('./rules');
 // Keep 100% (Instant add-on): bound here because priceCart has its own local R (the priced run)
 const { KEEP100, keep100Ok } = R;
+// Perps plans trade on FundedSky Trade only (server/trade/bridge.js); bound here for the same reason (priceCart's local R)
+const isPerpsPlan = (cat, plan, size) => R.isPerps(cat, { plan, size });
+const TRADE_PLATFORM = 'FundedSky Trade';
 const { round2, bad, money, money2, tradeDate, bizDate, HttpError } = require('./util');
 
 let CAT = null, CAT_AT = 0;
@@ -102,8 +105,10 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     const p = planDef(cat, it.plan); if (!p || !p.active) bad('Unknown plan');
     const s = sizeDef(cat, it.plan, it.size); if (!s) bad('That size is not offered on the ' + p.name + '.');
     const qty = Math.max(1, Math.min(5, parseInt(it.qty, 10) || 1));
-    if (it.platform && !p.platforms.includes(it.platform)) bad(`${it.platform} is not offered on the ${p.name}.`);
-    const platform = it.platform || p.defPlatform || p.platforms[0];
+    // a perps plan trades on FundedSky Trade only: any platform an older cart or link sends (Tradovate...) is ignored
+    const perps = isPerpsPlan(cat, p.id, s.size);
+    if (!perps && it.platform && !p.platforms.includes(it.platform)) bad(`${it.platform} is not offered on the ${p.name}.`);
+    const platform = perps ? TRADE_PLATFORM : it.platform || p.defPlatform || p.platforms[0];
     // only add-ons the plan offers and that are still for sale (a retired add-on, addonOnSale, is never sold again)
     const addons = (it.addons || []).filter((x) => p.addons.includes(x) && addonOnSale(cat.addons[x]) && (x !== KEEP100.id || keep100Ok(p)));
     (it.addons || []).filter((x) => !addons.includes(x)).forEach((x) => notes.push(`${(cat.addons[x] || {}).name || 'An add-on'} is not offered on the ${p.name}, so it was taken out of your cart.`));
@@ -269,7 +274,8 @@ function simTraits(kind) {
   const sk = kind === 'funded' ? -0.06 + g() * 0.2 : -0.14 + g() * 0.18;
   return { skill: round2(sk), vol: round2(0.75 + Math.random() * 0.5), activity: round2(0.6 + Math.random() * 0.35), seed: Math.floor(Math.random() * 1e9) };
 }
-async function createAccount(c, { userId, orderId, plan, size, platform, addons, kind, parentId, rs, fees }) {
+// comp: the competition id, written with the row so a perps competition account opens its trade account as 'comp' (never passes)
+async function createAccount(c, { userId, orderId, plan, size, platform, addons, kind, parentId, rs, fees, comp }) {
   const cat = await catalog(); const fee = fees || feesNow(cat, plan, size);
   let snap = rs || R.snapshot(cat, plan, size);
   const k = kind || (plan === 'instant' ? 'funded' : 'evaluation');
@@ -284,9 +290,13 @@ async function createAccount(c, { userId, orderId, plan, size, platform, addons,
   const id = await newAccountId(c, size);
   const st = R.initialState(cat, { plan, size, kind: k, rs: snap });
   const freeResets = (addons || []).includes('reset') ? 1 : 0;
-  await c.q(`INSERT INTO accounts(id,user_id,order_id,parent_id,plan,size,platform,kind,phase,start_bal,balance,peak_eod,floor,cycle_profit_start,addons,free_resets,today_date,sim,funded_at,rs,fees)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
-  [id, userId, orderId || null, parentId || null, plan, size, platform || 'Tradovate', k, st.start_bal, st.balance, st.peak_eod, st.floor, st.cycle_profit_start, JSON.stringify(addons || []), freeResets, tradeDate(), simTraits(k), k === 'funded' ? new Date() : null, snap, fee ? JSON.stringify(fee) : null]);
+  // a perps account always trades on FundedSky Trade, whatever platform the caller passed (older carts, packs, competitions, mock data)
+  const perps = R.isPerps(cat, { plan, size, rs: snap });
+  const row = await c.one(`INSERT INTO accounts(id,user_id,order_id,parent_id,plan,size,platform,kind,phase,start_bal,balance,peak_eod,floor,cycle_profit_start,addons,free_resets,today_date,sim,funded_at,rs,fees,comp)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
+  [id, userId, orderId || null, parentId || null, plan, size, perps ? TRADE_PLATFORM : platform || TRADE_PLATFORM, k, st.start_bal, st.balance, st.peak_eod, st.floor, st.cycle_profit_start, JSON.stringify(addons || []), freeResets, tradeDate(), simTraits(k), k === 'funded' ? new Date() : null, snap, fee ? JSON.stringify(fee) : null, comp || null]);
+  // FundedSky Trade: the trade account opens in this same transaction (a rollback leaves neither)
+  if (perps) await require('./trade/bridge').openFor(c, row, { cat });
   // the account's History shows the split it was sold with (Keep 100%)
   if (snap.keep100 && !(rs && rs.keep100)) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [null, 'account.keep100', id, { order: orderId || null, splitFirst: snap.o.funded.splitFirst, splitFirstCount: snap.o.funded.splitFirstCount, then: R.rulesFor(cat, { plan, size, kind: k, payout_count: 1e6, rs: snap }).split }]);
   // Discord role sync (server/discord.js) a few seconds after this commits (a new evaluation or funded account)
@@ -354,9 +364,9 @@ async function fulfilOrder(orderId) {
       for (const it of o.items) for (let i = 0; i < it.qty; i++) {
         made.push(await createAccount(c, { userId: o.user_id, orderId: o.id, plan: it.plan, size: it.size, platform: it.platform, addons: it.addons, fees: it.unit != null && it.activation != null ? { price: Number(it.unit), activation: Number(it.activation), reset: Number(it.reset) } : undefined }));
       }
-      for (const id of made) { const ac = await c.one('SELECT plan, size, platform, kind FROM accounts WHERE id=$1', [id]); const lv = await require('./fills').loginVars(ac.platform); // while the platform connection is not live, the login comes later by email
-        await notify(c, o.user_id, `Your account ${id} is ready`, `${lv.platform_live ? 'Log in to your platform and place your first trade.' : lv.login_note} Your rules are on the account page.`, 'account?acct=' + id);
-        M('ready', o.user_id, Object.assign({ acct_kind: ac.kind === 'funded' ? 'Instant account' : 'evaluation', rules_line: ac.kind === 'funded' ? 'Your rules are on your dashboard.' : 'Your rules are on your dashboard and stay the same until you pass.', account: id, plan: await pName(ac.plan), size: kLabel(ac.size), platform: ac.platform, login: id, server: 'FundedSky Simulated Feed', url: require('./auth').BASE() + '/app#account?acct=' + id }, lv)); }
+      for (const id of made) { const ac = await c.one('SELECT plan, size, platform, kind FROM accounts WHERE id=$1', [id]); const lv = await require('./fills').loginVars(ac.platform, id, c); // while the platform connection is not live, the login comes later by email (FundedSky Trade: open it)
+        await notify(c, o.user_id, `Your account ${id} is ready`, `${lv.platform_live && !lv.trade_acct ? 'Log in to your platform and place your first trade.' : lv.login_note} Your rules are on the account page.`, 'account?acct=' + id);
+        M('ready', o.user_id, Object.assign({ acct_kind: ac.kind === 'funded' ? 'Instant account' : 'evaluation', rules_line: ac.kind === 'funded' ? 'Your rules are on your dashboard.' : 'Your rules are on your dashboard and stay the same until you pass.', account: id, plan: await pName(ac.plan), size: kLabel(ac.size), platform: ac.platform, login: id, server: 'FundedSky Simulated Feed', balance: money(ac.size), url: require('./auth').BASE() + '/app#account?acct=' + id }, lv)); }
     } else if (o.kind === 'reset') {
       await resetAccount(c, o.meta.account, o.user_id, o.total, o.meta.addons);
       made.push(o.meta.account);
@@ -382,11 +392,14 @@ async function fulfilOrder(orderId) {
   });
 }
 
+const PERPS_NO_RESET = 'FundedSky Trade evaluations cannot be reset. Start a new evaluation from the plans page instead.';
 // addons: add-ons bought with the reset (reset checkout). 'reset' adds one free reset to the account, 'daily' turns on Daily Payouts.
 async function resetAccount(c, accountId, userId, paid = 0, addons = []) {
   const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
   if (!a) bad('Account not found', 404);
   if (a.kind !== 'evaluation') bad('Only evaluations can be reset.');
+  // FundedSky Trade (perps) accounts have no resets: refused on every path (checkout, a free reset, a reset card, staff)
+  if (R.isPerps(await catalog(), a) || await c.one('SELECT 1 FROM trade_accounts WHERE fs_account=$1', [a.id])) bad(PERPS_NO_RESET);
   // every way to reset (checkout, a free reset, a reset card) comes through here: competition accounts and accounts closed by
   // FundedSky (risk review, ban, chargeback) are never brought back by a reset; only Risk can reinstate them
   if (a.comp) bad('Competition accounts cannot be reset.');
@@ -427,12 +440,12 @@ async function activateFunded(c, accountId, userId, orderId) {
   await c.q('UPDATE accounts SET steps=$2 WHERE id=$1', [id, steps]);
   // Discord (server/discord.js): the Just Funded post and the Funded Trader role, a few seconds after this commits
   { const DC = require('./discord'); DC.fundedSoon(id); DC.syncSoon(userId); }
-  const lv = await require('./fills').loginVars(a.platform);
+  const lv = await require('./fills').loginVars(a.platform, id, c);
   // the new funded account's own rules (its plan's funded rule set, kept from the evaluation's snapshot)
   const fr = R.fundedOf(await catalog(), a);
   const frSplit = R.splitText(fr); const fwd = fr.daily ? 1 : (fr.winDays || 5);
   M('funded', userId, Object.assign({ account: id, plan: await pName(a.plan), size: kLabel(a.size), platform: a.platform, login: id, split: frSplit, url: require('./auth').BASE() + '/app#account?acct=' + id }, lv));
-  await notify(c, userId, `You're funded: ${id}`, `Your ${kLabel(a.size)} funded account is live. Payouts start after ${fwd} winning ${fwd === 1 ? 'day' : 'days'}.${lv.platform_live ? '' : ' ' + lv.login_note}`, 'account?acct=' + id);
+  await notify(c, userId, `You're funded: ${id}`, `Your ${kLabel(a.size)} funded account is live. Payouts start after ${fwd} winning ${fwd === 1 ? 'day' : 'days'}.${lv.platform_live && !lv.trade_acct ? '' : ' ' + lv.login_note}`, 'account?acct=' + id);
   return id;
 }
 
@@ -640,19 +653,30 @@ async function syncBatches(c, code) {
 }
 // Give a payout's held gross back to its account (a staff deny, or the trader cancelling) and keep stored batches in step.
 // The caller holds the payout and account row locks and has already moved the payout out of OPEN_PAY.
-async function releaseHold(c, p) {
-  await c.q('UPDATE accounts SET balance=balance+$2 WHERE id=$1', [p.account_id, p.gross]);
+// ta: the locked FundedSky Trade account (payRun): the gross goes back through the engine (key payout:<id>:release, once) and the
+// bridge's mirror copies the balance to accounts.
+async function releaseHold(c, p, ta, actorId) {
+  if (ta) await require('./trade/bridge').releaseIn(c, ta, p, actorId);
+  else await c.q('UPDATE accounts SET balance=balance+$2 WHERE id=$1', [p.account_id, p.gross]);
   await syncBatches(c, p.code);
+}
+// One transaction for a payout change on this account. A FundedSky Trade account locks its trade account first, then the account
+// (engine.withFs: the engine's lock order), then the payout row inside fn; fn(c, ta) with ta null for any other account.
+async function payRun(accountId, fn) {
+  const B = require('./trade/bridge'); const ta0 = accountId ? await B.tradeOf(accountId) : null;
+  return ta0 ? B.withFs(accountId, (c, ta) => fn(c, ta)) : db.tx((c) => fn(c, null));
 }
 
 // opt.code: the Two-Step for Payouts code (mfa.payCode), when the trader has it on
 async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
-  return db.tx(async (c) => {
+  return payRun(accountId, async (c, ta) => {
     const cat = await catalog();
     const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
     if (!a) bad('Account not found', 404);
     const open = await c.all('SELECT status, gross FROM payouts WHERE account_id=$1 AND status = ANY($2)', [a.id, OPEN_PAY]);
     const os = await c.all("SELECT id, meta FROM orders WHERE user_id=$1 AND meta ? 'chargeback'", [userId]);
+    // FundedSky Trade: the perps quote reads the trade account, its days and payouts, loaded here under the locks
+    if (ta) await require('./trade/bridge').preload([a], { c });
     const qd = R.payoutQuote(cat, a, { pending: open.some((x) => x.status !== 'failed'), failed: open.some((x) => x.status === 'failed'), held: open.reduce((s, x) => s + Number(x.gross), 0), stop: R.payoutStop(a, R.cbFor(a, os)) });
     if (!qd.ok) bad(qd.reasons[0]);
     const given = amount != null && amount !== '';
@@ -678,13 +702,21 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     const twoStep = await require('./mfa').payCode(userId, opt.code, 'request a payout');
     // the code is taken only after every check has passed: a sequence number is never given back, so a refused request would leave a gap
     const code = 'PO-' + (await c.one("SELECT nextval('seq_payout') n")).n;
-    await c.q(`INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,dest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    const po = await c.one(`INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,dest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
       [code, a.id, userId, qd.number, gross, qd.split, net, m.label, m.rail, m.dest || null]);
     // Hold the gross amount out of the account while in review. Until it is paid the held money still counts as in the account for
     // the max loss floor (sim.ingestTrade adds it back), so a hold never causes a breach; a denied payout returns it in full.
-    await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, gross]);
-    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, twoStep: twoStep || undefined }]);
-    M('payreq', userId, { amount: money(net), account: a.id, time: etTime(), url: require('./auth').BASE() + '/app#payouts' });
+    // FundedSky Trade: the hold is an engine adjustment (key payout:<id>:hold; it moves the day's starting equity too, so it is not a
+    // daily loss), and the payout keeps the balance right after it, the quote it was made on (with quote.day) and the Fee Back refund.
+    let fee = 0;
+    if (ta) {
+      const h = await require('./trade/bridge').holdIn(c, ta, { id: po.id, code, gross }, userId);
+      if (h.dup || h.breach) bad('This payout could not be held on the trading account. Nothing was requested; try again.', 409);
+      fee = Number(qd.feeRefund) || 0;
+      await c.q('UPDATE payouts SET balance_after=$2, quote=$3, fee_refund=$4 WHERE id=$1', [po.id, h.balance, JSON.stringify(qd.quote || null), fee]);
+    } else await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, gross]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined }]);
+    M('payreq', userId, { amount: money(net), account: a.id, time: etTime(), fee_refund: fee || '', url: require('./auth').BASE() + '/app#payouts' });
     await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. Reviewed in 1 to 2 business days.`, 'payouts');
     { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:hourglass: Payout ${code} requested: ${money(net)} from ${a.id} (${m.rail})`, { payout: code, status: 'requested', account: a.id, number: qd.number, gross: Number(gross), split: qd.split, amount: Number(net), currency: 'USD', rail: m.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
     return { code, net, gross };
@@ -695,10 +727,12 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
 // the first of two (kv payout.firstok). The held gross goes back to the balance as a staff deny does (releaseHold). Once
 // approved, sent or failed only staff can stop it. Another trader's payout, or a code that does not exist, is "not found".
 async function cancelPayout(userId, code) {
-  const out = await db.tx(async (c) => {
+  const p0 = await db.one('SELECT account_id FROM payouts WHERE code=$1 AND user_id=$2', [code, userId]);
+  if (!p0) bad('Payout not found', 404);
+  const out = await payRun(p0.account_id, async (c, ta) => {
     const p = await c.one('SELECT * FROM payouts WHERE code=$1 AND user_id=$2 FOR UPDATE', [code, userId]);
     if (!p) bad('Payout not found', 404);
-    // same lock order as reviewPayout: the payout, then its account
+    // same lock order as reviewPayout: the payout, then its account (a FundedSky Trade account: trade account, account, payout; payRun)
     const a = await c.one('SELECT id FROM accounts WHERE id=$1 FOR UPDATE', [p.account_id]);
     const no = { cancelled: 'This payout request is already cancelled.', denied: 'This payout was not approved, and the amount already went back to your balance.', paid: 'This payout was already sent, so it cannot be cancelled.',
       approved: 'This payout is already approved, so it can no longer be cancelled. Contact support if you need to stop it.', failed: 'This payout was approved but could not be sent, so it can no longer be cancelled here. Contact support: we will send it again or return it to your balance.' };
@@ -709,7 +743,7 @@ async function cancelPayout(userId, code) {
     // a payout Risk put on hold is being checked: only staff can release or deny it
     if ((((await c.one("SELECT v FROM kv WHERE k='store.risk.payhold'")) || {}).v || {})[p.code]) bad('This payout is being checked by our team, so it cannot be cancelled right now. Contact support if you need to stop it.', 409);
     await c.q("UPDATE payouts SET status='cancelled', cancelled_at=now(), note='Cancelled by the trader' WHERE id=$1", [p.id]);
-    await releaseHold(c, p);
+    await releaseHold(c, p, ta, userId);
     await notify(c, userId, `Payout ${p.code} cancelled`, `Your ${money(p.amount)} request is cancelled. ${money2(p.gross)} is back in the balance of ${a.id}.`, 'payouts');
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.cancel', p.code, { by: 'trader', account: a.id, gross: Number(p.gross), amount: Number(p.amount) }]);
     return p;
@@ -725,7 +759,9 @@ async function cancelPayout(userId, code) {
 // { closedOk: true, handSent: { reason } } Record Hand-Sent Payout: also past the stops in HAND_OK (sendCheck)
 async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   let after = null;
-  const out = await db.tx(async (c) => {
+  const p0 = await db.one('SELECT account_id FROM payouts WHERE code=$1', [code]);
+  if (!p0) bad('Payout not found', 404);
+  const out = await payRun(p0.account_id, async (c, ta) => {
     const p = await c.one('SELECT * FROM payouts WHERE code=$1 FOR UPDATE', [code]);
     if (!p) bad('Payout not found', 404);
     // a Rise send (opt.sent) is checked before the money moves (flows.riseSend, canSend), so recording it is never refused here
@@ -792,7 +828,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       if (!OPEN_PAY.includes(p.status)) bad('This payout can no longer be denied.');
       if (opt.denyOnly && (!opt.denyOnly.includes(p.status) || p.provider_ref)) bad('This payout is approved or already with the payout provider. Finance decides it.');
       await c.q("UPDATE payouts SET status='denied', denied_at=now(), reviewed_by=$2, note=$3 WHERE id=$1", [p.id, actorId, note || '']);
-      await releaseHold(c, p);
+      await releaseHold(c, p, ta, actorId);
       M('paydeny', p.user_id, { amount: money2(p.amount), returned: money2(p.gross), account: a.id, reason: note || 'Support will contact you with details.', url });
       await notify(c, p.user_id, `Payout ${p.code} was not approved`, `${note || 'Support will contact you with details.'} ${money2(p.gross)} is back in your balance.`, 'payouts');
     } else bad('Unknown action');
@@ -804,4 +840,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   return out;
 }
 
-module.exports = { wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };
+module.exports = { PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };

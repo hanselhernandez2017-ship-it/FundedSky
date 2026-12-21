@@ -231,7 +231,7 @@ async function eligibleNow(accts) {
   const core = require('./core'); const R = require('./rules'); const cat = await core.catalog();
   const open = await db.all('SELECT account_id, status, gross FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [accts.map((a) => a.id), core.OPEN_PAY]);
   const cbs = await db.all("SELECT id, user_id, meta FROM orders WHERE user_id = ANY($1) AND meta ? 'chargeback'", [[...new Set(accts.map((a) => a.user_id))]]);
-  const out = [];
+  const out = []; await require('./trade/bridge').preload(accts);
   for (const a of accts) {
     try {
       const opn = open.filter((x) => x.account_id === a.id); const stop = R.payoutStop(a, R.cbFor(a, cbs.filter((o) => o.user_id === a.user_id)));

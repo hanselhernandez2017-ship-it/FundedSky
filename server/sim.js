@@ -8,6 +8,8 @@ const { tradeDate, etParts, round2 } = require('./util');
 
 const INSTR = [['MNQ', 2], ['MES', 5], ['NQ', 20], ['ES', 50], ['CL', 1000], ['GC', 100]];
 const TAGS = ['Opening Drive', 'VWAP Reclaim', 'Breakout', 'Fade', 'Trend Pullback', 'Range Break', 'News Fade'];
+// Accounts with a FundedSky Trade account trade there (server/trade/bridge.js mirrors them): the simulated feed never touches them
+const NOT_TRADE = 'NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account = accounts.id)';
 const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
 
 // Open Sunday 6:00 PM to Friday 5:00 PM ET with a daily halt from 5:00 to 6:00 PM, minus the holiday calendar (server/calendar.js)
@@ -38,6 +40,7 @@ async function ingestTrade(c, a, t, day) {
   // balance move, no second breach, no notification, email or webhook. reason 'review' for an account in review, else 'closed'.
   const cur = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [a.id]);
   if (!cur) return a;
+  if (await c.one('SELECT 1 FROM trade_accounts WHERE fs_account=$1', [cur.id])) return cur;
   a = cur;
   if (!R.TRADING_PHASES.includes(a.phase)) {
     await c.q("INSERT INTO trades_void(account_id,ts,day,instrument,side,qty,pnl,hold_min,tag,reason,phase) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [a.id, t.ts || new Date(), day, t.instrument, t.side, t.qty, t.pnl, t.hold_min || 0, t.tag || '', a.phase === 'review' ? 'review' : 'closed', a.phase]);
@@ -121,7 +124,7 @@ async function afterPass(c, cat, a, na) {
 // Close any account whose trading date has rolled over
 async function rollover() {
   const today = tradeDate();
-  const rows = await db.all("SELECT id FROM accounts WHERE today_date IS NOT NULL AND today_date < $1", [today]);
+  const rows = await db.all(`SELECT id FROM accounts WHERE today_date IS NOT NULL AND today_date < $1 AND ${NOT_TRADE}`, [today]);
   for (const { id } of rows) {
     await db.tx(async (c) => {
       const a = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [id]);
@@ -142,7 +145,7 @@ async function tick() {
   const { h } = etParts();
   const busy = h >= 9 && h < 16 ? 1 : 0.25; // most trades in the US session
   const cat = await core.catalog();
-  const rows = await db.all("SELECT id FROM accounts WHERE phase='active' AND halted_today=false AND (sim->>'paused') IS NULL");
+  const rows = await db.all(`SELECT id FROM accounts WHERE phase='active' AND halted_today=false AND (sim->>'paused') IS NULL AND ${NOT_TRADE}`);
   let n = 0; const day = tradeDate();
   for (const { id } of rows) {
     // ~4 trades per active day spread over ~7 busy hours, checked every minute
@@ -164,13 +167,14 @@ async function fastForward(accountId, nDays) {
   return db.tx(async (c) => {
     let a = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [accountId]);
     if (!a) throw new Error('not found');
+    if (await c.one('SELECT 1 FROM trade_accounts WHERE fs_account=$1', [a.id])) throw new Error('This account trades on FundedSky Trade; the simulated feed cannot fast-forward it.');
     const today = tradeDate();
     // virtual dates far in the past, re-dated afterwards
     const last = await c.one('SELECT max(day) d FROM days WHERE account_id=$1', [a.id]);
     let d = new Date(((last && last.d && last.d > today) ? last.d : today) + 'T12:00:00Z');
     let done = 0;
     for (let i = 0; i < nDays && a.phase === 'active'; i++) {
-      do d = new Date(d.getTime() + 86400000); while ([0, 6].includes(d.getUTCDay()));
+      d = new Date(d.getTime() + 86400000);
       const iso = d.toISOString().slice(0, 10);
       // a new virtual day starts clean (ingestTrade reads the account from the database, so this is saved there)
       await c.q('UPDATE accounts SET today_pnl=0, halted_today=false WHERE id=$1', [a.id]); a = { ...a, today_pnl: 0, halted_today: false };
@@ -195,7 +199,7 @@ async function redate(c, accountId, today) {
   const all = ds.filter((x) => x !== today).sort();
   if (!all.length) return;
   const target = []; let d = new Date(today + 'T12:00:00Z');
-  for (let i = 0; i < all.length; i++) { do d = new Date(d.getTime() - 86400000); while ([0, 6].includes(d.getUTCDay())); target.unshift(d.toISOString().slice(0, 10)); }
+  for (let i = 0; i < all.length; i++) { d = new Date(d.getTime() - 86400000); target.unshift(d.toISOString().slice(0, 10)); }
   // two passes through a temporary offset to avoid primary key collisions
   for (let i = 0; i < all.length; i++) {
     await c.q("UPDATE days SET day = $2::date + 400000 WHERE account_id=$1 AND day=$2", [accountId, all[i]]);
@@ -222,28 +226,30 @@ async function locked(fn) {
     .catch((e) => console.error('sim lock', e.message)).finally(() => { busy = null; });
   return busy;
 }
+// SIM_FEED=off: no futures ticks (perps accounts trade on FundedSky Trade); the health and liability snapshots still run
 function start() {
-  if (timer || process.env.SIM_FEED === 'off') return;
+  if (timer || timers.length) return;
+  const feedOn = process.env.SIM_FEED !== 'off';
   const run = () => locked(() => tick().then((n) => db.q('INSERT INTO jobs_log(job,ok,detail) VALUES($1,true,$2)', ['feed.tick', n + ' trades'])).catch((e) => { console.error('sim tick', e.message); db.q('INSERT INTO jobs_log(job,ok,detail) VALUES($1,false,$2)', ['feed.tick', e.message]).catch(() => {}); }));
-  timer = setInterval(run, 60000); timers.push(timer);
+  if (feedOn) { timer = setInterval(run, 60000); timers.push(timer); }
   // Daily service status for the System Health uptime bars (worst status seen each day)
   const healthDay = async () => { try { const I = require('./integrations'); const list = await I.list(); const d = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const row = await db.one("SELECT v FROM kv WHERE k='store.health.days'"); const v = (row && row.v) || {};
     const lastTick = await db.one("SELECT created_at, ok FROM jobs_log WHERE job='feed.tick' ORDER BY id DESC LIMIT 1"); const day = v[d] = v[d] || {}; const worse = (k, st) => { const o = { ok: 0, w: 1, d: 2 }; if (day[k] === undefined || o[st] > o[day[k]]) day[k] = st; };
     ['Website and Checkout', 'Trader Dashboard', 'Back Office', 'Public API'].forEach((k) => worse(k, 'ok')); // the feed only ticks while the market is open, so a quiet feed when it is closed is normal
-    worse('Simulated Trade Feed', !marketOpen() || (lastTick && lastTick.ok && Date.now() - new Date(lastTick.created_at) < 5 * 60000) ? 'ok' : 'w');
+    if (feedOn) worse('Simulated Trade Feed', !marketOpen() || (lastTick && lastTick.ok && Date.now() - new Date(lastTick.created_at) < 5 * 60000) ? 'ok' : 'w');
     // A service whose real calls are failing counts as down that day; one switched on but never checked is not tracked
     list.filter((x) => x.enabled).forEach((x) => { const st = x.status === 'live' ? 'ok' : x.status === 'error' ? 'd' : x.lastError ? 'w' : null; if (st) worse(x.name, st); });
     Object.keys(v).sort().slice(0, -90).forEach((k) => delete v[k]); await db.q("INSERT INTO kv(k,v) VALUES('store.health.days',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(v)]); } catch (e) { console.error('health day', e.message); } };
   timers.push(setInterval(healthDay, 5 * 60000), setTimeout(healthDay, 15000));
   // Payout liability snapshot once a day (what funded traders could ask for right now), for Analytics
   const liabDay = async () => { try { const d = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const row = await db.one("SELECT v FROM kv WHERE k='store.analytics.liab'"); const L = (row && row.v) || []; if (L.length && L[L.length - 1].d === d) return;
-    const cat = await core.catalog(); const R = require('./rules'); const acc = await db.all("SELECT * FROM accounts WHERE kind='funded' AND phase NOT IN ('breached','closed')"); let v = 0; for (const a of acc) { try { const q = R.payoutQuote ? R.payoutQuote(cat, a) : null; v += q ? q.max : Math.max(0, (Number(a.balance) - Number(a.start_bal)) * 0.9); } catch (e) { /* skip */ } }
+    const cat = await core.catalog(); const R = require('./rules'); const acc = await db.all("SELECT * FROM accounts WHERE kind='funded' AND phase NOT IN ('breached','closed')"); let v = 0; await require('./trade/bridge').preload(acc); for (const a of acc) { try { const q = R.payoutQuote ? R.payoutQuote(cat, a) : null; v += q ? q.max : Math.max(0, (Number(a.balance) - Number(a.start_bal)) * 0.9); } catch (e) { /* skip */ } }
     // Same definition as the boards (web/admin/prelude.js F.liability): withdrawable now + payouts requested or approved and not yet paid
     { const o = await db.one("SELECT COALESCE(sum(amount),0)::float s FROM payouts WHERE status IN ('requested','approved')"); v += Number((o && o.s) || 0); }
     L.push({ d, v: Math.round(v), n: acc.length }); await db.q("INSERT INTO kv(k,v) VALUES('store.analytics.liab',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [JSON.stringify(L.slice(-400))]); } catch (e) { console.error('liab', e.message); } };
   timers.push(setInterval(liabDay, 60 * 60000), setTimeout(liabDay, 20000));
   timers.push(setInterval(() => db.q("DELETE FROM jobs_log WHERE created_at < now() - interval '3 days'").catch(() => {}), 3600000));
-  timers.push(setTimeout(() => locked(() => tick().catch((e) => console.error('sim tick', e.message))), 3000));
+  if (feedOn) timers.push(setTimeout(() => locked(() => tick().catch((e) => console.error('sim tick', e.message))), 3000));
 }
 // Shutdown (index.js): no new feed ticks or snapshots
 function stop() { timers.splice(0).forEach((t) => clearTimeout(t)); timer = null; }
