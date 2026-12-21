@@ -64,6 +64,7 @@ a{color:var(--skytx)}
 .ctool .rt{margin-left:auto;font-size:12px;color:var(--mu)}
 .chart{position:relative;flex:1;min-height:0;background:var(--p1)}
 .chart .msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--mu);font-size:13px;pointer-events:none}
+.halt.no{background:var(--not);color:var(--no)}.halt.co{background:var(--wat);color:var(--wa)}
 .halt{position:absolute;left:12px;top:12px;z-index:5;padding:6px 10px;border-radius:8px;background:var(--wat);color:var(--wa);font-size:12.5px;font-weight:600}
 .bookp{grid-column:3;grid-row:1;display:flex;flex-direction:column;min-height:0;background:var(--p1);border-right:1px solid var(--ln)}
 .tabs{display:flex;gap:4px;height:40px;align-items:stretch;padding:0 8px;border-bottom:1px solid var(--ln);flex:none}
@@ -158,6 +159,7 @@ input[type=range]{width:100%;accent-color:var(--sky);height:24px;margin:0}
 .mrow:hover,.mrow.act{background:var(--ln2)}
 .mrow.cur{box-shadow:inset 2px 0 0 var(--sky)}
 .mrow .nm b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mrow .nm b .badge{display:inline-block;margin-left:6px;font-size:10px;line-height:1.4;padding:0 6px;vertical-align:1px;overflow:visible;white-space:nowrap}
 .mrow .nm span{display:block;font-size:11px;color:var(--mu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .star{border:0;background:none;color:var(--fa);padding:4px;border-radius:6px;display:grid;place-items:center}
 .star[aria-pressed=true]{color:var(--sky)}
@@ -184,10 +186,17 @@ input[type=range]{width:100%;accent-color:var(--sky);height:24px;margin:0}
 .foot{font-size:11px;color:var(--fa);padding:8px 0 0;line-height:1.5}
 .foot a{color:var(--mu)}
 
+.hall{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:8px 16px;background:var(--not);color:var(--no);font-size:13px;border-bottom:1px solid var(--ln)}
+.hall[hidden]{display:none}.hall b{font-weight:700}.hall span{font-weight:500}
+.tr.hasall{grid-template-rows:auto 56px minmax(0,1fr)}
+.mbn{margin:0 0 10px;padding:8px 10px;border-radius:8px;font-size:12.5px;font-weight:600;line-height:1.4}
+.mbn.no{background:var(--not);color:var(--no)}.mbn.co{background:var(--wat);color:var(--wa)}
+
 /* ---------- phone ---------- */
 .mtabs,.mbar,.sheet-bg,.mstats,.macct{display:none}
 @media (max-width:860px){
   .tr{grid-template-rows:auto minmax(0,1fr) auto}
+  .tr.hasall{grid-template-rows:auto auto minmax(0,1fr) auto}
   .top{height:56px;gap:8px;padding:0 12px}
   .logo{font-size:17px}
   .tstats,.tright .health,.tright .st,.tright .theme-d{display:none}
