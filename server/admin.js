@@ -8,6 +8,7 @@ const pay = require('./payments');
 const content = require('./content');
 const I = require('./integrations');
 const PW = require('./perpsw');
+const catalogMod = require('./catalog');
 const { bad, clean, shortDate, ago, round2, tradeDate } = require('./util');
 
 const can = (u, ...roles) => u.role === 'admin' || roles.includes(u.role);
@@ -253,10 +254,14 @@ async function ticketData() {
 // The purchase orders of passed evaluations, so their activation fee is read as the Fund drawer and the trader see it (core.feesOf with the order)
 const passedOrds = async (rows) => { const ids = [...new Set(rows.filter((a) => a.phase === 'passed' && a.order_id).map((a) => a.order_id))]; if (!ids.length) return {};
   return Object.fromEntries((await db.all('SELECT id, items FROM orders WHERE id = ANY($1::int[])', [ids])).map((o) => [o.id, o])); };
-const acctRow = (cat, a, openBy, cbBy, ordBy) => {
+// Two-step view of a row: plan display name with its route, the stage word and the linked ids (root = Phase 1). kin: { <root id>: { p1, p2, fd } }
+const stageWord = (cat, a) => { if (!R.isTwoStep(cat, a)) return ''; return a.kind === 'funded' ? 'Funded' : R.stageOf(a) === 2 ? 'Phase 2' : 'Phase 1'; };
+const rootOf = (cat, a) => (!R.isTwoStep(cat, a) ? null : a.kind === 'funded' || R.stageOf(a) === 2 ? ((a.steps || {}).root || null) : a.id);
+const acctRow = (cat, a, openBy, cbBy, ordBy, kin) => {
+    const two = R.isTwoStep(cat, a); const rt = two ? rootOf(cat, a) : null; const k = (rt && kin && kin[rt]) || {};
     const stop = R.payoutStop(a, R.cbFor(a, cbBy[a.user_id])); const q = a.kind === 'funded' ? R.payoutQuote(cat, a, Object.assign({ stop }, openBy[a.id] || {})) : null; const rr = R.rulesFor(cat, a); const daily = (a.addons || []).includes('daily');
     const cyc = q ? { profit: q.cycleProfit, best: R.cycleBest(a), win: a.cycle_win_days, needWin: daily ? 1 : rr.winDays, cons: rr.consOff || daily ? null : rr.consistency, checks: q.checks, owed: q.max, owedAll: Math.max(0, Math.floor(Math.min(q.withdrawable * q.split / 100, q.lifetimeLeft))), withdrawable: q.withdrawable } : null;
-    return { id: a.id, comp: a.comp || null, parent: a.parent_id || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, minDays: rr.kind === 'evaluation' ? (rr.minDays || 0) : 0, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, ...(rr.ovr ? { ovr: rr.ovr } : {}), ...(a.kind === 'funded' ? { split: rr.split } : {}), ...((k) => (k ? { keep: Object.assign(k, { txt: R.keep100Text(k) }) } : {}))(R.keep100Of(a, rr)), avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, ...(a.phase === 'passed' ? { actFee: core.feesOf(cat, a, (ordBy || {})[a.order_id] || null).activation } : {}), demo: /@demo\.fundedsky\.test$/.test(a.email) };
+    return { id: a.id, comp: a.comp || null, parent: a.parent_id || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, planName: catalogMod.displayName(a.plan, { cat }), ...(two ? { twoStep: true, stage: stageWord(cat, a), chain: { root: rt, p1: k.p1 || (rt === a.id ? a.id : null), p2: k.p2 || null, fd: k.fd || null } } : {}), kind: a.kind, phase: a.phase, start: Number(a.start_bal), bal: Number(a.balance), floor: Number(a.floor), peak: Number(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded, best: Number(a.best_day), payouts: a.payout_count, paid: Number(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at, passed: (a.steps && a.steps.passed && two && !a.passed_at) ? a.steps.passed : a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, parent: a.parent_id, maxLoss: rr.maxLoss, minDays: rr.kind === 'evaluation' ? (rr.minDays || 0) : 0, dll: rr.dll, newsWin: rr.news ? rr.news.win : 0, target: rr.target || rr.goal || 0, ...(rr.ovr ? { ovr: rr.ovr } : {}), ...(a.kind === 'funded' ? { split: rr.split } : {}), ...((k) => (k ? { keep: Object.assign(k, { txt: R.keep100Text(k) }) } : {}))(R.keep100Of(a, rr)), avail: q ? q.max : 0, ready: q ? q.ok : false, winDays: a.cycle_win_days, stop, cycle: cyc, sim: a.sim, steps: a.steps || {}, ...(a.phase === 'passed' ? { actFee: core.feesOf(cat, a, (ordBy || {})[a.order_id] || null).activation } : {}), demo: /@demo\.fundedsky\.test$/.test(a.email) };
   };
 // Accounts for a paged back-office list, with the open payouts and chargebacks their rows need
 async function acctRows(cat, rows) {
@@ -267,7 +272,9 @@ async function acctRows(cat, rows) {
   const cbs = await db.all("SELECT * FROM orders WHERE user_id = ANY($1::int[]) AND meta ? 'chargeback'", [us]);
   const cbBy = {}; cbs.forEach((o) => { (cbBy[o.user_id] = cbBy[o.user_id] || []).push(o); });
   const ordBy = await passedOrds(rows); await require('./trade/bridge').preload(rows);
-  return rows.map((a) => acctRow(cat, a, openBy, cbBy, ordBy));
+  const roots = [...new Set(rows.map((a) => rootOf(cat, a)).filter(Boolean))]; const kin = {};
+  if (roots.length) (await db.all("SELECT id, kind, stage, steps FROM accounts WHERE id = ANY($1::text[]) OR steps->>'root' = ANY($1::text[])", [roots])).forEach((x) => { const rt = roots.includes(x.id) && !(x.steps || {}).root ? x.id : (x.steps || {}).root; if (!rt) return; const o = kin[rt] = kin[rt] || {}; if (x.kind === 'funded') o.fd = x.id; else if (Number(x.stage) === 2) o.p2 = x.id; else o.p1 = x.id; });
+  return rows.map((a) => acctRow(cat, a, openBy, cbBy, ordBy, kin));
 }
 function router(h) {
   const r = express.Router();
@@ -287,6 +294,9 @@ function router(h) {
     const ph = { live: "a.phase IN ('active','review','passed')", active: "a.phase='active'", breached: "a.phase='breached'", closed: "a.phase='closed'", passed: "a.phase='passed'", review: "a.phase='review'" }[req.query.phase]; if (ph) w.push(ph);
     if (req.query.kind === 'evaluation' || req.query.kind === 'funded') { p.push(req.query.kind); w.push(`a.kind=$${p.length}`); }
     if (req.query.plat) { p.push(clean(req.query.plat, 40)); w.push(`a.platform=$${p.length}`); }
+    // stage=p1|p2: Phase 1 or Phase 2 of a 2-Step plan (accounts.stage 2 is Phase 2; Phase 1 is an evaluation at stage 1 of a two-step plan)
+    if (req.query.stage === 'p1' || req.query.stage === 'p2') { const c2 = await core.catalog(); const two = (c2.plans || []).filter((x) => x && catalogMod.stepsOf(x.id, c2) === 2).map((x) => x.id);
+      if (req.query.stage === 'p2') w.push("a.kind='evaluation' AND a.stage=2"); else { p.push(two); w.push(`a.kind='evaluation' AND COALESCE(a.stage,1)=1 AND a.plan = ANY($${p.length}::text[])`); } }
     if (req.query.comp === 'no') w.push('a.comp IS NULL');
     // era=futures (Trading Platforms > Futures Platforms, Read Only): accounts sold before FundedSky Trade only, with no trade account
     // and another platform; era=trade: the FundedSky Trade ones
@@ -352,7 +362,7 @@ function router(h) {
     const openBy = {}; payouts.filter((p) => core.OPEN_PAY.includes(p.status)).forEach((p) => { const o = openBy[p.account_id] = openBy[p.account_id] || { held: 0, pending: false, failed: false }; o.held += Number(p.gross); if (p.status === 'failed') o.failed = true; else o.pending = true; });
     const cbBy = {}; orders.filter((o) => o.meta && o.meta.chargeback).forEach((o) => { (cbBy[o.user_id] = cbBy[o.user_id] || []).push(o); });
     const ordBy = await passedOrds(accounts); await require('./trade/bridge').preload(accounts);
-    const acctOut = accounts.map((a) => acctRow(cat, a, openBy, cbBy, ordBy));
+    const acctOut = await acctRows(cat, accounts);
     const affB = await require('./affiliates').board().catch((e) => { console.error('affiliate board', e.message); return { sum: {}, ord: {}, self: [], owed: [] }; });
     const kvs = await db.all("SELECT k, v FROM kv WHERE k LIKE 'settings.%' OR k LIKE 'dispute.%' OR k LIKE 'list.%' OR k LIKE 'store.%' OR k LIKE 'refclicks.%'");
     const settings = {}; const disputes = [];
@@ -585,8 +595,9 @@ function router(h) {
   // at the end of a trading day (sim.afterPass: the trader's notification, 500 credits, the Passed and Agreement-ready EMAILS, the team
   // alert; the Passed certificate follows from passed_at). The funded account then comes from the agreement and any activation fee,
   // as after every pass. Funded, competition, passed and closed accounts are refused, and so are paused ones (by staff or for a dispute).
-  const advanceWhy = (a) => (a.comp ? 'Competition accounts are ranked on their leaderboard and never pass, so they cannot be advanced.'
+  const advanceWhy = (a, cat) => (a.comp ? 'Competition accounts are ranked on their leaderboard and never pass, so they cannot be advanced.'
     : a.kind !== 'evaluation' ? 'Funded accounts have no next phase.'
+    : cat && core.isPhase1(cat, a) && (a.phase === 'passed' || (a.steps && a.steps.passed)) ? 'This Phase 1 has already passed' + (a.steps && a.steps.phase2 && typeof a.steps.phase2 === 'string' ? ' and Phase 2 is ' + a.steps.phase2 : '') + '. Phase 2 opens on its own; there is nothing to advance.'
     : a.phase === 'passed' ? 'This evaluation has already passed. The funded account is created when the trader signs the agreement (and pays the activation fee, if the plan has one).'
     : a.phase === 'breached' ? 'This account is breached. Reinstate it first if the breach was a mistake.'
     : a.phase !== 'active' ? 'This account is closed and cannot be advanced.'
@@ -598,16 +609,15 @@ function router(h) {
   const staffExt = (a) => Math.max(0, Number((a.perks || {}).staffIdleDays) || 0);
   r.post('/accounts/:id/advance', h(async (req) => { need(req.user, 'risk'); const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
     const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.');
-    const no = advanceWhy(a); if (no) { await dropStale(req, 'advance:' + id, no); bad(no); }
+    const cat = await core.catalog(); const no = advanceWhy(a, cat); if (no) { await dropStale(req, 'advance:' + id, no); bad(no); }
     const w = await secondPerson(req, 'advance', id, { reason: why }, `Advance ${id} to Passed: ${why}`); if (w) return w;
-    const cat = await core.catalog();
     // FundedSky Trade (perps): the pass is made in the engine's transaction (perpsw.advance: trade account passed, outbox 'passed',
     // phase by the bridge's mirror); the outbox runs the after-pass steps once. Never a direct phase write here.
     { const ta = await PW.tradeOf(id); if (!ta && await PW.isPerps(a, cat)) await PW.needTrade(id, null, 'it cannot be advanced');
       if (ta) { const out = await PW.advance(id, { reason: 'Passed by FundedSky', actor: req.user.id });
         await core.audit(req.user.id, 'account.advance', id, { reason: why, from: 'active', to: 'passed', asked: req.approvedFrom ? req.approvedFrom.byName : undefined, trade: 'T' + ta.id, event: out.key, already: out.already || undefined });
         return { ok: true, phase: 'passed' }; } }
-    await db.tx(async (c) => { const b = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [id]); const no2 = advanceWhy(b); if (no2) bad(no2);
+    await db.tx(async (c) => { const b = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [id]); const no2 = advanceWhy(b, cat); if (no2) bad(no2);
       const steps = Object.assign({}, b.steps || {}, { passed: new Date().toISOString() });
       const na = await c.one("UPDATE accounts SET phase='passed', passed_at=now(), steps=$2 WHERE id=$1 RETURNING *", [id, JSON.stringify(steps)]);
       await sim.afterPass(c, cat, b, na); });
@@ -700,6 +710,7 @@ function router(h) {
     return { ok: true, ovr: pl.next ? pl.next.v : null, floor: out.floor ? out.floor.to : undefined }; }));
   // What Fund will do on a passed evaluation (the Fund drawer): agreement signed or not, the activation fee it was sold with, paid or not
   r.get('/accounts/:id/fund', h(async (req) => { need(req.user, 'risk'); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [clean(req.params.id, 40)]); if (!a) bad('Account not found', 404);
+    if (core.isPhase1(await core.catalog(), a)) return { refused: 'This is Phase 1 of a 2-Step evaluation. It cannot be funded: passing it opens Phase 2 automatically, and the funded account comes after Phase 2 passes.', account: a.id };
     const st = await core.fundState(db, a); return { account: st.account, phase: st.phase, fee: st.fee, signed: st.signed, paid: st.paid, need: st.need, opens: st.opens }; }));
   // FundedSky Trade (perps) accounts: Close, Reinstate, Pause and Resume go through the engine (server/perpsw.js), which writes the
   // trade_events outbox; the bridge mirrors the status into accounts and tells the trader (email and bell) from there, once.
