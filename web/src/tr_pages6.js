@@ -167,7 +167,7 @@
     const targets = needs ? D.accts.map((a) => { const ok = a.t.includes(uc.on); const on = st.target === a.id; return Object.assign({}, a, { on, off: !ok, fade: ok ? '1' : '.45', note: ok ? '' : 'Not Eligible', border: on ? 'var(--sky)' : 'var(--ln)', dot: on ? 'var(--sky)' : 'var(--mu)', fill: on ? 'var(--sky)' : 'transparent', pick: () => ok && pkSet({ target: a.id, useErr: '' }) }); }) : [];
     const anyTarget = targets.some((a) => !a.off);
     const tgt = st.target || 'the account you pick';
-    const effect = { checkout: uc.id === 'crs' ? 'The discount comes off your next reset automatically.' : 'The discount comes off your next checkout automatically.', eval: `Takes effect right away on ${tgt}.`, funded: `Takes effect right away on ${tgt}.`, failed: `${st.target || 'The account you pick'} restarts at its starting balance, like a paid reset.`, any: `Takes effect right away on ${tgt}.`, new: 'A new account opens on your dashboard right away.' }[uc.on] || '';
+    const effect = { checkout: uc.id === 'crs' ? 'The discount comes off your next reset automatically.' : uc.t === 'freeAddon' ? 'Saved for your next checkout. It comes off automatically once the add-on is on an evaluation in your cart.' : 'The discount comes off your next checkout automatically.', eval: `Takes effect right away on ${tgt}.`, funded: `Takes effect right away on ${tgt}.`, failed: `${st.target || 'The account you pick'} restarts at its starting balance, like a paid reset.`, any: `Takes effect right away on ${tgt}.`, new: 'A new account opens on your dashboard right away.' }[uc.on] || '';
     const BUND = D.bundles; if (st.bundle == null) st.bundle = Math.min(2, Math.max(0, BUND.length - 1));
     const b0 = BUND[st.bundle] || { usd: 0, cr: 0, bonus: 0 };
     const bal = D.bal; const canSel = bal >= sel.price; const onShop = st.tab === 'shop', onCred = st.tab === 'credits';
@@ -184,7 +184,7 @@
       themeCls: light ? 'light' : '', desk: !mob, mob,
       hrefCheckout, hrefBundle, hrefBar: onCred ? hrefBundle : hrefCheckout, hrefRewards: '/app/rewards',
       padX: mob ? '0' : '0', padBot: mob ? ((onShop || onCred) && !st.open ? '164px' : '88px') : '48px', padTop: mob ? '0' : '8px', heroSize: mob ? '27px' : '44px', ledeSize: mob ? '14.5px' : '16px', heroPadB: mob ? '18px' : '28px',
-      lede: mob ? 'Cards are real perks for your accounts. Keep them until you need them.' : 'Every card is a real perk: discounts, payout split boosts and balance cards. Cards wait in your collection until you pick the account they go on, and they never expire.',
+      lede: mob ? 'Cards are real perks for your accounts. Keep them until you need them.' : 'Every card is a real perk: checkout discounts, free add-ons, payout perks and balance cards. Cards wait in your collection until you pick the account they go on, and they never expire.',
       stats: [['Unopened', String(un)], ['Ready', String(readyN)], ['Used', String(Math.max(OWN.length - readyN, (D.ownN || {}).used || 0))]].map(([k, v]) => ({ k: mob ? k : { Unopened: 'Unopened Packs', Ready: 'Cards Ready to Use', Used: 'Cards Used' }[k], v })),
       statGap: mob ? '8px' : '32px', statFlex: mob ? '1 1 100%' : '0 1 auto', statBorder: mob ? '1px solid var(--ln)' : '0', statPad: mob ? '10px 12px' : '0', statSize: mob ? '20px' : '28px',
       tabsPad: mob ? '10px 16px' : '0 0 28px', tabsLine: mob ? '0' : '1px solid var(--ln)', tabsMargin: mob ? '0 -16px' : '0', secTop: mob ? '14px' : '32px',
@@ -245,7 +245,7 @@
       closeOpen: () => pkCloseOpen(),
       using: st.useId != null && !!ucRaw, uc: Object.assign({}, uc, { usedOn: ucRaw ? ucRaw.usedOn : '' }), ucUsed, ucReady: !ucUsed && !st.justApplied, ucGo: !ucUsed && !st.justApplied && !(needs && !anyTarget), ucNone: !ucUsed && !st.justApplied && needs && !anyTarget,
       // a card none of the trader's accounts can take: one reason line and a way out, nothing to pick
-      ucWhy: { eval: 'You can use this once you have an evaluation in progress.', funded: 'You can use this once you have a funded account.', failed: 'You can use this once you have a failed evaluation.', any: 'You can use this once you have an open account.' }[uc.on] || 'None of your accounts can take this card right now.',
+      ucWhy: { eval: 'You can use this once you have an evaluation in progress.', funded: 'You can use this once you have a funded account from a paid evaluation. Competition and prize accounts can\'t take cards.', failed: 'You can use this once you have a failed evaluation.', any: 'You can use this once you have an open account.' }[uc.on] || 'None of your accounts can take this card right now.',
       ucAsk: { checkout: 'Applies at Your Next Checkout', eval: 'Pick an Evaluation', funded: 'Pick a Funded Account', failed: 'Pick a Failed Evaluation', any: 'Pick an Account', new: 'Opens a New Account' }[uc.on] || '',
       ucHint: needs ? (anyTarget ? 'Only accounts this card works on can be picked.' : 'None of your accounts can take this card right now. Keep it for later.') : '', targets, ucEffect: effect, useErr: st.useErr,
       cantApply: (needs && !st.target) || st.busy, applyTxt: st.busy ? 'Working…' : uc.on === 'checkout' ? 'Save for Checkout' : uc.on === 'new' ? 'Open My Free Account' : 'Use on ' + (st.target || 'This Account'),

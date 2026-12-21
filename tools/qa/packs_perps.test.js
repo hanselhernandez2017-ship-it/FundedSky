@@ -77,7 +77,7 @@ if (DB_OK) {
     await db.q('DELETE FROM audit WHERE target = ANY($1) OR actor_id = ANY($2)', [FSIDS, USERS]);
     await db.q('DELETE FROM user_cards WHERE user_id = ANY($1)', [USERS]); await db.q('DELETE FROM coupons WHERE user_id = ANY($1)', [USERS]);
     await db.q('DELETE FROM points_log WHERE user_id = ANY($1)', [USERS]); await db.q('DELETE FROM notifications WHERE user_id = ANY($1)', [USERS]);
-    await db.q('DELETE FROM accounts WHERE id = ANY($1)', [FSIDS]); await db.q('DELETE FROM users WHERE id = ANY($1)', [USERS]);
+    await db.q('DELETE FROM accounts WHERE id = ANY($1)', [FSIDS]); await db.q('DELETE FROM orders WHERE user_id = ANY($1)', [USERS]); await db.q('DELETE FROM users WHERE id = ANY($1)', [USERS]);
     await db.q("DELETE FROM kv WHERE k IN ('packs.config', $1, 'settings.flags')", [PK.PACKS_MIGR]);
     for (const r of kvBack) await db.q('INSERT INTO kv(k,v) VALUES($1,$2)', [r.k, JSON.stringify(r.v)]);
     await db.end();
@@ -106,7 +106,8 @@ T2('migratePerps: untouched cards, blurbs and plans move to the perps defaults; 
   const r = await PK.migratePerps();
   assert.equal(r.result, 'partial');
   // mcash: an untouched futures-era $1,000 card moves to the $500 Balance Card default (owner, Dec 2026: live's top card stays $500)
-  assert.deepEqual(r.replaced.sort(), ['esplit', 'mcash']); assert.deepEqual(r.kept.map((x) => x.id), ['l100']);
+  // c5, u10 and r15: the futures-era % cards move straight to their lineup A+ text and caps (server/packs.js DEF)
+  assert.deepEqual(r.replaced.sort(), ['c5', 'esplit', 'mcash', 'r15', 'u10']); assert.deepEqual(r.kept.map((x) => x.id), ['l100']);
   assert.deepEqual(r.packs.sort(), ['climb', 'strato', 'takeoff']); assert.deepEqual(r.keptPacks.map((x) => x.id), ['jet']); assert.equal(r.ladder, true);
   const cfg = await PK.config(true);
   assert.equal(cfg.cards.find((c) => c.id === 'esplit').desc, PK.DEF.cards.find((c) => c.id === 'esplit').desc);
@@ -145,7 +146,10 @@ T2('useCard: owned retired cards are refused on FundedSky Trade accounts and sta
   await db.q("UPDATE accounts SET phase='breached' WHERE id=$1", [ev]);
   const rr = await card(u.id, { id: 'rreset', name: 'Free Reset', on: 'failed', fx: { t: 'reset' } });
   await assert.rejects(PK.useCard(u, rr, { account: ev }), (e) => e.message === require('../../server/perpsw').NO_RESET); assert.equal(await status(rr), 'ready');
-  // split: +5% (80 -> 85), an old Full Split (100%) sets 90, then anything more is refused and stays unused
+  // split: +5% (80 -> 85), an old Full Split (100%) sets 90, then anything more is refused and stays unused. Payout cards work on
+  // funded accounts from a paid order only (lineup A+, owner Dec 2026), so this account is given one
+  const o = await db.one("INSERT INTO orders(code,user_id,kind,subtotal,total,status) VALUES($1,$2,'account',399,399,'paid') RETURNING id", ['FS-ORD-QAP' + crypto.randomBytes(3).toString('hex'), u.id]);
+  await db.q('UPDATE accounts SET order_id=$2 WHERE id=$1', [fu, o.id]);
   const s1 = await card(u.id, { id: 'esplit', name: 'Split Boost', on: 'funded', fx: { t: 'split', add: 5 } });
   assert.match((await PK.useCard(u, s1, { account: fu })).msg, /pays you 85%/);
   const s2 = await card(u.id, { id: 'l100', name: 'Full Split', on: 'funded', fx: { t: 'split', to: 100 } });
