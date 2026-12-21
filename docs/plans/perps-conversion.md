@@ -104,3 +104,4 @@ traders unchanged · payout methods unchanged · KYC at first payout · free pra
 - Live saved content (help, lessons, rewards): one-time update at deploy; staff-edited entries kept and listed.
 - Legal texts approved as written by the owner; bump VERSION/EFFECTIVE so traders accept again.
 - (2026-12-20, owner) Inactivity Shield retired (perps has no inactivity rule). Mythic chance halved on every pack (the freed share goes to the lowest tier each pack draws) so expected cash per pack stays as before. Legal EFFECTIVE = the deploy day (controller sets it just before pushing).
+- (2026-12-20, owner) Top Mythic card stays the $500 Balance Card live uses today (DEF aligned to $500); halved Mythic odds applied to live's saved pack config by a one-time step.
