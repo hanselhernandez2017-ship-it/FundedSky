@@ -119,6 +119,7 @@ async function afterPass(c, cat, a, na, after) {
   await core.notify(c, a.user_id, `You passed ${a.id}!`, fee ? `Sign the funded agreement and pay the $${fee} activation fee to get your funded account.` : 'Sign the funded agreement to get your funded account.', 'account?acct=' + a.id);
   await core.points(c, a.user_id, 500, 'Passed ' + a.id);
   const vars = { account: a.id, size: core.kLabel(a.size), platform: a.platform, ...require('./fills').passVars(fee), url: require('./auth').BASE() + '/app#account?acct=' + a.id };
+  if (Number(a.stage) === 2 && require('./rules').isTwoStep(cat, a)) vars.two_step = 1;
   later(() => require('./mail').t('passed', a.user_id, vars));
   // the agreement can be signed right after passing; identity is checked before the first payout
   later(() => core.agreementReady(null, a));

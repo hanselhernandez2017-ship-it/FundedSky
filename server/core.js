@@ -528,7 +528,7 @@ async function openPhase2(c, phase1, opt = {}) {
   await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4),($1,$2,$5,$4)', [opt.actor || null, 'account.phase2', a.id, meta, id]);
   const b = await c.one('SELECT * FROM accounts WHERE id=$1', [id]); const tgt = R.rulesFor(cat, b).target;
   await notify(c, a.user_id, `You passed Phase 1 of ${a.id}`, `Your Phase 2 account ${id} is open on FundedSky Trade.${tgt > 0 ? ` Reach the ${money(tgt)} Phase 2 target to get funded.` : ''}`, 'account?acct=' + id);
-  // TODO(twostep-emails): the 'phase2' template; until it exists mail.sendT skips it ('off'). Vars below are its contract.
+  // 'phase2' email (emaildefs.json E.phase2); these vars are its contract
   const vars = { account: id, phase1: a.id, plan: await pName(a.plan), size: kLabel(a.size), target: tgt > 0 ? money(tgt) : '', url: require('./auth').BASE() + '/app#account?acct=' + id };
   const send = () => M('phase2', a.user_id, vars);
   if (Array.isArray(opt.after)) opt.after.push(send); else send();
