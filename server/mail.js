@@ -50,7 +50,7 @@ function tplOf(C, key) {
 const FAMILIES = {
   receipts: ['order', 'refund', 'resetdone', 'actfee', 'renewsoon', 'renewok', 'subcancel', 'cardexp', 'cardfail', 'renewfail1', 'renewfail2', 'renewpause', 'payreq', 'payok', 'payretry', 'payfail', 'risesetup', 'taxform', 'commission', 'affstatement', 'affpaid'],
   updates: ['welcome', 'ready', 'firstday', 'halfway', 'target', 'inactive1', 'agreement', 'agreeremind', 'actremind', 'kyc', 'kycmore', 'kycok', 'holiday', 'platswitch', 'maint', 'ticket', 'reply', 'closed', 'notice', 'appeal', 'appealdec', 'affapplied', 'unlocked', 'reinstated', 'dayclose', 'unpaused', 'ruleschg'],
-  milestones: ['passed', 'funded', 'certificate', 'eligible', 'paysent', 'paycert', 'affok'],
+  milestones: ['passed', 'phase2', 'funded', 'certificate', 'eligible', 'paysent', 'paycert', 'affok'],
   alerts: ['dailywarn', 'ddwarn', 'consistency', 'inactive2', 'news', 'outage', 'review', 'strategy', 'payhold', 'paydeny', 'kycno', 'breach', 'fbreach', 'acctclosed', 'suspended', 'banned', 'paused'],
   security: ['confirm', 'pwreset', 'pwchanged', 'newlogin', 'twofa', 'twofaoff', 'emailchg', 'delreq', 'export'],
   offers: ['listwelcome', 'firstbuy', 'abandon1', 'abandon2', 'resetoffer', 'winback', 'sale', 'brief', 'product', 'reviewask', 'campaign'],
@@ -90,7 +90,7 @@ const STATS = {
   ready: [['{size}', '{acct_kind} Account']], halfway: [['{profit}', 'Profit So Far'], ['{target}', 'Profit Target']],
   target: [['{days}', 'More Day{days_s} to Trade'], ['{days_n}', 'Trading Days So Far']], inactive1: [['{idle_for}', 'Without a Trade'], ['{idle_in}', 'Before It Closes']],
   agreement: [['{split}', 'Profit Split']],
-  passed: [['{size}', 'Evaluation Passed']], funded: [['{split}', 'Profit Split']], eligible: [['{amount}', 'Available'], ['{split}', 'Your Split']],
+  phase2: [['{target}', 'Phase 2 Target'], ['{target_pct}', 'Of the Account']], passed: [['{size}', 'Evaluation Passed']], funded: [['{split}', 'Profit Split']], eligible: [['{amount}', 'Available'], ['{split}', 'Your Split']],
   paysent: [['{amount}', 'Sent to You']], paycert: [['{amount}', 'First Payout']], affok: [['{commission}', 'Commission'], ['{discount}', 'Trader Discount']],
   dailywarn: [['{left}', 'Left Before the Limit'], ['{lost}', 'Lost Today'], ['{limit}', 'Daily Loss Limit']], ddwarn: [['{left}', 'Left Before Your Floor'], ['{balance}', 'Balance'], ['{floor}', 'Your Floor']],
   consistency: [['{share_n}%', 'From Your Best Day'], ['{limit}', 'Most Allowed']], inactive2: [['{idle_in}', 'Until It Closes'], ['{close_date}', 'Closing Date']],
@@ -111,7 +111,7 @@ const HERO_OF = {
   kyc: 'idcard', kycmore: 'idcard', kycok: 'idcard-ok', kycno: 'idcard', holiday: 'calendar', news: 'calendar', platswitch: 'screen', outage: 'screen', maint: 'clock',
   ticket: 'chat', reply: 'chat', closed: 'chat', notice: 'envelope', appeal: 'hourglass', appealdec: 'envelope', unlocked: 'key', suspended: 'padlock', reinstated: 'card',
   review: 'magnifier', payhold: 'magnifier', paydeny: 'receipt-plain', risesetup: 'clipboard', taxform: 'clipboard', affpaid: 'payslip',
-  affapplied: 'link', affok: 'link', passed: 'trophy', funded: 'card-funded', paysent: 'payslip', paycert: 'certificate', certificate: 'certificate', eligible: 'coins',
+  affapplied: 'link', affok: 'link', passed: 'trophy', phase2: 'trophy', funded: 'card-funded', paysent: 'payslip', paycert: 'certificate', certificate: 'certificate', eligible: 'coins',
   firstbuy: 'card', resetoffer: 'card', winback: 'target', brief: 'newspaper', product: 'newspaper', reviewask: 'rating',
   dayclose: 'calendar', paused: 'hourglass', unpaused: 'key', ruleschg: 'clipboard'
 };
@@ -350,6 +350,10 @@ function fillVars(key, V) {
     const fee = usdN(V.fee_refund); const amt = usdN(V.amount);
     if (fee > 0) { V.fee_refund = usd2(fee); V.pay_total = amt > 0 ? usd2(amt + fee) : ''; V.refund_line = `Your Fee Back refund of ${V.fee_refund} is paid on top of your first payout. It is not taken from your account.`; } else { V.fee_refund = ''; V.pay_total = ''; V.refund_line = ''; }
   }
+  // a 2-Step final pass says so only when the send passes two_step; a one-step pass keeps its wording
+  if (key === 'passed' && !V.phases_line && V.two_step) V.phases_line = 'You passed both phases of the evaluation.';
+  // Phase 2 target: dollars, and the percent of the account size when both are money
+  if (key === 'phase2' && !V.target_line) { const t = usdN(V.target); const sz = String(V.size || '').match(/^\$?([\d.]+)\s*K$/i); const base = sz ? Number(sz[1]) * 1000 : usdN(V.size); const pct = t > 0 && base > 0 ? Math.round(t / base * 1000) / 10 : 0; V.target_pct = pct ? pct + '%' : ''; V.target_line = t > 0 ? `${V.target}${pct ? ` (${V.target_pct} of the account)` : ''}` : ''; V.target_sent = V.target_line ? `Your Phase 2 profit target is ${V.target_line}.` : ''; }
   if ((key === 'passed' || key === 'funded') && !V.feeback_line && V.fee_back) V.feeback_line = 'You added Fee Back: your evaluation fee comes back with your first payout, paid on top.';
   // the breach emails explain the rule: the daily loss from the day's start equity at 00:00 UTC, or max loss from the starting balance
   if ((key === 'breach' || key === 'fbreach') && !V.rule_line) {
