@@ -282,11 +282,12 @@ app.post('/api/cart/price', limit(60, 60000), h(async (req) => { const out = awa
 // What one account of each plan and size costs with the code (or sale, or referral) that applies now: the Evaluation Type and Account
 // Size choices at checkout show it, priced by core.priceCart itself so the shown price is the one charged. Reward cards are left out
 // (noCard: they come off the whole cart, shown in the summary). A size the code can't apply to, or that can't be bought, is null.
-app.post('/api/cart/quote', limit(30, 60000), h(async (req) => {
+// a request that carries a code also counts against /api/cart/price's limit, so quoting adds no extra code guesses
+app.post('/api/cart/quote', limit(30, 60000), (req, res, next) => (req.body && typeof req.body.promo === 'string' && req.body.promo.trim() ? limit(60, 60000, '/api/cart/price')(req, res, next) : next()), h(async (req) => {
   const opts = (Array.isArray(req.body && req.body.items) ? req.body.items : []).slice(0, 12).filter((x) => x && typeof x === 'object' && typeof x.plan === 'string' && Number(x.size) > 0);
   const promo = req.body && typeof req.body.promo === 'string' && req.body.promo.trim() ? req.body.promo.trim().slice(0, 64) : undefined;
   const ctx = { promo, noCard: true, userId: req.user && req.user.id, ref: req.user ? null : await auth.refOf(auth.parseCookies(req.headers.cookie).fs_ref) };
-  const quotes = []; for (const o of opts) { let total = null; try { total = (await core.priceCart([{ plan: o.plan, size: Number(o.size), qty: 1, addons: [] }], ctx)).total; } catch (e) { if (!e.status || e.status >= 500) throw e; } quotes.push({ plan: o.plan, size: Number(o.size), total }); }
+  const quotes = []; for (const o of opts) { let total = null; try { const pr = await core.priceCart([{ plan: o.plan, size: Number(o.size), qty: 1, addons: [] }], ctx); total = pr.applied && pr.applied.coupon ? null : pr.total; } catch (e) { if (!e.status || e.status >= 500) throw e; } quotes.push({ plan: o.plan, size: Number(o.size), total }); }
   return { quotes }; }));
 
 // Sky Data Connector (server/finconn.js): Intercom's Fin reads one trader's own account summary, read only. Called by Intercom's

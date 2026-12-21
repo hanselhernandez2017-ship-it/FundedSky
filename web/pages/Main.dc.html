@@ -350,7 +350,7 @@ class Component extends DCLogic {
   // What one account of each size of these plans costs with the confirmed code (or a sale or referral that applies), from the server
   // (/api/cart/quote runs core.priceCart), so Evaluation Type and Account Size show the price charged. Asked once per plans and code;
   // until it answers, or for a size the code does not cover, the list price shows.
-  quoteOf(plans, code) { const C = this._qc = this._qc || {}; const key = code + '|' + plans.map((p) => p.id).join(','); const hit = C[key];
+  quoteOf(plans, code) { const C = this._qc = this._qc || {}; const key = ((this.state.me || {}).id || '') + '|' + code + '|' + plans.map((p) => p.id).join(','); const hit = C[key];
     if (hit === undefined) { C[key] = null; const items = []; plans.forEach((p) => p.sizes.forEach((z) => items.push({ plan: p.id, size: z.size })));
       DC.api('/api/cart/quote', { items, promo: code || undefined }).then((r) => { const m = {}; ((r && r.quotes) || []).forEach((q) => { if (q.total != null) m[q.plan + ':' + q.size] = Number(q.total); }); C[key] = m; this.setState({ quoted: key + '#' + Date.now() }); }).catch(() => { C[key] = {}; }); }
     return (pid, z) => { const q = hit ? hit[pid + ':' + z.size] : undefined; return q != null && q < Number(z.price) ? q : null; }; }
