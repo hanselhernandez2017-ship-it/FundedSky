@@ -64,6 +64,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 .fs-g3{display:flex!important;flex-wrap:nowrap;gap:10px!important;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain;position:relative;margin:0 -20px;padding:14px 20px 4px!important;scroll-padding-inline:20px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent)}
 .fs-g3 .fs-opt{flex:0 0 40vw;min-width:0;min-height:76px!important;padding:12px 14px!important;scroll-snap-align:start;align-items:center!important}
 .fs-pdesc{display:none}
+.fs-rdot{display:none}
 .fs-g3::-webkit-scrollbar,.fs-pills::-webkit-scrollbar{display:none}
 .fs-g3.sw-end,.fs-pills.sw-end,.fs-g3.sw-none,.fs-pills.sw-none{-webkit-mask-image:none;mask-image:none}.fs-g4l{grid-template-columns:repeat(2,minmax(0,1fr))!important}
 .fs-g4{grid-template-columns:repeat(2,minmax(0,1fr))!important}
@@ -137,6 +138,20 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </div>
 <p style="margin: 0; font-size: 12px; line-height: 18px; color: #9C9693;">All accounts are simulated. Simulated or hypothetical results have inherent limitations, and past results do not guarantee future results. See the <a href="/risk-disclosure" style="color: inherit; text-decoration: underline; text-underline-offset: 2px;">Risk Disclosure</a>.</p>
 </div>
+
+<sc-if value="{{ hasRoute }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 12px;">
+<h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em;">Evaluation Type</h2>
+<div role="group" aria-label="Evaluation Type" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;">
+<sc-for list="{{ routes }}" as="r" hint-placeholder-count="2">
+<button type="button" class="fs-opt" aria-pressed="{{ r.on }}" onClick="{{ r.pick }}" style="min-height: 68px; min-width: 0; text-align: left; background: {{ r.bg }}; border: 1px solid {{ r.bd }}; border-radius: 8px; padding: 12px 14px; box-sizing: border-box; color: #F4F2F1; font: inherit; display: flex; flex-direction: column; justify-content: center; gap: 4px; cursor: pointer;">
+<span style="display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0;"><span style="font-size: 16px; line-height: 20px; font-weight: 600;">{{ r.name }}</span><span style="flex: none; font-family: 'Geist Mono', monospace; font-size: 13px; line-height: 18px; color: {{ r.sub }};">{{ r.price }}</span></span>
+<span style="display: flex; flex-wrap: wrap; gap: 0 5px; font-size: 13px; line-height: 18px; color: {{ r.sub }};"><span style="white-space: nowrap;">{{ r.d1 }}<span class="fs-rdot"> ·</span></span><span style="white-space: nowrap;">{{ r.d2 }}</span></span>
+</button>
+</sc-for>
+</div>
+</div>
+</sc-if>
 
 <div style="display: flex; flex-direction: column; gap: 12px;">
 <h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em;">Account Size</h2>
@@ -279,13 +294,15 @@ class Component extends DCLogic {
   constructor(props) {
     super(props);
     const saved = FSX.cart.get(); this._hadCart = !!saved; this._noAuto = !!(saved && saved.noAuto);
-    const qp = DC.qs('plan'); const qpromo = DC.qs('promo'); this._qpAuto = !!qp; this._dropped = (saved && saved.dropped) || '';
+    const qp = DC.qs('plan'); const qpromo = DC.qs('promo'); this._qpAuto = !!qp;
+    // ?plan=classic&steps=2 asks for the family's 2-Step plan (?plan=classic2 names it directly); applied once the catalog is known
+    this._q2 = !!qp && DC.qs('steps') === '2'; this._dropped = (saved && saved.dropped) || '';
     // a plan picked on the home page (?plan=prime&size=50000&platform=Tradovate) starts a fresh cart with that account
     const qline = qp ? [{ id: 1, plan: qp, size: Number(DC.qs('size')) || 50000, platform: '', addons: {}, qty: 1 }] : null;
     this.state = { cat: null, cart: qline || (saved && saved.cart && saved.cart.length ? saved.cart : [{ id: 1, plan: '', size: 50000, platform: '', addons: {}, qty: 1 }]), active: 1, nextId: 9, promo: qpromo || (saved && saved.promo) || '', promoInput: qpromo || (saved && saved.promo) || '', priced: null, promoMsg: '', promoOk: false, promoAuto: !!qpromo || !!(!qpromo && saved && saved.promo && saved.auto), me: null, codes: [] };
     this.state.active = (!qp && saved && saved.cart && saved.cart.some((c) => c.id === saved.active)) ? saved.active : this.state.cart[0].id; this.state.nextId = Math.max(...this.state.cart.map((c) => c.id)) + 1;
     // the link's plan and code are applied once: they go into the saved cart and leave the address, so Back and refresh keep the cart
-    if (qp || qpromo) { FSX.cart.set({ cart: this.state.cart, promo: qpromo ? '' : ((saved && saved.promo) || ''), auto: qpromo ? true : !!(saved && saved.auto), dropped: this._dropped, noAuto: !!(saved && saved.noAuto), active: this.state.active }); try { const u = new URL(location.href); ['plan', 'size', 'platform', 'promo'].forEach((k) => u.searchParams.delete(k)); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* keep the address */ } }
+    if (qp || qpromo) { FSX.cart.set({ cart: this.state.cart, promo: qpromo ? '' : ((saved && saved.promo) || ''), auto: qpromo ? true : !!(saved && saved.auto), dropped: this._dropped, noAuto: !!(saved && saved.noAuto), active: this.state.active }); try { const u = new URL(location.href); ['plan', 'size', 'platform', 'promo', 'steps'].forEach((k) => u.searchParams.delete(k)); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* keep the address */ } }
   }
   async componentDidMount() {
     const qpAuto = () => !!this._qpAuto;
@@ -294,7 +311,7 @@ class Component extends DCLogic {
     try { [cat, me, , live] = await Promise.all([FSX.loadCatalog(), FSX.me(), window.FSPAY ? FSPAY.config().catch(() => null) : null, DC.api('/api/promo').catch(() => null)]); } catch (e) { this.setState({ catErr: true }); return; }
     if (!cat || !cat.plans || !cat.plans.length) { this.setState({ catErr: true }); return; }
     this.setState({ catErr: false });
-    const cart = this.state.cart.map((c) => this.fix(cat, c));
+    const cart = this.state.cart.map((c) => { const v2 = this._q2 ? cat.plans.find((x) => x.steps === 2 && this.famOf(cat, x.id) === this.famOf(cat, c.plan)) : null; return this.fix(cat, v2 ? Object.assign({}, c, { plan: v2.id }) : c); });
     this.setState({ cat, me, cart });
     // the live offer (its plans: an empty list is every plan); it is known before the first price, so a code that covers nothing in the cart is never sent
     this._live = live && live.promo && live.promo.code ? live.promo : null;
@@ -314,7 +331,7 @@ class Component extends DCLogic {
   covers(code, cart) { const own = (this.state.codes || []).find((c) => c.evalOnly && String(c.code).toUpperCase() === String(code || '').trim().toUpperCase()); const cat = this.state.cat;
     if (own && cat) return cart.some((c) => { const pl = cat.plans.find((x) => x.id === c.plan); return !!pl && pl.kind !== 'funded' && c.plan !== 'instant'; });
     const p = this._live; if (!p || String(p.code).toUpperCase() !== String(code || '').trim().toUpperCase()) return true; const pl = Array.isArray(p.plans) ? p.plans : []; const sz = Array.isArray(p.sizes) ? p.sizes.map(Number) : [];
-    if (!cart.some((c) => (!pl.length || pl.includes(c.plan)) && (!sz.length || sz.includes(Number(c.size))))) return false; const sub = Number(p.minCart) > 0 ? this.cartSub(cart) : null; return sub == null || sub >= Number(p.minCart); }
+    if (!cart.some((c) => (!pl.length || pl.includes(c.plan) || pl.includes(this.famOf(cat, c.plan))) && (!sz.length || sz.includes(Number(c.size))))) return false; const sub = Number(p.minCart) > 0 ? this.cartSub(cart) : null; return sub == null || sub >= Number(p.minCart); }
   // the live offer goes on by itself only when it covers at least one line, so it is tried again when the cart changes
   autoPromo() { const st = this.state; const p = this._live; if (!p || st.promo || st.noAuto || (st.promoInput || '').trim() || String(p.code).toUpperCase() === this._dropped || !this.covers(p.code, st.cart)) return; this.setState({ promo: p.code, promoInput: p.code, promoAuto: true }); }
   retryCat() { this.setState({ catErr: false }); this.componentDidMount(); }
@@ -329,7 +346,10 @@ class Component extends DCLogic {
       const kids = el.children; const c = kids[Math.min(T[k], kids.length - 1)]; if (!c || !kids[0]) return; const goal = Math.max(0, Math.min(max, c.offsetLeft - kids[0].offsetLeft));
       if (moved) { S.left = goal; S.at = Date.now(); if (Math.abs(el.scrollLeft - goal) < 2) return; if (el.scrollTo) el.scrollTo({ left: goal, behavior: calm || first ? 'auto' : 'smooth' }); else el.scrollLeft = goal; return; }
       if (el.scrollLeft < 2 && S.left >= 2 && Date.now() - (S.at || 0) > 250) el.scrollLeft = Math.min(max, S.left); }); }
-  fix(cat, c) { const p = cat.plans.find((x) => x.id === c.plan) || cat.plans.find((x) => x.badge) || cat.plans[0]; const sz = p.sizes.find((z) => z.size === Number(c.size)) ? Number(c.size) : p.sizes[Math.min(1, p.sizes.length - 1)].size; const addons = {}; Object.keys(c.addons || {}).forEach((k) => { if (c.addons[k] && p.addons.includes(k)) addons[k] = true; }); return Object.assign({}, c, { plan: p.id, size: sz, platform: '', addons }); }
+  // a plan's family ('classic' for classic and classic2) and step type, from /api/catalog (family and steps missing: its own id, 1-Step)
+  famOf(cat, id) { const p = cat && cat.plans.find((x) => x.id === id); return (p && p.family) || id; }
+  // a plan that is not on sale falls back to its family's plan on sale (classic2 while it is Draft: classic), else the Recommended one
+  fix(cat, c) { const p = cat.plans.find((x) => x.id === c.plan) || cat.plans.find((x) => x.id === String(c.plan || '').replace(/2$/, '')) || cat.plans.find((x) => x.badge) || cat.plans[0]; const sz = p.sizes.find((z) => z.size === Number(c.size)) ? Number(c.size) : p.sizes[Math.min(1, p.sizes.length - 1)].size; const addons = {}; Object.keys(c.addons || {}).forEach((k) => { if (c.addons[k] && p.addons.includes(k)) addons[k] = true; }); return Object.assign({}, c, { plan: p.id, size: sz, platform: '', addons }); }
   // a code that was refused for this cart (wrong size, wrong plan) and is still in the box is tried again when the cart changes
   retryCode() { const st = this.state; const v = this._refused; if (v && !st.promo && (st.promoInput || '').trim() === v) this.setState({ promo: v, promoOk: false }); }
   updActive(fn) { const cat = this.state.cat; this.setState({ cart: this.state.cart.map((c) => (c.id === this.state.active ? this.fix(cat, Object.assign({}, c, fn(c))) : c)) }); this.retryCode(); if (this._autoOk) this.autoPromo(); this.reprice(); }
@@ -370,13 +390,25 @@ class Component extends DCLogic {
     const mt = (window.FSPAY && FSPAY.cfg && FSPAY.cfg.maint) || '';
     const on = { bg: '#13202E', bd: '#7CC4FF', sub: '#D4CFCD', fg: '#F4F2F1', ring: '6px solid #7CC4FF' };
     const off = { bg: '#111113', bd: '#26262A', sub: '#9C9693', fg: '#D4CFCD', ring: '1.5px solid #3A3A40' };
-    const empty = { actFee: '', actNote: '', planCols: 'repeat(2, minmax(0, 1fr))', showBundles: false, noBundles: false, noBundlesTxt: '', bundleSub: '', bundleLead: '', bundleCls: 'fs-g3', bundleCols: 'repeat(3, minmax(0, 1fr))', bunDots: [], bunScroll: () => {}, hasAddons: false, leadText: st.catErr ? 'We could not load the plans. Check your connection and try again.' : 'Pick an account and a size. Every account trades on FundedSky Trade.', catErr: !!st.catErr, retryCat: () => this.retryCat(), hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: st.catErr ? 'Unavailable' : 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: st.catErr ? '.45' : '1', ctaOff: st.catErr ? 'true' : 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
+    const empty = { hasRoute: false, routes: [], actFee: '', actNote: '', planCols: 'repeat(2, minmax(0, 1fr))', showBundles: false, noBundles: false, noBundlesTxt: '', bundleSub: '', bundleLead: '', bundleCls: 'fs-g3', bundleCols: 'repeat(3, minmax(0, 1fr))', bunDots: [], bunScroll: () => {}, hasAddons: false, leadText: st.catErr ? 'We could not load the plans. Check your connection and try again.' : 'Pick an account and a size. Every account trades on FundedSky Trade.', catErr: !!st.catErr, retryCat: () => this.retryCat(), hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: st.catErr ? 'Unavailable' : 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: st.catErr ? '.45' : '1', ctaOff: st.catErr ? 'true' : 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
     if (!cat) return empty;
     const cur = st.cart.find((c) => c.id === st.active) || st.cart[0];
     const P = (id) => cat.plans.find((p) => p.id === id);
     const pc = P(cur.plan); const sd = pc.sizes.find((z) => z.size === cur.size);
     const K = (z) => '$' + z / 1000 + 'K';
-    const plans = cat.plans.map((p) => Object.assign({ id: p.id, name: p.name, desc: p.desc, badge: p.badge || '' }, cur.plan === p.id ? on : off, { on: cur.plan === p.id, pick: () => this.updActive(() => ({ plan: p.id })) }));
+    // 1-Step and 2-Step (server/catalog.js family, steps): one card per family, and the Evaluation Type choice when the family's
+    // 2-Step plan is on sale (a Draft plan is not in /api/catalog). The card shows the family; the choice picks the plan id.
+    const fam = (id) => this.famOf(cat, id); const stepsOf = (id) => ((P(id) || {}).steps === 2 ? 2 : 1);
+    const variant = (f, n) => cat.plans.find((p) => fam(p.id) === f && stepsOf(p.id) === n) || null;
+    const curF = fam(cur.plan); const curN = stepsOf(cur.plan);
+    // the family cards: its 1-Step plan, or its 2-Step plan when that is the only one on sale
+    const heads = cat.plans.filter((p) => stepsOf(p.id) !== 2 || !variant(fam(p.id), 1));
+    const plans = heads.map((p) => { const f = fam(p.id); const v = variant(f, curN) || p; const sel = f === curF; return Object.assign({ id: p.id, name: p.name, desc: (sel ? pc : v).desc, badge: p.badge || '' }, sel ? on : off, { on: sel, pick: () => this.updActive(() => ({ plan: v.id })) }); });
+    const v1 = variant(curF, 1); const v2 = variant(curF, 2); const hasRoute = !!(v1 && v2 && pc.kind !== 'funded');
+    const pctOf = (v, z) => Math.round(Number(v) / Number(z) * 1000) / 10;
+    const routes = hasRoute ? [[v1, '1-Step'], [v2, '2-Step']].map(([v, name]) => { const z = v.sizes.find((x) => x.size === cur.size); const rz = ((cat.rules || {})[v.id] || {})[z ? z.size : v.sizes[0].size] || {}; const sz = z ? z.size : v.sizes[0].size; const sel = v.id === cur.plan;
+      const d = rz.steps === 2 && rz.phase2 ? ['Two Phases', `${pctOf(rz.target, sz)}% Then ${pctOf(rz.phase2.target, sz)}%`] : ['One Phase', `${pctOf(rz.target, sz)}% Target`];
+      return Object.assign({ id: v.id, name, d1: d[0], d2: d[1], price: z ? M(z.price) : 'From ' + M(Math.min(...v.sizes.map((x) => x.price))) }, sel ? on : off, { on: sel, pick: () => this.updActive(() => ({ plan: v.id })) }); }) : [];
     const promo = (cat.promos || []).find((x) => st.promoOk && st.promo && x.code === st.promo.toUpperCase());
     const sizes = pc.sizes.map((z) => Object.assign({ size: z.size, label: K(z.size), compare: z.compare ? M(z.compare) : '', price: M(z.price) + (z.activation ? ' + ' + M(z.activation) + ' later' : '') }, cur.size === z.size ? on : off, { on: cur.size === z.size, pick: () => this.updActive(() => ({ size: z.size })) }));
     const addons = pc.addons.map((k) => { const a = cat.addons[k]; const sel = !!cur.addons[k]; return Object.assign({ id: k, name: a.name, desc: a.desc, price: '+' + M(this.addonAmt(cat, pc, k, sd.price)) }, sel ? on : off, { on: sel, toggle: () => this.updActive((c) => ({ addons: Object.assign({}, c.addons, { [k]: !sel }) })) }); });
@@ -390,7 +422,7 @@ class Component extends DCLogic {
     const codeName = (((prB && prB.applied && prB.applied.label) || '').split(':')[0] || '').trim();
     // the bundle ladder (server/core.js): each extra account of the same plan costs less; the tiles are the steps, and they stack with a code
     const LAD = (cat.bundleMode || 'ladder') === 'ladder' ? (cat.bundleLadder || [0, 10, 15, 20, 100]) : null;
-    const samePlanN = st.cart.filter((c) => c.plan === cur.plan && inBun(c.plan)).reduce((n, c) => n + c.qty, 0);
+    const samePlanN = st.cart.filter((c) => fam(c.plan) === curF && inBun(c.plan)).reduce((n, c) => n + c.qty, 0);
     const nth = (i) => ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'][i] || (i + 1) + 'th';
     const ladTiles = LAD ? LAD.map((pct, i) => ({ pct: +pct || 0, pos: i + 1 })).filter((x) => x.pct > 0).map((x) => { const got = samePlanN >= x.pos; const need = x.pos - samePlanN;
       return Object.assign({ buy: nth(x.pos - 1) + ' Account', get: x.pct >= 100 ? 'Free' : x.pct + '% Off' }, got ? on : off, { on: got, state: got ? 'Applied' : `Add ${need} More`, cta: got ? '#7CC4FF' : '#9C9693', pick: () => { if (!got) this.setCart(st.cart.map((c) => (c.id === cur.id ? Object.assign({}, c, { qty: Math.min(5, c.qty + need) }) : c))); } }); }) : null;
@@ -412,8 +444,12 @@ class Component extends DCLogic {
     // Keep 100% picked (every plan since the 2027 lineup, server rules.KEEP100): 100% on the first 3 payouts, then the plan's split
     const keepOn = !!cur.addons.split100 && pc.addons.includes('split100'); const laterSplit = (r.funded && r.funded.split) || r.split || cat.fundedCommon.split;
     // a perps rule set carries mode 'perps' (on the rule set or on its eval part); futures sets keep their old labels
-    const perps = r.mode === 'perps' || (r.eval && r.eval.mode === 'perps');
-    const rules = { targetLabel: isI ? 'Profit Goal' : 'Profit Target', target: M(r.target), maxLossLabel: 'Max Loss', maxLoss: M(r.maxLoss), dllLabel: perps ? 'Daily Loss (From Day Start Equity)' : 'Daily Loss', dll: r.dllOff || !r.dll ? 'None' : M(r.dll), contracts: r.contracts,
+    // (/api/catalog rules carry no mode: a plan that trades on FundedSky Trade is perps too, so no "Contracts" row)
+    const perps = r.mode === 'perps' || (r.eval && r.eval.mode === 'perps') || (pc.platforms || []).includes('FundedSky Trade');
+    // a 2-Step set (/api/catalog rules steps 2): target, maxLoss and dll are Phase 1's, phase2 holds Phase 2's
+    const two = r.steps === 2 && !!r.phase2; const p2 = two ? r.phase2 : null; const dllT = (v) => (v ? M(v) : 'None');
+    const sameLoss = two && Number(p2.maxLoss) === Number(r.maxLoss) && Number(p2.dll || 0) === Number(r.dllOff ? 0 : r.dll || 0);
+    const rules = { targetLabel: isI ? 'Profit Goal' : two ? 'Phase 1 Target' : 'Profit Target', target: M(r.target), maxLossLabel: two ? (sameLoss ? 'Max Loss, Both Phases' : 'Phase 1 Max Loss') : 'Max Loss', maxLoss: M(r.maxLoss), dllLabel: two ? (sameLoss ? 'Daily Loss, Both Phases' : 'Phase 1 Daily Loss') : perps ? 'Daily Loss (From Day Start Equity)' : 'Daily Loss', dll: r.dllOff || !r.dll ? 'None' : M(r.dll), contracts: r.contracts,
       split: keepOn ? '100%, then ' + laterSplit + '%' : (() => { const t = r.splitText || (isI ? cat.instantCommon.splitFirst + '%, then ' + cat.instantCommon.splitLater + '%' : cat.fundedCommon.split + '%'); const m = /^(\d+)% for the first (\d+), then (\d+)%$/.exec(t); return m ? m[1] + '%, then ' + m[3] + '%' : t; })() };
     const rulesMore = [
       perps ? ['Max Loss Type', 'Static, From Starting Balance'] : ['Drawdown', { intraday: 'Trailing, Intraday', static: 'Static' }[r.ddType] || 'Trailing, End of Day'],
@@ -439,9 +475,11 @@ class Component extends DCLogic {
     const dotsOf = (li, n) => (n < 2 ? [] : Array.from({ length: n }, (t, i) => ({ w: i === Math.min(li, n - 1) ? '18px' : '6px', c: i === Math.min(li, n - 1) ? '#7CC4FF' : '#3A3A40' })));
     if (hasLadder) {
       const LAD = LD.tiers; const PKD = (k) => LD.packs.find((x) => x.id === k) || { id: k, short: k, usd: 0 };
-      const nAcc = st.cart.filter((c) => LD.plans[c.plan] !== false).reduce((n, c) => n + c.qty, 0);
+      // a 2-Step plan with no switch of its own follows its family's (server packs.ladderFor)
+      const ldOn = (id) => (LD.plans[id] != null ? LD.plans[id] : LD.plans[fam(id)]) !== false;
+      const nAcc = st.cart.filter((c) => ldOn(c.plan)).reduce((n, c) => n + c.qty, 0);
       const tier = LAD.filter((t) => nAcc >= t.n).pop(); const nextT = LAD.find((t) => nAcc < t.n);
-      const curOk = LD.plans[cur.plan] !== false; const okNames = cat.plans.filter((p) => LD.plans[p.id] !== false).map((p) => p.short); const okTxt = okNames.length > 1 ? okNames.slice(0, -1).join(', ') + ' and ' + okNames[okNames.length - 1] : (okNames[0] || '');
+      const curOk = ldOn(cur.plan); const okNames = heads.filter((p) => ldOn(p.id)).map((p) => p.short); const okTxt = okNames.length > 1 ? okNames.slice(0, -1).join(', ') + ' and ' + okNames[okNames.length - 1] : (okNames[0] || '');
       const cnt = (t) => t.packs.reduce((m, k) => { m[k] = (m[k] || 0) + 1; return m; }, {});
       const allKinds = (t) => t.packs.length >= 3 && new Set(t.packs).size === t.packs.length;
       const pname = (t) => { if (allKinds(t)) return 'One of every pack'; const parts = Object.entries(cnt(t)).map(([k, n]) => (n > 1 ? n + ' ' : '') + PKD(k).short + (n > 1 ? ' Packs' : ' Pack')); if (t.credits) parts.push(t.credits.toLocaleString('en-US') + ' Credits'); return parts.join(' + '); };
@@ -476,13 +514,13 @@ class Component extends DCLogic {
     const act = actL.length ? ' ' + actL.map((x) => 'The ' + K(x.z.size) + ' ' + x.p.short + ' account has a one-time activation fee of ' + M(x.z.activation) + ' when it passes.').filter((v, i, a) => a.indexOf(v) === i).join(' ') : '';
     const next = st.me ? '/checkout/payment' : '/checkout/payment';
     return {
-      catErr: false, retryCat: () => {}, leadText: 'Pick an account and a size. Every account trades on FundedSky Trade. ' + (isI ? 'The ' + pc.name + ' is funded from day one: reach the profit goal, then request a payout.' : 'Pass the evaluation to get a funded account.'),
+      catErr: false, retryCat: () => {}, leadText: 'Pick an account and a size. Every account trades on FundedSky Trade. ' + (isI ? 'The ' + pc.name + ' is funded from day one: reach the profit goal, then request a payout.' : two ? 'Pass Phase 1 and Phase 2 to get a funded account.' : 'Pass the evaluation to get a funded account.'),
       // bundles are shown on every plan whose bundle switch is on (Instant too, when it is on); add-ons only where the plan has them
-      showBundles: inBun(pc.id) && bundles.length > 0, noBundles: !inBun(pc.id) && bundles.length > 0 && cat.plans.some((p) => inBun(p.id)), noBundlesTxt: 'Bundle savings are for ' + cat.plans.filter((p) => inBun(p.id)).map((p) => p.short).join(' and ') + ' accounts. Free packs still come with multi-account orders.', hasAddons: addons.length > 0,
-      bundleSub: LAD ? 'Stacks With Your Code' : 'Buy More, Pay Less', bundleLead: LAD ? `Each extra ${(P(cur.plan) || {}).short || ''} account costs less. Any sizes count.${cat.maxDiscountPct ? ` Up to ${cat.maxDiscountPct}% off in total.` : ''}`.replace('  ', ' ') : '', bundleCls: LAD && ladTiles.length > 3 ? 'fs-g4l' : 'fs-g3', bundleCols: LAD && ladTiles.length > 3 ? 'repeat(' + ladTiles.length + ', minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
+      showBundles: inBun(pc.id) && bundles.length > 0, noBundles: !inBun(pc.id) && bundles.length > 0 && cat.plans.some((p) => inBun(p.id)), noBundlesTxt: 'Bundle savings are for ' + heads.filter((p) => inBun(p.id)).map((p) => p.short).join(' and ') + ' accounts. Free packs still come with multi-account orders.', hasAddons: addons.length > 0,
+      bundleSub: LAD ? 'Stacks With Your Code' : 'Buy More, Pay Less', bundleLead: LAD ? `Each extra ${(P(curF) || P(cur.plan) || {}).short || ''} account costs less.${hasRoute ? ' 1-Step and 2-Step count together.' : ''} Any sizes count.${cat.maxDiscountPct ? ` Up to ${cat.maxDiscountPct}% off in total.` : ''}`.replace('  ', ' ') : '', bundleCls: LAD && ladTiles.length > 3 ? 'fs-g4l' : 'fs-g3', bundleCols: LAD && ladTiles.length > 3 ? 'repeat(' + ladTiles.length + ', minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
       // the activation fee of the size being edited, said plainly next to the sizes (Starter): charged only after passing
       actFee: sd.activation ? '+' + M(sd.activation) : '', actNote: sd.activation ? 'when you pass: a one-time activation fee, charged only after you pass and before your funded account opens. Not charged today.' : '',
-      plans, planCols: 'repeat(' + Math.min(4, cat.plans.length) + ', minmax(0, 1fr))', sizes, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladDots, ladScroll, bunDots, bunScroll,
+      plans, planCols: 'repeat(' + Math.min(4, heads.length) + ', minmax(0, 1fr))', hasRoute, routes, sizes, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladDots, ladScroll, bunDots, bunScroll,
       multi: many, lineCount: st.cart.length, activeIndex: st.cart.findIndex((c) => c.id === cur.id) + 1,
       activeLabel: pc.short + ' · ' + K(cur.size), activeQty: cur.qty, atMin: cur.qty <= 1, atMax: cur.qty >= 5,
       inc: () => this.updActive((c) => ({ qty: Math.min(5, c.qty + 1) })), dec: () => this.updActive((c) => ({ qty: Math.max(1, c.qty - 1) })),
@@ -515,9 +553,12 @@ class Component extends DCLogic {
       applyPromo: () => { const v = (st.promoInput || '').trim().toUpperCase(); this._promoErr = ''; this.setState({ codeBox: true, freeOffer: null, promoInput: v, promo: v, promoOk: false, promoAuto: false, promoMsg: '', promoWhy: '', noAuto: !v }); this.reprice(); },
       rulesFor: P(cur.plan).short + ' · ' + K(cur.size),
       ...(() => { const note = isI ? '' : (() => { const ev = cat.plans.filter((p) => p.kind !== 'funded' && p.sizes.some((z) => z.size === cur.size)).map((p) => JSON.stringify(((cat.rules || {})[p.id] || {})[cur.size] || null)); return ev.length > 1 && ev.every((x) => x === ev[0]) ? 'Same on Every Evaluation' : ''; })(); const W = '#F4F2F1'; const open = !!st.rulesOpen;
-        const all = [[rules.targetLabel, rules.target], [rules.maxLossLabel, rules.maxLoss], [rules.dllLabel, rules.dll], perps ? null : ['Max Size', rules.contracts + ' Contracts'], ['Profit Split', rules.split, '#5FD39B']].filter(Boolean).concat(rulesMore.map((x) => [x.l, x.v]), note ? [['Applies To', 'Every Evaluation']] : []);
+        // the 2-Step path: both targets, each phase's loss limits (once when they are the same), then the funded account's own limits
+      const fu = r.funded || {};
+      const all = [hasRoute ? ['Evaluation Type', two ? '2-Step' : '1-Step'] : null, [rules.targetLabel, rules.target], two ? ['Phase 2 Target', M(p2.target)] : null, [rules.maxLossLabel, rules.maxLoss], two && !sameLoss ? ['Phase 2 Max Loss', M(p2.maxLoss)] : null, [rules.dllLabel, rules.dll], two && !sameLoss ? ['Phase 2 Daily Loss', dllT(p2.dll)] : null,
+        two ? ['Funded Max Loss', M(fu.maxLoss)] : null, two ? ['Funded Daily Loss', dllT(fu.dllOff ? 0 : fu.dll)] : null, perps ? null : ['Max Size', rules.contracts + ' Contracts'], ['Profit Split', rules.split, '#5FD39B']].filter(Boolean).concat(rulesMore.map((x) => [x.l, x.v]), note ? [['Applies To', 'Every Evaluation']] : []);
         return { rulesOpen: open, rulesChev: open ? 'on' : '', toggleRules: () => this.setState({ rulesOpen: !open }), rulesAll: all.map((x) => ({ l: x[0], v: x[1], c: x[2] || W })),
-          rulesHead: P(cur.plan).short + ' · ' + K(cur.size) + ' Rules', rulesAria: open ? 'Hide the full rules' : 'Show the full rules', rulesSum: open ? [] : [[isI ? 'Goal' : 'Target', rules.target], ['Loss', rules.maxLoss], ['Daily', rules.dll]].concat(!isI && sd.activation ? [['Activation', '+' + M(sd.activation)]] : []).map((x, n, A) => ({ l: x[0], v: x[1], sep: n < A.length - 1 ? ' · ' : '' })) }; })(),
+          rulesHead: P(cur.plan).short + ' · ' + K(cur.size) + ' Rules', rulesAria: open ? 'Hide the full rules' : 'Show the full rules', rulesSum: open ? [] : (two ? [['Phase 1', rules.target], ['Phase 2', M(p2.target)], ['Loss', rules.maxLoss], ['Daily', rules.dll]] : [[isI ? 'Goal' : 'Target', rules.target], ['Loss', rules.maxLoss], ['Daily', rules.dll]]).concat(!isI && sd.activation ? [['Activation', '+' + M(sd.activation)]] : []).map((x, n, A) => ({ l: x[0], v: x[1], sep: n < A.length - 1 ? ' · ' : '' })) }; })(),
       nextHref: mt || st.priceErr ? '#' : pr && pr.blocked ? '#order' : next, loginHref: st.me ? '/app' : '/login?next=/checkout', loginText: st.me ? 'Dashboard' : 'Log In',
       meIn: !!st.me, meOut: !st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : ''
     };
