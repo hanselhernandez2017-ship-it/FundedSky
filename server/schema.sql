@@ -778,3 +778,6 @@ ALTER TABLE payouts ADD COLUMN IF NOT EXISTS fee_refund NUMERIC(12,2) NOT NULL D
 -- Perps sizes are fractional (0.015 BTC): the CREATE TABLEs above make qty NUMERIC on a fresh install. An older database still
 -- holding INTEGER qty on trades, trades_reset and trades_void is changed by server/migrate.js qtyNumeric(), outside this file's single
 -- transaction, with a lock timeout (the change rewrites the table).
+-- Two-step evaluations (docs/plans/two-step-plan.md): which phase an evaluation is (1, or 2 for a Phase 2 account opened when Phase 1
+-- passed). Additive: a constant default adds no table rewrite, every existing row reads 1; skipped whole when the column exists.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS stage SMALLINT NOT NULL DEFAULT 1 CONSTRAINT accounts_stage_ck CHECK (stage IN (1, 2));

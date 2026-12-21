@@ -7,6 +7,8 @@ function snapshot(cat, plan, size) {
     fcap: (cat.fundedCaps || {})[size] || null, ir: (cat.instantRules || {})[size] || null, ic: cat.instantCommon, icap: (cat.instantCaps || {})[size] || null, at: new Date().toISOString() };
 }
 function catFor(cat, a) {
+  // A Phase 2 account (accounts.stage 2) whose snapshot was not baked (phase2Snap) still reads Phase 2: baked here, on a copy
+  if (a && Number(a.stage) === 2) a = stage2View(cat, a);
   const s = a && a.rs; if (!s || typeof s !== 'object') return cat;
   const z = a.size; const pick = (v, base) => (v == null ? base : v);
   return Object.assign({}, cat, {
@@ -383,8 +385,10 @@ function payoutQuote(cat, a, opts = {}) {
   };
 }
 
-// The chargeback state of the orders that bought this account or the evaluation it came from: '', 'open' or 'lost'
-function cbFor(a, orders) { const ids = [a.id, a.parent_id].filter(Boolean); let st = '';
+// The chargeback state of the orders that bought this account or the evaluation it came from: '', 'open' or 'lost'.
+// A funded account from a two-step sits two levels below the order (funded -> Phase 2 -> Phase 1): steps.root is the Phase 1 account
+// (set on Phase 2, copied to the funded account), so a chargeback on the root order still stops its payouts.
+function cbFor(a, orders) { const ids = [a.id, a.parent_id, objOr(a.steps).root].filter(Boolean); let st = '';
   (orders || []).forEach((o) => { const m = o.meta || {}; if (!m.chargeback) return; if (!(ids.includes(m.account) || (m.accounts || []).some((x) => ids.includes(x)) || (a.order_id && o.id === a.order_id))) return;
     if (['lost', 'accepted'].includes(m.chargeback)) st = 'lost'; else if (m.chargeback === 'open' && st !== 'lost') st = 'open'; });
   return st; }
@@ -444,7 +448,9 @@ function perpsRules(o, a) {
   const kind = a.kind === 'evaluation' ? 'evaluation' : 'funded';
   const E = objOr(o.eval), F = objOr(o.funded); const P = kind === 'evaluation' ? E : F;
   const base = Number(a.size) > 0 ? Number(a.size) : (Number(a.start_bal) || 0);
-  const srcs = kind === 'evaluation' ? [E, o] : [F, E, o];
+  // A funded account without its own loss limits takes the evaluation's: on a two-step set always Phase 1's (eval1 once baked),
+  // so the funded rules are the same whichever phase it opened from. One-step sets have no eval1.
+  const srcs = kind === 'evaluation' ? [E, o] : [F, o.eval1 ? objOr(o.eval1) : E, o];
   const ml = perpsAmt(srcs, 'maxLoss', base); const maxLoss = ml > 0 ? ml : round2(base * PERPS_DEFAULT.maxLoss / 100);
   const dl = perpsAmt(srcs, 'dll', base); const dll = dl === undefined ? round2(base * PERPS_DEFAULT.dll / 100) : dl; const dllOff = !(dll > 0);
   const tg = kind === 'evaluation' ? perpsAmt([E, o], 'target', base) : null; const target = kind === 'evaluation' ? (tg > 0 ? tg : round2(base * PERPS_DEFAULT.target / 100)) : null;
@@ -475,7 +481,67 @@ function perpsRules(o, a) {
       newDay: P.newDay !== false, payoutMin, feeBack: addons.includes('feeBack'), reviewAfter: num(P.reviewAfter) || null, profitPct: null
     });
   }
+  // Two-step sets only (one-step output has none of these keys): steps 2; on an evaluation its stage and the plan's two targets in
+  // dollars [Phase 1, Phase 2] for display. R.target is what is judged (a Risk override changes it, not targets).
+  if (isTwoStepSet(o)) {
+    R.steps = 2;
+    if (kind === 'evaluation') {
+      const b = Number(o.stage) === 2 ? o : bakeSet(o); const t = (S) => { const v = perpsAmt([objOr(S), o], 'target', base); return v > 0 ? v : round2(base * PERPS_DEFAULT.target / 100); };
+      R.stage = Number(o.stage) === 2 ? 2 : stageOf(a); R.targets = [t(b.eval1), t(b.eval)];
+    }
+  }
   return R;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Two-step evaluations (docs/plans/two-step-plan.md, sections 1 and 3). A two-step rule set (planRules[plan][size] of a plan with
+// steps 2) is { version, mode, steps: 2, eval: Phase 1, eval2: Phase 2 (keys it lacks are Phase 1's), funded }. Phase 1 and Phase 2
+// are separate evaluation accounts; Phase 2 is accounts.stage 2 and its snapshot is BAKED (phase2Snap): rs.o.eval holds the Phase 2
+// numbers, rs.o.eval1 the original Phase 1 block, rs.o.stage 2. Every reader (rulesFor, snapshotForTrade, perpsCheck, perpsLines,
+// dashboard, Discord) then shows Phase 2 with no stage logic of its own. The funded account (copied from the Phase 2 snapshot by
+// core.activateFunded) uses the set's funded block; where that has no loss limits, Phase 1's (perpsRules).
+// A set is two-step when it says steps 2 or carries an eval2 block (treated as two-step so it can never fund after Phase 1).
+const isTwoStepSet = (o) => !!o && typeof o === 'object' && (Number(o.steps) === 2 || (!!o.eval2 && typeof o.eval2 === 'object' && !Array.isArray(o.eval2)));
+// The set with Phase 2 baked in (a copy). eval2 values replace Phase 1's, and a value given as dollars or as percent replaces both
+// forms of that rule (perpsAmt reads <k>Pct before <k>, so a Phase 1 targetPct must never outlive a Phase 2 target).
+function bakeSet(o) {
+  const E = JSON.parse(JSON.stringify(objOr(o.eval))); const E2 = JSON.parse(JSON.stringify(objOr(o.eval2))); const m = Object.assign({}, E);
+  for (const k of Object.keys(E2)) { const b = k.length > 3 && k.endsWith('Pct') ? k.slice(0, -3) : k; delete m[b]; delete m[b + 'Pct']; }
+  Object.assign(m, E2);
+  return Object.assign(JSON.parse(JSON.stringify(o)), { eval: m, eval1: E, stage: 2 });
+}
+// The Phase 2 snapshot for a Phase 2 account, from the Phase 1 account's snapshot (a copy; Keep 100%, add-on effects and everything
+// else in it are kept). Already baked: returned as it is (a copy). Not a two-step snapshot: throws (only a two-step opens a Phase 2).
+function phase2Snap(rs) {
+  const s = JSON.parse(JSON.stringify(rs && typeof rs === 'object' ? rs : {}));
+  if (!isTwoStepSet(s.o)) throw new Error('phase2Snap: the snapshot is not a two-step rule set');
+  if (Number(s.o.stage) !== 2) s.o = bakeSet(s.o);
+  return s;
+}
+// Stage of an evaluation: 2 for Phase 2 (accounts.stage, or a baked snapshot), else 1. Funded and other accounts: 1 (whether a
+// funded account came from a two-step is isTwoStep).
+function stageOf(a) {
+  if (!a || a.kind !== 'evaluation') return 1;
+  return Number(a.stage) === 2 || Number(objOr(objOr(a.rs).o).stage) === 2 ? 2 : 1;
+}
+// A Phase 2 account read with its snapshot baked (a copy), when the stored one is not; anything else as it is
+function stage2View(cat, a) {
+  const s = a.rs && typeof a.rs === 'object' ? a.rs : null;
+  const o = s ? s.o : (((cat && cat.planRules) || {})[a.plan] || {})[a.size];
+  if (!isTwoStepSet(o) || Number(o.stage) === 2) return a;
+  return Object.assign({}, a, { rs: Object.assign({}, s || {}, { o: bakeSet(o) }) });
+}
+// Two-step? x: an account (its snapshot first, then the catalog), a plan id (catalog plan steps 2, or any of its sizes' sets),
+// a rule set, or a snapshot ({ o }). cat may be null for a set or a snapshot.
+function isTwoStep(cat, x) {
+  if (!x) return false;
+  const C = cat && typeof cat === 'object' ? cat : {};
+  const byPlan = (id) => { const p = (Array.isArray(C.plans) ? C.plans : []).find((q) => q && q.id === id); if (p && p.steps != null) return Number(p.steps) === 2; return Object.values(objOr((C.planRules || {})[id])).some(isTwoStepSet); };
+  if (typeof x === 'string') return byPlan(x);
+  if (typeof x !== 'object') return false;
+  if (x.plan != null && x.size != null) { const o = ((catFor(C, x).planRules || {})[x.plan] || {})[x.size]; return o ? isTwoStepSet(o) : byPlan(x.plan); }
+  if (x.plan != null) return byPlan(x.plan);
+  return isTwoStepSet(x.o && typeof x.o === 'object' ? x.o : x);
 }
 // After card perks and Risk overrides: the best-day rule follows the consistency value they may have changed
 // A card perk or reward (perked) never takes a perps funded split above 90% (PERPS_PAY.split90; owner, Dec 2026), or above the
@@ -537,7 +603,8 @@ function snapshotForTrade(cat, a) {
     firstDays: r.firstDays, profDayPct: r.profDayPct, winDayMin: r.winDayMin, bestDayPct: r.bestDayPct, newDay: r.newDay, payoutMin: r.payoutMin, feeBack: !!r.feeBack } : null;
   return { v: 1, mode: 'perps', kind, fsAccount: a.id || null, plan: a.plan, size: Number(a.size), start, target, dll: r.dllOff || !(r.dll > 0) ? null : round2(r.dll), maxLoss,
     ddType: 'static', dllMode: 'breach', dllBase: 'dayStartEquity', day: 'UTC', lev: Object.assign({}, r.lev), top10: r.top10.slice(), oiPct: r.oiPct,
-    lines: { max: round2(start - maxLoss), target: target == null ? null : round2(start + target) }, payout, ovr: r.ovr || null, at: new Date().toISOString() };
+    lines: { max: round2(start - maxLoss), target: target == null ? null : round2(start + target) }, payout, ovr: r.ovr || null,
+    ...(r.steps === 2 ? { steps: 2, stage: kind === 'eval' ? r.stage : null } : {}), at: new Date().toISOString() };
 }
 // Equity lines for a trade snapshot: { max, daily, target } (daily null without a daily limit or a day's starting equity)
 function perpsLines(S, dayStart) {
@@ -563,5 +630,5 @@ function perpsCheck(S, st = {}) {
   return out;
 }
 
-module.exports = { PERPS_LEV, PERPS_TOP10, PERPS_PAY, isPerps, perpsSet, levClass, levCap, snapshotForTrade, perpsLines, perpsCheck, dayStartEquity, utcDay, utcMidnight, dayOf,
+module.exports = { PERPS_LEV, PERPS_TOP10, PERPS_PAY, isPerps, perpsSet, isTwoStep, isTwoStepSet, stageOf, phase2Snap, levClass, levCap, snapshotForTrade, perpsLines, perpsCheck, dayStartEquity, utcDay, utcMidnight, dayOf,
   TRADING_PHASES, fundedOf, carriedAddons, splitText, KEEP100, keep100Ok, keep100Snap, FX_KEYS, fxOf, addonFxSnap, keep100Of, keep100Text, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, cycleBest, payoutQuote };
