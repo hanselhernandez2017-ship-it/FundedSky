@@ -35,6 +35,12 @@ function buildCatalog(old) {
     if (ch.length) did.push(p.id + ':' + ch.join('+'));
   }
 
+  // ---- the retired futures plan "starter" shared the new Starter name: label it, only while it still has its default name
+  for (const p of cat.plans) {
+    if (!p || p.id !== 'starter' || p.active) continue;
+    if (p.name === 'Starter Plan' && (p.short == null || p.short === 'Starter')) { p.name = 'Starter (Futures) Plan'; p.short = 'Starter (Futures)'; did.push('starter:retired-name'); }
+  }
+
   // ---- two-step plans, as Draft, right after the last one-step perps plan (sale order)
   const add = [];
   for (const np of C.twoStepPlans()) {
