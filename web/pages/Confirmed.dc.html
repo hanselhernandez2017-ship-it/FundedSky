@@ -113,6 +113,11 @@ class Component extends DCLogic {
       s3t: 'Use Them When You Want', s3d: 'Cards wait in your collection until you pick the account they go on. They never expire.',
       email: o.email
     };
+    // 2-Step evaluations (order.twoStep, from each account's rules): Phase 1, then Phase 2. The targets are given when every one in the order has the same two
+    const two = Array.isArray(o.twoStep) ? o.twoStep : []; const allTwo = two.length > 0 && two.length === n && !isMixed;
+    const sameT = two.length > 0 && two.every((x) => x.t1 === two[0].t1 && x.t2 === two[0].t2); const usd = (v) => '$' + fmt(v);
+    const twoD = allTwo ? `Hit the Phase 1 profit target${sameT ? ' of ' + usd(two[0].t1) : ''} within the rules and your Phase 2 account opens on its own. Hit the Phase 2 target${sameT ? ' of ' + usd(two[0].t2) : ''} to get funded. Track both live in your dashboard.`
+      : two.length ? ' A 2-Step evaluation passes Phase 1 first, then Phase 2, which opens on its own.' : '';
     // an evaluation sold with an activation fee (Starter): said again here, as checkout and the payment page did
     return { ...ME, showSteps: true, actNotes: paid && Array.isArray(o.act) ? o.act : [],
       h1a: "You're In. ", h1b: "Let's Trade.", cta1: 'Go to Dashboard', cta2: 'Read the Rules', stepA: 'Choose Account', stepC: 'Start Trading', threeSteps: true, stepN: '3', rulesHref: '/app/resources?tab=rules',
@@ -121,7 +126,7 @@ class Component extends DCLogic {
       lead: !o ? '' : !paid ? 'We have not received the payment yet. This page updates on its own.' : isAct ? `Your funded account ${o.accounts[0] || ''} is ready in your dashboard.` : isReset ? `${o.account} is back to its starting balance.` : `${n === 1 ? 'Your ' + (first ? String(first.label).replace(/\s*·\s*/g, ' ') : '') + ' account is' : n + ' accounts are'} ready in your dashboard: ${o.accounts.join(', ')}.${packsLine}`,
       s1t: 'Open Your Dashboard', s1d: 'Every account, its rules and its live progress are there.',
       s2t: 'Start Trading', s2d: 'Open FundedSky Trade from your dashboard to place your first trade. Every account trades there, with the same login you just made.',
-      s3t: isAct || isInst ? 'Get Paid' : isMixed ? 'Follow the Rules' : 'Pass the Evaluation', s3d: isAct ? 'Request a payout once the account meets its payout rules, shown on your dashboard. Verify your identity before your first payout.' : isInst ? 'Your account is funded from day one. Reach the profit goal within the rules, then request your first payout. Verify your identity before it.' : isMixed ? 'Evaluations get funded when they hit the profit target. Instant accounts are funded from day one. Track both live in your dashboard.' : 'Hit the profit target within the rules to get funded. Track it live in your dashboard.',
+      s3t: isAct || isInst ? 'Get Paid' : isMixed ? 'Follow the Rules' : allTwo ? 'Pass Phase 1, Then Phase 2' : 'Pass the Evaluation', s3d: allTwo ? twoD : ( isAct ? 'Request a payout once the account meets its payout rules, shown on your dashboard. Verify your identity before your first payout.' : isInst ? 'Your account is funded from day one. Reach the profit goal within the rules, then request your first payout. Verify your identity before it.' : isMixed ? 'Evaluations get funded when they hit the profit target. Instant accounts are funded from day one. Track both live in your dashboard.' : 'Hit the profit target within the rules to get funded. Track it live in your dashboard.') + (!allTwo && !isAct && !isInst ? twoD : ''),
       email: o ? o.email : 'your email'
     };
   }

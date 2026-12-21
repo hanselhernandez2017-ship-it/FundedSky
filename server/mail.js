@@ -164,6 +164,9 @@ const HERO_H = { padlock: 240 };
 const FONT = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 const MONO = "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono','Courier New',monospace";
 // Title Case for a merged heading part (a merge value such as {sale_what} arrives lowercase)
+// A figure's label once filled: "{acct_kind} Account" reads "Classic 2-Step Evaluation" for a named 2-Step evaluation and "Instant Account"
+// for an Instant one (never "... Evaluation Account" or "Account Account"); a plain evaluation stays "Evaluation Account"
+const figLabel = (l) => String(l).replace(/^(.*\S) Evaluation Account$/, '$1 Evaluation').replace(/ Account Account$/, ' Account');
 const titleCase = (s) => String(s).replace(/\.$/, '').replace(/(^|[\s(\-])([a-z])(\w*)/g, (m, p, a, b) => (/^(a|an|and|of|the|to|in|on|for|or|at|by)$/.test(a + b) ? m : p + a.toUpperCase() + b)).replace(/^\w/, (c) => c.toUpperCase());
 // money, codes and ids in the rows use the mono face
 const isMono = (v) => /^[−\-+]?\$[\d,.]+[KM]?$|^[A-Z]{2,}[0-9]*-[A-Z0-9-]+$|^#?\d[\d,.]*$|·\s*[−\-]\$/.test(String(v).trim());
@@ -263,7 +266,7 @@ function render(e, vars, brand) {
   let stats = [];
   // the sale's percent is already the headline, so its figures are the code and the date only
   if (bigPct) stats = [[String(vars.code || '').trim(), 'Code'], String(vars.sale_to || '').trim() ? [String(vars.sale_to).trim(), 'Last Day'] : [String(vars.sale_from || '').trim(), 'First Day']].filter(([v]) => v && v.length <= 12 && !/[{}]/.test(v));
-  else if (!staff && !plainHead && tk !== 'calm') stats = (own(STATS, e.id) ? STATS[e.id] : []).map(([v, l]) => [f(v).trim(), titleCase(f(l).trim())]).filter(([v]) => /\d/.test(v) && v.length <= 12).map(([v, l]) => [/[a-z]/.test(v) ? titleCase(v) : v, l]);
+  else if (!staff && !plainHead && tk !== 'calm') stats = (own(STATS, e.id) ? STATS[e.id] : []).map(([v, l]) => [f(v).trim(), figLabel(titleCase(f(l).trim()))]).filter(([v]) => /\d/.test(v) && v.length <= 12).map(([v, l]) => [/[a-z]/.test(v) ? titleCase(v) : v, l]);
   stats = stats.slice(0, 3);
   let figs = '';
   if (stats.length) {
@@ -327,7 +330,7 @@ function text(e, vars) {
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : ''));
   const rows = (e.r || []).map(([k, v]) => [f(k), f(v).trim()]).filter(([, v]) => v);
   // the big figures (STATS) as "Label: value" lines, so a text-only reader still gets them (e.g. the amount back in the balance); a value already in a row is not repeated
-  const figs = (own(STATS, e.id) ? STATS[e.id] : []).map(([v, l]) => [titleCase(f(l).trim()), f(v).trim()]).filter(([, v]) => v && /\d/.test(v) && !rows.some(([, rv]) => rv === v));
+  const figs = (own(STATS, e.id) ? STATS[e.id] : []).map(([v, l]) => [figLabel(titleCase(f(l).trim())), f(v).trim()]).filter(([, v]) => v && /\d/.test(v) && !rows.some(([, rv]) => rv === v));
   return [f(e.h) + (e.a ? ' ' + f(e.a) : ''), e.pg ? `${f(e.pg[0])}: ${f(e.pg[3])}` : '', e.al ? f(e.al[1]) : '', ...[].concat(e.b || []).map(f), e.c ? f(e.c) : '', figs.concat(rows).map(([k, v]) => `${k}: ${v}`).join('\n'), e.ob ? e.ob.map((x, i) => (i === 2 && f(x).trim() ? 'Code: ' : '') + f(x).trim()).filter((x) => x && x !== 'Code: ').join('\n') : '', (e.id === 'sale' && String(vars.code || '').trim()) || (e.ob && f(e.ob[2]).trim()) ? saleWhen(vars, 1) : '', familyOf(e) === 'alerts' && alertMeter(e, vars) ? alertMeter(e, vars).cap : '', (e.st || []).filter(([t]) => f(t).trim()).map(([t, d], i) => `${i + 1}. ${f(t)}: ${f(d)}`).join('\n'), e.cta && ((e.go && vars[e.go]) || vars.url) ? `${f(e.cta)}: ${(e.go && vars[e.go]) || vars.url}` : '', e.n2 ? f(e.n2) : ''].filter(Boolean).join('\n\n');
 }
 // ---------- merge values filled in by the server (perps, FundedSky Trade) ----------
