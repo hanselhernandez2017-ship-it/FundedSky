@@ -11,7 +11,7 @@
   var LS = { get: function (k, d) { try { var v = localStorage.getItem('fs_trade_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set: function (k, v) { try { localStorage.setItem('fs_trade_' + k, JSON.stringify(v)); } catch (e) { /* private mode */ } } };
   var MOB = 860; var IVS = [['1m', '1m'], ['5m', '5m'], ['15m', '15m'], ['30m', '30m'], ['1H', '1h'], ['4H', '4h'], ['1D', '1d']];
   var S = { markets: [], by: {}, cat: 'trending', trending: [], mids: {}, fav: LS.get('fav', []), m: null, iv: LS.get('iv', '15m'), q: null, hi: null, lo: null, book: null, trades: [], me: null, links: {}, acct: null, accts: [], acctId: null, practiceId: null, hist: { orders: null }, btab: 'positions', obtab: 'book', mtab: 'chart', feed: '', live: false, halted: false, haltWhy: '',
-    tk: { type: 'market', side: 'buy', sz: '', px: '', unit: 'coin', tpsl: false, tp: '', sl: '', ro: false, busy: false, err: '' }, localLev: LS.get('lev', {}) };
+    tk: { type: 'market', side: 'buy', sz: '', px: '', unit: 'coin', tpsl: false, tp: '', sl: '', ro: false, busy: false, err: '' }, localLev: LS.get('lev', {}), mst: {}, haltAll: false, sig: '' };
   var dirty = { q: 1, book: 1, trades: 1, acct: 1, list: 1 };
 
   // ---------- formatting ----------
@@ -61,6 +61,7 @@
   function tabs(list, attr, panel, cls) { return list.map(function (t, i) { return '<button role="tab" id="' + cls + '-' + t[0] + '" data-' + attr + '="' + t[0] + '" aria-selected="' + (i === 0) + '"' + (panel ? ' aria-controls="' + panel + '"' : '') + ' tabindex="' + (i === 0 ? 0 : -1) + '">' + t[1] + '</button>'; }).join(''); }
   function shell() {
     root.innerHTML = '<div class="tr" id="tr">'
+      + '<div class="hall" id="hall" role="status" hidden><b>Trading Is Halted on All Markets</b><span>You can cancel orders only.</span></div>'
       + '<header class="top"><a class="logo" id="logo" href="/" aria-label="FundedSky Trade"><span>fundedsky</span><i>trade</i></a>'
       + '<button class="mpick" id="mpick" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="mlist"><span id="mp-label">—</span><span class="cat" id="mp-cat"></span><span class="px num" id="mp-px"></span>' + ICON.chev + '</button>'
       + '<div class="tstats" id="tstats">'
@@ -155,9 +156,11 @@
     $('#t-fund').innerHTML = (f == null ? '—' : '<span class="' + cls(-f) + '">' + (f * 100).toFixed(4) + '%</span>') + ' <span class="mu">' + cd + '</span>';
     $('#t-vol').textContent = fbig(q.dayNtlVlm || m.vol);
     $('#mstats').innerHTML = [['Mid Price', fpx(mid)], ['24h Change', '<span class="' + cls(c) + '">' + fpct(c, true) + '</span>'], ['24h Volume', fbig(q.dayNtlVlm || m.vol)], ['24h High', fpx(S.hi)], ['24h Low', fpx(S.lo)], ['Funding / 1h', f == null ? '—' : (f * 100).toFixed(4) + '%']].map(function (x) { return '<div class="st"><span>' + x[0] + '</span><b class="num">' + x[1] + '</b></div>'; }).join('');
-    $('#feedst').textContent = S.halted ? 'Prices Paused' : S.live ? (S.feed === 'replay' ? 'Live · Local Replay Feed' : 'Live') : 'Connecting…';
-    var hb = $('#halt'); if (S.halted && !hb) { hb = D.createElement('div'); hb.className = 'halt'; hb.id = 'halt'; hb.setAttribute('role', 'status'); $('#chart').appendChild(hb); }
-    if (hb) { if (S.halted) hb.textContent = 'Trading in ' + m.label + ' is paused: its price feed is not live. Orders wait until it is back.'; else hb.remove(); }
+    $('#feedst').textContent = S.haltAll || mst(S.m) === 'halted' ? 'Trading Halted' : mst(S.m) === 'close_only' ? 'Close Only' : S.halted ? 'Prices Paused' : S.live ? (S.feed === 'replay' ? 'Live · Local Replay Feed' : 'Live') : 'Connecting…';
+    var ms = mst(S.m); var hb = $('#halt'); var msg = S.haltAll ? '' : ms === 'halted' ? 'Trading Halted: you can cancel orders only.' : ms === 'close_only' ? 'Close Only: you can reduce or close positions in this market.' : S.halted ? 'Trading in ' + m.label + ' is paused: its price feed is not live. Orders wait until it is back.' : '';
+    if (msg && !hb) { hb = D.createElement('div'); hb.id = 'halt'; hb.setAttribute('role', 'status'); $('#chart').appendChild(hb); }
+    if (hb) { if (msg) { hb.className = 'halt' + (ms === 'halted' ? ' no' : ms === 'close_only' ? ' co' : ''); hb.textContent = msg; } else hb.remove(); }
+    var ha = $('#hall'); if (ha) { ha.hidden = !S.haltAll; $('#tr').classList.toggle('hasall', !!S.haltAll); }
     D.title = (mid != null ? fpx(mid) + ' ' : '') + m.label + ' | FundedSky Trade';
   }
 
@@ -213,7 +216,7 @@
     if (!L || !L.P.length) return '<div class="empty">No open positions.</div>';
     return '<table class="tb">' + th(['Market', 'Size', 'Position Value', 'Entry Price', 'Mark Price', 'Liq. Price', 'Margin', 'Unrealized P&amp;L (ROE)', 'TP / SL', '<span class="sr">Close</span>']) + '<tbody>'
       + L.P.map(function (p) { var m = S.by[p.market]; var o = S.acct.orders.filter(function (x) { return x.market === p.market && x.status === 'open'; }); var tp = o.filter(function (x) { return x.type === 'tp'; })[0], sl = o.filter(function (x) { return x.type === 'sl'; })[0];
-        return '<tr data-pm="' + esc(p.market) + '"><td><button class="mk" type="button" data-go="' + esc(p.market) + '">' + esc(m ? m.label : p.market) + '</button><span class="sub">' + (p.sz > 0 ? 'Long' : 'Short') + ' · ' + p.lev + '× Cross</span></td><td class="num ' + (p.sz > 0 ? 'up' : 'dn') + '">' + (p.sz > 0 ? '' : '−') + fsz(Math.abs(p.sz), p.market) + ' ' + esc(m ? m.sym : '') + '</td><td class="num" data-c="val">' + fusd(p.value) + '</td><td class="num">' + fpx(p.entry, p.market) + '</td><td class="num" data-c="mark">' + fpx(p.mark, p.market) + '</td><td class="num">' + (p.liqPx ? fpx(p.liqPx, p.market) : '—') + '</td><td class="num">' + fusd(p.margin) + '</td><td class="num" data-c="pnl"><span class="' + cls(p.upnl) + '">' + fusd(p.upnl, true) + ' (' + fpct(p.roe, true) + ')</span></td><td class="num">' + (tp ? fpx(tp.trig, p.market) : '—') + ' / ' + (sl ? fpx(sl.trig, p.market) : '—') + '</td><td><button class="lk" type="button" data-close="' + esc(p.market) + '"' + (canClose() ? '' : ' disabled') + '>Market Close</button></td></tr>'; }).join('') + '</tbody></table>';
+        return '<tr data-pm="' + esc(p.market) + '"><td><button class="mk" type="button" data-go="' + esc(p.market) + '">' + esc(m ? m.label : p.market) + '</button><span class="sub">' + (p.sz > 0 ? 'Long' : 'Short') + ' · ' + p.lev + '× Cross</span>' + stBadge(mst(p.market)) + '</td><td class="num ' + (p.sz > 0 ? 'up' : 'dn') + '">' + (p.sz > 0 ? '' : '−') + fsz(Math.abs(p.sz), p.market) + ' ' + esc(m ? m.sym : '') + '</td><td class="num" data-c="val">' + fusd(p.value) + '</td><td class="num">' + fpx(p.entry, p.market) + '</td><td class="num" data-c="mark">' + fpx(p.mark, p.market) + '</td><td class="num">' + (p.liqPx ? fpx(p.liqPx, p.market) : '—') + '</td><td class="num">' + fusd(p.margin) + '</td><td class="num" data-c="pnl"><span class="' + cls(p.upnl) + '">' + fusd(p.upnl, true) + ' (' + fpct(p.roe, true) + ')</span></td><td class="num">' + (tp ? fpx(tp.trig, p.market) : '—') + ' / ' + (sl ? fpx(sl.trig, p.market) : '—') + '</td><td><button class="lk" type="button" data-close="' + esc(p.market) + '"' + (canClose() && mst(p.market) !== 'halted' ? '' : ' disabled') + '>Market Close</button></td></tr>'; }).join('') + '</tbody></table>';
   }
   function tickPositions() { var L = live(); if (!L || S.btab !== 'positions') return; L.P.forEach(function (p) { var r = D.querySelector('tr[data-pm="' + p.market + '"]'); if (!r) return; r.querySelector('[data-c=val]').textContent = fusd(p.value); r.querySelector('[data-c=mark]').textContent = fpx(p.mark, p.market); r.querySelector('[data-c=pnl]').innerHTML = '<span class="' + cls(p.upnl) + '">' + fusd(p.upnl, true) + ' (' + fpct(p.roe, true) + ')</span>'; }); }
   function orderRows() {
@@ -246,6 +249,14 @@
   function acctStatus() { return S.acct && S.acct.acct && S.acct.acct.status || 'active'; }
   function canTrade() { return !S.acct || S.acct.acct.canTrade !== false; }
   function canClose() { return canTrade() || acctStatus() === 'paused'; }
+  // market status: the board (Halt All, per-market close_only / halted) from the markets list, boot, the stream and the account
+  function mst(id) { return S.haltAll ? 'halted' : S.mst[id] || 'open'; }
+  function setSt(id, st) { if (!st || st === 'open') delete S.mst[id]; else S.mst[id] = st; }
+  function applyBoard(b) { if (!b) return; S.haltAll = !!b.all; var o = b.status || {}; for (var k in S.mst) if (!o[k]) delete S.mst[k]; for (var j in o) S.mst[j] = o[j]; }
+  function applyRows(rows) { rows.forEach(function (m) { setSt(m.id, m.status); }); }
+  function stBadge(st) { return st === 'halted' ? ' <span class="badge no">Halted</span>' : st === 'close_only' ? ' <span class="badge wa">Close Only</span>' : ''; }
+  function waitList() { var r = curRow(); if (!r || r.kind === 'practice' || !r.checksWait) return ''; var ids = (r.markets || []).filter(function (x) { return x.status === 'halted'; }).map(function (x) { return x.id; }); if (S.haltAll && S.acct && S.acct.sum) ids = S.acct.sum.positions.map(function (p) { return p.market; }); return ids.map(function (id) { return S.by[id] ? S.by[id].label : id; }).join(', '); }
+  function refreshBoard() { api('/api/trade/markets').then(function (j) { S.haltAll = !!j.haltAll; applyRows(j.markets); dirty.list = 1; dirty.q = 1; }).catch(function () { /* next time */ }); }
   function acctLabel() { var r = curRow(); return r ? r.label : 'Practice'; }
   var STAT = { active: ['Active', ''], paused: ['Paused', 'wa'], breached: ['Breached', 'no'], passed: ['Passed', ''], closed: ['Closed', 'no'], liquidated: ['Liquidated', 'no'] };
   function statBadge(st) { var x = STAT[st] || [String(st || 'Active'), 'wa']; return '<span class="badge ' + x[1] + '">' + esc(x[0]) + '</span>'; }
@@ -278,22 +289,23 @@
   function maxSize() { var L = live(); var px = refPx(); if (!L || !(px > 0)) return 0; var fee = S.acct.fees.taker / 1e4; var m = Math.max(0, L.free) / (1 / lev() + fee) / px; var p = posIn(S.m); if (p && (p.sz > 0) !== (S.tk.side === 'buy')) m += Math.abs(p.sz); if (S.tk.ro) m = p && (p.sz > 0) !== (S.tk.side === 'buy') ? Math.abs(p.sz) : 0; return m; }
   function renderTicket() {
     var t = S.tk; var m = ins(); var el = $('#tick'); if (!m) return;
-    var signed = !!S.me; var off = signed && !canTrade(); var roOnly = off && acctStatus() === 'paused'; if (roOnly) t.ro = true; var buy = t.side === 'buy'; var unit = t.unit === 'usd' ? 'USD' : esc(m.sym);
+    var signed = !!S.me; var off = signed && !canTrade(); var roOnly = off && acctStatus() === 'paused'; var tst = signed ? mst(S.m) : 'open'; var hal = tst === 'halted'; var co = tst === 'close_only'; var dis = (off && !roOnly) || hal; if (roOnly || co) { if (!t.roF) { t.roF = 1; t.roPrev = t.ro; } t.ro = true; } else if (t.roF) { t.roF = 0; t.ro = !!t.roPrev; } var buy = t.side === 'buy'; var unit = t.unit === 'usd' ? 'USD' : esc(m.sym);
     el.innerHTML = '<span class="grab" aria-hidden="true"></span><div class="sheet-h"><h2>' + (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.label) + '</h2><button class="ibtn" type="button" data-sheet-close aria-label="Close Order Ticket">' + ICON.close + '</button></div>'
+      + (S.haltAll ? '<p class="mbn no" role="status">Trading Is Halted on All Markets. You can cancel orders only.</p>' : hal ? '<p class="mbn no" role="status">Trading Halted: you can cancel orders only.</p>' : co ? '<p class="mbn co" role="status">Close Only: you can reduce or close positions in this market.</p>' : '')
       + '<div class="seg" role="radiogroup" aria-label="Order type"><button type="button" role="radio" data-type="market" aria-checked="' + (t.type === 'market') + '">Market</button><button type="button" role="radio" data-type="limit" aria-checked="' + (t.type === 'limit') + '">Limit</button></div>'
       + '<div class="seg side" role="radiogroup" aria-label="Side"><button type="button" role="radio" class="b" data-side="buy" aria-checked="' + buy + '">Buy / Long</button><button type="button" role="radio" class="s" data-side="sell" aria-checked="' + !buy + '">Sell / Short</button></div>'
-      + '<div class="trow"><span>Margin · Leverage</span><button type="button" class="levb" id="levb"' + (off ? ' disabled' : '') + ' aria-haspopup="dialog" aria-expanded="false" aria-label="Leverage ' + lev() + ' times, cross margin. Change leverage">Cross · ' + lev() + '×</button></div>'
+      + '<div class="trow"><span>Margin · Leverage</span><button type="button" class="levb" id="levb"' + (off || hal ? ' disabled' : '') + ' aria-haspopup="dialog" aria-expanded="false" aria-label="Leverage ' + lev() + ' times, cross margin. Change leverage">Cross · ' + lev() + '×</button></div>'
       + '<div class="trow"><span>Available to Trade</span><b class="num" id="tk-avail">—</b></div><div class="trow"><span>Current Position</span><b class="num" id="tk-pos">—</b></div>'
       + (t.type === 'limit' ? '<div class="fld"><label for="tk-px">Limit Price (USD)</label><div class="inp"><input id="tk-px" inputmode="decimal" autocomplete="off" value="' + esc(t.px) + '"><button type="button" class="u" id="tk-mid">Mid</button></div></div>' : '')
       + '<div class="fld"><label for="tk-sz">Amount (' + unit + ')</label><div class="inp"><input id="tk-sz" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(t.sz) + '"><button type="button" class="u" id="tk-unit" aria-label="Switch amount to ' + (t.unit === 'usd' ? esc(m.sym) : 'USD') + '">' + unit + '</button></div></div>'
-      + '<input type="range" id="tk-rng" min="0" max="100" step="1" value="0" aria-label="Amount as a percentage of the maximum size"' + (signed && !(off && !roOnly) ? '' : ' disabled') + '>'
-      + '<div class="pcts" role="group" aria-label="Amount presets">' + [25, 50, 75, 100].map(function (p) { return '<button type="button" data-pct="' + p + '"' + (signed && !(off && !roOnly) ? '' : ' disabled') + '>' + (p === 100 ? 'Max' : p + '%') + '</button>'; }).join('') + '</div>'
-      + '<label class="chk"><input type="checkbox" id="tk-ro"' + (t.ro ? ' checked' : '') + (roOnly ? ' disabled' : '') + '> Reduce Only</label>'
+      + '<input type="range" id="tk-rng" min="0" max="100" step="1" value="0" aria-label="Amount as a percentage of the maximum size"' + (signed && !dis ? '' : ' disabled') + '>'
+      + '<div class="pcts" role="group" aria-label="Amount presets">' + [25, 50, 75, 100].map(function (p) { return '<button type="button" data-pct="' + p + '"' + (signed && !dis ? '' : ' disabled') + '>' + (p === 100 ? 'Max' : p + '%') + '</button>'; }).join('') + '</div>'
+      + '<label class="chk"><input type="checkbox" id="tk-ro"' + (t.ro ? ' checked' : '') + (roOnly || co ? ' disabled' : '') + '> Reduce Only</label>'
       + '<label class="chk"><input type="checkbox" id="tk-tpsl"' + (t.tpsl ? ' checked' : '') + (t.ro ? ' disabled' : '') + '> Take Profit / Stop Loss</label>'
       + (t.tpsl && !t.ro ? '<div class="tpsl"><div class="fld"><label for="tk-tp">Take Profit</label><div class="inp"><input id="tk-tp" inputmode="decimal" autocomplete="off" placeholder="Price" value="' + esc(t.tp) + '"></div></div><div class="fld"><label for="tk-sl">Stop Loss</label><div class="inp"><input id="tk-sl" inputmode="decimal" autocomplete="off" placeholder="Price" value="' + esc(t.sl) + '"></div></div></div>' : '')
       + (off ? '<p class="note" role="status">' + esc(S.acct.acct.reason || 'This account cannot trade right now.') + '</p>' : '')
       + '<div class="err" id="tk-err" role="alert">' + esc(t.err) + '</div>'
-      + (signed ? '<button type="button" class="sub-btn ' + (buy ? 'b' : 's') + '" id="tk-go"' + (t.busy || (off && !roOnly) ? ' disabled' : '') + '>' + (off && !roOnly ? 'Trading Unavailable' : t.busy ? 'Placing Order…' : (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.sym)) + '</button>'
+      + (signed ? '<button type="button" class="sub-btn ' + (buy ? 'b' : 's') + '" id="tk-go"' + (t.busy || dis ? ' disabled' : '') + '>' + (hal ? 'Trading Halted' : off && !roOnly ? 'Trading Unavailable' : t.busy ? 'Placing Order…' : (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.sym)) + '</button>'
         : '<div class="signed-out"><p>Watch any market now. Sign in to trade it with a free $50,000 Practice account.</p><a class="btn pri" style="height:48px" href="' + esc(S.links.login || '/login') + '">Sign In to Trade</a><a class="btn" href="' + esc(S.links.checkout || '/') + '">Get an Account</a></div>')
       + '<div class="summ"><div class="trow"><span>Order Value</span><b class="num" id="s-val">—</b></div><div class="trow"><span>Margin Required</span><b class="num" id="s-mrg">—</b></div><div class="trow"><span>Max Size</span><b class="num" id="s-max">—</b></div><div class="trow"><span>Est. Slippage</span><b class="num" id="s-slip">—</b></div><div class="trow"><span>Est. Fee</span><b class="num" id="s-fee">—</b></div></div>'
       + acard()
@@ -306,6 +318,7 @@
     return '<div class="acard"><h3><span>' + esc(acctLabel()) + '</span>' + statBadge(st) + '</h3>'
       + '<div class="trow"><span>Balance</span><b class="num">' + fusd(a.sum.balance) + '</b></div><div class="trow"><span>Account Value</span><b class="num" id="ac-eq">' + fusd(L.eq) + '</b></div><div class="trow"><span>Margin Used</span><b class="num">' + fusd(a.sum.used) + '</b></div><div class="trow"><span>Free Margin</span><b class="num" id="ac-free">' + fusd(L.free) + '</b></div>'
       + rulesHtml()
+      + (waitList() ? '<p class="note" role="status">Rule checks wait while ' + esc(waitList()) + (waitList().indexOf(',') >= 0 ? ' are' : ' is') + ' halted. You can only reduce positions.</p>' : '')
       + (a.acct.canTrade === false && a.acct.reason ? '<p class="note" role="status">' + esc(a.acct.reason) + '</p>' : '')
       + (liq && prac ? '<p class="err" style="margin:0">This account was liquidated. Reset it to start again with ' + fusd(a.acct.start) + '.</p>' : '') + (prac ? '<button type="button" class="btn sm' + (liq ? ' pri' : '') + '" data-reset="1">Reset Practice Account</button>' : '') + '</div>';
   }
@@ -396,7 +409,7 @@
     if (!ML.rows.length) { inn.innerHTML = '<div class="empty">' + (S.cat === 'fav' && !ML.q ? 'No favourites yet. Press the star next to a market to add it here.' : 'No markets match.') + '</div>'; inp.removeAttribute('aria-activedescendant'); return; }
     var top = vp.scrollTop, h = vp.clientHeight || 600; var a = Math.max(0, Math.floor(top / RH) - 4), b = Math.min(ML.rows.length, Math.ceil((top + h) / RH) + 4); var out = '';
     for (var i = a; i < b; i++) { var m = ML.rows[i]; var c = chg(m.id); var f = S.fav.indexOf(m.id) >= 0;
-      out += '<div class="mrow' + (i === ML.act ? ' act' : '') + (m.id === S.m ? ' cur' : '') + '" role="option" id="mo-' + i + '" aria-selected="' + (i === ML.act) + '" aria-label="' + esc(m.label + ', ' + m.name) + '" data-pick="' + esc(m.id) + '" style="top:' + (i * RH) + 'px"><button type="button" class="star" data-fav="' + esc(m.id) + '" aria-pressed="' + f + '" aria-label="Favourite ' + esc(m.label) + '" tabindex="-1">' + (f ? ICON.starOn : ICON.starOff) + '</button><span class="nm"><b>' + esc(m.label) + '</b><span>' + esc(m.name) + ' · ' + m.maxLev + '×</span></span><span class="num">' + fpx(S.mids[m.id], m.id) + '</span><span class="num ' + cls(c) + '">' + fpct(c, true) + '</span><span class="num mu">' + fbig(m.vol) + '</span></div>'; }
+      out += '<div class="mrow' + (i === ML.act ? ' act' : '') + (m.id === S.m ? ' cur' : '') + '" role="option" id="mo-' + i + '" aria-selected="' + (i === ML.act) + '" aria-label="' + esc(m.label + ', ' + m.name) + '" data-pick="' + esc(m.id) + '" style="top:' + (i * RH) + 'px"><button type="button" class="star" data-fav="' + esc(m.id) + '" aria-pressed="' + f + '" aria-label="Favourite ' + esc(m.label) + '" tabindex="-1">' + (f ? ICON.starOn : ICON.starOff) + '</button><span class="nm"><b>' + esc(m.label) + stBadge(mst(m.id)) + '</b><span>' + esc(m.name) + ' · ' + m.maxLev + '×</span></span><span class="num">' + fpx(S.mids[m.id], m.id) + '</span><span class="num ' + cls(c) + '">' + fpct(c, true) + '</span><span class="num mu">' + fbig(m.vol) + '</span></div>'; }
     inn.innerHTML = out; if (ML.rows[ML.act]) inp.setAttribute('aria-activedescendant', 'mo-' + ML.act);
   }
   function openList(cat, focus) {
@@ -433,13 +446,13 @@
     var es = ES = new EventSource('/api/trade/stream?m=' + encodeURIComponent(S.m) + '&iv=' + S.iv + (S.acctId ? '&acct=' + S.acctId : ''));
     var on = function (n, f) { es.addEventListener(n, function (e) { if (es !== ES) return; lastMsg = Date.now(); var d; try { d = JSON.parse(e.data); } catch (x) { return; } f(d); }); };
     on('hello', function (d) { S.live = true; S.feed = d.feed; dirty.q = 1; });
-    on('q', function (d) { S.q = d; S.halted = !!d.halted; S.haltWhy = d.haltWhy; if (d.mid) { S.mids[S.m] = d.mid; barFromMid(d.mid); } dirty.q = 1; });
+    on('q', function (d) { S.q = d; if (d.status) setSt(S.m, d.status); S.halted = !!d.halted; S.haltWhy = d.haltWhy; if (d.mid) { S.mids[S.m] = d.mid; barFromMid(d.mid); } dirty.q = 1; });
     on('book', function (d) { S.book = d; dirty.book = 1; });
     on('trades', function (d) { S.trades = S.trades.concat(d).slice(-80); dirty.trades = 1; });
     on('candle', function (d) { barFromCandle(d); });
     on('mids', function (d) { for (var k in d) S.mids[k] = d[k]; dirty.list = 1; });
-    on('status', function (d) { if (d.id === S.m) { S.halted = d.halted; S.haltWhy = d.why; dirty.q = 1; } });
-    on('acct', function (d) { if (S.acctId && d.acct && d.acct.id != null && +d.acct.id !== +S.acctId) return; S.acct = d; dirty.acct = 1; listSoon(); });
+    on('status', function (d) { if (d.id === S.m) { S.halted = d.halted; S.haltWhy = d.why; if (d.status) setSt(S.m, d.status); dirty.q = 1; refreshBoard(); } });
+    on('acct', function (d) { if (S.acctId && d.acct && d.acct.id != null && +d.acct.id !== +S.acctId) return; S.acct = d; applyBoard(d.markets); dirty.acct = 1; listSoon(); });
     on('signedout', function () { S.me = null; S.acct = null; dirty.acct = 1; renderTicket(); });
     es.onerror = function () { if (es === ES) { S.live = false; dirty.q = 1; } };
   }
@@ -513,16 +526,17 @@
       var b = r[0], mk = r[1]; S.me = b.me && b.me.canTrade ? b.me : null; S.links = b.links || {}; S.acct = b.account || null; S.feed = b.feed; S.accts = b.accounts || []; S.practiceId = b.practice || null; S.acctId = S.acct && S.acct.acct ? S.acct.acct.id : null;
       if (S.me) { saveChoice(); if (b.acctNotFound && String(LS.get('acct_who', '')) === String(S.me.tid)) toast('That account was not found, so Practice is open instead.', 'no'); }
       if (S.links.home) $('#logo').href = S.links.home;
-      S.markets = mk.markets; S.trending = mk.trending; mk.markets.forEach(function (m) { S.by[m.id] = m; if (m.mid != null) S.mids[m.id] = m.mid; });
+      S.haltAll = !!mk.haltAll; applyBoard(b.markets); applyRows(mk.markets); S.markets = mk.markets; S.trending = mk.trending; mk.markets.forEach(function (m) { S.by[m.id] = m; if (m.mid != null) S.mids[m.id] = m.mid; });
       var want = (location.pathname.match(/\/([A-Z0-9]+(?:-[A-Z0-9]+){1,2})\/?$/) || [])[1] || new URLSearchParams(location.search).get('m') || LS.get('m', '') || 'BTC-PERP';
       pick(want, true); renderAcctTop(); renderBottom(); dirty.acct = 1;
       if (b.me && !b.me.canTrade) toast('Your account cannot trade right now. Contact support.', 'no');
-      setInterval(function () { api('/api/trade/markets').then(function (j) { j.markets.forEach(function (m) { var o = S.by[m.id]; if (o) { o.prev = m.prev; o.vol = m.vol; o.halted = m.halted; } }); S.trending = j.trending; dirty.list = 1; }).catch(function () { /* next time */ }); }, 60000);
+      setInterval(function () { api('/api/trade/markets').then(function (j) { j.markets.forEach(function (m) { var o = S.by[m.id]; if (o) { o.prev = m.prev; o.vol = m.vol; o.halted = m.halted; } }); S.haltAll = !!j.haltAll; applyRows(j.markets); S.trending = j.trending; dirty.list = 1; }).catch(function () { /* next time */ }); }, 5000);
     }).catch(function () { $('#chart-msg').textContent = 'Markets could not load. Refresh the page to try again.'; toast('Markets could not load. Refresh the page to try again.', 'no'); });
     // the draw loop: at most 10 frames a second, nothing while the tab is hidden
     var n = 0;
     setInterval(function () {
       n++; if (D.visibilityState === 'hidden' || !S.m) return;
+      var sg = [S.haltAll, mst(S.m), S.halted, waitList(), S.acctId].join('|'); if (sg !== S.sig) { var first = !S.sig; S.sig = sg; dirty.q = dirty.acct = dirty.list = 1; var mb = $('#mbar'); if (mb) $$('button', mb).forEach(function (b) { b.disabled = !!S.me && mst(S.m) === 'halted'; }); if (!first) { listT = 0; listSoon(); } }
       if (dirty.q) { dirty.q = 0; renderTop(); ticketEst(); }
       if (dirty.book && S.obtab === 'book') { dirty.book = 0; renderOB(); }
       if (dirty.trades && S.obtab === 'trades') { dirty.trades = 0; renderOB(); }
