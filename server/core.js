@@ -230,7 +230,29 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // Instant accounts (owner, Dec 2) and never add-ons (the card is "off your next account"). Codes issued by staff keep applying to the
   // whole order; free-account rewards (free_eval) are priced on their own below. The one basis for a typed code, a card picked automatically at the
   // cart and the same card priced again at pay (payments.js repriceCart passes it as coupon), so the quote and the charge agree.
-  const pctBase = (c) => { const left = round2(sub - discount); return c.source === 'staff' ? left : Math.min(left, round2(R.C.filter((x) => x.type === 'base' && isEvalPlan(cat, x.plan)).reduce((t, x) => t + Number(x.rem || 0), 0))); };
+  // Lineup A+ (owner, Dec 2026): a card code may be for one plan (meta.plan) or for the add-on lines (meta.lines 'addon'), and has a
+  // dollar cap (meta.maxOff; a card code saved before caps: $10 per percent). A free add-on code (kind free_addon, meta.addon split90 |
+  // feeBack | both) takes what that add-on still costs on ONE evaluation of the cart, the one where it is worth the most.
+  const pctBase = (c) => { const left = round2(sub - discount); if (c.source === 'staff') return left; const m = c.meta || {};
+    const on = (x) => isEvalPlan(cat, x.plan) && (!m.plan || x.plan === m.plan) && (m.lines === 'addon' ? x.type === 'addon' && x.discountable !== false : x.type === 'base');
+    return Math.min(left, round2(R.C.filter(on).reduce((t, x) => t + Number(x.rem || 0), 0))); };
+  const capOf = (c) => { const m = c.meta || {}; return Number(m.maxOff) >= 1 ? Math.round(Number(m.maxOff)) : c.source === 'card' && c.kind === 'discount' ? Math.max(1, Math.round(Number(c.pct) * 10)) : 0; };
+  const FREE_ADDON = { split90: ['split90'], feeBack: ['feeBack'], both: ['split90', 'feeBack'] };
+  const addonWords = (k) => ({ split90: '90% Split', feeBack: 'Fee Back', both: '90% Split and Fee Back' })[k] || 'the add-on';
+  const planWords = (id) => { const p = planDef(cat, id); return (p && (p.short || p.name)) || id; };
+  // What a card or reward code takes off this cart, after codes and bundles: { d } or { d: 0, why } with the reason in the trader's words
+  const cardTake = (c) => { const left = round2(sub - discount); const m = c.meta || {}; const cap = capOf(c); let d = 0;
+    if (c.kind === 'free_addon') { const want = FREE_ADDON[m.addon]; if (!want) return { d: 0, why: 'This card can\'t be used at checkout.' };
+      let best = 0; norm.forEach((n, li) => { if (!isEvalPlan(cat, n.plan) || (m.plan && n.plan !== m.plan)) return; const ads = R.C.filter((x) => x.type === 'addon' && x.li === li && want.includes(x.aid)); if (ads.length !== want.length) return; const v = round2(ads.reduce((s, x) => s + Number(x.rem || 0) / n.qty, 0)); if (v > best) best = v; });
+      if (!(best > 0)) return { d: 0, why: `This card makes ${addonWords(m.addon)} free on one ${m.plan ? planWords(m.plan) + ' ' : ''}evaluation. Add ${addonWords(m.addon)} to ${m.plan ? 'a ' + planWords(m.plan) : 'an'} evaluation in your cart to use it.` };
+      d = Math.min(wholeTake(left, best, 0), left); }
+    else { const base = pctBase(c);
+      if (!(base > 0)) return { d: 0, why: m.lines === 'addon' ? `This card comes off add-ons (90% Split and Fee Back)${m.plan ? ' on ' + planWords(m.plan) + ' evaluations' : ''}. Add one to an evaluation in your cart to use it.` : m.plan ? `This card is for ${planWords(m.plan)} evaluations. Add one to your cart to use it.` : 'This reward is for evaluations. Add an evaluation to your cart to use it.' };
+      d = Math.min(wholeTake(left, base * Number(c.pct) / 100, 0), base); }
+    // the cap is whole dollars, so a capped line stays a whole-dollar price
+    const capped = cap > 0 && d > cap; if (capped) d = cap;
+    return { d: round2(d), capped, cap }; };
+  const cardLine = (c, t) => Object.assign({ label: c.label, amount: -t.d, kind: 'coupon' }, t.capped ? { note: `Up to $${t.cap.toLocaleString('en-US')} off` } : {});
   // reward code from the rewards store (credits)
   let autoCard = false;
   if (coupon) {
@@ -239,9 +261,8 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     if (c.expires_at ? new Date(c.expires_at) < new Date() : new Date(c.created_at) < new Date(Date.now() - 90 * 86400000)) bad(c.expires_at ? 'That code has expired.' : 'That reward code has expired (codes last 90 days).');
     const left = round2(sub - discount);
     // a % reward or card ("10% Off Any Evaluation"): see pctBase
-    if (c.kind === 'discount') { const evalLeft = pctBase(c);
-      if (!(evalLeft > 0)) bad('This reward is for evaluations. Add an evaluation to your cart to use it.');
-      const d = Math.min(wholeTake(round2(sub - discount), evalLeft * Number(c.pct) / 100, 0), evalLeft); discount += d; lines.push({ label: c.label, amount: -d, kind: 'coupon' }); }
+    if (c.kind === 'discount' || c.kind === 'free_addon') { const tk = cardTake(c); if (!(tk.d > 0)) bad(tk.why || 'This reward is for evaluations. Add an evaluation to your cart to use it.');
+      discount += tk.d; lines.push(cardLine(c, tk)); }
     else if (c.kind === 'free_eval') { // one free account of the reward's size, on whichever cart line has that size
       const size = Number(c.size) || Number((c.meta || {}).size) || 25000; const fp = (c.meta || {}).plan; const li = norm.findIndex((x) => x.size === size && isEvalPlan(cat, x.plan) && (!fp || x.plan === fp));
       // a code with meta.plan (giveaway prizes, dc_giveaway.js) is for that exact plan and size only; codes without one work on any evaluation plan of the size
@@ -252,11 +273,11 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     else bad('This reward can\'t be used at checkout.');
     applied = { ...(applied || {}), coupon: c.code };
   } else if (userId && !noCard && (await require('./packs').enabled())) {
-    // a discount card the trader saved for checkout comes off automatically, best one first
-    const cc = await db.one("SELECT * FROM coupons WHERE user_id=$1 AND used=false AND source='card' AND kind='discount' AND (expires_at IS NULL OR expires_at > now()) ORDER BY pct DESC, created_at LIMIT 1", [userId]);
-    // on the same basis as the card typed or priced again at pay (pctBase): a cart with nothing it can come off keeps the card for later
-    const base = cc ? pctBase(cc) : 0;
-    if (cc && base > 0) { const d = Math.min(wholeTake(round2(sub - discount), base * Number(cc.pct) / 100, 0), base); discount += d; lines.push({ label: cc.label, amount: -d, kind: 'coupon' }); applied = { ...(applied || {}), coupon: cc.code }; coupon = cc.code; autoCard = true; }
+    // a card the trader saved for checkout comes off automatically: the one that takes the most off THIS cart (on the same basis as
+    // a card typed or priced again at pay, cardTake), the one expiring first on a tie. A card that does not fit the cart is kept for later.
+    const list = await db.all("SELECT * FROM coupons WHERE user_id=$1 AND used=false AND source='card' AND kind IN ('discount','free_addon') AND NOT (meta ? 'revoked') AND (expires_at IS NULL OR expires_at > now()) ORDER BY expires_at NULLS LAST, created_at, code", [userId]);
+    let best = null; for (const cc of list) { const tk = cardTake(cc); if (tk.d > 0 && (!best || tk.d > best.tk.d)) best = { cc, tk }; }
+    if (best) { const cc = best.cc; discount += best.tk.d; lines.push(cardLine(cc, best.tk)); applied = { ...(applied || {}), coupon: cc.code }; coupon = cc.code; autoCard = true; }
   }
   const total = Math.max(0, round2(sub - discount));
   // firstOnly: a discount for a first order only is in this price (checked again when the order is paid, payments.js settle)
@@ -721,14 +742,16 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     // the max loss floor (sim.ingestTrade adds it back), so a hold never causes a breach; a denied payout returns it in full.
     // FundedSky Trade: the hold is an engine adjustment (key payout:<id>:hold; it moves the day's starting equity too, so it is not a
     // daily loss), and the payout keeps the balance right after it, the quote it was made on (with quote.day) and the Fee Back refund.
-    let fee = 0;
+    let fee = 0; const cards = (a.perks && a.perks.fastTrack && Number(qd.number) === 1) ? ['Fast Track First Payout'] : [];
     if (ta) {
       const h = await require('./trade/bridge').holdIn(c, ta, { id: po.id, code, gross }, userId);
       if (h.dup || h.breach) bad('This payout could not be held on the trading account. Nothing was requested; try again.', 409);
       fee = Number(qd.feeRefund) || 0;
+      // a pack card that eased this payout's rules is named on it, for the payout reviewers (Risk › Payouts shows "Card: ...")
+      if (cards.length && qd.quote && typeof qd.quote === 'object') qd.quote = Object.assign({}, qd.quote, { cards });
       await c.q('UPDATE payouts SET balance_after=$2, quote=$3, fee_refund=$4 WHERE id=$1', [po.id, h.balance, JSON.stringify(qd.quote || null), fee]);
     } else await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, gross]);
-    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined }]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, cards: cards.length ? cards : undefined }]);
     M('payreq', userId, { amount: money(net), account: a.id, time: etTime(), fee_refund: fee || '', url: require('./auth').BASE() + '/app#payouts' });
     await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. Reviewed in 1 to 2 business days.`, 'payouts');
     { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:hourglass: Payout ${code} requested: ${money(net)} from ${a.id} (${m.rail})`, { payout: code, status: 'requested', account: a.id, number: qd.number, gross: Number(gross), split: qd.split, amount: Number(net), currency: 'USD', rail: m.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
@@ -811,7 +834,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       // FundedSky Trade (perps) accounts never go into review here: the engine keeps trading them, so a review phase written on
       // accounts alone would not stop anything (perps plans have no reviewAfter; this keeps an old or edited rule set from doing it)
       const phase = !shut && !ta && r.reviewAfter && count >= r.reviewAfter ? 'review' : a.phase;
-      await c.q(`UPDATE accounts SET payout_count=$2, paid_total=paid_total+$3, floor=${r.ddType === 'static' ? 'floor' : 'LEAST(floor, start_bal)'}, cycle_profit_start=balance, cycle_win_days=0, cycle_best=0, cycle_scalp=0, last_payout_at=now(), phase=$4, perks = perks - 'payCons' - 'splitOnce' WHERE id=$1`, [a.id, count, p.amount, phase]);
+      await c.q(`UPDATE accounts SET payout_count=$2, paid_total=paid_total+$3, floor=${r.ddType === 'static' ? 'floor' : 'LEAST(floor, start_bal)'}, cycle_profit_start=balance, cycle_win_days=0, cycle_best=0, cycle_scalp=0, last_payout_at=now(), phase=$4, perks = perks - 'payCons' - 'splitOnce' - 'fastTrack' WHERE id=$1`, [a.id, count, p.amount, phase]);
       if (!shut) await points(c, p.user_id, 250, 'Payout ' + p.code);
       M('paysent', p.user_id, { amount: money(p.amount), method: p.method, ref: p.provider_ref || tx || p.code, url, fee_refund: Number(p.fee_refund) || '' });
       await notify(c, p.user_id, `Payout ${p.code} sent`, `${money(p.amount)} sent to ${p.method}.`, 'payouts');

@@ -219,6 +219,8 @@ T2('staff close, reinstate, pause and resume on a perps account go through the e
 });
 T2('packs balance card on a perps funded account: through the engine once (card key), the card is used in the same transaction', async () => {
   const A = await buy({ acct: { kind: 'funded' } }); const u = await db.one('SELECT * FROM users WHERE id=$1', [A.uid]); assert.equal(A.ta.kind, 'funded');
+  // payout cards work on funded accounts from a paid order only (pack lineup A+, owner Dec 2026)
+  await order(A.uid, [A.id]);
   const uc = await db.one("INSERT INTO user_cards(user_id,card,rarity,data,status,revealed_at) VALUES($1,'mcash','Mythic',$2,'ready',now()) RETURNING id", [A.uid, JSON.stringify({ id: 'mcash', name: '$500 Balance Card', on: 'funded', fx: { t: 'balance', amt: 500 } })]);
   const out = await require('../../server/packs').useCard(u, uc.id, { account: A.id }); assert.equal(out.ok, true);
   const t = await taOf(A.id); assert.equal(+t.balance, 50500); assert.equal(+(await fsRow(A.id)).balance, 50500); assert.equal((await db.one('SELECT status FROM user_cards WHERE id=$1', [uc.id])).status, 'used');

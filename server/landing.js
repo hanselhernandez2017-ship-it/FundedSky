@@ -46,7 +46,8 @@ async function packsData() {
   const P = require('./packs');
   if (!(await P.enabled())) return null;
   const cfg = await P.config();
-  const cards = cfg.cards.filter((c) => c.active !== false).map(({ id, r, kind, big, name, desc, uses }) => ({ id, r, kind, big, name, desc, uses }));
+  const nb = P.numbering(cfg);
+  const cards = cfg.cards.filter((c) => c.active !== false).map(({ id, r, kind, big, name, desc, uses, fx }) => Object.assign({ id, r, kind, big, name, desc, uses, t: (fx || {}).t }, nb.by[id] ? { no: nb.by[id], of: nb.of } : {}));
   const packs = cfg.packs.filter((p) => p.on !== false).map((p) => ({ id: p.id, name: p.name, short: p.short, price: p.price, tag: p.tag, odds: p.odds.map(Number), g: p.g }));
   packs.forEach((p) => { p.draws = demoDraws(p, cards, P.RN); });
   return { RN: P.RN, packs: packs.filter((p) => p.draws.length), cards };

@@ -928,6 +928,8 @@ db.job(() => migrate()).then(() => db.job(async () => {
     // competitions and rewards on the Classic plan (owner, Dec 21 2026): the C-08 $150K prize becomes $200K Classic funded, the free
     // evaluation reward names Classic, and live competitions listed in COMPS_MOVE_TO_PERPS move their futures-era accounts (server/compsperps.js)
     try { const r = await require('./compsperps').run(); for (const [k, v] of Object.entries(r)) if (v) console.log(`[comps] ${k}: ${v.result}${v.why ? ' (' + v.why + ')' : ''}`); } catch (e) { console.error('comps perps fixes', e.message); }
+    // pack lineup A+ (owner, Dec 2026): the new checkout cards, Fast Track and the dollar caps on every % card; staff edits kept and listed
+    try { const r = await require('./packs').migrateAplus(); if (r) console.log('Packs updated to lineup A+: ' + r.result); } catch (e) { console.error('packs A+ update', e.message); }
     try { const r = await require('./contentperps').legalOnce(); if (r && r.length) console.log('Legal documents: new versions recorded (' + r.map((x) => x.doc).join(', ') + ')'); } catch (e) { console.error('perps legal versions', e.message); }
   }
   // accounts sold without saved fees get them from their sale record (order line or evaluation); the rest are listed, never guessed

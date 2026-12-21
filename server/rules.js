@@ -26,6 +26,13 @@ function perked(R, a) {
     if (P.payCons) { R.consOff = true; R.consistency = 100; }
     if (P.splitTo) R.split = Math.max(R.split || 0, P.splitTo); else if (P.splitAdd) R.split = Math.min(100, (R.split || 0) + P.splitAdd);
     if (P.splitOnce) R.split = Math.max(R.split || 0, Number(P.splitOnce)); // a split-boost reward: this split on the next payout only
+    // Fast Track First Payout (pack card, perps only): before the first payout, fewer profitable days and a looser best-day limit.
+    // A Risk override on consistency still wins (overridden runs after this); core.reviewPayout clears it when the first payout is paid.
+    const ft = P.fastTrack;
+    if (ft && typeof ft === 'object' && R.mode === 'perps' && !(Number(a.payout_count) > 0)) {
+      const d = Math.floor(Number(ft.days)); if (R.firstDays != null && d >= 1 && d < R.firstDays) { R.firstDays = d; R.winDays = d; }
+      const b = Number(ft.bestDay); if (!R.consOff && b > R.consistency && b < 100) R.consistency = b;
+    }
   }
   if (P.newsUntil && Date.parse(P.newsUntil) > Date.now()) R.news = null;
   if (P.idleDays && R.inactivity) R.inactivity += P.idleDays;
