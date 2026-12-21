@@ -33,15 +33,20 @@ function body(cat) {
   out.push('<h2>Leverage and Market Limits</h2><p>The most leverage you can use depends on the market. Prices come from Hyperliquid market data, and every account is simulated on FundedSky Trade.</p>'
     + table(['Market', 'Maximum Leverage'], [['BTC and ETH', L('btc_eth')], ['Top 10 Crypto Markets', L('top10')], ['Other Crypto', L('crypto')], ['Stocks and Indices', L('equity')], ['Metals and Energy', L('metals_energy')], ['Forex', L('fx')]])
     + `<p>Your positions in a market are also capped at ${pct(ev.oiPct)} of that market's open interest.</p>`);
-  const sp = fu.split || 80;
+  // the split, the 90% Split add-on's split and the between-payouts rule as the engine reads them (rules.js perpsSet: split90 from the
+  // funded set, else 90, never below the plain split; newDay unless false); bestDayPct stored as a fraction (a percent is accepted)
+  const PP = require('./rules').PERPS_PAY; const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  const sp = num(fu.split) || PP.split; const s9 = Math.max(sp, num(fu.split90) || PP.split90);
+  const s9name = ((cat.addons || {}).split90 || {}).name || '90% Split';
+  const bd = fu.bestDayPct == null ? PP.bestDayPct / 100 : Number(fu.bestDayPct) > 1 ? Number(fu.bestDayPct) / 100 : Number(fu.bestDayPct);
   out.push('<h2>Funded Account</h2><p>The funded account has the same loss rules as the evaluation. Payouts follow these rules.</p>'
     + table(['Payout Rule', 'Value'], [
-      ['Profit Split', `${sp}% (90% with the 90% Split add-on)`],
+      ['Profit Split', `${sp}% (${s9}% with the ${s9name} add-on)`],
       ['First Payout', `${fu.firstDays || 3} profitable days of at least ${fu.profDayPct == null ? 0.5 : fu.profDayPct}% of the starting balance each`],
-      ['Between Payouts', 'One new profitable day'],
+      ['Between Payouts', fu.newDay === false ? 'No new profitable day needed' : 'One new profitable day'],
       [`Payout Cap, Payouts 1 to ${fu.capFirstN || 3}`, `${pct(fu.capPctFirst)} of the starting balance`],
       ['Payout Cap After That', `${pct(fu.capPctLater)} of the starting balance`],
-      ['Best Day Limit', `At most ${Math.round((fu.bestDayPct == null ? 0.4 : fu.bestDayPct) * 100)}% of the profit in the payout window`],
+      ['Best Day Limit', `At most ${Math.round(bd * 100)}% of the profit in the payout window`],
       ['Minimum Payout', usd(fu.payoutMin || 50)],
       ['Payout Methods', 'Rise or USDC'],
       ['Fee Back Add-On', 'Your evaluation fee returned with your first payout']])

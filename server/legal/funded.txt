@@ -3,7 +3,7 @@ title: Funded Trader Agreement
 lead: This agreement applies to every funded account you hold with {company}, whether you got it by passing an evaluation or receiving it as a reward. You sign it in your dashboard before your first funded account opens. It is in addition to our Terms of Service.
 
 ## What a funded account is
-A funded account is a **simulated** trading account. You trade on FundedSky Trade, our own simulated platform, with prices from Hyperliquid market data. Your trades are not sent to Hyperliquid or any other exchange and no real money is traded. When your funded account meets the payout rules, we pay you a **performance reward** calculated from its simulated results, under this agreement.
+A funded account is a **simulated** trading account. Funded accounts on FundedSky Trade, our own simulated platform, use prices from Hyperliquid market data. A funded account opened before FundedSky Trade stays on the platform shown in your account. Your trades are not sent to Hyperliquid or any other exchange and no real money is traded. When your funded account meets the payout rules, we pay you a **performance reward** calculated from its simulated results, under this agreement.
 - A payout is a contractual reward for your performance in our program. It is not a share of real trading profits, not wages and not a return on any investment
 - The balance of a funded account is a simulated figure, not money we hold for you, and you cannot withdraw it except through payouts under the rules
 - You do not owe us anything if a funded account loses. Losses end or reduce the account under the rules, nothing more
@@ -12,7 +12,7 @@ A funded account is a **simulated** trading account. You trade on FundedSky Trad
 You take part as an independent individual. Nothing in this agreement makes you our employee, agent, partner or joint venturer, and you are not entitled to wages, benefits or reimbursement of expenses. You decide when, how and whether to trade, within the rules. You are responsible for your own equipment, internet access, any costs of your own device and connection, and taxes.
 
 ## The rules of your funded account
-Each funded account has the rules of its plan and size at the time it was bought, shown in your dashboard and on the [Trading Rules](/rules) page. They include:
+Each funded account has the rules of its plan and size at the time it was bought, as shown in your account's rules in your dashboard. For funded accounts on FundedSky Trade, these are the rules on the [Trading Rules](/rules) page, and they include:
 - **Maximum loss:** a static maximum loss, measured from your starting balance. It does not trail your profit. If your equity falls to the maximum loss level, the account closes
 - **Daily loss limit:** measured from the day's start equity, which is the higher of your balance and your equity at 00:00 UTC. If your equity falls to that day's line, the account closes. The day is a UTC day
 - **Leverage and markets:** the most leverage you can use depends on the market: 10x on BTC and ETH, 5x on the other top 10 crypto markets, 3x on other crypto, 4x on stocks and indices and 8x on metals and energy. Forex is not available. Positions are also limited to a share of each market's open interest, shown in your rules
@@ -20,8 +20,10 @@ Each funded account has the rules of its plan and size at the time it was bought
 - **No time limit:** there is no time limit and no minimum number of trading days. Weekends are trading days, and positions may be held over them
 - **Prohibited conduct:** everything listed in the Terms of Service, including account sharing, copy trading between different people, hedging and exploiting the simulated environment
 
+A funded account opened before FundedSky Trade keeps the trading and payout rules it was sold with, as shown in your account's rules. The FundedSky Trade rules in this agreement do not replace them.
+
 ## Payout rules
-You can request a payout from a funded account when it meets all of the payout rules for its plan and size, shown in your dashboard:
+You can request a payout from a funded account when it meets all of the payout rules for its plan and size, as shown in your account's rules. For funded accounts on FundedSky Trade, they are:
 - **Profitable days:** your first payout needs 3 profitable days, each ending with a gain of at least 0.5% of your starting balance. After a payout, you need one new profitable day before the next request
 - **Best day limit:** your best day can be no more than 40% of the profit in the payout window. The window starts when the account is funded, or after your last paid payout that left no profit carried forward, and profit already paid inside the window counts toward it
 - **Minimum and caps:** each payout must be at least $50 of your share, and no more than the cap for that payout: 5% of your starting balance for payouts 1 to 3, and 8% after that

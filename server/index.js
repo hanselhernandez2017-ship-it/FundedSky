@@ -939,9 +939,11 @@ db.job(() => migrate()).then(() => db.job(async () => {
     if (SHUTDOWN.on) { console.error('Second ' + sig + ': exiting now'); process.exit(1); }
     SHUTDOWN.on = true; console.log(sig + ': shutting down'); const until = Date.now() + ms;
     const closed = new Promise((ok) => server.close(ok)); server.closeIdleConnections();
+    // the trade bridge's outbox and nightly timers stop before the pools close (a promise it returns, such as a run in progress, is waited for)
+    const br = Promise.resolve().then(() => require('./trade/bridge').stop()).catch((e) => console.error('[bridge] stop', e.message)); require('./migrate').stopQty();
     require('./trade/api').stop(); sim.stop(); require('./riskscan').stop(); require('./helpcenter').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
     const left = () => new Promise((ok) => setTimeout(ok, Math.max(0, until - Date.now())));
-    await Promise.race([Promise.all([closed, auto, mk, wa]), left()]);
+    await Promise.race([Promise.all([closed, auto, mk, wa, br]), left()]);
     server.closeAllConnections();
     await db.end().catch((e) => console.error('db close', e.message));
     console.log('Shutdown complete'); process.exit(code);

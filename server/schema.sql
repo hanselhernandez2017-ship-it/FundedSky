@@ -775,12 +775,6 @@ ALTER TABLE days ADD COLUMN IF NOT EXISTS end_equity NUMERIC(14,2);
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS balance_after NUMERIC(14,2);
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS quote JSONB;
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS fee_refund NUMERIC(12,2) NOT NULL DEFAULT 0;
--- Perps sizes are fractional (0.015 BTC): qty becomes NUMERIC. Runs once per table, only while the column is still an integer
--- (a type change rewrites the table, so it must never repeat on later boots). Futures values are kept exactly.
-DO $$ DECLARE t TEXT; BEGIN
-  FOREACH t IN ARRAY ARRAY['trades', 'trades_reset', 'trades_void'] LOOP
-    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = t AND column_name = 'qty' AND data_type IN ('integer', 'bigint', 'smallint')) THEN
-      EXECUTE format('ALTER TABLE %I ALTER COLUMN qty TYPE NUMERIC', t);
-    END IF;
-  END LOOP;
-END $$;
+-- Perps sizes are fractional (0.015 BTC): the CREATE TABLEs above make qty NUMERIC on a fresh install. An older database still
+-- holding INTEGER qty on trades, trades_reset and trades_void is changed by server/migrate.js qtyNumeric(), outside this file's single
+-- transaction, with a lock timeout (the change rewrites the table).

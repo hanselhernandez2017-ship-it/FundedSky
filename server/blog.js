@@ -155,26 +155,50 @@ const pid = (id) => { const n = parseInt(id, 10); if (!/^\d{1,9}$/.test(String(i
 
 // ---------- futures to perps swap ----------
 // Seed articles carry era: futures (written before the perps conversion) or era: perps (new, shipped as drafts). Nothing is deleted.
-// swapToPerps() takes the published futures articles down to drafts and publishes the perps drafts, once, and records it in
+// swapToPerps(by) takes the published futures articles down to drafts and publishes the perps drafts, once, and records it in
 // kv 'blog.swap.perps'. It runs at boot only when the environment variable BLOG_SWAP_PERPS=1 (the owner's deploy-time choice);
 // otherwise staff do the same by hand in Back Office > Blog, or run it later: node -e "require('./server/blog').swapToPerps('manual')".
+// by is a label ('boot', 'manual') kept in the kv record and the audit meta; the audit actor and updated_by are NULL (system change),
+// or staffId when a staff member runs it. All or nothing: one transaction; every perps draft is checked as a publish first, and if any
+// fails nothing changes and the kv row is not written, so the next boot tries again. Once the kv row exists a rerun does nothing.
 // Pass dry = true to see what would change.
 const eraOf = (era) => mdFiles(SEED_DIR).map((f) => { try { const x = fromFile(fs.readFileSync(f, 'utf8')); return { slug: slugify(x.slug && String(x.slug).trim() ? x.slug : x.title), era: x.era }; } catch (e) { return null; } }).filter((x) => x && x.era === era).map((x) => x.slug);
-async function swapToPerps(actor, dry) {
+async function swapToPerps(by, dry, staffId) {
+  const label = typeof by === 'string' && by ? by.slice(0, 40) : 'manual';
+  const actor = Number.isInteger(staffId) && staffId > 0 ? staffId : null;
   const old = eraOf('futures'); const neu = eraOf('perps');
-  const rows = await db.all('SELECT id, slug, status FROM blog_posts WHERE slug = ANY($1)', [old.concat(neu)]);
-  const down = rows.filter((r) => old.includes(r.slug) && r.status === 'published'); const up = rows.filter((r) => neu.includes(r.slug) && r.status === 'draft');
-  if (dry) return { unpublish: down.map((r) => r.slug), publish: up.map((r) => r.slug) };
-  const failed = [];
-  for (const r of up) { try { await setStatus(r.id, 'published', actor); } catch (e) { failed.push(r.slug + ': ' + e.message); } }
-  if (!failed.length) for (const r of down) await setStatus(r.id, 'draft', actor);
-  await db.q("INSERT INTO kv(k,v) VALUES('blog.swap.perps',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify({ at: new Date().toISOString(), unpublished: failed.length ? [] : down.map((r) => r.slug), published: up.map((r) => r.slug), failed })]);
-  clear(); return { unpublish: failed.length ? [] : down.map((r) => r.slug), publish: up.map((r) => r.slug), failed };
+  const r = await db.tx(async (c) => {
+    // one swap at a time (two servers booting at once)
+    await c.q("SELECT pg_advisory_xact_lock(hashtext('blog.swap.perps'))");
+    const done = await c.one("SELECT v FROM kv WHERE k='blog.swap.perps'");
+    if (done && !dry) return { already: true, at: done.v && done.v.at, unpublish: [], publish: [], failed: [] };
+    const rows = await c.all(`SELECT ${COLS} FROM blog_posts WHERE slug = ANY($1) ORDER BY id FOR UPDATE`, [old.concat(neu)]);
+    const down = rows.filter((x) => old.includes(x.slug) && x.status === 'published'); const up = rows.filter((x) => neu.includes(x.slug) && x.status === 'draft');
+    const ids = await photoIds(c); const failed = [];
+    for (const x of up) { try { await checked(withStyle(Object.assign({}, x), ids), x.id, true, c); } catch (e) { failed.push(x.slug + ': ' + e.message); } }
+    const res = { unpublish: down.map((x) => x.slug), publish: up.map((x) => x.slug), failed };
+    if (dry || failed.length) return Object.assign(res, failed.length ? { unpublish: [], publish: [] } : {});
+    for (const x of up) {
+      await c.q("UPDATE blog_posts SET status='published', published_at=COALESCE(published_at, now()), updated_by=$2, updated_at=now() WHERE id=$1", [x.id, actor]);
+      await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actor, 'blog.publish', x.slug, { id: x.id, title: x.title, swap: 'perps', by: label }]);
+    }
+    for (const x of down) {
+      await c.q("UPDATE blog_posts SET status='draft', updated_by=$2, updated_at=now() WHERE id=$1", [x.id, actor]);
+      await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actor, 'blog.unpublish', x.slug, { id: x.id, title: x.title, swap: 'perps', by: label }]);
+    }
+    await c.q("INSERT INTO kv(k,v) VALUES('blog.swap.perps',$1)", [JSON.stringify({ at: new Date().toISOString(), by: label, actor, unpublished: res.unpublish, published: res.publish })]);
+    return res;
+  });
+  if (!dry && !r.already && !r.failed.length) clear();
+  return r;
 }
 async function maybeSwap() {
   if (process.env.BLOG_SWAP_PERPS !== '1') return null;
   if (await db.one("SELECT 1 FROM kv WHERE k='blog.swap.perps'")) return null;
-  const r = await swapToPerps('boot'); console.log('Blog: futures to perps swap', JSON.stringify(r)); return r;
+  const r = await swapToPerps('boot');
+  if (r.failed.length) console.error('Blog: futures to perps swap NOT done (nothing changed, will retry next boot):', JSON.stringify(r.failed));
+  else console.log('Blog: futures to perps swap', JSON.stringify(r));
+  return r;
 }
 // [CONFIRM: …] notes left in a draft for facts the owner has to check; a post with any of them cannot be published
 const confirms = (t) => (String(t || '').match(/\[CONFIRM/gi) || []).length;
@@ -435,4 +459,4 @@ function noscript(d) {
 }
 const DISCLAIMER = 'FundedSky accounts trade in a simulated environment with simulated funds. Trading perpetual futures carries a high risk of loss, and past or simulated results do not guarantee future results. This article is for education only and is not investment advice.';
 
-module.exports = { fromFile, mdFiles, seed, seedDrafts, swapToPerps, fixWinDay25k, coverPost, confirms, LAUNCH, SEED_DIR, DEF_CATS, PER, AUTHOR, DISCLAIMER, slugify, unsplash, sized, render, readMin, cats, saveCats, listAll, save, setStatus, remove, activity, published, indexData, postData, homeData, sitemap, noscript, card, clear };
+module.exports = { fromFile, mdFiles, seed, seedDrafts, swapToPerps, maybeSwap, fixWinDay25k, coverPost, confirms, LAUNCH, SEED_DIR, DEF_CATS, PER, AUTHOR, DISCLAIMER, slugify, unsplash, sized, render, readMin, cats, saveCats, listAll, save, setStatus, remove, activity, published, indexData, postData, homeData, sitemap, noscript, card, clear };

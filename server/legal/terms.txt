@@ -19,7 +19,7 @@ If a document written for a specific product or program (for example the Funded 
 
 ## What FundedSky is, and what it is not
 FundedSky sells access to **simulated** perpetual futures trading evaluations and **simulated** funded accounts on FundedSky Trade, plus the tools, education, data and support that come with them.
-- **Every account is simulated.** Evaluations and funded accounts trade on FundedSky Trade, our own simulated trading platform, which prices markets from Hyperliquid market data. No order you place is sent to Hyperliquid or any other exchange, and no real money is traded, at risk or held for you.
+- **Every account is simulated.** Evaluations and funded accounts sold now trade on FundedSky Trade, our own simulated trading platform, which prices markets from Hyperliquid market data. No order you place is sent to Hyperliquid or any other exchange, and no real money is traded, at risk or held for you.
 - **Your fees buy a service.** What you pay for an evaluation, an add-on or another item sold at checkout is a fee for access to our evaluation service and tools. It is not a deposit, not an investment and not money held in an account for you. Account balances are simulated figures, not money you own.
 - **Payouts are performance rewards.** When a funded account meets the payout rules, we pay you a reward calculated from that account's simulated results, as set out in the Funded Trader Agreement. A payout is not a share of real trading profits, not wages and not a return on an investment.
 - **We are not a broker or an adviser.** We do not accept customer funds for trading, do not execute trades for you, do not manage accounts for you and do not give investment, trading, tax or legal advice. Nothing on FundedSky is a recommendation to buy or sell anything.
@@ -65,11 +65,11 @@ The market data comes from a third-party provider that we do not run. It can be 
 Our own records of your account (orders, fills, balances, daily results and rule checks) are the official record for rules and payouts. If we find a clear error in those records, such as a mispriced fill caused by a bad data tick, we may correct it.
 
 ## Rules
-Every account follows the rules for its plan and size, which are shown at checkout, on the [Trading Rules](/rules) page and in your dashboard. They include the profit target, the static maximum loss, the daily loss limit (measured from the day's start equity at 00:00 UTC), the leverage and open interest limits for each market, and the payout rules for funded accounts.
+Every account follows the rules for its plan and size, which are shown at checkout, on the [Trading Rules](/rules) page and in your dashboard. For accounts on FundedSky Trade, they include the profit target, the static maximum loss, the daily loss limit (measured from the day's start equity at 00:00 UTC), the leverage and open interest limits for each market, and the payout rules for funded accounts.
 
 **Rules are fixed when you buy.** An account keeps the rules it was sold with. We may change rules, plans and prices for future purchases at any time. We change the rules of an existing account only if the law requires it, to fix a clear error, or to stop abuse, and we tell you when we do.
 
-**Breaches.** If an account goes below its maximum loss, it fails (an evaluation) or closes (a funded account). Hitting a daily loss limit pauses the account for the rest of that trading day. Other breaches are explained in the rules and may fail, close or pause the account, or make a payout ineligible.
+**Breaches.** If an account goes below its maximum loss, it fails (an evaluation) or closes (a funded account). On FundedSky Trade, reaching the daily loss limit does the same. An account bought before FundedSky Trade follows the daily loss rule shown in your account's rules. Other breaches are explained in the rules and may fail, close or pause the account, or make a payout ineligible.
 
 Rules are checked automatically by our systems, and our team reviews accounts and payouts. Rules apply to what actually happened on your account, including fills you did not expect.
 
