@@ -82,10 +82,73 @@ function replayOne(cat, acc, trades, ovr) {
   return a.phase;
 }
 
+// ---- Perps (FundedSky Trade) evaluations: target, daily loss from the day's start equity, static max loss. No minimum days and no
+// consistency rule on perps. Each evaluation is replayed on its recorded equity points: the cash balance after every fill
+// (trade_fills.balance_after) and each UTC day's closing equity (trade_days.end_equity), with that day's starting equity
+// (trade_days.start_equity) as the daily loss base.
+const PKEYS = ['target', 'dll', 'maxLoss'];
+const nowPerps = (r) => ({ target: Number(r.target) || 0, dll: r.dllOff ? 0 : Number(r.dll) || 0, maxLoss: Number(r.maxLoss) || 0 });
+// start: starting balance; days: [{ day, start, end }] by day; pts: { day: [equity, ...] } fills in order; r: { target, dll, maxLoss } in dollars
+function replayPerps(start, days, pts, r) {
+  const maxLine = start - r.maxLoss; const target = r.target > 0 ? start + r.target : null;
+  for (const d of days) {
+    const seq = (pts[d.day] || []).concat(d.end != null ? [d.end] : []);
+    for (const eq of seq) {
+      if (eq <= maxLine) return 'breached';
+      if (r.dll > 0 && d.start != null && eq <= d.start - r.dll) return 'breached';
+      if (target != null && eq >= target) return 'passed';
+    }
+  }
+  return 'active';
+}
+async function simulatePerps(cat, size, rep, body) {
+  const accts = await db.all(`SELECT a.id, a.plan, a.size, a.rs, a.perks, a.addons, a.ovr, a.order_id, a.phase, a.passed_at, a.start_bal, t.id AS ta, t.start_balance
+    FROM accounts a JOIN trade_accounts t ON t.fs_account=a.id WHERE a.kind='evaluation' AND a.comp IS NULL AND a.size=$1 AND a.created_at > now() - interval '90 days' ORDER BY a.id`, [size]);
+  const plansAt = [...new Set(accts.map((a) => a.plan))];
+  const now = nowPerps(R.rulesFor(cat, { plan: rep.id, size, kind: 'evaluation', payout_count: 0 }));
+  const want = body.rules && typeof body.rules === 'object' ? body.rules : null;
+  const prop = {}; PKEYS.forEach((k) => { const v = want && want[k] != null && want[k] !== '' ? Number(want[k]) : now[k]; if (!Number.isFinite(v) || v < 0) bad('Every rule must be a number, zero or more.'); prop[k] = v; });
+  if (!(prop.maxLoss > 0)) bad('Max Loss must be above zero.');
+  if (!(prop.target > 0)) bad('The profit target must be above zero.');
+  const tas = accts.map((a) => a.ta); const ids = accts.map((a) => a.id);
+  const [days, fills] = tas.length ? await Promise.all([
+    db.all('SELECT acct_id, day::text AS day, start_equity::float s, end_equity::float e FROM trade_days WHERE acct_id = ANY($1::bigint[]) ORDER BY acct_id, day', [tas]),
+    db.all("SELECT acct_id, ((created_at AT TIME ZONE 'UTC')::date)::text AS day, balance_after::float b FROM trade_fills WHERE acct_id = ANY($1::bigint[]) AND balance_after IS NOT NULL ORDER BY acct_id, id", [tas])]) : [[], []];
+  const D = {}; days.forEach((d) => { (D[d.acct_id] = D[d.acct_id] || []).push({ day: d.day, start: d.s, end: d.e }); });
+  const P = {}; fills.forEach((f) => { const m = P[f.acct_id] = P[f.acct_id] || {}; (m[f.day] = m[f.day] || []).push(f.b); });
+  // a day with fills but no trade_days row yet (today) still counts, from the day before's close
+  for (const [ta, m] of Object.entries(P)) { const L = D[ta] = D[ta] || []; for (const day of Object.keys(m)) if (!L.some((x) => x.day === day)) L.push({ day, start: null, end: null }); L.sort((x, y) => (x.day < y.day ? -1 : 1)); }
+  const chg = {}; PKEYS.forEach((k) => { if (prop[k] !== now[k]) chg[k] = prop[k]; });
+  const run = (withChg) => { const pass = new Set(); let breached = 0;
+    accts.forEach((a) => { const r = Object.assign(nowPerps(R.rulesFor(cat, Object.assign({}, a, { kind: 'evaluation', payout_count: 0 }))), withChg ? chg : {}); const start = Number(a.start_balance) || Number(a.start_bal) || size;
+      const ph = replayPerps(start, D[a.ta] || [], P[a.ta] || {}, r); if (ph === 'passed') pass.add(a.id); else if (ph === 'breached') breached++; });
+    return { pass, breached }; };
+  const cur = run(false); const nxt = run(true);
+  const m = await moneyOf(ids, accts, cur, nxt);
+  return Object.assign(m, { perps: true, size, evaluations: accts.length, tradesReplayed: fills.length, plans: plansAt, now, proposed: prop, changedKeys: Object.keys(chg),
+    notes: [
+      `Replays ${fills.length.toLocaleString('en-US')} real fills from ${accts.length.toLocaleString('en-US')} FundedSky Trade ${accts.length === 1 ? 'evaluation' : 'evaluations'} of this size opened in the last 90 days.`,
+      'Each account is checked on the balance after every fill and on each UTC day\'s closing equity: Max Loss is static, from the starting balance; the daily loss is counted from the day\'s starting equity (the higher of balance and equity at 00:00 UTC). There are no minimum days and no consistency rule on these evaluations.',
+      'Equity swings inside an open position are not recorded, so a breach that happened intraday on unrealized losses can be missed: breaches here are a floor. Leverage classes and the open-interest cap are checked live and are not part of the replay.',
+      'Revenue is the real total of paid orders that bought these evaluations, the same in both columns. Payouts are real payouts already paid from funded accounts that came from the evaluations that pass in each column, so the changed column is a floor for payouts, not a forecast.'
+    ] });
+}
+// Revenue and payouts of the replayed evaluations (the same in both rule sets), and both result columns
+async function moneyOf(ids, accts, cur, nxt) {
+  const orders = ids.length ? await db.one("SELECT COALESCE(sum(total),0)::float rev, count(*)::int n FROM (SELECT DISTINCT o.id, o.total FROM accounts a JOIN orders o ON o.id=a.order_id WHERE a.id = ANY($1::text[]) AND o.status='paid') x", [ids]) : { rev: 0, n: 0 };
+  const children = ids.length ? await db.all("SELECT f.parent_id, COALESCE(sum(p.amount),0)::float amt FROM accounts f JOIN payouts p ON p.account_id=f.id AND p.status='paid' WHERE f.parent_id = ANY($1::text[]) GROUP BY f.parent_id", [ids]) : [];
+  const paidBy = Object.fromEntries(children.map((c) => [c.parent_id, c.amt]));
+  const pays = (set) => round2([...set].reduce((s, id) => s + (paidBy[id] || 0), 0)); const n = accts.length; const rev = round2(orders.rev);
+  const col = (r) => { const c = { passRate: n ? round2(r.pass.size / n * 100) : 0, passed: r.pass.size, breaches: r.breached, payouts: pays(r.pass) }; c.ratio = rev ? round2(c.payouts / rev * 100) : null; return c; };
+  return { revenue: rev, orders: orders.n, current: col(cur), changed: col(nxt), recorded: { passed: accts.filter((a) => a.passed_at || a.phase === 'passed').length, breached: accts.filter((a) => a.phase === 'breached').length } };
+}
+
 async function simulate(body) {
   const size = Math.round(Number(body.size));
   if (!(size > 0)) bad('Pick an account size.');
   const cat = await core.catalog();
+  // a perps size (FundedSky Trade): its own replay and keys
+  { const rp = cat.plans.find((p) => p.active !== false && (p.sizes || []).some((z) => Number(z.size) === size) && R.isPerps(cat, { plan: p.id, size })); if (rp) return simulatePerps(cat, size, rp, body); }
   const accts = await db.all("SELECT id, plan, size, rs, perks, addons, ovr, order_id, phase, passed_at FROM accounts WHERE kind='evaluation' AND comp IS NULL AND size=$1 AND created_at > now() - interval '90 days' ORDER BY id", [size]);
   const plansAt = [...new Set(accts.map((a) => a.plan))];
   const rep = cat.plans.find((p) => plansAt.includes(p.id)) || cat.plans.find((p) => (p.sizes || []).some((z) => z.size === size)) || cat.plans[0];

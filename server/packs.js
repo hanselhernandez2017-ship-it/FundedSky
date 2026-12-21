@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const db = require('./db');
 const core = require('./core');
+const PW = require('./perpsw');
 const { bad, clean, round2 } = require('./util');
 
 const RN = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic'];
@@ -305,7 +306,13 @@ function eligible(on, a) {
 const couponCode = (pfx) => 'FS-' + pfx + '-' + crypto.randomBytes(3).toString('hex').toUpperCase();
 async function useCard(user, cardUid, body) {
   await need(); if (rowId(cardUid) == null) bad('Card not found', 404);
-  return db.tx(async (c) => {
+  // A balance card on a FundedSky Trade (perps) account: the balance changes through the engine, so the whole card use runs in the
+  // engine's transaction (trade_accounts locked first, then accounts), with the card marked used in that same transaction
+  const pre = await db.one('SELECT data FROM user_cards WHERE id=$1 AND user_id=$2', [rowId(cardUid), user.id]); const pd = (pre && pre.data) || {};
+  const tgt = clean(body && body.account, 40); let ta = null;
+  const viaEngine = !!pre && !['checkout', 'new'].includes(pd.on) && (pd.fx || {}).t === 'balance' && !!tgt && !!(await PW.tradeOf(tgt));
+  const run = viaEngine ? (fn) => PW.eng().withFs(tgt, (t, x) => { ta = x; return fn(t); }) : (fn) => db.tx(fn);
+  return run(async (c) => {
     const uc = await c.one('SELECT * FROM user_cards WHERE id=$1 AND user_id=$2 FOR UPDATE', [rowId(cardUid), user.id]);
     if (!uc) bad('Card not found', 404); if (uc.status === 'revoked') bad('This card was removed from your collection.'); if (uc.status !== 'ready') bad('This card has already been used.');
     if (!uc.revealed_at) bad('Flip this card over first. Its pack is waiting on the Packs page.');
@@ -343,8 +350,12 @@ async function useCard(user, cardUid, body) {
       else if (fx.t === 'payCons') { if (perks.payCons) bad('Your next payout already skips consistency.'); perks.payCons = true; }
       // a permanent +split card is pointless only if the split stays 100% after a first-payouts run too (Prime's first payout, Keep 100%)
       else if (fx.t === 'split') { if (fx.to) { if (perks.splitTo >= fx.to) bad('This account already has that split.'); perks.splitTo = num(fx.to, 100); } else { if ((now.split || 0) >= 100 && (RU.rulesFor(cat, Object.assign({}, a, { payout_count: Math.max(Number(a.payout_count) || 0, Number(now.splitFirstCount) || 0), perks: Object.assign({}, a.perks || {}, { splitOnce: undefined }) })).split || 0) >= 100) bad('This account already keeps 100% of profits.'); perks.splitAdd = (perks.splitAdd || 0) + num(fx.add, 5); } }
-      else if (fx.t === 'balance') { await c.q('UPDATE accounts SET balance=balance+$2 WHERE id=$1', [a.id, num(fx.amt)]); }
-      else if (fx.t === 'reset') { await core.resetAccount(c, a.id, user.id, 0); }
+      else if (fx.t === 'balance') {
+        // perps: once per card (key), and the day's starting equity moves with it, so the boost is not a day's trading gain
+        if (ta && ta.fs_account === a.id && ta.user_id === user.id) await PW.eng().adjust(c, ta, { amount: num(fx.amt), key: 'card:' + uc.id, reason: 'Card: ' + cd.name, actor: user.id, shiftDay: true });
+        else if (await PW.isPerps(a, cat, c)) bad('This account changed while the card was being used. Try again.', 409);
+        else await c.q('UPDATE accounts SET balance=balance+$2 WHERE id=$1', [a.id, num(fx.amt)]); }
+      else if (fx.t === 'reset') { await PW.refuseReset(a, cat, c); await core.resetAccount(c, a.id, user.id, 0); }
       else bad('This card cannot be used yet.');
       used.push({ card: cd.id, name: cd.name, at: new Date().toISOString() }); perks.cards = used;
       await c.q('UPDATE accounts SET perks=$2 WHERE id=$1', [a.id, JSON.stringify(perks)]);
@@ -488,15 +499,20 @@ async function refundPlan(o, opt = {}) {
 // account with an open payout) cannot be undone safely by itself, so it is listed for staff on the order (meta.refundFlags), which
 // shows as a Risk alert (riskscan.js 'review').
 async function reverseUsed(c, o, cards) {
-  const res = { closed: [], balance: 0, flags: [], accounts: [] }; const why = `Order ${o.code} refunded: opened with a card from its packs`;
+  const res = { closed: [], balance: 0, flags: [], accounts: [], later: [] }; const why = `Order ${o.code} refunded: opened with a card from its packs`;
+  // FundedSky Trade (perps) accounts change only through the engine, after this transaction commits (onRefund runs res.later)
   for (const x of cards) { if (x.status !== 'used' || takeable(x)) continue; const d = x.data || {}; const fx = d.fx || {}; const nm = d.name || x.card; const on = x.used_on || '';
     if (d.on === 'new' && /^FS-/.test(on)) {
       const ids = (await c.all("SELECT id FROM accounts WHERE user_id=$1 AND (id=$2 OR parent_id=$2)", [o.user_id, on])).map((r) => r.id); res.accounts.push(...ids);
       if (ids.length && (await c.one('SELECT 1 FROM payouts WHERE account_id = ANY($1) AND status = ANY($2) LIMIT 1', [ids, core.OPEN_PAY]))) { res.flags.push({ card: nm, on, what: 'Free account has an open payout: deny it and close the account by hand' }); continue; }
-      const shut = (await c.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$3 WHERE user_id=$1 AND id = ANY($2) AND phase IN ('active','passed','review') RETURNING id", [o.user_id, ids, why])).map((r) => r.id);
+      const tm = await PW.tradeMap(ids, c); const px = ids.filter((i) => tm.has(i) && !['closed'].includes(tm.get(i).status));
+      for (const i of px) res.later.push({ op: 'close', id: i, card: nm, key: `refund:${o.code}:${i}`, reason: why });
+      const shut = (await c.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$3 WHERE user_id=$1 AND id = ANY($2) AND NOT (id = ANY($4)) AND phase IN ('active','passed','review') RETURNING id", [o.user_id, ids, why, [...tm.keys()]])).map((r) => r.id).concat(px);
       res.closed.push(...shut); if (!shut.length) res.flags.push({ card: nm, on, what: 'Free account was already closed (check whether it paid out)' });
     } else if (fx.t === 'balance' && /^FS-/.test(on)) {
-      const amt = num(fx.amt); const a = await c.one('SELECT id, balance, floor, phase FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [on, o.user_id]);
+      const amt = num(fx.amt); const tb = await PW.tradeOf(on, c);
+      if (tb) { if (tb.user_id === o.user_id && ['active', 'paused'].includes(tb.status) && amt > 0) { res.later.push({ op: 'take', id: on, card: nm, amt, key: `refund:${o.code}:card:${x.id}`, reason: `Order ${o.code} refunded: balance boost from ${nm} taken back` }); res.balance += amt; res.accounts.push(on); } else res.flags.push({ card: nm, on, what: `Balance boost of $${fmt(amt)} could not be taken back (account closed or too near its loss limit)` }); continue; }
+      const a = await c.one('SELECT id, balance, floor, phase FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [on, o.user_id]);
       if (a && ['active', 'passed', 'review'].includes(a.phase) && amt > 0 && Number(a.balance) - amt > Number(a.floor)) { await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, amt]); res.balance += amt; res.accounts.push(a.id); }
       else res.flags.push({ card: nm, on, what: `Balance boost of $${fmt(amt)} could not be taken back (account closed or too near its floor)` });
     } else if (d.on === 'checkout') res.flags.push({ card: nm, on: on || 'checkout', what: 'Discount card already used on another order' });
@@ -507,8 +523,8 @@ async function reverseUsed(c, o, cards) {
 // Refunds: take back bought credits (and, when chosen, what they bought), remove unopened checkout packs and unused cards from them,
 // and give back a discount card the refunded order used
 async function onRefund(o, opt = {}) {
-  const plan = o.refundPlan || null; const full = Number(o.fullTotal || o.total);
-  return db.tx(async (c) => {
+  const plan = o.refundPlan || null; const full = Number(o.fullTotal || o.total); const later = [];
+  const res = await db.tx(async (c) => {
     const out = {}; const why = 'Order refunded'; const used = []; // cards already used, from packs this order paid for (reverseUsed)
     if (o.kind === 'credits') {
       const info = await refundInfo(Object.assign({}, o, { total: full }), c); const takeBack = plan ? plan.takeBack : !!opt.external;
@@ -542,7 +558,7 @@ async function onRefund(o, opt = {}) {
       if (g.credits) out.rewardCredits = await clawback(c, o.user_id, g.credits, `Refund ${o.code}: reward credits taken back`, o.code);
     }
     // what used cards gave is undone where it safely can be; the rest is listed for staff on the order
-    if (used.length) { const rv = await reverseUsed(c, o, used); out.freeClosed = rv.closed; out.balanceBack = rv.balance;
+    if (used.length) { const rv = await reverseUsed(c, o, used); out.freeClosed = rv.closed; out.balanceBack = rv.balance; later.push(...rv.later);
       out.reversed = [rv.closed.length ? `${plural(rv.closed.length, 'free account', 'free accounts')} from its packs closed (${rv.closed.join(', ')})` : '', rv.balance ? `$${fmt(rv.balance)} balance boost taken back` : ''].filter(Boolean).join(' · ');
       if (rv.flags.length) { out.flags = rv.flags.length; await c.q('UPDATE orders SET meta = meta || $2 WHERE id=$1', [o.id, JSON.stringify({ refundFlags: { at: new Date().toISOString(), chargeback: !!opt.chargeback, items: rv.flags, accounts: [...new Set(rv.accounts)] } })]); } }
     // the order used a discount card: the trader got nothing for it, so it is saved for the next checkout again
@@ -551,6 +567,34 @@ async function onRefund(o, opt = {}) {
       if (k) { out.cardBack = k.label; await c.q('INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,0,$3,$4)', [o.user_id, `Refund ${o.code}: ${String(k.label).replace(/^Card: /, '')} is saved for your next ${/reset/i.test(k.label) ? 'reset' : 'checkout'} again`, 'refund', o.code]); } }
     return out;
   });
+  if (later.length) await perpsLater(o, later, opt);
+  return res;
+}
+// After the refund's transaction: close the FundedSky Trade accounts opened with its cards and take back balance boosts, through the
+// engine (unique keys, so a repeat does nothing). What cannot be done (no live price, too near the max loss line) is added to the
+// order's refundFlags for staff, as reverseUsed does for anything else it cannot undo.
+async function perpsLater(o, later, opt = {}) {
+  const flags = [];
+  for (const j of later) {
+    try {
+      if (j.op === 'close') await PW.close(j.id, { key: j.key, reason: j.reason });
+      else if (j.op === 'take') {
+        const r = await PW.eng().withFs(j.id, async (t, ta) => {
+          const R = require('./rules'); const max = R.perpsLines(ta.rules || {}, null).max;
+          if (!['active', 'paused'].includes(ta.status) || (max != null && Number(ta.balance) - j.amt <= max)) return { skipped: true };
+          return PW.eng().adjust(t, ta, { amount: -j.amt, key: j.key, reason: j.reason, shiftDay: true });
+        });
+        if (r && r.skipped) flags.push({ card: j.card, on: j.id, what: `Balance boost of $${fmt(j.amt)} could not be taken back (account closed or too near its loss limit)` });
+      }
+    } catch (e) {
+      console.error('packs refund perps', o.code, j.id, e && e.message);
+      flags.push({ card: j.card, on: j.id, what: j.op === 'close' ? `FundedSky Trade account could not be closed (${String((e && e.message) || e).slice(0, 120)}): close it by hand` : `Balance boost of $${fmt(j.amt)} could not be taken back (${String((e && e.message) || e).slice(0, 120)})` });
+    }
+  }
+  if (flags.length) {
+    await db.q(`UPDATE orders SET meta = jsonb_set(meta, '{refundFlags}', COALESCE(meta->'refundFlags', jsonb_build_object('at', now()::text, 'chargeback', $3::boolean, 'accounts', '[]'::jsonb)) || jsonb_build_object('items', COALESCE(meta->'refundFlags'->'items', '[]'::jsonb) || $2::jsonb)) WHERE id=$1`, [o.id, JSON.stringify(flags), !!opt.chargeback]);
+    await core.audit(null, 'packs.refund_perps', o.code, { flags });
+  }
 }
 
 // ---------- reads ----------

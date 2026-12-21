@@ -258,7 +258,8 @@ async function riseSend(actorId, code, batchId) {
   const saved = p.dest ? I.dec(p.dest) : ''; const riseTo = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(saved) ? saved : p.email;
   const ru = await riseFindUser(cl, c.teamNanoid, riseTo);
   if (!ru) { await riseInvite({ id: p.user_id, email: p.email }, riseTo); bad('This trader has not joined your Rise team yet. We sent them a new invite.'); }
-  const r = await cl.payments.sendPayment({ from: c.teamNanoid, to: [{ to: ru.nanoid, amount_cents: Math.round(Number(p.amount) * 100), currency_symbol: 'USD' }], pay_now: true, idempotencyKey: 'fs-' + p.code });
+  // The trader gets their share plus any Fee Back refund (payouts.fee_refund, paid on top of the first payout, never from the account)
+  const r = await cl.payments.sendPayment({ from: c.teamNanoid, to: [{ to: ru.nanoid, amount_cents: Math.round((Number(p.amount) + (Number(p.fee_refund) || 0)) * 100), currency_symbol: 'USD' }], pay_now: true, idempotencyKey: 'fs-' + p.code });
   if (r.failed_payments && r.failed_payments.length) bad('Rise did not send it: ' + JSON.stringify(r.failed_payments[0]).slice(0, 200));
   const tx = r.data && (r.data.transaction || r.data.transaction_nanoid || r.data.nanoid);
   await db.q('UPDATE payouts SET provider_ref=$2 WHERE id=$1', [p.id, typeof tx === 'string' ? tx : JSON.stringify(tx || {}).slice(0, 200)]);

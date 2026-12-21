@@ -1,0 +1,51 @@
+[
+ {
+  "id": "m1",
+  "name": "Breach Explained: Drawdown Follows End-of-Day Balance",
+  "cat": "breach",
+  "uses": 0,
+  "body": "Hi {first_name}, thanks for reaching out. Your max loss floor follows your highest end-of-day balance. On {account}, the balance went below the floor at the time shown in your account history, so the account closed automatically. You can reset it from the account page."
+ },
+ {
+  "id": "m2",
+  "name": "Payout Timeline",
+  "cat": "payouts",
+  "uses": 0,
+  "body": "Hi {first_name}, payouts are reviewed within 1 to 2 business days. Once approved, Rise usually shows the money within a few hours. We'll email you at each step."
+ },
+ {
+  "id": "m3",
+  "name": "Refund Policy: No Trades Placed",
+  "cat": "billing",
+  "uses": 0,
+  "body": "Hi {first_name}, since no trades were placed on {account} and it's within 14 days, we can refund it. The account will be closed. I've started the refund now."
+ },
+ {
+  "id": "m4",
+  "name": "Identity Check: Name Mismatch",
+  "cat": "kyc",
+  "uses": 0,
+  "body": "Hi {first_name}, the identity check needs the name on your account to match your ID. Please update your name in Settings, then start the check again."
+ },
+ {
+  "id": "m5",
+  "name": "News Rule",
+  "cat": "rules",
+  "uses": 0,
+  "body": "Hi {first_name}, the economic calendar on your dashboard shows each high-impact release. Check your plan's rules for what is allowed around them."
+ },
+ {
+  "id": "m6",
+  "name": "Consistency Rule",
+  "cat": "rules",
+  "uses": 0,
+  "body": "Hi {first_name}, on funded accounts no single day can be more than the allowed share of total profit when you request a payout. Spreading profit across more days fixes it, and your dashboard shows your current share."
+ },
+ {
+  "id": "m7",
+  "name": "Promo Code Not Active Yet",
+  "cat": "billing",
+  "uses": 0,
+  "body": "Hi {first_name}, that code is not active yet. If you buy before it starts, reply with your order number and we'll help."
+ }
+]

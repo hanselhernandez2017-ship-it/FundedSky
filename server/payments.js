@@ -8,6 +8,7 @@ const { bad, clean, money2, usd, usdFor, longDate, round2, HttpError, bizDate } 
 const { BASE } = require('./auth');
 
 const I = require('./integrations');
+const PW = require('./perpsw');
 let MODE = { card: 'test', stripe: false, crypto: false, live: false };
 const stripeCache = {};
 // STRIPE_BASE / CONFIRMO_BASE: stand-ins for tests on a laptop only (never used in production, like SUMSUB_BASE)
@@ -41,9 +42,26 @@ async function insertOrder(user, kind, priced, meta, c) {
   return o;
 }
 
+// Per-trader caps (catalog traderCaps { eval, funded }): the most account size one trader may hold open at once, in dollars, on
+// open (active, passed, review) accounts that are not competition accounts. A catalog without traderCaps has no caps.
+// items: [{ plan, size, qty, kind? }] (kind 'funded' for an account that opens funded, such as a competition prize).
+// o.staff: the wording for staff granting an account. q: a transaction client.
+async function checkCaps(userId, items, cat, o = {}) {
+  cat = cat || await core.catalog(); const C = cat.traderCaps; if (!C || typeof C !== 'object') return;
+  const isF = (i) => i.kind === 'funded' || i.plan === 'instant' || (core.planDef(cat, i.plan) || {}).kind === 'funded';
+  const add = { eval: 0, funded: 0 }; for (const i of items || []) { const n = Number(i.size) * (Number(i.qty) || 1); if (n > 0) add[isF(i) ? 'funded' : 'eval'] += n; }
+  if (!add.eval && !add.funded) return;
+  const r = await (o.q || db).one("SELECT COALESCE(sum(size) FILTER (WHERE kind='funded'),0)::float f, COALESCE(sum(size) FILTER (WHERE kind<>'funded'),0)::float e FROM accounts WHERE user_id=$1 AND phase IN ('active','passed','review') AND comp IS NULL", [userId]);
+  const k = (v) => '$' + Number(v).toLocaleString('en-US');
+  for (const [w, have, lbl] of [['eval', r.e, 'evaluation'], ['funded', r.f, 'funded']]) {
+    const cap = Number(C[w]); if (!(cap > 0) || !add[w] || have + add[w] <= cap) continue;
+    if (o.staff) bad(`This trader's open ${lbl} accounts total ${k(have)}. With ${k(add[w])} more they would pass the ${k(cap)} per-trader cap, so nothing was created.`, 409);
+    bad(`Your open ${lbl} accounts can total up to ${k(cap)} in account size. You have ${k(have)} open, so ${k(add[w])} more would go over the cap.`, 409);
+  }
+}
 // Limits and Restrictions from the catalog (back office): per trader, per plan, monthly caps and blocked countries
 async function checkLimits(user, items) {
-  const cat = await core.catalog(); const L = (cat.x || {}).limits; if (!L) return;
+  const cat = await core.catalog(); await checkCaps(user.id, items, cat); const L = (cat.x || {}).limits; if (!L) return;
   const list = (v) => String(v || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
   const ctry = String(user.country || '').toLowerCase();
   if (ctry && list(L.blocked).includes(ctry)) bad(`FundedSky accounts are not available in ${user.country}.`, 403);
@@ -141,6 +159,8 @@ async function resetTarget(user, id) {
   if (a.kind !== 'evaluation' || !['active', 'breached'].includes(a.phase)) bad('This account cannot be reset.');
   if (a.comp) bad('Competition accounts cannot be reset.');
   if (a.sim && a.sim.staffClosed) bad('This account was closed by FundedSky and cannot be reset. Contact support with questions.');
+  // FundedSky Trade (perps) accounts have no resets
+  await PW.refuseReset(a);
   return a;
 }
 // Price a reset on the server: the fee the account was sold with, the Free Reset add-on, reset promotions, add-ons and a reward code.
@@ -565,10 +585,11 @@ async function freshen(user, o, strict) {
   if (o.kind === 'reset') {
     const a = await db.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2', [o.meta.account, user.id]);
     const again = a && o.meta.resetCount != null && Number(a.reset_count || 0) !== Number(o.meta.resetCount);
-    if (!a || a.kind !== 'evaluation' || !['active', 'breached'].includes(a.phase) || again) {
+    const perps = !!a && await PW.isPerps(a);
+    if (!a || a.kind !== 'evaluation' || !['active', 'breached'].includes(a.phase) || again || perps) {
       if (!strict) return o;
-      await cancelOrder(o, again ? 'Account already reset' : 'Account can no longer be reset');
-      gone(again ? `${o.meta.account} was already reset after this order was made, so the order was cancelled. You have not been charged.` : 'This account can no longer be reset, so the order was cancelled. You have not been charged.');
+      await cancelOrder(o, again ? 'Account already reset' : perps ? 'FundedSky Trade accounts cannot be reset' : 'Account can no longer be reset');
+      gone(again ? `${o.meta.account} was already reset after this order was made, so the order was cancelled. You have not been charged.` : perps ? PW.NO_RESET + ' The order was cancelled. You have not been charged.' : 'This account can no longer be reset, so the order was cancelled. You have not been charged.');
     }
     let r; let why = '';
     try { r = await priceReset(user, a, { addons: o.meta.addons, coupon: o.meta.coupon, noAuto: true }); }
@@ -893,6 +914,8 @@ async function disputeOpened(o, id) {
   const ds = ((await db.one("SELECT v FROM kv WHERE k='store.disputes.settings'")) || {}).v || {};
   if (ds.cbPause !== false) { const ids = (await db.all("UPDATE accounts SET sim = sim || jsonb_build_object('paused', true, 'pausedFor', $2::text) WHERE user_id=$1 AND phase IN ('active','passed','review') AND (sim->>'paused') IS NULL RETURNING id", [o.user_id, id])).map((x) => x.id);
     await db.q("UPDATE kv SET v = v || jsonb_build_object('paused', $2::jsonb) WHERE k=$1", ['dispute.' + id, JSON.stringify(ids)]);
+    // FundedSky Trade (perps) accounts are paused in the engine too (new exposure refused, closing allowed), once per dispute (key)
+    for (const aid of (await PW.tradeMap(ids)).keys()) { try { await PW.pause(aid, { reason: 'Payment dispute under review', key: 'dispute:' + id + ':' + aid }); } catch (e) { console.error('dispute pause', id, aid, e && e.message); I.alert('dispute', `:warning: Dispute ${id}: FundedSky Trade account ${aid} could not be paused (${(e && e.message) || e}). Pause it by hand.`, { dispute: id, account: aid }); } }
     if (ids.length) await core.notify(null, o.user_id, 'Your accounts are paused', `Your bank told us the payment for order ${o.code} was disputed. Trading and payouts on ${ids.join(', ')} are paused while it is reviewed. Contact support if this was a mistake.`, 'accounts'); }
   // Disputes > Settings > Build Evidence Packs Automatically: the pack is built and saved on the dispute now (server/disputes.js)
   await require('./disputes').onOpened(id);
@@ -970,9 +993,10 @@ async function disputeClosed(id, outcome, actorId, info = {}) {
     const v = { ...row.v };
     if (typeof info.edit === 'function') info.edit(v);
     Object.assign(v, { status: outcome, closed: new Date().toISOString(), closedVia: via }, info.processorStatus ? { processorStatus: info.processorStatus } : {});
-    const out = { v, o: null, settle: false, all: [], closed: [], took: 0, short: 0 };
+    const out = { v, o: null, settle: false, all: [], closed: [], took: 0, short: 0, unpaused: [], perpsClose: [] };
     // Paused accounts open again. The inactivity clock restarts now (reinstated_at), so the paused days never count.
-    for (const aid of v.paused || []) await c.q("UPDATE accounts SET sim = sim - 'paused' - 'pausedFor', reinstated_at = CASE WHEN sim ? 'paused' THEN now() ELSE reinstated_at END WHERE id=$1 AND sim->>'pausedFor'=$2", [aid, v.id || id]);
+    // (FundedSky Trade accounts are unpaused or closed in the engine after the commit, below.)
+    for (const aid of v.paused || []) if (await c.one("UPDATE accounts SET sim = sim - 'paused' - 'pausedFor', reinstated_at = CASE WHEN sim ? 'paused' THEN now() ELSE reinstated_at END WHERE id=$1 AND sim->>'pausedFor'=$2 RETURNING id", [aid, v.id || id])) out.unpaused.push(aid);
     const o = v.order ? await c.one('SELECT * FROM orders WHERE code=$1', [v.order]) : null; out.o = o;
     if (o) {
       await c.q("UPDATE orders SET meta = meta || jsonb_build_object('chargeback', $2::text) WHERE id=$1", [o.id, outcome]);
@@ -982,7 +1006,9 @@ async function disputeClosed(id, outcome, actorId, info = {}) {
       else if (outcome !== 'won') {
         // Close what the order bought and the funded accounts that came from it (their open payouts are denied after the commit)
         out.all = (await core.accountsForOrder(o, c)).map((x) => x.id);
-        out.closed = out.all.length ? (await c.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Chargeback' WHERE id = ANY($1) AND phase IN ('active','passed','review') RETURNING id", [out.all])).map((x) => x.id) : [];
+        // FundedSky Trade (perps) accounts close through the engine after the commit (never by a write here)
+        out.perpsClose = [...(await PW.tradeMap(out.all, c)).keys()];
+        out.closed = out.all.length ? (await c.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Chargeback' WHERE id = ANY($1) AND NOT (id = ANY($2)) AND phase IN ('active','passed','review') RETURNING id", [out.all, out.perpsClose])).map((x) => x.id) : [];
         // Take back exactly the credits the order earned (meta.earned, or the old 1 per $1 for orders from before), as refund() does
         const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total)));
         if (earned > 0 && o.status === 'paid') { const u0 = await c.one('SELECT points FROM users WHERE id=$1 FOR UPDATE', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) await core.points(c, o.user_id, -take, 'Chargeback ' + o.code, 'chargeback'); out.took = take; out.short = earned - take; }
@@ -996,6 +1022,10 @@ async function disputeClosed(id, outcome, actorId, info = {}) {
   // After the commit. Only the call that decided the dispute gets here, so each step below runs once.
   const { v, o } = res; let pk = {}; const errs = []; const denied = []; const notDenied = [];
   const step = async (name, fn) => { try { await fn(); } catch (e) { errs.push(name); console.error('dispute ' + (v.id || id) + ' ' + name, e); } };
+  // FundedSky Trade (perps): lost or accepted closes the order's accounts in the engine (once per dispute: the key); every other
+  // account the dispute paused is unpaused there
+  for (const aid of res.perpsClose) await step('close ' + aid, async () => { const r = await PW.close(aid, { reason: 'Chargeback', key: 'chargeback:' + (v.id || id) + ':' + aid, actor: actorId }); if (r && r.status === 'closed' && !r.already) res.closed.push(aid); });
+  for (const aid of (await PW.tradeMap(res.unpaused)).keys()) if (!res.perpsClose.includes(aid)) await step('unpause ' + aid, () => PW.unpause(aid, { reason: 'Payment dispute closed', key: 'dispute:' + (v.id || id) + ':' + aid + ':end', actor: actorId }));
   if (res.settle) {
     let pays = [];
     await step('payout lookup', async () => { pays = res.all.length ? await db.all('SELECT code FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [res.all, core.OPEN_PAY]) : []; });
@@ -1030,7 +1060,8 @@ async function refundPreview(code) {
   else if (!(Number(o.total) > 0)) out.blocked = 'This order was free, so there is nothing to refund';
   else if (cbk && cbk !== 'won') out.blocked = ['lost', 'accepted'].includes(cbk) ? `Order ${o.code} was charged back${dsp ? ' (' + dsp + ')' : ''}, so the bank already returned this money. It cannot be refunded as well.` : `Order ${o.code} has an open chargeback${dsp ? ' (' + dsp + ')' : ''}. Settle it in Disputes first: a refund now would pay the money back twice.`;
   if (!paid) return out;
-  const n = async (id) => (await db.one('SELECT count(*)::int n FROM trades WHERE account_id=$1', [id])).n;
+  // trades so far: futures trades, or FundedSky Trade fills for a perps account
+  const n = async (id) => (await db.one('SELECT ((SELECT count(*) FROM trades WHERE account_id=$1) + (SELECT count(*) FROM trade_fills f JOIN trade_accounts t ON t.id=f.acct_id WHERE t.fs_account=$1))::int n', [id])).n;
   if (o.kind === 'reset') {
     // A reset refund gives back the fee only. The account was bought with another order and stays open.
     const a = o.meta && o.meta.account ? await db.one('SELECT id, phase FROM accounts WHERE id=$1 AND user_id=$2', [o.meta.account, o.user_id]) : null;
@@ -1117,7 +1148,11 @@ async function refund(actorId, code, note, opt = {}) {
   // A reset order closes nothing: its account was bought with another order.
   const denied = [];
   for (const p of pv.payouts) { try { await core.reviewPayout(actorId, p.code, 'deny', `Not paid: order ${o.code} was refunded and ${p.account} is closed`); denied.push(p.code); } catch (e) { console.error('refund payout', p.code, e.message); } }
-  const closed = pv.accounts.length ? (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Order refunded' WHERE id = ANY($1) AND phase IN ('active','passed','review') RETURNING id", [pv.accounts.map((x) => x.id)])).map((x) => x.id) : [];
+  // FundedSky Trade (perps) accounts close through the engine (once per order: the key). The money already went back, so a close
+  // the engine refuses (no live price on a market it holds) is alerted to staff instead of failing the refund.
+  const ptm = await PW.tradeMap(pv.accounts.map((x) => x.id));
+  const closed = pv.accounts.length ? (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Order refunded' WHERE id = ANY($1) AND NOT (id = ANY($2)) AND phase IN ('active','passed','review') RETURNING id", [pv.accounts.map((x) => x.id), [...ptm.keys()]])).map((x) => x.id) : [];
+  for (const aid of ptm.keys()) { try { const r = await PW.close(aid, { reason: 'Order refunded', key: 'refund:' + o.code + ':' + aid, actor: actorId }); if (r && r.status === 'closed') closed.push(aid); } catch (e) { console.error('refund close', o.code, aid, e && e.message); await core.audit(actorId, 'order.refund_close_failed', o.code, { account: aid, error: String((e && e.message) || e).slice(0, 200) }).catch(() => {}); I.alert('refund', `:warning: Refund ${o.code}: FundedSky Trade account ${aid} could not be closed (${(e && e.message) || e}). Close it by hand.`, { order: o.code, account: aid }); } }
   // What the trader lost with the refund, in plain words: shown on their Billing row and receipt, and to staff in the order drawer
   const nn = (v, one, many) => `${Number(v).toLocaleString('en-US')} ${v === 1 ? one : many}`;
   const tookTxt = [closed.length ? `${closed.join(', ')} closed` : '', denied.length ? `${nn(denied.length, 'payout request', 'payout requests')} not paid (${denied.join(', ')})` : '', took ? `${nn(took, 'credit', 'credits')} taken back` : '', pk.packs ? `${nn(pk.packs, 'unopened pack', 'unopened packs')} removed` : '', pk.cards ? `${nn(pk.cards, 'unused card', 'unused cards')} removed` : '', pk.note || '', pk.reversed || '', pk.cardBack ? `${String(pk.cardBack).replace(/^Card: /, '')} card saved for your next ${/reset/i.test(pk.cardBack) ? 'reset' : 'checkout'} again` : ''].filter(Boolean).join(' · ');
@@ -1249,4 +1284,4 @@ ${actN.map((x) => `<p class="act"><b>${e(x.fee)}</b><span>${e(x.txt)}</span></p>
 </main></div></body></html>`;
 }
 
-module.exports = { disputeClosed, recheckConfirmo, afterPaid, afterFree, receiptMail, declineText, testAllowed, reviewOrder, checkLimits, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid, sweepUnfulfilled };
+module.exports = { disputeClosed, recheckConfirmo, afterPaid, afterFree, receiptMail, declineText, testAllowed, reviewOrder, checkLimits, checkCaps, maintGuard, enabled, mode, methods, refreshMode, confirmoHook, hookLog, recordDispute, disputeOpened, createOrder, createResetOrder, quoteReset, applyCode, createActivationOrder, payOrder, getOrder, webhook, refund, refundPreview, receipt, receiptHtml, markPaid, sweepUnfulfilled };
