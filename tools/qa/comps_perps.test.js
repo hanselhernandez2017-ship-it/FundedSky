@@ -102,7 +102,7 @@ T2('validate: sizes Classic sells only, a retired $150K is refused (account and 
   assert.equal(ok[0].size, '$200K Classic practice account'); assert.equal(ok[0].prizes[1].plan, 'classic'); assert.equal(ok[0].prize, '$200K Classic Funded Account + 1 more');
   await assert.rejects(CO.validate([comp({ size: '$150K practice account' })]), /no \$150K Classic account on FundedSky Trade/);
   await assert.rejects(CO.validate([comp({ prizes: [{ type: 'funded', size: 150000 }] })]), /prize 1: there is no \$150K Classic account on sale/);
-  await assert.rejects(CO.validate([comp({ prizes: [{ type: 'eval', size: 25000, plan: 'prime' }] })]), /no \$25K Prime account on sale/);
+  await assert.rejects(CO.validate([comp({ prizes: [{ type: 'eval', size: 25000, plan: 'prime' }] })]), /account prizes are Classic accounts/);
   await assert.rejects(CO.validate([comp({ st: 'live', startAt: '2026-12-01', size: '$150K practice account' })]), /\$150K/);
   const ended = await CO.validate([comp({ st: 'ended', startAt: '2026-11-01', endAt: '2026-11-05', size: '$150K practice account', prizes: [{ type: 'funded', size: 150000 }] })]);
   assert.equal(ended[0].prizes[0].size, 150000, 'history is kept as saved');
