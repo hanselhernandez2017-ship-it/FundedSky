@@ -49,9 +49,11 @@ function overridden(R, a) {
   if (n('consistency') != null) { const c = n('consistency'); R.consOff = !(c > 0 && c < 100); R.consistency = R.consOff ? 100 : c; used.consistency = c; }
   if (Object.keys(used).length) R.ovr = used; return R;
 }
-function rulesFor(cat0, a) { return overridden(perked(rulesFor0(cat0, a), a), a); }
+function rulesFor(cat0, a) { const R = overridden(perked(rulesFor0(cat0, a), a), a); return R.mode === 'perps' ? perpsFinish(R) : R; }
 function rulesFor0(cat0, a) {
   const cat = catFor(cat0, a);
+  // Perps rule sets (mode 'perps') never run the futures base: they have their own sizes and no evalRules/fundedCaps rows
+  const ps = setOf(cat, a); if (ps) return perpsRules(ps, a);
   const R0 = rulesBase(cat, a); const o = (((cat.planRules || {})[a.plan]) || {})[a.size];
   if (!o) return phaseRules(R0, null, a);
   const R = Object.assign({}, R0);
@@ -236,6 +238,8 @@ const TRADING_PHASES = ['active'];
 // during the day; it is told once ('below') and closeDay decides at the rollover. The daily loss limit is unchanged.
 function applyTrade(cat, a, t, opt = {}) {
   if (!TRADING_PHASES.includes(a.phase)) return { a: { ...a }, events: [], ignored: true };
+  // Perps accounts are judged by FundedSky Trade (perpsCheck on equity, in the engine), never here: the trade moves the numbers only
+  if (isPerps(cat, a)) { const b = { ...a }; b.balance = round2(Number(b.balance) + Number(t.pnl)); b.today_pnl = round2(Number(b.today_pnl) + Number(t.pnl)); b.last_trade_at = t.ts || new Date(); return { a: b, events: [] }; }
   const r = rulesFor(cat, a); const ev = [];
   a = { ...a };
   a.balance = round2(Number(a.balance) + Number(t.pnl));
@@ -271,6 +275,13 @@ function closeDay(cat, a, dayIso, nTrades, opt = {}) {
   if (traded) {
     a.days_traded = (a.days_traded || 0) + 1;
     if (pnl > Number(a.best_day)) a.best_day = pnl;
+  }
+  // Perps: the day's numbers are kept for display, but this never breaches, passes or moves the (static) floor
+  if (isPerps(cat, a)) {
+    if (a.phase === 'active' && a.kind === 'funded' && traded) { const r = rulesFor(cat, a); if (pnl >= r.winDayMin) a.cycle_win_days = (a.cycle_win_days || 0) + 1; if (pnl > Number(a.cycle_best)) a.cycle_best = pnl; }
+    const day = { account_id: a.id, day: dayIso, pnl, n_trades: nTrades, eod_balance: a.balance, floor: a.floor };
+    a.today_pnl = 0; a.halted_today = false;
+    return { a, day, events: ev };
   }
   if (a.phase === 'active' && opt.eodLoss) {
     const eq = round2(Number(a.balance) + Number(a.held || 0)); const r0 = rulesFor(cat, a); const usd = (v) => '$' + round2(v).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(round2(v)) ? 0 : 2, maximumFractionDigits: 2 });
@@ -321,6 +332,7 @@ function cycleBest(a) { return Math.max(Number(a.cycle_best) || 0, round2(Number
 function payoutQuote(cat, a, opts = {}) {
   const r = rulesFor(cat, a); const reasons = []; const checks = [];
   if (r.kind !== 'funded') return { ok: false, reasons: ['Only funded accounts can request payouts'], checks, max: 0 };
+  if (r.mode === 'perps') return perpsQuote(r, a, opts);
   const daily = (a.addons || []).includes('daily');
   const bal = Number(a.balance), start = Number(a.start_bal);
   // Money held by a payout that is still open (in review, ready to send, or sent back) is still this cycle's profit
@@ -376,4 +388,169 @@ function payoutStop(a, cb) {
   if (a.sim && a.sim.paused) return 'Payouts on this account are paused. Contact support';
   return ''; }
 
-module.exports = { TRADING_PHASES, fundedOf, carriedAddons, splitText, KEEP100, keep100Ok, keep100Snap, FX_KEYS, fxOf, addonFxSnap, keep100Of, keep100Text, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, cycleBest, payoutQuote };
+// ---------------------------------------------------------------------------------------------------------------------------
+// Perps mode (docs/plans/perps-conversion.md, "Rule engine contract"). An account is perps when its rule set (the purchase snapshot
+// a.rs.o, else the catalog's planRules[plan][size]) has mode 'perps' (on .eval and .funded, or on the set itself). Futures accounts
+// never reach this code and keep their exact rulesFor output.
+//
+// Rule set keys read (per phase, .eval / .funded; a funded phase without its own loss limits takes the evaluation's, then the set's):
+//   target, maxLoss, dll    plain value <= 100: percent of the account size; above 100: dollars. targetPct / maxLossPct / dllPct are
+//                           always percent. dll null or 0 = no daily loss limit. Missing: PERPS_DEFAULT (strictest of the lineup).
+//   lev { btc_eth, top10, crypto, equity, metals_energy, fx }  maximum leverage per class (0 = class off); top10 [symbols]; oiPct
+//                           (percent of the market's open interest, 1 = 1%).
+//   funded: split (80; split90 add-on -> split90, 90), capFirst / capLater (or cap { first, later }; <= 100 percent of size, else
+//           dollars; 5 / 8), capFirstN (payouts at capFirst, 3), firstDays (profitable days for the first payout, 3; mirrored into
+//           winDays), profDayPct (a profitable day is at least this % of the size, 0.5; mirrored into winDayMin in dollars),
+//           bestDayPct (40, carried in consistency so Risk overrides and card perks reach it), newDay (true), payoutMin (50).
+//           feeBack: the feeBack add-on (the evaluation fee is refunded with the first payout).
+// Max loss is static (from the starting balance). The daily loss limit is a breach, measured from the day's starting equity (the
+// higher of balance and equity at 00:00 UTC). Trading days are UTC days. Checks run in FundedSky Trade (perpsCheck); applyTrade
+// and closeDay never breach or pass a perps account.
+const PERPS_LEV = Object.freeze({ btc_eth: 10, top10: 5, crypto: 3, equity: 4, metals_energy: 8, fx: 0 });
+// The top-10 coins by market value (BTC and ETH have their own class first). A rule set's own top10 list replaces this one.
+const PERPS_TOP10 = Object.freeze(['BTC', 'ETH', 'XRP', 'BNB', 'SOL', 'DOGE', 'TRX', 'ADA', 'HYPE', 'LINK']);
+const PERPS_PAY = Object.freeze({ split: 80, split90: 90, capFirst: 5, capLater: 8, capFirstN: 3, firstDays: 3, profDayPct: 0.5, bestDayPct: 40, newDay: true, payoutMin: 50 });
+// Percent of size, used only when a rule set has no value at all: the lineup's strictest loss limits and highest target
+const PERPS_DEFAULT = Object.freeze({ target: 10, dll: 3, maxLoss: 4 });
+const PERPS_OI = 1;
+const PERPS_SOON = 'Payouts on this account open soon';
+const objOr = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toNum = (v) => (v == null || v === '' ? NaN : Number(v));
+const isPerpsSet = (o) => !!o && typeof o === 'object' && (o.mode === 'perps' || objOr(o.eval).mode === 'perps' || objOr(o.funded).mode === 'perps');
+// The account's rule set when it is perps (cat already merged with the account's snapshot by catFor), else null
+function setOf(cat, a) { if (!a || !cat) return null; const o = (((cat.planRules || {})[a.plan]) || {})[a.size]; return isPerpsSet(o) ? o : null; }
+// The perps rule set an account trades under (its purchase snapshot first, then the catalog), or null for a futures account
+function perpsSet(cat, a) { if (!a || !cat) return null; return setOf(catFor(cat, a), a); }
+function isPerps(cat, a) { return !!perpsSet(cat, a); }
+// A value as dollars of the size: plain keys <= 100 are percent, above 100 dollars; <k>Pct keys are always percent.
+// Returns undefined when no source has the rule, null when it is switched off (null, '' or 0 is "off" only where off is allowed).
+function perpsAmt(srcs, k, base) {
+  for (const S of srcs) {
+    if (k + 'Pct' in S) { const p = toNum(S[k + 'Pct']); return Number.isFinite(p) && p > 0 ? round2(base * p / 100) : null; }
+    if (k in S) { const v = toNum(S[k]); return Number.isFinite(v) && v > 0 ? (v <= 100 ? round2(base * v / 100) : round2(v)) : null; }
+  }
+  return undefined;
+}
+function capAmt(v, dflt, base) { const n = toNum(v); const x = Number.isFinite(n) && n > 0 ? n : dflt; return x <= 100 ? round2(base * x / 100) : round2(x); }
+function levTable(...ts) { const out = Object.assign({}, PERPS_LEV); for (const t of ts) for (const [k, v] of Object.entries(objOr(t))) { const n = toNum(v); if (k in PERPS_LEV && Number.isFinite(n) && n >= 0) out[k] = Math.floor(Math.min(n, 100)); } return out; }
+function perpsRules(o, a) {
+  const kind = a.kind === 'evaluation' ? 'evaluation' : 'funded';
+  const E = objOr(o.eval), F = objOr(o.funded); const P = kind === 'evaluation' ? E : F;
+  const base = Number(a.size) > 0 ? Number(a.size) : (Number(a.start_bal) || 0);
+  const srcs = kind === 'evaluation' ? [E, o] : [F, E, o];
+  const ml = perpsAmt(srcs, 'maxLoss', base); const maxLoss = ml > 0 ? ml : round2(base * PERPS_DEFAULT.maxLoss / 100);
+  const dl = perpsAmt(srcs, 'dll', base); const dll = dl === undefined ? round2(base * PERPS_DEFAULT.dll / 100) : dl; const dllOff = !(dll > 0);
+  const tg = kind === 'evaluation' ? perpsAmt([E, o], 'target', base) : null; const target = kind === 'evaluation' ? (tg > 0 ? tg : round2(base * PERPS_DEFAULT.target / 100)) : null;
+  const top = Array.isArray(P.top10) ? P.top10 : Array.isArray(o.top10) ? o.top10 : PERPS_TOP10;
+  const oi = toNum(P.oiPct != null ? P.oiPct : o.oiPct);
+  const R = {
+    kind, mode: 'perps', target, maxLoss, dll: dllOff ? 0 : dll, dllOff, ddType: 'static', dllMode: 'breach', dllBase: 'dayStartEquity', day: 'UTC',
+    lev: levTable(o.lev, P.lev), top10: top.map((s) => String(s).toUpperCase()), oiPct: Number.isFinite(oi) && oi > 0 ? oi : PERPS_OI,
+    minDays: 0, consistency: 100, consOff: true, contracts: null, fullContracts: null, half: false, scaling: null, scalp: null, news: null,
+    overnight: true, weekend: true, closeAt: null, inactivity: num(P.inactivity) || null, daysBetween: 0, buffer: null, lockAt: null, cushion: 0
+  };
+  if (kind === 'funded') {
+    const addons = Array.isArray(a.addons) ? a.addons : []; const n = (Number(a.payout_count) || 0) + 1; const cap = objOr(P.cap);
+    const sp = toNum(P.split); let split = Number.isFinite(sp) && sp > 0 ? sp : PERPS_PAY.split;
+    if (addons.includes('split90')) { const s9 = toNum(P.split90); split = Math.max(split, Number.isFinite(s9) && s9 > 0 ? s9 : PERPS_PAY.split90); }
+    const cf = toNum(P.capFirstN); const capFirstN = Number.isFinite(cf) && cf >= 0 ? Math.floor(cf) : PERPS_PAY.capFirstN;
+    const capFirst = capAmt(P.capFirst != null ? P.capFirst : cap.first, PERPS_PAY.capFirst, base); const capLater = capAmt(P.capLater != null ? P.capLater : cap.later, PERPS_PAY.capLater, base);
+    const fd = toNum(P.firstDays); const firstDays = Number.isFinite(fd) && fd >= 0 ? Math.floor(fd) : PERPS_PAY.firstDays;
+    const pd = toNum(P.profDayPct); const profDayPct = Number.isFinite(pd) && pd >= 0 ? pd : PERPS_PAY.profDayPct;
+    const bd = 'bestDayPct' in P ? toNum(P.bestDayPct) : PERPS_PAY.bestDayPct; const bestOn = Number.isFinite(bd) && bd > 0 && bd < 100;
+    const pm = toNum(P.payoutMin); const payoutMin = Number.isFinite(pm) && pm >= 0 ? pm : PERPS_PAY.payoutMin;
+    Object.assign(R, {
+      split, capFirst, capLater, capFirstN, cap: n <= capFirstN ? capFirst : capLater, lifetime: Infinity,
+      firstDays, winDays: firstDays, profDayPct, winDayMin: round2(base * profDayPct / 100),
+      bestDayPct: bestOn ? bd : null, consistency: bestOn ? bd : 100, consOff: !bestOn,
+      newDay: P.newDay !== false, payoutMin, feeBack: addons.includes('feeBack'), reviewAfter: num(P.reviewAfter) || null, profitPct: null
+    });
+  }
+  return R;
+}
+// After card perks and Risk overrides: the best-day rule follows the consistency value they may have changed
+function perpsFinish(R) { if (R.kind !== 'funded') return R; return Object.assign({}, R, { bestDayPct: R.consOff ? null : R.consistency }); }
+
+// Perps payout quote: the pure calculator in trade/payquote.js (its bridge loads days and payouts first, synchronously readable).
+// Without it, or when it fails, payouts stay closed: never the futures maths.
+function perpsQuote(r, a, opts) {
+  const closed = () => ({ ok: false, reasons: [opts.stop, PERPS_SOON].filter(Boolean), checks: [], max: 0, split: r.split, cap: r.cap, number: (Number(a.payout_count) || 0) + 1, payoutMin: r.payoutMin, perps: true, closed: true });
+  let pq = null; try { pq = require('./trade/payquote'); } catch (e) { pq = null; }
+  if (!pq || typeof pq.quoteFor !== 'function') return closed();
+  let q; try { q = pq.quoteFor(r, a, opts); } catch (e) { console.error('[rules] perps payout quote failed for ' + (a && a.id) + ': ' + ((e && e.message) || e)); return closed(); }
+  if (q && typeof q.then === 'function') { q.then(null, () => {}); return closed(); }
+  return q && typeof q === 'object' ? q : closed();
+}
+
+// UTC trading days. utcDay(): today; utcDay(d) / dayOf(ts): 'YYYY-MM-DD' of that moment, null when it is not a date.
+function dayOf(ts) { if (ts == null || ts === '') return null; const t = ts instanceof Date ? ts : new Date(ts); return isNaN(t.getTime()) ? null : t.toISOString().slice(0, 10); }
+function utcDay(d) { return dayOf(d === undefined ? new Date() : d); }
+// 00:00 UTC of d's day, plus add days (utcMidnight(now, 1): the next roll)
+function utcMidnight(d, add = 0) { const t = d === undefined ? new Date() : d instanceof Date ? d : new Date(d); if (isNaN(t.getTime())) return null; return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate() + (Number(add) || 0))); }
+// The day's starting equity: the higher of balance and equity (an unrealized gain at the roll raises the base, a loss does not lower it)
+function dayStartEquity(balance, equity) { const b = toNum(balance), e = toNum(equity); const v = [b, e].filter(Number.isFinite); return v.length ? round2(Math.max(...v)) : null; }
+
+// Leverage class of a market: an instrument from trade/instruments.js ({ sym, cat, dex, maxLev }) or a market id (BTC-PERP,
+// XYZ-NVDA-PERP). btc_eth | top10 | crypto | equity (stocks, indices) | metals_energy (commodities) | fx. Unknown markets are fx (off).
+const FX_CCY = 'USD|EUR|GBP|JPY|AUD|NZD|CAD|CHF|CNH|CNY|SEK|NOK|MXN|SGD|HKD|ZAR|TRY|INR|KRW';
+const FX_RE = new RegExp('^(' + FX_CCY + ')(' + FX_CCY + ')$');
+function levClass(ins, S) {
+  let sym = '', cat = '', dex = '';
+  if (typeof ins === 'string') { const p = ins.trim().toUpperCase().split('-'); if (p.length > 1 && p[p.length - 1] === 'PERP') p.pop(); if (p.length >= 2) { dex = p[0]; sym = p[1]; } else { sym = p[0] || ''; cat = 'crypto'; } }
+  else if (ins && typeof ins === 'object') { sym = String(ins.sym || ins.coin || '').split(':').pop().toUpperCase(); cat = String(ins.cat || '').toLowerCase(); dex = String(ins.dex || ''); if (!cat && !dex && sym) cat = 'crypto'; }
+  if (!sym) return 'fx';
+  if (!cat && dex) { let X = null; try { X = require('./trade/instruments').XYZ; } catch (e) { X = null; } if (X) for (const [c, L] of Object.entries(X)) if (L.includes(sym)) cat = c; }
+  if (cat === 'fx' || cat === 'forex' || FX_RE.test(sym)) return 'fx';
+  if (cat === 'crypto') { if (sym === 'BTC' || sym === 'ETH') return 'btc_eth'; const top = (S && Array.isArray(S.top10) ? S.top10 : PERPS_TOP10).map((s) => String(s).toUpperCase()); return top.includes(sym) ? 'top10' : 'crypto'; }
+  if (cat === 'stocks' || cat === 'indices' || cat === 'equity') return 'equity';
+  if (cat === 'commodities' || cat === 'metals_energy') return 'metals_energy';
+  return 'fx';
+}
+// Highest leverage allowed on a market for these rules (rulesFor output or a trade snapshot): the class's cap, never above the
+// instrument's own maximum. 0 = the market cannot be traded on this account.
+function levCap(S, ins) {
+  const T = levTable(S && S.lev); let cap = T[levClass(ins, S)]; if (!Number.isFinite(cap) || cap < 0) cap = 0;
+  const mx = ins && typeof ins === 'object' ? toNum(ins.maxLev) : NaN; if (Number.isFinite(mx) && mx > 0) cap = Math.min(cap, Math.floor(mx));
+  return Math.max(0, Math.floor(cap));
+}
+
+// The rules FundedSky Trade keeps on a prop trade account (trade_accounts.rules), or null for a futures account.
+// lines: the equity levels (max loss, target); the daily line moves with each day's starting equity (perpsLines).
+function snapshotForTrade(cat, a) {
+  if (!a || !isPerps(cat, a)) return null;
+  const r = rulesFor(cat, a); const kind = a.comp ? 'comp' : a.kind === 'evaluation' ? 'eval' : 'funded';
+  const start = Number(a.start_bal) > 0 ? round2(Number(a.start_bal)) : Number(a.size);
+  const target = kind === 'eval' && r.target > 0 ? round2(r.target) : null; const maxLoss = round2(r.maxLoss);
+  const pct = (v) => (Number(a.size) > 0 ? round2(v / Number(a.size) * 100) : null);
+  const payout = kind === 'funded' ? { split: r.split, cap: r.cap, capFirst: r.capFirst, capLater: r.capLater, capFirstPct: pct(r.capFirst), capLaterPct: pct(r.capLater), capFirstN: r.capFirstN,
+    firstDays: r.firstDays, profDayPct: r.profDayPct, winDayMin: r.winDayMin, bestDayPct: r.bestDayPct, newDay: r.newDay, payoutMin: r.payoutMin, feeBack: !!r.feeBack } : null;
+  return { v: 1, mode: 'perps', kind, fsAccount: a.id || null, plan: a.plan, size: Number(a.size), start, target, dll: r.dllOff || !(r.dll > 0) ? null : round2(r.dll), maxLoss,
+    ddType: 'static', dllMode: 'breach', dllBase: 'dayStartEquity', day: 'UTC', lev: Object.assign({}, r.lev), top10: r.top10.slice(), oiPct: r.oiPct,
+    lines: { max: round2(start - maxLoss), target: target == null ? null : round2(start + target) }, payout, ovr: r.ovr || null, at: new Date().toISOString() };
+}
+// Equity lines for a trade snapshot: { max, daily, target } (daily null without a daily limit or a day's starting equity)
+function perpsLines(S, dayStart) {
+  S = objOr(S); const L = objOr(S.lines); const start = toNum(S.start); const dse = toNum(dayStart); const dll = toNum(S.dll);
+  const max = L.max != null && Number.isFinite(toNum(L.max)) ? toNum(L.max) : Number.isFinite(start) && toNum(S.maxLoss) > 0 ? round2(start - toNum(S.maxLoss)) : null;
+  const target = L.target != null && Number.isFinite(toNum(L.target)) ? toNum(L.target) : Number.isFinite(start) && toNum(S.target) > 0 && S.kind === 'eval' ? round2(start + toNum(S.target)) : null;
+  const daily = dll > 0 && Number.isFinite(dse) ? round2(dse - dll) : null;
+  return { max, daily, target };
+}
+// Judge a perps trade account: { lines, left: { daily, max, target }, breach: null | { rule, line, equity, msg }, pass }.
+// Max loss first; touching a line is a breach. Pass: evaluation only, flat, equity at or above the target. An account that is not
+// active, a snapshot that is not perps, or an equity that is not a number is never judged (breach null, pass false).
+function perpsCheck(S, st = {}) {
+  st = st || {}; const eq = toNum(st.equity); const dse = toNum(st.dayStartEquity); const lines = perpsLines(S, dse); const fin = Number.isFinite(eq);
+  const left = { daily: fin && lines.daily != null ? round2(eq - lines.daily) : null, max: fin && lines.max != null ? round2(eq - lines.max) : null, target: fin && lines.target != null ? round2(Math.max(0, lines.target - eq)) : null };
+  const out = { lines, left, breach: null, pass: false };
+  const status = st.status == null ? 'active' : st.status;
+  if (!fin || status !== 'active' || !S || S.mode !== 'perps') return out;
+  const usd = (v) => '$' + round2(v).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(round2(v)) ? 0 : 2, maximumFractionDigits: 2 }); const e2 = round2(eq);
+  if (lines.max != null && eq <= lines.max) out.breach = { rule: 'maxLoss', line: lines.max, equity: e2, msg: `Max loss: equity fell to ${usd(eq)}, ${eq < lines.max ? 'below' : 'reaching'} the max loss line of ${usd(lines.max)} (${usd(toNum(S.maxLoss) || 0)} max loss)` };
+  else if (lines.daily != null && eq <= lines.daily) out.breach = { rule: 'dll', line: lines.daily, equity: e2, msg: `Daily loss limit: equity fell to ${usd(eq)}, ${eq < lines.daily ? 'below' : 'reaching'} today's line of ${usd(lines.daily)} (${usd(toNum(S.dll))} under the day's starting equity of ${usd(dse)})` };
+  else if (S.kind === 'eval' && !st.open && lines.target != null && eq >= lines.target) out.pass = true;
+  return out;
+}
+
+module.exports = { PERPS_LEV, PERPS_TOP10, PERPS_PAY, isPerps, perpsSet, levClass, levCap, snapshotForTrade, perpsLines, perpsCheck, dayStartEquity, utcDay, utcMidnight, dayOf,
+  TRADING_PHASES, fundedOf, carriedAddons, splitText, KEEP100, keep100Ok, keep100Snap, FX_KEYS, fxOf, addonFxSnap, keep100Of, keep100Text, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, cycleBest, payoutQuote };

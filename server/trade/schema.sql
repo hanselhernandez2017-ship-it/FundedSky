@@ -3,19 +3,20 @@
 -- Money and sizes are NUMERIC (read as JS numbers by server/db.js). Every change to an account runs in one transaction that
 -- first locks its trade_accounts row (engine.js), so two orders at once can never spend the same margin.
 
--- One row per trading account. Phase 1: kind 'practice' only (one per user, $50,000 simulated, resettable).
--- Phase 2 hook: kind 'eval' | 'funded' with fs_account (accounts.id of the FundedSky account it trades) and rules (a snapshot of
--- that account's drawdown, daily loss limit and so on); engine.js asks policy.js before every order and after every fill.
+-- One row per trading account. kind 'practice' (one per user, $50,000 simulated, resettable), or a prop account: 'eval', 'funded'
+-- or 'comp', with fs_account (accounts.id of the FundedSky account it trades, at most one trade account each) and rules (the
+-- snapshot from rules.snapshotForTrade: start, target, daily loss, max loss, leverage table...); engine.js asks policy.js before
+-- every order and after every fill.
 CREATE TABLE IF NOT EXISTS trade_accounts (
   id BIGSERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL DEFAULT 'practice',            -- practice | (phase 2) eval | funded
-  fs_account TEXT,                                  -- phase 2: accounts.id this trades; null for practice
-  status TEXT NOT NULL DEFAULT 'active',            -- active | liquidated | closed
+  kind TEXT NOT NULL DEFAULT 'practice',            -- practice | eval | funded | comp
+  fs_account TEXT,                                  -- accounts.id this trades; null for practice
+  status TEXT NOT NULL DEFAULT 'active',            -- active | liquidated | closed | breached | passed | paused (no CHECK: kept open for new states)
   start_balance NUMERIC NOT NULL,
   balance NUMERIC NOT NULL,                         -- cash: start + realized P&L - fees + funding
   lev JSONB NOT NULL DEFAULT '{}',                  -- leverage chosen per market { "BTC-PERP": 10 }
-  rules JSONB NOT NULL DEFAULT '{}',                -- phase 2: prop rules snapshot
+  rules JSONB NOT NULL DEFAULT '{}',                -- prop rules snapshot (rules.snapshotForTrade); {} for practice
   epoch INTEGER NOT NULL DEFAULT 1,                 -- +1 on every reset; orders, fills and funding keep the epoch they belong to
   resets INTEGER NOT NULL DEFAULT 0,
   liquidated_at TIMESTAMPTZ,
@@ -24,6 +25,20 @@ CREATE TABLE IF NOT EXISTS trade_accounts (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS trade_accounts_practice_one ON trade_accounts(user_id) WHERE kind = 'practice';
 CREATE INDEX IF NOT EXISTS trade_accounts_user ON trade_accounts(user_id);
+-- Prop accounts (perps conversion). day_start_equity: the higher of balance and equity at the start of the UTC day (day_start_at),
+-- the base of the daily loss line. high_water: the highest equity seen. hedge_route: reserved for copying to Hyperliquid (paused).
+-- breached_at / passed_at / paused_at / closed_at (+ closed_reason) record the status changes; staff changes are in audit.
+ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS day_start_equity NUMERIC;
+ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS day_start_at TIMESTAMPTZ;
+ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS high_water NUMERIC;
+ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS hedge_route TEXT;
+ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS breached_at TIMESTAMPTZ;
+ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS passed_at TIMESTAMPTZ;
+ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ;
+ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
+ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS closed_reason TEXT;
+-- One trade account per FundedSky account: a repeated purchase webhook can never open a second one
+CREATE UNIQUE INDEX IF NOT EXISTS trade_accounts_fs_one ON trade_accounts(fs_account) WHERE fs_account IS NOT NULL;
 
 -- Orders. cid is the browser's own id for the order: the same cid twice on one account is the same order (a double click, a
 -- retried request), never a second one. type: market | limit | tp | sl. TP and SL are reduce-only triggers on the mark price;
@@ -114,3 +129,40 @@ CREATE TABLE IF NOT EXISTS trade_funding (
   UNIQUE (acct_id, market, hour)
 );
 CREATE INDEX IF NOT EXISTS trade_funding_acct ON trade_funding(acct_id, id DESC);
+
+-- One row per prop account and UTC day (the trading day of perps accounts; weekends included). start_equity is the day's
+-- starting equity (the daily loss base), end_equity the equity at the roll; realized, fees and funding are that day's totals
+-- (fees as a positive cost, funding as added to the balance), trades the fills and volume their notional. Payout quotes
+-- (trade/payquote.js) read profitable days and the best day from here.
+CREATE TABLE IF NOT EXISTS trade_days (
+  acct_id BIGINT NOT NULL REFERENCES trade_accounts(id) ON DELETE CASCADE,
+  day DATE NOT NULL,
+  start_equity NUMERIC NOT NULL,
+  end_equity NUMERIC,
+  realized NUMERIC NOT NULL DEFAULT 0,
+  fees NUMERIC NOT NULL DEFAULT 0,
+  funding NUMERIC NOT NULL DEFAULT 0,
+  trades INTEGER NOT NULL DEFAULT 0,
+  volume NUMERIC NOT NULL DEFAULT 0,
+  PRIMARY KEY (acct_id, day)
+);
+
+-- Outbox of prop account events, written in the same transaction as the change (engine.js) and delivered once by the bridge's
+-- worker (emails, bell, Discord, mirror into accounts/days). key makes each event unique (a retried check never writes it twice);
+-- tries / last_error / done_at track delivery. Kinds: opened, day_closed, breached, passed, adjusted, paused, unpaused,
+-- reinstated, closed, rules_changed (each also has an audit row).
+CREATE TABLE IF NOT EXISTS trade_events (
+  id BIGSERIAL PRIMARY KEY,
+  acct_id BIGINT NOT NULL REFERENCES trade_accounts(id) ON DELETE CASCADE,
+  fs_account TEXT,
+  kind TEXT NOT NULL,
+  key TEXT,
+  data JSONB NOT NULL DEFAULT '{}',
+  tries INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  done_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS trade_events_key ON trade_events(key) WHERE key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS trade_events_todo ON trade_events(id) WHERE done_at IS NULL;
+CREATE INDEX IF NOT EXISTS trade_events_acct ON trade_events(acct_id, id DESC);
