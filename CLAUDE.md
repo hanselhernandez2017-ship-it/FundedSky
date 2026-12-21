@@ -45,7 +45,7 @@ unless your task needs it.
 3. **Never invent testimonials, reviews, payouts or customer names**, and never remove the "Sample" tag from sample content on live.
 4. Images: Unsplash under its free licence only, nothing else without the owner's say.
 5. Brand blue: `#7CC4FF` on dark, `#1C84DE` on light. Gold is only for trophies.
-   - The logo's "futures" badge is always `#7CC4FF` with black text in both themes, set at the wordmark's own size.
+   - The logo's "perps" badge is always `#7CC4FF` with black text in both themes, set at the wordmark's own size.
 6. Headings and buttons in **Title Case**.
 7. Every UI change is checked in **both themes** (dark and light) on **desktop and phone** (1440×900 and 390×844) before it is called done.
 8. Mock data must be wiped before launch (`MOCK_DATA=wipe`); don't add new mock data to live.
