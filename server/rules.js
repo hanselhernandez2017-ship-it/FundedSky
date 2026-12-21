@@ -457,7 +457,9 @@ function perpsRules(o, a) {
     const capFirst = capAmt(P.capFirst != null ? P.capFirst : cap.first, PERPS_PAY.capFirst, base); const capLater = capAmt(P.capLater != null ? P.capLater : cap.later, PERPS_PAY.capLater, base);
     const fd = toNum(P.firstDays); const firstDays = Number.isFinite(fd) && fd >= 0 ? Math.floor(fd) : PERPS_PAY.firstDays;
     const pd = toNum(P.profDayPct); const profDayPct = Number.isFinite(pd) && pd >= 0 ? pd : PERPS_PAY.profDayPct;
-    const bd = 'bestDayPct' in P ? toNum(P.bestDayPct) : PERPS_PAY.bestDayPct; const bestOn = Number.isFinite(bd) && bd > 0 && bd < 100;
+    const bd0 = 'bestDayPct' in P ? toNum(P.bestDayPct) : PERPS_PAY.bestDayPct;
+    // the catalog stores bestDayPct as a FRACTION (0.4); rules carry it as a percent (40), like consistency
+    const bd = Number.isFinite(bd0) && bd0 > 0 && bd0 <= 1 ? bd0 * 100 : bd0; const bestOn = Number.isFinite(bd) && bd > 0 && bd < 100;
     const pm = toNum(P.payoutMin); const payoutMin = Number.isFinite(pm) && pm >= 0 ? pm : PERPS_PAY.payoutMin;
     Object.assign(R, {
       split, capFirst, capLater, capFirstN, cap: n <= capFirstN ? capFirst : capLater, lifetime: Infinity,

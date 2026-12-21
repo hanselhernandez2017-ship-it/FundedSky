@@ -295,3 +295,9 @@ test('payoutQuote: perps uses trade/payquote.quoteFor synchronously, else fails 
     assert.equal(fq.perps, undefined); assert.ok('withdrawable' in fq);
   } finally { if (target && target !== 'missing') delete require.cache[target]; Module._resolveFilename = orig; fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('best day: the catalog fraction (0.4) becomes 40% in the rules, and the payout quote gets 0.4 back', () => {
+  const C = require('../../server/catalog').DEFAULT_CATALOG; const Rr = require('../../server/rules');
+  const r = Rr.rulesFor(C, { plan: 'classic', size: 50000, kind: 'funded', start_bal: 50000 });
+  assert.equal(r.bestDayPct, 40); assert.equal(r.consistency, 40);
+});

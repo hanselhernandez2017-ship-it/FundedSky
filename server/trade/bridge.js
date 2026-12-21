@@ -175,7 +175,7 @@ function inputsFor(r, a, e, opts = {}) {
   const qf = opts.quote || e.quote;
   for (const p of e.pos) { const q = qf ? qf(p.market) : null; if (q && +q.mark > 0) upnl += +p.sz * (+q.mark - +p.entry_px); }
   const capPct = (v) => (Number(a.size) > 0 && Number(v) > 0 ? Math.round(Number(v) / Number(a.size) * 10000) / 100 : undefined);
-  const rules = { payoutMin: r.payoutMin, bestDayPct: r.consOff ? 1 : (Number(r.bestDayPct) > 0 && Number(r.bestDayPct) <= 1 ? Number(r.bestDayPct) : undefined), firstDays: r.firstDays, profDayPct: r.profDayPct,
+  const rules = { payoutMin: r.payoutMin, bestDayPct: r.consOff ? 1 : (Number(r.bestDayPct) > 1 && Number(r.bestDayPct) <= 100 ? Number(r.bestDayPct) / 100 : Number(r.bestDayPct) > 0 && Number(r.bestDayPct) <= 1 ? Number(r.bestDayPct) : undefined), firstDays: r.firstDays, profDayPct: r.profDayPct,
     capPctFirst: capPct(r.capFirst), capPctLater: capPct(r.capLater), capFirstN: r.capFirstN, newDay: typeof r.newDay === 'boolean' ? r.newDay : undefined };
   return {
     account: { kind: r.kind, phase: String(a.phase), today: R.utcDay(), startBalance: +ta.start_balance, equity: Math.round((+ta.balance + upnl) * 1e6) / 1e6, splitPct: Math.round(Number(r.split)), openPositions: e.pos.length, feeBack: !!r.feeBack },
