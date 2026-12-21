@@ -1,5 +1,5 @@
-// FundedSky Trade: the simulated execution engine. Server-side and authoritative: every fill, fee, funding payment and
-// liquidation happens here, on prices from server/trade/feed.js, and is written to Postgres (server/trade/schema.sql).
+// FundedSky Trade: the simulated execution engine. Server-side and authoritative: every fill, fee, funding payment, liquidation
+// and prop-account rule decision happens here, on prices from server/trade/feed.js, and is written to Postgres (server/trade/schema.sql).
 //
 // Orders      market: walks our copy of the Hyperliquid book from the best price for the full size (that walk is the slippage);
 //                     levels more than maxSlipPct (5%) from the mid are not used and any rest is cancelled (immediate or cancel).
@@ -13,19 +13,46 @@
 //             same rule Hyperliquid uses. Open limit orders reserve their margin. An order is refused when
 //             equity - margin in use - reserved < its margin + fee.
 // Leverage    per market, 1 to min(Hyperliquid max, TRADE_LEV_CAP 20), chosen with setLeverage (default 10 or the max if lower).
+//             Prop accounts: never above rules.levCap(snapshot, market) (policy.js); a class at 0 (forex) cannot be traded.
 // Fees        taker / maker basis points on notional (kv trade.cfg; defaults 4.5 / 1.5).
 // Funding     on the hour, every position opened before that hour pays or gets size x oracle x hourly rate (trade_funding,
 //             one row per account, market and hour, so a second run of the same hour does nothing).
-// Liquidation equity below maintenance: every order is cancelled and every position closed at market; the account is flagged
-//             'liquidated' and the trader resets it. A negative balance is set to 0 (practice money). Never while one of its
-//             markets is halted (stale prices); it is tried again as soon as prices are fresh.
-// Concurrency every change to an account runs in one transaction that first locks its trade_accounts row (locked()).
+// Liquidation (Practice) equity below maintenance: every order is cancelled and every position closed at market; the account is
+//             flagged 'liquidated' and the trader resets it. A negative balance is set to 0 (practice money). Never while one of
+//             its markets is halted (stale prices); it is tried again as soon as prices are fresh.
+// Status      every order checks the account's status again under its row lock: active trades; paused can only close
+//             (reduce-only orders, close, TP/SL) and cancel; breached, passed, closed and liquidated can only cancel.
+// Concurrency every change to an account runs in one transaction that first locks its trade_accounts row (locked()). When the
+//             FundedSky account (accounts) is needed too, it is locked second (withAccount): always trade_accounts first.
+//
+// Prop accounts (kind eval | funded | comp; docs/plans/perps-conversion.md "Rule engine contract")
+//   - rules: trade_accounts.rules is the snapshot from rules.snapshotForTrade. rules.perpsCheck judges the account after every
+//     fill, on the price loop (from memory, then again under the lock), after funding and after staff changes (adjust, setRules,
+//     unpause). Paused accounts are checked for breaches too (they can still hold positions) but never pass.
+//   - breach (max loss or daily loss touched, or equity below maintenance): every order cancelled, every position closed at the
+//     mark price (taker fee, fills of kind 'breach'), status 'breached' with closed_reason = the rule message. Never 'liquidated'.
+//   - pass (evaluation only): flat and at or above the target -> open orders cancelled, status 'passed'.
+//   - a stale price (missing or halted quote on any market held) postpones the check and the day roll; nothing is decided on it.
+//   - UTC days: at 00:00 UTC (rollDue every 15 s, and before an order) the day row in trade_days gets end_equity, a new row starts
+//     with start_equity = rules.dayStartEquity(balance, equity) (the higher of the two), stored in trade_accounts.day_start_equity
+//     (the daily loss base the API reads) and day_start_at. Fills and funding add to the account's current day row.
+//   - outbox: trade_events rows (opened, day_closed, breached, passed, adjusted, paused, unpaused, reinstated, closed,
+//     rules_changed), each with a unique key and an audit row (action 'trade.<kind>'), in the same transaction as the change.
+//     Keys: opened:<fs_account>, day_closed:<acct>:<day>, adjusted:<caller key>, <kind>:<acct>:<n> otherwise (or the caller's key).
+//     After the commit the engine emits 'event' ({ id, acctId, kind, key }) for each and 'acct' (id, userId) as always.
+//   - onTx(fn): fn(t, acct, { events, positions, sum }) runs inside every committed change of a prop account, after the engine's
+//     own writes (the bridge mirrors balance/phase/days into accounts/days there; it may lock accounts, never before trade_accounts).
 'use strict';
 
 const EventEmitter = require('events');
 const INS = require('./instruments');
 const POL = require('./policy');
-const { bad } = require('../util');
+const R = require('../rules');
+const { bad, clean } = require('../util');
+const PROP = (a) => !!a && a.kind !== 'practice';
+// statuses that can hold positions: checked, rolled and paid funding (paused included)
+const LIVE = ['active', 'paused'];
+const PROP_KINDS = ['eval', 'funded', 'comp'];
 
 const DEF = { startBalance: 50000, takerBps: 4.5, makerBps: 1.5, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 3000 };
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
@@ -82,8 +109,23 @@ function create(o) {
     try { const r = await db.one("SELECT v FROM kv WHERE k='trade.cfg'"); const v = (r && r.v) || {}; const c = Object.assign({}, DEF); for (const k of Object.keys(DEF)) if (Number.isFinite(+v[k]) && +v[k] >= 0) c[k] = +v[k]; cfg = c; } catch (e) { /* keep the last */ }
     cfgAt = Date.now(); return cfg;
   }
+  // kv trade.markets: per-market settings ({ "<MARKET-ID>": { oiPct: 0.01 } }, fractions); o.markets replaces it (tests)
+  let mkts = {}; let mktsAt = 0;
+  async function marketsCfg() {
+    if (o.markets) return o.markets;
+    if (Date.now() - mktsAt < 30000) return mkts;
+    try { const r = await db.one("SELECT v FROM kv WHERE k='trade.markets'"); const v = r && r.v; mkts = v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (e) { /* keep the last */ }
+    mktsAt = Date.now(); return mkts;
+  }
   const inst = (id) => feed.instrument(id); const quote = (id) => feed.quote(id);
-  const levOf = (a, m) => { const ins = inst(m); const L = (a.lev || {})[m]; const max = ins ? ins.maxLev : 1; return Math.max(1, Math.min(max, parseInt(L, 10) || Math.min(cfg.defaultLev, max))); };
+  // highest leverage for this account on a market: the market's own, and for prop accounts the rules' class cap (0: not tradable)
+  const capOf = (a, ins) => { const c = POL.forAccount(a).maxLev(ins); return c == null ? ins.maxLev : Math.max(0, Math.min(ins.maxLev, c)); };
+  const levOf = (a, m) => { const ins = inst(m); const L = (a.lev || {})[m]; const max = ins ? capOf(a, ins) : 1; return Math.max(1, Math.min(max, parseInt(L, 10) || Math.min(cfg.defaultLev, max))); };
+  // every market the positions are in has a live price (a missing or halted quote postpones rule checks and the day roll)
+  const fresh = (P) => P.every((p) => { const q = quote(p.market); return !!q && !q.halted && +q.mark > 0; });
+  const txCtx = new WeakMap(); // transaction client -> { events } (outbox rows written in it, emitted after the commit)
+  const hooks = [];
+  function onTx(fn) { if (typeof fn === 'function') hooks.push(fn); return () => { const i = hooks.indexOf(fn); if (i >= 0) hooks.splice(i, 1); }; }
 
   // in-memory index of what the price loop has to look at: open orders and positions by market
   const byMarket = new Map(); // market -> { orders: Map(id -> row), accts: Set(acctId) }
@@ -107,17 +149,111 @@ function create(o) {
     for (const m of [...watched]) if (!need.has(m)) { if (feed.unwatch) { feed.unwatch(m, 'book'); feed.unwatch(m, 'ctx'); } watched.delete(m); }
   }
   const changed = async (acctId, userId) => { await refresh(acctId).catch((e) => console.error('[trade] refresh', e.message)); E.emit('acct', acctId, userId); };
+  const emitEvents = (L) => { for (const e of L || []) E.emit('event', e); if (L && L.length) E.emit('outbox', L.length); };
+  // after a change committed by someone else's transaction (bridge: openProp, adjust, pauseIn, closeIn in its own tx)
+  async function notify(acctId) { const a = await db.one('SELECT user_id FROM trade_accounts WHERE id=$1', [acctId]); if (a) await changed(+acctId, a.user_id); }
 
-  // one transaction holding the account's row lock; fn(t, acct, positions, openOrders)
-  async function locked(acctId, fn) {
+  // one transaction holding the account's row lock; fn(t, acct, positions, openOrders, fsAccount)
+  // opts.fs: also lock the FundedSky account row (accounts), always after trade_accounts
+  async function locked(acctId, fn, opts = {}) {
+    const ctx = { events: [], quiet: false };
     const out = await db.tx(async (t) => {
+      txCtx.set(t, ctx);
       const a = await t.one('SELECT * FROM trade_accounts WHERE id=$1 FOR UPDATE', [acctId]); if (!a) bad('That trading account was not found.', 404);
+      const fs = opts.fs && a.fs_account ? await t.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [a.fs_account]) : null;
       const P = await t.all('SELECT * FROM trade_positions WHERE acct_id=$1 ORDER BY market', [acctId]);
       const O = await t.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND status IN ('open','waiting') ORDER BY id", [acctId]);
-      const r = await fn(t, a, P, O); await t.q('UPDATE trade_accounts SET balance=$2, updated_at=now() WHERE id=$1', [a.id, r6(+a.balance)]); return { r, a };
+      const r = await fn(t, a, P, O, fs); await t.q('UPDATE trade_accounts SET balance=$2, updated_at=now() WHERE id=$1', [a.id, r6(+a.balance)]);
+      if (PROP(a)) await finish(t, a, ctx);
+      return { r, a };
     });
-    await changed(acctId, out.a.user_id); return out.r;
+    // quiet: nothing the trader sees changed (a day base stored for an account that had none): no 'acct' event
+    if (ctx.quiet && !ctx.events.length) await refresh(+acctId).catch((e) => console.error('[trade] refresh', e.message));
+    else await changed(+acctId, out.a.user_id);
+    emitEvents(ctx.events); return out.r;
   }
+  // end of every prop change, in its transaction: the high-water mark, then the bridge's hooks
+  async function finish(t, a, ctx) {
+    const P = await t.all('SELECT * FROM trade_positions WHERE acct_id=$1 ORDER BY market', [a.id]);
+    const s = summary(a, P, [], quote, inst);
+    if (fresh(P) && (a.high_water == null || s.equity > +a.high_water)) { a.high_water = s.equity; await t.q('UPDATE trade_accounts SET high_water=$2 WHERE id=$1', [a.id, s.equity]); }
+    for (const h of hooks) await h(t, a, { events: ctx.events.slice(), positions: P, sum: s });
+  }
+
+  // ---------- prop accounts: outbox, days, rule checks ----------
+  // One outbox row and its audit row, in the caller's transaction. A key already used writes nothing (returns null).
+  async function event(t, a, kind, data, key, actor) {
+    if (!key) { const n = await t.one('SELECT count(*)::int AS n FROM trade_events WHERE acct_id=$1 AND kind=$2', [a.id, kind]); key = `${kind}:${a.id}:${n.n + 1}`; }
+    const d = Object.assign({ fsAccount: a.fs_account || null }, data || {});
+    const row = await t.one('INSERT INTO trade_events(acct_id,fs_account,kind,key,data) VALUES($1,$2,$3,$4,$5) ON CONFLICT (key) WHERE key IS NOT NULL DO NOTHING RETURNING id, key', [a.id, a.fs_account || null, kind, key, JSON.stringify(d)]);
+    if (!row) return null;
+    await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actor || null, 'trade.' + kind, 'T' + a.id, JSON.stringify(Object.assign({ key, event: row.id }, d))]);
+    const c = txCtx.get(t); if (c) c.events.push({ id: row.id, acctId: a.id, kind, key });
+    return row;
+  }
+  // the account's current trading day ('YYYY-MM-DD'): the day of day_start_at (a postponed roll keeps the old day), else today
+  const dayOfAcct = (a) => (a.day_start_at ? R.utcDay(a.day_start_at) : R.utcDay());
+  async function dayAdd(t, a, d) {
+    await t.q(`INSERT INTO trade_days(acct_id,day,start_equity,realized,fees,funding,trades,volume) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+      ON CONFLICT (acct_id,day) DO UPDATE SET realized=trade_days.realized+EXCLUDED.realized, fees=trade_days.fees+EXCLUDED.fees, funding=trade_days.funding+EXCLUDED.funding, trades=trade_days.trades+EXCLUDED.trades, volume=trade_days.volume+EXCLUDED.volume`,
+    [a.id, dayOfAcct(a), a.day_start_equity != null ? +a.day_start_equity : r6(+a.balance), r6(d.realized || 0), r6(d.fees || 0), r6(d.funding || 0), d.trades || 0, r6(d.volume || 0)]);
+  }
+  // UTC day roll for one locked account: close the day row, start the next at dayStartEquity(balance, equity). An account without a
+  // day yet (made before this column) just starts one. Postponed (returns { stale }) while a market it holds has no live price.
+  async function rollIn(t, a, P, O, now = new Date()) {
+    if (!PROP(a) || !LIVE.includes(a.status)) return null;
+    const mid = R.utcMidnight(now); if (a.day_start_at && new Date(a.day_start_at) >= mid) return null;
+    if (!fresh(P)) return { stale: true };
+    const s = summary(a, P, O, quote, inst); const eq = s.equity;
+    const old = a.day_start_at ? R.utcDay(a.day_start_at) : null; const oldDse = a.day_start_equity == null ? null : +a.day_start_equity;
+    const dse = R.dayStartEquity(a.balance, eq); const day = R.utcDay(mid);
+    let row = null;
+    if (old) row = await t.one('INSERT INTO trade_days(acct_id,day,start_equity,end_equity) VALUES($1,$2,$3,$4) ON CONFLICT (acct_id,day) DO UPDATE SET end_equity=EXCLUDED.end_equity RETURNING *', [a.id, old, oldDse != null ? oldDse : dse, eq]);
+    await t.q('INSERT INTO trade_days(acct_id,day,start_equity) VALUES($1,$2,$3) ON CONFLICT (acct_id,day) DO UPDATE SET start_equity=EXCLUDED.start_equity', [a.id, day, dse]);
+    await t.q('UPDATE trade_accounts SET day_start_equity=$2, day_start_at=$3 WHERE id=$1', [a.id, dse, mid]);
+    a.day_start_equity = dse; a.day_start_at = mid;
+    if (old) await event(t, a, 'day_closed', { day: old, startEquity: oldDse, endEquity: eq, balance: r6(+a.balance), realized: +row.realized, fees: +row.fees, funding: +row.funding, trades: row.trades, volume: +row.volume, open: P.length, next: { day, startEquity: dse } }, `day_closed:${a.id}:${old}`);
+    return { rolled: !!old, init: !old, day, closed: old, dayStartEquity: dse };
+  }
+  // close every position at its mark (taker fee), inside the lock; prices must be fresh (checked by the caller)
+  async function closeAll(t, a, P, O, kind) {
+    const out = [];
+    for (const p of [...P]) {
+      const side = +p.sz > 0 ? 'sell' : 'buy'; const mark = +quote(p.market).mark;
+      await fill(t, a, P, O, { market: p.market, side, sz: Math.abs(+p.sz), px: mark, liquidity: 'taker', kind, bookPx: null });
+      out.push({ market: p.market, sz: +p.sz, px: mark });
+    }
+    return out;
+  }
+  async function breachIn(t, a, P, O, b) {
+    const n = await t.q("UPDATE trade_orders SET status='cancelled', reason='A rule was broken', updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting')", [a.id]); O.length = 0;
+    const closed = await closeAll(t, a, P, O, 'breach');
+    const msg = clean(b.msg, 500);
+    await t.q("UPDATE trade_accounts SET status='breached', breached_at=now(), closed_reason=$2 WHERE id=$1", [a.id, msg]); const was = a.status; a.status = 'breached'; a.closed_reason = msg;
+    await event(t, a, 'breached', { rule: b.rule, line: b.line, equity: b.equity, msg, was, closed, cancelled: n.rowCount, balance: r6(+a.balance), dayStartEquity: a.day_start_equity != null ? +a.day_start_equity : null });
+    console.log(`[trade] account T${a.id} breached: ${msg}`);
+  }
+  async function passIn(t, a, O, s, c) {
+    const n = await t.q("UPDATE trade_orders SET status='cancelled', reason='The evaluation passed', updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting')", [a.id]); O.length = 0;
+    await t.q("UPDATE trade_accounts SET status='passed', passed_at=now() WHERE id=$1", [a.id]); a.status = 'passed';
+    await event(t, a, 'passed', { equity: s.equity, balance: r6(+a.balance), target: c.lines.target, cancelled: n.rowCount });
+  }
+  // Judge a locked prop account on fresh prices: breach (rule or margin) -> breachIn; flat at target -> passIn.
+  // -> { skipped } | { stale } | { breach, check } | { pass, check } | { check }
+  async function judge(t, a, P, O) {
+    if (!PROP(a) || !LIVE.includes(a.status)) return { skipped: true };
+    if (!fresh(P)) return { stale: true };
+    const s = summary(a, P, O, quote, inst);
+    if (a.day_start_equity == null) { const r = await rollIn(t, a, P, O); if (r && r.stale) return { stale: true }; }
+    const c = R.perpsCheck(a.rules || {}, { equity: s.equity, dayStartEquity: a.day_start_equity, open: P.length > 0, status: 'active' });
+    let b = c.breach;
+    if (!b && P.length && s.equity < s.maint) b = { rule: 'margin', line: s.maint, equity: Math.round(s.equity * 100) / 100, msg: 'Margin: equity fell below the maintenance margin' };
+    if (b) { await breachIn(t, a, P, O, b); return { breach: b, check: c }; }
+    if (c.pass && a.status === 'active') { await passIn(t, a, O, s, c); return { pass: true, check: c }; }
+    return { check: c };
+  }
+  const freshRows = async (t, a) => [await t.all('SELECT * FROM trade_positions WHERE acct_id=$1 ORDER BY market', [a.id]), await t.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND status IN ('open','waiting') ORDER BY id", [a.id])];
+  const needProp = (a) => { if (!PROP(a)) bad('Only evaluation, funded and competition accounts can do that.', 403); };
 
   // a fill inside locked(): position, balance, the fill row and the order's progress
   async function fill(t, a, P, O, f) {
@@ -140,6 +276,7 @@ function create(o) {
       await t.q("UPDATE trade_orders SET status='open', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [f.orderId]);
     }
     if (!n.sz) await t.q("UPDATE trade_orders SET status='cancelled', reason='Position closed', updated_at=now() WHERE acct_id=$1 AND market=$2 AND reduce_only AND status IN ('open','waiting') AND id <> COALESCE($3, 0)", [a.id, f.market, f.orderId || null]);
+    if (PROP(a)) await dayAdd(t, a, { realized: n.realized, fees: fee, trades: 1, volume: f.sz * f.px });
     return fr;
   }
 
@@ -156,7 +293,13 @@ function create(o) {
     const a = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]); if (!a) return null;
     const [P, O] = await Promise.all([db.all('SELECT * FROM trade_positions WHERE acct_id=$1 ORDER BY market', [acctId]), db.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND status IN ('open','waiting') ORDER BY id DESC", [acctId])]);
     const c = await config(); const s = summary(a, P, O, quote, inst);
-    return { acct: { id: a.id, kind: a.kind, status: a.status, start: +a.start_balance, epoch: a.epoch, resets: a.resets, liquidatedAt: a.liquidated_at, lev: a.lev || {} }, sum: s, orders: O.map(orderOut), fees: { taker: c.takerBps, maker: c.makerBps }, defaultLev: c.defaultLev };
+    const acct = { id: a.id, kind: a.kind, status: a.status, start: +a.start_balance, epoch: a.epoch, resets: a.resets, liquidatedAt: a.liquidated_at, lev: a.lev || {} };
+    // prop accounts: the linked FundedSky account, the day's starting equity (daily loss base) and the rule lines on current prices
+    if (PROP(a)) {
+      const dse = a.day_start_equity != null ? +a.day_start_equity : null; const k = R.perpsCheck(a.rules || {}, { equity: s.equity, dayStartEquity: dse, open: P.length > 0, status: 'active' });
+      Object.assign(acct, { fsAccount: a.fs_account, dayStartEquity: dse, dayStartAt: a.day_start_at, highWater: a.high_water != null ? +a.high_water : null, closedReason: a.closed_reason || null, stale: !fresh(P), lines: k.lines, left: k.left });
+    }
+    return { acct, sum: s, orders: O.map(orderOut), fees: { taker: c.takerBps, maker: c.makerBps }, defaultLev: c.defaultLev };
   }
   const orderOut = (r) => ({ id: r.id, cid: r.cid, market: r.market, side: r.side, type: r.type, px: r.px, trig: r.trigger_px, sz: r.sz, filled: +r.filled_sz, avg: r.avg_px, reduceOnly: r.reduce_only, parent: r.parent_id, status: r.status, reason: r.reason, lev: r.lev, at: r.created_at, upd: r.updated_at });
   async function history(acctId, kind) {
@@ -181,23 +324,39 @@ function create(o) {
     return { ins, market: m, cid: String(b.cid), side, type, sz, px, reduceOnly: b.reduceOnly === true, tp: opt('tp'), sl: opt('sl') };
   }
   const halted = (ins) => { const q = quote(ins.id); if (!q || q.halted) bad(`Trading in ${ins.label} is paused because its price feed is not live${q && q.haltWhy ? ' (' + q.haltWhy + ')' : ''}. Try again in a moment.`, 409); return q; };
-  const active = (a) => { if (a.status === 'liquidated') bad('This practice account was liquidated. Reset it to trade again.', 409); if (a.status !== 'active') bad('This account cannot trade right now.', 409); };
+  // the status gate under the row lock (api.js gate() checks the same before the lock). op: 'open' (can add risk, leverage) | 'reduce'
+  function gateIn(a, op) {
+    if (a.status === 'active') return;
+    if (a.status === 'paused' && op === 'reduce') return;
+    if (a.status === 'liquidated') bad('This practice account was liquidated. Reset it to trade again.', 409);
+    let msg = null; try { msg = require('./api').reasonOf(a); } catch (e) { msg = null; }
+    bad(msg || 'This account cannot trade right now.', 409);
+  }
+  const active = (a) => gateIn(a, 'open');
+  // a prop account whose UTC day is over rolls (and is judged) in its own transaction before the order's, so a breach found at the
+  // roll is kept even when the order is then refused
+  async function rollFirst(acctId) {
+    const a = await db.one('SELECT kind, status, day_start_at FROM trade_accounts WHERE id=$1', [acctId]);
+    if (a && PROP(a) && LIVE.includes(a.status) && (!a.day_start_at || new Date(a.day_start_at) < R.utcMidnight())) await enforce(acctId).catch((e) => console.error('[trade] roll T' + acctId, e.message));
+  }
 
   async function placeOrder(acctId, input) {
     const c = await config(); const o = parse(input); const { ins } = o;
     // an order already made with this cid is returned as it is, before any price checks
     const dup = await db.one('SELECT * FROM trade_orders WHERE acct_id=$1 AND cid=$2', [acctId, o.cid]); if (dup) return { order: orderOut(dup), dup: true };
     halted(ins);
-    const book = await feed.bookFor(o.market, c.bookMaxAge);
+    const book = await feed.bookFor(o.market, c.bookMaxAge); const mk = await marketsCfg();
     if (o.type === 'market' && !book) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409);
+    await rollFirst(acctId);
     return locked(acctId, async (t, a, P, O) => {
       const again = await t.one('SELECT * FROM trade_orders WHERE acct_id=$1 AND cid=$2', [a.id, o.cid]); if (again) return { order: orderOut(again), dup: true };
-      active(a); POL.forAccount(a).preOrder(a, o);
+      gateIn(a, o.reduceOnly ? 'reduce' : 'open');
       const q = halted(ins); const lev = levOf(a, o.market);
       if (O.filter((x) => x.status === 'open').length >= c.maxOpenOrders) bad(`You can have at most ${c.maxOpenOrders} open orders.`);
       const pos = P.find((p) => p.market === o.market); const psz = pos ? +pos.sz : 0; const dirn = o.side === 'buy' ? 1 : -1;
       let sz = o.sz;
       if (o.reduceOnly) { if (!psz || sgn(psz) === dirn) bad('A reduce-only order can only make an open position smaller.'); sz = Math.min(sz, Math.abs(psz)); }
+      POL.forAccount(a).preOrder(a, o, { ins, quote: q, posSz: psz, sz, dirn, reduceOnly: o.reduceOnly, markets: mk });
       // the price this order is likely to get, for the margin check: the book walk for market orders, the limit price otherwise
       const levels = book ? (o.side === 'buy' ? book.asks : book.bids) : [];
       const bound = q.mid * (1 + dirn * c.maxSlipPct);
@@ -232,7 +391,7 @@ function create(o) {
       return { order: orderOut(await t.one('SELECT * FROM trade_orders WHERE id=$1', [ord.id])), fills: fills.map((f) => ({ px: +f.px, sz: +f.sz, fee: +f.fee, slipBps: f.slip_bps })) };
     });
   }
-  async function afterFill(t, a, P, O) { const s = summary(a, P, O, quote, inst); const r = POL.forAccount(a).afterFill(t, a, s); return r; }
+  async function afterFill(t, a, P, O) { if (PROP(a)) return judge(t, a, P, O); const s = summary(a, P, O, quote, inst); return POL.forAccount(a).afterFill(t, a, s); }
 
   async function cancel(acctId, orderId) {
     if (!/^\d{1,18}$/.test(String(orderId))) bad('That order was not found.', 404);
@@ -254,7 +413,10 @@ function create(o) {
     const ins = INS.ID_RE.test(String(market || '')) ? inst(market) : null; if (!ins) bad('That market is not available.');
     const L = parseInt(lev, 10); if (!(L >= 1 && L <= ins.maxLev)) bad(`Leverage for ${ins.label} can be 1× to ${ins.maxLev}×.`);
     return locked(acctId, async (t, a, P, O) => {
-      active(a); const pos = P.find((p) => p.market === market);
+      active(a); const cap = capOf(a, ins);
+      if (cap < 1) bad(`${ins.label} cannot be traded on this account.`, 403);
+      if (L > cap) bad(`Leverage for ${ins.label} can be 1× to ${cap}× on this account.`);
+      const pos = P.find((p) => p.market === market);
       if (pos) { const before = summary(a, P, O, quote, inst); const n = Math.abs(+pos.sz) * (quote(market) || {}).mark; const extra = n / L - n / pos.lev;
         if (extra > 0 && before.free < extra) bad(`Not enough margin to lower leverage to ${L}×: it needs $${extra.toFixed(2)} more and you have $${Math.max(0, before.free).toFixed(2)} available.`);
         await t.q('UPDATE trade_positions SET lev=$3, updated_at=now() WHERE acct_id=$1 AND market=$2', [a.id, market, L]); }
@@ -301,7 +463,10 @@ function create(o) {
     if (r0.type !== 'limit' && !book) return null;
     return locked(acctId, async (t, a, P, O) => {
       const r = await t.one("SELECT * FROM trade_orders WHERE id=$1 AND status='open' FOR UPDATE", [orderId]); if (!r) return null;
-      const q = quote(r.market); if (!q || q.halted || !crosses(r, q) || a.status !== 'active') return null;
+      const q = quote(r.market); if (!q || q.halted || !crosses(r, q)) return null;
+      // paused: reduce-only orders (TP/SL, reduce-only limits) still work; an order that would add exposure is cancelled
+      if (a.status === 'paused' && !r.reduce_only) { await t.q("UPDATE trade_orders SET status='cancelled', reason='Account paused', updated_at=now() WHERE id=$1", [r.id]); return null; }
+      if (a.status !== 'active' && a.status !== 'paused') return null;
       if (r.type === 'limit') {
         const pos = P.find((p) => p.market === r.market); let sz = r10(+r.sz - +r.filled_sz);
         if (r.reduce_only) { const ps = pos ? +pos.sz : 0; if (!ps || (ps > 0) === (r.side === 'buy')) { await t.q("UPDATE trade_orders SET status='cancelled', reason='No position to reduce', updated_at=now() WHERE id=$1", [r.id]); return null; } sz = Math.min(sz, Math.abs(ps)); }
@@ -321,16 +486,27 @@ function create(o) {
   // liquidation: equity below maintenance (checked with fresh prices only; a halted market postpones it).
   // The price loop checks from memory (acctCache) and goes to the database only for an account that looks liquidatable;
   // liquidate() checks again under the row lock before closing anything.
+  // Prop accounts: the rule lines from memory; one that looks broken (or below maintenance) is judged again under the lock (enforce).
+  function propLooksBroken(a, P) {
+    if (!LIVE.includes(a.status) || !P.length || !fresh(P)) return false;
+    const s = summary(a, P, [], quote, inst);
+    const k = R.perpsCheck(a.rules || {}, { equity: s.equity, dayStartEquity: a.day_start_equity, open: true, status: 'active' });
+    return !!k.breach || s.equity < s.maint;
+  }
   async function checkLiqFast(acctId) {
-    const c = acctCache.get(acctId); if (!c || c.a.status !== 'active' || !c.P.length) return false;
+    const c = acctCache.get(acctId); if (!c || !c.P.length) return false;
+    if (PROP(c.a)) { if (!propLooksBroken(c.a, c.P)) return false; const r = await enforce(acctId); return !!(r && r.breach); }
+    if (c.a.status !== 'active') return false;
     if (c.P.some((p) => { const q = quote(p.market); return !q || q.halted; })) return false;
     const s = summary(c.a, c.P, [], quote, inst); const pol = POL.forAccount(c.a).onEquity(c.a, s);
     if (s.equity >= s.maint && !pol) return false;
     return liquidate(acctId, pol ? pol.breach : null);
   }
   async function checkLiq(acctId) {
-    const a = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]); if (!a || a.status !== 'active') return false;
+    const a = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]); if (!a) return false;
     const P = await db.all('SELECT * FROM trade_positions WHERE acct_id=$1', [acctId]); if (!P.length) return false;
+    if (PROP(a)) { if (!propLooksBroken(a, P)) return false; const r = await enforce(acctId); return !!(r && r.breach); }
+    if (a.status !== 'active') return false;
     if (P.some((p) => { const q = quote(p.market); return !q || q.halted; })) return false;
     const s = summary(a, P, [], quote, inst); const pol = POL.forAccount(a).onEquity(a, s);
     if (s.equity >= s.maint && !pol) return false;
@@ -341,6 +517,8 @@ function create(o) {
     for (const p of P0) { books[p.market] = await feed.bookFor(p.market, cfg.bookMaxAge); if (!books[p.market]) return false; }
     let info = null;
     await locked(acctId, async (t, a, P, O) => {
+      // a prop account is never liquidated: it is judged by its rules (a margin call is a breach)
+      if (PROP(a)) { await judge(t, a, P, O); return; }
       if (a.status !== 'active' || !P.length) return;
       const s = summary(a, P, O, quote, inst); if (!why && s.equity >= s.maint) return;
       if (P.some((p) => !books[p.market] || (quote(p.market) || {}).halted)) return;
@@ -363,15 +541,17 @@ function create(o) {
     const accts = await db.all('SELECT DISTINCT acct_id FROM trade_positions WHERE opened_at < $1', [hour]);
     for (const { acct_id: id } of accts) {
       try {
-        await locked(id, async (t, a, P) => {
-          if (a.status !== 'active') return;
+        await locked(id, async (t, a, P, O) => {
+          if (!(a.status === 'active' || (PROP(a) && a.status === 'paused'))) return; let n = 0;
           for (const p of P) {
             if (!(new Date(p.opened_at) < hour)) continue; const q = quote(p.market); if (!q || q.halted || !(q.oracle > 0) || !Number.isFinite(q.funding)) continue;
             const amt = r6(-(+p.sz) * q.oracle * q.funding);
             const ins = await t.one('INSERT INTO trade_funding(acct_id,epoch,market,hour,rate,oracle_px,sz,amount) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (acct_id,market,hour) DO NOTHING RETURNING id', [a.id, a.epoch, p.market, hour, q.funding, q.oracle, p.sz, amt]);
             if (!ins) continue; a.balance = r6(+a.balance + amt); paid++;
-            await t.q('UPDATE trade_positions SET funding=funding+$3, updated_at=now() WHERE acct_id=$1 AND market=$2', [a.id, p.market, amt]);
+            await t.q('UPDATE trade_positions SET funding=funding+$3, updated_at=now() WHERE acct_id=$1 AND market=$2', [a.id, p.market, amt]); n++;
+            if (PROP(a)) await dayAdd(t, a, { funding: amt });
           }
+          if (n && PROP(a)) await judge(t, a, P, O);
         });
       } catch (e) { console.error('[trade] funding T' + id, e.message); }
     }
@@ -386,6 +566,145 @@ function create(o) {
     finally { fundingBusy = false; }
   }
 
+  // ---------- prop accounts: opening, staff changes, enforcement ----------
+  const kindOk = (k) => (PROP_KINDS.includes(k) ? k : bad('The account kind must be eval, funded or comp.'));
+  const perpsRules = (S) => (S && typeof S === 'object' && !Array.isArray(S) && S.mode === 'perps' ? S : bad('The trade account needs a perps rules snapshot (rules.snapshotForTrade).'));
+  // Open the trade account of a FundedSky account inside the caller's transaction (the purchase). One per fs account: a repeat
+  // (a retried webhook) returns the existing row with created false. -> the trade_accounts row (+ created)
+  async function openProp(t, o = {}) {
+    const kind = kindOk(o.kind); const fsId = clean(o.fsAccount, 64); if (!fsId) bad('The FundedSky account id is missing.');
+    const uid = parseInt(o.userId, 10); if (!(uid > 0)) bad('The user is missing.');
+    const start = r6(+o.start); if (!(start > 0) || !Number.isFinite(start)) bad('The starting balance must be above zero.');
+    const S = perpsRules(o.rules); const now = new Date(); const mid = R.utcMidnight(now);
+    let a = await t.one(`INSERT INTO trade_accounts(user_id,kind,fs_account,start_balance,balance,rules,day_start_equity,day_start_at,high_water)
+      VALUES($1,$2,$3,$4,$4,$5,$4,$6,$4) ON CONFLICT (fs_account) WHERE fs_account IS NOT NULL DO NOTHING RETURNING *`, [uid, kind, fsId, start, JSON.stringify(S), mid]);
+    if (!a) {
+      a = await t.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [fsId]);
+      if (!a || a.user_id !== uid) bad('That FundedSky account already has a trade account for another trader.', 409);
+      return Object.assign(a, { created: false });
+    }
+    await t.q('INSERT INTO trade_days(acct_id,day,start_equity) VALUES($1,$2,$3) ON CONFLICT (acct_id,day) DO NOTHING', [a.id, R.utcDay(mid), start]);
+    await event(t, a, 'opened', { kind, start, plan: S.plan || null, size: S.size || null, user: uid }, 'opened:' + fsId, o.actor);
+    return Object.assign(a, { created: true });
+  }
+  const byFs = (fsId) => db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [String(fsId || '')]);
+  // fn(t, tradeAcct, fsAccount, positions, openOrders) in one transaction: trade_accounts locked first, then accounts
+  const withAccount = (id, fn) => locked(id, (t, a, P, O, fs) => fn(t, a, fs, P, O), { fs: true });
+  async function withFs(fsId, fn) { const a = await byFs(fsId); if (!a) bad('That account has no trade account.', 404); return withAccount(a.id, fn); }
+
+  // Add amount (negative takes) to the balance of a locked prop account, inside its transaction (withAccount / withFs), once per
+  // key (outbox key adjusted:<key>). shiftDay: the day's starting equity moves by the same amount, so a payout hold or release is
+  // not counted as a daily gain or loss. The account is judged afterwards (a staff change). -> { dup } | { balance, check }
+  async function adjust(t, a, o = {}) {
+    needProp(a); const amt = r6(+o.amount); if (!Number.isFinite(amt) || amt === 0) bad('Enter an amount other than zero.');
+    const key = clean(o.key, 200); if (!key) bad('An adjustment needs a key.');
+    const reason = clean(o.reason, 300) || 'Adjustment';
+    const before = r6(+a.balance); const dse0 = a.day_start_equity != null ? +a.day_start_equity : null;
+    a.balance = r6(before + amt);
+    const ev = await event(t, a, 'adjusted', { amount: amt, reason, key, shiftDay: !!o.shiftDay, balanceBefore: before, balanceAfter: a.balance, dayStartEquity: o.shiftDay && dse0 != null ? r6(dse0 + amt) : dse0 }, 'adjusted:' + key, o.actor);
+    if (!ev) { a.balance = before; return { dup: true, balance: before }; }
+    await t.q('UPDATE trade_accounts SET balance=$2, updated_at=now() WHERE id=$1', [a.id, a.balance]);
+    if (o.shiftDay && dse0 != null) {
+      a.day_start_equity = r6(dse0 + amt);
+      await t.q('UPDATE trade_accounts SET day_start_equity=$2 WHERE id=$1', [a.id, a.day_start_equity]);
+      await t.q('UPDATE trade_days SET start_equity=start_equity+$3 WHERE acct_id=$1 AND day=$2', [a.id, dayOfAcct(a), amt]);
+    }
+    const [P, O] = await freshRows(t, a); const j = await judge(t, a, P, O);
+    if (j.breach) await t.q('UPDATE trade_accounts SET balance=$2 WHERE id=$1', [a.id, r6(+a.balance)]);
+    return Object.assign({ balance: r6(+a.balance), event: ev.id }, j);
+  }
+  // Pause a locked prop account (dispute, review): new exposure refused, close and reduce-only allowed. Open orders that could
+  // add exposure are cancelled (TP/SL stay). reason is shown to the trader.
+  async function pauseIn(t, a, o = {}) {
+    needProp(a); if (a.status === 'paused') return { already: true, status: a.status };
+    if (a.status !== 'active') bad(`Only an active account can be paused; this one is ${a.status}.`, 409);
+    const reason = clean(o.reason, 300) || 'Under review';
+    const c = await t.all("UPDATE trade_orders SET status='cancelled', reason='Account paused', updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting') AND NOT reduce_only RETURNING id", [a.id]);
+    if (c.length) await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id = ANY($1::bigint[]) AND status='waiting'", [c.map((x) => x.id)]);
+    await t.q("UPDATE trade_accounts SET status='paused', paused_at=now(), closed_reason=$2 WHERE id=$1", [a.id, reason]); a.status = 'paused'; a.closed_reason = reason;
+    await event(t, a, 'paused', { reason, cancelled: c.length }, o.key ? 'paused:' + clean(o.key, 200) : null, o.actor);
+    return { status: 'paused', cancelled: c.length };
+  }
+  // Close a locked prop account for good (refund, dispute lost, staff): orders cancelled, positions closed at the mark.
+  // Refused while a market it holds has no live price.
+  async function closeIn(t, a, o = {}) {
+    needProp(a); if (a.status === 'closed') return { already: true, status: a.status };
+    const reason = clean(o.reason, 300) || 'Closed by FundedSky';
+    const [P, O] = await freshRows(t, a);
+    if (P.length && !fresh(P)) bad('A market this account holds has no live price right now, so its positions cannot be closed. Try again in a moment.', 409);
+    const n = await t.q("UPDATE trade_orders SET status='cancelled', reason='Account closed', updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting')", [a.id]); O.length = 0;
+    const closed = await closeAll(t, a, P, O, 'close');
+    await t.q('UPDATE trade_accounts SET balance=$2 WHERE id=$1', [a.id, r6(+a.balance)]);
+    const was = a.status; await t.q("UPDATE trade_accounts SET status='closed', closed_at=now(), closed_reason=$2 WHERE id=$1", [a.id, reason]); a.status = 'closed'; a.closed_reason = reason;
+    await event(t, a, 'closed', { reason, was, closed, cancelled: n.rowCount, balance: r6(+a.balance) }, o.key ? 'closed:' + clean(o.key, 200) : null, o.actor);
+    return { status: 'closed', closed, balance: r6(+a.balance) };
+  }
+  const pause = (id, o = {}) => locked(id, (t, a) => pauseIn(t, a, o));
+  const close = (id, o = {}) => locked(id, (t, a) => closeIn(t, a, o));
+  async function unpause(id, o = {}) {
+    return locked(id, async (t, a, P, O) => {
+      needProp(a); if (a.status === 'active') return { already: true, status: a.status };
+      if (a.status !== 'paused') bad(`Only a paused account can be unpaused; this one is ${a.status}.`, 409);
+      const was = a.closed_reason || null;
+      await t.q("UPDATE trade_accounts SET status='active', closed_reason=NULL WHERE id=$1", [a.id]); a.status = 'active'; a.closed_reason = null;
+      await event(t, a, 'unpaused', { reason: clean(o.reason, 300) || null, pausedFor: was }, o.key ? 'unpaused:' + clean(o.key, 200) : null, o.actor);
+      const r = await rollIn(t, a, P, O); const j = await judge(t, a, P, O); return Object.assign({ status: a.status, roll: r }, j);
+    });
+  }
+  // Staff: back to active from breached, passed, closed or paused. rebaseDay (default on): today's daily loss base starts again
+  // from the current balance/equity. Refused when the account would break a rule or pass again at once (fix the balance or rules first).
+  async function reinstate(id, o = {}) {
+    return locked(id, async (t, a, P, O) => {
+      needProp(a); if (a.status === 'active') return { already: true, status: a.status };
+      if (!['breached', 'passed', 'closed', 'paused'].includes(a.status)) bad(`This account cannot be reinstated from ${a.status}.`, 409);
+      if (P.length && !fresh(P)) bad('A market this account holds has no live price right now. Try again in a moment.', 409);
+      const s = summary(a, P, O, quote, inst); const was = a.status; const rebase = o.rebaseDay !== false;
+      const dse = rebase || a.day_start_equity == null ? R.dayStartEquity(a.balance, s.equity) : +a.day_start_equity;
+      const k = R.perpsCheck(a.rules || {}, { equity: s.equity, dayStartEquity: dse, open: P.length > 0, status: 'active' });
+      if (k.breach) bad(`Reinstating would break a rule again right away (${k.breach.msg}). Adjust the balance or the rules first.`, 409);
+      if (k.pass) bad('Reinstating would pass this evaluation again right away. Adjust the balance or the rules first.', 409);
+      await t.q("UPDATE trade_accounts SET status='active', closed_reason=NULL, day_start_equity=$2 WHERE id=$1", [a.id, dse]);
+      a.status = 'active'; a.closed_reason = null; a.day_start_equity = dse;
+      await event(t, a, 'reinstated', { was, reason: clean(o.reason, 300) || null, dayStartEquity: dse, equity: s.equity, balance: r6(+a.balance) }, o.key ? 'reinstated:' + clean(o.key, 200) : null, o.actor);
+      // a day that ended while it was stopped is closed now (the new day starts from the same balance/equity rule)
+      const roll = await rollIn(t, a, P, O);
+      return { status: 'active', was, dayStartEquity: +a.day_start_equity, roll };
+    });
+  }
+  // Staff: replace the rules snapshot (perps only); the account is judged on the new rules at once.
+  async function setRules(id, rules, o = {}) {
+    const S = perpsRules(rules);
+    return locked(id, async (t, a, P, O) => {
+      needProp(a); const before = a.rules || {};
+      await t.q('UPDATE trade_accounts SET rules=$2 WHERE id=$1', [a.id, JSON.stringify(S)]); a.rules = S;
+      await event(t, a, 'rules_changed', { before, after: S, reason: clean(o.reason, 300) || null }, o.key ? 'rules_changed:' + clean(o.key, 200) : null, o.actor);
+      const j = await judge(t, a, P, O); return Object.assign({ status: a.status }, j);
+    });
+  }
+  // Roll the UTC day if due and judge one prop account now (price loop, staff, after a pause ends). -> judge's result + roll + status
+  async function enforce(id, o = {}) {
+    return locked(id, async (t, a, P, O) => {
+      if (!PROP(a)) return { skipped: true, status: a.status };
+      const roll = await rollIn(t, a, P, O, o.now || new Date()); const j = await judge(t, a, P, O);
+      if (o.quiet && (!roll || roll.init || roll.stale) && !j.breach && !j.pass) txCtx.get(t).quiet = true;
+      return Object.assign({ roll, status: a.status }, j);
+    });
+  }
+  // Every prop account whose UTC day is over: roll it (day_closed event) and judge it. Stale prices leave it for the next run.
+  let rolling = false;
+  async function rollDue(now = new Date()) {
+    if (rolling) return { busy: true }; rolling = true; const out = { seen: 0, rolled: 0, stale: 0, breached: 0 };
+    try {
+      const ids = await db.all("SELECT id FROM trade_accounts WHERE kind <> 'practice' AND status IN ('active','paused') AND (day_start_at IS NULL OR day_start_at < $1) ORDER BY id LIMIT 1000", [R.utcMidnight(now)]);
+      for (const { id } of ids) {
+        out.seen++;
+        try { const r = await enforce(id, { now, quiet: true }); if (r.roll && r.roll.rolled) out.rolled++; if ((r.roll && r.roll.stale) || r.stale) out.stale++; if (r.breach) out.breached++; }
+        catch (e) { console.error('[trade] day roll T' + id, e.message); }
+      }
+    } finally { rolling = false; }
+    return out;
+  }
+
   // ---------- start / stop ----------
   const timers = []; let listening = false;
   async function sweep() {
@@ -397,10 +716,12 @@ function create(o) {
     if (!listening) { listening = true; feed.on('tick', onTick); feed.on('book', onTick); feed.on('ctx', onTick); feed.on('markets', syncWatch); }
     const every = (ms, fn) => { const h = setInterval(() => bg(fn), ms); if (h.unref) h.unref(); timers.push(h); };
     every(5000, sweep); every(60000, () => fundingTick()); setTimeout(() => bg(() => fundingTick()), 20000).unref();
+    every(15000, () => rollDue()); setTimeout(() => bg(() => rollDue()), 3000).unref();
   }
   function stop() { for (const h of timers) clearInterval(h); timers.length = 0; for (const h of pending.values()) clearTimeout(h); pending.clear(); if (listening) { feed.removeListener('tick', onTick); feed.removeListener('book', onTick); feed.removeListener('ctx', onTick); feed.removeListener('markets', syncWatch); listening = false; } }
 
-  return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, setLeverage, reset, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket });
+  return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, setLeverage, reset, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket,
+    openProp, byFs, withAccount, withFs, adjust, pauseIn, closeIn, pause, unpause, close, reinstate, setRules, enforce, rollDue, notify, onTx });
 }
 
 let ENGINE = null;
