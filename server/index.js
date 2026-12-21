@@ -534,7 +534,7 @@ T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off righ
       await core.notify(c, uid, `We are getting your ${r.n} ready`, `Follow it in support ticket #${t.id}. We reply there with tracking.`, 'support'); ref = 'ticket:' + t.id; out = { ticket: t.id };
     } else {
       let code; do { code = 'FS-' + r.id.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) + '-' + require('crypto').randomBytes(3).toString('hex').toUpperCase(); } while (await c.one('SELECT 1 FROM coupons WHERE code=$1', [code]));
-      const meta = Object.assign({ reward: r.id }, r.type === 'free_eval' ? { size: r.value } : {}, r.resets ? { resets: true } : {});
+      const meta = Object.assign({ reward: r.id }, r.type === 'free_eval' ? { size: r.value, plan: r.plan || 'classic' } : {}, r.resets ? { resets: true } : {});
       await c.q("INSERT INTO coupons(code,user_id,pct,label,kind,source,meta,size) VALUES($1,$2,$3,$4,$5,'reward',$6,$7)", [code, uid, r.type === 'discount' ? r.value : 0, 'Reward: ' + r.n, r.type, JSON.stringify(meta), r.type === 'free_eval' ? r.value : null]); ref = code; out = { code };
     }
     await c.q("INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,$3,'redeem',$4)", [uid, 'Redeemed ' + r.n, -r.pts, r.id + '|' + ref]);
@@ -925,6 +925,9 @@ db.job(() => migrate()).then(() => db.job(async () => {
     try { const r = await require('./packs').migratePerps(); if (r) console.log('Packs updated for perps: ' + r.result); } catch (e) { console.error('perps packs update', e.message); }
     // the Mythic chance halved on every pack still on its old default odds (owner, Dec 2026); staff-set odds kept and listed
     try { const r = await require('./packs').migrateOdds(); if (r) console.log('Pack odds updated: ' + r.result); } catch (e) { console.error('pack odds update', e.message); }
+    // competitions and rewards on the Classic plan (owner, Dec 21 2026): the C-08 $150K prize becomes $200K Classic funded, the free
+    // evaluation reward names Classic, and live competitions listed in COMPS_MOVE_TO_PERPS move their futures-era accounts (server/compsperps.js)
+    try { const r = await require('./compsperps').run(); for (const [k, v] of Object.entries(r)) if (v) console.log(`[comps] ${k}: ${v.result}${v.why ? ' (' + v.why + ')' : ''}`); } catch (e) { console.error('comps perps fixes', e.message); }
     try { const r = await require('./contentperps').legalOnce(); if (r && r.length) console.log('Legal documents: new versions recorded (' + r.map((x) => x.doc).join(', ') + ')'); } catch (e) { console.error('perps legal versions', e.message); }
   }
   // accounts sold without saved fees get them from their sale record (order line or evaluation); the rest are listed, never guessed

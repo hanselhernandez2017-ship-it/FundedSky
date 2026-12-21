@@ -110,7 +110,7 @@ async function liveOf(t) {
 async function viewOf(L, a) {
   const t = L.trades.find((y) => y.fs_account === a.id) || null; const S = t && t.rules && typeof t.rules === 'object' ? t.rules : {};
   const kind = a.comp ? 'comp' : a.kind === 'evaluation' ? 'eval' : 'funded'; const lv = t ? await liveOf(t) : null;
-  return { a, t, S, kind, lv, tid: t ? 'T' + t.id : null, name: `$${Number(a.size) / 1000}K ${a.comp ? 'Competition' : planName(L, a)} ${KIND[kind]}`, size: Number(a.size), start: num(S.start) != null ? num(S.start) : Number(a.size) };
+  return { a, t, S, kind, lv, tid: t ? 'T' + t.id : null, name: `$${Number(a.size) / 1000}K ${planName(L, a)} ${KIND[kind]}`, size: Number(a.size), start: num(S.start) != null ? num(S.start) : Number(a.size) };
 }
 const titleOf = (v) => `${v.tid || 'Pending'} · ${v.name}`;
 const LEV_NAMES = [['btc_eth', 'BTC and ETH'], ['top10', 'Top 10 Coins'], ['crypto', 'Other Crypto'], ['equity', 'Stocks and Indices'], ['metals_energy', 'Commodities']];
@@ -145,7 +145,7 @@ function accountEmbed(v, pay, now, cm, u) {
   if (num(S.dll) == null || !(num(S.dll) > 0)) F.push(field('Daily Loss Line', 'No daily loss limit', true));
   else if (L.daily == null) F.push(field('Daily Loss Line', `${money(num(S.dll))} under your day start equity\nSet at the next 00:00 UTC`, true));
   else { const room = lineLeft(lv.equity, L.daily); F.push(field('Daily Loss Line', `${money(L.daily)} today\n${room == null ? money(num(S.dll)) + ' limit' : room <= 0 ? 'Reached. Trading is closed by the rule; resets ' + reset : money(room) + ' room left of ' + money(num(S.dll)) + '\nResets ' + reset}`, true)); }
-  if (a.comp) F.push(field('Profit Target', 'None. Ranked on ' + String((cm && cm.rule) || 'best return').toLowerCase(), true));
+  if (a.comp) F.push(field('Profit Target', 'None. Ranked on closed profit', true));
   else if (v.kind === 'eval' && L.target != null) { const to = lineLeft(L.target, lv.equity != null ? lv.equity : eq); F.push(field('Profit Target', `${money(L.target)}\n${eq >= L.target ? 'Reached. Close your positions to pass' : money(Math.max(0, to)) + ' to go'}`, true)); }
   else if (v.kind === 'funded' && S.payout) F.push(field('Profit Split', `${S.payout.split}% to you\nMinimum payout ${money(S.payout.payoutMin)}`, true));
   F.push(field('Leverage', levText(S.lev), false));
@@ -169,7 +169,7 @@ async function accountRun(ctx) {
 // rows: [rule, limit, where you are, status]. Every number is read from the account's rules snapshot (rules.snapshotForTrade).
 function ruleRows(v, cm) {
   const a = v.a; const S = v.S; const lv = v.lv || {}; const P = S.payout; const L = lv.lines || {}; const eq = lv.equity != null ? lv.equity : lv.balance; const rows = [];
-  if (a.comp) { rows.push(['Ranking', (cm && cm.rule) || 'Best return', '—', 'OK']); rows.push(['Competition Ends', cm && cm.endAt ? DC().tstamp(etAt(dayAfter(cm.endAt), 0, 0), 'f') : (cm && cm.end) || '—', '—', 'OK']); }
+  if (a.comp) { rows.push(['Ranking', 'Closed profit, highest first', '—', 'OK']); rows.push(['Competition Ends', cm && cm.endAt ? DC().tstamp(new Date(Date.parse(dayAfter(cm.endAt) + 'T00:00:00Z')), 'f') + ' (00:00 UTC)' : (cm && cm.end) || '—', '—', 'OK']); }
   if (v.kind === 'eval' && num(S.target) > 0) rows.push(['Profit Target', money(num(S.target)) + (L.target != null ? ` (equity ${money(L.target)})` : ''), eq == null ? '—' : signed(eq - v.start), L.target != null && eq != null && eq >= L.target ? 'OK' : 'In Progress']);
   rows.push(['Max Loss (Static)', money(num(S.maxLoss) || 0) + (L.max != null ? ` (equity line ${money(L.max)})` : ''), lineLeft(lv.equity, L.max) == null ? '—' : money(Math.max(0, lineLeft(lv.equity, L.max))) + ' room left', lineLeft(lv.equity, L.max) == null || lineLeft(lv.equity, L.max) > 0 ? 'OK' : 'Reached']);
   const dll = num(S.dll);

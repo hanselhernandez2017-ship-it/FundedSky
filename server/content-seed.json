@@ -395,11 +395,12 @@
   },
   {
    "id": "r4",
-   "n": "Free $25K Evaluation",
-   "d": "Any plan, $25K size.",
+   "n": "Free $25K Classic Evaluation",
+   "d": "Classic plan, $25K size.",
    "pts": 6000,
    "type": "free_eval",
-   "value": 25000
+   "value": 25000,
+   "plan": "classic"
   },
   {
    "id": "r5",
@@ -557,23 +558,23 @@
  "cprizes": [
   [
    "1st",
-   "$100K Funded Account"
+   "$100K Classic Funded Account"
   ],
   [
    "2nd",
-   "$50K Funded Account"
+   "$50K Classic Funded Account"
   ],
   [
    "3rd",
-   "$25K Funded Account"
+   "$25K Classic Funded Account"
   ],
   [
    "4th",
-   "Free $50K Evaluation"
+   "Free $50K Classic Evaluation"
   ],
   [
    "5th",
-   "Free $25K Evaluation"
+   "Free $25K Classic Evaluation"
   ]
  ],
  "leaderboard": []
