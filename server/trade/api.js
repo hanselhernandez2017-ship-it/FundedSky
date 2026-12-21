@@ -1,10 +1,11 @@
 // FundedSky Trade: HTTP API and the live stream for trade.<base> (web/trade). Mounted by server/index.js with mount(app, { h, limit }).
 //
 // Public (signed out works, read only): markets, ticker, book, trades, candles, boot, and the stream (server-sent events).
-// Signed in (the shared fs_sess session): the Practice account, its history, and every change (order, cancel, close, leverage,
-// reset). Changes are POSTs, so the CSRF origin check in index.js applies; each runs in engine.js under the account's row lock.
+// Signed in (the shared fs_sess session): the trader's accounts (GET /api/trade/accounts), and for one account (acct, default
+// Practice) its state, history, and every change (order, cancel, close, leverage, reset). Changes are POSTs, so the CSRF origin
+// check in index.js applies; each runs in engine.js under the account's row lock.
 //
-// The stream is one EventSource per tab: GET /api/trade/stream?m=<market>&iv=<interval>. Events:
+// The stream is one EventSource per tab: GET /api/trade/stream?m=<market>&iv=<interval>&acct=<id>. Events:
 //   hello {feed}, mids {id: mid} every second for the market list (one payload shared by every stream; at most 500 streams), q (the focused market's quote), book, trades, candle,
 //   status {id, halted, why}, acct (the whole account, on every change and every 3 s while it has positions or orders).
 // Book, trades, quote and candle are sent at most 10 times a second. Server-sent events (not a websocket) keep it on plain HTTP:
@@ -14,7 +15,8 @@
 
 const INS = require('./instruments');
 const HL = require('./hl');
-const { bad, clean } = require('../util');
+const { bad, clean, HttpError } = require('../util');
+const { fmtK } = require('../catalog');
 
 const STREAMS = new Set(); const PER_IP = new Map();
 const MAX_PER_IP = 8; const MAX_ALL = 500;
@@ -27,15 +29,109 @@ function midsTick() {
   for (const S of STREAMS) { try { S.res.write(MIDS.s); } catch (e) { /* closed */ } }
 }
 
+// ---------- trading accounts ----------
+// Each signed-in trader has a Practice account (made on first use) and one trade account for each evaluation, funded or competition
+// account they own (kind eval | funded | comp, fs_account = accounts.id). Every account route takes acct (query or JSON body:
+// 123 or T123); without it the Practice account is used. An id that is malformed, unknown or another trader's gets the same 404.
+// Status: active trades; paused can only close and cancel (reduce-only orders too); breached, passed, closed and liquidated can
+// only cancel. The engine checks the status again under the account's row lock.
+const NOT_FOUND = 'That trading account was not found.';
+const KIND_NAME = { eval: 'Evaluation', funded: 'Funded', comp: 'Competition' };
+// null: no acct given (the Practice account); false: malformed (answered as not found); else the id as a string of digits
+function parseAcct(v) {
+  if (v == null || v === '') return null;
+  if (typeof v !== 'string' && typeof v !== 'number') return false;
+  const m = /^[Tt]?0*([1-9]\d{0,14})$/.exec(String(v).trim()); return m ? m[1] : false;
+}
+const why = (a) => clean(a && a.closed_reason, 300).replace(/[.\s]+$/, '');
+function reasonOf(a) {
+  const w = why(a);
+  if (!a || a.status === 'active') return null;
+  if (a.status === 'paused') return `This account is paused${w ? ' (' + w + ')' : ''}. You can close positions and cancel orders, but not open new ones.`;
+  if (a.status === 'breached') return `This account broke a rule${w ? ': ' + w : ''}. It can no longer trade.`;
+  if (a.status === 'passed') return 'This evaluation has passed, so it can no longer trade.';
+  if (a.status === 'closed') return `This account is closed${w ? ': ' + w : ''}.`;
+  if (a.status === 'liquidated') return 'This practice account was liquidated. Reset it to trade again.';
+  return 'This account cannot trade right now.';
+}
+// op: 'open' (an order that can add risk, leverage), 'reduce' (close, reduce-only order), 'cancel'
+function gate(a, op) {
+  if (op === 'cancel' || a.status === 'active') return;
+  if (a.status === 'paused' && op === 'reduce') return;
+  bad(reasonOf(a), 409);
+}
+// the catalog keeps retired plans (active: false), so accounts sold on them still have a name
+function planNameOf(fs, cat) {
+  const p = cat && Array.isArray(cat.plans) ? cat.plans.find((x) => x.id === fs.plan) : null;
+  return (p && p.name) || String(fs.plan || '').replace(/^./, (c) => c.toUpperCase());
+}
+function labelOf(a, fs, cat) {
+  if (a.kind === 'practice') return 'Practice';
+  const k = KIND_NAME[a.kind] || 'Account'; if (!fs) return k;
+  return `${planNameOf(fs, cat)} ${fmtK(+fs.size)} ${k}`;
+}
+const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
+// The account's rule lines (rules.perpsCheck on its snapshot) for the picker; null for Practice and accounts with no snapshot
+function rulesOf(a, s, open) {
+  if (a.kind === 'practice') return null;
+  const S = a.rules && typeof a.rules === 'object' ? a.rules : {}; if (!Object.keys(S).length) return null;
+  const out = { lines: [], left: null, target: num(S.target), dll: num(S.dll), maxLoss: num(S.maxLoss) };
+  const R = require('../rules');
+  if (S.mode === 'perps' && typeof R.perpsCheck === 'function') {
+    try {
+      const dse = num(a.day_start_equity) != null ? num(a.day_start_equity) : num(S.dayStartEquity) != null ? num(S.dayStartEquity) : Math.max(s.balance, s.equity);
+      const c = R.perpsCheck(S, { equity: s.equity, dayStartEquity: dse, open, status: a.status }) || {};
+      out.lines = Array.isArray(c.lines) ? c.lines : []; out.left = c.left != null ? c.left : null;
+    } catch (e) { console.error('[trade] rules T' + a.id, e.message); }
+  }
+  return out;
+}
+
 function mount(app, { h, limit }) {
-  const FEED = () => require('./feed').get(); const ENG = () => require('./engine').get();
+  const FEED = () => require('./feed').get(); const ENG = () => require('./engine').get(); const db = () => require('../db');
+  // acct from the JSON body (changes) or the query string; an array (?acct=1&acct=2) is malformed
+  const acctParam = (req) => { const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}; return parseAcct(b.acct != null && b.acct !== '' ? b.acct : req.query.acct); };
+  async function pick(userId, id) {
+    if (id === null) return ENG().ensurePractice(userId);
+    if (id === false) bad(NOT_FOUND, 404);
+    const a = await db().one('SELECT * FROM trade_accounts WHERE id=$1 AND user_id=$2', [id, userId]); if (!a) bad(NOT_FOUND, 404); return a;
+  }
+  // engine state plus whether it can trade, and why not
+  async function stateOf(id) {
+    const st = await ENG().state(id); if (!st) bad(NOT_FOUND, 404);
+    st.acct.canTrade = st.acct.status === 'active';
+    st.acct.reason = st.acct.canTrade ? null : reasonOf((await db().one('SELECT * FROM trade_accounts WHERE id=$1', [id])) || st.acct);
+    return st;
+  }
+  // Practice first, then active accounts, then newest
+  async function listAccounts(userId) {
+    const prac = await ENG().ensurePractice(userId);
+    const A = await db().all('SELECT * FROM trade_accounts WHERE user_id=$1', [userId]); const ids = A.map((a) => a.id);
+    const fsIds = [...new Set(A.map((a) => a.fs_account).filter(Boolean))];
+    const [P, O, FS, cat] = await Promise.all([
+      db().all('SELECT * FROM trade_positions WHERE acct_id = ANY($1::bigint[])', [ids]),
+      db().all("SELECT * FROM trade_orders WHERE acct_id = ANY($1::bigint[]) AND status IN ('open','waiting')", [ids]),
+      fsIds.length ? db().all('SELECT id, plan, size, kind, phase FROM accounts WHERE id = ANY($1::text[]) AND user_id=$2', [fsIds, userId]) : [],
+      fsIds.length ? require('../core').catalog().catch(() => null) : null]);
+    const F = FEED(); const q = (id) => F.quote(id); const ins = (id) => F.instrument(id); const { summary } = require('./engine');
+    const rows = A.map((a) => {
+      const p = P.filter((x) => x.acct_id === a.id); const o = O.filter((x) => x.acct_id === a.id); const s = summary(a, p, o, q, ins);
+      const f = a.fs_account ? FS.find((x) => x.id === a.fs_account) : null;
+      const fsAccount = f ? { id: f.id, plan: f.plan, planName: planNameOf(f, cat), size: +f.size, kind: f.kind, phase: f.phase } : null;
+      return { id: a.id, label: labelOf(a, f, cat), kind: a.kind, status: a.status, canTrade: a.status === 'active', reason: reasonOf(a), fsAccount,
+        start: +a.start_balance, balance: s.balance, equity: s.equity, upnl: s.upnl, positions: p.length, orders: o.length, rules: rulesOf(a, s, p.length > 0), createdAt: a.created_at };
+    });
+    const rank = (r) => (r.kind === 'practice' ? 0 : r.status === 'active' ? 1 : 2);
+    rows.sort((x, y) => rank(x) - rank(y) || new Date(y.createdAt) - new Date(x.createdAt) || y.id - x.id);
+    return { accounts: rows, practice: prac.id };
+  }
   // switched off (production default until TRADE_ON=1): every trade API answers 503 and nothing creates the feed
   app.use('/api/trade', (req, res, next) => (require('./feed').enabled() ? next() : res.status(503).set('Cache-Control', 'no-store').json({ error: 'FundedSky Trade is coming soon.' })));
   const P = limit(120, 60000, 'trade-pub');
   const mkt = (v) => { const id = clean(v, 60); const ins = INS.ID_RE.test(id) ? FEED().instrument(id) : null; if (!ins) bad('That market is not available.', 404); return ins; };
   const pub = (res, s) => res.set('Cache-Control', `public, max-age=${s}`);
   const signedIn = (req) => { if (!req.user) bad('Sign in to trade.', 401); if (req.user.status !== 'active') bad('Your account cannot trade right now. Contact support.', 403); };
-  const acctOf = async (req) => { signedIn(req); return ENG().ensurePractice(req.user.id); };
+  const acctOf = async (req) => { signedIn(req); return pick(req.user.id, acctParam(req)); };
 
   const marketRow = (ins) => { const q = FEED().quote(ins.id) || {}; return { id: ins.id, label: ins.label, sym: ins.sym, name: ins.name, cat: ins.cat, szDec: ins.szDec, maxLev: ins.maxLev, mid: q.mid, prev: q.prevDayPx, vol: Math.round(q.dayNtlVlm || 0), funding: q.funding, halted: !!q.halted }; };
   app.get('/api/trade/markets', h(async (req, res) => { pub(res, 2); const F = FEED(); return { cats: INS.CATS.map((k) => ({ id: k, name: INS.CAT_NAME[k] })), markets: F.list().map(marketRow), trending: F.trending(), feed: F.name }; }));
@@ -53,20 +149,38 @@ function mount(app, { h, limit }) {
     if (!req.user) return { me: null, links, feed: FEED().name };
     const me = { first: req.user.first || '', tid: req.user.tid, canTrade: req.user.status === 'active' };
     if (!me.canTrade) return { me, links, feed: FEED().name };
-    const a = await ENG().ensurePractice(req.user.id); return { me, links, feed: FEED().name, account: await ENG().state(a.id) };
+    // boot?acct= opens that account; a bad id falls back to Practice and says so
+    const want = acctParam(req); let a = null;
+    if (want) a = await db().one('SELECT * FROM trade_accounts WHERE id=$1 AND user_id=$2', [want, req.user.id]);
+    const nf = want === false || (!!want && !a); if (!a) a = await ENG().ensurePractice(req.user.id);
+    const L = await listAccounts(req.user.id);
+    return Object.assign({ me, links, feed: FEED().name, account: await stateOf(a.id), accounts: L.accounts, practice: L.practice }, nf ? { acctNotFound: true } : {});
   }));
-  app.get('/api/trade/account', h(async (req, res) => { res.set('Cache-Control', 'no-store'); const a = await acctOf(req); return ENG().state(a.id); }));
+  app.get('/api/trade/accounts', h(async (req, res) => { res.set('Cache-Control', 'no-store'); signedIn(req); return listAccounts(req.user.id); }));
+  app.get('/api/trade/account', h(async (req, res) => { res.set('Cache-Control', 'no-store'); const a = await acctOf(req); return stateOf(a.id); }));
   app.get('/api/trade/history', h(async (req, res) => { res.set('Cache-Control', 'no-store'); const a = await acctOf(req); const k = ['orders', 'fills', 'funding'].includes(req.query.kind) ? req.query.kind : 'orders'; return { kind: k, rows: await ENG().history(a.id, k) }; }));
   const W = (n, name) => limit(n, 10000, name);
-  app.post('/api/trade/order', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); return ENG().placeOrder(a.id, req.body || {}); }));
+  app.post('/api/trade/order', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; gate(a, b.reduceOnly === true ? 'reduce' : 'open'); return ENG().placeOrder(a.id, b); }));
   app.post('/api/trade/cancel', W(60, 'trade-cancel'), h(async (req) => { const a = await acctOf(req); return ENG().cancel(a.id, (req.body || {}).id); }));
   app.post('/api/trade/cancel-all', W(20, 'trade-cancel'), h(async (req) => { const a = await acctOf(req); const m = (req.body || {}).market; return ENG().cancelAll(a.id, m ? mkt(m).id : null); }));
-  app.post('/api/trade/close', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; return ENG().closePosition(a.id, mkt(b.market).id, b.cid); }));
-  app.post('/api/trade/leverage', W(30, 'trade-lev'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; return ENG().setLeverage(a.id, mkt(b.market).id, b.lev); }));
-  app.post('/api/trade/reset', limit(10, 3600e3, 'trade-reset'), h(async (req) => { const a = await acctOf(req); if ((req.body || {}).confirm !== 'RESET') bad('Confirm the reset first.'); await ENG().reset(a.id, req.user.id); return ENG().state(a.id); }));
+  app.post('/api/trade/close', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; gate(a, 'reduce'); return ENG().closePosition(a.id, mkt(b.market).id, b.cid); }));
+  app.post('/api/trade/leverage', W(30, 'trade-lev'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; gate(a, 'open'); return ENG().setLeverage(a.id, mkt(b.market).id, b.lev); }));
+  app.post('/api/trade/reset', limit(10, 3600e3, 'trade-reset'), h(async (req) => { const a = await acctOf(req); if (a.kind !== 'practice') bad('Only the Practice account can be reset.', 403); if ((req.body || {}).confirm !== 'RESET') bad('Confirm the reset first.'); await ENG().reset(a.id, req.user.id); return stateOf(a.id); }));
 
   // ---------- the stream ----------
+  // ?acct= is checked before the stream opens (404 for a bad, unknown or other trader's id); signed out (or not allowed to trade)
+  // it carries prices only. Account events are sent only for that one account.
   app.get('/api/trade/stream', (req, res) => {
+    const who = req.user && req.user.status === 'active' ? req.user.id : null;
+    (who ? pick(who, parseAcct(req.query.acct)).then((a) => a.id) : Promise.resolve(null)).then((acctId) => {
+      if (!req.socket || req.socket.destroyed) return;
+      openStream(req, res, acctId);
+    }, (e) => {
+      if (res.headersSent) return; const st = e instanceof HttpError ? e.status : 500; if (st === 500) console.error('[trade] stream', e && e.message);
+      res.status(st).set('Cache-Control', 'no-store').json({ error: st === 500 ? 'Something went wrong on our side. Try again.' : e.message });
+    });
+  });
+  function openStream(req, res, acctId) {
     const F = FEED(); const ins = (() => { const id = clean(req.query.m, 60); return INS.ID_RE.test(id) ? F.instrument(id) : null; })() || F.instrument(F.trending(1)[0] || 'BTC-PERP');
     const iv = HL.INTERVALS.includes(req.query.iv) ? req.query.iv : '15m';
     const ip = String(req.ip || ''); const n = PER_IP.get(ip) || 0;
@@ -76,7 +190,7 @@ function mount(app, { h, limit }) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     const send = (ev, d) => { try { res.write(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`); } catch (e) { /* closed */ } };
     res.write('retry: 3000\n\n');
-    const m = ins.id; const S = { m, user: req.user && req.user.status === 'active' ? req.user.id : null, sess: req.sess, res, acct: null, dirty: { q: true, book: true, candle: null }, trades: [], timers: [] };
+    const m = ins.id; const S = { m, user: acctId ? req.user.id : null, sess: req.sess, res, acct: acctId || null, dirty: { q: true, book: true, candle: null }, trades: [], timers: [] };
     STREAMS.add(S);
     F.watch(m, 'book'); F.watch(m, 'trades'); F.watch(m, 'ctx'); F.watch(m, 'candle', iv);
     send('hello', { feed: F.name, market: m, iv, signedIn: !!S.user });
@@ -88,9 +202,9 @@ function mount(app, { h, limit }) {
     F.on('tick', onTick); F.on('book', onBook); F.on('ctx', onTick); F.on('trades', onTrades); F.on('candle', onCandle); F.on('halt', onStatus); F.on('resume', onStatus);
     // account updates for the signed-in user
     let acctTimer = null; let hasLive = false;
-    const pushAcct = () => { if (!S.acct || acctTimer) return; acctTimer = setTimeout(async () => { acctTimer = null; try { const st = await require('./engine').get().state(S.acct); if (st) { hasLive = !!(st.sum.positions.length || st.orders.length); send('acct', st); } } catch (e) { /* next time */ } }, 120); };
-    const onAcct = (acctId) => { if (acctId === S.acct) pushAcct(); };
-    if (S.user) require('./engine').get().ensurePractice(S.user).then((a) => { S.acct = a.id; pushAcct(); }).catch(() => {});
+    const pushAcct = () => { if (!S.acct || acctTimer) return; acctTimer = setTimeout(async () => { acctTimer = null; try { const st = await stateOf(S.acct); if (st) { hasLive = !!(st.sum.positions.length || st.orders.length); send('acct', st); } } catch (e) { /* next time */ } }, 120); };
+    const onAcct = (id) => { if (id === S.acct) pushAcct(); };
+    if (S.acct) pushAcct();
     const E = require('./engine').get(); E.on('acct', onAcct); E.on('liquidated', onAcct);
     const tick = () => {
       const D = S.dirty;
@@ -112,7 +226,7 @@ function mount(app, { h, limit }) {
       F.unwatch(m, 'book'); F.unwatch(m, 'trades'); F.unwatch(m, 'ctx'); F.unwatch(m, 'candle', iv);
     };
     req.on('close', close); res.on('close', close); res.on('error', close);
-  });
+  }
 }
 
 // Start the feed and the engine (server start-up, inside db.job). TRADE_OFF=1 leaves the whole platform off (pages still load
@@ -124,4 +238,4 @@ async function start() {
 function stop() { clearInterval(midsTimer); midsTimer = null; for (const S of [...STREAMS]) { for (const t of S.timers) clearInterval(t); try { S.res.end(); } catch (e) { /* already closed */ } } if (!require('./feed').enabled()) return; try { require('./engine').get().stop(); require('./feed').get().stop(); } catch (e) { /* not started */ } }
 const streams = () => STREAMS.size;
 
-module.exports = { mount, start, stop, streams };
+module.exports = { mount, start, stop, streams, parseAcct, reasonOf, gate, labelOf };
