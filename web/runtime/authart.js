@@ -73,7 +73,7 @@
   }
   function sizes() {
     let s = halo('50%') + `<svg aria-hidden="true" width="600" height="480" viewBox="0 0 600 480" style="position:absolute;inset:0"><defs><linearGradient id="aaLn" x1="0" x2="1"><stop offset="0" stop-color="var(--aacc)" stop-opacity="0"/><stop offset=".5" stop-color="var(--aacc)" stop-opacity=".7"/><stop offset="1" stop-color="var(--aacc)" stop-opacity="0"/></linearGradient></defs><path class="aa-draw" d="M40 430 C 140 420, 170 360, 225 365 S 330 290, 375 285 S 470 190, 560 150" fill="none" stroke="url(#aaLn)" stroke-width="2.5" stroke-dasharray="4 7"/></svg>`;
-    [['25000', '$25K', 0, 280], ['50000', '$50K', 150, 206], ['100000', '$100K', 300, 124], ['150000', '$150K', 450, 36]].forEach(([v, l, x, y], i) => {
+    [['5000', '$5K', 0, 280], ['25000', '$25K', 150, 206], ['100000', '$100K', 300, 124], ['200000', '$200K', 450, 36]].forEach(([v, l, x, y], i) => {
       const px = 104 + i * 10;
       s += IN(0.05 + i * 0.12, `<div class="aa-f${1 + (i % 3)}" style="display:flex;flex-direction:column;align-items:center"><div style="position:relative;line-height:0;transform:perspective(700px) rotateY(${-10 + i * 2}deg) rotateX(6deg);filter:drop-shadow(0 26px 26px rgba(0,0,0,.55)) drop-shadow(0 0 26px var(--halo));border-radius:22%;overflow:hidden">${comp('SizeBadge', { size: v, px, deco: true, key: 'aa' + v })}${sheen('0')}</div><i style="display:block;width:${px + 30}px;height:22px;margin-top:10px;border-radius:50%;background:radial-gradient(closest-side,var(--pool),transparent)"></i><b style="margin-top:6px;font:600 20px ${mono};letter-spacing:-.03em">${l}</b></div>`, `left:${x}px;top:${y}px;width:150px`);
     });
@@ -91,7 +91,7 @@
   const packs = () => '<div class="aa-rays"></div><div class="aa-beam"></div>' + halo('46%') + pack('takeoff', 138, -14, 18, 0.30, 'left:0;top:150px', 1, 'aa-f2') + pack('climb', 152, -7, 10, 0.18, 'left:96px;top:104px', 2, 'aa-f3') + pack('strato', 138, 14, -18, 0.30, 'left:462px;top:150px', 1, 'aa-f2') + pack('jet', 152, 7, -10, 0.18, 'left:352px;top:104px', 2, 'aa-f1') + pack('orbit', 196, 0, 0, 0.05, 'left:202px;top:50px', 5, 'aa-f1');
 
   const S = [
-    ['Account sizes', 'From $25K to $150K', 'Pick your account size and pay once for the evaluation.', sizes],
+    ['Account sizes', 'From $5K to $200K', 'Pick your account size and pay once for the evaluation.', sizes],
     ['Dashboard', 'Everything in One Dashboard', 'Balances, rules and payouts for every account, the moment you log in.', dash],
     ['Certificates', 'Every Milestone, Certified', 'Passed, funded and paid out. Each one gets a certificate you can share.', certs],
     ['Packs', 'Five Packs, Five Trading Styles', 'Open packs with your credits for discounts, free resets and free evaluations.', packs]

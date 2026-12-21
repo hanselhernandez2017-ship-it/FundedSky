@@ -1153,6 +1153,15 @@ async function refund(actorId, code, note, opt = {}) {
   took += Number(pk.credits) || 0;
   // the referrer's reward or the affiliate's commission for this order is taken back (server/affiliates.js)
   await require('./affiliates').onRefund(o, core).catch((e) => console.error('affiliate refund', require('./util').errLine(e)));
+  // Accounts that opened from this order after the preview was read (a 2-Step Phase 2 whose Phase 1 passed meanwhile, or a funded
+  // account): read again now the order is refunded. core.openPhase2 locks the order, so a Phase 2 opened before the claim is here,
+  // and one asked for after it sees the refund and does not open.
+  if (o.kind !== 'reset') {
+    const seen = new Set(pv.accounts.map((x) => x.id));
+    const late = (await core.accountsForOrder(o)).filter((a) => ['active', 'passed', 'review'].includes(a.phase) && !seen.has(a.id));
+    for (const a of late) pv.accounts.push({ id: a.id, funded: a.kind === 'funded', phase: a.phase, late: true });
+    if (late.length) pv.payouts = pv.payouts.concat((await db.all('SELECT code, account_id, amount::float amount FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [late.map((x) => x.id), core.OPEN_PAY])).map((x) => ({ code: x.code, account: x.account_id, amount: x.amount })));
+  }
   // Open payouts on the accounts being closed are denied first (the trader is told), then the accounts close.
   // A reset order closes nothing: its account was bought with another order.
   const denied = [];

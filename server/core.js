@@ -512,11 +512,19 @@ async function openPhase2(c, phase1, opt = {}) {
     return r;
   }
   const cat = await catalog(); const pid = String(phase1 && typeof phase1 === 'object' ? phase1.id : phase1 || '');
+  // The order that bought the chain, locked (FOR SHARE) before Phase 1, in the same order as payments.disputeClosed (order, then
+  // accounts): a refund's claim or a chargeback's mark waits for this transaction, and this one sees theirs once they commit.
+  const a0 = await c.one('SELECT id, order_id, parent_id, steps FROM accounts WHERE id=$1', [pid]); if (!a0) bad('Account not found', 404);
+  const ordId = await rootOrderId(c, a0);
+  const ord = ordId ? await c.one('SELECT id, code, status, meta FROM orders WHERE id=$1 FOR SHARE', [ordId]) : null;
   const a = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [pid]); if (!a) bad('Account not found', 404);
   const kid = await c.one('SELECT id FROM accounts WHERE parent_id=$1 ORDER BY created_at LIMIT 1', [a.id]);
   if (kid) return { id: kid.id, created: false };
   if (!isPhase1(cat, a)) bad('Only Phase 1 of a 2-Step evaluation opens a Phase 2.');
   if (a.phase !== 'passed') bad('Phase 1 has not passed yet.');
+  // The money for this evaluation went back, or is going back: no Phase 2 (phase2Stop)
+  const stop = phase2Stop(ord);
+  if (stop) return phase2Blocked(c, a, ord, stop, opt);
   const now = new Date().toISOString(); const st1 = a.steps || {}; const passedAt = st1.passed || now;
   const ta1 = await c.one('SELECT id FROM trade_accounts WHERE fs_account=$1', [a.id]);
   const id = await createAccount(c, { userId: a.user_id, orderId: a.order_id, plan: a.plan, size: a.size, platform: a.platform, addons: a.addons || [], kind: 'evaluation', stage: 2,
@@ -526,13 +534,52 @@ async function openPhase2(c, phase1, opt = {}) {
   await c.q("UPDATE accounts SET phase='closed', closed_at=now(), steps=$2 WHERE id=$1", [a.id, Object.assign({}, st1, { passed: passedAt, phase2: id })]);
   const meta = { phase1: a.id, phase2: id, via: opt.why || 'pass', balance: round2(a.balance) };
   await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4),($1,$2,$5,$4)', [opt.actor || null, 'account.phase2', a.id, meta, id]);
-  const b = await c.one('SELECT * FROM accounts WHERE id=$1', [id]); const tgt = R.rulesFor(cat, b).target;
+  const b = await c.one('SELECT * FROM accounts WHERE id=$1', [id]); const rr2 = R.rulesFor(cat, b); const tgt = rr2.target;
   await notify(c, a.user_id, `You passed Phase 1 of ${a.id}`, `Your Phase 2 account ${id} is open on FundedSky Trade.${tgt > 0 ? ` Reach the ${money(tgt)} Phase 2 target to get funded.` : ''}`, 'account?acct=' + id);
-  // 'phase2' email (emaildefs.json E.phase2); these vars are its contract
-  const vars = { account: id, phase1: a.id, plan: await pName(a.plan), size: kLabel(a.size), target: tgt > 0 ? money(tgt) : '', url: require('./auth').BASE() + '/app#account?acct=' + id };
+  // 'phase2' email (emaildefs.json E.phase2); these vars are its contract. dll and max_loss: Phase 2's own limits (its baked snapshot,
+  // which may differ from Phase 1's); dll is empty when the plan has no daily loss limit. mail.fillVars makes limits_line from them.
+  const vars = { account: id, phase1: a.id, plan: await pName(a.plan), size: kLabel(a.size), target: tgt > 0 ? money(tgt) : '',
+    dll: !rr2.dllOff && Number(rr2.dll) > 0 ? money(rr2.dll) : '', max_loss: Number(rr2.maxLoss) > 0 ? money(rr2.maxLoss) : '', url: require('./auth').BASE() + '/app#account?acct=' + id };
   const send = () => M('phase2', a.user_id, vars);
   if (Array.isArray(opt.after)) opt.after.push(send); else send();
   return { id, created: true };
+}
+
+// The order a two-step chain was bought with: the account's own order_id, else its Phase 1's (steps.root) or parent's
+async function rootOrderId(c, a) {
+  let x = a;
+  for (let i = 0; x && i < 3; i++) {
+    if (x.order_id) return x.order_id;
+    const up = (x.steps && x.steps.root) || x.parent_id; if (!up || up === x.id) return null;
+    x = await c.one('SELECT id, order_id, parent_id, steps FROM accounts WHERE id=$1', [up]);
+  }
+  return null;
+}
+// Why the order stops a Phase 2 from opening, or null. final: the money is back for good (refunded, a lost or accepted chargeback).
+// Not final (a refund being sent, an open chargeback): the refund or the dispute may still go the other way (a refused refund puts
+// the order back to paid, a won dispute unpauses), so Phase 1 is left passed and the sweep tries again later; the refund or the lost
+// chargeback closes Phase 1 itself (it is one of accountsForOrder's accounts).
+function phase2Stop(o) {
+  if (!o) return null; const cb = (o.meta && o.meta.chargeback) || '';
+  if (o.status === 'refunded') return { why: 'refunded', final: true, text: `order ${o.code} was refunded`, reason: 'Order refunded' };
+  if (['lost', 'accepted'].includes(cb)) return { why: 'chargeback_' + cb, final: true, text: `order ${o.code} was charged back (${cb})`, reason: 'Chargeback' };
+  if (o.status === 'refunding') return { why: 'refunding', final: false, text: `order ${o.code} is being refunded` };
+  if (cb === 'open') return { why: 'chargeback_open', final: false, text: `order ${o.code} has an open chargeback` };
+  return null;
+}
+// Phase 1 passed but its order's money went back: no Phase 2. Final: Phase 1 closes (here, and on FundedSky Trade after the commit,
+// which tells the trader with the usual Account Closed bell and email). Not final: Phase 1 stays passed. Either way one audit row
+// (account.phase2.blocked, once per account and reason) and one risk alert for staff.
+async function phase2Blocked(c, a, ord, stop, opt) {
+  const seen = await c.one("SELECT 1 FROM audit WHERE action='account.phase2.blocked' AND target=$1 AND meta->>'why'=$2 LIMIT 1", [a.id, stop.why]);
+  if (stop.final) await c.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$2 WHERE id=$1", [a.id, stop.reason]);
+  if (!seen || stop.final) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [opt.actor || null, 'account.phase2.blocked', a.id, { why: stop.why, order: ord.code, closed: stop.final, via: opt.why || 'pass' }]);
+  const later = [];
+  if (stop.final) later.push(() => require('./perpsw').close(a.id, { reason: stop.reason, key: 'phase2-blocked:' + a.id, actor: opt.actor || null }));
+  if (!seen || stop.final) later.push(() => require('./integrations').alert('risk', `:warning: Phase 2 not opened for ${a.id}: ${stop.text}. ${stop.final ? 'Phase 1 is closed.' : 'Phase 1 stays passed; it opens if the order is paid again.'}`).catch(() => {}));
+  // no after list: run once this call returns (the engine close waits for the caller's lock on Phase 1, never inside it)
+  if (Array.isArray(opt.after)) opt.after.push(...later); else setImmediate(() => later.forEach((f) => Promise.resolve().then(f).catch((e) => console.error('phase2 blocked', a.id, e && e.message))));
+  return { id: null, created: false, blocked: stop.why, closed: stop.final };
 }
 
 // "Your funded agreement is ready": once the evaluation is passed and identity is verified.

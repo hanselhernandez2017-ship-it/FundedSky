@@ -416,11 +416,15 @@ async function openMissing(opt = {}) {
 // opt.graceMs ago (2 minutes) are left to the outbox. Runs at boot, every automations run (15 minutes) and nightly.
 async function openMissingPhase2(opt = {}) {
   const C = core(); const cat = await C.catalog(); const out = { opened: [], failed: [] }; const grace = opt.graceMs != null ? opt.graceMs : 120000;
-  const rows = await db.all("SELECT * FROM accounts a WHERE kind='evaluation' AND phase='passed' AND stage=1 AND NOT EXISTS (SELECT 1 FROM accounts k WHERE k.parent_id=a.id) ORDER BY created_at LIMIT $1", [opt.limit || 200]);
+  // two-step rows only, before the LIMIT (by plan, or by the purchase snapshot), so passed 1-Step evaluations waiting for their
+  // agreement never crowd a stuck Phase 1 out; isPhase1 below is still the test
+  const two = [...new Set([].concat((cat.plans || []).map((p) => p && p.id), Object.keys(cat.planRules || {})).filter(Boolean))].filter((id) => R.isTwoStep(cat, id));
+  const rows = await db.all(`SELECT * FROM accounts a WHERE kind='evaluation' AND phase='passed' AND stage=1 AND NOT EXISTS (SELECT 1 FROM accounts k WHERE k.parent_id=a.id)
+    AND (a.plan = ANY($2::text[]) OR a.rs->'o'->>'steps' = '2' OR jsonb_typeof(a.rs->'o'->'eval2') = 'object') ORDER BY created_at LIMIT $1`, [opt.limit || 200, two]);
   for (const a of rows) {
     if (!C.isPhase1(cat, a)) continue;
     const at = Date.parse((a.steps || {}).passed || ''); if (Number.isFinite(at) && Date.now() - at < grace) continue;
-    try { const r = await C.openPhase2(null, a.id, { why: opt.why || 'sweep' }); if (r && r.created) out.opened.push({ phase1: a.id, phase2: r.id }); }
+    try { const r = await C.openPhase2(null, a.id, { why: opt.why || 'sweep' }); if (r && r.created) out.opened.push({ phase1: a.id, phase2: r.id }); else if (r && r.blocked) (out.blocked = out.blocked || []).push({ phase1: a.id, why: r.blocked }); }
     catch (e) { out.failed.push({ phase1: a.id, why: String((e && e.message) || e).slice(0, 200) }); console.error(`[bridge] open Phase 2 for ${a.id}: ${(e && e.message) || e}`); }
   }
   if (out.opened.length) { console.log(`[bridge] opened ${out.opened.length} missing Phase 2 account${out.opened.length === 1 ? '' : 's'}: ` + out.opened.slice(0, 10).map((x) => `${x.phase1} -> ${x.phase2}`).join(', ')); kick(); }

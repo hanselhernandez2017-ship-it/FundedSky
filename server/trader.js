@@ -168,7 +168,8 @@ function acctView(cat, a, C) {
     const cp = q ? q.cycleProfit : 0; x.consNow = cp > 0 ? Math.round((R.cycleBest(a) / cp) * 100) : 0;
     x.pending = pend ? { code: pend.code, amt: Number(pend.amount), st: pend.status } : null; x.pendAll = opn.map((y) => ({ code: y.code, amt: Number(y.amount), gross: Number(y.gross), st: y.status })); x.stop = stop;
   }
-  if (a.kind !== 'breached' && R.isTwoStep(cat, a)) x.two = twoView(cat, a, r, C);
+  // every two-step account, breached ones too (their plan name and phase still show; the dashboard hides the phase path itself)
+  if (R.isTwoStep(cat, a)) x.two = twoView(cat, a, r, C);
   if (C.tas && C.tas[a.id] && R.isPerps(cat, a)) perpsOverlay(cat, a, x, r, q, C.tas[a.id], C);
   return x;
 }

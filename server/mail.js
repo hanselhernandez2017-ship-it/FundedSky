@@ -354,6 +354,8 @@ function fillVars(key, V) {
   if (key === 'passed' && !V.phases_line && V.two_step) V.phases_line = 'You passed both phases of the evaluation.';
   // Phase 2 target: dollars, and the percent of the account size when both are money
   if (key === 'phase2' && !V.target_line) { const t = usdN(V.target); const sz = String(V.size || '').match(/^\$?([\d.]+)\s*K$/i); const base = sz ? Number(sz[1]) * 1000 : usdN(V.size); const pct = t > 0 && base > 0 ? Math.round(t / base * 1000) / 10 : 0; V.target_pct = pct ? pct + '%' : ''; V.target_line = t > 0 ? `${V.target}${pct ? ` (${V.target_pct} of the account)` : ''}` : ''; V.target_sent = V.target_line ? `Your Phase 2 profit target is ${V.target_line}.` : ''; }
+  // Phase 2 loss limits: Phase 2's own (dll, max_loss from core.openPhase2), never assumed to be Phase 1's
+  if (key === 'phase2' && !V.limits_line) { const dl = usdN(V.dll) > 0 ? String(V.dll) : ''; const ml = usdN(V.max_loss) > 0 ? String(V.max_loss) : ''; V.limits_line = dl && ml ? `Your daily loss limit is ${dl} and your max loss is ${ml}.` : ml ? `Your max loss is ${ml}. There is no daily loss limit.` : dl ? `Your daily loss limit is ${dl}.` : ''; }
   if ((key === 'passed' || key === 'funded') && !V.feeback_line && V.fee_back) V.feeback_line = 'You added Fee Back: your evaluation fee comes back with your first payout, paid on top.';
   // the breach emails explain the rule: the daily loss from the day's start equity at 00:00 UTC, or max loss from the starting balance
   if ((key === 'breach' || key === 'fbreach') && !V.rule_line) {

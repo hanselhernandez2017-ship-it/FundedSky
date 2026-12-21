@@ -54,7 +54,10 @@ function prizeText(P) {
 }
 // One prize from its words ("$50K Funded Account", "$50K Classic Funded Account", "Free $25K Evaluation", "5,000 Credits"; anything
 // else is a cash note). The plan is Classic unless the words name another.
-const planIn = (w) => (w ? { plan: String(w).toLowerCase() } : {});
+// The word may be a plan id or a display name, new or old (Starter or Sprint: sprint, Classic: classic, Pro or Wide: wide), so
+// "Starter" never reads as the retired futures plan id 'starter'
+const PLAN_WORDS = (() => { const m = {}; for (const id of catalogNames.PERPS_IDS) { m[id] = id; [catalogNames.PERPS[id], catalogNames.OLD_NAMES[id]].forEach((n) => { if (n && n.short) m[String(n.short).toLowerCase()] = id; }); } return m; })();
+const planIn = (w) => { if (!w) return {}; const k = String(w).toLowerCase(); return { plan: Object.prototype.hasOwnProperty.call(PLAN_WORDS, k) ? PLAN_WORDS[k] : k }; };
 function prizeFromText(t) {
   const s = clean(t, 80); let m = /\$\s*(\d+)\s*K\s+(?:([A-Za-z]+)\s+)?Funded/i.exec(s); if (m) return Object.assign({ type: 'funded', size: +m[1] * 1000, plan: COMP_PLAN }, planIn(m[2]));
   m = /\$\s*(\d+)\s*K\s+(?:([A-Za-z]+)\s+)?Eval/i.exec(s); if (m) return Object.assign({ type: 'eval', size: +m[1] * 1000, plan: COMP_PLAN }, planIn(m[2]));
