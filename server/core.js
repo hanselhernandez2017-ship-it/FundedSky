@@ -440,7 +440,8 @@ async function activateFunded(c, accountId, userId, orderId, opt) {
   if (existing) return existing.id;
   // the per-trader funded cap (catalog traderCaps.funded) holds for every way a funded account opens: the agreement, the paid
   // activation fee, staff Fund (which checks first, in staff words) and seeding. Over it, nothing opens and the reason is given.
-  await require('./payments').checkCaps(userId, [{ plan: a.plan, size: a.size, qty: 1, kind: 'funded' }], cat0, { q: c, staff: !!(opt && opt.staff) });
+  // a paid activation order was already checked before payment (payments.js); fulfilling it never fails on the cap afterwards
+  if (!orderId) await require('./payments').checkCaps(userId, [{ plan: a.plan, size: a.size, qty: 1, kind: 'funded' }], cat0, { q: c, staff: !!(opt && opt.staff) });
   // the add-ons bought with the evaluation carry over (rules.carriedAddons: Daily Payouts on older accounts, Keep 100%, any add-on
   // with rule effects); their effects are already in the evaluation's snapshot (a.rs), which the funded account opens with
   const id = await createAccount(c, { userId, orderId, plan: a.plan, size: a.size, platform: a.platform, addons: R.carriedAddons(a.addons), kind: 'funded', parentId: a.id, rs: a.rs || undefined, fees: a.fees || feesOf(cat0, a) });

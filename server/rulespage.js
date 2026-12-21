@@ -46,7 +46,7 @@ function body(cat) {
       ['Between Payouts', fu.newDay === false ? 'No new profitable day needed' : 'One new profitable day'],
       [`Payout Cap, Payouts 1 to ${fu.capFirstN || 3}`, `${pct(fu.capPctFirst)} of the starting balance`],
       ['Payout Cap After That', `${pct(fu.capPctLater)} of the starting balance`],
-      ['Best Day Limit', `At most ${Math.round(bd * 100)}% of the profit in the payout window`],
+      ['Best Day Limit', bd > 0 && bd < 1 ? `At most ${Math.round(bd * 100)}% of the profit in the payout window` : 'No best day limit'],
       ['Minimum Payout', usd(fu.payoutMin || 50)],
       ['Payout Methods', 'Rise or USDC'],
       ['Fee Back Add-On', 'Your evaluation fee returned with your first payout']])
