@@ -107,15 +107,14 @@ async function migrateLessons() {
 const reset = () => { cache = null; };
 // The news calendar is one hand-written week (rows are [day "Tue Nov 24", time, event, impact]). Which week it covers, and whether that
 // week is over, so traders are never shown last week's events as this week's and staff are prompted to publish the next one.
+// The week runs Monday 00:00 UTC to Sunday 24:00 UTC (perps trade around the clock, so there is no Friday close).
 function newsWeek(list, now = new Date()) {
-  const et = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' })); const y = et.getFullYear();
-  const ds = (list || []).map((n) => { const m = /([A-Za-z]{3,})\s+(\d{1,2})\s*$/.exec(String((n && n[0]) || '')); if (!m) return null; const c = [y - 1, y, y + 1].map((yr) => new Date(`${m[1]} ${m[2]}, ${yr} 12:00:00`)).filter((d) => !isNaN(d)); return c.sort((a, b) => Math.abs(a - et) - Math.abs(b - et))[0] || null; }).filter(Boolean).sort((a, b) => a - b);
+  const day = 864e5; const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()); const y = now.getUTCFullYear();
+  const ds = (list || []).map((n) => { const m = /([A-Za-z]{3,})\s+(\d{1,2})\s*$/.exec(String((n && n[0]) || '')); if (!m) return null; const c = [y - 1, y, y + 1].map((yr) => new Date(`${m[1]} ${m[2]}, ${yr} 12:00:00 UTC`)).filter((d) => !isNaN(d)); return c.sort((a, b) => Math.abs(a - today) - Math.abs(b - today))[0] || null; }).filter(Boolean).sort((a, b) => a - b);
   if (!ds.length) return { week: '', from: '', to: '', stale: true, empty: true };
-  // From the Friday close (5:00 PM ET) through the weekend the trading week ahead is the one that counts, so last week's list is stale
-  const wkEnd = et.getDay() === 6 || et.getDay() === 0 || (et.getDay() === 5 && et.getHours() >= 17);
-  const mon = new Date(et.getFullYear(), et.getMonth(), et.getDate() - ((et.getDay() + 6) % 7) + (wkEnd ? 7 : 0)); const f = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  const m0 = new Date(ds[0].getFullYear(), ds[0].getMonth(), ds[0].getDate() - ((ds[0].getDay() + 6) % 7));
-  return { week: f(m0), from: f(ds[0]), to: f(ds[ds.length - 1]), stale: ds[ds.length - 1] < mon, empty: false };
+  const mon = today - ((new Date(today).getUTCDay() + 6) % 7) * day; const f = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const m0 = new Date(Date.UTC(ds[0].getUTCFullYear(), ds[0].getUTCMonth(), ds[0].getUTCDate() - ((ds[0].getUTCDay() + 6) % 7)));
+  return { week: f(m0), from: f(ds[0]), to: f(ds[ds.length - 1]), stale: ds[ds.length - 1].getTime() < mon, empty: false };
 }
 // The rewards traders can redeem: only ones with a known type, a cost above zero and a sane value
 const rewards = async () => ((await all()).rewards || []).map(rewardDef).filter(Boolean);
