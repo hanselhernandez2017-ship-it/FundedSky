@@ -96,19 +96,33 @@ const FUTURES_CATALOG = {
 // Default catalog: the perps lineup (docs/plans/perps-conversion.md "Plans (catalog)", summary in docs/plans-perps.md).
 // Stored in the catalog table on first boot; the back office edits the stored copy. A database that already has the futures
 // catalog gets the same plans once from server/lineupperps.js.
-// Three one-step evaluations, all on our own platform (FundedSky Trade): Sprint, Classic (Recommended), Wide.
+// Three plan families, all on our own platform (FundedSky Trade), each sold as a one-step evaluation (ids sprint, classic, wide) and
+// as a two-step evaluation (ids sprint2, classic2, wide2; see TWO_STEP below). Display names (owner, Dec 21 2026): Starter (id sprint),
+// Classic (id classic, Recommended), Pro (id wide). Ids never change: orders, accounts, coupons, packs and links keep them.
 const SIZES = [5000, 10000, 25000, 50000, 100000, 200000];
 const PLATFORM = 'FundedSky Trade';
-// Prices (whole USD) per size, and the rules in percent of the starting balance
+// One-step: prices (whole USD) per size, and the rules in percent of the starting balance
 const PERPS = {
-  sprint: { name: 'Sprint Plan', short: 'Sprint', badge: '', desc: 'The lowest price to start. A 9% target with a 3% daily loss and 4% max loss.',
+  sprint: { name: 'Starter Plan', short: 'Starter', badge: '', desc: 'The lowest price to start. A 9% target with a 3% daily loss and 4% max loss.',
     price: [25, 45, 115, 219, 419, 829], targetPct: 9, dllPct: 3, maxLossPct: 4 },
   classic: { name: 'Classic Plan', short: 'Classic', badge: 'Recommended', desc: 'Balanced rules: a 10% target with a 3% daily loss and 6% max loss.',
     price: [49, 89, 219, 399, 769, 1499], targetPct: 10, dllPct: 3, maxLossPct: 6 },
-  wide: { name: 'Wide Plan', short: 'Wide', badge: '', desc: 'The most room: a 10% target with a 4% daily loss and 8% max loss.',
+  wide: { name: 'Pro Plan', short: 'Pro', badge: '', desc: 'The most room: a 10% target with a 4% daily loss and 8% max loss.',
     price: [59, 109, 279, 529, 999, 1949], targetPct: 10, dllPct: 4, maxLossPct: 8 }
 };
 const PERPS_IDS = Object.keys(PERPS);
+// The one-step names before the rename (server/lineup2step.js renames a stored plan only while it still has these)
+const OLD_NAMES = { sprint: { name: 'Sprint Plan', short: 'Sprint' }, classic: { name: 'Classic Plan', short: 'Classic' }, wide: { name: 'Wide Plan', short: 'Wide' } };
+// Two-step (docs/plans/two-step-plan.md section 1): Phase 1 target, then Phase 2 target, the same static loss limits in both phases;
+// once funded, the family's one-step funded rules exactly (owner). Prices about 10% below the one-step (docs/plans/catalog-proposal.html).
+// Added as Draft: saved and validated, not sold (active false), not in /api/catalog or priceCart until staff set them Live.
+const TWO_STEP_PCT = { target1: 8, target2: 5 };
+const TWO_STEP = {
+  sprint2: { family: 'sprint', price: [22, 39, 99, 199, 379, 749], dllPct: 3, maxLossPct: 5 },
+  classic2: { family: 'classic', price: [44, 79, 199, 359, 689, 1349], dllPct: 4, maxLossPct: 8 },
+  wide2: { family: 'wide', price: [54, 99, 249, 479, 899, 1749], dllPct: 5, maxLossPct: 10 }
+};
+const TWO_STEP_IDS = Object.keys(TWO_STEP);
 // Leverage cap by market class (x). Forex is off (0).
 const LEV = { btc_eth: 10, top10: 5, crypto: 3, equity: 4, metals_energy: 8, fx: 0 };
 // Open-interest cap: a PERCENT of the market's Hyperliquid open interest (1 = 1%). Per-market overrides in kv trade.markets are
@@ -132,13 +146,51 @@ function perpsRules(planId, size) {
       winDayMin: usd(size, PAYOUT.profDayPct), buffer: 0, daysBetween: 0, reviewAfter: 0 })
   };
 }
-// The plan entries (catalog.plans) in sale order
+// A two-step rule set at one size: { version, mode, steps: 2, eval (Phase 1), eval2 (Phase 2: its target and loss limits; any key it
+// lacks is Phase 1's), funded (the family's one-step funded block) }. Leverage and open-interest caps are the family's.
+function twoStepRules(planId, size) {
+  const T = TWO_STEP[planId]; if (!T) return null; size = Number(size);
+  const one = perpsRules(T.family, size); const loss = { dll: usd(size, T.dllPct), dllPct: T.dllPct, maxLoss: usd(size, T.maxLossPct), maxLossPct: T.maxLossPct };
+  return {
+    version: 1, mode: 'perps', steps: 2,
+    eval: Object.assign(one.eval, loss, { target: usd(size, TWO_STEP_PCT.target1), targetPct: TWO_STEP_PCT.target1 }),
+    eval2: Object.assign({ target: usd(size, TWO_STEP_PCT.target2), targetPct: TWO_STEP_PCT.target2 }, loss),
+    funded: one.funded
+  };
+}
+const fmtPrices = (price) => SIZES.map((size, i) => ({ size, price: price[i], activation: 0, floor: Math.round(price[i] / 2) }));
+// The one-step plan entries (catalog.plans) in sale order
 function perpsPlans() {
-  return PERPS_IDS.map((id) => { const P = PERPS[id]; return { id, name: P.name, short: P.short, kind: 'evaluation', badge: P.badge, desc: P.desc,
-    sizes: SIZES.map((size, i) => ({ size, price: P.price[i], activation: 0, floor: Math.round(P.price[i] / 2) })),
-    platforms: [PLATFORM], addons: ['split90', 'feeBack'], resets: false, active: true }; });
+  return PERPS_IDS.map((id) => { const P = PERPS[id]; return { id, family: id, steps: 1, name: P.name, short: P.short, kind: 'evaluation', badge: P.badge, desc: P.desc,
+    sizes: fmtPrices(P.price), platforms: [PLATFORM], addons: ['split90', 'feeBack'], resets: false, active: true }; });
+}
+// The two-step plan entries, as Draft (active false, draft true: not sold)
+function twoStepPlans() {
+  return TWO_STEP_IDS.map((id) => { const T = TWO_STEP[id]; const F = PERPS[T.family];
+    return { id, family: T.family, steps: 2, name: F.short + ' 2-Step Plan', short: F.short + ' 2-Step', kind: 'evaluation', badge: '',
+      desc: `Two steps: an ${TWO_STEP_PCT.target1}% target, then ${TWO_STEP_PCT.target2}%, with a ${T.dllPct}% daily loss and ${T.maxLossPct}% max loss in both. Funded on the ${F.short} 1-Step rules.`,
+      sizes: fmtPrices(T.price), platforms: [PLATFORM], addons: ['split90', 'feeBack'], resets: false, active: false, draft: true }; });
 }
 function perpsPlanRules() { const out = {}; for (const id of PERPS_IDS) { out[id] = {}; for (const s of SIZES) out[id][s] = perpsRules(id, s); } return out; }
+function twoStepPlanRules() { const out = {}; for (const id of TWO_STEP_IDS) { out[id] = {}; for (const s of SIZES) out[id][s] = twoStepRules(id, s); } return out; }
+
+// ---- plan families and step types (for every lane: labels, matching cards and promos by family, Back Office grouping) ----
+// cat is optional: with it, the stored plan's own family/steps win. family missing = the plan's own id, steps missing = 1.
+const planIn = (cat, id) => (cat && Array.isArray(cat.plans) ? cat.plans.find((p) => p && p.id === id) : null) || null;
+function familyOf(id, cat) { const p = planIn(cat, id); if (p && typeof p.family === 'string' && p.family) return p.family; return TWO_STEP[id] ? TWO_STEP[id].family : id; }
+function stepsOf(id, cat) { const p = planIn(cat, id); if (p && (p.steps === 1 || p.steps === 2)) return p.steps; return TWO_STEP[id] ? 2 : 1; }
+// The plan in a family with this many steps (variantOf('classic', 2) -> 'classic2'), or null
+function variantOf(family, steps, cat) {
+  if (cat && Array.isArray(cat.plans)) { const p = cat.plans.find((x) => x && familyOf(x.id, cat) === family && stepsOf(x.id, cat) === Number(steps)); if (p) return p.id; }
+  if (Number(steps) === 1) return PERPS[family] ? family : null;
+  return TWO_STEP_IDS.find((id) => TWO_STEP[id].family === family) || null;
+}
+// The family's display name ('Starter'): the stored one-step plan's short name when cat is given, else the default
+function familyName(family, cat) { const p = planIn(cat, family); return (p && (p.short || String(p.name || '').replace(/ Plan$/, ''))) || (PERPS[family] && PERPS[family].short) || String(family || '').replace(/^./, (c) => c.toUpperCase()); }
+// What to call a plan: 'Starter' (one-step), 'Starter 2-Step'; with { route: true } a one-step says 'Starter 1-Step' (next to two-step)
+function displayName(id, o = {}) { const f = familyOf(id, o.cat); const n = familyName(f, o.cat); return stepsOf(id, o.cat) === 2 ? n + ' 2-Step' : o.route ? n + ' 1-Step' : n; }
+// Draft: saved and checked, not sold (active false). The plan's own flag, or the Catalog page's status (x.plans[id].status).
+const isDraft = (cat, p) => !!p && p.active !== true && p.forSale !== false && (p.draft === true || ((((cat && cat.x) || {}).plans || {})[p.id] || {}).status === 'draft');
 // The add-ons (ids exact): pct of the evaluation fee
 const PERPS_ADDONS = {
   split90: { name: '90% Split', desc: 'Keep 90% of your profit on every payout instead of 80%.', pct: 20, split: 90 },
@@ -161,7 +213,7 @@ const isPerpsPlan = (cat, id) => { const r = ((cat && cat.planRules) || {})[id];
 // The catalog sells perps: a plan for sale has perps rule sets
 const isPerpsCatalog = (cat) => !!cat && Array.isArray(cat.plans) && cat.plans.some((p) => p.active && isPerpsPlan(cat, p.id));
 
-const DEFAULT_CATALOG = Object.assign({ version: 1, plans: perpsPlans(), planRules: perpsPlanRules() }, classicBlocks(), {
+const DEFAULT_CATALOG = Object.assign({ version: 1, plans: perpsPlans().concat(twoStepPlans()), planRules: Object.assign(perpsPlanRules(), twoStepPlanRules()) }, classicBlocks(), {
   addons: JSON.parse(JSON.stringify(PERPS_ADDONS)),
   traderCaps: Object.assign({}, TRADER_CAPS),
   resetPct: 55,
@@ -177,4 +229,4 @@ const DEFAULT_CATALOG = Object.assign({ version: 1, plans: perpsPlans(), planRul
 });
 
 const fmtK = (s) => s / 1000 + 'K';
-module.exports = { DEFAULT_CATALOG, SIZES, PLATFORM, PERPS, PERPS_IDS, PERPS_ADDONS, TRADER_CAPS, LEV, OI_PCT, PAYOUT, perpsRules, perpsPlans, perpsPlanRules, classicBlocks, isPerpsPlan, isPerpsCatalog, FUTURES_CATALOG, FUTURES_SIZES, fmtK };
+module.exports = { DEFAULT_CATALOG, SIZES, PLATFORM, PERPS, PERPS_IDS, OLD_NAMES, TWO_STEP, TWO_STEP_IDS, TWO_STEP_PCT, twoStepRules, twoStepPlans, twoStepPlanRules, familyOf, stepsOf, variantOf, familyName, displayName, isDraft, PERPS_ADDONS, TRADER_CAPS, LEV, OI_PCT, PAYOUT, perpsRules, perpsPlans, perpsPlanRules, classicBlocks, isPerpsPlan, isPerpsCatalog, FUTURES_CATALOG, FUTURES_SIZES, fmtK };

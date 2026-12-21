@@ -161,7 +161,8 @@ dbt('not linked: a deferred private answer asking to link, with a button to Sett
 async function openAccounts(uid) {
   return dbm.all("SELECT a.id, a.kind, a.phase, a.plan, a.size::int size, t.id tid, t.balance::float balance, t.day_start_equity::float dse, t.rules FROM accounts a LEFT JOIN trade_accounts t ON t.fs_account=a.id WHERE a.user_id=$1 AND a.phase IN ('active','review','passed') ORDER BY (a.phase='breached'), (a.phase='closed'), a.created_at DESC", [uid]);
 }
-const PLANS = { sprint: 'Sprint', classic: 'Classic', wide: 'Wide' };
+// display names (owner, Dec 21 2026): ids unchanged
+const PLANS = { sprint: 'Starter', classic: 'Classic', wide: 'Pro' };
 dbt('/account: up to 5 open accounts, each a FundedSky Trade account (T<id>) with equity, day start equity and the loss lines, #7CC4FF, Title Case, UTC stamps', async () => {
   const want = await openAccounts(TRADER); const r = await ask(cmd('account'));
   assert.equal(r.now.type, 5); assert.ok(r.body.embeds.length >= 1 && r.body.embeds.length <= 5);

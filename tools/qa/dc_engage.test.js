@@ -86,7 +86,8 @@ test('poll: Mondays 08:30 UTC, a native 24-hour poll, rotating', async () => {
 const mondays = (n) => Array.from({ length: n }, (_, w) => new Date(Date.UTC(2026, 10, 30 + w * 7)).toISOString().slice(0, 10));
 const money = (v) => '$' + v.toLocaleString('en-US');
 const GET = { 'max loss': (r) => r.eval.maxLoss, 'daily loss': (r) => r.eval.dll, 'profit target': (r) => r.eval.target, 'first payout cap': (r) => r.funded.cap.first };
-const PLAN = { sprint: 'Sprint', classic: 'Classic', wide: 'Wide' };
+// display names (owner, Dec 21 2026): ids unchanged
+const PLAN = { sprint: 'Starter', classic: 'Classic', wide: 'Pro' };
 const SZ = [5000, 10000, 25000, 50000, 100000, 200000];
 
 test('quiz questions: 3 a week, each naming its plan and size, the answer is that plan\'s own perps rule from the catalog', () => {

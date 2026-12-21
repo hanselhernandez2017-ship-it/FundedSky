@@ -219,7 +219,20 @@ function perpsSetErrors(P, size, mx) {
       if (ev && inRange(o.targetPct, 0, 100, true) && !usdOk(o.target, o.targetPct)) out.push(`${label} profit target in dollars doesn't match ${o.targetPct}% of the size`);
     }
   };
-  phase(E, 'Evaluation', true); phase(U, 'Funded', false);
+  // a two-step set (steps 2 or Phase 2 rules): Phase 1 is eval; Phase 2 is eval with eval2's own values over it (target, and its loss
+  // limits when it has them), checked as a whole the same way
+  const two = !!P && (P.steps === 2 || P.eval2 != null);
+  phase(E, two ? 'Phase 1' : 'Evaluation', true);
+  if (two) {
+    const E2 = P.eval2;
+    if (P.steps !== 2) out.push('A rule set with Phase 2 rules must be marked two-step (steps 2)');
+    if (!E2 || typeof E2 !== 'object' || Array.isArray(E2)) out.push('Phase 2 rules are missing: a two-step rule set needs its Phase 2 profit target');
+    else {
+      if (E2.targetPct == null || E2.targetPct === '') out.push('Phase 2 profit target is missing');
+      phase(Object.assign({}, E, E2), 'Phase 2', true);
+    }
+  }
+  phase(U, 'Funded', false);
   if (!inRange(U.split, 50, 100)) out.push('Profit split must be from 50% to 100%');
   if (!inRange(U.capPctFirst, 0, 100, true)) out.push('First payout cap must be above 0% and at most 100%');
   if (!inRange(U.capPctLater, 0, 100, true)) out.push('Later payout cap must be above 0% and at most 100%');
@@ -234,16 +247,40 @@ function perpsSetErrors(P, size, mx) {
   }
   return out;
 }
-// Every perps rule set of a plan still on sale (retired plans are read only and keep what accounts bought), and traderCaps.
+// Every perps rule set of a plan on sale or in Draft (retired plans are read only and keep what accounts bought), the two-step
+// structure of every plan (any status), and traderCaps. prev (optional): the catalog live now; a plan or rule set that is two-step
+// there must stay two-step (an older Catalog page in an open tab would otherwise drop family, steps and eval2 on publish).
 // -> [message] (empty: fine)
-function catalogErrors(c) {
+function catalogErrors(c, prev) {
   const out = []; if (!c || typeof c !== 'object') return ['The catalog could not be read.'];
+  const C = require('./catalog');
   const isSet = (o) => !!o && typeof o === 'object' && (o.mode === 'perps' || (o.eval && o.eval.mode === 'perps') || (o.funded && o.funded.mode === 'perps'));
   const K = (n) => '$' + Math.round(Number(n) / 1000) + 'K'; const LM = levMax();
-  for (const p of Array.isArray(c.plans) ? c.plans : []) {
-    if (p.active === false || p.forSale === false) continue;
+  const plans = (Array.isArray(c.plans) ? c.plans : []).filter((p) => p && typeof p === 'object');
+  const label = (p) => p.short || p.name || p.id;
+  for (const p of plans) {
     const sets = ((c.planRules || {})[p.id]) || {};
-    for (const z of p.sizes || []) { const o = sets[z.size]; if (!isSet(o)) continue; for (const m of perpsSetErrors(o, z.size, LM)) out.push(`${p.short || p.name || p.id} ${K(z.size)}: ${m}`); }
+    // two-step structure: the known two-step ids, a plan marked steps 2, or a plan whose rule sets have Phase 2 rules
+    const known = C.TWO_STEP[p.id]; const hasP2 = Object.values(sets).some((o) => o && typeof o === 'object' && (o.steps === 2 || o.eval2 != null));
+    if (p.steps != null && p.steps !== 1 && p.steps !== 2) out.push(`${label(p)}: the step type must be 1 or 2`);
+    if (known || p.steps === 2 || hasP2) {
+      if (p.steps !== 2) out.push(p.steps === 1 ? `${label(p)}: a one-step plan can't have Phase 2 rules` : `${label(p)}: a two-step plan must keep its step type (2-Step)`);
+      if (typeof p.family !== 'string' || !p.family) out.push(`${label(p)}: a two-step plan must keep its plan family`);
+      else if (known && p.family !== known.family) out.push(`${label(p)}: its plan family must stay ${C.familyName(known.family, c)}`);
+      else if (!plans.some((x) => x.id === p.family && C.stepsOf(x.id, c) === 1)) out.push(`${label(p)}: its plan family (${p.family}) is not a one-step plan in the catalog`);
+      for (const z of p.sizes || []) { if (z.active === false) continue; const o = sets[z.size];
+        if (!o || typeof o !== 'object' || o.steps !== 2 || !o.eval2 || typeof o.eval2 !== 'object') out.push(`${label(p)} ${K(z.size)}: the two-step rule set must keep its Phase 2 rules`); }
+    }
+    if ((p.active === false && !C.isDraft(c, p)) || p.forSale === false) continue;
+    for (const z of p.sizes || []) { const o = sets[z.size]; if (!isSet(o)) continue; for (const m of perpsSetErrors(o, z.size, LM)) out.push(`${label(p)} ${K(z.size)}: ${m}`); }
+  }
+  if (prev && Array.isArray(prev.plans)) for (const lp of prev.plans) {
+    if (!lp || !lp.id) continue; const np = plans.find((x) => x.id === lp.id); const was2 = C.stepsOf(lp.id, prev) === 2;
+    if (!np) { if (was2) out.push(`${label(lp)}: a two-step plan can't be removed (retire it instead)`); continue; }
+    if (typeof lp.family === 'string' && lp.family && C.familyOf(np.id, c) !== lp.family) out.push(`${label(np)}: its plan family can't change (it was ${C.familyName(lp.family, prev)})`);
+    if (was2 && np.steps !== 2 && !C.TWO_STEP[np.id]) out.push(`${label(np)}: a two-step plan must keep its step type (2-Step)`);
+    const ls = ((prev.planRules || {})[lp.id]) || {}; const ns = ((c.planRules || {})[lp.id]) || {};
+    for (const [z, o] of Object.entries(ls)) if (o && typeof o === 'object' && o.eval2 && !C.TWO_STEP[np.id] && (np.sizes || []).some((y) => Number(y.size) === Number(z) && y.active !== false) && (!ns[z] || !ns[z].eval2)) out.push(`${label(np)} ${K(z)}: the two-step rule set must keep its Phase 2 rules`);
   }
   if (c.traderCaps != null) {
     const T = c.traderCaps; if (typeof T !== 'object' || Array.isArray(T)) out.push('Per-trader caps could not be read.');
