@@ -955,7 +955,32 @@ function router(h) {
     return { sent: out.length, ok: out.filter((x) => x.ok).length, code: out[0].code, ms: out[0].ms, err: out[0].err || '' }; }));
   require('./riskui')(r, h, { need, acctRows });
   r.post('/risk/scan', h(async (req) => { need(req.user, 'risk'); const out = await db.job(() => require('./riskscan').scan()); await core.audit(req.user.id, 'risk.scan', '', {}); return out; }));
-  r.get('/risk/trades', h(async (req) => { needBoard(req.user, 'risk'); const since = Math.max(1, +req.query.days || 1); return db.all(`SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min, a.user_id FROM trades t JOIN accounts a ON a.id=t.account_id WHERE t.ts > now() - ($1 || ' days')::interval ORDER BY t.ts DESC LIMIT 3000`, [String(Math.min(30, since))]); }));
+  // Risk Trade Search / Today's Trades. FundedSky Trade fills (trade_fills, UTC days) for perps accounts, plus futures `trades` rows only for
+  // accounts without a trade account. Filters: days (default 1 = since 00:00 UTC today), from/to (UTC dates), account, user, instrument (BTC, TSLA or the
+  // full id), size (account size), minQty/maxQty. Paginated: limit (default and max 3000), offset. Newest first.
+  r.get('/risk/trades', h(async (req) => { needBoard(req.user, 'risk'); const Q = req.query; const num = (x) => (x === undefined || x === '' || !Number.isFinite(+x) ? null : +x); const dre = /^\d{4}-\d{2}-\d{2}$/;
+    const lim = Math.min(3000, Math.max(1, Math.floor(num(Q.limit) || 3000))); const off = Math.max(0, Math.floor(num(Q.offset) || 0));
+    const days = Math.min(30, Math.max(1, Math.floor(num(Q.days) || 1)));
+    const U = require('./util'); const from = dre.test(String(Q.from || '')) ? String(Q.from) : null; const to = dre.test(String(Q.to || '')) ? String(Q.to) : null;
+    const today = U.tradeDate(); const start = from || new Date(Date.parse(today + 'T00:00:00Z') - (days - 1) * 86400000).toISOString().slice(0, 10);
+    const sym = Q.instrument ? clean(Q.instrument, 40).toUpperCase().replace(/-PERP$/, '').replace(/^XYZ-/, '') : null;
+    const mk = (col, ts, v, q) => { v.push(start); q.push(`${ts} >= $${v.length}::date`); if (to) { v.push(to); q.push(`${ts} < ($${v.length}::date + 1)`); }
+      if (Q.account) { v.push(clean(Q.account, 40)); q.push(`${col}=$${v.length}`); } if (num(Q.user) !== null) { v.push(num(Q.user)); q.push(`a.user_id=$${v.length}`); }
+      if (num(Q.size) !== null) { v.push(num(Q.size)); q.push(`a.size=$${v.length}`); } };
+    const fv = []; const fq = []; mk('t.account_id', "t.ts AT TIME ZONE 'UTC'", fv, fq);
+    if (sym) { fv.push(sym); fq.push(`t.instrument=$${fv.length}`); } if (num(Q.minQty) !== null) { fv.push(num(Q.minQty)); fq.push(`t.qty>=$${fv.length}`); } if (num(Q.maxQty) !== null) { fv.push(num(Q.maxQty)); fq.push(`t.qty<=$${fv.length}`); }
+    fq.push('NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account=t.account_id)');
+    const pv = []; const pq = ['ta.fs_account IS NOT NULL', 'f.epoch=ta.epoch']; mk('ta.fs_account', "f.created_at AT TIME ZONE 'UTC'", pv, pq);
+    if (sym) { pv.push(sym + '-PERP'); pv.push('XYZ-' + sym + '-PERP'); pq.push(`f.market IN ($${pv.length - 1}, $${pv.length})`); }
+    if (num(Q.minQty) !== null) { pv.push(num(Q.minQty)); pq.push(`f.sz>=$${pv.length}`); } if (num(Q.maxQty) !== null) { pv.push(num(Q.maxQty)); pq.push(`f.sz<=$${pv.length}`); }
+    // each side fetches off+limit rows, then the merged list is cut; both sides are newest first
+    const n = off + lim; fv.push(n); pv.push(n);
+    const [fut, per] = await Promise.all([
+      db.all(`SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min, a.user_id FROM trades t JOIN accounts a ON a.id=t.account_id WHERE ${fq.join(' AND ')} ORDER BY t.ts DESC LIMIT $${fv.length}`, fv),
+      db.all(`SELECT ta.fs_account account_id, f.created_at ts, f.market instrument, f.side, f.sz::float qty, (f.realized - f.fee)::float pnl, a.user_id FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id JOIN accounts a ON a.id=ta.fs_account WHERE ${pq.join(' AND ')} ORDER BY f.created_at DESC, f.id DESC LIMIT $${pv.length}`, pv)]);
+    const ml = require('./journal_perps').marketLabel;
+    const P = per.map((x) => ({ account_id: x.account_id, ts: x.ts, instrument: ml(x.instrument), side: x.side, qty: x.qty, pnl: round2(x.pnl), hold_min: null, user_id: x.user_id, perps: true }));
+    return fut.concat(P).sort((x, y) => new Date(y.ts) - new Date(x.ts)).slice(off, off + lim); }));
   r.use('/tickets/:id', (req, res, next) => (req.params.id === 'sig' || req.params.id === 'live' || /^\d{1,9}$/.test(req.params.id) ? next() : res.status(404).json({ error: 'Ticket not found' })));
   // Trader search for the Support board's New Ticket drawer: every trader, by name, email or ID
   r.get('/ticket-traders', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const q = clean(req.query.q, 80).replace(/^#/, '').toLowerCase(); if (q.length < 2) return { rows: [] }; const like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
