@@ -15,4 +15,7 @@ assert.strictEqual(t.length, 2); assert.strictEqual(t[0].pnl, -22); assert.stric
 t = roundTrips([f(1, 'buy', 1, 0, 0, '2026-12-20T01:00:00Z'), f(2, 'buy', 1, 0, 0, '2026-12-20T01:00:00Z', { market: 'ETH-PERP' }), f(3, 'sell', 1, 3, 0, '2026-12-20T02:00:00Z', { market: 'ETH-PERP' })]);
 assert.strictEqual(t.length, 1); assert.strictEqual(t[0].ins, 'ETH');
 assert.strictEqual(holdLabel(45 * 60000), '45m'); assert.strictEqual(holdLabel(26 * 3600000), '1d 2h');
+// xyz markets show the symbol only
+t = roundTrips([f(1, 'buy', 1, 0, 0, '2026-12-20T01:00:00Z', { market: 'XYZ-TSLA-PERP' }), f(2, 'sell', 1, 3, 0, '2026-12-20T02:00:00Z', { market: 'XYZ-TSLA-PERP' })]);
+assert.strictEqual(t[0].ins, 'TSLA'); assert.strictEqual(require('../../server/journal_perps').marketLabel('XYZ-GOLD-PERP'), 'GOLD'); assert.strictEqual(require('../../server/journal_perps').marketLabel('BTC-PERP'), 'BTC');
 console.log('journal_perps ok');

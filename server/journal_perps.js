@@ -5,6 +5,11 @@
 
 const EPS = 1e-9;
 const TAGS = { tp: 'Take Profit', sl: 'Stop Loss', liquidation: 'Liquidation', breach: 'Breach Close', close: 'Close All' };
+// Market id -> what traders see: BTC-PERP -> BTC, XYZ-TSLA-PERP -> TSLA (the instrument symbol, as in server/trade/instruments.js)
+function marketLabel(id) {
+  const parts = String(id || '').replace(/-PERP$/, '').split('-');
+  return parts[parts.length - 1] || String(id || '');
+}
 const tagOf = (kind) => TAGS[kind] || 'Manual';
 const r2 = (v) => Math.round(v * 100) / 100;
 const iso = (v) => new Date(v).toISOString();
@@ -37,11 +42,11 @@ function roundTrips(fills) {
     const flat = Math.abs(next) < EPS; const flipped = !flat && Math.sign(next) !== Math.sign(s.pos) && s.pos !== 0;
     if (flat || flipped) {
       const t = s.trip;
-      out.push({ acct: f.fs, acctId: f.acct_id, day: iso(ts).slice(0, 10), ts: iso(ts), ins: String(f.market).replace(/-PERP$/, ''), side: t.dir, qty: qtyOf(t.max), pnl: r2(t.pnl), hold: holdLabel(ts - t.openAt), holdMin: Math.max(0, Math.round((ts - t.openAt) / 60000)), tag: tagOf(f.kind) });
+      out.push({ acct: f.fs, acctId: f.acct_id, day: iso(ts).slice(0, 10), ts: iso(ts), ins: marketLabel(f.market), side: t.dir, qty: qtyOf(t.max), pnl: r2(t.pnl), hold: holdLabel(ts - t.openAt), holdMin: Math.max(0, Math.round((ts - t.openAt) / 60000)), tag: tagOf(f.kind) });
       s.pos = flat ? 0 : next; s.trip = flat ? null : { openAt: ts, dir: next > 0 ? 'Long' : 'Short', max: Math.abs(next), pnl: 0 };
     } else s.pos = next;
   }
   return out.sort((a, b) => new Date(a.ts) - new Date(b.ts));
 }
 
-module.exports = { roundTrips, holdLabel, tagOf };
+module.exports = { marketLabel, roundTrips, holdLabel, tagOf };
