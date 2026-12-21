@@ -144,7 +144,15 @@ async function build(publicCatalog) {
   // the community section: the Discord invite and the social links (server/community.js, the same as GET /api/community)
   const community = await require('./community').data().catch((e) => { console.error('home community', e.message); return null; });
   const blogHome = await require('./blog').homeData().catch((e) => { console.error('home blog', e.message); return { has: false, latest: [] }; });
-  const CAT = { plans: pub.plans, evalRules: pub.evalRules, evalCommon: pub.evalCommon, fundedCommon: pub.fundedCommon, fundedCaps: pub.fundedCaps, instantRules: pub.instantRules, instantCommon: pub.instantCommon, instantCaps: pub.instantCaps, addons: pub.addons || {}, bundles: pub.bundles || [], bundleMode: pub.bundleMode, bundleLadder: pub.bundleLadder, maxDiscountPct: pub.maxDiscountPct, packLadder: pub.packLadder || null, credits: pub.credits || null, rules: pub.rules, resetPct: pub.resetPct };
+  // The plans section (web/landing2/HeroT.dc.html): each plan's family and step count, and Phase 2 of the 2-Step plans that are on
+  // sale (a Draft plan is not in pub.plans, so nothing about it reaches the page)
+  const RR = require('./rules'); const C = require('./catalog');
+  const plans = pub.plans.map((p) => Object.assign({}, p, { family: C.familyOf(p.id, cat), steps: C.stepsOf(p.id, cat) }));
+  const phase2 = {}; plans.filter((p) => p.steps === 2).forEach((p) => { phase2[p.id] = {}; p.sizes.forEach((z) => { const r = RR.rulesFor(cat, { plan: p.id, size: z.size, kind: 'evaluation', stage: 2, payout_count: 0 }); phase2[p.id][z.size] = { target: r.target, dll: r.dllOff ? 0 : r.dll, maxLoss: r.maxLoss }; }); });
+  const sold = plans.find((p) => p.kind === 'evaluation' && p.sizes.length);
+  const fr = sold ? RR.rulesFor(cat, { plan: sold.id, size: sold.sizes[0].size, kind: 'funded', payout_count: 0 }) : {};
+  const planMeta = { lev: (fr.lev || {}).btc_eth || C.LEV.btc_eth, capFirstN: fr.capFirstN || C.PAYOUT.capFirstN };
+  const CAT = { plans, phase2, planMeta, evalRules: pub.evalRules, evalCommon: pub.evalCommon, fundedCommon: pub.fundedCommon, fundedCaps: pub.fundedCaps, instantRules: pub.instantRules, instantCommon: pub.instantCommon, instantCaps: pub.instantCaps, addons: pub.addons || {}, bundles: pub.bundles || [], bundleMode: pub.bundleMode, bundleLadder: pub.bundleLadder, maxDiscountPct: pub.maxDiscountPct, packLadder: pub.packLadder || null, credits: pub.credits || null, rules: pub.rules, resetPct: pub.resetPct };
   // analytics: the PostHog project key from Back Office › Settings › Integrations (a public key, the same one the checkout uses)
   const ph = await require('./integrations').cfg('posthog').catch(() => null);
   // maintenance mode (Settings): the same message the checkout shows, as a banner on the public pages
