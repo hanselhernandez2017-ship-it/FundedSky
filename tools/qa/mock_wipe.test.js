@@ -69,6 +69,8 @@ async function realHash() {
     payouts: `SELECT md5(string_agg(row(p.code,p.amount,p.status)::text, '|' ORDER BY p.code)) h FROM payouts p JOIN users u ON u.id=p.user_id WHERE NOT (${MW})`,
     points_log: `SELECT md5(string_agg(row(p.id,p.user_id,p.delta)::text, '|' ORDER BY p.id)) h FROM points_log p JOIN users u ON u.id=p.user_id WHERE NOT (${MW})`,
     trades: `SELECT count(*)::text h FROM trades t JOIN accounts a ON a.id=t.account_id JOIN users u ON u.id=a.user_id WHERE NOT (${MW})`,
+    trade_accounts: `SELECT md5(string_agg(row(t.id,t.user_id,t.kind,t.status,t.balance)::text, '|' ORDER BY t.id)) h FROM trade_accounts t JOIN users u ON u.id=t.user_id WHERE NOT (${MW})`,
+    trade_rows: `SELECT (SELECT count(*) FROM trade_fills f JOIN trade_accounts t ON t.id=f.acct_id JOIN users u ON u.id=t.user_id WHERE NOT (${MW})) || '/' || (SELECT count(*) FROM trade_days f JOIN trade_accounts t ON t.id=f.acct_id JOIN users u ON u.id=t.user_id WHERE NOT (${MW})) || '/' || (SELECT count(*) FROM trade_events f JOIN trade_accounts t ON t.id=f.acct_id JOIN users u ON u.id=t.user_id WHERE NOT (${MW})) h`,
     notifications: `SELECT count(*)::text h FROM notifications n JOIN users u ON u.id=n.user_id WHERE NOT (${MW})`,
     audit: `SELECT count(*)::text h FROM audit WHERE action NOT LIKE 'mock.wipe%' AND action <> 'order.commission.void' AND (actor_id IS NULL OR actor_id IN (SELECT u.id FROM users u WHERE NOT (${MW}))) AND target IN ($2, $3)`
   };
@@ -229,6 +231,8 @@ test('dry run: reports what would happen and changes nothing', async () => {
   console.log(lines.join('\n'));
   assert.equal(DRY.mode, 'dry-run'); assert.equal(DRY.mock.traders, n0); assert.equal(DRY.deleted.users, n0);
   assert.ok(DRY.deleted.trades > 0 && DRY.deleted.accounts > 0 && DRY.deleted.orders > 0);
+  for (const t of ['trade_accounts', 'trade_fills', 'trade_days', 'trade_events', 'trade_positions']) assert.ok(DRY.deleted[t] > 0, t + ' is in the wipe');
+  assert.equal(DRY.mock.tradeAccounts, DRY.deleted.trade_accounts, 'every trade account of a mock trader is counted');
   for (const t of ['audit', 'outbox', 'campaign_sends', 'article_votes', 'mk_events', 'mk_touches', 'newsletter', 'auto_sent']) assert.ok(DRY.deleted[t] > 0, t + ' is in the wipe');
   assert.deepEqual(DRY.real.referrals.map((r) => r.user).sort(), [F.r1.id, F.r3.id].sort());
   assert.deepEqual(DRY.real.commission.map((o) => o.order), ['ORD-MWT-1']); assert.equal(DRY.real.commission[0].amount, 20);
@@ -249,6 +253,8 @@ test('dry run: reports what would happen and changes nothing', async () => {
 
 test('wipe: every mock row goes, real rows stay apart from the documented changes', async () => {
   const h0 = await realHash(); const mockAccs = (await db.all(`SELECT a.id FROM accounts a JOIN users u ON u.id=a.user_id WHERE ${MW}`, [LIKE])).map((r) => r.id);
+  const mockTids = (await db.all(`SELECT t.id FROM trade_accounts t JOIN users u ON u.id=t.user_id WHERE ${MW}`, [LIKE])).map((r) => r.id);
+  assert.ok(mockTids.length > 1000, 'the seed made trade accounts');
   const R = await mock.wipe({ log: quiet });
   assert.equal(R.mode, 'wipe'); assert.deepEqual(R.deleted, DRY.deleted, 'the wipe did what the dry run said');
   // mock rows: gone
@@ -257,6 +263,12 @@ test('wipe: every mock row goes, real rows stay apart from the documented change
   await zero('SELECT count(*)::int n FROM accounts WHERE id = ANY($1)', [mockAccs], 'mock accounts');
   await zero("SELECT count(*)::int n FROM orders WHERE provider='mock'", [], 'mock orders');
   await zero('SELECT count(*)::int n FROM trades WHERE account_id = ANY($1)', [mockAccs], 'mock trades');
+  await zero(`SELECT count(*)::int n FROM trade_accounts t JOIN users u ON u.id=t.user_id WHERE ${MW}`, [LIKE], 'mock trade accounts');
+  await zero('SELECT count(*)::int n FROM trade_accounts WHERE id = ANY($1::bigint[]) OR fs_account = ANY($2)', [mockTids, mockAccs], 'trade accounts by id');
+  for (const t of ['trade_fills', 'trade_days', 'trade_events', 'trade_positions', 'trade_orders', 'trade_funding']) await zero(`SELECT count(*)::int n FROM ${t} WHERE acct_id = ANY($1::bigint[])`, [mockTids], t);
+  await zero("SELECT count(*)::int n FROM audit WHERE target = ANY($1) OR (target = ANY($2) AND meta->>'sample' = 'true')", [mockTids.map((x) => 'T' + x), mockAccs], 'trade audit');
+  await zero('SELECT count(*)::int n FROM days WHERE account_id = ANY($1)', [mockAccs], 'mock days');
+  await zero('SELECT count(*)::int n FROM payouts WHERE account_id = ANY($1)', [mockAccs], 'mock payouts');
   await zero('SELECT count(*)::int n FROM audit WHERE actor_id = ANY($1) OR target = ANY($2)', [F.mockIds, [F.mockAcc, F.mockPayout, String(F.mockIds[0])]], 'audit');
   await zero('SELECT count(*)::int n FROM outbox WHERE to_email LIKE $1 OR user_id = ANY($2)', [LIKE, F.mockIds], 'outbox');
   await zero('SELECT count(*)::int n FROM campaign_sends WHERE email LIKE $1', [LIKE], 'campaign_sends');
