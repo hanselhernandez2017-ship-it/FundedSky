@@ -116,13 +116,16 @@ T2('mirror: fills copy balance and today\'s P&L; a breach fails the account with
 
 T2('outbox: a missing email template is logged and the row still done; a failing row retries with backoff', async () => {
   const M = require('../../server/mail'); const was = M.tplOf; M.tplOf = () => null;
+  // the bridge drains the outbox by itself when the engine reports a new row ('outbox' -> kick): while this part delivers by hand,
+  // that background drain is held (after any drain still running from an earlier test has finished), so the two never race
+  await B.drain(); const kicks = E.listeners('outbox'); E.removeAllListeners('outbox');
   try {
     const A = await buy(); await E.pause(A.ta.id, { reason: 'Payment review' });
     const id = (await db.one("SELECT id FROM trade_events WHERE fs_account=$1 AND kind='paused'", [A.id])).id;
     assert.equal(await B.deliverOne(id), true); assert.ok((await db.one('SELECT done_at FROM trade_events WHERE id=$1', [id])).done_at);
     assert.equal(await B.deliverOne(id), false, 'a done row is never delivered again');
     assert.equal((await db.one('SELECT count(*)::int n FROM notifications WHERE user_id=$1 AND title=$2', [A.uid, `${A.id} paused`])).n, 1);
-  } finally { M.tplOf = was; }
+  } finally { M.tplOf = was; for (const l of kicks) E.on('outbox', l); }
   const C = core.notify; core.notify = async () => { throw new Error('bell down'); };
   try {
     const A = await buy(); await E.pause(A.ta.id, { reason: 'x' }); const id = (await db.one("SELECT id FROM trade_events WHERE fs_account=$1 AND kind='paused'", [A.id])).id;
@@ -227,11 +230,19 @@ T2('reconcile: drift is reported (balance, status, missing trade account), nothi
   await db.q("UPDATE accounts SET phase='breached' WHERE id=$1", [C.id]);
   const uid = await mkUser(); const lost = 'FS-QA-' + crypto.randomBytes(3).toString('hex').toUpperCase(); FSIDS.push(lost);
   await db.q("INSERT INTO accounts(id,user_id,plan,size,kind,phase,start_bal,balance,peak_eod,floor) VALUES($1,$2,'classic',50000,'evaluation','active',50000,50000,50000,47000)", [lost, uid]);
-  const rep = await B.reconcile(); const mine = rep.drift.filter((x) => [A.id, C.id, lost].includes(x.account));
+  // the stored report keeps 200 rows; rep.all has every row, so this test finds its own accounts whatever other drift the database has.
+  // The report it overwrites is put back afterwards (it would name this test's accounts, which are deleted at the end).
+  const prev = await db.one("SELECT v FROM kv WHERE k='trade.reconcile.report'");
+  let rep, saved;
+  try { rep = await B.reconcile(); saved = (await db.one("SELECT v FROM kv WHERE k='trade.reconcile.report'")).v; }
+  finally { if (prev) await db.q("UPDATE kv SET v=$1 WHERE k='trade.reconcile.report'", [JSON.stringify(prev.v)]); else await db.q("DELETE FROM kv WHERE k='trade.reconcile.report'"); }
+  assert.equal(saved.n, rep.n); assert.equal(saved.drift.length, rep.drift.length);
+  assert.ok(Array.isArray(rep.all) && rep.all.length === rep.n && rep.drift.length === Math.min(200, rep.n));
+  const mine = rep.all.filter((x) => [A.id, C.id, lost].includes(x.account));
   assert.ok(mine.some((x) => x.account === A.id && x.what === 'balance'), JSON.stringify(mine));
   assert.ok(mine.some((x) => x.account === C.id && x.what === 'status' && x.trade_value === 'active'));
   assert.ok(mine.some((x) => x.account === lost && x.what === 'no trade account'));
-  assert.equal(+(await fsRow(A.id)).balance, 50012.34, 'not fixed'); assert.equal((await db.one("SELECT v FROM kv WHERE k='trade.reconcile.report'")).v.n, rep.n);
+  assert.equal(+(await fsRow(A.id)).balance, 50012.34, 'not fixed');
 });
 
 T2('sim: trade-linked accounts are skipped by the feed and the rollover', async () => {

@@ -122,6 +122,18 @@ test.after(async () => {
 });
 
 // ---------- pure ----------
+test('leverage caps by class come from the markets\' own maxLev (instruments.classMaxLev), never above the ceiling', () => {
+  const INS = require('../../server/trade/instruments'); const R = require('../../server/rules'); const keys = ['btc_eth', 'top10', 'crypto', 'equity', 'metals_energy', 'fx'];
+  const list = [{ sym: 'BTC', cat: 'crypto', maxLev: 20 }, { sym: 'ETH', cat: 'crypto', maxLev: 20 }, { sym: 'SOL', cat: 'crypto', maxLev: 20 }, { sym: 'PEPE', cat: 'crypto', maxLev: 10 }, { sym: 'WIF', cat: 'crypto', maxLev: 5 },
+    { sym: 'NVDA', cat: 'stocks', dex: 'xyz', maxLev: 10 }, { sym: 'XYZ100', cat: 'indices', dex: 'xyz', maxLev: 15 }, { sym: 'GOLD', cat: 'commodities', dex: 'xyz', maxLev: 50 }];
+  const M = INS.classMaxLev(list, (i) => R.levClass(i), keys);
+  assert.deepEqual(M, { btc_eth: 20, top10: 20, crypto: 10, equity: 15, metals_energy: 20, fx: 20 });
+  assert.deepEqual(INS.classMaxLev(null, (i) => R.levClass(i), keys), Object.fromEntries(keys.map((k) => [k, 20])));
+  const set = JSON.parse(JSON.stringify(require('../../server/catalog').DEFAULT_CATALOG.planRules.classic[50000]));
+  set.funded.lev.equity = 16; assert.match(PW.perpsSetErrors(set, 50000, M).join('|'), /Funded leverage for Stocks and Indices must be a whole number from 0 to 15x/);
+  set.funded.lev.equity = 15; set.eval.lev.crypto = 11; assert.match(PW.perpsSetErrors(set, 50000, M).join('|'), /Evaluation leverage for Other Crypto must be a whole number from 0 to 10x/);
+  set.eval.lev.crypto = 0; assert.deepEqual(PW.perpsSetErrors(set, 50000, M), []);
+});
 test('the reset message is the one core.resetAccount uses', () => { assert.equal(PW.NO_RESET, require('../../server/core').PERPS_NO_RESET); });
 test('catalog validation: the shipped perps catalog passes; out-of-range rules and caps are refused with the page\'s wording', () => {
   const C = JSON.parse(JSON.stringify(require('../../server/catalog').DEFAULT_CATALOG));
@@ -130,7 +142,11 @@ test('catalog validation: the shipped perps catalog passes; out-of-range rules a
   s.eval.dllPct = 7; s.eval.dll = 3500; assert.match(PW.catalogErrors(C).join('|'), /Classic \$50K: Evaluation daily loss can't be above the max loss/);
   s.eval.dllPct = 3; s.eval.dll = 1499; assert.match(PW.catalogErrors(C).join('|'), /daily loss in dollars doesn't match 3% of the size/);
   s.eval.dll = 1500; s.funded.bestDayPct = 40; assert.match(PW.catalogErrors(C).join('|'), /Best day limit must be above 0% and at most 100%/);
-  s.funded.bestDayPct = 0.4; s.eval.lev.btc_eth = 200; assert.match(PW.catalogErrors(C).join('|'), /leverage for BTC and ETH must be from 0 to 125/);
+  // leverage: never above what the class's markets allow (TRADE_LEV_CAP ceiling, 20 by default, with no live market list)
+  s.funded.bestDayPct = 0.4; s.eval.lev.btc_eth = 200; assert.match(PW.catalogErrors(C).join('|'), /Classic \$50K: Evaluation leverage for BTC and ETH must be a whole number from 0 to 20x/);
+  s.eval.lev.btc_eth = 21; assert.match(PW.catalogErrors(C).join('|'), /leverage for BTC and ETH must be a whole number from 0 to 20x/);
+  s.eval.lev.btc_eth = 2.5; assert.match(PW.catalogErrors(C).join('|'), /leverage for BTC and ETH must be a whole number/);
+  s.eval.lev.btc_eth = 20; assert.deepEqual(PW.catalogErrors(C), []);
   s.eval.lev.btc_eth = 10; s.funded.split = 40; assert.match(PW.catalogErrors(C).join('|'), /Profit split must be from 50% to 100%/);
   s.funded.split = 80; s.funded.firstDays = 2.5; assert.match(PW.catalogErrors(C).join('|'), /whole number from 0 to 60/);
   s.funded.firstDays = 3; s.eval.targetPct = 0; assert.match(PW.catalogErrors(C).join('|'), /profit target must be above 0%/);
@@ -300,13 +316,48 @@ T2('admin fields: engine on the account view and the ticket, trade health, Trade
   const fid = await futures(A.uid); assert.equal((await api(STAFF.support, 'GET', '/accounts/' + fid + '/full')).body.engine, null);
   const tr = await api(STAFF.support, 'GET', '/accounts/' + A.id + '/trades'); assert.equal(tr.status, 200); assert.equal(tr.body.perps, true); assert.equal(tr.body.tz, 'UTC'); assert.equal(tr.body.total, 2);
   assert.equal(tr.body.rows[0].instrument, 'BTC-PERP'); assert.equal(tr.body.rows[0].pnl, 100); assert.equal(tr.body.sum, 100); assert.equal(tr.body.rows[0].day, new Date().toISOString().slice(0, 10));
+  // Engine Loop (Last Tick): the engine's own last price-loop / day-roll pass (engine.lastTick), not the last account change
+  const before = E.lastTick().at; await E.sweep(); const tick = E.lastTick();
   const hl = await api(STAFF.finance, 'GET', '/health'); assert.equal(hl.status, 200); const T = hl.body.trade;
-  assert.ok(T.engine && T.engine.at); assert.ok(T.outbox && Number.isInteger(T.outbox.pending)); assert.ok(T.dayRoll && 'ok' in T.dayRoll); assert.ok('priceFeed' in T);
+  assert.ok(T.engine && T.engine.at); assert.equal(T.engine.at, tick.at.toISOString()); assert.equal(T.engine.price, tick.price.toISOString()); assert.ok(!before || tick.at >= before); assert.ok(T.outbox && Number.isInteger(T.outbox.pending)); assert.ok(T.dayRoll && 'ok' in T.dayRoll); assert.ok('priceFeed' in T);
   const tk = await db.one("INSERT INTO tickets(user_id,subject,category,channel,status,priority) VALUES($1,'qa','account','Email','open','normal') RETURNING id", [A.uid]);
   const tg = await api(STAFF.support, 'GET', '/tickets/' + tk.id); assert.equal(tg.status, 200, JSON.stringify(tg.body));
   const ta = tg.body.accounts.find((x) => x.id === A.id); assert.equal(ta.engine.id, A.ta.id); assert.equal(tg.body.accounts.find((x) => x.id === fid).engine, null);
   // a trader session never reaches it
   const tu = await db.one('SELECT * FROM users WHERE id=$1', [A.uid]); assert.equal((await api(tu, 'GET', '/tickets/' + tk.id)).status, 403);
+});
+T2('QA fixes: Futures Platforms lists futures accounts only; the account view, profile and dashboard count fills (never trades rows too); support topics', async () => {
+  px('BTC-PERP', 100); const A = await buy(); const fid = await futures(A.uid);
+  await E.placeOrder(A.ta.id, { cid: cid(), type: 'market', market: 'BTC-PERP', side: 'buy', sz: 10 });
+  px('BTC-PERP', 103); await E.placeOrder(A.ta.id, { cid: cid(), type: 'market', market: 'BTC-PERP', side: 'sell', sz: 10 });
+  // a futures trades row on the perps account (what the old mock seed wrote next to its fills) and a real one on the futures account
+  const today = R.utcDay();
+  await db.q("INSERT INTO trades(account_id,ts,day,instrument,side,qty,pnl,hold_min) VALUES($1,now(),$2,'BTC-PERP','Buy',10,30,5),($3,now(),$2,'ES','Buy',1,50,7)", [A.id, today, fid]);
+  try {
+    // Trading Platforms > Futures Platforms (Read Only): era=futures has the futures account only; era=trade the perps one
+    const ids = (x) => { assert.equal(x.status, 200, JSON.stringify(x.body)); return x.body.rows.map((r) => r.id); };
+    const mineF = await api(STAFF.risk, 'GET', '/accounts/page?era=futures&q=' + encodeURIComponent((await db.one('SELECT tid FROM users WHERE id=$1', [A.uid])).tid));
+    assert.deepEqual(ids(mineF), [fid]);
+    const mineT = await api(STAFF.risk, 'GET', '/accounts/page?era=trade&q=' + encodeURIComponent((await db.one('SELECT tid FROM users WHERE id=$1', [A.uid])).tid));
+    assert.deepEqual(ids(mineT), [A.id]);
+    assert.equal((await api(STAFF.support, 'GET', '/accounts/page?era=futures')).status, 403);
+    // account view: trades today and Days Traded from the fills (UTC), the trades row not counted
+    const full = (await api(STAFF.support, 'GET', '/accounts/' + A.id + '/full')).body;
+    assert.equal(full.tradesToday, 2); assert.equal(full.engine.tradesToday, 2); assert.equal(full.engine.daysTraded, 1); assert.equal(full.view.days, 1); assert.equal(full.engine.positions, 0);
+    assert.equal((await api(STAFF.support, 'GET', '/accounts/' + fid + '/full')).body.tradesToday, 1, 'a futures account still counts its trades rows');
+    // profile (Trading at a Glance): one round trip from the fills plus the futures trade; the perps account's trades row is left out
+    const ex = (await api(STAFF.admin, 'GET', '/users/' + A.uid + '/extra')).body;
+    const tr = ex.trades.filter((t) => t.account_id === A.id); assert.equal(tr.length, 1); assert.equal(tr[0].perps, true); assert.equal(tr[0].pnl, 30); assert.equal(tr[0].side, 'Long'); assert.ok(Number.isInteger(tr[0].hold_min));
+    assert.equal(ex.trades.filter((t) => t.account_id === fid).length, 1);
+    // trader dashboard: the perps account's trades are its round trips only
+    const u = await db.one('SELECT * FROM users WHERE id=$1', [A.uid]); const bt = await require('../../server/trader').boot(u, null, '');
+    const T = bt.TRADES.filter((t) => t.acct === A.id); assert.equal(T.length, 1); assert.match(T[0].t, /UTC/);
+    // support: FundedSky Trade is a topic traders see and can send; the old name is still accepted
+    const S = require('../../server/support');
+    assert.equal(await S.topic('FundedSky Trade'), 'FundedSky Trade'); assert.equal(await S.topic('fundedsky trade'), 'FundedSky Trade'); assert.equal(await S.topic('Platform and Login'), 'Platform and Login'); assert.equal(await S.topic('Nonsense Topic'), null);
+    assert.ok(bt.TOPICS.includes('FundedSky Trade')); assert.ok(!bt.TOPICS.includes('Platform and Login'));
+    const tk = await S.openTicket(u, { subject: 'Leverage question', body: 'How do I change leverage?', category: 'FundedSky Trade' }); assert.equal((await db.one('SELECT category FROM tickets WHERE id=$1', [tk.id])).category, 'FundedSky Trade');
+  } finally { await db.q('DELETE FROM trades WHERE account_id = ANY($1)', [[A.id, fid]]); }
 });
 T2('saved replies: reset once to the new defaults only when they are the old futures defaults; edited lists are kept and logged', async () => {
   const old = await db.one("SELECT v FROM kv WHERE k='store.support.macros'"); await kvSet('store.support.macros', old ? old.v : undefined); await kvSet('migr.supportmacros.perps.v1', undefined);

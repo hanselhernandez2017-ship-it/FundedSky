@@ -53,6 +53,11 @@
 //     After the commit the engine emits 'event' ({ id, acctId, kind, key }) for each and 'acct' (id, userId) as always.
 //   - onTx(fn): fn(t, acct, { events, positions, sum }) runs inside every committed change of a prop account, after the engine's
 //     own writes (the bridge mirrors balance/phase/days into accounts/days there; it may lock accounts, never before trade_accounts).
+//     get() (the app's engine) attaches the bridge's mirror itself, so no prop change can be committed without it.
+//   - lastTick(): when the price loop (a sweep or a market pass with a live price), the day roll pass (rollDue) and funding last
+//     finished in this process ({ at, price, roll, funding }, Dates or null). Back Office > Health reads it.
+//   - create({ scope }): tests only. An async function returning the trade account ids this engine may touch in its database-wide
+//     passes (start, funding, rollDue), so a test on a shared database never funds, rolls or breaches anyone else's account.
 'use strict';
 
 const EventEmitter = require('events');
@@ -115,6 +120,11 @@ function summary(acct, P, O, quote, inst) {
 function create(o) {
   const db = o.db; const feed = o.feed; const audit = o.audit || (async () => {}); const E = new EventEmitter(); E.setMaxListeners(0);
   let cfg = Object.assign({}, DEF, o.cfg || {}); let cfgAt = 0;
+  // the trade account ids a test engine is limited to (null: every account, the app's engine)
+  const scopeIds = async () => { if (typeof o.scope !== 'function') return null; const v = await o.scope(); return (Array.isArray(v) ? v : []).map(Number).filter((x) => x > 0); };
+  // last finished passes in this process (Health): price loop, day roll, funding
+  const ticks = { price: null, roll: null, funding: null };
+  const lastTick = () => { const all = [ticks.price, ticks.roll].filter(Boolean); return { at: all.length ? new Date(Math.max(...all.map((d) => d.getTime()))) : null, price: ticks.price, roll: ticks.roll, funding: ticks.funding }; };
   async function config() {
     if (o.cfg || Date.now() - cfgAt < 30000) return cfg;
     try { const r = await db.one("SELECT v FROM kv WHERE k='trade.cfg'"); const v = (r && r.v) || {}; const c = Object.assign({}, DEF); for (const k of Object.keys(DEF)) if (Number.isFinite(+v[k]) && +v[k] >= 0) c[k] = +v[k]; cfg = c; } catch (e) { /* keep the last */ }
@@ -517,6 +527,7 @@ function create(o) {
       await controls(); const s = byMarket.get(m); const q = quote(m); if (!s || !q || q.halted) return;
       for (const r of [...s.orders.values()]) if (crosses(r, q)) await execResting(r.id, r.acct_id).catch((e) => console.error('[trade] order ' + r.id, e.message));
       for (const id of [...s.accts]) await checkLiqFast(id).catch((e) => console.error('[trade] liquidation check ' + id, e.message));
+      ticks.price = new Date();
     } finally { busy.delete(m); }
   }
   async function execResting(orderId, acctId) {
@@ -608,7 +619,7 @@ function create(o) {
   const HOUR = 3600e3;
   async function fundingRun(hourMs = Math.floor(Date.now() / HOUR) * HOUR) {
     const hour = new Date(hourMs); let paid = 0;
-    const accts = await db.all('SELECT DISTINCT acct_id FROM trade_positions WHERE opened_at < $1', [hour]);
+    const accts = await db.all('SELECT DISTINCT acct_id FROM trade_positions WHERE opened_at < $1 AND ($2::bigint[] IS NULL OR acct_id = ANY($2::bigint[]))', [hour, await scopeIds()]);
     for (const { acct_id: id } of accts) {
       try {
         await locked(id, async (t, a, P, O) => {
@@ -634,7 +645,7 @@ function create(o) {
   let lastHour = 0; let fundingBusy = false;
   async function fundingTick(now = Date.now()) {
     const h = Math.floor(now / HOUR) * HOUR; if (h <= lastHour || fundingBusy) return 0; fundingBusy = true;
-    try { const n = await fundingRun(h); lastHour = h; if (n) console.log(`[trade] funding for ${new Date(h).toISOString()}: ${n} payments`); return n; }
+    try { const n = await fundingRun(h); lastHour = h; ticks.funding = new Date(); if (n) console.log(`[trade] funding for ${new Date(h).toISOString()}: ${n} payments`); return n; }
     finally { fundingBusy = false; }
   }
 
@@ -774,14 +785,16 @@ function create(o) {
   // o.ids: limit the roll to these trade accounts (tests use it so they never touch other accounts in the database)
   async function rollDue(now = new Date(), o = {}) {
     if (rolling) return { busy: true }; rolling = true; const out = { seen: 0, rolled: 0, stale: 0, breached: 0 };
-    const only = Array.isArray(o.ids) && o.ids.length ? o.ids.map(Number) : null;
+    let only = Array.isArray(o.ids) && o.ids.length ? o.ids.map(Number) : null;
     try {
+      const sc = await scopeIds(); if (sc) only = only ? only.filter((x) => sc.includes(x)) : sc;
       const ids = await db.all("SELECT id FROM trade_accounts WHERE kind <> 'practice' AND status IN ('active','paused') AND (day_start_at IS NULL OR day_start_at < $1) AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[])) ORDER BY id LIMIT 1000", [R.utcMidnight(now), only]);
       for (const { id } of ids) {
         out.seen++;
         try { const r = await enforce(id, { now, quiet: true }); if (r.roll && r.roll.rolled) out.rolled++; if ((r.roll && r.roll.stale) || r.stale) out.stale++; if (r.breach) out.breached++; }
         catch (e) { console.error('[trade] day roll T' + id, e.message); }
       }
+      ticks.roll = new Date();
     } finally { rolling = false; }
     return out;
   }
@@ -790,10 +803,12 @@ function create(o) {
   const timers = []; let listening = false;
   async function sweep() {
     for (const m of [...byMarket.keys()]) await processMarket(m);
+    ticks.price = new Date();
   }
   async function start() {
     await controls(true);
-    const ids =await db.all("SELECT DISTINCT acct_id FROM trade_positions UNION SELECT DISTINCT acct_id FROM trade_orders WHERE status='open'");
+    const sc = await scopeIds();
+    const ids = await db.all("SELECT acct_id FROM (SELECT DISTINCT acct_id FROM trade_positions UNION SELECT DISTINCT acct_id FROM trade_orders WHERE status='open') x WHERE $1::bigint[] IS NULL OR acct_id = ANY($1::bigint[])", [sc]);
     for (const r of ids) await refresh(r.acct_id);
     if (!listening) { listening = true; feed.on('tick', onTick); feed.on('book', onTick); feed.on('ctx', onTick); feed.on('markets', syncWatch); }
     const every = (ms, fn) => { const h = setInterval(() => bg(fn), ms); if (h.unref) h.unref(); timers.push(h); };
@@ -806,7 +821,7 @@ function create(o) {
 
   return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, setLeverage, reset, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket,
     openProp, byFs, withAccount, withFs, adjust, pauseIn, closeIn, pause, unpause, close, reinstate, setRules, enforce, rollDue, notify, onTx,
-    controls, statusNow, marketStatus });
+    controls, statusNow, marketStatus, lastTick });
 }
 
 let ENGINE = null;
@@ -814,6 +829,8 @@ function get() {
   if (ENGINE) return ENGINE;
   const db = require('../db'); const feed = require('./feed').get();
   ENGINE = create({ db, feed, audit: (actor, action, target, meta) => require('../core').audit(actor, action, target, meta).catch((e) => console.error('[trade] audit', e.message)) });
+  // the FundedSky accounts mirror (bridge.mirror via onTx) is on before anything can use this engine
+  require('./bridge').attach(ENGINE);
   return ENGINE;
 }
 

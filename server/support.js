@@ -108,7 +108,9 @@ async function articleStat(ref, kind, uid) { if (!['view', 'yes', 'no'].includes
     await c.q("INSERT INTO kv(k,v) VALUES('store.support.articlestats',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(v)]); }); }
 
 // Ticket topics: the list traders pick from plus the board's own topics. Returns the listed name, 'General' when none is given, or null when it is not on the list.
-const BOARD_TOPICS = ['Payouts', 'Breach Dispute', 'Billing and Refunds', 'Identity Check', 'Platform and Login', 'Rules Question', 'Account Changes', 'Affiliates', 'Risk Flag', 'General'];
+// 'FundedSky Trade' is the platform topic now (dashboard and Support board); 'Platform and Login', its old name, is still accepted
+// from dashboards loaded before the change and kept on older tickets.
+const BOARD_TOPICS = ['Payouts', 'Breach Dispute', 'Billing and Refunds', 'Identity Check', 'FundedSky Trade', 'Platform and Login', 'Rules Question', 'Account Changes', 'Affiliates', 'Risk Flag', 'General'];
 async function topic(v) { if (v == null || v === '') return 'General'; if (typeof v !== 'string') return null; const all = BOARD_TOPICS.concat(((await require('./content').all()).topics || []).map(String)); return all.find((x) => x.toLowerCase() === v.trim().toLowerCase()) || null; }
 
 // A new ticket from a trader: the dashboard's Support > New Ticket (channel Web) and Sky in the Intercom chat (server/finconn.js,

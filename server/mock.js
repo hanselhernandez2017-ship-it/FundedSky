@@ -127,7 +127,6 @@ function payoutQuote(F, A, days, pays, bal, t) {
 const BUF = {}; let BUFN = 0;
 const put = (table, row) => { (BUF[table] = BUF[table] || []).push(row); BUFN++; };
 const BULK = {
-  trades: [['account_id', 'text'], ['ts', 'timestamptz'], ['day', 'date'], ['instrument', 'text'], ['side', 'text'], ['qty', 'numeric'], ['pnl', 'numeric'], ['hold_min', 'int']],
   days: [['account_id', 'text'], ['day', 'date'], ['pnl', 'numeric'], ['n_trades', 'int'], ['eod_balance', 'numeric'], ['floor', 'numeric'], ['closed', 'bool'], ['start_equity', 'numeric'], ['end_equity', 'numeric']],
   trade_fills: [['acct_id', 'bigint'], ['market', 'text'], ['side', 'text'], ['px', 'numeric'], ['sz', 'numeric'], ['fee', 'numeric'], ['kind', 'text'], ['realized', 'numeric'], ['mark_px', 'numeric'], ['book_px', 'numeric'], ['slip_bps', 'numeric'], ['balance_after', 'numeric'], ['created_at', 'timestamptz']],
   trade_days: [['acct_id', 'bigint'], ['day', 'date'], ['start_equity', 'numeric'], ['end_equity', 'numeric'], ['realized', 'numeric'], ['fees', 'numeric'], ['trades', 'int'], ['volume', 'numeric']],
@@ -160,7 +159,7 @@ async function finish(acc, P, o = {}) {
   let closedAt = null; let closedWhy = null;
   if (o.closeAt) { status = 'closed'; phase = 'closed'; closedAt = o.closeAt; closedWhy = o.closeWhy || 'Closed'; }
   const live = status === 'active';
-  // fills, days and legacy rows
+  // fills and days (a FundedSky Trade account's trades are its fills: no futures trades rows, which would show every trade twice)
   let hi = A.start; let peak = A.start; let best = 0; let winDays = 0; let cbest = 0; const lastPay = P.pays.length ? P.pays[P.pays.length - 1].day : null;
   for (const d of days) {
     let b = d.fb; let real = 0; let fees = 0; let vol = 0;
@@ -168,7 +167,6 @@ async function finish(acc, P, o = {}) {
       b = r2(b - x.fo); put('trade_fills', [T, x.id, x.side, x.entry, x.sz, x.fo, 'trade', 0, x.entry, x.entry, r2(rnd() * 1.5), b, iso8(x.openAt)]);
       b = r2(b + x.realized - x.fc); put('trade_fills', [T, x.id, x.side === 'buy' ? 'sell' : 'buy', x.exit, x.sz, x.fc, x.kind, x.realized, x.exit, x.exit, r2(rnd() * 1.5), b, iso8(x.closeAt)]);
       real += x.realized; fees += x.fo + x.fc; vol += x.notional + r2(x.sz * x.exit);
-      put('trades', [fsId, iso8(x.closeAt), d.day, x.id, x.side === 'buy' ? 'Buy' : 'Sell', x.sz, x.net, x.hold]);
     }
     const pnl = r2(d.end - d.start); peak = Math.max(peak, d.end); best = Math.max(best, pnl); if (!lastPay || d.day > lastPay) { cbest = Math.max(cbest, pnl); if (pnl >= A.start * 0.005) winDays++; }
     put('trade_days', [T, d.day, d.start, d.end, r2(real), r2(fees), d.trips.length * 2, r2(vol)]);

@@ -109,8 +109,9 @@ test.before(async () => {
   F.add('BTC-PERP', { sym: 'BTC', szDec: 3, hlMaxLev: 40, maxLev: 20 }); F.add('ETH-PERP', { sym: 'ETH', szDec: 2, hlMaxLev: 25, maxLev: 20 });
   F.add('SOL-PERP', { sym: 'SOL', szDec: 2, hlMaxLev: 20, maxLev: 20 }); F.add('XYZ-EUR-PERP', { sym: 'EUR', cat: 'fx', dex: 'xyz', szDec: 1, hlMaxLev: 20, maxLev: 20, label: 'EUR-USD' });
   prices();
-  E = ENG.create({ db, feed: F, cfg: CFG0, markets: MK, audit: async () => {} });
-  EF = ENG.create({ db, feed: F, cfg: CFGF, markets: MK, audit: async () => {} });
+  // scope: funding, day rolls and start only ever touch this test's own trade accounts (never the seeded ones in a shared database)
+  E = ENG.create({ db, feed: F, cfg: CFG0, markets: MK, scope: async () => TIDS, audit: async () => {} });
+  EF = ENG.create({ db, feed: F, cfg: CFGF, markets: MK, scope: async () => TIDS, audit: async () => {} });
 });
 test.after(async () => {
   if (!DB_OK) return;
@@ -407,4 +408,27 @@ T2('day base: an account made without one gets it from rollDue quietly (no acct 
     await db.q('UPDATE trade_accounts SET day_start_at=$2 WHERE id=$1', [A.id, R.utcMidnight(new Date(), -1)]);
     await E.rollDue(new Date(), { ids: [A.id] }); a = await acct(A.id); assert.equal(seen.length, 1); assert.equal((await events(A.id)).filter((e) => e.kind === 'day_closed').length, 1);
   } finally { E.removeListener('acct', on); }
+});
+
+T2('scope: a test engine funds, rolls, starts and breaches only its own accounts; lastTick reports the loop and the day roll', async () => {
+  prices(); const EO = ENG.create({ db, feed: F, cfg: CFG0, markets: MK, audit: async () => {} });
+  // an account outside the scope (as a seeded account in a shared database is): opened and traded by another engine
+  const O = await prop({ engine: EO }); TIDS.splice(TIDS.indexOf(O.id), 1);
+  try {
+    await EO.placeOrder(O.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 50 }));
+    const hour = Math.floor(Date.now() / 3600e3) * 3600e3; await db.q('UPDATE trade_positions SET opened_at=$2 WHERE acct_id=$1', [O.id, new Date(hour - 60000)]);
+    await db.q('UPDATE trade_accounts SET day_start_at=$2 WHERE id=$1', [O.id, R.utcMidnight(new Date(), -1)]);
+    const t0 = E.lastTick(); px('BTC-PERP', 100, { oi: 1e7, funding: 0.001 });
+    await E.fundingRun(hour); assert.equal((await db.all('SELECT 1 FROM trade_funding WHERE acct_id=$1', [O.id])).length, 0, 'not funded');
+    const rd = await E.rollDue(); assert.ok(!rd.busy); assert.equal(new Date((await acct(O.id)).day_start_at).getTime(), R.utcMidnight(new Date(), -1).getTime(), 'not rolled');
+    const ES = ENG.create({ db, feed: F, cfg: CFG0, markets: MK, scope: async () => TIDS, audit: async () => {} }); await ES.start(); ES.stop();
+    const slot = ES._index.get('BTC-PERP'); assert.ok(!slot || !slot.accts.has(O.id), 'not loaded by start');
+    // a price that would break it: the scoped engines never look at it
+    px('BTC-PERP', 1, { oi: 1e7, funding: 0 }); await E.processMarket('BTC-PERP'); await ES.processMarket('BTC-PERP'); await E.sweep();
+    assert.equal((await acct(O.id)).status, 'active');
+    const t1 = E.lastTick(); assert.ok(t1.price && t1.roll && t1.at); assert.ok(!t0.at || t1.at >= t0.at); assert.equal(t1.at.getTime(), Math.max(t1.price.getTime(), t1.roll.getTime()));
+    assert.equal(ENG.create({ db, feed: F, cfg: CFG0, markets: MK, audit: async () => {} }).lastTick().at, null, 'a new engine has not ticked');
+  } finally {
+    prices(); await db.q('DELETE FROM audit WHERE target=$1', ['T' + O.id]);
+  }
 });
