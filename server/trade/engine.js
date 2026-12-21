@@ -22,6 +22,17 @@
 //             its markets is halted (stale prices); it is tried again as soon as prices are fresh.
 // Status      every order checks the account's status again under its row lock: active trades; paused can only close
 //             (reduce-only orders, close, TP/SL) and cancel; breached, passed, closed and liquidated can only cancel.
+// Markets    the control board's status for each market (kv trade.markets / trade.halt, adminapi.readControls / statusOf), for
+//             every account (Practice too). Cached here: refreshed at once on adminapi.events 'change', every CTRL_MS (2 s) and,
+//             at most that old, before each order and each price-loop pass. 'controls' is emitted after a change.
+//             close_only: only orders that make a position smaller (reduce-only, close, TP/SL) and cancels; a resting order that
+//               would add exposure is cancelled when it would fill (policy.marketGate).
+//             halted (or Halt All): cancels only. The market reads as halted in quote() (like a stale feed), so nothing is placed
+//               or filled, TP/SL do not trigger, and rule checks, liquidation and the day roll of every account holding it wait
+//               (nothing is decided or closed at a halted price). Funding for that market is skipped while it is halted.
+//               Resume: the next price-loop pass and rollDue pick the waiting accounts up (a sweep and a rollDue are started at once).
+//             A prop account whose checks are waiting (it holds a halted or stale market) can only reduce positions anywhere until
+//             they run again, so it cannot trade past its lines unseen; resting orders that add exposure wait (not cancelled).
 // Concurrency every change to an account runs in one transaction that first locks its trade_accounts row (locked()). When the
 //             FundedSky account (accounts) is needed too, it is locked second (withAccount): always trade_accounts first.
 //
@@ -109,15 +120,49 @@ function create(o) {
     try { const r = await db.one("SELECT v FROM kv WHERE k='trade.cfg'"); const v = (r && r.v) || {}; const c = Object.assign({}, DEF); for (const k of Object.keys(DEF)) if (Number.isFinite(+v[k]) && +v[k] >= 0) c[k] = +v[k]; cfg = c; } catch (e) { /* keep the last */ }
     cfgAt = Date.now(); return cfg;
   }
-  // kv trade.markets: per-market settings ({ "<MARKET-ID>": { oiPct: 0.01 } }, fractions); o.markets replaces it (tests)
-  let mkts = {}; let mktsAt = 0;
-  async function marketsCfg() {
-    if (o.markets) return o.markets;
-    if (Date.now() - mktsAt < 30000) return mkts;
-    try { const r = await db.one("SELECT v FROM kv WHERE k='trade.markets'"); const v = r && r.v; mkts = v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (e) { /* keep the last */ }
-    mktsAt = Date.now(); return mkts;
+  // The control board's settings: { markets: kv trade.markets (oiPct fractions, status), halt: kv trade.halt }.
+  // Tests: o.controls (object or function) replaces them; o.markets alone stands for trade.markets with no Halt All.
+  const ADM = () => require('./adminapi');
+  const CTRL_MS = o.ctrlMs || 2000;
+  const plain = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  let ctrl = { markets: {}, halt: {} }; let ctrlAt = 0; let ctrlLoad = null;
+  const fixedCtrl = () => (o.controls ? (typeof o.controls === 'function' ? o.controls() : o.controls) : o.markets ? { markets: o.markets, halt: {} } : null);
+  const ctrlNow = () => fixedCtrl() || ctrl;
+  // the effective status of a market now: 'open' | 'close_only' | 'halted'
+  const statusNow = (id) => ADM().statusOf(ctrlNow(), id);
+  function setControls(c) {
+    const before = ctrl; ctrl = { markets: plain(c && c.markets), halt: plain(c && c.halt) }; ctrlAt = Date.now();
+    const was = (id) => ADM().statusOf(before, id) === 'halted'; const is = (id) => ADM().statusOf(ctrl, id) === 'halted';
+    const resumed = [...byMarket.keys()].filter((m) => was(m) && !is(m));
+    if (JSON.stringify(before) !== JSON.stringify(ctrl)) E.emit('controls', ctrl);
+    // waiting orders, checks and day rolls on markets that reopened: at once rather than on the next timer
+    if (resumed.length && listening) { bg(() => sweep()); bg(() => rollDue()); }
   }
-  const inst = (id) => feed.instrument(id); const quote = (id) => feed.quote(id);
+  // the settings, at most CTRL_MS old (force: read now). A failed read keeps the last known settings and is tried again next time.
+  async function controls(force) {
+    const f = fixedCtrl(); if (f) return f;
+    if (!force && ctrlAt && Date.now() - ctrlAt < CTRL_MS) return ctrl;
+    if (!ctrlLoad) ctrlLoad = ADM().readControls(db).then(setControls).catch((e) => console.error('[trade] controls', e.message)).then(() => { ctrlLoad = null; });
+    await ctrlLoad; return ctrl;
+  }
+  const onCtrlChange = (c) => { if (c && typeof c === 'object') setControls(c); else ctrlAt = 0; };
+  if (!fixedCtrl()) ADM().events.on('change', onCtrlChange);
+  // kv trade.markets: per-market settings ({ "<MARKET-ID>": { oiPct: 0.01, status } }, fractions)
+  const marketsCfg = async () => (await controls()).markets;
+  // markets that are not open, for the API: { all: Halt All on, status: { "<MARKET-ID>": 'close_only' | 'halted' } }
+  function marketStatus() {
+    const c = ctrlNow(); const out = { all: plain(c.halt).all === true, status: {} };
+    for (const id of Object.keys(plain(c.markets))) { const s = ADM().statusOf(c, id); if (s !== 'open') out.status[id] = s; }
+    return out;
+  }
+  const inst = (id) => feed.instrument(id);
+  // the feed's quote; a market the board halted reads as halted (ctrlHalt) so every price-driven path waits as on a stale feed
+  const quote = (id) => { const q = feed.quote(id); if (!q || statusNow(id) !== 'halted') return q; return Object.assign({}, q, { halted: true, haltWhy: q.halted ? q.haltWhy : 'halted by FundedSky', ctrlHalt: true }); };
+  // a market held in P whose quote is not live (halted by the board, or a stale feed): checks wait while there is one
+  const waitingOn = (P) => { const p = P.find((x) => { const q = quote(x.market); return !q || q.halted || !(+q.mark > 0); }); return p ? p.market : null; };
+  const labelOf = (id) => { const i = inst(id); return (i && i.label) || id; };
+  // a market held in P that the board halted (or null)
+  const haltedIn = (P) => { const p = P.find((x) => statusNow(x.market) === 'halted'); return p ? p.market : null; };
   // highest leverage for this account on a market: the market's own, and for prop accounts the rules' class cap (0: not tradable)
   const capOf = (a, ins) => { const c = POL.forAccount(a).maxLev(ins); return c == null ? ins.maxLev : Math.max(0, Math.min(ins.maxLev, c)); };
   const levOf = (a, m) => { const ins = inst(m); const L = (a.lev || {})[m]; const max = ins ? capOf(a, ins) : 1; return Math.max(1, Math.min(max, parseInt(L, 10) || Math.min(cfg.defaultLev, max))); };
@@ -292,14 +337,18 @@ function create(o) {
   async function state(acctId) {
     const a = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]); if (!a) return null;
     const [P, O] = await Promise.all([db.all('SELECT * FROM trade_positions WHERE acct_id=$1 ORDER BY market', [acctId]), db.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND status IN ('open','waiting') ORDER BY id DESC", [acctId])]);
-    const c = await config(); const s = summary(a, P, O, quote, inst);
-    const acct = { id: a.id, kind: a.kind, status: a.status, start: +a.start_balance, epoch: a.epoch, resets: a.resets, liquidatedAt: a.liquidated_at, lev: a.lev || {} };
+    const c = await config(); await controls(); const s = summary(a, P, O, quote, inst);
+    // each position's market status ('open' | 'close_only' | 'halted'); checksWait: a held market is halted, so rule checks,
+    // liquidation and the day roll wait (prop accounts can then only reduce)
+    for (const p of s.positions) p.status = statusNow(p.market);
+    const hm = haltedIn(P);
+    const acct = { id: a.id, kind: a.kind, status: a.status, start: +a.start_balance, epoch: a.epoch, resets: a.resets, liquidatedAt: a.liquidated_at, lev: a.lev || {}, checksWait: !!hm, haltedMarket: hm };
     // prop accounts: the linked FundedSky account, the day's starting equity (daily loss base) and the rule lines on current prices
     if (PROP(a)) {
       const dse = a.day_start_equity != null ? +a.day_start_equity : null; const k = R.perpsCheck(a.rules || {}, { equity: s.equity, dayStartEquity: dse, open: P.length > 0, status: 'active' });
       Object.assign(acct, { fsAccount: a.fs_account, dayStartEquity: dse, dayStartAt: a.day_start_at, highWater: a.high_water != null ? +a.high_water : null, closedReason: a.closed_reason || null, stale: !fresh(P), lines: k.lines, left: k.left });
     }
-    return { acct, sum: s, orders: O.map(orderOut), fees: { taker: c.takerBps, maker: c.makerBps }, defaultLev: c.defaultLev };
+    return { acct, sum: s, orders: O.map(orderOut), fees: { taker: c.takerBps, maker: c.makerBps }, defaultLev: c.defaultLev, markets: marketStatus() };
   }
   const orderOut = (r) => ({ id: r.id, cid: r.cid, market: r.market, side: r.side, type: r.type, px: r.px, trig: r.trigger_px, sz: r.sz, filled: +r.filled_sz, avg: r.avg_px, reduceOnly: r.reduce_only, parent: r.parent_id, status: r.status, reason: r.reason, lev: r.lev, at: r.created_at, upd: r.updated_at });
   async function history(acctId, kind) {
@@ -323,7 +372,7 @@ function create(o) {
     const opt = (k) => (b[k] == null || b[k] === '' ? null : +b[k] > 0 && Number.isFinite(+b[k]) ? INS.roundPx(+b[k], ins.szDec) : bad(`Enter a valid ${k === 'tp' ? 'take profit' : 'stop loss'} price.`));
     return { ins, market: m, cid: String(b.cid), side, type, sz, px, reduceOnly: b.reduceOnly === true, tp: opt('tp'), sl: opt('sl') };
   }
-  const halted = (ins) => { const q = quote(ins.id); if (!q || q.halted) bad(`Trading in ${ins.label} is paused because its price feed is not live${q && q.haltWhy ? ' (' + q.haltWhy + ')' : ''}. Try again in a moment.`, 409); return q; };
+  const halted = (ins) => { if (statusNow(ins.id) === 'halted') POL.marketGate('halted'); const q = quote(ins.id); if (!q || q.halted) bad(`Trading in ${ins.label} is paused because its price feed is not live${q && q.haltWhy ? ' (' + q.haltWhy + ')' : ''}. Try again in a moment.`, 409); return q; };
   // the status gate under the row lock (api.js gate() checks the same before the lock). op: 'open' (can add risk, leverage) | 'reduce'
   function gateIn(a, op) {
     if (a.status === 'active') return;
@@ -344,7 +393,7 @@ function create(o) {
     const c = await config(); const o = parse(input); const { ins } = o;
     // an order already made with this cid is returned as it is, before any price checks
     const dup = await db.one('SELECT * FROM trade_orders WHERE acct_id=$1 AND cid=$2', [acctId, o.cid]); if (dup) return { order: orderOut(dup), dup: true };
-    halted(ins);
+    await controls(); halted(ins);
     const book = await feed.bookFor(o.market, c.bookMaxAge); const mk = await marketsCfg();
     if (o.type === 'market' && !book) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409);
     await rollFirst(acctId);
@@ -356,6 +405,9 @@ function create(o) {
       const pos = P.find((p) => p.market === o.market); const psz = pos ? +pos.sz : 0; const dirn = o.side === 'buy' ? 1 : -1;
       let sz = o.sz;
       if (o.reduceOnly) { if (!psz || sgn(psz) === dirn) bad('A reduce-only order can only make an open position smaller.'); sz = Math.min(sz, Math.abs(psz)); }
+      // the market's status (close-only: nothing that adds exposure), then a prop account whose rule checks are waiting
+      POL.marketGate(statusNow(o.market), { posSz: psz, sz, dirn });
+      if (PROP(a) && POL.grows(psz, dirn, sz)) { const w = waitingOn(P); if (w) bad(`Rule checks on this account are waiting while ${labelOf(w)} ${statusNow(w) === 'halted' ? 'is halted' : 'has no live price'}, so you can only close or reduce positions until it is back.`, 409); }
       POL.forAccount(a).preOrder(a, o, { ins, quote: q, posSz: psz, sz, dirn, reduceOnly: o.reduceOnly, markets: mk });
       // the price this order is likely to get, for the margin check: the book walk for market orders, the limit price otherwise
       const levels = book ? (o.side === 'buy' ? book.asks : book.bids) : [];
@@ -412,6 +464,8 @@ function create(o) {
   async function setLeverage(acctId, market, lev) {
     const ins = INS.ID_RE.test(String(market || '')) ? inst(market) : null; if (!ins) bad('That market is not available.');
     const L = parseInt(lev, 10); if (!(L >= 1 && L <= ins.maxLev)) bad(`Leverage for ${ins.label} can be 1× to ${ins.maxLev}×.`);
+    // a halted market takes cancels only (its margin would be judged on a halted price)
+    await controls(); if (statusNow(ins.id) === 'halted') POL.marketGate('halted');
     return locked(acctId, async (t, a, P, O) => {
       active(a); const cap = capOf(a, ins);
       if (cap < 1) bad(`${ins.label} cannot be traded on this account.`, 403);
@@ -451,7 +505,7 @@ function create(o) {
   async function processMarket(m) {
     if (busy.has(m)) return; busy.add(m);
     try {
-      const s = byMarket.get(m); const q = quote(m); if (!s || !q || q.halted) return;
+      await controls(); const s = byMarket.get(m); const q = quote(m); if (!s || !q || q.halted) return;
       for (const r of [...s.orders.values()]) if (crosses(r, q)) await execResting(r.id, r.acct_id).catch((e) => console.error('[trade] order ' + r.id, e.message));
       for (const id of [...s.accts]) await checkLiqFast(id).catch((e) => console.error('[trade] liquidation check ' + id, e.message));
     } finally { busy.delete(m); }
@@ -470,6 +524,11 @@ function create(o) {
       if (r.type === 'limit') {
         const pos = P.find((p) => p.market === r.market); let sz = r10(+r.sz - +r.filled_sz);
         if (r.reduce_only) { const ps = pos ? +pos.sz : 0; if (!ps || (ps > 0) === (r.side === 'buy')) { await t.q("UPDATE trade_orders SET status='cancelled', reason='No position to reduce', updated_at=now() WHERE id=$1", [r.id]); return null; } sz = Math.min(sz, Math.abs(ps)); }
+        else if (POL.grows(pos ? +pos.sz : 0, r.side === 'buy' ? 1 : -1, sz)) {
+          // adds exposure: cancelled in a close-only market; on a prop account whose checks are waiting it waits (stays open)
+          if (statusNow(r.market) === 'close_only') { await t.q("UPDATE trade_orders SET status='cancelled', reason='The market is in close-only mode', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
+          if (PROP(a) && waitingOn(P)) return null;
+        }
         const f = await fill(t, a, P, O, { orderId: r.id, market: r.market, side: r.side, sz, px: +r.px, liquidity: 'maker', kind: r.reduce_only ? 'close' : 'trade', bookPx: r.side === 'buy' ? q.ask : q.bid });
         await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [r.id]); await afterFill(t, a, P, O); return f;
       }
@@ -631,7 +690,7 @@ function create(o) {
     needProp(a); if (a.status === 'closed') return { already: true, status: a.status };
     const reason = clean(o.reason, 300) || 'Closed by FundedSky';
     const [P, O] = await freshRows(t, a);
-    if (P.length && !fresh(P)) bad('A market this account holds has no live price right now, so its positions cannot be closed. Try again in a moment.', 409);
+    if (P.length && !fresh(P)) bad(haltedIn(P) ? `${labelOf(haltedIn(P))} is halted, so this account's positions cannot be closed until it reopens.` : 'A market this account holds has no live price right now, so its positions cannot be closed. Try again in a moment.', 409);
     const n = await t.q("UPDATE trade_orders SET status='cancelled', reason='Account closed', updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting')", [a.id]); O.length = 0;
     const closed = await closeAll(t, a, P, O, 'close');
     await t.q('UPDATE trade_accounts SET balance=$2 WHERE id=$1', [a.id, r6(+a.balance)]);
@@ -657,7 +716,7 @@ function create(o) {
     return locked(id, async (t, a, P, O) => {
       needProp(a); if (a.status === 'active') return { already: true, status: a.status };
       if (!['breached', 'passed', 'closed', 'paused'].includes(a.status)) bad(`This account cannot be reinstated from ${a.status}.`, 409);
-      if (P.length && !fresh(P)) bad('A market this account holds has no live price right now. Try again in a moment.', 409);
+      if (P.length && !fresh(P)) bad(haltedIn(P) ? `${labelOf(haltedIn(P))} is halted. Try again when it reopens.` : 'A market this account holds has no live price right now. Try again in a moment.', 409);
       const s = summary(a, P, O, quote, inst); const was = a.status; const rebase = o.rebaseDay !== false;
       const dse = rebase || a.day_start_equity == null ? R.dayStartEquity(a.balance, s.equity) : +a.day_start_equity;
       const k = R.perpsCheck(a.rules || {}, { equity: s.equity, dayStartEquity: dse, open: P.length > 0, status: 'active' });
@@ -711,17 +770,21 @@ function create(o) {
     for (const m of [...byMarket.keys()]) await processMarket(m);
   }
   async function start() {
-    const ids = await db.all("SELECT DISTINCT acct_id FROM trade_positions UNION SELECT DISTINCT acct_id FROM trade_orders WHERE status='open'");
+    await controls(true);
+    const ids =await db.all("SELECT DISTINCT acct_id FROM trade_positions UNION SELECT DISTINCT acct_id FROM trade_orders WHERE status='open'");
     for (const r of ids) await refresh(r.acct_id);
     if (!listening) { listening = true; feed.on('tick', onTick); feed.on('book', onTick); feed.on('ctx', onTick); feed.on('markets', syncWatch); }
     const every = (ms, fn) => { const h = setInterval(() => bg(fn), ms); if (h.unref) h.unref(); timers.push(h); };
     every(5000, sweep); every(60000, () => fundingTick()); setTimeout(() => bg(() => fundingTick()), 20000).unref();
     every(15000, () => rollDue()); setTimeout(() => bg(() => rollDue()), 3000).unref();
+    // the board's settings stay current here even when they were changed by another server (no 'change' event reaches us)
+    if (!fixedCtrl()) { const h = setInterval(() => { controls(true).catch(() => {}); }, CTRL_MS); if (h.unref) h.unref(); timers.push(h); }
   }
-  function stop() { for (const h of timers) clearInterval(h); timers.length = 0; for (const h of pending.values()) clearTimeout(h); pending.clear(); if (listening) { feed.removeListener('tick', onTick); feed.removeListener('book', onTick); feed.removeListener('ctx', onTick); feed.removeListener('markets', syncWatch); listening = false; } }
+  function stop() { ADM().events.removeListener('change', onCtrlChange); for (const h of timers) clearInterval(h); timers.length = 0; for (const h of pending.values()) clearTimeout(h); pending.clear(); if (listening) { feed.removeListener('tick', onTick); feed.removeListener('book', onTick); feed.removeListener('ctx', onTick); feed.removeListener('markets', syncWatch); listening = false; } }
 
   return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, setLeverage, reset, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket,
-    openProp, byFs, withAccount, withFs, adjust, pauseIn, closeIn, pause, unpause, close, reinstate, setRules, enforce, rollDue, notify, onTx });
+    openProp, byFs, withAccount, withFs, adjust, pauseIn, closeIn, pause, unpause, close, reinstate, setRules, enforce, rollDue, notify, onTx,
+    controls, statusNow, marketStatus });
 }
 
 let ENGINE = null;
