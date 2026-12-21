@@ -27,7 +27,7 @@ module.exports = function build404({ HEAD, out }) {
   const MOON = '<svg class="thm-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path></svg>';
   const hdr = `<section class="x-hero x-hero-bar no-promo" aria-label="Site header">
 <header class="hd"><div class="hd-in">
-<a class="logo" href="${SITE}/"><b>fundedsky</b><i>futures</i></a>
+<a class="logo" href="${SITE}/"><b>fundedsky</b><i>perps</i></a>
 <nav class="nav" aria-label="Main">${NAV.map(([l, h]) => `<a class="nav-a" href="${h}" aria-current="false">${l}</a>`).join('')}</nav>
 <div class="hd-r">
 <button type="button" class="thm" role="switch" aria-checked="false" aria-label="Light mode" title="Switch to light mode"><span class="nf-sun">${SUN}</span><span class="nf-moon">${MOON}</span></button>

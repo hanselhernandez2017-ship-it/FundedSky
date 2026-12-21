@@ -32,7 +32,7 @@ Rules:
 - **Title Case** for headings, tabs, buttons and labels.
 
 ## Logo
-- **Wordmark and badge:** lowercase "fundedsky" (weight 700, letter-spacing −0.045em), then the badge "futures" at **the same font
+- **Wordmark and badge:** lowercase "fundedsky" (weight 700, letter-spacing −0.045em), then the badge "perps" at **the same font
   size** as the wordmark.
 - **Badge style:** weight 650, letter-spacing −0.03em, padding .08em .28em .14em, radius .26em, background `#7CC4FF`, text `#08080A`.
   It looks the same in both themes.
@@ -40,7 +40,7 @@ Rules:
 - **Favicon, app icons and the dashboard's collapsed-sidebar mark:** the crystal (glass) FS square from the Discord kit: a
   frosted-glass rounded square with a white "FS" over the blurred blue London photo. Files in `web/runtime/` (`favicon-16/32/48.png`,
   `favicon.ico`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, `fs-mark-64/96.png`), drawn by `tools/brand/fsmark.py`.
-  Rerun the script rather than editing the PNGs; 16 and 32 px are deliberately simpler. The photo never goes under the "futures" badge.
+  Rerun the script rather than editing the PNGs; 16 and 32 px are deliberately simpler. The photo never goes under the "perps" badge.
 
 ## Shape and spacing
 - **Corner radius:** 12px cards, 16px large panels and dialogs, 8–10px inputs and small cards, 6px buttons, 999px pills.

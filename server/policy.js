@@ -18,7 +18,7 @@ body{margin:0;background:var(--bg);color:var(--tx);font-family:"Mona Sans",syste
 // (a visitor who is not logged in is taken to the login page by Dashboard)
 // A visitor with no sign-in cookie sees Log In instead of Dashboard
 const signedIn = (req) => /(?:^|;\s*)fs_sess=/.test((req && req.headers && req.headers.cookie) || '');
-const TOP_FOR = (req) => '<div class="tp"><a class="lg" href="/" aria-label="FundedSky home">fundedsky<i>futures</i></a><nav><a href="/">Home</a><a href="/checkout">Buy an Account</a>' + (signedIn(req) ? '<a href="/app">Dashboard</a>' : '<a href="/login">Log In</a>') + '</nav></div>';
+const TOP_FOR = (req) => '<div class="tp"><a class="lg" href="/" aria-label="FundedSky home">fundedsky<i>perps</i></a><nav><a href="/">Home</a><a href="/checkout">Buy an Account</a>' + (signedIn(req) ? '<a href="/app">Dashboard</a>' : '<a href="/login">Log In</a>') + '</nav></div>';
 const TOP = TOP_FOR(null).replace('<a href="/login">Log In</a>', '<a href="/app">Dashboard</a>');
 const TOP_CSS = CSS(false).split('\n').slice(2).join('');
 // with no theme chosen yet, follow the device (same as the home page), before the first paint
@@ -46,7 +46,7 @@ const FOOT_CSS = '.ft2{--t2:var(--tx);--sky:var(--lk);margin-top:56px;border-top
 // The same footer as the home page (HeroT): brand, link columns, simulated-trading warning, company line
 function footer(noDb) {
   if (!noDb) coRefresh(); const f = CO.flags || {};
-  return '<footer class="ft2"><div class="ft2-in"><div class="ft2-top"><div class="ft2-brand"><a class="ht-logo" href="/"><b>fundedsky</b><i>futures</i></a><p>Perpetual futures evaluations and funded accounts on FundedSky Trade. Pay once, trade our capital, keep up to 90% of the profit.</p></div>'
+  return '<footer class="ft2"><div class="ft2-in"><div class="ft2-top"><div class="ft2-brand"><a class="ht-logo" href="/"><b>fundedsky</b><i>perps</i></a><p>Perpetual futures evaluations and funded accounts on FundedSky Trade. Pay once, trade our capital, keep up to 90% of the profit.</p></div>'
     + '<nav class="ft2-cols" aria-label="Footer"><details class="ft2-c"><summary aria-controls="ft2-l-trade">Trade</summary><div class="ft2-l" id="ft2-l-trade"><a href="/#plans">Pricing</a>' + (f.packs === false ? '' : '<a href="/packs">Packs</a>') + '<a href="/rules">Trading Rules</a>' + (f.competitions === false ? '' : '<a href="/competitions">Competitions</a>') + '<a href="/checkout">Checkout</a></div></details>'
     + '<details class="ft2-c"><summary aria-controls="ft2-l-company">Company</summary><div class="ft2-l" id="ft2-l-company">' + (f.affiliates === false ? '' : '<a href="/affiliates">Affiliates</a>') + '<a href="/status">Status</a><a href="/login">Log In</a><a href="/signup">Sign Up</a></div></details>'
     + '<details class="ft2-c"><summary aria-controls="ft2-l-support">Support</summary><div class="ft2-l" id="ft2-l-support"><a href="https://help.fundedsky.com/en/" target="_blank" rel="noopener">Help Center</a><a href="mailto:support@fundedsky.com">Email Us</a></div></details>'

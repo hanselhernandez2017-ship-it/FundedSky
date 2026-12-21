@@ -141,14 +141,14 @@ function titleSVG(fit, o) {
   return (hi ? '<path d="' + hi + '" fill="' + o.hl + '"/>' : '') + (lo ? '<path d="' + lo + '" fill="' + o.fill + '"/>' : '');
 }
 const titleHeight = (fit) => fit.size * 1.04 * (fit.lines.length - 1) + fit.size * 1.02;
-// logo: "fundedsky" wordmark and the "futures" badge at the same size (badge always #7CC4FF with black text)
+// logo: "fundedsky" wordmark and the "perps" badge at the same size (badge always #7CC4FF with black text)
 function logoSVG(x, y, size, wordFill) {
   const ww = measure('fundedsky', size, 700, -0.045);
-  const bw = measure('futures', size, 650, -0.03) + size * 0.56;
+  const bw = measure('perps', size, 650, -0.03) + size * 0.56;
   const bx = x + ww + size * 0.27, base = f(y + size * 0.86);
   return textPath('fundedsky', x, base, size, 700, f(-0.045 * size), wordFill) +
     '<rect x="' + f(bx) + '" y="' + f(y - size * 0.08) + '" width="' + f(bw) + '" height="' + f(size * 1.22) + '" rx="' + f(size * 0.26) + '" fill="#7CC4FF"/>' +
-    textPath('futures', f(bx + size * 0.28), base, size, 650, f(-0.03 * size), '#08080A');
+    textPath('perps', f(bx + size * 0.28), base, size, 650, f(-0.03 * size), '#08080A');
 }
 
 // ---------- the cover (as optC.js) ----------
