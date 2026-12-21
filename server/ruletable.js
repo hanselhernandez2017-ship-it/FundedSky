@@ -10,8 +10,43 @@ const scalp = (r) => (r.scalp ? `Limited: under ${r.scalp.hold}s, max ${r.scalp.
 const news = (r) => (r.news ? `Restricted: ${r.news.win} min around high-impact news` : 'Allowed');
 const t12 = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); return m ? `${+m[1] % 12 || 12}:${m[2]} ${+m[1] < 12 ? 'AM' : 'PM'}` : String(t || ''); };
 const hold = (r) => (r.overnight !== false && r.weekend !== false ? 'Allowed' : r.overnight === false ? `Flat by ${t12(r.closeAt)} ET daily` : `Flat by ${t12(r.closeAt)} ET Friday`);
+
+// ---- Perps plans (FundedSky Trade). Same shape as planTable: rows of [label, value per size], a one-item row is a heading.
+const pc = (v) => { const n = Math.round(Number(v) * 100) / 100; return String(n).replace(/\.0+$/, '') + '%'; };
+// bestDayPct is stored as a fraction in the catalog (0.4) and as a percent in rules.js (40): both read as 40%
+const bestPct = (v) => { const n = Number(v); return n > 0 && n <= 1 ? Math.round(n * 1000) / 10 : n; };
+const usdPct = (v, z) => `${fmt(v)} (${pc((v / z) * 100)})`;
+const LEVN = [['btc_eth', 'BTC and ETH'], ['top10', 'Top-10 Coins'], ['crypto', 'Other Crypto'], ['equity', 'Stocks and Indices'], ['metals_energy', 'Metals and Energy'], ['fx', 'Forex']];
+const isPerpsPlan = (cat, planId) => { const pl = cat.plans.find((x) => x.id === planId); const z = pl && pl.sizes.find((y) => y.active !== false); return !!z && R.isPerps(cat, { plan: planId, size: z.size }); };
+function perpsTable(cat, planId) {
+  const pl = cat.plans.find((x) => x.id === planId); if (!pl) return null;
+  const sizes = pl.sizes.filter((z) => z.active !== false).map((z) => z.size).sort((a, b) => a - b);
+  const ev = (z) => R.rulesFor(cat, { plan: planId, size: z, kind: 'evaluation', payout_count: 0 });
+  const fu = (z) => R.rulesFor(cat, { plan: planId, size: z, kind: 'funded', payout_count: 0, addons: [] });
+  const f9 = (z) => R.rulesFor(cat, { plan: planId, size: z, kind: 'funded', payout_count: 0, addons: ['split90'] });
+  const row = (label, f, get) => [label, ...sizes.map((z) => { try { return f(get(z), z); } catch (e) { return '—'; } })];
+  const common = (get) => [
+    row('Daily Loss Limit', (r, z) => (r.dllOff || !r.dll ? 'No Limit' : usdPct(r.dll, z) + ', from the day\'s start equity'), get),
+    row('Max Loss Limit', (r, z) => usdPct(r.maxLoss, z) + ', static from your starting balance', get),
+    ...LEVN.map(([k, n]) => row('Leverage: ' + n, (r) => (r.lev[k] > 0 ? 'Up to ' + r.lev[k] + 'x' : 'Not offered'), get)),
+    row('Open Interest Cap', (r) => pc(r.oiPct) + ' of a market\'s open interest', get)];
+  const rows = [['Evaluation'],
+    row('Profit Target', (r, z) => usdPct(r.target, z), ev), ...common(ev),
+    row('Time Limit', () => 'None', ev), row('Minimum Trading Days', () => 'None', ev), row('Trading Day', () => 'Resets 00:00 UTC, weekends included', ev),
+    ['Funded Account'], ...common(fu),
+    ['Payouts'],
+    row('Profit Split', (r, z) => r.split + '%, or ' + f9(z).split + '% with the 90% Split add-on', fu),
+    row('First Payout', (r) => `${r.firstDays} profitable days of ${pc(r.profDayPct)}+ (${fmt(r.winDayMin)})`, fu),
+    row('Payout Cap', (r, z) => `${pc((r.capFirst / z) * 100)} of your starting balance (${fmt(r.capFirst)}) for payouts 1 to ${r.capFirstN}, then ${pc((r.capLater / z) * 100)} (${fmt(r.capLater)})`, fu),
+    row('Best Day Rule', (r) => (r.bestDayPct ? `At most ${pc(bestPct(r.bestDayPct))} of the profit in the payout window` : 'None'), fu),
+    row('Between Payouts', (r) => (r.newDay ? 'One new profitable day' : 'Any time'), fu),
+    row('Minimum Payout', (r) => fmt(r.payoutMin), fu),
+    row('Fee Back Add-On', () => 'Evaluation fee returned with your first payout', fu)];
+  return { plan: pl, inst: false, sizes, rows, perps: true };
+}
 function planTable(cat, planId) {
   const pl = cat.plans.find((x) => x.id === planId); if (!pl) return null;
+  if (isPerpsPlan(cat, planId)) return perpsTable(cat, planId);
   const inst = pl.id === 'instant' || pl.kind === 'funded';
   const sizes = pl.sizes.filter((z) => z.active !== false).map((z) => z.size).sort((a, b) => a - b);
   const ok = (z) => (inst ? (cat.instantRules || {})[z] && (cat.instantCaps || {})[z] : (cat.evalRules || {})[z] && (cat.fundedCaps || {})[z]);
@@ -43,8 +78,15 @@ function planTable(cat, planId) {
 }
 // Sentences that sit around the tables (news rule, consistency, where the floor stops, profit split), built from the same rules so the
 // hand-written copy can never disagree with the engine. byPlan groups plans that share a value: "40% on Essential and Prime, and 20% on Instant".
+const isPerpsCatalog = (cat) => !!cat && Array.isArray(cat.plans) && cat.plans.some((p) => p.active !== false && isPerpsPlan(cat, p.id));
 const andList = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a[0] || '');
+function perpsSummary(cat) {
+  const plans = cat.plans.filter((p) => p.active !== false && isPerpsPlan(cat, p.id)); const split = {}; let best = null;
+  plans.forEach((p) => { const z = p.sizes.find((y) => y.active !== false); if (!z) return; const r = R.rulesFor(cat, { plan: p.id, size: z.size, kind: 'funded', payout_count: 0, addons: [] }); split[p.id] = r.split + '%'; if (r.bestDayPct) best = bestPct(r.bestDayPct); });
+  return { news: 'News trading is allowed on every account.', newsWho: '', newsWin: 0, cons: `To pass, there is no consistency rule. For a payout, your best day can be at most ${best != null ? pc(best) : '40%'} of the profit made in the payout window.`, lock: '', split, perps: true };
+}
 function summary(cat) {
+  if (isPerpsCatalog(cat)) return perpsSummary(cat);
   const ev = [], fu = [];
   cat.plans.filter((p) => p.active !== false).forEach((p) => { const inst = p.id === 'instant' || p.kind === 'funded'; const n = p.short || p.name || p.id;
     p.sizes.filter((z) => z.active !== false).forEach((z) => { try {
@@ -72,4 +114,4 @@ function summary(cat) {
   const split = {}; fu.forEach((x) => { (split[x.id] = split[x.id] || []).includes(x.split) || split[x.id].push(x.split); });
   return { news: news.text, newsWho: news.who, newsWin: win, cons, lock, split: Object.fromEntries(Object.entries(split).map(([k, v]) => [k, v.length === 1 ? v[0] : 'By size, see Rules'])) };
 }
-module.exports = { planTable, summary, t12 };
+module.exports = { planTable, summary, t12, isPerpsPlan, isPerpsCatalog, bestPct };
