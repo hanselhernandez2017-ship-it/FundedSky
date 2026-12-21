@@ -112,13 +112,18 @@ async function closeAccountDay(c, a, dayIso) {
 }
 // Everything that follows an evaluation passing: the trader's notification, 500 credits, the Passed and Agreement emails, and the
 // team alert. a: the account before it passed, na: after. The back office's Advance Phase tool (server/admin.js) uses this too.
-async function afterPass(c, cat, a, na) {
-  const fee = core.feesOf(cat, a).activation;
+// after: when given (the FundedSky Trade outbox), the emails and the team alert are pushed there and run once the caller's
+// transaction has committed, so a retried outbox row never sends them twice; without it they go at once (futures)
+async function afterPass(c, cat, a, na, after) {
+  const fee = core.feesOf(cat, a).activation; const later = (f) => { if (Array.isArray(after)) { after.push(f); return; } const r = f(); if (r && typeof r.catch === 'function') r.catch((e) => console.error('afterPass', a.id, e && e.message)); };
   await core.notify(c, a.user_id, `You passed ${a.id}!`, fee ? `Sign the funded agreement and pay the $${fee} activation fee to get your funded account.` : 'Sign the funded agreement to get your funded account.', 'account?acct=' + a.id);
   await core.points(c, a.user_id, 500, 'Passed ' + a.id);
-  require('./mail').t('passed', a.user_id, { account: a.id, size: core.kLabel(a.size), platform: a.platform, ...require('./fills').passVars(fee), url: require('./auth').BASE() + '/app#account?acct=' + a.id });
-  await core.agreementReady(c, a); // the agreement can be signed right after passing; identity is checked before the first payout
-  { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [a.user_id]); require('./integrations').alert('pass', `:tada: ${a.id} passed the evaluation`, { account: a.id, plan: a.plan, size: a.size, platform: a.platform, balance: Number(na.balance != null ? na.balance : a.balance), daysTraded: na.days_traded, passedAt: na.passed_at || new Date().toISOString(), user: wu ? { id: wu.tid, email: wu.email } : null }); }
+  const vars = { account: a.id, size: core.kLabel(a.size), platform: a.platform, ...require('./fills').passVars(fee), url: require('./auth').BASE() + '/app#account?acct=' + a.id };
+  later(() => require('./mail').t('passed', a.user_id, vars));
+  // the agreement can be signed right after passing; identity is checked before the first payout
+  later(() => core.agreementReady(null, a));
+  { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [a.user_id]); const meta = { account: a.id, plan: a.plan, size: a.size, platform: a.platform, balance: Number(na.balance != null ? na.balance : a.balance), daysTraded: na.days_traded, passedAt: na.passed_at || new Date().toISOString(), user: wu ? { id: wu.tid, email: wu.email } : null };
+    later(() => require('./integrations').alert('pass', `:tada: ${a.id} passed the evaluation`, meta)); }
 }
 
 // Close any account whose trading date has rolled over
@@ -174,7 +179,8 @@ async function fastForward(accountId, nDays) {
     let d = new Date(((last && last.d && last.d > today) ? last.d : today) + 'T12:00:00Z');
     let done = 0;
     for (let i = 0; i < nDays && a.phase === 'active'; i++) {
-      d = new Date(d.getTime() + 86400000);
+      // fastForward is for simulated futures accounts only (FundedSky Trade accounts are refused above): futures days skip weekends
+      do d = new Date(d.getTime() + 86400000); while ([0, 6].includes(d.getUTCDay()));
       const iso = d.toISOString().slice(0, 10);
       // a new virtual day starts clean (ingestTrade reads the account from the database, so this is saved there)
       await c.q('UPDATE accounts SET today_pnl=0, halted_today=false WHERE id=$1', [a.id]); a = { ...a, today_pnl: 0, halted_today: false };
@@ -199,7 +205,8 @@ async function redate(c, accountId, today) {
   const all = ds.filter((x) => x !== today).sort();
   if (!all.length) return;
   const target = []; let d = new Date(today + 'T12:00:00Z');
-  for (let i = 0; i < all.length; i++) { d = new Date(d.getTime() - 86400000); target.unshift(d.toISOString().slice(0, 10)); }
+  // futures accounts only (called from fastForward): trading days skip weekends
+  for (let i = 0; i < all.length; i++) { do d = new Date(d.getTime() - 86400000); while ([0, 6].includes(d.getUTCDay())); target.unshift(d.toISOString().slice(0, 10)); }
   // two passes through a temporary offset to avoid primary key collisions
   for (let i = 0; i < all.length; i++) {
     await c.q("UPDATE days SET day = $2::date + 400000 WHERE account_id=$1 AND day=$2", [accountId, all[i]]);

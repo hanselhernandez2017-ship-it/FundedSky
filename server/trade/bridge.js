@@ -159,14 +159,19 @@ async function preload(rows, opt = {}) {
   return rows;
 }
 // The evaluation fee Fee Back refunds, in cents: the price the account was sold with (accounts.fees, copied from its evaluation),
-// never more than the order that bought the evaluation was paid
+// never more than this account's own share of what its order was paid. The order is the evaluation's (parent_id), or the account's
+// own for an account bought funded. Share = order total x price / order subtotal (list prices of every account and add-on in it,
+// before discounts), so the refunds of all accounts from one order never add up to more than that order was paid. No order (staff,
+// competition or pack accounts) or an order paid nothing: no refund. Rounded down to the cent.
 async function feeCents(q, L) {
-  const out = {}; const par = [...new Set(L.map((a) => a.parent_id).filter(Boolean))];
-  const ps = par.length ? await q.all('SELECT a.id, a.fees, o.total FROM accounts a LEFT JOIN orders o ON o.id=a.order_id WHERE a.id = ANY($1)', [par]) : [];
+  const out = {}; const src = [...new Set(L.map((a) => a.parent_id || a.id).filter(Boolean).map(String))];
+  const ps = src.length ? await q.all('SELECT a.id, a.fees, o.total, o.subtotal FROM accounts a LEFT JOIN orders o ON o.id=a.order_id WHERE a.id = ANY($1)', [src]) : [];
   for (const a of L) {
-    const p = ps.find((x) => x.id === a.parent_id) || {}; const price = Number(((a.fees || p.fees) || {}).price) || 0;
-    const paid = p.total != null ? Number(p.total) : null; const fee = paid != null ? Math.min(price, paid) : price;
-    out[String(a.id)] = Number.isFinite(fee) && fee > 0 ? Math.round(fee * 100) : 0;
+    const p = ps.find((x) => x.id === String(a.parent_id || a.id)) || {}; const price = Number(((a.fees || p.fees) || {}).price) || 0;
+    const total = Number(p.total); const sub = Number(p.subtotal);
+    let fee = 0;
+    if (p.total != null && Number.isFinite(total) && total > 0 && price > 0) fee = Math.min(price, total, sub > 0 ? total * price / sub : total);
+    out[String(a.id)] = Number.isFinite(fee) && fee > 0 ? Math.floor(fee * 100 + 1e-6) : 0;
   }
   return out;
 }
@@ -179,7 +184,8 @@ function inputsFor(r, a, e, opts = {}) {
   const rules = { payoutMin: r.payoutMin, bestDayPct: r.consOff ? 1 : (Number(r.bestDayPct) > 1 && Number(r.bestDayPct) <= 100 ? Number(r.bestDayPct) / 100 : Number(r.bestDayPct) > 0 && Number(r.bestDayPct) <= 1 ? Number(r.bestDayPct) : undefined), firstDays: r.firstDays, profDayPct: r.profDayPct,
     capPctFirst: capPct(r.capFirst), capPctLater: capPct(r.capLater), capFirstN: r.capFirstN, newDay: typeof r.newDay === 'boolean' ? r.newDay : undefined };
   return {
-    account: { kind: r.kind, phase: String(a.phase), today: R.utcDay(), startBalance: +ta.start_balance, equity: Math.round((+ta.balance + upnl) * 1e6) / 1e6, splitPct: Math.round(Number(r.split)), openPositions: e.pos.length, feeBack: !!r.feeBack },
+    // a trade account that is not active (paused, breached, closed) is not active for payouts either, whatever accounts.phase says
+    account: { kind: r.kind, phase: ta.status && ta.status !== 'active' ? String(ta.status) : String(a.phase), today: R.utcDay(), startBalance: +ta.start_balance, equity: Math.round((+ta.balance + upnl) * 1e6) / 1e6, splitPct: Math.round(Number(r.split)), openPositions: e.pos.length, feeBack: !!r.feeBack },
     days: e.days, payouts: e.pays, settings: PQ.withRules(e.settings, rules), feeRefundCents: e.feeCents, stop: opts.stop ? String(opts.stop) : ''
   };
 }
@@ -187,6 +193,8 @@ function inputsFor(r, a, e, opts = {}) {
 function quoteFor(r, a, opts = {}) {
   const e = a && CACHE.get(String(a.id)); if (!e || Date.now() - e.at > TTL) throw new Error('payout data was not loaded (bridge.preload)');
   const q = PQ.computeQuote(inputsFor(r, a, e, opts));
+  // consistency switched off on this account: the best-day rule never blocks (bestDayLimit 1 also hides its check below)
+  if (r.consOff) { q.reasonsBlocked = q.reasonsBlocked.filter((x) => x.code !== 'best_day'); q.eligible = q.reasonsBlocked.length === 0; }
   const why = (c) => q.reasonsBlocked.find((x) => x.code === c);
   const checks = [];
   if (q.requiredDays > 0) checks.push({ k: 'win', label: `${q.requiredDays} profitable days of $${Math.round(Number(q.units.threshold) / 1e4) / 100}+ before the first payout`, ok: !why('profitable_days'), have: Math.min(q.profitableDays, q.requiredDays), need: q.requiredDays });
@@ -204,18 +212,21 @@ function quoteFor(r, a, opts = {}) {
 const MAX_TRIES = 12;
 const back = new Map(); // event id -> time it may be tried again
 let current = null; let again = false;
-function kick() { if (current) { again = true; return; } setImmediate(() => job(() => drain()).catch((e) => console.error('[bridge] outbox', e.message))); }
+// stopped: after stop() (shutdown) nothing new starts: kick() and drain() do nothing, and a running drain finishes its row and ends
+let stopped = false;
+function kick() { if (stopped) return; if (current) { again = true; return; } setImmediate(() => job(() => drain()).catch((e) => console.error('[bridge] outbox', e.message))); }
 const job = (fn) => (db.job ? db.job(fn) : fn());
 // One run at a time: a call during a run asks for another pass and waits for the same run (so the caller sees its rows delivered)
 function drain(limit = 50) {
+  if (stopped) return current || Promise.resolve(0);
   if (current) { again = true; return current; }
   current = (async () => {
     let n = 0;
     do {
       again = false;
       const rows = await db.all('SELECT id FROM trade_events WHERE done_at IS NULL ORDER BY id LIMIT $1', [limit]);
-      for (const r of rows) { if ((back.get(r.id) || 0) > Date.now()) continue; if (await deliverOne(r.id)) n++; }
-    } while (again);
+      for (const r of rows) { if (stopped) break; if ((back.get(r.id) || 0) > Date.now()) continue; if (await deliverOne(r.id)) n++; }
+    } while (again && !stopped);
     return n;
   })().finally(() => { current = null; });
   return current;
@@ -243,7 +254,24 @@ async function deliverOne(id) {
     return false;
   }
 }
-const etTime = () => new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+// FundedSky Trade days run on UTC, so the times in its emails are UTC too (d: when it happened; default now)
+const utcTime = (d) => new Date(d || Date.now()).toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' UTC';
+// What a rules change changed, in words, for the ruleschg email (before/after: trade_accounts.rules snapshots)
+const LEV_NAME = { btc_eth: 'BTC and ETH', top10: 'Top 10 Coins', crypto: 'Other Crypto', equity: 'Stocks and Indices', metals_energy: 'Metals and Energy', fx: 'Forex' };
+function changesText(before, after) {
+  const b = before || {}; const a = after || {}; const out = [];
+  const money = (v) => (v == null || v === '' ? 'none' : usd(v)); const pct = (v) => (v == null || v === '' ? 'none' : Number(v) + '%'); const lev = (v) => (Number(v) > 0 ? Number(v) + 'x' : 'not tradable');
+  const add = (label, x, y, f) => { if (JSON.stringify(x == null ? null : x) !== JSON.stringify(y == null ? null : y)) out.push(`${label}: ${f(x)} to ${f(y)}`); };
+  add('Max loss line', (b.lines || {}).max, (a.lines || {}).max, money);
+  add('Daily loss limit', b.dll, a.dll, money);
+  add('Profit target', (b.lines || {}).target, (a.lines || {}).target, money);
+  for (const k of Object.keys(Object.assign({}, b.lev || {}, a.lev || {}))) add(`Leverage (${LEV_NAME[k] || k})`, (b.lev || {})[k], (a.lev || {})[k], lev);
+  add('Open interest cap', b.oiPct, a.oiPct, pct);
+  const bp = b.payout || {}; const ap = a.payout || {};
+  add('Profit split', bp.split, ap.split, pct); add('First payouts cap', bp.capFirst, ap.capFirst, money); add('Later payouts cap', bp.capLater, ap.capLater, money);
+  add('Profitable days for the first payout', bp.firstDays, ap.firstDays, (v) => (v == null ? 'none' : String(v))); add('Best day limit', bp.bestDayPct, ap.bestDayPct, pct); add('Minimum payout', bp.payoutMin, ap.payoutMin, money);
+  return out.length ? out.join('; ') + '.' : 'Some rule details on this account were updated. See the account page for the full list.';
+}
 const usd = (v) => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // An email by template key after the commit; a template that does not exist (yet) is logged and skipped
 async function mailLater(after, key, uid, vars) {
@@ -270,7 +298,7 @@ async function handle(c, ev, after) {
       const rule = d.rule === 'dll' ? 'Daily Loss Limit' : d.rule === 'maxLoss' ? 'Max Loss' : d.rule === 'margin' ? 'Margin' : 'Account Rule';
       await C.notify(c, uid, `${fs.id} breached`, `${d.msg || 'A rule was broken'}. ${fs.kind === 'funded' ? 'Funded accounts cannot be reset. The account is closed.' : 'The account is closed.'}`, go);
       await mailLater(after, fs.kind === 'funded' ? 'fbreach' : 'breach', uid, { account: fs.id, size: C.kLabel(fs.size), rule, rule_kind: d.rule === 'dll' ? 'daily' : d.rule === 'maxLoss' ? 'max' : '', equity: d.equity != null ? usd(d.equity) : '', balance: usd(d.balance != null ? d.balance : fs.balance),
-        floor: d.line != null ? usd(d.line) : '', day_start: d.dayStartEquity != null ? usd(d.dayStartEquity) : '', time: etTime(), url });
+        floor: d.line != null ? usd(d.line) : '', day_start: d.dayStartEquity != null ? usd(d.dayStartEquity) : '', time: utcTime(ev.created_at), url });
       const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [uid]); const I = require('../integrations');
       after.push(() => I.outHooks('breach', `${fs.id} broke a rule`, { account: fs.id, kind: fs.kind, plan: fs.plan, size: fs.size, rule, reason: String(d.msg || ''), balance: Number(d.balance != null ? d.balance : fs.balance), floor: d.line != null ? Number(d.line) : Number(fs.floor), breachedAt: fs.breached_at || ev.created_at, user: wu ? { id: wu.tid, email: wu.email } : null }));
       if (fs.kind === 'funded') after.push(() => I.alert('breach', `:red_circle: Funded account ${fs.id} breached`));
@@ -280,13 +308,14 @@ async function handle(c, ev, after) {
       if (fs.phase !== 'passed') { console.log(`[bridge] ${fs.id}: pass event but the account is ${fs.phase}; nothing sent`); return; }
       // a competition prize account opens passed (perpsw.passIn from comps.sendPrize), which tells the winner itself: sent once, there
       if (d.prize) return;
-      return require('../sim').afterPass(c, await C.catalog(), fs, fs);
+      // emails and the team alert go after this row's commit (after), so a retried row never sends them twice
+      return require('../sim').afterPass(c, await C.catalog(), fs, fs, after);
     case 'closed':
       await C.notify(c, uid, `${fs.id} closed`, String(d.reason || 'This account was closed by FundedSky.'), go);
-      return mailLater(after, 'acctclosed', uid, { account: fs.id, reason: String(d.reason || ''), time: etTime(), url });
+      return mailLater(after, 'acctclosed', uid, { account: fs.id, reason: String(d.reason || ''), time: utcTime(ev.created_at), url });
     case 'paused':
       await C.notify(c, uid, `${fs.id} paused`, `${d.reason || 'Under review'}. You can close positions; new trades wait until it is unpaused.`, go);
-      return mailLater(after, 'paused', uid, { account: fs.id, reason: String(d.reason || ''), time: etTime(), url });
+      return mailLater(after, 'paused', uid, { account: fs.id, reason: String(d.reason || ''), time: utcTime(ev.created_at), url });
     case 'unpaused': {
       await C.notify(c, uid, `${fs.id} is active again`, 'Trading is open again on this account.', go);
       const lv = await require('../fills').loginVars(fs.platform, fs.id, c);
@@ -297,7 +326,7 @@ async function handle(c, ev, after) {
       return mailLater(after, 'reinstated', uid, { account: fs.id, balance: usd(d.balance != null ? d.balance : fs.balance), voided: '', url });
     case 'rules_changed':
       await C.notify(c, uid, `Rules updated on ${fs.id}`, 'The rules on this account changed. See the account page.', go);
-      return mailLater(after, 'ruleschg', uid, { account: fs.id, changes: '', note: String(d.reason || ''), when: etTime(), url });
+      return mailLater(after, 'ruleschg', uid, { account: fs.id, changes: changesText(d.before, d.after), note: String(d.reason || ''), when: utcTime(ev.created_at), url });
     case 'adjusted':
       // payout holds and releases are told by the payout itself
       if (/^payout:/.test(String(d.key || ''))) return;
@@ -340,25 +369,61 @@ async function reconcile() {
   }
   return rep;
 }
+// Deploy overlap: a perps account written without its trade account (bought while the old code was still running, or any path that
+// missed openFor) gets one here, at boot and before the nightly reconcile. Only an untouched account is opened: active or in review,
+// no futures trades, balance still the starting balance of its perps snapshot. Anything else is left for staff (reconcile reports
+// it as 'no trade account'). Idempotent: the accounts row is locked, and the unique index on trade_accounts.fs_account makes a
+// second opening return the first. Each opening is logged and audited (trade.account.backfill on the FundedSky account).
+async function openMissing(opt = {}) {
+  const cat = await core().catalog(); const out = { opened: [], skipped: [] };
+  const rows = await db.all("SELECT * FROM accounts a WHERE phase IN ('active','review') AND NOT EXISTS (SELECT 1 FROM trade_accounts t WHERE t.fs_account=a.id) ORDER BY created_at LIMIT $1", [opt.limit || 500]);
+  for (const a0 of rows) {
+    if (!isPerps(cat, a0)) continue;
+    try {
+      const r = await db.tx(async (c) => {
+        const a = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [a0.id]); if (!a || !['active', 'review'].includes(a.phase)) return null;
+        if (await c.one('SELECT 1 FROM trade_accounts WHERE fs_account=$1', [a.id])) return null;
+        const S = R.snapshotForTrade(cat, a); if (!S) return { skip: 'no perps rules' };
+        if (await c.one('SELECT 1 FROM trades WHERE account_id=$1 LIMIT 1', [a.id])) return { skip: 'has futures trades' };
+        if (Math.abs(r2(a.balance) - r2(S.start)) >= 0.01) return { skip: `balance ${r2(a.balance)} is not the starting balance ${r2(S.start)}` };
+        const ta = await openFor(c, a, { cat }); if (!ta) return { skip: 'no perps rules' };
+        if (!ta.created) return null;
+        if (a.platform !== PLATFORM) await c.q('UPDATE accounts SET platform=$2 WHERE id=$1', [a.id, PLATFORM]);
+        await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['trade.account.backfill', a.id, JSON.stringify({ trade: 'T' + ta.id, kind: ta.kind, start: +ta.start_balance, platform: a.platform !== PLATFORM ? { from: a.platform, to: PLATFORM } : undefined, why: opt.why || 'sweep' })]);
+        return { ta };
+      });
+      if (r && r.ta) out.opened.push({ account: a0.id, trade: 'T' + r.ta.id }); else if (r && r.skip) out.skipped.push({ account: a0.id, why: r.skip });
+    } catch (e) { out.skipped.push({ account: a0.id, why: String((e && e.message) || e).slice(0, 200) }); console.error(`[bridge] open missing trade account for ${a0.id}: ${(e && e.message) || e}`); }
+  }
+  if (out.opened.length) { console.log(`[bridge] opened ${out.opened.length} missing trade account${out.opened.length === 1 ? '' : 's'}: ` + out.opened.slice(0, 10).map((x) => `${x.account} ${x.trade}`).join(', ')); kick(); }
+  if (out.skipped.length) console.warn(`[bridge] ${out.skipped.length} perps account${out.skipped.length === 1 ? '' : 's'} without a trade account left for staff: ` + out.skipped.slice(0, 10).map((x) => `${x.account} (${x.why})`).join(', '));
+  return out;
+}
 async function nightly(now = new Date()) {
   if (now.getUTCHours() < 3) return null;
   const got = await db.one('INSERT INTO auto_sent(key) VALUES($1) ON CONFLICT DO NOTHING RETURNING key', ['trade:reconcile:' + R.utcDay(now)]);
-  return got ? reconcile() : null;
+  if (!got) return null;
+  await openMissing({ why: 'nightly' }).catch((e) => console.error('[bridge] open missing', e.message));
+  return reconcile();
 }
 
 // ---------- start / stop ----------
 const timers = [];
 function start() {
   if (timers.length) return;
+  stopped = false;
   // payquote.quoteFor is read by rules.payoutQuote for every perps funded account
   PQ.quoteFor = quoteFor;
   try { eng(); } catch (e) { console.error('[bridge] engine', e.message); }
   const every = (ms, fn) => { const h = setInterval(() => job(fn).catch((e) => console.error('[bridge]', e.message)), ms); if (h.unref) h.unref(); timers.push(h); };
   every(5000, () => drain()); every(30 * 60000, () => nightly());
   const h = setTimeout(() => job(() => drain()).catch((e) => console.error('[bridge]', e.message)), 4000); if (h.unref) h.unref(); timers.push(h);
+  // accounts bought while the previous version was still running get their trade accounts once this one is up
+  const h2 = setTimeout(() => job(() => openMissing({ why: 'boot' })).catch((e) => console.error('[bridge] open missing', e.message)), 8000); if (h2.unref) h2.unref(); timers.push(h2);
 }
-function stop() { for (const h of timers) { clearInterval(h); clearTimeout(h); } timers.length = 0; }
+// Shutdown: no new runs; returns the drain that is running (or a resolved promise) so the caller can await it before db.end()
+function stop() { stopped = true; for (const h of timers) { clearInterval(h); clearTimeout(h); } timers.length = 0; return (current || Promise.resolve(0)).catch(() => 0); }
 // quoteFor is set when this file loads too, so a caller that preloads works before start() (tests, scripts)
 PQ.quoteFor = quoteFor;
 
-module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, preload, inputsFor, quoteFor, drain, deliverOne, handle, reconcile, nightly, fixComp, start, stop, _cache: CACHE, MAX_TRIES };
+module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, preload, inputsFor, quoteFor, drain, deliverOne, handle, reconcile, nightly, openMissing, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };

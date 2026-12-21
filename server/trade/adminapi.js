@@ -19,8 +19,11 @@
 //               nothing is closed at a stale price (the owner's default: "halted market: checks wait").
 // In this process, events.emit('change', controls) fires after each committed change so the engine can drop its cache at once.
 //
-// Account tools: look up a trade account by FundedSky account id, trade id (T123) or email; Pause, Unpause and Close call the
-// engine's pause / unpause / close only when it has them (typeof check); until then the board shows them as Coming Soon.
+// Account tools: look up a trade account by FundedSky account id, trade id (T123) or email. Pause, Unpause and Close go through
+// server/perpsw.js (the engine in its own transaction, the bridge mirror, the outbox) exactly as Users › account does (admin.js
+// perpsAct): Close needs the same second person (Team › Approval Rules, kind 'close' on the FundedSky account, so either board can
+// complete it); the trader is told a neutral reason, and the staff reason stays in the audit log. Until the engine runs here
+// (feed off) the board shows them as Coming Soon.
 // Audit actions: trade.market.status, trade.market.oi, trade.halt.all, trade.halt.resume, trade.staff.pause|unpause|close.
 'use strict';
 
@@ -226,20 +229,39 @@ function mount(app, deps = {}) {
     return Object.assign({ ok: true, all: false }, out);
   }));
 
-  // Pause / Unpause / Close one prop account: only through the engine (its row lock, outbox event and audit); 501 until it has them.
-  // The engine is called as E[act](acctId, { actor, reason }) (engine.js pause / unpause / close); it re-checks the status under the
-  // account's row lock and writes its own trade.<event> audit row and outbox event. This row records who asked, and a refusal.
+  // Pause / Unpause / Close one prop account, through server/perpsw.js (deps.perpsw in tests): the engine re-checks the status under
+  // the account's row lock and writes its own trade.<event> audit row and outbox event; the bridge mirrors accounts in the same
+  // transaction. The trader-facing reason is neutral (TRADER_REASON); the staff reason is only in this route's trade.staff.<act> audit
+  // row, which also records who asked, a refusal, and a close waiting for its second person.
+  const PWm = () => deps.perpsw || require('../perpsw');
+  const approvals = () => deps.approvals || require('../admin');
+  const TRADER_REASON = { pause: 'Paused by FundedSky', unpause: 'Resumed by FundedSky', close: 'Closed by FundedSky after a risk review' };
   R.post('/accounts/:id/act', h(async (req) => {
     needWrite(req.user); const b = obj(req.body); confirmed(b); const act = clean(b.act, 20); if (!STAFF_ACTS.includes(act)) bad('Choose Pause, Unpause or Close.');
     const reason = reasonOf(b); const a = await loadAcct(req.params.id);
     if (a.kind === 'practice') bad('Practice accounts have no staff actions.');
     const E = ENG(); if (!E || typeof E[act] !== 'function') bad('This action is coming soon.', 501);
+    if (!a.fs_account) bad('This trading account has no FundedSky account, so staff actions cannot run on it.', 409);
     const ok = { pause: a.status === 'active', unpause: a.status === 'paused', close: ['active', 'paused'].includes(a.status) }[act];
-    if (!ok) bad(`This account is ${a.status}, so it cannot be ${act === 'close' ? 'closed' : act + 'd'}.`, 409);
-    const meta = { acct: +a.id, fs: a.fs_account || null, from: a.status, reason };
+    if (!ok) { if (act === 'close') await approvals().dropStale(req, 'close:' + a.fs_account, 'The account was already closed.').catch(() => {}); bad(`This account is ${a.status}, so it cannot be ${act === 'close' ? 'closed' : act + 'd'}.`, 409); }
+    const meta = { acct: +a.id, fs: a.fs_account, from: a.status, reason, told: TRADER_REASON[act] };
     const log = (m) => db().q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [req.user.id, 'trade.staff.' + act, 'T' + a.id, JSON.stringify(Object.assign(meta, m))]);
-    let r;
-    try { r = await E[act](+a.id, { actor: req.user.id, reason }); } catch (e) { await log({ ok: false, error: clean(e && e.message, 300) }).catch(() => {}); throw e; }
+    // Close: the same second person as Users › account › Close (admin.js secondPerson, kind 'close', target the FundedSky account)
+    if (act === 'close') {
+      const w = await approvals().secondPerson(req, 'close', a.fs_account, { reason }, `Close ${a.fs_account}`);
+      if (w) { await log({ ok: true, waiting: 'second person' }); return Object.assign({ ok: true, act, waiting: true }, w); }
+      if (req.approvedFrom) meta.approved = { first: req.approvedFrom.byName, firstId: req.approvedFrom.by, firstReason: (req.approvedFrom.payload || {}).reason || null };
+    }
+    const W = PWm(); let r;
+    try {
+      r = act === 'close' ? await W.close(a.fs_account, { reason: TRADER_REASON.close, actor: req.user.id })
+        : act === 'pause' ? await W.pause(a.fs_account, { reason: TRADER_REASON.pause, actor: req.user.id })
+          : await W.unpause(a.fs_account, { reason: TRADER_REASON.unpause, actor: req.user.id });
+    } catch (e) { await log({ ok: false, error: clean(e && e.message, 300) }).catch(() => {}); throw e; }
+    if (r && r.skipped) { await log({ ok: false, error: 'skipped: ' + r.skipped }).catch(() => {}); bad(`This account is ${r.status || r.skipped}, so it cannot be ${act === 'close' ? 'closed' : act + 'd'}.`, 409); }
+    // the same marks Users › account leaves on accounts.sim (admin.js perpsAct), so both boards read a staff pause the same way
+    if (act === 'pause') await db().q("UPDATE accounts SET sim = COALESCE(sim, '{}'::jsonb) || '{\"paused\":true}' WHERE id=$1", [a.fs_account]);
+    if (act === 'unpause') await db().q("UPDATE accounts SET sim = COALESCE(sim, '{}'::jsonb) - 'paused' - 'riskPause' WHERE id=$1", [a.fs_account]);
     await log({ ok: true });
     return { ok: true, act, result: r && typeof r === 'object' ? r : null };
   }));

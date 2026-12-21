@@ -33,7 +33,7 @@ class FakeFeed extends EventEmitter {
   async bookFor(id) { const b = this.B.get(id); return b ? Object.assign({}, b, { t: Date.now() }) : null; }
   book(id) { return this.B.get(id) || null; } watch() { return true; } unwatch() {}
 }
-let db, core, B, E, F; const USERS = []; const FSIDS = [];
+let db, core, B, E, F; const USERS = []; const FSIDS = []; const ORDERS = [];
 const CFG0 = { startBalance: 10000, takerBps: 0, makerBps: 0, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e7, bookMaxAge: 3000 };
 function px(m, p) { F.Q.set(m, { id: m, mid: p, mark: p, oracle: p, bid: p, ask: p, oi: 1e9, funding: 0, halted: false, haltWhy: '' }); F.B.set(m, { bids: [[p, 1e7]], asks: [[p, 1e7]], t: Date.now() }); }
 const cid = () => 'br' + crypto.randomBytes(8).toString('hex');
@@ -69,6 +69,7 @@ test.after(async () => {
   await db.q('DELETE FROM payouts WHERE account_id = ANY($1)', [FSIDS]);
   await db.q('DELETE FROM trade_accounts WHERE fs_account = ANY($1)', [FSIDS]);
   await db.q('DELETE FROM accounts WHERE parent_id = ANY($1)', [FSIDS]); await db.q('DELETE FROM accounts WHERE id = ANY($1)', [FSIDS]);
+  await db.q('DELETE FROM orders WHERE id = ANY($1)', [ORDERS]);
   await db.q('DELETE FROM notifications WHERE user_id = ANY($1)', [USERS]); await db.q('DELETE FROM points_log WHERE user_id = ANY($1)', [USERS]);
   await db.q('DELETE FROM users WHERE id = ANY($1)', [USERS]); await db.end();
 });
@@ -160,7 +161,10 @@ T2('mirror: the UTC day roll writes a closed days row with start and end equity'
 
 // a funded perps account with three profitable past days of +300 and a balance of 50,900, flat (first payout: 720 max at 80%)
 async function fundedReady(o = {}) {
-  const A = await buy({ verified: true, kyc: 'verified', acct: Object.assign({ kind: 'funded', addons: o.addons || [], fees: { price: 399, activation: 0, reset: 0 } }, o.acct || {}) });
+  // bought funded with its own paid order (Fee Back refunds the price, capped at this account's share of what the order paid)
+  const ou = await mkUser({ verified: true, kyc: 'verified' }); const code = 'FS-ORD-QA' + crypto.randomBytes(4).toString('hex').toUpperCase();
+  const od = await db.one("INSERT INTO orders(code,user_id,kind,items,subtotal,total,status,paid_at) VALUES($1,$2,'evaluation',$3,458.85,458.85,'paid',now()) RETURNING id", [code, ou, JSON.stringify([{ plan: 'classic', size: 50000, qty: 1, unit: 399, addons: o.addons || [] }])]); ORDERS.push(od.id);
+  const A = await buy({ uid: ou, acct: Object.assign({ kind: 'funded', orderId: od.id, addons: o.addons || [], fees: { price: 399, activation: 0, reset: 0 } }, o.acct || {}) });
   assert.equal(A.ta.kind, 'funded');
   const day = (n) => R.utcDay(new Date(Date.now() - n * 864e5));
   for (const [i, n] of [3, 2, 1].entries()) await db.q('INSERT INTO trade_days(acct_id,day,start_equity,end_equity) VALUES($1,$2,$3,$4) ON CONFLICT (acct_id,day) DO UPDATE SET start_equity=$3, end_equity=$4', [A.ta.id, day(n), 50000 + i * 300, 50300 + i * 300]);
