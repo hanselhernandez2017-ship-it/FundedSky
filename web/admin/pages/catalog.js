@@ -483,7 +483,7 @@ function startCatalog(root) {
       if (!inRange(o.dllPct, 0, 100, true)) out.push(`${label} daily loss must be above 0% and at most 100%`);
       if (!inRange(o.maxLossPct, 0, 100, true)) out.push(`${label} max loss must be above 0% and at most 100%`);
       if (inRange(o.dllPct, 0, 100, true) && inRange(o.maxLossPct, 0, 100, true) && +o.dllPct > +o.maxLossPct) out.push(`${label} daily loss can't be above the max loss`);
-      PLEV.forEach(([k, l]) => { if (!inRange((o.lev || {})[k], 0, 125)) out.push(`${label} leverage for ${l.replace(' (0 = Off)', '')} must be from 0 to 125`); });
+      PLEV.forEach(([k, l]) => { const v = (o.lev || {})[k]; if (!inRange(v, 0, 20) || Math.round(Number(v)) !== Number(v)) out.push(`${label} leverage for ${l.replace(' (0 = Off)', '')} must be a whole number from 0 to 20x (the server also checks each market's own maximum)`); });
       if (!inRange(o.oiPct, 0, 100, true)) out.push(`${label} open interest cap must be above 0% and at most 100%`);
     };
     phase(E, 'Evaluation', true); phase(U, 'Funded', false);
