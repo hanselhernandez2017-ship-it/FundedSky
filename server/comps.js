@@ -73,7 +73,7 @@ function prizesFromText(text, table) {
 function cleanPrize(p, i) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) bad(`Prize ${i + 1} is not in the right shape.`);
   const type = String(p.type || '');
-  if (type === 'funded' || type === 'eval') { const size = Number(p.size); if (!Number.isInteger(size) || size < 5000 || size > 1000000 || size % 1000) bad(`Prize ${i + 1}: pick an account size.`); return { type, size, plan: planOfPrize(p) }; }
+  if (type === 'funded' || type === 'eval') { const size = Number(p.size); if (!Number.isInteger(size) || size < 5000 || size > 1000000 || size % 1000) bad(`Prize ${i + 1}: pick an account size.`); if (p.plan && planOfPrize(p) !== COMP_PLAN) bad(`Prize ${i + 1}: account prizes are ${planWord(COMP_PLAN)} accounts.`); return { type, size, plan: COMP_PLAN }; }
   if (type === 'credits') { const amount = Math.round(Number(p.amount)); if (!(amount > 0) || amount > 10000000) bad(`Prize ${i + 1}: enter how many credits.`); return { type, amount }; }
   if (type === 'cash') { const note = clean(p.note, 80); if (!note) bad(`Prize ${i + 1}: describe the cash prize, for example $500 Cash.`); return { type, note }; }
   return bad(`Prize ${i + 1}: choose a funded account, a free evaluation, credits or cash.`);
