@@ -609,6 +609,8 @@ async function wipeIn(c, dry) {
 
   // 10. the record: audit entries, the report in kv, and mock.state goes
   del('kv mock.state', (await c.q("DELETE FROM kv WHERE k IN ('mock.state','mock.state.error')")).rowCount);
+  // the nightly reconcile report can name mock accounts; the next nightly run writes a fresh one
+  del('kv trade.reconcile.report', (await c.q("DELETE FROM kv WHERE k='trade.reconcile.report'")).rowCount);
   audit('mock.wipe', dry ? 'dry-run' : 'wipe', { mock: R.mock, deleted: R.deleted, nulled: R.nulled, referrals: R.real.referrals.length, commission: R.real.commission, competitions: R.real.competitions, flags: R.flags.map((f) => f.text) });
   await c.q('INSERT INTO audit(actor_id, action, target, meta) SELECT NULL, a, t, m FROM unnest($1::text[], $2::text[], $3::jsonb[]) AS x(a, t, m)',
     [audits.map((a) => a[0]), audits.map((a) => a[1]), audits.map((a) => JSON.stringify(a[2]))]);
