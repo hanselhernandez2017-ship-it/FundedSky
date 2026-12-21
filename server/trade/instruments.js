@@ -62,4 +62,17 @@ function build(metas, levCap = 20) {
   return out;
 }
 
-module.exports = { CATS, CAT_NAME, XYZ, NAMES, ID_RE, idOf, catOf, symOf, pxDecimals, roundPx, roundSz, build };
+// Our own leverage ceiling for every market (TRADE_LEV_CAP, default 20): no instrument's maxLev is ever above it
+const levCeiling = () => { const v = parseFloat(process.env.TRADE_LEV_CAP); return Number.isFinite(v) && v > 0 ? Math.floor(v) : 20; };
+// The highest leverage any market of each rules leverage class allows (rules.levClass: btc_eth, top10, crypto, equity, metals_energy,
+// fx), from an instrument list (feed.list()). A class with no market in the list (or no list: the feed is off or still loading) gets
+// the ceiling. classOf(ins) -> class key. -> { btc_eth: 20, ... }
+function classMaxLev(list, classOf, keys) {
+  const ceil = levCeiling(); const out = {}; for (const k of keys) out[k] = 0;
+  const seen = new Set();
+  for (const i of Array.isArray(list) ? list : []) { const k = classOf(i); if (!(k in out)) continue; seen.add(k); const m = Math.min(ceil, Math.floor(+i.maxLev || 0)); if (m > out[k]) out[k] = m; }
+  for (const k of keys) if (!seen.has(k) || !(out[k] > 0)) out[k] = ceil;
+  return out;
+}
+
+module.exports = { CATS, CAT_NAME, XYZ, NAMES, ID_RE, idOf, catOf, symOf, pxDecimals, roundPx, roundSz, build, levCeiling, classMaxLev };

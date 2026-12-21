@@ -210,6 +210,8 @@ class FakeFeed extends EventEmitter {
 const ladder = (px, step, sz, n, dir) => Array.from({ length: n }, (_, i) => [+(px + dir * i * step).toFixed(6), sz]);
 let db, E, F, AUD; const USERS = [];
 const CFG = { startBalance: 10000, takerBps: 5, makerBps: 2, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 3000 };
+// the trade accounts of this test's users: the engines' database-wide passes (funding, start, day roll) touch only these
+const MINE = async () => (await db.all('SELECT id FROM trade_accounts WHERE user_id = ANY($1::bigint[])', [USERS])).map((r) => r.id);
 async function user() { const tag = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); const u = await db.one("INSERT INTO users(tid,email,pass_hash,first,role) VALUES($1,$2,'x','Trade Test','trader') RETURNING id", ['T-TT' + tag, 'trade-test-' + tag + '@example.test']); USERS.push(u.id); return (await E.ensurePractice(u.id)).id; }
 const market = (o) => Object.assign({ cid: 'c' + Math.random().toString(36).slice(2, 12), type: 'market' }, o);
 function freshPrices() {
@@ -221,7 +223,7 @@ test.before(async () => {
   if (!DB_OK) return; db = require('../../server/db');
   await db.q(fs.readFileSync(path.join(__dirname, '..', '..', 'server', 'trade', 'schema.sql'), 'utf8'));
   F = new FakeFeed(); F.add('BTC-PERP', { szDec: 3, hlMaxLev: 20, maxLev: 20 }); F.add('ETH-PERP', { szDec: 2, hlMaxLev: 10, maxLev: 10 }); freshPrices();
-  AUD = []; E = ENG.create({ db, feed: F, cfg: CFG, audit: async (...a) => { AUD.push(a); } });
+  AUD = []; E = ENG.create({ db, feed: F, cfg: CFG, scope: MINE, audit: async (...a) => { AUD.push(a); } });
 });
 test.after(async () => { if (DB_OK) { await db.q('DELETE FROM users WHERE id = ANY($1)', [USERS]); await db.end(); } });
 
@@ -313,7 +315,7 @@ T2('funding: each position opened before the hour pays or gets size x oracle x r
   const p = await db.one('SELECT funding FROM trade_positions WHERE acct_id=$1', [A]); near(+p.funding, -0.02);
   // two hours in a row both run (fundingTick never holds a lock that could block the next hour)
   const D = await user(); await E.placeOrder(D, market({ market: 'BTC-PERP', side: 'buy', sz: 1 })); await db.q('UPDATE trade_positions SET opened_at=$2 WHERE acct_id=$1', [D, new Date(hour - 3 * 3600e3)]);
-  const E2 = ENG.create({ db, feed: F, cfg: CFG, audit: async () => {} });
+  const E2 = ENG.create({ db, feed: F, cfg: CFG, scope: MINE, audit: async () => {} });
   const n1 = await E2.fundingTick(hour - 3600e3 + 1000); const n2 = await E2.fundingTick(hour + 1000); const n3 = await E2.fundingTick(hour + 2000);
   assert.ok(n1 >= 1 && n2 >= 1, `hour 1: ${n1}, hour 2: ${n2}`); assert.equal(n3, 0, 'same hour again in this process: skipped');
   assert.equal((await db.all('SELECT hour FROM trade_funding WHERE acct_id=$1 ORDER BY hour', [D])).length, 2);
@@ -360,7 +362,7 @@ T2('concurrency: orders at once cannot spend the same margin; the same cid at on
 T2('cold start: positions get book and mark subscriptions once the market list arrives', async () => {
   freshPrices(); const A = await user(); await E.placeOrder(A, market({ market: 'ETH-PERP', side: 'buy', sz: 1 }));
   const F2 = new FakeFeed(); const W = []; F2.watch = (id, k) => { if (!F2.I.has(id)) return false; W.push(id + ':' + k); return true; };
-  const E3 = ENG.create({ db, feed: F2, cfg: CFG, audit: async () => {} }); await E3.start(); E3.stop(); await E3.start();
+  const E3 = ENG.create({ db, feed: F2, cfg: CFG, scope: MINE, audit: async () => {} }); await E3.start(); E3.stop(); await E3.start();
   assert.ok(!W.includes('ETH-PERP:book'), 'unknown market: nothing yet');
   F2.add('ETH-PERP', { szDec: 2, hlMaxLev: 10, maxLev: 10 }); F2.emit('markets'); assert.ok(W.includes('ETH-PERP:book') && W.includes('ETH-PERP:ctx'));
   E3.stop();

@@ -146,7 +146,8 @@ async function engineView(fsId, q) {
 
 // Health board: FundedSky Trade at a glance. Each part is null when it is not known here.
 //   priceFeed { at, source }: the last message from the price feed in this process (null while the platform is off here)
-//   engine { at }: the last change the engine committed (trade_accounts.updated_at: every engine transaction writes it)
+//   engine { at, price, roll, funding }: when the engine's loops last finished in this process (engine.lastTick(): at is the later
+//   of the price loop and the day roll pass, which run every 5 and 15 s). null while the platform is off here (no loop runs).
 //   outbox { pending, oldestAt }: trade_events not delivered yet
 //   dayRoll { at, ok, behind }: the latest UTC day start on an open prop account; ok false when an open account is still on an
 //   earlier day more than 5 minutes after 00:00 UTC (behind: how many)
@@ -154,13 +155,15 @@ async function health(now = new Date()) {
   const out = { priceFeed: null, engine: null, outbox: null, dayRoll: null };
   try { const FD = require('./trade/feed'); if (FD.enabled()) { const F = FD.get(); out.priceFeed = { at: F.lastMsg ? new Date(F.lastMsg).toISOString() : null, source: (F.t && F.t.name) || FD.mode() }; } } catch (e) { out.priceFeed = null; }
   try {
+    const FD = require('./trade/feed');
+    if (ENG || FD.enabled()) { const L = eng().lastTick(); const iso = (d) => (d ? d.toISOString() : null); out.engine = { at: iso(L.at), price: iso(L.price), roll: iso(L.roll), funding: iso(L.funding) }; }
+  } catch (e) { out.engine = null; }
+  try {
     const mid = R.utcMidnight(now); const late = now - mid > 5 * 60000;
-    const r = await db.one(`SELECT (SELECT max(updated_at) FROM trade_accounts) eng,
-      (SELECT count(*)::int FROM trade_events WHERE done_at IS NULL) pend, (SELECT min(created_at) FROM trade_events WHERE done_at IS NULL) oldest,
+    const r = await db.one(`SELECT (SELECT count(*)::int FROM trade_events WHERE done_at IS NULL) pend, (SELECT min(created_at) FROM trade_events WHERE done_at IS NULL) oldest,
       (SELECT max(day_start_at) FROM trade_accounts WHERE kind <> 'practice' AND status IN ('active','paused')) roll,
       (SELECT count(*)::int FROM trade_accounts WHERE kind <> 'practice' AND status IN ('active','paused')) open,
       (SELECT count(*)::int FROM trade_accounts WHERE kind <> 'practice' AND status IN ('active','paused') AND (day_start_at IS NULL OR day_start_at < $1)) behind`, [mid]);
-    out.engine = { at: r.eng || null };
     out.outbox = { pending: r.pend, oldestAt: r.oldest || null };
     out.dayRoll = r.open ? { at: r.roll || null, ok: !(late && r.behind > 0), behind: r.behind } : { at: null, ok: null, behind: 0 };
   } catch (e) { /* trade tables missing: unknown */ }
@@ -193,15 +196,22 @@ const LEV_KEYS = [['btc_eth', 'BTC and ETH'], ['top10', 'Top 10 Coins'], ['crypt
 const inRange = (v, lo, hi, loOpen) => v !== '' && v !== null && v !== undefined && typeof v !== 'boolean' && Number.isFinite(+v) && (loOpen ? +v > lo : +v >= lo) && +v <= hi;
 const isInt = (v) => Number.isInteger(+v);
 const r2 = (x) => Math.round(x * 100) / 100;
-function perpsSetErrors(P, size) {
-  const out = []; const E = (P && P.eval) || {}, U = (P && P.funded) || {}; size = Number(size);
+// The highest leverage a rule set may give each class: what its markets allow (trade/instruments.js maxLev, never above our
+// TRADE_LEV_CAP ceiling), from the live market list when the feed is running here, else the ceiling.
+function levMax() {
+  const INS = require('./trade/instruments'); let list = null;
+  try { const FD = require('./trade/feed'); if (FD.enabled()) list = FD.get().list(); } catch (e) { list = null; }
+  return INS.classMaxLev(list, (i) => R.levClass(i), LEV_KEYS.map((x) => x[0]));
+}
+function perpsSetErrors(P, size, mx) {
+  const out = []; const E = (P && P.eval) || {}, U = (P && P.funded) || {}; size = Number(size); const LM = mx || levMax();
   const usdOk = (have, pct) => have == null || (Number.isFinite(+have) && Math.abs(+have - r2(size * +pct / 100)) <= 0.011);
   const phase = (o, label, ev) => {
     if (ev && !inRange(o.targetPct, 0, 100, true)) out.push(`${label} profit target must be above 0% and at most 100%`);
     if (!inRange(o.dllPct, 0, 100, true)) out.push(`${label} daily loss must be above 0% and at most 100%`);
     if (!inRange(o.maxLossPct, 0, 100, true)) out.push(`${label} max loss must be above 0% and at most 100%`);
     if (inRange(o.dllPct, 0, 100, true) && inRange(o.maxLossPct, 0, 100, true) && +o.dllPct > +o.maxLossPct) out.push(`${label} daily loss can't be above the max loss`);
-    for (const [k, l] of LEV_KEYS) if (!inRange((o.lev || {})[k], 0, 125)) out.push(`${label} leverage for ${l} must be from 0 to 125`);
+    for (const [k, l] of LEV_KEYS) if (!inRange((o.lev || {})[k], 0, LM[k]) || !isInt((o.lev || {})[k])) out.push(`${label} leverage for ${l} must be a whole number from 0 to ${LM[k]}x (the most its markets allow)`);
     if (!inRange(o.oiPct, 0, 100, true)) out.push(`${label} open interest cap must be above 0% and at most 100%`);
     if (size > 0) {
       if (inRange(o.dllPct, 0, 100, true) && !usdOk(o.dll, o.dllPct)) out.push(`${label} daily loss in dollars doesn't match ${o.dllPct}% of the size`);
@@ -229,11 +239,11 @@ function perpsSetErrors(P, size) {
 function catalogErrors(c) {
   const out = []; if (!c || typeof c !== 'object') return ['The catalog could not be read.'];
   const isSet = (o) => !!o && typeof o === 'object' && (o.mode === 'perps' || (o.eval && o.eval.mode === 'perps') || (o.funded && o.funded.mode === 'perps'));
-  const K = (n) => '$' + Math.round(Number(n) / 1000) + 'K';
+  const K = (n) => '$' + Math.round(Number(n) / 1000) + 'K'; const LM = levMax();
   for (const p of Array.isArray(c.plans) ? c.plans : []) {
     if (p.active === false || p.forSale === false) continue;
     const sets = ((c.planRules || {})[p.id]) || {};
-    for (const z of p.sizes || []) { const o = sets[z.size]; if (!isSet(o)) continue; for (const m of perpsSetErrors(o, z.size)) out.push(`${p.short || p.name || p.id} ${K(z.size)}: ${m}`); }
+    for (const z of p.sizes || []) { const o = sets[z.size]; if (!isSet(o)) continue; for (const m of perpsSetErrors(o, z.size, LM)) out.push(`${p.short || p.name || p.id} ${K(z.size)}: ${m}`); }
   }
   if (c.traderCaps != null) {
     const T = c.traderCaps; if (typeof T !== 'object' || Array.isArray(T)) out.push('Per-trader caps could not be read.');
@@ -258,4 +268,4 @@ function payoutSettingsCheck(v) {
   return { errors, value: errors.length ? null : PQ.normalizeSettings(v) };
 }
 
-module.exports = { macrosOnce, macrosFp, MACROS_OLD_FP, health, perpsSetErrors, catalogErrors, payoutSettingsCheck, eng, setEngine, NO_RESET, tradeOf, tradeMap, isPerps, refuseReset, needTrade, adjust, pause, unpause, close, reinstate, engineView, passIn, advance, endReview, kick };
+module.exports = { macrosOnce, macrosFp, MACROS_OLD_FP, health, perpsSetErrors, levMax, catalogErrors, payoutSettingsCheck, eng, setEngine, NO_RESET, tradeOf, tradeMap, isPerps, refuseReset, needTrade, adjust, pause, unpause, close, reinstate, engineView, passIn, advance, endReview, kick };

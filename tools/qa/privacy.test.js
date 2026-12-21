@@ -96,8 +96,10 @@ async function seed(u, o) {
   const t2 = await DB.one("INSERT INTO tickets(user_id,subject,channel,status,guest_name,guest_email) VALUES(NULL,'Chat from Jane','Chat','solved','Jane D',$1) RETURNING id", [u.email]);
   const t3 = await DB.one("INSERT INTO tickets(user_id,subject,status) VALUES($1,'Other ticket','open') RETURNING id", [o.id]); made.tickets.push(t1.id, t2.id, t3.id);
   const m1 = await DB.one("INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,$2,false,'My SSN is 123-45-6789') RETURNING id", [t1.id, u.id]);
-  await DB.q("INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,9,true,$2)", [t1.id, `Hi Jane, we emailed ${u.email} about the payout P-1 for $500.`]);
-  await DB.q("INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,NULL,false,'guest says hi, I am Jane D'),($1,9,true,'Hello Jane D')", [t2.id]);
+  // staff replies come from a support user made here (a fixed id such as 9 may not exist after the mock data is reseeded)
+  const st = await mkUser('staff' + u.id, { role: 'support', first: 'Sam', last: 'Agent', phone: '+12025550199' });
+  await DB.q("INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,$2,true,$3)", [t1.id, st.id, `Hi Jane, we emailed ${u.email} about the payout P-1 for $500.`]);
+  await DB.q("INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,NULL,false,'guest says hi, I am Jane D'),($1,$2,true,'Hello Jane D')", [t2.id, st.id]);
   await DB.q("INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,$2,false,'other trader text')", [t3.id, o.id]);
   await DB.q("INSERT INTO ticket_files(key,ticket_id,msg_id,owner_id,name,mime,size,sha256,data) VALUES($1,$2,$3,$4,'id.png','image/png',1,'x','\\x00')", [tag + 'f1', t1.id, m1.id, u.id]);
   for (const x of [u, o]) { await DB.q("INSERT INTO kv(k,v) VALUES($1,'[\"Chrome on Mac\"]'),($2,'[\"abcdef0123456789\"]') ON CONFLICT (k) DO NOTHING", ['devices.' + x.id, 'did.' + x.id]); made.kv.push('devices.' + x.id, 'did.' + x.id); }

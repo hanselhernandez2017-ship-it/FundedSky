@@ -363,6 +363,8 @@ async function reconcile() {
   }
   const rep = { at: new Date().toISOString(), checked: rows.length, n: drift.length, drift: drift.slice(0, 200) };
   await db.q("INSERT INTO kv(k,v) VALUES('trade.reconcile.report',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(rep)]);
+  // the caller (tests, a staff script) also gets every drift row; the stored report keeps the first 200
+  Object.defineProperty(rep, 'all', { value: drift, enumerable: false });
   if (drift.length) {
     console.warn(`[bridge] reconcile: ${drift.length} of ${rows.length} trade accounts differ from accounts: ` + drift.slice(0, 5).map((x) => `${x.account} ${x.what}`).join(', '));
     require('../integrations').alert('risk', `:warning: FundedSky Trade reconcile: ${drift.length} account${drift.length === 1 ? '' : 's'} differ (${drift.slice(0, 5).map((x) => `${x.account} ${x.what}`).join(', ')}${drift.length > 5 ? ', ...' : ''}). Nothing was changed; see kv trade.reconcile.report.`).catch(() => {});

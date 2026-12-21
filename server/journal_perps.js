@@ -21,7 +21,7 @@ function holdLabel(ms) {
 const qtyOf = (v) => Number(Number(v).toFixed(4));
 
 // fills: rows of trade_fills (acct_id, market, side, sz, fee, realized, kind, created_at, id), plus fs for the account id the trader sees.
-// Returns closed round trips in time order: { acct, day, ts, ins, side, qty, pnl, hold, tag }
+// Returns closed round trips in time order: { acct, day, ts, ins, side, qty, pnl, hold, holdMin, tag } (holdMin: whole minutes)
 function roundTrips(fills) {
   const sorted = fills.slice().sort((a, b) => (a.acct_id === b.acct_id ? Number(a.id) - Number(b.id) : String(a.acct_id).localeCompare(String(b.acct_id))));
   const st = new Map(); const out = [];
@@ -37,7 +37,7 @@ function roundTrips(fills) {
     const flat = Math.abs(next) < EPS; const flipped = !flat && Math.sign(next) !== Math.sign(s.pos) && s.pos !== 0;
     if (flat || flipped) {
       const t = s.trip;
-      out.push({ acct: f.fs, acctId: f.acct_id, day: iso(ts).slice(0, 10), ts: iso(ts), ins: String(f.market).replace(/-PERP$/, ''), side: t.dir, qty: qtyOf(t.max), pnl: r2(t.pnl), hold: holdLabel(ts - t.openAt), tag: tagOf(f.kind) });
+      out.push({ acct: f.fs, acctId: f.acct_id, day: iso(ts).slice(0, 10), ts: iso(ts), ins: String(f.market).replace(/-PERP$/, ''), side: t.dir, qty: qtyOf(t.max), pnl: r2(t.pnl), hold: holdLabel(ts - t.openAt), holdMin: Math.max(0, Math.round((ts - t.openAt) / 60000)), tag: tagOf(f.kind) });
       s.pos = flat ? 0 : next; s.trip = flat ? null : { openAt: ts, dir: next > 0 ? 'Long' : 'Short', max: Math.abs(next), pnl: 0 };
     } else s.pos = next;
   }

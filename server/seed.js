@@ -64,7 +64,7 @@ async function run() {
     if (q.ok) { const m = await db.one('SELECT id FROM payout_methods WHERE user_id=$1', [a.user_id]); await core.requestPayout(a.user_id, a.id, q.max, m.id).catch((e) => console.log('[seed] payout', e.message)); }
   }
   const us = await db.all("SELECT id, first FROM users WHERE email LIKE '%@demo.fundedsky.test' ORDER BY id LIMIT 4");
-  const T = [['When does my payout arrive?', 'Payouts'], ['How do I change my leverage on FundedSky Trade?', 'Platform and Login'], ['Why did my account breach?', 'Breach Dispute'], ['Activation fee question', 'Billing and Refunds']];
+  const T = [['When does my payout arrive?', 'Payouts'], ['How do I change my leverage on FundedSky Trade?', 'FundedSky Trade'], ['Why did my account breach?', 'Breach Dispute'], ['Activation fee question', 'Billing and Refunds']];
   for (let k = 0; k < us.length; k++) {
     const t = await db.one('INSERT INTO tickets(user_id,subject,category,channel,status) VALUES($1,$2,$3,$4,$5) RETURNING id', [us[k].id, T[k][0], T[k][1], k % 2 ? 'Email' : 'Live Chat', 'open']);
     await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3)', [t.id, us[k].id, `Hi, ${T[k][0].toLowerCase()} Thanks, ${us[k].first}`]);

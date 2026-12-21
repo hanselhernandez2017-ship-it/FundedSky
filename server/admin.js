@@ -288,6 +288,11 @@ function router(h) {
     if (req.query.kind === 'evaluation' || req.query.kind === 'funded') { p.push(req.query.kind); w.push(`a.kind=$${p.length}`); }
     if (req.query.plat) { p.push(clean(req.query.plat, 40)); w.push(`a.platform=$${p.length}`); }
     if (req.query.comp === 'no') w.push('a.comp IS NULL');
+    // era=futures (Trading Platforms > Futures Platforms, Read Only): accounts sold before FundedSky Trade only, with no trade account
+    // and another platform; era=trade: the FundedSky Trade ones
+    const TA = `EXISTS (SELECT 1 FROM trade_accounts t WHERE t.fs_account=a.id)`;
+    if (req.query.era === 'futures') { p.push(require('./trade/bridge').PLATFORM); w.push(`NOT ${TA} AND a.platform IS DISTINCT FROM $${p.length}`); }
+    else if (req.query.era === 'trade') { p.push(require('./trade/bridge').PLATFORM); w.push(`(${TA} OR a.platform = $${p.length})`); }
     if (req.query.q) { p.push(likeP(req.query.q)); w.push(`(a.id ILIKE $${p.length} OR u.tid ILIKE $${p.length} OR u.email ILIKE $${p.length} OR (u.first || ' ' || u.last) ILIKE $${p.length})`); }
     // limit use from the rules each account was sold with (rs): drawdown used = 1 - room / max loss, daily used = loss today / daily limit
     const RK = (k) => `NULLIF(COALESCE(a.rs->'o'->(CASE WHEN a.kind='evaluation' THEN 'eval' ELSE 'funded' END)->>'${k}', a.rs->'e'->>'${k}')::numeric, 0)`;
@@ -507,7 +512,15 @@ function router(h) {
     oldTr.forEach((t) => { Object.assign(att[t.attempt] = att[t.attempt] || { attempt: t.attempt, days: [] }, { trades: t.n, tradePnl: t.pnl, first: t.first, last: t.last }); });
     // FundedSky Trade (perps): the trade account as the engine holds it (null for a futures account)
     const engine = await PW.engineView(id);
-    return { engine, view, row, today, tradesToday: nToday.n, platLive, two, waiting, rules,
+    // its trades are fills on the trade account (UTC days), not trades rows: trades today, days with a trade (Days Traded) and the
+    // trades of each day for the Days list
+    let tradesToday = nToday.n;
+    if (engine) {
+      const ft = await db.one(`SELECT count(*) FILTER (WHERE (f.created_at AT TIME ZONE 'UTC')::date = $2::date)::int today, count(DISTINCT (f.created_at AT TIME ZONE 'UTC')::date)::int days
+        FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE ta.id=$1 AND f.epoch=ta.epoch`, [engine.id, R.utcDay()]);
+      tradesToday = ft.today; engine.tradesToday = ft.today; engine.daysTraded = ft.days; view.days = ft.days;
+    }
+    return { engine, view, row, today, tradesToday, platLive, two, waiting, rules,
       owner: { id: a.user_id, tid: a.tid, name: `${a.first} ${a.last || ''}`.trim(), email: a.email, status: a.ustatus },
       flags: { paused: !!(a.sim && a.sim.paused), disputePause: (a.sim && a.sim.pausedFor) || '', staffClosed: !!(a.sim && a.sim.staffClosed), halted: !!a.halted_today },
       at: { created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, reset: a.reset_at, reinstated: a.reinstated_at, lastTrade: a.last_trade_at, lastPayout: a.last_payout_at },
@@ -1354,9 +1367,19 @@ function router(h) {
     ]);
     return { users, accounts, payouts, orders, tickets };
   }));
+  // A trader's trades for the profile (Trading at a Glance, Trading tab), newest first, at most 3000: futures trades rows for accounts
+  // without a trade account, and for FundedSky Trade accounts their closed round trips from trade_fills (journal_perps: P&L = realized
+  // less fees, hold in minutes, side Long/Short). A trade-linked account's own trades rows (if any) are never counted twice.
+  async function userTrades(uid) {
+    const fut = await db.all('SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min FROM trades t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account=t.account_id) ORDER BY t.ts DESC LIMIT 3000', [uid]);
+    const fills = await db.all(`SELECT f.id, f.acct_id, ta.fs_account fs, f.market, f.side, f.sz, f.fee, f.realized, f.kind, f.created_at FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id
+      WHERE ta.user_id=$1 AND ta.fs_account IS NOT NULL AND f.epoch=ta.epoch ORDER BY f.id DESC LIMIT 20000`, [uid]);
+    const per = require('./journal_perps').roundTrips(fills).map((t) => ({ account_id: t.acct, ts: t.ts, instrument: t.ins, side: t.side, qty: t.qty, pnl: t.pnl, hold_min: t.holdMin, perps: true }));
+    return fut.concat(per).sort((x, y) => new Date(y.ts) - new Date(x.ts)).slice(0, 3000);
+  }
   r.get('/users/:id/extra', h(async (req) => { needBoard(req.user, 'users'); const id = +req.params.id; const u = await db.one('SELECT email FROM users WHERE id=$1', [id]); if (!u) bad('User not found', 404);
     const [notes, sess, trades, mails, pts] = await Promise.all([db.one('SELECT v FROM kv WHERE k=$1', ['note.user.' + id]), db.all('SELECT substr(md5(token),1,16) sid, ua, ip, created_at, seen_at, expires_at FROM sessions WHERE user_id=$1 ORDER BY seen_at DESC LIMIT 40', [id]),
-      db.all('SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min FROM trades t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 ORDER BY t.ts DESC LIMIT 3000', [id]),
+      userTrades(id),
       db.all('SELECT subject, template, status, created_at FROM outbox WHERE to_email=$1 ORDER BY id DESC LIMIT 60', [u.email]), db.all('SELECT label, delta, created_at FROM points_log WHERE user_id=$1 ORDER BY id DESC LIMIT 60', [id])]);
     // Login IP addresses are for Risk and admins only; other roles see the device and time
     if (!['admin', 'risk'].includes(req.user.role)) sess.forEach((x) => { x.ip = 'Risk only'; });
