@@ -4,8 +4,17 @@ const db = require('./db');
 const kv = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k]).catch(() => null)) || {}).v;
 // Trading Platforms > Settings: one "Connection Is Live" switch per platform (store.platforms.settings, key live<Platform>)
 async function platLive(platform) { const s = (await kv('store.platforms.settings')) || {}; return !!s['live' + String(platform || '').replace(/\W/g, '')]; }
-// The login sentence in the "ready" and "funded" emails and notifications
-async function loginVars(platform) {
+// The login sentence in the "ready" and "funded" emails and notifications.
+// FundedSky Trade (perps): no login to send; trade_url (trade.<base>, https://trade.fundedsky.com in production), trade_cta and
+// trade_acct ("T<id>", the trade account of FundedSky account fsId, read with c inside the purchase's own transaction).
+async function loginVars(platform, fsId, c) {
+  const B = require('./trade/bridge');
+  const ta = fsId ? await (c || db).one('SELECT id FROM trade_accounts WHERE fs_account=$1', [String(fsId)]).catch(() => null) : null;
+  if (ta || platform === B.PLATFORM) {
+    const acct = ta ? 'T' + ta.id : ''; const pick = acct ? ` and pick account ${acct}` : '';
+    return { trade_url: B.tradeUrl(), trade_cta: B.TRADE_CTA, trade_acct: acct, login_how: `Open FundedSky Trade${pick}. You are already signed in with your FundedSky account.`, login_pre: 'Trade it on FundedSky Trade with your FundedSky sign-in.',
+      login: '', pw: '', server: '', login_note: `Open FundedSky Trade${pick} to place your first trade.`, platform_live: true };
+  }
   const live = await platLive(platform);
   return live ? { login_how: `Log in to ${platform} with the details below.`, login_pre: `Your ${platform} login is inside.`, pw: 'Set on first login', login_note: `Log in to ${platform} and place your first trade.`, platform_live: true }
     : { login_how: 'Your platform login arrives by email once your platform connection is set up.', login_pre: 'Your platform login arrives by email once your platform connection is set up.', login: '', pw: '', server: '', login_note: 'Your platform login arrives by email once your platform connection is set up.', platform_live: false };
@@ -77,7 +86,7 @@ async function samples() {
   const core = require('./core'); const R = require('./rules'); const cat = await core.catalog();
   const p0 = (cat.plans || []).find((p) => p.active !== false && p.kind === 'evaluation' && p.id !== 'instant'); if (!p0) return {};
   const z = ((p0.sizes || []).find((x) => x.size === 50000 && x.active !== false) || (p0.sizes || [])[0] || {}).size || 50000;
-  const lim = R.rulesFor(cat, { plan: p0.id, size: z, kind: 'evaluation' }).inactivity || 30; const lv = await loginVars('Tradovate');
+  const lim = R.rulesFor(cat, { plan: p0.id, size: z, kind: 'evaluation' }).inactivity || 30; const lv = await loginVars(require('./trade/bridge').PLATFORM);
   return { welcome: welcomeVars(cat), ready: lv, funded: lv, passed: passVars(core.feesOf(cat, { plan: p0.id, size: z }).activation), firstday: newsVars(cat, p0.id, z), inactive1: idleVars(lim, lim - 7), inactive2: Object.assign({ account: 'FS-50K-10432' }, idleVars(lim, lim - 3)), sale: saleVars(cat, salePromo(cat)) || {}, agreement: Object.assign({ account: 'FS-' + Math.round(z / 1000) + 'K-10432' }, agreementVars(cat, { plan: p0.id, size: z, addons: [] })),
     agreeremind: remindVars(cat, { id: 'FS-' + Math.round(z / 1000) + 'K-10432', plan: p0.id, size: z, addons: [] }, new Date(Date.now() - 864e5), p0.name),
     actremind: remindVars(cat, { id: 'FS-' + Math.round(z / 1000) + 'K-10432', plan: p0.id, size: z, addons: [] }, new Date(Date.now() - 3 * 864e5), p0.name) };

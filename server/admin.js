@@ -260,7 +260,7 @@ async function acctRows(cat, rows) {
   const openBy = {}; pays.forEach((p) => { const o = openBy[p.account_id] = openBy[p.account_id] || { held: 0, pending: false, failed: false }; o.held += Number(p.gross); if (p.status === 'failed') o.failed = true; else o.pending = true; });
   const cbs = await db.all("SELECT * FROM orders WHERE user_id = ANY($1::int[]) AND meta ? 'chargeback'", [us]);
   const cbBy = {}; cbs.forEach((o) => { (cbBy[o.user_id] = cbBy[o.user_id] || []).push(o); });
-  const ordBy = await passedOrds(rows);
+  const ordBy = await passedOrds(rows); await require('./trade/bridge').preload(rows);
   return rows.map((a) => acctRow(cat, a, openBy, cbBy, ordBy));
 }
 function router(h) {
@@ -340,7 +340,7 @@ function router(h) {
     // Open payouts hold money out of the balance; chargebacks and pauses stop payouts
     const openBy = {}; payouts.filter((p) => core.OPEN_PAY.includes(p.status)).forEach((p) => { const o = openBy[p.account_id] = openBy[p.account_id] || { held: 0, pending: false, failed: false }; o.held += Number(p.gross); if (p.status === 'failed') o.failed = true; else o.pending = true; });
     const cbBy = {}; orders.filter((o) => o.meta && o.meta.chargeback).forEach((o) => { (cbBy[o.user_id] = cbBy[o.user_id] || []).push(o); });
-    const ordBy = await passedOrds(accounts);
+    const ordBy = await passedOrds(accounts); await require('./trade/bridge').preload(accounts);
     const acctOut = accounts.map((a) => acctRow(cat, a, openBy, cbBy, ordBy));
     const affB = await require('./affiliates').board().catch((e) => { console.error('affiliate board', e.message); return { sum: {}, ord: {}, self: [], owed: [] }; });
     const kvs = await db.all("SELECT k, v FROM kv WHERE k LIKE 'settings.%' OR k LIKE 'dispute.%' OR k LIKE 'list.%' OR k LIKE 'store.%' OR k LIKE 'refclicks.%'");
@@ -485,7 +485,7 @@ function router(h) {
     ]);
     // Trades that do not count (undone by a reinstatement, or arrived after the account stopped trading): kept for audit only
     const voided = await db.all('SELECT reason, phase, count(*)::int n, COALESCE(sum(pnl),0)::float pnl, min(day)::text first, max(day)::text last FROM trades_void WHERE account_id=$1 GROUP BY reason, phase ORDER BY reason, phase', [id]);
-    const ordById = Object.fromEntries(orders.map((o) => [o.id, o]));
+    const ordById = Object.fromEntries(orders.map((o) => [o.id, o])); await require('./trade/bridge').preload(a);
     const view = require('./trader').acctView(cat, a, { pays, ordById, cbOrders: orders.filter((o) => o.meta && o.meta.chargeback), accts: [a, parent].filter(Boolean), compsAll: comps, today, dd: days, trs });
     const row = (await acctRows(cat, [a]))[0];
     // Staff actions on this account and its payouts, approvals asked for it, and automatic rule events (rule.position)

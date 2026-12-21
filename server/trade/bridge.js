@@ -1,0 +1,361 @@
+// FundedSky Trade bridge: ties purchases, the FundedSky accounts table and payouts to the trade engine (server/trade/engine.js).
+// docs/plans/perps-conversion.md, "Bridge". Money and payouts: reviewer sign-off before deploy.
+//
+// Purchases   core.createAccount calls openFor(c, account) in the purchase's own transaction: a perps account (rules.isPerps) gets its
+//             trade account from engine.openProp with the rules.snapshotForTrade snapshot. A rollback leaves neither row; a repeated
+//             call (retried webhook) returns the existing trade account. Futures accounts get nothing (null).
+// Mirror      an engine.onTx hook (mirror) runs inside every committed prop change, after the engine locked trade_accounts. It locks
+//             the accounts row second and copies: balance (cash), today's P&L and today_date from the current trade day, last trade
+//             time; and from the change's events: day_closed -> a closed days row (start_equity/end_equity, pnl = end - start) and the
+//             day counters; breached -> phase 'breached' with the rule as breach_reason; passed -> phase 'passed' (evaluations only,
+//             never competition accounts); closed -> 'closed'; reinstated -> 'active'. Each phase change writes an audit row on the
+//             FundedSky account. Nothing else changes phase here (a pause stays a trade-side state).
+// Outbox      drain() delivers trade_events once each: the row is locked (SKIP LOCKED), handled, and marked done in one transaction;
+//             emails and alerts go after the commit. A missing email template is logged and skipped (the row is still done). A
+//             failure retries with backoff (5 s doubling, at most 1 hour; kept in memory, so a restart retries at once); after
+//             MAX_TRIES the row is marked done with its error and an admin alert. Runs every 5 s and when the engine reports new rows.
+// Payouts     holdIn / releaseIn: engine.adjust inside engine.withFs (trade_accounts, then accounts, then the payout row) with keys
+//             payout:<id>:hold and payout:<id>:release (a key used twice does nothing). shiftDay: a hold or release is never a daily
+//             gain or loss. A release without a recorded hold does nothing.
+// Quotes      rules.payoutQuote for perps calls payquote.quoteFor synchronously: quoteFor here reads what preload(rows) loaded (trade
+//             account, open positions, trade days, payouts, kv store.payouts.perps, the evaluation fee) for each funded perps account.
+//             Every caller runs preload before payoutQuote. No data (or older than TTL) throws, and rules.js fails closed.
+// Reconcile   once a night (after 03:00 UTC, claimed in auto_sent) compares trade_accounts with accounts: balance, phase, a perps
+//             account without a trade account. Drift is logged, kept in kv trade.reconcile.report and sent as a 'risk' admin alert.
+//             Nothing is fixed automatically.
+'use strict';
+
+const db = require('../db');
+const R = require('../rules');
+const PQ = require('./payquote');
+
+const PLATFORM = 'FundedSky Trade';
+const TRADE_CTA = 'Open FundedSky Trade';
+const r2 = (x) => Math.round(Number(x) * 100) / 100;
+const core = () => require('../core');
+
+let ENGINE = null;
+const hooked = new WeakSet();
+// The engine the bridge works with: the app's (engine.get()) unless a test set its own with use()
+function eng() { const E = ENGINE || require('./engine').get(); attach(E); return E; }
+function attach(E) {
+  if (!E || hooked.has(E)) return E; hooked.add(E);
+  E.onTx(mirror);
+  if (typeof E.on === 'function') E.on('outbox', () => kick());
+  return E;
+}
+function use(E) { ENGINE = E; attach(E); return E; }
+
+// A FundedSky account trades on FundedSky Trade: its plan and size (or its own snapshot) are a perps rule set
+const isPerps = (cat, a) => !!a && R.isPerps(cat, a);
+const tradeUrl = () => { try { const H = require('../hosts'); if (H.BASE()) return H.urlFor('trade', '/'); } catch (e) { /* production address */ } return 'https://trade.fundedsky.com'; };
+
+// ---------- purchases ----------
+// a: the accounts row just written in transaction c. -> the trade account (created true|false), or null for a futures account
+async function openFor(c, a, opt = {}) {
+  const cat = opt.cat || await core().catalog();
+  const S = R.snapshotForTrade(cat, a); if (!S) return null;
+  return eng().openProp(c, { kind: S.kind, fsAccount: a.id, userId: a.user_id, start: S.start, rules: S, actor: opt.actor || null });
+}
+const tradeOf = (fsId, c) => (c || db).one('SELECT * FROM trade_accounts WHERE fs_account=$1', [String(fsId || '')]);
+// fn(c, tradeAcct, fsAccount, positions) in one transaction: trade_accounts locked first, then accounts (engine.withFs)
+const withFs = (fsId, fn) => eng().withFs(fsId, (t, ta, fs, P) => fn(t, ta, fs, P));
+
+// ---------- mirror (engine.onTx) ----------
+async function mirror(t, ta, ctx) {
+  if (!ta || !ta.fs_account) return;
+  const fs = await t.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [ta.fs_account]); if (!fs) return;
+  const evs = (ctx && ctx.events) || [];
+  const set = {}; const audits = [];
+  const bal = r2(ta.balance); if (r2(fs.balance) !== bal) set.balance = bal;
+  const cur = await t.one('SELECT * FROM trade_days WHERE acct_id=$1 ORDER BY day DESC LIMIT 1', [ta.id]);
+  if (cur) {
+    const tp = r2(+cur.realized - +cur.fees + +cur.funding); if (r2(fs.today_pnl) !== tp) set.today_pnl = tp;
+    if (R.dayOf(fs.today_date) !== R.dayOf(cur.day)) set.today_date = R.dayOf(cur.day);
+  }
+  const lf = await t.one('SELECT created_at FROM trade_fills WHERE acct_id=$1 ORDER BY id DESC LIMIT 1', [ta.id]);
+  if (lf && (!fs.last_trade_at || new Date(lf.created_at) > new Date(fs.last_trade_at))) set.last_trade_at = lf.created_at;
+  const data = evs.length ? Object.fromEntries((await t.all('SELECT id, data FROM trade_events WHERE id = ANY($1::bigint[])', [evs.map((e) => e.id)])).map((r) => [String(r.id), r.data || {}])) : {};
+  let phase = fs.phase;
+  for (const e of evs) {
+    const d = data[String(e.id)] || {};
+    if (e.kind === 'day_closed') await dayClosed(t, ta, fs, d, set);
+    else if (e.kind === 'breached' && ['active', 'review'].includes(phase)) {
+      phase = set.phase = 'breached'; set.breached_at = new Date(); set.breach_reason = String(d.msg || ta.closed_reason || 'A rule was broken');
+      audits.push(['rule.breach', { reason: set.breach_reason, rule: d.rule || null, line: d.line != null ? d.line : null, equity: d.equity != null ? d.equity : null, balance: bal, trade: 'T' + ta.id, event: e.key }]);
+    } else if (e.kind === 'passed' && phase === 'active' && fs.kind === 'evaluation' && !fs.comp) {
+      phase = set.phase = 'passed'; set.passed_at = new Date(); set.steps = Object.assign({}, fs.steps || {}, { passed: new Date().toISOString() });
+      audits.push(['rule.pass', { equity: d.equity != null ? d.equity : null, target: d.target != null ? d.target : null, balance: bal, trade: 'T' + ta.id, event: e.key }]);
+    } else if (e.kind === 'closed' && phase !== 'closed') {
+      phase = set.phase = 'closed'; set.closed_at = new Date(); set.breach_reason = String(d.reason || ta.closed_reason || 'Closed by FundedSky');
+      audits.push(['account.close', { reason: set.breach_reason, trade: 'T' + ta.id, event: e.key }]);
+    } else if (e.kind === 'reinstated' && ['breached', 'closed', 'passed'].includes(phase) && !(await t.one('SELECT 1 FROM accounts WHERE parent_id=$1', [fs.id]))) {
+      phase = set.phase = 'active'; set.breach_reason = null; set.breached_at = null; set.closed_at = null; set.reinstated_at = new Date();
+      audits.push(['account.reinstate', { from: fs.phase, reason: d.reason || null, trade: 'T' + ta.id, event: e.key }]);
+    }
+  }
+  const ks = Object.keys(set);
+  if (ks.length) await t.q(`UPDATE accounts SET ${ks.map((k, i) => `${k}=$${i + 2}`).join(', ')} WHERE id=$1`, [fs.id, ...ks.map((k) => (k === 'steps' ? JSON.stringify(set[k]) : set[k]))]);
+  for (const [action, meta] of audits) await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', [action, fs.id, JSON.stringify(meta)]);
+  if (set.phase) require('../discord').syncSoon(fs.user_id);
+}
+// A closed UTC day: the days row (pnl = end - start equity, the payout quote's day profit) and the account's day counters
+async function dayClosed(t, ta, fs, d, set) {
+  if (!d.day) return;
+  const end = +d.endEquity; const start = d.startEquity != null ? +d.startEquity : end; if (!Number.isFinite(end)) return;
+  const pnl = r2(end - start); const n = parseInt(d.trades, 10) || 0;
+  const floor = ta.rules && ta.rules.lines && ta.rules.lines.max != null ? +ta.rules.lines.max : +fs.floor;
+  const had = await t.one('SELECT closed FROM days WHERE account_id=$1 AND day=$2', [fs.id, d.day]);
+  await t.q(`INSERT INTO days(account_id,day,pnl,n_trades,eod_balance,floor,closed,start_equity,end_equity) VALUES($1,$2,$3,$4,$5,$6,true,$7,$8)
+    ON CONFLICT (account_id,day) DO UPDATE SET pnl=$3, n_trades=$4, eod_balance=$5, floor=$6, closed=true, start_equity=$7, end_equity=$8`, [fs.id, d.day, pnl, n, r2(d.balance != null ? d.balance : ta.balance), floor, r2(start), r2(end)]);
+  if (had && had.closed) return;
+  if (n > 0) {
+    set.days_traded = (set.days_traded != null ? set.days_traded : (fs.days_traded || 0)) + 1;
+    const best = set.best_day != null ? set.best_day : +fs.best_day; if (pnl > best) set.best_day = pnl;
+    if (fs.kind === 'funded') {
+      const r = R.rulesFor(await core().catalog(), fs);
+      if (pnl >= +r.winDayMin) set.cycle_win_days = (set.cycle_win_days != null ? set.cycle_win_days : (fs.cycle_win_days || 0)) + 1;
+      const cb = set.cycle_best != null ? set.cycle_best : +fs.cycle_best; if (pnl > cb) set.cycle_best = pnl;
+    }
+  }
+}
+
+// ---------- payouts ----------
+const holdKey = (p) => `payout:${p.id}:hold`;
+// Take the payout's gross out of the locked trade account (inside withFs). -> engine.adjust's result ({ dup } on a repeat)
+async function holdIn(t, ta, p, actor) {
+  return eng().adjust(t, ta, { amount: -r2(p.gross), key: holdKey(p), reason: `Payout ${p.code} requested`, shiftDay: true, actor: actor || null });
+}
+// Give it back (a deny or a cancel). Only a payout whose hold is recorded is released, once.
+async function releaseIn(t, ta, p, actor) {
+  if (!(await t.one('SELECT 1 FROM trade_events WHERE key=$1', ['adjusted:' + holdKey(p)]))) { console.error(`[bridge] payout ${p.code}: no hold recorded on T${ta.id}, nothing released`); return { none: true }; }
+  return eng().adjust(t, ta, { amount: r2(p.gross), key: `payout:${p.id}:release`, reason: `Payout ${p.code} returned`, shiftDay: true, actor: actor || null });
+}
+
+// ---------- payout quotes ----------
+const CACHE = new Map(); // accounts.id -> { at, ta, pos, days, pays, settings, feeCents }
+const TTL = 15000;
+// Load what quoteFor needs for these accounts (rows or one row). opt.c: read inside that transaction (requestPayout). Futures and
+// evaluation accounts are skipped. Returns rows, so a caller can write: await B.preload(rows).
+async function preload(rows, opt = {}) {
+  const list = (Array.isArray(rows) ? rows : [rows]).filter((a) => a && a.id && a.kind === 'funded');
+  if (!list.length) return rows;
+  const cat = await core().catalog(); const L = list.filter((a) => isPerps(cat, a)); if (!L.length) return rows;
+  const q = opt.c || db; const ids = L.map((a) => String(a.id));
+  const T = await q.all('SELECT * FROM trade_accounts WHERE fs_account = ANY($1)', [ids]); const tids = T.map((x) => x.id);
+  const P = tids.length ? await q.all('SELECT acct_id, market, sz, entry_px FROM trade_positions WHERE acct_id = ANY($1::bigint[])', [tids]) : [];
+  const D = tids.length ? await q.all('SELECT acct_id, day, start_equity, end_equity FROM trade_days WHERE acct_id = ANY($1::bigint[]) ORDER BY day', [tids]) : [];
+  const Y = await q.all('SELECT account_id, status, requested_at, gross, balance_after, quote FROM payouts WHERE account_id = ANY($1) ORDER BY id', [ids]);
+  const settings = ((await q.one("SELECT v FROM kv WHERE k=$1", [PQ.KV_KEY])) || {}).v || {};
+  const fee = await feeCents(q, L);
+  const at = Date.now();
+  for (const a of L) {
+    const ta = T.find((x) => x.fs_account === String(a.id)); if (!ta) { CACHE.delete(String(a.id)); continue; }
+    CACHE.set(String(a.id), { at, ta, pos: P.filter((x) => x.acct_id === ta.id), days: D.filter((x) => x.acct_id === ta.id).map((x) => ({ day: R.dayOf(x.day), start_equity: x.start_equity, end_equity: x.end_equity })),
+      pays: Y.filter((x) => x.account_id === String(a.id)).map((x) => ({ status: x.status, requested_at: x.requested_at, gross: x.gross, balance_after: x.balance_after, quote: x.quote })), settings, feeCents: fee[String(a.id)] || 0 });
+  }
+  if (CACHE.size > 5000) for (const [k, v] of CACHE) if (at - v.at > TTL) CACHE.delete(k);
+  return rows;
+}
+// The evaluation fee Fee Back refunds, in cents: the price the account was sold with (accounts.fees, copied from its evaluation),
+// never more than the order that bought the evaluation was paid
+async function feeCents(q, L) {
+  const out = {}; const par = [...new Set(L.map((a) => a.parent_id).filter(Boolean))];
+  const ps = par.length ? await q.all('SELECT a.id, a.fees, o.total FROM accounts a LEFT JOIN orders o ON o.id=a.order_id WHERE a.id = ANY($1)', [par]) : [];
+  for (const a of L) {
+    const p = ps.find((x) => x.id === a.parent_id) || {}; const price = Number(((a.fees || p.fees) || {}).price) || 0;
+    const paid = p.total != null ? Number(p.total) : null; const fee = paid != null ? Math.min(price, paid) : price;
+    out[String(a.id)] = Number.isFinite(fee) && fee > 0 ? Math.round(fee * 100) : 0;
+  }
+  return out;
+}
+// computeQuote's input for one account from preloaded data e (exported for tests). quote(m): the price for open positions.
+function inputsFor(r, a, e, opts = {}) {
+  const ta = e.ta; let upnl = 0;
+  const qf = opts.quote || e.quote;
+  for (const p of e.pos) { const q = qf ? qf(p.market) : null; if (q && +q.mark > 0) upnl += +p.sz * (+q.mark - +p.entry_px); }
+  const capPct = (v) => (Number(a.size) > 0 && Number(v) > 0 ? Math.round(Number(v) / Number(a.size) * 10000) / 100 : undefined);
+  const rules = { payoutMin: r.payoutMin, bestDayPct: r.consOff ? 1 : (Number(r.bestDayPct) > 0 && Number(r.bestDayPct) <= 1 ? Number(r.bestDayPct) : undefined), firstDays: r.firstDays, profDayPct: r.profDayPct,
+    capPctFirst: capPct(r.capFirst), capPctLater: capPct(r.capLater), capFirstN: r.capFirstN, newDay: typeof r.newDay === 'boolean' ? r.newDay : undefined };
+  return {
+    account: { kind: r.kind, phase: String(a.phase), today: R.utcDay(), startBalance: +ta.start_balance, equity: Math.round((+ta.balance + upnl) * 1e6) / 1e6, splitPct: Math.round(Number(r.split)), openPositions: e.pos.length, feeBack: !!r.feeBack },
+    days: e.days, payouts: e.pays, settings: PQ.withRules(e.settings, rules), feeRefundCents: e.feeCents, stop: opts.stop ? String(opts.stop) : ''
+  };
+}
+// rules.payoutQuote's shape for a perps account (synchronous; throws without fresh preloaded data, so rules.js fails closed)
+function quoteFor(r, a, opts = {}) {
+  const e = a && CACHE.get(String(a.id)); if (!e || Date.now() - e.at > TTL) throw new Error('payout data was not loaded (bridge.preload)');
+  const q = PQ.computeQuote(inputsFor(r, a, e, opts));
+  const why = (c) => q.reasonsBlocked.find((x) => x.code === c);
+  const checks = [];
+  if (q.requiredDays > 0) checks.push({ k: 'win', label: `${q.requiredDays} profitable days of $${Math.round(Number(q.units.threshold) / 1e4) / 100}+ before the first payout`, ok: !why('profitable_days'), have: Math.min(q.profitableDays, q.requiredDays), need: q.requiredDays });
+  if (q.newDayRequired) checks.push({ k: 'newday', label: 'One new profitable day since the last payout', ok: !why('new_day_required'), have: Math.min(1, q.daysSinceLastPayout || 0), need: 1 });
+  if (q.bestDayLimit < 1) checks.push({ k: 'cons', label: `Best day at or under ${Math.round(q.bestDayLimit * 1000) / 10}% of the window's profit`, ok: !why('best_day'), have: q.bestDayShare == null ? 0 : Math.round(q.bestDayShare * 100), need: Math.round(q.bestDayLimit * 100) });
+  checks.push({ k: 'flat', label: 'No open positions', ok: !why('open_positions'), have: e.pos.length, need: 0 });
+  checks.push({ k: 'min', label: `At least $${q.payoutMin} available`, ok: !why('below_minimum'), have: Math.floor(q.traderUsdc), need: q.payoutMin });
+  if (why('pending_payout')) checks.push({ k: 'open', label: 'No other payout in review on this account', ok: false, have: r2(opts.held || 0), need: 0 });
+  return { ok: q.eligible, reasons: q.reasonsBlocked.map((x) => x.message), checks, max: Math.floor(q.traderUsdc), split: q.split, cap: q.cap, lifetime: Infinity, lifetimeLeft: Infinity,
+    number: q.seq, cycleProfit: q.windowProfit, best: q.bestDayProfit, withdrawable: q.requestable, payoutMin: q.payoutMin, profitPct: null, profitMax: null, limitBy: null,
+    feeRefund: q.feeRefundUsdc, perps: true, quote: q };
+}
+
+// ---------- outbox ----------
+const MAX_TRIES = 12;
+const back = new Map(); // event id -> time it may be tried again
+let current = null; let again = false;
+function kick() { if (current) { again = true; return; } setImmediate(() => job(() => drain()).catch((e) => console.error('[bridge] outbox', e.message))); }
+const job = (fn) => (db.job ? db.job(fn) : fn());
+// One run at a time: a call during a run asks for another pass and waits for the same run (so the caller sees its rows delivered)
+function drain(limit = 50) {
+  if (current) { again = true; return current; }
+  current = (async () => {
+    let n = 0;
+    do {
+      again = false;
+      const rows = await db.all('SELECT id FROM trade_events WHERE done_at IS NULL ORDER BY id LIMIT $1', [limit]);
+      for (const r of rows) { if ((back.get(r.id) || 0) > Date.now()) continue; if (await deliverOne(r.id)) n++; }
+    } while (again);
+    return n;
+  })().finally(() => { current = null; });
+  return current;
+}
+async function deliverOne(id) {
+  const after = [];
+  try {
+    const ok = await db.tx(async (c) => {
+      const ev = await c.one('SELECT * FROM trade_events WHERE id=$1 AND done_at IS NULL FOR UPDATE SKIP LOCKED', [id]); if (!ev) return false;
+      await handle(c, ev, after);
+      await c.q('UPDATE trade_events SET done_at=now(), tries=tries+1, last_error=NULL WHERE id=$1', [id]);
+      return true;
+    });
+    back.delete(id);
+    if (ok) for (const f of after) { try { await f(); } catch (e) { console.error('[bridge] after event ' + id, e.message); } }
+    return ok;
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 500);
+    const r = await db.one('UPDATE trade_events SET tries=tries+1, last_error=$2 WHERE id=$1 AND done_at IS NULL RETURNING tries, kind, key', [id, msg]).catch(() => null);
+    const n = r ? r.tries : 1; console.error(`[bridge] event ${id} failed (try ${n}): ${msg}`);
+    if (r && n >= MAX_TRIES) {
+      back.delete(id); await db.q('UPDATE trade_events SET done_at=now(), last_error=$2 WHERE id=$1', [id, `Gave up after ${n} tries: ${msg}`]).catch(() => {});
+      require('../integrations').alert('risk', `:warning: FundedSky Trade event ${r.kind} (${r.key}) could not be delivered after ${n} tries: ${msg}`).catch(() => {});
+    } else back.set(id, Date.now() + Math.min(3600e3, 5000 * 2 ** Math.max(0, n - 1)));
+    return false;
+  }
+}
+const etTime = () => new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+const usd = (v) => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// An email by template key after the commit; a template that does not exist (yet) is logged and skipped
+async function mailLater(after, key, uid, vars) {
+  const M = require('../mail'); let ok = true;
+  try { ok = !!M.tplOf(await M.cfg(), key); } catch (e) { ok = true; }
+  if (!ok) { console.log(`[bridge] no email template '${key}'; skipped`); return; }
+  after.push(() => M.t(key, uid, vars));
+}
+// One outbox row, inside its transaction c. after: functions run once it is committed.
+async function handle(c, ev, after) {
+  const d = ev.data || {}; const fs = ev.fs_account ? await c.one('SELECT * FROM accounts WHERE id=$1', [ev.fs_account]) : null;
+  if (!fs) return;
+  const C = core(); const uid = fs.user_id; const go = 'account?acct=' + fs.id; const url = require('../auth').BASE() + '/app#' + go;
+  const ta = await c.one('SELECT * FROM trade_accounts WHERE id=$1', [ev.acct_id]);
+  switch (ev.kind) {
+    case 'opened':
+      // a competition account marked after it was opened (comps.js sets accounts.comp after createAccount): re-snapshot as 'comp'
+      if (fs.comp && ta && ta.kind !== 'comp') after.push(() => fixComp(fs.id));
+      return;
+    case 'day_closed':
+      return mailLater(after, 'dayclose', uid, { account: fs.id, day: d.day, day_pnl: usd(r2((+d.endEquity || 0) - (+d.startEquity || +d.endEquity || 0))), balance: usd(d.balance), floor: ta && ta.rules && ta.rules.lines ? usd(ta.rules.lines.max) : '',
+        dll_level: ta && ta.rules && ta.rules.dll && d.next ? usd(r2(+d.next.startEquity - +ta.rules.dll)) : '', next_start: d.next ? usd(d.next.startEquity) : '', url });
+    case 'breached': {
+      const rule = d.rule === 'dll' ? 'Daily Loss Limit' : d.rule === 'maxLoss' ? 'Max Loss' : d.rule === 'margin' ? 'Margin' : 'Account Rule';
+      await C.notify(c, uid, `${fs.id} breached`, `${d.msg || 'A rule was broken'}. ${fs.kind === 'funded' ? 'Funded accounts cannot be reset. The account is closed.' : 'The account is closed.'}`, go);
+      await mailLater(after, fs.kind === 'funded' ? 'fbreach' : 'breach', uid, { account: fs.id, size: C.kLabel(fs.size), rule, rule_kind: d.rule === 'dll' ? 'daily' : d.rule === 'maxLoss' ? 'max' : '', equity: d.equity != null ? usd(d.equity) : '', balance: usd(d.balance != null ? d.balance : fs.balance),
+        floor: d.line != null ? usd(d.line) : '', day_start: d.dayStartEquity != null ? usd(d.dayStartEquity) : '', time: etTime(), url });
+      const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [uid]); const I = require('../integrations');
+      after.push(() => I.outHooks('breach', `${fs.id} broke a rule`, { account: fs.id, kind: fs.kind, plan: fs.plan, size: fs.size, rule, reason: String(d.msg || ''), balance: Number(d.balance != null ? d.balance : fs.balance), floor: d.line != null ? Number(d.line) : Number(fs.floor), breachedAt: fs.breached_at || ev.created_at, user: wu ? { id: wu.tid, email: wu.email } : null }));
+      if (fs.kind === 'funded') after.push(() => I.alert('breach', `:red_circle: Funded account ${fs.id} breached`));
+      return;
+    }
+    case 'passed':
+      if (fs.phase !== 'passed') { console.log(`[bridge] ${fs.id}: pass event but the account is ${fs.phase}; nothing sent`); return; }
+      return require('../sim').afterPass(c, await C.catalog(), fs, fs);
+    case 'closed':
+      await C.notify(c, uid, `${fs.id} closed`, String(d.reason || 'This account was closed by FundedSky.'), go);
+      return mailLater(after, 'acctclosed', uid, { account: fs.id, reason: String(d.reason || ''), time: etTime(), url });
+    case 'paused':
+      await C.notify(c, uid, `${fs.id} paused`, `${d.reason || 'Under review'}. You can close positions; new trades wait until it is unpaused.`, go);
+      return mailLater(after, 'paused', uid, { account: fs.id, reason: String(d.reason || ''), time: etTime(), url });
+    case 'unpaused': {
+      await C.notify(c, uid, `${fs.id} is active again`, 'Trading is open again on this account.', go);
+      const lv = await require('../fills').loginVars(fs.platform, fs.id, c);
+      return mailLater(after, 'unpaused', uid, Object.assign({ account: fs.id, url }, lv));
+    }
+    case 'reinstated':
+      await C.notify(c, uid, `${fs.id} reinstated`, 'This account is open again.', go);
+      return mailLater(after, 'reinstated', uid, { account: fs.id, balance: usd(d.balance != null ? d.balance : fs.balance), voided: '', url });
+    case 'rules_changed':
+      await C.notify(c, uid, `Rules updated on ${fs.id}`, 'The rules on this account changed. See the account page.', go);
+      return mailLater(after, 'ruleschg', uid, { account: fs.id, changes: '', note: String(d.reason || ''), when: etTime(), url });
+    case 'adjusted':
+      // payout holds and releases are told by the payout itself
+      if (/^payout:/.test(String(d.key || ''))) return;
+      return C.notify(c, uid, `Balance adjusted on ${fs.id}`, `${Number(d.amount) >= 0 ? '+' : '-'}${usd(Math.abs(Number(d.amount) || 0))}: ${d.reason || 'Adjustment'}.`, go);
+    default:
+      console.log(`[bridge] event kind '${ev.kind}' has no delivery; marked done`);
+  }
+}
+async function fixComp(fsId) {
+  const cat = await core().catalog();
+  return withFs(fsId, async (t, ta, fs) => {
+    if (!fs || !fs.comp || ta.kind === 'comp') return;
+    const S = R.snapshotForTrade(cat, fs); if (!S) return;
+    await t.q("UPDATE trade_accounts SET kind='comp', rules=$2 WHERE id=$1", [ta.id, JSON.stringify(S)]); ta.kind = 'comp'; ta.rules = S;
+    await t.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'trade.kind','T' || $1::text,$2)", [ta.id, JSON.stringify({ from: 'eval', to: 'comp', fsAccount: fs.id, comp: fs.comp })]);
+  });
+}
+
+// ---------- reconcile ----------
+const PHASE_OK = { active: ['active', 'review'], paused: ['active', 'review'], breached: ['breached'], passed: ['passed'], closed: ['closed'] };
+async function reconcile() {
+  const rows = await db.all(`SELECT t.id, t.status, t.balance, t.fs_account, a.id AS aid, a.phase, a.balance AS abal, EXISTS (SELECT 1 FROM accounts k WHERE k.parent_id=a.id) AS kid
+    FROM trade_accounts t LEFT JOIN accounts a ON a.id=t.fs_account WHERE t.fs_account IS NOT NULL ORDER BY t.id`);
+  const drift = [];
+  for (const r of rows) {
+    if (!r.aid) { drift.push({ trade: 'T' + r.id, account: r.fs_account, what: 'missing account' }); continue; }
+    if (Math.abs(r2(r.balance) - r2(r.abal)) >= 0.01) drift.push({ trade: 'T' + r.id, account: r.aid, what: 'balance', trade_value: r2(r.balance), account_value: r2(r.abal) });
+    const ok = (PHASE_OK[r.status] || []).concat(r.status === 'passed' && r.kid ? ['closed'] : []);
+    if (!ok.includes(r.phase)) drift.push({ trade: 'T' + r.id, account: r.aid, what: 'status', trade_value: r.status, account_value: r.phase });
+  }
+  const cat = await core().catalog();
+  for (const a of await db.all("SELECT * FROM accounts a WHERE phase IN ('active','review','passed') AND NOT EXISTS (SELECT 1 FROM trade_accounts t WHERE t.fs_account=a.id)")) {
+    if (isPerps(cat, a)) drift.push({ trade: null, account: a.id, what: 'no trade account' });
+  }
+  const rep = { at: new Date().toISOString(), checked: rows.length, n: drift.length, drift: drift.slice(0, 200) };
+  await db.q("INSERT INTO kv(k,v) VALUES('trade.reconcile.report',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(rep)]);
+  if (drift.length) {
+    console.warn(`[bridge] reconcile: ${drift.length} of ${rows.length} trade accounts differ from accounts: ` + drift.slice(0, 5).map((x) => `${x.account} ${x.what}`).join(', '));
+    require('../integrations').alert('risk', `:warning: FundedSky Trade reconcile: ${drift.length} account${drift.length === 1 ? '' : 's'} differ (${drift.slice(0, 5).map((x) => `${x.account} ${x.what}`).join(', ')}${drift.length > 5 ? ', ...' : ''}). Nothing was changed; see kv trade.reconcile.report.`).catch(() => {});
+  }
+  return rep;
+}
+async function nightly(now = new Date()) {
+  if (now.getUTCHours() < 3) return null;
+  const got = await db.one('INSERT INTO auto_sent(key) VALUES($1) ON CONFLICT DO NOTHING RETURNING key', ['trade:reconcile:' + R.utcDay(now)]);
+  return got ? reconcile() : null;
+}
+
+// ---------- start / stop ----------
+const timers = [];
+function start() {
+  if (timers.length) return;
+  // payquote.quoteFor is read by rules.payoutQuote for every perps funded account
+  PQ.quoteFor = quoteFor;
+  try { eng(); } catch (e) { console.error('[bridge] engine', e.message); }
+  const every = (ms, fn) => { const h = setInterval(() => job(fn).catch((e) => console.error('[bridge]', e.message)), ms); if (h.unref) h.unref(); timers.push(h); };
+  every(5000, () => drain()); every(30 * 60000, () => nightly());
+  const h = setTimeout(() => job(() => drain()).catch((e) => console.error('[bridge]', e.message)), 4000); if (h.unref) h.unref(); timers.push(h);
+}
+function stop() { for (const h of timers) { clearInterval(h); clearTimeout(h); } timers.length = 0; }
+// quoteFor is set when this file loads too, so a caller that preloads works before start() (tests, scripts)
+PQ.quoteFor = quoteFor;
+
+module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, preload, inputsFor, quoteFor, drain, deliverOne, handle, reconcile, nightly, fixComp, start, stop, _cache: CACHE, MAX_TRIES };

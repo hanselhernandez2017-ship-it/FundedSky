@@ -79,7 +79,7 @@ async function load(u) {
     db.all('SELECT * FROM payouts WHERE user_id=$1 ORDER BY requested_at DESC', [uid]),
     db.all("SELECT * FROM orders WHERE user_id=$1 AND status<>'canceled' ORDER BY created_at DESC", [uid])
   ]);
-  const compsAll = ((await require('./content').all()).competitions || []);
+  const compsAll = ((await require('./content').all()).competitions || []); await require('./trade/bridge').preload(accts);
   return { cat, accts, pays, compsAll, ordById: Object.fromEntries(orders.map((o) => [o.id, o])), cbOrders: orders.filter((o) => o.meta && o.meta.chargeback), today: tradeDate(), open: accts.filter((a) => OPEN.includes(a.phase)) };
 }
 const view = (L, a, trs) => require('./trader').acctView(L.cat, a, { pays: L.pays, ordById: L.ordById, cbOrders: L.cbOrders, accts: L.accts, compsAll: L.compsAll, today: L.today, dd: [], trs: trs || [] });
