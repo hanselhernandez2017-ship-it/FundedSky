@@ -602,6 +602,8 @@ app.use('/api/admin/export', async (req, res, next) => { const m = /^Bearer (fsk
     if (!k) return res.status(401).json({ error: 'Unknown API key' }); req.user = { id: 0, role: 'finance', first: 'API key', last: k.name || '', email: '' }; next(); } catch (e) { next(e); } });
 // a coarse cap on back-office changes per address (reads are not limited)
 app.use('/api/admin', (req, res, next) => (req.method === 'GET' ? next() : limit(240, 60000, 'admin-write')(req, res, next)));
+// FundedSky Trade control board API (/api/admin/trade): its own staff check, refuses API keys
+require('./trade/adminapi').mount(app, { h });
 app.use('/api/admin', (req, res, next) => (req.user && req.user.id === 0 ? next() : auth.needStaff(req, res, next)), admin.router(h));
 
 // ---------- pages ----------
