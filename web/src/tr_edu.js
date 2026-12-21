@@ -98,15 +98,18 @@
       o.push(`<polyline class="k-sky f-none" points="${pts.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>`);
       pts.forEach((v, i) => { if (i === pts.length - 1) return; o.push(`<circle class="k-sky f-bg" cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.2" stroke-width="1.8"></circle>`); if (i) o.push(edT(x(i), y(v) + (v >= pts[i - 1] ? -10 : 18), edSigned(v), 'f-t2', { fs: fs - 0.5, a: 'middle' })); });
       // paused for the rest of the day, until the new trading day
-      o.push(`<path class="k-mu" d="M${(hitX + 12).toFixed(1)} ${y(-p.limit).toFixed(1)}H${endX}" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"></path>`);
-      o.push(`<circle class="f-bg k-tx" cx="${hitX.toFixed(1)}" cy="${y(-p.limit).toFixed(1)}" r="11" stroke-width="1.5"></circle><path class="k-tx" d="M${(hitX - 3.5).toFixed(1)} ${(y(-p.limit) - 4.5).toFixed(1)}v9M${(hitX + 3.5).toFixed(1)} ${(y(-p.limit) - 4.5).toFixed(1)}v9" stroke-width="2" stroke-linecap="round"></path>`);
-      if (!mob) o.push(edTL(hitX + 18, y(-p.limit) - 30, [edMoney(-p.limit) + ' Reached', 'Paused for the Day'], 14, 'f-t2', { fs: fs - 0.5 }));
+      // on a perps account reaching the daily line is a breach: the account closes, it is not paused
+      const hy = y(-p.limit).toFixed(1);
+      o.push(`<path class="k-mu" d="M${(hitX + 12).toFixed(1)} ${hy}H${endX}" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"></path>`);
+      if (p.breach) o.push(`<circle class="f-bg k-no" cx="${hitX.toFixed(1)}" cy="${hy}" r="11" stroke-width="1.5"></circle><path class="k-no" d="M${(hitX - 4).toFixed(1)} ${(y(-p.limit) - 4).toFixed(1)}l8 8M${(hitX + 4).toFixed(1)} ${(y(-p.limit) - 4).toFixed(1)}l-8 8" stroke-width="2" stroke-linecap="round"></path>`);
+      else o.push(`<circle class="f-bg k-tx" cx="${hitX.toFixed(1)}" cy="${hy}" r="11" stroke-width="1.5"></circle><path class="k-tx" d="M${(hitX - 3.5).toFixed(1)} ${(y(-p.limit) - 4.5).toFixed(1)}v9M${(hitX + 3.5).toFixed(1)} ${(y(-p.limit) - 4.5).toFixed(1)}v9" stroke-width="2" stroke-linecap="round"></path>`);
+      if (!mob) o.push(edTL(hitX + 18, y(-p.limit) - 30, [edMoney(-p.limit) + ' Reached', p.breach ? 'Account Breached' : 'Paused for the Day'], 14, 'f-t2', { fs: fs - 0.5 }));
       o.push(`<path class="k-sky" d="M${endX} ${Tp - 8}V${H - B + 4}" stroke-width="1.4"></path>`);
       o.push(edT(endX, H - 10, p.reset, 'f-skytx', { fs, a: 'end' }));
-      if (!mob) o.push(edTL(endX - 8, Tp + 6, ['New Trading Day', 'Limit Resets'], 14, 'f-t2', { fs: 10.5, a: 'end' }));
-      o.push(edT(L, H - 10, 'Day Starts', 'f-mu', { fs }));
-      return { cap: `Sample ${p.label} · Daily Loss Limit ${edMoney(p.limit)}`, svg: edSvg(W, H, `Example: profit and loss through one trading day on a sample ${p.label} account. It reaches ${edMoney(-p.limit)}, the account pauses for the rest of the day, and the limit resets at ${p.reset}.`, o.join('')), w: W,
-        lgd: edLgd([['k-sky', 'Profit and Loss Today'], ['k-no', 'Daily Loss Limit', '5 4'], ['k-mu', 'Paused', '1 5']]), keys: mob ? [[edMoney(-p.limit) + ' reached', 'The account is paused for the rest of the day'], [p.reset, 'New trading day, the limit resets']] : null, fn: 'Sample numbers. Your own limits are on the Rules tab of your account.' };
+      if (!mob) o.push(edTL(endX - 8, Tp + 6, p.breach ? ['Next Day Would', 'Start Here'] : ['New Trading Day', 'Limit Resets'], 14, 'f-t2', { fs: 10.5, a: 'end' }));
+      o.push(edT(L, H - 10, p.start || 'Day Starts', 'f-mu', { fs }));
+      return { cap: `Sample ${p.label} · Daily Loss Limit ${edMoney(p.limit)}`, svg: edSvg(W, H, `Example: profit and loss through one trading day on a sample ${p.label} account. It reaches ${edMoney(-p.limit)}, ${p.breach ? 'the account is breached' : 'the account pauses for the rest of the day, and the limit resets at ' + p.reset}.`, o.join('')), w: W,
+        lgd: edLgd([['k-sky', p.breach ? 'Loss Since Day Start' : 'Profit and Loss Today'], ['k-no', 'Daily Loss Limit', '5 4'], ['k-mu', p.breach ? 'Closed' : 'Paused', '1 5']]), keys: mob ? [[edMoney(-p.limit) + ' reached', p.breach ? 'The account is breached and closes' : 'The account is paused for the rest of the day'], [p.reset, p.breach ? 'The next UTC day starts a new day start equity' : 'New trading day, the limit resets']] : null, fn: 'Sample numbers. Your own limits are on the Rules tab of your account.' };
     },
     consistency: (p, mob) => {
       const W = mob ? 390 : 754, H = mob ? 240 : 280, L = mob ? 50 : 70, R = mob ? 16 : 190, Tp = 24, B = 30, fs = mob ? 10.5 : 11.5;
@@ -120,12 +123,24 @@
       o.push(`<path class="k-tx" d="M${L} ${y(lim).toFixed(1)}H${W - R + (mob ? 0 : 10)}" stroke-width="1.2" stroke-dasharray="5 4"></path>`);
       if (!mob) { o.push(edTL(W - R + 16, y(lim) + 16, [`${p.limitPct}% of Total`, edMoney(lim)], 15, 'f-t2', { fs: 11.5 })); o.push(edTL(W - R + 16, y(best) - 10, ['Best Day ' + edMoney(best), `${Math.round((best * 100) / p.total)}% of ${edMoney(p.total)}`], 15, 'f-no', { fs: 11.5 })); }
       else o.push(edT(W - R, y(lim) - 6, `${p.limitPct}% Line ${edMoney(lim)}`, 'f-t2', { fs: 10, a: 'end' }));
-      return { cap: `Sample ${p.label} · Target ${edMoney(p.target)}`, svg: edSvg(W, H, `Example: daily profits on a sample ${p.label} evaluation. The best day is ${edMoney(best)}, ${Math.round((best * 100) / p.total)}% of the ${edMoney(p.total)} total, above the ${p.limitPct}% limit.`, o.join('')), w: W,
+      return { cap: p.cap || `Sample ${p.label} · Target ${edMoney(p.target)}`, svg: edSvg(W, H, `Example: daily profits on a sample ${p.label} evaluation. The best day is ${edMoney(best)}, ${Math.round((best * 100) / p.total)}% of the ${edMoney(p.total)} total, above the ${p.limitPct}% limit.`, o.join('')), w: W,
         lgd: edLgd([['f-skyt2 k-sky', 'Daily Profit', 'box'], ['f-not k-no', 'Over the Limit', 'box'], ['k-tx', `${p.limitPct}% of Total${p.plan ? ', ' + p.plan : ''}`, '5 4']]),
         stats: [['Total Profit', edMoney(p.total)], ['Best Day', `${edMoney(best)} · ${Math.round((best * 100) / p.total)}%`], ['Limit', p.limitPct + '%'], ['Total Needed', edMoney(p.need)]],
         fn: `Sample numbers. For ${edMoney(best)} to be ${p.limitPct}% of the total, the total needs to reach ${edMoney(p.need)}.` };
     },
     'trading-day': (p, mob) => {
+      if (p.utc) {
+        // perps: a UTC day is 24 hours, every day of the week, with no break
+        const W = mob ? 390 : 754, H = mob ? 120 : 150, L = mob ? 18 : 24, R = mob ? 18 : 24, Y = mob ? 46 : 56, bh = 22, fs = mob ? 10.5 : 11.5; const xe = W - R; const o = [];
+        o.push(`<rect class="f-skyt2 k-sky" x="${L}" y="${Y}" width="${xe - L}" height="${bh}" rx="3" stroke-width="1.2"></rect>`);
+        const step = mob ? 6 : 3; for (let h = 0; h <= 24; h += step) { const xx = L + ((W - L - R) * h) / 24; o.push(`<path class="k-mu" d="M${xx.toFixed(1)} ${Y + bh}v6" stroke-width="1"></path>`); o.push(edT(xx, Y + bh + 20, ed2(h % 24) + ':00', 'f-mu', { fs, a: h === 0 ? 'start' : h === 24 ? 'end' : 'middle' })); }
+        o.push(`<path class="k-sky" d="M${L} ${Y - 18}V${Y + bh + 4}" stroke-width="2"></path><path class="k-sky" d="M${xe} ${Y - 18}V${Y + bh + 4}" stroke-width="2"></path>`);
+        o.push(edT(L + 6, Y - 10, mob ? 'Day starts' : 'Day Start Equity Recorded', 'f-skytx', { fs, m: false, w: 500 }));
+        o.push(edT(xe - 6, Y - 10, mob ? 'Next day' : 'Next Day Starts', 'f-skytx', { fs, a: 'end', m: false, w: 500 }));
+        if (!mob) o.push(edT(xe, Y + bh + 40, 'Open 24 Hours, 7 Days a Week', 'f-mu', { fs: 10.5, a: 'end', m: false }));
+        return { cap: 'One Trading Day, UTC', svg: edSvg(W, H, 'A trading day runs from 00:00 UTC to 00:00 UTC the next day. Markets are open the whole time, every day of the week.', o.join('')), w: W,
+          lgd: edLgd([['f-skyt2 k-sky', 'Trading Day (UTC)', 'box']]), keys: [['00:00 UTC', 'A new trading day starts. FundedSky Trade records the day start equity, the higher of your balance and equity, and the daily loss line is set from it'], ['Any time', 'Trade, hold overnight or over the weekend. There is no market break and no flat-by time'], ['00:00 UTC', 'The day ends and the next one starts, on weekends too']], fn: 'All times are UTC. Your own clock is shown at the top of the dashboard.' };
+      }
       const W = mob ? 390 : 754, H = mob ? 120 : 150, L = mob ? 18 : 24, R = mob ? 18 : 24, Y = mob ? 46 : 56, bh = 22, fs = mob ? 10.5 : 11.5;
       const o0 = edTmin(p.open); const off = (t) => (((edTmin(t) - o0) % 1440) + 1440) % 1440; const x = (t) => L + ((W - L - R) * off(t)) / 1440; const xe = W - R;
       const o = [];
@@ -194,7 +209,7 @@
         H = by2 + 62;
       }
       return { cap: p.label, svg: edSvg(W, H, 'The path: ' + st.map((s) => s.t).join(', then ') + (br.steps.length ? '. If ' + br.steps.join(', ') : ''), o.join('')), w: W,
-        lgd: edLgd([['f-p1 k-ln', 'Step', 'box'], ['f-not k-no', 'If the Max Loss Is Reached', 'box']]), fn: 'A sample path. Your plan, size and rules are shown at checkout and on the Rules tab of your account.' };
+        lgd: edLgd([['f-p1 k-ln', 'Step', 'box'], ['f-not k-no', 'If a Loss Limit Is Reached', 'box']]), fn: 'A sample path. Your plan, size and rules are shown at checkout and on the Rules tab of your account.' };
     }
   };
   function edFig(name, p) {
@@ -210,36 +225,35 @@
     const W = 360, H = 200; const o = [edGrid(W, H)]; const t = (x, y, s, cls = 'f-mu', a = 'start') => (small ? '' : edT(x, y, s, cls, { fs: 10.5, a }));
     if (key === 'path') {
       const pts = [[24, 160], [60, 148], [92, 152], [128, 128], [164, 134], [200, 106], [236, 110], [272, 82], [304, 62]];
-      o.push('<path class="k-ok" d="M20 58H340" stroke-width="1.4" stroke-dasharray="5 4"></path>', t(292, 50, 'Target +$3,000', 'f-ok', 'end'));
+      o.push('<path class="k-ok" d="M20 58H340" stroke-width="1.4" stroke-dasharray="5 4"></path>', t(292, 50, 'Target +$5,000', 'f-ok', 'end'));
       o.push(`<polyline class="k-sky f-none" points="${pts.map((q) => q.join(',')).join(' ')}" stroke-width="2" stroke-linejoin="round"></polyline><path class="k-sky" d="M304 62V30" stroke-width="1.6"></path><path class="f-sky" d="M304 30h18l-5 6 5 6h-18z"></path>`);
       pts.slice(1).forEach(([x]) => o.push(`<path class="k-mu" d="M${x} 176v6" stroke-width="1.2"></path>`)); o.push(t(24, 194, 'Trading Days'), t(24, 26, 'Start $50,000'));
     } else if (key === 'trail') {
-      const cl = [50000, 50600, 51000, 50400, 51800, 52100, 52800]; let hi = 0; const fl = cl.map((v, i) => { hi = Math.max(hi, v); return i >= 5 ? 50100 : hi - 2000; });
-      const x = (d) => 30 + d * 50, y = (v) => 30 + ((53300 - v) * 140) / 5600;
+      const cl = [50000, 50600, 51000, 49800, 51800, 52100, 52800]; const fl = cl.map(() => 47000);
+      const x = (d) => 30 + d * 50, y = (v) => 30 + ((53300 - v) * 140) / 6300;
       o.push(`<path class="k-mu" d="M24 ${y(50000).toFixed(1)}H336" stroke-width="1" stroke-dasharray="3 4"></path>`);
-      let pth = `M${x(0)} ${y(fl[0]).toFixed(1)}`; for (let d = 1; d <= 5; d++) pth += `H${x(d)}V${y(fl[d]).toFixed(1)}`;
-      o.push(`<path class="k-no f-none" d="${pth}" stroke-width="1.8"></path><path class="k-no" d="M${x(5)} ${y(50100).toFixed(1)}H${x(6) + 20}" stroke-width="3" stroke-linecap="round"></path>`);
+      o.push(`<path class="k-no" d="M${x(0)} ${y(47000).toFixed(1)}H${x(6) + 20}" stroke-width="2.4" stroke-linecap="round"></path>`);
       o.push(`<polyline class="k-sky f-none" points="${cl.map((v, d) => `${x(d)},${y(v).toFixed(1)}`).join(' ')}" stroke-width="2" stroke-linejoin="round"></polyline>`); cl.forEach((v, d) => o.push(`<circle class="k-sky f-bg" cx="${x(d)}" cy="${y(v).toFixed(1)}" r="2.6" stroke-width="1.5"></circle>`));
-      o.push(edLock(x(5), y(50100), 8)); o.push(t(28, 186, 'Floor −$2,000, End of Day', 'f-no'), t(340, y(50100) + 24, 'Locks $50,100', 'f-no', 'end'), t(28, 18, 'Balance at Close', 'f-skytx'));
+      o.push(t(28, 186, 'Floor −$3,000, Never Moves', 'f-no'), t(340, y(47000) - 8, 'Floor $47,000', 'f-no', 'end'), t(28, 18, 'Equity', 'f-skytx'));
     } else if (key === 'daily') {
       const pts = [[24, 60], [52, 70], [80, 58], [108, 92], [136, 86], [164, 120], [190, 112], [214, 146]];
-      o.push('<path class="k-no" d="M20 146H340" stroke-width="1.4" stroke-dasharray="5 4"></path>', t(338, 164, 'Daily Loss Limit', 'f-no', 'end'));
+      o.push('<path class="k-no" d="M20 146H340" stroke-width="1.4" stroke-dasharray="5 4"></path>', t(338, 164, 'Daily Loss Line', 'f-no', 'end'));
       o.push(`<polyline class="k-sky f-none" points="${pts.map((q) => q.join(',')).join(' ')}" stroke-width="2" stroke-linejoin="round"></polyline><path class="k-mu" d="M214 146H300" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"></path>`);
-      o.push('<circle class="f-bg k-tx" cx="214" cy="146" r="11" stroke-width="1.5"></circle><path class="k-tx" d="M210.5 141.5v9M217.5 141.5v9" stroke-width="2" stroke-linecap="round"></path>', t(232, 116, 'Paused for', 'f-mu'), t(232, 128, 'the Rest of the Day', 'f-t2'), t(24, 26, 'One Trading Day'));
+      o.push('<circle class="f-bg k-no" cx="214" cy="146" r="11" stroke-width="1.5"></circle><path class="k-no" d="M210 142l8 8M218 142l-8 8" stroke-width="2" stroke-linecap="round"></path>', t(232, 116, 'Line Touched:', 'f-mu'), t(232, 128, 'Account Breached', 'f-t2'), t(24, 26, 'One UTC Day'));
     } else if (key === 'consistency') {
       const hs = [22, 34, 16, 142, 28, 36, 20, 30]; const base = 176; const thr = hs.reduce((s, v) => s + v, 0) * 0.4;
       hs.forEach((h, k) => o.push(`<rect class="${h > thr ? 'f-not k-no' : 'f-skyt2 k-sky'}" x="${40 + k * 36}" y="${base - h}" width="22" height="${h}" rx="2" stroke-width="1.4"></rect>`));
       o.push(`<path class="k-mu" d="M30 ${base}H330" stroke-width="1"></path><path class="k-tx" d="M30 ${(base - thr).toFixed(0)}H330" stroke-width="1.2" stroke-dasharray="5 4"></path>`, t(330, base - thr - 8, 'Best Day Limit', 'f-t2', 'end'), t(132, 24, 'One Huge Day', 'f-no'), t(30, 194, 'Daily Profit, Sample'));
     } else if (key === 'rules') {
-      o.push('<rect class="f-p2 k-ln" x="24" y="88" width="312" height="24" rx="4" stroke-width="1"></rect><rect class="f-skyt2" x="25" y="89" width="286" height="22" rx="3"></rect><rect class="f-not k-no" x="140" y="80" width="12" height="40" rx="2" stroke-width="1.2"></rect><path class="k-no" d="M311 70V130" stroke-width="2"></path>');
-      o.push(t(24, 76, '6:00 PM'), t(146, 142, 'News ±2 Min', 'f-no', 'middle'), t(316, 62, 'Flat by 4:55 PM', 'f-no', 'end'), t(24, 26, 'Trading Day, ET'), t(24, 176, 'Size Limit · No Hedging', 'f-t2'));
+      [['BTC, ETH', 10], ['Top 10', 5], ['Other Crypto', 3], ['Stocks', 4], ['Metals, Energy', 8]].forEach(([n, v], k) => { const yy = 44 + k * 28; o.push(`<rect class="f-skyt2 k-sky" x="120" y="${yy}" width="${v * 20}" height="16" rx="3" stroke-width="1.2"></rect>`, t(112, yy + 12, n, 'f-t2', 'end'), t(126 + v * 20, yy + 12, v + 'x', 'f-skytx')); });
+      o.push(t(24, 26, 'Leverage by Market'), t(24, 190, 'Forex 0x · Sample, Check Your Rules Tab', 'f-mu'));
     } else if (key === 'funded') {
       const xs = [60, 180, 300]; const labs = ['Passed', 'Funded', 'Payout'];
       o.push('<path class="k-ln" d="M60 100H300" stroke-width="2"></path><path class="k-sky" d="M60 100H180" stroke-width="2"></path>');
       xs.forEach((x, k) => { o.push(k === 0 ? `<circle class="f-sky" cx="${x}" cy="100" r="12"></circle><path class="k-bg" d="M${x - 5} 100l3.5 3.5 6.5-7" stroke-width="2" fill="none" stroke-linecap="round"></path>` : `<circle class="f-bg ${k === 1 ? 'k-sky' : 'k-mu'}" cx="${x}" cy="100" r="12" stroke-width="1.6"></circle>`); o.push(t(x, 134, labs[k], k < 2 ? 'f-t2' : 'f-mu', 'middle')); });
       o.push(`<g transform="translate(172 92) scale(.66)" class="k-sky" fill="none" stroke-width="2.2" stroke-linecap="round">${ED_IC.shield}</g>`, t(24, 26, 'From Passing to Funded'));
     } else if (key === 'payout') {
-      o.push('<rect class="f-sky" x="24" y="70" width="281" height="26" rx="3"></rect><rect class="f-ln" x="309" y="70" width="27" height="26" rx="3"></rect>', t(24, 60, 'Your Share 90%', 'f-skytx'), t(336, 60, '10%', 'f-mu', 'end'));
+      o.push('<rect class="f-sky" x="24" y="70" width="250" height="26" rx="3"></rect><rect class="f-ln" x="278" y="70" width="58" height="26" rx="3"></rect>', t(24, 60, 'Your Share 80%', 'f-skytx'), t(336, 60, '20%', 'f-mu', 'end'));
       ['Request', 'Review', 'Paid'].forEach((s, k) => { const x = 24 + k * 112; o.push(`<rect class="f-none ${k === 0 ? 'k-sky' : 'k-ln'}" x="${x}" y="128" width="96" height="30" rx="6" stroke-width="1.2"></rect>`, t(x + 48, 147, s, 'f-t2', 'middle')); if (k < 2) o.push(`<path class="k-mu" d="M${x + 100} 143h8" stroke-width="1.2"></path>`); });
       o.push(t(24, 26, 'Sample Split'));
     } else o.push('<polyline class="k-sky f-none" points="24,150 90,120 150,132 220,84 300,70 336,52" stroke-width="2"></polyline>');

@@ -163,7 +163,7 @@
     const byIns = agg('ins').map(([n, v]) => [n, v]); const maxIns = Math.max(1, ...byIns.map((x) => Math.abs(x[1])));
     const bySetup = agg('tag').slice(0, 5);
     const flat = traded.length - wins.length - losses.length; const wr = Math.round((wins.length / Math.max(1, traded.length)) * 100);
-    const dow = dn.map((n, i) => ({ l: n, v: allT.filter((d) => d.d.getDay() === i + 1).reduce((s2, d) => s2 + d.pnl, 0) })).map((x) => Object.assign(x, { t: kfmt(x.v) }));
+    const dow = dn.map((n, i) => ({ l: n, v: allT.filter((d) => d.d.getDay() === (i + 1) % 7).reduce((s2, d) => s2 + d.pnl, 0) })).map((x) => Object.assign(x, { t: kfmt(x.v) }));
     const xl = [0, 0.25, 0.5, 0.75, 1].map((f) => { const d = allT[Math.max(0, Math.round(f * (allT.length - 1)))]; return d.d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); });
     let streak = 0, sEnd = null, sStart = null; for (let i = allT.length - 1; i >= 0 && allT[i].pnl > 0; i--) { streak++; sStart = allT[i]; if (!sEnd) sEnd = allT[i]; }
     const fmtD = (d) => d.d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });

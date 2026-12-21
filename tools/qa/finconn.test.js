@@ -112,7 +112,7 @@ test('unknown, staff, banned, email and odd ids: 404 with one generic body', asy
 test('test trader: 200, expected shape, nothing private', async () => {
   const r = await sum(TRADER_TID, TOKEN); assert.equal(r.status, 200, r.text);
   const j = r.json;
-  assert.ok(j.generatedAt.iso && /ET$/.test(j.generatedAt.et)); assert.match(j.notes, /simulated/i); assert.match(j.notes, /Help Center/);
+  assert.ok(j.generatedAt.iso && /UTC$/.test(j.generatedAt.utc)); assert.match(j.notes, /simulated/i); assert.match(j.notes, /Help Center/);
   assert.ok(Array.isArray(j.accounts) && j.accounts.length > 0);
   for (const a of j.accounts) {
     assert.match(a.code, /^FS-\d+K-\d+$/); assert.ok(['evaluation', 'funded', 'instant', 'competition'].includes(a.kind), a.kind);
