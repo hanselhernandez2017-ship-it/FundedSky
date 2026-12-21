@@ -687,7 +687,10 @@ function startCatalog(root) {
     roles: pick('roles', JSON.parse(JSON.stringify(DEF_ROLES))),
     preview: { device: 'desktop', plan: S.plans[0].id, size: (S.plans[0].sizes.find((z) => z.active) || S.plans[0].sizes[0]).size, platform: S.plans[0].defPlatform, addons: [], qty: 1, code: '', drafts: false }
   });
-  function soldThisMonth(pid) { const m0 = new Date(NOW.getFullYear(), NOW.getMonth(), 1); return paidOrders.filter((o) => ['evaluation', 'instant', 'mixed'].includes(o.kind) && new Date(o.paid || o.created) >= m0).reduce((a, o) => a + (o.items || []).filter((it) => it.plan === pid).reduce((x, it) => x + (it.qty || 1), 0), 0); }
+  // A limit on a family's 1-Step plan (classic) counts its 2-Step plan (classic2) too, as the server checks it (payments.checkLimits)
+  const limCovers = (lid, pid) => pid === lid || (((S.plans.find((x) => x.id === pid) || {}).family) === lid);
+  const limBoth = (lid) => S.plans.some((x) => x.id !== lid && x.family === lid && x.steps === 2);
+  function soldThisMonth(pid) { const m0 = new Date(NOW.getFullYear(), NOW.getMonth(), 1); return paidOrders.filter((o) => ['evaluation', 'instant', 'mixed'].includes(o.kind) && new Date(o.paid || o.created) >= m0).reduce((a, o) => a + (o.items || []).filter((it) => limCovers(pid, it.plan)).reduce((x, it) => x + (it.qty || 1), 0), 0); }
   S.fees = feesFor(S.plans, S.fees, DX.fees !== undefined);
   S.plans.forEach((p) => {
     S.content[p.id] = S.content[p.id] || { agreement: S.agreements[0], tagline: p.desc, bullets: [], faq: [] };
@@ -761,7 +764,7 @@ function startCatalog(root) {
 
   function vLimits() {
     const L = S.limits;
-    const rows = S.plans.map((p) => { const l = L.plans[p.id]; const pct = l.cap ? Math.min(100, l.sold / l.cap * 100) : 0; return `<tr><td class="nw"><b>${esc(p.name)}</b></td><td style="width:130px"><input type="number" min="0" value="${l.perTrader || ''}" placeholder="No Limit" data-bind="lim.perTrader" data-p="${p.id}" aria-label="Max per trader"></td>
+    const rows = S.plans.map((p) => { const l = L.plans[p.id]; const pct = l.cap ? Math.min(100, l.sold / l.cap * 100) : 0; return `<tr><td class="nw"><b>${esc(p.name)}</b>${limBoth(p.id) ? '<br><span class="hint">Counts 1-Step and 2-Step</span>' : ''}</td><td style="width:130px"><input type="number" min="0" value="${l.perTrader || ''}" placeholder="No Limit" data-bind="lim.perTrader" data-p="${p.id}" aria-label="Max per trader"></td>
       <td style="width:130px"><input type="number" min="0" value="${l.cap || ''}" placeholder="No Cap" data-bind="lim.cap" data-p="${p.id}" aria-label="Monthly cap"></td>
       <td style="min-width:180px">${l.cap ? `<div style="display:flex;align-items:center;gap:10px"><span style="flex:1;height:6px;border-radius:3px;background:#26262A;overflow:hidden"><span style="display:block;height:6px;width:${pct}%;background:${pct > 90 ? 'var(--no)' : 'var(--sky)'}"></span></span><span class="nw" style="font-size:12.5px">${l.sold} / ${l.cap}</span></div>` : `<span class="hint">${l.sold} Sold · No Cap</span>`}</td>
       <td style="min-width:200px"><input value="${esc(l.countries)}" placeholder="Same as Global" data-bind="lim.countries" data-p="${p.id}" aria-label="Extra blocked countries"></td></tr>`; }).join('');

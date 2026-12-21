@@ -7,25 +7,44 @@ const usd = (v) => '$' + Math.round(Number(v) || 0).toLocaleString('en-US');
 const pct = (v) => (Number(v) || 0) + '%';
 const CSS = 'h2{font-size:21px;margin:36px 0 4px}h3{color:var(--hd);font-size:16px;margin:24px 0 4px}.tw{overflow-x:auto;border:1px solid var(--ln);border-radius:10px;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:14px;min-width:520px}th,td{padding:10px 14px;border-bottom:1px solid var(--ln2);text-align:right}tbody th,thead th:first-child{text-align:left}tbody th{color:var(--mu);font-weight:500}thead th{color:var(--hd)}tr:last-child th,tr:last-child td{border-bottom:0}tr.g th{color:var(--hd);font-weight:600;padding-top:18px}ul.rl{padding-left:20px;margin:8px 0}ul.rl li{margin:0 0 6px}@media (max-width:700px){main{padding:40px 16px}}';
 const table = (head, rows) => `<div class="tw"><table><thead><tr>${head.map((h) => `<th>${e(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr><th>${e(r[0])}</th>${r.slice(1).map((v) => `<td>${e(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+// A 2-Step plan on sale sits under its family's heading next to the 1-Step table ("Classic": 1-Step, then 2-Step), never as a
+// plan of its own; its table shows both targets. A 2-Step plan whose 1-Step plan is not on sale gets its own heading.
 function body(cat) {
+  const C = require('./catalog');
   const plans = (cat.plans || []).filter((p) => p.active !== false && (cat.planRules || {})[p.id]);
-  const out = [];
-  plans.forEach((p) => {
+  const two = (p) => C.stepsOf(p.id, cat) === 2; const fam = (p) => C.familyOf(p.id, cat);
+  const out = []; const done = new Set();
+  const tableOf = (p) => {
     const sizes = p.sizes.filter((z) => z.active !== false).map((z) => z.size).sort((a, b) => a - b);
-    const R = (z) => (cat.planRules[p.id][z] || {}).eval; const ok = sizes.filter((z) => R(z));
-    if (!ok.length) return;
-    out.push(`<h2>${e(p.name || p.short)}${p.badge ? ` <span class="n">(${e(p.badge)})</span>` : ''}</h2><p>${e(p.desc || '')}</p>`);
-    out.push(table([''].concat(ok.map((z) => '$' + z / 1000 + 'K')), [
-      ['Profit Target', ...ok.map((z) => `${usd(R(z).target)} (${pct(R(z).targetPct)})`)],
-      ['Daily Loss Limit', ...ok.map((z) => `${usd(R(z).dll)} (${pct(R(z).dllPct)})`)],
-      ['Maximum Loss Limit', ...ok.map((z) => `${usd(R(z).maxLoss)} (${pct(R(z).maxLossPct)})`)],
-      ['Price', ...ok.map((z) => usd((p.sizes.find((y) => y.size === z) || {}).price))]]));
+    const R = (z) => (cat.planRules[p.id][z] || {}).eval; const R2 = (z) => (cat.planRules[p.id][z] || {}).eval2 || {}; const ok = sizes.filter((z) => R(z));
+    if (!ok.length) return '';
+    const cell = (v, pc) => `${usd(v)} (${pct(pc)})`;
+    const rows = two(p) ? [['Phase 1 Target', ...ok.map((z) => cell(R(z).target, R(z).targetPct))], ['Phase 2 Target', ...ok.map((z) => cell(R2(z).target, R2(z).targetPct))]]
+      : [['Profit Target', ...ok.map((z) => cell(R(z).target, R(z).targetPct))]];
+    rows.push(['Daily Loss Limit', ...ok.map((z) => cell(R(z).dll, R(z).dllPct))], ['Maximum Loss Limit', ...ok.map((z) => cell(R(z).maxLoss, R(z).maxLossPct))]);
+    // Phase 2 limits are Phase 1's unless the catalog gives Phase 2 its own
+    if (two(p) && ok.some((z) => R2(z).dll != null && R2(z).dll !== R(z).dll)) rows.push(['Phase 2 Daily Loss Limit', ...ok.map((z) => cell(R2(z).dll != null ? R2(z).dll : R(z).dll, R2(z).dllPct != null ? R2(z).dllPct : R(z).dllPct))]);
+    if (two(p) && ok.some((z) => R2(z).maxLoss != null && R2(z).maxLoss !== R(z).maxLoss)) rows.push(['Phase 2 Maximum Loss Limit', ...ok.map((z) => cell(R2(z).maxLoss != null ? R2(z).maxLoss : R(z).maxLoss, R2(z).maxLossPct != null ? R2(z).maxLossPct : R(z).maxLossPct))]);
+    rows.push(['Price', ...ok.map((z) => usd((p.sizes.find((y) => y.size === z) || {}).price))]);
+    return table([''].concat(ok.map((z) => '$' + z / 1000 + 'K')), rows);
+  };
+  plans.forEach((p) => {
+    if (done.has(p.id)) return;
+    const f = fam(p); const one = plans.find((q) => !two(q) && fam(q) === f) || null; const tw = plans.find((q) => two(q) && fam(q) === f) || null;
+    const head = one || p; const t1 = one ? tableOf(one) : ''; const t2 = tw ? tableOf(tw) : '';
+    [one, tw].forEach((q) => q && done.add(q.id));
+    if (!t1 && !t2) return;
+    const nm = one ? (one.name || one.short) : C.displayName(p.id, { cat });
+    out.push(`<h2>${e(nm)}${head.badge ? ` <span class="n">(${e(head.badge)})</span>` : ''}</h2><p>${e(head.desc || '')}</p>`);
+    if (t1 && t2) out.push(`<h3>1-Step</h3>${t1}<h3>2-Step</h3><p>${e(tw.desc || '')}</p>${t2}`);
+    else out.push(t1 || t2);
   });
+  const has2 = plans.some(two);
   const first = plans.length ? (cat.planRules[plans[0].id][Object.keys(cat.planRules[plans[0].id])[0]] || {}) : {};
   const ev = first.eval || {}; const fu = first.funded || {}; const lev = ev.lev || {};
   const L = (k) => (lev[k] ? lev[k] + 'x' : 'Off');
   out.push('<h2>Every Evaluation</h2><ul class="rl">'
-    + '<li><b>One step.</b> Reach the profit target while flat to pass.</li>'
+    + (has2 ? '<li><b>1-Step or 2-Step.</b> On a 1-Step evaluation, reach the profit target while flat to pass. On a 2-Step evaluation, reach the Phase 1 target while flat, then the Phase 2 target in a new Phase 2 account.</li>' : '<li><b>One step.</b> Reach the profit target while flat to pass.</li>')
     + '<li><b>Static max loss.</b> It is measured from your starting balance and does not trail your profit. If your equity falls to the line, the account closes.</li>'
     + '<li><b>Daily loss from the day start equity.</b> The day start equity is the higher of your balance and your equity at 00:00 UTC. The daily line is that figure minus the daily loss limit, and it resets every day at 00:00 UTC.</li>'
     + '<li><b>No time limit, no minimum trading days, no activation fee and no resets.</b> Weekends are trading days.</li>'
@@ -39,7 +58,7 @@ function body(cat) {
   const sp = num(fu.split) || PP.split; const s9 = Math.max(sp, num(fu.split90) || PP.split90);
   const s9name = ((cat.addons || {}).split90 || {}).name || '90% Split';
   const bd = fu.bestDayPct == null ? PP.bestDayPct / 100 : Number(fu.bestDayPct) > 1 ? Number(fu.bestDayPct) / 100 : Number(fu.bestDayPct);
-  out.push('<h2>Funded Account</h2><p>The funded account has the same loss rules as the evaluation. Payouts follow these rules.</p>'
+  out.push('<h2>Funded Account</h2><p>' + (has2 ? 'The funded account has the same loss rules as the 1-Step evaluation of its plan, whichever route you passed. Payouts follow these rules.' : 'The funded account has the same loss rules as the evaluation. Payouts follow these rules.') + '</p>'
     + table(['Payout Rule', 'Value'], [
       ['Profit Split', `${sp}% (${s9}% with the ${s9name} add-on)`],
       ['First Payout', `${fu.firstDays || 3} profitable days of at least ${fu.profDayPct == null ? 0.5 : fu.profDayPct}% of the starting balance each`],

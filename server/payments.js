@@ -72,11 +72,16 @@ async function checkLimits(user, items) {
   if (L.maxActive && newEval && nEval + newEval > +L.maxActive) bad(`You can have up to ${L.maxActive} active evaluations at a time. You have ${nEval}.`);
   if (L.maxFunded && newF.length && fund.length + newF.reduce((n, i) => n + i.qty, 0) > +L.maxFunded) bad(`You can have up to ${L.maxFunded} funded accounts at a time.`);
   if (L.maxFundedBalance && newF.length && fund.reduce((n, a) => n + Number(a.size), 0) + newF.reduce((n, i) => n + i.size * i.qty, 0) > +L.maxFundedBalance) bad(`Your funded accounts can total up to $${Number(L.maxFundedBalance).toLocaleString('en-US')}.`);
-  for (const pid of [...new Set(items.map((i) => i.plan))]) {
-    const l = (L.plans || {})[pid]; if (!l) continue; const qty = items.filter((i) => i.plan === pid).reduce((n, i) => n + i.qty, 0); const pn = (core.planDef(cat, pid) || {}).short || pid;
+  // A limit set on a family's 1-Step plan (classic) counts the family's 2-Step plan (classic2) too, as promos and cards cover it
+  // (core.planCovers): its countries, its per-trader count and its monthly cap. A limit set on classic2 counts classic2 only.
+  for (const lid of Object.keys(L.plans || {})) {
+    const l = L.plans[lid]; if (!l || typeof l !== 'object') continue; const cov = (pid) => core.planCovers(cat, lid, pid);
+    const qty = items.filter((i) => cov(i.plan)).reduce((n, i) => n + i.qty, 0); if (!qty) continue;
+    const fam = (cat.plans || []).filter((p) => p && cov(p.id)).map((p) => p.id); if (!fam.includes(lid)) fam.push(lid);
+    const pn = (core.planDef(cat, lid) || {}).short || lid; const both = (cat.plans || []).filter((p) => p && p.active && cov(p.id)).length > 1 ? ' (1-Step and 2-Step together)' : '';
     if (ctry && list(l.countries).includes(ctry)) bad(`The ${pn} plan is not available in ${user.country}.`, 403);
-    if (+l.perTrader && mine.filter((a) => a.plan === pid).length + qty > +l.perTrader) bad(`You can have up to ${l.perTrader} active ${pn} account${+l.perTrader === 1 ? '' : 's'}.`);
-    if (+l.cap) { const sold = (await db.one("SELECT COALESCE(sum((it->>'qty')::int),0)::int n FROM orders o, jsonb_array_elements(o.items) it WHERE o.status='paid' AND o.kind IN ('evaluation','instant','mixed') AND it->>'plan'=$1 AND o.paid_at >= date_trunc('month', now())", [pid])).n; if (sold + qty > +l.cap) bad(`The ${pn} plan is sold out for this month.`); }
+    if (+l.perTrader && mine.filter((a) => cov(a.plan)).length + qty > +l.perTrader) bad(`You can have up to ${l.perTrader} active ${pn} account${+l.perTrader === 1 ? '' : 's'}${both}.`);
+    if (+l.cap) { const sold = (await db.one("SELECT COALESCE(sum((it->>'qty')::int),0)::int n FROM orders o, jsonb_array_elements(o.items) it WHERE o.status='paid' AND o.kind IN ('evaluation','instant','mixed') AND it->>'plan' = ANY($1::text[]) AND o.paid_at >= date_trunc('month', now())", [fam])).n; if (sold + qty > +l.cap) bad(`The ${pn} plan is sold out for this month.`); }
   }
 }
 // Maintenance mode (Settings): every purchase and payment is refused with the maintenance message. Staff signed in through two-step

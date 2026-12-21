@@ -8,8 +8,10 @@ const hosts = require('./hosts');
 const BRAND = 'FundedSky';
 // Public pages: what search engines show. Titles stay under 60 characters and descriptions under 160, so Google shows them whole.
 const PAGES = {
-  '/': { n: 'Home', title: 'Crypto Perps Prop Firm: Trade Our Capital | FundedSky', desc: 'Pass a one-step evaluation on FundedSky Trade with no time limit or minimum days, then trade our capital and keep 80% of the profit (90% with the add-on).' },
-  '/checkout': { n: 'Choose Your Account', title: 'Buy a Perps Evaluation: Starter, Classic or Pro | FundedSky', desc: 'Pick your plan and account size, from 5K to 200K. See the price and the rules before you pay. One step, no time limit, no activation fee.' },
+  '/': { n: 'Home', title: 'Crypto Perps Prop Firm: Trade Our Capital | FundedSky', desc: 'Pass a one-step evaluation on FundedSky Trade with no time limit or minimum days, then trade our capital and keep 80% of the profit (90% with the add-on).',
+    desc2: 'Pass a 1-Step or 2-Step evaluation on FundedSky Trade, no time limit or minimum days, then trade our capital and keep 80% of the profit (90% with the add-on).' },
+  '/checkout': { n: 'Choose Your Account', title: 'Buy a Perps Evaluation: Starter, Classic or Pro | FundedSky', desc: 'Pick your plan and account size, from 5K to 200K. See the price and the rules before you pay. One step, no time limit, no activation fee.',
+    desc2: 'Pick your plan and account size, from 5K to 200K. See the price and the rules before you pay. 1-Step or 2-Step, no time limit, no activation fee.' },
   '/packs': { n: 'Packs', title: 'Evaluation Packs: Bundle Accounts and Save | FundedSky', desc: 'Buy FundedSky evaluation accounts in packs and save. See what each pack includes and what it costs before you pay.' },
   '/competitions': { n: 'Competitions', title: 'Free Perps Trading Competitions | FundedSky', desc: 'Join free FundedSky trading competitions on practice accounts. See the prizes, the rules and the live leaderboard.' },
   '/affiliates': { n: 'Affiliate Program', title: 'Affiliate Program: Earn Commission on Every Trader | FundedSky', desc: 'Join the FundedSky affiliate program. Share your link, earn commission when traders you refer buy, and get paid on a schedule.' },
@@ -35,8 +37,10 @@ const PRIVATE = [
   [/^\/app(\/|$)/, 'Dashboard'], [/^\/trade(\/|$)/, 'Trade'], [/^\/admin/, 'Back Office'], [/^\/cert\//, null]
 ];
 
-let over = {}, overAt = 0, loading = null;
-function refresh() { if (loading || Date.now() - overAt < 30000) return; loading = db.one("SELECT v FROM kv WHERE k='seo.pages'").then((r) => { over = (r && r.v) || {}; overAt = Date.now(); }).catch(() => {}).finally(() => { loading = null; }); }
+// two: a 2-Step plan is on sale (Catalog), so the pages with a desc2 use it instead of their "one step" desc (read with the overrides)
+let over = {}, overAt = 0, loading = null, two = false;
+const twoOnSale = () => require('./core').catalog().then((c) => (c.plans || []).some((p) => p && p.active && p.kind !== 'funded' && require('./catalog').stepsOf(p.id, c) === 2)).catch(() => two);
+function refresh() { if (loading || Date.now() - overAt < 30000) return; loading = Promise.all([db.one("SELECT v FROM kv WHERE k='seo.pages'"), twoOnSale()]).then(([r, t]) => { over = (r && r.v) || {}; two = !!t; overAt = Date.now(); }).catch(() => {}).finally(() => { loading = null; }); }
 const clear = () => { overAt = 0; refresh(); };
 async function overrides() { const r = await db.one("SELECT v FROM kv WHERE k='seo.pages'").catch(() => null); return (r && r.v) || {}; }
 
@@ -53,7 +57,7 @@ function urlOf(req, p) { const base = hosts.BASE(); if (base) { const [kind, sho
 function meta(p) {
   const o = over[p] || {};
   const d = PAGES[p];
-  if (d) return { name: d.n, title: (o.title || '').trim() || d.title, desc: (o.desc || '').trim() || d.desc, index: o.index !== false };
+  if (d) return { name: d.n, title: (o.title || '').trim() || d.title, desc: (o.desc || '').trim() || (two && d.desc2) || d.desc, index: o.index !== false };
   const pr = PRIVATE.find((x) => x[0].test(p));
   if (pr) return { name: pr[1], title: pr[1] ? `${pr[1]} | ${BRAND}` : null, desc: '', index: false };
   return null;
@@ -113,7 +117,7 @@ function middleware(req, res, next) {
 }
 
 // For the back office: every public page with its defaults and what staff changed
-async function list() { const o = await overrides(); return Object.entries(PAGES).map(([path, d]) => ({ path, name: d.n, title: (o[path] && o[path].title) || '', desc: (o[path] && o[path].desc) || '', index: !(o[path] && o[path].index === false), defTitle: d.title, defDesc: d.desc })); }
+async function list() { const o = await overrides(); return Object.entries(PAGES).map(([path, d]) => ({ path, name: d.n, title: (o[path] && o[path].title) || '', desc: (o[path] && o[path].desc) || '', index: !(o[path] && o[path].index === false), defTitle: d.title, defDesc: (two && d.desc2) || d.desc })); }
 async function save(path, v) {
   if (!PAGES[path]) { const e = new Error('Unknown page'); e.status = 400; throw e; }
   const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
