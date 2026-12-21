@@ -243,7 +243,7 @@ async function migratePerps() {
   return res;
 }
 // One-time (Dec 2026, owner): the Mythic chance is halved on every pack and the freed share goes to the lowest rarity that pack
-// draws, so the expected cash cost per pack stays as before. Only a saved pack whose odds still equal a known old default changes:
+// draws, so the expected cash cost per pack is halved with the $500 card kept (owner decision). Only a saved pack whose odds still equal a known old default changes:
 // the futures-era DEF odds (origin/main) and the launch-plans Mastermind odds (server/plans2026.js buildPacks). Odds staff set
 // themselves are left alone and listed. A changed pack gets a new version (packs already bought keep the odds they were sold with,
 // user_packs.odds). Claimed in the same transaction as the change: a failed run is tried again on the next start, a second does nothing.
@@ -282,7 +282,7 @@ async function migrateOdds() {
   if (res) { cache = null; try { require('./landing').clear(); } catch (e) { /* refreshes within 30 seconds */ } if (res.kept.length) console.log(`[migr] packs odds: ${res.kept.length} pack(s) with staff odds kept (${ODDS_MIGR})`); }
   return res;
 }
-async function enabled() { const f =((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; return f.packs !== false; }
+async function enabled() { const f = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; return f.packs !== false; }
 async function setEnabled(on, actorId) {
   await db.q("INSERT INTO kv(k,v) VALUES('settings.flags', $1) ON CONFLICT (k) DO UPDATE SET v = kv.v || $1, updated_at=now()", [JSON.stringify({ packs: !!on })]);
   try { require('./landing').clear(); } catch (e) { /* refreshes within 30 seconds */ }
