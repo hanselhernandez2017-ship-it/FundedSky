@@ -99,7 +99,7 @@
     let waves = ''; for (let i = 0; i < 9; i++) waves += `<path d="M-20 ${560 + i * 16}C200 ${500 + i * 16} 380 ${640 + i * 14} 620 ${580 + i * 15}S900 ${520 + i * 16} 1020 ${600 + i * 14}" fill="none" stroke="${v.a1}" stroke-opacity="${(0.10 - i * 0.008).toFixed(3)}"/>`;
     return `<div class="fsc" style="${v.style}" role="img" aria-label="${v.label}">${v.pre || ''}<div class="fsc-pg"><span class="fsc-grain"></span>${v.holo || ''}<span class="fsc-shade"></span>
 <svg class="fsc-bg" viewBox="0 0 1000 707" preserveAspectRatio="none" aria-hidden="true">${rings}${waves}</svg><span class="fsc-fr"></span><span class="fsc-cn fsc-a"></span><span class="fsc-cn fsc-b"></span><span class="fsc-cn fsc-c"></span><span class="fsc-cn fsc-d"></span>
-<div class="fsc-in"><div class="fsc-top"><span class="fsc-lg">fundedsky<span class="fsc-fut">futures</span></span><span class="fsc-ov">${v.over}</span></div>
+<div class="fsc-in"><div class="fsc-top"><span class="fsc-lg">fundedsky<span class="fsc-fut">perps</span></span><span class="fsc-ov">${v.over}</span></div>
 <div class="fsc-mid"><div class="fsc-aw">Awarded to</div><div class="fsc-nm">${v.name}</div><div class="fsc-rule"></div><div class="fsc-tt">${v.title}</div><div class="fsc-ln">${v.line}</div></div>
 <div class="fsc-ft"><div class="fsc-f"><span class="fsc-k">Date</span><span class="fsc-v">${v.date}</span></div><div class="fsc-f"><span class="fsc-k">Certificate ID</span><span class="fsc-v fsc-m">${v.id}</span></div><div class="fsc-f"><span class="fsc-k">Verify</span><span class="fsc-v fsc-m">${v.verify}</span></div></div></div>
 <div class="fsc-art">${v.art}</div><div class="fsc-seal">${v.seal}</div><div class="fsc-big">${v.big}<span class="fsc-sub">${v.bigSub}</span></div>

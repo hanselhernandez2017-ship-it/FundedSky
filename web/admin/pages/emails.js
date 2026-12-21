@@ -324,7 +324,7 @@ function startEmails(root) {
         <div class="fl"><label>Support Email</label><input value="${esc(B.support)}" data-live="brand.support" data-key="bsup"></div>
         <div class="fl"><label>Legal Line</label><textarea data-live="brand.legal" data-key="blegal">${esc(B.legal)}</textarea></div>
         <div class="fg2"><div class="fl"><label>X</label><input value="${esc(B.x)}" data-live="brand.x" data-key="bx"></div><div class="fl"><label>Discord</label><input value="${esc(B.discord)}" data-live="brand.discord" data-key="bd"></div></div>
-        <div class="fl"><label>Header</label><div class="brandrow"><span class="em-logo">fundedsky<i>futures</i></span><span class="hint">Logo and sky accent come from the FundedSky design system.</span></div></div>
+        <div class="fl"><label>Header</label><div class="brandrow"><span class="em-logo">fundedsky<i>perps</i></span><span class="hint">Logo and sky accent come from the FundedSky design system.</span></div></div>
       </div></div>
       <div class="card m0"><div class="ch"><h3>Preview</h3><span class="lab">Welcome to FundedSky</span></div><div class="cb"><div class="pvw desktop">${emailHtml(E.welcome, 'desktop')}</div></div></div></div>`);
   }
