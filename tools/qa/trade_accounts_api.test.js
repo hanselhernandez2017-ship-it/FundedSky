@@ -120,7 +120,7 @@ test('list: Practice first (made on first use), then active, then newest; labels
   assert.equal(L[0].label, 'Practice'); assert.equal(L[0].kind, 'practice'); assert.equal(L[0].fsAccount, null); assert.equal(L[0].rules, null); assert.equal(L[0].canTrade, true); assert.equal(L[0].reason, null);
   assert.match(L[1].label, /^Classic 50K Evaluation$/); assert.equal(L[1].canTrade, true);
   assert.deepEqual(L[1].fsAccount, { id: U.a.fs[0], plan: 'classic', planName: L[1].fsAccount.planName, size: 50000, kind: 'evaluation', phase: 'active' }); assert.ok(L[1].fsAccount.planName);
-  assert.equal(L[1].rules.target, 5000); assert.equal(L[1].rules.dll, 1500); assert.equal(L[1].rules.maxLoss, 3000); assert.ok(Array.isArray(L[1].rules.lines));
+  assert.equal(L[1].rules.target, 5000); assert.equal(L[1].rules.dll, 1500); assert.equal(L[1].rules.maxLoss, 3000); assert.ok(L[1].rules.lines && typeof L[1].rules.lines === 'object', 'rule lines { max, daily, target }');
   assert.equal(L[2].status, 'breached'); assert.equal(L[2].canTrade, false); assert.match(L[2].reason, /broke a rule: Daily loss limit/); assert.match(L[2].label, /Funded$/);
   for (const k of ['id', 'label', 'kind', 'status', 'canTrade', 'reason', 'fsAccount', 'start', 'balance', 'equity', 'upnl', 'positions', 'orders', 'rules', 'createdAt']) assert.ok(k in L[1], k);
   assert.equal(L[2].balance, 48400); assert.equal(L[2].start, 50000);
@@ -223,4 +223,28 @@ test('stream: one account per stream; another account\'s changes never reach it'
   assert.ok(accD.every((e) => e.data.acct.id === U.a.practice), 'default stream is Practice');
   assert.ok('canTrade' in accA[0].data.acct && 'reason' in accA[0].data.acct);
   assert.equal(A.events.find((e) => e.ev === 'hello').data.signedIn, true);
+});
+
+// The server's engine reads the control board's kv at most 2 s late (another process changed it, so no 'change' event reaches it)
+test('market status: close-only and halted from kv reach the list, boot, account state and markets; orders refused with 409', async (t) => {
+  if (skip()) return t.skip('no local server or database');
+  const kv0 = await db.all("SELECT k, v FROM kv WHERE k IN ('trade.markets','trade.halt')");
+  const C = U.c; const P = 'T' + C.practice;
+  try {
+    const o = await post('/api/trade/order', C.tok, { acct: P, market: 'BTC-PERP', cid: cid(), side: 'buy', type: 'market', sz: 0.01 }); assert.equal(o.status, 200, JSON.stringify(o.json));
+    await db.q("INSERT INTO kv(k,v) VALUES('trade.markets',$1) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v", [JSON.stringify({ 'BTC-PERP': { status: 'close_only', reason: 'qa' }, 'ETH-PERP': { status: 'halted', reason: 'qa' } })]);
+    await new Promise((r) => setTimeout(r, 2600));
+    const add = await post('/api/trade/order', C.tok, { acct: P, market: 'BTC-PERP', cid: cid(), side: 'buy', type: 'market', sz: 0.01 }); assert.equal(add.status, 409); assert.match(add.json.error, /^This market is in close-only mode\./);
+    const eth = await post('/api/trade/order', C.tok, { acct: P, market: 'ETH-PERP', cid: cid(), side: 'buy', type: 'market', sz: 0.01 }); assert.equal(eth.status, 409); assert.match(eth.json.error, /^This market is halted\./);
+    const l = await get('/api/trade/accounts', C.tok); assert.deepEqual(l.json.markets.status, { 'BTC-PERP': 'close_only', 'ETH-PERP': 'halted' }); assert.equal(l.json.markets.all, false);
+    const row = l.json.accounts.find((x) => x.id === C.practice); assert.deepEqual(row.markets, [{ id: 'BTC-PERP', status: 'close_only' }]); assert.equal(row.checksWait, false);
+    const s = await get('/api/trade/account?acct=' + P, C.tok); assert.equal(s.json.sum.positions.find((p) => p.market === 'BTC-PERP').status, 'close_only'); assert.equal(s.json.markets.status['ETH-PERP'], 'halted');
+    const b = await get('/api/trade/boot', null); assert.equal(b.json.markets.status['ETH-PERP'], 'halted', 'guests see market status too');
+    assert.ok(!JSON.stringify(b.json).includes('"qa"'), 'the staff reason is never sent');
+    const m = await get('/api/trade/markets'); const by = Object.fromEntries(m.json.markets.map((x) => [x.id, x]));
+    assert.equal(by['BTC-PERP'].status, 'close_only'); assert.equal(by['ETH-PERP'].status, 'halted'); assert.equal(by['ETH-PERP'].halted, true); assert.equal(by['SOL-PERP'].status, 'open');
+    const cl = await post('/api/trade/close', C.tok, { acct: P, market: 'BTC-PERP', cid: cid() }); assert.equal(cl.status, 200, 'close allowed in close-only ' + JSON.stringify(cl.json));
+  } finally {
+    await db.q("DELETE FROM kv WHERE k IN ('trade.markets','trade.halt')"); for (const r of kv0) await db.q('INSERT INTO kv(k,v) VALUES($1,$2)', [r.k, JSON.stringify(r.v)]);
+  }
 });

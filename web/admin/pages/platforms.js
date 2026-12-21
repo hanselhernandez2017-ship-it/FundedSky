@@ -188,6 +188,16 @@ function startBoard(root) {
       ${d.events.length ? `<h4 class="tc-h">Recent Events</h4>${table(['When', 'Event'], d.events.map((e) => [`<span class="hint nw">${esc(F.when(e.at))}</span>`, esc(e.kind.replace(/_/g, ' ').replace(/\b[a-z]/g, (c) => c.toUpperCase()))]))}` : ''}
       ${a.kind === 'practice' ? '<p class="hint">Practice accounts have no staff actions.</p>' : w ? '' : `<p class="hint">${NOWRITE}</p>`}`;
     return { title: 'Trade Account T' + a.id, wide: true, body, foot: a.kind === 'practice' ? '<button class="pill" data-act="closeDrw">Close</button>' : `<button class="pill" data-act="closeDrw">Close</button><span style="flex:1"></span>${btn('pause', 'Pause')}${btn('unpause', 'Unpause')}${btn('close', 'Close Account', true)}` }; }
+  // Deep link from Users and Support: #trade?acct=T123 (or 123) opens that trade account; #trade?fs=<FundedSky account id> finds the
+  // trade account linked to it and opens it (no exact match: the lookup stays on that search). Both land on Account Lookup.
+  function tradeLink(P) {
+    S.view = 'accounts';
+    const m = /^[Tt]?0*([1-9]\d{0,14})$/.exec(String(P.acct || '').trim());
+    if (m) { S.aq = 'T' + m[1]; openAcct(+m[1]); return; }
+    const fs = String(P.fs || '').trim().slice(0, 64); if (!fs) return;
+    S.aq = fs;
+    F.api('/trade/accounts?q=' + encodeURIComponent(fs)).then((d) => { const hit = (d.rows || []).filter((r) => r.fs === fs); if (hit.length === 1 && S.aq === fs) openAcct(hit[0].id); else render(); }).catch((e) => toast(e.message));
+  }
   function openAcct(id) { S.acct = { id, d: null, err: '' }; S.drawer = { t: 'acct' }; F.api('/trade/accounts/' + id).then((d) => { if (S.acct && S.acct.id === id) S.acct.d = d; render(); }).catch((e) => { if (S.acct) S.acct.err = e.message; render(); }); }
   // Futures platforms, read only: accounts sold before FundedSky Trade keep their platform name; the old settings are shown, not changed
   const OLDSET = { autoCreate: 'Open Accounts Automatically After Payment', retrySetup: 'Retry Failed Setup Steps 3 Times', autoReset: 'Apply Resets Automatically After Payment', closeInactive: 'Close Accounts With No Trades for 30 Days', proBlock: 'Block Trading Until the Market Data Declaration Is Signed', defPlat: 'Default Platform' };
@@ -209,7 +219,7 @@ function startBoard(root) {
       { id: 'acc', n: 'Accounts', tabs: [['accounts', 'Account Lookup']] }, { id: 'fund', n: 'Funded Handoff', b: () => HAND.length || null, tabs: [['handoff', 'Ready to Fund', () => HAND.length || null], ['contracts', 'Agreements']] },
       { h: 'Earlier' }, { id: 'old', n: 'Futures Platforms', tabs: [['legacy', 'Read Only']] }],
     views: { overview: vOverview, markets: vMarkets, feed: vFeed, accounts: vAccounts, handoff: vHandoff, contracts: vContracts, legacy: vLegacy },
-    route: (hv, P) => { if (hv === 'accounts' && P.q) S.aq = P.q; if (hv === 'markets' && P.m) S.mq = P.m; },
+    route: (hv, P) => { if (hv === 'accounts' && P.q) S.aq = P.q; if (hv === 'markets' && P.m) S.mq = P.m; if (hv === 'trade') tradeLink(P); },
     tick: () => { if (!['overview', 'markets', 'feed'].includes(S.view) || S.drawer || document.querySelector('.fsask') || Date.now() - CAT < 5500) return; const ae = document.activeElement; if (ae && root.contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) return; loadC(); },
     click: (a, el, id, k) => { switch (a) {
       case 'findM': F.markFrom(S.view); S.view = 'markets'; F.mark('markets', true); S.mq = id; S.mf = 'all'; S.gq = ''; return 1;

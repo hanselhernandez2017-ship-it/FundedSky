@@ -10,6 +10,11 @@
 //   Orders that only make a position smaller are never refused here (rules changes must not trap a trader in a position).
 // The daily loss, max loss and target checks run in engine.js (rules.perpsCheck) after every fill, on prices, after funding and
 // after staff changes.
+//
+// Market status (every account, Practice too): the control board's kv trade.markets / trade.halt, read by engine.js through
+// adminapi.readControls / statusOf. marketGate() is asked for every new order:
+//   close_only  only orders that make a position smaller or close it (reduce-only, close, TP/SL); cancels always work.
+//   halted      nothing is placed (cancels only); engine.js also stops fills, TP/SL triggers, rule checks and the day roll.
 'use strict';
 
 const { bad } = require('../util');
@@ -36,6 +41,21 @@ function oiFrac(rules, marketId, markets) {
   const p = Number(rules && rules.oiPct);
   return Number.isFinite(p) && p > 0 && p <= 100 ? p / 100 : null;
 }
+// does an order of sz in direction dirn (+1 buy, -1 sell) on a signed position posSz add exposure (grow, open or flip it)?
+function grows(posSz, dirn, sz) {
+  const ps = +posSz || 0; const after = ps + (dirn || 0) * (+sz || 0);
+  const flips = Math.abs(after) > 1e-12 && Math.sign(after) !== Math.sign(ps);
+  return flips || Math.abs(after) > Math.abs(ps) + 1e-12;
+}
+const MSG = {
+  close_only: 'This market is in close-only mode. You can close or reduce positions and cancel orders, but not add to them.',
+  halted: 'This market is halted. You can cancel orders, but no orders can be placed or filled until it reopens.'
+};
+// the order gate for a market's status ('open' | 'close_only' | 'halted'); ctx { posSz, sz, dirn } of the order (409 when refused)
+function marketGate(status, ctx) {
+  if (status === 'halted') bad(MSG.halted, 409);
+  if (status === 'close_only') { const c = ctx || {}; if (!c.dirn || grows(c.posSz, c.dirn, c.sz)) bad(MSG.close_only, 409); }
+}
 const fmtSz = (v) => (+v).toLocaleString('en-US', { maximumFractionDigits: 6 });
 const fmtUsd = (v) => '$' + Math.round(+v).toLocaleString('en-US');
 
@@ -52,9 +72,7 @@ function prop(acct) {
       const c = ctx || {}; const ins = c.ins || o.ins; const label = (ins && ins.label) || o.market;
       const ps = +c.posSz || 0; const after = ps + (c.dirn || 0) * (+c.sz || 0);
       // new exposure: a bigger position, or a flip to the other side
-      const flips = Math.abs(after) > 1e-12 && Math.sign(after) !== Math.sign(ps);
-      const grows = flips || Math.abs(after) > Math.abs(ps) + 1e-12;
-      if (!grows) return;
+      if (!grows(ps, c.dirn, c.sz)) return;
       if (!ok) bad('This account has no trading rules yet. Contact support.', 403);
       if (!(R.levCap(S, ins) > 0)) bad(`${label} cannot be traded on this account.`, 403);
       const frac = oiFrac(S, o.market, c.markets);
@@ -76,4 +94,4 @@ function forAccount(acct) {
   return Object.assign({}, PRACTICE, { kind: acct.kind, resettable: false, preOrder() { bad('This account type cannot trade.', 403); } });
 }
 
-module.exports = { forAccount, oiFrac, PRACTICE, PROP_KINDS };
+module.exports = { forAccount, oiFrac, grows, marketGate, MSG, PRACTICE, PROP_KINDS };
