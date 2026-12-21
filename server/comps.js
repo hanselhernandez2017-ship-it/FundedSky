@@ -5,6 +5,7 @@
 const db = require('./db');
 const core = require('./core');
 const content = require('./content');
+const PW = require('./perpsw');
 const { bad, clean, ET } = require('./util');
 
 const isLive = (c) => c && (c.st === 'live' || c.st === 'running');
@@ -151,6 +152,7 @@ async function sync() {
       for (const r of regs) made.push(await openFor(c, r.id, cat));
     }
     await db.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Competition ended' WHERE comp IS NOT NULL AND phase IN ('active','review') AND NOT (comp = ANY($1))", [C.filter(isLive).map((c) => c.id)]);
+    await perpsFollow().catch((e) => console.error('comps perps', e.message));
     await announceNew(C).catch((e) => console.error('comps announce', e.message));
     return made;
   })().finally(() => { syncing = null; });
@@ -172,12 +174,30 @@ async function announceNew(C) {
   }
   return fresh.length;
 }
+// FundedSky Trade (perps) competition accounts follow their competition through the engine (server/perpsw.js), never by a write to
+// accounts: closed while the competition is not live or the trader is disqualified, open again (reinstated) when it is live and the
+// closure was ours. Runs after each change here and on every sync (automations), so a close refused for a stale price is tried again.
+async function perpsFollow(compId) {
+  const C = await list(); const live = new Set(C.filter(isLive).map((c) => c.id)); const DQ = (await kvGet('store.competitions.dq')) || {};
+  const rows = await db.all(`SELECT a.id, a.comp, a.user_id, t.status, t.closed_reason FROM accounts a JOIN trade_accounts t ON t.fs_account=a.id WHERE a.comp IS NOT NULL${compId ? ' AND a.comp=$1' : ''}
+    AND (t.status IN ('active','paused') OR (t.status='closed' AND t.closed_reason IN ('Competition ended','Disqualified')))`, compId ? [compId] : []);
+  const out = { closed: [], opened: [], failed: [] };
+  for (const r of rows) {
+    const dq = (DQ[r.comp] || []).map(Number).includes(Number(r.user_id)); const open = live.has(r.comp) && !dq;
+    try {
+      if (!open && r.status !== 'closed') { await PW.close(r.id, { reason: dq ? 'Disqualified' : 'Competition ended' }); out.closed.push(r.id); }
+      else if (open && r.status === 'closed') { await PW.reinstate(r.id, { reason: 'Competition open again' }); out.opened.push(r.id); }
+    } catch (e) { out.failed.push(r.id); console.error('comps perps', r.id, e && e.message); }
+  }
+  return out;
+}
 async function openFor(c, userId, cat) {
   cat = cat || await core.catalog(); const p = planFor(cat, sizeOf(c));
   return db.tx(async (t) => {
     const lock = await t.one('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]); if (!lock) return null;
     const have = await t.one('SELECT id FROM accounts WHERE user_id=$1 AND comp=$2', [userId, c.id]); if (have) return have.id;
-    const id = await core.createAccount(t, { userId, plan: p.plan, size: p.size, platform: p.platform, addons: [] });
+    // comp: the account is a competition account from the start, so its trade account opens as kind 'comp' (bridge.openFor)
+    const id = await core.createAccount(t, { userId, plan: p.plan, size: p.size, platform: p.platform, addons: [], comp: c.id });
     await t.q('UPDATE accounts SET comp=$2 WHERE id=$1', [id, c.id]);
     await core.notify(t, userId, `${c.n} has started`, `Your free $${p.size / 1000}K competition account ${id} is ready. Trade it to climb the leaderboard.`, 'competitions');
     return id;
@@ -309,6 +329,7 @@ async function end(id, actor) {
   content.reset();
   if (!r) return { ended: false, winners: ((await kvGet('store.competitions.winners')) || {})[id] || [] };
   await core.audit(actor || null, 'competition.end', id, { auto: !actor, winners: r.winners.map((w) => [w.place, w.uid, w.prize]), tierBonuses: r.bonus.size, tierCredits: [...r.bonus.values()].reduce((s2, x) => s2 + x.bonus, 0) });
+  await perpsFollow(id).catch((e) => console.error('comps perps', e.message));
   await tellEnd(r.c, r.B, r.winners, r.bonus).catch((e) => console.error('comps tellEnd', e.message));
   // Discord competitions channel: the results post (server/discord.js; the 15-minute run catches it too)
   require('./discord').compsSoon();
@@ -354,6 +375,7 @@ async function save(value, actor) {
     // competitions that are ending stay as they were for a moment: end() below takes the ranking and flips them
     await saveList(next.map((c) => (ending.includes(c.id) ? Object.assign({}, c, { st: P[c.id].st }) : c)), t); }); } finally { content.reset(); }
   for (const c of gone) { const rows = await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Competition ended' WHERE comp=$1 AND phase IN ('active','review') RETURNING user_id", [c.id]);
+    await perpsFollow(c.id).catch((e) => console.error('comps perps', e.message));
     for (const r of rows) await core.notify(null, r.user_id, `${c.n} was cancelled`, 'This competition was removed, so your competition account is closed. Nothing changes on your other accounts.', 'competitions'); }
   for (const id of ending) await end(id, actor);
   await sync();
@@ -432,6 +454,7 @@ async function disqualify(id, uid, on, actor) {
       tierDelta = await fixTier(c, B2, uid, t); const TR = (await kvGet('store.competitions.tiers', t)) || {}; TR[id] = await tierResults(c, B2, t); await kvPut('store.competitions.tiers', TR, t); }
     return { c, fresh, tierDelta }; });
   if (r.same) return { ok: true };
+  await perpsFollow(id).catch((e) => console.error('comps perps', e.message));
   await core.audit(actor || null, on ? 'competition.disqualify' : 'competition.reinstate', id, Object.assign({ uid }, r.tierDelta ? { tierCredits: r.tierDelta } : {}));
   if (on) await core.notify(null, uid, `You were removed from ${r.c.n}`, `Your entry broke the competition rules, so your competition account is closed.${r.tierDelta < 0 ? ` The tier bonus of ${(-r.tierDelta).toLocaleString('en-US')} credits was taken back.` : ''} Contact support if you think this is a mistake.`, 'competitions');
   else await core.notify(null, uid, `You are back in ${r.c.n}`, isLive(r.c) ? 'Your disqualification was reversed. Your competition account is open again and you are back on the leaderboard.' : `Your disqualification was reversed and your result counts again.${r.tierDelta > 0 ? ` Your tier bonus of ${r.tierDelta.toLocaleString('en-US')} credits was added to your balance.` : ''}`, 'competitions');
@@ -450,6 +473,8 @@ async function sendPrize(id, pos, actor) {
     const c = (await stored(t)).find((y) => y.id === id) || { n: 'the competition' }; const sent = { status: 'Sent', sent: new Date().toISOString() };
     if (x.type === 'funded') {
       const p = planFor(cat, x.size); if (p.size !== x.size) bad(`There is no ${K(x.size)} account in the catalog to create.`);
+      // the per-trader funded cap (catalog traderCaps) holds for a prize account too: the prize stays unsent
+      await require('./payments').checkCaps(u.id, [{ plan: p.plan, size: p.size, qty: 1, kind: 'funded' }], cat, { staff: true, q: t });
       const acct = await core.createAccount(t, { userId: u.id, plan: p.plan, size: p.size, platform: p.platform, addons: [], fees: { price: 0, activation: 0, reset: 0 } });
       await t.q("UPDATE accounts SET phase='passed', steps=$2 WHERE id=$1", [acct, { passed: new Date().toISOString(), prize: id }]);
       await core.notify(t, u.id, `Your ${x.prize} is ready`, `Your prize from ${c.n} is here. Sign the funded agreement on ${acct} and your funded account opens right away. There is no fee.`, 'account?acct=' + acct);
@@ -536,4 +561,4 @@ async function forAdmin() {
   return { comps: out, settings: await settings(), rules: RULES_TEXT, today: todayET() };
 }
 
-module.exports = { syncSoon, boardCached, sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, edit, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf, pickWinners, tierResults };
+module.exports = { perpsFollow, syncSoon, boardCached, sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, edit, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf, pickWinners, tierResults };

@@ -332,11 +332,16 @@ async function closeTrader(actorId, userId, why, note) {
   if (left.length) { const u = await db.one('SELECT tid FROM users WHERE id=$1', [userId]); const msg = `${why}. Not denied automatically, check with Finance: ${left.join(', ')} (approved or already with the payout provider).`;
     await db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_array($2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || $2::jsonb", ['note.user.' + userId, JSON.stringify({ by: 'System', at: new Date().toISOString(), body: msg })]);
     require('./integrations').alert('payout', `:warning: ${u ? u.tid : 'A trader'} was closed (${why}). Payouts left for Finance to send or deny: ${left.join(', ')}`).catch(() => {}); }
-  const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$2 WHERE user_id=$1 AND phase IN ('active','passed','review') RETURNING id", [userId, CLOSED_BY_FS])).map((x) => x.id);
+  // FundedSky Trade (perps) accounts close through the engine (perpsw.close; the bridge mirrors phase and breach_reason), never here
+  const PW = require('./perpsw'); const perps = [...(await PW.tradeMap((await db.all("SELECT id FROM accounts WHERE user_id=$1 AND phase IN ('active','passed','review')", [userId])).map((x) => x.id))).keys()];
+  const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$2 WHERE user_id=$1 AND phase IN ('active','passed','review') AND NOT (id = ANY($3)) RETURNING id", [userId, CLOSED_BY_FS, perps])).map((x) => x.id);
+  const notClosed = [];
+  for (const id of perps) { try { const r = await PW.close(id, { reason: CLOSED_BY_FS, actor: actorId }); if (r && r.status === 'closed' && !r.already) closed.push(id); }
+    catch (e) { notClosed.push(id); console.error('close trader account', id, e.message); require('./integrations').alert('payout', `:warning: ${id} (FundedSky Trade) could not be closed (${e.message}). Close it by hand.`).catch(() => {}); } }
   for (const id of closed) await audit(actorId, 'account.close', id, { reason: why });
   require('./discord').syncSoon(userId);
-  if (closed.length || denied.length || left.length) await db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT $1, $2, tid, $4 FROM users WHERE id=$3', [actorId || null, 'user.accounts_closed', userId, { reason: why, closed, denied, left }]);
-  return { closed, denied, left };
+  if (closed.length || denied.length || left.length) await db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT $1, $2, tid, $4 FROM users WHERE id=$3', [actorId || null, 'user.accounts_closed', userId, Object.assign({ reason: why, closed, denied, left }, notClosed.length ? { notClosed } : {})]);
+  return { closed, denied, left, notClosed };
 }
 // What changed between two saved values, for the audit log: { changes: { key: { from, to } } } for top-level keys (list items by
 // their id, else their place), the same shape as integration.update; values are cut to 160 characters, at most 25 keys

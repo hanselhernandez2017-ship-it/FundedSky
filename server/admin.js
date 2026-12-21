@@ -7,6 +7,7 @@ const sim = require('./sim');
 const pay = require('./payments');
 const content = require('./content');
 const I = require('./integrations');
+const PW = require('./perpsw');
 const { bad, clean, shortDate, ago, round2, tradeDate } = require('./util');
 
 const can = (u, ...roles) => u.role === 'admin' || roles.includes(u.role);
@@ -33,7 +34,10 @@ const dayOpen = async (c, cat, a, day) => {
   return { floor: round2(Number(a.start_bal) - R.rulesFor(cat, a).maxLoss), peak: Number(a.start_bal), from: 'start' };
 };
 const voidTxt = (n) => (n ? ` The ${n === 1 ? 'trade' : n + ' trades'} from that day no longer ${n === 1 ? 'counts' : 'count'} toward your balance or stats.` : '');
-const reinstate = (id, actor) => db.tx(async (c) => {
+// FundedSky Trade (perps) accounts are reinstated by the engine instead (it refuses when the account would break a rule again at
+// once; staff adjust the balance first), never by writing the balance here.
+const reinstate = async (id, actor) => (await PW.tradeOf(id) ? PW.reinstate(id, { actor, reason: 'Reinstated after review' }).then((r) => ({ voided: 0, day: null, restored: 0, status: r.status })) : reinstateFutures(id, actor));
+const reinstateFutures = (id, actor) => db.tx(async (c) => {
   const a = await c.one("SELECT *, today_date::text td, ((breached_at AT TIME ZONE 'America/New_York')::date)::text bdt, (SELECT max(day)::text FROM trades WHERE account_id=accounts.id) bd FROM accounts WHERE id=$1 FOR UPDATE", [id]);
   if (!a || a.phase !== 'breached') bad('Only a closed (breached) account can be reinstated.');
   // Loss rules break on the last trading day: its trades say what was lost. Closures for other reasons (inactivity, staff) lost nothing.
@@ -310,7 +314,7 @@ function router(h) {
     const rows = await db.all(`WITH tx AS (
         SELECT 'TX-S' || regexp_replace(o.code, '^FS-ORD-', '') id, CASE o.kind WHEN 'reset' THEN 'Reset' WHEN 'activation' THEN 'Activation' WHEN 'renewal' THEN 'Renewal' ELSE 'Sale' END ty, o.total::float amt, u.first || ' ' || u.last who, o.code ref, o.paid_at at, o.user_id uid FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('paid','refunding','refunded') AND o.paid_at IS NOT NULL
         UNION ALL SELECT 'TX-R' || regexp_replace(o.code, '^FS-ORD-', ''), 'Refund', -COALESCE((o.meta->>'refundAmount')::numeric, o.total)::float, u.first || ' ' || u.last, o.code, o.refunded_at, o.user_id FROM orders o JOIN users u ON u.id=o.user_id WHERE o.refunded_at IS NOT NULL AND o.total > 0
-        UNION ALL SELECT 'TX-P' || regexp_replace(p.code, '^PO-', ''), 'Payout', -p.amount::float, u.first || ' ' || u.last, p.code || COALESCE(' · ' || p.batch, ''), p.paid_at, p.user_id FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.status='paid' AND p.paid_at IS NOT NULL
+        UNION ALL SELECT 'TX-P' || regexp_replace(p.code, '^PO-', ''), 'Payout', -(p.amount + COALESCE(p.fee_refund, 0))::float, u.first || ' ' || u.last, p.code || COALESCE(' · ' || p.batch, ''), p.paid_at, p.user_id FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.status='paid' AND p.paid_at IS NOT NULL
         UNION ALL SELECT x.id, x.ty, x.amt, COALESCE(NULLIF(x.who, ''), (SELECT u.first || ' ' || u.last FROM orders o JOIN users u ON u.id=o.user_id WHERE o.code = split_part(x.ref, ' · ', 1) LIMIT 1), ''), x.ref, x.at, x.uid FROM jsonb_to_recordset($1::jsonb) AS x(id text, ty text, amt float, who text, ref text, at timestamptz, uid int))
       SELECT tx.*, count(*) OVER() AS _total FROM tx ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY tx.at DESC, tx.id LIMIT $${p.length - 1} OFFSET $${p.length}`, p);
     return { rows: rows.map((x) => ({ id: x.id, ty: x.ty, amt: Number(x.amt), who: x.who, ref: x.ref, at: x.at, st: 'Settled', uid: x.uid })), total: rows.length ? Number(rows[0]._total) : 0, page, per }; }));
@@ -402,7 +406,7 @@ function router(h) {
       accounts: acctOut,
       orders: orders.map((o) => ({ id: o.id, code: o.code, user: o.user_id, tid: o.tid, name: `${o.first} ${o.last}`, email: o.email, kind: o.kind, lines: o.lines, items: o.items, subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), refundAmt: o.status === 'refunded' && o.meta && o.meta.refundAmount != null ? Number(o.meta.refundAmount) : undefined, refundPart: (o.meta && o.meta.refundCredits && o.meta.refundCredits.note) || undefined, promo: o.promo, status: o.status, method: o.pay_method, provider: o.provider, created: o.created_at, paid: o.paid_at, refunded: o.refunded_at, accounts: (o.meta && o.meta.accounts) || [], account: o.meta && o.meta.account, chargeback: (o.meta && o.meta.chargeback) || null, payReview: (o.status === 'pending' && o.meta && o.meta.payReview) || null, dispute: (o.meta && o.meta.dispute) || null, refundNote: (o.meta && o.meta.refundNote) || '', refundReason: (o.meta && o.meta.refundReason) || '', refundTook: (o.meta && o.meta.refundTook) || '', aff: (affB.ord[o.code] || {}).aff || null, com: (affB.ord[o.code] || {}).com || 0 })),
       aff: { sum: affB.sum, self: affB.self, owed: affB.owed },
-      payouts: payouts.map((p) => ({ code: p.code, account: p.account_id, user: p.user_id, tid: p.tid, name: `${p.first} ${p.last}`, email: p.email, country: p.country, kyc: p.kyc_status, tax: p.tax_status, rise: p.rise_status, tx: p.tx_hash, ref: p.provider_ref, hasDest: !!p.dest, tries: p.tries || 0, failedAt: p.failed_at, approvers: (p.approvers || []).map((x) => ({ id: x.id, name: x.name, note: x.note })), number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), method: p.method, rail: p.rail, status: p.status, batch: p.batch, note: p.note, reviewer: p.reviewed_by, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
+      payouts: payouts.map((p) => ({ code: p.code, account: p.account_id, user: p.user_id, tid: p.tid, name: `${p.first} ${p.last}`, email: p.email, country: p.country, kyc: p.kyc_status, tax: p.tax_status, rise: p.rise_status, tx: p.tx_hash, ref: p.provider_ref, hasDest: !!p.dest, tries: p.tries || 0, failedAt: p.failed_at, approvers: (p.approvers || []).map((x) => ({ id: x.id, name: x.name, note: x.note })), number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), feeRefund: Number(p.fee_refund) || 0, payTotal: round2(Number(p.amount) + (Number(p.fee_refund) || 0)), method: p.method, rail: p.rail, status: p.status, batch: p.batch, note: p.note, reviewer: p.reviewed_by, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
       tickets: TD.out,
       outbox, audit: auditRows.map((a) => ({ at: a.created_at, by: a.first ? `${a.first} ${a.last}` : (a.meta && a.meta.actor) || 'System', action: a.action, target: a.target, meta: a.meta,
         // user.* rows that name the trader by numeric id (user.view): their name and T-id for the Detail column
@@ -499,13 +503,15 @@ function router(h) {
     const rules = { keys: ruleKeys(rPlan), plan: ruleVals(rPlan), now: ruleVals(rNow), ovr: (rNow.ovr && a.ovr && a.ovr.v) || null, dllMode: rNow.dllMode, ddType: rNow.ddType, scaling: !!rNow.scaling, idle: rNow.inactivity || 0, idlePlan: R.rulesFor(cat, Object.assign({}, a, { perks: {}, ovr: null })).inactivity || 0, ext: { used: staffExt(a), cap: EXT_CAP, left: Math.max(0, EXT_CAP - staffExt(a)) } };
     const att = {}; oldDays.forEach((d) => { (att[d.attempt] = att[d.attempt] || { attempt: d.attempt, days: [] }).days.push({ day: d.day, pnl: d.pnl, n: d.n_trades, eod: d.eod_balance, floor: d.floor }); });
     oldTr.forEach((t) => { Object.assign(att[t.attempt] = att[t.attempt] || { attempt: t.attempt, days: [] }, { trades: t.n, tradePnl: t.pnl, first: t.first, last: t.last }); });
-    return { view, row, today, tradesToday: nToday.n, platLive, two, waiting, rules,
+    // FundedSky Trade (perps): the trade account as the engine holds it (null for a futures account)
+    const engine = await PW.engineView(id);
+    return { engine, view, row, today, tradesToday: nToday.n, platLive, two, waiting, rules,
       owner: { id: a.user_id, tid: a.tid, name: `${a.first} ${a.last || ''}`.trim(), email: a.email, status: a.ustatus },
       flags: { paused: !!(a.sim && a.sim.paused), disputePause: (a.sim && a.sim.pausedFor) || '', staffClosed: !!(a.sim && a.sim.staffClosed), halted: !!a.halted_today },
       at: { created: a.created_at, passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, reset: a.reset_at, reinstated: a.reinstated_at, lastTrade: a.last_trade_at, lastPayout: a.last_payout_at },
       days: days.map((d) => ({ day: d.day, pnl: Number(d.pnl), n: d.n_trades, eod: Number(d.eod_balance), floor: Number(d.floor) })),
       attempt: (a.reset_count || 0) + 1, attempts: Object.values(att).sort((x, y) => y.attempt - x.attempt), voided,
-      payouts: pays.map((p) => ({ code: p.code, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), status: p.status, rail: p.rail, method: p.method, note: p.note, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
+      payouts: pays.map((p) => ({ code: p.code, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), feeRefund: Number(p.fee_refund) || 0, payTotal: round2(Number(p.amount) + (Number(p.fee_refund) || 0)), status: p.status, rail: p.rail, method: p.method, note: p.note, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
       told: told.map((n) => ({ title: n.title, body: n.body, at: n.created_at })),
       log: log.map((l) => ({ at: l.at, action: l.action, target: l.target, meta: l.meta || {}, by: l.first ? `${l.first} ${l.last || ''}`.trim() : (l.meta && l.meta.actor) || 'System', role: l.role || '' })) };
   }));
@@ -513,6 +519,9 @@ function router(h) {
   // from / to: trade dates (YYYY-MM-DD, Eastern), sym: one market.
   r.get('/accounts/:id/trades', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const { per, page, off } = pageOf(req);
     const id = clean(req.params.id, 40); const a = await db.one('SELECT reset_count FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
+    // FundedSky Trade (perps): its fills from trade_fills, in the same row shape (day and from/to are UTC dates; P&L is the fill's
+    // realized P&L less its fee; hold and tag do not apply)
+    { const ta = await PW.tradeOf(id); if (ta) return perpsFills(ta, req, per, page, off); }
     const cur = (a.reset_count || 0) + 1; const want = parseInt(req.query.attempt, 10); const old = Number.isInteger(want) && want >= 1 && want < cur; const T = old ? 'trades_reset' : 'trades';
     const p = [id]; const w = ['account_id=$1']; if (old) { p.push(want); w.push('attempt=$' + p.length); }
     const syms = (await db.all(`SELECT instrument FROM ${T} WHERE ${w.join(' AND ')} GROUP BY 1 ORDER BY count(*) DESC LIMIT 40`, p.slice())).map((x) => x.instrument);
@@ -526,13 +535,31 @@ function router(h) {
     return { rows: rows.map((x) => ({ id: x.id, ts: x.ts, day: x.day, instrument: x.instrument, side: x.side, qty: x.qty, pnl: x.pnl, hold: x.hold_min, tag: x.tag, over: x.over_limit })), total: rows.length ? Number(rows[0]._total) : 0, sum: rows.length ? round2(rows[0]._sum) : 0, page, per, symbols: syms, attempt: old ? want : cur };
   }));
 
+  async function perpsFills(ta, req, per, page, off) {
+    const p = [ta.id]; const w = ['acct_id=$1'];
+    const syms = (await db.all('SELECT market FROM trade_fills WHERE acct_id=$1 GROUP BY 1 ORDER BY count(*) DESC LIMIT 40', [ta.id])).map((x) => x.market);
+    const dt = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
+    if (dt(req.query.from)) { p.push(dt(req.query.from)); w.push(`(created_at AT TIME ZONE 'UTC')::date >= $${p.length}::date`); }
+    if (dt(req.query.to)) { p.push(dt(req.query.to)); w.push(`(created_at AT TIME ZONE 'UTC')::date <= $${p.length}::date`); }
+    const sym = clean(req.query.sym, 40); if (sym) { p.push(sym); w.push('market=$' + p.length); }
+    p.push(per, off);
+    const rows = await db.all(`SELECT id, created_at ts, ((created_at AT TIME ZONE 'UTC')::date)::text AS day, market, side, sz::float sz, px::float px, fee::float fee, kind, liquidity, (realized - fee)::float pnl, count(*) OVER() AS _total, sum(realized - fee) OVER()::float AS _sum
+      FROM trade_fills WHERE ${w.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT $${p.length - 1} OFFSET $${p.length}`, p);
+    return { perps: true, tz: 'UTC', rows: rows.map((x) => ({ id: x.id, ts: x.ts, day: x.day, instrument: x.market, side: x.side, qty: x.sz, px: x.px, fee: x.fee, kind: x.kind, liquidity: x.liquidity, pnl: round2(x.pnl), hold: null, tag: null, over: null })),
+      total: rows.length ? Number(rows[0]._total) : 0, sum: rows.length ? round2(rows[0]._sum) : 0, page, per, symbols: syms, attempt: 1 };
+  }
   // Balance Adjustments (Risk): one person asks, a different risk reviewer or admin applies it. Registered before /accounts/:id/:action.
-  r.post('/accounts/:id/adjust', h(async (req) => { need(req.user, 'risk'); const id = clean(req.params.id, 40); if (!(await db.one('SELECT 1 FROM accounts WHERE id=$1', [id]))) bad('Account not found', 404);
+  r.post('/accounts/:id/adjust', h(async (req) => { need(req.user, 'risk'); const id = clean(req.params.id, 40); const acc = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!acc) bad('Account not found', 404);
     const amt = round2(Number(req.body.amount)); if (!amt || !Number.isFinite(amt) || Math.abs(amt) > 100000) bad('Enter an amount up to $100,000.'); const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.');
     const p = (await pendingAll())['adjust:' + id]; if (p && p.by !== req.user.id && Number(p.payload.amount) !== amt) bad(`Another adjustment of $${p.payload.amount} is waiting for this account. Approve or decline it first.`);
     const w = await secondPerson(req, 'adjust', id, { amount: amt, reason: why }, `Adjust ${id} by ${amt < 0 ? '-' : ''}$${Math.abs(amt).toLocaleString('en-US')}: ${why}`); if (w) return w;
     const by = req.approvedFrom ? req.approvedFrom.payload : { reason: why };
-    const nb = await db.one('UPDATE accounts SET balance=balance+$2 WHERE id=$1 RETURNING user_id, balance', [id, amt]); await core.audit(req.user.id, 'account.adjust', id, { amount: amt, reason: by.reason || why, asked: req.approvedFrom ? req.approvedFrom.byName : undefined });
+    // FundedSky Trade (perps): through the engine, once per request (key), and the day's starting equity moves with it, so a staff
+    // correction is not counted as a day's trading gain or loss. Futures accounts: as before.
+    let nb, eng = null;
+    if (await PW.isPerps(acc)) { const key = 'staff.adjust:' + id + ':' + (req.approvedFrom ? req.approvedFrom.at : require('crypto').randomUUID()); const r0 = await PW.adjust(id, { amount: amt, key, reason: 'Staff adjustment', actor: req.user.id, shiftDay: true }); if (r0.dup) bad('This adjustment was already applied.', 409); nb = { user_id: acc.user_id, balance: r0.balance }; eng = { trade: 'T' + r0.tradeId, key, breach: r0.breach ? r0.breach.msg : undefined }; }
+    else nb = await db.one('UPDATE accounts SET balance=balance+$2 WHERE id=$1 RETURNING user_id, balance', [id, amt]);
+    await core.audit(req.user.id, 'account.adjust', id, Object.assign({ amount: amt, reason: by.reason || why, asked: req.approvedFrom ? req.approvedFrom.byName : undefined }, eng || {}));
     // The trader is told in their dashboard bell once the change is made (never while it waits for approval); the staff reason stays internal
     await core.notify(null, nb.user_id, `Balance adjusted on ${id}: ${sgnUsd(amt)}`, `FundedSky ${amt > 0 ? 'added' : 'removed'} ${usd2(Math.abs(amt))} ${amt > 0 ? 'to' : 'from'} this account. The balance is now ${Number(nb.balance) < 0 ? '-' : ''}${usd2(nb.balance)}.`, 'account?acct=' + id);
     return { ok: true, applied: true }; }));
@@ -649,11 +676,32 @@ function router(h) {
   // What Fund will do on a passed evaluation (the Fund drawer): agreement signed or not, the activation fee it was sold with, paid or not
   r.get('/accounts/:id/fund', h(async (req) => { need(req.user, 'risk'); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [clean(req.params.id, 40)]); if (!a) bad('Account not found', 404);
     const st = await core.fundState(db, a); return { account: st.account, phase: st.phase, fee: st.fee, signed: st.signed, paid: st.paid, need: st.need, opens: st.opens }; }));
+  // FundedSky Trade (perps) accounts: Close, Reinstate, Pause and Resume go through the engine (server/perpsw.js), which writes the
+  // trade_events outbox; the bridge mirrors the status into accounts and tells the trader (email and bell) from there, once.
+  async function perpsAct(req, a, ta, act) {
+    const id = a.id; const why = clean(req.body.reason, 200); let out = null;
+    const fromApproval = () => { if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; };
+    if (act === 'fastforward') bad('Fast Forward only works on simulated futures accounts. FundedSky Trade accounts trade on live prices.');
+    if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(ta.status)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); }
+      const w = await secondPerson(req, 'close', id, { reason: why }, `Close ${id}`); if (w) return w; fromApproval();
+      // the trader is told the engine's reason (bell and acctclosed email from the outbox): never the staff reason, which stays in the audit log
+      out = await PW.close(id, { reason: 'Closed by FundedSky after a risk review', actor: req.user.id }); }
+    else if (act === 'reinstate') { need(req.user, 'risk'); if (!['breached', 'closed'].includes(ta.status)) { await dropStale(req, 'reinstate:' + id, 'The account is no longer closed (breached).'); bad('Only a closed or breached account can be reinstated.'); }
+      const w = await secondPerson(req, 'reinstate', id, { reason: why }, `Reinstate ${id}`); if (w) return w; fromApproval();
+      out = await PW.reinstate(id, { reason: 'Reinstated by FundedSky', actor: req.user.id }); }
+    else if (act === 'pause') { need(req.user, 'risk'); if (ta.status === 'paused') bad('New trades on this account are already paused.'); if (ta.status !== 'active') bad('Only an open account can be paused.');
+      out = await PW.pause(id, { reason: 'Paused by FundedSky', actor: req.user.id }); await db.q("UPDATE accounts SET sim = COALESCE(sim, '{}'::jsonb) || '{\"paused\":true}' WHERE id=$1", [id]); }
+    else if (act === 'resume') { need(req.user, 'risk'); if (ta.status !== 'paused') bad('This account is not paused.');
+      out = await PW.unpause(id, { reason: 'Resumed by FundedSky', actor: req.user.id }); await db.q("UPDATE accounts SET sim = COALESCE(sim, '{}'::jsonb) - 'paused' - 'riskPause' WHERE id=$1", [id]); }
+    await core.audit(req.user.id, 'account.' + act, id, Object.assign({}, req.body, { trade: 'T' + ta.id, status: out && out.status }));
+    return { ok: true, status: out && out.status };
+  }
   r.post('/accounts/:id/:action', h(async (req) => {
     const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
     const act = req.params.action;
     // Discord roles follow whatever this changes (close, reinstate, fund...): checked a few seconds later; nothing is sent when nothing changed
     require('./discord').syncSoon(a.user_id);
+    { const ta = ['breach', 'reinstate', 'pause', 'resume', 'fastforward'].includes(act) ? await PW.tradeOf(id) : null; if (ta) return perpsAct(req, a, ta, act); }
     // Closing an account that is already closed would move its breach date and reason, so it is refused (before any approval is asked for).
     // The trader's bell and email (acctclosed) never show the staff reason: it can hold internal notes or Risk alert ids. It stays on the account and in the audit log.
     if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(a.phase)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); } { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q(`UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2, sim = COALESCE(sim, '{}'::jsonb) || '{"staffClosed":true}' WHERE id=$1`, [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, 'Our risk team reviewed this account and closed it. Contact support with questions.', 'account?acct=' + id); require('./mail').t('acctclosed', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
@@ -678,7 +726,7 @@ function router(h) {
       // it writes simulated trading history, so the audit log says who did it and what it changed
       const af = (await db.one('SELECT balance, phase FROM accounts WHERE id=$1', [id])) || {}; await core.audit(req.user.id, 'account.fastforward', id, { days, balance: { from: Number(a.balance), to: Number(af.balance) }, phase: a.phase !== af.phase ? { from: a.phase, to: af.phase } : undefined }); return out; }
     // Same rule as the page's Reset Account tool, with its plain messages; core.resetAccount checks again inside the transaction
-    else if (act === 'reset') { need(req.user, 'support'); if (a.kind !== 'evaluation') bad('Only evaluations can be reset. Funded accounts cannot be reset.'); if (a.comp) bad('Competition accounts cannot be reset.'); if (a.sim && a.sim.staffClosed) bad('Closed by FundedSky: it cannot be reset. Reinstate it if the closure was a mistake.'); if (a.phase === 'passed') bad('A passed evaluation cannot be reset.'); if (!['active', 'breached'].includes(a.phase)) bad('A closed account cannot be reset.'); await db.tx((c) => core.resetAccount(c, id, a.user_id)); }
+    else if (act === 'reset') { need(req.user, 'support'); await PW.refuseReset(a); if (a.kind !== 'evaluation') bad('Only evaluations can be reset. Funded accounts cannot be reset.'); if (a.comp) bad('Competition accounts cannot be reset.'); if (a.sim && a.sim.staffClosed) bad('Closed by FundedSky: it cannot be reset. Reinstate it if the closure was a mistake.'); if (a.phase === 'passed') bad('A passed evaluation cannot be reset.'); if (!['active', 'breached'].includes(a.phase)) bad('A closed account cannot be reset.'); await db.tx((c) => core.resetAccount(c, id, a.user_id)); }
     // Fund (Risk): never opens a funded account past an unsigned agreement or an unpaid activation fee (core.staffFund). It opens it
     // only when both are done; otherwise the trader is asked again for what is missing. Needs a reason; audited there.
     else if (act === 'fund') { need(req.user, 'risk'); const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.'); return core.staffFund(req.user.id, id, why); }
@@ -739,8 +787,8 @@ function router(h) {
       { const blk = hold && req.body.release ? null : await require('./riskscan').blockFor(po.user_id, code); if (blk) bad(`Risk alert ${blk.ids[blk.ids.length - 1]} is open on this trader, so their payouts are held. Decide the alert in Risk, Alerts, or release this payout's hold first.`); }
       const rs = (await kvv('store.risk.settings')) || {};
       const cap = Number(rs.dailyCap == null ? 50000 : rs.dailyCap);
-      if (cap > 0) { const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const done = (await db.one("SELECT COALESCE(sum(amount),0)::float n FROM payouts WHERE approved_at IS NOT NULL AND status IN ('approved','paid','failed') AND (approved_at AT TIME ZONE 'America/New_York')::date = $1::date", [day])).n;
-        if (done + Number(po.amount) > cap) bad(`Approving this goes over the daily payout cap of $${cap.toLocaleString('en-US')} ($${done.toLocaleString('en-US')} approved today). Approve it tomorrow or raise the cap in Risk Settings.`); }
+      if (cap > 0) { const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const done = (await db.one("SELECT COALESCE(sum(amount + COALESCE(fee_refund, 0)),0)::float n FROM payouts WHERE approved_at IS NOT NULL AND status IN ('approved','paid','failed') AND (approved_at AT TIME ZONE 'America/New_York')::date = $1::date", [day])).n;
+        if (done + Number(po.amount) + (Number(po.fee_refund) || 0) > cap) bad(`Approving this goes over the daily payout cap of $${cap.toLocaleString('en-US')} ($${done.toLocaleString('en-US')} approved today). Approve it tomorrow or raise the cap in Risk Settings.`); }
       const two = Number(rs.payoutTwo || 5000); const firsts = (await kvv('payout.firstok')) || {}; const f = firsts[code];
       // a first approval the trader gave on their own payout (saved before the self check) never counts toward the two
       if (f && Number(f.id) === Number(po.user_id)) bad(core.SELF_PAY, 403);
@@ -811,7 +859,7 @@ function router(h) {
   const saveBatchResult = (bt) => db.tx(async (c) => { const list = await lockBatches(c); const i2 = list.findIndex((x) => x.id === bt.id); if (i2 >= 0) list[i2] = bt; else list.unshift(bt); await saveBatches(c, list); });
   r.post('/batches', h(async (req) => { need(req.user, 'finance'); const codes = (Array.isArray(req.body.codes) ? req.body.codes : []).map((c2) => clean(c2, 30));
     if (((await store('risk.switches')) || {}).payouts) bad('Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.');
-    const ps0 = await db.all("SELECT p.code, p.amount, u.tax_status FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.code = ANY($1) AND p.status='approved'", [codes]); if (!ps0.length) bad('Pick payouts that are ready to send.');
+    const ps0 = await db.all("SELECT p.code, (p.amount + COALESCE(p.fee_refund, 0))::float amount, u.tax_status FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.code = ANY($1) AND p.status='approved'", [codes]); if (!ps0.length) bad('Pick payouts that are ready to send.');
     const taxOn = await require('./flows').taxRequired(); const fs2 = (await store('finance.settings')) || {}; const limit = Number(fs2.twoAbove || 5000); const twoOn = await ruleOn('batch');
     const bt = await db.tx(async (c) => {
       const list = await lockBatches(c);
@@ -907,6 +955,8 @@ function router(h) {
     if (k === 'catalog.versions' && Array.isArray(req.body.value)) req.body.value = req.body.value.slice(0, 15); if (k === 'affiliate.payments') bad('Affiliate payouts are recorded with Pay All Due in Affiliates, Payouts. The list cannot be edited by hand.', 403);
     // Payout holds are set and lifted one payout at a time (POST /payouts/:code/hold and /release), each with its email, bell and audit entry
     if (k === 'risk.payhold') bad('Hold or release a payout from its drawer in Risk, Payouts.', 403);
+    // Settings › Payouts › Perps Payouts: an invalid value is refused, never saved for payquote to replace with its default
+    if (k === 'payouts.perps') { const ck = PW.payoutSettingsCheck(req.body.value); if (ck.errors.length) bad(ck.errors.join(' ')); req.body.value = ck.value; }
     // Risk alerts: alerts the scan raised since the board loaded are kept, and deciding an alert releases what the scan held or paused for it (riskscan.staffSave)
     const RS = require('./riskscan'); let decided = null; if (k === 'risk.alerts') { const sv = await RS.staffSave(req.body.value); req.body.value = sv.value; decided = sv.decided; }
     if (k === 'catalog.draft') { await draftRevOk(req.body); req.body.value = await stampDraft(req.user, req.body.value); } await putStore(k, req.body.value);
@@ -1007,6 +1057,8 @@ function router(h) {
     const cur = await core.catalog(true);
     if (Number(c.version) !== (cur.version || 1) + 1) bad(`The catalog was published as v${cur.version} after this page was opened, so this would overwrite those changes. Reload the page to get v${cur.version}; your draft is kept.`, 409);
     for (const p of c.plans) for (const s of p.sizes) if (!(s.price > 0)) bad(`Every size needs a price (${p.name}).`);
+    // FundedSky Trade (perps) rule sets and per-trader caps: the Catalog page's own ranges, checked again here
+    { const pe = PW.catalogErrors(c); if (pe.length) bad(pe.length > 3 ? `${pe.slice(0, 3).join('. ')}. And ${pe.length - 3} more.` : pe.join('. ') + '.'); }
     // Prices are whole dollars (owner, Dec 4): checkout rounds every discount to whole dollars from these, so they must be whole themselves
     for (const p of c.plans) for (const s of p.sizes) for (const [what, v] of [['price', s.price], ['scheduled price', s.sched && s.sched.price], ['activation fee', s.activation], ['reset price', s.reset]]) if (v != null && v !== '' && !Number.isInteger(Number(v))) bad(`${p.short || p.name} $${Math.round(s.size / 1000)}K ${what} must be a whole dollar amount, like 110.`);
     for (const [id, a] of Object.entries(c.addons || {})) if (a && a.flat != null && a.flat !== '' && Number(a.flat) > 0 && !Number.isInteger(Number(a.flat))) bad(`${a.name || id}: a fixed add-on price must be a whole dollar amount.`);
@@ -1238,14 +1290,14 @@ function router(h) {
     const DEL = "u.email LIKE '%@deleted.fundedsky.invalid'";
     if (f === 'Active') w.push(`u.status='active' AND NOT ${DEL}`); else if (f === 'Locked') w.push(`u.status='suspended' AND NOT ${DEL}`); else if (f === 'Banned') w.push(`u.status='banned' AND NOT ${DEL}`); else if (f === 'funded') w.push("EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=u.id AND a.kind='funded')"); else if (f === 'kyc') w.push("u.kyc_status IN ('none','submitted')");
     else if (f === 'kycpending') w.push("u.kyc_status='submitted'");
-    const SORT = { recent: 'COALESCE(u.last_login, u.created_at) DESC', joined: 'u.created_at DESC', spent: "(SELECT COALESCE(sum(total),0) FROM orders o WHERE o.user_id=u.id AND o.status='paid') DESC", paid: "(SELECT COALESCE(sum(amount),0) FROM payouts p WHERE p.user_id=u.id AND p.status='paid') DESC", risk: U_RISK + ' DESC', kycwait: "(u.kyc->>'at') ASC NULLS LAST" };
+    const SORT = { recent: 'COALESCE(u.last_login, u.created_at) DESC', joined: 'u.created_at DESC', spent: "(SELECT COALESCE(sum(total),0) FROM orders o WHERE o.user_id=u.id AND o.status='paid') DESC", paid: "(SELECT COALESCE(sum(amount + COALESCE(fee_refund, 0)),0) FROM payouts p WHERE p.user_id=u.id AND p.status='paid') DESC", risk: U_RISK + ' DESC', kycwait: "(u.kyc->>'at') ASC NULLS LAST" };
     const total = (await db.one(`SELECT count(*)::int n FROM users u WHERE ${w.join(' AND ')}`, v)).n;
     // An exact ID, trader ID or email match comes first, whatever the sort
     const exact = q ? `(u.id::text = $2 OR lower(u.tid) = $${v.length + 1}::text OR lower(u.email) = $${v.length + 1}::text) DESC, ` : '';
     const ids = (await db.all(`SELECT u.id FROM users u WHERE ${w.join(' AND ')} ORDER BY ${exact}${SORT[req.query.sort] || SORT.recent}, u.id DESC LIMIT ${lim} OFFSET ${off}`, q ? v.concat([q.toLowerCase()]) : v)).map((x) => x.id);
     const rows = ids.length ? await db.all(`SELECT u.id, u.tid, u.email, u.first, u.last, u.country, u.status, u.kyc_status, u.kyc, u.created_at, u.last_login,
       (SELECT count(*) FROM accounts a WHERE a.user_id=u.id)::int n_acc, (SELECT count(*) FROM accounts a WHERE a.user_id=u.id AND a.kind='funded')::int funded,
-      (SELECT COALESCE(sum(total),0) FROM orders o WHERE o.user_id=u.id AND o.status='paid')::float spent, (SELECT COALESCE(sum(amount),0) FROM payouts p WHERE p.user_id=u.id AND p.status='paid')::float paid, (${U_RISK})::int risk
+      (SELECT COALESCE(sum(total),0) FROM orders o WHERE o.user_id=u.id AND o.status='paid')::float spent, (SELECT COALESCE(sum(amount + COALESCE(fee_refund, 0)),0) FROM payouts p WHERE p.user_id=u.id AND p.status='paid')::float paid, (${U_RISK})::int risk
       FROM users u WHERE u.id = ANY($1::int[])`, [ids]) : [];
     const by = new Map(rows.map((x) => [x.id, x]));
     return { total, offset: off, rows: ids.map((id) => by.get(id)).filter(Boolean).map((x) => ({ ...x, kyc: x.kyc && x.kyc.name ? { country: x.kyc.country, dobYear: req.user.role !== 'finance' && /^\d{4}/.test(x.kyc.dob || '') ? x.kyc.dob.slice(0, 4) : undefined, at: x.kyc.at } : null })) };
@@ -1375,6 +1427,12 @@ function router(h) {
     return db.all(`SELECT t.*, a.user_id, a.plan, a.size FROM trades t JOIN accounts a ON a.id=t.account_id ${q.length ? 'WHERE ' + q.join(' AND ') : ''} ORDER BY t.ts DESC LIMIT 500`, v); }));
   // ---- Support ----
   const ticketOf = async (req) => { need(req.user, 'support', 'risk', 'finance'); const t = await db.one('SELECT * FROM tickets WHERE id=$1', [+req.params.id]); if (!t) bad('Ticket not found', 404); return t; };
+  // One ticket's context for Support: the trader's accounts, each with its FundedSky Trade account as the engine holds it (engine:
+  // { id, status, closed_reason, equity, dayStartEquity, lev, lines }, null for a futures account)
+  r.get('/tickets/:id', h(async (req) => { const t = await ticketOf(req);
+    const accts = t.user_id ? await db.all('SELECT id, plan, size, kind, phase, comp FROM accounts WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50', [t.user_id]) : [];
+    const tm = await PW.tradeMap(accts.map((a) => a.id)); const eng = {}; for (const id of tm.keys()) eng[id] = await PW.engineView(id);
+    return { id: t.id, user: t.user_id, subject: t.subject, status: t.status, accounts: accts.map((a) => ({ id: a.id, plan: a.plan, size: Number(a.size), kind: a.kind, phase: a.phase, comp: a.comp || null, engine: eng[a.id] || null })) }; }));
   r.post('/tickets/:id/assign', h(async (req) => { const t = await ticketOf(req); const to = req.body.to === 'me' ? req.user.id : req.body.to ? +req.body.to : null; if (to && !(await db.one("SELECT 1 FROM users WHERE id=$1 AND role<>'trader'", [to]))) bad('Pick a staff member.'); await db.q('UPDATE tickets SET assignee=$2, updated_at=now() WHERE id=$1', [t.id, to]); await core.audit(req.user.id, 'ticket.assign', String(t.id), { to }); }));
   // Analytics: compact daily facts for the last 2 years (days counted in Eastern Time from 'start')
   let anCache = null;
@@ -1585,7 +1643,8 @@ function router(h) {
     const hookRow = (x) => (admin ? x : { id: x.id, provider: /^out:/.test(x.provider) ? 'out' : x.provider, event: x.event, ok: x.ok, created_at: x.created_at });
     // Deleted traders whose identity check is still at Sumsub (privacy.scrub sets kyc_delete_pending): the owner asks Sumsub to delete them
     const kd = await db.all("SELECT kyc_ref AS ref, settings->>'kyc_delete_pending' AS at, count(*) OVER ()::int AS n FROM users WHERE settings ? 'kyc_delete_pending' ORDER BY 2 LIMIT 10");
-    return { errors: admin ? errors : errors.map((x) => ({ id: x.id, path: x.path, msg: 'Details are for admins', created_at: x.created_at })), jobs, kycDelete: { n: kd.length ? kd[0].n : 0, rows: kd.map((x) => ({ ref: x.ref, at: x.at })) }, hooks: hooks.map((x) => (/ignored$/.test(x.event || '') ? Object.assign({}, hookRow(x), { ok: true, ignored: true }) : hookRow(x))), db: db1, uptime: process.uptime(), memory: process.memoryUsage().rss, node: process.version, market: require('./sim').marketOpen(), p95: all.length ? all[Math.floor(all.length * 0.95)] : 0, failPct: tot ? fail / tot * 100 : 0, reqs: tot, hours: Object.fromEntries(Object.entries(RS.hours).map(([k, v]) => [k, { n: v.n, fail: v.fail, p50: v.ms.slice().sort((a, c) => a - c)[Math.floor(v.ms.length / 2)] || 0 }])), routes: RS.routes, days: hd, warnings: healthWarnings() }; }));
+    const trade = await PW.health();
+    return { trade, errors: admin ? errors : errors.map((x) => ({ id: x.id, path: x.path, msg: 'Details are for admins', created_at: x.created_at })), jobs, kycDelete: { n: kd.length ? kd[0].n : 0, rows: kd.map((x) => ({ ref: x.ref, at: x.at })) }, hooks: hooks.map((x) => (/ignored$/.test(x.event || '') ? Object.assign({}, hookRow(x), { ok: true, ignored: true }) : hookRow(x))), db: db1, uptime: process.uptime(), memory: process.memoryUsage().rss, node: process.version, market: require('./sim').marketOpen(), p95: all.length ? all[Math.floor(all.length * 0.95)] : 0, failPct: tot ? fail / tot * 100 : 0, reqs: tot, hours: Object.fromEntries(Object.entries(RS.hours).map(([k, v]) => [k, { n: v.n, fail: v.fail, p50: v.ms.slice().sort((a, c) => a - c)[Math.floor(v.ms.length / 2)] || 0 }])), routes: RS.routes, days: hd, warnings: healthWarnings() }; }));
   // Rewards board numbers come from the whole ledger. A redemption is a ledger line of kind 'redeem' (ref: reward id | code, ticket or account).
   r.get('/rewards', h(async (req) => { needBoard(req.user, 'rewards');
     const [red, byRw, month, refs, cv] = await Promise.all([
@@ -1671,7 +1730,7 @@ function router(h) {
     const mo = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : '';
     const Q = {
       orders: { cols: ['code', 'paid_at', 'refunded_at', 'created_at', 'email', 'kind', 'subtotal', 'discount', 'total', 'promo', 'status', 'provider', 'pay_method'], sql: `SELECT o.code, ${ET('o.paid_at')}, ${ET('o.refunded_at')}, ${ET('o.created_at')}, u.email, o.kind, o.subtotal, o.discount, o.total, o.promo, o.status, o.provider, o.pay_method FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('paid','refunding','refunded') AND o.paid_at IS NOT NULL${mo ? ` AND (${inMonth('o.paid_at')} OR (o.refunded_at IS NOT NULL AND ${inMonth('o.refunded_at')}))` : ''} ORDER BY o.paid_at, o.id` },
-      payouts: { cols: ['code', 'paid_at', 'requested_at', 'approved_at', 'email', 'country', 'account_id', 'number', 'gross', 'split', 'amount', 'method', 'rail', 'status', 'batch', 'tx_hash'], sql: `SELECT p.code, ${ET('p.paid_at')}, ${ET('p.requested_at')}, ${ET('p.approved_at')}, u.email, u.country, p.account_id, p.number, p.gross, p.split, p.amount, p.method, p.rail, p.status, p.batch, p.tx_hash FROM payouts p JOIN users u ON u.id=p.user_id${mo ? ` WHERE p.status='paid' AND ${inMonth('p.paid_at')}` : ''} ORDER BY COALESCE(p.paid_at, p.requested_at), p.id` },
+      payouts: { cols: ['code', 'paid_at', 'requested_at', 'approved_at', 'email', 'country', 'account_id', 'number', 'gross', 'split', 'amount', 'fee_refund', 'total_paid', 'method', 'rail', 'status', 'batch', 'tx_hash'], sql: `SELECT p.code, ${ET('p.paid_at')}, ${ET('p.requested_at')}, ${ET('p.approved_at')}, u.email, u.country, p.account_id, p.number, p.gross, p.split, p.amount, COALESCE(p.fee_refund, 0) fee_refund, p.amount + COALESCE(p.fee_refund, 0) total_paid, p.method, p.rail, p.status, p.batch, p.tx_hash FROM payouts p JOIN users u ON u.id=p.user_id${mo ? ` WHERE p.status='paid' AND ${inMonth('p.paid_at')}` : ''} ORDER BY COALESCE(p.paid_at, p.requested_at), p.id` },
       // every commission in one file: what was paid out (Paid), what is owed (Cleared, past the hold) and what is still On Hold, with refunded ones kept for the record
       commission: { cols: ['id', 'date', 'status', 'email', 'code', 'order', 'amount', 'method', 'ref', 'paid_by'], rows: async () => {
         const AF = require('./affiliates'); const ps = ((await db.one("SELECT v FROM kv WHERE k='store.affiliate.payments'")) || {}).v || []; const L = await AF.list(); const st = await AF.settings(); const bd = await AF.board(); const os = await AF.orders(null, L);
