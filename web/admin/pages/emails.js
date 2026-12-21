@@ -70,14 +70,16 @@ function startEmails(root) {
   const SENDERS = EMD.defs.SENDERS; const SAMPLE0 = EMD.sample || EMD.defs.SAMPLE; let CUR = null;
   // Sample values for the email being shown: the shared sample plus that email's own overrides
   const SAMPLE = new Proxy({}, { get: (t, k) => { const o = ((EMD.defs.SAMPLE_FOR || {})[CUR] || {}); return k in o ? o[k] : SAMPLE0[k]; } });
-  const MERGE = [['{first_name}', 'First name'], ['{account}', 'Account number'], ['{plan}', 'Plan name'], ['{size}', 'Account size'], ['{platform}', 'Platform'], ['{code}', 'One-time code'], ['{amount}', 'Amount'], ['{order}', 'Order number'], ['{ticket}', 'Ticket number']];
+  const MERGE = [['{first_name}', 'First name'], ['{account}', 'Account number'], ['{plan}', 'Plan name'], ['{size}', 'Account size'], ['{trade_url}', 'FundedSky Trade link (default trade.fundedsky.com)'], ['{trade_cta}', 'FundedSky Trade button text (default Open FundedSky Trade)'], ['{trade_acct}', 'FundedSky Trade account (row left out when empty)'], ['{fee_refund}', 'Fee Back refund on the first payout (row left out when none)'], ['{code}', 'One-time code'], ['{amount}', 'Amount'], ['{order}', 'Order number'], ['{ticket}', 'Ticket number']];
   const ST = Object.assign({ on: {}, paused: {}, custom: {}, customFlow: {}, hist: {} }, F.st('emails.state', {}));
+  // an email marked off in its design (the daily summary) is off until turned on here; turning it on saves on[id] = true (server/mail.js tplOf)
+  const offDef = (id) => !!(EMD.defs.E[id] && EMD.defs.E[id].off);
   const TPL = F.st('emails.tpl', {});
   const E = {}; Object.entries(EMD.defs.E).forEach(([k, e]) => { E[k] = Object.assign({}, e, TPL[k] || {}); });
   Object.entries(ST.custom).forEach(([k, e]) => { E[k] = Object.assign({}, e, TPL[k] || {}, { custom: true }); });
   const FLOWS = EMD.defs.FLOWS.map((f) => ({ ...f, lanes: f.lanes.map((l) => l.slice()), paused: !!ST.paused[f.id] }));
   Object.entries(ST.customFlow).forEach(([k, at]) => { const f = FLOWS.find((x) => x.id === at.flow); if (f && E[k]) (f.lanes[at.lane] || f.lanes[0]).push('E:' + k); });
-  const saveState = () => { const on = {}; Object.values(E).forEach((e) => { if (!e.req && !e.on) on[e.id] = false; }); const paused = {}; FLOWS.forEach((f) => { if (f.paused) paused[f.id] = true; }); const custom = {}; const customFlow = {}; Object.values(E).filter((e) => e.custom).forEach((e) => { custom[e.id] = { n: e.n, w: e.w, fr: e.fr, s: e.s, p: e.p, e: e.e, h: e.h, a: e.a, b: e.b, cta: e.cta, n2: e.n2, mk: e.mk, draft: e.draft }; const f = FLOWS.find((x) => x.lanes.some((l) => l.includes('E:' + e.id))); if (f) customFlow[e.id] = { flow: f.id, lane: f.lanes.findIndex((l) => l.includes('E:' + e.id)) }; }); const hist = {}; Object.values(E).forEach((e) => { if (e.hist && e.hist.length) hist[e.id] = e.hist.slice(0, 20); }); return F.put('emails.state', { on, paused, custom, customFlow, hist }).catch((x) => toast(x.message)); };
+  const saveState = () => { const on = {}; Object.values(E).forEach((e) => { if (!e.req && !e.on) on[e.id] = false; else if (!e.req && offDef(e.id)) on[e.id] = true; }); const paused = {}; FLOWS.forEach((f) => { if (f.paused) paused[f.id] = true; }); const custom = {}; const customFlow = {}; Object.values(E).filter((e) => e.custom).forEach((e) => { custom[e.id] = { n: e.n, w: e.w, fr: e.fr, s: e.s, p: e.p, e: e.e, h: e.h, a: e.a, b: e.b, cta: e.cta, n2: e.n2, mk: e.mk, draft: e.draft }; const f = FLOWS.find((x) => x.lanes.some((l) => l.includes('E:' + e.id))); if (f) customFlow[e.id] = { flow: f.id, lane: f.lanes.findIndex((l) => l.includes('E:' + e.id)) }; }); const hist = {}; Object.values(E).forEach((e) => { if (e.hist && e.hist.length) hist[e.id] = e.hist.slice(0, 20); }); return F.put('emails.state', { on, paused, custom, customFlow, hist }).catch((x) => toast(x.message)); };
   // Templates, the footer and which emails send are changed by admins only (STORE_ROLES: emails.tpl, emails.state, emails.brand)
   const CAN_TPL = F.canStore('emails.tpl'); const TPL_NOTE = 'Only admins can change email templates.';
   const EDITF = ['n', 'w', 'fr', 'mk', 's', 'p', 'e', 'h', 'a', 'b', 'cta', 'n2'];
@@ -105,7 +107,7 @@ function startEmails(root) {
   const SENT = ['queued', 'sent', 'delivered', 'opened', 'clicked', 'bounced', 'complaint'];
   const statFor = (e, days) => { const rw = rowsFor(e.id, days); const sent = cnt(rw, SENT); const pc = (sts) => (sent ? Math.round(cnt(rw, sts) / sent * 1000) / 10 : 0); return { sent, open: pc(['opened', 'clicked']), click: pc(['clicked']), bounce: pc(['bounced']), spam: pc(['complaint']), failed: cnt(rw, ['failed']), unsub: 0 }; };
   Object.entries(E).forEach(([id, e]) => {
-    e.id = id; e.on = e.req ? true : ST.on[id] !== false && !(e.custom && e.draft); e.hist = (ST.hist[id] || []).slice(); e.v = 1 + e.hist.length;
+    e.id = id; e.on = e.req ? true : (ST.on[id] === true || (ST.on[id] !== false && !offDef(id))) && !(e.custom && e.draft); e.hist = (ST.hist[id] || []).slice(); e.v = 1 + e.hist.length;
     Object.assign(e, statFor(e, 30)); e.open = Math.round(e.open); e.click = Math.round(e.click);
   });
   const pct = (v, sent) => (!sent ? '—' : TRACK ? v + '%' : '—');
@@ -131,7 +133,7 @@ function startEmails(root) {
   const STB = { Sent: 'plain', Queued: 'ret', 'Not Sent': 'ret', 'Test Mode': 'ret', Delivered: 'plain', Opened: 'sched', Clicked: 'live', Bounced: 'err', Failed: 'err', Complaint: 'draft', Suppressed: 'ret' };
 
   // ---------- email preview ----------
-  const GROUP_LABEL = { competitions: 'Competitions', signup: 'Welcome', orders: 'Orders', abandon: 'Checkout', progress: 'Evaluation', breach: 'Evaluation', funded: 'Funded', payouts: 'Payouts', billing: 'Billing', security: 'Security', rules: 'Rules', platforms: 'Platforms', affiliates: 'Affiliates', support: 'Support', marketing: 'News' };
+  const GROUP_LABEL = { competitions: 'Competitions', signup: 'Welcome', orders: 'Orders', abandon: 'Checkout', progress: 'Evaluation', breach: 'Evaluation', funded: 'Funded', payouts: 'Payouts', billing: 'Billing', security: 'Security', rules: 'Rules', platforms: 'FundedSky Trade', affiliates: 'Affiliates', support: 'Support', marketing: 'News' };
   // The preview is the exact email the server sends (POST /emails/preview renders it with server/mail.js), drawn in a frame.
   // Each version (the email plus any unsaved edits) is fetched once and kept, so redraws while editing stay instant.
   const PV = {}; const PVT = {};

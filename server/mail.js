@@ -25,7 +25,9 @@ function tplOf(C, key) {
   const st = C.state || {}; const base = DEFS.E[key] || (st.custom || {})[key]; if (!base) return null;
   const e = Object.assign({ id: key }, base, C.tpl[key] || {});
   const flow = DEFS.FLOWS.find((f) => f.lanes.some((l) => l.includes('E:' + key))) || (st.customFlow || {})[key] && { id: st.customFlow[key] } || {};
-  e.flow = flow.id; e.on = e.req || ((st.on || {})[key] !== false && !(st.paused || {})[flow.id]);
+  // an email marked off in emaildefs.json (the daily summary) stays off until it is turned on on the board (state.on[key] === true)
+  const sw = (st.on || {})[key]; const dflt = !(DEFS.E[key] && DEFS.E[key].off);
+  e.flow = flow.id; e.on = e.req || ((sw === true || (sw !== false && dflt)) && !(st.paused || {})[flow.id]);
   return e;
 }
 // ---------- email design: "H · Launch" ----------
@@ -47,9 +49,9 @@ function tplOf(C, key) {
 // Outlook (Word) gets a fixed 600px ghost table.
 const FAMILIES = {
   receipts: ['order', 'refund', 'resetdone', 'actfee', 'renewsoon', 'renewok', 'subcancel', 'cardexp', 'cardfail', 'renewfail1', 'renewfail2', 'renewpause', 'payreq', 'payok', 'payretry', 'payfail', 'risesetup', 'taxform', 'commission', 'affstatement', 'affpaid'],
-  updates: ['welcome', 'ready', 'firstday', 'halfway', 'target', 'inactive1', 'agreement', 'agreeremind', 'actremind', 'kyc', 'kycmore', 'kycok', 'holiday', 'platswitch', 'maint', 'ticket', 'reply', 'closed', 'notice', 'appeal', 'appealdec', 'affapplied', 'unlocked', 'reinstated'],
+  updates: ['welcome', 'ready', 'firstday', 'halfway', 'target', 'inactive1', 'agreement', 'agreeremind', 'actremind', 'kyc', 'kycmore', 'kycok', 'holiday', 'platswitch', 'maint', 'ticket', 'reply', 'closed', 'notice', 'appeal', 'appealdec', 'affapplied', 'unlocked', 'reinstated', 'dayclose', 'unpaused', 'ruleschg'],
   milestones: ['passed', 'funded', 'certificate', 'eligible', 'paysent', 'paycert', 'affok'],
-  alerts: ['dailywarn', 'ddwarn', 'consistency', 'inactive2', 'news', 'outage', 'review', 'strategy', 'payhold', 'paydeny', 'kycno', 'breach', 'fbreach', 'acctclosed', 'suspended', 'banned'],
+  alerts: ['dailywarn', 'ddwarn', 'consistency', 'inactive2', 'news', 'outage', 'review', 'strategy', 'payhold', 'paydeny', 'kycno', 'breach', 'fbreach', 'acctclosed', 'suspended', 'banned', 'paused'],
   security: ['confirm', 'pwreset', 'pwchanged', 'newlogin', 'twofa', 'twofaoff', 'emailchg', 'delreq', 'export'],
   offers: ['listwelcome', 'firstbuy', 'abandon1', 'abandon2', 'resetoffer', 'winback', 'sale', 'brief', 'product', 'reviewask', 'campaign'],
   competitions: ['compwin', 'compend']
@@ -59,7 +61,7 @@ const FAMILY_OF = {}; Object.keys(FAMILIES).forEach((fam) => FAMILIES[fam].forEa
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const familyOf = (e) => (own(FAMILY_OF, e.id) && FAMILY_OF[e.id]) || (e.mk ? 'offers' : 'updates');
 // Alerts come in three levels, so a heads-up never looks like a closed account
-const ALERT_LEVEL = { news: 'info', outage: 'info', review: 'info', dailywarn: 'warn', ddwarn: 'warn', consistency: 'warn', inactive2: 'warn', strategy: 'warn', payhold: 'warn', paydeny: 'warn', kycno: 'closed', breach: 'closed', fbreach: 'closed', acctclosed: 'closed', suspended: 'closed', banned: 'closed' };
+const ALERT_LEVEL = { news: 'info', outage: 'info', review: 'info', dailywarn: 'warn', ddwarn: 'warn', consistency: 'warn', inactive2: 'warn', strategy: 'warn', payhold: 'warn', paydeny: 'warn', paused: 'warn', kycno: 'closed', breach: 'closed', fbreach: 'closed', acctclosed: 'closed', suspended: 'closed', banned: 'closed' };
 const levelOf = (e) => (own(ALERT_LEVEL, e.id) && ALERT_LEVEL[e.id]) || 'warn';
 // Design-system light colours (docs/areas/design-system.md). skyTx: the blue for small text on white (#1C84DE is for fields and bars).
 // Every small text colour here is 4.5:1 or better on its background; #1C84DE (3.9:1 on white) is used for large bold text only.
@@ -94,7 +96,7 @@ const STATS = {
   consistency: [['{share_n}%', 'From Your Best Day'], ['{limit}', 'Most Allowed']], inactive2: [['{idle_in}', 'Until It Closes'], ['{close_date}', 'Closing Date']],
   payhold: [['{amount}', 'On Hold']], paydeny: [['{returned}', 'Back in Your Balance']],
   abandon1: [['{pct}', 'Off With Your Code'], ['{hours}', 'Hours to Use It']], abandon2: [['{pct}', 'Off With Your Code']], resetoffer: [['{price}', 'To Start Again']],
-  compwin: [['{place}', '{competition}']]
+  compwin: [['{place}', '{competition}']], dayclose: [['{day_pnl}', 'Day Result'], ['{balance}', 'Balance']]
 };
 // The object per email (web/runtime/mail/h/<name>.jpg, 1200px wide for the 600px slot). None carries a number. Each object stands for
 // one topic, so an email never shows something unrelated (docs/plans/email-art-audit.md):
@@ -110,7 +112,8 @@ const HERO_OF = {
   ticket: 'chat', reply: 'chat', closed: 'chat', notice: 'envelope', appeal: 'hourglass', appealdec: 'envelope', unlocked: 'key', suspended: 'padlock', reinstated: 'card',
   review: 'magnifier', payhold: 'magnifier', paydeny: 'receipt-plain', risesetup: 'clipboard', taxform: 'clipboard', affpaid: 'payslip',
   affapplied: 'link', affok: 'link', passed: 'trophy', funded: 'card-funded', paysent: 'payslip', paycert: 'certificate', certificate: 'certificate', eligible: 'coins',
-  firstbuy: 'card', resetoffer: 'card', winback: 'target', brief: 'newspaper', product: 'newspaper', reviewask: 'rating'
+  firstbuy: 'card', resetoffer: 'card', winback: 'target', brief: 'newspaper', product: 'newspaper', reviewask: 'rating',
+  dayclose: 'calendar', paused: 'hourglass', unpaused: 'key', ruleschg: 'clipboard'
 };
 // receipts for something done (the slip gets the blue check seal); the rest (a fee to pay, a card that failed) show the plain slip
 const RECEIPT_DONE = new Set(['order', 'refund', 'resetdone', 'renewok', 'payreq', 'payok', 'commission', 'affstatement', 'affpaid', 'subcancel']);
@@ -193,7 +196,7 @@ function mailMeter(pct, cap, T) {
 function alertMeter(e, vars) {
   const n = (s) => parseFloat(String(s == null ? '' : s).replace(/[^0-9.]/g, ''));
   if (e.id === 'dailywarn' && n(vars.lost) > 0 && n(vars.limit) > 0) return { pct: n(vars.lost) / n(vars.limit) * 100, cap: `${vars.lost} of ${vars.limit} used${vars.left ? ` · ${vars.left} left today` : ''}` };
-  if (e.id === 'ddwarn' && n(vars.dd_used) > 0 && n(vars.dd_limit) > 0) return { pct: n(vars.dd_used) / n(vars.dd_limit) * 100, cap: `${vars.dd_used} of ${vars.dd_limit} drawdown used${vars.left ? ` · ${vars.left} left` : ''}` };
+  if (e.id === 'ddwarn' && n(vars.dd_used) > 0 && n(vars.dd_limit) > 0) return { pct: n(vars.dd_used) / n(vars.dd_limit) * 100, cap: `${vars.dd_used} of ${vars.dd_limit} max loss used${vars.left ? ` · ${vars.left} left` : ''}` };
   return null;
 }
 // The sale's dates (sale_from, sale_to: fills.saleDates) as one line; '' when the send has none
@@ -223,7 +226,7 @@ function render(e, vars, brand) {
   // a step whose title fills to nothing is left out (an optional step, like the activation fee)
   const steps = (e.st || []).map(([t, d]) => [f(t).trim(), f(d).trim()]).filter(([t]) => t);
   const pg = e.pg ? { label: f(e.pg[0]), cap: f(e.pg[3]), pct: Math.max(0, Math.min(100, (+f(e.pg[1]) || 0) / (+f(e.pg[2]) || 1) * 100)) } : null;
-  const url = vars.url || '';
+  const url = (e.go && vars[e.go]) || vars.url || '';
   const support = brand.support && !/^\[/.test(brand.support) ? brand.support : 'support@fundedsky.com';
   // e.ld (campaigns): only https links to fundedsky.com and its subdomains become links; any other address stays plain text
   const linkify = (s) => esc(s).replace(/\n/g, '<br>').replace(/https?:\/\/(?:[^\s<&"]|&amp;)*[^\s<&".,)]/g, (u) => (e.ld && !/^https:\/\/([a-z0-9-]+\.)*fundedsky\.com([/?#]|$)/i.test(u) ? u : `<a href="${u}" style="color:${ML.skyTx};font-weight:600;text-decoration:underline">${u}</a>`));
@@ -325,7 +328,44 @@ function text(e, vars) {
   const rows = (e.r || []).map(([k, v]) => [f(k), f(v).trim()]).filter(([, v]) => v);
   // the big figures (STATS) as "Label: value" lines, so a text-only reader still gets them (e.g. the amount back in the balance); a value already in a row is not repeated
   const figs = (own(STATS, e.id) ? STATS[e.id] : []).map(([v, l]) => [titleCase(f(l).trim()), f(v).trim()]).filter(([, v]) => v && /\d/.test(v) && !rows.some(([, rv]) => rv === v));
-  return [f(e.h) + (e.a ? ' ' + f(e.a) : ''), e.pg ? `${f(e.pg[0])}: ${f(e.pg[3])}` : '', e.al ? f(e.al[1]) : '', ...[].concat(e.b || []).map(f), e.c ? f(e.c) : '', figs.concat(rows).map(([k, v]) => `${k}: ${v}`).join('\n'), e.ob ? e.ob.map((x, i) => (i === 2 && f(x).trim() ? 'Code: ' : '') + f(x).trim()).filter((x) => x && x !== 'Code: ').join('\n') : '', (e.id === 'sale' && String(vars.code || '').trim()) || (e.ob && f(e.ob[2]).trim()) ? saleWhen(vars, 1) : '', familyOf(e) === 'alerts' && alertMeter(e, vars) ? alertMeter(e, vars).cap : '', (e.st || []).filter(([t]) => f(t).trim()).map(([t, d], i) => `${i + 1}. ${f(t)}: ${f(d)}`).join('\n'), e.cta && vars.url ? `${f(e.cta)}: ${vars.url}` : '', e.n2 ? f(e.n2) : ''].filter(Boolean).join('\n\n');
+  return [f(e.h) + (e.a ? ' ' + f(e.a) : ''), e.pg ? `${f(e.pg[0])}: ${f(e.pg[3])}` : '', e.al ? f(e.al[1]) : '', ...[].concat(e.b || []).map(f), e.c ? f(e.c) : '', figs.concat(rows).map(([k, v]) => `${k}: ${v}`).join('\n'), e.ob ? e.ob.map((x, i) => (i === 2 && f(x).trim() ? 'Code: ' : '') + f(x).trim()).filter((x) => x && x !== 'Code: ').join('\n') : '', (e.id === 'sale' && String(vars.code || '').trim()) || (e.ob && f(e.ob[2]).trim()) ? saleWhen(vars, 1) : '', familyOf(e) === 'alerts' && alertMeter(e, vars) ? alertMeter(e, vars).cap : '', (e.st || []).filter(([t]) => f(t).trim()).map(([t, d], i) => `${i + 1}. ${f(t)}: ${f(d)}`).join('\n'), e.cta && ((e.go && vars[e.go]) || vars.url) ? `${f(e.cta)}: ${(e.go && vars[e.go]) || vars.url}` : '', e.n2 ? f(e.n2) : ''].filter(Boolean).join('\n\n');
+}
+// ---------- merge values filled in by the server (perps, FundedSky Trade) ----------
+// The FundedSky Trade login emails (ready, funded, unpaused) take trade_url, trade_cta and trade_acct from the send (the bridge fills
+// them from fills.loginVars). A send without them still works: the link is trade.<base> (https://trade.fundedsky.com in production),
+// the button reads Open FundedSky Trade, and the Trading Account row is left out.
+const TRADE_CTA = 'Open FundedSky Trade';
+function tradeUrl() { try { const H = require('./hosts'); if (H.BASE()) return H.urlFor('trade', ''); } catch (e) { /* the production address below */ } return 'https://trade.fundedsky.com'; }
+// Dollars from a number or a money string ("$1,840.00"); NaN when it is not one
+const usdN = (v) => { if (typeof v === 'number') return v; const t = String(v == null ? '' : v).replace(/[$,\s]/g, ''); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : NaN; };
+const usd2 = (n) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Payout emails: fee_refund (the Fee Back refund, paid on top of the first payout, never from the account) as a number or a money
+// string. Above zero it fills fee_refund, pay_total (amount plus refund) and refund_line; otherwise all three are empty and their rows go.
+const PAY_KEYS = new Set(['eligible', 'payreq', 'payok', 'paysent', 'payfail', 'payretry']);
+function fillVars(key, V) {
+  const u = String(V.trade_url == null ? '' : V.trade_url).trim(); V.trade_url = /^https?:\/\/[^\s"<>]+$/.test(u) ? u : tradeUrl();
+  const c = String(V.trade_cta == null ? '' : V.trade_cta).trim(); V.trade_cta = c && c.length <= 40 ? c : TRADE_CTA;
+  V.trade_acct = String(V.trade_acct == null ? '' : V.trade_acct).trim();
+  if (PAY_KEYS.has(key)) {
+    const fee = usdN(V.fee_refund); const amt = usdN(V.amount);
+    if (fee > 0) { V.fee_refund = usd2(fee); V.pay_total = amt > 0 ? usd2(amt + fee) : ''; V.refund_line = `Your Fee Back refund of ${V.fee_refund} is paid on top of your first payout. It is not taken from your account.`; } else { V.fee_refund = ''; V.pay_total = ''; V.refund_line = ''; }
+  }
+  if ((key === 'passed' || key === 'funded') && !V.feeback_line && V.fee_back) V.feeback_line = 'You added Fee Back: your evaluation fee comes back with your first payout, paid on top.';
+  // the breach emails explain the rule: the daily loss from the day's start equity at 00:00 UTC, or max loss from the starting balance
+  if ((key === 'breach' || key === 'fbreach') && !V.rule_line) {
+    const daily = V.rule_kind === 'daily' || (V.rule_kind !== 'max' && /daily/i.test(String(V.rule || '')));
+    const max = V.rule_kind === 'max' || (!daily && /max(imum)?\s+loss/i.test(String(V.rule || '')));
+    V.rule_line = daily ? `The daily loss limit is measured from your equity at 00:00 UTC${V.day_start ? ` (${V.day_start})` : ''}, the higher of your balance and equity at that moment.` : max ? 'Max loss is set from your starting balance and never moves.' : '';
+  }
+  return V;
+}
+// Emails about resets and activation fees, which perps accounts don't have: they go only for an older (futures) account, never for a
+// perps account (one with a FundedSky Trade account, or perps rules). A send without an account, or whose account can't be read, is not sent.
+const OLD_ONLY = new Set(['resetoffer', 'resetdone', 'actfee', 'actremind']);
+async function oldAccount(id) {
+  if (!id) return false;
+  try { const a = await db.one('SELECT a.*, EXISTS (SELECT 1 FROM trade_accounts t WHERE t.fs_account = a.id) AS traded FROM accounts a WHERE a.id=$1', [String(id)]);
+    return !!a && !a.traded && !require('./rules').isPerps(await require('./core').catalog(), a); } catch (e) { console.error('mail oldAccount', e.message); return false; }
 }
 // Realistic sample values for previews and test sends: the shared sample, the template's own overrides, and live plan rules where a template lists them
 async function sample(key, user) {
@@ -334,7 +374,7 @@ async function sample(key, user) {
   try { const core = require('./core'); const R = require('./rules'); const cat = await core.catalog(); const p0 = (cat.plans || []).find((p) => p.active !== false && p.kind === 'evaluation');
     if (p0) { v.plan = p0.name || v.plan; (p0.sizes || []).filter((z) => z.active !== false).slice(0, 3).forEach((z, i) => { const r = R.rulesFor(cat, { plan: p0.id, size: z.size, kind: 'evaluation', addons: [] }); v['s' + (i + 1)] = '$' + z.size / 1000 + 'K'; v['r' + (i + 1)] = `Target $${Math.round(r.target).toLocaleString('en-US')} · Max loss $${Math.round(r.maxLoss).toLocaleString('en-US')}`; }); } } catch (e) { /* keep the static sample */ }
   if (key) try { Object.assign(v, (await require('./fills').samples())[key] || {}); } catch (e) { /* keep the static sample */ }
-  return v;
+  return fillVars(key, v);
 }
 // Replies to any email go to the support inbox: Settings > Company > Support Email, else the support@ sender
 const EMAIL_RE = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
@@ -507,6 +547,7 @@ async function sendT(key, to, vars = {}, opt = {}) {
   const C = await cfg(); const e = tplOf(C, key); const why = (st) => { if (opt.report && typeof opt.report === 'object') opt.report.status = st; };
   if (!e) return why('off');
   if (!e.on && !opt.force) return why('off');
+  if (OLD_ONLY.has(key) && !(await oldAccount(vars.account))) { if (opt.report && typeof opt.report === 'object') opt.report.reason = 'perps'; return why('off'); }
   const u = opt.uid ? await db.one('SELECT id, country, settings FROM users WHERE id=$1', [opt.uid]) : await db.one('SELECT id, country, settings FROM users WHERE lower(email)=lower($1)', [String(to)]);
   if (!opt.force) { const g = await gate(e, key, u, C); if (g === 'skip') return why('skipped'); if (g === 'hold' && !opt.released) { await hold([{ key, to, vars, opt: { uid: u.id }, uid: u.id, at: new Date().toISOString() }]); return why('held'); } }
   if (e.mk && u) { vars = Object.assign({ unsub: await unsubLink(u.id), prefs: require('./auth').BASE() + '/app#settings?tab=notif' }, vars); }
@@ -522,6 +563,7 @@ async function sendT(key, to, vars = {}, opt = {}) {
   const base = require('./auth').BASE(); const V = Object.assign({ url: base + (e.ln || '/app') }, vars);
   // a name typed by whoever signed up is shown only as a plain name (no links, at most 40 characters): util.safeName
   if (V.first_name != null) V.first_name = require('./util').safeName(V.first_name) || 'there';
+  fillVars(key, V);
   const f = (t) => String(t == null ? '' : t).replace(/\{(\w+)\}/g, (m, k) => (V[k] != null ? V[k] : ''));
   return deliver({ to: dest, subject: f(e.s).replace(/\s+/g, ' ').trim(), body: text(e, V), html: render(e, V, C.brand), template: key, from: DEFS.SENDERS[e.fr] || DEFS.SENDERS.hello, status, uid: opt.uid || (u && u.id), unsub: e.mk ? V.unsub : undefined, report: opt.report, secrets: V.code != null ? [V.code] : undefined });
 }
@@ -535,23 +577,19 @@ function boardDefs() {
 }
 // Announcements staff send from the Emails board (Send to Traders). They are account notices, not marketing: each one goes through
 // sendT, so it follows the trader's Progress Emails switch (settings.nEmail), the board's on/off, test mode and the suppression list.
-// plat: the platform field, which also limits the audience to accounts on it (filter). f: what staff fill in, the merge values;
+// plat: the platform field, which also limits the audience to accounts on it (filter); none now, every account trades on FundedSky Trade. f: what staff fill in, the merge values;
 // pair: a field that must be filled in together with this one (a holiday row's day and hours).
 // all: every active trader who confirmed their email address (users.verified)
 const AUDIENCES = { open: 'Traders With a Live Account', funded: 'Traders With a Live Funded Account', all: 'All Traders With a Confirmed Email' };
 const ANNOUNCE = {
-  outage: { aud: ['open', 'funded', 'all'], plat: { k: 'platform', label: 'Platform With the Issue', filter: true }, link: '/status', f: [
+  outage: { aud: ['open', 'funded', 'all'], plat: null, link: '/status', f: [
     { k: 'message', label: 'What Is Happening', type: 'textarea', max: 600, req: true, hint: 'Shown in a warning box. Say what is affected and whether any account will be closed because of it.' }] },
   holiday: { aud: ['all', 'open', 'funded'], plat: null, link: '/app', f: [
     { k: 'holiday', label: 'Holiday', max: 60, req: true, ph: 'Thanksgiving' },
-    { k: 'day1', label: 'First Day', max: 40, req: true, ph: 'Thu, Nov 26' }, { k: 'hours1', label: 'Hours on the First Day', max: 60, req: true, ph: 'Closed' },
-    { k: 'day2', label: 'Second Day', max: 40, ph: 'Fri, Nov 27', pair: 'hours2' }, { k: 'hours2', label: 'Hours on the Second Day', max: 60, ph: 'Early close, 1:00 PM ET', pair: 'day2' },
+    { k: 'day1', label: 'First Day', max: 40, req: true, ph: 'Thu, Nov 26' }, { k: 'hours1', label: 'Hours on the First Day', max: 60, req: true, ph: 'US stock and index markets paused' },
+    { k: 'day2', label: 'Second Day', max: 40, ph: 'Fri, Nov 27', pair: 'hours2' }, { k: 'hours2', label: 'Hours on the Second Day', max: 60, ph: 'US stock and index markets close early', pair: 'day2' },
     { k: 'day3', label: 'Third Day', max: 40, pair: 'hours3' }, { k: 'hours3', label: 'Hours on the Third Day', max: 60, pair: 'day3' },
-    { k: 'note', label: 'Extra Note', type: 'textarea', max: 400, hint: 'Optional. A line about trading days is always included.' }] },
-  platswitch: { aud: ['open', 'funded'], plat: { k: 'old_platform', label: 'Moving From', filter: true }, link: '/app', f: [
-    { k: 'platform', label: 'Moving To', type: 'platform', req: true },
-    { k: 'when', label: 'When', max: 80, req: true, ph: 'Mon, Dec 7 before the open' },
-    { k: 'message', label: 'What Traders Need to Do', type: 'textarea', max: 600, hint: 'Optional. For example, where to find their new login.' }] }
+    { k: 'note', label: 'Extra Note', type: 'textarea', max: 400, hint: 'Optional. A line saying crypto markets trade every day is always included.' }] }
 };
 // Who an announcement goes to: active traders (never demo traders), with the live accounts that put them in the audience
 async function announceTo(key, aud, plat) {
@@ -564,7 +602,6 @@ async function announceTo(key, aud, plat) {
 function announceVars(key, v, u) {
   const base = require('./auth').BASE(); const out = Object.assign({ first_name: u.first, url: base + ANNOUNCE[key].link }, v);
   if (key === 'outage') { const m = String(v.message || '').replace(/\s+/g, ' ').trim(); out.preview = m.length > 90 ? m.slice(0, 90).replace(/\s+\S*$/, '') + '…' : m; }
-  if (key === 'platswitch') { const a = u.accts || []; out.account = a.join(', '); out.acct_label = a.length === 1 ? 'Account' : 'Accounts'; out.acct_subj = a.length === 1 ? a[0] + ' is' : a.length + ' of your accounts are'; out.acct_head = a.length === 1 ? 'Your account is moving' : 'Your accounts are moving'; }
   return out;
 }
 // Sends to everyone in the list, one at a time. Returns how many were queued to the outbox and how many their settings skipped.
@@ -578,7 +615,8 @@ async function announceSend(key, v, list) {
 // Fire-and-forget templated email to a user by id.
 function t(key, userId, vars = {}, opt) {
   // Discord (server/discord.js onMail): the plugins see the email too (DM alerts). Never throws and never delays the email.
-  try { require('./discord').onMail(key, userId, vars); } catch (e) { console.error('mail.t discord', e.message); }
+  // they get the same server-filled values as the email (fillVars: the breach rule line, FundedSky Trade defaults)
+  try { require('./discord').onMail(key, userId, fillVars(key, Object.assign({}, vars))); } catch (e) { console.error('mail.t discord', e.message); }
   setImmediate(async () => {
     try { const u = await db.one('SELECT email, first FROM users WHERE id=$1', [userId]); if (!u || /\.fundedsky\.test$/i.test(u.email)) return; await sendT(key, u.email, Object.assign({ first_name: u.first }, vars), Object.assign({ uid: userId }, opt || {})); } catch (e) { console.error('mail.t', key, e.message); }
   });
@@ -641,4 +679,4 @@ async function resendEvent(ev, kind, d) {
   await db.q("UPDATE outbox SET status=$2, events = events || $3::jsonb WHERE id=$1", [row.id, next, JSON.stringify([{ k: kind, at: ev.created_at || new Date().toISOString(), link, why: d.bounce && d.bounce.message }])]);
   if (kind === 'bounced' || kind === 'complained') await suppAdd(row.to_email, kind === 'bounced' ? 'Bounced' : 'Complained', kind === 'bounced' ? ((d.bounce && d.bounce.message) || 'Bounced') : 'Marked as spam', 'resend');
 }
-module.exports = { maskStored, HIDDEN, _resendEvent: resendEvent, suppOf, suppList, suppAdd, suppSet, heroOf, toneOf, HERO_OF, HERO_ALT, FAMILY_OF, retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
+module.exports = { fillVars, tradeUrl, OLD_ONLY, maskStored, HIDDEN, _resendEvent: resendEvent, suppOf, suppList, suppAdd, suppSet, heroOf, toneOf, HERO_OF, HERO_ALT, FAMILY_OF, retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
