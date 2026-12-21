@@ -917,6 +917,8 @@ db.job(() => migrate()).then(() => db.job(async () => {
   }
   // the perps plans (Sprint, Classic, Wide on FundedSky Trade), futures plans and Keep 100% retired: once, new purchases only
   try { if (await require('./lineupperps').run()) console.log('Catalog updated: perps plans'); } catch (e) { console.error('perps plans update', e.message); }
+  // the two-step plans (Starter, Classic, Pro 2-Step) as Draft, not sold, and the plan names Starter / Classic / Pro: once (server/lineup2step.js)
+  try { const r = await require('./lineup2step').run(); if (r) console.log('Catalog two-step plans: ' + (r.skipped || r.did.join(', '))); } catch (e) { console.error('two-step plans update', e.message); }
   // once the catalog is perps: saved content, the packs config and the legal versions move to the perps defaults, once each
   // (server/contentperps.js, packs.migratePerps; staff-edited entries are kept and listed in the audit log)
   let perpsNow = false; try { perpsNow = await require('./lineupperps').done(); } catch (e) { console.error('perps check', e.message); }

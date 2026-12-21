@@ -136,9 +136,9 @@ T2('priceCart: each card kind, its cap, plan and add-on scope, and the reason wh
   assert.ok(b2.total * 0.05 > 50); assert.equal(r2.total, b2.total - 50); assert.equal(r2.lines.find((l) => l.kind === 'coupon').note, 'Up to $50 off');
   // a card code saved before caps (no meta.maxOff) is capped at $10 per percent
   const old = await code(u.id, 'discount', 15, {}); const r3 = await P([it('wide', 200000)], old); assert.equal(r3.total, b2.total - 150);
-  // plan scope: Sprint only
+  // plan scope: Sprint only (id sprint; the reason names the catalog's display name, Starter since Dec 21 2026)
   const sp = await code(u.id, 'discount', 10, { maxOff: 100, plan: 'sprint', card: 'csprint' });
-  await assert.rejects(P([it('classic', 50000)], sp), /for Sprint evaluations/);
+  await assert.rejects(P([it('classic', 50000)], sp), /for Starter evaluations/);
   const mix = [it('sprint', 50000), it('classic', 50000)]; const b4 = await P(mix); const sprintRem = 219;
   const r4 = await P(mix, sp); assert.equal(r4.total, b4.total - Math.min(takeOf(b4.total, sprintRem * 0.1), sprintRem));
   // add-on scope: 15% off 90% Split and Fee Back, up to $50

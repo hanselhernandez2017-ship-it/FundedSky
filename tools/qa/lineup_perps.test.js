@@ -49,8 +49,10 @@ const pct = (size, p) => Math.round(size * p) / 100;
 
 // ---------- the default (fresh database) catalog ----------
 test('default catalog: Sprint, Classic (Recommended), Wide; prices, floors, no activation fee, no resets, FundedSky Trade only', () => {
-  assert.deepEqual(D.plans.map((p) => p.id), ['sprint', 'classic', 'wide']);
-  for (const p of D.plans) { const w = WANT[p.id];
+  // the one-step plans on sale; the two-step plans after them are Draft (tools/qa/lineup_2step.test.js)
+  assert.deepEqual(D.plans.map((p) => p.id), ['sprint', 'classic', 'wide', 'sprint2', 'classic2', 'wide2']);
+  assert.deepEqual(D.plans.filter((p) => p.active).map((p) => p.id), ['sprint', 'classic', 'wide']);
+  for (const p of D.plans.filter((x) => x.steps === 1)) { const w = WANT[p.id];
     assert.equal(p.kind, 'evaluation'); assert.equal(p.active, true); assert.equal(p.badge, w.badge); assert.equal(p.resets, false);
     assert.deepEqual(p.platforms, ['FundedSky Trade']); assert.deepEqual(p.addons, ['split90', 'feeBack']);
     assert.deepEqual(p.sizes, SIZES.map((size, i) => ({ size, price: w.price[i], activation: 0, floor: Math.round(w.price[i] / 2) }))); }
@@ -88,7 +90,7 @@ test('default catalog: add-ons, trader caps, shared blocks with Classic\'s numbe
 // ---------- the update from the futures catalog ----------
 test('update: perps plans first; futures plans retired with nothing else changed; version + 1; the catalog passed in untouched', () => {
   assert.deepEqual(NEW.plans.map((p) => p.id), ['sprint', 'classic', 'wide', 'starter', 'essential', 'prime', 'instant']);
-  assert.deepEqual(NEW.plans.slice(0, 3), D.plans); assert.deepEqual(NEW.planRules.sprint, D.planRules.sprint); assert.deepEqual(NEW.planRules.wide, D.planRules.wide);
+  assert.deepEqual(NEW.plans.slice(0, 3), D.plans.slice(0, 3)); assert.deepEqual(NEW.planRules.sprint, D.planRules.sprint); assert.deepEqual(NEW.planRules.wide, D.planRules.wide);
   assert.equal(NEW.version, OLD.version + 1); assert.deepEqual(BUILT.retired, ['starter', 'essential', 'prime', 'instant']);
   for (const id of BUILT.retired) { const n = NEW.plans.find((p) => p.id === id), o = OLD.plans.find((p) => p.id === id);
     assert.equal(n.active, false); const { active: a1, addons: x1, ...nr } = n; const { active: a2, addons: x2, ...or } = o; assert.deepEqual(nr, or, id);
