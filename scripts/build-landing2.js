@@ -59,11 +59,11 @@ ${file === 'home.html' ? '</script><script src="/static/welcome.js" defer></scri
 ${tail}
 </script></body></html>`);
   };
-  page('home.html', 'FundedSky: Trade Our Capital. Keep 90% of the Profit.', 'Trade a funded futures account. Pass one evaluation, or go Instant and skip it. One-time payment, no monthly fees, payouts reviewed in 1 to 2 business days.', { page: 'home' });
+  page('home.html', 'FundedSky: Trade Our Capital. Keep 80% of the Profit.', 'Trade crypto perps and more on FundedSky Trade. Pass one evaluation with no time limit, then keep 80% of the profit. One-time payment, no monthly fees, payouts reviewed in 1 to 2 business days.', { page: 'home' });
   page('packs.html', 'FundedSky Packs: Open a Pack, Change Your Account', 'Three cards in every pack: discounts, free resets, fewer trading days and rule removals. Free packs come with every multi-account order.', { page: 'packs' });
   page('competitions.html', 'FundedSky Competitions: Trade for Free, Win a Funded Account', 'Free trading competitions with a practice account. See the live leaderboard, the prizes and past winners. The top traders win funded accounts.', { page: 'competitions' });
   // the blog list and the article page (server/index.js /blog routes); their titles and tags are set per page by server/seo.js
-  page('blog.html', 'FundedSky Blog', 'Guides on futures evaluations, risk, trading psychology and payouts.', { page: 'blog' });
-  page('post.html', 'FundedSky Blog', 'Guides on futures evaluations, risk, trading psychology and payouts.', { page: 'post' });
+  page('blog.html', 'FundedSky Blog', 'Guides on perps evaluations, risk, trading psychology and payouts.', { page: 'blog' });
+  page('post.html', 'FundedSky Blog', 'Guides on perps evaluations, risk, trading psychology and payouts.', { page: 'post' });
   page('affiliates.html', 'FundedSky Affiliates: Share FundedSky, Earn on Every Sale', 'Join the FundedSky affiliate program. Your buyers get a discount with your code, and you earn commission on every paid order, paid through Rise.', { page: 'affiliates' });
 };
