@@ -7,11 +7,14 @@
 // Not linked: "Link your FundedSky account first", with a button to Settings › Profile. Banned or deleted profiles get nothing.
 // Mock and test traders are not filtered: they see their own data like anyone else.
 //
-// The numbers are the dashboard's own (never computed again here):
-// - trader.acctView builds each account exactly as the dashboard and the back office account view do.
+// The numbers are FundedSky Trade's own (the account is a FundedSky Trade account, shown as T<id>):
+// - the trade account row (trade_accounts, linked by fs_account) holds the rules snapshot (trade_accounts.rules, from rules.js
+//   snapshotForTrade) and the day start equity; the engine (trade/engine.js state) gives the live equity and the rule lines, the same
+//   numbers the trade screen and the back office show. Without the engine the balance is shown and the live fields say so.
 // - Payout eligibility comes from finconn.summary (payoutState): rules.payoutQuote plus the request-time checks of
 //   core.requestPayout (payouts paused, email, identity, tax form, payout method), in the same order.
-// - The Rules answer is the account page's Rules tab, row for row, from the same acctView fields (its own purchase snapshot).
+// - The Rules answer is the account's own purchase snapshot: static max loss, daily loss from the day start equity at 00:00 UTC,
+//   leverage by market class, and for funded accounts the payout rules.
 // Money is formatted like the dashboard (whole dollars, a true minus sign); times are Discord <t:…> stamps (each member sees their
 // own time zone).
 //
@@ -27,7 +30,6 @@ const OPEN = ['active', 'review', 'passed'];
 const OK_STATUS = ['active', 'suspended'];
 // The dashboard's signed amount: +$1,234, −$56, $0
 const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + '$' + Math.abs(Math.round(Number(v) || 0)).toLocaleString('en-US');
-const ctr = (n) => n + (n === 1 ? ' contract' : ' contracts');
 const cut = (s, n) => DC().cut(s, n);
 const field = (name, value, inline) => ({ name: cut(name, 256), value: cut(value, 1024) || '—', inline: !!inline });
 
@@ -71,27 +73,53 @@ const cmd = (what, fn) => async (ctx) => (tooFast(String(ctx.uid || '')) ? { now
 // ---------- accounts ----------
 // The account option as typed or picked: FS-50K-1234 style ids only
 const acctArg = (v) => { const s = String(v == null ? '' : v).trim().toUpperCase(); return /^[A-Z0-9][A-Z0-9-]{1,39}$/.test(s) ? s : ''; };
-// Everything acctView needs for one trader (the same reads as the dashboard's boot and finconn.summary)
+// Everything the answers need for one trader: the FundedSky accounts, their FundedSky Trade accounts, payouts and competitions
 async function load(u) {
   const core = require('./core'); const cat = await core.catalog(); const uid = u.id;
-  const [accts, pays, orders] = await Promise.all([
+  const [accts, pays, trades] = await Promise.all([
     db.all("SELECT * FROM accounts WHERE user_id=$1 ORDER BY (phase='breached'), (phase='closed'), created_at DESC", [uid]),
     db.all('SELECT * FROM payouts WHERE user_id=$1 ORDER BY requested_at DESC', [uid]),
-    db.all("SELECT * FROM orders WHERE user_id=$1 AND status<>'canceled' ORDER BY created_at DESC", [uid])
+    db.all('SELECT * FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL ORDER BY id DESC', [uid])
   ]);
   const compsAll = ((await require('./content').all()).competitions || []); await require('./trade/bridge').preload(accts);
-  return { cat, accts, pays, compsAll, ordById: Object.fromEntries(orders.map((o) => [o.id, o])), cbOrders: orders.filter((o) => o.meta && o.meta.chargeback), today: tradeDate(), open: accts.filter((a) => OPEN.includes(a.phase)) };
+  return { cat, accts, pays, trades, compsAll, today: tradeDate(), open: accts.filter((a) => OPEN.includes(a.phase)) };
 }
-const view = (L, a, trs) => require('./trader').acctView(L.cat, a, { pays: L.pays, ordById: L.ordById, cbOrders: L.cbOrders, accts: L.accts, compsAll: L.compsAll, today: L.today, dd: [], trs: trs || [] });
 // The accounts to answer about: the one asked for (only if it is the asker's own), or the newest open ones
 function pick(L, arg, max) {
   if (arg) { const a = L.accts.find((x) => String(x.id).toUpperCase() === arg); if (!a) return { msg: `You have no account ${arg}. Pick one from the list as you type, or leave the option empty to see your open accounts.` }; if (!OPEN.includes(a.phase)) return { msg: `${a.id} is ${a.phase === 'breached' ? 'breached' : 'closed'}, so it has no live numbers. Your account history is in the dashboard.` }; return { list: [a] }; }
   if (!L.open.length) return { msg: 'You have no open accounts right now.' };
   return { list: L.open.slice(0, max), more: Math.max(0, L.open.length - max) };
 }
-const titleOf = (x, a) => `$${x.size} ${x.plan} · ${a.id}`;
-const roomOf = (x) => x.bal + (x.held || 0) - x.floor;
-const isFunded = (x) => x.kind === 'funded' || x.base === 'funded';
+// ---------- the FundedSky Trade view of one account ----------
+const KIND = { eval: 'Evaluation', funded: 'Funded', comp: 'Competition' };
+const planName = (L, a) => { const p = ((L.cat && L.cat.plans) || []).find((y) => y.id === a.plan); return String((p && (p.short || p.name)) || a.plan || '').replace(/ Plan$/, '').replace(/^./, (ch) => ch.toUpperCase()); };
+const guard = (p, ms) => Promise.race([Promise.resolve().then(() => p), new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms).unref())]);
+const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+// The live numbers of a trade account: { equity, balance, dse (day start equity), lines { max, daily, target }, left, status, live }.
+// From the engine; if it cannot answer, the stored balance and the stored day start equity, marked live: false.
+async function liveOf(t) {
+  const S = t.rules && typeof t.rules === 'object' ? t.rules : {};
+  try {
+    const st = await guard(require('./trade/engine').get().state(t.id), 4000);
+    if (st && st.sum && st.acct) { const A = st.acct; return { equity: num(st.sum.equity), balance: num(st.sum.balance), dse: num(A.dayStartEquity), lines: A.lines || {}, left: A.left || {}, status: A.status || t.status, live: true }; }
+  } catch (e) { console.error('[discord] /account engine', e.message); }
+  const R = require('./rules'); const dse = num(t.day_start_equity); const lines = R.perpsLines(S, dse);
+  return { equity: null, balance: num(t.balance), dse, lines, left: {}, status: t.status, live: false };
+}
+// The account's view: the FundedSky account a, its trade account t (or null: not opened yet), the live numbers
+async function viewOf(L, a) {
+  const t = L.trades.find((y) => y.fs_account === a.id) || null; const S = t && t.rules && typeof t.rules === 'object' ? t.rules : {};
+  const kind = a.comp ? 'comp' : a.kind === 'evaluation' ? 'eval' : 'funded'; const lv = t ? await liveOf(t) : null;
+  return { a, t, S, kind, lv, tid: t ? 'T' + t.id : null, name: `$${Number(a.size) / 1000}K ${a.comp ? 'Competition' : planName(L, a)} ${KIND[kind]}`, size: Number(a.size), start: num(S.start) != null ? num(S.start) : Number(a.size) };
+}
+const titleOf = (v) => `${v.tid || 'Pending'} · ${v.name}`;
+const LEV_NAMES = [['btc_eth', 'BTC and ETH'], ['top10', 'Top 10 Coins'], ['crypto', 'Other Crypto'], ['equity', 'Stocks and Indices'], ['metals_energy', 'Commodities']];
+// Leverage by market class as the account's own snapshot has it; a class at 0x is not offered
+function levText(lev) {
+  lev = lev && typeof lev === 'object' ? lev : {}; const on = LEV_NAMES.filter(([k]) => Number(lev[k]) > 0).map(([k, n]) => `${n} ${Number(lev[k])}x`);
+  return on.length ? on.join(' · ') + (Number(lev.fx) > 0 ? '' : ' · Forex Not Offered') : '—';
+}
+const lineLeft = (eq, line) => (eq != null && line != null ? Math.round((eq - line) * 100) / 100 : null);
 // Payout eligibility in words. pay: finconn's payoutState for this account (funded accounts only). u: the asker's users row
 // (a suspended profile can't request a payout at all: the suspended guard in index.js refuses it)
 function eligibility(a, x, pay, u) {
@@ -100,27 +128,30 @@ function eligibility(a, x, pay, u) {
   if (a.kind === 'evaluation') return a.phase === 'passed' ? 'Passed. Sign the funded agreement in your dashboard to open your funded account; payouts are made from it.' : 'Not yet. Payouts are made from a funded account, after you pass this evaluation.';
   if (a.phase === 'review') return 'Not now. This account is in review, and our risk team will contact you about next steps.';
   if (!pay) return 'Open Payouts in your dashboard to check.';
-  if (pay.canRequestNow) return `Eligible. ${money(pay.availableNow.usd)} is ready to request at your ${x.split}% split.`;
+  if (pay.canRequestNow) return `Eligible. ${money(pay.availableNow.usd)} is ready to request${x.split ? ' at your ' + x.split + '% split' : ''}.`;
   const rs = pay.reasons.slice(0, 3).map((r) => '• ' + String(r).replace(/\.\s*$/, ''));
   return 'Not yet:\n' + rs.join('\n') + (pay.reasons.length > 3 ? `\n• and ${pay.reasons.length - 3} more (see Payouts in your dashboard)` : '');
 }
-// One account's embed: the dashboard's overview numbers. cm: the competition, for a competition account; u: the asker
-function accountEmbed(a, x, pay, now, cm, u) {
-  const prof = x.bal - x.start; const F = []; const reset = DC().tstamp(resetAt(now), 't');
-  F.push(field('Balance', `${money(x.bal)} (${signed(prof)} since start)`, true));
-  F.push(field('Drawdown Left', `${money(Math.max(0, roomOf(x)))} of ${money(x.ddAmt)}\nFloor ${money(x.floor)}`, true));
-  if (x.dllOff) F.push(field('Daily Loss Left', 'No daily loss limit', true));
-  else F.push(field('Daily Loss Left', x.dllUsed >= x.dll ? `None. Limit of ${money(x.dll)} reached; trading is paused until ${reset}` : `${money(x.dll - x.dllUsed)} of ${money(x.dll)}\nResets ${reset}`, true));
-  if (a.comp) F.push(field('Days Traded', `${x.days}`, true));
-  else if (isFunded(x)) F.push(field('Days Traded', `${x.days} in all\nWinning days this cycle: ${Math.min(x.winDays, x.needWin)} of ${x.needWin}`, true));
-  else F.push(field('Days Traded', x.minDays > 0 ? (x.days >= x.minDays ? `${x.days} (minimum of ${x.minDays} met)` : `${x.days} of ${x.minDays} minimum`) : `${x.days} (no minimum)`, true));
+// One account's embed: the FundedSky Trade account (T<id>), equity, day start equity and the rule lines. pay: finconn's payoutState for a
+// funded account. cm: the competition, for a competition account; u: the asker
+function accountEmbed(v, pay, now, cm, u) {
+  const a = v.a; const S = v.S; const lv = v.lv; const F = []; const reset = DC().tstamp(resetAt(now), 't');
+  if (!v.t) { F.push(field('FundedSky Trade Account', 'Not opened yet. It appears in FundedSky Trade as soon as your account is ready.', false)); return DC().embed({ title: titleOf(v), description: `**${a.phase}**`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id)), fields: F }); }
+  const eq = lv.equity != null ? lv.equity : lv.balance; const since = eq != null ? eq - v.start : null;
+  F.push(field(lv.live ? 'Equity' : 'Balance', eq == null ? '—' : `${money(eq)} (${signed(since)} since start)` + (lv.live ? '' : '\nLive equity is unavailable right now'), true));
+  F.push(field('Day Start Equity', lv.dse != null ? `${money(lv.dse)}\nSet at 00:00 UTC, next ${reset}` : `Set at the next 00:00 UTC (${reset})`, true));
+  const L = lv.lines || {};
+  if (L.max != null) { const room = lineLeft(lv.equity, L.max); F.push(field('Max Loss Line', `${money(L.max)} (static)\n${room == null ? money(num(S.maxLoss) || 0) + ' max loss' : money(Math.max(0, room)) + ' room left of ' + money(num(S.maxLoss) || 0)}`, true)); }
+  if (num(S.dll) == null || !(num(S.dll) > 0)) F.push(field('Daily Loss Line', 'No daily loss limit', true));
+  else if (L.daily == null) F.push(field('Daily Loss Line', `${money(num(S.dll))} under your day start equity\nSet at the next 00:00 UTC`, true));
+  else { const room = lineLeft(lv.equity, L.daily); F.push(field('Daily Loss Line', `${money(L.daily)} today\n${room == null ? money(num(S.dll)) + ' limit' : room <= 0 ? 'Reached. Trading is closed by the rule; resets ' + reset : money(room) + ' room left of ' + money(num(S.dll)) + '\nResets ' + reset}`, true)); }
   if (a.comp) F.push(field('Profit Target', 'None. Ranked on ' + String((cm && cm.rule) || 'best return').toLowerCase(), true));
-  else if (!isFunded(x)) { const tgt = x.target - x.start; F.push(field('Profit Target', `${signed(prof)} of ${money(tgt)}\n${prof >= tgt ? 'Reached' : money(tgt - prof) + ' to go'}`, true)); }
-  else if (x.instant && !x.payouts && x.goal) { const gp = prof + (x.held || 0); const met = gp >= x.goal || x.held > 0; F.push(field('Profit Goal Before First Payout', `${signed(gp)} of ${money(x.goal)}\n${met ? 'Reached' : money(x.goal - Math.max(0, gp)) + ' to go'}`, true)); }
-  else F.push(field('Withdrawable Now', `${money(x.avail)} at your ${x.split}% split\nMinimum ${money(x.payoutMin)}`, true));
-  if (x.keep && isFunded(x)) F.push(field('Keep 100%', x.keep.left > 0 ? `${x.keep.left} of ${x.keep.of} payouts left at 100%` : `All ${x.keep.of} used, ${x.keep.then}% from now on`, true));
-  F.push(field('Payout Eligibility', eligibility(a, x, pay, u), false));
-  return DC().embed({ title: titleOf(x, a), description: `**${x.status}**`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id)), fields: F });
+  else if (v.kind === 'eval' && L.target != null) { const to = lineLeft(L.target, lv.equity != null ? lv.equity : eq); F.push(field('Profit Target', `${money(L.target)}\n${eq >= L.target ? 'Reached. Close your positions to pass' : money(Math.max(0, to)) + ' to go'}`, true)); }
+  else if (v.kind === 'funded' && S.payout) F.push(field('Profit Split', `${S.payout.split}% to you\nMinimum payout ${money(S.payout.payoutMin)}`, true));
+  F.push(field('Leverage', levText(S.lev), false));
+  F.push(field('Status', lv.status === 'active' ? 'Active' : String(lv.status).replace(/^./, (ch) => ch.toUpperCase()), true));
+  F.push(field('Payout Eligibility', eligibility(a, { split: S.payout ? S.payout.split : null }, pay, u), false));
+  return DC().embed({ title: titleOf(v), description: `**${a.phase}** on FundedSky Trade`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id)), fields: F });
 }
 async function accountRun(ctx) {
   const who = await asker(ctx); if (who.answer) return who.answer; const u = who.u;
@@ -128,53 +159,43 @@ async function accountRun(ctx) {
   const L = await load(u); const p = pick(L, arg, 5); if (p.msg) return p.msg;
   const fin = p.list.some((a) => a.kind === 'funded' && !a.comp) ? await require('./finconn').summary(u) : null;
   const payOf = (id) => (fin ? fin.payouts.byFundedAccount.find((y) => y.account === id) || null : null);
-  const now = new Date();
-  const embeds = p.list.map((a) => accountEmbed(a, view(L, a), payOf(a.id), now, a.comp ? L.compsAll.find((c) => c.id === a.comp) : null, u));
+  const now = new Date(); const embeds = [];
+  for (const a of p.list) embeds.push(accountEmbed(await viewOf(L, a), payOf(a.id), now, a.comp ? L.compsAll.find((c) => c.id === a.comp) : null, u));
   const head = arg ? '' : p.list.length === 1 ? 'Your open account:' : `Your ${p.list.length} newest open accounts${p.more ? ` (${p.more} more not shown; pick one with the account option)` : ''}:`;
   return { content: head, embeds };
 }
 
-// ---------- /rules: the account page's Rules tab ----------
-// rows: [rule, limit, where you are, status]. The same rows and status words as tr_pages1.js (pAccount, ruleRows).
-function ruleRows(a, x, cm) {
-  const wdMn = x.payoutMin; const wdMx = Math.max(x.avail || 0, x.maxAvail || 0); const room = roomOf(x); const prof = x.bal - x.start;
-  const pendL = x.pendAll || (x.pending ? [x.pending] : []);
-  const rows = a.comp ? [['Ranking', (cm && cm.rule) || 'Best return', '—', 'OK'], ['Competition Ends', cm && cm.endAt ? DC().tstamp(etAt(dayAfter(cm.endAt), 0, 0), 'f') : (cm && cm.end) || '—', '—', 'OK']]
-    : x.kind === 'funded' || x.quote ? [
-      ...(pendL.length && x.kind === 'funded' ? [['Payout in Review', pendL.map((y) => y.code).join(', '), `${money(x.held || 0)} on hold until ${pendL.length > 1 ? 'these are' : 'it is'} paid or returned`, pendL.some((y) => y.st === 'failed') ? 'Not Sent' : 'In Review']] : []),
-      ['Minimum Payout', money(wdMn), x.pending ? `${money(x.avail || 0)} available now` : money(wdMx) + ' available', (x.pending ? (x.avail || 0) >= wdMn : wdMx >= wdMn) ? 'OK' : 'In Progress'],
-      ['Winning Days per Cycle', `${x.needWin} of ${money(x.winDayMin)}+`, `${Math.min(x.winDays, x.needWin)} so far`, x.winDays >= x.needWin ? 'OK' : 'In Progress'],
-      ['Consistency (Payouts)', x.consOff ? 'None' : x.cons + '% of cycle profit', x.consOff ? '—' : x.consNow + '%', x.consOff || x.consNow <= x.cons ? 'OK' : 'Over'],
-      ...(x.instant && !x.payouts && x.goal ? [((gp, met) => ['Profit Goal Before First Payout', money(x.goal), met ? 'Reached' : signed(gp) + ' so far, ' + money(x.goal - gp) + ' to go', met ? 'OK' : 'In Progress'])(prof + (x.held || 0), prof + (x.held || 0) >= x.goal || x.held > 0)] : []),
-      ...(x.buffer ? [['Buffer', money(x.buffer) + ' stays in the account', prof > x.buffer ? money(prof - x.buffer) + ' above the buffer' : money(x.buffer - prof) + ' to reach the buffer', prof > x.buffer ? 'OK' : 'In Progress']] : []),
-      ['Profit Split', x.split + '% to you', x.keep ? x.keep.txt : 'Applies to each payout', 'OK'],
-      ['Payout Cap', money(x.cap) + ' this payout' + (x.capFirst && x.capLater && x.capFirst !== x.capLater ? ` (${money(x.capFirst)} on payouts 1 to 3, then ${money(x.capLater)})` : ''), money(x.paid) + ' paid of ' + (isFinite(x.lifetime) && x.lifetime != null ? money(x.lifetime) + ' lifetime' : 'no lifetime limit'), 'OK'],
-      ...(x.profitPct && x.quote ? [['Most per Payout', x.profitPct + '% of your profit', money(x.quote.profitMax || 0) + ' allowed now', 'OK']] : [])]
-      : [['Profit Target', money(x.target - x.start), signed(prof), x.bal >= x.target ? 'OK' : 'In Progress'],
-        ['Minimum Trading Days', x.minDays > 0 ? String(x.minDays) : 'No Minimum', x.days + ' traded', x.days >= x.minDays ? 'OK' : 'In Progress'],
-        ['Consistency (to Pass)', x.consOff ? 'None' : x.cons + '% of profit', x.consOff ? '—' : x.consNow + '%', x.consOff || x.consNow <= x.cons ? 'OK' : 'Over'],
-        // the same after-passing rows as the dashboard's Rules tab: the activation fee and the funded payout limits
-        ['Activation Fee', x.activation ? money(x.activation) + ' when you pass' : 'None', x.activation ? 'Paid once, before the funded account opens' : '—', 'OK'],
-        ...(x.fCaps && x.fCaps.first ? [['Funded Payout Caps', x.fCaps.later && x.fCaps.later !== x.fCaps.first ? `${money(x.fCaps.first)} on payouts 1 to 3, then ${money(x.fCaps.later)}` : money(x.fCaps.first), x.fCaps.profitPct ? `Up to ${x.fCaps.profitPct}% of your profit per payout` : '—', 'OK']] : []),
-        ...(x.keepEval ? [['Keep 100%', `100% on your first ${x.keepEval.of} payouts`, `Then ${x.keepEval.then}%, once funded`, 'OK']] : [])];
-  rows.push(['Daily Loss Limit', x.dllOff ? 'No Limit' : money(x.dll) + (x.dllMode === 'breach' ? ' (fails the account)' : ''), money(x.dllUsed) + ' used today', x.dllOff || x.dllUsed < x.dll ? 'OK' : 'Reached']);
-  rows.push([x.ddLabel || 'Max Loss (Trailing, End of Day)', money(x.ddAmt), money(Math.max(0, room)) + ' room left', room > 0 ? 'OK' : 'In Progress']);
-  rows.push(['News Rule', x.newsTxt || 'See Resources', x.newsTxt === 'Allowed' ? 'You may trade news' : 'High-impact events only', 'OK']);
-  rows.push(['Max Position Size', ctr(x.ct) + (x.scaling && x.ctMax > x.ct ? ` (scales to ${x.ctMax})` : ''), 'Peak ' + (x.maxQty || 0) + (x.posViol ? ` · ${x.posViol} ${x.posViol === 1 ? 'trade' : 'trades'} above the limit` : ''), x.posViol ? 'Violation' : (x.maxQty || 0) <= x.ct ? 'OK' : 'Over']);
-  if (x.holdTxt && x.holdTxt !== 'Allowed') rows.push(['Holding Positions', x.holdTxt, '—', 'OK']);
-  if (x.scalpTxt && x.scalpTxt !== 'Allowed') rows.push(['Scalping', x.scalpTxt, '—', 'OK']);
-  if (x.idleDays) rows.push(['Inactivity', `Trade at least every ${x.idleDays} days`, '—', 'OK']);
+// ---------- /rules: the account's own rules ----------
+// rows: [rule, limit, where you are, status]. Every number is read from the account's rules snapshot (rules.snapshotForTrade).
+function ruleRows(v, cm) {
+  const a = v.a; const S = v.S; const lv = v.lv || {}; const P = S.payout; const L = lv.lines || {}; const eq = lv.equity != null ? lv.equity : lv.balance; const rows = [];
+  if (a.comp) { rows.push(['Ranking', (cm && cm.rule) || 'Best return', '—', 'OK']); rows.push(['Competition Ends', cm && cm.endAt ? DC().tstamp(etAt(dayAfter(cm.endAt), 0, 0), 'f') : (cm && cm.end) || '—', '—', 'OK']); }
+  if (v.kind === 'eval' && num(S.target) > 0) rows.push(['Profit Target', money(num(S.target)) + (L.target != null ? ` (equity ${money(L.target)})` : ''), eq == null ? '—' : signed(eq - v.start), L.target != null && eq != null && eq >= L.target ? 'OK' : 'In Progress']);
+  rows.push(['Max Loss (Static)', money(num(S.maxLoss) || 0) + (L.max != null ? ` (equity line ${money(L.max)})` : ''), lineLeft(lv.equity, L.max) == null ? '—' : money(Math.max(0, lineLeft(lv.equity, L.max))) + ' room left', lineLeft(lv.equity, L.max) == null || lineLeft(lv.equity, L.max) > 0 ? 'OK' : 'Reached']);
+  const dll = num(S.dll);
+  if (dll > 0) rows.push(['Daily Loss Limit', money(dll) + ' under day start equity (00:00 UTC)', L.daily != null ? `Line ${money(L.daily)} today` + (lineLeft(lv.equity, L.daily) == null ? '' : ', ' + money(Math.max(0, lineLeft(lv.equity, L.daily))) + ' room left') : 'Set at the next 00:00 UTC', lineLeft(lv.equity, L.daily) == null || lineLeft(lv.equity, L.daily) > 0 ? 'OK' : 'Reached']);
+  else rows.push(['Daily Loss Limit', 'No Limit', '—', 'OK']);
+  for (const [k, n] of LEV_NAMES) if (S.lev && Number(S.lev[k]) > 0) rows.push(['Leverage: ' + n, Number(S.lev[k]) + 'x', '—', 'OK']);
+  rows.push(['Trading Hours', '24/7, weekends included', '—', 'OK']);
+  if (v.kind === 'funded' && P) {
+    const first = P.capFirstN || 3;
+    rows.push(['Profit Split', P.split + '% to you', P.split >= 90 ? '90% Split add-on' : 'The 90% Split add-on lifts it to 90%', 'OK']);
+    rows.push(['Profitable Days', `${P.firstDays || 3} days of ${P.profDayPct || 0.5}%+ of your balance`, 'Needed before each payout', 'OK']);
+    rows.push(['Best Day Limit', `Best day up to ${Math.round((P.bestDayPct > 1 ? P.bestDayPct : P.bestDayPct * 100))}% of the window\'s profit`, '—', 'OK']);
+    rows.push(['Payout Cap', `${money(P.capFirst)} on payouts 1 to ${first}` + (P.capLater && P.capLater !== P.capFirst ? `, then ${money(P.capLater)}` : ''), '—', 'OK']);
+    rows.push(['Minimum Payout', money(P.payoutMin), '—', 'OK']);
+    rows.push(['Fee Back', P.feeBack ? 'Evaluation fee refunded with your first payout' : 'Not on this account', '—', 'OK']);
+  }
   return rows;
 }
 async function rulesRun(ctx) {
   const who = await asker(ctx); if (who.answer) return who.answer; const u = who.u;
   const arg = acctArg(ctx.opts.account); if (ctx.opts.account != null && String(ctx.opts.account).trim() && !arg) return 'That is not an account number. Pick one from the list as you type.';
   const L = await load(u); const p = pick(L, arg, 1); if (p.msg) return p.msg; const a = p.list[0];
-  // the trades only feed the position-size row (the peak size and any trade above the limit), as on the dashboard
-  const trs = await db.all("SELECT qty, over_limit FROM trades WHERE account_id=$1 AND day > (now() - interval '730 days')::date", [a.id]);
-  const x = view(L, a, trs); const cm = a.comp ? L.compsAll.find((c) => c.id === a.comp) : null;
-  const F = ruleRows(a, x, cm).slice(0, 24).map(([n, l, w, st]) => field(n, `${l}\n${w === '—' ? '' : w + ' · '}**${st}**`, true));
-  const e = DC().embed({ title: 'Rules for This Account', description: `${titleOf(x, a)}\nRules only change for new accounts. Every plan and size: Resources in your dashboard.`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id) + '&tab=rules'), fields: F });
+  const v = await viewOf(L, a); const cm = a.comp ? L.compsAll.find((c) => c.id === a.comp) : null;
+  if (!v.t) return `${a.id} has no FundedSky Trade account yet, so it has no rules to show. They appear as soon as the account is opened.`;
+  const F = ruleRows(v, cm).slice(0, 24).map(([n, l, w, st]) => field(n, `${l}\n${w === '—' ? '' : w + ' · '}**${st}**`, true));
+  const e = DC().embed({ title: 'Rules for This Account', description: `${titleOf(v)}\nRules only change for new accounts. Every plan and size: Resources in your dashboard.`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id) + '&tab=rules'), fields: F });
   return { content: !arg && L.open.length > 1 ? `Your newest open account. You have ${L.open.length}; pick another with the account option.` : '', embeds: [e] };
 }
 
@@ -183,9 +204,9 @@ async function accountChoices(ctx) {
   const t = await ctx.trader(); if (!t || !OK_STATUS.includes(t.status || 'active')) return [];
   const q = String((ctx.focused && ctx.focused.value) || '').trim().toLowerCase();
   const cat = await require('./core').catalog();
-  const rows = await db.all("SELECT id, kind, plan, size, phase, comp FROM accounts WHERE user_id=$1 AND phase IN ('active','review','passed') ORDER BY created_at DESC LIMIT 200", [t.id]);
+  const rows = await db.all("SELECT a.id, a.kind, a.plan, a.size, a.phase, a.comp, (SELECT 'T' || x.id FROM trade_accounts x WHERE x.fs_account=a.id ORDER BY x.id DESC LIMIT 1) AS tid FROM accounts a WHERE a.user_id=$1 AND a.phase IN ('active','review','passed') ORDER BY a.created_at DESC LIMIT 200", [t.id]);
   const plan = (id) => ((cat.plans || []).find((p) => p.id === id) || {}).name || id;
-  return rows.map((a) => ({ name: cut(`${a.id} · $${Number(a.size) / 1000}K ${a.comp ? 'Competition' : plan(a.plan)}${a.kind === 'funded' ? ' · Funded' : a.phase === 'passed' ? ' · Passed' : ''}`, 100), value: a.id }))
+  return rows.map((a) => ({ name: cut(`${a.id}${a.tid ? ' · ' + a.tid : ''} · $${Number(a.size) / 1000}K ${a.comp ? 'Competition' : plan(a.plan)}${a.kind === 'funded' ? ' · Funded' : a.phase === 'passed' ? ' · Passed' : ''}`, 100), value: a.id }))
     .filter((c) => !q || c.name.toLowerCase().includes(q)).slice(0, 25);
 }
 
@@ -284,13 +305,13 @@ async function faqChoices(ctx) {
 const ACCT_OPT = { type: 3, name: 'account', description: 'One of your open accounts (leave empty for all)', required: false, autocomplete: true, max_length: 40 };
 module.exports = {
   commands: {
-    account: { def: { description: 'Your account numbers: balance, drawdown, daily loss, days and payout eligibility', options: [ACCT_OPT] }, run: cmd('/account', accountRun) },
-    rules: { def: { description: 'The trading rules of one of your accounts', options: [Object.assign({}, ACCT_OPT, { description: 'One of your open accounts (leave empty for the newest)' })] }, run: cmd('/rules', rulesRun) },
+    account: { def: { description: 'Your FundedSky Trade account: equity, day start equity, loss lines, leverage and payouts', options: [ACCT_OPT] }, run: cmd('/account', accountRun) },
+    rules: { def: { description: 'The perps trading rules of one of your accounts', options: [Object.assign({}, ACCT_OPT, { description: 'One of your open accounts (leave empty for the newest)' })] }, run: cmd('/rules', rulesRun) },
     promo: { def: { description: 'The current FundedSky promo code' }, run: cmd('/promo', promoRun) },
     refer: { def: { description: 'Your affiliate link, or how to become an affiliate' }, run: cmd('/refer', referRun) },
     faq: { def: { description: 'Search the Help Center', options: [{ type: 3, name: 'question', description: 'What do you want to know?', required: true, autocomplete: true, max_length: 200 }] }, run: cmd('/faq', faqRun) }
   },
   autocomplete: { account: accountChoices, rules: accountChoices, faq: faqChoices },
   // tests only
-  _t: { etAt, resetAt, promoEnd, acctArg, signed, currentPromo, faqMatches, ruleRows, fillOf, limitsOf, eligibility, hits }
+  _t: { etAt, resetAt, promoEnd, acctArg, signed, currentPromo, faqMatches, ruleRows, accountEmbed, viewOf, liveOf, levText, fillOf, limitsOf, eligibility, hits }
 };

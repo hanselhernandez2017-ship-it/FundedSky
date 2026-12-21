@@ -79,6 +79,12 @@ function etParts(d = new Date()) {
   const now = new Date(d); const p = Object.fromEntries(ETF.formatToParts(now).map((x) => [x.type, x.value])); const hour = Number(p.hour) % 24; const min = Number(p.minute); const dow = DOW[p.weekday];
   return { now, minute: now.toISOString().slice(0, 16), day: `${p.year}-${p.month}-${p.day}`, hour, min, hm: String(hour).padStart(2, '0') + ':' + p.minute, dow, weekday: dow >= 1 && dow <= 5 };
 }
+// The UTC wall clock for a moment, in the same shape as etParts. FundedSky Trade markets run 24/7 and its day starts at 00:00 UTC,
+// so every perps schedule (market brief, funding, quiz days, tips) reads this, never the Eastern clock.
+function utcParts(d = new Date()) {
+  const now = new Date(d); const iso = now.toISOString(); const dow = now.getUTCDay();
+  return { now, minute: iso.slice(0, 16), day: iso.slice(0, 10), hour: now.getUTCHours(), min: now.getUTCMinutes(), hm: iso.slice(11, 16), dow, weekday: dow >= 1 && dow <= 5 };
+}
 // A Discord timestamp: every member sees it in their own time zone. style: t, T, d, D, f (default), F, R
 const tstamp = (d, style) => `<t:${Math.floor(new Date(d).getTime() / 1000)}:${/^[tTdDfFR]$/.test(style || '') ? style : 'f'}>`;
 // Overridable in tests (tools/qa/discord.test.js, dc_core.test.js): the once() claim, giving a claim back, whether a key is already
@@ -530,7 +536,7 @@ const optedIn = (u) => !!(u && u.discord_id && u.discord_share_wins && (u.status
 const planName = (cat, id) => { const p = cat && (cat.plans || []).find((x) => x.id === id); return (p && (p.short || p.name)) || ''; };
 // The message for a paid payout (pure: tests call it). p: payout, a: account, u: trader, cat: catalog.
 function payoutMessage(p, a, u, cat) {
-  const named = optedIn(u); const plan = planName(cat, a.plan); const what = `${K(a.size)}${plan ? ' ' + plan : ''} ${a.kind === 'funded' && plan !== 'Instant' ? 'funded account' : 'account'}`;
+  const named = optedIn(u); const plan = planName(cat, a.plan); const what = `${K(a.size)}${plan ? ' ' + plan : ''} ${a.kind === 'funded' ? 'funded account' : 'account'}`;
   return { named, mention: named ? u.discord_id : null, json: { embeds: [embed({ title: 'Payout Sent', description: named ? `<@${u.discord_id}> was paid **${money(p.amount)}** from a ${what}. Congrats!` : `A FundedSky trader was paid **${money(p.amount)}** from a ${what}. Congrats!`,
     fields: [{ name: 'Amount', value: money(p.amount), inline: true }, { name: 'Account Size', value: K(a.size), inline: true }].concat(plan ? [{ name: 'Plan', value: plan, inline: true }] : []), image: { url: 'attachment://certificate.png' }, url: undefined })] } };
 }
@@ -554,7 +560,7 @@ async function postPayout(code) {
   if (new Date(r.paid_at) < (await since())) return 'skip';
   const c = await bot();
   if (!c) { const old = await conf(); if (!old || !old.webhookUrl) return 'skip';
-    return postOnce('dc:payout:' + code, 'Payout post (webhook)', async () => { if (!(await I.announce(`Another payout sent: ${money(r.amount)} to a ${r.size / 1000}K ${r.plan === 'instant' ? 'Instant' : 'funded'} trader. Congrats!`))) throw new Error('webhook'); }); }
+    return postOnce('dc:payout:' + code, 'Payout post (webhook)', async () => { if (!(await I.announce(`Another payout sent: ${money(r.amount)} to a ${r.size / 1000}K funded trader. Congrats!`))) throw new Error('webhook'); }); }
   const ch = chan(c, 'payouts'); if (!ch) return 'skip';
   return postOnce('dc:payout:' + code, 'Payout post', async () => {
     const cat = await require('./core').catalog(); const u = { discord_id: r.discord_id, discord_share_wins: r.discord_share_wins, status: r.ustatus };
@@ -1086,7 +1092,7 @@ async function tick() {
 // Shared helpers for the plugins: call, send, dm, embed, cut, K, BLUE, ET, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role,
 // postOnce, idKey, since, REAL_USER, optedIn, optedMap, appUrl, siteUrl, settingsUrl, abs, failed, retryable, DiscordError, reply,
 // deferred, finish, EPH, D (claims), capped
-module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, tstamp, conf, bot, stored, chan, role, embed, dm, since, REAL_USER, optedIn, appUrl, siteUrl, settingsUrl, abs, failed, reply, deferred, finish, ANSWERED, EPH, capped,
+module.exports = { BLUE, ET, K, cut, etDay, etHour, etParts, utcParts, tstamp, conf, bot, stored, chan, role, embed, dm, since, REAL_USER, optedIn, appUrl, siteUrl, settingsUrl, abs, failed, reply, deferred, finish, ANSWERED, EPH, capped,
   plugins, action, xGuard, MAIL_KEYS, dispatch, onMail, forget, clock, startClock, stopClock, commandList, commandHash, autoCommands, MODS, _use, _reset,
   optedMap, postComps, leaderboardMessage, resultsMessage, authentic, idKey, lastStatus, call, send, verify, decide, makeState, checkState, payoutMessage, fundedMessage, ruleDiff, postOnce, retryable, DiscordError, handle, interactions,
   start, callback, unlink, pastIds, forgetAudit, forgetRoles, dropRoles, safePath, setShare, forTrader, callbackUrl, setupUrls, syncUser, syncSoon, syncAll, postPayout, postFunded, payoutSoon, HAND_SENT, fundedSoon, postAnnouncements, rulesChanged, postCampaigns, postComps, compsSoon,

@@ -1,39 +1,29 @@
-// Market holiday calendar in Eastern Time, CME Globex style for equity index futures: full closes and early closes.
-// Built from the holiday rules for any year, so the current and next year are always covered. One list feeds both the
-// engine's market-open check (sim.marketOpen) and the trader app's hours popup and market clock.
-// closed: no session for that date (shut from 5:00 PM ET the day before until 6:00 PM ET that day).
-// early: trading stops at `at` (ET) and the next session opens at 6:00 PM ET, weekends aside.
-const iso = (y, m, d) => new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10);
-const dow = (y, m, d) => new Date(Date.UTC(y, m, d)).getUTCDay();
-const nth = (y, m, wd, n) => { const first = dow(y, m, 1); return 1 + ((wd - first + 7) % 7) + (n - 1) * 7; };
-const lastWd = (y, m, wd) => { const days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); return days - ((dow(y, m, days) - wd + 7) % 7); };
-// A fixed-date holiday on a weekend is kept on the nearest weekday (Saturday: the Friday before, Sunday: the Monday after)
-const observed = (y, m, d) => { const w = dow(y, m, d); return w === 6 ? d - 1 : w === 0 ? d + 1 : d; };
-const obs = (y, m, d, n) => n + (observed(y, m, d) !== d ? ' (Observed)' : '');
-function easter(y) { const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451); const mo = Math.floor((h + l - 7 * m + 114) / 31) - 1; return [mo, ((h + l - 7 * m + 114) % 31) + 1]; }
-function holidays(y) {
-  const out = []; const add = (m, d, n, t, at) => out.push(Object.assign({ d: iso(y, m, d), n, t }, at ? { at } : {}));
-  const ny = dow(y, 0, 1); if (ny !== 6) add(0, ny === 0 ? 2 : 1, "New Year's Day" + (ny === 0 ? ' (Observed)' : ''), 'closed'); // on a Saturday the markets keep normal hours
-  add(0, nth(y, 0, 1, 3), 'Martin Luther King Jr. Day', 'early', '13:00');
-  add(1, nth(y, 1, 1, 3), "Presidents' Day", 'early', '13:00');
-  const [em, ed] = easter(y); add(em, ed - 2, 'Good Friday', 'closed');
-  add(4, lastWd(y, 4, 1), 'Memorial Day', 'early', '13:00');
-  add(5, observed(y, 5, 19), obs(y, 5, 19, 'Juneteenth'), 'early', '13:00');
-  const j4 = dow(y, 6, 4); if (j4 >= 2 && j4 <= 5) add(6, 3, 'Day Before Independence Day', 'early', '13:15'); else if (j4 === 6) add(6, 2, 'Day Before Independence Day', 'early', '13:15');
-  add(6, observed(y, 6, 4), obs(y, 6, 4, 'Independence Day'), 'early', '13:00');
-  add(8, nth(y, 8, 1, 1), 'Labor Day', 'early', '13:00');
-  const tg = nth(y, 10, 4, 4); add(10, tg, 'Thanksgiving', 'early', '13:00'); add(10, tg + 1, 'Day After Thanksgiving', 'early', '13:15');
-  const xm = dow(y, 11, 25); if (xm >= 2 && xm <= 5) add(11, 24, 'Christmas Eve', 'early', '13:15');
-  add(11, observed(y, 11, 25), obs(y, 11, 25, 'Christmas Day'), 'closed');
-  return out.sort((a, b) => a.d.localeCompare(b.d));
+// FundedSky Trade market calendar. Perpetual markets run 24 hours a day, 7 days a week, so there are no market holidays, no early
+// closes and no "market closed" days. What the calendar knows instead (all in UTC):
+//   - funding: perpetuals settle funding every hour, on the hour (FUNDING_HOURS = 1). fundingTimes and nextFunding give the moments.
+//   - the trading day: it starts at 00:00 UTC (day start equity and the daily loss line reset then). dayStart and nextDayStart.
+//   - optional macro events: dates staff list in Back Office > Content > News (see dc_content.js). Nothing is kept here.
+// holidays(), calendar() and holidayShut() stay as stubs that say "nothing is ever shut", because older callers (the simulator and
+// the trader app's hours popup) still ask. They return an empty list and false, so they never block or delay anything.
+const FUNDING_HOURS = 1;
+const HOUR = 3600e3;
+const DAY = 864e5;
+const asDate = (x) => (x instanceof Date ? x : new Date(x == null ? Date.now() : x));
+// 'YYYY-MM-DD' (UTC) for a moment
+const dayOf = (now = new Date()) => asDate(now).toISOString().slice(0, 10);
+// The funding moments in the hour range [from, to]: every FUNDING_HOURS on the hour, UTC
+function fundingTimes(from, to) {
+  const f = asDate(from).getTime(); const t = asDate(to).getTime(); const step = FUNDING_HOURS * HOUR; const out = [];
+  for (let x = Math.ceil(f / step) * step; x <= t && out.length < 1000; x += step) out.push(new Date(x));
+  return out;
 }
-const CACHE = {};
-// The current and next year (ET), as [{ d: 'YYYY-MM-DD', n: name, t: 'closed' | 'early', at: 'HH:MM' }]
-function calendar(now = new Date()) { const y = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric' }).format(now)); return CACHE[y] || (CACHE[y] = holidays(y).concat(holidays(y + 1))); }
-// Is the market shut for a holiday at this ET moment? date: 'YYYY-MM-DD' (ET), h and m: ET clock
-function holidayShut(date, h, m, cal) {
-  cal = cal || calendar(new Date(date + 'T12:00:00Z'));
-  const next = new Date(new Date(date + 'T12:00:00Z').getTime() + 864e5).toISOString().slice(0, 10); const session = h >= 18 ? next : date;
-  return cal.some((x) => (x.t === 'closed' ? x.d === session : x.d === date && h < 18 && h * 60 + m >= Number(x.at.slice(0, 2)) * 60 + Number(x.at.slice(3))));
-}
-module.exports = { holidays, calendar, holidayShut };
+// The next funding moment strictly after now
+const nextFunding = (now = new Date()) => { const step = FUNDING_HOURS * HOUR; return new Date((Math.floor(asDate(now).getTime() / step) + 1) * step); };
+// 00:00 UTC of the day that holds the moment, and of the next day
+const dayStart = (now = new Date()) => new Date(Math.floor(asDate(now).getTime() / DAY) * DAY);
+const nextDayStart = (now = new Date()) => new Date(dayStart(now).getTime() + DAY);
+// Markets never close for a holiday
+const holidays = () => [];
+const calendar = () => [];
+const holidayShut = () => false;
+module.exports = { FUNDING_HOURS, holidays, calendar, holidayShut, fundingTimes, nextFunding, dayStart, nextDayStart, dayOf };

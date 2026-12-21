@@ -95,13 +95,15 @@ async function wipe() {
 test.afterEach(async () => { reset(); G.T.rand = (n) => crypto.randomInt(n); await wipe(); });
 test.after(async () => {
   await wipe().catch(() => {});
-  if (DB_OK) { await dbm.q('DELETE FROM accounts WHERE user_id IN (SELECT id FROM users WHERE tid LIKE $1)', [`T-${TAG}%`]).catch((e) => console.error('cleanup', e.message)); await dbm.q('DELETE FROM orders WHERE code LIKE $1 OR user_id IN (SELECT id FROM users WHERE tid LIKE $2)', [`QAGW-${TAG}-%`, `T-${TAG}%`]).catch((e) => console.error('cleanup', e.message)); await dbm.q('DELETE FROM users WHERE tid LIKE $1', [`T-${TAG}%`]).catch((e) => console.error('cleanup', e.message)); }
+  if (DB_OK) { await dbm.q('DELETE FROM accounts WHERE user_id IN (SELECT id FROM users WHERE tid LIKE $1)', [`T-${TAG}%`]).catch((e) => console.error('cleanup', e.message)); await dbm.q('DELETE FROM orders WHERE code LIKE $1 OR user_id IN (SELECT id FROM users WHERE tid LIKE $2)', [`QAGW-${TAG}-%`, `T-${TAG}%`]).catch((e) => console.error('cleanup', e.message)); await dbm.q('DELETE FROM users WHERE tid LIKE $1', [`T-${TAG}%`]).catch((e) => console.error('cleanup', e.message));
+    // background work started by the tests (paid orders, notifications) can land after the first pass: once more, then check
+    await new Promise((r) => setTimeout(r, 600)); await dbm.q('DELETE FROM accounts WHERE user_id IN (SELECT id FROM users WHERE tid LIKE $1)', [`T-${TAG}%`]).catch(() => {}); await dbm.q('DELETE FROM orders WHERE code LIKE $1 OR user_id IN (SELECT id FROM users WHERE tid LIKE $2)', [`QAGW-${TAG}-%`, `T-${TAG}%`]).catch((e) => console.error('cleanup', e.message)); await dbm.q('DELETE FROM users WHERE tid LIKE $1', [`T-${TAG}%`]).catch((e) => console.error('cleanup', e.message)); }
   I.cfg = keepCfg; hooks.stored = keepStored; standIn.close(); try { await dbm.pool.end(); } catch (e) { /* no database */ }
 });
 
 // Starts a live giveaway through the create action (posted to the stand-in). o: overrides of the input.
 const inHours = (h) => new Date(Date.now() + h * 3600000).toISOString();
-async function start(o = {}) { const r = await G.create(ADMIN, Object.assign({ title: 'QA Giveaway', body: 'Test', plan: 'prime', size: 50000, winners: 2, endsAt: inHours(24) }, o)); return r.id; }
+async function start(o = {}) { const r = await G.create(ADMIN, Object.assign({ title: 'QA Giveaway', body: 'Test', plan: 'classic', size: 50000, winners: 2, endsAt: inHours(24) }, o)); return r.id; }
 const enter = (id, key) => G.enterFor(id, P[key].discord_id);
 const endNow = (id) => dbm.q("UPDATE discord_giveaways SET ends_at = now() - interval '1 second' WHERE id=$1", [id]);
 const row = (id) => dbm.one('SELECT * FROM discord_giveaways WHERE id=$1', [id]);
@@ -126,16 +128,16 @@ test('hashIds: SHA-256 of the ids ascending, joined by commas, whatever order th
   assert.equal(G.hashIds([100, 3, 12]), want); assert.equal(G.hashIds(['12', '100', '3']), want);
 });
 test('prize: a free evaluation of $50K or less, for an evaluation plan and a size on sale', async () => {
-  const cat = { plans: [{ id: 'prime', short: 'Prime', kind: 'evaluation', sizes: [{ size: 25000 }, { size: 50000 }, { size: 100000 }] }, { id: 'old', kind: 'evaluation', active: false, sizes: [{ size: 50000 }] }, { id: 'instant', kind: 'funded', sizes: [{ size: 25000 }] }] };
-  assert.deepEqual(G.prizeOf(cat, 'prime', 50000), { plan: 'prime', size: 50000, planName: 'Prime', name: 'Free $50K Prime Evaluation' });
-  assert.throws(() => G.prizeOf(cat, 'prime', 100000), /\$50K or less/);
-  assert.throws(() => G.prizeOf(cat, 'prime', 40000), /no \$40K size/);
+  const cat = { plans: [{ id: 'classic', short: 'Classic', kind: 'evaluation', sizes: [{ size: 25000 }, { size: 50000 }, { size: 100000 }] }, { id: 'old', kind: 'evaluation', active: false, sizes: [{ size: 50000 }] }, { id: 'instant', kind: 'funded', sizes: [{ size: 25000 }] }] };
+  assert.deepEqual(G.prizeOf(cat, 'classic', 50000), { plan: 'classic', size: 50000, planName: 'Classic', name: 'Free $50K Classic Evaluation' });
+  assert.throws(() => G.prizeOf(cat, 'classic', 100000), /\$50K or less/);
+  assert.throws(() => G.prizeOf(cat, 'classic', 40000), /no \$40K size/);
   assert.throws(() => G.prizeOf(cat, 'instant', 25000), /evaluation plan/);
   assert.throws(() => G.prizeOf(cat, 'old', 50000), /evaluation plan/);
   assert.throws(() => G.prizeOf(cat, 'nope', 25000), /evaluation plan/);
 });
 test('messages: the post has the Enter button; Ended shows the entry count; public posts never carry a code', () => {
-  const g = { id: 42, title: 'Holiday Giveaway', body: 'Happy holidays', winners: 2, prize_size: 50000, ends_at: '2026-12-24T22:00:00Z', entry_count: 17, meta: { prize: 'Free $50K Prime Evaluation', planName: 'Prime' } };
+  const g = { id: 42, title: 'Holiday Giveaway', body: 'Happy holidays', winners: 2, prize_size: 50000, ends_at: '2026-12-24T22:00:00Z', entry_count: 17, meta: { prize: 'Free $50K Classic Evaluation', planName: 'Classic' } };
   const live = G.postMessage(g, 'live'); assert.equal(live.components[0].components[0].custom_id, 'give:enter:42'); assert.equal(live.components[0].components[0].label, 'Enter Giveaway');
   assert.match(live.embeds[0].description, /<t:\d+:F>/); assert.match(live.embeds[0].description, /No one from FundedSky will ever ask for your password/); assert.doesNotMatch(live.embeds[0].description, /GW-/);
   const end = G.postMessage(g, 'ended'); assert.match(end.embeds[0].title, /^Ended: /); assert.match(end.embeds[0].description, /\*\*17 entries\*\*/); assert.equal(end.components[0].components[0].disabled, true);
@@ -152,7 +154,7 @@ test('messages: the post has the Enter button; Ended shows the entry count; publ
   const offW = G.winnersMessage(g, [{ place: 1, user_id: 1 }], opted, false).json.embeds[0].description; const offL = G.postMessage(g, 'live', false).embeds[0].description;
   assert.doesNotMatch(offW, /Rewards/); assert.match(offW, /Type it at checkout/); assert.doesNotMatch(offL, /Rewards/); assert.match(offL, /type it at checkout/);
   const r = G.redrawMessage(g, { place: 2, user_id: 2 }, opted); assert.match(r.json.embeds[0].description, /Winner #2/); assert.deepEqual(r.mentions, []);
-  const dm = G.dmMessage(g, { place: 1, coupon_code: 'GW-ABCDEFGHJK', expires_at: '2027-01-23T00:00:00Z' }); assert.match(dm.embeds[0].description, /GW-ABCDEFGHJK/); assert.match(dm.embeds[0].description, /\$50K Prime evaluation/);
+  const dm = G.dmMessage(g, { place: 1, coupon_code: 'GW-ABCDEFGHJK', expires_at: '2027-01-23T00:00:00Z' }); assert.match(dm.embeds[0].description, /GW-ABCDEFGHJK/); assert.match(dm.embeds[0].description, /\$50K Classic evaluation/);
   assert.match(dm.embeds[0].description, /also in Rewards/); assert.doesNotMatch(G.dmMessage(g, { place: 1, coupon_code: 'GW-ABCDEFGHJK', expires_at: '2027-01-23T00:00:00Z' }, false).embeds[0].description, /Rewards/, 'Rewards switched off');
 });
 test('registry: the plugin loads with its Enter button, clock, tick, forget and five back-office actions', () => {
@@ -166,8 +168,8 @@ test('registry: the plugin loads with its Enter button, clock, tick, forget and 
 
 // ---------- create and the limits ----------
 test('create: admins only; checks title, winners, prize, times; posts at once with the Enter button', needDb, async () => {
-  for (const u of [SUPPORT, FINANCE, { id: P.ann.id, role: 'trader' }, null]) await rejects(G.create(u, { title: 'QA x', plan: 'prime', size: 50000, endsAt: inHours(2) }), 403, /Only admins/);
-  const base = { title: 'QA Limits', plan: 'prime', size: 50000, endsAt: inHours(2) };
+  for (const u of [SUPPORT, FINANCE, { id: P.ann.id, role: 'trader' }, null]) await rejects(G.create(u, { title: 'QA x', plan: 'classic', size: 50000, endsAt: inHours(2) }), 403, /Only admins/);
+  const base = { title: 'QA Limits', plan: 'classic', size: 50000, endsAt: inHours(2) };
   await rejects(G.create(ADMIN, Object.assign({}, base, { title: '' })), 400, /title/);
   for (const w of [0, 4, 1.5, 'two']) await rejects(G.create(ADMIN, Object.assign({}, base, { winners: w })), 400, /1, 2 or 3 winners/);
   await rejects(G.create(ADMIN, Object.assign({}, base, { size: 100000 })), 400, /\$50K or less/);
@@ -198,11 +200,11 @@ test('limits: at most 6 codes a month: running giveaways hold their winners, and
   await start({ winners: 3 }); await start({ winners: 3, title: 'QA Second' });
   // Codes already given this month count, wherever they came from (meta.mints, redraws included)
   await wipe(); const at = new Date().toISOString();
-  await dbm.one("INSERT INTO discord_giveaways(title,prize_plan,prize_size,winners,status,ends_at,meta) VALUES('QA Past','prime',50000,3,'drawn',now(),$1) RETURNING id", [JSON.stringify({ mints: [{ place: 1, at }, { place: 2, at }, { place: 1, at, redraw: true }] })]);
+  await dbm.one("INSERT INTO discord_giveaways(title,prize_plan,prize_size,winners,status,ends_at,meta) VALUES('QA Past','classic',50000,3,'drawn',now(),$1) RETURNING id", [JSON.stringify({ mints: [{ place: 1, at }, { place: 2, at }, { place: 1, at, redraw: true }] })]);
   assert.ok(await start({ winners: 3, title: 'QA Big' }), '3 given + 3 held = 6');
   await rejects(start({ winners: 1, title: 'QA One' }), 409, /room for 0 more giveaway codes \(3 given, 3 held/);
   await wipe();
-  await dbm.one("INSERT INTO discord_giveaways(title,prize_plan,prize_size,winners,status,ends_at,meta) VALUES('QA Past','prime',50000,3,'drawn',now(),$1) RETURNING id", [JSON.stringify({ mints: [1, 2, 3, 1].map((p) => ({ place: p, at })) })]);
+  await dbm.one("INSERT INTO discord_giveaways(title,prize_plan,prize_size,winners,status,ends_at,meta) VALUES('QA Past','classic',50000,3,'drawn',now(),$1) RETURNING id", [JSON.stringify({ mints: [1, 2, 3, 1].map((p) => ({ place: p, at })) })]);
   await rejects(start({ winners: 3 }), 409, /room for 2 more giveaway codes \(4 given, 0 held/);
   const id = await start({ winners: 2 }); assert.ok(id, '4 + 2 = 6: allowed');
   await G.cancel(ADMIN, { id, reason: 'test' });
@@ -271,7 +273,7 @@ test('draw at ends_at: fair pick from eligible entries, codes minted in the same
   const cs = await codesOf(id); assert.equal(cs.length, 2);
   for (const [i, c] of cs.entries()) {
     assert.equal(c.code, W[i].coupon_code); assert.equal(c.user_id, W[i].user_id); assert.equal(c.kind, 'free_eval'); assert.equal(c.source, 'giveaway'); assert.equal(c.used, false); assert.equal(c.size, 50000); assert.equal(c.order_id, null);
-    assert.match(c.code, /^GW-[A-HJ-NP-Z2-9]{10}$/); assert.equal(c.meta.plan, 'prime'); assert.equal(c.meta.place, i + 1);
+    assert.match(c.code, /^GW-[A-HJ-NP-Z2-9]{10}$/); assert.equal(c.meta.plan, 'classic'); assert.equal(c.meta.place, i + 1);
     const days = (new Date(c.expires_at) - new Date(c.created_at)) / 86400000; assert.ok(Math.abs(days - 30) < 0.01, 'expires in 30 days: ' + days);
   }
   assert.ok(await dbm.one('SELECT 1 FROM auto_sent WHERE key=$1', ['dc:gw:draw:' + id]));
@@ -280,7 +282,7 @@ test('draw at ends_at: fair pick from eligible entries, codes minted in the same
   assert.ok(x && x.co && !x.used && x.kind === 'free_eval' && x.size === 50000, 'listed as a checkout code');
   assert.ok(await dbm.one("SELECT 1 FROM notifications WHERE user_id=$1 AND title='You Won a Giveaway' AND body LIKE $2", [W[0].user_id, `%${W[0].coupon_code}%`]));
   // Not anyone else's: priced only for its owner
-  await assert.rejects(require('../../server/core').priceCart([{ plan: 'prime', size: 50000, qty: 1 }], { userId: P.eve.id, coupon: W[0].coupon_code }), /not valid/);
+  await assert.rejects(require('../../server/core').priceCart([{ plan: 'classic', size: 50000, qty: 1 }], { userId: P.eve.id, coupon: W[0].coupon_code }), /not valid/);
   await dbm.q("UPDATE users SET status='active' WHERE id=$1", [P.dan.id]); await dbm.q("UPDATE orders SET status='paid', refunded_at=NULL WHERE user_id=$1", [P.fay.id]);
 });
 test('draw: idempotent: twice, at once from the clock and an admin, and again from tick, gives one set of codes', needDb, async () => {
@@ -335,7 +337,7 @@ test('draw: no entries ends it with no codes and no winners post', needDb, async
 test('draw: the monthly cap is checked again at the draw: over it, the giveaway waits and admins are told once', needDb, async () => {
   const id = await start({ winners: 2 }); for (const k of ['ann', 'bob']) await enter(id, k); await endNow(id);
   const at = new Date().toISOString();
-  await dbm.one("INSERT INTO discord_giveaways(title,prize_plan,prize_size,winners,status,ends_at,meta) VALUES('QA Past','prime',50000,3,'drawn',now(),$1) RETURNING id", [JSON.stringify({ mints: [1, 2, 3, 1, 2].map((p) => ({ place: p, at })) })]);
+  await dbm.one("INSERT INTO discord_giveaways(title,prize_plan,prize_size,winners,status,ends_at,meta) VALUES('QA Past','classic',50000,3,'drawn',now(),$1) RETURNING id", [JSON.stringify({ mints: [1, 2, 3, 1, 2].map((p) => ({ place: p, at })) })]);
   await GW.clock(C); await GW.clock(C);
   assert.equal((await row(id)).status, 'live'); assert.equal((await codesOf(id)).length, 0);
   assert.equal((await dbm.one("SELECT count(*)::int n FROM audit WHERE action='discord.giveaway.held' AND target=$1", ['giveaway:' + id])).n, 1);
@@ -343,7 +345,7 @@ test('draw: the monthly cap is checked again at the draw: over it, the giveaway 
   await rejects(G.drawNow(ADMIN, { id }), 409, /would go over 6 giveaway codes/);
 });
 test('draw: a giveaway that never got posted is cancelled at its end, not drawn', needDb, async () => {
-  const s = await G.create(ADMIN, { title: 'QA Unposted', plan: 'essential', size: 25000, startsAt: inHours(1), endsAt: inHours(2) });
+  const s = await G.create(ADMIN, { title: 'QA Unposted', plan: 'sprint', size: 25000, startsAt: inHours(1), endsAt: inHours(2) });
   await rejects(G.drawNow(ADMIN, { id: s.id }), 400, /never posted/);
   await dbm.q("UPDATE discord_giveaways SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 second' WHERE id=$1", [s.id]); await GW.clock(C);
   const g = await row(s.id); assert.equal(g.status, 'cancelled'); assert.equal(g.meta.cancelReason, 'The post never went out'); assert.equal((await codesOf(s.id)).length, 0);
@@ -378,7 +380,7 @@ test('redraw: admins only, one place, by hand; the old unused code stops working
   const before = SD.calls.length;
   const r = await G.redraw(ADMIN, { id, place: 1, winner: first.tid, reason: 'Did not reply' }); assert.notEqual(r.winner, first.tid);
   const old = await dbm.one('SELECT * FROM coupons WHERE code=$1', [first.coupon_code]); assert.ok(new Date(old.expires_at) <= new Date(), 'old code expired'); assert.ok(old.meta.revoked);
-  await assert.rejects(require('../../server/core').priceCart([{ plan: 'prime', size: 50000, qty: 1 }], { userId: first.user_id, coupon: first.coupon_code }), /expired|not valid/);
+  await assert.rejects(require('../../server/core').priceCart([{ plan: 'classic', size: 50000, qty: 1 }], { userId: first.user_id, coupon: first.coupon_code }), /expired|not valid/);
   const now1 = await dbm.one('SELECT e.user_id, e.coupon_code FROM discord_giveaway_entries e WHERE giveaway_id=$1 AND place=1', [id]); assert.notEqual(now1.user_id, first.user_id);
   const nc = await dbm.one('SELECT * FROM coupons WHERE code=$1', [now1.coupon_code]); assert.equal(nc.user_id, now1.user_id); assert.equal(nc.kind, 'free_eval'); assert.equal(nc.used, false);
   const g = await row(id); assert.equal(g.meta.mints.length, 2, 'the redraw counts toward the monthly cap'); assert.equal(g.meta.replaced[0].user_id, first.user_id);
@@ -398,20 +400,20 @@ test('redraw: admins only, one place, by hand; the old unused code stops working
 // ---------- checkout: the code is locked to the prize plan (core.priceCart) ----------
 test('checkout: a giveaway code makes the prize plan and size free, refuses any other plan, and old free_eval codes are unchanged', needDb, async () => {
   const core = require('../../server/core'); const id = await start({ winners: 1 }); await enter(id, 'ann'); await G.drawNow(ADMIN, { id });
-  const [c] = await codesOf(id); assert.equal(c.meta.plan, 'prime');
+  const [c] = await codesOf(id); assert.equal(c.meta.plan, 'classic');
   const price = (plan, size, coupon, uid = P.ann.id) => core.priceCart([{ plan, size, qty: 1 }], { userId: uid, coupon });
-  const ok = await price('prime', 50000, c.code); assert.equal(ok.total, 0, 'the prize itself is free'); assert.equal(ok.applied.coupon, c.code);
-  await assert.rejects(price('essential', 50000, c.code), /This code is for the Free \$50K Prime Evaluation\./);
-  await assert.rejects(price('prime', 25000, c.code), /This code is for the Free \$50K Prime Evaluation\./);
-  // Both plans in the cart: the Prime line is the free one
-  const two = await core.priceCart([{ plan: 'essential', size: 50000, qty: 1 }, { plan: 'prime', size: 50000, qty: 1 }], { userId: P.ann.id, coupon: c.code });
-  const solo = await core.priceCart([{ plan: 'essential', size: 50000, qty: 1 }], { userId: P.ann.id }); assert.equal(two.total, solo.total, 'only the Essential line is paid');
+  const ok = await price('classic', 50000, c.code); assert.equal(ok.total, 0, 'the prize itself is free'); assert.equal(ok.applied.coupon, c.code);
+  await assert.rejects(price('sprint', 50000, c.code), /This code is for the Free \$50K Classic Evaluation\./);
+  await assert.rejects(price('classic', 25000, c.code), /This code is for the Free \$50K Classic Evaluation\./);
+  // Both plans in the cart: the Classic line is the free one
+  const two = await core.priceCart([{ plan: 'sprint', size: 50000, qty: 1 }, { plan: 'classic', size: 50000, qty: 1 }], { userId: P.ann.id, coupon: c.code });
+  const solo = await core.priceCart([{ plan: 'sprint', size: 50000, qty: 1 }], { userId: P.ann.id }); assert.equal(two.total, solo.total, 'only the Sprint line is paid');
   // A free_eval code without a plan (rewards store, competitions, staff) still works on any evaluation plan of its size
   const old = 'QAGW-OLD-' + crypto.randomBytes(3).toString('hex').toUpperCase();
   await dbm.q("INSERT INTO coupons(code,user_id,pct,label,kind,source,meta,size) VALUES($1,$2,0,'Reward: Free $50K','free_eval','reward','{\"size\":50000}',50000)", [old, P.bob.id]);
   try {
-    for (const plan of ['essential', 'prime']) assert.equal((await price(plan, 50000, old, P.bob.id)).total, 0, plan);
-    await assert.rejects(price('prime', 25000, old, P.bob.id), /This reward is for a \$50K evaluation/);
+    for (const plan of ['sprint', 'classic']) assert.equal((await price(plan, 50000, old, P.bob.id)).total, 0, plan);
+    await assert.rejects(price('classic', 25000, old, P.bob.id), /This reward is for a \$50K evaluation/);
   } finally { await dbm.q('DELETE FROM coupons WHERE code=$1', [old]); }
 });
 
@@ -452,17 +454,17 @@ test('payments: a code withdrawn between pricing and payment gives no free accou
   const n0 = await accounts();
   // 1. withdrawn just after the cart was priced: the order can't take the code (holdCoupon)
   const keepPrice = core.priceCart; core.priceCart = async (...a) => { const r = await keepPrice(...a); await revoke(); return r; };
-  try { await assert.rejects(pay.createOrder(user, { items: [{ plan: 'prime', size: 50000, qty: 1 }], coupon: c.code }), /That code was withdrawn\./); } finally { core.priceCart = keepPrice; }
+  try { await assert.rejects(pay.createOrder(user, { items: [{ plan: 'classic', size: 50000, qty: 1 }], coupon: c.code }), /That code was withdrawn\./); } finally { core.priceCart = keepPrice; }
   assert.equal(await accounts(), n0, 'no account'); assert.equal((await dbm.one('SELECT used FROM coupons WHERE code=$1', [c.code])).used, false);
   assert.equal((await dbm.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND status='pending' AND meta->>'coupon'=$2", [P.ann.id, c.code])).n, 0, 'the order that could not take the code was cancelled');
   // 2. withdrawn after the free order held the code, just before it is settled: refused, the order cancelled
   await unrevoke(); const keepTx = dbm.tx; dbm.tx = async (fn) => { dbm.tx = keepTx; await revoke(); return keepTx(fn); };
-  try { await assert.rejects(pay.createOrder(user, { items: [{ plan: 'prime', size: 50000, qty: 1 }], coupon: c.code }), /was withdrawn/); } finally { dbm.tx = keepTx; }
+  try { await assert.rejects(pay.createOrder(user, { items: [{ plan: 'classic', size: 50000, qty: 1 }], coupon: c.code }), /was withdrawn/); } finally { dbm.tx = keepTx; }
   assert.equal(await accounts(), n0, 'no account'); assert.equal((await dbm.one('SELECT used FROM coupons WHERE code=$1', [c.code])).used, false);
   assert.equal((await dbm.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND status='paid' AND meta->>'coupon'=$2", [P.ann.id, c.code])).n, 0);
   // 3. a paid order (prize plus another account) whose code is withdrawn before the payment lands: held for review, nothing opened
   await unrevoke();
-  const o = await pay.createOrder(user, { items: [{ plan: 'prime', size: 50000, qty: 1 }, { plan: 'essential', size: 25000, qty: 1 }], coupon: c.code }); assert.ok(o.total > 0);
+  const o = await pay.createOrder(user, { items: [{ plan: 'classic', size: 50000, qty: 1 }, { plan: 'sprint', size: 25000, qty: 1 }], coupon: c.code }); assert.ok(o.total > 0);
   await revoke(); const row = await dbm.one('SELECT * FROM orders WHERE code=$1', [o.code]);
   const keepAlert = I.alert; I.alert = async () => {};
   try { assert.equal(await pay.markPaid(row, 'stripe', 'pi_qa_' + TAG, 'card', null, { amount: Math.round(o.total * 100), currency: 'usd' }), 'review'); } finally { I.alert = keepAlert; }
@@ -472,7 +474,7 @@ test('payments: a code withdrawn between pricing and payment gives no free accou
 });
 test('dashboard: a withdrawn code is not listed even before it expires; giveaway codes carry their plan for the checkout picker', needDb, async () => {
   const id = await start({ winners: 1 }); await enter(id, 'ann'); await G.drawNow(ADMIN, { id }); const [c] = await codesOf(id);
-  const TR = require('../../server/trader'); const mine = (await TR.myCodes(P.ann.id)).find((x) => x.code === c.code); assert.equal(mine.plan, 'prime');
+  const TR = require('../../server/trader'); const mine = (await TR.myCodes(P.ann.id)).find((x) => x.code === c.code); assert.equal(mine.plan, 'classic');
   await dbm.q("UPDATE coupons SET meta = meta || '{\"revoked\":\"now\"}'::jsonb WHERE code=$1", [c.code]);
   assert.ok(!(await TR.myCodes(P.ann.id)).some((x) => x.code === c.code));
   const idx = require('fs').readFileSync(require('path').join(__dirname, '../../server/index.js'), 'utf8'); assert.match(idx, /checkout\/codes[^\n]*plan: c\.plan \|\| undefined/);
@@ -491,7 +493,7 @@ test('Rewards switched off: the bell and DM tell winners to type the code at che
 });
 test('create: a post another server already claimed (dup) is not treated as a failure', needDb, async () => {
   const keep = DC.D.claim; DC.D.claim = async (k) => (/^dc:gw:post:/.test(k) ? false : keep(k));
-  try { const r = await G.create(ADMIN, { title: 'QA Dup', plan: 'prime', size: 50000, winners: 1, endsAt: inHours(3) }); assert.equal(r.status, 'scheduled'); assert.equal((await row(r.id)).status, 'scheduled', 'not cancelled'); }
+  try { const r = await G.create(ADMIN, { title: 'QA Dup', plan: 'classic', size: 50000, winners: 1, endsAt: inHours(3) }); assert.equal(r.status, 'scheduled'); assert.equal((await row(r.id)).status, 'scheduled', 'not cancelled'); }
   finally { DC.D.claim = keep; }
 });
 
@@ -515,7 +517,7 @@ test('back-office route: support can list (no codes); only admins create, cancel
     for (const r of ['finance', 'risk']) assert.equal((await go(r, 'GET', '/list'))[0], 403);
     for (const a of ['create', 'cancel', 'draw', 'redraw']) for (const r of ['support', 'finance', 'risk']) assert.deepEqual(await go(r, 'POST', '/' + a, { id }), [403, { error: 'Your role cannot do this.' }], r + ' ' + a);
     assert.equal((await go('admin', 'GET', '/create'))[0], 405);
-    const [s3, c3] = await go('admin', 'POST', '/create', { title: 'QA Route', plan: 'essential', size: 25000, winners: 1, endsAt: inHours(5) }); assert.equal(s3, 200, JSON.stringify(c3));
+    const [s3, c3] = await go('admin', 'POST', '/create', { title: 'QA Route', plan: 'sprint', size: 25000, winners: 1, endsAt: inHours(5) }); assert.equal(s3, 200, JSON.stringify(c3));
     assert.deepEqual(await go('admin', 'POST', '/cancel', { id: c3.id, reason: 'test' }), [200, { ok: true, id: c3.id, post: 'edited' }]);
   } finally { srv.close(); }
 });

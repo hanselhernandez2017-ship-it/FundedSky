@@ -1,8 +1,8 @@
 // Discord bot plugin (dc_recog): recognition posts and the stats counters (see server/discord.js, section 6; owner decisions in
 // docs/plans/discord-phase3.md, items 1 to 5).
-//   1. Weekly leaderboard (channel payouts): Mondays from 9:00 AM ET, the top 10 by profit % for Mon to Fri of the previous week.
+//   1. Weekly leaderboard (channel payouts): Mondays from 09:00 UTC, the top 10 by profit % for Monday to Sunday (UTC days; perps trade at the weekend) of the previous week.
 //      One line per trader, % only: never a dollar amount.
-//   2. Trader of the Month (channel payouts): the 1st from 10:00 AM ET, the highest profit % for the previous month among traders
+//   2. Trader of the Month (channel payouts): the 1st (UTC) from 10:00 UTC, the highest profit % for the previous month among traders
 //      with at least one paid payout or a funded account. Gold embed (a trophy post).
 //   3. Milestones (channel payouts, the 15-minute tick): first payout, first evaluation passed, $10K and $50K lifetime payouts, and
 //      one year since the first paid order. Once per trader per milestone, and only for events after this plugin first ran
@@ -10,7 +10,7 @@
 //   4. Stats counters (voice channels stats_paid and stats_members, the 15-minute tick): "💸 Paid Out: $X" (the real total paid) and
 //      "👥 Members: N" (the Discord server's member count). Read first and renamed only when the name differs, at most once a day
 //      per channel; a failed rename is tried again on the next tick (15 minutes, under Discord's 2 renames per 10 minutes).
-//   5. Monthly recap (channel recap): the 1st from 9:00 AM ET, the previous month's payouts paid (count and $), accounts funded and
+//   5. Monthly recap (channel recap): the 1st (UTC) from 09:00 UTC, the previous UTC month's payouts paid (count and $), accounts funded and
 //      evaluations passed. Zero lines are left out; nothing is posted when all are zero.
 // Who is named: real traders only (REAL_USER: no mock or test traders; role trader, so staff never are), status active, still in
 // the server, linked with Share My Wins on. Everyone else is left out of the leaderboard, Trader of the Month and milestones (not shown as "a trader").
@@ -31,7 +31,7 @@ function prevMonth(day) {
   const ym = `${py}-${String(pm).padStart(2, '0')}`; const first = ym + '-01'; const last = plusDays(`${y}-${String(m).padStart(2, '0')}-01`, -1);
   return { ym, first, last, next: `${y}-${String(m).padStart(2, '0')}-01` };
 }
-// The moment an ET wall clock (day 'YYYY-MM-DD', hm 'HH:MM') happens (the same as dc_content)
+// The moment an ET wall clock (day 'YYYY-MM-DD', hm 'HH:MM') happens (kept for tests and callers; the schedules here are UTC)
 function etInstant(day, hm) {
   const [y, mo, d] = day.split('-').map(Number); const want = Date.UTC(y, mo - 1, d, Number(hm.slice(0, 2)), Number(hm.slice(3)));
   let g = want;
@@ -39,6 +39,8 @@ function etInstant(day, hm) {
   return new Date(g);
 }
 const posted = (r) => r === 'posted';
+// The UTC clock of a minute (the core gives plugins the Eastern clock; FundedSky Trade's days are UTC days)
+const U = (at) => DC().utcParts(at.now);
 const pctOf = (pnl, base) => Math.round((Number(pnl) / Number(base)) * 10000) / 100;
 const signedPct = (p) => (p >= 0 ? '+' : '−') + Math.abs(p).toFixed(2) + '%';
 
@@ -68,22 +70,22 @@ const TOM_GATE = "(EXISTS (SELECT 1 FROM payouts p WHERE p.user_id=u.id AND p.st
 // The posts (pure: tests call them). Returns { json, mentions }.
 function leaderboardMessage(rows, from, to) {
   const lines = rows.map((r, i) => `**${i + 1}.** <@${r.discordId}> · ${signedPct(r.pct)}`);
-  return { mentions: rows.map((r) => r.discordId), json: { embeds: [DC().embed({ title: 'Weekly Leaderboard', description: `Top traders by profit % for ${shortDay(from)} to ${shortDay(to)}.\n\n${lines.join('\n')}`, footer: { text: 'Profit % across each trader\'s accounts for the week. Only traders with Share My Wins on are listed.' } })] } };
+  return { mentions: rows.map((r) => r.discordId), json: { embeds: [DC().embed({ title: 'Weekly Leaderboard', description: `Top traders by profit % for ${shortDay(from)} to ${shortDay(to)}.\n\n${lines.join('\n')}`, footer: { text: 'Profit % across each trader\'s accounts for the UTC week (Monday to Sunday). Only traders with Share My Wins on are listed.' } })] } };
 }
 function tomMessage(r, ym) {
   return { mentions: [r.discordId], json: { embeds: [DC().embed({ title: '🏆 Trader of the Month', color: GOLD, description: `<@${r.discordId}> is FundedSky's Trader of the Month for **${monthName(ym)}**, with ${signedPct(r.pct)} profit across their accounts. Congrats!` })] } };
 }
 
 async function leaderboardPost(c, at) {
-  const D = DC(); const ch = D.chan(c, 'payouts'); if (!ch || at.dow !== 1 || at.hm < '09:00' || at.hm >= '12:00') return 0;
-  const key = 'dc:recog:lb:' + at.day; if (await D.D.taken(key)) return 0;
-  const from = plusDays(at.day, -7); const to = plusDays(at.day, -3); const rows = await ranking(from, to, 10); if (!rows.length) return 0;
+  const D = DC(); const ch = D.chan(c, 'payouts'); const u = U(at); if (!ch || u.dow !== 1 || u.hm < '09:00' || u.hm >= '12:00') return 0;
+  const key = 'dc:recog:lb:' + u.day; if (await D.D.taken(key)) return 0;
+  const from = plusDays(u.day, -7); const to = plusDays(u.day, -1); const rows = await ranking(from, to, 10); if (!rows.length) return 0;
   const m = leaderboardMessage(rows, from, to);
   return posted(await D.postOnce(key, 'Weekly leaderboard post', () => D.send(ch, m.json, null, m.mentions))) ? 1 : 0;
 }
 async function tomPost(c, at) {
-  const D = DC(); const ch = D.chan(c, 'payouts'); if (!ch || !at.day.endsWith('-01') || at.hm < '10:00' || at.hm >= '13:00') return 0;
-  const pm = prevMonth(at.day); const key = 'dc:recog:tom:' + pm.ym; if (await D.D.taken(key)) return 0;
+  const D = DC(); const ch = D.chan(c, 'payouts'); const u = U(at); if (!ch || !u.day.endsWith('-01') || u.hm < '10:00' || u.hm >= '13:00') return 0;
+  const pm = prevMonth(u.day); const key = 'dc:recog:tom:' + pm.ym; if (await D.D.taken(key)) return 0;
   const [r] = await ranking(pm.first, pm.last, 1, TOM_GATE); if (!r) return 0;
   const m = tomMessage(r, pm.ym);
   return posted(await D.postOnce(key, 'Trader of the Month post', () => D.send(ch, m.json, null, m.mentions))) ? 1 : 0;
@@ -104,9 +106,9 @@ function recapLines(t, money) {
   return [t.payouts > 0 && `**Payouts Paid:** ${plural(t.payouts, 'payout')}, ${money(t.paid)} in total`, t.funded > 0 && `**Accounts Funded:** ${t.funded.toLocaleString('en-US')}`, t.passed > 0 && `**Evaluations Passed:** ${t.passed.toLocaleString('en-US')}`].filter(Boolean);
 }
 async function recapPost(c, at) {
-  const D = DC(); const ch = D.chan(c, 'recap'); if (!ch || !at.day.endsWith('-01') || at.hm < '09:00' || at.hm >= '12:00') return 0;
-  const pm = prevMonth(at.day); const key = 'dc:recog:month:' + pm.ym; if (await D.D.taken(key)) return 0;
-  const lines = recapLines(await monthTotals(etInstant(pm.first, '00:00').toISOString(), etInstant(pm.next, '00:00').toISOString()), require('./util').money);
+  const D = DC(); const ch = D.chan(c, 'recap'); const u = U(at); if (!ch || !u.day.endsWith('-01') || u.hm < '09:00' || u.hm >= '12:00') return 0;
+  const pm = prevMonth(u.day); const key = 'dc:recog:month:' + pm.ym; if (await D.D.taken(key)) return 0;
+  const lines = recapLines(await monthTotals(new Date(pm.first + 'T00:00:00Z').toISOString(), new Date(pm.next + 'T00:00:00Z').toISOString()), require('./util').money);
   if (!lines.length) return 0;
   return posted(await D.postOnce(key, 'Monthly recap post', () => D.send(ch, { embeds: [D.embed({ title: 'Monthly Recap', description: `${monthName(pm.ym)} at FundedSky.\n\n` + lines.join('\n') })] }))) ? 1 : 0;
 }
@@ -163,7 +165,7 @@ async function statPosts(c, at) {
   const D = DC(); let n = 0;
   for (const [k, x] of Object.entries(COUNTERS)) {
     const ch = D.chan(c, 'stats_' + k); if (!ch) continue;
-    const res = await D.postOnce(`dc:recog:stat:${k}:${at.day}`, x.what, async () => {
+    const res = await D.postOnce(`dc:recog:stat:${k}:${U(at).day}`, x.what, async () => {
       const name = await x.name(c); const cur = await D.call('GET', `/channels/${ch}`, { token: c.botToken });
       if (!cur || !VOICE.includes(cur.type)) { console.error(`[discord] ${x.what}: ch_stats_${k} is not a voice channel`); return; }
       if (cur.name === name) return;

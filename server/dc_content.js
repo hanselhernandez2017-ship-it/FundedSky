@@ -1,17 +1,21 @@
 // Discord bot plugin (dc_content): timed posts run by the 1-minute clock (see server/discord.js, section 6).
-//   1. Economic calendar (channel calendar): weekdays from 7:30 AM ET, today's events from the staff-entered content.news list, High
-//      impact first. 15 minutes before CPI, FOMC, NFP or any High impact event a warning. A stale or empty week posts nothing and
-//      sends one nudge a day to the mod log.
-//   2. Market bells (channel market): open 9:30 AM ET and close 4:00 PM ET on trading days, the early-close time on short days
-//      (calendar.js), none on closed days. Holiday and short-day notice at 5:00 PM ET on the business day before.
-//   3. Weekly recap (channel recap): Fridays from 5:15 PM ET: payouts paid, traders funded, evaluations passed this ET week. Real
-//      traders only, zero lines left out, nothing posted when all are zero.
+// FundedSky Trade perpetuals run 24/7, so every schedule is UTC and runs on weekends too; there are no market holidays or closes.
+//   1. Macro calendar (channel calendar, optional): every day from 07:30 UTC, today's events from the staff-entered content.news list,
+//      High impact first. 15 minutes before CPI, FOMC, NFP or any High impact event a warning. A stale or empty week posts nothing and
+//      sends one nudge a day to the mod log. Event times are the staff-entered times (US Eastern wall clock) and show as Discord
+//      timestamps in each member's own time zone.
+//   2. Day roll notice (channel market): 15 minutes before 00:00 UTC, when the trading day ends: the daily loss lines reset to each
+//      account's day start equity. No market bells: the markets never close.
+//   3. Weekly recap (channel recap): Mondays from 00:30 UTC: payouts paid, traders funded, evaluations passed in the UTC week that
+//      just ended (Monday 00:00 to Monday 00:00 UTC). Real traders only, zero lines left out, nothing posted when all are zero.
 //   4. New blog posts (channel blog_tips): once per post, never one published before the bot was set up (discord.since).
-//   5. Daily tip (channel blog_tips): weekdays from 8:00 AM ET, the next published education lesson in turn (nothing is written).
+//   5. Daily tip (channel blog_tips): every day from 08:00 UTC, the next published education lesson in turn (nothing is written).
 // Every post is claimed with postOnce. The clock tests a time window, not one minute, so a restart or a slow minute still posts.
 // An unset channel is skipped quietly. Embeds are #7CC4FF with Title Case titles.
 const db = require('./db');
 const DC = () => require('./discord');
+// The UTC clock of a minute (the core gives plugins the Eastern clock; FundedSky Trade runs on UTC)
+const U = (at) => DC().utcParts(at.now);
 const HM = (h, m) => String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
 const addMin = (hm, n) => { const t = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3)) + n; return HM(Math.floor(t / 60), t % 60); };
 const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -49,46 +53,32 @@ const eventLine = (e) => `${e.at ? DC().tstamp(e.at, 't') : 'All Day'} · **${e.
 
 async function calendarPosts(c, at) {
   const D = DC(); const ch = D.chan(c, 'calendar'); const mod = D.chan(c, 'mod_log'); let n = 0;
-  if (!at.weekday || !ch) return 0;
+  const u = U(at); if (!ch) return 0;
   const C = await require('./content').all(); const list = C.news; const wk = require('./content').newsWeek(list, at.now);
   const posted = (r) => r === 'posted';
-  if (wk.stale || wk.empty || !Array.isArray(list) || !list.length) {
-    if (mod && at.hm >= '07:30' && at.hm < '12:00' && posted(await D.postOnce('dc:cal:nudge:' + at.day, 'Calendar nudge', () => D.send(mod, { embeds: [D.embed({ title: 'Economic Calendar Needs An Update', description: wk.empty || !list || !list.length ? 'The news list is empty, so no economic calendar was posted today.' : `The news list is for the week of ${wk.week || 'a past week'}, so no economic calendar was posted today.`, fields: [{ name: 'Fix', value: 'Back Office › Content › News: enter this week\'s events.' }] })] })))) n++;
+  // content.newsWeek counts a weekend as the next week already (it calls last week's list stale from Friday 5 PM ET); perps trade at the weekend, so a weekend never nudges for it
+  if ((wk.stale && u.weekday) || wk.empty || !Array.isArray(list) || !list.length) {
+    if (mod && u.hm >= '07:30' && u.hm < '12:00' && posted(await D.postOnce('dc:cal:nudge:' + u.day, 'Calendar nudge', () => D.send(mod, { embeds: [D.embed({ title: 'Macro Calendar Needs An Update', description: wk.empty || !list || !list.length ? 'The news list is empty, so no macro calendar was posted today.' : `The news list is for the week of ${wk.week || 'a past week'}, so no macro calendar was posted today.`, fields: [{ name: 'Fix', value: 'Back Office › Content › News: enter this week\'s events.' }] })] })))) n++;
     return n;
   }
-  const evs = todays(list, at.day); if (!evs.length) return n;
-  if (at.hm >= '07:30' && at.hm < '12:00' && posted(await D.postOnce('dc:cal:' + at.day, 'Economic calendar post', () => D.send(ch, { embeds: [D.embed({ title: 'Economic Calendar', description: `Today's events, ${D.tstamp(etInstant(at.day, '12:00'), 'D')}. Times show in your own time zone.\n\n` + evs.slice(0, 25).map(eventLine).join('\n') })] })))) n++;
+  const evs = todays(list, u.day); if (!evs.length) return n;
+  if (u.hm >= '07:30' && u.hm < '12:00' && posted(await D.postOnce('dc:cal:' + u.day, 'Macro calendar post', () => D.send(ch, { embeds: [D.embed({ title: 'Macro Calendar', description: `Today's events, ${D.tstamp(etInstant(u.day, '12:00'), 'D')}. Times show in your own time zone.\n\n` + evs.slice(0, 25).map(eventLine).join('\n') })] })))) n++;
   // Warnings: from 15 minutes before an event until it starts, one post per start time
   const soon = {}; evs.filter((e) => e.at && flagged(e) && at.now >= new Date(e.at.getTime() - 15 * 60000) && at.now < e.at).forEach((e) => { (soon[e.time] = soon[e.time] || []).push(e); });
   for (const [t, es] of Object.entries(soon)) {
-    if (posted(await D.postOnce(`dc:cal:warn:${at.day}:${t}`, 'News warning post', () => D.send(ch, { embeds: [D.embed({ title: 'News Coming Up', description: 'Starts ' + D.tstamp(es[0].at, 'R') + '.\n' + es.map(eventLine).join('\n') + '\n\nExpect fast moves and wide spreads. Check your account\'s news rule before trading.' })] })))) n++;
+    if (posted(await D.postOnce(`dc:cal:warn:${u.day}:${t}`, 'News warning post', () => D.send(ch, { embeds: [D.embed({ title: 'News Coming Up', description: 'Starts ' + D.tstamp(es[0].at, 'R') + '.\n' + es.map(eventLine).join('\n') + '\n\nExpect fast moves and thin books across crypto perps and the other FundedSky Trade markets. Mind your leverage and your daily loss line.' })] })))) n++;
   }
   return n;
 }
 
-// Trading day facts for an ET date: { open: bool, close: 'HH:MM', note }
-function sessionOf(day, cal) {
-  const w = dowOf(day); const h = (cal || []).find((x) => x.d === day);
-  if (w === 0 || w === 6 || (h && h.t === 'closed')) return { open: false, close: '', note: h ? h.n : '' };
-  return { open: true, close: h && h.t === 'early' ? h.at : '16:00', early: !!(h && h.t === 'early'), note: h ? h.n : '' };
-}
-async function bellPosts(c, at) {
-  const D = DC(); const ch = D.chan(c, 'market'); if (!ch) return 0; const cal = require('./calendar').calendar(at.now); let n = 0;
-  const s = sessionOf(at.day, cal); const posted = (r) => r === 'posted';
-  if (s.open) {
-    if (at.hm >= '09:30' && at.hm < '10:00' && posted(await D.postOnce('dc:bell:open:' + at.day, 'Market open post', () => D.send(ch, { embeds: [D.embed({ title: 'Market Open', description: `The U.S. equity session opens at ${D.tstamp(etInstant(at.day, '09:30'), 't')}.${s.early ? ` Short day (${s.note}): trading ends early at ${D.tstamp(etInstant(at.day, s.close), 't')}.` : ''}` })] })))) n++;
-    if (at.hm >= s.close && at.hm < addMin(s.close, 30) && posted(await D.postOnce('dc:bell:close:' + at.day, 'Market close post', () => D.send(ch, { embeds: [D.embed({ title: s.early ? 'Early Close' : 'Market Close', description: `The ${s.early ? 'early ' : ''}closing bell rang at ${D.tstamp(etInstant(at.day, s.close), 't')}${s.early ? ` (${s.note})` : ''}. Make sure positions are flat for the daily close.` })] })))) n++;
-  }
-  // Notice at 5:00 PM ET on a business day for the next weekday, when that one is a holiday or a short day
-  if (s.open && at.hm >= '17:00' && at.hm < '21:00') {
-    let next = plusDays(at.day, 1); while ([0, 6].includes(dowOf(next))) next = plusDays(next, 1);
-    const h = cal.find((x) => x.d === next);
-    if (h && posted(await D.postOnce('dc:hol:' + next, 'Holiday notice post', () => D.send(ch, { embeds: [D.embed({ title: h.t === 'closed' ? 'Market Holiday Tomorrow' : 'Early Close Tomorrow', description: h.t === 'closed' ? `Markets are closed for **${h.n}** on ${D.tstamp(etInstant(next, '12:00'), 'D')}. Plan your positions accordingly.` : `**${h.n}**, ${D.tstamp(etInstant(next, '12:00'), 'D')}: trading ends early at ${D.tstamp(etInstant(next, h.at), 't')}. Be flat before it.` })] })))) n++;
-  }
-  return n;
+// The trading day ends at 00:00 UTC: from 15 minutes before it, one notice a day
+async function dayRollPosts(c, at) {
+  const D = DC(); const ch = D.chan(c, 'market'); const u = U(at); if (!ch || u.hm < '23:45') return 0;
+  const next = require('./calendar').nextDayStart(at.now);
+  return (await D.postOnce('dc:dayroll:' + u.day, 'Day roll post', () => D.send(ch, { embeds: [D.embed({ title: 'New Trading Day Soon', description: `The UTC trading day ends ${D.tstamp(next, 'R')} (00:00 UTC, ${D.tstamp(next, 't')} your time). Every account's day start equity and daily loss line reset then. Markets stay open: funding settles every hour on the hour.` })] }))) === 'posted' ? 1 : 0;
 }
 
-// The totals from a start moment to now: from the previous Friday 5:15 PM ET, so weekend activity is never lost. Real traders only
+// The totals between two moments (the UTC week for the recap). Real traders only
 // (REAL_USER filters mock and test users). Banned traders and accounts FundedSky closed stay in: that money was really paid or earned.
 // A zero is returned as 0 for the caller to drop.
 async function recapTotals(from, now) {
@@ -103,10 +93,10 @@ function recapLines(t, money) {
   return [t.payouts > 0 && `**Payouts Paid:** ${plural(t.payouts, 'payout')}, ${money(t.paid)} in total`, t.funded > 0 && `**Accounts Funded:** ${t.funded.toLocaleString('en-US')}`, t.passed > 0 && `**Evaluations Passed:** ${t.passed.toLocaleString('en-US')}`].filter(Boolean);
 }
 async function recapPost(c, at) {
-  const D = DC(); const ch = D.chan(c, 'recap'); if (!ch || at.dow !== 5 || at.hm < '17:15' || at.hm >= '23:59') return 0;
-  const prev = plusDays(at.day, -7); const from = etInstant(prev, '17:15'); const to = etInstant(at.day, '17:15'); const lines = recapLines(await recapTotals(from.toISOString(), to.toISOString()), require('./util').money);
+  const D = DC(); const ch = D.chan(c, 'recap'); const u = U(at); if (!ch || u.dow !== 1 || u.hm < '00:30') return 0;
+  const from = new Date(plusDays(u.day, -7) + 'T00:00:00Z'); const to = new Date(u.day + 'T00:00:00Z'); const lines = recapLines(await recapTotals(from.toISOString(), to.toISOString()), require('./util').money);
   if (!lines.length) return 0;
-  return (await D.postOnce('dc:recap:' + at.day, 'Weekly recap post', () => D.send(ch, { embeds: [D.embed({ title: 'Weekly Recap', description: `Since ${D.tstamp(from, 'f')} until ${D.tstamp(to, 't')}.\n\n` + lines.join('\n') })] }))) === 'posted' ? 1 : 0;
+  return (await D.postOnce('dc:recap:' + u.day, 'Weekly recap post', () => D.send(ch, { embeds: [D.embed({ title: 'Weekly Recap', description: `The UTC week from ${D.tstamp(from, 'f')} until ${D.tstamp(to, 'f')}.\n\n` + lines.join('\n') })] }))) === 'posted' ? 1 : 0;
 }
 
 // Posts published since the bot was set up and in the last 2 days, oldest first, a few per run. Posts already claimed (auto_sent)
@@ -135,18 +125,18 @@ async function lessonList() {
   for (const co of live) for (const l of co.lessons || []) { if (!l || l.draft || !l.t) continue; out.push({ title: l.t, line: oneLine(l.x, co.d), link: DC().appUrl('/#education' + (co === main && l.k ? '?lesson=' + encodeURIComponent(l.k) : '')) }); }
   return out;
 }
-// Which lesson on a weekday: the weekday count since a fixed Monday, so it steps by one each weekday, wraps, and never repeats a day
-const tipIndex = (day, n) => { const d = Math.round((new Date(day + 'T12:00:00Z') - new Date('1970-01-05T12:00:00Z')) / 864e5); const k = Math.floor(d / 7) * 5 + Math.min(((d % 7) + 7) % 7, 4); return n ? ((k % n) + n) % n : 0; };
+// Which lesson on a day: the day count since a fixed day, so it steps by one each day (weekends too), wraps, and never repeats a day
+const tipIndex = (day, n) => { const d = Math.round((new Date(day + 'T12:00:00Z') - new Date('1970-01-05T12:00:00Z')) / 864e5); return n ? ((d % n) + n) % n : 0; };
 async function tipPost(c, at) {
-  const D = DC(); const ch = D.chan(c, 'blog_tips'); if (!ch || !at.weekday || at.hm < '08:00' || at.hm >= '12:00') return 0;
+  const D = DC(); const ch = D.chan(c, 'blog_tips'); const u = U(at); if (!ch || u.hm < '08:00' || u.hm >= '12:00') return 0;
   const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; if (fl.education === false) return 0;
-  const L = await lessonList(); if (!L.length) return 0; const l = L[tipIndex(at.day, L.length)];
-  return (await D.postOnce('dc:tip:' + at.day, 'Daily tip post', () => D.send(ch, { embeds: [D.embed({ title: 'Daily Tip: ' + l.title, description: l.line || undefined, url: l.link })] }))) === 'posted' ? 1 : 0;
+  const L = await lessonList(); if (!L.length) return 0; const l = L[tipIndex(u.day, L.length)];
+  return (await D.postOnce('dc:tip:' + u.day, 'Daily tip post', () => D.send(ch, { embeds: [D.embed({ title: 'Daily Tip: ' + l.title, description: l.line || undefined, url: l.link })] }))) === 'posted' ? 1 : 0;
 }
 
 async function clock(c, at) {
   let n = 0;
-  for (const f of [calendarPosts, bellPosts, recapPost, blogPosts, tipPost]) { try { n += (await f(c, at)) || 0; } catch (e) { console.error('[discord] dc_content ' + f.name, e.message); } }
+  for (const f of [calendarPosts, dayRollPosts, recapPost, blogPosts, tipPost]) { try { n += (await f(c, at)) || 0; } catch (e) { console.error('[discord] dc_content ' + f.name, e.message); } }
   return n;
 }
-module.exports = { clock, _t: { etInstant, time24, dayOf, todays, sessionOf, recapTotals, recapLines, tipIndex, lessonList, oneLine, calendarPosts, bellPosts, recapPost, blogPosts, tipPost } };
+module.exports = { clock, _t: { etInstant, time24, dayOf, todays, recapTotals, recapLines, tipIndex, lessonList, oneLine, calendarPosts, dayRollPosts, recapPost, blogPosts, tipPost } };

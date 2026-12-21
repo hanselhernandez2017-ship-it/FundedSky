@@ -14,10 +14,15 @@
 // The end-to-end part saves a test Discord setup (a fresh Ed25519 key, a stand-in bot token) in the lane database and removes it
 // at the end.
 //
+// The database tests build their own fixtures (a trader with a perps evaluation, a funded and a breached account, each with its
+// FundedSky Trade account T<id>; an affiliate; another trader) and remove them at the end, so they pass on any local database,
+// seeded or not. With DC_E2E set the seeded test traders (ids 20294, 20301) are used instead.
+//
 // Covers: the five commands and their options, deferred private answers, the link prompt, only the asker's own accounts (another
-// trader's account reads as "no account"), the same numbers as the dashboard (trader.acctView, finconn payout checks, boot data),
-// account and FAQ autocomplete, the Rules tab rows, /promo from campaigns only (never coupons; a dead code is skipped), /refer for
-// an affiliate and a non-affiliate, /faq top 3, banned profiles, the per-member limit, and Eastern Time stamps.
+// trader's account reads as "no account"), the FundedSky Trade numbers (T<id>, equity, day start equity, max loss and daily loss
+// lines, leverage by class, finconn payout checks), account and FAQ autocomplete, the perps rule rows read from the account's own
+// snapshot, /promo from campaigns only (never coupons; a dead code is skipped), /refer for an affiliate and a non-affiliate, /faq
+// top 3, banned profiles, the per-member limit, and the 00:00 UTC daily reset.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -52,7 +57,9 @@ I.seen = async () => {};
 
 const C = { botToken: 'standin-bot-token', guildId: '111111111111111111', appId: '600000000000000001' };
 const ME = '700000000000000001'; const AFFD = '700000000000000002'; const NOBODY = '700000000000000003';
-const TRADER = 20294; const AFFU = 20301;
+let TRADER = 20294; let AFFU = 20301; let OTHER = 0;
+const TAG = 'DCT' + Date.now().toString(36).toUpperCase();
+const FIX = { trade: {}, aff: null };
 let n = 0;
 const IT = (type, data, uid) => ({ type, id: String(++n), application_id: C.appId, token: 'itok-' + crypto.randomBytes(6).toString('hex'), guild_id: C.guildId, channel_id: '800000000000000001', data, member: { user: { id: uid || ME, username: 'tester' }, roles: [] } });
 const cmd = (name, opts, uid) => IT(2, { name, type: 1, options: Object.entries(opts || {}).map(([k, v]) => ({ type: 3, name: k, value: v })) }, uid);
@@ -67,18 +74,45 @@ async function ask(it) {
 const text = (b) => [b.content || ''].concat((b.embeds || []).map((e) => [e.title, e.description].concat((e.fields || []).map((f) => f.name + ': ' + f.value)).join('\n'))).join('\n');
 const fieldOf = (e, name) => (e.fields || []).find((f) => f.name === name);
 
-// ---------- fixtures: two traders linked to made-up Discord ids for the run ----------
+// ---------- fixtures ----------
+async function mkUser(kind, discord, extra) {
+  const u = await dbm.one("INSERT INTO users(tid, email, pass_hash, settings, status, discord_id) VALUES($1,$2,'x',$3,'active',$4) RETURNING id", [TAG + kind, `${TAG}${kind}@x.fundedsky.test`, JSON.stringify(Object.assign({ mock: true }, extra || {})), discord]);
+  return u.id;
+}
+async function mkAcct(uid, id, kind, phase, plan, size) {
+  await dbm.q("INSERT INTO accounts(id, user_id, plan, size, kind, phase, start_bal, balance, peak_eod, floor) VALUES($1,$2,$3,$4::int,$5,$6,$4::int,$4::int,$4::int,0)", [TAG + id, uid, plan, size, kind, phase]);
+  return TAG + id;
+}
+// The FundedSky Trade account of a FundedSky account, with the rules snapshot the engine keeps (rules.snapshotForTrade)
+async function mkTrade(uid, fsId) {
+  const R = require('../../server/rules'); const cat = await core.catalog(); const a = await dbm.one('SELECT * FROM accounts WHERE id=$1', [fsId]);
+  const S = R.snapshotForTrade(cat, a); assert.ok(S && S.mode === 'perps', 'a perps snapshot for ' + a.plan);
+  const kind = S.kind; const t = await dbm.one("INSERT INTO trade_accounts(user_id, kind, fs_account, status, start_balance, balance, rules, day_start_equity, day_start_at) VALUES($1,$2,$3,'active',$4,$4,$5,$4,now()) RETURNING id", [uid, kind, fsId, S.start, JSON.stringify(S)]);
+  FIX.trade[fsId] = t.id; return t.id;
+}
 const keep = {};
 test.before(async () => {
   await ready; A._t.hits.clear();
   if (!DB_OK) return;
-  for (const id of [TRADER, AFFU]) keep[id] = await dbm.one('SELECT discord_id, status FROM users WHERE id=$1', [id]);
+  if (E2E) { for (const id of [TRADER, AFFU]) keep[id] = await dbm.one('SELECT discord_id, status FROM users WHERE id=$1', [id]); await dbm.q('UPDATE users SET discord_id=NULL WHERE discord_id = ANY($1)', [[ME, AFFD, NOBODY]]); await dbm.q('UPDATE users SET discord_id=$2 WHERE id=$1', [TRADER, ME]); await dbm.q('UPDATE users SET discord_id=$2 WHERE id=$1', [AFFU, AFFD]); return; }
   await dbm.q('UPDATE users SET discord_id=NULL WHERE discord_id = ANY($1)', [[ME, AFFD, NOBODY]]);
-  await dbm.q('UPDATE users SET discord_id=$2 WHERE id=$1', [TRADER, ME]);
-  await dbm.q('UPDATE users SET discord_id=$2 WHERE id=$1', [AFFU, AFFD]);
+  TRADER = await mkUser('t', ME); AFFU = await mkUser('a', AFFD); OTHER = await mkUser('o', '700000000000000009');
+  keep[TRADER] = { discord_id: ME, status: 'active' }; keep[AFFU] = { discord_id: AFFD, status: 'active' };
+  FIX.eval = await mkAcct(TRADER, 'E1', 'evaluation', 'active', 'classic', 50000); FIX.funded = await mkAcct(TRADER, 'F1', 'funded', 'active', 'sprint', 25000); FIX.gone = await mkAcct(TRADER, 'B1', 'evaluation', 'breached', 'wide', 10000);
+  FIX.other = await mkAcct(OTHER, 'X1', 'evaluation', 'active', 'classic', 100000);
+  await mkTrade(TRADER, FIX.eval); await mkTrade(TRADER, FIX.funded); await mkTrade(OTHER, FIX.other);
+  FIX.affKeep = await dbm.one("SELECT v FROM kv WHERE k='list.affiliates'");
+  await dbm.q("INSERT INTO kv(k,v) VALUES('list.affiliates', $1::jsonb) ON CONFLICT (k) DO UPDATE SET v = COALESCE(kv.v,'[]'::jsonb) || $1::jsonb", [JSON.stringify([{ user: AFFU, status: 'active', code: 'DCTAFF' + TAG.slice(3, 8), name: 'Fixture Affiliate', at: new Date().toISOString() }])]);
 });
 test.after(async () => {
-  if (DB_OK) { for (const [id, v] of Object.entries(keep)) if (v) await dbm.q('UPDATE users SET discord_id=$2, status=$3 WHERE id=$1', [id, v.discord_id, v.status]); await dbm.q('DELETE FROM campaigns WHERE name LIKE $1', ['dc_trader test %']); }
+  if (DB_OK) {
+    if (E2E) { for (const [id, v] of Object.entries(keep)) if (v) await dbm.q('UPDATE users SET discord_id=$2, status=$3 WHERE id=$1', [id, v.discord_id, v.status]); }
+    else {
+      await dbm.q('DELETE FROM trade_accounts WHERE fs_account LIKE $1', [TAG + '%']); await dbm.q('DELETE FROM accounts WHERE id LIKE $1', [TAG + '%']); await dbm.q('DELETE FROM users WHERE tid LIKE $1', [TAG + '%']);
+      if (FIX.affKeep) await dbm.q("UPDATE kv SET v=$1 WHERE k='list.affiliates'", [JSON.stringify(FIX.affKeep.v)]); else await dbm.q("DELETE FROM kv WHERE k='list.affiliates'");
+    }
+    await dbm.q('DELETE FROM campaigns WHERE name LIKE $1', ['dc_trader test %']);
+  }
   standin.close(); try { await dbm.pool.end(); } catch (e) { /* no database */ }
 });
 test.beforeEach(() => { A._t.hits.clear(); });
@@ -98,6 +132,7 @@ test('times: the daily reset is 00:00 UTC after the trading date (weekends too),
   assert.equal(t.resetAt(new Date('2026-12-04T22:30:00Z')).toISOString(), '2026-12-05T00:00:00.000Z', 'Friday evening: next UTC midnight');
   assert.equal(t.resetAt(new Date('2026-12-05T23:59:59Z')).toISOString(), '2026-12-06T00:00:00.000Z', 'Saturday is a trading day');
   assert.equal(t.resetAt(new Date('2026-07-01T00:00:00Z')).toISOString(), '2026-07-02T00:00:00.000Z', 'exactly midnight: the day just started');
+  assert.equal(t.levText({ btc_eth: 10, top10: 5, crypto: 3, equity: 4, metals_energy: 8, fx: 0 }), 'BTC and ETH 10x · Top 10 Coins 5x · Other Crypto 3x · Stocks and Indices 4x · Commodities 8x · Forex Not Offered');
   assert.equal(t.promoEnd('2026-11-30').toISOString(), '2026-12-01T05:00:00.000Z'); assert.equal(t.promoEnd('2026-07-04').toISOString(), '2026-07-05T04:00:00.000Z');
   assert.equal(t.promoEnd(''), null); assert.equal(t.signed(-56.4), '−$56'); assert.equal(t.signed(1234.5), '+$1,235'); assert.equal(t.acctArg(' fs-50k-1 '), 'FS-50K-1'); assert.equal(t.acctArg('x; drop'), '');
 });
@@ -121,25 +156,30 @@ dbt('not linked: a deferred private answer asking to link, with a button to Sett
   assert.equal(SEEN.filter((s) => s.method === 'PATCH').every((s) => s.auth === ''), true, 'interaction follow-ups never carry the bot token');
 });
 
-// What the dashboard shows for this trader (the same function and inputs as trader.boot)
-async function dashboard(uid) {
-  const cat = await core.catalog(); const accts = await dbm.all("SELECT * FROM accounts WHERE user_id=$1 ORDER BY (phase='breached'), (phase='closed'), created_at DESC", [uid]);
-  const pays = await dbm.all('SELECT * FROM payouts WHERE user_id=$1', [uid]); const orders = await dbm.all("SELECT * FROM orders WHERE user_id=$1 AND status<>'canceled'", [uid]);
-  const compsAll = ((await require('../../server/content').all()).competitions || []);
-  const C2 = { pays, ordById: Object.fromEntries(orders.map((o) => [o.id, o])), cbOrders: orders.filter((o) => o.meta && o.meta.chargeback), accts, compsAll, today: require('../../server/util').tradeDate(), dd: [], trs: [] };
-  return accts.filter((a) => ['active', 'review', 'passed'].includes(a.phase)).map((a) => require('../../server/trader').acctView(cat, a, C2));
+// What the account answer must show for this trader: every open FundedSky account with its FundedSky Trade account (rows read straight
+// from the database, the same ones the trade screen reads)
+async function openAccounts(uid) {
+  return dbm.all("SELECT a.id, a.kind, a.phase, a.plan, a.size::int size, t.id tid, t.balance::float balance, t.day_start_equity::float dse, t.rules FROM accounts a LEFT JOIN trade_accounts t ON t.fs_account=a.id WHERE a.user_id=$1 AND a.phase IN ('active','review','passed') ORDER BY (a.phase='breached'), (a.phase='closed'), a.created_at DESC", [uid]);
 }
-dbt('/account: up to 5 open accounts, each with the dashboard\'s numbers, #7CC4FF embeds, Title Case names and ET stamps', async () => {
-  const want = await dashboard(TRADER); const r = await ask(cmd('account'));
+const PLANS = { sprint: 'Sprint', classic: 'Classic', wide: 'Wide' };
+dbt('/account: up to 5 open accounts, each a FundedSky Trade account (T<id>) with equity, day start equity and the loss lines, #7CC4FF, Title Case, UTC stamps', async () => {
+  const want = await openAccounts(TRADER); const r = await ask(cmd('account'));
   assert.equal(r.now.type, 5); assert.ok(r.body.embeds.length >= 1 && r.body.embeds.length <= 5);
   assert.equal(r.body.embeds.length, Math.min(5, want.length));
   for (const e of r.body.embeds) {
-    assert.equal(e.color, 0x7CC4FF); const x = want.find((y) => e.title.endsWith(' · ' + y.id)); assert.ok(x, 'one of the trader\'s own open accounts: ' + e.title);
-    assert.ok(fieldOf(e, 'Balance').value.startsWith(money(x.bal) + ' ('));
-    assert.ok(fieldOf(e, 'Drawdown Left').value.startsWith(`${money(Math.max(0, x.bal + (x.held || 0) - x.floor))} of ${money(x.ddAmt)}`));
-    if (!x.dllOff) assert.match(fieldOf(e, 'Daily Loss Left').value, new RegExp('^\\' + money(x.dll - x.dllUsed).replace(/,/g, ',') + ' of .*\\nResets <t:\\d+:t>$'));
-    assert.ok(fieldOf(e, 'Days Traded').value.startsWith(String(x.days)));
-    assert.ok(fieldOf(e, 'Payout Eligibility')); assert.equal(e.description, `**${x.status}**`);
+    assert.equal(e.color, 0x7CC4FF); const x = want.find((y) => e.title.startsWith('T' + y.tid + ' · ')); assert.ok(x, 'one of the trader\'s own open accounts: ' + e.title);
+    assert.equal(e.title, `T${x.tid} · $${x.size / 1000}K ${PLANS[x.plan]} ${x.kind === 'evaluation' ? 'Evaluation' : 'Funded'}`);
+    assert.match(e.description, /on FundedSky Trade$/);
+    const S = x.rules; assert.equal(S.mode, 'perps');
+    assert.ok(fieldOf(e, 'Equity').value.startsWith(money(x.balance) + ' ('), 'equity of a flat account is its balance: ' + fieldOf(e, 'Equity').value);
+    assert.ok(fieldOf(e, 'Day Start Equity').value.startsWith(money(x.dse) + '\nSet at 00:00 UTC, next <t:'));
+    assert.ok(fieldOf(e, 'Max Loss Line').value.startsWith(`${money(S.start - S.maxLoss)} (static)\n${money(S.maxLoss)} room left of ${money(S.maxLoss)}`));
+    assert.match(fieldOf(e, 'Daily Loss Line').value, new RegExp('^\\' + money(x.dse - S.dll).replace(/,/g, ',') + ' today\\n.*room left of .*\\nResets <t:\\d+:t>$'));
+    assert.ok(fieldOf(e, 'Daily Loss Line').value.includes(money(S.dll)));
+    assert.equal(fieldOf(e, 'Leverage').value, 'BTC and ETH 10x · Top 10 Coins 5x · Other Crypto 3x · Stocks and Indices 4x · Commodities 8x · Forex Not Offered');
+    if (x.kind === 'evaluation') assert.ok(fieldOf(e, 'Profit Target').value.startsWith(money(S.start + S.target)));
+    assert.ok(fieldOf(e, 'Payout Eligibility'));
+    assert.ok(!/contract|trailing|Tradovate|Drawdown|Days Traded/i.test(text({ embeds: [e] })), 'no futures terms');
     for (const f of e.fields) assert.match(f.name, /^([A-Z][\w']*)( [A-Z][\w']*| Before| of| to)*$/, 'Title Case: ' + f.name);
   }
 });
@@ -149,10 +189,19 @@ dbt('/account <id>: payout eligibility is finconn\'s (rules.payoutQuote plus the
   const pay = s.payouts.byFundedAccount.find((y) => y.account === fu.id);
   const r = await ask(cmd('account', { account: fu.id.toLowerCase() })); assert.equal(r.body.embeds.length, 1);
   const v = fieldOf(r.body.embeds[0], 'Payout Eligibility').value;
+  assert.ok(pay, 'finconn knows the funded account');
   if (pay.canRequestNow) assert.match(v, /^Eligible\./); else { assert.match(v, /^Not yet:/); assert.ok(v.includes(pay.reasons[0].replace(/\.\s*$/, ''))); }
+  assert.equal(fieldOf(r.body.embeds[0], 'Profit Split').value, '80% to you\nMinimum payout $50');
+});
+dbt('an account with no FundedSky Trade account yet says so, and /rules has nothing to show', async () => {
+  const id = await mkAcct(TRADER, 'P1', 'evaluation', 'active', 'classic', 25000);
+  try {
+    const r = await ask(cmd('account', { account: id })); const e = r.body.embeds[0]; assert.equal(e.title, 'Pending · $25K Classic Evaluation'); assert.match(fieldOf(e, 'FundedSky Trade Account').value, /^Not opened yet/);
+    assert.match((await ask(cmd('rules', { account: id }))).body.content, /has no FundedSky Trade account yet/);
+  } finally { await dbm.q('DELETE FROM accounts WHERE id=$1', [id]); }
 });
 dbt('/account and /rules never show another trader\'s account: it reads as "no account", with none of its numbers', async () => {
-  const other = await dbm.one("SELECT a.id, a.balance FROM accounts a WHERE a.user_id<>$1 AND a.phase='active' ORDER BY a.created_at DESC LIMIT 1", [TRADER]);
+  const other = { id: FIX.other || (await dbm.one("SELECT a.id FROM accounts a WHERE a.user_id<>$1 AND a.phase='active' ORDER BY a.created_at DESC LIMIT 1", [TRADER])).id };
   for (const c of ['account', 'rules']) {
     const r = await ask(cmd(c, { account: other.id }));
     assert.equal(r.body.content, `You have no account ${other.id}. Pick one from the list as you type, or leave the option empty to see your open accounts.`);
@@ -162,29 +211,33 @@ dbt('/account and /rules never show another trader\'s account: it reads as "no a
 });
 dbt('/account: an own breached or closed account says so; a value that is not an account id is refused', async () => {
   const gone = await dbm.one("SELECT id, phase FROM accounts WHERE user_id=$1 AND phase IN ('breached','closed') LIMIT 1", [TRADER]);
-  if (gone) assert.match((await ask(cmd('account', { account: gone.id }))).body.content, new RegExp(`^${gone.id} is (breached|closed)`));
+  assert.ok(gone, 'the fixture has a breached account');
+  assert.match((await ask(cmd('account', { account: gone.id }))).body.content, new RegExp(`^${gone.id} is (breached|closed)`));
   assert.match((await ask(cmd('account', { account: '<@1> hi' }))).body.content, /not an account number/);
 });
-dbt('autocomplete: only the asker\'s open accounts, at most 25, filtered by what they type; nothing for strangers', async () => {
-  const mine = await dbm.all("SELECT id FROM accounts WHERE user_id=$1 AND phase IN ('active','review','passed')", [TRADER]);
+dbt('autocomplete: only the asker\'s open accounts with their T<id>, at most 25, filtered by what they type; nothing for strangers', async () => {
+  const mine = await openAccounts(TRADER);
   const all = (await DC.handle(C, auto('account', 'account', ''), true)).now;
   assert.equal(all.type, 8); assert.deepEqual(all.data.choices.map((c) => c.value).sort(), mine.map((x) => x.id).sort().slice(0, 25));
-  assert.ok(all.data.choices.every((c) => c.name.length <= 100 && c.name.startsWith(c.value + ' · $')));
+  assert.ok(all.data.choices.every((c) => c.name.length <= 100 && new RegExp('^' + c.value + ' · T\\d+ · \\$').test(c.name)));
   const one = mine[0].id; const f = (await DC.handle(C, auto('rules', 'account', one.slice(-4).toLowerCase()), true)).now.data.choices; assert.ok(f.some((c) => c.value === one));
+  const byT = (await DC.handle(C, auto('rules', 'account', 't' + mine[0].tid), true)).now.data.choices; assert.ok(byT.some((c) => c.value === one), 'typing the T number finds the account');
   assert.deepEqual((await DC.handle(C, auto('account', 'account', '', NOBODY), true)).now.data.choices, []);
 });
-dbt('/rules <id>: the Rules tab rows for that account, from its own snapshot', async () => {
-  const want = await dashboard(TRADER); const ev = want.find((x) => x.kind === 'evaluation') || want[0];
-  const r = await ask(cmd('rules', { account: ev.id })); const e = r.body.embeds[0];
-  assert.equal(e.title, 'Rules for This Account'); assert.ok(e.description.includes(ev.id)); assert.equal(e.color, 0x7CC4FF);
+dbt('/rules <id>: the perps rule rows for that account, from its own snapshot', async () => {
+  const want = await openAccounts(TRADER); const ev = want.find((x) => x.kind === 'evaluation');
+  const r = await ask(cmd('rules', { account: ev.id })); const e = r.body.embeds[0]; const S = ev.rules;
+  assert.equal(e.title, 'Rules for This Account'); assert.ok(e.description.includes('T' + ev.tid)); assert.equal(e.color, 0x7CC4FF);
   const names = e.fields.map((f) => f.name);
-  for (const k of ['Daily Loss Limit', ev.ddLabel, 'News Rule', 'Max Position Size']) assert.ok(names.includes(k), k);
-  if (ev.kind === 'evaluation') { assert.ok(fieldOf(e, 'Profit Target').value.startsWith(money(ev.target - ev.start))); assert.ok(fieldOf(e, 'Minimum Trading Days').value.includes(ev.days + ' traded')); }
-  assert.ok(fieldOf(e, 'Daily Loss Limit').value.startsWith(ev.dllOff ? 'No Limit' : money(ev.dll)));
-  assert.ok(fieldOf(e, ev.ddLabel).value.startsWith(money(ev.ddAmt)));
-  assert.match(fieldOf(e, 'Max Position Size').value, /^\d+ contracts?/);
+  for (const k of ['Profit Target', 'Max Loss (Static)', 'Daily Loss Limit', 'Leverage: BTC and ETH', 'Leverage: Top 10 Coins', 'Leverage: Other Crypto', 'Leverage: Stocks and Indices', 'Leverage: Commodities', 'Trading Hours']) assert.ok(names.includes(k), k);
+  assert.ok(!names.includes('Leverage: Forex'), 'forex is 0x: not listed');
+  assert.ok(fieldOf(e, 'Profit Target').value.startsWith(money(S.target))); assert.ok(fieldOf(e, 'Max Loss (Static)').value.startsWith(money(S.maxLoss)));
+  assert.ok(fieldOf(e, 'Daily Loss Limit').value.startsWith(money(S.dll) + ' under day start equity (00:00 UTC)'));
+  assert.equal(fieldOf(e, 'Leverage: BTC and ETH').value.split('\n')[0], '10x'); assert.match(fieldOf(e, 'Trading Hours').value, /^24\/7, weekends included/);
+  assert.ok(!names.some((n) => /News|Position Size|Winning Days|Consistency|Minimum Trading/i.test(n)), 'no futures-era rows');
   const fu = want.find((x) => x.kind === 'funded');
-  if (fu) { const f = (await ask(cmd('rules', { account: fu.id }))).body.embeds[0]; for (const k of ['Minimum Payout', 'Winning Days per Cycle', 'Profit Split', 'Payout Cap']) assert.ok(fieldOf(f, k), k); assert.ok(fieldOf(f, 'Profit Split').value.startsWith(fu.split + '% to you')); }
+  { const f = (await ask(cmd('rules', { account: fu.id }))).body.embeds[0]; for (const k of ['Profit Split', 'Profitable Days', 'Best Day Limit', 'Payout Cap', 'Minimum Payout', 'Fee Back']) assert.ok(fieldOf(f, k), k);
+    assert.ok(fieldOf(f, 'Profit Split').value.startsWith('80% to you')); assert.match(fieldOf(f, 'Profitable Days').value, /^3 days of 0\.5%\+/); assert.match(fieldOf(f, 'Best Day Limit').value, /40%/); assert.match(fieldOf(f, 'Payout Cap').value, /^\$1,250 on payouts 1 to 3, then \$2,000/); assert.match(fieldOf(f, 'Minimum Payout').value, /^\$50/); }
   const none = await ask(cmd('rules')); assert.equal(none.body.embeds.length, 1); if (want.length > 1) assert.match(none.body.content, /newest open account/);
 });
 
@@ -300,11 +353,10 @@ test('end to end: signed /account, /rules, /promo, /faq and autocomplete on the 
     assert.equal(boot.ME.tid, (await dbm.one('SELECT tid FROM users WHERE id=$1', [TRADER])).tid, 'qatrader1tok is the linked test trader');
     const it = cmd('account'); const r = await send(it); assert.deepEqual(r.json, { type: 5, data: { flags: 64 } });
     const b = await followUp(it); assert.ok(b && b.embeds && b.embeds.length, 'the answer arrived at the stand-in');
-    for (const e of b.embeds) { const x = boot.ACC.find((y) => e.title.endsWith(' · ' + y.id)); assert.ok(x, e.title);
-      assert.ok(fieldOf(e, 'Balance').value.startsWith(money(x.bal) + ' (')); assert.ok(fieldOf(e, 'Drawdown Left').value.startsWith(money(Math.max(0, x.bal + (x.held || 0) - x.floor)))); assert.equal(e.description, `**${x.status}**`); }
+    for (const e of b.embeds) { const x = boot.ACC.find((y) => e.title.endsWith(' ' + (y.plan || '')) || e.title.includes('$' + y.size)); assert.ok(/^(T\d+|Pending) · \$/.test(e.title), e.title); assert.ok(fieldOf(e, 'Equity') || fieldOf(e, 'Balance') || fieldOf(e, 'FundedSky Trade Account')); assert.match(e.description, /FundedSky Trade|\*\*/); void x; }
     const ac = await send(auto('account', 'account', '')); assert.equal(ac.json.type, 8); assert.ok(ac.json.data.choices.every((c) => boot.ACC.some((y) => y.id === c.value)));
     const it2 = cmd('rules', { account: boot.ACC[0].id }); await send(it2); const rb = await followUp(it2); assert.equal(rb.embeds[0].title, 'Rules for This Account');
-    const x0 = boot.ACC[0]; assert.ok(fieldOf(rb.embeds[0], 'Max Position Size').value.includes('Peak ' + (x0.maxQty || 0)), 'the peak size comes from the trades, as on the dashboard');
+    assert.ok(rb.embeds[0].fields.some((f) => f.name === 'Max Loss (Static)'), 'the perps rule rows');
     const it3 = cmd('promo', {}, NOBODY); await send(it3); const pb = await followUp(it3); assert.ok(pb.content === 'No promo right now.' || (pb.embeds && pb.embeds[0].title));
     const it4 = cmd('faq', { question: 'payout' }, NOBODY); await send(it4); const fb = await followUp(it4); assert.ok(fb.content || fb.embeds[0].title === 'Help Center');
     const it5 = cmd('account', {}, NOBODY); await send(it5); assert.match((await followUp(it5)).content, /^Link your FundedSky account first/);

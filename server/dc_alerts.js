@@ -5,7 +5,7 @@
 // filled in, and a line whose value is missing is left out), the account, and a link to the dashboard. Thresholds are the email's:
 // sim.js sends ddwarn within 20% of the max loss and dailywarn at 80% of the daily limit; this file only forwards them.
 //   Type (switch)  Emails
-//   dd             ddwarn, dailywarn          near drawdown and daily loss
+//   dd             ddwarn, dailywarn          near max loss and daily loss
 //   pass           passed
 //   breach         breach, fbreach
 //   payout         payok, paysent, payhold, paydeny
@@ -71,7 +71,7 @@ const PARTS = { kyc: ['s', 'p'], kycmore: ['s'], passed: ['s', 'st0'], ddwarn: [
 // Emails read only for their wording (not offered by onMail): the inactivity warning
 const PARTS_MORE = { inactive2: ['s', 'al'] };
 // Used only if the email has no name of its own
-const TITLE = { kyc: 'Verify Your Identity', kycmore: 'We Need One More Document', passed: 'You Passed', ddwarn: 'Close to Your Max Drawdown', dailywarn: 'Close to Your Daily Loss Limit',
+const TITLE = { kyc: 'Verify Your Identity', kycmore: 'We Need One More Document', passed: 'You Passed', ddwarn: 'Close to Your Max Loss', dailywarn: 'Close to Your Daily Loss Limit',
   breach: 'Your Account Was Closed', fbreach: 'Your Funded Account Was Closed', payok: 'Payout Approved', paysent: 'Payout Sent', payhold: 'Payout On Hold', paydeny: 'Payout Not Approved', inactive2: 'Account Closing for Inactivity' };
 const FOOTER = 'Turn these alerts off in Settings › Profile › Discord Alerts.';
 // Overridable in tests: the clock
@@ -350,7 +350,7 @@ function welcomeMessage(n) {
   const url = DC.settingsUrl(); const how = 'Open Settings › Profile in your dashboard and click Link Discord, or type /link in the server.';
   if (n === 1) return DC.embed({ title: 'Welcome to the FundedSky Community', url, description: `Thanks for joining the FundedSky Discord.\nIf you have a FundedSky account, link it to get your Evaluation or Funded Trader role and private alerts about your accounts. ${how}\n\n[Link My Account](${url})`,
     footer: { text: 'This is 1 of 2 welcome messages: one more message comes in a couple of days.' }, timestamp: stamp() });
-  return DC.embed({ title: 'Link Your FundedSky Account', url, description: `A quick reminder from FundedSky: linking your account gives you your trader role and private alerts about drawdown, payouts and more. ${how}\n\n[Link My Account](${url})`,
+  return DC.embed({ title: 'Link Your FundedSky Account', url, description: `A quick reminder from FundedSky: linking your account gives you your trader role and private alerts about your max loss, payouts and more. ${how}\n\n[Link My Account](${url})`,
     footer: { text: 'This is our last welcome message. We won\'t send more.' }, timestamp: stamp() });
 }
 // Where the member list read stopped (the last member's Discord id), per server, in memory only: no Discord id is stored between
