@@ -897,11 +897,18 @@ const PORT = process.env.PORT || 3000;
 db.job(() => migrate()).then(() => db.job(async () => {
   // Accounts bought before rule snapshots existed keep the rules in force today from now on
   try { const cat = await core.catalog(true); const RR = require('./rules'); for (const a of await db.all('SELECT id, plan, size FROM accounts WHERE rs IS NULL')) await db.q('UPDATE accounts SET rs=$2 WHERE id=$1', [a.id, RR.snapshot(cat, a.plan, a.size)]); } catch (e) { console.error('rules backfill', e.message); }
-  try { if (await require('./planmigr').run()) console.log('Catalog updated: full rule sets'); } catch (e) { console.error('plan update', e.message); }
-  try { if (await require('./plans2026').run()) console.log('Catalog updated: launch plans'); } catch (e) { console.error('launch plans update', e.message); }
-  try { if (await require('./keep100').run()) console.log('Catalog updated: Keep 100% add-on'); } catch (e) { console.error('keep 100% add-on update', e.message); }
-  // the 2027 lineup (Starter, new prices and caps, 50% of profit per payout, Keep 100% on all plans): once, new purchases only
-  try { if (await require('./lineup2027').run()) console.log('Catalog updated: 2027 lineup'); } catch (e) { console.error('2027 lineup update', e.message); }
+  // The old futures one-time updates (planmigr's full rule sets and Instant $150K, launch plans, Keep 100%, the 2027 lineup) run only
+  // while the catalog is not perps yet; a fresh database starts with the perps catalog (server/catalog.js) and never gets them
+  let perps = false; try { perps = await require('./lineupperps').done(); } catch (e) { console.error('perps check', e.message); perps = true; }
+  if (!perps) {
+    try { if (await require('./planmigr').run()) console.log('Catalog updated: full rule sets'); } catch (e) { console.error('plan update', e.message); }
+    try { if (await require('./plans2026').run()) console.log('Catalog updated: launch plans'); } catch (e) { console.error('launch plans update', e.message); }
+    try { if (await require('./keep100').run()) console.log('Catalog updated: Keep 100% add-on'); } catch (e) { console.error('keep 100% add-on update', e.message); }
+    // the 2027 lineup (Starter, new prices and caps, 50% of profit per payout, Keep 100% on all plans): once, new purchases only
+    try { if (await require('./lineup2027').run()) console.log('Catalog updated: 2027 lineup'); } catch (e) { console.error('2027 lineup update', e.message); }
+  }
+  // the perps plans (Sprint, Classic, Wide on FundedSky Trade), futures plans and Keep 100% retired: once, new purchases only
+  try { if (await require('./lineupperps').run()) console.log('Catalog updated: perps plans'); } catch (e) { console.error('perps plans update', e.message); }
   // accounts sold without saved fees get them from their sale record (order line or evaluation); the rest are listed, never guessed
   try { const f = await require('./lineup2027').backfillFees(); if (f.filled.length || f.skipped.length) console.log(`Account fees: ${f.filled.length} filled, ${f.skipped.length} skipped (listed in kv migr.feesbackfill.v1)`); } catch (e) { console.error('fees backfill', e.message); }
   try { const n = await flows.taxEncryptOld(); if (n) console.log('Tax forms encrypted: ' + n); } catch (e) { console.error('tax form encryption', e.message); }
