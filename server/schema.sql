@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   parent_id TEXT,
   plan TEXT NOT NULL,                            -- essential | prime | instant
   size INTEGER NOT NULL,
-  platform TEXT NOT NULL DEFAULT 'Tradovate',
+  platform TEXT NOT NULL DEFAULT 'FundedSky Trade',  -- every account trades on our own platform (perps); older rows keep theirs
   kind TEXT NOT NULL,                            -- evaluation | funded
   phase TEXT NOT NULL,                           -- active | passed | breached | closed | review
   start_bal NUMERIC(14,2) NOT NULL,
@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS trades (
   day DATE NOT NULL,
   instrument TEXT NOT NULL,
   side TEXT NOT NULL,
-  qty INTEGER NOT NULL,
+  qty NUMERIC NOT NULL,                          -- contracts (futures) or coin size (perps)
   pnl NUMERIC(12,2) NOT NULL,
   hold_min INTEGER NOT NULL DEFAULT 0,
   tag TEXT NOT NULL DEFAULT '',
@@ -468,7 +468,7 @@ CREATE TABLE IF NOT EXISTS trades_reset (
   day DATE NOT NULL,
   instrument TEXT NOT NULL,
   side TEXT NOT NULL,
-  qty INTEGER NOT NULL,
+  qty NUMERIC NOT NULL,
   pnl NUMERIC(12,2) NOT NULL,
   hold_min INTEGER NOT NULL DEFAULT 0,
   tag TEXT NOT NULL DEFAULT '',
@@ -528,7 +528,7 @@ CREATE TABLE IF NOT EXISTS trades_void (
   day DATE NOT NULL,
   instrument TEXT NOT NULL,
   side TEXT NOT NULL,
-  qty INTEGER NOT NULL,
+  qty NUMERIC NOT NULL,
   pnl NUMERIC(12,2) NOT NULL,
   hold_min INTEGER NOT NULL DEFAULT 0,
   tag TEXT NOT NULL DEFAULT '',
@@ -759,3 +759,28 @@ CREATE TABLE IF NOT EXISTS live_sessions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS live_sessions_event ON live_sessions(event_id) WHERE event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS live_sessions_starts ON live_sessions(status, starts_at);
+-- Perps conversion (docs/plans/perps-conversion.md). Additive and idempotent; accounts sold before keep their stored values.
+-- New accounts trade on FundedSky Trade. The default is changed only while it is still another one (no lock on every boot).
+DO $$ BEGIN
+  IF (SELECT column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'accounts' AND column_name = 'platform') IS DISTINCT FROM '''FundedSky Trade''::text' THEN
+    ALTER TABLE accounts ALTER COLUMN platform SET DEFAULT 'FundedSky Trade';
+  END IF;
+END $$;
+-- A perps trading day (UTC) records the equity it opened and closed with: the daily loss line is measured from start_equity
+-- (the higher of balance and equity at 00:00 UTC). NULL on futures days.
+ALTER TABLE days ADD COLUMN IF NOT EXISTS start_equity NUMERIC(14,2);
+ALTER TABLE days ADD COLUMN IF NOT EXISTS end_equity NUMERIC(14,2);
+-- Perps payouts (server/trade/bridge.js): the account balance after the payout was taken out, the quote the request was made on
+-- (with quote.day), and the evaluation fee refunded with it (Fee Back, paid on top of amount, never from the account).
+ALTER TABLE payouts ADD COLUMN IF NOT EXISTS balance_after NUMERIC(14,2);
+ALTER TABLE payouts ADD COLUMN IF NOT EXISTS quote JSONB;
+ALTER TABLE payouts ADD COLUMN IF NOT EXISTS fee_refund NUMERIC(12,2) NOT NULL DEFAULT 0;
+-- Perps sizes are fractional (0.015 BTC): qty becomes NUMERIC. Runs once per table, only while the column is still an integer
+-- (a type change rewrites the table, so it must never repeat on later boots). Futures values are kept exactly.
+DO $$ DECLARE t TEXT; BEGIN
+  FOREACH t IN ARRAY ARRAY['trades', 'trades_reset', 'trades_void'] LOOP
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = t AND column_name = 'qty' AND data_type IN ('integer', 'bigint', 'smallint')) THEN
+      EXECUTE format('ALTER TABLE %I ALTER COLUMN qty TYPE NUMERIC', t);
+    END IF;
+  END LOOP;
+END $$;
