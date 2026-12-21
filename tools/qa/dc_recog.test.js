@@ -49,8 +49,9 @@ test.after(() => { srv.close(); setTimeout(() => process.exit(0), 50).unref(); }
 const CH = { payouts: '400000000000000001', recap: '400000000000000002', paid: '400000000000000003', members: '400000000000000004', text: '400000000000000005' };
 const C = { botToken: 'unit-test-token', guildId: '111111111111111111', ch_payouts: CH.payouts, ch_recap: CH.recap, ch_stats_paid: CH.paid, ch_stats_members: CH.members };
 const mem = () => { const S = new Set(); DC.D.claim = async (k) => (S.has(k) ? false : (S.add(k), true)); DC.D.release = async (k) => S.delete(k); DC.D.taken = async (k) => S.has(k); return S; };
-const et = (day, hm, off = 5) => new Date(`${day}T${hm}:00-0${off}:00`);
-const at = (day, hm, off) => DC.etParts(et(day, hm, off));
+// The plugins read the UTC clock (perps run 24/7 and FundedSky Trade's days are UTC days)
+const et = (day, hm) => new Date(`${day}T${hm}:00Z`);
+const at = (day, hm) => DC.etParts(et(day, hm));
 const to = (ch) => sent.filter((s) => s.ch === ch);
 const reset = () => { sent.length = 0; calls.length = 0; return mem(); };
 const withDb = async (stubs, fn) => { const keep = {}; Object.keys(stubs).forEach((k) => { keep[k] = dbm[k]; }); Object.assign(dbm, stubs); try { return await fn(); } finally { Object.assign(dbm, keep); } };
@@ -69,15 +70,15 @@ test('dates: previous month and ET instants', () => {
   assert.equal(T.signedPct(4.2), '+4.20%');
 });
 
-test('leaderboard: Mondays 9:00 to 12:00 ET, previous Mon to Fri, % only, no dollars, blue, once', async () => {
+test('leaderboard: Mondays 09:00 to 12:00 UTC, previous Monday to Sunday, % only, no dollars, blue, once', async () => {
   reset(); let args = null;
   await withDb({ all: async (sql, a) => { args = a; return ROWS; } }, async () => {
     assert.equal(await T.leaderboardPost(C, at('2026-12-07', '08:59')), 0); assert.equal(await T.leaderboardPost(C, at('2026-12-08', '09:30')), 0, 'Tuesday');
     assert.equal(await T.leaderboardPost(C, at('2026-12-07', '09:00')), 1);
-    assert.deepEqual(args, ['2026-11-30', '2026-12-04', 10], 'Mon to Fri of the previous week, top 10');
+    assert.deepEqual(args, ['2026-11-30', '2026-12-06', 10], 'Monday to Sunday (UTC) of the previous week, top 10');
     const e = to(CH.payouts)[0].body.embeds[0]; assert.equal(e.title, 'Weekly Leaderboard'); assert.equal(e.color, 0x7CC4FF);
     assert.match(e.description, /\*\*1\.\*\* <@500000000000000001> · \+5\.00%/); assert.match(e.description, /\*\*2\.\*\* <@500000000000000002> · \+1\.00%/);
-    assert.match(e.description, /Nov 30 to Dec 4/); assert.doesNotMatch(JSON.stringify(e), /\$/, 'no dollar amounts');
+    assert.match(e.description, /Nov 30 to Dec 6/); assert.doesNotMatch(JSON.stringify(e), /\$/, 'no dollar amounts');
     assert.deepEqual(to(CH.payouts)[0].body.allowed_mentions.users, ['500000000000000001', '500000000000000002']);
     assert.equal(await T.leaderboardPost(C, at('2026-12-07', '10:00')), 0, 'once'); assert.equal(await T.leaderboardPost(C, at('2026-12-07', '12:00')), 0);
   });
@@ -85,7 +86,7 @@ test('leaderboard: Mondays 9:00 to 12:00 ET, previous Mon to Fri, % only, no dol
   reset(); await withDb(rankDb(ROWS), async () => { assert.equal(await T.leaderboardPost({ botToken: 'x', guildId: C.guildId }, at('2026-12-07', '09:00')), 0, 'no channel'); assert.equal(sent.length, 0); });
 });
 
-test('Trader of the Month: the 1st from 10:00 ET, previous month, gated, gold, once', async () => {
+test('Trader of the Month: the 1st from 10:00 UTC, previous month, gated, gold, once', async () => {
   reset(); let sql = '', args = null;
   await withDb({ all: async (s, a) => { sql = s; args = a; return ROWS.slice(0, 1); } }, async () => {
     assert.equal(await T.tomPost(C, at('2027-01-01', '09:59')), 0); assert.equal(await T.tomPost(C, at('2027-01-02', '10:00')), 0, 'the 1st only');
@@ -96,11 +97,11 @@ test('Trader of the Month: the 1st from 10:00 ET, previous month, gated, gold, o
   });
 });
 
-test('monthly recap: the 1st from 9:00 ET to the recap channel, zero lines left out, nothing when all zero, once', async () => {
+test('monthly recap: the 1st from 09:00 UTC to the recap channel, zero lines left out, nothing when all zero, once', async () => {
   reset(); let args = null;
   await withDb({ one: async (s, a) => { args = a; return /payouts/.test(s) ? { n: 3, total: 4500 } : /evaluation/.test(s) ? { n: 0 } : { n: 2 }; } }, async () => {
     assert.equal(await T.recapPost(C, at('2026-12-01', '08:59')), 0); assert.equal(await T.recapPost(C, at('2026-12-01', '09:00')), 1);
-    assert.deepEqual(args, ['2026-11-01T04:00:00.000Z', '2026-12-01T05:00:00.000Z'], 'the ET month (EDT to EST)');
+    assert.deepEqual(args, ['2026-11-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z'], 'the UTC month');
     const e = to(CH.recap)[0].body.embeds[0]; assert.equal(e.title, 'Monthly Recap'); assert.match(e.description, /November 2026/); assert.match(e.description, /3 payouts, \$4,500/); assert.match(e.description, /Accounts Funded:\*\* 2/); assert.doesNotMatch(e.description, /Evaluations Passed/);
     assert.equal(e.color, 0x7CC4FF); assert.equal(await T.recapPost(C, at('2026-12-01', '10:00')), 0, 'once');
   });
@@ -197,7 +198,7 @@ dbTest('ranking SQL: opted-in active real traders only (never staff), competitio
     await dbm.q("UPDATE payouts SET status='paid' WHERE code=$1", [TAG + 'bp']); assert.deepEqual(await tomGate(), [b.id, a.id]);
     // The real post (the gate in the module): b wins March
     reset(); const keepAll = dbm.all;
-    await withDb({ all: async (s, args) => (await keepAll(s, args)).filter((x) => mine.has(x.uid)) }, async () => { assert.equal(await T.tomPost(C, at('2031-04-01', '10:05', 4)), 1); });
+    await withDb({ all: async (s, args) => (await keepAll(s, args)).filter((x) => mine.has(x.uid)) }, async () => { assert.equal(await T.tomPost(C, at('2031-04-01', '10:05')), 1); });
     assert.match(to(CH.payouts)[0].body.embeds[0].description, new RegExp(`<@${b.discord_id}>.*March 2031`));
   } finally { await cleanup(); }
 });
@@ -251,16 +252,16 @@ dbTest('since: set once on the first run, never moved', async () => {
   } finally { if (keep) await dbm.q("INSERT INTO kv(k,v) VALUES('discord.recog.since',$1) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v", [JSON.stringify(keep.v)]); else await dbm.q("DELETE FROM kv WHERE k='discord.recog.since'"); }
 });
 
-dbTest('month totals and Paid Out total: real traders only, paid only, the ET month', async () => {
+dbTest('month totals and Paid Out total: real traders only, paid only, the UTC month', async () => {
   try {
     const before = await T.paidTotal();
     const real = await mkUser('real', { x: 'r', linked: false }), mock = await mkUser('mock'), tst = await mkUser('test'), ban = await mkUser('real', { x: 'b', status: 'banned', linked: false });
     for (const u of [real, mock, tst, ban]) await mkAcct(u.id, 'f' + u.id, { kind: 'funded' });
-    await pay(real.id, 'f' + real.id, 'p1', 1000, '2031-03-01T05:00:00Z'); await pay(real.id, 'f' + real.id, 'p2', 250.5, '2031-03-31T23:00:00Z'); await pay(real.id, 'f' + real.id, 'p3', 7000, '2031-03-01T04:59:00Z');
+    await pay(real.id, 'f' + real.id, 'p1', 1000, '2031-03-01T00:00:00Z'); await pay(real.id, 'f' + real.id, 'p2', 250.5, '2031-03-31T23:00:00Z'); await pay(real.id, 'f' + real.id, 'p3', 7000, '2031-02-28T23:59:00Z');
     await pay(real.id, 'f' + real.id, 'p4', 9000, '2031-03-10T12:00:00Z', 'approved'); await pay(ban.id, 'f' + ban.id, 'p5', 100, '2031-03-10T12:00:00Z');
     await pay(mock.id, 'f' + mock.id, 'p6', 5000, '2031-03-10T12:00:00Z'); await pay(tst.id, 'f' + tst.id, 'p7', 5000, '2031-03-10T12:00:00Z');
     await mkAcct(real.id, 'e1', { passed: '2031-03-05T12:00:00Z' }); await mkAcct(real.id, 'fx', { kind: 'funded', funded: '2031-03-06T12:00:00Z', parent: TAG + 'e1' }); await mkAcct(mock.id, 'e2', { passed: '2031-03-05T12:00:00Z' });
-    const t = await T.monthTotals(T.etInstant('2031-03-01', '00:00').toISOString(), T.etInstant('2031-04-01', '00:00').toISOString());
+    const t = await T.monthTotals('2031-03-01T00:00:00.000Z', '2031-04-01T00:00:00.000Z');
     assert.deepEqual(t, { payouts: 3, paid: 1350.5, funded: 1, passed: 1 });
     assert.equal(Math.round((await T.paidTotal() - before) * 100) / 100, 1000 + 250.5 + 7000 + 100, 'Paid Out: real paid payouts only (banned traders included: really paid)');
   } finally { await cleanup(); }
