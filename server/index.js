@@ -923,6 +923,8 @@ db.job(() => migrate()).then(() => db.job(async () => {
   if (perpsNow) {
     try { const r = await require('./contentperps').run(); if (r) console.log('Content updated for perps: ' + r.result); } catch (e) { console.error('perps content update', e.message); }
     try { const r = await require('./packs').migratePerps(); if (r) console.log('Packs updated for perps: ' + r.result); } catch (e) { console.error('perps packs update', e.message); }
+    // the Mythic chance halved on every pack still on its old default odds (owner, Dec 2026); staff-set odds kept and listed
+    try { const r = await require('./packs').migrateOdds(); if (r) console.log('Pack odds updated: ' + r.result); } catch (e) { console.error('pack odds update', e.message); }
     try { const r = await require('./contentperps').legalOnce(); if (r && r.length) console.log('Legal documents: new versions recorded (' + r.map((x) => x.doc).join(', ') + ')'); } catch (e) { console.error('perps legal versions', e.message); }
   }
   // accounts sold without saved fees get them from their sale record (order line or evaluation); the rest are listed, never guessed

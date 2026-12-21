@@ -184,7 +184,7 @@
       themeCls: light ? 'light' : '', desk: !mob, mob,
       hrefCheckout, hrefBundle, hrefBar: onCred ? hrefBundle : hrefCheckout, hrefRewards: '/app/rewards',
       padX: mob ? '0' : '0', padBot: mob ? ((onShop || onCred) && !st.open ? '164px' : '88px') : '48px', padTop: mob ? '0' : '8px', heroSize: mob ? '27px' : '44px', ledeSize: mob ? '14.5px' : '16px', heroPadB: mob ? '18px' : '28px',
-      lede: mob ? 'Cards are real perks for your accounts. Keep them until you need them.' : 'Every card is a real perk: discounts, payout split boosts and free accounts. Cards wait in your collection until you pick the account they go on, and they never expire.',
+      lede: mob ? 'Cards are real perks for your accounts. Keep them until you need them.' : 'Every card is a real perk: discounts, payout split boosts and balance cards. Cards wait in your collection until you pick the account they go on, and they never expire.',
       stats: [['Unopened', String(un)], ['Ready', String(readyN)], ['Used', String(Math.max(OWN.length - readyN, (D.ownN || {}).used || 0))]].map(([k, v]) => ({ k: mob ? k : { Unopened: 'Unopened Packs', Ready: 'Cards Ready to Use', Used: 'Cards Used' }[k], v })),
       statGap: mob ? '8px' : '32px', statFlex: mob ? '1 1 100%' : '0 1 auto', statBorder: mob ? '1px solid var(--ln)' : '0', statPad: mob ? '10px 12px' : '0', statSize: mob ? '20px' : '28px',
       tabsPad: mob ? '10px 16px' : '0 0 28px', tabsLine: mob ? '0' : '1px solid var(--ln)', tabsMargin: mob ? '0 -16px' : '0', secTop: mob ? '14px' : '32px',

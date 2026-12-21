@@ -104,7 +104,9 @@ T2('migratePerps: untouched cards, blurbs and plans move to the perps defaults; 
   old.packs.find((p) => p.id === 'jet').tag = 'Staff blurb.';
   await db.q("INSERT INTO kv(k,v) VALUES('packs.config',$1)", [JSON.stringify(old)]);
   const r = await PK.migratePerps();
-  assert.equal(r.result, 'partial'); assert.deepEqual(r.replaced, ['esplit']); assert.deepEqual(r.kept.map((x) => x.id), ['l100']);
+  assert.equal(r.result, 'partial');
+  // mcash: an untouched futures-era $1,000 card moves to the $500 Balance Card default (owner, Dec 2026: live's top card stays $500)
+  assert.deepEqual(r.replaced.sort(), ['esplit', 'mcash']); assert.deepEqual(r.kept.map((x) => x.id), ['l100']);
   assert.deepEqual(r.packs.sort(), ['climb', 'strato', 'takeoff']); assert.deepEqual(r.keptPacks.map((x) => x.id), ['jet']); assert.equal(r.ladder, true);
   const cfg = await PK.config(true);
   assert.equal(cfg.cards.find((c) => c.id === 'esplit').desc, PK.DEF.cards.find((c) => c.id === 'esplit').desc);
