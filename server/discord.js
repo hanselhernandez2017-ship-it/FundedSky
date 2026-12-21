@@ -667,7 +667,7 @@ function resultsMessage(cp, W, opted, showWinners) {
   return { mentions: showWinners ? W.slice(0, 10).filter((w) => opted.has(w.uid)).map((w) => opted.get(w.uid)) : [], json: { embeds: [embed({ title: 'Competition Results', description: desc, url: siteUrl('/competitions') })] } };
 }
 async function postComps() {
-  const c = await bot(); const ch = chan(c, 'competitions'); if (!ch) return 0; const CO = require('./comps'); const sinceDay = etDay(await since()); const today = etDay(); let n = 0;
+  const c = await bot(); const ch = chan(c, 'competitions'); if (!ch) return 0; const CO = require('./comps'); const utcDay = (d = new Date()) => new Date(d).toISOString().slice(0, 10); const sinceDay = utcDay(await since()); let n = 0;
   const set = await CO.settings();
   for (const cp of await CO.list()) {
     if (/^M-/.test(cp.id)) continue; const url = appUrl('/competitions');
@@ -679,12 +679,15 @@ async function postComps() {
         if ((await postOnce('dc:comp:end:' + cp.id, 'Competition post', () => send(ch, m.json, null, m.mentions))) === 'posted') n++;
       }
     }
-    // Daily leaderboard: once a day after 5:00 PM ET, real standings only (the board every page ranks with), only when someone is ranked
-    if (cp.st === 'live' && etHour() >= 17 && set.pubLb !== false) {
+    // Daily leaderboard: competitions run on the UTC day, so once a day just after 00:00 UTC (before 06:00 UTC, else that day is skipped)
+    // for the UTC day that has just closed, while the competition is live. Real standings only (the board every page ranks with), only
+    // when someone is ranked.
+    const now = new Date(); const yday = utcDay(new Date(now.getTime() - 864e5));
+    if (cp.st === 'live' && now.getUTCHours() < 6 && (!cp.startAt || cp.startAt <= yday) && (!cp.endAt || cp.endAt >= yday) && yday >= sinceDay && set.pubLb !== false) {
       const B = await CO.board(cp.id); const top = B.rows.filter((x) => x.state === 'ranked').slice(0, 10);
       if (top.length && (await allReal(top.map((x) => x.uid)))) {
-        const m = leaderboardMessage(cp, top, B.total.ranked, await optedMap(top.map((x) => x.uid)), new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: ET }));
-        if ((await postOnce(`dc:comp:lb:${cp.id}:${today}`, 'Leaderboard post', () => send(ch, m.json, null, m.mentions))) === 'posted') n++;
+        const m = leaderboardMessage(cp, top, B.total.ranked, await optedMap(top.map((x) => x.uid)), new Date(yday + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) + ' (UTC)');
+        if ((await postOnce(`dc:comp:lb:${cp.id}:${yday}`, 'Leaderboard post', () => send(ch, m.json, null, m.mentions))) === 'posted') n++;
       }
     }
   }

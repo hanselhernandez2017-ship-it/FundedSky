@@ -34,8 +34,16 @@ function dayOf(v) {
 }
 const dayText = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${MON[m - 1]} ${d}${y !== +todayUTC().slice(0, 4) ? ', ' + y : ''}`; };
 
+// ---- The plan competitions use (owner, Dec 21 2026): every competition account and every account prize (funded account or free
+// evaluation) is on the Classic plan, and the labels say so, so a winner can never pick a pricier plan for the same size.
+const COMP_PLAN = 'classic';
+const planWord = (id) => { const s = String(id || COMP_PLAN); return s.charAt(0).toUpperCase() + s.slice(1); };
+// A prize's plan: the one stored on it (a plan id), else Classic
+const planOfPrize = (p) => (p && /^[a-z0-9_-]{1,24}$/.test(String(p.plan || '')) ? String(p.plan) : COMP_PLAN);
+
 // ---- Prizes: each competition has its own list, one entry per place. The text traders see is made from it.
-const prizeLabel = (p) => (p.type === 'funded' ? `${K(p.size)} Funded Account` : p.type === 'eval' ? `Free ${K(p.size)} Evaluation` : p.type === 'credits' ? `${Number(p.amount).toLocaleString('en-US')} Credits` : p.note);
+// "$200K Classic Funded Account", "Free $25K Classic Evaluation", "5,000 Credits", or the cash note
+const prizeLabel = (p) => (p.type === 'funded' ? `${K(p.size)} ${planWord(planOfPrize(p))} Funded Account` : p.type === 'eval' ? `Free ${K(p.size)} ${planWord(planOfPrize(p))} Evaluation` : p.type === 'credits' ? `${Number(p.amount).toLocaleString('en-US')} Credits` : p.note);
 // "You won a $50K Funded Account" / "You won 5,000 Credits": an article only for an account prize
 const aPrize = (s) => (/(Funded Account|Evaluation)$/.test(String(s || '')) ? 'a ' : '') + (s || '');
 function prizeText(P) {
@@ -43,10 +51,12 @@ function prizeText(P) {
   if (L.length > 1 && L.every((x) => x === L[0])) return `${L.length} × ${L[0]}${P[0].type === 'funded' || P[0].type === 'eval' ? 's' : ''}`;
   return L.length === 1 ? L[0] : `${L[0]} + ${L.length - 1} more`;
 }
-// One prize from its words ("$50K Funded Account", "Free $25K Evaluation", "5,000 Credits"; anything else is a cash note)
+// One prize from its words ("$50K Funded Account", "$50K Classic Funded Account", "Free $25K Evaluation", "5,000 Credits"; anything
+// else is a cash note). The plan is Classic unless the words name another.
+const planIn = (w) => (w ? { plan: String(w).toLowerCase() } : {});
 function prizeFromText(t) {
-  const s = clean(t, 80); let m = /\$\s*(\d+)\s*K\s+Funded/i.exec(s); if (m) return { type: 'funded', size: +m[1] * 1000 };
-  m = /\$\s*(\d+)\s*K\s+Eval/i.exec(s); if (m) return { type: 'eval', size: +m[1] * 1000 };
+  const s = clean(t, 80); let m = /\$\s*(\d+)\s*K\s+(?:([A-Za-z]+)\s+)?Funded/i.exec(s); if (m) return Object.assign({ type: 'funded', size: +m[1] * 1000, plan: COMP_PLAN }, planIn(m[2]));
+  m = /\$\s*(\d+)\s*K\s+(?:([A-Za-z]+)\s+)?Eval/i.exec(s); if (m) return Object.assign({ type: 'eval', size: +m[1] * 1000, plan: COMP_PLAN }, planIn(m[2]));
   m = /^([\d,]+)\s+Credits?$/i.exec(s); if (m) return { type: 'credits', amount: +m[1].replace(/,/g, '') };
   return s ? { type: 'cash', note: s } : null;
 }
@@ -63,7 +73,7 @@ function prizesFromText(text, table) {
 function cleanPrize(p, i) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) bad(`Prize ${i + 1} is not in the right shape.`);
   const type = String(p.type || '');
-  if (type === 'funded' || type === 'eval') { const size = Number(p.size); if (!Number.isInteger(size) || size < 5000 || size > 1000000 || size % 1000) bad(`Prize ${i + 1}: pick an account size.`); return { type, size }; }
+  if (type === 'funded' || type === 'eval') { const size = Number(p.size); if (!Number.isInteger(size) || size < 5000 || size > 1000000 || size % 1000) bad(`Prize ${i + 1}: pick an account size.`); return { type, size, plan: planOfPrize(p) }; }
   if (type === 'credits') { const amount = Math.round(Number(p.amount)); if (!(amount > 0) || amount > 10000000) bad(`Prize ${i + 1}: enter how many credits.`); return { type, amount }; }
   if (type === 'cash') { const note = clean(p.note, 80); if (!note) bad(`Prize ${i + 1}: describe the cash prize, for example $500 Cash.`); return { type, note }; }
   return bad(`Prize ${i + 1}: choose a funded account, a free evaluation, credits or cash.`);
@@ -92,12 +102,21 @@ function cleanTiers(v, size, n) {
 function tiersOf(c) { let T = null; try { T = cleanTiers(c.tiers, sizeOf(c)); } catch (e) { T = null; } return (T || defTiers(sizeOf(c))).map((x, i) => ({ key: TIER_KEYS[i], name: TIER_NAMES[i], need: x.need, bonus: x.bonus })); }
 const tierIdx = (T, pnl) => { let k = 0; T.forEach((x, i) => { if (pnl >= x.need) k = i; }); return k; };
 
-// How ranking works, in the words traders read on the Competitions page
-const RULES_TEXT = ['Traders are ranked by profit on their competition account, highest first.',
-  'Traders with the same profit share the same rank.',
-  'When a tie decides who gets a prize, the trader who reached that profit first (the earlier last trade) is placed higher. If that is also equal, the trader who registered first is placed higher.',
+// How ranking works, in the words traders read on the Competitions page (perps: FundedSky Trade, Classic rules)
+const RULES_TEXT = ['Every entrant trades a free competition account on FundedSky Trade with Classic plan rules: a daily loss limit and a static max loss, no profit target.',
+  'Traders are ranked by closed profit on their competition account, highest first. Open positions do not count until they are closed.',
+  'When the competition ends, any open positions are closed at the mark price and that result counts in the final ranking.',
+  'Hitting the daily loss limit or the max loss closes the account and ends the entry: the trader leaves the ranking.',
+  'Traders with the same profit share the same rank. When a tie decides who gets a prize, the trader who reached that profit first (the earlier last trade) is placed higher. If that is also equal, the trader who registered first is placed higher.',
   'Prizes go to ranked traders who finish in profit. Traders who have not traded yet are listed without a rank.',
-  'A competition starts at the beginning of its start date and ends at the end of its end date, UTC.'];
+  'A competition starts at 12:00 AM UTC on its start date and ends at 11:59 PM UTC on its end date.'];
+// The same, with the Classic limits of the competition's account size read from the catalog ("a 3% daily loss limit and a 6% static max loss")
+function rulesText(cat, c) {
+  try { const p = planFor(cat, sizeOf(c), c && c.plan); const r = ((cat.planRules || {})[p.plan] || {})[p.size]; const e = r && r.eval; if (!e || !(e.dllPct > 0) || !(e.maxLossPct > 0)) return RULES_TEXT;
+    return [`Every entrant trades a free ${K(p.size)} competition account on FundedSky Trade with ${planWord(p.plan)} plan rules: a ${e.dllPct}% daily loss limit (${money0(e.dll)}) and a ${e.maxLossPct}% static max loss (${money0(e.maxLoss)}), no profit target.`].concat(RULES_TEXT.slice(1));
+  } catch (e) { return RULES_TEXT; }
+}
+const money0 = (v) => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 });
 
 // One competition in the shape the rest of the app reads. Lenient: older saved rows get their dates and prizes worked out.
 function shape(c, table) {
@@ -105,16 +124,19 @@ function shape(c, table) {
   const startAt = dayOf(c.startAt) || dayOf(c.start); const endAt = dayOf(c.endAt) || dayOf(c.end);
   let prizes; try { prizes = Array.isArray(c.prizes) ? c.prizes.map(cleanPrize) : prizesFromText(c.prize, table); } catch (e) { prizes = prizesFromText(c.prize, table); }
   return Object.assign({ id: String(c.id), n: String(c.n || 'Competition'), st, start: startAt ? dayText(startAt) : String(c.start || ''), end: endAt ? dayText(endAt) : String(c.end || ''), startAt, endAt,
-    size: `${K(sizeOf(c))} practice account`, entry: String(c.entry || 'Free'), players: 0, prizes, prize: Array.isArray(c.prizes) || !c.prize ? prizeText(prizes) : String(c.prize), rule: String(c.rule || 'Highest profit with no rule breaks') }, (() => { try { const T = cleanTiers(c.tiers, sizeOf(c)); return T ? { tiers: T } : {}; } catch (e) { return {}; } })());
+    size: `${K(sizeOf(c))} ${planWord(c.plan)} practice account`, entry: String(c.entry || 'Free'), players: 0, prizes, prize: Array.isArray(c.prizes) || !c.prize ? prizeText(prizes) : String(c.prize), rule: String(c.rule || 'Highest profit with no rule breaks') }, c.plan ? { plan: String(c.plan) } : {}, (() => { try { const T = cleanTiers(c.tiers, sizeOf(c)); return T ? { tiers: T } : {}; } catch (e) { return {}; } })());
 }
 const shapeAll = (v, C) => (Array.isArray(v) ? v : []).filter((c) => c && typeof c === 'object' && !Array.isArray(c) && c.id != null && c.id !== '').map((c) => shape(c, C.cprizes));
 async function list() { const C = await content.all(); return shapeAll(C.competitions, C); }
 
-// Check a list sent from the Back Office before it is saved: real names, dates, sizes and prizes, no duplicate ids
+// Check a list sent from the Back Office before it is saved: real names, dates, sizes and prizes, no duplicate ids.
+// A competition that has not ended must use a size the Classic plan sells on FundedSky Trade (5K to 200K today), and each account
+// prize must be a plan and size on sale: a retired size such as $150K is refused, never moved to another size. Ended competitions
+// are history and keep what they were saved with.
 async function validate(value) {
   if (!Array.isArray(value)) bad('This content is not in the right shape.');
   if (value.length > 200) bad('That is too many competitions.');
-  const table = (await content.all()).cprizes; const cat = await core.catalog(); const sizes = new Set(cat.plans.filter((p) => p.kind !== 'funded' && p.id !== 'instant').flatMap((p) => p.sizes.map((z) => z.size))); const seen = new Set();
+  const table = (await content.all()).cprizes; const cat = await core.catalog(); const seen = new Set();
   return value.map((c, i) => { const at = `Competition ${i + 1}`;
     if (!c || typeof c !== 'object' || Array.isArray(c)) bad(`${at} is not in the right shape.`);
     const id = clean(c.id, 30); if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/.test(id)) bad(`${at} needs an id (letters, numbers and dashes, up to 20).`);
@@ -125,22 +147,32 @@ async function validate(value) {
     if (!startAt) bad(`${n}: the start date is not a real date.`); if (!endAt) bad(`${n}: the end date is not a real date.`);
     if (endAt < startAt) bad(`${n}: the end date is before the start date.`);
     if (!/\d\s*K/i.test(String(c.size || ''))) bad(`${n}: pick a practice account size.`);
-    if (!sizes.has(sizeOf(c))) bad(`${n}: there is no ${K(sizeOf(c))} evaluation to base the practice account on.`);
     const prizes = Array.isArray(c.prizes) ? c.prizes.map(cleanPrize) : prizesFromText(c.prize, table);
     if (prizes.length > 50) bad(`${n}: at most 50 prizes.`);
     const st = isLive(c) ? 'live' : isOver(c) ? 'ended' : 'upcoming'; const tiers = cleanTiers(c.tiers, sizeOf(c), n);
-    return Object.assign({ id, n, st, start: dayText(startAt), end: dayText(endAt), startAt, endAt, size: `${K(sizeOf(c))} practice account`, entry: clean(c.entry, 40) || 'Free', players: 0, prizes, prize: prizeText(prizes), rule: clean(c.rule, 160) || 'Highest profit with no rule breaks' }, tiers ? { tiers } : {}); });
+    if (st !== 'ended') {
+      const sizes = compSizes(cat, c.plan); if (!sizes.includes(sizeOf(c))) bad(`${n}: there is no ${K(sizeOf(c))} ${planWord(c.plan)} account on FundedSky Trade. Pick one of ${sizes.map(K).join(', ')}.`);
+      prizes.forEach((p, k) => { if (p.type !== 'funded' && p.type !== 'eval') return; const zs = compSizes(cat, p.plan); if (!zs.includes(p.size)) bad(`${n}, prize ${k + 1}: there is no ${K(p.size)} ${planWord(p.plan)} account on sale. Pick one of ${zs.map(K).join(', ') || 'the sizes on sale'}.`); });
+    }
+    const plan = c.plan && compSizes(cat, c.plan).length ? { plan: String(c.plan) } : {};
+    return Object.assign({ id, n, st, start: dayText(startAt), end: dayText(endAt), startAt, endAt, size: `${K(sizeOf(c))} ${planWord(c.plan)} practice account`, entry: clean(c.entry, 40) || 'Free', players: 0, prizes, prize: prizeText(prizes), rule: clean(c.rule, 160) || 'Highest profit with no rule breaks' }, plan, tiers ? { tiers } : {}); });
 }
 
-// A plan and size the rule engine knows, as close as possible to the competition's size
-// Perps only: an active evaluation plan that trades on FundedSky Trade (the competition's own plan if it names one, else Classic)
+// The plan a competition account or account prize is made on: an active, for-sale evaluation plan that trades on FundedSky Trade
+// (the plan named, else Classic), at exactly the size asked for. A size that plan does not sell is refused: never moved to the
+// nearest size or to another plan (a $150K prize must not quietly become a $100K or a Wide account).
 const COMP_PLATFORM = 'FundedSky Trade';
+// A futures-era competition account replaced by a FundedSky Trade one (server/compsperps.js movePerps): kept for the record, never
+// ranked, never counted as the trader's entry
+const MOVED = 'Moved to FundedSky Trade';
+const LIVE_ACCT = "NOT (a.phase='closed' AND a.breach_reason IS NOT DISTINCT FROM '" + MOVED + "')";
+const compPlans = (cat) => cat.plans.filter((p) => p.kind !== 'funded' && p.id !== 'instant' && p.active !== false && p.forSale !== false && (p.platforms || []).includes(COMP_PLATFORM));
+const compPlan = (cat, planId) => { const E = compPlans(cat); return E.find((p) => p.id === (planId || COMP_PLAN)) || null; };
+const compSizes = (cat, planId) => { const p = compPlan(cat, planId); return p ? p.sizes.map((z) => z.size).sort((a, b) => a - b) : []; };
 function planFor(cat, size, planId) {
-  const evals = cat.plans.filter((p) => p.kind !== 'funded' && p.id !== 'instant' && p.active !== false && (p.platforms || []).includes(COMP_PLATFORM));
-  const pref = evals.find((p) => p.id === planId) || evals.find((p) => p.id === 'classic') || evals[0]; if (!pref) bad('There is no active FundedSky Trade plan for a competition account.');
-  for (const p of [pref, ...evals]) { if (p && p.sizes.some((z) => z.size === size)) return { plan: p.id, size, platform: COMP_PLATFORM }; }
-  const all = pref.sizes.map((z) => z.size).sort((a, b) => Math.abs(a - size) - Math.abs(b - size));
-  return { plan: pref.id, size: all[0], platform: COMP_PLATFORM };
+  const p = compPlan(cat, planId); if (!p) bad(`The ${planWord(planId)} plan is not on sale on FundedSky Trade, so there is no account to open for this competition.`);
+  if (!p.sizes.some((z) => z.size === size)) bad(`There is no ${K(size)} ${planWord(p.id)} account on FundedSky Trade.`);
+  return { plan: p.id, size, platform: COMP_PLATFORM };
 }
 
 let syncing = null;
@@ -151,8 +183,10 @@ async function sync() {
   syncing = (async () => {
     const C = await list(); const cat = await core.catalog(); const made = [];
     for (const c of C.filter(isLive)) {
-      const regs = await db.all("SELECT u.id FROM users u WHERE (u.settings->'comps'->>$1)='true' AND u.status='active' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=u.id AND a.comp=$1)", [c.id]);
-      for (const r of regs) made.push(await openFor(c, r.id, cat));
+      const regs = await db.all(`SELECT u.id FROM users u WHERE (u.settings->'comps'->>$1)='true' AND u.status='active' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=u.id AND a.comp=$1 AND ${LIVE_ACCT})`, [c.id]);
+      // a competition whose size is no longer on sale opens nothing (and says why in the log); the others still open
+      if (regs.length) { try { planFor(cat, sizeOf(c), c.plan); } catch (e) { console.error(`comps ${c.id}: ${(e && e.message) || e} No competition accounts opened.`); continue; } }
+      for (const r of regs) { try { made.push(await openFor(c, r.id, cat)); } catch (e) { console.error(`comps open ${c.id} for ${r.id}: ${(e && e.message) || e}`); } }
     }
     await db.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Competition ended' WHERE comp IS NOT NULL AND phase IN ('active','review') AND NOT (comp = ANY($1))", [C.filter(isLive).map((c) => c.id)]);
     await perpsFollow().catch((e) => console.error('comps perps', e.message));
@@ -201,11 +235,11 @@ async function openFor(c, userId, cat) {
   cat = cat || await core.catalog(); const p = planFor(cat, sizeOf(c), c.plan);
   return db.tx(async (t) => {
     const lock = await t.one('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]); if (!lock) return null;
-    const have = await t.one('SELECT id FROM accounts WHERE user_id=$1 AND comp=$2', [userId, c.id]); if (have) return have.id;
+    const have = await t.one(`SELECT a.id FROM accounts a WHERE a.user_id=$1 AND a.comp=$2 AND ${LIVE_ACCT}`, [userId, c.id]); if (have) return have.id;
     // comp: the account is a competition account from the start, so its trade account opens as kind 'comp' (bridge.openFor)
     const id = await core.createAccount(t, { userId, plan: p.plan, size: p.size, platform: p.platform, addons: [], comp: c.id });
     await t.q('UPDATE accounts SET comp=$2 WHERE id=$1', [id, c.id]);
-    await core.notify(t, userId, `${c.n} has started`, `Your free $${p.size / 1000}K competition account ${id} is ready. Trade it to climb the leaderboard.`, 'competitions');
+    await core.notify(t, userId, `${c.n} has started`, `Your free ${K(p.size)} ${planWord(p.plan)} competition account ${id} is ready on FundedSky Trade. Trade it to climb the leaderboard.`, 'competitions');
     return id;
   });
 }
@@ -242,10 +276,10 @@ async function board(compId, q) {
   const rows = await q.all(`SELECT u.id uid, u.first, u.last, u.country, u.kyc_status, u.settings->'compsAt'->>$1 regat, a.id acct, a.balance, a.start_bal, a.peak_eod, a.phase, a.days_traded, a.breach_reason, a.created_at opened,
       CASE WHEN ta.id IS NULL THEN (SELECT count(*)::int FROM trades t WHERE t.account_id=a.id) ELSE (SELECT count(*)::int FROM trade_fills f WHERE f.acct_id=ta.id AND f.order_id IS NOT NULL) END trades,
       CASE WHEN ta.id IS NULL THEN (SELECT max(t.ts) FROM trades t WHERE t.account_id=a.id) ELSE (SELECT max(f.created_at) FROM trade_fills f WHERE f.acct_id=ta.id AND f.order_id IS NOT NULL) END last_trade
-    FROM accounts a JOIN users u ON u.id=a.user_id LEFT JOIN trade_accounts ta ON ta.fs_account=a.id WHERE a.comp=$1
+    FROM accounts a JOIN users u ON u.id=a.user_id LEFT JOIN trade_accounts ta ON ta.fs_account=a.id WHERE a.comp=$1 AND ${LIVE_ACCT}
     UNION ALL
     SELECT u.id, u.first, u.last, u.country, u.kyc_status, u.settings->'compsAt'->>$1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
-    FROM users u WHERE (u.settings->'comps'->>$1)='true' AND u.status='active' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=u.id AND a.comp=$1)`, [compId]);
+    FROM users u WHERE (u.settings->'comps'->>$1)='true' AND u.status='active' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=u.id AND a.comp=$1 AND ${LIVE_ACCT})`, [compId]);
   const dq = new Set(((await kvGet('store.competitions.dq', q)) || {})[compId] || []);
   const L = rows.map((r) => { const has = !!r.acct; const start = Number(r.start_bal) || 0, bal = Number(r.balance) || 0, peak = Math.max(Number(r.peak_eod) || 0, start);
     const isDq = dq.has(r.uid); const shut = has && r.phase === 'closed' && r.breach_reason !== 'Competition ended';
@@ -509,7 +543,7 @@ async function sendPrize(id, pos, actor) {
     if ((await settings(t)).kycWin !== false && u.kyc_status !== 'verified') bad('This winner has not passed the identity check yet.');
     const c = (await stored(t)).find((y) => y.id === id) || { n: 'the competition' }; const sent = { status: 'Sent', sent: new Date().toISOString() };
     if (x.type === 'funded') {
-      const p = planFor(cat, x.size); if (p.size !== x.size) bad(`There is no ${K(x.size)} account in the catalog to create.`);
+      const p = planFor(cat, x.size, planOfPrize(x));
       // the per-trader funded cap (catalog traderCaps) holds for a prize account too: the prize stays unsent
       await require('./payments').checkCaps(u.id, [{ plan: p.plan, size: p.size, qty: 1, kind: 'funded' }], cat, { staff: true, q: t });
       const acct = await core.createAccount(t, { userId: u.id, plan: p.plan, size: p.size, platform: p.platform, addons: [], fees: { price: 0, activation: 0, reset: 0 } });
@@ -519,9 +553,11 @@ async function sendPrize(id, pos, actor) {
       await core.notify(t, u.id, `Your ${x.prize} is ready`, `Your prize from ${c.n} is here. Sign the funded agreement on ${acct} and your funded account opens right away. There is no fee.`, 'account?acct=' + acct);
       sent.account = acct; agreeFor = acct;
     } else if (x.type === 'eval') {
+      // the code is for this plan and size only (meta.plan: core.priceCart refuses it on any other plan, so a winner cannot take a pricier one)
+      const p = planFor(cat, x.size, planOfPrize(x));
       const code = 'FS-WIN-' + require('crypto').randomBytes(3).toString('hex').toUpperCase();
-      await t.q("INSERT INTO coupons(code,user_id,pct,label,kind,size) VALUES($1,$2,100,$3,'free_eval',$4)", [code, u.id, `${x.prize} · ${x.place} place, ${c.n}`.slice(0, 80), x.size]);
-      await core.notify(t, u.id, `Your ${x.prize} is ready`, `Use code ${code} at checkout on a ${K(x.size)} evaluation and it is free. The code is also in Rewards.`, 'rewards');
+      await t.q("INSERT INTO coupons(code,user_id,pct,label,kind,size,meta) VALUES($1,$2,100,$3,'free_eval',$4,$5)", [code, u.id, `${x.prize} · ${x.place} place, ${c.n}`.slice(0, 80), x.size, JSON.stringify({ plan: p.plan, size: p.size, comp: id, place: x.place })]);
+      await core.notify(t, u.id, `Your ${x.prize} is ready`, `Use code ${code} at checkout on a ${K(x.size)} ${planWord(p.plan)} evaluation and it is free. The code is also in Rewards.`, 'rewards');
       sent.code = code;
     } else if (x.type === 'credits') {
       await core.points(t, u.id, x.amount, `${c.n}: ${x.place} place`, 'earned');
@@ -565,7 +601,7 @@ const TOP = 50;
 async function forTrader(uid) {
   const rows = await db.all("SELECT key, count(*)::int n FROM users, jsonb_each(COALESCE(settings->'comps','{}'::jsonb)) WHERE value = 'true'::jsonb GROUP BY key"); const n = Object.fromEntries(rows.map((r) => [r.key, r.n]));
   const set = await settings(); const W = (await kvGet('store.competitions.winners')) || {}; const TR = (await kvGet('store.competitions.tiers')) || {}; const cat = await core.catalog(); const out = [];
-  for (const c of await list()) { const T = tiersOf(c); const o = Object.assign({}, c, { players: n[c.id] || 0, prizes: placeRows(c), rules: RULES_TEXT, tiers: T, clock: clockOf(c) });
+  for (const c of await list()) { const T = tiersOf(c); const o = Object.assign({}, c, { players: n[c.id] || 0, prizes: placeRows(c), rules: rulesText(cat, c), tiers: T, clock: clockOf(c) });
     if (isLive(c) || isOver(c)) { const B = await boardCached(c.id); const mine = B.rows.find((x) => x.uid === uid); const top = B.rows.slice(0, TOP);
       const row = (x, me) => Object.assign(pubRow(x, set, me), { tier: x.state === 'ranked' ? T[tierIdx(T, x.pnl)].key : '' });
       o.lb = top.map((x) => row(x, x.uid === uid)); if (mine && !top.includes(mine)) o.lb.push(row(mine, true));
@@ -587,7 +623,8 @@ async function forPublic() {
   for (const c of await list()) { const o = { id: c.id, n: c.n, st: c.st, start: c.start, end: c.end, size: c.size, prize: c.prize, prizes: placeRows(c), rule: c.rule };
     if (c.st !== 'upcoming') { const B = await board(c.id); o.lb = B.rows.filter((x) => x.state === 'ranked').slice(0, TOP).map((x) => pubRow(x, set, false)); o.total = B.total; if (isOver(c)) { const by = new Map(B.rows.map((x) => [x.uid, x])); o.winners = (W[c.id] || []).map((w) => ({ place: w.place, prize: w.prize, name: by.has(w.uid) ? nameOf(by.get(w.uid), set) : 'Trader' })); } }
     out.push(o); }
-  return { comps: out, rules: RULES_TEXT };
+  const cat = await core.catalog(); const first = out.find((c) => c.st !== 'ended') || out[0];
+  return { comps: out, rules: first ? rulesText(cat, first) : RULES_TEXT };
 }
 // Back Office: every competition with its full ranking (all entrants, no cap), winners and settings
 async function forAdmin() {
@@ -600,4 +637,4 @@ async function forAdmin() {
   return { comps: out, settings: await settings(), rules: RULES_TEXT, today: todayUTC() };
 }
 
-module.exports = { todayUTC, clockOf, perpsFollow, syncSoon, boardCached, sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, edit, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf, pickWinners, tierResults };
+module.exports = { COMP_PLAN, compSizes, rulesText, prizeFromText, cleanPrize, todayUTC, clockOf, perpsFollow, syncSoon, boardCached, sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, edit, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf, pickWinners, tierResults };

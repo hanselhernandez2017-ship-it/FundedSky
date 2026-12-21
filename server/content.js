@@ -37,7 +37,8 @@ const NORM = {
 // Rewards: what a reward does is stored on the reward itself (type and value), so the catalog can be edited without code changes.
 const RW_TYPES = { discount: 'Discount on an Evaluation', free_reset: 'Free Reset', free_eval: 'Free Evaluation Account', split: 'Payout Split Boost', merch: 'Merchandise' };
 const SPLIT_MAX = 90;
-const RW_LEGACY = { r1: ['discount', 10], r2: ['free_reset', 0], r3: ['discount', 25], r4: ['free_eval', 25000], r5: ['split', 95], r6: ['merch', 0] };
+const RW_PLAN = 'classic';
+const RW_LEGACY = { r1: ['discount', 10], r2: ['free_reset', 0], r3: ['discount', 25], r4: ['free_eval', 25000], r5: ['split', 90], r6: ['merch', 0] };
 // One reward in its full shape, or null when it has no usable effect (unknown type, bad cost or value)
 function rewardDef(r) {
   if (!r || typeof r !== 'object') return null; const lg = RW_LEGACY[r.id];
@@ -49,6 +50,8 @@ function rewardDef(r) {
   if (type === 'split' && !(Number.isInteger(value) && value >= 50 && value <= 100)) return null;
   const o = { id: String(r.id), n: String(r.n || '').trim(), d: String(r.d || '').trim(), pts, type, value: ['discount', 'free_eval', 'split'].includes(type) ? value : 0 };
   if (type === 'discount' && r.resets) o.resets = true; if (r.tag) o.tag = String(r.tag).slice(0, 20);
+  // a free evaluation is for one plan (Classic unless staff saved another): the code it gives works on that plan only (core.priceCart)
+  if (type === 'free_eval') o.plan = /^[a-z0-9_-]{1,24}$/.test(String(r.plan || '')) ? String(r.plan) : RW_PLAN;
   return o;
 }
 async function checkRewards(list) {
@@ -62,7 +65,9 @@ async function checkRewards(list) {
     const type = r.type || (RW_LEGACY[r.id] || [])[0]; if (!RW_TYPES[type]) bad(`${at}: pick what the reward gives (discount, free reset, free account, split boost or merchandise).`);
     const v = r.type ? r.value : RW_LEGACY[r.id][1];
     if (type === 'discount' && !(Number.isInteger(v) && v >= 1 && v <= 100)) bad(`${at}: the discount must be a whole number from 1 to 100 percent.`);
-    if (type === 'free_eval' && !sizes.includes(v)) bad(`${at}: pick an account size that is on sale (${sizes.sort((a, b) => a - b).map((z) => '$' + z / 1000 + 'K').join(', ')}).`);
+    if (type === 'free_eval') { const pid = /^[a-z0-9_-]{1,24}$/.test(String(r.plan || '')) ? String(r.plan) : RW_PLAN; const pd = cat.plans.find((p) => p.id === pid && p.active !== false && p.forSale !== false && p.kind !== 'funded');
+      if (!pd) bad(`${at}: the ${pid} plan is not on sale. A free evaluation reward needs a plan that is on sale.`);
+      const ps = pd.sizes.map((s) => Number(s.size)).sort((a, b) => a - b); if (!ps.includes(v)) bad(`${at}: pick an account size the ${pd.short || pid} plan sells (${ps.map((z) => '$' + z / 1000 + 'K').join(', ')}).`); }
     // perps (Dec 2026): funded accounts pay 80% or 90%, so a split reward never goes above 90%, and there are no resets to give
     if (type === 'split' && !(Number.isInteger(v) && v >= 50 && v <= SPLIT_MAX)) bad(`${at}: the payout split must be a whole number from 50 to ${SPLIT_MAX} percent.`);
     if (type === 'free_reset' && perpsCat) bad(`${at}: FundedSky Trade accounts cannot be reset. Pick another kind of reward.`);

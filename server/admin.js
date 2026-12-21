@@ -1753,6 +1753,8 @@ function router(h) {
   r.post('/coupons', h(async (req) => { need(req.user, 'support'); const b = req.body; const kind = ['discount', 'free_reset', 'free_eval'].includes(b.kind) ? b.kind : 'discount'; const pctv = Math.min(100, Math.max(0, Number(b.pct) || 0)); const code = (clean(b.code, 24) || ('FS-' + require('crypto').randomBytes(4).toString('hex'))).toUpperCase(); const uid = ['number', 'string'].includes(typeof b.user) && /^\d{1,9}$/.test(String(b.user)) ? +b.user : null; // a whole number that fits the id column
     if (!uid || !(await db.one('SELECT 1 FROM users WHERE id=$1', [uid]))) bad('Pick the trader this code is for.'); if (!/^[A-Z0-9-]{4,24}$/.test(code)) bad('Use 4 to 24 letters, numbers and dashes for the code.'); if (kind === 'discount' && !(pctv >= 1)) bad('Set the discount from 1 to 100 percent.');
     if (await db.one('SELECT 1 FROM coupons WHERE code=$1', [code])) bad('That code already exists. Pick another one.');
+    // FundedSky Trade accounts cannot be reset, so a free reset code would be worth nothing
+    if (kind === 'free_reset' && require('./catalog').isPerpsCatalog(await core.catalog())) bad('FundedSky Trade accounts cannot be reset, so there is no free reset to give. Issue a discount or a free evaluation instead.');
     // Staff other than admins issue codes within the promotion cap (Catalog > Max Promo %, 30% if unset) and free evaluations up to $50K.
     // Anything bigger is worth real money on its own, so it needs an admin.
     if (req.user.role !== 'admin') { const capP = Number((await core.catalog()).maxPromoPct || 30);

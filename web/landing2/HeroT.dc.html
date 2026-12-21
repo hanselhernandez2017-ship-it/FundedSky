@@ -4341,9 +4341,9 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 <aside class="dd-rt">
 <b class="h">Today by Account</b><p>No trades yet today.</p>
-<div class="dd-up"><b class="h">Coming Up</b><span>UTC</span><em>News Calendar</em></div>
+<div class="dd-up"><b class="h">Coming Up</b><span>UTC</span><em>Macro Events</em></div>
 <sc-if value="{{ lv.promoHasEnd }}" hint-placeholder-val="{{ true }}"><div class="dd-ev"><div><b>{{ lv.promoEnd }}</b><small>{{ lv.promoTitle }} ends. {{ lv.promoPct }}% off {{ lv.promoWhere }}.</small></div><span class="ok"><i></i>Offer</span></div></sc-if>
-<div class="dd-ev"><div><b>Dec 1</b><small>December Consistency Challenge starts. $100K practice account, free entry.</small></div><span class="sk"><i></i>Competition</span></div>
+<div class="dd-ev"><div><b>Monthly</b><small>Free competition on a Classic practice account on FundedSky Trade. Top traders win funded accounts.</small></div><span class="sk"><i></i>Competition</span></div>
 <div class="dd-up" style="margin-top: 26px;"><b class="h">From FundedSky</b><em style="margin-left: auto;">All</em></div>
 <div class="dd-news"><b>Your Trade Account Is Ready</b><small>Open FundedSky Trade and place your first order.</small></div>
 </aside>
@@ -4417,8 +4417,8 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="hw2-cta"><a class="btn pri glow" href="{{ u.plans }}"><span>Get Funded{{ lv.ctaOff }}</span> <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></a><span>One-time payment, no subscription.</span></div>
 </div>
 </section>
-<!-- Outlets that have covered FundedSky (confirmed by the owner, Nov 30 2026) -->
-<sc-if value="{{ yes }}" hint-placeholder-val="{{ true }}"><section class="pr2" aria-label="As seen on">
+<!-- "As Seen On" press logos: hidden (owner, Dec 21 2026) until the coverage is confirmed real. Turn on with the press flag in the data block. -->
+<sc-if value="{{ press }}" hint-placeholder-val="{{ false }}"><section class="pr2" aria-label="As seen on">
 <div class="ht-wrap pr2-in"><span class="pr2-k">As Seen On</span>
 <div class="pr2-logos"><span class="l1">Investing<i>.com</i></span><span class="l2">BENZINGA</span><span class="l3">BUSINESS INSIDER</span><span class="l4">stocktwits</span><span class="l5">yahoo<i>!</i>finance</span><span class="l6">AP</span></div>
 </div>
@@ -4689,7 +4689,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </div>
 </section>
-<sc-if value="{{ yes }}" hint-placeholder-val="{{ true }}"><section class="pr2 pr2-rule" aria-label="As seen on">
+<sc-if value="{{ press }}" hint-placeholder-val="{{ false }}"><section class="pr2 pr2-rule" aria-label="As seen on">
 <div class="ht-wrap pr2-in"><span class="pr2-k">As Seen On</span>
 <div class="pr2-logos"><span class="l1">Investing<i>.com</i></span><span class="l2">BENZINGA</span><span class="l3">BUSINESS INSIDER</span><span class="l4">stocktwits</span><span class="l5">yahoo<i>!</i>finance</span><span class="l6">AP</span></div>
 </div>
@@ -4894,7 +4894,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </div>
 </section>
-<sc-if value="{{ yes }}" hint-placeholder-val="{{ true }}"><section class="pr2 pr2-rule" aria-label="As seen on">
+<sc-if value="{{ press }}" hint-placeholder-val="{{ false }}"><section class="pr2 pr2-rule" aria-label="As seen on">
 <div class="ht-wrap pr2-in"><span class="pr2-k">As Seen On</span>
 <div class="pr2-logos"><span class="l1">Investing<i>.com</i></span><span class="l2">BENZINGA</span><span class="l3">BUSINESS INSIDER</span><span class="l4">stocktwits</span><span class="l5">yahoo<i>!</i>finance</span><span class="l6">AP</span></div>
 </div>
@@ -4952,7 +4952,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </section>
 <section class="cx-sch" aria-labelledby="cx-sh">
 <div class="ht-wrap">
-<div class="cx-head"><span class="ht-pill">Schedule</span><h2 id="cx-sh">{{ cx.cur.n }}, <em>Day by Day</em></h2><p>Every time is Eastern Time.</p></div>
+<div class="cx-head"><span class="ht-pill">Schedule</span><h2 id="cx-sh">{{ cx.cur.n }}, <em>Day by Day</em></h2><p>Every time is UTC. Markets trade 24/7.</p></div>
 <div class="cx-tl"><sc-for list="{{ cx.sched }}" as="r" hint-placeholder-count="5"><div class="{{ r.cls }}"><div class="w"><b>{{ r.when }}</b><small>{{ r.tag }}</small></div><div class="e"><b>{{ r.t }}</b><small>{{ r.d }}</small></div><span class="st">{{ r.st }}</span></div></sc-for></div>
 </div>
 </section>
@@ -5054,7 +5054,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </div>
 </section>
-<sc-if value="{{ yes }}" hint-placeholder-val="{{ true }}"><section class="pr2 pr2-rule" aria-label="As seen on">
+<sc-if value="{{ press }}" hint-placeholder-val="{{ false }}"><section class="pr2 pr2-rule" aria-label="As seen on">
 <div class="ht-wrap pr2-in"><span class="pr2-k">As Seen On</span>
 <div class="pr2-logos"><span class="l1">Investing<i>.com</i></span><span class="l2">BENZINGA</span><span class="l3">BUSINESS INSIDER</span><span class="l4">stocktwits</span><span class="l5">yahoo<i>!</i>finance</span><span class="l6">AP</span></div>
 </div>
@@ -5096,7 +5096,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="af-ctop"><b>Account Size</b><div class="af-sz" role="tablist" aria-label="Account size"><sc-for list="{{ af.szTabs }}" as="z" hint-placeholder-count="4"><button type="button" role="tab" class="{{ z.cls }}" aria-selected="{{ z.on }}" onClick="{{ z.pick }}">{{ z.label }}</button></sc-for></div></div>
 <div class="af-tw"><div class="af-gt"><div class="af-gr hd"><span>Plan</span><span>Price</span><span>Buyer Pays<small>with a {{ af.loD }} code</small></span><sc-for list="{{ af.tnames }}" as="t" hint-placeholder-count="3"><span class="{{ t.cls }}">You Earn<small>{{ t.n }}</small></span></sc-for></div>
 <sc-for list="{{ af.crows }}" as="r" hint-placeholder-count="3"><div class="af-gr"><span class="pl"><b>{{ r.name }}</b><small>{{ r.kind }}</small></span><span class="pr"><small class="ml">Price</small><span class="mono">{{ r.price }}</span></span><span class="pr"><small class="ml">Buyer Pays</small><span class="mono">{{ r.pays }}</span></span><sc-for list="{{ r.earn }}" as="e" hint-placeholder-count="3"><span class="{{ e.cls }}"><small class="ml">{{ e.n }}</small><i class="mono">{{ e.v }}</i></span></sc-for></div></sc-for></div></div>
-<p class="af-cn">List prices before any other promotion. At each tier your buyers get that tier’s discount, and you earn that tier’s rate on what they pay. Refunded orders don’t earn commission.</p>
+<p class="af-cn">List prices before any other promotion or add-on. At each tier your buyers get that tier’s discount, and you earn that tier’s rate on everything they pay, add-ons such as the 90% Split or Fee Back included. Refunded orders don’t earn commission.</p>
 </div>
 </div>
 </section>
@@ -5422,11 +5422,13 @@ class Component extends DCLogic {
         const KIND = ['bronze', 'silver', 'gold']; const minPay = LV && LV.AFF_MIN ? Number(LV.AFF_MIN) : 100;
         const lo = T[0] || { rate: 10, disc: 5 }; const hi = T[T.length - 1] || lo; const usd = (v) => '$' + Number(v).toLocaleString('en-US');
         const tiers = T.map((t, i) => ({ cls: 'af-tier' + (i === T.length - 1 ? ' top' : '') + ' k-' + (KIND[Math.min(i, 2)]), name: t.name, how: t.how === 'Starting tier' ? 'Where every affiliate starts' : t.how.replace(/^(\d+)\+ sales in 90 days$/, '$1+ sales in the last 90 days'), rate: t.rate + '%', disc: t.disc + '%', cup: cupSvg0(KIND[Math.min(i, 2)], 'star'), isTop: i === T.length - 1, step: String(i + 1) }));
-        const SZI = Math.max(0, Math.min(((PL[0] && PL[0].sizes) || [0, 0, 0, 0]).length - 1, this.state.afSz ?? 1)); const allSz = (PL[0] && PL[0].sizes) || [25000, 50000, 100000, 150000];
+        // sizes from the Classic plan (else the first plan); the example opens on $50K so it reads like a typical sale, not a $5K one
+        const PLc = PL.find((p) => p.id === 'classic') || PL[0]; const allSz = (PLc && PLc.sizes) || [5000, 10000, 25000, 50000, 100000, 200000];
+        const SZI = Math.max(0, Math.min(allSz.length - 1, this.state.afSz ?? Math.max(0, allSz.indexOf(50000))));
         const m2 = (v) => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const szTabs = allSz.map((z, j) => ({ label: '$' + z / 1000 + 'K', cls: j === SZI ? 'on' : '', on: j === SZI ? 'true' : 'false', pick: () => this.setState({ afSz: j }) }));
         const crows = PL.map((p) => { const j = p.sizes.indexOf(allSz[SZI]); const pr = j >= 0 ? p.price[j] : null; if (pr == null) return null;
-          return { name: p.name, kind: p.eval ? 'Evaluation' : 'Instant Funding', price: usd(pr), pays: usd(Math.floor(pr * (100 - lo.disc) / 100 + 1e-6)), earn: T.map((t, i) => ({ n: t.name, v: m2(Math.floor(pr * (100 - t.disc) / 100 + 1e-6) * t.rate / 100), cls: 'e k-' + KIND[Math.min(i, 2)] })) }; }).filter(Boolean);
+          return { name: p.name, kind: p.badge ? p.badge + ' Evaluation' : 'Evaluation', price: usd(pr), pays: usd(Math.floor(pr * (100 - lo.disc) / 100 + 1e-6)), earn: T.map((t, i) => ({ n: t.name, v: m2(Math.floor(pr * (100 - t.disc) / 100 + 1e-6) * t.rate / 100), cls: 'e k-' + KIND[Math.min(i, 2)] })) }; }).filter(Boolean);
         const IC = { yt: '<path d="M3 8.5C3 6.6 4.6 5 6.5 5h11C19.4 5 21 6.6 21 8.5v7c0 1.9-1.6 3.5-3.5 3.5h-11C4.6 19 3 17.4 3 15.5z"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/>', chat: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/>', cap: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>', mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>' };
         const svg = (k) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + IC[k] + '</svg>';
         const who = [['yt', 'YouTubers and Streamers', 'Put your code in the description and on screen. Viewers save on their account, you earn on every sale.'], ['chat', 'Discord and Telegram Communities', 'Pin your link in your server or channel. Every member who buys through it counts toward your tier.'], ['cap', 'Trading Educators', 'Courses, mentoring or live rooms. Give students a discount on the account they practice the rules on.'], ['mail', 'Newsletters and Blogs', 'Write about prop trading and crypto? Add your link to reviews, guides and your weekly issue.']].map(([ic, t, d]) => ({ ic: svg(ic), t, d }));
@@ -5457,12 +5459,12 @@ class Component extends DCLogic {
       })(),
       cx: (() => {
         const SAMPLE = { comps: [
-          { id: 'S1', n: 'Holiday Consistency Challenge', st: 'live', start: 'Nov 21', end: 'Dec 21', startAt: '2026-11-21', endAt: '2026-12-21', size: '$100K practice account', rule: 'Most profit in dollars over the month', entrants: 0, clock: { day: 9, total: 31, pct: 28 },
-            prizes: [{ place: '1st', label: '$150K Funded Account', type: 'funded' }, { place: '2nd', label: '$100K Funded Account', type: 'funded' }, { place: '3rd', label: '$50K Funded Account', type: 'funded' }, { place: '4th', label: 'Free $50K Evaluation', type: 'eval' }, { place: '5th', label: 'Free $50K Evaluation', type: 'eval' }, { place: '6th', label: 'Free $25K Evaluation', type: 'eval' }],
+          { id: 'S1', n: 'Holiday Consistency Challenge', st: 'live', start: 'Nov 21', end: 'Dec 21', startAt: '2026-11-21', endAt: '2026-12-21', size: '$100K Classic practice account', rule: 'Most profit in dollars over the month', entrants: 0, clock: { day: 9, total: 31, pct: 28 },
+            prizes: [{ place: '1st', label: '$200K Classic Funded Account', type: 'funded' }, { place: '2nd', label: '$100K Classic Funded Account', type: 'funded' }, { place: '3rd', label: '$50K Classic Funded Account', type: 'funded' }, { place: '4th', label: 'Free $50K Classic Evaluation', type: 'eval' }, { place: '5th', label: 'Free $50K Classic Evaluation', type: 'eval' }, { place: '6th', label: 'Free $25K Classic Evaluation', type: 'eval' }],
             lb: [['Sample A.', 'United States', 12.4, 12400], ['Sample B.', 'United Kingdom', 9.8, 9800], ['Sample C.', 'Canada', 8.1, 8100], ['Sample D.', 'Germany', 6.6, 6600], ['Sample E.', 'Australia', 5.2, 5200], ['Sample F.', 'Spain', 4.7, 4700], ['Sample G.', 'Brazil', 3.9, 3900], ['Sample H.', 'Mexico', 2.4, 2400], ['Sample I.', 'France', 1.1, 1100], ['Sample J.', 'Italy', -0.6, -600]].map((x, i) => ({ rank: i + 1, name: x[0], country: x[1], pct: x[2], pnl: x[3] })), winners: [] },
-          { id: 'S2', n: 'New Year Sprint', st: 'upcoming', start: 'Jan 5', end: 'Jan 9', startAt: '2027-01-05', endAt: '2027-01-09', size: '$50K practice account', rule: 'Most profit in dollars over 5 days', entrants: 0, prizes: [{ place: '1st', label: '$100K Funded Account', type: 'funded' }, { place: '2nd', label: '$50K Funded Account', type: 'funded' }, { place: '3rd', label: 'Free $50K Evaluation', type: 'eval' }], lb: [], winners: [] },
-          { id: 'S3', n: 'Black Friday Sprint', st: 'ended', start: 'Nov 27', end: 'Nov 30', startAt: '2026-11-27', endAt: '2026-11-30', size: '$25K practice account', rule: 'Most profit in dollars over 4 days', entrants: 412, prizes: [{ place: '1st', label: '$150K Funded Account', type: 'funded' }, { place: '2nd', label: '$100K Funded Account', type: 'funded' }, { place: '3rd', label: '$50K Funded Account', type: 'funded' }], lb: [], winners: [{ place: '1st', name: 'Sample K.' }, { place: '2nd', name: 'Sample L.' }, { place: '3rd', name: 'Sample M.' }], lb: [['Sample K.', 'Canada', 18.2, 4550], ['Sample L.', 'United States', 14.6, 3650], ['Sample M.', 'Germany', 11.9, 2975], ['Sample N.', 'Spain', 7.4, 1850], ['Sample O.', 'Brazil', 3.1, 775]].map((x, i) => ({ rank: i + 1, name: x[0], country: x[1], pct: x[2], pnl: x[3] })) }],
-          rules: ['Traders are ranked by profit on their competition account, highest first.', 'Traders with the same profit share the same rank.', 'Prizes go to ranked traders who finish in profit.', 'A competition starts at the beginning of its start date and ends at the end of its end date, UTC.'] };
+          { id: 'S2', n: 'New Year Sprint', st: 'upcoming', start: 'Jan 5', end: 'Jan 9', startAt: '2027-01-05', endAt: '2027-01-09', size: '$50K Classic practice account', rule: 'Most profit in dollars over 5 days', entrants: 0, prizes: [{ place: '1st', label: '$100K Classic Funded Account', type: 'funded' }, { place: '2nd', label: '$50K Classic Funded Account', type: 'funded' }, { place: '3rd', label: 'Free $50K Classic Evaluation', type: 'eval' }], lb: [], winners: [] },
+          { id: 'S3', n: 'Black Friday Sprint', st: 'ended', start: 'Nov 27', end: 'Nov 30', startAt: '2026-11-27', endAt: '2026-11-30', size: '$25K Classic practice account', rule: 'Most profit in dollars over 4 days', entrants: 412, prizes: [{ place: '1st', label: '$200K Classic Funded Account', type: 'funded' }, { place: '2nd', label: '$100K Classic Funded Account', type: 'funded' }, { place: '3rd', label: '$50K Classic Funded Account', type: 'funded' }], lb: [], winners: [{ place: '1st', name: 'Sample K.' }, { place: '2nd', name: 'Sample L.' }, { place: '3rd', name: 'Sample M.' }], lb: [['Sample K.', 'Canada', 18.2, 4550], ['Sample L.', 'United States', 14.6, 3650], ['Sample M.', 'Germany', 11.9, 2975], ['Sample N.', 'Spain', 7.4, 1850], ['Sample O.', 'Brazil', 3.1, 775]].map((x, i) => ({ rank: i + 1, name: x[0], country: x[1], pct: x[2], pnl: x[3] })) }],
+          rules: ['Every entrant trades a free competition account on FundedSky Trade with Classic plan rules: a daily loss limit and a static max loss, no profit target.', 'Traders are ranked by closed profit on their competition account, highest first. Open positions do not count until they are closed.', 'When the competition ends, any open positions are closed at the mark price and that result counts in the final ranking.', 'Hitting the daily loss limit or the max loss closes the account and ends the entry.', 'Traders with the same profit share the same rank.', 'Prizes go to ranked traders who finish in profit.', 'A competition starts at 12:00 AM UTC on its start date and ends at 11:59 PM UTC on its end date.'] };
         const CUPS = { gold: ['#FFF4CC', '#F5C04E', '#B9780F', '#5A3A06'], obsidian: ['#9AA0B4', '#3A3D4C', '#15161D', '#07070A'], ice: ['#F0FAFF', '#9FD3FF', '#3F84C4', '#123457'], silver: ['#FFFFFF', '#CDD3DE', '#8790A2', '#2E333E'], bronze: ['#FBE1C8', '#D99560', '#93522A', '#40200C'] };
         const EMB = { star: '<path d="M60 36l4.4 9 9.9 1.4-7.2 7 1.7 9.8L60 58.6l-8.8 4.6 1.7-9.8-7.2-7 9.9-1.4z"/>', bolt: '<path d="M63 33L50 52h9l-3 15 13-20h-9z"/>', snow: '<g stroke-width="3" stroke-linecap="round" fill="none"><path d="M60 36v28M48 43l24 14M72 43L48 57"/><path d="M55 38l5 4 5-4M55 62l5-4 5 4"/></g>', bars: '<path d="M48 62V52h6v10zM57 62V44h6v18zM66 62V38h6v24z"/>' };
         const CUPK = [['gold', 'star'], ['obsidian', 'bolt'], ['ice', 'snow'], ['silver', 'star'], ['bronze', 'bars']];
@@ -5482,14 +5484,14 @@ class Component extends DCLogic {
         const stTxt = (c) => (isLive(c) ? 'Live Now' : isUp(c) ? 'Starts ' + c.start : 'Finished');
         const stCls = (c) => 'cx-st ' + (isLive(c) ? 'live' : isUp(c) ? 'up' : 'done');
         const base = (c) => ({ n: c.n, when: c.start + ' to ' + c.end, rule: c.rule || '', hasRule: !!c.rule, sizeK: K(c.size), nPrizes: String((c.prizes || []).length), pz1: short(((c.prizes || [])[0] || {}).label || 'Funded Account'), pz2: short(((c.prizes || [])[1] || {}).label || ''), pz3: short(((c.prizes || [])[2] || {}).label || ''), has2: !!(c.prizes || [])[1], has3: !!(c.prizes || [])[2], stTxt: stTxt(c), stCls: stCls(c) });
-        // countdown: to the end of the last day (live) or the start of the first day (upcoming), Eastern Time
-        const target = isLive(feat) ? (feat.endAt ? new Date(feat.endAt + 'T23:59:59-05:00').getTime() : 0) : isUp(feat) && feat.startAt ? new Date(feat.startAt + 'T00:00:00-05:00').getTime() : 0;
+        // countdown: to the end of the last day (live) or the start of the first day (upcoming), UTC (competitions run on the UTC day)
+        const target = isLive(feat) ? (feat.endAt ? new Date(feat.endAt + 'T23:59:59Z').getTime() : 0) : isUp(feat) && feat.startAt ? new Date(feat.startAt + 'T00:00:00Z').getTime() : 0;
         let ms = Math.max(0, target - (this.state.tk || Date.now())); const dd = Math.floor(ms / 864e5); ms -= dd * 864e5; const hh = Math.floor(ms / 36e5); ms -= hh * 36e5; const mi = Math.floor(ms / 6e4); const se = Math.floor((ms - mi * 6e4) / 1000); const p2 = (v) => String(v).padStart(2, '0');
         const ck = feat.clock || {};
         const fl = (feat.lb || []).slice(0, 3); const fp = feat.prizes || [];
         const mini = fl.length && fl[0].pnl > 0 ? fl.map((x, i) => ({ rk: String(x.rank), a: x.name, b: ((v) => { const n = Number(v || 0); const t = Math.abs(n).toFixed(2); return (t === '0.00' ? '' : n > 0 ? '+' : '\u2212') + t + '%'; })(x.pct), bc: 'b up', cls: 'mr r' + (i + 1) })) : fp.slice(0, 3).map((z, i) => ({ rk: String(i + 1), a: short(z.label), b: z.place, bc: 'b', cls: 'mr r' + (i + 1) }));
         const p0 = (fp[0] || {}); const bigOf = (l) => { const m = /\$\s*\d+(?:\.\d+)?\s*K/i.exec(String(l || '')); return m ? m[0].replace(/\s+/g, '') : short(l); };
-        const kindOf = (z) => (!z ? '' : z.type === 'funded' ? 'Funded Account' : z.type === 'eval' ? 'Free Evaluation' : z.type === 'credits' ? 'Credits' : 'Prize');
+        const kindOf = (z) => (!z ? '' : z.type === 'funded' ? 'Classic Funded Account' : z.type === 'eval' ? 'Free Classic Evaluation' : z.type === 'credits' ? 'Credits' : 'Prize');
         const PC = ['gold', 'silver', 'bronze'];
         const cur = Object.assign(base(feat), { pz1Big: bigOf(p0.label), pz1Kind: kindOf(p0), lastPlace: (fp[fp.length - 1] || {}).place || '1st', podium: fp.slice(0, 3).map((z, i) => ({ place: z.place + ' Place', label: z.label, cup: cupSvg(PC[i], 'star'), cls: 'gpd g' + (i + 1) })), clockShort: target ? (dd ? dd + 'd ' : '') + p2(hh) + 'h ' + p2(mi) + 'm' : 'Soon', eye: isLive(feat) ? 'Live Now: ' + feat.n : isUp(feat) ? feat.n + ' starts ' + feat.start : 'Next one coming soon', stShort: isLive(feat) ? 'Live' : isUp(feat) ? feat.start : 'Ended', cup: cupOf(feat), goldCup: cupSvg('gold', 'star'), miniLab: fl.length && fl[0].pnl > 0 ? 'Top traders right now' : 'Top prizes', mini, whenRule: feat.start + ' to ' + feat.end + (feat.rule ? ' · ' + feat.rule : ''), kicker: isLive(feat) ? 'Live Competition' : isUp(feat) ? 'Next Competition' : 'Last Competition', hasClock: !!target, clockLabel: isLive(feat) ? 'Ends in' : 'Starts in', isLive: isLive(feat),
           day: ck.day || 1, days: ck.total || 1, progW: 'width:' + (ck.pct || 0) + '%', entrantsTxt: feat.entrants ? Number(feat.entrants).toLocaleString('en-US') + (feat.entrants === 1 ? ' trader entered' : ' traders entered') : 'Free to enter' });
@@ -5543,22 +5545,23 @@ class Component extends DCLogic {
         const today = new Date(this.state.tk || Date.now()).toISOString().slice(0, 10); const sd = feat.startAt || ''; const ed = feat.endAt || '';
         const ph = isLive(feat) ? 2 : isUp(feat) ? 1 : isEnd(feat) ? 3 : (!sd ? 0 : today < sd ? 1 : today <= ed ? 2 : 3);
         const SR = [['Today', 'Open', 'Registration Opens', 'Join for free from your dashboard and your seat is saved.', 1],
-          [feat.start, '12:00 AM UTC', 'Competition Starts', 'Your free ' + K(feat.size) + ' practice account opens.', 2],
-          ['Every Day', 'Live', 'Rankings Update', 'The leaderboard moves as you trade. Ranked by profit.', 2],
-          [feat.end, '11:59 PM UTC', 'Competition Ends', 'Trading closes and the final standings are set.', 3],
+          [feat.start, '12:00 AM UTC', 'Competition Starts', 'Your free ' + K(feat.size) + ' Classic practice account opens on FundedSky Trade.', 2],
+          ['Every Day', 'Live', 'Rankings Update', 'Ranked by closed profit: the board moves each time you close a trade. Hitting a loss limit ends your entry.', 2],
+          [feat.end, '11:59 PM UTC', 'Competition Ends', 'Open positions close at the mark price and count in the final standings.', 3],
           ['After the End', 'Winners', 'Winners Announced', 'Prizes go to the top traders in profit, with a certificate anyone can verify.', 3]];
         const curI = ph === 1 ? 0 : ph === 2 ? 2 : ph === 3 ? 4 : -1; const sched = SR.map((r, i) => { const done = curI >= 0 && i < curI; const now = i === curI; return { when: r[0], tag: r[1], t: r[2], d: r[3], st: done ? 'Done' : now ? 'Now' : '', cls: 'tr' + (done ? ' done' : now ? ' now' : '') }; });
         const faq = [['Is It Really Free?', 'Yes. Entering a competition costs nothing. All you need is a free FundedSky account.'],
-          ['What Account Do I Trade?', 'A free practice account in the size listed for that competition. It opens on the start date and closes when the competition ends.'],
-          ['How Are Traders Ranked?', 'By profit on the competition account, highest first. Traders with the same profit share a rank.'],
-          ['What Do Winners Get?', 'The prize listed for their place: funded accounts, free evaluations or credits. Prizes go to ranked traders who finish in profit, and every winner gets a certificate.'],
-          ['Is This Real Money?', 'No. Competition accounts trade in a simulated environment. The prizes are real FundedSky accounts.'],
+          ['What Account Do I Trade?', 'A free practice account on FundedSky Trade in the size listed for that competition, with Classic plan rules: a daily loss limit and a static max loss, no profit target. It opens on the start date and closes when the competition ends.'],
+          ['How Are Traders Ranked?', 'By closed profit on the competition account, highest first. Open positions count once you close them; when the competition ends, any still open close at the mark price and count. Traders with the same profit share a rank.'],
+          ['What If I Hit a Loss Limit?', 'Hitting the daily loss limit or the max loss closes the account and ends your entry, so you leave the leaderboard.'],
+          ['What Do Winners Get?', 'The prize listed for their place: Classic funded accounts, free Classic evaluations or credits. Prizes go to ranked traders who finish in profit, and every winner gets a certificate.'],
+          ['Is This Real Money?', 'No. Competition accounts trade on FundedSky Trade in a simulated environment, on live crypto prices. The prizes are real FundedSky accounts.'],
           ['When Does It Start and End?', 'A competition starts at 12:00 AM UTC on its start date and ends at 11:59 PM UTC on its end date.']].map(([q, a]) => ({ q, a }));
         const CMAX = 6; const cAll = !!this.state.cxAll || onPhone; return { dash, sched, faq, cur, clock, tabs, sel, cards, cardsShown: cAll ? cards : cards.slice(0, CMAX), cardsMore: cards.length > CMAX, cardsTxt: this.state.cxAll ? 'Show Fewer' : 'Show All ' + cards.length + ' Competitions', cardsToggle: () => this.setState({ cxAll: !this.state.cxAll }), champs, hasChamps: champs.length > 0, rules: (D.rules || []).map((t) => ({ t })) };
       })(),
       cp: (() => {
-        const C = LV ? (LV.comp || null) : { n: 'December Consistency Challenge', st: 'live', start: 'Dec 1', end: 'Dec 31', size: '$100K practice account', entrants: 0,
-          prizes: [{ place: '1st', label: '$150K Funded Account' }, { place: '2nd', label: '$100K Funded Account' }, { place: '3rd', label: '$50K Funded Account' }],
+        const C = LV ? (LV.comp || null) : { n: 'Sample Monthly Challenge', st: 'live', start: 'Dec 1', end: 'Dec 31', size: '$100K Classic practice account', entrants: 0,
+          prizes: [{ place: '1st', label: '$200K Classic Funded Account' }, { place: '2nd', label: '$100K Classic Funded Account' }, { place: '3rd', label: '$50K Classic Funded Account' }],
           lb: [{ rank: 1, name: 'Sample A.', country: 'US', pct: 12.4 }, { rank: 2, name: 'Sample B.', country: 'GB', pct: 9.8 }, { rank: 3, name: 'Sample C.', country: 'CA', pct: 8.1 }, { rank: 4, name: 'Sample D.', country: 'DE', pct: 6.6 }, { rank: 5, name: 'Sample E.', country: 'AU', pct: 5.2 }] };
         if (!C) return { on: false, prizes: [], lb: [] };
         const live = C.st === 'live' || C.st === 'running'; const up = C.st === 'upcoming';
@@ -5572,6 +5575,8 @@ class Component extends DCLogic {
           emH: live ? 'No ranked traders yet.' : up ? 'The leaderboard opens ' + C.start + '.' : 'This competition has finished.', emP: live ? 'Join now for free and be the first name on the board.' : up ? 'Join now and your free account is ready the moment it starts.' : 'The next one is coming soon. Join for free to get a seat.' };
       })(),
       themeCls: light ? 'light' : '', img, lv, live: !!LV, sample: !LV || !!LV.sample, mock: !LV || !!LV.preview, yes: true, spOn: false,
+      // "As Seen On" press logos (home, packs, competitions, affiliates): off until the owner confirms the coverage is real (Dec 21 2026)
+      press: false,
       s_hero: Object.assign({ showPromo: !!PR && !promoX, promoTitle: lv.promoTitle, promoShort: lv.promoShort, promoPct: lv.promoPct, promoCode: lv.promoCode, promoWhere: lv.promoWhere,
         closePromo: () => { this.setState({ promoX: true }); if (LV && PR && window.fsCookie) fsCookie('fs_promo_x', PR.code, 90 * 86400); } }, (() => {
         const on = ['packs', 'competitions', 'affiliates', 'blog'].includes(navPage) ? navPage : (this.state.navOn || 'top'); const open = !!this.state.menu;
@@ -5599,8 +5604,8 @@ class Component extends DCLogic {
       certs: (() => { const C = [
         { kind: 'payout', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Alex R.', what: '$50K Funded Account', amount: '$1,500', size: '' },
         { kind: 'funded', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Maria S.', what: '$100K Funded Account', amount: '', size: '$100K' },
-        { kind: 'passed', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Jordan K.', what: '$50K Prime Evaluation', amount: '', size: '$50K' },
-        { kind: 'payout', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Chris T.', what: '$150K Funded Account', amount: '$3,000', size: '' },
+        { kind: 'passed', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Jordan K.', what: '$50K Classic Evaluation', amount: '', size: '$50K' },
+        { kind: 'payout', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Chris T.', what: '$200K Classic Funded Account', amount: '$3,000', size: '' },
         { kind: 'funded', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Dana W.', what: '$25K Funded Account', amount: '', size: '$25K' },
         { kind: 'payout', tone: '', place: '', rank: '', of: '', date: 'Sample', id: 'CF-SAMPLE', name: 'Sam P.', what: '$100K Funded Account', amount: '$2,500', size: '' }
       ]; const R = LV && Array.isArray(LV.certs) && LV.certs.length >= 4 ? LV.certs : null; const out = R || C; return out.length < 10 ? out.concat(out) : out; })(),
@@ -5675,7 +5680,7 @@ class Component extends DCLogic {
       // window.__LP.blog, every page gets the three newest in window.__LP.blogHome. On the canvas: sample posts, tagged Sample.
       bg: (() => {
         const PGN = this.props.page ?? 'home';
-        const SMP = [['How End-of-Day Drawdown Works', 'Risk Management'], ['Your First Week on a Funded Account', 'Funded Trader Life'], ['Five Habits That Keep a Daily Loss Small', 'Trading Psychology'], ['What a Futures Evaluation Measures', 'Prop Firm Basics'], ['Requesting Your First Payout', 'Payouts and Profit'], ['Picking an Account Size', 'Getting Started']]
+        const SMP = [['How the Static Max Loss Works', 'Risk Management'], ['Your First Week on a Funded Account', 'Funded Trader Life'], ['Five Habits That Keep a Daily Loss Small', 'Trading Psychology'], ['What a Perps Evaluation Measures', 'Prop Firm Basics'], ['Requesting Your First Payout', 'Payouts and Profit'], ['Picking an Account Size', 'Getting Started']]
           .map(([title, cat], j) => ({ slug: 'sample-' + j, href: '#', title, summary: 'Sample summary on the canvas. The live blog shows the real articles written in Back Office › Blog.', cat, catHref: '#', date: 'Dec ' + (1 + j) + ', 2026', iso: '', read: (4 + j) + ' min read', img: '', imgL: '', hasImg: false, credit: '' }));
         const cardOf = (c) => Object.assign({}, c, { ovOn: !c.gen, hasImg: !!(c.hasImg && c.img), noImg: !(c.hasImg && c.img), smp: !LV });
         const H = LV ? (LV.blogHome || { has: false, latest: [] }) : { has: true, latest: SMP.slice(0, 3) };
@@ -5692,7 +5697,7 @@ class Component extends DCLogic {
         const posts = d ? d.posts.map(cardOf) : []; const p = P ? Object.assign(cardOf(P.post), { hasCredit: !!P.post.credit, hasUpd: !!P.post.updated }) : null;
         return {
           on: PGN === 'blog' || PGN === 'post', homeOn: H.has && H.latest.length > 0, home: H.latest.map(cardOf), homeFeat: cardOf(H.latest[0] || SMP[0]), homeRest: H.latest.slice(1).map(cardOf), smp: !LV,
-          eye: d && d.cat ? 'Blog · ' + d.cat.n + (d.cat.n === 1 ? ' Article' : ' Articles') : 'Guides for Futures Traders', h1a: d && d.cat ? '' : 'The FundedSky', h1b: d && d.cat ? d.cat.name : 'Blog',
+          eye: d && d.cat ? 'Blog · ' + d.cat.n + (d.cat.n === 1 ? ' Article' : ' Articles') : 'Guides for Perps Traders', h1a: d && d.cat ? '' : 'The FundedSky', h1b: d && d.cat ? d.cat.name : 'Blog',
           lead: 'How evaluations work, how to manage risk and your own head, and what life on a funded account looks like. Written by the FundedSky team.',
           hasCats: cats.length > 2, cats, hasFeat: !!(d && d.feat), feat: d && d.feat ? cardOf(d.feat) : {},
           listH: d && d.sort === 'oldest' ? 'Oldest Articles First' : d && d.cat ? 'Latest in ' + d.cat.name : 'Latest Articles',
@@ -5704,8 +5709,8 @@ class Component extends DCLogic {
         };
       })(),
       bl: { posts: [
-        { cat: 'Rules', min: '6 min read', t: 'End-of-Day Drawdown, Explained' },
-        { cat: 'Plans', min: '5 min read', t: 'Essential, Prime or Instant: Which Plan Fits You' },
+        { cat: 'Rules', min: '6 min read', t: 'Static Max Loss, Explained' },
+        { cat: 'Plans', min: '5 min read', t: 'Sprint, Classic or Wide: Which Plan Fits You' },
         { cat: 'Payouts', min: '4 min read', t: 'How Payouts Work, From Request to USDC' },
         { cat: 'Rules', min: '3 min read', t: 'What Happens When You Hit the Daily Loss Limit' }
       ] },
