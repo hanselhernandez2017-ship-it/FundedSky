@@ -57,7 +57,7 @@ def stage(body, floor_rx=130, h=H, floor_y=None):
 
 def logo(x, y, s, ink='#101216', cx=None):
     """The wordmark and the "perps" badge at the same size. The badge's place and width are set in the page by FIT_LOGOS, from the
-    measured text: 4.8/18 of the size after the wordmark, the text plus .28em padding each side (as mailLogo in server/mail.js).
+    measured text: 0.2 of the size after the wordmark, the text plus .28em padding each side (as mailLogo in server/mail.js).
     cx: centre the whole logo on this x instead of starting it at x."""
     return (f'<g class="lg" data-s="{s}"{f" data-cx=\"{cx}\"" if cx is not None else ""}><text class="wm" x="{x}" y="{y}" font-family="{FONT}" font-size="{s}" font-weight="700" letter-spacing="{-0.045 * s}" fill="{ink}">fundedsky</text>'
             f'<rect class="bd" x="{x}" y="{y - s * 0.86}" width="0" height="{s * 1.14}" rx="{s * 0.26}" fill="#7CC4FF"/>'
@@ -67,7 +67,7 @@ def logo(x, y, s, ink='#101216', cx=None):
 # run in the page once fonts are loaded: places each badge from the rendered text widths (any font the stack lands on)
 FIT_LOGOS = """() => { for (const g of document.querySelectorAll('g.lg')) {
   const s = +g.dataset.s; const wm = g.querySelector('.wm'), bd = g.querySelector('.bd'), bt = g.querySelector('.bt');
-  const wb = wm.getBBox(); const bx = wb.x + wb.width + 4.8 * s / 18;
+  const wb = wm.getBBox(); const bx = wb.x + wb.width + 0.2 * s;
   // centre the ink of "perps" (descenders, no tall letters) in the badge, measured with the font the page landed on
   const cv = document.createElement('canvas').getContext('2d'); cv.font = `650 ${s}px ${getComputedStyle(bt).fontFamily}`; cv.letterSpacing = `${-0.03 * s}px`;
   const m = cv.measureText('perps'); const tw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;

@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 // bump when the drawing changes, so every cover gets a new address (?v=) and caches let go of the old one
-const DESIGN = 'c2';
+const DESIGN = 'c3';
 const W = 1600, H = 900;
 const T = { p1: '#111113', tx: '#F4F2F1', sky: '#7CC4FF', ink: '#08080A' };
 // the six blog categories -> motif; an unknown or empty category gets a motif from its name's hash
@@ -145,7 +145,7 @@ const titleHeight = (fit) => fit.size * 1.04 * (fit.lines.length - 1) + fit.size
 function logoSVG(x, y, size, wordFill) {
   const ww = measure('fundedsky', size, 700, -0.045);
   const bw = measure('perps', size, 650, -0.03) + size * 0.56;
-  const bx = x + ww + size * 0.27, base = f(y + size * 0.86);
+  const bx = x + ww + size * 0.2, base = f(y + size * 0.86);
   // "perps" has descenders and no tall letters: centre its ink box in the badge, not the line box
   const F6 = font(650), sc = size / F6.upem, gl = glyphIndexes(F6, 'perps').map((g) => F6.ft.glyphs.get(g).getBoundingBox());
   const bb = { x1: gl[0].x1 * sc, y1: -Math.max(...gl.map((b) => b.y2)) * sc, y2: -Math.min(...gl.map((b) => b.y1)) * sc };

@@ -87,7 +87,7 @@ function apply(req, res, html) {
   const own = status === 200 && /^\/cert\//.test(p);
   if (own) out = out.replace(/<meta\s+name="robots"[^>]*>/gi, '');
   else out = out.replace(/<meta\s+(name|property)="(description|robots|og:[a-z_:]+|twitter:[a-z_:]+)"[^>]*>/gi, '').replace(/<link\s+rel="canonical"[^>]*>/gi, '');
-  const img = L && L.image ? L.image : urlOf(req, '/static/og.png?v=4').replace(/^https?:\/\/(app|checkout|admin)\./, (x) => x.replace(/(app|checkout|admin)\./, ''));
+  const img = L && L.image ? L.image : urlOf(req, '/static/og.png?v=5').replace(/^https?:\/\/(app|checkout|admin)\./, (x) => x.replace(/(app|checkout|admin)\./, ''));
   const tags = [];
   if (m.title) tags.push(`<title>${esc(m.title)}</title>`);
   if (!m.index) tags.push('<meta name="robots" content="noindex, nofollow">');

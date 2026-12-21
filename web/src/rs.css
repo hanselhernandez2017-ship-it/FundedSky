@@ -8,7 +8,7 @@ body{margin:0;background:#08080A}
 .rs .hdr{max-width:1200px;margin:0 auto;padding:18px 32px;display:flex;align-items:center;justify-content:space-between;gap:24px}
 .rs .logo{display:flex;align-items:center;gap:6px}
 .rs .logo b{font-weight:700;font-size:22px;letter-spacing:-.045em;color:var(--tx);line-height:1}
-.rs .logo i{background:rgb(124 196 255);color:rgb(8 8 10);font-weight:650;font-size:22px;font-style:normal;padding:0 .31em .28em .25em;border-radius:.26em;letter-spacing:-.03em;line-height:.94}
+.rs .logo i{background:rgb(124 196 255);color:rgb(8 8 10);font-weight:650;font-size:22px;font-style:normal;padding:0 .31em .28em .25em;border-radius:.26em;letter-spacing:-.03em;line-height:.94;margin-left:-.07em}
 .rs .steps{display:flex;gap:14px;align-items:center;list-style:none;margin:0;padding:0;font-size:13px;color:var(--mu)}
 .rs .steps li{display:flex;align-items:center;gap:8px}
 .rs .steps li.cur{color:var(--tx)}
