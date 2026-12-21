@@ -13,7 +13,7 @@ Every FundedSky perps account has a daily loss limit. Because crypto trades arou
 
 ## How the Line Is Set
 
-At 00:00 UTC the account records its **day start equity**: the higher of your balance and your equity at that moment. The daily loss line for that day is the day start equity minus your daily loss limit (a percentage of the starting balance: 3% on Sprint and Classic, 4% on Wide).
+At 00:00 UTC the account records its **day start equity**: the higher of your balance and your equity at that moment. The daily loss line for that day is the day start equity minus your daily loss limit (a percentage of the starting balance: 3% on Starter and Classic, 4% on Pro).
 
 If your equity falls to that line during the day, the account closes. The line does not move until the next 00:00 UTC, whatever you do in between.
 

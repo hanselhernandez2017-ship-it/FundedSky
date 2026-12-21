@@ -9,7 +9,7 @@ const BRAND = 'FundedSky';
 // Public pages: what search engines show. Titles stay under 60 characters and descriptions under 160, so Google shows them whole.
 const PAGES = {
   '/': { n: 'Home', title: 'Crypto Perps Prop Firm: Trade Our Capital | FundedSky', desc: 'Pass a one-step evaluation on FundedSky Trade with no time limit or minimum days, then trade our capital and keep 80% of the profit (90% with the add-on).' },
-  '/checkout': { n: 'Choose Your Account', title: 'Buy a Perps Evaluation: Sprint, Classic or Wide | FundedSky', desc: 'Pick your plan and account size, from 5K to 200K. See the price and the rules before you pay. One step, no time limit, no activation fee.' },
+  '/checkout': { n: 'Choose Your Account', title: 'Buy a Perps Evaluation: Starter, Classic or Pro | FundedSky', desc: 'Pick your plan and account size, from 5K to 200K. See the price and the rules before you pay. One step, no time limit, no activation fee.' },
   '/packs': { n: 'Packs', title: 'Evaluation Packs: Bundle Accounts and Save | FundedSky', desc: 'Buy FundedSky evaluation accounts in packs and save. See what each pack includes and what it costs before you pay.' },
   '/competitions': { n: 'Competitions', title: 'Free Perps Trading Competitions | FundedSky', desc: 'Join free FundedSky trading competitions on practice accounts. See the prizes, the rules and the live leaderboard.' },
   '/affiliates': { n: 'Affiliate Program', title: 'Affiliate Program: Earn Commission on Every Trader | FundedSky', desc: 'Join the FundedSky affiliate program. Share your link, earn commission when traders you refer buy, and get paid on a schedule.' },

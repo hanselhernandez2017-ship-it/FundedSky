@@ -34,7 +34,7 @@ test('planFor picks an active perps plan on FundedSky Trade, never the retired P
   assert.deepEqual(comps.planFor(cat, 50000), { plan: 'classic', size: 50000, platform: 'FundedSky Trade' });
   assert.equal(comps.planFor(cat, 50000, 'sprint').plan, 'sprint');
   // a size the plan does not sell is refused, never moved to the nearest size or another plan (owner, Dec 21 2026)
-  assert.throws(() => comps.planFor(cat, 100000, 'sprint'), /no \$100K Sprint account/);
+  assert.throws(() => comps.planFor(cat, 100000, 'sprint'), /no \$100K Starter account/);
   assert.throws(() => comps.planFor(cat, 90000), /no \$90K Classic account/);
   assert.throws(() => comps.planFor(cat, 50000, 'prime'), /Prime plan is not on sale/);
 });

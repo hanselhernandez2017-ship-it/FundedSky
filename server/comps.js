@@ -7,6 +7,7 @@ const core = require('./core');
 const content = require('./content');
 const PW = require('./perpsw');
 const { bad, clean } = require('./util');
+const catalogNames = require('./catalog');
 
 const isLive = (c) => c && (c.st === 'live' || c.st === 'running');
 const isOver = (c) => c && (c.st === 'ended' || c.st === 'done');
@@ -37,7 +38,7 @@ const dayText = (iso) => { const [y, m, d] = iso.split('-').map(Number); return 
 // ---- The plan competitions use (owner, Dec 21 2026): every competition account and every account prize (funded account or free
 // evaluation) is on the Classic plan, and the labels say so, so a winner can never pick a pricier plan for the same size.
 const COMP_PLAN = 'classic';
-const planWord = (id) => { const s = String(id || COMP_PLAN); return s.charAt(0).toUpperCase() + s.slice(1); };
+const planWord = (id) => catalogNames.familyName(String(id || COMP_PLAN));
 // A prize's plan: the one stored on it (a plan id), else Classic
 const planOfPrize = (p) => (p && /^[a-z0-9_-]{1,24}$/.test(String(p.plan || '')) ? String(p.plan) : COMP_PLAN);
 
@@ -160,7 +161,7 @@ async function validate(value) {
 
 // The plan a competition account or account prize is made on: an active, for-sale evaluation plan that trades on FundedSky Trade
 // (the plan named, else Classic), at exactly the size asked for. A size that plan does not sell is refused: never moved to the
-// nearest size or to another plan (a $150K prize must not quietly become a $100K or a Wide account).
+// nearest size or to another plan (a $150K prize must not quietly become a $100K or a Pro account).
 const COMP_PLATFORM = 'FundedSky Trade';
 // A futures-era competition account replaced by a FundedSky Trade one (server/compsperps.js movePerps): kept for the record, never
 // ranked, never counted as the trader's entry

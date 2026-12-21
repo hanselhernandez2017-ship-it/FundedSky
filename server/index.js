@@ -934,6 +934,8 @@ db.job(() => migrate()).then(() => db.job(async () => {
     try { const r = await require('./packs').migrateAplus(); if (r) console.log('Packs updated to lineup A+: ' + r.result); } catch (e) { console.error('packs A+ update', e.message); }
     try { const r = await require('./contentperps').legalOnce(); if (r && r.length) console.log('Legal documents: new versions recorded (' + r.map((x) => x.doc).join(', ') + ')'); } catch (e) { console.error('perps legal versions', e.message); }
   }
+  // plan names in saved text: Sprint is Starter and Wide is Pro (owner, Dec 21 2026); only still-default text changes (server/planrename.js)
+  try { const r = await require('./planrename').run(); if (r) console.log('Plan names updated in saved text: ' + r.result); } catch (e) { console.error('plan rename update', e.message); }
   // accounts sold without saved fees get them from their sale record (order line or evaluation); the rest are listed, never guessed
   try { const f = await require('./lineup2027').backfillFees(); if (f.filled.length || f.skipped.length) console.log(`Account fees: ${f.filled.length} filled, ${f.skipped.length} skipped (listed in kv migr.feesbackfill.v1)`); } catch (e) { console.error('fees backfill', e.message); }
   try { const n = await flows.taxEncryptOld(); if (n) console.log('Tax forms encrypted: ' + n); } catch (e) { console.error('tax form encryption', e.message); }

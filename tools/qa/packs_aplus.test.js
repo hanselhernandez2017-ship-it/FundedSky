@@ -27,9 +27,9 @@ const cat = C.DEFAULT_CATALOG;
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const RETIRED = ['cday', 'crs', 'cnews', 'ucons', 'uidle', 'rreset', 'rcons', 'e25', 'l50', 'm150'];
 const LINEUP = {
-  Common: ['Extra 5% Off', '10% Off a Sprint Evaluation', '15% Off Add-Ons'],
+  Common: ['Extra 5% Off', '10% Off a Starter Evaluation', '15% Off Add-Ons'],
   Uncommon: ['Extra 10% Off', '15% Off a Classic Evaluation', '30% Off Add-Ons'],
-  Rare: ['Extra 15% Off', '20% Off a Wide Evaluation', 'Free Fee Back Add-On'],
+  Rare: ['Extra 15% Off', '20% Off a Pro Evaluation', 'Free Fee Back Add-On'],
   Epic: ['Split Boost', 'Free 90% Split Add-On', 'Fast Track First Payout'],
   Legendary: ['90% Split', 'Free Add-On Pair'],
   Mythic: ['$500 Balance Card']
@@ -164,7 +164,7 @@ T2('priceCart: the automatic pick is the card that takes the most off THIS cart,
   const u = await freshUser(); const auto = (items) => core.priceCart(items, { userId: u.id });
   const c5 = await code(u.id, 'discount', 5, { maxOff: 50 }, 'Card: Extra 5% Off');
   const a30 = await code(u.id, 'discount', 30, { maxOff: 100, lines: 'addon' }, 'Card: 30% Off Add-Ons');
-  const sp = await code(u.id, 'discount', 10, { maxOff: 100, plan: 'sprint' }, 'Card: 10% Off a Sprint Evaluation');
+  const sp = await code(u.id, 'discount', 10, { maxOff: 100, plan: 'sprint' }, 'Card: 10% Off a Starter Evaluation');
   // no add-ons, Classic: the 30% and Sprint cards do not fit; the old "highest % first" pick would have applied nothing
   const r1 = await auto([it('classic', 50000)]); assert.equal(r1.coupon, c5); assert.equal(r1.autoCard, true); assert.equal(r1.lines.filter((l) => l.kind === 'coupon').length, 1);
   // a $50K Sprint: 10% beats 5%
