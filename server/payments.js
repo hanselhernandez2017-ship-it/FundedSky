@@ -270,6 +270,7 @@ async function createActivationOrder(user, body) {
 }
 async function activationOrderLocked(c, user, id) {
   const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2', [id, user.id]);
+  if (a && core.isPhase1(await core.catalog(), a)) bad(core.PHASE1.fund(false));
   if (!a || a.phase !== 'passed') bad('This account is not waiting for activation.');
   if (!(a.steps || {}).agreement) bad('Sign the funded agreement first.');
   const cat = await core.catalog(); const ord = a.order_id ? await c.one('SELECT items FROM orders WHERE id=$1', [a.order_id]) : null; const fee = core.feesOf(cat, a, ord).activation;

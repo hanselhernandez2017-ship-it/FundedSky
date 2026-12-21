@@ -296,10 +296,12 @@ function simTraits(kind) {
   return { skill: round2(sk), vol: round2(0.75 + Math.random() * 0.5), activity: round2(0.6 + Math.random() * 0.35), seed: Math.floor(Math.random() * 1e9) };
 }
 // comp: the competition id, written with the row so a perps competition account opens its trade account as 'comp' (never passes)
-async function createAccount(c, { userId, orderId, plan, size, platform, addons, kind, parentId, rs, fees, comp }) {
+// stage: 2 for the Phase 2 evaluation of a two-step plan (openPhase2, with the baked R.phase2Snap snapshot); anything else is 1
+async function createAccount(c, { userId, orderId, plan, size, platform, addons, kind, parentId, rs, fees, comp, stage }) {
   const cat = await catalog(); const fee = fees || feesNow(cat, plan, size);
   let snap = rs || R.snapshot(cat, plan, size);
   const k = kind || (plan === 'instant' ? 'funded' : 'evaluation');
+  const stg = Number(stage) === 2 && k === 'evaluation' ? 2 : 1;
   // Keep 100%: 100% split on the first 3 payouts, written into this account's rule snapshot (rules.keep100Snap), on every plan. On an
   // evaluation it goes into the evaluation's snapshot (its funded rules); the funded account opens from that snapshot (rs, passed in by
   // activateFunded, already carrying it) and a reset keeps the same row and snapshot. Only an account bought with it gets it; the add-on
@@ -313,9 +315,9 @@ async function createAccount(c, { userId, orderId, plan, size, platform, addons,
   const freeResets = (addons || []).includes('reset') ? 1 : 0;
   // a perps account always trades on FundedSky Trade, whatever platform the caller passed (older carts, packs, competitions, mock data)
   const perps = R.isPerps(cat, { plan, size, rs: snap });
-  const row = await c.one(`INSERT INTO accounts(id,user_id,order_id,parent_id,plan,size,platform,kind,phase,start_bal,balance,peak_eod,floor,cycle_profit_start,addons,free_resets,today_date,sim,funded_at,rs,fees,comp)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
-  [id, userId, orderId || null, parentId || null, plan, size, perps ? TRADE_PLATFORM : platform || TRADE_PLATFORM, k, st.start_bal, st.balance, st.peak_eod, st.floor, st.cycle_profit_start, JSON.stringify(addons || []), freeResets, tradeDate(), simTraits(k), k === 'funded' ? new Date() : null, snap, fee ? JSON.stringify(fee) : null, comp || null]);
+  const row = await c.one(`INSERT INTO accounts(id,user_id,order_id,parent_id,plan,size,platform,kind,phase,start_bal,balance,peak_eod,floor,cycle_profit_start,addons,free_resets,today_date,sim,funded_at,rs,fees,comp,stage)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
+  [id, userId, orderId || null, parentId || null, plan, size, perps ? TRADE_PLATFORM : platform || TRADE_PLATFORM, k, st.start_bal, st.balance, st.peak_eod, st.floor, st.cycle_profit_start, JSON.stringify(addons || []), freeResets, tradeDate(), simTraits(k), k === 'funded' ? new Date() : null, snap, fee ? JSON.stringify(fee) : null, comp || null, stg]);
   // FundedSky Trade: the trade account opens in this same transaction (a rollback leaves neither)
   if (perps) await require('./trade/bridge').openFor(c, row, { cat });
   // the account's History shows the split it was sold with (Keep 100%)
@@ -456,6 +458,8 @@ async function activateFunded(c, accountId, userId, orderId, opt) {
   const cat0 = await catalog();
   const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
   if (!a) bad('Account not found', 404);
+  // Phase 1 of a two-step never opens a funded account (its pass opens Phase 2: openPhase2)
+  if (isPhase1(cat0, a)) bad(PHASE1.fund(opt && opt.staff));
   if (a.phase !== 'passed') bad('This account has not passed yet.');
   const existing = await c.one('SELECT id FROM accounts WHERE parent_id=$1', [a.id]);
   if (existing) return existing.id;
@@ -480,15 +484,68 @@ async function activateFunded(c, accountId, userId, orderId, opt) {
   return id;
 }
 
+// ---------- Two-step evaluations (docs/plans/two-step-plan.md section 3) ----------
+// Phase 1: an evaluation of a two-step plan at stage 1 (R.isTwoStep && R.stageOf 1). Its pass opens Phase 2 (openPhase2); it never
+// signs the funded agreement, opens a funded account or takes a payout. The same test everywhere: the agreement (signAgreement,
+// agreementReady, payments.createActivationOrder, automations' reminders), funding (activateFunded, fundState, staffFund) and payouts
+// (requestPayout). kind 'evaluation' is part of it: a funded account from a two-step is two-step too, and must still be paid.
+const isPhase1 = (cat, a) => !!a && a.kind === 'evaluation' && R.isTwoStep(cat, a) && R.stageOf(a) === 1;
+const PHASE1 = {
+  agreement: 'This is Phase 1 of a 2-Step evaluation. There is no agreement to sign yet: pass Phase 2 first.',
+  fund: (staff) => (staff ? 'This is Phase 1 of a 2-Step evaluation. It cannot be funded: its pass opens Phase 2, and the funded account comes after Phase 2 passes.' : 'This is Phase 1 of a 2-Step evaluation. Pass Phase 2 to get your funded account.'),
+  payout: 'This is Phase 1 of a 2-Step evaluation. Payouts start on the funded account, after you pass Phase 2.'
+};
+// Phase 1 passed -> its Phase 2: a new evaluation account (same trader, plan, size, order, fees and add-ons; stage 2; the baked
+// R.phase2Snap snapshot of Phase 1's own snapshot, so later catalog edits and Phase 1's add-on effects carry as sold; Risk overrides
+// (accounts.ovr) are not copied), opened on FundedSky Trade in this transaction (createAccount -> bridge.openFor). Phase 1 closes with
+// steps.phase2; Phase 2's steps are { root: Phase 1 id, phase1: {...} } (rules.cbFor follows root, and activateFunded copies steps to
+// the funded account). Phase 1 keeps passed_at empty (bridge.mirror): the Passed certificate, the 500 credits, the Passed and
+// Agreement emails and the team alert are for the final pass only (owner decision 7); here: the bell, and the 'phase2' email when
+// that template exists (mail.sendT skips a missing one). No traderCaps check: Phase 2 replaces Phase 1.
+// Idempotent: Phase 1's row is locked, and a child already there is returned ({ id, created: false }), so a retried outbox row, the
+// sweep (bridge.openMissingPhase2) and staff all open one Phase 2. c: the caller's transaction (null: its own). opt.after: functions
+// to run after the caller commits (the outbox); without c they run after this call's own commit. opt.why, opt.actor: the audit row.
+async function openPhase2(c, phase1, opt = {}) {
+  if (!c) {
+    const after = []; const r = await db.tx((t) => openPhase2(t, phase1, Object.assign({}, opt, { after })));
+    for (const f of after) { try { await f(); } catch (e) { console.error('openPhase2 after', e.message); } }
+    return r;
+  }
+  const cat = await catalog(); const pid = String(phase1 && typeof phase1 === 'object' ? phase1.id : phase1 || '');
+  const a = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [pid]); if (!a) bad('Account not found', 404);
+  const kid = await c.one('SELECT id FROM accounts WHERE parent_id=$1 ORDER BY created_at LIMIT 1', [a.id]);
+  if (kid) return { id: kid.id, created: false };
+  if (!isPhase1(cat, a)) bad('Only Phase 1 of a 2-Step evaluation opens a Phase 2.');
+  if (a.phase !== 'passed') bad('Phase 1 has not passed yet.');
+  const now = new Date().toISOString(); const st1 = a.steps || {}; const passedAt = st1.passed || now;
+  const ta1 = await c.one('SELECT id FROM trade_accounts WHERE fs_account=$1', [a.id]);
+  const id = await createAccount(c, { userId: a.user_id, orderId: a.order_id, plan: a.plan, size: a.size, platform: a.platform, addons: a.addons || [], kind: 'evaluation', stage: 2,
+    parentId: a.id, rs: R.phase2Snap(a.rs || R.snapshot(cat, a.plan, a.size)), fees: a.fees || feesOf(cat, a) });
+  const phase1Log = { id: a.id, passed_at: passedAt, balance: round2(a.balance), start: round2(a.start_bal), days_traded: a.days_traded || 0, best_day: round2(a.best_day || 0), trade: ta1 ? 'T' + ta1.id : null };
+  await c.q('UPDATE accounts SET steps=$2 WHERE id=$1', [id, { root: a.id, phase1: phase1Log, started: now }]);
+  await c.q("UPDATE accounts SET phase='closed', closed_at=now(), steps=$2 WHERE id=$1", [a.id, Object.assign({}, st1, { passed: passedAt, phase2: id })]);
+  const meta = { phase1: a.id, phase2: id, via: opt.why || 'pass', balance: round2(a.balance) };
+  await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4),($1,$2,$5,$4)', [opt.actor || null, 'account.phase2', a.id, meta, id]);
+  const b = await c.one('SELECT * FROM accounts WHERE id=$1', [id]); const tgt = R.rulesFor(cat, b).target;
+  await notify(c, a.user_id, `You passed Phase 1 of ${a.id}`, `Your Phase 2 account ${id} is open on FundedSky Trade.${tgt > 0 ? ` Reach the ${money(tgt)} Phase 2 target to get funded.` : ''}`, 'account?acct=' + id);
+  // TODO(twostep-emails): the 'phase2' template; until it exists mail.sendT skips it ('off'). Vars below are its contract.
+  const vars = { account: id, phase1: a.id, plan: await pName(a.plan), size: kLabel(a.size), target: tgt > 0 ? money(tgt) : '', url: require('./auth').BASE() + '/app#account?acct=' + id };
+  const send = () => M('phase2', a.user_id, vars);
+  if (Array.isArray(opt.after)) opt.after.push(send); else send();
+  return { id, created: true };
+}
+
 // "Your funded agreement is ready": once the evaluation is passed and identity is verified.
 // It quotes the funded account this evaluation will open, from its purchase snapshot (rules.fundedOf), not today's catalog.
 async function agreementReady(c, a) {
   const cat = await catalog();
+  if (isPhase1(cat, a)) { console.log(`[core] ${a.id} is Phase 1 of a 2-Step: no agreement email`); return; }
   M('agreement', a.user_id, Object.assign({ account: a.id, url: require('./auth').BASE() + '/app#account?acct=' + a.id }, require('./fills').agreementVars(cat, a)));
 }
 async function signAgreement(userId, accountId) {
   return db.tx(async (c) => {
     const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
+    if (a && isPhase1(await catalog(), a)) bad(PHASE1.agreement);
     if (!a || a.phase !== 'passed') bad('This account is not waiting for an agreement.');
     const steps = { ...(a.steps || {}), agreement: new Date().toISOString() };
     await c.q('UPDATE accounts SET steps=$2 WHERE id=$1', [a.id, steps]);
@@ -509,7 +566,8 @@ async function signAgreement(userId, accountId) {
 // sold with (feesOf, as the dashboard and payments.createActivationOrder read it) is paid, or it has none.
 // fundState: what is done and what is still missing. need: 'agreement' and/or 'fee'; opens: nothing is missing.
 async function fundState(c, a) {
-  const cat = await catalog(); const ord = a.order_id ? await c.one('SELECT items FROM orders WHERE id=$1', [a.order_id]) : null;
+  const cat = await catalog(); if (isPhase1(cat, a)) bad(PHASE1.fund(true));
+  const ord = a.order_id ? await c.one('SELECT items FROM orders WHERE id=$1', [a.order_id]) : null;
   const fee = feesOf(cat, a, ord).activation; const signed = (a.steps || {}).agreement || null;
   const paid = fee ? await c.one("SELECT id, code, meta FROM orders WHERE kind='activation' AND status='paid' AND user_id=$1 AND meta->>'account'=$2 ORDER BY id DESC LIMIT 1", [a.user_id, a.id]) : null;
   const need = [].concat(signed ? [] : ['agreement'], fee && !paid ? ['fee'] : []);
@@ -525,6 +583,7 @@ async function fundState(c, a) {
 // account and the reason.
 async function staffFund(actorId, accountId, reason) {
   const a0 = await db.one('SELECT * FROM accounts WHERE id=$1', [accountId]); if (!a0) bad('Account not found', 404);
+  if (isPhase1(await catalog(), a0)) bad(PHASE1.fund(true));
   if (a0.phase !== 'passed') { const kid = await db.one('SELECT id FROM accounts WHERE parent_id=$1', [a0.id]); bad(kid ? `This evaluation is already funded: ${kid.id}.` : 'Account has not passed.'); }
   // the per-trader funded cap (traderCaps.funded): checked before anything is asked or opened, in staff words (activateFunded checks again)
   if (!(await db.one('SELECT 1 FROM accounts WHERE parent_id=$1', [a0.id]))) await require('./payments').checkCaps(a0.user_id, [{ plan: a0.plan, size: a0.size, qty: 1, kind: 'funded' }], await catalog(), { staff: true });
@@ -706,6 +765,7 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     const cat = await catalog();
     const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
     if (!a) bad('Account not found', 404);
+    if (isPhase1(cat, a)) bad(PHASE1.payout);
     const open = await c.all('SELECT status, gross FROM payouts WHERE account_id=$1 AND status = ANY($2)', [a.id, OPEN_PAY]);
     const os = await c.all("SELECT id, meta FROM orders WHERE user_id=$1 AND meta ? 'chargeback'", [userId]);
     // FundedSky Trade: the perps quote reads the trade account, its days and payouts, loaded here under the locks
@@ -878,4 +938,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   return out;
 }
 
-module.exports = { PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };
+module.exports = { isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };

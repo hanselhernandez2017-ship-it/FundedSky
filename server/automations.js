@@ -39,6 +39,8 @@ async function runOnce() {
   // one time: Support's saved replies go to the FundedSky Trade defaults unless staff edited them (server/perpsw.js macrosOnce)
   try { const m = await require('./perpsw').macrosOnce(); if (m) out.supportMacros = m; } catch (e) { console.error('support macros', e.message); }
   try { const n = await require('./mail').releaseHeld(); if (n) out.mailReleased = n; } catch (e) { console.error('releaseHeld', e.message); }
+  // two-step: a passed Phase 1 whose Phase 2 the outbox did not open gets it now (bridge.openMissingPhase2, idempotent)
+  try { const r = await require('./trade/bridge').openMissingPhase2({ why: 'automations' }); if (r.opened.length) out.phase2Opened = r.opened.length; } catch (e) { console.error('open missing Phase 2', e.message); }
   // once a day (Eastern Time): files on tickets solved more than 6 months ago are deleted (the messages stay)
   try { if (await once('fileprune:' + new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }))) { const n = await require('./files').prune(); if (n) out.filesRemoved = n; } } catch (e) { console.error('file retention', e.message); }
   // data export files that were downloaded or expired are deleted (server/dataexport.js); the download route also refuses them
@@ -187,6 +189,8 @@ function stop() { stopped = true; timers.forEach((t) => clearTimeout(t)); timers
 const SIGN_DAYS = [1, 3]; const PAY_DAYS = [1, 3, 7];
 async function passedReminders(a, cat, now = Date.now()) {
   if (a.phase !== 'passed' || a.comp) return '';
+  // Phase 1 of a two-step has no agreement or fee: its pass opens Phase 2 (core.openPhase2)
+  if (core.isPhase1(cat, a)) return '';
   const st = a.steps || {}; const ago = (t) => (now - new Date(t).getTime()) / 864e5;
   const top = (days, at) => { const d = days.filter((x) => ago(at) >= x); return d.length ? d[d.length - 1] : null; };
   const go = 'account?acct=' + a.id; const url = BASE() + '/app#' + go;
