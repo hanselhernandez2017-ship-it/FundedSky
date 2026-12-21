@@ -13,15 +13,23 @@ function startCatalog(root) {
   const SZB = (z, px, key, off) => (window.FSSIZE ? FSSIZE.sizeBadge(z, { px, key, deco: true, off: !!off, theme: root.classList.contains('light') ? 'light' : 'dark' }) : ''); if (window.FSSIZE) FSSIZE.follow(root);
   const F = window.FSG; const BO = F.BO; const LIVE = JSON.parse(JSON.stringify(BO.catalog));
   const SIZES = [...new Set([25000, 50000, 100000, 150000].concat(...LIVE.plans.map((p) => p.sizes.map((z) => z.size))))].sort((a, b) => a - b);
-  const PLAT_ID = { Tradovate: 'tradovate', NinjaTrader: 'ninja', TradingView: 'tv', Rithmic: 'rithmic' }; const PLAT_NAME = Object.fromEntries(Object.entries(PLAT_ID).map(([n, i]) => [i, n]));
+  const PLAT_ID = { Tradovate: 'tradovate', NinjaTrader: 'ninja', TradingView: 'tv', Rithmic: 'rithmic', 'FundedSky Trade': 'fstrade' }; const PLAT_NAME = Object.fromEntries(Object.entries(PLAT_ID).map(([n, i]) => [i, n]));
   const paidOrders = (BO.orders || []).filter((o) => o.status === 'paid');
+  // perps catalog: plans whose rule sets have mode 'perps' trade on FundedSky Trade only, so they have no platform choice
+  const isPerpsSet = (o) => !!o && typeof o === 'object' && ((o.eval && o.eval.mode === 'perps') || (o.funded && o.funded.mode === 'perps'));
+  const planPerps = (cat, id) => Object.values(((cat || {}).planRules || {})[id] || {}).some(isPerpsSet);
+  const LIVE_PERPS = Object.keys(LIVE.planRules || {}).some((id) => planPerps(LIVE, id));
+  const livePlan = (id) => LIVE.plans.find((x) => x.id === id);
+  const isLocked = (id) => { const lp = livePlan(id); return !!lp && LIVE_PERPS && (lp.active === false || lp.forSale === false); };
+  const PLEV = [['btc_eth', 'BTC and ETH'], ['top10', 'Top 10 Coins'], ['crypto', 'Other Crypto'], ['equity', 'Stocks and Indices'], ['metals_energy', 'Metals and Energy'], ['fx', 'Forex (0 = Off)']];
+  const r2 = (x) => Math.round(x * 100) / 100;
   function fromCat(cat) {
     const X = cat.x || {}; const XP = X.plans || {};
     const addonIds = [...new Set(Object.keys(cat.addons || {}).concat((X.addons || []).map((a) => a.id)))];
     const plans = cat.plans.map((p, k) => { const xp = XP[p.id] || {};
-      return { id: p.id, name: p.short || p.name, full: p.name, kind: p.kind, slug: xp.slug || p.id, badge: p.badge || '', billing: xp.billing || 'one-time', status: p.active ? 'live' : (xp.status === 'draft' ? 'draft' : 'hidden'), sort: xp.sort || k + 1, desc: p.desc || '',
+      return { id: p.id, name: p.short || p.name, full: p.name, kind: p.kind, slug: xp.slug || p.id, badge: p.badge || '', billing: xp.billing || 'one-time', status: (LIVE_PERPS && p.forSale === false) ? 'retired' : p.active ? 'live' : (xp.status === 'draft' ? 'draft' : (LIVE_PERPS ? 'retired' : 'hidden')), perps: planPerps(cat, p.id), sort: xp.sort || k + 1, desc: p.desc || '',
         sizes: SIZES.map((sz) => { const z = p.sizes.find((y) => y.size === sz); const xz = (xp.sizes || {})[sz] || {}; return { size: sz, price: z ? z.price : (xz.price || 0), compare: xz.compare == null ? null : xz.compare, floor: z ? (+z.floor || 0) : (+xz.floor || 0), active: !!z, sched: xz.sched || null, act: z ? (z.activation || 0) : (xz.act || 0), rst: z ? (z.reset == null ? null : z.reset) : (xz.rst == null ? null : xz.rst) }; }),
-        platforms: Object.fromEntries(Object.keys(PLAT_NAME).map((id) => [id, (p.platforms || []).includes(PLAT_NAME[id])])), defPlatform: xp.defPlatform || PLAT_ID[(p.platforms || [])[0]] || 'tradovate',
+        platforms: Object.fromEntries(Object.keys(PLAT_NAME).map((id) => [id, (p.platforms || []).includes(PLAT_NAME[id])])), defPlatform: planPerps(cat, p.id) ? 'fstrade' : (xp.defPlatform || PLAT_ID[(p.platforms || [])[0]] || 'tradovate'),
         addons: Object.fromEntries(addonIds.map((a) => [a, (p.addons || []).includes(a)])), bundles: xp.bundles || Object.assign({ tier: true }, Object.fromEntries(Object.keys(p.bundleOff || {}).filter((b) => p.bundleOff[b]).map((b) => [b, false]))) }; });
     const addons = addonIds.map((id) => { const a = (cat.addons || {})[id]; const xa = (X.addons || []).find((y) => y.id === id) || {}; return a ? { id, name: a.name, pricing: a.flat != null ? 'flat' : 'percent', value: a.flat != null ? a.flat : a.pct, pctBy: Object.assign({}, a.pctBy || {}), consAdd: (a.fx && +a.fx.consistencyAdd) || 0, discountable: a.discountable !== false, effect: a.desc || '', status: a.forSale === false ? 'retired' : 'live' } : Object.assign({ status: 'off' }, xa); });
     const tierB = (cat.bundles || []).slice().sort((a, b) => a.min - b.min);
@@ -30,12 +38,15 @@ function startCatalog(root) {
       .concat((X.promos || []).filter((y) => y.kind === 'auto' || !(cat.promos || []).some((q) => q.code === y.code)).map((y) => Object.assign({}, y, { status: y.kind === 'auto' ? y.status : 'off' })));
     promos.forEach((q) => { q.uses = q.code ? paidOrders.filter((o) => String(o.promo || '').toUpperCase() === q.code.toUpperCase()).length : 0; });
     const rules = [];
-    plans.forEach((p) => p.sizes.forEach((z) => { const inst = p.kind === 'funded'; const base = (inst ? (cat.instantRules || {}) : (cat.evalRules || {}))[z.size]; if (!base) return; const o = (((cat.planRules || {})[p.id]) || {})[z.size] || {}; const com = inst ? cat.instantCommon || {} : cat.evalCommon || {}; const fc = cat.fundedCommon || {};
-      const live = { id: uid('r'), plan: p.id, size: z.size, version: o.version || 1, status: z.active ? 'live' : 'retired', target: o.target != null ? o.target : inst ? base.goal : base.target, daily: o.dll != null ? o.dll : base.dll, dd: o.maxLoss != null ? o.maxLoss : base.maxLoss, ddType: 'Trailing EOD', contracts: o.contracts != null ? o.contracts : base.contracts, minDays: o.minDays != null ? o.minDays : (com.minDays || 0), consistency: o.consistency != null ? o.consistency : (inst ? com.consistency : (cat.evalCommon || {}).consistency), split: o.split != null ? o.split : inst ? com.splitLater : fc.split, payoutMin: o.payoutMin != null ? o.payoutMin : (inst ? com.payoutMin : fc.payoutMin), accounts: (BO.accounts || []).filter((a) => a.plan === p.id && a.size === z.size && !['breached', 'closed'].includes(a.phase)).length };
+    plans.forEach((p) => p.sizes.forEach((z) => { const inst = p.kind === 'funded';
+      { const o0 = (((cat.planRules || {})[p.id]) || {})[z.size]; if (z.active && isPerpsSet(o0)) { const E = o0.eval || {}, U = o0.funded || {};
+        rules.push({ id: uid('r'), plan: p.id, size: z.size, version: o0.version || 1, status: p.status === 'retired' ? 'retired' : 'live', perps: { eval: JSON.parse(JSON.stringify(E)), funded: JSON.parse(JSON.stringify(U)) }, target: E.target || 0, daily: E.dll || 0, dd: E.maxLoss || 0, ddType: 'Static', contracts: 0, minDays: 0, consistency: 0, split: U.split || 0, payoutMin: U.payoutMin || 0, accounts: (BO.accounts || []).filter((a) => a.plan === p.id && a.size === z.size && !['breached', 'closed'].includes(a.phase)).length }); return; } }
+      const base = (inst ? (cat.instantRules || {}) : (cat.evalRules || {}))[z.size]; if (!base) return; const o = (((cat.planRules || {})[p.id]) || {})[z.size] || {}; const com = inst ? cat.instantCommon || {} : cat.evalCommon || {}; const fc = cat.fundedCommon || {};
+      const live = { id: uid('r'), plan: p.id, size: z.size, version: o.version || 1, status: z.active && !(LIVE_PERPS && p.status === 'retired') ? 'live' : 'retired', target: o.target != null ? o.target : inst ? base.goal : base.target, daily: o.dll != null ? o.dll : base.dll, dd: o.maxLoss != null ? o.maxLoss : base.maxLoss, ddType: 'Trailing EOD', contracts: o.contracts != null ? o.contracts : base.contracts, minDays: o.minDays != null ? o.minDays : (com.minDays || 0), consistency: o.consistency != null ? o.consistency : (inst ? com.consistency : (cat.evalCommon || {}).consistency), split: o.split != null ? o.split : inst ? com.splitLater : fc.split, payoutMin: o.payoutMin != null ? o.payoutMin : (inst ? com.payoutMin : fc.payoutMin), accounts: (BO.accounts || []).filter((a) => a.plan === p.id && a.size === z.size && !['breached', 'closed'].includes(a.phase)).length };
       if (inst) { const cp = (cat.instantCaps || {})[z.size] || {}; Object.assign(live, { capFirst: cp.first || 0, capLater: cp.later || 0, capLife: cp.lifetime || 0 }); }
       { const fcp = (cat.fundedCaps || {})[z.size] || {}; live.ph = { eval: o.eval, funded: o.funded }; live.fd = inst ? { maxLoss: base.maxLoss, dll: base.dll, contracts: base.contracts, winDays: com.winDays, winDayMin: com.winDayMin, consistency: com.consistency, lockAt: com.cushion, buffer: com.cushion, reviewAfter: com.reviewAfter, splitFirst: com.splitFirst, splitFirstCount: com.splitFirstCount, half: false }
         : { maxLoss: base.maxLoss, dll: base.dll, contracts: base.contracts, winDays: fc.winDays, winDayMin: fc.winDayMin, consistency: fc.consistency, lockAt: fc.lockAbove, buffer: fc.cushion, reviewAfter: fc.reviewAfter, half: fc.halfContractsUntilFirstPayout !== false, capFirst: fcp.first, capLater: fcp.later, capLife: fcp.lifetime }; }
-      rules.push(live); ((X.oldRules || {})[p.id + ':' + z.size] || []).forEach((r) => rules.push(Object.assign({}, r, { id: uid('r'), status: 'retired', accounts: 0 }))); }));
+      rules.push(live); ((X.oldRules || {})[p.id + ':' + z.size] || []).forEach((r) => rules.push(Object.assign({}, r, { id: uid('r'), plan: p.id, size: z.size, status: 'retired', accounts: 0 }))); }));
     // the bundle ladder (server/core.js): codes first, then each extra account of a plan gets more off, up to a total discount cap
     const ladder = { on: (cat.bundleMode || 'ladder') === 'ladder', steps: (Array.isArray(cat.bundleLadder) && cat.bundleLadder.length ? cat.bundleLadder : [0, 10, 15, 20, 100]).map(Number), cap: cat.maxDiscountPct == null ? 50 : +cat.maxDiscountPct };
     return { ladder, plans, platforms: Object.keys(PLAT_NAME).map((id) => Object.assign({ id, name: PLAT_NAME[id], adapter: 'Simulator', visible: true }, ((X.platforms || []).find((x) => x.id === id) || {}))), addons, bundles, promos, rules, version: cat.version || 1 };
@@ -107,10 +118,11 @@ function startCatalog(root) {
         if (p.kind === 'funded') { const rr = S.rules.filter((r) => r.plan === p.id && r.size === z.size && r.status !== 'retired').sort((a, b) => b.version - a.version)[0]; if (rr && !(+rr.capFirst > 0)) out.push({ lvl: 'err', text: `${p.name} ${K(z.size)} has no payout limits. Add them in Rule Sets.`, go: ['rules'] }); }
         if (z.floor && z.price && z.floor > z.price) out.push({ lvl: 'err', text: `${p.name} ${K(z.size)} floor price is above its price`, go: ['plan', p.id] });
       });
-      if (!Object.values(p.platforms).some(Boolean)) out.push({ lvl: 'err', text: `${p.name} has no platform switched on`, go: ['plan', p.id] });
-      if (!p.platforms[p.defPlatform]) out.push({ lvl: 'warn', text: `${p.name} default platform is switched off`, go: ['plan', p.id] });
+      if (!p.perps && !Object.values(p.platforms).some(Boolean)) out.push({ lvl: 'err', text: `${p.name} has no platform switched on`, go: ['plan', p.id] });
+      if (!p.perps && !p.platforms[p.defPlatform]) out.push({ lvl: 'warn', text: `${p.name} default platform is switched off`, go: ['plan', p.id] });
       if (!p.sizes.some((z) => z.active)) out.push({ lvl: 'err', text: `${p.name} is live with no sizes on`, go: ['plan', p.id] });
     });
+    S.rules.filter((r) => r.perps && r.status !== 'retired').forEach((r) => { const pl = plan(r.plan); if (!pl || pl.status === 'retired') return; perpsErrors(r.perps).forEach((m) => out.push({ lvl: 'err', text: `${pl.name} ${K(r.size)} v${r.version}: ${m}`, go: ['rules'] })); });
     S.promos.forEach((pr) => {
       const st = promoState(pr)[0];
       if (st === 'Ended' || st === 'Paused') return;
@@ -234,22 +246,23 @@ function startCatalog(root) {
   const draftOf = () => { const o = { fmt: 2 }; DRAFT_KEYS.forEach((k) => { o[k] = S[k]; }); o.recovery = { on: S.recovery.on, delay: S.recovery.delay, pct: S.recovery.pct, expiry: S.recovery.expiry, oneTime: S.recovery.oneTime, firstOnly: S.recovery.firstOnly }; return o; };
   function toCat0() {
     const c = JSON.parse(JSON.stringify(LIVE)); const live = (p, z) => S.rules.filter((r) => r.plan === p && r.size === z && (r.status === 'live' || r.status === 'draft')).sort((a, b) => b.version - a.version)[0];
-    c.plans = S.plans.slice().sort((x, y) => (+x.sort || 0) - (+y.sort || 0)).map((p) => { const old = LIVE.plans.find((x) => x.id === p.id) || {}; return { id: p.id, name: old.name && old.short === p.name ? old.name : p.name + ' Plan', short: p.name, kind: p.kind || old.kind || 'evaluation', desc: p.desc, badge: p.badge, active: p.status === 'live', defPlatform: PLAT_NAME[p.defPlatform] || undefined, bundleOff: Object.fromEntries(S.bundles.filter((b) => (p.bundles || {})[b.id] === false).map((b) => [b.id, true])),
-      sizes: p.sizes.filter((z) => z.active && +z.price > 0).map((z) => Object.assign({ size: z.size, price: +z.price, activation: +(((S.fees[p.id] || {})[z.size] || {}).activation || 0) }, z.floor ? { floor: +z.floor } : {}, z.compare ? { compare: +z.compare } : {}, z.sched && z.sched.price ? { sched: { price: +z.sched.price, at: z.sched.at || z.sched.date || z.sched.when } } : {}, ((S.fees[p.id] || {})[z.size] || {}).reset ? { reset: +S.fees[p.id][z.size].reset } : {})), addons: Object.keys(p.addons || {}).filter((a) => p.addons[a] && S.addons.some((x) => x.id === a && x.status === 'live')), platforms: Object.keys(p.platforms || {}).filter((k) => p.platforms[k] && (S.platforms.find((x) => x.id === k) || {}).visible !== false).map((k) => PLAT_NAME[k]).filter(Boolean).sort((a, b) => { const o = old.platforms || []; const ia = o.indexOf(a), ib = o.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); }) }; });
+    c.plans = S.plans.slice().sort((x, y) => (+x.sort || 0) - (+y.sort || 0)).map((p) => { const old = LIVE.plans.find((x) => x.id === p.id) || {}; if (isLocked(p.id)) return JSON.parse(JSON.stringify(old)); return Object.assign(p.perps ? { resets: old.resets === undefined ? false : old.resets } : {}, old.forSale === undefined ? {} : { forSale: old.forSale }, { id: p.id, name: old.name && old.short === p.name ? old.name : p.name + ' Plan', short: p.name, kind: p.kind || old.kind || 'evaluation', desc: p.desc, badge: p.badge, active: p.status === 'live', defPlatform: PLAT_NAME[p.defPlatform] || undefined, bundleOff: Object.fromEntries(S.bundles.filter((b) => (p.bundles || {})[b.id] === false).map((b) => [b.id, true])),
+      sizes: p.sizes.filter((z) => z.active && +z.price > 0).map((z) => Object.assign({ size: z.size, price: +z.price, activation: +(((S.fees[p.id] || {})[z.size] || {}).activation || 0) }, z.floor ? { floor: +z.floor } : {}, z.compare ? { compare: +z.compare } : {}, z.sched && z.sched.price ? { sched: { price: +z.sched.price, at: z.sched.at || z.sched.date || z.sched.when } } : {}, ((S.fees[p.id] || {})[z.size] || {}).reset ? { reset: +S.fees[p.id][z.size].reset } : {})), addons: Object.keys(p.addons || {}).filter((a) => p.addons[a] && S.addons.some((x) => x.id === a && x.status === 'live')), platforms: Object.keys(p.platforms || {}).filter((k) => p.platforms[k] && (S.platforms.find((x) => x.id === k) || {}).visible !== false).map((k) => PLAT_NAME[k]).filter(Boolean).sort((a, b) => { const o = old.platforms || []; const ia = o.indexOf(a), ib = o.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); }) }, p.perps ? { defPlatform: undefined } : {}); });
     // live add-ons, and retired ones kept with forSale: false (accounts that bought them still read them; never sold again). pctBy: a
     // percent per plan, only where it differs from the add-on's own percent. fx: the rule effect (server rules.fxOf), only when set.
     c.addons = {}; S.addons.filter((a) => a.status === 'live' || a.status === 'retired').forEach((a) => { const by = a.pricing === 'flat' ? {} : Object.fromEntries(Object.entries(a.pctBy || {}).filter(([pid, v]) => v !== '' && v != null && Number.isFinite(+v) && +v !== +a.value && S.plans.some((p) => p.id === pid)).map(([pid, v]) => [pid, +v]));
-      c.addons[a.id] = Object.assign({ name: a.name, desc: a.effect || '', discountable: a.discountable !== false }, a.pricing === 'flat' ? { flat: +a.value, pct: 0 } : { pct: +a.value }, Object.keys(by).length ? { pctBy: by } : {}, +a.consAdd > 0 ? { fx: { consistencyAdd: +a.consAdd } } : {}, a.status === 'retired' ? { forSale: false } : {}); });
+      c.addons[a.id] = Object.assign({ name: a.name, desc: a.effect || '', discountable: a.discountable !== false }, a.pricing === 'flat' ? { flat: +a.value, pct: 0 } : { pct: +a.value }, Object.keys(by).length ? { pctBy: by } : {}, +a.consAdd > 0 ? { fx: { consistencyAdd: +a.consAdd } } : {}, a.status === 'retired' ? { forSale: false } : {}); const la = (LIVE.addons || {})[a.id] || {}; ['split', 'refund'].forEach((k) => { if (la[k] !== undefined) c.addons[a.id][k] = la[k]; }); });
     const tb = S.bundles.find((b) => b.type === 'tier' && b.status === 'live'); c.bundles = tb ? (tb.tiers || []).map((t) => ({ id: 'b' + t.min, buy: `Buy ${t.min} Accounts`, get: `Save ${t.pct}%`, min: +t.min, pct: +t.pct })) : []; c.bundleName = tb ? tb.name : undefined; c.bundleSamePlan = tb ? !!tb.samePlan : undefined; c.bundleRules = S.bundles.filter((b) => b.status === 'live' && b.type !== 'tier').map((b) => b.type === 'mix' ? { id: b.id, type: 'mix', name: b.name, mixPlans: b.mixPlans || [], min: +b.min || 2, pct: +b.pct || 0 } : { id: b.id, type: 'fixed', name: b.name, items: (b.items || []).map((it) => ({ plan: it.plan, size: +it.size, qty: +it.qty || 1 })), price: +b.price || 0 });
     const promoOut = (q) => ({ code: q.code ? q.code.toUpperCase() : undefined, pct: q.vtype === 'percent' ? +q.value : 0, vtype: q.vtype || 'percent', value: +q.value || 0, freeAddon: q.freeAddon || undefined, name: q.name, desc: q.desc || (q.vtype === 'fixed' ? `$${q.value} off` : q.vtype === 'free' ? 'Free add-on' : `${q.value}% off`), plans: q.plans || [], sizes: (q.sizes || []).map(Number), lines: q.lines, withBundles: !!q.withBundles, first: !!q.first, minCart: +q.minCart || 0, countries: q.countries || '', total: +q.total || 0, maxOff: +q.maxOff || 0, perTrader: +q.perTrader || 0, once: +q.perTrader === 1, exclusive: !!q.exclusive, priority: +q.priority || 10, active: q.status === 'on', starts: q.start || undefined, ends: q.end || undefined });
     c.bundleMode = S.ladder.on ? 'ladder' : 'tier'; c.bundleLadder = S.ladder.steps.map((v) => Math.max(0, Math.min(100, +v || 0))); c.maxDiscountPct = Math.max(0, Math.min(100, +S.ladder.cap || 0));
     c.promos = S.promos.filter((q) => q.kind === 'code' && q.code).map(promoOut);
     c.autos = S.promos.filter((q) => q.kind === 'auto').map(promoOut);
     S.batches.forEach((b) => { const q = S.promos.find((x) => x.id === b.promo); if (!q) return; (b.codes || []).forEach((code) => c.promos.push(Object.assign(promoOut(q), { code, name: `${q.name} (${b.prefix} batch)`, perTrader: 1, once: true, total: 1 }))); });
-    c.planRules = {}; S.plans.forEach((p) => p.sizes.forEach((z) => { const r = live(p.id, z.size); if (!r || !z.active) return; const inst = p.kind === 'funded'; (c.planRules[p.id] = c.planRules[p.id] || {})[z.size] = Object.assign(inst ? { goal: +r.target } : { target: +r.target }, { dll: +r.daily, maxLoss: +r.dd, contracts: +r.contracts, minDays: +r.minDays, consistency: +r.consistency, split: +r.split, payoutMin: +r.payoutMin, version: r.version }, rulePhases(r));
+    c.planRules = {}; S.plans.forEach((p) => p.sizes.forEach((z) => { const r = live(p.id, z.size); if (!r || !z.active || isLocked(p.id)) return; if (r.perps) { (c.planRules[p.id] = c.planRules[p.id] || {})[z.size] = { version: r.version, eval: JSON.parse(JSON.stringify(r.perps.eval)), funded: JSON.parse(JSON.stringify(r.perps.funded)) }; return; } const inst = p.kind === 'funded'; (c.planRules[p.id] = c.planRules[p.id] || {})[z.size] = Object.assign(inst ? { goal: +r.target } : { target: +r.target }, { dll: +r.daily, maxLoss: +r.dd, contracts: +r.contracts, minDays: +r.minDays, consistency: +r.consistency, split: +r.split, payoutMin: +r.payoutMin, version: r.version }, rulePhases(r));
       const base = inst ? (c.instantRules = c.instantRules || {}) : c.evalRules; if (!base[z.size] || p.id === (S.plans.find((x) => (x.kind === 'funded') === inst && x.sizes.some((y) => y.size === z.size && y.active)) || {}).id) base[z.size] = inst ? { dll: +r.daily, goal: +r.target, maxLoss: +r.dd, contracts: +r.contracts } : { dll: +r.daily, target: +r.target, maxLoss: +r.dd, contracts: +r.contracts };
       if (inst && +r.capFirst > 0) (c.instantCaps = c.instantCaps || {})[z.size] = { first: +r.capFirst, later: +r.capLater || +r.capFirst, lifetime: +r.capLife || 0 }; }));
-        const oldRules = {}; S.rules.filter((r) => r.status === 'retired').forEach((r) => { (oldRules[r.plan + ':' + r.size] = oldRules[r.plan + ':' + r.size] || []).push({ version: r.version, target: r.target, daily: r.daily, dd: r.dd, ddType: r.ddType, contracts: r.contracts, minDays: r.minDays, consistency: r.consistency, split: r.split, payoutMin: r.payoutMin }); });
+    S.plans.forEach((p) => { const lp = (LIVE.planRules || {})[p.id]; if (lp && (isLocked(p.id) || p.perps)) { c.planRules[p.id] = Object.assign({}, JSON.parse(JSON.stringify(lp)), c.planRules[p.id] || {}); if (isLocked(p.id)) c.planRules[p.id] = JSON.parse(JSON.stringify(lp)); } });
+        const oldRules = {}; S.rules.filter((r) => r.status === 'retired' && !r.perps && !(LIVE_PERPS && (plan(r.plan) || {}).status === 'retired')).forEach((r) => { (oldRules[r.plan + ':' + r.size] = oldRules[r.plan + ':' + r.size] || []).push({ version: r.version, target: r.target, daily: r.daily, dd: r.dd, ddType: r.ddType, contracts: r.contracts, minDays: r.minDays, consistency: r.consistency, split: r.split, payoutMin: r.payoutMin }); });
     const xp = {}; S.plans.forEach((p) => { xp[p.id] = { slug: p.slug, billing: p.billing, status: p.status, sort: p.sort, defPlatform: p.defPlatform, bundles: p.bundles, sizes: Object.fromEntries(p.sizes.map((z) => [z.size, { compare: z.compare, floor: z.floor, sched: z.sched, price: z.price, act: +(((S.fees[p.id] || {})[z.size] || {}).activation || 0), rst: +(((S.fees[p.id] || {})[z.size] || {}).reset || 0) || null }])) }; });
     c.x = Object.assign({}, draftOf(), { plans: xp, oldRules, changes: undefined, rules: undefined, tester: undefined });
     c.version = (LIVE.version || 1) + 1; return c; }
@@ -336,7 +349,7 @@ function startCatalog(root) {
   function vOverview() {
     const c = counts(); const ch = checks(); const errs = ch.filter((x) => x.lvl === 'err').length;
     const lowest = Math.min(...S.plans.flatMap((p) => p.sizes.filter((z) => z.active && z.price).map((z) => z.price)));
-    const rows = S.plans.map((p) => `<tr class="lk" data-act="openPlan" data-id="${p.id}"><td><span class="il"><b>${esc(p.name)}</b>${p.badge ? `<span class="b sched plain">${esc(p.badge)}</span>` : ''}</span></td><td>${badgeSt(p.status)}</td><td>${p.billing === 'monthly' ? 'Monthly' : 'One-Time'}</td>${SIZES.map((s) => { const z = sizeOf(p.id, s); return `<td class="num">${z.active ? (z.price ? (z.sched ? '<span class="il">' + money(z.price) + '<span class="b sched plain" title="Scheduled">→ ' + money(z.sched.price) + '</span></span>' : money(z.price)) : '<span class="b err plain">No Price</span>') : '<span style="color:var(--fa)">Off</span>'}</td>`; }).join('')}<td style="padding-left:28px">${S.platforms.filter((x) => p.platforms[x.id]).length} of 4</td></tr>`).join('');
+    const rows = S.plans.map((p) => `<tr class="lk" data-act="openPlan" data-id="${p.id}"><td><span class="il"><b>${esc(p.name)}</b>${p.badge ? `<span class="b sched plain">${esc(p.badge)}</span>` : ''}</span></td><td>${badgeSt(p.status)}</td><td>${p.billing === 'monthly' ? 'Monthly' : 'One-Time'}</td>${SIZES.map((s) => { const z = sizeOf(p.id, s); return `<td class="num">${z.active ? (z.price ? (z.sched ? '<span class="il">' + money(z.price) + '<span class="b sched plain" title="Scheduled">→ ' + money(z.sched.price) + '</span></span>' : money(z.price)) : '<span class="b err plain">No Price</span>') : '<span style="color:var(--fa)">Off</span>'}</td>`; }).join('')}<td style="padding-left:28px">${p.perps ? 'FundedSky Trade' : S.platforms.filter((x) => p.platforms[x.id]).length + ' of 4'}</td></tr>`).join('');
     return `<div class="ph"><div><h1>Overview</h1><p>Everything the checkout offers right now, what's waiting in draft, and what needs fixing before you publish.</p></div><div class="act"><span class="envchip">Draft · ${c.changes} Unpublished</span></div></div>
     <div class="tiles">
       <div class="tile lk" data-act="go" data-v="plans"><span>Live Plans</span><b>${c.plans}</b><small>${S.plans.length - c.plans} in draft or retired</small></div>
@@ -370,11 +383,12 @@ function startCatalog(root) {
       <td style="width:110px"><input type="number" min="0" value="${z.floor || ''}" placeholder="None" data-bind="size.floor" data-i="${i}" style="width:80px" aria-label="Floor ${K(z.size)}"></td>
       <td style="white-space:nowrap">${z.sched ? `<span class="il" style="gap:6px"><span class="b sched">${money(z.sched.price)} on ${fmtD(z.sched.date)}</span><button class="ic" title="Cancel scheduled price" data-act="unsched" data-i="${i}">✕</button></span>` : `<button class="lnk" data-act="sched" data-i="${i}">Schedule</button>`}</td>
       <td style="min-width:120px">${r ? `<button class="lnk" data-act="go" data-v="rules">v${r.version}</button><div class="hint nw">${money(r.target)} Target</div><div class="hint nw">${money(r.dd)} Drawdown</div>` : (z.active ? `<span class="il"><span class="b err plain">None</span><button class="lnk" data-act="firstRule" data-id="${p.id}|${z.size}">Create Rule Set</button></span>` : '<span class="hint">—</span>')}</td></tr>`; }).join('');
-    const platRows = S.platforms.map((x) => `<tr><td class="swc">${sw(p.platforms[x.id], 'planPlat', `data-id="${x.id}"`, x.name)}</td><td><b>${x.name}</b></td><td><span class="b plain">${x.adapter}</span></td><td class="nw"><label class="chk"><input type="radio" name="defp" ${p.defPlatform === x.id ? 'checked' : ''} data-act="defPlat" data-id="${x.id}" ${p.platforms[x.id] ? '' : 'disabled'}> Default</label></td></tr>`).join('');
+    const platRows = S.platforms.filter((x) => x.id !== 'fstrade').map((x) => `<tr><td class="swc">${sw(p.platforms[x.id], 'planPlat', `data-id="${x.id}"`, x.name)}</td><td><b>${x.name}</b></td><td><span class="b plain">${x.adapter}</span></td><td class="nw"><label class="chk"><input type="radio" name="defp" ${p.defPlatform === x.id ? 'checked' : ''} data-act="defPlat" data-id="${x.id}" ${p.platforms[x.id] ? '' : 'disabled'}> Default</label></td></tr>`).join('');
     const adRows = S.addons.map((a) => `<tr><td class="swc">${sw(p.addons[a.id], 'planAddon', `data-id="${a.id}"`, a.name)}</td><td><b>${esc(a.name)}</b><div class="hint">${esc(a.effect)}</div></td><td>${a.pricing === 'flat' ? money(a.value) : a.value + '% of size price'}</td><td>${p.sizes.filter((z) => z.active && z.price).map((z) => `<span class="hint">${K(z.size)} ${money(a.pricing === 'flat' ? a.value : Math.round(z.price * a.value / 100))}</span>`).join(' · ')}</td></tr>`).join('');
     const bRows = S.bundles.map((b) => `<tr><td class="swc">${sw(p.bundles[b.id], 'planBundle', `data-id="${b.id}"`, b.name)}</td><td><b>${esc(b.name)}</b><div class="hint">${bundleSummary(b)} · ${b.stacks ? 'Codes stack' : 'No codes on top'}</div></td></tr>`).join('');
     return `<div class="crumb"><a data-act="go" data-v="plans">Plans</a> / ${esc(p.name)}</div>
-    <div class="ph"><div><h1>${esc(p.name)}</h1><p>Changes here are saved to the draft and go live together when you publish.</p></div><div class="act"><button class="pill" data-act="dupPlan">Duplicate</button>${p.status !== 'retired' ? '<button class="pill dng" data-act="retirePlan">Retire</button>' : '<button class="pill" data-act="restorePlan">Restore</button>'}<button class="pill" data-act="pvFrom" data-id="${p.id}">Preview at Checkout</button></div></div>
+    <div class="ph"><div><h1>${esc(p.name)}</h1><p>Changes here are saved to the draft and go live together when you publish.</p></div><div class="act">${isLocked(p.id) ? '<span class="b ret">Retired · Read Only</span>' : `<button class="pill" data-act="dupPlan">Duplicate</button>${p.status !== 'retired' ? '<button class="pill dng" data-act="retirePlan">Retire</button>' : '<button class="pill" data-act="restorePlan">Restore</button>'}<button class="pill" data-act="pvFrom" data-id="${p.id}">Preview at Checkout</button>`}</div></div>
+    <fieldset class="lockset" ${isLocked(p.id) ? 'disabled' : ''}>${isLocked(p.id) ? '<p class="hint" style="margin:0 0 12px">This plan is retired. It is never sold again; accounts already sold keep their rules and fees.</p>' : ''}
     <div class="card"><div class="ch"><h3>Details</h3></div><div class="cb fg"><div class="fg3">
       <div class="fl"><label>Plan Name</label><input value="${esc(p.name)}" data-bind="plan.name"></div>
       <div class="fl"><label>URL Slug</label><input value="${esc(p.slug)}" data-bind="plan.slug"></div>
@@ -386,10 +400,10 @@ function startCatalog(root) {
     <div class="card"><div class="ch"><h3>Sizes and Prices</h3><span class="lab">Floor = the lowest any discount can take this size</span></div>
       <div class="tsc"><table class="t szt"><thead><tr><th>Sell</th><th>Size and SKU</th><th>Price ($)</th><th>Compare-At ($)</th><th>Floor ($)</th><th>Scheduled Price</th><th>Rule Set</th></tr></thead><tbody>${sizeRows}</tbody></table></div></div>
     <div class="two">
-    <div class="card m0"><div class="ch"><h3>Platforms</h3><span class="lab">All on the simulator until a partner is signed</span></div><div class="tsc"><table class="t szt"><tbody>${platRows}</tbody></table></div></div>
+    ${p.perps ? '<div class="card m0"><div class="ch"><h3>Trading Platform</h3></div><div class="cb"><b>FundedSky Trade</b><div class="hint" style="margin-top:4px">Every account on this plan trades on our own platform. Traders do not choose a platform.</div></div></div>' : `<div class="card m0"><div class="ch"><h3>Platforms</h3><span class="lab">All on the simulator until a partner is signed</span></div><div class="tsc"><table class="t szt"><tbody>${platRows}</tbody></table></div></div>`}
     <div class="card m0"><div class="ch"><h3>Bundles</h3><div class="r"><button class="lnk" data-act="go" data-v="bundles">Manage Bundles</button></div></div><div class="tsc"><table class="t"><tbody>${bRows}</tbody></table></div></div>
     </div>
-    <div class="card" style="margin-top:14px"><div class="ch"><h3>Add-Ons</h3><div class="r"><button class="lnk" data-act="go" data-v="addons">Manage Add-Ons</button></div></div><div class="tsc"><table class="t"><tbody>${adRows}</tbody></table></div></div>`;
+    <div class="card" style="margin-top:14px"><div class="ch"><h3>Add-Ons</h3><div class="r"><button class="lnk" data-act="go" data-v="addons">Manage Add-Ons</button></div></div><div class="tsc"><table class="t"><tbody>${adRows}</tbody></table></div></div></fieldset>`;
   }
 
   function bundleSummary(b) {
@@ -403,15 +417,16 @@ function startCatalog(root) {
     const row = (label, kind, id, sub) => `<tr><td>${label}${sub ? `<div class="hint">${sub}</div>` : ''}</td>${ps.map((p) => {
       let on, na = false;
       if (kind === 'size') { const z = sizeOf(p.id, id); on = z.active; }
-      else if (kind === 'plat') on = p.platforms[id];
+      else if (kind === 'plat') { on = p.platforms[id]; if (p.perps) { on = false; na = true; } }
       else if (kind === 'addon') on = p.addons[id];
       else on = p.bundles[id];
+      if (isLocked(p.id)) na = true;
       return `<td><button type="button" class="ck ${on ? 'on' : ''} ${na ? 'na' : ''}" aria-pressed="${on}" aria-label="${esc(label)} on ${esc(p.name)}" data-act="mx" data-k="${kind}" data-id="${id}" data-p="${p.id}">✓</button></td>`;
     }).join('')}</tr>`;
     return `<div class="ph"><div><h1>Availability</h1><p>One grid for every plan. A checkmark means checkout shows that option for that plan; the server rejects anything unchecked at payment.</p></div></div>
     <div class="card"><div class="tsc"><table class="mx"><thead><tr><th></th>${ps.map((p) => `<th>${esc(p.name)}<div class="hint" style="font-weight:400">${p.status === 'live' ? 'Live' : p.status === 'draft' ? 'Draft' : 'Retired'}</div></th>`).join('')}</tr></thead><tbody>
     <tr class="g"><td colspan="4">Account Sizes</td></tr>${SIZES.map((s) => row(K(s), 'size', s)).join('')}
-    <tr class="g"><td colspan="4">Platforms</td></tr>${S.platforms.map((x) => row(x.name, 'plat', x.id, x.adapter)).join('')}
+    <tr class="g"><td colspan="4">Platforms</td></tr>${S.platforms.filter((x) => x.id !== 'fstrade').map((x) => row(x.name, 'plat', x.id, x.adapter)).join('')}
     <tr class="g"><td colspan="4">Add-Ons</td></tr>${S.addons.map((a) => row(a.name, 'addon', a.id)).join('')}
     <tr class="g"><td colspan="4">Bundles</td></tr>${S.bundles.map((b) => row(b.name, 'bundle', b.id)).join('')}
     </tbody></table></div></div><p class="hint">Turning a size on that has no price shows up in Checks Before Publish and blocks publishing.</p>`;
@@ -448,10 +463,72 @@ function startCatalog(root) {
     if (!inst) out.eval = Object.assign({ target: n(r.e_target), maxLoss: n(r.e_dd), ddType: r.e_ddType, dll: n(r.e_dll) || null, dllMode: r.e_dllMode, contracts: n(r.e_contracts), scaling: scalArr(r.e_scaling).length ? scalArr(r.e_scaling) : null, minDays: n(r.e_minDays), consistency: n(r.e_consistency) || null }, flags('e_'));
     return out;
   }
-  function ruleSync(r) { const inst = (plan(r.plan) || {}).kind === 'funded'; const p = inst ? 'f_' : 'e_';
+  function ruleSync(r) { if (r.perps) return r; const inst = (plan(r.plan) || {}).kind === 'funded'; const p = inst ? 'f_' : 'e_';
     Object.assign(r, { target: +(inst ? r.f_goal : r.e_target) || 0, dd: +r[p + 'dd'] || 0, ddType: DDL[r[p + 'ddType']] || 'Trailing EOD', daily: +r[p + 'dll'] || 0, contracts: +r[p + 'contracts'] || 0, minDays: +r[p + 'minDays'] || 0, consistency: +r[p + 'consistency'] || 0,
       split: +r.f_split || 0, payoutMin: +r.f_payoutMin || 0, capFirst: +r.f_capFirst || 0, capLater: +r.f_capLater || 0, capLife: +r.f_capLife || 0 }); r.ph = rulePhases(r); return r; }
+  // ---------- perps rule sets: percent fields are edited, USD amounts follow from the account size ----------
+  // Units as stored: targetPct, dllPct, maxLossPct, capPctFirst, capPctLater, profDayPct, oiPct and split are percents; bestDayPct is a FRACTION (0.4 = 40%).
+  const inRange = (v, lo, hi, loOpen) => Number.isFinite(+v) && v !== '' && v !== null && (loOpen ? +v > lo : +v >= lo) && +v <= hi;
+  const isInt = (v) => Number.isInteger(+v);
+  function perpsErrors(P) {
+    const out = []; const E = P.eval || {}, U = P.funded || {};
+    const phase = (o, label, evalPhase) => {
+      if (evalPhase && !inRange(o.targetPct, 0, 100, true)) out.push(`${label} profit target must be above 0% and at most 100%`);
+      if (!inRange(o.dllPct, 0, 100, true)) out.push(`${label} daily loss must be above 0% and at most 100%`);
+      if (!inRange(o.maxLossPct, 0, 100, true)) out.push(`${label} max loss must be above 0% and at most 100%`);
+      if (inRange(o.dllPct, 0, 100, true) && inRange(o.maxLossPct, 0, 100, true) && +o.dllPct > +o.maxLossPct) out.push(`${label} daily loss can't be above the max loss`);
+      PLEV.forEach(([k, l]) => { if (!inRange((o.lev || {})[k], 0, 125)) out.push(`${label} leverage for ${l.replace(' (0 = Off)', '')} must be from 0 to 125`); });
+      if (!inRange(o.oiPct, 0, 100, true)) out.push(`${label} open interest cap must be above 0% and at most 100%`);
+    };
+    phase(E, 'Evaluation', true); phase(U, 'Funded', false);
+    if (!inRange(U.split, 50, 100)) out.push('Profit split must be from 50% to 100%');
+    if (!inRange(U.capPctFirst, 0, 100, true)) out.push('First payout cap must be above 0% and at most 100%');
+    if (!inRange(U.capPctLater, 0, 100, true)) out.push('Later payout cap must be above 0% and at most 100%');
+    if (!inRange(U.capFirstN, 0, 100) || !isInt(U.capFirstN)) out.push('Payouts on the first cap must be a whole number from 0 to 100');
+    if (!inRange(U.firstDays, 0, 60) || !isInt(U.firstDays)) out.push('Profitable days for the first payout must be a whole number from 0 to 60');
+    if (!inRange(U.profDayPct, 0, 100)) out.push('Profitable day minimum must be from 0% to 100% of the starting balance');
+    if (!inRange(U.bestDayPct, 0, 1, true)) out.push('Best day limit must be above 0% and at most 100% of the window profit');
+    if (!inRange(U.payoutMin, 0, 1000000)) out.push('Minimum payout must be from $0 to $1,000,000');
+    return out;
+  }
+  function perpsBuild(size, P) {
+    const B = JSON.parse(JSON.stringify(P)); const usd = (pct) => r2(size * (+pct) / 100);
+    ['eval', 'funded'].forEach((ph) => { const o = B[ph]; if (!o) return; ['dllPct', 'maxLossPct', 'oiPct', 'targetPct', 'split', 'capPctFirst', 'capPctLater', 'capFirstN', 'firstDays', 'profDayPct', 'bestDayPct', 'payoutMin'].forEach((k) => { if (o[k] !== undefined) o[k] = +o[k]; }); Object.keys(o.lev || {}).forEach((k) => { o.lev[k] = +o.lev[k]; });
+      o.dll = usd(o.dllPct); o.maxLoss = usd(o.maxLossPct); if (ph === 'eval') o.target = usd(o.targetPct);
+      if (ph === 'funded') { o.cap = Object.assign({}, o.cap, { first: usd(o.capPctFirst), later: usd(o.capPctLater) }); o.winDayMin = usd(o.profDayPct); } });
+    return B;
+  }
+  const pShow = (k, v) => (k === 'bestDayPct' && v !== '' && v != null ? r2(+v * 100) : (v == null ? '' : v));
+  const pCheck = (v) => (v ? 'On' : 'Off');
+  function perpsForm(f) {
+    const P = f.perps; const I = (ph, k, l, hint, step) => `<div class="fl"><label>${l}</label><input type="number" step="${step || 'any'}" min="0" value="${pShow(k, P[ph][k])}" data-dfx="${ph}.${k}">${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
+    const LV = (ph) => PLEV.map(([k, l]) => `<div class="fl"><label>${l} (x)</label><input type="number" step="any" min="0" value="${(P[ph].lev || {})[k] == null ? '' : P[ph].lev[k]}" data-dfx="${ph}.lev.${k}"></div>`).join('');
+    const pl = plan(f.plan); const sizesOn = pl.sizes.filter((z) => z.active).length;
+    return `<div class="sec"><h4>Evaluation</h4><div class="hint" style="margin:-4px 0 10px">Percent of the starting balance. The dollar amounts for this size are worked out when you save.</div><div class="fg2">
+      ${I('eval', 'targetPct', 'Profit Target (%)')}${I('eval', 'dllPct', 'Daily Loss (%)', 'From the day\'s start equity')}${I('eval', 'maxLossPct', 'Max Loss (%)', 'Static, from the starting balance')}${I('eval', 'oiPct', 'Open Interest Cap (%)', 'Share of the market\'s open interest, 1 = 1%')}${LV('eval')}</div></div>
+    <div class="sec"><h4>Funded Account</h4><div class="fg2">
+      ${I('funded', 'dllPct', 'Daily Loss (%)')}${I('funded', 'maxLossPct', 'Max Loss (%)')}${I('funded', 'oiPct', 'Open Interest Cap (%)')}${LV('funded')}</div></div>
+    <div class="sec"><h4>Payouts</h4><div class="fg2">
+      ${I('funded', 'split', 'Profit Split (%)')}${I('funded', 'payoutMin', 'Minimum Payout ($)', 'On the trader\'s share')}
+      ${I('funded', 'capPctFirst', 'First Payout Cap (% of Starting Balance)')}${I('funded', 'capPctLater', 'Later Payout Cap (% of Starting Balance)')}${I('funded', 'capFirstN', 'Payouts on the First Cap', 'Whole number', '1')}
+      ${I('funded', 'firstDays', 'Profitable Days for the First Payout', 'Whole number', '1')}${I('funded', 'profDayPct', 'Profitable Day Minimum (% of Starting Balance)')}${I('funded', 'bestDayPct', 'Best Day Limit (% of Window Profit)', 'Shown as a percent, saved as a fraction')}
+      <div class="fl"><label>New Profitable Day Between Payouts</label><select data-dfx="funded.newDay"><option value="1" ${P.funded.newDay !== false ? 'selected' : ''}>Required</option><option value="0" ${P.funded.newDay === false ? 'selected' : ''}>Not Required</option></select></div></div></div>
+    ${sizesOn > 1 ? `<label class="chk"><input type="checkbox" ${f.allSizes ? 'checked' : ''} data-dfc="allSizes"> Apply to Every Size of ${esc(pl.name)}</label>` : ''}`;
+  }
+  const perpsErrBox = (f) => { const e = perpsErrors(f.perps); return e.length ? `<div class="hint" style="color:var(--no);margin-top:8px">${e.map(esc).join('<br>')}</div>` : ''; };
+  function perpsTable(list) {
+    const lev = (o) => PLEV.map(([k]) => { const v = (o.lev || {})[k]; return +v ? v + 'x' : 'Off'; }).join(' · ');
+    const rows = list.map((r) => { const E = r.perps.eval || {}, U = r.perps.funded || {}; const ret = r.status === 'retired'; const pl = plan(r.plan);
+      return `<tr><td><b>${esc(pl.name)}</b></td><td>${K(r.size)}</td><td class="mono">v${r.version}</td><td>${badgeSt(r.status)}</td><td class="num">${E.targetPct}%</td><td class="num">${E.dllPct}% · ${U.dllPct}%</td><td class="num">${E.maxLossPct}% · ${U.maxLossPct}%</td><td class="nw">${lev(E)}</td><td class="num">${E.oiPct}%</td><td class="num">${U.split}%</td><td class="num">${U.capPctFirst}% × ${U.capFirstN}, then ${U.capPctLater}%</td><td class="num">${U.firstDays} × ${U.profDayPct}%</td><td class="num">${r2((+U.bestDayPct || 0) * 100)}%</td><td class="num">${money(+U.payoutMin || 0)}</td><td>${U.newDay === false ? 'No' : 'Yes'}</td><td class="num">${r.accounts}</td><td>${ret ? '<span class="hint">Read Only</span>' : `<button class="lnk" data-act="newRule" data-id="${r.id}">Edit Rules</button>${r.status === 'draft' ? ` · <button class="lnk" data-act="delRule" data-id="${r.id}">Discard</button>` : ''}`}</td></tr>`; }).join('');
+    return `<div class="card"><div class="ch"><h3>Perps Rule Sets</h3><span class="lab">Evaluation · Funded where two values are shown</span></div><div class="tsc"><table class="t nw"><thead><tr><th>Plan</th><th>Size</th><th>Version</th><th>Status</th><th class="num">Target</th><th class="num">Daily Loss</th><th class="num">Max Loss</th><th>Leverage (BTC/ETH · Top 10 · Crypto · Stocks · Metals · FX)</th><th class="num">OI Cap</th><th class="num">Split</th><th class="num">Payout Cap</th><th class="num">First Payout Days</th><th class="num">Best Day</th><th class="num">Min Payout</th><th>New Day</th><th class="num">Accounts</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  }
+  function perpsExtras() {
+    const tc = LIVE.traderCaps || {}; const ao = (id) => ((LIVE.addons || {})[id]) || null; const A = (id, txt) => { const a = ao(id); return a ? `<tr><td><b>${esc(a.name)}</b><div class="hint mono">${id}</div></td><td>+${a.pct}% of the evaluation fee</td><td>${txt(a)}</td></tr>` : ''; };
+    return `<div class="two"><div class="card m0"><div class="ch"><h3>Add-Ons That Change Rules</h3><div class="r"><button class="lnk" data-act="go" data-v="addons">Manage Add-Ons</button></div></div><div class="tsc"><table class="t"><thead><tr><th>Add-On</th><th>Price</th><th>Effect</th></tr></thead><tbody>${A('split90', (a) => `Profit split ${a.split}%`)}${A('feeBack', (a) => 'Evaluation fee paid back with the first payout, on top of the trader\'s share')}</tbody></table></div></div>
+    <div class="card m0"><div class="ch"><h3>Trader Caps</h3><span class="lab">Most starting balance one trader can hold at once</span></div><div class="tsc"><table class="t"><tbody><tr><td><b>Evaluation Accounts</b></td><td class="num">${tc.eval ? money(tc.eval) : '—'}</td></tr><tr><td><b>Funded Accounts</b></td><td class="num">${tc.funded ? money(tc.funded) : '—'}</td></tr></tbody></table></div></div></div>`;
+  }
   function ruleForm(f) {
+    if (f.perps) return perpsForm(f);
     ruleFull(f); const inst = (plan(f.plan) || {}).kind === 'funded';
     const I = (k, l, hint, ph) => `<div class="fl"><label>${l}</label><input type="number" min="0" value="${f[k] === 0 && ph ? '' : f[k]}" ${ph ? `placeholder="${ph}"` : ''} data-df="${k}">${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
     const T = (k, l, hint, ph) => `<div class="fl"><label>${l}</label><input type="text" value="${esc(f[k] || '')}" ${ph ? `placeholder="${ph}"` : ''} data-df="${k}">${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
@@ -478,13 +555,13 @@ function startCatalog(root) {
   }
 
   function vRules() {
-    const list = S.rules.filter((r) => S.ruleFilter === 'all' || r.plan === S.ruleFilter).sort((a, b) => a.plan.localeCompare(b.plan) || a.size - b.size || b.version - a.version);
+    const all = S.rules.filter((r) => S.ruleFilter === 'all' || r.plan === S.ruleFilter).sort((a, b) => S.plans.findIndex((x) => x.id === a.plan) - S.plans.findIndex((x) => x.id === b.plan) || a.size - b.size || b.version - a.version); const list = all.filter((r) => !r.perps); const plist = all.filter((r) => r.perps);
     const rows = list.map((r) => { ruleFull(r); const inst = (plan(r.plan) || {}).kind === 'funded'; const p = inst ? 'f_' : 'e_'; const pc = (x) => (+x ? x + '%' : 'None'); const lim = (x) => (+x ? money(+x) : 'No Limit'); return `<tr><td><b>${esc(plan(r.plan).name)}</b></td><td>${K(r.size)}</td><td class="mono">v${r.version}</td><td>${badgeSt(r.status)}</td><td class="num">${+r.target ? money(r.target) : '—'}</td><td class="num">${money(+r[p + 'dd'])}</td><td>${esc(DDL[r[p + 'ddType']] || r.ddType)}</td><td class="num">${lim(r[p + 'dll'])}</td><td class="num">${r[p + 'contracts']}${r[p + 'scaling'] ? ' <span class="hint">Scaling</span>' : ''}</td><td class="num">${inst ? pc(r.f_consistency) : pc(r.e_consistency) + ' · ' + pc(r.f_consistency)}</td><td class="num">${r.f_split}%</td><td class="num">${+r.f_capFirst ? money(+r.f_capFirst) : '—'}</td><td class="num">${r.accounts}</td><td>${r.status !== 'retired' ? `<button class="lnk" data-act="newRule" data-id="${r.id}">New Version</button>` : ''}${r.status === 'draft' ? ` · <button class="lnk" data-act="delRule" data-id="${r.id}">Discard</button>` : ''}</td></tr>`; }).join('');
-    const missing = S.plans.filter((p) => p.status !== 'retired' && (S.ruleFilter === 'all' || p.id === S.ruleFilter)).flatMap((p) => p.sizes.filter((z) => z.active && !S.rules.some((r) => r.plan === p.id && r.size === z.size && r.status !== 'retired')).map((z) => `<tr><td><b>${esc(p.name)}</b></td><td>${K(z.size)}</td><td class="mono">—</td><td><span class="b err plain">None</span></td><td colspan="9" class="hint">This size is on sale but has no rules yet.</td><td><button class="lnk" data-act="firstRule" data-id="${p.id}|${z.size}">Create Rule Set</button></td></tr>`)).join('');
+    const missing = S.plans.filter((p) => !p.perps && p.status !== 'retired' && (S.ruleFilter === 'all' || p.id === S.ruleFilter)).flatMap((p) => p.sizes.filter((z) => z.active && !S.rules.some((r) => r.plan === p.id && r.size === z.size && r.status !== 'retired')).map((z) => `<tr><td><b>${esc(p.name)}</b></td><td>${K(z.size)}</td><td class="mono">—</td><td><span class="b err plain">None</span></td><td colspan="9" class="hint">This size is on sale but has no rules yet.</td><td><button class="lnk" data-act="firstRule" data-id="${p.id}|${z.size}">Create Rule Set</button></td></tr>`)).join('');
     return `<div class="ph"><div><h1>Rule Sets</h1><p>The trading rules behind each plan and size. A rule set in use is never edited: a change creates a new version, and accounts already sold keep the version they bought.</p></div>
     <div class="act"><div class="seg">${[['all', 'All Plans'], ...S.plans.map((p) => [p.id, p.name])].map(([k, l]) => `<button class="${S.ruleFilter === k ? 'on' : ''}" data-act="ruleFilter" data-k="${k}">${esc(l)}</button>`).join('')}</div></div></div>
-    <div class="card"><div class="tsc"><table class="t nw"><thead><tr><th>Plan</th><th>Size</th><th>Version</th><th>Status</th><th class="num">Target</th><th class="num">Max Loss</th><th>Drawdown</th><th class="num">Daily Loss</th><th class="num">Max Contracts</th><th class="num">Consistency</th><th class="num">Split</th><th class="num">Payout Cap</th><th class="num">Accounts</th><th></th></tr></thead><tbody>${missing}${rows}</tbody></table></div></div>
-    <p class="hint">Consistency shows evaluation · funded. Open New Version to see and change every rule: drawdown type, daily limit, scaling, scalping, news, overnight holds, inactivity, buffer and payouts.</p>`;
+    ${plist.length ? perpsTable(plist) : ''}${LIVE_PERPS ? perpsExtras() : ''}${list.length || missing ? `<div class="card"><div class="ch"><h3>Futures Rule Sets</h3></div><div class="tsc"><table class="t nw"><thead><tr><th>Plan</th><th>Size</th><th>Version</th><th>Status</th><th class="num">Target</th><th class="num">Max Loss</th><th>Drawdown</th><th class="num">Daily Loss</th><th class="num">Max Contracts</th><th class="num">Consistency</th><th class="num">Split</th><th class="num">Payout Cap</th><th class="num">Accounts</th><th></th></tr></thead><tbody>${missing}${rows}</tbody></table></div></div>` : ''}
+    <p class="hint">${plist.length ? 'Open Edit Rules to change the percent rules, leverage, open interest cap and payout terms. A rule set in use is never edited: a change creates a new version, and retired plans are read only. ' : ''}Consistency shows evaluation · funded. Open New Version to see and change every rule: drawdown type, daily limit, scaling, scalping, news, overnight holds, inactivity, buffer and payouts.</p>`;
   }
 
   function vAddons() {
@@ -519,7 +596,7 @@ function startCatalog(root) {
   }
 
   function vPlatforms() {
-    const rows = S.platforms.map((x) => `<tr><td><b>${x.name}</b></td><td><span class="b plain">${x.adapter}</span></td><td><span class="b ret">Not Connected</span></td><td>${S.plans.filter((p) => p.platforms[x.id]).map((p) => esc(p.name)).join(', ') || '—'}</td><td class="swc">${sw(x.visible, 'platVis', `data-id="${x.id}"`, 'Show ' + x.name)}</td></tr>`).join('');
+    const rows = S.platforms.filter((x) => x.id !== 'fstrade').map((x) => `<tr><td><b>${x.name}</b></td><td><span class="b plain">${x.adapter}</span></td><td><span class="b ret">Not Connected</span></td><td>${S.plans.filter((p) => p.platforms[x.id]).map((p) => esc(p.name)).join(', ') || '—'}</td><td class="swc">${sw(x.visible, 'platVis', `data-id="${x.id}"`, 'Show ' + x.name)}</td></tr>`).join('');
     return `<div class="ph"><div><h1>Platforms</h1><p>The platforms traders can pick at checkout. Every one runs on the simulator adapter until a platform partner is signed; that decision comes last.</p></div></div>
     <div class="card"><div class="tsc"><table class="t"><thead><tr><th>Platform</th><th>Adapter</th><th>Connection</th><th>Offered On</th><th>Show at Checkout</th></tr></thead><tbody>${rows}</tbody></table></div></div>
     <div class="card"><div class="ch"><h3>When a Partner Is Signed</h3></div><div class="cb hint" style="font-size:13px">Its connector replaces the simulator for that platform. Accounts are then created on the real platform, with limits copied from each account's rule snapshot. Nothing in plans, prices or promotions changes.</div></div>`;
@@ -530,7 +607,7 @@ function startCatalog(root) {
     const lines = t.lines.map((ln, i) => { const p = plan(ln.plan); return `<div class="sec" style="padding:12px"><div class="rowx tline">
       <select data-bind="t.plan" data-i="${i}" aria-label="Plan">${S.plans.map((x) => `<option value="${x.id}" ${x.id === ln.plan ? 'selected' : ''}>${esc(x.name)}${x.status !== 'live' ? ' (' + x.status + ')' : ''}</option>`).join('')}</select>
       <select data-bind="t.size" data-i="${i}" aria-label="Size">${SIZES.map((s) => { const z = sizeOf(ln.plan, s); return `<option value="${s}" ${s === ln.size ? 'selected' : ''}>${K(s)}${z.active ? '' : ' (Off)'}</option>`; }).join('')}</select>
-      <select data-bind="t.platform" data-i="${i}" aria-label="Platform">${S.platforms.map((x) => `<option value="${x.id}" ${x.id === ln.platform ? 'selected' : ''}>${x.name}${p.platforms[x.id] ? '' : ' (Off)'}</option>`).join('')}</select>
+      ${p.perps ? '<span class="b plain">FundedSky Trade</span>' : ''}<select data-bind="t.platform" data-i="${i}" aria-label="Platform" ${p.perps ? 'hidden' : ''}>${S.platforms.filter((x) => x.id !== 'fstrade').map((x) => `<option value="${x.id}" ${x.id === ln.platform ? 'selected' : ''}>${x.name}${p.platforms[x.id] ? '' : ' (Off)'}</option>`).join('')}</select>
       <input type="number" min="1" max="20" value="${ln.qty}" data-bind="t.qty" data-i="${i}" aria-label="Quantity">
       <button class="ic" title="Remove line" data-act="tDel" data-i="${i}">✕</button></div>
       <div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:10px">${S.addons.map((a) => `<label class="chk" style="${p.addons[a.id] ? '' : 'opacity:.45'}"><input type="checkbox" ${ln.addons.includes(a.id) ? 'checked' : ''} data-act="tAddon" data-i="${i}" data-id="${a.id}"> ${esc(a.name)}${p.addons[a.id] ? '' : ' (Off)'}</label>`).join('')}</div></div>`; }).join('');
@@ -699,7 +776,7 @@ function startCatalog(root) {
     const left = `<div style="display:flex;flex-direction:column;gap:18px">
       <div><div class="lab" style="margin-bottom:8px;font-size:12.5px;color:var(--mu)">Choose Your Account</div><div style="display:flex;flex-wrap:wrap;gap:8px">${plans.map((x) => chip(x.id === p.id, 'pvPlan', `data-id="${x.id}"`, esc(x.name) + (x.badge ? `<span class="b sched plain" style="display:flex;width:max-content;margin:6px 0 2px">${esc(x.badge)}</span>` : ''), x.billing === 'monthly' ? 'Monthly' : 'One-Time')).join('')}</div></div>
       <div><div class="lab" style="margin-bottom:8px;font-size:12.5px;color:var(--mu)">Account Size</div><div style="display:flex;flex-wrap:wrap;gap:8px">${sizes.map((x) => chip(x.size === pv.size, 'pvSize', `data-s="${x.size}"`, K(x.size), (x.compare ? `<s style="color:var(--fa)">${money(x.compare)}</s> ` : '') + money(x.price))).join('')}</div></div>
-      <div><div class="lab" style="margin-bottom:8px;font-size:12.5px;color:var(--mu)">Platform</div><div style="display:flex;flex-wrap:wrap;gap:8px">${plats.map((x) => chip(x.id === pv.platform, 'pvPlat', `data-id="${x.id}"`, x.name)).join('')}</div></div>
+      ${p.perps ? '' : `<div><div class="lab" style="margin-bottom:8px;font-size:12.5px;color:var(--mu)">Platform</div><div style="display:flex;flex-wrap:wrap;gap:8px">${plats.map((x) => chip(x.id === pv.platform, 'pvPlat', `data-id="${x.id}"`, x.name)).join('')}</div></div>`}
       ${ads.length ? `<div><div class="lab" style="margin-bottom:8px;font-size:12.5px;color:var(--mu)">Add-Ons</div><div style="display:grid;gap:8px">${ads.map((a) => `<label class="chk" style="padding:12px 14px;border:1px solid var(--ln);border-radius:10px;justify-content:space-between"><span style="display:flex;gap:8px;align-items:center"><input type="checkbox" ${pv.addons.includes(a.id) ? 'checked' : ''} data-act="pvAddon" data-id="${a.id}"> ${esc(a.name)}</span><span style="color:var(--mu)">+${money(a.pricing === 'flat' ? a.value : Math.round(z.price * a.value / 100))}</span></label>`).join('')}</div></div>` : ''}
     </div>`;
     const right = `<div style="border:1px solid var(--ln);border-radius:12px;padding:16px;background:var(--p2)"><b style="font-size:15px">Your Order</b>
@@ -1007,9 +1084,9 @@ function startCatalog(root) {
         <label class="chk"><input type="checkbox" ${f.withBundles ? 'checked' : ''} data-dfc="withBundles"> Can Apply to Lines That Are Already in a Bundle</label></div></div>
       <label class="chk"><input type="checkbox" ${f.status === 'on' ? 'checked' : ''} data-act="pOn"> Active (Pause Without Deleting)</label>`;
     } else if (d.kind === 'rule') {
-      title = `${f.first ? 'New Rule Set' : 'New Rule Set Version'} · ${plan(f.plan).name} ${K(f.size)}`;
+      title = `${f.first ? 'New Rule Set' : f.perps ? 'Edit Perps Rules' : 'New Rule Set Version'} · ${plan(f.plan).name} ${K(f.size)}`;
       body = `<div class="hint" style="font-size:13px">${f.first ? 'The first rules for this size, filled in from the nearest size so you can adjust them. It saves as a draft and goes live when you publish.' : `This creates v${f.version} as a draft. On publish it becomes live for new purchases; the ${f.accounts} accounts on the current version keep their rules.`}</div>
-      ${ruleForm(f)}`;
+      ${ruleForm(f)}${f.perps && f.errs && f.errs.length ? `<div class="hint" style="color:var(--no);margin-top:10px">${f.errs.map(esc).join('<br>')}</div>` : ''}`;
       foot = '<button class="pill" data-act="closeDrw">Cancel</button><button class="pill pri" data-act="saveDrw">Create Draft Version</button>';
     } else if (d.kind === 'sched') {
       const p = plan(S.planId), z = p.sizes[f.i];
@@ -1074,7 +1151,7 @@ function startCatalog(root) {
   }
 
 
-  const NAV = () => [['overview', 'Overview'], ['h', 'Catalog'], ['plans', 'Plans', S.plans.length], ['PLANS'], ['availability', 'Availability'], ['rules', 'Rule Sets', S.rules.filter((r) => r.status !== 'retired').length], ['fees', 'Resets and Fees'], ['addons', 'Add-Ons', S.addons.length], ['bundles', 'Bundles', S.bundles.length], ['promos', 'Promotions', S.promos.length], ['codes', 'Codes and Affiliates', S.affiliates.length], ['platforms', 'Platforms', S.platforms.length],
+  const NAV = () => [['overview', 'Overview'], ['h', 'Catalog'], ['plans', 'Plans', S.plans.length], ['PLANS'], ['availability', 'Availability'], ['rules', 'Rule Sets', S.rules.filter((r) => r.status !== 'retired').length], ['fees', 'Resets and Fees'], ['addons', 'Add-Ons', S.addons.length], ['bundles', 'Bundles', S.bundles.length], ['promos', 'Promotions', S.promos.length], ['codes', 'Codes and Affiliates', S.affiliates.length], ['platforms', 'Platforms', S.platforms.filter((x) => x.id !== 'fstrade').length],
     ['h', 'Checkout'], ['content', 'Checkout Content'], ['limits', 'Limits and Restrictions'], ['currency', 'Currencies and Tax'], ['preview', 'Live Preview'],
     ['h', 'Growth'], ['campaigns', 'Campaigns', S.campaigns.length], ['tests', 'Price Tests', S.tests.filter((t) => t.status === 'running').length], ['perf', 'Performance'], ['recovery', 'Abandoned Checkout'],
     ['h', 'Tools'], ['tester', 'Price Tester'], ['changes', 'Changes and Publishing', S.changes.length], ['integrations', 'Integrations', S.integrations.filter((x) => x.status === 'connected').length], ['roles', 'Permissions']];
@@ -1126,6 +1203,7 @@ function startCatalog(root) {
       case 'planBundle': p.bundles[id] = !p.bundles[id]; log('Bundles', `${S.bundles.find((b) => b.id === id).name} ${p.bundles[id] ? 'offered on' : 'removed from'} ${p.name}`); break;
       case 'mx': { const pl = plan(el.dataset.p), k = el.dataset.k; let on, name;
         if (k === 'size') { const z = sizeOf(pl.id, +id); z.active = !z.active; on = z.active; name = K(z.size); }
+        else if ((k === 'plat' && pl.perps) || isLocked(pl.id)) { toast('Retired plans are read only'); return; }
         else if (k === 'plat') { pl.platforms[id] = !pl.platforms[id]; on = pl.platforms[id]; name = plat(id).name; }
         else if (k === 'addon') { pl.addons[id] = !pl.addons[id]; on = pl.addons[id]; name = addon(id).name; }
         else { pl.bundles[id] = !pl.bundles[id]; on = pl.bundles[id]; name = S.bundles.find((b) => b.id === id).name; }
@@ -1138,7 +1216,7 @@ function startCatalog(root) {
       case 'newPlan': openDrawer('newplan', { name: '', billing: 'one-time', copy: '' }); return;
       case 'ruleFilter': S.ruleFilter = el.dataset.k; break;
       case 'promoFilter': S.promoFilter = el.dataset.k; break;
-      case 'newRule': { const r = S.rules.find((x) => x.id === id); const max = Math.max(...S.rules.filter((x) => x.plan === r.plan && x.size === r.size).map((x) => x.version)); openDrawer('rule', Object.assign({}, r, { version: max + 1 })); return; }
+      case 'newRule': { const r = S.rules.find((x) => x.id === id); const max = Math.max(...S.rules.filter((x) => x.plan === r.plan && x.size === r.size).map((x) => x.version)); if (r.status === 'retired' && r.perps) return; openDrawer('rule', Object.assign({}, r, { version: max + 1 }, r.perps ? { allSizes: true } : {})); return; }
       case 'firstRule': { const [pid, szs] = String(id).split('|'); const sz = +szs; const pl = plan(pid); const peers = S.rules.filter((x) => x.plan === pid && x.status !== 'retired').sort((a, b) => Math.abs(a.size - sz) - Math.abs(b.size - sz) || b.version - a.version); const ref = peers[0] || S.rules.filter((x) => x.status !== 'retired' && (plan(x.plan).kind === 'funded') === (pl.kind === 'funded'))[0]; const f = ref ? sz / ref.size : 1; const sc = (v, step) => Math.round((+v || 0) * f / step) * step;
         const r = ref ? { plan: pid, size: sz, target: sc(ref.target, 250), daily: sc(ref.daily, 25), dd: sc(ref.dd, 250), ddType: ref.ddType, contracts: Math.max(1, Math.round(ref.contracts * f)), minDays: ref.minDays, consistency: ref.consistency, split: ref.split, payoutMin: ref.payoutMin } : { plan: pid, size: sz, target: 0, daily: 0, dd: 0, ddType: 'Trailing EOD', contracts: 1, minDays: 0, consistency: 0, split: 90, payoutMin: 250 };
         if (pl.kind === 'funded') Object.assign(r, ref ? { capFirst: sc(ref.capFirst, 250), capLater: sc(ref.capLater, 250), capLife: sc(ref.capLife, 500) } : { capFirst: 0, capLater: 0, capLife: 0 });
@@ -1193,6 +1271,7 @@ function startCatalog(root) {
       render(); return;
     }
     if (!D) return;
+    if (el.dataset.dfx) { const parts = el.dataset.dfx.split('.'); const ph = parts[0]; const o = D.perps[ph]; const raw = el.value; if (parts[1] === 'lev') { o.lev = Object.assign({}, o.lev, { [parts[2]]: raw === '' ? '' : +raw }); } else if (parts[1] === 'newDay') { o.newDay = raw !== '0'; } else if (parts[1] === 'bestDayPct') { o.bestDayPct = raw === '' ? '' : +raw / 100; } else o[parts[1]] = raw === '' ? '' : +raw; return; }
     if (el.dataset.df) { const k = el.dataset.df; D[k] = el.type === 'number' ? num(el.value) : el.value; if (['pricing', 'vtype', 'copy', 'plan', 'size', 'prefix'].includes(k) || /^[ef]_(scalp|news|overnight|weekend|splitFirst)$/.test(k)) render(); return; }
     if (el.dataset.dfv) { D.vals[el.dataset.dfv] = el.value; return; }
     if (el.dataset.dft2) { D.tg[el.dataset.dft2] = el.checked; return; }
@@ -1223,6 +1302,13 @@ function startCatalog(root) {
       if (f.kind === 'code' && S.promos.some((x) => x.id !== f.id && x.kind === 'code' && x.code === f.code)) { toast('That code is already used by another promotion.'); return; }
       if (!f.id) { f.id = uid('pr'); S.promos.push(f); } else Object.assign(S.promos.find((x) => x.id === f.id), f);
       log('Promotions', `${S.drawer.f.id && S.promos.find((x) => x.id === f.id) ? 'Saved' : 'Created'} ${f.name}${f.kind === 'code' ? ' (' + f.code + ')' : ''}`);
+    } else if (kind === 'rule' && f.perps) {
+      const errs = perpsErrors(f.perps); if (errs.length) { S.drawer.f.errs = errs; toast('Fix the highlighted values first'); render(); return; }
+      const pl = plan(f.plan); const targets = f.allSizes ? pl.sizes.filter((z) => z.active).map((z) => z.size) : [f.size]; let n = 0;
+      targets.forEach((sz) => { const cur = liveRule(f.plan, sz) || S.rules.filter((x) => x.plan === f.plan && x.size === sz && x.perps)[0]; if (!cur || !cur.perps) return; const P = perpsBuild(sz, f.perps); const ver = Math.max(...S.rules.filter((x) => x.plan === f.plan && x.size === sz).map((x) => x.version)) + 1;
+        const r = { id: uid('r'), plan: f.plan, size: sz, version: ver, status: 'draft', accounts: 0, perps: P, target: P.eval.target, daily: P.eval.dll, dd: P.eval.maxLoss, ddType: 'Static', contracts: 0, minDays: 0, consistency: 0, split: P.funded.split, payoutMin: P.funded.payoutMin };
+        S.rules.push(r); n++; log('Rule Sets', `Draft v${ver} for ${pl.name} ${K(sz)}`, { before: `v${cur.version}: ${cur.perps.eval.targetPct}% target, ${cur.perps.eval.dllPct}% daily, ${cur.perps.eval.maxLossPct}% max`, after: `v${ver}: ${P.eval.targetPct}% target, ${P.eval.dllPct}% daily, ${P.eval.maxLossPct}% max`, approve: true }); });
+      if (!n) { toast('Nothing to save'); return; }
     } else if (kind === 'rule') {
       const r = ruleSync(Object.assign({}, f, { id: uid('r'), status: 'draft', accounts: 0 })); delete r.first; S.rules.push(r); const prev = liveRule(r.plan, r.size); log('Rule Sets', `Draft v${r.version} for ${plan(r.plan).name} ${K(r.size)}`, { before: prev ? `v${prev.version}: ${money(prev.target)} / ${money(prev.dd)}` : 'None', after: `v${r.version}: ${money(+r.target)} / ${money(+r.dd)}`, approve: true });
     } else if (kind === 'sched') {

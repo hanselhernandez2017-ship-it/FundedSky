@@ -50,14 +50,19 @@ module.exports = { run, phasesFor };
 // Keeps the full rule sets (planRules[plan][size].eval / .funded) in step with the older fields some screens and the API still
 // edit (planRules flat fields, evalRules, instantRules, fundedCaps, instantCaps, *Common). A value changed in an older field
 // in this save is copied to the matching phase setting, unless that phase setting was itself changed in the same save.
+const isPerps = (set) => !!set && ((set.eval && set.eval.mode === 'perps') || (set.funded && set.funded.mode === 'perps') || set.mode === 'perps');
 function syncPhases(next, prev) {
   if (!next || !prev || !next.planRules) return next;
   const g = (o, path) => path.reduce((x, k) => (x == null ? undefined : x[k]), o);
   const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   for (const p of next.plans || []) {
     const inst = p.id === 'instant' || p.kind === 'funded';
+    // Retired plans (not active, or not for sale) keep the rules they have
+    if (p.active === false || p.forSale === false) continue;
     for (const z of p.sizes || []) {
       const cur = (next.planRules[p.id] || {})[z.size]; if (!cur || !cur.funded) continue;
+      // Perps rule sets are edited as a whole by the catalog page, never copied from the shared futures blocks
+      if (isPerps(cur)) continue;
       const old = ((prev.planRules || {})[p.id] || {})[z.size] || {};
       const map = []; const L = (src, phase, key) => map.push([src, phase, key]);
       if (inst) { L(['planRules', p.id, z.size, 'goal'], 'funded', 'goal'); L(['instantRules', z.size, 'goal'], 'funded', 'goal'); ['dll', 'maxLoss', 'contracts'].forEach((k) => { L(['planRules', p.id, z.size, k], 'funded', k); L(['instantRules', z.size, k], 'funded', k); });
