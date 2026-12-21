@@ -430,13 +430,17 @@ async function resetAccount(c, accountId, userId, paid = 0, addons = []) {
 }
 
 // Passed evaluation -> funded account (Prime after agreement; Essential after activation fee)
-async function activateFunded(c, accountId, userId, orderId) {
+// opt.staff: a staff member opened it (Back Office Fund): refusals are worded for staff
+async function activateFunded(c, accountId, userId, orderId, opt) {
   const cat0 = await catalog();
   const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
   if (!a) bad('Account not found', 404);
   if (a.phase !== 'passed') bad('This account has not passed yet.');
   const existing = await c.one('SELECT id FROM accounts WHERE parent_id=$1', [a.id]);
   if (existing) return existing.id;
+  // the per-trader funded cap (catalog traderCaps.funded) holds for every way a funded account opens: the agreement, the paid
+  // activation fee, staff Fund (which checks first, in staff words) and seeding. Over it, nothing opens and the reason is given.
+  await require('./payments').checkCaps(userId, [{ plan: a.plan, size: a.size, qty: 1, kind: 'funded' }], cat0, { q: c, staff: !!(opt && opt.staff) });
   // the add-ons bought with the evaluation carry over (rules.carriedAddons: Daily Payouts on older accounts, Keep 100%, any add-on
   // with rule effects); their effects are already in the evaluation's snapshot (a.rs), which the funded account opens with
   const id = await createAccount(c, { userId, orderId, plan: a.plan, size: a.size, platform: a.platform, addons: R.carriedAddons(a.addons), kind: 'funded', parentId: a.id, rs: a.rs || undefined, fees: a.fees || feesOf(cat0, a) });
@@ -500,6 +504,8 @@ async function fundState(c, a) {
 async function staffFund(actorId, accountId, reason) {
   const a0 = await db.one('SELECT * FROM accounts WHERE id=$1', [accountId]); if (!a0) bad('Account not found', 404);
   if (a0.phase !== 'passed') { const kid = await db.one('SELECT id FROM accounts WHERE parent_id=$1', [a0.id]); bad(kid ? `This evaluation is already funded: ${kid.id}.` : 'Account has not passed.'); }
+  // the per-trader funded cap (traderCaps.funded): checked before anything is asked or opened, in staff words (activateFunded checks again)
+  if (!(await db.one('SELECT 1 FROM accounts WHERE parent_id=$1', [a0.id]))) await require('./payments').checkCaps(a0.user_id, [{ plan: a0.plan, size: a0.size, qty: 1, kind: 'funded' }], await catalog(), { staff: true });
   const AU = (c, action, id, meta) => c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, action, id, meta]);
   const out = await db.tx(async (c) => {
     const a = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [accountId]);
@@ -509,7 +515,7 @@ async function staffFund(actorId, accountId, reason) {
     if (kid) { await AU(c, 'account.fund_noop', a.id, Object.assign(meta, { funded: kid.id })); return { funded: kid.id, noop: true }; }
     if (a.phase !== 'passed') bad('This account is no longer waiting to be funded.');
     if (st.opens && st.paidId) { if (st.paidFulfilled) bad(`Activation order ${st.paid} is marked fulfilled but no funded account exists. Check the order before funding.`); return { order: st.paidId, meta, a }; }
-    if (st.opens) { const fid = await activateFunded(c, a.id, a.user_id, null); await AU(c, 'account.fund', a.id, Object.assign(meta, { funded: fid })); return { funded: fid }; }
+    if (st.opens) { const fid = await activateFunded(c, a.id, a.user_id, null, { staff: true }); await AU(c, 'account.fund', a.id, Object.assign(meta, { funded: fid })); return { funded: fid }; }
     const last = await c.one("SELECT created_at FROM audit WHERE action='account.fund_ask' AND target=$1 AND meta->'waitingFor'=$2::jsonb AND created_at > now() - interval '15 minutes' ORDER BY id DESC LIMIT 1", [a.id, JSON.stringify(st.need)]);
     if (last) bad(`The trader was already asked at ${etTime(last.created_at)}. Nothing was sent again.`);
     await AU(c, 'account.fund_ask', a.id, Object.assign(meta, { waitingFor: st.need }));
@@ -696,7 +702,8 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     if (!m) bad((await c.one('SELECT 1 FROM payout_methods WHERE user_id=$1 LIMIT 1', [userId])) ? 'Payout method not found.' : 'Add a payout method first.');
     // the same checks as affiliate payouts: the safety hold after a method is added, a rail Finance switched off, USDC with crypto payouts off
     { const why = await payoutMethodBlock(m, c); if (why) bad(/safety hold/.test(why) ? why.replace(/^Payout method/, 'This payout method is') + '.' : why + ' right now. Pick another payout method.'); }
-    const gross = round2(net / (qd.split / 100));
+    // taken from the balance: the share divided by the split, rounded DOWN to the cent (never more than the quote allows)
+    const gross = Math.floor(net * 10000 / qd.split + 1e-7) / 100;
     // a payout can only be requested once the email and the identity are verified, so nothing waits in review for them (checked last, after the eligibility rules)
     const who = await c.one('SELECT verified, kyc_status FROM users WHERE id=$1', [userId]);
     if (!who || !who.verified) bad('Verify your email address before requesting a payout. Check your inbox or send a new link from Settings.', 403);
@@ -783,7 +790,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       const approvers = (opt.first ? [opt.first] : []).concat([{ id: actorId, name: who ? `${who.first} ${who.last || ''}`.trim() : '', note: note || '', at: new Date().toISOString() }]);
       const notes = approvers.map((x) => x.note).filter(Boolean).join(' · ');
       await c.q("UPDATE payouts SET status='approved', approved_at=now(), reviewed_by=$2, note=$3, approvers=$4 WHERE id=$1", [p.id, actorId, notes, JSON.stringify(approvers)]);
-      M('payok', p.user_id, { amount: money(p.amount), method: p.method, url, payout: p.code });
+      M('payok', p.user_id, { amount: money(p.amount), method: p.method, url, payout: p.code, fee_refund: Number(p.fee_refund) || '' });
       await notify(c, p.user_id, `Payout ${p.code} approved`, `${money(p.amount)} is being sent to ${p.method}.`, 'payouts');
     } else if (action === 'pay') {
       let hand = [];
@@ -805,7 +812,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       const phase = !shut && !ta && r.reviewAfter && count >= r.reviewAfter ? 'review' : a.phase;
       await c.q(`UPDATE accounts SET payout_count=$2, paid_total=paid_total+$3, floor=${r.ddType === 'static' ? 'floor' : 'LEAST(floor, start_bal)'}, cycle_profit_start=balance, cycle_win_days=0, cycle_best=0, cycle_scalp=0, last_payout_at=now(), phase=$4, perks = perks - 'payCons' - 'splitOnce' WHERE id=$1`, [a.id, count, p.amount, phase]);
       if (!shut) await points(c, p.user_id, 250, 'Payout ' + p.code);
-      M('paysent', p.user_id, { amount: money(p.amount), method: p.method, ref: p.provider_ref || tx || p.code, url });
+      M('paysent', p.user_id, { amount: money(p.amount), method: p.method, ref: p.provider_ref || tx || p.code, url, fee_refund: Number(p.fee_refund) || '' });
       await notify(c, p.user_id, `Payout ${p.code} sent`, `${money(p.amount)} sent to ${p.method}.`, 'payouts');
       // The community post (server/discord.js) goes out a few seconds after this commits: the bot's payouts channel, or the old
       // channel webhook as plain text when no bot is set up. Never for an account closed with the trader.
@@ -821,7 +828,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       // The gross stays held: the payout is retried or denied (which returns it). New requests on the account wait until then.
       await c.q("UPDATE payouts SET status='failed', note=$2, tries=tries+1, failed_at=now() WHERE id=$1", [p.id, why]);
       await syncBatches(c, p.code);
-      M('payfail', p.user_id, { amount: money(p.amount), method: p.method, reason: why, url });
+      M('payfail', p.user_id, { amount: money(p.amount), method: p.method, reason: why, url, fee_refund: Number(p.fee_refund) || '' });
       await notify(c, p.user_id, `Payout ${p.code} could not be sent`, why + '. Check your payout details, then contact support.', 'payouts');
     } else if (action === 'retry') {
       if (p.status !== 'failed') bad('Only failed payouts can be retried.');
@@ -829,7 +836,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       await leaveCheck(a, p);
       await c.q("UPDATE payouts SET status='approved' WHERE id=$1", [p.id]);
       await syncBatches(c, p.code);
-      M('payretry', p.user_id, { amount: money(p.amount), method: p.method, url });
+      M('payretry', p.user_id, { amount: money(p.amount), method: p.method, url, fee_refund: Number(p.fee_refund) || '' });
       await notify(c, p.user_id, `Payout ${p.code} is being sent again`, `${money(p.amount)} to ${p.method}.`, 'payouts');
     } else if (action === 'deny') {
       if (!OPEN_PAY.includes(p.status)) bad('This payout can no longer be denied.');

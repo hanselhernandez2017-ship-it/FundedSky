@@ -180,8 +180,11 @@ async function announceNew(C) {
 // FundedSky Trade (perps) competition accounts follow their competition through the engine (server/perpsw.js), never by a write to
 // accounts: closed while the competition is not live or the trader is disqualified, open again (reinstated) when it is live and the
 // closure was ours. Runs after each change here and on every sync (automations), so a close refused for a stale price is tried again.
+// A competition being ended (end() below, ENDING) or past its end date is never opened again here, so a sync running while end()
+// closes its accounts cannot reinstate them before the final ranking.
+const ENDING = new Set(); const WAIT_ALERT = new Map(); // comp id -> when the team was last told it could not end (once an hour)
 async function perpsFollow(compId) {
-  const C = await list(); const live = new Set(C.filter(isLive).map((c) => c.id)); const DQ = (await kvGet('store.competitions.dq')) || {};
+  const C = await list(); const today = todayUTC(); const live = new Set(C.filter((c) => isLive(c) && !ENDING.has(c.id) && !(c.endAt && c.endAt < today)).map((c) => c.id)); const DQ = (await kvGet('store.competitions.dq')) || {};
   const rows = await db.all(`SELECT a.id, a.comp, a.user_id, t.status, t.closed_reason FROM accounts a JOIN trade_accounts t ON t.fs_account=a.id WHERE a.comp IS NOT NULL${compId ? ' AND a.comp=$1' : ''}
     AND (t.status IN ('active','paused') OR (t.status='closed' AND t.closed_reason IN ('Competition ended','Disqualified')))`, compId ? [compId] : []);
   const out = { closed: [], opened: [], failed: [] };
@@ -220,6 +223,10 @@ const settings = async (q) => Object.assign({ pubLb: true, showCtry: true, hideN
 //   1. ranked: traded and still in. Profit, highest first; the same profit shares a rank (1, 2, 2, 4). Inside a tie the trader
 //      who got there first (earlier last trade) comes first, then the earlier registration: that order decides prize places.
 //   2. unranked: entered but no trades yet (no rank).
+//      Trades: futures accounts count their trades rows; FundedSky Trade (perps) accounts count their fills from the trader's own
+//      orders (trade_fills with an order: market, limit, TP/SL), never the closing fills of a breach or a staff close. The last trade
+//      time is the latest such fill. Profit is balance minus start: on perps the cash balance the bridge mirrors (realized P&L, fees
+//      and funding); end() closes every open perps position at its mark first, so the final ranking includes it.
 //   3. out: broke a rule, disqualified, or the account was closed by staff.
 // The trader dashboard reads each leaderboard through a 30-second cache (it was rebuilt for every dashboard load)
 const BC = new Map();
@@ -233,8 +240,9 @@ async function board(compId, q) {
   // Two indexed lookups instead of one join over every trader: the competition's accounts (accounts_comp), then traders who
   // registered and have no account yet. The same rows as before, but the time no longer grows with the number of traders.
   const rows = await q.all(`SELECT u.id uid, u.first, u.last, u.country, u.kyc_status, u.settings->'compsAt'->>$1 regat, a.id acct, a.balance, a.start_bal, a.peak_eod, a.phase, a.days_traded, a.breach_reason, a.created_at opened,
-      (SELECT count(*)::int FROM trades t WHERE t.account_id=a.id) trades, (SELECT max(t.ts) FROM trades t WHERE t.account_id=a.id) last_trade
-    FROM accounts a JOIN users u ON u.id=a.user_id WHERE a.comp=$1
+      CASE WHEN ta.id IS NULL THEN (SELECT count(*)::int FROM trades t WHERE t.account_id=a.id) ELSE (SELECT count(*)::int FROM trade_fills f WHERE f.acct_id=ta.id AND f.order_id IS NOT NULL) END trades,
+      CASE WHEN ta.id IS NULL THEN (SELECT max(t.ts) FROM trades t WHERE t.account_id=a.id) ELSE (SELECT max(f.created_at) FROM trade_fills f WHERE f.acct_id=ta.id AND f.order_id IS NOT NULL) END last_trade
+    FROM accounts a JOIN users u ON u.id=a.user_id LEFT JOIN trade_accounts ta ON ta.fs_account=a.id WHERE a.comp=$1
     UNION ALL
     SELECT u.id, u.first, u.last, u.country, u.kyc_status, u.settings->'compsAt'->>$1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
     FROM users u WHERE (u.settings->'comps'->>$1)='true' AND u.status='active' AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.user_id=u.id AND a.comp=$1)`, [compId]);
@@ -312,23 +320,49 @@ async function start(id, actor) {
     const today = todayUTC(); c.st = 'live'; if (!c.startAt || c.startAt > today) { c.startAt = today; c.start = dayText(today); } if (!c.endAt || c.endAt < today) { c.endAt = today; c.end = dayText(today); }
     await saveList(L, t);
     // accounts closed when this competition was set back to upcoming (or reopened after it ended) open again with it
-    await t.q("UPDATE accounts SET phase='active', closed_at=NULL, breach_reason=NULL WHERE comp=$1 AND phase='closed' AND breach_reason='Competition ended'", [id]); return true; });
+    await t.q("UPDATE accounts SET phase='active', closed_at=NULL, breach_reason=NULL WHERE comp=$1 AND phase='closed' AND breach_reason='Competition ended' AND NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account=accounts.id)", [id]); return true; });
   content.reset();
   if (made) { await core.audit(actor || null, 'competition.start', id, { auto: !actor }); await sync(); require('./discord').compsSoon(); }
   return { started: made };
 }
 
+// FundedSky Trade competition accounts still open close at their marks through the engine (orders cancelled, positions closed,
+// reason 'Competition ended'), so their balance holds every gain and loss before the final ranking is taken. -> [{ account, error }]
+// for the ones that could not close (a market without a live price, a halted market).
+async function closeTrades(compId) {
+  const rows = await db.all("SELECT a.id FROM accounts a JOIN trade_accounts t ON t.fs_account=a.id WHERE a.comp=$1 AND t.status IN ('active','paused') ORDER BY a.id", [compId]);
+  const failed = [];
+  for (const r of rows) { try { await PW.close(r.id, { reason: 'Competition ended' }); } catch (e) { failed.push({ account: r.id, error: String((e && e.message) || e).slice(0, 200) }); } }
+  return failed;
+}
 // End a competition in one step: accounts close, the ranking is taken once, winners are stored, and everyone is told.
+// FundedSky Trade accounts close at their marks first (closeTrades). If any cannot close yet, nothing ends: staff get the reason
+// (409), the schedule logs it, alerts the team and tries again on its next run, so prizes are never decided on a partial balance.
 async function end(id, actor) {
+  { const c0 = (await list()).find((x) => x.id === id); const W0 = (await kvGet('store.competitions.winners')) || {};
+    if (c0 && !(isOver(c0) && W0[id])) {
+      ENDING.add(id); let failed;
+      try { failed = await closeTrades(id); } catch (e) { ENDING.delete(id); throw e; }
+      if (failed.length) ENDING.delete(id);
+      if (failed.length) {
+        const msg = `${failed.length === 1 ? 'A FundedSky Trade account' : failed.length + ' FundedSky Trade accounts'} in this competition could not be closed yet (${failed.slice(0, 3).map((x) => `${x.account}: ${x.error}`).join('; ')}), so the competition has not ended. Try again when prices are live.`;
+        await core.audit(actor || null, 'competition.end_wait', id, { auto: !actor, failed });
+        if (actor) bad(msg, 409);
+        console.error('[comps] end ' + id + ': ' + msg);
+        if (Date.now() - (WAIT_ALERT.get(id) || 0) > 3600e3) { WAIT_ALERT.set(id, Date.now()); require('./integrations').alert('risk', `:warning: Competition ${id} could not end: ${msg}`).catch(() => {}); }
+        return { ended: false, waiting: failed, winners: [] };
+      }
+    } }
   const r = await locked(id, async (t) => { const L = await stored(t); const c = L.find((x) => x.id === id); if (!c) bad('Competition not found', 404);
     const W = (await kvGet('store.competitions.winners', t)) || {};
     if (isOver(c) && W[id]) return null;
-    await t.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Competition ended' WHERE comp=$1 AND phase IN ('active','review')", [id]);
+    // futures accounts close here; FundedSky Trade accounts were closed through the engine above (the bridge mirrors their phase)
+    await t.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Competition ended' WHERE comp=$1 AND phase IN ('active','review') AND NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account=accounts.id)", [id]);
     const B = await board(id, t); const winners = pickWinners(c, B); W[id] = winners; await kvPut('store.competitions.winners', W, t);
     const bonus = await payTiers(c, B, t); const TR = (await kvGet('store.competitions.tiers', t)) || {}; TR[id] = await tierResults(c, B, t); await kvPut('store.competitions.tiers', TR, t);
     const today = todayUTC(); await snapRanks(c, B, c.endAt && c.endAt < today ? c.endAt : today, t); c.st = 'ended'; if (!c.endAt || c.endAt > today) { c.endAt = today; c.end = dayText(today); } if (c.startAt && c.startAt > c.endAt) { c.startAt = c.endAt; c.start = c.end; }
     await saveList(L, t);
-    return { c, B, winners, bonus }; });
+    return { c, B, winners, bonus }; }).finally(() => ENDING.delete(id));
   content.reset();
   if (!r) return { ended: false, winners: ((await kvGet('store.competitions.winners')) || {})[id] || [] };
   await core.audit(actor || null, 'competition.end', id, { auto: !actor, winners: r.winners.map((w) => [w.place, w.uid, w.prize]), tierBonuses: r.bonus.size, tierCredits: [...r.bonus.values()].reduce((s2, x) => s2 + x.bonus, 0) });
@@ -367,7 +401,7 @@ async function reopen(c, t) {
   if ((W[c.id] || []).some((w) => w.status === 'Sent')) bad(`${c.n} cannot be reopened: a prize has already been sent.`);
   if (W[c.id]) { delete W[c.id]; await kvPut('store.competitions.winners', W, t); }
   { const TR = (await kvGet('store.competitions.tiers', t)) || {}; if (TR[c.id]) { delete TR[c.id]; await kvPut('store.competitions.tiers', TR, t); } } // the ledger rows stay, so a second ending never pays twice
-  if (isLive(c)) await t.q("UPDATE accounts SET phase='active', closed_at=NULL, breach_reason=NULL WHERE comp=$1 AND phase='closed' AND breach_reason='Competition ended'", [c.id]);
+  if (isLive(c)) await t.q("UPDATE accounts SET phase='active', closed_at=NULL, breach_reason=NULL WHERE comp=$1 AND phase='closed' AND breach_reason='Competition ended' AND NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account=accounts.id)", [c.id]);
 }
 // Save the whole list (Back Office content editor). Status changes made this way go through the same steps as the buttons.
 async function save(value, actor) {

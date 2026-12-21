@@ -44,7 +44,7 @@ const INSTR = [{ id: 'BTC-PERP', coin: 'BTC', dex: '', sym: 'BTC', label: 'BTC-U
 const now = Date.now();
 const QUOTES = { 'BTC-PERP': { id: 'BTC-PERP', mid: 90000, mark: 90000, oi: 1000, halted: false, midAt: now }, 'XYZ-NVDA-PERP': { id: 'XYZ-NVDA-PERP', mid: 180, mark: 180, oi: 5000, halted: true, haltWhy: 'stale', midAt: now - 60000 } };
 const FEED = { name: 'fake', list: () => INSTR, instrument: (id) => INSTR.find((i) => i.id === id) || null, quote: (id) => QUOTES[id] || null, guard: { staleMs: 20000 }, stats: {}, sock: { open: true } };
-let ENGINE = {}; const CALLS = [];
+let ENGINE = {}; const CALLS = []; let APPROVE = async () => null;
 
 const h = (fn) => async (req, res) => { try { const out = await fn(req, res); if (!res.headersSent) res.json(out || { ok: true }); } catch (e) { res.status(e instanceof HttpError ? e.status : 500).json({ error: e.message }); } };
 let server; let PORT; const U = {}; let SAVED = null; const TA = {};
@@ -78,7 +78,10 @@ test.before(async () => {
   TA.practice = (await db.one("INSERT INTO trade_accounts(user_id,kind,status,start_balance,balance) VALUES($1,'practice','active',50000,50000) RETURNING id", [U.trader.id])).id;
   await db.q("INSERT INTO trade_positions(acct_id,market,sz,entry_px,lev) VALUES($1,'BTC-PERP',0.1,89000,5)", [TA.eval]);
   const app = express(); app.use(express.json());
-  A.mount(app, { h, gate, db, feed: () => FEED, engine: () => ENGINE });
+  // staff actions run through perpsw (by FundedSky account id) and admin.js secondPerson; here both are fakes over ENGINE and APPROVE
+  const PWF = { pause: (fs, o) => ENGINE.pause(TA.eval, o), unpause: (fs, o) => ENGINE.unpause(TA.eval, o), close: (fs, o) => ENGINE.close(TA.eval, o) };
+  const APF = { secondPerson: async (req, kind, target, payload) => APPROVE(req, kind, target, payload), dropStale: async () => {} };
+  A.mount(app, { h, gate, db, feed: () => FEED, engine: () => ENGINE, perpsw: PWF, approvals: APF });
   await new Promise((r) => { server = app.listen(0, '127.0.0.1', r); }); PORT = server.address().port;
 });
 test.after(async () => {
@@ -184,11 +187,17 @@ test('staff actions: Coming Soon (501) without engine functions; with them the e
   assert.equal((await call('POST', '/accounts/' + TA.practice + '/act', 'risk', { act: 'pause', reason: 'qa test', confirm: true })).status, 400, 'practice');
   assert.equal((await call('POST', '/accounts/' + TA.eval + '/act', 'risk', { act: 'pause', reason: 'qa test' })).status, 400, 'no confirm');
   r = await call('POST', '/accounts/' + TA.eval + '/act', 'risk', { act: 'pause', reason: 'qa review', confirm: true }); assert.equal(r.status, 200);
-  assert.deepEqual(CALLS[0], ['pause', +TA.eval, { actor: U.risk.id, reason: 'qa review' }]);
+  // the trader is told a neutral reason; the staff reason is only in the audit row
+  assert.deepEqual(CALLS[0], ['pause', +TA.eval, { actor: U.risk.id, reason: 'Paused by FundedSky' }]);
   assert.equal((await call('POST', '/accounts/' + TA.eval + '/act', 'risk', { act: 'pause', reason: 'qa test', confirm: true })).status, 409, 'already paused');
   assert.equal((await call('POST', '/accounts/' + TA.eval + '/act', 'risk', { act: 'unpause', reason: 'qa test', confirm: true })).status, 501, 'unpause not built');
   r = await call('POST', '/accounts/' + TA.eval + '/act', 'admin', { act: 'close', reason: 'qa close', confirm: true }); assert.equal(r.status, 409); assert.equal(r.json.error, 'qa engine refused');
-  const a = await auditFor(U.risk.id, 'trade.staff.pause'); assert.equal(a.length, 1); assert.equal(a[0].target, 'T' + TA.eval); assert.equal(a[0].meta.ok, true); assert.equal(a[0].meta.from, 'active'); assert.equal(a[0].meta.fs, TA.fs);
+  const a = await auditFor(U.risk.id, 'trade.staff.pause'); assert.equal(a.length, 1); assert.equal(a[0].target, 'T' + TA.eval); assert.equal(a[0].meta.ok, true); assert.equal(a[0].meta.from, 'active'); assert.equal(a[0].meta.fs, TA.fs); assert.equal(a[0].meta.reason, 'qa review'); assert.equal(a[0].meta.told, 'Paused by FundedSky');
+  // Close waits for a second person when the approval rule says so: the engine is not called
+  const n0 = CALLS.length; APPROVE = async (req, kind, target) => { CALLS.push(['approve', kind, target]); return { second: true, msg: 'Sent for a second approval.' }; };
+  r = await call('POST', '/accounts/' + TA.eval + '/act', 'risk', { act: 'close', reason: 'qa close wait', confirm: true }); assert.equal(r.status, 200); assert.equal(r.json.waiting, true);
+  assert.deepEqual(CALLS.slice(n0), [['approve', 'close', TA.fs]], 'kind close on the FundedSky account, nothing closed'); APPROVE = async () => null;
+  const wt = await auditFor(U.risk.id, 'trade.staff.close'); assert.equal(wt.length, 1); assert.equal(wt[0].meta.waiting, 'second person');
   const c = await auditFor(U.admin.id, 'trade.staff.close'); assert.equal(c.length, 1); assert.equal(c[0].meta.ok, false); assert.equal(c[0].meta.error, 'qa engine refused');
   const d = (await call('GET', '/accounts/' + TA.eval, 'risk')).json; assert.deepEqual(d.actions.pause, { built: true, allowed: false }); assert.deepEqual(d.actions.close, { built: true, allowed: true });
   ENGINE = {};

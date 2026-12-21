@@ -193,6 +193,12 @@ function create(o) {
     for (const m of need) if (!watched.has(m) && feed.watch && feed.watch(m, 'book')) { feed.watch(m, 'ctx'); watched.add(m); }
     for (const m of [...watched]) if (!need.has(m)) { if (feed.unwatch) { feed.unwatch(m, 'book'); feed.unwatch(m, 'ctx'); } watched.delete(m); }
   }
+  // an account that no longer exists (a mock wipe, a test clean-up) leaves the price loop's memory at once, so the loop stops
+  // asking for it (every lookup would end in "not found")
+  function evict(acctId) {
+    for (const m of acctMarkets.get(acctId) || []) { const s = byMarket.get(m); if (!s) continue; s.accts.delete(acctId); for (const [id, r] of s.orders) if (r.acct_id === acctId) s.orders.delete(id); }
+    acctMarkets.delete(acctId); acctCache.delete(acctId); syncWatch();
+  }
   const changed = async (acctId, userId) => { await refresh(acctId).catch((e) => console.error('[trade] refresh', e.message)); E.emit('acct', acctId, userId); };
   const emitEvents = (L) => { for (const e of L || []) E.emit('event', e); if (L && L.length) E.emit('outbox', L.length); };
   // after a change committed by someone else's transaction (bridge: openProp, adjust, pauseIn, closeIn in its own tx)
@@ -204,7 +210,7 @@ function create(o) {
     const ctx = { events: [], quiet: false };
     const out = await db.tx(async (t) => {
       txCtx.set(t, ctx);
-      const a = await t.one('SELECT * FROM trade_accounts WHERE id=$1 FOR UPDATE', [acctId]); if (!a) bad('That trading account was not found.', 404);
+      const a = await t.one('SELECT * FROM trade_accounts WHERE id=$1 FOR UPDATE', [acctId]); if (!a) { evict(+acctId); bad('That trading account was not found.', 404); }
       const fs = opts.fs && a.fs_account ? await t.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [a.fs_account]) : null;
       const P = await t.all('SELECT * FROM trade_positions WHERE acct_id=$1 ORDER BY market', [acctId]);
       const O = await t.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND status IN ('open','waiting') ORDER BY id", [acctId]);
@@ -237,6 +243,8 @@ function create(o) {
     return row;
   }
   // the account's current trading day ('YYYY-MM-DD'): the day of day_start_at (a postponed roll keeps the old day), else today
+  // the account's UTC day is over (or it has none yet): roll it before anything is booked or judged on it
+  const dayDue = (a, now = new Date()) => !a.day_start_at || new Date(a.day_start_at) < R.utcMidnight(now);
   const dayOfAcct = (a) => (a.day_start_at ? R.utcDay(a.day_start_at) : R.utcDay());
   async function dayAdd(t, a, d) {
     await t.q(`INSERT INTO trade_days(acct_id,day,start_equity,realized,fees,funding,trades,volume) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
@@ -289,7 +297,8 @@ function create(o) {
     if (!PROP(a) || !LIVE.includes(a.status)) return { skipped: true };
     if (!fresh(P)) return { stale: true };
     const s = summary(a, P, O, quote, inst);
-    if (a.day_start_equity == null) { const r = await rollIn(t, a, P, O); if (r && r.stale) return { stale: true }; }
+    // a day that is over rolls first, so a resting fill or funding just after 00:00 UTC is judged against today's line, not yesterday's
+    if (a.day_start_equity == null || dayDue(a)) { const r = await rollIn(t, a, P, O); if (r && r.stale) return { stale: true }; }
     const c = R.perpsCheck(a.rules || {}, { equity: s.equity, dayStartEquity: a.day_start_equity, open: P.length > 0, status: 'active' });
     let b = c.breach;
     if (!b && P.length && s.equity < s.maint) b = { rule: 'margin', line: s.maint, equity: Math.round(s.equity * 100) / 100, msg: 'Margin: equity fell below the maintenance margin' };
@@ -521,6 +530,8 @@ function create(o) {
       // paused: reduce-only orders (TP/SL, reduce-only limits) still work; an order that would add exposure is cancelled
       if (a.status === 'paused' && !r.reduce_only) { await t.q("UPDATE trade_orders SET status='cancelled', reason='Account paused', updated_at=now() WHERE id=$1", [r.id]); return null; }
       if (a.status !== 'active' && a.status !== 'paused') return null;
+      // a prop account whose UTC day is over rolls before the fill, so the fill is booked on the new day
+      if (PROP(a) && dayDue(a)) await rollIn(t, a, P, O);
       if (r.type === 'limit') {
         const pos = P.find((p) => p.market === r.market); let sz = r10(+r.sz - +r.filled_sz);
         if (r.reduce_only) { const ps = pos ? +pos.sz : 0; if (!ps || (ps > 0) === (r.side === 'buy')) { await t.q("UPDATE trade_orders SET status='cancelled', reason='No position to reduce', updated_at=now() WHERE id=$1", [r.id]); return null; } sz = Math.min(sz, Math.abs(ps)); }
@@ -602,6 +613,8 @@ function create(o) {
       try {
         await locked(id, async (t, a, P, O) => {
           if (!(a.status === 'active' || (PROP(a) && a.status === 'paused'))) return; let n = 0;
+          // funding just after 00:00 UTC belongs to the new day: roll first
+          if (PROP(a) && dayDue(a)) await rollIn(t, a, P, O);
           for (const p of P) {
             if (!(new Date(p.opened_at) < hour)) continue; const q = quote(p.market); if (!q || q.halted || !(q.oracle > 0) || !Number.isFinite(q.funding)) continue;
             const amt = r6(-(+p.sz) * q.oracle * q.funding);
@@ -674,8 +687,11 @@ function create(o) {
   }
   // Pause a locked prop account (dispute, review): new exposure refused, close and reduce-only allowed. Open orders that could
   // add exposure are cancelled (TP/SL stay). reason is shown to the trader.
+  // A staff change with a key that was already used does nothing at all (no status change without its event and audit row)
+  const keyUsed = async (t, kind, key) => !!key && !!(await t.one('SELECT 1 FROM trade_events WHERE key=$1', [kind + ':' + clean(key, 200)]));
   async function pauseIn(t, a, o = {}) {
     needProp(a); if (a.status === 'paused') return { already: true, status: a.status };
+    if (await keyUsed(t, 'paused', o.key)) return { dup: true, status: a.status };
     if (a.status !== 'active') bad(`Only an active account can be paused; this one is ${a.status}.`, 409);
     const reason = clean(o.reason, 300) || 'Under review';
     const c = await t.all("UPDATE trade_orders SET status='cancelled', reason='Account paused', updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting') AND NOT reduce_only RETURNING id", [a.id]);
@@ -688,6 +704,7 @@ function create(o) {
   // Refused while a market it holds has no live price.
   async function closeIn(t, a, o = {}) {
     needProp(a); if (a.status === 'closed') return { already: true, status: a.status };
+    if (await keyUsed(t, 'closed', o.key)) return { dup: true, status: a.status };
     const reason = clean(o.reason, 300) || 'Closed by FundedSky';
     const [P, O] = await freshRows(t, a);
     if (P.length && !fresh(P)) bad(haltedIn(P) ? `${labelOf(haltedIn(P))} is halted, so this account's positions cannot be closed until it reopens.` : 'A market this account holds has no live price right now, so its positions cannot be closed. Try again in a moment.', 409);
@@ -704,6 +721,7 @@ function create(o) {
     return locked(id, async (t, a, P, O) => {
       needProp(a); if (a.status === 'active') return { already: true, status: a.status };
       if (a.status !== 'paused') bad(`Only a paused account can be unpaused; this one is ${a.status}.`, 409);
+      if (await keyUsed(t, 'unpaused', o.key)) return { dup: true, status: a.status };
       const was = a.closed_reason || null;
       await t.q("UPDATE trade_accounts SET status='active', closed_reason=NULL WHERE id=$1", [a.id]); a.status = 'active'; a.closed_reason = null;
       await event(t, a, 'unpaused', { reason: clean(o.reason, 300) || null, pausedFor: was }, o.key ? 'unpaused:' + clean(o.key, 200) : null, o.actor);
@@ -716,6 +734,7 @@ function create(o) {
     return locked(id, async (t, a, P, O) => {
       needProp(a); if (a.status === 'active') return { already: true, status: a.status };
       if (!['breached', 'passed', 'closed', 'paused'].includes(a.status)) bad(`This account cannot be reinstated from ${a.status}.`, 409);
+      if (await keyUsed(t, 'reinstated', o.key)) return { dup: true, status: a.status };
       if (P.length && !fresh(P)) bad(haltedIn(P) ? `${labelOf(haltedIn(P))} is halted. Try again when it reopens.` : 'A market this account holds has no live price right now. Try again in a moment.', 409);
       const s = summary(a, P, O, quote, inst); const was = a.status; const rebase = o.rebaseDay !== false;
       const dse = rebase || a.day_start_equity == null ? R.dayStartEquity(a.balance, s.equity) : +a.day_start_equity;
@@ -735,6 +754,7 @@ function create(o) {
     const S = perpsRules(rules);
     return locked(id, async (t, a, P, O) => {
       needProp(a); const before = a.rules || {};
+      if (await keyUsed(t, 'rules_changed', o.key)) return { dup: true, status: a.status };
       await t.q('UPDATE trade_accounts SET rules=$2 WHERE id=$1', [a.id, JSON.stringify(S)]); a.rules = S;
       await event(t, a, 'rules_changed', { before, after: S, reason: clean(o.reason, 300) || null }, o.key ? 'rules_changed:' + clean(o.key, 200) : null, o.actor);
       const j = await judge(t, a, P, O); return Object.assign({ status: a.status }, j);

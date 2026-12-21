@@ -817,7 +817,8 @@ function router(h) {
       // A second approval keeps the first person's tax decision; it cannot add its own
       const skipTax = f ? !!f.skipTax : !!req.body.skipTax;
       if (await require('./flows').taxRequired()) { const u = await db.one('SELECT tax_status FROM users WHERE id=$1', [po.user_id]); if (u && u.tax_status !== 'on_file' && !skipTax) bad('No tax form on file for this trader yet.'); }
-      if (Number(po.amount) > two && (await ruleOn('payout'))) {
+      // what leaves FundedSky: the trader's share plus any Fee Back refund paid with it (the same total the daily cap counts)
+      if (Number(po.amount) + (Number(po.fee_refund) || 0) > two && (await ruleOn('payout'))) {
         // saved under the payout's row lock, so it cannot land on a request the trader cancelled a moment before (core.cancelPayout)
         // The list is read again under its row lock (made first if missing, so there is a row to lock), so two first approvals
         // on different payouts at the same moment both stay
@@ -1446,7 +1447,21 @@ function router(h) {
   // ---- Accounts and trades ----
   r.get('/trades', h(async (req) => { needBoard(req.user, 'risk', 'support', 'users'); const q = []; const v = []; if (req.query.account) { v.push(clean(req.query.account, 40)); q.push('t.account_id=$' + v.length); } if (req.query.user) { v.push(+req.query.user); q.push('a.user_id=$' + v.length); } if (req.query.instrument) { v.push(clean(req.query.instrument, 10)); q.push('t.instrument=$' + v.length); }
     if (req.query.today) { v.push(tradeDate()); q.push('t.day=$' + v.length); }
-    return db.all(`SELECT t.*, a.user_id, a.plan, a.size FROM trades t JOIN accounts a ON a.id=t.account_id ${q.length ? 'WHERE ' + q.join(' AND ') : ''} ORDER BY t.ts DESC LIMIT 500`, v); }));
+    // futures trades rows only for accounts without a trade account (a perps account's trades are its fills, below)
+    q.push('NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account=t.account_id)');
+    const fut = await db.all(`SELECT t.*, a.user_id, a.plan, a.size FROM trades t JOIN accounts a ON a.id=t.account_id WHERE ${q.join(' AND ')} ORDER BY t.ts DESC LIMIT 500`, v);
+    // FundedSky Trade (perps) accounts: their fills from trade_fills in the same row shape, as the Users Trades tab shows them
+    // (day is the UTC date, P&L is the fill's realized P&L less its fee, no hold time; kind and px added). Newest first with the rest.
+    const pq = []; const pv = [];
+    if (req.query.account) { pv.push(clean(req.query.account, 40)); pq.push('ta.fs_account=$' + pv.length); }
+    if (req.query.user) { pv.push(+req.query.user); pq.push('a.user_id=$' + pv.length); }
+    if (req.query.instrument) { pv.push(clean(req.query.instrument, 40)); pq.push('f.market=$' + pv.length); }
+    if (req.query.today) { pv.push(require('./rules').utcDay()); pq.push(`(f.created_at AT TIME ZONE 'UTC')::date = $${pv.length}::date`); }
+    const per = await db.all(`SELECT f.id, ta.fs_account account_id, f.created_at ts, ((f.created_at AT TIME ZONE 'UTC')::date)::text AS day, f.market instrument, f.side, f.sz::float qty, f.px::float px, f.fee::float fee, f.kind, (f.realized - f.fee)::float pnl, a.user_id, a.plan, a.size
+      FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id JOIN accounts a ON a.id=ta.fs_account WHERE ta.fs_account IS NOT NULL${pq.length ? ' AND ' + pq.join(' AND ') : ''} ORDER BY f.created_at DESC, f.id DESC LIMIT 500`, pv);
+    if (!per.length) return fut;
+    const P = per.map((x) => Object.assign(x, { pnl: round2(x.pnl), hold_min: null, tag: null, perps: true, tz: 'UTC' }));
+    return fut.concat(P).sort((x, y) => new Date(y.ts) - new Date(x.ts)).slice(0, 500); }));
   // ---- Support ----
   const ticketOf = async (req) => { need(req.user, 'support', 'risk', 'finance'); const t = await db.one('SELECT * FROM tickets WHERE id=$1', [+req.params.id]); if (!t) bad('Ticket not found', 404); return t; };
   // One ticket's context for Support: the trader's accounts, each with its FundedSky Trade account as the engine holds it (engine:
@@ -1771,4 +1786,5 @@ function router(h) {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="fundedsky-${w}-${mo || today}.csv"`); res.send(csv(Q[w].cols, rows)); } catch (e) { console.error('export', e.message); res.status(500).send('error'); } });
   return r;
 }
-module.exports = { router, healthWarnings };
+// secondPerson / dropStale / ruleOn: the same two-person approvals for other back-office routers (server/trade/adminapi.js staff Close)
+module.exports = { router, healthWarnings, secondPerson, dropStale, ruleOn };

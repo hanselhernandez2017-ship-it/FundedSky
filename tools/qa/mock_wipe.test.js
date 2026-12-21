@@ -57,6 +57,10 @@ async function entrant(uid, comp, pnl, phase) {
   const id = await core.createAccount(db, { userId: uid, plan: p.plan, size: p.size, platform: p.platform, addons: [], kind: 'evaluation' });
   await db.q("UPDATE accounts SET comp=$2, balance=start_bal+$3, phase=$4, breach_reason=CASE WHEN $4='closed' THEN 'Competition ended' END WHERE id=$1", [id, comp, pnl, phase || 'active']);
   await db.q("INSERT INTO trades(account_id,ts,day,instrument,side,qty,pnl,hold_min) VALUES($1, now() - interval '1 day', (now() - interval '1 day')::date, 'ES', 'Buy', 1, $2, 5)", [id, pnl]);
+  // a FundedSky Trade account is ranked on its own fills (comps.board counts trade_fills from the trader's orders): one filled order
+  const ta = await db.one('SELECT id FROM trade_accounts WHERE fs_account=$1', [id]);
+  if (ta) { const o = await db.one("INSERT INTO trade_orders(acct_id,cid,market,side,type,sz,filled_sz,avg_px,lev,status,created_at) VALUES($1,$2,'BTC-PERP','buy','market',1,1,100,1,'filled',now() - interval '1 day') RETURNING id", [ta.id, 'mwt-' + id]);
+    await db.q("INSERT INTO trade_fills(acct_id,order_id,market,side,px,sz,realized,created_at) VALUES($1,$2,'BTC-PERP','buy',100,1,$3,now() - interval '1 day')", [ta.id, o.id, pnl]); }
   return id;
 }
 // rows of real traders that must come out of the wipe exactly as they went in (md5 per table)
