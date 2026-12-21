@@ -19,7 +19,7 @@
 const INS = require('./instruments');
 const HL = require('./hl');
 const { bad, clean, HttpError } = require('../util');
-const { fmtK } = require('../catalog');
+const { fmtK, stepsOf, displayName } = require('../catalog');
 
 const STREAMS = new Set(); const PER_IP = new Map();
 const MAX_PER_IP = 8; const MAX_ALL = 500;
@@ -71,6 +71,8 @@ function planNameOf(fs, cat) {
 function labelOf(a, fs, cat) {
   if (a.kind === 'practice') return 'Practice';
   const k = KIND_NAME[a.kind] || 'Account'; if (!fs) return k;
+  // two-step plans (catalog steps 2): 'Classic 2-Step 50K Phase 1' / 'Phase 2' for the evaluations, 'Classic 2-Step 50K Funded' after
+  if (stepsOf(fs.plan, cat) === 2) return `${displayName(fs.plan, { cat })} ${fmtK(+fs.size)} ${a.kind === 'eval' ? 'Phase ' + (Number(fs.stage) === 2 ? 2 : 1) : k}`;
   return `${String(planNameOf(fs, cat)).replace(/ Plan$/, '')} ${fmtK(+fs.size)} ${k}`;
 }
 const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
@@ -114,7 +116,7 @@ function mount(app, { h, limit }) {
     const [P, O, FS, cat] = await Promise.all([
       db().all('SELECT * FROM trade_positions WHERE acct_id = ANY($1::bigint[])', [ids]),
       db().all("SELECT * FROM trade_orders WHERE acct_id = ANY($1::bigint[]) AND status IN ('open','waiting')", [ids]),
-      fsIds.length ? db().all('SELECT id, plan, size, kind, phase FROM accounts WHERE id = ANY($1::text[]) AND user_id=$2', [fsIds, userId]) : [],
+      fsIds.length ? db().all('SELECT id, plan, size, kind, phase, stage FROM accounts WHERE id = ANY($1::text[]) AND user_id=$2', [fsIds, userId]) : [],
       fsIds.length ? require('../core').catalog().catch(() => null) : null]);
     const F = FEED(); const q = (id) => F.quote(id); const ins = (id) => F.instrument(id); const { summary } = require('./engine'); const E = ENG(); await E.controls();
     const rows = A.map((a) => {

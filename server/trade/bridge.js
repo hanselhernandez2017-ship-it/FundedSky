@@ -15,6 +15,9 @@
 //             emails and alerts go after the commit. A missing email template is logged and skipped (the row is still done). A
 //             failure retries with backoff (5 s doubling, at most 1 hour; kept in memory, so a restart retries at once); after
 //             MAX_TRIES the row is marked done with its error and an admin alert. Runs every 5 s and when the engine reports new rows.
+// Two-step    a 'passed' row of a two-step Phase 1 (core.isPhase1) opens its Phase 2 (core.openPhase2: once, in the row's transaction)
+//             instead of sim.afterPass; Phase 2's pass is an ordinary pass (agreement, then the funded account). openMissingPhase2
+//             (boot, automations, nightly) opens any Phase 2 the outbox missed. docs/plans/two-step-plan.md section 3.
 // Payouts     holdIn / releaseIn: engine.adjust inside engine.withFs (trade_accounts, then accounts, then the payout row) with keys
 //             payout:<id>:hold and payout:<id>:release (a key used twice does nothing). shiftDay: a hold or release is never a daily
 //             gain or loss. A release without a recorded hold does nothing.
@@ -85,8 +88,11 @@ async function mirror(t, ta, ctx) {
       phase = set.phase = 'breached'; set.breached_at = new Date(); set.breach_reason = String(d.msg || ta.closed_reason || 'A rule was broken');
       audits.push(['rule.breach', { reason: set.breach_reason, rule: d.rule || null, line: d.line != null ? d.line : null, equity: d.equity != null ? d.equity : null, balance: bal, trade: 'T' + ta.id, event: e.key }]);
     } else if (e.kind === 'passed' && phase === 'active' && fs.kind === 'evaluation' && !fs.comp) {
-      phase = set.phase = 'passed'; set.passed_at = new Date(); set.steps = Object.assign({}, fs.steps || {}, { passed: new Date().toISOString() });
-      audits.push(['rule.pass', { equity: d.equity != null ? d.equity : null, target: d.target != null ? d.target : null, balance: bal, trade: 'T' + ta.id, event: e.key }]);
+      // Phase 1 of a two-step: passed (steps.passed) but passed_at stays empty, so certificates, recaps and milestones count the
+      // final pass only; its outbox row opens Phase 2 (core.openPhase2)
+      const p1 = core().isPhase1(await core().catalog(), fs);
+      phase = set.phase = 'passed'; if (!p1) set.passed_at = new Date(); set.steps = Object.assign({}, fs.steps || {}, { passed: new Date().toISOString() });
+      audits.push(['rule.pass', Object.assign({ equity: d.equity != null ? d.equity : null, target: d.target != null ? d.target : null, balance: bal, trade: 'T' + ta.id, event: e.key }, p1 ? { phase: 1 } : R.stageOf(fs) === 2 ? { phase: 2 } : {})]);
     } else if (e.kind === 'closed' && phase !== 'closed') {
       phase = set.phase = 'closed'; set.closed_at = new Date(); set.breach_reason = String(d.reason || ta.closed_reason || 'Closed by FundedSky');
       audits.push(['account.close', { reason: set.breach_reason, trade: 'T' + ta.id, event: e.key }]);
@@ -308,8 +314,12 @@ async function handle(c, ev, after) {
       if (fs.phase !== 'passed') { console.log(`[bridge] ${fs.id}: pass event but the account is ${fs.phase}; nothing sent`); return; }
       // a competition prize account opens passed (perpsw.passIn from comps.sendPrize), which tells the winner itself: sent once, there
       if (d.prize) return;
-      // emails and the team alert go after this row's commit (after), so a retried row never sends them twice
-      return require('../sim').afterPass(c, await C.catalog(), fs, fs, after);
+      { const cat = await C.catalog();
+        // Phase 1 of a two-step (engine pass or staff Advance Phase): its Phase 2 opens here, once (core.openPhase2 is idempotent);
+        // no agreement, credits or Passed email until Phase 2 passes. Not in mirror: openProp must not run inside the engine's tx.
+        if (C.isPhase1(cat, fs)) { await C.openPhase2(c, fs, { after, why: d.staff ? 'staff' : 'pass' }); return; }
+        // emails and the team alert go after this row's commit (after), so a retried row never sends them twice
+        return require('../sim').afterPass(c, cat, fs, fs, after); }
     case 'closed':
       await C.notify(c, uid, `${fs.id} closed`, String(d.reason || 'This account was closed by FundedSky.'), go);
       return mailLater(after, 'acctclosed', uid, { account: fs.id, reason: String(d.reason || ''), time: utcTime(ev.created_at), url });
@@ -401,11 +411,28 @@ async function openMissing(opt = {}) {
   if (out.skipped.length) console.warn(`[bridge] ${out.skipped.length} perps account${out.skipped.length === 1 ? '' : 's'} without a trade account left for staff: ` + out.skipped.slice(0, 10).map((x) => `${x.account} (${x.why})`).join(', '));
   return out;
 }
+// Two-step cover for the outbox: a passed Phase 1 with no Phase 2 (its 'passed' row failed for good, or was lost) gets its Phase 2
+// here, through the same core.openPhase2 (idempotent: Phase 1 is locked, an existing child is returned). Rows passed less than
+// opt.graceMs ago (2 minutes) are left to the outbox. Runs at boot, every automations run (15 minutes) and nightly.
+async function openMissingPhase2(opt = {}) {
+  const C = core(); const cat = await C.catalog(); const out = { opened: [], failed: [] }; const grace = opt.graceMs != null ? opt.graceMs : 120000;
+  const rows = await db.all("SELECT * FROM accounts a WHERE kind='evaluation' AND phase='passed' AND stage=1 AND NOT EXISTS (SELECT 1 FROM accounts k WHERE k.parent_id=a.id) ORDER BY created_at LIMIT $1", [opt.limit || 200]);
+  for (const a of rows) {
+    if (!C.isPhase1(cat, a)) continue;
+    const at = Date.parse((a.steps || {}).passed || ''); if (Number.isFinite(at) && Date.now() - at < grace) continue;
+    try { const r = await C.openPhase2(null, a.id, { why: opt.why || 'sweep' }); if (r && r.created) out.opened.push({ phase1: a.id, phase2: r.id }); }
+    catch (e) { out.failed.push({ phase1: a.id, why: String((e && e.message) || e).slice(0, 200) }); console.error(`[bridge] open Phase 2 for ${a.id}: ${(e && e.message) || e}`); }
+  }
+  if (out.opened.length) { console.log(`[bridge] opened ${out.opened.length} missing Phase 2 account${out.opened.length === 1 ? '' : 's'}: ` + out.opened.slice(0, 10).map((x) => `${x.phase1} -> ${x.phase2}`).join(', ')); kick(); }
+  if (out.failed.length) require('../integrations').alert('risk', `:warning: ${out.failed.length} passed Phase 1 account${out.failed.length === 1 ? '' : 's'} could not open Phase 2: ${out.failed.slice(0, 5).map((x) => `${x.phase1} (${x.why})`).join(', ')}`).catch(() => {});
+  return out;
+}
 async function nightly(now = new Date()) {
   if (now.getUTCHours() < 3) return null;
   const got = await db.one('INSERT INTO auto_sent(key) VALUES($1) ON CONFLICT DO NOTHING RETURNING key', ['trade:reconcile:' + R.utcDay(now)]);
   if (!got) return null;
   await openMissing({ why: 'nightly' }).catch((e) => console.error('[bridge] open missing', e.message));
+  await openMissingPhase2({ why: 'nightly' }).catch((e) => console.error('[bridge] open missing Phase 2', e.message));
   return reconcile();
 }
 
@@ -422,10 +449,12 @@ function start() {
   const h = setTimeout(() => job(() => drain()).catch((e) => console.error('[bridge]', e.message)), 4000); if (h.unref) h.unref(); timers.push(h);
   // accounts bought while the previous version was still running get their trade accounts once this one is up
   const h2 = setTimeout(() => job(() => openMissing({ why: 'boot' })).catch((e) => console.error('[bridge] open missing', e.message)), 8000); if (h2.unref) h2.unref(); timers.push(h2);
+  // a passed two-step Phase 1 whose Phase 2 did not open (outbox row given up, or lost in a restart)
+  const h3 = setTimeout(() => job(() => openMissingPhase2({ why: 'boot' })).catch((e) => console.error('[bridge] open missing Phase 2', e.message)), 12000); if (h3.unref) h3.unref(); timers.push(h3);
 }
 // Shutdown: no new runs; returns the drain that is running (or a resolved promise) so the caller can await it before db.end()
 function stop() { stopped = true; for (const h of timers) { clearInterval(h); clearTimeout(h); } timers.length = 0; return (current || Promise.resolve(0)).catch(() => 0); }
 // quoteFor is set when this file loads too, so a caller that preloads works before start() (tests, scripts)
 PQ.quoteFor = quoteFor;
 
-module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, preload, inputsFor, quoteFor, drain, deliverOne, handle, reconcile, nightly, openMissing, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };
+module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, preload, inputsFor, quoteFor, drain, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };
