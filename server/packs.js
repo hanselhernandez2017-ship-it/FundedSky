@@ -1,7 +1,7 @@
 // Packs and credits.
 // Credits are the one currency: 100 credits = $1. users.points holds the balance and points_log is the ledger.
 // Traders buy credits (or earn them), spend them on packs, and each pack holds three cards drawn with crypto randomness.
-// Cards are real perks: checkout discounts, split boosts, balance boosts and free accounts.
+// Cards are real perks: checkout discounts, split boosts and balance cards.
 // The whole feature is switched by settings.flags.packs (Back Office › Packs, or Settings › Features).
 // Perps (Dec 2026, owner decision): the futures-only cards (resets, reset discounts, fewer trading days, rule removals, news passes)
 // are retired: never drawn, granted or switched back on (RETIRED_FX), while cards traders already hold stay readable and are refused
@@ -16,13 +16,16 @@ const RN = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic'];
 const KEY = 'packs.config';
 
 // Defaults: what the back office starts with. Everything here is editable in Back Office › Packs.
+// Dec 2026 (owner): the Mythic chance is half what it was on every pack, the freed share going to the lowest rarity the pack draws;
+// the Mastermind odds and the $500 Balance Card match what live has used since the launch plans (server/plans2026.js).
+// migrateOdds applies the halving once to a saved config that still holds the old odds.
 const DEF = {
   packs: [
     { id: 'takeoff', name: 'Scalper Pack', short: 'Scalper', price: 2500, tag: 'The everyday pack. Checkout discounts, with a shot at a split boost.', odds: [60.025, 30, 7.5, 2, 0.45, 0.025], g: 'Any rarity', on: true, limit: 0 },
     { id: 'climb', name: 'Day Trader Pack', short: 'Day Trader', price: 5000, tag: 'One card in seven is Rare or better. Bigger discounts start to show up.', odds: [50.075, 35, 11, 3, 0.85, 0.075], g: 'Any rarity', on: true, limit: 0 },
     { id: 'jet', name: 'Swing Pack', short: 'Swing', price: 9000, tag: 'Split boosts live here, with a shot at a balance card.', odds: [42.2, 36, 15, 5, 1.6, 0.2], g: 'Any rarity', on: true, limit: 0 },
     { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, tag: 'No Common cards. The 90% Split card shows up.', odds: [0, 62.4, 28, 7, 2.2, 0.4], g: 'Uncommon or better on all three', on: true, limit: 0 },
-    { id: 'orbit', name: 'Mastermind Pack', short: 'Mastermind', price: 15000, tag: 'Rare or better on every card, and the best Mythic odds.', odds: [0, 0, 80.75, 14, 4.5, 0.75], g: 'Rare or better on all three', on: true, limit: 0 }
+    { id: 'orbit', name: 'Mastermind Pack', short: 'Mastermind', price: 15000, tag: 'Rare or better on every card, and the best Mythic odds.', odds: [0, 0, 84.5, 12, 3, 0.5], g: 'Rare or better on all three', on: true, limit: 0 }
   ],
   // fx: what the card does. on: which accounts it can go on. Retired cards (active: false) stay listed so cards already drawn
   // keep their name and art; the free-account cards named retired futures plans (Essential, Prime) are retired too.
@@ -42,7 +45,7 @@ const DEF = {
     { id: 'l50', r: 'Legendary', kind: 'New Account', big: 'Free $50K', name: 'Free $50K Prime', desc: 'A $50K Prime evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'prime', size: 50000 }, active: false, cost: 20 },
     { id: 'l100', r: 'Legendary', kind: 'Funded', big: '90%', name: '90% Split', desc: 'You keep 90% of profits on one funded account, for good.', uses: 'Permanent', on: 'funded', fx: { t: 'split', to: 90 }, active: true, cost: 40 },
     { id: 'm150', r: 'Mythic', kind: 'New Account', big: 'Free $150K', name: 'Free $150K Prime', desc: 'A $150K Prime evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'prime', size: 150000 }, active: false, cost: 45 },
-    { id: 'mcash', r: 'Mythic', kind: 'Funded', big: '+$1,000', name: '$1,000 Balance Card', desc: 'Adds $1,000 to a funded account balance.', uses: '1 use', on: 'funded', fx: { t: 'balance', amt: 1000 }, active: true, cost: 900 }
+    { id: 'mcash', r: 'Mythic', kind: 'Funded', big: '+$500', name: '$500 Balance Card', desc: 'Adds $500 to a funded account balance.', uses: '1 use', on: 'funded', fx: { t: 'balance', amt: 500 }, active: true, cost: 450 }
   ],
   bundles: [
     { usd: 25, cr: 2500, bonus: 0, badge: '', on: true },
@@ -239,7 +242,47 @@ async function migratePerps() {
   if (res) { cache = null; try { require('./landing').clear(); } catch (e) { /* refreshes within 30 seconds */ } if (res.kept.length || res.keptPacks.length) console.log(`[migr] packs: ${res.kept.length} edited card(s) and ${res.keptPacks.length} edited pack blurb(s) kept (${PACKS_MIGR})`); }
   return res;
 }
-async function enabled() { const f = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; return f.packs !== false; }
+// One-time (Dec 2026, owner): the Mythic chance is halved on every pack and the freed share goes to the lowest rarity that pack
+// draws, so the expected cash cost per pack stays as before. Only a saved pack whose odds still equal a known old default changes:
+// the futures-era DEF odds (origin/main) and the launch-plans Mastermind odds (server/plans2026.js buildPacks). Odds staff set
+// themselves are left alone and listed. A changed pack gets a new version (packs already bought keep the odds they were sold with,
+// user_packs.odds). Claimed in the same transaction as the change: a failed run is tried again on the next start, a second does nothing.
+const ODDS_MIGR = 'migr.packsodds.v1';
+const OLD_ODDS = {
+  takeoff: [[60, 30, 7.5, 2, 0.45, 0.05]], climb: [[50, 35, 11, 3, 0.85, 0.15]], jet: [[42, 36, 15, 5, 1.6, 0.4]],
+  strato: [[0, 62, 28, 7, 2.2, 0.8]], orbit: [[0, 0, 80, 14, 4.5, 1.5], [0, 0, 84, 12, 3, 1]]
+};
+const r6 = (x) => Math.round(x * 1e6) / 1e6;
+const sameOdds = (a, b) => Array.isArray(a) && a.length === 6 && a.every((x, i) => typeof x === 'number' && Math.abs(x - b[i]) < 1e-9);
+// Mythic halved; the lowest drawn rarity takes whatever makes the six add up to exactly 100 (six decimals at most)
+function halveMythic(odds) {
+  const o = odds.map(Number); const lo = lowest(o); o[5] = r6(o[5] / 2);
+  o[lo] = r6(100 - o.reduce((a, x, i) => (i === lo ? a : a + x), 0)); return o;
+}
+async function migrateOdds() {
+  const res = await db.tx(async (c) => {
+    const claim = await c.one("INSERT INTO kv(k,v) VALUES($1, jsonb_build_object('at', now()::text, 'state', 'claimed')) ON CONFLICT (k) DO NOTHING RETURNING k", [ODDS_MIGR]); if (!claim) return null;
+    const row = await c.one('SELECT v FROM kv WHERE k=$1 FOR UPDATE', [KEY]); const rep = { halved: [], already: [], kept: [] };
+    if (row && row.v && typeof row.v === 'object' && Array.isArray(row.v.packs)) {
+      const v = row.v;
+      v.packs.forEach((p) => {
+        if (!p || !p.id) return; const olds = OLD_ODDS[p.id] || [];
+        const old = olds.find((o) => sameOdds(p.odds, o));
+        if (old) { const to = halveMythic(old); rep.halved.push({ id: p.id, name: p.name || p.id, from: old, to }); p.odds = to; p.ver = Math.max(1, Math.round(num(p.ver, 1))) + 1; return; }
+        if (olds.some((o) => sameOdds(p.odds, halveMythic(o)))) { rep.already.push(p.id); return; }
+        rep.kept.push({ id: p.id, name: p.name || p.id, odds: p.odds, why: OLD_ODDS[p.id] ? 'odds edited by staff' : 'pack added by staff' });
+      });
+      if (rep.halved.length) await c.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [KEY, JSON.stringify(v)]);
+    }
+    const result = !row ? 'none' : rep.kept.length ? 'partial' : rep.halved.length ? 'halved' : 'unchanged';
+    await c.q("UPDATE kv SET v = v || jsonb_build_object('state', 'done', 'result', $2::text, 'report', $3::jsonb), updated_at=now() WHERE k=$1", [ODDS_MIGR, result, JSON.stringify(rep)]);
+    if (result !== 'none') await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['packs.odds', 'packs', JSON.stringify(Object.assign({ migration: ODDS_MIGR, result }, rep))]);
+    return Object.assign({ result }, rep);
+  });
+  if (res) { cache = null; try { require('./landing').clear(); } catch (e) { /* refreshes within 30 seconds */ } if (res.kept.length) console.log(`[migr] packs odds: ${res.kept.length} pack(s) with staff odds kept (${ODDS_MIGR})`); }
+  return res;
+}
+async function enabled() { const f =((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; return f.packs !== false; }
 async function setEnabled(on, actorId) {
   await db.q("INSERT INTO kv(k,v) VALUES('settings.flags', $1) ON CONFLICT (k) DO UPDATE SET v = kv.v || $1, updated_at=now()", [JSON.stringify({ packs: !!on })]);
   try { require('./landing').clear(); } catch (e) { /* refreshes within 30 seconds */ }
@@ -849,4 +892,4 @@ async function revokePack(actor, packId, reason) {
 }
 
 module.exports = { RN, DEF, RETIRED_FX, SPLIT_MAX, migrateDollarNames, migratePerps, config, saveConfig, normalize, enabled, setEnabled, credit, buy, openOwned, useCard, ladderFor, ladderLine, grantForOrder, createCreditsOrder, fulfilCredits, onRefund, traderData, publicLadder, publicCredits, adminData, findTrader, traderAdmin, grant, revokeCard, eligible, drawOne };
-Object.assign(module.exports, { reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText, withCatalog, PACKS_MIGR });
+Object.assign(module.exports, { reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText, withCatalog, PACKS_MIGR, migrateOdds, halveMythic, OLD_ODDS, ODDS_MIGR });
