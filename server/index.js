@@ -522,9 +522,12 @@ T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off righ
       // A payout already open on the account was quoted at the split it had then, and paying it clears the boost (core.reviewPayout):
       // a boost redeemed now would be lost. Checked under the account lock that requestPayout also takes, so the two cannot cross.
       if (await c.one('SELECT 1 FROM payouts WHERE account_id=$1 AND status = ANY($2) LIMIT 1', [a.id, core.OPEN_PAY])) bad(`${a.id} has a payout in progress. Redeem the split boost once that payout is sent or returned to your balance.`);
-      const now = require('./rules').rulesFor(await core.catalog(), a).split; if (now >= r.value) bad(`${a.id} already pays you ${now}% on its next payout.`);
+      const rcat = await core.catalog(); const now = require('./rules').rulesFor(rcat, a).split; if (now >= r.value) bad(`${a.id} already pays you ${now}% on its next payout.`);
+      // FundedSky Trade pays at most 90% (rules.perpsFinish caps it), so a reward set above that is refused before any credits are spent
+      if (r.value > 90 && await require('./perpsw').isPerps(a, rcat, c)) bad(`${r.n} is above the 90% highest split on FundedSky Trade accounts, so it can't go on ${a.id}. Your credits were not spent.`);
       await c.q('UPDATE accounts SET perks=$2 WHERE id=$1', [a.id, JSON.stringify(Object.assign({}, a.perks || {}, { splitOnce: r.value }))]);
       await core.notify(c, uid, `${r.value}% split on your next payout`, `Your next payout from ${a.id} is paid at a ${r.value}% split.`, 'account?acct=' + a.id); ref = 'acct:' + a.id; out = { account: a.id, split: r.value };
+    } else if (r.type === 'free_reset' && require('./catalog').isPerpsCatalog(await core.catalog())) { bad('FundedSky Trade accounts cannot be reset, so this reward is no longer available. Your credits were not spent.');
     } else if (r.type === 'merch') { // merchandise: a support ticket the trader can see, with the size and where to ship
       const t = await c.one('INSERT INTO tickets(user_id,subject,category,channel) VALUES($1,$2,$3,$4) RETURNING id', [uid, `Reward: ${r.n} (size ${ship.size})`, 'Account Changes', 'Web']);
       await c.q('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3)', [t.id, uid, `I redeemed ${r.n} for ${r.pts.toLocaleString('en-US')} credits.\nSize: ${ship.size}\nShip to: ${[ship.name, ship.line1, ship.line2, [ship.city, ship.region, ship.postal].filter(Boolean).join(', '), ship.country].filter(Boolean).join('\n')}`]);
@@ -914,6 +917,14 @@ db.job(() => migrate()).then(() => db.job(async () => {
   }
   // the perps plans (Sprint, Classic, Wide on FundedSky Trade), futures plans and Keep 100% retired: once, new purchases only
   try { if (await require('./lineupperps').run()) console.log('Catalog updated: perps plans'); } catch (e) { console.error('perps plans update', e.message); }
+  // once the catalog is perps: saved content, the packs config and the legal versions move to the perps defaults, once each
+  // (server/contentperps.js, packs.migratePerps; staff-edited entries are kept and listed in the audit log)
+  let perpsNow = false; try { perpsNow = await require('./lineupperps').done(); } catch (e) { console.error('perps check', e.message); }
+  if (perpsNow) {
+    try { const r = await require('./contentperps').run(); if (r) console.log('Content updated for perps: ' + r.result); } catch (e) { console.error('perps content update', e.message); }
+    try { const r = await require('./packs').migratePerps(); if (r) console.log('Packs updated for perps: ' + r.result); } catch (e) { console.error('perps packs update', e.message); }
+    try { const r = await require('./contentperps').legalOnce(); if (r && r.length) console.log('Legal documents: new versions recorded (' + r.map((x) => x.doc).join(', ') + ')'); } catch (e) { console.error('perps legal versions', e.message); }
+  }
   // accounts sold without saved fees get them from their sale record (order line or evaluation); the rest are listed, never guessed
   try { const f = await require('./lineup2027').backfillFees(); if (f.filled.length || f.skipped.length) console.log(`Account fees: ${f.filled.length} filled, ${f.skipped.length} skipped (listed in kv migr.feesbackfill.v1)`); } catch (e) { console.error('fees backfill', e.message); }
   try { const n = await flows.taxEncryptOld(); if (n) console.log('Tax forms encrypted: ' + n); } catch (e) { console.error('tax form encryption', e.message); }

@@ -1,4 +1,3 @@
-review: pending
 title: Risk Disclosure
 lead: Trading perpetual futures is risky, and simulated results can be very different from real ones. Please read this before you buy an evaluation or an account. It is part of our Terms of Service.
 

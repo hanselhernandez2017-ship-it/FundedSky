@@ -1,4 +1,3 @@
-review: pending
 title: Terms of Service
 lead: These Terms are the agreement between you and {company} for everything you use on FundedSky: the website, your dashboard, evaluations, funded accounts, rewards and support. Please read them. By creating an account or buying anything, you agree to them.
 

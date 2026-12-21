@@ -1,4 +1,3 @@
-review: pending
 title: Refund Policy
 lead: When you can get your money back, how to ask, and how long it takes. This policy is part of our Terms of Service.
 

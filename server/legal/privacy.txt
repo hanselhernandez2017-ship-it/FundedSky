@@ -1,4 +1,3 @@
-review: pending
 title: Privacy Policy
 lead: This policy explains what personal information {company} collects when you use FundedSky, why we collect it, who we share it with, how long we keep it and the choices and rights you have.
 

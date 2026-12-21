@@ -1,8 +1,11 @@
 // Packs and credits.
 // Credits are the one currency: 100 credits = $1. users.points holds the balance and points_log is the ledger.
 // Traders buy credits (or earn them), spend them on packs, and each pack holds three cards drawn with crypto randomness.
-// Cards are real perks: checkout discounts, fewer trading days, rule removals, free resets, free accounts, split boosts.
+// Cards are real perks: checkout discounts, split boosts, balance boosts and free accounts.
 // The whole feature is switched by settings.flags.packs (Back Office › Packs, or Settings › Features).
+// Perps (Dec 2026, owner decision): the futures-only cards (resets, reset discounts, fewer trading days, rule removals, news passes)
+// are retired: never drawn, granted or switched back on (RETIRED_FX), while cards traders already hold stay readable and are refused
+// on FundedSky Trade accounts with a plain reason. A split never goes above 90% (SPLIT_MAX). migratePerps updates a saved config once.
 const crypto = require('crypto');
 const db = require('./db');
 const core = require('./core');
@@ -15,29 +18,30 @@ const KEY = 'packs.config';
 // Defaults: what the back office starts with. Everything here is editable in Back Office › Packs.
 const DEF = {
   packs: [
-    { id: 'takeoff', name: 'Scalper Pack', short: 'Scalper', price: 2500, tag: 'The everyday pack. Discounts and day skips, with a shot at a free reset.', odds: [60, 30, 7.5, 2, 0.45, 0.05], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'climb', name: 'Day Trader Pack', short: 'Day Trader', price: 5000, tag: 'One card in seven is Rare or better. Rule removals start to show up.', odds: [50, 35, 11, 3, 0.85, 0.15], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'jet', name: 'Swing Pack', short: 'Swing', price: 9000, tag: 'Free $25K evaluations and split boosts live here.', odds: [42, 36, 15, 5, 1.6, 0.4], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, tag: 'No Common cards. Free $50K evaluations show up.', odds: [0, 62, 28, 7, 2.2, 0.8], g: 'Uncommon or better on all three', on: true, limit: 0 },
+    { id: 'takeoff', name: 'Scalper Pack', short: 'Scalper', price: 2500, tag: 'The everyday pack. Checkout discounts, with a shot at a split boost.', odds: [60, 30, 7.5, 2, 0.45, 0.05], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'climb', name: 'Day Trader Pack', short: 'Day Trader', price: 5000, tag: 'One card in seven is Rare or better. Bigger discounts start to show up.', odds: [50, 35, 11, 3, 0.85, 0.15], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'jet', name: 'Swing Pack', short: 'Swing', price: 9000, tag: 'Split boosts live here, with a shot at a balance card.', odds: [42, 36, 15, 5, 1.6, 0.4], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, tag: 'No Common cards. The 90% Split card shows up.', odds: [0, 62, 28, 7, 2.2, 0.8], g: 'Uncommon or better on all three', on: true, limit: 0 },
     { id: 'orbit', name: 'Mastermind Pack', short: 'Mastermind', price: 15000, tag: 'Rare or better on every card, and the best Mythic odds.', odds: [0, 0, 80, 14, 4.5, 1.5], g: 'Rare or better on all three', on: true, limit: 0 }
   ],
-  // fx: what the card does. on: which accounts it can go on.
+  // fx: what the card does. on: which accounts it can go on. Retired cards (active: false) stay listed so cards already drawn
+  // keep their name and art; the free-account cards named retired futures plans (Essential, Prime) are retired too.
   cards: [
     { id: 'c5', r: 'Common', kind: 'Checkout', big: '5%', name: 'Extra 5% Off', desc: 'Five percent off your next account, on top of any live offer.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 5 }, active: true, cost: 0.5 },
-    { id: 'cday', r: 'Common', kind: 'Evaluation', big: '−1 Day', name: 'One Less Trading Day', desc: 'Cuts one day off the minimum trading days on an evaluation.', uses: '1 use', on: 'eval', fx: { t: 'minDays', n: 1 }, active: true, cost: 0.3 },
-    { id: 'crs', r: 'Common', kind: 'Checkout', big: '10%', name: '10% Off a Reset', desc: 'Ten percent off your next reset.', uses: '1 use', on: 'checkout', fx: { t: 'resetCoupon', pct: 10 }, active: true, cost: 0.6 },
-    { id: 'cnews', r: 'Common', kind: 'Funded', big: 'News', name: 'News Pass', desc: 'Trade through high-impact news windows for one day without a flag.', uses: '1 day', on: 'funded', fx: { t: 'news', days: 1 }, active: true, cost: 0.2 },
+    { id: 'cday', r: 'Common', kind: 'Evaluation', big: '−1 Day', name: 'One Less Trading Day', desc: 'Cuts one day off the minimum trading days on an evaluation.', uses: '1 use', on: 'eval', fx: { t: 'minDays', n: 1 }, active: false, cost: 0.3 },
+    { id: 'crs', r: 'Common', kind: 'Checkout', big: '10%', name: '10% Off a Reset', desc: 'Ten percent off your next reset.', uses: '1 use', on: 'checkout', fx: { t: 'resetCoupon', pct: 10 }, active: false, cost: 0.6 },
+    { id: 'cnews', r: 'Common', kind: 'Funded', big: 'News', name: 'News Pass', desc: 'Trade through high-impact news windows for one day without a flag.', uses: '1 day', on: 'funded', fx: { t: 'news', days: 1 }, active: false, cost: 0.2 },
     { id: 'u10', r: 'Uncommon', kind: 'Checkout', big: '10%', name: 'Extra 10% Off', desc: 'Ten percent off your next purchase, on top of any live offer.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 10 }, active: true, cost: 1 },
-    { id: 'ucons', r: 'Uncommon', kind: 'Evaluation', big: 'No Rule', name: 'Remove Consistency', desc: 'Drops the consistency rule on one evaluation.', uses: '1 use', on: 'eval', fx: { t: 'evalCons' }, active: true, cost: 1.5 },
+    { id: 'ucons', r: 'Uncommon', kind: 'Evaluation', big: 'No Rule', name: 'Remove Consistency', desc: 'Drops the consistency rule on one evaluation.', uses: '1 use', on: 'eval', fx: { t: 'evalCons' }, active: false, cost: 1.5 },
     { id: 'uidle', r: 'Uncommon', kind: 'Any Account', big: '+30 Days', name: 'Inactivity Shield', desc: 'Adds 30 days before an idle account closes.', uses: '1 use', on: 'any', fx: { t: 'idle', days: 30 }, active: true, cost: 0.2 },
-    { id: 'rreset', r: 'Rare', kind: 'Evaluation', big: 'Reset', name: 'Free Reset', desc: 'One free reset on a failed evaluation.', uses: '1 use', on: 'failed', fx: { t: 'reset' }, active: true, cost: 8 },
+    { id: 'rreset', r: 'Rare', kind: 'Evaluation', big: 'Reset', name: 'Free Reset', desc: 'One free reset on a failed evaluation.', uses: '1 use', on: 'failed', fx: { t: 'reset' }, active: false, cost: 8 },
     { id: 'r15', r: 'Rare', kind: 'Checkout', big: '15%', name: 'Extra 15% Off', desc: 'Fifteen percent off your next purchase.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 15 }, active: true, cost: 2 },
-    { id: 'rcons', r: 'Rare', kind: 'Funded', big: 'No Rule', name: 'Skip Consistency Once', desc: 'No consistency check on your next payout.', uses: '1 payout', on: 'funded', fx: { t: 'payCons' }, active: true, cost: 6 },
-    { id: 'e25', r: 'Epic', kind: 'New Account', big: 'Free $25K', name: 'Free $25K Essential', desc: 'A $25K Essential evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'essential', size: 25000 }, active: true, cost: 12 },
-    { id: 'esplit', r: 'Epic', kind: 'Funded', big: '+5%', name: 'Split Boost', desc: '5% more profit split on one funded account, for good.', uses: 'Permanent', on: 'funded', fx: { t: 'split', add: 5 }, active: true, cost: 15 },
-    { id: 'l50', r: 'Legendary', kind: 'New Account', big: 'Free $50K', name: 'Free $50K Prime', desc: 'A $50K Prime evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'prime', size: 50000 }, active: true, cost: 20 },
-    { id: 'l100', r: 'Legendary', kind: 'Funded', big: '100%', name: 'Full Split', desc: 'You keep 100% of profits on one funded account, for good.', uses: 'Permanent', on: 'funded', fx: { t: 'split', to: 100 }, active: true, cost: 40 },
-    { id: 'm150', r: 'Mythic', kind: 'New Account', big: 'Free $150K', name: 'Free $150K Prime', desc: 'A $150K Prime evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'prime', size: 150000 }, active: true, cost: 45 },
+    { id: 'rcons', r: 'Rare', kind: 'Funded', big: 'No Rule', name: 'Skip Consistency Once', desc: 'No consistency check on your next payout.', uses: '1 payout', on: 'funded', fx: { t: 'payCons' }, active: false, cost: 6 },
+    { id: 'e25', r: 'Epic', kind: 'New Account', big: 'Free $25K', name: 'Free $25K Essential', desc: 'A $25K Essential evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'essential', size: 25000 }, active: false, cost: 12 },
+    { id: 'esplit', r: 'Epic', kind: 'Funded', big: '+5%', name: 'Split Boost', desc: '5% more profit split on one funded account, for good, up to 90%.', uses: 'Permanent', on: 'funded', fx: { t: 'split', add: 5 }, active: true, cost: 15 },
+    { id: 'l50', r: 'Legendary', kind: 'New Account', big: 'Free $50K', name: 'Free $50K Prime', desc: 'A $50K Prime evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'prime', size: 50000 }, active: false, cost: 20 },
+    { id: 'l100', r: 'Legendary', kind: 'Funded', big: '90%', name: '90% Split', desc: 'You keep 90% of profits on one funded account, for good.', uses: 'Permanent', on: 'funded', fx: { t: 'split', to: 90 }, active: true, cost: 40 },
+    { id: 'm150', r: 'Mythic', kind: 'New Account', big: 'Free $150K', name: 'Free $150K Prime', desc: 'A $150K Prime evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'prime', size: 150000 }, active: false, cost: 45 },
     { id: 'mcash', r: 'Mythic', kind: 'Funded', big: '+$1,000', name: '$1,000 Balance Card', desc: 'Adds $1,000 to a funded account balance.', uses: '1 use', on: 'funded', fx: { t: 'balance', amt: 1000 }, active: true, cost: 900 }
   ],
   bundles: [
@@ -47,12 +51,24 @@ const DEF = {
     { usd: 250, cr: 28750, bonus: 15, badge: 'Best Value', on: true }
   ],
   // Free packs with a checkout order: counts every account in the order
-  ladder: { on: true, plans: { essential: true, prime: true, instant: true }, tiers: [
+  ladder: { on: true, plans: { sprint: true, classic: true, wide: true }, tiers: [
     { n: 2, packs: ['takeoff'], credits: 0 }, { n: 3, packs: ['takeoff', 'takeoff'], credits: 0 },
     { n: 4, packs: ['climb', 'takeoff'], credits: 0 }, { n: 5, packs: ['takeoff', 'climb', 'jet', 'strato', 'orbit'], credits: 0, full: true }] },
   rules: { perDollar: 100, cryptoBonus: 5, dailyCap: 50000, custom: { on: true, min: 10, max: 2000 } }
 };
 
+// Card effects that only made sense on futures accounts (resets, minimum days, consistency, news): never drawn, granted or switched on
+const RETIRED_FX = ['reset', 'resetCoupon', 'minDays', 'evalCons', 'payCons', 'news'];
+const retiredFx = (fx) => !!fx && RETIRED_FX.includes(fx.t);
+// The highest profit split a card can give (perps funded accounts pay 80%, or 90% with the add-on)
+const SPLIT_MAX = 90;
+// What a retired card would change, in words, for the reason traders and staff read
+const RETIRED_WHY = { reset: 'FundedSky Trade accounts cannot be reset', resetCoupon: 'FundedSky Trade accounts cannot be reset', minDays: 'FundedSky Trade accounts have no minimum trading days', evalCons: 'rules cannot be removed on FundedSky Trade accounts', payCons: 'rules cannot be removed on FundedSky Trade accounts', news: 'FundedSky Trade accounts have no news rule' };
+// Why an owned retired card cannot be used: it stays in the trader's collection
+const retiredMsg = (cd, fx) => `${cd.name || 'This card'} was retired: ${RETIRED_WHY[fx.t]}, so it can't be used. It stays in your collection.`;
+// A free-account card whose plan or size is no longer on sale (the futures plans) is never drawn or granted either
+const acctOnSale = (cat, fx) => { const p = core.planDef(cat, fx.plan); return !!(p && p.active !== false && p.forSale !== false && core.sizeDef(cat, fx.plan, fx.size)); };
+function withCatalog(c, cat) { c.cards.forEach((x) => { if (x.fx.t === 'account' && !acctOnSale(cat, x.fx)) { x.active = false; x.offSale = true; } }); return c; }
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const fmt = (n) => Number(n).toLocaleString('en-US');
 // A real number from the request: a number, or a string that is only a number. Anything else (lists, true, '') is NaN.
@@ -78,6 +94,11 @@ function normalize(v) {
   c.cards = (Array.isArray(c.cards) ? c.cards : DEF.cards).filter((x) => x && x.id && !cids.has(x.id) && cids.add(x.id)).map((x) => {
     const d = DEF.cards.find((y) => y.id === x.id) || {};
     return { id: clean(x.id, 30), r: RN.includes(x.r) ? x.r : d.r || 'Common', kind: clean(x.kind || d.kind || '', 30), big: clean(x.big || d.big || '', 20), name: clean(x.name || d.name || x.id, 60), desc: clean((x.desc && x.desc !== OLD_DESC[x.id] ? x.desc : d.desc) || '', 200), uses: clean(x.uses || d.uses || '1 use', 20), on: ['checkout', 'eval', 'funded', 'failed', 'any', 'new'].includes(x.on) ? x.on : d.on || 'checkout', fx: x.fx && x.fx.t ? x.fx : d.fx || { t: 'coupon', pct: 5 }, active: x.active !== false, cost: num(x.cost, d.cost || 0) };
+  }).map((x) => {
+    // retired effects stay off whatever was saved; a split card never sets more than SPLIT_MAX
+    if (retiredFx(x.fx)) { x.active = false; x.retired = true; }
+    if (x.fx.t === 'split' && x.fx.to != null && num(x.fx.to) > SPLIT_MAX) x.fx = Object.assign({}, x.fx, { to: SPLIT_MAX });
+    return x;
   });
   c.bundles = (Array.isArray(c.bundles) ? c.bundles : DEF.bundles).map((b) => ({ usd: Math.max(1, round2(num(b.usd, 10))), cr: Math.max(1, Math.round(num(b.cr, num(b.usd) * 100))), bonus: Math.max(0, num(b.bonus)), badge: clean(b.badge || '', 30), on: b.on !== false }));
   const L = Object.assign({}, DEF.ladder, c.ladder || {});
@@ -89,7 +110,7 @@ function normalize(v) {
 async function config(force) {
   if (!force && cache && Date.now() - cacheAt < 5000) return cache;
   const r = await db.one('SELECT v FROM kv WHERE k=$1', [KEY]);
-  cache = normalize(r && r.v); cacheAt = Date.now(); return cache;
+  cache = withCatalog(normalize(r && r.v), await core.catalog()); cacheAt = Date.now(); return cache;
 }
 // Settings are checked as they were sent: a bad value is refused with its reason, never quietly changed to something else
 function checkInput(v, before) {
@@ -116,7 +137,8 @@ function checkInput(v, before) {
       if (['coupon', 'resetCoupon'].includes(fx.t) && !rng(fx.pct, 1, 100)) bad(`${nm}: the discount must be from 1% to 100%.`);
       if (fx.t === 'minDays' && !(whole(fx.n) && rng(fx.n, 1, 30))) bad(`${nm}: days cut must be a whole number from 1 to 30.`);
       if (['news', 'idle'].includes(fx.t) && !(whole(fx.days) && rng(fx.days, 1, 365))) bad(`${nm}: days must be a whole number from 1 to 365.`);
-      if (fx.t === 'split' && !(fx.to != null ? rng(fx.to, 1, 100) : rng(fx.add, 1, 100))) bad(`${nm}: the split must be from 1% to 100%.`);
+      if (fx.t === 'split' && !(fx.to != null ? rng(fx.to, 1, SPLIT_MAX) : rng(fx.add, 1, SPLIT_MAX))) bad(`${nm}: the split must be from 1% to ${SPLIT_MAX}%.`);
+      if (retiredFx(fx) && c.active !== false) bad(`${nm} is retired (${RETIRED_WHY[fx.t]}), so it cannot be switched on.`);
       if (fx.t === 'balance' && !rng(fx.amt, 1, 1000000)) bad(`${nm}: the amount must be $1 or more.`);
       if (fx.t === 'account' && !(fx.plan && N(fx.size) > 0)) bad(`${nm}: pick the plan and size of the free account.`);
     });
@@ -145,7 +167,7 @@ function checkInput(v, before) {
 // What changed, for the audit trail: one line per setting with the old and the new value
 function changes(a, b) {
   const flat = (o, pre, out) => { Object.entries(o || {}).forEach(([k, v]) => { const key = pre ? pre + '.' + k : k; if (v && typeof v === 'object' && !Array.isArray(v)) flat(v, key, out); else out[key] = JSON.stringify(v); }); return out; };
-  const byId = (c) => ({ packs: Object.fromEntries(c.packs.map((p) => [p.id, Object.assign({}, p, { ver: undefined })])), cards: Object.fromEntries(c.cards.map((x) => [x.id, x])), bundles: Object.fromEntries(c.bundles.map((x, i) => [i + 1, x])), ladder: { on: c.ladder.on, plans: c.ladder.plans, tiers: c.ladder.tiers.map((t) => `${t.n}: ${t.packs.join('+')}${t.credits ? ' +' + t.credits + ' credits' : ''}`) }, rules: c.rules });
+  const byId = (c) => ({ packs: Object.fromEntries(c.packs.map((p) => [p.id, Object.assign({}, p, { ver: undefined })])), cards: Object.fromEntries(c.cards.map((x) => [x.id, Object.assign({}, x, { retired: undefined, offSale: undefined })])), bundles: Object.fromEntries(c.bundles.map((x, i) => [i + 1, x])), ladder: { on: c.ladder.on, plans: c.ladder.plans, tiers: c.ladder.tiers.map((t) => `${t.n}: ${t.packs.join('+')}${t.credits ? ' +' + t.credits + ' credits' : ''}`) }, rules: c.rules });
   const A = flat(byId(a), '', {}), B = flat(byId(b), '', {}); const out = [];
   [...new Set(Object.keys(A).concat(Object.keys(B)))].forEach((k) => { if (A[k] !== B[k]) out.push({ what: k, from: A[k] === undefined ? null : JSON.parse(A[k]), to: B[k] === undefined ? null : JSON.parse(B[k]) }); });
   return out;
@@ -154,7 +176,9 @@ async function saveConfig(v, actorId) {
   const before = await config(true); checkInput(v, before);
   // a pack sent without a guarantee keeps the one it has
   if (v && Array.isArray(v.packs)) v = Object.assign({}, v, { packs: v.packs.map((p) => { const b = before.packs.find((x) => x.id === p.id); return p.gmin == null && b ? Object.assign({}, p, { gmin: b.gmin }) : p.gmin != null ? Object.assign({}, p, { gmin: Number(p.gmin) }) : p; }) });
-  const next = normalize(v);
+  const cat = await core.catalog();
+  if (v && Array.isArray(v.cards)) v.cards.forEach((c) => { if (c && c.fx && c.fx.t === 'account' && c.active !== false && !acctOnSale(cat, c.fx)) bad(`${clean(c.name || c.id, 60)}: that plan and size are not on sale, so the card cannot be switched on. Pick a plan that is on sale.`); });
+  const next = withCatalog(normalize(v), cat);
   // a pack whose odds or price changed gets a new version; packs already bought keep the odds they were sold with
   next.packs.forEach((p) => { const b = before.packs.find((x) => x.id === p.id); if (b) p.ver = b.ver + (JSON.stringify(b.odds) !== JSON.stringify(p.odds) || b.price !== p.price ? 1 : 0); });
   next.packs.forEach((p) => { const s = p.odds.reduce((a, b) => a + b, 0); if (Math.abs(s - 100) > 0.01) bad(`${p.name}: the odds add up to ${round2(s)}%, not 100%.`); });
@@ -182,6 +206,38 @@ async function migrateDollarNames() {
   await db.q("UPDATE points_log SET label = regexp_replace(label, 'Free ([0-9]+K) (Essential|Prime)', 'Free $\\1 \\2', 'g') WHERE label ~ 'Free [0-9]+K (Essential|Prime)'");
   await db.q("UPDATE coupons SET label = regexp_replace(label, 'Free ([0-9]+K) (Essential|Prime)', 'Free $\\1 \\2', 'g') WHERE label ~ 'Free [0-9]+K (Essential|Prime)'");
   await db.q("INSERT INTO kv(k,v) VALUES('mig.packs.dollar','true'::jsonb) ON CONFLICT (k) DO NOTHING");
+}
+// One-time (perps, Dec 2026): a saved packs config (kv packs.config) gets the new built-in cards and pack blurbs where it still holds
+// the futures defaults exactly (server/perps-olddefaults.json, taken from git). Cards or blurbs staff edited are kept and listed in
+// the audit entry and in kv migr.packsperps.v1 for the owner; retired effects and the 90% split cap apply to them anyway (normalize).
+// Claimed in the same transaction as the change, so a failed run is tried again on the next start and a second run does nothing.
+const PACKS_MIGR = 'migr.packsperps.v1';
+async function migratePerps() {
+  const canon = require('./edu').canon; const OLD = require('./perps-olddefaults.json').packs;
+  const res = await db.tx(async (c) => {
+    const claim = await c.one("INSERT INTO kv(k,v) VALUES($1, jsonb_build_object('at', now()::text, 'state', 'claimed')) ON CONFLICT (k) DO NOTHING RETURNING k", [PACKS_MIGR]); if (!claim) return null;
+    const row = await c.one('SELECT v FROM kv WHERE k=$1 FOR UPDATE', [KEY]); const rep = { replaced: [], kept: [], packs: [], keptPacks: [], ladder: false };
+    if (row && row.v && typeof row.v === 'object') {
+      const v = row.v; const strip = (x) => { const o = Object.assign({}, x); delete o.active; delete o.retired; delete o.offSale; if (OLD_DESC[o.id] && o.desc === OLD_DESC[o.id]) o.desc = (OLD.cards.find((y) => y.id === o.id) || {}).desc; return o; };
+      v.cards = (Array.isArray(v.cards) ? v.cards : []).map((x) => {
+        if (!x || !x.id) return x; const o = OLD.cards.find((y) => y.id === x.id); const d = DEF.cards.find((y) => y.id === x.id);
+        if (!o || !d || canon(strip(o)) === canon(strip(d))) return x;
+        if (canon(strip(x)) === canon(strip(o))) { rep.replaced.push(x.id); return Object.assign({}, d, { active: d.active && x.active !== false }); }
+        if (canon(strip(x)) !== canon(strip(d))) rep.kept.push({ id: x.id, name: x.name || x.id, why: 'edited by staff', retired: retiredFx(x.fx) || undefined });
+        return x;
+      });
+      (Array.isArray(v.packs) ? v.packs : []).forEach((x) => { if (!x || !x.id) return; const d = DEF.packs.find((y) => y.id === x.id); const o = OLD.tags[x.id]; if (!d || o == null || o === d.tag) return;
+        if (x.tag === o) { x.tag = d.tag; rep.packs.push(x.id); } else if (x.tag !== d.tag) rep.keptPacks.push({ id: x.id, name: x.name || x.id, tag: x.tag }); });
+      if (v.ladder && v.ladder.plans && canon(v.ladder.plans) === canon(OLD.ladderPlans)) { v.ladder.plans = Object.assign({}, DEF.ladder.plans); rep.ladder = true; }
+      if (rep.replaced.length || rep.packs.length || rep.ladder) await c.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [KEY, JSON.stringify(v)]);
+    }
+    const result = !row ? 'none' : rep.kept.length || rep.keptPacks.length ? 'partial' : rep.replaced.length || rep.packs.length || rep.ladder ? 'replaced' : 'unchanged';
+    await c.q("UPDATE kv SET v = v || jsonb_build_object('state', 'done', 'result', $2::text, 'report', $3::jsonb), updated_at=now() WHERE k=$1", [PACKS_MIGR, result, JSON.stringify(rep)]);
+    if (result !== 'none') await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['packs.perps', 'packs', JSON.stringify(Object.assign({ migration: PACKS_MIGR, result }, rep))]);
+    return Object.assign({ result }, rep);
+  });
+  if (res) { cache = null; try { require('./landing').clear(); } catch (e) { /* refreshes within 30 seconds */ } if (res.kept.length || res.keptPacks.length) console.log(`[migr] packs: ${res.kept.length} edited card(s) and ${res.keptPacks.length} edited pack blurb(s) kept (${PACKS_MIGR})`); }
+  return res;
 }
 async function enabled() { const f = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; return f.packs !== false; }
 async function setEnabled(on, actorId) {
@@ -319,6 +375,8 @@ async function useCard(user, cardUid, body) {
     const cd = uc.data || {}; const fx = cd.fx || {}; const cat = await core.catalog();
     let usedOn = ''; let done = ''; let extra = {}; let coupon = null;
     if (cd.on === 'checkout') {
+      // a reset discount is only worth anything on an old futures evaluation that can still be reset
+      if (fx.t === 'resetCoupon') { const ev = await c.all("SELECT * FROM accounts WHERE user_id=$1 AND kind='evaluation' AND phase NOT IN ('closed')", [user.id]); let any = false; for (const a of ev) if (!(await PW.isPerps(a, cat, c))) { any = true; break; } if (!any) bad(retiredMsg(cd, fx)); }
       const code = couponCode('CARD');
       const kind = fx.t === 'resetCoupon' ? 'reset_discount' : 'discount';
       await c.q("INSERT INTO coupons(code,user_id,pct,label,kind,source,expires_at) VALUES($1,$2,$3,$4,$5,'card', now() + interval '365 days')", [code, user.id, num(fx.pct, 5), 'Card: ' + cd.name, kind]);
@@ -337,6 +395,9 @@ async function useCard(user, cardUid, body) {
     } else {
       const id = clean(body && body.account, 40); const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [id, user.id]);
       if (!a) bad('Pick one of your accounts.'); if (!eligible(cd.on, a)) bad('This card does not work on that account.');
+      // retired futures cards: refused on a FundedSky Trade account, and the card stays unused (a reset keeps the words every reset refusal uses)
+      const perps = await PW.isPerps(a, cat, c);
+      if (perps && retiredFx(fx)) { if (fx.t === 'reset') await PW.refuseReset(a, cat, c); bad(retiredMsg(cd, fx)); }
       const perks = Object.assign({}, a.perks || {}); const used = perks.cards || [];
       // a card that would change nothing is refused, so it is not burned
       const RU = require('./rules'); const now = RU.rulesFor(cat, a); const plain = RU.rulesFor(cat, Object.assign({}, a, { perks: {} }));
@@ -349,6 +410,10 @@ async function useCard(user, cardUid, body) {
       else if (fx.t === 'idle') { if (!plain.inactivity) bad('This account has no inactivity rule, so the card would change nothing.'); perks.idleDays = (perks.idleDays || 0) + num(fx.days, 30); }
       else if (fx.t === 'payCons') { if (perks.payCons) bad('Your next payout already skips consistency.'); perks.payCons = true; }
       // a permanent +split card is pointless only if the split stays 100% after a first-payouts run too (Prime's first payout, Keep 100%)
+      else if (fx.t === 'split' && perps) {
+        // FundedSky Trade: never above SPLIT_MAX (rules.perpsFinish caps it too); a card that would not raise the split is refused
+        if ((now.split || 0) >= SPLIT_MAX) bad(`${a.id} already pays ${SPLIT_MAX}%, the highest split on FundedSky Trade accounts. Keep the card for another account.`);
+        if (fx.to) { const to = Math.min(SPLIT_MAX, num(fx.to, SPLIT_MAX)); if ((now.split || 0) >= to) bad(`${a.id} already pays ${now.split}%.`); perks.splitTo = to; } else perks.splitAdd = (perks.splitAdd || 0) + num(fx.add, 5); }
       else if (fx.t === 'split') { if (fx.to) { if (perks.splitTo >= fx.to) bad('This account already has that split.'); perks.splitTo = num(fx.to, 100); } else { if ((now.split || 0) >= 100 && (RU.rulesFor(cat, Object.assign({}, a, { payout_count: Math.max(Number(a.payout_count) || 0, Number(now.splitFirstCount) || 0), perks: Object.assign({}, a.perks || {}, { splitOnce: undefined }) })).split || 0) >= 100) bad('This account already keeps 100% of profits.'); perks.splitAdd = (perks.splitAdd || 0) + num(fx.add, 5); } }
       else if (fx.t === 'balance') {
         // perps: once per card (key), and the day's starting equity moves with it, so the boost is not a day's trading gain
@@ -360,7 +425,7 @@ async function useCard(user, cardUid, body) {
       used.push({ card: cd.id, name: cd.name, at: new Date().toISOString() }); perks.cards = used;
       await c.q('UPDATE accounts SET perks=$2 WHERE id=$1', [a.id, JSON.stringify(perks)]);
       usedOn = a.id; const usd = (v) => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
-      done = fx.t === 'reset' ? `${a.id} is reset to ${usd(a.start_bal)}. Fresh balance, same rules.` : fx.t === 'balance' ? `${usd(num(fx.amt))} added to ${a.id}.` : `${cd.name} is on ${a.id}.`; // say what the card did
+      done = fx.t === 'reset' ? `${a.id} is reset to ${usd(a.start_bal)}. Fresh balance, same rules.` : fx.t === 'balance' ? `${usd(num(fx.amt))} added to ${a.id}.` : fx.t === 'split' && perps ? `${cd.name} is on ${a.id}: it now pays you ${RU.rulesFor(cat, Object.assign({}, a, { perks })).split}%.` : `${cd.name} is on ${a.id}.`; // say what the card did
     }
     await c.q("UPDATE user_cards SET status='used', used_on=$2, used_at=now(), coupon=$3 WHERE id=$1", [uc.id, usedOn, coupon]);
     await c.q('INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,0,$3,$4)', [user.id, `Used ${cd.name}`, 'card', usedOn]);
@@ -741,6 +806,8 @@ async function grant(actor, uid, body) {
     } else if (body.type === 'card') {
       if (!on) bad('Packs are switched off, so traders cannot use cards. Switch Packs on before granting one.');
       const cd = cfg.cards.find((x) => x.id === body.card); if (!cd) bad('Pick a card.');
+      if (cd.retired) bad(`${cd.name} is retired (${RETIRED_WHY[cd.fx.t]}). Pick another card.`);
+      if (cd.offSale) bad(`${cd.name} opens a plan that is not on sale any more. Pick another card.`);
       // a card that adds cash to an account balance is a balance adjustment: like Adjust Balance, only an admin can grant it
       if ((cd.fx || {}).t === 'balance' && actor.role !== 'admin') bad('Cards that add to an account balance can only be granted by an admin.', 403);
       value = cardValue(cfg, await core.catalog(), cd); await capCheck(value);
@@ -781,5 +848,5 @@ async function revokePack(actor, packId, reason) {
   });
 }
 
-module.exports = { RN, DEF, migrateDollarNames, config, saveConfig, normalize, enabled, setEnabled, credit, buy, openOwned, useCard, ladderFor, ladderLine, grantForOrder, createCreditsOrder, fulfilCredits, onRefund, traderData, publicLadder, publicCredits, adminData, findTrader, traderAdmin, grant, revokeCard, eligible, drawOne };
-Object.assign(module.exports, { reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText });
+module.exports = { RN, DEF, RETIRED_FX, SPLIT_MAX, migrateDollarNames, migratePerps, config, saveConfig, normalize, enabled, setEnabled, credit, buy, openOwned, useCard, ladderFor, ladderLine, grantForOrder, createCreditsOrder, fulfilCredits, onRefund, traderData, publicLadder, publicCredits, adminData, findTrader, traderAdmin, grant, revokeCard, eligible, drawOne };
+Object.assign(module.exports, { reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText, withCatalog, PACKS_MIGR });
