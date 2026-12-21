@@ -344,7 +344,7 @@ test('competition post: send() pings only opted-in users, never @everyone or rol
 
 // ---------- rule changes ----------
 test('rule changes: a short summary from the diff of the rule tables', () => {
-  const { DEFAULT_CATALOG } = require('../../server/catalog'); const a = JSON.parse(JSON.stringify(DEFAULT_CATALOG)); const b = JSON.parse(JSON.stringify(DEFAULT_CATALOG));
+  const { FUTURES_CATALOG: DEFAULT_CATALOG } = require('../../server/catalog'); const a = JSON.parse(JSON.stringify(DEFAULT_CATALOG)); const b = JSON.parse(JSON.stringify(DEFAULT_CATALOG));
   const z = Object.keys(b.evalRules)[1]; b.evalRules[z].target = Number(b.evalRules[z].target) + 500;
   const lines = DC.ruleDiff(a, b); assert.ok(lines.length >= 1, 'something changed');
   assert.ok(lines.some((l) => /Profit Target: \$\d+K \$[\d,]+ → \$[\d,]+/.test(l)), lines.join('\n'));

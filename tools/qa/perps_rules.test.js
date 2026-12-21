@@ -17,7 +17,7 @@ const path = require('path');
 const Module = require('module');
 
 const R = require('../../server/rules');
-const { DEFAULT_CATALOG } = require('../../server/catalog');
+const { FUTURES_CATALOG: DEFAULT_CATALOG } = require('../../server/catalog');
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const PERPS_SET = (over = {}) => ({

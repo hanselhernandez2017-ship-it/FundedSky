@@ -45,7 +45,7 @@ profit from trades held under 11 seconds capped at 50%.
 - Keep 100% (Instant only, added Dec 2026 by `server/keep100.js`, once, only if missing): 25% of the price ($87 / $125 / $167 / $207,
   whole dollars like every add-on). 100% split on the first 3 paid payouts, then the plan's split. Written into the account's rule
   snapshot at purchase (`rules.keep100Snap`: `splitFirst` 100, `splitFirstCount` 3); the dashboard shows how many are left.
-  Tests `tools/qa/keep100.test.js`.
+  Tests `tools/qa/keep100.test.js (removed in the perps conversion)`.
 
 ## Packs and credits
 

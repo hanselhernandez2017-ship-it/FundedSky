@@ -30,7 +30,7 @@ test.before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r)); process.env.DISCORD_API_BASE = 'http://127.0.0.1:' + srv.address().port;
   DC = require('../../server/discord'); E = require('../../server/dc_engage'); T = E._t;
   // The launch catalog (plans2026: Essential, Prime, Instant with full rule sets per plan and size), as the live catalog holds it
-  CAT = require('../../server/plans2026').buildCatalog(require('../../server/catalog').DEFAULT_CATALOG);
+  CAT = require('../../server/plans2026').buildCatalog(require('../../server/catalog').FUTURES_CATALOG);
   require('../../server/integrations').seen = async () => {};
   const H = require('../../server/hooks'); const keepStored = H.stored; H.stored = async (k) => (k === 'discord' ? { botToken: 'unit-test-token' } : keepStored(k));
   require('../../server/core').catalog = async () => CAT;
@@ -103,7 +103,7 @@ test('quiz questions: 3 a week, each naming its plan and size, the answer is tha
   assert.deepEqual([...kinds].sort(), ['consistency', 'daily loss', 'drawdown', 'minimum days']);
   for (const p of ['essential', 'prime']) for (const s of [25000, 50000, 100000, 150000]) assert.ok(seen.has(`${p}:${s}:drawdown`), 'the maximum loss question rotates through every plan and size: ' + p + ' ' + s);
   assert.deepEqual(T.questions({}, '2026-11-30'), [], 'an empty catalog gives no quiz');
-  assert.deepEqual(T.questions(require('../../server/catalog').DEFAULT_CATALOG, '2026-11-30'), [], 'no full rule sets: no quiz (the old shared blocks are never used)');
+  assert.deepEqual(T.questions(require('../../server/catalog').FUTURES_CATALOG, '2026-11-30'), [], 'no full rule sets: no quiz (the old shared blocks are never used)');
 });
 
 test('quiz questions: Prime carries Prime\'s values and never gets a daily loss question', () => {
