@@ -81,7 +81,7 @@ function rulesOf(a, s, open) {
     try {
       const dse = num(a.day_start_equity) != null ? num(a.day_start_equity) : num(S.dayStartEquity) != null ? num(S.dayStartEquity) : Math.max(s.balance, s.equity);
       const c = R.perpsCheck(S, { equity: s.equity, dayStartEquity: dse, open, status: a.status }) || {};
-      out.lines = Array.isArray(c.lines) ? c.lines : []; out.left = c.left != null ? c.left : null;
+      out.lines = c.lines && typeof c.lines === 'object' ? c.lines : []; out.left = c.left != null ? c.left : null;
     } catch (e) { console.error('[trade] rules T' + a.id, e.message); }
   }
   return out;
