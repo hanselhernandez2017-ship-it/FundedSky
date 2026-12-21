@@ -616,6 +616,21 @@ a.lnk{text-decoration:none}a.ali{color:inherit;text-decoration:none}
 .fsgl .glnf{display:flex;justify-content:space-between;padding:11px 16px;border-top:1px solid var(--ln);font-size:12.5px}.fsgl .glnf a{color:var(--sky);text-decoration:none}.fsgl .glnf span{color:var(--fa)}
 @media (max-width:860px){.fsbo .glbs{width:34px;padding:0;justify-content:center}.fsgl .glk{top:12px}.fsgl .glnp{right:12px;left:12px;width:auto}.fsgl .glkr a{grid-template-columns:minmax(0,1fr) auto}.fsgl .glkr .s{grid-column:1;grid-row:2;margin-top:-6px}.fsgl .glkr em{grid-row:1/3;grid-column:2}.fsgl .glkf span:nth-child(-n+2){display:none}}
 .fsbo .glth{color:var(--mu)}
+/* FundedSky Trade control board */
+.fsbo .tc-kill{margin-bottom:14px;background:var(--p1)}
+.fsbo .tc-kill>div{min-width:0}
+.fsbo .tc-kill .pill{flex:none}
+.fsbo .tc-only{margin:-6px 0 14px;font-size:12.5px}
+.fsbo .tc-err{color:var(--no);margin:0 0 12px}
+.fsbo .tc-acts{flex-wrap:nowrap;justify-content:flex-end}
+.fsbo .tc-why{max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fsbo .tc-soon{font-size:11px;font-weight:500;color:var(--fa);margin-left:4px}
+.fsbo .tc-h{margin:18px 0 8px;font-size:13px;font-weight:600;color:var(--t2)}
+.fsbo .tc-mt{margin-top:14px}
+.fsbo .drw-b>.tsc,.fsbo .drw-b>.kv,.fsbo .drw-b>.tc-h{flex-shrink:0}
+.fsbo .drw-b>.tc-h{margin:6px 0 -8px}
+.fsbo .mono.up{color:var(--ok)}.fsbo .mono.dn{color:var(--no)}
+@media (max-width:860px){.fsbo .tc-kill{flex-direction:column;align-items:flex-start}.fsbo .tc-kill .pill{width:100%;justify-content:center;min-height:40px}.fsbo .drw-f .pill{min-height:40px}}
 </style>
 
 
