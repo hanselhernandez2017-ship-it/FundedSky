@@ -1,8 +1,9 @@
-// Default catalog: Essential / Prime / Instant (the "MID" structure from the profit model).
-// Stored in the catalog table on first boot; the back office edits the stored copy.
-const SIZES = [25000, 50000, 100000, 150000];
+// The futures catalog from before the perps conversion (Essential / Prime / Instant, the "MID" structure from the profit model).
+// No longer stored on a fresh database: kept only as the starting point of the old one-time updates (plans2026, keep100,
+// lineup2027) and their tests. Remove with the futures clean-up.
+const FUTURES_SIZES = [25000, 50000, 100000, 150000];
 
-const DEFAULT_CATALOG = {
+const FUTURES_CATALOG = {
   version: 1,
   plans: [
     {
@@ -90,5 +91,90 @@ const DEFAULT_CATALOG = {
   bundleMode: 'ladder', bundleLadder: [0, 10, 15, 20, 100], maxDiscountPct: 50
 };
 
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Default catalog: the perps lineup (docs/plans/perps-conversion.md "Plans (catalog)", summary in docs/plans-perps.md).
+// Stored in the catalog table on first boot; the back office edits the stored copy. A database that already has the futures
+// catalog gets the same plans once from server/lineupperps.js.
+// Three one-step evaluations, all on our own platform (FundedSky Trade): Sprint, Classic (Recommended), Wide.
+const SIZES = [5000, 10000, 25000, 50000, 100000, 200000];
+const PLATFORM = 'FundedSky Trade';
+// Prices (whole USD) per size, and the rules in percent of the starting balance
+const PERPS = {
+  sprint: { name: 'Sprint Plan', short: 'Sprint', badge: '', desc: 'The lowest price to start. A 9% target with a 3% daily loss and 4% max loss.',
+    price: [25, 45, 115, 219, 419, 829], targetPct: 9, dllPct: 3, maxLossPct: 4 },
+  classic: { name: 'Classic Plan', short: 'Classic', badge: 'Recommended', desc: 'Balanced rules: a 10% target with a 3% daily loss and 6% max loss.',
+    price: [49, 89, 219, 399, 769, 1499], targetPct: 10, dllPct: 3, maxLossPct: 6 },
+  wide: { name: 'Wide Plan', short: 'Wide', badge: '', desc: 'The most room: a 10% target with a 4% daily loss and 8% max loss.',
+    price: [59, 109, 279, 529, 999, 1949], targetPct: 10, dllPct: 4, maxLossPct: 8 }
+};
+const PERPS_IDS = Object.keys(PERPS);
+// Leverage cap by market class (x). Forex is off (0).
+const LEV = { btc_eth: 10, top10: 5, crypto: 3, equity: 4, metals_energy: 8, fx: 0 };
+// Open-interest cap: a PERCENT of the market's Hyperliquid open interest (1 = 1%). Per-market overrides in kv trade.markets are
+// fractions (0.01 = 1%); server/trade/policy.js converts.
+const OI_PCT = 1;
+// Funded payouts. capPct*, profDayPct: percent of the starting balance. bestDayPct: a FRACTION of the window's profit (0.4 = 40%).
+const PAYOUT = { split: 80, capPctFirst: 5, capPctLater: 8, capFirstN: 3, firstDays: 3, profDayPct: 0.5, bestDayPct: 0.4, newDay: true, payoutMin: 50 };
+const usd = (size, pct) => Math.round(size * pct) / 100;
+
+// One plan's rule set at one size: planRules[plan][size] = { version, eval, funded }
+function perpsRules(planId, size) {
+  const P = PERPS[planId]; if (!P) return null; size = Number(size);
+  const both = () => ({ mode: 'perps', dll: usd(size, P.dllPct), dllPct: P.dllPct, maxLoss: usd(size, P.maxLossPct), maxLossPct: P.maxLossPct,
+    ddType: 'static', dllMode: 'breach', dllBase: 'dayStartEquity', day: 'UTC', lev: Object.assign({}, LEV), oiPct: OI_PCT, minDays: 0,
+    consistency: null, scalp: null, news: null, inactivity: null, overnight: true, weekend: true });
+  return {
+    version: 1,
+    eval: Object.assign(both(), { target: usd(size, P.targetPct), targetPct: P.targetPct }),
+    // USD equivalents (cap, winDayMin, buffer, daysBetween, reviewAfter) for the older screens that read them
+    funded: Object.assign(both(), PAYOUT, { cap: { first: usd(size, PAYOUT.capPctFirst), later: usd(size, PAYOUT.capPctLater), lifetime: 0 },
+      winDayMin: usd(size, PAYOUT.profDayPct), buffer: 0, daysBetween: 0, reviewAfter: 0 })
+  };
+}
+// The plan entries (catalog.plans) in sale order
+function perpsPlans() {
+  return PERPS_IDS.map((id) => { const P = PERPS[id]; return { id, name: P.name, short: P.short, kind: 'evaluation', badge: P.badge, desc: P.desc,
+    sizes: SIZES.map((size, i) => ({ size, price: P.price[i], activation: 0, floor: Math.round(P.price[i] / 2) })),
+    platforms: [PLATFORM], addons: ['split90', 'feeBack'], resets: false, active: true }; });
+}
+function perpsPlanRules() { const out = {}; for (const id of PERPS_IDS) { out[id] = {}; for (const s of SIZES) out[id][s] = perpsRules(id, s); } return out; }
+// The add-ons (ids exact): pct of the evaluation fee
+const PERPS_ADDONS = {
+  split90: { name: '90% Split', desc: 'Keep 90% of your profit on every payout instead of 80%.', pct: 20, split: 90 },
+  feeBack: { name: 'Fee Back', desc: 'Get your evaluation fee back with your first payout, paid on top of your share.', pct: 15, refund: 'firstPayout' }
+};
+// Most a trader may hold at once, in starting balance: evaluations and funded accounts
+const TRADER_CAPS = { eval: 400000, funded: 200000 };
+// The older shared blocks some screens and the Back Office publish check still read (every size needs evalRules and fundedCaps):
+// Classic's numbers at every size
+function classicBlocks() {
+  const evalRules = {}; const fundedCaps = {};
+  for (const s of SIZES) { const r = perpsRules('classic', s); evalRules[s] = { target: r.eval.target, maxLoss: r.eval.maxLoss, dll: r.eval.dll }; fundedCaps[s] = Object.assign({}, r.funded.cap); }
+  return {
+    evalRules, fundedCaps,
+    evalCommon: { minDays: 0, consistency: null, drawdown: 'Static (from the starting balance)', news: 'Allowed' },
+    fundedCommon: { split: PAYOUT.split, payoutMin: PAYOUT.payoutMin, consistency: null, winDays: PAYOUT.firstDays, winDayMin: 0, lockAbove: 0, cushion: 0, reviewAfter: 0, halfContractsUntilFirstPayout: false }
+  };
+}
+const isPerpsPlan = (cat, id) => { const r = ((cat && cat.planRules) || {})[id]; return !!r && Object.values(r).some((x) => x && x.eval && x.eval.mode === 'perps'); };
+// The catalog sells perps: a plan for sale has perps rule sets
+const isPerpsCatalog = (cat) => !!cat && Array.isArray(cat.plans) && cat.plans.some((p) => p.active && isPerpsPlan(cat, p.id));
+
+const DEFAULT_CATALOG = Object.assign({ version: 1, plans: perpsPlans(), planRules: perpsPlanRules() }, classicBlocks(), {
+  addons: JSON.parse(JSON.stringify(PERPS_ADDONS)),
+  traderCaps: Object.assign({}, TRADER_CAPS),
+  resetPct: 55,
+  promos: [],
+  bundles: [
+    { id: 'duo', buy: 'Buy 2 Accounts', get: 'Save 10% on Both', min: 2, pct: 10 },
+    { id: 'trio', buy: 'Buy 3 Accounts', get: 'Save 15% on All', min: 3, pct: 15 }
+  ],
+  maxPromoPct: 30,
+  // the bundle ladder (server/core.js priceCart): codes first, then 1st account full price, 2nd 10% off, 3rd 15%, 4th 20%, 5th free;
+  // everything together stops at maxDiscountPct of the accounts' price
+  bundleMode: 'ladder', bundleLadder: [0, 10, 15, 20, 100], maxDiscountPct: 50
+});
+
 const fmtK = (s) => s / 1000 + 'K';
-module.exports = { DEFAULT_CATALOG, SIZES, fmtK };
+module.exports = { DEFAULT_CATALOG, SIZES, PLATFORM, PERPS, PERPS_IDS, PERPS_ADDONS, TRADER_CAPS, LEV, OI_PCT, PAYOUT, perpsRules, perpsPlans, perpsPlanRules, classicBlocks, isPerpsPlan, isPerpsCatalog, FUTURES_CATALOG, FUTURES_SIZES, fmtK };

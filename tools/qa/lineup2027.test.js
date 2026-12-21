@@ -8,6 +8,8 @@
 //   - Free Reset and Daily Payouts retired: not for sale (checkout, resets), definitions kept; accounts that have them keep them
 //   - accounts sold before the update: the same rules, payout quotes and fees as under the catalog before it
 //   - the migration: once, never over a later edit, one winner with two servers starting together, a Versions entry to roll back to
+// Since the perps conversion (server/lineupperps.js, tools/qa/lineup_perps.test.js) the 2027 lineup is retired: the pure checks run
+// on the futures catalog (catalog.FUTURES_CATALOG); the database and HTTP checks skip on a database whose catalog sells perps.
 //
 //   node --test tools/qa/lineup2027.test.js                                                             (pure tests only)
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test tools/qa/lineup2027.test.js     (also in process, lane database)
@@ -28,7 +30,8 @@ if (!DB_OK) process.env.DATABASE_URL = 'postgres://nobody@127.0.0.1:1/none';
 const E2E = DB_OK && /^http:\/\/(127\.0\.0\.1|localhost):(80|81\d\d)$/.test(process.env.FS_E2E || '') ? process.env.FS_E2E : '';
 
 const R = require('../../server/rules');
-const { DEFAULT_CATALOG } = require('../../server/catalog');
+// the futures catalog (the default before the perps conversion): the starting point these one-time updates were built on
+const { FUTURES_CATALOG: DEFAULT_CATALOG } = require('../../server/catalog');
 const P26 = require('../../server/plans2026');
 const K = require('../../server/keep100');
 const L27 = require('../../server/lineup2027');
@@ -190,8 +193,13 @@ test('accounts sold before: the same rules and payout quotes under the new catal
 });
 
 // ---------- with the database ----------
-const dbt = (name, fn) => test(name, { skip: !DB_OK && 'needs a local DATABASE_URL' }, fn);
-const e2e = (name, fn) => test(name, { skip: !E2E && 'needs FS_E2E (a running lane) and a local DATABASE_URL' }, fn);
+// Once the catalog sells the perps plans (server/lineupperps.js), the 2027 lineup is retired (its plans are no longer for sale):
+// the database and HTTP checks below only run on a database that still has the 2027 lineup live. The pure checks above always run.
+let PERPS_LIVE = null;
+const perpsLive = async () => { if (PERPS_LIVE == null) { const c = await require('../../server/db').one('SELECT data FROM catalog WHERE id=1'); PERPS_LIVE = require('../../server/catalog').isPerpsCatalog(c && c.data); } return PERPS_LIVE; };
+const RETIRED = 'the catalog sells the perps plans (lineupperps): the 2027 lineup is retired';
+const dbt = (name, fn) => test(name, { skip: !DB_OK && 'needs a local DATABASE_URL' }, async (t) => { if (await perpsLive()) return t.skip(RETIRED); return fn(t); });
+const e2e = (name, fn) => test(name, { skip: !E2E && 'needs FS_E2E (a running lane) and a local DATABASE_URL' }, async (t) => { if (await perpsLive()) return t.skip(RETIRED); return fn(t); });
 const db = require('../../server/db');
 const core = DB_OK ? require('../../server/core') : null;
 const PAY = DB_OK ? require('../../server/payments') : null;
@@ -226,7 +234,7 @@ const line = (pr, label) => pr.lines.find((l) => l.label === label);
 const disc = (pr) => Math.round(pr.lines.filter((l) => l.kind === 'discount').reduce((t, l) => t - l.amount, 0) * 100) / 100;
 
 let T, STAFF;
-test.before(async () => { if (!DB_OK) return; T = await mkUser('trader'); STAFF = await mkUser('staff', { role: 'admin' }); });
+test.before(async () => { if (!DB_OK || await perpsLive()) return; T = await mkUser('trader'); STAFF = await mkUser('staff', { role: 'admin' }); });
 test.after(async () => {
   if (DB_OK) {
     const kids = (await db.all('SELECT id FROM accounts WHERE parent_id = ANY($1)', [made.accounts]).catch(() => [])).map((x) => x.id); const ids = made.accounts.concat(kids); const uids = made.users;
