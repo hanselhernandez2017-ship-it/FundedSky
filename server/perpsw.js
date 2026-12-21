@@ -38,7 +38,8 @@ async function isPerps(a, cat, q) {
 }
 async function refuseReset(a, cat, q) { if (await isPerps(a, cat, q)) bad(NO_RESET, 409); }
 // A perps account with no trade account yet cannot take a money change: refused, never written to accounts.balance
-async function needTrade(fsId, q) { const t = await tradeOf(fsId, q); if (!t) bad(`${fsId} is a FundedSky Trade account without its trading account yet, so its balance cannot be changed. Try again in a minute or contact a developer.`, 409); return t; }
+// what: what cannot happen, in words (default: its balance cannot be changed)
+async function needTrade(fsId, q, what) { const t = await tradeOf(fsId, q); if (!t) bad(`${fsId} is a FundedSky Trade account without its trading account yet, so ${what || 'its balance cannot be changed'}. Try again in a minute or contact a developer.`, 409); return t; }
 
 // Add amount (negative takes) to a perps account's balance, once per key, in the engine's own transaction.
 // o: { amount, key, reason, actor, shiftDay, also(t, tradeAcct, fsAcct) runs inside the same transaction after the adjustment }
@@ -72,6 +73,60 @@ async function close(fsId, o = {}) {
   return E.withFs(fsId, (t, ta) => (['breached', 'liquidated'].includes(ta.status) ? { skipped: ta.status, status: ta.status } : E.closeIn(t, ta, { reason: o.reason, key: o.key, actor: o.actor })));
 }
 async function reinstate(fsId, o = {}) { const t0 = await needTrade(fsId); return eng().reinstate(t0.id, { reason: o.reason, key: o.key, actor: o.actor }); }
+
+// The outbox is drained every 5 s by the bridge; a row written here (not by the engine's own event()) is delivered at once too
+function kick() { setImmediate(() => db.job(() => require('./trade/bridge').drain()).catch((e) => console.error('[perpsw] outbox', e.message))); }
+// Mark a trade account passed inside the caller's transaction t, with the trade account locked (engine.withFs) or just made in t
+// (a competition prize). Same writes as the engine's own pass: open orders cancelled, status 'passed', a 'passed' outbox row with
+// its audit row ('trade.passed'). Only an active, flat evaluation passes. fs: the locked accounts row, whose phase follows through
+// the bridge's own mirror (rule.pass audit row); null when the caller sets the phase itself.
+// o: { reason, actor, key, prize } (prize: the competition id; the outbox then tells no one: comps.js tells the winner itself)
+// -> { status: 'passed', tradeId, event, key } | { already: true }
+async function passIn(t, ta, fs, o = {}) {
+  if (ta.kind !== 'eval') bad(ta.kind === 'comp' ? 'Competition accounts are ranked on their leaderboard and never pass.' : 'Only an evaluation can pass.', 409);
+  if (ta.status === 'passed') return { already: true, status: 'passed', tradeId: ta.id };
+  if (ta.status !== 'active') bad(ta.status === 'paused' ? `The trading account T${ta.id} is paused. Resume it before advancing it.` : `The trading account T${ta.id} is ${ta.status}. Reinstate it first if that was a mistake.`, 409);
+  const P = await t.all('SELECT market FROM trade_positions WHERE acct_id=$1', [ta.id]);
+  if (P.length) bad(`T${ta.id} still has ${P.length === 1 ? 'an open position' : P.length + ' open positions'}. An evaluation passes only when flat: ask the trader to close ${P.length === 1 ? 'it' : 'them'} first.`, 409);
+  const bal = Math.round(+ta.balance * 1e6) / 1e6; const dse = ta.day_start_equity == null ? bal : +ta.day_start_equity;
+  const k = R.perpsCheck(ta.rules || {}, { equity: bal, dayStartEquity: dse, open: false, status: 'active' });
+  if (k.breach) bad(`T${ta.id} is past a rule line (${k.breach.msg}), so it cannot pass. Adjust the balance first if that is a mistake.`, 409);
+  const n = await t.q("UPDATE trade_orders SET status='cancelled', reason='The evaluation passed', updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting')", [ta.id]);
+  await t.q("UPDATE trade_accounts SET status='passed', passed_at=now(), updated_at=now() WHERE id=$1", [ta.id]); ta.status = 'passed';
+  // the engine's own key scheme (passed:<acct>:<n>), so a later engine pass after a reinstatement never collides with this one
+  const key = o.key ? 'passed:' + String(o.key).slice(0, 180) : `passed:${ta.id}:${(await t.one("SELECT count(*)::int n FROM trade_events WHERE acct_id=$1 AND kind='passed'", [ta.id])).n + 1}`;
+  const d = { fsAccount: ta.fs_account || null, equity: bal, balance: bal, target: k.lines && k.lines.target != null ? k.lines.target : null, cancelled: n.rowCount, staff: true, reason: o.reason || null, prize: o.prize || undefined };
+  const ev = await t.one('INSERT INTO trade_events(acct_id,fs_account,kind,key,data) VALUES($1,$2,$3,$4,$5) ON CONFLICT (key) WHERE key IS NOT NULL DO NOTHING RETURNING id, key', [ta.id, ta.fs_account || null, 'passed', key, JSON.stringify(d)]);
+  if (!ev) bad('This pass was already recorded.', 409);
+  await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [o.actor || null, 'trade.passed', 'T' + ta.id, JSON.stringify(Object.assign({ key, event: ev.id }, d))]);
+  // accounts.phase follows by the bridge's mirror, exactly as after an engine pass (an evaluation, never a competition account)
+  if (fs) await require('./trade/bridge').mirror(t, ta, { events: [{ id: ev.id, acctId: ta.id, kind: 'passed', key }] });
+  return { status: 'passed', tradeId: ta.id, event: ev.id, key };
+}
+// Advance Phase on a perps evaluation (staff pass): passIn in the engine's transaction (trade_accounts, then accounts). The outbox
+// 'passed' row then runs the same after-pass steps as a pass on the price loop (sim.afterPass: bell, credits, Passed email,
+// agreement ready, team alert), once; the funded account comes from the agreement as after every pass.
+async function advance(fsId, o = {}) {
+  await needTrade(fsId);
+  const r = await eng().withFs(fsId, async (t, ta, fs) => {
+    if (!fs || fs.kind !== 'evaluation' || fs.comp || fs.phase !== 'active') bad('Only an active evaluation can be advanced.', 409);
+    return passIn(t, ta, fs, o);
+  });
+  if (!r.already) kick();
+  return r;
+}
+// End Review on a perps funded account. Review is a FundedSky-side phase (core.reviewPayout): the engine never paused the trade
+// account for it, so only accounts.phase goes back to active, written in the engine's transaction (trade_accounts locked first).
+// A trade account paused for another reason (staff, dispute, risk scan) stays paused; a stopped one (breached, closed) is refused.
+async function endReview(fsId) {
+  await needTrade(fsId);
+  return eng().withFs(fsId, async (t, ta, fs) => {
+    if (!fs || fs.phase !== 'review') bad(fs && fs.phase === 'active' ? 'This account is not in review: it is already active.' : 'Only an account in review can have its review ended.');
+    if (!['active', 'paused'].includes(ta.status)) bad(`The trading account T${ta.id} is ${ta.status}, so this account cannot open again by ending its review. Reinstate it if that was a mistake.`, 409);
+    await t.q("UPDATE accounts SET phase='active', reinstated_at=now(), halted_today=false WHERE id=$1 AND phase='review'", [fs.id]);
+    return { status: ta.status, tradeId: ta.id };
+  });
+}
 
 // What staff see for a perps account (accounts/:id/full, support tickets): null for a futures account
 async function engineView(fsId, q) {
@@ -203,4 +258,4 @@ function payoutSettingsCheck(v) {
   return { errors, value: errors.length ? null : PQ.normalizeSettings(v) };
 }
 
-module.exports = { macrosOnce, macrosFp, MACROS_OLD_FP, health, perpsSetErrors, catalogErrors, payoutSettingsCheck, eng, setEngine, NO_RESET, tradeOf, tradeMap, isPerps, refuseReset, needTrade, adjust, pause, unpause, close, reinstate, engineView };
+module.exports = { macrosOnce, macrosFp, MACROS_OLD_FP, health, perpsSetErrors, catalogErrors, payoutSettingsCheck, eng, setEngine, NO_RESET, tradeOf, tradeMap, isPerps, refuseReset, needTrade, adjust, pause, unpause, close, reinstate, engineView, passIn, advance, endReview, kick };

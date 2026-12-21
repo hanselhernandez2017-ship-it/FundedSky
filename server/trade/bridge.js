@@ -9,7 +9,8 @@
 //             time; and from the change's events: day_closed -> a closed days row (start_equity/end_equity, pnl = end - start) and the
 //             day counters; breached -> phase 'breached' with the rule as breach_reason; passed -> phase 'passed' (evaluations only,
 //             never competition accounts); closed -> 'closed'; reinstated -> 'active'. Each phase change writes an audit row on the
-//             FundedSky account. Nothing else changes phase here (a pause stays a trade-side state).
+//             FundedSky account. Nothing else changes phase here (a pause stays a trade-side state). Staff Advance Phase and a
+//             competition prize pass in perpsw.passIn, which calls this mirror itself with its 'passed' row.
 // Outbox      drain() delivers trade_events once each: the row is locked (SKIP LOCKED), handled, and marked done in one transaction;
 //             emails and alerts go after the commit. A missing email template is logged and skipped (the row is still done). A
 //             failure retries with backoff (5 s doubling, at most 1 hour; kept in memory, so a restart retries at once); after
@@ -277,6 +278,8 @@ async function handle(c, ev, after) {
     }
     case 'passed':
       if (fs.phase !== 'passed') { console.log(`[bridge] ${fs.id}: pass event but the account is ${fs.phase}; nothing sent`); return; }
+      // a competition prize account opens passed (perpsw.passIn from comps.sendPrize), which tells the winner itself: sent once, there
+      if (d.prize) return;
       return require('../sim').afterPass(c, await C.catalog(), fs, fs);
     case 'closed':
       await C.notify(c, uid, `${fs.id} closed`, String(d.reason || 'This account was closed by FundedSky.'), go);

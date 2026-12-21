@@ -342,6 +342,11 @@ const NAME = { hedge: 'Hedging Across Accounts', copy: 'Copy Trading Between Tra
 const PAY_BELL = ['A payout on your account is being reviewed', 'Our team is taking a closer look before it is approved. You do not need to do anything. Support will contact you if we need more.'];
 const PAUSE_BELL = (ids) => ['New trades are paused while we review your account', `You cannot open new trades on ${ids.join(', ')} for now. Support will contact you if we need anything.`];
 
+// FundedSky Trade accounts: the reason the trader sees on an automatic pause (never the rule or the alert), and the engine key
+// for the pause, once per alert record (an alert key raised again later gets a new record time, so a new key)
+const PW = require('./perpsw');
+const RISK_REASON = 'Under review';
+const pauseKey = (rec, id) => 'risk:' + rec.key + ':' + id + ':' + Date.parse(rec.at);
 async function act(alert, what, U) {
   const core = require('./core');
   const cur = (await autoAll())[alert.key]; if (cur && cur.open) { if (!cur.ids.includes(alert.id)) { cur.ids.push(alert.id); await autoPut(alert.key, cur); } return false; }
@@ -361,8 +366,17 @@ async function act(alert, what, U) {
     // only an account nobody has paused: a staff pause or a dispute pause stays theirs
     const r = await db.one("UPDATE accounts SET sim = COALESCE(sim,'{}'::jsonb) || jsonb_build_object('paused', true, 'riskPause', $2::text) WHERE id=$1 AND phase = ANY($3) AND (sim->>'paused') IS NULL RETURNING id", [id, rec.key, OPEN_PHASES]);
     if (!r) continue;
-    rec.paused.push(id); (pausedBy[a.user_id] = pausedBy[a.user_id] || []).push(id);
-    await core.audit(null, 'account.autopause', id, Object.assign({ user: a.user_id }, meta)); }
+    // FundedSky Trade (perps): paused in the engine too (new exposure refused, closing allowed), once per alert (key). The outbox
+    // tells the trader (bell and email, neutral reason), so the scan's own bell leaves this account out. A trade account the engine
+    // does not pause (not active, or no live price) gives the claim back: nothing is paused that the trader could still trade on.
+    let trade = null;
+    if (await PW.tradeOf(id)) {
+      try { const p = await PW.pause(id, { reason: RISK_REASON, key: pauseKey(rec, id) }); if (p && !p.skipped && !p.already) trade = p; }
+      catch (e) { console.error('risk autopause', id, e.message); }
+      if (!trade) { await db.q("UPDATE accounts SET sim = sim - 'paused' - 'riskPause' WHERE id=$1 AND sim->>'riskPause' = $2", [id, rec.key]); continue; }
+    }
+    rec.paused.push(id); if (!trade) (pausedBy[a.user_id] = pausedBy[a.user_id] || []).push(id);
+    await core.audit(null, 'account.autopause', id, Object.assign({ user: a.user_id }, meta, trade ? { trade: true, key: 'paused:' + pauseKey(rec, id) } : {})); }
   await autoPut(rec.key, rec);
   for (const uid of Object.keys(heldBy)) await core.notify(null, +uid, PAY_BELL[0], PAY_BELL[1], 'payouts');
   for (const [uid, ids] of Object.entries(pausedBy)) { const b = PAUSE_BELL(ids); await core.notify(null, +uid, b[0], b[1], 'accounts'); }
@@ -392,8 +406,12 @@ async function release(key, by, why) {
     if (heir) { const moved = await db.one("UPDATE accounts SET sim = jsonb_set(sim, '{riskPause}', to_jsonb($2::text)) WHERE id=$1 AND sim->>'riskPause' = $3 RETURNING id", [id, heir.key, key]); if (moved) { heir.paused.push(id); await autoPut(heir.key, heir); } continue; }
     const a = await db.one("UPDATE accounts SET sim = sim - 'paused' - 'riskPause' WHERE id=$1 AND sim->>'riskPause' = $2 RETURNING id, user_id, phase", [id, key]);
     if (!a) continue;
-    await core.audit(null, 'account.autoresume', id, meta);
-    if (OPEN_PHASES.includes(a.phase)) (freedAcc[a.user_id] = freedAcc[a.user_id] || []).push(id); }
+    // FundedSky Trade (perps): unpaused in the engine (once per release: the key), only while the pause there is still the scan's;
+    // the outbox tells the trader, so the scan's own bell leaves this account out
+    const ta = await PW.tradeOf(id); let trade = null;
+    if (ta) { if (ta.status === 'paused' && ta.closed_reason === RISK_REASON) { try { trade = await PW.unpause(id, { reason: 'Review finished', key: pauseKey(rec, id) + ':end:' + Date.parse(rec.closedAt) }); } catch (e) { console.error('risk autoresume', id, e.message); require('./integrations').alert('risk', `:warning: ${id} (FundedSky Trade) could not be unpaused after alert ${key} was decided (${e.message}). Resume it by hand.`).catch(() => {}); } } }
+    await core.audit(null, 'account.autoresume', id, Object.assign({}, meta, ta ? { trade: true, tradeStatus: trade ? trade.status : ta.status } : {}));
+    if (!ta && OPEN_PHASES.includes(a.phase)) (freedAcc[a.user_id] = freedAcc[a.user_id] || []).push(id); }
   for (const [uid, codes] of Object.entries(freedPay)) await core.notify(null, +uid, codes.length === 1 ? `Payout ${codes[0]} is back in review` : 'Your payouts are back in review', 'Our check is done. Your payout continues through the usual review.', 'payouts');
   for (const [uid, ids] of Object.entries(freedAcc)) await core.notify(null, +uid, `Trading is open again on ${ids.join(', ')}`, 'You can open new trades again.', 'accounts');
   return rec;
@@ -478,4 +496,4 @@ let first = null;
 let running = null;
 function start() { if (timer) return; const run = () => { if (running) return running; running = scan().catch((e) => console.error('risk scan', e.message)).then(() => dailySummary().catch((e) => console.error('risk summary', e.message))).finally(() => { running = null; }); return running; }; timer = setInterval(run, 10 * 60000); first = setTimeout(run, 20000); }
 function stop() { clearInterval(timer); clearTimeout(first); timer = null; first = null; }
-module.exports = { RETIRED, roundTrips, perpsDetect, detectorList, scan, start, stop, actLocked, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };
+module.exports = { act, RISK_REASON, RETIRED, roundTrips, perpsDetect, detectorList, scan, start, stop, actLocked, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };
