@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FundedSky Catalog Proposal: 1-Step And 2-Step</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@75..125,400..900&amp;family=Geist+Mono:wght@400;500;600;700&amp;display=swap">
+<style>
+html,body{margin:0;background:#08080A;color:#F4F2F1;font-family:'Mona Sans',system-ui,-apple-system,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+.rv{max-width:1240px;margin:0 auto;padding:40px 40px 96px}
+a{color:#7CC4FF}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.logo{display:inline-flex;align-items:center;gap:6px}
+.logo b{font-weight:700;font-size:22px;letter-spacing:-.045em;line-height:1;color:#F4F2F1}
+.logo i{background:#7CC4FF;color:#000;font-style:normal;font-weight:650;font-size:22px;padding:0 .31em .28em .25em;border-radius:.26em;letter-spacing:-.03em;line-height:.94;margin-left:-.07em}
+.meta{font-size:13px;color:#9C9693}
+h1{margin:36px 0 8px;font-size:42px;font-weight:600;letter-spacing:-.035em;line-height:1.06}
+h1 em{font-style:normal;color:#7CC4FF}
+h2{margin:56px 0 6px;font-size:26px;font-weight:600;letter-spacing:-.03em;scroll-margin-top:70px}
+h3{margin:0 0 8px;font-size:15px;font-weight:600}
+p,li{font-size:14.5px;line-height:1.6;color:#D4CFCD}
+.lead{max-width:900px;font-size:15.5px}
+.sub{margin:0 0 18px;color:#9C9693;font-size:14px}
+.nav{position:sticky;top:0;z-index:5;display:flex;gap:8px;flex-wrap:wrap;margin:28px -40px 0;padding:12px 40px;background:rgba(8,8,10,.92);backdrop-filter:blur(8px);border-bottom:1px solid #1C1C20}
+.nav a{display:inline-flex;align-items:center;height:34px;padding:0 14px;border-radius:999px;border:1px solid #26262A;color:#D4CFCD;text-decoration:none;font-size:13px;font-weight:600}
+.nav a:hover{border-color:#3A3A40;color:#F4F2F1}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.box{border:1px solid #26262A;border-radius:12px;background:#111113;padding:16px 18px}
+.box p,.box li{font-size:13.5px;margin:0 0 6px}
+.box ul{margin:0;padding-left:18px}
+.box.pick{border-color:#7CC4FF;background:#13202E}
+.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:rgba(124,196,255,.14);color:#7CC4FF;vertical-align:middle;margin-left:6px}
+.tag.g{background:rgba(95,211,155,.14);color:#5FD39B}
+.tag.a{background:rgba(255,196,92,.12);color:#F2C46B}
+.tw{overflow-x:auto;border:1px solid #26262A;border-radius:12px;background:#0E0E10}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #1C1C20;white-space:nowrap}
+th{font-size:12px;font-weight:600;color:#9C9693;text-transform:none;background:#111113;position:sticky;top:0}
+td.n,th.n{text-align:right;font-family:'Geist Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums}
+tr.two td{background:rgba(124,196,255,.045)}
+tr.sep td{border-top:2px solid #26262A}
+td.pl{font-weight:600;color:#F4F2F1}
+td.wrap{white-space:normal;min-width:220px}
+.muted{color:#9C9693}
+.names{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.nm{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 12px}
+.nm span{font-size:20px;font-weight:650;letter-spacing:-.02em;padding:6px 12px;border-radius:10px;background:#1A1A1E;border:1px solid #26262A}
+.nm span small{display:block;font-size:11px;font-weight:500;color:#9C9693;letter-spacing:0}
+.mock{display:flex;gap:6px;margin-top:8px}
+.mock b{font-size:12.5px;font-weight:600;padding:5px 12px;border-radius:999px;border:1px solid #3A3A40;color:#D4CFCD}
+.mock b.on{background:#7CC4FF;color:#000;border-color:#7CC4FF}
+ol.q li{margin-bottom:8px}
+.foot{margin-top:64px;font-size:12.5px;color:#7A7572}
+@media (max-width:900px){.rv{padding:28px 18px 72px}.nav{margin:24px -18px 0;padding:10px 18px}.grid,.names{grid-template-columns:1fr}h1{font-size:32px}}
+</style>
+</head>
+<body>
+<div class="rv">
+<div class="top">
+  <span class="logo"><b>fundedsky</b><i>perps</i></span>
+  <span class="meta">Catalog Proposal · Draft For The Owner · Dec 21, 2026 · No code changed</span>
+</div>
+
+<h1>Three Plans, Each As <em>1-Step</em> Or <em>2-Step</em></h1>
+<p class="lead">Today's three one-step plans stay exactly as they are (rules and prices). Each plan gets a two-step version that keeps its character: tight, balanced or roomy. Plan names are placeholders here (Tight / Balanced / Roomy) until you pick a name set below.</p>
+
+<nav class="nav">
+  <a href="#summary">Summary</a><a href="#catalog">Full Catalog</a><a href="#dollars">Dollar Rules</a><a href="#names">Name Options</a><a href="#market">Competitors</a><a href="#logic">Pricing Logic</a><a href="#assumptions">Assumptions</a><a href="#questions">Open Questions</a>
+</nav>
+
+<h2 id="summary">Summary</h2>
+<div class="grid">
+  <div class="box pick"><h3>2-Step Rules</h3><ul>
+    <li>Every 2-Step: <b>8%</b> phase 1, <b>5%</b> phase 2. This is the most common two-step target pair in the market.</li>
+    <li>Loss limits are one step looser than the plan's 1-Step: Tight 3% / 5%, Balanced 4% / 8%, Roomy 5% / 10% (daily / static max).</li>
+    <li>No minimum days, no time limit, no activation fee. Phase 2 is a free new account of the same size.</li></ul></div>
+  <div class="box pick"><h3>2-Step Prices</h3><ul>
+    <li>About <b>10% below</b> the same plan's 1-Step price, rounded (for example Balanced 50K: $399 → $359).</li>
+    <li>Trade-off for the trader: lower price and more room, but two phases and 13% total target instead of 9–10%.</li>
+    <li>Add-ons (90% Split, Fee Back) work the same on both.</li></ul></div>
+  <div class="box pick"><h3>Funded And Names</h3><ul>
+    <li>Recommended: once funded, an account follows its plan's <b>1-Step funded rules</b>, whichever route it came from. Payouts, caps and split are unchanged.</li>
+    <li>Recommended name set: <b>Dash / Cruise / Glide</b>, sold as "1-Step" and "2-Step" (for example "Cruise 2-Step 50K").</li></ul></div>
+</div>
+
+<h2 id="catalog">Full Proposed Catalog</h2>
+<p class="sub">3 plans × 2 routes × 6 sizes. Percentages are of the starting balance. 1-Step rows are today's live plans, unchanged. Shaded rows are new.</p>
+<div class="tw"><table>
+<thead><tr><th>Plan</th><th>Route</th><th>Targets</th><th>Daily Loss</th><th>Max Loss (Static)</th><th>Funded Limits</th><th class="n">5K</th><th class="n">10K</th><th class="n">25K</th><th class="n">50K</th><th class="n">100K</th><th class="n">200K</th></tr></thead>
+<tbody>
+<tr><td class="pl">Tight <span class="muted">(today: Sprint)</span></td><td>1-Step</td><td>9%</td><td>3%</td><td>4%</td><td>3% / 4%</td><td class="n">$25</td><td class="n">$45</td><td class="n">$115</td><td class="n">$219</td><td class="n">$419</td><td class="n">$829</td></tr>
+<tr class="two"><td class="pl">Tight</td><td>2-Step <span class="tag">New</span></td><td>8% → 5%</td><td>3%</td><td>5%</td><td>3% / 4%</td><td class="n">$22</td><td class="n">$39</td><td class="n">$99</td><td class="n">$199</td><td class="n">$379</td><td class="n">$749</td></tr>
+<tr class="sep"><td class="pl">Balanced <span class="tag g">Recommended</span> <span class="muted">(today: Classic)</span></td><td>1-Step</td><td>10%</td><td>3%</td><td>6%</td><td>3% / 6%</td><td class="n">$49</td><td class="n">$89</td><td class="n">$219</td><td class="n">$399</td><td class="n">$769</td><td class="n">$1,499</td></tr>
+<tr class="two"><td class="pl">Balanced</td><td>2-Step <span class="tag">New</span></td><td>8% → 5%</td><td>4%</td><td>8%</td><td>3% / 6%</td><td class="n">$44</td><td class="n">$79</td><td class="n">$199</td><td class="n">$359</td><td class="n">$689</td><td class="n">$1,349</td></tr>
+<tr class="sep"><td class="pl">Roomy <span class="muted">(today: Wide)</span></td><td>1-Step</td><td>10%</td><td>4%</td><td>8%</td><td>4% / 8%</td><td class="n">$59</td><td class="n">$109</td><td class="n">$279</td><td class="n">$529</td><td class="n">$999</td><td class="n">$1,949</td></tr>
+<tr class="two"><td class="pl">Roomy</td><td>2-Step <span class="tag">New</span></td><td>8% → 5%</td><td>5%</td><td>10%</td><td>4% / 8%</td><td class="n">$54</td><td class="n">$99</td><td class="n">$249</td><td class="n">$479</td><td class="n">$899</td><td class="n">$1,749</td></tr>
+</tbody></table></div>
+
+<div class="grid" style="margin-top:14px">
+  <div class="box"><h3>Same On Every Plan And Route</h3><ul>
+    <li>Daily loss from the day's starting equity (higher of balance or equity at 00:00 UTC), resets 00:00 UTC.</li>
+    <li>Max loss is static from the phase's starting balance and never trails.</li>
+    <li>No minimum days, no time limit, no activation fee, no resets.</li>
+    <li>Leverage as today: BTC/ETH 10x, top-10 5x, other crypto 3x, stocks/indices 4x, metals/energy 8x, forex off.</li></ul></div>
+  <div class="box"><h3>How 2-Step Works</h3><ul>
+    <li>Phase 1: hit 8% without breaking a limit.</li>
+    <li>Phase 2: a fresh account of the same size, free. Hit 5% without breaking a limit.</li>
+    <li>Then funded. Phase 2's limits are the same as phase 1's.</li>
+    <li>The route can't be changed after purchase (the same as Breakout's policy).</li></ul></div>
+  <div class="box"><h3>Funded (Unchanged)</h3><ul>
+    <li>80% split (90% with the add-on at +20% of the fee). Fee Back add-on at +15%, refunded with the first payout.</li>
+    <li>First payout after 3 profitable days of at least 0.5%. Caps are 5% for payouts 1–3, then 8%. Best day at most 40% of the window profit. $50 minimum.</li></ul></div>
+</div>
+
+<h2 id="dollars">Dollar Rules At 50K (Example)</h2>
+<p class="sub">Every other size scales linearly.</p>
+<div class="tw"><table>
+<thead><tr><th>Plan · Route</th><th class="n">Phase 1 Target</th><th class="n">Phase 2 Target</th><th class="n">Daily Loss</th><th class="n">Max Loss</th><th class="n">Funded Daily / Max</th><th class="n">Price</th></tr></thead>
+<tbody>
+<tr><td class="pl">Tight 1-Step</td><td class="n">$4,500</td><td class="n">—</td><td class="n">$1,500</td><td class="n">$2,000</td><td class="n">$1,500 / $2,000</td><td class="n">$219</td></tr>
+<tr class="two"><td class="pl">Tight 2-Step</td><td class="n">$4,000</td><td class="n">$2,500</td><td class="n">$1,500</td><td class="n">$2,500</td><td class="n">$1,500 / $2,000</td><td class="n">$199</td></tr>
+<tr class="sep"><td class="pl">Balanced 1-Step</td><td class="n">$5,000</td><td class="n">—</td><td class="n">$1,500</td><td class="n">$3,000</td><td class="n">$1,500 / $3,000</td><td class="n">$399</td></tr>
+<tr class="two"><td class="pl">Balanced 2-Step</td><td class="n">$4,000</td><td class="n">$2,500</td><td class="n">$2,000</td><td class="n">$4,000</td><td class="n">$1,500 / $3,000</td><td class="n">$359</td></tr>
+<tr class="sep"><td class="pl">Roomy 1-Step</td><td class="n">$5,000</td><td class="n">—</td><td class="n">$2,000</td><td class="n">$4,000</td><td class="n">$2,000 / $4,000</td><td class="n">$529</td></tr>
+<tr class="two"><td class="pl">Roomy 2-Step</td><td class="n">$4,000</td><td class="n">$2,500</td><td class="n">$2,500</td><td class="n">$5,000</td><td class="n">$2,000 / $4,000</td><td class="n">$479</td></tr>
+</tbody></table></div>
+
+<h2 id="names">Name Options</h2>
+<p class="sub">Three sets of three. Pick one set. A plan name plus the route gives the product name, for example "Cruise 2-Step 50K". Words avoided because competitors already use them as plan or firm names: Classic, Pro, Turbo, Max, Lite, Express, Flex, Swing, Fast, Strike, Stellar, Orbit, Horizon, Edge, Hyper. This was a quick web check, not a trademark search.</p>
+<div class="names">
+  <div class="box pick"><h3>Set A · Flight <span class="tag g">Recommended</span></h3>
+    <div class="nm"><span>Dash<small>Tight</small></span><span>Cruise<small>Balanced</small></span><span>Glide<small>Roomy</small></span></div>
+    <p>Ties to the FundedSky name. Each word suggests how the plan feels: a quick dash, a steady cruise, a long glide with room. No prop firm found using these as plan names.</p></div>
+  <div class="box"><h3>Set B · Trader Styles</h3>
+    <div class="nm"><span>Scalp<small>Tight</small></span><span>Trend<small>Balanced</small></span><span>Range<small>Roomy</small></span></div>
+    <p>Speaks the perps trader's language. Risk: traders may read the names as style rules ("Scalp only"), although every style is allowed on every plan. "Range" may also be read as range trading.</p></div>
+  <div class="box"><h3>Set C · Plain</h3>
+    <div class="nm"><span>Lean<small>Tight</small></span><span>Balanced<small>Balanced</small></span><span>Roomy<small>Roomy</small></span></div>
+    <p>Self-explaining and the lowest collision risk. Less brandable, and "Balanced" is a description rather than a name.</p></div>
+</div>
+<div class="box" style="margin-top:12px"><h3>Labelling The Route</h3>
+  <p>Recommended: <b>1-Step</b> and <b>2-Step</b>, shown as a toggle above the plans. Competitors and comparison sites use these terms (HyroTrader, Breakout, FundedNext, BrightFunded, Hola Prime), so traders search for them. Digits are also faster to scan in tables than "One-Step"/"Two-Step". Short subtitles under the toggle: "One Target, Then Funded" / "Lower Price, More Room".</p>
+  <div class="mock"><b class="on">1-Step</b><b>2-Step</b></div>
+</div>
+
+<h2 id="market">Competitor Two-Step Offers</h2>
+<p class="sub">Collected Dec 21, 2026 from review and aggregator pages, not firms' own checkouts. Prices are list prices before promo codes unless noted. Confirm on each firm's site before quoting them publicly.</p>
+<div class="tw"><table>
+<thead><tr><th>Firm</th><th>2-Step Targets</th><th>Daily / Max (2-Step)</th><th>Min Days · Time</th><th>Split</th><th class="n">2-Step 50K</th><th class="n">1-Step 50K</th><th>Source</th></tr></thead>
+<tbody>
+<tr><td class="pl">HyroTrader</td><td>10% → 5%</td><td>5% / 10% static</td><td>4 per phase · none</td><td>80% (to 90%)</td><td class="n">$399</td><td class="n">$539</td><td><a href="https://thetrustedprop.com/prop-firms/hyrotrader/challenges">TrustedProp</a>, <a href="https://proptradingvibes.com/blog/hyrotrader-1-step-vs-2-step">PTV (Dec 6)</a></td></tr>
+<tr><td class="pl">Crypto Fund Trader</td><td>8% → 5%</td><td>5% / 10% static</td><td>none · none</td><td>80%</td><td class="n">$389</td><td class="n">$495 (Classic)</td><td><a href="https://propfirmmatch.com/crypto/prop-firm-challenges/crypto-fund-trader-2-phases-2-steps-50k">PropFirmMatch</a>, <a href="https://thegodfunded.com/en/firms/cryptofundtradercrypto/challenges/">TheGodFunded (Dec 19)</a></td></tr>
+<tr><td class="pl">Bitfunded</td><td>8% → 5%</td><td>5% / 10% static (8% when funded)</td><td>none · none</td><td>80%</td><td class="n">$399</td><td class="n">—</td><td><a href="https://www.eltraderfinanciado.com/en/perps/review/bitfunded">El Trader Financiado (Dec 17)</a></td></tr>
+<tr><td class="pl">Breakout</td><td>5% → 10%</td><td>5% / 8% trailing</td><td>not stated</td><td>not stated</td><td class="n">—</td><td class="n">—</td><td><a href="https://intercom.help/breakoutprop/en/articles/9670885-should-i-choose-a-1-step-or-a-2-step-breakout-evaluation">Breakout Help</a></td></tr>
+<tr><td class="pl">Propr (Hyperliquid)</td><td>not stated</td><td>8% trailing to break-even</td><td>not stated</td><td>80%</td><td class="n">—</td><td class="n">$495 (Classic 10/3/6)</td><td><a href="https://www.eltraderfinanciado.com/en/perps/review/propr">El Trader Financiado (Dec 17)</a></td></tr>
+<tr><td class="pl">FundedNext Stellar</td><td>8% → 5%</td><td>5% / 10% static</td><td>5 · none</td><td>80%</td><td class="n">$299.99</td><td class="n">—</td><td><a href="https://proptradingvibes.com/blog/fundednext-stellar-2-step-vs-1-step">PTV (Dec 15)</a></td></tr>
+<tr><td class="pl">BrightFunded</td><td>8% → 5% (Bright) · 10% → 5% (Classic)</td><td>4% / 8% · 5% / 10% static</td><td>5 per phase · none</td><td>80% (90% add-on)</td><td class="n">—</td><td class="n">—</td><td><a href="https://tradetanto.com/learn/brightfunded-rules">TradeTanto (Jun 2026)</a></td></tr>
+<tr><td class="pl">Hola Prime</td><td>8% → 5% · Lite 8% → 4%</td><td>5% / 10% · Lite 3% / 8% static</td><td>not shown</td><td>80%</td><td class="n">$519 (100K)</td><td class="n">$549 (100K)</td><td><a href="https://propfirmmatch.com/crypto/prop-firms/hola-prime/challenges">PropFirmMatch</a></td></tr>
+<tr><td class="pl">FTMO (CFD, not crypto)</td><td>—</td><td>2-Step: more daily room, static max</td><td>—</td><td>—</td><td class="n">€345</td><td class="n">€319</td><td><a href="https://proptradingvibes.com/blog/ftmo-account-sizes-pricing">PTV (Dec 20)</a></td></tr>
+</tbody></table></div>
+
+<div class="grid" style="margin-top:14px">
+  <div class="box"><h3>What's Typical</h3><ul>
+    <li>The most common 2-step is <b>8% → 5%, 5% daily, 10% static max</b> (CFT, Bitfunded, FundedNext, Hola Prime).</li>
+    <li>Tighter 2-step variants exist: BrightFunded "Bright" at 4% / 8% and Hola Prime "Lite" at 3% / 8%.</li>
+    <li>No time limits and an 80% split are standard. Minimum days vary from none to 5.</li></ul></div>
+  <div class="box"><h3>2-Step Price Vs 1-Step</h3><ul>
+    <li>Crypto firms price 2-step <b>below</b> 1-step at the same size: HyroTrader 50K is about 26% less, CFT 50K about 21% less (Classic), Hola Prime 100K about 5% less.</li>
+    <li>The 2-step also has <b>looser</b> loss limits, so traders get both.</li>
+    <li>FTMO (CFD) is the exception: its 2-Step costs a little more than its 1-Step.</li></ul></div>
+  <div class="box"><h3>Where We'd Sit</h3><ul>
+    <li>Roomy 2-Step (5% / 10%) matches the market standard at $479 for 50K. That's above CFT ($389) and HyroTrader ($399), so it's at the high end of crypto 2-step prices.</li>
+    <li>Tight and Balanced 2-Step are cheaper niches. Few rivals offer a 3% / 5% two-step.</li>
+    <li>Our 2-step discount (about 10%) is smaller than HyroTrader's or CFT's. See the open question on price.</li></ul></div>
+</div>
+
+<h2 id="logic">Pricing And Margin Logic</h2>
+<div class="grid">
+  <div class="box"><h3>What The Trader Trades Off</h3><p>2-Step gives more room per phase (+1–2% max loss, +0–1% daily) and a lower price. In return the trader needs 13% of total profit across two phases instead of 9–10% in one, and the account is exposed to the loss limits for longer.</p></div>
+  <div class="box"><h3>What It Means For The Firm</h3><p>Revenue is the fee. The cost is payouts to funded traders. Two hurdles plus a higher total target should mean fewer buyers reach funded. Looser phase limits push the other way. The net effect for FundedSky is unknown until there is data, so the price cut is kept modest (about 10%) rather than matching rivals' 20–26%.</p></div>
+  <div class="box"><h3>Why Funded Uses 1-Step Limits</h3><p>Payout risk sits in the funded account. If every funded account of a plan has the same limits, payout exposure per funded account doesn't change with the route, and payouts, perk cards and the back office need only one rule set per plan. Bitfunded does the same (10% in the evaluation, 8% when funded).</p></div>
+</div>
+
+<h2 id="assumptions">Assumptions</h2>
+<ul>
+  <li>The 2-step prices assume a buyer of a FundedSky 2-step is no more likely to reach funded than a 1-step buyer of the same plan. This is <b>an assumption, not data</b>. Recommend watching the pass-to-funded rate per plan and route in the back office for the first 60–90 days and adjusting prices then.</li>
+  <li>The 10% discount is a starting point chosen for positioning, not computed from a loss model. The rounding keeps today's price endings.</li>
+  <li>Competitor figures come from third-party review and aggregator pages (dates shown). Some show promo prices, and the firms may have changed terms since.</li>
+  <li>Name checks were quick web searches for prop-firm plan or firm names. A proper trademark search is still needed before launch.</li>
+  <li>Tight 5K 2-Step at $22 falls below today's $25 floor. If $25 should stay the lowest price, set it to $25 (see questions).</li>
+</ul>
+
+<h2 id="questions">Open Questions For The Owner</h2>
+<ol class="q">
+  <li><b>Name set:</b> A (Dash / Cruise / Glide), B (Scalp / Trend / Range) or C (Lean / Balanced / Roomy)? Or mix and match?</li>
+  <li><b>2-Step price:</b> about 10% below 1-Step (proposed), the same price as 1-Step ("more room, same price"), or about 20% below to match CFT and HyroTrader?</li>
+  <li><b>Funded limits after 2-Step:</b> switch to the plan's 1-Step funded limits (proposed), or keep the looser 2-Step limits when funded?</li>
+  <li><b>Phase 2 target:</b> 5% everywhere (proposed), or 4% on Tight to make up for its 5% max loss?</li>
+  <li><b>Tight 5K 2-Step:</b> $22 (proposed) or keep $25 as the lowest price on the site?</li>
+  <li><b>Limits per trader:</b> does a phase 2 account count toward the $400K active-evaluation limit? Proposed: yes, as one evaluation, while it's live.</li>
+  <li><b>Competitions and prizes</b> stay on the Classic (Balanced) 1-Step, as already decided. Should prize accounts ever be 2-Step? Proposed: no.</li>
+  <li><b>Pack cards and coupons:</b> apply to both routes equally (proposed), with the caps you already approved?</li>
+</ol>
+
+<p class="foot">FundedSky internal review page · Proposal only, nothing is live · Sources linked in the Competitors section · Prepared Dec 21, 2026</p>
+</div>
+</body>
+</html>
