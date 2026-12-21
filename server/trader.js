@@ -187,6 +187,12 @@ async function boot(user, sessToken, host) {
     db.all('SELECT d.* FROM days_reset d JOIN accounts a ON a.id=d.account_id WHERE a.user_id=$1 ORDER BY day', [uid]),
     db.all("SELECT t.* FROM trades_reset t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND t.day > (now() - interval '730 days')::date ORDER BY ts", [uid])
   ]);
+  // Perps accounts: Journal trades are the closed round trips of their FundedSky Trade fills (UTC). Their days rows count fills, so trade counts come from the round trips instead.
+  const perpsAcc = new Set(); let perpsTr = [];
+  try {
+    (await db.all('SELECT fs_account FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [uid])).forEach((r) => perpsAcc.add(r.fs_account));
+    if (perpsAcc.size) perpsTr = require('./journal_perps').roundTrips(await db.all("SELECT f.*, t.fs_account AS fs FROM trade_fills f JOIN trade_accounts t ON t.id=f.acct_id WHERE t.user_id=$1 AND t.fs_account IS NOT NULL AND f.created_at > now() - interval '730 days' ORDER BY f.acct_id, f.id LIMIT 100000", [uid]));
+  } catch (e) { console.error('perps journal', e.message); }
   const AFFM = require('./affiliates'); const affMe = await AFFM.any(uid); const refN = await db.one("SELECT count(*)::int n, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.status='paid'))::int b FROM users u WHERE referred_by=$1 AND NOT ($2::boolean AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.meta ? 'selfRef'))", [uid, !!affMe]);
   const clicksMap = {}; (await db.all('SELECT v FROM kv WHERE upper(k) = ANY($1)', [[user.ref_code, affMe && affMe.code].filter(Boolean).map((c) => 'REFCLICKS.' + String(c).toUpperCase())])).forEach((r) => Object.entries(r.v || {}).forEach(([d, n]) => { clicksMap[d] = (clicksMap[d] || 0) + (+n || 0); }));
   const RSET = await core.referralSettings();
@@ -228,7 +234,8 @@ async function boot(user, sessToken, host) {
   // Days and trades from attempts before a reset count here too, so a reset never rewrites the Journal.
   // JD: the same per account ([iso, account, pnl, trades]) for the Journal's account filter.
   const byDay = {}; const jd = {}; const jAdd = (k, ac, pnl, n) => { byDay[k] = byDay[k] || { pnl: 0, n: 0 }; byDay[k].pnl += pnl; byDay[k].n += n; const key = k + '|' + ac; jd[key] = jd[key] || [k, ac, 0, 0]; jd[key][2] += pnl; jd[key][3] += n; };
-  days.concat(oldDays).forEach((d) => jAdd(d.day, d.account_id, Number(d.pnl), d.n_trades));
+  days.concat(oldDays).forEach((d) => jAdd(d.day, d.account_id, Number(d.pnl), perpsAcc.has(d.account_id) ? 0 : d.n_trades));
+  perpsTr.forEach((t) => jAdd(t.day, t.acct, 0, 1));
   accts.forEach((a) => { if (a.today_date === today && Number(a.today_pnl)) jAdd(today, a.id, Number(a.today_pnl), 0); });
   trades.filter((t) => t.day === today).forEach((t) => jAdd(today, t.account_id, 0, 1));
   const first = accts.length ? accts.reduce((m, a) => (a.created_at < m ? a.created_at : m), accts[0].created_at) : new Date();
@@ -247,6 +254,7 @@ async function boot(user, sessToken, host) {
   // old: the attempt a trade belongs to, for trades from before a reset (the account page shows the current attempt only)
   const TRADES = trades.map((t) => ({ day: t.day, t: tLabel(t.ts), ts: t.ts, ins: t.instrument, side: t.side, qty: t.qty, acct: t.account_id, pnl: Number(t.pnl), hold: t.hold_min + 'm', tag: t.tag }))
     .concat(oldTrades.map((t) => ({ day: t.day, t: tLabel(t.ts), ts: t.ts, ins: t.instrument, side: t.side, qty: t.qty, acct: t.account_id, pnl: Number(t.pnl), hold: t.hold_min + 'm', tag: t.tag, old: t.attempt })))
+    .concat(perpsTr.map((t) => ({ day: t.day, t: tLabel(t.ts) + ' UTC', ts: t.ts, ins: t.ins, side: t.side, qty: t.qty, acct: t.acct, pnl: t.pnl, hold: t.hold, tag: t.tag })))
     .sort((x, y) => new Date(x.ts) - new Date(y.ts));
 
   // A request can be cancelled by the trader while it waits for review with no approval given yet (core.cancelPayout checks again)

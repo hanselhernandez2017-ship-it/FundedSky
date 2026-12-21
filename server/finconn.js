@@ -21,7 +21,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const core = require('./core');
 const R = require('./rules');
-const { round2, tradeDate, ET, clean, bad } = require('./util');
+const { round2, tradeDate, clean, bad } = require('./util');
 
 const KV = 'intercom.fin';
 const PATH = '/api/intercom/fin/summary';
@@ -82,14 +82,24 @@ async function remove(actorId) {
 
 // ---------- formatting ----------
 const usd = (v) => { const n = round2(v); return { usd: n, text: (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }; };
-const etWhen = (d) => (d ? new Date(d).toLocaleString('en-US', { timeZone: ET, month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET' : null);
-const etDay = (d) => (d ? new Date(d).toLocaleDateString('en-US', { timeZone: ET, month: 'short', day: 'numeric', year: 'numeric' }) : null);
+// Times are UTC: the FundedSky Trade day runs 00:00 to 24:00 UTC
+const utcWhen = (d) => (d ? new Date(d).toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' UTC' : null);
+const utcDay = (d) => (d ? new Date(d).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }) : null);
 const iso = (d) => (d ? new Date(d).toISOString() : null);
-const when = (d) => (d ? { iso: iso(d), et: etWhen(d) } : null);
+const when = (d) => (d ? { iso: iso(d), utc: utcWhen(d) } : null);
 const pct = (have, need) => (need > 0 ? Math.max(0, Math.min(100, Math.round((have / need) * 100))) : null);
 
 // status: active | passed | in review | paused | paused today | breached | closed, with a plain reason
 function statusOf(a, x, accts) {
+  // FundedSky Trade accounts: the engine's own status. A daily or max loss touch is a breach (closed, no reset), never a pause for the day
+  if (x.perps) {
+    const P = x.perps; const reason = P.reason || '';
+    if (P.tstatus === 'breached') return { status: 'breached', reason: reason || x.breach || 'The max loss or the daily loss limit was reached. Open positions were closed and the account ended', at: when(a.breached_at) };
+    if (P.tstatus === 'passed') return { status: 'passed', reason: 'Evaluation passed: flat and at the profit target. Next steps are on the account page', at: when(a.passed_at) };
+    if (P.tstatus === 'closed') return { status: 'closed', reason: reason || 'Closed', at: when(a.closed_at) };
+    if (P.tstatus === 'paused') return { status: 'paused', reason: reason || 'Paused by our team: positions can be reduced or closed, new ones cannot be opened. Contact support for details', at: null };
+    return { status: 'active', reason: x.status, at: null };
+  }
   if (a.phase === 'breached') return { status: 'breached', reason: x.breach || 'A trading rule was broken', at: when(a.breached_at) };
   if (a.phase === 'closed') {
     const child = accts.find((y) => y.parent_id === a.id);
@@ -99,19 +109,45 @@ function statusOf(a, x, accts) {
   if (a.phase === 'review') return { status: 'in review', reason: 'Under review by our team after reaching the payout review point', at: null };
   if (a.sim && a.sim.pausedFor) return { status: 'paused', reason: 'Paused while a payment dispute on the order is reviewed', at: null };
   if (a.sim && a.sim.paused) return { status: 'paused', reason: 'Paused by our team. Contact support for details', at: null };
-  if (a.halted_today) return { status: 'paused today', reason: 'The daily loss limit was reached. Trading opens again at the next session (6:00 PM ET)', at: null };
+  if (a.halted_today) return { status: 'paused today', reason: 'The daily loss limit was reached. Trading opens again at the next session', at: null };
   return { status: 'active', reason: x.status, at: null };
 }
 const kindOf = (a) => (a.comp ? 'competition' : a.plan === 'instant' ? 'instant' : a.kind);
 
+// A FundedSky Trade (perps) account: the engine's equity and lines, in UTC. No contracts, resets or trading-day rules.
+function perpsAccount(a, x, accts) {
+  const P = x.perps; const st = statusOf(a, x, accts); const profit = x.bal - x.start; const eq = P.eq;
+  const out = {
+    code: a.id, tradeAccount: P.tid, plan: x.plan, size: x.sz, sizeText: '$' + x.size, kind: kindOf(a), status: st.status, statusReason: st.reason, statusSince: st.at,
+    dashboardLabel: x.status, platform: 'FundedSky Trade', created: { iso: iso(a.created_at), utc: utcDay(a.created_at) },
+    balance: usd(x.bal), equity: usd(eq), startBalance: usd(x.start), profit: usd(eq - x.start),
+    maxLoss: { type: 'Static, from the starting balance', amount: usd(P.maxLoss), line: P.lines.max != null ? usd(P.lines.max) : null, roomLeft: P.left.max != null ? usd(P.left.max) : null, explain: 'The account ends if equity (balance plus open profit and loss) touches this line. The line never moves' },
+    dailyLossLimit: P.dll > 0 ? { limit: usd(P.dll), dayStartEquity: usd(P.dayStart), line: P.lines.daily != null ? usd(P.lines.daily) : null, roomLeft: P.left.daily != null ? usd(P.left.daily) : null, usedToday: usd(Math.max(0, P.dayStart - eq)), whenHit: 'account ends (breach)', explain: 'Measured from the day start equity: the higher of balance and equity at 00:00 UTC. A new day starts every day at 00:00 UTC, weekends included' } : 'none',
+    todayPnl: usd(x.today),
+    leverageByMarket: { 'BTC and ETH': P.lev.btc_eth, 'Top-10 coins': P.lev.top10, 'Other crypto': P.lev.crypto, 'Stocks and indices': P.lev.equity, 'Metals and energy': P.lev.metals_energy, Forex: P.lev.fx ? P.lev.fx : 'not available' },
+    resets: 'No resets: a breached account cannot be reset. A new evaluation is a new purchase'
+  };
+  if (a.kind === 'evaluation') {
+    out.profitTarget = P.target > 0 ? { amount: usd(P.target), targetEquity: P.lines.target != null ? usd(P.lines.target) : null, progressPct: profit > 0 ? pct(eq - x.start, P.target) : 0, left: P.left.target != null ? usd(P.left.target) : null, explain: 'Passed when equity is at or above the target and no positions are open' } : 'none';
+    out.minimumTradingDays = 'none';
+  } else {
+    const q = P.quote;
+    out.payoutRules = P.payout ? { splitPct: P.payout.split, firstPayoutNeeds: `${P.payout.firstDays} profitable days of at least ${P.payout.profDayPct}% of the starting balance`, capPctOfStartingBalance: { payouts1to3: P.payout.capFirstPct, after: P.payout.capLaterPct }, bestDayMaxPctOfWindowProfit: P.payout.bestDayPct, newProfitableDayBetweenPayouts: P.payout.newDay, minimumShare: usd(P.payout.payoutMin), feeBack: P.payout.feeBack } : null;
+    if (q) out.payoutWindow = { profit: usd(q.profit), profitableDays: q.profitableDays, requiredDays: q.requiredDays, bestDayShareOfProfit: q.bestShare, bestDayLimit: q.bestLimit };
+    out.payoutsTaken = x.payouts; out.paidOutTotal = usd(x.paid);
+  }
+  return out;
+}
+
 function account(cat, a, x, accts) {
+  if (x.perps) return perpsAccount(a, x, accts);
   const r = R.rulesFor(cat, a);
   const profit = x.bal - x.start;
   const room = x.bal + (x.held || 0) - x.floor;
   const st = statusOf(a, x, accts);
   const out = {
     code: a.id, plan: x.plan, size: x.sz, sizeText: '$' + x.size, kind: kindOf(a), status: st.status, statusReason: st.reason, statusSince: st.at,
-    dashboardLabel: x.status, platform: a.platform, created: { iso: iso(a.created_at), et: etDay(a.created_at) },
+    dashboardLabel: x.status, platform: a.platform, created: { iso: iso(a.created_at), utc: utcDay(a.created_at) },
     balance: usd(x.bal), startBalance: usd(x.start), profit: usd(profit),
     maxLoss: { type: x.ddLabel, amount: usd(x.ddAmt), floor: usd(x.floor), roomLeft: usd(room), explain: 'The account fails if the balance reaches the floor' + (x.held ? '. Money held for a payout in review still counts as in the account' : '') },
     dailyLossLimit: x.dllOff ? 'none' : { limit: usd(x.dll), usedToday: usd(x.dllUsed), leftToday: usd(Math.max(0, x.dll - x.dllUsed)), whenHit: x.dllMode === 'breach' ? 'account fails' : 'trading pauses until the next session' },
@@ -141,6 +177,7 @@ function account(cat, a, x, accts) {
 
 // Per funded account: can a payout be asked for now, and if not, why (the dashboard's own checks plus the request-time ones)
 function payoutState(cat, a, x, who) {
+  if (x.perps && x.perps.quote) return perpsPayoutState(a, x, who);
   const r = R.rulesFor(cat, a); const q = x.quote || { ok: false, reasons: [], checks: [], max: 0 };
   const reasons = q.reasons.slice();
   // checked when the request is made (core.requestPayout and the /payouts route), in the same order
@@ -159,6 +196,24 @@ function payoutState(cat, a, x, who) {
     payoutCap: { thisPayout: usd(r.cap || 0), payouts1to3: usd(r.capFirst || r.cap || 0), after: usd(r.capLater || r.cap || 0) },
     // Keep 100%: how many of its 100% payouts are left (paid payouts only)
     ...((k) => (k ? { keep100: { payoutsLeft: k.left, of: k.of, splitAfter: k.then, text: R.keep100Text(k) } } : {}))(R.keep100Of(a, r)),
+    pending: x.pendAll && x.pendAll.length ? x.pendAll.map((p) => ({ code: p.code, amount: usd(p.amt), status: payStatus(p.st) })) : []
+  };
+}
+// A FundedSky Trade payout: the bridge's quote (cap, share, Fee Back) and the account-level checks
+function perpsPayoutState(a, x, who) {
+  const P = x.perps; const q = P.quote; const reasons = q.blocked.map((b) => b.msg);
+  if (who.paused) reasons.push('Payout requests are paused for a short time. Try again later');
+  if (!who.verified) reasons.push('Email not verified yet (use the link in the verification email, or send a new one from Dashboard > Settings)');
+  if (who.kyc !== 'verified') reasons.push(who.kyc === 'submitted' ? 'Identity check is in review; payouts open once it is approved' : 'Identity verification needed before the first payout (Dashboard > Settings > Identity)');
+  if (who.taxNeeded) reasons.push('Tax form (W-9 or W-8BEN) not on file yet (Dashboard > Settings > Tax Form)');
+  if (!who.hasMethod) reasons.push('No payout method added yet (Dashboard > Payouts)');
+  const ok = reasons.length === 0;
+  return {
+    account: a.id, tradeAccount: P.tid, canRequestNow: ok, reasons,
+    availableNow: usd(ok ? q.requestable : 0), maxIfEligible: usd(q.requestable), yourShareIfEligible: usd(q.trader), feeBackRefund: q.feeRefund ? usd(q.feeRefund) : 'none', totalToYouIfEligible: usd(q.total),
+    minimum: usd(P.payout ? P.payout.payoutMin : 0), splitPct: P.payout ? P.payout.split : null, nextPayoutNumber: q.seq,
+    cap: usd(q.cap), capText: P.payout ? `${P.payout.capFirstPct}% of the starting balance on payouts 1 to ${P.payout.capFirstN}, then ${P.payout.capLaterPct}%` : null,
+    window: { profit: usd(q.profit), profitableDays: q.profitableDays, requiredDays: q.requiredDays, bestDayShareOfProfit: q.bestShare, bestDayLimit: q.bestLimit, newProfitableDayNeeded: q.newDayRequired },
     pending: x.pendAll && x.pendAll.length ? x.pendAll.map((p) => ({ code: p.code, amount: usd(p.amt), status: payStatus(p.st) })) : []
   };
 }
@@ -188,12 +243,18 @@ async function summary(u) {
   const open = accts.filter((a) => !['breached', 'closed'].includes(a.phase));
   const ended = accts.filter((a) => ['breached', 'closed'].includes(a.phase)).sort((a, b) => new Date(b.breached_at || b.closed_at || b.created_at) - new Date(a.breached_at || a.closed_at || a.created_at));
   const shown = open.concat(ended.slice(0, 10)); await require('./trade/bridge').preload(shown);
-  const views = shown.map((a) => [a, trader.acctView(cat, a, { pays, ordById, cbOrders, accts, compsAll, today, dd: [], trs: [] })]);
+  // FundedSky Trade accounts: the engine's account and positions, so equity, day start and lines match the dashboard (trader.acctView perps overlay)
+  const tas = {}; const tpos = {};
+  try {
+    (await db.all('SELECT * FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [uid])).forEach((t) => { tas[t.fs_account] = t; });
+    (await db.all('SELECT p.* FROM trade_positions p JOIN trade_accounts t ON t.id=p.acct_id WHERE t.user_id=$1', [uid])).forEach((p) => { (tpos[p.acct_id] = tpos[p.acct_id] || []).push(p); });
+  } catch (e) { console.error('finconn trade accounts', e.message); }
+  const views = shown.map((a) => [a, trader.acctView(cat, a, { tas, tpos, pays, ordById, cbOrders, accts, compsAll, today, dd: [], trs: [] })]);
   const k = (u.kyc || {});
   const kyc = KYC[u.kyc_status] || KYC.none;
   return {
-    generatedAt: { iso: new Date().toISOString(), et: etWhen(new Date()) },
-    notes: 'All FundedSky accounts are simulated trading accounts; balances and payouts are not live market funds. These are this trader\'s own account facts, read live from FundedSky. For what a rule means or how it works, use the Help Center articles. Amounts are USD. Times are US Eastern (ET); the trading day resets at 6:00 PM ET.',
+    generatedAt: { iso: new Date().toISOString(), utc: utcWhen(new Date()) },
+    notes: 'All FundedSky accounts are simulated trading accounts; balances and payouts are not live market funds. These are this trader\'s own account facts, read live from FundedSky. For what a rule means or how it works, use the Help Center articles. Amounts are USD. Times are UTC. Accounts trade on FundedSky Trade, open 24 hours a day, 7 days a week; the trading day runs 00:00 to 24:00 UTC and the daily loss limit is measured from the day start equity at 00:00 UTC. Evaluations and funded accounts cannot be reset.',
     accountCounts: { open: open.length, breachedOrClosed: ended.length, breachedOrClosedShown: Math.min(10, ended.length) },
     accounts: views.map(([a, x]) => account(cat, a, x, accts)),
     payouts: {
