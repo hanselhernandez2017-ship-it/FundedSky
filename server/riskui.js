@@ -1,4 +1,5 @@
 // Risk board numbers that come from the database, not from the capped lists in /boot:
+//   GET  /risk/detectors    every detection rule [{ id, label, desc, on, retired, th, sev, act }]; futures-only rules are listed as retired
 //   GET  /risk/stats        counts by platform, phase and kind, funded exposure, top traders, breach breakdowns, 30-day money
 //   POST /risk/simulate     replay the last 90 days of real trades under proposed evaluation rules
 //   POST /risk/detect-test  run one detection rule over the last 30 days without saving anything
@@ -128,13 +129,15 @@ async function simulate(body) {
 async function detectTest(body) {
   const id = clean(body.id, 30); const { DEF } = require('./riskscan');
   if (!DEF[id]) bad('Unknown detection rule.', 404);
+  if (require('./riskscan').RETIRED.includes(id)) bad('This rule is retired: it was for futures and no longer runs.', 400);
   const th = Array.isArray(body.th) ? body.th.slice(0, 4).map(Number) : null;
   const out = await require('./riskscan').scan({ dryRun: true, days: 30, only: id, th });
-  const windowed = ['hedge', 'copy', 'group', 'hft', 'news', 'contracts', 'martingale', 'allin', 'weekend', 'payoutpat'].includes(id);
+  const windowed = ['hedge', 'copy', 'group', 'hft', 'martingale', 'allin', 'payoutpat', 'lev', 'oi', 'funding', 'latency'].includes(id);
   return { id, days: out.days, alerts: out.alerts, windowed, note: windowed ? 'Limits written as "in 7 days" are applied across the whole 30 days here, so the count can be higher than the live scan shows.' : 'This rule looks at what is stored right now (logins, wallets, identities, orders), not at a 30-day window.' };
 }
 
 module.exports = function mount(r, h, { need, acctRows }) {
+  r.get('/risk/detectors', h(async (req) => { need(req.user, 'risk', 'finance', 'support'); return require('./riskscan').detectorList(); }));
   r.get('/risk/stats', h(async (req) => { need(req.user, 'risk', 'finance'); return stats(acctRows); }));
   r.get('/risk/simulate', h(async (req) => { need(req.user, 'risk', 'finance', 'support'); return simulate({ size: req.query.size }); }));
   r.post('/risk/simulate', h(async (req) => { need(req.user, 'risk', 'finance', 'support'); return simulate(req.body || {}); }));

@@ -111,6 +111,10 @@ function startRisk(root) {
     { id: 'chargeback', n: 'Chargeback Risk', d: 'Several checkouts started and not paid, which often ends in a chargeback.', th: [['Unpaid Checkouts', 3]], sev: 'medium', act: 'alert', on: true },
     { id: 'payoutpat', n: 'Payout Right After Passing', d: 'A funded account requests a payout soon after funding with one large winning trade.', th: [['Share From One Trade (%)', 70]], sev: 'medium', act: 'alert', on: false },
     // orders a person must look at: paid while the order changed (held, not fulfilled), or refunded after its free packs were used
+    { id: 'lev', n: 'Leverage Near the Cap', d: 'Open positions using leverage at or near the cap for their market class (the caps are set in the rules).', th: [['Share of Cap (%)', 90], ['Positions', 1]], sev: 'medium', act: 'alert', on: true },
+    { id: 'oi', n: 'Position Large Against Open Interest', d: "A position that is large against the market's open interest cap (a percent of open interest, set in the rules).", th: [['Share of the Cap (%)', 80]], sev: 'medium', act: 'alert', on: true },
+    { id: 'funding', n: 'Funding Farming', d: 'Positions opened just before an hourly funding payment and closed just after it, again and again.', th: [['Minutes Before Funding', 5], ['Minutes After Funding', 5], ['Times in 7 Days', 3]], sev: 'medium', act: 'alert', on: true },
+    { id: 'latency', n: 'Fills Ahead of Price Moves', d: 'Quick trades that keep winning, which can mean fills right before a price move or stale-price arbitrage.', th: [['Held Up To (Seconds)', 30], ['Share Won (%)', 75], ['Round Trips', 20]], sev: 'high', act: 'alert', on: true },
     { id: 'review', n: 'Order Needs Review', d: 'A payment that did not match its order, or a refund or chargeback after cards from the order\'s free packs were used.', th: [['Always On', 0]], sev: 'high', act: 'alert', on: true }
   ];
   const RA = F.st('risk.alerts', []);
@@ -119,7 +123,12 @@ function startRisk(root) {
   const SEV = { high: ['High', 'err'], medium: ['Medium', 'draft'], low: ['Low', 'plain'] };
   const ALERTS = RA.filter((x) => !x.gone || ['new', 'investigating', 'second'].includes(x.st)).map((x) => Object.assign({}, x, { when: F.when(x.first), ag: x.ag || null, ev: x.ev || { h: [], rows: [] }, rec: x.rec || '' }));
   ALERTS.filter((x) => ['new', 'investigating'].includes(x.st)).forEach((x) => x.accts.forEach((a) => { ALERTS_BY_ACCT[a] = (ALERTS_BY_ACCT[a] || 0) + 1; }));
+  // Futures-only rules no longer run (their old alerts stay readable); they stay off here
+  DETECTORS.forEach((d) => { if (['contracts', 'weekend', 'news'].includes(d.id)) { d.on = false; d.retired = true; d.d = 'Retired. ' + d.d; } });
   const ATYPE = Object.fromEntries(DETECTORS.map((d) => [d.id, d.n]));
+  // An alert type this page does not know (a newer rule) shows a Title Case label made from its id instead of failing
+  const typeLabel = (t) => ATYPE[t] || (ATYPE[t] = String(t || 'Other').replace(/[_:.-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()));
+  ALERTS.forEach((x) => { typeLabel(x.type); if (!SEV[x.sev]) x.sev = 'medium'; if (!Array.isArray(x.accts)) x.accts = []; if (!x.ev || !Array.isArray(x.ev.h) || !Array.isArray(x.ev.rows)) x.ev = { h: [], rows: [] }; });
   const CHECKS = [['days', 'Winning Days This Cycle Met'], ['consistency', 'Best Day Within the Consistency Rule'], ['dispute', 'No Payment Dispute or Pause'], ['rules', 'No Rule Broken on This Account'], ['kyc', 'Identity Verified'], ['agreement', 'Funded Agreement Signed'], ['tax', 'Tax Form on File'], ['alerts', 'No Open Risk Alerts'], ['device', 'Same Device and Country as Purchase'], ['copy', 'No Copy-Trading Match'], ['wallet', 'Payout Method Belongs to the Trader']];
   const PHOLD = F.st('risk.payhold', {}); const PAPPR = Object.fromEntries(Object.entries(BO.payFirst || {}).map(([k, v]) => [k, [v.name]])); const PAPPRID = BO.payFirst || {};
   const PAYOUTS = BO.payouts.filter((p) => ['requested', 'approved', 'denied', 'paid', 'failed', 'cancelled'].includes(p.status) && (['requested', 'failed'].includes(p.status) || F.within(p.approved || p.denied || p.cancelled || p.paid, 14))).map((p) => { const a = BO.accounts.find((x) => x.id === p.account) || {}; const u = F.userOr(p.user); const fail = [], warn = [], skip = [];
@@ -698,7 +707,7 @@ function startRisk(root) {
       <p class="lead">${esc(x.sum)}</p>${x.auto ? `<p class="hint">Risk Scan, when this alert was raised: ${[(x.auto.held || []).length ? `held ${x.auto.held.join(', ')}` : '', (x.auto.paused || []).length ? `paused new trades on ${x.auto.paused.join(', ')}` : '', x.auto.act !== 'pause' ? 'holds new payout requests from these traders' : ''].filter(Boolean).join('; ') || 'nothing to hold or pause'}. Dismissing or deciding the alert undoes it, except anything staff held or paused themselves.</p>` : ''}${x.closed ? `<p class="hint">${esc(x.closed.note)} (${esc(x.closed.by)}, ${esc(F.when(x.closed.at))}).</p>` : ''}
       <div class="sec"><h4>Evidence</h4><div class="tsc"><table class="t"><thead><tr>${x.ev.h.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${x.ev.rows.map((r) => `<tr>${r.map((c, i) => `<td class="${i === 0 ? 'mono nw' : 'nw'}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
       <div class="sec"><h4>Accounts</h4>${x.accts.map((id) => { const a = acct(id); return `<button class="ali" ${a ? `data-act="acct" data-id="${id}"` : ''}><span class="mono">${id}</span><div class="hint">${a ? esc(a.trader) + ' · ' + money(a.bal) + ' · ' + a.st : 'Not in this sample'}</div><span class="chev">${a ? '›' : ''}</span></button>`; }).join('')}</div>
-      <div class="sec rec"><h4>Suggested</h4><p>${esc(x.rec)}</p><div class="hint">Rule: ${esc(d.d)} Set to ${ACTS[d.act]}.</div></div>
+      <div class="sec rec"><h4>Suggested</h4><p>${esc(x.rec)}</p>${d ? `<div class="hint">Rule: ${esc(d.d)} Set to ${ACTS[d.act]}.</div>` : ''}</div>
       ${x.st === 'second' ? `<div class="sec"><h4>Proposed by ${esc(x.first)}</h4><p class="hint" style="margin:0">${esc(x.proposal)}</p></div>` : ''}
       <div class="fl"><label>Note</label><textarea id="anotex" placeholder="Why you decided this. Kept in the audit log."></textarea></div>`,
       foot: x.st === 'second' ? `<button class="pill" data-act="alertDo" data-k="back" data-id="${x.id}">Send Back</button><button class="pill pri" data-act="alertDo" data-k="confirm2" data-id="${x.id}">Confirm as ${RV2}</button>`

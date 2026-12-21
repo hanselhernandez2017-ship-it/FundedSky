@@ -15,8 +15,15 @@ const DEF = {
   news: { on: true, th: [2], sev: 'medium', act: 'alert' }, contracts: { on: true, th: [0], sev: 'high', act: 'alert' }, martingale: { on: true, th: [3], sev: 'medium', act: 'alert' },
   allin: { on: true, th: [80], sev: 'low', act: 'alert' }, consistency: { on: true, th: [40], sev: 'low', act: 'alert' }, vpn: { on: true, th: [1], sev: 'medium', act: 'alert' },
   multi: { on: true, th: [5, 3], sev: 'high', act: 'alert' }, weekend: { on: true, th: [0], sev: 'medium', act: 'alert' }, chargeback: { on: true, th: [3], sev: 'medium', act: 'alert' }, payoutpat: { on: false, th: [70], sev: 'medium', act: 'alert' },
-  review: { on: true, th: [0], sev: 'high', act: 'alert' }
+  review: { on: true, th: [0], sev: 'high', act: 'alert' },
+  // FundedSky Trade (perpetuals) detectors
+  lev: { on: true, th: [90, 1], sev: 'medium', act: 'alert' }, oi: { on: true, th: [80], sev: 'medium', act: 'alert' },
+  funding: { on: true, th: [5, 5, 3], sev: 'medium', act: 'alert' }, latency: { on: true, th: [30, 75, 20], sev: 'high', act: 'alert' }
 };
+// Futures-only detectors (contract limits, the CME daily close and weekend, news windows) no longer run. Their old alerts stay in the
+// store and stay readable; the entries stay in DEF so old alert types, names and audit lines still resolve.
+const RETIRED = ['contracts', 'weekend', 'news'];
+RETIRED.forEach((k) => { DEF[k].on = false; });
 // Every rule is Alert Only until staff choose otherwise (the owner has not decided which rules act on their own). OLD_ACT: the
 // defaults before that, used once by actReset to tell a default the board saved from a choice staff made.
 const OLD_ACT = { hedge: 'hold', copy: 'hold', payment: 'hold', contracts: 'close', consistency: 'hold', multi: 'hold', weekend: 'close', payoutpat: 'hold' };
@@ -97,6 +104,91 @@ async function actReset() {
   return { reset, kept };
 }
 
+// ---- FundedSky Trade (perps) detectors ----
+const PERPS = () => require('./rules');
+const H1 = 3600e3;
+// Round trips from fills (oldest first): flat to flat on one market of one trade account. { acct, market, open, close, sec, realized, fills }
+function roundTrips(fills) {
+  const by = {}; (fills || []).forEach((f) => { (by[f.acct_id + '|' + f.market] = by[f.acct_id + '|' + f.market] || []).push(f); });
+  const out = [];
+  Object.values(by).forEach((list) => {
+    list.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+    let net = 0, open = null, real = 0, n = 0;
+    list.forEach((f) => {
+      const sz = Number(f.sz) || 0, d = f.side === 'buy' ? sz : -sz, ts = +new Date(f.created_at);
+      if (Math.abs(net) < 1e-9) { open = ts; real = 0; n = 0; }
+      net += d; real += Number(f.realized) || 0; n++;
+      if (Math.abs(net) < 1e-9 && open != null) { out.push({ acct: f.acct_id, market: f.market, open, close: ts, sec: (ts - open) / 1000, realized: real, fills: n }); open = null; }
+    });
+  });
+  return out;
+}
+// th: { lev: [% of cap, positions], oi: [% of cap], funding: [min before, min after, hits], latency: [max seconds held, % won, round trips] }
+// positions: [{ acct_id, market, sz, lev, rules }]; oiOf(market) -> { oi (coins), mark } or null; funding: [{ acct_id, market, hour, amount }]
+function perpsDetect(o) {
+  const th = o.th || {}; const on = o.on || {}; const out = []; const R = PERPS(); const nowIso = o.now || new Date().toISOString();
+  const T = (k) => (Array.isArray(th[k]) ? th[k].map(Number) : DEF[k].th);
+  if (on.lev !== false) { const [pc, minN] = T('lev'); const by = {};
+    (o.positions || []).forEach((p) => { const cap = R.levCap(p.rules || {}, p.market); if (!(cap > 0) || !(Number(p.lev) >= cap * pc / 100)) return; (by[p.acct_id] = by[p.acct_id] || []).push([p, cap]); });
+    Object.entries(by).filter(([, v]) => v.length >= minN).forEach(([acct, v]) => out.push({ type: 'lev', acct, when: nowIso,
+      sum: `${v.length} open position${v.length === 1 ? '' : 's'} at ${pc}% or more of the leverage cap.`,
+      ev: { h: ['Market', 'Leverage', 'Cap', 'Size'], rows: v.slice(0, 8).map(([p, cap]) => [p.market, p.lev + 'x', cap + 'x', String(Number(p.sz))]) },
+      rec: 'Check whether the trader sizes every position to the limit. Near-cap leverage on several markets raises the chance of a breach.' })); }
+  if (on.oi !== false && o.oiOf) { const [pc] = T('oi'); const by = {};
+    (o.positions || []).forEach((p) => { let q = null; try { q = o.oiOf(p.market); } catch (e) { q = null; } if (!q || !(Number(q.oi) > 0)) return; const cap = Number((p.rules || {}).oiPct) > 0 ? Number(p.rules.oiPct) : 1; const share = Math.abs(Number(p.sz)) / Number(q.oi) * 100;
+      if (share >= cap * pc / 100) (by[p.acct_id] = by[p.acct_id] || []).push([p, share, cap, q]); });
+    Object.entries(by).forEach(([acct, v]) => out.push({ type: 'oi', acct, when: nowIso,
+      sum: `${v.length} position${v.length === 1 ? '' : 's'} at ${pc}% or more of the open interest cap.`,
+      ev: { h: ['Market', 'Size', 'Share of Open Interest', 'Cap'], rows: v.slice(0, 8).map(([p, sh, cap]) => [p.market, String(Math.abs(Number(p.sz))), sh.toFixed(3) + '%', cap + '%']) },
+      rec: 'A position this large would move a real market. Check that the account is not relying on size the simulator could not fill.' })); }
+  const trips = roundTrips(o.fills);
+  if (on.funding !== false) { const [bef, aft, minN] = T('funding'); const by = {}; const fund = {};
+    (o.funding || []).forEach((f) => { fund[f.acct_id + '|' + f.market + '|' + +new Date(f.hour)] = Number(f.amount); });
+    trips.forEach((t) => { const h = Math.ceil(t.open / H1) * H1; if (h <= t.open) return;
+      if (h - t.open > bef * 60000 || t.close < h || t.close - h > aft * 60000) return;
+      const amt = fund[t.acct + '|' + t.market + '|' + h]; if (amt !== undefined && !(amt > 0)) return;
+      (by[t.acct] = by[t.acct] || []).push([t, h, amt]); });
+    Object.entries(by).filter(([, v]) => v.length >= minN).forEach(([acct, v]) => out.push({ type: 'funding', acct, when: nowIso,
+      sum: `${v.length} positions opened within ${bef} minutes before funding and closed within ${aft} minutes after it.`,
+      ev: { h: ['Market', 'Opened', 'Funding Hour', 'Closed'], rows: v.slice(0, 8).map(([t, h]) => [t.market, new Date(t.open).toISOString().slice(0, 16).replace('T', ' ') + ' UTC', new Date(h).toISOString().slice(11, 16) + ' UTC', new Date(t.close).toISOString().slice(11, 16) + ' UTC']) },
+      rec: 'Check whether the trader is collecting funding payments rather than trading a view.' })); }
+  if (on.latency !== false) { const [maxSec, pcWin, minN] = T('latency'); const by = {};
+    trips.forEach((t) => { (by[t.acct] = by[t.acct] || []).push(t); });
+    Object.entries(by).forEach(([acct, ts]) => { const quick = ts.filter((t) => t.sec <= maxSec); if (quick.length < minN) return; const won = quick.filter((t) => t.realized > 0); const sh = won.length / quick.length * 100; if (sh < pcWin) return;
+      out.push({ type: 'latency', acct, when: nowIso, sum: `${Math.round(sh)}% of ${quick.length} round trips closed within ${maxSec} seconds were winners.`,
+        ev: { h: ['Round Trips', 'Held Up To', 'Winners', 'Realized'], rows: [[String(quick.length), maxSec + ' sec', Math.round(sh) + '%', money(quick.reduce((s2, t) => s2 + t.realized, 0))]] },
+        rec: 'Check whether fills land just before price moves, which can mean the trader is using stale prices or a faster feed.' }); }); }
+  return out;
+}
+// What the perps detectors read: prop accounts only (practice accounts have no FundedSky account to alert on)
+async function perpsData(since) {
+  const none = { fills: [], positions: [], funding: [], fsOf: {}, oiOf: null };
+  try {
+    const [fills, positions, funding, tas] = await Promise.all([
+      db.all("SELECT f.acct_id, f.market, f.side, f.sz::float sz, f.px::float px, f.realized::float realized, f.created_at FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND f.created_at > $1 ORDER BY f.id", [since]),
+      db.all("SELECT p.acct_id, p.market, p.sz::float sz, p.lev, ta.rules FROM trade_positions p JOIN trade_accounts ta ON ta.id=p.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND ta.status = 'active'"),
+      db.all("SELECT fu.acct_id, fu.market, fu.hour, fu.amount::float amount FROM trade_funding fu JOIN trade_accounts ta ON ta.id=fu.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND fu.hour > $1", [since]),
+      db.all("SELECT id, fs_account FROM trade_accounts WHERE kind <> 'practice' AND fs_account IS NOT NULL")]);
+    let oiOf = null; try { const feed = require('./trade/feed'); if (feed.enabled()) { const F = feed.get(); oiOf = (m) => { try { const q = F.quote(m); return q && q.oi > 0 ? { oi: q.oi, mark: q.mark } : null; } catch (e) { return null; } }; } } catch (e) { oiOf = null; }
+    return { fills, positions, funding, fsOf: Object.fromEntries(tas.map((t) => [t.id, t.fs_account])), oiOf };
+  } catch (e) { return none; }
+}
+// The detector list for the Risk and Settings boards: [{ id, label, desc, on }] (+ retired, th, sev, act). Stored settings
+// (kv store.risk.detectors) decide on, th, sev and act; retired detectors are always off. Unknown ids are simply not listed.
+const DESC = {
+  lev: 'Open positions using leverage at or near the cap for their market class (set in the rules).',
+  oi: "A position that is large against the market's open interest cap (a percent of open interest, set in the rules).",
+  funding: 'Positions opened just before an hourly funding payment and closed just after it, again and again.',
+  latency: 'Quick trades that keep winning, which can mean fills right before a price move or stale-price arbitrage.',
+  contracts: 'Retired. Futures only: more contracts than the account allowed.', weekend: 'Retired. Futures only: held past the daily close or over the weekend.', news: 'Retired. Futures only: orders inside a news window.'
+};
+const ORDER = ['lev', 'oi', 'funding', 'latency', 'hedge', 'copy', 'group', 'share', 'payment', 'hft', 'martingale', 'allin', 'consistency', 'vpn', 'multi', 'chargeback', 'payoutpat', 'review', 'contracts', 'weekend', 'news'];
+async function detectorList() {
+  const st = (await kv('store.risk.detectors')) || {};
+  return ORDER.filter((id) => DEF[id]).map((id) => { const c = Object.assign({}, DEF[id], st[id] || {}); const ret = RETIRED.includes(id);
+    return { id, label: NAME[id] || id, desc: DESC[id] || '', on: ret ? false : c.on !== false, retired: ret, th: c.th, sev: c.sev, act: c.act }; });
+}
+
 // opts.dryRun: run the detectors over the last opts.days days (default 7) and return what they would raise, without storing,
 // acting on or announcing anything (no actReset, no holds or pauses, no Slack, no daily summary).
 // opts.only + opts.th: try one detector with other thresholds. opts.key: also say whether that alert key would be raised (hit).
@@ -125,7 +217,7 @@ async function scan(opts) {
   const rules = (a) => { try { return require('./rules').rulesFor(cat, a); } catch (e) { return {}; } };
   const out = [];
   // A rule set to close never closes on its own: the alert is High and recommends closing for staff to decide
-  const add = (key, type, accIds, uids, sum, ev, rec, when) => { if (!cfg[type] || cfg[type].on === false) return; const cl = cfg[type].act === 'close'; out.push({ key, type, sev: cl ? 'high' : cfg[type].sev, accts: [...new Set(accIds)], uids: [...new Set(uids)], traders: [...new Set(uids)].map((i) => (U[i] ? short(U[i]) : '?')), sum, ev, rec: cl ? 'Recommended: Close the Account. Needs staff confirmation. ' + rec : rec, when: when || new Date().toISOString() }); };
+  const add = (key, type, accIds, uids, sum, ev, rec, when) => { if (!cfg[type] || cfg[type].on === false || RETIRED.includes(type)) return; const cl = cfg[type].act === 'close'; out.push({ key, type, sev: cl ? 'high' : cfg[type].sev, accts: [...new Set(accIds)], uids: [...new Set(uids)], traders: [...new Set(uids)].map((i) => (U[i] ? short(U[i]) : '?')), sum, ev, rec: cl ? 'Recommended: Close the Account. Needs staff confirmation. ' + rec : rec, when: when || new Date().toISOString() }); };
 
   // copy trading: different traders, same instrument and side within N seconds
   { const N = cfg.copy.th[0] * 1000, min = cfg.copy.th[1]; const pair = {};
@@ -194,6 +286,11 @@ async function scan(opts) {
     rows.forEach((o) => { if (o.pr) add('review:pay:' + o.code, 'review', [], [o.user_id], `Order ${o.code} was paid but held: ${o.pr.why}`, { h: ['Order', 'Processor', 'Charged'], rows: [[o.code, String(o.pr.provider || ''), o.pr.charged ? `${(Number(o.pr.charged.amount) / 100).toFixed(2)} ${String(o.pr.charged.currency || '').toUpperCase()}` : 'Unknown']] }, `Approve it as it is (POST /api/admin/orders/${o.code}/review {"action":"approve"}) or refund it ({"action":"refund"}).`, o.pr.at);
       if (o.rf && (o.rf.items || []).length) add('review:refund:' + o.code, 'review', o.rf.accounts || [], [o.user_id], `Order ${o.code} was ${o.rf.chargeback ? 'charged back' : 'refunded'} after cards from its free packs were used. ${o.rf.items.length} ${o.rf.items.length === 1 ? 'thing' : 'things'} could not be taken back automatically.`, { h: ['Card', 'Used On', 'What Happened'], rows: o.rf.items.slice(0, 12).map((x) => [String(x.card || ''), String(x.on || ''), String(x.what || '')]) }, 'Check what the trader kept and close or adjust it by hand if needed.', o.at); }); }
 
+  // FundedSky Trade (perps): leverage near the class cap, position size against open interest, positions opened just before funding,
+  // and fills that keep landing right before a move. Pure detectors (perpsDetect) over what the trade tables hold.
+  { const pd = await perpsData(since);
+    const hits = perpsDetect({ fills: pd.fills, positions: pd.positions, funding: pd.funding, th: { lev: cfg.lev.th, oi: cfg.oi.th, funding: cfg.funding.th, latency: cfg.latency.th }, oiOf: pd.oiOf, on: { lev: cfg.lev.on !== false, oi: cfg.oi.on !== false, funding: cfg.funding.on !== false, latency: cfg.latency.on !== false } });
+    hits.forEach((x) => { const acc = pd.fsOf[x.acct]; const a = acc && A[acc]; if (!a) return; add(x.type + ':' + acc, x.type, [acc], [a.user_id], x.sum, x.ev, x.rec, x.when); }); }
   if (opts.dryRun) { const mine = opts.only ? out.filter((x) => x.type === opts.only) : out; return { dryRun: true, days: Math.round((Date.now() - since) / 864e5), alerts: mine.length, keys: mine.slice(0, 20).map((x) => x.key), ...(opts.key ? { hit: mine.some((x) => x.key === String(opts.key)) } : {}) }; }
   // Only one scan merges, acts and stores at a time (the automation and Scan Now can overlap). The second waits here for the first
   // to finish, then reads the alerts the first stored, so an alert the first raised is not new again and is never acted on twice.
@@ -241,7 +338,7 @@ async function holdIfFree(code, entry) {
   return !!(await db.one('UPDATE kv SET v = v || jsonb_build_object($2::text, $3::jsonb), updated_at=now() WHERE k=$1 AND NOT (v ? $2) RETURNING 1', [HOLDK, code, JSON.stringify(entry)]));
 }
 const autoEntry = (rec) => ({ by: ACTOR, note: `Held by the risk scan for ${rec.ids[rec.ids.length - 1]}`, at: new Date().toISOString(), auto: rec.key, alert: rec.ids[rec.ids.length - 1] });
-const NAME = { hedge: 'Hedging Across Accounts', copy: 'Copy Trading Between Traders', group: 'Group Trading', share: 'Shared Device or IP', payment: 'Shared Card or Payout Wallet', hft: 'Very Short Holds', news: 'News Window Trade', contracts: 'Over Max Contracts', martingale: 'Doubling After Losses', allin: 'Max Size on Every Trade', consistency: 'One Day Carries the Profit', vpn: 'Country Mismatch', multi: 'Over the Account Limit', weekend: 'Held Past the Close or Over the Weekend', chargeback: 'Chargeback Risk', payoutpat: 'Payout Right After Passing', review: 'Order Needs Review' };
+const NAME = { hedge: 'Hedging Across Accounts', copy: 'Copy Trading Between Traders', group: 'Group Trading', share: 'Shared Device or IP', payment: 'Shared Card or Payout Wallet', hft: 'Very Short Holds', news: 'News Window Trade', contracts: 'Over Max Contracts', martingale: 'Doubling After Losses', allin: 'Max Size on Every Trade', consistency: 'One Day Carries the Profit', vpn: 'Country Mismatch', multi: 'Over the Account Limit', weekend: 'Held Past the Close or Over the Weekend', chargeback: 'Chargeback Risk', payoutpat: 'Payout Right After Passing', review: 'Order Needs Review', lev: 'Leverage Near the Cap', oi: 'Position Large Against Open Interest', funding: 'Funding Farming', latency: 'Fills Ahead of Price Moves' };
 const PAY_BELL = ['A payout on your account is being reviewed', 'Our team is taking a closer look before it is approved. You do not need to do anything. Support will contact you if we need more.'];
 const PAUSE_BELL = (ids) => ['New trades are paused while we review your account', `You cannot open new trades on ${ids.join(', ')} for now. Support will contact you if we need anything.`];
 
@@ -381,4 +478,4 @@ let first = null;
 let running = null;
 function start() { if (timer) return; const run = () => { if (running) return running; running = scan().catch((e) => console.error('risk scan', e.message)).then(() => dailySummary().catch((e) => console.error('risk summary', e.message))).finally(() => { running = null; }); return running; }; timer = setInterval(run, 10 * 60000); first = setTimeout(run, 20000); }
 function stop() { clearInterval(timer); clearTimeout(first); timer = null; first = null; }
-module.exports = { scan, start, stop, actLocked, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };
+module.exports = { RETIRED, roundTrips, perpsDetect, detectorList, scan, start, stop, actLocked, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };

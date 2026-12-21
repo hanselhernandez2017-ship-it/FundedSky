@@ -8,16 +8,11 @@ const usd = (v) => { const n = round2(v); return Number.isInteger(n) ? money(n) 
 // One formatter for a whole document (a receipt, an email): when every amount on it is whole dollars none shows ".00", otherwise all keep cents
 const usdFor = (list) => ((list || []).every((v) => Number.isInteger(round2(v))) ? money : money2);
 const ET = 'America/New_York';
-// trading date in ET: session opens 6 PM ET, so after 6 PM counts as next day
-const TDF = new Intl.DateTimeFormat('en-US', { timeZone: ET, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' });
-let tdLast = { m: -1, v: '' }; // the trading date only changes on the hour: keep the answer for the current minute
+// Trading date: the UTC calendar date (YYYY-MM-DD). FundedSky Trade runs perpetuals around the clock: weekends are trading days
+// and there is no session roll (the old futures rule rolled at 17:00 Chicago and skipped Saturday and Sunday).
 function tradeDate(d = new Date()) {
-  const ms = +new Date(d); const m = Math.floor(ms / 60000); if (m === tdLast.m) return tdLast.v;
-  const p = {}; TDF.formatToParts(ms).forEach((x) => { p[x.type] = x.value; });
-  let dt = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
-  if (+p.hour % 24 >= 18) dt = new Date(dt.getTime() + 86400000);
-  while ([0, 6].includes(dt.getUTCDay())) dt = new Date(dt.getTime() + 86400000);
-  const v = dt.toISOString().slice(0, 10); tdLast = { m, v }; return v;
+  const t = +new Date(d); if (!Number.isFinite(t)) return new Date().toISOString().slice(0, 10);
+  return new Date(t).toISOString().slice(0, 10);
 }
 function etParts(d = new Date()) {
   const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: ET, hour12: false, weekday: 'short', hour: '2-digit', minute: '2-digit' }).formatToParts(d).forEach((x) => { p[x.type] = x.value; });
