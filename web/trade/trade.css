@@ -237,3 +237,17 @@ input[type=range]{width:100%;accent-color:var(--sky);height:24px;margin:0}
 @media (min-width:861px){.grab,.sheet-h{display:none}}
 @media (min-width:861px) and (max-width:1560px){.tstats .st.x:last-child{display:none}}
 @media (min-width:861px) and (max-width:1240px){.body{grid-template-columns:76px minmax(0,1fr) 260px 300px}.tstats .st.x{display:none}}
+
+/* ---------- account picker ---------- */
+.acctbtn .acl{max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.pop .grp{padding:8px 12px 4px;font-size:11px;font-weight:600;color:var(--mu)}
+.pop .aopt{display:flex;align-items:center;gap:8px;width:100%;text-align:left;min-height:40px;padding:8px 12px;border:0;background:transparent;color:var(--tx);font-size:13px}
+.pop .aopt:hover,.pop .aopt:focus-visible{background:var(--skyt)}
+.pop .aopt .an{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop .aopt[aria-checked=true] .an{color:var(--skytx);font-weight:650}
+.pop .aopt[aria-checked=true] .an::before{content:"\2713\00a0"}
+.rules{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--ln2)}
+.note{margin:0;font-size:12.5px;line-height:1.4;color:var(--wa)}
+.lk:disabled{opacity:.45;cursor:not-allowed}
+.levb:disabled,.chk input:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:860px){.acctbtn .acl{max-width:130px;font-size:12px}}
