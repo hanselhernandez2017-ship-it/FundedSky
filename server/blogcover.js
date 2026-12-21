@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 // bump when the drawing changes, so every cover gets a new address (?v=) and caches let go of the old one
-const DESIGN = 'c1';
+const DESIGN = 'c2';
 const W = 1600, H = 900;
 const T = { p1: '#111113', tx: '#F4F2F1', sky: '#7CC4FF', ink: '#08080A' };
 // the six blog categories -> motif; an unknown or empty category gets a motif from its name's hash
