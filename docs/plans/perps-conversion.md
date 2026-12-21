@@ -105,3 +105,10 @@ traders unchanged · payout methods unchanged · KYC at first payout · free pra
 - Legal texts approved as written by the owner; bump VERSION/EFFECTIVE so traders accept again.
 - (2026-12-20, owner) Inactivity Shield retired (perps has no inactivity rule). Mythic chance halved on every pack (the freed share goes to the lowest tier each pack draws) so expected cash per pack stays as before. Legal EFFECTIVE = the deploy day (controller sets it just before pushing).
 - (2026-12-20, owner) Top Mythic card stays the $500 Balance Card live uses today (DEF aligned to $500); halved Mythic odds applied to live's saved pack config by a one-time step.
+
+## Deployed 2026-12-21 13:00 UTC (owner said "deploy")
+- Commit e78f0d7 on main; Railway deployment 6aad7af3 SUCCESS. Variables set first (no deploy): SIM_FEED=off, MOCK_DATA=wipe, SEED_DEMO=0, TRADE_ON=1, BLOG_SWAP_PERPS=1. One replica (iad).
+- Found production CRASHED since 2026-12-21 11:24 UTC (and failing since 12-04): Node < 22 (no built-in WebSocket for the price feed) and an uncaughtException from 404 sendFile fallbacks after a client abort. Fixed in e78f0d7 (.node-version 22, engines >=22, !res.headersSent guards).
+- Boot: qty migration ok; blog swapped; catalog perps; content partial (8 staff-edited entries kept, kv migr.contentperps.v1); packs replaced; odds halved; legal 3.0 recorded; mock wiped (10,219 traders, 13,015 accounts); feed hyperliquid; "no payment processor: checkout is off".
+- One error at wipe: comps snapshot comp_ranks_user_id_fkey (not repeated). C-08 (ended, 1 real entrant) and C-09 (live, 3 real entrants) sample competitions were kept because real traders entered them.
+- Checked live: home title perps, /rules tables match the catalog, checkout title Sprint/Classic/Wide, no errors after boot.
