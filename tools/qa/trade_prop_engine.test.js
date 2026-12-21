@@ -290,7 +290,7 @@ T2('stale prices postpone the check and the day roll; nothing is decided on them
   await E.processMarket('BTC-PERP'); assert.equal(await E.checkLiq(A.id), false);
   let r = await E.enforce(A.id); assert.equal(r.stale, true); assert.equal((await acct(A.id)).status, 'active');
   const y = R.utcMidnight(new Date(), -1); await db.q('UPDATE trade_accounts SET day_start_at=$2 WHERE id=$1', [A.id, y]);
-  const out = await E.rollDue(); assert.ok(out.stale >= 1);
+  const out = await E.rollDue(new Date(), { ids: [A.id] }); assert.ok(out.stale >= 1);
   let a = await acct(A.id); assert.equal(new Date(a.day_start_at).getTime(), y.getTime(), 'not rolled'); assert.equal((await events(A.id)).filter((e) => e.kind === 'day_closed').length, 0);
   const st = await E.state(A.id); assert.equal(st.acct.stale, true);
   // prices back (still under the daily line from the old day: rolled first, then judged on the new day's base)
@@ -318,7 +318,7 @@ T2('day roll at 00:00 UTC: closes the day row, starts the next at the higher of 
   // an account with a loss at the roll keeps the balance as its base; rollDue picks up a day that is over
   prices(); const B = await prop(); await E.placeOrder(B.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 10 })); px('BTC-PERP', 95, { oi: 1e7 });
   await db.q('UPDATE trade_accounts SET day_start_at=$2 WHERE id=$1', [B.id, R.utcMidnight(new Date(), -1)]);
-  const out = await E.rollDue(); assert.ok(out.rolled >= 1); const b = await acct(B.id); assert.equal(+b.day_start_equity, 10000); assert.equal(new Date(b.day_start_at).getTime(), today.getTime());
+  const out = await E.rollDue(new Date(), { ids: [B.id] }); assert.ok(out.rolled >= 1); const b = await acct(B.id); assert.equal(+b.day_start_equity, 10000); assert.equal(new Date(b.day_start_at).getTime(), today.getTime());
   // an order placed after midnight rolls the day first
   prices(); await db.q('UPDATE trade_accounts SET day_start_at=$2 WHERE id=$1', [B.id, R.utcMidnight(new Date(), -1)]);
   await E.placeOrder(B.id, mkt({ market: 'BTC-PERP', side: 'sell', sz: 1, reduceOnly: true })); assert.equal(new Date((await acct(B.id)).day_start_at).getTime(), today.getTime());
@@ -402,9 +402,9 @@ T2('day base: an account made without one gets it from rollDue quietly (no acct 
   prices(); const A = await prop(); await db.q('UPDATE trade_accounts SET day_start_at=NULL, day_start_equity=NULL WHERE id=$1', [A.id]);
   const seen = []; const on = (id) => { if (id === A.id) seen.push(id); }; E.on('acct', on);
   try {
-    await E.rollDue(); let a = await acct(A.id); assert.equal(+a.day_start_equity, 10000); assert.equal(new Date(a.day_start_at).getTime(), R.utcMidnight().getTime());
+    await E.rollDue(new Date(), { ids: [A.id] }); let a = await acct(A.id); assert.equal(+a.day_start_equity, 10000); assert.equal(new Date(a.day_start_at).getTime(), R.utcMidnight().getTime());
     assert.equal(seen.length, 0); assert.equal((await events(A.id)).filter((e) => e.kind === 'day_closed').length, 0);
     await db.q('UPDATE trade_accounts SET day_start_at=$2 WHERE id=$1', [A.id, R.utcMidnight(new Date(), -1)]);
-    await E.rollDue(); a = await acct(A.id); assert.equal(seen.length, 1); assert.equal((await events(A.id)).filter((e) => e.kind === 'day_closed').length, 1);
+    await E.rollDue(new Date(), { ids: [A.id] }); a = await acct(A.id); assert.equal(seen.length, 1); assert.equal((await events(A.id)).filter((e) => e.kind === 'day_closed').length, 1);
   } finally { E.removeListener('acct', on); }
 });

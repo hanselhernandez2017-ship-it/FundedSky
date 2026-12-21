@@ -771,10 +771,12 @@ function create(o) {
   }
   // Every prop account whose UTC day is over: roll it (day_closed event) and judge it. Stale prices leave it for the next run.
   let rolling = false;
-  async function rollDue(now = new Date()) {
+  // o.ids: limit the roll to these trade accounts (tests use it so they never touch other accounts in the database)
+  async function rollDue(now = new Date(), o = {}) {
     if (rolling) return { busy: true }; rolling = true; const out = { seen: 0, rolled: 0, stale: 0, breached: 0 };
+    const only = Array.isArray(o.ids) && o.ids.length ? o.ids.map(Number) : null;
     try {
-      const ids = await db.all("SELECT id FROM trade_accounts WHERE kind <> 'practice' AND status IN ('active','paused') AND (day_start_at IS NULL OR day_start_at < $1) ORDER BY id LIMIT 1000", [R.utcMidnight(now)]);
+      const ids = await db.all("SELECT id FROM trade_accounts WHERE kind <> 'practice' AND status IN ('active','paused') AND (day_start_at IS NULL OR day_start_at < $1) AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[])) ORDER BY id LIMIT 1000", [R.utcMidnight(now), only]);
       for (const { id } of ids) {
         out.seen++;
         try { const r = await enforce(id, { now, quiet: true }); if (r.roll && r.roll.rolled) out.rolled++; if ((r.roll && r.roll.stale) || r.stale) out.stale++; if (r.breach) out.breached++; }
