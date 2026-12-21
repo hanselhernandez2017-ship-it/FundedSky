@@ -49,7 +49,7 @@ function overridden(R, a) {
   if (n('consistency') != null) { const c = n('consistency'); R.consOff = !(c > 0 && c < 100); R.consistency = R.consOff ? 100 : c; used.consistency = c; }
   if (Object.keys(used).length) R.ovr = used; return R;
 }
-function rulesFor(cat0, a) { const R = overridden(perked(rulesFor0(cat0, a), a), a); return R.mode === 'perps' ? perpsFinish(R) : R; }
+function rulesFor(cat0, a) { const R0 = rulesFor0(cat0, a); const R = overridden(perked(R0, a), a); return R.mode === 'perps' ? perpsFinish(R, R0) : R; }
 function rulesFor0(cat0, a) {
   const cat = catFor(cat0, a);
   // Perps rule sets (mode 'perps') never run the futures base: they have their own sizes and no evalRules/fundedCaps rows
@@ -471,7 +471,9 @@ function perpsRules(o, a) {
   return R;
 }
 // After card perks and Risk overrides: the best-day rule follows the consistency value they may have changed
-function perpsFinish(R) { if (R.kind !== 'funded') return R; return Object.assign({}, R, { bestDayPct: R.consOff ? null : R.consistency }); }
+// A card perk or reward (perked) never takes a perps funded split above 90% (PERPS_PAY.split90; owner, Dec 2026), or above the
+// plan's own split when the catalog sets a higher one. R0: the rules before perks.
+function perpsFinish(R, R0) { if (R.kind !== 'funded') return R; const cap = Math.max(PERPS_PAY.split90, Number(R0 && R0.split) || 0); return Object.assign({}, R, { bestDayPct: R.consOff ? null : R.consistency }, Number(R.split) > cap ? { split: cap } : {}); }
 
 // Perps payout quote: the pure calculator in trade/payquote.js (its bridge loads days and payouts first, synchronously readable).
 // Without it, or when it fails, payouts stay closed: never the futures maths.

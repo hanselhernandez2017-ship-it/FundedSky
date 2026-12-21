@@ -1,4 +1,3 @@
-review: pending
 title: Funded Trader Agreement
 lead: This agreement applies to every funded account you hold with {company}, whether you got it by passing an evaluation or receiving it as a reward. You sign it in your dashboard before your first funded account opens. It is in addition to our Terms of Service.
 

@@ -10,8 +10,10 @@ const fs = require('fs');
 const path = require('path');
 const PO = require('./policy');
 
-const EFFECTIVE = '2026-12-04';
-const VERSION = '2.2';
+// 3.0: the perps texts (terms, privacy, refund, risk, funded), approved by the owner as written (Dec 2026). The new version is
+// recorded in Compliance > Legal Documents once at start-up (contentperps.legalOnce), so traders are asked to accept it again.
+const EFFECTIVE = '2026-12-21';
+const VERSION = '3.0';
 const LEGAL_NAME = 'Funded Sky LLC';
 
 // slug, file, address, short name for the menu, search description

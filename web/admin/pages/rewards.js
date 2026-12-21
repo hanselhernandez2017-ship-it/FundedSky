@@ -129,7 +129,8 @@ function startBoard(root) {
   const RWD = ((BO.content || {}).rewards) || BO.contentDefault.rewards;
   const LEG = { r1: ['discount', 10], r2: ['free_reset', 0], r3: ['discount', 25], r4: ['free_eval', 25000], r5: ['split', 95], r6: ['merch', 0] };
   const typeOf = (r2) => (r2.type ? [r2.type, r2.value] : LEG[r2.id] || ['', 0]);
-  const TYPES = [['discount', 'Discount on an Evaluation'], ['free_reset', 'Free Reset'], ['free_eval', 'Free Evaluation Account'], ['split', 'Payout Split Boost'], ['merch', 'Merchandise']];
+  // FundedSky Trade accounts cannot be reset, so Free Reset is no longer offered (an old one still reads "One free reset")
+  const TYPES = [['discount', 'Discount on an Evaluation'], ['free_eval', 'Free Evaluation Account'], ['split', 'Payout Split Boost'], ['merch', 'Merchandise']];
   const SIZES = [...new Set([].concat(...BO.catalog.plans.filter((p) => p.active !== false).map((p) => p.sizes.map((z) => Number(z.size)))))].sort((a, c) => a - c);
   const givesOf = (r2) => { const [t, v] = typeOf(r2); return t === 'discount' ? `${v}% off an evaluation${r2.resets ? ' or reset' : ''}` : t === 'free_reset' ? 'One free reset' : t === 'free_eval' ? `One free ${F.K(v)} account` : t === 'split' ? `${v}% split on one payout` : t === 'merch' ? 'Shipped item (support ticket)' : 'Not set: traders cannot redeem it'; };
   // real redemptions only (ledger kind), counted by reward ID so renaming a reward keeps its count; older lines are matched by name
@@ -181,7 +182,7 @@ function startBoard(root) {
   function rwForm() { const f = S.rw; const t = f.type;
     const val = t === 'discount' ? `<div class="fl"><label for="rwv">Discount (%)</label><input id="rwv" type="number" min="1" max="100" step="1" value="${esc(f.value)}" data-bind="rw.value" data-quiet="1"></div><label class="srow" style="cursor:pointer"><span>Also Works on Resets<small class="hint" style="display:block;margin-top:2px">Off: the code works on new evaluations only</small></span><input type="checkbox" ${f.resets ? 'checked' : ''} data-bind="rw.resets" data-quiet="1"></label>`
       : t === 'free_eval' ? `<div class="fl"><label>Account Size</label>${sel('rw.value', SIZES.map((z) => [z, F.K(z)]), f.value, 'Account size')}</div>`
-      : t === 'split' ? `<div class="fl"><label for="rwv">Payout Split (%)</label><input id="rwv" type="number" min="50" max="100" step="1" value="${esc(f.value)}" data-bind="rw.value" data-quiet="1"><span class="hint">Applies to the next payout of a funded account the trader picks.</span></div>`
+      : t === 'split' ? `<div class="fl"><label for="rwv">Payout Split (%)</label><input id="rwv" type="number" min="50" max="90" step="1" value="${esc(f.value)}" data-bind="rw.value" data-quiet="1"><span class="hint">Applies to the next payout of a funded account the trader picks. At most 90%.</span></div>`
       : t === 'merch' ? '<p class="hint" style="margin:0">The trader picks a size (S to XXL) and enters a shipping address. A support ticket is opened with the details.</p>' : '<p class="hint" style="margin:0">The trader gets a one-use code for one free reset.</p>';
     return { title: f.k == null ? 'Add Reward' : 'Edit Reward', body: `<div class="fl"><label for="rwn">Name</label><input id="rwn" maxlength="60" value="${esc(f.n)}" data-bind="rw.n" data-quiet="1"></div><div class="fl"><label for="rwd">Short Description</label><input id="rwd" maxlength="160" value="${esc(f.d)}" data-bind="rw.d" data-quiet="1"></div><div class="fl"><label for="rwp">Cost (Credits)</label><input id="rwp" type="number" min="1" step="1" value="${esc(f.pts)}" data-bind="rw.pts" data-quiet="1"></div><div class="fl"><label>What It Gives</label>${sel('rw.type', TYPES, t, 'What it gives')}</div>${val}${f.err ? `<p style="margin:0;color:var(--no);font-size:13px" role="alert">${esc(f.err)}</p>` : ''}`,
       foot: '<button class="pill" data-act="closeDrw">Cancel</button><button class="pill pri" data-act="rwSave">Save Reward</button>' }; }
@@ -190,7 +191,7 @@ function startBoard(root) {
     if (!TYPES.some((x) => x[0] === f.type)) return 'Pick what the reward gives';
     if (f.type === 'discount' && !(Number.isInteger(v) && v >= 1 && v <= 100)) return 'The discount must be a whole number from 1 to 100';
     if (f.type === 'free_eval' && !SIZES.includes(v)) return 'Pick an account size';
-    if (f.type === 'split' && !(Number.isInteger(v) && v >= 50 && v <= 100)) return 'The payout split must be a whole number from 50 to 100';
+    if (f.type === 'split' && !(Number.isInteger(v) && v >= 50 && v <= 90)) return 'The payout split must be a whole number from 50 to 90';
     return ''; }
   const APP = { title: 'Certificates and Rewards', stats: () => [['Certificates, 90 Days', num(CERTS.filter((c) => F.within(c[4], 90)).length)], ['Traders With Credits', num(BO.users.filter((u) => u.points > 0).length)], ['Redeemed This Month', num(RW.month)]],
     areas: [{ h: 'Rewards' }, { id: 'ov', n: 'Overview', tabs: [['overview', 'Overview']] }, { id: 'cert', n: 'Certificates', tabs: [['issued', 'Issued'], ['tpl', 'Templates']] }, { id: 'pts', n: 'Credits', tabs: [['points', 'Credits Program'], ['cat', 'Rewards Catalog'], ['red', 'Redemptions']] }, { id: 'ref', n: 'Refer a Friend', tabs: [['ref', 'Refer a Friend']] }],

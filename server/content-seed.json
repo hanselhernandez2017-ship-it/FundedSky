@@ -403,11 +403,11 @@
   },
   {
    "id": "r5",
-   "n": "Payout Split Up to 95%",
+   "n": "Payout Split Up to 90%",
    "d": "For one payout on any funded account.",
    "pts": 9000,
    "type": "split",
-   "value": 95
+   "value": 90
   },
   {
    "id": "r6",
