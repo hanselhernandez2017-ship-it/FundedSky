@@ -85,7 +85,7 @@ traders unchanged · payout methods unchanged · KYC at first payout · free pra
 3. Set Railway variables first: SIM_FEED=off. Keep ONE replica.
 4. MOCK_DATA=wipe before (or with) TRADE_ON=1 — otherwise the engine judges mock positions on live prices and fires breach webhooks/alerts.
 5. Push main → Railway builds. On boot: schema, qty migration (own step, lock_timeout), lineupperps catalog switch, bridge sweep opens any missing trade accounts (covers sales made by the old instance during the overlap).
-6. TRADE_ON=1. Optional BLOG_SWAP_PERPS=1 (owner choice).
+6. TRADE_ON=1 and BLOG_SWAP_PERPS=1 (owner chose the automatic swap). Before pushing: set EFFECTIVE in server/legaldocs.js to the deploy day.
 7. Smoke test on production with no purchases: home, /checkout prices, /rules, admin control board, Health trade tiles.
 
 ## Owner decisions (2026-12-20, from the owner in chat)
@@ -103,3 +103,4 @@ traders unchanged · payout methods unchanged · KYC at first payout · free pra
 - Blog: automatic swap at deploy (BLOG_SWAP_PERPS=1).
 - Live saved content (help, lessons, rewards): one-time update at deploy; staff-edited entries kept and listed.
 - Legal texts approved as written by the owner; bump VERSION/EFFECTIVE so traders accept again.
+- (2026-12-20, owner) Inactivity Shield retired (perps has no inactivity rule). Mythic chance halved on every pack (the freed share goes to the lowest tier each pack draws) so expected cash per pack stays as before. Legal EFFECTIVE = the deploy day (controller sets it just before pushing).

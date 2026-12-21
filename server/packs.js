@@ -18,11 +18,11 @@ const KEY = 'packs.config';
 // Defaults: what the back office starts with. Everything here is editable in Back Office › Packs.
 const DEF = {
   packs: [
-    { id: 'takeoff', name: 'Scalper Pack', short: 'Scalper', price: 2500, tag: 'The everyday pack. Checkout discounts, with a shot at a split boost.', odds: [60, 30, 7.5, 2, 0.45, 0.05], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'climb', name: 'Day Trader Pack', short: 'Day Trader', price: 5000, tag: 'One card in seven is Rare or better. Bigger discounts start to show up.', odds: [50, 35, 11, 3, 0.85, 0.15], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'jet', name: 'Swing Pack', short: 'Swing', price: 9000, tag: 'Split boosts live here, with a shot at a balance card.', odds: [42, 36, 15, 5, 1.6, 0.4], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, tag: 'No Common cards. The 90% Split card shows up.', odds: [0, 62, 28, 7, 2.2, 0.8], g: 'Uncommon or better on all three', on: true, limit: 0 },
-    { id: 'orbit', name: 'Mastermind Pack', short: 'Mastermind', price: 15000, tag: 'Rare or better on every card, and the best Mythic odds.', odds: [0, 0, 80, 14, 4.5, 1.5], g: 'Rare or better on all three', on: true, limit: 0 }
+    { id: 'takeoff', name: 'Scalper Pack', short: 'Scalper', price: 2500, tag: 'The everyday pack. Checkout discounts, with a shot at a split boost.', odds: [60.025, 30, 7.5, 2, 0.45, 0.025], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'climb', name: 'Day Trader Pack', short: 'Day Trader', price: 5000, tag: 'One card in seven is Rare or better. Bigger discounts start to show up.', odds: [50.075, 35, 11, 3, 0.85, 0.075], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'jet', name: 'Swing Pack', short: 'Swing', price: 9000, tag: 'Split boosts live here, with a shot at a balance card.', odds: [42.2, 36, 15, 5, 1.6, 0.2], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, tag: 'No Common cards. The 90% Split card shows up.', odds: [0, 62.4, 28, 7, 2.2, 0.4], g: 'Uncommon or better on all three', on: true, limit: 0 },
+    { id: 'orbit', name: 'Mastermind Pack', short: 'Mastermind', price: 15000, tag: 'Rare or better on every card, and the best Mythic odds.', odds: [0, 0, 80.75, 14, 4.5, 0.75], g: 'Rare or better on all three', on: true, limit: 0 }
   ],
   // fx: what the card does. on: which accounts it can go on. Retired cards (active: false) stay listed so cards already drawn
   // keep their name and art; the free-account cards named retired futures plans (Essential, Prime) are retired too.
@@ -33,7 +33,7 @@ const DEF = {
     { id: 'cnews', r: 'Common', kind: 'Funded', big: 'News', name: 'News Pass', desc: 'Trade through high-impact news windows for one day without a flag.', uses: '1 day', on: 'funded', fx: { t: 'news', days: 1 }, active: false, cost: 0.2 },
     { id: 'u10', r: 'Uncommon', kind: 'Checkout', big: '10%', name: 'Extra 10% Off', desc: 'Ten percent off your next purchase, on top of any live offer.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 10 }, active: true, cost: 1 },
     { id: 'ucons', r: 'Uncommon', kind: 'Evaluation', big: 'No Rule', name: 'Remove Consistency', desc: 'Drops the consistency rule on one evaluation.', uses: '1 use', on: 'eval', fx: { t: 'evalCons' }, active: false, cost: 1.5 },
-    { id: 'uidle', r: 'Uncommon', kind: 'Any Account', big: '+30 Days', name: 'Inactivity Shield', desc: 'Adds 30 days before an idle account closes.', uses: '1 use', on: 'any', fx: { t: 'idle', days: 30 }, active: true, cost: 0.2 },
+    { id: 'uidle', r: 'Uncommon', kind: 'Any Account', big: '+30 Days', name: 'Inactivity Shield', desc: 'Adds 30 days before an idle account closes.', uses: '1 use', on: 'any', fx: { t: 'idle', days: 30 }, active: false, cost: 0.2 },
     { id: 'rreset', r: 'Rare', kind: 'Evaluation', big: 'Reset', name: 'Free Reset', desc: 'One free reset on a failed evaluation.', uses: '1 use', on: 'failed', fx: { t: 'reset' }, active: false, cost: 8 },
     { id: 'r15', r: 'Rare', kind: 'Checkout', big: '15%', name: 'Extra 15% Off', desc: 'Fifteen percent off your next purchase.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 15 }, active: true, cost: 2 },
     { id: 'rcons', r: 'Rare', kind: 'Funded', big: 'No Rule', name: 'Skip Consistency Once', desc: 'No consistency check on your next payout.', uses: '1 payout', on: 'funded', fx: { t: 'payCons' }, active: false, cost: 6 },
@@ -58,12 +58,12 @@ const DEF = {
 };
 
 // Card effects that only made sense on futures accounts (resets, minimum days, consistency, news): never drawn, granted or switched on
-const RETIRED_FX = ['reset', 'resetCoupon', 'minDays', 'evalCons', 'payCons', 'news'];
+const RETIRED_FX = ['reset', 'resetCoupon', 'minDays', 'evalCons', 'payCons', 'news', 'idle'];
 const retiredFx = (fx) => !!fx && RETIRED_FX.includes(fx.t);
 // The highest profit split a card can give (perps funded accounts pay 80%, or 90% with the add-on)
 const SPLIT_MAX = 90;
 // What a retired card would change, in words, for the reason traders and staff read
-const RETIRED_WHY = { reset: 'FundedSky Trade accounts cannot be reset', resetCoupon: 'FundedSky Trade accounts cannot be reset', minDays: 'FundedSky Trade accounts have no minimum trading days', evalCons: 'rules cannot be removed on FundedSky Trade accounts', payCons: 'rules cannot be removed on FundedSky Trade accounts', news: 'FundedSky Trade accounts have no news rule' };
+const RETIRED_WHY = { reset: 'FundedSky Trade accounts cannot be reset', resetCoupon: 'FundedSky Trade accounts cannot be reset', minDays: 'FundedSky Trade accounts have no minimum trading days', evalCons: 'rules cannot be removed on FundedSky Trade accounts', payCons: 'rules cannot be removed on FundedSky Trade accounts', news: 'FundedSky Trade accounts have no news rule', idle: 'FundedSky Trade accounts have no inactivity rule' };
 // Why an owned retired card cannot be used: it stays in the trader's collection
 const retiredMsg = (cd, fx) => `${cd.name || 'This card'} was retired: ${RETIRED_WHY[fx.t]}, so it can't be used. It stays in your collection.`;
 // A free-account card whose plan or size is no longer on sale (the futures plans) is never drawn or granted either
