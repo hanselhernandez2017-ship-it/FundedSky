@@ -84,6 +84,17 @@ function perpsOverlay(cat, a, x, r, q, ta, C) {
 }
 // An account closed by staff shows this instead of the staff reason, which can hold internal notes or Risk alert ids (the reason stays for staff and in the audit log)
 const STAFF_CLOSED = 'Closed after a review by our risk team';
+// Two-step accounts only (one-step output has no "two" key): the plan's name with its route, the phase this account is, the
+// two phases' targets, the date Phase 1 passed (steps.passed on Phase 1, steps.phase1.passed_at on Phase 2; passed_at stays empty
+// on Phase 1) and the ids of the neighbouring phases. stage: 1 = Phase 1, 2 = Phase 2, 3 = funded.
+function twoView(cat, a, r, C) {
+  const st = a.steps || {}; const funded = a.kind === 'funded'; const stage = funded ? 3 : R.stageOf(a) === 2 ? 2 : 1;
+  const root = st.root || (stage === 1 ? a.id : ''); const ph1 = stage === 2 && st.phase1 ? st.phase1 : null;
+  const p1id = stage === 1 ? a.id : root; const p1 = (C.accts || []).find((y) => y.id === p1id);
+  const p1pass = stage === 1 ? st.passed : ph1 ? ph1.passed_at : p1 && p1.steps ? p1.steps.passed : '';
+  const p2id = stage === 1 ? st.phase2 || '' : stage === 2 ? a.id : a.parent_id || '';
+  return { name: require('./catalog').displayName(a.plan, { cat }), stage, p1: p1id && p1id !== a.id ? p1id : '', p2: p2id && p2id !== a.id ? p2id : '', p1passed: p1pass ? shortDate(p1pass) : '', targets: Array.isArray(r.targets) ? r.targets : [], passedP1: stage === 1 && !!st.passed };
+}
 function acctView(cat, a, C) {
   const { pays, ordById, cbOrders, accts, compsAll, today } = C; const OPEN = core.OPEN_PAY;
   const r = R.rulesFor(cat, a); const p0 = cat.plans.find((x) => x.id === a.plan) || { name: a.plan, short: a.plan }; const cmp = a.comp ? (compsAll.find((x) => x.id === a.comp) || { n: 'Competition' }) : null; const p = cmp ? { name: cmp.n, short: 'Competition' } : p0;
@@ -99,7 +110,7 @@ function acctView(cat, a, C) {
   const floorGap = bal + pendGross - Number(a.floor); // money held for an unpaid payout still counts as in the account
   let status = 'On Track', st = 'ok';
   if (breached) { status = 'Breached'; st = 'no'; }
-  else if (a.phase === 'passed') { status = 'Passed'; st = 'ok'; }
+  else if (a.phase === 'passed' || (a.phase === 'closed' && a.steps && a.steps.passed && a.steps.phase2)) { status = 'Passed'; st = 'ok'; }
   else if (a.phase === 'review') { status = 'In Review'; st = 'sk'; }
   else if (a.phase === 'active' && a.sim && a.sim.paused) { status = 'Paused'; st = 'wa'; }
   else if (a.halted_today) { status = 'Paused Today'; st = 'no'; }
@@ -157,6 +168,7 @@ function acctView(cat, a, C) {
     const cp = q ? q.cycleProfit : 0; x.consNow = cp > 0 ? Math.round((R.cycleBest(a) / cp) * 100) : 0;
     x.pending = pend ? { code: pend.code, amt: Number(pend.amount), st: pend.status } : null; x.pendAll = opn.map((y) => ({ code: y.code, amt: Number(y.amount), gross: Number(y.gross), st: y.status })); x.stop = stop;
   }
+  if (a.kind !== 'breached' && R.isTwoStep(cat, a)) x.two = twoView(cat, a, r, C);
   if (C.tas && C.tas[a.id] && R.isPerps(cat, a)) perpsOverlay(cat, a, x, r, q, C.tas[a.id], C);
   return x;
 }
