@@ -104,12 +104,12 @@ test('message: the email name as a Title Case title, brand blue, the email value
     assert.ok(m.description.length < 700, key + ' short');
   }
   const dd = T.messageOf('ddwarn', VARS.ddwarn, mail.tplOf({ tpl: {}, state: {} }, 'ddwarn'));
-  assert.equal(dd.title, 'Close to Your Max Drawdown');
-  assert.match(dd.description, /You are \$420 from your drawdown floor\.\nBalance \$47,920\. FS-50K-1001 closes if it falls below \$47,500, including open trades\./);
+  assert.equal(dd.title, 'Close to Your Max Loss');
+  assert.match(dd.description, /You are \$420 from your max loss level\.\nEquity \$47,920\. FS-50K-1001 ends if it falls to \$47,500, including open positions\./);
   assert.deepEqual(dd.fields, [{ name: 'Account', value: 'FS-50K-1001', inline: true }]);
   // A missing value drops its line: never a gap, never a made-up figure
   const part = T.messageOf('ddwarn', { account: 'FS-50K-1001', left: '$420' }, mail.tplOf({ tpl: {}, state: {} }, 'ddwarn'));
-  assert.ok(part.description.startsWith('You are $420 from your drawdown floor.\n\n['), part.description);
+  assert.ok(part.description.startsWith('You are $420 from your max loss level.\n\n['), part.description);
   assert.equal(T.messageOf('ddwarn', {}, mail.tplOf({ tpl: {}, state: {} }, 'ddwarn')), null, 'nothing to say: no DM');
   // Staff text and values cannot format or link: Discord markdown is escaped
   const deny = T.messageOf('paydeny', { amount: '$10', returned: '$10', reason: '**[click](http://evil)**' }, mail.tplOf({ tpl: {}, state: {} }, 'paydeny'));
@@ -153,7 +153,7 @@ test('onMail: a linked trader gets one DM per account, email and ET day', async 
   assert.equal(dms().length, 9);
   assert.ok(seen.some((a) => a[0] === 'discord' && a[1] === true), 'a DM that went through marks Discord healthy');
   const first = dms()[0]; assert.equal(first.auth, 'Bot stand-in-token'); assert.deepEqual(first.json.allowed_mentions, { parse: [] });
-  assert.equal(first.json.embeds[0].title, 'Close to Your Max Drawdown');
+  assert.equal(first.json.embeds[0].title, 'Close to Your Max Loss');
   assert.ok(ST.calls.some((c) => c.path === '/users/@me/channels' && c.json.recipient_id === '500000000000000001'));
 });
 test('onMail: the claim key is per email, account (or trader) and ET day, and holds no Discord id', async () => {
