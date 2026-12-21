@@ -800,7 +800,9 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       const bt = await syncBatches(c, p.code); if (bt && !batchId) await c.q('UPDATE payouts SET batch=$2 WHERE id=$1', [p.id, bt.id]);
       const r = R.rulesFor(cat, a);
       const count = a.payout_count + 1;
-      const phase = !shut && r.reviewAfter && count >= r.reviewAfter ? 'review' : a.phase;
+      // FundedSky Trade (perps) accounts never go into review here: the engine keeps trading them, so a review phase written on
+      // accounts alone would not stop anything (perps plans have no reviewAfter; this keeps an old or edited rule set from doing it)
+      const phase = !shut && !ta && r.reviewAfter && count >= r.reviewAfter ? 'review' : a.phase;
       await c.q(`UPDATE accounts SET payout_count=$2, paid_total=paid_total+$3, floor=${r.ddType === 'static' ? 'floor' : 'LEAST(floor, start_bal)'}, cycle_profit_start=balance, cycle_win_days=0, cycle_best=0, cycle_scalp=0, last_payout_at=now(), phase=$4, perks = perks - 'payCons' - 'splitOnce' WHERE id=$1`, [a.id, count, p.amount, phase]);
       if (!shut) await points(c, p.user_id, 250, 'Payout ' + p.code);
       M('paysent', p.user_id, { amount: money(p.amount), method: p.method, ref: p.provider_ref || tx || p.code, url });

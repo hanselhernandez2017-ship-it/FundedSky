@@ -915,8 +915,11 @@ async function disputeOpened(o, id) {
   if (ds.cbPause !== false) { const ids = (await db.all("UPDATE accounts SET sim = sim || jsonb_build_object('paused', true, 'pausedFor', $2::text) WHERE user_id=$1 AND phase IN ('active','passed','review') AND (sim->>'paused') IS NULL RETURNING id", [o.user_id, id])).map((x) => x.id);
     await db.q("UPDATE kv SET v = v || jsonb_build_object('paused', $2::jsonb) WHERE k=$1", ['dispute.' + id, JSON.stringify(ids)]);
     // FundedSky Trade (perps) accounts are paused in the engine too (new exposure refused, closing allowed), once per dispute (key)
-    for (const aid of (await PW.tradeMap(ids)).keys()) { try { await PW.pause(aid, { reason: 'Payment dispute under review', key: 'dispute:' + id + ':' + aid }); } catch (e) { console.error('dispute pause', id, aid, e && e.message); I.alert('dispute', `:warning: Dispute ${id}: FundedSky Trade account ${aid} could not be paused (${(e && e.message) || e}). Pause it by hand.`, { dispute: id, account: aid }); } }
-    if (ids.length) await core.notify(null, o.user_id, 'Your accounts are paused', `Your bank told us the payment for order ${o.code} was disputed. Trading and payouts on ${ids.join(', ')} are paused while it is reviewed. Contact support if this was a mistake.`, 'accounts'); }
+    const ptm = await PW.tradeMap(ids);
+    for (const aid of ptm.keys()) { try { await PW.pause(aid, { reason: 'Payment dispute under review', key: 'dispute:' + id + ':' + aid }); } catch (e) { console.error('dispute pause', id, aid, e && e.message); I.alert('dispute', `:warning: Dispute ${id}: FundedSky Trade account ${aid} could not be paused (${(e && e.message) || e}). Pause it by hand.`, { dispute: id, account: aid }); } }
+    // the trader is told once: FundedSky Trade accounts by the outbox ('paused': bell and email), the others by this bell
+    const fut = ids.filter((x) => !ptm.has(x));
+    if (fut.length) await core.notify(null, o.user_id, 'Your accounts are paused', `Your bank told us the payment for order ${o.code} was disputed. Trading and payouts on ${fut.join(', ')} are paused while it is reviewed. Contact support if this was a mistake.`, 'accounts'); }
   // Disputes > Settings > Build Evidence Packs Automatically: the pack is built and saved on the dispute now (server/disputes.js)
   await require('./disputes').onOpened(id);
   if (ds.cbEmail) { const u = await db.one('SELECT email, first FROM users WHERE id=$1', [o.user_id]); if (u) require('./mail').send(u.email, 'About a payment dispute on your FundedSky order', `Hi ${u.first},\n\nYour bank told us you disputed the payment for order ${o.code}. While the dispute is reviewed, your accounts are paused.\n\nIf this was a mistake, ask your bank to cancel the dispute and reply to this email so we can help.\n\nFundedSky`, 'notice').catch(() => {}); }
@@ -1013,7 +1016,8 @@ async function disputeClosed(id, outcome, actorId, info = {}) {
         const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total)));
         if (earned > 0 && o.status === 'paid') { const u0 = await c.one('SELECT points FROM users WHERE id=$1 FOR UPDATE', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) await core.points(c, o.user_id, -take, 'Chargeback ' + o.code, 'chargeback'); out.took = take; out.short = earned - take; }
         out.settle = true;
-      } else if ((v.paused || []).length) await core.notify(c, o.user_id, 'Your accounts are open again', `The dispute on order ${o.code} is closed. Trading and payouts are back on.`, 'accounts');
+      // FundedSky Trade accounts are told by the outbox ('unpaused') once they are unpaused after the commit; this bell is for the others
+      } else if ((v.paused || []).length && (await PW.tradeMap(v.paused, c)).size < v.paused.length) await core.notify(c, o.user_id, 'Your accounts are open again', `The dispute on order ${o.code} is closed. Trading and payouts are back on.`, 'accounts');
     }
     await c.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [k, JSON.stringify(v)]);
     return out;
@@ -1030,7 +1034,9 @@ async function disputeClosed(id, outcome, actorId, info = {}) {
     let pays = [];
     await step('payout lookup', async () => { pays = res.all.length ? await db.all('SELECT code FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [res.all, core.OPEN_PAY]) : []; });
     for (const p of pays) await step('deny payout ' + p.code, async () => { try { await core.reviewPayout(actorId, p.code, 'deny', `Not paid: the payment for order ${o.code} was charged back`); denied.push(p.code); } catch (e) { notDenied.push(p.code); throw e; } });
-    if (res.closed.length) await step('notify', () => core.notify(null, o.user_id, res.closed.length > 1 ? 'Accounts closed after a chargeback' : 'Account closed after a chargeback', `The payment for order ${o.code} was charged back, so ${res.closed.join(', ')} ${res.closed.length > 1 ? 'are' : 'is'} closed. Contact support if you think this is a mistake.`, 'accounts'));
+    // FundedSky Trade accounts closed in the engine are told by the outbox ('closed': bell and acctclosed email); this bell is for the others
+    const fc = res.closed.filter((x) => !res.perpsClose.includes(x));
+    if (fc.length) await step('notify', () => core.notify(null, o.user_id, fc.length > 1 ? 'Accounts closed after a chargeback' : 'Account closed after a chargeback', `The payment for order ${o.code} was charged back, so ${fc.join(', ')} ${fc.length > 1 ? 'are' : 'is'} closed. Contact support if you think this is a mistake.`, 'accounts'));
     // a charged-back credits order: the credits come out, and packs opened with them are undone where every card is still unused
     // (an account order: its unopened free packs and unused cards go, and what used cards gave is undone or listed for review)
     if (o.status === 'paid') await step('packs', async () => { pk = (await require('./packs').onRefund(o, { external: true, chargeback: true })) || {}; });

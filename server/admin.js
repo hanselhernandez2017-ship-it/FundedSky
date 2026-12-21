@@ -36,7 +36,9 @@ const dayOpen = async (c, cat, a, day) => {
 const voidTxt = (n) => (n ? ` The ${n === 1 ? 'trade' : n + ' trades'} from that day no longer ${n === 1 ? 'counts' : 'count'} toward your balance or stats.` : '');
 // FundedSky Trade (perps) accounts are reinstated by the engine instead (it refuses when the account would break a rule again at
 // once; staff adjust the balance first), never by writing the balance here.
-const reinstate = async (id, actor) => (await PW.tradeOf(id) ? PW.reinstate(id, { actor, reason: 'Reinstated after review' }).then((r) => ({ voided: 0, day: null, restored: 0, status: r.status })) : reinstateFutures(id, actor));
+// A perps account without its trading account is refused (PW.needTrade), never reinstated by the futures writer.
+const reinstate = async (id, actor) => (await PW.tradeOf(id) ? PW.reinstate(id, { actor, reason: 'Reinstated after review' }).then((r) => ({ voided: 0, day: null, restored: 0, status: r.status, perps: true }))
+  : (await PW.isPerps(await db.one('SELECT * FROM accounts WHERE id=$1', [id]))) ? PW.needTrade(id, null, 'it cannot be reinstated') : reinstateFutures(id, actor));
 const reinstateFutures = (id, actor) => db.tx(async (c) => {
   const a = await c.one("SELECT *, today_date::text td, ((breached_at AT TIME ZONE 'America/New_York')::date)::text bdt, (SELECT max(day)::text FROM trades WHERE account_id=accounts.id) bd FROM accounts WHERE id=$1 FOR UPDATE", [id]);
   if (!a || a.phase !== 'breached') bad('Only a closed (breached) account can be reinstated.');
@@ -586,6 +588,12 @@ function router(h) {
     const no = advanceWhy(a); if (no) { await dropStale(req, 'advance:' + id, no); bad(no); }
     const w = await secondPerson(req, 'advance', id, { reason: why }, `Advance ${id} to Passed: ${why}`); if (w) return w;
     const cat = await core.catalog();
+    // FundedSky Trade (perps): the pass is made in the engine's transaction (perpsw.advance: trade account passed, outbox 'passed',
+    // phase by the bridge's mirror); the outbox runs the after-pass steps once. Never a direct phase write here.
+    { const ta = await PW.tradeOf(id); if (!ta && await PW.isPerps(a, cat)) await PW.needTrade(id, null, 'it cannot be advanced');
+      if (ta) { const out = await PW.advance(id, { reason: 'Passed by FundedSky', actor: req.user.id });
+        await core.audit(req.user.id, 'account.advance', id, { reason: why, from: 'active', to: 'passed', asked: req.approvedFrom ? req.approvedFrom.byName : undefined, trade: 'T' + ta.id, event: out.key, already: out.already || undefined });
+        return { ok: true, phase: 'passed' }; } }
     await db.tx(async (c) => { const b = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [id]); const no2 = advanceWhy(b); if (no2) bad(no2);
       const steps = Object.assign({}, b.steps || {}, { passed: new Date().toISOString() });
       const na = await c.one("UPDATE accounts SET phase='passed', passed_at=now(), steps=$2 WHERE id=$1 RETURNING *", [id, JSON.stringify(steps)]);
@@ -658,7 +666,11 @@ function router(h) {
   }
   r.post('/accounts/:id/rules', h(async (req) => { need(req.user, 'risk'); const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
     const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.');
-    const cat = await core.catalog(); const pl = rulesPlan(cat, a, req.body || {}); const pv = ruleVals(pl.plain);
+    const cat = await core.catalog();
+    // FundedSky Trade (perps): the engine judges its own rules snapshot (trade_accounts.rules), which accounts.ovr never reaches, so a
+    // change saved here would show the trader rules the engine does not apply. Refused until the board edits the snapshot (engine.setRules).
+    if (await PW.isPerps(a, cat)) { const m = 'Per-Account Rules are not available for FundedSky Trade accounts yet: their rules are applied by the trading engine. Adjust the balance or close the account instead.'; await dropStale(req, 'rules:' + id, m); bad(m, 409); }
+    const pl = rulesPlan(cat, a, req.body || {}); const pv = ruleVals(pl.plain);
     const clear = !pl.next && (req.body.clear === true || req.body.clear === 'true');
     const p = (await pendingAll())['rules:' + id];
     // A change that cannot be made now is refused; the waiting request leaves the queue only when it is this same change (it went stale)
@@ -689,10 +701,18 @@ function router(h) {
     else if (act === 'reinstate') { need(req.user, 'risk'); if (!['breached', 'closed'].includes(ta.status)) { await dropStale(req, 'reinstate:' + id, 'The account is no longer closed (breached).'); bad('Only a closed or breached account can be reinstated.'); }
       const w = await secondPerson(req, 'reinstate', id, { reason: why }, `Reinstate ${id}`); if (w) return w; fromApproval();
       out = await PW.reinstate(id, { reason: 'Reinstated by FundedSky', actor: req.user.id }); }
-    else if (act === 'pause') { need(req.user, 'risk'); if (ta.status === 'paused') bad('New trades on this account are already paused.'); if (ta.status !== 'active') bad('Only an open account can be paused.');
+    else if (act === 'pause') { need(req.user, 'risk');
+      // Paused by the risk scan: staff pausing it makes the pause theirs (as on futures), so deciding the alert no longer resumes it
+      if (ta.status === 'paused' && a.sim && a.sim.paused && a.sim.riskPause) { await db.q("UPDATE accounts SET sim = sim - 'riskPause' WHERE id=$1", [id]); await core.audit(req.user.id, 'account.pause', id, { tookOver: 'risk scan pause', alertKey: a.sim.riskPause, trade: 'T' + ta.id }); return { ok: true, status: ta.status }; }
+      if (ta.status === 'paused') bad('New trades on this account are already paused.'); if (ta.status !== 'active') bad('Only an open account can be paused.');
       out = await PW.pause(id, { reason: 'Paused by FundedSky', actor: req.user.id }); await db.q("UPDATE accounts SET sim = COALESCE(sim, '{}'::jsonb) || '{\"paused\":true}' WHERE id=$1", [id]); }
     else if (act === 'resume') { need(req.user, 'risk'); if (ta.status !== 'paused') bad('This account is not paused.');
       out = await PW.unpause(id, { reason: 'Resumed by FundedSky', actor: req.user.id }); await db.q("UPDATE accounts SET sim = COALESCE(sim, '{}'::jsonb) - 'paused' - 'riskPause' WHERE id=$1", [id]); }
+    // End Review: accounts.phase back to active in the engine's transaction (perpsw.endReview); no outbox event, so the bell is sent here
+    else if (act === 'endreview') { need(req.user, 'risk'); if (!why) bad('Add a reason.');
+      out = await PW.endReview(id);
+      await core.notify(null, a.user_id, out.status === 'paused' ? `Review finished on ${id}` : `Trading is open again on ${id}`, out.status === 'paused' ? 'Our review is done. New trades on this account stay paused for now: support will contact you.' : 'Our review is done. You can trade on this account again. Payouts follow the usual payout rules.', 'account?acct=' + id);
+      await core.audit(req.user.id, 'account.endreview', id, { reason: why, from: 'review', to: 'active', trade: 'T' + ta.id, tradeStatus: out.status }); return { ok: true, phase: 'active', status: out.status }; }
     await core.audit(req.user.id, 'account.' + act, id, Object.assign({}, req.body, { trade: 'T' + ta.id, status: out && out.status }));
     return { ok: true, status: out && out.status };
   }
@@ -701,7 +721,9 @@ function router(h) {
     const act = req.params.action;
     // Discord roles follow whatever this changes (close, reinstate, fund...): checked a few seconds later; nothing is sent when nothing changed
     require('./discord').syncSoon(a.user_id);
-    { const ta = ['breach', 'reinstate', 'pause', 'resume', 'fastforward'].includes(act) ? await PW.tradeOf(id) : null; if (ta) return perpsAct(req, a, ta, act); }
+    { const ta = ['breach', 'reinstate', 'pause', 'resume', 'fastforward', 'endreview'].includes(act) ? await PW.tradeOf(id) : null; if (ta) return perpsAct(req, a, ta, act);
+      // a perps account whose trading account is missing is never closed, reinstated or opened again by a direct write here
+      if (['breach', 'reinstate', 'endreview'].includes(act) && await PW.isPerps(a)) await PW.needTrade(id, null, 'it cannot be closed, reinstated or opened again here'); }
     // Closing an account that is already closed would move its breach date and reason, so it is refused (before any approval is asked for).
     // The trader's bell and email (acctclosed) never show the staff reason: it can hold internal notes or Risk alert ids. It stays on the account and in the audit log.
     if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(a.phase)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); } { const w = await secondPerson(req, 'close', id, { reason: clean(req.body.reason, 200) }, `Close ${id}`); if (w) return w; if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; } await db.q(`UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2, sim = COALESCE(sim, '{}'::jsonb) || '{"staffClosed":true}' WHERE id=$1`, [id, clean(req.body.reason, 200) || 'Closed by risk review']); await core.notify(null, a.user_id, `${id} was closed`, 'Our risk team reviewed this account and closed it. Contact support with questions.', 'account?acct=' + id); require('./mail').t('acctclosed', a.user_id, { account: id, url: require('./auth').BASE() + '/app#account?acct=' + id }); }
@@ -1547,11 +1569,12 @@ function router(h) {
     if (rv.decision === 'reinstated') { const a = await db.one('SELECT * FROM accounts WHERE id=$1', [rv.acct]); if (!a || a.phase !== 'breached') bad('The account is no longer closed.'); ri = await reinstate(a.id, req.user.id); }
     v[k] = Object.assign({}, rv, { st: rv.decision, second: req.user.first, secondId: req.user.id, decidedAt: new Date().toISOString() }); await saveRevs(v);
     const u = await db.one('SELECT id, email, first FROM users WHERE id=$1', [t.user_id]);
-    const msg = rv.decision === 'reinstated' ? `Hi ${u.first}, we reviewed the closure of ${rv.acct} and reinstated it. It's active again at its balance from the start of that day.${voidTxt(ri.voided)}${rv.note ? '\n\n' + rv.note : ''}` : `Hi ${u.first}, we reviewed the closure of ${rv.acct}. The trades show the rule was broken, so the closure stands.${rv.note ? '\n\n' + rv.note : ''}\n\nYou can reset the account from its page.`;
+    const msg = rv.decision === 'reinstated' ? `Hi ${u.first}, we reviewed the closure of ${rv.acct} and reinstated it. ${ri.perps ? "It's active again." : `It's active again at its balance from the start of that day.${voidTxt(ri.voided)}`}${rv.note ? '\n\n' + rv.note : ''}` : `Hi ${u.first}, we reviewed the closure of ${rv.acct}. The trades show the rule was broken, so the closure stands.${rv.note ? '\n\n' + rv.note : ''}\n\nYou can reset the account from its page.`;
     await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,body) VALUES($1,$2,true,$3)', [t.id, req.user.id, msg]);
     await db.q('INSERT INTO ticket_msgs(ticket_id,author_id,staff,internal,body) VALUES($1,$2,true,true,$3)', [t.id, req.user.id, `${k} decided: ${rv.decision === 'reinstated' ? 'account reinstated' : 'closure upheld'} by ${rv.first} and ${req.user.first}.`]);
     await db.q("UPDATE tickets SET status='solved', updated_at=now() WHERE id=$1", [t.id]);
-    await core.notify(null, u.id, rv.decision === 'reinstated' ? `${rv.acct} was reinstated` : `Review of ${rv.acct} finished`, rv.decision === 'reinstated' ? `It's active again at its balance from the start of the day it closed.${voidTxt(ri.voided)}` : msg.slice(0, 140), 'support?tkt=' + t.id);
+    // a perps reinstatement is told by the outbox ('reinstated': bell and email) once; the ticket reply and appealdec email still go
+    if (!(rv.decision === 'reinstated' && ri.perps)) await core.notify(null, u.id, rv.decision === 'reinstated' ? `${rv.acct} was reinstated` : `Review of ${rv.acct} finished`, rv.decision === 'reinstated' ? `It's active again at its balance from the start of the day it closed.${voidTxt(ri.voided)}` : msg.slice(0, 140), 'support?tkt=' + t.id);
     await require('./mail').sendT('appealdec', u.email, { first_name: u.first, decision_short: rv.decision === 'reinstated' ? `${rv.acct} is open again.` : 'The closure stands.', decision: msg, url: `${require('./auth').BASE()}/app#support?tkt=${t.id}` }, { uid: u.id });
     await require('./support').onSolved(t, { email: false });
     await core.audit(req.user.id, 'review.confirm', k, { decision: rv.decision }); return v[k]; }));

@@ -477,6 +477,8 @@ async function sendPrize(id, pos, actor) {
       await require('./payments').checkCaps(u.id, [{ plan: p.plan, size: p.size, qty: 1, kind: 'funded' }], cat, { staff: true, q: t });
       const acct = await core.createAccount(t, { userId: u.id, plan: p.plan, size: p.size, platform: p.platform, addons: [], fees: { price: 0, activation: 0, reset: 0 } });
       await t.q("UPDATE accounts SET phase='passed', steps=$2 WHERE id=$1", [acct, { passed: new Date().toISOString(), prize: id }]);
+      // FundedSky Trade (perps): the trade account opened with it (in this transaction) is passed too, so it never trades as an evaluation
+      { const ta = await PW.tradeOf(acct, t); if (ta) await PW.passIn(t, ta, null, { reason: 'Competition prize', prize: id, actor: actor || null }); }
       await core.notify(t, u.id, `Your ${x.prize} is ready`, `Your prize from ${c.n} is here. Sign the funded agreement on ${acct} and your funded account opens right away. There is no fee.`, 'account?acct=' + acct);
       sent.account = acct; agreeFor = acct;
     } else if (x.type === 'eval') {
