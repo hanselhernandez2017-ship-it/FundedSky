@@ -87,3 +87,19 @@ traders unchanged · payout methods unchanged · KYC at first payout · free pra
 5. Push main → Railway builds. On boot: schema, qty migration (own step, lock_timeout), lineupperps catalog switch, bridge sweep opens any missing trade accounts (covers sales made by the old instance during the overlap).
 6. TRADE_ON=1. Optional BLOG_SWAP_PERPS=1 (owner choice).
 7. Smoke test on production with no purchases: home, /checkout prices, /rules, admin control board, Health trade tiles.
+
+## Owner decisions (2026-12-20, from the owner in chat)
+- Logo badge: "futures" → "perps" (same #7CC4FF badge, black text, wordmark size).
+- Funded breach email keeps the 30-day window to request eligible pre-breach profit.
+- Fee Back refunds what was actually paid (share of the order); accounts with no paid order get none.
+- Breach closes positions at the mark price.
+- Reinstate refused if the account would breach again immediately.
+- Halted market held by a prop account: reduce-only everywhere until checks run.
+- Live competition board ranks on closed profit; open positions count when end() closes them.
+- Reward "Free Reset" → "15% Off Any Evaluation".
+- Packs: retire reset / reset-coupon / skip-a-day / rule-removal cards; split card capped at 90%; reward "95% Split" → 90%.
+- After passing: unchanged (agreement, then funded account on FundedSky Trade; KYC before first payout).
+- Live fundedsky.com has no real futures traders: futures can be switched off fully.
+- Blog: automatic swap at deploy (BLOG_SWAP_PERPS=1).
+- Live saved content (help, lessons, rewards): one-time update at deploy; staff-edited entries kept and listed.
+- Legal texts approved as written by the owner; bump VERSION/EFFECTIVE so traders accept again.
