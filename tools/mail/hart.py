@@ -67,9 +67,13 @@ def logo(x, y, s, ink='#101216', cx=None):
 # run in the page once fonts are loaded: places each badge from the rendered text widths (any font the stack lands on)
 FIT_LOGOS = """() => { for (const g of document.querySelectorAll('g.lg')) {
   const s = +g.dataset.s; const wm = g.querySelector('.wm'), bd = g.querySelector('.bd'), bt = g.querySelector('.bt');
-  const wb = wm.getBBox(); const bx = wb.x + wb.width + 4.8 * s / 18; const tw = bt.getBBox().width;
-  bd.setAttribute('x', bx); bd.setAttribute('width', tw + 0.56 * s); bt.setAttribute('x', bx + 0.28 * s);
-  if (g.dataset.cx) { const x0 = +wm.getAttribute('x'); const w = bx + tw + 0.56 * s - x0; g.setAttribute('transform', `translate(${+g.dataset.cx - x0 - w / 2} 0)`); } } }"""
+  const wb = wm.getBBox(); const bx = wb.x + wb.width + 4.8 * s / 18;
+  // centre the ink of "perps" (descenders, no tall letters) in the badge, measured with the font the page landed on
+  const cv = document.createElement('canvas').getContext('2d'); cv.font = `650 ${s}px ${getComputedStyle(bt).fontFamily}`; cv.letterSpacing = `${-0.03 * s}px`;
+  const m = cv.measureText('perps'); const tw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
+  const top = +bd.getAttribute('y'), h = +bd.getAttribute('height'), pad = (h - m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+  const hp = 0.26 * s; bd.setAttribute('x', bx); bd.setAttribute('width', tw + 2 * hp); bt.setAttribute('x', bx + hp + m.actualBoundingBoxLeft); bt.setAttribute('y', top + pad + m.actualBoundingBoxAscent);
+  if (g.dataset.cx) { const x0 = +wm.getAttribute('x'); const w = bx + tw + 2 * hp - x0; g.setAttribute('transform', `translate(${+g.dataset.cx - x0 - w / 2} 0)`); } } }"""
 
 
 def seal(x, y, fill, icon):

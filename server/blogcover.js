@@ -146,9 +146,13 @@ function logoSVG(x, y, size, wordFill) {
   const ww = measure('fundedsky', size, 700, -0.045);
   const bw = measure('perps', size, 650, -0.03) + size * 0.56;
   const bx = x + ww + size * 0.27, base = f(y + size * 0.86);
+  // "perps" has descenders and no tall letters: centre its ink box in the badge, not the line box
+  const F6 = font(650), sc = size / F6.upem, gl = glyphIndexes(F6, 'perps').map((g) => F6.ft.glyphs.get(g).getBoundingBox());
+  const bb = { x1: gl[0].x1 * sc, y1: -Math.max(...gl.map((b) => b.y2)) * sc, y2: -Math.min(...gl.map((b) => b.y1)) * sc };
+  const bBase = f(y - size * 0.08 + size * 0.61 - (bb.y1 + bb.y2) / 2), bText = f(bx + size * 0.28 - bb.x1);
   return textPath('fundedsky', x, base, size, 700, f(-0.045 * size), wordFill) +
     '<rect x="' + f(bx) + '" y="' + f(y - size * 0.08) + '" width="' + f(bw) + '" height="' + f(size * 1.22) + '" rx="' + f(size * 0.26) + '" fill="#7CC4FF"/>' +
-    textPath('perps', f(bx + size * 0.28), base, size, 650, f(-0.03 * size), '#08080A');
+    textPath('perps', bText, bBase, size, 650, f(-0.03 * size), '#08080A');
 }
 
 // ---------- the cover (as optC.js) ----------

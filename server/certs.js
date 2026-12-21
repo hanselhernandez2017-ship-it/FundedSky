@@ -161,7 +161,7 @@ const e = CERT.esc;
 const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..800&family=Instrument+Serif:ital@1&family=Geist+Mono:wght@400;500&display=swap">';
 const PAGE_CSS = `html,body{margin:0;background:#050608;color:#F4F2F1}body{min-height:100vh;font-family:"Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}*{box-sizing:border-box}
 a{color:#7CC4FF}.cp{max-width:1120px;margin:0 auto;padding:22px 24px 56px}.cp-top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:26px}
-.cp-lg{font-weight:700;font-size:20px;letter-spacing:-.04em;color:#F4F2F1;text-decoration:none}.cp-lg i{font-style:normal;font-size:1em;font-weight:650;background:#7CC4FF;color:#08080A;padding:.08em .28em .14em;border-radius:.26em;letter-spacing:-.03em;margin-left:.3em;line-height:1;display:inline-block}
+.cp-lg{font-weight:700;font-size:20px;letter-spacing:-.04em;color:#F4F2F1;text-decoration:none}.cp-lg i{font-style:normal;font-size:1em;font-weight:650;background:#7CC4FF;color:#08080A;padding:0 .31em .28em .25em;border-radius:.26em;letter-spacing:-.03em;margin-left:.3em;line-height:.94;display:inline-block}
 .cp-btn{display:inline-flex;gap:.27em;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid #2E2E34;background:#141417;color:#F4F2F1;font:600 14.5px "Mona Sans",system-ui,sans-serif;text-decoration:none;cursor:pointer;white-space:nowrap}
 .cp-btn:hover{border-color:#4A4A52}.cp-btn.pri{background:#7CC4FF;border-color:#7CC4FF;color:#08080A}.cp-btn.pri:hover{background:#9BD3FF}.cp-btn:focus-visible,.cp a:focus-visible{outline:2px solid #7CC4FF;outline-offset:2px}
 .cp-cert{width:100%;max-width:min(1072px,calc((100vh - 150px) * 1.4144));min-width:min(100%,560px);margin:0 auto}
@@ -203,7 +203,7 @@ async function page(req, res) {
   const ttl = headline(c); const title = `${c.d.name} · ${ttl} · FundedSky Certificate`; const desc = `${sentence(c)} Verified by FundedSky, certificate ${c.id}, issued ${c.date}.`;
   const say = `${ttl} at FundedSky: ${sentence(c)}`;
   const SH = require('../web/runtime/share.js'); // the same share buttons as the dashboard, with the platforms' own logos
-  const img = require('./auth').BASE().replace(/^(https?:\/\/)(app|checkout|admin)\./, '$1') + '/static/og.png?v=3';
+  const img = require('./auth').BASE().replace(/^(https?:\/\/)(app|checkout|admin)\./, '$1') + '/static/og.png?v=4';
   res.status(200).send(`${head(title, desc, `<meta property="og:url" content="${e(url)}"><meta property="og:image" content="${e(img)}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:image" content="${e(img)}"><link rel="canonical" href="${e(url)}">`)}<style>${PAGE_CSS}${CERT.CSS}${SH.CSS}</style></head>
 <body><main class="cp">${top}<div class="cp-cert">${CERT.render(c.d, 'pub')}</div>
 <h1 class="cp-ver">${OK_ICON}Verified by FundedSky<span class="m">${e(c.id)}</span><span>Issued ${e(c.date)}</span></h1>
