@@ -1002,8 +1002,9 @@ async function disputeClosed(id, outcome, actorId, info = {}) {
     const out = { v, o: null, settle: false, all: [], closed: [], took: 0, short: 0, unpaused: [], perpsClose: [] };
     // Paused accounts open again. The inactivity clock restarts now (reinstated_at), so the paused days never count.
     // (FundedSky Trade accounts are unpaused or closed in the engine after the commit, below.)
+    // the order is locked before any account (same order as core.openPhase2: order, then accounts)
+    const o = v.order ? await c.one('SELECT * FROM orders WHERE code=$1 FOR UPDATE', [v.order]) : null; out.o = o;
     for (const aid of v.paused || []) if (await c.one("UPDATE accounts SET sim = sim - 'paused' - 'pausedFor', reinstated_at = CASE WHEN sim ? 'paused' THEN now() ELSE reinstated_at END WHERE id=$1 AND sim->>'pausedFor'=$2 RETURNING id", [aid, v.id || id])) out.unpaused.push(aid);
-    const o = v.order ? await c.one('SELECT * FROM orders WHERE code=$1', [v.order]) : null; out.o = o;
     if (o) {
       await c.q("UPDATE orders SET meta = meta || jsonb_build_object('chargeback', $2::text) WHERE id=$1", [o.id, outcome]);
       // a chargeback on an order that was already refunded: the refund closed its accounts, denied its payouts and took back its

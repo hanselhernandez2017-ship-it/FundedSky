@@ -575,8 +575,8 @@ async function phase2Blocked(c, a, ord, stop, opt) {
   if (stop.final) await c.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$2 WHERE id=$1", [a.id, stop.reason]);
   if (!seen || stop.final) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [opt.actor || null, 'account.phase2.blocked', a.id, { why: stop.why, order: ord.code, closed: stop.final, via: opt.why || 'pass' }]);
   const later = [];
-  if (stop.final) later.push(() => require('./perpsw').close(a.id, { reason: stop.reason, key: 'phase2-blocked:' + a.id, actor: opt.actor || null }));
-  if (!seen || stop.final) later.push(() => require('./integrations').alert('risk', `:warning: Phase 2 not opened for ${a.id}: ${stop.text}. ${stop.final ? 'Phase 1 is closed.' : 'Phase 1 stays passed; it opens if the order is paid again.'}`).catch(() => {}));
+  if (stop.final) later.push(() => require('./perpsw').close(a.id, { reason: stop.reason, key: 'phase2-blocked:' + a.id, actor: opt.actor || null }).catch((e) => require('./integrations').alert('risk', `:warning: Closing ${a.id} on FundedSky Trade failed after its order's money went back: ${e && e.message}. Close it by hand.`).catch(() => {})));
+  if (!seen || stop.final) later.push(() => require('./integrations').alert('risk', `:warning: Phase 2 not opened for ${a.id}: ${stop.text}. ${stop.final ? 'Phase 1 is closed.' : 'Phase 1 stays passed; Phase 2 opens if the refund is refused or the dispute is won.'}`).catch(() => {}));
   // no after list: run once this call returns (the engine close waits for the caller's lock on Phase 1, never inside it)
   if (Array.isArray(opt.after)) opt.after.push(...later); else setImmediate(() => later.forEach((f) => Promise.resolve().then(f).catch((e) => console.error('phase2 blocked', a.id, e && e.message))));
   return { id: null, created: false, blocked: stop.why, closed: stop.final };
