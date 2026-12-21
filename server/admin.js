@@ -959,10 +959,11 @@ function router(h) {
   // accounts without a trade account. Filters: days (default 1 = since 00:00 UTC today), from/to (UTC dates), account, user, instrument (BTC, TSLA or the
   // full id), size (account size), minQty/maxQty. Paginated: limit (default and max 3000), offset. Newest first.
   r.get('/risk/trades', h(async (req) => { needBoard(req.user, 'risk'); const Q = req.query; const num = (x) => (x === undefined || x === '' || !Number.isFinite(+x) ? null : +x); const dre = /^\d{4}-\d{2}-\d{2}$/;
-    const lim = Math.min(3000, Math.max(1, Math.floor(num(Q.limit) || 3000))); const off = Math.max(0, Math.floor(num(Q.offset) || 0));
+    const lim = Math.min(3000, Math.max(1, Math.floor(num(Q.limit) || 3000))); const off = Math.min(30000, Math.max(0, Math.floor(num(Q.offset) || 0)));
     const days = Math.min(30, Math.max(1, Math.floor(num(Q.days) || 1)));
     const U = require('./util'); const from = dre.test(String(Q.from || '')) ? String(Q.from) : null; const to = dre.test(String(Q.to || '')) ? String(Q.to) : null;
-    const today = U.tradeDate(); const start = from || new Date(Date.parse(today + 'T00:00:00Z') - (days - 1) * 86400000).toISOString().slice(0, 10);
+    const today = U.tradeDate(); const floor = new Date(Date.parse(today + 'T00:00:00Z') - 89 * 86400000).toISOString().slice(0, 10);
+    let start = from || new Date(Date.parse(today + 'T00:00:00Z') - (days - 1) * 86400000).toISOString().slice(0, 10); if (start < floor) start = floor;
     const sym = Q.instrument ? clean(Q.instrument, 40).toUpperCase().replace(/-PERP$/, '').replace(/^XYZ-/, '') : null;
     const mk = (col, ts, v, q) => { v.push(start); q.push(`${ts} >= $${v.length}::date`); if (to) { v.push(to); q.push(`${ts} < ($${v.length}::date + 1)`); }
       if (Q.account) { v.push(clean(Q.account, 40)); q.push(`${col}=$${v.length}`); } if (num(Q.user) !== null) { v.push(num(Q.user)); q.push(`a.user_id=$${v.length}`); }
