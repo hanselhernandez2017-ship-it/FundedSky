@@ -57,13 +57,18 @@ const M = (...a) => require('./mail').t(...a);
 const etTime = (d) => new Date(d || Date.now()).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
 const pName = async (id) => ((planDef(await catalog(), id) || {}).name || id);
 
+// A plan named on a promotion, card, bundle or pack switch covers that plan and, when it names a family's 1-Step plan (sprint, classic,
+// wide), the family's 2-Step plan too (owner, Dec 21 2026: codes and cards apply to both routes; bundles count both together).
+// A 2-Step id named on its own covers only the 2-Step plan.
+const famOf = (cat, id) => require('./catalog').familyOf(id, cat);
+const planCovers = (cat, named, plan) => named === plan || (!!named && famOf(cat, plan) === named);
 function promoFor(cat, code, planId, now = new Date()) {
   if (!code) return null;
   const p = (cat.promos || []).find((x) => x.code.toUpperCase() === String(code).toUpperCase() && x.active);
   if (!p) return null;
   const d = bizDate(now);
   if ((p.starts && d < p.starts) || (p.ends && d > p.ends)) return null;
-  if (planId && p.plans && p.plans.length && !p.plans.includes(planId)) return { ...p, applies: false };
+  if (planId && p.plans && p.plans.length && !p.plans.some((x) => planCovers(cat, x, planId))) return { ...p, applies: false };
   return { ...p, applies: true };
 }
 
@@ -138,15 +143,15 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     if (c0 && c0.kind === 'free_eval') { const fz = Number(c0.size) || Number((c0.meta || {}).size) || 25000; const fp = (c0.meta || {}).plan; const k = accts.findIndex((x) => x.size === fz && isEvalPlan(cat, x.plan) && (!fp || x.plan === fp)); if (k >= 0) bAccts = accts.filter((x, i) => i !== k); } }
   const bestBundle = () => { let best = null; const accts = bAccts;
     bundleDefs.forEach((b) => { let off = 0; let hit = [];
-      if (b.type === 'tier') { const by = {}; accts.forEach((a) => { if (elig(a.plan, b.id)) (by[b.samePlan ? a.plan : 'all'] = by[b.samePlan ? a.plan : 'all'] || []).push(a); });
+      if (b.type === 'tier') { const by = {}; accts.forEach((a) => { if (elig(a.plan, b.id)) { const g = b.samePlan ? famOf(cat, a.plan) : 'all'; (by[g] = by[g] || []).push(a); } });
         Object.values(by).forEach((arr) => { const t = b.tiers.filter((x) => arr.length >= x.min).sort((x, y) => y.min - x.min)[0]; if (t) { off += arr.reduce((n, a) => n + a.price, 0) * t.pct / 100; hit.push(...new Set(arr.map((a) => a.li))); b._label = t.buy ? `${t.buy}: ${t.pct}% off` : `${b.name}: ${t.pct}% off`; } }); }
-      else if (b.type === 'mix') { const arr = accts.filter((a) => (b.mixPlans || []).includes(a.plan) && elig(a.plan, b.id)); if (arr.length >= b.min) { off = arr.reduce((n, a) => n + a.price, 0) * b.pct / 100; hit = [...new Set(arr.map((a) => a.li))]; b._label = `${b.name}: ${b.pct}% off`; } }
+      else if (b.type === 'mix') { const arr = accts.filter((a) => (b.mixPlans || []).some((x) => planCovers(cat, x, a.plan)) && elig(a.plan, b.id)); if (arr.length >= b.min) { off = arr.reduce((n, a) => n + a.price, 0) * b.pct / 100; hit = [...new Set(arr.map((a) => a.li))]; b._label = `${b.name}: ${b.pct}% off`; } }
       else if (b.type === 'fixed') { let ok = true; let val = 0; const used = []; (b.items || []).forEach((it) => { const arr = accts.filter((a) => a.plan === it.plan && a.size === Number(it.size) && elig(a.plan, b.id)); if (arr.length < it.qty) ok = false; else { val += it.qty * arr[0].price; used.push(...arr.slice(0, it.qty).map((a) => a.li)); } }); if (ok && (b.items || []).length) { off = Math.max(0, val - Number(b.price)); hit = [...new Set(used)]; b._label = `${b.name}: ${money(b.price)}`; } }
       off = round2(off); if (off > 0 && (!best || off > best.off)) best = { b, off, hit }; });
     return best; };
   // ---- promotions
   const applyPromo = (C, pr) => { let tot = 0;
-    C.forEach((c) => { if (pr.plans.length && !pr.plans.includes(c.plan)) return; if (pr.sizes.length && !pr.sizes.includes(c.size)) return; if (c.bundled && !pr.withBundles) return;
+    C.forEach((c) => { if (pr.plans.length && !pr.plans.some((x) => planCovers(cat, x, c.plan))) return; if (pr.sizes.length && !pr.sizes.includes(c.size)) return; if (c.bundled && !pr.withBundles) return;
       let take = 0;
       if (pr.vtype === 'free') { if (c.type === 'addon' && c.aid === pr.freeAddon) take = c.rem; }
       else { if (c.type === 'base' && !pr.lines.base) return; if (c.type === 'addon' && (!pr.lines.addon || !c.discountable)) return;
@@ -196,8 +201,9 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // maxDiscountPct (default 50%) of the accounts' list price: the bundle gives way first. Reward codes and cards are not counted.
   const LADDER = (cat.bundleMode || 'ladder') === 'ladder' ? (Array.isArray(cat.bundleLadder) && cat.bundleLadder.length ? cat.bundleLadder.map((x) => Math.max(0, Math.min(100, Number(x) || 0))) : [0, 10, 15, 20, 100]) : null;
   const CAP = Math.max(0, Math.min(100, Number(cat.maxDiscountPct == null ? 50 : cat.maxDiscountPct)));
-  // Every plan whose bundle switch is on (Catalog › Plans › Bundles, kept as plan.bundleOff) is in the ladder, Instant included (owner, Dec 2)
-  const ladder = (C, sav) => { const by = {}; bAccts.forEach((a) => { const pl = planDef(cat, a.plan); if (!pl || !elig(a.plan, 'tier')) return; (by[a.plan] = by[a.plan] || []).push(a); });
+  // Every plan whose bundle switch is on (Catalog › Plans › Bundles, kept as plan.bundleOff) is in the ladder, Instant included (owner, Dec 2).
+  // A family's 1-Step and 2-Step accounts climb one ladder together (owner, Dec 21 2026).
+  const ladder = (C, sav) => { const by = {}; bAccts.forEach((a) => { const pl = planDef(cat, a.plan); if (!pl || !elig(a.plan, 'tier')) return; const g = famOf(cat, a.plan); (by[g] = by[g] || []).push(a); });
     const per = {}; C.filter((c) => c.type === 'base').forEach((c) => { per[c.li] = c.rem / norm[c.li].qty; }); // what one account of each line costs after codes
     const take = {}; const free = {}; let n = 0;
     Object.values(by).forEach((arr) => { if (arr.length < 2) return; arr.slice().sort((x, y) => y.price - x.price || x.li - y.li).forEach((a, i) => { const pct = LADDER[i % LADDER.length]; if (!pct) return; take[a.li] = (take[a.li] || 0) + per[a.li] * pct / 100; if (pct >= 100) free[a.li] = (free[a.li] || 0) + 1; }); n += arr.length; });
@@ -234,7 +240,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // dollar cap (meta.maxOff; a card code saved before caps: $10 per percent). A free add-on code (kind free_addon, meta.addon split90 |
   // feeBack | both) takes what that add-on still costs on ONE evaluation of the cart, the one where it is worth the most.
   const pctBase = (c) => { const left = round2(sub - discount); if (c.source === 'staff') return left; const m = c.meta || {};
-    const on = (x) => isEvalPlan(cat, x.plan) && (!m.plan || x.plan === m.plan) && (m.lines === 'addon' ? x.type === 'addon' && x.discountable !== false : x.type === 'base');
+    const on = (x) => isEvalPlan(cat, x.plan) && (!m.plan || planCovers(cat, m.plan, x.plan)) && (m.lines === 'addon' ? x.type === 'addon' && x.discountable !== false : x.type === 'base');
     return Math.min(left, round2(R.C.filter(on).reduce((t, x) => t + Number(x.rem || 0), 0))); };
   const capOf = (c) => { const m = c.meta || {}; return Number(m.maxOff) >= 1 ? Math.round(Number(m.maxOff)) : c.source === 'card' && c.kind === 'discount' ? Math.max(1, Math.round(Number(c.pct) * 10)) : 0; };
   const FREE_ADDON = { split90: ['split90'], feeBack: ['feeBack'], both: ['split90', 'feeBack'] };
@@ -243,7 +249,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // What a card or reward code takes off this cart, after codes and bundles: { d } or { d: 0, why } with the reason in the trader's words
   const cardTake = (c) => { const left = round2(sub - discount); const m = c.meta || {}; const cap = capOf(c); let d = 0;
     if (c.kind === 'free_addon') { const want = FREE_ADDON[m.addon]; if (!want) return { d: 0, why: 'This card can\'t be used at checkout.' };
-      let best = 0; norm.forEach((n, li) => { if (!isEvalPlan(cat, n.plan) || (m.plan && n.plan !== m.plan)) return; const ads = R.C.filter((x) => x.type === 'addon' && x.li === li && want.includes(x.aid)); if (ads.length !== want.length) return; const v = round2(ads.reduce((s, x) => s + Number(x.rem || 0) / n.qty, 0)); if (v > best) best = v; });
+      let best = 0; norm.forEach((n, li) => { if (!isEvalPlan(cat, n.plan) || (m.plan && !planCovers(cat, m.plan, n.plan))) return; const ads = R.C.filter((x) => x.type === 'addon' && x.li === li && want.includes(x.aid)); if (ads.length !== want.length) return; const v = round2(ads.reduce((s, x) => s + Number(x.rem || 0) / n.qty, 0)); if (v > best) best = v; });
       if (!(best > 0)) return { d: 0, why: `This card makes ${addonWords(m.addon)} free on one ${m.plan ? planWords(m.plan) + ' ' : ''}evaluation. Add ${addonWords(m.addon)} to ${m.plan ? 'a ' + planWords(m.plan) : 'an'} evaluation in your cart to use it.` };
       d = Math.min(wholeTake(left, best, 0), left); }
     else { const base = pctBase(c);
@@ -394,7 +400,9 @@ async function fulfilOrder(orderId) {
       }
       for (const id of made) { const ac = await c.one('SELECT plan, size, platform, kind FROM accounts WHERE id=$1', [id]); const lv = await require('./fills').loginVars(ac.platform, id, c); // while the platform connection is not live, the login comes later by email (FundedSky Trade: open it)
         await notify(c, o.user_id, `Your account ${id} is ready`, `${lv.platform_live && !lv.trade_acct ? 'Log in to your platform and place your first trade.' : lv.login_note} Your rules are on the account page.`, 'account?acct=' + id);
-        M('ready', o.user_id, Object.assign({ acct_kind: ac.kind === 'funded' ? 'Instant account' : 'evaluation', rules_line: ac.kind === 'funded' ? 'Your rules are on your dashboard.' : 'Your rules are on your dashboard and stay the same until you pass.', account: id, plan: await pName(ac.plan), size: kLabel(ac.size), platform: ac.platform, login: id, server: 'FundedSky Simulated Feed', balance: money(ac.size), url: require('./auth').BASE() + '/app#account?acct=' + id }, lv)); }
+        const two = ac.kind === 'evaluation' && R.isTwoStep(cat, { plan: ac.plan, size: ac.size }); const CA = require('./catalog');
+        // a 2-Step evaluation is named ("Your $50K Classic 2-Step evaluation") and says Phase 2 opens on its own after Phase 1
+        M('ready', o.user_id, Object.assign({ acct_kind: ac.kind === 'funded' ? 'Instant account' : two ? CA.displayName(ac.plan, { cat }) + ' evaluation' : 'evaluation', rules_line: ac.kind === 'funded' ? 'Your rules are on your dashboard.' : two ? 'This is Phase 1. Pass it and your Phase 2 account opens on its own. Your rules are on your dashboard.' : 'Your rules are on your dashboard and stay the same until you pass.', account: id, plan: two ? CA.displayName(ac.plan, { cat }) : await pName(ac.plan), size: kLabel(ac.size), platform: ac.platform, login: id, server: 'FundedSky Simulated Feed', balance: money(ac.size), url: require('./auth').BASE() + '/app#account?acct=' + id }, lv)); }
     } else if (o.kind === 'reset') {
       await resetAccount(c, o.meta.account, o.user_id, o.total, o.meta.addons);
       made.push(o.meta.account);
@@ -985,4 +993,4 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   return out;
 }
 
-module.exports = { isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };
+module.exports = { planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };

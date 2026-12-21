@@ -170,7 +170,8 @@ const COMP_PLATFORM = 'FundedSky Trade';
 // ranked, never counted as the trader's entry
 const MOVED = 'Moved to FundedSky Trade';
 const LIVE_ACCT = "NOT (a.phase='closed' AND a.breach_reason IS NOT DISTINCT FROM '" + MOVED + "')";
-const compPlans = (cat) => cat.plans.filter((p) => p.kind !== 'funded' && p.id !== 'instant' && p.active !== false && p.forSale !== false && (p.platforms || []).includes(COMP_PLATFORM));
+// 1-Step plans only: competition accounts never pass, so a 2-Step plan is never a competition or prize plan (owner, Dec 21 2026)
+const compPlans = (cat) => cat.plans.filter((p) => p.kind !== 'funded' && p.id !== 'instant' && p.active !== false && p.forSale !== false && (p.platforms || []).includes(COMP_PLATFORM) && require('./catalog').stepsOf(p.id, cat) !== 2);
 const compPlan = (cat, planId) => { const E = compPlans(cat); return E.find((p) => p.id === (planId || COMP_PLAN)) || null; };
 const compSizes = (cat, planId) => { const p = compPlan(cat, planId); return p ? p.sizes.map((z) => z.size).sort((a, b) => a - b) : []; };
 function planFor(cat, size, planId) {

@@ -592,9 +592,11 @@ async function useCard(user, cardUid, body) {
 }
 
 // ---------- checkout free packs ----------
+// A plan with no switch of its own (a 2-Step plan: classic2) follows its family's switch (classic)
+const ladderOn = (cfg, plan) => { const P = cfg.ladder.plans || {}; const v = P[plan] != null ? P[plan] : P[require('./catalog').familyOf(plan)]; return v !== false; };
 function ladderFor(cfg, items) {
   if (!cfg.ladder.on) return null;
-  const n = (items || []).filter((i) => cfg.ladder.plans[i.plan] !== false).reduce((s, i) => s + (Number(i.qty) || 1), 0);
+  const n = (items || []).filter((i) => ladderOn(cfg, i.plan)).reduce((s, i) => s + (Number(i.qty) || 1), 0);
   return cfg.ladder.tiers.filter((t) => n >= t.n).pop() || null;
 }
 // The summary line for the free packs an order earns, in the same words as checkout step 1 (null when nothing is earned). Shown only: never stored on the order.
