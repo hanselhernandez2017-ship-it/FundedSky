@@ -750,6 +750,18 @@ async function payOrderNow(user, code, body, ctx = {}) {
   return { paid: true, code: o.code };
 }
 
+// A paid order's 2-Step evaluations and their two profit targets (dollars), from the rules each account was sold with (its snapshot):
+// the confirmation page says Phase 1, then Phase 2. One-step accounts are not listed.
+async function twoStepTargets(o) {
+  const ids = ((o.meta && o.meta.accounts) || []).filter((x) => typeof x === 'string'); if (!ids.length) return [];
+  const cat = await core.catalog(); const out = [];
+  for (const a of await db.all('SELECT * FROM accounts WHERE id = ANY($1::text[]) AND user_id=$2 ORDER BY id', [ids, o.user_id])) {
+    if (a.kind !== 'evaluation' || Number(a.stage || 1) !== 1 || !R.isTwoStep(cat, a)) continue;
+    const t1 = Number(R.rulesFor(cat, a).target) || 0; const t2 = Number(R.rulesFor(cat, Object.assign({}, a, { stage: 2 })).target) || 0;
+    if (t1 > 0 && t2 > 0) out.push({ account: a.id, size: a.size, t1, t2 });
+  }
+  return out;
+}
 async function getOrder(user, code, sessionId) {
   let o = await db.one('SELECT * FROM orders WHERE code=$1 AND user_id=$2', [clean(code, 30), user.id]);
   if (!o) bad('Order not found', 404);
@@ -764,7 +776,7 @@ async function getOrder(user, code, sessionId) {
   let note = ''; if (o.status === 'pending' && !sessionId && !o.provider_ref) { const n = await serial(user.id, async () => freshen(user, await db.one('SELECT * FROM orders WHERE id=$1', [o.id]), false)).catch(() => null); if (n) { note = n.note || ''; o = n; } }
   // an account order that is still waiting for payment shows the free packs it will earn, like the cart summary did (shown only, never stored)
   const freeLine = !['paid', 'refunded', 'canceled'].includes(o.status) && !['reset', 'activation', 'credits'].includes(o.kind) ? await require('./packs').ladderLine(o.items).catch(() => null) : null;
-  return { note: note || undefined, canceledWhy: o.status === 'canceled' ? (o.meta && o.meta.canceledWhy) || '' : undefined, code: o.code, kind: o.kind, status: o.status, provider: o.provider, lines: freeLine ? o.lines.concat([freeLine]) : o.lines, items: o.items, act: core.actNotes(await core.catalog(), o.items, o.kind), subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), accounts: (o.meta && o.meta.accounts) || [], account: o.meta && o.meta.account, credits: (o.meta && (o.meta.creditsAdded || o.meta.credits)) || 0, packs: (o.meta && o.meta.packsGranted && o.meta.packsGranted.label) || '', balance: (await db.one('SELECT points FROM users WHERE id=$1', [user.id])).points, mode: mode(), email: user.email };
+  return { note: note || undefined, canceledWhy: o.status === 'canceled' ? (o.meta && o.meta.canceledWhy) || '' : undefined, code: o.code, kind: o.kind, status: o.status, provider: o.provider, lines: freeLine ? o.lines.concat([freeLine]) : o.lines, items: o.items, act: core.actNotes(await core.catalog(), o.items, o.kind), subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), accounts: (o.meta && o.meta.accounts) || [], twoStep: o.status === 'paid' && ['evaluation', 'mixed'].includes(o.kind) ? await twoStepTargets(o).catch((e) => { console.error('order 2-step targets', e.message); return []; }) : [], account: o.meta && o.meta.account, credits: (o.meta && (o.meta.creditsAdded || o.meta.credits)) || 0, packs: (o.meta && o.meta.packsGranted && o.meta.packsGranted.label) || '', balance: (await db.one('SELECT points FROM users WHERE id=$1', [user.id])).points, mode: mode(), email: user.email };
 }
 
 async function hookLog(provider, event, ok, detail) { await db.q('INSERT INTO webhook_log(provider,event,ok,detail) VALUES($1,$2,$3,$4)', [provider, event || '', ok, String(detail || '').slice(0, 500)]).catch(() => {}); }

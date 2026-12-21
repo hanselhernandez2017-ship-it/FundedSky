@@ -1138,6 +1138,8 @@ function router(h) {
     // A size that keeps selling but loses its floor price (missing or $0) lets discounts go lower than before: refused unless the
     // publisher confirmed it (confirmFloorDrop, sent by the page's publish drawer). The flag itself is not saved.
     const confirmFloors = c.confirmFloorDrop === true; delete c.confirmFloorDrop;
+    // This month's sales per plan are shown on the Catalog page only and never stored (older pages sent them in x.limits.plans)
+    { const lp = ((c.x || {}).limits || {}).plans; if (lp && typeof lp === 'object') Object.values(lp).forEach((l) => { if (l && typeof l === 'object') delete l.sold; }); }
     const floorDrops = [];
     for (const lp of cur.plans || []) { const np = c.plans.find((x) => x.id === lp.id); if (!np) continue;
       for (const lz of lp.sizes || []) { const nz = (np.sizes || []).find((y) => Number(y.size) === Number(lz.size)); if (nz && Number(lz.floor) > 0 && !(Number(nz.floor) > 0)) floorDrops.push(`${lp.short || lp.name} $${Math.round(lz.size / 1000)}K`); } }

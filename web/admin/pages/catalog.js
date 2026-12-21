@@ -12,6 +12,9 @@ function startCatalog(root) {
   // account-size badge (/static/sizeart.js); it follows the board's light and dark theme
   const SZB = (z, px, key, off) => (window.FSSIZE ? FSSIZE.sizeBadge(z, { px, key, deco: true, off: !!off, theme: root.classList.contains('light') ? 'light' : 'dark' }) : ''); if (window.FSSIZE) FSSIZE.follow(root);
   const F = window.FSG; const BO = F.BO; const LIVE = JSON.parse(JSON.stringify(BO.catalog));
+  // The live catalog exactly as stored, kept as text: a saved draft's snapshot (snap) must equal what another approver loads, so nothing
+  // this page does to its own copy (fees, limits, this month's sales) may leak into it
+  const LIVE_TXT = JSON.stringify(BO.catalog);
   const SIZES = [...new Set([25000, 50000, 100000, 150000].concat(...LIVE.plans.map((p) => p.sizes.map((z) => z.size))))].sort((a, b) => a - b);
   const PLAT_ID = { Tradovate: 'tradovate', NinjaTrader: 'ninja', TradingView: 'tv', Rithmic: 'rithmic', 'FundedSky Trade': 'fstrade' }; const PLAT_NAME = Object.fromEntries(Object.entries(PLAT_ID).map(([n, i]) => [i, n]));
   const paidOrders = (BO.orders || []).filter((o) => o.status === 'paid');
@@ -667,7 +670,8 @@ function startCatalog(root) {
   // ================= EXTENSIONS =================
   // Approvals are decided by the server (Team › Approval Rules and Permissions › Approve Price Changes); S.appr is its answer for this draft
   const XX = LIVE.x || {}; const DX = (DRAFT_ON && DRAFT.s) || {};
-  const pick = (k, d) => (DX[k] !== undefined ? DX[k] : XX[k] !== undefined ? XX[k] : d);
+  // A copy, never the live or saved-draft object itself: the page edits these in place
+  const pick = (k, d) => JSON.parse(JSON.stringify(DX[k] !== undefined ? DX[k] : XX[k] !== undefined ? XX[k] : d));
   // Reset price and activation fee per size: a draft keeps its own values; otherwise they are the live size's fees
   function feesFor(plans, fees, fromDraft) { fees = fees || {};
     plans.forEach((p) => { fees[p.id] = fees[p.id] || {}; p.sizes.forEach((z) => { const f = fees[p.id][z.size] || {}; const live = { activation: z.act || 0, reset: z.rst != null ? z.rst : 0 };
@@ -690,11 +694,15 @@ function startCatalog(root) {
   // A limit on a family's 1-Step plan (classic) counts its 2-Step plan (classic2) too, as the server checks it (payments.checkLimits)
   const limCovers = (lid, pid) => pid === lid || (((S.plans.find((x) => x.id === pid) || {}).family) === lid);
   const limBoth = (lid) => S.plans.some((x) => x.id !== lid && x.family === lid && x.steps === 2);
+  // This month's sales per plan, shown on Limits only. Kept out of S.limits so they never reach the draft, its snapshot or a published
+  // catalog (a sale would otherwise make the draft look changed outside this page and set it aside for the approver)
+  const SOLD = {};
+  function limPlan(pid) { S.limits.plans = S.limits.plans || {}; const l = Object.assign({ perTrader: 5, cap: 0, countries: '' }, S.limits.plans[pid] || {}); delete l.sold; S.limits.plans[pid] = l; SOLD[pid] = soldThisMonth(pid); }
   function soldThisMonth(pid) { const m0 = new Date(NOW.getFullYear(), NOW.getMonth(), 1); return paidOrders.filter((o) => ['evaluation', 'instant', 'mixed'].includes(o.kind) && new Date(o.paid || o.created) >= m0).reduce((a, o) => a + (o.items || []).filter((it) => limCovers(pid, it.plan)).reduce((x, it) => x + (it.qty || 1), 0), 0); }
   S.fees = feesFor(S.plans, S.fees, DX.fees !== undefined);
   S.plans.forEach((p) => {
     S.content[p.id] = S.content[p.id] || { agreement: S.agreements[0], tagline: p.desc, bullets: [], faq: [] };
-    S.limits.plans[p.id] = Object.assign({ perTrader: 5, cap: 0, countries: '' }, S.limits.plans[p.id] || {}, { sold: soldThisMonth(p.id) });
+    limPlan(p.id);
   });
   const awaiting = () => (S.appr ? !!(S.appr.needs && !S.appr.approved) : S.changes.some((c) => c.approve && !c.approved));
   const pending = () => { if (!awaiting()) return []; const f = S.changes.filter((c) => c.approve && !c.approved); return f.length ? f : S.changes.filter((c) => c.approve).concat(S.changes.filter((c) => !c.approve)).slice(0, Math.max(1, S.changes.length)); };
@@ -721,7 +729,7 @@ function startCatalog(root) {
     Object.keys(old).filter((k) => !['changes', 'tester', 'fmt', 'recovery'].includes(k)).forEach((k) => { const b = k in B0 && k !== 'fees' ? B0[k] : BX[k]; S[k] = b === undefined ? old[k] : merge3(JSON.parse(JSON.stringify(b)), old[k], S[k], k); });
     S.changes = (old.changes || []).concat(S.changes.filter((c) => !(old.changes || []).some((x) => x.id === c.id))); return true; }
   const loadCat = (c) => { const n = fromCat(Object.assign({}, LIVE, c)); ['plans', 'platforms', 'addons', 'bundles', 'ladder', 'promos', 'rules'].forEach((k) => { S[k] = n[k]; }); markFloors(); if (c.x) ['upgrades', 'content', 'limits', 'campaigns', 'currencies', 'tax', 'roles'].forEach((k) => { if (c.x[k]) S[k] = JSON.parse(JSON.stringify(c.x[k])); });
-    S.fees = feesFor(S.plans, JSON.parse(JSON.stringify((c.x && c.x.fees) || {})), false); S.plans.forEach((p) => { S.content[p.id] = S.content[p.id] || { agreement: S.agreements[0], tagline: p.desc, bullets: [], faq: [] }; S.limits.plans = S.limits.plans || {}; S.limits.plans[p.id] = Object.assign({ perTrader: 5, cap: 0, countries: '' }, S.limits.plans[p.id] || {}, { sold: soldThisMonth(p.id) }); }); };
+    S.fees = feesFor(S.plans, JSON.parse(JSON.stringify((c.x && c.x.fees) || {})), false); S.plans.forEach((p) => { S.content[p.id] = S.content[p.id] || { agreement: S.agreements[0], tagline: p.desc, bullets: [], faq: [] }; limPlan(p.id); }); };
   const campState = (c) => { if (c.paused) return ['Paused', 'ret']; const s = new Date(c.start), e = new Date(c.end); if (s > NOW) return ['Scheduled', 'sched']; if (e < NOW) return ['Ended', 'ended']; return ['Running', 'live']; };
   const fmtDT = (v) => v ? new Date(v).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
   const conv = (b, v) => v ? (b / v * 100) : 0;
@@ -764,9 +772,9 @@ function startCatalog(root) {
 
   function vLimits() {
     const L = S.limits;
-    const rows = S.plans.map((p) => { const l = L.plans[p.id]; const pct = l.cap ? Math.min(100, l.sold / l.cap * 100) : 0; return `<tr><td class="nw"><b>${esc(p.name)}</b>${limBoth(p.id) ? '<br><span class="hint">Counts 1-Step and 2-Step</span>' : ''}</td><td style="width:130px"><input type="number" min="0" value="${l.perTrader || ''}" placeholder="No Limit" data-bind="lim.perTrader" data-p="${p.id}" aria-label="Max per trader"></td>
+    const rows = S.plans.map((p) => { const l = L.plans[p.id]; const sold = SOLD[p.id] || 0; const pct = l.cap ? Math.min(100, sold / l.cap * 100) : 0; return `<tr><td class="nw"><b>${esc(p.name)}</b>${limBoth(p.id) ? '<br><span class="hint">Counts 1-Step and 2-Step</span>' : ''}</td><td style="width:130px"><input type="number" min="0" value="${l.perTrader || ''}" placeholder="No Limit" data-bind="lim.perTrader" data-p="${p.id}" aria-label="Max per trader"></td>
       <td style="width:130px"><input type="number" min="0" value="${l.cap || ''}" placeholder="No Cap" data-bind="lim.cap" data-p="${p.id}" aria-label="Monthly cap"></td>
-      <td style="min-width:180px">${l.cap ? `<div style="display:flex;align-items:center;gap:10px"><span style="flex:1;height:6px;border-radius:3px;background:#26262A;overflow:hidden"><span style="display:block;height:6px;width:${pct}%;background:${pct > 90 ? 'var(--no)' : 'var(--sky)'}"></span></span><span class="nw" style="font-size:12.5px">${l.sold} / ${l.cap}</span></div>` : `<span class="hint">${l.sold} Sold · No Cap</span>`}</td>
+      <td style="min-width:180px">${l.cap ? `<div style="display:flex;align-items:center;gap:10px"><span style="flex:1;height:6px;border-radius:3px;background:#26262A;overflow:hidden"><span style="display:block;height:6px;width:${pct}%;background:${pct > 90 ? 'var(--no)' : 'var(--sky)'}"></span></span><span class="nw" style="font-size:12.5px">${sold} / ${l.cap}</span></div>` : `<span class="hint">${sold} Sold · No Cap</span>`}</td>
       <td style="min-width:200px"><input value="${esc(l.countries)}" placeholder="Same as Global" data-bind="lim.countries" data-p="${p.id}" aria-label="Extra blocked countries"></td></tr>`; }).join('');
     return `<div class="ph"><div><h1>Limits and Restrictions</h1><p>Enforced at checkout before payment, and again by the server. These match the restrictions in the risk plan.</p></div></div>
     <div class="card"><div class="ch"><h3>Every Trader</h3></div><div class="cb fg"><div class="fg3">
@@ -1011,7 +1019,7 @@ function startCatalog(root) {
       case 'approveOne': case 'approveAll': { const L = priceDiffs(toCat()); const n = L.length;
         F.confirm('Approve Price and Rule Changes', `You are approving ${n ? (n === 1 ? 'this change as it is' : `these ${n} changes as they are`) : 'the price and rule changes in this draft as they are'} now: ${n ? L.slice(0, 12).join('; ') + (n > 12 ? `; and ${n - 12} more` : '') + '.' : 'see Changes and Publishing.'} Anyone who can publish can then put ${n === 1 ? 'it' : 'them'} live. If the draft changes again, it needs a new approval.`, 'Approve Changes')
           .then((y) => { if (y) approveDraft().then(() => render()); }); return 'noRender'; }
-      case 'staleLoad': { if (!STALE) return 'noRender'; const merged = loadStale(STALE); liveFloors(S, !(STALE.s.fmt >= 2)); S.fees = feesFor(S.plans, S.fees, true); S.plans.forEach((p) => { S.limits.plans[p.id] = Object.assign({ perTrader: 5, cap: 0, countries: '' }, S.limits.plans[p.id] || {}, { sold: soldThisMonth(p.id) }); }); S.staleDone = true; toast(merged ? 'Older draft merged: only its own changes came back. Check it before publishing.' : 'Older draft loaded. Its starting version was not saved, so check every value before publishing.'); return true; }
+      case 'staleLoad': { if (!STALE) return 'noRender'; const merged = loadStale(STALE); liveFloors(S, !(STALE.s.fmt >= 2)); S.fees = feesFor(S.plans, S.fees, true); S.plans.forEach((p) => limPlan(p.id)); S.staleDone = true; toast(merged ? 'Older draft merged: only its own changes came back. Check it before publishing.' : 'Older draft loaded. Its starting version was not saved, so check every value before publishing.'); return true; }
       case 'staleDrop': S.staleDone = true; return true;
       case 'exportCat': { const blob = new Blob([JSON.stringify(toCat(), null, 2)], { type: 'application/json' }); const a2 = document.createElement('a'); a2.href = URL.createObjectURL(blob); a2.download = 'funded-sky-catalog-v' + S.version + '.json'; document.body.appendChild(a2); a2.click(); setTimeout(() => { URL.revokeObjectURL(a2.href); a2.remove(); }, 500); toast('Catalog downloaded'); return 'noRender'; }
       case 'importCat': S.drawer = { kind: 'import', f: { text: '' } }; return true;
@@ -1363,7 +1371,7 @@ function startCatalog(root) {
   root.addEventListener('input', (e) => { if (!e.target.closest('#mnavsel')) touched = true; }, true);
   root.addEventListener('change', (e) => { if (e.target.id !== 'mnavsel') touched = true; }, true);
   root.addEventListener('click', (e) => { const el = e.target.closest('[data-act]'); if (el && !NAV_ACTS.has(el.dataset.act)) touched = true; }, true);
-  function saveDraft() { if (S.conflict) return Promise.resolve(); const s0 = draftOf(); lastDraft = canon(s0); const v = { base: LIVE.version || 1, snap: LIVE, s: s0 }; BO.store['catalog.draft'] = v;
+  function saveDraft() { if (S.conflict) return Promise.resolve(); const s0 = draftOf(); lastDraft = canon(s0); const v = { base: LIVE.version || 1, snap: JSON.parse(LIVE_TXT), s: s0 }; BO.store['catalog.draft'] = v;
     saving = F.api('/store/catalog.draft', { value: Object.assign({ cat: toCat() }, v), prevRev: draftRev }, 'PUT').then((r) => { if (r && r.rev) { draftRev = r.rev; v.rev = r.rev; } const by = {}; (((r || {}).draft || {}).changes || []).forEach((c) => { by[c.id] = c; });
       S.changes.forEach((c) => { const x = by[c.id]; if (x) Object.assign(c, { who: x.who, whoId: x.whoId, approved: !!x.approved, by2: x.by2 }); }); lastDraft = canon(draftOf());
       const was = JSON.stringify(S.appr); if (r && r.approval) S.appr = r.approval; if (JSON.stringify(S.appr) !== was && ['changes', 'overview'].includes(S.view)) render(); })

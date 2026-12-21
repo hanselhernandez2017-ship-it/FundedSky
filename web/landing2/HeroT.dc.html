@@ -4468,11 +4468,11 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="pc2-body">
 <div class="pc2-head"><span class="ht-pill">Plans</span><h2 id="pc2-h">Choose Your <em>FundedSky Account</em></h2><p class="pc2-sub">{{ pc.sub }}</p>
 <div class="pc2-rt-w">
-<sc-if value="{{ pc.sw }}" hint-placeholder-val="{{ false }}"><div class="pc2-rt" role="radiogroup" aria-label="Evaluation Type"><sc-for list="{{ pc.routes }}" as="o" hint-placeholder-count="2"><button type="button" role="radio" aria-checked="{{ o.on }}" onClick="{{ o.pick }}">{{ o.name }} <small>{{ o.note }}</small></button></sc-for></div></sc-if>
+<sc-if value="{{ pc.sw }}" hint-placeholder-val="{{ false }}"><div class="pc2-rt" role="radiogroup" aria-label="Evaluation Type"><sc-for list="{{ pc.routes }}" as="o" hint-placeholder-count="2"><button type="button" role="radio" aria-checked="{{ o.on }}" tabindex="{{ o.tab }}" onClick="{{ o.pick }}" onKeyDown="{{ o.kd }}">{{ o.name }} <small>{{ o.note }}</small></button></sc-for></div></sc-if>
 <sc-if value="{{ pc.one }}" hint-placeholder-val="{{ true }}"><p class="pc2-ex">One phase: reach the profit target and you’re funded.</p></sc-if>
 <sc-if value="{{ pc.two }}" hint-placeholder-val="{{ false }}"><p class="pc2-ex"><sc-if value="{{ pc.hasP }}" hint-placeholder-val="{{ true }}"><b>Phase 1:</b> reach {{ pc.p1 }}. <b>Phase 2:</b> reach {{ pc.p2 }}. </sc-if>{{ pc.then }}</p></sc-if>
 </div></div>
-<div class="pc2-sw"><span class="pc2-swl" id="pc2-szl">Account Size</span><div class="pc2-seg" role="radiogroup" aria-labelledby="pc2-szl"><sc-for list="{{ pc.sizes }}" as="z" hint-placeholder-count="6"><button type="button" role="radio" aria-checked="{{ z.on }}" onClick="{{ z.pick }}">{{ z.label }}</button></sc-for></div></div>
+<div class="pc2-sw"><span class="pc2-swl" id="pc2-szl">Account Size</span><div class="pc2-seg" role="radiogroup" aria-labelledby="pc2-szl"><sc-for list="{{ pc.sizes }}" as="z" hint-placeholder-count="6"><button type="button" role="radio" aria-checked="{{ z.on }}" tabindex="{{ z.tab }}" onClick="{{ z.pick }}" onKeyDown="{{ z.kd }}">{{ z.label }}</button></sc-for></div></div>
 <div class="pc2-grid"><sc-for list="{{ pc.cards }}" as="k" hint-placeholder-count="3">
 <article class="{{ k.cls }}">
 <div class="pc2-nm"><h3>{{ k.name }}</h3><sc-if value="{{ k.hasTag }}" hint-placeholder-val="{{ true }}"><span class="{{ k.tagCls }}">{{ k.tag }}</span></sc-if></div>
@@ -5300,7 +5300,9 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"page":{"editor":"enum","options":["home","packs","competitions","affiliates","blog","post"],"default":"home"},"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":10715}}'>
 class Component extends DCLogic {
-  constructor(p) { super(p); this.state = { i: 0, n: 0 }; }
+  constructor(p) { super(p); this.state = { i: 0, n: 0 };
+    // the pricing table's 1-Step / 2-Step choice and size, kept for this tab (fs_pc2) so Back from checkout shows the same table
+    try { const v = JSON.parse(sessionStorage.getItem('fs_pc2') || 'null'); if (v && (v.s === 1 || v.s === 2)) this.state.pcStep = v.s; if (v && Number(v.z) > 0) this.state.pcSize = Number(v.z); } catch (e) { /* no storage (canvas, private mode) */ } }
   componentDidMount() {
     // footer columns: open on desktop, accordions on phones; each summary tells screen readers whether its list is open (aria-expanded)
     try { const mq = matchMedia('(min-width:761px)'); const sync = (x) => { const b = x.querySelector('summary'); if (b) b.setAttribute('aria-expanded', x.open ? 'true' : 'false'); }; const all = () => document.querySelectorAll('.ft2-c'); const fit = () => all().forEach((x) => { x.open = mq.matches; sync(x); }); all().forEach((x) => x.addEventListener('toggle', () => sync(x))); fit(); mq.addEventListener('change', fit); } catch (e) { /* no document */ }
@@ -5727,13 +5729,20 @@ class Component extends DCLogic {
           cons ? 'Your best day can be at most ' + cons + '% of the payout window’s profit.' : '',
           pmin ? 'Minimum payout ' + m(pmin) + '.' : ''].filter(Boolean).join(' ');
         const t1 = step === 2 ? same((x) => (x.r.p2 ? num(x.r.target, z) : null)) : null; const t2 = step === 2 ? same((x) => (x.r.p2 ? num(x.r.p2.target, z) : null)) : null;
+        // "Lower Price" only when every 2-Step on sale costs less than its 1-Step at every size it is sold in (as the cards show them, codes included)
+        const lower = twos.length > 0 && twos.every((p) => { const o = ones.find((q) => q.family === p.family); return !!o && p.sizes.every((v, i) => { const j = o.sizes.indexOf(v); return j >= 0 && priceAt(p, i).now < priceAt(o, j).now; }); });
+        // a pick is kept for this tab (read in the constructor); the radio groups move with the arrow keys, Home and End, and only the chosen one is a tab stop
+        const pcSet = (o) => { this.setState(o); try { sessionStorage.setItem('fs_pc2', JSON.stringify({ s: o.pcStep != null ? o.pcStep : this.state.pcStep, z: o.pcSize != null ? o.pcSize : this.state.pcSize })); } catch (e) { /* no storage */ } };
+        const pcRadios = (list, sel) => list.map((x, i) => Object.assign(x, { tab: x.on ? '0' : '-1', kd: (e) => { const k = e.key; const at = list.findIndex((y) => y.on);
+          let j = k === 'ArrowRight' || k === 'ArrowDown' ? at + 1 : k === 'ArrowLeft' || k === 'ArrowUp' ? at - 1 : k === 'Home' ? 0 : k === 'End' ? list.length - 1 : null; if (j == null) return;
+          e.preventDefault(); j = (j + list.length) % list.length; if (j !== at) list[j].pick(); setTimeout(() => { const b = document.querySelector('.pc2 ' + sel + ' [aria-checked="true"]'); if (b) b.focus(); }, 30); } }));
         const asOne = step === 2 && rows.every((x) => { const o = ones.find((q) => q.family === x.p.family); const r = o ? ruleOf(o, z) : null; return !!r && r.f.dll === x.r.f.dll && r.f.maxLoss === x.r.f.maxLoss; });
         return {
           sub: step + '-Step evaluation on FundedSky Trade. Pay once, no time limit.',
           sw, one: step === 1, two: step === 2, hasP: t1 != null && t2 != null, p1: t1 + '%', p2: t2 + '%',
           then: asOne ? 'Then you’re funded on the plan’s 1-Step rules.' : 'Then you’re funded.',
-          routes: [[1, 'One Target'], [2, 'Two Targets · Lower Price']].map(([n, note]) => ({ name: n + '-Step', note, on: n === step, pick: () => this.setState({ pcStep: n, pcSize: z }) })),
-          sizes: sizes.map((v) => ({ label: Ks(v), on: v === z, pick: () => this.setState({ pcSize: v }) })),
+          routes: pcRadios([[1, 'One Target'], [2, lower ? 'Two Targets · Lower Price' : 'Two Targets']].map(([n, note]) => ({ name: n + '-Step', note, on: n === step, pick: () => pcSet({ pcStep: n, pcSize: z }) })), '.pc2-rt'),
+          sizes: pcRadios(sizes.map((v) => ({ label: Ks(v), on: v === z, pick: () => pcSet({ pcSize: v }) })), '.pc2-seg'),
           cards, sizeK: Ks(z), hasSame: !!(cap1 && cap2 && split), capN, cap1: cap1 ? m(cap1) : '', cap2: cap2 ? m(cap2) : '', split: split + '%', hasSplit90: !!split90, split90: split90 + '%',
           incl, payTxt: pay, bunOn: PL.some((p) => p.eval)
         };
