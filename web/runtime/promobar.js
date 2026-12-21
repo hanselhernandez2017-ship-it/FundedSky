@@ -45,7 +45,7 @@
     if (!p || !p.code || closed(p.code)) return;
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     const bar = document.createElement('div'); bar.className = 'fspb'; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Current offer');
-    const names = (ids) => { const n = ids.map((id) => id.charAt(0).toUpperCase() + id.slice(1)); return n; };
+    const names = (ids) => { const n = ids.map((id) => ({ sprint: 'Starter', wide: 'Pro' }[id] || id.charAt(0).toUpperCase() + id.slice(1))); return n; };
     const joinNames = (n, ids) => (n.length > 1 ? n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] : n.join('')) + (ids.indexOf('instant') >= 0 ? ' Accounts' : ' Evaluations');
     // p.where is the server's wording (web/runtime/plantext.js); the rest is for an older server that did not send it
     const where = p.where || joinNames(names(p.plans || []), p.plans || []);

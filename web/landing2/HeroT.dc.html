@@ -5309,7 +5309,7 @@ class Component extends DCLogic {
     const PCT = { sprint: [9, 3, 4], classic: [10, 3, 6], wide: [10, 4, 8] };
     // the one line under a plan name: its target, daily loss and max loss as a percent of the account, from the live rules when they are there
     const subOf = (id) => { const R0 = LV ? (LV.CAT.rules || {})[id] : null; let t = null; if (R0) { const z = Object.keys(R0).map(Number).filter((n) => n >= 25000).sort((a, b) => a - b)[0]; const r = z ? R0[z] : null; if (r && r.target) t = [r.target / z * 100, r.dll / z * 100, r.maxLoss / z * 100].map((v) => Math.round(v * 10) / 10); } t = t || PCT[id]; return t ? t[0] + '% target · ' + t[1] + '% daily · ' + t[2] + '% max' : 'One-step evaluation'; };
-    const SAMPLE_PL = [{ id: 'sprint', name: 'Sprint', eval: true, sizes: [5000, 10000, 25000, 50000, 100000, 200000], price: [25, 45, 115, 219, 419, 829] }, { id: 'classic', name: 'Classic', badge: 'Recommended', eval: true, sizes: [5000, 10000, 25000, 50000, 100000, 200000], price: [49, 89, 219, 399, 769, 1499] }, { id: 'wide', name: 'Wide', eval: true, sizes: [5000, 10000, 25000, 50000, 100000, 200000], price: [59, 109, 279, 529, 999, 1949] }];
+    const SAMPLE_PL = [{ id: 'sprint', name: 'Starter', eval: true, sizes: [5000, 10000, 25000, 50000, 100000, 200000], price: [25, 45, 115, 219, 419, 829] }, { id: 'classic', name: 'Classic', badge: 'Recommended', eval: true, sizes: [5000, 10000, 25000, 50000, 100000, 200000], price: [49, 89, 219, 399, 769, 1499] }, { id: 'wide', name: 'Pro', eval: true, sizes: [5000, 10000, 25000, 50000, 100000, 200000], price: [59, 109, 279, 529, 999, 1949] }];
     // act: the one-time activation fee per size, charged only after passing (Starter); 0 = none
     const PL = (LV ? LV.CAT.plans.filter((p) => p.active).map((p) => ({ id: p.id, name: p.short || p.name, eval: p.kind === 'evaluation', sizes: p.sizes.map((z) => z.size), price: p.sizes.map((z) => z.price), act: p.sizes.map((z) => Number(z.activation) || 0), badge: p.badge || '' })) : SAMPLE_PL)
       .map((p) => Object.assign(p, { act: p.act || p.sizes.map(() => 0), tag: p.badge || PTAG[p.id] || '', sub: subOf(p.id), promo: !!PR && PR.plans.includes(p.id) }));
@@ -5329,7 +5329,7 @@ class Component extends DCLogic {
     const BL = LV ? (((LV.CAT.bundleMode || 'ladder') === 'ladder') ? (LV.CAT.bundleLadder || [0, 10, 15, 20, 100]).map(Number) : null) : [0, 10, 15, 20, 100];
     const BCAP = LV && LV.CAT.maxDiscountPct != null ? Number(LV.CAT.maxDiscountPct) : 50;
     // the plans in the bundle (each plan's Catalog switch, plan.bundle in /api/catalog); each plan's accounts count on their own
-    const BPN = (LV ? (LV.CAT.plans || []).filter((p) => p.active !== false && p.bundle !== false).map((p) => p.short || p.name) : ['Sprint', 'Classic', 'Wide']);
+    const BPN = (LV ? (LV.CAT.plans || []).filter((p) => p.active !== false && p.bundle !== false).map((p) => p.short || p.name) : ['Starter', 'Classic', 'Pro']);
     const BPT = BPN.length > 1 ? BPN.slice(0, -1).join(', ') + ' or ' + BPN[BPN.length - 1] : (BPN[0] || '');
     const ORD = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th']; const ORDW = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth'];
     const stepTxt = (i) => { const v = BL[i % BL.length]; return v >= 100 ? ORD[i] + ' free' : ORD[i] + ' ' + v + '% off'; };
@@ -5594,7 +5594,7 @@ class Component extends DCLogic {
       isHtml: !!s.html, isImg: !s.html,
       viewCls: 'mk-view' + (s.html ? ' html' : ''), scrCls: 'mk-scr' + (s.html ? ' html' : ''),
       ddAccts: [
-        { size: '25000', name: '$25K Evaluation', sub: 'Sprint Plan · FundedSky Trade', tag: 'On Track', tagCls: 'dd-tag', bal: '$26,160',
+        { size: '25000', name: '$25K Evaluation', sub: 'Starter Plan · FundedSky Trade', tag: 'On Track', tagCls: 'dd-tag', bal: '$26,160',
           line: 'M0 36 L40 33 L80 30 L120 26 L160 22 L200 17 L240 12 L300 4', area: 'M0 36 L40 33 L80 30 L120 26 L160 22 L200 17 L240 12 L300 4 L300 40 L0 40Z',
           rows: [{ k: 'Profit Target', v: '+$1,160', s: 'of $2,250', cls: '', w: 'width: 52%;' }, { k: 'Max Loss Room', v: '$1,000', s: 'left', cls: 'g', w: 'width: 100%;' }, { k: 'Daily Loss Room', v: '$750', s: 'left', cls: 'g', w: 'width: 100%;' }] },
         { size: '25000', name: '$25K Funded', sub: 'Classic Plan · FundedSky Trade', tag: 'Funded', tagCls: 'dd-tag', bal: '$25,000',
@@ -5658,7 +5658,7 @@ class Component extends DCLogic {
       fq: (() => { const Q = [
         ['What Is a Perps Prop Firm?', 'You pay a one-time fee for an evaluation. Trade crypto perpetuals, and stocks, indices, metals and energy perps, on FundedSky Trade within the rules. Hit the profit target and you get a funded account, where you keep ' + lv.split + '% of the profit, or 90% with the add-on. All accounts trade in a simulated environment.'],
         ['Is This Real Money?', 'No. Evaluations and funded accounts are simulated. Your fee pays for the evaluation and our tools, and payouts are performance rewards under the Funded Trader Agreement.'],
-        ['Which Plan Should I Choose?', (() => { const has = (id) => PL.some((p) => p.id === id); return [has('sprint') ? 'Sprint is the lowest price to start (' + subOf('sprint') + ').' : '', has('classic') ? 'Classic is the one we recommend (' + subOf('classic') + ').' : '', has('wide') ? 'Wide gives you the most room (' + subOf('wide') + ').' : '', 'All three are one-step evaluations in sizes from ' + lv.minK + ' to ' + lv.maxK + '. The max loss is static, so it never moves up with your profit.'].filter(Boolean).join(' '); })()],
+        ['Which Plan Should I Choose?', (() => { const has = (id) => PL.some((p) => p.id === id); return [has('sprint') ? 'Starter is the lowest price to start (' + subOf('sprint') + ').' : '', has('classic') ? 'Classic is the one we recommend (' + subOf('classic') + ').' : '', has('wide') ? 'Pro gives you the most room (' + subOf('wide') + ').' : '', 'All three are one-step evaluations in sizes from ' + lv.minK + ' to ' + lv.maxK + '. The max loss is static, so it never moves up with your profit.'].filter(Boolean).join(' '); })()],
         ['What Can I Trade?', 'Crypto perpetuals, plus perps on stocks, indices, metals and energy, all on FundedSky Trade, our own platform. There is nothing to install or connect. Leverage depends on the market, up to 10x on Bitcoin and Ethereum.'],
         ['How Do the Loss Limits Work?', 'The max loss is static: it is measured from your starting balance and never trails your profit. The daily loss limit is measured from your equity at the start of the day, which is 00:00 UTC. Breaking either one ends the account.'],
         ['Is There a Time Limit or a Minimum Number of Days?', 'No. There is no time limit, no minimum trading days and no activation fee. You pass when you are flat and at the profit target.'],
@@ -5710,7 +5710,7 @@ class Component extends DCLogic {
       })(),
       bl: { posts: [
         { cat: 'Rules', min: '6 min read', t: 'Static Max Loss, Explained' },
-        { cat: 'Plans', min: '5 min read', t: 'Sprint, Classic or Wide: Which Plan Fits You' },
+        { cat: 'Plans', min: '5 min read', t: 'Starter, Classic or Pro: Which Plan Fits You' },
         { cat: 'Payouts', min: '4 min read', t: 'How Payouts Work, From Request to USDC' },
         { cat: 'Rules', min: '3 min read', t: 'What Happens When You Hit the Daily Loss Limit' }
       ] },
