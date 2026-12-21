@@ -38,8 +38,8 @@ function etAt(day, hh, mm) {
   for (const off of [4, 5]) { const t = new Date(Date.UTC(y, m - 1, d, hh + off, mm)); const p = DC().etParts(t); if (p.day === day && p.hm === want) return t; }
   return new Date(Date.UTC(y, m - 1, d, hh + 5, mm));
 }
-// The daily loss limit resets when the trading day ends: 6:00 PM ET on the current trading date (util.tradeDate)
-const resetAt = (now = new Date()) => etAt(tradeDate(now), 18, 0);
+// The daily loss limit resets when the trading day ends: 00:00 UTC after the current trading date (util.tradeDate)
+const resetAt = (now = new Date()) => new Date(Date.parse(tradeDate(now) + 'T00:00:00Z') + 86400000);
 // A promo's last day (YYYY-MM-DD, New York) ends at midnight ET after it
 const dayAfter = (day) => new Date(new Date(day + 'T12:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
 const promoEnd = (ends) => (/^\d{4}-\d{2}-\d{2}$/.test(String(ends || '')) ? etAt(dayAfter(ends), 0, 0) : null);

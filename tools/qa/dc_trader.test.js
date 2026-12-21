@@ -93,11 +93,11 @@ test('registry: five commands, guild-only, with the account and question options
   assert.ok(list.every((x) => x.dm_permission === false && x.description.length <= 100));
   assert.deepEqual(Object.keys(DC.plugins().get('account').autocomplete).sort(), ['account', 'faq', 'rules']);
 });
-test('times: the daily reset is 6:00 PM ET on the trading date, promo ends at midnight ET after the last day (DST both ways)', () => {
+test('times: the daily reset is 00:00 UTC after the trading date (weekends too), promo ends at midnight ET after the last day (DST both ways)', () => {
   const t = A._t;
-  assert.equal(t.resetAt(new Date('2026-12-04T22:30:00Z')).toISOString(), '2026-12-04T23:00:00.000Z', 'Friday 5:30 PM ET: today 6 PM');
-  assert.equal(t.resetAt(new Date('2026-12-04T23:30:00Z')).toISOString(), '2026-12-07T23:00:00.000Z', 'Friday after 6 PM: Monday\'s session');
-  assert.equal(t.resetAt(new Date('2026-07-01T12:00:00Z')).toISOString(), '2026-07-01T22:00:00.000Z', 'summer time');
+  assert.equal(t.resetAt(new Date('2026-12-04T22:30:00Z')).toISOString(), '2026-12-05T00:00:00.000Z', 'Friday evening: next UTC midnight');
+  assert.equal(t.resetAt(new Date('2026-12-05T23:59:59Z')).toISOString(), '2026-12-06T00:00:00.000Z', 'Saturday is a trading day');
+  assert.equal(t.resetAt(new Date('2026-07-01T00:00:00Z')).toISOString(), '2026-07-02T00:00:00.000Z', 'exactly midnight: the day just started');
   assert.equal(t.promoEnd('2026-11-30').toISOString(), '2026-12-01T05:00:00.000Z'); assert.equal(t.promoEnd('2026-07-04').toISOString(), '2026-07-05T04:00:00.000Z');
   assert.equal(t.promoEnd(''), null); assert.equal(t.signed(-56.4), '−$56'); assert.equal(t.signed(1234.5), '+$1,235'); assert.equal(t.acctArg(' fs-50k-1 '), 'FS-50K-1'); assert.equal(t.acctArg('x; drop'), '');
 });
