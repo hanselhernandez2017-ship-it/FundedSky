@@ -248,6 +248,7 @@
   function isPrac() { var r = curRow(); return !r || r.kind === 'practice'; }
   function acctStatus() { return S.acct && S.acct.acct && S.acct.acct.status || 'active'; }
   function canTrade() { return !S.acct || S.acct.acct.canTrade !== false; }
+  function mbarSync() { var mb = $('#mbar'); if (!mb) return; var off = !!S.me && (!canTrade() || mst(S.m) === 'halted'); $$('button', mb).forEach(function (b) { b.disabled = off; }); }
   function canClose() { return canTrade() || acctStatus() === 'paused'; }
   // market status: the board (Halt All, per-market close_only / halted) from the markets list, boot, the stream and the account
   function mst(id) { return S.haltAll ? 'halted' : S.mst[id] || 'open'; }
@@ -273,6 +274,7 @@
   function rulesHtml() {
     var r = curRow(); var R = r && r.rules; if (!R || !R.left) return '';
     var L = live(); var rows = [];
+    var st = r.status || acctStatus(); if (st === 'breached' || st === 'closed' || st === 'passed' || st === 'liquidated') { var lb = { breached: 'Account Closed (Breached)', closed: 'Account Closed', passed: 'Account Passed', liquidated: 'Account Closed' }[st]; return '<div class="rules" aria-label="Account rules"><div class="trow"><span>Status</span><b class="num ' + (st === 'passed' ? '' : 'dn') + '">' + lb + '</b></div></div>'; }
     var line = function (k, v, c) { rows.push('<div class="trow"><span>' + k + '</span><b class="num ' + (c || '') + '">' + v + '</b></div>'); };
     if (R.left.target != null) line('Profit Target Left', fusd(R.left.target));
     if (R.left.daily != null) line('Daily Loss Left', fusd(Math.max(0, R.left.daily)), R.left.daily <= 0 ? 'dn' : '');
@@ -536,11 +538,11 @@
     var n = 0;
     setInterval(function () {
       n++; if (D.visibilityState === 'hidden' || !S.m) return;
-      var sg = [S.haltAll, mst(S.m), S.halted, waitList(), S.acctId].join('|'); if (sg !== S.sig) { var first = !S.sig; S.sig = sg; dirty.q = dirty.acct = dirty.list = 1; var mb = $('#mbar'); if (mb) $$('button', mb).forEach(function (b) { b.disabled = !!S.me && mst(S.m) === 'halted'; }); if (!first) { listT = 0; listSoon(); } }
+      var sg = [S.haltAll, mst(S.m), S.halted, waitList(), S.acctId].join('|'); if (sg !== S.sig) { var first = !S.sig; S.sig = sg; dirty.q = dirty.acct = dirty.list = 1; var mb = $('#mbar'); mbarSync(); if (!first) { listT = 0; listSoon(); } }
       if (dirty.q) { dirty.q = 0; renderTop(); ticketEst(); }
       if (dirty.book && S.obtab === 'book') { dirty.book = 0; renderOB(); }
       if (dirty.trades && S.obtab === 'trades') { dirty.trades = 0; renderOB(); }
-      if (dirty.acct) { dirty.acct = 0; renderAcctTop(); renderBottom(); drawLines(); if (!S.tk.busy && !$('#tick').contains(D.activeElement)) renderTicket(); else ticketEst(); }
+      if (dirty.acct) { dirty.acct = 0; mbarSync(); renderAcctTop(); renderBottom(); drawLines(); if (!S.tk.busy && !$('#tick').contains(D.activeElement)) renderTicket(); else ticketEst(); }
       if (n % 5 === 0) { renderAcctTop(); tickPositions(); }
       if (n % 10 === 0 && dirty.list) { dirty.list = 0; if (ML.open) drawRows(); }
     }, 100);

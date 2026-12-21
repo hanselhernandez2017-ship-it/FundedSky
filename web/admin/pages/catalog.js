@@ -83,6 +83,9 @@ function startCatalog(root) {
   const addon = (id) => S.addons.find((a) => a.id === id);
   const plat = (id) => S.platforms.find((p) => p.id === id);
   const liveRule = (pid, size) => S.rules.filter((r) => r.plan === pid && r.size === size && r.status === 'live').sort((a, b) => b.version - a.version)[0];
+  const isRet = (p) => LIVE_PERPS && p.status === 'retired';
+  const livePl = () => LIVE_PERPS ? S.plans.filter((p) => !isRet(p)) : S.plans;
+  const dispSizes = (ps) => LIVE_PERPS ? SIZES.filter((s) => ps.some((p) => { const z = p.sizes.find((y) => y.size === s); return z && (z.active || z.price || !p.perps); })) : SIZES;
   const sizeOf = (pid, size) => plan(pid).sizes.find((z) => z.size === size);
   const promoState = (p) => {
     if (p.status === 'off') return ['Paused', 'ret'];
@@ -349,7 +352,8 @@ function startCatalog(root) {
   function vOverview() {
     const c = counts(); const ch = checks(); const errs = ch.filter((x) => x.lvl === 'err').length;
     const lowest = Math.min(...S.plans.flatMap((p) => p.sizes.filter((z) => z.active && z.price).map((z) => z.price)));
-    const rows = S.plans.map((p) => `<tr class="lk" data-act="openPlan" data-id="${p.id}"><td><span class="il"><b>${esc(p.name)}</b>${p.badge ? `<span class="b sched plain">${esc(p.badge)}</span>` : ''}</span></td><td>${badgeSt(p.status)}</td><td>${p.billing === 'monthly' ? 'Monthly' : 'One-Time'}</td>${SIZES.map((s) => { const z = sizeOf(p.id, s); return `<td class="num">${z.active ? (z.price ? (z.sched ? '<span class="il">' + money(z.price) + '<span class="b sched plain" title="Scheduled">→ ' + money(z.sched.price) + '</span></span>' : money(z.price)) : '<span class="b err plain">No Price</span>') : '<span style="color:var(--fa)">Off</span>'}</td>`; }).join('')}<td style="padding-left:28px">${p.perps ? 'FundedSky Trade' : S.platforms.filter((x) => p.platforms[x.id]).length + ' of 4'}</td></tr>`).join('');
+    const rowOf = (SZ) => (p) => `<tr class="lk" data-act="openPlan" data-id="${p.id}"><td><span class="il"><b>${esc(p.name)}</b>${p.badge ? `<span class="b sched plain">${esc(p.badge)}</span>` : ''}</span></td><td>${badgeSt(p.status)}</td><td>${p.billing === 'monthly' ? 'Monthly' : 'One-Time'}</td>${SZ.map((s) => { const z = sizeOf(p.id, s); return `<td class="num">${z.active ? (z.price ? (z.sched ? '<span class="il">' + money(z.price) + '<span class="b sched plain" title="Scheduled">→ ' + money(z.sched.price) + '</span></span>' : money(z.price)) : '<span class="b err plain">No Price</span>') : '<span style="color:var(--fa)">Off</span>'}</td>`; }).join('')}<td style="padding-left:28px">${p.perps ? 'FundedSky Trade' : S.platforms.filter((x) => p.platforms[x.id]).length + ' of 4'}</td></tr>`;
+    const lp = livePl(), rp = LIVE_PERPS ? S.plans.filter(isRet) : []; const SZL = dispSizes(lp); const rows = lp.map(rowOf(SZL)).join(''); const retTbl = rp.length ? `<details class="card retsec"><summary style="cursor:pointer;padding:12px 16px;font-weight:600">Retired Plans (${rp.length}) <span class="hint">Read only</span></summary><div class="tsc"><table class="t ckt"><thead><tr><th>Plan</th><th>Status</th><th>Billing</th>${dispSizes(rp).map((s) => `<th class="num" style="width:148px">${K(s)}</th>`).join('')}<th style="width:110px;padding-left:28px">Platforms</th></tr></thead><tbody>${rp.map(rowOf(dispSizes(rp))).join('')}</tbody></table></div></details>` : '';
     return `<div class="ph"><div><h1>Overview</h1><p>Everything the checkout offers right now, what's waiting in draft, and what needs fixing before you publish.</p></div><div class="act"><span class="envchip">Draft · ${c.changes} Unpublished</span></div></div>
     <div class="tiles">
       <div class="tile lk" data-act="go" data-v="plans"><span>Live Plans</span><b>${c.plans}</b><small>${S.plans.length - c.plans} in draft or retired</small></div>
@@ -358,7 +362,7 @@ function startCatalog(root) {
       <div class="tile lk" data-act="go" data-v="promos"><span>Live Promotions</span><b>${c.promos}</b><small>${S.promos.filter((p) => promoState(p)[0] === 'Scheduled').length} scheduled</small></div>
     </div>
     <div class="card"><div class="ch"><h3>What the Checkout Shows</h3><span class="lab">Live v${S.version} Plus Drafts</span><div class="r"><button class="pill sm" data-act="go" data-v="preview">Live Preview</button></div></div>
-    <div class="tsc"><table class="t ckt"><thead><tr><th>Plan</th><th>Status</th><th>Billing</th>${SIZES.map((s) => `<th class="num" style="width:148px">${K(s)}</th>`).join('')}<th style="width:110px;padding-left:28px">Platforms</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    <div class="tsc"><table class="t ckt"><thead><tr><th>Plan</th><th>Status</th><th>Billing</th>${SZL.map((s) => `<th class="num" style="width:148px">${K(s)}</th>`).join('')}<th style="width:110px;padding-left:28px">Platforms</th></tr></thead><tbody>${rows}</tbody></table></div></div>${retTbl}
     <div class="two eq">
     <div class="card m0"><div class="ch"><h3>Checks Before Publish</h3><div class="r">${errs ? `<span class="b err">${errs} Blocking</span>` : '<span class="b live">Ready</span>'}</div></div><div class="cb" style="padding:6px 16px">${ch.length ? ch.slice(0, 7).map((x) => `<div class="msg"><i style="color:${x.lvl === 'err' ? 'var(--no)' : x.lvl === 'warn' ? 'var(--wa)' : 'var(--sky)'}">${x.lvl === 'err' ? '✕' : x.lvl === 'warn' ? '!' : 'i'}</i><span>${esc(x.text)}</span></div>`).join('') : '<div class="empty">Everything checks out.</div>'}</div></div>
     <div class="card m0"><div class="ch"><h3>Unpublished Changes</h3><div class="r"><button class="lnk" data-act="go" data-v="changes">Review All</button></div></div><div class="tsc"><table class="t wrapm"><tbody>${S.changes.slice(0, 5).map((x) => `<tr><td><span class="b plain">${esc(x.area)}</span></td><td>${esc(x.text)}</td><td style="color:var(--mu);white-space:nowrap">${esc(x.when)}</td></tr>`).join('') || '<tr><td class="empty">No draft changes.</td></tr>'}</tbody></table></div></div>
@@ -366,25 +370,27 @@ function startCatalog(root) {
   }
 
   function vPlans() {
-    const rows = [...S.plans].sort((a, b) => a.sort - b.sort).map((p) => {
+    const prow = (p) => {
       const on = p.sizes.filter((z) => z.active);
       return `<tr class="lk" data-act="openPlan" data-id="${p.id}"><td class="mono">${p.sort}</td><td><b>${esc(p.name)}</b><div class="hint">/${esc(p.slug)}</div></td><td>${badgeSt(p.status)}</td><td>${p.billing === 'monthly' ? 'Monthly' : 'One-Time'}</td><td>${on.map((z) => K(z.size)).join(', ') || '—'}</td><td>${on.length ? money(Math.min(...on.map((z) => z.price || Infinity))) + '–' + money(Math.max(...on.map((z) => z.price))) : '—'}</td><td>${S.platforms.filter((x) => p.platforms[x.id]).map((x) => x.name).join(', ')}</td><td>${Object.values(p.addons).filter(Boolean).length}</td><td>${Object.values(p.bundles).filter(Boolean).length}</td><td>${p.badge ? `<span class="b sched plain">${esc(p.badge)}</span>` : ''}</td></tr>`;
-    }).join('');
+    };
+    const sorted = [...S.plans].sort((a, b) => a.sort - b.sort); const rows = sorted.filter((p) => !isRet(p)).map(prow).join(''); const retR = sorted.filter(isRet);
+    const retBlock = retR.length ? `<details class="card retsec"><summary style="cursor:pointer;padding:12px 16px;font-weight:600">Retired Plans (${retR.length}) <span class="hint">Read only</span></summary><div class="tsc"><table class="t"><tbody>${retR.map(prow).join('')}</tbody></table></div></details>` : '';
     return `<div class="ph"><div><h1>Plans</h1><p>Each plan is the root of what a trader buys. Open one to set its sizes, prices, platforms, add-ons and bundles.</p></div><div class="act"><button class="pill" data-act="newPlan">+ New Plan</button></div></div>
-    <div class="card"><div class="tsc"><table class="t"><thead><tr><th>Order</th><th>Plan</th><th>Status</th><th>Billing</th><th>Sizes On</th><th>Price Range</th><th>Platforms</th><th>Add-Ons</th><th>Bundles</th><th>Badge</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+    <div class="card"><div class="tsc"><table class="t"><thead><tr><th>Order</th><th>Plan</th><th>Status</th><th>Billing</th><th>Sizes On</th><th>Price Range</th><th>Platforms</th><th>Add-Ons</th><th>Bundles</th><th>Badge</th></tr></thead><tbody>${rows}</tbody></table></div></div>${retBlock}
     <p class="hint">Order sets the left-to-right order at checkout. Retired plans stay in the records so existing accounts keep working.</p>`;
   }
 
   function vPlan() {
     const p = plan(S.planId); if (!p) return vPlans();
-    const sizeRows = p.sizes.map((z, i) => { const r = liveRule(p.id, z.size); return `<tr><td class="swc">${sw(z.active, 'sizeActive', `data-i="${i}"`, 'Sell ' + K(z.size))}</td><td><div class="szo">${SZB(z.size, 32, 'c' + p.id, !z.active)}<div><b>${K(z.size)}</b><div class="hint mono nw">${p.slug.toUpperCase().replace('PLAN-', 'PLAN')}-${z.size / 1000}K</div></div></div></td>
+    const sizeRows = p.sizes.map((z, i) => { if (p.perps && z.size === 150000 && !z.active) return ''; const r = liveRule(p.id, z.size); return `<tr><td class="swc">${sw(z.active, 'sizeActive', `data-i="${i}"`, 'Sell ' + K(z.size))}</td><td><div class="szo">${SZB(z.size, 32, 'c' + p.id, !z.active)}<div><b>${K(z.size)}</b><div class="hint mono nw">${p.slug.toUpperCase().replace('PLAN-', 'PLAN')}-${z.size / 1000}K</div></div></div></td>
       <td style="width:110px"><input type="number" min="0" value="${z.price || ''}" placeholder="Price" data-bind="size.price" data-i="${i}" style="width:80px" aria-label="Price ${K(z.size)}"></td>
       <td style="width:110px"><input type="number" min="0" value="${z.compare || ''}" placeholder="None" data-bind="size.compare" data-i="${i}" style="width:80px" aria-label="Compare-at ${K(z.size)}"></td>
       <td style="width:110px"><input type="number" min="0" value="${z.floor || ''}" placeholder="None" data-bind="size.floor" data-i="${i}" style="width:80px" aria-label="Floor ${K(z.size)}"></td>
       <td style="white-space:nowrap">${z.sched ? `<span class="il" style="gap:6px"><span class="b sched">${money(z.sched.price)} on ${fmtD(z.sched.date)}</span><button class="ic" title="Cancel scheduled price" data-act="unsched" data-i="${i}">✕</button></span>` : `<button class="lnk" data-act="sched" data-i="${i}">Schedule</button>`}</td>
-      <td style="min-width:120px">${r ? `<button class="lnk" data-act="go" data-v="rules">v${r.version}</button><div class="hint nw">${money(r.target)} Target</div><div class="hint nw">${money(r.dd)} Drawdown</div>` : (z.active ? `<span class="il"><span class="b err plain">None</span><button class="lnk" data-act="firstRule" data-id="${p.id}|${z.size}">Create Rule Set</button></span>` : '<span class="hint">—</span>')}</td></tr>`; }).join('');
+      <td style="min-width:120px">${r ? `<button class="lnk" data-act="go" data-v="rules">v${r.version}</button><div class="hint nw">${money(r.target)} Target</div><div class="hint nw">${money(r.dd)} Max Loss</div>` : (z.active ? `<span class="il"><span class="b err plain">None</span><button class="lnk" data-act="firstRule" data-id="${p.id}|${z.size}">Create Rule Set</button></span>` : '<span class="hint">—</span>')}</td></tr>`; }).join('');
     const platRows = S.platforms.filter((x) => x.id !== 'fstrade').map((x) => `<tr><td class="swc">${sw(p.platforms[x.id], 'planPlat', `data-id="${x.id}"`, x.name)}</td><td><b>${x.name}</b></td><td><span class="b plain">${x.adapter}</span></td><td class="nw"><label class="chk"><input type="radio" name="defp" ${p.defPlatform === x.id ? 'checked' : ''} data-act="defPlat" data-id="${x.id}" ${p.platforms[x.id] ? '' : 'disabled'}> Default</label></td></tr>`).join('');
-    const adRows = S.addons.map((a) => `<tr><td class="swc">${sw(p.addons[a.id], 'planAddon', `data-id="${a.id}"`, a.name)}</td><td><b>${esc(a.name)}</b><div class="hint">${esc(a.effect)}</div></td><td>${a.pricing === 'flat' ? money(a.value) : a.value + '% of size price'}</td><td>${p.sizes.filter((z) => z.active && z.price).map((z) => `<span class="hint">${K(z.size)} ${money(a.pricing === 'flat' ? a.value : Math.round(z.price * a.value / 100))}</span>`).join(' · ')}</td></tr>`).join('');
+    const adRows = S.addons.filter((a) => !(p.perps && a.status === 'retired')).map((a) => `<tr><td class="swc">${sw(p.addons[a.id], 'planAddon', `data-id="${a.id}"`, a.name)}</td><td><b>${esc(a.name)}</b><div class="hint">${esc(a.effect)}</div></td><td>${a.pricing === 'flat' ? money(a.value) : a.value + '% of size price'}</td><td>${p.sizes.filter((z) => z.active && z.price).map((z) => `<span class="hint">${K(z.size)} ${money(a.pricing === 'flat' ? a.value : Math.round(z.price * a.value / 100))}</span>`).join(' · ')}</td></tr>`).join('');
     const bRows = S.bundles.map((b) => `<tr><td class="swc">${sw(p.bundles[b.id], 'planBundle', `data-id="${b.id}"`, b.name)}</td><td><b>${esc(b.name)}</b><div class="hint">${bundleSummary(b)} · ${b.stacks ? 'Codes stack' : 'No codes on top'}</div></td></tr>`).join('');
     return `<div class="crumb"><a data-act="go" data-v="plans">Plans</a> / ${esc(p.name)}</div>
     <div class="ph"><div><h1>${esc(p.name)}</h1><p>Changes here are saved to the draft and go live together when you publish.</p></div><div class="act">${isLocked(p.id) ? '<span class="b ret">Retired · Read Only</span>' : `<button class="pill" data-act="dupPlan">Duplicate</button>${p.status !== 'retired' ? '<button class="pill dng" data-act="retirePlan">Retire</button>' : '<button class="pill" data-act="restorePlan">Restore</button>'}<button class="pill" data-act="pvFrom" data-id="${p.id}">Preview at Checkout</button>`}</div></div>
@@ -413,7 +419,7 @@ function startCatalog(root) {
   }
 
   function vAvailability() {
-    const ps = S.plans;
+    const ps = livePl(); const SZA = dispSizes(ps);
     const row = (label, kind, id, sub) => `<tr><td>${label}${sub ? `<div class="hint">${sub}</div>` : ''}</td>${ps.map((p) => {
       let on, na = false;
       if (kind === 'size') { const z = sizeOf(p.id, id); on = z.active; }
@@ -425,9 +431,9 @@ function startCatalog(root) {
     }).join('')}</tr>`;
     return `<div class="ph"><div><h1>Availability</h1><p>One grid for every plan. A checkmark means checkout shows that option for that plan; the server rejects anything unchecked at payment.</p></div></div>
     <div class="card"><div class="tsc"><table class="mx"><thead><tr><th></th>${ps.map((p) => `<th>${esc(p.name)}<div class="hint" style="font-weight:400">${p.status === 'live' ? 'Live' : p.status === 'draft' ? 'Draft' : 'Retired'}</div></th>`).join('')}</tr></thead><tbody>
-    <tr class="g"><td colspan="4">Account Sizes</td></tr>${SIZES.map((s) => row(K(s), 'size', s)).join('')}
+    <tr class="g"><td colspan="4">Account Sizes</td></tr>${SZA.map((s) => row(K(s), 'size', s)).join('')}
     <tr class="g"><td colspan="4">Platforms</td></tr>${S.platforms.filter((x) => x.id !== 'fstrade').map((x) => row(x.name, 'plat', x.id, x.adapter)).join('')}
-    <tr class="g"><td colspan="4">Add-Ons</td></tr>${S.addons.map((a) => row(a.name, 'addon', a.id)).join('')}
+    <tr class="g"><td colspan="4">Add-Ons</td></tr>${S.addons.filter((a) => !(LIVE_PERPS && a.status === 'retired')).map((a) => row(a.name, 'addon', a.id)).join('')}
     <tr class="g"><td colspan="4">Bundles</td></tr>${S.bundles.map((b) => row(b.name, 'bundle', b.id)).join('')}
     </tbody></table></div></div><p class="hint">Turning a size on that has no price shows up in Checks Before Publish and blocks publishing.</p>`;
   }
@@ -500,6 +506,7 @@ function startCatalog(root) {
   }
   const pShow = (k, v) => (k === 'bestDayPct' && v !== '' && v != null ? r2(+v * 100) : (v == null ? '' : v));
   const pCheck = (v) => (v ? 'On' : 'Off');
+  const pSum = (v, P) => { const lv = (o) => PLEV.map(([k, l]) => `${l.replace(/ \(.*/, '')} ${((o || {}).lev || {})[k] == null ? '-' : o.lev[k] + 'x'}`).join(', '); return `v${v}: ${P.eval.targetPct}% target, ${P.eval.dllPct}% daily, ${P.eval.maxLossPct}% max, ${P.eval.oiPct}% open interest; leverage eval ${lv(P.eval)}; funded ${lv(P.funded)}`; };
   function perpsForm(f) {
     const P = f.perps; const I = (ph, k, l, hint, step) => `<div class="fl"><label>${l}</label><input type="number" step="${step || 'any'}" min="0" value="${pShow(k, P[ph][k])}" data-dfx="${ph}.${k}">${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
     const LV = (ph) => PLEV.map(([k, l]) => `<div class="fl"><label>${l} (x)</label><input type="number" step="any" min="0" value="${(P[ph].lev || {})[k] == null ? '' : P[ph].lev[k]}" data-dfx="${ph}.lev.${k}"></div>`).join('');
@@ -571,7 +578,7 @@ function startCatalog(root) {
   }
 
   function vBundles() {
-    const rows = S.bundles.map((b) => `<tr class="lk" data-act="editBundle" data-id="${b.id}"><td><b>${esc(b.name)}</b></td><td>${badgeSt(b.status)}</td><td>${b.type === 'tier' ? 'Quantity Tier' : b.type === 'mix' ? 'Mix and Match' : 'Fixed Bundle'}</td><td>${bundleSummary(b)}</td><td>${b.stacks ? 'Yes' : 'No'}</td><td>${S.plans.filter((p) => p.bundles[b.id]).map((p) => esc(p.name)).join(', ') || '—'}</td><td class="num">${b.uses}</td></tr>`).join('');
+    const rows = S.bundles.map((b) => `<tr class="lk" data-act="editBundle" data-id="${b.id}"><td><b>${esc(b.name)}</b></td><td>${badgeSt(b.status)}</td><td>${b.type === 'tier' ? 'Quantity Tier' : b.type === 'mix' ? 'Mix and Match' : 'Fixed Bundle'}</td><td>${bundleSummary(b)}</td><td>${b.stacks ? 'Yes' : 'No'}</td><td>${livePl().filter((p) => p.bundles[b.id]).map((p) => esc(p.name)).join(', ') || '—'}</td><td class="num">${b.uses}</td></tr>`).join('');
     const L = S.ladder; const nth = (i) => ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'][i] || (i + 1) + 'th';
     const lad = `<div class="card"><div class="ch"><h3>Bundle Ladder</h3><div class="r">${sw(L.on, 'ladderOn', '', 'Use the bundle ladder')}</div></div><div class="cb">
       <p class="hint" style="margin:0 0 14px;font-size:13px">${L.on ? 'On: this is how multi-account orders are priced. Promo codes, sales and affiliate codes come off first, then each extra account of the same plan gets more off. The cheapest accounts get the biggest cut, and after the last step it starts again. The bundles below are not used while the ladder is on.' : 'Off: the bundles below price multi-account orders, and only the best one applies.'}</p>
@@ -1064,7 +1071,7 @@ function startCatalog(root) {
       ${typeF}
       <label class="chk"><input type="checkbox" ${f.stacks ? 'checked' : ''} data-dfc="stacks"> Promo Codes Can Stack on Top of This Bundle</label>
       <div class="fl"><label>Status</label><select data-df="status"><option value="draft" ${f.status === 'draft' ? 'selected' : ''}>Draft</option><option value="live" ${f.status === 'live' ? 'selected' : ''}>Live</option><option value="retired" ${f.status === 'retired' ? 'selected' : ''}>Retired</option></select></div>
-      <div class="sec"><h4>Offered On</h4><div style="display:flex;flex-direction:column;gap:10px">${S.plans.map((p) => `<label class="chk"><input type="checkbox" ${f.on[p.id] ? 'checked' : ''} data-dfo="${p.id}"> ${esc(p.name)}</label>`).join('')}</div></div>`;
+      <div class="sec"><h4>Offered On</h4><div style="display:flex;flex-direction:column;gap:10px">${livePl().map((p) => `<label class="chk"><input type="checkbox" ${f.on[p.id] ? 'checked' : ''} data-dfo="${p.id}"> ${esc(p.name)}</label>`).join('')}</div></div>`;
     } else if (d.kind === 'promo') {
       title = f.id ? 'Edit Promotion' : 'New Promotion';
       body = `<div class="fg2"><div class="fl"><label>Name</label><input value="${esc(f.name)}" data-df="name"></div><div class="fl"><label>Type</label><div class="seg">${[['code', 'Code'], ['auto', 'Automatic']].map(([k, l]) => `<button class="${f.kind === k ? 'on' : ''}" data-act="pKind" data-k="${k}">${l}</button>`).join('')}</div></div></div>
@@ -1151,14 +1158,14 @@ function startCatalog(root) {
   }
 
 
-  const NAV = () => [['overview', 'Overview'], ['h', 'Catalog'], ['plans', 'Plans', S.plans.length], ['PLANS'], ['availability', 'Availability'], ['rules', 'Rule Sets', S.rules.filter((r) => r.status !== 'retired').length], ['fees', 'Resets and Fees'], ['addons', 'Add-Ons', S.addons.length], ['bundles', 'Bundles', S.bundles.length], ['promos', 'Promotions', S.promos.length], ['codes', 'Codes and Affiliates', S.affiliates.length], ['platforms', 'Platforms', S.platforms.filter((x) => x.id !== 'fstrade').length],
+  const NAV = () => [['overview', 'Overview'], ['h', 'Catalog'], ['plans', 'Plans', S.plans.length], ['PLANS'], ['availability', 'Availability'], ['rules', 'Rule Sets', S.rules.filter((r) => r.status !== 'retired').length], ['fees', 'Resets and Fees'], ['addons', 'Add-Ons', S.addons.length], ['bundles', 'Bundles', S.bundles.length], ['promos', 'Promotions', S.promos.length], ['codes', 'Codes and Affiliates', S.affiliates.length], ['platforms', LIVE_PERPS ? 'Platforms (Futures, Retired)' : 'Platforms', S.platforms.filter((x) => x.id !== 'fstrade').length],
     ['h', 'Checkout'], ['content', 'Checkout Content'], ['limits', 'Limits and Restrictions'], ['currency', 'Currencies and Tax'], ['preview', 'Live Preview'],
     ['h', 'Growth'], ['campaigns', 'Campaigns', S.campaigns.length], ['tests', 'Price Tests', S.tests.filter((t) => t.status === 'running').length], ['perf', 'Performance'], ['recovery', 'Abandoned Checkout'],
     ['h', 'Tools'], ['tester', 'Price Tester'], ['changes', 'Changes and Publishing', S.changes.length], ['integrations', 'Integrations', S.integrations.filter((x) => x.status === 'connected').length], ['roles', 'Permissions']];
   function navHtml() {
     return NAV().map((n) => {
       if (n[0] === 'h') return `<h6>${n[1]}</h6>`;
-      if (n[0] === 'PLANS') return S.plans.map((p) => `<button class="ni sub ${S.view === 'plan' && S.planId === p.id ? 'on' : ''}" data-act="openPlan" data-id="${p.id}"><span class="dot" style="background:${p.status === 'live' ? 'var(--ok)' : p.status === 'draft' ? 'var(--wa)' : 'var(--fa)'}"></span>${esc(p.name)}</button>`).join('');
+      if (n[0] === 'PLANS') return livePl().map((p) => `<button class="ni sub ${S.view === 'plan' && S.planId === p.id ? 'on' : ''}" data-act="openPlan" data-id="${p.id}"><span class="dot" style="background:${p.status === 'live' ? 'var(--ok)' : p.status === 'draft' ? 'var(--wa)' : 'var(--fa)'}"></span>${esc(p.name)}</button>`).join('');
       return `<button class="ni ${S.view === n[0] || (n[0] === 'plans' && S.view === 'plan') ? 'on' : ''}" data-act="go" data-v="${n[0]}">${n[1]}${n[2] != null ? `<i>${n[2]}</i>` : ''}</button>`;
     }).join('');
   }
@@ -1166,7 +1173,7 @@ function startCatalog(root) {
     let out = '', open = false;
     NAV().forEach((n) => {
       if (n[0] === 'h') { if (open) out += '</optgroup>'; out += `<optgroup label="${n[1]}">`; open = true; return; }
-      if (n[0] === 'PLANS') { out += S.plans.map((p) => `<option value="p:${p.id}" ${S.view === 'plan' && S.planId === p.id ? 'selected' : ''}>\u2003${esc(p.name)}</option>`).join(''); return; }
+      if (n[0] === 'PLANS') { out += livePl().map((p) => `<option value="p:${p.id}" ${S.view === 'plan' && S.planId === p.id ? 'selected' : ''}>\u2003${esc(p.name)}</option>`).join(''); return; }
       out += `<option value="v:${n[0]}" ${S.view === n[0] ? 'selected' : ''}>${n[1]}${n[2] != null ? ' (' + n[2] + ')' : ''}</option>`;
     });
     return out + (open ? '</optgroup>' : '');
@@ -1307,7 +1314,7 @@ function startCatalog(root) {
       const pl = plan(f.plan); const targets = f.allSizes ? pl.sizes.filter((z) => z.active).map((z) => z.size) : [f.size]; let n = 0;
       targets.forEach((sz) => { const cur = liveRule(f.plan, sz) || S.rules.filter((x) => x.plan === f.plan && x.size === sz && x.perps)[0]; if (!cur || !cur.perps) return; const P = perpsBuild(sz, f.perps); const ver = Math.max(...S.rules.filter((x) => x.plan === f.plan && x.size === sz).map((x) => x.version)) + 1;
         const r = { id: uid('r'), plan: f.plan, size: sz, version: ver, status: 'draft', accounts: 0, perps: P, target: P.eval.target, daily: P.eval.dll, dd: P.eval.maxLoss, ddType: 'Static', contracts: 0, minDays: 0, consistency: 0, split: P.funded.split, payoutMin: P.funded.payoutMin };
-        S.rules.push(r); n++; log('Rule Sets', `Draft v${ver} for ${pl.name} ${K(sz)}`, { before: `v${cur.version}: ${cur.perps.eval.targetPct}% target, ${cur.perps.eval.dllPct}% daily, ${cur.perps.eval.maxLossPct}% max`, after: `v${ver}: ${P.eval.targetPct}% target, ${P.eval.dllPct}% daily, ${P.eval.maxLossPct}% max`, approve: true }); });
+        S.rules.push(r); n++; log('Rule Sets', `Draft v${ver} for ${pl.name} ${K(sz)}`, { before: pSum(cur.version, cur.perps), after: pSum(ver, P), approve: true }); });
       if (!n) { toast('Nothing to save'); return; }
     } else if (kind === 'rule') {
       const r = ruleSync(Object.assign({}, f, { id: uid('r'), status: 'draft', accounts: 0 })); delete r.first; S.rules.push(r); const prev = liveRule(r.plan, r.size); log('Rule Sets', `Draft v${r.version} for ${plan(r.plan).name} ${K(r.size)}`, { before: prev ? `v${prev.version}: ${money(prev.target)} / ${money(prev.dd)}` : 'None', after: `v${r.version}: ${money(+r.target)} / ${money(+r.dd)}`, approve: true });
