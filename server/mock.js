@@ -12,6 +12,9 @@ const db = require('./db');
 const core = require('./core');
 const bcrypt = require('bcryptjs');
 const { rid } = require('./util');
+const R = require('./rules');
+const PQ = require('./trade/payquote');
+const bridge = require('./trade/bridge');
 
 const DOMAIN = 'mock.fundedsky.test';
 const LIKE = '%@' + DOMAIN;
@@ -30,61 +33,233 @@ const wpick = (pairs) => { const t = pairs.reduce((s, p) => s + p[1], 0); let r 
 const r2 = (v) => Math.round(v * 100) / 100;
 const DAY = 864e5;
 const iso = (d) => new Date(d).toISOString().slice(0, 10);
-const isWeekday = (d) => { const w = new Date(d).getUTCDay(); return w !== 0 && w !== 6; };
-// the next weekday on or after d (UTC noon)
-const weekday = (d) => { let t = new Date(iso(d) + 'T12:00:00Z').getTime(); while (!isWeekday(t)) t += DAY; return t; };
 
 const FIRST = ['James', 'Mia', 'Lucas', 'Sofia', 'Ethan', 'Ava', 'Noah', 'Isabella', 'Liam', 'Emma', 'Mateo', 'Olivia', 'Arjun', 'Priya', 'Kenji', 'Yuki', 'Daniel', 'Chloe', 'Omar', 'Layla', 'Diego', 'Valentina', 'Kwame', 'Amara', 'Felipe', 'Camila', 'Jonas', 'Elena', 'Marco', 'Giulia', 'Ivan', 'Anya', 'Tomas', 'Lena', 'Ali', 'Sara', 'Chen', 'Mei', 'Jae', 'Hana', 'Ryan', 'Grace', 'Tyler', 'Zoe', 'Andre', 'Nadia', 'Victor', 'Ines', 'Samuel', 'Leah', 'David', 'Hannah', 'Leo', 'Nora', 'Adam', 'Julia', 'Kai', 'Maya', 'Ben', 'Aisha', 'Rafael', 'Lucia', 'Erik', 'Freya', 'Hugo', 'Clara', 'Musa', 'Zainab', 'Ravi', 'Anika', 'Tariq', 'Yasmin', 'Pedro', 'Ana', 'Sean', 'Erin', 'Max', 'Emily', 'Nathan', 'Ella'];
 const LAST = ['Smith', 'Garcia', 'Johnson', 'Martinez', 'Brown', 'Lopez', 'Davis', 'Rodriguez', 'Wilson', 'Anderson', 'Patel', 'Sharma', 'Tanaka', 'Sato', 'Kim', 'Park', 'Nguyen', 'Chen', 'Wang', 'Li', 'Mensah', 'Okafor', 'Silva', 'Santos', 'Muller', 'Schmidt', 'Rossi', 'Bianchi', 'Novak', 'Kowalski', 'Ivanov', 'Petrov', 'Hassan', 'Ali', 'Khan', 'Haddad', 'Dubois', 'Martin', 'Bernard', 'Jansen', 'De Vries', 'Andersson', 'Nielsen', 'Murphy', 'Kelly', "O'Brien", 'Walker', 'Young', 'King', 'Wright', 'Scott', 'Green', 'Baker', 'Adams', 'Nelson', 'Hill', 'Campbell', 'Mitchell', 'Roberts', 'Carter', 'Phillips', 'Evans', 'Turner', 'Torres', 'Ramirez', 'Flores', 'Rivera', 'Gomez', 'Diaz', 'Reyes'];
 const COUNTRY = [['United States', 30], ['United Kingdom', 8], ['Canada', 6], ['Germany', 4], ['Australia', 4], ['India', 4], ['Nigeria', 3], ['Brazil', 3], ['Mexico', 3], ['France', 2.5], ['Spain', 2.5], ['Italy', 2], ['Netherlands', 2], ['Philippines', 2], ['South Africa', 2], ['Colombia', 2], ['Poland', 1.5], ['Ireland', 1.5], ['Sweden', 1.2], ['Japan', 1.2], ['South Korea', 1.2], ['Singapore', 1], ['United Arab Emirates', 1], ['Ghana', 1], ['Kenya', 1], ['Argentina', 1], ['Chile', 1], ['Portugal', 1], ['Turkey', 1], ['Malaysia', 1], ['Vietnam', 0.8], ['Thailand', 0.8], ['Indonesia', 0.8], ['New Zealand', 0.8], ['Switzerland', 0.7], ['Austria', 0.7], ['Belgium', 0.7], ['Denmark', 0.6], ['Norway', 0.6], ['Finland', 0.5], ['Czech Republic', 0.5], ['Romania', 0.5], ['Greece', 0.5], ['Peru', 0.5], ['Morocco', 0.4], ['Egypt', 0.4]];
-const INSTR = [['MNQ', 0.8], ['MES', 0.5], ['NQ', 20], ['ES', 12.5], ['CL', 10], ['GC', 10], ['YM', 5], ['RTY', 5]];
+// ---- FundedSky Trade history: UTC trading days (weekends too) on perps markets, in the shape the engine and the bridge write ----
+// Markets (our ids, server/trade/instruments.js) with a rough sample price and a weight; the leverage cap is the rules' own (rules.levClass)
+const MARKETS = [['BTC-PERP', 88000, 26], ['ETH-PERP', 3000, 20], ['SOL-PERP', 135, 12], ['XRP-PERP', 2.1, 6], ['DOGE-PERP', 0.14, 5], ['HYPE-PERP', 28, 5], ['LINK-PERP', 14, 3], ['AVAX-PERP', 22, 3],
+  ['XYZ-NVDA-PERP', 175, 6], ['XYZ-TSLA-PERP', 420, 4], ['XYZ-GOLD-PERP', 4200, 5], ['XYZ-CL-PERP', 58, 2], ['XYZ-SPX-PERP', 6900, 3]];
+const FEE = 0.00045; // taker fee per leg
+const utc0 = (t) => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); };
+const dstr = (t) => new Date(t).toISOString().slice(0, 10);
+const sig = (v) => Number(Number(v).toPrecision(6));
+const MIN = 6e4;
 
-// ---- one account's trading: days of trades that end in the outcome asked for ----
-// outcome: 'pass' reaches the profit target, 'breach' hits the max loss, 'live' still trading, 'funded' trading toward payouts
-function trading(acc, outcome, from, until) {
-  const start = Number(acc.start_bal); const maxLoss = start - Number(acc.floor); const target = acc.target || start * 0.06;
-  const days = []; let bal = start, peak = start, floor = start - maxLoss; let t = weekday(from); const stop = new Date(until).getTime();
-  const nDays = outcome === 'pass' ? ri(acc.minDays || 2, 9) : outcome === 'breach' ? ri(1, 8) : ri(2, 12);
-  for (let d = 0; d < nDays && t <= stop; d++) {
-    const left = nDays - d; let goal;
-    if (outcome === 'pass') goal = Math.max(target * 0.12, (start + target - bal) / left * (0.8 + rnd() * 0.6));
-    else if (outcome === 'breach') goal = left === 1 ? -(bal - floor) - ri(20, 150) : maxLoss * (gauss() * 0.22 - 0.12);
-    else goal = maxLoss * (gauss() * 0.18 + (outcome === 'funded' ? 0.07 : 0.01));
-    const n = ri(1, 3); const trades = []; let sum = 0;
-    for (let k = 0; k < n; k++) { const part = k === n - 1 ? goal - sum : goal / n * (0.4 + rnd() * 1.2) + maxLoss * 0.03 * gauss(); sum += r2(part);
-      const [ins] = [wpick(INSTR.map((x) => [x[0], 1]))]; const ts = t - 6.5 * 36e5 + ri(0, 380) * 6e4; // 9:30 to 15:50 ET, roughly
-      trades.push({ ts: new Date(ts).toISOString(), day: iso(t), ins, side: rnd() < 0.55 ? 'Buy' : 'Sell', qty: ri(1, Math.max(1, Math.round(start / 25000))), pnl: r2(part), hold: ri(1, 95) }); }
-    const pnl = r2(trades.reduce((s, x) => s + x.pnl, 0)); bal = r2(bal + pnl); peak = Math.max(peak, bal); floor = Math.min(start, Math.max(floor, peak - maxLoss));
-    days.push({ day: iso(t), pnl, n: trades.length, eod: bal, floor, trades });
-    if (outcome === 'breach' && bal <= floor) break; if (outcome === 'pass' && bal >= start + target) break;
-    t = weekday(t + DAY * ri(1, 2));
+// One round trip (open fill, close fill) whose net result (after both fees) is about `net`, sized on the account's equity
+function trip(net, eq, d0, cursor, slot) {
+  const m = wpick(MARKETS.map((x) => [x, x[2]])); const id = m[0]; const cap = R.PERPS_LEV[R.levClass(id)] || 3; const lev = ri(Math.min(2, cap), cap);
+  let N = Math.max(200, eq * lev * (0.08 + rnd() * 0.45)); let ret = net / N + FEE * 2;
+  if (Math.abs(ret) > 0.06) { N = Math.max(200, Math.abs(net) / 0.045); ret = net / N + FEE * 2; }
+  const side = rnd() < 0.55 ? 'buy' : 'sell'; const dir = side === 'buy' ? 1 : -1;
+  const entry = sig(m[1] * (0.85 + rnd() * 0.3)); const sz = sig(N / entry); const exit = sig(entry * (1 + dir * ret));
+  const realized = r2(sz * (exit - entry) * dir); const fo = r2(sz * entry * FEE); const fc = r2(sz * exit * FEE);
+  const hold = ri(2, Math.max(3, Math.min(500, Math.floor(slot * 0.6)))); const openAt = d0 + cursor * MIN; const closeAt = openAt + hold * MIN;
+  return { id, side, sz, entry, exit, realized, fo, fc, lev, hold, openAt, closeAt, notional: r2(sz * entry), net: r2(realized - fo - fc),
+    kind: realized > 0 && rnd() < 0.35 ? 'tp' : realized < 0 && rnd() < 0.4 ? 'sl' : 'close' };
+}
+// A day's trips that add up to `goal` (net)
+function dayTrips(goal, fb, d0, start) {
+  const n = Math.abs(goal) < start * 0.0015 ? 1 : ri(1, 4); const w = Array.from({ length: n }, () => 0.4 + rnd()); const sw = w.reduce((s, x) => s + x, 0); const slot = Math.floor(1380 / n);
+  let rem = goal; const out = [];
+  for (let k = 0; k < n; k++) { const net = k === n - 1 ? rem : goal * w[k] / sw + (n > 1 ? start * 0.002 * gauss() : 0); rem -= net; out.push(trip(net, fb, d0, k * slot + ri(0, Math.floor(slot / 3)), slot)); }
+  return out;
+}
+
+// The path of one account from `from` to `until`. A: { start, maxLine, tLine (evaluation target or null), dll }. outcome: pass | breach | live | funded.
+// F (funded accounts only): { rules (rules.rulesFor), a (accounts row), feeCents } so payouts are asked for when the payout quote
+// (server/trade/payquote.js, the same code the dashboard uses) says the account is eligible.
+// -> { days: [{ day, d0, fb, start, end, trips }], bal, res: null | { fin: 'pass'|'breach', rule, at }, pays }
+function genPath(A, outcome, from, until, F) {
+  const { start, maxLine, tLine } = A; const dll = A.dll > 0 ? A.dll : start * 0.03; const nowMs = Date.now();
+  let bal = start; const days = []; const pays = []; let res = null; let t = utc0(from); const stop = utc0(until); let done = 0;
+  let nWant = outcome === 'pass' ? ri(2, 14) : outcome === 'breach' ? ri(1, 12) : outcome === 'funded' ? ri(10, 45) : ri(2, 24);
+  const age = (stop - t) / DAY + 1; if (outcome === 'pass' || outcome === 'breach') nWant = Math.max(1, Math.min(nWant, Math.round(age * 0.55)));
+  const cush = maxLine + 0.2 * (start - maxLine);
+  for (; t <= stop && done < nWant && !res; t += DAY) {
+    const wk = [0, 6].includes(new Date(t).getUTCDay()); if (rnd() > (wk ? 0.5 : 0.78)) continue;
+    const left = nWant - done; const room = bal - maxLine; const fb = bal; let goal; let fin = null;
+    if (outcome === 'pass' && left === 1 && tLine != null) { fin = 'pass'; goal = tLine - bal + ri(5, Math.max(6, Math.round(start * 0.004))); }
+    else if (outcome === 'breach' && left === 1) { const m = ri(5, Math.max(6, Math.round(start * 0.003))); fin = 'breach'; goal = room <= dll * 0.97 ? -(room + m) : -(dll + m); }
+    else {
+      const sd = start * 0.012;
+      if (outcome === 'pass' && tLine != null) goal = (tLine - bal) / left * (0.4 + rnd() * 1.1) + sd * 0.3 * gauss();
+      else if (outcome === 'breach') goal = -dll * 0.6 * rnd() + sd * 0.25 * gauss();
+      else goal = start * (outcome === 'funded' ? 0.0016 : 0.0005) + sd * gauss();
+      goal = Math.max(goal, -0.7 * dll);
+      if (bal + goal < cush) goal = -Math.max(0, bal - cush) * rnd();
+      if (tLine != null && bal + goal > tLine - 0.004 * start) goal = Math.max(0, tLine - 0.004 * start - bal) * rnd();
+    }
+    goal = r2(goal); const trips = dayTrips(goal, fb, t, start); const end = r2(fb + trips.reduce((s, x) => s + x.net, 0)); bal = end;
+    const day = { day: dstr(t), d0: t, fb, start: fb, end, trips }; days.push(day); done++;
+    if (fin === 'pass' && tLine != null && end >= tLine) res = { fin: 'pass', rule: 'target', at: trips[trips.length - 1].closeAt };
+    else if (fin === 'breach' && (end <= maxLine || end <= fb - dll)) res = { fin: 'breach', rule: end <= maxLine ? 'maxLoss' : 'daily', at: trips[trips.length - 1].closeAt, line: end <= maxLine ? maxLine : r2(fb - dll), fb };
+    // a funded trader asks for a payout once the quote says so
+    if (F && !res && pays.length < 6 && rnd() < 0.5) {
+      const q = payoutQuote(F, A, days, pays, bal, t); const reqAt = t + 23 * 36e5 + ri(0, 50) * MIN;
+      if (q && q.eligible && reqAt < nowMs - 36e5) {
+        const m = rnd() < 0.6 ? 1 : 0.5 + rnd() * 0.5; let net = Math.floor(q.traderUsdc * m); if (net < q.payoutMin) net = Math.floor(q.traderUsdc);
+        if (net >= q.payoutMin) {
+          const gross = r2(net / (q.split / 100)); const after = r2(bal - gross); let qj = null; try { qj = JSON.parse(JSON.stringify(q)); } catch (e) { qj = { day: dstr(t) }; } if (qj) qj.day = dstr(t);
+          pays.push({ day: dstr(t), reqAt, gross, net, split: q.split, after, number: q.seq, fee: Number(q.feeRefundUsdc) || 0, quote: qj });
+          // the hold moves the day's start and end together, so it is never a daily gain or loss
+          day.start = r2(day.start - gross); day.end = r2(day.end - gross); bal = after;
+        }
+      }
+    }
   }
-  return { days, bal, peak, floor, last: days.length ? days[days.length - 1].day : null };
+  return { days, bal, res, pays };
+}
+// The payout quote of a funded account on the day `t`, from what the path has so far (days before it closed, today open)
+function payoutQuote(F, A, days, pays, bal, t) {
+  try {
+    const cur = days[days.length - 1];
+    const e = { ta: { start_balance: A.start, balance: bal }, pos: [], settings: {}, feeCents: F.feeCents || 0,
+      days: days.slice(0, -1).map((d) => ({ day: d.day, start_equity: d.start, end_equity: d.end })).concat([{ day: cur.day, start_equity: cur.start, end_equity: null }]),
+      pays: pays.map((p) => ({ status: 'paid', requested_at: new Date(p.reqAt).toISOString(), gross: p.gross, balance_after: p.after, quote: { day: p.day } })) };
+    const inp = bridge.inputsFor(F.rules, F.a, e); inp.account.today = cur.day; inp.account.equity = bal;
+    return PQ.computeQuote(inp);
+  } catch (e) { return null; }
 }
 
-async function insertTrading(accId, tr) {
-  const T = tr.days.flatMap((d) => d.trades); if (!T.length) return 0;
-  await db.q(`INSERT INTO trades(account_id,ts,day,instrument,side,qty,pnl,hold_min) SELECT $1, * FROM unnest($2::timestamptz[],$3::date[],$4::text[],$5::text[],$6::int[],$7::numeric[],$8::int[])`,
-    [accId, T.map((x) => x.ts), T.map((x) => x.day), T.map((x) => x.ins), T.map((x) => x.side), T.map((x) => x.qty), T.map((x) => x.pnl), T.map((x) => x.hold)]);
-  await db.q(`INSERT INTO days(account_id,day,pnl,n_trades,eod_balance,floor,closed) SELECT $1, * FROM unnest($2::date[],$3::numeric[],$4::int[],$5::numeric[],$6::numeric[],$7::bool[]) ON CONFLICT DO NOTHING`,
-    [accId, tr.days.map((d) => d.day), tr.days.map((d) => d.pnl), tr.days.map((d) => d.n), tr.days.map((d) => d.eod), tr.days.map((d) => d.floor), tr.days.map((d) => d.day < iso(Date.now()))]);
-  return T.length;
+// ---- writing it: rows are collected and written in bulk ----
+const BUF = {}; let BUFN = 0;
+const put = (table, row) => { (BUF[table] = BUF[table] || []).push(row); BUFN++; };
+const BULK = {
+  trades: [['account_id', 'text'], ['ts', 'timestamptz'], ['day', 'date'], ['instrument', 'text'], ['side', 'text'], ['qty', 'numeric'], ['pnl', 'numeric'], ['hold_min', 'int']],
+  days: [['account_id', 'text'], ['day', 'date'], ['pnl', 'numeric'], ['n_trades', 'int'], ['eod_balance', 'numeric'], ['floor', 'numeric'], ['closed', 'bool'], ['start_equity', 'numeric'], ['end_equity', 'numeric']],
+  trade_fills: [['acct_id', 'bigint'], ['market', 'text'], ['side', 'text'], ['px', 'numeric'], ['sz', 'numeric'], ['fee', 'numeric'], ['kind', 'text'], ['realized', 'numeric'], ['mark_px', 'numeric'], ['book_px', 'numeric'], ['slip_bps', 'numeric'], ['balance_after', 'numeric'], ['created_at', 'timestamptz']],
+  trade_days: [['acct_id', 'bigint'], ['day', 'date'], ['start_equity', 'numeric'], ['end_equity', 'numeric'], ['realized', 'numeric'], ['fees', 'numeric'], ['trades', 'int'], ['volume', 'numeric']],
+  trade_positions: [['acct_id', 'bigint'], ['market', 'text'], ['sz', 'numeric'], ['entry_px', 'numeric'], ['lev', 'int'], ['opened_at', 'timestamptz'], ['updated_at', 'timestamptz']],
+  trade_events: [['acct_id', 'bigint'], ['fs_account', 'text'], ['kind', 'text'], ['key', 'text'], ['data', 'jsonb'], ['done_at', 'timestamptz'], ['created_at', 'timestamptz']],
+  audit: [['actor_id', 'int'], ['action', 'text'], ['target', 'text'], ['meta', 'jsonb'], ['created_at', 'timestamptz']]
+};
+async function flush() {
+  for (const [table, cols] of Object.entries(BULK)) {
+    const rows = BUF[table]; if (!rows || !rows.length) continue;
+    const sel = cols.map(([, ty], i) => (ty === 'jsonb' ? `$${i + 1}::text[]` : `$${i + 1}::${ty}[]`)); const ex = cols.map(([, ty], i) => (ty === 'jsonb' ? `x${i}::jsonb` : `x${i}`));
+    const par = cols.map(([, ty], i) => rows.map((r) => (ty === 'jsonb' && r[i] != null ? JSON.stringify(r[i]) : r[i])));
+    await db.q(`INSERT INTO ${table}(${cols.map((c) => `"${c[0]}"`).join(',')}) SELECT ${ex.join(',')} FROM unnest(${sel.join(',')}) AS u(${cols.map((_, i) => 'x' + i).join(',')})${table === 'days' ? ' ON CONFLICT DO NOTHING' : table === 'trade_days' ? ' ON CONFLICT DO NOTHING' : ''}`, par);
+    BUF[table] = [];
+  }
+  BUFN = 0;
+}
+const iso8 = (t) => new Date(t).toISOString();
+
+// Write one account's history and set the rows the engine and the bridge would have set. acc: makeAccount's result; P: genPath's;
+// o: { at (the account was opened), phase (wanted when still trading: 'active'), closeAt/closeWhy (closed afterwards), pause, openPos }
+async function finish(acc, P, o = {}) {
+  const A = acc.A; const nowMs = Date.now(); const today = dstr(nowMs); const d0 = utc0(nowMs); const days = P.days; let bal = P.bal; const fsId = acc.id; const T = acc.tid;
+  const last = days.length ? days[days.length - 1] : null; const lastAt = last ? last.trips[last.trips.length - 1].closeAt : o.at;
+  let status = 'active'; let phase = 'active'; let why = null; let at = null; const res = P.res;
+  if (res && res.fin === 'pass') { status = 'passed'; phase = 'passed'; at = res.at; }
+  else if (res && res.fin === 'breach') { status = 'breached'; phase = 'breached'; at = res.at; }
+  const usd = (v) => '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (status === 'breached') why = res.rule === 'maxLoss' ? `Max loss: equity fell to ${usd(last.end)}, below the max loss line of ${usd(A.maxLine)} (${usd(A.start - A.maxLine)} max loss)` : `Daily loss: equity fell to ${usd(last.end)}, below the daily loss line of ${usd(res.line)} (${usd(A.dll)} daily loss)`;
+  let closedAt = null; let closedWhy = null;
+  if (o.closeAt) { status = 'closed'; phase = 'closed'; closedAt = o.closeAt; closedWhy = o.closeWhy || 'Closed'; }
+  const live = status === 'active';
+  // fills, days and legacy rows
+  let hi = A.start; let peak = A.start; let best = 0; let winDays = 0; let cbest = 0; const lastPay = P.pays.length ? P.pays[P.pays.length - 1].day : null;
+  for (const d of days) {
+    let b = d.fb; let real = 0; let fees = 0; let vol = 0;
+    for (const x of d.trips) {
+      b = r2(b - x.fo); put('trade_fills', [T, x.id, x.side, x.entry, x.sz, x.fo, 'trade', 0, x.entry, x.entry, r2(rnd() * 1.5), b, iso8(x.openAt)]);
+      b = r2(b + x.realized - x.fc); put('trade_fills', [T, x.id, x.side === 'buy' ? 'sell' : 'buy', x.exit, x.sz, x.fc, x.kind, x.realized, x.exit, x.exit, r2(rnd() * 1.5), b, iso8(x.closeAt)]);
+      real += x.realized; fees += x.fo + x.fc; vol += x.notional + r2(x.sz * x.exit);
+      put('trades', [fsId, iso8(x.closeAt), d.day, x.id, x.side === 'buy' ? 'Buy' : 'Sell', x.sz, x.net, x.hold]);
+    }
+    const pnl = r2(d.end - d.start); peak = Math.max(peak, d.end); best = Math.max(best, pnl); if (!lastPay || d.day > lastPay) { cbest = Math.max(cbest, pnl); if (pnl >= A.start * 0.005) winDays++; }
+    put('trade_days', [T, d.day, d.start, d.end, r2(real), r2(fees), d.trips.length * 2, r2(vol)]);
+    put('days', [fsId, d.day, pnl, d.trips.length, d.end, A.maxLine, d.day < today, d.start, d.end]);
+    hi = Math.max(hi, d.end);
+  }
+  // today's open day on a live account (a day row with no end, and sometimes a position still open)
+  let upd = {}; let lev = {}; const pause = live && o.pause;
+  if (live || pause) {
+    let fee = 0;
+    if (o.openPos && bal > 0) {
+      // only on a market the price feed is quoting right now (an entry far from the live mark would be judged by the engine at once)
+      const qf = (() => { try { return require('./trade/feed').get(); } catch (e) { return null; } })(); const live = qf ? MARKETS.map((x) => [x, (qf.quote(x[0]) || {})]).filter((x) => x[1].mark > 0 && !x[1].halted) : [];
+      if (live.length) {
+      const pk = wpick(live.map((x) => [x, x[0][2]])); const m = pk[0]; const cap = R.PERPS_LEV[R.levClass(m[0])] || 3; const lv = ri(1, Math.min(3, cap)); const entry = sig(pk[1].mark); const N = bal * lv * (0.03 + rnd() * 0.12);
+      const sz = sig(N / entry); fee = r2(sz * entry * FEE); const side = rnd() < 0.55 ? 'buy' : 'sell'; const openAt = Math.max(d0 + MIN, nowMs - ri(5, 600) * MIN);
+      put('trade_fills', [T, m[0], side, entry, sz, fee, 'trade', 0, entry, entry, r2(rnd() * 1.5), r2(bal - fee), iso8(openAt)]);
+      put('trade_positions', [T, m[0], side === 'buy' ? sz : -sz, entry, lv, iso8(openAt), iso8(openAt)]); lev[m[0]] = lv; upd.openAt = openAt;
+      put('trade_days', [T, today, bal, null, 0, fee, 1, r2(sz * entry)]);
+      } else put('trade_days', [T, today, bal, null, 0, 0, 0, 0]);
+    } else put('trade_days', [T, today, bal, null, 0, 0, 0, 0]);
+    upd.dayStart = bal; bal = r2(bal - fee); upd.fee = fee;
+  }
+  // payouts
+  let paid = 0;
+  for (const p of P.pays) {
+    const code = 'PO-' + (await db.one("SELECT nextval('seq_payout') n")).n; const review = Math.max(1.5, Math.min(20, 7 + gauss() * 3.2)) * 36e5; const appAt = p.reqAt + review; const recent = appAt > nowMs || p.reqAt > nowMs - 40 * 36e5; /* the last day and a half are still in review */
+    const po = await db.one(`INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,status,note,requested_at,approved_at,paid_at,balance_after,quote,fee_refund)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'Rise',$8,$9,'',$10,$11,$12,$13,$14,$15) RETURNING id`,
+    [code, fsId, acc.uid, p.number, p.gross, p.split, p.net, pick(['USDC', 'Bank transfer', 'USDC']), recent ? 'requested' : 'paid', iso8(p.reqAt), recent ? null : iso8(appAt), recent ? null : iso8(appAt + ri(1, 4) * 36e5), p.after, JSON.stringify(p.quote), p.fee]);
+    put('trade_events', [T, fsId, 'adjusted', 'adjusted:payout:' + po.id + ':hold', { amount: -p.gross, reason: `Payout ${code} requested`, key: `payout:${po.id}:hold`, shiftDay: true, balanceAfter: p.after, sample: true }, iso8(p.reqAt), iso8(p.reqAt)]);
+    P.made = (P.made || []).concat([{ code, amount: p.net, fee: p.fee, recent }]); if (!recent) paid += p.net;
+  }
+  // events: the terminal one, marked done so the outbox never sends mail or alerts for sample data
+  const evAt = at || closedAt || lastAt;
+  if (status === 'breached') { put('trade_events', [T, fsId, 'breached', `breached:${T}:1`, { msg: why, rule: res.rule, equity: last.end, day: last.day, sample: true }, iso8(evAt), iso8(evAt)]); put('audit', [null, 'rule.breach', fsId, { reason: why, rule: res.rule, equity: last.end, trade: 'T' + T, sample: true }, iso8(evAt)]); }
+  if (status === 'passed' || (status === 'closed' && o.passedAt)) { const pa = o.passedAt || at; put('trade_events', [T, fsId, 'passed', `passed:${T}:1`, { equity: last ? last.end : null, target: A.tLine, day: last ? last.day : null, sample: true }, iso8(pa), iso8(pa)]); put('audit', [null, 'rule.pass', fsId, { equity: last ? last.end : null, target: A.tLine, trade: 'T' + T, sample: true }, iso8(pa)]); }
+  if (status === 'closed') put('trade_events', [T, fsId, 'closed', `closed:${T}:1`, { reason: closedWhy, sample: true }, iso8(closedAt), iso8(closedAt)]);
+  if (pause) put('trade_events', [T, fsId, 'paused', `paused:${T}:1`, { reason: 'Under review (sample)', sample: true }, iso8(nowMs - ri(1, 5) * DAY), iso8(nowMs - ri(1, 5) * DAY)]);
+  // the trade account and the FundedSky account
+  const st = pause ? 'paused' : status; const lastTs = upd.openAt || lastAt;
+  await db.q(`UPDATE trade_accounts SET status=$2, balance=$3, lev=$4, day_start_equity=$5, day_start_at=$6, high_water=$7, breached_at=$8, passed_at=$9, paused_at=$10, closed_at=$11, closed_reason=$12, created_at=$13, updated_at=$14 WHERE id=$1`,
+    [T, st, bal, JSON.stringify(lev), live || pause ? upd.dayStart : last ? last.end : A.start, live || pause ? iso8(d0) : null, Math.max(hi, bal), status === 'breached' ? iso8(at) : null, status === 'passed' || o.passedAt ? iso8(o.passedAt || at) : null, pause ? iso8(nowMs - 3 * DAY) : null,
+      closedAt ? iso8(closedAt) : status === 'breached' ? iso8(at) : null, closedWhy || (status === 'breached' ? why : null), iso8(o.at), iso8(Math.max(lastTs, o.at))]);
+  await db.q('UPDATE trade_events SET done_at=COALESCE(done_at, created_at), created_at=$2 WHERE acct_id=$1 AND kind=$3', [T, iso8(o.at), 'opened']);
+  await db.q(`UPDATE accounts SET created_at=$2, balance=$3, peak_eod=$4, days_traded=$5, last_trade_at=$6, today_date=$7, today_pnl=$8, best_day=$9, phase=$10, breached_at=$11, breach_reason=$12, passed_at=$13, closed_at=$14,
+    funded_at=CASE WHEN kind='funded' THEN $2::timestamptz ELSE NULL END, payout_count=$15, paid_total=$16, last_payout_at=$17, cycle_best=$18, cycle_win_days=$19 WHERE id=$1`,
+  [fsId, iso8(o.at), bal, peak, days.length, days.length || upd.openAt ? iso8(lastTs) : null, live || pause ? today : last ? last.day : null, live || pause ? -upd.fee : 0, best, phase,
+    status === 'breached' ? iso8(at) : null, status === 'breached' ? why : closedWhy, status === 'passed' || o.passedAt ? iso8(o.passedAt || at) : null, closedAt ? iso8(closedAt) : null,
+    P.pays.length, paid, P.pays.length ? iso8(P.pays[P.pays.length - 1].reqAt) : null, cbest, winDays]);
+  if (BUFN > 25000) await flush();
+  return { status: st, phase, bal, last, days: days.length, trips: days.reduce((s, d) => s + d.trips.length, 0), pays: P.pays.length };
 }
 
-async function makeAccount(uid, orderId, plan, size, kind, parentId, cat) {
-  const id = await core.createAccount(db, { userId: uid, orderId, plan, size, platform: pick(['Tradovate', 'Tradovate', 'NinjaTrader', 'TradingView', 'Rithmic']), addons: [], kind, parentId });
-  const a = await db.one('SELECT id, start_bal, floor, rs FROM accounts WHERE id=$1', [id]);
-  const ev = (a.rs && a.rs.o && a.rs.o.eval) || {}; a.target = Number(ev.target) || size * 0.06; a.minDays = Number(ev.minDays) || 2; return a;
+// A new account (core.createAccount opens its trade account too). -> { id, uid, row, tid, A }
+async function makeAccount(uid, orderId, plan, size, kind, parentId, cat, opt = {}) {
+  const id = await core.createAccount(db, { userId: uid, orderId, plan, size, platform: 'FundedSky Trade', addons: opt.addons || [], kind, parentId, rs: opt.rs, fees: opt.fees, comp: opt.comp });
+  const row = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); const ta = await db.one('SELECT id, kind, rules, start_balance FROM trade_accounts WHERE fs_account=$1', [id]);
+  const S = ta.rules || {}; const start = Number(ta.start_balance); const L = S.lines || {};
+  return { id, uid, row, tid: ta.id, tkind: ta.kind, A: { start, maxLine: Number(L.max != null ? L.max : start - Number(S.maxLoss || 0)), tLine: L.target != null ? Number(L.target) : null, dll: Number(S.dll) || 0 } };
 }
+// Give an account made by core (a purchase) its history: for the demo seed (server/seed.js). outcome: pass | breach | live | funded
+async function history(accId, outcome, bought, opt = {}) {
+  const row = await db.one('SELECT * FROM accounts WHERE id=$1', [accId]); const ta = await db.one('SELECT id, kind, rules, start_balance FROM trade_accounts WHERE fs_account=$1', [accId]); if (!row || !ta) return null;
+  const S = ta.rules || {}; const start = Number(ta.start_balance); const L = S.lines || {};
+  const acc = { id: accId, uid: row.user_id, row, tid: ta.id, A: { start, maxLine: Number(L.max != null ? L.max : start - Number(S.maxLoss || 0)), tLine: L.target != null ? Number(L.target) : null, dll: Number(S.dll) || 0 } };
+  const cat = await core.catalog(); const F = row.kind === 'funded' ? funded(acc, cat) : null;
+  const P = genPath(acc.A, outcome === 'funded' && !F ? 'live' : outcome, bought + DAY / 2, Date.now() - DAY / 2, F);
+  const r = await finish(acc, P, Object.assign({ at: bought }, opt)); await flush(); return r;
+}
+// What genPath needs to ask the payout quote about a funded account
+function funded(acc, cat) {
+  const fee = Number((acc.row.fees || {}).price) || 0;
+  return { rules: R.rulesFor(cat, acc.row), a: acc.row, feeCents: fee > 0 ? Math.round(fee * 100) : 0 };
+}
+
 
 const state = async () => ((await db.one("SELECT v FROM kv WHERE k='mock.state'")) || {}).v || null;
 const putKv = (k, v) => db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [k, JSON.stringify(v)]);
 const getKv = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v;
 
+// The plan a competition account is on: Classic (else the first active evaluation plan with that size)
+function compPlan(cat, size) {
+  const ev = cat.plans.filter((p) => p.active !== false && p.kind !== 'funded'); const p = ev.find((x) => x.id === 'classic' && x.sizes.some((z) => z.size === size)) || ev.find((x) => x.sizes.some((z) => z.size === size)) || ev[0];
+  const sz = p.sizes.some((z) => z.size === size) ? size : p.sizes.map((z) => z.size).sort((a, b) => Math.abs(a - size) - Math.abs(b - size))[0];
+  return { plan: p.id, size: sz };
+}
 async function seed() {
   if (await state()) { console.log('[mock] already seeded'); return; }
   const t0 = Date.now(); const now = Date.now(); const cat = await core.catalog();
-  const evalPlans = cat.plans.filter((p) => p.active !== false && p.kind !== 'funded'); const instant = cat.plans.find((p) => p.id === 'instant' && p.active !== false);
+  const evalPlans = cat.plans.filter((p) => p.active !== false && p.kind !== 'funded');
   const priceOf = (plan, size) => { const p = cat.plans.find((x) => x.id === plan); const z = p && p.sizes.find((s) => s.size === size); return z ? Number(z.price) : 0; };
   const hash = await bcrypt.hash(rid(24), 6);
   await putKv('mock.state', { at: new Date().toISOString(), status: 'seeding' });
@@ -107,56 +282,45 @@ async function seed() {
   const refBy = new Map(); users.forEach((u) => { if (affs.length && rnd() < 0.18) { const a = pick(affs); if (u.at > new Date(a.since).getTime()) refBy.set(u.id, a); } });
   if (refBy.size) { const ids = [...refBy.keys()]; await db.q('UPDATE users u SET referred_by = x.a FROM unnest($1::int[],$2::int[]) x(id,a) WHERE u.id=x.id', [ids, ids.map((id) => refBy.get(id).user)]); }
 
-  // 3. orders, accounts, trades and payouts
+  // 3. orders, accounts, trades and payouts (Sprint, Classic and Wide at catalog sizes and prices; every account trades on FundedSky Trade)
   console.log('[mock] creating accounts and trades'); let nTrades = 0, nAcc = 0, nPay = 0; const featured = []; const RATE = { Bronze: 10, Silver: 12, Gold: 15 };
+  const addonPct = (id) => Number(((cat.addons || {})[id] || {}).pct) || 0;
   for (let ui = 0; ui < users.length; ui++) {
     const u = users[ui]; const buys = rnd() < 0.36 ? 0 : wpick([[1, 78], [2, 16], [3, 6]]); let kyc = false; /* about a third sign up and never buy */
     for (let b = 0; b < buys; b++) {
-      const isInst = instant && rnd() < 0.12; const p = isInst ? instant : pick(evalPlans); const size = wpick([[25000, 25], [50000, 40], [100000, 22], [150000, 13]]);
+      const p = wpick(evalPlans.map((x) => [x, x.id === 'classic' ? 50 : x.id === 'sprint' ? 30 : 20])); const size = wpick([[5000, 12], [10000, 18], [25000, 28], [50000, 24], [100000, 13], [200000, 5]]);
       if (!p.sizes.find((z) => z.size === size)) continue; const price = priceOf(p.id, size); const bought = Math.min(now - DAY, u.at + (b * ri(5, 40) + ri(0, 3)) * DAY + ri(1, 8) * 36e5);
-      const aff = refBy.get(u.id); const comm = aff ? { aff: aff.user, amt: r2(price * RATE.Bronze / 100) } : null; if (aff) aff.n++;
+      const addons = ['split90', 'feeBack'].filter((x) => rnd() < (x === 'split90' ? 0.2 : 0.3) && cat.addons && cat.addons[x]); const total = r2(price * (1 + addons.reduce((s, x) => s + addonPct(x), 0) / 100));
+      const aff = refBy.get(u.id); const comm = aff ? { aff: aff.user, amt: r2(total * RATE.Bronze / 100) } : null; if (aff) aff.n++;
+      const lines = [{ label: `${p.short || p.name} $${size / 1000}K`, amount: price }].concat(addons.map((x) => ({ label: cat.addons[x].name, amount: r2(price * addonPct(x) / 100) })));
       const o = await db.one(`INSERT INTO orders(code,user_id,kind,lines,items,subtotal,discount,total,status,pay_method,provider,paid_at,created_at,meta)
-        VALUES($1,$2,$3,$4,$5,$6,0,$6,'paid','Card','mock',$7,$7,$8) RETURNING id, code`,
-      [await core.ordCode(), u.id, isInst ? 'instant' : 'evaluation', JSON.stringify([{ label: `${p.short || p.name} $${size / 1000}K`, amount: price }]), JSON.stringify([{ plan: p.id, size, platform: 'Tradovate', addons: [], qty: 1, unit: price }]), price, new Date(bought).toISOString(), JSON.stringify(Object.assign({ mock: true, fulfilled: true }, comm ? { comm } : {}))]);
-      await db.q("INSERT INTO points_log(user_id,label,delta,kind,created_at) VALUES($1,$2,$3,'earned',$4)", [u.id, 'Credits for order ' + o.code, Math.round(price * 5), new Date(bought).toISOString()]).catch(() => db.q("INSERT INTO points_log(user_id,label,delta,kind) VALUES($1,$2,$3,'earned')", [u.id, 'Credits for order ' + o.code, Math.round(price * 5)]));
-      await db.q('UPDATE users SET points=points+$2 WHERE id=$1', [u.id, Math.round(price * 5)]);
-      // the evaluation (or the Instant account)
-      const a = await makeAccount(u.id, o.id, p.id, size, isInst ? 'funded' : 'evaluation', null, cat); nAcc++;
-      const age = (now - bought) / DAY; let outcome;
-      if (isInst) outcome = age < 6 ? 'live' : wpick([['funded', 60], ['breach', 40]]);
-      else outcome = age < 4 ? 'live' : wpick([['breach', 52], ['pass', 22], ['live', 26]]);
-      const tr = trading(a, outcome === 'funded' ? 'funded' : outcome, bought + DAY / 2, now - DAY / 2); nTrades += await insertTrading(a.id, tr);
-      const lastAt = tr.last ? new Date(tr.last + 'T20:00:00Z') : new Date(bought);
-      await db.q(`UPDATE accounts SET created_at=$2, balance=$3, peak_eod=$4, floor=$5, days_traded=$6, last_trade_at=$7, today_date=$8, best_day=$9,
-        phase=$10, breached_at=$11, breach_reason=$12, passed_at=$13, funded_at=CASE WHEN kind='funded' THEN $2::timestamptz ELSE NULL END WHERE id=$1`,
-      [a.id, new Date(bought).toISOString(), tr.bal, Math.max(tr.peak, Number(a.start_bal)), tr.floor, tr.days.length, tr.last ? lastAt.toISOString() : null, tr.last, Math.max(0, ...tr.days.map((d) => d.pnl)),
-        outcome === 'breach' && tr.bal <= tr.floor ? 'breached' : outcome === 'pass' ? 'passed' : 'active', outcome === 'breach' && tr.bal <= tr.floor ? lastAt.toISOString() : null, outcome === 'breach' && tr.bal <= tr.floor ? 'Max loss reached' : null, outcome === 'pass' ? lastAt.toISOString() : null]);
-      let fundedAcc = isInst && outcome === 'funded' ? a : null; let fundedAt = bought;
-      if (outcome === 'pass') { kyc = true; if (featured.length < 60 && rnd() < 0.04) featured.push('p' + a.id);
-        // passed: the funded account that came from it
-        fundedAt = lastAt.getTime() + ri(1, 3) * DAY; if (fundedAt < now - DAY) { const f = await makeAccount(u.id, null, p.id, size, 'funded', a.id, cat); nAcc++;
-          const fo = wpick([['funded', 62], ['breach', 38]]); const ft = trading(f, fo, fundedAt, now - DAY / 2); nTrades += await insertTrading(f.id, ft); const fl = ft.last ? new Date(ft.last + 'T20:00:00Z') : new Date(fundedAt); const br = fo === 'breach' && ft.bal <= ft.floor;
-          await db.q(`UPDATE accounts SET created_at=$2, funded_at=$2, balance=$3, peak_eod=$4, floor=$5, days_traded=$6, last_trade_at=$7, today_date=$8, phase=$9, breached_at=$10, breach_reason=$11 WHERE id=$1`,
-            [f.id, new Date(fundedAt).toISOString(), ft.bal, Math.max(ft.peak, Number(f.start_bal)), ft.floor, ft.days.length, ft.last ? fl.toISOString() : null, ft.last, br ? 'breached' : 'active', br ? fl.toISOString() : null, br ? 'Max loss reached' : null]);
-          // the passed evaluation closes when its funded account opens (core.activateFunded)
-          await db.q("UPDATE accounts SET phase='closed', closed_at=$2 WHERE id=$1", [a.id, new Date(fundedAt).toISOString()]);
+        VALUES($1,$2,'evaluation',$3,$4,$5,0,$5,'paid','Card','mock',$6,$6,$7) RETURNING id, code`,
+      [await core.ordCode(), u.id, JSON.stringify(lines), JSON.stringify([{ plan: p.id, size, platform: 'FundedSky Trade', addons, qty: 1, unit: price }]), total, new Date(bought).toISOString(), JSON.stringify(Object.assign({ mock: true, fulfilled: true }, comm ? { comm } : {}))]);
+      await db.q("INSERT INTO points_log(user_id,label,delta,kind,created_at) VALUES($1,$2,$3,'earned',$4)", [u.id, 'Credits for order ' + o.code, Math.round(total * 5), new Date(bought).toISOString()]);
+      await db.q('UPDATE users SET points=points+$2 WHERE id=$1', [u.id, Math.round(total * 5)]);
+      // the evaluation
+      const a = await makeAccount(u.id, o.id, p.id, size, 'evaluation', null, cat, { addons }); nAcc++;
+      const age = (now - bought) / DAY; const outcome = age < 3 ? 'live' : wpick([['breach', 50], ['pass', 22], ['live', 28]]);
+      const P = genPath(a.A, outcome, bought + DAY / 2, now - DAY / 2, null); const live = !P.res;
+      const eo = { at: bought, pause: live && rnd() < 0.012, openPos: live && age > 1 && rnd() < 0.3 };
+      if (P.res && P.res.fin === 'pass') { kyc = true; if (featured.length < 60 && rnd() < 0.04) featured.push('p' + a.id);
+        // passed: the funded account that came from it (the passed evaluation closes when it opens, core.activateFunded)
+        const fundedAt = P.res.at + ri(1, 3) * DAY;
+        if (fundedAt < now - DAY) {
+          const f = await makeAccount(u.id, null, p.id, size, 'funded', a.id, cat, { rs: a.row.rs, fees: a.row.fees, addons: R.carriedAddons(a.row.addons) }); nAcc++;
+          const fo = wpick([['funded', 62], ['breach', 38]]); const FP = genPath(f.A, fo, fundedAt, now - DAY / 2, fo === 'funded' ? funded(f, cat) : null); const fl = !FP.res;
+          const fr = await finish(f, FP, { at: fundedAt, pause: fl && rnd() < 0.015, openPos: fl && rnd() < 0.15 }); nTrades += fr.trips; nPay += fr.pays;
+          for (const m of (FP.made || [])) if (featured.length < 60 && !m.recent && m.amount >= 900 && rnd() < 0.12) featured.push('o' + m.code);
           if (featured.length < 60 && rnd() < 0.05) featured.push('f' + f.id);
-          if (!br) fundedAcc = Object.assign(f, { tr: ft }); }
-      } else if (fundedAcc) fundedAcc.tr = tr;
-      // payouts on a funded account in profit: reviewed in about 24 hours
-      if (fundedAcc && fundedAcc.tr && fundedAcc.tr.last) { kyc = true; const start = Number(fundedAcc.start_bal); let profit = fundedAcc.tr.bal - start; let num = 0; let at = new Date(fundedAcc.tr.days[Math.min(fundedAcc.tr.days.length - 1, 4)].day + 'T21:00:00Z').getTime(); let paidSum = 0;
-        while (profit > 300 && num < 3 && at < now - 12 * 36e5) { num++; const gross = r2(Math.min(profit * (0.5 + rnd() * 0.4), start * 0.05)); const split = num === 1 && p.id === 'prime' ? 100 : 90; const amount = r2(gross * split / 100);
-          const reqAt = at + ri(0, 10) * 36e5; const review = Math.max(1.5, Math.min(20, 7 + gauss() * 3.2)) * 36e5; /* reviewed in about 7 hours */ const appAt = reqAt + review; const recent = appAt > now;
-          const code = 'PO-' + (await db.one("SELECT nextval('seq_payout') n")).n;
-          await db.q(`INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,status,note,requested_at,approved_at,paid_at)
-            VALUES($1,$2,$3,$4,$5,$6,$7,'Rise',$8,$9,'',$10,$11,$12)`, [code, fundedAcc.id, u.id, num, gross, split, amount, pick(['USDC', 'Bank transfer', 'USDC']), recent ? 'requested' : 'paid', new Date(reqAt).toISOString(), recent ? null : new Date(appAt).toISOString(), recent ? null : new Date(appAt + ri(1, 4) * 36e5).toISOString()]);
-          nPay++; if (!recent) { paidSum += amount; if (featured.length < 60 && amount >= 900 && rnd() < 0.12) featured.push('o' + code); }
-          profit -= gross; at = reqAt + ri(5, 14) * DAY; }
-        if (num) await db.q('UPDATE accounts SET payout_count=$2, paid_total=$3, last_payout_at=now() - interval \'2 days\' WHERE id=$1', [fundedAcc.id, num, paidSum]); }
+          eo.closeAt = fundedAt; eo.closeWhy = 'Funded account opened'; eo.passedAt = P.res.at;
+        }
+      }
+      const r = await finish(a, P, eo); nTrades += r.trips;
     }
     if (kyc) await db.q("UPDATE users SET kyc_status='verified' WHERE id=$1", [u.id]);
     if (ui % 1000 === 999) console.log(`[mock] ${ui + 1} traders, ${nAcc} accounts, ${nTrades} trades, ${nPay} payouts`);
   }
+  await flush();
 
   // 4. affiliates in the program list, with tiers by sales and some commission already paid out
   const L = ((await getKv('list.affiliates')) || []).filter((x) => x && !x.mock); const pays = ((await getKv('store.affiliate.payments')) || []).filter((x) => x && !x.mock);
@@ -172,16 +336,13 @@ async function seed() {
     { id: 'M-3', n: 'Veterans Day Sprint', from: D(19), to: D(15), size: 25000, rule: 'Best return in 5 days', prizes: [{ size: 50000, type: 'funded' }, { size: 25000, type: 'funded' }, { size: 25000, type: 'eval' }, { size: 25000, type: 'eval' }], n2: 510 }
   ];
   const W = (await getKv('store.competitions.winners')) || {};
-  const joinComp = async (c, list, from, to, closed) => { let n = 0; const p = comps.planFor(cat, c.size);
-    for (const u of list) { const a = await makeAccount(u.id, null, p.plan, p.size, 'evaluation', null, cat); nAcc++;
-      await db.q("UPDATE accounts SET comp=$2, created_at=$3 WHERE id=$1", [a.id, c.id, new Date(from).toISOString()]);
+  const joinComp = async (c, list, from, to, closed) => { let n = 0; const p = compPlan(cat, c.size);
+    for (const u of list) { const a = await makeAccount(u.id, null, p.plan, p.size, 'evaluation', null, cat, { comp: c.id }); nAcc++;
       await db.q("UPDATE users SET settings = jsonb_set(jsonb_set(settings, '{comps}', COALESCE(settings->'comps','{}'::jsonb) || jsonb_build_object($2::text, true)), '{compsAt}', COALESCE(settings->'compsAt','{}'::jsonb) || jsonb_build_object($2::text, to_jsonb($3::text))) WHERE id=$1", [u.id, c.id, new Date(from - ri(1, 6) * DAY).toISOString()]);
-      if (rnd() < 0.1) { n++; continue; } // registered, never traded
-      const tr = trading(a, wpick([['live', 70], ['breach', 22], ['pass', 8]]), from, to); nTrades += await insertTrading(a.id, tr); const br = tr.bal <= tr.floor;
-      await db.q('UPDATE accounts SET balance=$2, peak_eod=$3, floor=$4, days_traded=$5, last_trade_at=$6, today_date=$7, phase=$8, breached_at=$9, breach_reason=$10, closed_at=$11 WHERE id=$1',
-        [a.id, tr.bal, Math.max(tr.peak, Number(a.start_bal)), tr.floor, tr.days.length, tr.last ? tr.last + 'T20:00:00Z' : null, tr.last, br ? 'breached' : closed ? 'closed' : 'active', br ? tr.last + 'T20:00:00Z' : null, br ? 'Max loss reached' : closed ? 'Competition ended' : null, closed && !br ? new Date(to).toISOString() : null]);
-      n++; }
-    return n; };
+      // about one in ten registered and never traded
+      const P = rnd() < 0.1 ? { days: [], bal: a.A.start, res: null, pays: [] } : genPath(a.A, wpick([['live', 78], ['breach', 22]]), from, to, null);
+      const r = await finish(a, P, { at: from, closeAt: closed && !P.res ? to : undefined, closeWhy: 'Competition ended', openPos: !closed && P.days.length && rnd() < 0.2 }); nTrades += r.trips; n++; }
+    await flush(); return n; };
   const pool = (before, k) => { const L2 = users.filter((u) => u.at < before); const out = new Set(); while (out.size < Math.min(k, L2.length)) out.add(L2[ri(0, L2.length - 1)]); return [...out]; };
   const newList = stored.filter((c) => !c.mock);
   for (const m of PAST) { const c = { id: m.id, n: m.n, st: 'ended', start: txt(m.from), end: txt(m.to), startAt: day(m.from), endAt: day(m.to), size: `$${m.size / 1000}K practice account`, entry: 'Free', players: 0, prizes: m.prizes, prize: comps.prizeText(m.prizes.map((x) => Object.assign({}, x))), rule: m.rule, mock: true };
@@ -288,7 +449,7 @@ async function wipeIn(c, dry) {
   const ticketIds = (await c.all('SELECT id::text id FROM tickets WHERE user_id = ANY($1)', [U])).map((r) => r.id);
   const half = await c.one("SELECT count(*)::int n FROM users u WHERE u.email LIKE $1 AND COALESCE(u.settings->>'mock', '') <> 'true'", [LIKE]);
   if (half.n) flag('owner', `${half.n} user(s) have an @${DOMAIN} address but are not marked as mock data (settings.mock). They are NOT deleted; check who they are.`);
-  R.mock = { traders: U.length, accounts: acc.length, affiliates: mockAff.length, orders: orderCodes.length, payouts: payoutCodes.length };
+  R.mock = { traders: U.length, accounts: acc.length, tradeAccounts: 0, affiliates: mockAff.length, orders: orderCodes.length, payouts: payoutCodes.length };
 
   // 2. money records that would go with a mock user: copied into the report, and flagged
   const realPaid = await c.all("SELECT code, user_id, total::float total, status, provider, provider_ref, created_at, paid_at, refunded_at FROM orders WHERE user_id = ANY($1) AND paid_at IS NOT NULL AND COALESCE(provider,'') <> ALL($2) ORDER BY id", [U, MOCK_ORDER_PROVIDERS]);
@@ -340,6 +501,11 @@ async function wipeIn(c, dry) {
     FROM pg_constraint k JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1] WHERE k.contype = 'f' AND array_length(k.conkey, 1) = 1`);
   const parentCleared = await c.all('UPDATE accounts SET parent_id = NULL WHERE parent_id = ANY($1) AND NOT (user_id = ANY($2)) RETURNING id', [acc, U]);
   if (parentCleared.length) { R.real.parentCleared = parentCleared.map((r) => r.id); flag('owner', `${parentCleared.length} real account(s) came from a mock account (parent_id). The link was cleared.`, R.real.parentCleared); }
+  // FundedSky Trade: the trade accounts of mock traders and everything under them (fills, positions, days, funding, orders, events)
+  const tacc = (await c.all('SELECT id FROM trade_accounts WHERE user_id = ANY($1) OR fs_account = ANY($2) ORDER BY id FOR UPDATE', [U, acc])).map((r) => r.id);
+  R.mock.tradeAccounts = tacc.length;
+  for (const f of fks.filter((x) => x.p === 'trade_accounts' && x.t !== 'trade_accounts')) del(f.t, (await c.q(`DELETE FROM ${f.t} WHERE ${f.col} = ANY($1::bigint[])`, [tacc])).rowCount);
+  del('trade_accounts', (await c.q('DELETE FROM trade_accounts WHERE id = ANY($1::bigint[])', [tacc])).rowCount);
   for (const f of fks.filter((x) => x.p === 'accounts' && x.t !== 'accounts')) {
     if (f.del === 'n' || f.del === 'd') { const n = (await c.one(`SELECT count(*)::int n FROM ${f.t} WHERE ${f.col} = ANY($1)`, [acc])).n; if (n) R.nulled[`${f.t}.${f.col}`] = n; continue; }
     del(f.t, (await c.q(`DELETE FROM ${f.t} WHERE ${f.col} = ANY($1)`, [acc])).rowCount);
@@ -360,7 +526,7 @@ async function wipeIn(c, dry) {
   const ids = U.map(String);
   const userActs = '^(user|packs|affiliate|trader|points|mk\\.journey)\\.';
   del('audit', (await c.q(`DELETE FROM audit WHERE actor_id = ANY($1) OR target = ANY($2) OR (target = ANY($3) AND action ~ $4) OR (target = ANY($5) AND action LIKE 'ticket.%')`,
-    [U, acc.concat(payoutCodes, orderCodes, tids), ids, userActs, ticketIds])).rowCount);
+    [U, acc.concat(payoutCodes, orderCodes, tids, tacc.map((x) => 'T' + x)), ids, userActs, ticketIds])).rowCount);
   del('outbox', (await c.q('DELETE FROM outbox WHERE user_id = ANY($1) OR lower(to_email) = ANY($2)', [U, emails])).rowCount);
   if (await exists('campaign_sends')) del('campaign_sends', (await c.q('DELETE FROM campaign_sends WHERE user_id = ANY($1) OR lower(email) = ANY($2)', [U, emails])).rowCount);
   if (await exists('article_votes')) del('article_votes', (await c.q('DELETE FROM article_votes WHERE user_id = ANY($1)', [U])).rowCount);
@@ -467,7 +633,7 @@ function wipeText(R) {
   if (!R) return '[mock] wipe: no report';
   const L = []; const pad = (s, n) => String(s).padEnd(n);
   L.push(R.mode === 'dry-run' ? '[mock] DRY RUN: this is what the wipe would do. Nothing was changed (rolled back).' : '[mock] WIPED. Report saved in kv mock.wipe.report and the audit log (mock.wipe).');
-  L.push(`  mock: ${R.mock.traders} traders, ${R.mock.accounts} accounts, ${R.mock.orders} orders, ${R.mock.payouts} payouts, ${R.mock.affiliates} affiliates`);
+  L.push(`  mock: ${R.mock.traders} traders, ${R.mock.accounts} accounts (${R.mock.tradeAccounts || 0} trade accounts), ${R.mock.orders} orders, ${R.mock.payouts} payouts, ${R.mock.affiliates} affiliates`);
   L.push('  rows deleted:');
   Object.entries(R.deleted).sort((a, b) => b[1] - a[1]).forEach(([k, n]) => L.push('    ' + pad(k, 48) + n));
   if (Object.keys(R.nulled).length) { L.push('  rows changed, not deleted:'); Object.entries(R.nulled).forEach(([k, n]) => L.push('    ' + pad(k, 48) + n)); }
@@ -499,4 +665,4 @@ async function run() {
   }
 }
 
-module.exports = { run, seed, wipe, repair, DOMAIN, LIKE, MOCK_WHERE, wipeText };
+module.exports = { run, seed, wipe, repair, history, DOMAIN, LIKE, MOCK_WHERE, wipeText };
