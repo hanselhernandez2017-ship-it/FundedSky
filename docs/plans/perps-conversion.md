@@ -78,3 +78,12 @@ and decided so the rebuild matches it.
 Logo "futures" badge (unchanged until decided) · retired plans · 1% OI cap · BLACKFRIDAY promo (now applies to nothing) ·
 halted market: checks wait (default) vs close at last price · old blog posts: one-time swap at deploy vs manual · US
 traders unchanged · payout methods unchanged · KYC at first payout · free practice account kept · hedging later, paused.
+
+## Deploy runbook (only when the owner says "deploy")
+1. Reviewer sign-off on both halves; QA green; owner decisions recorded; legal text reviewed (and VERSION/EFFECTIVE bumped if the owner wants re-acceptance).
+2. Check production: count rows in trades/trades_reset/trades_void (qty rewrite), live futures accounts still trading (they freeze with SIM_FEED=off and UTC trading day).
+3. Set Railway variables first: SIM_FEED=off. Keep ONE replica.
+4. MOCK_DATA=wipe before (or with) TRADE_ON=1 — otherwise the engine judges mock positions on live prices and fires breach webhooks/alerts.
+5. Push main → Railway builds. On boot: schema, qty migration (own step, lock_timeout), lineupperps catalog switch, bridge sweep opens any missing trade accounts (covers sales made by the old instance during the overlap).
+6. TRADE_ON=1. Optional BLOG_SWAP_PERPS=1 (owner choice).
+7. Smoke test on production with no purchases: home, /checkout prices, /rules, admin control board, Health trade tiles.
