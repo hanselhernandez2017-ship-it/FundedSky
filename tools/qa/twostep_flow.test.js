@@ -9,6 +9,10 @@
 //     steps.root, the set's funded rules and Fee Back from the order; an open chargeback on the order stops its payouts (rules.cbFor)
 //   - the sweep (bridge.openMissingPhase2) opens a Phase 2 the outbox missed, once, after its grace period
 //   - one-step evaluations pass and fund exactly as before; trade account labels say Phase 1 / Phase 2
+//   - a refund or chargeback on the order stops Phase 2 (held while it may still go back, Phase 1 closed once final); openPhase2 locks
+//     the order, so a refund's claim waits and then finds Phase 2; a refund closes Phase 2 and the funded account two levels down
+//   - the sweep reads two-step rows only, so passed 1-Step evaluations never crowd a stuck Phase 1 out
+//   - the phase2 email's loss limits come from Phase 2's own snapshot; no ordinary 'ready' email for Phase 2
 //
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test --test-concurrency=1 tools/qa/twostep_flow.test.js
 //
@@ -39,7 +43,7 @@ class FakeFeed extends EventEmitter {
   async bookFor(id) { const b = this.B.get(id); return b ? Object.assign({}, b, { t: Date.now() }) : null; }
   book(id) { return this.B.get(id) || null; } watch() { return true; } unwatch() {}
 }
-let db, core, B, E, F, M, PW; const USERS = []; const SENT = []; let mailT = null;
+let db, core, B, E, F, M, PW, I; const USERS = []; const SENT = []; const ALERTS = []; let mailT = null; let alertF = null;
 const CFG0 = { startBalance: 10000, takerBps: 0, makerBps: 0, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e7, bookMaxAge: 3000 };
 const PRICE = 360;
 function px(m, p) { F.Q.set(m, { id: m, mid: p, mark: p, oracle: p, bid: p, ask: p, oi: 1e9, funding: 0, halted: false, haltWhy: '' }); F.B.set(m, { bids: [[p, 1e7]], asks: [[p, 1e7]], t: Date.now() }); }
@@ -77,6 +81,7 @@ test.before(async () => {
   await db.q(fs.readFileSync(path.join(__dirname, '..', '..', 'server', 'trade', 'schema.sql'), 'utf8'));
   core = require('../../server/core'); B = require('../../server/trade/bridge'); M = require('../../server/mail'); PW = require('../../server/perpsw');
   mailT = M.t; M.t = (key, uid, vars) => { SENT.push({ key, uid, vars }); };
+  I = require('../../server/integrations'); alertF = I.alert; I.alert = async (kind, text) => { ALERTS.push({ kind, text }); };
   F = new FakeFeed(); F.add('BTC-PERP', { sym: 'BTC' }); px('BTC-PERP', 100);
   E = ENG.create({ db, feed: F, cfg: CFG0, markets: {}, audit: async () => {} }); B.use(E); PW.setEngine(E);
   const cat = await core.catalog(true);
@@ -85,11 +90,12 @@ test.before(async () => {
 });
 test.after(async () => {
   if (!DB_OK) return;
-  M.t = mailT; await B.drain().catch(() => {});
+  M.t = mailT; I.alert = alertF; await B.drain().catch(() => {});
+  const ocodes = (await db.all('SELECT code FROM orders WHERE user_id = ANY($1)', [USERS])).map((x) => x.code);
   const ids = (await db.all('SELECT id FROM accounts WHERE user_id = ANY($1)', [USERS])).map((x) => x.id);
   const tids = (await db.all('SELECT id FROM trade_accounts WHERE user_id = ANY($1)', [USERS])).map((x) => 'T' + x.id);
   const codes = (await db.all('SELECT code FROM payouts WHERE user_id = ANY($1)', [USERS])).map((x) => x.code);
-  await db.q('DELETE FROM audit WHERE target = ANY($1)', [ids.concat(tids, codes)]);
+  await db.q('DELETE FROM audit WHERE target = ANY($1)', [ids.concat(tids, codes, ocodes)]);
   await db.q('DELETE FROM payouts WHERE user_id = ANY($1)', [USERS]);
   await db.q('DELETE FROM days WHERE account_id = ANY($1)', [ids]);
   await db.q('DELETE FROM trade_accounts WHERE user_id = ANY($1)', [USERS]);
@@ -126,6 +132,10 @@ T2('Phase 1 pass opens exactly one Phase 2 (outbox retried, called again, run wi
   for (const k of ['passed', 'agreement', 'funded', 'actfee']) assert.equal(mails(A.uid, k).length, 0, 'no ' + k + ' email');
   assert.equal(mails(A.uid, 'phase2').length, 1, "the 'phase2' email is asked for once (mail.sendT skips it until the template exists)");
   assert.equal(mails(A.uid, 'phase2')[0].vars.account, p2.id);
+  // its loss limits are Phase 2's own (classic2 50K: 4% daily, 8% max), and no ordinary 'ready' email for Phase 2
+  const pv = mails(A.uid, 'phase2')[0].vars; assert.equal(pv.dll, '$2,000'); assert.equal(pv.max_loss, '$4,000');
+  assert.equal(M.fillVars('phase2', Object.assign({}, pv)).limits_line, 'Your daily loss limit is $2,000 and your max loss is $4,000.');
+  assert.equal(mails(A.uid, 'ready').length, 0);
   assert.equal(await count("SELECT count(*)::int n FROM audit WHERE action='account.phase2' AND target = ANY($1)", [[A.id, p2.id]]), 2);
   // the outbox row again, a second call and three at once with the sweep: still one Phase 2, nothing sent again
   const ev = await db.one("SELECT id FROM trade_events WHERE fs_account=$1 AND kind='passed'", [A.id]);
@@ -247,4 +257,97 @@ T2('one-step: pass and fund unchanged (no Phase 2); labels', async () => {
   assert.equal(L({ kind: 'eval' }, { plan: 'classic2', size: 50000, kind: 'evaluation', stage: 1 }, cat), `${nm} ${k} Phase 1`);
   assert.equal(L({ kind: 'eval' }, { plan: 'classic2', size: 50000, kind: 'evaluation', stage: 2 }, cat), `${nm} ${k} Phase 2`);
   assert.equal(L({ kind: 'funded' }, { plan: 'classic2', size: 50000, kind: 'funded', stage: 1 }, cat), `${nm} ${k} Funded`);
+});
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const passP1 = (id) => db.q("UPDATE accounts SET phase='passed', steps=$2 WHERE id=$1", [id, JSON.stringify({ passed: new Date(Date.now() - 600e3).toISOString() })]);
+const blockedRows = (id) => db.all("SELECT meta FROM audit WHERE action='account.phase2.blocked' AND target=$1 ORDER BY id", [id]);
+
+T2('refund race: a refunding order or open chargeback holds Phase 2; refunded or charged back closes Phase 1, once, audited and alerted', async () => {
+  // refunding: no Phase 2, Phase 1 stays passed, one audit row and one alert however often it is asked
+  const A = await buy(); await passP1(A.id); await db.q("UPDATE orders SET status='refunding' WHERE id=$1", [A.order]);
+  const a0 = ALERTS.length;
+  assert.deepEqual(await core.openPhase2(null, A.id), { id: null, created: false, blocked: 'refunding', closed: false });
+  await core.openPhase2(null, A.id); const sw = await B.openMissingPhase2({ graceMs: 0 });
+  assert.ok((sw.blocked || []).some((x) => x.phase1 === A.id && x.why === 'refunding')); assert.equal(sw.opened.filter((x) => x.phase1 === A.id).length, 0);
+  assert.equal((await kids(A.id)).length, 0); assert.equal((await fsRow(A.id)).phase, 'passed');
+  const r1 = await blockedRows(A.id); assert.equal(r1.length, 1); assert.equal(r1[0].meta.why, 'refunding'); assert.equal(r1[0].meta.closed, false);
+  assert.equal(ALERTS.slice(a0).filter((x) => x.kind === 'risk' && x.text.includes(A.id)).length, 1);
+  // the processor refused the refund (paid again): the next try opens Phase 2
+  await db.q("UPDATE orders SET status='paid' WHERE id=$1", [A.order]);
+  const r = await core.openPhase2(null, A.id); assert.equal(r.created, true); assert.equal(mails(A.uid, 'phase2').length, 1);
+  // open chargeback: held the same way
+  const C = await buy(); await passP1(C.id); await db.q("UPDATE orders SET meta = meta || '{\"chargeback\":\"open\"}' WHERE id=$1", [C.order]);
+  assert.equal((await core.openPhase2(null, C.id)).blocked, 'chargeback_open'); assert.equal((await fsRow(C.id)).phase, 'passed'); assert.equal((await kids(C.id)).length, 0);
+  // refunded, or a lost chargeback: Phase 1 closes here and on FundedSky Trade; asked again, nothing more happens
+  const shut = [];
+  for (const [how, why, reason] of [["status='refunded', refunded_at=now()", 'refunded', 'Order refunded'], ["meta = meta || '{\"chargeback\":\"lost\"}'", 'chargeback_lost', 'Chargeback']]) {
+    const X = await buy(); shut.push(X.id); await passP1(X.id); await db.q(`UPDATE orders SET ${how} WHERE id=$1`, [X.order]);
+    assert.deepEqual(await core.openPhase2(null, X.id), { id: null, created: false, blocked: why, closed: true });
+    const x = await fsRow(X.id); assert.equal(x.phase, 'closed'); assert.equal(x.breach_reason, reason); assert.equal((await kids(X.id)).length, 0);
+    await settle(); assert.equal((await db.one('SELECT status FROM trade_accounts WHERE fs_account=$1', [X.id])).status, 'closed');
+    await assert.rejects(core.openPhase2(null, X.id), /has not passed/);
+    const rows = await blockedRows(X.id); assert.equal(rows.length, 1); assert.equal(rows[0].meta.closed, true);
+    assert.equal(mails(X.uid, 'phase2').length, 0); assert.equal(mails(X.uid, 'acctclosed').length, 1, 'the trader is told the account closed');
+  }
+  // closed on both sides: no drift
+  const rep = await B.reconcile(); assert.equal(rep.all.filter((x) => shut.includes(x.account)).length, 0);
+});
+
+T2('lock: openPhase2 holds the order, so a refund claim waits for Phase 2 to commit and then finds it', async () => {
+  const A = await buy(); await passP1(A.id);
+  let release; const gate = new Promise((r) => { release = r; }); let opened = null; const after = [];
+  const t1 = db.tx(async (c) => { opened = await core.openPhase2(c, A.id, { after }); await gate; });
+  while (!opened) await sleep(10);
+  let claimed = false; const claim = db.q("UPDATE orders SET status='refunding' WHERE id=$1 AND status='paid'", [A.order]).then(() => { claimed = true; });
+  await sleep(300); assert.equal(claimed, false, 'the claim waits for the Phase 2 transaction');
+  release(); await t1; await claim; assert.equal(claimed, true);
+  const o = await db.one('SELECT * FROM orders WHERE id=$1', [A.order]);
+  assert.ok((await core.accountsForOrder(o)).some((x) => x.id === opened.id), 'the refund finds Phase 2');
+});
+
+T2('refund after Phase 2: closes Phase 2 and the funded account two levels down (even when the preview was read before Phase 2 opened); payouts and funding refuse', async () => {
+  const P = require('../../server/payments');
+  // funded account two levels down
+  const A = await buy(); await passP1(A.id); const p2 = (await core.openPhase2(null, A.id)).id;
+  const t2 = await db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [p2]); await trade(t2, 3000); await settle();
+  const f = (await core.signAgreement(A.uid, p2)).funded; assert.ok(f);
+  const code = (await db.one('SELECT code FROM orders WHERE id=$1', [A.order])).code;
+  const out = await P.refund(null, code, 'QA two-step refund', { external: true }); await settle();
+  for (const id of [A.id, p2, f]) assert.equal((await fsRow(id)).phase, 'closed', id);
+  assert.ok(out.closed.includes(f));
+  await db.q("UPDATE users SET kyc_status='verified' WHERE id=$1", [A.uid]);
+  await assert.rejects(core.requestPayout(A.uid, f, 100, null), /not active|closed/);
+  await assert.rejects(db.tx((c) => core.activateFunded(c, p2, A.uid, null)), /has not passed/);
+  // the race: the refund's preview was read before Phase 2 opened (accountsForOrder without it); the read after the claim finds it
+  const Bq = await buy(); await passP1(Bq.id); const q2 = (await core.openPhase2(null, Bq.id)).id;
+  const orig = core.accountsForOrder; let n = 0;
+  core.accountsForOrder = async (o, c) => { const r = await orig(o, c); return n++ === 0 ? r.filter((x) => x.id !== q2) : r; };
+  try {
+    const code2 = (await db.one('SELECT code FROM orders WHERE id=$1', [Bq.order])).code;
+    const o2 = await P.refund(null, code2, 'QA two-step refund race', { external: true }); await settle();
+    assert.ok(n >= 2, 'read again after the claim'); assert.ok(o2.closed.includes(q2), 'Phase 2 closed by the refund');
+  } finally { core.accountsForOrder = orig; }
+  assert.equal((await fsRow(q2)).phase, 'closed'); assert.equal((await db.one('SELECT status FROM trade_accounts WHERE fs_account=$1', [q2])).status, 'closed');
+});
+
+T2('sweep: a stuck Phase 1 is found behind 250 passed 1-Step evaluations waiting for their agreement', async () => {
+  const O = await buy({ plan: 'classic' }); const tag = crypto.randomBytes(3).toString('hex');
+  await db.q(`INSERT INTO accounts SELECT (jsonb_populate_record(NULL::accounts, to_jsonb(a) || jsonb_build_object('id', 'QA1S-' || $2 || '-' || g, 'phase', 'passed',
+    'created_at', now() - interval '60 days', 'steps', jsonb_build_object('passed', now() - interval '59 days')))).* FROM accounts a, generate_series(1, 250) g WHERE a.id=$1`, [O.id, tag]);
+  assert.equal(await count("SELECT count(*)::int n FROM accounts WHERE id LIKE $1 AND phase='passed'", ['QA1S-' + tag + '-%']), 250);
+  const S = await buy(); await passP1(S.id);
+  const r = await B.openMissingPhase2({ graceMs: 0, limit: 200 });
+  assert.equal(r.opened.filter((x) => x.phase1 === S.id).length, 1, 'the stuck Phase 1 gets its Phase 2');
+  assert.equal(r.opened.filter((x) => /^QA1S-/.test(x.phase1)).length, 0);
+  assert.equal(await count("SELECT count(*)::int n FROM accounts WHERE parent_id LIKE $1", ['QA1S-' + tag + '-%']), 0, 'one-step rows untouched');
+});
+
+T2('phase2 email: the limits line follows the values given (no daily loss limit too); the sample renders it', async () => {
+  assert.equal(M.DEFS.E.phase2.st[0][1], '{target_sent} {limits_line}');
+  assert.equal(M.fillVars('phase2', { max_loss: '$4,000', dll: '' }).limits_line, 'Your max loss is $4,000. There is no daily loss limit.');
+  assert.equal(M.fillVars('phase2', {}).limits_line, '');
+  const v = await M.sample('phase2', null); assert.equal(v.limits_line, 'Your daily loss limit is $2,000 and your max loss is $4,000.');
+  const e = Object.assign({ id: 'phase2' }, M.DEFS.E.phase2); const html = M.render(e, Object.assign({}, v, { url: 'https://fundedsky.com/app', unsub: '#', prefs: '#' }), { name: 'FundedSky', address: '', support: 'support@fundedsky.com', legal: '' });
+  assert.match(html, /Your daily loss limit is \$2,000 and your max loss is \$4,000\./); assert.doesNotMatch(html, /stay the same as in Phase 1/);
 });

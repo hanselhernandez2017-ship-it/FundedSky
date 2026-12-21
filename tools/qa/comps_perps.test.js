@@ -88,6 +88,15 @@ test('prize labels name the Classic plan; words and plan-less saved prizes read 
   assert.deepEqual(CO.cleanPrize({ type: 'eval', size: 25000 }, 0), { type: 'eval', size: 25000, plan: 'classic' });
   assert.equal(CO.prizeText([{ type: 'funded', size: 50000 }, { type: 'funded', size: 50000 }]), '2 × $50K Classic Funded Accounts');
 });
+test('prize words: display names new and old map to plan ids; "Starter" is never the retired futures id', () => {
+  const plan = (t) => (CO.prizeFromText(t) || {}).plan;
+  assert.equal(plan('$50K Starter Funded Account'), 'sprint'); assert.equal(plan('Free $25K starter Evaluation'), 'sprint');
+  assert.equal(plan('$50K Sprint Funded Account'), 'sprint');
+  assert.equal(plan('$50K Classic Funded Account'), 'classic'); assert.equal(plan('Free $10K CLASSIC Evaluation'), 'classic');
+  assert.equal(plan('$100K Pro Funded Account'), 'wide'); assert.equal(plan('Free $5K Wide Evaluation'), 'wide');
+  assert.equal(plan('$50K classic Funded Account'), 'classic'); assert.equal(plan('$50K wide Funded Account'), 'wide');
+  for (const t of ['$50K Starter Funded Account', 'Free $25K Starter Evaluation']) assert.notEqual(plan(t), 'starter');
+});
 test('rules text says FundedSky Trade, Classic, closed profit, mark-price close at the end, a breach ends the entry, UTC', () => {
   const t = CO.RULES_TEXT.join(' ');
   for (const re of [/FundedSky Trade/, /Classic/, /closed profit/, /mark price/, /ends the entry/, /UTC/]) assert.match(t, re);
@@ -106,6 +115,10 @@ T2('validate: sizes Classic sells only, a retired $150K is refused (account and 
   await assert.rejects(CO.validate([comp({ st: 'live', startAt: '2026-12-01', size: '$150K practice account' })]), /\$150K/);
   const ended = await CO.validate([comp({ st: 'ended', startAt: '2026-11-01', endAt: '2026-11-05', size: '$150K practice account', prizes: [{ type: 'funded', size: 150000 }] })]);
   assert.equal(ended[0].prizes[0].size, 150000, 'history is kept as saved');
+  // prize words with the new display names (no prizes list): read, not refused as an unknown plan
+  for (const [w, id] of [['Starter', 'sprint'], ['Classic', 'classic'], ['Pro', 'wide']]) {
+    const v = await CO.validate([comp({ prizes: undefined, prize: `$50K ${w} Funded Account` })]); assert.equal(v[0].prizes[0].plan, id, w);
+  }
 });
 
 T2('sendPrize: an evaluation prize is a code for the Classic plan and size only; a funded prize opens a passed Classic account', async () => {
