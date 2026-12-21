@@ -11,7 +11,7 @@ const { shortDate, longDate, ago, tradeDate, bizDate, round2, sessId } = require
 
 const K = (s) => s / 1000 + 'K';
 const uaLabel = require('./util').uaLabel;
-const tLabel = (ts) => new Date(ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
+const tLabel = (ts) => new Date(ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
 
 // A trader's reward and card codes. co: works at checkout, rs: works on a reset. plan: a free evaluation for that plan only (giveaway
 // codes; core.priceCart). Expired and withdrawn codes are left out.
@@ -41,6 +41,47 @@ async function pointsTotals(uid, balance) {
 // dashboard with it, and the back office account view (server/admin.js, GET /accounts/:id/full) uses the same function, so staff see
 // exactly the numbers the trader sees. C: { pays: the trader's payouts, ordById: their orders by id, cbOrders: orders with a chargeback,
 // accts: all their accounts, compsAll: competitions, today: tradeDate(), dd: this account's days, trs: this account's trades }
+// FundedSky Trade (perps) overlay on a trader's account view: the trade account (T<id>), its status and reason, the live rule lines from the
+// account's own rule snapshot (rules.perpsCheck), the payout quote's reasons and what the trader receives. Nothing is hardcoded here: every number
+// comes from the snapshot (trade_accounts.rules, else rules.snapshotForTrade) and the bridge's payout quote.
+const bestPctOf = (v) => { const n = Number(v); return n > 0 && n <= 1 ? Math.round(n * 1000) / 10 : n; };
+function liveEquity(ta, P) {
+  const bal = Number(ta.balance);
+  try { const F = require('./trade/feed').get(); if (!F || !P.length) return { eq: bal, live: false }; const sm = require('./trade/engine').summary(ta, P, [], (id) => F.quote(id), (id) => F.instrument(id)); return Number.isFinite(sm.equity) ? { eq: sm.equity, live: true } : { eq: bal, live: false }; } catch (e) { return { eq: bal, live: false }; }
+}
+function perpsOverlay(cat, a, x, r, q, ta, C) {
+  const P = (C.tpos || {})[ta.id] || [];
+  const S = ta.rules && typeof ta.rules === 'object' && ta.rules.mode === 'perps' ? ta.rules : R.snapshotForTrade(cat, a); if (!S) return;
+  const { eq, live } = liveEquity(ta, P);
+  const dse = ta.day_start_equity != null ? Number(ta.day_start_equity) : R.dayStartEquity(ta.balance, eq);
+  const ck = R.perpsCheck(S, { equity: eq, dayStartEquity: dse, open: P.length > 0, status: ta.status });
+  let reason = ''; try { reason = require('./trade/api').reasonOf(ta) || ''; } catch (e) { reason = ''; }
+  if (x.breach && ta.status === 'breached') reason = x.breach;
+  const nm = { active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[ta.status] || 'Active';
+  const used = Math.max(0, round2(dse - eq)); const dll = S.dll > 0 ? Number(S.dll) : 0; const ml = Number(S.maxLoss) || 0;
+  const pay = S.payout || null; const tq = q && q.quote ? q.quote : null;
+  const fee = q && q.feeRefund ? Number(q.feeRefund) || 0 : 0; const trader = tq ? Number(tq.traderUsdc) || 0 : 0;
+  x.perps = { tid: 'T' + ta.id, tstatus: ta.status, tname: nm, reason: ta.status === 'active' ? '' : reason, eq: round2(eq), live, dayStart: round2(dse), dayStartAt: ta.day_start_at || null, lines: ck.lines, left: ck.left,
+    dll, maxLoss: ml, target: S.target > 0 ? Number(S.target) : 0, lev: S.lev || {}, top10: S.top10 || [], oiPct: S.oiPct, kind: S.kind,
+    payout: pay ? { split: pay.split, capFirstPct: pay.capFirstPct, capLaterPct: pay.capLaterPct, capFirstN: pay.capFirstN, firstDays: pay.firstDays, profDayPct: pay.profDayPct, winDayMin: pay.winDayMin, bestDayPct: bestPctOf(pay.bestDayPct), newDay: pay.newDay !== false, payoutMin: pay.payoutMin, feeBack: !!pay.feeBack } : null,
+    quote: tq ? { requestable: Number(tq.requestable) || 0, trader, feeRefund: fee, total: round2(trader + fee), cap: Number(tq.cap) || 0, seq: tq.seq, profit: Number(tq.profit) || 0, profitableDays: tq.profitableDays, requiredDays: tq.requiredDays, bestShare: tq.bestDayShare, bestLimit: tq.bestDayLimit, windowStart: tq.windowStart, newDayRequired: !!tq.newDayRequired, newDays: tq.daysSinceLastPayout, blocked: (tq.reasonsBlocked || []).map((y) => ({ code: y.code, msg: y.message })) } : null };
+  x.platform = 'FundedSky Trade'; x.tid = x.perps.tid; x.tstatus = ta.status;
+  x.floor = ck.lines.max != null ? ck.lines.max : x.floor; x.ddAmt = ml || x.ddAmt; x.ddLabel = 'Max Loss (Static)'; x.dll = dll; x.dllOff = !(dll > 0); x.dllUsed = used; x.dllMode = 'breach';
+  x.ct = 0; x.ctMax = 0; x.scaling = false; x.minDays = 0; x.activation = 0; x.freeResets = 0; x.resetAddon = false; x.resetPrice = 0; x.idleDays = 0;
+  x.cons = pay && pay.bestDayPct ? bestPctOf(pay.bestDayPct) : 0; x.consOff = !x.cons; x.consNow = 0;
+  if (a.kind === 'funded') {
+    x.winDayMin = pay ? pay.winDayMin : x.winDayMin; x.winDays = tq ? tq.profitableDays : 0; x.needWin = tq ? tq.requiredDays : 0;
+    const cp = q ? Number(q.cycleProfit) || 0 : 0; x.consNow = tq && tq.bestDayShare != null ? Math.round(tq.bestDayShare * 100) : cp > 0 ? Math.round(((Number(q.best) || 0) / cp) * 100) : 0;
+    x.lifetime = null; x.target = x.start; x.goal = 0;
+  }
+  if (ta.status !== 'active') { x.status = nm; x.st = ta.status === 'passed' ? 'ok' : ta.status === 'paused' ? 'wa' : ta.status === 'breached' ? 'no' : 'sk'; }
+  else if (x.status === 'Careful' || x.status === 'On Track') {
+    const tight = (ck.left.max != null && ml > 0 && ck.left.max < ml * 0.3) || (ck.left.daily != null && dll > 0 && ck.left.daily < dll * 0.3);
+    x.status = tight ? 'Careful' : 'Active'; x.st = tight ? 'no' : 'ok';
+  }
+  const url = (() => { try { return require('./trade/bridge').tradeUrl(); } catch (e) { return 'https://trade.fundedsky.com'; } })();
+  x.perps.url = ta.status === 'active' || ta.status === 'paused' ? url + (url.endsWith('/') ? '' : '/') + '?acct=' + x.perps.tid : url;
+}
 // An account closed by staff shows this instead of the staff reason, which can hold internal notes or Risk alert ids (the reason stays for staff and in the audit log)
 const STAFF_CLOSED = 'Closed after a review by our risk team';
 function acctView(cat, a, C) {
@@ -87,7 +128,7 @@ function acctView(cat, a, C) {
     floor: Number(a.floor), price: s.price, activation: s.activation || 0, payoutMin: r.payoutMin, winDayMin: r.winDayMin, freeResets: a.free_resets, resetAddon: (a.addons || []).includes('reset'), resets: a.reset_count,
     halted: a.halted_today, comp: a.comp || null, curve, created: a.created_at, parent: a.parent_id,
     // since: the day the current attempt began (bought, or the last reset); resets from before reset_at was saved start at the first day left
-    since: String(new Date(a.reset_at || (a.reset_count > 0 && dd.length ? dd[0].day + 'T12:00:00Z' : a.created_at)).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })), attempt: (a.reset_count || 0) + 1,
+    since: String(new Date(a.reset_at || (a.reset_count > 0 && dd.length ? dd[0].day + 'T12:00:00Z' : a.created_at)).toLocaleDateString('en-CA', { timeZone: 'UTC' })), attempt: (a.reset_count || 0) + 1,
     // a funded account from an evaluation: the evaluation's own purchase (its order is the activation fee, or none)
     ...(() => { const pa = a.parent_id && accts.find((y) => y.id === a.parent_id); const po = pa && ordById[pa.order_id]; return pa ? { pBought: shortDate(pa.created_at), pOrder: po ? po.code : '' } : {}; })(),
     dl: dd.map((d) => ({ iso: d.day, pnl: Number(d.pnl) })).concat(a.today_date === today && today_pnl ? [{ iso: today, pnl: round2(today_pnl) }] : []),
@@ -116,6 +157,7 @@ function acctView(cat, a, C) {
     const cp = q ? q.cycleProfit : 0; x.consNow = cp > 0 ? Math.round((R.cycleBest(a) / cp) * 100) : 0;
     x.pending = pend ? { code: pend.code, amt: Number(pend.amount), st: pend.status } : null; x.pendAll = opn.map((y) => ({ code: y.code, amt: Number(y.amount), gross: Number(y.gross), st: y.status })); x.stop = stop;
   }
+  if (C.tas && C.tas[a.id] && R.isPerps(cat, a)) perpsOverlay(cat, a, x, r, q, C.tas[a.id], C);
   return x;
 }
 
@@ -155,13 +197,19 @@ async function boot(user, sessToken, host) {
   const OPEN = core.OPEN_PAY; const cbOrders = orders.filter((o) => o.meta && o.meta.chargeback);
   const paySw = ((await db.one("SELECT v FROM kv WHERE k='store.risk.switches'")) || {}).v || {};
 
-  const SUM = require('./ruletable').summary(cat); // copy around the rule tables, from the engine's own rules
+  const SUM = require('./ruletable').summary(cat); const PERPS_CAT = !!SUM.perps; // copy around the rule tables, from the engine's own rules
   const PLANS = cat.plans.filter((p) => p.active).map((p) => ({ id: p.id, n: p.name, short: p.short, kind: p.kind, desc: p.desc, billing: 'one-time', badge: p.badge, sizes: p.sizes.map((s) => [s.size, core.priceOf(s)]), act: Object.fromEntries(p.sizes.map((s) => [s.size, s.activation])), rst: Object.fromEntries(p.sizes.map((s) => [s.size, (core.feesNow(cat, p.id, s.size) || {}).reset || 0])), split: SUM.split[p.id] || '', plats: p.platforms, addons: (p.addons || []).filter((k) => core.addonOnSale((cat.addons || {})[k])), addonPct: Object.fromEntries((p.addons || []).filter((k) => cat.addons && cat.addons[k]).map((k) => [k, core.addonPct(cat.addons[k], p.id)])), rv: 1 }));
   const RULESET = Object.fromEntries(Object.entries(cat.evalRules).map(([z, r]) => [z, { target: r.target, dll: r.dll, dd: r.maxLoss, ct: r.contracts }]));
   // the fastest pass over every evaluation plan's own rules (Essential and Prime differ), and the credits a purchase earns per $1
   const evMin = cat.plans.filter((p) => p.active && p.kind === 'evaluation').flatMap((p) => p.sizes.map((z) => Number(((((cat.planRules || {})[p.id] || {})[z.size] || {}).eval || {}).minDays))).filter((v) => v > 0);
   const earnPer = Math.max(0, Number(((await require('./packs').config()).rules || {}).earnPerDollar) || 1);
   const RULE_ALL = { earn: earnPer, minDays: evMin.length ? Math.min(...evMin) : cat.evalCommon.minDays, evalCons: cat.evalCommon.consistency, cons: cat.fundedCommon.consistency, split: cat.fundedCommon.split, payoutMin: cat.fundedCommon.payoutMin, winDays: cat.fundedCommon.winDays, winDayMin: cat.fundedCommon.winDayMin, ddType: 'Trailing, end of day', news: SUM.news, newsWho: SUM.newsWho, newsWin: SUM.newsWin, consTxt: SUM.cons, lockTxt: SUM.lock, resetPct: cat.resetPct };
+  if (PERPS_CAT) {
+    // Perps: the figures come from the first perps plan's funded rules (planRules), never from the old futures blocks
+    const pp = cat.plans.find((p) => p.active && require('./ruletable').isPerpsPlan(cat, p.id)); const z = pp && pp.sizes.find((y) => y.active !== false);
+    const fr = z ? R.rulesFor(cat, { plan: pp.id, size: z.size, kind: 'funded', payout_count: 0, addons: [] }) : null;
+    if (fr) Object.assign(RULE_ALL, { perps: true, minDays: 0, evalCons: null, cons: require('./ruletable').bestPct(fr.bestDayPct) || null, split: fr.split, payoutMin: fr.payoutMin, winDays: fr.firstDays, winDayMin: 0, profDayPct: fr.profDayPct, capFirstPct: round2(fr.capFirst / z.size * 100), capLaterPct: round2(fr.capLater / z.size * 100), capFirstN: fr.capFirstN, ddType: 'Static', consTxt: SUM.cons, lockTxt: '', resetPct: 0, split90: R.rulesFor(cat, { plan: pp.id, size: z.size, kind: 'funded', payout_count: 0, addons: ['split90'] }).split });
+  }
 
   const daysBy = {}; days.forEach((d) => { (daysBy[d.account_id] = daysBy[d.account_id] || []).push(d); });
   const tradesBy = {}; trades.forEach((t) => { (tradesBy[t.account_id] = tradesBy[t.account_id] || []).push(t); });
@@ -169,9 +217,10 @@ async function boot(user, sessToken, host) {
 
   const compsAll = ((await content.all()).competitions || []);
   const ACC = []; const HIST = [];
+  const tas = {}; const tpos = {}; try { (await db.all('SELECT * FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [uid])).forEach((t) => { tas[t.fs_account] = t; }); (await db.all('SELECT p.* FROM trade_positions p JOIN trade_accounts t ON t.id=p.acct_id WHERE t.user_id=$1', [uid])).forEach((p) => { (tpos[p.acct_id] = tpos[p.acct_id] || []).push(p); }); } catch (e) { console.error('trade accounts', e.message); }
   await require('./trade/bridge').preload(accts); // perps payout quotes (rules.payoutQuote) read what this loads
   for (const a of accts) {
-    const x = acctView(cat, a, { pays, ordById, cbOrders, accts, compsAll, today, dd: daysBy[a.id] || [], trs: tradesBy[a.id] || [] });
+    const x = acctView(cat, a, { tas, tpos, pays, ordById, cbOrders, accts, compsAll, today, dd: daysBy[a.id] || [], trs: tradesBy[a.id] || [] });
     (a.phase === 'closed' ? HIST : ACC).push(x);
   }
 
@@ -185,13 +234,13 @@ async function boot(user, sessToken, host) {
   const first = accts.length ? accts.reduce((m, a) => (a.created_at < m ? a.created_at : m), accts[0].created_at) : new Date();
   const allDays = days.concat(oldDays).map((d) => d.day).sort();
   const firstDay = allDays.length ? new Date(allDays[0] + 'T12:00:00Z') : null; const startAt = firstDay && firstDay < new Date(first) ? firstDay : first;
-  // Trading days only: weekends and the market's closed holidays (server/calendar.js) are left out, unless trades landed on one
+  // Perps: every UTC day counts, weekends included. Old futures catalog: weekends and closed holidays (server/calendar.js) are left out unless trades landed on one
   const shutDays = new Set([-2, -1, 0].flatMap((k) => require('./calendar').holidays(Number(today.slice(0, 4)) + k)).filter((x) => x.t === 'closed').map((x) => x.d));
   const DAYS = []; let d0 = new Date(new Date(startAt).toISOString().slice(0, 10) + 'T12:00:00Z');
   const lim = new Date(Date.now() - 730 * 86400000); if (d0 < lim) d0 = lim; // the Journal reaches back two years
   for (let d = new Date(d0); d.toISOString().slice(0, 10) <= today; d = new Date(d.getTime() + 86400000)) {
-    if ([0, 6].includes(d.getUTCDay())) continue; const k = d.toISOString().slice(0, 10);
-    if (shutDays.has(k) && !(byDay[k] && byDay[k].n)) continue;
+    const k = d.toISOString().slice(0, 10);
+    if (!PERPS_CAT && ([0, 6].includes(d.getUTCDay()) || (shutDays.has(k) && !(byDay[k] && byDay[k].n)))) { if (!(byDay[k] && (byDay[k].n || byDay[k].pnl))) continue; }
     DAYS.push({ iso: k, pnl: round2((byDay[k] || {}).pnl || 0), n: (byDay[k] || {}).n || 0 });
   }
   const JD = Object.values(jd).filter((r) => r[3] || r[2]).map((r) => [r[0], r[1], round2(r[2]), r[3]]);
