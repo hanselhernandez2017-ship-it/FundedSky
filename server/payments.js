@@ -9,6 +9,7 @@ const { BASE } = require('./auth');
 
 const I = require('./integrations');
 const PW = require('./perpsw');
+const PC = require('./prodcheck');
 let MODE = { card: 'test', stripe: false, crypto: false, live: false };
 const stripeCache = {};
 // STRIPE_BASE / CONFIRMO_BASE: stand-ins for tests on a laptop only (never used in production, like SUMSUB_BASE)
@@ -16,10 +17,12 @@ const DEV_ONLY = process.env.NODE_ENV !== 'production' && !process.env.RAILWAY_E
 const STRIPE_BASE = DEV_ONLY && process.env.STRIPE_BASE ? new URL(process.env.STRIPE_BASE) : null;
 const CONFIRMO_BASE = DEV_ONLY && process.env.CONFIRMO_BASE ? process.env.CONFIRMO_BASE.replace(/\/$/, '') : 'https://confirmo.net';
 const stripeFor = (key) => stripeCache[key] || (stripeCache[key] = require('stripe')(key, Object.assign({ timeout: 20000, maxNetworkRetries: 1 }, STRIPE_BASE ? { host: STRIPE_BASE.hostname, port: STRIPE_BASE.port || undefined, protocol: STRIPE_BASE.protocol.replace(':', '') } : {})));
-async function stripeClient() { const c = await I.cfg('stripe'); const key = (c && c.secretKey) || process.env.STRIPE_SECRET_KEY; if (!key) return null; return stripeFor(key); }
+// a test key from the server settings is ignored in production too, as one saved in Settings is (integrations.cfg, prodcheck)
+const envStripe = (k) => { const v = process.env[k] || ''; return v && PC.stripeTestKey(v) && PC.isProd() && !PC.testAllowed() ? '' : v; };
+async function stripeClient() { const c = await I.cfg('stripe'); const key = (c && c.secretKey) || envStripe('STRIPE_SECRET_KEY'); if (!key) return null; return stripeFor(key); }
 async function refreshMode() {
   const tp = await I.cfg('tailoredpay'); const st = await stripeClient(); const sc = (await I.cfg('stripe')) || {}; const cf = await I.cfg('confirmo');
-  const tpOn = !!(tp && tp.securityKey && tp.tokenizationKey); const pk = sc.publishableKey || process.env.STRIPE_PUBLISHABLE_KEY || '';
+  const tpOn = !!(tp && tp.securityKey && tp.tokenizationKey); const pk = sc.publishableKey || envStripe('STRIPE_PUBLISHABLE_KEY');
   // Stripe first. Without a publishable key Stripe still works through its hosted page.
   const card = st ? (pk ? 'stripe' : 'stripe-hosted') : tpOn ? 'tailoredpay' : 'test';
   MODE = { card, stripe: !!st, stripePk: st ? pk : '', backup: card.startsWith('stripe') && tpOn ? 'tailoredpay' : card === 'tailoredpay' && st ? 'stripe' : '', crypto: !!(cf && cf.apiKey), live: !!(tpOn || st || cf), tokenizationKey: tpOn ? tp.tokenizationKey : '', gatewayUrl: tpOn ? tp.gatewayUrl : '' };
@@ -29,8 +32,7 @@ setInterval(() => refreshMode().catch(() => {}), 15000).unref();
 // The built-in test card (4242…) fulfils orders without taking money, so it is never a fallback in production: switching a
 // processor off or losing a key must stop checkout, not give accounts away. It works when ALLOW_TEST_PAYMENTS=1, or on a
 // development machine (not NODE_ENV=production and not on Railway) unless ALLOW_TEST_PAYMENTS=0.
-const isProd = () => process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
-const testAllowed = () => { const v = String(process.env.ALLOW_TEST_PAYMENTS || '').trim(); return v === '1' || v === 'true' || (!isProd() && v !== '0' && v !== 'false'); };
+const { isProd, testAllowed } = PC;
 const enabled = () => MODE.live;
 const mode = () => (MODE.live ? 'live' : 'test');
 const methods = () => MODE;
@@ -389,6 +391,8 @@ async function settle(o, how) {
     // Approve against a refund made in Stripe at the same moment (charge.refunded): whichever locks the row second sees the other.
     // Money already sent back is never approved into accounts; Finance closes the order with Refund instead.
     if (how.approved && meta.refundedAtProcessor) bad(`${money2(meta.refundedAtProcessor.amount)} of this payment was already refunded at the processor, so it cannot be approved. Use Refund to close the order.`, 409);
+    // a held Stripe test-mode payment is never approved into accounts in production: no money came in (refund or cancel it instead)
+    if (how.approved && how.provider === 'stripe' && isProd() && !testAllowed() && how.charged && how.charged.livemode === false) bad('This was a Stripe test-mode payment: no real money was taken, so it cannot be approved.', 409);
     await c.one('SELECT id FROM users WHERE id=$1 FOR UPDATE', [cur.user_id]);
     if (cur.promo) await c.q('SELECT pg_advisory_xact_lock(hashtext($1))', ['promo:' + upc(cur.promo)]);
     const why = [];
@@ -398,6 +402,8 @@ async function settle(o, how) {
       else if (Number(how.charged.amount) !== want || String(how.charged.currency || '').toLowerCase() !== 'usd') why.push(`${(Number(how.charged.amount) / 100).toFixed(2)} ${String(how.charged.currency || '?').toUpperCase()} was charged, but the order total is ${money2(cur.total)}`);
       // the money already went back (a refund made before the success event was handled): nothing is opened, Finance decides
       if (how.charged && Number(how.charged.refunded) > 0) why.push(`${(Number(how.charged.refunded) / 100).toFixed(2)} of this payment was already refunded at the processor`);
+      // a Stripe test-mode payment took no money: never fulfilled in production (test keys are refused there, this catches any other way in)
+      if (how.provider === 'stripe' && isProd() && !testAllowed() && !(how.charged && how.charged.livemode === true)) why.push('Stripe says this payment was made in test mode (livemode is not true), so no real money was taken. Do not approve it');
       why.push(...(await codeProblems(c, cur)));
       // a card put on the Blocklist after a chargeback (server/disputes.js): the payment is held for a person instead of opening accounts
       { const bl = await require('./disputes').cardBlocked(c, how.fp); if (bl) why.push(`This card (${bl.value}) is on the Blocklist${bl.why ? ': ' + bl.why : ''}. Refund it unless you are sure`); }
@@ -512,8 +518,9 @@ function stripeMethod(pi) {
 }
 // What Stripe actually took, for the amount check in settle: a PaymentIntent's amount received, or a Checkout page's total
 const piRefunded = (pi) => { const ch = pi && pi.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null; return ch ? (ch.refunded ? Math.max(Number(ch.amount_refunded) || 0, Number(ch.amount) || 1) : Number(ch.amount_refunded) || 0) : 0; };
-const piCharged = (pi) => (pi ? Object.assign({ amount: pi.amount_received != null ? pi.amount_received : pi.amount, currency: pi.currency }, piRefunded(pi) > 0 ? { refunded: piRefunded(pi) } : {}) : null);
-const sessCharged = (s) => (s ? { amount: s.amount_total, currency: s.currency } : null);
+// livemode: Stripe's own flag (false for a test-mode payment, which took no money); settle holds anything else in production
+const piCharged = (pi) => (pi ? Object.assign({ amount: pi.amount_received != null ? pi.amount_received : pi.amount, currency: pi.currency, livemode: pi.livemode === true }, piRefunded(pi) > 0 ? { refunded: piRefunded(pi) } : {}) : null);
+const sessCharged = (s) => (s ? { amount: s.amount_total, currency: s.currency, livemode: s.livemode === true } : null);
 // The decline reason as the trader reads it in the cardfail email. The processor's own text (Stripe's message, NMI's responsetext)
 // can be technical or odd, so it only goes to staff (lastDecline, the alert); the trader gets one of these plain lines.
 function declineText(raw) {
@@ -533,7 +540,7 @@ async function declined(o, reason, eventId) {
   try { const caps = await require('./guard').countDecline(o, eventId);
     if (caps.includes('o')) { const cur = await db.one('SELECT * FROM orders WHERE id=$1', [o.id]); if (cur && cur.provider === 'stripe') await stopPayment(cur).catch((e) => console.error('decline cap stop', o.code, e.message)); } }
   catch (e) { console.error('decline count', o.code, e.message); }
-  const u = await db.one('SELECT email, tid FROM users WHERE id=$1', [o.user_id]); I.alert('decline', `:warning: Card declined on ${o.code} (${u ? u.email : ''}): ${reason || 'declined'}`, { order: o.code, kind: o.kind, total: Number(o.total), currency: 'USD', reason: reason || 'Declined', provider: o.provider || null, user: u ? { id: u.tid, email: u.email } : null });
+  const u = await db.one('SELECT email, tid FROM users WHERE id=$1', [o.user_id]); I.alert('decline', `:warning: Card declined on ${o.code} (${u ? u.tid : 'user ' + o.user_id}): ${reason || 'declined'}`, { order: o.code, kind: o.kind, total: Number(o.total), currency: 'USD', reason: reason || 'Declined', provider: o.provider || null, user: u ? { id: u.tid, email: u.email } : null });
   // The card-payment email (cardfail; payfail is the payout email), once per order. The flag is checked and set in one UPDATE, so the
   // processor's webhook and the payment page reporting the same decline send one email. mail.t skips demo traders and applies
   // the template's rules (required, suppression list, test mode).

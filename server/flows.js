@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const core = require('./core');
 const I = require('./integrations');
-const { bad, clean } = require('./util');
+const { bad, clean, HttpError } = require('./util');
 const pay = require('./payments');
 // What a trader is told when an identity check is rejected and nobody wrote them a reason: neutral, never a cause we did not check
 const KYC_NO_LINE = "We couldn't verify your identity with the details provided. Please check them and try again, or contact support.";
@@ -249,23 +249,71 @@ async function riseFindUser(cl, team, email) {
   }
   return null;
 }
+// Rise sends are claimed before any money moves, and anything that goes wrong once Rise may have the payment is "unknown":
+//  1. claim: send_state='sending' on an approved payout with no provider_ref and no claim (one UPDATE, so two clicks, two staff or a
+//     batch plus a single Send cannot both pass). Nothing claimed: refused.
+//  2. prepare (Rise's typed data, no money moves): an error or failed_payments releases the claim and refuses as before. duplicates
+//     (Rise has seen this payment) stops before signing and marks it unknown: it may already be paid.
+//  3. execute (money moves): from here any error, and any error while recording it, leaves send_state='unknown' with the error in
+//     send_note and alerts Finance. Never 'failed': Retry would send again and Deny would give the gross back after it left.
+//  4. Finance checks Rise and records Sent or Not Sent (core.riseResolve via admin /payouts/:code/rise-resolve).
+// The SDK's sendPayment is kept (it checks the typed data against the request before signing); a per-call view of the client's
+// payments object watches its two steps, so the shared client is never changed.
+const RISE_UNKNOWN = 'Rise may have this payment. Check it in Rise, then record Sent or Not Sent on the payout.';
+async function riseUnknown(actorId, p, why, ref) {
+  await db.q("UPDATE payouts SET send_state='unknown', send_note=$2, provider_ref=COALESCE($3, provider_ref) WHERE id=$1", [p.id, String(why || '').slice(0, 300), ref || null]);
+  await core.audit(actorId, 'payout.rise.unknown', p.code, { error: String(why || '').slice(0, 300), ref: ref || undefined });
+  I.alert('finance', `:rotating_light: Rise send for payout ${p.code} (${p.tid || 'trader'}) has an unknown result: ${String(why || '').slice(0, 200)}. Check it in Rise, then record Sent or Not Sent in Finance, Payouts. Do not resend or deny it before that.`);
+}
 async function riseSend(actorId, code, batchId) {
   const c = await I.cfg('rise'); if (!c || !c.privateKey) bad('Rise is not connected. Add the keys in Settings, Integrations.');
-  const p = await db.one('SELECT p.*, u.email FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.code=$1', [clean(code, 30)]);
-  if (!p) bad('Payout not found', 404); await core.canSend(p.code, actorId);
+  const p = await db.one('SELECT p.*, u.email, u.tid FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.code=$1', [clean(code, 30)]);
+  if (!p) bad('Payout not found', 404);
+  if (!/rise/i.test(p.rail || '')) bad('This payout goes to ' + (p.rail || 'another method') + ', not Rise. Send it by hand, then use Mark Sent.');
+  if (p.send_state || p.provider_ref) { const e = new HttpError(409, p.send_state === 'sending' ? 'This payout is being sent through Rise right now.' : RISE_UNKNOWN); e.keep = true; throw e; }
+  await core.canSend(p.code, actorId);
   const cl = await I.rise(c);
   // Paid to the Rise email saved with the payout method; older Rise methods have none and use the trader's sign-in email
   const saved = p.dest ? I.dec(p.dest) : ''; const riseTo = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(saved) ? saved : p.email;
   const ru = await riseFindUser(cl, c.teamNanoid, riseTo);
   if (!ru) { await riseInvite({ id: p.user_id, email: p.email }, riseTo); bad('This trader has not joined your Rise team yet. We sent them a new invite.'); }
-  // The trader gets their share plus any Fee Back refund (payouts.fee_refund, paid on top of the first payout, never from the account)
-  const r = await cl.payments.sendPayment({ from: c.teamNanoid, to: [{ to: ru.nanoid, amount_cents: Math.round((Number(p.amount) + (Number(p.fee_refund) || 0)) * 100), currency_symbol: 'USD' }], pay_now: true, idempotencyKey: 'fs-' + p.code });
-  if (r.failed_payments && r.failed_payments.length) bad('Rise did not send it: ' + JSON.stringify(r.failed_payments[0]).slice(0, 200));
-  const tx = r.data && (r.data.transaction || r.data.transaction_nanoid || r.data.nanoid);
-  await db.q('UPDATE payouts SET provider_ref=$2 WHERE id=$1', [p.id, typeof tx === 'string' ? tx : JSON.stringify(tx || {}).slice(0, 200)]);
-  await core.reviewPayout(actorId, p.code, 'pay', 'Sent through Rise', batchId, { sent: true });
-  await db.q("UPDATE users SET rise_status='active' WHERE id=$1", [p.user_id]);
-  return { ok: true, tx };
+  // 1. the claim
+  const got = await db.one("UPDATE payouts SET send_state='sending', send_at=now(), send_note=NULL WHERE id=$1 AND status='approved' AND provider_ref IS NULL AND send_state IS NULL RETURNING id", [p.id]);
+  if (!got) { const e = new HttpError(409, 'This payout is already being sent, was sent, or is no longer approved. Reload the page.'); e.keep = true; throw e; }
+  const release = () => db.q("UPDATE payouts SET send_state=NULL, send_at=NULL WHERE id=$1 AND send_state='sending'", [p.id]);
+  let step = 'prepare'; let ref = null;
+  const rp = cl.payments;
+  const view = Object.create(rp, {
+    getPaymentTypedData: { value: async (d, k) => { const r0 = await rp.getPaymentTypedData(d, k); const dd = (r0 && r0.data) || {};
+      if (Array.isArray(dd.duplicates) && dd.duplicates.length) { step = 'duplicate'; throw new Error('Rise reports this payment as a duplicate of one it already has: ' + JSON.stringify(dd.duplicates[0]).slice(0, 160)); }
+      if (Array.isArray(dd.failed_payments) && dd.failed_payments.length) { step = 'refused'; throw new Error('Rise did not send it: ' + JSON.stringify(dd.failed_payments[0]).slice(0, 200)); }
+      step = 'signing'; return r0; } },
+    executePaymentWithSignedData: { value: async (d, k) => { step = 'execute'; return rp.executePaymentWithSignedData(d, k); } },
+  });
+  let r;
+  try {
+    // The trader gets their share plus any Fee Back refund (payouts.fee_refund, paid on top of the first payout, never from the account)
+    r = await rp.sendPayment.call(view, { from: c.teamNanoid, to: [{ to: ru.nanoid, amount_cents: Math.round((Number(p.amount) + (Number(p.fee_refund) || 0)) * 100), currency_symbol: 'USD' }], pay_now: true, idempotencyKey: 'fs-' + p.code });
+  } catch (e) {
+    // prepare failed, Rise refused it, or the SDK refused to sign: no money moved, the claim goes and it can be sent again
+    if (['prepare', 'refused', 'signing'].includes(step)) { await release(); if (e instanceof HttpError) throw e; bad(step === 'refused' ? e.message : 'Rise did not take the payment: ' + String(e.message || e).slice(0, 200)); }
+    await riseUnknown(actorId, p, (step === 'duplicate' ? '' : 'Rise did not answer the send: ') + String(e.message || e), null);
+    const x = new HttpError(409, RISE_UNKNOWN + ' (' + String(e.message || e).slice(0, 160) + ')'); x.keep = true; x.unknown = true; throw x;
+  }
+  try {
+    if (r && Array.isArray(r.duplicates) && r.duplicates.length) throw new Error('Rise reports a duplicate: ' + JSON.stringify(r.duplicates[0]).slice(0, 160));
+    const tx = r.data && (r.data.transaction || r.data.transaction_nanoid || r.data.nanoid);
+    ref = typeof tx === 'string' ? tx : JSON.stringify(tx || {}).slice(0, 200);
+    await db.q('UPDATE payouts SET provider_ref=$2 WHERE id=$1', [p.id, ref]);
+    await core.reviewPayout(actorId, p.code, 'pay', 'Sent through Rise', batchId, { sent: true });
+    await db.q('UPDATE payouts SET send_state=NULL, send_note=NULL WHERE id=$1', [p.id]);
+    await db.q("UPDATE users SET rise_status='active' WHERE id=$1", [p.user_id]);
+    return { ok: true, tx };
+  } catch (e) {
+    // Rise took it (execute answered) but recording failed: the money left, so it is never failed or sent again
+    await riseUnknown(actorId, p, 'Rise accepted the send but recording it failed: ' + String(e.message || e), ref);
+    const x = new HttpError(409, RISE_UNKNOWN + ' (' + String(e.message || e).slice(0, 160) + ')'); x.keep = true; x.unknown = true; throw x;
+  }
 }
 async function riseHook(req, res) {
   const H = require('./hooks');

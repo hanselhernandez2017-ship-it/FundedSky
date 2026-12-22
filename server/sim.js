@@ -234,10 +234,13 @@ async function locked(fn) {
     .catch((e) => console.error('sim lock', e.message)).finally(() => { busy = null; });
   return busy;
 }
-// SIM_FEED=off: no futures ticks (perps accounts trade on FundedSky Trade); the health and liability snapshots still run
+// SIM_FEED=off: no futures ticks (perps accounts trade on FundedSky Trade); the health and liability snapshots still run.
+// Production runs the simulated feed only with SIM_FEED=on set on purpose: a missing variable must never trade real accounts.
+const feedOn = () => (require('./prodcheck').isProd() ? String(process.env.SIM_FEED || '').trim().toLowerCase() === 'on' : process.env.SIM_FEED !== 'off');
 function start() {
   if (timer || timers.length) return;
-  const feedOn = process.env.SIM_FEED !== 'off';
+  const feedOn = module.exports.feedOn();
+  if (!feedOn) console.log('[sim] simulated futures feed is off' + (require('./prodcheck').isProd() ? ' (production: only SIM_FEED=on starts it)' : ''));
   const run = () => locked(() => tick().then((n) => db.q('INSERT INTO jobs_log(job,ok,detail) VALUES($1,true,$2)', ['feed.tick', n + ' trades'])).catch((e) => { console.error('sim tick', e.message); db.q('INSERT INTO jobs_log(job,ok,detail) VALUES($1,false,$2)', ['feed.tick', e.message]).catch(() => {}); }));
   if (feedOn) { timer = setInterval(run, 60000); timers.push(timer); }
   // Daily service status for the System Health uptime bars (worst status seen each day)
@@ -261,4 +264,4 @@ function start() {
 }
 // Shutdown (index.js): no new feed ticks or snapshots
 function stop() { timers.splice(0).forEach((t) => clearTimeout(t)); timer = null; }
-module.exports = { start, stop, tick, rollover, fastForward, ingestTrade, closeAccountDay, afterPass, marketOpen, makeTrade };
+module.exports = { feedOn, start, stop, tick, rollover, fastForward, ingestTrade, closeAccountDay, afterPass, marketOpen, makeTrade };

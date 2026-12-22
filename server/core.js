@@ -748,6 +748,10 @@ async function payStop(c, a, opt) { const s = (await payStops(c, a, opt))[0]; re
 // Staff never move their own payout forward: approve (either of two), send (Mark Sent, a batch, Rise), mark failed or retry.
 // Deny and hold only stop money, so they stay open to them.
 const SELF_PAY = "You can't act on your own payout.";
+// While a Rise send is claimed (send_state 'sending'), its result is unknown ('unknown') or Rise has a reference for it (provider_ref
+// on a payout not yet paid), the payout is never sent again, marked failed, retried or denied: the money may already have left.
+const RISE_HELD = 'This payout may already be with Rise (a send was started or its result is unknown). Check it in Rise, then record Sent or Not Sent on the payout. It cannot be sent again, failed, retried or denied before that.';
+const riseHeld = (p) => !!(p && (p.send_state || (p.provider_ref && p.status !== 'paid')));
 function selfCheck(actorId, p) { if (actorId && p && Number(actorId) === Number(p.user_id)) bad(SELF_PAY, 403); }
 const etDay = (d) => new Date(d || Date.now()).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 // The held gross is already out of accounts.balance, so the balance is what is left once the payout is paid. Paying must leave the
@@ -765,6 +769,8 @@ async function leaveCheck(a, p) { const s = await leaveStop(a, p); if (s) bad(s.
 // Returns the stops a Record Hand-Sent Payout passed (opt.handSent), or [] for an ordinary send.
 async function sendCheck(c, p, a, opt) {
   if (p.status !== 'approved') bad('Approve the payout first.');
+  // a Rise send claimed or with an unknown result (flows.riseSend): no batch, Rise or Mark Sent until Finance records what Rise did
+  if (p.send_state || p.provider_ref) bad(RISE_HELD, 409);
   const staffSent = !!(opt && opt.closedOk); const hs = staffSent && opt.handSent ? opt.handSent : null;
   const hand = !!(hs && String(hs.reason || '').trim().length >= HAND_MIN);
   const stops = await payStops(c, a, opt);
@@ -963,6 +969,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       { I2.alert('payout', `:white_check_mark: Payout ${p.code} sent: ${money(p.amount)}`, { payout: p.code, status: 'paid', account: a.id, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), currency: 'USD', rail: p.rail, method: p.method, ref: p.provider_ref || null, user: wu ? { id: wu.tid, email: wu.email } : null }); } if (!shut) require('./discord').payoutSoon(p.code);
     } else if (action === 'fail') {
       if (p.status !== 'approved') bad('Only payouts ready to send can be marked failed.');
+      if (riseHeld(p)) bad(RISE_HELD, 409);
       const why = note || 'Sending failed';
       // The gross stays held: the payout is retried or denied (which returns it). New requests on the account wait until then.
       await c.q("UPDATE payouts SET status='failed', note=$2, tries=tries+1, failed_at=now() WHERE id=$1", [p.id, why]);
@@ -971,6 +978,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       await notify(c, p.user_id, `Payout ${p.code} could not be sent`, why + '. Check your payout details, then contact support.', 'payouts');
     } else if (action === 'retry') {
       if (p.status !== 'failed') bad('Only failed payouts can be retried.');
+      if (riseHeld(p)) bad(RISE_HELD, 409);
       const st = await payStop(c, a); if (st) bad(st);
       await leaveCheck(a, p);
       await c.q("UPDATE payouts SET status='approved' WHERE id=$1", [p.id]);
@@ -979,6 +987,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       await notify(c, p.user_id, `Payout ${p.code} is being sent again`, `${money(p.amount)} to ${p.method}.`, 'payouts');
     } else if (action === 'deny') {
       if (!OPEN_PAY.includes(p.status)) bad('This payout can no longer be denied.');
+      if (riseHeld(p)) bad(RISE_HELD, 409);
       if (opt.denyOnly && (!opt.denyOnly.includes(p.status) || p.provider_ref)) bad('This payout is approved or already with the payout provider. Finance decides it.');
       await c.q("UPDATE payouts SET status='denied', denied_at=now(), reviewed_by=$2, note=$3 WHERE id=$1", [p.id, actorId, note || '']);
       await releaseHold(c, p, ta, actorId);
@@ -993,4 +1002,33 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
   return out;
 }
 
-module.exports = { planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };
+// Finance's answer after checking Rise for a payout whose send was claimed or came back unknown (flows.riseSend):
+//  sent: the money left. ref is Rise's payment reference (or the one already saved). The payout is recorded as paid exactly as a
+//    Rise send is (reviewPayout 'pay', sent: true): the trader's email and bell, the account's payout count. A failed one (an older
+//    send marked failed) is put back to approved first so it can be recorded.
+//  not_sent: nothing left Rise. The claim and any reference are cleared; the payout stays approved (or failed), the gross stays held,
+//    and Finance can send it again or deny it as usual.
+// The two-person rule (over Risk's payoutTwo) is applied by the route (admin.js) before this runs. Audited as payout.rise.resolve.
+async function riseResolve(actorId, code, outcome, ref, note, approvedBy) {
+  if (!['sent', 'not_sent'].includes(outcome)) bad('Pick Sent or Not Sent.');
+  const p0 = await db.one('SELECT account_id FROM payouts WHERE code=$1', [code]); if (!p0) bad('Payout not found', 404);
+  const was = await payRun(p0.account_id, async (c) => {
+    const p = await c.one('SELECT * FROM payouts WHERE code=$1 FOR UPDATE', [code]); if (!p) bad('Payout not found', 404);
+    selfCheck(actorId, p);
+    if (!['approved', 'failed'].includes(p.status) || !riseHeld(p)) bad('There is no Rise send waiting for a check on this payout.', 409);
+    const w = { status: p.status, sendState: p.send_state || null, ref: p.provider_ref || null, note: p.send_note || null, at: p.send_at || null };
+    if (outcome === 'sent') {
+      const r2 = String(ref || '').trim() || p.provider_ref || ''; if (r2.length < 4 || /^\{/.test(r2)) bad('Add the Rise payment reference from the Rise dashboard.');
+      await c.q("UPDATE payouts SET status='approved', provider_ref=$2, send_state='unknown' WHERE id=$1", [p.id, r2.slice(0, 200)]); w.newRef = r2.slice(0, 200);
+    } else await c.q('UPDATE payouts SET provider_ref=NULL, send_state=NULL, send_at=NULL, send_note=NULL WHERE id=$1', [p.id]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.rise.resolve', p.code, { outcome, ref: w.newRef || undefined, note: note || undefined, was: w, second: approvedBy || undefined }]);
+    return w;
+  });
+  if (outcome === 'sent') {
+    await reviewPayout(actorId, code, 'pay', note || 'Sent through Rise (confirmed in Rise by staff)', null, { sent: true, tx: was.newRef });
+    await db.q("UPDATE payouts SET send_state=NULL, send_note=NULL WHERE code=$1 AND status='paid'", [code]);
+  }
+  return { ok: true, outcome, was };
+}
+
+module.exports = { RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };

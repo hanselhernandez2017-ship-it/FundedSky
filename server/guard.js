@@ -5,7 +5,7 @@ const db = require('./db');
 const { clean } = require('./util');
 const I = require('./integrations');
 
-const off = () => process.env.QA_NO_LIMIT === '1' && process.env.NODE_ENV !== 'production';
+const off = () => process.env.QA_NO_LIMIT === '1' && !require('./prodcheck').isProd();
 const ipOf = (req) => String((req && req.ip) || '').replace(/^::ffff:/, '');
 // Adds one to a counter and returns { n, left } (the count in the current window and the seconds until it ends)
 async function bump(k, secs) {
@@ -66,7 +66,7 @@ async function countDecline(o, eventId) {
   if (hit.length) {
     const u = await db.one('SELECT tid, email FROM users WHERE id=$1', [o.user_id]).catch(() => null);
     const what = hit.map((w) => ({ o: `3 declines on order ${o.code}`, u: '5 declines by this trader in an hour', ip: `10 declines from ${ip} in an hour` }[w])).join('; ');
-    I.alert('decline', `:no_entry: Possible card testing: ${what} (${u ? u.email : 'user ' + o.user_id}). Card payments are paused for them.`, { order: o.code, caps: hit, ip: ip || null, user: u ? { id: u.tid, email: u.email } : null });
+    I.alert('decline', `:no_entry: Possible card testing: ${what} (${u ? u.tid : 'user ' + o.user_id}). Card payments are paused for them.`, { order: o.code, caps: hit, ip: ip || null, user: u ? { id: u.tid, email: u.email } : null });
     await require('./core').audit(null, 'payment.decline_cap', o.code, { caps: hit, ip: ip || null, user: o.user_id }).catch(() => {});
   }
   return hit;

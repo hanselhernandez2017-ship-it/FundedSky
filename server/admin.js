@@ -80,8 +80,9 @@ const reinstateFutures = (id, actor) => db.tx(async (c) => {
 
 // Settings that make the site less safe, shown at the top of the Health board (and logged at start-up)
 function healthWarnings() { const out = []; const kw = I.keyWarning(); if (kw) out.push(kw);
+  // production server settings: PUBLIC_URL and BASE_DOMAIN missing, test or QA switches left on (prodcheck.envWarnings)
+  out.push(...require('./prodcheck').envWarnings());
   if (!pay.enabled() && !pay.testAllowed()) out.push('No payment processor is connected and test payments are off, so checkout refuses every payment. Connect Stripe, TailoredPay or Confirmo in Settings > Integrations.');
-  if (pay.enabled() && pay.testAllowed() && (process.env.NODE_ENV === 'production' || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT)) out.push('ALLOW_TEST_PAYMENTS is on in production: if the payment processor is switched off, the 4242 test card would open real accounts.');
   return out; }
 // Which staff roles may save each back-office setting (admins can save all of them)
 const STORE_ROLES = [
@@ -154,7 +155,7 @@ async function ruleOn(kind) { if (ALWAYS_TWO.includes(kind)) return true; if (aw
 async function pendingAll() { return ((await db.one('SELECT v FROM kv WHERE k=$1', [APK])) || {}).v || {}; }
 async function pendingSave(v) { await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [APK, JSON.stringify(v)]); }
 // Who may be the second person for each kind of request (admins can be for all of them). Matches who may do the action itself.
-const APPROVERS = { ban: ['support', 'risk'], unban: ['support', 'risk'], kyc: ['risk', 'support'], kycok: ['risk', 'support'], close: ['risk'], reinstate: ['risk'], email: ['support'], adjust: ['risk'], advance: ['risk'], rules: ['risk'] };
+const APPROVERS = { riseresolve: ['finance'], ban: ['support', 'risk'], unban: ['support', 'risk'], kyc: ['risk', 'support'], kycok: ['risk', 'support'], close: ['risk'], reinstate: ['risk'], email: ['support'], adjust: ['risk'], advance: ['risk'], rules: ['risk'] };
 const canApprove = (u, p) => !!(u && p && p.by !== u.id && can(u, ...(APPROVERS[p.kind] || [])));
 // Returns null when the action should go ahead now; otherwise the waiting request. A request is only completed by a different
 // person whose role may approve it, and it leaves the queue the moment it is completed.
@@ -321,7 +322,7 @@ function router(h) {
     const extra = [].concat(
       disputes.filter((d) => ['lost', 'accepted'].includes(d.status) && d.closed && !d.afterRefund).map((d) => ({ id: 'TX-CB' + String(d.id).replace(/^CB-/, ''), ty: 'Chargeback', amt: -Number(d.amount || 0), who: '', ref: d.order || '', at: d.closed, uid: Number.isInteger(+d.user) ? +d.user : null })),
       disputes.filter((d) => d.opened).map((d) => ({ id: 'TX-DF' + String(d.id).replace(/^CB-/, ''), ty: 'Chargeback', amt: -15, who: '', ref: (d.order || '') + ' · Dispute Fee', at: d.opened, uid: Number.isInteger(+d.user) ? +d.user : null })),
-      (Array.isArray(affPay) ? affPay : []).map((x, i) => ({ id: 'TX-C' + (x.id ? String(x.id).replace(/^AC-/, '') : i + 1), ty: 'Commission', amt: -Number(x.amount || 0), who: 'Affiliate ' + (x.code || x.name || ''), ref: (x.ref || 'Commission') + (x.method ? ' · ' + x.method : ''), at: x.at, uid: Number.isInteger(+x.user) ? +x.user : null })))
+      (Array.isArray(affPay) ? affPay : []).filter((x) => require('./affiliates').sentRec(x)).map((x, i) => ({ id: 'TX-C' + (x.id ? String(x.id).replace(/^AC-/, '') : i + 1), ty: 'Commission', amt: -Number(x.amount || 0), who: 'Affiliate ' + (x.code || x.name || ''), ref: (x.ref || 'Commission') + (x.method ? ' · ' + x.method : ''), at: x.sentAt || x.at, uid: Number.isInteger(+x.user) ? +x.user : null })))
       .filter((x) => x.at && !isNaN(new Date(x.at)));
     const ty = { Sale: 1, Reset: 1, Activation: 1, Renewal: 1, Payout: 1, Refund: 1, Chargeback: 1, Commission: 1 }[req.query.type] ? req.query.type : '';
     const p = [JSON.stringify(extra)]; const w = [];
@@ -423,7 +424,7 @@ function router(h) {
       accounts: acctOut,
       orders: orders.map((o) => ({ id: o.id, code: o.code, user: o.user_id, tid: o.tid, name: `${o.first} ${o.last}`, email: o.email, kind: o.kind, lines: o.lines, items: o.items, subtotal: Number(o.subtotal), discount: Number(o.discount), total: Number(o.total), refundAmt: o.status === 'refunded' && o.meta && o.meta.refundAmount != null ? Number(o.meta.refundAmount) : undefined, refundPart: (o.meta && o.meta.refundCredits && o.meta.refundCredits.note) || undefined, promo: o.promo, status: o.status, method: o.pay_method, provider: o.provider, created: o.created_at, paid: o.paid_at, refunded: o.refunded_at, accounts: (o.meta && o.meta.accounts) || [], account: o.meta && o.meta.account, chargeback: (o.meta && o.meta.chargeback) || null, payReview: (o.status === 'pending' && o.meta && o.meta.payReview) || null, dispute: (o.meta && o.meta.dispute) || null, refundNote: (o.meta && o.meta.refundNote) || '', refundReason: (o.meta && o.meta.refundReason) || '', refundTook: (o.meta && o.meta.refundTook) || '', aff: (affB.ord[o.code] || {}).aff || null, com: (affB.ord[o.code] || {}).com || 0 })),
       aff: { sum: affB.sum, self: affB.self, owed: affB.owed },
-      payouts: payouts.map((p) => ({ code: p.code, account: p.account_id, user: p.user_id, tid: p.tid, name: `${p.first} ${p.last}`, email: p.email, country: p.country, kyc: p.kyc_status, tax: p.tax_status, rise: p.rise_status, tx: p.tx_hash, ref: p.provider_ref, hasDest: !!p.dest, tries: p.tries || 0, failedAt: p.failed_at, approvers: (p.approvers || []).map((x) => ({ id: x.id, name: x.name, note: x.note })), number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), feeRefund: Number(p.fee_refund) || 0, payTotal: round2(Number(p.amount) + (Number(p.fee_refund) || 0)), cards: (p.quote && Array.isArray(p.quote.cards) && p.quote.cards.length) ? p.quote.cards : undefined, method: p.method, rail: p.rail, status: p.status, batch: p.batch, note: p.note, reviewer: p.reviewed_by, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
+      payouts: payouts.map((p) => ({ code: p.code, account: p.account_id, user: p.user_id, tid: p.tid, name: `${p.first} ${p.last}`, email: p.email, country: p.country, kyc: p.kyc_status, tax: p.tax_status, rise: p.rise_status, tx: p.tx_hash, ref: p.provider_ref, sendState: p.send_state || null, sendNote: p.send_note || null, sendAt: p.send_at || null, hasDest: !!p.dest, tries: p.tries || 0, failedAt: p.failed_at, approvers: (p.approvers || []).map((x) => ({ id: x.id, name: x.name, note: x.note })), number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), feeRefund: Number(p.fee_refund) || 0, payTotal: round2(Number(p.amount) + (Number(p.fee_refund) || 0)), cards: (p.quote && Array.isArray(p.quote.cards) && p.quote.cards.length) ? p.quote.cards : undefined, method: p.method, rail: p.rail, status: p.status, batch: p.batch, note: p.note, reviewer: p.reviewed_by, requested: p.requested_at, approved: p.approved_at, paid: p.paid_at, denied: p.denied_at, cancelled: p.cancelled_at })),
       tickets: TD.out,
       outbox, audit: auditRows.map((a) => ({ at: a.created_at, by: a.first ? `${a.first} ${a.last}` : (a.meta && a.meta.actor) || 'System', action: a.action, target: a.target, meta: a.meta,
         // user.* rows that name the trader by numeric id (user.view): their name and T-id for the Detail column
@@ -768,7 +769,8 @@ function router(h) {
         await c.q("UPDATE accounts SET phase='active', reinstated_at=now(), halted_today=false WHERE id=$1", [id]); });
       await core.notify(null, a.user_id, `Trading is open again on ${id}`, 'Our review is done. You can trade on this account again. Payouts follow the usual payout rules.', 'account?acct=' + id);
       await core.audit(req.user.id, 'account.endreview', id, { reason: why, from: 'review', to: 'active' }); return { ok: true, phase: 'active' }; }
-    else if (act === 'fastforward') { need(req.user); const days = Math.max(1, Math.min(30, parseInt(req.body.days, 10) || 5)); const out = await sim.fastForward(id, days);
+    // Fast Forward is a test tool: in production it only runs on a mock trader's account (never writes made-up days on a real one)
+    else if (act === 'fastforward') { need(req.user); if (require('./prodcheck').isProd() && !(await require('./affiliates').isMockUser(a.user_id))) { await core.audit(req.user.id, 'account.fastforward.refused', id, { reason: 'production, not a mock account' }); bad('Fast Forward is a test tool. In production it only works on mock accounts.', 403); } const days = Math.max(1, Math.min(30, parseInt(req.body.days, 10) || 5)); const out = await sim.fastForward(id, days);
       // it writes simulated trading history, so the audit log says who did it and what it changed
       const af = (await db.one('SELECT balance, phase FROM accounts WHERE id=$1', [id])) || {}; await core.audit(req.user.id, 'account.fastforward', id, { days, balance: { from: Number(a.balance), to: Number(af.balance) }, phase: a.phase !== af.phase ? { from: a.phase, to: af.phase } : undefined }); return out; }
     // Same rule as the page's Reset Account tool, with its plain messages; core.resetAccount checks again inside the transaction
@@ -782,6 +784,25 @@ function router(h) {
   }));
 
   r.post('/payouts/:code/rise', h(async (req) => { need(req.user, 'finance'); return require('./flows').riseSend(req.user.id, req.params.code); }));
+  // Record what Rise did with a send that was claimed or came back unknown (core.riseResolve): outcome 'sent' (with Rise's payment
+  // reference) or 'not_sent'. Finance only, never on one's own payout. Over Risk's payoutTwo (amount plus Fee Back) a second person
+  // in Finance confirms the same outcome (Team > Approvals, kind riseresolve); a different outcome from the second person is refused.
+  r.post('/payouts/:code/rise-resolve', h(async (req) => { need(req.user, 'finance'); const code = clean(req.params.code, 30);
+    const po = await db.one('SELECT * FROM payouts WHERE code=$1', [code]); if (!po) bad('Payout not found', 404); core.selfCheck(req.user.id, po);
+    const outcome = String(req.body.outcome || ''); if (!['sent', 'not_sent'].includes(outcome)) bad('Pick Sent or Not Sent.');
+    if (!['approved', 'failed'].includes(po.status) || !core.riseHeld(po)) bad('There is no Rise send waiting for a check on this payout.', 409);
+    const ref = clean(req.body.ref, 120).trim(); const note = clean(req.body.note, 300).trim();
+    if (!note) bad('Add a note: what you saw in Rise.');
+    if (outcome === 'sent' && ref.length < 4 && !(po.provider_ref && !/^\{/.test(po.provider_ref))) bad('Add the Rise payment reference from the Rise dashboard.');
+    const rs = ((await db.one("SELECT v FROM kv WHERE k='store.risk.settings'")) || {}).v || {}; const two = Number(rs.payoutTwo || 5000);
+    let second = null;
+    if (Number(po.amount) + (Number(po.fee_refund) || 0) > two && (await ruleOn('payout'))) {
+      const w0 = (await pendingAll())['riseresolve:' + code];
+      if (w0 && w0.by !== req.user.id && w0.payload && w0.payload.outcome !== outcome) bad(`${w0.byName} recorded ${w0.payload.outcome === 'sent' ? 'Sent' : 'Not Sent'} for this payout. If Rise shows otherwise, decline their request in Team > Approvals and talk to them first.`);
+      const w = await secondPerson(req, 'riseresolve', code, { outcome, ref, note }, `Rise result for ${code}: ${outcome === 'sent' ? 'Sent' : 'Not Sent'}`); if (w) return w;
+      second = req.approvedFrom ? { id: req.approvedFrom.by, name: req.approvedFrom.byName } : null;
+    }
+    return core.riseResolve(req.user.id, code, outcome, ref, note, second); }));
   r.post('/payouts/:code/back', h(async (req) => { need(req.user, 'finance', 'risk'); const code = clean(req.params.code, 30); const was = await db.tx(async (c) => { const r0 = await c.one("SELECT v FROM kv WHERE k='payout.firstok' FOR UPDATE"); const w = ((r0 && r0.v) || {})[code]; if (w) await c.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='payout.firstok'", [code]); return w; }); await core.audit(req.user.id, 'payout.back', code, was ? { cleared: 'first approval', by: was.name, byId: was.id } : {}); }));
   // Finance only: the full destination for a wallet payout, to send it by hand. Every look is logged.
   r.get('/payouts/:code/address', h(async (req) => { need(req.user, 'finance'); const code = clean(req.params.code, 30); const p = await db.one('SELECT p.code, p.dest, p.rail, p.method, p.user_id FROM payouts p WHERE p.code=$1', [code]); if (!p) bad('Payout not found', 404);
@@ -862,6 +883,8 @@ function router(h) {
     let tx = null;
     if (action === 'pay') { tx = clean(req.body.tx, 120); if (po.status !== 'approved') bad(po.status === 'paid' ? 'This payout was already sent.' : 'Approve the payout first.');
       if (/usdc/i.test(po.rail) && !/^0x[a-fA-F0-9]{64}$/.test(tx)) bad('Paste the transaction hash from the wallet (0x and 64 characters).');
+      // one on-chain transaction pays one payout (the unique index payouts_tx_hash_one also stops two at the same moment)
+      if (/^0x[a-fA-F0-9]{64}$/.test(tx)) { const dup = await db.one('SELECT code FROM payouts WHERE lower(tx_hash)=lower($1) AND code<>$2 LIMIT 1', [tx, code]); if (dup) bad(`This transaction hash is already recorded on payout ${dup.code}. Check the wallet and paste the hash of this payout's own transaction.`, 409); }
       if (/rise/i.test(po.rail) && tx.length < 4) bad('Add the Rise payment reference.'); }
     // A denied payout always carries a reason: it is kept on record and shown to the trader
     if (action === 'deny' && !clean(req.body.note, 300).trim()) bad('Add a note that says why this payout is denied.');
@@ -870,7 +893,8 @@ function router(h) {
     // of at least 10 characters also pass a breach, a closure, a dispute or chargeback, Pause Payouts, a compliance hold or the
     // balance check (core.sendCheck, HAND_OK); without both the refusal stays. Finance or admin only (need above), never the trader.
     const handSent = action === 'pay' && req.body.sentAlready === true ? { reason: clean(req.body.reason, 500) } : null;
-    const done = await core.reviewPayout(req.user.id, code, action, clean(req.body.note, 300), null, { tx: tx || null, closedOk: action === 'pay', handSent });
+    const done = await core.reviewPayout(req.user.id, code, action, clean(req.body.note, 300), null, { tx: tx || null, closedOk: action === 'pay', handSent })
+      .catch((e) => { if (e && e.code === '23505' && /tx_hash/.test(String(e.constraint || e.message))) bad('This transaction hash was just recorded on another payout. Check the wallet and paste the hash of this payout\'s own transaction.', 409); throw e; });
     // A denied payout leaves the hold list quietly: payout.deny is its audit entry
     if (action === 'deny') await db.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k='store.risk.payhold' AND v ? $1", [code]);
     return done;
@@ -889,7 +913,10 @@ function router(h) {
       if (!rise) { res.held.push({ code, why: 'Rise is not connected' }); continue; }
       try {
         await require('./flows').riseSend(actorId, code, bt.id); res.sent.push(code);
-      } catch (e) { await core.reviewPayout(actorId, code, 'fail', String(e.message || e).slice(0, 200)).catch(() => {}); res.failed.push(code); }
+      } catch (e) {
+        // a send claimed elsewhere or with an unknown result (flows.riseSend, e.keep) is never marked failed: Finance checks Rise first
+        if (e && e.keep) { res.held.push({ code, why: String(e.message || e).slice(0, 300) }); continue; }
+        await core.reviewPayout(actorId, code, 'fail', String(e.message || e).slice(0, 200)).catch(() => {}); res.failed.push(code); }
     }
     return res;
   }
@@ -1684,7 +1711,14 @@ function router(h) {
   r.get('/affiliates/code', h(async (req) => { needBoard(req.user, 'affiliates'); const A = require('./affiliates'); const uid = +req.query.user || 0; const code = A.up(req.query.code); const who = await A.codeTaken(code, uid); return { code, taken: who || '', free: who ? await A.freeCode(code, uid) : code }; }));
   // Pay All Due: the amounts are worked out and checked on the server. Affiliates with no payout method, a missing tax form, less than the minimum, or a banned, suspended or deleted account are skipped and listed.
   let PAYING = false;
-  r.post('/affiliates/pay-all', h(async (req) => { need(req.user, 'finance'); if (PAYING) bad('A payout run is already going. Try again in a moment.'); PAYING = true; try { return await require('./affiliates').payAll(req.user, core, !!(req.body && req.body.dry)); } finally { PAYING = false; } }));
+  r.post('/affiliates/pay-all', h(async (req) => { need(req.user, 'finance'); if (PAYING) bad('A payout run is already going. Try again in a moment.'); PAYING = true; try { return await require('./affiliates').payAll(req.user, core, !!(req.body && req.body.dry), { twoOn: await ruleOn('payout') }); } finally { PAYING = false; } }));
+  // Commission payouts after Pay All Due (affiliates.js): a second approval over Risk's payoutTwo, Mark Sent once Finance sent the
+  // money by hand (only then the "commission sent" email), or Cancel one that was never sent. Finance only; never one's own.
+  r.post('/affiliates/payments/:id/:act', h(async (req) => { need(req.user, 'finance'); const A = require('./affiliates'); const id = clean(req.params.id, 60);
+    if (req.params.act === 'approve') return A.payApprove(req.user, id, core);
+    if (req.params.act === 'sent') return A.paySent(req.user, id, req.body.ref, core);
+    if (req.params.act === 'cancel') return A.payCancel(req.user, id, req.body.reason, core);
+    bad('Unknown action'); }));
   // ---- Compliance > Monitoring: run the rules now (they also run with the automations every 15 minutes, server/aml.js) ----
   r.post('/compliance/check', h(async (req) => { need(req.user, 'risk'); return require('./aml').scan(req.user.id); }));
   // ---- Disputes ----
@@ -1794,6 +1828,7 @@ function router(h) {
     if (p.kind === 'email') return run(`/users/${+p.target}/details`, 'PUT');
     if (p.kind === 'adjust') return run(`/accounts/${encodeURIComponent(p.target)}/adjust`);
     if (p.kind === 'advance' || p.kind === 'rules') return run(`/accounts/${encodeURIComponent(p.target)}/${p.kind}`);
+    if (p.kind === 'riseresolve') return run(`/payouts/${encodeURIComponent(p.target)}/rise-resolve`);
     bad('Unknown request'); }));
   // A trader who lost their phone: Support or Risk turns their Two-Step Login off (logs them out everywhere and emails them)
   r.post('/users/:id/mfa-reset', h(async (req) => { need(req.user, 'support', 'risk'); const id = +req.params.id; const u = await db.one('SELECT id, tid, role, mfa_on FROM users WHERE id=$1', [id]); if (!u) bad('User not found', 404); if (u.role !== 'trader') bad('Staff two-step login is reset in Team.'); if (!u.mfa_on) bad('Two-Step Login is already off for this trader.');

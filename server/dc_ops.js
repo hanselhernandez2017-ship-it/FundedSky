@@ -137,7 +137,7 @@ async function probe(st) {
     const last = await db.one("SELECT id, created_at, ok FROM jobs_log WHERE job='feed.tick' ORDER BY id DESC LIMIT 1");
     if (last) {
       const fresh = !st.feedId || Number(last.id) > Number(st.feedId); st.feedId = Number(last.id);
-      if (process.env.SIM_FEED !== 'off' && require('./sim').marketOpen()) {
+      if (require('./sim').feedOn() && require('./sim').marketOpen()) {
         if (Date.now() - new Date(last.created_at).getTime() > 5 * 60000) out.trading = 'The trade feed has not ticked for over 5 minutes.';
         else if (!last.ok) out.trading = fresh ? 'The trade feed is failing.' : '=';
       }

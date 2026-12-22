@@ -1,5 +1,5 @@
 // Automated emails and housekeeping. Each email goes once per account or trader (auto_sent), whether or not an email
-// provider is connected: without one they are logged in the outbox and go out once Resend is set up.
+// provider is connected: without one they are logged in the outbox (status logged) and are NOT sent later when Resend is set up.
 const db = require('./db');
 const core = require('./core');
 const R = require('./rules');

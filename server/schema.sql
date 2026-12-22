@@ -292,6 +292,20 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS tax_ref TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS rise_status TEXT NOT NULL DEFAULT 'none';
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS provider_ref TEXT;
 ALTER TABLE payouts ADD COLUMN IF NOT EXISTS tx_hash TEXT;
+-- One on-chain transaction hash marks one payout (USDC Mark Sent, admin.js). Built only when no two rows already share a hash, so a
+-- bad old row never stops start-up (index.js then warns at boot). Case-insensitive: 0xAB.. and 0xab.. are the same transaction.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'payouts_tx_hash_one')
+     AND NOT EXISTS (SELECT 1 FROM payouts WHERE tx_hash ~* '^0x[0-9a-f]{64}$' GROUP BY lower(tx_hash) HAVING count(*) > 1) THEN
+    CREATE UNIQUE INDEX payouts_tx_hash_one ON payouts (lower(tx_hash)) WHERE tx_hash ~* '^0x[0-9a-f]{64}$';
+  END IF;
+END $$;
+-- Rise sends (flows.riseSend): send_state 'sending' is the claim taken before any money moves; 'unknown' means the send may have
+-- gone through (an error after Rise prepared it, or Rise reported a duplicate). While set, no second send, retry, fail or deny:
+-- Finance checks Rise and records Sent or Not Sent (admin.js /payouts/:code/rise-resolve). send_note keeps the error.
+ALTER TABLE payouts ADD COLUMN IF NOT EXISTS send_state TEXT;
+ALTER TABLE payouts ADD COLUMN IF NOT EXISTS send_at TIMESTAMPTZ;
+ALTER TABLE payouts ADD COLUMN IF NOT EXISTS send_note TEXT;
 ALTER TABLE ticket_msgs ADD COLUMN IF NOT EXISTS internal BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE TABLE IF NOT EXISTS article_votes (user_id INT NOT NULL, title TEXT NOT NULL, vote TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (user_id, title));
 CREATE TABLE IF NOT EXISTS error_log (id BIGSERIAL PRIMARY KEY, path TEXT NOT NULL DEFAULT '', msg TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now());

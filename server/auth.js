@@ -168,7 +168,7 @@ async function login(req, res) {
   return { ok: true, role: u.role, mfaSetup: STAFF.includes(u.role) };
 }
 const loginFails = new Map();
-const limitsOff = () => process.env.QA_NO_LIMIT === '1' && process.env.NODE_ENV !== 'production';
+const limitsOff = () => process.env.QA_NO_LIMIT === '1' && !require('./prodcheck').isProd();
 // Users > Settings > Lock Login After Wrong Passwords: how many wrong passwords from one network lock that email for 15 minutes (3 to 20, 10 if unset)
 const lockAfterOf = (v) => { const n = Number(v); return Number.isInteger(n) && n >= 3 && n <= 20 ? n : 10; };
 const lockAfter = async () => lockAfterOf((((await db.one("SELECT v FROM kv WHERE k='store.users.settings'")) || {}).v || {}).lockAfter);
