@@ -1,18 +1,33 @@
 // FundedSky Trade: the simulated execution engine. Server-side and authoritative: every fill, fee, funding payment, liquidation
 // and prop-account rule decision happens here, on prices from server/trade/feed.js, and is written to Postgres (server/trade/schema.sql).
 //
-// Orders      market: walks our copy of the Hyperliquid book from the best price for the full size (that walk is the slippage);
-//                     levels more than maxSlipPct (5%) from the mid are not used and any rest is cancelled (immediate or cancel).
-//             limit:  a price that crosses the book fills at once as a taker (walking the book, never past the limit price),
-//                     the rest waits and fills in full at its price, as a maker, once the best price on the other side reaches it.
-//             tp/sl:  reduce-only triggers on the mark price; they then close like a market order. Placed with an entry order,
-//                     they wait until it fills. A position that goes flat cancels its reduce-only orders.
+// Orders      market: fills on the first book received at least execDelayMs (300 ms) after the order, never on the book seen
+//                     when it was sent (no trading on moves we have not seen yet); none within bookMaxAge (1 s) after that: 409.
+//                     It walks that book from the best price for the full size (that walk is the slippage); levels more than
+//                     maxSlipPct (5%) from the mid are not used and any rest is cancelled (immediate or cancel).
+//             depth:  size a trader took from one side of a market's book (market, crossing limit, resting limit, TP/SL) stays
+//                     taken for depthWindowMs (3 s), per user (so across all of that user's trade accounts), market and side:
+//                     the next walk starts after it, so splitting a big order gets the same prices as sending it whole.
+//                     In memory per server process.
+//             limit:  a price that crosses the book (after the same delay) fills at once as a taker (walking the book, never past
+//                     the limit price); the rest waits. A waiting limit fills at its price, as a maker, once the other side
+//                     reaches it, but only for the size shown at or through its price that this trader has not just taken
+//                     (partial fills over time). Several waiting orders are served best price first, then oldest first.
+//             tp/sl:  reduce-only triggers on the mark price; they then close by walking the book like a market order (within
+//                     maxSlipPct of the mid, after the trader's recently taken depth). What the book cannot cover stays open
+//                     and keeps filling on the next prices, even if the mark moves back. Placed with an entry order, they wait
+//                     until it fills. A position that goes flat cancels its reduce-only orders.
+// Thin        a market on thinMarkets, on a dex in thinDexes, or with 24h volume under thinVolume ($10M) is thin: leverage at
+//             most thinMaxLev (3) for every account, and for prop accounts an open-interest cap of at most thinOiPct (0.25%)
+//             unless kv trade.markets sets one for that market. limits() says so for the order ticket.
 //             cid:    the browser's id for the order; the same cid twice on one account returns the first order (no double fill).
 // Margin      cross margin for v1 (one pool per account; isolated can come later): equity = balance + unrealized P&L;
 //             initial margin = |size| x mark / leverage; maintenance = |size| x mark / (2 x Hyperliquid's max leverage), the
 //             same rule Hyperliquid uses. Open limit orders reserve their margin. An order is refused when
 //             equity - margin in use - reserved < its margin + fee.
 // Leverage    per market, 1 to min(Hyperliquid max, TRADE_LEV_CAP 20), chosen with setLeverage (default 10 or the max if lower).
+//             A change applies to the waiting limit orders of that market too: lowering it is refused when the position and
+//             those orders together would need more margin than is free (cancel orders or pick a higher leverage first).
 //             Prop accounts: never above rules.levCap(snapshot, market) (policy.js); a class at 0 (forex) cannot be traded.
 // Fees        taker / maker basis points on notional (kv trade.cfg; defaults 4.5 / 1.5).
 // Funding     on the hour, every position opened before that hour pays or gets size x oracle x hourly rate (trade_funding,
@@ -70,7 +85,9 @@ const PROP = (a) => !!a && a.kind !== 'practice';
 const LIVE = ['active', 'paused'];
 const PROP_KINDS = ['eval', 'funded', 'comp'];
 
-const DEF = { startBalance: 50000, takerBps: 4.5, makerBps: 1.5, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 3000 };
+// kv trade.cfg overrides any of these (numbers; thinMarkets and thinDexes are lists of market ids and dex names)
+const DEF = { startBalance: 50000, takerBps: 4.5, makerBps: 1.5, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 1000,
+  execDelayMs: 300, depthWindowMs: 3000, thinVolume: 10e6, thinMaxLev: 3, thinOiPct: 0.25, thinMarkets: [], thinDexes: [] };
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
 const r10 = (x) => Math.round(x * 1e10) / 1e10;
 const sgn = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0);
@@ -78,12 +95,14 @@ const mmrOf = (ins) => 1 / (2 * Math.max(1, (ins && ins.hlMaxLev) || 1));
 
 // ---------- pure helpers (unit-tested) ----------
 // Walks book levels ([[px, sz], ...] best first) for sz. stopPx: never past this price (limit price or the slippage bound).
-// fillRest: anything the book cannot cover fills at the last level used (liquidation and triggers must close).
-function walk(levels, sz, side, stopPx, fillRest) {
-  let left = sz, ntl = 0, filled = 0, last = null; const best = levels.length ? levels[0][0] : null;
-  for (const [px, q] of levels) {
+// fillRest: anything the book cannot cover fills at the last level used (liquidation must close).
+// skip: size at the top of the book that is already taken (this trader's recent fills): the walk starts after it.
+function walk(levels, sz, side, stopPx, fillRest, skip = 0) {
+  let left = sz, ntl = 0, filled = 0, last = null; const best = levels.length ? levels[0][0] : null; let gone = Math.max(0, +skip || 0);
+  for (const [px, q0] of levels) {
     if (left <= 1e-12) break;
     if (stopPx != null && (side === 'buy' ? px > stopPx + 1e-12 : px < stopPx - 1e-12)) break;
+    let q = q0; if (gone > 1e-12) { const g = Math.min(gone, q); gone -= g; q -= g; if (q <= 1e-12) continue; }
     const take = Math.min(left, q); ntl += take * px; filled += take; left -= take; last = px;
   }
   if (fillRest && left > 1e-12) { const px = last != null ? last : best; if (px != null) { ntl += left * px; filled += left; left = 0; } }
@@ -127,7 +146,7 @@ function create(o) {
   const lastTick = () => { const all = [ticks.price, ticks.roll].filter(Boolean); return { at: all.length ? new Date(Math.max(...all.map((d) => d.getTime()))) : null, price: ticks.price, roll: ticks.roll, funding: ticks.funding }; };
   async function config() {
     if (o.cfg || Date.now() - cfgAt < 30000) return cfg;
-    try { const r = await db.one("SELECT v FROM kv WHERE k='trade.cfg'"); const v = (r && r.v) || {}; const c = Object.assign({}, DEF); for (const k of Object.keys(DEF)) if (Number.isFinite(+v[k]) && +v[k] >= 0) c[k] = +v[k]; cfg = c; } catch (e) { /* keep the last */ }
+    try { const r = await db.one("SELECT v FROM kv WHERE k='trade.cfg'"); const v = (r && r.v) || {}; const c = Object.assign({}, DEF); for (const k of Object.keys(DEF)) { if (Array.isArray(DEF[k])) { if (Array.isArray(v[k])) c[k] = v[k].map((x) => String(x)).filter((x) => x && x.length <= 40).slice(0, 1000); } else if (v[k] != null && v[k] !== '' && Number.isFinite(+v[k]) && +v[k] >= 0) c[k] = +v[k]; } cfg = c; } catch (e) { /* keep the last */ }
     cfgAt = Date.now(); return cfg;
   }
   // The control board's settings: { markets: kv trade.markets (oiPct fractions, status), halt: kv trade.halt }.
@@ -174,10 +193,59 @@ function create(o) {
   // a market held in P that the board halted (or null)
   const haltedIn = (P) => { const p = P.find((x) => statusNow(x.market) === 'halted'); return p ? p.market : null; };
   // highest leverage for this account on a market: the market's own, and for prop accounts the rules' class cap (0: not tradable)
-  const capOf = (a, ins) => { const c = POL.forAccount(a).maxLev(ins); return c == null ? ins.maxLev : Math.max(0, Math.min(ins.maxLev, c)); };
+  // a thin market (see the header): why ('list' | 'dex' | 'volume') or null. 24h volume counts only once the feed has one.
+  const thinOf = (ins) => {
+    if (!ins) return null; const c = cfg;
+    if ((c.thinMarkets || []).includes(ins.id)) return 'list';
+    if (ins.dex && (c.thinDexes || []).includes(ins.dex)) return 'dex';
+    const q = feed.quote(ins.id); const v = q ? q.dayNtlVlm : null;
+    return c.thinVolume > 0 && v != null && Number.isFinite(+v) && +v < c.thinVolume ? 'volume' : null;
+  };
+  const thinLev = () => Math.max(1, Math.floor(cfg.thinMaxLev) || 1);
+  // the open-interest share (fraction) a thin market allows prop accounts (null: not thin)
+  const thinOiOf = (ins) => (thinOf(ins) && cfg.thinOiPct > 0 ? Math.min(1, cfg.thinOiPct / 100) : null);
+  // the market's own ceiling for everyone: Hyperliquid's (with TRADE_LEV_CAP), lower on a thin market
+  const marketMaxLev = (ins) => (thinOf(ins) ? Math.min(ins.maxLev, thinLev()) : ins.maxLev);
+  const capOf = (a, ins) => { const m = marketMaxLev(ins); const c = POL.forAccount(a).maxLev(ins); return c == null ? m : Math.max(0, Math.min(m, c)); };
   const levOf = (a, m) => { const ins = inst(m); const L = (a.lev || {})[m]; const max = ins ? capOf(a, ins) : 1; return Math.max(1, Math.min(max, parseInt(L, 10) || Math.min(cfg.defaultLev, max))); };
   // every market the positions are in has a live price (a missing or halted quote postpones rule checks and the day roll)
   const fresh = (P) => P.every((p) => { const q = quote(p.market); return !!q && !q.halted && +q.mark > 0; });
+  // ---------- realistic fills: execution delay and depth taken ----------
+  // clock: { now() ms, sleep(ms) } (tests inject one, so the delay and the depth window are deterministic)
+  const clock = o.clock || { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+  // depth taken: "<user>|<market>|<side>" -> [{ at, sz }], newest last (see the header)
+  const taken = new Map();
+  const takenKey = (a, m, side) => `${a.user_id}|${m}|${side}`;
+  function takenSz(key, now = clock.now()) {
+    const L = taken.get(key); if (!L) return 0; const w = cfg.depthWindowMs; let i = 0;
+    while (i < L.length && now - L[i].at >= w) i++; if (i) L.splice(0, i);
+    if (!L.length) { taken.delete(key); return 0; }
+    return L.reduce((s, x) => s + x.sz, 0);
+  }
+  function pruneTaken() { const now = clock.now(); for (const k of [...taken.keys()]) takenSz(k, now); }
+  // walk the book after what this trader took in the window and reserve what it fills, in one synchronous step (so two orders
+  // of the same trader on two accounts at once cannot both get the same depth). release() gives it back (the order was refused).
+  function take(a, m, side, levels, sz, stopPx) {
+    const key = takenKey(a, m, side); const now = clock.now(); const skip = takenSz(key, now);
+    const w = walk(levels || [], sz, side, stopPx, false, skip); w.skipped = r10(skip);
+    let rec = null; if (w.filled > 0) { rec = { at: now, sz: w.filled }; if (!taken.has(key)) taken.set(key, []); taken.get(key).push(rec); }
+    w.release = () => { if (!rec) return; const L = taken.get(key); const i = L ? L.indexOf(rec) : -1; if (i >= 0) L.splice(i, 1); rec = null; };
+    return w;
+  }
+  // what a walk would fill now for this trader, without reserving it
+  const peek = (a, m, side, levels, sz, stopPx) => walk(levels || [], sz, side, stopPx, false, takenSz(takenKey(a, m, side)));
+  // the first book received at or after since (ms): waits for it, at most bookMaxAge after since; then one direct read.
+  // null: none came (the caller refuses or waits).
+  async function bookAfter(m, since, c) {
+    const wait = since - clock.now(); if (wait > 0) await clock.sleep(wait);
+    const until = since + Math.max(250, c.bookMaxAge);
+    for (let i = 0; i < 1000; i++) {
+      const b = await feed.bookFor(m, c.bookMaxAge); if (b && b.t >= since) return b;
+      if (clock.now() >= until) break; await clock.sleep(25);
+    }
+    const b = await feed.bookFor(m, 0); return b && b.t >= since ? b : null;
+  }
+
   const txCtx = new WeakMap(); // transaction client -> { events } (outbox rows written in it, emitted after the commit)
   const hooks = [];
   function onTx(fn) { if (typeof fn === 'function') hooks.push(fn); return () => { const i = hooks.indexOf(fn); if (i >= 0) hooks.splice(i, 1); }; }
@@ -191,7 +259,7 @@ function create(o) {
   async function refresh(acctId) {
     for (const m of acctMarkets.get(acctId) || []) { const s = byMarket.get(m); if (!s) continue; s.accts.delete(acctId); for (const [id, r] of s.orders) if (r.acct_id === acctId) s.orders.delete(id); }
     const ms = new Set();
-    const [a, P, O] = await Promise.all([db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]), db.all('SELECT * FROM trade_positions WHERE acct_id=$1', [acctId]), db.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND status='open'", [acctId])]);
+    const [a, P, O] = await Promise.all([db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]), db.all('SELECT * FROM trade_positions WHERE acct_id=$1', [acctId]), db.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND status='open' ORDER BY created_at, id", [acctId])]);
     if (a && P.length) acctCache.set(acctId, { a, P }); else acctCache.delete(acctId);
     for (const p of P) { slot(p.market).accts.add(acctId); ms.add(p.market); }
     for (const r of O) { slot(r.market).orders.set(r.id, r); ms.add(r.market); }
@@ -413,8 +481,18 @@ function create(o) {
     // an order already made with this cid is returned as it is, before any price checks
     const dup = await db.one('SELECT * FROM trade_orders WHERE acct_id=$1 AND cid=$2', [acctId, o.cid]); if (dup) return { order: orderOut(dup), dup: true };
     await controls(); halted(ins);
-    const book = await feed.bookFor(o.market, c.bookMaxAge); const mk = await marketsCfg();
+    const t0 = clock.now(); const crossing = (b) => !!b && o.type === 'limit' && (o.side === 'buy' ? o.px >= b.asks[0][0] : o.px <= b.bids[0][0]);
+    let book = await feed.bookFor(o.market, c.bookMaxAge); const mk = await marketsCfg();
     if (o.type === 'market' && !book) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409);
+    // execution delay: an order that takes liquidity fills on the first book received execDelayMs after it was sent (no row lock
+    // is held while it waits); a limit that no longer crosses that book just rests. An account that cannot trade is refused
+    // first, without the wait (everything is checked again under the lock).
+    if (c.execDelayMs > 0 && (o.type === 'market' || crossing(book))) {
+      const a0 = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]); if (!a0) bad('That trading account was not found.', 404);
+      gateIn(a0, o.reduceOnly ? 'reduce' : 'open');
+      book = await bookAfter(o.market, t0 + c.execDelayMs, c);
+      if (o.type === 'market' && !book) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409);
+    }
     await rollFirst(acctId);
     return locked(acctId, async (t, a, P, O) => {
       const again = await t.one('SELECT * FROM trade_orders WHERE acct_id=$1 AND cid=$2', [a.id, o.cid]); if (again) return { order: orderOut(again), dup: true };
@@ -427,40 +505,56 @@ function create(o) {
       // the market's status (close-only: nothing that adds exposure), then a prop account whose rule checks are waiting
       POL.marketGate(statusNow(o.market), { posSz: psz, sz, dirn });
       if (PROP(a) && POL.grows(psz, dirn, sz)) { const w = waitingOn(P); if (w) bad(`Rule checks on this account are waiting while ${labelOf(w)} ${statusNow(w) === 'halted' ? 'is halted' : 'has no live price'}, so you can only close or reduce positions until it is back.`, 409); }
-      POL.forAccount(a).preOrder(a, o, { ins, quote: q, posSz: psz, sz, dirn, reduceOnly: o.reduceOnly, markets: mk });
-      // the price this order is likely to get, for the margin check: the book walk for market orders, the limit price otherwise
+      POL.forAccount(a).preOrder(a, o, { ins, quote: q, posSz: psz, sz, dirn, reduceOnly: o.reduceOnly, markets: mk, thinOi: thinOiOf(ins) });
+      // the walk this order fills with (market, or a limit crossing the book), after the depth this trader took in the last
+      // depthWindowMs; it is reserved now and given back if the order is refused below
       const levels = book ? (o.side === 'buy' ? book.asks : book.bids) : [];
       const bound = q.mid * (1 + dirn * c.maxSlipPct);
-      const est = o.type === 'market' ? walk(levels, sz, o.side, bound, false) : null;
-      if (o.type === 'market' && !(est.filled > 0)) bad(`Not enough liquidity for ${ins.label} within ${c.maxSlipPct * 100}% of the price.`, 409);
-      const refPx = o.type === 'market' ? est.avg : o.px;
-      const ntl = sz * refPx; if (!o.reduceOnly && ntl < c.minNotional) bad(`The smallest order is $${c.minNotional} of value.`);
-      const inc = !psz || sgn(psz) === dirn ? sz : Math.max(0, sz - Math.abs(psz));
-      if (inc > 0 && (Math.abs(psz) + inc) * refPx > c.maxPositionNotional && (!psz || sgn(psz) === dirn)) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
-      const s = summary(a, P, O, quote, inst);
-      const need = inc * refPx / lev + ntl * c.takerBps / 1e4;
-      if (inc > 0 && s.free < need) bad(`Not enough margin. This order needs $${need.toFixed(2)} and you have $${Math.max(0, s.free).toFixed(2)} available.`);
-      // TP / SL must be on the right side of the price this order opens at
-      const isLong = dirn > 0;
-      if (o.tp != null && (isLong ? o.tp <= refPx : o.tp >= refPx)) bad(`Take profit must be ${isLong ? 'above' : 'below'} the entry price for a ${isLong ? 'long' : 'short'}.`);
-      if (o.sl != null && (isLong ? o.sl >= refPx : o.sl <= refPx)) bad(`Stop loss must be ${isLong ? 'below' : 'above'} the entry price for a ${isLong ? 'long' : 'short'}.`);
-      const ord = await t.one('INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,px,sz,lev,reduce_only) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *', [a.id, a.epoch, o.cid, o.market, o.side, o.type, o.px, sz, lev, o.reduceOnly]);
-      for (const [k, px] of [['tp', o.tp], ['sl', o.sl]]) if (px != null) {
-        const dir = (k === 'tp') === isLong ? 'above' : 'below';
-        await t.q("INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,trigger_px,trigger_dir,sz,lev,reduce_only,parent_id,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9,true,$10,'waiting')", [a.id, a.epoch, o.cid + '~' + k, o.market, isLong ? 'sell' : 'buy', k, px, dir, lev, ord.id]);
-      }
-      const fills = [];
-      const take = o.type === 'market' || (book && (isLong ? o.px >= book.asks[0][0] : o.px <= book.bids[0][0]));
-      if (take && book) {
-        const w = walk(levels, sz, o.side, o.type === 'market' ? bound : o.px, false);
-        if (w.filled > 0) fills.push(await fill(t, a, P, O, { orderId: ord.id, market: o.market, side: o.side, sz: w.filled, px: w.avg, liquidity: 'taker', kind: o.reduceOnly ? 'close' : 'trade', bookPx: w.best }));
-        const left = r10(sz - w.filled);
-        if (o.type === 'market') await t.q("UPDATE trade_orders SET status=$2, reason=$3, updated_at=now() WHERE id=$1", [ord.id, left > 0 ? 'cancelled' : 'filled', left > 0 ? `Filled ${w.filled} of ${sz}; the rest was cancelled (not enough liquidity within ${c.maxSlipPct * 100}%).` : '']);
-        else if (left <= 0) await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [ord.id]);
-      }
-      if (fills.length) await afterFill(t, a, P, O);
-      return { order: orderOut(await t.one('SELECT * FROM trade_orders WHERE id=$1', [ord.id])), fills: fills.map((f) => ({ px: +f.px, sz: +f.sz, fee: +f.fee, slipBps: f.slip_bps })) };
+      const takes = o.type === 'market' || crossing(book);
+      const w = takes && book ? take(a, o.market, o.side, levels, sz, o.type === 'market' ? bound : o.px) : null;
+      try {
+        if (o.type === 'market' && !(w.filled > 0)) bad(w.skipped > 0 ? `Not enough liquidity for ${ins.label} within ${c.maxSlipPct * 100}% of the price right now: your orders of the last few seconds already took the size near the price. Try again in a few seconds.` : `Not enough liquidity for ${ins.label} within ${c.maxSlipPct * 100}% of the price.`, 409);
+        // the price this order is likely to get, for the margin check: the book walk for market orders, the limit price otherwise
+        const refPx = o.type === 'market' ? w.avg : o.px;
+        const ntl = sz * refPx; if (!o.reduceOnly && ntl < c.minNotional) bad(`The smallest order is $${c.minNotional} of value.`);
+        const inc = !psz || sgn(psz) === dirn ? sz : Math.max(0, sz - Math.abs(psz));
+        if (inc > 0 && (Math.abs(psz) + inc) * refPx > c.maxPositionNotional && (!psz || sgn(psz) === dirn)) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
+        const s = summary(a, P, O, quote, inst);
+        const need = inc * refPx / lev + ntl * c.takerBps / 1e4;
+        if (inc > 0 && s.free < need) bad(`Not enough margin. This order needs $${need.toFixed(2)} and you have $${Math.max(0, s.free).toFixed(2)} available.`);
+        // TP / SL must be on the right side of the price this order opens at
+        const isLong = dirn > 0;
+        if (o.tp != null && (isLong ? o.tp <= refPx : o.tp >= refPx)) bad(`Take profit must be ${isLong ? 'above' : 'below'} the entry price for a ${isLong ? 'long' : 'short'}.`);
+        if (o.sl != null && (isLong ? o.sl >= refPx : o.sl <= refPx)) bad(`Stop loss must be ${isLong ? 'below' : 'above'} the entry price for a ${isLong ? 'long' : 'short'}.`);
+        const ord = await t.one('INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,px,sz,lev,reduce_only) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *', [a.id, a.epoch, o.cid, o.market, o.side, o.type, o.px, sz, lev, o.reduceOnly]);
+        for (const [k, px] of [['tp', o.tp], ['sl', o.sl]]) if (px != null) {
+          const dir = (k === 'tp') === isLong ? 'above' : 'below';
+          await t.q("INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,trigger_px,trigger_dir,sz,lev,reduce_only,parent_id,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9,true,$10,'waiting')", [a.id, a.epoch, o.cid + '~' + k, o.market, isLong ? 'sell' : 'buy', k, px, dir, lev, ord.id]);
+        }
+        const fills = [];
+        if (w) {
+          if (w.filled > 0) fills.push(await fill(t, a, P, O, { orderId: ord.id, market: o.market, side: o.side, sz: w.filled, px: w.avg, liquidity: 'taker', kind: o.reduceOnly ? 'close' : 'trade', bookPx: w.best }));
+          const left = r10(sz - w.filled);
+          if (o.type === 'market') await t.q("UPDATE trade_orders SET status=$2, reason=$3, updated_at=now() WHERE id=$1", [ord.id, left > 0 ? 'cancelled' : 'filled', left > 0 ? `Filled ${w.filled} of ${sz}; the rest was cancelled (not enough liquidity within ${c.maxSlipPct * 100}%${w.skipped > 0 ? ' after the size your orders of the last few seconds took' : ''}).` : '']);
+          else if (left <= 0) await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [ord.id]);
+        }
+        if (fills.length) await afterFill(t, a, P, O);
+        return { order: orderOut(await t.one('SELECT * FROM trade_orders WHERE id=$1', [ord.id])), fills: fills.map((f) => ({ px: +f.px, sz: +f.sz, fee: +f.fee, slipBps: f.slip_bps })) };
+      } catch (e) { if (w) w.release(); throw e; }
     });
+  }
+  // What the order ticket shows for one market and account (acctId null: signed out): the highest leverage, whether the market is
+  // thin and why, and for prop accounts the open-interest cap (percent, size and about how much in dollars).
+  async function limits(acctId, marketId) {
+    const c = await config(); const ins = INS.ID_RE.test(String(marketId || '')) ? inst(marketId) : null; if (!ins) bad('That market is not available.', 404);
+    const a = acctId ? await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]) : null; const q = feed.quote(ins.id) || {}; const th = thinOf(ins);
+    const out = { market: ins.id, maxLev: capOf(a || { kind: 'practice' }, ins), marketMaxLev: marketMaxLev(ins), thin: th, thinMaxLev: th ? thinLev() : null, thinOiPct: th && PROP(a) ? c.thinOiPct : null,
+      execDelayMs: c.execDelayMs, depthWindowMs: c.depthWindowMs, oiPct: null, oiCap: null, oiCapUsd: null };
+    if (PROP(a)) {
+      const frac = POL.oiFrac(a.rules, ins.id, (await controls()).markets, thinOiOf(ins));
+      if (frac) { out.oiPct = r6(frac * 100); if (+q.oi > 0) { out.oiCap = r6(frac * +q.oi); const px = +q.mark || +q.mid; if (px > 0) out.oiCapUsd = Math.round(out.oiCap * px); } }
+    }
+    return out;
   }
   async function afterFill(t, a, P, O) { if (PROP(a)) return judge(t, a, P, O); const s = summary(a, P, O, quote, inst); return POL.forAccount(a).afterFill(t, a, s); }
 
@@ -488,11 +582,17 @@ function create(o) {
     return locked(acctId, async (t, a, P, O) => {
       active(a); const cap = capOf(a, ins);
       if (cap < 1) bad(`${ins.label} cannot be traded on this account.`, 403);
-      if (L > cap) bad(`Leverage for ${ins.label} can be 1× to ${cap}× on this account.`);
+      if (L > cap) bad(`Leverage for ${ins.label} can be 1× to ${cap}×${thinOf(ins) && cap === thinLev() ? ' (a thin market)' : ' on this account'}.`);
+      // the new leverage applies to the position and to this market's waiting limit orders (their reserved margin), so lowering
+      // it needs the extra margin for both; when that is more than is free, nothing changes (the trader cancels orders first)
       const pos = P.find((p) => p.market === market);
-      if (pos) { const before = summary(a, P, O, quote, inst); const n = Math.abs(+pos.sz) * (quote(market) || {}).mark; const extra = n / L - n / pos.lev;
-        if (extra > 0 && before.free < extra) bad(`Not enough margin to lower leverage to ${L}×: it needs $${extra.toFixed(2)} more and you have $${Math.max(0, before.free).toFixed(2)} available.`);
-        await t.q('UPDATE trade_positions SET lev=$3, updated_at=now() WHERE acct_id=$1 AND market=$2', [a.id, market, L]); }
+      const W = O.filter((x) => x.market === market && x.type === 'limit' && x.status === 'open' && !x.reduce_only);
+      const before = summary(a, P, O, quote, inst); let extra = 0;
+      if (pos) { const n = Math.abs(+pos.sz) * (quote(market) || {}).mark; extra += n / L - n / pos.lev; }
+      for (const x of W) { const n = (+x.sz - +x.filled_sz) * +x.px; extra += n / L - n / (x.lev || 1); }
+      if (extra > 1e-9 && before.free < extra) bad(`Not enough margin to lower leverage to ${L}×: ${pos && W.length ? 'your position and open orders' : W.length ? 'your open orders' : 'it'} in ${ins.label} need $${extra.toFixed(2)} more and you have $${Math.max(0, before.free).toFixed(2)} available.${W.length ? ' Cancel some of those orders or choose a higher leverage.' : ''}`);
+      if (pos) await t.q('UPDATE trade_positions SET lev=$3, updated_at=now() WHERE acct_id=$1 AND market=$2', [a.id, market, L]);
+      if (W.length) await t.q('UPDATE trade_orders SET lev=$2, updated_at=now() WHERE id = ANY($1::bigint[])', [W.map((x) => x.id), L]);
       const nl = Object.assign({}, a.lev || {}, { [market]: L }); await t.q('UPDATE trade_accounts SET lev=$2 WHERE id=$1', [a.id, JSON.stringify(nl)]); a.lev = nl;
       return { market, lev: L };
     });
@@ -518,23 +618,35 @@ function create(o) {
   const bg = (fn) => Promise.resolve().then(() => (db.job ? db.job(fn) : fn())).catch((e) => console.error('[trade] engine', e && e.message));
   function crosses(r, q) {
     if (r.type === 'limit') return r.side === 'buy' ? q.ask <= +r.px : q.bid >= +r.px;
-    if (r.type === 'tp' || r.type === 'sl') return r.trigger_dir === 'above' ? q.mark >= +r.trigger_px : q.mark <= +r.trigger_px;
+    // a TP/SL that has started to fill keeps closing on the next prices, even if the mark moved back
+    if (r.type === 'tp' || r.type === 'sl') return +r.filled_sz > 0 || (r.trigger_dir === 'above' ? q.mark >= +r.trigger_px : q.mark <= +r.trigger_px);
     return false;
+  }
+  // the order waiting orders are served in: TP/SL first (they reduce risk), then limits best price first, then oldest first
+  const tms = (r) => (r.created_at ? new Date(r.created_at).getTime() : 0);
+  function priority(x, y) {
+    const tx = x.type === 'limit' ? 1 : 0, ty = y.type === 'limit' ? 1 : 0; if (tx !== ty) return tx - ty;
+    if (tx && x.side === y.side && +x.px !== +y.px) return x.side === 'buy' ? +y.px - +x.px : +x.px - +y.px;
+    return tms(x) - tms(y) || Number(x.id) - Number(y.id);
   }
   async function processMarket(m) {
     if (busy.has(m)) return; busy.add(m);
     try {
       await controls(); const s = byMarket.get(m); const q = quote(m); if (!s || !q || q.halted) return;
-      for (const r of [...s.orders.values()]) if (crosses(r, q)) await execResting(r.id, r.acct_id).catch((e) => console.error('[trade] order ' + r.id, e.message));
+      for (const r of [...s.orders.values()].filter((x) => crosses(x, q)).sort(priority)) await execResting(r.id, r.acct_id).catch((e) => console.error('[trade] order ' + r.id, e.message));
       for (const id of [...s.accts]) await checkLiqFast(id).catch((e) => console.error('[trade] liquidation check ' + id, e.message));
       ticks.price = new Date();
     } finally { busy.delete(m); }
   }
   async function execResting(orderId, acctId) {
-    const r0 = await db.one("SELECT market, type FROM trade_orders WHERE id=$1 AND status='open'", [orderId]); if (!r0) return null;
-    const book = r0.type === 'limit' ? null : await feed.bookFor(r0.market, cfg.bookMaxAge);
-    // a trigger needs a book to close against; without one it waits for the next price (no lock taken)
-    if (r0.type !== 'limit' && !book) return null;
+    const r0 = await db.one("SELECT o.market, o.type, o.side, o.px, o.sz, o.filled_sz, a.user_id FROM trade_orders o JOIN trade_accounts a ON a.id=o.acct_id WHERE o.id=$1 AND o.status='open'", [orderId]); if (!r0) return null;
+    // every waiting order fills against the book (a limit: the size shown at or through its price; a trigger: the walk)
+    const book = await feed.bookFor(r0.market, cfg.bookMaxAge); if (!book) return null;
+    const lv = r0.side === 'buy' ? book.asks : book.bids;
+    // a limit whose size at its price this trader has just taken waits for the next book (no lock taken)
+    if (r0.type === 'limit' && !(peek(r0, r0.market, r0.side, lv, r10(+r0.sz - +r0.filled_sz), +r0.px).filled > 0)) return null;
+    // the same for a TP/SL with nothing left within maxSlipPct of the mid (a gap): it waits without taking the account's lock
+    if (r0.type !== 'limit') { const q0 = quote(r0.market); if (q0 && q0.mid > 0 && !(peek(r0, r0.market, r0.side, lv, 1e15, q0.mid * (1 + (r0.side === 'buy' ? 1 : -1) * cfg.maxSlipPct)).filled > 0)) return null; }
     return locked(acctId, async (t, a, P, O) => {
       const r = await t.one("SELECT * FROM trade_orders WHERE id=$1 AND status='open' FOR UPDATE", [orderId]); if (!r) return null;
       const q = quote(r.market); if (!q || q.halted || !crosses(r, q)) return null;
@@ -554,22 +666,33 @@ function create(o) {
           // order was checked against the position when it was placed, so several of them could otherwise fill past the cap together
           // (open interest missing for a moment, a 409, makes it wait for the next price instead)
           const dirn = r.side === 'buy' ? 1 : -1; const psz = pos ? +pos.sz : 0; const ins = inst(r.market); let over = null;
-          try { POL.forAccount(a).preOrder(a, { market: r.market, ins }, { ins, quote: q, posSz: psz, sz, dirn, reduceOnly: false, markets: ctrlNow().markets }); } catch (e) { if (e.status === 409) return null; over = e.message; }
+          try { POL.forAccount(a).preOrder(a, { market: r.market, ins }, { ins, quote: q, posSz: psz, sz, dirn, reduceOnly: false, markets: ctrlNow().markets, thinOi: thinOiOf(ins) }); } catch (e) { if (e.status === 409) return null; over = e.message; }
           const cap = (await config()).maxPositionNotional;
           if (!over && (!psz || sgn(psz) === dirn) && (Math.abs(psz) + sz) * +r.px > cap) over = `A position can be at most $${cap.toLocaleString('en-US')} of value.`;
           if (over) { await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE id=$1", [r.id, clean('Cancelled when it would fill: ' + over, 300)]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
         }
-        const f = await fill(t, a, P, O, { orderId: r.id, market: r.market, side: r.side, sz, px: +r.px, liquidity: 'maker', kind: r.reduce_only ? 'close' : 'trade', bookPx: r.side === 'buy' ? q.ask : q.bid });
-        await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [r.id]); await afterFill(t, a, P, O); return f;
+        // only the size shown at or through the limit price, after what this trader took in the last depthWindowMs
+        const w = take(a, r.market, r.side, lv, sz, +r.px); if (!(w.filled > 0)) return null;
+        try {
+          const f = await fill(t, a, P, O, { orderId: r.id, market: r.market, side: r.side, sz: w.filled, px: +r.px, liquidity: 'maker', kind: r.reduce_only ? 'close' : 'trade', bookPx: r.side === 'buy' ? q.ask : q.bid });
+          if (r10(sz - w.filled) <= 0) await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [r.id]);
+          await afterFill(t, a, P, O); return f;
+        } catch (e) { w.release(); throw e; }
       }
-      // tp / sl: close at market (the whole position when sz is empty)
+      // tp / sl: close by walking the book like a market order (the whole position when sz is empty); what the book cannot
+      // cover within maxSlipPct stays open and fills on the next prices
       const pos = P.find((p) => p.market === r.market); const ps = pos ? +pos.sz : 0;
       if (!ps || (ps > 0) === (r.side === 'buy')) { await t.q("UPDATE trade_orders SET status='cancelled', reason='No position to close', updated_at=now() WHERE id=$1", [r.id]); return null; }
-      const sz = r.sz != null ? Math.min(+r.sz, Math.abs(ps)) : Math.abs(ps);
-      const w = walk(r.side === 'buy' ? book.asks : book.bids, sz, r.side, null, true);
-      const f = await fill(t, a, P, O, { orderId: r.id, market: r.market, side: r.side, sz: w.filled, px: w.avg, liquidity: 'taker', kind: r.type, bookPx: w.best });
-      await t.q("UPDATE trade_orders SET status='filled', reason=$2, updated_at=now() WHERE id=$1", [r.id, (r.type === 'tp' ? 'Take profit' : 'Stop loss') + ' triggered at mark ' + q.mark]);
-      await afterFill(t, a, P, O); return f;
+      const sz = r.sz != null ? Math.min(r10(+r.sz - +r.filled_sz), Math.abs(ps)) : Math.abs(ps);
+      const c = await config(); const bound = q.mid * (1 + (r.side === 'buy' ? 1 : -1) * c.maxSlipPct);
+      const w = take(a, r.market, r.side, lv, sz, bound); if (!(w.filled > 0)) return null;
+      try {
+        const f = await fill(t, a, P, O, { orderId: r.id, market: r.market, side: r.side, sz: w.filled, px: w.avg, liquidity: 'taker', kind: r.type, bookPx: w.best });
+        const why = (r.type === 'tp' ? 'Take profit' : 'Stop loss') + ' triggered at mark ' + q.mark; const left = r10(sz - w.filled);
+        if (left > 0) await t.q("UPDATE trade_orders SET reason=$2, updated_at=now() WHERE id=$1 AND status='open'", [r.id, `${why}; ${r10(+r.filled_sz + w.filled)} closed so far, the rest closes as the book allows (not enough within ${c.maxSlipPct * 100}%).`]);
+        else await t.q("UPDATE trade_orders SET status='filled', reason=$2, updated_at=now() WHERE id=$1", [r.id, why]);
+        await afterFill(t, a, P, O); return f;
+      } catch (e) { w.release(); throw e; }
     });
   }
   // liquidation: equity below maintenance (checked with fresh prices only; a halted market postpones it).
@@ -811,7 +934,7 @@ function create(o) {
   const timers = []; let listening = false;
   async function sweep() {
     for (const m of [...byMarket.keys()]) await processMarket(m);
-    ticks.price = new Date();
+    pruneTaken(); ticks.price = new Date();
   }
   async function start() {
     await controls(true);
@@ -829,7 +952,7 @@ function create(o) {
 
   return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, setLeverage, reset, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket,
     openProp, byFs, withAccount, withFs, adjust, pauseIn, closeIn, pause, unpause, close, reinstate, setRules, enforce, rollDue, notify, onTx,
-    controls, statusNow, marketStatus, lastTick });
+    controls, statusNow, marketStatus, lastTick, limits, marketMaxLev, thinOf, _taken: taken });
 }
 
 let ENGINE = null;

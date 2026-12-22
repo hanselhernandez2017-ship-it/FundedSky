@@ -6,7 +6,8 @@
 //     indices 4x, metals and energy 8x, forex 0 = the market cannot be traded); never above the market's own maximum.
 //   - open-interest cap: one account's position in a market is at most a share of that market's Hyperliquid open interest.
 //     The plan's oiPct is a PERCENT (1 = 1%); a per-market override in kv trade.markets ({ "<MARKET-ID>": { oiPct: 0.01 } }, also
-//     read as oi or oiFrac) is a FRACTION (0.01 = 1%) and wins over the plan. Missing open interest refuses new exposure.
+//     read as oi or oiFrac) is a FRACTION (0.01 = 1%) and wins over the plan. On a thin market (engine.js thinOf) the plan's share
+//     is cut to kv trade.cfg thinOiPct (0.25%) unless such an override is set. Missing open interest refuses new exposure.
 //   Orders that only make a position smaller are never refused here (rules changes must not trap a trader in a position).
 // The daily loss, max loss and target checks run in engine.js (rules.perpsCheck) after every fill, on prices, after funding and
 // after staff changes.
@@ -32,14 +33,14 @@ const PRACTICE = {
 const PROP_KINDS = ['eval', 'funded', 'comp'];
 
 // The open-interest share (a fraction) for a market: the kv trade.markets override (already a fraction), else the plan's oiPct
-// (a percent) / 100. null: no cap known (refused by preOrder).
-function oiFrac(rules, marketId, markets) {
+// (a percent) / 100, at most thinFrac on a thin market (engine.js; a fraction, or null). null: no cap known (refused by preOrder).
+function oiFrac(rules, marketId, markets, thinFrac) {
   const m = markets && typeof markets === 'object' ? markets[marketId] : null;
   if (m && typeof m === 'object') {
     for (const k of ['oiPct', 'oi', 'oiFrac']) { const v = Number(m[k]); if (m[k] != null && m[k] !== '' && Number.isFinite(v) && v > 0 && v <= 1) return v; }
   }
-  const p = Number(rules && rules.oiPct);
-  return Number.isFinite(p) && p > 0 && p <= 100 ? p / 100 : null;
+  const p = Number(rules && rules.oiPct); const f = Number.isFinite(p) && p > 0 && p <= 100 ? p / 100 : null;
+  const th = Number(thinFrac); return f != null && Number.isFinite(th) && th > 0 ? Math.min(f, th) : f;
 }
 // does an order of sz in direction dirn (+1 buy, -1 sell) on a signed position posSz add exposure (grow, open or flip it)?
 function grows(posSz, dirn, sz) {
@@ -67,7 +68,8 @@ function prop(acct) {
     kind: acct.kind, resettable: false, prop: true,
     // highest leverage on this market for this account (0: not tradable here)
     maxLev(ins) { return ok && ins ? R.levCap(S, ins) : 0; },
-    // ctx: { ins, quote, posSz (signed, before), sz (this order), dirn (+1 buy, -1 sell), reduceOnly, markets (kv trade.markets) }
+    // ctx: { ins, quote, posSz (signed, before), sz (this order), dirn (+1 buy, -1 sell), reduceOnly, markets (kv trade.markets),
+    //   thinOi (the thin-market cap as a fraction, or null) }
     preOrder(a, o, ctx) {
       const c = ctx || {}; const ins = c.ins || o.ins; const label = (ins && ins.label) || o.market;
       const ps = +c.posSz || 0; const after = ps + (c.dirn || 0) * (+c.sz || 0);
@@ -75,7 +77,7 @@ function prop(acct) {
       if (!grows(ps, c.dirn, c.sz)) return;
       if (!ok) bad('This account has no trading rules yet. Contact support.', 403);
       if (!(R.levCap(S, ins) > 0)) bad(`${label} cannot be traded on this account.`, 403);
-      const frac = oiFrac(S, o.market, c.markets);
+      const frac = oiFrac(S, o.market, c.markets, c.thinOi);
       const q = c.quote || {}; const oi = +q.oi;
       if (!frac) bad('This account has no open-interest limit set. Contact support.', 403);
       if (!(oi > 0)) bad(`Open interest for ${label} is not available right now. Try again in a moment.`, 409);

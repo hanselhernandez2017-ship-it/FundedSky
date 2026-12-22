@@ -143,7 +143,7 @@ function mount(app, { h, limit }) {
 
   // status: the board's 'open' | 'close_only' | 'halted'; halted: a stale feed or a board halt (no orders, fills or triggers)
   const mstat = (id) => ENG().statusNow(id);
-  const marketRow = (ins) => { const q = FEED().quote(ins.id) || {}; const st = mstat(ins.id); return { id: ins.id, label: ins.label, sym: ins.sym, name: ins.name, cat: ins.cat, szDec: ins.szDec, maxLev: ins.maxLev, mid: q.mid, prev: q.prevDayPx, vol: Math.round(q.dayNtlVlm || 0), funding: q.funding, halted: !!q.halted || st === 'halted', status: st }; };
+  const marketRow = (ins) => { const q = FEED().quote(ins.id) || {}; const st = mstat(ins.id); return { id: ins.id, label: ins.label, sym: ins.sym, name: ins.name, cat: ins.cat, szDec: ins.szDec, maxLev: ENG().marketMaxLev(ins), thin: !!ENG().thinOf(ins), mid: q.mid, prev: q.prevDayPx, vol: Math.round(q.dayNtlVlm || 0), funding: q.funding, halted: !!q.halted || st === 'halted', status: st }; };
   const quoteOut = (id, q) => { if (!q) return q; const st = mstat(id); return Object.assign({}, q, { status: st }, st === 'halted' && !q.halted ? { halted: true, haltWhy: 'halted by FundedSky' } : {}); };
   app.get('/api/trade/markets', h(async (req, res) => { pub(res, 2); const F = FEED(); await ENG().controls(); return { cats: INS.CATS.map((k) => ({ id: k, name: INS.CAT_NAME[k] })), markets: F.list().map(marketRow), trending: F.trending(), feed: F.name, haltAll: ENG().marketStatus().all }; }));
   app.get('/api/trade/ticker', P, h(async (req, res) => { const ins = mkt(req.query.m); pub(res, 2); const F = FEED(); await ENG().controls(); const q = quoteOut(ins.id, F.quote(ins.id)); const s = await F.stats24(ins.id).catch(() => ({}));
@@ -172,6 +172,10 @@ function mount(app, { h, limit }) {
   app.get('/api/trade/account', h(async (req, res) => { res.set('Cache-Control', 'no-store'); const a = await acctOf(req); return stateOf(a.id); }));
   app.get('/api/trade/history', h(async (req, res) => { res.set('Cache-Control', 'no-store'); const a = await acctOf(req); const k = ['orders', 'fills', 'funding'].includes(req.query.kind) ? req.query.kind : 'orders'; return { kind: k, rows: await ENG().history(a.id, k) }; }));
   const W = (n, name) => limit(n, 10000, name);
+  // the limits the order ticket shows for one market: signed out the market's own (thin markets lower), signed in this account's
+  // (prop accounts: the class cap and the open-interest cap); another trader's account id is a 404 like everywhere else
+  app.get('/api/trade/limits', P, h(async (req, res) => { res.set('Cache-Control', 'no-store'); const ins = mkt(req.query.m); await ENG().controls();
+    const a = req.user && req.user.status === 'active' ? await pick(req.user.id, acctParam(req)) : null; return ENG().limits(a ? a.id : null, ins.id); }));
   app.post('/api/trade/order', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; gate(a, b.reduceOnly === true ? 'reduce' : 'open'); return ENG().placeOrder(a.id, b); }));
   app.post('/api/trade/cancel', W(60, 'trade-cancel'), h(async (req) => { const a = await acctOf(req); return ENG().cancel(a.id, (req.body || {}).id); }));
   app.post('/api/trade/cancel-all', W(20, 'trade-cancel'), h(async (req) => { const a = await acctOf(req); const m = (req.body || {}).market; return ENG().cancelAll(a.id, m ? mkt(m).id : null); }));

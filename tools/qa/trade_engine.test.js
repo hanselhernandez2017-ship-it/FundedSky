@@ -249,8 +249,9 @@ T2('fills: a resting limit fills as a maker when the price crosses; a crossing l
   F.setBook('BTC-PERP', ladder(97.8, 0.1, 1, 10, -1), ladder(97.9, 0.1, 1, 10, 1)); F.set('BTC-PERP', { mid: 97.85 });
   await E.processMarket('BTC-PERP'); const o = await db.one('SELECT * FROM trade_orders WHERE id=$1', [r.order.id]); assert.equal(o.status, 'filled'); near(+o.avg_px, 98);
   const f = await db.one('SELECT * FROM trade_fills WHERE order_id=$1', [o.id]); assert.equal(f.liquidity, 'maker'); near(+f.fee, 98 * 2 / 1e4);
-  freshPrices();
-  const r2 = await E.placeOrder(A, { cid: 'lim-take-01', market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 3, px: 100.2 }); assert.equal(r2.order.status, 'open'); near(r2.order.filled, 2); near(r2.fills[0].px, 100.15);
+  // another trader: the ask depth A just took stays taken for A for a few seconds (trade_fills_realism.test.js)
+  freshPrices(); const A2 = await user();
+  const r2 = await E.placeOrder(A2, { cid: 'lim-take-01', market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 3, px: 100.2 }); assert.equal(r2.order.status, 'open'); near(r2.order.filled, 2); near(r2.fills[0].px, 100.15);
 });
 T2('fills: TP and SL wait for their entry, trigger on the mark, and the other side is cancelled when the position closes', async () => {
   freshPrices(); const A = await user();
