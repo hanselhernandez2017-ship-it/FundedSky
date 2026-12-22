@@ -97,7 +97,7 @@ test('rule table and words: funded max loss trails, payout gap and monthly limit
   const ml = Object.entries(rows).filter(([k]) => k.startsWith('Max Loss Limit')).map(([, v]) => v);
   assert.match(ml[0], /static from your starting balance/); assert.match(ml[1], /trails your highest balance, locks at your starting balance/);
   assert.ok(Object.entries(rows).some(([k, v]) => k.startsWith('Between Payouts') && v === 'At least 7 days apart, and one new profitable day'));
-  assert.ok(Object.entries(rows).some(([k, v]) => k.startsWith('Monthly Payout Limit') && v === '$20,000 per trader per month (UTC), all accounts'));
+  assert.ok(Object.entries(rows).some(([k, v]) => k.startsWith('Monthly Payout Limit') && v === 'At most $20,000 requested per calendar month (UTC), all accounts'));
   const body = require('../../server/rulespage').body(CAT, { daysBetween: 7, monthCap: 20000 });
   assert.match(body, /Max loss trails until it locks/); assert.match(body, /\$20,000 per trader per calendar month/);
 });
@@ -259,7 +259,7 @@ T2('payouts: at most $20,000 per trader per UTC month across accounts; what is l
   await core.cancelPayout(uid, ok.code);
   await db.q("UPDATE payouts SET amount=20000 WHERE id=$1", [big.id]);
   const full = await core.requestPayout(uid, A.id, 100, A.method).catch((e) => e);
-  assert.match(String(full.message), /You have reached the payout limit of \$20,000\.00 per trader this month \(UTC, all your accounts\)\. Your next payout can be requested from \d{4}-\d{2}-01\./);
+  assert.match(String(full.message), /You have reached the limit of \$20,000\.00 requested per calendar month \(UTC, all your accounts\)\. Your next payout can be requested from \d{4}-\d{2}-01\./);
   // denied: the amount no longer counts
   await db.q("UPDATE payouts SET status='denied' WHERE id=$1", [big.id]);
   assert.equal((await db.tx((c) => core.monthPay(c, uid))).paid, 0);
@@ -307,6 +307,13 @@ T2('priceCart: a card or reward code stops at the floor (and the 50% cap), says 
     await db.q('UPDATE catalog SET data=$1 WHERE id=1', [Object.assign({}, row.data, { autos: [{ name: 'QA Sale', pct: 30, active: true, starts: '2000-01-01', ends: '2100-01-01' }] })]); await core.catalog(true);
     const nocard = await P([it('classic', 50000, 5)]); assert.equal(nocard.discount, Math.floor(nocard.subtotal * 0.5));
     const five = await P([it('classic', 50000, 5)], rw).catch((e) => e); assert.match(String(five.message), /already has the most discount allowed \((the plan's minimum price|50% off in total)\)/);
+    // with add-ons in the cart the cap is still 50% of the accounts' list price (add-ons left out), for the bundle and for a card
+    // alike (core.capMax): an add-on card on a 50K Classic with both add-ons in the sale stops at 50% of the plan line, not of the cart
+    const plainList = (r) => r.lines.filter((l) => l.kind === 'plan').reduce((t, l) => t + l.amount, 0);
+    const ac = await coupon(uid, 'discount', 100, { lines: 'addon', maxOff: 5000 });
+    const fa = await P([it('classic', 50000, 1, ['split90', 'feeBack'])], ac);
+    assert.ok(fa.subtotal > plainList(fa), 'add-ons are in the cart'); assert.ok(fa.discount <= Math.floor(plainList(fa) * 0.5) + 1e-9, `card with add-ons: ${fa.discount} <= 50% of ${plainList(fa)}`);
+    assert.equal(fa.lines.find((l) => l.kind === 'coupon').note, 'Limited: at most 50% off in total');
   } finally { await db.q('UPDATE catalog SET data=$1 WHERE id=1', [row.data]); await core.catalog(true); }
   // the free add-on pair on a cart already at the cap: limited to the 50% cap of the order
   const pair = await coupon(uid, 'free_addon', 0, { addon: 'both' }); const withAdd = await P([it('classic', 50000, 1, ['split90', 'feeBack'])], pair);

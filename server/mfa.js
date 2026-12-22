@@ -128,7 +128,7 @@ async function newCodes(uid, n, on) {
 }
 // Trader Settings > Security: a wrong code or password counts toward the same 10-per-15-minutes limit as the code step of logging in
 const tooMany = async (uid) => { await notLocked(uid); if ((tries.get('u' + uid) || 0) >= 10) bad('Too many wrong tries. Wait 15 minutes and try again.', 429); };
-const when = () => new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+const when = () => new Date().toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' UTC';
 async function turnOff(user, password, code) {
   const u = await db.one('SELECT * FROM users WHERE id=$1', [user.id]); if (u.role !== 'trader') bad('Staff accounts keep Two-Step Login on. Ask an admin to reset it.', 403); if (!u.mfa_on) bad('Two-Step Login is already off.');
   await tooMany(u.id); if (!(await bcrypt.compare(String(password || ''), u.pass_hash))) { bump('u' + u.id); bad('Your password is not right.'); }

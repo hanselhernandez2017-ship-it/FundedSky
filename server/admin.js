@@ -338,13 +338,22 @@ function router(h) {
         UNION ALL SELECT x.id, x.ty, x.amt, COALESCE(NULLIF(x.who, ''), (SELECT u.first || ' ' || u.last FROM orders o JOIN users u ON u.id=o.user_id WHERE o.code = split_part(x.ref, ' · ', 1) LIMIT 1), ''), x.ref, x.at, x.uid FROM jsonb_to_recordset($1::jsonb) AS x(id text, ty text, amt float, who text, ref text, at timestamptz, uid int))
       SELECT tx.*, count(*) OVER() AS _total FROM tx ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY tx.at DESC, tx.id LIMIT $${p.length - 1} OFFSET $${p.length}`, p);
     return { rows: rows.map((x) => ({ id: x.id, ty: x.ty, amt: Number(x.amt), who: x.who, ref: x.ref, at: x.at, st: 'Settled', uid: x.uid })), total: rows.length ? Number(rows[0]._total) : 0, page, per }; }));
-  r.get('/boot', h(async (req) => {
+  // The boot data is large (every list a board reads): at most BOOT_MAX builds run at once, the rest wait their turn, so a burst of
+  // page loads cannot hold every list in memory at the same time (the Dec 22 audit's out-of-memory under 12 parallel loads)
+  const BOOT_MAX = Math.max(1, parseInt(process.env.BO_BOOT_MAX, 10) || 2); let bootRunning = 0; const bootWait = [];
+  const bootSlot = () => (bootRunning < BOOT_MAX ? (bootRunning++, Promise.resolve()) : new Promise((ok) => bootWait.push(ok)));
+  const bootFree = () => { const nx = bootWait.shift(); if (nx) nx(); else bootRunning--; };
+  r.get('/boot', h(async (req) => { await bootSlot(); try { return await bootBuild(req); } finally { bootFree(); } }));
+  async function bootBuild(req) {
     const cat = await core.catalog();
     await require('./comps').syncSoon().catch((e) => console.error('comps sync', e.message));
     // The lists hold the newest rows of each kind, plus every row that still needs a person and anything asked for by id
     // (a deep link or a search result: wu = users, wa = accounts, wp = payouts, wo = orders). Load More raises a size (lu, la, lo, lp).
     const capN = (k, env, def, max) => Math.max(1, Math.min(max, parseInt(req.query[k], 10) || parseInt(process.env[env], 10) || def));
-    const CAP = { users: capN('lu', 'BO_CAP_USERS', 2000, 20000), accounts: capN('la', 'BO_CAP_ACCOUNTS', 5000, 50000), orders: capN('lo', 'BO_CAP_ORDERS', 3000, 30000), payouts: capN('lp', 'BO_CAP_PAYOUTS', 6000, 20000) };
+    // b: the board asking (its page sends it). Pages built from the board list ship the built-in content themselves, and only
+    // Catalog reads the catalog's version history; a call without b (a reload, older pages) gets everything as before.
+    const board = /^[a-z0-9]{2,30}$/.test(String(req.query.b || '')) ? String(req.query.b) : '';
+    const CAP = { users: capN('lu', 'BO_CAP_USERS', 1500, 20000), accounts: capN('la', 'BO_CAP_ACCOUNTS', 2500, 50000), orders: capN('lo', 'BO_CAP_ORDERS', 2000, 30000), payouts: capN('lp', 'BO_CAP_PAYOUTS', 3000, 20000) };
     const wl = (k) => String(req.query[k] || '').split(',').map((x) => clean(x, 40)).filter(Boolean).slice(0, 25);
     const wuRaw = wl('wu'); const wantA = wl('wa'); const wantP = wl('wp'); const wantO = wl('wo');
     const wantU = wuRaw.length ? (await db.all('SELECT id FROM users WHERE id = ANY($1::int[]) OR upper(tid) = ANY($2::text[])', [wuRaw.filter((x) => /^\d{1,9}$/.test(x)).map(Number), wuRaw.map((x) => x.toUpperCase())])).map((x) => x.id) : [];
@@ -368,6 +377,7 @@ function router(h) {
     const acctOut = await acctRows(cat, accounts);
     const affB = await require('./affiliates').board().catch((e) => { console.error('affiliate board', e.message); return { sum: {}, ord: {}, self: [], owed: [] }; });
     const kvs = await db.all("SELECT k, v FROM kv WHERE k LIKE 'settings.%' OR k LIKE 'dispute.%' OR k LIKE 'list.%' OR k LIKE 'store.%' OR k LIKE 'refclicks.%'");
+    if (board && board !== 'catalog') kvs.splice(0, kvs.length, ...kvs.filter((x) => x.k !== 'store.catalog.versions'));
     const settings = {}; const disputes = [];
     const lists = {}; const storeV = {}; const clicks = {}; kvs.forEach((r) => { if (r.k.startsWith('settings.')) settings[r.k.slice(9)] = r.v; else if (r.k.startsWith('list.')) lists[r.k.slice(5)] = r.v; else if (r.k.startsWith('store.')) { if (r.k === 'store.webhooks.out' && req.user.role !== 'admin') return; storeV[r.k.slice(6)] = r.k === 'store.apikeys' ? (r.v || []).map((x) => ({ ...x, hash: undefined })) : r.v; } else if (r.k.startsWith('refclicks.')) clicks[r.k.slice(10)] = r.v; else disputes.push(r.v); });
     // People: the newest users, all staff, everyone waiting for an identity review, and the owner of every row loaded above, so no board shows a row without its person
@@ -416,7 +426,7 @@ function router(h) {
     counts.capped = { users: counts.users > users.length, orders: counts.orders > orders.length, accounts: counts.accounts > accounts.length, payouts: counts.payouts > payouts.length, emails: counts.emails > outbox.length };
     // Each staff role gets only what its boards use (server/boroles.js); admins get it all
     return require('./boroles').bootFor(req.user, {
-      settings, disputes, lists, store: Object.assign(storeV, { 'emails.supp': await require('./mail').suppList() }), clicks, integrations, hooks, live, counts, approvals: Object.values(((await db.one("SELECT v FROM kv WHERE k='approvals.pending'")) || { v: {} }).v).map((p) => ({ ...p, canApprove: canApprove(req.user, p) })), payFirst: ((await db.one("SELECT v FROM kv WHERE k='payout.firstok'")) || { v: {} }).v, staffMfa: await db.all("SELECT id, mfa_on FROM users WHERE role<>'trader'"), staffSessions: (await db.all("SELECT s.user_id, s.ua, s.ip, s.created_at, s.seen_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role<>'trader' ORDER BY s.seen_at DESC LIMIT 100")).map((x) => (['admin', 'risk'].includes(req.user.role) ? x : { ...x, ip: 'Risk only' })), taxOn: await I.on('track1099'), taxReq: await require('./flows').taxRequired(), contentDefault: require('./content-seed.json'), newsWeek: content.newsWeek((await content.all()).news), newsRule: require('./ruletable').summary(cat).news,
+      settings, disputes, lists, store: Object.assign(storeV, { 'emails.supp': await require('./mail').suppList() }), clicks, integrations, hooks, live, counts, approvals: Object.values(((await db.one("SELECT v FROM kv WHERE k='approvals.pending'")) || { v: {} }).v).map((p) => ({ ...p, canApprove: canApprove(req.user, p) })), payFirst: ((await db.one("SELECT v FROM kv WHERE k='payout.firstok'")) || { v: {} }).v, staffMfa: await db.all("SELECT id, mfa_on FROM users WHERE role<>'trader'"), staffSessions: (await db.all("SELECT s.user_id, s.ua, s.ip, s.created_at, s.seen_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role<>'trader' ORDER BY s.seen_at DESC LIMIT 100")).map((x) => (['admin', 'risk'].includes(req.user.role) ? x : { ...x, ip: 'Risk only' })), taxOn: await I.on('track1099'), taxReq: await require('./flows').taxRequired(), contentDefault: board ? undefined : require('./content-seed.json'), newsWeek: content.newsWeek((await content.all()).news), newsRule: require('./ruletable').summary(cat).news,
       me: { id: req.user.id, first: req.user.first, last: req.user.last, email: req.user.email, role: req.user.role },
       // Which roles may save each setting (the same list the PUT /store/:key check uses), so boards show read-only what a role cannot save
       storeRoles: STORE_ROLES.map(([re, roles]) => [re.source, roles]),
@@ -435,7 +445,7 @@ function router(h) {
       // stored content as saved; stored lessons show the built-in course as traders get it (server/edu.js withSeed)
       daily, content: Object.fromEntries(notes.map((n) => [n.k.slice(8), n.k === 'content.lessons' ? content.withSeedLessons(n.v) : n.v]))
     }, storeRoles);
-  }));
+  }
 
   r.post('/users/:id', h(async (req) => {
     const u = await db.one('SELECT * FROM users WHERE id=$1', [+req.params.id]); if (!u) bad('User not found', 404);
@@ -1129,6 +1139,9 @@ function router(h) {
   r.post('/orders/:code/refund', h(async (req) => { need(req.user, 'finance', 'support');
     if (['support', 'risk'].includes(req.user.role)) { const o = await db.one('SELECT total FROM orders WHERE code=$1', [clean(req.params.code, 30)]); const lim = await require('./support').refundLimit(req.user); if (o && Number(o.total) > lim) bad(`This refund is over your limit of $${lim}. Send it for approval instead.`, 403); }
     return pay.refund(req.user.id, req.params.code, clean(req.body.note, 300), { confirm: req.body.confirm === true }); }));
+  // Every account of an order for its drawer: the ones it bought and the Phase 2 and funded accounts that grew out of them
+  r.get('/orders/:code/accounts', h(async (req) => { need(req.user, 'finance', 'support'); const o = await db.one('SELECT id, user_id, meta FROM orders WHERE code=$1', [clean(req.params.code, 30)]); if (!o) bad('Order not found', 404);
+    const cat = await core.catalog(); return { accounts: (await core.accountsForOrder(o)).map((a) => ({ id: a.id, kind: a.kind, phase: a.phase, stage: stageWord(cat, a) || (a.kind === 'funded' ? 'Funded' : 'Evaluation') })) }; }));
   r.get('/orders/:code/refund-preview', h(async (req) => { need(req.user, 'finance', 'support'); return pay.refundPreview(req.params.code); }));
   // An order paid while its total or code changed is held (payments.js settle): Finance approves it as it is, or refunds it
   r.post('/orders/:code/review', h(async (req) => { need(req.user, 'finance'); return pay.reviewOrder(req.user.id, req.params.code, String(req.body.action || ''), req.body.note); }));

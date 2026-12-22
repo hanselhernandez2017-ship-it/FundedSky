@@ -2,7 +2,10 @@
 // text changes (server/contentaudit-old.json); anything staff edited is kept and listed.
 // articles(): saved help articles (kv content.articles) get the new built-in text from content-seed.json (kv migr.contentaudit.v1).
 // blog(): published posts that still carry futures rules go back to draft, and the perps posts with old payout or max loss wording
-//   get the new text. It waits for the futures to perps swap (kv blog.swap.perps), which takes down the rest (kv migr.blogaudit.v1).
+//   get the new text (kv migr.blogaudit.v1). It no longer waits for the futures to perps swap (kv blog.swap.perps).
+// futuresDown(): every published post whose seed is a futures-era article (era: futures) goes back to draft, edited or not (its
+//   text stays; staff can publish it again), so no futures post stays public whether or not the swap ran or succeeded
+//   (kv migr.blogfutures.v1). Boot order (blog.seed): seed drafts, maybeSwap, blog(), futuresDown().
 // Each claim is written in the same transaction as the change, so a failed run is tried again on the next start.
 const crypto = require('crypto');
 const fs = require('fs');
@@ -39,7 +42,6 @@ async function blog() {
   const B = require('./blog'); const OLD = require('./contentaudit-old.json');
   const file = (slug) => B.fromFile(fs.readFileSync(path.join(B.SEED_DIR, slug + '.md'), 'utf8'));
   const got = await db.tx(async (c) => {
-    if (!(await c.one("SELECT 1 FROM kv WHERE k='blog.swap.perps'"))) return null;
     if (!(await claim(c, BLOG_KEY))) return null;
     const rec = { at: new Date().toISOString(), unpublished: [], updated: [], kept: [] };
     const rows = await c.all('SELECT id, slug, title, summary, body, status, updated_by FROM blog_posts WHERE slug = ANY($1) ORDER BY id FOR UPDATE', [OLD.down.concat(OLD.up)]);
@@ -61,4 +63,21 @@ async function blog() {
   if (got && (got.unpublished.length || got.updated.length)) B.clear();
   return got;
 }
-module.exports = { articles, blog, hash, KEY, BLOG_KEY };
+const FUT_KEY = 'migr.blogfutures.v1';
+async function futuresDown() {
+  const B = require('./blog'); const OLD = require('./contentaudit-old.json'); const slugs = [...new Set(B.eraSlugs('futures').concat(OLD.down))];
+  const got = await db.tx(async (c) => {
+    if (!(await claim(c, FUT_KEY))) return null;
+    const rec = { at: new Date().toISOString(), unpublished: [], edited: [] };
+    const rows = slugs.length ? await c.all("SELECT id, slug, title, summary, body, updated_by FROM blog_posts WHERE slug = ANY($1) AND status='published' ORDER BY id FOR UPDATE", [slugs]) : [];
+    for (const x of rows) {
+      await c.q("UPDATE blog_posts SET status='draft', updated_at=now() WHERE id=$1", [x.id]); rec.unpublished.push(x.slug);
+      if (x.updated_by != null || (OLD.posts[x.slug] && hash(x) !== OLD.posts[x.slug])) rec.edited.push(x.slug);
+    }
+    await record(c, FUT_KEY, 'blog.futuresdown', rec);
+    return rec;
+  });
+  if (got && got.unpublished.length) B.clear();
+  return got;
+}
+module.exports = { articles, blog, futuresDown, hash, KEY, BLOG_KEY, FUT_KEY };

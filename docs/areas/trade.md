@@ -62,6 +62,9 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
   it is paid, denied or cancelled: only cancels and reduce/close orders pass (`engine.gateIn`, `api.gate`), the terminal, dashboard
   and Back Office show "Payout Review". Set and cleared only in `bridge.payLockSync` inside `core.payRun`; `payLockSweep` resyncs at
   boot and nightly. Audit `trade.pay_lock` / `trade.pay_unlock` on `T<id>`. Tests `tools/qa/payout_lock.test.js`.
+- **Which account opens:** `boot?acct=` (a link or the browser's remembered choice) opens that account; without one, the trader's
+  newest active evaluation or funded account, else Practice. The account-ready and funded emails link to `trade.<base>/?acct=T<id>`
+  (`fills.loginVars`). Tests `tools/qa/trade_accounts_api.test.js`.
 - **Audit:** `trade.account.open`, `trade.account.reset`, `trade.liquidated` in `audit`; every fill in `trade_fills` (UPDATE refused by trigger).
 - **Idempotency:** each order carries the browser's `cid`; the same cid on one account returns the first order.
 

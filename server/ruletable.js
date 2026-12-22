@@ -49,7 +49,7 @@ function perpsTable(cat, planId, pay) {
     row('Payout Cap', (r, z) => `${pc((r.capFirst / z) * 100)} of your starting balance (${fmt(r.capFirst)}) for payouts 1 to ${r.capFirstN}, then ${pc((r.capLater / z) * 100)} (${fmt(r.capLater)})`, fu),
     row('Best Day Rule', (r) => (r.bestDayPct ? `At most ${pc(bestPct(r.bestDayPct))} of the profit in the payout window` : 'None'), fu),
     row('Between Payouts', (r) => [PY.daysBetween > 0 ? `At least ${PY.daysBetween} days apart` : '', r.newDay ? 'one new profitable day' : ''].filter(Boolean).join(', and ').replace(/^one/, 'One') || 'Any time', fu),
-    row('Monthly Payout Limit', () => (PY.monthCap > 0 ? `${fmt(PY.monthCap)} per trader per month (UTC), all accounts` : 'No limit'), fu),
+    row('Monthly Payout Limit', () => (PY.monthCap > 0 ? `At most ${fmt(PY.monthCap)} requested per calendar month (UTC), all accounts` : 'No limit'), fu),
     row('Minimum Payout', (r) => fmt(r.payoutMin), fu),
     row('Fee Back Add-On', () => 'Evaluation fee returned with your first payout', fu)];
   return { plan: pl, inst: false, sizes, rows, perps: true };

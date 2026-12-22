@@ -226,3 +226,52 @@ T2('a resting order that slipped past the lock is cancelled when it would fill; 
   assert.equal((await taRow(A.tid)).pay_lock, null);
   assert.deepEqual((await B.payLockSweep({ ids: [A.tid] })).fixed, [], 'nothing to do the second time');
 });
+
+// ---------- final fixes (Dec 22 2026): denial text, the sweep's bell, a risk hold stops sending ----------
+// The paydeny email and the bell say the held profit is back in the balance only when the account stays open: a refund, chargeback
+// or ban closing it (opt.closing), or an account already closed, gets no balance line.
+T2('deny: the balance line only when the account stays open (not on a refund, chargeback or ban close, not on a closed account)', async () => {
+  px('BTC-PERP', 100); const mail = require('../../server/mail'); const t0 = mail.t; const sent = [];
+  mail.t = (key, uid, vars) => { if (key === 'paydeny') sent.push(vars); return Promise.resolve(); };
+  try {
+    const staff = await mkUser({ role: 'admin' });
+    const bell = async (uid, code) => (await db.one('SELECT body FROM notifications WHERE user_id=$1 AND title=$2', [uid, `Payout ${code} was not approved`])).body;
+    const A = await fundedReady(); const ra = await core.requestPayout(A.uid, A.id, 100, A.method);
+    await core.reviewPayout(staff, ra.code, 'deny', 'QA open account');
+    assert.match(await bell(A.uid, ra.code), /^QA open account \$[\d,.]+ is back in your balance\.$/); assert.match(sent.pop().returned, /^\$[\d,.]+$/);
+    const C = await fundedReady(); const rc = await core.requestPayout(C.uid, C.id, 100, C.method);
+    await core.reviewPayout(staff, rc.code, 'deny', 'Not paid: order FS-ORD-QA was refunded and the account is closed', null, { closing: true });
+    assert.equal(await bell(C.uid, rc.code), 'Not paid: order FS-ORD-QA was refunded and the account is closed'); assert.equal(sent.pop().returned, '');
+    const D = await fundedReady(); const rd = await core.requestPayout(D.uid, D.id, 100, D.method);
+    await db.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Chargeback' WHERE id=$1", [D.id]);
+    await core.reviewPayout(staff, rd.code, 'deny', 'Not paid: the payment for order FS-ORD-QA was charged back');
+    assert.doesNotMatch(await bell(D.uid, rd.code), /back in your balance/); assert.equal(sent.pop().returned, '');
+    // the template's preview line no longer depends on the returned amount
+    assert.doesNotMatch(require('../../server/emaildefs.json').E.paydeny.p, /returned/);
+  } finally { mail.t = t0; }
+});
+
+T2('sweep: a lock the request did not set (payout from before the lock) tells the trader, as a request does', async () => {
+  px('BTC-PERP', 100); const A = await fundedReady(); const r = await core.requestPayout(A.uid, A.id, 100, A.method);
+  await db.q('UPDATE trade_accounts SET pay_lock=NULL WHERE id=$1', [A.tid]); await db.q('DELETE FROM notifications WHERE user_id=$1', [A.uid]);
+  const s = await B.payLockSweep({ ids: [A.tid] }); assert.deepEqual(s.fixed, [{ trade: 'T' + A.tid, from: null, to: r.code }]);
+  const n = await db.one('SELECT body, go FROM notifications WHERE user_id=$1 AND title=$2', [A.uid, `Trading paused on ${A.id}`]);
+  assert.ok(n, 'the trader gets a bell'); assert.match(n.body, new RegExp(`Payout ${r.code} is being reviewed\\. Trading on ${A.id} is paused`)); assert.equal(n.go, 'payouts');
+  // a second sweep changes nothing and sends nothing more
+  await B.payLockSweep({ ids: [A.tid] }); assert.equal((await db.all('SELECT 1 FROM notifications WHERE user_id=$1 AND title=$2', [A.uid, `Trading paused on ${A.id}`])).length, 1);
+});
+
+T2('send: an open risk alert that holds payouts stops a batch, Rise and Mark Sent after approval; Record Hand-Sent passes it; a release lets it go', async () => {
+  px('BTC-PERP', 100); const A = await fundedReady(); const r = await core.requestPayout(A.uid, A.id, 100, A.method);
+  const risk = await mkUser({ role: 'risk' }); const fin = await mkUser({ role: 'finance' });
+  await core.reviewPayout(risk, r.code, 'approve', 'QA');
+  const key = 'qa-final-' + crypto.randomBytes(4).toString('hex');
+  await db.q("INSERT INTO kv(k,v) VALUES('risk.auto', jsonb_build_object($1::text, $2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($1::text, $2::jsonb)", [key, JSON.stringify({ key, ids: ['RA-QA9'], type: 'hedge', open: true, block: true, uids: [A.uid], held: [], released: [] })]);
+  try {
+    await refused(core.canSend(r.code, fin), /Risk alert RA-QA9 is open on this trader/);
+    const e = await refused(core.reviewPayout(fin, r.code, 'pay', 'QA', null, { closedOk: true }), /Risk alert RA-QA9/);
+    assert.ok(Array.isArray(e.handSent) && e.handSent.includes('risk_hold'), 'Mark Sent offers Record Hand-Sent Payout');
+    await require('../../server/riskscan').staffReleased(A.uid, r.code);
+    assert.equal(await core.canSend(r.code, fin), true, 'released: it can be sent');
+  } finally { await db.q('UPDATE kv SET v = v - $1::text WHERE k=$2', [key, 'risk.auto']); }
+});

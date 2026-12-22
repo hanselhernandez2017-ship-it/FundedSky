@@ -625,7 +625,8 @@ a.lnk{text-decoration:none}a.ali{color:inherit;text-decoration:none}
 @media (max-width:640px){.fsbo .t.stack thead{display:none}.fsbo .t.stack,.fsbo .t.stack tbody,.fsbo .t.stack tr{display:block;width:100%}.fsbo .t.stack tr{border-bottom:1px solid var(--ln);padding:8px 0}.fsbo .t.stack tr:last-child{border-bottom:0}.fsbo .t.stack td{display:flex;justify-content:space-between;align-items:center;gap:14px;border:0;padding:5px 16px;text-align:right;white-space:normal}.fsbo .t.stack td::before{content:attr(data-l);color:var(--mu);font-size:12px;text-align:left;flex:none}.fsbo .t.stack td[data-l=""]::before{content:none}.fsbo .t.stack td[colspan]{display:block}.fsbo .t.stack td[colspan]::before{content:none}}
 
 /* To Do rows with nothing to do are greyed out, so only real work stands out */
-.fsbo .ali.zero{opacity:.62}
+/* a zero tile reads quieter through the muted colour (not opacity, which took the hint under 4.5:1) */
+.fsbo .ali.zero b,.fsbo .ali.zero .hint{color:var(--mu)}
 /* phones: the money flow chart is too narrow to label, so the same flows show as a list */
 .fsbo .flowlist{display:none}
 @media (max-width:480px){.fsbo .vzflow{display:none}.fsbo .flowlist{display:block}.fsbo .flowlist .srow{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--ln2);font-size:13.5px}}

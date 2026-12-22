@@ -106,9 +106,10 @@ async function sumsubHandle(ev, c) {
     if (cur && cur.kyc_status !== 'verified') { await kycSync(uid).catch((e) => console.error('kyc details', uid, e.message)); dup = await require('./identity').matchesFor(uid, ((await db.one('SELECT kyc FROM users WHERE id=$1', [uid])) || {}).kyc || {}).catch(() => []); }
   }
   if (ans === 'GREEN' && dup.length) {
-    const p = await db.one(`UPDATE users u SET kyc_status='submitted', kyc = COALESCE(u.kyc,'{}'::jsonb) || $2::jsonb FROM (SELECT id, kyc_status AS prev FROM users WHERE id=$1 FOR UPDATE) p WHERE u.id=p.id AND p.prev <> 'verified' RETURNING p.prev, u.tid`,
+    const p = await db.one(`UPDATE users u SET kyc_status='submitted', kyc = COALESCE(u.kyc,'{}'::jsonb) || $2::jsonb FROM (SELECT id, kyc_status AS prev, COALESCE(kyc ? 'dup', false) AS had FROM users WHERE id=$1 FOR UPDATE) p WHERE u.id=p.id AND p.prev <> 'verified' RETURNING p.prev, p.had, u.tid`,
       [uid, JSON.stringify({ provider: 'Sumsub', applicantId, dup: { with: dup.map((m) => m.tid), why: [...new Set(dup.flatMap((m) => m.why))], at: new Date().toISOString(), sumsub: 'GREEN' } })]);
-    if (p) { r = p; applied = 'submitted'; await core.audit(null, 'kyc.duplicate', p.tid || String(uid), { with: dup.map((m) => m.tid), why: [...new Set(dup.flatMap((m) => m.why))], step: 'Sumsub passed; held for two staff approvals' });
+    // a repeat of the same result (Sumsub resends, or a second GREEN while the check already waits for staff): no second audit or alert
+    if (p) { r = p; applied = 'submitted'; } if (p && !(p.prev === 'submitted' && p.had)) { await core.audit(null, 'kyc.duplicate', p.tid || String(uid), { with: dup.map((m) => m.tid), why: [...new Set(dup.flatMap((m) => m.why))], step: 'Sumsub passed; held for two staff approvals' });
       I.alert('kyc', `:busts_in_silhouette: Identity check for user ${uid} passed at Sumsub but matches another sign-up (${dup.map((m) => m.tid).join(', ')}). It waits in Users, KYC Reviews for two approvals.`); }
   } else if (ans === 'GREEN') {
     r = await kycSet(uid, 'verified', { provider: 'Sumsub', applicantId, at: new Date().toISOString() }); applied = 'verified';
@@ -278,6 +279,21 @@ async function riseUnknown(actorId, p, why, ref) {
   await core.audit(actorId, 'payout.rise.unknown', p.code, { error: String(why || '').slice(0, 300), ref: ref || undefined });
   I.alert('finance', `:rotating_light: Rise send for payout ${p.code} (${p.tid || 'trader'}) has an unknown result: ${String(why || '').slice(0, 200)}. Check it in Rise, then record Sent or Not Sent in Finance, Payouts. Do not resend or deny it before that.`);
 }
+// A Rise claim (send_state 'sending') older than 10 minutes means the server stopped mid-send: the money may or may not have left.
+// Nothing is changed here; Finance is alerted once per claim (auto_sent key) to check Rise and record Sent or Not Sent.
+// Runs from the automations run (about 20 seconds after boot, then every 15 minutes, so the nightly run is covered).
+const RISE_STALE_MIN = 10;
+async function riseStale() {
+  const rows = await db.all(`SELECT p.code, p.send_at, u.tid FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.send_state='sending' AND p.send_at < now() - make_interval(mins => $1) ORDER BY p.send_at LIMIT 50`, [RISE_STALE_MIN]);
+  const sent = [];
+  for (const p of rows) {
+    if (!(await require('./automations').once('risestale:' + p.code + ':' + new Date(p.send_at).getTime()))) continue;
+    await core.audit(null, 'payout.rise.stale', p.code, { sendAt: p.send_at, minutes: Math.round((Date.now() - new Date(p.send_at)) / 60000) }).catch(() => {});
+    I.alert('finance', `:rotating_light: Rise send for payout ${p.code} (${p.tid || 'trader'}) started ${Math.round((Date.now() - new Date(p.send_at)) / 60000)} minutes ago and never finished. Check it in Rise, then record Sent or Not Sent in Finance, Payouts. Do not resend or deny it before that.`);
+    sent.push(p.code);
+  }
+  return sent;
+}
 async function riseSend(actorId, code, batchId) {
   const c = await I.cfg('rise'); if (!c || !c.privateKey) bad('Rise is not connected. Add the keys in Settings, Integrations.');
   const p = await db.one('SELECT p.*, u.email, u.tid FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.code=$1', [clean(code, 30)]);
@@ -342,4 +358,4 @@ async function riseHook(req, res) {
   await H.log('rise', t, true, tids.length ? JSON.stringify({ users: tids.slice(0, 5) }) : ''); res.json({ received: true });
 }
 
-module.exports = { KYC_NO_LINE, kycSync, sumsubHandle, taxRequired, sumsubToken, sumsubHook, kycDocs, kycImage, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook };
+module.exports = { KYC_NO_LINE, kycSync, sumsubHandle, taxRequired, sumsubToken, sumsubHook, kycDocs, kycImage, taxForm, taxFormOf, taxEncryptOld, taxSync, riseInvite, riseSend, riseHook, riseStale, RISE_STALE_MIN };

@@ -167,6 +167,11 @@ async function payLockSync(t, ta, o = {}) {
   const was = had && !want ? await t.one('SELECT status FROM payouts WHERE code=$1', [had]) : null;
   await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [o.actor || null, want ? 'trade.pay_lock' : 'trade.pay_unlock', 'T' + ta.id,
     JSON.stringify({ fsAccount: ta.fs_account, payout: want || had, from: want && had ? had : undefined, status: was ? was.status : undefined, cancelled: want ? cancelled : undefined, by: o.why || 'payout' })]);
+  // the sweep set a lock the request did not (a payout from before the lock existed, or data changed outside core.payRun): the
+  // trader hears it as on a request, so trading pausing and cancelled orders are never a surprise
+  if (want && !had && o.why === 'sweep') {
+    await core().notify(t, ta.user_id, `Trading paused on ${ta.fs_account}`, `Payout ${want} is being reviewed. Trading on ${ta.fs_account} is paused until the payout is sent or not approved, or you cancel the request${cancelled ? `; ${cancelled} waiting ${cancelled === 1 ? 'order was' : 'orders were'} cancelled` : ''}.`, 'payouts');
+  }
   if (!want && o.why !== 'sweep') {
     const w = PAY_WORD[was && was.status] || (was && was.status) || 'closed';
     await core().notify(t, ta.user_id, `Trading resumed on ${ta.fs_account}`, `Payout ${had} was ${w}, so you can trade on this account again.`, 'account?acct=' + ta.fs_account);
