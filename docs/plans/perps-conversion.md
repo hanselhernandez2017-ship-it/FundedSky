@@ -126,4 +126,4 @@ traders unchanged · payout methods unchanged · KYC at first payout · free pra
 - Payouts: at least 7 days apart, max $20,000 per trader per calendar month.
 - Rewards store: price the split reward by size, dollar-cap reward discounts, trim the 5-account reward and require a minimum spend.
 - Severe risk detectors (hedge, copy, group, duplicate identity/payment, latency) HOLD payouts until staff review.
-- Payout request locks the funded account: no trading while the payout is under review (so it can't breach meanwhile); trading resumes after approval or denial.
+- Payout request locks the funded account: no trading while the payout is under review (so it can't breach meanwhile); trading resumes when the payout is paid, denied or cancelled (kept locked between approval and sending).
