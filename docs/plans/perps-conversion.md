@@ -115,3 +115,13 @@ traders unchanged · payout methods unchanged · KYC at first payout · free pra
 - (2026-12-21, owner) Pricing table: new layout — options first (A/B/C). New pack cards: discount/fee perks and payout perks (not trading perks, not free accounts); owner picks between 2 lineups. Competitions: same format, perps wording/rules; competition accounts and evaluation prizes use Classic (labels say so). C-08 $150K funded 1st prize → $200K Classic funded. Affiliate commission stays on Fee Back. "As Seen On" press logos hidden until real.
 - (2026-12-21, owner) Packs: lineup A+ (docs/plans/pack-lineup-options.html; checkout-value cards + Fast Track First Payout at Epic). Every coupon card gets a dollar cap. Payout perk cards only on funded accounts from paid orders (not competition prize accounts).
 - (2026-12-21, owner) Catalog: three plans, each sold as 1-Step or 2-Step; sizes 5K–200K. Names: Starter (id sprint) / Classic (id classic) / Pro (id wide) — ids unchanged, display names only. 1-Step rules and prices unchanged. Owner left these to the controller's recommendation (to confirm with the owner): 2-Step = phase 1 8%, phase 2 5%; loss limits Starter 3%/5%, Classic 4%/8%, Pro 5%/10% (daily/static max); 2-Step about 10% below 1-Step (docs/plans/catalog-proposal.html); funded accounts use the plan's 1-Step limits whichever route; phase 2 opens automatically (new account, no agreement/KYC until the final pass); pack cards/coupons apply to both routes; competitions and free-evaluation rewards stay Classic 1-Step. Build order: catalog + Back Office + engine flow first (2-Step plans stay Draft, not sold); pricing table and checkout after. Implementation plan: docs/plans/two-step-plan.md.
+
+## Owner decisions — readiness audit (2026-12-22)
+- Headline "Get Funded to Trade Perps" replaces "Trade Our Capital" (landing, SEO, footers).
+- 2-Step refund: only if never traded, within 14 days (same as 1-Step); none after Phase 1.
+- Closures: terms change to match the system (unsent payouts on banned/deleted accounts denied; no automatic fee refund).
+- Payout review time stays "1–2 business days".
+- Funded max loss: trailing from the highest balance, locking at the starting balance (all plans, 1-Step and 2-Step funded).
+- Reward codes and pack cards respect the price floor and the 50% max discount.
+- Payouts: at least 7 days apart, max $20,000 per trader per calendar month.
+- Rewards store: price the split reward by size, dollar-cap reward discounts, trim the 5-account reward and require a minimum spend.
