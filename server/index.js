@@ -145,7 +145,7 @@ app.use((req, res, next) => {
 // Basic rate limit for auth endpoints
 const hits = new Map();
 // name: one shared count for a route whose path carries an id (/cert/:id), so walking through ids does not get a fresh limit each time
-const limit = (n, ms, name) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && !require('./prodcheck').isProd()) return next(); const k = req.ip + (name || req.path); const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); h.push(now); hits.set(k, h); if (h.length > n) return res.status(429).json({ error: 'Too many tries. Wait a minute and try again.' }); next(); };
+const limit = (n, ms, name) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && !require('./prodcheck').isProd()) return next(); const k = req.ip + (name || String((req.route && req.route.path) || req.path).toLowerCase().replace(/\/+$/, '')); const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); h.push(now); hits.set(k, h); if (h.length > n) return res.status(429).json({ error: 'Too many tries. Wait a minute and try again.' }); next(); };
 setInterval(() => hits.clear(), 10 * 60 * 1000).unref();
 
 // Newsletter sign-up from the home page form
