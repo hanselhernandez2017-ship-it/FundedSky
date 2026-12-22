@@ -550,6 +550,14 @@ function create(o) {
           // adds exposure: cancelled in a close-only market; on a prop account whose checks are waiting it waits (stays open)
           if (statusNow(r.market) === 'close_only') { await t.q("UPDATE trade_orders SET status='cancelled', reason='The market is in close-only mode', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
           if (PROP(a) && waitingOn(P)) return null;
+          // the account's rules (open-interest cap, tradable class) and the position cap again on the position as it is now: each resting
+          // order was checked against the position when it was placed, so several of them could otherwise fill past the cap together
+          // (open interest missing for a moment, a 409, makes it wait for the next price instead)
+          const dirn = r.side === 'buy' ? 1 : -1; const psz = pos ? +pos.sz : 0; const ins = inst(r.market); let over = null;
+          try { POL.forAccount(a).preOrder(a, { market: r.market, ins }, { ins, quote: q, posSz: psz, sz, dirn, reduceOnly: false, markets: ctrlNow().markets }); } catch (e) { if (e.status === 409) return null; over = e.message; }
+          const cap = (await config()).maxPositionNotional;
+          if (!over && (!psz || sgn(psz) === dirn) && (Math.abs(psz) + sz) * +r.px > cap) over = `A position can be at most $${cap.toLocaleString('en-US')} of value.`;
+          if (over) { await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE id=$1", [r.id, clean('Cancelled when it would fill: ' + over, 300)]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
         }
         const f = await fill(t, a, P, O, { orderId: r.id, market: r.market, side: r.side, sz, px: +r.px, liquidity: 'maker', kind: r.reduce_only ? 'close' : 'trade', bookPx: r.side === 'buy' ? q.ask : q.bid });
         await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [r.id]); await afterFill(t, a, P, O); return f;
