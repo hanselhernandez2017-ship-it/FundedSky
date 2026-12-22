@@ -151,6 +151,7 @@ function live(opts = {}) {
     const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 8000);
     try {
       const r = await doFetch(apiUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal });
+      if (!r.ok && r.body && typeof r.body.cancel === 'function') r.body.cancel().catch(() => {});
       if (r.status === 429) { backoff.hit(type, retryAfterMs(r.headers && typeof r.headers.get === 'function' ? r.headers.get('retry-after') : null)); throw limited(type); }
       if (!r.ok) throw new Error('Hyperliquid info ' + type + ': HTTP ' + r.status);
       const j = await r.json(); backoff.ok(type); return j;
