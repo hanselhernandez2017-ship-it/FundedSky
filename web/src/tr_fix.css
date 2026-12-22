@@ -356,8 +356,6 @@
 /* 1. wide screens (1920px+): the page column keeps its max width and sits in the middle; the top bar's title and controls line up with it */
 @media (min-width:1361px){.fsbo .content{margin-left:auto;margin-right:auto}.fsbo .top{padding-left:calc(68px + max(0px,(100% - 1400px) / 2));padding-right:calc(40px + max(0px,(100% - 1400px) / 2))}}
 @media (min-width:1649px){.fsbo .content{padding-right:68px!important}.fsbo .top{padding-right:calc(68px + max(0px,(100% - 1400px) / 2))}}
-/* 4. empty Certificates tab: the "Sample" stamp is a small tag on the certificate's top-right corner, clear of its title and text */
-.fsbo .certsm .certsb{left:auto;top:-11px;right:16px;transform:none;padding:3px 10px;border-width:1.5px;border-radius:6px;background:#0E1420;font-size:11px;letter-spacing:.16em;line-height:1.3}
 /* 5. rewards track: a label that would run into its neighbour sits above the line instead */
 .fsbo .trk.alt{margin-top:44px}
 .fsbo .trk .mk.up{top:auto;bottom:calc(100% - 28px);flex-direction:column-reverse}

@@ -82,8 +82,8 @@
         if (lk) { o.push(`<path class="k-mu" d="M${x(lk).toFixed(1)} ${(y(fl[lk]) + 12).toFixed(1)}V${(y(fl[lk]) + 34).toFixed(1)}" stroke-width="1"></path>`); o.push(edTL(x(lk) + 8, y(fl[lk]) + 46, [`Day ${lk} Close ${edMoney(cl[lk])}`, `Floor Reaches ${edMoney(fl[lk])}, Locks`], 14, 'f-t2', { fs: 10.5 })); }
       } else if (lk) o.push(edT(x(lk) - 14, y(fl[lk]) - 14, 'Locks ' + edMoney(fl[lk]), 'f-no', { fs: 10.5, a: 'end' }));
       const lg = [['k-sky', 'Balance at Close'], ['k-no', 'Max Loss Floor'], ['k-mu', 'Starting Balance', '3 4']].concat(lk && lk < n ? [['k-mu', 'Without the Lock', '2 3']] : []);
-      return { cap: `Sample ${p.label} · Max Loss ${edMoney(p.maxLoss)}`, svg: edSvg(W, H, `Example: a sample ${p.label} account. The floor starts at ${edMoney(fl[0])}, rises after each new highest close, never moves down${lk ? ` and locks at ${edMoney(fl[lk])} after day ${lk}` : ''}.`, o.join('')), lgd: edLgd(lg), w: W,
-        fn: lk ? `Sample numbers. The lock shown applies ${String(p.lockNote || '').toLowerCase() || 'where your rules say so'}. Your own limits are on the Rules tab of your account.` : 'Sample numbers. Your own limits are on the Rules tab of your account.' };
+      return { cap: `Example ${p.label} · Max Loss ${edMoney(p.maxLoss)}`, svg: edSvg(W, H, `Example: an example ${p.label} account. The floor starts at ${edMoney(fl[0])}, rises after each new highest close, never moves down${lk ? ` and locks at ${edMoney(fl[lk])} after day ${lk}` : ''}.`, o.join('')), lgd: edLgd(lg), w: W,
+        fn: lk ? `Example figures. The lock shown applies ${String(p.lockNote || '').toLowerCase() || 'where your rules say so'}. Your own limits are on the Rules tab of your account.` : 'Example figures. Your own limits are on the Rules tab of your account.' };
     },
     'daily-loss': (p, mob) => {
       const W = mob ? 390 : 754, H = mob ? 250 : 300, L = mob ? 52 : 70, R = mob ? 16 : 40, Tp = 26, B = 30, fs = mob ? 10.5 : 11.5;
@@ -108,8 +108,8 @@
       o.push(edT(endX, H - 10, p.reset, 'f-skytx', { fs, a: 'end' }));
       if (!mob) o.push(edTL(endX - 8, Tp + 6, p.breach ? ['Next Day Would', 'Start Here'] : ['New Trading Day', 'Limit Resets'], 14, 'f-t2', { fs: 10.5, a: 'end' }));
       o.push(edT(L, H - 10, p.start || 'Day Starts', 'f-mu', { fs }));
-      return { cap: `Sample ${p.label} · Daily Loss Limit ${edMoney(p.limit)}`, svg: edSvg(W, H, `Example: profit and loss through one trading day on a sample ${p.label} account. It reaches ${edMoney(-p.limit)}, ${p.breach ? 'the account is breached' : 'the account pauses for the rest of the day, and the limit resets at ' + p.reset}.`, o.join('')), w: W,
-        lgd: edLgd([['k-sky', p.breach ? 'Loss Since Day Start' : 'Profit and Loss Today'], ['k-no', 'Daily Loss Limit', '5 4'], ['k-mu', p.breach ? 'Closed' : 'Paused', '1 5']]), keys: mob ? [[edMoney(-p.limit) + ' reached', p.breach ? 'The account is breached and closes' : 'The account is paused for the rest of the day'], [p.reset, p.breach ? 'The next UTC day starts a new day start equity' : 'New trading day, the limit resets']] : null, fn: 'Sample numbers. Your own limits are on the Rules tab of your account.' };
+      return { cap: `Example ${p.label} · Daily Loss Limit ${edMoney(p.limit)}`, svg: edSvg(W, H, `Example: profit and loss through one trading day on an example ${p.label} account. It reaches ${edMoney(-p.limit)}, ${p.breach ? 'the account is breached' : 'the account pauses for the rest of the day, and the limit resets at ' + p.reset}.`, o.join('')), w: W,
+        lgd: edLgd([['k-sky', p.breach ? 'Loss Since Day Start' : 'Profit and Loss Today'], ['k-no', 'Daily Loss Limit', '5 4'], ['k-mu', p.breach ? 'Closed' : 'Paused', '1 5']]), keys: mob ? [[edMoney(-p.limit) + ' reached', p.breach ? 'The account is breached and closes' : 'The account is paused for the rest of the day'], [p.reset, p.breach ? 'The next UTC day starts a new day start equity' : 'New trading day, the limit resets']] : null, fn: 'Example figures. Your own limits are on the Rules tab of your account.' };
     },
     consistency: (p, mob) => {
       const W = mob ? 390 : 754, H = mob ? 240 : 280, L = mob ? 50 : 70, R = mob ? 16 : 190, Tp = 24, B = 30, fs = mob ? 10.5 : 11.5;
@@ -123,10 +123,10 @@
       o.push(`<path class="k-tx" d="M${L} ${y(lim).toFixed(1)}H${W - R + (mob ? 0 : 10)}" stroke-width="1.2" stroke-dasharray="5 4"></path>`);
       if (!mob) { o.push(edTL(W - R + 16, y(lim) + 16, [`${p.limitPct}% of Total`, edMoney(lim)], 15, 'f-t2', { fs: 11.5 })); o.push(edTL(W - R + 16, y(best) - 10, ['Best Day ' + edMoney(best), `${Math.round((best * 100) / p.total)}% of ${edMoney(p.total)}`], 15, 'f-no', { fs: 11.5 })); }
       else o.push(edT(W - R, y(lim) - 6, `${p.limitPct}% Line ${edMoney(lim)}`, 'f-t2', { fs: 10, a: 'end' }));
-      return { cap: p.cap || `Sample ${p.label} · Target ${edMoney(p.target)}`, svg: edSvg(W, H, `Example: daily profits on a sample ${p.label} evaluation. The best day is ${edMoney(best)}, ${Math.round((best * 100) / p.total)}% of the ${edMoney(p.total)} total, above the ${p.limitPct}% limit.`, o.join('')), w: W,
+      return { cap: p.cap || `Example ${p.label} · Target ${edMoney(p.target)}`, svg: edSvg(W, H, `Example: daily profits on an example ${p.label} evaluation. The best day is ${edMoney(best)}, ${Math.round((best * 100) / p.total)}% of the ${edMoney(p.total)} total, above the ${p.limitPct}% limit.`, o.join('')), w: W,
         lgd: edLgd([['f-skyt2 k-sky', 'Daily Profit', 'box'], ['f-not k-no', 'Over the Limit', 'box'], ['k-tx', `${p.limitPct}% of Total${p.plan ? ', ' + p.plan : ''}`, '5 4']]),
         stats: [['Total Profit', edMoney(p.total)], ['Best Day', `${edMoney(best)} · ${Math.round((best * 100) / p.total)}%`], ['Limit', p.limitPct + '%'], ['Total Needed', edMoney(p.need)]],
-        fn: `Sample numbers. For ${edMoney(best)} to be ${p.limitPct}% of the total, the total needs to reach ${edMoney(p.need)}.` };
+        fn: `Example figures. For ${edMoney(best)} to be ${p.limitPct}% of the total, the total needs to reach ${edMoney(p.need)}.` };
     },
     'trading-day': (p, mob) => {
       if (p.utc) {
@@ -171,8 +171,8 @@
       o.push(edT(x(r - p.before), Y - 8, '−' + p.before + ' Min', 'f-no', { fs: fs - 0.5, a: 'middle' })); o.push(edT(x(r + p.after), Y - 8, '+' + p.after + ' Min', 'f-no', { fs: fs - 0.5, a: 'middle' }));
       if (!mob) { o.push(edT((L + x(r - p.before)) / 2, Y + bh + 42, 'New Orders Allowed', 'f-ok', { fs: 11, a: 'middle', m: false })); o.push(edT((x(r + p.after) + W - R) / 2, Y + bh + 42, 'New Orders Allowed', 'f-ok', { fs: 11, a: 'middle', m: false })); o.push(edT(x(r), Y + bh + 42, 'Restricted Window', 'f-no', { fs: 11, a: 'middle', m: false, w: 500 })); }
       const keys = [[`${p.from} to ${p.to} ET`, (p.inside || []).join('. ')], [`Before ${p.from}, after ${p.to}`, p.outside || 'New orders allowed']];
-      return { cap: p.sample ? `Sample Release at ${p.release} ET` : `Release at ${p.release} ET`, svg: edSvg(W, H, `A news release at ${p.release} Eastern Time with a restricted window from ${p.from} to ${p.to}.`, o.join('')), w: W,
-        lgd: edLgd([['f-not k-no', 'Restricted Window', 'box'], ['f-okt', 'New Orders Allowed', 'box']]), keys, fn: p.sample ? 'The release time is a sample for illustration. The news calendar in Resources lists the real events.' : 'Times are Eastern Time (ET).' };
+      return { cap: p.sample ? `Example Release at ${p.release} ET` : `Release at ${p.release} ET`, svg: edSvg(W, H, `A news release at ${p.release} Eastern Time with a restricted window from ${p.from} to ${p.to}.`, o.join('')), w: W,
+        lgd: edLgd([['f-not k-no', 'Restricted Window', 'box'], ['f-okt', 'New Orders Allowed', 'box']]), keys, fn: p.sample ? 'The release time is an example. The news calendar in Resources lists the real events.' : 'Times are Eastern Time (ET).' };
     },
     'eval-path': (p, mob) => {
       const st = p.steps || []; const br = p.branch || { at: -1, steps: [] }; const o = [];
@@ -185,7 +185,7 @@
           yy += h;
           if (i === br.at && br.steps.length) { const bl = edWrap(br.steps.join(' → '), 40); const bh2 = 14 + bl.length * 14; o.push(`<path class="k-no" d="M${bx + 24} ${yy}v${10 + bh2 / 2}h14" stroke-width="1.2" fill="none"></path>`); o.push(`<rect class="f-not k-no" x="${bx + 40}" y="${yy + 10}" width="${bw - 40}" height="${bh2}" rx="8" stroke-width="1" stroke-dasharray="4 3"></rect>`); o.push(edTL(bx + 54, yy + 27, bl, 14, 'f-no', { fs: 11, m: false })); yy += bh2 + 10; }
           if (i < st.length - 1) { o.push(`<path class="k-sky" d="M${bx + 24} ${yy}v14M${bx + 20} ${yy + 10}l4 4 4-4" stroke-width="1.4" fill="none"></path>`); yy += 14; } });
-        return { cap: p.label, svg: edSvg(W, yy + 14, 'The path: ' + st.map((s) => s.t).join(', then '), o.join('')), w: W, fn: 'A sample path. Your plan, size and rules are shown at checkout and on the Rules tab of your account.' };
+        return { cap: p.label, svg: edSvg(W, yy + 14, 'The path: ' + st.map((s) => s.t).join(', then '), o.join('')), w: W, fn: 'An example path. Your plan, size and rules are shown at checkout and on the Rules tab of your account.' };
       }
       const W = 754, n = st.length, gap = 16, bx0 = 16, bw = (W - 32 - gap * (n - 1)) / n, cpl = Math.max(10, Math.floor((bw - 20) / 6.9)), T0 = 16;
       // each step is one box: number, title, then its details in smaller text
@@ -209,7 +209,7 @@
         H = by2 + 62;
       }
       return { cap: p.label, svg: edSvg(W, H, 'The path: ' + st.map((s) => s.t).join(', then ') + (br.steps.length ? '. If ' + br.steps.join(', ') : ''), o.join('')), w: W,
-        lgd: edLgd([['f-p1 k-ln', 'Step', 'box'], ['f-not k-no', 'If a Loss Limit Is Reached', 'box']]), fn: 'A sample path. Your plan, size and rules are shown at checkout and on the Rules tab of your account.' };
+        lgd: edLgd([['f-p1 k-ln', 'Step', 'box'], ['f-not k-no', 'If a Loss Limit Is Reached', 'box']]), fn: 'An example path. Your plan, size and rules are shown at checkout and on the Rules tab of your account.' };
     }
   };
   function edFig(name, p) {
@@ -217,7 +217,7 @@
     if (!f) return '';
     const mob = edMob();
     return `<figure class="fig"><div class="fh"><span class="tag">Example</span><span>${esc(f.cap || '')}</span>${!mob && f.lgd ? '<span class="sp"></span>' + f.lgd : ''}</div>${mob && f.lgd ? `<div class="fl2">${f.lgd}</div>` : ''}
-      <div class="plot">${f.svg}</div>${f.stats ? `<div class="fst">${f.stats.map(([k, v]) => `<div><span>${esc(k)}</span><b class="mono">${esc(v)}</b></div>`).join('')}</div>` : ''}${f.keys ? `<dl class="fk">${f.keys.map(([k, v]) => `<div><dt class="mono">${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}<figcaption class="fn">${esc(f.fn || 'Sample numbers.')}</figcaption></figure>`;
+      <div class="plot">${f.svg}</div>${f.stats ? `<div class="fst">${f.stats.map(([k, v]) => `<div><span>${esc(k)}</span><b class="mono">${esc(v)}</b></div>`).join('')}</div>` : ''}${f.keys ? `<dl class="fk">${f.keys.map(([k, v]) => `<div><dt class="mono">${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}<figcaption class="fn">${esc(f.fn || 'Example figures.')}</figcaption></figure>`;
   }
 
   // ---------- module covers: a small real chart of each module's rule (360 x 200; labels hidden at row size) ----------
@@ -246,7 +246,7 @@
       o.push(`<path class="k-mu" d="M30 ${base}H330" stroke-width="1"></path><path class="k-tx" d="M30 ${(base - thr).toFixed(0)}H330" stroke-width="1.2" stroke-dasharray="5 4"></path>`, t(330, base - thr - 8, 'Best Day Limit', 'f-t2', 'end'), t(132, 24, 'One Huge Day', 'f-no'), t(30, 194, 'Daily Profit, Sample'));
     } else if (key === 'rules') {
       [['BTC, ETH', 10], ['Top 10', 5], ['Other Crypto', 3], ['Stocks', 4], ['Metals, Energy', 8]].forEach(([n, v], k) => { const yy = 44 + k * 28; o.push(`<rect class="f-skyt2 k-sky" x="120" y="${yy}" width="${v * 20}" height="16" rx="3" stroke-width="1.2"></rect>`, t(112, yy + 12, n, 'f-t2', 'end'), t(126 + v * 20, yy + 12, v + 'x', 'f-skytx')); });
-      o.push(t(24, 26, 'Leverage by Market'), t(24, 190, 'Forex 0x · Sample, Check Your Rules Tab', 'f-mu'));
+      o.push(t(24, 26, 'Leverage by Market'), t(24, 190, 'Forex 0x · Example, Check Your Rules Tab', 'f-mu'));
     } else if (key === 'funded') {
       const xs = [60, 180, 300]; const labs = ['Passed', 'Funded', 'Payout'];
       o.push('<path class="k-ln" d="M60 100H300" stroke-width="2"></path><path class="k-sky" d="M60 100H180" stroke-width="2"></path>');
@@ -255,7 +255,7 @@
     } else if (key === 'payout') {
       o.push('<rect class="f-sky" x="24" y="70" width="250" height="26" rx="3"></rect><rect class="f-ln" x="278" y="70" width="58" height="26" rx="3"></rect>', t(24, 60, 'Your Share 80%', 'f-skytx'), t(336, 60, '20%', 'f-mu', 'end'));
       ['Request', 'Review', 'Paid'].forEach((s, k) => { const x = 24 + k * 112; o.push(`<rect class="f-none ${k === 0 ? 'k-sky' : 'k-ln'}" x="${x}" y="128" width="96" height="30" rx="6" stroke-width="1.2"></rect>`, t(x + 48, 147, s, 'f-t2', 'middle')); if (k < 2) o.push(`<path class="k-mu" d="M${x + 100} 143h8" stroke-width="1.2"></path>`); });
-      o.push(t(24, 26, 'Sample Split'));
+      o.push(t(24, 26, 'Example Split'));
     } else o.push('<polyline class="k-sky f-none" points="24,150 90,120 150,132 220,84 300,70 336,52" stroke-width="2"></polyline>');
     return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">${o.join('')}</svg>`;
   }

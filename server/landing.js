@@ -70,16 +70,16 @@ async function compsAll() {
     lb: (c.lb || []).slice(0, 50).map((x) => ({ rank: x.rank, name: x.name, country: x.country, pct: x.pct, pnl: x.pnl })), winners: c.winners || [] }; });
   return { comps, rules: d.rules || [] };
 }
-// Standing rules 3 and 8: while mock records exist, every section that can show them (leaderboards, certificates, competition
-// numbers) carries the Sample tag, whether or not payments are on. The home totals never count mock data (statsData).
-async function mockSample() { const mock = (await db.one("SELECT count(*)::int n FROM users WHERE email LIKE '%@mock.fundedsky.test'")).n; return mock > 0; }
-// "Competitions, by the Numbers": totals from the same competition records (held = live plus ended, entries = entrants summed, prizes = places in ended ones).
-// Tagged as sample on the same rule as the home page numbers.
+// Standing rules 3 and 8: the public pages show real records only. Mock and demo traders are left out of the leaderboards
+// (comps.forPublic), the certificates and every total, so nothing on the website needs a Sample tag.
+const MOCK_MAIL = '%@mock.fundedsky.test';
+// "Competitions, by the Numbers": totals from the same competition records (held = live ones plus finished ones somebody
+// entered, entries = entrants summed, prizes = places actually won)
 async function compStats(all) {
-  if (!all) return null; const L = all.comps; const ended = L.filter((x) => x.st !== 'live' && x.st !== 'running' && x.st !== 'upcoming'); const live = L.filter((x) => x.st === 'live' || x.st === 'running');
+  if (!all) return null; const L = all.comps; const ended = L.filter((x) => x.st !== 'live' && x.st !== 'running' && x.st !== 'upcoming' && x.entrants > 0); const live = L.filter((x) => x.st === 'live' || x.st === 'running');
   const held = ended.concat(live); if (!held.length) return null;
-  const pz = ended.reduce((a, x) => a.concat(x.prizes || []), []);
-  return { held: held.length, ended: ended.length, live: live.length, entries: held.reduce((t, x) => t + (x.entrants || 0), 0), prizes: pz.length, funded: pz.filter((x) => x.type === 'funded').length, sample: await mockSample() };
+  const pz = ended.reduce((a, x) => a.concat((x.prizes || []).slice(0, (x.winners || []).length)), []);
+  return { held: held.length, ended: ended.length, live: live.length, entries: held.reduce((t, x) => t + (x.entrants || 0), 0), prizes: pz.length, funded: pz.filter((x) => x.type === 'funded').length, sample: false };
 }
 // The one the home page shows: the live one, else the next one, else the last one that finished.
 function compPick(all) {
@@ -123,8 +123,9 @@ async function certsData() {
   const W = ((await db.one("SELECT v FROM kv WHERE k='store.competitions.winners'")) || {}).v || {};
   const comps = await require('./comps').list().catch(() => []); const ended = comps.filter((c) => c.st === 'ended' && W[c.id]).sort((a, b) => String(b.endAt).localeCompare(String(a.endAt))).slice(0, 3);
   ended.forEach((c) => (W[c.id] || []).filter((w) => w && w.pos <= 3).forEach((w) => keys.push(C.compCertId(c.id, w.pos))));
+  const mock = new Set((await db.all('SELECT id FROM users WHERE email LIKE $1', [MOCK_MAIL])).map((r) => r.id));
   const out = [];
-  for (const k of [...new Set(keys)].slice(0, 40)) { const c = await C.find(k).catch(() => null); if (!c || !c.d) continue; const d = c.d;
+  for (const k of [...new Set(keys)].slice(0, 40)) { const c = await C.find(k).catch(() => null); if (!c || !c.d || mock.has(c.user)) continue; const d = c.d;
     out.push({ t: c.ts || new Date(c.when || 0).getTime() || 0, kind: d.kind, tone: d.tone || '', name: d.name, what: d.what || '', amount: d.amount || '', size: d.size || '', place: d.place || '', rank: d.rank || '', of: d.of || '', date: d.date || '', id: d.id || c.id }); }
   certCache = out.sort((a, b) => b.t - a.t).slice(0, 16).map(({ t, ...x }) => x); certAt = Date.now(); return certCache;
 }
@@ -161,7 +162,7 @@ async function build(publicCatalog) {
   // Intercom is on (its Messenger loads only when the visitor clicks Chat With Us), otherwise the Crisp website ID (public)
   const ic = await require('./intercom').messenger().catch(() => null);
   const cr = ic ? null : await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
-  return { CAT, sample: await mockSample().catch(() => true), PROMO: livePromo(cat), packs: pk, comp, comps: compsD, cstats, stats, certs, videos, blogHome, community, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, co: await require('./policy').coInfoFresh().catch(() => ({})), crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', intercom: ic && sp.chatCheckout !== false ? { appId: ic.appId, apiBase: ic.apiBase, secure: ic.secure } : null, ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  return { CAT, sample: false, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, cstats, stats, certs, videos, blogHome, community, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, co: await require('./policy').coInfoFresh().catch(() => ({})), crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', intercom: ic && sp.chatCheckout !== false ? { appId: ic.appId, apiBase: ic.apiBase, secure: ic.secure } : null, ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 // One rebuild at a time: when the cache runs out, the first request rebuilds it and everyone else gets the previous copy meanwhile

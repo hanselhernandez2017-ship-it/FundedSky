@@ -14,8 +14,8 @@ module.exports = function buildLanding2({ HEAD, out }) {
   const blob = (s) => s.replace(/\/_blob\/\{\{\s*([^}]+?)\s*\}\}/g, '/static/lp2/{{ $1 }}.webp').replace(/\/_blob\/([0-9a-f]{32})/g, (m, id) => '/static/lp2/' + id + (fs.existsSync(path.join(__dirname, '..', 'web', 'runtime', 'lp2', id + '.mp4')) ? '.mp4' : '.webp'));
   const tpl = blob(src.slice(src.indexOf('</helmet>') + 9, src.indexOf('</x-dc>')));
   const code = blob(/<script type="text\/x-dc" data-dc-script[^>]*>([\s\S]*?)<\/script>/.exec(src)[1]);
-  // the sample certificates are drawn by the same certificate design the trader app uses
-  const certReg = `if (window.DCR && window.FSCERT) window.DCR.COMP.Certificate = function (p) { var n = p.who || 'Alex Rivera'; return window.FSCERT.render({ kind: p.kind || 'payout', tone: p.tone || '', what: p.what, amount: p.amount, size: p.size, place: p.place, rank: p.rank, of: p.of, name: n, first: n.split(' ')[0], date: p.date || 'Sample', id: p.id || 'CF-SAMPLE' }, 'lp-' + (p.kind || 'payout') + (p.rank || '')); };`;
+  // the certificates are drawn by the same certificate design the trader app uses
+  const certReg = `if (window.DCR && window.FSCERT) window.DCR.COMP.Certificate = function (p) { var n = p.who || 'Alex Rivera'; return window.FSCERT.render({ kind: p.kind || 'payout', tone: p.tone || '', what: p.what, amount: p.amount, size: p.size, place: p.place, rank: p.rank, of: p.of, name: n, first: n.split(' ')[0], date: p.date || '', id: p.id || '', blank: p.id === 'blank' }, 'lp-' + (p.kind || 'payout') + (p.rank || '')); };`;
   // the blog article's body: HTML made safe on the server (server/blog.js render), put into the page as it is
   const blogReg = `if (window.DCR) window.DCR.COMP.BlogBody = function () { var b = window.__LP && window.__LP.blog; return (b && b.post && b.post.html) || ''; };`;
   const tail = `
