@@ -1,0 +1,19 @@
+{
+ "articles": [
+  [
+   "Rules",
+   "How the Max Loss Works",
+   "Every account has a max loss line. It is a fixed amount below your starting balance, set when the account opens, and it never moves, whether you win or lose. It is checked against equity, which is your balance plus the profit or loss of open positions. If equity touches the line at any time, open positions are closed at the mark price and the account is breached. Evaluations and funded accounts cannot be reset. The amounts for every plan and size are in Resources, Rules, and each account shows its own line on its Rules tab."
+  ],
+  [
+   "Rules",
+   "The Best Day Rule for Payouts",
+   "The evaluation has no best-day rule. On a funded account, your best day in the payout window can be at most 40% of the profit in that window to request a payout. The window starts when the account is funded, or after your last paid payout that left no profit behind. If one big day breaks the rule, keep trading: more profitable days bring the share down. The payout checklist shows your share."
+  ],
+  [
+   "Payouts",
+   "How and When You Get Paid",
+   "A funded account can request a payout once it has profit above the starting balance, 3 profitable days of at least 0.5% of the starting balance (first payout only), a best day within the best-day rule, and at least $50 for your share. After a payout you need one new profitable day before the next. You keep 80% of what you request, or 90% with the 90% Split add-on. A payout is capped at 5% of the starting balance for payouts 1 to 3, then 8%. With Fee Back, the evaluation fee is paid on top of your first payout. Requests are reviewed in 1 to 2 business days, then sent by Rise or USDC."
+  ]
+ ]
+}

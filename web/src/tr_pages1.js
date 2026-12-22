@@ -62,12 +62,17 @@
       rows.push(`<div class="prog"><div class="l"><span>Time Limit and Minimum Days</span><b>None</b></div><small>${a.days} trading ${a.days === 1 ? 'day' : 'days'} so far, weekends count</small></div>`);
     }
     if (!a.dllOff && a.kind !== 'breached') { const lf = pp.left && pp.left.daily != null ? pp.left.daily : a.dll - a.dllUsed; rows.push(prog('Daily Loss Limit Used Today', `${money(a.dllUsed)} of ${money(a.dll)}`, (a.dllUsed / a.dll) * 100, a.dllUsed >= a.dll ? 'no' : a.dllUsed / a.dll > 0.6 ? 'wa' : '', `Day started at ${money(pp.dayStart)}. Level ${pp.lines.daily != null ? money(pp.lines.daily) : '—'}, ${money(Math.max(0, lf))} to go. Resets 00:00 UTC`)); }
-    rows.push(prog('Max Loss Room', `${money(dd)} left`, (dd / a.ddAmt) * 100, dd / a.ddAmt < 0.35 ? 'no' : dd / a.ddAmt < 0.8 ? 'wa' : 'ok', `Static level ${money(a.floor)}, fixed from your starting balance of ${money(a.start)}`));
+    rows.push(prog('Max Loss Room', `${money(dd)} left`, (dd / a.ddAmt) * 100, dd / a.ddAmt < 0.35 ? 'no' : dd / a.ddAmt < 0.8 ? 'wa' : 'ok', mlText(a)));
     return rows.join(''); }
+  // the max loss line in words: static, trailing (the highest closed balance minus the max loss) or locked at the starting balance
+  function mlText(a) { const tr = a.perps && a.perps.trail;
+    if (!tr) return `Static level ${money(a.floor)}, fixed from your starting balance of ${money(a.start)}`;
+    if (a.floor >= tr.lock) return `Locked at ${money(a.floor)}, your starting balance. It no longer moves`;
+    return `Trailing level ${money(a.floor)}: your highest balance of ${money(tr.high)} minus ${money(a.ddAmt)}. It never moves down and locks at your starting balance of ${money(tr.lock)}`; }
   function perpsRuleRows(a) { const pp = a.perps, pl = pp.payout, isF = isFunded(a), rows = []; const up = (n) => !(a.kind === 'breached' && /^(Max loss|Daily loss)/i.test(a.breach || '') && n);
     if (!isF) rows.push([(a.two ? 'Phase ' + a.two.stage + ' ' : '') + 'Profit Target', `${money(a.target - a.start)} (${pcs(((a.target - a.start) / a.start) * 100)})`, signed(a.bal - a.start), a.bal >= a.target]);
     rows.push(['Daily Loss Limit', a.dllOff ? 'No Limit' : `${money(a.dll)} (${pcs((a.dll / a.start) * 100)}) below the day's start equity`, a.dllOff ? '—' : `Level ${pp.lines.daily != null ? money(pp.lines.daily) : '—'} · ${money(a.dllUsed)} used today`, a.dllOff || a.dllUsed < a.dll]);
-    rows.push(['Max Loss Limit', `${money(a.ddAmt)} (${pcs((a.ddAmt / a.start) * 100)}), static`, `Level ${money(a.floor)} · ${money(Math.max(0, roomOf(a)))} room left`, roomOf(a) > 0]);
+    rows.push(['Max Loss Limit', `${money(a.ddAmt)} (${pcs((a.ddAmt / a.start) * 100)}), ${a.perps.trail ? 'trails your highest balance and locks at your starting balance' : 'static'}`, `${a.perps.trail ? (a.floor >= a.perps.trail.lock ? 'Locked at ' : 'Trailing at ') : 'Level '}${money(a.floor)} · ${money(Math.max(0, roomOf(a)))} room left`, roomOf(a) > 0]);
     rows.push(['Day Start Equity', 'Higher of balance and equity at 00:00 UTC', `${money(pp.dayStart)}${pp.dayStartAt ? ' · since ' + utcAt(pp.dayStartAt) : ''}`, true]);
     levNames.forEach(([k, n]) => rows.push(['Leverage: ' + n + (k === 'top10' && pp.top10.length ? ` (${pp.top10.length} coins)` : ''), pp.lev[k] > 0 ? 'Up to ' + pp.lev[k] + 'x' : 'Not offered', '—', true]));
     rows.push(['Open Interest Cap', `${pcs(pp.oiPct)} of a market's open interest`, '—', true]);
@@ -77,6 +82,8 @@
       rows.push(['First Payout', `${pl.firstDays} profitable days of ${pcs(pl.profDayPct)}+ (${money(pl.winDayMin)})`, pp.quote && pp.quote.requiredDays ? `${Math.min(pp.quote.profitableDays, pp.quote.requiredDays)} so far` : 'Done', !(pp.quote && pp.quote.requiredDays && pp.quote.profitableDays < pp.quote.requiredDays)]);
       rows.push(['Payout Cap', `${pcs(pl.capFirstPct)} of your starting balance on payouts 1 to ${pl.capFirstN}, then ${pcs(pl.capLaterPct)}`, `${money(a.cap)} on this payout · ${money(a.paid)} paid so far`, true]);
       rows.push(['Best Day Rule', pl.bestDayPct ? `At most ${pcs(pl.bestDayPct)} of the window's profit` : 'None', pl.bestDayPct ? `${a.consNow}% now` : '—', !pl.bestDayPct || a.consNow <= pl.bestDayPct]);
+      if (RULE_ALL.payGap > 0) rows.push(['Days Between Payouts', `At least ${RULE_ALL.payGap} days on this account`, pp.quote && pp.quote.gapNext ? 'Next from ' + pp.quote.gapNext : 'Any time now', !(pp.quote && pp.quote.gapNext)]);
+      if (RULE_ALL.monthCap > 0) rows.push(['Monthly Payout Limit', `${money(RULE_ALL.monthCap)} per trader per month (UTC), all accounts`, pp.quote && pp.quote.monthPaid != null ? `${money(pp.quote.monthPaid)} this month` : '—', !(pp.quote && pp.quote.monthLeft != null && pp.quote.monthLeft < pl.payoutMin)]);
       if (pl.newDay) rows.push(['Between Payouts', 'One new profitable day', pp.quote && pp.quote.newDayRequired ? `${Math.min(1, pp.quote.newDays || 0)} of 1` : 'Not needed yet', !(pp.quote && pp.quote.newDayRequired && !(pp.quote.newDays >= 1))]);
       rows.push(['Minimum Payout', money(pl.payoutMin), `${money(a.avail)} available`, a.avail >= pl.payoutMin]);
       if (pl.feeBack) rows.push(['Fee Back', 'Evaluation fee returned with your first payout', a.payouts ? 'Paid with your first payout' : pp.quote && pp.quote.feeRefund ? money(pp.quote.feeRefund) + ' with your first payout' : 'With your first payout', true]);

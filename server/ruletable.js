@@ -18,7 +18,12 @@ const bestPct = (v) => { const n = Number(v); return n > 0 && n <= 1 ? Math.roun
 const usdPct = (v, z) => `${fmt(v)} (${pc((v / z) * 100)})`;
 const LEVN = [['btc_eth', 'BTC and ETH'], ['top10', 'Top-10 Coins'], ['crypto', 'Other Crypto'], ['equity', 'Stocks and Indices'], ['metals_energy', 'Metals and Energy'], ['fx', 'Forex']];
 const isPerpsPlan = (cat, planId) => { const pl = cat.plans.find((x) => x.id === planId); const z = pl && pl.sizes.find((y) => y.active !== false); return !!z && R.isPerps(cat, { plan: planId, size: z.size }); };
-function perpsTable(cat, planId) {
+// pay: the firm-wide payout limits (trade/payquote.js normalizeSettings of kv store.payouts.perps); missing: its defaults
+const payOf = (pay) => Object.assign({}, require('./trade/payquote').DEFAULTS, Object.fromEntries(Object.entries(pay || {}).filter(([, v]) => v != null)));
+// Max loss words for perps rules: static from the starting balance, or (funded, trailing_lock) trailing the highest balance until it locks
+const mlWords = (r) => (r.ddType === R.TRAIL ? 'trails your highest balance, locks at your starting balance' : 'static from your starting balance');
+function perpsTable(cat, planId, pay) {
+  const PY = payOf(pay);
   const pl = cat.plans.find((x) => x.id === planId); if (!pl) return null;
   const sizes = pl.sizes.filter((z) => z.active !== false).map((z) => z.size).sort((a, b) => a - b);
   const ev = (z) => R.rulesFor(cat, { plan: planId, size: z, kind: 'evaluation', payout_count: 0 });
@@ -27,7 +32,7 @@ function perpsTable(cat, planId) {
   const row = (label, f, get) => [label, ...sizes.map((z) => { try { return f(get(z), z); } catch (e) { return '—'; } })];
   const common = (get) => [
     row('Daily Loss Limit', (r, z) => (r.dllOff || !r.dll ? 'No Limit' : usdPct(r.dll, z) + ', from the day\'s start equity'), get),
-    row('Max Loss Limit', (r, z) => usdPct(r.maxLoss, z) + ', static from your starting balance', get),
+    row('Max Loss Limit', (r, z) => usdPct(r.maxLoss, z) + ', ' + mlWords(r), get),
     ...LEVN.map(([k, n]) => row('Leverage: ' + n, (r) => (r.lev[k] > 0 ? 'Up to ' + r.lev[k] + 'x' : 'Not offered'), get)),
     row('Open Interest Cap', (r) => pc(r.oiPct) + ' of a market\'s open interest', get)];
   // a 2-Step plan: both targets (Phase 2's from its own stage 2 rules); the limits shown are Phase 1's, as the checkout shows them
@@ -43,14 +48,15 @@ function perpsTable(cat, planId) {
     row('First Payout', (r) => `${r.firstDays} profitable days of ${pc(r.profDayPct)}+ (${fmt(r.winDayMin)})`, fu),
     row('Payout Cap', (r, z) => `${pc((r.capFirst / z) * 100)} of your starting balance (${fmt(r.capFirst)}) for payouts 1 to ${r.capFirstN}, then ${pc((r.capLater / z) * 100)} (${fmt(r.capLater)})`, fu),
     row('Best Day Rule', (r) => (r.bestDayPct ? `At most ${pc(bestPct(r.bestDayPct))} of the profit in the payout window` : 'None'), fu),
-    row('Between Payouts', (r) => (r.newDay ? 'One new profitable day' : 'Any time'), fu),
+    row('Between Payouts', (r) => [PY.daysBetween > 0 ? `At least ${PY.daysBetween} days apart` : '', r.newDay ? 'one new profitable day' : ''].filter(Boolean).join(', and ').replace(/^one/, 'One') || 'Any time', fu),
+    row('Monthly Payout Limit', () => (PY.monthCap > 0 ? `${fmt(PY.monthCap)} per trader per month (UTC), all accounts` : 'No limit'), fu),
     row('Minimum Payout', (r) => fmt(r.payoutMin), fu),
     row('Fee Back Add-On', () => 'Evaluation fee returned with your first payout', fu)];
   return { plan: pl, inst: false, sizes, rows, perps: true };
 }
-function planTable(cat, planId) {
+function planTable(cat, planId, payCfg) {
   const pl = cat.plans.find((x) => x.id === planId); if (!pl) return null;
-  if (isPerpsPlan(cat, planId)) return perpsTable(cat, planId);
+  if (isPerpsPlan(cat, planId)) return perpsTable(cat, planId, payCfg);
   const inst = pl.id === 'instant' || pl.kind === 'funded';
   const sizes = pl.sizes.filter((z) => z.active !== false).map((z) => z.size).sort((a, b) => a - b);
   const ok = (z) => (inst ? (cat.instantRules || {})[z] && (cat.instantCaps || {})[z] : (cat.evalRules || {})[z] && (cat.fundedCaps || {})[z]);
@@ -87,7 +93,9 @@ const andList = (a) => (a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a
 function perpsSummary(cat) {
   const plans = cat.plans.filter((p) => p.active !== false && isPerpsPlan(cat, p.id)); const split = {}; let best = null;
   plans.forEach((p) => { const z = p.sizes.find((y) => y.active !== false); if (!z) return; const r = R.rulesFor(cat, { plan: p.id, size: z.size, kind: 'funded', payout_count: 0, addons: [] }); split[p.id] = r.split + '%'; if (r.bestDayPct) best = bestPct(r.bestDayPct); });
-  return { news: 'News trading is allowed on every account.', newsWho: '', newsWin: 0, cons: `To pass, there is no consistency rule. For a payout, your best day can be at most ${best != null ? pc(best) : '40%'} of the profit made in the payout window.`, lock: '', split, perps: true };
+  // funded accounts whose max loss trails and locks at the starting balance (rules.js, ddType trailing_lock)
+  const trail = plans.some((p) => { const z = p.sizes.find((y) => y.active !== false); return z && R.rulesFor(cat, { plan: p.id, size: z.size, kind: 'funded', payout_count: 0, addons: [] }).ddType === R.TRAIL; });
+  return { news: 'News trading is allowed on every account.', newsWho: '', newsWin: 0, cons: `To pass, there is no consistency rule. For a payout, your best day can be at most ${best != null ? pc(best) : '40%'} of the profit made in the payout window.`, lock: trail ? 'On funded accounts the max loss line trails your highest balance and locks at your starting balance.' : '', split, perps: true };
 }
 function summary(cat) {
   if (isPerpsCatalog(cat)) return perpsSummary(cat);
@@ -118,4 +126,4 @@ function summary(cat) {
   const split = {}; fu.forEach((x) => { (split[x.id] = split[x.id] || []).includes(x.split) || split[x.id].push(x.split); });
   return { news: news.text, newsWho: news.who, newsWin: win, cons, lock, split: Object.fromEntries(Object.entries(split).map(([k, v]) => [k, v.length === 1 ? v[0] : 'By size, see Rules'])) };
 }
-module.exports = { planTable, summary, t12, isPerpsPlan, isPerpsCatalog, bestPct };
+module.exports = { mlWords, payOf, planTable, summary, t12, isPerpsPlan, isPerpsCatalog, bestPct };

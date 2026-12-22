@@ -25,7 +25,8 @@ function history(profits, start = 10000) {
 function quote(over = {}) {
   const h = history(over.profits ?? [100, 100, 100]);
   const account = { kind: 'funded', phase: 'active', startBalance: 10000, equity: over.equity ?? h.equity, openPositions: 0, splitPct: over.split ?? 80, feeBack: over.feeBack ?? false, today: TODAY, ...(over.account || {}) };
-  return computeQuote({ account, days: over.days ?? h.rows, payouts: over.payouts ?? [], settings: over.settings, feeRefundCents: over.feeCents ?? 0, stop: over.stop ?? '' });
+  // the 7-day gap between payouts (Dec 22 2026) is off here unless a case sets it: these cases are about the other rules
+  return computeQuote({ account, days: over.days ?? h.rows, payouts: over.payouts ?? [], settings: Object.assign({ daysBetween: 0 }, over.settings), feeRefundCents: over.feeCents ?? 0, stop: over.stop ?? '' });
 }
 const codes = (q) => q.reasonsBlocked.map((r) => r.code);
 const paid = (n, balanceAfter = 10000, when = day(-30)) => Array.from({ length: n }, () => ({ status: 'paid', gross: 0, requested_at: at(when), balance_after: balanceAfter, quote: { day: when } }));
@@ -150,7 +151,7 @@ test('window: a paid payout that took all the profit starts a new window, from t
   assert.equal(quote({ days, equity: 10250, payouts: [{ ...payouts[0], quote: null }] }).windowStart, day(-2));
 });
 
-test('window: profit carried over keeps it open; withdrawn profit counts in the window profit', () => {
+test('window: every paid payout closes it (Dec 22 2026), also one that left profit behind; carried profit is not window profit', () => {
   const days = [
     { day: day(-4), start_equity: 10000, end_equity: 10100 },
     { day: day(-3), start_equity: 10100, end_equity: 10200 },
@@ -160,8 +161,12 @@ test('window: profit carried over keeps it open; withdrawn profit counts in the 
   ];
   const payouts = [{ status: 'paid', gross: 50, requested_at: at(day(-1)), balance_after: 10250, quote: { day: day(-1) } }];
   const q = quote({ days, equity: 10350, payouts });
-  assert.deepEqual([q.profit, q.windowProfit, q.windowStart, q.bestDayProfit, q.bestDayShare, q.daysSinceLastPayout], [350, 400, null, 100, 0.25, 1]);
-  assert.deepEqual(codes(q), []);
+  // the window starts on day -1 from the balance right after the payout (10250): only today's +100 is in it, so it is the best day
+  assert.deepEqual([q.profit, q.windowProfit, q.windowStart, q.bestDayProfit, q.bestDayShare, q.daysSinceLastPayout], [350, 100, day(-1), 100, 1, 1]);
+  assert.deepEqual(codes(q), ['best_day']);
+  // requested / approved (not paid) still keep the window open, with the held gross counted in it
+  const ap = quote({ days, equity: 10350, payouts: [{ ...payouts[0], status: 'approved' }] });
+  assert.deepEqual([ap.windowStart, ap.windowProfit], [null, 400]);
 });
 
 test("window: reviewer's $100K example (+16K, -20K, +10K is blocked at 53%); leftover draw needs a new day", () => {
@@ -183,10 +188,16 @@ test("window: reviewer's $100K example (+16K, -20K, +10K is blocked at 53%); lef
     { day: day(0), start_equity: 115000, end_equity: null },
   ];
   const q = quote({ account: big, days: after, equity: 125000, payouts: paid1 });
-  assert.deepEqual([q.profit, q.windowProfit, q.bestDayProfit, q.bestDayShare, q.bestDayLimit, q.seq, q.cap], [25000, 30000, 16000, 0.5333, 0.4, 2, 5000]);
-  assert.deepEqual(codes(q), ['best_day']);
-  assert.equal(q.reasonsBlocked[0].limit, 0.4);
-  assert.match(q.reasonsBlocked[0].message, /53\.3% of the profit made in this payout window \(since funding\)/);
+  // Dec 22 2026: the paid payout closed the window (base 135,000): the window is at -10,000, so the best-day rule has nothing to
+  // judge, and the carried-over profit can be requested under the other rules (here the new +10K day)
+  assert.deepEqual([q.profit, q.windowProfit, q.windowStart, q.bestDayShare, q.seq, q.cap], [25000, -10000, day(-4), null, 2, 5000]);
+  assert.deepEqual(codes(q), []);
+  // the same history with the payout only requested (window still open from funding): 16K of 30K is 53%, blocked
+  const rq = quote({ account: big, days: after, equity: 125000, payouts: [{ ...paid1[0], status: 'requested' }] });
+  assert.deepEqual([rq.windowProfit, rq.bestDayProfit, rq.bestDayShare, rq.bestDayLimit], [30000, 16000, 0.5333, 0.4]);
+  const bd = rq.reasonsBlocked.find((r) => r.code === 'best_day');
+  assert.equal(bd.limit, 0.4);
+  assert.match(bd.message, /53\.3% of the profit made in this payout window \(since funding\)/);
   // Approved instead of paid: still no window close, same answer plus the open payout.
   assert.deepEqual(codes(quote({ account: big, days: after, equity: 125000, payouts: [{ ...paid1[0], status: 'approved' }] })), ['pending_payout', 'best_day']);
 
@@ -201,14 +212,15 @@ test("window: reviewer's $100K example (+16K, -20K, +10K is blocked at 53%); lef
   ];
   const p1 = [{ ...paid1[0], balance_after: 115000 }];
   const draw = quote({ account: big, days: small, equity: 115000, payouts: p1 });
-  assert.deepEqual([draw.daysSinceLastPayout, draw.newDayRequired, draw.windowProfit, draw.bestDayShare], [0, true, 20000, 0.25]);
+  assert.deepEqual([draw.daysSinceLastPayout, draw.newDayRequired, draw.windowProfit, draw.bestDayShare], [0, true, 0, null]);
   assert.deepEqual(codes(draw), ['new_day_required']);
   const offDraw = quote({ account: big, days: small, equity: 115000, payouts: p1, settings: { newDay: false } });
   assert.deepEqual([codes(offDraw), offDraw.newDayRequired, offDraw.requestable], [[], false, 5000]);
   // One new profitable day (>= 0.5% = $500) lifts it; $499 does not.
   const withDay = (p) => quote({ account: big, days: [...small.slice(0, 5), { day: day(-1), start_equity: 115000, end_equity: 115000 + p }, { day: day(0), start_equity: 115000 + p, end_equity: null }], equity: 115000 + p, payouts: p1 });
-  assert.deepEqual([codes(withDay(499)), withDay(499).daysSinceLastPayout], [['new_day_required'], 0]);
-  assert.deepEqual([codes(withDay(500)), withDay(500).daysSinceLastPayout], [[], 1]);
+  // (the closed window holds only that new day, so it is 100% of the window's profit: the best-day rule then waits for more days)
+  assert.deepEqual([codes(withDay(499)), withDay(499).daysSinceLastPayout], [['new_day_required', 'best_day'], 0]);
+  assert.deepEqual([codes(withDay(500)), withDay(500).daysSinceLastPayout], [['best_day'], 1]);
   // Profit made on the payout's own day before the request does not count as a new day.
   const sameDay = quote({ account: big, days: [...small.slice(0, 3), { day: day(0), start_equity: 110000, end_equity: null }], equity: 115000, payouts: [{ ...p1[0], requested_at: at(day(0)), quote: { day: day(0) } }] });
   assert.deepEqual([sameDay.daysSinceLastPayout, codes(sameDay)], [0, ['new_day_required']]);
@@ -227,10 +239,10 @@ test('new day after a payout ($10K, $600 profit, $500 paid, $100 carried): block
   ];
   const payouts = [{ status: 'paid', gross: 500, requested_at: at(day(0), 9), balance_after: 10100, quote: { day: day(0) } }];
   const on = quote({ days, equity: 10100, payouts });
-  assert.deepEqual([on.seq, on.profit, on.windowProfit, on.windowStart, on.newDayRequired, on.daysSinceLastPayout], [2, 100, 600, null, true, 0]);
+  assert.deepEqual([on.seq, on.profit, on.windowProfit, on.windowStart, on.newDayRequired, on.daysSinceLastPayout], [2, 100, 0, day(0), true, 0]);
   assert.deepEqual(codes(on), ['new_day_required']);
   const off = quote({ days, equity: 10100, payouts, settings: { newDay: false } });
-  assert.deepEqual([off.eligible, off.newDayRequired, off.requestable, off.windowProfit, off.bestDayLimit, off.daysSinceLastPayout], [true, false, 100, 600, 0.4, 0]);
+  assert.deepEqual([off.eligible, off.newDayRequired, off.requestable, off.windowProfit, off.bestDayLimit, off.daysSinceLastPayout], [true, false, 100, 0, 0.4, 0]);
 });
 
 test('FundedSky statuses: failed blocks; approved/failed do not close a window; denied/cancelled ignored; unknown throws', () => {
@@ -264,7 +276,7 @@ test('days: today built from the last end; an open last row is the current day; 
 });
 
 test('settings: defaults, validation, only explicit false turns newDay off, loadSettings, withRules', async () => {
-  assert.deepEqual(DEFAULTS, { payoutMin: 50, bestDayPct: 0.4, newDay: true, firstDays: 3, profDayPct: 0.5, capPctFirst: 5, capPctLater: 8, capFirstN: 3 });
+  assert.deepEqual(DEFAULTS, { payoutMin: 50, bestDayPct: 0.4, newDay: true, firstDays: 3, profDayPct: 0.5, capPctFirst: 5, capPctLater: 8, capFirstN: 3, daysBetween: 7, monthCap: 20000 });
   assert.equal(KV_KEY, 'store.payouts.perps');
   assert.deepEqual(normalizeSettings(undefined), { ...DEFAULTS });
   assert.deepEqual(normalizeSettings('x'), { ...DEFAULTS });
@@ -321,7 +333,8 @@ test('rounding: micro-USD integers, cut toward zero, never rounded up', () => {
 
 test('JSON: plain numbers, exact units kept off the wire', () => {
   const q = quote();
-  assert.deepEqual(Object.keys(q), ['eligible', 'reasonsBlocked', 'day', 'equity', 'profit', 'cap', 'requestable', 'split', 'sharePct', 'traderUsdc', 'feeRefundUsdc', 'seq', 'profitableDays', 'requiredDays', 'bestDayProfit', 'bestDayShare', 'bestDayLimit', 'windowStart', 'windowProfit', 'windowDays', 'newDayRequired', 'daysSinceLastPayout', 'payoutMin']);
+  assert.deepEqual(Object.keys(q), ['eligible', 'reasonsBlocked', 'day', 'equity', 'profit', 'cap', 'requestable', 'split', 'sharePct', 'traderUsdc', 'feeRefundUsdc', 'seq', 'profitableDays', 'requiredDays', 'bestDayProfit', 'bestDayShare', 'bestDayLimit', 'windowStart', 'windowProfit', 'windowDays', 'newDayRequired', 'daysSinceLastPayout', 'payoutMin',
+    'daysBetween', 'lastPayoutDay', 'nextPayoutDay', 'gapDays', 'monthCap', 'monthPaid', 'monthLeft', 'nextMonth', 'maxLine', 'limitBy']);
   const s = JSON.stringify(q);
   assert.ok(!s.includes('units'));
   assert.deepEqual(JSON.parse(s), { ...q });
@@ -360,4 +373,55 @@ test('quoteFor is a settable hook, null until the bridge sets it', () => {
   P.quoteFor = f;
   assert.equal(require('../../server/trade/payquote').quoteFor, f);
   P.quoteFor = null;
+});
+
+// ---- Dec 22 2026 (owner): 7 days between payouts on an account, $20,000 per trader per UTC month, and never down to the max loss line
+test('payout gap: 7 UTC days after the last counted request on the account; denied and cancelled do not count', () => {
+  const pay = (d, status = 'paid', after = 10300) => [{ status, gross: 100, requested_at: at(d), balance_after: after, quote: { day: d } }];
+  const h = history([100, 100, 100, 100, 100, 100, 100, 100, 100]);
+  const q6 = computeQuote({ account: { kind: 'funded', phase: 'active', startBalance: 10000, equity: h.equity, openPositions: 0, splitPct: 80, today: TODAY }, days: h.rows, payouts: pay(day(-6)), settings: {} });
+  assert.deepEqual(codes(q6), ['payout_gap']);
+  assert.match(q6.reasonsBlocked[0].message, new RegExp(`at least 7 days apart.*requested on ${day(-6)}.*from ${day(1)}`));
+  assert.deepEqual([q6.gapDays, q6.nextPayoutDay, q6.daysBetween, q6.lastPayoutDay], [6, day(1), 7, day(-6)]);
+  const q7 = computeQuote({ account: { kind: 'funded', phase: 'active', startBalance: 10000, equity: h.equity, openPositions: 0, splitPct: 80, today: TODAY }, days: h.rows, payouts: pay(day(-7)), settings: {} });
+  assert.ok(!codes(q7).includes('payout_gap'), 'exactly 7 days passes');
+  for (const st of ['denied', 'cancelled']) {
+    const q = computeQuote({ account: { kind: 'funded', phase: 'active', startBalance: 10000, equity: h.equity, openPositions: 0, splitPct: 80, today: TODAY }, days: h.rows, payouts: pay(day(-1), st), settings: {} });
+    assert.ok(!codes(q).includes('payout_gap'), st + ' does not start the wait');
+  }
+  // approved (not paid yet) counts, and still blocks as an open payout
+  const qa = computeQuote({ account: { kind: 'funded', phase: 'active', startBalance: 10000, equity: h.equity, openPositions: 0, splitPct: 80, today: TODAY }, days: h.rows, payouts: pay(day(-2), 'approved'), settings: {} });
+  assert.deepEqual(codes(qa), ['pending_payout', 'payout_gap']);
+  // 0 switches it off
+  assert.ok(!codes(computeQuote({ account: { kind: 'funded', phase: 'active', startBalance: 10000, equity: h.equity, openPositions: 0, splitPct: 80, today: TODAY }, days: h.rows, payouts: pay(day(-1)), settings: { daysBetween: 0, newDay: false } })).includes('payout_gap'));
+});
+
+test('monthly limit: the trader share is cut to what is left of $20,000; blocked under the minimum; Fee Back does not count', () => {
+  const big5 = { startBalance: 100000 };
+  const h = history([2000, 2000, 2000], 100000);
+  const base = (monthPaid, over = {}) => computeQuote({ account: Object.assign({ kind: 'funded', phase: 'active', startBalance: 100000, equity: h.equity, openPositions: 0, splitPct: 80, today: TODAY, monthPaid, feeBack: true }, over), days: h.rows, payouts: [], settings: {}, feeRefundCents: 49900 });
+  void big5;
+  const free = base(0);
+  assert.deepEqual([codes(free), free.requestable, free.traderUsdc, free.monthLeft, free.limitBy], [[], 5000, 4000, 20000, 'cap']);
+  const part = base(17000);
+  assert.deepEqual([codes(part), part.traderUsdc, part.requestable, part.monthLeft, part.limitBy, part.feeRefundUsdc], [[], 3000, 3750, 3000, 'month', 499]);
+  const full = base(19960);
+  assert.deepEqual(codes(full), ['monthly_cap']);
+  assert.match(full.reasonsBlocked[0].message, /payout limit of \$20,000\.00 per trader this month \(UTC, all your accounts\).*from 2027-01-01/);
+  assert.equal(full.nextMonth, '2027-01-01');
+  const over = base(25000); assert.deepEqual([codes(over), over.traderUsdc, over.monthLeft], [['monthly_cap'], 0, 0]);
+  assert.deepEqual(codes(computeQuote({ account: { kind: 'funded', phase: 'active', startBalance: 100000, equity: h.equity, openPositions: 0, splitPct: 80, today: TODAY, monthPaid: 25000 }, days: h.rows, payouts: [], settings: { monthCap: 0 } })), [], '0 = no limit');
+  assert.throws(() => base(-1), /monthPaid/);
+});
+
+test('max loss line: a payout leaves the balance at least $1 above it (a trailing line locked at the start)', () => {
+  const h = history([100, 100, 100]);
+  const acct = (maxLine) => ({ kind: 'funded', phase: 'active', startBalance: 10000, equity: h.equity, openPositions: 0, splitPct: 80, today: TODAY, maxLine });
+  const locked = computeQuote({ account: acct(10000), days: h.rows, payouts: [], settings: {} });
+  assert.deepEqual([codes(locked), locked.requestable, locked.traderUsdc, locked.limitBy, locked.maxLine], [[], 299, 239.2, 'line', 10000]);
+  const below = computeQuote({ account: acct(9500), days: h.rows, payouts: [], settings: {} });
+  assert.deepEqual([below.requestable, below.limitBy], [300, null], 'a line under the starting balance never limits a payout of profit');
+  const tight = computeQuote({ account: acct(10299.5), days: h.rows, payouts: [], settings: {} });
+  assert.deepEqual([codes(tight), tight.requestable], [['max_loss_line'], 0]);
+  assert.match(tight.reasonsBlocked[0].message, /max loss line of \$10,299\.50/);
 });

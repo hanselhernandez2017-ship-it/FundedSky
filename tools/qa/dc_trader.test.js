@@ -174,13 +174,17 @@ dbt('/account: up to 5 open accounts, each a FundedSky Trade account (T<id>) wit
     const S = x.rules; assert.equal(S.mode, 'perps');
     assert.ok(fieldOf(e, 'Equity').value.startsWith(money(x.balance) + ' ('), 'equity of a flat account is its balance: ' + fieldOf(e, 'Equity').value);
     assert.ok(fieldOf(e, 'Day Start Equity').value.startsWith(money(x.dse) + '\nSet at 00:00 UTC, next <t:'));
-    assert.ok(fieldOf(e, 'Max Loss Line').value.startsWith(`${money(S.start - S.maxLoss)} (static)\n${money(S.maxLoss)} room left of ${money(S.maxLoss)}`));
+    // a funded account sold since Dec 22 2026 trails (rules.trailLines); a new flat one is still at the starting balance minus the max loss
+    const mlWord = require('../../server/rules').isTrail(S) ? 'trailing your highest balance' : 'static';
+    assert.ok(fieldOf(e, 'Max Loss Line').value.startsWith(`${money(S.start - S.maxLoss)} (${mlWord})\n${money(S.maxLoss)} room left of ${money(S.maxLoss)}`), fieldOf(e, 'Max Loss Line').value);
     assert.match(fieldOf(e, 'Daily Loss Line').value, new RegExp('^\\' + money(x.dse - S.dll).replace(/,/g, ',') + ' today\\n.*room left of .*\\nResets <t:\\d+:t>$'));
     assert.ok(fieldOf(e, 'Daily Loss Line').value.includes(money(S.dll)));
     assert.equal(fieldOf(e, 'Leverage').value, 'BTC and ETH 10x · Top 10 Coins 5x · Other Crypto 3x · Stocks and Indices 4x · Commodities 8x · Forex Not Offered');
     if (x.kind === 'evaluation') assert.ok(fieldOf(e, 'Profit Target').value.startsWith(money(S.start + S.target)));
     assert.ok(fieldOf(e, 'Payout Eligibility'));
-    assert.ok(!/contract|trailing|Tradovate|Drawdown|Days Traded/i.test(text({ embeds: [e] })), 'no futures terms');
+    // "trailing" is a perps word again since Dec 22 2026 (funded max loss), so only on accounts whose snapshot trails
+    assert.ok(!/contract|Tradovate|Drawdown|Days Traded/i.test(text({ embeds: [e] })), 'no futures terms');
+    if (!require('../../server/rules').isTrail(S)) assert.ok(!/trailing/i.test(text({ embeds: [e] })), 'a static account never says trailing');
     for (const f of e.fields) assert.match(f.name, /^([A-Z][\w']*)( [A-Z][\w']*| Before| of| to)*$/, 'Title Case: ' + f.name);
   }
 });

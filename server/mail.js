@@ -364,7 +364,7 @@ function fillVars(key, V) {
   if ((key === 'breach' || key === 'fbreach') && !V.rule_line) {
     const daily = V.rule_kind === 'daily' || (V.rule_kind !== 'max' && /daily/i.test(String(V.rule || '')));
     const max = V.rule_kind === 'max' || (!daily && /max(imum)?\s+loss/i.test(String(V.rule || '')));
-    V.rule_line = daily ? `The daily loss limit is measured from your equity at 00:00 UTC${V.day_start ? ` (${V.day_start})` : ''}, the higher of your balance and equity at that moment.` : max ? 'Max loss is set from your starting balance and never moves.' : '';
+    V.rule_line = daily ? `The daily loss limit is measured from your equity at 00:00 UTC${V.day_start ? ` (${V.day_start})` : ''}, the higher of your balance and equity at that moment.` : max ? (/trailing/i.test(String(V.rule || '')) ? 'On this funded account the max loss line trails your highest closed balance by the max loss amount, never moves down, and locks at your starting balance.' : 'Max loss is set from your starting balance and never moves.') : '';
   }
   return V;
 }

@@ -238,6 +238,9 @@ function create(o) {
     const P = await t.all('SELECT * FROM trade_positions WHERE acct_id=$1 ORDER BY market', [a.id]);
     const s = summary(a, P, [], quote, inst);
     if (fresh(P) && (a.high_water == null || s.equity > +a.high_water)) { a.high_water = s.equity; await t.q('UPDATE trade_accounts SET high_water=$2 WHERE id=$1', [a.id, s.equity]); }
+    // funded trailing max loss (rules.trailLines): a new highest closed balance moves the line up, never down; the lock is audited once
+    { const S2 = R.trailLines(a.rules, +a.balance); if (S2) { const wasLocked = !!((a.rules || {}).trail || {}).locked; await t.q('UPDATE trade_accounts SET rules=$2 WHERE id=$1', [a.id, JSON.stringify(S2)]); a.rules = S2;
+      if (S2.trail.locked && !wasLocked) await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['trade.max_line_locked', 'T' + a.id, JSON.stringify({ fsAccount: a.fs_account || null, line: S2.lines.max, high: S2.trail.high, balance: r6(+a.balance) })]); } }
     for (const h of hooks) await h(t, a, { events: ctx.events.slice(), positions: P, sum: s });
   }
 
@@ -766,8 +769,10 @@ function create(o) {
     return locked(id, async (t, a, P, O) => {
       needProp(a); const before = a.rules || {};
       if (await keyUsed(t, 'rules_changed', o.key)) return { dup: true, status: a.status };
-      await t.q('UPDATE trade_accounts SET rules=$2 WHERE id=$1', [a.id, JSON.stringify(S)]); a.rules = S;
-      await event(t, a, 'rules_changed', { before, after: S, reason: clean(o.reason, 300) || null }, o.key ? 'rules_changed:' + clean(o.key, 200) : null, o.actor);
+      // a trailing max loss keeps its highest balance across a staff change (rules.keepTrail)
+      const S1 = R.keepTrail(before, S);
+      await t.q('UPDATE trade_accounts SET rules=$2 WHERE id=$1', [a.id, JSON.stringify(S1)]); a.rules = S1;
+      await event(t, a, 'rules_changed', { before, after: S1, reason: clean(o.reason, 300) || null }, o.key ? 'rules_changed:' + clean(o.key, 200) : null, o.actor);
       const j = await judge(t, a, P, O); return Object.assign({ status: a.status }, j);
     });
   }

@@ -213,7 +213,7 @@ function startBoard(root) {
       <div class="card m0">${table(['Feature', 'What It Does', 'Who Sees It', 'On'], FLAGS.map(([k, n, d]) => [`<b>${n}</b>`, `<span class="hint">${d}</span>`, FL[k] ? 'On for everyone' : '<span class="hint">Nobody</span>', ADM ? `<button class="sw ${FL[k] ? 'on' : ''}" role="switch" aria-checked="${!!FL[k]}" aria-label="${n}" data-act="flag" data-k="${k}"></button>` : FL[k] ? b('On', 'live') : b('Off', 'ended')]))}</div>`; }
   // ----- perps payout settings (kv store.payouts.perps; server/trade/payquote.js normalizeSettings) -----
   const PP_KEY = 'payouts.perps';
-  const PP_DEF = { payoutMin: 50, bestDayPct: 0.4, newDay: true, firstDays: 3, profDayPct: 0.5, capPctFirst: 5, capPctLater: 8, capFirstN: 3 };
+  const PP_DEF = { payoutMin: 50, bestDayPct: 0.4, newDay: true, firstDays: 3, profDayPct: 0.5, capPctFirst: 5, capPctLater: 8, capFirstN: 3, daysBetween: 7, monthCap: 20000 };
   const ppNum = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? Number(v) : NaN);
   const ppInt = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
   const PP_FIELDS = [
@@ -223,8 +223,11 @@ function startBoard(root) {
     ['capPctLater', 'Payout Cap, Later Payouts (% of Starting Balance)', 'The most a trader can request after the first payouts.', (n) => Number.isFinite(n) && n > 0 && n <= 100, 'Enter a percent above 0 and up to 100.', 1, 0],
     ['firstDays', 'Profitable Days Before the First Payout', 'Days needed before a trader can request a first payout.', (n) => ppInt(n, 0, 100), 'Enter a whole number from 0 to 100.', 1, 0],
     ['profDayPct', 'Profitable Day Minimum (% of Starting Balance)', "A day counts as profitable when its end equity minus its start equity reaches this share of the starting balance.", (n) => Number.isFinite(n) && n >= 0 && n <= 100, 'Enter a percent from 0 to 100.', 0.1, 0],
-    ['bestDayPct', 'Best Day Limit (% of Window Profit)', "A payout is blocked when the best day is above this share of the payout window's profit. Exactly at the limit passes.", (n) => Number.isFinite(n) && n > 0 && n <= 100, 'Enter a percent above 0 and up to 100.', 1, 1]
+    ['bestDayPct', 'Best Day Limit (% of Window Profit)', "A payout is blocked when the best day is above this share of the payout window's profit. Exactly at the limit passes.", (n) => Number.isFinite(n) && n > 0 && n <= 100, 'Enter a percent above 0 and up to 100.', 1, 1],
+    ['daysBetween', 'Days Between Payouts (per Account)', 'After a payout request on an account, the next one waits at least this many UTC days (denied and cancelled requests do not count). 0 = no wait.', (n) => ppInt(n, 0, 365), 'Enter a whole number from 0 to 365.', 1, 0],
+    ['monthCap', 'Monthly Payout Limit per Trader ($)', "The most one trader is paid in a UTC calendar month across all their accounts, counted on the trader's share. The Fee Back refund does not count. 0 = no limit.", (n) => Number.isFinite(n) && n >= 0 && n <= 1e9, 'Enter a dollar amount from 0 to 1,000,000,000.', 1, 0]
   ];
+  const PP_CAPS = ['payoutMin', 'capPctFirst', 'capFirstN', 'capPctLater', 'monthCap'];
   const ppCur = () => { const raw = F.st(PP_KEY, {}); const r = raw && typeof raw === 'object' ? raw : {}; const o = {}; PP_FIELDS.forEach(([k, , , ok, , , pc]) => { const v = ppNum(r[k]); const n = pc ? v * 100 : v; o[k] = Number.isFinite(v) && ok(n) ? v : PP_DEF[k]; }); o.newDay = r.newDay !== false; return o; };
   const ppShow = (k, v, pc) => String(pc ? Math.round(v * 1e8) / 1e6 : v);
   function vPayPerps() {
@@ -232,8 +235,8 @@ function startBoard(root) {
     const P = S.pp; const sto = F.st(PP_KEY, null);
     const fld = ([k, l, h, , , st]) => `<div class="fl"><label for="pp_${k}">${l}</label><input id="pp_${k}" type="number" min="0" step="${st}" value="${esc(P.v[k])}" data-pp="${k}" ${ADM ? '' : 'disabled'}${P.err[k] ? ' aria-invalid="true"' : ''}>${P.err[k] ? `<span class="ferr" role="alert" style="color:var(--no)">${esc(P.err[k])}</span>` : ''}<span class="hint">${h}</span></div>`;
     return `${ph('Perps Payouts', 'How funded FundedSky Trade accounts are quoted a payout. A saved change applies to every new payout quote. Invalid values fall back to the defaults.' + (ADM ? '' : ' Only admins can change these.'))}
-      <div class="two">${card('Caps and Limits', sto ? 'Saved' : 'Defaults', cb(`<div class="fg">${PP_FIELDS.slice(0, 4).map(fld).join('')}</div>`))}
-      ${card('Eligibility', '', cb(`<div class="fg">${PP_FIELDS.slice(4).map(fld).join('')}<div class="srow"><div><span>One New Profitable Day After Each Payout</span><div class="hint">After a payout, the next one needs a new profitable day since it was requested.</div></div><button class="sw ${P.nd ? 'on' : ''}" role="switch" aria-checked="${P.nd}" aria-label="One new profitable day after each payout" data-act="ppNd" ${ADM ? '' : 'disabled'}></button></div></div>`))}</div>
+      <div class="two">${card('Caps and Limits', sto ? 'Saved' : 'Defaults', cb(`<div class="fg">${PP_FIELDS.filter((x) => PP_CAPS.includes(x[0])).map(fld).join('')}</div>`))}
+      ${card('Eligibility', '', cb(`<div class="fg">${PP_FIELDS.filter((x) => !PP_CAPS.includes(x[0])).map(fld).join('')}<div class="srow"><div><span>One New Profitable Day After Each Payout</span><div class="hint">After a payout, the next one needs a new profitable day since it was requested.</div></div><button class="sw ${P.nd ? 'on' : ''}" role="switch" aria-checked="${P.nd}" aria-label="One new profitable day after each payout" data-act="ppNd" ${ADM ? '' : 'disabled'}></button></div></div>`))}</div>
       ${ADM ? `<div class="il" style="margin-top:14px"><button class="pill pri" data-act="ppSave">Save Payout Settings</button><button class="pill" data-act="ppDef">Restore Defaults</button></div>` : ''}`;
   }
   function ppRead() { if (S.pp) root.querySelectorAll('[data-pp]').forEach((el) => { S.pp.v[el.dataset.pp] = el.value; }); }

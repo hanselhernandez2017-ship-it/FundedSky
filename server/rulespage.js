@@ -9,7 +9,8 @@ const CSS = 'h2{font-size:21px;margin:36px 0 4px}h3{color:var(--hd);font-size:16
 const table = (head, rows) => `<div class="tw"><table><thead><tr>${head.map((h) => `<th>${e(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr><th>${e(r[0])}</th>${r.slice(1).map((v) => `<td>${e(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 // A 2-Step plan on sale sits under its family's heading next to the 1-Step table ("Classic": 1-Step, then 2-Step), never as a
 // plan of its own; its table shows both targets. A 2-Step plan whose 1-Step plan is not on sale gets its own heading.
-function body(cat) {
+function body(cat, pay) {
+  const PY = require('./ruletable').payOf(pay);
   const C = require('./catalog');
   const plans = (cat.plans || []).filter((p) => p.active !== false && (cat.planRules || {})[p.id]);
   const two = (p) => C.stepsOf(p.id, cat) === 2; const fam = (p) => C.familyOf(p.id, cat);
@@ -45,7 +46,7 @@ function body(cat) {
   const L = (k) => (lev[k] ? lev[k] + 'x' : 'Off');
   out.push('<h2>Every Evaluation</h2><ul class="rl">'
     + (has2 ? '<li><b>1-Step or 2-Step.</b> On a 1-Step evaluation, reach the profit target while flat to pass. On a 2-Step evaluation, reach the Phase 1 target while flat, then the Phase 2 target in a new Phase 2 account.</li>' : '<li><b>One step.</b> Reach the profit target while flat to pass.</li>')
-    + '<li><b>Static max loss.</b> It is measured from your starting balance and does not trail your profit. If your equity falls to the line, the account closes.</li>'
+    + '<li><b>Static max loss.</b> On an evaluation it is measured from your starting balance and does not trail your profit. If your equity falls to the line, the account closes.</li>'
     + '<li><b>Daily loss from the day start equity.</b> The day start equity is the higher of your balance and your equity at 00:00 UTC. The daily line is that figure minus the daily loss limit, and it resets every day at 00:00 UTC.</li>'
     + '<li><b>No time limit, no minimum trading days, no activation fee and no resets.</b> Weekends are trading days.</li>'
     + '<li><b>Funding applies</b> to open perpetual positions and counts toward your equity.</li></ul>');
@@ -58,11 +59,15 @@ function body(cat) {
   const sp = num(fu.split) || PP.split; const s9 = Math.max(sp, num(fu.split90) || PP.split90);
   const s9name = ((cat.addons || {}).split90 || {}).name || '90% Split';
   const bd = fu.bestDayPct == null ? PP.bestDayPct / 100 : Number(fu.bestDayPct) > 1 ? Number(fu.bestDayPct) / 100 : Number(fu.bestDayPct);
-  out.push('<h2>Funded Account</h2><p>' + (has2 ? 'The funded account has the same loss rules as the 1-Step evaluation of its plan, whichever route you passed. Payouts follow these rules.' : 'The funded account has the same loss rules as the evaluation. Payouts follow these rules.') + '</p>'
+  // the funded max loss type, as the engine reads it (rules.js perpsRules: funded.maxLossType 'trailing_lock')
+  const trail = fu.maxLossType === require('./rules').TRAIL;
+  const mlP = trail ? '<p><b>Max loss trails until it locks.</b> On a funded account the max loss line is your highest closed balance minus the max loss. It moves up when your balance makes a new high, never moves down, and stops at your starting balance: once your highest balance is the max loss amount above your starting balance, the line stays at your starting balance for good. Open profit that you give back does not move it. Payouts never move it either, so after the line has locked, profit you withdraw is room you no longer have, and a payout can never take your balance down to the line.</p>' : '';
+  out.push('<h2>Funded Account</h2><p>' + (has2 ? `The funded account has the same daily loss limit and max loss amount as the 1-Step evaluation of its plan, whichever route you passed${trail ? ', and its max loss trails' : ''}. Payouts follow these rules.` : `The funded account has the same daily loss limit and max loss amount as the evaluation${trail ? ', and its max loss trails' : ''}. Payouts follow these rules.`) + '</p>' + mlP
     + table(['Payout Rule', 'Value'], [
       ['Profit Split', `${sp}% (${s9}% with the ${s9name} add-on)`],
       ['First Payout', `${fu.firstDays || 3} profitable days of at least ${fu.profDayPct == null ? 0.5 : fu.profDayPct}% of the starting balance each`],
-      ['Between Payouts', fu.newDay === false ? 'No new profitable day needed' : 'One new profitable day'],
+      ['Between Payouts', [PY.daysBetween > 0 ? `At least ${PY.daysBetween} days after the last payout request on the account` : '', fu.newDay === false ? '' : 'one new profitable day'].filter(Boolean).join(', and ').replace(/^one/, 'One') || 'Any time'],
+      ['Monthly Payout Limit', PY.monthCap > 0 ? `${usd(PY.monthCap)} per trader per calendar month (UTC), across all your accounts` : 'No limit'],
       [`Payout Cap, Payouts 1 to ${fu.capFirstN || 3}`, `${pct(fu.capPctFirst)} of the starting balance`],
       ['Payout Cap After That', `${pct(fu.capPctLater)} of the starting balance`],
       ['Best Day Limit', bd > 0 && bd < 1 ? `At most ${Math.round(bd * 100)}% of the profit in the payout window` : 'No best day limit'],

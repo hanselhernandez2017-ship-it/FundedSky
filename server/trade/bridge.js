@@ -72,6 +72,10 @@ async function mirror(t, ta, ctx) {
   const evs = (ctx && ctx.events) || [];
   const set = {}; const audits = [];
   const bal = r2(ta.balance); if (r2(fs.balance) !== bal) set.balance = bal;
+  // the max loss line (a trailing funded line moves up with the highest closed balance: rules.trailLines) and that high, so every
+  // accounts reader (payout send checks, Back Office lists, emails) sees the line the engine judges
+  { const L = ta.rules && ta.rules.lines; const ln = L && L.max != null ? r2(+L.max) : null; if (ln != null && Number.isFinite(ln) && r2(fs.floor) !== ln) set.floor = ln;
+    const hi = R.isTrail(ta.rules) && ta.rules.trail ? r2(+ta.rules.trail.high) : null; if (hi != null && Number.isFinite(hi) && r2(fs.peak_eod) !== hi) set.peak_eod = hi; }
   const cur = await t.one('SELECT * FROM trade_days WHERE acct_id=$1 ORDER BY day DESC LIMIT 1', [ta.id]);
   if (cur) {
     const tp = r2(+cur.realized - +cur.fees + +cur.funding); if (r2(fs.today_pnl) !== tp) set.today_pnl = tp;
@@ -155,11 +159,15 @@ async function preload(rows, opt = {}) {
   const Y = await q.all('SELECT account_id, status, requested_at, gross, balance_after, quote FROM payouts WHERE account_id = ANY($1) ORDER BY id', [ids]);
   const settings = ((await q.one("SELECT v FROM kv WHERE k=$1", [PQ.KV_KEY])) || {}).v || {};
   const fee = await feeCents(q, L);
+  // the trader's share already taken this UTC month (all their accounts; requested, approved, paid or failed), for the monthly limit
+  const mStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+  const MP = await q.all('SELECT a.id, (SELECT COALESCE(sum(p.amount),0)::float FROM payouts p WHERE p.user_id=a.user_id AND p.status = ANY($2) AND p.requested_at >= $3) AS n FROM accounts a WHERE a.id = ANY($1)', [ids, PQ.COUNTED, mStart]);
   const at = Date.now();
   for (const a of L) {
     const ta = T.find((x) => x.fs_account === String(a.id)); if (!ta) { CACHE.delete(String(a.id)); continue; }
     CACHE.set(String(a.id), { at, ta, pos: P.filter((x) => x.acct_id === ta.id), days: D.filter((x) => x.acct_id === ta.id).map((x) => ({ day: R.dayOf(x.day), start_equity: x.start_equity, end_equity: x.end_equity })),
-      pays: Y.filter((x) => x.account_id === String(a.id)).map((x) => ({ status: x.status, requested_at: x.requested_at, gross: x.gross, balance_after: x.balance_after, quote: x.quote })), settings, feeCents: fee[String(a.id)] || 0 });
+      pays: Y.filter((x) => x.account_id === String(a.id)).map((x) => ({ status: x.status, requested_at: x.requested_at, gross: x.gross, balance_after: x.balance_after, quote: x.quote })), settings, feeCents: fee[String(a.id)] || 0,
+      monthPaid: Math.max(0, Number((MP.find((x) => x.id === String(a.id)) || {}).n) || 0) });
   }
   if (CACHE.size > 5000) for (const [k, v] of CACHE) if (at - v.at > TTL) CACHE.delete(k);
   return rows;
@@ -191,7 +199,9 @@ function inputsFor(r, a, e, opts = {}) {
     capPctFirst: capPct(r.capFirst), capPctLater: capPct(r.capLater), capFirstN: r.capFirstN, newDay: typeof r.newDay === 'boolean' ? r.newDay : undefined };
   return {
     // a trade account that is not active (paused, breached, closed) is not active for payouts either, whatever accounts.phase says
-    account: { kind: r.kind, phase: ta.status && ta.status !== 'active' ? String(ta.status) : String(a.phase), today: R.utcDay(), startBalance: +ta.start_balance, equity: Math.round((+ta.balance + upnl) * 1e6) / 1e6, splitPct: Math.round(Number(r.split)), openPositions: e.pos.length, feeBack: !!r.feeBack },
+    account: { kind: r.kind, phase: ta.status && ta.status !== 'active' ? String(ta.status) : String(a.phase), today: R.utcDay(), startBalance: +ta.start_balance, equity: Math.round((+ta.balance + upnl) * 1e6) / 1e6, splitPct: Math.round(Number(r.split)), openPositions: e.pos.length, feeBack: !!r.feeBack,
+      // the max loss line the engine judges (a trailing line moves up: rules.trailLines) and the monthly limit already used
+      maxLine: (() => { const m = ta.rules && ta.rules.mode === 'perps' ? R.perpsLines(ta.rules, null).max : null; return m != null && Number.isFinite(+m) ? Math.round(+m * 1e6) / 1e6 : null; })(), monthPaid: Math.round((Number(e.monthPaid) || 0) * 1e6) / 1e6 },
     days: e.days, payouts: e.pays, settings: PQ.withRules(e.settings, rules), feeRefundCents: e.feeCents, stop: opts.stop ? String(opts.stop) : ''
   };
 }
@@ -206,11 +216,14 @@ function quoteFor(r, a, opts = {}) {
   if (q.requiredDays > 0) checks.push({ k: 'win', label: `${q.requiredDays} profitable days of $${Math.round(Number(q.units.threshold) / 1e4) / 100}+ before the first payout`, ok: !why('profitable_days'), have: Math.min(q.profitableDays, q.requiredDays), need: q.requiredDays });
   if (q.newDayRequired) checks.push({ k: 'newday', label: 'One new profitable day since the last payout', ok: !why('new_day_required'), have: Math.min(1, q.daysSinceLastPayout || 0), need: 1 });
   if (q.bestDayLimit < 1) checks.push({ k: 'cons', label: `Best day at or under ${Math.round(q.bestDayLimit * 1000) / 10}% of the window's profit`, ok: !why('best_day'), have: q.bestDayShare == null ? 0 : Math.round(q.bestDayShare * 100), need: Math.round(q.bestDayLimit * 100) });
+  if (q.daysBetween > 0 && q.lastPayoutDay) checks.push({ k: 'gap', label: `${q.daysBetween} days since the last payout on this account (next from ${q.nextPayoutDay})`, ok: !why('payout_gap'), have: Math.max(0, q.gapDays || 0), need: q.daysBetween });
+  if (q.monthCap > 0) checks.push({ k: 'month', label: `Monthly payout limit of $${Number(q.monthCap).toLocaleString('en-US')} per trader (UTC month, all accounts)`, ok: !why('monthly_cap'), have: Math.floor(q.monthPaid), need: q.monthCap });
+  if (q.maxLine != null && why('max_loss_line')) checks.push({ k: 'line', label: 'Balance stays above the max loss line after the payout', ok: false, have: q.maxLine, need: q.maxLine });
   checks.push({ k: 'flat', label: 'No open positions', ok: !why('open_positions'), have: e.pos.length, need: 0 });
   checks.push({ k: 'min', label: `At least $${q.payoutMin} available`, ok: !why('below_minimum'), have: Math.floor(q.traderUsdc), need: q.payoutMin });
   if (why('pending_payout')) checks.push({ k: 'open', label: 'No other payout in review on this account', ok: false, have: r2(opts.held || 0), need: 0 });
   return { ok: q.eligible, reasons: q.reasonsBlocked.map((x) => x.message), checks, max: Math.floor(q.traderUsdc), split: q.split, cap: q.cap, lifetime: Infinity, lifetimeLeft: Infinity,
-    number: q.seq, cycleProfit: q.windowProfit, best: q.bestDayProfit, withdrawable: q.requestable, payoutMin: q.payoutMin, profitPct: null, profitMax: null, limitBy: null,
+    number: q.seq, cycleProfit: q.windowProfit, best: q.bestDayProfit, withdrawable: q.requestable, payoutMin: q.payoutMin, profitPct: null, profitMax: null, limitBy: q.limitBy === 'month' || q.limitBy === 'line' ? q.limitBy : null,
     feeRefund: q.feeRefundUsdc, perps: true, quote: q };
 }
 
