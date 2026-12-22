@@ -12,7 +12,7 @@ async function loginVars(platform, fsId, c) {
   const ta = fsId ? await (c || db).one('SELECT id FROM trade_accounts WHERE fs_account=$1', [String(fsId)]).catch(() => null) : null;
   if (ta || platform === B.PLATFORM) {
     const acct = ta ? 'T' + ta.id : ''; const pick = acct ? ` and pick account ${acct}` : '';
-    return { trade_url: B.tradeUrl(), trade_cta: B.TRADE_CTA, trade_acct: acct, login_how: `Open FundedSky Trade${pick}. You are already signed in with your FundedSky account.`, login_pre: 'Trade it on FundedSky Trade with your FundedSky sign-in.',
+    return { trade_url: ta ? B.tradeUrl().replace(/\/$/, '') + '/?acct=' + acct : B.tradeUrl(), trade_cta: B.TRADE_CTA, trade_acct: acct, login_how: `Open FundedSky Trade${pick}. You are already signed in with your FundedSky account.`, login_pre: 'Trade it on FundedSky Trade with your FundedSky sign-in.',
       login: '', pw: '', server: '', login_note: `Open FundedSky Trade${pick} to place your first trade.`, platform_live: true };
   }
   const live = await platLive(platform);

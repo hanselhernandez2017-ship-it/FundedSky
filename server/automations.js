@@ -39,6 +39,8 @@ async function runOnce() {
   // one time: Support's saved replies go to the FundedSky Trade defaults unless staff edited them (server/perpsw.js macrosOnce)
   try { const m = await require('./perpsw').macrosOnce(); if (m) out.supportMacros = m; } catch (e) { console.error('support macros', e.message); }
   try { const n = await require('./mail').releaseHeld(); if (n) out.mailReleased = n; } catch (e) { console.error('releaseHeld', e.message); }
+  // a Rise send claimed more than 10 minutes ago that never finished: Finance is told once per claim (flows.riseStale), nothing changes
+  try { const n = await require('./flows').riseStale(); if (n.length) out.riseStale = n.length; } catch (e) { console.error('rise stale', e.message); }
   // two-step: a passed Phase 1 whose Phase 2 the outbox did not open gets it now (bridge.openMissingPhase2, idempotent)
   try { const r = await require('./trade/bridge').openMissingPhase2({ why: 'automations' }); if (r.opened.length) out.phase2Opened = r.opened.length; } catch (e) { console.error('open missing Phase 2', e.message); }
   // once a day (Eastern Time): files on tickets solved more than 6 months ago are deleted (the messages stay)

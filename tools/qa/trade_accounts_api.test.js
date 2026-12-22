@@ -203,8 +203,29 @@ test('boot: acct opens that account with the list; a bad or other trader\'s id f
   if (skip()) return t.skip('no local server or database');
   const a = await get('/api/trade/boot?acct=T' + T.eval, U.a.tok); assert.equal(a.status, 200);
   assert.equal(a.json.account.acct.id, T.eval); assert.equal(a.json.account.acct.canTrade, true); assert.equal(a.json.acctNotFound, undefined); assert.equal(a.json.accounts.length, 3); assert.equal(a.json.practice, U.a.practice);
-  const d = await get('/api/trade/boot', U.a.tok); assert.equal(d.json.account.acct.id, U.a.practice); assert.equal(d.json.acctNotFound, undefined);
+  // no acct and no remembered choice: the newest active evaluation or funded account (the breached funded one is not picked)
+  const d = await get('/api/trade/boot', U.a.tok); assert.equal(d.json.account.acct.id, T.eval); assert.equal(d.json.acctNotFound, undefined);
   for (const v of ['T' + U.b.practice, 'nope', '0']) { const r = await get('/api/trade/boot?acct=' + v, U.a.tok); assert.equal(r.status, 200); assert.equal(r.json.account.acct.id, U.a.practice, v); assert.equal(r.json.acctNotFound, true, v); assert.ok(!r.json.accounts.some((x) => x.id === U.b.practice)); }
+});
+
+test('boot default: newest active real account, never a paused, closed or competition one; Practice when there is none', async (t) => {
+  if (skip()) return t.skip('no local server or database');
+  // user c: only Practice (made on first use)
+  const c0 = await get('/api/trade/boot', U.c.tok); assert.equal(c0.status, 200); assert.equal(c0.json.account.acct.kind, 'practice'); assert.equal(c0.json.acctNotFound, undefined);
+  const rules = { mode: 'perps', target: 5000, dll: 1500, maxLoss: 3000 };
+  const ins = (kind, status, ago) => db.one(`INSERT INTO trade_accounts(user_id,kind,status,start_balance,balance,rules,created_at) VALUES($1,$2,$3,50000,50000,$4,now()-interval '${ago} minutes') RETURNING id`, [U.c.id, kind, status, rules]).then((r) => r.id);
+  const evOld = await ins('eval', 'active', 60); const fund = await ins('funded', 'active', 30);
+  await ins('eval', 'paused', 5); await ins('eval', 'breached', 4); await ins('comp', 'active', 3);
+  const c1 = await get('/api/trade/boot', U.c.tok); assert.equal(c1.json.account.acct.id, fund, 'the newest active evaluation or funded account');
+  // an explicit acct still wins, and a remembered Practice choice (sent as acct) opens Practice
+  assert.equal((await get('/api/trade/boot?acct=T' + evOld, U.c.tok)).json.account.acct.id, evOld);
+  assert.equal((await get('/api/trade/boot?acct=' + c0.json.account.acct.id, U.c.tok)).json.account.acct.kind, 'practice');
+  // the account-ready email links to that account (fills.loginVars: trade_url carries ?acct=T<id>)
+  const fsId = 'QA-TAPI-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+  await db.q("INSERT INTO accounts(id,user_id,plan,size,kind,phase,start_bal,balance,peak_eod,floor) VALUES($1,$2,'classic',50000,'evaluation','active',50000,50000,50000,47000)", [fsId, U.c.id]);
+  await db.q('UPDATE trade_accounts SET fs_account=$2 WHERE id=$1', [evOld, fsId]);
+  const lv = await require('../../server/fills').loginVars('FundedSky Trade', fsId);
+  assert.equal(lv.trade_acct, 'T' + evOld); assert.match(lv.trade_url, new RegExp('/\\?acct=T' + evOld + '$'));
 });
 
 test('stream: one account per stream; another account\'s changes never reach it', async (t) => {

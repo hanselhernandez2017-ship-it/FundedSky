@@ -407,7 +407,7 @@ test('monthly limit: the trader share is cut to what is left of $20,000; blocked
   assert.deepEqual([codes(part), part.traderUsdc, part.requestable, part.monthLeft, part.limitBy, part.feeRefundUsdc], [[], 3000, 3750, 3000, 'month', 499]);
   const full = base(19960);
   assert.deepEqual(codes(full), ['monthly_cap']);
-  assert.match(full.reasonsBlocked[0].message, /payout limit of \$20,000\.00 per trader this month \(UTC, all your accounts\).*from 2027-01-01/);
+  assert.match(full.reasonsBlocked[0].message, /limit of \$20,000\.00 requested per calendar month \(UTC, all your accounts\).*from 2027-01-01/);
   assert.equal(full.nextMonth, '2027-01-01');
   const over = base(25000); assert.deepEqual([codes(over), over.traderUsdc, over.monthLeft], [['monthly_cap'], 0, 0]);
   assert.deepEqual(codes(computeQuote({ account: { kind: 'funded', phase: 'active', startBalance: 100000, equity: h.equity, openPositions: 0, splitPct: 80, today: TODAY, monthPaid: 25000 }, days: h.rows, payouts: [], settings: { monthCap: 0 } })), [], '0 = no limit');

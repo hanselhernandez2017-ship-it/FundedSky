@@ -1049,9 +1049,10 @@ async function disputeClosed(id, outcome, actorId, info = {}) {
       if (v.afterRefund || o.status === 'refunded') { /* already settled by the refund */ }
       else if (outcome !== 'won') {
         // Close what the order bought and the funded accounts that came from it (their open payouts are denied after the commit)
-        out.all = (await core.accountsForOrder(o, c)).map((x) => x.id);
-        // FundedSky Trade (perps) accounts close through the engine after the commit (never by a write here)
-        out.perpsClose = [...(await PW.tradeMap(out.all, c)).keys()];
+        const fam = await core.accountsForOrder(o, c); out.all = fam.map((x) => x.id);
+        // FundedSky Trade (perps) accounts close through the engine after the commit (never by a write here). Only the ones still
+        // open: an evaluation already closed (it passed and its funded account opened) gets no second closure email.
+        out.perpsClose = [...(await PW.tradeMap(fam.filter((x) => ['active', 'passed', 'review'].includes(x.phase)).map((x) => x.id), c)).keys()];
         out.closed = out.all.length ? (await c.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Chargeback' WHERE id = ANY($1) AND NOT (id = ANY($2)) AND phase IN ('active','passed','review') RETURNING id", [out.all, out.perpsClose])).map((x) => x.id) : [];
         // Take back exactly the credits the order earned (meta.earned, or the old 1 per $1 for orders from before), as refund() does
         const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total)));
@@ -1074,7 +1075,7 @@ async function disputeClosed(id, outcome, actorId, info = {}) {
   if (res.settle) {
     let pays = [];
     await step('payout lookup', async () => { pays = res.all.length ? await db.all('SELECT code FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [res.all, core.OPEN_PAY]) : []; });
-    for (const p of pays) await step('deny payout ' + p.code, async () => { try { await core.reviewPayout(actorId, p.code, 'deny', `Not paid: the payment for order ${o.code} was charged back`); denied.push(p.code); } catch (e) { notDenied.push(p.code); throw e; } });
+    for (const p of pays) await step('deny payout ' + p.code, async () => { try { await core.reviewPayout(actorId, p.code, 'deny', `Not paid: the payment for order ${o.code} was charged back`, null, { closing: true }); denied.push(p.code); } catch (e) { notDenied.push(p.code); throw e; } });
     // FundedSky Trade accounts closed in the engine are told by the outbox ('closed': bell and acctclosed email); this bell is for the others
     const fc = res.closed.filter((x) => !res.perpsClose.includes(x));
     if (fc.length) await step('notify', () => core.notify(null, o.user_id, fc.length > 1 ? 'Accounts closed after a chargeback' : 'Account closed after a chargeback', `The payment for order ${o.code} was charged back, so ${fc.join(', ')} ${fc.length > 1 ? 'are' : 'is'} closed. Contact support if you think this is a mistake.`, 'accounts'));
@@ -1098,7 +1099,7 @@ async function disputeClosed(id, outcome, actorId, info = {}) {
 async function refundPreview(code) {
   const o = await db.one('SELECT * FROM orders WHERE code=$1', [clean(code, 30)]);
   if (!o) bad('Order not found', 404);
-  const out = { code: o.code, total: Number(o.total), kind: o.kind, blocked: '', accounts: [], payouts: [], warn: [], needConfirm: false };
+  const out = { code: o.code, total: Number(o.total), kind: o.kind, blocked: '', accounts: [], payouts: [], paidOut: [], warn: [], needConfirm: false };
   const cbk = o.meta && o.meta.chargeback; const dsp = (o.meta && o.meta.dispute) || '';
   // a refund claim that never finished (the server stopped while it was sent) is shown and refunded like a paid order again
   const paid = o.status === 'paid' || staleRefunding(o);
@@ -1116,13 +1117,17 @@ async function refundPreview(code) {
     if (out.reset && out.reset.trades > 0) { out.needConfirm = true; out.warn.push(`The reset was already used: ${a.id} has ${out.reset.trades} ${out.reset.trades === 1 ? 'trade' : 'trades'} since it. The account stays open and keeps its fresh balance.`); }
   } else {
     // Accounts this order opened (meta or accounts.order_id), and the funded accounts that grew out of them (core.accountsForOrder)
-    const rows = (await core.accountsForOrder(o)).filter((a) => ['active', 'passed', 'review'].includes(a.phase));
+    const fam = await core.accountsForOrder(o); const rows = fam.filter((a) => ['active', 'passed', 'review'].includes(a.phase));
     for (const a of rows) out.accounts.push({ id: a.id, funded: a.kind === 'funded', phase: a.phase, trades: await n(a.id) });
+    // Money already sent on any account of this order (Phase 1, Phase 2, funded; closed ones too): a refund does not get it back
+    out.paidOut = fam.length ? (await db.all("SELECT code, account_id, (amount + COALESCE(fee_refund, 0))::float amount FROM payouts WHERE account_id = ANY($1) AND status='paid' ORDER BY paid_at, id", [fam.map((x) => x.id)])).map((x) => ({ code: x.code, account: x.account_id, amount: x.amount })) : [];
     out.payouts = out.accounts.length ? (await db.all('SELECT code, account_id, amount::float amount FROM payouts WHERE account_id = ANY($1) AND status = ANY($2)', [out.accounts.map((x) => x.id), core.OPEN_PAY])).map((x) => ({ code: x.code, account: x.account_id, amount: x.amount })) : [];
     const traded = out.accounts.filter((x) => x.trades > 0);
     if (traded.length) { out.needConfirm = true; out.warn.push(`${traded.length === 1 ? 'An account from this order has' : traded.length + ' accounts from this order have'} already traded.`); }
     if (out.accounts.some((x) => x.funded)) { out.needConfirm = true; out.warn.push('A funded account will be closed.'); }
     if (out.payouts.length) { out.needConfirm = true; out.warn.push(`${out.payouts.length === 1 ? 'An open payout request' : out.payouts.length + ' open payout requests'} will be denied.`); }
+    if (out.paidOut.length) { const tot = out.paidOut.reduce((t, x) => t + x.amount, 0); const usd = (v) => '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); out.needConfirm = true;
+      out.warn.push(`${usd(tot)} was already paid out on this order's accounts (${out.paidOut.map((x) => `${x.code} ${usd(x.amount)} on ${x.account}`).join(', ')}). The refund does not get that money back.`); }
   }
   // Free packs from this order whose cards were already used: the refund undoes what it can (packs.js reverseUsed), staff confirm first
   { const g = o.meta && o.meta.packsGranted; const ids = (g && g.packs) || [];
@@ -1203,7 +1208,7 @@ async function refund(actorId, code, note, opt = {}) {
   // Open payouts on the accounts being closed are denied first (the trader is told), then the accounts close.
   // A reset order closes nothing: its account was bought with another order.
   const denied = [];
-  for (const p of pv.payouts) { try { await core.reviewPayout(actorId, p.code, 'deny', `Not paid: order ${o.code} was refunded and ${p.account} is closed`); denied.push(p.code); } catch (e) { console.error('refund payout', p.code, e.message); } }
+  for (const p of pv.payouts) { try { await core.reviewPayout(actorId, p.code, 'deny', `Not paid: order ${o.code} was refunded and ${p.account} is closed`, null, { closing: true }); denied.push(p.code); } catch (e) { console.error('refund payout', p.code, e.message); } }
   // FundedSky Trade (perps) accounts close through the engine (once per order: the key). The money already went back, so a close
   // the engine refuses (no live price on a market it holds) is alerted to staff instead of failing the refund.
   const ptm = await PW.tradeMap(pv.accounts.map((x) => x.id));

@@ -359,6 +359,8 @@ async function seedDrafts() {
   await maybeSwap().catch((e) => console.error('Blog swap failed:', e.message));
   // posts with futures rules or old payout wording, once the swap has run (server/contentaudit.js)
   try { const r = await require('./contentaudit').blog(); if (r) console.log(`Blog copy audit: ${r.unpublished.length} unpublished, ${r.updated.length} updated, ${r.kept.length} kept`); } catch (e) { console.error('Blog copy audit failed:', e.message); }
+  // then every futures-era post still published goes to draft, whether or not the swap ran (server/contentaudit.js futuresDown)
+  try { const r = await require('./contentaudit').futuresDown(); if (r) console.log(`Blog futures takedown: ${r.unpublished.length} unpublished${r.edited.length ? ' (edited by staff: ' + r.edited.join(', ') + ')' : ''}`); } catch (e) { console.error('Blog futures takedown failed:', e.message); }
   return done;
 }
 // One-time fix (kv 'mig.blog.winday25k'): the payouts article said a 25K winning day needs $150; the rule (plans2026.js WIN_DAY) is $100.
@@ -461,4 +463,4 @@ function noscript(d) {
 }
 const DISCLAIMER = 'FundedSky accounts trade in a simulated environment with simulated funds. Trading perpetual futures carries a high risk of loss, and past or simulated results do not guarantee future results. This article is for education only and is not investment advice.';
 
-module.exports = { fromFile, mdFiles, seed, seedDrafts, swapToPerps, maybeSwap, fixWinDay25k, coverPost, confirms, LAUNCH, SEED_DIR, DEF_CATS, PER, AUTHOR, DISCLAIMER, slugify, unsplash, sized, render, readMin, cats, saveCats, listAll, save, setStatus, remove, activity, published, indexData, postData, homeData, sitemap, noscript, card, clear };
+module.exports = { eraSlugs: (era) => eraOf(era), fromFile, mdFiles, seed, seedDrafts, swapToPerps, maybeSwap, fixWinDay25k, coverPost, confirms, LAUNCH, SEED_DIR, DEF_CATS, PER, AUTHOR, DISCLAIMER, slugify, unsplash, sized, render, readMin, cats, saveCats, listAll, save, setStatus, remove, activity, published, indexData, postData, homeData, sitemap, noscript, card, clear };

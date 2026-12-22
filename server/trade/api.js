@@ -165,9 +165,11 @@ function mount(app, { h, limit }) {
     if (!req.user) return { me: null, links, feed: FEED().name, markets: mk };
     const me = { first: req.user.first || '', tid: req.user.tid, canTrade: req.user.status === 'active' };
     if (!me.canTrade) return { me, links, feed: FEED().name, markets: mk };
-    // boot?acct= opens that account; a bad id falls back to Practice and says so
+    // boot?acct= opens that account; a bad id falls back to Practice and says so.
+    // No acct (a link without ?acct= and no remembered choice): the newest active evaluation or funded account, else Practice.
     const want = acctParam(req); let a = null;
     if (want) a = await db().one('SELECT * FROM trade_accounts WHERE id=$1 AND user_id=$2', [want, req.user.id]);
+    else if (want === null) a = await db().one("SELECT * FROM trade_accounts WHERE user_id=$1 AND kind IN ('eval','funded') AND status='active' ORDER BY created_at DESC, id DESC LIMIT 1", [req.user.id]);
     const nf = want === false || (!!want && !a); if (!a) a = await ENG().ensurePractice(req.user.id);
     const L = await listAccounts(req.user.id);
     return Object.assign({ me, links, feed: FEED().name, account: await stateOf(a.id), accounts: L.accounts, practice: L.practice }, nf ? { acctNotFound: true } : {});

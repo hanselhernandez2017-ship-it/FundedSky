@@ -29,7 +29,7 @@ You can request a payout from a funded account when it meets all of the payout r
 - **Best day limit:** your best day can be no more than 40% of the profit in the payout window. The window starts when the account is funded, and each paid payout starts a new window
 - **Minimum and caps:** each payout must be at least $50 of your share, and no more than the cap for that payout: 5% of your starting balance for payouts 1 to 3, and 8% after that
 - **Time between payouts:** at least 7 days after your last payout request on the account
-- **Monthly limit:** we pay one trader at most $20,000 (your share) per calendar month (UTC), across all funded accounts
+- **Monthly limit:** one trader can have at most $20,000 (your share) requested per calendar month (UTC), across all funded accounts, counted on the day each payout is requested
 - **Open positions:** all positions must be closed when you request a payout
 - **Maximum loss room:** a payout cannot take your balance down to the maximum loss line
 - **Split:** you receive 80% of the payout amount, or 90% if you bought the 90% Split add-on with the evaluation

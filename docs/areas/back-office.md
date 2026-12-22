@@ -50,6 +50,10 @@ Inside boards a role opens, parts that are not its work show a note, never an em
 links, trade search, rules), Support and Finance on Compliance (no Monitoring), Finance on Users (no KYC Reviews, Privacy Requests
 or identity details), non-admins on Team (no Invitations or Login and Security).
 
+**Boot size** (`GET /api/admin/boot`): the lists hold the newest 1,500 users, 2,500 accounts, 2,000 orders and 3,000 payouts (plus
+everything waiting on a person; Load More raises them; `BO_CAP_*` override). Board pages send `b=<board>`: the built-in content
+(`contentDefault`) then comes with the page, and `catalog.versions` goes only to Catalog. At most `BO_BOOT_MAX` (2) boots are built at once.
+
 **Boot data per role** (`bootFor`; admins unchanged apart from `boards`):
 - `store`: the keys a role may save (`STORE_ROLES`) plus `STORE_READ`; any new key starts readable only by its writers. Support and
   Finance get the open risk alerts in short form (no evidence); others get only the approval limits from `finance.settings` and `risk.settings`.

@@ -106,7 +106,7 @@ Funded accounts and payouts are covered by the [Funded Trader Agreement](/funded
 - Payouts are paid only from funded accounts that meet the payout rules, and only to you
 - You must pass an identity check before your first payout, and provide tax forms when asked
 - All positions must be closed when you request a payout. From the request until the payout is paid, denied or cancelled, that account cannot open new orders or change leverage, and waiting orders are cancelled
-- Payouts on an account are at least 7 days apart, and we pay one trader at most $20,000 per calendar month (UTC) across all accounts
+- Payouts on an account are at least 7 days apart, and one trader can have at most $20,000 requested per calendar month (UTC) across all accounts
 - Payouts are reviewed before they are sent, usually within 1 to 2 business days
 - We may deny or reverse a payout that breaks these Terms or the rules
 

@@ -51,7 +51,7 @@ test('static: every discount in priceCart and priceReset goes through wholeTake;
   const pc = C.slice(C.indexOf('async function priceCart('), C.indexOf('const ordCode ='));
   assert.equal((pc.match(/wholeTake\(/g) || []).length >= 6, true, 'promo, ladder, old bundle, % code, free account, saved card');
   assert.doesNotMatch(pc, /\* Number\(c\.pct\) \/ 100\); discount/, 'no raw % reward amount');
-  assert.match(pc, /const max = wDown\(list \* CAP \/ 100\)/, 'the total cap rounds the discount down (the price up)');
+  assert.match(pc, /const capMax = \(\) => wDown\(.* \* CAP \/ 100\)/, 'the total cap rounds the discount down (the price up), one basis for the bundle and cards');
   const pr = P.slice(P.indexOf('async function priceReset('), P.indexOf('async function quoteReset('));
   assert.equal((pr.match(/core\.wholeTake\(/g) || []).length, 2);
   assert.doesNotMatch(P, /total: money2\(o\.total\)/, 'the receipt email total'); assert.match(P, /const m\$ = usdFor\(/);

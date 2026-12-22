@@ -54,6 +54,8 @@ function actNotes(cat, items, kind) {
 // Fees to keep on a new account of this size, as the catalog has them now
 function feesNow(cat, plan, size) { const s = sizeDef(cat, plan, size); if (!s) return null; const price = priceOf(s); return { price, activation: Number(s.activation || 0), reset: s.reset ? Number(s.reset) : Math.round(price * (cat.resetPct || 50) / 100) }; }
 const M = (...a) => require('./mail').t(...a);
+// Trader-facing times use UTC, as the perps trading day (00:00 UTC) does; etTime stays for staff notes
+const utcTime = (d) => new Date(d || Date.now()).toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' UTC';
 const etTime = (d) => new Date(d || Date.now()).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
 const pName = async (id) => ((planDef(await catalog(), id) || {}).name || id);
 
@@ -211,7 +213,10 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     let got = 0; C.filter((c) => c.type === 'base' && take[c.li]).forEach((c) => { const fl = Math.max(0, c.floor - (free[c.li] || 0) * c.floor / norm[c.li].qty); const t = wholeTake(c.rem, take[c.li], fl); c.rem = round2(c.rem - t); c.bundled = true; got += t; });
     // a short label that fits one line in the order summary; n is every account in a bundle (each plan's group of 2 or more)
     got = round2(got); if (got > 0) sav.push({ label: `Bundle · ${n} Accounts`, amount: got, type: 'bundle' }); };
-  const capIt = (C, sav) => { const list = comps.filter((c) => c.type === 'base').reduce((t, c) => t + c.amt, 0); const max = wDown(list * CAP / 100); const tot = round2(sav.reduce((t, x) => t + x.amount, 0));
+  // The one basis of the total cap (maxDiscountPct) for the bundle (capIt) and for reward codes and cards (cardRoom): the accounts'
+  // list price, add-ons left out
+  const capMax = () => wDown(comps.filter((c) => c.type === 'base').reduce((t, c) => t + c.amt, 0) * CAP / 100);
+  const capIt = (C, sav) => { const max = capMax(); const tot = round2(sav.reduce((t, x) => t + x.amount, 0));
     const over = round2(tot - max); const b = sav.find((x) => x.type === 'bundle'); if (!(over > 0) || !b) return;
     let back = Math.min(over, b.amount); b.amount = round2(b.amount - back); b.capped = true; b.note = `Capped at ${CAP}% off in total`;
     C.filter((c) => c.type === 'base' && c.bundled).sort((x, y) => y.li - x.li).forEach((c) => { if (back <= 0) return; const r = Math.min(back, c.amt - c.rem); c.rem = round2(c.rem + r); back = round2(back - r); });
@@ -267,7 +272,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     return { d: round2(d), capped: capped && !limited, cap, limited }; };
   // How much more a card or reward code may take off: { room (whole dollars), why: 'floor' | 'cap' (the one that binds) }
   function cardRoom(c) { const m = c.meta || {};
-    const capRoom = Math.max(0, wDown(sub * CAP / 100 - discount));
+    const capRoom = Math.max(0, wDown(capMax() - discount));
     // a card on the plan lines: what those lines still cost above their minimum price (add-ons have no minimum)
     let floorRoom = Infinity;
     if (c.kind === 'discount' && m.lines !== 'addon') floorRoom = wDown(R.C.filter((x) => x.type === 'base' && isEvalPlan(cat, x.plan) && (!m.plan || planCovers(cat, m.plan, x.plan))).reduce((t, x) => t + Math.max(0, Number(x.rem || 0) - wUp(x.floor || 0)), 0));
@@ -370,7 +375,7 @@ async function closeTrader(actorId, userId, why, note) {
   for (const p of await db.all('SELECT code, status, provider_ref FROM payouts WHERE user_id=$1 AND status = ANY($2) ORDER BY id', [userId, OPEN_PAY])) {
     if (!DENY_ON_CLOSE.includes(p.status) || p.provider_ref) { left.push(p.code); continue; }
     // denyOnly: checked again under the payout's row lock, so one approved in the meantime is left alone
-    try { await reviewPayout(actorId, p.code, 'deny', note, null, { denyOnly: DENY_ON_CLOSE }); denied.push(p.code); } catch (e) { left.push(p.code); console.error('close trader payout', p.code, e.message); } }
+    try { await reviewPayout(actorId, p.code, 'deny', note, null, { denyOnly: DENY_ON_CLOSE, closing: true }); denied.push(p.code); } catch (e) { left.push(p.code); console.error('close trader payout', p.code, e.message); } }
   if (denied.length) await db.q("UPDATE kv SET v = v - $1::text[], updated_at=now() WHERE k IN ('store.risk.payhold', 'payout.firstok')", [denied]);
   if (left.length) { const u = await db.one('SELECT tid FROM users WHERE id=$1', [userId]); const msg = `${why}. Not denied automatically, check with Finance: ${left.join(', ')} (approved or already with the payout provider).`;
     await db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_array($2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || $2::jsonb", ['note.user.' + userId, JSON.stringify({ by: 'System', at: new Date().toISOString(), body: msg })]);
@@ -704,7 +709,7 @@ async function methodHoldHours(c) { const fs = ((await (c || db).one("SELECT v F
 async function payoutMethodBlock(m, c) {
   const q = c || db;
   if (!m) return 'No payout method on file';
-  if (new Date(m.unlock_at) > new Date()) return `Payout method still in its safety hold until ${new Date(m.unlock_at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })} ET`;
+  if (new Date(m.unlock_at) > new Date()) return `Payout method still in its safety hold until ${new Date(m.unlock_at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })} UTC`;
   const off = ((await q.one("SELECT v FROM kv WHERE k='store.finance.rails'")) || {}).v || {};
   if (off[String(m.rail || '').toLowerCase()] === false) return `${m.rail} payouts are switched off`;
   if (/usdc/i.test(m.rail) && (((await q.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}).cryptoPayouts === false) return 'USDC payouts are switched off';
@@ -717,7 +722,7 @@ async function accountsForOrder(o, c) {
   const q = c || db;
   if (!o) return [];
   const bought = [].concat((o.meta && o.meta.accounts) || [], o.meta && o.meta.account ? [o.meta.account] : []).map(String);
-  return q.all(`SELECT id, kind, phase FROM accounts WHERE user_id=$3 AND (id = ANY($1) OR parent_id = ANY($1) OR order_id=$2
+  return q.all(`SELECT id, kind, phase, stage, plan, size FROM accounts WHERE user_id=$3 AND (id = ANY($1) OR parent_id = ANY($1) OR order_id=$2
     OR parent_id IN (SELECT id FROM accounts WHERE order_id=$2 AND user_id=$3)) ORDER BY created_at`, [bought, o.id, o.user_id]);
 }
 const kvv = async (c, k) => ((await c.one('SELECT v FROM kv WHERE k=$1', [k])) || {}).v;
@@ -737,7 +742,7 @@ const SENT_LEFT = "If the money already left, don't deny this payout (a denial g
 // pass handSent, so they refuse exactly as before. The payout.pay entry keeps { override, overrides, reason }; Finance is alerted,
 // and Compliance too when its hold was bypassed. Treated like an account closed with the trader: no points, no Discord post, no review.
 // Not overridable: a staff pause of the account (sim.paused), a suspended or banned trader outside Mark Sent, and the daily limit.
-const HAND_OK = ['breached', 'closed', 'dispute', 'chargeback', 'payouts_paused', 'compliance_hold', 'balance'];
+const HAND_OK = ['breached', 'closed', 'dispute', 'chargeback', 'payouts_paused', 'compliance_hold', 'balance', 'risk_hold'];
 const HAND_MIN = 10;
 const SENT_HAND = "If the money already left, don't deny this payout (a denial gives the amount back to the trader's balance): record it with Record Hand-Sent Payout and give the reason.";
 // Every stop on this account, in the order the first one is reported: { k, msg (staff text before the tail), plain (anyone else) }
@@ -792,6 +797,9 @@ async function sendCheck(c, p, a, opt) {
   { const m = 'Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.'; if (((await kvv(c, 'store.risk.switches')) || {}).payouts) stops.push({ k: 'payouts_paused', msg: m, plain: m }); }
   // Compliance holds stop sending too (approving already refuses them), so an approved payout cannot go out in a batch or by Mark Sent
   { const m = 'Payouts for this trader are held by Compliance.'; if (((await kvv(c, 'store.compliance.holds')) || []).includes(p.user_id)) stops.push({ k: 'compliance_hold', msg: m, plain: m }); }
+  // A risk alert whose rule holds payouts opened on this trader after the approval (riskscan.blockFor): no batch, Rise or Mark Sent
+  // until Risk decides the alert or releases this payout; a Record Hand-Sent Payout may pass it like the other holds
+  { const blk = await require('./riskscan').blockFor(p.user_id, p.code); if (blk) { const m = `Risk alert ${blk.ids[blk.ids.length - 1]} is open on this trader, so their payouts are held. Decide the alert in Risk, Alerts, or release this payout's hold first.`; stops.push({ k: 'risk_hold', msg: m, plain: m }); } }
   const left = stops.filter((s) => !(hand && HAND_OK.includes(s.k)));
   if (left.length) {
     // staff Mark Sent where every stop may be passed: the back office offers Record Hand-Sent Payout (handSent on the error)
@@ -871,7 +879,7 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     if (net > qd.max) bad(`The most you can request right now is ${money(qd.max)}.`);
     // the monthly limit, checked here for every account under the trader's lock (the perps quote shows it too)
     const mp = await monthPay(c, userId);
-    if (mp.cap > 0 && net > mp.left) bad(mp.left < qd.payoutMin ? `You have reached the payout limit of ${money(mp.cap)} per trader this month (UTC, all your accounts). Your next payout can be requested from ${mp.next}.` : `The most you can request this month is ${money(Math.floor(mp.left))}: the payout limit is ${money(mp.cap)} per trader per month (UTC, all your accounts).`);
+    if (mp.cap > 0 && net > mp.left) bad(mp.left < qd.payoutMin ? `You have reached the limit of ${money(mp.cap)} requested per calendar month (UTC, all your accounts). Your next payout can be requested from ${mp.next}.` : `The most you can request this month is ${money(Math.floor(mp.left))}: at most ${money(mp.cap)} can be requested per calendar month (UTC, all your accounts).`);
     const m = Number.isInteger(methodId) ? await c.one('SELECT * FROM payout_methods WHERE id=$1 AND user_id=$2', [methodId, userId]) : null;
     // a method id that is not one of this trader's is "not found"; "add one first" only when the trader has none at all
     if (!m) bad((await c.one('SELECT 1 FROM payout_methods WHERE user_id=$1 LIMIT 1', [userId])) ? 'Payout method not found.' : 'Add a payout method first.');
@@ -908,7 +916,7 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     // positions); its waiting orders are cancelled here, in the same transaction
     const lock = ta ? await require('./trade/bridge').payLockSync(c, ta, { actor: userId }) : null; const nc = lock ? lock.cancelled : 0;
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, monthPaid: mp.paid, monthCap: mp.cap || undefined, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, tradePaused: ta ? true : undefined, ordersCancelled: nc || undefined, cards: cards.length ? cards : undefined }]);
-    M('payreq', userId, { amount: money(net), account: a.id, time: etTime(), fee_refund: fee || '', url: require('./auth').BASE() + '/app#payouts' });
+    M('payreq', userId, { amount: money(net), account: a.id, time: utcTime(), fee_refund: fee || '', url: require('./auth').BASE() + '/app#payouts' });
     await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. Reviewed in 1 to 2 business days.${ta ? ` Trading on ${a.id} is paused until the payout is sent or not approved, or you cancel the request${nc ? `; ${nc} waiting ${nc === 1 ? 'order was' : 'orders were'} cancelled` : ''}.` : ''}`, 'payouts');
     { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:hourglass: Payout ${code} requested: ${money(net)} from ${a.id} (${m.rail})`, { payout: code, status: 'requested', account: a.id, number: qd.number, gross: Number(gross), split: qd.split, amount: Number(net), currency: 'USD', rail: m.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
     return { code, net, gross, tradePaused: !!ta, ordersCancelled: nc };
@@ -1026,8 +1034,10 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       if (opt.denyOnly && (!opt.denyOnly.includes(p.status) || p.provider_ref)) bad('This payout is approved or already with the payout provider. Finance decides it.');
       await c.q("UPDATE payouts SET status='denied', denied_at=now(), reviewed_by=$2, note=$3 WHERE id=$1", [p.id, actorId, note || '']);
       await releaseHold(c, p, ta, actorId);
-      M('paydeny', p.user_id, { amount: money2(p.amount), returned: money2(p.gross), account: a.id, reason: note || 'Support will contact you with details.', url });
-      await notify(c, p.user_id, `Payout ${p.code} was not approved`, `${note || 'Support will contact you with details.'} ${money2(p.gross)} is back in your balance.`, 'payouts');
+      // opt.closing: a refund, chargeback or ban is closing this account, so the held profit does not go back to a balance the trader can use
+      const back = !opt.closing && a.phase !== 'closed';
+      M('paydeny', p.user_id, { amount: money2(p.amount), returned: back ? money2(p.gross) : '', account: a.id, reason: note || 'Support will contact you with details.', url });
+      await notify(c, p.user_id, `Payout ${p.code} was not approved`, `${note || 'Support will contact you with details.'}${back ? ` ${money2(p.gross)} is back in your balance.` : ''}`, 'payouts');
     } else bad('Unknown action');
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.' + action, p.code, Object.assign({ note, tx: opt.tx || undefined, closedAccount: opt.closedAccount || undefined, userStatus: action === 'pay' ? opt.userStatus || undefined : undefined }, action === 'pay' && opt.override ? opt.override : {})]);
     return { ok: true, override: action === 'pay' && opt.override ? opt.override.overrides : undefined };
