@@ -414,7 +414,9 @@ function payoutStop(a, cb) {
 //           winDays), profDayPct (a profitable day is at least this % of the size, 0.5; mirrored into winDayMin in dollars),
 //           bestDayPct (40, carried in consistency so Risk overrides and card perks reach it), newDay (true), payoutMin (50).
 //           feeBack: the feeBack add-on (the evaluation fee is refunded with the first payout).
-// Max loss is static (from the starting balance). The daily loss limit is a breach, measured from the day's starting equity (the
+// Max loss is static (from the starting balance) on evaluations. A funded block with maxLossType 'trailing_lock' (owner, Dec 22 2026)
+// trails: the line is the highest closed balance minus the max loss, it never moves down, and it stops (locks) at the starting balance
+// (trailLines). The daily loss limit is a breach, measured from the day's starting equity (the
 // higher of balance and equity at 00:00 UTC). Trading days are UTC days. Checks run in FundedSky Trade (perpsCheck); applyTrade
 // and closeDay never breach or pass a perps account.
 const PERPS_LEV = Object.freeze({ btc_eth: 10, top10: 5, crypto: 3, equity: 4, metals_energy: 8, fx: 0 });
@@ -425,6 +427,7 @@ const PERPS_PAY = Object.freeze({ split: 80, split90: 90, capFirst: 5, capLater:
 const PERPS_DEFAULT = Object.freeze({ target: 10, dll: 3, maxLoss: 4 });
 const PERPS_OI = 1;
 const PERPS_SOON = 'Payouts on this account open soon';
+const TRAIL = 'trailing_lock';
 const objOr = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const toNum = (v) => (v == null || v === '' ? NaN : Number(v));
 const isPerpsSet = (o) => !!o && typeof o === 'object' && (o.mode === 'perps' || objOr(o.eval).mode === 'perps' || objOr(o.funded).mode === 'perps');
@@ -462,6 +465,9 @@ function perpsRules(o, a) {
     minDays: 0, consistency: 100, consOff: true, contracts: null, fullContracts: null, half: false, scaling: null, scalp: null, news: null,
     overnight: true, weekend: true, closeAt: null, inactivity: num(P.inactivity) || null, daysBetween: 0, buffer: null, lockAt: null, cushion: 0
   };
+  // Trailing until breakeven (funded only): ddType / maxLossType 'trailing_lock'; lockAt 0 = the line stops at the starting balance
+  // (+ 0), the same meaning lockAt has on the older rule tables
+  if (kind === 'funded' && P.maxLossType === TRAIL) Object.assign(R, { ddType: TRAIL, maxLossType: TRAIL, lockAt: 0 });
   if (kind === 'funded') {
     const addons = Array.isArray(a.addons) ? a.addons : []; const n = (Number(a.payout_count) || 0) + 1; const cap = objOr(P.cap);
     const sp = toNum(P.split); let split = Number.isFinite(sp) && sp > 0 ? sp : PERPS_PAY.split;
@@ -601,9 +607,12 @@ function snapshotForTrade(cat, a) {
   const pct = (v) => (Number(a.size) > 0 ? round2(v / Number(a.size) * 100) : null);
   const payout = kind === 'funded' ? { split: r.split, cap: r.cap, capFirst: r.capFirst, capLater: r.capLater, capFirstPct: pct(r.capFirst), capLaterPct: pct(r.capLater), capFirstN: r.capFirstN,
     firstDays: r.firstDays, profDayPct: r.profDayPct, winDayMin: r.winDayMin, bestDayPct: r.bestDayPct, newDay: r.newDay, payoutMin: r.payoutMin, feeBack: !!r.feeBack } : null;
+  const trail = kind === 'funded' && r.ddType === TRAIL;
   return { v: 1, mode: 'perps', kind, fsAccount: a.id || null, plan: a.plan, size: Number(a.size), start, target, dll: r.dllOff || !(r.dll > 0) ? null : round2(r.dll), maxLoss,
-    ddType: 'static', dllMode: 'breach', dllBase: 'dayStartEquity', day: 'UTC', lev: Object.assign({}, r.lev), top10: r.top10.slice(), oiPct: r.oiPct,
+    ddType: trail ? TRAIL : 'static', dllMode: 'breach', dllBase: 'dayStartEquity', day: 'UTC', lev: Object.assign({}, r.lev), top10: r.top10.slice(), oiPct: r.oiPct,
     lines: { max: round2(start - maxLoss), target: target == null ? null : round2(start + target) }, payout, ovr: r.ovr || null,
+    // trailing max loss: the highest closed balance so far (trailLines moves lines.max from it) and the level the line stops at
+    ...(trail ? { trail: { high: start, lock: start, locked: null } } : {}),
     ...(r.steps === 2 ? { steps: 2, stage: kind === 'eval' ? r.stage : null } : {}), at: new Date().toISOString() };
 }
 // Equity lines for a trade snapshot: { max, daily, target } (daily null without a daily limit or a day's starting equity)
@@ -624,11 +633,41 @@ function perpsCheck(S, st = {}) {
   const status = st.status == null ? 'active' : st.status;
   if (!fin || status !== 'active' || !S || S.mode !== 'perps') return out;
   const usd = (v) => '$' + round2(v).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(round2(v)) ? 0 : 2, maximumFractionDigits: 2 }); const e2 = round2(eq);
-  if (lines.max != null && eq <= lines.max) out.breach = { rule: 'maxLoss', line: lines.max, equity: e2, msg: `Max loss: equity fell to ${usd(eq)}, ${eq < lines.max ? 'below' : 'reaching'} the max loss line of ${usd(lines.max)} (${usd(toNum(S.maxLoss) || 0)} max loss)` };
+  if (lines.max != null && eq <= lines.max) out.breach = { rule: 'maxLoss', line: lines.max, equity: e2, msg: `Max loss: equity fell to ${usd(eq)}, ${eq < lines.max ? 'below' : 'reaching'} the ${isTrail(S) ? 'trailing ' : ''}max loss line of ${usd(lines.max)} (${usd(toNum(S.maxLoss) || 0)} max loss${isTrail(S) ? ', ' + (lines.max >= toNum(S.start) ? 'locked at the starting balance' : 'trailing the highest balance of ' + usd(toNum(objOr(S.trail).high) || toNum(S.start))) : ''})` };
   else if (lines.daily != null && eq <= lines.daily) out.breach = { rule: 'dll', line: lines.daily, equity: e2, msg: `Daily loss limit: equity fell to ${usd(eq)}, ${eq < lines.daily ? 'below' : 'reaching'} today's line of ${usd(lines.daily)} (${usd(toNum(S.dll))} under the day's starting equity of ${usd(dse)})` };
   else if (S.kind === 'eval' && !st.open && lines.target != null && eq >= lines.target) out.pass = true;
   return out;
 }
 
-module.exports = { PERPS_LEV, PERPS_TOP10, PERPS_PAY, isPerps, perpsSet, isTwoStep, isTwoStepSet, stageOf, phase2Snap, levClass, levCap, snapshotForTrade, perpsLines, perpsCheck, dayStartEquity, utcDay, utcMidnight, dayOf,
+// ---- Trailing max loss (funded, ddType 'trailing_lock'). Basis: the highest CLOSED balance (realized P&L, fees and funding; payout holds
+// only lower it, so they never move the line), checked against live equity like every other line. This is the "balance-based trailing,
+// locks at breakeven" used by most prop firms for funded accounts (Topstep-style max loss limit that stops at the starting balance),
+// not an intraday equity peak: open profit that is given back never moves the line. The line = min(lock, high - maxLoss): it rises
+// with each new high, never falls, and once it reaches the starting balance (high >= start + maxLoss) it stays there.
+const isTrail = (S) => !!S && typeof S === 'object' && S.ddType === TRAIL;
+// The line for a trailing snapshot and a highest balance (no snapshot change)
+function trailLine(S, high) { const start = toNum(S.start); const ml = toNum(S.maxLoss) || 0; const lock = Number.isFinite(toNum(objOr(S.trail).lock)) ? toNum(objOr(S.trail).lock) : start;
+  const h = Math.max(start, Number.isFinite(toNum(high)) ? toNum(high) : start); return round2(Math.min(lock, h - ml)); }
+// A new snapshot (a copy) when this closed balance is a new high that moves the line, else null (nothing to save). locked: when the
+// line first reached the lock level (ISO time), kept for the trader's history and the audit log.
+function trailLines(S, balance, now) {
+  if (!isTrail(S)) return null; const T = objOr(S.trail); const b = toNum(balance); const hi0 = Number.isFinite(toNum(T.high)) ? toNum(T.high) : toNum(S.start);
+  if (!Number.isFinite(b) || !(b > hi0)) return null;
+  const L0 = toNum(objOr(S.lines).max); const line = Math.max(Number.isFinite(L0) ? L0 : -Infinity, trailLine(S, b)); const lock = Number.isFinite(toNum(T.lock)) ? toNum(T.lock) : toNum(S.start);
+  const locked = T.locked || (line >= lock ? (now ? new Date(now) : new Date()).toISOString() : null);
+  return Object.assign({}, S, { lines: Object.assign({}, objOr(S.lines), { max: line }), trail: Object.assign({}, T, { high: round2(b), lock, locked }) });
+}
+// A staff rule change (engine.setRules) on a trailing account: the new snapshot keeps the highest balance seen so far and its line is
+// worked out from it with the new max loss (a Risk override moves the line by the change, it never forgets the high-water mark).
+function keepTrail(oldS, newS) {
+  if (!isTrail(newS) || !isTrail(oldS)) return newS; const hi = Math.max(toNum(objOr(newS.trail).high) || 0, toNum(objOr(oldS.trail).high) || 0, toNum(newS.start) || 0);
+  const T = Object.assign({}, objOr(newS.trail), { high: round2(hi), locked: objOr(oldS.trail).locked || null }); const S = Object.assign({}, newS, { trail: T });
+  const line = trailLine(S, hi); if (line >= (toNum(T.lock) || toNum(S.start)) && !T.locked) T.locked = new Date().toISOString();
+  return Object.assign(S, { lines: Object.assign({}, objOr(newS.lines), { max: line }) });
+}
+// Words for the max loss type of rules or a snapshot ('Max Loss (Trailing, locks at starting balance)' / 'Max Loss (Static)')
+const ML_LABEL = { [TRAIL]: 'Max Loss (Trailing, locks at starting balance)', static: 'Max Loss (Static)' };
+const mlLabel = (x) => ML_LABEL[x && x.ddType === TRAIL ? TRAIL : 'static'];
+
+module.exports = { TRAIL, isTrail, trailLine, trailLines, keepTrail, ML_LABEL, mlLabel, PERPS_LEV, PERPS_TOP10, PERPS_PAY, isPerps, perpsSet, isTwoStep, isTwoStepSet, stageOf, phase2Snap, levClass, levCap, snapshotForTrade, perpsLines, perpsCheck, dayStartEquity, utcDay, utcMidnight, dayOf,
   TRADING_PHASES, fundedOf, carriedAddons, splitText, KEEP100, keep100Ok, keep100Snap, FX_KEYS, fxOf, addonFxSnap, keep100Of, keep100Text, OVR_KEYS, floorShift, cbFor, payoutStop, snapshot, catFor, rulesFor, phaseRules, allowedContracts, initialState, trailFloor, applyTrade, closeDay, evalChecks, cycleBest, payoutQuote };

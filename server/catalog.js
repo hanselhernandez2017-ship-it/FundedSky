@@ -131,6 +131,10 @@ const OI_PCT = 1;
 // Funded payouts. capPct*, profDayPct: percent of the starting balance. bestDayPct: a FRACTION of the window's profit (0.4 = 40%).
 const PAYOUT = { split: 80, capPctFirst: 5, capPctLater: 8, capFirstN: 3, firstDays: 3, profDayPct: 0.5, bestDayPct: 0.4, newDay: true, payoutMin: 50 };
 const usd = (size, pct) => Math.round(size * pct) / 100;
+// Funded max loss type (owner, Dec 22 2026; docs/plans/perps-conversion.md, readiness audit): 'trailing_lock' = the line trails the
+// highest closed balance by the max loss and stops (locks) at the starting balance. 'static' (or missing) = the line never moves.
+// Evaluations are always static. Only rule sets saved with it (new purchases) trail: accounts keep their purchase snapshot.
+const FUNDED_ML = 'trailing_lock';
 
 // One plan's rule set at one size: planRules[plan][size] = { version, eval, funded }
 function perpsRules(planId, size) {
@@ -142,7 +146,8 @@ function perpsRules(planId, size) {
     version: 1,
     eval: Object.assign(both(), { target: usd(size, P.targetPct), targetPct: P.targetPct }),
     // USD equivalents (cap, winDayMin, buffer, daysBetween, reviewAfter) for the older screens that read them
-    funded: Object.assign(both(), PAYOUT, { cap: { first: usd(size, PAYOUT.capPctFirst), later: usd(size, PAYOUT.capPctLater), lifetime: 0 },
+    // funded max loss (owner, Dec 22 2026): trails the highest closed balance and locks at the starting balance (rules.js perpsRules)
+    funded: Object.assign(both(), PAYOUT, { maxLossType: FUNDED_ML, cap: { first: usd(size, PAYOUT.capPctFirst), later: usd(size, PAYOUT.capPctLater), lifetime: 0 },
       winDayMin: usd(size, PAYOUT.profDayPct), buffer: 0, daysBetween: 0, reviewAfter: 0 })
   };
 }
@@ -229,4 +234,4 @@ const DEFAULT_CATALOG = Object.assign({ version: 1, plans: perpsPlans().concat(t
 });
 
 const fmtK = (s) => s / 1000 + 'K';
-module.exports = { DEFAULT_CATALOG, SIZES, PLATFORM, PERPS, PERPS_IDS, OLD_NAMES, TWO_STEP, TWO_STEP_IDS, TWO_STEP_PCT, twoStepRules, twoStepPlans, twoStepPlanRules, familyOf, stepsOf, variantOf, familyName, displayName, isDraft, PERPS_ADDONS, TRADER_CAPS, LEV, OI_PCT, PAYOUT, perpsRules, perpsPlans, perpsPlanRules, classicBlocks, isPerpsPlan, isPerpsCatalog, FUTURES_CATALOG, FUTURES_SIZES, fmtK };
+module.exports = { FUNDED_ML, DEFAULT_CATALOG, SIZES, PLATFORM, PERPS, PERPS_IDS, OLD_NAMES, TWO_STEP, TWO_STEP_IDS, TWO_STEP_PCT, twoStepRules, twoStepPlans, twoStepPlanRules, familyOf, stepsOf, variantOf, familyName, displayName, isDraft, PERPS_ADDONS, TRADER_CAPS, LEV, OI_PCT, PAYOUT, perpsRules, perpsPlans, perpsPlanRules, classicBlocks, isPerpsPlan, isPerpsCatalog, FUTURES_CATALOG, FUTURES_SIZES, fmtK };

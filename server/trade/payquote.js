@@ -7,11 +7,21 @@
 // - profit = equity - starting balance; cap = capPctFirst (5%) of the starting balance for payouts 1..capFirstN (3),
 //   capPctLater (8%) after; requestable = min(profit, cap); trader share = requestable x split (cut to the micro-USD).
 // - First payout: firstDays (3) profitable days, each day's end - start equity >= profDayPct (0.5%) of the starting balance.
-// - Payout window: from funding, or from the most recent PAID payout that left no profit carried over (balance right after
-//   it <= starting balance; that day counts from the balance right after the payout). Requested, approved and failed
-//   payouts never close a window (they can still be denied or returned). Window profit = profit now + gross of every
-//   counted payout requested inside the window. Best day = highest day profit in the window; blocked when
-//   best day > bestDayPct (0.40) x window profit (exactly at the limit passes).
+// - Payout window: from funding, or from the most recent PAID payout (every paid payout closes the window, owner Dec 22 2026: leaving
+//   profit behind no longer keeps an old window open; that day counts from the balance right after the payout; an old row without
+//   balance_after closes nothing). When the window's profit is zero or less (losses since the payout), the best-day check has
+//   nothing to judge and the carried-over profit can be requested under the other rules. Requested, approved
+//   and failed payouts never close a window (they can still be denied or returned). Window profit = equity - the window's base (the
+//   starting balance, or the balance right after the closing payout when that is higher) + gross of every counted payout requested
+//   inside the window. Best day = highest day profit in the window; blocked when best day > bestDayPct (0.40) x window profit
+//   (exactly at the limit passes).
+// - daysBetween (7): a payout is requested at least this many UTC days after the previous counted payout on the account was requested
+//   (requested, approved, paid or failed; denied and cancelled do not count).
+// - monthCap ($20,000): the most paid to one trader (their share, all accounts) per UTC calendar month. account.monthPaid is what the
+//   trader's other payouts this month already take (counted statuses); the trader's share is cut to what is left, and blocked when
+//   that is under payoutMin. The Fee Back refund is the trader's own fee coming back and does not count toward it.
+// - account.maxLine (optional): the max loss line. A payout never takes the balance to it: requestable <= equity - maxLine - $1.
+//   (On a trailing line that has locked at the starting balance, the last dollar of profit stays in the account.)
 // - newDay (default on; only an explicit false turns it off): after a payout, the next one needs one new profitable day
 //   since that payout was requested. The payout's own day counts from the balance right after it; when a row has no
 //   balance_after (old rows), its own day does not count at all (stricter than Perpzy, never looser).
@@ -25,7 +35,9 @@
 // is still null (bridge not loaded) or when it throws.
 'use strict';
 
-const DEFAULTS = Object.freeze({ payoutMin: 50, bestDayPct: 0.4, newDay: true, firstDays: 3, profDayPct: 0.5, capPctFirst: 5, capPctLater: 8, capFirstN: 3 });
+const DEFAULTS = Object.freeze({ payoutMin: 50, bestDayPct: 0.4, newDay: true, firstDays: 3, profDayPct: 0.5, capPctFirst: 5, capPctLater: 8, capFirstN: 3, daysBetween: 7, monthCap: 20000 });
+// what stays above the max loss line after a payout, in dollars
+const LINE_KEEP = 1;
 const KV_KEY = 'store.payouts.perps';
 const COUNTED = ['requested', 'approved', 'paid', 'failed'];
 const BLOCKING = ['requested', 'approved', 'failed'];
@@ -67,7 +79,12 @@ const CHECK = {
   capPctFirst: (v) => { const n = numOf(v); return Number.isFinite(n) && n > 0 && n <= 100 ? n : undefined; },
   capPctLater: (v) => { const n = numOf(v); return Number.isFinite(n) && n > 0 && n <= 100 ? n : undefined; },
   capFirstN: (v) => { const n = numOf(v); return Number.isInteger(n) && n >= 0 && n <= 1000 ? n : undefined; },
+  daysBetween: (v) => { const n = numOf(v); return Number.isInteger(n) && n >= 0 && n <= 365 ? n : undefined; },
+  // 0 = no monthly limit
+  monthCap: (v) => { const n = numOf(v); return Number.isFinite(n) && n >= 0 && n <= 1e9 ? n : undefined; },
 };
+// Firm-wide payout limits (kv store.payouts.perps or DEFAULTS): never taken from an account's rule snapshot (withRules skips them)
+const FIRM = ['daysBetween', 'monthCap'];
 
 // kv value to a full settings object: each valid value kept, anything missing or invalid back to DEFAULTS.
 // Only an explicit false turns newDay off.
@@ -90,7 +107,7 @@ async function loadSettings(kvGet) {
 function withRules(settings, rules) {
   const base = normalizeSettings(settings);
   const r = rules && typeof rules === 'object' ? (rules.funded && typeof rules.funded === 'object' ? rules.funded : rules) : {};
-  for (const k of Object.keys(CHECK)) { const v = r[k] == null ? undefined : CHECK[k](r[k]); if (v !== undefined) base[k] = v; }
+  for (const k of Object.keys(CHECK)) { if (FIRM.includes(k)) continue; const v = r[k] == null ? undefined : CHECK[k](r[k]); if (v !== undefined) base[k] = v; }
   if (typeof r.newDay === 'boolean') base.newDay = r.newDay;
   return base;
 }
@@ -132,6 +149,9 @@ function computeQuote({ account, days = [], payouts = [], settings, feeRefundCen
   else if (Number.isSafeInteger(feeRefundCents)) feeC = BigInt(feeRefundCents);
   else throw bad('feeRefundCents must be whole cents');
   if (feeC < 0n) throw bad('feeRefundCents must not be negative');
+  const monthPaidU = a.monthPaid == null ? 0n : toMicro(a.monthPaid);
+  if (monthPaidU < 0n) throw bad('account.monthPaid must not be negative');
+  const lineU = a.maxLine == null ? null : toMicro(a.maxLine);
 
   // Day rows, oldest first. Today counts with the current equity. With no row for today: when the last row is still open
   // (end_equity null: the day roll was postponed) it is the current day; otherwise today starts at the last day's end.
@@ -176,20 +196,31 @@ function computeQuote({ account, days = [], payouts = [], settings, feeRefundCen
   const profitU = equityU - startU;
   const capPct = seq <= S.capFirstN ? S.capPctFirst : S.capPctLater;
   const capU = (startU * BigInt(Math.round(capPct * 100))) / 10000n;
-  const reqU = profitU <= 0n ? 0n : profitU < capU ? profitU : capU;
-  const traderU = (reqU * BigInt(split)) / 100n;
+  let reqU = profitU <= 0n ? 0n : profitU < capU ? profitU : capU;
+  let limitBy = reqU > 0n && reqU === capU && profitU > capU ? 'cap' : null;
+  // the max loss line: the balance after the payout stays at least LINE_KEEP above it
+  const roomU = lineU == null ? null : equityU - lineU - BigInt(LINE_KEEP) * SCALE;
+  if (roomU != null && reqU > (roomU > 0n ? roomU : 0n)) { reqU = roomU > 0n ? roomU : 0n; limitBy = 'line'; }
+  let traderU = (reqU * BigInt(split)) / 100n;
+  // the monthly limit per trader (their share): what is left this UTC month
+  const monthCapU = S.monthCap > 0 ? toMicro(S.monthCap) : null;
+  const monthLeftU = monthCapU == null ? null : (monthCapU > monthPaidU ? monthCapU - monthPaidU : 0n);
+  if (monthLeftU != null && traderU > monthLeftU) { traderU = monthLeftU; reqU = (traderU * 100n + BigInt(split) - 1n) / BigInt(split); limitBy = 'month'; }
   const feeU = seq === 1 && a.feeBack === true ? feeC * 10000n : 0n;
   const thresholdU = (startU * BigInt(Math.round(S.profDayPct * 100))) / 10000n;
   const minU = toMicro(S.payoutMin);
   const bestBp = BigInt(Math.round(S.bestDayPct * 10000));
 
   // The window: from the last paid payout that left no profit behind, or from funding.
+  // every paid payout closes the window (owner, Dec 22 2026); an old paid row without balance_after cannot (no base to count from)
   let closer = null;
-  for (let i = pays.length - 1; i >= 0; i--) { const p = pays[i]; if (p.status === 'paid' && p.afterU != null && p.afterU <= startU) { closer = p; break; } }
+  for (let i = pays.length - 1; i >= 0; i--) { const p = pays[i]; if (p.status === 'paid' && p.afterU != null) { closer = p; break; } }
   const windowDay = closer ? closer.day : null;
   const inWin = dayProfits(windowDay, closer ? closer.afterU : null, false);
   const withdrawnU = (closer ? pays.filter((p) => p.at > closer.at) : pays).reduce((s, p) => s + p.grossU, 0n);
-  const windowProfitU = profitU + withdrawnU;
+  // profit carried over from before the window is not this window's profit (it would dilute the best-day rule)
+  const winBaseU = closer && closer.afterU != null && closer.afterU > startU ? closer.afterU : startU;
+  const windowProfitU = equityU - winBaseU + withdrawnU;
   const profitableDays = inWin.filter((d) => d.profitU >= thresholdU).length;
   const bestU = inWin.reduce((m, d) => (d.profitU > m ? d.profitU : m), 0n);
   // Share in basis points, half up, from whole numbers (0.5333 for 16K of 30K).
@@ -198,6 +229,11 @@ function computeQuote({ account, days = [], payouts = [], settings, feeRefundCen
 
   // New profitable days since the last counted payout was requested.
   const last = pays[pays.length - 1] || null;
+  // days since the previous counted payout was requested (UTC days), and the first day the next one may be requested
+  const DAY_MS = 86400000;
+  const gapDays = last ? Math.round((Date.parse(today + 'T00:00:00Z') - Date.parse(last.day + 'T00:00:00Z')) / DAY_MS) : null;
+  const nextDay = last && S.daysBetween > 0 ? new Date(Date.parse(last.day + 'T00:00:00Z') + S.daysBetween * DAY_MS).toISOString().slice(0, 10) : null;
+  const nextMonth = (() => { const d = new Date(today + 'T00:00:00Z'); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10); })();
   const newDays = last ? dayProfits(last.day, last.afterU, last.afterU == null).filter((d) => d.profitU >= thresholdU).length : null;
 
   const reasons = [];
@@ -215,7 +251,10 @@ function computeQuote({ account, days = [], payouts = [], settings, feeRefundCen
     if (seq === 1 && profitableDays < S.firstDays) add('profitable_days', `Your first payout needs ${S.firstDays} profitable days of at least ${S.profDayPct}% of your starting balance. You have ${profitableDays}.`, { count: profitableDays, needed: S.firstDays });
     if (last && S.newDay && newDays < 1) add('new_day_required', `After a payout, you need at least one new profitable day (${S.profDayPct}% of your starting balance or more) before you request the next one.`, { count: newDays, needed: 1 });
     if (windowProfitU > 0n && bestU * 10000n > windowProfitU * bestBp) add('best_day', `Your best day is ${pct(bestShare)} of the profit made in this payout window (since ${windowDay || 'funding'}); it can be at most ${pct(S.bestDayPct)}. Keep trading to bring it under ${pct(S.bestDayPct)}.`, { share: bestShare, limit: S.bestDayPct });
-    if (traderU < minU) add('below_minimum', `The minimum payout is ${usdText(S.payoutMin)} (your share).`, { min: S.payoutMin });
+    if (last && S.daysBetween > 0 && gapDays < S.daysBetween) add('payout_gap', `Payouts on an account are at least ${S.daysBetween} days apart. Your last payout on this account was requested on ${last.day}, so the next one can be requested from ${nextDay}.`, { days: gapDays, needed: S.daysBetween, next: nextDay });
+    if (monthLeftU != null && monthLeftU < minU) add('monthly_cap', `You have reached the payout limit of ${usdText(S.monthCap)} per trader this month (UTC, all your accounts). Your next payout can be requested from ${nextMonth}.`, { cap: S.monthCap, paid: usd(monthPaidU), next: nextMonth });
+    else if (roomU != null && reqU <= 0n && profitU > 0n) add('max_loss_line', `A payout can't take your balance down to the max loss line of ${usdText(usd(lineU))}, and your equity is only ${usdText(usd(equityU - lineU > 0n ? equityU - lineU : 0n))} above it, so there is nothing to pay out yet.`, { line: usd(lineU) });
+    else if (traderU < minU) add('below_minimum', `The minimum payout is ${usdText(S.payoutMin)} (your share).`, { min: S.payoutMin });
   }
 
   const quote = {
@@ -242,14 +281,18 @@ function computeQuote({ account, days = [], payouts = [], settings, feeRefundCen
     newDayRequired: S.newDay && !!last,
     daysSinceLastPayout: newDays,
     payoutMin: S.payoutMin,
+    // the 7-day gap, the monthly limit per trader and the max loss line (null when not set)
+    daysBetween: S.daysBetween, lastPayoutDay: last ? last.day : null, nextPayoutDay: nextDay, gapDays,
+    monthCap: S.monthCap || null, monthPaid: usd(monthPaidU), monthLeft: monthLeftU == null ? null : usd(monthLeftU), nextMonth,
+    maxLine: lineU == null ? null : usd(lineU), limitBy,
   };
   Object.defineProperty(quote, 'units', {
-    value: Object.freeze({ equity: equityU, start: startU, profit: profitU, cap: capU, requestable: reqU, trader: traderU, feeRefund: feeU, windowProfit: windowProfitU, bestDay: bestU, threshold: thresholdU, min: minU }),
+    value: Object.freeze({ equity: equityU, start: startU, profit: profitU, cap: capU, requestable: reqU, trader: traderU, feeRefund: feeU, windowProfit: windowProfitU, bestDay: bestU, threshold: thresholdU, min: minU, monthLeft: monthLeftU, line: lineU }),
     enumerable: false,
   });
   return quote;
 }
 
-module.exports = { DEFAULTS, KV_KEY, COUNTED, BLOCKING, computeQuote, normalizeSettings, loadSettings, withRules, toMicro, microText };
+module.exports = { DEFAULTS, LINE_KEEP, FIRM, KV_KEY, COUNTED, BLOCKING, computeQuote, normalizeSettings, loadSettings, withRules, toMicro, microText };
 // Set by server/trade/bridge.js: (rules, account, opts) => quote, synchronous. null until the bridge loads (callers fail closed).
 module.exports.quoteFor = null;

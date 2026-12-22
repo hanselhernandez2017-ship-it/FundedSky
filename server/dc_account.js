@@ -141,7 +141,7 @@ function accountEmbed(v, pay, now, cm, u) {
   F.push(field(lv.live ? 'Equity' : 'Balance', eq == null ? '—' : `${money(eq)} (${signed(since)} since start)` + (lv.live ? '' : '\nLive equity is unavailable right now'), true));
   F.push(field('Day Start Equity', lv.dse != null ? `${money(lv.dse)}\nSet at 00:00 UTC, next ${reset}` : `Set at the next 00:00 UTC (${reset})`, true));
   const L = lv.lines || {};
-  if (L.max != null) { const room = lineLeft(lv.equity, L.max); F.push(field('Max Loss Line', `${money(L.max)} (static)\n${room == null ? money(num(S.maxLoss) || 0) + ' max loss' : money(Math.max(0, room)) + ' room left of ' + money(num(S.maxLoss) || 0)}`, true)); }
+  if (L.max != null) { const room = lineLeft(lv.equity, L.max); F.push(field('Max Loss Line', `${money(L.max)} (${!require('./rules').isTrail(S) ? 'static' : L.max >= num(S.start) ? 'locked at your starting balance' : 'trailing your highest balance'})\n${room == null ? money(num(S.maxLoss) || 0) + ' max loss' : money(Math.max(0, room)) + ' room left of ' + money(num(S.maxLoss) || 0)}`, true)); }
   if (num(S.dll) == null || !(num(S.dll) > 0)) F.push(field('Daily Loss Line', 'No daily loss limit', true));
   else if (L.daily == null) F.push(field('Daily Loss Line', `${money(num(S.dll))} under your day start equity\nSet at the next 00:00 UTC`, true));
   else { const room = lineLeft(lv.equity, L.daily); F.push(field('Daily Loss Line', `${money(L.daily)} today\n${room == null ? money(num(S.dll)) + ' limit' : room <= 0 ? 'Reached. Trading is closed by the rule; resets ' + reset : money(room) + ' room left of ' + money(num(S.dll)) + '\nResets ' + reset}`, true)); }
@@ -171,7 +171,7 @@ function ruleRows(v, cm) {
   const a = v.a; const S = v.S; const lv = v.lv || {}; const P = S.payout; const L = lv.lines || {}; const eq = lv.equity != null ? lv.equity : lv.balance; const rows = [];
   if (a.comp) { rows.push(['Ranking', 'Closed profit, highest first', '—', 'OK']); rows.push(['Competition Ends', cm && cm.endAt ? DC().tstamp(new Date(Date.parse(dayAfter(cm.endAt) + 'T00:00:00Z')), 'f') + ' (00:00 UTC)' : (cm && cm.end) || '—', '—', 'OK']); }
   if (v.kind === 'eval' && num(S.target) > 0) rows.push(['Profit Target', money(num(S.target)) + (L.target != null ? ` (equity ${money(L.target)})` : ''), eq == null ? '—' : signed(eq - v.start), L.target != null && eq != null && eq >= L.target ? 'OK' : 'In Progress']);
-  rows.push(['Max Loss (Static)', money(num(S.maxLoss) || 0) + (L.max != null ? ` (equity line ${money(L.max)})` : ''), lineLeft(lv.equity, L.max) == null ? '—' : money(Math.max(0, lineLeft(lv.equity, L.max))) + ' room left', lineLeft(lv.equity, L.max) == null || lineLeft(lv.equity, L.max) > 0 ? 'OK' : 'Reached']);
+  rows.push([require('./rules').mlLabel(S), money(num(S.maxLoss) || 0) + (L.max != null ? ` (equity line ${money(L.max)})` : ''), lineLeft(lv.equity, L.max) == null ? '—' : money(Math.max(0, lineLeft(lv.equity, L.max))) + ' room left', lineLeft(lv.equity, L.max) == null || lineLeft(lv.equity, L.max) > 0 ? 'OK' : 'Reached']);
   const dll = num(S.dll);
   if (dll > 0) rows.push(['Daily Loss Limit', money(dll) + ' under day start equity (00:00 UTC)', L.daily != null ? `Line ${money(L.daily)} today` + (lineLeft(lv.equity, L.daily) == null ? '' : ', ' + money(Math.max(0, lineLeft(lv.equity, L.daily))) + ' room left') : 'Set at the next 00:00 UTC', lineLeft(lv.equity, L.daily) == null || lineLeft(lv.equity, L.daily) > 0 ? 'OK' : 'Reached']);
   else rows.push(['Daily Loss Limit', 'No Limit', '—', 'OK']);

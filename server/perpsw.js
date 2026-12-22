@@ -223,6 +223,7 @@ function perpsSetErrors(P, size, mx) {
   // limits when it has them), checked as a whole the same way
   const two = !!P && (P.steps === 2 || P.eval2 != null);
   phase(E, two ? 'Phase 1' : 'Evaluation', true);
+  if (U.maxLossType != null && !['static', 'trailing_lock'].includes(U.maxLossType)) out.push('Funded max loss type must be static or trailing (locks at the starting balance)');
   if (two) {
     const E2 = P.eval2;
     if (P.steps !== 2) out.push('A rule set with Phase 2 rules must be marked two-step (steps 2)');
@@ -291,7 +292,8 @@ function catalogErrors(c, prev) {
 // Settings › Payouts › Perps Payouts (kv store.payouts.perps): each value given must pass payquote's own checks; an invalid one is
 // refused (payquote.normalizeSettings would quietly fall back to the default). -> { errors, value } (value: the full normalized object)
 const PAY_LABEL = { payoutMin: ['Minimum payout', 'from $0 to $1,000,000,000'], bestDayPct: ['Best day limit', 'above 0 and at most 1 (a fraction: 0.4 = 40%)'], firstDays: ['Profitable days for the first payout', 'a whole number from 0 to 100'],
-  profDayPct: ['Profitable day minimum', 'from 0% to 100%'], capPctFirst: ['First payout cap', 'above 0% and at most 100%'], capPctLater: ['Later payout cap', 'above 0% and at most 100%'], capFirstN: ['Payouts on the first cap', 'a whole number from 0 to 1,000'] };
+  profDayPct: ['Profitable day minimum', 'from 0% to 100%'], capPctFirst: ['First payout cap', 'above 0% and at most 100%'], capPctLater: ['Later payout cap', 'above 0% and at most 100%'], capFirstN: ['Payouts on the first cap', 'a whole number from 0 to 1,000'],
+  daysBetween: ['Days between payouts', 'a whole number from 0 to 365'], monthCap: ['Monthly payout limit per trader', 'from $0 (no limit) to $1,000,000,000'] };
 function payoutSettingsCheck(v) {
   const PQ = require('./trade/payquote'); const errors = [];
   if (!v || typeof v !== 'object' || Array.isArray(v)) return { errors: ['The payout settings could not be read.'], value: null };

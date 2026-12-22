@@ -462,7 +462,7 @@ class Component extends DCLogic {
     const rules = { targetLabel: isI ? 'Profit Goal' : two ? 'Phase 1 Target' : 'Profit Target', target: M(r.target), maxLossLabel: two ? (sameLoss ? 'Max Loss, Both Phases' : 'Phase 1 Max Loss') : 'Max Loss', maxLoss: M(r.maxLoss), dllLabel: two ? (sameLoss ? 'Daily Loss, Both Phases' : 'Phase 1 Daily Loss') : perps ? 'Daily Loss (From Day Start Equity)' : 'Daily Loss', dll: r.dllOff || !r.dll ? 'None' : M(r.dll), contracts: r.contracts,
       split: keepOn ? '100%, then ' + laterSplit + '%' : (() => { const t = r.splitText || (isI ? cat.instantCommon.splitFirst + '%, then ' + cat.instantCommon.splitLater + '%' : cat.fundedCommon.split + '%'); const m = /^(\d+)% for the first (\d+), then (\d+)%$/.exec(t); return m ? m[1] + '%, then ' + m[3] + '%' : t; })() };
     const rulesMore = [
-      perps ? ['Max Loss Type', 'Static, From Starting Balance'] : ['Drawdown', { intraday: 'Trailing, Intraday', static: 'Static' }[r.ddType] || 'Trailing, End of Day'],
+      perps ? [r.funded && r.funded.ddType === 'trailing_lock' ? 'Evaluation Max Loss' : 'Max Loss Type', 'Static, From Starting Balance'] : ['Drawdown', { intraday: 'Trailing, Intraday', static: 'Static' }[r.ddType] || 'Trailing, End of Day'],
       perps ? ['Time Limit', 'None'] : null,
       isI ? ['Funded', 'From Day One'] : null,
       isI ? ['First Payout', 'After Profit Goal'] : ['Min Trading Days', r.minDays ? String(r.minDays) : 'None'],
@@ -470,6 +470,10 @@ class Component extends DCLogic {
       keepOn ? ['Split Detail', 'First 3 Payouts 100%, Then ' + laterSplit + '%'] : r.splitText && /for the first/.test(r.splitText) ? ['Split Detail', r.splitText.replace(/^(\d+%) for the first (\d+), then (\d+%)$/, (x, a, n, b) => (n === '1' ? 'First Payout ' + a : 'First ' + n + ' Payouts ' + a) + ', Then ' + b)] : null,
       // the funded account's own rules (an evaluation's differ from the funded account it leads to)
       !isI && r.funded ? ['Funded Consistency', r.funded.consistency ? r.funded.consistency + '%' : 'None'] : null,
+      // funded max loss (owner, Dec 22 2026): trails the highest balance and locks at the starting balance (rules.js ddType trailing_lock)
+      perps && r.funded && r.funded.ddType === 'trailing_lock' ? ['Funded Max Loss', 'Trailing, Locks at Starting Balance'] : null,
+      perps && cat.payLimits && cat.payLimits.daysBetween > 0 ? ['Between Payouts', 'At Least ' + cat.payLimits.daysBetween + ' Days'] : null,
+      perps && cat.payLimits && cat.payLimits.monthCap > 0 ? ['Monthly Payout Limit', M(cat.payLimits.monthCap) + ' per Trader'] : null,
       r.funded && r.funded.capFirst ? ['Payout Cap', r.funded.capFirst === r.funded.capLater ? M(r.funded.capFirst) : M(r.funded.capFirst) + ', Then ' + M(r.funded.capLater)] : null,
       // the 2027 lineup's limit per payout request (server rules.payoutQuote)
       r.funded && r.funded.profitPct ? ['Most per Payout', r.funded.profitPct + '% of Profit'] : null,

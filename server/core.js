@@ -257,8 +257,22 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
       d = Math.min(wholeTake(left, base * Number(c.pct) / 100, 0), base); }
     // the cap is whole dollars, so a capped line stays a whole-dollar price
     const capped = cap > 0 && d > cap; if (capped) d = cap;
-    return { d: round2(d), capped, cap }; };
-  const cardLine = (c, t) => Object.assign({ label: c.label, amount: -t.d, kind: 'coupon' }, t.capped ? { note: `Up to $${t.cap.toLocaleString('en-US')} off` } : {});
+    // Reward codes and pack cards follow the promotions' limits (owner, Dec 22 2026): no plan line goes below its minimum price
+    // (Catalog floor) and the whole order never gets more than maxDiscountPct (CAP) off its list price. Staff-issued codes and
+    // free-account rewards (free_eval, priced below) are not limited here.
+    let limited = '';
+    if (c.source !== 'staff' && d > 0) { const rm = cardRoom(c);
+      if (!(rm.room >= 1)) return { d: 0, why: `Your order already has the most discount allowed (${rm.why === 'floor' ? 'the plan\'s minimum price' : CAP + '% off in total'}), so this ${c.source === 'card' ? 'card' : 'code'} can't take more off. Keep it for another order.` };
+      if (d > rm.room) { d = rm.room; limited = rm.why; } }
+    return { d: round2(d), capped: capped && !limited, cap, limited }; };
+  // How much more a card or reward code may take off: { room (whole dollars), why: 'floor' | 'cap' (the one that binds) }
+  function cardRoom(c) { const m = c.meta || {};
+    const capRoom = Math.max(0, wDown(sub * CAP / 100 - discount));
+    // a card on the plan lines: what those lines still cost above their minimum price (add-ons have no minimum)
+    let floorRoom = Infinity;
+    if (c.kind === 'discount' && m.lines !== 'addon') floorRoom = wDown(R.C.filter((x) => x.type === 'base' && isEvalPlan(cat, x.plan) && (!m.plan || planCovers(cat, m.plan, x.plan))).reduce((t, x) => t + Math.max(0, Number(x.rem || 0) - wUp(x.floor || 0)), 0));
+    return floorRoom <= capRoom ? { room: floorRoom, why: 'floor' } : { room: capRoom, why: 'cap' }; }
+  const cardLine = (c, t) => Object.assign({ label: c.label, amount: -t.d, kind: 'coupon' }, t.limited ? { note: t.limited === 'floor' ? 'Limited: a plan can\'t go below its minimum price' : `Limited: at most ${CAP}% off in total` } : t.capped ? { note: `Up to $${t.cap.toLocaleString('en-US')} off` } : {});
   // reward code from the rewards store (credits)
   let autoCard = false;
   if (coupon) {
@@ -820,6 +834,18 @@ async function payRun(accountId, fn) {
   return ta0 ? B.withFs(accountId, (c, ta) => fn(c, ta)) : db.tx((c) => fn(c, null));
 }
 
+// The monthly payout limit per trader (owner, Dec 22 2026; trade/payquote.js monthCap, kv store.payouts.perps, default $20,000): the
+// trader's share of every payout requested this UTC calendar month on any of their accounts (requested, approved, paid or failed;
+// denied and cancelled give it back). -> { cap (0 = no limit), paid, left, next ('YYYY-MM-DD', the 1st of next month) }
+async function monthPay(c, userId) {
+  const PQ = require('./trade/payquote'); const S = PQ.normalizeSettings(await kvv(c, PQ.KV_KEY)); const now = new Date();
+  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)); const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+  const paid = Number((await c.one('SELECT COALESCE(sum(amount),0)::float n FROM payouts WHERE user_id=$1 AND status = ANY($2) AND requested_at >= $3', [userId, PQ.COUNTED, from])).n) || 0;
+  const cap = Number(S.monthCap) || 0; return { cap, paid: round2(paid), left: cap > 0 ? Math.max(0, round2(cap - paid)) : Infinity, next };
+}
+// one payout request per trader at a time (the monthly limit adds up all their accounts): a transaction advisory lock, after the
+// account locks, so it never waits on a row lock while holding them out of order
+const PAY_LOCK = 73110;
 // opt.code: the Two-Step for Payouts code (mfa.payCode), when the trader has it on
 async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
   return payRun(accountId, async (c, ta) => {
@@ -827,6 +853,7 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
     if (!a) bad('Account not found', 404);
     if (isPhase1(cat, a)) bad(PHASE1.payout);
+    await c.q('SELECT pg_advisory_xact_lock($1, $2)', [PAY_LOCK, Number(userId) | 0]);
     const open = await c.all('SELECT status, gross FROM payouts WHERE account_id=$1 AND status = ANY($2)', [a.id, OPEN_PAY]);
     const os = await c.all("SELECT id, meta FROM orders WHERE user_id=$1 AND meta ? 'chargeback'", [userId]);
     // FundedSky Trade: the perps quote reads the trade account, its days and payouts, loaded here under the locks
@@ -840,6 +867,9 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     const net = Math.floor(given ? Number(amount) : qd.max);
     if (net < qd.payoutMin) bad(`The minimum payout is $${qd.payoutMin}.`);
     if (net > qd.max) bad(`The most you can request right now is ${money(qd.max)}.`);
+    // the monthly limit, checked here for every account under the trader's lock (the perps quote shows it too)
+    const mp = await monthPay(c, userId);
+    if (mp.cap > 0 && net > mp.left) bad(mp.left < qd.payoutMin ? `You have reached the payout limit of ${money(mp.cap)} per trader this month (UTC, all your accounts). Your next payout can be requested from ${mp.next}.` : `The most you can request this month is ${money(Math.floor(mp.left))}: the payout limit is ${money(mp.cap)} per trader per month (UTC, all your accounts).`);
     const m = Number.isInteger(methodId) ? await c.one('SELECT * FROM payout_methods WHERE id=$1 AND user_id=$2', [methodId, userId]) : null;
     // a method id that is not one of this trader's is "not found"; "add one first" only when the trader has none at all
     if (!m) bad((await c.one('SELECT 1 FROM payout_methods WHERE user_id=$1 LIMIT 1', [userId])) ? 'Payout method not found.' : 'Add a payout method first.');
@@ -872,7 +902,7 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
       if (cards.length && qd.quote && typeof qd.quote === 'object') qd.quote = Object.assign({}, qd.quote, { cards });
       await c.q('UPDATE payouts SET balance_after=$2, quote=$3, fee_refund=$4 WHERE id=$1', [po.id, h.balance, JSON.stringify(qd.quote || null), fee]);
     } else await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, gross]);
-    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, cards: cards.length ? cards : undefined }]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, monthPaid: mp.paid, monthCap: mp.cap || undefined, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, cards: cards.length ? cards : undefined }]);
     M('payreq', userId, { amount: money(net), account: a.id, time: etTime(), fee_refund: fee || '', url: require('./auth').BASE() + '/app#payouts' });
     await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. Reviewed in 1 to 2 business days.`, 'payouts');
     { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:hourglass: Payout ${code} requested: ${money(net)} from ${a.id} (${m.rail})`, { payout: code, status: 'requested', account: a.id, number: qd.number, gross: Number(gross), split: qd.split, amount: Number(net), currency: 'USD', rail: m.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
@@ -1031,4 +1061,4 @@ async function riseResolve(actorId, code, outcome, ref, note, approvedBy) {
   return { ok: true, outcome, was };
 }
 
-module.exports = { RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit };
+module.exports = { RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, PAY_LOCK };
