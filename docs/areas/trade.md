@@ -32,6 +32,14 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
   mids may use all of it, l2Book 85%, candles and recent trades 60%; over budget answers 503 at once. Candles are one cached
   500-bar series per market and interval (kept current by the candle subscription); 24h stats and recent trades come from
   memory and are fetched only for watched markets; the public book endpoint is memory-only.
+- **Market list** (`metaAndAssetCtxs`, main dex and xyz, weight 20 each): every 60 s while the socket is live (markets with an
+  order, a position or a viewer get mark, oracle, funding and open interest over `activeAssetCtx` anyway), every 15 s while it is
+  down or before the first list loads. Normal spend is about 40 weight a minute; with the socket down, 280 (REST mids included).
+- **HTTP 429** (`hl.js Backoff`): each request type is held on its own, 5 s doubling to 5 min (30 s for `allMids` and `l2Book`),
+  with jitter, or Retry-After when longer (at most 10 min). Held calls fail at once with no network call (503 "busy" to browsers);
+  the feed keeps its last good data. One log line when a hold starts and one when that type answers again.
+  Market data older than 5 min raises one `risk` alert (and one when fresh again); Back Office › Platforms › Feed Health shows
+  its age and any hold (`/api/admin/trade/control` `feed.ctxAgeMs`, `ctxStale`, `limited`). Tests `tools/qa/trade_feed429.test.js`.
 - **Streams:** at most 500 at once (8 per address); the market-list mids are built once a second and shared.
 - **Guard:** `TRADE_JUMP_PCT` (0.08), `TRADE_CONFIRM_N` (3 prints over 2 s accept a real gap), `TRADE_STALE_MS` (20000: halt).
   Halted markets refuse orders, do not fill or trigger, and postpone liquidation.

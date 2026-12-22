@@ -105,19 +105,55 @@ class Budget {
 }
 const busy = () => { const { HttpError } = require('../util'); const e = new HttpError(503, 'Market data is busy right now. Try again in a moment.'); e.code = 'HL_BUDGET'; return e; };
 
+// ---------- rate-limit backoff (HTTP 429) ----------
+// One hold per request type (metaAndAssetCtxs, allMids, l2Book, candleSnapshot, recentTrades). A 429 starts or lengthens the hold:
+// 5 s, then doubling to at most 5 minutes (30 s for allMids and l2Book: prices and books keep markets trading, and they weigh
+// only 2), with jitter (half the step plus a random part of the other half), or Retry-After when
+// Hyperliquid sends a longer one (at most 10 minutes). While a type is held its calls fail at once without reaching Hyperliquid
+// (no weight spent), so callers keep their last good data. One log line when a hold starts and one when that type answers again.
+// 429s from requests already in flight when the hold began do not lengthen it.
+const FAST = { allMids: 1, l2Book: 1 };
+class Backoff {
+  constructor(o = {}) { this.baseMs = o.baseMs || 5000; this.maxMs = o.maxMs || 300000; this.fastMaxMs = o.fastMaxMs || 30000; this.raMaxMs = o.raMaxMs || 600000; this.now = o.now || Date.now; this.rand = o.rand || Math.random; this.log = o.log || ((m) => console.error(m)); this.H = new Map(); }
+  held(type, t = this.now()) { const h = this.H.get(type); if (!h || t >= h.until) return false; h.skipped++; return true; }
+  hit(type, retryAfterMs, t = this.now()) {
+    const h = this.H.get(type);
+    if (h && t < h.until) { h.refused++; return h; }
+    const n = h ? h.n + 1 : 1; const step = Math.min(FAST[type] ? this.fastMaxMs : this.maxMs, this.baseMs * 2 ** (n - 1));
+    let wait = Math.round(step / 2 + this.rand() * step / 2);
+    if (retryAfterMs > wait) wait = Math.min(this.raMaxMs, retryAfterMs);
+    const x = { n, since: h ? h.since : t, until: t + wait, refused: (h ? h.refused : 0) + 1, skipped: h ? h.skipped : 0 }; this.H.set(type, x);
+    if (!h) this.log(`[trade] Hyperliquid info ${type}: HTTP 429 (rate limited). Backing off and serving the last good data; one line here when it answers again.`);
+    return x;
+  }
+  ok(type, t = this.now()) {
+    const h = this.H.get(type); if (!h) return; this.H.delete(type);
+    this.log(`[trade] Hyperliquid info ${type}: answering again after ${Math.round((t - h.since) / 1000)} s of rate limiting (${h.refused} refused, ${h.skipped} skipped while backing off)`);
+  }
+  list(t = this.now()) { return [...this.H.entries()].map(([type, h]) => ({ type, since: h.since, until: h.until, n: h.n, refused: h.refused, skipped: h.skipped, waiting: t < h.until })); }
+}
+// Retry-After: seconds or an HTTP date -> ms (null when missing or unreadable)
+const retryAfterMs = (v, t = Date.now()) => { if (v == null || v === '') return null; const s = String(v).trim(); if (/^\d+(\.\d+)?$/.test(s)) return Math.round(parseFloat(s) * 1000); const d = Date.parse(s); return Number.isFinite(d) ? Math.max(0, d - t) : null; };
+// A refusal callers treat like "busy" (HTTP 503 to browsers). quiet: Backoff already logged it, so callers do not log it again.
+const limited = (type) => { const { HttpError } = require('../util'); const e = new HttpError(503, 'Market data is busy right now. Try again in a moment.'); e.code = 'HL_429'; e.quiet = true; e.hlType = type; return e; };
+
 // ---------- live transport ----------
-// info(body): POST to the info endpoint (8 s timeout), inside the weight budget. socket(handlers): one websocket (Node 22's
-// built-in WebSocket). opts.fetch and opts.budget are for tests.
+// info(body): POST to the info endpoint (8 s timeout), inside the weight budget and the 429 backoff. socket(handlers): one
+// websocket (Node 22's built-in WebSocket). opts.fetch, opts.budget and opts.backoff are for tests.
 function live(opts = {}) {
   const budget = opts.budget || new Budget({ perMin: Math.max(100, Math.min(1100, parseInt(process.env.HL_WEIGHT_PER_MIN, 10) || 900)) });
+  const backoff = opts.backoff || new Backoff();
   const doFetch = opts.fetch || ((u, o) => fetch(u, o));
   async function info(body) {
+    const type = (body && body.type) || '?';
+    if (backoff.held(type)) throw limited(type);
     if (!budget.take(body)) throw busy();
     const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 8000);
     try {
       const r = await doFetch(apiUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal });
-      if (!r.ok) throw new Error('Hyperliquid info ' + body.type + ': HTTP ' + r.status);
-      return await r.json();
+      if (r.status === 429) { backoff.hit(type, retryAfterMs(r.headers && typeof r.headers.get === 'function' ? r.headers.get('retry-after') : null)); throw limited(type); }
+      if (!r.ok) throw new Error('Hyperliquid info ' + type + ': HTTP ' + r.status);
+      const j = await r.json(); backoff.ok(type); return j;
     } finally { clearTimeout(t); }
   }
   function socket({ onOpen, onMessage, onClose }) {
@@ -130,7 +166,7 @@ function live(opts = {}) {
     ws.addEventListener('error', () => done('error'));
     return { send: (s) => { if (ws.readyState === 1) ws.send(s); }, close: () => { try { ws.close(); } catch (e) { /* already closed */ } done('closed by us'); }, get open() { return ws.readyState === 1; } };
   }
-  return { name: 'hyperliquid', info, socket, budget };
+  return { name: 'hyperliquid', info, socket, budget, backoff, limits: () => backoff.list() };
 }
 
-module.exports = { API, WS, INTERVALS, IV_MS, Budget, weightOf, num, parseCtx, parseMeta, parseMids, parseBook, parseTrades, parseCandle, parseMessage, subMsg, live, apiUrl, wsUrl };
+module.exports = { API, WS, INTERVALS, IV_MS, Budget, Backoff, retryAfterMs, weightOf, num, parseCtx, parseMeta, parseMids, parseBook, parseTrades, parseCandle, parseMessage, subMsg, live, apiUrl, wsUrl };
