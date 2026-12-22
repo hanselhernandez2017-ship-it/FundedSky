@@ -136,8 +136,9 @@ const privacyOf = async () => { const v = ((await db.one("SELECT v FROM kv WHERE
 // of birth on two accounts without holding either date (the same key as the Fraud board's). It is keyed with the server secret
 // (integrations.mac), so a name and birth year cannot be tried against every date of the year to recover the hidden date.
 const kycAge = (dob) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob || ''); if (!m) return null; const t = require('./util').bizDate().split('-').map(Number); return t[0] - +m[1] - (t[1] * 100 + t[2] < +m[2] * 100 + +m[3] ? 1 : 0); };
-const kycKey = (k) => (k && k.name && k.dob ? I.mac('doc|' + String(k.name).trim().toLowerCase() + '|' + k.dob) : null);
-const kycPub = (k) => (k && (k.name || k.provider) ? { name: k.name, dobYear: /^\d{4}/.test(k.dob || '') ? k.dob.slice(0, 4) : undefined, age: kycAge(k.dob), hasDob: !!k.dob, hasId: !!k.idLast4, idk: kycKey(k), country: k.country, idType: k.idType, at: k.at, provider: k.provider || undefined, rejectNote: k.rejectNote || undefined } : null);
+// the same legal name (normalised: accents, case, punctuation and word order ignored; identity.normName) and date of birth
+const kycKey = (k) => (k && k.name && k.dob ? I.mac('doc|' + require('./identity').normName(k.name) + '|' + k.dob) : null);
+const kycPub = (k) => (k && (k.name || k.provider) ? { name: k.name, dobYear: /^\d{4}/.test(k.dob || '') ? k.dob.slice(0, 4) : undefined, age: kycAge(k.dob), hasDob: !!k.dob, hasId: !!k.idLast4, idk: kycKey(k), country: k.country, idType: k.idType, at: k.at, provider: k.provider || undefined, rejectNote: k.rejectNote || undefined, dup: k.dup && Array.isArray(k.dup.with) ? { with: k.dup.with.slice(0, 5), why: k.dup.why || [], at: k.dup.at } : undefined } : null);
 const LIST_ROLES = { announcements: ['support'], macros: ['support'], blocklist: ['risk', 'support'], countries: ['risk'], incidents: ['support', 'risk', 'finance'], affiliates: [], docs: ['support'], complaints: ['support', 'risk'] };
 // Spreadsheet apps run cells that start with = + - @ as formulas
 const cellSafe = (v) => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
@@ -159,8 +160,9 @@ const APPROVERS = { riseresolve: ['finance'], ban: ['support', 'risk'], unban: [
 const canApprove = (u, p) => !!(u && p && p.by !== u.id && can(u, ...(APPROVERS[p.kind] || [])));
 // Returns null when the action should go ahead now; otherwise the waiting request. A request is only completed by a different
 // person whose role may approve it, and it leaves the queue the moment it is completed.
-async function secondPerson(req, kind, target, payload, desc) {
-  if (!(await ruleOn(kind))) return null; const key = kind + ':' + target; const all = await pendingAll(); const p = all[key];
+// force: a second person even when the rule is switched off in Team (a duplicate identity); still not with a single staff member
+async function secondPerson(req, kind, target, payload, desc, force) {
+  if (force ? await soloStaff() : !(await ruleOn(kind))) return null; const key = kind + ':' + target; const all = await pendingAll(); const p = all[key];
   if (!p) { all[key] = { key, kind, target, payload, desc, by: req.user.id, byName: `${req.user.first} ${req.user.last || ''}`.trim(), at: new Date().toISOString() }; await pendingSave(all); await core.audit(req.user.id, 'approval.request', key, { desc }); return { second: true, msg: 'Sent for a second approval. Another person can approve it in Team > Approvals.' }; }
   if (p.by === req.user.id) bad('A different person must approve this.');
   if (!canApprove(req.user, p)) bad('Your role cannot approve this.', 403);
@@ -444,7 +446,13 @@ function router(h) {
     if (b.role !== undefined) { need(req.user); if (!['trader', 'admin', 'support', 'risk', 'finance'].includes(b.role)) bad('Unknown role'); if (u.id === req.user.id) bad('You cannot change your own role.'); vals.push(b.role); sets.push('role=$' + vals.length); }
     if (b.status === 'banned' && u.status !== 'banned') { need(req.user, 'support', 'risk'); const w = await secondPerson(req, 'ban', String(u.id), { status: 'banned', reason: clean(b.reason, 200) }, `Ban ${u.first} ${u.last} (${u.tid})`); if (w) return w; if (req.approvedFrom && !b.reason) b.reason = req.approvedFrom.payload.reason; }
     if (b.status === 'active' && u.status === 'banned') { need(req.user, 'support', 'risk'); const w = await secondPerson(req, 'unban', String(u.id), { status: 'active' }, `Lift the ban on ${u.first} ${u.last} (${u.tid})`); if (w) return w; }
-    if (b.kyc_status === 'verified' && u.kyc_status !== 'verified') { need(req.user, 'risk', 'support'); const w = await secondPerson(req, 'kycok', String(u.id), { kyc_status: 'verified' }, `Approve the identity check for ${u.first} ${u.last} (${u.tid}) by hand`); if (w) return w; }
+    // An identity that matches another sign-up (identity.matchesFor: the same legal name and date of birth, or the same document)
+    // always needs a second person, also with the rule switched off in Team; the request and the answer name the match
+    if (b.kyc_status === 'verified' && u.kyc_status !== 'verified') { need(req.user, 'risk', 'support'); const dup = await require('./identity').matchesFor(u.id, u.kyc || {});
+      const dupTxt = dup.length ? ` Same identity as ${dup.slice(0, 5).map((m) => `${m.tid} (${m.why.join('; ').toLowerCase()})`).join(', ')}.` : '';
+      const w = await secondPerson(req, 'kycok', String(u.id), { kyc_status: 'verified' }, `Approve the identity check for ${u.first} ${u.last} (${u.tid}) by hand.${dupTxt}`, dup.length > 0);
+      if (dup.length) await core.audit(req.user.id, 'kyc.duplicate', u.tid, { with: dup.map((m) => m.tid), why: [...new Set(dup.flatMap((m) => m.why))], step: w ? 'sent for a second approval' : req.approvedFrom ? 'approved by a second person' : 'approved (only one staff member)' });
+      if (w) return Object.assign({}, w, dup.length ? { dup: dup.map((m) => ({ id: m.id, tid: m.tid, name: `${m.first} ${m.last}`, status: m.kyc_status, why: m.why })), msg: `This identity matches ${dup.map((m) => m.tid).join(', ')}. ${w.msg}` } : {}); }
     // A second person repeating a waiting rejection may leave the reason out: the first person's stored reason is used (as for close and reinstate).
     // A rejection is never saved without a reason, also when no second person is needed (one staff member, or the rule switched off).
     if (b.kyc_status === 'rejected' && u.kyc_status !== 'rejected') { need(req.user, 'risk', 'support'); const kycWait = (await pendingAll())['kyc:' + u.id]; if (!clean(b.reason, 200) && !(kycWait && kycWait.payload && kycWait.payload.reason)) bad('Write the reason for rejecting. It stays in the audit log; the trader gets a neutral message.'); const w = await secondPerson(req, 'kyc', String(u.id), { kyc_status: 'rejected', reason: clean(b.reason, 200) }, `Reject identity check for ${u.first} ${u.last} (${u.tid})`); if (w) return w; if (!clean(b.reason, 200)) b.reason = (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason) || (kycWait && kycWait.payload && kycWait.payload.reason) || ''; if (!clean(b.reason, 200)) bad('Write the reason for rejecting. It stays in the audit log; the trader gets a neutral message.'); }
@@ -811,6 +819,8 @@ function router(h) {
   // ---- Risk hold on one payout (Risk > Payouts > Hold / Release Hold). A held payout cannot be approved or cancelled by the trader.
   // Hold: the reason is kept for staff only (audit and the Risk queue); the trader gets ONE Payout On Hold email naming the payout,
   // and ONE bell. A second Hold on the same payout changes nothing and sends nothing. A payout the risk scan held becomes a staff hold.
+  // The payout review's evidence panel: linked sign-ups and hedge, copy, group, latency and duplicate matches (riskscan.evidence)
+  r.get('/payouts/:code/evidence', h(async (req) => { need(req.user, 'risk', 'finance'); return require('./riskscan').evidence(clean(req.params.code, 30), parseInt(req.query.days, 10) || 30); }));
   r.post('/payouts/:code/hold', h(async (req) => { need(req.user, 'risk'); const code = clean(req.params.code, 30); const why = clean(req.body.reason, 300).trim();
     const p = await db.one('SELECT code, user_id, account_id, amount, status FROM payouts WHERE code=$1', [code]); if (!p) bad('Payout not found', 404);
     if (p.status !== 'requested') bad(p.status === 'cancelled' ? 'The trader cancelled this payout request.' : 'Only a payout waiting for review can be held.');

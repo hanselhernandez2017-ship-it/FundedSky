@@ -10,27 +10,32 @@
 const db = require('./db');
 
 const DEF = {
-  hedge: { on: true, th: [5, 3], sev: 'high', act: 'alert' }, copy: { on: true, th: [3, 10], sev: 'high', act: 'alert' }, group: { on: true, th: [3, 5], sev: 'high', act: 'alert' },
-  share: { on: true, th: [2], sev: 'medium', act: 'alert' }, payment: { on: true, th: [2], sev: 'high', act: 'alert' }, hft: { on: true, th: [1, 60], sev: 'medium', act: 'alert' },
+  hedge: { on: true, th: [60, 3], sev: 'high', act: 'hold' }, copy: { on: true, th: [3, 10, 80], sev: 'high', act: 'hold' }, group: { on: true, th: [3, 5, 3], sev: 'high', act: 'hold' },
+  share: { on: true, th: [2], sev: 'medium', act: 'alert' }, payment: { on: true, th: [2], sev: 'high', act: 'hold' }, hft: { on: true, th: [1, 60], sev: 'medium', act: 'alert' },
   news: { on: true, th: [2], sev: 'medium', act: 'alert' }, contracts: { on: true, th: [0], sev: 'high', act: 'alert' }, martingale: { on: true, th: [3], sev: 'medium', act: 'alert' },
   allin: { on: true, th: [80], sev: 'low', act: 'alert' }, consistency: { on: true, th: [40], sev: 'low', act: 'alert' }, vpn: { on: true, th: [1], sev: 'medium', act: 'alert' },
-  multi: { on: true, th: [5, 3], sev: 'high', act: 'alert' }, weekend: { on: true, th: [0], sev: 'medium', act: 'alert' }, chargeback: { on: true, th: [3], sev: 'medium', act: 'alert' }, payoutpat: { on: false, th: [70], sev: 'medium', act: 'alert' },
+  multi: { on: true, th: [5, 3], sev: 'high', act: 'hold' }, weekend: { on: true, th: [0], sev: 'medium', act: 'alert' }, chargeback: { on: true, th: [3], sev: 'medium', act: 'alert' }, payoutpat: { on: false, th: [70], sev: 'medium', act: 'alert' },
   review: { on: true, th: [0], sev: 'high', act: 'alert' },
   // FundedSky Trade (perpetuals) detectors
   lev: { on: true, th: [90, 1], sev: 'medium', act: 'alert' }, oi: { on: true, th: [80], sev: 'medium', act: 'alert' },
-  funding: { on: true, th: [5, 5, 3], sev: 'medium', act: 'alert' }, latency: { on: true, th: [30, 75, 20], sev: 'high', act: 'alert' }
+  funding: { on: true, th: [5, 5, 3], sev: 'medium', act: 'alert' }, latency: { on: true, th: [30, 75, 20], sev: 'high', act: 'hold' }
 };
 // Futures-only detectors (contract limits, the CME daily close and weekend, news windows) no longer run. Their old alerts stay in the
 // store and stay readable; the entries stay in DEF so old alert types, names and audit lines still resolve.
 const RETIRED = ['contracts', 'weekend', 'news'];
 RETIRED.forEach((k) => { DEF[k].on = false; });
-// Every rule is Alert Only until staff choose otherwise (the owner has not decided which rules act on their own). OLD_ACT: the
-// defaults before that, used once by actReset to tell a default the board saved from a choice staff made.
+// Rules are Alert Only until staff choose otherwise, except the severe ones (SEVERE: hedging, copying and group trading across
+// accounts, a shared card or payout wallet, a duplicate identity, fills ahead of price moves), which hold the trader's payouts by
+// default (actSevere). OLD_ACT: the defaults before Alert Only, used once by actReset to tell a default the board saved from a
+// choice staff made.
 const OLD_ACT = { hedge: 'hold', copy: 'hold', payment: 'hold', contracts: 'close', consistency: 'hold', multi: 'hold', weekend: 'close', payoutpat: 'hold' };
+const SEVERE = ['hedge', 'copy', 'group', 'payment', 'multi', 'latency'];
 // Rule versions: when a detector's logic is corrected, its older alerts that no longer fire are closed with "Closed: rule corrected"
 // (weekend 2: overnight means across the daily close in New York time, weekend across the Friday close; consistency 2: the plan's
-// own rule on the payout cycle; news 2: orders opened inside the plan's news window around releases on the Settings list)
-const RV = { weekend: 2, consistency: 2, news: 2 };
+// own rule on the payout cycle; news 2: orders opened inside the plan's news window around releases on the Settings list;
+// consistency 3: only accounts with a payout waiting; multi 2: identities matched on the normalised name or the document;
+// hedge, copy 2: perps positions instead of futures trades)
+const RV = { weekend: 2, consistency: 3, news: 2, multi: 2, hedge: 2, copy: 2 };
 // Risk > Settings defaults (the board shows the same ones)
 const SET0 = { closeWhen: 'instant', slack: true, email: true, sla: '24', newsList: 'CPI, NFP, FOMC, EIA Crude, GDP, PCE' };
 const OPEN_ST = ['new', 'investigating', 'second'];
@@ -83,7 +88,7 @@ function newsCounts(name, impact, list) {
 // shows staff picking it for that rule (the What It Does list, or a Thresholds save that changed it from the old default);
 // everything else goes back to Alert Only.
 const LABEL = { alert: ['Alert Only'], hold: ['Hold Payouts'], pause: ['Pause Trading'], close: ['Close the Account', 'Recommend Closing (Holds and Pauses Until Staff Decide)'] };
-const NAMES = { weekend: ['Held Over the Weekend', 'Held Past the Close or Over the Weekend'] };
+const NAMES = { weekend: ['Held Over the Weekend', 'Held Past the Close or Over the Weekend'], multi: ['Over the Account Limit', 'Duplicate Identity or Over the Account Limit'] };
 async function actReset() {
   if (!(await db.one("INSERT INTO kv(k,v) VALUES('risk.act_reset', jsonb_build_object('at', now())) ON CONFLICT (k) DO NOTHING RETURNING k"))) return null;
   const stored = await kv('store.risk.detectors'); const reset = [], kept = [];
@@ -102,6 +107,23 @@ async function actReset() {
   await put('risk.act_reset', { at: new Date().toISOString(), reset, kept });
   await require('./core').audit(null, 'risk.act_reset', reset.join(',') || 'none', { actor: ACTOR, reset, kept, note: 'Rules without a staff choice set to Alert Only' });
   return { reset, kept };
+}
+// One time (kv risk.act_severe), after actReset: the severe rules (SEVERE) now hold payouts by default. The board stores every rule's
+// settings when one is saved, so a stored Alert Only on a severe rule is kept only when the audit log shows staff choosing Alert Only
+// for that rule in the What It Does list; otherwise it becomes Hold Payouts. Any other stored action (pause, close) stays.
+async function actSevere() {
+  if (!(await db.one("INSERT INTO kv(k,v) VALUES('risk.act_severe', jsonb_build_object('at', now())) ON CONFLICT (k) DO NOTHING RETURNING k"))) return null;
+  const stored = await kv('store.risk.detectors'); const set = [], kept = [];
+  if (stored && typeof stored === 'object') {
+    const rows = await db.all("SELECT target FROM audit WHERE action='ui.risk.detection_rule_changed' ORDER BY id"); const last = {};
+    for (const { target } of rows) { const parts = String(target || '').split(' · '); if (parts.length !== 2) continue; const id = Object.keys(DEF).find((k) => (NAMES[k] || [NAME[k]]).includes(parts[0])); const act = Object.keys(LABEL).find((k) => LABEL[k].includes(parts[1])); if (id && act) last[id] = act; }
+    const next = Object.assign({}, stored);
+    SEVERE.forEach((id) => { const c = next[id]; if (!c || typeof c !== 'object' || (c.act && c.act !== 'alert')) return; if (last[id] === 'alert') { kept.push(id); return; } next[id] = Object.assign({}, c, { act: 'hold' }); set.push(id); });
+    if (set.length) await put('store.risk.detectors', next);
+  }
+  await put('risk.act_severe', { at: new Date().toISOString(), set, kept });
+  await require('./core').audit(null, 'risk.act_severe', set.join(',') || 'none', { actor: ACTOR, set, kept, note: 'Severe rules (hedging, copying, group trading, shared card or wallet, duplicate identity, fills ahead of price moves) set to Hold Payouts unless staff chose Alert Only' });
+  return { set, kept };
 }
 
 // ---- FundedSky Trade (perps) detectors ----
@@ -160,17 +182,21 @@ function perpsDetect(o) {
         rec: 'Check whether fills land just before price moves, which can mean the trader is using stale prices or a faster feed.' }); }); }
   return out;
 }
-// What the perps detectors read: prop accounts only (practice accounts have no FundedSky account to alert on)
+// What the perps detectors read: prop accounts only (practice accounts have no FundedSky account to alert on). fills: since `since`;
+// allFills: from LOOKBACK earlier, so positions opened a little before the window are known (riskperps.positions). accts: the prop
+// trade accounts { [id]: { uid, fs, start, rules } }.
+const LOOKBACK = 2 * 864e5;
 async function perpsData(since) {
-  const none = { fills: [], positions: [], funding: [], fsOf: {}, oiOf: null };
+  const none = { fills: [], allFills: [], positions: [], funding: [], fsOf: {}, accts: {}, oiOf: null };
   try {
-    const [fills, positions, funding, tas] = await Promise.all([
-      db.all("SELECT f.acct_id, f.market, f.side, f.sz::float sz, f.px::float px, f.realized::float realized, f.created_at FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND f.created_at > $1 ORDER BY f.id", [since]),
+    const [allFills, positions, funding, tas] = await Promise.all([
+      db.all("SELECT f.id, f.acct_id, f.market, f.side, f.sz::float sz, f.px::float px, f.realized::float realized, f.kind, f.epoch, f.created_at FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND f.created_at > $1 ORDER BY f.id", [new Date(+new Date(since) - LOOKBACK)]),
       db.all("SELECT p.acct_id, p.market, p.sz::float sz, p.lev, ta.rules FROM trade_positions p JOIN trade_accounts ta ON ta.id=p.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND ta.status = 'active'"),
       db.all("SELECT fu.acct_id, fu.market, fu.hour, fu.amount::float amount FROM trade_funding fu JOIN trade_accounts ta ON ta.id=fu.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND fu.hour > $1", [since]),
-      db.all("SELECT id, fs_account FROM trade_accounts WHERE kind <> 'practice' AND fs_account IS NOT NULL")]);
+      db.all("SELECT id, user_id, fs_account, start_balance::float start_balance, rules FROM trade_accounts WHERE kind <> 'practice' AND fs_account IS NOT NULL")]);
+    const t0 = +new Date(since); const fills = allFills.filter((f) => +new Date(f.created_at) > t0);
     let oiOf = null; try { const feed = require('./trade/feed'); if (feed.enabled()) { const F = feed.get(); oiOf = (m) => { try { const q = F.quote(m); return q && q.oi > 0 ? { oi: q.oi, mark: q.mark } : null; } catch (e) { return null; } }; } } catch (e) { oiOf = null; }
-    return { fills, positions, funding, fsOf: Object.fromEntries(tas.map((t) => [t.id, t.fs_account])), oiOf };
+    return { fills, allFills, positions, funding, fsOf: Object.fromEntries(tas.map((t) => [t.id, t.fs_account])), accts: Object.fromEntries(tas.map((t) => [t.id, { uid: t.user_id, fs: t.fs_account, start: t.start_balance, rules: t.rules || {} }])), oiOf };
   } catch (e) { return none; }
 }
 // The detector list for the Risk and Settings boards: [{ id, label, desc, on }] (+ retired, th, sev, act). Stored settings
@@ -180,6 +206,17 @@ const DESC = {
   oi: "A position that is large against the market's open interest cap (a percent of open interest, set in the rules).",
   funding: 'Positions opened just before an hourly funding payment and closed just after it, again and again.',
   latency: 'Quick trades that keep winning, which can mean fills right before a price move or stale-price arbitrage.',
+  hedge: 'Opposite positions in the same market, opened close together and held at the same time, on accounts of one person: the same login, identity, device, sign-in address, card or payout wallet.',
+  copy: 'Different traders opening the same market and side within seconds of each other, sized alike for their accounts, again and again.',
+  group: 'Three or more traders opening the same position in the same few seconds, again and again (a signal group or one person behind several sign-ups).',
+  share: 'Two traders signing in on the same device or from the same home IP address.',
+  payment: 'The same card or payout wallet used by different traders.',
+  hft: 'Most positions held under a minute, which can exploit price delays on the simulator.',
+  martingale: 'Position size doubled after each losing position, several times in a row.',
+  allin: 'Nearly every position at the largest size the leverage cap allows, a sign of gambling rather than a strategy.',
+  consistency: "On a funded account with a payout waiting, the cycle's best day is over the plan's consistency limit and this share of the cycle's profit.",
+  multi: 'Several sign-ups with one identity (legal name and date of birth, or the same document), or one person over the account limits.',
+  payoutpat: 'A payout requested soon after funding, with most of the profit from one position.',
   contracts: 'Retired. Futures only: more contracts than the account allowed.', weekend: 'Retired. Futures only: held past the daily close or over the weekend.', news: 'Retired. Futures only: orders inside a news window.'
 };
 const ORDER = ['lev', 'oi', 'funding', 'latency', 'hedge', 'copy', 'group', 'share', 'payment', 'hft', 'martingale', 'allin', 'consistency', 'vpn', 'multi', 'chargeback', 'payoutpat', 'review', 'contracts', 'weekend', 'news'];
@@ -194,7 +231,7 @@ async function detectorList() {
 // opts.only + opts.th: try one detector with other thresholds. opts.key: also say whether that alert key would be raised (hit).
 async function scan(opts) {
   opts = opts || {};
-  if (!opts.dryRun) await actReset();
+  if (!opts.dryRun) { await actReset(); await actSevere(); }
   const cfg = Object.assign({}, DEF, (await kv('store.risk.detectors')) || {});
   Object.keys(DEF).forEach((k) => { cfg[k] = Object.assign({}, DEF[k], cfg[k] || {}); });
   if (opts.only && DEF[opts.only] && Array.isArray(opts.th)) cfg[opts.only] = Object.assign({}, cfg[opts.only], { on: true, th: opts.th.map((v, i) => (Number.isFinite(Number(v)) ? Number(v) : cfg[opts.only].th[i])) });
@@ -203,7 +240,7 @@ async function scan(opts) {
   const [trades, accts, users, sess, methods, payouts, orders, content, heldRows] = await Promise.all([
     db.all('SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min, a.user_id, a.size, a.plan, a.kind FROM trades t JOIN accounts a ON a.id=t.account_id WHERE t.ts > $1 ORDER BY t.ts', [since]),
     db.all('SELECT id, user_id, plan, size, kind, phase, start_bal::float start_bal, balance::float balance, funded_at, created_at, payout_count, rs, ovr, perks, addons, cycle_best::float cycle_best, cycle_profit_start::float cycle_profit_start, last_payout_at, today_pnl::float today_pnl, today_date FROM accounts'),
-    db.all("SELECT id, first, last, email, country, kyc, role, settings FROM users WHERE role='trader'"),
+    db.all("SELECT id, first, last, email, country, kyc, kyc_status, role, settings FROM users WHERE role='trader'"),
     db.all("SELECT s.user_id, s.ip, s.ua, s.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role='trader'"),
     db.all('SELECT user_id, label, dest_hash FROM payout_methods'),
     db.all("SELECT p.code, p.user_id, p.account_id, p.amount::float amount, p.requested_at, p.status FROM payouts p WHERE p.status IN ('requested','approved')"),
@@ -211,22 +248,31 @@ async function scan(opts) {
     db.all("SELECT k, v FROM kv WHERE k IN ('content.news')"),
     db.all("SELECT account_id, COALESCE(sum(gross),0)::float n FROM payouts WHERE status IN ('requested','approved','failed') GROUP BY 1")
   ]);
+  // device ids (affiliates.seenDevice: kv did.<user>) and card fingerprints (orders.meta.cardFp), for the links between traders
+  const [didRows, cardRows] = await Promise.all([
+    db.all("SELECT substr(k, 5)::int user_id, v FROM kv WHERE k ~ '^did\\.[0-9]+$' AND jsonb_typeof(v) = 'array'"),
+    db.all("SELECT DISTINCT user_id, meta->>'cardFp' fp FROM orders WHERE meta ? 'cardFp' AND status IN ('paid','refunded','pending')")]);
   const U = Object.fromEntries(users.map((u) => [u.id, u])); const A = Object.fromEntries(accts.map((a) => [a.id, a]));
   const HELD = Object.fromEntries(heldRows.map((r) => [r.account_id, r.n]));
+  // Links between traders: one verified identity (server/identity.js), a device, a sign-in address, a card, a payout wallet
+  const IDC = require('./identity').clusters(users);
+  const LK = {}; const tok = (uid, t) => { (LK[uid] = LK[uid] || new Set()).add(t); };
+  Object.entries(IDC.of).forEach(([uid, c]) => tok(uid, 'id:' + c));
+  didRows.forEach((r) => (r.v || []).forEach((d) => tok(r.user_id, 'did:' + d)));
+  sess.forEach((x) => { if (x.ip && !/^(127\.|::1|::ffff:127)/.test(x.ip)) tok(x.user_id, 'ip:' + x.ip); });
+  cardRows.forEach((r) => { if (r.fp) tok(r.user_id, 'card:' + r.fp); });
+  methods.forEach((m) => { if (m.dest_hash) tok(m.user_id, 'wal:' + m.dest_hash); });
+  const LKW = { id: 'Same identity', did: 'Same device', ip: 'Same internet address', card: 'Same card', wal: 'Same payout wallet' };
+  const linkMemo = {}; const link = (a, b) => { if (a == null || b == null || a === b) return []; const k = a < b ? a + '-' + b : b + '-' + a; if (linkMemo[k]) return linkMemo[k];
+    const sa = LK[a], sb = LK[b]; const out = new Set(); if (sa && sb) sa.forEach((t) => { if (sb.has(t)) out.add(LKW[t.slice(0, t.indexOf(':'))]); }); return (linkMemo[k] = [...out]); };
+  const samePerson = (a, b) => IDC.of[a] != null && IDC.of[a] === IDC.of[b];
   const cat = await require('./core').catalog();
   const rules = (a) => { try { return require('./rules').rulesFor(cat, a); } catch (e) { return {}; } };
   const out = [];
   // A rule set to close never closes on its own: the alert is High and recommends closing for staff to decide
   const add = (key, type, accIds, uids, sum, ev, rec, when) => { if (!cfg[type] || cfg[type].on === false || RETIRED.includes(type)) return; const cl = cfg[type].act === 'close'; out.push({ key, type, sev: cl ? 'high' : cfg[type].sev, accts: [...new Set(accIds)], uids: [...new Set(uids)], traders: [...new Set(uids)].map((i) => (U[i] ? short(U[i]) : '?')), sum, ev, rec: cl ? 'Recommended: Close the Account. Needs staff confirmation. ' + rec : rec, when: when || new Date().toISOString() }); };
 
-  // copy trading: different traders, same instrument and side within N seconds
-  { const N = cfg.copy.th[0] * 1000, min = cfg.copy.th[1]; const pair = {};
-    for (let i = 0; i < trades.length; i++) for (let j = i + 1; j < trades.length && new Date(trades[j].ts) - new Date(trades[i].ts) <= N; j++) { const a = trades[i], b = trades[j]; if (a.user_id === b.user_id || a.instrument !== b.instrument || a.side !== b.side) continue; const k = [a.user_id, b.user_id].sort().join('-'); (pair[k] = pair[k] || []).push([a, b]); }
-    Object.entries(pair).filter(([, v]) => v.length >= min).forEach(([k, v]) => add('copy:' + k, 'copy', v.flatMap(([a, b]) => [a.account_id, b.account_id]), v.flatMap(([a, b]) => [a.user_id, b.user_id]), `${v.length} matching ${v[0][0].instrument} trades between two traders, each within ${cfg.copy.th[0]} seconds, in the last 7 days.`, { h: ['Time ET', 'Trader 1', 'Trader 2', 'Gap'], rows: v.slice(0, 12).map(([a, b]) => [tET(a.ts), `${a.side} ${a.qty} ${a.instrument}`, `${b.side} ${b.qty} ${b.instrument}`, ((new Date(b.ts) - new Date(a.ts)) / 1000).toFixed(1) + 's']) }, 'Compare their order sizes and entry times. Hold payouts until it is clear they trade independently.', v[v.length - 1][1].ts)); }
-  // hedging: same trader, two accounts, opposite sides within N seconds
-  { const N = cfg.hedge.th[0] * 1000, min = cfg.hedge.th[1]; const by = {};
-    for (let i = 0; i < trades.length; i++) for (let j = i + 1; j < trades.length && new Date(trades[j].ts) - new Date(trades[i].ts) <= N; j++) { const a = trades[i], b = trades[j]; if (a.user_id !== b.user_id || a.account_id === b.account_id || a.instrument !== b.instrument || a.side === b.side) continue; (by[a.user_id] = by[a.user_id] || []).push([a, b]); }
-    Object.entries(by).filter(([, v]) => v.length >= min).forEach(([uid, v]) => add('hedge:' + uid, 'hedge', v.flatMap(([a, b]) => [a.account_id, b.account_id]), [+uid], `Opposite ${v[0][0].instrument} positions on two of their own accounts, opened within ${cfg.hedge.th[0]} seconds, ${v.length} times in 7 days.`, { h: ['Time ET', 'Account', 'Side', 'Qty'], rows: v.slice(0, 6).flatMap(([a, b]) => [[tET(a.ts), a.account_id, a.side, String(a.qty)], [tET(b.ts), b.account_id, b.side, String(b.qty)]]) }, 'Hedging across accounts breaks the rules. Hold payouts and close the accounts if confirmed.', v[v.length - 1][1].ts)); }
+  // copy trading, hedging and group trading are read from FundedSky Trade fills (riskperps.js, below)
   // shared IP
   { const by = {}; sess.forEach((s) => { if (!s.ip || /^(127\.|::1|::ffff:127)/.test(s.ip)) return; (by[s.ip] = by[s.ip] || new Set()).add(s.user_id); });
     Object.entries(by).filter(([, v]) => v.size >= cfg.share.th[0]).forEach(([ip, v]) => { const ids = [...v]; add('share:' + ip, 'share', accts.filter((a) => v.has(a.user_id) && ['active', 'passed', 'review'].includes(a.phase)).map((a) => a.id), ids, `${ids.length} traders logged in from the same IP address.`, { h: ['Trader', 'IP', 'Device'], rows: sess.filter((s) => s.ip === ip).slice(0, 10).map((s) => [U[s.user_id] ? short(U[s.user_id]) : '?', ip.replace(/\.\d+\.\d+$/, '.x.x'), (s.ua || '').slice(0, 40)]) }, 'Could be a household or an office. Check identities and trades before acting.'); }); }
@@ -234,15 +280,15 @@ async function scan(opts) {
   // matched on the full destination (keyed hash); methods saved before full addresses were kept fall back to the label
   { const by = {}; const labOf = {}; methods.forEach((m) => { const k = m.dest_hash || 'label:' + m.label; labOf[k] = m.label; (by[k] = by[k] || new Set()).add(m.user_id); });
     Object.entries(by).filter(([, v]) => v.size >= cfg.payment.th[0]).forEach(([key, v]) => { const lab = labOf[key]; add('payment:' + (key.startsWith('label:') ? lab : key.slice(0, 16)), 'payment', accts.filter((a) => v.has(a.user_id) && a.kind === 'funded').map((a) => a.id), [...v], `The same payout method is saved by ${v.size} different traders.`, { h: ['Signal', ...[...v].map((i) => (U[i] ? short(U[i]) : '?'))], rows: [['Payout method', ...[...v].map(() => lab)]] }, 'Two traders paid to one wallet or account is a strong sign of one person. Hold payouts.'); }); }
-  // very short holds
+  // shared device: the same browser (fs_did cookie, kept per trader by affiliates.seenDevice) signed in to two or more traders
+  { const by = {}; didRows.forEach((r) => (r.v || []).forEach((d) => { (by[d] = by[d] || new Set()).add(r.user_id); }));
+    Object.entries(by).filter(([, v]) => v.size >= cfg.share.th[0]).forEach(([d, v]) => { const ids = [...v].filter((i) => U[i]); if (ids.length < cfg.share.th[0]) return; add('share:did:' + d.slice(0, 16), 'share', accts.filter((a) => v.has(a.user_id) && ['active', 'passed', 'review'].includes(a.phase)).map((a) => a.id), ids, `${ids.length} traders signed in on the same device.`, { h: ['Trader', 'Device', 'Linked By'], rows: ids.slice(0, 10).map((i) => [short(U[i]), 'Device ' + d.slice(0, 6), link(ids[0], i === ids[0] ? ids[1] : i).join(', ') || 'Same device']) }, 'One browser used by several traders: often one person. Check identities and trades before acting.'); }); }
+  // shared card: the same card (processor fingerprint, kept hashed on the order) paid for two or more traders' orders
+  { const by = {}; cardRows.forEach((r) => { if (r.fp) (by[r.fp] = by[r.fp] || new Set()).add(r.user_id); });
+    Object.entries(by).filter(([, v]) => v.size >= cfg.payment.th[0]).forEach(([fp, v]) => { const ids = [...v].filter((i) => U[i]); if (ids.length < cfg.payment.th[0]) return; add('payment:card:' + fp.slice(0, 16), 'payment', accts.filter((a) => v.has(a.user_id) && ['active', 'passed', 'review'].includes(a.phase)).map((a) => a.id), ids, `The same card paid for orders of ${ids.length} different traders.`, { h: ['Signal', ...ids.map((i) => short(U[i]))], rows: [['Card', ...ids.map(() => 'Card ' + fp.slice(0, 6))]] }, 'One card paying for several traders is a strong sign of one person. Hold payouts.'); }); }
+  // over max contracts (retired, futures trades only; very short holds, max size and doubling after losses read perps fills below)
   { const by = {}; trades.forEach((t) => { (by[t.account_id] = by[t.account_id] || []).push(t); });
-    Object.entries(by).forEach(([id, ts]) => { if (ts.length < 20) return; const sh = ts.filter((t) => (t.hold_min || 0) < cfg.hft.th[0]).length / ts.length * 100; if (sh >= cfg.hft.th[1]) add('hft:' + id, 'hft', [id], [ts[0].user_id], `${Math.round(sh)}% of ${ts.length} trades held under ${cfg.hft.th[0]} minute.`, { h: ['Hold Time', 'Trades', 'Share', 'P&L'], rows: [['Under ' + cfg.hft.th[0] + ' min', String(ts.filter((t) => (t.hold_min || 0) < cfg.hft.th[0]).length), Math.round(sh) + '%', money(ts.filter((t) => (t.hold_min || 0) < cfg.hft.th[0]).reduce((s, t) => s + t.pnl, 0))]] }, 'Check whether the profit comes from price delays on the simulator.'); });
-    // over max contracts and max size on every trade
-    Object.entries(by).forEach(([id, ts]) => { const a = A[id]; if (!a) return; const rr = rules(a); const mx = rr.fullContracts && rr.scaling ? rr.fullContracts : rr.contracts; if (!mx) return; const over = ts.filter((t) => t.qty > mx); if (over.length) add('contracts:' + id, 'contracts', [id], [a.user_id], `${over.length} trades above the max of ${mx} contracts.`, { h: ['Time ET', 'Trade', 'Contracts', 'Max'], rows: over.slice(0, 8).map((t) => [tET(t.ts), `${t.side} ${t.instrument}`, String(t.qty), String(mx)]) }, 'Trading above the contract limit breaks the rules.', over[over.length - 1].ts);
-      if (ts.length >= 20) { const sh = ts.filter((t) => t.qty >= mx).length / ts.length * 100; if (sh >= cfg.allin.th[0]) add('allin:' + id, 'allin', [id], [a.user_id], `${Math.round(sh)}% of ${ts.length} trades at the max size of ${mx} contracts.`, { h: ['Trades', 'At Max', 'Share'], rows: [[String(ts.length), String(ts.filter((t) => t.qty >= mx).length), Math.round(sh) + '%']] }, 'Within the rules, but a sign of gambling. Watch it.'); }
-      // doubling after losses
-      let run = 0, best = 0, seq = []; for (let i = 1; i < ts.length; i++) { if (ts[i - 1].pnl < 0 && ts[i].qty >= ts[i - 1].qty * 2) { run++; seq.push(ts[i - 1], ts[i]); best = Math.max(best, run); } else { run = 0; } }
-      if (best >= cfg.martingale.th[0]) add('martingale:' + id, 'martingale', [id], [a.user_id], `Position size doubled after a loss ${best} times in a row.`, { h: ['Trade', 'Size', 'Result'], rows: seq.slice(-8).map((t, i) => [String(i + 1), `${t.qty} ${t.instrument}`, money(t.pnl)]) }, 'Within the rules unless it breaks a limit. Watch the account.'); }); }
+    Object.entries(by).forEach(([id, ts]) => { const a = A[id]; if (!a) return; const rr = rules(a); const mx = rr.fullContracts && rr.scaling ? rr.fullContracts : rr.contracts; if (!mx) return; const over = ts.filter((t) => t.qty > mx); if (over.length) add('contracts:' + id, 'contracts', [id], [a.user_id], `${over.length} trades above the max of ${mx} contracts.`, { h: ['Time ET', 'Trade', 'Contracts', 'Max'], rows: over.slice(0, 8).map((t) => [tET(t.ts), `${t.side} ${t.instrument}`, String(t.qty), String(mx)]) }, 'Trading above the contract limit breaks the rules.', over[over.length - 1].ts); }); }
   // news windows: an order opened (the trade's close time less its hold) within the account's own news window (rules.js news.win,
   // set on each plan) of a release on the Settings list. Accounts whose plan allows news trading are skipped.
   { const list = String(SET.newsList == null ? SET0.newsList : SET.newsList).split(',').map((s) => s.trim()).filter(Boolean);
@@ -261,25 +307,28 @@ async function scan(opts) {
     Object.entries(wk).forEach(([id, v]) => add('weekend:' + id, 'weekend', [id], [A[id].user_id], `${v.length} trade${v.length > 1 ? 's' : ''} held across the Friday ${rules(A[id]).closeAt || '16:55'} ET close into the weekend.`, { h: ['Opened ET', 'Closed ET', 'Trade', 'Held'], rows: rows(v) }, 'Positions must be flat before the weekend on this plan.', v[v.length - 1][0].ts)); }
   // one day carries the profit: only on funded accounts whose plan has a consistency rule for payouts (not switched off by a card perk
   // or override, not on Daily Payouts), measured as the payout quote does it (rules.payoutQuote): the cycle's best day against the
-  // cycle's profit (money held for open payouts counted back in), over the plan's limit and the detector's own share
+  // cycle's profit (money held for open payouts counted back in), over the plan's limit and the detector's own share.
+  // Only accounts with a payout waiting (requested, approved or failed): without one the payout quote already holds payouts back
+  // until other days catch up, so an alert for every such account (hundreds on a normal book) only buried the ones a person must check.
   { const days = await db.all("SELECT d.account_id, d.day, d.pnl::float pnl FROM days d JOIN accounts a ON a.id=d.account_id WHERE a.kind='funded' AND a.phase IN ('active','review') AND d.day > COALESCE((a.last_payout_at AT TIME ZONE 'America/New_York')::date, '1900-01-01'::date) ORDER BY d.day");
     const by = {}; days.forEach((d) => { (by[d.account_id] = by[d.account_id] || []).push(d); });
     // the day still open counts as a day of the cycle, and in the best day (rules.cycleBest), as the payout quote counts it
     accts.forEach((a) => { if (a.kind === 'funded' && ['active', 'review'].includes(a.phase) && Number(a.today_pnl) > 0) (by[a.id] = by[a.id] || []).push({ account_id: a.id, day: String(a.today_date || '').slice(0, 10) + ' (open)', pnl: Number(a.today_pnl) }); });
     Object.entries(by).forEach(([id, ds]) => { const a = A[id]; if (!a) return; const r = rules(a); if (r.kind !== 'funded' || r.consOff || !(r.consistency > 0 && r.consistency < 100) || (a.addons || []).includes('daily')) return;
-      const cp = a.balance + (HELD[id] || 0) - (a.cycle_profit_start || a.start_bal); const best = require('./rules').cycleBest(a); if (!(cp > 0 && best > 0)) return;
+      if (!(HELD[id] > 0)) return; const cp = a.balance + (HELD[id] || 0) - (a.cycle_profit_start || a.start_bal); const best = require('./rules').cycleBest(a); if (!(cp > 0 && best > 0)) return;
       const pos = ds.filter((d) => d.pnl > 0); const sh = best / cp * 100; const lim = Math.max(r.consistency, Number(cfg.consistency.th[0]) || 0);
       if (sh > lim && pos.length >= 2) add('consistency:' + id, 'consistency', [id], [a.user_id], `Best day is ${Math.round(sh)}% of this payout cycle's profit on a funded account. The plan allows ${r.consistency}%.`, { h: ['Day', 'Profit', 'Share of Cycle'], rows: pos.sort((x, y) => y.pnl - x.pnl).slice(0, 5).map((d) => [/open/.test(String(d.day)) ? String(d.day) : String(d.day).slice(0, 10), money(d.pnl), Math.round(d.pnl / cp * 100) + '%']) }, 'The consistency rule keeps payouts back until other days catch up. Check what made the big day.'); }); }
   // country mismatch
   users.forEach((u) => { if (u.kyc && u.kyc.country && u.country && u.kyc.country !== u.country) add('vpn:' + u.id, 'vpn', accts.filter((a) => a.user_id === u.id && ['active', 'passed', 'review'].includes(a.phase)).map((a) => a.id), [u.id], `Signed up from ${u.country}, identity document from ${u.kyc.country}.`, { h: ['Signal', 'Country'], rows: [['Sign-up', u.country], ['Identity document', u.kyc.country]] }, 'Ask where they live and trade from.'); });
-  // one person over the account limit
-  { const by = {}; users.forEach((u) => { if (u.kyc && u.kyc.name && u.kyc.dob) { const k = u.kyc.name.toLowerCase() + '|' + u.kyc.dob; (by[k] = by[k] || []).push(u.id); } });
-    Object.entries(by).forEach(([k, ids]) => { const ac = accts.filter((a) => ids.includes(a.user_id) && ['active', 'review'].includes(a.phase)); const ev = ac.filter((a) => a.kind === 'evaluation').length, fu = ac.filter((a) => a.kind === 'funded').length; if (ev > cfg.multi.th[0] || fu > cfg.multi.th[1] || ids.length > 1 && fu > 1) add('multi:' + k, 'multi', ac.map((a) => a.id), ids, `${ids.length > 1 ? ids.length + ' sign-ups with the same identity hold' : 'Holds'} ${ev} evaluations and ${fu} funded accounts.`, { h: ['Sign-Up', 'Email', 'Open Accounts'], rows: ids.map((i) => [short(U[i]), U[i].email.replace(/^(.).*(@.*)$/, '$1***$2'), String(ac.filter((a) => a.user_id === i).length)]) }, 'One person may hold a limited number of accounts.'); }); }
+  // one person: sign-ups that share a verified (or submitted) identity (identity.js: the normalised legal name and date of birth, or
+  // the document's last 4, date of birth and country), and one identity over the account limits
+  { Object.values(IDC.members).forEach((ids) => { ids = ids.filter((i) => U[i]).sort((x, y) => x - y); if (!ids.length) return; const ac = accts.filter((a) => ids.includes(a.user_id) && ['active', 'review'].includes(a.phase)); const ev = ac.filter((a) => a.kind === 'evaluation').length, fu = ac.filter((a) => a.kind === 'funded').length;
+      if (!(ev > cfg.multi.th[0] || fu > cfg.multi.th[1] || (ids.length > 1 && ac.length > 0))) return;
+      const k0 = U[ids[0]].kyc || {}; const k = k0.name && k0.dob ? String(k0.name).toLowerCase() + '|' + k0.dob : 'id:' + ids[0];
+      add('multi:' + k, 'multi', ac.map((a) => a.id), ids, `${ids.length > 1 ? ids.length + ' sign-ups with the same identity hold' : 'Holds'} ${ev} evaluations and ${fu} funded accounts.`, { h: ['Sign-Up', 'Email', 'Open Accounts', 'Matched On'], rows: ids.map((i) => [short(U[i]), U[i].email.replace(/^(.).*(@.*)$/, '$1***$2'), String(ac.filter((a) => a.user_id === i).length), i === ids[0] ? 'First sign-up' : (IDC.reason(ids[0], i).join(', ') || 'Through another sign-up')]) }, ids.length > 1 ? 'One person with several sign-ups: their accounts count together against the caps. Hold payouts until it is clear who trades them.' : 'One person may hold a limited number of accounts.'); }); }
   // payment trouble before buying
   { const by = {}; orders.forEach((o) => { if (o.status === 'pending' && new Date(o.created_at) < new Date(Date.now() - 1800000)) by[o.user_id] = (by[o.user_id] || 0) + 1; });
     Object.entries(by).filter(([, n]) => n >= cfg.chargeback.th[0]).forEach(([uid, n]) => add('chargeback:' + uid, 'chargeback', accts.filter((a) => a.user_id === +uid && a.phase === 'active').map((a) => a.id), [+uid], `${n} checkouts started and not paid in 30 days.`, { h: ['Signal', 'Count'], rows: [['Unpaid checkouts', String(n)]] }, 'Several failed payments often end in a chargeback.')); }
-  // payout right after passing
-  { payouts.forEach((p) => { const a = A[p.account_id]; if (!a || !a.funded_at) return; if (new Date(p.requested_at) - new Date(a.funded_at) > 3 * 864e5) return; const ts = trades.filter((t) => t.account_id === p.account_id && t.pnl > 0); const tot = ts.reduce((s, t) => s + t.pnl, 0); const big = ts.sort((x, y) => y.pnl - x.pnl)[0]; if (big && tot > 0 && big.pnl / tot * 100 >= cfg.payoutpat.th[0]) add('payoutpat:' + p.code, 'payoutpat', [p.account_id], [p.user_id], `Payout ${p.code} asked for soon after funding, ${Math.round(big.pnl / tot * 100)}% of profit from one trade.`, { h: ['Payout', 'Amount', 'Biggest Trade'], rows: [[p.code, money(p.amount), money(big.pnl)]] }, 'Review the trade before approving.', p.requested_at); }); }
   // orders that need a person: paid while the order changed (payments.js settle), or refunded or charged back after what the order's
   // free packs gave was already used (packs.js onRefund). They stay listed while the order is in that state.
   { const rows = await db.all("SELECT o.code, o.user_id, o.status, o.meta->'payReview' pr, o.meta->'refundFlags' rf, COALESCE(o.refunded_at, o.created_at) at FROM orders o WHERE (o.status='pending' AND o.meta ? 'payReview') OR o.meta ? 'refundFlags'");
@@ -290,7 +339,15 @@ async function scan(opts) {
   // and fills that keep landing right before a move. Pure detectors (perpsDetect) over what the trade tables hold.
   { const pd = await perpsData(since);
     const hits = perpsDetect({ fills: pd.fills, positions: pd.positions, funding: pd.funding, th: { lev: cfg.lev.th, oi: cfg.oi.th, funding: cfg.funding.th, latency: cfg.latency.th }, oiOf: pd.oiOf, on: { lev: cfg.lev.on !== false, oi: cfg.oi.on !== false, funding: cfg.funding.on !== false, latency: cfg.latency.on !== false } });
-    hits.forEach((x) => { const acc = pd.fsOf[x.acct]; const a = acc && A[acc]; if (!a) return; add(x.type + ':' + acc, x.type, [acc], [a.user_id], x.sum, x.ev, x.rec, x.when); }); }
+    hits.forEach((x) => { const acc = pd.fsOf[x.acct]; const a = acc && A[acc]; if (!a) return; add(x.type + ':' + acc, x.type, [acc], [a.user_id], x.sum, x.ev, x.rec, x.when); });
+    // positions rebuilt from the fills: hedging across linked accounts, copying between traders, group trading, very short holds,
+    // doubling after losses, max size on every trade, and a payout right after funding (riskperps.js)
+    const RP = require('./riskperps'); const pos = RP.positions(pd.allFills); const T = (k) => cfg[k].th; const ON = (k) => cfg[k].on !== false && !RETIRED.includes(k);
+    const cross = RP.crossDetect({ pos, accts: pd.accts, link, same: samePerson, since, th: { hedge: T('hedge'), copy: T('copy'), group: T('group') }, on: { hedge: ON('hedge'), copy: ON('copy'), group: ON('group') } });
+    const own = RP.acctDetect({ pos, accts: pd.accts, since, levCap: require('./rules').levCap, th: { hft: T('hft'), martingale: T('martingale'), allin: T('allin') }, on: { hft: ON('hft'), martingale: ON('martingale'), allin: ON('allin') } });
+    const fsPos = {}; pos.forEach((x) => { const fs = (pd.accts[x.acct] || {}).fs; if (fs) (fsPos[fs] = fsPos[fs] || []).push(x); });
+    const pat = ON('payoutpat') ? RP.payoutPattern(payouts.map((p) => ({ code: p.code, uid: p.user_id, fs: p.account_id, amount: p.amount, requested_at: p.requested_at, funded_at: (A[p.account_id] || {}).funded_at })), fsPos, T('payoutpat')) : [];
+    cross.concat(own, pat).forEach((x) => { const ids = x.accts.filter((id) => A[id]); if (!x.uids.every((u) => U[u])) return; add(x.key, x.type, ids, x.uids, x.sum, x.ev, x.rec, x.when); }); }
   if (opts.dryRun) { const mine = opts.only ? out.filter((x) => x.type === opts.only) : out; return { dryRun: true, days: Math.round((Date.now() - since) / 864e5), alerts: mine.length, keys: mine.slice(0, 20).map((x) => x.key), ...(opts.key ? { hit: mine.some((x) => x.key === String(opts.key)) } : {}) }; }
   // Only one scan merges, acts and stores at a time (the automation and Scan Now can overlap). The second waits here for the first
   // to finish, then reads the alerts the first stored, so an alert the first raised is not new again and is never acted on twice.
@@ -338,7 +395,7 @@ async function holdIfFree(code, entry) {
   return !!(await db.one('UPDATE kv SET v = v || jsonb_build_object($2::text, $3::jsonb), updated_at=now() WHERE k=$1 AND NOT (v ? $2) RETURNING 1', [HOLDK, code, JSON.stringify(entry)]));
 }
 const autoEntry = (rec) => ({ by: ACTOR, note: `Held by the risk scan for ${rec.ids[rec.ids.length - 1]}`, at: new Date().toISOString(), auto: rec.key, alert: rec.ids[rec.ids.length - 1] });
-const NAME = { hedge: 'Hedging Across Accounts', copy: 'Copy Trading Between Traders', group: 'Group Trading', share: 'Shared Device or IP', payment: 'Shared Card or Payout Wallet', hft: 'Very Short Holds', news: 'News Window Trade', contracts: 'Over Max Contracts', martingale: 'Doubling After Losses', allin: 'Max Size on Every Trade', consistency: 'One Day Carries the Profit', vpn: 'Country Mismatch', multi: 'Over the Account Limit', weekend: 'Held Past the Close or Over the Weekend', chargeback: 'Chargeback Risk', payoutpat: 'Payout Right After Passing', review: 'Order Needs Review', lev: 'Leverage Near the Cap', oi: 'Position Large Against Open Interest', funding: 'Funding Farming', latency: 'Fills Ahead of Price Moves' };
+const NAME = { hedge: 'Hedging Across Accounts', copy: 'Copy Trading Between Traders', group: 'Group Trading', share: 'Shared Device or IP', payment: 'Shared Card or Payout Wallet', hft: 'Very Short Holds', news: 'News Window Trade', contracts: 'Over Max Contracts', martingale: 'Doubling After Losses', allin: 'Max Size on Every Trade', consistency: 'One Day Carries the Profit', vpn: 'Country Mismatch', multi: 'Duplicate Identity or Over the Account Limit', weekend: 'Held Past the Close or Over the Weekend', chargeback: 'Chargeback Risk', payoutpat: 'Payout Right After Passing', review: 'Order Needs Review', lev: 'Leverage Near the Cap', oi: 'Position Large Against Open Interest', funding: 'Funding Farming', latency: 'Fills Ahead of Price Moves' };
 const PAY_BELL = ['A payout on your account is being reviewed', 'Our team is taking a closer look before it is approved. You do not need to do anything. Support will contact you if we need more.'];
 const PAUSE_BELL = (ids) => ['New trades are paused while we review your account', `You cannot open new trades on ${ids.join(', ')} for now. Support will contact you if we need anything.`];
 
@@ -422,6 +479,7 @@ async function blockFor(userId, code) { return Object.values(await autoAll()).fi
 async function staffReleased(userId, code) { for (const o of Object.values(await autoAll())) if (o.open && o.block && o.uids.includes(+userId) && !(o.released || []).includes(code)) { o.released = (o.released || []).concat([code]); await autoPut(o.key, o); } }
 // A payout requested while a scan hold covers the trader goes straight on hold (the trader gets the same neutral bell)
 async function onRequest(code, userId) {
+  soon();
   try { const o = await blockFor(userId, code); if (!o) return;
     if (!(await holdIfFree(code, autoEntry(o)))) return;
     o.held.push(code); await autoPut(o.key, o);
@@ -451,6 +509,52 @@ async function staffSave(list) {
 }
 async function afterStaffSave(value, decided, by) {
   for (const x of decided) { if (value.some((y) => y.key === x.key && OPEN_ST.includes(y.st))) continue; await release(x.key, by, x.st === 'dismissed' ? 'Alert dismissed' : 'Alert decided'); }
+}
+
+// ---- Evidence for one payout (Risk › Payout Reviews drawer): who the trader is linked to, and what the cross-account detectors
+// find on their perps fills over the last `days` days, worked out now (nothing stored, nothing acted on). Hedge and copy list every
+// match, also below the rule's count (reach says whether the rule fires); group, latency use the rule's own thresholds.
+const EV_TYPES = ['hedge', 'copy', 'group', 'latency', 'multi', 'payment', 'share', 'hft', 'payoutpat', 'vpn'];
+async function evidence(code, days) {
+  const p = await db.one('SELECT code, user_id, account_id, requested_at, status FROM payouts WHERE code=$1', [String(code || '')]); if (!p) require('./util').bad('Payout not found', 404);
+  days = Math.max(7, Math.min(90, Number(days) || 30)); const since = new Date(Date.now() - days * 864e5); const uid = p.user_id;
+  const cfg = Object.assign({}, DEF, (await kv('store.risk.detectors')) || {}); Object.keys(DEF).forEach((k) => { cfg[k] = Object.assign({}, DEF[k], cfg[k] || {}); });
+  const I = require('./identity'); const RP = require('./riskperps');
+  const links = await I.linksOf(uid); const ids = [uid].concat(links.map((l) => l.id)); const LW = Object.fromEntries(links.map((l) => [l.id, l.why]));
+  const idWhy = Object.values(I.WHY);
+  const [accts, tas] = await Promise.all([
+    db.all("SELECT id, user_id, kind, phase, size::float size FROM accounts WHERE user_id = ANY($1::int[]) ORDER BY user_id, created_at DESC", [ids]),
+    db.all("SELECT id, user_id, fs_account, start_balance::float start_balance, rules FROM trade_accounts WHERE user_id = ANY($1::int[]) AND kind <> 'practice' AND fs_account IS NOT NULL", [ids])]);
+  const mineIds = tas.map((t) => t.id); const T = (k) => cfg[k].th.map(Number);
+  const win = Math.max(T('copy')[0] || 0, T('group')[1] || 0, 1);
+  const [own, near] = mineIds.length ? await Promise.all([
+    db.all('SELECT id, acct_id, market, side, sz::float sz, px::float px, realized::float realized, kind, epoch, created_at FROM trade_fills WHERE acct_id = ANY($1::bigint[]) AND created_at > $2 ORDER BY id', [mineIds, new Date(+since - LOOKBACK)]),
+    // other traders' opening fills on the same market within the copy / group window of one of this person's opening fills
+    db.all(`SELECT DISTINCT f2.id, f2.acct_id, f2.market, f2.side, f2.sz::float sz, f2.px::float px, f2.realized::float realized, f2.kind, f2.epoch, f2.created_at FROM trade_fills f1
+      JOIN trade_fills f2 ON f2.market = f1.market AND f2.created_at BETWEEN f1.created_at - make_interval(secs => $3) AND f1.created_at + make_interval(secs => $3) AND f2.acct_id <> ALL($1::bigint[])
+      JOIN trade_accounts t2 ON t2.id = f2.acct_id AND t2.kind <> 'practice' AND t2.fs_account IS NOT NULL
+      WHERE f1.acct_id = ANY($1::bigint[]) AND f1.created_at > $2 AND f1.kind = 'trade' AND f1.realized = 0 AND f2.kind = 'trade' AND f2.realized = 0 LIMIT 20000`, [mineIds, since, win])]) : [[], []];
+  const others = near.length ? await db.all('SELECT id, user_id, fs_account, start_balance::float start_balance, rules FROM trade_accounts WHERE id = ANY($1::bigint[])', [[...new Set(near.map((f) => f.acct_id))]]) : [];
+  const A = Object.fromEntries(tas.concat(others).map((t) => [t.id, { uid: t.user_id, fs: t.fs_account, start: t.start_balance, rules: t.rules || {} }]));
+  // links as seen from this trader (a link between two other sign-ups that does not involve them is not shown here)
+  const link = (a, b) => (a === uid ? LW[b] || [] : b === uid ? LW[a] || [] : (LW[a] && LW[b] ? ['Both linked to this trader'] : []));
+  const same = (a, b) => { const o = a === uid ? b : b === uid ? a : null; return o != null && (LW[o] || []).some((w) => idWhy.includes(w)); };
+  const pos = RP.positions(own.concat(near));
+  const every = RP.crossDetect({ pos, accts: A, link, same, since, th: { hedge: [T('hedge')[0], 1], copy: [T('copy')[0], 1, T('copy')[2]], group: T('group') } }).filter((x) => x.uids.includes(uid));
+  const reach = (x) => (x.type === 'hedge' ? T('hedge')[1] : x.type === 'copy' ? T('copy')[1] : 0);
+  const matches = every.map((x) => ({ type: x.type, label: NAME[x.type], key: x.key, sum: x.sum, ev: x.ev, count: x.n, need: reach(x) || null, fires: x.type === 'group' || x.n >= reach(x), uids: x.uids, link: x.link || [] }));
+  // quick round trips on this trader's own accounts, against the latency rule
+  const mine = own.filter((f) => +new Date(f.created_at) > +since && (A[f.acct_id] || {}).uid === uid); const trips = roundTrips(mine); const [lsec, lpct, lmin] = T('latency');
+  const quick = trips.filter((t) => t.sec <= lsec); const won = quick.filter((t) => t.realized > 0).length;
+  const latency = { trips: trips.length, quick: quick.length, maxSec: lsec, winPct: quick.length ? Math.round(won / quick.length * 100) : 0, realized: Math.round(quick.reduce((s, t) => s + t.realized, 0) * 100) / 100, needPct: lpct, needN: lmin, fires: quick.length >= lmin && quick.length && won / quick.length * 100 >= lpct };
+  const al = ((await kv('store.risk.alerts')) || []).filter((a) => (a.uids || []).includes(uid) && EV_TYPES.includes(a.type) && (OPEN_ST.includes(a.st) || Date.now() - new Date(a.last || a.first) < 90 * 864e5))
+    .slice(0, 30).map((a) => ({ id: a.id, type: a.type, label: NAME[a.type] || a.type, st: a.st, sev: a.sev, sum: a.sum, first: a.first, gone: !!a.gone }));
+  const U = Object.fromEntries((await db.all('SELECT id, tid, first, last FROM users WHERE id = ANY($1::int[])', [[...new Set(matches.flatMap((m) => m.uids).concat(ids))]])).map((u) => [u.id, u]));
+  const who = (i) => (U[i] ? { id: i, tid: U[i].tid, name: `${U[i].first} ${(U[i].last || '').charAt(0)}.` } : { id: i });
+  return { code: p.code, trader: who(uid), days, at: new Date().toISOString(),
+    links: links.map((l) => Object.assign(who(l.id), { why: l.why, accounts: accts.filter((a) => a.user_id === l.id).map((a) => ({ id: a.id, kind: a.kind, phase: a.phase, size: a.size })) })),
+    accounts: accts.filter((a) => a.user_id === uid).map((a) => ({ id: a.id, kind: a.kind, phase: a.phase, size: a.size })),
+    matches: matches.map((m) => Object.assign({}, m, { traders: m.uids.map(who) })), latency, alerts: al };
 }
 
 // ---- Daily summary by email (Risk > Settings > Daily Summary by Email at 6:00 PM ET), to active admin and risk staff ----
@@ -494,6 +598,11 @@ let timer = null;
 let first = null;
 // The 10-minute timer never starts a scan while the last one from this server is still going (it skips that turn)
 let running = null;
-function start() { if (timer) return; const run = () => { if (running) return running; running = scan().catch((e) => console.error('risk scan', e.message)).then(() => dailySummary().catch((e) => console.error('risk summary', e.message))).finally(() => { running = null; }); return running; }; timer = setInterval(run, 10 * 60000); first = setTimeout(run, 20000); }
-function stop() { clearInterval(timer); clearTimeout(first); timer = null; first = null; }
-module.exports = { act, RISK_REASON, RETIRED, roundTrips, perpsDetect, detectorList, scan, start, stop, actLocked, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };
+const run = () => { if (running) return running; running = scan().catch((e) => console.error('risk scan', e.message)).then(() => dailySummary().catch((e) => console.error('risk summary', e.message))).finally(() => { running = null; }); return running; };
+function start() { if (timer) return; timer = setInterval(run, 10 * 60000); first = setTimeout(run, 20000); }
+// A payout request runs the scan soon (once per minute at most), so hedging, copying or a duplicate identity behind it is raised and
+// acted on (a severe rule holds the payout) before staff review it, rather than at the next 10-minute turn. Only while the timer runs.
+let soonT = null;
+function soon() { if (!timer || soonT) return; soonT = setTimeout(() => { run(); setTimeout(() => { soonT = null; }, 60000).unref(); }, 3000); soonT.unref(); }
+function stop() { clearInterval(timer); clearTimeout(first); clearTimeout(soonT); timer = null; first = null; soonT = null; }
+module.exports = { act, actSevere, SEVERE, evidence, RISK_REASON, RETIRED, roundTrips, perpsDetect, detectorList, scan, start, stop, actLocked, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };

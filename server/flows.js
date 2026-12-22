@@ -97,7 +97,20 @@ async function sumsubHandle(ev, c) {
   }
   const rr = (state && state.reviewResult) || {}; const ans = state && state.reviewStatus === 'completed' ? rr.reviewAnswer : null;
   const applicantId = now.applicantId || ev.applicantId || null; let applied = null; let r = null;
+  // A pass whose details match another sign-up (identity.matchesFor: the same legal name and date of birth, or the same document)
+  // is not applied: the check waits in Users › KYC Reviews (kyc.dup names the match) and two staff members approve it by hand
+  // (admin.js). The details are read from Sumsub first; when they cannot be read, the details already on file are matched.
+  let dup = [];
   if (ans === 'GREEN') {
+    const cur = await db.one('SELECT kyc_status FROM users WHERE id=$1', [uid]);
+    if (cur && cur.kyc_status !== 'verified') { await kycSync(uid).catch((e) => console.error('kyc details', uid, e.message)); dup = await require('./identity').matchesFor(uid, ((await db.one('SELECT kyc FROM users WHERE id=$1', [uid])) || {}).kyc || {}).catch(() => []); }
+  }
+  if (ans === 'GREEN' && dup.length) {
+    const p = await db.one(`UPDATE users u SET kyc_status='submitted', kyc = COALESCE(u.kyc,'{}'::jsonb) || $2::jsonb FROM (SELECT id, kyc_status AS prev FROM users WHERE id=$1 FOR UPDATE) p WHERE u.id=p.id AND p.prev <> 'verified' RETURNING p.prev, u.tid`,
+      [uid, JSON.stringify({ provider: 'Sumsub', applicantId, dup: { with: dup.map((m) => m.tid), why: [...new Set(dup.flatMap((m) => m.why))], at: new Date().toISOString(), sumsub: 'GREEN' } })]);
+    if (p) { r = p; applied = 'submitted'; await core.audit(null, 'kyc.duplicate', p.tid || String(uid), { with: dup.map((m) => m.tid), why: [...new Set(dup.flatMap((m) => m.why))], step: 'Sumsub passed; held for two staff approvals' });
+      I.alert('kyc', `:busts_in_silhouette: Identity check for user ${uid} passed at Sumsub but matches another sign-up (${dup.map((m) => m.tid).join(', ')}). It waits in Users, KYC Reviews for two approvals.`); }
+  } else if (ans === 'GREEN') {
     r = await kycSet(uid, 'verified', { provider: 'Sumsub', applicantId, at: new Date().toISOString() }); applied = 'verified';
     kycSync(uid).catch((e) => console.error('kyc details', uid, e.message));
     if (r && r.prev !== 'verified') { require('./mail').t('kycok', uid, { url: require('./auth').BASE() + '/app#payouts' }); await core.notify(null, uid, 'Identity verified', 'You can now receive payouts.', 'settings?tab=identity'); }

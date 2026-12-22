@@ -91,6 +91,8 @@ CREATE TABLE IF NOT EXISTS trade_fills (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS trade_fills_acct ON trade_fills(acct_id, id DESC);
+-- By time: the risk scan reads the last 7 days of fills, and the payout evidence looks for other accounts' fills seconds apart
+CREATE INDEX IF NOT EXISTS trade_fills_time ON trade_fills(created_at);
 CREATE OR REPLACE FUNCTION trade_fills_no_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'trade_fills rows cannot be changed'; END $$;
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trade_fills_ro' AND tgrelid = 'trade_fills'::regclass) THEN
