@@ -488,29 +488,32 @@ class Component extends DCLogic {
       // a 2-Step plan with no switch of its own follows its family's (server packs.ladderFor)
       const ldOn = (id) => (LD.plans[id] != null ? LD.plans[id] : LD.plans[fam(id)]) !== false;
       const nAcc = st.cart.filter((c) => ldOn(c.plan)).reduce((n, c) => n + c.qty, 0);
-      const tier = LAD.filter((t) => nAcc >= t.n).pop(); const nextT = LAD.find((t) => nAcc < t.n);
+      // a step with a smallest order (t.min, paid after discounts) counts once the priced cart reaches it (server packs.ladderFor)
+      const paidNow = pr && pr.total != null ? Number(pr.total) : null; const minOk = (t) => !t.min || (paidNow != null && paidNow + 1e-9 >= t.min);
+      const reach = (t) => nAcc >= t.n && minOk(t); const minTxt = (t) => (t.min ? 'Orders from $' + Number(t.min).toLocaleString('en-US') : '');
+      const tier = LAD.filter(reach).pop(); const nextT = LAD.find((t) => !reach(t) && (!tier || t.n >= tier.n));
       const curOk = ldOn(cur.plan); const okNames = heads.filter((p) => ldOn(p.id)).map((p) => p.short); const okTxt = okNames.length > 1 ? okNames.slice(0, -1).join(', ') + ' and ' + okNames[okNames.length - 1] : (okNames[0] || '');
       const cnt = (t) => t.packs.reduce((m, k) => { m[k] = (m[k] || 0) + 1; return m; }, {});
-      const allKinds = (t) => t.packs.length >= 3 && new Set(t.packs).size === t.packs.length;
+      const allKinds = (t) => LD.packs.length >= 3 && t.packs.length === LD.packs.length && LD.packs.every((p) => t.packs.includes(p.id));
       const pname = (t) => { if (allKinds(t)) return 'One of every pack'; const parts = Object.entries(cnt(t)).map(([k, n]) => (n > 1 ? n + ' ' : '') + PKD(k).short + (n > 1 ? ' Packs' : ' Pack')); if (t.credits) parts.push(t.credits.toLocaleString('en-US') + ' Credits'); return parts.join(' + '); };
       const title = (t) => (allKinds(t) ? 'The Full Pack Stack' : pname(t));
-      ladder = LAD.map((t, i) => { const got = nAcc >= t.n; const here = tier === t; const isNext = !!nextT && nextT.n === t.n && (curOk || nAcc > 0); const last = i === LAD.length - 1;
+      ladder = LAD.map((t, i) => { const got = reach(t); const here = tier === t; const isNext = !!nextT && nextT.n === t.n && (curOk || nAcc > 0); const last = i === LAD.length - 1;
         const chips = allKinds(t) ? [{ name: `All ${t.packs.length} Packs`, bg: 'linear-gradient(90deg,#1C5FA8,#15805C 30%,#4E2DB8 55%,#C98A1B 78%,#7E8798)', glow: 'rgba(142,108,240,.25)', glyph: 'white', hasQty: false, qty: '' }]
           : Object.entries(cnt(t)).map(([k, n]) => { const ch = CHIP[k] || CHIP.orbit; return { name: PKD(k).short, bg: ch[0], glow: ch[1], glyph: ch[2], hasQty: n > 1, qty: '×' + n }; });
-        return { when: last ? `${t.n}+ Accounts` : `${t.n} Accounts`, what: title(t), chips, fx: got || isNext ? 'none' : 'saturate(.35) brightness(.7)',
+        return { when: last ? `${t.n}+ Accounts` : `${t.n} Accounts`, what: title(t) + (t.min ? ' · ' + minTxt(t) : ''), chips, fx: got || isNext ? 'none' : 'saturate(.35) brightness(.7)',
           bg: here ? '#13202E' : '#111113', bd: here ? '#7CC4FF' : '#26262A', fg: got || isNext ? '#F4F2F1' : '#9C9693', sub: got || isNext ? '#D4CFCD' : '#9C9693',
-          st: here ? 'Included' : got ? 'Unlocked' : `+${t.n - nAcc} More`, stBg: here ? '#7CC4FF' : '#26262A', stFg: here ? '#08080A' : isNext ? '#7CC4FF' : '#D4CFCD' }; });
-      const top = LAD[LAD.length - 1]; const gotTop = nAcc >= top.n; const leftN = top.n - nAcc; const worth = top.packs.reduce((a, k) => a + PKD(k).usd, 0) + (top.credits || 0) / ((cat.credits && cat.credits.perDollar) || 100);
+          st: here ? 'Included' : got ? 'Unlocked' : nAcc >= t.n ? '$' + Number(t.min).toLocaleString('en-US') + ' Order' : `+${t.n - nAcc} More`, stBg: here ? '#7CC4FF' : '#26262A', stFg: here ? '#08080A' : isNext ? '#7CC4FF' : '#D4CFCD' }; });
+      const top = LAD[LAD.length - 1]; const gotTop = reach(top); const leftN = Math.max(0, top.n - nAcc); const needMin = !gotTop && nAcc >= top.n; const worth = top.packs.reduce((a, k) => a + PKD(k).usd, 0) + (top.credits || 0) / ((cat.credits && cat.credits.perDollar) || 100);
       goal = { show: true, locked: !gotTop, open: gotTop, have: Math.min(nAcc, top.n), need: top.n, pct: Math.min(100, nAcc / top.n * 100).toFixed(1) + '%', worth: '$' + Math.round(worth).toLocaleString('en-US'),
-        eyebrow: 'Top Reward', title: title(top), sub: allKinds(top) ? 'One of every pack: ' + top.packs.map((k) => PKD(k).short).join(' · ') : 'With ' + top.n + ' or more accounts in one order',
+        eyebrow: 'Top Reward', title: title(top), sub: (allKinds(top) ? 'One of every pack: ' + top.packs.map((k) => PKD(k).short).join(' · ') : 'With ' + top.n + ' or more accounts in one order') + (top.min ? `, on orders from $${Number(top.min).toLocaleString('en-US')} (paid, after discounts)` : ''),
         // the art fits the reward: fewer packs are drawn bigger and the box is only as wide as the stack
         ...(() => { const ids = top.packs.slice(0, 5); const n = ids.length; const w = n <= 2 ? 74 : n === 3 ? 62 : 52; const k = w / 52; const step = n <= 2 ? w + 10 : n === 3 ? w - 4 : 56;
           return { stack: ids.map((id, i) => ({ id, x: (i * step) + 'px', z: i + 1, sc: 'scale(' + k.toFixed(3) + ')' })), vw: ((n - 1) * step + w + 6) + 'px', vh: Math.ceil(73 * k + 4) + 'px' }; })(),
-        msgA: gotTop ? 'Unlocked. ' : curOk ? 'Add ' : 'Free packs come with ', msgB: gotTop ? (allKinds(top) ? `All ${top.packs.length} packs` : title(top)) : curOk ? `${leftN} more ${leftN === 1 ? 'account' : 'accounts'}` : okTxt, msgC: gotTop ? (allKinds(top) || top.packs.length > 1 ? ' are free with this order.' : ' is free with this order.') : curOk ? ' to unlock' : ' accounts.',
-        pill: gotTop ? 'Free With This Order' : curOk ? `Add ${leftN} to Unlock` : `${okTxt} Only`, pillBg: gotTop ? '#7CC4FF' : '#26262A', pillFg: gotTop ? '#08080A' : '#D4CFCD', cursor: gotTop || !curOk ? 'default' : 'pointer',
-        act: () => { if (gotTop || !curOk) return; let need = leftN; const cart = st.cart.map((c) => { if (c.id !== cur.id || !need) return c; const add = Math.min(need, 5 - c.qty); need -= add; return Object.assign({}, c, { qty: c.qty + add }); }); let nid = st.nextId; while (need > 0) { const q = Math.min(5, need); cart.push({ id: nid++, plan: cur.plan, size: cur.size, platform: '', addons: {}, qty: q }); need -= q; } this.setCart(cart, { nextId: nid }); },
+        msgA: gotTop ? 'Unlocked. ' : needMin ? 'Unlocks when the order comes to ' : curOk ? 'Add ' : 'Free packs come with ', msgB: gotTop ? (allKinds(top) ? `All ${top.packs.length} packs` : title(top)) : needMin ? '$' + Number(top.min).toLocaleString('en-US') : curOk ? `${leftN} more ${leftN === 1 ? 'account' : 'accounts'}` : okTxt, msgC: gotTop ? (allKinds(top) || top.packs.length > 1 ? ' are free with this order.' : ' is free with this order.') : needMin ? ' or more.' : curOk ? ' to unlock' : ' accounts.',
+        pill: gotTop ? 'Free With This Order' : needMin ? `$${Number(top.min).toLocaleString('en-US')} Order` : curOk ? `Add ${leftN} to Unlock` : `${okTxt} Only`, pillBg: gotTop ? '#7CC4FF' : '#26262A', pillFg: gotTop ? '#08080A' : '#D4CFCD', cursor: gotTop || !curOk || needMin ? 'default' : 'pointer',
+        act: () => { if (gotTop || !curOk || needMin) return; let need = leftN; const cart = st.cart.map((c) => { if (c.id !== cur.id || !need) return c; const add = Math.min(need, 5 - c.qty); need -= add; return Object.assign({}, c, { qty: c.qty + add }); }); let nid = st.nextId; while (need > 0) { const q = Math.min(5, need); cart.push({ id: nid++, plan: cur.plan, size: cur.size, platform: '', addons: {}, qty: q }); need -= q; } this.setCart(cart, { nextId: nid }); },
         line: gotTop ? '#7CC4FF' : '#3A3A40', bg: gotTop ? '#13202E' : '#111113', fx: gotTop ? 'none' : 'saturate(.35) brightness(.7)' };
-      packNudge = !curOk && !nAcc ? `Free packs come with ${okTxt} accounts` : !curOk && nextT ? `${okTxt} accounts count toward free packs` : nextT ? `Add ${nextT.n - nAcc} more for ${title(nextT)}` : 'Top reward unlocked';
+      packNudge = !curOk && !nAcc ? `Free packs come with ${okTxt} accounts` : !curOk && nextT ? `${okTxt} accounts count toward free packs` : nextT ? (nAcc >= nextT.n ? `${title(nextT)} with orders from $${Number(nextT.min).toLocaleString('en-US')}` : `Add ${nextT.n - nAcc} more for ${title(nextT)}`) : 'Top reward unlocked';
       ladDots = dotsOf(st.ladIdx || 0, st.ladN || LAD.length); ladAt = tier ? LAD.indexOf(tier) : 0;
     }
     // the phone sliders (free packs, bundles): the dots follow the card in view

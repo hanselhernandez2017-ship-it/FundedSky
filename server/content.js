@@ -38,6 +38,7 @@ const NORM = {
 const RW_TYPES = { discount: 'Discount on an Evaluation', free_reset: 'Free Reset', free_eval: 'Free Evaluation Account', split: 'Payout Split Boost', merch: 'Merchandise' };
 const SPLIT_MAX = 90;
 const RW_PLAN = 'classic';
+const RP = () => require('./rewardprice');
 const RW_LEGACY = { r1: ['discount', 10], r2: ['free_reset', 0], r3: ['discount', 25], r4: ['free_eval', 25000], r5: ['split', 90], r6: ['merch', 0] };
 // One reward in its full shape, or null when it has no usable effect (unknown type, bad cost or value)
 function rewardDef(r) {
@@ -50,6 +51,10 @@ function rewardDef(r) {
   if (type === 'split' && !(Number.isInteger(value) && value >= 50 && value <= 100)) return null;
   const o = { id: String(r.id), n: String(r.n || '').trim(), d: String(r.d || '').trim(), pts, type, value: ['discount', 'free_eval', 'split'].includes(type) ? value : 0 };
   if (type === 'discount' && r.resets) o.resets = true; if (r.tag) o.tag = String(r.tag).slice(0, 20);
+  // readiness audit (owner, Dec 22 2026; server/rewardprice.js): a discount has a dollar cap ($4 per percent when none was saved) and
+  // a split boost is priced by the funded account's size (the built-in table when none was saved); the store raises both to their floors
+  if (type === 'discount') o.maxOff = Number.isInteger(Number(r.maxOff)) && Number(r.maxOff) >= 1 ? Number(r.maxOff) : RP().offDefault(value);
+  if (type === 'split') { const by = r.bySize && typeof r.bySize === 'object' && !Array.isArray(r.bySize) ? Object.fromEntries(Object.entries(r.bySize).filter(([s, v]) => /^\d+$/.test(s) && Number.isInteger(Number(v)) && Number(v) >= 1).map(([s, v]) => [s, Number(v)])) : null; o.bySize = by && Object.keys(by).length ? by : RP().splitTable(value); }
   // a free evaluation is for one plan (Classic unless staff saved another): the code it gives works on that plan only (core.priceCart)
   if (type === 'free_eval') o.plan = /^[a-z0-9_-]{1,24}$/.test(String(r.plan || '')) ? String(r.plan) : RW_PLAN;
   return o;
@@ -57,7 +62,7 @@ function rewardDef(r) {
 async function checkRewards(list) {
   if (!Array.isArray(list)) bad('This content is not in the right shape.', 400); if (list.length > 40) bad('A catalog can hold up to 40 rewards.');
   const cat = await require('./core').catalog(); const perpsCat = require('./catalog').isPerpsCatalog(cat); const sizes = [...new Set([].concat(...cat.plans.filter((p) => p.active).map((p) => p.sizes.map((s) => Number(s.size)))))]; const seen = new Set();
-  return list.map((r, i) => {
+  const out = list.map((r, i) => {
     const nm = String((r && r.n) || '').trim(); const at = nm ? `"${nm}"` : 'Reward ' + (i + 1);
     if (!r || typeof r !== 'object' || !/^[a-z0-9_-]{1,24}$/i.test(String(r.id || ''))) bad(`${at}: the reward ID is missing or not valid.`); if (seen.has(String(r.id))) bad(`${at}: two rewards share the same ID.`); seen.add(String(r.id));
     if (!nm || nm.length > 60) bad(`${at}: add a name of up to 60 characters.`); if (String(r.d || '').length > 160) bad(`${at}: keep the description under 160 characters.`);
@@ -71,8 +76,12 @@ async function checkRewards(list) {
     // perps (Dec 2026): funded accounts pay 80% or 90%, so a split reward never goes above 90%, and there are no resets to give
     if (type === 'split' && !(Number.isInteger(v) && v >= 50 && v <= SPLIT_MAX)) bad(`${at}: the payout split must be a whole number from 50 to ${SPLIT_MAX} percent.`);
     if (type === 'free_reset' && perpsCat) bad(`${at}: FundedSky Trade accounts cannot be reset. Pick another kind of reward.`);
-    return rewardDef(Object.assign({}, r, { type, value: v }));
+    // a discount needs its dollar cap and a split boost its credits per account size, each above the floors (server/rewardprice.js)
+    if (type === 'split' && (!r.bySize || typeof r.bySize !== 'object' || Array.isArray(r.bySize))) bad(`${at}: set the credits for each funded account size.`);
+    return { r, at, type, v };
   });
+  for (const x of out) await RP().check(Object.assign({}, x.r, { type: x.type, value: x.v, plan: x.type === 'free_eval' ? (/^[a-z0-9_-]{1,24}$/.test(String(x.r.plan || '')) ? String(x.r.plan) : RW_PLAN) : x.r.plan }), x.at, cat);
+  return out.map((x) => rewardDef(Object.assign({}, x.r, { type: x.type, value: x.v })));
 }
 const checkEarn = (list) => { if (!Array.isArray(list) || list.length > 20 || !list.every((e) => Array.isArray(e) && e.length === 2 && e.every((x) => typeof x === 'string' && x.trim() && x.length <= 80))) bad('Ways to earn must be a list of an action and what it earns.', 400); return list; };
 let cache = null, at = 0;
@@ -125,5 +134,6 @@ function newsWeek(list, now = new Date()) {
   return { week: f(m0), from: f(ds[0]), to: f(ds[ds.length - 1]), stale: ds[ds.length - 1].getTime() < mon, empty: false };
 }
 // The rewards traders can redeem: only ones with a known type, a cost above zero and a sane value
-const rewards = async () => ((await all()).rewards || []).map(rewardDef).filter(Boolean);
+// at the prices the store charges: the floors and caps of server/rewardprice.js applied (a split boost's pts is its cheapest size)
+const rewards = async () => RP().priced(((await all()).rewards || []).map(rewardDef).filter(Boolean));
 module.exports = { all, set, newsWeek, reset, keys: Object.keys(seed), liveCourses, lessonOf, migrateLessons, seed, rewards, rewardDef, RW_TYPES, withSeedLessons: (L) => EDU.withSeed(L, seed.lessons) };

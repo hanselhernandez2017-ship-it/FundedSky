@@ -186,7 +186,7 @@ T2('useCard: checkout cards save a code carrying plan, add-on and cap; free add-
   assert.equal(k1.kind, 'discount'); assert.equal(Number(k1.pct), 10); assert.deepEqual(k1.meta, { card: 'csprint', plan: 'sprint', maxOff: 100 });
   const r2 = await PK.useCard(u, await card(u.id, 'uaddon30'), {}); assert.deepEqual((await db.one('SELECT meta FROM coupons WHERE code=$1', [r2.code])).meta, { card: 'uaddon30', maxOff: 100, lines: 'addon' });
   const r3 = await PK.useCard(u, await card(u.id, 'lpair'), {}); const k3 = await db.one('SELECT * FROM coupons WHERE code=$1', [r3.code]);
-  assert.equal(k3.kind, 'free_addon'); assert.equal(Number(k3.pct), 0); assert.deepEqual(k3.meta, { card: 'lpair', addon: 'both' }); assert.match(r3.msg, /90% Split and Fee Back are on an evaluation/);
+  assert.equal(k3.kind, 'free_addon'); assert.equal(Number(k3.pct), 0); assert.deepEqual(k3.meta, { card: 'lpair', addon: 'both', maxOff: 175 }); assert.match(r3.msg, /90% Split and Fee Back are on an evaluation/);
   // a card drawn before caps (snapshot without maxOff) still gets one when it is saved
   const d = Object.assign(clone(PK.DEF.cards.find((x) => x.id === 'r15')), { fx: { t: 'coupon', pct: 15 } });
   const id = (await db.one("INSERT INTO user_cards(user_id,card,rarity,data,status,revealed_at) VALUES($1,'r15','Rare',$2,'ready',now()) RETURNING id", [u.id, JSON.stringify(d)])).id;

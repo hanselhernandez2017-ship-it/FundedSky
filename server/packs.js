@@ -44,15 +44,15 @@ const DEF = {
     { id: 'rreset', r: 'Rare', kind: 'Evaluation', big: 'Reset', name: 'Free Reset', desc: 'One free reset on a failed evaluation.', uses: '1 use', on: 'failed', fx: { t: 'reset' }, active: false, cost: 8 },
     { id: 'r15', r: 'Rare', kind: 'Checkout', big: '15%', name: 'Extra 15% Off', desc: '15% off the evaluations in your next order, up to $150.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 15, maxOff: 150 }, active: true, cost: 15 },
     { id: 'rwide', r: 'Rare', kind: 'Checkout', big: '20%', name: '20% Off a Pro Evaluation', desc: '20% off Pro evaluations in your next order, up to $200.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 20, maxOff: 200, plan: 'wide' }, active: true, cost: 24 },
-    { id: 'rfeeback', r: 'Rare', kind: 'Checkout', big: 'Free', name: 'Free Fee Back Add-On', desc: 'Fee Back is free on one evaluation in your next order. Add Fee Back to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'feeBack' }, active: true, cost: 15 },
+    { id: 'rfeeback', r: 'Rare', kind: 'Checkout', big: 'Free', name: 'Free Fee Back Add-On', desc: 'Fee Back is free on one evaluation in your next order, up to $75. Add Fee Back to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'feeBack', maxOff: 75 }, active: true, cost: 15 },
     { id: 'rcons', r: 'Rare', kind: 'Funded', big: 'No Rule', name: 'Skip Consistency Once', desc: 'No consistency check on your next payout.', uses: '1 payout', on: 'funded', fx: { t: 'payCons' }, active: false, cost: 6 },
     { id: 'e25', r: 'Epic', kind: 'New Account', big: 'Free $25K', name: 'Free $25K Essential', desc: 'A $25K Essential evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'essential', size: 25000 }, active: false, cost: 12 },
     { id: 'esplit', r: 'Epic', kind: 'Funded', big: '+5%', name: 'Split Boost', desc: '5% more profit split on one funded account, for good, up to 90%.', uses: 'Permanent', on: 'funded', fx: { t: 'split', add: 5 }, active: true, cost: 15 },
-    { id: 'efree90', r: 'Epic', kind: 'Checkout', big: 'Free', name: 'Free 90% Split Add-On', desc: '90% Split is free on one evaluation in your next order. Add 90% Split to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'split90' }, active: true, cost: 20 },
+    { id: 'efree90', r: 'Epic', kind: 'Checkout', big: 'Free', name: 'Free 90% Split Add-On', desc: '90% Split is free on one evaluation in your next order, up to $100. Add 90% Split to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'split90', maxOff: 100 }, active: true, cost: 20 },
     { id: 'efast', r: 'Epic', kind: 'Funded', big: '2 Days', name: 'Fast Track First Payout', desc: 'Your first payout needs 2 profitable days, not 3, and your best day may be up to 50% of the profit.', uses: 'First payout', on: 'funded', fx: { t: 'fastTrack', days: 2, bestDay: 50 }, active: true, cost: 40 },
     { id: 'l50', r: 'Legendary', kind: 'New Account', big: 'Free $50K', name: 'Free $50K Prime', desc: 'A $50K Prime evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'prime', size: 50000 }, active: false, cost: 20 },
     { id: 'l100', r: 'Legendary', kind: 'Funded', big: '90%', name: '90% Split', desc: 'You keep 90% of profits on one funded account, for good.', uses: 'Permanent', on: 'funded', fx: { t: 'split', to: 90 }, active: true, cost: 40 },
-    { id: 'lpair', r: 'Legendary', kind: 'Checkout', big: 'Free ×2', name: 'Free Add-On Pair', desc: '90% Split and Fee Back are both free on one evaluation in your next order. Add both to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'both' }, active: true, cost: 35 },
+    { id: 'lpair', r: 'Legendary', kind: 'Checkout', big: 'Free ×2', name: 'Free Add-On Pair', desc: '90% Split and Fee Back are both free on one evaluation in your next order, up to $175. Add both to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'both', maxOff: 175 }, active: true, cost: 35 },
     { id: 'm150', r: 'Mythic', kind: 'New Account', big: 'Free $150K', name: 'Free $150K Prime', desc: 'A $150K Prime evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'prime', size: 150000 }, active: false, cost: 45 },
     { id: 'mcash', r: 'Mythic', kind: 'Funded', big: '+$500', name: '$500 Balance Card', desc: 'Adds $500 to a funded account balance.', uses: '1 use', on: 'funded', fx: { t: 'balance', amt: 500 }, active: true, cost: 450 }
   ],
@@ -62,10 +62,13 @@ const DEF = {
     { usd: 100, cr: 11000, bonus: 10, badge: 'Most Popular', on: true },
     { usd: 250, cr: 28750, bonus: 15, badge: 'Best Value', on: true }
   ],
-  // Free packs with a checkout order: counts every account in the order
+  // Free packs with a checkout order: counts every account in the order. min: the order must also come to at least this many
+  // dollars (paid, after discounts). Readiness audit (owner, Dec 22 2026): the 5-account step holds no Sniper or Mastermind pack and
+  // needs a $500 order, so its packs stay a small share of what was paid (server/rewardprice.js has the numbers); a 5-account order
+  // under $500 gets the 4-account step.
   ladder: { on: true, plans: { sprint: true, classic: true, wide: true }, tiers: [
     { n: 2, packs: ['takeoff'], credits: 0 }, { n: 3, packs: ['takeoff', 'takeoff'], credits: 0 },
-    { n: 4, packs: ['climb', 'takeoff'], credits: 0 }, { n: 5, packs: ['takeoff', 'climb', 'jet', 'strato', 'orbit'], credits: 0, full: true }] },
+    { n: 4, packs: ['climb', 'takeoff'], credits: 0 }, { n: 5, packs: ['jet', 'climb'], credits: 0, min: 500 }] },
   rules: { perDollar: 100, cryptoBonus: 5, dailyCap: 50000, custom: { on: true, min: 10, max: 2000 } }
 };
 
@@ -102,6 +105,10 @@ const ADDON_OF = { split90: ['split90'], feeBack: ['feeBack'], both: ['split90',
 const ADDON_WORDS = { split90: '90% Split', feeBack: 'Fee Back', both: '90% Split and Fee Back' };
 // A % card with no cap of its own (saved before caps, or a card already drawn) is capped at $10 for each percent: 5% -> $50
 const capOf = (fx) => (num(fx && fx.maxOff) >= 1 ? Math.round(num(fx.maxOff)) : Math.max(1, Math.round(num(fx && fx.pct, 5) * 10)));
+// Free add-on cards have a dollar cap too (readiness audit, owner Dec 22 2026): one saved without a cap gets the built-in card's cap.
+// Cards traders already drew keep the terms they were drawn with (user_cards.data); only new draws carry the cap.
+const FREE_CAP = { feeBack: 75, split90: 100, both: 175 };
+const freeCapOf = (fx) => (num(fx && fx.maxOff) >= 1 ? Math.round(num(fx.maxOff)) : FREE_CAP[fx && fx.addon] || 75);
 // Cards that pay out through a funded account: only on accounts from a paid order (owner: not competition or prize accounts)
 const PAYOUT_FX = ['split', 'balance', 'fastTrack'];
 
@@ -125,11 +132,12 @@ function normalize(v) {
     if (x.fx.t === 'split' && x.fx.to != null && num(x.fx.to) > SPLIT_MAX) x.fx = Object.assign({}, x.fx, { to: SPLIT_MAX });
     // every % checkout card has a dollar cap (owner, Dec 2026): one saved without a cap gets $10 per percent
     if (x.fx.t === 'coupon' && !(num(x.fx.maxOff) >= 1)) x.fx = Object.assign({}, x.fx, { maxOff: capOf(x.fx) });
+    if (x.fx.t === 'freeAddon' && !(num(x.fx.maxOff) >= 1)) x.fx = Object.assign({}, x.fx, { maxOff: freeCapOf(x.fx) });
     return x;
   });
   c.bundles = (Array.isArray(c.bundles) ? c.bundles : DEF.bundles).map((b) => ({ usd: Math.max(1, round2(num(b.usd, 10))), cr: Math.max(1, Math.round(num(b.cr, num(b.usd) * 100))), bonus: Math.max(0, num(b.bonus)), badge: clean(b.badge || '', 30), on: b.on !== false }));
   const L = Object.assign({}, DEF.ladder, c.ladder || {});
-  c.ladder = { on: L.on !== false, plans: Object.assign({}, DEF.ladder.plans, L.plans || {}), tiers: (Array.isArray(L.tiers) ? L.tiers : DEF.ladder.tiers).map((t) => ({ n: Math.max(1, Math.round(num(t.n, 2))), packs: (t.packs || []).filter((k) => c.packs.some((p) => p.id === k)), credits: Math.max(0, Math.round(num(t.credits))), full: !!t.full })).filter((t) => t.packs.length || t.credits).sort((a, b) => a.n - b.n) };
+  c.ladder = { on: L.on !== false, plans: Object.assign({}, DEF.ladder.plans, L.plans || {}), tiers: (Array.isArray(L.tiers) ? L.tiers : DEF.ladder.tiers).map((t) => Object.assign({ n: Math.max(1, Math.round(num(t.n, 2))), packs: (t.packs || []).filter((k) => c.packs.some((p) => p.id === k)), credits: Math.max(0, Math.round(num(t.credits))) }, Math.round(num(t.min)) >= 1 ? { min: Math.round(num(t.min)) } : {})).filter((t) => t.packs.length || t.credits).sort((a, b) => a.n - b.n) };
   c.rules = Object.assign({}, DEF.rules, c.rules || {}); c.rules.custom = Object.assign({}, DEF.rules.custom, (c.rules || {}).custom || {});
   c.rules.perDollar = Math.max(1, Math.round(num(c.rules.perDollar, 100))); c.rules.cryptoBonus = Math.max(0, num(c.rules.cryptoBonus)); c.rules.dailyCap = Math.max(0, Math.round(num(c.rules.dailyCap)));
   return c;
@@ -170,7 +178,7 @@ function checkInput(v, before) {
       if (CHECKOUT_FX.includes(fx.t) && fx.plan != null && fx.plan !== '' && !['sprint', 'classic', 'wide'].includes(fx.plan)) bad(`${nm}: pick the plan from the list, or any evaluation.`);
       if (fx.t === 'coupon' && fx.lines != null && fx.lines !== '' && fx.lines !== 'addon') bad(`${nm}: pick what the discount comes off from the list.`);
       if (fx.t === 'freeAddon' && !ADDON_OF[fx.addon]) bad(`${nm}: pick the add-on it makes free.`);
-      if (fx.t === 'freeAddon' && fx.maxOff != null && fx.maxOff !== '' && !(whole(fx.maxOff) && rng(fx.maxOff, 1, 100000))) bad(`${nm}: the most it can take off must be whole dollars, $1 or more.`);
+      if (fx.t === 'freeAddon' && !(whole(fx.maxOff) && rng(fx.maxOff, 1, 100000))) bad(`${nm}: set the most it can take off, in whole dollars ($1 or more).`);
       if (fx.t === 'fastTrack' && !(whole(fx.days) && rng(fx.days, 1, 3) && rng(fx.bestDay, 41, 99))) bad(`${nm}: profitable days must be 1 to 3 and the best day limit 41% to 99%.`);
       if (c.on !== undefined && ((CHECKOUT_FX.includes(fx.t) && c.on !== 'checkout') || (fx.t === 'fastTrack' && c.on !== 'funded'))) bad(`${nm}: this effect works ${fx.t === 'fastTrack' ? 'on a funded account' : 'at checkout'}. Pick the effect again.`);
       if (fx.t === 'minDays' && !(whole(fx.n) && rng(fx.n, 1, 30))) bad(`${nm}: days cut must be a whole number from 1 to 30.`);
@@ -191,7 +199,7 @@ function checkInput(v, before) {
   if (v.ladder !== undefined && v.ladder !== null) {
     if (typeof v.ladder !== 'object') bad('Checkout rewards are not valid.');
     if (v.ladder.tiers !== undefined) { if (!Array.isArray(v.ladder.tiers)) bad('Checkout reward steps must be a list.');
-      v.ladder.tiers.forEach((t) => { if (!t || !(whole(t.n) && N(t.n) >= 1)) bad('Checkout rewards: the number of accounts must be a whole number, 1 or more.'); if (t.credits !== undefined && !(whole(t.credits) && N(t.credits) >= 0)) bad('Checkout rewards: credits must be a whole number, 0 or more.'); if (t.packs !== undefined && !Array.isArray(t.packs)) bad('Checkout rewards: packs must be a list.'); }); }
+      v.ladder.tiers.forEach((t) => { if (!t || !(whole(t.n) && N(t.n) >= 1)) bad('Checkout rewards: the number of accounts must be a whole number, 1 or more.'); if (t.credits !== undefined && !(whole(t.credits) && N(t.credits) >= 0)) bad('Checkout rewards: credits must be a whole number, 0 or more.'); if (t.min !== undefined && t.min !== null && t.min !== '' && !(whole(t.min) && N(t.min) >= 0 && N(t.min) <= 1000000)) bad('Checkout rewards: the smallest order must be whole dollars, 0 for none.'); if (t.packs !== undefined && !Array.isArray(t.packs)) bad('Checkout rewards: packs must be a list.'); }); }
   }
   if (v.rules !== undefined && v.rules !== null) {
     const R = v.rules; if (typeof R !== 'object') bad('Credit rules are not valid.');
@@ -205,7 +213,7 @@ function checkInput(v, before) {
 // What changed, for the audit trail: one line per setting with the old and the new value
 function changes(a, b) {
   const flat = (o, pre, out) => { Object.entries(o || {}).forEach(([k, v]) => { const key = pre ? pre + '.' + k : k; if (v && typeof v === 'object' && !Array.isArray(v)) flat(v, key, out); else out[key] = JSON.stringify(v); }); return out; };
-  const byId = (c) => ({ packs: Object.fromEntries(c.packs.map((p) => [p.id, Object.assign({}, p, { ver: undefined })])), cards: Object.fromEntries(c.cards.map((x) => [x.id, Object.assign({}, x, { retired: undefined, offSale: undefined })])), bundles: Object.fromEntries(c.bundles.map((x, i) => [i + 1, x])), ladder: { on: c.ladder.on, plans: c.ladder.plans, tiers: c.ladder.tiers.map((t) => `${t.n}: ${t.packs.join('+')}${t.credits ? ' +' + t.credits + ' credits' : ''}`) }, rules: c.rules });
+  const byId = (c) => ({ packs: Object.fromEntries(c.packs.map((p) => [p.id, Object.assign({}, p, { ver: undefined })])), cards: Object.fromEntries(c.cards.map((x) => [x.id, Object.assign({}, x, { retired: undefined, offSale: undefined })])), bundles: Object.fromEntries(c.bundles.map((x, i) => [i + 1, x])), ladder: { on: c.ladder.on, plans: c.ladder.plans, tiers: c.ladder.tiers.map((t) => `${t.n}: ${t.packs.join('+')}${t.credits ? ' +' + t.credits + ' credits' : ''}${t.min ? ' (orders from $' + t.min + ')' : ''}`) }, rules: c.rules });
   const A = flat(byId(a), '', {}), B = flat(byId(b), '', {}); const out = [];
   [...new Set(Object.keys(A).concat(Object.keys(B)))].forEach((k) => { if (A[k] !== B[k]) out.push({ what: k, from: A[k] === undefined ? null : JSON.parse(A[k]), to: B[k] === undefined ? null : JSON.parse(B[k]) }); });
   return out;
@@ -519,6 +527,7 @@ async function useCard(user, cardUid, body) {
       // what the code covers travels with it (core.priceCart cardTake): the plan, the add-on lines, the add-on made free and the dollar cap
       const meta = Object.assign({ card: cd.id }, fx.plan ? { plan: fx.plan } : {}, fx.t === 'coupon' ? Object.assign({ maxOff: capOf(fx) }, fx.lines === 'addon' ? { lines: 'addon' } : {}) : {},
         fx.t === 'freeAddon' ? Object.assign({ addon: fx.addon }, num(fx.maxOff) >= 1 ? { maxOff: Math.round(num(fx.maxOff)) } : {}) : {});
+      // a free add-on card drawn before the caps (no fx.maxOff in its saved copy) keeps its terms: no cap, as it was drawn
       await c.q("INSERT INTO coupons(code,user_id,pct,label,kind,source,expires_at,meta) VALUES($1,$2,$3,$4,$5,'card', now() + interval '365 days',$6)", [code, user.id, kind === 'free_addon' ? 0 : num(fx.pct, 5), 'Card: ' + cd.name, kind, JSON.stringify(meta)]);
       coupon = code; usedOn = kind === 'reset_discount' ? 'your next reset' : 'your next checkout'; extra = { code };
       done = kind === 'reset_discount' ? `${cd.name} comes off your next reset automatically.` : kind === 'free_addon' ? `${cd.name} comes off your next checkout automatically when ${ADDON_WORDS[fx.addon]} ${fx.addon === 'both' ? 'are' : 'is'} on an evaluation in your cart.` : `${cd.name} comes off your next checkout automatically.`;
@@ -594,21 +603,27 @@ async function useCard(user, cardUid, body) {
 // ---------- checkout free packs ----------
 // A plan with no switch of its own (a 2-Step plan: classic2) follows its family's switch (classic)
 const ladderOn = (cfg, plan) => { const P = cfg.ladder.plans || {}; const v = P[plan] != null ? P[plan] : P[require('./catalog').familyOf(plan)]; return v !== false; };
-function ladderFor(cfg, items) {
+// total: what the order comes to (paid, after discounts). A step with a smallest order (t.min) counts only when the total is known
+// and reaches it; otherwise the order gets the highest step below it. Without a total (a caller that does not pass one) a step
+// with a minimum is never promised, so the line shown can only be less than what the paid order gets, never more.
+function ladderFor(cfg, items, total) {
   if (!cfg.ladder.on) return null;
   const n = (items || []).filter((i) => ladderOn(cfg, i.plan)).reduce((s, i) => s + (Number(i.qty) || 1), 0);
-  return cfg.ladder.tiers.filter((t) => n >= t.n).pop() || null;
+  const paid = Number(total); const minOk = (t) => !t.min || (total != null && Number.isFinite(paid) && paid + 1e-9 >= t.min);
+  return cfg.ladder.tiers.filter((t) => n >= t.n && minOk(t)).pop() || null;
 }
+// "The Full Pack Stack": a step that gives one of every pack on sale
+const fullStack = (cfg, t) => { const on = cfg.packs.filter((p) => p.on).map((p) => p.id); return on.length >= 3 && t.packs.length === on.length && on.every((k) => t.packs.includes(k)); };
 // The summary line for the free packs an order earns, in the same words as checkout step 1 (null when nothing is earned). Shown only: never stored on the order.
-async function ladderLine(items) {
-  if (!(await enabled())) return null; const cfg = await config(); const t = ladderFor(cfg, items); if (!t || !(t.packs.length || t.credits)) return null;
-  const full = t.packs.length >= 3 && new Set(t.packs).size === t.packs.length;
+async function ladderLine(items, total) {
+  if (!(await enabled())) return null; const cfg = await config(); const t = ladderFor(cfg, items, total); if (!t || !(t.packs.length || t.credits)) return null;
+  const full = fullStack(cfg, t);
   const what = full ? 'The Full Pack Stack' : [summarize(cfg, t.packs)].concat(t.credits ? [t.credits.toLocaleString('en-US') + ' Credits'] : []).filter(Boolean).join(' + ');
   return { label: what, amount: 0, kind: 'packs', free: true };
 }
 // Called inside fulfilOrder's transaction for paid account orders
 async function grantForOrder(c, o) {
-  if (!(await enabled())) return null; const cfg = await config(); const t = ladderFor(cfg, o.items);
+  if (!(await enabled())) return null; const cfg = await config(); const t = ladderFor(cfg, o.items, Number(o.total));
   if (!t || (o.meta && o.meta.packsGranted)) return null;
   const ids = [];
   for (const k of t.packs) { const p = cfg.packs.find((x) => x.id === k); if (!p) continue; const r = await c.one("INSERT INTO user_packs(user_id,pack,name,odds,source,order_id) VALUES($1,$2,$3,$4,'checkout',$5) RETURNING id", [o.user_id, p.id, p.name, JSON.stringify(p.odds), o.id]); ids.push(r.id); }
@@ -1008,4 +1023,4 @@ async function revokePack(actor, packId, reason) {
 }
 
 module.exports = { RN, DEF, RETIRED_FX, SPLIT_MAX, migrateDollarNames, migratePerps, config, saveConfig, normalize, enabled, setEnabled, credit, buy, openOwned, useCard, ladderFor, ladderLine, grantForOrder, createCreditsOrder, fulfilCredits, onRefund, traderData, publicLadder, publicCredits, adminData, findTrader, traderAdmin, grant, revokeCard, eligible, drawOne };
-Object.assign(module.exports, { numbering, paidIds, capOf, ADDON_OF, migrateAplus, APLUS_MIGR, PRE_APLUS, APLUS_IDS, reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText, withCatalog, PACKS_MIGR, migrateOdds, halveMythic, OLD_ODDS, ODDS_MIGR });
+Object.assign(module.exports, { numbering, checkInput, paidIds, capOf, FREE_CAP, freeCapOf, fullStack, KEY, ADDON_OF, migrateAplus, APLUS_MIGR, PRE_APLUS, APLUS_IDS, reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText, withCatalog, PACKS_MIGR, migrateOdds, halveMythic, OLD_ODDS, ODDS_MIGR });
