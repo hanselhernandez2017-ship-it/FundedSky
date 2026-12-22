@@ -141,7 +141,7 @@ function mount(app, deps = {}) {
     if (m) { v.push(m[1]); w += ' OR ta.id = $2::bigint'; }
     const rows = await db().all(`SELECT ta.id, ta.kind, ta.status, ta.fs_account, ta.balance, ta.start_balance, ta.user_id, u.email, u.first, u.last, u.tid
       FROM trade_accounts ta JOIN users u ON u.id=ta.user_id WHERE ${w} ORDER BY (ta.kind='practice'), ta.id DESC LIMIT 25`, v);
-    return { rows: rows.map((r) => ({ id: +r.id, kind: r.kind, status: r.status, fs: r.fs_account, balance: +r.balance, start: +r.start_balance, user: r.user_id, email: r.email, name: `${r.first || ''} ${r.last || ''}`.trim(), tid: r.tid })) };
+    return { rows: rows.map((r) => ({ id: +r.id, kind: r.kind, status: r.status, payLock: r.pay_lock || null, fs: r.fs_account, balance: +r.balance, start: +r.start_balance, user: r.user_id, email: r.email, name: `${r.first || ''} ${r.last || ''}`.trim(), tid: r.tid })) };
   }));
 
   const loadAcct = async (raw) => {
@@ -162,7 +162,7 @@ function mount(app, deps = {}) {
       return { market: p.market, sz, entry, lev: p.lev, mark, upl: mark != null ? Math.round(sz * (mark - entry) * 100) / 100 : null, funding: +p.funding || 0, status: statusOf(ctrl, p.market), opened: p.opened_at }; });
     const acts = engineActs(); const prop = a.kind !== 'practice';
     const allow = { pause: prop && a.status === 'active', unpause: prop && a.status === 'paused', close: prop && ['active', 'paused'].includes(a.status) };
-    return { acct: { id: +a.id, kind: a.kind, status: a.status, fs: a.fs_account, user: a.user_id, email: a.email, name: `${a.first || ''} ${a.last || ''}`.trim(), tid: a.tid,
+    return { acct: { id: +a.id, kind: a.kind, status: a.status, payLock: a.pay_lock || null, fs: a.fs_account, user: a.user_id, email: a.email, name: `${a.first || ''} ${a.last || ''}`.trim(), tid: a.tid,
       start: +a.start_balance, balance: +a.balance, equity: sum ? sum.equity : null, priced, dayStartEquity: a.day_start_equity != null ? +a.day_start_equity : null, dayStartAt: a.day_start_at || null,
       highWater: a.high_water != null ? +a.high_water : null, reason: a.closed_reason || '', pausedAt: a.paused_at || null, breachedAt: a.breached_at || null, passedAt: a.passed_at || null, closedAt: a.closed_at || null, created: a.created_at },
     positions: pos, orders: O.map((o) => ({ id: +o.id, market: o.market, side: o.side, type: o.type, px: o.px, trig: o.trigger_px, sz: o.sz, filled: +o.filled_sz, reduceOnly: o.reduce_only, status: o.status, at: o.created_at })),

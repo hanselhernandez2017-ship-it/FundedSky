@@ -3,6 +3,7 @@
   function nextStep(a) {
     const dd = roomOf(a);
     if (a.perps && a.perps.tstatus === 'paused') return ['wa', esc(a.perps.reason || 'This account is paused.')];
+    if (a.perps && a.perps.tstatus === 'active' && a.perps.payLock) return ['wa', `Payout ${esc(a.perps.payLock)}${a.pending ? ' of ' + money(a.pending.amt) : ''} is in review. Trading is paused until it is done.`];
     if (a.perps && a.perps.tstatus === 'closed') return ['no', esc(a.perps.reason || 'This account is closed.')];
     if (a.kind === 'breached') return ['no', `Closed ${esc(a.closed)}. ${esc((a.perps && a.perps.reason) || a.breach || 'A rule was broken.')}`];
     if (a.phase === 'passed') return ['ok', a.steps.some((x) => x[0] === 'Agreement Signed') && a.activation && !a.perps ? `Passed. Pay the ${money(a.activation)} activation fee to get funded.` : 'Passed. Sign the funded agreement to get your funded account.'];

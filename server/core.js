@@ -829,9 +829,11 @@ async function releaseHold(c, p, ta, actorId) {
 }
 // One transaction for a payout change on this account. A FundedSky Trade account locks its trade account first, then the account
 // (engine.withFs: the engine's lock order), then the payout row inside fn; fn(c, ta) with ta null for any other account.
-async function payRun(accountId, fn) {
+// After fn, still in its transaction, the trade account's payout lock is synced with the account's payouts (bridge.payLockSync):
+// set while a payout is open, cleared once it is paid, denied or cancelled. o.actor is recorded on the lock's audit entry.
+async function payRun(accountId, fn, o = {}) {
   const B = require('./trade/bridge'); const ta0 = accountId ? await B.tradeOf(accountId) : null;
-  return ta0 ? B.withFs(accountId, (c, ta) => fn(c, ta)) : db.tx((c) => fn(c, null));
+  return ta0 ? B.withFs(accountId, async (c, ta) => { const r = await fn(c, ta); await B.payLockSync(c, ta, { actor: o.actor || null }); return r; }) : db.tx((c) => fn(c, null));
 }
 
 // The monthly payout limit per trader (owner, Dec 22 2026; trade/payquote.js monthCap, kv store.payouts.perps, default $20,000): the
@@ -902,12 +904,15 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
       if (cards.length && qd.quote && typeof qd.quote === 'object') qd.quote = Object.assign({}, qd.quote, { cards });
       await c.q('UPDATE payouts SET balance_after=$2, quote=$3, fee_refund=$4 WHERE id=$1', [po.id, h.balance, JSON.stringify(qd.quote || null), fee]);
     } else await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, gross]);
-    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, monthPaid: mp.paid, monthCap: mp.cap || undefined, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, cards: cards.length ? cards : undefined }]);
+    // FundedSky Trade: the account is locked until this payout is final (bridge.payLockSync; the quote already required no open
+    // positions); its waiting orders are cancelled here, in the same transaction
+    const lock = ta ? await require('./trade/bridge').payLockSync(c, ta, { actor: userId }) : null; const nc = lock ? lock.cancelled : 0;
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, monthPaid: mp.paid, monthCap: mp.cap || undefined, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, tradePaused: ta ? true : undefined, ordersCancelled: nc || undefined, cards: cards.length ? cards : undefined }]);
     M('payreq', userId, { amount: money(net), account: a.id, time: etTime(), fee_refund: fee || '', url: require('./auth').BASE() + '/app#payouts' });
-    await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. Reviewed in 1 to 2 business days.`, 'payouts');
+    await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. Reviewed in 1 to 2 business days.${ta ? ` Trading on ${a.id} is paused until the payout is sent or not approved, or you cancel the request${nc ? `; ${nc} waiting ${nc === 1 ? 'order was' : 'orders were'} cancelled` : ''}.` : ''}`, 'payouts');
     { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:hourglass: Payout ${code} requested: ${money(net)} from ${a.id} (${m.rail})`, { payout: code, status: 'requested', account: a.id, number: qd.number, gross: Number(gross), split: qd.split, amount: Number(net), currency: 'USD', rail: m.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
-    return { code, net, gross };
-  });
+    return { code, net, gross, tradePaused: !!ta, ordersCancelled: nc };
+  }, { actor: userId });
 }
 
 // The trader takes back their own payout request while it waits for review: status requested and no approval given, not even
@@ -934,7 +939,7 @@ async function cancelPayout(userId, code) {
     await notify(c, userId, `Payout ${p.code} cancelled`, `Your ${money(p.amount)} request is cancelled. ${money2(p.gross)} is back in the balance of ${a.id}.`, 'payouts');
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.cancel', p.code, { by: 'trader', account: a.id, gross: Number(p.gross), amount: Number(p.amount) }]);
     return p;
-  });
+  }, { actor: userId });
   // Staff: the Risk queue and the back-office bell are built from payout status, so it drops out on their next load; Slack and
   // outgoing webhooks (payout.updated) hear about it once the cancel is committed
   { const wu = await db.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:leftwards_arrow_with_hook: Payout ${out.code} cancelled by the trader: ${money(out.amount)} from ${out.account_id} back to the balance`, { payout: out.code, status: 'cancelled', account: out.account_id, number: out.number, gross: Number(out.gross), split: out.split, amount: Number(out.amount), currency: 'USD', rail: out.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
@@ -1026,7 +1031,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
     } else bad('Unknown action');
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.' + action, p.code, Object.assign({ note, tx: opt.tx || undefined, closedAccount: opt.closedAccount || undefined, userStatus: action === 'pay' ? opt.userStatus || undefined : undefined }, action === 'pay' && opt.override ? opt.override : {})]);
     return { ok: true, override: action === 'pay' && opt.override ? opt.override.overrides : undefined };
-  });
+  }, { actor: actorId });
   // alerts only once the payout is recorded (a rolled-back send alerts no one)
   if (after) { try { after(); } catch (e) { console.error('hand-sent alert', e.message); } }
   return out;
@@ -1053,7 +1058,7 @@ async function riseResolve(actorId, code, outcome, ref, note, approvedBy) {
     } else await c.q('UPDATE payouts SET provider_ref=NULL, send_state=NULL, send_at=NULL, send_note=NULL WHERE id=$1', [p.id]);
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.rise.resolve', p.code, { outcome, ref: w.newRef || undefined, note: note || undefined, was: w, second: approvedBy || undefined }]);
     return w;
-  });
+  }, { actor: actorId });
   if (outcome === 'sent') {
     await reviewPayout(actorId, code, 'pay', note || 'Sent through Rise (confirmed in Rise by staff)', null, { sent: true, tx: was.newRef });
     await db.q("UPDATE payouts SET send_state=NULL, send_note=NULL WHERE code=$1 AND status='paid'", [code]);

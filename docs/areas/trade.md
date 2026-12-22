@@ -57,6 +57,11 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
     (`GET /api/trade/limits?m=&acct=`).
 - **Mark:** Hyperliquid's mark while under 5 s old, else the last good mid (liquidation and TP/SL).
 - **Margin:** cross margin (v1). Initial = notional / leverage; maintenance = notional / (2 × Hyperliquid max leverage).
+- **Payout lock** (owner, Dec 22 2026): a payout request on a funded account needs no open positions (payquote) and cancels its
+  waiting orders. `trade_accounts.pay_lock` = the open payout's code (requested, approved or failed, a held Rise send included) until
+  it is paid, denied or cancelled: only cancels and reduce/close orders pass (`engine.gateIn`, `api.gate`), the terminal, dashboard
+  and Back Office show "Payout Review". Set and cleared only in `bridge.payLockSync` inside `core.payRun`; `payLockSweep` resyncs at
+  boot and nightly. Audit `trade.pay_lock` / `trade.pay_unlock` on `T<id>`. Tests `tools/qa/payout_lock.test.js`.
 - **Audit:** `trade.account.open`, `trade.account.reset`, `trade.liquidated` in `audit`; every fill in `trade_fills` (UPDATE refused by trigger).
 - **Idempotency:** each order carries the browser's `cid`; the same cid on one account returns the first order.
 

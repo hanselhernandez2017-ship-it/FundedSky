@@ -21,6 +21,9 @@
 // Payouts     holdIn / releaseIn: engine.adjust inside engine.withFs (trade_accounts, then accounts, then the payout row) with keys
 //             payout:<id>:hold and payout:<id>:release (a key used twice does nothing). shiftDay: a hold or release is never a daily
 //             gain or loss. A release without a recorded hold does nothing.
+// Pay lock    payLockSync: while a payout on the account is open (requested, approved, failed; a held Rise send too) the trade account
+//             is locked (trade_accounts.pay_lock): waiting orders cancelled, no new exposure or leverage change. core.payRun calls it
+//             after every payout change; payLockSweep resyncs at boot and nightly.
 // Quotes      rules.payoutQuote for perps calls payquote.quoteFor synchronously: quoteFor here reads what preload(rows) loaded (trade
 //             account, open positions, trade days, payouts, kv store.payouts.perps, the evaluation fee) for each funded perps account.
 //             Every caller runs preload before payoutQuote. No data (or older than TTL) throws, and rules.js fails closed.
@@ -141,6 +144,48 @@ async function holdIn(t, ta, p, actor) {
 async function releaseIn(t, ta, p, actor) {
   if (!(await t.one('SELECT 1 FROM trade_events WHERE key=$1', ['adjusted:' + holdKey(p)]))) { console.error(`[bridge] payout ${p.code}: no hold recorded on T${ta.id}, nothing released`); return { none: true }; }
   return eng().adjust(t, ta, { amount: r2(p.gross), key: `payout:${p.id}:release`, reason: `Payout ${p.code} returned`, shiftDay: true, actor: actor || null });
+}
+
+// ---------- payout lock ----------
+// Owner, Dec 22 2026: a payout request locks its funded account until the payout is final, so nothing can breach it while it is
+// reviewed. The request needs no open positions (payquote 'open_positions'); its waiting orders are cancelled when the lock is set.
+// trade_accounts.pay_lock = the code of the account's open payout (core.OPEN_PAY: requested, approved or failed, which covers a Rise
+// send that is claimed or unknown, core.RISE_HELD), else NULL. Only cancels and reduce/close orders pass while it is set
+// (engine.gateIn, api.gate). It clears when the payout is paid, denied or cancelled.
+// payLockSync(t, ta): inside the payout's transaction (core.payRun holds trade_accounts, then accounts, then the payout row), so the
+// lock always matches the payouts table when the change commits. Audited as trade.pay_lock / trade.pay_unlock on T<id>.
+const LOCK_CANCEL = 'Cancelled: trading is paused while your payout is reviewed';
+const PAY_WORD = { paid: 'sent', denied: 'not approved', cancelled: 'cancelled' };
+async function payLockSync(t, ta, o = {}) {
+  if (!ta || !ta.fs_account) return { locked: false, changed: false, cancelled: 0 };
+  const open = await t.one('SELECT code FROM payouts WHERE account_id=$1 AND status = ANY($2) ORDER BY id LIMIT 1', [ta.fs_account, core().OPEN_PAY]);
+  const want = open ? open.code : null; const had = ta.pay_lock || null;
+  if (want === had) return { locked: !!want, code: want, changed: false, cancelled: 0 };
+  let cancelled = 0;
+  if (want) cancelled = (await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting')", [ta.id, LOCK_CANCEL])).rowCount || 0;
+  await t.q('UPDATE trade_accounts SET pay_lock=$2 WHERE id=$1', [ta.id, want]); ta.pay_lock = want;
+  const was = had && !want ? await t.one('SELECT status FROM payouts WHERE code=$1', [had]) : null;
+  await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [o.actor || null, want ? 'trade.pay_lock' : 'trade.pay_unlock', 'T' + ta.id,
+    JSON.stringify({ fsAccount: ta.fs_account, payout: want || had, from: want && had ? had : undefined, status: was ? was.status : undefined, cancelled: want ? cancelled : undefined, by: o.why || 'payout' })]);
+  if (!want && o.why !== 'sweep') {
+    const w = PAY_WORD[was && was.status] || (was && was.status) || 'closed';
+    await core().notify(t, ta.user_id, `Trading resumed on ${ta.fs_account}`, `Payout ${had} was ${w}, so you can trade on this account again.`, 'account?acct=' + ta.fs_account);
+  }
+  return { locked: !!want, code: want, changed: true, cancelled, from: had };
+}
+// Boot and nightly: any trade account whose pay_lock does not match its payouts (data changed outside core.payRun, or accounts with
+// an open payout from before the lock existed) is synced under its own locks. -> { fixed: [{ trade, from, to }] }
+async function payLockSweep(opt = {}) {
+  const rows = await db.all(`SELECT t.id, t.fs_account, t.pay_lock, (SELECT p.code FROM payouts p WHERE p.account_id=t.fs_account AND p.status = ANY($1) ORDER BY p.id LIMIT 1) AS want
+    FROM trade_accounts t WHERE t.fs_account IS NOT NULL AND (t.pay_lock IS NOT NULL OR EXISTS (SELECT 1 FROM payouts p WHERE p.account_id=t.fs_account AND p.status = ANY($1)))
+    AND ($2::bigint[] IS NULL OR t.id = ANY($2::bigint[]))`, [core().OPEN_PAY, Array.isArray(opt.ids) && opt.ids.length ? opt.ids.map(Number) : null]);
+  const out = { fixed: [] };
+  for (const r of rows.filter((x) => (x.pay_lock || null) !== (x.want || null))) {
+    try { const s = await withFs(r.fs_account, (t, ta) => payLockSync(t, ta, { why: opt.why || 'sweep' })); if (s.changed) out.fixed.push({ trade: 'T' + r.id, from: s.from || null, to: s.code || null }); }
+    catch (e) { console.error(`[bridge] payout lock T${r.id}: ${(e && e.message) || e}`); }
+  }
+  if (out.fixed.length) console.log(`[bridge] payout lock synced on ${out.fixed.length} trade account${out.fixed.length === 1 ? '' : 's'}: ` + out.fixed.slice(0, 10).map((x) => `${x.trade} ${x.from || '-'} -> ${x.to || '-'}`).join(', '));
+  return out;
 }
 
 // ---------- payout quotes ----------
@@ -450,6 +495,7 @@ async function nightly(now = new Date()) {
   if (!got) return null;
   await openMissing({ why: 'nightly' }).catch((e) => console.error('[bridge] open missing', e.message));
   await openMissingPhase2({ why: 'nightly' }).catch((e) => console.error('[bridge] open missing Phase 2', e.message));
+  await payLockSweep({ why: 'sweep' }).catch((e) => console.error('[bridge] payout lock sweep', e.message));
   return reconcile();
 }
 
@@ -468,10 +514,12 @@ function start() {
   const h2 = setTimeout(() => job(() => openMissing({ why: 'boot' })).catch((e) => console.error('[bridge] open missing', e.message)), 8000); if (h2.unref) h2.unref(); timers.push(h2);
   // a passed two-step Phase 1 whose Phase 2 did not open (outbox row given up, or lost in a restart)
   const h3 = setTimeout(() => job(() => openMissingPhase2({ why: 'boot' })).catch((e) => console.error('[bridge] open missing Phase 2', e.message)), 12000); if (h3.unref) h3.unref(); timers.push(h3);
+  // payout locks for open payouts made before the lock existed (deploy), or changed outside core.payRun
+  const h4 = setTimeout(() => job(() => payLockSweep({ why: 'sweep' })).catch((e) => console.error('[bridge] payout lock sweep', e.message)), 6000); if (h4.unref) h4.unref(); timers.push(h4);
 }
 // Shutdown: no new runs; returns the drain that is running (or a resolved promise) so the caller can await it before db.end()
 function stop() { stopped = true; for (const h of timers) { clearInterval(h); clearTimeout(h); } timers.length = 0; return (current || Promise.resolve(0)).catch(() => 0); }
 // quoteFor is set when this file loads too, so a caller that preloads works before start() (tests, scripts)
 PQ.quoteFor = quoteFor;
 
-module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, preload, inputsFor, quoteFor, drain, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };
+module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, payLockSync, payLockSweep, LOCK_CANCEL, preload, inputsFor, quoteFor, drain, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };

@@ -139,7 +139,7 @@ async function engineView(fsId, q) {
     if (st && st.sum && Number.isFinite(+st.sum.equity) && !stale) equity = +st.sum.equity;
   } catch (e) { equity = null; }
   const dse = ta.day_start_equity == null ? null : +ta.day_start_equity;
-  return { id: ta.id, tid: 'T' + ta.id, kind: ta.kind, status: ta.status, closed_reason: ta.closed_reason || null, balance: +ta.balance, equity, stale, positions, dayStartEquity: dse,
+  return { id: ta.id, tid: 'T' + ta.id, kind: ta.kind, status: ta.status, closed_reason: ta.closed_reason || null, payLock: ta.pay_lock || null, balance: +ta.balance, equity, stale, positions, dayStartEquity: dse,
     // lev: the leverage caps by market class from the rules snapshot (btc_eth, top10, ...; 0 = off); levChosen: the trader's own choice per market
     lev: Object.assign({}, (ta.rules || {}).lev || {}), levChosen: ta.lev || {}, lines: R.perpsLines(ta.rules || {}, dse), updatedAt: ta.updated_at };
 }
