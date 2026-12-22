@@ -82,13 +82,23 @@
   const safeKey = (k) => 'k' + String(k).replace(/[^A-Za-z0-9]/g, (c) => '_' + c.charCodeAt(0).toString(16));
   // d: { kind, tone, name, first, what, amount, size, place, rank, of, date, id, host }; key: optional, see above
   function render(d, key) {
-    d = d || {}; const K = KIND[d.kind] || KIND.passed; const tone = TONE[d.tone] ? d.tone : K.tone; const [a1, a2, g, foil] = TONE[tone]; const id = key != null && key !== '' ? safeKey(key) : ++n;
+    d = d || {}; if (d.blank) return blankCert(d, key);
+    const K = KIND[d.kind] || KIND.passed; const tone = TONE[d.tone] ? d.tone : K.tone; const [a1, a2, g, foil] = TONE[tone]; const id = key != null && key !== '' ? safeKey(key) : ++n;
     const title = typeof K.title === 'function' ? K.title(d) : K.title; const nm = String(d.name || ''); const ns = nm.length > 30 ? 4.2 : nm.length > 22 ? 5.2 : nm.length > 16 ? 6.2 : 7.4;
     const first = String(d.first || nm.split(' ')[0]); const verify = (d.host || 'fundedsky.com') + '/cert/' + (d.id || ''); const ml = String(d.id || '').length + verify.length; const ms = ml > 46 ? Math.max(0.9, 1.6 * 46 / ml).toFixed(2) : '';
     const big = d.kind === 'payout' || d.kind === 'lifetime' ? [d.amount, d.kind === 'payout' ? 'Paid' : 'Lifetime'] : d.kind === 'comp' ? ['#' + d.rank, 'of ' + d.of] : [d.size || '', d.kind === 'funded' ? 'Funded' : 'Evaluation'];
     return frame({ style: `--a1:${a1};--a2:${a2};--g:${g};--foil:${foil};--ns:${ns}cqw${ms ? `;--ms:${ms}cqw` : ''}`, label: esc(`FundedSky certificate: ${title}, awarded to ${nm}`), a1, holo: HOLO[tone] ? HOLO_EL : '',
       over: esc(K.over), name: esc(nm), title: esc(title), line: `${esc(first)} ${esc(K.line(d))}`, date: esc(d.date), id: esc(d.id), verify: esc(verify),
       art: art(K.icon, { a1, a2, rank: d.rank }, 'fsa' + id), seal: seal(K.icon, tone, id), big: esc(big[0]), bigSub: esc(big[1]) });
+  }
+  // A certificate nobody has earned yet: the design with no date, amount, size or ID, so it can't be read as a result
+  const BLANK = { passed: 'Reach the profit target to earn this one.', funded: 'Get your funded account to earn this one.', payout: 'Get your first payout to earn this one.' };
+  function blankCert(d, key) {
+    const kind = BLANK[d.kind] ? d.kind : 'passed'; const K = KIND[kind]; const [a1, a2, g, foil] = TONE[K.tone]; const id = key != null && key !== '' ? safeKey(key) : ++n;
+    const title = typeof K.title === 'function' ? K.title({}) : K.title; const nm = String(d.name || 'Your Name'); const ns = nm.length > 30 ? 4.2 : nm.length > 22 ? 5.2 : nm.length > 16 ? 6.2 : 7.4;
+    return frame({ style: `--a1:${a1};--a2:${a2};--g:${g};--foil:${foil};--ns:${ns}cqw`, label: esc(`FundedSky certificate not earned yet: ${title}`), a1, holo: '',
+      over: esc(K.over), name: esc(nm), title: esc(title), line: esc(BLANK[kind]), date: '—', id: '—', verify: '—',
+      art: art(K.icon, { a1, a2 }, 'fsa' + id), seal: seal(K.icon, K.tone, id), big: '—', bigSub: esc(kind === 'payout' ? 'Paid' : kind === 'funded' ? 'Funded' : 'Evaluation') });
   }
   const HOLO_EL = '<span class="fsc-holo"></span>';
   // The frame: where every part sits. v holds strings that are ready to insert: render() above escapes everything it passes, and the
@@ -105,7 +115,7 @@
 <div class="fsc-art">${v.art}</div><div class="fsc-seal">${v.seal}</div><div class="fsc-big">${v.big}<span class="fsc-sub">${v.bigSub}</span></div>
 <span class="fsc-glint"></span><span class="fsc-edge"></span><div class="fsc-dis">Results are from simulated trading accounts. FundedSky pays performance rewards based on simulated results. Past results do not guarantee future results.</div></div></div>`;
   }
-  // What the dashboard shows before a trader has earned one
+  // Example values for the Back Office certificate preview
   const SAMPLE = { kind: 'passed', name: 'Alex R.', first: 'Alex', what: '$50K Evaluation', size: '$50K', date: 'November 26, 2026', id: 'CF-SAMPLE' };
   const KINDS = [['passed', 'Passed'], ['funded', 'Funded'], ['payout', 'Payouts'], ['lifetime', 'Lifetime'], ['comp', 'Competitions']];
   const api = { render, frame, CSS, TONE, KIND, KINDS, SAMPLE, art, seal, ICON, HOLO, HOLO_EL, lifeTone, placeTone, ordinal, esc };

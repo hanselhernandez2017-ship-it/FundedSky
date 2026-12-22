@@ -14,7 +14,6 @@
 .fsbo .certe{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:40px;align-items:center}
 .fsbo .certe h3{margin:0 0 8px;font-size:22px;font-weight:600;letter-spacing:-.02em;color:var(--tx)}.fsbo .certe p.mu{margin:0 0 10px;line-height:1.55}
 .fsbo .certsm{margin:0;position:relative}.fsbo .certsm figcaption{margin-top:14px;font-size:13px;color:var(--mu)}
-.fsbo .certsb{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-12deg);padding:6px 22px;border:2px solid rgba(255,255,255,.85);border-radius:8px;background:rgba(8,8,10,.55);color:#fff;font-size:clamp(16px,3.2vw,30px);font-weight:700;letter-spacing:.22em;text-transform:uppercase;pointer-events:none}
 .fsbo .certsm .fsc{opacity:.9}.fsbo .certsm .fsc .fsc-glint,.fsbo .certsm .fsc .fsc-holo{animation:none}
 /* the large view: the app's drawer, centred and wide on a desktop, the usual bottom sheet on a phone */
 .fsbo .drw.cview .certmeta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:20px;font-size:13.5px}.fsbo .drw.cview .certmeta .mono{font-size:14px;color:var(--tx);overflow-wrap:anywhere}

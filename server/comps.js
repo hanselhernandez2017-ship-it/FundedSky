@@ -622,11 +622,22 @@ async function forTrader(uid) {
     out.push(o); }
   return out;
 }
+// A board without the given traders: the ranked ones move up, ties still share a rank
+function realOnly(B, skip) {
+  if (!skip.size) return B;
+  const rows = B.rows.filter((x) => !skip.has(x.uid)).map((x) => Object.assign({}, x));
+  const ranked = rows.filter((x) => x.state === 'ranked'); ranked.forEach((x, i) => { x.pos = i + 1; x.rank = i && ranked[i - 1].pnl === x.pnl ? ranked[i - 1].rank : i + 1; });
+  ranked.forEach((x, i) => { x.tied = (i > 0 && ranked[i - 1].rank === x.rank) || (i + 1 < ranked.length && ranked[i + 1].rank === x.rank); });
+  const count = (st) => rows.filter((x) => x.state === st).length;
+  return { rows, total: { entrants: rows.length, ranked: ranked.length, unranked: count('unranked'), out: count('out') } };
+}
 // Public website page: live and finished competitions, top 50, names and countries as the Leaderboard Settings say
 async function forPublic() {
   const set = await settings(); if (set.pubLb === false) return null; const W = (await kvGet('store.competitions.winners')) || {}; const out = [];
+  // the website shows real traders only (standing rules 3 and 8): mock ones are taken out and the rest ranked again
+  const mock = new Set((await db.all("SELECT id FROM users WHERE email LIKE '%@mock.fundedsky.test'")).map((r) => r.id));
   for (const c of await list()) { const o = { id: c.id, n: c.n, st: c.st, start: c.start, end: c.end, size: c.size, prize: c.prize, prizes: placeRows(c), rule: c.rule };
-    if (c.st !== 'upcoming') { const B = await board(c.id); o.lb = B.rows.filter((x) => x.state === 'ranked').slice(0, TOP).map((x) => pubRow(x, set, false)); o.total = B.total; if (isOver(c)) { const by = new Map(B.rows.map((x) => [x.uid, x])); o.winners = (W[c.id] || []).map((w) => ({ place: w.place, prize: w.prize, name: by.has(w.uid) ? nameOf(by.get(w.uid), set) : 'Trader' })); } }
+    if (c.st !== 'upcoming') { const B = realOnly(await board(c.id), mock); o.lb = B.rows.filter((x) => x.state === 'ranked').slice(0, TOP).map((x) => pubRow(x, set, false)); o.total = B.total; if (isOver(c)) { const by = new Map(B.rows.map((x) => [x.uid, x])); o.winners = (W[c.id] || []).filter((w) => !mock.has(w.uid)).map((w) => ({ place: w.place, prize: w.prize, name: by.has(w.uid) ? nameOf(by.get(w.uid), set) : 'Trader' })); } }
     out.push(o); }
   const cat = await core.catalog(); const first = out.find((c) => c.st !== 'ended') || out[0];
   return { comps: out, rules: first ? rulesText(cat, first) : RULES_TEXT };
