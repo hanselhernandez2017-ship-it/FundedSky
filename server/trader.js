@@ -339,7 +339,7 @@ async function boot(user, sessToken, host) {
     // Settings › Profile › Discord (server/discord.js): whether linking is set up, who is linked, Share My Wins on Discord
     DISCORD: await require('./discord').forTrader(user).catch(() => ({ on: false })),
     PAYHOLD: await require('./core').methodHoldHours(),
-    METHODS: methods.map((m) => ({ id: m.id, rail: m.rail, label: m.label, def: m.is_default, locked: new Date(m.unlock_at) > new Date(), unlock: new Date(m.unlock_at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) + ' ET' })),
+    METHODS: methods.map((m) => ({ id: m.id, rail: m.rail, label: m.label, def: m.is_default, locked: new Date(m.unlock_at) > new Date(), unlock: new Date(m.unlock_at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }) + ' UTC' })),
     PACKS: await require('./packs').traderData(uid),
     COUPONS: coupons,
     caps: { funded: cat.fundedCaps, instant: cat.instantCaps, instantRules: cat.instantRules, instantCommon: cat.instantCommon, fundedCommon: cat.fundedCommon }

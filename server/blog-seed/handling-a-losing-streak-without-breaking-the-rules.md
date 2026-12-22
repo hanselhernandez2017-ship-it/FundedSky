@@ -1,6 +1,7 @@
 ---
 title: "Handling a Losing Streak Without Breaking the Rules"
 slug: handling-a-losing-streak-without-breaking-the-rules
+era: futures
 category: Trading Psychology
 summary: "Losing streaks happen to every trader. This guide covers how to tell normal variance from a real problem, how to shrink your risk as the streak grows, and how to protect your loss limits while you recover."
 cover: https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=1600&q=80

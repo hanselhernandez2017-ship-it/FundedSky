@@ -10,13 +10,15 @@ lead: When you can get your money back, how to ask, and how long it takes. This 
 ## What can be refunded
 **Evaluations.** You can ask for a full refund of an evaluation within 14 days of purchase if no trade has been placed on it. An order is a trade, even if it was closed at a loss or broke even. Add-ons bought with that account, such as 90% Split or Fee Back, are refunded with it.
 
+**2-Step evaluations.** A 2-Step evaluation is one purchase. It can be refunded only if no trade has ever been placed on it, within 14 days of purchase. Once you trade it, including after you pass Phase 1, it is not refundable.
+
 **Bundles and multi-account orders.** An order with several accounts is refunded as a whole if none of its accounts has traded. If you want to keep some of the accounts, we can refund part of the order instead: the price you paid, minus what the accounts you keep would have cost on their own at the discount for that smaller number of accounts. We show you the amount before we refund it.
 
 **Credits.** Credits you bought can be refunded within 14 days of purchase. We refund the share of the credits you have not spent. If you opened packs with credits from that purchase and have not used any card from them, we can undo those packs and refund those credits too.
 
 **Discounted orders.** We refund what you actually paid, not the full list price. A promo or reward code used on a refunded order is not returned unless the code was a personal reward card, which we put back in your account if it can still be used.
 
-**Orders we cancel.** If we cancel an order because of an error on our side, or close your account without any breach by you, we refund the unused fees as described in the Terms of Service.
+**Orders we cancel.** If we cancel an order because of an error on our side, we refund it. Closing, banning or deleting an account does not refund any fee automatically; see the Terms of Service.
 
 ## What cannot be refunded
 - Any evaluation or account that has had a trade placed on it
@@ -30,9 +32,9 @@ lead: When you can get your money back, how to ask, and how long it takes. This 
 Free packs, credits earned and referral or affiliate rewards that came with an order are taken back when the order is refunded. If you already used something you received from that order, for example a discount card or an account from a pack, we take its value into account and may reduce the refund or close what it gave you. We tell you before the refund is made.
 
 ## How to ask for a refund
-Open Support in your dashboard and start a refund request, or email {support} from the address on your account. Tell us the order number (it starts with "FS-ORD") and the account you want refunded. We reply within 3 business days.
+Open Support in your dashboard and start a refund request, or email {support} from the address on your account. Tell us the order number (it starts with "FS-ORD") and the account you want refunded. We usually reply within 3 business days.
 
-If your refund is approved, the account is closed right away and its trading login stops working.
+If your refund is approved, the account is closed right away and can no longer place trades.
 
 ## How and when you get your money
 - **Cards and wallets:** back to the same card or wallet, usually within 5 to 10 business days after approval. Your bank decides when it shows on your statement

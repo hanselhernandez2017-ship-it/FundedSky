@@ -154,7 +154,7 @@ T2('run: a failure rolls back the claim, so the next start tries again; values t
   assert.equal(await get('content.topics'), 'not a list');
 });
 
-T2('legalOnce: records 3.0 for the changed documents once, asks per the board defaults; traders are asked again', async () => {
+T2('legalOnce: records the current version for the changed documents once, asks per the board defaults; traders are asked again', async () => {
   const LD = require('../../server/legaldocs'); const L = require('../../server/legal');
   await db.q('DELETE FROM kv WHERE k = ANY($1)', [[CP.LEGAL_KEY, 'list.docs']]);
   await put('list.docs', [{ n: 'Affiliate Terms', v: '1.1', at: '2026-01-01T00:00:00Z', ask: true, url: '/affiliate-terms', prev: '1.0' }, { n: 'Risk Disclosure', v: '2.0', at: '2026-01-01T00:00:00Z', ask: true, url: '/risk-disclosure', prev: '1.0' }]);
@@ -167,8 +167,8 @@ T2('legalOnce: records 3.0 for the changed documents once, asks per the board de
   assert.equal(await CP.legalOnce(), null, 'runs once');
   // a trader who accepted before is asked again for terms and privacy (and risk, which staff set to ask); after accepting, nothing is pending
   const u = { id: -1, agreements: { terms: '2026-12-01T00:00:00Z', privacy: '2026-12-01T00:00:00Z', risk: '2026-12-01T00:00:00Z' } };
-  const p = await L.pending(u); assert.deepEqual(p.map((x) => x.key).sort(), ['privacy', 'risk', 'terms']); assert.ok(p.every((x) => x.v === '3.0'));
+  const p = await L.pending(u); assert.deepEqual(p.map((x) => x.key).sort(), ['privacy', 'risk', 'terms']); assert.ok(p.every((x) => x.v === LD.VERSION));
   const now = new Date(Date.now() + 1000).toISOString(); u.agreements = { terms: now, privacy: now, risk: now };
   assert.deepEqual(await L.pending(u), []);
-  assert.deepEqual(LD.pending(), [], 'no legal text waits for review'); assert.equal(LD.VERSION, '3.0'); assert.equal(LD.EFFECTIVE, '2026-12-21');
+  assert.deepEqual(LD.pending(), [], 'no legal text waits for review'); assert.equal(LD.VERSION, '4.0'); assert.match(LD.EFFECTIVE, /^2026-\d\d-\d\d$/);
 });

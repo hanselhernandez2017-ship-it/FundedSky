@@ -49,10 +49,12 @@ function body(cat, pay) {
     + '<li><b>Static max loss.</b> On an evaluation it is measured from your starting balance and does not trail your profit. If your equity falls to the line, the account closes.</li>'
     + '<li><b>Daily loss from the day start equity.</b> The day start equity is the higher of your balance and your equity at 00:00 UTC. The daily line is that figure minus the daily loss limit, and it resets every day at 00:00 UTC.</li>'
     + '<li><b>No time limit, no minimum trading days, no activation fee and no resets.</b> Weekends are trading days.</li>'
-    + '<li><b>Funding applies</b> to open perpetual positions and counts toward your equity.</li></ul>');
+    + '<li><b>Funding applies</b> to open perpetual positions and counts toward your equity.</li>'
+    + '<li><b>Maintenance margin.</b> An account also ends if equity falls below the maintenance margin of your open positions.</li>'
+    + '<li><b>Stale prices halt a market.</b> Nothing fills and rule checks wait; positions are judged on the next fresh price, which can be past a loss line.</li></ul>');
   out.push('<h2>Leverage and Market Limits</h2><p>The most leverage you can use depends on the market. Prices come from Hyperliquid market data, and every account is simulated on FundedSky Trade.</p>'
     + table(['Market', 'Maximum Leverage'], [['BTC and ETH', L('btc_eth')], ['Top 10 Crypto Markets', L('top10')], ['Other Crypto', L('crypto')], ['Stocks and Indices', L('equity')], ['Metals and Energy', L('metals_energy')], ['Forex', L('fx')]])
-    + `<p>Your positions in a market are also capped at ${pct(ev.oiPct)} of that market's open interest.</p>`);
+    + `<p>Your positions in a market are also capped at ${pct(ev.oiPct)} of that market's open interest. Thin markets are limited to 3x leverage and a smaller position size.</p>`);
   // the split, the 90% Split add-on's split and the between-payouts rule as the engine reads them (rules.js perpsSet: split90 from the
   // funded set, else 90, never below the plain split; newDay unless false); bestDayPct stored as a fraction (a percent is accepted)
   const PP = require('./rules').PERPS_PAY; const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
@@ -67,6 +69,10 @@ function body(cat, pay) {
       ['Profit Split', `${sp}% (${s9}% with the ${s9name} add-on)`],
       ['First Payout', `${fu.firstDays || 3} profitable days of at least ${fu.profDayPct == null ? 0.5 : fu.profDayPct}% of the starting balance each`],
       ['Between Payouts', [PY.daysBetween > 0 ? `At least ${PY.daysBetween} days after the last payout request on the account` : '', fu.newDay === false ? '' : 'one new profitable day'].filter(Boolean).join(', and ').replace(/^one/, 'One') || 'Any time'],
+      ['Open Positions', 'All positions must be closed when you request a payout'],
+      ['While a Payout Is Open', 'From the request until it is paid, denied or cancelled: no new orders or leverage changes, and waiting orders are cancelled'],
+      ['Review Time', '1–2 business days'],
+      ['Identity Check', 'Before your first payout; a new payout method has a 48-hour hold'],
       ['Monthly Payout Limit', PY.monthCap > 0 ? `${usd(PY.monthCap)} per trader per calendar month (UTC), across all your accounts` : 'No limit'],
       [`Payout Cap, Payouts 1 to ${fu.capFirstN || 3}`, `${pct(fu.capPctFirst)} of the starting balance`],
       ['Payout Cap After That', `${pct(fu.capPctLater)} of the starting balance`],

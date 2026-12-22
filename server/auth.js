@@ -30,7 +30,7 @@ async function seenDevice(req, user) {
   if (list.includes(dev)) return; list.push(dev); await db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2, updated_at=now()', [k, JSON.stringify(list.slice(-20))]);
   if (!user.last_login) return;
   if (STAFF.includes(user.role)) { const { sec } = await staffPolicy(req); if (sec.newDevice === false) return; }
-  const where = String(req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || '').toUpperCase(); const when = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+  const where = String(req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || '').toUpperCase(); const when = new Date().toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' UTC';
   mail.t('newlogin', user.id, { device: dev, location: where && where !== 'XX' ? where : 'Unknown location', when, url: BASE() + '/app#settings?tab=security' });
 }
 async function startSession(req, res, user, opt = {}) {
@@ -213,7 +213,7 @@ async function resetPassword(req, res) {
   await db.q('DELETE FROM sessions WHERE user_id=$1', [t.user_id]);
   authLog(t.user_id, 'auth.password.reset', req, { by: 'email link' });
   const u = await db.one('SELECT * FROM users WHERE id=$1', [t.user_id]); { const em = String(u.email).toLowerCase(); for (const k of [...loginFails.keys()]) if (k === em || k.startsWith(em + '|')) loginFails.delete(k); }
-  mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
+  mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' UTC', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   if (u.status === 'banned' || u.status === 'suspended') return { ok: true, relogin: true };
   // Anyone with two-step login (staff, and traders who turned it on) logs in again with their code: a reset link alone never skips the code
   if (u.mfa_on) return { ok: true, relogin: true };
@@ -340,7 +340,7 @@ async function changePassword(req) {
   await db.q('DELETE FROM sessions WHERE user_id=$1 AND token<>$2', [u.id, req.sess]);
   authLog(u.id, 'auth.password.change', req, { otherSessionsEnded: true });
   await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='reset'", [u.id]);
-  mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
+  mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' UTC', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   return { ok: true };
 }
 module.exports = { staffPolicy, hashOld, tokWhere, tokArgs, sessCookies, SESS_H, createAccount, staffRoleFor, seenDevice, makeToken, loginFails, lockAfterOf, staffInviteSend, staffInvitePeek, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };

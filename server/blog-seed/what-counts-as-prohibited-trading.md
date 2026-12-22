@@ -1,6 +1,7 @@
 ---
 title: "What Counts as Prohibited Trading at FundedSky"
 slug: what-counts-as-prohibited-trading
+era: futures
 category: Prop Firm Basics
 summary: "Hedging, very short trades, news windows, the 4:55 PM ET close, weekend holds and inactivity: a plain-language guide to the conduct rules that can cost you an account or a payout."
 cover: https://images.unsplash.com/photo-1449824913935-59a10b8d2000?auto=format&fit=crop&w=1600&q=80

@@ -357,6 +357,8 @@ async function seedDrafts() {
   });
   if (done.length) { clear(); console.log(`Blog: added ${done.length} new seed ${done.length === 1 ? 'article' : 'articles'} as drafts (${done.join(', ')})`); }
   await maybeSwap().catch((e) => console.error('Blog swap failed:', e.message));
+  // posts with futures rules or old payout wording, once the swap has run (server/contentaudit.js)
+  try { const r = await require('./contentaudit').blog(); if (r) console.log(`Blog copy audit: ${r.unpublished.length} unpublished, ${r.updated.length} updated, ${r.kept.length} kept`); } catch (e) { console.error('Blog copy audit failed:', e.message); }
   return done;
 }
 // One-time fix (kv 'mig.blog.winday25k'): the payouts article said a 25K winning day needs $150; the rule (plans2026.js WIN_DAY) is $100.

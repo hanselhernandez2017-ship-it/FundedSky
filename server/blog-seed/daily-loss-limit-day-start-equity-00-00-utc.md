@@ -25,7 +25,7 @@ This is an example, not a result from any trader. A Classic 50K account has a da
 - The daily loss line for the day is $50,900 minus $1,500, which is $49,400.
 - If equity falls to $49,400 at any time before the next 00:00 UTC, the account closes.
 
-The max loss is a separate line. It is static, measured from the starting balance, and for Classic 50K it is $50,000 minus $3,000, which is $47,000. The account closes at whichever line you reach first.
+The max loss is a separate line. On an evaluation it is static, measured from the starting balance, and for Classic 50K it is $50,000 minus $3,000, which is $47,000. The account closes at whichever line you reach first.
 
 ## Why Open Positions at Midnight Matter
 

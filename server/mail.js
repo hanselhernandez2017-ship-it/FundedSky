@@ -91,7 +91,7 @@ const STATS = {
   target: [['{days}', 'More Day{days_s} to Trade'], ['{days_n}', 'Trading Days So Far']], inactive1: [['{idle_for}', 'Without a Trade'], ['{idle_in}', 'Before It Closes']],
   agreement: [['{split}', 'Profit Split']],
   phase2: [['{target}', 'Phase 2 Target'], ['{target_pct}', 'Of the Account']], passed: [['{size}', 'Evaluation Passed']], funded: [['{split}', 'Profit Split']], eligible: [['{amount}', 'Available'], ['{split}', 'Your Split']],
-  paysent: [['{amount}', 'Sent to You']], paycert: [['{amount}', 'First Payout']], affok: [['{commission}', 'Commission'], ['{discount}', 'Trader Discount']],
+  paysent: [['{amount}', 'Sent to You']], paycert: [['{amount}', 'Payout Sent']], affok: [['{commission}', 'Commission'], ['{discount}', 'Trader Discount']],
   dailywarn: [['{left}', 'Left Before the Limit'], ['{lost}', 'Lost Today'], ['{limit}', 'Daily Loss Limit']], ddwarn: [['{left}', 'Left Before Your Floor'], ['{balance}', 'Balance'], ['{floor}', 'Your Floor']],
   consistency: [['{share_n}%', 'From Your Best Day'], ['{limit}', 'Most Allowed']], inactive2: [['{idle_in}', 'Until It Closes'], ['{close_date}', 'Closing Date']],
   payhold: [['{amount}', 'On Hold']], paydeny: [['{returned}', 'Back in Your Balance']],

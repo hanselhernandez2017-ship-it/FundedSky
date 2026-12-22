@@ -1,6 +1,7 @@
 ---
 title: "Build a Daily Stop Plan Before You Place a Trade"
 slug: daily-stop-plan-before-you-trade
+era: futures
 category: Risk Management
 summary: "A daily stop is the simplest habit that protects profit. Here is how to set one, why it should sit inside your account's limits, and how to keep to it."
 cover: https://images.unsplash.com/photo-1449824913935-59a10b8d2000?auto=format&fit=crop&w=1600&q=80

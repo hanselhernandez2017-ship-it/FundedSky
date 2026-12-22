@@ -18,16 +18,17 @@
 // Runs once: the claim (kv migr.contentperps.v1) is written in the same transaction as the changes, so a failed run is tried
 // again on the next start, a second run does nothing, and two servers starting together cannot both run it. Safe when keys are missing.
 //
-// legalOnce(): the legal texts changed in the conversion were approved by the owner as written (Dec 2026), so the new version is
-// recorded in Compliance > Legal Documents (kv list.docs) once (kv migr.legalperps.v1): traders who must accept it (legal.js
-// pending: terms, privacy and, for traders with a funded account, the Funded Trader Agreement, as the board's defaults say) are
+// legalOnce(): when the legal texts change (legaldocs.VERSION), the new version is
+// recorded in Compliance > Legal Documents (kv list.docs) once (kv migr.legal.<version>): traders who must accept it (legal.js
+// pending: terms and, for traders with a funded account, the Funded Trader Agreement, as the board's defaults say) are
 // asked again on their dashboard before they can buy or request a payout. Funded accounts and their signed agreements
 // (accounts.steps.agreement) are not touched.
 const db = require('./db');
 const EDU = require('./edu');
 
 const KEY = 'migr.contentperps.v1';
-const LEGAL_KEY = 'migr.legalperps.v1';
+// one claim per legal version, so a later VERSION is recorded once too (3.0 was claimed as migr.legalperps.v1)
+const LEGAL_KEY = 'migr.legal.' + require('./legaldocs').VERSION;
 const same = (a, b) => EDU.canon(a) === EDU.canon(b);
 const SAMPLE_COMPS = ['C-08', 'C-09'];
 
@@ -134,7 +135,7 @@ async function run() {
   return res;
 }
 
-// The legal documents whose text changed in the perps conversion (server/legal/*.txt), by legal.js key
+// The legal documents recorded at this version (server/legal/*.txt), by legal.js key; they share one version number
 const LEGAL_CHANGED = ['terms', 'privacy', 'risk', 'refund', 'funded'];
 async function legalOnce() {
   const LD = require('./legaldocs'); const L = require('./legal');
@@ -152,7 +153,7 @@ async function legalOnce() {
     }
     if (rec.length) await c.q("INSERT INTO kv(k,v) VALUES('list.docs',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(list)]);
     await c.q("UPDATE kv SET v = v || jsonb_build_object('state', 'done', 'recorded', $2::jsonb, 'effective', $3::text), updated_at=now() WHERE k=$1", [LEGAL_KEY, JSON.stringify(rec), LD.EFFECTIVE]);
-    if (rec.length) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['list.docs', 'legal', JSON.stringify({ migration: LEGAL_KEY, effective: LD.EFFECTIVE, recorded: rec, note: 'Perps legal texts approved by the owner: new versions recorded; traders are asked to accept the documents marked ask' })]);
+    if (rec.length) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['list.docs', 'legal', JSON.stringify({ migration: LEGAL_KEY, effective: LD.EFFECTIVE, recorded: rec, note: 'New legal text versions recorded; traders are asked to accept the documents marked ask' })]);
     return rec;
   });
 }

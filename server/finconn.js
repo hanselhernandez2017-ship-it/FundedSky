@@ -439,7 +439,7 @@ const RUN = {
   async 'identity-link'(u) {
     const url = link('/app#settings?tab=identity');
     if (u.kyc_status === 'verified') return [200, { ok: true, result: 'already_verified', message: 'Your identity is already verified. Nothing else is needed for payouts on that side.' }];
-    if (u.kyc_status === 'submitted') return [200, { ok: true, result: 'in_review', link: url, message: 'Your identity check is in review; we reply within 1 business day. You can see its status in Settings > Identity.' }];
+    if (u.kyc_status === 'submitted') return [200, { ok: true, result: 'in_review', link: url, message: 'Your identity check is in review; we usually reply within 1 business day. You can see its status in Settings > Identity.' }];
     if (u.kyc_status === 'rejected') return [200, { ok: true, result: 'action_needed', link: url, message: 'We could not verify the details sent last time. Open Settings > Identity to see why and send them again.' }];
     return [200, { ok: true, result: 'link', link: url, message: 'You can start identity verification in Settings > Identity. It takes about 3 minutes with a photo ID and your phone camera.' }];
   },

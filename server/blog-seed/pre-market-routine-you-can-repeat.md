@@ -1,6 +1,7 @@
 ---
 title: "A Pre-Market Routine You Can Repeat Every Day"
 slug: pre-market-routine-you-can-repeat
+era: futures
 category: Trading Psychology
 summary: "A short routine you can run before the first trade: check your account, set your stop, review the calendar and decide what you will not do. Built to be simple enough to survive a bad week."
 cover: https://images.unsplash.com/photo-1496307653780-42ee777d4833?auto=format&fit=crop&w=1600&q=80

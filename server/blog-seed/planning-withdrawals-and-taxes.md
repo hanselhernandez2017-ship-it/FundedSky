@@ -1,6 +1,7 @@
 ---
 title: "Planning Withdrawals and Taxes in General Terms"
 slug: planning-withdrawals-and-taxes
+era: futures
 category: Payouts and Profit
 summary: "How to plan payout requests, paperwork and record-keeping so taxes are no surprise. General information only, not tax advice."
 cover: https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=1600&q=80

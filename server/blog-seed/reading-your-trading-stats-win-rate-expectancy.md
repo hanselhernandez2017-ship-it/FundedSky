@@ -1,6 +1,7 @@
 ---
 title: "Reading Your Trading Stats: Win Rate, Average Win and Expectancy"
 slug: reading-your-trading-stats-win-rate-expectancy
+era: futures
 category: Risk Management
 summary: "Win rate alone tells you very little. Learn how win rate, average win, average loss and expectancy fit together, and how to read your own numbers without fooling yourself."
 cover: https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=1600&q=80
