@@ -343,7 +343,8 @@ function router(h) {
   const BOOT_MAX = Math.max(1, parseInt(process.env.BO_BOOT_MAX, 10) || 2); let bootRunning = 0; const bootWait = [];
   const bootSlot = () => (bootRunning < BOOT_MAX ? (bootRunning++, Promise.resolve()) : new Promise((ok) => bootWait.push(ok)));
   const bootFree = () => { const nx = bootWait.shift(); if (nx) nx(); else bootRunning--; };
-  r.get('/boot', h(async (req) => { await bootSlot(); try { return await bootBuild(req); } finally { bootFree(); } }));
+  // a build that takes longer than BO_BOOT_MS frees its slot for the next one (the slow build still finishes for its caller)
+  r.get('/boot', h(async (req) => { await bootSlot(); let freed = false; const free = () => { if (!freed) { freed = true; bootFree(); } }; const t = setTimeout(free, parseInt(process.env.BO_BOOT_MS, 10) || 30000); try { return await bootBuild(req); } finally { clearTimeout(t); free(); } }));
   async function bootBuild(req) {
     const cat = await core.catalog();
     await require('./comps').syncSoon().catch((e) => console.error('comps sync', e.message));

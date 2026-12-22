@@ -1008,7 +1008,8 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       if (opt.override) { const ov = opt.override; const by = await c.one('SELECT first, last FROM users WHERE id=$1', [actorId]); const who = by ? `${by.first} ${by.last || ''}`.trim() : 'Staff';
         const what = `${p.code} (${money(p.amount)}, ${wu ? wu.tid : 'trader'}, ${a.id})`;
         after = () => { I2.alert('finance', `:warning: Hand-sent payout recorded past a stop: ${what} by ${who}. Bypassed: ${ov.overrides.join(', ')}. Reason: ${ov.reason}`);
-          if (ov.overrides.includes('compliance_hold')) I2.alert('compliance', `:rotating_light: Compliance hold bypassed: ${what} recorded as hand-sent by ${who}. Reason: ${ov.reason}`); }; }
+          if (ov.overrides.includes('compliance_hold')) I2.alert('compliance', `:rotating_light: Compliance hold bypassed: ${what} recorded as hand-sent by ${who}. Reason: ${ov.reason}`);
+          if (ov.overrides.includes('risk_hold')) I2.alert('risk', `:rotating_light: Risk hold bypassed: ${what} recorded as hand-sent by ${who}. Reason: ${ov.reason}`); }; }
       { I2.alert('payout', `:white_check_mark: Payout ${p.code} sent: ${money(p.amount)}`, { payout: p.code, status: 'paid', account: a.id, number: p.number, gross: Number(p.gross), split: p.split, amount: Number(p.amount), currency: 'USD', rail: p.rail, method: p.method, ref: p.provider_ref || null, user: wu ? { id: wu.tid, email: wu.email } : null }); } if (!shut) require('./discord').payoutSoon(p.code);
     } else if (action === 'fail') {
       if (p.status !== 'approved') bad('Only payouts ready to send can be marked failed.');
