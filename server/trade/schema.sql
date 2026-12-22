@@ -37,6 +37,11 @@ ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS passed_at TIMESTAMPTZ;
 ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ;
 ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
 ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS closed_reason TEXT;
+-- Payout lock (owner, Dec 22 2026): the code of the payout on this account that is still open (requested, approved or failed, which
+-- includes a Rise send that is claimed or unknown), or NULL. While set, the account can only cancel orders and reduce or close
+-- positions (engine.js gateIn, api.js gate). Written only by bridge.payLockSync inside the payout's own transaction (core.payRun),
+-- and resynced from the payouts table at boot and nightly (bridge.payLockSweep).
+ALTER TABLE trade_accounts ADD COLUMN IF NOT EXISTS pay_lock TEXT;
 -- One trade account per FundedSky account: a repeated purchase webhook can never open a second one
 CREATE UNIQUE INDEX IF NOT EXISTS trade_accounts_fs_one ON trade_accounts(fs_account) WHERE fs_account IS NOT NULL;
 

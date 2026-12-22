@@ -37,6 +37,9 @@
 //             its markets is halted (stale prices); it is tried again as soon as prices are fresh.
 // Status      every order checks the account's status again under its row lock: active trades; paused can only close
 //             (reduce-only orders, close, TP/SL) and cancel; breached, passed, closed and liquidated can only cancel.
+//             pay_lock (a payout on the account is open; bridge.payLockSync) works like paused: no new exposure and no leverage
+//             change until the payout is paid, denied or cancelled. Rule checks and the day roll go on as usual; the request needed
+//             no open positions, so equity stays the balance and nothing can breach meanwhile.
 // Markets    the control board's status for each market (kv trade.markets / trade.halt, adminapi.readControls / statusOf), for
 //             every account (Practice too). Cached here: refreshed at once on adminapi.events 'change', every CTRL_MS (2 s) and,
 //             at most that old, before each order and each price-loop pass. 'controls' is emitted after a change.
@@ -432,7 +435,7 @@ function create(o) {
     // liquidation and the day roll wait (prop accounts can then only reduce)
     for (const p of s.positions) p.status = statusNow(p.market);
     const hm = haltedIn(P);
-    const acct = { id: a.id, kind: a.kind, status: a.status, start: +a.start_balance, epoch: a.epoch, resets: a.resets, liquidatedAt: a.liquidated_at, lev: a.lev || {}, checksWait: !!hm, haltedMarket: hm };
+    const acct = { id: a.id, kind: a.kind, status: a.status, start: +a.start_balance, epoch: a.epoch, resets: a.resets, liquidatedAt: a.liquidated_at, lev: a.lev || {}, checksWait: !!hm, haltedMarket: hm, payLock: a.pay_lock || null };
     // prop accounts: the linked FundedSky account, the day's starting equity (daily loss base) and the rule lines on current prices
     if (PROP(a)) {
       const dse = a.day_start_equity != null ? +a.day_start_equity : null; const k = R.perpsCheck(a.rules || {}, { equity: s.equity, dayStartEquity: dse, open: P.length > 0, status: 'active' });
@@ -464,9 +467,10 @@ function create(o) {
   }
   const halted = (ins) => { if (statusNow(ins.id) === 'halted') POL.marketGate('halted'); const q = quote(ins.id); if (!q || q.halted) bad(`Trading in ${ins.label} is paused because its price feed is not live${q && q.haltWhy ? ' (' + q.haltWhy + ')' : ''}. Try again in a moment.`, 409); return q; };
   // the status gate under the row lock (api.js gate() checks the same before the lock). op: 'open' (can add risk, leverage) | 'reduce'
+  // pay_lock (a payout on this account is open, bridge.payLockSync): like paused, only reduce and close (cancels never come here)
   function gateIn(a, op) {
-    if (a.status === 'active') return;
-    if (a.status === 'paused' && op === 'reduce') return;
+    if (a.status === 'active' && !a.pay_lock) return;
+    if ((a.status === 'paused' || a.status === 'active') && op === 'reduce') return;
     if (a.status === 'liquidated') bad('This practice account was liquidated. Reset it to trade again.', 409);
     let msg = null; try { msg = require('./api').reasonOf(a); } catch (e) { msg = null; }
     bad(msg || 'This account cannot trade right now.', 409);
@@ -653,8 +657,9 @@ function create(o) {
     return locked(acctId, async (t, a, P, O) => {
       const r = await t.one("SELECT * FROM trade_orders WHERE id=$1 AND status='open' FOR UPDATE", [orderId]); if (!r) return null;
       const q = quote(r.market); if (!q || q.halted || !crosses(r, q)) return null;
-      // paused: reduce-only orders (TP/SL, reduce-only limits) still work; an order that would add exposure is cancelled
-      if (a.status === 'paused' && !r.reduce_only) { await t.q("UPDATE trade_orders SET status='cancelled', reason='Account paused', updated_at=now() WHERE id=$1", [r.id]); return null; }
+      // paused or payout-locked: reduce-only orders (TP/SL, reduce-only limits) still work; an order that would add exposure is cancelled
+      // (a payout lock cancels waiting orders when it is set, so this only catches an order that slipped past it)
+      if ((a.status === 'paused' || a.pay_lock) && !r.reduce_only) { await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE id=$1", [r.id, a.pay_lock ? 'Cancelled: trading is paused while your payout is reviewed' : 'Account paused']); return null; }
       if (a.status !== 'active' && a.status !== 'paused') return null;
       // a prop account whose UTC day is over rolls before the fill, so the fill is booked on the new day
       if (PROP(a) && dayDue(a)) await rollIn(t, a, P, O);

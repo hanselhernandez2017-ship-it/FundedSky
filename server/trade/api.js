@@ -37,7 +37,7 @@ function midsTick() {
 // account they own (kind eval | funded | comp, fs_account = accounts.id). Every account route takes acct (query or JSON body:
 // 123 or T123); without it the Practice account is used. An id that is malformed, unknown or another trader's gets the same 404.
 // Status: active trades; paused can only close and cancel (reduce-only orders too); breached, passed, closed and liquidated can
-// only cancel. The engine checks the status again under the account's row lock.
+// only cancel. An active account with pay_lock (a payout on it is open) is treated like paused: canTrade false, payLock = the code. The engine checks the status again under the account's row lock.
 const NOT_FOUND = 'That trading account was not found.';
 const KIND_NAME = { eval: 'Evaluation', funded: 'Funded', comp: 'Competition' };
 // null: no acct given (the Practice account); false: malformed (answered as not found); else the id as a string of digits
@@ -47,8 +47,12 @@ function parseAcct(v) {
   const m = /^[Tt]?0*([1-9]\d{0,14})$/.exec(String(v).trim()); return m ? m[1] : false;
 }
 const why = (a) => clean(a && a.closed_reason, 300).replace(/[.\s]+$/, '');
+// pay_lock: a payout on this account is open (bridge.payLockSync); the account trades again once it is paid, denied or cancelled
+const PAY_LOCK_MSG = (code) => `Trading is paused while your payout ${clean(code, 30)} is reviewed. You can cancel waiting orders and close positions; new orders and leverage changes open again once the payout is sent or not approved, or if you cancel the request.`;
+const locked = (a) => !!(a && a.status === 'active' && a.pay_lock);
 function reasonOf(a) {
   const w = why(a);
+  if (locked(a)) return PAY_LOCK_MSG(a.pay_lock);
   if (!a || a.status === 'active') return null;
   if (a.status === 'paused') return `This account is paused${w ? ' (' + w + ')' : ''}. You can close positions and cancel orders, but not open new ones.`;
   if (a.status === 'breached') return `This account broke a rule${w ? ': ' + w : ''}. It can no longer trade.`;
@@ -59,8 +63,8 @@ function reasonOf(a) {
 }
 // op: 'open' (an order that can add risk, leverage), 'reduce' (close, reduce-only order), 'cancel'
 function gate(a, op) {
-  if (op === 'cancel' || a.status === 'active') return;
-  if (a.status === 'paused' && op === 'reduce') return;
+  if (op === 'cancel' || (a.status === 'active' && !a.pay_lock)) return;
+  if ((a.status === 'paused' || locked(a)) && op === 'reduce') return;
   bad(reasonOf(a), 409);
 }
 // the catalog keeps retired plans (active: false), so accounts sold on them still have a name
@@ -104,8 +108,8 @@ function mount(app, { h, limit }) {
   // engine state plus whether it can trade, and why not
   async function stateOf(id) {
     const st = await ENG().state(id); if (!st) bad(NOT_FOUND, 404);
-    st.acct.canTrade = st.acct.status === 'active';
-    st.acct.reason = st.acct.canTrade ? null : reasonOf((await db().one('SELECT * FROM trade_accounts WHERE id=$1', [id])) || st.acct);
+    st.acct.canTrade = st.acct.status === 'active' && !st.acct.payLock;
+    st.acct.reason = st.acct.canTrade ? null : reasonOf((await db().one('SELECT * FROM trade_accounts WHERE id=$1', [id])) || Object.assign({}, st.acct, { pay_lock: st.acct.payLock }));
     return st;
   }
   // Practice first, then active accounts, then newest
@@ -125,7 +129,7 @@ function mount(app, { h, limit }) {
       const fsAccount = f ? { id: f.id, plan: f.plan, planName: planNameOf(f, cat), size: +f.size, kind: f.kind, phase: f.phase } : null;
       // markets this account holds or has orders in that are not open; checksWait: it holds a halted market (rule checks wait)
       const markets = [...new Set(p.map((x) => x.market).concat(o.map((x) => x.market)))].map((id) => ({ id, status: E.statusNow(id) })).filter((x) => x.status !== 'open');
-      return { id: a.id, label: labelOf(a, f, cat), kind: a.kind, status: a.status, canTrade: a.status === 'active', reason: reasonOf(a), fsAccount,
+      return { id: a.id, label: labelOf(a, f, cat), kind: a.kind, status: a.status, canTrade: a.status === 'active' && !a.pay_lock, reason: reasonOf(a), payLock: a.pay_lock || null, fsAccount,
         start: +a.start_balance, balance: s.balance, equity: s.equity, upnl: s.upnl, positions: p.length, orders: o.length, rules: rulesOf(a, s, p.length > 0), createdAt: a.created_at,
         markets, checksWait: p.some((x) => E.statusNow(x.market) === 'halted') };
     });
@@ -256,4 +260,4 @@ async function start() {
 function stop() { clearInterval(midsTimer); midsTimer = null; for (const S of [...STREAMS]) { for (const t of S.timers) clearInterval(t); try { S.res.end(); } catch (e) { /* already closed */ } } if (!require('./feed').enabled()) return; try { require('./engine').get().stop(); require('./feed').get().stop(); } catch (e) { /* not started */ } }
 const streams = () => STREAMS.size;
 
-module.exports = { mount, start, stop, streams, parseAcct, reasonOf, gate, labelOf };
+module.exports = { mount, start, stop, streams, parseAcct, reasonOf, gate, labelOf, PAY_LOCK_MSG };

@@ -98,6 +98,7 @@ function statusOf(a, x, accts) {
     if (P.tstatus === 'passed') return { status: 'passed', reason: 'Evaluation passed: flat and at the profit target. Next steps are on the account page', at: when(a.passed_at) };
     if (P.tstatus === 'closed') return { status: 'closed', reason: reason || 'Closed', at: when(a.closed_at) };
     if (P.tstatus === 'paused') return { status: 'paused', reason: reason || 'Paused by our team: positions can be reduced or closed, new ones cannot be opened. Contact support for details', at: null };
+    if (P.payLock) return { status: 'paused', reason: reason || 'Trading is paused while a payout on this account is reviewed', at: null };
     return { status: 'active', reason: x.status, at: null };
   }
   if (a.phase === 'breached') return { status: 'breached', reason: x.breach || 'A trading rule was broken', at: when(a.breached_at) };

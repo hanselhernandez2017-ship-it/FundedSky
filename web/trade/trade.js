@@ -88,7 +88,7 @@
       + '<div class="mcols"><span></span><button type="button" data-sort="label" style="text-align:left">Market</button><button type="button" data-sort="mid">Last</button><button type="button" data-sort="chg">24h Change</button><button type="button" data-sort="vol">24h Volume</button></div>'
       + '<div class="mvp" id="ml-vp" role="listbox" aria-label="Markets" tabindex="-1"><div id="ml-in" style="position:relative"></div></div></div>'
       + '</div>'
-      + '<div class="mbar" id="mbar"><button type="button" class="sub-btn b" data-open="buy">Buy / Long</button><button type="button" class="sub-btn s" data-open="sell">Sell / Short</button></div>'
+      + '<div class="mbar" id="mbar"><p class="mbn co mbr" id="mbr" role="status" hidden></p><button type="button" class="sub-btn b" data-open="buy">Buy / Long</button><button type="button" class="sub-btn s" data-open="sell">Sell / Short</button></div>'
       + '</div><div class="sheet-bg" id="sheet-bg"></div><div class="toasts" id="toasts" role="status" aria-live="polite"></div>';
   }
 
@@ -247,9 +247,14 @@
   function curRow() { for (var i = 0; i < S.accts.length; i++) if (+S.accts[i].id === +S.acctId) return S.accts[i]; return null; }
   function isPrac() { var r = curRow(); return !r || r.kind === 'practice'; }
   function acctStatus() { return S.acct && S.acct.acct && S.acct.acct.status || 'active'; }
+  // a payout on this account is open (server pay_lock): like paused, only cancels and closing; badge "Payout Review"
+  function payLocked() { return !!(S.acct && S.acct.acct && S.acct.acct.payLock && acctStatus() === 'active'); }
+  function shownStatus(st, lock) { return st === 'active' && lock ? 'paylock' : st; }
   function canTrade() { return !S.acct || S.acct.acct.canTrade !== false; }
-  function mbarSync() { var mb = $('#mbar'); if (!mb) return; var off = !!S.me && (!canTrade() || mst(S.m) === 'halted'); $$('button', mb).forEach(function (b) { b.disabled = off; }); }
-  function canClose() { return canTrade() || acctStatus() === 'paused'; }
+  // phone: the buttons are off while the account cannot trade; the reason (a payout review, a pause, a breach) is shown above them
+  function mbarSync() { var mb = $('#mbar'); if (!mb) return; var off = !!S.me && (!canTrade() || mst(S.m) === 'halted'); $$('button', mb).forEach(function (b) { b.disabled = off; });
+    var r = $('#mbr'); if (!r) return; var why = S.me && S.acct && !canTrade() ? S.acct.acct.reason || '' : ''; r.hidden = !why; r.textContent = why; }
+  function canClose() { return canTrade() || acctStatus() === 'paused' || payLocked(); }
   // market status: the board (Halt All, per-market close_only / halted) from the markets list, boot, the stream and the account
   function mst(id) { return S.haltAll ? 'halted' : S.mst[id] || 'open'; }
   function setSt(id, st) { if (!st || st === 'open') delete S.mst[id]; else S.mst[id] = st; }
@@ -259,7 +264,7 @@
   function waitList() { var r = curRow(); if (!r || r.kind === 'practice' || !r.checksWait) return ''; var ids = (r.markets || []).filter(function (x) { return x.status === 'halted'; }).map(function (x) { return x.id; }); if (S.haltAll && S.acct && S.acct.sum) ids = S.acct.sum.positions.map(function (p) { return p.market; }); return ids.map(function (id) { return S.by[id] ? S.by[id].label : id; }).join(', '); }
   function refreshBoard() { api('/api/trade/markets').then(function (j) { S.haltAll = !!j.haltAll; applyRows(j.markets); dirty.list = 1; dirty.q = 1; }).catch(function () { /* next time */ }); }
   function acctLabel() { var r = curRow(); return r ? r.label : 'Practice'; }
-  var STAT = { active: ['Active', ''], paused: ['Paused', 'wa'], breached: ['Breached', 'no'], passed: ['Passed', ''], closed: ['Closed', 'no'], liquidated: ['Liquidated', 'no'] };
+  var STAT = { active: ['Active', ''], paylock: ['Payout Review', 'wa'], paused: ['Paused', 'wa'], breached: ['Breached', 'no'], passed: ['Passed', ''], closed: ['Closed', 'no'], liquidated: ['Liquidated', 'no'] };
   function statBadge(st) { var x = STAT[st] || [String(st || 'Active'), 'wa']; return '<span class="badge ' + x[1] + '">' + esc(x[0]) + '</span>'; }
   var listT = 0;
   function loadAccts(cb) { if (!S.me) return; api('/api/trade/accounts').then(function (j) { S.accts = j.accounts || []; S.practiceId = j.practice; dirty.acct = 1; if (cb) cb(); }).catch(function () { /* next time */ }); }
@@ -297,7 +302,7 @@
     return m; }
   function renderTicket() {
     var t = S.tk; var m = ins(); var el = $('#tick'); if (!m) return;
-    var signed = !!S.me; var off = signed && !canTrade(); var roOnly = off && acctStatus() === 'paused'; var tst = signed ? mst(S.m) : 'open'; var hal = tst === 'halted'; var co = tst === 'close_only'; var dis = (off && !roOnly) || hal; if (roOnly || co) { if (!t.roF) { t.roF = 1; t.roPrev = t.ro; } t.ro = true; } else if (t.roF) { t.roF = 0; t.ro = !!t.roPrev; } var buy = t.side === 'buy'; var unit = t.unit === 'usd' ? 'USD' : esc(m.sym);
+    var signed = !!S.me; var off = signed && !canTrade(); var roOnly = off && (acctStatus() === 'paused' || (payLocked() && !!posIn(S.m))); var tst = signed ? mst(S.m) : 'open'; var hal = tst === 'halted'; var co = tst === 'close_only'; var dis = (off && !roOnly) || hal; if (roOnly || co) { if (!t.roF) { t.roF = 1; t.roPrev = t.ro; } t.ro = true; } else if (t.roF) { t.roF = 0; t.ro = !!t.roPrev; } var buy = t.side === 'buy'; var unit = t.unit === 'usd' ? 'USD' : esc(m.sym);
     el.innerHTML = '<span class="grab" aria-hidden="true"></span><div class="sheet-h"><h2>' + (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.label) + '</h2><button class="ibtn" type="button" data-sheet-close aria-label="Close Order Ticket">' + ICON.close + '</button></div>'
       + (S.haltAll ? '<p class="mbn no" role="status">Trading Is Halted on All Markets. You can cancel orders only.</p>' : hal ? '<p class="mbn no" role="status">Trading Halted: you can cancel orders only.</p>' : co ? '<p class="mbn co" role="status">Close Only: you can reduce or close positions in this market.</p>' : '')
       + '<div class="seg" role="radiogroup" aria-label="Order type"><button type="button" role="radio" data-type="market" aria-checked="' + (t.type === 'market') + '">Market</button><button type="button" role="radio" data-type="limit" aria-checked="' + (t.type === 'limit') + '">Limit</button></div>'
@@ -314,7 +319,7 @@
       + (t.tpsl && !t.ro ? '<div class="tpsl"><div class="fld"><label for="tk-tp">Take Profit</label><div class="inp"><input id="tk-tp" inputmode="decimal" autocomplete="off" placeholder="Price" value="' + esc(t.tp) + '"></div></div><div class="fld"><label for="tk-sl">Stop Loss</label><div class="inp"><input id="tk-sl" inputmode="decimal" autocomplete="off" placeholder="Price" value="' + esc(t.sl) + '"></div></div></div>' : '')
       + (off ? '<p class="note" role="status">' + esc(S.acct.acct.reason || 'This account cannot trade right now.') + '</p>' : '')
       + '<div class="err" id="tk-err" role="alert">' + esc(t.err) + '</div>'
-      + (signed ? '<button type="button" class="sub-btn ' + (buy ? 'b' : 's') + '" id="tk-go"' + (t.busy || dis ? ' disabled' : '') + '>' + (hal ? 'Trading Halted' : off && !roOnly ? 'Trading Unavailable' : t.busy ? 'Placing Order…' : (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.sym)) + '</button>'
+      + (signed ? '<button type="button" class="sub-btn ' + (buy ? 'b' : 's') + '" id="tk-go"' + (t.busy || dis ? ' disabled' : '') + '>' + (hal ? 'Trading Halted' : off && !roOnly ? (payLocked() ? 'Trading Paused for Payout Review' : 'Trading Unavailable') : t.busy ? 'Placing Order…' : (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.sym)) + '</button>'
         : '<div class="signed-out"><p>Watch any market now. Sign in to trade it with a free $50,000 Practice account.</p><a class="btn pri" style="height:48px" href="' + esc(S.links.login || '/login') + '">Sign In to Trade</a><a class="btn" href="' + esc(S.links.checkout || '/') + '">Get an Account</a></div>')
       + '<div class="summ"><div class="trow"><span>Order Value</span><b class="num" id="s-val">—</b></div><div class="trow"><span>Margin Required</span><b class="num" id="s-mrg">—</b></div><div class="trow"><span>Max Size</span><b class="num" id="s-max">—</b></div><div class="trow"><span>Max Leverage</span><b class="num" id="s-mlev">—</b></div>' + (limNow() && limNow().oiCap != null ? '<div class="trow"><span>Position Limit</span><b class="num" id="s-plim">—</b></div>' : '') + '<div class="trow"><span>Est. Slippage</span><b class="num" id="s-slip">—</b></div><div class="trow"><span>Est. Fee</span><b class="num" id="s-fee">—</b></div></div>'
       + acard()
@@ -325,7 +330,7 @@
   function acard() {
     if (!S.acct) return '';
     var a = S.acct; var L = live(); var st = a.acct.status; var liq = st === 'liquidated'; var prac = isPrac();
-    return '<div class="acard"><h3><span>' + esc(acctLabel()) + '</span>' + statBadge(st) + '</h3>'
+    return '<div class="acard"><h3><span>' + esc(acctLabel()) + '</span>' + statBadge(shownStatus(st, a.acct.payLock)) + '</h3>'
       + '<div class="trow"><span>Balance</span><b class="num">' + fusd(a.sum.balance) + '</b></div><div class="trow"><span>Account Value</span><b class="num" id="ac-eq">' + fusd(L.eq) + '</b></div><div class="trow"><span>Margin Used</span><b class="num">' + fusd(a.sum.used) + '</b></div><div class="trow"><span>Free Margin</span><b class="num" id="ac-free">' + fusd(L.free) + '</b></div>'
       + rulesHtml()
       + (waitList() ? '<p class="note" role="status">Rule checks wait while ' + esc(waitList()) + (waitList().indexOf(',') >= 0 ? ' are' : ' is') + ' halted. You can only reduce positions.</p>' : '')
@@ -381,7 +386,7 @@
   }
   function acctMenu(anchor) {
     var L = live();
-    var el = openPop(anchor, '<div class="meta"><b>' + esc(S.me.first || 'Your Account') + '</b>' + esc(acctLabel()) + ' · ' + (L ? fusd(L.eq) : '—') + '</div>' + (S.accts.length > 1 ? '<div class="grp" id="acct-grp">Trading Account</div>' : '') + S.accts.map(function (r) { return '<button type="button" role="menuitemradio" class="aopt" data-acct="' + r.id + '" aria-checked="' + (+r.id === +S.acctId) + '"><span class="an">' + esc(r.label) + '</span>' + (r.status !== 'active' ? statBadge(r.status) : '') + '<span class="num mu">' + fusd(r.equity) + '</span></button>'; }).join('') + (isPrac() ? '<button type="button" role="menuitem" data-reset="1">Reset Practice Account</button>' : '') + '<a role="menuitem" href="' + esc(S.links.dashboard || '/') + '">Open Dashboard</a><a role="menuitem" href="' + esc(S.links.checkout || '/') + '">Get a Funded Account</a><button type="button" role="menuitem" data-theme-m="1">' + (theme() === 'light' ? 'Dark Theme' : 'Light Theme') + '</button>', 'menu');
+    var el = openPop(anchor, '<div class="meta"><b>' + esc(S.me.first || 'Your Account') + '</b>' + esc(acctLabel()) + ' · ' + (L ? fusd(L.eq) : '—') + '</div>' + (S.accts.length > 1 ? '<div class="grp" id="acct-grp">Trading Account</div>' : '') + S.accts.map(function (r) { return '<button type="button" role="menuitemradio" class="aopt" data-acct="' + r.id + '" aria-checked="' + (+r.id === +S.acctId) + '"><span class="an">' + esc(r.label) + '</span>' + (r.status !== 'active' || r.payLock ? statBadge(shownStatus(r.status, r.payLock)) : '') + '<span class="num mu">' + fusd(r.equity) + '</span></button>'; }).join('') + (isPrac() ? '<button type="button" role="menuitem" data-reset="1">Reset Practice Account</button>' : '') + '<a role="menuitem" href="' + esc(S.links.dashboard || '/') + '">Open Dashboard</a><a role="menuitem" href="' + esc(S.links.checkout || '/') + '">Get a Funded Account</a><button type="button" role="menuitem" data-theme-m="1">' + (theme() === 'light' ? 'Dark Theme' : 'Light Theme') + '</button>', 'menu');
     el.setAttribute('role', 'menu');
     el.addEventListener('click', function (e) { var ao = e.target.closest('[data-acct]'); if (ao) { closePop(); switchAcct(ao.dataset.acct); return; } if (e.target.closest('[data-theme-m]')) { closePop(); setTheme(theme() === 'light' ? 'dark' : 'light'); } });
     el.addEventListener('keydown', function (e) { if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return; e.preventDefault(); var I = $$('[role=menuitem]', el); var i = I.indexOf(D.activeElement); I[(i + (e.key === 'ArrowDown' ? 1 : I.length - 1)) % I.length].focus(); });

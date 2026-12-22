@@ -232,6 +232,7 @@ input[type=range]{width:100%;accent-color:var(--sky);height:24px;margin:0}
   .mcols>*:nth-child(5),.mrow>*:nth-child(5){display:none}
   .mbar{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--ln);background:var(--p1)}
   .mbar button,.mbar a{height:48px;font-size:15px}
+  .mbar .mbr{grid-column:1/-1;margin:0;font-weight:500}
   .sheet-bg{position:fixed;inset:0;z-index:75;background:rgba(0,0,0,.5);display:none}
   .sheet-bg.on{display:block}
   .tick.sheet{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:76;max-height:88vh;border-radius:16px 16px 0 0;border-top:1px solid var(--ln);box-shadow:var(--shadow);padding:8px 16px calc(16px + env(safe-area-inset-bottom))}
