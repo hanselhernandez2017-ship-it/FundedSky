@@ -44,6 +44,8 @@ async function insertOrder(user, kind, priced, meta, c) {
 
 // Per-trader caps (catalog traderCaps { eval, funded }): the most account size one trader may hold open at once, in dollars, on
 // open (active, passed, review) accounts that are not competition accounts. A catalog without traderCaps has no caps.
+// Counted per person: this login and every other sign-up that shares its identity check (identity.personIds: the same legal name
+// and date of birth, or the same document), once the identity check links them.
 // items: [{ plan, size, qty, kind? }] (kind 'funded' for an account that opens funded, such as a competition prize).
 // o.staff: the wording for staff granting an account. q: a transaction client.
 async function checkCaps(userId, items, cat, o = {}) {
@@ -51,12 +53,13 @@ async function checkCaps(userId, items, cat, o = {}) {
   const isF = (i) => i.kind === 'funded' || i.plan === 'instant' || (core.planDef(cat, i.plan) || {}).kind === 'funded';
   const add = { eval: 0, funded: 0 }; for (const i of items || []) { const n = Number(i.size) * (Number(i.qty) || 1); if (n > 0) add[isF(i) ? 'funded' : 'eval'] += n; }
   if (!add.eval && !add.funded) return;
-  const r = await (o.q || db).one("SELECT COALESCE(sum(size) FILTER (WHERE kind='funded'),0)::float f, COALESCE(sum(size) FILTER (WHERE kind<>'funded'),0)::float e FROM accounts WHERE user_id=$1 AND phase IN ('active','passed','review') AND comp IS NULL", [userId]);
+  const ids = await require('./identity').personIds(userId, o.q); const many = ids.length > 1;
+  const r = await (o.q || db).one("SELECT COALESCE(sum(size) FILTER (WHERE kind='funded'),0)::float f, COALESCE(sum(size) FILTER (WHERE kind<>'funded'),0)::float e FROM accounts WHERE user_id = ANY($1::int[]) AND phase IN ('active','passed','review') AND comp IS NULL", [ids]);
   const k = (v) => '$' + Number(v).toLocaleString('en-US');
   for (const [w, have, lbl] of [['eval', r.e, 'evaluation'], ['funded', r.f, 'funded']]) {
     const cap = Number(C[w]); if (!(cap > 0) || !add[w] || have + add[w] <= cap) continue;
-    if (o.staff) bad(`This trader's open ${lbl} accounts total ${k(have)}. With ${k(add[w])} more they would pass the ${k(cap)} per-trader cap, so nothing was created.`, 409);
-    bad(`Your open ${lbl} accounts can total up to ${k(cap)} in account size. You have ${k(have)} open, so ${k(add[w])} more would go over the cap.`, 409);
+    if (o.staff) bad(`This trader's open ${lbl} accounts total ${k(have)}${many ? `, counting ${ids.length - 1} other sign-up${ids.length > 2 ? 's' : ''} with the same identity` : ''}. With ${k(add[w])} more they would pass the ${k(cap)} per-trader cap, so nothing was created.`, 409);
+    bad(`Your open ${lbl} accounts can total up to ${k(cap)} in account size${many ? ', counted across every sign-up with your identity' : ''}. You have ${k(have)} open, so ${k(add[w])} more would go over the cap.`, 409);
   }
 }
 // Limits and Restrictions from the catalog (back office): per trader, per plan, monthly caps and blocked countries
@@ -65,7 +68,8 @@ async function checkLimits(user, items) {
   const list = (v) => String(v || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
   const ctry = String(user.country || '').toLowerCase();
   if (ctry && list(L.blocked).includes(ctry)) bad(`FundedSky accounts are not available in ${user.country}.`, 403);
-  const mine = await db.all("SELECT plan, size, kind FROM accounts WHERE user_id=$1 AND phase IN ('active','passed','review') AND comp IS NULL", [user.id]);
+  // counted per person, as the caps are (every sign-up that shares this login's identity check)
+  const mine = await db.all("SELECT plan, size, kind FROM accounts WHERE user_id = ANY($1::int[]) AND phase IN ('active','passed','review') AND comp IS NULL", [await require('./identity').personIds(user.id)]);
   const isF = (pid) => { const p = core.planDef(cat, pid); return pid === 'instant' || (p && p.kind === 'funded'); };
   const newEval = items.filter((i) => !isF(i.plan)).reduce((n, i) => n + i.qty, 0); const newF = items.filter((i) => isF(i.plan));
   const nEval = mine.filter((a) => a.kind === 'evaluation').length; const fund = mine.filter((a) => a.kind === 'funded');

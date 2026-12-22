@@ -161,9 +161,13 @@ dbt('reviewer case on the real catalog: the request is refused mid-day, and the 
   // the dashboard's own view of the account
   const view = require('../../server/trader').acctView(cat, a, { pays: [], ordById: {}, cbOrders: [], accts: [a], compsAll: [], today, dd: [], trs: [] });
   assert.equal(view.quote.ok, false); assert.equal(view.avail, 0); assert.equal(view.consNow, 73); assert.equal(view.quote.reasons[0], CONS40);
-  // the risk scan's consistency detector sees the open day too
-  const rs = await require('../../server/riskscan').scan({ dryRun: true, only: 'consistency', key: 'consistency:' + acct });
-  assert.equal(rs.hit, true);
+  // the risk scan's consistency detector sees the open day too. It alerts only while a payout is waiting on the account (without
+  // one the refused quote above already holds payouts back), so a waiting payout is put in for the check and taken out again.
+  const RSc = require('../../server/riskscan');
+  assert.equal((await RSc.scan({ dryRun: true, only: 'consistency', key: 'consistency:' + acct })).hit, false, 'no payout waiting: no alert');
+  const wcode = 'PO-PGW' + acct.replace(/\W/g, '').slice(-8);
+  await db.q("INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,status) VALUES($1,$2,$3,1,1,80,0.8,'requested')", [wcode, acct, T.id]);
+  try { assert.equal((await RSc.scan({ dryRun: true, only: 'consistency', key: 'consistency:' + acct })).hit, true); } finally { await db.q('DELETE FROM payouts WHERE code=$1', [wcode]); }
   if (E2E) {
     const tok = await mkSession(T.id);
     const b = await api('app', 'GET', '/api/trader/boot', tok); assert.equal(b.status, 200);

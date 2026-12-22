@@ -184,7 +184,7 @@ function startUsers(root) {
       ['name', 'Name Matches Account', K.name ? (K.name.toLowerCase() === u.name.toLowerCase() ? { s: 'Exact match', r: '' } : { s: `They gave ${K.name}`, r: 'w' }) : { s: 'No name given', r: 'w' }],
       ['age', 'Over 18', age == null ? { s: 'No date of birth given', r: 'w' } : age < 18 ? { s: `${age} years old by the date of birth given`, r: 'f' } : { s: `${age} years old by the date of birth given`, r: '' }],
       ['country', 'Country Allowed', blocked ? { s: `${K.country || x.country} is on the not-allowed list`, r: 'f' } : K.country && K.country !== x.country ? { s: `ID from ${K.country}, signed up from ${x.country}`, r: 'w' } : { s: (K.country || u.ctry) + ' is allowed', r: '' }],
-      ['dup', 'Same Identity on Another Account', dupe ? { s: 'Same name and date of birth on another account', r: 'f' } : { s: 'No other account', r: '' }],
+      ['dup', 'Same Identity on Another Account', K.dup && (K.dup.with || []).length ? { s: `Matches ${K.dup.with.join(', ')}: ${(K.dup.why || []).join('; ').toLowerCase() || 'same identity'}. Approving needs two people.`, r: 'f' } : dupe ? { s: 'Same name and date of birth on another account. Approving needs two people.', r: 'f' } : { s: 'No other account', r: '' }],
       ['doc', 'Document Is Real', pv('Passed')], ['expiry', 'Document Not Expired', pv('Valid')], ['face', 'Face Matches Document', pv('Passed')], ['live', 'Live Person', pv('Passed')],
       ['address', 'Address Verified', pv('Passed')], ['sanctions', 'Sanctions and Politically Exposed Lists', pv('No matches')], ['media', 'Negative News', pv('Nothing found')]];
     d.kyc = u.kyc === 'none' ? null : {
