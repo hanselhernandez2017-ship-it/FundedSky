@@ -145,7 +145,7 @@ app.use((req, res, next) => {
 // Basic rate limit for auth endpoints
 const hits = new Map();
 // name: one shared count for a route whose path carries an id (/cert/:id), so walking through ids does not get a fresh limit each time
-const limit = (n, ms, name) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && process.env.NODE_ENV !== 'production') return next(); const k = req.ip + (name || req.path); const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); h.push(now); hits.set(k, h); if (h.length > n) return res.status(429).json({ error: 'Too many tries. Wait a minute and try again.' }); next(); };
+const limit = (n, ms, name) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && !require('./prodcheck').isProd()) return next(); const k = req.ip + (name || req.path); const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); h.push(now); hits.set(k, h); if (h.length > n) return res.status(429).json({ error: 'Too many tries. Wait a minute and try again.' }); next(); };
 setInterval(() => hits.clear(), 10 * 60 * 1000).unref();
 
 // Newsletter sign-up from the home page form
@@ -202,7 +202,18 @@ const h = (fn) => async (req, res) => {
 };
 
 // ---------- public ----------
-app.get('/api/health', h(async () => ({ ok: true, db: !!(await db.one('SELECT 1 AS x')), stripe: pay.enabled(), market: sim.marketOpen() })));
+// FundedSky Trade freshness for monitors: price feed and engine ages (seconds). fresh is null while the trade engine is off.
+// A feed message within 60 s and an engine tick within 60 s count as fresh. Never part of the deploy check: a Hyperliquid
+// outage must not block a deploy, so /api/health stays 200 and /api/health/trade (503 when stale) is for the outside monitor.
+async function tradeHealth() {
+  const FD = require('./trade/feed'); if (!FD.enabled()) return { on: false, fresh: null };
+  const hh = await require('./perpsw').health(); const age = (iso) => (iso ? Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000)) : null);
+  const feedAge = age(hh.priceFeed && hh.priceFeed.at); const engAge = age(hh.engine && hh.engine.at);
+  return { on: true, fresh: feedAge != null && feedAge <= 60 && engAge != null && engAge <= 60, feedAgeSec: feedAge, engineAgeSec: engAge, source: hh.priceFeed ? hh.priceFeed.source : null, outboxPending: hh.outbox ? hh.outbox.pending : null, dayRollOk: hh.dayRoll ? hh.dayRoll.ok : null };
+}
+const tradeHealthSafe = () => tradeHealth().catch((e) => ({ on: true, fresh: false, error: 'not readable' }));
+app.get('/api/health', h(async () => ({ ok: true, db: !!(await db.one('SELECT 1 AS x')), stripe: pay.enabled(), market: sim.marketOpen(), trade: await tradeHealthSafe() })));
+app.get('/api/health/trade', h(async (req, res) => { const t = await tradeHealthSafe(); res.set('Cache-Control', 'no-store'); if (t.on && !t.fresh) res.status(503); return Object.assign({ ok: !t.on || !!t.fresh }, t); }));
 async function publicCatalog() { const c = await core.catalog(); const RR = require('./rules');
   // Effective rules per plan and size, the same numbers the rule engine uses for a new account
   const rules = {}; c.plans.filter((p) => p.active).forEach((p) => { rules[p.id] = {}; p.sizes.forEach((z) => { const inst = p.id === 'instant' || p.kind === 'funded'; const ev = RR.rulesFor(c, { plan: p.id, size: z.size, kind: inst ? 'funded' : 'evaluation', payout_count: 0 }); const fu = inst ? ev : RR.rulesFor(c, { plan: p.id, size: z.size, kind: 'funded', payout_count: 0 }); const ov = ((c.planRules || {})[p.id] || {})[z.size] || {};
@@ -812,7 +823,7 @@ app.get('/status', safe(async (req, res) => {
   const slow = rows.filter((r) => r[1] !== 'ok').map((r) => r[0]);
   const worst = open.reduce((m, x) => Math.max(m, sevOf(x).n), 0);
   const incLine = (x) => (pubSvc(x.service) ? pubSvc(x.service) + ': ' : '') + sevOf(x).w;
-  const simFeed = process.env.SIM_FEED !== 'off';
+  const simFeed = sim.feedOn();
   res.setHeader('Vary', 'Cookie');
   res.send(`<!doctype html><html lang="en"${PO.light(req) ? ' class="lt"' : ''}><head><meta charset="utf-8">${PO.THEME_JS}<meta name="viewport" content="width=device-width,initial-scale=1"><title>FundedSky: System Status</title><meta http-equiv="refresh" content="60"><style>${PO.VARS}:root{--erb:#2A1417}html.lt{--erb:#FBE6E8}${PO.FOOT_CSS}body{margin:0;background:var(--bg);color:var(--tx);font-family:"Mona Sans",system-ui;line-height:1.5}main{max-width:720px;margin:0 auto;padding:56px 24px}h1{color:var(--hd);font-size:28px;margin:28px 0 18px}${PO.TOP_CSS}.bar{padding:14px 18px;border-radius:12px;background:${worst >= 2 ? 'var(--erb)' : open.length || slow.length ? 'var(--wnb)' : 'var(--okb)'};color:${worst >= 2 ? 'var(--er)' : open.length || slow.length ? 'var(--wn)' : 'var(--ok)'};font-weight:600;margin-bottom:22px}.r{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--ln)}.ok{color:var(--ok)}.w{color:var(--wn)}.e{color:var(--er)}h2{color:var(--hd);font-size:17px;margin:30px 0 8px}.i{padding:12px 0;border-bottom:1px solid var(--ln)}.i b{color:var(--hd)}.n{color:var(--mu);font-size:13px}a{color:var(--lk)}</style></head><body><main>${PO.TOP_FOR(req)}<h1>System Status</h1><div class="bar">${open.length ? e(incLine(open[0])) + (open.length > 1 ? ' and ' + (open.length - 1) + (open.length === 2 ? ' other incident' : ' other incidents') : '') : slow.length ? e(slow.join(' and ') + (slow.length > 1 ? ' are' : ' is') + ' degraded. Everything else is working.') : 'Everything is working'}</div>${rows.map(([n, st]) => `<div class="r"><span>${e(n)}</span><span class="${st}">${st === 'ok' ? 'Normal' : st === 'e' ? 'Major Outage' : 'Degraded'}</span></div>`).join('')}${simFeed ? '<div class="r"><span>Data Feed</span><span class="n">Simulated</span></div>' : ''}<h2>Recent Incidents</h2>${inc.map((x) => `<div class="i"><b>${e(x.t)}</b> <span class="n">· ${STW[stOf(x)]}${x.service && pubSvc(x.service) ? ' · ' + e(incLine(x)) : ''} · ${e(new Date(x.at).toUTCString().slice(0, 22))} UTC</span>${x.body ? `<div>${e(x.body)}</div>` : ''}${(x.upd || []).slice(-1).map((u) => { const t = typeof u === 'string' ? u : u.text; return t && t !== x.t && t !== x.body ? `<div class="n">${e(t)}</div>` : ''; }).join('')}</div>`).join('') || '<p class="n">No incidents reported.</p>'}</main>${PO.footer()}<script src="/static/sitebanner.js" defer></script></body></html>`);
 }));
@@ -954,6 +965,13 @@ db.job(() => migrate()).then(() => db.job(async () => {
   try { const n = await flows.taxEncryptOld(); if (n) console.log('Tax forms encrypted: ' + n); } catch (e) { console.error('tax form encryption', e.message); }
   // A missing SECRETS_KEY in production is logged loudly and kept in System Health's error list (integrations.js keyWarning)
   if (I.keyWarning()) db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', ['startup', 'SECURITY: ' + I.keyWarning()]).catch(() => {});
+  // Production server settings that are missing or left on (PUBLIC_URL, BASE_DOMAIN, ALLOW_TEST_PAYMENTS, QA_NO_LIMIT, SEED_DEMO, SIM_FEED):
+  // logged loudly here and in System Health's error list; the Health board lists them too (admin.healthWarnings)
+  for (const w of require('./prodcheck').envWarnings()) { console.error('[SECURITY WARNING] ' + w); db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', ['startup', 'SECURITY: ' + w]).catch(() => {}); }
+  // USDC Mark Sent: one transaction hash per payout (schema.sql payouts_tx_hash_one). Left out when old rows share a hash: say so
+  db.one("SELECT 1 AS x FROM pg_indexes WHERE indexname='payouts_tx_hash_one'").then((r) => { if (!r) { const w = 'Two or more payouts share one transaction hash, so the unique hash check is not in place. Finance: find them (payouts.tx_hash) and correct the wrong one; the check turns on at the next start.'; console.error('[SECURITY WARNING] ' + w); return db.q('INSERT INTO error_log(path,msg) VALUES($1,$2)', ['startup', 'SECURITY: ' + w]); } }).catch(() => {});
+  // the payment mode is read now, so the start-up line and /api/health are right from the first second (not after 15 s)
+  try { await pay.refreshMode(); } catch (e) { console.error('payment mode', e.message); }
   // MOCK_DATA=seed or wipe (server/mock.js): pre-launch sample data, run once the server is up so start-up is not held back
   setTimeout(() => require('./mock').run().catch((e) => console.error('[mock]', e)), 8000);
   // Audit log indexes are built in the background once the server is up (migrate.js auditIndexes)

@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const NG = require('./netguard');
 const { HttpError } = require('./util');
+const PC = require('./prodcheck');
 
 const KEY = crypto.createHash('sha256').update(process.env.SECRETS_KEY || process.env.DATABASE_URL || 'fundedsky-dev').digest();
 // Without SECRETS_KEY the key comes from DATABASE_URL, so anyone who has the database address (or a dump that includes it) can read
@@ -127,7 +128,8 @@ const badSeen = {};
 async function cfg(id) {
   const r = (await load())[id]; if (!r || !r.enabled) return null;
   const out = {}; for (const [k, , type, def] of PROVIDERS[id].fields) { const v = r.config[k]; out[k] = type === 'secret' ? dec(v) : (v == null || v === '' ? def || '' : v); }
-  const why = badField(id, out);
+  // test keys, a sandbox gateway or Rise staging are ignored in production (prodcheck.testModeWhy; ALLOW_TEST_PAYMENTS=1 lets them run)
+  const why = badField(id, out) || PC.testModeWhy(id, out);
   if (why) { if (Date.now() - (badSeen[id] || 0) > 600000) { badSeen[id] = Date.now(); console.error(`[integrations] ${id} is treated as off: ${why}`); } return null; }
   for (const k of Object.keys(NG.FIELD_RULES[id] || {})) out[k] = NG.checkField(id, k, out[k]).value;
   return out;
@@ -142,6 +144,8 @@ const chatNote = (id, rows) => { const on = (k) => !!(rows[k] && rows[k].enabled
   const warn = unlinked ? 'Chats won\'t be linked to trader accounts until Enforce is on: save the Messenger Security Secret, turn on Enforce in Intercom, then set Messenger Security Enforced to Yes.' : '';
   const both1 = !both ? '' : id === 'intercom' ? 'Crisp is also on. Intercom is used for live chat; Crisp\'s chat does not load anywhere.' : id === 'crisp' ? 'Intercom is on, so Crisp\'s chat does not load anywhere. Existing Crisp chats in Support can still be answered.' : '';
   return [warn, both1].filter(Boolean).join(' '); };
+// TailoredPay (NMI) has no webhook or read-back yet: a lost answer can charge twice and gateway refunds or chargebacks never sync
+const TP_NOTE = 'Not recommended until the gateway sync is built: if the gateway\'s answer is lost the buyer can be charged twice, and refunds, voids and chargebacks made at the gateway never reach FundedSky (log them by hand in Disputes).';
 // Safe view for the back office: secrets masked
 async function list() {
   const rows = await load();
@@ -150,7 +154,10 @@ async function list() {
   return Object.entries(PROVIDERS).map(([id, p]) => {
     const r = rows[id] || { config: {}, enabled: false };
     const addrBad = NG.FIELD_RULES[id] ? badField(id, Object.fromEntries(Object.keys(NG.FIELD_RULES[id]).map((k) => [k, (p.fields.find((f) => f[0] === k) || [])[2] === 'secret' ? dec(r.config[k] || '') : r.config[k]]))) : '';
-    const note0 = chatNote(id, rows); const note = addrBad ? ('This service is treated as off until the address is fixed. ' + addrBad + (note0 ? ' ' + note0 : '')) : note0;
+    const note0 = chatNote(id, rows); const note1 = addrBad ? ('This service is treated as off until the address is fixed. ' + addrBad + (note0 ? ' ' + note0 : '')) : note0;
+    // production: saved test keys are ignored (cfg) and the card says why; TailoredPay is not recommended until it syncs back (audit M1)
+    const tm = PC.testModeWhy(id, Object.fromEntries(p.fields.map(([k, , type, def]) => [k, type === 'secret' ? dec(r.config[k] || '') : (r.config[k] == null || r.config[k] === '' ? def || '' : r.config[k])])));
+    const note = [tm ? 'Treated as off: ' + tm : '', note1, id === 'tailoredpay' ? TP_NOTE : ''].filter(Boolean).join(' ');
     return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey && !crispKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '', hookKeyAt: id === 'crisp' && crispKey ? crispKey.at : undefined, note,
       fields: p.fields.map(([k, label, type, def, opts, x]) => ({ k, label, type, opts: opts || null, sec: (x && x.sec) || undefined, pick: (x && x.pick) || undefined, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? keyHint(dec(r.config[k]) || '') : '' })) };
   });
@@ -175,6 +182,8 @@ async function save(id, body, actor) {
   const mainKey = p.main || (p.fields.find(([, , type]) => type === 'secret') || p.fields[0] || [])[0];
   const firstConnect = !r.enabled && !r.everOn && mainKey && !r.config[mainKey] && !!conf[mainKey];
   const enabled = body.enabled === undefined ? (!!r.enabled || firstConnect) : !!body.enabled;
+  // Production: test keys, a sandbox gateway or Rise staging are refused here too while it is on (cfg ignores any saved before); switching it off or clearing them always saves
+  if (enabled) { const plain = Object.fromEntries(p.fields.map(([k, , type, def]) => [k, type === 'secret' ? dec(conf[k] || '') : (conf[k] == null || conf[k] === '' ? def || '' : conf[k])])); const tm = PC.testModeWhy(id, plain); if (tm) throw new HttpError(400, tm); }
   await db.q(`INSERT INTO integrations(id,config,enabled,updated_by,updated_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT (id) DO UPDATE SET config=$2, enabled=$3, updated_by=$4, updated_at=now()`, [id, conf, enabled, actor || null]);
   bust(); try { require('./landing').clear(); if (id === 'discord') require('./community').clear(); } catch (e) { /* the home page picks it up within 30 seconds */ }
   if (!!r.enabled !== enabled) changes.enabled = { from: !!r.enabled, to: enabled };
@@ -336,13 +345,15 @@ async function outHooks(kind, text, data, only) {
 // Slack reads <...> as links, mentions (<!channel>, <@U123>) and dates, and & starts an entity. Alert texts carry what traders
 // typed (ticket subjects, names), so the three are escaped as Slack asks; emoji codes like :moneybag: still work.
 const slackEsc = (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const noEmails = (t) => String(t == null ? '' : t).replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email hidden]');
 async function alert(kind, text, data) {
   // Webhook endpoints have their own event choice, so they do not follow the alert switches
   if (data) outHooks(kind, text, data);
   try {
     const set = (await db.one("SELECT v FROM kv WHERE k='settings.alerts'")) || { v: {} };
     if (set.v[kind] === false) return;
-    const s = await cfg('slack'); if (s && s.webhookUrl && set.v['slack_' + kind] !== false) fetch(s.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: slackEsc(text) }), signal: T(8000) }).catch(() => {});
+    // Slack text never carries an email address (traders are named by their id); the signed outgoing webhooks keep the data
+    const s = await cfg('slack'); if (s && s.webhookUrl && set.v['slack_' + kind] !== false) fetch(s.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: slackEsc(noEmails(text)) }), signal: T(8000) }).catch(() => {});
   } catch (e) { /* alerts never break the caller */ }
 }
 // Plain text to the old Discord channel webhook (the fallback server/discord.js uses when no bot token is saved). No mentions ever.
@@ -406,4 +417,4 @@ async function socialSave(body) {
   return changes;
 }
 
-module.exports = { SOCIAL, socialUrl, socialHandle, socialList, socialPublic, socialSave, DC_DEFAULTS, DC_CHANNELS, DC_ROLES, dcSizeRoles, dcSizesFrom, dcSizeKeys, slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };
+module.exports = { noEmails, SOCIAL, socialUrl, socialHandle, socialList, socialPublic, socialSave, DC_DEFAULTS, DC_CHANNELS, DC_ROLES, dcSizeRoles, dcSizesFrom, dcSizeKeys, slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };

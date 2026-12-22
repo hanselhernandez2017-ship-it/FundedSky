@@ -111,15 +111,17 @@ function route(req, res, next) {
 
 // The back office API (/api/admin/*) answers only on admin.<base>. The session cookie is shared by every subdomain, so without
 // this a script running on the public site, app. or checkout. could call the back office with a staff member's sign-in.
-// Allowed as before: no BASE_DOMAIN (one host serves everything), a host that is not ours by name (Railway's own address,
-// whose cookie is its own), and the read-only CSV export with an API key (Bearer fsk_..., no cookie involved), which
+// Allowed as before: no BASE_DOMAIN (one host serves everything), outside production a host that is not ours by name (Railway's
+// own address, whose cookie is its own; refused in production), and the read-only CSV export with an API key (Bearer fsk_..., no cookie involved), which
 // scripts may already call on fundedsky.com.
 function adminApiOnly(req, res, next) {
   const base = BASE(); if (!base) return next();
   const h = hostOf(req); const kind = kindOf(h, base);
   // A host that is ours by name but not one of our parts (an unknown or future subdomain of the base) is refused too: its
   // cookie is the shared one, so it must not reach the back office.
-  if (kind === 'admin' || (!kind && h !== base && !h.endsWith('.' + base))) return next();
+  // In production only admin.<base> itself: Railway's own *.up.railway.app address (not ours by name) is refused too (audit L2)
+  const foreignOk = !require('./prodcheck').isProd();
+  if (kind === 'admin' || (foreignOk && !kind && h !== base && !h.endsWith('.' + base))) return next();
   if (req.method === 'GET' && req.path.startsWith('/export/') && /^Bearer fsk_[A-Za-z0-9]+$/.test(req.headers.authorization || '')) return next();
   res.set('Cache-Control', 'no-store');
   return res.status(403).json({ error: 'The back office only works on ' + hostFor('admin', base) + '.' });

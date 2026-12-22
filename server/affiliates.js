@@ -53,7 +53,7 @@ function figures(x, t, os, st, pays) {
   const mine = os.filter((o) => o.aff === x.user); const paid = mine.filter((o) => o.status === 'paid'); const refunded = mine.filter((o) => o.status === 'refunded');
   const amt = (o) => (o.amt != null ? o.amt : r2(o.total * t.rate / 100)); const old = (o) => !st.hold30 || (Date.now() - new Date(o.paid_at)) > 30 * 86400000;
   const earned = r2(paid.filter(old).reduce((s, o) => s + amt(o), 0)); const held = r2(paid.filter((o) => !old(o)).reduce((s, o) => s + amt(o), 0));
-  const paidOut = r2(pays.filter((p) => p.user === x.user).reduce((s, p) => s + Number(p.amount || 0), 0)); const net = r2(earned - paidOut);
+  const paidOut = r2(pays.filter((p) => p.user === x.user && p.status !== 'cancelled').reduce((s, p) => s + Number(p.amount || 0), 0)); const net = r2(earned - paidOut);
   return { sales: paid.length, refunds: refunded.length, refundRate: mine.length ? r2(refunded.length / mine.length * 100) : 0, revenue: r2(paid.reduce((s, o) => s + o.total, 0)), earned, held, paid: paidOut, owed: Math.max(0, net), over: Math.max(0, r2(-net)), amt };
 }
 // Commission summary for an affiliate (the same numbers the back office shows)
@@ -237,26 +237,87 @@ async function apply(user, b, core) {
   return { ok: true, at: app.at };
 }
 // ---- Pay All Due: worked out and checked here, never in the browser ----
-async function payAll(actor, core, dry) {
-  const L = await list(); const st = await settings(); const T = await tiers(); const os = await orders(null, L); const pays = ((await kv('store.affiliate.payments')) || []).slice();
+// Commission records (kv store.affiliate.payments) carry a status: 'waiting' (over Risk's payoutTwo: a second person in Finance
+// approves it), 'approved' (Finance sends it by hand, then Mark Sent), 'sent', or 'cancelled' (never paid; it counts as owed again).
+// A record without a status is from before (sent). Every record but a cancelled one counts as paid in figures(), so the next run
+// never pays it twice. The trader hears "approved, on its way" at the run and gets the "commission sent" email only at Mark Sent.
+// The same gates as trader payouts: identity verified (kyc_status), the daily payout cap and the two-person rule (Risk settings).
+const AFF_PAYS = 'store.affiliate.payments';
+const sentRec = (p) => !!p && (!p.status || p.status === 'sent');
+const etDay = (d) => new Date(d || Date.now()).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+// Risk's approval cap counts trader payouts approved today; affiliate commission approved today (records made today) is added
+async function approvedToday(pays) {
+  const day = etDay(); const t = (await db.one("SELECT COALESCE(sum(amount + COALESCE(fee_refund, 0)),0)::float n FROM payouts WHERE approved_at IS NOT NULL AND status IN ('approved','paid','failed') AND (approved_at AT TIME ZONE 'America/New_York')::date = $1::date", [day])).n;
+  return t + pays.filter((p) => p && p.status !== 'cancelled' && p.at && etDay(p.at) === day).reduce((s, p) => s + Number(p.amount || 0), 0);
+}
+async function payAll(actor, core, dry, opt = {}) {
+  const L = await list(); const st = await settings(); const T = await tiers(); const os = await orders(null, L); const pays = ((await kv(AFF_PAYS)) || []).slice();
   const taxOn = await require('./integrations').on('track1099'); const paid = []; const skipped = []; const now = new Date().toISOString(); const min = Number(st.minPayout) || 0;
+  const rs = ((await kv('store.risk.settings')) || {}); const cap = Number(rs.dailyCap == null ? 50000 : rs.dailyCap); const two = Number(rs.payoutTwo || 5000);
+  // opt.twoOn: the route passes admin.ruleOn('payout') (off while there is only one staff member, as for trader payouts)
+  const twoOn = opt.twoOn !== false; let today = await approvedToday(pays);
   for (const x of L) { const f = figures(x, await tierOf(x, T, os), os, st, pays); if (!(f.owed > 0)) continue; const code = up(x.code);
     // staff who are also affiliates never pay their own commission: another person in Finance runs it (core.selfCheck)
     if (actor && Number(actor.id) === Number(x.user)) { skipped.push({ user: x.user, code, amount: f.owed, why: core.SELF_PAY }); continue; }
-    const u = await db.one('SELECT tax_status, status FROM users WHERE id=$1', [x.user]);
+    const u = await db.one('SELECT tax_status, status, kyc_status FROM users WHERE id=$1', [x.user]);
     // a banned, suspended or deleted account is never paid by the run: Finance looks at it on its own (listed as skipped, with the reason)
     if (u && ['banned', 'suspended', 'deleted'].includes(u.status)) { skipped.push({ user: x.user, code, amount: f.owed, why: `Account ${u.status}` }); continue; }
     if (f.owed < min) { skipped.push({ user: x.user, code, amount: f.owed, why: 'Below the minimum payout' }); continue; }
+    // the same identity check as trader payouts (core.reviewPayout approve)
+    if (!u || u.kyc_status !== 'verified') { skipped.push({ user: x.user, code, amount: f.owed, why: 'Identity not verified' }); continue; }
     if (taxOn && (!u || u.tax_status !== 'on_file')) { skipped.push({ user: x.user, code, amount: f.owed, why: 'Tax form missing' }); continue; }
     // the default method first, else another of the affiliate's own: never one still in its safety hold or on a rail Finance switched off (core.payoutMethodBlock, as for trader payouts)
     const ms = await db.all('SELECT rail, label, unlock_at FROM payout_methods WHERE user_id=$1 ORDER BY is_default DESC, id', [x.user]); let m = null; let why = 'No payout method on file';
     for (const c of ms) { const b = await core.payoutMethodBlock(c); if (!b) { m = c; break; } if (c === ms[0]) why = b; }
     if (!m) { skipped.push({ user: x.user, code, amount: f.owed, why }); continue; }
-    const p = { id: 'AC-' + Date.now().toString(36).toUpperCase() + '-' + x.user, user: x.user, code, amount: f.owed, at: now, ref: 'Monthly commission', method: m.label, rail: m.rail, by: actor ? `${actor.first || ''} ${actor.last || ''}`.trim() : '', byId: actor ? actor.id : null }; pays.push(p); paid.push(p); }
-  if (paid.length && !dry) { await putKv('store.affiliate.payments', pays);
-    for (const p of paid) { await core.notify(null, p.user, `${money2(p.amount)} commission sent`, `Paid to ${p.method}. It can take a few business days to arrive.`, 'affiliates'); require('./mail').t('affpaid', p.user, { amount: money2(p.amount), method: p.method, url: require('./auth').BASE() + '/app#affiliates' }); await core.audit(actor && actor.id, 'affiliate.payout', p.id, { user: p.user, code: p.code, amount: p.amount, method: p.method }); } }
+    if (cap > 0 && today + f.owed > cap) { skipped.push({ user: x.user, code, amount: f.owed, why: `Over today's payout cap of ${money2(cap)} (Risk Settings)` }); continue; }
+    today += f.owed;
+    const status = twoOn && f.owed > two ? 'waiting' : 'approved';
+    const p = { id: 'AC-' + Date.now().toString(36).toUpperCase() + '-' + x.user, user: x.user, code, amount: f.owed, at: now, ref: 'Monthly commission', method: m.label, rail: m.rail, by: actor ? `${actor.first || ''} ${actor.last || ''}`.trim() : '', byId: actor ? actor.id : null, status }; pays.push(p); paid.push(p); }
+  if (paid.length && !dry) {
+    // saved under the list's row lock, re-read there, so a Mark Sent or approval saved a moment ago is kept
+    await db.tx(async (c) => { await c.q("INSERT INTO kv(k,v) VALUES($1,'[]'::jsonb) ON CONFLICT (k) DO NOTHING", [AFF_PAYS]); const cur = ((await c.one('SELECT v FROM kv WHERE k=$1 FOR UPDATE', [AFF_PAYS])) || {}).v || []; await putKv(AFF_PAYS, cur.concat(paid), c); });
+    for (const p of paid) { await core.notify(null, p.user, `${money2(p.amount)} commission approved`, `It is on its way to ${p.method}. We let you know as soon as it is sent.`, 'affiliates'); await core.audit(actor && actor.id, 'affiliate.payout', p.id, { user: p.user, code: p.code, amount: p.amount, method: p.method, status: p.status }); } }
   // the run itself is kept too, with who was skipped and why (a held or switched-off payout method, no tax form), for "why wasn't I paid"
-  if (!dry) await core.audit(actor && actor.id, 'affiliate.payall', new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), { paid: paid.length, total: r2(paid.reduce((s, p) => s + p.amount, 0)), skipped: skipped.slice(0, 200).map((k) => ({ user: k.user, code: k.code, amount: k.amount, why: k.why })) });
-  return { paid, skipped, total: r2(paid.reduce((s, p) => s + p.amount, 0)) };
+  if (!dry) await core.audit(actor && actor.id, 'affiliate.payall', etDay(), { paid: paid.length, total: r2(paid.reduce((s, p) => s + p.amount, 0)), waiting: paid.filter((p) => p.status === 'waiting').length, skipped: skipped.slice(0, 200).map((k) => ({ user: k.user, code: k.code, amount: k.amount, why: k.why })) });
+  return { paid, skipped, total: r2(paid.reduce((s, p) => s + p.amount, 0)), waiting: paid.filter((p) => p.status === 'waiting').length };
 }
-module.exports = { tiers, settings, list, byUser, any, byCode, isMock, isMockUser, tierOf, summary, board, orders, up, codeTaken, freeCode, seenDevice, selfSignals, onPaid, onRefund, checkRefundRate, saveList, SELF_AFF, apply, payAll, REAPPLY_DAYS };
+// One commission record changed under the list's row lock. fn(rec, list) changes rec in place (or throws).
+async function payEdit(id, fn) {
+  return db.tx(async (c) => { const list = ((await c.one('SELECT v FROM kv WHERE k=$1 FOR UPDATE', [AFF_PAYS])) || {}).v || [];
+    const rec = list.find((p) => p && p.id === id); if (!rec) bad('Commission payout not found', 404); const out = await fn(rec, list, c); await putKv(AFF_PAYS, list, c); return Object.assign({}, rec, out ? { out } : {}); });
+}
+// Second approval (Finance, a different person than the run, never one's own commission)
+async function payApprove(actor, id, core) {
+  const rec = await payEdit(id, async (p) => { if (p.status !== 'waiting') bad('This commission payout is not waiting for a second approval.', 409);
+    if (Number(p.user) === Number(actor.id)) bad(core.SELF_PAY, 403); if (Number(p.byId) === Number(actor.id)) bad('A different person must give the second approval.');
+    p.status = 'approved'; p.approvedBy = `${actor.first || ''} ${actor.last || ''}`.trim(); p.approvedById = actor.id; p.approvedAt = new Date().toISOString(); });
+  await core.audit(actor.id, 'affiliate.payout.approve2', id, { user: rec.user, code: rec.code, amount: rec.amount, first: rec.by });
+  return { ok: true, status: rec.status };
+}
+// Mark Sent: Finance sent the money by hand. ref: the transaction hash or payment reference. Finance's daily sending limit
+// (Finance Settings, Most Sent per Day) counts trader payouts and commission sent today. Only now the "commission sent" email goes.
+async function paySent(actor, id, ref, core) {
+  ref = clean(ref, 120).trim(); if (ref.length < 4) bad('Add the transaction hash or payment reference.');
+  const fs = (await kv('store.finance.settings')) || {}; const cap = Number(fs.dailyCap == null || fs.dailyCap === '' ? 50000 : fs.dailyCap);
+  const rec = await payEdit(id, async (p, list) => { if (p.status !== 'approved') bad(p.status === 'waiting' ? 'This commission payout needs its second approval first.' : 'Only an approved commission payout can be marked sent.', 409);
+    if (Number(p.user) === Number(actor.id)) bad(core.SELF_PAY, 403);
+    if (/^0x[a-fA-F0-9]{64}$/.test(ref) && list.some((q) => q && q.id !== p.id && String(q.tx || '').toLowerCase() === ref.toLowerCase())) bad('This transaction hash is already recorded on another commission payout.', 409);
+    if (/^0x[a-fA-F0-9]{64}$/.test(ref) && (await db.one('SELECT code FROM payouts WHERE lower(tx_hash)=lower($1) LIMIT 1', [ref]))) bad('This transaction hash is already recorded on a trader payout.', 409);
+    if (cap > 0) { const day = etDay(); const t = (await db.one("SELECT COALESCE(sum(amount),0)::float n FROM payouts WHERE status='paid' AND (paid_at AT TIME ZONE 'America/New_York')::date = $1::date", [day])).n;
+      const a2 = list.filter((q) => q && q.status === 'sent' && q.sentAt && etDay(q.sentAt) === day).reduce((s, q) => s + Number(q.amount || 0), 0);
+      if (t + a2 + Number(p.amount) > cap) bad(`Sending this goes over the daily limit of ${money2(cap)}. Send it tomorrow or raise the limit in Finance Settings.`); }
+    p.status = 'sent'; p.tx = ref; p.sentAt = new Date().toISOString(); p.sentBy = `${actor.first || ''} ${actor.last || ''}`.trim(); p.sentById = actor.id; });
+  await core.notify(null, rec.user, `${money2(rec.amount)} commission sent`, `Paid to ${rec.method}. It can take a few business days to arrive.`, 'affiliates');
+  require('./mail').t('affpaid', rec.user, { amount: money2(rec.amount), method: rec.method, url: require('./auth').BASE() + '/app#affiliates' });
+  await core.audit(actor.id, 'affiliate.payout.sent', id, { user: rec.user, code: rec.code, amount: rec.amount, ref });
+  return { ok: true, status: 'sent' };
+}
+// Cancel a commission payout that was never sent: it counts as owed again at the next run
+async function payCancel(actor, id, why, core) {
+  why = clean(why, 300).trim(); if (!why) bad('Add a reason.');
+  const rec = await payEdit(id, async (p) => { if (!['waiting', 'approved'].includes(p.status)) bad('Only a commission payout that was not sent can be cancelled.', 409); p.status = 'cancelled'; p.cancelledAt = new Date().toISOString(); p.cancelWhy = why; p.cancelledBy = actor.id; });
+  await core.audit(actor.id, 'affiliate.payout.cancel', id, { user: rec.user, code: rec.code, amount: rec.amount, reason: why });
+  return { ok: true, status: 'cancelled' };
+}
+module.exports = { sentRec, payApprove, paySent, payCancel, tiers, settings, list, byUser, any, byCode, isMock, isMockUser, tierOf, summary, board, orders, up, codeTaken, freeCode, seenDevice, selfSignals, onPaid, onRefund, checkRefundRate, saveList, SELF_AFF, apply, payAll, REAPPLY_DAYS };
