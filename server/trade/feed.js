@@ -17,6 +17,7 @@
 //               While the socket is down, allMids is polled over REST every 2 s (restMids); the socket reconnects with backoff.
 //   guard       every mid, mark, book and trade print is checked against the last good mid (Guard below). A jump of more than
 //               TRADE_JUMP_PCT (8%) is ignored, unless TRADE_CONFIRM_N (3) prints agree on the new level over at least 2 s.
+//               While a big move waits for confirmation the market reads as halted (price check), so nothing fills on the old price.
 //               A market with no good mid for TRADE_STALE_MS (20 s) is halted: no orders, no fills, no triggers, no liquidation
 //               until a good price arrives again. 'halt' and 'resume' events say so.
 // Events: tick(id) after a good mid; book(id); trades(id, list); ctx(id); candle(id, iv, bar); halt(id); resume(id); markets().
@@ -40,9 +41,9 @@ class Guard {
     if (dev <= this.jump) { s.last = px; s.at = t; s.pend = null; return { ok: true }; }
     // a big move: only accepted once several prints agree on the new level for long enough (a real gap, not one bad tick)
     if (s.pend && Math.abs(px / s.pend.px - 1) <= this.jump / 4) {
-      s.pend.n++; s.pend.px = px;
+      s.pend.n++; s.pend.px = px; s.pend.last = t;
       if (s.pend.n >= this.confirmN && t - s.pend.first >= this.confirmMs) { s.last = px; s.at = t; s.pend = null; return { ok: true, reason: 'confirmed gap' }; }
-    } else s.pend = { px, n: 1, first: t };
+    } else s.pend = { px, n: 1, first: t, last: t };
     this.rejected++; return { ok: false, reason: 'jump ' + (dev * 100).toFixed(1) + '%' };
   }
   // within the allowed move of the last good price (books and prints are compared, never become the reference)
@@ -51,6 +52,9 @@ class Guard {
   // the time of the last good price, refreshed when the same price arrives again
   seen(key, t = Date.now()) { const s = this.S.get(key); if (s) s.at = t; }
   stale(key, t = Date.now()) { const s = this.S.get(key); return !s || t - s.at > this.staleMs; }
+  // a big move is waiting for confirmation (its last print at most 2 x confirmMs ago): the last good price may be far from the real
+  // one, so quote() reads the market as halted ('price check') and nothing fills or triggers on the old price until it is settled
+  pending(key, t = Date.now()) { const s = this.S.get(key); return !!(s && s.pend && t - (s.pend.last || s.pend.first) <= Math.max(1000, this.confirmMs * 2)); }
 }
 
 class Feed extends EventEmitter {
@@ -216,9 +220,9 @@ class Feed extends EventEmitter {
   // mark: Hyperliquid's mark while it is fresh (5 s), else the last good mid, so liquidation and TP/SL never act on an old mark
   quote(id) {
     const q = this.q.get(id); if (!q) return null; const now = Date.now(); const b = this.books.get(id); const fresh = b && now - b.t < 5000;
-    const mark = q.mark && now - q.markAt <= this.markMaxAge ? q.mark : q.mid;
+    const mark = q.mark && now - q.markAt <= this.markMaxAge ? q.mark : q.mid; const pend = this.guard.pending(id, now);
     return { id, mid: q.mid, mark: mark || q.mid, oracle: q.oracle || q.mark || q.mid, funding: q.funding || 0, prevDayPx: q.prevDayPx || null, dayNtlVlm: q.dayNtlVlm || 0, oi: q.oi || 0,
-      bid: fresh ? b.bids[0][0] : q.mid, ask: fresh ? b.asks[0][0] : q.mid, halted: !!q.halted || q.mid == null, haltWhy: q.mid == null ? 'no price' : q.haltWhy || '', midAt: q.midAt };
+      bid: fresh ? b.bids[0][0] : q.mid, ask: fresh ? b.asks[0][0] : q.mid, halted: !!q.halted || q.mid == null || pend, haltWhy: q.mid == null ? 'no price' : q.haltWhy || (pend ? 'price check' : ''), midAt: q.midAt };
   }
   // a book no older than maxAge ms: the live one, else one REST read (also checked by the guard); null when none can be had
   async bookFor(id, maxAge = 3000) {
