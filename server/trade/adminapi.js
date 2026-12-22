@@ -118,7 +118,11 @@ function mount(app, deps = {}) {
         mark: q ? q.mark : null, oi: q ? q.oi : null, midAt, ageMs: midAt ? now - midAt : null,
         stale: !!F && !ins.gone && (!q || q.halted || (staleMs != null && midAt != null && now - midAt > staleMs)), feedHalt: q && q.halted ? q.haltWhy || 'halted' : '' };
     });
-    const feed = F ? { on: true, name: F.name || '', marketsAt: F.marketsAt || null, lastMsg: F.lastMsg || null, socket: !!(F.sock && F.sock.open), staleMs, stats: Object.assign({}, F.stats || {}), markets: live.length }
+    // ctxAgeMs: how old the market list and its funding, oracle and open interest are; ctxAlertMs: when that raises a risk alert;
+    // limited: Hyperliquid request types we are backing off from after an HTTP 429 (hl.js Backoff)
+    const ctxAge = F && typeof F.ctxAge === 'function' ? F.ctxAge(now) : null; const lim = F && F.t && typeof F.t.limits === 'function' ? F.t.limits() : [];
+    const feed = F ? { on: true, name: F.name || '', marketsAt: F.marketsAt || null, lastMsg: F.lastMsg || null, socket: !!(F.sock && F.sock.open), staleMs, stats: Object.assign({}, F.stats || {}), markets: live.length,
+      ctxAgeMs: ctxAge, ctxAlertMs: F.ctxAlertMs || null, ctxStale: ctxAge != null && !!F.ctxAlertMs && ctxAge > F.ctxAlertMs, limited: lim.map((x) => ({ type: x.type, since: x.since, until: x.until, refused: x.refused, skipped: x.skipped })) }
       : { on: false, name: '', staleMs: null, markets: 0 };
     const names = new Map(); const ids = [...new Set([ctrl.halt.by, ...markets.map((x) => x.by)].filter((x) => Number.isInteger(x)))];
     if (ids.length) for (const u of await db().all('SELECT id, first, last FROM users WHERE id = ANY($1::int[])', [ids])) names.set(u.id, `${u.first || ''} ${u.last || ''}`.trim());

@@ -3,11 +3,18 @@
 //
 //   transport   TRADE_FEED=hyperliquid (hl.live(): one websocket + REST) or replay (replay.create(): synthetic, same formats).
 //               Default: hyperliquid in production, replay everywhere else (this sandbox cannot reach api.hyperliquid.xyz).
-//   markets     metaAndAssetCtxs for the main dex and "xyz" every 15 s -> instruments.build (our ids and categories; delisted
-//               and unlisted ones hidden), plus mark, oracle, funding, previous day price and 24h volume for every market.
+//   markets     metaAndAssetCtxs for the main dex and "xyz" -> instruments.build (our ids and categories; delisted and unlisted
+//               ones hidden), plus mark, oracle, funding, open interest, previous day price and 24h volume for every market.
+//               Every 60 s while the socket is live (markets with an open order, a position or a viewer get mark, oracle,
+//               funding and open interest from activeAssetCtx over the socket anyway); every 15 s while the socket is down or
+//               before the first list has loaded. Hyperliquid weighs each call 20 (of ~1200 per minute per IP): 40 a minute
+//               normally, 160 while the socket is down (hl.js Budget, Backoff).
+//   429         hl.js backs off per request type (5 s doubling to 5 min, jitter, Retry-After) and logs once per episode; the
+//               feed keeps its last good data meanwhile. Market data older than CTX_ALERT_MS (5 min) raises one 'risk' alert
+//               per episode (and one when it is fresh again). Back Office > Platforms > Feed Health shows the age and any hold.
 //   live        websocket allMids (main and xyz) always; l2Book, trades, activeAssetCtx and candle only while someone needs them
 //               (a browser watching, an open order or position: watch()/unwatch(), with a 30 s linger before unsubscribing).
-//               While the socket is down, allMids is polled over REST every 2 s; the socket reconnects with backoff.
+//               While the socket is down, allMids is polled over REST every 2 s (restMids); the socket reconnects with backoff.
 //   guard       every mid, mark, book and trade print is checked against the last good mid (Guard below). A jump of more than
 //               TRADE_JUMP_PCT (8%) is ignored, unless TRADE_CONFIRM_N (3) prints agree on the new level over at least 2 s.
 //               A market with no good mid for TRADE_STALE_MS (20 s) is halted: no orders, no fills, no triggers, no liquidation
@@ -54,15 +61,19 @@ class Feed extends EventEmitter {
     this.inst = new Map(); this.byCoin = new Map(); this.q = new Map(); this.books = new Map(); this.prints = new Map();
     this.subs = new Map(); this.sock = null; this.timers = []; this.backoff = 1000; this.lastMsg = 0; this.started = false; this.cache = new Map();
     this.stats = { msgs: 0, rejected: 0, reconnects: 0, restMids: 0 }; this.bars = new Map(); this.markMaxAge = o.markMaxAge || 5000;
+    this.marketsMs = o.marketsMs || 60000; this.marketsDownMs = o.marketsDownMs || 15000; this.ctxAlertMs = o.ctxAlertMs || 300000;
+    this.alert = o.alert || ((kind, text) => require('../integrations').alert(kind, text)); this.ctxAlerted = 0; this.marketsTry = 0;
   }
   get name() { return this.t.name; }
 
   async start() {
     if (this.started) return; this.started = true;
-    await this.loadMarkets().catch((e) => this.warn('markets', 'market list: ' + e.message));
+    this.startedAt = Date.now();
+    await this.loadMarkets().catch((e) => (e.quiet ? null : this.warn('markets', 'market list: ' + e.message)));
     this.connect();
-    const every = (ms, fn) => { const h = setInterval(() => { Promise.resolve().then(fn).catch((e) => this.warn('feed:' + (fn.name || ms), e.message)); }, ms); if (h.unref) h.unref(); this.timers.push(h); };
-    every(15000, () => this.loadMarkets());
+    const every = (ms, fn) => { const h = setInterval(() => { Promise.resolve().then(fn).catch((e) => (e.quiet ? null : this.warn('feed:' + (fn.name || ms), e.message))); }, ms); if (h.unref) h.unref(); this.timers.push(h); };
+    every(15000, () => (this.marketsDue() ? this.loadMarkets() : null));
+    every(30000, () => this.checkCtx());
     every(1000, () => this.checkStale());
     every(20000, () => { if (this.sock && this.sock.open) this.sock.send(JSON.stringify({ method: 'ping' })); });
     every(2000, () => (!this.sock || !this.sock.open || Date.now() - this.lastMsg > 10000 ? this.restMids() : null));
@@ -74,7 +85,33 @@ class Feed extends EventEmitter {
   stop() { this.started = false; for (const h of this.timers) clearInterval(h); this.timers = []; if (this.sock) { const s = this.sock; this.sock = null; s.close(); } }
 
   // ---------- markets ----------
+  // the socket is up and talking: activeAssetCtx covers every market that has an order, a position or a viewer
+  sockLive(now = Date.now()) { return !!(this.sock && this.sock.open && now - this.lastMsg <= 10000); }
+  marketsDue(now = Date.now()) { if (this.marketsBusy) return false; const iv = this.marketsAt && this.sockLive(now) ? this.marketsMs : this.marketsDownMs; return now - this.marketsTry >= iv - 1000; }
   async loadMarkets() {
+    if (this.marketsBusy) return; this.marketsBusy = true; this.marketsTry = Date.now();
+    try { await this.loadMarkets1(); } finally { this.marketsBusy = false; }
+  }
+  // market data (list and ctx) age; one 'risk' alert when it passes ctxAlertMs, one when it is fresh again
+  ctxAge(now = Date.now()) { const since = this.marketsAt || this.startedAt; return since ? now - since : null; }
+  checkCtx(now = Date.now()) {
+    const age = this.ctxAge(now); if (age == null) return;
+    const lim = this.t.limits ? this.t.limits().filter((x) => x.type === 'metaAndAssetCtxs').length > 0 : false;
+    if (age > this.ctxAlertMs && !this.ctxAlerted) {
+      this.ctxAlerted = now; this.ctxAlertFrom = now - age; const min = Math.round(age / 60000);
+      const why = lim ? 'Hyperliquid is rate-limiting our requests (HTTP 429); we are backing off.' : 'The market list request keeps failing.';
+      const px = this.sockLive(now) ? 'Prices and fills are not affected: the price socket is live, and markets with open orders or positions get mark, oracle, funding and open interest over it.' : 'The price socket is down too, so prices come over REST and may halt.';
+      const text = `:warning: FundedSky Trade: Hyperliquid market data (market list, funding, oracle, open interest) is ${this.marketsAt ? min + ' minutes old' : 'missing since start-up ' + min + ' minutes ago'}. ${why} ${px} See Back Office > Platforms > Feed Health.`;
+      console.error('[trade] ' + text.replace(/^:warning: /, ''));
+      Promise.resolve().then(() => this.alert('risk', text)).catch(() => {});
+    } else if (age <= this.ctxAlertMs && this.ctxAlerted) {
+      const mins = Math.max(1, Math.round(((this.marketsAt || now) - this.ctxAlertFrom) / 60000)); this.ctxAlerted = 0;
+      const text = `:white_check_mark: FundedSky Trade: Hyperliquid market data is fresh again (it was stale for about ${mins} minutes).`;
+      console.log('[trade] ' + text.replace(/^:white_check_mark: /, ''));
+      Promise.resolve().then(() => this.alert('risk', text)).catch(() => {});
+    }
+  }
+  async loadMarkets1() {
     const metas = [];
     for (const dex of this.dexes) { const j = await this.t.info(dex ? { type: 'metaAndAssetCtxs', dex } : { type: 'metaAndAssetCtxs' }); metas.push({ dex, assets: HL.parseMeta(j) }); }
     const list = INS.build(metas, this.levCap); const seen = new Set(); const now = Date.now();
@@ -146,11 +183,13 @@ class Feed extends EventEmitter {
   checkStale(now = Date.now()) {
     for (const [id, q] of this.q) { if (q.halted || !this.inst.has(id)) continue; if (this.guard.stale(id, now)) { q.halted = true; q.haltWhy = 'stale'; console.log(`[trade] ${id}: no good price for ${Math.round(this.guard.staleMs / 1000)} s, trading halted`); this.emit('halt', id); } }
   }
-  // REST fallback while the socket is down: never two at once, and failures logged at most once a minute
+  // REST fallback while the socket is down: one timer, never two runs at once, one call per dex (weight 2 each, so at most 120 a
+  // minute); the first failure ends the run (the next dex is not asked), a 429 hold on allMids stops every run without any network
+  // call until it lifts, and other failures are logged at most once a minute
   async restMids() {
     if (this.restBusy) return; this.restBusy = true; this.stats.restMids++;
     try { for (const dex of this.dexes) { const j = await this.t.info(dex ? { type: 'allMids', dex } : { type: 'allMids' }); this.takeMids(HL.parseMids(j)); } }
-    catch (e) { this.warn('restMids', 'prices over REST: ' + e.message); }
+    catch (e) { if (!e.quiet) this.warn('restMids', 'prices over REST: ' + e.message); }
     finally { this.restBusy = false; }
   }
 
@@ -185,7 +224,7 @@ class Feed extends EventEmitter {
   async bookFor(id, maxAge = 3000) {
     const b = this.books.get(id); if (b && Date.now() - b.t <= maxAge) return b;
     const ins = this.inst.get(id); if (!ins) return null;
-    try { const j = HL.parseBook(await this.t.info({ type: 'l2Book', coin: ins.coin })); if (j) this.takeBook(j); } catch (e) { console.error('[trade] l2Book', id, e.message); }
+    try { const j = HL.parseBook(await this.t.info({ type: 'l2Book', coin: ins.coin })); if (j) this.takeBook(j); } catch (e) { if (!e.quiet) console.error('[trade] l2Book', id, e.message); }
     const b2 = this.books.get(id); return b2 && Date.now() - b2.t <= maxAge ? b2 : null;
   }
   book(id) { return this.books.get(id) || null; }
