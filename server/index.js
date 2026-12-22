@@ -277,7 +277,7 @@ app.post('/api/cart/price', limit(60, 60000), h(async (req) => { const out = awa
   // the same limits the order is checked against (blocked countries, caps), so checkout can say why before payment
   if (req.user) { try { await pay.checkLimits(req.user, out.items); } catch (e) { if (!e.status || e.status >= 500) throw e; out.blocked = e.message; } }
   // free packs earned by this cart: one summary line for every checkout step (display only; orders keep their own lines)
-  { const fl = await require('./packs').ladderLine(out.items).catch(() => null); if (fl) out.lines = out.lines.concat([fl]); }
+  { const fl = await require('./packs').ladderLine(out.items, out.total).catch(() => null); if (fl) out.lines = out.lines.concat([fl]); }
   return out; }));
 // What one account of each plan and size costs with the code (or sale, or referral) that applies now: the Evaluation Type and Account
 // Size choices at checkout show it, priced by core.priceCart itself so the shown price is the one charged. Reward cards are left out
@@ -529,9 +529,13 @@ T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off righ
     ship = { size: b.size, name: need('name', 80, 'the name for the parcel'), line1: need('line1', 120, 'your street address'), line2: clean(b.line2, 120), city: need('city', 80, 'your city'), region: clean(b.region, 80), postal: need('postal', 20, 'your postal code'), country: need('country', 60, 'your country') }; }
   return db.tx(async (c) => {
     const u = await c.one('SELECT points FROM users WHERE id=$1 FOR UPDATE', [uid]); if (u.points < r.pts) bad('You need more credits for this reward.');
-    let ref = ''; let out = {};
+    let ref = ''; let out = {}; let cost = r.pts;
     if (r.type === 'split') { // a split boost goes on a funded account the trader picks, for its next payout
       const a = await c.one("SELECT * FROM accounts WHERE id=$1 AND user_id=$2 AND kind='funded' AND phase='active' FOR UPDATE", [clean(b.account, 40), uid]); if (!a) bad('Pick one of your funded accounts.');
+      // priced by the account's size (server/rewardprice.js): a size with no price cannot take it; checked before anything is spent
+      const k = '$' + Number(a.size) / 1000 + 'K'; cost = (r.bySize || {})[String(Number(a.size))];
+      if (!(cost > 0)) bad(`${r.n} isn't available for ${k} accounts. Your credits were not spent.`);
+      if (u.points < cost) bad(`${r.n} on a ${k} account costs ${cost.toLocaleString('en-US')} credits. You have ${u.points.toLocaleString('en-US')}.`);
       // A payout already open on the account was quoted at the split it had then, and paying it clears the boost (core.reviewPayout):
       // a boost redeemed now would be lost. Checked under the account lock that requestPayout also takes, so the two cannot cross.
       if (await c.one('SELECT 1 FROM payouts WHERE account_id=$1 AND status = ANY($2) LIMIT 1', [a.id, core.OPEN_PAY])) bad(`${a.id} has a payout in progress. Redeem the split boost once that payout is sent or returned to your balance.`);
@@ -547,12 +551,13 @@ T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off righ
       await core.notify(c, uid, `We are getting your ${r.n} ready`, `Follow it in support ticket #${t.id}. We reply there with tracking.`, 'support'); ref = 'ticket:' + t.id; out = { ticket: t.id };
     } else {
       let code; do { code = 'FS-' + r.id.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) + '-' + require('crypto').randomBytes(3).toString('hex').toUpperCase(); } while (await c.one('SELECT 1 FROM coupons WHERE code=$1', [code]));
-      const meta = Object.assign({ reward: r.id }, r.type === 'free_eval' ? { size: r.value, plan: r.plan || 'classic' } : {}, r.resets ? { resets: true } : {});
+      // a discount code carries its dollar cap (core.priceCart cardTake reads meta.maxOff)
+      const meta = Object.assign({ reward: r.id }, r.type === 'free_eval' ? { size: r.value, plan: r.plan || 'classic' } : {}, r.type === 'discount' && r.maxOff >= 1 ? { maxOff: r.maxOff } : {}, r.resets ? { resets: true } : {});
       await c.q("INSERT INTO coupons(code,user_id,pct,label,kind,source,meta,size) VALUES($1,$2,$3,$4,$5,'reward',$6,$7)", [code, uid, r.type === 'discount' ? r.value : 0, 'Reward: ' + r.n, r.type, JSON.stringify(meta), r.type === 'free_eval' ? r.value : null]); ref = code; out = { code };
     }
-    await c.q("INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,$3,'redeem',$4)", [uid, 'Redeemed ' + r.n, -r.pts, r.id + '|' + ref]);
-    await c.q('UPDATE users SET points=points-$2 WHERE id=$1', [uid, r.pts]);
-    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [uid, 'reward.redeem', req.user.tid, { reward: r.id, name: r.n, type: r.type, credits: r.pts, ref }]);
+    await c.q("INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,$3,'redeem',$4)", [uid, 'Redeemed ' + r.n, -cost, r.id + '|' + ref]);
+    await c.q('UPDATE users SET points=points-$2 WHERE id=$1', [uid, cost]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [uid, 'reward.redeem', req.user.tid, Object.assign({ reward: r.id, name: r.n, type: r.type, credits: cost, ref }, r.type === 'discount' ? { maxOff: r.maxOff } : {})]);
     return Object.assign({ type: r.type, name: r.n }, out);
   });
 }));
@@ -945,6 +950,9 @@ db.job(() => migrate()).then(() => db.job(async () => {
     try { const r = await require('./compsperps').run(); for (const [k, v] of Object.entries(r)) if (v) console.log(`[comps] ${k}: ${v.result}${v.why ? ' (' + v.why + ')' : ''}`); } catch (e) { console.error('comps perps fixes', e.message); }
     // pack lineup A+ (owner, Dec 2026): the new checkout cards, Fast Track and the dollar caps on every % card; staff edits kept and listed
     try { const r = await require('./packs').migrateAplus(); if (r) console.log('Packs updated to lineup A+: ' + r.result); } catch (e) { console.error('packs A+ update', e.message); }
+    // rewards store and pack rewards (readiness audit, owner Dec 22 2026): split reward by size, dollar caps, free evaluation price,
+    // the 5-account step trimmed with a $500 minimum; staff edits kept and listed (server/rewardprice.js, kv migr.rewardsfix.v1)
+    try { const r = await require('./rewardprice').migrate(); if (r) console.log('Rewards store and pack rewards updated: ' + r.result); } catch (e) { console.error('rewards fix update', e.message); }
     try { const r = await require('./contentperps').legalOnce(); if (r && r.length) console.log('Legal documents: new versions recorded (' + r.map((x) => x.doc).join(', ') + ')'); } catch (e) { console.error('perps legal versions', e.message); }
   }
   // plan names in saved text: Sprint is Starter and Wide is Pro (owner, Dec 21 2026); only still-default text changes (server/planrename.js)

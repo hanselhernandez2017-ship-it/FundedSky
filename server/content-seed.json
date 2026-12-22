@@ -372,32 +372,35 @@
   {
    "id": "r1",
    "n": "10% Off Any Evaluation",
-   "d": "One use, any plan, any size.",
+   "d": "One use, any plan, any size. Up to $40 off.",
    "pts": 1500,
    "type": "discount",
-   "value": 10
+   "value": 10,
+   "maxOff": 40
   },
   {
    "id": "r2",
    "n": "15% Off Any Evaluation",
-   "d": "One use, any plan, any size.",
+   "d": "One use, any plan, any size. Up to $60 off.",
    "pts": 3000,
    "type": "discount",
-   "value": 15
+   "value": 15,
+   "maxOff": 60
   },
   {
    "id": "r3",
    "n": "25% Off Any Evaluation",
-   "d": "One use, any plan, any size.",
+   "d": "One use, any plan, any size. Up to $100 off.",
    "pts": 4000,
    "type": "discount",
-   "value": 25
+   "value": 25,
+   "maxOff": 100
   },
   {
    "id": "r4",
    "n": "Free $25K Classic Evaluation",
    "d": "Classic plan, $25K size.",
-   "pts": 6000,
+   "pts": 22500,
    "type": "free_eval",
    "value": 25000,
    "plan": "classic"
@@ -405,10 +408,18 @@
   {
    "id": "r5",
    "n": "Payout Split Up to 90%",
-   "d": "For one payout on any funded account.",
-   "pts": 9000,
+   "d": "For one payout on a funded account. The credits depend on the account size.",
+   "pts": 5000,
    "type": "split",
-   "value": 90
+   "value": 90,
+   "bySize": {
+    "5000": 5000,
+    "10000": 10000,
+    "25000": 24500,
+    "50000": 48500,
+    "100000": 97000,
+    "200000": 193500
+   }
   },
   {
    "id": "r6",
