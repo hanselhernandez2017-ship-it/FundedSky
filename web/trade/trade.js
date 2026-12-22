@@ -47,7 +47,7 @@
   var CATNAME = { crypto: 'Crypto', stocks: 'Stocks', commodities: 'Commodities', indices: 'Indices' };
 
   // ---------- API ----------
-  var ACCT_RE = /^\/api\/trade\/(account|history|order|cancel|cancel-all|close|leverage|reset)(\?|$)/;
+  var ACCT_RE = /^\/api\/trade\/(account|history|order|cancel|cancel-all|close|leverage|reset|limits)(\?|$)/;
   function api(path, body) {
     if (S.acctId && ACCT_RE.test(path)) { if (body) body = Object.assign({}, body, { acct: S.acctId }); else path += (path.indexOf('?') < 0 ? '?' : '&') + 'acct=' + S.acctId; }
     var o = { credentials: 'same-origin', headers: {} }; if (body) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
@@ -266,9 +266,9 @@
   function listSoon() { if (!S.me || Date.now() - listT < 4000) return; listT = Date.now(); loadAccts(); }
   function saveChoice() { if (!S.me) return; var m = LS.get('acct_by', {}); m[S.me.tid] = S.acctId; LS.set('acct_by', m); LS.set('acct_who', S.me.tid); }
   function switchAcct(id) {
-    id = +id; if (!S.me || id === +S.acctId) return; var old = S.acctId; S.acctId = id; saveChoice(); S.acct = null; S.hist.orders = null; S.tk.err = ''; S.tk.cid = null; S.tk.sz = '';
+    id = +id; if (!S.me || id === +S.acctId) return; var old = S.acctId; S.acctId = id; saveChoice(); S.acct = null; S.lim = null; S.hist.orders = null; S.tk.err = ''; S.tk.cid = null; S.tk.sz = '';
     renderAcctTop(); renderBottom(); renderTicket(); connect();
-    api('/api/trade/account').then(function (a) { if (+id !== +S.acctId) return; S.acct = a; dirty.acct = 1; }).catch(function (e) { if (+id !== +S.acctId) return; if (e.status === 404) { toast('That account is not available any more.', 'no'); S.acctId = old; saveChoice(); loadAccts(function () { switchAcct(S.practiceId); }); } else toast(e.message, 'no'); });
+    api('/api/trade/account').then(function (a) { if (+id !== +S.acctId) return; S.acct = a; dirty.acct = 1; loadLim(); }).catch(function (e) { if (+id !== +S.acctId) return; if (e.status === 404) { toast('That account is not available any more.', 'no'); S.acctId = old; saveChoice(); loadAccts(function () { switchAcct(S.practiceId); }); } else toast(e.message, 'no'); });
     loadAccts();
   }
   function rulesHtml() {
@@ -283,12 +283,18 @@
   }
 
   // ---------- order ticket ----------
-  function lev() { var m = ins(); if (!m) return 1; var L = S.acct ? S.acct.acct.lev[S.m] : S.localLev[S.m]; var d = S.acct ? S.acct.defaultLev : 10; return Math.max(1, Math.min(m.maxLev, parseInt(L, 10) || Math.min(d, m.maxLev))); }
+  // this account's limits for the market (/api/trade/limits): highest leverage (thin markets and prop classes lower), position limit
+  function limNow() { return S.lim && S.lim.market === S.m ? S.lim : null; }
+  function capLev() { var m = ins(); if (!m) return 1; var l = limNow(); return l && l.maxLev != null ? Math.max(1, Math.min(m.maxLev, l.maxLev)) : m.maxLev; }
+  function loadLim() { var id = S.m, ac = S.acctId; if (!id) return; api('/api/trade/limits?m=' + encodeURIComponent(id)).then(function (j) { if (id !== S.m || ac !== S.acctId) return; S.lim = j; if (!S.tk.busy && !$('#tick').contains(D.activeElement)) renderTicket(); else ticketEst(); }).catch(function () { /* tried again with the ticker */ }); }
+  function lev() { var m = ins(); if (!m) return 1; var mx = capLev(); var L = S.acct ? S.acct.acct.lev[S.m] : S.localLev[S.m]; var d = S.acct ? S.acct.defaultLev : 10; return Math.max(1, Math.min(mx, parseInt(L, 10) || Math.min(d, mx))); }
   function refPx() { var t = S.tk; var q = S.q || {}; if (t.type === 'limit' && +t.px > 0) return +t.px; return (t.side === 'buy' ? q.ask : q.bid) || q.mid || S.mids[S.m]; }
   function sizeCoin() { var v = +S.tk.sz; if (!(v > 0)) return 0; return S.tk.unit === 'usd' ? v / (refPx() || 1) : v; }
   function walkBook(sz, side) { var b = S.book; if (!b || !(sz > 0)) return null; var L = side === 'buy' ? b.asks : b.bids; var left = sz, n = 0, f = 0; for (var i = 0; i < L.length && left > 1e-12; i++) { var t = Math.min(left, L[i][1]); n += t * L[i][0]; f += t; left -= t; } return f > 0 ? { avg: n / f, best: L[0][0], short: left > 1e-12 } : null; }
   function posIn(id) { var a = S.acct; if (!a) return null; return a.sum.positions.filter(function (p) { return p.market === id; })[0] || null; }
-  function maxSize() { var L = live(); var px = refPx(); if (!L || !(px > 0)) return 0; var fee = S.acct.fees.taker / 1e4; var m = Math.max(0, L.free) / (1 / lev() + fee) / px; var p = posIn(S.m); if (p && (p.sz > 0) !== (S.tk.side === 'buy')) m += Math.abs(p.sz); if (S.tk.ro) m = p && (p.sz > 0) !== (S.tk.side === 'buy') ? Math.abs(p.sz) : 0; return m; }
+  function maxSize() { var L = live(); var px = refPx(); if (!L || !(px > 0)) return 0; var fee = S.acct.fees.taker / 1e4; var m = Math.max(0, L.free) / (1 / lev() + fee) / px; var p = posIn(S.m); if (p && (p.sz > 0) !== (S.tk.side === 'buy')) m += Math.abs(p.sz); if (S.tk.ro) m = p && (p.sz > 0) !== (S.tk.side === 'buy') ? Math.abs(p.sz) : 0;
+    var l = limNow(); if (!S.tk.ro && l && l.oiCap != null) { var same = p ? ((p.sz > 0) === (S.tk.side === 'buy') ? Math.abs(p.sz) : -Math.abs(p.sz)) : 0; m = Math.min(m, Math.max(0, l.oiCap - same)); }
+    return m; }
   function renderTicket() {
     var t = S.tk; var m = ins(); var el = $('#tick'); if (!m) return;
     var signed = !!S.me; var off = signed && !canTrade(); var roOnly = off && acctStatus() === 'paused'; var tst = signed ? mst(S.m) : 'open'; var hal = tst === 'halted'; var co = tst === 'close_only'; var dis = (off && !roOnly) || hal; if (roOnly || co) { if (!t.roF) { t.roF = 1; t.roPrev = t.ro; } t.ro = true; } else if (t.roF) { t.roF = 0; t.ro = !!t.roPrev; } var buy = t.side === 'buy'; var unit = t.unit === 'usd' ? 'USD' : esc(m.sym);
@@ -297,6 +303,7 @@
       + '<div class="seg" role="radiogroup" aria-label="Order type"><button type="button" role="radio" data-type="market" aria-checked="' + (t.type === 'market') + '">Market</button><button type="button" role="radio" data-type="limit" aria-checked="' + (t.type === 'limit') + '">Limit</button></div>'
       + '<div class="seg side" role="radiogroup" aria-label="Side"><button type="button" role="radio" class="b" data-side="buy" aria-checked="' + buy + '">Buy / Long</button><button type="button" role="radio" class="s" data-side="sell" aria-checked="' + !buy + '">Sell / Short</button></div>'
       + '<div class="trow"><span>Margin · Leverage</span><button type="button" class="levb" id="levb"' + (off || hal ? ' disabled' : '') + ' aria-haspopup="dialog" aria-expanded="false" aria-label="Leverage ' + lev() + ' times, cross margin. Change leverage">Cross · ' + lev() + '×</button></div>'
+      + thinNote()
       + '<div class="trow"><span>Available to Trade</span><b class="num" id="tk-avail">—</b></div><div class="trow"><span>Current Position</span><b class="num" id="tk-pos">—</b></div>'
       + (t.type === 'limit' ? '<div class="fld"><label for="tk-px">Limit Price (USD)</label><div class="inp"><input id="tk-px" inputmode="decimal" autocomplete="off" value="' + esc(t.px) + '"><button type="button" class="u" id="tk-mid">Mid</button></div></div>' : '')
       + '<div class="fld"><label for="tk-sz">Amount (' + unit + ')</label><div class="inp"><input id="tk-sz" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(t.sz) + '"><button type="button" class="u" id="tk-unit" aria-label="Switch amount to ' + (t.unit === 'usd' ? esc(m.sym) : 'USD') + '">' + unit + '</button></div></div>'
@@ -309,11 +316,12 @@
       + '<div class="err" id="tk-err" role="alert">' + esc(t.err) + '</div>'
       + (signed ? '<button type="button" class="sub-btn ' + (buy ? 'b' : 's') + '" id="tk-go"' + (t.busy || dis ? ' disabled' : '') + '>' + (hal ? 'Trading Halted' : off && !roOnly ? 'Trading Unavailable' : t.busy ? 'Placing Order…' : (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.sym)) + '</button>'
         : '<div class="signed-out"><p>Watch any market now. Sign in to trade it with a free $50,000 Practice account.</p><a class="btn pri" style="height:48px" href="' + esc(S.links.login || '/login') + '">Sign In to Trade</a><a class="btn" href="' + esc(S.links.checkout || '/') + '">Get an Account</a></div>')
-      + '<div class="summ"><div class="trow"><span>Order Value</span><b class="num" id="s-val">—</b></div><div class="trow"><span>Margin Required</span><b class="num" id="s-mrg">—</b></div><div class="trow"><span>Max Size</span><b class="num" id="s-max">—</b></div><div class="trow"><span>Est. Slippage</span><b class="num" id="s-slip">—</b></div><div class="trow"><span>Est. Fee</span><b class="num" id="s-fee">—</b></div></div>'
+      + '<div class="summ"><div class="trow"><span>Order Value</span><b class="num" id="s-val">—</b></div><div class="trow"><span>Margin Required</span><b class="num" id="s-mrg">—</b></div><div class="trow"><span>Max Size</span><b class="num" id="s-max">—</b></div><div class="trow"><span>Max Leverage</span><b class="num" id="s-mlev">—</b></div>' + (limNow() && limNow().oiCap != null ? '<div class="trow"><span>Position Limit</span><b class="num" id="s-plim">—</b></div>' : '') + '<div class="trow"><span>Est. Slippage</span><b class="num" id="s-slip">—</b></div><div class="trow"><span>Est. Fee</span><b class="num" id="s-fee">—</b></div></div>'
       + acard()
-      + '<div class="foot">Simulated trading: no real money and no orders on any exchange. Fills use live public market data, with slippage modelled on the order book. Charts by <a href="https://www.tradingview.com/" rel="noopener">TradingView</a> Lightweight Charts™ (<a href="/static/lwc-LICENSE.txt">Licence</a>).</div>';
+      + '<div class="foot">Simulated trading: no real money and no orders on any exchange. Fills use live public market data, with slippage modelled on the order book: orders that take liquidity fill on the book about ' + ((limNow() && limNow().execDelayMs) || 300) / 1000 + ' s after you place them, and size you took in the last few seconds is not offered to you again. Charts by <a href="https://www.tradingview.com/" rel="noopener">TradingView</a> Lightweight Charts™ (<a href="/static/lwc-LICENSE.txt">Licence</a>).</div>';
     ticketEst();
   }
+  function thinNote() { var l = limNow(); if (!l || !l.thin) return ''; return '<p class="note" role="note" id="tk-thin">Thin market: leverage up to ' + l.thinMaxLev + '×' + (l.thinOiPct != null ? ' and a position limit of ' + l.thinOiPct + '% of open interest' : '') + '.</p>'; }
   function acard() {
     if (!S.acct) return '';
     var a = S.acct; var L = live(); var st = a.acct.status; var liq = st === 'liquidated'; var prac = isPrac();
@@ -330,6 +338,8 @@
     $('#tk-avail').textContent = L ? fusd(Math.max(0, L.free)) : '—';
     var val = sz * (px || 0); $('#s-val').textContent = sz ? fusd(val) : '—'; $('#s-mrg').textContent = sz ? (t.ro ? '$0.00 (Reduce Only)' : fusd(val / lev())) : '—';
     $('#s-max').textContent = S.acct ? fsz(maxSize()) + ' ' + m.sym : '—';
+    var l = limNow(); $('#s-mlev').textContent = capLev() + '×' + (l && l.thin ? ' (Thin Market)' : '');
+    var pl = $('#s-plim'); if (pl && l && l.oiCap != null) { pl.textContent = fsz(l.oiCap) + ' ' + m.sym + (l.oiCapUsd ? ' (≈' + fbig(l.oiCapUsd) + ')' : ''); pl.title = l.oiPct + '% of open interest'; }
     var w = t.type === 'market' ? walkBook(sz, t.side) : null; $('#s-slip').textContent = w ? fpct(Math.abs(w.avg / w.best - 1)) + (w.short ? ' (Thin Book)' : '') : t.type === 'limit' ? 'None (Limit)' : '—';
     var fee = S.acct ? S.acct.fees : { taker: 4.5, maker: 1.5 }; var bps = t.type === 'market' ? fee.taker : fee.maker;
     $('#s-fee').textContent = sz ? fusd(val * bps / 1e4) + ' (' + (t.type === 'market' ? fee.taker + ' bps' : fee.maker + '–' + fee.taker + ' bps') + ')' : '—';
@@ -361,8 +371,8 @@
   function popOut(e) { if (POP && !POP.el.contains(e.target) && !POP.back.contains(e.target)) closePop(true); }
   function openPop(anchor, html, cls) { closePop(true); var el = D.createElement('div'); el.className = 'pop ' + (cls || ''); el.innerHTML = html; D.body.appendChild(el); var r = anchor.getBoundingClientRect(); var w = el.offsetWidth; el.style.top = Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, r.bottom + 6)) + 'px'; el.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px'; anchor.setAttribute('aria-expanded', 'true'); POP = { el: el, back: anchor }; setTimeout(function () { D.addEventListener('mousedown', popOut, true); var f = el.querySelector('input,button,a'); if (f) f.focus(); }, 0); return el; }
   function levPop(anchor) {
-    var m = ins(); var cur = lev(); var chips = [1, 2, 3, 5, 10, 20, 25, 40].filter(function (x) { return x <= m.maxLev; }).slice(-4);
-    var el = openPop(anchor, '<h4 id="lev-h">Leverage for ' + esc(m.label) + '</h4><div class="trow" style="margin-bottom:8px"><span>Cross margin · up to ' + m.maxLev + '×</span><b class="num" id="lev-v" style="font-size:18px;color:var(--tx)">' + cur + '×</b></div><input type="range" id="lev-r" min="1" max="' + m.maxLev + '" step="1" value="' + cur + '" aria-labelledby="lev-h"><div class="pcts" style="grid-template-columns:repeat(' + chips.length + ',1fr);margin:10px 0 14px">' + chips.map(function (x) { return '<button type="button" data-lv="' + x + '">' + x + '×</button>'; }).join('') + '</div><div class="err" id="lev-err" role="alert"></div><div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn sm" data-levx="1">Cancel</button><button type="button" class="btn sm pri" data-levok="1">Confirm</button></div>');
+    var m = ins(); var cur = lev(); var mx = capLev(); var chips = [1, 2, 3, 5, 10, 20, 25, 40].filter(function (x) { return x <= mx; }).slice(-4);
+    var el = openPop(anchor, '<h4 id="lev-h">Leverage for ' + esc(m.label) + '</h4><div class="trow" style="margin-bottom:8px"><span>Cross margin · up to ' + mx + '×' + (limNow() && limNow().thin ? ' (thin market)' : '') + '</span><b class="num" id="lev-v" style="font-size:18px;color:var(--tx)">' + cur + '×</b></div><input type="range" id="lev-r" min="1" max="' + mx + '" step="1" value="' + cur + '" aria-labelledby="lev-h"><div class="pcts" style="grid-template-columns:repeat(' + chips.length + ',1fr);margin:10px 0 14px">' + chips.map(function (x) { return '<button type="button" data-lv="' + x + '">' + x + '×</button>'; }).join('') + '</div><div class="err" id="lev-err" role="alert"></div><div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn sm" data-levx="1">Cancel</button><button type="button" class="btn sm pri" data-levok="1">Confirm</button></div>');
     el.setAttribute('role', 'dialog'); el.setAttribute('aria-labelledby', 'lev-h');
     var r = $('#lev-r', el); r.addEventListener('input', function () { $('#lev-v', el).textContent = r.value + '×'; });
     el.addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; if (b.dataset.lv) { r.value = b.dataset.lv; $('#lev-v', el).textContent = b.dataset.lv + '×'; } if (b.dataset.levx) closePop();
@@ -437,11 +447,11 @@
     if (!S.by[id]) id = S.by['BTC-PERP'] ? 'BTC-PERP' : S.trending[0]; if (!id) return;
     if (id === S.m && !first) return; S.m = id; LS.set('m', id);
     try { history.replaceState(null, '', pathFor(id)); } catch (e) { /* ignore */ }
-    S.q = null; S.book = null; S.trades = []; S.hi = S.lo = null; S.tickN = 0; CH.retry = 0; S.tk.px = ''; S.tk.sz = ''; S.tk.err = ''; S.tk.cid = null; S.halted = false;
+    S.q = null; S.book = null; S.lim = null; S.trades = []; S.hi = S.lo = null; S.tickN = 0; CH.retry = 0; S.tk.px = ''; S.tk.sz = ''; S.tk.err = ''; S.tk.cid = null; S.halted = false;
     $('#obpanel').innerHTML = ''; dirty.q = dirty.book = dirty.trades = 1; renderTicket(); renderTop(); loadCandles(); connect(); ticker(); drawLines();
   }
   // 24h high and low come from the server's cache once our stream watches the market, so an empty answer is asked again soon
-  function ticker() { clearTimeout(tickerT); var id = S.m; var next = 60000; api('/api/trade/ticker?m=' + encodeURIComponent(id)).then(function (j) { if (id !== S.m) return; S.hi = j.high; S.lo = j.low; if (!S.q) S.q = j.q; if (j.q) { S.halted = !!j.q.halted; S.haltWhy = j.q.haltWhy; } dirty.q = 1; if (j.high == null && (S.tickN = (S.tickN || 0) + 1) <= 10) { clearTimeout(tickerT); tickerT = setTimeout(ticker, 3000); } else if (j.high != null) S.tickN = 0; }).catch(function () { /* tried again below */ }); tickerT = setTimeout(ticker, next); }
+  function ticker() { clearTimeout(tickerT); var id = S.m; var next = 60000; loadLim(); api('/api/trade/ticker?m=' + encodeURIComponent(id)).then(function (j) { if (id !== S.m) return; S.hi = j.high; S.lo = j.low; if (!S.q) S.q = j.q; if (j.q) { S.halted = !!j.q.halted; S.haltWhy = j.q.haltWhy; } dirty.q = 1; if (j.high == null && (S.tickN = (S.tickN || 0) + 1) <= 10) { clearTimeout(tickerT); tickerT = setTimeout(ticker, 3000); } else if (j.high != null) S.tickN = 0; }).catch(function () { /* tried again below */ }); tickerT = setTimeout(ticker, next); }
   var ES = null; var lastMsg = 0;
   function connect() {
     if (ES) ES.close(); S.live = false; dirty.q = 1;

@@ -44,7 +44,17 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
 - **Guard:** `TRADE_JUMP_PCT` (0.08), `TRADE_CONFIRM_N` (3 prints over 2 s accept a real gap), `TRADE_STALE_MS` (20000: halt).
   Halted markets refuse orders, do not fill or trigger, and postpone liquidation.
 - **Engine settings:** kv `trade.cfg` (`startBalance`, `takerBps`, `makerBps`, `maxSlipPct`, `minNotional`, `maxOpenOrders`,
-  `defaultLev`, `maxPositionNotional`); `TRADE_LEV_CAP` (20) caps Hyperliquid's per-market maximum leverage.
+  `defaultLev`, `maxPositionNotional`, `bookMaxAge` 1000, `execDelayMs` 300, `depthWindowMs` 3000, `thinVolume` 10000000,
+  `thinMaxLev` 3, `thinOiPct` 0.25, `thinMarkets` [], `thinDexes` []); `TRADE_LEV_CAP` (20) caps Hyperliquid's per-market maximum leverage.
+- **Fill realism** (`engine.js` header; tests `tools/qa/trade_fills_realism.test.js`):
+  - Market and crossing orders fill on the first book received `execDelayMs` after the order; none within `bookMaxAge`: 409.
+  - Depth a trader takes stays taken for `depthWindowMs` per user (all their accounts), market and side, in memory per server.
+  - Waiting limits fill only the size shown at their price (partial fills over time), best price then oldest first.
+    TP/SL walk the book within `maxSlipPct`; the rest keeps closing on the next prices.
+  - Lowering leverage re-checks the margin of that market's waiting limits (refused if it does not fit; the orders take the new leverage).
+  - Thin markets (24h volume under `thinVolume`, or listed in `thinMarkets` / `thinDexes`): leverage at most `thinMaxLev` for
+    everyone; prop accounts' open-interest cap at most `thinOiPct` % unless kv `trade.markets` sets one. The ticket shows them
+    (`GET /api/trade/limits?m=&acct=`).
 - **Mark:** Hyperliquid's mark while under 5 s old, else the last good mid (liquidation and TP/SL).
 - **Margin:** cross margin (v1). Initial = notional / leverage; maintenance = notional / (2 × Hyperliquid max leverage).
 - **Audit:** `trade.account.open`, `trade.account.reset`, `trade.liquidated` in `audit`; every fill in `trade_fills` (UPDATE refused by trigger).
