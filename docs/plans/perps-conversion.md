@@ -127,3 +127,4 @@ traders unchanged · payout methods unchanged · KYC at first payout · free pra
 - Rewards store: price the split reward by size, dollar-cap reward discounts, trim the 5-account reward and require a minimum spend.
 - Severe risk detectors (hedge, copy, group, duplicate identity/payment, latency) HOLD payouts until staff review.
 - Payout request locks the funded account: no trading while the payout is under review (so it can't breach meanwhile); trading resumes when the payout is paid, denied or cancelled (kept locked between approval and sending).
+- Breached funded accounts: the 30-day post-breach payout window (Dec 20) is dropped; emails and terms don't promise it (owner, 2026-12-22).
