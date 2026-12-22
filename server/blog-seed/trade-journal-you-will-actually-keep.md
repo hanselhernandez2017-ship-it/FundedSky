@@ -1,6 +1,7 @@
 ---
 title: "A Trade Journal You Will Actually Keep"
 slug: trade-journal-you-will-actually-keep
+era: futures
 category: Trading Psychology
 summary: "Most journals die in week two. Here is a short, repeatable way to log your day, rate it honestly and find the patterns that cost you, using the Journal in your FundedSky dashboard."
 cover: https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=1600&q=80

@@ -54,7 +54,11 @@ function agreementVars(cat, a) {
   // the funded account's own limits and the fee this evaluation was sold with (its snapshot and fees, never today's catalog)
   const usd = (v) => '$' + Number(v).toLocaleString('en-US'); const fee = Number(require('./core').feesOf(cat, a).activation) || 0;
   const caps = r.capFirst ? (r.capLater && r.capLater !== r.capFirst ? `${usd(r.capFirst)} on payouts 1 to 3, then ${usd(r.capLater)}` : usd(r.capFirst)) : '';
-  return { split: R.splitText(r), payout_rule: `${wd} winning ${wd === 1 ? 'day' : 'days'} of $${r.winDayMin || 100}+ for each payout`, caps, per_payout: r.profitPct ? `${r.profitPct}% of your profit` : '',
+  const rule = r.mode === 'perps'
+    // FundedSky Trade accounts: the first payout and later ones differ (trade/payquote.js)
+    ? `First payout: ${r.winDays} profitable days of ${usd(r.winDayMin)}+. Later payouts: ${r.newDay ? '1 new profitable day' : 'no new days needed'}.${r.consOff ? '' : ` No day above ${r.consistency}% of profit.`} All positions closed.`
+    : `${wd} winning ${wd === 1 ? 'day' : 'days'} of $${r.winDayMin || 100}+ for each payout`;
+  return { split: R.splitText(r), payout_rule: rule, caps, per_payout: r.profitPct ? `${r.profitPct}% of your profit` : '',
     fee_due: fee ? `${usd(fee)}, paid once after you sign` : '', fee: fee ? usd(fee) : '' };
 }
 // The optional activation-fee step in the "You Passed" email (left out when the plan has no fee)

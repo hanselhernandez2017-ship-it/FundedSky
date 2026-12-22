@@ -1,6 +1,7 @@
 ---
 title: "How to Stop Revenge Trading After a Loss"
 slug: stop-revenge-trading-after-a-loss
+era: futures
 category: Trading Psychology
 summary: "Revenge trading turns a small loss into an account-ending day. Learn the warning signs and a practical reset routine you can use mid-session."
 cover: https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=1600&q=80

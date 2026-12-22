@@ -39,7 +39,7 @@ You are responsible for making sure that using FundedSky is legal where you live
 ## Your account and security
 Give us true, current and complete information, and keep it up to date in Settings. We may ask you to confirm your identity or any detail at any time, and we may pause your account until you do.
 
-You are responsible for everything that happens under your login. Keep your password, your two-step login codes and your FundedSky Trade login private. Do not let anyone else log in or trade for you. If you sign in with Google, the security of that Google account is part of the security of your FundedSky account. Tell us right away at {support} if you think someone else has accessed your account.
+You are responsible for everything that happens under your login. Keep your password and your two-step login codes private; you sign in to FundedSky Trade with your FundedSky account. Do not let anyone else log in or trade for you. If you sign in with Google, the security of that Google account is part of the security of your FundedSky account. Tell us right away at {support} if you think someone else has accessed your account.
 
 We may require two-step login for some actions, and we may sign you out or pause access if we see signs that an account is at risk.
 
@@ -52,7 +52,7 @@ We may require two-step login for some actions, and we may sign you out or pause
 
 **Payment.** Payments for cards, wallets and crypto are handled by our payment processors. Card details go to a PCI-compliant payment processor. We do not store your full card number. Your payment is also subject to the processor's terms. We may cancel or refuse an order, for example because of a pricing error, suspected fraud, a sanctions concern or a breach of these Terms. If we cancel a paid order, we refund it.
 
-**Delivery.** Your account is usually ready within minutes of payment clearing. Your trading login is sent by email and shown in your dashboard.
+**Delivery.** Your account is usually ready within minutes of payment clearing. It shows in your dashboard, and you trade it on FundedSky Trade with your FundedSky sign-in.
 
 **Refunds.** Refunds follow the [Refund Policy](/refund-policy).
 
@@ -61,14 +61,24 @@ You trade on FundedSky Trade, our own simulated trading platform. It simulates p
 
 The market data comes from a third-party provider that we do not run. It can be slow, wrong, interrupted or unavailable, and simulated fills and funding may differ from what would have happened in a real market. We are not responsible for losses or missed opportunities caused by a data feed, our platform, your internet connection or your device.
 
+**Outages and stale prices.** If the price data for a market stops, is clearly wrong or is older than our limit, that market halts. While it is halted no order fills, stop and take profit orders do not trigger, and rule checks and the daily reset wait for every account holding it. Nothing is filled or judged at a stale price. When fresh prices return, your positions are judged on the next fresh price, which can be far from the last one, including past a loss line. While an evaluation or funded account is waiting for a check, you can only reduce positions on it. We may also set a market to close only or halt it.
+
+**Thin markets.** On a market with low 24-hour trading volume, or one we list as thin, leverage is at most 3x and the largest position an evaluation or funded account can hold is smaller. The order ticket shows the limits.
+
+**Fills.** Orders fill after a short delay, against the order book received after you send them, so the price can differ from the one you saw.
+
 Our own records of your account (orders, fills, balances, daily results and rule checks) are the official record for rules and payouts. If we find a clear error in those records, such as a mispriced fill caused by a bad data tick, we may correct it.
 
 ## Rules
-Every account follows the rules for its plan and size, which are shown at checkout, on the [Trading Rules](/rules) page and in your dashboard. For accounts on FundedSky Trade, they include the profit target, the static maximum loss, the daily loss limit (measured from the day's start equity at 00:00 UTC), the leverage and open interest limits for each market, and the payout rules for funded accounts.
+Every account follows the rules for its plan and size, which are shown at checkout, on the [Trading Rules](/rules) page and in your dashboard. For accounts on FundedSky Trade, they include the profit target, the maximum loss, the daily loss limit (measured from the day's start equity at 00:00 UTC), the leverage and open interest limits for each market, and the payout rules for funded accounts.
+
+**1-Step and 2-Step evaluations.** A 1-Step evaluation has one profit target. A 2-Step evaluation has two phases. When you pass Phase 1, a Phase 2 account opens on its own. Phase 1 does not give you a funded account. You sign the Funded Trader Agreement after you pass Phase 2, and your identity check comes before your first payout.
+
+**Maximum loss.** On an evaluation the maximum loss is a fixed amount below your starting balance and does not move. On a funded account it follows your highest closed balance by the same amount, never moves down, and locks at your starting balance. A funded account whose rules in your dashboard show a static maximum loss keeps it. A 2-Step funded account has the funded loss limits shown at checkout, which can be tighter than the limits of the evaluation.
 
 **Rules are fixed when you buy.** An account keeps the rules it was sold with. We may change rules, plans and prices for future purchases at any time. We change the rules of an existing account only if the law requires it, to fix a clear error, or to stop abuse, and we tell you when we do.
 
-**Breaches.** If an account goes below its maximum loss, it fails (an evaluation) or closes (a funded account). On FundedSky Trade, reaching the daily loss limit does the same. An account bought before FundedSky Trade follows the daily loss rule shown in your account's rules. Other breaches are explained in the rules and may fail, close or pause the account, or make a payout ineligible.
+**Breaches.** If an account reaches its maximum loss, it fails (an evaluation) or closes (a funded account). On FundedSky Trade, reaching the daily loss limit does the same, and so does equity falling below the maintenance margin of your open positions. An account bought before FundedSky Trade follows the daily loss rule shown in your account's rules. Other breaches are explained in the rules and may fail, close or pause the account, or make a payout ineligible.
 
 Rules are checked automatically by our systems, and our team reviews accounts and payouts. Rules apply to what actually happened on your account, including fills you did not expect.
 
@@ -81,7 +91,7 @@ FundedSky is a test of your own trading skill. You must not, and must not help a
 - Exploit the simulated environment, for example latency or price-feed arbitrage, trading on data errors or delayed prices, tick scalping that relies on simulated fills, or any strategy that would not work in a real market
 - Use high-frequency trading, or any software that sends orders at a speed or volume no person could
 - Gamble an account, for example by risking most of the allowed loss on a single trade or doubling up after losses (martingale) to hit a target
-- Place new orders during restricted news windows on funded accounts, or hold positions past the close time, as the rules describe
+- On an account bought before FundedSky Trade, break the news window or close time rules shown for that account
 - Hide your location, for example with a VPN or proxy, to get around a country restriction or our fraud checks
 - Use a chargeback or payment dispute instead of asking for a refund, or use a card or wallet you are not authorized to use
 - Interfere with, scrape, reverse engineer, overload or try to get unauthorized access to FundedSky or anyone else's account
@@ -92,9 +102,11 @@ You may use your own automated strategy on your own account only if it complies 
 If we reasonably believe you have broken this section, we may fail or close the affected accounts, deny or reverse payouts, cancel rewards and close your FundedSky account, as described in "Suspension and closure".
 
 ## Funded accounts and payouts
-Funded accounts and payouts are covered by the [Funded Trader Agreement](/funded-trader-agreement), which you sign when you pass an evaluation. In short:
+Funded accounts and payouts are covered by the [Funded Trader Agreement](/funded-trader-agreement), which you sign when you pass a 1-Step evaluation or Phase 2 of a 2-Step evaluation. In short:
 - Payouts are paid only from funded accounts that meet the payout rules, and only to you
 - You must pass an identity check before your first payout, and provide tax forms when asked
+- All positions must be closed when you request a payout. From the request until the payout is paid, denied or cancelled, that account cannot open new orders or change leverage, and waiting orders are cancelled
+- Payouts on an account are at least 7 days apart, and we pay one trader at most $20,000 per calendar month (UTC) across all accounts
 - Payouts are reviewed before they are sent, usually within 1 to 2 business days
 - We may deny or reverse a payout that breaks these Terms or the rules
 
@@ -113,7 +125,7 @@ If something is wrong with a charge, contact us first at {support}. We usually r
 If you open a chargeback or payment dispute, we pause the accounts and payouts connected to that payment while it is open. If the dispute is decided in your favor, the related accounts are closed, any credits and rewards from that order are taken back, and payouts from those accounts may be denied or reversed. We may refuse future orders from anyone who files a dispute that is not made in good faith.
 
 ## Suspension and closure
-**By you.** You can close your FundedSky account at any time from Settings or by contacting us. Closing does not by itself refund past purchases; refunds follow the Refund Policy. Payouts you are owed under the Funded Trader Agreement at the time you close remain payable.
+**By you.** You can ask us to close your FundedSky account at any time from Settings or by contacting us. Closing does not refund past purchases by itself; refunds follow the Refund Policy. Payout requests that have not been sent when your account is closed or your personal data is deleted are denied, so request and receive any payout before you ask. A request already approved or with our payout provider is reviewed by our finance team, which sends or denies it.
 
 **By us.** We may pause, limit or close any account or your FundedSky account, deny or reverse payouts, and cancel credits, codes and rewards, if we reasonably believe that:
 - You broke these Terms, the rules or another FundedSky agreement
@@ -121,7 +133,7 @@ If you open a chargeback or payment dispute, we pause the accounts and payouts c
 - We are required to by law, a court, a regulator or a payment processor
 - Keeping your account open would expose you, us or others to harm
 
-Where we can, we tell you why and give you a chance to respond. If we close your account without any breach by you, we refund the unused part of any active evaluation fee and pay any payout you are eligible for under the rules.
+Where we can, we tell you why and give you a chance to respond. When we ban an account or delete its data, its open trading accounts close and payout requests that have not been sent are denied. No fee is refunded automatically. If we close your account without any breach by you, you can ask for a refund or a payout review and we will decide it with you.
 
 ## Our content and your content
 **Ours.** FundedSky, its name, logo, website, dashboard, software, rules, courses, articles, videos and other content belong to us or our licensors and are protected by law. We give you a personal, limited, non-transferable, revocable license to use them for your own trading education and accounts while you follow these Terms. Do not copy, sell, resell, republish or build a competing product from them.

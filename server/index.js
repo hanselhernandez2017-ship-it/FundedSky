@@ -720,7 +720,7 @@ const blogList = safe(async (req, res) => {
   const d = await BL.indexData({ cat: req.params.cat || null, page: req.query.page == null ? 1 : String(req.query.page), sort }); if (!d) return blogNotFound(res);
   const base = req.params.cat ? d.cat.href : '/blog'; const def = require('./seo').meta('/blog') || {};
   const nth = d.page > 1 ? ` (Page ${d.page})` : '';
-  res.locals.seo = d.cat ? { path: base, title: `${d.cat.name} Articles${nth} | FundedSky Blog`, desc: `FundedSky articles on ${d.cat.name.toLowerCase()}: practical guides for futures traders working toward a funded account.`, index: d.cat.n > 0 && sort === 'newest' }
+  res.locals.seo = d.cat ? { path: base, title: `${d.cat.name} Articles${nth} | FundedSky Blog`, desc: `FundedSky articles on ${d.cat.name.toLowerCase()}: practical guides for perpetual futures traders working toward a funded account.`, index: d.cat.n > 0 && sort === 'newest' }
     : { path: base, title: d.page > 1 ? `FundedSky Blog${nth}` : def.title, desc: def.desc, index: d.has && sort === 'newest' && def.index !== false };
   // page 2 and on are their own address (?page=2); the sort order is not, so the oldest-first list is left out of search results
   if (d.page > 1) res.locals.seo.path = base + '?page=' + d.page;
@@ -959,6 +959,8 @@ db.job(() => migrate()).then(() => db.job(async () => {
     try { const r = await require('./contentperps').run(); if (r) console.log('Content updated for perps: ' + r.result); } catch (e) { console.error('perps content update', e.message); }
     // help articles for the trailing funded max loss and the payout limits, where staff left the built-in text: once
     try { const r = await require('./contenttrail').run(); if (r) console.log('Help articles for the funded rules: ' + (r.skipped || `${r.replaced.length} updated, ${r.kept.length} kept`)); } catch (e) { console.error('funded rules help update', e.message); }
+    // help articles changed by the readiness copy audit, where staff left the built-in text: once (server/contentaudit.js)
+    try { const r = await require('./contentaudit').articles(); if (r) console.log(`Help articles after the copy audit: ${r.replaced.length} updated, ${r.kept.length} kept`); } catch (e) { console.error('help copy audit update', e.message); }
     try { const r = await require('./packs').migratePerps(); if (r) console.log('Packs updated for perps: ' + r.result); } catch (e) { console.error('perps packs update', e.message); }
     // the Mythic chance halved on every pack still on its old default odds (owner, Dec 2026); staff-set odds kept and listed
     try { const r = await require('./packs').migrateOdds(); if (r) console.log('Pack odds updated: ' + r.result); } catch (e) { console.error('pack odds update', e.message); }

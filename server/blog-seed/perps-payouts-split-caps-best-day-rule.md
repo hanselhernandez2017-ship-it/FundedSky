@@ -30,13 +30,17 @@ These are examples of the rule, not payouts anyone has received.
 
 ## The Best Day Rule
 
-Your best single day cannot be more than **40%** of the profit made in the payout window. The window starts when the account is funded, or after your last paid payout that left no profit carried forward. Profit you have already been paid inside the window still counts toward the window's total. The rule stops one lucky day from carrying a whole payout.
+Your best single day cannot be more than **40%** of the profit made in the payout window. The window starts when the account is funded, and each paid payout starts a new window. The rule stops one lucky day from carrying a whole payout.
 
 Example: a window with $2,000 of profit has a best day of $700. 40% of $2,000 is $800, so the day is within the limit. If the best day were $900, you would need more profit across the window first.
 
 ## Between Payouts
 
-After a payout, you need **one new profitable day** before you can ask for the next one.
+After a payout, you need **one new profitable day** before you can ask for the next one. Payouts on an account are at least **7 days** apart, and one trader is paid at most **$20,000 per calendar month** (UTC) across all accounts.
+
+## When You Request
+
+Close all positions before you request. From your request until the payout is paid, denied or cancelled, that account cannot open new orders or change leverage, and waiting orders are cancelled. A payout cannot take your balance down to the max loss line.
 
 ## Minimum, Methods and Fee Back
 

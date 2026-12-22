@@ -1,6 +1,7 @@
 ---
 title: "Trading Under Pressure When You Are Close to the Target"
 slug: trading-under-pressure-near-the-target
+era: futures
 category: Trading Psychology
 summary: "The last stretch to a profit target or a payout is where discipline slips. Here is how to keep your process steady when the finish line is in sight."
 cover: https://images.unsplash.com/photo-1496307653780-42ee777d4833?auto=format&fit=crop&w=1600&q=80

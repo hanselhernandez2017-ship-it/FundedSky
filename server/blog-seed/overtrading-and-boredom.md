@@ -1,6 +1,7 @@
 ---
 title: "Overtrading and Boredom: Why Quiet Markets Cost Traders Money"
 slug: overtrading-and-boredom
+era: futures
 category: Trading Psychology
 summary: "Not every losing trade comes from fear or greed. Many come from boredom. Learn to spot overtrading early and build simple rules that let you stop when there is nothing to do."
 cover: https://images.unsplash.com/photo-1496307653780-42ee777d4833?auto=format&fit=crop&w=1600&q=80

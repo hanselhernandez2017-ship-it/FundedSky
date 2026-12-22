@@ -32,7 +32,7 @@ A simple habit: decide the loss you will accept on a trade first, then size the 
 
 ## The Open Interest Cap
 
-Each market also has a cap on how much of that market's open interest your positions can take, 1% by default. It stops an account from holding a position larger than the market could realistically absorb.
+Each market also has a cap on how much of that market's open interest your positions can take, 1% by default. It stops an account from holding a position larger than the market could realistically absorb. Thin markets (low 24-hour volume) are limited to 3x leverage and a smaller position size.
 
 ## Funding
 

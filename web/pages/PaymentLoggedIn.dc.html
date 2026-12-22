@@ -220,7 +220,7 @@ class Component extends DCLogic {
         if (k === 'activation') return { kindTrust: 'Your funded account opens as soon as payment clears', activeNote: have + 'Your funded account takes the place of the passed evaluation in your dashboard.' };
         const what = k === 'credits' ? 'the credits are added to your balance' : k === 'reset' ? 'your account is reset' : nNew > 1 ? 'the new accounts are added to your dashboard' : 'the new account is added to your dashboard';
         return { lead: free ? `Your details are saved. Confirm the order and ${what}.` : `Your details are saved. Confirm how you want to pay and ${what}.`, kindTrust: free ? (k === 'reset' ? 'Your account is reset as soon as you confirm' : 'Your accounts appear in your dashboard as soon as you confirm') : k === 'credits' ? 'Your credits are added as soon as payment clears' : k === 'reset' ? 'Your account is reset as soon as payment clears' : 'Your accounts appear in your dashboard as soon as payment clears',
-          activeNote: k === 'credits' ? 'Credits never expire.' : k === 'reset' ? `${have}The reset keeps the same plan, rules and login.` : st.n ? `${have}${nNew > 1 ? 'The new ones' : 'This one'} will appear alongside ${st.n === 1 ? 'it' : 'them'} in your dashboard.` : (nNew > 1 ? 'Your new accounts' : 'Your new account') + ' will appear in your dashboard.' }; })()
+          activeNote: k === 'credits' ? 'Credits do not expire while your account is open.' : k === 'reset' ? `${have}The reset keeps the same plan, rules and login.` : st.n ? `${have}${nNew > 1 ? 'The new ones' : 'This one'} will appear alongside ${st.n === 1 ? 'it' : 'them'} in your dashboard.` : (nNew > 1 ? 'Your new accounts' : 'Your new account') + ' will appear in your dashboard.' }; })()
     };
   }
 }
