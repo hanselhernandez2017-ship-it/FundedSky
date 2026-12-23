@@ -138,7 +138,7 @@ async function run() {
 // The legal documents recorded at this version (server/legal/*.txt), by legal.js key; they share one version number
 // the documents whose text changed in each version: 4.0 the readiness audit; 4.1 the packs launch (Terms: credits and packs; Refund
 // Policy: cards made in a trade-up). Only these get the new version, so traders are asked again for what changed and nothing else.
-const LEGAL_CHANGED_BY = { '4.0': ['terms', 'privacy', 'risk', 'refund', 'funded'], '4.1': ['terms', 'refund'] };
+const LEGAL_CHANGED_BY = { '4.0': ['terms', 'privacy', 'risk', 'refund', 'funded'], '4.1': ['terms', 'refund'], '4.2': ['terms'] };
 const LEGAL_CHANGED = LEGAL_CHANGED_BY[require('./legaldocs').VERSION] || LEGAL_CHANGED_BY['4.0'];
 async function legalOnce() {
   const LD = require('./legaldocs'); const L = require('./legal');

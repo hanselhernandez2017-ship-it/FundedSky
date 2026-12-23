@@ -200,7 +200,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   // ---- the bundle ladder (Catalog › Bundles, mode "ladder", the default since Nov 30): codes and sales come off first, then each
   // extra account of the same plan gets more off: by default the 1st full price, the 2nd 10%, the 3rd 15%, the 4th 20%, the 5th free
   // (then it starts again for the 6th). The cheapest accounts get the biggest cut. All discounts together (sales, code, bundle) stop at
-  // maxDiscountPct (default 50%) of the accounts' list price: the bundle gives way first. Reward codes and cards are not counted.
+  // maxDiscountPct (default 50%) of the accounts' list price: the bundle gives way first. Reward codes and cards come after and take only the room left (cardRoom); staff-issued codes and free_eval are not limited.
   const LADDER = (cat.bundleMode || 'ladder') === 'ladder' ? (Array.isArray(cat.bundleLadder) && cat.bundleLadder.length ? cat.bundleLadder.map((x) => Math.max(0, Math.min(100, Number(x) || 0))) : [0, 10, 15, 20, 100]) : null;
   const CAP = Math.max(0, Math.min(100, Number(cat.maxDiscountPct == null ? 50 : cat.maxDiscountPct)));
   // Every plan whose bundle switch is on (Catalog › Plans › Bundles, kept as plan.bundleOff) is in the ladder, Instant included (owner, Dec 2).
