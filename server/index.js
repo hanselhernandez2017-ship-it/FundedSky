@@ -714,7 +714,7 @@ app.get('/', safe(async (req, res) => {
 // Public competitions page (switched off with the competitions flag, like /leaderboard)
 app.get('/competitions', safe(async (req, res) => { const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; if (fl.competitions === false) return res.redirect('/'); await require('./landing').page(req, res, publicCatalog, req.user || null, 'competitions.html'); }));
 app.get('/affiliates', safe(async (req, res) => { const fl = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {}; if (fl.affiliates === false) return res.redirect('/'); await require('./landing').page(req, res, publicCatalog, req.user || null, 'affiliates.html'); }));
-app.get('/packs', safe(async (req, res) => { if (!(await require('./packs').enabled())) return res.redirect('/'); await require('./landing').page(req, res, publicCatalog, req.user || null, 'packs.html'); }));
+app.get('/packs', safe(async (req, res) => { if (!(await require('./packs').enabled())) return res.redirect('/'); const L = require('./landing'); res.locals.seoDesc = L.packsDesc((await L.data(publicCatalog)).packs); await L.page(req, res, publicCatalog, req.user || null, 'packs.html'); }));
 // Blog (server/blog.js): the list at /blog (?page=, ?sort=oldest), a category at /blog/category/<slug>, an article at /blog/<slug>.
 // The page is the site's own design (blog.html, post.html); the posts ride in window.__LP.blog. A draft opens only for signed-in staff,
 // as a preview that search engines never index. An unknown article, category or page is a 404.

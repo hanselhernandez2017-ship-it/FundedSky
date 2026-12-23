@@ -42,15 +42,45 @@ function demoDraws(pack, cards, RN) {
   return [a, b].filter((x) => x.length === 3);
 }
 
+// Everything the public pages say about packs, built from Back Office › Packs when the page is served. Nothing about packs is typed
+// into the page itself. A card is listed only when a pack on sale (or given by a checkout reward step) can drop it now: switched on,
+// in a pool people can get (shop packs only while the credits shop is on) and under its monthly limit.
 async function packsData() {
-  const P = require('./packs');
+  const P = require('./packs'); const LA = require('./packs_launch');
   if (!(await P.enabled())) return null;
   const cfg = await P.config();
-  const nb = P.numbering(cfg);
-  const cards = cfg.cards.filter((c) => c.active !== false).map(({ id, r, kind, big, name, desc, uses, fx }) => Object.assign({ id, r, kind, big, name, desc, uses, t: (fx || {}).t }, nb.by[id] ? { no: nb.by[id], of: nb.of } : {}));
-  const packs = cfg.packs.filter((p) => p.on !== false).map((p) => ({ id: p.id, name: p.name, short: p.short, price: p.price, tag: p.tag, odds: p.odds.map(Number), g: p.g }));
+  const nb = P.numbering(cfg); const shop = !!cfg.rules.shop;
+  // a checkout reward step counts only while the reward is on and some plan counts toward it
+  const lad = cfg.ladder.on && Object.values(cfg.ladder.plans || {}).some((v) => v !== false) ? cfg.ladder.tiers : [];
+  const given = new Set(lad.flatMap((t) => t.packs));
+  const onSale = cfg.packs.filter((p) => p.on !== false || given.has(p.id));
+  const drawn = await LA.monthDrawn(cfg.cards.filter((c) => c.active && c.monthCap > 0).map((c) => c.id));
+  const open = cfg.cards.filter((c) => c.active && !(c.monthCap > 0 && (drawn[c.id] || 0) >= c.monthCap));
+  const srcOf = (c) => c.src || LA.SOURCES;
+  // the pools a pack is drawn from: earned always (rewards, grants), shop when it is sold for credits
+  const poolOf = (p) => { const s = shop && p.on !== false ? ['earned', 'shop'] : ['earned']; return { srcs: s, cards: open.filter((c) => srcOf(c).some((x) => s.includes(x))) }; };
+  const seen = new Set();
+  const packs = onSale.map((p) => {
+    const odds = p.odds.map(Number); const pool = poolOf(p); const lo = odds.findIndex((x) => x > 0);
+    const drops = P.RN.map((r, i) => (odds[i] > 0 ? pool.cards.filter((c) => c.r === r) : []).map((c) => { seen.add(c.id);
+      return { id: c.id, name: c.name, only: pool.srcs.length < 2 ? '' : !srcOf(c).includes('shop') ? 'free packs only' : !srcOf(c).includes('earned') ? 'bought packs only' : '' }; }));
+    return { id: p.id, name: p.name, short: p.short, price: p.price, tag: p.tag, sub: p.sub, offerSub: p.offerSub, odds, g: p.g, badge: lo > 0 ? `${P.RN[lo]} or Better` : '', sold: shop && p.on !== false, drops };
+  });
+  const cards = open.filter((c) => seen.has(c.id)).map(({ id, r, kind, big, name, desc, uses, fx }) => Object.assign({ id, r, kind, big, name, desc, uses, t: (fx || {}).t }, (fx || {}).t === 'split' ? { to: fx.to || 0, add: fx.add || 0 } : {}, (fx || {}).t === 'status' ? { slot: fx.slot } : {}, nb.by[id] ? { no: nb.by[id], of: nb.of } : {}));
   packs.forEach((p) => { p.draws = demoDraws(p, cards, P.RN); });
-  return { RN: P.RN, packs: packs.filter((p) => p.draws.length), cards };
+  const names = Object.fromEntries(cfg.packs.map((p) => [p.id, { name: p.name, short: p.short }]));
+  const ladder = lad.map((t) => ({ n: t.n, min: t.min || 0, packs: t.packs.filter((k) => names[k]), credits: t.credits || 0 }));
+  // the plans that don't count toward the reward, when some are switched off
+  const skip = Object.entries(cfg.ladder.plans || {}).filter(([, v]) => v === false).map(([k]) => k);
+  return { RN: P.RN, per: P.PER_PACK, splitMax: P.SPLIT_MAX, tradeUp: cfg.tradeUp, kinds: cfg.kinds, shop, ladder, skip, names, packs: packs.filter((p) => p.drops.some((d) => d.length)), cards };
+}
+// The Packs page's search description, from the same data (Back Office › Analytics › SEO still overrides it)
+function packsDesc(pk) {
+  if (!pk || !pk.packs.length) return '';
+  const k = new Set(pk.cards.map((c) => c.kind));
+  const L = [['Checkout', 'checkout discounts'], ['Funded', 'payout perks'], ['Evaluation', 'evaluation perks'], ['Any Account', 'account perks'], ['New Account', 'free accounts'], ['Status', 'collectible status cards']].filter((x) => k.has(x[0])).map((x) => x[1]);
+  const what = L.length > 1 ? L.slice(0, -1).join(', ') + ' and ' + L[L.length - 1] : L[0] || 'collectible cards';
+  return `${pk.ladder.some((t) => t.packs.length) ? 'Free card packs with qualifying orders' : 'Card packs'}: ${what}. The odds for every pack are published.`;
 }
 
 async function affTiers() {
@@ -134,7 +164,7 @@ async function build(publicCatalog) {
   const cat = await core.catalog();
   const pub = await publicCatalog();
   const flags = ((await db.one("SELECT v FROM kv WHERE k='settings.flags'")) || {}).v || {};
-  const pk = await packsData().catch(() => null);
+  const pk = await packsData().catch((e) => { console.error('landing packs', require('./util').errLine(e)); return null; });
   const compsD = flags.competitions === false ? null : await compsAll().catch((e) => { console.error('landing comps', require('./util').errLine(e)); return null; });
   const cstats = await compStats(compsD).catch(() => null);
   const comp0 = compPick(compsD); const comp = comp0 ? Object.assign({}, comp0, { prizes: comp0.prizes.slice(0, 3), lb: comp0.lb.slice(0, 7) }) : null;
@@ -162,7 +192,9 @@ async function build(publicCatalog) {
   // Intercom is on (its Messenger loads only when the visitor clicks Chat With Us), otherwise the Crisp website ID (public)
   const ic = await require('./intercom').messenger().catch(() => null);
   const cr = ic ? null : await require('./integrations').cfg('crisp').catch(() => null); const sp = await require('./support').publicInfo().catch(() => ({}));
-  return { CAT, sample: false, PROMO: livePromo(cat), packs: pk, comp, comps: compsD, cstats, stats, certs, videos, blogHome, community, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, co: await require('./policy').coInfoFresh().catch(() => ({})), crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', intercom: ic && sp.chatCheckout !== false ? { appId: ic.appId, apiBase: ic.apiBase, secure: ic.secure } : null, ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
+  // credits a purchase earns per $1 (Back Office › Packs): paid whether or not the packs pages are on
+  const earn = Math.max(0, Number(((await require('./packs').config()).rules || {}).earnPerDollar) || 1);
+  return { CAT, sample: false, PROMO: livePromo(cat), packs: pk, earn, comp, comps: compsD, cstats, stats, certs, videos, blogHome, community, AFF_TIERS: await affTiers(), AFF_MIN: await require('./affiliates').settings().then((x) => Number(x.minPayout) || 100).catch(() => 100), maint: mt.on ? (String(mt.msg || '').trim() || 'Purchases are paused for maintenance. Please try again soon.') : '', flags: { packs: !!pk, rewards: flags.rewards !== false && !!pk, competitions: flags.competitions !== false, affiliates: flags.affiliates !== false }, co: await require('./policy').coInfoFresh().catch(() => ({})), crisp: cr && cr.websiteId && sp.chatCheckout !== false ? cr.websiteId : '', intercom: ic && sp.chatCheckout !== false ? { appId: ic.appId, apiBase: ic.apiBase, secure: ic.secure } : null, ph: ph && /^phc_/.test(ph.projectKey || '') ? { key: ph.projectKey, host: ph.host || 'https://us.i.posthog.com' } : null, at: Date.now() };
 }
 
 // One rebuild at a time: when the cache runs out, the first request rebuilds it and everyone else gets the previous copy meanwhile
@@ -170,11 +202,11 @@ async function build(publicCatalog) {
 let building = null; let gen = 0;
 async function data(publicCatalog) {
   if (cache && Date.now() - cacheAt < TTL) return cache;
-  if (!building) { const g = gen; building = build(publicCatalog).then((v) => { if (g === gen) { cache = v; cacheAt = Date.now(); } return v; }).finally(() => { building = null; }); }
+  if (!building) { const g = gen; const run = build(publicCatalog).then((v) => { if (g === gen) { cache = v; cacheAt = Date.now(); } return v; }).finally(() => { if (building === run) building = null; }); building = run; }
   if (cache) { building.catch((e) => console.error('landing rebuild', e.message)); return cache; }
   return building;
 }
-function clear() { gen++; cache = null; certCache = null; statsCache = null; }
+function clear() { gen++; building = null; cache = null; certCache = null; statsCache = null; }
 
 // JSON that is safe inside a <script> element
 const inScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -197,11 +229,13 @@ async function page(req, res, publicCatalog, user, file, extra, noscript) {
   const preview = !!(user && user.role && user.role !== 'trader');
   // Intercom: the page only says whether to ask for a Messenger Security token (GET /api/support/intercom-jwt) when the chat opens
   const intercom = d.intercom ? { appId: d.intercom.appId, apiBase: d.intercom.apiBase, signedIn: !!(user && d.intercom.secure) } : null;
-  let out = html.replace('/*__LP_DATA__*/null', inScript(Object.assign({}, d, extra || {}, { me, theme, chatMe, preview, intercom })));
+  // a replacer function: text typed in the back office may hold $', $& or $$, which a replacement string would expand
+  const lp = inScript(Object.assign({}, d, extra || {}, { me, theme, chatMe, preview, intercom }));
+  let out = html.replace('/*__LP_DATA__*/null', () => lp);
   if (noscript) out = out.replace('<div id="dc-root"></div>', () => '<div id="dc-root"></div><noscript>' + noscript + '</noscript>');
   if (theme) out = out.replace('<html lang="en"', `<html lang="en" data-theme="${theme}"`);
   res.setHeader('Vary', 'Cookie'); res.setHeader('Cache-Control', res.locals && res.locals.noStore ? 'private, no-store' : 'private, max-age=0');
   res.type('html').send(out);
 }
 
-module.exports = { data, clear, page, livePromo, demoDraws };
+module.exports = { data, clear, page, livePromo, demoDraws, packsData, packsDesc };

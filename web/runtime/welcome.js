@@ -64,7 +64,7 @@
   }
   // The offer drawn as two things you get: a sky-blue coupon for the discount and the pack itself, over a night sky with a glowing horizon
   function art(cfg) {
-    var PC = cfg.pack && window.DCR && window.DCR.COMP && window.DCR.COMP.PackCover; var pk = PC ? '<div class="pk">' + PC({ pack: cfg.pack.id, size: 'md' }) + '</div>' : '';
+    var PC = cfg.pack && window.DCR && window.DCR.COMP && window.DCR.COMP.PackCover; var pk = PC ? '<div class="pk">' + PC({ pack: cfg.pack.id, label: cfg.pack.short, badge: cfg.pack.badge, size: 'md' }) + '</div>' : '';
     var plane = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/></svg>';
     var tk = cfg.pct ? '<div class="fsw-tk"><div class="m"><b>' + esc(cfg.pct) + '<i>%</i></b><span>off your first<br>evaluation</span></div><div class="st">' + plane + '</div></div>' : '';
     var both = tk && pk;

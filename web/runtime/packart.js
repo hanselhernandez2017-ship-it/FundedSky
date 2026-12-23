@@ -87,13 +87,15 @@
       orbit: { name: 'Mastermind', bg: 'linear-gradient(165deg,#FFFFFF 0%,#DCE3EC 22%,#9AA7B8 46%,#56606F 70%,#1B2029 100%)', vignette: 'radial-gradient(90% 60% at 50% 30%, transparent 45%, rgba(12,15,20,.45))', ink: '#FFFFFF', ink2: 'rgba(255,255,255,.85)', glow: 'rgba(220,227,236,.45)', badge: 'Rare or Better', badgeBg: 'rgba(10,12,16,.55)', badgeInk: '#FFFFFF', holo: true }
     };
     const p = Object.assign({}, P[id] || P.orbit, props.label ? { name: props.label } : {});
+    // a badge sent by the page (from the pack's live odds) replaces the built-in one; '' is no badge
+    if (props.badge !== undefined) Object.assign(p, { badge: props.badge, badgeBg: p.badgeBg || 'rgba(10,12,16,.55)', badgeInk: p.badgeInk || '#FFFFFF' });
     const long = p.name.length > 9;
     return {
       brandDisp: size === 'xs' ? 'none' : 'flex', subDisp: size === 'xs' ? 'none' : 'inline', artX: size === 'xs' ? '2%' : '9%', artTop: size === 'xs' ? '12%' : '17%', artH: size === 'xs' ? '60%' : long && size !== 'lg' ? '41%' : '48%', nmBottom: size === 'xs' ? '2.2em' : '2.7em',
       label: `${p.name} Pack cover, 3 cards${p.badge ? ', ' + p.badge.toLowerCase() : ''}`,
       fs: { xs: '6px', sm: '9px', md: '12px', lg: '15px' }[size] || '15px',
       shadow: `drop-shadow(0 .8em 1.1em ${p.glow.replace(/[\d.]+\)$/, '.3)')}) drop-shadow(0 .2em .3em rgba(0,0,0,.5))`,
-      p: Object.assign({}, p, { takeoff: id === 'takeoff', climb: id === 'climb', jet: id === 'jet', strato: id === 'strato', orbit: id === 'orbit', isHolo: !!p.holo, hasBadge: !!p.badge && size !== 'xs', nameSize: Math.min(1.9, ({ xs: 6.8, sm: 10.8, md: 10.5, lg: 14 }[size] || 14) / (Math.max(...Object.values(P).map((q) => Math.max(...q.name.split(' ').map((w) => w.length)))) * 0.78)).toFixed(2) + 'em' })
+      p: Object.assign({}, p, { takeoff: id === 'takeoff', climb: id === 'climb', jet: id === 'jet', strato: id === 'strato', orbit: id === 'orbit', isHolo: !!p.holo, hasBadge: !!p.badge && size !== 'xs', nameSize: Math.min(1.9, ({ xs: 6.8, sm: 10.8, md: 10.5, lg: 14 }[size] || 14) / (Math.max(...Object.values(P).concat(p).map((q) => Math.max(...q.name.split(' ').map((w) => w.length)))) * 0.78)).toFixed(2) + 'em' })
     };
   }
   function cardVals(props) {

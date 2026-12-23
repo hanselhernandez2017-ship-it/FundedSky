@@ -84,6 +84,8 @@ function apply(req, res, html) {
   const status = res.statusCode || 200;
   let m = status !== 200 ? { title: null, desc: '', index: false } : L ? { title: L.title, desc: L.desc || '', index: L.index !== false } : meta(p);
   if (!m) return html;
+  // a description the page worked out from live data (the Packs page), unless staff wrote their own
+  if (!L && status === 200 && res.locals && res.locals.seoDesc && !((over[p] || {}).desc || '').trim()) m = Object.assign({}, m, { desc: res.locals.seoDesc });
   let out = html;
   if (m.title) out = out.replace(/<title>[\s\S]*?<\/title>/i, '');
   // A certificate page stays out of search results but keeps the preview tags it wrote (its own title, text and picture), so a

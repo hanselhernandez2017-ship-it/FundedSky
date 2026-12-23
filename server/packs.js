@@ -23,11 +23,11 @@ const DEF = {
   // Launch odds (owner, Dec 23 2026, from the finance model of that day). Packs already owned keep the odds they were
   // given with (user_packs.odds); packs_launch.migrate moves a saved config still on the earlier built-in odds to these.
   packs: [
-    { id: 'takeoff', name: 'Scalper Pack', short: 'Scalper', price: 2500, tag: 'The everyday pack. Checkout discounts and collectibles, with a shot at something rarer.', odds: [62, 30, 6.5, 1.2, 0.28, 0.02], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'climb', name: 'Day Trader Pack', short: 'Day Trader', price: 5000, tag: 'One card in eight is Rare or better. Bigger discounts start to show up.', odds: [52, 35, 10.5, 2, 0.45, 0.05], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'jet', name: 'Swing Pack', short: 'Swing', price: 9000, tag: 'Better odds of Rare and Epic cards.', odds: [43, 37, 15, 4, 0.9, 0.1], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, tag: 'No Common cards. The 90% Split card shows up.', odds: [0, 63, 30, 5.5, 1.3, 0.2], g: 'Uncommon or better on all three', on: true, limit: 0 },
-    { id: 'orbit', name: 'Mastermind Pack', short: 'Mastermind', price: 15000, tag: 'Rare or better on every card, and the best Mythic odds.', odds: [0, 0, 87, 10, 2.6, 0.4], g: 'Rare or better on all three', on: true, limit: 0 }
+    { id: 'takeoff', name: 'Scalper Pack', short: 'Scalper', price: 2500, sub: 'Checkout discounts and collectibles', offerSub: 'Three cards, checkout discounts', tag: 'The everyday pack. Checkout discounts and collectibles, with a shot at something rarer.', odds: [62, 30, 6.5, 1.2, 0.28, 0.02], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'climb', name: 'Day Trader Pack', short: 'Day Trader', price: 5000, sub: 'Bigger discounts show up', offerSub: 'Three cards, ready to open', tag: 'One card in eight is Rare or better. Bigger discounts start to show up.', odds: [52, 35, 10.5, 2, 0.45, 0.05], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'jet', name: 'Swing Pack', short: 'Swing', price: 9000, sub: 'Better Rare and Epic odds', offerSub: 'Three cards, better Rare and Epic odds', tag: 'Better odds of Rare and Epic cards.', odds: [43, 37, 15, 4, 0.9, 0.1], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, sub: 'No Common cards', offerSub: 'Three cards, no Commons', tag: 'No Common cards. The 90% Split card shows up.', odds: [0, 63, 30, 5.5, 1.3, 0.2], g: 'Uncommon or better on all three', on: true, limit: 0 },
+    { id: 'orbit', name: 'Mastermind Pack', short: 'Mastermind', price: 15000, sub: 'Rare or better only', offerSub: 'Three cards, Rare or better', tag: 'Rare or better on every card, and the best Mythic odds.', odds: [0, 0, 87, 10, 2.6, 0.4], g: 'Rare or better on all three', on: true, limit: 0 }
   ],
   // fx: what the card does. on: which accounts it can go on. Retired cards (active: false) stay listed so cards already drawn
   // keep their name and art; the free-account cards named retired futures plans (Essential, Prime) are retired too.
@@ -100,8 +100,22 @@ const DEF = {
   tradeUp: { on: true, n: 5, top: 'Epic' },
   // Collection sets: collecting every active card of the set shows its badge (no bonus pack). Launch Season is the 21 launch cards
   // below Mythic (owner, Dec 23 2026): the Founding Trader card is a trophy of its own, outside every set.
-  sets: [{ id: 'launch', name: 'Launch Season', badge: 'Launch Season Collector', on: true }]
+  sets: [{ id: 'launch', name: 'Launch Season', badge: 'Launch Season Collector', on: true }],
+  // The card types on the public Packs page (Back Office › Packs › Cards). {items} is written from the cards of that type that can
+  // be drawn now, so the text never names a card that is switched off.
+  kinds: {
+    Checkout: { title: 'Money Off', text: 'Discounts and free add-ons that come off your next order, on top of any live offer. Each card says the plan or add-on it covers and the most it takes off.' },
+    Funded: { title: 'Funded Perks', text: '{items} for a funded account from a paid evaluation, each with the limits written on it.' },
+    'Any Account': { title: 'Any Account', text: 'Works on any account you hold.' },
+    Status: { title: 'Status Items', text: '{items}. Cosmetic only: you equip them, and they have no cash value.' },
+    Evaluation: { title: 'Evaluation Perks', text: 'Perks for an evaluation you are trading.' },
+    'New Account': { title: 'Free Accounts', text: 'A new account, opened at no cost.' }
+  }
 };
+// Cards in every pack
+const PER_PACK = 3;
+// The longest a pack's two short lines and a card type's title and text can be (the public Packs page)
+const SUB_MAX = 60; const KIND_TITLE_MAX = 40; const KIND_TEXT_MAX = 300;
 
 // Card effects that only made sense on futures accounts (resets, minimum days, consistency, news): never drawn, granted or switched on
 const RETIRED_FX = ['reset', 'resetCoupon', 'minDays', 'evalCons', 'payCons', 'news', 'idle'];
@@ -156,7 +170,7 @@ function normalize(v) {
   c.packs = (Array.isArray(c.packs) ? c.packs : DEF.packs).filter((p) => p && p.id && !ids.has(p.id) && ids.add(p.id)).map((p) => {
     const d = DEF.packs.find((x) => x.id === p.id) || {};
     const odds = (Array.isArray(p.odds) && p.odds.length === 6 ? p.odds : d.odds || [100, 0, 0, 0, 0, 0]).map((x) => Math.max(0, num(x)));
-    return { id: clean(p.id, 30), name: clean(p.name || d.name || p.id, 60), short: clean(p.short || d.short || p.name || p.id, 30), price: Math.max(1, Math.round(num(p.price, d.price || 1000))), tag: clean(p.tag || d.tag || '', 200), odds, g: gText(lowest(odds)), gmin: Number.isInteger(p.gmin) && p.gmin >= 0 && p.gmin <= 5 ? Math.min(p.gmin, lowest(odds)) : lowest(odds), on: p.on !== false, limit: Math.max(0, Math.round(num(p.limit))), ver: Math.max(1, Math.round(num(p.ver, 1))) };
+    return { id: clean(p.id, 30), name: clean(p.name || d.name || p.id, 60), short: clean(p.short || d.short || p.name || p.id, 30), price: Math.max(1, Math.round(num(p.price, d.price || 1000))), tag: clean(p.tag || d.tag || '', 200), sub: clean(p.sub || d.sub || '', SUB_MAX), offerSub: clean(p.offerSub || d.offerSub || '', SUB_MAX), odds, g: gText(lowest(odds)), gmin: Number.isInteger(p.gmin) && p.gmin >= 0 && p.gmin <= 5 ? Math.min(p.gmin, lowest(odds)) : lowest(odds), on: p.on !== false, limit: Math.max(0, Math.round(num(p.limit))), ver: Math.max(1, Math.round(num(p.ver, 1))) };
   });
   const cids = new Set();
   c.cards = (Array.isArray(c.cards) ? c.cards : DEF.cards).filter((x) => x && x.id && !cids.has(x.id) && cids.add(x.id)).map((x) => {
@@ -179,6 +193,7 @@ function normalize(v) {
   c.rules = Object.assign({}, DEF.rules, c.rules || {}); c.rules.custom = Object.assign({}, DEF.rules.custom, (c.rules || {}).custom || {});
   c.rules.perDollar = Math.max(1, Math.round(num(c.rules.perDollar, 100))); c.rules.cryptoBonus = Math.max(0, num(c.rules.cryptoBonus)); c.rules.dailyCap = Math.max(0, Math.round(num(c.rules.dailyCap)));
   c.rules.shop = c.rules.shop === true;
+  c.kinds = Object.fromEntries(Object.entries(DEF.kinds).map(([k, d]) => { const x = ((v || {}).kinds || {})[k] || {}; return [k, { title: clean(x.title || d.title, KIND_TITLE_MAX), text: clean(x.text || d.text, KIND_TEXT_MAX) }]; }));
   LA().normalizeLaunch(c, v || {});
   return c;
 }
@@ -195,9 +210,17 @@ const numOf = (id) => (NUMS.by[id] ? { no: NUMS.by[id], of: NUMS.of } : {});
 function checkInput(v, before) {
   const N = strictNum; const whole = (x) => Number.isInteger(N(x));
   if (!v || typeof v !== 'object' || Array.isArray(v)) bad('Send the pack settings.');
+  if (v.kinds !== undefined && v.kinds !== null) {
+    if (typeof v.kinds !== 'object' || Array.isArray(v.kinds)) bad('Card types are not valid.');
+    Object.entries(v.kinds).forEach(([k, x]) => { if (!DEF.kinds[k] || !x || typeof x !== 'object') bad('Card types are not valid.');
+      if (x.title !== undefined && !(typeof x.title === 'string' && x.title.trim().length <= KIND_TITLE_MAX)) bad(`${k} cards: the title must be ${KIND_TITLE_MAX} characters or fewer.`);
+      if (x.text !== undefined && !(typeof x.text === 'string' && x.text.trim().length <= KIND_TEXT_MAX)) bad(`${k} cards: the text must be ${KIND_TEXT_MAX} characters or fewer.`); });
+  }
   if (v.packs !== undefined) {
     if (!Array.isArray(v.packs)) bad('Packs must be a list.');
     v.packs.forEach((p) => { const nm = clean((p && (p.name || p.id)) || 'A pack', 60); if (!p || typeof p !== 'object' || !p.id) bad('Every pack needs an id.');
+      if (p.sub !== undefined && !(typeof p.sub === 'string' && p.sub.trim().length <= SUB_MAX)) bad(`${nm}: the line under the cover must be ${SUB_MAX} characters or fewer.`);
+      if (p.offerSub !== undefined && !(typeof p.offerSub === 'string' && p.offerSub.trim().length <= SUB_MAX)) bad(`${nm}: the line in the bundle offer must be ${SUB_MAX} characters or fewer.`);
       if (p.price !== undefined && !(whole(p.price) && N(p.price) >= 1 && N(p.price) <= 10000000)) bad(`${nm}: the price must be a whole number of credits, 1 or more.`);
       if (p.limit !== undefined && !(whole(p.limit) && N(p.limit) >= 0)) bad(`${nm}: the daily limit must be a whole number, 0 for no limit.`);
       if (p.odds !== undefined) { if (!Array.isArray(p.odds) || p.odds.length !== 6) bad(`${nm}: send six odds, one for each rarity from Common to Mythic.`); p.odds.forEach((x, i) => { if (!(N(x) >= 0 && N(x) <= 100)) bad(`${nm}: the ${RN[i]} odds must be a number from 0 to 100.`); }); }
@@ -455,7 +478,7 @@ function drawOne(cfg, odds, ctx) {
 }
 async function openPack(c, userId, packRow, cfg) {
   const cards = []; const src = LA().packSrc(packRow.source); const st = await LA().capState(c, userId, cfg);
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < PER_PACK; i++) {
     const cd = drawOne(cfg, packRow.odds && packRow.odds.length === 6 ? packRow.odds : (cfg.packs.find((p) => p.id === packRow.pack) || {}).odds, { src, blocked: LA().blocked(st) }); LA().took(st, cd.id);
     // drawn now and never again, but not revealed: the card joins the collection when the trader flips it over
     const row = await c.one('INSERT INTO user_cards(user_id,card,rarity,data,pack_id,revealed_at,src) VALUES($1,$2,$3,$4,$5,NULL,$6) RETURNING id', [userId, cd.id, cd.r, JSON.stringify(cd), packRow.id, src]);
@@ -1119,4 +1142,4 @@ async function revokePack(actor, packId, reason) {
 }
 
 module.exports = { RN, DEF, RETIRED_FX, SPLIT_MAX, migrateDollarNames, migratePerps, config, saveConfig, normalize, enabled, setEnabled, credit, buy, openOwned, useCard, ladderFor, ladderLine, grantForOrder, createCreditsOrder, fulfilCredits, onRefund, traderData, publicLadder, publicCredits, adminData, findTrader, traderAdmin, grant, revokeCard, eligible, drawOne };
-Object.assign(module.exports, { rowId, need, pub, takeable, prizeOrComp, SHOP_OFF, ON_KINDS, numbering, checkInput, paidIds, capOf, FREE_CAP, freeCapOf, fullStack, KEY, ADDON_OF, migrateAplus, APLUS_MIGR, PRE_APLUS, APLUS_IDS, reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText, withCatalog, PACKS_MIGR, migrateOdds, halveMythic, OLD_ODDS, ODDS_MIGR });
+Object.assign(module.exports, { PER_PACK, rowId, need, pub, takeable, prizeOrComp, SHOP_OFF, ON_KINDS, numbering, checkInput, paidIds, capOf, FREE_CAP, freeCapOf, fullStack, KEY, ADDON_OF, migrateAplus, APLUS_MIGR, PRE_APLUS, APLUS_IDS, reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText, withCatalog, PACKS_MIGR, migrateOdds, halveMythic, OLD_ODDS, ODDS_MIGR });

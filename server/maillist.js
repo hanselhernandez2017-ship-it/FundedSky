@@ -34,8 +34,8 @@ async function publicCfg(req) {
   const s = await settings(); if (!s.on || req.user) return { on: false };
   const p = s.pack ? await packOf(s.pack) : null;
   // {pct} and {pack} in the headline and text are the offer itself, so changing the offer never leaves old numbers in the copy
-  const fill = (t) => String(t || '').replace(/\{pct\}/g, String(s.pct)).replace(/\{pack\}/g, p ? p.name : 'pack');
-  return { on: true, pct: s.pct, days: s.days, delay: s.delay, title: fill(s.title), text: fill(s.text), button: s.button, pack: p ? { id: p.id, name: p.name } : null };
+  const fill = (t) => String(t || '').replace(/\{pct\}/g, String(s.pct)).replace(/\{pack\}/g, () => (p ? p.name : 'pack'));
+  return { on: true, pct: s.pct, days: s.days, delay: s.delay, title: fill(s.title), text: fill(s.text), button: s.button, pack: p ? { id: p.id, name: p.name, short: p.short, badge: (p.odds.findIndex((x) => x > 0) > 0 ? `${require('./packs').RN[p.odds.findIndex((x) => x > 0)]} or Better` : '') } : null };
 }
 
 const newCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; const b = crypto.randomBytes(6); for (const x of b) s += A[x % A.length]; return 'WELCOME-' + s; };

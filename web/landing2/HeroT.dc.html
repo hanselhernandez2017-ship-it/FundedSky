@@ -2498,7 +2498,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .px-pill b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){padding:3px 9px;border-radius:999px;background:var(--sky);color:#08080A;font-size:11px}
 .lp .px-pill u:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){text-decoration:none;font-weight:700;color:var(--sky);white-space:nowrap}
 .lp.light .px-pill u:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){color:#1565AD}
-.lp .px-shelf{position:relative;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;max-width:1400px;margin:56px auto 40px;padding:0 68px}
+.lp .px-shelf{position:relative;display:grid;grid-template-columns:repeat(var(--pn,5),minmax(0,1fr));gap:8px;max-width:1400px;margin:56px auto 40px;padding:0 68px}
 .lp .px-shelf button:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}
 .lp .px-shelf button:focus-visible:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){outline:2px solid var(--sky);outline-offset:4px;border-radius:12px}
 .lp .px-shelf .stage{position:relative;display:block;width:100%;height:300px}
@@ -2582,10 +2582,10 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .px-cards .kd{font-size:10.5px;font-weight:700;letter-spacing:.04em;color:var(--mu);text-transform:uppercase}
 .lp .px-cards .cd b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:15px;font-weight:700}
 .lp .px-cards .cd small:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:12.5px;line-height:18px;color:var(--mu)}
-@media (max-width:1100px){.lp .px-shelf{grid-template-columns:repeat(5,190px);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}.lp .px-shelf button:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){scroll-snap-align:center}.lp .px-cards .grid{grid-template-columns:repeat(3,minmax(0,1fr))}.lp .px-fg{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1100px){.lp .px-shelf{grid-template-columns:repeat(var(--pn,5),190px);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}.lp .px-shelf button:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){scroll-snap-align:center}.lp .px-cards .grid{grid-template-columns:repeat(3,minmax(0,1fr))}.lp .px-fg{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:760px){.lp .px-w{padding:0 20px}.lp .px-hero{padding:40px 0 40px}.lp .px-hero h1:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:44px}
 .lp .px-pill{display:flex;flex-wrap:wrap;border-radius:14px;padding:8px 12px;gap:6px 8px}
-.lp .px-shelf{margin:28px 0 24px;padding:0 20px 6px;grid-template-columns:repeat(5,168px);gap:16px;scroll-padding:0 20px}.lp .px-shelf .stage{height:240px;overflow:visible}.lp .px-shelf .art:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transform:scale(.6)}.lp .px-shelf button.on .art:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transform:scale(.66) translateY(-8px)}.lp .px-shelf .beam{width:150px;margin-left:-75px}.lp .px-shelf .floor{width:130px;margin-left:-65px}
+.lp .px-shelf{margin:28px 0 24px;padding:0 20px 6px;grid-template-columns:repeat(var(--pn,5),168px);gap:16px;scroll-padding:0 20px}.lp .px-shelf .stage{height:240px;overflow:visible}.lp .px-shelf .art:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transform:scale(.6)}.lp .px-shelf button.on .art:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transform:scale(.66) translateY(-8px)}.lp .px-shelf .beam{width:150px;margin-left:-75px}.lp .px-shelf .floor{width:130px;margin-left:-65px}
 .lp .px-odds,.lp .px-ob,.lp .px-cards .hd{grid-template-columns:minmax(0,1fr);gap:22px}.lp .px-odds{padding:22px 18px}.lp .px-odds .row{grid-template-columns:92px 1fr 44px;gap:10px}
 .lp .px-ob{padding:28px 20px}.lp .px-ob h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:30px}.lp .px-ob .ctas .btn{width:100%}.lp .px-ob .a{min-height:330px;order:-1}.lp .px-ob .bigpk{transform:rotate(6deg) scale(.8);margin-left:-80px}.lp .px-ob .bigpk.back{transform:translateX(-70px) translateY(10px) rotate(-16deg) scale(.68)}.lp .coins{width:200px}
 .lp .px-fg{grid-template-columns:minmax(0,1fr);gap:18px}.lp .px-cards h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:30px}.lp .px-cards .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.lp .px-cards .art:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transform:scale(.72);margin:-34px 0 -24px}}
@@ -2618,7 +2618,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp [id]{scroll-margin-top:85px}
 @media (max-width:1100px){.lp [id]{scroll-margin-top:85px}.lp .px-ladder .row{grid-template-columns:repeat(2,minmax(0,1fr))}.lp .px-cb{grid-template-columns:minmax(0,1fr)}
 .lp .px-ob{grid-template-columns:minmax(0,1fr)}.lp .px-ob .a{order:-1;min-height:380px}.lp .px-cards .grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}}
-@media (min-width:961px) and (max-width:1100px){.lp .px-shelf{grid-template-columns:repeat(5,minmax(0,1fr))!important;overflow:visible!important;padding:28px 40px 0!important}.lp .px-swipe{display:none!important}}
+@media (min-width:961px) and (max-width:1100px){.lp .px-shelf{grid-template-columns:repeat(var(--pn,5),minmax(0,1fr))!important;overflow:visible!important;padding:28px 40px 0!important}.lp .px-swipe{display:none!important}}
 @media (min-width:761px) and (max-width:960px){.lp .px-shelf{padding:28px 40px 6px!important;scroll-padding:0 40px;margin-top:28px}}
 @media (min-width:761px){.lp .x-hero .pn-a[href="/login"]{display:none}}
 @media (max-width:760px){.lp .px-ladder h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)),.lp .px-cb h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:26px}.lp .px-cb{padding:22px 18px}.lp .px-cb .bundles{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px}.lp .px-cb .ctas .btn{width:100%}.lp .px-faq{padding:0 0 64px}
@@ -3315,10 +3315,18 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .px-offer,.lp .px-ladder,.lp .px-credits,.lp .px-cards,.lp .px-faq{padding-bottom:96px}
 @media (min-width:961px) and (max-width:1100px){.lp .px-shelf .art:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transform:scale(.7)}.lp .px-shelf button.on .art:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){transform:scale(.78) translateY(-12px)}}
 @media (min-width:900px) and (max-width:1100px){.lp .px-ob{grid-template-columns:minmax(0,1fr) minmax(0,.8fr)}.lp .px-ob .a{order:0;min-height:440px}}
-@media (min-width:901px){.lp .px-ladder .row{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (min-width:901px){.lp .px-ladder .row{grid-template-columns:repeat(var(--lc,4),minmax(0,1fr))}}
+.lp .px-ladder .mn{font-size:12px;color:var(--mu)}
+.lp .px-odds .row .dr{grid-column:1 / -1;font-size:11.5px;line-height:17px;color:var(--mu)}
+.lp .px-none{padding-top:140px;min-height:60vh}
+/* text typed in the back office wraps even as one long word; a shelf that fits its width is centred */
+.lp .px-shelf{justify-content:safe center}
+.lp .px-shelf button,.lp .px-ob li span,.lp .px-cards .cd,.lp .px-kc{min-width:0}
+.lp .px-shelf button b,.lp .px-shelf button small{max-width:100%;overflow-wrap:anywhere}
+.lp .px-ob li b,.lp .px-ob li small,.lp .px-odds p,.lp .px-odds .dr,.lp .px-cards .cd b,.lp .px-cards .cd small,.lp .px-kc b,.lp .px-kc small,.lp .px-kc li,.lp .px-ladder .w{max-width:100%;overflow-wrap:anywhere}
 @media (max-width:760px){
  .lp .px-ob h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)),.lp .px-ladder h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)),.lp .px-cb h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)),.lp .px-cards h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)),.lp .px-odds h2:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:28px}
- .lp .px-shelf{grid-template-columns:repeat(5,150px)}
+ .lp .px-shelf{grid-template-columns:repeat(var(--pn,5),150px)}
  .lp .px-odds p.g{align-items:flex-start;min-height:40px}
  .lp .px-cards .tabs button:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){height:44px}
  .lp .px-cards .cd b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){min-height:40px}.lp .px-cards .cd small:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){min-height:54px}
@@ -4406,9 +4414,9 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="sh-cap"><div><b>{{ cur.title }}</b><span>{{ cur.desc }}</span><sc-if value="{{ cur.hasGo }}" hint-placeholder-val="{{ false }}"><a class="sh-go" href="{{ cur.go }}">{{ cur.goL }} <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></sc-if></div><div class="sh-dots"><sc-for list="{{ dots }}" as="d" hint-placeholder-count="6"><button type="button" class="{{ d.cls }}" aria-label="{{ d.label }}" aria-current="{{ d.on }}" onClick="{{ d.pick }}"><i></i></button></sc-for></div></div>
 </div>
 </div>
-<sc-if value="{{ fx.packs }}" hint-placeholder-val="{{ true }}"><div class="ht-wrap"><a class="tf-card" href="{{ u.packs }}">
-<div class="tf-card-t"><span class="tf-tag">New at FundedSky</span><b class="tf-card-h">Free Packs, Real Perks</b><p class="tf-card-p">Orders with two or more accounts come with free packs: checkout discounts, payout perks and collectible status cards inside.</p><span class="tf-go">See the Packs<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
-<div class="tf-card-a" aria-hidden="true"><span class="p1"><dc-import name="PackCover" pack="climb" size="sm" hint-size="140px,196px"></dc-import></span><span class="p2"><dc-import name="PackCover" pack="jet" size="sm" hint-size="140px,196px"></dc-import></span><span class="p3"><dc-import name="PackCover" pack="orbit" size="sm" hint-size="140px,196px"></dc-import></span></div>
+<sc-if value="{{ lv.pkOn }}" hint-placeholder-val="{{ true }}"><div class="ht-wrap"><a class="tf-card" href="{{ u.packs }}">
+<div class="tf-card-t"><span class="tf-tag">New at FundedSky</span><b class="tf-card-h">{{ lv.tfH }}</b><p class="tf-card-p">{{ lv.tfP }}</p><span class="tf-go">See the Packs<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></div>
+<div class="tf-card-a" aria-hidden="true"><span class="p1"><dc-import name="PackCover" pack="{{ lv.a1.id }}" label="{{ lv.a1.label }}" badge="{{ lv.a1.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="p2"><dc-import name="PackCover" pack="{{ lv.a2.id }}" label="{{ lv.a2.label }}" badge="{{ lv.a2.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="p3"><dc-import name="PackCover" pack="{{ lv.a4.id }}" label="{{ lv.a4.label }}" badge="{{ lv.a4.badge }}" size="sm" hint-size="140px,196px"></dc-import></span></div>
 </a></div></sc-if>
 </section>
 <div class="ht-plat"><div class="ht-wrap"><span>Trade on FundedSky Trade</span><b>Crypto Perps</b><b>Stocks</b><b>Indices</b><b>Metals &amp; Energy</b></div></div>
@@ -4488,7 +4496,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="pc2-inc"><p class="pc2-inc-h">Every Plan Includes</p><ul><sc-for list="{{ pc.incl }}" as="t" hint-placeholder-count="8"><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span>{{ t.t }}</span></li></sc-for></ul>
 <p class="pc2-inc-p"><b>Funded payouts:</b> {{ pc.payTxt }} <a class="pc2-lnk" href="/rules">See All Rules</a></p></div>
 </div>
-<sc-if value="{{ pc.bunOn }}" hint-placeholder-val="{{ true }}"><div class="pc2-bun"><span class="ln"></span><div><b><span class="nw">{{ lv.bunA }}</span><span class="pc2-sep"> · </span><span class="nw">{{ lv.bunB }}</span></b><small>{{ lv.bunNote }} <sc-if value="{{ fx.packs }}" hint-placeholder-val="{{ true }}"><a class="pc2-pk" href="{{ u.packs }}">See the Packs</a></sc-if></small></div><span class="ln"></span></div></sc-if>
+<sc-if value="{{ pc.bunOn }}" hint-placeholder-val="{{ true }}"><div class="pc2-bun"><span class="ln"></span><div><b><span class="nw">{{ lv.bunA }}</span><span class="pc2-sep"> · </span><span class="nw">{{ lv.bunB }}</span></b><small>{{ lv.bunNote }} <sc-if value="{{ lv.pkOn }}" hint-placeholder-val="{{ true }}"><a class="pc2-pk" href="{{ u.packs }}">See the Packs</a></sc-if></small></div><span class="ln"></span></div></sc-if>
 <div class="pc2-trust">
 <div class="pc2-tg"><span class="pc2-tl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Secure checkout</span>
 <span class="pc2-cards-pay"><i class="cc visa">VISA</i><i class="cc mc"><b></b><b></b></i><i class="cc amex">AMEX</i><i class="cc ap"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2 1.6-2.9 1.7-3-1-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.3 0-2.6.8-3.3 2-1.4 2.4-.4 6 1 8 .7 1 1.5 2 2.5 2s1.4-.6 2.6-.6 1.5.6 2.6.6 1.7-1 2.4-2c.8-1.1 1.1-2.2 1.1-2.3 0 0-2.1-.8-2.1-3.1zM14.5 6.6c.5-.7.9-1.6.8-2.5-.8 0-1.8.5-2.3 1.2-.5.6-.9 1.5-.8 2.4.9.1 1.8-.4 2.3-1.1z"/></svg>Pay</i><i class="cc gp"><b class="g">G</b>Pay</i></span></div>
@@ -4524,13 +4532,13 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </section>
 <section class="ed2" aria-labelledby="ed2-h">
 <div class="ht-wrap">
-<div class="ed2-head"><span class="ht-pill">Built In</span><h2 id="ed2-h">You Don't Just <em>Get Funded.</em><br>You Get an Edge.</h2><p>Built into your dashboard<sc-if value="{{ fx.packs }}" hint-placeholder-val="{{ true }}">, plus free packs with 2+ accounts</sc-if>.</p></div>
+<div class="ed2-head"><span class="ht-pill">Built In</span><h2 id="ed2-h">You Don't Just <em>Get Funded.</em><br>You Get an Edge.</h2><p>Built into your dashboard<sc-if value="{{ lv.pkOn }}" hint-placeholder-val="{{ true }}">, {{ lv.edHead }}</sc-if>.</p></div>
 <div class="ed2-grid">
-<sc-if value="{{ fx.packs }}" hint-placeholder-val="{{ true }}"><article class="ed2-t wide g-sky">
-<div class="ed2-tx"><h3>Open Packs.<br><em>Change Your Account.</em></h3><p>Buy two or more accounts and open free packs of real perks: checkout discounts, payout perks and collectible status cards.</p><a class="btn pri" href="{{ u.packs }}">See the Packs</a></div>
+<sc-if value="{{ lv.pkOn }}" hint-placeholder-val="{{ true }}"><article class="ed2-t wide g-sky">
+<div class="ed2-tx"><h3>Open Packs.<br><em>Change Your Account.</em></h3><p>{{ lv.edP }}</p><a class="btn pri" href="{{ u.packs }}">See the Packs</a></div>
 <div class="ed2-art packs" aria-hidden="true"><span class="rays"></span><span class="sp s1"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.4-2.6z"/></svg></span><span class="sp s2"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.4-2.6z"/></svg></span><span class="sp s3"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1l2.6 8.4L23 12l-8.4 2.6L12 23l-2.6-8.4L1 12l8.4-2.6z"/></svg></span>
-<span class="pk a"><dc-import name="PackCover" pack="takeoff" size="md" hint-size="230px,322px"></dc-import></span><span class="pk c"><dc-import name="PackCover" pack="strato" size="md" hint-size="230px,322px"></dc-import></span><span class="pk b"><dc-import name="PackCover" pack="jet" size="md" hint-size="230px,322px"></dc-import></span>
-<span class="chip"><b>3</b> cards in every pack</span></div>
+<span class="pk a"><dc-import name="PackCover" pack="{{ lv.a0.id }}" label="{{ lv.a0.label }}" badge="{{ lv.a0.badge }}" size="md" hint-size="230px,322px"></dc-import></span><span class="pk c"><dc-import name="PackCover" pack="{{ lv.a3.id }}" label="{{ lv.a3.label }}" badge="{{ lv.a3.badge }}" size="md" hint-size="230px,322px"></dc-import></span><span class="pk b"><dc-import name="PackCover" pack="{{ lv.a2.id }}" label="{{ lv.a2.label }}" badge="{{ lv.a2.badge }}" size="md" hint-size="230px,322px"></dc-import></span>
+<span class="chip"><b>{{ lv.per }}</b> cards in every pack</span></div>
 </article></sc-if>
 <sc-if value="{{ fx.comps }}" hint-placeholder-val="{{ true }}"><article class="ed2-t g-gold">
 <div class="ed2-tx"><h3>Free Competitions, <em>Real Prizes</em></h3><p>Trade a free practice account and win funded accounts.</p><a class="btn pri" href="{{ u.competitions }}">See Competitions</a></div>
@@ -4669,19 +4677,22 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </sc-if>
 <sc-if value="{{ isPacks }}" hint-placeholder-val="{{ false }}">
 <div class="px cx" style="{{ pk.tintVar }}">
+<sc-if value="{{ pk.failed }}" hint-placeholder-val="{{ false }}"><section class="px-pick px-none" id="top" aria-labelledby="px-nh"><div class="ht-wrap"><div class="cx-head" role="status"><span class="ht-pill">The Packs</span><h2 id="px-nh">Packs Are <em>Loading</em></h2><p>The packs and their odds couldn't be loaded just now. Refresh the page in a moment.</p></div></div></section></sc-if>
+<sc-if value="{{ pk.empty }}" hint-placeholder-val="{{ false }}"><section class="px-pick px-none" id="top" aria-labelledby="px-eh"><div class="ht-wrap"><div class="cx-head" role="status"><span class="ht-pill">The Packs</span><h2 id="px-eh">No Packs <em>Right Now</em></h2><p>There are no packs on offer at the moment. Check back soon.</p></div></div></section></sc-if>
+<sc-if value="{{ pk.has }}" hint-placeholder-val="{{ true }}">
 <section class="ht cx-ht pk-ht" id="top" aria-labelledby="px-h">
 <div class="ht-bg" aria-hidden="true"></div>
 <div class="ht-wrap ht-grid">
 <div class="ht-copy">
-<p class="ht-eye">FundedSky Packs · <b>Three cards in every pack</b></p>
+<p class="ht-eye">FundedSky Packs · <b>{{ lv.perW }} cards in every pack</b></p>
 <h1 class="ht-h" id="px-h">Open a Pack.<br>Change Your <em>Account.</em></h1>
 <ul class="ht-list">
-<li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span><b>Discounts, payout perks and status cards</b> – most cards work from day one</span></li>
-<li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span><b>Free packs</b> – with every multi-account order</span></li>
+<li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span><b>{{ lv.perksS }}</b> – most cards work from day one</span></li>
+<sc-if value="{{ lv.freeOn }}" hint-placeholder-val="{{ true }}"><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span><b>Free packs</b> – with {{ lv.freeWith }}</span></li></sc-if>
 <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span><b>Odds up front</b> – the chance of every rarity, before you open</span></li>
 </ul>
 <div class="ht-ctas"><a class="btn pri glow" href="/app/packs">Open a Pack <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></a><a class="btn" href="#px-pick">See the Packs</a></div>
-<dl class="ht-stats"><div><dt>3 Cards</dt><dd>In every pack</dd></div><div><dt>{{ pk.mk.nPacks }} Packs</dt><dd>To choose from</dd></div><div><dt>{{ pk.count }} Cards</dt><dd>To collect</dd></div></dl>
+<dl class="ht-stats"><div><dt>{{ lv.per }} Cards</dt><dd>In every pack</dd></div><div><dt>{{ pk.mk.nPacks }} {{ pk.mk.packW }}</dt><dd>To choose from</dd></div><div><dt>{{ pk.count }} Cards</dt><dd>To collect</dd></div></dl>
 </div>
 <div class="cx-art2 cx-art3" aria-hidden="true">
 <span class="glow"></span>
@@ -4710,10 +4721,10 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="dd-main">
 <header class="dd-top"><b class="dd-title">Packs</b><span class="dd-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>Search<kbd>⌘K</kbd></span><span class="dd-mkt"><i></i><b>Markets Open</b>24/7<span class="sl"><span></span></span></span><span class="dd-time"><b>1:46 PM</b> UTC</span><span class="dd-cr"><i>C</i><b class="mono">—</b>Credits<u>+</u></span><span class="dd-ic"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg></span><span class="dd-av">FS</span></header>
 <div class="dc-body">
-<section class="dc-hero pk-hero"><div class="pk-fan"><span class="b1"><dc-import name="PackCover" pack="{{ pk.mk.back1 }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="b2"><dc-import name="PackCover" pack="{{ pk.mk.back2 }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="f"><dc-import name="PackCover" pack="{{ pk.mk.front }}" size="sm" hint-size="140px,196px"></dc-import></span></div><div class="dc-hl"><span class="dc-eye"><b>Packs</b> · Three Cards Each</span><h3>Open a <em>{{ pk.mk.selName }}</em>.</h3><p>{{ pk.mk.selTag }}</p><span class="dc-btn"><span>{{ pk.mk.btn }}</span></span></div><div class="dc-rg pk-od"><div class="dc-lh"><b>Odds</b><small>Per card</small></div><sc-for list="{{ pk.mk.odds }}" as="o" hint-placeholder-count="5"><div class="pk-or"><span>{{ o.r }}</span><span class="bar"><i style="{{ o.bar }}"></i></span><b class="mono">{{ o.v }}</b></div></sc-for></div></section>
+<section class="dc-hero pk-hero"><div class="pk-fan"><span class="b1"><dc-import name="PackCover" pack="{{ pk.mk.back1.id }}" label="{{ pk.mk.back1.label }}" badge="{{ pk.mk.back1.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="b2"><dc-import name="PackCover" pack="{{ pk.mk.back2.id }}" label="{{ pk.mk.back2.label }}" badge="{{ pk.mk.back2.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="f"><dc-import name="PackCover" pack="{{ pk.mk.front.id }}" label="{{ pk.mk.front.label }}" badge="{{ pk.mk.front.badge }}" size="sm" hint-size="140px,196px"></dc-import></span></div><div class="dc-hl"><span class="dc-eye"><b>Packs</b> · {{ lv.perW }} Cards Each</span><h3>Open a <em>{{ pk.mk.selName }}</em>.</h3><p>{{ pk.mk.selTag }}</p><span class="dc-btn"><span>{{ pk.mk.btn }}</span></span></div><div class="dc-rg pk-od"><div class="dc-lh"><b>Odds</b><small>Per card</small></div><sc-for list="{{ pk.mk.odds }}" as="o" hint-placeholder-count="5"><div class="pk-or"><span>{{ o.r }}</span><span class="bar"><i style="{{ o.bar }}"></i></span><b class="mono">{{ o.v }}</b></div></sc-for></div></section>
 <div class="dc-tabs"><i class="on">Packs <u>{{ pk.mk.nPacks }}</u></i><i>Your Collection</i><i>Opened</i></div>
-<div class="pk-shelf"><sc-for list="{{ pk.mk.packs }}" as="k" hint-placeholder-count="5"><div class="{{ k.cls }}"><span class="a"><dc-import name="PackCover" pack="{{ k.id }}" size="sm" hint-size="140px,196px"></dc-import></span><b>{{ k.name }}</b><small class="mono">{{ k.crTxt }}</small></div></sc-for></div>
-<div class="pk-last"><div class="dc-lh"><b>Cards Inside</b><small>Three in every pack</small><em>See All Cards</em></div><div class="pk-lw"><div class="pk-pulls"><sc-for list="{{ pk.mk.pulls }}" as="c" hint-placeholder-count="3"><span class="c"><dc-import name="PackCard" card="{{ c }}" size="sm" hint-size="180px,252px"></dc-import></span></sc-for></div><div class="pk-hl"><span class="rr">{{ pk.mk.hl.r }} · {{ pk.mk.hl.kind }}</span><b>{{ pk.mk.hl.name }}</b><p>{{ pk.mk.hl.desc }}</p><span class="dc-btn"><span>Use on an Account</span></span><small>{{ pk.mk.hl.uses }} · stays in your collection until you use it</small></div></div></div>
+<div class="pk-shelf"><sc-for list="{{ pk.mk.packs }}" as="k" hint-placeholder-count="5"><div class="{{ k.cls }}"><span class="a"><dc-import name="PackCover" pack="{{ k.id }}" label="{{ k.label }}" badge="{{ k.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><b>{{ k.name }}</b><small class="mono">{{ k.crTxt }}</small></div></sc-for></div>
+<div class="pk-last"><div class="dc-lh"><b>Cards Inside</b><small>{{ lv.perW }} in every pack</small><em>See All Cards</em></div><div class="pk-lw"><div class="pk-pulls"><sc-for list="{{ pk.mk.pulls }}" as="c" hint-placeholder-count="3"><span class="c"><dc-import name="PackCard" card="{{ c }}" size="sm" hint-size="180px,252px"></dc-import></span></sc-for></div><div class="pk-hl"><span class="rr">{{ pk.mk.hl.r }} · {{ pk.mk.hl.kind }}</span><b>{{ pk.mk.hl.name }}</b><p>{{ pk.mk.hl.desc }}</p><span class="dc-btn"><span>Use on an Account</span></span><small>{{ pk.mk.hl.uses }} · stays in your collection until you use it</small></div></div></div>
 </div>
 </div>
 </div></div></div>
@@ -4721,10 +4732,10 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="dm-top"><div class="dd-logo"><b>fundedsky</b><i>perps</i></div><span class="dd-ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg></span><span class="dd-ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></svg></span><span class="dd-ic"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg></span><span class="dd-av">FS</span></div>
 <div class="dm-mkt"><span class="dd-mkt"><i></i><b>Markets Open</b>24/7<span class="sl"><span></span></span></span><span class="dd-time"><b>1:46 PM UTC</b></span></div>
 <div class="dm-h"><b>Packs</b><span class="dd-cr"><i>C</i><b class="mono">—</b><u>+</u></span></div>
-<section class="dm-card dc-mh pk-mh"><div class="pk-fan"><span class="b1"><dc-import name="PackCover" pack="{{ pk.mk.back1 }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="b2"><dc-import name="PackCover" pack="{{ pk.mk.back2 }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="f"><dc-import name="PackCover" pack="{{ pk.mk.front }}" size="sm" hint-size="140px,196px"></dc-import></span></div><span class="dc-eye"><b>Three Cards</b> · Odds shown before you open</span><h3>Open a <em>{{ pk.mk.selName }}</em>.</h3><p>{{ pk.mk.selTag }}</p><span class="dc-btn"><span>{{ pk.mk.btn }}</span></span></section>
+<section class="dm-card dc-mh pk-mh"><div class="pk-fan"><span class="b1"><dc-import name="PackCover" pack="{{ pk.mk.back1.id }}" label="{{ pk.mk.back1.label }}" badge="{{ pk.mk.back1.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="b2"><dc-import name="PackCover" pack="{{ pk.mk.back2.id }}" label="{{ pk.mk.back2.label }}" badge="{{ pk.mk.back2.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="f"><dc-import name="PackCover" pack="{{ pk.mk.front.id }}" label="{{ pk.mk.front.label }}" badge="{{ pk.mk.front.badge }}" size="sm" hint-size="140px,196px"></dc-import></span></div><span class="dc-eye"><b>{{ lv.perW }} Cards</b> · Odds shown before you open</span><h3>Open a <em>{{ pk.mk.selName }}</em>.</h3><p>{{ pk.mk.selTag }}</p><span class="dc-btn"><span>{{ pk.mk.btn }}</span></span></section>
 <div class="dc-mlb pk-ml"><div class="dc-lh"><b>Cards Inside</b><em>Collection</em></div><div class="pk-pulls"><sc-for list="{{ pk.mk.pulls }}" as="c" hint-placeholder-count="3"><span class="c"><dc-import name="PackCard" card="{{ c }}" size="sm" hint-size="180px,252px"></dc-import></span></sc-for></div></div>
 </div></div></div>
-<div class="cx-fl cupc pk-fl"><span class="pkx"><dc-import name="PackCover" pack="climb" size="xs" hint-size="44px,62px"></dc-import></span><div><b>Buy {{ lv.topN }} Accounts</b><small>{{ lv.topPackWordTc }} Free</small></div></div>
+<sc-if value="{{ lv.freeOn }}" hint-placeholder-val="{{ true }}"><div class="cx-fl cupc pk-fl"><span class="pkx"><dc-import name="PackCover" pack="{{ lv.a1.id }}" label="{{ lv.a1.label }}" badge="{{ lv.a1.badge }}" size="xs" hint-size="44px,62px"></dc-import></span><div><b>Buy {{ lv.topN }} Accounts</b><small>{{ lv.topPackWordTc }} Free{{ lv.topMinShort }}</small></div></div></sc-if>
 <div class="cx-fl ends pk-fe"><small>Credits Back</small><b>{{ lv.earn }} per $1</b></div>
 </div>
 </div>
@@ -4741,14 +4752,14 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </div>
 </section>
 <section class="px-pick" id="px-pick" aria-labelledby="px-pkh">
-<div class="ht-wrap"><div class="cx-head"><span class="ht-pill">The Packs</span><h2 id="px-pkh">{{ pk.mk.nPacksWord }} Packs. <em>Odds Up Front.</em></h2><p>Pick a pack to see the chance of each rarity. Every card is drawn on its own.</p></div></div>
-<div class="px-shelf" role="radiogroup" aria-label="Packs"><sc-for list="{{ pk.packs }}" as="k" hint-placeholder-count="5"><button type="button" role="radio" aria-checked="{{ k.on }}" class="{{ k.cls }}" onClick="{{ k.pick }}" style="{{ k.tint }}"><span class="stage"><span class="beam"></span><span class="floor"></span><span class="art"><dc-import name="PackCover" pack="{{ k.id }}" size="md" hint-size="230px,322px"></dc-import></span></span><b>{{ k.name }}</b><small>{{ k.sub }}</small></button></sc-for></div>
-<p class="px-swipe">Swipe to see all 5 packs →</p>
+<div class="ht-wrap"><div class="cx-head"><span class="ht-pill">The Packs</span><h2 id="px-pkh">{{ pk.mk.nPacksWord }} {{ pk.mk.packW }}. <em>Odds Up Front.</em></h2><p>Pick a pack to see the chance of each rarity. Every card is drawn on its own.</p></div></div>
+<div class="px-shelf" role="radiogroup" aria-label="Packs" style="{{ pk.shelfVar }}"><sc-for list="{{ pk.packs }}" as="k" hint-placeholder-count="5"><button type="button" role="radio" aria-checked="{{ k.on }}" class="{{ k.cls }}" onClick="{{ k.pick }}" style="{{ k.tint }}"><span class="stage"><span class="beam"></span><span class="floor"></span><span class="art"><dc-import name="PackCover" pack="{{ k.id }}" label="{{ k.label }}" badge="{{ k.badge }}" size="md" hint-size="230px,322px"></dc-import></span></span><b>{{ k.name }}</b><small>{{ k.sub }}</small></button></sc-for></div>
+<sc-if value="{{ pk.multi }}" hint-placeholder-val="{{ true }}"><p class="px-swipe">Swipe to see all {{ pk.mk.nPacks }} packs →</p></sc-if>
 <div class="px-w">
 <div class="px-odds">
-<div class="l"><span class="k">Every card drawn from the</span><h2>{{ pk.cur.name }}</h2><span class="chip"><i></i>Three Cards Inside</span><p>{{ pk.cur.tag }}</p>
-<p class="g"><i></i><span class="gt">{{ pk.cur.g }}<sc-if value="{{ pk.shop }}" hint-placeholder-val="{{ true }}"> · <b class="num">{{ pk.cur.cr }}</b> credits {{ pk.cur.usd }}</sc-if></span></p></div>
-<div class="r"><sc-for list="{{ pk.cur.odds }}" as="o" hint-placeholder-count="6"><div class="row"><span class="n"><i style="{{ o.dot }}"></i>{{ o.r }}</span><span class="bar"><i style="{{ o.bar }}"></i></span><b class="mono {{ o.cls }}">{{ o.v }}</b></div></sc-for><small>Chance for each card, rarest at the bottom.</small></div>
+<div class="l"><span class="k">Every card drawn from the</span><h2>{{ pk.cur.name }}</h2><span class="chip"><i></i>{{ lv.perW }} Cards Inside</span><p>{{ pk.cur.tag }}</p>
+<p class="g"><i></i><span class="gt">{{ pk.cur.g }}<sc-if value="{{ pk.cur.sold }}" hint-placeholder-val="{{ true }}"> · <b class="num">{{ pk.cur.cr }}</b> credits {{ pk.cur.usd }}</sc-if></span></p></div>
+<div class="r"><sc-for list="{{ pk.cur.odds }}" as="o" hint-placeholder-count="6"><div class="row"><span class="n"><i style="{{ o.dot }}"></i>{{ o.r }}</span><span class="bar"><i style="{{ o.bar }}"></i></span><b class="mono {{ o.cls }}">{{ o.v }}</b><sc-if value="{{ o.has }}" hint-placeholder-val="{{ true }}"><span class="dr">{{ o.drops }}</span></sc-if></div></sc-for><small>Chance for each card, rarest at the bottom, with the cards each rarity can drop.</small></div>
 </div>
 </div>
 </section>
@@ -4756,33 +4767,33 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="ht-wrap">
 <div class="cx-head"><span class="ht-pill">Why Open Packs</span><h2 id="px-wh">Every Pack Is a <em>Shot at Something Big</em></h2></div>
 <p class="cx-swipe">Swipe for more <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p><div class="cx-wg">
-<div class="wc"><img src="/_blob/8876cba275bb76aafdce88c03f4bdfbd" alt="A man in glasses smiling at his phone" loading="lazy"><div class="tx"><b>Something Good Every Time</b><small>Three cards in every pack, and most of them work from day one.</small></div></div>
-<div class="wc"><img src="/_blob/84cb447a88106f76b523c66ed9aa9a42" alt="A woman celebrating at her desk with her arms up" loading="lazy"><div class="tx"><b>Pull a Split Boost</b><small>Epic and Legendary cards raise your profit split on a funded account, up to 90%.</small></div></div>
+<div class="wc"><img src="/_blob/8876cba275bb76aafdce88c03f4bdfbd" alt="A man in glasses smiling at his phone" loading="lazy"><div class="tx"><b>Something Good Every Time</b><small>{{ lv.perW }} cards in every pack, and most of them work from day one.</small></div></div>
+<sc-if value="{{ pk.split }}" hint-placeholder-val="{{ true }}"><div class="wc"><img src="/_blob/84cb447a88106f76b523c66ed9aa9a42" alt="A woman celebrating at her desk with her arms up" loading="lazy"><div class="tx"><b>{{ pk.splitT }}</b><small>{{ pk.splitD }}</small></div></div></sc-if>
 <div class="wc"><img src="/_blob/064949716b8541af9fba3606b3dfb134" alt="A man on a couch reacting to his phone in surprise" loading="lazy"><div class="tx"><b>Chase the Rare Ones</b><small>{{ pk.topLine }}</small></div></div>
 </div>
 </div>
 </section>
-<section class="px-offer" id="px-offer" aria-labelledby="px-oh"><div class="px-w"><div class="px-ob">
+<sc-if value="{{ lv.freeOn }}" hint-placeholder-val="{{ true }}"><section class="px-offer" id="px-offer" aria-labelledby="px-oh"><div class="px-w"><div class="px-ob">
 <div class="t"><span class="tag"><i></i>Exclusive Offer</span><h2 id="px-oh">{{ lv.topWord }} Accounts, {{ lv.topHead }}.<br>And {{ lv.topPackWordTc }} on&nbsp;Us.</h2><p>{{ lv.topP }}</p>
 <ol class="stack">
 <li class="it gold"><span class="ic num">{{ lv.topN }}</span><span><b>{{ lv.topWord }}-Account Bundle</b><small>{{ lv.topSmall }}</small></span></li>
 <sc-for list="{{ lv.topPacks }}" as="tp" hint-placeholder-count="2"><li class="plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg></li>
-<li class="it"><span class="ic pkc"><span class="xs"><dc-import name="PackCover" pack="{{ tp.id }}" size="xs" hint-size="44px,62px"></dc-import></span></span><span><b>{{ tp.name }}</b><small>{{ tp.sub }}</small></span></li></sc-for>
+<li class="it"><span class="ic pkc"><span class="xs"><dc-import name="PackCover" pack="{{ tp.id }}" label="{{ tp.label }}" badge="{{ tp.badge }}" size="xs" hint-size="44px,62px"></dc-import></span></span><span><b>{{ tp.name }}</b><small>{{ tp.sub }}</small></span></li></sc-for>
 </ol>
 <div class="ctas"><a class="btn pri glow" href="{{ u.plans }}">Get the Bundle</a><a class="btn" href="{{ regHref }}">{{ regLabel }}</a></div></div>
-<div class="a" aria-hidden="true"><span class="spot"></span><span class="bigpk back"><dc-import name="PackCover" pack="{{ lv.topB }}" size="md" hint-size="230px,322px"></dc-import></span><span class="bigpk"><dc-import name="PackCover" pack="{{ lv.topA }}" size="md" hint-size="230px,322px"></dc-import></span>
+<div class="a" aria-hidden="true"><span class="spot"></span><span class="bigpk back"><dc-import name="PackCover" pack="{{ lv.topB.id }}" label="{{ lv.topB.label }}" badge="{{ lv.topB.badge }}" size="md" hint-size="230px,322px"></dc-import></span><span class="bigpk"><dc-import name="PackCover" pack="{{ lv.topA.id }}" label="{{ lv.topA.label }}" badge="{{ lv.topA.badge }}" size="md" hint-size="230px,322px"></dc-import></span>
 <svg class="coins" viewBox="0 0 260 150" aria-hidden="true"><defs><linearGradient id="cgv" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E9E1FF"/><stop offset=".5" stop-color="#A98BFF"/><stop offset="1" stop-color="#6C4FD6"/></linearGradient><linearGradient id="cgs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E3F3FF"/><stop offset=".5" stop-color="#7CC4FF"/><stop offset="1" stop-color="#2F7FD0"/></linearGradient><radialGradient id="cgl" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#A98BFF" stop-opacity=".45"/><stop offset="1" stop-color="#A98BFF" stop-opacity="0"/></radialGradient></defs><ellipse cx="130" cy="132" rx="125" ry="16" fill="url(#cgl)"/><g transform="translate(70 118)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(70 107)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(70 96)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(70 85)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(70 74)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(70 63)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(150 118)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#1E5A99"/><rect x="-34" y="0" width="68" height="6" fill="#1E5A99"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgs)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(150 107)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#1E5A99"/><rect x="-34" y="0" width="68" height="6" fill="#1E5A99"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgs)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(150 96)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#1E5A99"/><rect x="-34" y="0" width="68" height="6" fill="#1E5A99"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgs)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(150 85)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#1E5A99"/><rect x="-34" y="0" width="68" height="6" fill="#1E5A99"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgs)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(214 118)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g><g transform="translate(214 107)"><ellipse cx="0" cy="6" rx="34" ry="11" fill="#4A33A8"/><rect x="-34" y="0" width="68" height="6" fill="#4A33A8"/><ellipse cx="0" cy="0" rx="34" ry="11" fill="url(#cgv)"/><ellipse cx="0" cy="0" rx="24" ry="7" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.4"/></g></svg><span class="badge"><b>+{{ lv.earn }}</b>credits back<br>for every $1</span></div>
-</div></div></section>
-<section class="px-ladder" aria-labelledby="px-lh"><div class="px-w">
-<div class="cx-head"><span class="ht-pill">Bundles</span><h2 id="px-lh">Free Packs with <em>Every Multi-Account Order</em></h2><p>The more accounts in one order, the better the packs. They land in your collection right after checkout.</p></div>
-<div class="row"><sc-for list="{{ pk.ladder }}" as="l" hint-placeholder-count="4"><div class="{{ l.cls }}"><span class="n"><b>{{ l.n }}</b> accounts</span><span class="cv"><sc-for list="{{ l.packs }}" as="c" hint-placeholder-count="2"><span class="xs"><dc-import name="PackCover" pack="{{ c }}" size="xs" hint-size="44px,62px"></dc-import></span></sc-for></span><b class="w">{{ l.what }}</b><small>{{ l.save }}</small></div></sc-for></div>
-</div></section>
+</div></div></section></sc-if>
+<sc-if value="{{ lv.freeOn }}" hint-placeholder-val="{{ true }}"><section class="px-ladder" aria-labelledby="px-lh"><div class="px-w">
+<div class="cx-head"><span class="ht-pill">Bundles</span><h2 id="px-lh">Free Packs with <em>{{ lv.ladHead }}</em></h2><p>The more accounts in one order, the better the packs. They land in your collection right after checkout.{{ lv.ladNote }}</p></div>
+<div class="row" style="{{ pk.ladVar }}"><sc-for list="{{ pk.ladder }}" as="l" hint-placeholder-count="4"><div class="{{ l.cls }}"><span class="n"><b>{{ l.n }}</b> accounts</span><span class="cv"><sc-for list="{{ l.packs }}" as="c" hint-placeholder-count="2"><span class="xs"><dc-import name="PackCover" pack="{{ c.id }}" label="{{ c.label }}" badge="{{ c.badge }}" size="xs" hint-size="44px,62px"></dc-import></span></sc-for></span><b class="w">{{ l.what }}</b><sc-if value="{{ l.hasMin }}" hint-placeholder-val="{{ true }}"><span class="mn">{{ l.min }}</span></sc-if><small>{{ l.save }}</small></div></sc-for></div>
+</div></section></sc-if>
 <section class="cx-how" aria-labelledby="px-hh">
 <div class="ht-wrap">
 <div class="cx-head"><span class="ht-pill">How It Works</span><h2 id="px-hh">From Pack to <em>Perk in Three Steps</em></h2></div>
 <ol class="cx-strip">
-<li><b class="n">1</b><div><b class="t">Get a Pack</b><small>Free with qualifying multi-account orders.</small></div></li>
-<li><b class="n">2</b><div><b class="t">Open It</b><small>Three cards land in your collection, with the odds shown first.</small></div></li>
+<li><b class="n">1</b><div><b class="t">Get a Pack</b><small>{{ lv.how1 }}</small></div></li>
+<li><b class="n">2</b><div><b class="t">Open It</b><small>{{ lv.perW }} cards land in your collection, with the odds shown first.</small></div></li>
 <li><b class="n">3</b><div><b class="t">Use a Card</b><small>Pick the account or purchase it goes on, whenever you want.</small></div></li>
 </ol>
 </div>
@@ -4791,7 +4802,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="ht-wrap">
 <div class="cx-head"><span class="ht-pill">Compare</span><h2 id="px-cmh">Every Pack, <em>Side by Side</em></h2><p>The chance of each rarity for every card in the pack. Pick a pack to open its full odds above.</p></div>
 <div class="px-cg"><div class="px-crh"><span>Pack</span><sc-for list="{{ pk.rnames }}" as="r" hint-placeholder-count="6"><span><i style="{{ r.dot }}"></i>{{ r.r }}</span></sc-for><span>Price</span></div>
-<sc-for list="{{ pk.cmp }}" as="c" hint-placeholder-count="5"><button type="button" class="{{ c.cls }}" aria-pressed="{{ c.on }}" onClick="{{ c.pick }}"><span class="pkn"><span class="pa"><dc-import name="PackCover" pack="{{ c.id }}" size="xs" hint-size="44px,62px"></dc-import></span><span><b>{{ c.name }}</b><small>{{ c.g }}</small></span></span><sc-for list="{{ c.odds }}" as="o" hint-placeholder-count="6"><span class="{{ o.cls }}" data-r="{{ o.rs }}"><b class="mono">{{ o.v }}</b><i><u style="{{ o.bar }}"></u></i></span></sc-for><span class="prc"><b class="mono">{{ c.prc }}</b><small>{{ c.prcU }}</small></span></button></sc-for></div>
+<sc-for list="{{ pk.cmp }}" as="c" hint-placeholder-count="5"><button type="button" class="{{ c.cls }}" aria-pressed="{{ c.on }}" onClick="{{ c.pick }}"><span class="pkn"><span class="pa"><dc-import name="PackCover" pack="{{ c.id }}" label="{{ c.label }}" badge="{{ c.badge }}" size="xs" hint-size="44px,62px"></dc-import></span><span><b>{{ c.name }}</b><small>{{ c.g }}</small></span></span><sc-for list="{{ c.odds }}" as="o" hint-placeholder-count="6"><span class="{{ o.cls }}" data-r="{{ o.rs }}"><b class="mono">{{ o.v }}</b><i><u style="{{ o.bar }}"></u></i></span></sc-for><span class="prc"><b class="mono">{{ c.prc }}</b><small>{{ c.prcU }}</small></span></button></sc-for></div>
 </div>
 </section>
 <sc-if value="{{ pk.shop }}" hint-placeholder-val="{{ true }}"><section class="px-credits" aria-labelledby="px-crh"><div class="px-w"><div class="px-cb">
@@ -4827,14 +4838,15 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 </sc-for></div>
 <p class="fq2-more">Full details in the <a href="/terms">Terms of Service</a> and <a href="/refund-policy">Refund Policy</a></p>
 </div></section>
-<section class="cx-cta" aria-labelledby="px-cth">
+<sc-if value="{{ lv.freeOn }}" hint-placeholder-val="{{ true }}"><section class="cx-cta" aria-labelledby="px-cth">
 <div class="ht-wrap"><div class="cx-ctab">
-<div class="pk-ctp" aria-hidden="true"><span class="s"><dc-import name="PackCover" pack="climb" size="sm" hint-size="140px,196px"></dc-import></span><span class="l"><dc-import name="PackCover" pack="jet" size="sm" hint-size="140px,196px"></dc-import></span><span class="s"><dc-import name="PackCover" pack="strato" size="sm" hint-size="140px,196px"></dc-import></span></div>
-<h2 id="px-cth">Your Next Order <em>Comes with Packs.</em></h2><p>Buy {{ lv.topWordLc }} evaluation accounts in one order and {{ lv.topPackWord }} land in your collection, free.</p>
+<div class="pk-ctp" aria-hidden="true"><span class="s"><dc-import name="PackCover" pack="{{ lv.a1.id }}" label="{{ lv.a1.label }}" badge="{{ lv.a1.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="l"><dc-import name="PackCover" pack="{{ lv.a2.id }}" label="{{ lv.a2.label }}" badge="{{ lv.a2.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="s"><dc-import name="PackCover" pack="{{ lv.a3.id }}" label="{{ lv.a3.label }}" badge="{{ lv.a3.badge }}" size="sm" hint-size="140px,196px"></dc-import></span></div>
+<h2 id="px-cth">Your Next Order <em>Comes with Packs.</em></h2><p>Buy {{ lv.topWordLc }} evaluation accounts in one order and {{ lv.topPackWord }} land in your collection, free{{ lv.topMinShort }}.</p>
 <div class="cx-ctas c"><a class="btn pri glow" href="#px-offer">See the Bundle Offer <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></a><a class="btn cx-ghost" href="/app/packs">Open a Pack</a></div>
 </div></div>
-</section>
+</section></sc-if>
 
+</sc-if>
 </div>
 </sc-if>
 <sc-if value="{{ isComp }}" hint-placeholder-val="{{ false }}">
@@ -5176,8 +5188,8 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="cx-head"><span class="ht-pill">More to Share</span><h2 id="af-mh">More Reasons to <em>Sign Up Through You</em></h2><p>Your link brings people to more than an account.</p></div>
 <div class="af-mg">
 <a class="af-mc" href="{{ u.competitions }}"><div class="art cups" aria-hidden="true"><img src="{{ af.cupS }}" alt=""><img class="lg" src="{{ af.cupG }}" alt=""><img src="{{ af.cupB }}" alt=""></div><b>Free Competitions</b><small>A free practice account and a live leaderboard. Top traders win funded accounts.</small><span class="go">See Competitions <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
-<a class="af-mc" href="{{ u.packs }}"><div class="art pks" aria-hidden="true"><span><dc-import name="PackCover" pack="climb" size="sm" hint-size="140px,196px"></dc-import></span><span class="m"><dc-import name="PackCover" pack="jet" size="sm" hint-size="140px,196px"></dc-import></span><span><dc-import name="PackCover" pack="strato" size="sm" hint-size="140px,196px"></dc-import></span></div><b>Packs and Cards</b><small>Discounts, payout perks and status cards, with free packs on multi-account orders.</small><span class="go">See Packs <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
-<a class="af-mc" href="{{ u.plans }}"><div class="art cr" aria-hidden="true"><span class="af-coin">C</span><b class="mono">+{{ lv.earn }}</b><small>credits per $1</small></div><b>Credits on Every Purchase</b><small>Every $1 your buyers spend earns them {{ lv.earn }} credits for packs and rewards.</small><span class="go">See Plans <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
+<sc-if value="{{ lv.pkOn }}" hint-placeholder-val="{{ true }}"><a class="af-mc" href="{{ u.packs }}"><div class="art pks" aria-hidden="true"><span><dc-import name="PackCover" pack="{{ lv.a1.id }}" label="{{ lv.a1.label }}" badge="{{ lv.a1.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><span class="m"><dc-import name="PackCover" pack="{{ lv.a2.id }}" label="{{ lv.a2.label }}" badge="{{ lv.a2.badge }}" size="sm" hint-size="140px,196px"></dc-import></span><span><dc-import name="PackCover" pack="{{ lv.a3.id }}" label="{{ lv.a3.label }}" badge="{{ lv.a3.badge }}" size="sm" hint-size="140px,196px"></dc-import></span></div><b>Packs and Cards</b><small>{{ lv.afP }}</small><span class="go">See Packs <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a></sc-if>
+<a class="af-mc" href="{{ u.plans }}"><div class="art cr" aria-hidden="true"><span class="af-coin">C</span><b class="mono">+{{ lv.earn }}</b><small>credits per $1</small></div><b>Credits on Every Purchase</b><small>Every $1 your buyers spend earns them {{ lv.earn }} credits for {{ lv.earnFor }}.</small><span class="go">See Plans <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span></a>
 </div>
 </div>
 </section>
@@ -5381,12 +5393,31 @@ class Component extends DCLogic {
     const ORD = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th']; const ORDW = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth'];
     const stepTxt = (i) => { const v = BL[i % BL.length]; return v >= 100 ? ORD[i] + ' free' : ORD[i] + ' ' + v + '% off'; };
     const bunPct = (n) => BL ? Math.round(BL.slice(0, n).reduce((t, v) => t + v, 0) / Math.max(1, n)) : BUN.filter((b) => b.min <= n).reduce((m, b) => Math.max(m, b.pct), 0);
-    const PKN = LV && LV.packs ? LV.packs.packs : null;
-    const PSUB2 = { takeoff: 'Three cards, checkout discounts', climb: 'Three cards, ready to open', jet: 'Three cards, better Rare and Epic odds', strato: 'Three cards, no Commons', orbit: 'Three cards, Rare or better' };
-    const LAD = LV ? ((LV.CAT.packLadder && LV.CAT.packLadder.tiers) || []) : [{ n: 2, packs: ['takeoff'] }, { n: 3, packs: ['climb'] }, { n: 4, packs: ['climb', 'takeoff'] }, { n: 5, packs: ['jet', 'climb'] }];
-    const packName = (id) => { const k = PKN ? PKN.find((x) => x.id === id) : null; return k ? k.name : ({ takeoff: 'Scalper Pack', climb: 'Day Trader Pack', jet: 'Swing Pack', strato: 'Sniper Pack', orbit: 'Mastermind Pack' })[id] || id; };
-    const top = LAD.length ? LAD[LAD.length - 1] : { n: 5, packs: [] };
-    const CR = LV ? (LV.CAT.credits || {}) : { perDollar: 100, earnPerDollar: 5, bundles: [{ usd: 25, cr: 2500, bonus: 0, badge: '' }, { usd: 50, cr: 5250, bonus: 5, badge: '' }, { usd: 100, cr: 11000, bonus: 10, badge: 'Most Popular' }, { usd: 250, cr: 28750, bonus: 15, badge: 'Best Value' }] };
+    // Everything about packs comes from Back Office › Packs (server/landing.js packsData). Nothing about them is typed in here: with
+    // no data (the design canvas, or data that could not load) the pack sections are left out, so a published fact is never stale.
+    const PKD = LV && LV.packs && LV.packs.packs.length ? LV.packs : null;
+    const PKS = PKD ? PKD.packs : [];
+    const LAD = PKD ? PKD.ladder : [];
+    const packName = (id) => (PKD && PKD.names[id] ? PKD.names[id].name : id);
+    // a pack's cover: its short name and guarantee badge as they are set now
+    const cover = (id) => { const k = PKS.find((x) => x.id === id); return { id, label: k ? k.short : (PKD && PKD.names[id] ? PKD.names[id].short : id), badge: k ? k.badge : '' }; };
+    // the covers drawn as decoration: the packs on the page, in their order
+    const art = [0, 1, 2, 3, 4].map((i) => (PKS.length ? cover(PKS[Math.min(i, PKS.length - 1)].id) : { id: '', label: '', badge: '' }));
+    const LADP = LAD.filter((t) => t.packs.length);
+    const freeOn = !!LADP.length;
+    const top = freeOn ? LADP[LADP.length - 1] : { n: 0, packs: [], min: 0 };
+    const anyMin = LAD.some((t) => t.min > 0);
+    const per = PKD ? PKD.per : 0; const perW = WORD[per] || String(per);
+    const minN = freeOn ? LADP[0].n : 2; const minAmt = freeOn ? LADP[0].min : 0;
+    const accW = (WORD[minN] || String(minN)).toLowerCase() + ' or more accounts';
+    const usd0 = (v) => '$' + Number(v).toLocaleString('en-US');
+    const KW = [['Checkout', 'checkout discounts', 'discounts'], ['Funded', 'payout perks', 'payout perks'], ['Evaluation', 'evaluation perks', 'evaluation perks'], ['Any Account', 'account perks', 'account perks'], ['New Account', 'free accounts', 'free accounts'], ['Status', 'collectible status cards', 'status cards']]
+      .filter((k) => PKD && PKD.cards.some((c) => c.kind === k[0]));
+    const capF = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+    const perks = listTxt(KW.map((k) => k[1])) || 'collectible cards';
+    const perksS = capF(listTxt(KW.map((k) => k[2])) || 'collectible cards');
+    const freeTxt = anyMin ? 'free packs on qualifying orders' : 'free packs';
+    const CR = LV ? (LV.CAT.credits || {}) : { perDollar: 100, earnPerDollar: 5, bundles: [] };
     const endD = PR && PR.ends ? new Date(PR.ends + 'T12:00:00') : null; const endTxt = endD ? endD.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
     const lv = {
       ctaOff: PR ? ' – ' + PR.pct + '% Off' : '', promoOn: !!PR, promoTitle: PR ? PR.title : '', promoShort: PR ? PR.short : '', promoPct: PR ? PR.pct : '', promoCode: PR ? PR.code : '',
@@ -5401,15 +5432,27 @@ class Component extends DCLogic {
       noActTxt: has2 && NOACTP.length === PL.length ? 'No activation fee on any plan' : NOACT.length ? 'No activation fee on ' + listTxt(NOACT) : 'One-time fees',
       maxK: Kof(Math.max(...allSizes)), minK: Kof(Math.min(...allSizes)),
       bunA: BL ? stepTxt(1).replace(/^2nd/, '2nd account') : BUN.length ? 'Buy ' + BUN[0].min + ' accounts, save ' + BUN[0].pct + '%' : '', bunB: BL ? BL.map((v, i) => i > 1 && v ? stepTxt(i) : '').filter(Boolean).join(' · ') : BUN.slice(1).map((b) => b.min + ' save ' + b.pct + '%').join(' · '),
-      bunNote: BL ? 'Stacks with promo codes, plus free packs, applied automatically at checkout.' : 'Plus free packs, applied automatically at checkout.',
+      bunNote: BL ? 'Stacks with promo codes' + (freeOn ? ', plus ' + freeTxt : '') + ', applied automatically at checkout.' : freeOn ? 'Plus ' + freeTxt + ', applied automatically at checkout.' : 'Applied automatically at checkout.',
       topHead: BL && BL[(top.n - 1) % BL.length] >= 100 ? (ORDW[top.n - 1] || top.n + 'th') + ' One Free' : bunPct(top.n) + '% Off',
-      topP: BL ? `Buy ${(WORD[top.n] || String(top.n)).toLowerCase()} accounts of the same plan in one order (${BPT}): each extra account costs less${BL[(top.n - 1) % BL.length] >= 100 ? ` and the ${(ORDW[top.n - 1] || '').toLowerCase()} is free` : ''}, on top of the live promo (up to ${BCAP}% off in total). The packs come with it.` : `Buy ${(WORD[top.n] || String(top.n)).toLowerCase()} accounts in one order (${BPT}) and get ${bunPct(top.n)}% off, or the live promo if it saves you more. The packs come either way.`,
+      topP: BL ? `Buy ${(WORD[top.n] || String(top.n)).toLowerCase()} accounts of the same plan in one order (${BPT}): each extra account costs less${BL[(top.n - 1) % BL.length] >= 100 ? ` and the ${(ORDW[top.n - 1] || '').toLowerCase()} is free` : ''}, on top of the live promo (up to ${BCAP}% off in total). The packs come with it${top.min ? ' when the order comes to ' + usd0(top.min) + ' or more' : ''}.` : `Buy ${(WORD[top.n] || String(top.n)).toLowerCase()} accounts in one order (${BPT}) and get ${bunPct(top.n)}% off, or the live promo if it saves you more. The packs come either way${top.min ? ' when the order comes to ' + usd0(top.min) + ' or more' : ''}.`,
       topSmall: BL ? (BL[1] ? BL[1] + '% off the 2nd, ' : '') + 'up to the ' + ORD[top.n - 1] + (BL[(top.n - 1) % BL.length] >= 100 ? ' free' : ' ' + BL[(top.n - 1) % BL.length] + '% off') + ', plus the promo' : bunPct(top.n) + '% off, or the live promo if bigger',
       topN: top.n, topPct: bunPct(top.n), topWord: WORD[top.n] || String(top.n), topWordLc: (WORD[top.n] || String(top.n)).toLowerCase(),
-      topPacks: top.packs.map((id) => ({ id, name: packName(id), sub: PSUB2[id] || 'Three cards' })), topA: top.packs[0] || 'jet', topB: top.packs[1] || top.packs[0] || 'climb',
+      topPacks: top.packs.map((id) => Object.assign(cover(id), { name: packName(id), sub: ((PKS.find((x) => x.id === id) || {}).offerSub) || perW + ' cards' })), topA: cover(top.packs[0]), topB: cover(top.packs[1] || top.packs[0]),
       topPacksTxt: top.packs.map((id) => 'a ' + packName(id)).join(' and '),
       topPackWord: top.packs.length === 1 ? 'a pack' : (WORD[top.packs.length] || top.packs.length).toString().toLowerCase() + ' packs', topPackWordTc: top.packs.length === 1 ? 'a Pack' : (WORD[top.packs.length] || top.packs.length).toString() + ' Packs', topPackWordLc: top.packs.length === 1 ? 'pack comes' : 'packs',
-      earn: CR.earnPerDollar || 5, perDollar: CR.perDollar || 100
+      earn: (LV ? LV.earn : 0) || CR.earnPerDollar || 5, perDollar: CR.perDollar || 100,
+      pkOn: !!PKD, freeOn, per, perW, perWLc: perW.toLowerCase(), perksS, a0: art[0], a1: art[1], a2: art[2], a3: art[3], a4: art[4],
+      topMinShort: top.min ? ' on ' + usd0(top.min) + '+' : '',
+      tfH: freeOn ? 'Free Packs, Real Perks' : 'Packs, Real Perks',
+      tfP: freeOn ? 'Orders of ' + accW + (minAmt ? ' from ' + usd0(minAmt) : '') + ' come with free packs: ' + perks + ' inside.' : 'Card packs with ' + perks + ' inside. The odds for every pack are published.',
+      edHead: freeOn ? 'plus free packs with ' + minN + '+ accounts' : 'plus card packs',
+      edP: freeOn ? 'Buy ' + accW + (minAmt ? ' (' + usd0(minAmt) + ' or more)' : '') + ' and open free packs of real perks: ' + perks + '.' : 'Open packs of real perks: ' + perks + '.',
+      afP: perksS + (freeOn ? ', with free packs on ' + (anyMin ? 'qualifying ' : '') + 'multi-account orders.' : '.'),
+      earnFor: PKD && PKD.shop && PKS.some((x) => x.sold) ? 'packs and rewards' : 'rewards',
+      freeWith: anyMin ? 'qualifying multi-account orders' : 'every multi-account order',
+      ladHead: anyMin ? 'Qualifying Multi-Account Orders' : 'Every Multi-Account Order',
+      ladNote: PKD && PKD.skip.length ? ' Some plans don\'t count: ' + PNAME(PKD.skip).replace(/ Evaluations$| Accounts$/, '') + '.' : '',
+      how1: freeOn ? 'Free with qualifying multi-account orders.' : PKD && PKD.shop ? 'Buy one with credits from your dashboard.' : 'Packs you are given show up in your dashboard.'
     };
     lv.fromDd = lv.fromAct ? 'To Start' : 'One Time';
     lv.fromLine = lv.fromAct ? `Plans from $${lv.fromPrice} to start (${listTxt(ACTN)} adds a one-time activation fee only when you pass), and you keep up to ${lv.split}% of the profit.` : `Plans from $${lv.fromPrice}, one-time payment, and you keep up to ${lv.split}% of the profit.`;
@@ -5767,7 +5810,7 @@ class Component extends DCLogic {
         ['How Much Can I Take Out per Payout?', 'The minimum payout is $50 for your share. Your first 3 payouts are capped at 5% of your starting balance and later payouts at 8%. Your best day cannot be more than 40% of the profit in the payout window, and you need a new profitable day between payouts. Payouts on an account are at least 7 days apart, and one trader can have at most $20,000 requested per calendar month (UTC).'],
         ['Are There Monthly Fees?', 'No. Every account is a one-time payment, with no subscription and no activation fee when you pass.'],
         ['Can I Get a Refund?', 'Yes. An evaluation can be refunded within 14 days of purchase if no trade has been placed on it. Accounts that have traded are not refundable. The Fee Back add-on returns your evaluation fee with your first payout.'],
-        ['How Do Bundles Work?', BL ? `Each extra account of the same plan in your order costs less: ${BL.map((v, i) => i && v ? stepTxt(i) : '').filter(Boolean).join(', ')}. It works on ${BPT}, and each plan's accounts count on their own. Any sizes count, and the cheapest accounts get the biggest cut. It stacks with promo codes, up to ${BCAP}% off in total, and comes with free packs.` : (BUN.length ? 'Buy ' + BUN.map((b, j) => (j ? b.min + ' save ' : b.min + ' accounts and save ') + b.pct + '%').join(', ') + ', plus free packs. ' : '') + 'Bundles do not combine with promo codes, so checkout applies whichever saves you more.']
+        ['How Do Bundles Work?', BL ? `Each extra account of the same plan in your order costs less: ${BL.map((v, i) => i && v ? stepTxt(i) : '').filter(Boolean).join(', ')}. It works on ${BPT}, and each plan's accounts count on their own. Any sizes count, and the cheapest accounts get the biggest cut. It stacks with promo codes, up to ${BCAP}% off in total${freeOn ? ', and comes with ' + freeTxt : ''}.` : (BUN.length ? 'Buy ' + BUN.map((b, j) => (j ? b.min + ' save ' : b.min + ' accounts and save ') + b.pct + '%').join(', ') + (freeOn ? ', plus ' + freeTxt : '') + '. ' : '') + 'Bundles do not combine with promo codes, so checkout applies whichever saves you more.']
       ]; const o = this.state.fqOpen ?? 0;
         return { items: Q.map(([q, a], j) => ({ q, a, open: o === j, cls: 'fq2-i' + (o === j ? ' open' : ''), toggle: () => this.setState({ fqOpen: o === j ? -1 : j }) })) }; })(),
       nl: (() => { const st = this.state.nl || {}; return { btn: st.busy ? 'Subscribing…' : 'Subscribe', hasMsg: !!st.msg, msg: st.msg || '', msgCls: 'nl2-msg' + (st.ok ? ' ok' : ''),
@@ -5823,60 +5866,88 @@ class Component extends DCLogic {
         const B = LV && LV.blog; if (!B) return true; const cs = [].concat(B.feat ? [B.feat] : [], B.posts || [], B.post ? [B.post] : [], B.related || [], B.more || []);
         return cs.some((c) => c && c.hasImg && !c.gen) || /class="bp-img"/.test((B.post && B.post.html) || ''); })(), isComp: (this.props.page ?? 'home') === 'competitions', isPacks: (this.props.page ?? 'home') === 'packs',
       pk: (() => {
-        const RN = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic']; const RC = ['#9C9693', '#5FD39B', '#7CC4FF', '#B9A2FF', '#F2C46D', '#F2777F'];
-        const TINT = { takeoff: 'rgba(76,155,232,.6)', climb: 'rgba(63,203,147,.55)', jet: 'rgba(142,108,240,.6)', strato: 'rgba(245,192,78,.55)', orbit: L ? 'rgba(120,132,150,.55)' : 'rgba(220,227,236,.45)' };
-        const PK0 = [{"id":"takeoff","name":"Scalper Pack","tag":"The everyday pack. Checkout discounts and collectibles, with a shot at something rarer.","g":"Any rarity","odds":[62,30,6.5,1.2,0.28,0.02],"price":2500,"sub":"Checkout discounts and collectibles"},{"id":"climb","name":"Day Trader Pack","tag":"One card in eight is Rare or better. Bigger discounts start to show up.","g":"Any rarity","odds":[52,35,10.5,2,0.45,0.05],"price":5000,"sub":"Bigger discounts show up"},{"id":"jet","name":"Swing Pack","tag":"Better odds of Rare and Epic cards.","g":"Any rarity","odds":[43,37,15,4,0.9,0.1],"price":9000,"sub":"Better Rare and Epic odds"},{"id":"strato","name":"Sniper Pack","tag":"No Common cards. The 90% Split card shows up.","g":"Uncommon or better on all three","odds":[0,63,30,5.5,1.3,0.2],"price":12500,"sub":"No Common cards"},{"id":"orbit","name":"Mastermind Pack","tag":"Rare or better on every card, and the best Mythic odds.","g":"Rare or better on all three","odds":[0,0,87,10,2.6,0.4],"price":15000,"sub":"Rare or better only"}];
-        const CARDS0 = [{"id":"c5","r":"Common","kind":"Checkout","big":"5%","name":"Extra 5% Off","desc":"5% off the evaluations in your next order, up to $50.","uses":"1 use"},{"id":"csprint","r":"Common","kind":"Checkout","big":"10%","name":"10% Off a Starter Evaluation","desc":"10% off Starter evaluations in your next order, up to $100.","uses":"1 use"},{"id":"caddon15","r":"Common","kind":"Checkout","big":"15%","name":"15% Off Add-Ons","desc":"15% off 90% Split and Fee Back in your next order, up to $50.","uses":"1 use"},{"id":"s_back","r":"Common","kind":"Status","big":"Card Back","name":"Card Back","desc":"A Launch Season card back for your collection. Cosmetic only, with no cash value.","uses":"Collectible"},{"id":"u10","r":"Uncommon","kind":"Checkout","big":"10%","name":"Extra 10% Off","desc":"10% off the evaluations in your next order, up to $100.","uses":"1 use"},{"id":"uclassic","r":"Uncommon","kind":"Checkout","big":"15%","name":"15% Off a Classic Evaluation","desc":"15% off Classic evaluations in your next order, up to $150.","uses":"1 use"},{"id":"uaddon30","r":"Uncommon","kind":"Checkout","big":"30%","name":"30% Off Add-Ons","desc":"30% off 90% Split and Fee Back in your next order, up to $100.","uses":"1 use"},{"id":"upriority","r":"Uncommon","kind":"Funded","big":"24h","name":"Priority Payout","desc":"One payout gets a 24-hour review target. From your second payout on. A target, not a guarantee: every risk check still applies.","uses":"1 payout"},{"id":"s_badge","r":"Uncommon","kind":"Status","big":"Badge","name":"Profile Badge","desc":"A Launch Season badge for your profile. Cosmetic only, with no cash value.","uses":"Collectible"},{"id":"r15","r":"Rare","kind":"Checkout","big":"15%","name":"Extra 15% Off","desc":"15% off the evaluations in your next order, up to $150.","uses":"1 use"},{"id":"rwide","r":"Rare","kind":"Checkout","big":"20%","name":"20% Off a Pro Evaluation","desc":"20% off Pro evaluations in your next order, up to $200.","uses":"1 use"},{"id":"rfeeback","r":"Rare","kind":"Checkout","big":"Free","name":"Free Fee Back Add-On","desc":"Fee Back is free on one evaluation in your next order, up to $75. Add Fee Back to it at checkout.","uses":"1 use"},{"id":"rcomeback","r":"Rare","kind":"Checkout","big":"50%","name":"Comeback Pass","desc":"Failed an evaluation you bought at full price? 50% off the same plan, size and route within 7 days. One per person every 30 days. Verified identity needed.","uses":"1 use"},{"id":"s_frame","r":"Rare","kind":"Status","big":"Frame","name":"Leaderboard Frame","desc":"A Launch Season frame around your name on leaderboards. Cosmetic only, with no cash value.","uses":"Collectible"},{"id":"esplit","r":"Epic","kind":"Funded","big":"+5%","name":"Split Boost","desc":"5% more profit split on one funded account, up to 90%, until it has added $100 to your payouts. Then the normal split applies.","uses":"Up to $100"},{"id":"efree90","r":"Epic","kind":"Checkout","big":"Free","name":"Free 90% Split Add-On","desc":"90% Split is free on one evaluation in your next order, up to $100. Add 90% Split to it at checkout.","uses":"1 use"},{"id":"efast","r":"Epic","kind":"Funded","big":"2 Days","name":"Fast Track First Payout","desc":"Your first payout needs 2 profitable days, not 3, and your best day may be up to 50% of the profit. Up to $75 when only these eased rules allow it.","uses":"First payout"},{"id":"s_anim","r":"Epic","kind":"Status","big":"Animated","name":"Animated Card Back","desc":"An animated Launch Season card back. Cosmetic only, with no cash value.","uses":"Collectible"},{"id":"l100","r":"Legendary","kind":"Funded","big":"90%","name":"90% Split","desc":"You keep 90% of profits on one funded account until it has added $200 to your payouts. Then the normal split applies.","uses":"Up to $200"},{"id":"lpair","r":"Legendary","kind":"Checkout","big":"Free ×2","name":"Free Add-On Pair","desc":"90% Split and Fee Back are both free on one evaluation in your next order, up to $175. Add both to it at checkout.","uses":"1 use"},{"id":"s_role","r":"Legendary","kind":"Status","big":"Discord","name":"Discord Role","desc":"A Launch Season role in the FundedSky Discord, added once Discord rewards are switched on. Cosmetic only, with no cash value.","uses":"Collectible"},{"id":"s_found","r":"Mythic","kind":"Status","big":"Founder","name":"Founding Trader","desc":"The gold Founding Trader card, the rarest card of the launch season. A trophy of its own: cosmetic only, with no cash value.","uses":"Collectible"}];
-        const PK = PKN ? PKN.map((x) => Object.assign({ sub: (PK0.find((y) => y.id === x.id) || {}).sub || x.short }, x)) : PK0;
-        const CARDS = LV && LV.packs ? LV.packs.cards : CARDS0;
+        // data that came with no pack in it (none on sale, none given by a checkout reward) is not the same as data that didn't load
+        if (!PKD) return { has: false, none: true, empty: !!(LV && LV.packs), failed: !(LV && LV.packs), tintVar: '' };
+        const RN = PKD.RN; const RC = ['#9C9693', '#5FD39B', '#7CC4FF', '#B9A2FF', '#F2C46D', '#F2777F'];
+        const TINT0 = { takeoff: 'rgba(76,155,232,.6)', climb: 'rgba(63,203,147,.55)', jet: 'rgba(142,108,240,.6)', strato: 'rgba(245,192,78,.55)', orbit: L ? 'rgba(120,132,150,.55)' : 'rgba(220,227,236,.45)' };
+        const tint = (id) => TINT0[id] || TINT0.orbit;
+        const PK = PKS.map((x) => Object.assign({ label: x.short, sub2: x.sub || x.short }, x));
+        const CARDS = PKD.cards;
         const sel = PK.find((x) => x.id === this.state.ppSel) || PK[Math.min(2, PK.length - 1)];
-        const mx = Math.max(...sel.odds);
+        const mx = Math.max(...sel.odds) || 1;
         const rsel = this.state.ppR ?? -1;
+        const shop = !!PKD.shop && CR.shop !== false;
+        const credits = (x) => Number(x.price || 0).toLocaleString('en-US');
+        const sold = (x) => shop && x.sold;
         const ladder = LAD.map((t) => { const nm = t.packs.map((id) => packName(id).replace(/ Pack$/, '')); const pc = bunPct(t.n);
-          return { n: t.n, packs: t.packs, what: nm.join(' + ') + (nm.length > 1 ? ' Packs' : ' Pack'), save: BL ? (BL[(t.n - 1) % BL.length] >= 100 ? 'Plus the ' + ORD[t.n - 1] + ' account free' : 'Plus ' + BL[(t.n - 1) % BL.length] + '% off the ' + ORD[t.n - 1] + ' account') : pc ? 'Plus ' + pc + '% off ' + (t.n === 2 ? 'both' : 'all ' + (WORD[t.n] || t.n).toLowerCase()) : 'Packs land after checkout' }; });
+          const what = [nm.length ? nm.join(' + ') + (nm.length > 1 ? ' Packs' : ' Pack') : '', t.credits ? t.credits.toLocaleString('en-US') + ' Credits' : ''].filter(Boolean).join(' + ');
+          return { n: t.n, packs: t.packs.map(cover), what, min: t.min ? 'On orders of ' + usd0(t.min) + ' or more' : '', hasMin: t.min > 0, save: BL ? (BL[(t.n - 1) % BL.length] >= 100 ? 'Plus the ' + ORD[t.n - 1] + ' account free' : 'Plus ' + BL[(t.n - 1) % BL.length] + '% off the ' + ORD[t.n - 1] + ' account') : pc ? 'Plus ' + pc + '% off ' + (t.n === 2 ? 'both' : 'all ' + (WORD[t.n] || t.n).toLowerCase()) : 'Packs land after checkout' }; });
         const RT = rsel < 0 ? '#7CC4FF' : RC[rsel];
+        // what a pack can drop at one rarity, by name
+        const dropsTxt = (x, j) => (!x.odds[j] ? '' : x.drops[j].length ? x.drops[j].map((d) => d.name + (d.only ? ' (' + d.only + ')' : '')).join(' · ') : 'No card at this rarity right now, so a draw here gives a card of the nearest rarity that has one.');
+        // the split cards, for the line about them (left out when no pack can drop one)
+        const splits = CARDS.filter((c) => c.t === 'split'); const splitR = RN.filter((r) => splits.some((c) => c.r === r));
+        const split = splits.length ? { t: splits.some((c) => c.add) ? 'Pull a Split Boost' : 'Pull a Bigger Split', d: listTxt(splitR) + ' cards raise your profit split on a funded account, up to ' + Math.max(...splits.map((c) => c.to || PKD.splitMax)) + '%.' } : null;
+        // {items} in a card type's text (Back Office › Packs › Cards), written from the cards of that type that can be drawn
+        const items = (k, list) => {
+          const uniq = (a) => a.filter((v, i) => a.indexOf(v) === i);
+          if (k === 'Status') { const bySlot = (sl) => list.filter((c) => c.slot === sl);
+            const out = []; const n = bySlot('cardBack').length; if (n) out.push(n > 1 ? 'card backs' : 'a card back');
+            [['badge', 'a profile badge'], ['frame', 'a leaderboard frame'], ['role', 'a Discord role']].forEach(([sl, w]) => { if (bySlot(sl).length) out.push(w); });
+            bySlot('foil').forEach((c) => out.push('the ' + c.name + ' card'));
+            return capF(listTxt(out)); }
+          const rank = (c) => (c.t === 'split' && c.add ? 0 : c.t === 'fastTrack' ? 1 : c.t === 'split' ? 2 : 3);
+          return capF(listTxt(uniq(list.slice().sort((x, y) => rank(x) - rank(y)).map((c) => (c.t === 'split' && c.add ? 'Split boosts' : c.t === 'fastTrack' ? 'Fast Track' : c.t === 'split' ? 'the ' + c.name : c.name))))); };
+        const T = PKD.tradeUp || {};
         return {
-          tintVar: '--tn: ' + TINT[sel.id] + ';', rtint: '--rt: ' + RT + ';',
-          mk: (() => { const pick = (r) => CARDS.find((c) => c.r === r) || CARDS[0]; const pulls = [pick('Rare'), pick('Legendary'), pick('Uncommon')].filter(Boolean);
-            const pv = PK.slice(0, 5).map((x) => ({ id: x.id, name: x.name.replace(/ Pack$/, ''), cr: Number(x.price || 0).toLocaleString('en-US'), crTxt: CR.shop === false ? '' : Number(x.price || 0).toLocaleString('en-US') + ' C', cls: 'pk-sh' + (x.id === sel.id ? ' on' : '') }));
-            return { packs: pv, mpacks: pv.slice(0, 3), pulls, hl: pulls[1] || pulls[0] || {}, selName: sel.name, selTag: sel.tag, selCr: sel.price.toLocaleString('en-US'), btn: CR.shop === false ? 'Free With Qualifying Orders' : 'Open for ' + sel.price.toLocaleString('en-US') + ' Credits', front: sel.id, back1: (PK.find((x) => x.id !== sel.id) || sel).id, back2: (PK.slice().reverse().find((x) => x.id !== sel.id) || sel).id,
-              odds: RN.map((r, j) => ({ r, v: sel.odds[j] ? sel.odds[j] + '%' : '–', bar: 'width:' + Math.max(sel.odds[j] ? 3 : 0, sel.odds[j] / mx * 100).toFixed(1) + '%;background:' + RC[j] })), nPacks: String(PK.length), nPacksWord: (['None', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'])[PK.length] || String(PK.length) }; })(),
-          cmp: PK.map((x) => ({ id: x.id, name: x.name, g: x.g, cr: Number(x.price || 0).toLocaleString('en-US'),
+          has: true, none: false, split: !!split, splitT: split ? split.t : '', splitD: split ? split.d : '', shelfVar: '--pn: ' + PK.length, multi: PK.length > 1,
+          ladVar: '--lc: ' + Math.max(1, Math.min(4, ladder.length)),
+          tintVar: '--tn: ' + tint(sel.id) + ';', rtint: '--rt: ' + RT + ';',
+          mk: (() => { const pool = sel.drops.reduce((t, d) => t.concat(d), []).map((d) => CARDS.find((c) => c.id === d.id)).filter(Boolean);
+            const pulls = ['Rare', 'Legendary', 'Uncommon'].map((r) => pool.find((c) => c.r === r)).filter(Boolean);
+            pool.forEach((c) => { if (pulls.length < 3 && !pulls.includes(c)) pulls.push(c); });
+            const pv = PK.slice(0, 5).map((x) => ({ id: x.id, label: x.label, badge: x.badge, name: x.name.replace(/ Pack$/, ''), cr: credits(x), crTxt: sold(x) ? credits(x) + ' C' : '', cls: 'pk-sh' + (x.id === sel.id ? ' on' : '') }));
+            const b1 = PK.find((x) => x.id !== sel.id) || sel; const b2 = PK.slice().reverse().find((x) => x.id !== sel.id) || sel;
+            return { packs: pv, mpacks: pv.slice(0, 3), pulls, hl: pulls[1] || pulls[0] || {}, selName: sel.name, selTag: sel.tag, selCr: credits(sel), btn: sold(sel) ? 'Open for ' + credits(sel) + ' Credits' : freeOn ? 'Free With Qualifying Orders' : 'Open From Your Dashboard', front: cover(sel.id), back1: cover(b1.id), back2: cover(b2.id),
+              odds: RN.map((r, j) => ({ r, v: sel.odds[j] ? sel.odds[j] + '%' : '–', bar: 'width:' + Math.max(sel.odds[j] ? 3 : 0, sel.odds[j] / mx * 100).toFixed(1) + '%;background:' + RC[j] })), nPacks: String(PK.length), packW: PK.length === 1 ? 'Pack' : 'Packs', nPacksWord: WORD[PK.length] || String(PK.length) }; })(),
+          cmp: PK.map((x) => ({ id: x.id, label: x.label, badge: x.badge, name: x.name, g: x.g, cr: credits(x),
             // credits shop off: packs aren't sold, so no credit price (they come with qualifying orders)
-            prc: CR.shop === false ? '—' : Number(x.price || 0).toLocaleString('en-US'), prcU: CR.shop === false ? 'not sold' : 'credits', cls: 'px-cr' + (x.id === sel.id ? ' on' : ''), on: x.id === sel.id ? 'true' : 'false', pick: () => { this.setState({ ppSel: x.id }); const o = document.querySelector('.px-odds'); if (o) o.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => { const b = document.querySelector('.px-shelf > button.on'); const sh = b && b.parentElement; if (sh) sh.scrollTo({ left: b.offsetLeft - (sh.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' }); }, 60); },
+            prc: sold(x) ? credits(x) : '—', prcU: sold(x) ? 'credits' : 'not sold', cls: 'px-cr' + (x.id === sel.id ? ' on' : ''), on: x.id === sel.id ? 'true' : 'false', pick: () => { this.setState({ ppSel: x.id }); const o = document.querySelector('.px-odds'); if (o) o.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => { const b = document.querySelector('.px-shelf > button.on'); const sh = b && b.parentElement; if (sh) sh.scrollTo({ left: b.offsetLeft - (sh.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' }); }, 60); },
             odds: RN.map((r, j) => ({ rs: ['Com', 'Unc', 'Rare', 'Epic', 'Leg', 'Myth'][j], v: x.odds[j] ? x.odds[j] + '%' : '–', cls: 'o' + (x.odds[j] ? '' : ' z'), bar: 'width:' + Math.max(x.odds[j] ? 4 : 0, x.odds[j] / Math.max(...x.odds) * 100).toFixed(1) + '%;background:' + RC[j] })) })),
           rnames: RN.map((r, j) => ({ r, dot: 'background:' + RC[j] })),
-          kinds: [['Checkout', 'Money Off', 'Discounts and free add-ons that come off your next order, on top of any live offer. Each card says the plan or add-on it covers and the most it takes off.'], ['Funded', 'Funded Perks', 'Split boosts, Fast Track, the 90% Split and Priority Payout for a funded account from a paid evaluation, each with the limits written on it.'], ['Any Account', 'Any Account', 'Works on any account you hold.'], ['Status', 'Status Items', 'Card backs, a profile badge, a leaderboard frame, a Discord role and the Founding Trader card. Cosmetic only: you equip them, and they have no cash value.']]
-            .map(([k, t, d]) => { const L = CARDS.filter((c) => c.kind === k); return { k, t, d, n: L.length + (L.length === 1 ? ' card' : ' cards'), card: L[L.length - 1] || L[0], names: L.map((c) => ({ n: c.name, dot: 'background:' + RC[Math.max(0, RN.indexOf(c.r))] })) }; }).filter((x) => x.card),
-          rules: ['Every pack holds three cards. No empty packs and no filler slot.', 'Each card is drawn on its own, with the odds shown for that pack. The rarest cards are never guaranteed.', 'Cards stay in your collection until you use them, and you choose the account or purchase each one goes on.', 'Cards are perks, not money, and have no cash value.', 'A refund takes back the free packs and credits that came with the order.'].map((t) => ({ t })),
+          kinds: ['Checkout', 'Funded', 'Evaluation', 'Any Account', 'New Account', 'Status']
+            .map((k) => { const list = CARDS.filter((c) => c.kind === k); const x = PKD.kinds[k] || {};
+              return { k, t: x.title, d: String(x.text || '').replace(/\{items\}/g, () => items(k, list)), n: list.length + (list.length === 1 ? ' card' : ' cards'), card: list[list.length - 1], names: list.map((c) => ({ n: c.name, dot: 'background:' + RC[Math.max(0, RN.indexOf(c.r))] })) }; }).filter((x) => x.card),
+          rules: ['Every pack holds ' + perW.toLowerCase() + ' cards. No empty packs and no filler slot.', 'Each card is drawn on its own, with the odds shown for that pack. The rarest cards are never guaranteed.', 'Cards stay in your collection until you use them, and you choose the account or purchase each one goes on.', 'Cards are perks, not money, and have no cash value.', 'A refund takes back the free packs and credits that came with the order.'].map((t) => ({ t })),
           // The band under the hero: facts from the pack setup itself (prices, odds and cards as they are configured)
-          st: (() => { const per = CR.perDollar || 100; const lo = Math.min(...PK.map((x) => x.price)); const best = PK.reduce((b, x) => ((x.odds[5] || 0) > (b.odds[5] || 0) ? x : b), PK[0]); const myth = best.odds[5] || 0;
+          st: (() => { const perD = CR.perDollar || 100; const forSale = PK.filter(sold); const best = PK.reduce((b, x) => ((x.odds[5] || 0) > (b.odds[5] || 0) ? x : b), PK[0]); const myth = CARDS.some((c) => c.r === RN[5]) ? best.odds[5] || 0 : 0;
             // (the hero already shows cards per pack, the number of packs and the cards to collect, so the band shows the rest)
-            const top = LAD.length ? LAD[LAD.length - 1] : null;
-            // credits shop off (CR.shop false): packs only come with orders, so the band says that instead of a price
-            const I = [CR.shop === false ? { ic: '+', v: 'Free', k: 'With Qualifying Orders', s: 'Orders of two or more accounts come with packs', cls: 'st2-it' } : { ic: '$', v: money(lo / per), k: 'Packs From', s: 'Paid with credits, which you also earn on orders', cls: 'st2-it gold' },
-              { ic: '◈', v: String(RN.length), k: 'Rarities', s: 'Every pack shows its odds before you open', cls: 'st2-it' }];
+            const I = [];
+            // credits shop off: packs only come with orders, so the band says that instead of a price
+            if (forSale.length) I.push({ ic: '$', v: money(Math.min(...forSale.map((x) => x.price)) / perD), k: 'Packs From', s: 'Paid with credits, which you also earn on orders', cls: 'st2-it gold' });
+            else if (freeOn) I.push({ ic: '+', v: 'Free', k: 'With Qualifying Orders', s: 'Orders of ' + accW + (minAmt ? ' from ' + usd0(minAmt) : '') + ' come with packs', cls: 'st2-it' });
+            I.push({ ic: '◈', v: String(RN.filter((r) => CARDS.some((c) => c.r === r)).length), k: 'Rarities', s: 'Every pack shows its odds before you open', cls: 'st2-it' });
             if (myth > 0) I.push({ ic: '✦', v: '1 in ' + Math.round(100 / myth).toLocaleString('en-US'), k: 'Mythic Odds', s: 'Per card, in the ' + best.name, cls: 'st2-it' });
-            if (top) I.push({ ic: '+', v: top.packs.length + (top.packs.length === 1 ? ' Pack' : ' Packs'), k: 'Free With ' + top.n + ' Accounts', s: 'Multi-account orders add free packs', cls: 'st2-it' });
+            if (freeOn) I.push({ ic: '+', v: top.packs.length + (top.packs.length === 1 ? ' Pack' : ' Packs'), k: 'Free With ' + top.n + ' Accounts', s: top.min ? 'On orders of ' + usd0(top.min) + ' or more' : 'Multi-account orders add free packs', cls: 'st2-it' });
             return { items: I, note: 'Straight from the pack setup. Odds are per card and shown for every pack below.' }; })(),
           // the rarest cards as configured (active cards only), so the line never names a card that is not in the packs
           topLine: (() => { const nm = (r) => (CARDS.filter((c) => c.r === r).pop() || {}).name; const t = [nm('Legendary'), nm('Mythic')].filter(Boolean); return t.length ? 'The ' + t.join(' and the ') + (t.length > 1 ? ' sit' : ' sits') + ' at the top.' : 'The rarest cards sit at the top.'; })(),
           count: CARDS.length,
-          packs: PK.map((x) => ({ id: x.id, name: x.name, sub: x.sub, on: x.id === sel.id, cls: x.id === sel.id ? 'on' : '', tint: '--tn: ' + TINT[x.id] + ';', pick: () => this.setState({ ppSel: x.id }) })),
-          cur: { name: sel.name, tag: sel.tag, g: sel.g, cr: sel.price.toLocaleString('en-US'), usd: '(' + money(sel.price / (CR.perDollar || 100)) + ')',
-            odds: RN.map((r, j) => ({ r, v: sel.odds[j] ? sel.odds[j] + '%' : 'None', cls: sel.odds[j] ? '' : 'z', dot: 'background: ' + RC[j] + ';', bar: 'width: ' + (sel.odds[j] / mx * 100).toFixed(1) + '%; background: ' + RC[j] + ';' })) },
+          packs: PK.map((x) => ({ id: x.id, label: x.label, badge: x.badge, name: x.name, sub: x.sub2, on: x.id === sel.id, cls: x.id === sel.id ? 'on' : '', tint: '--tn: ' + tint(x.id) + ';', pick: () => this.setState({ ppSel: x.id }) })),
+          cur: { name: sel.name, tag: sel.tag, g: sel.g, sold: sold(sel), cr: credits(sel), usd: '(' + money(sel.price / (CR.perDollar || 100)) + ')',
+            odds: RN.map((r, j) => ({ r, drops: dropsTxt(sel, j), has: sel.odds[j] > 0, v: sel.odds[j] ? sel.odds[j] + '%' : 'None', cls: sel.odds[j] ? '' : 'z', dot: 'background: ' + RC[j] + ';', bar: 'width: ' + (sel.odds[j] / mx * 100).toFixed(1) + '%; background: ' + RC[j] + ';' })) },
           // shop: credits are on sale (Back Office › Packs › Launch Rules); off, the credits section is hidden
-          shop: CR.shop !== false && (CR.bundles || []).length > 0,
+          shop: shop && (CR.bundles || []).length > 0,
           credits: (CR.bundles || []).map((b) => [b.cr, money(b.usd), b.bonus || 0, b.badge || '']).map(([cr, usd, bonus, badge]) => ({ cr: cr.toLocaleString('en-US'), usd, bonus, hasBonus: bonus > 0, noBonus: bonus === 0, badge, hasBadge: !!badge, cls: badge === 'Most Popular' ? 'pop' : (badge === 'Best Value' ? 'best' : '') })),
           faq: (() => { const Q = [
-            ['How Do I Open a Pack?', 'Go to Packs in your dashboard and open it. Three cards land in your collection right away. Free packs from a multi-account order are waiting there after checkout.'],
+            ['How Do I Open a Pack?', 'Go to Packs in your dashboard and open it. ' + perW + ' cards land in your collection right away.' + (freeOn ? ' Free packs from a multi-account order are waiting there after checkout.' : '')],
             ['How Do I Use a Card?', 'Each card says where it works: at checkout or on a funded account. Pick the card in your collection and choose the order or the funded account it goes on. Funded cards work on accounts from a paid evaluation, not on competition or prize accounts.'],
             ['Do Cards Have Cash Value?', 'No. Cards are perks, not money, and no pack holds a cash prize. Status cards are cosmetic. Cards and credits can\'t be sold, transferred or exchanged for money.'],
-            ['Can I Trade Cards Up?', 'Yes. Trade in five spare cards of one rarity for one random card of the next rarity, up to Epic. One copy of every card always stays in your collection, and status cards can\'t be traded in.'],
+            T.on ? ['Can I Trade Cards Up?', 'Yes. Trade in ' + (WORD[T.n] || String(T.n)).toLowerCase() + ' spare cards of one rarity for one random card of the next rarity, up to ' + T.top + '. One copy of every card always stays in your collection, and status cards can\'t be traded in.'] : null,
             ['What Happens to My Cards if an Account Fails?', 'Cards stay in your collection until you use them. A checkout card comes off your next order, so you can put it toward a new evaluation.'],
             ['Can I See the Odds Before Opening?', 'Yes. Every pack shows the chance for each rarity, and the rarest cards are never guaranteed.'],
             ['What if I Refund an Order?', 'A refund takes back the free packs and credits that came with it, including cards made from them in a trade-up, and any cards you already used reduce the refund. See the Refund Policy.']
-          ]; const o = this.state.pxFq ?? 0; return Q.map(([q, a], j) => ({ q, a, open: o === j, cls: 'fq2-i' + (o === j ? ' open' : ''), toggle: () => this.setState({ pxFq: o === j ? -1 : j }) })); })(),
+          ].filter(Boolean); const o = this.state.pxFq ?? 0; return Q.map(([q, a], j) => ({ q, a, open: o === j, cls: 'fq2-i' + (o === j ? ' open' : ''), toggle: () => this.setState({ pxFq: o === j ? -1 : j }) })); })(),
           ladder: ladder.map((l, j) => Object.assign({ cls: j === ladder.length - 1 ? 'top' : '' }, l)),
           rtabs: [{ r: 'All', n: CARDS.length, on: rsel < 0, cls: rsel < 0 ? 'on' : '', dot: 'background: #7CC4FF;', pick: () => this.setState({ ppR: -1 }) }].concat(RN.map((r, j) => ({ r, n: CARDS.filter((c) => c.r === r).length, on: j === rsel, cls: j === rsel ? 'on' : '', style: '', dot: 'background: ' + RC[j] + ';', pick: () => this.setState({ ppR: j }) }))),
           cards: rsel < 0 ? CARDS : CARDS.filter((c) => c.r === RN[rsel])

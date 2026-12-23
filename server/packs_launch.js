@@ -110,6 +110,11 @@ async function capState(c, userId, cfg) {
   (await c.all(`SELECT card, count(*)::int n FROM user_cards WHERE card = ANY($1) AND user_id = ANY($2::int[]) AND status <> 'revoked' AND created_at >= ${MONTH0} GROUP BY card`, [ids, people])).forEach((r) => { st.person[r.card] = r.n; });
   return st;
 }
+// Cards drawn this UTC month by all traders, per card id (the public Packs page leaves out a card that met its monthly limit)
+async function monthDrawn(ids, q) {
+  if (!ids.length) return {};
+  return Object.fromEntries((await (q || db).all(`SELECT card, count(*)::int n FROM user_cards WHERE card = ANY($1) AND status <> 'revoked' AND created_at >= ${MONTH0} GROUP BY card`, [ids])).map((r) => [r.card, r.n]));
+}
 const blocked = (st) => new Set([...st.capped.values()].filter((x) => (x.monthCap > 0 && (st.month[x.id] || 0) >= x.monthCap) || (x.personCap > 0 && (st.person[x.id] || 0) >= x.personCap)).map((x) => x.id));
 function took(st, id) { if (st.capped.has(id)) { st.month[id] = (st.month[id] || 0) + 1; st.person[id] = (st.person[id] || 0) + 1; } }
 
@@ -489,5 +494,5 @@ async function migrate() {
   return res;
 }
 
-module.exports = { collection, spareCounts, flairOf, pickSpares, SOURCES, SLOTS, SLOT_WORDS, MONEY_FX, packSrc, isStatus, cardFields, normalizeLaunch, checkLaunch, capState, blocked, took, statusOf, equip, setProgress, setCheck, tradeUp, chase, takeBackTrade, tradedEnds,
+module.exports = { monthDrawn, collection, spareCounts, flairOf, pickSpares, SOURCES, SLOTS, SLOT_WORDS, MONEY_FX, packSrc, isStatus, cardFields, normalizeLaunch, checkLaunch, capState, blocked, took, statusOf, equip, setProgress, setCheck, tradeUp, chase, takeBackTrade, tradedEnds,
   comebackFrom, useComeback, onFulfil, usePriority, onPayoutRequest, onPayoutClosed, splitGross, onPayoutPaid, splitTaken, capPerk, ORIGIN, ORIGIN_JOIN, originStats, expCost, costReport, LAUNCH_MIGR, LAUNCH_MIN, migrate };
