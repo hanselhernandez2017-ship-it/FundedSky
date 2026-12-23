@@ -984,6 +984,8 @@ db.job(() => migrate()).then(() => db.job(async () => {
     try { const r = await require('./packs_launch').migrate(); if (r) console.log('Packs updated to the launch lineup: ' + r.result); } catch (e) { console.error('packs launch update', e.message); }
     // the public Packs page's card sections split (owner, Dec 2026: "Money Off" held most cards); staff edits kept and listed (kv migr.packskinds.v1)
     try { const r = await require('./packs').migrateKinds(); if (r) console.log('Pack card sections updated: ' + r.result); } catch (e) { console.error('pack sections update', e.message); }
+    // Comeback Pass after any paid evaluation (owner, Dec 23 2026): the old built-in "full price" words go; staff edits kept (kv migr.comebackwords.v1)
+    try { const r = await require('./packs_launch').migrateWords(); if (r) console.log('Comeback Pass words updated: ' + r.result); } catch (e) { console.error('comeback words update', e.message); }
     try { const r = await require('./contentperps').legalOnce(); if (r && r.length) console.log('Legal documents: new versions recorded (' + r.map((x) => x.doc).join(', ') + ')'); } catch (e) { console.error('perps legal versions', e.message); }
   }
   // plan names in saved text: Sprint is Starter and Wide is Pro (owner, Dec 21 2026); only still-default text changes (server/planrename.js)

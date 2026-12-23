@@ -14,8 +14,9 @@
 //   in get status 'traded' and traded_to; the new card keeps from_cards. A refund follows these links (chase) to take back what an
 //   order's cards became, and gives back the other cards traded in with them.
 // - Comeback Pass (fx.t 'comeback'): used on a failed evaluation, it saves a code for 50% off one evaluation of the same plan and size
-//   (the plan id carries the route, 1-Step or 2-Step), valid until 7 days after the failure. Only for an evaluation bought at full
-//   price on a paid order (no discount, no code), never a free, competition or Comeback account. At most cfg.comeback.perPerson per
+//   (the plan id carries the route, 1-Step or 2-Step), valid until 7 days after the failure. For any evaluation bought on a paid order,
+//   sale prices, bundles, promo codes and discount cards included (owner, Dec 23 2026); never a free, competition or Comeback account,
+//   nor the one account of an order a free-account or Comeback code paid for (paidBy). At most cfg.comeback.perPerson per
 //   person in cfg.comeback.perDays days, and only with a verified identity. At checkout it is priced by core.priceCart (cardTake, kind
 //   'comeback'), so the plan floor and the 50% total ceiling hold. The account bought with it is marked perks.comeback (onFulfil).
 // - Priority Payout (fx.t 'priority'): one payout gets a review target (payouts.priority_due, 24 hours), shown to staff and the trader.
@@ -23,7 +24,8 @@
 // - Value caps: a split card stops adding once it has added card.valueCap dollars to payouts (perks.splitCap, counted when a payout is
 //   paid, onPayoutPaid), and Fast Track lets a first payout through on its eased rules for at most card.valueCap (perks.fastTrack.cap).
 //   The quote applies both (rules.cardCaps); requestPayout records what the split card added (payouts.perks.split).
-// - migrate(): the one-time update of the saved config (kv migr.packslaunch.v1).
+// - migrate(): the one-time update of the saved config (kv migr.packslaunch.v1). migrateWords(): the old "full price" Comeback
+//   wording in a saved config, once (kv migr.comebackwords.v1).
 const crypto = require('crypto');
 const db = require('./db');
 const { bad, clean, round2 } = require('./util');
@@ -259,10 +261,27 @@ async function takeBackTrade(c, x, why, keep) {
 }
 
 // ---------- Comeback Pass ----------
+const KEEP_PAID = 'Keep the card for a paid evaluation.';
+// The account an order's free-account code (free_eval) or Comeback code paid for: { id, kind } or null. The same one checkout priced
+// (core.priceCart: the first evaluation line of the code's size, and plan when the code has one; a Comeback code: its plan and size)
+// and fulfilment marks (onFulfil): the first such account the order opened.
+async function paidBy(c, o, cat) {
+  const code = o && o.meta && o.meta.coupon; if (!code) return null;
+  const k = await c.one("SELECT kind, size, meta FROM coupons WHERE code=$1 AND kind IN ('free_eval','comeback')", [code]); if (!k) return null;
+  const m = k.meta || {}; let plan = m.plan || null; const size = k.kind === 'free_eval' ? Number(k.size) || Number(m.size) || 25000 : Number(m.size);
+  if (k.kind === 'free_eval') {
+    const isEval = (id) => { const p = require('./core').planDef(cat, id); return !!p && p.kind !== 'funded' && id !== 'instant'; };
+    const it = (Array.isArray(o.items) ? o.items : []).find((x) => x && Number(x.size) === size && isEval(x.plan) && (!plan || x.plan === plan));
+    if (!it) return null; plan = it.plan;
+  }
+  if (!plan || !(size > 0)) return null;
+  const r = await c.one('SELECT id FROM accounts WHERE order_id=$1 AND plan=$2 AND size=$3 AND parent_id IS NULL ORDER BY created_at, id LIMIT 1', [o.id, plan, size]);
+  return r ? { id: r.id, kind: k.kind } : null;
+}
 // Is this failed evaluation one a Comeback Pass can come from? { root, until } or throws the reason in the trader's words
 async function comebackFrom(c, user, a, fx, cfg) {
   const PK = P(); const cat = await require('./core').catalog();
-  if (PK.prizeOrComp(a)) bad(`${a.id} is a competition ${a.comp ? '' : 'prize '}account, so it can't give a Comeback Pass. Keep the card for an evaluation bought at full price.`);
+  if (PK.prizeOrComp(a)) bad(`${a.id} is a competition ${a.comp ? '' : 'prize '}account, so it can't give a Comeback Pass. ${KEEP_PAID}`);
   if (!PK.eligible('failed', a)) bad('A Comeback Pass is used on an evaluation that failed. Pick one of those.');
   const days = Math.max(1, whole(fx.days, 7)); const at = a.breached_at ? new Date(a.breached_at) : null;
   // a 24-hour pause after a fail (risk review, Dec 23 2026): no instant rebuy while the loss is fresh
@@ -272,11 +291,15 @@ async function comebackFrom(c, user, a, fx, cfg) {
   const root = rootId === a.id ? a : await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2', [rootId, user.id]);
   if (!root) bad('This evaluation can\'t be used for a Comeback Pass.');
   const perks = Object.assign({}, root.perks || {}, a.perks || {});
-  if (perks.comeback) bad(`${a.id} was bought with a Comeback Pass, so it can't give another one. Keep the card for an evaluation bought at full price.`);
-  if (perks.fromCard || perks.free || PK.prizeOrComp(root)) bad(`${a.id} was not bought, so it can't give a Comeback Pass. Keep the card for an evaluation bought at full price.`);
-  const o = root.order_id ? await c.one('SELECT id, status, total, discount, promo, meta FROM orders WHERE id=$1', [root.order_id]) : null;
-  if (!o || o.status !== 'paid' || !(Number(o.total) > 0)) bad(`${a.id} was not bought on a paid order, so it can't give a Comeback Pass.`);
-  if (Number(o.discount) > 0 || o.promo || (o.meta && (o.meta.coupon || o.meta.chargeback))) bad(`${a.id} was bought with a discount, so it can't give a Comeback Pass. It works on evaluations bought at full price.`);
+  if (perks.comeback) bad(`${a.id} was bought with a Comeback Pass, so it can't give another one. ${KEEP_PAID}`);
+  if (perks.fromCard || perks.free || PK.prizeOrComp(root)) bad(`${a.id} was not bought, so it can't give a Comeback Pass. ${KEEP_PAID}`);
+  const o = root.order_id ? await c.one('SELECT id, status, total, items, meta FROM orders WHERE id=$1', [root.order_id]) : null;
+  if (!o || o.status !== 'paid' || !(Number(o.total) > 0)) bad(`${a.id} was not bought on a paid order, so it can't give a Comeback Pass. ${KEEP_PAID}`);
+  if (o.meta && o.meta.chargeback) bad(`${a.id}'s order has a payment dispute, so it can't give a Comeback Pass.`);
+  // Any paid evaluation counts, with a sale price, a bundle, a promo code or a discount card on its order (owner, Dec 23 2026). Not
+  // the one account on that order a free-account code or a Comeback code paid for (paidBy), even in an order that cost something.
+  const by = await paidBy(c, o, cat);
+  if (by && by.id === root.id) bad(by.kind === 'comeback' ? `${a.id} was bought with a Comeback Pass, so it can't give another one. ${KEEP_PAID}` : `${a.id} was free with a reward code, so it can't give a Comeback Pass. ${KEEP_PAID}`);
   const plan = require('./core').planDef(cat, root.plan);
   if (!plan || plan.active === false || plan.forSale === false || !require('./core').sizeDef(cat, root.plan, root.size)) bad('That evaluation is not on sale any more, so this card stays in your collection.');
   if (await c.one("SELECT 1 FROM coupons WHERE kind='comeback' AND user_id=$1 AND meta->>'from'=$2 AND NOT (meta ? 'revoked') LIMIT 1", [user.id, a.id])) bad(`A Comeback Pass was already used on ${a.id}.`);
@@ -494,5 +517,40 @@ async function migrate() {
   return res;
 }
 
+// One-time (owner, Dec 23 2026: a Comeback Pass works after any paid evaluation, not only one bought at full price): the saved Comeback
+// Pass text and the Second Chance section text take the new built-in words only while they still hold the old built-in ones; text staff
+// edited is kept and listed. Cards traders hold are not touched (the rule only got wider). Claimed in the same transaction as the
+// change: a failed run is tried again on the next start. Audit entry 'packs.comeback', report in kv migr.comebackwords.v1.
+const WORDS_MIGR = 'migr.comebackwords.v1';
+const OLD_WORDS = {
+  card: 'Failed an evaluation you bought at full price? 50% off the same plan, size and route within 7 days. One per person every 30 days. Verified identity needed.',
+  kind: '{items}: money off another try after a failed evaluation you bought at full price. The card says how long you have.'
+};
+async function migrateWords() {
+  const PK = P(); const d = PK.DEF.cards.find((x) => x.id === 'rcomeback'); const dk = PK.DEF.kinds['Second Chance'];
+  const res = await db.tx(async (c) => {
+    const claim = await c.one("INSERT INTO kv(k,v) VALUES($1, jsonb_build_object('at', now()::text, 'state', 'claimed')) ON CONFLICT (k) DO NOTHING RETURNING k", [WORDS_MIGR]); if (!claim) return null;
+    const row = await c.one('SELECT v FROM kv WHERE k=$1 FOR UPDATE', [PK.KEY]); const rep = { replaced: [], already: [], kept: [] }; let changed = false;
+    if (row && row.v && typeof row.v === 'object') {
+      const v = row.v; const x = (Array.isArray(v.cards) ? v.cards : []).find((y) => y && y.id === 'rcomeback');
+      if (!x || !x.desc || x.desc === d.desc) rep.already.push('card');
+      else if (x.desc === OLD_WORDS.card) { x.desc = d.desc; rep.replaced.push('card'); changed = true; }
+      else rep.kept.push({ what: 'card', id: 'rcomeback', name: x.name || d.name, text: x.desc, why: 'edited by staff' });
+      const k = v.kinds && typeof v.kinds === 'object' ? v.kinds['Second Chance'] : null;
+      // a section's text equal to the built-in one is not saved (packs.storedKinds), so the old built-in text goes and the new one applies
+      if (!k || !k.text || k.text === dk.text) rep.already.push('section');
+      else if (k.text === OLD_WORDS.kind) { delete k.text; rep.replaced.push('section'); changed = true; }
+      else rep.kept.push({ what: 'section', kind: 'Second Chance', text: k.text, why: 'edited by staff' });
+      if (changed) await c.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [PK.KEY, JSON.stringify(v)]);
+    }
+    const result = !row ? 'none' : rep.kept.length ? 'partial' : changed ? 'replaced' : 'unchanged';
+    await c.q("UPDATE kv SET v = v || jsonb_build_object('state', 'done', 'result', $2::text, 'report', $3::jsonb), updated_at=now() WHERE k=$1", [WORDS_MIGR, result, JSON.stringify(rep)]);
+    if (changed || rep.kept.length) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['packs.comeback', 'packs', JSON.stringify(Object.assign({ migration: WORDS_MIGR, result }, rep))]);
+    return Object.assign({ result }, rep);
+  });
+  if (res && (res.replaced.length || res.kept.length)) { await PK.config(true); try { require('./landing').clear(); } catch (e) { /* refreshes within 30 seconds */ } if (res.kept.length) console.log(`[migr] Comeback Pass words: ${res.kept.length} staff text(s) kept (${WORDS_MIGR})`); }
+  return res;
+}
+
 module.exports = { monthDrawn, collection, spareCounts, flairOf, pickSpares, SOURCES, SLOTS, SLOT_WORDS, MONEY_FX, packSrc, isStatus, cardFields, normalizeLaunch, checkLaunch, capState, blocked, took, statusOf, equip, setProgress, setCheck, tradeUp, chase, takeBackTrade, tradedEnds,
-  comebackFrom, useComeback, onFulfil, usePriority, onPayoutRequest, onPayoutClosed, splitGross, onPayoutPaid, splitTaken, capPerk, ORIGIN, ORIGIN_JOIN, originStats, expCost, costReport, LAUNCH_MIGR, LAUNCH_MIN, migrate };
+  comebackFrom, useComeback, onFulfil, usePriority, onPayoutRequest, onPayoutClosed, splitGross, onPayoutPaid, splitTaken, capPerk, ORIGIN, ORIGIN_JOIN, originStats, expCost, costReport, LAUNCH_MIGR, LAUNCH_MIN, migrate, WORDS_MIGR, OLD_WORDS, migrateWords, paidBy };

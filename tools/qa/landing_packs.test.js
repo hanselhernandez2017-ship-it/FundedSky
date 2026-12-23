@@ -42,7 +42,15 @@ test('public pack data follows the Back Office settings', { skip: !DB_OK }, asyn
   // the home page's lines and the Packs description name what the packs hold, in section order
   assert.deepEqual(d.perks.long, ['checkout discounts', 'add-on perks', 'comeback passes', 'payout perks', 'split upgrades', 'collectible status cards']);
   assert.deepEqual(d.perks.short, ['discounts', 'add-on perks', 'comeback passes', 'payout perks', 'split upgrades', 'status cards']);
-  assert.match(L.packsDesc(d), /: checkout discounts, add-on perks, comeback passes, payout perks, split upgrades and collectible status cards\. /);
+  // the search description is short (owner, Dec 23 2026) and grouped from the same sections: discounts, payout perks, status cards
+  assert.equal(L.packsDesc(d), 'Free card packs with qualifying orders: checkout discounts, payout perks and collectible status cards.'); assert.ok(L.packsDesc(d).length <= L.DESC_MAX);
+  { const only = (kinds) => Object.assign({}, d, { cards: d.cards.filter((c) => kinds.includes(c.kind)) });
+    assert.equal(L.packsDesc(only(['Second Chance'])), 'Free card packs with qualifying orders: checkout discounts.', 'a Second Chance card alone counts as a checkout discount');
+    assert.equal(L.packsDesc(only(['Split', 'Status'])), 'Free card packs with qualifying orders: payout perks and collectible status cards.');
+    assert.equal(L.packsDesc(only(['Add-On', 'Payout'])), 'Free card packs with qualifying orders: checkout discounts and payout perks.');
+    assert.equal(L.packsDesc(Object.assign(only(['Status', 'Discount']), { kinds: Object.fromEntries(Object.entries(d.kinds).sort((x, y) => (x[0] === 'Status' ? -1 : y[0] === 'Status' ? 1 : 0))) })), 'Free card packs with qualifying orders: collectible status cards and checkout discounts.', 'in the page order of the sections');
+    assert.equal(L.packsDesc(Object.assign(only(['Discount']), { ladder: [] })), 'Card packs with checkout discounts.', 'no free packs from orders: no "Free"');
+    const every = Object.assign({}, d, { cards: Object.keys(d.kinds).map((k) => ({ kind: k })) }); assert.ok(L.packsDesc(every).length <= L.DESC_MAX, L.packsDesc(every)); }
   // a card left in an old section says the same phrase once
   { const c = clone(await PK.config(true)); c.cards.find((x) => x.id === 'c5').kind = 'Checkout'; c.cards.find((x) => x.id === 'upriority').kind = 'Funded';
     await PK.saveConfig(c, null); const y = await get();
@@ -74,7 +82,7 @@ test('public pack data follows the Back Office settings', { skip: !DB_OK }, asyn
   assert.ok(names(d, 'jet').includes('Renamed Card')); assert.ok(!names(d, 'jet').includes('Priority Payout'), 'a card switched off is not listed');
   assert.equal(d.cards.length, 21); assert.equal(d.ladder[0].min, 140); assert.equal(d.kinds.Funded.title, 'Funded Extras');
   assert.ok(!names(d, 'orbit').includes('Renamed Card'), 'a rarity with no odds drops nothing');
-  assert.match(L.packsDesc(d), /^Free card packs with qualifying orders/);
+  assert.match(L.packsDesc(d), /^Free card packs with qualifying orders: checkout discounts, payout perks and collectible status cards\.$/);
 
   // a card for shop packs only is listed only while the shop is on
   cfg.cards.find((c) => c.id === 'u10').src = ['shop'];

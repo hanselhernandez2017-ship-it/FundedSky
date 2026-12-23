@@ -121,7 +121,7 @@ if (DB_OK) {
   test.before(async () => {
     db = require('../../server/db'); core = require('../../server/core');
     await db.q(require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'server', 'schema.sql'), 'utf8'));
-    kvBack = await db.all("SELECT k, v FROM kv WHERE k IN ('packs.config', $1, 'settings.flags')", [LA.LAUNCH_MIGR]);
+    kvBack = await db.all("SELECT k, v FROM kv WHERE k IN ('packs.config', $1, $2, 'settings.flags')", [LA.LAUNCH_MIGR, LA.WORDS_MIGR]);
     auditFrom = Number((await db.one('SELECT coalesce(max(id),0) AS m FROM audit')).m);
     await db.q("INSERT INTO kv(k,v) VALUES('settings.flags', '{\"packs\": true}') ON CONFLICT (k) DO UPDATE SET v = kv.v || '{\"packs\": true}'");
     await putCfg(PK.normalize(null));
@@ -133,7 +133,7 @@ if (DB_OK) {
     await db.q('DELETE FROM points_log WHERE user_id = ANY($1)', [USERS]); await db.q('DELETE FROM notifications WHERE user_id = ANY($1)', [USERS]);
     await db.q('UPDATE accounts SET parent_id=NULL WHERE id = ANY($1)', [FSIDS]);
     await db.q('DELETE FROM accounts WHERE id = ANY($1)', [FSIDS]); await db.q('DELETE FROM orders WHERE user_id = ANY($1)', [USERS]); await db.q('DELETE FROM users WHERE id = ANY($1)', [USERS]);
-    await db.q("DELETE FROM kv WHERE k IN ('packs.config', $1, 'settings.flags')", [LA.LAUNCH_MIGR]);
+    await db.q("DELETE FROM kv WHERE k IN ('packs.config', $1, $2, 'settings.flags')", [LA.LAUNCH_MIGR, LA.WORDS_MIGR]);
     for (const r of kvBack) await db.q('INSERT INTO kv(k,v) VALUES($1,$2)', [r.k, JSON.stringify(r.v)]);
     await db.end();
   });
@@ -272,7 +272,7 @@ T2('refunds follow trade-up lineage: the result goes back, the other cards trade
   const fl = (await db.one('SELECT meta FROM orders WHERE id=$1', [s2.o.id])).meta.refundFlags; assert.equal(fl.items.filter((x) => /already used/.test(x.what)).length, 1, JSON.stringify(fl.items));
 });
 
-T2('Comeback Pass: from a full-price failed evaluation within 7 days, verified identity, once per person in 30 days; 50% at checkout within the floor', async () => {
+T2('Comeback Pass: from a failed paid evaluation within 7 days, verified identity, once per person in 30 days; 50% at checkout within the floor', async () => {
   const k = kycOf('Casey Comeback'); const u = await mkUser({ kyc: k, kycStatus: 'verified' });
   const o = await order(u.id); const ev = await failed(u.id, { order: o.id });
   const cb = await card(u.id, 'rcomeback');
@@ -296,8 +296,27 @@ T2('Comeback Pass: from a full-price failed evaluation within 7 days, verified i
   await assert.rejects(PK.useCard(twin, await card(twin.id, 'rcomeback'), { account: tev }), /every 30 days/);
   // which failed evaluations can give one
   const v = await mkUser({ kyc: kycOf('Vera Rules'), kycStatus: 'verified' }); const vc = async () => card(v.id, 'rcomeback');
-  await assert.rejects(PK.useCard(v, await vc(), { account: await failed(v.id, { order: (await order(v.id, { discount: 40, total: 359 })).id }) }), /bought with a discount/);
   await assert.rejects(PK.useCard(v, await vc(), { account: await failed(v.id, { order: (await order(v.id, { total: 0 })).id }) }), /not bought on a paid order/);
+  await assert.rejects(PK.useCard(v, await vc(), { account: await failed(v.id) }), /not bought on a paid order/, 'a staff grant has no order');
+  await assert.rejects(PK.useCard(v, await vc(), { account: await failed(v.id, { order: (await order(v.id)).id, perks: { fromCard: 'Free $25K Evaluation' } }) }), /was not bought/, 'a free evaluation card');
+  await assert.rejects(PK.useCard(v, await vc(), { account: await failed(v.id, { order: (await order(v.id)).id, perks: { free: true } }) }), /was not bought/);
+  await assert.rejects(PK.useCard(v, await vc(), { account: await failed(v.id, { order: (await order(v.id, { meta: { chargeback: true } })).id }) }), /payment dispute/);
+  // in a paid order, the one account a free-account code paid for (the first of its size), and the one a Comeback code paid for even
+  // when fulfilment did not mark it, can't give one; the other accounts of that order can
+  const fz = 'QAFREE' + crypto.randomBytes(3).toString('hex').toUpperCase(); await db.q("INSERT INTO coupons(code,user_id,pct,label,kind,source,size,used) VALUES($1,$2,0,'QA free','free_eval','reward',25000,true)", [fz, v.id]);
+  const fo = await order(v.id, { items: [{ plan: 'classic', size: 25000, qty: 1 }, { plan: 'classic', size: 50000, qty: 1 }], subtotal: 598, discount: 199, total: 399, meta: { coupon: fz } });
+  const fFree = await failed(v.id, { size: 25000, order: fo.id }); const fPaid = await failed(v.id, { order: fo.id });
+  await assert.rejects(PK.useCard(v, await vc(), { account: fFree }), /free with a reward code/);
+  const cz = 'FS-BACK-QA' + crypto.randomBytes(2).toString('hex').toUpperCase(); await db.q("INSERT INTO coupons(code,user_id,pct,label,kind,source,used,meta) VALUES($1,$2,50,'QA back','comeback','card',true,$3)", [cz, (await mkUser()).id, JSON.stringify({ plan: 'classic', size: 50000, from: 'X' })]);
+  await assert.rejects(PK.useCard(v, await vc(), { account: await failed(v.id, { order: (await order(v.id, { discount: 199, total: 200, meta: { coupon: cz } })).id }) }), /bought with a Comeback Pass/);
+  // any paid evaluation counts (owner, Dec 23 2026): a promo code, a sale or bundle discount, a discount card on the order
+  for (const o of [{ discount: 40, total: 359, promo: 'QASALE' }, { subtotal: 299, total: 299 }, { discount: 60, total: 339, meta: { coupon: 'QA-CARD' } }]) {
+    const w = await mkUser({ kyc: kycOf('Dana Deal'), kycStatus: 'verified' }); const wev = await failed(w.id, { order: (await order(w.id, o)).id });
+    const wr = await PK.useCard(w, await card(w.id, 'rcomeback'), { account: wev }); assert.match(wr.code, /^FS-BACK-/, JSON.stringify(o));
+    assert.equal((await db.one('SELECT pct FROM coupons WHERE code=$1', [wr.code])).pct, 50);
+  }
+  { const w = await mkUser({ kyc: kycOf('Paul Paid'), kycStatus: 'verified' }); await db.q('UPDATE orders SET user_id=$1 WHERE id=$2', [w.id, fo.id]); await db.q('UPDATE accounts SET user_id=$1 WHERE id=$2', [w.id, fPaid]);
+    assert.match((await PK.useCard(w, await card(w.id, 'rcomeback'), { account: fPaid })).code, /^FS-BACK-/, 'the paid account of an order with a free-account code'); }
   await assert.rejects(PK.useCard(v, await vc(), { account: await failed(v.id, { order: (await order(v.id)).id, breachedAt: new Date(Date.now() - 8 * 864e5) }) }), /within 7 days/);
   await assert.rejects(PK.useCard(v, await vc(), { account: await failed(v.id, { order: (await order(v.id)).id, perks: { comeback: { from: 'X' } } }) }), /bought with a Comeback Pass/);
   await assert.rejects(PK.useCard(v, await vc(), { account: await failed(v.id, { order: (await order(v.id)).id, comp: 'C-QA' }) }), /competition/);
@@ -396,6 +415,29 @@ T2('launch migration: built-in values move to the launch lineup, staff edits kep
   // already on the launch lineup: nothing to change
   await db.q('DELETE FROM kv WHERE k=$1', [LA.LAUNCH_MIGR]); await putCfg(PK.normalize(null)); assert.equal((await LA.migrate()).result, 'unchanged');
   await db.q("DELETE FROM kv WHERE k IN ('packs.config', $1)", [LA.LAUNCH_MIGR]); assert.equal((await LA.migrate()).result, 'none');
+  await putCfg(PK.normalize(null));
+});
+
+T2('Comeback words: the old built-in "full price" text of the card and its section takes the new words once; staff text is kept and listed', async () => {
+  const d = PK.DEF.cards.find((c) => c.id === 'rcomeback'); assert.doesNotMatch(d.desc, /full price/i); assert.doesNotMatch(PK.DEF.kinds['Second Chance'].text, /full price/i);
+  assert.ok(d.desc.length <= 200);
+  const old = () => { const v = clone(PK.normalize(null)); v.cards.find((c) => c.id === 'rcomeback').desc = LA.OLD_WORDS.card; v.kinds = { 'Second Chance': { order: 3, text: LA.OLD_WORDS.kind } }; return v; };
+  const shown = async () => { const cfg = await PK.config(true); return [cfg.cards.find((c) => c.id === 'rcomeback').desc, cfg.kinds['Second Chance'].text]; };
+  await db.q('DELETE FROM kv WHERE k=$1', [LA.WORDS_MIGR]); await putCfg(old());
+  assert.deepEqual(await shown(), [LA.OLD_WORDS.card, LA.OLD_WORDS.kind], 'saved text is what shows before the update');
+  const both = await Promise.all([LA.migrateWords(), LA.migrateWords()]); assert.equal(both.filter(Boolean).length, 1); const r = both.find(Boolean);
+  assert.equal(r.result, 'replaced'); assert.deepEqual(r.replaced, ['card', 'section']);
+  assert.deepEqual(await shown(), [d.desc, PK.DEF.kinds['Second Chance'].text]);
+  const sv = (await db.one("SELECT v FROM kv WHERE k='packs.config'")).v; assert.equal(sv.kinds['Second Chance'].text, undefined, 'the built-in section text is not saved'); assert.equal(sv.kinds['Second Chance'].order, 3);
+  assert.ok(await db.one("SELECT 1 FROM audit WHERE action='packs.comeback' AND id > $1", [auditFrom]));
+  assert.equal(await LA.migrateWords(), null, 'second run does nothing');
+  // staff text is kept and listed
+  const s = old(); s.cards.find((c) => c.id === 'rcomeback').desc = 'Staff words for the pass.'; s.kinds['Second Chance'].text = 'Staff section words.';
+  await db.q('DELETE FROM kv WHERE k=$1', [LA.WORDS_MIGR]); await putCfg(s); const r2 = await LA.migrateWords();
+  assert.equal(r2.result, 'partial'); assert.deepEqual(r2.kept.map((k) => k.what), ['card', 'section']); assert.deepEqual(await shown(), ['Staff words for the pass.', 'Staff section words.']);
+  // already on the new words, and no saved config
+  await db.q('DELETE FROM kv WHERE k=$1', [LA.WORDS_MIGR]); await putCfg(PK.normalize(null)); assert.equal((await LA.migrateWords()).result, 'unchanged');
+  await db.q("DELETE FROM kv WHERE k IN ('packs.config', $1)", [LA.WORDS_MIGR]); assert.equal((await LA.migrateWords()).result, 'none');
   await putCfg(PK.normalize(null));
 });
 

@@ -60,7 +60,7 @@ const DEF = {
     { id: 'r15', r: 'Rare', kind: 'Discount', big: '15%', name: 'Extra 15% Off', desc: '15% off the evaluations in your next order, up to $150.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 15, maxOff: 150 }, active: true, cost: 6.27, src: ['earned', 'shop'], set: 'launch' },
     { id: 'rwide', r: 'Rare', kind: 'Discount', big: '20%', name: '20% Off a Pro Evaluation', desc: '20% off Pro evaluations in your next order, up to $200.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 20, maxOff: 200, plan: 'wide' }, active: true, cost: 11.39, src: ['earned', 'shop'], set: 'launch' },
     { id: 'rfeeback', r: 'Rare', kind: 'Add-On', big: 'Free', name: 'Free Fee Back Add-On', desc: 'Fee Back is free on one evaluation in your next order, up to $75. Add Fee Back to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'feeBack', maxOff: 75 }, active: true, cost: 3.21, src: ['earned', 'shop'], set: 'launch' },
-    { id: 'rcomeback', r: 'Rare', kind: 'Second Chance', big: '50%', name: 'Comeback Pass', desc: 'Failed an evaluation you bought at full price? 50% off the same plan, size and route within 7 days. One per person every 30 days. Verified identity needed.', uses: '1 use', on: 'failed', fx: { t: 'comeback', pct: 50, days: 7 }, active: true, cost: 28.45, src: ['earned', 'shop'], monthCap: 100, set: 'launch' },
+    { id: 'rcomeback', r: 'Rare', kind: 'Second Chance', big: '50%', name: 'Comeback Pass', desc: 'Failed an evaluation you paid for? 50% off the same plan, size and route within 7 days. One per person every 30 days. Verified identity needed.', uses: '1 use', on: 'failed', fx: { t: 'comeback', pct: 50, days: 7 }, active: true, cost: 28.45, src: ['earned', 'shop'], monthCap: 100, set: 'launch' },
     { id: 's_frame', r: 'Rare', kind: 'Status', big: 'Frame', name: 'Leaderboard Frame', desc: 'A Launch Season frame around your name on leaderboards. Cosmetic only, with no cash value.', uses: 'Collectible', on: 'status', fx: { t: 'status', slot: 'frame' }, active: true, cost: 0, src: ['earned', 'shop'], set: 'launch' },
     { id: 'rcons', r: 'Rare', kind: 'Funded', big: 'No Rule', name: 'Skip Consistency Once', desc: 'No consistency check on your next payout.', uses: '1 payout', on: 'funded', fx: { t: 'payCons' }, active: false, cost: 6 },
     { id: 'e25', r: 'Epic', kind: 'New Account', big: 'Free $25K', name: 'Free $25K Essential', desc: 'A $25K Essential evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'essential', size: 25000 }, active: false, cost: 12 },
@@ -108,7 +108,7 @@ const DEF = {
   kinds: {
     Discount: { title: 'Evaluation Discounts', text: 'Money off the evaluations in your next order, on top of any live offer. Each card says the plan it covers and the most it takes off.', order: 1 },
     'Add-On': { title: 'Add-On Perks', text: 'Money off add-ons, or add-ons free, in your next order. Each card says which add-on it covers and the most it takes off.', order: 2 },
-    'Second Chance': { title: 'Second Chance', text: '{items}: money off another try after a failed evaluation you bought at full price. The card says how long you have.', order: 3 },
+    'Second Chance': { title: 'Second Chance', text: '{items}: money off another try after a failed evaluation you paid for. The card says how long you have.', order: 3 },
     Payout: { title: 'Payout Perks', text: '{items} for a funded account from a paid evaluation, each with the limits written on it.', order: 4 },
     Split: { title: 'Split Upgrades', text: '{items} for a funded account from a paid evaluation: a bigger share of the profit, up to the amount written on each card.', order: 5 },
     Status: { title: 'Status Items', text: '{items}. Cosmetic only: you equip them, and they have no cash value.', order: 6 },
@@ -676,7 +676,7 @@ async function useCard(user, cardUid, body) {
     let usedOn = ''; let done = ''; let extra = {}; let coupon = null; let extraAudit = {}; let said = '';
     if (fx.t === 'status') bad(`${cd.name || 'This card'} is a status item: it stays in your collection. Equip it from your collection instead.`);
     if (fx.t === 'comeback') {
-      // a code for 50% off the same evaluation, from a failed one bought at full price (packs_launch.useComeback has every rule)
+      // a code for 50% off the same evaluation, from a failed paid one (packs_launch.useComeback has every rule)
       const r = await LA().useComeback(c, user, uc, cd, body && body.account); usedOn = r.usedOn; coupon = r.coupon; done = r.done; extra = r.extra; extraAudit = r.audit;
     } else if (cd.on === 'checkout') {
       // a reset discount is only worth anything on an old futures evaluation that can still be reset

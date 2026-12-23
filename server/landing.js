@@ -82,12 +82,21 @@ function perkWords(kinds, cards) {
   const has = new Set(cards.map((c) => c.kind)); const L = Object.keys(kinds).filter((k) => has.has(k) && PERK_WORDS[k]).map((k) => PERK_WORDS[k]);
   return { long: [...new Set(L.map((w) => w[0]))], short: [...new Set(L.map((w) => w[1]))] };
 }
-// The Packs page's search description, from the same data (Back Office › Analytics › SEO still overrides it)
+// The Packs page's search description, from the same data (Back Office › Analytics › SEO still overrides it). Short enough for a
+// search result (DESC_MAX): the sections are grouped into a few phrases, in the page order of the sections, said once each; the
+// on-page lines keep the full perkWords list.
+const DESC_MAX = 160;
+const DESC_WORDS = { Discount: 'checkout discounts', 'Add-On': 'checkout discounts', 'Second Chance': 'checkout discounts', Checkout: 'checkout discounts', Payout: 'payout perks', Split: 'payout perks', Funded: 'payout perks',
+  Status: 'collectible status cards', Evaluation: 'evaluation perks', 'Any Account': 'account perks', 'New Account': 'free accounts' };
 function packsDesc(pk) {
   if (!pk || !pk.packs.length) return '';
-  const L = pk.perks.long;
-  const what = L.length > 1 ? L.slice(0, -1).join(', ') + ' and ' + L[L.length - 1] : L[0] || 'collectible cards';
-  return `${pk.ladder.some((t) => t.packs.length) ? 'Free card packs with qualifying orders' : 'Card packs'}: ${what}. The odds for every pack are published.`;
+  const has = new Set((pk.cards || []).map((c) => c.kind));
+  const L = [...new Set(Object.keys(pk.kinds || {}).filter((k) => has.has(k) && DESC_WORDS[k]).map((k) => DESC_WORDS[k]))];
+  const head = pk.ladder.some((t) => t.packs.length) ? 'Free card packs' : 'Card packs';
+  const tail = pk.ladder.some((t) => t.packs.length) ? ' with qualifying orders' : '';
+  const say = (w) => `${head}${tail ? tail + ':' : ' with'} ${w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w[w.length - 1] : w[0] || 'collectible cards'}.`;
+  let w = L; while (w.length > 1 && say(w).length > DESC_MAX) w = w.slice(0, -1);
+  return say(w).slice(0, DESC_MAX);
 }
 
 async function affTiers() {
@@ -245,4 +254,4 @@ async function page(req, res, publicCatalog, user, file, extra, noscript) {
   res.type('html').send(out);
 }
 
-module.exports = { data, clear, page, livePromo, demoDraws, packsData, packsDesc };
+module.exports = { data, clear, page, livePromo, demoDraws, packsData, packsDesc, DESC_MAX };
