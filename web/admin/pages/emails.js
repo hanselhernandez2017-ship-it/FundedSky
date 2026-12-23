@@ -543,7 +543,7 @@ function startEmails(root) {
       case 'flowOn': if (!CAN_TPL) return; { const f = FLOWS.find((x) => x.id === id); f.paused = !f.paused; saveState(); toast(f.paused ? `${f.name} paused. Always-on emails still send.` : `${f.name} is on.`); return; }
       case 'dev': S.dev = k; break;
       case 'announce': annSend(e); return;
-      case 'test': { const d = S.edit && S.edit.id === e.id ? S.edit.f : null; F.api('/emails/test', { key: e.id, draft: d ? Object.fromEntries(EDITF.map((k2) => [k2, d[k2]])) : null }).then((r2) => toast(`Test of "${e.n}" sent to ${r2.to}`)).catch((x) => toast(x.message)); return; }
+      case 'test': { const d = S.edit && S.edit.id === e.id ? S.edit.f : null; F.api('/emails/test', { key: e.id, draft: d ? Object.fromEntries(EDITF.map((k2) => [k2, d[k2]])) : null }).then((r2) => toast(r2.status === 'logged' ? `Not sent: no email provider is connected (Settings › Integrations). The test of "${e.n}" was only logged.` : r2.status === 'failed' ? `The test of "${e.n}" could not be sent to ${r2.to}. Check the email provider in Settings › Integrations.` : r2.status === 'suppressed' ? `Not sent: ${r2.to} is on the suppression list.` : `Test of "${e.n}" sent to ${r2.to}`)).catch((x) => toast(x.message)); return; }
       case 'full': S.full = true; break;
       case 'closeFull': S.full = false; break;
       case 'range': S.range = +k; break;

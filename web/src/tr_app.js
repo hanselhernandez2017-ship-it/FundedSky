@@ -21,7 +21,7 @@
   };
   const ico = (k, attrs = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${attrs}>${IC[k]}</svg>`;
   const PAGES = [
-    { g: 'Main', items: [['accounts', 'Accounts', () => (ACC.filter((a) => a.kind !== 'breached').length ? String(ACC.filter((a) => a.kind !== 'breached').length) : null)], ['journal', 'Journal'], ['payouts', 'Payouts', () => { const n = ACC.filter((a) => a.quote && a.quote.ok).length; return n ? n + ' Ready' : null; }], ['billing', 'Billing']] },
+    { g: 'Main', items: [['accounts', 'Accounts', () => (ACC.filter((a) => a.kind !== 'breached').length ? String(ACC.filter((a) => a.kind !== 'breached').length) : null)], ['journal', 'Journal'], ['payouts', 'Payouts', () => { const n = (FS.METHODS || []).some((m) => !m.locked) ? ACC.filter((a) => a.quote && a.quote.ok).length : 0; return n ? n + '<span class="bw"> Ready</span>' : null; }], ['billing', 'Billing']] },
     { g: 'You', items: [['packs', 'Packs', () => (FS.PACKS && FS.PACKS.waiting.length ? FS.PACKS.waiting.length + ' New' : null), 'n'], ['rewards', 'Rewards'], ['competitions', 'Competitions', () => (COMPS.some((c) => c.st === 'running' || c.st === 'live') ? 'Live' : null), 'n'], ['affiliates', 'Affiliates']] },
     { g: 'Learn', items: [['education', 'Education', () => { const n = COURSES.filter((c) => c.done < c.l).length; return n ? String(n) : null; }], ['resources', 'Resources'], ['support', 'Support', () => { const n = TICKETS.filter((t) => t.st !== 'solved').length; return n ? String(n) : null; }], ['settings', 'Settings']] },
   ];

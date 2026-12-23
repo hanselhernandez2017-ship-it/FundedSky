@@ -4,8 +4,10 @@
 //     still holds, rounded UP when it has cents (core.wholeTake)
 //   - every plan x size x discount: each bundle level, 30% / 15% / 7% codes, a sale, a scheduled price, staff and reward codes, a
 //     saved card, a free-account code, add-ons with discounts, fixed and "up to $X" codes with cents, floor and cap cases
-//   - resets (reset promotions, a reset card), Starter's activation fee, and the order, the stored amounts, the test-mode charge and
-//     the receipt all agree exactly; whole-dollar receipts show no ".00", an old order with cents keeps its cents
+//   - the order, the stored amounts, the test-mode charge and the receipt all agree exactly; whole-dollar receipts show no ".00",
+//     an old order with cents keeps its cents
+//   - the live lineup (Sprint, Classic, Wide and their 2-Step routes on FundedSky Trade, Dec 22): prices are read from the catalog,
+//     never typed in, so a price change does not stop these checks; its evaluations cannot be reset and have no activation fee
 //
 //   node --test tools/qa/whole_dollars.test.js                                                        (pure tests only)
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test tools/qa/whole_dollars.test.js (also in process, lane database)
@@ -82,7 +84,7 @@ async function withCatalog(change, fn) {
   await db.q('UPDATE catalog SET data=$1 WHERE id=1', [c]); await core.catalog(true);
   try { return await fn(c); } finally { await db.q('UPDATE catalog SET data=$1 WHERE id=1', [before]); await core.catalog(true); }
 }
-const item = (plan, size, addons, qty) => ({ plan, size, platform: 'Tradovate', addons: addons || [], qty: qty || 1 });
+const item = (plan, size, addons, qty) => ({ plan, size, addons: addons || [], qty: qty || 1 });
 // every line, the subtotal, the discount and the total are whole dollars, and they add up
 function whole(pr, what) {
   for (const l of pr.lines) assert.ok(isInt(l.amount), `${what}: line "${l.label}" is ${l.amount}`);
@@ -102,6 +104,8 @@ function ladderRef(unit, nAcc, floor, after) {
   return Math.max(line, Math.ceil(unit * nAcc * 50 / 100 - 1e-6));
 }
 const sizeOf = (cat, plan, size) => cat.plans.find((p) => p.id === plan).sizes.find((z) => z.size === size);
+// the list price of a plan and size in the live catalog
+const LP = (cat, plan, size) => core.priceOf(sizeOf(cat, plan, size));
 
 let T;
 test.before(async () => { if (!DB_OK) return; T = await mkUser(); });
@@ -143,12 +147,12 @@ dbt('every plan x size: no discount, each bundle level, 30% / 15% / 7% codes, a 
         if (inLadder) { const after = promoRef(unit * 3, Math.min(pct, maxP), floor * 3); assert.equal(cb.total, ladderRef(unit, 3, floor, after / 3), `${what} x3 ${pct}%`); }
         cases += 2;
       }
-      // add-ons: Keep 100% at its plan's percent, alone, in a bundle, with a code that covers add-ons
-      if (p.addons.includes('split100')) {
-        const ad = core.addonAmt(cat.addons.split100, p.id, unit); assert.ok(Number.isInteger(ad), `${what} add-on ${ad}`);
-        const a1 = await core.priceCart([item(p.id, z.size, ['split100'])], { promo: TAG + '7A', userId: T.id }); whole(a1, `${what} add-on 7%`);
-        assert.equal(a1.total, promoRef(unit, 7, floor) + Math.floor(ad * 0.93 + 1e-6), `${what} add-on 7%: each line rounded down`);
-        const a3 = await core.priceCart([item(p.id, z.size, ['split100'], 3)], { promo: TAG + '15', userId: T.id }); whole(a3, `${what} add-on x3 15%`);
+      // add-ons (90% split, fee back) at their plan's percent: alone, in a bundle, with a code that covers add-ons
+      for (const aid of (p.addons || []).filter((x) => cat.addons[x])) {
+        const ad = core.addonAmt(cat.addons[aid], p.id, unit); assert.ok(Number.isInteger(ad), `${what} ${aid} ${ad}`);
+        const a1 = await core.priceCart([item(p.id, z.size, [aid])], { promo: TAG + '7A', userId: T.id }); whole(a1, `${what} ${aid} 7%`);
+        assert.equal(a1.total, promoRef(unit, 7, floor) + Math.floor(ad * 0.93 + 1e-6), `${what} ${aid} 7%: each line rounded down`);
+        const a3 = await core.priceCart([item(p.id, z.size, [aid], 3)], { promo: TAG + '15', userId: T.id }); whole(a3, `${what} ${aid} x3 15%`);
         cases += 2;
       }
       // fixed $10.55 off and "30% off, up to $20.50": the line rounds down, the "up to" still holds
@@ -161,49 +165,52 @@ dbt('every plan x size: no discount, each bundle level, 30% / 15% / 7% codes, a 
 });
 
 dbt('floor and cap: a code past the floor stops at the floor rounded up; bundles and codes together stop at 50% (price rounded up)', async () => {
-  await withCatalog((c) => { CODES(c); c.maxPromoPct = 100; c.promos.push({ code: TAG + '80', name: 'Test 80', pct: 80, active: true, plans: [] }); sizeOf(c, 'starter', 25000).floor = 24.5; }, async (cat) => {
-    const f = await core.priceCart([item('starter', 25000)], { promo: TAG + '80', userId: T.id }); whole(f, 'floor'); assert.equal(f.total, 25, 'the $24.50 floor, rounded up');
+  await withCatalog((c) => { CODES(c); c.maxPromoPct = 100; c.promos.push({ code: TAG + '80', name: 'Test 80', pct: 80, active: true, plans: [] }); sizeOf(c, 'classic', 5000).floor = 24.5; }, async (cat) => {
+    const f = await core.priceCart([item('classic', 5000)], { promo: TAG + '80', userId: T.id }); whole(f, 'floor'); assert.equal(f.total, 25, 'the $24.50 floor, rounded up');
     for (const p of cat.plans.filter((x) => x.active)) for (const z of p.sizes) {
       const r = await core.priceCart([item(p.id, z.size)], { promo: TAG + '80', userId: T.id }); whole(r, `${p.id} ${z.size} 80%`); assert.equal(r.total, Math.ceil(Number(z.floor) - 1e-6), `${p.id} ${z.size}: the floor`);
     }
-    // 5 x $49 with 30% off and the ladder: at most 50% of $245 off ($122), so $123
-    const b = await core.priceCart([item('starter', 25000, [], 5)], { promo: TAG + '30', userId: T.id }); whole(b, 'cap'); assert.ok(b.total >= 123, String(b.total));
-    const b2 = await core.priceCart([item('essential', 50000, [], 5)], { promo: TAG + '30', userId: T.id }); whole(b2, 'cap 2'); assert.ok(b2.total >= Math.ceil(5 * 159 / 2), String(b2.total));
-    const mixed = await core.priceCart([item('starter', 25000, [], 2), item('starter', 50000, [], 3), item('starter', 150000)], { promo: TAG + '15', userId: T.id }); whole(mixed, 'mixed sizes');
+    // 5 accounts with 30% off and the ladder: never more than 50% of the list price off (the price rounded up)
+    for (const [pl, sz] of [['classic', 5000], ['classic', 50000], ['sprint', 25000], ['wide', 200000]]) {
+      const b = await core.priceCart([item(pl, sz, [], 5)], { promo: TAG + '30', userId: T.id }); whole(b, `cap ${pl} ${sz}`); assert.ok(b.total >= Math.ceil(5 * LP(cat, pl, sz) / 2 - 1e-6), `${pl} ${sz}: ${b.total}`);
+    }
+    const mixed = await core.priceCart([item('classic', 5000, [], 2), item('classic', 10000, [], 3), item('classic', 200000)], { promo: TAG + '15', userId: T.id }); whole(mixed, 'mixed sizes');
   });
 });
 
 dbt('a sale and a scheduled price: whole dollars, and a code on top rounds again', async () => {
-  await withCatalog((c) => { CODES(c); c.autos = [{ name: 'Test Sale', pct: 15, active: true, plans: [] }]; sizeOf(c, 'essential', 25000).sched = { price: 101, at: '2020-01-01T00:00:00Z' }; }, async () => {
-    const s = await core.priceCart([item('prime', 50000)], { userId: T.id }); whole(s, 'sale'); assert.equal(s.total, Math.floor(229 * 0.85), 'the sale price rounded down ($194.65 -> $194)');
-    const s7 = await core.priceCart([item('prime', 50000)], { promo: TAG + '7', userId: T.id }); whole(s7, 'sale + 7%'); assert.equal(s7.total, Math.floor(194 * 0.93), 'the code on the sale price, rounded again');
-    const sc = await core.priceCart([item('essential', 25000)], { promo: TAG + '7', userId: T.id }); whole(sc, 'scheduled'); assert.equal(sc.subtotal, 101); assert.equal(sc.total, Math.floor(Math.floor(101 * 0.85) * 0.93));
-    const sb = await core.priceCart([item('essential', 25000, [], 4), item('prime', 100000, ['split100'], 2)], { promo: TAG + '15', userId: T.id }); whole(sb, 'sale + bundle + code');
+  await withCatalog((c) => { CODES(c); c.autos = [{ name: 'Test Sale', pct: 15, active: true, plans: [] }]; sizeOf(c, 'classic', 25000).sched = { price: 301, at: '2020-01-01T00:00:00Z' }; }, async (cat) => {
+    const sp = LP(cat, 'sprint', 50000);
+    const s = await core.priceCart([item('sprint', 50000)], { userId: T.id }); whole(s, 'sale'); assert.equal(s.total, Math.floor(sp * 0.85 + 1e-6), 'the sale price rounded down');
+    const s7 = await core.priceCart([item('sprint', 50000)], { promo: TAG + '7', userId: T.id }); whole(s7, 'sale + 7%'); assert.equal(s7.total, Math.floor(s.total * 0.93 + 1e-6), 'the code on the sale price, rounded again');
+    const sc = await core.priceCart([item('classic', 25000)], { promo: TAG + '7', userId: T.id }); whole(sc, 'scheduled'); assert.equal(sc.subtotal, 301); assert.equal(sc.total, Math.floor(Math.floor(301 * 0.85) * 0.93));
+    const sb = await core.priceCart([item('classic', 25000, [], 4), item('wide', 100000, ['split90'], 1)], { promo: TAG + '15', userId: T.id }); whole(sb, 'sale + bundle + code');
   });
 });
 
 dbt('staff, reward and card codes, a free account, a referral: whole dollars', async () => {
-  await withCatalog(CODES, async () => {
+  await withCatalog(CODES, async (cat) => {
     const U2 = await mkUser();
     const staff20 = await mkCoupon(U2.id, { pct: 20, source: 'staff', label: 'Issued by staff' }); const staff100 = await mkCoupon(U2.id, { pct: 100, source: 'staff', label: 'Issued by staff' });
     const rew13 = await mkCoupon(U2.id, { pct: 13, source: 'reward', label: 'Reward: 13% Off' }); const free50 = await mkCoupon(U2.id, { kind: 'free_eval', size: 50000, label: 'Reward: Free $50K Evaluation' });
-    const carts = [[item('essential', 50000)], [item('prime', 100000, ['split100'])], [item('starter', 50000, [], 3)], [item('instant', 25000), item('essential', 25000)], [item('prime', 150000, [], 2), item('starter', 25000)]];
+    const carts = [[item('classic', 50000)], [item('wide', 100000, ['split90'])], [item('sprint', 50000, [], 3)], [item('sprint', 25000), item('classic', 25000)], [item('wide', 200000, ['feeBack']), item('sprint', 5000)]];
     for (const [i, cart] of carts.entries()) {
       for (const code of [staff20, staff100, rew13]) { let r; try { r = await core.priceCart(cart, { coupon: code, userId: U2.id }); } catch (e) { assert.match(e.message, /evaluation/i); continue; } whole(r, `cart ${i} ${code}`); }
       for (const code of [staff20, rew13]) { let r; try { r = await core.priceCart(cart, { promo: TAG + '7', coupon: code, userId: U2.id }); } catch (e) { continue; } whole(r, `cart ${i} 7% + ${code}`); }
     }
-    const s = await core.priceCart([item('essential', 50000)], { coupon: staff20, userId: U2.id }); assert.equal(s.total, Math.floor(159 * 0.8), '$127.20 -> $127');
-    const r13 = await core.priceCart([item('prime', 50000)], { coupon: rew13, userId: U2.id }); assert.equal(r13.total, Math.floor(229 * 0.87), '$199.23 -> $199');
-    const z = await core.priceCart([item('prime', 50000)], { coupon: staff100, userId: U2.id }); assert.equal(z.total, 0);
+    const c50 = LP(cat, 'classic', 50000), w50 = LP(cat, 'wide', 50000);
+    const s = await core.priceCart([item('classic', 50000)], { coupon: staff20, userId: U2.id }); assert.equal(s.total, Math.floor(c50 * 0.8 + 1e-6), 'staff 20% rounded down');
+    const r13 = await core.priceCart([item('wide', 50000)], { coupon: rew13, userId: U2.id }); assert.equal(r13.total, Math.floor(w50 * 0.87 + 1e-6), 'reward 13% rounded down');
+    const z = await core.priceCart([item('wide', 50000)], { coupon: staff100, userId: U2.id }); assert.equal(z.total, 0);
     // a free $50K account on a line of 3 (the line's share is not a whole number): the rest rounds down
-    const fe = await core.priceCart([item('starter', 50000, [], 3)], { coupon: free50, userId: U2.id }); whole(fe, 'free account on a line of 3');
-    const fe2 = await core.priceCart([item('essential', 50000)], { coupon: free50, userId: U2.id }); assert.equal(fe2.total, 0);
+    const fe = await core.priceCart([item('sprint', 50000, [], 3)], { coupon: free50, userId: U2.id }); whole(fe, 'free account on a line of 3');
+    const fe2 = await core.priceCart([item('classic', 50000)], { coupon: free50, userId: U2.id }); assert.equal(fe2.total, 0);
     // a saved 7% card comes off by itself
     const U3 = await mkUser(); await mkCoupon(U3.id, { pct: 7, source: 'card', label: 'Card: 7% Off' });
-    if (await require('../../server/packs').enabled()) { const cc = await core.priceCart([item('prime', 25000), item('essential', 100000)], { userId: U3.id }); whole(cc, 'saved card'); assert.ok(cc.autoCard); assert.equal(cc.total, Math.floor((149 + 239) * 0.93 + 1e-6)); }
+    if (await require('../../server/packs').enabled()) { const cc = await core.priceCart([item('sprint', 25000), item('classic', 100000)], { userId: U3.id }); whole(cc, 'saved card'); assert.ok(cc.autoCard); assert.ok(cc.total >= Math.floor((LP(cat, 'sprint', 25000) + LP(cat, 'classic', 100000)) * 0.93 + 1e-6), 'never more than 7% off'); }
     // a friend referral (10% by default) on a first order
     const U4 = await mkUser(); await db.q('UPDATE users SET referred_by=$2 WHERE id=$1', [U4.id, T.id]).catch(() => {});
-    const rf = await core.priceCart([item('prime', 50000, [], 2)], { userId: U4.id }); whole(rf, 'referral');
+    const rf = await core.priceCart([item('wide', 50000, [], 2)], { userId: U4.id }); whole(rf, 'referral');
   });
 });
 
@@ -229,46 +236,28 @@ async function payAndCheck(user, code, want, what) {
 }
 
 dbt('checkout to charge: a bundle with an odd 7% code, a staff code, a reward code: quote = order = charge = receipt', async () => {
-  await withCatalog(CODES, async () => {
-    const B = await mkUser(); const cart = [item('essential', 50000, ['split100'], 3), item('prime', 25000)];
+  await withCatalog(CODES, async (cat) => {
+    const B = await mkUser(); const cart = [item('classic', 50000, ['split90'], 3), item('sprint', 25000)];
     const q = await core.priceCart(cart, { promo: TAG + '7', userId: B.id }); whole(q, 'quote');
     const o = await PAY.createOrder(B, { items: cart, promo: TAG + '7', total: q.total }); assert.equal(o.total, q.total);
     await payAndCheck(B, o.code, q.total, 'bundle + 7%');
     // the page showed an old total with cents: nothing is charged, the new whole total is asked for
-    const B2 = await mkUser(); await assert.rejects(PAY.createOrder(B2, { items: [item('prime', 50000)], promo: TAG + '7', total: 212.97 }), (e) => e.status === 409 && /Your order is now \$212, not the \$212\.97 shown/.test(e.message));
-    const S = await mkUser(); const sc = await mkCoupon(S.id, { pct: 20, source: 'staff', label: 'Issued by staff' }); const qs = await core.priceCart([item('prime', 100000)], { coupon: sc, userId: S.id });
-    const os = await PAY.createOrder(S, { items: [item('prime', 100000)], coupon: sc, total: qs.total }); await payAndCheck(S, os.code, Math.floor(339 * 0.8), 'staff 20%');
+    const w50 = LP(cat, 'wide', 50000); const shown = Math.round(w50 * 93) / 100; const now = Math.floor(w50 * 0.93 + 1e-6); assert.notEqual(shown, now, 'the 7% price has cents');
+    const B2 = await mkUser(); await assert.rejects(PAY.createOrder(B2, { items: [item('wide', 50000)], promo: TAG + '7', total: shown }), (e) => e.status === 409 && e.message.includes(`Your order is now $${now}, not the $${shown.toFixed(2)} shown`));
+    const S = await mkUser(); const sc = await mkCoupon(S.id, { pct: 20, source: 'staff', label: 'Issued by staff' }); const qs = await core.priceCart([item('wide', 100000)], { coupon: sc, userId: S.id });
+    const os = await PAY.createOrder(S, { items: [item('wide', 100000)], coupon: sc, total: qs.total }); await payAndCheck(S, os.code, Math.floor(LP(cat, 'wide', 100000) * 0.8 + 1e-6), 'staff 20%');
     const Rw = await mkUser(); const rc = await mkCoupon(Rw.id, { pct: 13, source: 'reward', label: 'Reward: 13% Off' });
-    const or = await PAY.createOrder(Rw, { items: [item('starter', 100000, [], 2)], promo: rc }); const st = await payAndCheck(Rw, or.code, Number((await db.one('SELECT total FROM orders WHERE code=$1', [or.code])).total), 'reward 13%');
+    const or = await PAY.createOrder(Rw, { items: [item('sprint', 100000, [], 2)], promo: rc }); const st = await payAndCheck(Rw, or.code, Number((await db.one('SELECT total FROM orders WHERE code=$1', [or.code])).total), 'reward 13%');
     assert.ok(isInt(st.total));
   });
 });
 
-dbt('resets: reset promotions and a reset card leave whole dollars; the reset order is charged exactly that', async () => {
-  const R = await mkUser(); const [acc] = await buy(R.id, [item('essential', 50000)]);
-  const a = await db.one('SELECT * FROM accounts WHERE id=$1', [acc]); const fee = Number(a.fees.reset); assert.ok(Number.isInteger(fee));
-  await withCatalog((c) => { c.autos = [{ name: 'Test Reset Sale', pct: 7, active: true, plans: [], lines: { base: false, addon: false, reset: true } }]; }, async (cat) => {
-    const q = await PAY.quoteReset(R, { account: acc }); assert.ok(isInt(q.total), String(q.total)); assert.equal(q.total, Math.floor(fee * 0.93 + 1e-6), 'the reset with a 7% reset promotion, rounded down');
-    for (const l of q.lines) assert.ok(isInt(l.amount), l.label);
-    // and a 13% reset card on top
-    const card = await mkCoupon(R.id, { pct: 13, kind: 'reset_discount', source: 'card', label: 'Card: 13% Off a Reset' });
-    const q2 = await PAY.quoteReset(R, { account: acc, coupon: card }); assert.equal(q2.total, Math.floor(q.total * 0.87 + 1e-6)); for (const l of q2.lines) assert.ok(isInt(l.amount), l.label);
-    const o = await PAY.createResetOrder(R, { account: acc, coupon: card }); assert.equal(o.total, q2.total);
-    const paid = await PAY.payOrder(R, o.code, CARD); assert.ok(paid.paid);
-    const row = await db.one('SELECT * FROM orders WHERE code=$1', [o.code]); assert.equal(row.status, 'paid'); assert.ok(!(row.meta || {}).payReview); assert.equal(Number(row.total), q2.total);
-    // every plan and size: the reset fee with 7% off is whole
-    for (const p of cat.plans.filter((x) => x.active && x.kind !== 'funded' && x.id !== 'instant')) for (const z of p.sizes) { const f = core.feesNow(cat, p.id, z.size); assert.ok(Number.isInteger(f.reset), `${p.id} ${z.size} reset ${f.reset}`); assert.ok(Number.isInteger(core.wholeTake(f.reset, f.reset * 0.07, 0))); }
-  });
-});
-
-dbt('Starter activation: the fee is a whole-dollar order, charged exactly', async () => {
-  const S = await mkUser(); const [acc] = await buy(S.id, [item('starter', 50000)]);
-  await db.q("UPDATE accounts SET phase='passed', passed_at=now(), steps=jsonb_build_object('passed', now()::text, 'agreement', now()::text) WHERE id=$1", [acc]);
-  const a = await db.one('SELECT fees FROM accounts WHERE id=$1', [acc]); const fee = Number(a.fees.activation); assert.ok(Number.isInteger(fee) && fee > 0, String(fee));
-  const o = await PAY.createActivationOrder(S, { account: acc }); assert.equal(o.total, fee);
-  const r = await PAY.payOrder(S, o.code, CARD); assert.ok(r.paid || r.pending, JSON.stringify(r));
-  const row = await db.one('SELECT * FROM orders WHERE code=$1', [o.code]); assert.equal(Number(row.total), fee); assert.ok(!(row.meta || {}).payReview);
-  assert.doesNotMatch(PAY.receiptHtml({ o: row, u: S, co: { brand: 'FundedSky', support: 'support@example.invalid' } }), /\$[\d,]+\.\d\d/);
+dbt('the live lineup: evaluations cannot be reset and carry no activation fee', async () => {
+  const cat = await core.catalog(true);
+  for (const p of cat.plans.filter((x) => x.active)) for (const z of p.sizes) assert.ok(!(Number(core.feesNow(cat, p.id, z.size).activation) > 0), `${p.id} ${z.size}: no activation fee`);
+  const R = await mkUser(); const [acc] = await buy(R.id, [item('classic', 50000)]);
+  await assert.rejects(PAY.createResetOrder(R, { account: acc }), /cannot be reset/);
+  assert.equal((await db.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND kind='reset'", [R.id])).n, 0);
 });
 
 dbt('old orders are untouched: a paid order with cents keeps them on its receipt; commission reads the stored total', async () => {

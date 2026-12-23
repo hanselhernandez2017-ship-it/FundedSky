@@ -2,7 +2,7 @@
 (function () {
   const P = {
     cfg: null,
-    async config() { if (!P.cfg) { try { P.cfg = await (await fetch('/api/public-config', { credentials: 'same-origin' })).json(); } catch (e) { P.cfg = { card: 'test' }; } } return P.cfg; },
+    async config() { if (!P.cfg) { try { P.cfg = await (await fetch('/api/public-config', { credentials: 'same-origin' })).json(); } catch (e) { return { card: 'off' }; } } return P.cfg; },
     loadScript(src, attrs) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.async = true; Object.entries(attrs || {}).forEach(([k, v]) => s.setAttribute(k, v)); s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(s); }); },
     // TailoredPay (NMI Collect.js lightbox): opens the gateway's secure card window and resolves with a one-time token
     async cardToken(amount) {
@@ -60,6 +60,8 @@
         try { const pi = await P.stripeConfirm(r1.clientSecret, r1); return api('/api/orders/' + code + '/pay', { method: 'card', paymentIntent: pi.id }); }
         catch (e) { if (e.decline && c.backup) { e.message += ' You can also pay with our backup processor.'; e.fallback = true; } throw e; }
       }
+      // no card processor connected (and no test mode): nothing is sent, card details least of all
+      if (c.card !== 'test' && c.card !== 'tailoredpay' && c.card !== 'stripe-hosted') { const e = new Error('Payments are unavailable right now. You have not been charged.'); e.status = 503; throw e; }
       const body = { method: 'card' };
       if (c.card === 'tailoredpay') body.token = await P.cardToken(total);
       if (c.card === 'test') Object.assign(body, { card: st.card, exp: st.exp, cvc: st.cvc });

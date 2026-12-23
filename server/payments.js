@@ -10,7 +10,7 @@ const { BASE } = require('./auth');
 const I = require('./integrations');
 const PW = require('./perpsw');
 const PC = require('./prodcheck');
-let MODE = { card: 'test', stripe: false, crypto: false, live: false };
+let MODE = { card: PC.testAllowed() ? 'test' : 'off', stripe: false, crypto: false, live: false };
 const stripeCache = {};
 // STRIPE_BASE / CONFIRMO_BASE: stand-ins for tests on a laptop only (never used in production, like SUMSUB_BASE)
 const DEV_ONLY = process.env.NODE_ENV !== 'production' && !process.env.RAILWAY_ENVIRONMENT_NAME && !process.env.RAILWAY_ENVIRONMENT && !process.env.RAILWAY_PROJECT_ID;
@@ -23,8 +23,9 @@ async function stripeClient() { const c = await I.cfg('stripe'); const key = (c 
 async function refreshMode() {
   const tp = await I.cfg('tailoredpay'); const st = await stripeClient(); const sc = (await I.cfg('stripe')) || {}; const cf = await I.cfg('confirmo');
   const tpOn = !!(tp && tp.securityKey && tp.tokenizationKey); const pk = sc.publishableKey || envStripe('STRIPE_PUBLISHABLE_KEY');
-  // Stripe first. Without a publishable key Stripe still works through its hosted page.
-  const card = st ? (pk ? 'stripe' : 'stripe-hosted') : tpOn ? 'tailoredpay' : 'test';
+  // Stripe first. Without a publishable key Stripe still works through its hosted page. With no card processor, the built-in
+  // test card only where test payments are allowed; elsewhere (production) 'off', so the payment page shows no card fields.
+  const card = st ? (pk ? 'stripe' : 'stripe-hosted') : tpOn ? 'tailoredpay' : PC.testAllowed() ? 'test' : 'off';
   MODE = { card, stripe: !!st, stripePk: st ? pk : '', backup: card.startsWith('stripe') && tpOn ? 'tailoredpay' : card === 'tailoredpay' && st ? 'stripe' : '', crypto: !!(cf && cf.apiKey), live: !!(tpOn || st || cf), tokenizationKey: tpOn ? tp.tokenizationKey : '', gatewayUrl: tpOn ? tp.gatewayUrl : '' };
   return MODE;
 }
@@ -34,7 +35,7 @@ setInterval(() => refreshMode().catch(() => {}), 15000).unref();
 // development machine (not NODE_ENV=production and not on Railway) unless ALLOW_TEST_PAYMENTS=0.
 const { isProd, testAllowed } = PC;
 const enabled = () => MODE.live;
-const mode = () => (MODE.live ? 'live' : 'test');
+const mode = () => (MODE.live ? 'live' : MODE.card === 'test' ? 'test' : 'off');
 const methods = () => MODE;
 
 async function insertOrder(user, kind, priced, meta, c) {
@@ -1096,10 +1097,13 @@ async function disputeClosed(id, outcome, actorId, info = {}) {
   return { status: outcome, v, closed: res.closed, denied, credits: res.took + (Number(pk.credits) || 0), blocked: v.blocked || null, settleErrors: errs.length ? errs : undefined };
 }
 // What a refund of this order would do, for the Finance drawer and for the checks in refund()
+// Money already sent back in part at the processor (a part refund made in Stripe, chargeRefunded): a later refund sends only the rest
+const procRefunded = (o) => Math.max(0, Number((((o && o.meta) || {}).processorRefunded || {}).amount) || 0);
 async function refundPreview(code) {
   const o = await db.one('SELECT * FROM orders WHERE code=$1', [clean(code, 30)]);
   if (!o) bad('Order not found', 404);
-  const out = { code: o.code, total: Number(o.total), kind: o.kind, blocked: '', accounts: [], payouts: [], paidOut: [], warn: [], needConfirm: false };
+  const prior = procRefunded(o);
+  const out = { code: o.code, total: Number(o.total), refundable: round2(Math.max(0, Number(o.total) - prior)), processorRefunded: prior || undefined, kind: o.kind, blocked: '', accounts: [], payouts: [], paidOut: [], warn: [], needConfirm: false };
   const cbk = o.meta && o.meta.chargeback; const dsp = (o.meta && o.meta.dispute) || '';
   // a refund claim that never finished (the server stopped while it was sent) is shown and refunded like a paid order again
   const paid = o.status === 'paid' || staleRefunding(o);
@@ -1155,6 +1159,10 @@ async function refund(actorId, code, note, opt = {}) {
   // Credits orders (packs.js): only the unspent share of the credits goes back as money, unless staff take back what the spent credits bought.
   // From here on o.total is the amount being refunded; o.fullTotal is set when that is less than the order total.
   if (wasPaid && o.kind === 'credits' && Number(o.total) > 0) { const cr = await require('./packs').refundPlan(o, opt); o = Object.assign({}, o, { refundPlan: cr }, cr.amount < Number(o.total) ? { total: cr.amount, fullTotal: Number(o.total) } : {}); }
+  // Part of the payment already went back at the processor: this refund sends only what is left (and says that amount to the
+  // trader); the Stripe call names the amount. A full refund at the processor (external) also records only the rest as this refund.
+  const prior = wasPaid ? procRefunded(o) : 0;
+  if (prior > 0) { const full = Number(o.fullTotal || o.total); const left = round2(Math.max(0, full - prior)); if (left < Number(o.total)) o = Object.assign({}, o, { total: left, fullTotal: full }); }
   // Two refunds at once (two clicks, two staff, a staff refund and the processor's event) cannot both go on: the order is claimed
   // first (status 'refunding'). A processor that refuses or fails gives the claim back (status 'paid' again); a claim that never
   // finished (the server stopped) can be taken again after REFUND_STALE_MIN minutes, and Stripe's idempotency key then returns the
@@ -1190,7 +1198,7 @@ async function refund(actorId, code, note, opt = {}) {
   // Take back the credits this order earned, and the referrer's bonus if this was a referred trader's first purchase
   let took = 0; let creditsShort = 0;
   // take back exactly the credits the order earned (meta.earned), or the old 1-per-$1 for orders from before
-  const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.total))); if (earned > 0) { const u0 = await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) { await core.points(null, o.user_id, -take, 'Refund ' + o.code, 'refund'); took += take; } if (earned > take) creditsShort = earned - take; }
+  const earned = o.kind === 'credits' ? 0 : (o.meta && o.meta.earned != null ? Number(o.meta.earned) : Math.floor(Number(o.fullTotal || o.total))); if (earned > 0) { const u0 = await db.one('SELECT points FROM users WHERE id=$1', [o.user_id]); const take = Math.min(earned, Math.max(0, u0 ? u0.points : 0)); if (take > 0) { await core.points(null, o.user_id, -take, 'Refund ' + o.code, 'refund'); took += take; } if (earned > take) creditsShort = earned - take; }
   // Packs: bought credits come back out, free packs from this order that are still unopened are removed with unused cards from them
   const pk = (await require('./packs').onRefund(o).catch((e) => { console.error('packs refund', require('./util').errLine(e)); return {}; })) || {};
   took += Number(pk.credits) || 0;
@@ -1217,14 +1225,14 @@ async function refund(actorId, code, note, opt = {}) {
   // What the trader lost with the refund, in plain words: shown on their Billing row and receipt, and to staff in the order drawer
   const nn = (v, one, many) => `${Number(v).toLocaleString('en-US')} ${v === 1 ? one : many}`;
   const tookTxt = [closed.length ? `${closed.join(', ')} closed` : '', denied.length ? `${nn(denied.length, 'payout request', 'payout requests')} not paid (${denied.join(', ')})` : '', took ? `${nn(took, 'credit', 'credits')} taken back` : '', pk.packs ? `${nn(pk.packs, 'unopened pack', 'unopened packs')} removed` : '', pk.cards ? `${nn(pk.cards, 'unused card', 'unused cards')} removed` : '', pk.note || '', pk.reversed || '', pk.cardBack ? `${String(pk.cardBack).replace(/^Card: /, '')} card saved for your next ${/reset/i.test(pk.cardBack) ? 'reset' : 'checkout'} again` : ''].filter(Boolean).join(' · ');
-  await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify({ refundTook: tookTxt, refundClosed: closed, refundNote: [reason, staffOnly, tookTxt].filter(Boolean).join(' · ') })]);
+  await db.q("UPDATE orders SET meta = meta || $2 WHERE id=$1", [o.id, JSON.stringify(Object.assign({ refundTook: tookTxt, refundClosed: closed, refundNote: [reason, staffOnly, tookTxt].filter(Boolean).join(' · ') }, prior > 0 ? { refundAmount: Number(o.total) } : {}))]);
   // what the refund closed, said as it is: an evaluation, a funded account (an activation fee), an Instant account, or nothing
   const closedLine = await (async () => { if (!closed.length) return ''; const rows = await db.all('SELECT id, kind, plan, parent_id FROM accounts WHERE id = ANY($1) ORDER BY id', [closed]);
     const word = (x) => (x.plan === 'instant' ? 'Instant account' : x.kind === 'funded' ? 'funded account' : 'evaluation account'); const kinds = [...new Set(rows.map(word))];
     return kinds.length === 1 ? `The ${kinds[0]}${rows.length > 1 ? 's' : ''} on this order (${rows.map((x) => x.id).join(', ')}) ${rows.length > 1 ? 'are' : 'is'} closed.` : `These accounts on this order are closed: ${rows.map((x) => `${x.id} (${word(x)})`).join(', ')}.`; })().catch(() => '');
   require('./mail').t('refund', o.user_id, { amount: usd(o.total), order: o.code, paid_with: o.pay_method || 'Original payment method', closed_line: closedLine, url: `${BASE()}/app#billing` });
   await core.notify(null, o.user_id, `Refund for ${o.code}`, `${usd(o.total)} is on its way back to your original payment method.${o.kind === 'reset' && pv.reset ? ` Your account ${pv.reset.id} stays open.` : ''}${tookTxt ? ' With this refund: ' + tookTxt + '.' : ''}`, 'billing');
-  await core.audit(actorId, 'order.refund', o.code, { note: reason, closed, denied, credits: took, creditsShort: creditsShort || undefined, confirmed: !!opt.confirm });
+  await core.audit(actorId, 'order.refund', o.code, { note: reason, amount: Number(o.total), processorRefunded: prior || undefined, closed, denied, credits: took, creditsShort: creditsShort || undefined, confirmed: !!opt.confirm });
   return { ok: true, closed, denied, credits: took };
 }
 
@@ -1272,7 +1280,10 @@ async function receipt(user, code) {
 function receiptHtml({ o, u, co, staff }) {
   const e = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // the minus sign goes in front of the dollar sign; a whole-dollar order has no ".00" anywhere, an older one with cents keeps them on every line (util.usdFor)
-  const m$ = usdFor([o.total, o.subtotal, o.discount].concat((Array.isArray(o.lines) ? o.lines : []).map((l) => l.amount)));
+  // money sent back: a part refund made at the processor (the order stays paid), and our own refund (only the rest after such a part)
+  const pr = procRefunded(o); const prAt = pr ? ((o.meta || {}).processorRefunded || {}).at : null;
+  const rAmt = o.meta && o.meta.refundAmount != null ? Number(o.meta.refundAmount) : round2(Number(o.total) - pr);
+  const m$ = usdFor([o.total, o.subtotal, o.discount, pr, rAmt].concat((Array.isArray(o.lines) ? o.lines : []).map((l) => l.amount)));
   const m = (v) => (Number(v) < 0 ? '−' : '') + m$(Math.abs(Number(v) || 0));
   const SZ = require('../web/runtime/sizeart.js');
   const lines = Array.isArray(o.lines) ? o.lines : [];
@@ -1297,7 +1308,7 @@ function receiptHtml({ o, u, co, staff }) {
   const off = (l) => `<tr class="off"><td>${e(l.label)}${l.note ? `<small>${e(l.note)}</small>` : ''}</td><td class="am">${m(l.amount)}</td></tr>`;
   const sub = pos.reduce((t, l) => t + Number(l.amount), 0);
   const pill = st === 'paid' ? '<span class="pill ok">Paid</span>' : st === 'refunded' ? '<span class="pill rf">Refunded</span>' : '<span class="pill due">Not Paid</span>';
-  const lead = st === 'paid' ? `Paid on ${e(when)}${o.pay_method ? ` with ${e(o.pay_method)}` : ''}.` : st === 'refunded' ? `Paid on ${e(when)}, refunded on ${e(longDate(o.refunded_at))}.${o.meta && o.meta.refundTook ? ` With this refund: ${e(o.meta.refundTook)}.` : ''}` : 'This order has not been paid yet. No money was taken.';
+  const lead = st === 'paid' ? `Paid on ${e(when)}${o.pay_method ? ` with ${e(o.pay_method)}` : ''}.${pr ? ` ${m(pr)} of it was refunded${prAt ? ' on ' + e(longDate(prAt)) : ''}.` : ''}` : st === 'refunded' ? `Paid on ${e(when)}, refunded on ${e(longDate(o.refunded_at))}.${o.meta && o.meta.refundTook ? ` With this refund: ${e(o.meta.refundTook)}.` : ''}` : 'This order has not been paid yet. No money was taken.';
   const meta = [[doc + ' Number', `<span class="mono">${e(o.code)}</span>`], [st === 'due' ? 'Created' : 'Date Paid', e(when)], ['Payment Method', e(o.pay_method || (st === 'due' ? 'Not paid yet' : '—'))], ['Billed To', `${e([u.first, u.last].filter(Boolean).join(' '))}<small class="em">${e(u.email).replace('@', '@<wbr>')}</small>`]];
   // an evaluation sold with an activation fee (Starter): the fee due later is said under the items, never in the total
   const actN = st === 'refunded' ? [] : core.actNotes({ plans: [] }, o.items, o.kind);
@@ -1338,7 +1349,7 @@ tr.sum td{color:#3C4047;border-top:1px solid #E3E5E9}tr.tot td{font-size:19px;fo
 <div class="meta">${meta.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>
 <table><thead><tr><th>Item</th><th>Amount</th></tr></thead><tbody>${pos.map(item).join('')}
 ${neg.length ? `<tr class="sum"><td>Subtotal</td><td class="am">${m(sub)}</td></tr>${neg.map(off).join('')}` : ''}
-<tr class="tot"><td>${st === 'due' ? 'Total Due' : 'Total Paid'}</td><td class="am">${m(o.total)}</td></tr>${st === 'refunded' ? `<tr class="rfd"><td>Refunded ${e(longDate(o.refunded_at))}</td><td class="am">${m(-Number(o.total))}</td></tr>` : ''}</tbody></table>
+<tr class="tot"><td>${st === 'due' ? 'Total Due' : 'Total Paid'}</td><td class="am">${m(o.total)}</td></tr>${pr && st !== 'due' ? `<tr class="rfd"><td>Refunded${prAt ? ' ' + e(longDate(prAt)) : ''}</td><td class="am">${m(-pr)}</td></tr>` : ''}${st === 'refunded' ? `<tr class="rfd"><td>Refunded ${e(longDate(o.refunded_at))}</td><td class="am">${m(-rAmt)}</td></tr>` : ''}</tbody></table>
 ${actN.map((x) => `<p class="act"><b>${e(x.fee)}</b><span>${e(x.txt)}</span></p>`).join('')}
 <div class="ft"><div><b>${e(co.legal || co.brand)}</b>${coLines.filter((x) => x !== e(co.legal)).join('<br>') || e(co.brand)}</div><div><b>Questions About This ${doc}?</b>Email <a href="mailto:${e(co.support)}">${e(co.support)}</a> with the ${doc.toLowerCase()} number.</div></div>
 <p class="fine">Evaluations and funded accounts are simulated trading accounts. Fees are not deposits and are not traded.</p>

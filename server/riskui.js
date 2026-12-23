@@ -107,7 +107,7 @@ async function simulatePerps(cat, size, rep, body) {
   const plansAt = [...new Set(accts.map((a) => a.plan))];
   const now = nowPerps(R.rulesFor(cat, { plan: rep.id, size, kind: 'evaluation', payout_count: 0 }));
   const want = body.rules && typeof body.rules === 'object' ? body.rules : null;
-  const prop = {}; PKEYS.forEach((k) => { const v = want && want[k] != null && want[k] !== '' ? Number(want[k]) : now[k]; if (!Number.isFinite(v) || v < 0) bad('Every rule must be a number, zero or more.'); prop[k] = v; });
+  const prop = {}; PKEYS.forEach((k) => { const v = want && want[k] != null && want[k] !== '' ? ruleNum(want[k]) : now[k]; if (!Number.isFinite(v) || v < 0) bad('Every rule must be a number, zero or more.'); prop[k] = v; });
   if (!(prop.maxLoss > 0)) bad('Max Loss must be above zero.');
   if (!(prop.target > 0)) bad('The profit target must be above zero.');
   const tas = accts.map((a) => a.ta); const ids = accts.map((a) => a.id);
@@ -143,10 +143,13 @@ async function moneyOf(ids, accts, cur, nxt) {
   return { revenue: rev, orders: orders.n, current: col(cur), changed: col(nxt), recorded: { passed: accts.filter((a) => a.passed_at || a.phase === 'passed').length, breached: accts.filter((a) => a.phase === 'breached').length } };
 }
 
+// a rule typed in Risk: a number or a number as text (true, a list or an object is not a rule value)
+const ruleNum = (v) => (typeof v === 'number' || typeof v === 'string' ? Number(v) : NaN);
 async function simulate(body) {
-  const size = Math.round(Number(body.size));
+  const size = typeof body.size === 'number' || typeof body.size === 'string' ? Math.round(Number(body.size)) : NaN;
   if (!(size > 0)) bad('Pick an account size.');
   const cat = await core.catalog();
+  if (!cat.plans.some((p) => (p.sizes || []).some((z) => Number(z.size) === size))) bad('Pick an account size that is sold.');
   // a perps size (FundedSky Trade): its own replay and keys
   { const rp = cat.plans.find((p) => p.active !== false && (p.sizes || []).some((z) => Number(z.size) === size) && R.isPerps(cat, { plan: p.id, size })); if (rp) return simulatePerps(cat, size, rp, body); }
   const accts = await db.all("SELECT id, plan, size, rs, perks, addons, ovr, order_id, phase, passed_at FROM accounts WHERE kind='evaluation' AND comp IS NULL AND size=$1 AND created_at > now() - interval '90 days' ORDER BY id", [size]);
@@ -154,7 +157,7 @@ async function simulate(body) {
   const rep = cat.plans.find((p) => plansAt.includes(p.id)) || cat.plans.find((p) => (p.sizes || []).some((z) => z.size === size)) || cat.plans[0];
   const now = nowOf(R.rulesFor(cat, { plan: rep.id, size, kind: 'evaluation', payout_count: 0 }));
   const want = body.rules && typeof body.rules === 'object' ? body.rules : null;
-  const prop = {}; KEYS.forEach((k) => { const v = want && want[k] != null && want[k] !== '' ? Number(want[k]) : now[k]; if (!Number.isFinite(v) || v < 0) bad('Every rule must be a number, zero or more.'); prop[k] = v; });
+  const prop = {}; KEYS.forEach((k) => { const v = want && want[k] != null && want[k] !== '' ? ruleNum(want[k]) : now[k]; if (!Number.isFinite(v) || v < 0) bad('Every rule must be a number, zero or more.'); prop[k] = v; });
   if (!(prop.maxLoss > 0)) bad('Max drawdown must be above zero.');
   if (prop.consistency >= 100) prop.consistency = 0;
   const ids = accts.map((a) => a.id);

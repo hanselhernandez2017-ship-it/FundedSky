@@ -38,6 +38,8 @@
 const DEFAULTS = Object.freeze({ payoutMin: 50, bestDayPct: 0.4, newDay: true, firstDays: 3, profDayPct: 0.5, capPctFirst: 5, capPctLater: 8, capFirstN: 3, daysBetween: 7, monthCap: 20000 });
 // what stays above the max loss line after a payout, in dollars
 const LINE_KEEP = 1;
+// one cent in micro-USD
+const CENT_U = 10000n;
 const KV_KEY = 'store.payouts.perps';
 const COUNTED = ['requested', 'approved', 'paid', 'failed'];
 const BLOCKING = ['requested', 'approved', 'failed'];
@@ -211,7 +213,7 @@ function computeQuote({ account, days = [], payouts = [], settings, feeRefundCen
   const minU = toMicro(S.payoutMin);
   const bestBp = BigInt(Math.round(S.bestDayPct * 10000));
 
-  // The window: from the last paid payout that left no profit behind, or from funding.
+  // The window: from the last paid payout, or from funding.
   // every paid payout closes the window (owner, Dec 22 2026); an old paid row without balance_after cannot (no base to count from)
   let closer = null;
   for (let i = pays.length - 1; i >= 0; i--) { const p = pays[i]; if (p.status === 'paid' && p.afterU != null) { closer = p; break; } }
@@ -220,7 +222,11 @@ function computeQuote({ account, days = [], payouts = [], settings, feeRefundCen
   const withdrawnU = (closer ? pays.filter((p) => p.at > closer.at) : pays).reduce((s, p) => s + p.grossU, 0n);
   // profit carried over from before the window is not this window's profit (it would dilute the best-day rule)
   const winBaseU = closer && closer.afterU != null && closer.afterU > startU ? closer.afterU : startU;
-  const windowProfitU = equityU - winBaseU + withdrawnU;
+  // payouts.balance_after is kept to the cent while balances carry micro-dollars, so right after a payout the window shows the
+  // rounding (under half a cent) as "profit": a window under one cent either way is no profit, so the best-day rule (and the share
+  // shown) waits for real trading instead of calling that rounding a 100% best day
+  const windowRawU = equityU - winBaseU + withdrawnU;
+  const windowProfitU = windowRawU < CENT_U && windowRawU > -CENT_U ? 0n : windowRawU;
   const profitableDays = inWin.filter((d) => d.profitU >= thresholdU).length;
   const bestU = inWin.reduce((m, d) => (d.profitU > m ? d.profitU : m), 0n);
   // Share in basis points, half up, from whole numbers (0.5333 for 16K of 30K).

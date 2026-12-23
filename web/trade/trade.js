@@ -268,7 +268,10 @@
   function statBadge(st) { var x = STAT[st] || [String(st || 'Active'), 'wa']; return '<span class="badge ' + x[1] + '">' + esc(x[0]) + '</span>'; }
   var listT = 0;
   function loadAccts(cb) { if (!S.me) return; api('/api/trade/accounts').then(function (j) { S.accts = j.accounts || []; S.practiceId = j.practice; dirty.acct = 1; if (cb) cb(); }).catch(function () { /* next time */ }); }
-  function listSoon() { if (!S.me || Date.now() - listT < 4000) return; listT = Date.now(); loadAccts(); }
+  // At most one account-list read every 4 s, and never a dropped one: a change inside the 4 s (a close, a breach, a pass, a new
+  // Phase 2) gets one read when the 4 s are up, so the rules card and the account switcher always end on the server's figures.
+  var listTimer = 0;
+  function listSoon() { if (!S.me) return; var wait = 4000 - (Date.now() - listT); if (wait <= 0) { clearTimeout(listTimer); listTimer = 0; listT = Date.now(); loadAccts(); return; } if (!listTimer) listTimer = setTimeout(function () { listTimer = 0; listT = Date.now(); loadAccts(); }, wait); }
   function saveChoice() { if (!S.me) return; var m = LS.get('acct_by', {}); m[S.me.tid] = S.acctId; LS.set('acct_by', m); LS.set('acct_who', S.me.tid); }
   function switchAcct(id) {
     id = +id; if (!S.me || id === +S.acctId) return; var old = S.acctId; S.acctId = id; saveChoice(); S.acct = null; S.lim = null; S.hist.orders = null; S.tk.err = ''; S.tk.cid = null; S.tk.sz = '';
@@ -322,11 +325,15 @@
       + (signed ? '<button type="button" class="sub-btn ' + (buy ? 'b' : 's') + '" id="tk-go"' + (t.busy || dis ? ' disabled' : '') + '>' + (hal ? 'Trading Halted' : off && !roOnly ? (payLocked() ? 'Trading Paused for Payout Review' : 'Trading Unavailable') : t.busy ? 'Placing Order…' : (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.sym)) + '</button>'
         : '<div class="signed-out"><p>Watch any market now. Sign in to trade it with a free $50,000 Practice account.</p><a class="btn pri" style="height:48px" href="' + esc(S.links.login || '/login') + '">Sign In to Trade</a><a class="btn" href="' + esc(S.links.checkout || '/') + '">Get an Account</a></div>')
       + '<div class="summ"><div class="trow"><span>Order Value</span><b class="num" id="s-val">—</b></div><div class="trow"><span>Margin Required</span><b class="num" id="s-mrg">—</b></div><div class="trow"><span>Max Size</span><b class="num" id="s-max">—</b></div><div class="trow"><span>Max Leverage</span><b class="num" id="s-mlev">—</b></div>' + (limNow() && limNow().oiCap != null ? '<div class="trow"><span>Position Limit</span><b class="num" id="s-plim">—</b></div>' : '') + '<div class="trow"><span>Est. Slippage</span><b class="num" id="s-slip">—</b></div><div class="trow"><span>Est. Fee</span><b class="num" id="s-fee">—</b></div></div>'
-      + acard()
+      + '<div id="tk-acard">' + acard() + '</div>'
       + '<div class="foot">Simulated trading: no real money and no orders on any exchange. Fills use live public market data, with slippage modelled on the order book: orders that take liquidity fill on the book about ' + ((limNow() && limNow().execDelayMs) || 300) / 1000 + ' s after you place them, and size you took in the last few seconds is not offered to you again. Charts by <a href="https://www.tradingview.com/" rel="noopener">TradingView</a> Lightweight Charts™ (<a href="/static/lwc-LICENSE.txt">Licence</a>).</div>';
     ticketEst();
   }
   function thinNote() { var l = limNow(); if (!l || !l.thin) return ''; return '<p class="note" role="note" id="tk-thin">Thin market: leverage up to ' + l.thinMaxLev + '×' + (l.thinOiPct != null ? ' and a position limit of ' + l.thinOiPct + '% of open interest' : '') + '.</p>'; }
+  // The account card (balance, margin, rules) inside the ticket, redrawn on its own while focus is in the ticket (the ticket itself is
+  // not redrawn then, so a typed size is kept): after a reset, a close, a breach or a pass it shows the server's figures. Focus on its
+  // Reset button is kept.
+  function acardSync() { var w = $('#tk-acard'); if (!w) return; var a = D.activeElement; var inCard = w.contains(a); if (inCard && !(a.dataset && a.dataset.reset)) return; w.innerHTML = acard(); if (inCard) { var b = w.querySelector('[data-reset]'); if (b) b.focus(); } }
   function acard() {
     if (!S.acct) return '';
     var a = S.acct; var L = live(); var st = a.acct.status; var liq = st === 'liquidated'; var prac = isPrac();
@@ -557,7 +564,7 @@
       if (dirty.q) { dirty.q = 0; renderTop(); ticketEst(); }
       if (dirty.book && S.obtab === 'book') { dirty.book = 0; renderOB(); }
       if (dirty.trades && S.obtab === 'trades') { dirty.trades = 0; renderOB(); }
-      if (dirty.acct) { dirty.acct = 0; mbarSync(); renderAcctTop(); renderBottom(); drawLines(); if (!S.tk.busy && !$('#tick').contains(D.activeElement)) renderTicket(); else ticketEst(); }
+      if (dirty.acct) { dirty.acct = 0; mbarSync(); renderAcctTop(); renderBottom(); drawLines(); if (!S.tk.busy && !$('#tick').contains(D.activeElement)) renderTicket(); else { ticketEst(); acardSync(); } }
       if (n % 5 === 0) { renderAcctTop(); tickPositions(); }
       if (n % 10 === 0 && dirty.list) { dirty.list = 0; if (ML.open) drawRows(); }
     }, 100);

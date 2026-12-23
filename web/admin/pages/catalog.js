@@ -1338,6 +1338,9 @@ function startCatalog(root) {
       S.plans.forEach((p) => { p.bundles[b.id] = !!on[p.id]; }); log('Bundles', `${f.id ? 'Updated' : 'Created'} ${b.name}`);
     } else if (kind === 'promo') {
       if (f.kind === 'code') f.code = (f.code || '').toUpperCase().replace(/\s+/g, '');
+      // an empty form is not saved (it would add an unnamed promotion that then blocks Publish)
+      if (!String(f.name || '').trim()) { toast('Give the promotion a name.'); return; }
+      if (f.kind === 'code' && !f.code) { toast('Enter the code buyers type at checkout.'); return; }
       if (f.kind === 'code' && S.promos.some((x) => x.id !== f.id && x.kind === 'code' && x.code === f.code)) { toast('That code is already used by another promotion.'); return; }
       if (!f.id) { f.id = uid('pr'); S.promos.push(f); } else Object.assign(S.promos.find((x) => x.id === f.id), f);
       log('Promotions', `${S.drawer.f.id && S.promos.find((x) => x.id === f.id) ? 'Saved' : 'Created'} ${f.name}${f.kind === 'code' ? ' (' + f.code + ')' : ''}`);

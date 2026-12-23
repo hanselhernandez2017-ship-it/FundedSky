@@ -22,7 +22,7 @@ function kindOf(host, base) {
   return null;
 }
 // pages that live on the main domain, whichever host links to them
-const ROOT = /^\/(terms|privacy|refund-policy|risk-disclosure|funded-trader-agreement|affiliate-terms|cookies|cookie-policy|legal|staff-invite|rules|faq|status|leaderboard|unsubscribe|packs|competitions|affiliates|blog|attributions)$|^\/cert\/|^\/blog\//;
+const ROOT = /^\/(terms|privacy|refund-policy|risk-disclosure|funded-trader-agreement|affiliate-terms|cookies|cookie-policy|legal|staff-invite|rules|faq|help|status|leaderboard|unsubscribe|packs|competitions|affiliates|blog|attributions)$|^\/cert\/|^\/blog\//;
 // on app.<base> and admin.<base> these names are their own boards (dashboard pages, back office boards), not the public pages of the same name
 const APP_OWN = /^\/(packs|competitions|affiliates)$/;
 // on admin.<base> only: /blog (and /blog/) is the Blog board (Back Office › Blog). The dashboard has no blog, so app.<base>/blog goes to the public blog.

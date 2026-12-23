@@ -111,6 +111,10 @@ function apply(req, res, html) {
 // Express middleware: every HTML page sent with res.send passes through apply()
 function middleware(req, res, next) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  // A public page asked for with a trailing slash or capital letters (/terms/, /RULES): Express serves it anyway, so it goes to the
+  // one clean address (301) and search engines see one page with its own tags. Only paths no host rewrote, and only known pages.
+  { const raw = String(req.originalUrl || req.url || '').split('?')[0];
+    if (raw.length > 1 && raw === req.path && !/^\/(api|static)(\/|$)/i.test(raw)) { const norm = raw.toLowerCase().replace(/\/+$/, '') || '/'; if (norm !== raw && PAGES[norm]) return res.redirect(301, norm + String(req.originalUrl || '').slice(raw.length)); } }
   const send = res.send;
   res.send = function (body) { if (typeof body === 'string' && /^\s*<!doctype html/i.test(body)) { try { body = apply(req, res, body); } catch (e) { console.error('seo', e.message); } } return send.call(this, body); };
   next();
@@ -119,7 +123,7 @@ function middleware(req, res, next) {
 // For the back office: every public page with its defaults and what staff changed
 async function list() { const o = await overrides(); return Object.entries(PAGES).map(([path, d]) => ({ path, name: d.n, title: (o[path] && o[path].title) || '', desc: (o[path] && o[path].desc) || '', index: !(o[path] && o[path].index === false), defTitle: d.title, defDesc: (two && d.desc2) || d.desc })); }
 async function save(path, v) {
-  if (!PAGES[path]) { const e = new Error('Unknown page'); e.status = 400; throw e; }
+  if (!PAGES[path]) require('./util').bad('Unknown page', 404);
   const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
   const o = await overrides(); o[path] = { title: clean(v.title, 120), desc: clean(v.desc, 320), index: v.index !== false };
   if (!o[path].title && !o[path].desc && o[path].index) delete o[path];
