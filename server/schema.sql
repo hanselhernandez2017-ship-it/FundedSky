@@ -795,3 +795,16 @@ ALTER TABLE payouts ADD COLUMN IF NOT EXISTS fee_refund NUMERIC(12,2) NOT NULL D
 -- Two-step evaluations (docs/plans/two-step-plan.md): which phase an evaluation is (1, or 2 for a Phase 2 account opened when Phase 1
 -- passed). Additive: a constant default adds no table rewrite, every existing row reads 1; skipped whole when the column exists.
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS stage SMALLINT NOT NULL DEFAULT 1 CONSTRAINT accounts_stage_ck CHECK (stage IN (1, 2));
+-- Packs launch lineup (server/packs_launch.js, Dec 2026). Additive columns, no defaults that rewrite a table.
+-- user_cards.src: the pool a card was drawn from ('earned' or 'shop'; NULL on cards drawn before: read from the pack's source).
+-- user_cards.origin: 'tradeup' for a card made by a trade-up; from_cards: the cards traded in for it; traded_to: on a card traded in,
+-- the card it became (status 'traded'). A refund follows these links to take back what an order's cards turned into.
+ALTER TABLE user_cards ADD COLUMN IF NOT EXISTS src TEXT;
+ALTER TABLE user_cards ADD COLUMN IF NOT EXISTS origin TEXT;
+ALTER TABLE user_cards ADD COLUMN IF NOT EXISTS from_cards INTEGER[];
+ALTER TABLE user_cards ADD COLUMN IF NOT EXISTS traded_to INTEGER;
+CREATE INDEX IF NOT EXISTS user_cards_month ON user_cards(card, created_at);
+-- payouts.perks: what pack cards did to this payout ({ split: { card, extra }, priority: { card, hours } }); priority_due: the review
+-- target of a Priority Payout card (a target shown to staff and the trader, never a hold override)
+ALTER TABLE payouts ADD COLUMN IF NOT EXISTS perks JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE payouts ADD COLUMN IF NOT EXISTS priority_due TIMESTAMPTZ;

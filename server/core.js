@@ -252,8 +252,14 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   const addonWords = (k) => ({ split90: '90% Split', feeBack: 'Fee Back', both: '90% Split and Fee Back' })[k] || 'the add-on';
   const planWords = (id) => { const p = planDef(cat, id); return (p && (p.short || p.name)) || id; };
   // What a card or reward code takes off this cart, after codes and bundles: { d } or { d: 0, why } with the reason in the trader's words
+  // A Comeback Pass code (kind comeback, packs_launch.useComeback): c.pct off ONE evaluation of exactly meta.plan and meta.size (the
+  // plan id carries the route, 1-Step or 2-Step), the cart line where it is worth the most; the plan floor and the total cap below hold
+  const backLine = (m) => { let best = null; norm.forEach((n, li) => { if (n.plan !== m.plan || Number(n.size) !== Number(m.size) || !isEvalPlan(cat, n.plan)) return; const b = R.C.find((x) => x.type === 'base' && x.li === li); const per = b ? Number(b.rem || 0) / n.qty : 0; if (per > 0 && (!best || per > best.per)) best = { li, per, floor: Number(b.floor || 0) / n.qty }; }); return best; };
   const cardTake = (c) => { const left = round2(sub - discount); const m = c.meta || {}; const cap = capOf(c); let d = 0;
-    if (c.kind === 'free_addon') { const want = FREE_ADDON[m.addon]; if (!want) return { d: 0, why: 'This card can\'t be used at checkout.' };
+    if (c.kind === 'comeback') { const b = backLine(m);
+      if (!b) return { d: 0, why: `This Comeback Pass is for a new ${kLabel(Number(m.size) || 0)} ${require('./catalog').displayName(m.plan, { cat, route: true }) || planWords(m.plan)} evaluation. Add one to your cart to use it.` };
+      d = Math.min(wholeTake(left, b.per * Number(c.pct) / 100, 0), b.per); }
+    else if (c.kind === 'free_addon') { const want = FREE_ADDON[m.addon]; if (!want) return { d: 0, why: 'This card can\'t be used at checkout.' };
       let best = 0; norm.forEach((n, li) => { if (!isEvalPlan(cat, n.plan) || (m.plan && !planCovers(cat, m.plan, n.plan))) return; const ads = R.C.filter((x) => x.type === 'addon' && x.li === li && want.includes(x.aid)); if (ads.length !== want.length) return; const v = round2(ads.reduce((s, x) => s + Number(x.rem || 0) / n.qty, 0)); if (v > best) best = v; });
       if (!(best > 0)) return { d: 0, why: `This card makes ${addonWords(m.addon)} free on one ${m.plan ? planWords(m.plan) + ' ' : ''}evaluation. Add ${addonWords(m.addon)} to ${m.plan ? 'a ' + planWords(m.plan) : 'an'} evaluation in your cart to use it.` };
       d = Math.min(wholeTake(left, best, 0), left); }
@@ -275,6 +281,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     const capRoom = Math.max(0, wDown(capMax() - discount));
     // a card on the plan lines: what those lines still cost above their minimum price (add-ons have no minimum)
     let floorRoom = Infinity;
+    if (c.kind === 'comeback') { const b = backLine(m); floorRoom = b ? wDown(Math.max(0, b.per - wUp(b.floor))) : 0; }
     if (c.kind === 'discount' && m.lines !== 'addon') floorRoom = wDown(R.C.filter((x) => x.type === 'base' && isEvalPlan(cat, x.plan) && (!m.plan || planCovers(cat, m.plan, x.plan))).reduce((t, x) => t + Math.max(0, Number(x.rem || 0) - wUp(x.floor || 0)), 0));
     return floorRoom <= capRoom ? { room: floorRoom, why: 'floor' } : { room: capRoom, why: 'cap' }; }
   const cardLine = (c, t) => Object.assign({ label: c.label, amount: -t.d, kind: 'coupon' }, t.limited ? { note: t.limited === 'floor' ? 'Limited: a plan can\'t go below its minimum price' : `Limited: at most ${CAP}% off in total` } : t.capped ? { note: `Up to $${t.cap.toLocaleString('en-US')} off` } : {});
@@ -286,7 +293,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     if (c.expires_at ? new Date(c.expires_at) < new Date() : new Date(c.created_at) < new Date(Date.now() - 90 * 86400000)) bad(c.expires_at ? 'That code has expired.' : 'That reward code has expired (codes last 90 days).');
     const left = round2(sub - discount);
     // a % reward or card ("10% Off Any Evaluation"): see pctBase
-    if (c.kind === 'discount' || c.kind === 'free_addon') { const tk = cardTake(c); if (!(tk.d > 0)) bad(tk.why || 'This reward is for evaluations. Add an evaluation to your cart to use it.');
+    if (c.kind === 'discount' || c.kind === 'free_addon' || c.kind === 'comeback') { const tk = cardTake(c); if (!(tk.d > 0)) bad(tk.why || 'This reward is for evaluations. Add an evaluation to your cart to use it.');
       discount += tk.d; lines.push(cardLine(c, tk)); }
     else if (c.kind === 'free_eval') { // one free account of the reward's size, on whichever cart line has that size
       const size = Number(c.size) || Number((c.meta || {}).size) || 25000; const fp = (c.meta || {}).plan; const li = norm.findIndex((x) => x.size === size && isEvalPlan(cat, x.plan) && (!fp || x.plan === fp));
@@ -300,7 +307,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
   } else if (userId && !noCard && (await require('./packs').enabled())) {
     // a card the trader saved for checkout comes off automatically: the one that takes the most off THIS cart (on the same basis as
     // a card typed or priced again at pay, cardTake), the one expiring first on a tie. A card that does not fit the cart is kept for later.
-    const list = await db.all("SELECT * FROM coupons WHERE user_id=$1 AND used=false AND source='card' AND kind IN ('discount','free_addon') AND NOT (meta ? 'revoked') AND (expires_at IS NULL OR expires_at > now()) ORDER BY expires_at NULLS LAST, created_at, code", [userId]);
+    const list = await db.all("SELECT * FROM coupons WHERE user_id=$1 AND used=false AND source='card' AND kind IN ('discount','free_addon','comeback') AND NOT (meta ? 'revoked') AND (expires_at IS NULL OR expires_at > now()) ORDER BY expires_at NULLS LAST, created_at, code", [userId]);
     let best = null; for (const cc of list) { const tk = cardTake(cc); if (tk.d > 0 && (!best || tk.d > best.tk.d)) best = { cc, tk }; }
     if (best) { const cc = best.cc; discount += best.tk.d; lines.push(cardLine(cc, best.tk)); applied = { ...(applied || {}), coupon: cc.code }; coupon = cc.code; autoCard = true; }
   }
@@ -437,6 +444,8 @@ async function fulfilOrder(orderId) {
     if (made.length && (o.kind === 'evaluation' || o.kind === 'instant' || o.kind === 'mixed')) await require('./packs').grantForOrder(c, o);
     // the order's one-use code is used up now (it was held for this order when the order was created)
     if (o.meta && o.meta.coupon) await c.q('UPDATE coupons SET used=true, order_id=$2 WHERE code=$1 AND used=false AND (order_id IS NULL OR order_id=$2)', [o.meta.coupon, o.id]);
+    // where the accounts came from, for stats: bought with a Comeback Pass (perks.comeback) or for nothing (perks.free)
+    if (made.length && (o.kind === 'evaluation' || o.kind === 'instant' || o.kind === 'mixed')) await require('./packs_launch').onFulfil(c, o, made);
     // credits back on a purchase: earnPerDollar credits per $1 (Back Office › Packs › rules; 100 credits = $1)
     const per = Math.max(0, Number(((await require('./packs').config()).rules || {}).earnPerDollar) || 1); const pts = Math.floor(Number(o.total) * per);
     await points(c, o.user_id, pts, o.kind === 'reset' ? 'Reset ' + o.meta.account : o.kind === 'activation' ? 'Activation Fee' : 'Bought ' + o.items.map((x) => kLabel(x.size)).join(', ') + ' account' + (made.length > 1 ? 's' : ''));
@@ -885,8 +894,9 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     if (!m) bad((await c.one('SELECT 1 FROM payout_methods WHERE user_id=$1 LIMIT 1', [userId])) ? 'Payout method not found.' : 'Add a payout method first.');
     // the same checks as affiliate payouts: the safety hold after a method is added, a rail Finance switched off, USDC with crypto payouts off
     { const why = await payoutMethodBlock(m, c); if (why) bad(/safety hold/.test(why) ? why.replace(/^Payout method/, 'This payout method is') + '.' : why + ' right now. Pick another payout method.'); }
-    // taken from the balance: the share divided by the split, rounded DOWN to the cent (never more than the quote allows)
-    const gross = Math.floor(net * 10000 / qd.split + 1e-7) / 100;
+    // taken from the balance: the share divided by the split, rounded DOWN to the cent (never more than the quote allows). A split card
+    // near its dollar limit (qd.splitCap) pays the normal split on the rest: the gross is raised to match, never above the quote's
+    const sg = require('./packs_launch').splitGross(net, qd); const gross = sg.gross;
     // a payout can only be requested once the email and the identity are verified, so nothing waits in review for them (checked last, after the eligibility rules)
     const who = await c.one('SELECT verified, kyc_status FROM users WHERE id=$1', [userId]);
     if (!who || !who.verified) bad('Verify your email address before requesting a payout. Check your inbox or send a new link from Settings.', 403);
@@ -898,12 +908,17 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     // the code is taken only after every check has passed: a sequence number is never given back, so a refused request would leave a gap
     const code = 'PO-' + (await c.one("SELECT nextval('seq_payout') n")).n;
     const po = await c.one(`INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,dest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-      [code, a.id, userId, qd.number, gross, qd.split, net, m.label, m.rail, m.dest || null]);
+      [code, a.id, userId, qd.number, gross, sg.split, net, m.label, m.rail, m.dest || null]);
+    // pack cards on this payout: what a split card added (counted toward its limit once paid, packs_launch.onPayoutPaid) and a waiting
+    // Priority Payout (a review target, never a first payout; it changes no check or hold)
+    if (sg.extra > 0) await c.q('UPDATE payouts SET perks = perks || $2 WHERE id=$1', [po.id, JSON.stringify({ split: { card: (a.perks.splitCap || {}).card, extra: sg.extra, base: qd.splitCap.base, at: qd.splitCap.card } })]);
+    const pri = await require('./packs_launch').onPayoutRequest(c, a, po, qd.number);
     // Hold the gross amount out of the account while in review. Until it is paid the held money still counts as in the account for
     // the max loss floor (sim.ingestTrade adds it back), so a hold never causes a breach; a denied payout returns it in full.
     // FundedSky Trade: the hold is an engine adjustment (key payout:<id>:hold; it moves the day's starting equity too, so it is not a
     // daily loss), and the payout keeps the balance right after it, the quote it was made on (with quote.day) and the Fee Back refund.
     let fee = 0; const cards = (a.perks && a.perks.fastTrack && Number(qd.number) === 1) ? ['Fast Track First Payout'] : [];
+    if (pri) cards.push('Priority Payout'); if (sg.extra > 0) cards.push(`${(a.perks.splitCap || {}).name || 'Split card'} (+$${sg.extra})`);
     if (ta) {
       const h = await require('./trade/bridge').holdIn(c, ta, { id: po.id, code, gross }, userId);
       if (h.dup || h.breach) bad('This payout could not be held on the trading account. Nothing was requested; try again.', 409);
@@ -915,9 +930,9 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     // FundedSky Trade: the account is locked until this payout is final (bridge.payLockSync; the quote already required no open
     // positions); its waiting orders are cancelled here, in the same transaction
     const lock = ta ? await require('./trade/bridge').payLockSync(c, ta, { actor: userId }) : null; const nc = lock ? lock.cancelled : 0;
-    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, monthPaid: mp.paid, monthCap: mp.cap || undefined, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, tradePaused: ta ? true : undefined, ordersCancelled: nc || undefined, cards: cards.length ? cards : undefined }]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, monthPaid: mp.paid, monthCap: mp.cap || undefined, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, tradePaused: ta ? true : undefined, ordersCancelled: nc || undefined, cards: cards.length ? cards : undefined, priorityDue: pri ? pri.due : undefined, splitExtra: sg.extra || undefined }]);
     M('payreq', userId, { amount: money(net), account: a.id, time: utcTime(), fee_refund: fee || '', url: require('./auth').BASE() + '/app#payouts' });
-    await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. Reviewed in 1 to 2 business days.${ta ? ` Trading on ${a.id} is paused until the payout is sent or not approved, or you cancel the request${nc ? `; ${nc} waiting ${nc === 1 ? 'order was' : 'orders were'} cancelled` : ''}.` : ''}`, 'payouts');
+    await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. ${pri ? `Priority Payout: our target is to review it within ${pri.hours} hours (a target, not a guarantee).` : 'Reviewed in 1 to 2 business days.'}${ta ? ` Trading on ${a.id} is paused until the payout is sent or not approved, or you cancel the request${nc ? `; ${nc} waiting ${nc === 1 ? 'order was' : 'orders were'} cancelled` : ''}.` : ''}`, 'payouts');
     { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:hourglass: Payout ${code} requested: ${money(net)} from ${a.id} (${m.rail})`, { payout: code, status: 'requested', account: a.id, number: qd.number, gross: Number(gross), split: qd.split, amount: Number(net), currency: 'USD', rail: m.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
     return { code, net, gross, tradePaused: !!ta, ordersCancelled: nc };
   }, { actor: userId });
@@ -944,6 +959,7 @@ async function cancelPayout(userId, code) {
     if ((((await c.one("SELECT v FROM kv WHERE k='store.risk.payhold'")) || {}).v || {})[p.code]) bad('This payout is being checked by our team, so it cannot be cancelled right now. Contact support if you need to stop it.', 409);
     await c.q("UPDATE payouts SET status='cancelled', cancelled_at=now(), note='Cancelled by the trader' WHERE id=$1", [p.id]);
     await releaseHold(c, p, ta, userId);
+    await require('./packs_launch').onPayoutClosed(c, p);
     await notify(c, userId, `Payout ${p.code} cancelled`, `Your ${money(p.amount)} request is cancelled. ${money2(p.gross)} is back in the balance of ${a.id}.`, 'payouts');
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.cancel', p.code, { by: 'trader', account: a.id, gross: Number(p.gross), amount: Number(p.amount) }]);
     return p;
@@ -999,6 +1015,8 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       // accounts alone would not stop anything (perps plans have no reviewAfter; this keeps an old or edited rule set from doing it)
       const phase = !shut && !ta && r.reviewAfter && count >= r.reviewAfter ? 'review' : a.phase;
       await c.q(`UPDATE accounts SET payout_count=$2, paid_total=paid_total+$3, floor=${r.ddType === 'static' ? 'floor' : 'LEAST(floor, start_bal)'}, cycle_profit_start=balance, cycle_win_days=0, cycle_best=0, cycle_scalp=0, last_payout_at=now(), phase=$4, perks = perks - 'payCons' - 'splitOnce' - 'fastTrack' WHERE id=$1`, [a.id, count, p.amount, phase]);
+      // what a split card added to this payout counts toward its dollar limit; at the limit the account is back to its normal split
+      await require('./packs_launch').onPayoutPaid(c, a, p);
       if (!shut) await points(c, p.user_id, 250, 'Payout ' + p.code);
       M('paysent', p.user_id, { amount: money(p.amount), method: p.method, ref: p.provider_ref || tx || p.code, url, fee_refund: Number(p.fee_refund) || '' });
       await notify(c, p.user_id, `Payout ${p.code} sent`, `${money(p.amount)} sent to ${p.method}.`, 'payouts');
@@ -1035,6 +1053,8 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       if (opt.denyOnly && (!opt.denyOnly.includes(p.status) || p.provider_ref)) bad('This payout is approved or already with the payout provider. Finance decides it.');
       await c.q("UPDATE payouts SET status='denied', denied_at=now(), reviewed_by=$2, note=$3 WHERE id=$1", [p.id, actorId, note || '']);
       await releaseHold(c, p, ta, actorId);
+      // a Priority Payout on it goes back to the account for the next request (not when the account is being closed)
+      if (!opt.closing) await require('./packs_launch').onPayoutClosed(c, p);
       // opt.closing: a refund, chargeback or ban is closing this account, so the held profit does not go back to a balance the trader can use
       const back = !opt.closing && a.phase !== 'closed';
       M('paydeny', p.user_id, { amount: money2(p.amount), returned: back ? money2(p.gross) : '', account: a.id, reason: note || 'Support will contact you with details.', url });

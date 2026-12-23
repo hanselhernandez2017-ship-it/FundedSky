@@ -1136,6 +1136,9 @@ async function refundPreview(code) {
   // Free packs from this order whose cards were already used: the refund undoes what it can (packs.js reverseUsed), staff confirm first
   { const g = o.meta && o.meta.packsGranted; const ids = (g && g.packs) || [];
     const usedC = ids.length ? await db.all("SELECT x.card, x.data->>'name' nm, x.used_on FROM user_cards x LEFT JOIN coupons k ON k.code=x.coupon WHERE x.pack_id = ANY($1) AND x.status='used' AND NOT (x.coupon IS NOT NULL AND k.used = false)", [ids]) : [];
+    // cards from these packs traded up: the card each trade-up chain ended in, when that one was used (packs_launch.tradedEnds), is undone the same way
+    if (ids.length) { const PKL = require('./packs_launch'); const PK = require('./packs'); const tr = await db.all("SELECT x.*, k.used AS coupon_used FROM user_cards x LEFT JOIN coupons k ON k.code=x.coupon WHERE x.pack_id = ANY($1) AND x.status='traded'", [ids]);
+      if (tr.length) (await PKL.tradedEnds(db, tr)).filter((e) => e.status === 'used' && !PK.takeable(e)).forEach((e) => usedC.push({ card: e.card, nm: ((e.data || {}).name || e.card) + ' (from a trade-up)', used_on: e.used_on })); }
     if (usedC.length) { out.needConfirm = true; out.usedCards = usedC.map((x) => ({ card: x.nm || x.card, on: x.used_on })); out.warn.push(`${usedC.length === 1 ? 'A card' : usedC.length + ' cards'} from this order's free packs ${usedC.length === 1 ? 'was' : 'were'} already used (${[...new Set(usedC.map((x) => x.nm || x.card))].join(', ')}). Free accounts opened with them are closed and balance boosts taken back; anything else is listed in Risk for review.`); } }
   // Credits orders: what was spent, what can go back as money, and whether what the spent credits bought can be taken back (packs.js)
   // Credits this order earned that the trader has already spent (on packs or rewards) cannot be taken back by the refund: say so first

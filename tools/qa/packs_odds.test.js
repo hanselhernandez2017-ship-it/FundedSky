@@ -23,7 +23,10 @@ const OLD = require('../../server/perps-olddefaults.json').packs;
 const clone = (x) => JSON.parse(JSON.stringify(x));
 // exactly 100: the odds carry at most six decimals, so their sum in millionths is a whole number
 const micro = (odds) => odds.reduce((a, x) => a + Math.round(x * 1e6), 0);
-const defOdds = (id) => PK.DEF.packs.find((p) => p.id === id).odds;
+// The halved odds were the built-in odds until the launch lineup (Dec 23 2026); they are kept in server/packs-prelaunch.json, which
+// packs_launch.migrate compares a saved config with. DEF holds the launch odds now (tools/qa/packs_launch.test.js).
+const PRE = require('../../server/packs-prelaunch.json');
+const defOdds = (id) => PRE.packs.find((p) => p.id === id).odds;
 
 // The futures-era saved config as plans2026 left it on live: origin/main's DEF (odds, blurbs, cards) through buildPacks
 function plans2026Saved() {
@@ -49,13 +52,15 @@ test('halving: Mythic is half, the lowest drawn rarity takes the rest, the six a
   assert.deepEqual(PK.halveMythic([0, 0, 84, 12, 3, 1]), [0, 0, 84.5, 12, 3, 0.5]);
 });
 
-test('defaults: every pack is the halved old odds (Mastermind as live), and the Mythic card is the $500 Balance Card', () => {
+test('pre-launch defaults: every pack was the halved old odds (Mastermind as live), and the Mythic card was the $500 Balance Card', () => {
   for (const id of ['takeoff', 'climb', 'jet', 'strato']) assert.deepEqual(defOdds(id), PK.halveMythic(PK.OLD_ODDS[id][0]), id);
   assert.deepEqual(defOdds('orbit'), PK.halveMythic([0, 0, 84, 12, 3, 1]));
-  PK.DEF.packs.forEach((p) => assert.equal(micro(p.odds), 100e6, p.id));
-  const m = PK.DEF.cards.find((c) => c.id === 'mcash'); const live = plans2026Saved().cards.find((c) => c.id === 'mcash');
-  assert.deepEqual(m, Object.assign({}, live, { active: true }), 'DEF mcash equals the card plans2026 saved on live');
+  PRE.packs.forEach((p) => assert.equal(micro(p.odds), 100e6, p.id)); PK.DEF.packs.forEach((p) => assert.equal(micro(p.odds), 100e6, p.id));
+  const m = PRE.cards.find((c) => c.id === 'mcash'); const live = plans2026Saved().cards.find((c) => c.id === 'mcash');
+  assert.deepEqual(m, Object.assign({}, live, { active: true }), 'the pre-launch mcash equals the card plans2026 saved on live');
   assert.deepEqual(m.fx, { t: 'balance', amt: 500 }); assert.equal(m.name, '$500 Balance Card'); assert.equal(m.cost, 450);
+  // launch (owner, Dec 23 2026): the $500 Balance Card is held, so it is never drawn
+  assert.equal(PK.DEF.cards.find((c) => c.id === 'mcash').active, false);
   assert.ok(!PK.DEF.cards.some((c) => /1,000/.test(c.name + c.big + c.desc)));
 });
 
@@ -99,12 +104,14 @@ T2('migrateOdds: a plans2026-era config is halved; staff odds and staff packs ar
 });
 
 T2('migrateOdds: a config already on the new odds is left as it is; the old futures Mastermind default is halved too', async () => {
-  const cfg = PK.normalize(null); cfg.packs.find((p) => p.id === 'orbit').odds = [0, 0, 80, 14, 4.5, 1.5];
+  // a config on the pre-launch built-in odds (the halved ones), as live had before the launch lineup
+  const preCfg = () => { const c = PK.normalize(null); c.packs.forEach((p) => { p.odds = defOdds(p.id).slice(); }); return c; };
+  const cfg = preCfg(); cfg.packs.find((p) => p.id === 'orbit').odds = [0, 0, 80, 14, 4.5, 1.5];
   await reset(cfg);
   const r = await PK.migrateOdds();
   assert.equal(r.result, 'halved'); assert.deepEqual(r.halved.map((x) => x.id), ['orbit']); assert.deepEqual(r.already.sort(), ['climb', 'jet', 'strato', 'takeoff']);
   assert.deepEqual((await db.one("SELECT v FROM kv WHERE k='packs.config'")).v.packs.find((p) => p.id === 'orbit').odds, [0, 0, 80.75, 14, 4.5, 0.75]);
-  await reset(PK.normalize(null)); const r2 = await PK.migrateOdds(); assert.equal(r2.result, 'unchanged'); assert.equal(r2.already.length, 5);
+  await reset(preCfg()); const r2 = await PK.migrateOdds(); assert.equal(r2.result, 'unchanged'); assert.equal(r2.already.length, 5);
 });
 
 T2('migrateOdds: no saved config means nothing to change and no audit entry; two starts at once change it once', async () => {

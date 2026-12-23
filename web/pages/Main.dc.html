@@ -298,7 +298,9 @@ class Component extends DCLogic {
     // ?plan=classic&steps=2 asks for the family's 2-Step plan (?plan=classic2 names it directly); applied once the catalog is known
     this._q2 = !!qp && DC.qs('steps') === '2'; this._dropped = (saved && saved.dropped) || '';
     // a plan picked on the home page (?plan=prime&size=50000&platform=Tradovate) starts a fresh cart with that account
-    const qline = qp ? [{ id: 1, plan: qp, size: Number(DC.qs('size')) || 50000, platform: '', addons: {}, qty: 1 }] : null;
+    // addons=split90,feeBack (Rewards › Use Now for an add-on card): those add-ons start ticked; the plan's own list still decides
+    const qadd = {}; String(DC.qs('addons') || '').split(',').filter((k) => /^[A-Za-z0-9]{1,20}$/.test(k)).forEach((k) => { qadd[k] = true; });
+    const qline = qp || Object.keys(qadd).length ? [{ id: 1, plan: qp || '', size: Number(DC.qs('size')) || 50000, platform: '', addons: qadd, qty: 1 }] : null;
     this.state = { cat: null, cart: qline || (saved && saved.cart && saved.cart.length ? saved.cart : [{ id: 1, plan: '', size: 50000, platform: '', addons: {}, qty: 1 }]), active: 1, nextId: 9, promo: qpromo || (saved && saved.promo) || '', promoInput: qpromo || (saved && saved.promo) || '', priced: null, promoMsg: '', promoOk: false, promoAuto: !!qpromo || !!(!qpromo && saved && saved.promo && saved.auto), me: null, codes: [] };
     this.state.active = (!qp && saved && saved.cart && saved.cart.some((c) => c.id === saved.active)) ? saved.active : this.state.cart[0].id; this.state.nextId = Math.max(...this.state.cart.map((c) => c.id)) + 1;
     // the link's plan and code are applied once: they go into the saved cart and leave the address, so Back and refresh keep the cart

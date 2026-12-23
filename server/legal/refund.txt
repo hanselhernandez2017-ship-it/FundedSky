@@ -29,7 +29,7 @@ lead: When you can get your money back, how to ask, and how long it takes. This 
 - Orders on accounts closed for breaking our Terms or rules
 
 ## Free packs, credits and rewards from a refunded order
-Free packs, credits earned and referral or affiliate rewards that came with an order are taken back when the order is refunded. If you already used something you received from that order, for example a discount card or an account from a pack, we take its value into account and may reduce the refund or close what it gave you. We tell you before the refund is made.
+Free packs, credits earned and referral or affiliate rewards that came with an order are taken back when the order is refunded. This includes cards made from those packs' cards in a trade-up; the other cards you traded in with them come back to your collection. If you already used something you received from that order, for example a discount card or an account from a pack, we take its value into account and may reduce the refund or close what it gave you. We tell you before the refund is made.
 
 ## How to ask for a refund
 Open Support in your dashboard and start a refund request, or email {support} from the address on your account. Tell us the order number (it starts with "FS-ORD") and the account you want refunded. We usually reply within 3 business days.

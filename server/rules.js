@@ -338,7 +338,38 @@ function evalChecks(cat, a) {
 function cycleBest(a) { return Math.max(Number(a.cycle_best) || 0, round2(Number(a.today_pnl) || 0)); }
 
 // Payout quote for a funded / instant account
-function payoutQuote(cat, a, opts = {}) {
+// The quote with the dollar limits of pack cards on the account (packs_launch.js, perks set by packs.useCard):
+// - a split card with a limit (perks.splitCap { cap, used }): the card's split applies while it has something left to add; the most
+//   the trader can request is what the normal split pays on the same gross plus what is left (never more gross than the quote).
+//   splitCap { base, card, cap, used, left, gmax } goes on the quote for requestPayout (packs_launch.splitGross).
+// - Fast Track with a limit (perks.fastTrack.cap), first payout only: what it adds over the normal rules is at most the limit. When
+//   the normal rules would refuse the payout, that is the most it can be; when they would allow it, the limit changes nothing.
+// Cards used before the limits existed have none on the account and are quoted as before.
+function payoutQuote(cat, a, opts = {}) { return cardCaps(cat, a, opts, payoutQuote0(cat, a, opts)); }
+function cardCaps(cat, a, opts, q) {
+  const P = a && a.perks; if (!P || typeof P !== 'object' || !q || !(Number(q.max) > 0)) return q;
+  let out = q; const lim = (max, why) => { out = Object.assign({}, out, { max, limitBy: 'card', cardLimit: why }); };
+  const ft = P.fastTrack;
+  if (ft && typeof ft === 'object' && Number(ft.cap) > 0 && !(Number(a.payout_count) > 0)) {
+    const plain = payoutQuote0(cat, Object.assign({}, a, { perks: Object.assign({}, P, { fastTrack: undefined }) }), opts);
+    const room = Math.floor((plain && plain.ok ? Number(plain.max) || 0 : 0) + Number(ft.cap));
+    out = Object.assign({}, out, { fastTrackCap: { cap: Number(ft.cap), plainOk: !!(plain && plain.ok) } });
+    if (out.max > room) lim(room, `Fast Track lets a first payout through on its eased rules for up to $${Number(ft.cap).toLocaleString('en-US')}`);
+  }
+  const sc = P.splitCap;
+  if (sc && typeof sc === 'object' && !sc.done && (P.splitAdd || P.splitTo) && Number(sc.cap) > 0) {
+    const base = Number(rulesFor(cat, Object.assign({}, a, { perks: Object.assign({}, P, { splitAdd: undefined, splitTo: undefined }) })).split) || 0; const s = Number(out.split) || 0;
+    if (s > base && base > 0) {
+      const left = Math.max(0, round2(Number(sc.cap) - (Number(sc.used) || 0))); const gmax = round2(Number(out.max) * 100 / s);
+      out = Object.assign({}, out, { splitCap: { card: s, base, cap: Number(sc.cap), used: Number(sc.used) || 0, left, gmax, name: sc.name || '' } });
+      const room = Math.floor(gmax * base / 100 + left + 1e-9);
+      if (out.max > room) lim(room, `${sc.name || 'The split card'} has $${left.toLocaleString('en-US')} of its $${Number(sc.cap).toLocaleString('en-US')} left to add`);
+    }
+  }
+  if (out !== q && out.max < Number(q.payoutMin) && out.ok) out = Object.assign({}, out, { ok: false, reasons: (out.reasons || []).concat([`At least $${q.payoutMin} available`]) });
+  return out;
+}
+function payoutQuote0(cat, a, opts = {}) {
   const r = rulesFor(cat, a); const reasons = []; const checks = [];
   if (r.kind !== 'funded') return { ok: false, reasons: ['Only funded accounts can request payouts'], checks, max: 0 };
   if (r.mode === 'perps') return perpsQuote(r, a, opts);

@@ -339,6 +339,10 @@ T.post('/packs/open', limit(30, 60000), h((req) => PK.openOwned(req.user, req.bo
 T.post('/packs/:id/reveal', limit(60, 60000), h((req) => PK.reveal(req.user, { pack: req.params.id })));
 T.post('/cards/:id/reveal', limit(120, 60000), h((req) => PK.reveal(req.user, { card: req.params.id })));
 T.post('/cards/:id/use', limit(20, 60000), h((req) => PK.useCard(req.user, req.params.id, req.body || {})));
+// launch (server/packs_launch.js): trade-up, equip a status item, set progress
+T.post('/packs/tradeup', limit(20, 60000), h((req) => require('./packs_launch').tradeUp(req.user, req.body || {})));
+T.post('/cards/:id/equip', limit(60, 60000), h(async (req) => { await PK.need(); return require('./packs_launch').equip(req.user, req.params.id, (req.body || {}).on !== false); }));
+T.get('/packs/sets', h(async (req) => { await PK.need(); const cfg = await PK.config(); return { sets: await require('./packs_launch').setProgress(req.user.id, cfg), status: await require('./packs_launch').statusOf(req.user.id, cfg) }; }));
 T.post('/orders/credits', h(async (req) => { await maintStop(req); if (await auth.blockedReq(req, req.user.email)) bad('This purchase could not be completed. Contact support.', 403); return PK.createCreditsOrder(req.user, req.body || {}); }));
 T.post('/orders', h(async (req) => { await maintStop(req); if (await auth.blockedReq(req, req.user.email)) bad('This purchase could not be completed. Contact support.', 403); { const sw = ((await db.one("SELECT v FROM kv WHERE k='store.risk.switches'")) || {}).v || {}; if (sw.sales) bad('New purchases are paused for a short time. Try again soon.', 503); } return pay.createOrder(req.user, req.body); }));
 T.post('/orders/reset', h((req) => pay.createResetOrder(req.user, req.body)));
@@ -755,7 +759,8 @@ const themed = (f) => (req, res) => { const lt = /(?:^|;\s*)fs_theme=light/.test
 app.get('/checkout', themed('checkout.html'));
 app.get('/checkout/payment', themed((req) => (req.user ? 'payment-member.html' : 'payment.html')));
 app.get('/checkout/confirmed', themed('confirmed.html'));
-app.get('/checkout/credits', needPage(false), safe(async (req, res, next) => { if (!(await require('./packs').enabled())) return res.redirect('/app'); themed('credits.html')(req, res, next); }));
+// buying credits needs packs on and the credits shop on (Back Office › Packs › Launch Rules); otherwise the rewards store, where credits are spent
+app.get('/checkout/credits', needPage(false), safe(async (req, res, next) => { const PK = require('./packs'); if (!(await PK.enabled())) return res.redirect('/app'); if (!(await PK.config()).rules.shop) return res.redirect('/app/rewards'); themed('credits.html')(req, res, next); }));
 // Someone already logged in never sees Log In or Sign Up: they go where the link was taking them (a page on this site only),
 // or to their dashboard. To use another account they log out first (/logout).
 const signedInTo = (req) => { const n = require('./google').safeNext(req.query.next); return (n && !/^\/(login|signup)(\b|\/|\?|$)/.test(n) ? n : '') || (auth.STAFF.includes(req.user.role) && req.query.admin ? '/admin' : '/app'); };
@@ -974,6 +979,9 @@ db.job(() => migrate()).then(() => db.job(async () => {
     // rewards store and pack rewards (readiness audit, owner Dec 22 2026): split reward by size, dollar caps, free evaluation price,
     // the 5-account step trimmed with a $500 minimum; staff edits kept and listed (server/rewardprice.js, kv migr.rewardsfix.v1)
     try { const r = await require('./rewardprice').migrate(); if (r) console.log('Rewards store and pack rewards updated: ' + r.result); } catch (e) { console.error('rewards fix update', e.message); }
+    // packs launch lineup (owner, Dec 23 2026): the 22 launch cards, launch odds, checkout reward minimums, the $500 Balance Card held and
+    // buying credits switched off; staff edits kept and listed (server/packs_launch.js, kv migr.packslaunch.v1)
+    try { const r = await require('./packs_launch').migrate(); if (r) console.log('Packs updated to the launch lineup: ' + r.result); } catch (e) { console.error('packs launch update', e.message); }
     try { const r = await require('./contentperps').legalOnce(); if (r && r.length) console.log('Legal documents: new versions recorded (' + r.map((x) => x.doc).join(', ') + ')'); } catch (e) { console.error('perps legal versions', e.message); }
   }
   // plan names in saved text: Sprint is Starter and Wide is Pro (owner, Dec 21 2026); only still-default text changes (server/planrename.js)

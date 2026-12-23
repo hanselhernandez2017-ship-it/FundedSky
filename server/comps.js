@@ -295,6 +295,8 @@ async function board(compId, q) {
     return { uid: r.uid, acct: r.acct || '', first: r.first || '', last: r.last || '', country: r.country || '', kyc: r.kyc_status, pnl: has ? Math.round((bal - start) * 100) / 100 : 0, pct: has && start ? Math.round((bal - start) / start * 10000) / 100 : 0,
       dd: has && start ? Math.round(Math.max(0, peak - bal) / start * 1000) / 10 : 0, days: r.days_traded || 0, trades: r.trades || 0, lastTrade: r.last_trade ? new Date(r.last_trade).getTime() : 0,
       reg: new Date(r.regat || r.opened || 0).getTime() || 0, dq: isDq, out, state: out ? 'out' : traded ? 'ranked' : 'unranked', why: isDq ? 'Disqualified' : has && r.phase === 'breached' ? 'Broke a rule' : shut ? 'Account closed' : traded ? '' : 'No trades yet', rank: null, pos: null, tied: false, gap: 0, above: null }; });
+  // equipped pack status items (badge, frame) shown next to the name (server/packs_launch.js flairOf; nothing while packs are off)
+  { const F = await require('./packs_launch').flairOf(L.map((x) => x.uid), q).catch(() => ({})); L.forEach((x) => { const f = F[x.uid]; if (f && (f.badge || f.frame)) x.flair = { badge: f.badge || null, frame: f.frame || null }; }); }
   const ranked = L.filter((x) => x.state === 'ranked').sort((a, b) => (b.pnl - a.pnl) || (a.lastTrade - b.lastTrade) || (a.reg - b.reg) || (a.uid - b.uid));
   ranked.forEach((x, i) => { x.pos = i + 1; x.rank = i && ranked[i - 1].pnl === x.pnl ? ranked[i - 1].rank : i + 1; });
   // gap: how far behind the next better rank (not the trader they are tied with)
@@ -603,7 +605,9 @@ async function mineOf(c, acctId, cat) {
   if (isLive(c) && (!run.length || Math.abs(run[run.length - 1].v - now) >= 0.005)) run.push({ d: 'Today', v: now });
   return { ddUsed: lim ? Math.round(Math.max(0, Math.min(lim, lim - (bal - Number(a.floor)))) * 100) / 100 : 0, ddLimit: lim, run };
 }
-const pubRow = (x, set, me) => ({ rank: x.rank, pos: x.pos, tied: !!x.tied, name: nameOf(x, set), country: set.showCtry === false ? '' : x.country, pnl: x.pnl, pct: x.pct, dd: x.dd, out: x.state === 'out', state: x.state, why: x.why, me: !!me });
+// equipped badge and frame for a leaderboard row: what the item is, never its card row id
+const pubFlair = (f) => { const one = (i) => (i ? { id: i.id, name: i.name, r: i.r, style: i.style || '', anim: !!i.anim } : null); return { badge: one(f.badge), frame: one(f.frame) }; };
+const pubRow = (x, set, me) => ({ rank: x.rank, pos: x.pos, tied: !!x.tied, name: nameOf(x, set), country: set.showCtry === false ? '' : x.country, pnl: x.pnl, pct: x.pct, dd: x.dd, out: x.state === 'out', state: x.state, why: x.why, me: !!me, flair: x.flair ? pubFlair(x.flair) : undefined });
 const TOP = 50;
 // Trader page: every competition, with the top 50, the trader's own row and true totals for the live and finished ones
 async function forTrader(uid) {
@@ -657,3 +661,4 @@ async function forAdmin() {
 }
 
 module.exports = { COMP_PLAN, compSizes, rulesText, prizeFromText, cleanPrize, todayUTC, clockOf, perpsFollow, syncSoon, boardCached, sync, join, joined: join, leaderboard, board, isLive, isOver, sizeOf, planFor, list, validate, save, create, edit, start, end, schedule, disqualify, sendPrize, forTrader, forPublic, forAdmin, settings, prizeLabel, prizeText, dayOf, RULES_TEXT, setTiers, tiersOf, defTiers, snapshot, clockOf, pickWinners, tierResults };
+module.exports.pubFlair = pubFlair;

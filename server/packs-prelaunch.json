@@ -1,0 +1,371 @@
+{
+ "note": "Built-in packs config before the launch lineup (Dec 23 2026), taken from server/packs.js DEF. packs_launch.migrate compares a saved config with these to tell built-in values from staff edits.",
+ "packs": [
+  {
+   "id": "takeoff",
+   "odds": [
+    60.025,
+    30,
+    7.5,
+    2,
+    0.45,
+    0.025
+   ],
+   "price": 2500,
+   "tag": "The everyday pack. Checkout discounts, with a shot at a split boost."
+  },
+  {
+   "id": "climb",
+   "odds": [
+    50.075,
+    35,
+    11,
+    3,
+    0.85,
+    0.075
+   ],
+   "price": 5000,
+   "tag": "One card in seven is Rare or better. Bigger discounts start to show up."
+  },
+  {
+   "id": "jet",
+   "odds": [
+    42.2,
+    36,
+    15,
+    5,
+    1.6,
+    0.2
+   ],
+   "price": 9000,
+   "tag": "Split boosts live here, with a shot at a balance card."
+  },
+  {
+   "id": "strato",
+   "odds": [
+    0,
+    62.4,
+    28,
+    7,
+    2.2,
+    0.4
+   ],
+   "price": 12500,
+   "tag": "No Common cards. The 90% Split card shows up."
+  },
+  {
+   "id": "orbit",
+   "odds": [
+    0,
+    0,
+    84.5,
+    12,
+    3,
+    0.5
+   ],
+   "price": 15000,
+   "tag": "Rare or better on every card, and the best Mythic odds."
+  }
+ ],
+ "cards": [
+  {
+   "id": "c5",
+   "r": "Common",
+   "kind": "Checkout",
+   "big": "5%",
+   "name": "Extra 5% Off",
+   "desc": "5% off the evaluations in your next order, up to $50.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "coupon",
+    "pct": 5,
+    "maxOff": 50
+   },
+   "active": true,
+   "cost": 5
+  },
+  {
+   "id": "csprint",
+   "r": "Common",
+   "kind": "Checkout",
+   "big": "10%",
+   "name": "10% Off a Starter Evaluation",
+   "desc": "10% off Starter evaluations in your next order, up to $100.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "coupon",
+    "pct": 10,
+    "maxOff": 100,
+    "plan": "sprint"
+   },
+   "active": true,
+   "cost": 8
+  },
+  {
+   "id": "caddon15",
+   "r": "Common",
+   "kind": "Checkout",
+   "big": "15%",
+   "name": "15% Off Add-Ons",
+   "desc": "15% off 90% Split and Fee Back in your next order, up to $50.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "coupon",
+    "pct": 15,
+    "maxOff": 50,
+    "lines": "addon"
+   },
+   "active": true,
+   "cost": 2.4
+  },
+  {
+   "id": "u10",
+   "r": "Uncommon",
+   "kind": "Checkout",
+   "big": "10%",
+   "name": "Extra 10% Off",
+   "desc": "10% off the evaluations in your next order, up to $100.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "coupon",
+    "pct": 10,
+    "maxOff": 100
+   },
+   "active": true,
+   "cost": 10
+  },
+  {
+   "id": "uclassic",
+   "r": "Uncommon",
+   "kind": "Checkout",
+   "big": "15%",
+   "name": "15% Off a Classic Evaluation",
+   "desc": "15% off Classic evaluations in your next order, up to $150.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "coupon",
+    "pct": 15,
+    "maxOff": 150,
+    "plan": "classic"
+   },
+   "active": true,
+   "cost": 15
+  },
+  {
+   "id": "uaddon30",
+   "r": "Uncommon",
+   "kind": "Checkout",
+   "big": "30%",
+   "name": "30% Off Add-Ons",
+   "desc": "30% off 90% Split and Fee Back in your next order, up to $100.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "coupon",
+    "pct": 30,
+    "maxOff": 100,
+    "lines": "addon"
+   },
+   "active": true,
+   "cost": 4.8
+  },
+  {
+   "id": "r15",
+   "r": "Rare",
+   "kind": "Checkout",
+   "big": "15%",
+   "name": "Extra 15% Off",
+   "desc": "15% off the evaluations in your next order, up to $150.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "coupon",
+    "pct": 15,
+    "maxOff": 150
+   },
+   "active": true,
+   "cost": 15
+  },
+  {
+   "id": "rwide",
+   "r": "Rare",
+   "kind": "Checkout",
+   "big": "20%",
+   "name": "20% Off a Pro Evaluation",
+   "desc": "20% off Pro evaluations in your next order, up to $200.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "coupon",
+    "pct": 20,
+    "maxOff": 200,
+    "plan": "wide"
+   },
+   "active": true,
+   "cost": 24
+  },
+  {
+   "id": "rfeeback",
+   "r": "Rare",
+   "kind": "Checkout",
+   "big": "Free",
+   "name": "Free Fee Back Add-On",
+   "desc": "Fee Back is free on one evaluation in your next order, up to $75. Add Fee Back to it at checkout.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "freeAddon",
+    "addon": "feeBack",
+    "maxOff": 75
+   },
+   "active": true,
+   "cost": 15
+  },
+  {
+   "id": "esplit",
+   "r": "Epic",
+   "kind": "Funded",
+   "big": "+5%",
+   "name": "Split Boost",
+   "desc": "5% more profit split on one funded account, for good, up to 90%.",
+   "uses": "Permanent",
+   "on": "funded",
+   "fx": {
+    "t": "split",
+    "add": 5
+   },
+   "active": true,
+   "cost": 15
+  },
+  {
+   "id": "efree90",
+   "r": "Epic",
+   "kind": "Checkout",
+   "big": "Free",
+   "name": "Free 90% Split Add-On",
+   "desc": "90% Split is free on one evaluation in your next order, up to $100. Add 90% Split to it at checkout.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "freeAddon",
+    "addon": "split90",
+    "maxOff": 100
+   },
+   "active": true,
+   "cost": 20
+  },
+  {
+   "id": "efast",
+   "r": "Epic",
+   "kind": "Funded",
+   "big": "2 Days",
+   "name": "Fast Track First Payout",
+   "desc": "Your first payout needs 2 profitable days, not 3, and your best day may be up to 50% of the profit.",
+   "uses": "First payout",
+   "on": "funded",
+   "fx": {
+    "t": "fastTrack",
+    "days": 2,
+    "bestDay": 50
+   },
+   "active": true,
+   "cost": 40
+  },
+  {
+   "id": "l100",
+   "r": "Legendary",
+   "kind": "Funded",
+   "big": "90%",
+   "name": "90% Split",
+   "desc": "You keep 90% of profits on one funded account, for good.",
+   "uses": "Permanent",
+   "on": "funded",
+   "fx": {
+    "t": "split",
+    "to": 90
+   },
+   "active": true,
+   "cost": 40
+  },
+  {
+   "id": "lpair",
+   "r": "Legendary",
+   "kind": "Checkout",
+   "big": "Free ×2",
+   "name": "Free Add-On Pair",
+   "desc": "90% Split and Fee Back are both free on one evaluation in your next order, up to $175. Add both to it at checkout.",
+   "uses": "1 use",
+   "on": "checkout",
+   "fx": {
+    "t": "freeAddon",
+    "addon": "both",
+    "maxOff": 175
+   },
+   "active": true,
+   "cost": 35
+  },
+  {
+   "id": "mcash",
+   "r": "Mythic",
+   "kind": "Funded",
+   "big": "+$500",
+   "name": "$500 Balance Card",
+   "desc": "Adds $500 to a funded account balance.",
+   "uses": "1 use",
+   "on": "funded",
+   "fx": {
+    "t": "balance",
+    "amt": 500
+   },
+   "active": true,
+   "cost": 450
+  }
+ ],
+ "ladder": {
+  "on": true,
+  "plans": {
+   "sprint": true,
+   "classic": true,
+   "wide": true
+  },
+  "tiers": [
+   {
+    "n": 2,
+    "packs": [
+     "takeoff"
+    ],
+    "credits": 0
+   },
+   {
+    "n": 3,
+    "packs": [
+     "takeoff",
+     "takeoff"
+    ],
+    "credits": 0
+   },
+   {
+    "n": 4,
+    "packs": [
+     "climb",
+     "takeoff"
+    ],
+    "credits": 0
+   },
+   {
+    "n": 5,
+    "packs": [
+     "jet",
+     "climb"
+    ],
+    "credits": 0,
+    "min": 500
+   }
+  ]
+ }
+}

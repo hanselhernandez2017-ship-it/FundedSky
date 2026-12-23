@@ -109,7 +109,7 @@ class Component extends DCLogic {
       eyebrow: paid ? (Number(o.total) === 0 ? 'Order Confirmed · Order ' : 'Payment Received · Order ') + o.code : 'Waiting for Payment · Order ' + o.code,
       lead: !paid ? 'We have not received the payment yet. This page updates on its own.' : `${fmt(o.credits)} credits are in your account. Your balance is now ${fmt(o.balance)} credits.`,
       s1t: 'Pick a Pack', s1d: 'Five packs, each with its own odds. Every pack holds three cards.',
-      s2t: 'Flip Your Cards', s2d: 'Discounts, split boosts and balance boosts.',
+      s2t: 'Flip Your Cards', s2d: 'Discounts, payout perks and status cards.',
       s3t: 'Use Them When You Want', s3d: 'Cards wait in your collection until you pick the account they go on. They never expire.',
       email: o.email
     };

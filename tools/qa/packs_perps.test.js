@@ -53,8 +53,8 @@ test('odds: every pack adds up to 100% and every rarity it can draw has an activ
   }
   const bad = new Set(RETIRED_IDS.concat(OFFSALE_IDS));
   for (let i = 0; i < 4000; i++) { const p = cfg.packs[i % cfg.packs.length]; const c = PK.drawOne(cfg, p.odds); assert.ok(!bad.has(c.id), 'drew ' + c.id); }
-  // the rarest odds too: a Mythic-only pack draws the balance card
-  assert.equal(PK.drawOne(cfg, [0, 0, 0, 0, 0, 100]).id, 'mcash');
+  // the rarest odds too: a Mythic-only pack draws the Founding Trader status card (launch, Dec 23 2026: the $500 Balance Card is held)
+  assert.equal(PK.drawOne(cfg, [0, 0, 0, 0, 0, 100]).id, 's_found');
 });
 
 test('rules: a perps funded split never goes above 90% whatever the perks say', () => {
@@ -124,6 +124,8 @@ T2('saveConfig: retired cards stay off, splits above 90% and free accounts for r
   await assert.rejects(PK.saveConfig({ cards: [{ id: 'cday', name: 'One Less Trading Day', fx: { t: 'minDays', n: 1 }, active: true }] }, null), /retired/);
   await assert.rejects(PK.saveConfig({ cards: [{ id: 'l100', name: 'Full Split', fx: { t: 'split', to: 100 }, active: true }] }, null), /from 1% to 90%/);
   await assert.rejects(PK.saveConfig({ cards: [{ id: 'e25', name: 'Free', fx: { t: 'account', plan: 'essential', size: 25000 }, active: true }] }, null), /not on sale/);
+  // the saved perps config from the test above has no launch cards (packs_launch.migrate adds them on a real start): round-trip the built-in one
+  await db.q("DELETE FROM kv WHERE k='packs.config'");
   const cfg = await PK.config(true); const out = await PK.saveConfig(clone(cfg), admin.id);
   assert.ok(out.cards.filter((c) => c.active).every((c) => !PK.RETIRED_FX.includes(c.fx.t)));
 });
@@ -152,11 +154,16 @@ T2('useCard: owned retired cards are refused on FundedSky Trade accounts and sta
   await db.q('UPDATE accounts SET order_id=$2 WHERE id=$1', [fu, o.id]);
   const s1 = await card(u.id, { id: 'esplit', name: 'Split Boost', on: 'funded', fx: { t: 'split', add: 5 } });
   assert.match((await PK.useCard(u, s1, { account: fu })).msg, /pays you 85%/);
+  // launch (Dec 23 2026): one split card at a time on an account, so its dollar limit is clear; the second is refused and kept
   const s2 = await card(u.id, { id: 'l100', name: 'Full Split', on: 'funded', fx: { t: 'split', to: 100 } });
-  assert.match((await PK.useCard(u, s2, { account: fu })).msg, /pays you 90%/);
-  const a = await db.one('SELECT * FROM accounts WHERE id=$1', [fu]); assert.equal(a.perks.splitTo, 90); assert.equal(R.rulesFor(await core.catalog(), a).split, 90);
+  await assert.rejects(PK.useCard(u, s2, { account: fu }), /already has a split card/); assert.equal(await status(s2), 'ready');
+  const fu2 = await acct(u.id, { plan: 'classic', kind: 'funded' }); await db.q('UPDATE accounts SET order_id=$2 WHERE id=$1', [fu2, o.id]);
+  assert.match((await PK.useCard(u, s2, { account: fu2 })).msg, /pays you 90%/);
+  const a = await db.one('SELECT * FROM accounts WHERE id=$1', [fu2]); assert.equal(a.perks.splitTo, 90); assert.equal(R.rulesFor(await core.catalog(), a).split, 90);
+  // an account already at 90% (the 90% Split add-on) refuses another split card, which stays unused
+  const fu3 = await acct(u.id, { plan: 'classic', kind: 'funded' }); await db.q(`UPDATE accounts SET order_id=$2, addons='["split90"]' WHERE id=$1`, [fu3, o.id]);
   const s3 = await card(u.id, { id: 'esplit', name: 'Split Boost', on: 'funded', fx: { t: 'split', add: 5 } });
-  await assert.rejects(PK.useCard(u, s3, { account: fu }), /highest split/); assert.equal(await status(s3), 'ready');
+  await assert.rejects(PK.useCard(u, s3, { account: fu3 }), /highest split/); assert.equal(await status(s3), 'ready');
 });
 
 T2('useCard: an old futures account keeps its cards working (only perps refuses)', async () => {
