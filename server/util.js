@@ -64,4 +64,7 @@ const maskEmail = (e) => { const s = String(e == null ? '' : e).trim(); const at
 // values in the row, such as an email address); anything else gives its stack (or message).
 const errLine = (e) => { if (e && typeof e === 'object' && /^[0-9A-Z]{5}$/.test(String(e.code || '')) && ('severity' in e || 'routine' in e)) return 'pg ' + e.code + (e.constraint ? ' ' + e.constraint : '');
   return String((e && (e.stack || e.message)) || e); };
-module.exports = { maskEmail, errLine, tokHash, safeName, nameOk, sessId, uaLabel, rid, money, money2, usd, usdFor, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, reservedEmail, HttpError, bad, ET };
+// SQL condition for a real user (alias a): no .test, example.com or .example address (mock, demo and QA users), and no
+// mock or demo flag in settings. Every public page and total uses this (standing rules 3 and 8).
+const realUserSql = (a) => `(${a}.email NOT LIKE '%.test' AND ${a}.email NOT LIKE '%@example.com' AND ${a}.email NOT LIKE '%.example' AND COALESCE(${a}.settings->>'mock', '') <> 'true' AND COALESCE(${a}.settings->>'demo', '') <> 'true')`;
+module.exports = { realUserSql, maskEmail, errLine, tokHash, safeName, nameOk, sessId, uaLabel, rid, money, money2, usd, usdFor, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, reservedEmail, HttpError, bad, ET };

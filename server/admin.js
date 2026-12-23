@@ -334,7 +334,7 @@ function router(h) {
     p.push(per, off);
     const rows = await db.all(`WITH tx AS (
         SELECT 'TX-S' || regexp_replace(o.code, '^FS-ORD-', '') id, CASE o.kind WHEN 'reset' THEN 'Reset' WHEN 'activation' THEN 'Activation' WHEN 'renewal' THEN 'Renewal' ELSE 'Sale' END ty, o.total::float amt, u.first || ' ' || u.last who, o.code ref, o.paid_at at, o.user_id uid FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('paid','refunding','refunded') AND o.paid_at IS NOT NULL
-        UNION ALL SELECT 'TX-R' || regexp_replace(o.code, '^FS-ORD-', ''), 'Refund', -COALESCE((o.meta->>'refundAmount')::numeric, o.total)::float, u.first || ' ' || u.last, o.code, o.refunded_at, o.user_id FROM orders o JOIN users u ON u.id=o.user_id WHERE o.refunded_at IS NOT NULL AND o.total > 0
+        UNION ALL SELECT 'TX-R' || regexp_replace(o.code, '^FS-ORD-', ''), 'Refund', -COALESCE((o.meta->>'refundAmount')::numeric, GREATEST(0, o.total - COALESCE((o.meta->'processorRefunded'->>'amount')::numeric, 0)))::float, u.first || ' ' || u.last, o.code, o.refunded_at, o.user_id FROM orders o JOIN users u ON u.id=o.user_id WHERE o.refunded_at IS NOT NULL AND o.total > 0
         UNION ALL SELECT 'TX-R' || regexp_replace(o.code, '^FS-ORD-', '') || '-P', 'Refund', -(o.meta->'processorRefunded'->>'amount')::numeric::float, u.first || ' ' || u.last, o.code || ' · At Processor', (o.meta->'processorRefunded'->>'at')::timestamptz, o.user_id FROM orders o JOIN users u ON u.id=o.user_id WHERE o.status IN ('paid','refunding','refunded') AND o.total > 0 AND COALESCE((o.meta->'processorRefunded'->>'amount')::numeric, 0) > 0
         UNION ALL SELECT 'TX-P' || regexp_replace(p.code, '^PO-', ''), 'Payout', -(p.amount + COALESCE(p.fee_refund, 0))::float, u.first || ' ' || u.last, p.code || COALESCE(' · ' || p.batch, ''), p.paid_at, p.user_id FROM payouts p JOIN users u ON u.id=p.user_id WHERE p.status='paid' AND p.paid_at IS NOT NULL
         UNION ALL SELECT x.id, x.ty, x.amt, COALESCE(NULLIF(x.who, ''), (SELECT u.first || ' ' || u.last FROM orders o JOIN users u ON u.id=o.user_id WHERE o.code = split_part(x.ref, ' · ', 1) LIMIT 1), ''), x.ref, x.at, x.uid FROM jsonb_to_recordset($1::jsonb) AS x(id text, ty text, amt float, who text, ref text, at timestamptz, uid int))
@@ -1058,6 +1058,8 @@ function router(h) {
     await core.audit(req.user.id, 'ticket.create', String(t.id), { files: t.nf || undefined }); return { id: t.id }; }));
   // ---- Store: board settings and lists kept for each board ----
   r.put('/store/:key', h(async (req) => { const k = clean(req.params.key, 60); if (!/^[a-z0-9_.-]+$/i.test(k)) bad('Bad key'); if (k === 'competitions.winners' || k === 'competitions.dq') bad('Winners and disqualifications are changed from the Competitions board.'); need(req.user, ...storeRoles(k)); const A = require('./auth');
+    // The body's shape first: every check below reads req.body.value
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || req.body.value === undefined || req.body.value === null) bad('Send the setting as { "value": ... }.');
     // the suppression list lives in its own table (mail.suppSet), one row per address
     if (k === 'emails.supp') { const r = await require('./mail').suppSet(req.body.value); await core.audit(req.user.id, 'store.emails.supp', k, r); return { ok: true }; }
     const isSet = AUDIT_FULL.includes(k) || SETTING_KEY.test(k);
@@ -1082,7 +1084,6 @@ function router(h) {
     if (k === 'payouts.perps') { const ck = PW.payoutSettingsCheck(req.body.value); if (ck.errors.length) bad(ck.errors.join(' ')); req.body.value = ck.value; }
     // Risk alerts: alerts the scan raised since the board loaded are kept, and deciding an alert releases what the scan held or paused for it (riskscan.staffSave)
     const RS = require('./riskscan'); let decided = null; if (k === 'risk.alerts') { const sv = await RS.staffSave(req.body.value); req.body.value = sv.value; decided = sv.decided; }
-    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) || req.body.value === undefined || req.body.value === null) bad('Send the setting as { "value": ... }.');
     // detection thresholds: numbers, zero or more (a negative one silently turns an auto-hold detector off)
     if (k === 'risk.detectors') { const V = req.body.value; if (typeof V !== 'object' || Array.isArray(V)) bad('The detection rules are not in the right shape.'); for (const [id, d] of Object.entries(V)) if (d && d.th !== undefined && (!Array.isArray(d.th) || d.th.some((n) => typeof n !== 'number' || !Number.isFinite(n) || n < 0))) bad(`${id}: every threshold must be a number, zero or more.`); }
     if (k === 'catalog.draft') { await draftRevOk(req.body); req.body.value = await stampDraft(req.user, req.body.value); } await putStore(k, req.body.value);
