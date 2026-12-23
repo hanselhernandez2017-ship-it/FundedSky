@@ -1,6 +1,6 @@
 ---
 title: "Packs and Cards"
-description: "Packs come free with qualifying orders. Three cards each, with odds shown before you open."
+description: "Packs come free with qualifying orders and for joining the email list. Three cards each, with odds shown before you open."
 intercom_id: 18695676
 collection: packs-rewards
 action: update
@@ -9,6 +9,8 @@ action: update
 # Packs and Cards
 
 A pack holds **three random cards**. You earn packs with [qualifying orders](https://help.fundedsky.com/en/articles/18695682). Packs cannot be bought, and credits cannot be bought or used to open them at the moment.
+
+Joining our email list also gets you one free Scalper Pack. It arrives once you create an account with that email address and confirm it.
 
 ## Odds per Card
 | Pack | Common | Uncommon | Rare | Epic | Legendary | Mythic |

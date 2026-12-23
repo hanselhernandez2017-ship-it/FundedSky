@@ -25,14 +25,14 @@ There are three plans (Starter, Classic and Pro), and each is sold as a 1-Step o
 | Daily loss limit | 3% | 4% | 5% |
 | Maximum loss (static) | 5% | 8% | 10% |
 
-A funded account from either route uses the **1-Step** loss limits of your plan. On a 2-Step, these are tighter than the evaluation limits.
+These are the evaluation limits. A funded account from either route uses the **1-Step** percentages of your plan, and its maximum loss is not static: it trails your highest closed balance, then locks at your starting balance. On a 2-Step, the funded maximum loss is tighter than in the evaluation, and so is the daily loss on Classic and Pro.
 
 ## How to Choose
 - **Starter:** the lowest price. It has the smallest maximum loss.
 - **Classic:** the balanced option, and the one we mark as recommended.
 - **Pro:** the widest loss limits.
 - **1-Step:** one target to reach.
-- **2-Step:** a lower price, lower targets per phase and wider evaluation loss limits, over two phases.
+- **2-Step:** a lower price, lower targets per phase, a wider maximum loss, and a wider daily loss on Classic and Pro, over two phases.
 
 For prices, see the [Pricing Reference](https://help.fundedsky.com/en/articles/18695712). We cannot tell you which plan will make money for you. Trading carries risk.
 

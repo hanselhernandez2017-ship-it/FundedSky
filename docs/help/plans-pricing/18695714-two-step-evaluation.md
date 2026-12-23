@@ -26,8 +26,8 @@ A 2-Step evaluation has two phases. It is one purchase.
 3. Reach the Phase 2 target.
 4. Sign the Funded Trader Agreement. Phase 1 alone does not give you a funded account.
 
-## Your Funded Limits Are Tighter
-The funded account uses the 1-Step limits of your plan:
+## Your Funded Limits
+The funded account uses the 1-Step percentages of your plan. The maximum loss is tighter than in the 2-Step evaluation. The daily loss limit is tighter on Classic and Pro, and stays 3% on Starter.
 
 | Funded Rule | Starter | Classic | Pro |
 |---|---|---|---|

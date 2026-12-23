@@ -11,7 +11,9 @@ action: update
 Flip a card to reveal it, open it in your collection and select **Use**.
 
 ## Checkout Cards
-Each creates a code for your next order, valid for 365 days.
+Each saves a code to your account, valid for 365 days. The Comeback Pass is the exception: its code lasts until 7 days after the failed evaluation.
+
+A saved checkout card comes off automatically on your next order that it fits. If you have several, the one worth the most on that cart is used. You cannot skip it. It does not apply when you enter a reward or card code.
 
 | Card | What It Does |
 |---|---|

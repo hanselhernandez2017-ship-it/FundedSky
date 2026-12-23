@@ -25,8 +25,10 @@ A payout on hold for a closer look, and an appeal of a decision, are reviewed as
 
 Trading resumes when the payout is paid, denied or cancelled.
 
+## Before You Can Request
+You cannot request a payout while your identity check or a required tax form is missing.
+
 ## Things That Can Slow a Payout
-- Identity check or tax form missing.
 - A payout method still in its 48-hour hold.
 - A payment dispute on the order.
 - Provider or network delays.

@@ -19,7 +19,8 @@ This is a guide only. If it differs from the [Terms of Service](https://fundedsk
 18 or older, in a country where we offer accounts, not under sanctions, one account per person, individuals only.
 
 ## Buying and Rules
-- One code per order. Total discounts, including reward codes and pack cards, are up to 50%.
+- Only one code applies per order (a pack card can apply alongside it).
+- Reward codes and pack cards count toward the 50% maximum discount, except free evaluation rewards and codes our team gives you directly.
 - Refunds only for untraded evaluations within 14 days.
 - Accounts keep the rules they were sold with.
 - Reaching the maximum loss, the daily loss limit or falling below maintenance margin fails an evaluation or closes a funded account.

@@ -13,7 +13,7 @@ A payout is a performance reward calculated from your funded account's simulated
 ## The Rules
 | Rule | What It Means |
 |---|---|
-| Profitable days | 3 before your first payout, each with a gain of at least 0.5% of the starting balance. Later payouts need 1 new profitable day |
+| Profitable days | 3 before your first payout, each with a gain of at least 0.5% of the starting balance. Later payouts need 1 new profitable day, also at least 0.5% of the starting balance |
 | Best day | At most 40% of the profit in the payout window |
 | Minimum | $50 of your share |
 | Cap | 5% of the starting balance for payouts 1 to 3, then 8% |

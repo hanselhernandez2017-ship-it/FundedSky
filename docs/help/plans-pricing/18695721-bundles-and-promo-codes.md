@@ -24,9 +24,10 @@ Buy more than one evaluation of the same plan in one order and each extra accoun
 - Add-ons are not discounted by the bundle.
 
 ## Promo Codes
-- One code per order. It comes off first, then the bundle discount.
-- A promo code takes off at most 30%.
-- All discounts together stop at 50% of the accounts' list price, and no account goes below half its list price.
+- Only one code applies per order (a pack card can apply alongside it). The code comes off first, then the bundle discount.
+- A saved pack card also comes off automatically, within the 50% limit. It can apply alongside a promo or affiliate code, but not when you enter a reward or card code.
+- A percentage promo code takes off at most 30%.
+- All discounts together stop at 50% of the accounts' list price, and no account goes below half its list price, apart from a free 5th account in a bundle.
 - Codes have no cash value and can expire.
 
 Some orders also include [free packs](https://help.fundedsky.com/en/articles/18695682).
