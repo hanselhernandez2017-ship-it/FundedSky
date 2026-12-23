@@ -19,7 +19,7 @@ You can have **one** FundedSky account (your login). Inside it you can hold seve
 The totals are counted per person, including any other sign-up that shares your identity check. Competition accounts do not count.
 
 ## Ordering Several at Once
-One cart line can hold up to 5 of the same plan and size. Buying several evaluations of one plan can earn a [bundle discount](https://help.fundedsky.com/en/articles/18695721).
+One order can hold up to 10 cart lines, with up to 5 of the same plan and size on each. The account size limits above still apply. Buying several evaluations of one plan can earn a [bundle discount](https://help.fundedsky.com/en/articles/18695721).
 
 Opening a second FundedSky account is not allowed, and neither is hedging between your accounts. See [Prohibited Trading Practices](https://help.fundedsky.com/en/articles/18695739).
 

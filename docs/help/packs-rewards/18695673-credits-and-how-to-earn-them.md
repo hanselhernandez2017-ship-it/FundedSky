@@ -36,8 +36,6 @@ Spend them in the rewards store:
 
 The store shows current prices. Buying credits and opening packs with credits are **not offered at the moment**.
 
-[OWNER: confirm live reward prices, and whether the hoodie reward is real and should be listed.]
-
 ## Good to Know
 You cannot withdraw, sell or transfer credits. Unspent credits end when your account closes. Credits from a refunded or charged-back order are taken back.
 

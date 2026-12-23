@@ -37,7 +37,7 @@ A pack card can change some of these rules within the limits written on it.
 Trading on that account is paused. See [Why Trading Pauses During a Payout](new:trading-pause-during-payout).
 
 ## Fee Back
-If you bought Fee Back, your evaluation fee is paid with your first payout, on top of your share. It does not count toward the $50 minimum or the monthly limit.
+If you bought Fee Back, the evaluation price you paid is returned with your first payout, on top of your share. Add-on prices are not returned. It does not count toward the $50 minimum or the monthly limit.
 
 ## Breached or Closed Accounts
 A breached or closed account cannot request a payout.

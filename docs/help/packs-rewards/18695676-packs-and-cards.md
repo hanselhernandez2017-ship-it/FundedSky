@@ -16,12 +16,8 @@ A pack holds **three random cards**. You earn packs with [qualifying orders](htt
 | Scalper | 62% | 30% | 6.5% | 1.2% | 0.28% | 0.02% |
 | Day Trader | 52% | 35% | 10.5% | 2% | 0.45% | 0.05% |
 | Swing | 43% | 37% | 15% | 4% | 0.9% | 0.1% |
-| Sniper | 0% | 63% | 30% | 5.5% | 1.3% | 0.2% |
-| Mastermind | 0% | 0% | 87% | 10% | 2.6% | 0.4% |
 
 The odds shown on your pack in the dashboard are the ones that apply. Some cards have a monthly or per-person limit. Once reached, you get another card of that rarity or the one below.
-
-[OWNER: verify live odds. Sniper and Mastermind are not in checkout rewards now; remove their rows?]
 
 ## The 22 Cards
 | Rarity | Cards |

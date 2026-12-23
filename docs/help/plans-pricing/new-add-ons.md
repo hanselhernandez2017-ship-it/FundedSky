@@ -17,11 +17,9 @@ You can add either or both at checkout when you buy an evaluation.
 
 ## Fee Back
 - Costs 15% of the evaluation fee.
-- Your evaluation fee, the amount you actually paid, is returned with your first payout.
+- The evaluation price you actually paid is returned with your first payout. The price of add-ons is not returned.
 - It is paid on top of your share. It is not taken from the account.
 - You get it only if you reach a first payout. It is not a refund for a failed evaluation.
-
-[OWNER: does Fee Back return only the evaluation fee, or also the price of the add-ons?]
 
 ## Refunds
 If an untraded evaluation is refunded, its add-ons are refunded with it.

@@ -22,7 +22,7 @@ action: update
 ## The Limits
 - One code per order. It stacks with the bundle discount.
 - A promo code takes off at most 30%.
-- All discounts together stop at 50% of the accounts' list price, and no account goes below half its list price.
+- Promo codes, reward codes, pack card codes and bundle discounts all count toward the maximum. All discounts together stop at 50% of the accounts' list price, and no account goes below half its list price.
 - Free evaluation rewards are the exception: they make that account free.
 - Codes have no cash value and cannot be exchanged, transferred or sold.
 

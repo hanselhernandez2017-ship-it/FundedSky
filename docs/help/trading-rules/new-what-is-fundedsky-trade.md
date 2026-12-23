@@ -21,7 +21,7 @@ No order is sent to Hyperliquid or any other exchange, and no real money is trad
 Our records of your orders, fills, balances and rule checks are the official record for rules and payouts. We may correct a clear error, such as a fill caused by a bad data tick.
 
 ## Automated Trading
-You can use your own automated strategy on your own account if it follows the Terms and rules. High-frequency trading is not allowed. [OWNER: is there a public trading API for traders? The drafts do not promise one.]
+You can use your own automated strategy on your own account if it follows the Terms and rules. High-frequency trading is not allowed.
 
 ## Need Help?
 Open Support in your dashboard, or email support@fundedsky.com.

@@ -20,7 +20,5 @@ action: update
 - Packs appear on your Packs page after the order is paid.
 - If the order is refunded or charged back, the packs and anything from them are taken back.
 
-[OWNER: confirm these steps match the live Back Office settings before publishing.]
-
 ## Need Help?
 Open Support in your dashboard, or email support@fundedsky.com.

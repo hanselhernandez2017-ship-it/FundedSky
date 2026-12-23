@@ -36,7 +36,7 @@ A 2-Step price covers both phases.
 | Add-On | Price | What It Does |
 |---|---|---|
 | 90% Split | 20% of the fee | Raises your share from 80% to 90% |
-| Fee Back | 15% of the fee | Returns your evaluation fee with your first payout |
+| Fee Back | 15% of the fee | Returns the evaluation price (not add-ons) with your first payout |
 
 See [Add-Ons](new:add-ons). Prices can change for future purchases. The price shown at checkout before you pay is the one that applies. For discounts, see [Bundles and Promo Codes](https://help.fundedsky.com/en/articles/18695721).
 

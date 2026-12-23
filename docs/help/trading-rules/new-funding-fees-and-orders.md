@@ -29,7 +29,5 @@ Fees come out of your simulated balance and count toward your loss limits.
 ## Funding
 Perpetual futures have funding payments. On the hour, each position you held before that hour pays or receives funding at the market's rate. Funding counts toward your equity and loss limits.
 
-[OWNER: confirm the live fee rates match these defaults.]
-
 ## Need Help?
 Open Support in your dashboard, or email support@fundedsky.com.

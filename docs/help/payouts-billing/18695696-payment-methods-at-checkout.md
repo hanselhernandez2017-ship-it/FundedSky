@@ -1,6 +1,6 @@
 ---
 title: "Payment Methods at Checkout"
-description: "Pay for an evaluation by card, Apple Pay, Google Pay or crypto."
+description: "Pay with the methods shown at checkout. Prices are one-time fees in U.S. dollars."
 intercom_id: 18695696
 collection: payouts-billing
 action: update
@@ -11,22 +11,16 @@ action: update
 Prices are in U.S. dollars and are one-time fees.
 
 ## What You Can Pay With
-| Method | Details |
-|---|---|
-| Cards | Visa, Mastercard and American Express |
-| Apple Pay and Google Pay | On supported devices |
-| Crypto | Coins shown on the payment page |
-
-[OWNER: confirm which methods are live at launch.]
+You can pay with the methods shown at checkout.
 
 ## How Payment Works
-- Card, wallet and crypto payments are handled by our payment processors. We never see or store your full card number.
+- Payments are handled by our payment processors. We never see or store your full card number.
 - Your payment is also subject to the processor's terms.
 - Your bank may add charges such as foreign transaction fees.
 - Your account is usually ready within minutes of payment clearing.
 
 ## If a Payment Fails
-- Check your card details, bank limits and any bank approval request, or try another method.
+- Check your payment details, limits and any approval request, or try another method shown at checkout.
 - We may cancel an order for a pricing error, suspected fraud, a sanctions concern or a breach of the Terms. If we cancel a paid order, we refund it.
 
 ## Need Help?

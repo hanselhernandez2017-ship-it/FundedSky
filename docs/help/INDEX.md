@@ -4,7 +4,7 @@ Drafts only. Nothing has been published.
 
 **Source of the inventory:** `tools/dev/fixtures/intercom-help/` (9 collections, 71 articles, dated Dec 2, 2025). The live site could not be fetched (robots.txt unreadable), so **compare with the live Help Center before publishing** in case it has changed or has articles this copy lacks.
 
-Counts: 47 update, 8 create, 10 delete, 14 unchanged.
+Counts: 48 update, 8 create, 10 delete, 13 unchanged.
 
 Article URL: `https://help.fundedsky.com/en/articles/<id>` (full slugs are in the fixture).
 
@@ -120,8 +120,8 @@ https://help.fundedsky.com/en/collections/19822802-community-affiliates
 | Id | Current Title | Action | Draft | Reason |
 |---|---|---|---|---|
 | 18695648 | Affiliate Program | update | community-affiliates/18695648-affiliate-program.md | says futures |
-| 18695649 | Discord and Community | unchanged | none | no futures content; see question 9 |
-| 18695650 | How to Contact Support | unchanged | none | no futures content; see question 10 |
+| 18695649 | Discord and Community | update | community-affiliates/18695649-discord-and-community.md | said a public server might open; one exists |
+| 18695650 | How to Contact Support | unchanged | none | no futures content; support hours and chat wording kept as is |
 | 18695651 | Blog and Education | update | community-affiliates/18695651-blog-and-education.md | futures course topics |
 
 ## Policies
@@ -165,20 +165,21 @@ https://help.fundedsky.com/en/collections/19822804-packs-rewards
 - Create the 8 new articles first, then replace every `new:<slug>` link with the real article URL.
 - Before deleting an article, check the redirect line in its draft.
 - Reused ids keep old inbound links working: 18695713 becomes 1-Step Evaluation, 18695714 becomes 2-Step Evaluation.
-- Remove all `[OWNER: ...]` lines before publishing.
+- Before publishing, check the live trading fees match 0.045% taker and 0.015% maker.
+- Correct the Terms of Service so reward codes count toward the 50% maximum discount (done separately).
 - Sky (Fin) answers and custom content in Intercom were not reviewed. `docs/plans/lineup-2027-help-center.md` still holds futures-era Sky text; do not paste it.
 
-## Open Owner Questions
+## Owner Decisions Applied
+- Reward codes and pack cards count toward the 50% maximum discount.
+- No fixed number of days for payout holds or appeals.
+- Fee Back refunds the evaluation price only.
+- Only rewards that work on the site are listed; no merchandise.
+- 2-Step is on sale (all six plans).
+- Payment methods: "the methods shown at checkout".
+- Only packs from the free-pack steps are listed (Scalper, Day Trader, Swing); packs cannot be bought.
+- No public trading API is mentioned.
+- Discord: "the Discord link on the home page", no invite link.
+- Support hours and chat at checkout: unchanged.
+- Cart limit as in the code: 10 lines, up to 5 each.
 
-1. Fee Back: does it return only the evaluation fee, or also the add-on prices?
-2. Terms conflict: the Terms say reward codes are not counted toward the 50% discount limit; your Dec 22 decision and the code say they are. The drafts follow the code. Should the Terms be fixed?
-3. Which payment methods are live at launch? (The Dec 21 deploy note says checkout was off with no processor.)
-4. Are the trading fees 0.045% taker and 0.015% maker on live?
-5. Do the live pack odds and free-pack steps match the code defaults? Should Sniper and Mastermind be listed while nothing grants them at checkout?
-6. What are the live rewards store prices? Is the hoodie reward real?
-7. Payout hold update within 3 business days and appeals within 5: keep these promises? They are not in the Terms.
-8. Is there a public trading API for traders?
-9. Discord: is there a public server now? The current article says "if we open one".
-10. Is support chat available at checkout? The current article says no; the code default says yes. Are the support hours still right?
-11. Are 2-Step plans live for sale? The drafts assume yes, as the catalog numbers you gave include them.
-12. Cart limit: the code allows 10 cart lines of up to 5 each. The drafts only state 5 per line. Confirm.
+No open owner questions.

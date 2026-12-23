@@ -13,10 +13,9 @@ action: update
 | Review | 1 to 2 business days |
 | Sent after approval | In the next payout run |
 | Arrival | A few business days after it is sent |
-| Payout on hold for a closer look | Update within 3 business days |
-| Appeal of a decision | Decided within 5 business days by a different reviewer |
 
-[OWNER: the 3-day hold update and 5-day appeal times are from the current article and are not in the Terms. Keep them?]
+## Holds and Appeals
+A payout on hold for a closer look, and an appeal of a decision, are reviewed as quickly as possible. There is no fixed number of days. A different reviewer handles an appeal.
 
 ## The Steps
 - **Requested.** We email you. Trading on the account pauses.
