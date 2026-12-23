@@ -128,3 +128,5 @@ traders unchanged · payout methods unchanged · KYC at first payout · free pra
 - Severe risk detectors (hedge, copy, group, duplicate identity/payment, latency) HOLD payouts until staff review.
 - Payout request locks the funded account: no trading while the payout is under review (so it can't breach meanwhile); trading resumes when the payout is paid, denied or cancelled (kept locked between approval and sending).
 - Breached funded accounts: the 30-day post-breach payout window (Dec 20) is dropped; emails and terms don't promise it (owner, 2026-12-22).
+- 2-Step funded accounts use the plan's 1-Step funded limits (owner confirmed 2026-12-23).
+- Email subjects stay in sentence case (owner, 2026-12-23).
