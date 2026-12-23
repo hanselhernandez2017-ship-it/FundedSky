@@ -20,41 +20,62 @@ const KEY = 'packs.config';
 // the Mastermind odds and the $500 Balance Card match what live has used since the launch plans (server/plans2026.js).
 // migrateOdds applies the halving once to a saved config that still holds the old odds.
 const DEF = {
+  // Launch odds (owner, Dec 23 2026, from the finance model of that day). Packs already owned keep the odds they were
+  // given with (user_packs.odds); packs_launch.migrate moves a saved config still on the earlier built-in odds to these.
   packs: [
-    { id: 'takeoff', name: 'Scalper Pack', short: 'Scalper', price: 2500, tag: 'The everyday pack. Checkout discounts, with a shot at a split boost.', odds: [60.025, 30, 7.5, 2, 0.45, 0.025], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'climb', name: 'Day Trader Pack', short: 'Day Trader', price: 5000, tag: 'One card in seven is Rare or better. Bigger discounts start to show up.', odds: [50.075, 35, 11, 3, 0.85, 0.075], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'jet', name: 'Swing Pack', short: 'Swing', price: 9000, tag: 'Split boosts live here, with a shot at a balance card.', odds: [42.2, 36, 15, 5, 1.6, 0.2], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, tag: 'No Common cards. The 90% Split card shows up.', odds: [0, 62.4, 28, 7, 2.2, 0.4], g: 'Uncommon or better on all three', on: true, limit: 0 },
-    { id: 'orbit', name: 'Mastermind Pack', short: 'Mastermind', price: 15000, tag: 'Rare or better on every card, and the best Mythic odds.', odds: [0, 0, 84.5, 12, 3, 0.5], g: 'Rare or better on all three', on: true, limit: 0 }
+    { id: 'takeoff', name: 'Scalper Pack', short: 'Scalper', price: 2500, tag: 'The everyday pack. Checkout discounts and collectibles, with a shot at something rarer.', odds: [62, 30, 6.5, 1.2, 0.28, 0.02], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'climb', name: 'Day Trader Pack', short: 'Day Trader', price: 5000, tag: 'One card in eight is Rare or better. Bigger discounts start to show up.', odds: [52, 35, 10.5, 2, 0.45, 0.05], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'jet', name: 'Swing Pack', short: 'Swing', price: 9000, tag: 'Better odds of Rare and Epic cards.', odds: [43, 37, 15, 4, 0.9, 0.1], g: 'Any rarity', on: true, limit: 0 },
+    { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, tag: 'No Common cards. The 90% Split card shows up.', odds: [0, 63, 30, 5.5, 1.3, 0.2], g: 'Uncommon or better on all three', on: true, limit: 0 },
+    { id: 'orbit', name: 'Mastermind Pack', short: 'Mastermind', price: 15000, tag: 'Rare or better on every card, and the best Mythic odds.', odds: [0, 0, 87, 10, 2.6, 0.4], g: 'Rare or better on all three', on: true, limit: 0 }
   ],
   // fx: what the card does. on: which accounts it can go on. Retired cards (active: false) stay listed so cards already drawn
   // keep their name and art; the free-account cards named retired futures plans (Essential, Prime) are retired too.
+  // Launch lineup (owner, Dec 23 2026): 22 active cards. src: the pools a card can be drawn from ('earned': checkout rewards, grants,
+  // trade-ups of earned cards; 'shop': packs bought with credits). Cards that change what a funded account pays out are earned only.
+  // monthCap: most drawn across all traders in a UTC calendar month; personCap: most one person (identity.personIds) draws in a UTC
+  // month; 0 is no limit. A draw that meets a cap falls to another card of the same rarity, then the next rarity down
+  // (packs_launch.blockedFor, drawOne). valueCap (dollars): the most extra payout a split card can add over its life, or the most a
+  // first payout may be when only Fast Track's eased rules make it possible (rules.cardCaps). set: the collection set ('launch').
+  // cost: planning cost per card in dollars (finance model, base case, with the value caps), used by the cost report.
+  // Status cards (fx.t 'status', on 'status') are $0 cosmetics with a slot: cardBack, badge, frame, role, foil. They are owned and
+  // equipped, never used, and never traded in (a trade-up can give one). Both card backs share the cardBack slot. Ids match the art
+  // keys in the design assets (statusart.js: s_back, s_anim, s_badge, s_frame, s_role, s_found).
   cards: [
-    { id: 'c5', r: 'Common', kind: 'Checkout', big: '5%', name: 'Extra 5% Off', desc: '5% off the evaluations in your next order, up to $50.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 5, maxOff: 50 }, active: true, cost: 5 },
-    { id: 'csprint', r: 'Common', kind: 'Checkout', big: '10%', name: '10% Off a Starter Evaluation', desc: '10% off Starter evaluations in your next order, up to $100.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 10, maxOff: 100, plan: 'sprint' }, active: true, cost: 8 },
-    { id: 'caddon15', r: 'Common', kind: 'Checkout', big: '15%', name: '15% Off Add-Ons', desc: '15% off 90% Split and Fee Back in your next order, up to $50.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 15, maxOff: 50, lines: 'addon' }, active: true, cost: 2.4 },
+    { id: 'c5', r: 'Common', kind: 'Checkout', big: '5%', name: 'Extra 5% Off', desc: '5% off the evaluations in your next order, up to $50.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 5, maxOff: 50 }, active: true, cost: 2.09, src: ['earned', 'shop'], set: 'launch' },
+    { id: 'csprint', r: 'Common', kind: 'Checkout', big: '10%', name: '10% Off a Starter Evaluation', desc: '10% off Starter evaluations in your next order, up to $100.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 10, maxOff: 100, plan: 'sprint' }, active: true, cost: 2.6, src: ['earned', 'shop'], set: 'launch' },
+    { id: 'caddon15', r: 'Common', kind: 'Checkout', big: '15%', name: '15% Off Add-Ons', desc: '15% off 90% Split and Fee Back in your next order, up to $50.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 15, maxOff: 50, lines: 'addon' }, active: true, cost: 1.66, src: ['earned', 'shop'], set: 'launch' },
+    { id: 's_back', r: 'Common', kind: 'Status', big: 'Card Back', name: 'Card Back', desc: 'A Launch Season card back for your collection. Cosmetic only, with no cash value.', uses: 'Collectible', on: 'status', fx: { t: 'status', slot: 'cardBack' }, active: true, cost: 0, src: ['earned', 'shop'], set: 'launch' },
     { id: 'cday', r: 'Common', kind: 'Evaluation', big: '−1 Day', name: 'One Less Trading Day', desc: 'Cuts one day off the minimum trading days on an evaluation.', uses: '1 use', on: 'eval', fx: { t: 'minDays', n: 1 }, active: false, cost: 0.3 },
     { id: 'crs', r: 'Common', kind: 'Checkout', big: '10%', name: '10% Off a Reset', desc: 'Ten percent off your next reset.', uses: '1 use', on: 'checkout', fx: { t: 'resetCoupon', pct: 10 }, active: false, cost: 0.6 },
     { id: 'cnews', r: 'Common', kind: 'Funded', big: 'News', name: 'News Pass', desc: 'Trade through high-impact news windows for one day without a flag.', uses: '1 day', on: 'funded', fx: { t: 'news', days: 1 }, active: false, cost: 0.2 },
-    { id: 'u10', r: 'Uncommon', kind: 'Checkout', big: '10%', name: 'Extra 10% Off', desc: '10% off the evaluations in your next order, up to $100.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 10, maxOff: 100 }, active: true, cost: 10 },
-    { id: 'uclassic', r: 'Uncommon', kind: 'Checkout', big: '15%', name: '15% Off a Classic Evaluation', desc: '15% off Classic evaluations in your next order, up to $150.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 15, maxOff: 150, plan: 'classic' }, active: true, cost: 15 },
-    { id: 'uaddon30', r: 'Uncommon', kind: 'Checkout', big: '30%', name: '30% Off Add-Ons', desc: '30% off 90% Split and Fee Back in your next order, up to $100.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 30, maxOff: 100, lines: 'addon' }, active: true, cost: 4.8 },
+    { id: 'u10', r: 'Uncommon', kind: 'Checkout', big: '10%', name: 'Extra 10% Off', desc: '10% off the evaluations in your next order, up to $100.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 10, maxOff: 100 }, active: true, cost: 4.18, src: ['earned', 'shop'], set: 'launch' },
+    { id: 'uclassic', r: 'Uncommon', kind: 'Checkout', big: '15%', name: '15% Off a Classic Evaluation', desc: '15% off Classic evaluations in your next order, up to $150.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 15, maxOff: 150, plan: 'classic' }, active: true, cost: 6.78, src: ['earned', 'shop'], set: 'launch' },
+    { id: 'uaddon30', r: 'Uncommon', kind: 'Checkout', big: '30%', name: '30% Off Add-Ons', desc: '30% off 90% Split and Fee Back in your next order, up to $100.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 30, maxOff: 100, lines: 'addon' }, active: true, cost: 3.32, src: ['earned', 'shop'], set: 'launch' },
+    { id: 'upriority', r: 'Uncommon', kind: 'Funded', big: '24h', name: 'Priority Payout', desc: 'One payout gets a 24-hour review target. From your second payout on. A target, not a guarantee: every risk check still applies.', uses: '1 payout', on: 'funded', fx: { t: 'priority', hours: 24 }, active: true, cost: 0.42, src: ['earned', 'shop'], monthCap: 200, personCap: 2, set: 'launch' },
+    { id: 's_badge', r: 'Uncommon', kind: 'Status', big: 'Badge', name: 'Profile Badge', desc: 'A Launch Season badge for your profile. Cosmetic only, with no cash value.', uses: 'Collectible', on: 'status', fx: { t: 'status', slot: 'badge' }, active: true, cost: 0, src: ['earned', 'shop'], set: 'launch' },
     { id: 'ucons', r: 'Uncommon', kind: 'Evaluation', big: 'No Rule', name: 'Remove Consistency', desc: 'Drops the consistency rule on one evaluation.', uses: '1 use', on: 'eval', fx: { t: 'evalCons' }, active: false, cost: 1.5 },
     { id: 'uidle', r: 'Uncommon', kind: 'Any Account', big: '+30 Days', name: 'Inactivity Shield', desc: 'Adds 30 days before an idle account closes.', uses: '1 use', on: 'any', fx: { t: 'idle', days: 30 }, active: false, cost: 0.2 },
     { id: 'rreset', r: 'Rare', kind: 'Evaluation', big: 'Reset', name: 'Free Reset', desc: 'One free reset on a failed evaluation.', uses: '1 use', on: 'failed', fx: { t: 'reset' }, active: false, cost: 8 },
-    { id: 'r15', r: 'Rare', kind: 'Checkout', big: '15%', name: 'Extra 15% Off', desc: '15% off the evaluations in your next order, up to $150.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 15, maxOff: 150 }, active: true, cost: 15 },
-    { id: 'rwide', r: 'Rare', kind: 'Checkout', big: '20%', name: '20% Off a Pro Evaluation', desc: '20% off Pro evaluations in your next order, up to $200.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 20, maxOff: 200, plan: 'wide' }, active: true, cost: 24 },
-    { id: 'rfeeback', r: 'Rare', kind: 'Checkout', big: 'Free', name: 'Free Fee Back Add-On', desc: 'Fee Back is free on one evaluation in your next order, up to $75. Add Fee Back to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'feeBack', maxOff: 75 }, active: true, cost: 15 },
+    { id: 'r15', r: 'Rare', kind: 'Checkout', big: '15%', name: 'Extra 15% Off', desc: '15% off the evaluations in your next order, up to $150.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 15, maxOff: 150 }, active: true, cost: 6.27, src: ['earned', 'shop'], set: 'launch' },
+    { id: 'rwide', r: 'Rare', kind: 'Checkout', big: '20%', name: '20% Off a Pro Evaluation', desc: '20% off Pro evaluations in your next order, up to $200.', uses: '1 use', on: 'checkout', fx: { t: 'coupon', pct: 20, maxOff: 200, plan: 'wide' }, active: true, cost: 11.39, src: ['earned', 'shop'], set: 'launch' },
+    { id: 'rfeeback', r: 'Rare', kind: 'Checkout', big: 'Free', name: 'Free Fee Back Add-On', desc: 'Fee Back is free on one evaluation in your next order, up to $75. Add Fee Back to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'feeBack', maxOff: 75 }, active: true, cost: 3.21, src: ['earned', 'shop'], set: 'launch' },
+    { id: 'rcomeback', r: 'Rare', kind: 'Checkout', big: '50%', name: 'Comeback Pass', desc: 'Failed an evaluation you bought at full price? 50% off the same plan, size and route within 7 days. One per person every 30 days. Verified identity needed.', uses: '1 use', on: 'failed', fx: { t: 'comeback', pct: 50, days: 7 }, active: true, cost: 28.45, src: ['earned', 'shop'], monthCap: 100, set: 'launch' },
+    { id: 's_frame', r: 'Rare', kind: 'Status', big: 'Frame', name: 'Leaderboard Frame', desc: 'A Launch Season frame around your name on leaderboards. Cosmetic only, with no cash value.', uses: 'Collectible', on: 'status', fx: { t: 'status', slot: 'frame' }, active: true, cost: 0, src: ['earned', 'shop'], set: 'launch' },
     { id: 'rcons', r: 'Rare', kind: 'Funded', big: 'No Rule', name: 'Skip Consistency Once', desc: 'No consistency check on your next payout.', uses: '1 payout', on: 'funded', fx: { t: 'payCons' }, active: false, cost: 6 },
     { id: 'e25', r: 'Epic', kind: 'New Account', big: 'Free $25K', name: 'Free $25K Essential', desc: 'A $25K Essential evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'essential', size: 25000 }, active: false, cost: 12 },
-    { id: 'esplit', r: 'Epic', kind: 'Funded', big: '+5%', name: 'Split Boost', desc: '5% more profit split on one funded account, for good, up to 90%.', uses: 'Permanent', on: 'funded', fx: { t: 'split', add: 5 }, active: true, cost: 15 },
-    { id: 'efree90', r: 'Epic', kind: 'Checkout', big: 'Free', name: 'Free 90% Split Add-On', desc: '90% Split is free on one evaluation in your next order, up to $100. Add 90% Split to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'split90', maxOff: 100 }, active: true, cost: 20 },
-    { id: 'efast', r: 'Epic', kind: 'Funded', big: '2 Days', name: 'Fast Track First Payout', desc: 'Your first payout needs 2 profitable days, not 3, and your best day may be up to 50% of the profit.', uses: 'First payout', on: 'funded', fx: { t: 'fastTrack', days: 2, bestDay: 50 }, active: true, cost: 40 },
+    { id: 'esplit', r: 'Epic', kind: 'Funded', big: '+5%', name: 'Split Boost', desc: '5% more profit split on one funded account, up to 90%, until it has added $100 to your payouts. Then the normal split applies.', uses: 'Up to $100', on: 'funded', fx: { t: 'split', add: 5 }, active: true, cost: 33.64, src: ['earned'], monthCap: 50, personCap: 1, valueCap: 100, set: 'launch' },
+    { id: 'efree90', r: 'Epic', kind: 'Checkout', big: 'Free', name: 'Free 90% Split Add-On', desc: '90% Split is free on one evaluation in your next order, up to $100. Add 90% Split to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'split90', maxOff: 100 }, active: true, cost: 3.53, src: ['earned', 'shop'], set: 'launch' },
+    { id: 'efast', r: 'Epic', kind: 'Funded', big: '2 Days', name: 'Fast Track First Payout', desc: 'Your first payout needs 2 profitable days, not 3, and your best day may be up to 50% of the profit. Up to $75 when only these eased rules allow it.', uses: 'First payout', on: 'funded', fx: { t: 'fastTrack', days: 2, bestDay: 50 }, active: true, cost: 12.25, src: ['earned'], monthCap: 50, personCap: 1, valueCap: 75, set: 'launch' },
+    { id: 's_anim', r: 'Epic', kind: 'Status', big: 'Animated', name: 'Animated Card Back', desc: 'An animated Launch Season card back. Cosmetic only, with no cash value.', uses: 'Collectible', on: 'status', fx: { t: 'status', slot: 'cardBack', anim: true }, active: true, cost: 0, src: ['earned', 'shop'], set: 'launch' },
     { id: 'l50', r: 'Legendary', kind: 'New Account', big: 'Free $50K', name: 'Free $50K Prime', desc: 'A $50K Prime evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'prime', size: 50000 }, active: false, cost: 20 },
-    { id: 'l100', r: 'Legendary', kind: 'Funded', big: '90%', name: '90% Split', desc: 'You keep 90% of profits on one funded account, for good.', uses: 'Permanent', on: 'funded', fx: { t: 'split', to: 90 }, active: true, cost: 40 },
-    { id: 'lpair', r: 'Legendary', kind: 'Checkout', big: 'Free ×2', name: 'Free Add-On Pair', desc: '90% Split and Fee Back are both free on one evaluation in your next order, up to $175. Add both to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'both', maxOff: 175 }, active: true, cost: 35 },
+    { id: 'l100', r: 'Legendary', kind: 'Funded', big: '90%', name: '90% Split', desc: 'You keep 90% of profits on one funded account until it has added $200 to your payouts. Then the normal split applies.', uses: 'Up to $200', on: 'funded', fx: { t: 'split', to: 90 }, active: true, cost: 67.29, src: ['earned'], monthCap: 20, personCap: 1, valueCap: 200, set: 'launch' },
+    { id: 'lpair', r: 'Legendary', kind: 'Checkout', big: 'Free ×2', name: 'Free Add-On Pair', desc: '90% Split and Fee Back are both free on one evaluation in your next order, up to $175. Add both to it at checkout.', uses: '1 use', on: 'checkout', fx: { t: 'freeAddon', addon: 'both', maxOff: 175 }, active: true, cost: 6.74, src: ['earned', 'shop'], set: 'launch' },
+    { id: 's_role', r: 'Legendary', kind: 'Status', big: 'Discord', name: 'Discord Role', desc: 'A Launch Season role in the FundedSky Discord, added once Discord rewards are switched on. Cosmetic only, with no cash value.', uses: 'Collectible', on: 'status', fx: { t: 'status', slot: 'role', role: 'launch' }, active: true, cost: 0, src: ['earned', 'shop'], set: 'launch' },
     { id: 'm150', r: 'Mythic', kind: 'New Account', big: 'Free $150K', name: 'Free $150K Prime', desc: 'A $150K Prime evaluation, opened at no cost.', uses: '1 use', on: 'new', fx: { t: 'account', plan: 'prime', size: 150000 }, active: false, cost: 45 },
-    { id: 'mcash', r: 'Mythic', kind: 'Funded', big: '+$500', name: '$500 Balance Card', desc: 'Adds $500 to a funded account balance.', uses: '1 use', on: 'funded', fx: { t: 'balance', amt: 500 }, active: true, cost: 450 }
+    // held (owner, Dec 23 2026): never drawn or granted at launch; cards traders already hold stay in their collections and work as drawn
+    { id: 'mcash', r: 'Mythic', kind: 'Funded', big: '+$500', name: '$500 Balance Card', desc: 'Adds $500 to a funded account balance.', uses: '1 use', on: 'funded', fx: { t: 'balance', amt: 500 }, active: false, cost: 102.9, src: ['earned'] },
+    { id: 's_found', r: 'Mythic', kind: 'Status', big: 'Founder', name: 'Founding Trader', desc: 'The gold Founding Trader card, the rarest card of the launch season. A trophy of its own: cosmetic only, with no cash value.', uses: 'Collectible', on: 'status', fx: { t: 'status', slot: 'foil', style: 'gold' }, active: true, cost: 0, src: ['earned', 'shop'], set: '' }
   ],
   bundles: [
     { usd: 25, cr: 2500, bonus: 0, badge: '', on: true },
@@ -67,9 +88,19 @@ const DEF = {
   // needs a $500 order, so its packs stay a small share of what was paid (server/rewardprice.js has the numbers); a 5-account order
   // under $500 gets the 4-account step.
   ladder: { on: true, plans: { sprint: true, classic: true, wide: true }, tiers: [
-    { n: 2, packs: ['takeoff'], credits: 0 }, { n: 3, packs: ['takeoff', 'takeoff'], credits: 0 },
-    { n: 4, packs: ['climb', 'takeoff'], credits: 0 }, { n: 5, packs: ['jet', 'climb'], credits: 0, min: 500 }] },
-  rules: { perDollar: 100, cryptoBonus: 5, dailyCap: 50000, custom: { on: true, min: 10, max: 2000 } }
+    { n: 2, packs: ['takeoff'], credits: 0, min: 125 }, { n: 3, packs: ['takeoff', 'takeoff'], credits: 0, min: 150 },
+    { n: 4, packs: ['climb', 'takeoff'], credits: 0, min: 275 }, { n: 5, packs: ['jet', 'climb'], credits: 0, min: 500 }] },
+  // shop: credits can be bought and packs bought with credits (owner, Dec 23 2026: off at launch). Off, both are refused and hidden;
+  // credits traders already have stay spendable in the rewards store, and checkout reward packs keep working.
+  rules: { perDollar: 100, cryptoBonus: 5, dailyCap: 50000, custom: { on: true, min: 10, max: 2000 }, shop: false },
+  // Comeback Pass limits across every sign-up of one person (identity.personIds): perPerson passes used in perDays days, and only
+  // with a verified identity (kyc)
+  comeback: { perPerson: 1, perDays: 30, kyc: true },
+  // Trade-up: n unused cards of one rarity (not status, not retired) for one random card of the next rarity, at most up to top
+  tradeUp: { on: true, n: 5, top: 'Epic' },
+  // Collection sets: collecting every active card of the set shows its badge (no bonus pack). Launch Season is the 21 launch cards
+  // below Mythic (owner, Dec 23 2026): the Founding Trader card is a trophy of its own, outside every set.
+  sets: [{ id: 'launch', name: 'Launch Season', badge: 'Launch Season Collector', on: true }]
 };
 
 // Card effects that only made sense on futures accounts (resets, minimum days, consistency, news): never drawn, granted or switched on
@@ -110,7 +141,12 @@ const capOf = (fx) => (num(fx && fx.maxOff) >= 1 ? Math.round(num(fx.maxOff)) : 
 const FREE_CAP = { feeBack: 75, split90: 100, both: 175 };
 const freeCapOf = (fx) => (num(fx && fx.maxOff) >= 1 ? Math.round(num(fx.maxOff)) : FREE_CAP[fx && fx.addon] || 75);
 // Cards that pay out through a funded account: only on accounts from a paid order (owner: not competition or prize accounts)
-const PAYOUT_FX = ['split', 'balance', 'fastTrack'];
+const PAYOUT_FX = ['split', 'balance', 'fastTrack', 'priority'];
+
+// Where a card is used: at checkout, on an evaluation, a funded or failed account, any account, a new account, or never (status cards)
+const ON_KINDS = ['checkout', 'eval', 'funded', 'failed', 'any', 'new', 'status'];
+// The launch lineup's pools, caps, trade-up, sets, Comeback Pass and Priority Payout (loaded on first use: it requires this file)
+const LA = () => require('./packs_launch');
 
 // ---------- config ----------
 let cache = null; let cacheAt = 0;
@@ -125,7 +161,9 @@ function normalize(v) {
   const cids = new Set();
   c.cards = (Array.isArray(c.cards) ? c.cards : DEF.cards).filter((x) => x && x.id && !cids.has(x.id) && cids.add(x.id)).map((x) => {
     const d = DEF.cards.find((y) => y.id === x.id) || {};
-    return { id: clean(x.id, 30), r: RN.includes(x.r) ? x.r : d.r || 'Common', kind: clean(x.kind || d.kind || '', 30), big: clean(x.big || d.big || '', 20), name: clean(x.name || d.name || x.id, 60), desc: clean((x.desc && x.desc !== OLD_DESC[x.id] ? x.desc : d.desc) || '', 200), uses: clean(x.uses || d.uses || '1 use', 20), on: ['checkout', 'eval', 'funded', 'failed', 'any', 'new'].includes(x.on) ? x.on : d.on || 'checkout', fx: x.fx && x.fx.t ? x.fx : d.fx || { t: 'coupon', pct: 5 }, active: x.active !== false, cost: num(x.cost, d.cost || 0) };
+    const o = { id: clean(x.id, 30), r: RN.includes(x.r) ? x.r : d.r || 'Common', kind: clean(x.kind || d.kind || '', 30), big: clean(x.big || d.big || '', 20), name: clean(x.name || d.name || x.id, 60), desc: clean((x.desc && x.desc !== OLD_DESC[x.id] ? x.desc : d.desc) || '', 200), uses: clean(x.uses || d.uses || '1 use', 20), on: ON_KINDS.includes(x.on) ? x.on : d.on || 'checkout', fx: x.fx && x.fx.t ? x.fx : d.fx || { t: 'coupon', pct: 5 }, active: x.active !== false, cost: num(x.cost, d.cost || 0) };
+    // launch fields (packs_launch.js): a saved card without them takes the built-in card's, else the safe default for its effect
+    return Object.assign(o, LA().cardFields(x, d, o.fx));
   }).map((x) => {
     // retired effects stay off whatever was saved; a split card never sets more than SPLIT_MAX
     if (retiredFx(x.fx)) { x.active = false; x.retired = true; }
@@ -140,6 +178,8 @@ function normalize(v) {
   c.ladder = { on: L.on !== false, plans: Object.assign({}, DEF.ladder.plans, L.plans || {}), tiers: (Array.isArray(L.tiers) ? L.tiers : DEF.ladder.tiers).map((t) => Object.assign({ n: Math.max(1, Math.round(num(t.n, 2))), packs: (t.packs || []).filter((k) => c.packs.some((p) => p.id === k)), credits: Math.max(0, Math.round(num(t.credits))) }, Math.round(num(t.min)) >= 1 ? { min: Math.round(num(t.min)) } : {})).filter((t) => t.packs.length || t.credits).sort((a, b) => a.n - b.n) };
   c.rules = Object.assign({}, DEF.rules, c.rules || {}); c.rules.custom = Object.assign({}, DEF.rules.custom, (c.rules || {}).custom || {});
   c.rules.perDollar = Math.max(1, Math.round(num(c.rules.perDollar, 100))); c.rules.cryptoBonus = Math.max(0, num(c.rules.cryptoBonus)); c.rules.dailyCap = Math.max(0, Math.round(num(c.rules.dailyCap)));
+  c.rules.shop = c.rules.shop === true;
+  LA().normalizeLaunch(c, v || {});
   return c;
 }
 async function config(force) {
@@ -189,6 +229,7 @@ function checkInput(v, before) {
       if (fx.t === 'account' && !(fx.plan && N(fx.size) > 0)) bad(`${nm}: pick the plan and size of the free account.`);
     });
   }
+  LA().checkLaunch(v, N);
   if (v.bundles !== undefined) {
     if (!Array.isArray(v.bundles)) bad('Bundles must be a list.');
     v.bundles.forEach((b, i) => { const nm = `Bundle ${i + 1}`; if (!b || typeof b !== 'object') bad(`${nm} is not valid.`);
@@ -213,7 +254,9 @@ function checkInput(v, before) {
 // What changed, for the audit trail: one line per setting with the old and the new value
 function changes(a, b) {
   const flat = (o, pre, out) => { Object.entries(o || {}).forEach(([k, v]) => { const key = pre ? pre + '.' + k : k; if (v && typeof v === 'object' && !Array.isArray(v)) flat(v, key, out); else out[key] = JSON.stringify(v); }); return out; };
-  const byId = (c) => ({ packs: Object.fromEntries(c.packs.map((p) => [p.id, Object.assign({}, p, { ver: undefined })])), cards: Object.fromEntries(c.cards.map((x) => [x.id, Object.assign({}, x, { retired: undefined, offSale: undefined })])), bundles: Object.fromEntries(c.bundles.map((x, i) => [i + 1, x])), ladder: { on: c.ladder.on, plans: c.ladder.plans, tiers: c.ladder.tiers.map((t) => `${t.n}: ${t.packs.join('+')}${t.credits ? ' +' + t.credits + ' credits' : ''}${t.min ? ' (orders from $' + t.min + ')' : ''}`) }, rules: c.rules });
+  const byId = (c) => ({ packs: Object.fromEntries(c.packs.map((p) => [p.id, Object.assign({}, p, { ver: undefined })])), cards: Object.fromEntries(c.cards.map((x) => [x.id, Object.assign({}, x, { retired: undefined, offSale: undefined })])), bundles: Object.fromEntries(c.bundles.map((x, i) => [i + 1, x])), ladder: { on: c.ladder.on, plans: c.ladder.plans, tiers: c.ladder.tiers.map((t) => `${t.n}: ${t.packs.join('+')}${t.credits ? ' +' + t.credits + ' credits' : ''}${t.min ? ' (orders from $' + t.min + ')' : ''}`) }, rules: c.rules,
+    // launch settings (packs_launch.js); a card's pools and monthly, per-person and value limits are in its cards entry
+    tradeUp: c.tradeUp || {}, comeback: c.comeback || {}, sets: Object.fromEntries((c.sets || []).map((x) => [x.id, x])) });
   const A = flat(byId(a), '', {}), B = flat(byId(b), '', {}); const out = [];
   [...new Set(Object.keys(A).concat(Object.keys(B)))].forEach((k) => { if (A[k] !== B[k]) out.push({ what: k, from: A[k] === undefined ? null : JSON.parse(A[k]), to: B[k] === undefined ? null : JSON.parse(B[k]) }); });
   return out;
@@ -345,8 +388,10 @@ async function migrateAplus() {
     const row = await c.one('SELECT v FROM kv WHERE k=$1 FOR UPDATE', [KEY]); const rep = { added: [], replaced: [], already: [], kept: [] };
     if (row && row.v && typeof row.v === 'object') {
       const v = row.v; v.cards = Array.isArray(v.cards) ? v.cards : [];
+      // the A+ cards as A+ shipped them (server/packs-prelaunch.json): DEF has the launch lineup since, which packs_launch.migrate applies next
+      const APLUS = require('./packs-prelaunch.json').cards;
       for (const id of APLUS_IDS) {
-        const d = DEF.cards.find((y) => y.id === id); const i = v.cards.findIndex((x) => x && x.id === id); const x = i >= 0 ? v.cards[i] : null;
+        const d = APLUS.find((y) => y.id === id); const i = v.cards.findIndex((x) => x && x.id === id); const x = i >= 0 ? v.cards[i] : null;
         if (!x) { v.cards.push(JSON.parse(JSON.stringify(d))); rep.added.push(id); continue; }
         if (canon(strip(x)) === canon(strip(d))) { rep.already.push(id); continue; }
         const pre = PRE_APLUS[id];
@@ -395,34 +440,44 @@ async function clawback(c, userId, amount, label, ref) {
 // ---------- drawing ----------
 // Secure random float in [0, 100)
 const roll = () => crypto.randomInt(0, 1e9) / 1e7;
-function drawOne(cfg, odds) {
+// ctx (launch): src, the pool the pack draws from ('earned' or 'shop': only cards listing it); blocked, card ids that met a monthly
+// or per-person cap (packs_launch.capState). Without ctx every active card is in the pool, as before.
+function drawOne(cfg, odds, ctx) {
   let x = roll(); let k = 0; for (; k < 6; k++) { x -= odds[k]; if (x < 0) break; } k = Math.min(k, 5);
   // a rarity with odds must have a card; walk down, then up, to the nearest rarity that has one
-  const pool = (r) => cfg.cards.filter((c) => c.active && c.r === RN[r]);
+  const ok = (c) => !ctx || ((!ctx.src || (c.src || LA().SOURCES).includes(ctx.src)) && !(ctx.blocked && ctx.blocked.has(c.id)));
+  const pool = (r) => cfg.cards.filter((c) => c.active && c.r === RN[r] && ok(c));
+  // ctx.exact (trade-up): only the rarity asked for
+  if (ctx && ctx.exact && !pool(k).length) bad(`No ${RN[k]} card can be given right now. Your cards are unchanged; try again later.`, 409);
   let r = k; while (r >= 0 && !pool(r).length) r--; if (r < 0) { r = k; while (r < 6 && !pool(r).length) r++; }
   const L = pool(r); if (!L.length) bad('No cards are active. Add cards in the back office.', 500);
   return L[crypto.randomInt(0, L.length)];
 }
 async function openPack(c, userId, packRow, cfg) {
-  const cards = [];
+  const cards = []; const src = LA().packSrc(packRow.source); const st = await LA().capState(c, userId, cfg);
   for (let i = 0; i < 3; i++) {
-    const cd = drawOne(cfg, packRow.odds && packRow.odds.length === 6 ? packRow.odds : (cfg.packs.find((p) => p.id === packRow.pack) || {}).odds);
+    const cd = drawOne(cfg, packRow.odds && packRow.odds.length === 6 ? packRow.odds : (cfg.packs.find((p) => p.id === packRow.pack) || {}).odds, { src, blocked: LA().blocked(st) }); LA().took(st, cd.id);
     // drawn now and never again, but not revealed: the card joins the collection when the trader flips it over
-    const row = await c.one('INSERT INTO user_cards(user_id,card,rarity,data,pack_id,revealed_at) VALUES($1,$2,$3,$4,$5,NULL) RETURNING id', [userId, cd.id, cd.r, JSON.stringify(cd), packRow.id]);
+    const row = await c.one('INSERT INTO user_cards(user_id,card,rarity,data,pack_id,revealed_at,src) VALUES($1,$2,$3,$4,$5,NULL,$6) RETURNING id', [userId, cd.id, cd.r, JSON.stringify(cd), packRow.id, src]);
     cards.push({ uid: row.id, revealed: false });
   }
   await c.q("UPDATE user_packs SET status='opened', opened_at=now() WHERE id=$1", [packRow.id]);
   return cards;
 }
-const pub = (cd) => Object.assign({ uid: cd.uid, id: cd.id, r: cd.r, kind: cd.kind, big: cd.big, name: cd.name, desc: cd.desc, uses: cd.uses, on: cd.on, t: (cd.fx || {}).t }, numOf(cd.id));
+const pub = (cd) => Object.assign({ uid: cd.uid, id: cd.id, r: cd.r, kind: cd.kind, big: cd.big, name: cd.name, desc: cd.desc, uses: cd.uses, on: cd.on, t: (cd.fx || {}).t }, (cd.fx || {}).t === 'status' ? { slot: cd.fx.slot, anim: !!cd.fx.anim, style: cd.fx.style || '' } : {}, cd.set ? { set: cd.set } : {},
+  // the numbers the use sheet words its effect with: a Comeback Pass's % and days, a Priority Payout's hours
+  (cd.fx || {}).t === 'comeback' ? { pct: num(cd.fx.pct, 50), days: num(cd.fx.days, 7) } : (cd.fx || {}).t === 'priority' ? { hours: num(cd.fx.hours, 24) } : {}, numOf(cd.id));
 // A card row as its owner may see it: what the card is only once it is revealed, before that just its id
 const seen = (x) => (x.revealed_at ? Object.assign(pub(Object.assign({ uid: x.id }, x.data || {}, { id: x.card, r: x.rarity })), { revealed: true }) : { uid: x.id, revealed: false });
 const hidden = (x) => x.status === 'ready' && !x.revealed_at;
 
+// Buying credits and packs with credits is switched off (rules.shop, Back Office › Packs › Launch Rules)
+const SHOP_OFF = 'Packs can\'t be bought with credits right now. Packs come free with checkout orders, and your credits still work in the rewards store.';
 // Buy a pack with credits and open it
 async function buy(user, packId) {
   await require('./payments').maintGuard(user, 'pack');
   await need(); const cfg = await config(); const p = cfg.packs.find((x) => x.id === packId && x.on);
+  if (!cfg.rules.shop) bad(SHOP_OFF, 403);
   if (!p) bad('That pack is not on sale.');
   return db.tx(async (c) => {
     // the trader's row is locked before the daily count, so two buys at once cannot both pass the limit
@@ -474,6 +529,7 @@ async function reveal(user, by) {
       const label = `Revealed ${p.name}: ` + live.filter((x) => x.revealed_at).map((x) => (x.data || {}).name || x.card).join(' · '); const ref = 'reveal:' + p.id;
       const l = await c.one("SELECT id FROM points_log WHERE user_id=$1 AND kind='card' AND ref=$2 ORDER BY id LIMIT 1", [user.id, ref]);
       if (l) await c.q('UPDATE points_log SET label=$2 WHERE id=$1', [l.id, clean(label, 160)]); else await c.q('INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,0,$3,$4)', [user.id, clean(label, 160), 'card', ref]);
+      await LA().setCheck(c, user.id, await config());
     }
     return Object.assign({ pack: p.id, cards: live.map(seen), left: live.filter(hidden).length, fresh: fresh.length }, one ? { card: seen(one) } : {});
   });
@@ -515,8 +571,12 @@ async function useCard(user, cardUid, body) {
     if (!uc) bad('Card not found', 404); if (uc.status === 'revoked') bad('This card was removed from your collection.'); if (uc.status !== 'ready') bad('This card has already been used.');
     if (!uc.revealed_at) bad('Flip this card over first. Its pack is waiting on the Packs page.');
     const cd = uc.data || {}; const fx = cd.fx || {}; const cat = await core.catalog();
-    let usedOn = ''; let done = ''; let extra = {}; let coupon = null; let extraAudit = {};
-    if (cd.on === 'checkout') {
+    let usedOn = ''; let done = ''; let extra = {}; let coupon = null; let extraAudit = {}; let said = '';
+    if (fx.t === 'status') bad(`${cd.name || 'This card'} is a status item: it stays in your collection. Equip it from your collection instead.`);
+    if (fx.t === 'comeback') {
+      // a code for 50% off the same evaluation, from a failed one bought at full price (packs_launch.useComeback has every rule)
+      const r = await LA().useComeback(c, user, uc, cd, body && body.account); usedOn = r.usedOn; coupon = r.coupon; done = r.done; extra = r.extra; extraAudit = r.audit;
+    } else if (cd.on === 'checkout') {
       // a reset discount is only worth anything on an old futures evaluation that can still be reset
       if (fx.t === 'resetCoupon') { const ev = await c.all("SELECT * FROM accounts WHERE user_id=$1 AND kind='evaluation' AND phase NOT IN ('closed')", [user.id]); let any = false; for (const a of ev) if (!(await PW.isPerps(a, cat, c))) { any = true; break; } if (!any) bad(retiredMsg(cd, fx)); }
       // a card for one plan is saved only while that plan is on sale, so it is never turned into a code that cannot be used
@@ -563,6 +623,8 @@ async function useCard(user, cardUid, body) {
       else if (fx.t === 'news') { if (!plain.news) bad('This account has no news rule, so the card would change nothing.'); perks.newsUntil = new Date(Math.max(Date.now(), perks.newsUntil ? Date.parse(perks.newsUntil) : 0) + num(fx.days, 1) * 864e5).toISOString(); }
       else if (fx.t === 'idle') { if (!plain.inactivity) bad('This account has no inactivity rule, so the card would change nothing.'); perks.idleDays = (perks.idleDays || 0) + num(fx.days, 30); }
       else if (fx.t === 'payCons') { if (perks.payCons) bad('Your next payout already skips consistency.'); perks.payCons = true; }
+      // one split card at a time on an account, so its dollar limit (perks.splitCap) is clear; another can go on once it is used up
+      else if (fx.t === 'split' && LA().splitTaken(perks)) bad(`${a.id} already has a split card on it. Keep this one for another funded account${perks.splitCap ? ', or for this one once the first has added its ' + '$' + fmt(perks.splitCap.cap) : ''}.`);
       // a permanent +split card is pointless only if the split stays 100% after a first-payouts run too (Prime's first payout, Keep 100%)
       else if (fx.t === 'split' && perps) {
         // FundedSky Trade: never above SPLIT_MAX (rules.perpsFinish caps it too); a card that would not raise the split is refused
@@ -587,11 +649,17 @@ async function useCard(user, cardUid, body) {
         if (after.firstDays === now.firstDays && after.bestDayPct === now.bestDayPct) bad(`${a.id}'s first payout rules are already this easy, so Fast Track would change nothing. Keep the card for another funded account.`);
         perks.fastTrack = ft; extraAudit = { firstDays: [now.firstDays, after.firstDays], bestDayPct: [now.bestDayPct, after.bestDayPct] };
       }
+      else if (fx.t === 'priority') { const r = await LA().usePriority(c, a, cd, perks); said = r.msg; extraAudit = r.audit; }
       else bad('This card cannot be used yet.');
+      // the dollar limit the card was drawn with (card.valueCap) goes onto the account with it
+      LA().capPerk(perks, cd); if (perks.splitCap && fx.t === 'split') extraAudit = Object.assign({}, extraAudit, { valueCap: perks.splitCap.cap }); if (fx.t === 'fastTrack' && perks.fastTrack && perks.fastTrack.cap) extraAudit = Object.assign({}, extraAudit, { valueCap: perks.fastTrack.cap });
       used.push({ card: cd.id, name: cd.name, at: new Date().toISOString() }); perks.cards = used;
       await c.q('UPDATE accounts SET perks=$2 WHERE id=$1', [a.id, JSON.stringify(perks)]);
       usedOn = a.id; const usd = (v) => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
       done = fx.t === 'reset' ? `${a.id} is reset to ${usd(a.start_bal)}. Fresh balance, same rules.` : fx.t === 'balance' ? `${usd(num(fx.amt))} added to ${a.id}.` : fx.t === 'split' && perps ? `${cd.name} is on ${a.id}: it now pays you ${RU.rulesFor(cat, Object.assign({}, a, { perks })).split}%.` : fx.t === 'fastTrack' ? `Fast Track is on ${a.id}: its first payout needs ${RU.rulesFor(cat, Object.assign({}, a, { perks })).firstDays} profitable days and the best day may be up to ${RU.rulesFor(cat, Object.assign({}, a, { perks })).bestDayPct}% of the profit.` : `${cd.name} is on ${a.id}.`; // say what the card did
+      if (said) done = said;
+      if (fx.t === 'split' && perks.splitCap) done += ` It stops once it has added $${fmt(perks.splitCap.cap)} to your payouts, then the normal split applies.`;
+      if (fx.t === 'fastTrack' && perks.fastTrack && perks.fastTrack.cap) done += ` A first payout that only these eased rules allow can be up to $${fmt(perks.fastTrack.cap)}.`;
     }
     await c.q("UPDATE user_cards SET status='used', used_on=$2, used_at=now(), coupon=$3 WHERE id=$1", [uc.id, usedOn, coupon]);
     await c.q('INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,0,$3,$4)', [user.id, `Used ${cd.name}`, 'card', usedOn]);
@@ -656,6 +724,7 @@ function customMax(cfg, left) {
 async function createCreditsOrder(user, body) {
   await require('./payments').maintGuard(user, 'credits order');
   await need(); const cfg = await config(); const R = cfg.rules;
+  if (!R.shop) bad('Credits can\'t be bought right now. Credits you already have still work in the rewards store.', 403);
   if (!body || typeof body !== 'object' || Array.isArray(body)) bad('Pick a bundle or enter an amount.');
   const hasB = body.bundle !== undefined && body.bundle !== null, hasC = body.custom !== undefined && body.custom !== null;
   if (hasB && hasC) bad('Pick a bundle or enter an amount, not both.'); if (!hasB && !hasC) bad('Pick a bundle or enter an amount.');
@@ -682,7 +751,12 @@ async function createCreditsOrder(user, body) {
 }
 // Called before a pending order is charged: with Packs switched off a credits order cannot be paid. It is cancelled and the trader is told.
 async function payGuard(o) {
-  if (!o || o.kind !== 'credits' || o.status !== 'pending' || (await enabled())) return;
+  if (!o || o.kind !== 'credits' || o.status !== 'pending') return;
+  if ((await enabled()) && !(await config()).rules.shop) {
+    await db.q("UPDATE orders SET status='canceled', meta = meta || $2 WHERE id=$1 AND status='pending'", [o.id, JSON.stringify({ canceledWhy: 'Buying credits is switched off' })]);
+    bad('Credits can\'t be bought right now, so this order was cancelled and you were not charged.', 403);
+  }
+  if (await enabled()) return;
   await db.q("UPDATE orders SET status='canceled', meta = meta || $2 WHERE id=$1 AND status='pending'", [o.id, JSON.stringify({ canceledWhy: 'Packs are switched off' })]);
   bad('Packs are switched off right now, so credits cannot be bought. This order was cancelled and you were not charged.', 403);
 }
@@ -699,8 +773,10 @@ const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many}`;
 // A card can be taken back while it is unused, or saved for checkout with its discount still unused
 const takeable = (x) => x.status === 'ready' || x.status === 'revoked' || (x.status === 'used' && x.coupon && x.coupon_used === false);
 async function removeCards(c, cards, why) {
-  let n = 0;
+  let n = 0; const keep = new Set(cards.map((x) => x.id));
   for (const x of cards) { if (x.status === 'revoked') continue;
+    // a card traded in: what it became goes too while that is unused, and the other cards traded in with it come back (packs_launch)
+    if (x.status === 'traded') { const r = await LA().takeBackTrade(c, x, why, keep); if (r) n += r.revoked; continue; }
     if (x.status === 'used') { if (!(x.coupon && x.coupon_used === false)) continue; await c.q("UPDATE coupons SET used=true WHERE code=$1 AND used=false", [x.coupon]); }
     await c.q("UPDATE user_cards SET status='revoked', used_on=$2 WHERE id=$1", [x.id, why]); n++; }
   return n;
@@ -739,6 +815,8 @@ async function refundPlan(o, opt = {}) {
 // shows as a Risk alert (riskscan.js 'review').
 async function reverseUsed(c, o, cards) {
   const res = { closed: [], balance: 0, flags: [], accounts: [], later: [] }; const why = `Order ${o.code} refunded: opened with a card from its packs`;
+  // a card traded in whose trade-up result was used: the result is looked at like any used card from the order
+  cards = cards.concat(await LA().tradedEnds(c, cards));
   // FundedSky Trade (perps) accounts change only through the engine, after this transaction commits (onRefund runs res.later)
   for (const x of cards) { if (x.status !== 'used' || takeable(x)) continue; const d = x.data || {}; const fx = d.fx || {}; const nm = d.name || x.card; const on = x.used_on || '';
     if (d.on === 'new' && /^FS-/.test(on)) {
@@ -755,6 +833,7 @@ async function reverseUsed(c, o, cards) {
       if (a && ['active', 'passed', 'review'].includes(a.phase) && amt > 0 && Number(a.balance) - amt > Number(a.floor)) { await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, amt]); res.balance += amt; res.accounts.push(a.id); }
       else res.flags.push({ card: nm, on, what: `Balance boost of $${fmt(amt)} could not be taken back (account closed or too near its floor)` });
     } else if (d.on === 'checkout') res.flags.push({ card: nm, on: on || 'checkout', what: 'Discount card already used on another order' });
+    else if (fx.t === 'comeback') res.flags.push({ card: nm, on, what: 'Comeback Pass already used on another order' });
     else res.flags.push({ card: nm, on, what: 'Perk already used and kept' });
   }
   return res;
@@ -843,28 +922,33 @@ async function traderData(userId) {
   const [u, packs, cards, log, accts] = await Promise.all([
     db.one('SELECT points FROM users WHERE id=$1', [userId]),
     // packs waiting: first the ones torn open with cards still face down, then the sealed ones
-    db.all("SELECT p.id, p.pack, p.name, p.status FROM user_packs p WHERE p.user_id=$1 AND (p.status='unopened' OR (p.status='opened' AND EXISTS (SELECT 1 FROM user_cards x WHERE x.pack_id=p.id AND x.status='ready' AND x.revealed_at IS NULL))) ORDER BY (p.status='unopened'), p.opened_at, p.id", [userId]),
+    db.all("SELECT p.id, p.pack, p.name, p.status, p.odds, p.source FROM user_packs p WHERE p.user_id=$1 AND (p.status='unopened' OR (p.status='opened' AND EXISTS (SELECT 1 FROM user_cards x WHERE x.pack_id=p.id AND x.status='ready' AND x.revealed_at IS NULL))) ORDER BY (p.status='unopened'), p.opened_at, p.id", [userId]),
     // the collection: every card ready to use (newest 600) and the 200 used most recently; the counts cover all of them
-    db.all("(SELECT id, card, rarity, data, status, used_on, used_at, created_at FROM user_cards WHERE user_id=$1 AND status='ready' AND revealed_at IS NOT NULL ORDER BY id DESC LIMIT 600) UNION ALL (SELECT id, card, rarity, data, status, used_on, used_at, created_at FROM user_cards WHERE user_id=$1 AND status='used' ORDER BY used_at DESC NULLS LAST, id DESC LIMIT 200) ORDER BY id DESC", [userId]),
+    db.all("(SELECT id, card, rarity, data, status, used_on, used_at, created_at FROM user_cards WHERE user_id=$1 AND status='ready' AND revealed_at IS NOT NULL ORDER BY id DESC LIMIT 600) UNION ALL (SELECT id, card, rarity, data, status, used_on, used_at, created_at FROM user_cards WHERE user_id=$1 AND status IN ('used','traded') ORDER BY used_at DESC NULLS LAST, id DESC LIMIT 200) ORDER BY id DESC", [userId]),
     db.all("SELECT id, label, delta, kind, created_at FROM points_log WHERE user_id=$1 ORDER BY id DESC LIMIT $2", [userId, HIST_PAGE + 1]),
-    db.all("SELECT id, plan, size, kind, phase, balance, perks, comp, steps, parent_id FROM accounts WHERE user_id=$1 AND phase NOT IN ('closed') ORDER BY created_at DESC", [userId])
+    db.all("SELECT id, plan, size, kind, phase, balance, perks, comp, steps, parent_id, breached_at FROM accounts WHERE user_id=$1 AND phase NOT IN ('closed') ORDER BY created_at DESC", [userId])
   ]);
   const cnt = await db.one("SELECT count(*) FILTER (WHERE status='ready' AND revealed_at IS NOT NULL)::int ready, count(*) FILTER (WHERE status='used')::int used FROM user_cards WHERE user_id=$1", [userId]);
   // cards of the packs torn open but not fully revealed: face-down ones go out as an id only
   const part = packs.filter((p) => p.status === 'opened').map((p) => p.id);
   const inPart = part.length ? await db.all("SELECT id, pack_id, card, rarity, data, status, revealed_at FROM user_cards WHERE user_id=$1 AND pack_id = ANY($2) AND status<>'revoked' ORDER BY id", [userId, part]) : [];
   const left = await capLeft(cfg, userId); const paid = await paidIds(db, accts.filter((a) => a.kind === 'funded'));
+  const [status, sets, col] = await Promise.all([LA().statusOf(userId, cfg), LA().setProgress(userId, cfg), LA().collection(userId)]); const shop = !!cfg.rules.shop;
   return {
     bal: u ? u.points : 0, perDollar: cfg.rules.perDollar, earnPerDollar: earnRate(cfg), cryptoBonus: cfg.rules.cryptoBonus,
+    // launch: shop false means credits and packs can't be bought (bundles empty, packs.buy false); packs still come with orders
+    shop, status, sets, tradeUp: Object.assign({}, cfg.tradeUp, { spares: LA().spareCounts(cfg, col) }), comeback: cfg.comeback,
     // what the daily limit still allows today, so the pages can show the real maximum
     dailyCap: cfg.rules.dailyCap, capLeft: left, customMax: customMax(cfg, left), ownN: cnt,
-    packs: cfg.packs.filter((p) => p.on).map((p) => ({ id: p.id, name: p.name, short: p.short, price: p.price, tag: p.tag, odds: p.odds, g: p.g })),
-    cards: cfg.cards.filter((c) => c.active).map((c) => Object.assign({ id: c.id, r: c.r, kind: c.kind, big: c.big, name: c.name, desc: c.desc, uses: c.uses, on: c.on, t: c.fx.t }, numOf(c.id))),
-    bundles: cfg.bundles.filter((b) => b.on).map((b) => ({ usd: b.usd, cr: b.cr, bonus: b.bonus, badge: b.badge })),
-    waiting: packs.map((p) => { if (p.status !== 'opened') return { uid: p.id, id: p.pack, name: p.name }; const cs = inPart.filter((x) => x.pack_id === p.id); return { uid: p.id, id: p.pack, name: p.name, pending: true, left: cs.filter(hidden).length, cards: cs.map(seen) }; }),
+    packs: cfg.packs.filter((p) => p.on).map((p) => ({ id: p.id, name: p.name, short: p.short, price: p.price, tag: p.tag, odds: p.odds, g: p.g, buy: shop })),
+    // pools: where each card can come from; limited: it has a monthly or per-person limit (the draw moves on to another card when it is met)
+    cards: cfg.cards.filter((c) => c.active).map((c) => Object.assign({ id: c.id, r: c.r, kind: c.kind, big: c.big, name: c.name, desc: c.desc, uses: c.uses, on: c.on, t: c.fx.t, pools: c.src, limited: c.monthCap > 0 || c.personCap > 0 }, c.fx.t === 'status' ? { slot: c.fx.slot } : {}, c.set ? { set: c.set } : {}, c.valueCap ? { valueCap: c.valueCap } : {}, numOf(c.id), { found: !!(col[c.id] && col[c.id].found), have: col[c.id] ? col[c.id].have : 0, spare: col[c.id] ? col[c.id].spare : 0 })),
+    bundles: shop ? cfg.bundles.filter((b) => b.on).map((b) => ({ usd: b.usd, cr: b.cr, bonus: b.bonus, badge: b.badge })) : [],
+    // odds and pool: what this pack was given with, so the chances can be shown before it is opened
+    waiting: packs.map((p) => { const w = { uid: p.id, id: p.pack, name: p.name, odds: p.odds && p.odds.length === 6 ? p.odds : (cfg.packs.find((x) => x.id === p.pack) || {}).odds, pool: LA().packSrc(p.source) }; if (p.status !== 'opened') return w; const cs = inPart.filter((x) => x.pack_id === p.id); return Object.assign(w, { pending: true, left: cs.filter(hidden).length, cards: cs.map(seen) }); }),
     own: cards.map((c) => Object.assign(pub(Object.assign({ uid: c.id }, c.data || {}, { id: c.card, r: c.rarity })), { st: c.status, usedOn: c.used_on || '', usedAt: c.used_at })),
     hist: log.slice(0, HIST_PAGE).map(histRow), histMore: log.length > HIST_PAGE,
-    accts: accts.map((a) => ({ id: a.id, det: `${ACC_LABEL(a)} · ${a.phase === 'breached' ? 'Failed' : a.phase === 'active' ? '$' + fmt(Math.round(a.balance)) : String(a.phase || '').replace(/^./, (c) => c.toUpperCase())}`, t: ['eval', 'failed', 'funded', 'any'].filter((on) => eligible(on, a) && (on !== 'funded' || paid.has(String(a.id)))) }))
+    accts: accts.map((a) => Object.assign({ id: a.id, det: `${ACC_LABEL(a)} · ${a.phase === 'breached' ? 'Failed' : a.phase === 'active' ? '$' + fmt(Math.round(a.balance)) : String(a.phase || '').replace(/^./, (c) => c.toUpperCase())}`, t: ['eval', 'failed', 'funded', 'any'].filter((on) => eligible(on, a) && (on !== 'funded' || paid.has(String(a.id)))) }, a.phase === 'breached' && a.breached_at ? { failedAt: new Date(a.breached_at).toISOString() } : {}))
   };
 }
 const HIST_PAGE = 60;
@@ -884,8 +968,9 @@ async function publicLadder() {
 const earnRate = (cfg) => Math.max(0, Number((cfg.rules || {}).earnPerDollar) || 1);
 async function publicCredits() {
   if (!(await enabled())) return null; const cfg = await config();
-  // earnPerDollar: credits back for every $1 spent on an order (core.fulfilOrder)
-  return { perDollar: cfg.rules.perDollar, earnPerDollar: earnRate(cfg), cryptoBonus: cfg.rules.cryptoBonus, custom: cfg.rules.custom, bundles: cfg.bundles.filter((b) => b.on).map((b) => ({ usd: b.usd, cr: b.cr, bonus: b.bonus, badge: b.badge })) };
+  // earnPerDollar: credits back for every $1 spent on an order (core.fulfilOrder). shop false: credits can't be bought (no bundles)
+  const shop = !!cfg.rules.shop;
+  return { shop, perDollar: cfg.rules.perDollar, earnPerDollar: earnRate(cfg), cryptoBonus: cfg.rules.cryptoBonus, custom: shop ? cfg.rules.custom : Object.assign({}, cfg.rules.custom, { on: false }), bundles: shop ? cfg.bundles.filter((b) => b.on).map((b) => ({ usd: b.usd, cr: b.cr, bonus: b.bonus, badge: b.badge })) : [] };
 }
 
 // ---------- back office ----------
@@ -913,7 +998,14 @@ async function adminData() {
   const exp = RN.map(() => 0); let expN = 0;
   cfg.packs.forEach((p) => { const n = ((byPack[p.id] || {}).opened || 0) * 3; expN += n; p.odds.forEach((o, i) => { exp[i] += n * o / 100; }); });
   const cat = await core.catalog();
+  // launch reports: expected planning cost per pack against its price, this month's draws of every card with a limit, pass and payout
+  // figures with free and Comeback accounts apart from paid ones, and the one-time update's report
+  const [capUse, origins, launchMigr] = await Promise.all([
+    db.all("SELECT card, count(*)::int n FROM user_cards WHERE status <> 'revoked' AND created_at >= (date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') GROUP BY card"),
+    LA().originStats(365), db.one('SELECT v FROM kv WHERE k=$1', [LA().LAUNCH_MIGR])]);
   return {
+    costs: LA().costReport(cfg), origins, launch: launchMigr ? launchMigr.v : null,
+    caps: cfg.cards.filter((c) => c.active && (c.monthCap > 0 || c.personCap > 0)).map((c) => ({ id: c.id, name: c.name, monthCap: c.monthCap, personCap: c.personCap, month: (capUse.find((r) => r.card === c.id) || {}).n || 0 })),
     on, cfg, rarities: RN, plans: cat.plans.filter((p) => p.active !== false && p.id !== 'instant' && p.kind !== 'funded').map((p) => ({ id: p.id, name: p.short || p.name, sizes: p.sizes.map((z) => z.size) })),
     stats: { opened30: opened.n, creditsSold30: Number(bought.usd), creditsOrders30: bought.n, outstanding: Number(outstanding.n), boughtShare: src.given ? Math.min(1, src.bought / src.given) : 0, drawn30: totalDrawn, granted30: granted.n },
     perPack: byPack, drawn: Object.fromEntries(drawn.map((r) => [r.card, r.n])), used: Object.fromEntries(used.map((r) => [r.card, r.n])),
@@ -931,12 +1023,15 @@ async function traderAdmin(uid) {
   const u = await db.one('SELECT id, tid, first, last, email, points FROM users WHERE id=$1', [rowId(uid)]); if (!u) bad('Trader not found', 404);
   const [packs, cards, spent] = await Promise.all([
     db.all('SELECT id, pack, name, source, status, note, created_at, opened_at FROM user_packs WHERE user_id=$1 ORDER BY id DESC LIMIT 100', [u.id]),
-    db.all('SELECT id, card, rarity, data, status, used_on, created_at, pack_id, revealed_at FROM user_cards WHERE user_id=$1 ORDER BY id DESC LIMIT 200', [u.id]),
+    db.all('SELECT id, card, rarity, data, status, used_on, created_at, pack_id, revealed_at, src, origin, from_cards, traded_to FROM user_cards WHERE user_id=$1 ORDER BY id DESC LIMIT 200', [u.id]),
     db.one("SELECT COALESCE(-sum(delta),0)::int n FROM points_log WHERE user_id=$1 AND kind='spent'", [u.id])
   ]);
   // a pack that is opened but still has face-down cards says how many
   const down = {}; (await db.all("SELECT pack_id, count(*)::int n FROM user_cards WHERE user_id=$1 AND status='ready' AND revealed_at IS NULL AND pack_id IS NOT NULL GROUP BY pack_id", [u.id])).forEach((r) => { down[r.pack_id] = r.n; });
-  return { u, packs: packs.map((p) => Object.assign({}, p, { hidden: down[p.id] || 0 })), cards: cards.map((c) => ({ id: c.id, card: c.card, name: (c.data || {}).name || c.card, r: c.rarity, status: c.status, usedOn: c.used_on, at: c.created_at, pack: c.pack_id, revealed: !!c.revealed_at })), spent: spent.n };
+  const cfg = await config(); const st = await LA().statusOf(u.id, cfg);
+  return { u, packs: packs.map((p) => Object.assign({}, p, { hidden: down[p.id] || 0 })), cards: cards.map((c) => ({ id: c.id, card: c.card, name: (c.data || {}).name || c.card, r: c.rarity, status: c.status, usedOn: c.used_on, at: c.created_at, pack: c.pack_id, revealed: !!c.revealed_at, src: c.src || null, origin: c.origin || null, from: c.from_cards || null, tradedTo: c.traded_to || null })), spent: spent.n,
+    // status items and what they entitle the trader to (a Discord role: recorded only, no Discord sync yet), and set badges
+    entitlements: st.entitlements, badges: st.badges, equipped: st.equipped };
 }
 // What a grant is worth in credits: a pack at its price, a card at what it gives (the account's price, the cash it adds, or its cost)
 const GRANT_CAP = 100000;
@@ -982,10 +1077,11 @@ async function grant(actor, uid, body) {
       const cd = cfg.cards.find((x) => x.id === body.card); if (!cd) bad('Pick a card.');
       if (cd.retired) bad(`${cd.name} is retired (${RETIRED_WHY[cd.fx.t]}). Pick another card.`);
       if (cd.offSale) bad(`${cd.name} opens a plan that is not on sale any more. Pick another card.`);
+      if (!cd.active) bad(`${cd.name} is switched off, so it can't be granted. Switch it on in Cards first.`);
       // a card that adds cash to an account balance is a balance adjustment: like Adjust Balance, only an admin can grant it
       if ((cd.fx || {}).t === 'balance' && actor.role !== 'admin') bad('Cards that add to an account balance can only be granted by an admin.', 403);
       value = cardValue(cfg, await core.catalog(), cd); await capCheck(value);
-      await c.q('INSERT INTO user_cards(user_id,card,rarity,data) VALUES($1,$2,$3,$4)', [u.id, cd.id, cd.r, JSON.stringify(cd)]);
+      await c.q("INSERT INTO user_cards(user_id,card,rarity,data,src,origin) VALUES($1,$2,$3,$4,'earned','grant')", [u.id, cd.id, cd.r, JSON.stringify(cd)]);
       await c.q('INSERT INTO points_log(user_id,label,delta,kind,actor_id) VALUES($1,$2,0,$3,$4)', [u.id, `Granted card ${cd.name}: ${reason}`, 'grant', actor.id]);
       await core.notify(c, u.id, `You got a ${cd.name} card`, reason + ' It is in your collection.', 'packs');
     } else bad('Pick what to grant.');
@@ -1023,4 +1119,4 @@ async function revokePack(actor, packId, reason) {
 }
 
 module.exports = { RN, DEF, RETIRED_FX, SPLIT_MAX, migrateDollarNames, migratePerps, config, saveConfig, normalize, enabled, setEnabled, credit, buy, openOwned, useCard, ladderFor, ladderLine, grantForOrder, createCreditsOrder, fulfilCredits, onRefund, traderData, publicLadder, publicCredits, adminData, findTrader, traderAdmin, grant, revokeCard, eligible, drawOne };
-Object.assign(module.exports, { numbering, checkInput, paidIds, capOf, FREE_CAP, freeCapOf, fullStack, KEY, ADDON_OF, migrateAplus, APLUS_MIGR, PRE_APLUS, APLUS_IDS, reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText, withCatalog, PACKS_MIGR, migrateOdds, halveMythic, OLD_ODDS, ODDS_MIGR });
+Object.assign(module.exports, { rowId, need, pub, takeable, prizeOrComp, SHOP_OFF, ON_KINDS, numbering, checkInput, paidIds, capOf, FREE_CAP, freeCapOf, fullStack, KEY, ADDON_OF, migrateAplus, APLUS_MIGR, PRE_APLUS, APLUS_IDS, reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText, withCatalog, PACKS_MIGR, migrateOdds, halveMythic, OLD_ODDS, ODDS_MIGR });

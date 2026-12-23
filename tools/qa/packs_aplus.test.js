@@ -36,8 +36,12 @@ const LINEUP = {
 };
 
 // ---------- pure ----------
+// The A+ lineup as it shipped is kept in server/packs-prelaunch.json (what migrateAplus writes, and what packs_launch.migrate compares
+// with). DEF holds the launch lineup since Dec 23 2026 (tools/qa/packs_launch.test.js): every A+ card but the held $500 Balance Card
+// is still drawn, with the same effect and dollar cap.
 test('lineup A+: the cards per rarity, new ids never reuse retired ids, every % card has a dollar cap, odds unchanged', () => {
-  const cfg = PK.withCatalog(PK.normalize(null), cat);
+  const PRE = require('../../server/packs-prelaunch.json');
+  const cfg = PK.withCatalog(PK.normalize({ packs: PRE.packs.map((p) => Object.assign({}, PK.DEF.packs.find((d) => d.id === p.id), { odds: p.odds })), cards: PRE.cards.concat(PK.DEF.cards.filter((c) => !c.active && !PRE.cards.some((x) => x.id === c.id))) }), cat);
   for (const [r, names] of Object.entries(LINEUP)) assert.deepEqual(cfg.cards.filter((c) => c.active && c.r === r).map((c) => c.name), names, r);
   const act = cfg.cards.filter((c) => c.active); assert.equal(act.length, 15);
   assert.ok(act.every((c) => !RETIRED.includes(c.id)), 'no active card uses a retired id');
@@ -50,6 +54,9 @@ test('lineup A+: the cards per rarity, new ids never reuse retired ids, every % 
   // card numbers come from the active count (no more "/16")
   const nb = PK.numbering(cfg); assert.equal(nb.of, 15); assert.equal(nb.by.c5, 1); assert.equal(nb.by.mcash, 15); assert.equal(nb.by.cday, undefined);
   assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'runtime', 'packart.js'), 'utf8'), /'\/16'/);
+  // the launch DEF keeps every A+ card's effect and cap; only the $500 Balance Card is held
+  const L = PK.withCatalog(PK.normalize(null), cat);
+  for (const c of PRE.cards) { const d = L.cards.find((x) => x.id === c.id); assert.deepEqual(d.fx, c.fx, c.id); assert.equal(d.active, c.id !== 'mcash', c.id); }
 });
 
 test('a saved % card without a cap is capped at $10 per percent when read', () => {
@@ -239,8 +246,10 @@ T2('saveConfig: % cards need a cap; scope, add-on and Fast Track values are chec
 });
 
 // A config as live has it before A+: the pre-A+ % cards, the three funded cards, the retired cards, no A+ ids
+// Before A+: the retired cards, Split Boost, 90% Split and the $500 Balance Card as A+ found them (no launch cards yet)
 function preAplus() {
-  const v = clone(PK.normalize(null)); v.cards = v.cards.filter((c) => !PK.APLUS_IDS.includes(c.id) || ['esplit', 'l100', 'mcash'].includes(c.id)).map((c) => { const o = Object.assign({}, c, { active: true }); delete o.retired; delete o.offSale; return o; });
+  const PRE = require('../../server/packs-prelaunch.json');
+  const v = clone(PK.normalize(null)); v.cards = PK.DEF.cards.filter((c) => !c.active && !PRE.cards.some((x) => x.id === c.id)).concat(PRE.cards).filter((c) => !PK.APLUS_IDS.includes(c.id) || ['esplit', 'l100', 'mcash'].includes(c.id)).map((c) => { const o = Object.assign({}, clone(c), { active: true }); delete o.retired; delete o.offSale; return o; });
   ['c5', 'u10', 'r15'].forEach((id, i) => v.cards.splice(i, 0, Object.assign(clone(PK.PRE_APLUS[id]), { active: true }))); return v;
 }
 T2('migrateAplus: a pre-A+ config gets the new cards and caps; staff edits kept, capped and listed; runs once', async () => {

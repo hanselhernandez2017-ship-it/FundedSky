@@ -15,7 +15,7 @@ const PO = require('./policy');
 // (contentperps.legalOnce), so traders are asked to accept it again.
 // DEPLOY: set EFFECTIVE to the deploy day before pushing (docs/plans/perps-conversion.md, runbook).
 const EFFECTIVE = '2026-12-23';
-const VERSION = '4.0';
+const VERSION = '4.1';
 const LEGAL_NAME = 'Funded Sky LLC';
 
 // slug, file, address, short name for the menu, search description

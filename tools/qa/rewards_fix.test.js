@@ -77,9 +77,10 @@ test('5-account step: no Sniper or Mastermind, $500 minimum; under it (or with n
   assert.deepEqual(top, { n: 5, packs: ['jet', 'climb'], credits: 0, min: 500 });
   assert.ok(!cfg.ladder.tiers.some((t) => t.packs.includes('strato') || t.packs.includes('orbit')));
   const five = [{ plan: 'sprint', size: 5000, qty: 5 }];
-  assert.equal(PK.ladderFor(cfg, five, 88).n, 4); assert.equal(PK.ladderFor(cfg, five, 499.99).n, 4);
-  assert.equal(PK.ladderFor(cfg, five, 500).n, 5); assert.equal(PK.ladderFor(cfg, five).n, 4, 'no total: never promise a step with a minimum');
-  assert.equal(PK.ladderFor(cfg, [{ plan: 'classic', size: 5000, qty: 2 }], 60).n, 2, 'steps without a minimum are unchanged');
+  // launch minimums (owner, Dec 23 2026): $125 / $150 / $275 / $500 for 2 / 3 / 4 / 5 accounts
+  assert.equal(PK.ladderFor(cfg, five, 300).n, 4); assert.equal(PK.ladderFor(cfg, five, 499.99).n, 4); assert.equal(PK.ladderFor(cfg, five, 200).n, 3); assert.equal(PK.ladderFor(cfg, five, 88), null);
+  assert.equal(PK.ladderFor(cfg, five, 500).n, 5); assert.equal(PK.ladderFor(cfg, five), null, 'no total: never promise a step with a minimum');
+  assert.equal(PK.ladderFor(cfg, [{ plan: 'classic', size: 5000, qty: 2 }], 60), null); assert.equal(PK.ladderFor(cfg, [{ plan: 'classic', size: 5000, qty: 2 }], 125).n, 2);
   assert.equal(PK.fullStack(cfg, top), false); assert.equal(PK.fullStack(cfg, { packs: cfg.packs.map((p) => p.id) }), true);
   // the step's listed value (pack config card costs and odds) is a small share of the smallest order
   const avg = (r) => { const L = cfg.cards.filter((c) => c.active && c.r === r); return L.reduce((a, c) => a + c.cost, 0) / L.length; };
@@ -152,9 +153,10 @@ T2('grantForOrder: a 5-account order under $500 gets the 4-account step, $500 or
   const u = await mkUser(); const cfg = await PK.config(true); const five = [{ plan: 'sprint', size: 5000, qty: 5 }];
   const mkO = async (total) => db.one("INSERT INTO orders(code,user_id,kind,items,subtotal,total,status) VALUES($1,$2,'evaluation',$3,$4,$4,'paid') RETURNING *", ['FS-ORD-QRF' + crypto.randomBytes(3).toString('hex'), u.id, JSON.stringify(five), total]);
   const t5 = cfg.ladder.tiers.find((t) => t.n === 5); assert.ok(t5 && t5.min === 500, 'the lane config has the new 5-account step');
-  const g1 = await db.tx((c) => mkO(88).then((o) => PK.grantForOrder(c, o))); assert.equal(g1.label, 'Day Trader Pack + Scalper Pack');
+  const g1 = await db.tx((c) => mkO(300).then((o) => PK.grantForOrder(c, o))); assert.equal(g1.label, 'Day Trader Pack + Scalper Pack');
+  assert.equal(await db.tx((c) => mkO(88).then((o) => PK.grantForOrder(c, o))), null, 'under every launch minimum: no packs');
   const g2 = await db.tx((c) => mkO(500).then((o) => PK.grantForOrder(c, o))); assert.equal(g2.label, 'Swing Pack + Day Trader Pack');
-  assert.equal((await PK.ladderLine(five, 120)).label, 'Day Trader Pack + Scalper Pack'); assert.equal((await PK.ladderLine(five, 640)).label, 'Swing Pack + Day Trader Pack');
+  assert.equal((await PK.ladderLine(five, 300)).label, 'Day Trader Pack + Scalper Pack'); assert.equal((await PK.ladderLine(five, 640)).label, 'Swing Pack + Day Trader Pack');
 });
 
 T2('migrate: built-in rewards, cards and the 5-account step take the new version; staff edits kept and listed; runs once', async () => {

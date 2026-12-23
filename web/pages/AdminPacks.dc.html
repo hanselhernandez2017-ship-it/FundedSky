@@ -165,6 +165,49 @@ body{margin:0}
 </div>
 </div>
 </sc-if>
+<sc-if value="{{ vLaunch }}">
+<h1 style="margin: 0 0 4px; font-size: 24px; font-weight: 600; letter-spacing: -0.02em;">Launch Rules</h1><p class="hint" style="margin: 0 0 20px;">Where each card can be drawn, how many can go out, the dollar limits on payout cards, and what packs cost against what they bring in. Changes save with the bar at the bottom.</p>
+<sc-if value="{{ L.readOnly }}"><div class="note" style="margin-bottom: 16px;">Only admins can change these settings. You can see them here; saving is refused for your role.</div></sc-if>
+<div style="display: flex; flex-wrap: wrap; gap: 16px;">
+<div class="card" style="flex: 1 1 300px; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 12px;">
+<b style="font-weight: 600;">Credits Shop</b>
+<label class="tog"><input type="checkbox" checked="{{ L.shop }}" onChange="{{ L.toggleShop }}">Sell Credits and Shop Packs</label>
+<span class="hint">{{ L.shopNote }}</span>
+</div>
+<div class="card" style="flex: 1 1 300px; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 12px;">
+<b style="font-weight: 600;">Trade-Up</b>
+<label class="tog"><input type="checkbox" checked="{{ L.tuOn }}" onChange="{{ L.toggleTu }}">Let Traders Trade Up</label>
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;"><div class="fl"><label for="tun">Spare Cards In</label><input id="tun" type="number" min="2" max="10" value="{{ L.tuN }}" onChange="{{ L.setTuN }}"></div><div class="fl"><label for="tut">Highest Result</label><select id="tut" onChange="{{ L.setTuTop }}"><sc-for list="{{ L.tops }}" as="o"><option value="{{ o.v }}" selected="{{ o.sel }}">{{ o.v }}</option></sc-for></select></div></div>
+<span class="hint">One copy of every card always stays in the collection. Status items are never traded in.</span>
+</div>
+<div class="card" style="flex: 1 1 300px; min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 12px;">
+<b style="font-weight: 600;">Comeback Pass</b>
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;"><div class="fl"><label for="cbp">Passes per Person</label><input id="cbp" type="number" min="1" max="10" value="{{ L.cbPer }}" onChange="{{ L.setCbPer }}"></div><div class="fl"><label for="cbd">In This Many Days</label><input id="cbd" type="number" min="1" max="365" value="{{ L.cbDays }}" onChange="{{ L.setCbDays }}"></div></div>
+<label class="tog"><input type="checkbox" checked="{{ L.cbKyc }}" onChange="{{ L.toggleCbKyc }}">Verified Identity Needed</label>
+<span class="hint">Counted across every sign-up of one person. Only for evaluations bought at full price on a paid order.</span>
+</div>
+</div>
+<div class="card" style="margin-top: 16px; overflow-x: auto;">
+<div style="padding: 14px 14px 0;"><b style="font-weight: 600;">Card Pools and Limits</b><p class="hint" style="margin: 4px 0 0;">Earned packs come with orders, grants and trade-ups. Shop packs are bought with credits. Cards that change payouts are earned only. A card at its limit is replaced by another card of its rarity. 0 means no limit.</p></div>
+<table><thead><tr><th scope="col">Card</th><th scope="col">Rarity</th><th scope="col">Earned</th><th scope="col">Shop</th><th scope="col">Monthly Limit</th><th scope="col">Per Person a Month</th><th scope="col">Value Limit ($)</th><th scope="col">Drawn This Month</th></tr></thead>
+<tbody><sc-for list="{{ L.cards }}" as="c" hint-placeholder-count="8"><tr><td><b style="font-weight: 500;">{{ c.name }}</b></td><td><span style="color: {{ c.color }}; font-weight: 600; font-size: 12.5px;">{{ c.r }}</span></td><td><input type="checkbox" checked="{{ c.earned }}" onChange="{{ c.toggleEarned }}" aria-label="Earned packs"></td><td><input type="checkbox" checked="{{ c.shop }}" disabled="{{ c.noShop }}" onChange="{{ c.toggleShop }}" aria-label="Shop packs"></td><td style="width: 120px;"><input type="number" min="0" value="{{ c.monthCap }}" onChange="{{ c.setMonth }}" aria-label="Monthly limit"></td><td style="width: 120px;"><input type="number" min="0" value="{{ c.personCap }}" onChange="{{ c.setPerson }}" aria-label="Limit per person"></td><td style="width: 120px;"><sc-if value="{{ c.hasValue }}"><input type="number" min="0" value="{{ c.valueCap }}" onChange="{{ c.setValue }}" aria-label="Value limit"></sc-if><sc-if value="{{ c.noValue }}"><span class="hint">—</span></sc-if></td><td class="mono">{{ c.month }}</td></tr></sc-for></tbody></table>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; margin-top: 16px;">
+<div class="card" style="flex: 2 1 520px; min-width: 0; overflow-x: auto;">
+<div style="padding: 14px 14px 0;"><b style="font-weight: 600;">Expected Cost per Pack</b><p class="hint" style="margin: 4px 0 0;">{{ L.costNote }}</p></div>
+<table><thead><tr><th scope="col">Pack</th><th scope="col">Price</th><th scope="col">Shop Pack Cost</th><th scope="col">Of Price</th><th scope="col">Earned Pack Cost</th><th scope="col">Of Price</th></tr></thead>
+<tbody><sc-for list="{{ L.costs }}" as="c"><tr><td>{{ c.name }}</td><td class="mono">{{ c.usd }}</td><td class="mono">{{ c.shop }}</td><td class="mono">{{ c.shopPct }}</td><td class="mono">{{ c.earned }}</td><td class="mono">{{ c.earnedPct }}</td></tr></sc-for></tbody></table>
+<table><thead><tr><th scope="col">Checkout Step</th><th scope="col">Smallest Order</th><th scope="col">Packs</th><th scope="col">Cost</th><th scope="col">Of Smallest Order</th></tr></thead>
+<tbody><sc-for list="{{ L.steps }}" as="t"><tr><td>{{ t.n }}</td><td class="mono">{{ t.min }}</td><td>{{ t.packs }}</td><td class="mono">{{ t.cost }}</td><td class="mono">{{ t.pct }}</td></tr></sc-for></tbody></table>
+</div>
+<div class="card" style="flex: 1 1 320px; min-width: 0; overflow-x: auto;">
+<div style="padding: 14px 14px 0;"><b style="font-weight: 600;">Pass and Payout by Origin</b><p class="hint" style="margin: 4px 0 0;">Accounts opened in the last 365 days. Free and Comeback accounts are counted apart from paid ones.</p></div>
+<table><thead><tr><th scope="col">Origin</th><th scope="col">Finished</th><th scope="col">Pass Rate</th><th scope="col">Funded</th><th scope="col">Paid Out</th></tr></thead>
+<tbody><sc-for list="{{ L.origins }}" as="o"><tr><td>{{ o.name }}</td><td class="mono">{{ o.finished }}</td><td class="mono">{{ o.pass }}</td><td class="mono">{{ o.funded }}</td><td class="mono">{{ o.pay }}</td></tr></sc-for></tbody></table>
+</div>
+</div>
+<sc-if value="{{ L.hasMigr }}"><div class="card" style="margin-top: 16px; padding: 18px;"><b style="font-weight: 600;">Launch Update</b><p class="hint" style="margin: 4px 0 8px;">{{ L.migrTxt }}</p><sc-for list="{{ L.kept }}" as="k"><div class="hint">{{ k }}</div></sc-for></div></sc-if>
+</sc-if>
 <sc-if value="{{ vTraders }}">
 <h1 style="margin: 0 0 4px; font-size: 24px; font-weight: 600; letter-spacing: -0.02em;">Traders</h1><p class="hint" style="margin: 0 0 16px;">Look up a trader's credits, packs and cards. Grants need a reason and are logged in Activity. Grants worth over 100,000 credits to one trader in a day need an admin. Unopened packs and unused cards granted by mistake can be taken back.</p>
 <form onSubmit="{{ search }}" style="display: flex; gap: 8px; max-width: 520px; margin-bottom: 14px;"><div class="fl" style="flex: 1;"><label for="tq">Find a Trader</label><input id="tq" type="search" value="{{ tq }}" onChange="{{ setTq }}" placeholder="Name, email or trader ID"></div><button type="submit" class="pill" style="align-self: flex-end; height: 36px;">Search</button></form>
@@ -275,7 +318,7 @@ class Component extends DCLogic {
   constructor(props) { super(props); this.state = { area: 'ov', d: null, cfg: null, dirty: false, edit: null, draft: null, busy: false, msg: '', saveErr: '', edErr: '', rf: 'all', tq: '', results: null, tr: null, grant: null, g: { credits: 2500, pack: '', qty: 1, card: '', reason: '' }, trMsg: '', trErr: '' }; }
   async componentDidMount() {
     this._rs = () => { const m = (window.innerWidth <= 860) + ':' + (window.innerWidth >= 1240); if (m !== this._m) { this._m = m; this.forceUpdate(); } }; this._m = (window.innerWidth <= 860) + ':' + (window.innerWidth >= 1240); window.addEventListener('resize', this._rs);
-    const h = (location.hash || '').slice(1); if (['ov', 'packs', 'cards', 'credits', 'ladder', 'traders', 'act'].includes(h)) this.state.area = h;
+    const h = (location.hash || '').slice(1); if (['ov', 'packs', 'cards', 'credits', 'ladder', 'launch', 'traders', 'act'].includes(h)) this.state.area = h;
     await this.load();
   }
   async load() { try { const d = await DC.api('/api/admin/packs'); this.setState({ d, cfg: JSON.parse(JSON.stringify(d.cfg)), dirty: false, saveErr: '' }); } catch (e) { this.setState({ msg: '', saveErr: e.message, d: this.state.d || { cfg: null } }); } }
@@ -322,7 +365,27 @@ class Component extends DCLogic {
     const costOf = (r) => { const L = cfg.cards.filter((c) => c.active && c.r === r); return L.length ? L.reduce((s, c) => s + Number(c.cost || 0), 0) / L.length : 0; };
     const evPack = (odds) => 3 * odds.reduce((s, o, i) => s + Number(o) / 100 * costOf(RN[i]), 0);
     const S = d.stats; const used30 = Object.values(d.used).reduce((a, b) => a + b, 0);
-    const AREAS = [['ov', 'Overview', ''], ['packs', 'Packs', String(cfg.packs.length)], ['cards', 'Cards', String(cfg.cards.length)], ['credits', 'Credits', ''], ['ladder', 'Checkout Rewards', String(cfg.ladder.tiers.length)], ['traders', 'Traders', ''], ['act', 'Activity', '']];
+    // Launch Rules (server/packs_launch.js): pools, limits, Comeback and trade-up settings, the cost report and origin stats
+    const launchView = () => { const money = (v) => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); const pc = (v) => (v == null ? '—' : Number(v).toFixed(1) + '%');
+      const MONEY_FX = ['split', 'balance', 'fastTrack']; const RCOL = { Common: 'var(--r1)', Uncommon: 'var(--r2)', Rare: 'var(--r3)', Epic: 'var(--r4)', Legendary: 'var(--r5)', Mythic: 'var(--r6)' };
+      const idx = (id) => cfg.cards.findIndex((c) => c.id === id); const setCard = (id, fn) => this.change((c) => { fn(c.cards[c.cards.findIndex((x) => x.id === id)]); });
+      const togSrc = (id, k) => setCard(id, (x) => { const L = new Set(x.src || []); if (L.has(k)) L.delete(k); else L.add(k); x.src = ['earned', 'shop'].filter((y) => L.has(y)); });
+      const num = (e) => Math.max(0, Math.round(Number(e.target.value) || 0)); const TU = cfg.tradeUp || {}; const CB = cfg.comeback || {}; const M = d.launch || null;
+      return { readOnly: d.canEdit === false, shop: !!cfg.rules.shop, shopNote: cfg.rules.shop ? 'On: traders can buy credits and open shop packs with them.' : 'Off: credits can\'t be bought and shop packs can\'t be opened. Credits traders have still work in the rewards store; checkout reward packs keep working.',
+        toggleShop: (e) => { if (!cfg.rules.shop && !confirm('Start selling credits and shop packs? Legal review comes first: paid random packs need a lawyer and the payment processor to agree.')) { if (e && e.target) e.target.checked = false; return; } this.change((c) => { c.rules.shop = !c.rules.shop; }); },
+        tuOn: TU.on !== false, toggleTu: () => this.change((c) => { c.tradeUp = Object.assign({}, c.tradeUp, { on: !(c.tradeUp && c.tradeUp.on !== false) }); }), tuN: TU.n || 5, setTuN: (e) => this.change((c) => { c.tradeUp = Object.assign({}, c.tradeUp, { n: num(e) }); }),
+        tops: ['Uncommon', 'Rare', 'Epic'].map((v) => ({ v, sel: (TU.top || 'Epic') === v })), setTuTop: (e) => this.change((c) => { c.tradeUp = Object.assign({}, c.tradeUp, { top: e.target.value }); }),
+        cbPer: CB.perPerson || 1, setCbPer: (e) => this.change((c) => { c.comeback = Object.assign({}, c.comeback, { perPerson: num(e) }); }), cbDays: CB.perDays || 30, setCbDays: (e) => this.change((c) => { c.comeback = Object.assign({}, c.comeback, { perDays: num(e) }); }),
+        cbKyc: CB.kyc !== false, toggleCbKyc: () => this.change((c) => { c.comeback = Object.assign({}, c.comeback, { kyc: !(c.comeback && c.comeback.kyc !== false) }); }),
+        cards: cfg.cards.filter((c) => c.active).map((c) => { const used = (d.caps || []).find((x) => x.id === c.id); const hasValue = ['split', 'fastTrack'].includes((c.fx || {}).t);
+          return { name: c.name, r: c.r, color: RCOL[c.r], earned: (c.src || []).includes('earned'), shop: (c.src || []).includes('shop'), noShop: MONEY_FX.includes((c.fx || {}).t), toggleEarned: () => togSrc(c.id, 'earned'), toggleShop: () => togSrc(c.id, 'shop'),
+            monthCap: c.monthCap || 0, personCap: c.personCap || 0, valueCap: c.valueCap || 0, hasValue, noValue: !hasValue, month: used ? used.month.toLocaleString('en-US') : '—',
+            setMonth: (e) => setCard(c.id, (x) => { x.monthCap = num(e); }), setPerson: (e) => setCard(c.id, (x) => { x.personCap = num(e); }), setValue: (e) => setCard(c.id, (x) => { x.valueCap = num(e); }), i: idx(c.id) }; }),
+        costNote: (d.costs && d.costs.note) || '', costs: ((d.costs && d.costs.packs) || []).map((p) => ({ name: p.name, usd: money(p.usd), shop: money(p.shop), shopPct: pc(p.shopPct), earned: money(p.earned), earnedPct: pc(p.earnedPct) })),
+        steps: ((d.costs && d.costs.ladder) || []).map((t) => ({ n: t.n + ' Accounts', min: t.min ? money(t.min) : 'Any', packs: t.packs.map((k) => (cfg.packs.find((p) => p.id === k) || { short: k }).short).join(' + '), cost: money(t.cost), pct: pc(t.pct) })),
+        origins: (d.origins || []).map((o) => ({ name: { paid: 'Paid', free: 'Free', comeback: 'Comeback' }[o.origin] || o.origin, finished: o.finished.toLocaleString('en-US'), pass: pc(o.passRate), funded: o.funded.toLocaleString('en-US'), pay: pc(o.payoutRate) })),
+        hasMigr: !!(M && M.result), migrTxt: M && M.result ? `Result: ${M.result}. ${((M.report || {}).kept || []).length} staff-edited card(s) kept as they were (the launch pools and limits apply to them).${(M.report || {}).ladder ? ' Checkout reward steps: ' + M.report.ladder.result + '.' : ''}${((M.report || {}).oddsKept || []).length ? ' Staff odds kept on ' + M.report.oddsKept.map((x) => x.name).join(', ') + '.' : ''}` : '', kept: ((M && M.report && M.report.kept) || []).map((k) => `${k.name}: ${k.why}`) }; };
+    const AREAS = [['ov', 'Overview', ''], ['packs', 'Packs', String(cfg.packs.length)], ['cards', 'Cards', String(cfg.cards.length)], ['credits', 'Credits', ''], ['ladder', 'Checkout Rewards', String(cfg.ladder.tiers.length)], ['launch', 'Launch Rules', ''], ['traders', 'Traders', ''], ['act', 'Activity', '']];
     // 30-day chart
     const days = []; for (let i = 29; i >= 0; i--) { const t = new Date(Date.now() - i * 864e5); const key = t.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const r = d.daily.find((x) => x.d === key) || { paid: 0, free: 0 }; days.push({ key, p: r.paid, f: r.free }); }
     const mx = Math.max(1, ...days.map((x) => x.p + x.f));
@@ -399,7 +462,7 @@ class Component extends DCLogic {
       topStats: [['Credits Sold (30d)', kusd(S.creditsSold30)], ['Packs Opened (30d)', n(S.opened30)], ['Cards Used (30d)', n(used30)], ['Credits Owed', `${n(S.outstanding)} · ≈${kusd(S.outstanding / per)}`]].map(([k, v], i) => ({ k, v, bl: i ? '1px solid var(--ln)' : '0' })),
       saleTxt: d.on ? 'Packs On' : 'Packs Off', saleBg: d.on ? 'var(--okt)' : 'var(--wat)', saleFg: d.on ? 'var(--ok)' : 'var(--wa)', saleBtn: d.on ? 'Switch Packs Off' : 'Switch Packs On', toggleSale: () => this.toggleOn(),
       areas: AREAS.map(([k, l, c]) => ({ label: l, n: c, cur: st.area === k ? 'page' : 'false', style: st.area === k ? 'background: var(--p3); color: var(--tx);' : (mob ? 'width: auto;' : ''), go: () => { history.replaceState(null, '', '#' + k); this.setState({ area: k, edit: null }); } })),
-      vOv: st.area === 'ov', vPacks: st.area === 'packs', vCards: st.area === 'cards', vCredits: st.area === 'credits', vLadder: st.area === 'ladder', vTraders: st.area === 'traders', vAct: st.area === 'act',
+      vOv: st.area === 'ov', vPacks: st.area === 'packs', vCards: st.area === 'cards', vCredits: st.area === 'credits', vLadder: st.area === 'ladder', vLaunch: st.area === 'launch', L: launchView(), vTraders: st.area === 'traders', vAct: st.area === 'act',
       tiles: [['Credits Sold (30d)', usd(S.creditsSold30), `${n(S.creditsOrders30)} orders`, 'var(--mu)'], ['Packs Opened (30d)', n(S.opened30), 'Paid and free', 'var(--mu)'], ['Cards Issued (30d)', n(S.drawn30 + (S.granted30 || 0)), `${n(S.drawn30)} from packs${S.granted30 ? ' · ' + n(S.granted30) + ' granted' : ''}`, 'var(--mu)'], ['Cards Used (30d)', n(used30), (S.drawn30 + (S.granted30 || 0)) ? Math.round(used30 / (S.drawn30 + (S.granted30 || 0)) * 100) + '% of issued' : '—', 'var(--mu)'], ['Credits Outstanding', n(S.outstanding), 'Unspent: bought, granted and rewards', 'var(--mu)'], ['Owed as Stored Value', usd(Math.round(S.outstanding * (S.boughtShare || 0) / per)), `Bought share (${Math.round((S.boughtShare || 0) * 100)}%) at ${n(per)} credits per $1, estimated`, 'var(--wa)']].map(([k, v, dd, c]) => ({ k, v, d: dd, c })),
       chartNote: 'Paid · Free (checkout and grants)', chartEmpty: days.every((x) => !x.p && !x.f), chart: days.map((x) => ({ p: (x.p / mx * 100) + '%', f: (x.f / mx * 100) + '%', t: `${x.key}: ${x.p} paid, ${x.f} free` })),
       fairNote: S.drawn30 ? `Rarity drawn from packs opened in the last 30 days vs the odds of those packs (${n(S.drawn30)} cards; granted cards are left out).` : 'Shows once packs are opened.',

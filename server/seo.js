@@ -12,7 +12,7 @@ const PAGES = {
     desc2: 'Pass a 1-Step or 2-Step evaluation on FundedSky Trade, no time limit, and get funded to trade perps. Keep 80% of the profit, or 90% with the add-on.' },
   '/checkout': { n: 'Choose Your Account', title: 'Buy a Perps Evaluation: Starter, Classic or Pro | FundedSky', desc: 'Pick your plan and account size, from 5K to 200K. See the price and the rules before you pay. One step, no time limit, no activation fee.',
     desc2: 'Pick your plan and account size, from 5K to 200K. See the price and the rules before you pay. 1-Step or 2-Step, no time limit, no activation fee.' },
-  '/packs': { n: 'Packs', title: 'Card Packs: Discounts and Account Perks | FundedSky', desc: 'Open packs for discount, split and balance cards. See the odds for every pack before you buy.' },
+  '/packs': { n: 'Packs', title: 'Card Packs: Discounts, Perks and Collectibles | FundedSky', desc: 'Free card packs with qualifying orders: checkout discounts, payout perks and collectible status cards. The odds for every pack are published.' },
   '/competitions': { n: 'Competitions', title: 'Free Perps Trading Competitions | FundedSky', desc: 'Join free FundedSky trading competitions on practice accounts. See the prizes, the rules and the live leaderboard.' },
   '/affiliates': { n: 'Affiliate Program', title: 'Affiliate Program: Earn Commission on Every Trader | FundedSky', desc: 'Share your FundedSky link, earn commission when traders you refer buy, and get paid at the minimum balance after a 30-day hold.' },
   '/rules': { n: 'Trading Rules', title: 'Trading Rules: Targets, Max Loss and Payouts | FundedSky', desc: 'The live rules for every FundedSky plan and account size: profit targets, static max loss, daily loss limits and payouts.' },
