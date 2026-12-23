@@ -3828,7 +3828,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .px-cr .o b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:14px;font-weight:600;color:var(--tx)}.lp .px-cr .o.z b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){color:var(--mu);font-weight:400}
 .lp .px-cr .o i:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:block;height:4px;border-radius:99px;background:var(--ln)}.lp .px-cr .o i u:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:block;height:100%;border-radius:99px}
 .lp .px-cr .prc:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){text-align:right}.lp .px-cr .prc b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:block;font-size:14px;font-weight:600;color:var(--tx)}.lp .px-cr .prc small:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:12px;color:var(--mu)}
-.lp .px-kg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
+.lp .px-kg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:flex;flex-wrap:wrap;justify-content:center;gap:14px}.lp .px-kg > *:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){flex:0 0 calc((100% - 28px) / 3)}
 .lp .px-kc:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:flex;flex-direction:column;gap:6px;padding:16px 16px 20px;border-radius:20px;border:1px solid var(--ln);background:linear-gradient(180deg,var(--p2),var(--p1))}
 .lp .px-kc .art:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:grid;place-items:center;height:200px;margin-bottom:10px;border-radius:14px;background:radial-gradient(70% 80% at 50% 40%,color-mix(in srgb,var(--sky) 12%,transparent),transparent 70%),color-mix(in srgb,var(--tx) 3%,transparent);border:1px solid var(--ln2)}
 .lp .px-kc .art .c:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:block;width:120px;height:168px}.lp .px-kc .art .c > *:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){width:100%!important;height:100%!important}
@@ -3837,7 +3837,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .px-kc b:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:16.5px;font-weight:600;color:var(--tx)}.lp .px-kc > small:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){font-size:13.5px;line-height:1.5;color:var(--mu)}
 .lp .px-kc ul:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){list-style:none;margin:8px 0 0;padding:10px 0 0;border-top:1px solid var(--ln);display:flex;flex-direction:column;gap:6px}
 .lp .px-kc li:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){display:flex;align-items:center;gap:8px;font-size:13px;color:var(--t2)}.lp .px-kc li i:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){flex:none;width:7px;height:7px;border-radius:50%}
-@media (max-width:1100px){.lp .px-cg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){overflow-x:auto}.lp .px-crh,.lp .px-cr:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){min-width:860px}.lp .px-kg{display:flex!important;overflow-x:auto;gap:12px;scroll-snap-type:x mandatory;scrollbar-width:none;margin:0 -40px;padding:4px 40px 8px;scroll-padding:0 40px}.lp .px-kg > *{flex:0 0 260px;scroll-snap-align:start}}
+@media (max-width:1100px){.lp .px-cg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){overflow-x:auto}.lp .px-crh,.lp .px-cr:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){min-width:860px}.lp .px-kg{display:flex!important;flex-wrap:nowrap!important;justify-content:flex-start!important;overflow-x:auto;gap:12px;scroll-snap-type:x mandatory;scrollbar-width:none;margin:0 -40px;padding:4px 40px 8px;scroll-padding:0 40px}.lp .px-kg > *{flex:0 0 260px;scroll-snap-align:start}}
 @media (max-width:760px){
  .lp .px .cx-why,.lp .px .cx-how,.lp .px-cmp,.lp .px-kinds,.lp .px .cx-rules{padding-bottom:56px}
  .lp .px-cg:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){padding:6px 14px}
@@ -4813,7 +4813,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <section class="px-kinds" aria-labelledby="px-kh">
 <div class="ht-wrap">
 <div class="cx-head"><span class="ht-pill">Card Types</span><h2 id="px-kh">Where Each <em>Card Works</em></h2><p>Every card says where it goes. These are all {{ pk.count }} cards, grouped by type.</p></div>
-<p class="cx-swipe">Swipe for every type <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p><div class="px-kg"><sc-for list="{{ pk.kinds }}" as="k" hint-placeholder-count="5"><div class="px-kc"><div class="art"><span class="c"><dc-import name="PackCard" card="{{ k.card }}" size="sm" hint-size="180px,252px"></dc-import></span></div><span class="kd">{{ k.k }} · {{ k.n }}</span><b>{{ k.t }}</b><small>{{ k.d }}</small><ul><sc-for list="{{ k.names }}" as="n" hint-placeholder-count="3"><li><i style="{{ n.dot }}"></i>{{ n.n }}</li></sc-for></ul></div></sc-for></div>
+<p class="cx-swipe">Swipe for every type <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p><div class="px-kg"><sc-for list="{{ pk.kinds }}" as="k" hint-placeholder-count="6"><div class="px-kc"><div class="art"><span class="c"><dc-import name="PackCard" card="{{ k.card }}" size="sm" hint-size="180px,252px"></dc-import></span></div><span class="kd">{{ k.k }} · {{ k.n }}</span><b>{{ k.t }}</b><small>{{ k.d }}</small><ul><sc-for list="{{ k.names }}" as="n" hint-placeholder-count="3"><li><i style="{{ n.dot }}"></i>{{ n.n }}</li></sc-for></ul></div></sc-for></div>
 </div>
 </section>
 <section class="cx-rules" aria-labelledby="px-rh">
@@ -5415,11 +5415,11 @@ class Component extends DCLogic {
     const minN = freeOn ? LADP[0].n : 2; const minAmt = freeOn ? LADP[0].min : 0;
     const accW = (WORD[minN] || String(minN)).toLowerCase() + ' or more accounts';
     const usd0 = (v) => '$' + Number(v).toLocaleString('en-US');
-    const KW = [['Checkout', 'checkout discounts', 'discounts'], ['Funded', 'payout perks', 'payout perks'], ['Evaluation', 'evaluation perks', 'evaluation perks'], ['Any Account', 'account perks', 'account perks'], ['New Account', 'free accounts', 'free accounts'], ['Status', 'collectible status cards', 'status cards']]
-      .filter((k) => PKD && PKD.cards.some((c) => c.kind === k[0]));
+    // what the packs hold, in words (server/landing.js perkWords, from the card sections)
+    const PW = (PKD && PKD.perks) || { long: [], short: [] };
     const capF = (t) => t.charAt(0).toUpperCase() + t.slice(1);
-    const perks = listTxt(KW.map((k) => k[1])) || 'collectible cards';
-    const perksS = capF(listTxt(KW.map((k) => k[2])) || 'collectible cards');
+    const perks = listTxt(PW.long) || 'collectible cards';
+    const perksS = capF(listTxt(PW.short) || 'collectible cards');
     const freeTxt = anyMin ? 'free packs on qualifying orders' : 'free packs';
     const CR = LV ? (LV.CAT.credits || {}) : { perDollar: 100, earnPerDollar: 5, bundles: [] };
     const endD = PR && PR.ends ? new Date(PR.ends + 'T12:00:00') : null; const endTxt = endD ? endD.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
@@ -5895,7 +5895,7 @@ class Component extends DCLogic {
         // {items} in a card type's text (Back Office › Packs › Cards), written from the cards of that type that can be drawn
         const items = (k, list) => {
           const uniq = (a) => a.filter((v, i) => a.indexOf(v) === i);
-          if (k === 'Status') { const bySlot = (sl) => list.filter((c) => c.slot === sl);
+          if (list.every((c) => c.t === 'status')) { const bySlot = (sl) => list.filter((c) => c.slot === sl);
             const out = []; const n = bySlot('cardBack').length; if (n) out.push(n > 1 ? 'card backs' : 'a card back');
             [['badge', 'a profile badge'], ['frame', 'a leaderboard frame'], ['role', 'a Discord role']].forEach(([sl, w]) => { if (bySlot(sl).length) out.push(w); });
             bySlot('foil').forEach((c) => out.push('the ' + c.name + ' card'));
@@ -5919,8 +5919,9 @@ class Component extends DCLogic {
             prc: sold(x) ? credits(x) : '—', prcU: sold(x) ? 'credits' : 'not sold', cls: 'px-cr' + (x.id === sel.id ? ' on' : ''), on: x.id === sel.id ? 'true' : 'false', pick: () => { this.setState({ ppSel: x.id }); const o = document.querySelector('.px-odds'); if (o) o.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => { const b = document.querySelector('.px-shelf > button.on'); const sh = b && b.parentElement; if (sh) sh.scrollTo({ left: b.offsetLeft - (sh.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' }); }, 60); },
             odds: RN.map((r, j) => ({ rs: ['Com', 'Unc', 'Rare', 'Epic', 'Leg', 'Myth'][j], v: x.odds[j] ? x.odds[j] + '%' : '–', cls: 'o' + (x.odds[j] ? '' : ' z'), bar: 'width:' + Math.max(x.odds[j] ? 4 : 0, x.odds[j] / Math.max(...x.odds) * 100).toFixed(1) + '%;background:' + RC[j] })) })),
           rnames: RN.map((r, j) => ({ r, dot: 'background:' + RC[j] })),
-          kinds: ['Checkout', 'Funded', 'Evaluation', 'Any Account', 'New Account', 'Status']
-            .map((k) => { const list = CARDS.filter((c) => c.kind === k); const x = PKD.kinds[k] || {};
+          // the sections, their order and which card sits in which all come from Back Office › Packs
+          kinds: Object.keys(PKD.kinds || {}).sort((a, b) => PKD.kinds[a].order - PKD.kinds[b].order)
+            .map((k) => { const list = CARDS.filter((c) => c.kind === k).sort((a, b) => RN.indexOf(a.r) - RN.indexOf(b.r)); const x = PKD.kinds[k] || {};
               return { k, t: x.title, d: String(x.text || '').replace(/\{items\}/g, () => items(k, list)), n: list.length + (list.length === 1 ? ' card' : ' cards'), card: list[list.length - 1], names: list.map((c) => ({ n: c.name, dot: 'background:' + RC[Math.max(0, RN.indexOf(c.r))] })) }; }).filter((x) => x.card),
           rules: ['Every pack holds ' + perW.toLowerCase() + ' cards. No empty packs and no filler slot.', 'Each card is drawn on its own, with the odds shown for that pack. The rarest cards are never guaranteed.', 'Cards stay in your collection until you use them, and you choose the account or purchase each one goes on.', 'Cards are perks, not money, and have no cash value.', 'A refund takes back the free packs and credits that came with the order.'].map((t) => ({ t })),
           // The band under the hero: facts from the pack setup itself (prices, odds and cards as they are configured)

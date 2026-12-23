@@ -28,7 +28,7 @@ test('public pack data follows the Back Office settings', { skip: !DB_OK }, asyn
   t.after(async () => {
     if (uid) { await db.q('DELETE FROM user_cards WHERE user_id=$1', [uid]); await db.q('DELETE FROM users WHERE id=$1', [uid]); }
     await db.q("DELETE FROM audit WHERE id > $1 AND action='packs.config'", [auditFrom]);
-    await put('packs.config', saved); await put('settings.flags', flags); await PK.config(true); L.clear(); await db.end();
+    await put('packs.config', saved); await put('settings.flags', flags); await PK.config(true); L.clear();
   });
   await put('settings.flags', Object.assign({}, flags, { packs: true }));
   await put('packs.config', PK.normalize(null)); await PK.config(true);
@@ -39,6 +39,26 @@ test('public pack data follows the Back Office settings', { skip: !DB_OK }, asyn
   let d = await get();
   assert.equal(pack(d, 'jet').sub, 'Better Rare and Epic odds'); assert.equal(pack(d, 'jet').offerSub, 'Three cards, better Rare and Epic odds');
   assert.equal(d.cards.length, 22); assert.equal(d.ladder[0].min, 125);
+  // the home page's lines and the Packs description name what the packs hold, in section order
+  assert.deepEqual(d.perks.long, ['checkout discounts', 'add-on perks', 'comeback passes', 'payout perks', 'split upgrades', 'collectible status cards']);
+  assert.deepEqual(d.perks.short, ['discounts', 'add-on perks', 'comeback passes', 'payout perks', 'split upgrades', 'status cards']);
+  assert.match(L.packsDesc(d), /: checkout discounts, add-on perks, comeback passes, payout perks, split upgrades and collectible status cards\. /);
+  // a card left in an old section says the same phrase once
+  { const c = clone(await PK.config(true)); c.cards.find((x) => x.id === 'c5').kind = 'Checkout'; c.cards.find((x) => x.id === 'upriority').kind = 'Funded';
+    await PK.saveConfig(c, null); const y = await get();
+    assert.equal(y.perks.long.filter((w) => w === 'checkout discounts').length, 1); assert.equal(y.perks.long.filter((w) => w === 'payout perks').length, 1);
+    await put('packs.config', PK.normalize(null)); await PK.config(true); L.clear(); }
+
+  // the sections of "Where Each Card Works": their order and each card's section come from the config
+  const sections = (x) => Object.entries(x.kinds).sort((a, b) => a[1].order - b[1].order).map(([k, y]) => [y.title, x.cards.filter((c) => c.kind === k).length]).filter(([, n]) => n);
+  assert.deepEqual(sections(d), [['Evaluation Discounts', 6], ['Add-On Perks', 5], ['Second Chance', 1], ['Payout Perks', 2], ['Split Upgrades', 2], ['Status Items', 6]]);
+  { const c = clone(await PK.config(true)); c.kinds.Split.order = 1; c.kinds.Discount.order = 5; c.kinds.Split.title = 'Bigger Splits'; c.cards.find((x) => x.id === 'upriority').kind = 'Split';
+    await PK.saveConfig(c, null); const y = await get();
+    assert.deepEqual(Object.keys(y.kinds).slice(0, 6), ['Split', 'Add-On', 'Second Chance', 'Payout', 'Discount', 'Status']);
+    assert.deepEqual(sections(y).slice(0, 4), [['Bigger Splits', 3], ['Add-On Perks', 5], ['Second Chance', 1], ['Payout Perks', 1]]);
+    const no = clone(c); no.cards[0].kind = 'Nonsense'; await assert.rejects(PK.saveConfig(no, null), /section from the list/);
+    const o = clone(c); o.kinds.Split.order = 0; await assert.rejects(PK.saveConfig(o, null), /place on the page/);
+    await put('packs.config', PK.normalize(null)); await PK.config(true); L.clear(); }
 
   // the same save the Back Office makes
   const cfg = clone(await PK.config(true));
@@ -100,4 +120,34 @@ test('public pack data follows the Back Office settings', { skip: !DB_OK }, asyn
   // text that is too long is refused with its reason
   const bad = clone(cfg); bad.packs[0].sub = 'x'.repeat(61);
   await assert.rejects(PK.saveConfig(bad, null), /line under the cover/);
+});
+
+test('one-time section split: old defaults move, staff changes are kept and listed, a second run does nothing', { skip: !DB_OK }, async (t) => {
+  const saved = await kv('packs.config'); const claim = await kv(PK.KINDS_MIGR);
+  const auditFrom = (await db.one('SELECT COALESCE(max(id),0)::int n FROM audit')).n;
+  t.after(async () => { await db.q("DELETE FROM audit WHERE id > $1 AND action IN ('packs.kinds','packs.config')", [auditFrom]); await put('packs.config', saved); await put(PK.KINDS_MIGR, claim); await PK.config(true); L.clear(); await db.end(); });
+  // a config as it was saved before the split
+  const v = clone(PK.normalize(null));
+  const oldKind = (c) => (['Discount', 'Add-On', 'Second Chance'].includes(c.kind) ? 'Checkout' : ['Payout', 'Split'].includes(c.kind) ? 'Funded' : c.kind);
+  v.cards.forEach((c) => { c.kind = oldKind(c); });
+  v.cards.find((c) => c.id === 'r15').kind = 'Any Account';
+  v.cards.push({ id: 'x9', r: 'Common', kind: 'Checkout', name: 'Staff Card', on: 'checkout', fx: { t: 'coupon', pct: 9, maxOff: 90 }, active: true });
+  v.kinds = { Checkout: { title: 'Savings', text: 'Ours.' }, Funded: { title: 'Funded Perks', text: v.kinds.Funded.text }, Status: { title: 'Trophies', text: v.kinds.Status.text } };
+  await put('packs.config', v); await db.q('DELETE FROM kv WHERE k=$1', [PK.KINDS_MIGR]);
+  const both = await Promise.all([PK.migrateKinds(), PK.migrateKinds()]); assert.equal(both.filter(Boolean).length, 1);
+  const r = both.find(Boolean);
+  assert.equal(r.result, 'partial'); assert.equal(r.moved.length, 15);
+  assert.deepEqual(r.kept.map((x) => x.id).sort(), ['r15', 'x9']);
+  assert.deepEqual(r.keptSections.map((x) => x.kind).sort(), ['Checkout', 'Status']);
+  assert.deepEqual(r.added, ['Discount', 'Add-On', 'Second Chance', 'Payout', 'Split', 'Evaluation', 'Any Account', 'New Account']);
+  const cfg = await PK.config(true); const kind = (id) => cfg.cards.find((c) => c.id === id).kind;
+  assert.deepEqual(['c5', 'caddon15', 'rcomeback', 'upriority', 'l100', 'r15', 'x9', 's_back'].map(kind), ['Discount', 'Add-On', 'Second Chance', 'Payout', 'Split', 'Any Account', 'Checkout', 'Status']);
+  assert.equal(cfg.kinds.Status.title, 'Trophies'); assert.equal(cfg.kinds.Checkout.title, 'Savings');
+  // only the place is saved where the wording is the built-in one, so a later wording change still reaches it
+  const raw = (await kv('packs.config')).kinds;
+  assert.deepEqual(raw.Discount, { order: 1 }); assert.deepEqual(raw.Funded, { order: 8 }); assert.deepEqual(raw.Status, { order: 6, title: 'Trophies' });
+  await PK.saveConfig(clone(cfg), null);
+  const again = (await kv('packs.config')).kinds; assert.deepEqual(again.Discount, { order: 1 }); assert.deepEqual(again.Checkout, { order: 7, title: 'Savings', text: 'Ours.' });
+  assert.equal((await db.one("SELECT count(*)::int n FROM audit WHERE id > $1 AND action='packs.kinds'", [auditFrom])).n, 1);
+  assert.equal(await PK.migrateKinds(), null);
 });

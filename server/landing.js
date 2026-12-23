@@ -72,13 +72,20 @@ async function packsData() {
   const ladder = lad.map((t) => ({ n: t.n, min: t.min || 0, packs: t.packs.filter((k) => names[k]), credits: t.credits || 0 }));
   // the plans that don't count toward the reward, when some are switched off
   const skip = Object.entries(cfg.ladder.plans || {}).filter(([, v]) => v === false).map(([k]) => k);
-  return { RN: P.RN, per: P.PER_PACK, splitMax: P.SPLIT_MAX, tradeUp: cfg.tradeUp, kinds: cfg.kinds, shop, ladder, skip, names, packs: packs.filter((p) => p.drops.some((d) => d.length)), cards };
+  return { RN: P.RN, per: P.PER_PACK, splitMax: P.SPLIT_MAX, tradeUp: cfg.tradeUp, kinds: cfg.kinds, perks: perkWords(cfg.kinds, cards), shop, ladder, skip, names, packs: packs.filter((p) => p.drops.some((d) => d.length)), cards };
+}
+// What the packs hold, in words, for the home page's lines and the Packs page's description: one phrase per card section that has
+// a card to draw, in the page order of the sections (Back Office › Packs). [sentence form, short form]; a phrase is said once.
+const PERK_WORDS = { Discount: ['checkout discounts', 'discounts'], 'Add-On': ['add-on perks', 'add-on perks'], 'Second Chance': ['comeback passes', 'comeback passes'], Payout: ['payout perks', 'payout perks'], Split: ['split upgrades', 'split upgrades'],
+  Checkout: ['checkout discounts', 'discounts'], Funded: ['payout perks', 'payout perks'], Evaluation: ['evaluation perks', 'evaluation perks'], 'Any Account': ['account perks', 'account perks'], 'New Account': ['free accounts', 'free accounts'], Status: ['collectible status cards', 'status cards'] };
+function perkWords(kinds, cards) {
+  const has = new Set(cards.map((c) => c.kind)); const L = Object.keys(kinds).filter((k) => has.has(k) && PERK_WORDS[k]).map((k) => PERK_WORDS[k]);
+  return { long: [...new Set(L.map((w) => w[0]))], short: [...new Set(L.map((w) => w[1]))] };
 }
 // The Packs page's search description, from the same data (Back Office › Analytics › SEO still overrides it)
 function packsDesc(pk) {
   if (!pk || !pk.packs.length) return '';
-  const k = new Set(pk.cards.map((c) => c.kind));
-  const L = [['Checkout', 'checkout discounts'], ['Funded', 'payout perks'], ['Evaluation', 'evaluation perks'], ['Any Account', 'account perks'], ['New Account', 'free accounts'], ['Status', 'collectible status cards']].filter((x) => k.has(x[0])).map((x) => x[1]);
+  const L = pk.perks.long;
   const what = L.length > 1 ? L.slice(0, -1).join(', ') + ' and ' + L[L.length - 1] : L[0] || 'collectible cards';
   return `${pk.ladder.some((t) => t.packs.length) ? 'Free card packs with qualifying orders' : 'Card packs'}: ${what}. The odds for every pack are published.`;
 }

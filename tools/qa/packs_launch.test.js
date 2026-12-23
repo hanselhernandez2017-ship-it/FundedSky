@@ -398,3 +398,39 @@ T2('launch migration: built-in values move to the launch lineup, staff edits kep
   await db.q("DELETE FROM kv WHERE k IN ('packs.config', $1)", [LA.LAUNCH_MIGR]); assert.equal((await LA.migrate()).result, 'none');
   await putCfg(PK.normalize(null));
 });
+
+T2('saving cards unchanged keeps their effects; an effect that is not a known one is refused', async () => {
+  await putCfg(PK.normalize(null));
+  const before = clone(await PK.config(true)); const fxOf = (cfg, id) => cfg.cards.find((c) => c.id === id).fx;
+  const saved = await PK.saveConfig(clone(before), null);
+  assert.deepEqual(fxOf(saved, 'rcomeback'), { t: 'comeback', pct: 50, days: 7 }); assert.deepEqual(fxOf(saved, 'upriority'), { t: 'priority', hours: 24 });
+  for (const c of before.cards) assert.deepEqual(fxOf(saved, c.id), c.fx, c.id);
+  // sent without the effect: it is kept, not replaced by a default
+  const bare = clone(before); bare.cards.forEach((c) => { delete c.fx; });
+  for (const c of before.cards) assert.deepEqual(fxOf(await PK.config(true), c.id), c.fx, c.id);
+  const kept = await PK.saveConfig(bare, null); for (const c of before.cards) assert.deepEqual(fxOf(kept, c.id), c.fx, c.id);
+  const change = (id, fx) => { const v = clone(before); v.cards.find((c) => c.id === id).fx = fx; return PK.saveConfig(v, null); };
+  await assert.rejects(change('rcomeback', { t: 'mystery' }), /not an effect/);
+  await assert.rejects(change('rcomeback', { t: 'comeback', pct: 50, days: 7, maxOff: 10 }), /not an effect/);
+  await assert.rejects(change('upriority', { t: 'priority' }), /review target/);
+  assert.deepEqual(fxOf(await PK.config(true), 'upriority'), { t: 'priority', hours: 24 });
+});
+
+T2('a card off only because its plan left sale turns on again when the plan returns, even after a save', async () => {
+  await putCfg(PK.normalize(null));
+  const catalog = clone(await core.catalog()); const off = clone(catalog); off.plans.find((p) => p.id === 'sprint').forSale = false;
+  const real = core.catalog;
+  try {
+    core.catalog = async () => off;
+    const gone = (await PK.config(true)).cards.find((c) => c.id === 'csprint'); assert.equal(gone.active, false); assert.equal(gone.offSale, true);
+    await PK.saveConfig(clone(await PK.config(true)), null);
+    assert.equal((await db.one("SELECT v FROM kv WHERE k='packs.config'")).v.cards.find((c) => c.id === 'csprint').active, true);
+    assert.equal((await PK.config(true)).cards.find((c) => c.id === 'csprint').active, false);
+    core.catalog = async () => catalog;
+    const back = (await PK.config(true)).cards.find((c) => c.id === 'csprint'); assert.equal(back.active, true); assert.ok(!back.offSale);
+    // one staff switched off stays off
+    const v = clone(await PK.config(true)); v.cards.find((c) => c.id === 'csprint').active = false; await PK.saveConfig(v, null);
+    core.catalog = async () => off; await PK.saveConfig(clone(await PK.config(true)), null);
+    core.catalog = async () => catalog; assert.equal((await PK.config(true)).cards.find((c) => c.id === 'csprint').active, false);
+  } finally { core.catalog = real; await putCfg(PK.normalize(null)); }
+});

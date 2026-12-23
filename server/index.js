@@ -982,6 +982,8 @@ db.job(() => migrate()).then(() => db.job(async () => {
     // packs launch lineup (owner, Dec 23 2026): the 22 launch cards, launch odds, checkout reward minimums, the $500 Balance Card held and
     // buying credits switched off; staff edits kept and listed (server/packs_launch.js, kv migr.packslaunch.v1)
     try { const r = await require('./packs_launch').migrate(); if (r) console.log('Packs updated to the launch lineup: ' + r.result); } catch (e) { console.error('packs launch update', e.message); }
+    // the public Packs page's card sections split (owner, Dec 2026: "Money Off" held most cards); staff edits kept and listed (kv migr.packskinds.v1)
+    try { const r = await require('./packs').migrateKinds(); if (r) console.log('Pack card sections updated: ' + r.result); } catch (e) { console.error('pack sections update', e.message); }
     try { const r = await require('./contentperps').legalOnce(); if (r && r.length) console.log('Legal documents: new versions recorded (' + r.map((x) => x.doc).join(', ') + ')'); } catch (e) { console.error('perps legal versions', e.message); }
   }
   // plan names in saved text: Sprint is Starter and Wide is Pro (owner, Dec 21 2026); only still-default text changes (server/planrename.js)

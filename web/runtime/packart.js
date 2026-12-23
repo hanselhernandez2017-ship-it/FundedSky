@@ -112,7 +112,7 @@
     };
     const x = RAR[c.r] || RAR.Common;
     const ICON = { c5: 'discount', u10: 'discount', r15: 'discount', csprint: 'discount', uclassic: 'discount', rwide: 'discount', caddon15: 'addon', uaddon30: 'addon', rfeeback: 'gift', efree90: 'gift', upriority: 'fast', rcomeback: 'reset', lpair: 'gift', efast: 'fast', crs: 'reset', cday: 'day', cnews: 'news', ucons: 'nocons', rcons: 'nocons', uidle: 'shield', rreset: 'reset', e25: 'account', l50: 'account', m150: 'account', esplit: 'split', l100: 'split', mcash: 'cash' };
-    const KIND = { Checkout: 'discount', Evaluation: 'day', Funded: 'split', 'New Account': 'account', 'Any Account': 'shield' };
+    const KIND = { Discount: 'discount', 'Add-On': 'addon', 'Second Chance': 'reset', Payout: 'fast', Split: 'split', Checkout: 'discount', Evaluation: 'day', Funded: 'split', 'New Account': 'account', 'Any Account': 'shield' };
     const ic = c.icon || ICON[c.id] || ({ freeAddon: 'gift', fastTrack: 'fast' })[c.t] || KIND[c.kind] || 'discount';
     // The card number: what the server sends (no/of, from the cards that can be drawn now), else the built-in lineup's order.
     // Retired cards a trader still holds have no number and say so.
@@ -124,12 +124,13 @@
     const back = !!(props.back ?? false);
     // the launch status cards have their own art; the Comeback Pass and Priority Payout have their own tag
     const status = !!STATUS_ART[c.id]; const gold = c.id === 's_found'; const artBack = back && !!STATUS_ART[props.art];
-    const TAG = { upriority: 'Payout', rcomeback: 'Evaluation' };
+    // a copy drawn before the sections were split still says Funded or Checkout; these two keep a tag of their own
+    const TAG = { upriority: ['Funded', 'Payout'], rcomeback: ['Checkout', 'Second Chance'] };
     // Card backs match the pack they came from
     const BK = { takeoff: ['Scalper', 'linear-gradient(160deg,#BFE3FF,#1C5FA8 50%,#4C9BE8)', 'rgba(76,155,232,.28)', '#8CC6FF'], climb: ['Day Trader', 'linear-gradient(160deg,#B8F5DA,#15805C 50%,#3FCB93)', 'rgba(63,203,147,.26)', '#7FE3B8'], jet: ['Swing', 'linear-gradient(160deg,#DCD0FF,#4E2DB8 50%,#8E6CF0)', 'rgba(142,108,240,.3)', '#B9A4FF'], strato: ['Sniper', 'linear-gradient(160deg,#FFF1C4,#C98A1B 50%,#F5C04E)', 'rgba(245,192,78,.28)', '#FFD77E'], orbit: ['Mastermind', 'linear-gradient(160deg,#FFFFFF,#56606F 50%,#DCE3EC)', 'rgba(220,227,236,.24)', '#E4EAF2'] };
     const bkv = BK[props.pack ?? 'orbit'] || BK.orbit;
     return {
-      isBack: back && !artBack, isArtBack: artBack, art: props.art || '', isFront: !back, isStatus: status, kind: gold ? 'Trophy' : TAG[c.id] || c.kind, kindInk: gold ? '#F2C46D' : '#B9B4B1', kindLine: gold ? 'rgba(242,196,109,.45)' : 'rgba(255,255,255,.16)',
+      isBack: back && !artBack, isArtBack: artBack, art: props.art || '', isFront: !back, isStatus: status, kind: gold ? 'Trophy' : (TAG[c.id] && TAG[c.id][0] === c.kind ? TAG[c.id][1] : c.kind), kindInk: gold ? '#F2C46D' : '#B9B4B1', kindLine: gold ? 'rgba(242,196,109,.45)' : 'rgba(255,255,255,.16)',
       bigFs: String(c.big || '').length > 6 ? '1.7em' : '2.05em', bigInk: gold ? '#F2C46D' : x.col, bk: { name: bkv[0], frame: bkv[1], glow: bkv[2], ink: bkv[3] }, backLabel: `Face-down card from a ${bkv[0]} Pack`, c, col: x.col, frame: gold ? GOLD_FRAME : x.frame, label: `${c.name}, ${c.r} card. ${c.desc}`,
       fs: { sm: '9.5px', md: '12px', lg: '15.5px' }[size] || '15.5px', showDesc: size !== 'sm',
       shadow: x.rank >= 4 ? `0 0 0 1px rgba(255,255,255,.06), 0 10px 40px ${x.glow}` : '0 6px 20px rgba(0,0,0,.35)',
