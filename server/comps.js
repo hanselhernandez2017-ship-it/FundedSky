@@ -6,7 +6,7 @@ const db = require('./db');
 const core = require('./core');
 const content = require('./content');
 const PW = require('./perpsw');
-const { bad, clean } = require('./util');
+const { bad, clean, HttpError } = require('./util');
 const catalogNames = require('./catalog');
 
 const isLive = (c) => c && (c.st === 'live' || c.st === 'running');
@@ -137,11 +137,13 @@ async function list() { const C = await content.all(); return shapeAll(C.competi
 // A competition that has not ended must use a size the Classic plan sells on FundedSky Trade (5K to 200K today), and each account
 // prize must be a plan and size on sale: a retired size such as $150K is refused, never moved to another size. Ended competitions
 // are history and keep what they were saved with.
-async function validate(value) {
+// only (a Set of ids, optional): the competitions being created or edited. Another competition that no longer passes (an old one
+// with a prize plan that is not sold any more) is kept as it is stored instead of refusing the save of the one being changed.
+async function validate(value, only) {
   if (!Array.isArray(value)) bad('This content is not in the right shape.');
   if (value.length > 200) bad('That is too many competitions.');
   const table = (await content.all()).cprizes; const cat = await core.catalog(); const seen = new Set();
-  return value.map((c, i) => { const at = `Competition ${i + 1}`;
+  const one = (c, i) => { const at = `Competition ${i + 1}`;
     if (!c || typeof c !== 'object' || Array.isArray(c)) bad(`${at} is not in the right shape.`);
     const id = clean(c.id, 30); if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/.test(id)) bad(`${at} needs an id (letters, numbers and dashes, up to 20).`);
     if (seen.has(id)) bad(`Two competitions have the id ${id}.`); seen.add(id);
@@ -159,7 +161,8 @@ async function validate(value) {
       prizes.forEach((p, k) => { if (p.type !== 'funded' && p.type !== 'eval') return; const zs = compSizes(cat, p.plan); if (!zs.includes(p.size)) bad(`${n}, prize ${k + 1}: there is no ${K(p.size)} ${planWord(p.plan)} account on sale. Pick one of ${zs.map(K).join(', ') || 'the sizes on sale'}.`); });
     }
     const plan = c.plan && compSizes(cat, c.plan).length ? { plan: String(c.plan) } : {};
-    return Object.assign({ id, n, st, start: dayText(startAt), end: dayText(endAt), startAt, endAt, size: `${K(sizeOf(c))} ${planWord(c.plan)} practice account`, entry: clean(c.entry, 40) || 'Free', players: 0, prizes, prize: prizeText(prizes), rule: clean(c.rule, 160) || 'Highest profit with no rule breaks' }, plan, tiers ? { tiers } : {}); });
+    return Object.assign({ id, n, st, start: dayText(startAt), end: dayText(endAt), startAt, endAt, size: `${K(sizeOf(c))} ${planWord(c.plan)} practice account`, entry: clean(c.entry, 40) || 'Free', players: 0, prizes, prize: prizeText(prizes), rule: clean(c.rule, 160) || 'Highest profit with no rule breaks' }, plan, tiers ? { tiers } : {}); };
+  return value.map((c, i) => { try { return one(c, i); } catch (e) { if (only && c && typeof c === 'object' && !Array.isArray(c) && !only.has(String(c.id)) && e instanceof HttpError) return c; throw e; } });
 }
 
 // The plan a competition account or account prize is made on: an active, for-sale evaluation plan that trades on FundedSky Trade
@@ -469,7 +472,7 @@ async function create(b, actor) {
   if (endAt < startAt) bad('The end date is before the start date.');
   if (endAt < todayUTC()) bad('The end date is in the past.');
   if (!Array.isArray(b.prizes) || !b.prizes.length) bad('Add at least one prize.');
-  const next = await validate([{ id, n: b.n, st: 'upcoming', startAt, endAt, size: b.size, entry: b.entry, prizes: b.prizes, rule: b.rule, tiers: b.tiers }].concat(L));
+  const next = await validate([{ id, n: b.n, st: 'upcoming', startAt, endAt, size: b.size, entry: b.entry, prizes: b.prizes, rule: b.rule, tiers: b.tiers }].concat(L), new Set([id]));
   await saveList(next); await core.audit(actor || null, 'competition.create', id, { n: next[0].n });
   return next[0];
 }
@@ -489,7 +492,7 @@ async function edit(id, b, actor) {
     if (c.endAt < c.startAt) bad('The end date is before the start date.');
     if (c.endAt < todayUTC()) bad('The end date is in the past.');
     if (!live && b.prizes !== undefined) { if (!Array.isArray(b.prizes) || !b.prizes.length) bad('Add at least one prize.'); const P = b.prizes.map(cleanPrize); if (P.length > 50) bad('At most 50 prizes.'); c.prizes = P; c.prize = prizeText(P); }
-    const next = await validate(L); const nc = next.find((x) => x.id === id); await saveList(next, t);
+    const next = await validate(L, new Set([id])); const nc = next.find((x) => x.id === id); await saveList(next, t);
     const after = { n: nc.n, startAt: nc.startAt, endAt: nc.endAt, rule: nc.rule, prize: nc.prize }; const changed = Object.keys(after).filter((k) => String(after[k]) !== String(before[k]));
     return { comp: nc, changed, from: Object.fromEntries(changed.map((k) => [k, before[k]])), to: Object.fromEntries(changed.map((k) => [k, after[k]])) }; });
   content.reset();

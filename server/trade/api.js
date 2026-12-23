@@ -48,7 +48,7 @@ function parseAcct(v) {
 }
 const why = (a) => clean(a && a.closed_reason, 300).replace(/[.\s]+$/, '');
 // pay_lock: a payout on this account is open (bridge.payLockSync); the account trades again once it is paid, denied or cancelled
-const PAY_LOCK_MSG = (code) => `Trading is paused while your payout ${clean(code, 30)} is reviewed. You can cancel waiting orders and close positions; new orders and leverage changes open again once the payout is sent or not approved, or if you cancel the request.`;
+const PAY_LOCK_MSG = (code) => `Trading is paused while your payout ${clean(code, 30)} is reviewed. You can cancel waiting orders and close positions; new orders and leverage changes open again once the payout is sent, not approved or cancelled.`;
 const locked = (a) => !!(a && a.status === 'active' && a.pay_lock);
 function reasonOf(a) {
   const w = why(a);

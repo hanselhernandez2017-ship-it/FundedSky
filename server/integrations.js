@@ -168,7 +168,7 @@ async function list() {
 const dcFieldBad = (k, v, label) => { if (/^(appId|clientId|guildId|ch_|role_)/.test(k) && !/^\d{17,20}$/.test(v)) return `${String(label).replace(/ \(.*$/, '')} should be a Discord ID: 17 to 20 digits. Turn on Developer Mode in Discord (User Settings > Advanced), then right-click and Copy ID.`;
   if (k === 'publicKey' && !/^[0-9a-f]{64}$/i.test(v)) return 'The Public Key is 64 letters and numbers. Copy it from the Developer Portal > General Information.'; return ''; };
 async function save(id, body, actor) {
-  const p = PROVIDERS[id]; if (!p) throw new Error('Unknown integration');
+  const p = PROVIDERS[id]; if (!p) throw new HttpError(404, 'Unknown integration');
   const r = (await load())[id] || { config: {} }; const conf = { ...r.config }; const changes = {};
   const short = (x) => String(x == null ? '' : x).slice(0, 200);
   for (const [k, label, type] of p.fields) {

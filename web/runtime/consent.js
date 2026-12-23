@@ -76,7 +76,8 @@
       if (a === 'yes') choose(g ? 'a0' : 'a1'); else if (a === 'no') choose('a0'); else if (a === 'set') draw(true);
       else if (a === 'save') { var c = d.querySelector('#fsck-a'); choose(c && c.checked && !g ? 'a1' : 'a0'); }
     });
-    document.body.appendChild(d); el = d; clearInterval(tick); tick = setInterval(lift, 400); document.addEventListener('keydown', esc); swipe(d, 1); lift(); setTimeout(lift, 120);
+    // first in the page, so a keyboard user reaches the choice before the page's own links (it is fixed on screen either way)
+    document.body.insertBefore(d, document.body.firstChild); el = d; clearInterval(tick); tick = setInterval(lift, 400); document.addEventListener('keydown', esc); swipe(d, 1); lift(); setTimeout(lift, 120);
     if (settings) setTimeout(function () { var h = d.querySelector('#fsck-h'); if (h) h.focus({ preventScroll: true }); }, 30);
   }
   window.FSCONSENT = {

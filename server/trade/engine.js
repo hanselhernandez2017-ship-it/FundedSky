@@ -459,10 +459,12 @@ function create(o) {
     if (!CID.test(String(b.cid || ''))) bad('The order is missing its id. Refresh the page and try again.');
     const side = b.side === 'buy' || b.side === 'sell' ? b.side : bad('Choose Buy / Long or Sell / Short.');
     const type = b.type === 'market' || b.type === 'limit' ? b.type : bad('Choose Market or Limit.');
-    const sz0 = +b.sz; if (!(sz0 > 0) || !Number.isFinite(sz0)) bad('Enter a size above zero.');
+    // numbers come as numbers or number text only: a list ([1]) or true is not read as a number
+    const num = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? +v : NaN);
+    const sz0 = num(b.sz); if (!(sz0 > 0) || !Number.isFinite(sz0)) bad('Enter a size above zero.');
     const sz = INS.roundSz(sz0, ins.szDec); if (!(sz > 0)) bad(`The smallest size for ${ins.label} is ${10 ** -ins.szDec}.`);
-    let px = null; if (type === 'limit') { const p = +b.px; if (!(p > 0) || !Number.isFinite(p)) bad('Enter a limit price.'); px = INS.roundPx(p, ins.szDec); }
-    const opt = (k) => (b[k] == null || b[k] === '' ? null : +b[k] > 0 && Number.isFinite(+b[k]) ? INS.roundPx(+b[k], ins.szDec) : bad(`Enter a valid ${k === 'tp' ? 'take profit' : 'stop loss'} price.`));
+    let px = null; if (type === 'limit') { const p = num(b.px); if (!(p > 0) || !Number.isFinite(p)) bad('Enter a limit price.'); px = INS.roundPx(p, ins.szDec); }
+    const opt = (k) => (b[k] == null || b[k] === '' ? null : num(b[k]) > 0 && Number.isFinite(num(b[k])) ? INS.roundPx(num(b[k]), ins.szDec) : bad(`Enter a valid ${k === 'tp' ? 'take profit' : 'stop loss'} price.`));
     return { ins, market: m, cid: String(b.cid), side, type, sz, px, reduceOnly: b.reduceOnly === true, tp: opt('tp'), sl: opt('sl') };
   }
   const halted = (ins) => { if (statusNow(ins.id) === 'halted') POL.marketGate('halted'); const q = quote(ins.id); if (!q || q.halted) bad(`Trading in ${ins.label} is paused because its price feed is not live${q && q.haltWhy ? ' (' + q.haltWhy + ')' : ''}. Try again in a moment.`, 409); return q; };

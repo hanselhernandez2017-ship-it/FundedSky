@@ -160,7 +160,7 @@ function startBoard(root) {
     return `${ph('Commission Ledger', 'Every commission earned, taken back and paid out. Commission is held 30 days so refunds and chargebacks can be removed first.')}<div class="card m0">${table(['Date', 'Affiliate', 'For', ['Commission', 'num'], 'Status'], F.lpage('af.led', L, render, 50), { empty: 'No commission yet.' })}${F.pager('af.led')}</div>`; }
   const payState = (a) => { const m = methodOf(a.uid); if (a.over > 0) return [b('Overpaid', 'err'), 'Carries over']; if (!a.owed) return [b('Paid', 'live'), '']; if (a.owed < S.set.minPayout) return [b('Below Minimum', 'plain'), '']; if (BO.taxOn && a.u.tax_status !== 'on_file') return [b('Tax Form Missing', 'err'), 'Skipped']; if (!m) return [b('No Payout Method', 'err'), 'Skipped']; return [b('Due', 'sched'), '']; };
   // Why affiliates were skipped, counted by reason: "48 have no payout method, 2 below minimum"
-  const skipSum = (sk) => { const g = {}; sk.forEach((x) => { const w = String(x.why || ''); const k = /minimum/i.test(w) ? 'below minimum' : /tax/i.test(w) ? 'have no tax form' : /no payout method/i.test(w) ? 'have no payout method' : 'have a payout method that is held or switched off'; g[k] = (g[k] || 0) + 1; }); return Object.entries(g).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${n} ${k}`).join(', '); };
+  const skipSum = (sk) => { const g = {}; sk.forEach((x) => { const w = String(x.why || ''); const k = /minimum/i.test(w) ? 'below minimum' : /tax/i.test(w) ? 'have no tax form' : /no payout method/i.test(w) ? 'have no payout method' : /identity|verif/i.test(w) ? 'are not identity verified' : /held|hold|switched off|turned off|locked|paused/i.test(w) ? 'have a payout method that is held or switched off' : 'skipped: ' + (w.replace(/\.\s*$/, '') || 'no reason given'); g[k] = (g[k] || 0) + 1; }); return Object.entries(g).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${n} ${k}`).join(', '); };
   // Payouts run on the 1st (New York time): on that day the next run is today
   const nextRun = () => { const [y, m, d] = F.isoET(Date.now()).split('-').map(Number); return d === 1 ? 'Today' : F.md(new Date(Date.UTC(y, m, 1, 17))); };
   function vPay() { const rows = AF.filter((a) => a.owed || a.over || PAYS.some((p) => p.user === a.uid));
@@ -256,7 +256,7 @@ function startBoard(root) {
     const a = el.dataset.act, k = el.dataset.k, id = el.dataset.id;
     switch (a) {
       case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.drawer = null; S.gq = ''; break;
-      case 'area': { const x = AREAS.find((y) => y.id === k); S.view = lastTab[x.id] || x.tabs[0][0]; S.drawer = null; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; break; }
+      case 'area': { const x = AREAS.find((y) => y.id === k); F.markFrom(S.view); S.view = lastTab[x.id] || x.tabs[0][0]; F.mark(S.view, true); S.drawer = null; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; break; }
       case 'closeDrw': S.drawer = null; break;
       case 'setT': S.set[k] = !S.set[k]; audit('Setting Changed', k); break;
       case 'segv': S[k] = el.dataset.v; break;

@@ -528,7 +528,7 @@ function startAnalytics(root) {
     const a = el.dataset.act, k = el.dataset.k, id = el.dataset.id;
     switch (a) {
       case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); break;
-      case 'area': { const x = AREAS.find((y) => y.id === k); S.view = lastTab[x.id] || x.tabs[0][0]; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; break; }
+      case 'area': { const x = AREAS.find((y) => y.id === k); F.markFrom(S.view); S.view = lastTab[x.id] || x.tabs[0][0]; F.mark(S.view, true); const m = root.querySelector('.main'); if (m) m.scrollTop = 0; break; }
       case 'range': S.range = k === 'today' ? 'today' : +k; break;
       case 'cmp': S.cmp = !S.cmp; break;
       case 'metric': S.metric = k; break;

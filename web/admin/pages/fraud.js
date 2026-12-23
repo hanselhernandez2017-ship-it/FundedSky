@@ -228,7 +228,7 @@ function startBoard(root) {
       case 'household': decide(id, 'household', 'Marked as household. One funded account each.'); return 0;
       case 'allow': decide(id, 'allowed', 'Allowed after review.'); return 0;
       case 'reopen': { const v = Object.assign({}, DECS); delete v[id]; F.put('fraud.decisions', v).then(() => location.reload()).catch((e) => toast(e.message)); return 0; }
-      case 'block': { const s = SIG[id]; const val = s[1] === 'ip' ? (FD.sess.find((x) => 'ip' + x.ki === id) || {}).ip : s[0]; const v = BL.concat([{ type: s[1] === 'ip' ? 'ip' : 'payout', value: val, why: 'Shared by ' + s[5].size + ' traders', sig: id, at: new Date().toISOString() }]); F.api('/list/blocklist', { value: v }, 'PUT').then(() => { toast(`${s[0]} blocked at sign-up and checkout`); setTimeout(() => location.reload(), 700); }).catch((e) => toast(e.message)); return 0; }
+      case 'block': { const s = SIG[id]; const val = s[1] === 'ip' ? (FD.sess.find((x) => 'ip' + x.ki === id) || {}).ip : s[0]; const v = BL.concat([{ type: s[1] === 'ip' ? 'ip' : 'payout', value: val, why: 'Shared by ' + s[5].size + ' traders', sig: id, at: new Date().toISOString() }]); F.confirm('Block ' + s[0], `Adds it to the Blocklist. The ${s[5].size} traders sharing it, and anyone else using it, can no longer sign up, pay or receive a payout with it.`, 'Block').then((y) => { if (!y) return; F.api('/list/blocklist', { value: v }, 'PUT').then(() => { toast(`${s[0]} blocked at sign-up and checkout`); setTimeout(() => location.reload(), 700); }).catch((e) => toast(e.message)); }); return 0; }
       case 'saveW': Promise.all([F.put('fraud.weights', WTS), F.put('fraud.threshold', +S.thr)]).then(() => { toast('Weights saved'); setTimeout(() => location.reload(), 700); }).catch((e) => toast(e.message)); return 0;
       default: return 0; } },
     change: (el) => { if (el.dataset.act === 'wt') { WTS[+el.dataset.k][1] = +el.value; return true; } return false; },
@@ -267,7 +267,7 @@ function startBoard(root) {
     const a = el.dataset.act, k = el.dataset.k, id = el.dataset.id;
     switch (a) {
       case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.drawer = null; S.gq = ''; break;
-      case 'area': { const x = AREAS.find((y) => y.id === k); S.view = lastTab[x.id] || x.tabs[0][0]; S.drawer = null; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; break; }
+      case 'area': { const x = AREAS.find((y) => y.id === k); F.markFrom(S.view); S.view = lastTab[x.id] || x.tabs[0][0]; F.mark(S.view, true); S.drawer = null; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; break; }
       case 'closeDrw': S.drawer = null; break;
       case 'setT': S.set[k] = !S.set[k]; audit('Setting Changed', k); break;
       case 'segv': S[k] = el.dataset.v; break;

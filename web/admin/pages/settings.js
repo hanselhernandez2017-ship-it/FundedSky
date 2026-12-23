@@ -353,7 +353,7 @@ function startBoard(root) {
     const a = el.dataset.act, k = el.dataset.k, id = el.dataset.id;
     switch (a) {
       case 'go': F.markFrom(S.view); S.view = el.dataset.v; F.mark(S.view, true); S.drawer = null; S.gq = ''; break;
-      case 'area': { const x = AREAS.find((y) => y.id === k); S.view = lastTab[x.id] || x.tabs[0][0]; S.drawer = null; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; break; }
+      case 'area': { const x = AREAS.find((y) => y.id === k); F.markFrom(S.view); S.view = lastTab[x.id] || x.tabs[0][0]; F.mark(S.view, true); S.drawer = null; const m = root.querySelector('.main'); if (m) m.scrollTop = 0; break; }
       case 'closeDrw': S.drawer = null; break;
       case 'setT': if (k === 'maint' && !S.set.maint) { F.confirm('Turn On Maintenance Mode', 'Stops all purchases until you turn it off.', 'Turn On', true).then((y) => { if (!y) return; S.set.maint = true; audit('Setting Changed', k); render(); }); return; } S.set[k] = !S.set[k]; audit('Setting Changed', k); break;
       case 'segv': S[k] = el.dataset.v; break;

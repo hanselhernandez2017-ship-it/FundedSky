@@ -117,7 +117,7 @@ else {
     const t = 'T-QA' + rid().toUpperCase(); const email = `qa-pay-${tag}-${rid()}@example.com`;
     return db.one("INSERT INTO users(tid,email,pass_hash,first,last,country,verified) VALUES($1,$2,'x','Qa','Pay','United States',true) RETURNING *", [t, email]);
   }
-  const ITEM = [{ plan: 'essential', size: 50000, platform: 'Tradovate', addons: [], qty: 1 }];
+  const ITEM = [{ plan: 'classic', size: 50000, addons: [], qty: 1 }];
   const order = async (u) => { const r = await P.createOrder(u, { items: ITEM }); return db.one('SELECT * FROM orders WHERE code=$1', [r.code]); };
   const get = (code) => db.one('SELECT * FROM orders WHERE code=$1', [code]);
   const audits = (action, target) => db.all('SELECT * FROM audit WHERE action=$1 AND target=$2 ORDER BY id', [action, target]);
@@ -216,17 +216,36 @@ else {
     r = await P.payOrder(u, o.code, { method: 'card' }, {}); assert.ok(r.clientSecret); assert.equal(ST.sessions[cs].status, 'expired', 'the open Checkout page was expired');
   });
 
-  test('F1: closing other reset orders stops their payments', async () => {
+  // Resets: the live lineup is FundedSky Trade only, and its evaluations cannot be reset (the reset-order paths stay for older
+  // accounts). A reset is refused before any order is made.
+  test('F1: a reset is refused on a FundedSky Trade evaluation, and no reset order is made', async () => {
     const u = await trader('reset'); const o = await order(u); await payTest(o);
     const acct = (await get(o.code)).meta.accounts[0]; assert.ok(acct);
-    const a = await P.createResetOrder(u, { account: acct }); const r1 = await get(a.code);
-    const pi = mkPi(r1.code, cents(r1), 'requires_payment_method');
-    await db.q("UPDATE orders SET provider='stripe', provider_ref=$2 WHERE id=$1", [r1.id, pi.id]);
-    // a second pending reset order for the same account (an older tab): the newer one is kept, the other cancelled
-    const dup = await db.one("INSERT INTO orders(code,user_id,kind,lines,items,subtotal,discount,total,meta) SELECT $2, user_id, kind, lines, items, subtotal, discount, total, meta FROM orders WHERE id=$1 RETURNING *", [r1.id, 'QA' + rid().toUpperCase()]);
-    await P.createResetOrder(u, { account: acct });
-    const c1 = await get(r1.code); assert.equal(c1.status, 'canceled'); assert.equal(ST.pis[pi.id].status, 'canceled'); assert.equal(c1.provider_ref, null);
-    assert.equal((await get(dup.code)).status, 'pending');
+    await assert.rejects(P.createResetOrder(u, { account: acct }), /cannot be reset/);
+    assert.equal((await db.one("SELECT count(*)::int n FROM orders WHERE user_id=$1 AND kind='reset'", [u.id])).n, 0);
+  });
+
+  // ---------- launch audit F3: production with no processor ----------
+  test('no processor and no test payments: card mode is off, a card is refused with 503 and nothing opens', async () => {
+    const c0 = I.cfg; const e0 = process.env.ALLOW_TEST_PAYMENTS; const k0 = process.env.STRIPE_SECRET_KEY;
+    I.cfg = async (id) => (['stripe', 'tailoredpay', 'confirmo'].includes(id) ? null : c0(id)); delete process.env.STRIPE_SECRET_KEY; process.env.ALLOW_TEST_PAYMENTS = '0';
+    try {
+      const m = await P.refreshMode(); assert.equal(m.card, 'off'); assert.equal(m.live, false); assert.equal(P.mode(), 'off');
+      const u = await trader('off'); const o = await order(u);
+      await assert.rejects(P.payOrder(u, o.code, { method: 'card', card: '4242 4242 4242 4242', exp: '12 / 40', cvc: '123' }, {}), (e) => e.status === 503 && /not available/.test(e.message));
+      const cur = await get(o.code); assert.equal(cur.status, 'pending'); assert.ok(!cur.meta.accounts);
+      process.env.ALLOW_TEST_PAYMENTS = '1'; assert.equal((await P.refreshMode()).card, 'test'); assert.equal(P.mode(), 'test');
+    } finally { I.cfg = c0; if (e0 == null) delete process.env.ALLOW_TEST_PAYMENTS; else process.env.ALLOW_TEST_PAYMENTS = e0; process.env.STRIPE_SECRET_KEY = k0; await P.refreshMode(); }
+  });
+  test('the payment pages show no card fields or test-card text when card mode is off', () => {
+    for (const f of ['Payment.dc.html', 'PaymentLoggedIn.dc.html']) {
+      const h = fs.readFileSync(path.join(ROOT, 'web', 'pages', f), 'utf8');
+      assert.match(h, /const cardOff = cfg\.card === 'off'/, f); assert.match(h, /Payments are unavailable right now\./, f);
+      assert.match(h, /disabled="\{\{ payDis \}\}"/, f); assert.doesNotMatch(h, /st\.cfg \|\| \{ card: 'test' \}/, f + ': no test-mode default before the settings load');
+    }
+    const g = fs.readFileSync(path.join(ROOT, 'web', 'pages', 'Payment.dc.html'), 'utf8');
+    assert.ok(g.indexOf("pm === 'none'") < g.indexOf("DC.api('/api/auth/signup'"), 'the guest page stops before the sign-up');
+    const pj = fs.readFileSync(path.join(ROOT, 'web', 'runtime', 'pay.js'), 'utf8'); assert.doesNotMatch(pj, /P\.cfg = \{ card: 'test' \}/);
   });
 
   // ---------- B-F2 ----------
@@ -280,6 +299,33 @@ else {
     pi.latest_charge.amount_refunded = pi.amount; pi.latest_charge.refunded = true;
     await hook('charge.refunded', pi.latest_charge);
     cur = await get(o.code); assert.equal(cur.status, 'refunded'); assert.equal((await db.one('SELECT phase FROM accounts WHERE id=$1', [acct])).phase, 'closed');
+  });
+
+  test('F4: after a part refund in Stripe, a Finance refund sends, states and records only the rest', async () => {
+    const M = require(path.join(ROOT, 'server', 'mail.js')); const t0 = M.t; const MAILS = []; M.t = (k, uid, vars) => { MAILS.push({ k, uid, vars }); };
+    try {
+      const u = await trader('part2'); const o = await order(u); const pi = mkPi(o.code, cents(o));
+      await hook('payment_intent.succeeded', piEvent(pi)); pi.latest_charge.amount_refunded = 5000;
+      await hook('charge.refunded', pi.latest_charge);
+      const left = Math.round(Number(o.total) * 100 - 5000) / 100; const usd = require(path.join(ROOT, 'server', 'util.js')).usd;
+      const pv = await P.refundPreview(o.code); assert.equal(pv.refundable, left); assert.equal(pv.processorRefunded, 50);
+      // the receipt and the Back Office order list show the part refund while the order stays paid
+      let cur = await get(o.code); let html = P.receiptHtml({ o: cur, u, co: {}, staff: false });
+      assert.match(html, /of it was refunded/); assert.match(html, /class="rfd"><td>Refunded/);
+      const n = ST.refunds.length;
+      const r = await P.refund(null, o.code, 'qa rest', { confirm: true }); assert.ok(r.ok);
+      assert.equal(ST.refunds.length - n, 1); const sent = ST.refunds[ST.refunds.length - 1]; assert.equal(sent.amount, Math.round(left * 100), 'Stripe is asked for the rest only, by amount');
+      cur = await get(o.code); assert.equal(cur.status, 'refunded'); assert.equal(Number(cur.meta.refundAmount), left, 'the ledger records what this refund sent');
+      const mail = MAILS.find((x) => x.k === 'refund' && x.uid === u.id); assert.ok(mail); assert.equal(mail.vars.amount, usd(left));
+      const bell = await db.one("SELECT body FROM notifications WHERE user_id=$1 AND title LIKE 'Refund for %' ORDER BY id DESC LIMIT 1", [u.id]); assert.ok(bell.body.startsWith(usd(left) + ' is on its way back'), bell.body);
+      const au = await audits('order.refund', o.code); assert.equal(au.length, 1); assert.equal(Number(au[0].meta.amount), left); assert.equal(Number(au[0].meta.processorRefunded), 50);
+      html = P.receiptHtml({ o: cur, u, co: {}, staff: false }); assert.equal((html.match(/class="rfd"/g) || []).length, 2, 'both refunds on the receipt');
+      // without a part refund, the refund is the whole total and Stripe gets no amount (the rest of the charge)
+      const o2 = await order(u); const pi2 = mkPi(o2.code, cents(o2)); await hook('payment_intent.succeeded', piEvent(pi2));
+      assert.equal((await P.refundPreview(o2.code)).refundable, Number(o2.total));
+      await P.refund(null, o2.code, 'qa', { confirm: true }); assert.ok(!(await get(o2.code)).meta.refundAmount);
+      assert.equal(ST.refunds[ST.refunds.length - 1].key, 'refund-' + o2.code);
+    } finally { M.t = t0; }
   });
 
   test('F4: charge.dispute.closed lost settles once; won reopens the paused accounts', async () => {
@@ -339,22 +385,6 @@ else {
       assert.equal((await db.one('SELECT phase FROM accounts WHERE id=$1', [acct])).phase, 'closed');
       assert.equal((await audits('dispute.processor_result', dp.id)).length, 0, 'the same result is not raised');
     }
-  });
-
-  test('F1: held reset order survives the newer reset being paid', async () => {
-    const u = await trader('rhold'); const o = await order(u); await payTest(o);
-    const acct = (await get(o.code)).meta.accounts[0];
-    // a reset order paid with the wrong amount: held for review
-    const a = await P.createResetOrder(u, { account: acct }); const r1 = await get(a.code); assert.ok(Number(r1.total) > 0, 'a paid reset');
-    const pi = mkPi(r1.code, cents(r1) - 100); await hook('payment_intent.succeeded', piEvent(pi));
-    let held = await get(r1.code); assert.equal(held.status, 'pending'); assert.ok(held.meta.payReview);
-    // the trader starts another reset: the held one is neither repriced nor cancelled; a new order is made
-    const b = await P.createResetOrder(u, { account: acct }); assert.notEqual(b.code, r1.code);
-    held = await get(r1.code); assert.equal(held.status, 'pending'); assert.ok(held.meta.payReview); assert.equal(Number(held.total), Number(r1.total));
-    // the new one is paid: closeOtherResets leaves the held one for Finance
-    assert.equal(await payTest(await get(b.code)), 'paid');
-    held = await get(r1.code); assert.equal(held.status, 'pending', 'still waiting for Finance'); assert.ok(held.meta.payReview); assert.ok(!held.meta.canceledWhy);
-    assert.equal((await audits('order.payreview', r1.code)).length, 1);
   });
 
   test('F3: Approve and a refund in Stripe at the same moment: settle refuses the approval once a refund is recorded', async () => {

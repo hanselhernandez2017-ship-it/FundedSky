@@ -838,3 +838,13 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 .fsbo .dcb .dca h3{margin:0 0 4px;font-size:15px;font-weight:600;color:var(--tx)}
 .fsbo .dcb .dca>p.mu{margin:0 0 10px;font-size:13px}
 .fsbo .dcb .dca .note{margin:6px 0 8px}.fsbo .dcb .dca .note>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+/* Payouts › How You Get Paid: the method cards shrink inside their column, and a long "Usable …" pill wraps under the name
+   instead of pushing the card into the Tax and Identity column (launch audit F6) */
+.fsbo .pmc{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:860px){.fsbo .pmc{grid-template-columns:minmax(0,1fr)}}
+.fsbo .pm{min-width:0}
+.fsbo .pm .h{flex-wrap:wrap;row-gap:6px}
+.fsbo .pm .mono{overflow-wrap:anywhere}
+/* Collapsed sidebar: a badge with a word ("1 Ready" on Payouts) shows only its number, so it stays a small dot-sized count
+   beside the icon instead of covering it (launch audit F11) */
+html[data-sb=c] .fsbo .side .ni em .bw{display:none}

@@ -169,6 +169,27 @@ test('window: every paid payout closes it (Dec 22 2026), also one that left prof
   assert.deepEqual([ap.windowStart, ap.windowProfit], [null, 400]);
 });
 
+test('window: the cent rounding of balance_after right after a paid payout is no profit (no false 100% best day)', () => {
+  // balances carry micro-dollars; payouts.balance_after keeps cents: 10494.671998 is stored as 10494.67 (and 10494.675002 as 10494.68)
+  for (const [eqAfter, stored] of [[10494.671998, 10494.67], [10494.675002, 10494.68], [10494.67, 10494.67]]) {
+    const days = [
+      { day: day(-3), start_equity: 10000, end_equity: 10300 },
+      { day: day(-2), start_equity: 10300, end_equity: 10600 },
+      { day: day(-1), start_equity: 10600, end_equity: eqAfter },
+      { day: day(0), start_equity: eqAfter, end_equity: null },
+    ];
+    const payouts = [{ status: 'paid', gross: 105.33, requested_at: at(day(-1)), balance_after: stored, quote: { day: day(-1) } }];
+    const q = quote({ days, equity: eqAfter, payouts, settings: { newDay: false } });
+    assert.equal(q.windowProfit, 0, eqAfter + ': no window profit');
+    assert.equal(q.bestDayShare, null, eqAfter + ': no best-day share to judge');
+    assert.ok(!codes(q).includes('best_day'), eqAfter + ': ' + codes(q).join(','));
+  }
+  // a real cent or more after the payout is judged as before
+  const days = [{ day: day(-1), start_equity: 10600, end_equity: 10494.671998 }, { day: day(0), start_equity: 10494.671998, end_equity: null }];
+  const q = quote({ days, equity: 10544.671998, payouts: [{ status: 'paid', gross: 105.33, requested_at: at(day(-1)), balance_after: 10494.67, quote: { day: day(-1) } }], settings: { newDay: false } });
+  assert.ok(q.windowProfit > 49.99 && q.windowProfit < 50.01, String(q.windowProfit)); assert.deepEqual(codes(q).filter((c) => c === 'best_day'), ['best_day'], 'all of it today: best day 100%');
+});
+
 test("window: reviewer's $100K example (+16K, -20K, +10K is blocked at 53%); leftover draw needs a new day", () => {
   const before = [
     { day: day(-7), start_equity: 100000, end_equity: 116000 },

@@ -858,6 +858,8 @@ app.get('/rules', safe(async (req, res, next) => {
 }));
 // The FAQ moved to the Help Center (help.fundedsky.com, Intercom), which the dashboard's Support > Help Center also shows
 app.get('/faq', (req, res) => res.redirect(301, require('./helpcenter').HOME));
+// /help is the address people guess for the Help Center: the same place as /faq
+app.get('/help', (req, res) => res.redirect(301, require('./helpcenter').HOME));
 // Credits: the freely licensed data and art the site uses, with the attribution their licences ask for. /credits is the checkout's
 // Buy With Credits page on checkout.<base>, so this page lives at /attributions.
 app.get('/attributions', (req, res) => { res.setHeader('Vary', 'Cookie'); res.send(PO.page({ req, chat: true, title: 'Credits', note: 'Freely licensed work that FundedSky uses, with the credit each licence asks for.',

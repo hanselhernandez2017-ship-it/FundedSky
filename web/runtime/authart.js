@@ -85,7 +85,7 @@
   const S = [
     ['Account sizes', 'From $5K to $200K', 'Pick your account size and pay once for the evaluation.', sizes],
     ['Certificates', 'Every Milestone, Certified', 'Passed, funded and paid out. Each one gets a certificate you can share.', certs],
-    ['Packs', 'Five Packs, Five Trading Styles', 'Open packs with your credits for discounts, free resets and free evaluations.', packs]
+    ['Packs', 'Five Packs, Five Trading Styles', 'Open packs with your credits for discounts, split boosts and balance boosts.', packs]
   ];
   let idx = (+el.dataset.start || 0) % S.length, timer = 0, snapT = 0, zoom = 1.1;
 
