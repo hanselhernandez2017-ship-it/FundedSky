@@ -29,7 +29,7 @@ function envWarnings() {
   if (!String(process.env.BASE_DOMAIN || '').trim()) out.push('BASE_DOMAIN is not set. Subdomain routing is off and the back office API answers on every host. Set BASE_DOMAIN=fundedsky.com in the server settings.');
   if (String(process.env.ALLOW_TEST_PAYMENTS || '').trim() && testAllowed()) out.push('ALLOW_TEST_PAYMENTS is set in production: the 4242 test card and processor test keys can open real accounts without taking money. Remove it.');
   if (String(process.env.QA_NO_LIMIT || '').trim()) out.push('QA_NO_LIMIT is set in production. It is ignored here, but remove it so a later change cannot switch the rate limits off.');
-  if (String(process.env.SEED_DEMO || '').trim()) out.push('SEED_DEMO is set in production: demo traders are added at start-up. Remove it.');
+  if (String(process.env.SEED_DEMO || '').trim() === '1') out.push('SEED_DEMO is set in production: demo traders are added at start-up. Remove it.');
   if (String(process.env.SIM_FEED || '').trim().toLowerCase() === 'on') out.push('SIM_FEED=on in production: futures accounts get simulated trades every minute. Remove it unless that is wanted.');
   return out;
 }
