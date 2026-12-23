@@ -30,6 +30,17 @@ async function matchesFor(userId, kyc, q) {
 }
 // This user and every sign-up that shares their identity (for caps counted per person)
 async function personIds(userId, q) { const m = await matchesFor(userId, null, q).catch(() => []); return [+userId].concat(m.map((x) => x.id)); }
+// The same sign-ups as personIds, for many users in two queries, and without hiding a failed query (the monthly payout limit fails
+// closed): { uid: [uid, ...the sign-ups that share their identity] }. q: a transaction client.
+async function personMap(userIds, q) {
+  q = q || db; const ids = [...new Set((userIds || []).map(Number).filter((x) => Number.isInteger(x) && x > 0))]; const out = {}; ids.forEach((i) => { out[i] = [i]; });
+  if (!ids.length) return out;
+  const me = (await q.all('SELECT id, kyc, kyc_status FROM users WHERE id = ANY($1::int[])', [ids])).filter((u) => u.kyc_status !== 'rejected').map((u) => ({ id: u.id, ks: keysOf(u.kyc), dob: u.kyc && u.kyc.dob })).filter((u) => u.ks.length);
+  if (!me.length) return out;
+  const rows = (await q.all("SELECT id, kyc FROM users WHERE role = 'trader' AND kyc->>'dob' = ANY($1::text[]) AND kyc_status = ANY($2)", [[...new Set(me.map((u) => u.dob))], LINKS])).map((r) => ({ id: r.id, ks: keysOf(r.kyc) }));
+  me.forEach((u) => rows.forEach((r) => { if (r.id !== u.id && u.ks.some((k) => r.ks.includes(k))) out[u.id].push(r.id); }));
+  return out;
+}
 
 // Union-find over every trader's identity keys: { of: uid -> cluster id, members: cluster id -> [uid], why: cluster id -> Set } (scan)
 function clusters(users) {
@@ -59,4 +70,4 @@ async function linksOf(userId) {
   return us.filter((u) => u.role === 'trader').map((u) => ({ id: u.id, tid: u.tid, first: u.first, last: u.last, why: [...by[u.id]] }));
 }
 
-module.exports = { normName, keysOf, matchesFor, personIds, clusters, linksOf, WHY };
+module.exports = { normName, keysOf, matchesFor, personIds, personMap, clusters, linksOf, WHY };

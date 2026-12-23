@@ -742,7 +742,7 @@ const SENT_LEFT = "If the money already left, don't deny this payout (a denial g
 // pass handSent, so they refuse exactly as before. The payout.pay entry keeps { override, overrides, reason }; Finance is alerted,
 // and Compliance too when its hold was bypassed. Treated like an account closed with the trader: no points, no Discord post, no review.
 // Not overridable: a staff pause of the account (sim.paused), a suspended or banned trader outside Mark Sent, and the daily limit.
-const HAND_OK = ['breached', 'closed', 'dispute', 'chargeback', 'payouts_paused', 'compliance_hold', 'balance', 'risk_hold'];
+const HAND_OK = ['breached', 'closed', 'dispute', 'chargeback', 'payouts_paused', 'compliance_hold', 'balance', 'risk_hold', 'month_cap'];
 const HAND_MIN = 10;
 const SENT_HAND = "If the money already left, don't deny this payout (a denial gives the amount back to the trader's balance): record it with Record Hand-Sent Payout and give the reason.";
 // Every stop on this account, in the order the first one is reported: { k, msg (staff text before the tail), plain (anyone else) }
@@ -794,6 +794,8 @@ async function sendCheck(c, p, a, opt) {
   const hand = !!(hs && String(hs.reason || '').trim().length >= HAND_MIN);
   const stops = await payStops(c, a, opt);
   { const lv = await leaveStop(a, p); if (lv) stops.push(lv); }
+  // the monthly limit per person (monthStop); a Record Hand-Sent Payout may pass it, since the money may already have left
+  { const ms = await monthStop(c, p); if (ms) stops.push(ms); }
   { const m = 'Payouts are paused in Risk, Platform Health. Turn Pause Payouts off to send.'; if (((await kvv(c, 'store.risk.switches')) || {}).payouts) stops.push({ k: 'payouts_paused', msg: m, plain: m }); }
   // Compliance holds stop sending too (approving already refuses them), so an approved payout cannot go out in a batch or by Mark Sent
   { const m = 'Payouts for this trader are held by Compliance.'; if (((await kvv(c, 'store.compliance.holds')) || []).includes(p.user_id)) stops.push({ k: 'compliance_hold', msg: m, plain: m }); }
@@ -846,39 +848,71 @@ async function payRun(accountId, fn, o = {}) {
 
 // The monthly payout limit per trader (owner, Dec 22 2026; trade/payquote.js monthCap, kv store.payouts.perps, default $20,000): the
 // trader's share of every payout requested this UTC calendar month on any of their accounts (requested, approved, paid or failed;
-// denied and cancelled give it back). -> { cap (0 = no limit), paid, left, next ('YYYY-MM-DD', the 1st of next month) }
-async function monthPay(c, userId) {
-  const PQ = require('./trade/payquote'); const S = PQ.normalizeSettings(await kvv(c, PQ.KV_KEY)); const now = new Date();
-  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)); const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
-  const paid = Number((await c.one('SELECT COALESCE(sum(amount),0)::float n FROM payouts WHERE user_id=$1 AND status = ANY($2) AND requested_at >= $3', [userId, PQ.COUNTED, from])).n) || 0;
-  const cap = Number(S.monthCap) || 0; return { cap, paid: round2(paid), left: cap > 0 ? Math.max(0, round2(cap - paid)) : Infinity, next };
+// denied and cancelled give it back). Counted per person (risk review, Dec 23 2026): every sign-up that shares this login's identity
+// check (identity.personMap, the same links as the per-person account caps) adds to it, so two logins cannot take the limit twice.
+// o.at: the month of that time (default now); o.before: a payout row, counting only payouts requested before it (approval and send).
+// -> { cap (0 = no limit), paid (the person's total), own (this login), linked (the other sign-ups), links [{ id, amount }], ids,
+//      left, next ('YYYY-MM-DD', the 1st of the next month) }
+async function monthPay(c, userId, o = {}) {
+  const PQ = require('./trade/payquote'); const S = PQ.normalizeSettings(await kvv(c, PQ.KV_KEY)); const now = o.at ? new Date(o.at) : new Date();
+  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)); const to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)); const next = to.toISOString().slice(0, 10);
+  const uid = Number(userId); const ids = (await require('./identity').personMap([uid], c))[uid] || [uid];
+  // "before" is compared in the database (row order on requested_at, then id): a JS Date keeps milliseconds only, requested_at keeps microseconds
+  const bf = o.before ? [Number(o.before.id)] : null;
+  const rows = await c.all(`SELECT user_id, COALESCE(sum(amount),0)::float n FROM payouts WHERE user_id = ANY($1::int[]) AND status = ANY($2) AND requested_at >= $3 AND requested_at < $4${bf ? ' AND (requested_at, id) < ((SELECT requested_at FROM payouts WHERE id = $5), $5)' : ''} GROUP BY user_id`, [ids, PQ.COUNTED, from, to].concat(bf || []));
+  const own = round2(Number((rows.find((r) => Number(r.user_id) === uid) || {}).n) || 0);
+  const links = rows.filter((r) => Number(r.user_id) !== uid && Number(r.n) > 0).map((r) => ({ id: Number(r.user_id), amount: round2(Number(r.n)) }));
+  const linked = round2(links.reduce((s, x) => s + x.amount, 0)); const paid = round2(own + linked);
+  const cap = Number(S.monthCap) || 0; return { cap, paid, own, linked, links, ids, left: cap > 0 ? Math.max(0, round2(cap - paid)) : Infinity, next };
 }
-// one payout request per trader at a time (the monthly limit adds up all their accounts): a transaction advisory lock, after the
-// account locks, so it never waits on a row lock while holding them out of order
+// Approval and send (Mark Sent, a batch, Rise): a payout over the monthly limit with the payouts requested before it in its own UTC
+// month, this login's and its linked sign-ups'. A request is checked when it is made, so this catches payouts made before the limit
+// counted per person, or on two linked logins before they were linked. Staff text only (it names the linked sign-ups); null when fine.
+async function monthStop(c, p) {
+  const mp = await monthPay(c, p.user_id, { at: p.requested_at, before: p });
+  if (!(mp.cap > 0) || round2(mp.paid + Number(p.amount)) <= mp.cap) return null;
+  const mo = new Date(p.requested_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  let lk = '';
+  if (mp.linked > 0) { const us = await c.all('SELECT id, tid FROM users WHERE id = ANY($1::int[])', [mp.links.map((x) => x.id)]); const tid = (id) => (us.find((u) => u.id === id) || {}).tid || 'user ' + id;
+    lk = `, ${money2(mp.linked)} of it on linked sign-ups that share this trader's identity (${mp.links.map((x) => `${tid(x.id)}: ${money2(x.amount)}`).join(', ')})`; }
+  const msg = `This payout goes over the monthly payout limit of ${money(mp.cap)} per trader: ${money2(mp.paid)} was already requested in ${mo} (UTC) before it${lk}.`;
+  return { k: 'month_cap', msg, plain: msg + ' Deny the payout instead: the full amount goes back to the balance.', linked: mp.linked > 0, month: mp };
+}
+// one payout request per person at a time (the monthly limit adds up all their accounts and linked sign-ups): transaction advisory
+// locks on this login and every sign-up that shares its identity, in id order, after the account locks, so it never waits on a row
+// lock while holding them out of order (and two linked logins asking at the same moment are taken one after the other)
 const PAY_LOCK = 73110;
 // opt.code: the Two-Step for Payouts code (mfa.payCode), when the trader has it on
 async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
+  // a request refused by the monthly limit while a linked sign-up's payouts count toward it (set below, audited after the rollback)
+  let capHit = null;
   return payRun(accountId, async (c, ta) => {
     const cat = await catalog();
     const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
     if (!a) bad('Account not found', 404);
     if (isPhase1(cat, a)) bad(PHASE1.payout);
-    await c.q('SELECT pg_advisory_xact_lock($1, $2)', [PAY_LOCK, Number(userId) | 0]);
+    { const pids = ((await require('./identity').personMap([userId], c))[Number(userId)] || [Number(userId)]).map((x) => Number(x) | 0).sort((x, y) => x - y);
+      for (const id of pids) await c.q('SELECT pg_advisory_xact_lock($1, $2)', [PAY_LOCK, id]); }
+    // the monthly limit, read under the person's locks for every account (the perps quote below shows and applies it too)
+    const mp = await monthPay(c, userId);
+    // the trader is told the limit and the date only, never that another sign-up's payouts count toward it; staff see that in the
+    // audit entry written after the rollback (payout.month_cap) and on the payout's evidence panel
+    const linkedHit = (amt) => { if (mp.cap > 0 && mp.linked > 0) capHit = { account: a.id, amount: amt == null ? null : amt, cap: mp.cap, paid: mp.paid, own: mp.own, linked: mp.linked, links: mp.links, left: mp.left }; };
     const open = await c.all('SELECT status, gross FROM payouts WHERE account_id=$1 AND status = ANY($2)', [a.id, OPEN_PAY]);
     const os = await c.all("SELECT id, meta FROM orders WHERE user_id=$1 AND meta ? 'chargeback'", [userId]);
     // FundedSky Trade: the perps quote reads the trade account, its days and payouts, loaded here under the locks
     if (ta) await require('./trade/bridge').preload([a], { c });
     const qd = R.payoutQuote(cat, a, { pending: open.some((x) => x.status !== 'failed'), failed: open.some((x) => x.status === 'failed'), held: open.reduce((s, x) => s + Number(x.gross), 0), stop: R.payoutStop(a, R.cbFor(a, os)) });
-    if (!qd.ok) bad(qd.reasons[0]);
+    if (!qd.ok) { const rb = qd.quote && Array.isArray(qd.quote.reasonsBlocked) ? qd.quote.reasonsBlocked : []; if (rb[0] && rb[0].code === 'monthly_cap') linkedHit(null); bad(qd.reasons[0]); }
     const given = amount != null && amount !== '';
     if (given && !Number.isFinite(Number(amount))) bad('Enter the amount as a number.');
     // payouts are whole dollars: a fractional amount is refused rather than rounded down without saying so
     if (given && !Number.isInteger(Number(amount))) bad('Enter a whole dollar amount.');
     const net = Math.floor(given ? Number(amount) : qd.max);
     if (net < qd.payoutMin) bad(`The minimum payout is $${qd.payoutMin}.`);
-    if (net > qd.max) bad(`The most you can request right now is ${money(qd.max)}.`);
-    // the monthly limit, checked here for every account under the trader's lock (the perps quote shows it too)
-    const mp = await monthPay(c, userId);
+    if (net > qd.max) { if (qd.quote && qd.quote.limitBy === 'month') linkedHit(net); bad(`The most you can request right now is ${money(qd.max)}.`); }
+    // the monthly limit, checked here for every account (futures accounts have no limit in their quote)
+    if (mp.cap > 0 && net > mp.left) linkedHit(net);
     if (mp.cap > 0 && net > mp.left) bad(mp.left < qd.payoutMin ? `You have reached the limit of ${money(mp.cap)} requested per calendar month (UTC, all your accounts). Your next payout can be requested from ${mp.next}.` : `The most you can request this month is ${money(Math.floor(mp.left))}: at most ${money(mp.cap)} can be requested per calendar month (UTC, all your accounts).`);
     const m = Number.isInteger(methodId) ? await c.one('SELECT * FROM payout_methods WHERE id=$1 AND user_id=$2', [methodId, userId]) : null;
     // a method id that is not one of this trader's is "not found"; "add one first" only when the trader has none at all
@@ -915,12 +949,16 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     // FundedSky Trade: the account is locked until this payout is final (bridge.payLockSync; the quote already required no open
     // positions); its waiting orders are cancelled here, in the same transaction
     const lock = ta ? await require('./trade/bridge').payLockSync(c, ta, { actor: userId }) : null; const nc = lock ? lock.cancelled : 0;
-    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, monthPaid: mp.paid, monthCap: mp.cap || undefined, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, tradePaused: ta ? true : undefined, ordersCancelled: nc || undefined, cards: cards.length ? cards : undefined }]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, monthPaid: mp.paid, monthCap: mp.cap || undefined, monthLinked: mp.linked || undefined, monthLinks: mp.links.length ? mp.links : undefined, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, tradePaused: ta ? true : undefined, ordersCancelled: nc || undefined, cards: cards.length ? cards : undefined }]);
     M('payreq', userId, { amount: money(net), account: a.id, time: utcTime(), fee_refund: fee || '', url: require('./auth').BASE() + '/app#payouts' });
     await notify(c, userId, `Payout ${code} requested`, `${money(net)} to ${m.label}. Reviewed in 1 to 2 business days.${ta ? ` Trading on ${a.id} is paused until the payout is sent or not approved, or you cancel the request${nc ? `; ${nc} waiting ${nc === 1 ? 'order was' : 'orders were'} cancelled` : ''}.` : ''}`, 'payouts');
     { const wu = await c.one('SELECT tid, email FROM users WHERE id=$1', [userId]); require('./integrations').alert('payout', `:hourglass: Payout ${code} requested: ${money(net)} from ${a.id} (${m.rail})`, { payout: code, status: 'requested', account: a.id, number: qd.number, gross: Number(gross), split: qd.split, amount: Number(net), currency: 'USD', rail: m.rail, user: wu ? { id: wu.tid, email: wu.email } : null }); }
     return { code, net, gross, tradePaused: !!ta, ordersCancelled: nc };
-  }, { actor: userId });
+  }, { actor: userId }).catch(async (e) => {
+    // refused by the monthly limit with a linked sign-up's payouts counted: kept for staff and the owner (the request itself rolled back)
+    if (capHit && e instanceof HttpError) await audit(userId, 'payout.month_cap', capHit.account, Object.assign({ by: 'trader', refused: String(e.message || '').slice(0, 300) }, capHit)).catch((x) => console.error('payout.month_cap audit', x.message));
+    throw e;
+  });
 }
 
 // The trader takes back their own payout request while it waits for review: status requested and no approval given, not even
@@ -974,6 +1012,8 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       if (u.kyc_status !== 'verified') bad('Verify this trader\'s identity before approving.');
       const st = await payStop(c, a); if (st) bad(st);
       await leaveCheck(a, p);
+      // the monthly limit per person, with the payouts requested before this one (monthStop)
+      { const ms = await monthStop(c, p); if (ms) bad(ms.plain); }
       const who = await c.one('SELECT first, last FROM users WHERE id=$1', [actorId]);
       const approvers = (opt.first ? [opt.first] : []).concat([{ id: actorId, name: who ? `${who.first} ${who.last || ''}`.trim() : '', note: note || '', at: new Date().toISOString() }]);
       const notes = approvers.map((x) => x.note).filter(Boolean).join(' · ');
@@ -1025,6 +1065,8 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       if (riseHeld(p)) bad(RISE_HELD, 409);
       const st = await payStop(c, a); if (st) bad(st);
       await leaveCheck(a, p);
+      // the monthly limit per person, with the payouts requested before this one (monthStop)
+      { const ms = await monthStop(c, p); if (ms) bad(ms.plain); }
       await c.q("UPDATE payouts SET status='approved' WHERE id=$1", [p.id]);
       await syncBatches(c, p.code);
       M('payretry', p.user_id, { amount: money(p.amount), method: p.method, url, fee_refund: Number(p.fee_refund) || '' });
@@ -1077,4 +1119,4 @@ async function riseResolve(actorId, code, outcome, ref, note, approvedBy) {
   return { ok: true, outcome, was };
 }
 
-module.exports = { RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, PAY_LOCK };
+module.exports = { RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, monthStop, PAY_LOCK };

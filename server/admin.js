@@ -871,6 +871,9 @@ function router(h) {
     let first = null;
     if (action === 'approve') {
       if (po.status !== 'requested') bad(po.status === 'cancelled' ? 'The trader cancelled this payout request.' : 'Only requested payouts can be approved.');
+      // the monthly limit per person (this login and its linked sign-ups), before a first approval is saved too (core.monthStop;
+      // core.reviewPayout checks it again under the locks)
+      { const ms = await core.monthStop(db, po); if (ms) bad(ms.plain); }
       const hold = ((await kvv('store.risk.payhold')) || {})[code];
       if (hold && !req.body.release) bad(`This payout is on hold in Risk${hold.note ? ' (' + hold.note + ')' : ''}. Release the hold to approve it.`);
       // A risk alert whose rule holds payouts is open on this trader: approvals wait until staff decide it or release this payout

@@ -209,15 +209,21 @@ async function preload(rows, opt = {}) {
   const Y = await q.all('SELECT account_id, status, requested_at, gross, balance_after, quote FROM payouts WHERE account_id = ANY($1) ORDER BY id', [ids]);
   const settings = ((await q.one("SELECT v FROM kv WHERE k=$1", [PQ.KV_KEY])) || {}).v || {};
   const fee = await feeCents(q, L);
-  // the trader's share already taken this UTC month (all their accounts; requested, approved, paid or failed), for the monthly limit
+  // the trader's share already taken this UTC month (all their accounts and every sign-up that shares their identity, the same
+  // person as core.monthPay; requested, approved, paid or failed), for the monthly limit
   const mStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
-  const MP = await q.all('SELECT a.id, (SELECT COALESCE(sum(p.amount),0)::float FROM payouts p WHERE p.user_id=a.user_id AND p.status = ANY($2) AND p.requested_at >= $3) AS n FROM accounts a WHERE a.id = ANY($1)', [ids, PQ.COUNTED, mStart]);
+  const owners = await q.all('SELECT id, user_id FROM accounts WHERE id = ANY($1)', [ids]);
+  const PM = await require('../identity').personMap(owners.map((x) => x.user_id), q); const allIds = [...new Set(Object.values(PM).flat())];
+  const UP = allIds.length ? await q.all('SELECT user_id, COALESCE(sum(amount),0)::float n FROM payouts WHERE user_id = ANY($1::int[]) AND status = ANY($2) AND requested_at >= $3 GROUP BY user_id', [allIds, PQ.COUNTED, mStart]) : [];
+  const upOf = Object.fromEntries(UP.map((x) => [Number(x.user_id), Number(x.n) || 0]));
+  // n: the person's total (the limit's maths); own: this login's alone (what the trader may be shown)
+  const MP = owners.map((x) => ({ id: x.id, n: (PM[Number(x.user_id)] || [Number(x.user_id)]).reduce((s, u) => s + (upOf[u] || 0), 0), own: upOf[Number(x.user_id)] || 0 }));
   const at = Date.now();
   for (const a of L) {
     const ta = T.find((x) => x.fs_account === String(a.id)); if (!ta) { CACHE.delete(String(a.id)); continue; }
     CACHE.set(String(a.id), { at, ta, pos: P.filter((x) => x.acct_id === ta.id), days: D.filter((x) => x.acct_id === ta.id).map((x) => ({ day: R.dayOf(x.day), start_equity: x.start_equity, end_equity: x.end_equity })),
       pays: Y.filter((x) => x.account_id === String(a.id)).map((x) => ({ status: x.status, requested_at: x.requested_at, gross: x.gross, balance_after: x.balance_after, quote: x.quote })), settings, feeCents: fee[String(a.id)] || 0,
-      monthPaid: Math.max(0, Number((MP.find((x) => x.id === String(a.id)) || {}).n) || 0) });
+      monthPaid: Math.max(0, Number((MP.find((x) => x.id === String(a.id)) || {}).n) || 0), monthOwn: Math.max(0, Number((MP.find((x) => x.id === String(a.id)) || {}).own) || 0) });
   }
   if (CACHE.size > 5000) for (const [k, v] of CACHE) if (at - v.at > TTL) CACHE.delete(k);
   return rows;
@@ -259,6 +265,13 @@ function inputsFor(r, a, e, opts = {}) {
 function quoteFor(r, a, opts = {}) {
   const e = a && CACHE.get(String(a.id)); if (!e || Date.now() - e.at > TTL) throw new Error('payout data was not loaded (bridge.preload)');
   const q = PQ.computeQuote(inputsFor(r, a, e, opts));
+  // The limit is worked out on the person (monthPaid: this login and its linked sign-ups), but this quote reaches the trader (the
+  // dashboard, the checklist, payouts.quote): it shows this login's own figure, and when a linked sign-up's payouts count it shows
+  // none at all (only what is left), so the trader never learns of or about the other login. monthLinked is on the hidden units.
+  { const own = Math.round((Number(e.monthOwn) || 0) * 1e6) / 1e6; const linked = Math.round((Number(e.monthPaid) || 0) * 1e6) / 1e6 > own + 1e-6;
+    q.monthPaid = linked ? null : own;
+    q.reasonsBlocked.forEach((x) => { if (x.code === 'monthly_cap') { if (linked) delete x.paid; else x.paid = own; } });
+    Object.defineProperty(q, 'monthLinked', { value: linked, enumerable: false }); }
   // consistency switched off on this account: the best-day rule never blocks (bestDayLimit 1 also hides its check below)
   if (r.consOff) { q.reasonsBlocked = q.reasonsBlocked.filter((x) => x.code !== 'best_day'); q.eligible = q.reasonsBlocked.length === 0; }
   const why = (c) => q.reasonsBlocked.find((x) => x.code === c);
@@ -267,7 +280,8 @@ function quoteFor(r, a, opts = {}) {
   if (q.newDayRequired) checks.push({ k: 'newday', label: 'One new profitable day since the last payout', ok: !why('new_day_required'), have: Math.min(1, q.daysSinceLastPayout || 0), need: 1 });
   if (q.bestDayLimit < 1) checks.push({ k: 'cons', label: `Best day at or under ${Math.round(q.bestDayLimit * 1000) / 10}% of the window's profit`, ok: !why('best_day'), have: q.bestDayShare == null ? 0 : Math.round(q.bestDayShare * 100), need: Math.round(q.bestDayLimit * 100) });
   if (q.daysBetween > 0 && q.lastPayoutDay) checks.push({ k: 'gap', label: `${q.daysBetween} days since the last payout on this account (next from ${q.nextPayoutDay})`, ok: !why('payout_gap'), have: Math.max(0, q.gapDays || 0), need: q.daysBetween });
-  if (q.monthCap > 0) checks.push({ k: 'month', label: `Monthly payout limit of $${Number(q.monthCap).toLocaleString('en-US')} per trader (UTC month, all accounts)`, ok: !why('monthly_cap'), have: Math.floor(q.monthPaid), need: q.monthCap });
+  // have: this login's own requests this month; null when a linked sign-up counts (left: what is left, shown instead)
+  if (q.monthCap > 0) checks.push({ k: 'month', label: `Monthly payout limit of $${Number(q.monthCap).toLocaleString('en-US')} per trader (UTC month, all accounts)`, ok: !why('monthly_cap'), have: q.monthPaid == null ? null : Math.floor(q.monthPaid), need: q.monthCap, left: q.monthLeft == null ? null : Math.floor(q.monthLeft) });
   if (q.maxLine != null && why('max_loss_line')) checks.push({ k: 'line', label: 'Balance stays above the max loss line after the payout', ok: false, have: q.maxLine, need: q.maxLine });
   checks.push({ k: 'flat', label: 'No open positions', ok: !why('open_positions'), have: e.pos.length, need: 0 });
   checks.push({ k: 'min', label: `At least $${q.payoutMin} available`, ok: !why('below_minimum'), have: Math.floor(q.traderUsdc), need: q.payoutMin });

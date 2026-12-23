@@ -265,6 +265,122 @@ T2('payouts: at most $20,000 per trader per UTC month across accounts; what is l
   assert.equal((await db.tx((c) => core.monthPay(c, uid))).paid, 0);
 });
 
+// ---------- the monthly limit counts the person, not the login (risk review, Dec 23 2026) ----------
+// two sign-ups share an identity when the identity check read the same legal name and date of birth (identity.keysOf). The name is
+// random letters and the date of birth random, so nothing else in the local database matches them.
+const letters = (n) => Array.from(crypto.randomBytes(n), (b) => String.fromCharCode(97 + (b % 26))).join('');
+const kycOf = (o = {}) => ({ name: o.name || ('Qa' + letters(8) + ' Cap' + letters(8)), dob: o.dob || `19${10 + (crypto.randomBytes(1)[0] % 80)}-0${1 + (crypto.randomBytes(1)[0] % 9)}-1${crypto.randomBytes(1)[0] % 10}`, country: 'US' });
+async function setKyc(uid, kyc, status = 'verified') { await db.q('UPDATE users SET kyc=$2, kyc_status=$3 WHERE id=$1', [uid, JSON.stringify(kyc), status]); }
+const tidOf = async (uid) => (await db.one('SELECT tid FROM users WHERE id=$1', [uid])).tid;
+async function bigPayout(uid, acct, amount, status = 'approved', at = 'now()') {
+  return db.one(`INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,status,requested_at,approved_at) VALUES($1,$2,$3,1,$4,80,$5,'Rise · qa','Rise',$6,${at},now()) RETURNING id, code`, ['PO-QA' + crypto.randomBytes(3).toString('hex'), acct, uid, Math.ceil(amount / 0.8), amount, status]);
+}
+
+T2('monthly limit: two linked logins hit it together; the trader is not told about the other login; staff see it in the audit', async () => {
+  const k = kycOf(); const L1 = await mkUser(); const L2 = await mkUser(); await setKyc(L1, k); await setKyc(L2, Object.assign({}, k, { name: k.name.split(' ').reverse().join(' ').toUpperCase() }));
+  const A = await fundedReady(L1); const A2 = await fundedReady(L2); const t2 = await tidOf(L2);
+  // $19,500 requested this month on the OTHER login: only $500 is left for the person
+  const big = await bigPayout(L2, A2.id, 19500);
+  const mp = await db.tx((c) => core.monthPay(c, L1)); assert.deepEqual([mp.cap, mp.paid, mp.own, mp.linked, mp.left], [20000, 19500, 0, 19500, 500]);
+  assert.deepEqual(mp.links, [{ id: L2, amount: 19500 }]);
+  const cat = await core.catalog(); const a = await fsRow(A.id); await B.preload([a]); const q = R.payoutQuote(cat, a, {});
+  assert.equal(q.max, 500, 'the perps quote counts the linked login too'); assert.equal(q.quote.limitBy, 'month');
+  const over = await core.requestPayout(L1, A.id, 600, A.method).catch((e) => e);
+  assert.match(String(over.message), /The most you can request right now is \$500/); assert.ok(!String(over.message).includes(t2), 'the other login is never named');
+  const au0 = await db.one("SELECT meta FROM audit WHERE action='payout.month_cap' AND actor_id=$1 ORDER BY id DESC LIMIT 1", [L1]);
+  assert.ok(au0, 'a refusal caused with a linked login counted is audited'); assert.deepEqual([au0.meta.linked, au0.meta.own, au0.meta.amount, au0.meta.links[0].id], [19500, 0, 600, L2]);
+  const ok = await core.requestPayout(L1, A.id, 500, A.method); assert.equal(ok.net, 500);
+  const au = await db.one("SELECT meta FROM audit WHERE target=$1 AND action='payout.request'", [ok.code]); assert.deepEqual([au.meta.monthPaid, au.meta.monthLinked], [19500, 19500]);
+  // seen from the other login it is the same person: this login's $500 counts there too
+  const mp2 = await db.tx((c) => core.monthPay(c, L2)); assert.deepEqual([mp2.paid, mp2.own, mp2.linked, mp2.left], [20000, 19500, 500, 0]);
+  await core.cancelPayout(L1, ok.code);
+  // the limit reached on the other login alone: refused with the usual words and the date it opens again
+  await db.q('UPDATE payouts SET amount=20000 WHERE id=$1', [big.id]);
+  const full = await core.requestPayout(L1, A.id, 100, A.method).catch((e) => e);
+  assert.match(String(full.message), /You have reached the limit of \$20,000\.00 requested per calendar month \(UTC, all your accounts\)\. Your next payout can be requested from \d{4}-\d{2}-01\./);
+  assert.ok(!String(full.message).includes(t2));
+  // a rejected identity check links nobody: the other login no longer counts
+  await setKyc(L2, k, 'rejected'); assert.equal((await db.tx((c) => core.monthPay(c, L1))).paid, 0);
+});
+
+T2('monthly limit: the trader API never shows another login\'s payouts (own figure only, or just what is left)', async () => {
+  const k = kycOf(); const L1 = await mkUser(); const L2 = await mkUser(); await setKyc(L1, k); await setKyc(L2, k);
+  const A = await fundedReady(L1); const A2 = await fundedReady(L2); const t2 = await tidOf(L2);
+  await bigPayout(L2, A2.id, 19437);
+  const trader = require('../../server/trader'); const bootOf = async (uid) => trader.boot(await db.one('SELECT * FROM users WHERE id=$1', [uid]), 'qa-' + uid, 'app.fundedsky.localhost');
+  const seen = (d) => JSON.stringify(d);
+  let d = await bootOf(L1); let x = d.ACC.find((y) => y.id === A.id);
+  assert.ok(x && x.quote && x.perps && x.perps.quote, 'the funded perps account is on the dashboard');
+  // the limit still applies (the person's total), but only what is left is shown
+  assert.equal(x.perps.quote.monthPaid, null); assert.equal(x.perps.quote.monthLeft, 563); assert.equal(x.quote.max, 563);
+  const ck = x.quote.checks.find((c) => c.k === 'month'); assert.deepEqual([ck.have, ck.left, ck.need], [null, 563, 20000]);
+  assert.equal(x.quote.quote.monthPaid, null);
+  for (const v of ['19437', '19,437', t2]) assert.ok(!seen(d).includes(v), 'the dashboard data never carries ' + v);
+  // a payout requested on it keeps the same quote (payouts.quote): nothing of the other login's in it either
+  const r = await core.requestPayout(L1, A.id, 100, A.method); const pq = await db.one('SELECT quote FROM payouts WHERE code=$1', [r.code]);
+  assert.equal(pq.quote.monthPaid, null); assert.ok(!seen(pq.quote).includes('19437'));
+  await core.cancelPayout(L1, r.code);
+  // reached with the other login's payouts: the refusal reason carries no amount
+  await db.q('UPDATE payouts SET amount=20000 WHERE user_id=$1', [L2]);
+  d = await bootOf(L1); x = d.ACC.find((y) => y.id === A.id);
+  const why = x.quote.quote.reasonsBlocked.find((y) => y.code === 'monthly_cap'); assert.ok(why); assert.equal(why.paid, undefined);
+  assert.ok(!seen(d).includes('"monthPaid":20000') && !seen(d).includes(t2));
+  // the other login sees its own figure, as before (nobody else's payouts count there but L1's cancelled one, which does not)
+  d = await bootOf(L2); x = d.ACC.find((y) => y.id === A2.id); assert.equal(x.perps.quote.monthPaid, 20000);
+  // a login with no linked sign-up sees its own total
+  const U = await mkUser(); const B3 = await fundedReady(U); await bigPayout(U, (await fundedReady(U)).id, 1200);
+  d = await bootOf(U); x = d.ACC.find((y) => y.id === B3.id); assert.deepEqual([x.perps.quote.monthPaid, x.perps.quote.monthLeft], [1200, 18800]);
+  assert.equal(x.quote.checks.find((c) => c.k === 'month').have, 1200);
+});
+
+T2('monthly limit: unlinked logins are counted on their own (same date of birth, different name)', async () => {
+  const k = kycOf(); const U1 = await mkUser(); const U2 = await mkUser(); await setKyc(U1, k); await setKyc(U2, kycOf({ dob: k.dob }));
+  const A = await fundedReady(U1); const A2 = await fundedReady(U2);
+  await bigPayout(U2, A2.id, 20000);
+  const mp = await db.tx((c) => core.monthPay(c, U1)); assert.deepEqual([mp.paid, mp.linked, mp.left], [0, 0, 20000]);
+  assert.equal((await db.tx((c) => core.monthPay(c, U2))).paid, 20000);
+  const r = await core.requestPayout(U1, A.id, 100, A.method); assert.equal(r.net, 100);
+  assert.equal((await db.all("SELECT 1 FROM audit WHERE action='payout.month_cap' AND actor_id = ANY($1)", [[U1, U2]])).length, 0);
+});
+
+T2('monthly limit: a denied or cancelled payout on a linked login gives it back', async () => {
+  const k = kycOf(); const L1 = await mkUser(); const L2 = await mkUser(); await setKyc(L1, k); await setKyc(L2, k);
+  const A = await fundedReady(L1); const A2 = await fundedReady(L2);
+  const d = await bigPayout(L2, A2.id, 20000, 'denied'); const c2 = await bigPayout(L2, A2.id, 20000, 'cancelled');
+  const mp = await db.tx((c) => core.monthPay(c, L1)); assert.deepEqual([mp.paid, mp.linked, mp.links.length], [0, 0, 0]);
+  const r = await core.requestPayout(L1, A.id, 100, A.method); assert.equal(r.net, 100);
+  // the same rows in a counted status do count
+  await db.q("UPDATE payouts SET status='paid' WHERE id=$1", [d.id]); assert.equal((await db.tx((c) => core.monthPay(c, L1))).linked, 20000);
+  assert.ok(c2.id);
+});
+
+T2('monthly limit: approval and send refuse a payout over it with the linked logins counted, earliest first; staff are told why', async () => {
+  const k = kycOf(); const L1 = await mkUser(); const L2 = await mkUser(); await setKyc(L1, k); await setKyc(L2, k);
+  const A = await fundedReady(L1); const A2 = await fundedReady(L2); const staff = await mkUser(); const t2 = await tidOf(L2);
+  // made before the limit counted per person: $15,000 on each login, the other login's first
+  const first = await bigPayout(L2, A2.id, 15000, 'approved', "now() - interval '1 minute'");
+  const second = await db.one("INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,method,rail,status,requested_at) VALUES($1,$2,$3,1,18750,80,15000,'Rise · qa','Rise','requested',now()) RETURNING id, code", ['PO-QA' + crypto.randomBytes(3).toString('hex'), A.id, L1]);
+  const ms = await core.monthStop(db, await db.one('SELECT * FROM payouts WHERE id=$1', [second.id]));
+  assert.equal(ms.k, 'month_cap'); assert.equal(ms.linked, true); assert.ok(ms.msg.includes(t2), 'staff see which login counted');
+  const no = await core.reviewPayout(staff, second.code, 'approve', '').catch((e) => e);
+  assert.match(String(no.message), /goes over the monthly payout limit of \$20,000 per trader: \$15,000\.00 was already requested in .+ \(UTC\) before it, \$15,000\.00 of it on linked sign-ups/);
+  assert.equal((await db.one('SELECT status FROM payouts WHERE id=$1', [second.id])).status, 'requested', 'nothing changed');
+  // the earlier one is within the limit: it can still be sent
+  assert.equal(await core.canSend(first.code, staff), true);
+  // the later one already approved (before this fix): a batch or Rise refuses it; Mark Sent offers Record Hand-Sent Payout
+  await db.q("UPDATE payouts SET status='approved', approved_at=now() WHERE id=$1", [second.id]);
+  const cs = await core.canSend(second.code, staff).catch((e) => e); assert.match(String(cs.message), /monthly payout limit/);
+  const mk = await core.reviewPayout(staff, second.code, 'pay', '', null, { tx: 'qa', closedOk: true }).catch((e) => e);
+  assert.match(String(mk.message), /monthly payout limit/); assert.deepEqual(mk.handSent, ['month_cap']);
+  // the evidence panel shows the limit was passed because of the linked login
+  const ev = await require('../../server/riskscan').evidence(second.code, 30);
+  assert.deepEqual([ev.month.cap, ev.month.own, ev.month.linked, ev.month.over, ev.month.byLinks, ev.month.links[0].tid], [20000, 0, 15000, true, true, t2]);
+  // the other login's payout denied: the later one is fine again
+  await db.q("UPDATE payouts SET status='denied' WHERE id=$1", [first.id]);
+  assert.equal(await core.monthStop(db, await db.one('SELECT * FROM payouts WHERE id=$1', [second.id])), null);
+  assert.equal(await core.canSend(second.code, staff), true);
+});
+
 T2('payouts: on a trailing line locked at the start, a payout leaves $1 above it and never breaches on the hold', async () => {
   const A = await fundedReady();
   // the line is at 47,900 after +900 (high 50,900); lift the high so the line locks at 50,000

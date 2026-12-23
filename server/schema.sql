@@ -527,6 +527,9 @@ CREATE INDEX IF NOT EXISTS users_created ON users (created_at DESC);
 CREATE INDEX IF NOT EXISTS users_referred ON users (referred_by) WHERE referred_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS users_kyc_queue ON users (id) WHERE kyc_status = 'submitted';
 CREATE INDEX IF NOT EXISTS users_staff ON users (id) WHERE role <> 'trader';
+-- One person behind several sign-ups (identity.js matchesFor / personMap: the monthly payout limit and the per-person caps look
+-- sign-ups up by the date of birth the identity check read, on every payout request and quote)
+CREATE INDEX IF NOT EXISTS users_kyc_dob ON users ((kyc->>'dob')) WHERE kyc->>'dob' IS NOT NULL;
 CREATE INDEX IF NOT EXISTS sessions_seen ON sessions (seen_at);
 -- Account lifecycle fixes (Nov 30). When a closed account was last reinstated: the inactivity clock restarts here (automations.js).
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS reinstated_at TIMESTAMPTZ;

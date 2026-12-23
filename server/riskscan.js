@@ -516,7 +516,7 @@ async function afterStaffSave(value, decided, by) {
 // match, also below the rule's count (reach says whether the rule fires); group, latency use the rule's own thresholds.
 const EV_TYPES = ['hedge', 'copy', 'group', 'latency', 'multi', 'payment', 'share', 'hft', 'payoutpat', 'vpn'];
 async function evidence(code, days) {
-  const p = await db.one('SELECT code, user_id, account_id, requested_at, status FROM payouts WHERE code=$1', [String(code || '')]); if (!p) require('./util').bad('Payout not found', 404);
+  const p = await db.one('SELECT id, code, user_id, account_id, requested_at, status, amount FROM payouts WHERE code=$1', [String(code || '')]); if (!p) require('./util').bad('Payout not found', 404);
   days = Math.max(7, Math.min(90, Number(days) || 30)); const since = new Date(Date.now() - days * 864e5); const uid = p.user_id;
   const cfg = Object.assign({}, DEF, (await kv('store.risk.detectors')) || {}); Object.keys(DEF).forEach((k) => { cfg[k] = Object.assign({}, DEF[k], cfg[k] || {}); });
   const I = require('./identity'); const RP = require('./riskperps');
@@ -551,7 +551,19 @@ async function evidence(code, days) {
     .slice(0, 30).map((a) => ({ id: a.id, type: a.type, label: NAME[a.type] || a.type, st: a.st, sev: a.sev, sum: a.sum, first: a.first, gone: !!a.gone }));
   const U = Object.fromEntries((await db.all('SELECT id, tid, first, last FROM users WHERE id = ANY($1::int[])', [[...new Set(matches.flatMap((m) => m.uids).concat(ids))]])).map((u) => [u.id, u]));
   const who = (i) => (U[i] ? { id: i, tid: U[i].tid, name: `${U[i].first} ${(U[i].last || '').charAt(0)}.` } : { id: i });
-  return { code: p.code, trader: who(uid), days, at: new Date().toISOString(),
+  // the monthly payout limit for this payout's UTC month, counted per person (core.monthPay): what this login and its linked
+  // sign-ups requested before it. over: this payout goes past the limit; byLinks: only because of the linked sign-ups
+  // a failure here leaves the rest of the panel as it is: { error } in place of the figures
+  let month;
+  try {
+    const mp = await require('./core').monthPay(db, uid, { at: p.requested_at, before: p });
+    const MU = mp.links.length ? Object.fromEntries((await db.all('SELECT id, tid, first, last FROM users WHERE id = ANY($1::int[])', [mp.links.map((x) => x.id)])).map((u) => [u.id, u])) : {};
+    const amt = Number(p.amount) || 0; const r2 = (n) => Math.round(n * 100) / 100;
+    month = { cap: mp.cap || null, month: new Date(p.requested_at).toISOString().slice(0, 7), own: mp.own, linked: mp.linked, amount: amt,
+      links: mp.links.map((x) => Object.assign({ amount: x.amount }, MU[x.id] ? { id: x.id, tid: MU[x.id].tid, name: `${MU[x.id].first} ${(MU[x.id].last || '').charAt(0)}.` } : { id: x.id })),
+      over: mp.cap > 0 && r2(mp.paid + amt) > mp.cap, byLinks: mp.cap > 0 && r2(mp.paid + amt) > mp.cap && r2(mp.own + amt) <= mp.cap };
+  } catch (e) { console.error('[evidence] monthly limit', p.code, e.message); month = { error: 'Could not check the monthly payout limit. Use Check Again.' }; }
+  return { code: p.code, trader: who(uid), days, at: new Date().toISOString(), month,
     links: links.map((l) => Object.assign(who(l.id), { why: l.why, accounts: accts.filter((a) => a.user_id === l.id).map((a) => ({ id: a.id, kind: a.kind, phase: a.phase, size: a.size })) })),
     accounts: accts.filter((a) => a.user_id === uid).map((a) => ({ id: a.id, kind: a.kind, phase: a.phase, size: a.size })),
     matches: matches.map((m) => Object.assign({}, m, { traders: m.uids.map(who) })), latency, alerts: al };

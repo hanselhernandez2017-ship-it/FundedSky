@@ -152,7 +152,7 @@
     // marketing campaigns held because their promo was not live at send time (server/campaigns.js), until they are scheduled again or cancelled
     (F.st('emails.campheld', []) || []).filter((c) => c && c.id && F.within(c.at, 14)).slice(0, 5).forEach((c) => add('cph' + c.id, 'Emails', 'Campaign held: promo not live', `${c.name}${c.promo ? ' · ' + c.promo : ''}`, c.at, '/admin/emails#campaigns?id=' + c.id, 1));
     // Record Hand-Sent Payout (server/core.js sendCheck): Finance hears of each one, Compliance (Risk, admins) when its hold was bypassed
-    { const HSL = { breached: 'breached', closed: 'closed', dispute: 'payment dispute', chargeback: 'lost chargeback', payouts_paused: 'Pause Payouts on', compliance_hold: 'compliance hold', balance: 'under the floor buffer' };
+    { const HSL = { breached: 'breached', closed: 'closed', dispute: 'payment dispute', chargeback: 'lost chargeback', payouts_paused: 'Pause Payouts on', compliance_hold: 'compliance hold', balance: 'under the floor buffer', risk_hold: 'risk alert hold', month_cap: 'over the monthly limit' };
       (BO.audit || []).filter((x) => x.action === 'payout.pay' && x.meta && x.meta.override && F.within(x.at, 7)).slice(0, 5).forEach((x) => { const ks = x.meta.overrides || [x.meta.override]; const sub = `${x.target} · ${ks.map((k) => HSL[k] || k).join(', ')} · ${x.by}`;
         if (F.can('finance')) add('hs' + x.target, 'Payments', 'Payout recorded as hand-sent past a stop', sub, x.at, '/admin/finance#queue', 1);
         if (ks.includes('compliance_hold') && F.can('risk')) add('hc' + x.target, 'Risk', 'Compliance hold bypassed by a hand-sent payout', sub, x.at, '/admin/compliance#aml', 1); }); }
