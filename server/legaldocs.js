@@ -14,7 +14,7 @@ const PO = require('./policy');
 // outages), still to be read by a lawyer. A new version is recorded in Compliance > Legal Documents once at start-up
 // (contentperps.legalOnce), so traders are asked to accept it again.
 // DEPLOY: set EFFECTIVE to the deploy day before pushing (docs/plans/perps-conversion.md, runbook).
-const EFFECTIVE = '2026-12-22';
+const EFFECTIVE = '2026-12-23';
 const VERSION = '4.0';
 const LEGAL_NAME = 'Funded Sky LLC';
 
