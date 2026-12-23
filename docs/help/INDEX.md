@@ -166,7 +166,7 @@ https://help.fundedsky.com/en/collections/19822804-packs-rewards
 - Before deleting an article, check the redirect line in its draft.
 - Reused ids keep old inbound links working: 18695713 becomes 1-Step Evaluation, 18695714 becomes 2-Step Evaluation.
 - Before publishing, check the live trading fees match 0.045% taker and 0.015% maker.
-- Correct the Terms of Service so reward codes count toward the 50% maximum discount (done separately).
+- Terms of Service corrected in version 4.2: reward codes and pack cards count toward the 50% maximum discount (except free-evaluation rewards and codes staff give directly). Publish the Help Center after the 4.2 deploy.
 - Sky (Fin) answers and custom content in Intercom were not reviewed. `docs/plans/lineup-2027-help-center.md` still holds futures-era Sky text; do not paste it.
 
 ## Owner Decisions Applied
