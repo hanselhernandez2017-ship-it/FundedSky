@@ -18,8 +18,23 @@ The owner reviews designs on a canvas artifact before they go live:
   - Render check: `audit.srv_page(name)` on port 4196 (see `/tmp/fix/cv6/tools/audit.py`).
 - **Other boards** (sign-in, checkout, receipts, certificate, back office, `HeroT` home, `WelcomePopup*`):
   - Kept in `/home/claude/canvas/pub/`.
-  - `HeroT` is a copy of `web/landing2/HeroT.dc.html`.
+  - `HeroT` is `web/landing2/HeroT.dc.html` plus sample pack data, built by the pack tools below (never copy it over by hand).
   - `WelcomePopup*` boards embed `web/runtime/welcome.js` between `/* The home page welcome popup` and its closing `})();`.
+
+**Durable (kept in `/home/claude/canvas/tools/`):** the pack boards.
+- `HeroT` takes pack facts only from Back Office. On the canvas it draws them from `window.__CANVAS_PACKS`, which it reads only
+  when `window.__LP` does not exist (so links and theme stay in canvas mode). The website never sets it.
+- Rebuild after `HeroT`, `packart.js` or the built-in lineup (`server/packs.js` `DEF`) changes:
+  1. `node /home/claude/canvas/tools/make_pack_sample.js <app>` writes `pack_sample.json` (no database: the app's `packsData()` on
+     `DEF` and the built-in Catalog: 5 packs, 22 cards, ladder, shop off).
+  2. Save the canvas's current `project/PackCard.dc.html` to disk, then
+     `node /home/claude/canvas/tools/build_pack_boards.js <app> <that file>` writes `HeroT.dc.html` and `PackCard.dc.html`
+     (status card art and card numbers from `web/runtime/packart.js`) to `/home/claude/canvas/pub/project/`.
+  3. Publish both. The Home, Packs, Competitions, Affiliates and Blog boards import `HeroT`, so they stay as they are.
+- **Board sources:** the small page wrappers (`HeroNew*`, `PacksPage*`, `AffiliatesPage*`, `CompetitionsPage*`, `BlogPage*`,
+  `BlogPost*`), `PackCover`, `AdminApp*` and `WelcomePopup*` live in the canvas artifact, not in the repo or `pub/`: read them
+  with `read_file` before changing one. The Back Office Packs board and welcome popups carry their own sample data.
+- `PackCover` on the canvas has its own built-in names and badges (it ignores the `label` and `badge` props).
 
 ## Slim boards (Dec 3)
 Back Office, Trader Dashboard and most Sign In and Checkout boards load shared files from `project/shared/` (hashed names:

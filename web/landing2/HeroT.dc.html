@@ -5394,8 +5394,12 @@ class Component extends DCLogic {
     const stepTxt = (i) => { const v = BL[i % BL.length]; return v >= 100 ? ORD[i] + ' free' : ORD[i] + ' ' + v + '% off'; };
     const bunPct = (n) => BL ? Math.round(BL.slice(0, n).reduce((t, v) => t + v, 0) / Math.max(1, n)) : BUN.filter((b) => b.min <= n).reduce((m, b) => Math.max(m, b.pct), 0);
     // Everything about packs comes from Back Office › Packs (server/landing.js packsData). Nothing about them is typed in here: with
-    // no data (the design canvas, or data that could not load) the pack sections are left out, so a published fact is never stale.
-    const PKD = LV && LV.packs && LV.packs.packs.length ? LV.packs : null;
+    // no data the pack sections are left out, so a published fact is never stale.
+    // Design canvas only: the canvas copy of this file may carry a sample (window.__CANVAS_PACKS, added by the canvas build tool,
+    // same shape as packsData) so the boards can draw the pack sections. The website never sets it, and it is ignored whenever
+    // window.__LP exists (even empty), so it can't stand in for Back Office data or change links, theme or cookies.
+    const CPK = typeof window !== 'undefined' && window.__LP === undefined ? window.__CANVAS_PACKS : null;
+    const PKD = LV && LV.packs && LV.packs.packs.length ? LV.packs : CPK && CPK.packs && CPK.packs.length ? CPK : null;
     const PKS = PKD ? PKD.packs : [];
     const LAD = PKD ? PKD.ladder : [];
     const packName = (id) => (PKD && PKD.names[id] ? PKD.names[id].name : id);
