@@ -1163,6 +1163,9 @@ async function refund(actorId, code, note, opt = {}) {
   // trader); the Stripe call names the amount. A full refund at the processor (external) also records only the rest as this refund.
   const prior = wasPaid ? procRefunded(o) : 0;
   if (prior > 0) { const full = Number(o.fullTotal || o.total); const left = round2(Math.max(0, full - prior)); if (left < Number(o.total)) o = Object.assign({}, o, { total: left, fullTotal: full }); }
+  // A part refund with nothing left must never reach the processor: Stripe takes no amount as "refund everything" and the
+  // gateway gets 0.00. A refund the processor already made (external) is only recorded, so it still goes on.
+  if (!opt.external && o.fullTotal && !(Number(o.total) > 0)) bad('Nothing left to refund');
   // Two refunds at once (two clicks, two staff, a staff refund and the processor's event) cannot both go on: the order is claimed
   // first (status 'refunding'). A processor that refuses or fails gives the claim back (status 'paid' again); a claim that never
   // finished (the server stopped) can be taken again after REFUND_STALE_MIN minutes, and Stripe's idempotency key then returns the

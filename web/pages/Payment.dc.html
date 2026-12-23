@@ -95,6 +95,8 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <label style="display: flex; align-items: center; gap: 12px; font-size: 14px; color: #D4CFCD; cursor: pointer;"><input type="checkbox" class="fs-check" checked="{{ offers }}" onChange="{{ toggleOffers }}">Send Me Product Updates and Offers</label>
 </fieldset>
 
+<sc-if value="{{ isFree }}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-direction: column; gap: 6px;"><h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em;">No Payment Needed</h2><p style="margin: 0; font-size: 14px; line-height: 20px; color: #D4CFCD;">This order is covered in full, so there is nothing to pay today. Agree to the rules and terms, then confirm.</p></div></sc-if>
+<sc-if value="{{ needPay }}" hint-placeholder-val="{{ true }}">
 <fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; min-width: 0;">
 <legend style="font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 14px; padding: 0;">Payment Method</legend>
 <sc-if value="{{ payOff }}" hint-placeholder-val="{{ false }}"><p class="fs-payoff" role="status" style="margin: 0; background: #111113; border: 1px solid #26262A; border-left: 3px solid #F2777F; border-radius: 8px; padding: 18px; font-size: 14px; line-height: 20px; color: #D4CFCD;"><b style="color: #F4F2F1; font-weight: 600;">Payments are unavailable right now.</b> {{ payOffNote }}</p></sc-if><sc-if value="{{ hasMethods }}" hint-placeholder-val="{{ true }}"><div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;">
@@ -114,6 +116,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <sc-if value="{{ isApple }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; background: #111113; border: 1px solid #26262A; border-radius: 8px; padding: 18px; font-size: 14px; line-height: 20px; color: #D4CFCD;">{{ appleNote }}</p></sc-if>
 <sc-if value="{{ isCrypto }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; background: #111113; border: 1px solid #26262A; border-radius: 8px; padding: 18px; font-size: 14px; line-height: 20px; color: #D4CFCD;">{{ cryptoNote }}</p></sc-if>
 </fieldset>
+</sc-if>
 
 <label class="fs-agree" style="display: flex; gap: 12px; align-items: flex-start; font-size: 14px; line-height: 20px; color: #D4CFCD; cursor: pointer;"><input type="checkbox" class="fs-check" checked="{{ agreed }}" onChange="{{ toggleAgree }}"><span>I've read the <a href="/rules" target="_blank">Trading Rules</a> and <a href="/risk-disclosure" target="_blank">Risk Disclosure</a>, I agree to the <a href="/terms" target="_blank">Terms</a>, <a href="/privacy" target="_blank">Privacy Policy</a> and <a href="/refund-policy" target="_blank">Refund Policy</a>, I'm 18 or older, and I want my account to start right away.</span></label>
 </form>
@@ -149,9 +152,9 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <div style="display: flex; align-items: center; gap: 16px;">
 <div style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 11px; line-height: 14px; color: #9C9693;">Total Today</span><span style="font-family: 'Geist Mono', monospace; font-size: 22px; line-height: 26px; font-weight: 500;">{{ total }}</span></div>
 <sc-if value="{{ agreed }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ submit }}" disabled="{{ payDis }}" style="border: 0; cursor: pointer; font: inherit; height: 48px; padding: 0 28px; display: flex; align-items: center; background: #FFFFFF; color: #111113; border-radius: 4px; font-size: 15px; font-weight: 600; font-stretch: 112%; text-decoration: none;">{{ payShort }}</button></sc-if>
-<sc-if value="{{ notAgreed }}" hint-placeholder-val="{{ false }}"><button type="button" disabled style="height: 48px; padding: 0 28px; background: #26262A; color: #9C9693; border: 0; border-radius: 4px; font: inherit; font-size: 15px; font-weight: 600; font-stretch: 112%;">Pay</button></sc-if>
+<sc-if value="{{ notAgreed }}" hint-placeholder-val="{{ false }}"><button type="button" disabled style="height: 48px; padding: 0 28px; background: #26262A; color: #9C9693; border: 0; border-radius: 4px; font: inherit; font-size: 15px; font-weight: 600; font-stretch: 112%;">{{ payShort0 }}</button></sc-if>
 </div>
-<sc-if value="{{ notAgreed }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; font-size: 12px; line-height: 16px; color: #9C9693;">Agree to the rules and terms to pay.</p></sc-if>
+<sc-if value="{{ notAgreed }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; font-size: 12px; line-height: 16px; color: #9C9693;">{{ agreeHint }}</p></sc-if>
 <sc-if value="{{ err }}"><p role="alert" style="margin: 0; font-size: 13px; line-height: 18px; color: #F2777F;">{{ err }}</p></sc-if>
 </div>
 </div>
@@ -174,9 +177,10 @@ class Component extends DCLogic {
     if (!this.renderVals().pwOk) return this.setState({ err: 'Use at least 8 characters, with a number and an uppercase letter.', pwTried: true });
     if (!st.first.trim() || !st.last.trim()) return this.setState({ err: 'Enter your first and last name.' });
     if (this.renderVals().phoneBadNow) return this.setState({ err: 'Enter a valid phone number.', phoneTried: true });
-    // nothing can take this payment (no processor connected, or the settings not loaded yet): stop before the sign-up, so no account is made
-    const pm = this.renderVals().payMethod; if (!st.cfg || pm === 'none') return this.setState({ err: !st.cfg ? 'Loading payment options. Try again in a moment.' : 'Payments are unavailable right now. You have not been charged.' });
-    st.method = pm;
+    // nothing can take this payment (no processor connected, or the settings not loaded yet): stop before the sign-up, so no account is made.
+    // A free order (a free-evaluation code) needs no processor: the server prices it again and finishes it only when it is still $0.
+    const pm = this.renderVals().payMethod; if (!(st.sum && Number(st.sum.total) === 0) && (!st.cfg || pm === 'none')) return this.setState({ err: !st.cfg ? 'Loading payment options. Try again in a moment.' : 'Payments are unavailable right now. You have not been charged.' });
+    if (pm !== 'none') st.method = pm;
     if (st.method === 'crypto' && !(st.cfg && st.cfg.crypto)) return this.setState({ err: 'Crypto checkout is not available yet. Use a card.' });
     if (st.method === 'apple' && st.sum.cat.payments === 'test') return this.setState({ err: 'Apple Pay is not available in test mode. Use the test card.' });
     this.setState({ busy: true, err: '', fallback: false }); st.backup = !!backup;
@@ -207,7 +211,7 @@ class Component extends DCLogic {
     const cardOff = cfg.card === 'off';
     // only the ways to pay that are switched on (a method that is not set up yet is not offered)
     const mList = [['card', 'Card'], ['apple', 'Apple Pay'], ['crypto', 'Crypto']].filter(([id]) => (id === 'card' ? !cardOff : id === 'apple' ? String(cfg.card).startsWith('stripe') || !!cfg.stripeBackup : !!cfg.crypto));
-    const payMethod = mList.some(([id]) => id === st.method) ? st.method : mList.length ? mList[0][0] : 'none'; const payOff = !!st.cfg && payMethod === 'none';
+    const payMethod = mList.some(([id]) => id === st.method) ? st.method : mList.length ? mList[0][0] : 'none';
     const methods = mList.map(([id, label]) => {
       const sel = payMethod === id;
       return { label, on: sel, bg: sel ? '#13202E' : '#111113', bd: sel ? '#7CC4FF' : '#26262A', fg: sel ? '#F4F2F1' : '#D4CFCD', pick: () => this.setState({ method: id, err: '' }) };
@@ -218,6 +222,8 @@ class Component extends DCLogic {
       exp: (v, old) => { let d = v.replace(/\D/g, '').slice(0, 4); if (d.length === 1 && (d > '1' || (/\//.test(v) && d !== '0'))) d = '0' + d; if (d.length >= 2 && (+d.slice(0, 2) > 12 || d.slice(0, 2) === '00')) d = d.slice(0, 1); const grow = v.length > String(old || '').length; return d.length > 2 ? d.slice(0, 2) + ' / ' + d.slice(2) : d.length === 2 && grow ? d + ' / ' : d; } };
     const setF = (k) => (e) => { const v = FMT[k](String(e.target.value || ''), (this.state || {})[k]); if (e.target.value !== v) e.target.value = v; this.setState({ [k]: v, err: '' }); };
     const total = sum ? FSX.money(sum.total) : '…';
+    // nothing to pay (a free-evaluation code): no payment method is asked for, as on the signed-in payment page
+    const free = !!sum && Number(sum.total) === 0; const payOff = !!st.cfg && !free && payMethod === 'none';
     return { ...PH, ...PW,
       methods, hasMethods: methods.length > 0, payMethod, payOff, payOffNote: 'Nothing has been charged and no account has been created. Please try again later or email support@fundedsky.com.', payDis: st.busy || payOff,
       isCard: payMethod === 'card', isApple: payMethod === 'apple', isCrypto: payMethod === 'crypto', stripe: !test, testMode: test, sx, cardForm: test || sx, hostedNote: !!st.cfg && !test && !sx,
@@ -228,7 +234,7 @@ class Component extends DCLogic {
       set_email: set('email'), set_pw: set('pw'), set_first: set('first'), set_last: set('last'), set_country: (e) => { const v = e.target.value; const c = DIAL.find((x) => x[0] === v); this.setState(Object.assign({ country: v, err: '' }, !st0.dialTouched && c ? { dial: c[1] } : {})); }, set_card: setF('card'), set_exp: setF('exp'), set_cvc: setF('cvc'),
       countries: DIAL.map(([n]) => ({ n, on: n === st.country })),
       actNotes: sum ? (sum.act || []) : [], sumTitle: sum ? sum.title : 'Loading…', sumSub: sum ? sum.sub : '', lines: sum ? sum.lines : [], total,
-      payLabel: st.busy ? 'Working…' : payOff ? 'Payments Unavailable' : 'Pay ' + total, payLabel0: payOff ? 'Payments Unavailable' : 'Pay ' + total, payShort: st.busy ? '…' : payOff ? 'Unavailable' : 'Pay', busy: st.busy, err: st.err, submit: () => this.submit(), fallback: !!st.fallback, payBackup: () => this.submit(true),
+      payLabel: st.busy ? 'Working…' : free ? 'Confirm Order' : payOff ? 'Payments Unavailable' : 'Pay ' + total, payLabel0: free ? 'Confirm Order' : payOff ? 'Payments Unavailable' : 'Pay ' + total, payShort: st.busy ? '…' : free ? 'Confirm' : payOff ? 'Unavailable' : 'Pay', payShort0: free ? 'Confirm' : 'Pay', agreeHint: free ? 'Agree to the rules and terms to confirm.' : 'Agree to the rules and terms to pay.', isFree: free, needPay: !free, busy: st.busy, err: st.err, submit: () => this.submit(), fallback: !!st.fallback, payBackup: () => this.submit(true),
       secureNote: tp ? 'Press Pay and enter your card in the secure payment window. FundedSky never sees your card number.' : sx ? '' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
       cryptoNote: cfg.crypto ? 'Pay with USDC, USDT or other coins on a secure payment page. Crypto payments are final.' : 'Crypto checkout is not available yet. Use a card.',
       trust1: 'Your accounts appear in your dashboard as soon as payment clears', trust2: test ? 'Test mode: no real charge' : cardOff ? 'Payments processed securely' : 'Cards processed securely',

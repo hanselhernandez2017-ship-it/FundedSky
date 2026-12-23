@@ -71,8 +71,8 @@ async function compsAll() {
   return { comps, rules: d.rules || [] };
 }
 // Standing rules 3 and 8: the public pages show real records only. Mock and demo traders are left out of the leaderboards
-// (comps.forPublic), the certificates and every total, so nothing on the website needs a Sample tag.
-const MOCK_MAIL = '%@mock.fundedsky.test';
+// (comps.forPublic), the certificates and every total, all with the one filter util.realUserSql, so nothing on the website
+// needs a Sample tag.
 // "Competitions, by the Numbers": totals from the same competition records (held = live ones plus finished ones somebody
 // entered, entries = entrants summed, prizes = places actually won)
 async function compStats(all) {
@@ -96,7 +96,7 @@ async function statsData() {
   if (statsCache && Date.now() - statsAt < 5 * 60 * 1000) return statsCache.v;
   // Real records only: mock, demo and QA test users stay out (standing rules 3 and 8). With no real records yet the section is
   // left out (null) rather than showing mock totals.
-  const real = (a) => `(${a}.email NOT LIKE '%.test' AND ${a}.email NOT LIKE '%@example.com' AND ${a}.email NOT LIKE '%.example')`;
+  const real = require('./util').realUserSql;
   const r = await db.one(`SELECT
     (SELECT count(*) FROM users u WHERE u.role='trader' AND ${real('u')})::int AS traders,
     (SELECT count(DISTINCT u.country) FROM users u WHERE u.role='trader' AND u.country<>'' AND ${real('u')})::int AS countries,
@@ -123,7 +123,7 @@ async function certsData() {
   const W = ((await db.one("SELECT v FROM kv WHERE k='store.competitions.winners'")) || {}).v || {};
   const comps = await require('./comps').list().catch(() => []); const ended = comps.filter((c) => c.st === 'ended' && W[c.id]).sort((a, b) => String(b.endAt).localeCompare(String(a.endAt))).slice(0, 3);
   ended.forEach((c) => (W[c.id] || []).filter((w) => w && w.pos <= 3).forEach((w) => keys.push(C.compCertId(c.id, w.pos))));
-  const mock = new Set((await db.all('SELECT id FROM users WHERE email LIKE $1', [MOCK_MAIL])).map((r) => r.id));
+  const mock = new Set((await db.all(`SELECT u.id FROM users u WHERE NOT ${require('./util').realUserSql('u')}`)).map((r) => r.id));
   const out = [];
   for (const k of [...new Set(keys)].slice(0, 40)) { const c = await C.find(k).catch(() => null); if (!c || !c.d || mock.has(c.user)) continue; const d = c.d;
     out.push({ t: c.ts || new Date(c.when || 0).getTime() || 0, kind: d.kind, tone: d.tone || '', name: d.name, what: d.what || '', amount: d.amount || '', size: d.size || '', place: d.place || '', rank: d.rank || '', of: d.of || '', date: d.date || '', id: d.id || c.id }); }
