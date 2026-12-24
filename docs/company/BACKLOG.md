@@ -38,3 +38,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 31 | ENG+MKT | Should Get the Bundle preselect five accounts in checkout? | Todo | Owner decision |
 | 32 | DES | Gold kept on competitions closing card and affiliate Gold tier (both have trophies) | Todo | Owner/DES to confirm |
 | 33 | DES | Some two-word headings wrap one word per line on narrow phones | Todo | e.g. Frequently / Asked Questions |
+| 34 | DES | Canvas: rebuild phone checkout, cookie banner, WelcomePopup, auth and /rules boards after the mobile pass | Todo | Public boards refreshed (canvas 1798081643-c35f); rest after QA frees the local copy |
