@@ -74,6 +74,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .au-lead{text-align:center;margin-left:auto;margin-right:auto;max-width:330px}
 .au-ic{margin-left:auto;margin-right:auto}
 .fs-in{font-size:16px}
+.au-show{top:2px;right:2px;height:44px;min-width:52px}
+.au-note a,.au-note .au-link{padding:14px 0;margin:-14px 0}
+.au-foot a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 4px;margin:-14px -4px}
+.au-chk{box-sizing:border-box;min-height:44px}
 }
 </style>
 </helmet>
@@ -89,10 +93,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 <sc-if value="{{ hasErr }}" hint-placeholder-val="{{ false }}"><div role="alert" class="au-alert "><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path></svg><span>{{ codeErr }}</span></div></sc-if>
 <div class="au-f"><label for="code" class="au-lb">Code</label><input id="code" class="fs-in au-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" value="{{ code }}" onChange="{{ setCode }}" aria-invalid="{{ codeBad }}"><sc-if value="{{ shortBad }}" hint-placeholder-val="{{ false }}"><span class="au-err">Enter all 6 digits from the email.</span></sc-if></div>
 <button type="submit" class="au-btn">Confirm Email</button>
-<p class="au-note"><sc-if value="{{ notResent }}" hint-placeholder-val="{{ true }}">No code? <button type="button" class="au-link" onClick="{{ resend }}">Send a new one</button> · </sc-if><sc-if value="{{ resent }}" hint-placeholder-val="{{ false }}"><span role="status" style="color: #5FD39B;">New code sent. Check spam too.</span> · </sc-if><button type="button" class="au-link" onClick="{{ openEdit }}">Change email</button></p>
+<p class="au-note"><sc-if value="{{ notResent }}" hint-placeholder-val="{{ true }}">No code? <button type="button" class="au-link" onClick="{{ resend }}">Send a New One</button> · </sc-if><sc-if value="{{ resent }}" hint-placeholder-val="{{ false }}"><span role="status" style="color: #5FD39B;">New code sent. Check spam too.</span> · </sc-if><button type="button" class="au-link" onClick="{{ openEdit }}">Change Email</button></p>
 <sc-if value="{{ editing }}" hint-placeholder-val="{{ false }}">
 <div style="display: flex; flex-direction: column; gap: 12px; border-top: 1px solid #26262A; padding-top: 18px; margin-top: 4px;">
-<div class="au-f"><label for="newEmail" class="au-lb">Correct email</label><input id="newEmail" class="fs-in" type="email" autocomplete="email" placeholder="you@example.com" value="{{ newEmail }}" onChange="{{ setNewEmail }}" aria-invalid="{{ emailBad }}"><sc-if value="{{ emailBad }}" hint-placeholder-val="{{ false }}"><span role="alert" class="au-err">{{ emailErr }}</span></sc-if></div>
+<div class="au-f"><label for="newEmail" class="au-lb">Correct Email</label><input id="newEmail" class="fs-in" type="email" autocomplete="email" placeholder="you@example.com" value="{{ newEmail }}" onChange="{{ setNewEmail }}" aria-invalid="{{ emailBad }}"><sc-if value="{{ emailBad }}" hint-placeholder-val="{{ false }}"><span role="alert" class="au-err">{{ emailErr }}</span></sc-if></div>
 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;"><button type="button" class="au-btn2" onClick="{{ closeEdit }}">Cancel</button><button type="button" class="au-btn" onClick="{{ saveEmail }}" style="height: 48px;">Send New Code</button></div>
 </div>
 </sc-if>

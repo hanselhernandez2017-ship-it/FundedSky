@@ -42,6 +42,19 @@ function load(file) {
 }
 
 const slugify = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// Section headings are shown in Title Case without touching the legal texts (an edit there needs a new version and re-acceptance).
+// Short words stay lowercase unless first or last; a word that already has a capital (FundedSky, USDC, KYC) is kept as written.
+// The #anchor ids come from the text in the file (slugify lowercases), so they do not change.
+const SMALL = new Set(['a', 'an', 'and', 'as', 'at', 'but', 'by', 'for', 'from', 'in', 'nor', 'of', 'on', 'or', 'per', 'the', 'to', 'with']);
+function titleCase(s) {
+  const up = (w) => w.charAt(0).toUpperCase() + w.slice(1);
+  const words = String(s).split(' ');
+  return words.map((w, i) => {
+    const bare = w.replace(/[^A-Za-z'’-]/g, '');
+    if (i > 0 && i < words.length - 1 && SMALL.has(bare)) return w;
+    return w.split('-').map((p) => (/[A-Z]/.test(p) ? p : up(p))).join('-');
+  }).join(' ');
+}
 // inline markup on text that is already escaped
 function inline(t, T) {
   return t
@@ -76,12 +89,12 @@ const CSS = `main{max-width:1080px}
 .lg-note{border:1px solid var(--ln);border-left:3px solid var(--lk);background:var(--cd);border-radius:6px;padding:14px 16px;margin:14px 0;font-size:15px;line-height:1.65;color:var(--hd)}
 .lg-more{margin-top:56px;padding-top:20px;border-top:1px solid var(--ln)}.lg-more b{color:var(--hd);font-size:14px}.lg-more nav{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:10px;font-size:14px}.lg-more a{text-decoration:none}.lg-more a[aria-current]{color:var(--hd);font-weight:600}
 .lg-idx{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;margin-top:20px}.lg-idx a{display:block;border:1px solid var(--ln);background:var(--cd);border-radius:8px;padding:16px 18px;text-decoration:none}.lg-idx a:hover{border-color:var(--lk)}.lg-idx b{display:block;color:var(--hd);font-size:16px;margin-bottom:4px}.lg-idx span{color:var(--mu);font-size:14px;line-height:1.5}
-@media (max-width:860px){.lg-grid{grid-template-columns:minmax(0,1fr);gap:8px}.lg-toc{position:sticky;top:0;z-index:5;max-height:none;border-left:0;padding:0;background:var(--bg);margin:0 -24px 8px;border-bottom:1px solid var(--ln)}.lg-toc details{padding:0 24px}.lg-toc summary{display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;cursor:pointer;padding:12px 0 10px;color:var(--hd);font-weight:600;font-size:14px}.lg-toc summary::-webkit-details-marker{display:none}.lg-toc summary em{font-style:normal;font-weight:400;color:var(--mu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:right}.lg-toc summary::after{content:'▾';color:var(--mu);transition:transform .2s}.lg-toc details[open] summary::after{transform:rotate(180deg)}.lg-toc details>b{display:none}.lg-toc details ol{max-height:55vh;overflow:auto;padding-bottom:12px}.lg-toc a::after{left:-10px}.lg-bar{margin:0 -24px;border-radius:0}.lg-doc section{scroll-margin-top:64px}}@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto!important}.lg-toc a::after,.lg-bar i{transition:none}}
+@media (max-width:860px){.lg-toc ol a{min-height:44px;align-items:center}.lg-more nav{row-gap:0}.lg-more nav a{display:inline-flex;align-items:center;min-height:44px}.lg-grid{grid-template-columns:minmax(0,1fr);gap:8px}.lg-toc{position:sticky;top:0;z-index:5;max-height:none;border-left:0;padding:0;background:var(--bg);margin:0 -20px 8px;border-bottom:1px solid var(--ln)}.lg-toc details{padding:0 20px}.lg-toc summary{display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;cursor:pointer;min-height:44px;box-sizing:border-box;padding:12px 0 10px;color:var(--hd);font-weight:600;font-size:14px}.lg-toc summary::-webkit-details-marker{display:none}.lg-toc summary em{font-style:normal;font-weight:400;color:var(--mu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:right}.lg-toc summary::after{content:'▾';color:var(--mu);transition:transform .2s}.lg-toc details[open] summary::after{transform:rotate(180deg)}.lg-toc details>b{display:none}.lg-toc details ol{max-height:55vh;overflow:auto;padding-bottom:12px}.lg-toc a::after{left:-10px}.lg-bar{margin:0 -20px;border-radius:0}.lg-doc section{scroll-margin-top:64px}}@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto!important}.lg-toc a::after,.lg-bar i{transition:none}}
 @media print{.tp,.lg-toc,.lg-more{display:none}.lg-grid{display:block}main{padding:0}}`;
 
 
 // The contents list follows the reader: the section on screen is marked, a bar shows how far through the document they are,
-// links scroll smoothly and keep the address up to date, and on phones the list folds into "Jump to section".
+// links scroll smoothly and keep the address up to date, and on phones the list folds into "Jump to Section".
 const SPY = `(function(){var L=[].slice.call(document.querySelectorAll('.lg-toc a')),S=L.map(function(a){return document.getElementById(a.getAttribute('href').slice(1))}),bar=document.querySelector('.lg-bar i'),cur=document.querySelector('[data-cur]'),det=document.querySelector('.lg-toc details'),art=document.querySelector('.lg-doc'),mq=matchMedia('(max-width:860px)'),rm=matchMedia('(prefers-reduced-motion: reduce)'),last=-1;
 function fold(){if(det){if(mq.matches)det.removeAttribute('open');else det.setAttribute('open','')}}fold();mq.addEventListener&&mq.addEventListener('change',fold);
 function tick(){var y=innerHeight*0.3,i=0;for(var k=0;k<S.length;k++){if(S[k]&&S[k].getBoundingClientRect().top<=y)i=k}if(innerHeight+scrollY>=document.documentElement.scrollHeight-4)i=S.length-1;
@@ -96,13 +109,13 @@ async function tokens() {
   const name = e(co.legal || LEGAL_NAME); const addr = co.address ? e(co.address) : '';
   return { company: name, support: `<a href="mailto:${e(co.support)}">${e(co.support)}</a>`, addressLine: addr ? `Our address is ${addr}. ` : '', addressBlock: addr ? `${addr.replace(/\n/g, '<br>')}<br>` : '' };
 }
-const more = (cur) => `<div class="lg-more"><b>Legal documents</b><nav>${DOCS.map(([s, , url, n]) => `<a href="${url}"${s === cur ? ' aria-current="page"' : ''}>${n}</a>`).join('')}<a href="/rules">Trading Rules</a></nav></div>`;
+const more = (cur) => `<div class="lg-more"><b>Legal Documents</b><nav>${DOCS.map(([s, , url, n]) => `<a href="${url}"${s === cur ? ' aria-current="page"' : ''}>${n}</a>`).join('')}<a href="/rules">Trading Rules</a></nav></div>`;
 
 async function render(slug, req) {
   const d = DOCS.find((x) => x[0] === slug); if (!d) return null;
   const doc = load(d[1]); const T = await tokens();
-  const toc = `<nav class="lg-toc" aria-label="On this page"><details open><summary>Jump to section <em data-cur></em></summary><b>On this page</b><div class="lg-bar" aria-hidden="true"><i></i></div><ol>${doc.sections.map((s) => `<li><a href="#${slugify(s.h)}">${PO.esc(s.h)}</a></li>`).join('')}</ol></details></nav>`;
-  const body = doc.sections.map((s, i) => `<section id="${slugify(s.h)}"><h2><span>${i + 1}.</span>${PO.esc(s.h)}</h2>${blocks(s.body, T)}</section>`).join('');
+  const toc = `<nav class="lg-toc" aria-label="On This Page"><details open><summary>Jump to Section <em data-cur></em></summary><b>On This Page</b><div class="lg-bar" aria-hidden="true"><i></i></div><ol>${doc.sections.map((s) => `<li><a href="#${slugify(s.h)}">${PO.esc(titleCase(s.h))}</a></li>`).join('')}</ol></details></nav>`;
+  const body = doc.sections.map((s, i) => `<section id="${slugify(s.h)}"><h2><span>${i + 1}.</span>${PO.esc(titleCase(s.h))}</h2>${blocks(s.body, T)}</section>`).join('');
   return PO.page({ req, chat: true, wide: true, css: CSS, title: doc.title,
     note: `Effective ${fmtDate(EFFECTIVE)} · Version ${VERSION}`,
     body: `<p class="lg-lead">${inline(PO.esc(doc.lead), T)}</p><div class="lg-grid">${toc}<article class="lg-doc">${body}</article></div>${more(slug)}<script>${SPY}</script>` });
@@ -111,4 +124,4 @@ async function index(req) {
   return PO.page({ req, chat: true, wide: true, css: CSS, title: 'Legal', note: `Effective ${fmtDate(EFFECTIVE)}`,
     body: `<p class="lg-lead">The agreements and policies that apply when you use FundedSky. Questions: ${(await tokens()).support}</p><div class="lg-idx">${DOCS.map(([, , url, n, desc]) => `<a href="${url}"><b>${n}</b><span>${PO.esc(desc)}</span></a>`).concat(`<a href="/rules"><b>Trading Rules</b><span>The live rules for every plan and account size.</span></a>`).join('')}</div>` });
 }
-module.exports = { DOCS, EFFECTIVE, VERSION, render, index, load, pending };
+module.exports = { DOCS, EFFECTIVE, VERSION, render, index, load, pending, titleCase, slugify };

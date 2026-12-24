@@ -5,8 +5,16 @@ const PO = require('./policy');
 const e = PO.esc;
 const usd = (v) => '$' + Math.round(Number(v) || 0).toLocaleString('en-US');
 const pct = (v) => (Number(v) || 0) + '%';
-const CSS = 'h2{font-size:21px;margin:36px 0 4px}h3{color:var(--hd);font-size:16px;margin:24px 0 4px}.tw{overflow-x:auto;border:1px solid var(--ln);border-radius:10px;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:14px;min-width:520px}th,td{padding:10px 14px;border-bottom:1px solid var(--ln2);text-align:right}tbody th,thead th:first-child{text-align:left}tbody th{color:var(--mu);font-weight:500}thead th{color:var(--hd)}tr:last-child th,tr:last-child td{border-bottom:0}tr.g th{color:var(--hd);font-weight:600;padding-top:18px}ul.rl{padding-left:20px;margin:8px 0}ul.rl li{margin:0 0 6px}@media (max-width:700px){main{padding:40px 16px}}';
-const table = (head, rows) => `<div class="tw"><table><thead><tr>${head.map((h) => `<th>${e(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr><th>${e(r[0])}</th>${r.slice(1).map((v) => `<td>${e(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const CSS = 'h2{font-size:21px;margin:36px 0 4px}h3{color:var(--hd);font-size:16px;margin:24px 0 4px}.tw{overflow-x:auto;border:1px solid var(--ln);border-radius:10px;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:14px;min-width:520px}th,td{padding:10px 14px;border-bottom:1px solid var(--ln2);text-align:right}tbody th,thead th:first-child{text-align:left}tbody th{color:var(--mu);font-weight:500}thead th{color:var(--hd)}tr:last-child th,tr:last-child td{border-bottom:0}tr.g th{color:var(--hd);font-weight:600;padding-top:18px}ul.rl{padding-left:20px;margin:8px 0}ul.rl li{margin:0 0 6px}.rs>input{position:absolute;opacity:0;pointer-events:none}.rs>label{display:none}@media (min-width:701px){.rs>input{display:none}}'
+// On a phone the plan tables show one size at a time, picked with the size buttons (radio inputs, so it works without scripts). The
+// two-column tables fit the screen: leverage side by side, payout rules with each value under its label.
+  + '@media (max-width:700px){table{min-width:0}.rs{position:relative;display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.rs>label{display:flex;align-items:center;justify-content:center;flex:1 1 0;min-height:44px;box-sizing:border-box;border:1px solid var(--ln);border-radius:8px;font-size:14px;font-weight:500;color:var(--mu);cursor:pointer}.rs>input:checked+label{color:var(--hd);border-color:var(--lk);box-shadow:inset 0 0 0 1px var(--lk)}.rs>input:focus-visible+label{outline:2px solid var(--lk);outline-offset:2px}.rs .tw{flex:1 0 100%;margin-top:6px}.rs thead{display:none}'
+  + [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `.rs>input:nth-of-type(${i}):checked~.tw td:not(:nth-child(${i + 1}))`).join(',') + '{display:none}'
+  + '.st thead{display:none}.st table,.st tbody,.st tr,.st th,.st td{display:block}.st tbody th{border-bottom:0;padding:10px 14px 0}.st td{text-align:left;padding:2px 14px 10px}.st tr:not(:last-child) td{border-bottom:1px solid var(--ln2)}}'
+  + '@media (max-width:359px){.rs>label{flex:1 0 28%}}';
+const table = (head, rows, cls) => `<div class="tw${cls ? ' ' + cls : ''}"><table><thead><tr>${head.map((h) => `<th>${e(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr><th>${e(r[0])}</th>${r.slice(1).map((v) => `<td>${e(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+// one table with a column per size, behind the phone's size buttons (name keeps each table's choice separate)
+const sized = (name, sizes, rows) => `<div class="rs">${sizes.map((z, i) => `<input type="radio" name="${name}" id="${name}_${i}"${i ? '' : ' checked'}><label for="${name}_${i}">$${z / 1000}K</label>`).join('')}${table([''].concat(sizes.map((z) => '$' + z / 1000 + 'K')), rows)}</div>`;
 // A 2-Step plan on sale sits under its family's heading next to the 1-Step table ("Classic": 1-Step, then 2-Step), never as a
 // plan of its own; its table shows both targets. A 2-Step plan whose 1-Step plan is not on sale gets its own heading.
 function body(cat, pay) {
@@ -14,7 +22,7 @@ function body(cat, pay) {
   const C = require('./catalog');
   const plans = (cat.plans || []).filter((p) => p.active !== false && (cat.planRules || {})[p.id]);
   const two = (p) => C.stepsOf(p.id, cat) === 2; const fam = (p) => C.familyOf(p.id, cat);
-  const out = []; const done = new Set();
+  const out = []; const done = new Set(); let nTables = 0;
   const tableOf = (p) => {
     const sizes = p.sizes.filter((z) => z.active !== false).map((z) => z.size).sort((a, b) => a - b);
     const R = (z) => (cat.planRules[p.id][z] || {}).eval; const R2 = (z) => (cat.planRules[p.id][z] || {}).eval2 || {}; const ok = sizes.filter((z) => R(z));
@@ -27,7 +35,7 @@ function body(cat, pay) {
     if (two(p) && ok.some((z) => R2(z).dll != null && R2(z).dll !== R(z).dll)) rows.push(['Phase 2 Daily Loss Limit', ...ok.map((z) => cell(R2(z).dll != null ? R2(z).dll : R(z).dll, R2(z).dllPct != null ? R2(z).dllPct : R(z).dllPct))]);
     if (two(p) && ok.some((z) => R2(z).maxLoss != null && R2(z).maxLoss !== R(z).maxLoss)) rows.push(['Phase 2 Maximum Loss Limit', ...ok.map((z) => cell(R2(z).maxLoss != null ? R2(z).maxLoss : R(z).maxLoss, R2(z).maxLossPct != null ? R2(z).maxLossPct : R(z).maxLossPct))]);
     rows.push(['Price', ...ok.map((z) => usd((p.sizes.find((y) => y.size === z) || {}).price))]);
-    return table([''].concat(ok.map((z) => '$' + z / 1000 + 'K')), rows);
+    return sized('rs' + (nTables++), ok, rows);
   };
   plans.forEach((p) => {
     if (done.has(p.id)) return;
@@ -79,7 +87,7 @@ function body(cat, pay) {
       ['Best Day Limit', bd > 0 && bd < 1 ? `At most ${Math.round(bd * 100)}% of the profit in the payout window` : 'No best day limit'],
       ['Minimum Payout', usd(fu.payoutMin || 50)],
       ['Payout Methods', 'Rise or USDC'],
-      ['Fee Back Add-On', 'Your evaluation fee returned with your first payout']])
+      ['Fee Back Add-On', 'Your evaluation fee returned with your first payout']], 'st')
     + '<p>Payouts are performance rewards calculated from simulated results. They are not a share of real trading profits. See the <a href="/funded-trader-agreement">Funded Trader Agreement</a>.</p>');
   return out.join('');
 }

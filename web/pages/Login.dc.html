@@ -76,6 +76,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .au-lead{text-align:center;margin-left:auto;margin-right:auto;max-width:330px}
 .au-ic{margin-left:auto;margin-right:auto}
 .fs-in{font-size:16px}
+.au-show{top:2px;right:2px;height:44px;min-width:52px}
+.au-note a,.au-note .au-link{padding:14px 0;margin:-14px 0}
+.au-foot a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 4px;margin:-14px -4px}
+.au-chk{box-sizing:border-box;min-height:44px}
+.au-row a{position:relative;z-index:1;padding:21px 0 7px;margin:-21px 0 -7px}
 }
 </style>
 </helmet>
@@ -133,9 +138,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 <div class="au-pw"><input id="pw" class="fs-in" type="{{ pwType }}" autocomplete="current-password" value="{{ pw }}" onChange="{{ setPw }}" aria-invalid="{{ pwBad }}" aria-describedby="pw-err"><button type="button" class="au-show" onClick="{{ toggleShow }}" aria-label="{{ showLabel }}">{{ showText }}</button></div>
 <sc-if value="{{ pwEmpty }}" hint-placeholder-val="{{ false }}"><span id="pw-err" class="au-err">Enter your password.</span></sc-if>
 </div>
-<label class="au-chk" style="align-items: center;"><input type="checkbox" class="fs-check" checked="{{ remember }}" onChange="{{ toggleRemember }}">Keep me logged in</label>
+<label class="au-chk" style="align-items: center;"><input type="checkbox" class="fs-check" checked="{{ remember }}" onChange="{{ toggleRemember }}">Keep Me Logged In</label>
 <button type="submit" class="au-btn" disabled="{{ busy }}">{{ cta }}</button>
-<p class="au-note">New to FundedSky? <a href="{{ signupHref }}" style="font-weight: 550; text-decoration: none;">Create an account</a></p>
+<p class="au-note">New to FundedSky? <a href="{{ signupHref }}" style="font-weight: 550; text-decoration: none;">Create an Account</a></p>
 </form>
 </sc-if>
 </main>
