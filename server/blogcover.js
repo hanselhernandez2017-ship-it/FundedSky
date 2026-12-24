@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 // bump when the drawing changes, so every cover gets a new address (?v=) and caches let go of the old one
-const DESIGN = 'c3';
+const DESIGN = 'c4';
 const W = 1600, H = 900;
 const T = { p1: '#111113', tx: '#F4F2F1', sky: '#7CC4FF', ink: '#08080A' };
 // the six blog categories -> motif; an unknown or empty category gets a motif from its name's hash
@@ -149,9 +149,13 @@ function logoSVG(x, y, size, wordFill) {
   // "perps" has descenders and no tall letters: centre its ink box in the badge, not the line box
   const F6 = font(650), sc = size / F6.upem, gl = glyphIndexes(F6, 'perps').map((g) => F6.ft.glyphs.get(g).getBoundingBox());
   const bb = { x1: gl[0].x1 * sc, y1: -Math.max(...gl.map((b) => b.y2)) * sc, y2: -Math.min(...gl.map((b) => b.y1)) * sc };
-  const bBase = f(y - size * 0.08 + size * 0.61 - (bb.y1 + bb.y2) / 2), bText = f(bx + size * 0.28 - bb.x1);
+  // the badge box is centred on the ink of "fundedsky" (top of f/d/k to the bottom of y), as on the site
+  const F7 = font(700), s7 = size / F7.upem, gw = glyphIndexes(F7, 'fundedsky').map((g) => F7.ft.glyphs.get(g).getBoundingBox());
+  const wMid = base + (-Math.max(...gw.map((b) => b.y2)) * s7 - Math.min(...gw.map((b) => b.y1)) * s7) / 2;
+  const top = wMid - size * 0.61;
+  const bBase = f(top + size * 0.61 - (bb.y1 + bb.y2) / 2), bText = f(bx + size * 0.28 - bb.x1);
   return textPath('fundedsky', x, base, size, 700, f(-0.045 * size), wordFill) +
-    '<rect x="' + f(bx) + '" y="' + f(y - size * 0.08) + '" width="' + f(bw) + '" height="' + f(size * 1.22) + '" rx="' + f(size * 0.26) + '" fill="#7CC4FF"/>' +
+    '<rect x="' + f(bx) + '" y="' + f(top) + '" width="' + f(bw) + '" height="' + f(size * 1.22) + '" rx="' + f(size * 0.26) + '" fill="#7CC4FF"/>' +
     textPath('perps', bText, bBase, size, 650, f(-0.03 * size), '#08080A');
 }
 

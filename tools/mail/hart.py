@@ -68,11 +68,16 @@ def logo(x, y, s, ink='#101216', cx=None):
 FIT_LOGOS = """() => { for (const g of document.querySelectorAll('g.lg')) {
   const s = +g.dataset.s; const wm = g.querySelector('.wm'), bd = g.querySelector('.bd'), bt = g.querySelector('.bt');
   const wb = wm.getBBox(); const bx = wb.x + wb.width + 0.2 * s;
-  // centre the ink of "perps" (descenders, no tall letters) in the badge, measured with the font the page landed on
-  const cv = document.createElement('canvas').getContext('2d'); cv.font = `650 ${s}px ${getComputedStyle(bt).fontFamily}`; cv.letterSpacing = `${-0.03 * s}px`;
-  const m = cv.measureText('perps'); const tw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
-  const top = +bd.getAttribute('y'), h = +bd.getAttribute('height'), pad = (h - m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
-  const hp = 0.26 * s; bd.setAttribute('x', bx); bd.setAttribute('width', tw + 2 * hp); bt.setAttribute('x', bx + hp + m.actualBoundingBoxLeft); bt.setAttribute('y', top + pad + m.actualBoundingBoxAscent);
+  // measured at 10x so the canvas's whole-pixel rounding stays under a tenth of a pixel
+  const K = 10, cv = document.createElement('canvas').getContext('2d');
+  cv.font = `700 ${s * K}px ${getComputedStyle(wm).fontFamily}`; cv.letterSpacing = `${-0.045 * s * K}px`; const mw = cv.measureText('fundedsky');
+  cv.font = `650 ${s * K}px ${getComputedStyle(bt).fontFamily}`; cv.letterSpacing = `${-0.03 * s * K}px`; const m = cv.measureText('perps');
+  const tw = (m.actualBoundingBoxLeft + m.actualBoundingBoxRight) / K, pa = m.actualBoundingBoxAscent / K, pd = m.actualBoundingBoxDescent / K;
+  // the badge box is centred on the ink of "fundedsky" (top of f/d/k to the bottom of y), and the ink of "perps" is centred in the box (as on the site)
+  const base = +wm.getAttribute('y'), mid = base + (mw.actualBoundingBoxDescent - mw.actualBoundingBoxAscent) / 2 / K;
+  const h = 1.22 * s, top = mid - h / 2, pad = (h - pa - pd) / 2;
+  const hp = 0.26 * s; bd.setAttribute('x', bx); bd.setAttribute('y', top); bd.setAttribute('height', h); bd.setAttribute('width', tw + 2 * hp);
+  bt.setAttribute('x', bx + hp + m.actualBoundingBoxLeft / K); bt.setAttribute('y', top + pad + pa);
   if (g.dataset.cx) { const x0 = +wm.getAttribute('x'); const w = bx + tw + 2 * hp - x0; g.setAttribute('transform', `translate(${+g.dataset.cx - x0 - w / 2} 0)`); } } }"""
 
 
