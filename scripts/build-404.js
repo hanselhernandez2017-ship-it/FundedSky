@@ -18,7 +18,7 @@ module.exports = function build404({ HEAD, out }) {
     .replace(/ onClick="\{\{ u\.chat \}\}"/g, '').replace(/ onClick="\{\{ u\.cookies \}\}"/g, ' data-fs-cookies')
     .replace(/\{\{ u\.home \}\}/g, `${SITE}/`).replace(/\{\{ u\.plans \}\}/g, `${SITE}/#plans`)
     .replace(/\{\{ u\.(packs|competitions|affiliates|blog) \}\}/g, `${SITE}/$1`)
-    .replace(/\{\{ lv\.split \}\}/g, '90').replace(/\{\{ co\.name \}\}/g, 'Funded Sky LLC').replace(/\{\{ co\.year \}\}/g, String(new Date().getFullYear()))
+    .replace(/\{\{ lv\.split \}\}/g, '80').replace(/\{\{ lv\.ftAddon \}\}/g, ' (90% with the add-on)').replace(/\{\{ co\.name \}\}/g, 'Funded Sky LLC').replace(/\{\{ co\.year \}\}/g, String(new Date().getFullYear()))
     .replace(' target="_blank" rel="noopener"', '').replace('href="#top">Back to Top', 'href="#nf-top">Back to Top');
   ftr = absol(ftr);
   if (/\{\{|<sc-/.test(ftr)) throw new Error('404 footer: the home page footer changed, update scripts/build-404.js');
