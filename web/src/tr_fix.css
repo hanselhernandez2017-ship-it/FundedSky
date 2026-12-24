@@ -205,7 +205,7 @@
 /* logo: same size as on checkout (22px wordmark, 15px badge) */
 .fsbo .logo b,.fsbo .mtop .logo b{font-size:22px}
 .fsbo .logo i{font-size:15px;padding:2px 6px 3px}
-@media (max-width:374px){.fsbo .mtop .logo b{font-size:19px}.fsbo .mtop .logo i{font-size:14px;padding:0 .31em .28em .25em;margin-left:-.07em}}
+@media (max-width:374px){.fsbo .mtop .logo b{font-size:19px}.fsbo .mtop .logo i{font-size:14px;padding:0 .31em .28em .25em;margin-left:-.07em;position:relative;top:.09em}}
 @media (max-width:349px){.fsbo .mtop .logo i{display:none}}
 /* clock hover box must not touch the credits pill */
 @media (min-width:861px){.fsbo .top .clk{margin-right:12px}}
@@ -647,9 +647,9 @@
 @media (prefers-reduced-motion:reduce){.fsbo .afs-agree input[type=checkbox],.fsbo .afs-agree input[type=checkbox]::before{transition:none}}
 
 /* logo: the perps badge is set at the wordmark's own size in a box as tall as the wordmark (Tradeify-style proportions, FundedSky colours) */
-.fsbo .logo i{font-size:21px;padding:0 .31em .28em .25em;border-radius:.26em;letter-spacing:-.03em;font-weight:650;line-height:.94;margin-left:-.07em}
+.fsbo .logo i{font-size:21px;padding:0 .31em .28em .25em;border-radius:.26em;letter-spacing:-.03em;font-weight:650;line-height:.94;margin-left:-.07em;position:relative;top:.09em}
 .fsbo .mtop .logo i{font-size:22px}
-.fsbo .cert .cp .lg i{background:#7CC4FF;color:#08080A;font-weight:650;font-size:1em;padding:0 .31em .28em .25em;border-radius:.26em;letter-spacing:-.03em;margin-left:.155em;line-height:.94}
+.fsbo .cert .cp .lg i{background:#7CC4FF;color:#08080A;font-weight:650;font-size:1em;padding:0 .31em .28em .25em;border-radius:.26em;letter-spacing:-.03em;margin-left:.155em;line-height:.94;position:relative;top:.04em}
 /* phone: account cards only slide (88% columns) when there is more than one; a single card or the empty note fills the row */
 @media (max-width:860px){
   .fsbo .acards:not(:has(.acard:nth-child(2))){grid-auto-columns:100%}
