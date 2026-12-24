@@ -341,7 +341,7 @@ const ACT_PATH = '/api/intercom/fin/actions';
 // label and desc: the panel's list. suspended: allowed for a suspended trader.
 const ACTIONS = {
   'resend-receipt': { label: 'Resend a Receipt', desc: 'Emails the receipt for one of the trader\'s paid orders again (once per order every 10 minutes).', suspended: true },
-  'password-reset': { label: 'Password Reset Email', desc: 'Sends the usual password reset link to the email on file (once every 15 minutes).', suspended: true },
+  'password-reset': { label: 'Password Reset Email', desc: 'Sends the usual password reset link to the email on file (once every 15 minutes, and within Forgot Password\'s own limit of 3 an hour per address).', suspended: true },
   'resend-verification': { label: 'Resend Email Verification', desc: 'Sends a new email confirmation code if the address is not confirmed yet (once every 15 minutes).', suspended: true },
   'identity-link': { label: 'Identity Verification Link', desc: 'Gives the link to start or continue identity verification, or says it is already approved.', suspended: false },
   'open-ticket': { label: 'Open a Support Ticket', desc: 'Opens a ticket in Support with Sky Bot\'s summary of the chat, marked Sky Bot chat (3 an hour per trader).', suspended: true },
@@ -369,6 +369,9 @@ const later = (secs) => { const m = Math.max(1, Math.ceil(secs / 60)); return m 
 // Cooldown counters (guard.bump). gone: a send that did not happen gives its count back, so a retry is not told "already sent".
 const guard = () => require('./guard');
 const unbump = (k) => db.q('UPDATE rate_counts SET n = GREATEST(0, n - 1) WHERE k=$1', [k]);
+// What happened to a security email (reset link, email code) from mail.sendT's report. These skip test mode and the suppression
+// list (mail.SECURE) and are never retried (mail NO_RETRY), so they are sent or not; demo addresses (*.fundedsky.test) are only logged.
+const mailed = (why) => (why.status === 'sent' ? 'sent' : why.status === 'held' || (why.status === 'failed' && why.retry) ? 'queued' : why.reason === 'demo' || why.status === 'test' || why.testTo ? 'test_mode' : 'not_sent');
 
 // The optional emails a trader may switch, as in the dashboard's Settings > Notifications (and in its /api/settings list).
 // Receipts, payout, security and other required emails are not on this list: they always go.
@@ -423,19 +426,35 @@ const RUN = {
     return [200, { ok: true, result: 'sent', ref, sentTo: mask(u.email), message: `Done. I sent the receipt for ${o.code} to ${mask(u.email)}. It can take a few minutes to arrive.` }];
   },
   async 'password-reset'(u) {
+    const A = require('./auth'); const to = mask(u.email);
     const k = 'fin:pwreset:' + u.id; const c = await guard().bump(k, 900);
-    if (c.n > 1) return [200, { ok: true, result: 'already_sent', sentTo: mask(u.email), message: `I already sent a reset link to ${mask(u.email)} a few minutes ago. Check the spam folder too; I can send another in ${later(c.left)}.` }];
-    // the public Forgot Password flow itself: the same link, template and expiry
-    await require('./auth').forgot({ body: { email: u.email } });
-    return [200, { ok: true, result: 'sent', sentTo: mask(u.email), message: `I sent a password reset link to ${mask(u.email)}. It works for 30 minutes.` }];
+    // the wait is the longer of Sky's 15 minutes and Forgot Password's hourly cap, so "I can send another in" is when it really can
+    if (c.n > 1) return [200, { ok: true, result: 'already_sent', sentTo: to, message: `I already sent a reset link to ${to} a few minutes ago. Check your inbox and spam folder; only the newest link works. I can send another in ${later(Math.max(c.left, await A.resetWait(u.email)))}.` }];
+    // the Forgot Password send itself (same link, template, 30-minute expiry and hourly cap), waited for so the answer is what happened
+    const why = await A.resetFor(u).catch(async (e) => { await unbump(k).catch(() => {}); throw e; });
+    // Forgot Password's cap (3 an hour per address, counting requests from the public form too): nothing was sent. Sky's own count
+    // is given back so a later ask is checked again, not told "already sent"; the hourly cap itself is unchanged.
+    if (why.status === 'capped') { await unbump(k); return [200, { ok: false, result: 'limit', sentTo: to, message: `Several reset links were already requested for ${to} in the last hour, so I can't send another yet. Check your inbox and spam folder for the newest one (only the newest link works). You can ask for another in ${later(why.left)}.` }]; }
+    const st = mailed(why);
+    if (st === 'sent') return [200, { ok: true, result: 'sent', sentTo: to, message: `I sent a password reset link to ${to}. It works for 30 minutes.` }];
+    if (st === 'queued') return [200, { ok: true, result: 'queued', sentTo: to, message: `The reset link is queued and will arrive at ${to} shortly. It works for 30 minutes.` }];
+    await unbump(k);
+    if (st === 'test_mode') return [200, { ok: false, result: 'test_mode', message: 'Email is in test mode here, so no reset link was sent to you.' }];
+    return [200, { ok: false, result: 'not_sent', message: 'I could not send the reset email right now. Try again in a few minutes, or I can pass you to a teammate.' }];
   },
   async 'resend-verification'(u) {
     if (u.verified) return [200, { ok: true, result: 'already_verified', message: 'Your email address is already confirmed. Nothing else is needed.' }];
     const k = 'fin:verify:' + u.id; const c = await guard().bump(k, 900);
     if (c.n > 1) return [200, { ok: true, result: 'already_sent', sentTo: mask(u.email), message: `I already sent a new code to ${mask(u.email)} a few minutes ago. Check the spam folder too; I can send another in ${later(c.left)}.` }];
     // the dashboard's own Resend Code: a new 6-digit code (older ones stop working), valid for 30 minutes
-    await require('./auth').resendVerify({ user: u });
-    return [200, { ok: true, result: 'sent', sentTo: mask(u.email), message: `I sent a new confirmation code to ${mask(u.email)}. Enter it in your dashboard within 30 minutes.` }];
+    const why = {}; await require('./auth').resendVerify({ user: u }, { report: why }).catch(async (e) => { await unbump(k).catch(() => {}); throw e; });
+    const st = mailed(why);
+    if (st === 'sent') return [200, { ok: true, result: 'sent', sentTo: mask(u.email), message: `I sent a new confirmation code to ${mask(u.email)}. Enter it in your dashboard within 30 minutes.` }];
+    if (st === 'queued') return [200, { ok: true, result: 'queued', sentTo: mask(u.email), message: `The new code is queued and will arrive at ${mask(u.email)} shortly. Enter it in your dashboard within 30 minutes.` }];
+    // nothing went out: the count is given back, so a retry is not told "already sent"
+    await unbump(k);
+    if (st === 'test_mode') return [200, { ok: false, result: 'test_mode', message: 'Email is in test mode here, so no code was sent to you.' }];
+    return [200, { ok: false, result: 'not_sent', message: 'I could not send the code right now. Try again in a few minutes, or use Resend Code in your dashboard.' }];
   },
   async 'identity-link'(u) {
     const url = link('/app#settings?tab=identity');
@@ -448,9 +467,10 @@ const RUN = {
     const subject = plain(b.subject, 120, true); const summary0 = plain(b.summary, 2000);
     if (!subject || !summary0) return [400, { ok: false, result: 'missing', message: 'I need a short subject and a summary of the problem to open a ticket.' }];
     const cat = (await require('./support').topic(typeof b.category === 'string' ? b.category : '')) || 'General';
-    const c = await guard().bump('fin:ticket:' + u.id, 3600);
+    const kt = 'fin:ticket:' + u.id; const c = await guard().bump(kt, 3600);
     if (c.n > 3) return [200, { ok: false, result: 'limit', message: `Three tickets were already opened from chat in the last hour. Our team will see them; I can open another in ${later(c.left)}.` }];
-    const t = await require('./support').openTicket(u, { subject, body: summary0, category: cat, channel: 'Sky chat', note: 'Opened by Sky Bot (the Intercom Fin AI agent) in a signed-in Messenger chat, after the trader confirmed. The first message is Sky Bot\'s summary of the chat.' });
+    // a ticket that could not be opened gives its count back (the error answer follows), so "three were opened" stays true
+    const t = await require('./support').openTicket(u, { subject, body: summary0, category: cat, channel: 'Sky chat', note: 'Opened by Sky Bot (the Intercom Fin AI agent) in a signed-in Messenger chat, after the trader confirmed. The first message is Sky Bot\'s summary of the chat.' }).catch(async (e) => { await unbump(kt).catch(() => {}); throw e; });
     return [200, { ok: true, result: 'created', ref: '#' + t.id, ticket: { code: '#' + t.id, link: link('/app#support?tkt=' + t.id) }, message: `I opened ticket #${t.id} for you. Our team replies there and by email; you can follow it in Dashboard > Support > Tickets.` }];
   },
   async 'two-step-reminder'(u) {
@@ -475,10 +495,10 @@ const RUN = {
     const extra = n.key === 'nEmail' ? ' ' + PROGRESS_ALSO : '';
     if (on == null) return [200, { ok: true, result: 'listed', ref: n.key, notifications: [now], message: `${n.name} ${now.on ? 'are on' : 'are off'}.${extra}` }];
     if (now.on === on) return [200, { ok: true, result: 'unchanged', ref: n.key, notifications: [now], message: `${n.name} ${on ? 'are already on' : 'are already off'}.${extra}` }];
-    const c = await guard().bump('fin:notif:' + u.id, 3600);
+    const kn = 'fin:notif:' + u.id; const c = await guard().bump(kn, 3600);
     if (c.n > 20) return [200, { ok: false, result: 'limit', ref: n.key, message: `That is a lot of changes in one hour. I can change it in ${later(c.left)}, or you can in Settings > Notifications.` }];
-    // the same update as the dashboard's switch (POST /api/settings)
-    await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [u.id, JSON.stringify({ [n.key]: on })]);
+    // the same update as the dashboard's switch (POST /api/settings); a failed write gives its count back
+    await db.q('UPDATE users SET settings = settings || $2 WHERE id=$1', [u.id, JSON.stringify({ [n.key]: on })]).catch(async (e) => { await unbump(kn).catch(() => {}); throw e; });
     return [200, { ok: true, result: on ? 'on' : 'off', ref: n.key, notifications: [Object.assign({}, now, { on })], note: ALWAYS, message: `Done. ${n.name} ${on ? 'are on' : 'are off'} now.${extra} You can change it any time in Settings > Notifications.` }];
   }
 };
