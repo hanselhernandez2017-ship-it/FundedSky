@@ -1,8 +1,10 @@
 /* Phone swipe rows: any element with data-swipe is a one-row, sideways-scrolling picker under 760px.
-   This keeps the selected item in view (when picked, or on load only if it is fully hidden to the right) and drops the right-edge fade at the end of the row.
+   On load, when the selection changes and when the row's width changes, this scrolls the row (never the page) so the selected item sits
+   in the middle (as far as the row allows), and drops the right-edge fade at the end of the row. A trader's own swipe is left alone.
    Markup and selection state are not touched, so radio and tab semantics stay as they are. */
 (function () {
   var mq = window.matchMedia('(max-width:760px)');
+  var calm = window.matchMedia('(prefers-reduced-motion:reduce)');
   var seen = new WeakMap();
   function sel(row) { return row.querySelector('[aria-checked="true"],[aria-pressed="true"],[aria-selected="true"]'); }
   function edge(row) { row.classList.toggle('sw-end', row.scrollLeft + row.clientWidth >= row.scrollWidth - 2); row.classList.toggle('sw-none', row.scrollWidth <= row.clientWidth + 2); }
@@ -12,11 +14,11 @@
       var row = rows[i];
       if (!row.__sw) { row.__sw = 1; row.addEventListener('scroll', function () { edge(this); }, { passive: true }); }
       if (!mq.matches) { edge(row); continue; }
-      var it = sel(row), first = !seen.has(row);
-      if (it && seen.get(row) !== it) {
-        seen.set(row, it);
-        var pad = parseFloat(getComputedStyle(row).paddingLeft) || 0, l = it.offsetLeft, r = l + it.offsetWidth;
-        if (first ? l >= row.scrollLeft + row.clientWidth : (l < row.scrollLeft + pad || r > row.scrollLeft + row.clientWidth - pad)) row.scrollTo({ left: Math.max(0, l - pad), behavior: first ? 'auto' : 'smooth' });
+      var it = sel(row), was = seen.get(row), w = row.clientWidth;
+      if (it && w && (!was || was.it !== it || was.w !== w)) {
+        seen.set(row, { it: it, w: w });
+        var to = Math.max(0, Math.min(row.scrollWidth - w, it.offsetLeft + it.offsetWidth / 2 - w / 2));
+        row.scrollTo({ left: to, behavior: !was || was.w !== w || calm.matches ? 'auto' : 'smooth' });
       } else if (!it) seen.delete(row);
       edge(row);
     }

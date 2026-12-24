@@ -42,6 +42,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 .fs-bar{display:flex!important}
 .fs-bar a,.fs-aside a{position:relative}.fs-bar a:after,.fs-aside a:after{content:'';position:absolute;inset:-13px -8px}
 .fs-in{font-size:16px!important}
+.fs-bar{transition:visibility 0s .25s}body:has(input:not([type=checkbox]):not([type=radio]):focus) .fs-bar{visibility:hidden;transition-delay:0s}
 .fs-main{flex-direction:column!important;flex-wrap:nowrap!important;align-items:stretch!important}
 .fs-col{display:contents!important}
 .fs-aside{flex:none!important;order:1}
@@ -154,7 +155,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <sc-if value="{{ agreed }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ submit }}" disabled="{{ payDis }}" style="border: 0; cursor: pointer; font: inherit; height: 48px; padding: 0 28px; display: flex; align-items: center; background: #FFFFFF; color: #111113; border-radius: 4px; font-size: 15px; font-weight: 600; font-stretch: 112%; text-decoration: none;">{{ payShort }}</button></sc-if>
 <sc-if value="{{ notAgreed }}" hint-placeholder-val="{{ false }}"><button type="button" disabled style="height: 48px; padding: 0 28px; background: #26262A; color: #9C9693; border: 0; border-radius: 4px; font: inherit; font-size: 15px; font-weight: 600; font-stretch: 112%;">{{ payShort0 }}</button></sc-if>
 </div>
-<sc-if value="{{ notAgreed }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; font-size: 12px; line-height: 16px; color: #9C9693;">{{ agreeHint }}</p></sc-if>
+<sc-if value="{{ barHint }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; font-size: 12px; line-height: 16px; color: #9C9693;">{{ agreeHint }}</p></sc-if>
 <sc-if value="{{ err }}"><p role="alert" style="margin: 0; font-size: 13px; line-height: 18px; color: #F2777F;">{{ err }}</p></sc-if>
 </div>
 </div>
@@ -163,7 +164,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.state = { method: 'card', agreed: false, sum: null, busy: false, err: '', email: '', pw: '', first: '', last: '', country: 'United States', dial: 'US', phone: '', card: '', exp: '', cvc: '' };
+    this.state = { method: 'card', agreed: false, barHint: true, sum: null, busy: false, err: '', email: '', pw: '', first: '', last: '', country: 'United States', dial: 'US', phone: '', card: '', exp: '', cvc: '' };
   }
   async componentDidMount() {
     const me = await FSX.me(); if (me) { location.replace('/checkout/payment' + location.search); return; }
@@ -234,7 +235,7 @@ class Component extends DCLogic {
       set_email: set('email'), set_pw: set('pw'), set_first: set('first'), set_last: set('last'), set_country: (e) => { const v = e.target.value; const c = DIAL.find((x) => x[0] === v); this.setState(Object.assign({ country: v, err: '' }, !st0.dialTouched && c ? { dial: c[1] } : {})); }, set_card: setF('card'), set_exp: setF('exp'), set_cvc: setF('cvc'),
       countries: DIAL.map(([n]) => ({ n, on: n === st.country })),
       actNotes: sum ? (sum.act || []) : [], sumTitle: sum ? sum.title : 'Loading…', sumSub: sum ? sum.sub : '', lines: sum ? sum.lines : [], total,
-      payLabel: st.busy ? 'Working…' : free ? 'Confirm Order' : payOff ? 'Payments Unavailable' : 'Pay ' + total, payLabel0: free ? 'Confirm Order' : payOff ? 'Payments Unavailable' : 'Pay ' + total, payShort: st.busy ? '…' : free ? 'Confirm' : payOff ? 'Unavailable' : 'Pay', payShort0: free ? 'Confirm' : 'Pay', agreeHint: free ? 'Agree to the rules and terms to confirm.' : 'Agree to the rules and terms to pay.', isFree: free, needPay: !free, busy: st.busy, err: st.err, submit: () => this.submit(), fallback: !!st.fallback, payBackup: () => this.submit(true),
+      payLabel: st.busy ? 'Working…' : free ? 'Confirm Order' : payOff ? 'Payments Unavailable' : 'Pay ' + total, payLabel0: free ? 'Confirm Order' : payOff ? 'Payments Unavailable' : 'Pay ' + total, payShort: st.busy ? '…' : free ? 'Confirm' : payOff ? 'Unavailable' : 'Pay', payShort0: free ? 'Confirm' : payOff ? 'Unavailable' : 'Pay', barHint: !st.agreed && !payOff, agreeHint: free ? 'Agree to the rules and terms to confirm.' : 'Agree to the rules and terms to pay.', isFree: free, needPay: !free, busy: st.busy, err: st.err, submit: () => this.submit(), fallback: !!st.fallback, payBackup: () => this.submit(true),
       secureNote: tp ? 'Press Pay and enter your card in the secure payment window. FundedSky never sees your card number.' : sx ? '' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
       cryptoNote: cfg.crypto ? 'Pay with USDC, USDT or other coins on a secure payment page. Crypto payments are final.' : 'Crypto checkout is not available yet. Use a card.',
       trust1: 'Your accounts appear in your dashboard as soon as payment clears', trust2: test ? 'Test mode: no real charge' : cardOff ? 'Payments processed securely' : 'Cards processed securely',
