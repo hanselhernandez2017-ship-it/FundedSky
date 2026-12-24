@@ -40,8 +40,13 @@ The owner reviews designs on a canvas artifact before they go live:
 - `PacksClassic*` and `PacksClassicStates*`: static snapshots of the live page. Steps are at the top of `build_packs_classic.py`
   (throwaway database copy, `packs_classic_seed.js`, server on :8111); `shot_packs_classic.py` screenshots them;
   `packs_canvas_index.py` places them in `canvas.json`.
-- The Packs page inside `TraderApp*`: `splice_trader_packs.py` swaps in the live Packs code, pack art, CSS and data;
-  `verify_trader_packs.py` boots the boards and writes their Packs heights. The other pages in those boards are older recordings.
+
+**Trader Dashboard boards (`TraderApp*`, all pages, rebuilt Dec 23 from the live app):**
+- `bash /home/claude/canvas/tools/trader_db.sh start` (throwaway database copy, sample trader `trader_seed.js`, server on :8111).
+- `python3 build_trader_app.py <current TraderApp boards + shared/canvasapp> <out>` then
+  `python3 verify_trader_app.py <out> <src> <screenshot dir>` (walks every page, writes page heights into the boards).
+- Publish the 4 boards and `shared/{trd,trd-newt,trader}.*`, removing the old hashed files. `trader_db.sh stop` afterwards.
+- This replaces the Dec 3 `build_trader.py` route above, and `splice_trader_packs.py` / `verify_trader_packs.py`.
 
 ## Slim boards (Dec 3)
 Back Office, Trader Dashboard and most Sign In and Checkout boards load shared files from `project/shared/` (hashed names:

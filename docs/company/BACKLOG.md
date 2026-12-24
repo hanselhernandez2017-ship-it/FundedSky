@@ -17,10 +17,11 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 10 | SUP | Intercom Fin (Sky) custom answers review | Todo | Not reviewed for perps yet |
 | 11 | LEG | Lawyer review of Terms 4.2, Refund Policy, pack rules | Waiting (owner) | |
 | 12 | LEG | Company details in Back Office | Waiting (owner) | Legal name, address, tax number, support email |
-| 13 | DES | Canvas TraderApp boards rebuilt from today's app | Doing | Designer |
+| 13 | DES | Canvas TraderApp boards rebuilt from today's app | Done | Canvas 1798073974-0899 |
 | 14 | DES | Pack opening/reveal frames on canvas | Todo | Optional |
 | 15 | FIN | Recheck pack costs after first month of real orders | Todo | Comeback Pass cost understated since the rule loosened |
 | 16 | RISK | Comeback Pass on near-free staff-code orders | Waiting (owner) | Exclude orders under a set amount? |
 | 17 | OPS | Delete SEED_DEMO variable in Railway production | Waiting (owner) | |
 | 18 | OPS | Slack alerts webhook | Waiting (owner) | |
 | 19 | MKT | Leverage limits and OI caps shown in Help Center match live trading settings | Todo | Verify live trading settings |
+| 20 | MKT | Remove the FundedSky Hoodie (merch) from the rewards store | Todo | Owner: no merch at launch. Seed default in server/content-seed.json + live Back Office store item (needs the owner's Chrome) |
