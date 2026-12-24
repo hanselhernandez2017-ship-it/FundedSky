@@ -8,9 +8,12 @@
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var get = function () { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } };
   var put = function (v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* storage off */ } };
+  // where the popup is a sheet from the bottom: a narrow screen, or a short one
+  var SHEET = '(max-width:720px),(max-height:560px)';
   var CSS = '.fsw-bg{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;padding:20px;background:rgba(4,6,10,.62);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:fswFade .2s ease-out}'
-    + '.fsw{--cbl:#3A3A40;--cbt:#08080A;--bg:#101114;--ln:#26272C;--tx:#F4F2F1;--mu:#9C9693;--in:#0B0C0E;--sky:#7CC4FF;--btn:#fff;--btx:#111113;position:relative;width:min(760px,100%);display:grid;grid-template-columns:300px 1fr;border-radius:18px;overflow:hidden;background:var(--bg);color:var(--tx);border:1px solid var(--ln);box-shadow:0 30px 80px -20px rgba(0,0,0,.6);font:15px/1.5 "Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif;animation:fswUp .28s cubic-bezier(.2,.7,.2,1)}'
+    + '.fsw{--cbl:#3A3A40;--cbt:#08080A;--bg:#101114;--ln:#26272C;--tx:#F4F2F1;--mu:#9C9693;--in:#0B0C0E;--sky:#7CC4FF;--btn:#fff;--btx:#111113;position:relative;width:min(760px,100%);display:flex;flex-direction:column;max-height:calc(100vh - 40px);max-height:calc(100dvh - 40px);border-radius:18px;overflow:hidden;background:var(--bg);color:var(--tx);border:1px solid var(--ln);box-shadow:0 30px 80px -20px rgba(0,0,0,.6);font:15px/1.5 "Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif;animation:fswUp .28s cubic-bezier(.2,.7,.2,1)}'
     + 'html[data-theme=light] .fsw{--cbl:#C9CDD4;--cbt:#fff;--bg:#fff;--ln:#E3E5E9;--tx:#111316;--mu:#5E636C;--in:#F6F7F9;--sky:#1C84DE;--btn:#101216;--btx:#fff;box-shadow:0 30px 80px -24px rgba(16,18,22,.35)}'
+    + '.fsw-sc{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:0;overflow:auto;overscroll-behavior:contain}'
     + '.fsw-art{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:30px 18px 34px;color:#fff;text-align:center;isolation:isolate;background:radial-gradient(90% 55% at 50% 0%,rgba(124,196,255,.34),transparent 70%),linear-gradient(180deg,#0C1D35 0%,#081322 55%,#05070B 100%)}'
     + '.fsw-art::before{content:"";position:absolute;inset:0;z-index:-1;opacity:.7;background-image:radial-gradient(1px 1px at 18% 14%,#fff,transparent),radial-gradient(1px 1px at 72% 9%,#cfe8ff,transparent),radial-gradient(1.4px 1.4px at 86% 26%,#fff,transparent),radial-gradient(1px 1px at 34% 31%,#9fd3ff,transparent),radial-gradient(1.2px 1.2px at 9% 44%,#fff,transparent),radial-gradient(1px 1px at 58% 20%,#fff,transparent),radial-gradient(1px 1px at 92% 52%,#cfe8ff,transparent)}'
     + '.fsw-art::after{content:"";position:absolute;left:-40%;right:-40%;bottom:-6%;height:44%;z-index:-1;background-image:linear-gradient(rgba(124,196,255,.38) 1px,transparent 1px),linear-gradient(90deg,rgba(124,196,255,.3) 1px,transparent 1px);background-size:34px 26px;transform:perspective(260px) rotateX(62deg);transform-origin:50% 0;-webkit-mask-image:linear-gradient(180deg,transparent,#000 35%,#000 70%,transparent);mask-image:linear-gradient(180deg,transparent,#000 35%,#000 70%,transparent)}'
@@ -22,10 +25,10 @@
     + '.fsw-stack.one .fsw-tk{left:20px;top:40px}'
     + '.fsw-art .pk{position:absolute;right:4px;bottom:0;width:128px;transform:rotate(8deg);filter:drop-shadow(0 22px 26px rgba(0,0,0,.6)) drop-shadow(0 0 24px rgba(124,196,255,.25));animation:fswPk .75s .26s cubic-bezier(.2,.8,.2,1) both}.fsw-art .pk>*{width:100%!important;height:auto!important}.fsw-stack.one .pk{right:54px;bottom:10px}'
     + '.fsw-plus{position:absolute;left:96px;top:128px;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#fff;color:#0A1B30;font-weight:800;font-size:20px;line-height:1;box-shadow:0 8px 18px rgba(0,0,0,.45);z-index:3;animation:fswPop .4s .62s cubic-bezier(.3,1.6,.5,1) both}'
-    + '.fsw-cap{font-size:13px;line-height:1.4;color:rgba(255,255,255,.78);max-width:24ch;margin:0}.fsw-cap b{color:#fff;font-weight:600}'
+    + '.fsw p.fsw-cap{font-size:13px;line-height:1.4;color:rgba(255,255,255,.78);max-width:24ch;margin:0}.fsw-cap b{color:#fff;font-weight:600}'
     + '.fsw-b{position:relative}.fsw-b::before{content:"";position:absolute;left:0;top:18px;bottom:18px;border-left:2px dashed var(--ln)}'
     + '@keyframes fswTk{from{opacity:0;transform:translate(-18px,26px) rotate(-16deg)}}@keyframes fswPk{from{opacity:0;transform:translate(16px,34px) rotate(18deg)}}@keyframes fswPop{from{opacity:0;transform:scale(.3)}}'
-    + '.fsw-b{padding:34px 34px 28px;display:flex;flex-direction:column;gap:14px;min-width:0}.fsw h2{margin:0;font-size:27px;line-height:1.12;font-weight:700;letter-spacing:-.03em;padding-right:28px}.fsw p{margin:0;color:var(--mu)}'
+    + '.fsw-b{padding:34px 34px 28px;display:flex;flex-direction:column;gap:14px;min-width:0}.fsw h2{margin:0;font-size:27px;line-height:1.12;font-weight:700;letter-spacing:-.03em;padding-right:28px;text-wrap:balance}.fsw p{margin:0;color:var(--mu)}'
     + '.fsw-x{position:absolute;top:14px;right:14px;width:36px;height:36px;display:grid;place-items:center;border-radius:50%;border:1px solid var(--ln);background:var(--bg);color:var(--tx);cursor:pointer;z-index:2}'
     + '.fsw label,.fsw input,.fsw button,.fsw p,.fsw h2{box-shadow:none;text-transform:none;letter-spacing:normal}.fsw label{display:block;border:0;background:none;padding:0;margin:0;width:auto;height:auto;min-height:0}.fsw .cb{display:flex}'
     + '.fsw form{display:flex;flex-direction:column;gap:12px;margin-top:4px}.fsw label.em span{display:block;font-size:13px;font-weight:500;margin-bottom:6px}'
@@ -44,8 +47,12 @@
     + '.fsw .row .pri{background:var(--btn);color:var(--btx)}.fsw .row .sec{border:1px solid var(--ln);color:var(--tx)}'
     + '.fsw :focus-visible{outline:2px solid var(--sky);outline-offset:2px}.fsw h2:focus{outline:none}'
     + '@keyframes fswFade{from{opacity:0}}@keyframes fswUp{from{opacity:0;transform:translateY(14px) scale(.98)}}'
-    + '@media (max-width:720px){.fsw-bg{place-items:end stretch;padding:0}.fsw{width:100%;box-sizing:border-box;grid-template-columns:1fr;border-radius:22px 22px 0 0;max-height:94vh;overflow:auto;overscroll-behavior:contain;animation:fswSheet .3s cubic-bezier(.2,.7,.2,1)}'
-    + '.fsw-art{flex-direction:row;justify-content:center;gap:14px;padding:18px 56px 18px 16px;text-align:left}.fsw-art::after{height:60%}.fsw-hz{top:70%}.fsw-stack{flex:none;zoom:.56}.fsw-stack.one{height:200px}.fsw-cap{font-size:13px;max-width:none}.fsw-b::before{display:none}.fsw-b{padding:22px 22px calc(20px + env(safe-area-inset-bottom))}.fsw h2{font-size:23px}.fsw .row{flex-direction:column}.fsw .row a{flex:none;width:100%}}'
+    + '@media ' + SHEET + '{.fsw-bg{place-items:end center;padding:0}.fsw{width:100%;box-sizing:border-box;border-radius:22px 22px 0 0;border-bottom:0;max-height:94vh;max-height:94dvh;animation:fswSheet .3s cubic-bezier(.2,.7,.2,1)}}'
+    + '@media (max-width:720px){.fsw-sc{grid-template-columns:minmax(0,1fr)}.fsw-art{flex-direction:row;justify-content:center;gap:14px;padding:18px 56px 18px 16px;text-align:left}.fsw-art::after{height:60%}.fsw-hz{top:70%}.fsw-stack{flex:none;zoom:.56}.fsw-stack.one{height:200px}.fsw p.fsw-cap{max-width:none}.fsw-b::before{display:none}.fsw-b{padding:22px 22px calc(20px + env(safe-area-inset-bottom))}.fsw h2{font-size:23px;padding-right:0}.fsw .row{flex-direction:column}.fsw .row a{flex:none;width:100%}}'
+    // small phones: tighter spacing so the whole sheet, No Thanks included, is on screen
+    + '@media (max-width:720px) and (max-height:700px){.fsw-art{padding-top:12px;padding-bottom:12px}.fsw-stack{zoom:.48}.fsw-b{padding-top:16px;padding-bottom:calc(14px + env(safe-area-inset-bottom));gap:10px}.fsw h2{font-size:21px}.fsw form{gap:10px;margin-top:0}}'
+    // short and wide (a phone on its side): the sheet keeps the art beside the form, so the form fits the height
+    + '@media (max-height:560px) and (min-width:600px){.fsw{width:min(760px,100%)}.fsw-sc{grid-template-columns:220px minmax(0,1fr)}.fsw-art{flex-direction:column;justify-content:center;gap:12px;padding:16px 14px;text-align:center}.fsw-stack{zoom:.66}.fsw p.fsw-cap{max-width:24ch}.fsw-b::before{display:block}.fsw-b{padding:18px 24px calc(14px + env(safe-area-inset-bottom));gap:8px}.fsw h2{font-size:21px;padding-right:44px}.fsw form{gap:8px;margin-top:0}.fsw label.em span{margin-bottom:4px}.fsw input[type=email],.fsw .go{height:44px}.fsw .row{flex-direction:row}.fsw .row a{flex:1;width:auto}}'
     + '@keyframes fswSheet{from{transform:translateY(40px);opacity:0}}@media (prefers-reduced-motion:reduce){.fsw,.fsw-bg,.fsw-tk,.fsw-art .pk,.fsw-plus{animation:none}.fsw .cb input,.fsw .cb input::before{transition:none}}';
 
   var el = null, last = null;
@@ -77,7 +84,7 @@
       + '<input class="hp" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">'
       + '<label class="cb"><input type="checkbox" name="consent"><span>Email me offers and news from FundedSky. Unsubscribe anytime. See our <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>'
       + '<p class="err" role="alert" hidden></p><button class="go" type="submit">' + esc(cfg.button) + '</button></form>'
-      + '<button class="no" type="button" data-no>No thanks</button>';
+      + '<button class="no" type="button" data-no>No Thanks</button>';
   }
   // Create My Account: sign-up fills in the address from a short-lived cookie the server set with this answer
   // (POST /api/welcome/handoff), never from the link, so the address stays out of analytics, logs and Referer headers
@@ -95,7 +102,7 @@
     last = document.activeElement;
     el = document.createElement('div'); el.className = 'fsw-bg';
     el.innerHTML = '<div class="fsw" role="dialog" aria-modal="true" aria-labelledby="fsw-h"><button class="fsw-x" type="button" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>'
-      + art(cfg) + '<div class="fsw-b">' + (opt.result ? done(cfg, opt.result) : form(cfg)) + '</div></div>';
+      + '<div class="fsw-sc">' + art(cfg) + '<div class="fsw-b">' + (opt.result ? done(cfg, opt.result) : form(cfg)) + '</div></div></div>';
     (opt.into || document.body).appendChild(el);
     if (!opt.into) document.documentElement.style.overflow = 'hidden';
     el.addEventListener('mousedown', function (ev) { if (ev.target === el && !opt.into) close(true); });
@@ -121,10 +128,10 @@
     });
     // phone: drag the sheet down to close it (from its top edge, or from anywhere once its own scrolling is at the top)
     if (!opt.into) (function () {
-      var sh = el.querySelector('.fsw'), g = null; var calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var sh = el.querySelector('.fsw'), sc = el.querySelector('.fsw-sc'), g = null; var calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
       var reset = function () { sh.style.transition = ''; sh.style.transform = ''; sh.style.willChange = ''; };
-      sh.addEventListener('touchstart', function (ev) { g = null; if (innerWidth > 720 || ev.touches.length !== 1) return; var t = ev.touches[0]; var top = t.clientY - sh.getBoundingClientRect().top < 56;
-        if (!top && (sh.scrollTop > 0 || ev.target.closest('input[type=email],input[type=text]'))) return; g = { x: t.clientX, y: t.clientY, sy: 0, ly: t.clientY, lt: Date.now(), v: 0, dy: 0, on: false, dead: false }; }, { passive: true });
+      sh.addEventListener('touchstart', function (ev) { g = null; if (!(window.matchMedia && matchMedia(SHEET).matches) || ev.touches.length !== 1) return; var t = ev.touches[0]; var top = t.clientY - sh.getBoundingClientRect().top < 56;
+        if (!top && (sc.scrollTop > 0 || ev.target.closest('input[type=email],input[type=text]'))) return; g = { x: t.clientX, y: t.clientY, sy: 0, ly: t.clientY, lt: Date.now(), v: 0, dy: 0, on: false, dead: false }; }, { passive: true });
       sh.addEventListener('touchmove', function (ev) { if (!g || g.dead) return; var t = ev.touches[0]; var ry = t.clientY - g.y, dx = t.clientX - g.x;
         if (!g.on) { if (Math.abs(dx) > Math.abs(ry) && Math.abs(dx) > 8) { g.dead = true; return; } if (Math.abs(ry) <= 8) return; if (ry < 0) { g.dead = true; return; } g.on = true; g.sy = t.clientY; g.ly = t.clientY; g.lt = Date.now(); sh.style.transition = 'none'; sh.style.willChange = 'transform'; }
         if (ev.cancelable) ev.preventDefault(); g.dy = Math.max(0, t.clientY - g.sy); var n = Date.now(); if (n > g.lt) { var sp = (t.clientY - g.ly) / (n - g.lt); g.v = g.v ? 0.5 * g.v + 0.5 * sp : sp; g.ly = t.clientY; g.lt = n; } sh.style.transform = 'translateY(' + g.dy + 'px)'; }, { passive: false });
@@ -143,7 +150,10 @@
   var s = get(); if (s && (s.joined || (s.until && s.until > Date.now()))) return;
   fetch('/api/welcome', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (cfg) {
     if (!cfg || !cfg.on) return;
+    // not before the cookie choice (consent.js), or the popup would cover its banner; nor while Cookie Settings is open
+    var asking = function () { var c = window.FSCONSENT; return !!c && (!c.get() || !!document.querySelector('.fsck')); };
     var fired = false; var fire = function () { if (fired) return; fired = true; window.removeEventListener('scroll', onScroll); clearTimeout(t);
+      if (asking()) { setTimeout(function () { fired = false; fire(); }, 1000); return; }
       // never on top of an open menu or dialog
       if (document.querySelector('[aria-modal="true"]')) { setTimeout(function () { fired = false; fire(); }, 4000); return; }
       show(cfg); };
