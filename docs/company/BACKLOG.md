@@ -1,0 +1,26 @@
+# Backlog (all departments)
+
+One list for everyone. Each item: department tag, short title, status, owner (role), notes. The controller keeps it in order;
+agents propose additions under "Backlog updates" in their report. Status: Todo, Doing, Waiting (on owner or outside party), Done.
+
+| # | Dept | Item | Status | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | PAY | Card processor that accepts prop firms | Waiting (owner) | TailoredPay needs gateway sync (duplicate-charge protection, refunds/chargebacks back into FundedSky); Stripe policy prohibits funded prop trading |
+| 2 | PAY | TailoredPay gateway sync | Todo | Build only if the owner picks TailoredPay; senior-dev + reviewer |
+| 3 | PAY | Connect Rise for payouts | Waiting (owner) | Owner enters keys in Back Office |
+| 4 | PAY | Staging test purchase end to end | Waiting (owner) | Owner pastes sandbox keys into staging Back Office; staging domains must verify |
+| 5 | PAY | Live Stripe account tidy-up | Waiting (owner) | Live webhook; statement descriptor FUNDEDSKY.COM; support email |
+| 6 | ENG | Fix 5 failing local test suites | Todo | auth_night, finconn, finconn_actions, mk_send, perps_review_fix #5 |
+| 7 | ENG | Deploy classic Packs page + phone wrap fix | Waiting (owner says "deploy") | Merged on main |
+| 8 | SUP | help.fundedsky.com HTTPS | Todo | Intercom › Settings › Help Center › Domain: HTTPS (quick setup) + set live; needs Chrome on the owner's computer |
+| 9 | SUP | Help Center FAQ sub-headings | Todo | Common FAQs and Risk and Compliance FAQ: h3 became full headings in Intercom |
+| 10 | SUP | Intercom Fin (Sky) custom answers review | Todo | Not reviewed for perps yet |
+| 11 | LEG | Lawyer review of Terms 4.2, Refund Policy, pack rules | Waiting (owner) | |
+| 12 | LEG | Company details in Back Office | Waiting (owner) | Legal name, address, tax number, support email |
+| 13 | DES | Canvas TraderApp boards rebuilt from today's app | Doing | Designer |
+| 14 | DES | Pack opening/reveal frames on canvas | Todo | Optional |
+| 15 | FIN | Recheck pack costs after first month of real orders | Todo | Comeback Pass cost understated since the rule loosened |
+| 16 | RISK | Comeback Pass on near-free staff-code orders | Waiting (owner) | Exclude orders under a set amount? |
+| 17 | OPS | Delete SEED_DEMO variable in Railway production | Waiting (owner) | |
+| 18 | OPS | Slack alerts webhook | Waiting (owner) | |
+| 19 | MKT | Leverage limits and OI caps shown in Help Center match live trading settings | Todo | Verify live trading settings |

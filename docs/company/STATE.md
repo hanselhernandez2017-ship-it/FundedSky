@@ -1,0 +1,58 @@
+# FundedSky: Current State (the shared page)
+
+Every agent reads this file first, then `docs/company/DECISIONS.md`, then its department brief in `docs/departments/`.
+Only the shift controller edits this file. Agents put the changes it needs under "STATE updates" in their report.
+Last updated: 2026-12-23 (controller).
+
+## What FundedSky Is
+A prop firm for **crypto perpetual futures (perps)**. Traders buy a one-time evaluation on a **simulated** account priced from
+Hyperliquid, pass it, then trade a simulated funded account and are paid a profit split in USDC. Traders never deposit or
+trade real funds with us. One Node.js app on Postgres, deployed on Railway: public site, checkout, trader dashboard,
+FundedSky Trade (trading platform), back office.
+
+## Live (production, fundedsky.com)
+- Last deploy: 2026-12-23, commit f2a7246 (Terms 4.2). Waiting for the next "deploy": classic Packs page restored, packs
+  banner wraps on phones.
+- Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
+  and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
+- Packs: earned only (free with qualifying orders), credits can't be bought, 22 cards incl. 6 status cards, trade-up 5:1 up
+  to Epic, Comeback Pass, Priority Payout. Public pack pages read Back Office › Packs.
+- Legal: Terms 4.2 (Dec 23). Not yet reviewed by a lawyer.
+- Help Center: 66 articles rewritten for perps and published in Intercom (Dec 23); drafts in `docs/help/`.
+  help.fundedsky.com does not load over HTTPS until Intercom's domain setting is switched to "HTTPS (quick setup)" and set live.
+
+## Integrations (Back Office › Settings › Integrations, checked 2026-12-23)
+| Service | State |
+| --- | --- |
+| Sumsub (KYC) | Connected |
+| Resend (email) | Connected |
+| Intercom (support chat, Help Center, Fin) | Connected |
+| PostHog (analytics) | Connected |
+| Google Sign-In | Connected |
+| Discord bot | Connected |
+| TailoredPay (main card processor) | Not connected; needs the gateway sync built first |
+| Stripe (backup processor) | Not connected; Stripe's policy lists "Funded prop trading" as prohibited |
+| Confirmo (crypto payments) | Not connected |
+| Rise (payouts) | Not connected |
+| Track1099, Slack, ad platforms | Not connected |
+
+Checkout is **off** on live (no processor). Staging: staging.fundedsky.com on Railway (environment "staging"), sandbox
+Stripe webhook set up; domains added in Vercel DNS; test keys not entered yet.
+
+## Launch Blockers (owner-level)
+1. A card processor that accepts prop firms (TailoredPay needs the gateway sync; Stripe needs written approval).
+2. Rise connected for payouts.
+3. Company details in Back Office › Settings › Company.
+4. Lawyer review of Terms, Refund Policy, pack rules.
+5. One real purchase and one real payout tested end to end.
+6. Five local test suites fail and are not investigated: auth_night, finconn, finconn_actions, mk_send, perps_review_fix #5.
+
+## Open Questions for the Owner
+- Exclude very cheap staff-code orders (e.g. under $X) from Comeback Pass eligibility?
+- Live Stripe account: create the live webhook; change statement descriptor MEGATRADER.IO → FUNDEDSKY.COM; support email.
+
+## Where Things Are
+- Owner decisions: `docs/company/DECISIONS.md` (summary) and `docs/plans/perps-conversion.md` (full log).
+- Backlog for all departments: `docs/company/BACKLOG.md`.
+- Department briefs: `docs/departments/`. Code area briefs: `docs/areas/`. Lanes: `docs/lanes.md`.
+- Team reports and screenshots: `/tmp/team/<task>/` (temporary; anything worth keeping goes into `docs/`).

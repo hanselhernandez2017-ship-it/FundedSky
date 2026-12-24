@@ -1,8 +1,9 @@
 # FundedSky: rules for everyone working in this repo
 
-FundedSky is a futures prop firm: public site, checkout, trader dashboard and back office in one Node.js app on Postgres,
-deployed on Railway. Read this file, then **only the brief for your area** in `docs/areas/`. Don't explore the rest of the repo
-unless your task needs it.
+FundedSky is a prop firm for crypto perpetual futures (perps) on simulated accounts, paying profit splits in USDC: public site, checkout, trader dashboard and back office in one Node.js app on Postgres,
+deployed on Railway. Read this file, then `docs/company/STATE.md` (what is live now), `docs/company/DECISIONS.md` (the owner's
+decisions), your department brief in `docs/departments/`, and **only the brief for your area** in `docs/areas/`. Don't explore
+the rest of the repo unless your task needs it.
 
 ## How work is organised
 - **Shift controller** is the main session: it talks to the owner, splits work, picks the role and model, merges results and deploys.
@@ -20,12 +21,18 @@ unless your task needs it.
   - **designer:** building an approved design across all variants and states on the canvas.
 - **Design flow:** design-lead shows options on the canvas, the owner picks, designer builds every variant, a developer builds it
   live, then qa checks it. Ask the owner for a reference or what they dislike before a second round of options.
-- **Departments.** These roles plan or analyse; the controller dispatches the developers.
-  - **eng-lead** (Opus, high, read only): one per area. It splits big requests into parallel tasks with separate files, and checks
-    lane work before the merge.
-  - **risk-analyst** (Sonnet, read only): account and rule analysis on local data.
-  - **marketer** (Sonnet): copy, SEO and campaign drafts. It never sends or posts.
-  - **finance-analyst** (Sonnet, read only): revenue, payout, promo and reconciliation reports on local data.
+- **Departments** (`docs/departments/README.md`): Engineering (ENG), Design (DES), Payments & Payouts (PAY), Risk (RISK),
+  Support (SUP), Compliance & Legal (LEG), Marketing & Growth (MKT), Finance (FIN). Each works independently on its own scope;
+  all share one picture of the business:
+  - **Shared files:** `docs/company/STATE.md` (live state), `docs/company/DECISIONS.md` (owner decisions), `docs/company/BACKLOG.md`
+    (one backlog, tagged by department). Only the controller edits them; agents propose changes in their report.
+  - **Hand-offs:** trader-facing money/rule text → SUP + LEG in the same round; prices, cards, payouts → FIN + RISK; visuals → DES.
+    Cross-department requests go through the controller; a department doesn't edit another's files.
+  - **Department roles:** **eng-lead** (Opus, high, read only; one per area: splits big requests into parallel tasks with separate
+    files and checks lane work before the merge), **risk-analyst** (Sonnet, read only), **marketer** (Sonnet; drafts, never sends
+    or posts), **finance-analyst** (Sonnet, read only), **support-lead** (Sonnet; Help Center and Intercom), **compliance-lead**
+    (Opus, high; legal and claims research and wording, never legal advice). These plan, analyse or draft; the controller
+    dispatches the developers.
 - **Parallel work.**
   - Up to **10 agents at once**. Any agent that edits code works in its own lane (`docs/lanes.md`): its own worktree, branch,
     server port and database copy. It leaves its changes uncommitted in that lane, as in the main copy.
@@ -79,4 +86,5 @@ unless your task needs it.
 
 ## Reporting back
 Finish with a short report: what you changed (files), how you checked it (both themes, desktop and phone, which pages), what's still
-open, and screenshot paths. No long narration.
+open, and screenshot paths. No long narration. End with **STATE updates**, **Backlog updates** and **Needs from other
+departments** (write "none" when there are none), so every department stays on the same page.
