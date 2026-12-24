@@ -107,6 +107,13 @@ Settings › Integrations › **Data connectors** › **New** › **Create from 
   itself shortly). When a limit or a failure stopped it, `ok` is false and the message says so with the real wait:
   `limit` (a cap), `not_sent` (the email could not be sent), `test_mode` (email is in test mode, or a demo account). A send that
   did not happen does not count toward the action's cooldown, so asking again is checked again rather than told "already sent".
+- **Slow email: an answer within 10 seconds.** Intercom allows a connector 15 seconds in all, so an email action answers within
+  10 seconds of the request. If the email is still being sent by then (or the email service timed out and may still deliver it),
+  the answer is `ok: false`, `result: slow` ("The email is taking longer than usual. Please check your inbox in a few minutes
+  before asking again."), never "sent". That send goes on by itself. It still counts toward the cooldown while it may arrive, and
+  is given back only if it surely did not go out. Asking again inside the cooldown while it may still be on its way answers
+  `ok: false`, `result: still_sending` with the wait, not "already sent". When the late send ends, its outcome is written to the
+  audit log as `intercom.fin.action.late`.
 - **Suspended traders** can only use: Resend a Receipt, Password Reset Email, Resend Email Verification and Open a Support
   Ticket. The others answer 403 with a line offering a teammate.
 - **Audit:** every call is written to the audit log as `intercom.fin.action` with the trader ID, the action, the result and,
