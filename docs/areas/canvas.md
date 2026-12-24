@@ -36,6 +36,13 @@ The owner reviews designs on a canvas artifact before they go live:
   with `read_file` before changing one. The Back Office Packs board and welcome popups carry their own sample data.
 - `PackCover` on the canvas has its own built-in names and badges (it ignores the `label` and `badge` props).
 
+**Trader Packs boards (Dec 23, classic layout; in `/home/claude/canvas/tools/`):**
+- `PacksClassic*` and `PacksClassicStates*`: static snapshots of the live page. Steps are at the top of `build_packs_classic.py`
+  (throwaway database copy, `packs_classic_seed.js`, server on :8111); `shot_packs_classic.py` screenshots them;
+  `packs_canvas_index.py` places them in `canvas.json`.
+- The Packs page inside `TraderApp*`: `splice_trader_packs.py` swaps in the live Packs code, pack art, CSS and data;
+  `verify_trader_packs.py` boots the boards and writes their Packs heights. The other pages in those boards are older recordings.
+
 ## Slim boards (Dec 3)
 Back Office, Trader Dashboard and most Sign In and Checkout boards load shared files from `project/shared/` (hashed names:
 `fonts.*.css`, `admin.*.css|js`, `trader.*.css|js`) instead of each carrying its own copy (the canvas went from 163 MB to 61 MB).
