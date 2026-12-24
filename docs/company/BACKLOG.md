@@ -25,9 +25,9 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 18 | OPS | Slack alerts webhook | Waiting (owner) | |
 | 19 | MKT | Leverage limits and OI caps shown in Help Center match live trading settings | Todo | Verify live trading settings |
 | 20 | MKT | Remove the FundedSky Hoodie (merch) from the rewards store | Todo | Owner: no merch at launch. Seed default in server/content-seed.json + live Back Office store item (needs the owner's Chrome) |
-| 21 | ENG+SUP | Sky (Fin) says a reset link was sent when Forgot Password's hourly cap blocks it | Done | Merged, waiting for deploy; check Intercom's action timeout vs the 15 s email wait |
+| 21 | ENG+SUP | Sky (Fin) says a reset link was sent when Forgot Password's hourly cap blocks it | Done | Deployed 02eb4b9; check Intercom's action timeout vs the 15 s email wait |
 | 22 | ENG | Checkout sticky pay bar slimmer on phones; shorter cookie banner on phones | Todo | Owner to decide |
 | 23 | DES | Public and checkout phone boards in step with main | Done | Canvas 1798076704-ea45 |
 | 24 | DES | Rebuild or remove old CheckoutApp screens (You're In, Buy Credits, Reset, Receipts, Sign In) | Doing | Designer |
 | 25 | SUP | Help Center 'Resetting Your Password' (18695639): add 3 reset emails an hour, newest link works; Fin guidance: on ok:false read the action's message, never say sent | Todo | Needs the owner's Chrome (Intercom) |
-| 26 | MKT | Swipe hint on stats tiles (phones) | Done | merged, waiting for deploy |
+| 26 | MKT | Swipe hint on stats tiles (phones) | Done | Deployed 02eb4b9 |
