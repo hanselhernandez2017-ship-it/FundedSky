@@ -26,7 +26,8 @@ const PORT = +(process.env.FS_PORT || 0); if (!(PORT >= 8101 && PORT <= 8199)) {
 const db = require(path.join(__dirname, '..', '..', 'server', 'db.js'));
 const ACT = '/api/intercom/fin/actions/';
 const NAMES = ['resend-receipt', 'password-reset', 'resend-verification', 'identity-link', 'open-ticket', 'two-step-reminder', 'email-notifications'];
-const A = { id: 20294, tid: 'T-30678' }; // qatrader1: happy paths
+// A: the happy paths, a *.fundedsky.test trader picked in test.before (never a fixed id: the local database is made again at times).
+const A = { id: 0, tid: '', sess: '' };
 let B = null; let D = null; let E = null; let F = null; // B: a second mock trader (cooldowns, suspended); D: a third one (per-trader rate limit); E: a fourth with a paid order (suppression list); F: one with a paid $0 order
 
 function req(method, p, headers, body) {
@@ -43,11 +44,30 @@ const act = (name, body, tok) => req('POST', ACT + name, tok === null ? {} : { A
 const adm = (p, sess, body) => req('POST', '/api/admin' + p, { Host: 'admin.fundedsky.localhost:' + PORT, Origin: 'http://admin.fundedsky.localhost:' + PORT, Cookie: 'fs_sess=' + sess }, body || {});
 const outboxSince = (uid, tpl) => db.all('SELECT * FROM outbox WHERE user_id=$1 AND template=$2 AND id > $3 ORDER BY id', [uid, tpl, saved.maxOut]);
 
-const saved = { kv: null, acts: null, ic: null, fin: null, supp: null, users: [], maxOut: 0, maxTicket: 0 }; const START = new Date();
+const saved = { kv: null, acts: null, ic: null, fin: null, supp: null, users: [], maxOut: 0, maxTicket: 0, orders: [] };
+// Order codes the product makes (core.ordCode: FS-ORD-<number>). Sky uppercases what it is given, so a hand-made fixture code with
+// lower-case letters (FS-ORD-QSximpby) can never be found and is not a receipt case.
+const PAID_A = "user_id=$1 AND status='paid' AND paid_at IS NOT NULL AND provider NOT IN ('none') AND code ~ '^FS-ORD-[0-9]+$'"; const START = new Date();
 const clearCounters = (ids) => db.q("DELETE FROM rate_counts WHERE k ~ ('^fin:[a-z]+:(' || $1 || ')$') OR k LIKE 'fin:rcpt:%'", [ids.join('|')]);
 test.before(async () => {
-  B = await db.one("SELECT id, tid FROM users WHERE id=20301 AND role='trader' AND status='active' AND email LIKE '%.fundedsky.test'")
-    || await db.one("SELECT id, tid FROM users WHERE role='trader' AND status='active' AND email LIKE '%.fundedsky.test' AND id<>$1 ORDER BY id LIMIT 1", [A.id]);
+  // A must have a *.fundedsky.test address (mail.deliver suppresses those, so resend-receipt answers test_mode): the user behind
+  // FS_TRADER_TOKEN when it has one, else the first active such trader, preferring one with two paid orders
+  const tok = process.env.FS_TRADER_TOKEN || ''; const h = crypto.createHash('sha256').update(tok).digest('hex');
+  const qa = (tok && await db.one("SELECT u.id, u.tid FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role='trader' AND u.status='active' AND u.email LIKE '%.fundedsky.test' AND s.token IN ($1,$2) LIMIT 1", [tok, h]))
+    || await db.one("SELECT u.id, u.tid FROM users u WHERE u.role='trader' AND u.status='active' AND u.email LIKE '%.fundedsky.test' ORDER BY ((SELECT count(*) FROM orders o WHERE " + PAID_A.replace('user_id=$1', 'o.user_id=u.id') + ") >= 2) DESC, u.id LIMIT 1");
+  if (!qa) throw new Error('finconn_actions.test: no active trader with a *.fundedsky.test address in this database.');
+  A.id = qa.id; A.tid = qa.tid;
+  // Forgot Password's own cap (auth.resetMail: 3 an hour per address, kept in rate_counts as forgot:<hash>) would make a re-run within
+  // the hour send nothing; the cap has its own test (auth_night A3), so A's counter is cleared before and after
+  A.forgotKey = 'forgot:' + crypto.createHash('sha256').update(String((await db.one('SELECT email FROM users WHERE id=$1', [A.id])).email).toLowerCase()).digest('hex').slice(0, 32);
+  await db.q('DELETE FROM rate_counts WHERE k=$1', [A.forgotKey]);
+  // A's own short-lived dashboard session (open-ticket: the trader sees the ticket), deleted at the end
+  A.sess = 'qa-fa-' + crypto.randomBytes(16).toString('hex'); await db.q("INSERT INTO sessions(token,user_id,ua,ip,expires_at,hashed) VALUES($1,$2,'finconn_actions.test','127.0.0.1',now()+interval '1 hour',true)", [crypto.createHash('sha256').update(A.sess).digest('hex'), A.id]);
+  // the receipt test needs two paid orders of A's (the second for the per-trader cap): any missing are made here, marked fulfilled
+  // (so payments.sweepUnfulfilled leaves them alone), and deleted at the end
+  const have = (await db.one('SELECT count(*)::int n FROM orders WHERE ' + PAID_A, [A.id])).n;
+  for (let i = have; i < 2; i++) saved.orders.push((await db.one("INSERT INTO orders(code,user_id,kind,lines,subtotal,total,status,pay_method,provider,paid_at,meta) VALUES('FS-ORD-' || nextval('seq_order'),$1,'evaluation',$2,25,25,'paid','Test Card','test',now(),'{\"fulfilled\":true}') RETURNING id, code", [A.id, JSON.stringify([{ kind: 'plan', label: '$5K Starter · Evaluation', amount: 25 }])])));
+  B = await db.one("SELECT id, tid FROM users WHERE role='trader' AND status='active' AND email LIKE '%.fundedsky.test' AND id<>$1 ORDER BY id LIMIT 1", [A.id]);
   D = await db.one("SELECT id, tid FROM users WHERE role='trader' AND status='active' AND email LIKE '%.fundedsky.test' AND id NOT IN ($1,$2) ORDER BY id LIMIT 1", [A.id, B.id]);
   E = await db.one("SELECT u.id, u.tid FROM users u WHERE u.role='trader' AND u.status='active' AND u.email LIKE '%.fundedsky.test' AND u.id NOT IN ($1,$2,$3) AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.status='paid' AND o.paid_at IS NOT NULL AND o.provider NOT IN ('none')) ORDER BY u.id LIMIT 1", [A.id, B.id, D.id]);
   F = await db.one("SELECT u.id, u.tid FROM users u WHERE u.role='trader' AND u.status='active' AND u.id NOT IN ($1,$2,$3,$4) AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id=u.id AND o.status='paid' AND o.paid_at IS NOT NULL AND o.provider='none') ORDER BY u.id LIMIT 1", [A.id, B.id, D.id, E.id]);
@@ -68,6 +88,9 @@ test.after(async () => {
   if (saved.ic) await db.q('UPDATE integrations SET config=$2, enabled=$3 WHERE id=$1', ['intercom', saved.ic.config, saved.ic.enabled]); else await db.q("DELETE FROM integrations WHERE id='intercom'");
   for (const u of saved.users) await db.q('UPDATE users SET status=$2, verified=$3, settings=$4 WHERE id=$1', [u.id, u.status, u.verified, JSON.stringify(u.settings)]);
   const ids = saved.users.map((u) => u.id);
+  if (A.forgotKey) await db.q('DELETE FROM rate_counts WHERE k=$1', [A.forgotKey]);
+  if (A.sess) await db.q('DELETE FROM sessions WHERE token=$1', [crypto.createHash('sha256').update(A.sess).digest('hex')]);
+  if (saved.orders.length) { await db.q('DELETE FROM mk_events WHERE order_code = ANY($1)', [saved.orders.map((o) => o.code)]).catch(() => {}); await db.q('DELETE FROM orders WHERE id = ANY($1)', [saved.orders.map((o) => o.id)]); }
   await db.q('DELETE FROM outbox WHERE id > $1 AND user_id = ANY($2)', [saved.maxOut, ids]);
   await db.q("DELETE FROM tokens WHERE user_id = ANY($1) AND kind IN ('reset','verify') AND created_at >= $2", [ids, START]);
   await db.q('DELETE FROM ticket_msgs WHERE ticket_id IN (SELECT id FROM tickets WHERE id > $1 AND user_id = ANY($2))', [saved.maxTicket, ids]);
@@ -130,7 +153,7 @@ const count = async (k) => ((await db.one('SELECT n FROM rate_counts WHERE k=$1'
 const setSupp = async (list, exact) => db.tx(async (t) => { await t.q('DELETE FROM email_suppressions');
   for (const x of list) await t.q('INSERT INTO email_suppressions(email,kind,why,src,d,created_at) VALUES($1,$2,$3,$4,$5,COALESCE($6::timestamptz, now())) ON CONFLICT ((lower(email))) DO NOTHING', [x.a, x.k || 'Bounced', x.why || '', (exact && x.src) || 'staff', x.d || null, (exact && x.created_at) || null]); });
 test('resend-receipt: own paid order, test mode, cooldown, ownership, other states', async () => {
-  const o = await db.one("SELECT id, code FROM orders WHERE user_id=$1 AND status='paid' AND provider NOT IN ('none') ORDER BY created_at DESC LIMIT 1", [A.id]);
+  const o = await db.one('SELECT id, code FROM orders WHERE ' + PAID_A + ' ORDER BY created_at DESC LIMIT 1', [A.id]);
   // locally nothing leaves (no Resend key, a *.fundedsky.test address): Sky must not say it was sent, and gives the counts back
   const r = await act('resend-receipt', { user_id: A.tid, order_code: o.code.toLowerCase() }); assert.equal(r.status, 200, r.text);
   assert.equal(r.json.ok, false); assert.equal(r.json.result, 'test_mode'); assert.match(r.json.message, /test mode/); assert.doesNotMatch(r.json.message, /Done|I sent/);
@@ -143,7 +166,7 @@ test('resend-receipt: own paid order, test mode, cooldown, ownership, other stat
   rows = await outboxSince(A.id, 'order'); assert.equal(rows.length, 1, 'not sent twice');
   await db.q('DELETE FROM rate_counts WHERE k=$1', ['fin:rcpt:' + o.id]);
   // someone else's order: not found, the same as a made-up one
-  const other = await db.one("SELECT code FROM orders WHERE user_id<>$1 AND status='paid' LIMIT 1", [A.id]);
+  const other = await db.one("SELECT code FROM orders WHERE user_id<>$1 AND status='paid' AND code ~ '^FS-ORD-[0-9]+$' LIMIT 1", [A.id]);
   const x1 = await act('resend-receipt', { user_id: A.tid, order_code: other.code }); const x2 = await act('resend-receipt', { user_id: A.tid, order_code: 'FS-ORD-0' });
   assert.equal(x1.status, 404); assert.equal(x1.text, x2.text);
   const pend = await db.one("SELECT code FROM orders WHERE user_id=$1 AND status='pending' LIMIT 1", [A.id]);
@@ -151,7 +174,7 @@ test('resend-receipt: own paid order, test mode, cooldown, ownership, other stat
   assert.equal((await act('resend-receipt', { user_id: A.tid })).status, 400);
   assert.equal((await outboxSince(A.id, 'order')).length, 1);
   // the per-trader cap (5 an hour) is checked after taking the count, and a refused call gives it back
-  const o2 = await db.one("SELECT code FROM orders WHERE user_id=$1 AND status='paid' AND provider NOT IN ('none') AND code<>$2 ORDER BY created_at DESC LIMIT 1", [A.id, o.code]);
+  const o2 = await db.one('SELECT code FROM orders WHERE ' + PAID_A + ' AND code<>$2 ORDER BY created_at DESC LIMIT 1', [A.id, o.code]);
   await db.q("INSERT INTO rate_counts(k,n,until) VALUES($1,5,now()+interval '1 hour') ON CONFLICT (k) DO UPDATE SET n=5, until=now()+interval '1 hour'", ['fin:rcptu:' + A.id]);
   const cap = await act('resend-receipt', { user_id: A.tid, order_code: o2.code }); assert.equal(cap.json.result, 'limit'); assert.equal(cap.json.ok, false);
   assert.equal((await db.one('SELECT n FROM rate_counts WHERE k=$1', ['fin:rcptu:' + A.id])).n, 5);
@@ -236,7 +259,7 @@ test('open-ticket: our own Support inbox, source Sky chat, text cleaned and capp
   const first = msgs.find((m) => !m.staff); assert.equal(first.author_id, A.id); assert.ok(first.body.length <= 2000); assert.ok(!/[<>]/.test(first.body));
   assert.ok(msgs.some((m) => m.internal && /Sky/.test(m.body)), 'internal note for staff');
   // the trader sees it in Support > Tickets
-  if (process.env.FS_TRADER_TOKEN) { const boot = await req('GET', '/api/trader/boot', { Host: 'app.fundedsky.localhost:' + PORT, Cookie: 'fs_sess=' + process.env.FS_TRADER_TOKEN }); assert.ok(boot.text.includes('"id":' + id), 'ticket in the dashboard data'); }
+  const boot = await req('GET', '/api/trader/boot', { Host: 'app.fundedsky.localhost:' + PORT, Cookie: 'fs_sess=' + A.sess }); assert.equal(boot.status, 200); assert.ok(boot.text.includes('"id":' + id), 'ticket in the dashboard data'); assert.ok(!boot.text.includes(A.sess));
   assert.equal((await act('open-ticket', { user_id: A.tid, subject: 'x' })).status, 400);
   // the hourly cap (counter set as if 3 were opened)
   await db.q("INSERT INTO rate_counts(k,n,until) VALUES($1,3,now()+interval '1 hour') ON CONFLICT (k) DO UPDATE SET n=3, until=now()+interval '1 hour'", ['fin:ticket:' + B.id]);

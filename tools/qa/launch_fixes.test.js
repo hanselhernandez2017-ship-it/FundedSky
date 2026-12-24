@@ -104,18 +104,20 @@ const call = (host, method, p, body, tok) => new Promise((resolve, reject) => {
     let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => resolve({ status: res.statusCode, location: res.headers.location, body: b }));
   }); r.on('error', reject); if (data) r.write(data); r.end(); });
 const LT = LIVE ? test : test.skip;
+// session tokens from FS_<ROLE>_TOKEN or tools/dev/test-sessions.local.md (tools/qa/fixtures/sessions.js)
+const { tok } = require('./fixtures/sessions');
 const ADM = 'admin.fundedsky.localhost';
-LT('admin writes with malformed input: 400 or 404, never 500 (admin session qaadmintok)', async () => {
-  for (const b of ['{}', '[1,2]', '{"value":null}']) assert.equal((await call(ADM, 'PUT', '/api/admin/store/qa.launchfix', b, 'qaadmintok')).status, 400, b);
-  assert.equal((await call(ADM, 'PUT', '/api/admin/integrations/no-such-thing', {}, 'qaadmintok')).status, 404);
-  assert.equal((await call(ADM, 'PUT', '/api/admin/seo/pages', { path: '/no-such-page' }, 'qaadmintok')).status, 404);
-  assert.equal((await call(ADM, 'POST', '/api/admin/risk/simulate', { size: true, rules: true }, 'qaadmintok')).status, 400);
-  assert.equal((await call(ADM, 'POST', '/api/admin/risk/simulate', { size: 50000, rules: { maxLoss: true } }, 'qaadmintok')).status, 400);
-  assert.equal((await call(ADM, 'POST', '/api/admin/risk/simulate', { size: 1 }, 'qaadmintok')).status, 400);
+LT('admin writes with malformed input: 400 or 404, never 500 (admin session)', async () => {
+  for (const b of ['{}', '[1,2]', '{"value":null}']) assert.equal((await call(ADM, 'PUT', '/api/admin/store/qa.launchfix', b, tok('admin'))).status, 400, b);
+  assert.equal((await call(ADM, 'PUT', '/api/admin/integrations/no-such-thing', {}, tok('admin'))).status, 404);
+  assert.equal((await call(ADM, 'PUT', '/api/admin/seo/pages', { path: '/no-such-page' }, tok('admin'))).status, 404);
+  assert.equal((await call(ADM, 'POST', '/api/admin/risk/simulate', { size: true, rules: true }, tok('admin'))).status, 400);
+  assert.equal((await call(ADM, 'POST', '/api/admin/risk/simulate', { size: 50000, rules: { maxLoss: true } }, tok('admin'))).status, 400);
+  assert.equal((await call(ADM, 'POST', '/api/admin/risk/simulate', { size: 1 }, tok('admin'))).status, 400);
 });
 LT('risk detector thresholds: a negative or non-number threshold is refused (400)', async () => {
-  assert.equal((await call(ADM, 'PUT', '/api/admin/store/risk.detectors', { value: { hedge: { on: true, th: [-5] } } }, 'qaadmintok')).status, 400);
-  assert.equal((await call(ADM, 'PUT', '/api/admin/store/risk.detectors', { value: { hedge: { on: true, th: ['x'] } } }, 'qaadmintok')).status, 400);
+  assert.equal((await call(ADM, 'PUT', '/api/admin/store/risk.detectors', { value: { hedge: { on: true, th: [-5] } } }, tok('admin'))).status, 400);
+  assert.equal((await call(ADM, 'PUT', '/api/admin/store/risk.detectors', { value: { hedge: { on: true, th: ['x'] } } }, tok('admin'))).status, 400);
 });
 LT('/help and trailing-slash pages redirect on the lane server', async () => {
   const h = await call('fundedsky.localhost', 'GET', '/help'); assert.equal(h.status, 301); assert.match(h.location, /help\.fundedsky\.com/);

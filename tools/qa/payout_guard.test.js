@@ -95,6 +95,9 @@ async function mkUser(n, o = {}) {
   const u = await db.one(`INSERT INTO users(tid,email,pass_hash,first,last,role,status,kyc_status,verified,mfa_on,country,points) VALUES($1,$2,'x','Guard',$3,$4,'active','verified',true,$5,'United States',$6) RETURNING id`,
     [`${TAG}-${n}`, `${TAG.toLowerCase()}-${n}@example.invalid`, n, o.role || 'trader', !!o.staff, o.points || 0]);
   made.users.push(u.id);
+  // accepted the legal documents in force, as a trader who signed up has (legal.guard answers 403 to buying and payouts otherwise;
+  // Terms 4.2 of Dec 23 asks again)
+  const now = new Date().toISOString(); await db.q('UPDATE users SET agreements=$2 WHERE id=$1', [u.id, JSON.stringify(Object.fromEntries(require('../../server/legal').DOCS.map((d) => [d[0], now])))]);
   const m = await db.one("INSERT INTO payout_methods(user_id,rail,label,is_default,unlock_at) VALUES($1,'USDC',$2,true,now()-interval '3 days') RETURNING id", [u.id, WALLET]);
   return { id: u.id, method: m.id };
 }
@@ -119,10 +122,10 @@ function api(host, method, path, tok, body) {
     rq.on('error', reject); if (data) rq.write(data); rq.end(); });
 }
 
-let T, S, O, T2, T3, T4, FIN, SUP, CASE;
+let T, S, O, T2, T4, FIN, SUP, CASE;
 test.before(async () => {
   if (!DB_OK) return;
-  T = await mkUser('trader'); T2 = await mkUser('trader2'); T3 = await mkUser('trader3', { points: 10000 });
+  T = await mkUser('trader'); T2 = await mkUser('trader2');
   S = await mkUser('staffself', { role: 'admin', staff: true }); O = await mkUser('staffother', { role: 'admin', staff: true });
   T4 = await mkUser('trader4', { points: 40 }); FIN = await mkUser('finance', { role: 'finance', staff: true }); SUP = await mkUser('support', { role: 'support', staff: true });
 });
@@ -136,6 +139,7 @@ test.after(async () => {
         const b = await db.one("SELECT v FROM kv WHERE k='store.batches'"); if (b && Array.isArray(b.v)) await db.q("UPDATE kv SET v=$1 WHERE k='store.batches'", [JSON.stringify(b.v.filter((x) => !(x.codes || []).some((c) => codes.includes(c))))]);
       }
       for (const t of ['payouts', 'trades', 'trades_void', 'days']) await db.q(`DELETE FROM ${t} WHERE account_id = ANY($1)`, [ids]).catch((e) => console.error('cleanup', t, e.message));
+      await db.q('DELETE FROM trade_accounts WHERE fs_account = ANY($1)', [ids]).catch((e) => console.error('cleanup trade_accounts', e.message));
       await db.q('DELETE FROM accounts WHERE id = ANY($1)', [ids]).catch((e) => console.error('cleanup accounts', e.message));
       await db.q('DELETE FROM orders WHERE user_id = ANY($1)', [uids]).catch((e) => console.error('cleanup orders', e.message));
       for (const t of ['sessions', 'notifications', 'points_log', 'payout_methods']) await db.q(`DELETE FROM ${t} WHERE user_id = ANY($1)`, [uids]).catch((e) => console.error('cleanup', t, e.message));
@@ -380,16 +384,41 @@ e2e('back office: own payout refused on approve (first and second), release, Mar
   r = await A(oTok, `/payouts/${code}/pay`, { tx: TX() }); assert.equal(r.status, 200, r.text); assert.equal(await pst(code), 'paid');
 });
 
+// A FundedSky Trade funded account (Classic 50K, 80% split) with 3 profitable UTC days and +$900, set up through an in-process engine
+// on a fake price feed (as payout_lock.test.js fundedReady; nothing reaches Hyperliquid). Everything after that goes over HTTP to the
+// lane server: the payout request, the redeem and the cancel. Its trade account and rows are removed at the end with the account.
+async function perpsFundedReady(uid) {
+  const EventEmitter = require('events'); const ENG = require('../../server/trade/engine'); const B = require('../../server/trade/bridge');
+  class FakeFeed extends EventEmitter { instrument() { return null; } quote() { return null; } async bookFor() { return null; } book() { return null; } watch() { return true; } unwatch() {} }
+  const tids = []; const E = ENG.create({ db, feed: new FakeFeed(), cfg: { startBalance: 10000, takerBps: 0, makerBps: 0, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 5, maxPositionNotional: 5e7, bookMaxAge: 3000, execDelayMs: 0 }, markets: {}, scope: async () => tids, audit: async () => {} });
+  B.use(E);
+  const od = await db.one("INSERT INTO orders(code,user_id,kind,items,subtotal,total,status,paid_at) VALUES('FS-ORD-' || nextval('seq_order'),$1,'evaluation',$2,399,399,'paid',now()) RETURNING id", [uid, JSON.stringify([{ plan: 'classic', size: 50000, qty: 1, unit: 399, addons: [] }])]);
+  const id = await db.tx((c) => core.createAccount(c, { userId: uid, plan: 'classic', size: 50000, kind: 'funded', orderId: od.id, addons: [], fees: { price: 399, activation: 0, reset: 0 } })); made.accounts.push(id);
+  const ta = await db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [id]); tids.push(ta.id);
+  const day = (n) => R.utcDay(new Date(Date.now() - n * 864e5));
+  for (const [i, n] of [3, 2, 1].entries()) await db.q('INSERT INTO trade_days(acct_id,day,start_equity,end_equity) VALUES($1,$2,$3,$4) ON CONFLICT (acct_id,day) DO UPDATE SET start_equity=$3, end_equity=$4', [ta.id, day(n), 50000 + i * 300, 50300 + i * 300]);
+  await E.withFs(id, (t, x) => E.adjust(t, x, { amount: 900, key: 'qa-pg-' + id, reason: 'QA profit' }));
+  await db.q('UPDATE trade_days SET start_equity=50900 WHERE acct_id=$1 AND day=$2', [ta.id, R.utcDay()]); await db.q('UPDATE trade_accounts SET day_start_equity=50900 WHERE id=$1', [ta.id]);
+  return { id, ta };
+}
+
 e2e('a split boost is refused while a payout is open on the account, and works once it is cancelled', async () => {
-  const tok = await mkSession(T3.id); const acct = await mkAcct(T3.id); await ready(acct);
-  const { code } = await core.requestPayout(T3.id, acct, 500, T3.method);
-  let r = await api('app', 'POST', '/api/rewards/r5/redeem', tok, { account: acct });
+  // the split reward as the store sells it now (content.rewards, priced by funded size in rewardprice.js): its price for a $50K
+  // account and its value, which on FundedSky Trade is at most 90% (index.js redeem; rules.perpsFinish caps the split)
+  const r5 = (await require('../../server/content').rewards()).find((x) => x.id === 'r5'); assert.ok(r5 && r5.type === 'split', 'r5 is the split reward');
+  const price = Number((r5.bySize || {})[50000]); const value = Number(r5.value); assert.ok(price > 0, 'r5 has a $50K price'); assert.ok(value > 80 && value <= 90, 'r5 raises an 80% split, at most to 90%');
+  const U = await mkUser('trader3p', { points: price + 1000 }); const tok = await mkSession(U.id); const { id: acct } = await perpsFundedReady(U.id);
+  const cat = await core.catalog(); assert.equal(R.rulesFor(cat, await row(acct)).split, 80, 'a Classic funded account pays 80% before the boost');
+  let r = await api('app', 'POST', '/api/payouts', tok, { account: acct, method: U.method }); assert.equal(r.status, 200, r.text); const code = r.json.code || (r.json.payout || {}).code; assert.ok(code, r.text);
+  assert.ok((await db.one('SELECT pay_lock FROM trade_accounts WHERE fs_account=$1', [acct])).pay_lock, 'the request locks the trade account');
+  r = await api('app', 'POST', '/api/rewards/r5/redeem', tok, { account: acct });
   assert.equal(r.status, 400, r.text); assert.match(r.json.error, /has a payout in progress/);
-  assert.equal((await db.one('SELECT points FROM users WHERE id=$1', [T3.id])).points, 10000); assert.equal(((await row(acct)).perks || {}).splitOnce, undefined);
+  assert.equal((await db.one('SELECT points FROM users WHERE id=$1', [U.id])).points, price + 1000, 'no credits spent'); assert.equal(((await row(acct)).perks || {}).splitOnce, undefined);
   r = await api('app', 'POST', `/api/payouts/${code}/cancel`, tok, {}); assert.equal(r.status, 200, r.text);
+  assert.equal((await db.one('SELECT pay_lock FROM trade_accounts WHERE fs_account=$1', [acct])).pay_lock, null, 'the cancel unlocks it');
   r = await api('app', 'POST', '/api/rewards/r5/redeem', tok, { account: acct }); assert.equal(r.status, 200, r.text);
-  const a = await row(acct); assert.equal(Number(a.perks.splitOnce), 95); assert.equal((await db.one('SELECT points FROM users WHERE id=$1', [T3.id])).points, 1000);
-  assert.equal(R.payoutQuote(await core.catalog(), a).split, 95);
+  const a = await row(acct); assert.equal(Number(a.perks.splitOnce), value); assert.equal((await db.one('SELECT points FROM users WHERE id=$1', [U.id])).points, 1000, 'charged the $50K price');
+  assert.equal(R.rulesFor(cat, a).split, value, 'the next payout is at the boosted split');
 });
 
 e2e('back office: staff cannot add themselves as an affiliate or change their own record; another person can', async () => {

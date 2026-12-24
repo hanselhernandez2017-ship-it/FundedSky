@@ -16,7 +16,7 @@
 //
 // The database tests build their own fixtures (a trader with a perps evaluation, a funded and a breached account, each with its
 // FundedSky Trade account T<id>; an affiliate; another trader) and remove them at the end, so they pass on any local database,
-// seeded or not. With DC_E2E set the seeded test traders (ids 20294, 20301) are used instead.
+// seeded or not. The end-to-end part uses the same fixtures, with a short-lived dashboard session of its own for the trader.
 //
 // Covers: the five commands and their options, deferred private answers, the link prompt, only the asker's own accounts (another
 // trader's account reads as "no account"), the FundedSky Trade numbers (T<id>, equity, day start equity, max loss and daily loss
@@ -57,7 +57,7 @@ I.seen = async () => {};
 
 const C = { botToken: 'standin-bot-token', guildId: '111111111111111111', appId: '600000000000000001' };
 const ME = '700000000000000001'; const AFFD = '700000000000000002'; const NOBODY = '700000000000000003';
-let TRADER = 20294; let AFFU = 20301; let OTHER = 0;
+let TRADER = 0; let AFFU = 0; let OTHER = 0; let TSESS = '';
 const TAG = 'DCT' + Date.now().toString(36).toUpperCase();
 const FIX = { trade: {}, aff: null };
 let n = 0;
@@ -94,7 +94,6 @@ const keep = {};
 test.before(async () => {
   await ready; A._t.hits.clear();
   if (!DB_OK) return;
-  if (E2E) { for (const id of [TRADER, AFFU]) keep[id] = await dbm.one('SELECT discord_id, status FROM users WHERE id=$1', [id]); await dbm.q('UPDATE users SET discord_id=NULL WHERE discord_id = ANY($1)', [[ME, AFFD, NOBODY]]); await dbm.q('UPDATE users SET discord_id=$2 WHERE id=$1', [TRADER, ME]); await dbm.q('UPDATE users SET discord_id=$2 WHERE id=$1', [AFFU, AFFD]); return; }
   await dbm.q('UPDATE users SET discord_id=NULL WHERE discord_id = ANY($1)', [[ME, AFFD, NOBODY]]);
   TRADER = await mkUser('t', ME); AFFU = await mkUser('a', AFFD); OTHER = await mkUser('o', '700000000000000009');
   keep[TRADER] = { discord_id: ME, status: 'active' }; keep[AFFU] = { discord_id: AFFD, status: 'active' };
@@ -106,11 +105,9 @@ test.before(async () => {
 });
 test.after(async () => {
   if (DB_OK) {
-    if (E2E) { for (const [id, v] of Object.entries(keep)) if (v) await dbm.q('UPDATE users SET discord_id=$2, status=$3 WHERE id=$1', [id, v.discord_id, v.status]); }
-    else {
-      await dbm.q('DELETE FROM trade_accounts WHERE fs_account LIKE $1', [TAG + '%']); await dbm.q('DELETE FROM accounts WHERE id LIKE $1', [TAG + '%']); await dbm.q('DELETE FROM users WHERE tid LIKE $1', [TAG + '%']);
-      if (FIX.affKeep) await dbm.q("UPDATE kv SET v=$1 WHERE k='list.affiliates'", [JSON.stringify(FIX.affKeep.v)]); else await dbm.q("DELETE FROM kv WHERE k='list.affiliates'");
-    }
+    await dbm.q('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE tid LIKE $1)', [TAG + '%']);
+    await dbm.q('DELETE FROM trade_accounts WHERE fs_account LIKE $1', [TAG + '%']); await dbm.q('DELETE FROM accounts WHERE id LIKE $1', [TAG + '%']); await dbm.q('DELETE FROM users WHERE tid LIKE $1', [TAG + '%']);
+    if (FIX.affKeep) await dbm.q("UPDATE kv SET v=$1 WHERE k='list.affiliates'", [JSON.stringify(FIX.affKeep.v)]); else await dbm.q("DELETE FROM kv WHERE k='list.affiliates'");
     await dbm.q('DELETE FROM campaigns WHERE name LIKE $1', ['dc_trader test %']);
   }
   standin.close(); try { await dbm.pool.end(); } catch (e) { /* no database */ }
@@ -354,13 +351,18 @@ test('end to end: signed /account, /rules, /promo, /faq and autocomplete on the 
     assert.ok(on, 'the lane answers signed interactions with the test setup');
     const bad = await req(E2E, 'POST', '/discord/interactions', JSON.stringify(cmd('account')), Object.assign(host(''), { 'x-signature-ed25519': '00'.repeat(64), 'x-signature-timestamp': String(Math.floor(Date.now() / 1000)) }));
     assert.equal(bad.status, 401, 'an unsigned interaction is refused');
-    const boot = JSON.parse((await req(E2E, 'GET', '/api/trader/boot', null, Object.assign(host('app'), { cookie: 'fs_sess=qatrader1tok' }))).text);
-    assert.equal(boot.ME.tid, (await dbm.one('SELECT tid FROM users WHERE id=$1', [TRADER])).tid, 'qatrader1tok is the linked test trader');
+    // the fixture trader's own dashboard session (removed with the fixtures), to compare with what the commands show
+    TSESS = 'dct' + crypto.randomBytes(16).toString('hex'); await dbm.q("INSERT INTO sessions(token,hashed,user_id,ua,ip,expires_at) VALUES($1,true,$2,'dc_trader test','127.0.0.1',now()+interval '1 hour')", [crypto.createHash('sha256').update(TSESS).digest('hex'), TRADER]);
+    const boot = JSON.parse((await req(E2E, 'GET', '/api/trader/boot', null, Object.assign(host('app'), { cookie: 'fs_sess=' + TSESS }))).text);
+    assert.equal(boot.ME.tid, (await dbm.one('SELECT tid FROM users WHERE id=$1', [TRADER])).tid, 'the session is the linked fixture trader');
+    assert.ok(boot.ACC.length >= 2, 'the fixture accounts are on the dashboard');
     const it = cmd('account'); const r = await send(it); assert.deepEqual(r.json, { type: 5, data: { flags: 64 } });
     const b = await followUp(it); assert.ok(b && b.embeds && b.embeds.length, 'the answer arrived at the stand-in');
     for (const e of b.embeds) { const x = boot.ACC.find((y) => e.title.endsWith(' ' + (y.plan || '')) || e.title.includes('$' + y.size)); assert.ok(/^(T\d+|Pending) · \$/.test(e.title), e.title); assert.ok(fieldOf(e, 'Equity') || fieldOf(e, 'Balance') || fieldOf(e, 'FundedSky Trade Account')); assert.match(e.description, /FundedSky Trade|\*\*/); void x; }
     const ac = await send(auto('account', 'account', '')); assert.equal(ac.json.type, 8); assert.ok(ac.json.data.choices.every((c) => boot.ACC.some((y) => y.id === c.value)));
-    const it2 = cmd('rules', { account: boot.ACC[0].id }); await send(it2); const rb = await followUp(it2); assert.equal(rb.embeds[0].title, 'Rules for This Account');
+    // /rules on the evaluation (a static max loss, as in the database test; a funded account's trails the highest balance)
+    const ev = boot.ACC.find((y) => y.id === FIX.eval); assert.ok(ev, 'the fixture evaluation is on the dashboard');
+    const it2 = cmd('rules', { account: ev.id }); await send(it2); const rb = await followUp(it2); assert.equal(rb.embeds[0].title, 'Rules for This Account');
     assert.ok(rb.embeds[0].fields.some((f) => f.name === 'Max Loss (Static)'), 'the perps rule rows');
     const it3 = cmd('promo', {}, NOBODY); await send(it3); const pb = await followUp(it3); assert.ok(pb.content === 'No promo right now.' || (pb.embeds && pb.embeds[0].title));
     const it4 = cmd('faq', { question: 'payout' }, NOBODY); await send(it4); const fb = await followUp(it4); assert.ok(fb.content || fb.embeds[0].title === 'Help Center');

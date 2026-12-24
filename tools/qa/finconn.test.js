@@ -23,7 +23,16 @@ if (process.env.NODE_ENV === 'production' || !/^postgres:\/\/[^@]*@(localhost|12
 const PORT = +(process.env.FS_PORT || 0); if (!(PORT >= 8101 && PORT <= 8199)) { console.error('finconn.test: set FS_PORT to the lane port (8101-8199).'); process.exit(1); }
 const db = require(path.join(__dirname, '..', '..', 'server', 'db.js'));
 const PATH = '/api/intercom/fin/summary';
-const TRADER_TID = 'T-30678'; const TRADER_ID = 20294;
+// The test trader: the user behind FS_TRADER_TOKEN, else qa-trader1 (tools/dev/test-sessions.local.md); never a fixed id, since
+// the local database is made again at times.
+let TRADER_TID = ''; let TRADER_ID = 0;
+async function qaTrader() {
+  const tok = process.env.FS_TRADER_TOKEN || ''; const h = crypto.createHash('sha256').update(tok).digest('hex');
+  const u = (tok && await db.one("SELECT u.id, u.tid FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role='trader' AND u.status='active' AND s.token IN ($1,$2) LIMIT 1", [tok, h]))
+    || await db.one("SELECT id, tid FROM users WHERE email='qa-trader1@example.test' AND role='trader' AND status='active'");
+  if (!u) throw new Error('finconn.test: no test trader (set FS_TRADER_TOKEN to a trader session from tools/dev/test-sessions.local.md).');
+  return u;
+}
 
 function req(method, p, headers) {
   return new Promise((ok, no) => {
@@ -45,6 +54,7 @@ function admPost(p, sess) {
 
 let saved = { kv: null, ic: null }; let TOKEN = ''; const START = new Date();
 test.before(async () => {
+  const t = await qaTrader(); TRADER_TID = t.tid; TRADER_ID = t.id;
   saved.kv = await db.one("SELECT v FROM kv WHERE k='intercom.fin'");
   saved.ic = await db.one("SELECT * FROM integrations WHERE id='intercom'");
 });
@@ -119,6 +129,15 @@ test('test trader: 200, expected shape, nothing private', async () => {
     assert.ok(['active', 'passed', 'in review', 'paused', 'paused today', 'breached', 'closed'].includes(a.status), a.status);
     for (const k of ['balance', 'startBalance', 'profit']) assert.equal(typeof a[k].usd, 'number');
     assert.match(a.balance.text, /^-?\$[\d,]+\.\d\d$/);
+    if (a.platform === 'FundedSky Trade') {
+      // perps (finconn perpsAccount, Dec 20): the engine's equity and lines in UTC; no contracts, trading days, floor or resets
+      assert.ok(a.tradeAccount); assert.equal(typeof a.equity.usd, 'number'); assert.ok(a.maxLoss.type && typeof a.maxLoss.amount.usd === 'number');
+      for (const k of ['line', 'roomLeft']) assert.ok(a.maxLoss[k] === null || typeof a.maxLoss[k].usd === 'number', 'maxLoss.' + k);
+      assert.ok(a.dailyLossLimit === 'none' || typeof a.dailyLossLimit.limit.usd === 'number');
+      assert.equal(a.contracts, undefined); assert.equal(a.tradingDays, undefined); assert.match(a.resets, /No resets/); assert.ok(a.leverageByMarket && a.created.iso);
+      if (a.kind === 'evaluation') { assert.ok(a.profitTarget === 'none' || typeof a.profitTarget.progressPct === 'number'); assert.equal(a.minimumTradingDays, 'none'); }
+      continue;
+    }
     assert.ok(a.maxLoss.type && typeof a.maxLoss.floor.usd === 'number' && typeof a.maxLoss.roomLeft.usd === 'number');
     assert.ok(a.dailyLossLimit === 'none' || typeof a.dailyLossLimit.limit.usd === 'number');
     if (a.profitTarget) assert.ok(a.consistency === 'none' || (typeof a.consistency.limitPct === 'number' && a.consistency.scope === 'whole evaluation'));
@@ -127,10 +146,16 @@ test('test trader: 200, expected shape, nothing private', async () => {
     if (a.kind === 'evaluation' || a.kind === 'competition') { assert.ok(a.profitTarget && typeof a.profitTarget.progressPct === 'number'); assert.equal(typeof a.tradingDays.required, 'number'); }
   }
   // the numbers match the database the dashboard reads
-  const db1 = await db.one('SELECT balance, floor FROM accounts WHERE id=$1', ['FS-50K-3493']); const a1 = j.accounts.find((a) => a.code === 'FS-50K-3493');
-  if (a1) { assert.equal(a1.balance.usd, Number(db1.balance)); assert.equal(a1.maxLoss.floor.usd, Number(db1.floor)); }
+  for (const a1 of j.accounts) {
+    const db1 = await db.one('SELECT a.balance, a.floor, t.balance AS tbal FROM accounts a LEFT JOIN trade_accounts t ON t.fs_account=a.id WHERE a.id=$1 AND a.user_id=$2', [a1.code, TRADER_ID]);
+    assert.ok(db1, 'the account is the trader\'s own: ' + a1.code);
+    if (a1.platform === 'FundedSky Trade') assert.ok(Math.abs(a1.balance.usd - Number(db1.tbal)) < 0.006, a1.code + ' balance is the engine\'s');
+    else { assert.equal(a1.balance.usd, Number(db1.balance)); assert.equal(a1.maxLoss.floor.usd, Number(db1.floor)); }
+  }
   assert.ok(Array.isArray(j.payouts.byFundedAccount) && Array.isArray(j.payouts.recent) && j.payouts.recent.length <= 10);
-  for (const p of j.payouts.byFundedAccount) { assert.equal(typeof p.canRequestNow, 'boolean'); assert.ok(Array.isArray(p.reasons)); assert.ok(p.canRequestNow || p.reasons.length > 0); assert.ok(p.split); }
+  for (const p of j.payouts.byFundedAccount) { assert.equal(typeof p.canRequestNow, 'boolean'); assert.ok(Array.isArray(p.reasons)); assert.ok(p.canRequestNow || p.reasons.length > 0);
+    // perps (perpsPayoutState): the split as a number, with the bridge's quote; futures accounts: the split as text
+    if (p.tradeAccount) { assert.ok(typeof p.splitPct === 'number' && p.splitPct > 0 && p.splitPct <= 100, 'splitPct'); assert.equal(typeof p.maxIfEligible.usd, 'number'); assert.ok(p.capText && p.window); } else assert.ok(p.split); }
   assert.ok(['not started', 'in review', 'approved', 'action needed'].includes(j.identity.status)); assert.deepEqual(Object.keys(j.identity).sort(), ['detail', 'status']);
   assert.ok(Array.isArray(j.orders) && j.orders.length <= 10);
   // nothing private: the trader's own details, and the words and shapes of private fields

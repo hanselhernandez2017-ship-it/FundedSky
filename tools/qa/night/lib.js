@@ -49,7 +49,16 @@ const lastAudit = (action, target) => one('SELECT * FROM audit WHERE action=$1' 
 const auditSince = (id, action, target) => one('SELECT * FROM audit WHERE id>$1 AND action=$2' + (target != null ? ' AND target=$3' : '') + ' ORDER BY id DESC LIMIT 1', target != null ? [id, action, String(target)] : [id, action]);
 const maxId = async (t) => Number((await one(`SELECT COALESCE(max(id),0) m FROM ${t}`)).m);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const TOK = { admin: 'localadmintoken123', support: 'qasupporttok', risk: 'qarisktok', finance: 'qafinancetok', trader1: 'qatrader1tok', trader2: 'qatrader2tok' };
+// Session tokens of the local test users: NT_<ROLE>_TOKEN (NT_ADMIN_TOKEN, ..., NT_TRADER1_TOKEN), else the table in
+// tools/dev/test-sessions.local.md (git-ignored, made with the local database; the first trader row is trader1, the second trader2).
+// No tokens are written here: they change when the local database is made again.
+const TOK = (() => {
+  const out = {}; let rows = [];
+  try { rows = fs.readFileSync(__dirname + '/../../dev/test-sessions.local.md', 'utf8').split('\n').map((l) => l.split('|').map((c) => c.trim())).filter((c) => c.length >= 5 && /^[a-z]+$/.test(c[1]) && c[3] && c[3] !== 'Token'); } catch (e) { rows = []; }
+  let n = 0; for (const c of rows) { const k = c[1] === 'trader' ? 'trader' + (++n) : c[1]; if (!out[k]) out[k] = c[3]; }
+  for (const k of ['admin', 'support', 'risk', 'finance', 'trader1', 'trader2']) { const v = process.env['NT_' + k.toUpperCase() + '_TOKEN']; if (v) out[k] = v; }
+  return out;
+})();
 // A fresh trader (example.com address, so emails land in the outbox), confirmed, with a session. opt.kyc: 'verified' etc.
 async function mkTrader(tag, opt = {}) {
   const email = `nt-${tag}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}@example.com`; const pw = 'NightPass' + Math.random().toString(36).slice(2, 6) + '9Z';
