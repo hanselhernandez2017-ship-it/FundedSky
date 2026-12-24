@@ -11,7 +11,7 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-24 02:03 UTC, commit 92359ac (stats swipe hint under the tiles).
+- Last deploy: 2026-12-24 16:22 UTC, commit 6e96958 (mobile pixel-perfect pass, Sky 10 s answers, policy footer split).
 
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
