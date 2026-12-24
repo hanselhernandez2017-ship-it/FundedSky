@@ -10,7 +10,7 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 3 | PAY | Connect Rise for payouts | Waiting (owner) | Owner enters keys in Back Office |
 | 4 | PAY | Staging test purchase end to end | Waiting (owner) | Owner pastes sandbox keys into staging Back Office; staging domains must verify |
 | 5 | PAY | Live Stripe account tidy-up | Waiting (owner) | Live webhook; statement descriptor FUNDEDSKY.COM; support email |
-| 6 | ENG | Fix 5 failing local test suites | Todo | auth_night, finconn, finconn_actions, mk_send, perps_review_fix #5 |
+| 6 | ENG | Fix 5 failing local test suites | Done | All 80 tools/qa suites pass (stale tests updated) |
 | 7 | ENG | Deploy classic Packs page + phone wrap fix | Done | Deployed 2026-12-24 (97623d1) |
 | 8 | SUP | help.fundedsky.com HTTPS | Todo | Intercom › Settings › Help Center › Domain: HTTPS (quick setup) + set live; needs Chrome on the owner's computer |
 | 9 | SUP | Help Center FAQ sub-headings | Todo | Common FAQs and Risk and Compliance FAQ: h3 became full headings in Intercom |
@@ -25,3 +25,5 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 18 | OPS | Slack alerts webhook | Waiting (owner) | |
 | 19 | MKT | Leverage limits and OI caps shown in Help Center match live trading settings | Todo | Verify live trading settings |
 | 20 | MKT | Remove the FundedSky Hoodie (merch) from the rewards store | Todo | Owner: no merch at launch. Seed default in server/content-seed.json + live Back Office store item (needs the owner's Chrome) |
+| 21 | ENG+SUP | Sky (Fin) says a reset link was sent when Forgot Password's hourly cap blocks it | Doing | senior-dev + reviewer |
+| 22 | ENG | Checkout sticky pay bar slimmer on phones; shorter cookie banner on phones | Todo | Owner to decide |

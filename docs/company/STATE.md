@@ -45,7 +45,6 @@ Stripe webhook set up; domains added in Vercel DNS; test keys not entered yet.
 3. Company details in Back Office › Settings › Company.
 4. Lawyer review of Terms, Refund Policy, pack rules.
 5. One real purchase and one real payout tested end to end.
-6. Five local test suites fail and are not investigated: auth_night, finconn, finconn_actions, mk_send, perps_review_fix #5.
 
 ## Open Questions for the Owner
 - Exclude very cheap staff-code orders (e.g. under $X) from Comeback Pass eligibility?

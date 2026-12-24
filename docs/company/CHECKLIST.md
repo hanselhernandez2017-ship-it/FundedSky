@@ -35,5 +35,4 @@ Read before building. Each line is a real must-fix from past rounds; check your 
 
 ## Code habits
 - No `//` comment inside a one-line function. `node --check` every server file; `new Function` check every browser file.
-- Run the suites for what you touched; note pre-existing failures (currently auth_night, finconn, finconn_actions, mk_send,
-  perps_review_fix #5) instead of fixing them silently.
+- Run the suites for what you touched; all tools/qa suites pass on main, so any failure is yours to explain.
