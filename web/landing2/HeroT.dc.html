@@ -4258,6 +4258,32 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .cm3-s .go,.lp .cm3-g.n1 .cm3-s .go{position:absolute;inset:0;margin:0;width:100%;height:100%;padding:0;border:0;background:none;font-size:0;border-radius:16px}
 }
 @media (prefers-reduced-motion:reduce){.lp .cm3-s,.lp .cm3-s .go{transition:none}.lp .cm3-s:hover{transform:none}}
+
+/* phone: centred hero and banner copy, number tiles in one swipe row (owner, Dec 23) */
+@media (max-width:760px){
+ .lp .ht .ht-copy,.lp .cm3-head,.lp .ed2-tx,.lp .sp2-tx,.lp .bl2-head,.lp .tf-card-t{text-align:center}
+ .lp .sp2-tx,.lp .bl2-head{align-items:center}
+ .lp .ht .ht-list li{display:block}
+ .lp .ht .ht-list svg{display:inline-block;vertical-align:-3px;margin:0 7px 0 0}
+ .lp .ht .ht-stats{justify-content:center}
+ .lp .ht .ht-h{text-wrap:balance}
+ .lp .tf-card{grid-template-columns:minmax(0,1fr)}.lp .tf-card-t{min-width:0}
+ .lp .tf-card-p{margin-left:auto;margin-right:auto}
+ .lp .st2-grid{display:flex;justify-content:safe center;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin:0 -20px;padding:0 20px;scroll-padding:0 20px}
+ .lp .st2-grid::-webkit-scrollbar{display:none}
+ .lp .st2-it{flex:0 0 min(64%,240px);scroll-snap-align:start}
+ .lp section.st2{padding-bottom:40px}
+ .lp section.ed2 .ed2-t .btn{height:44px}
+ .lp .pc2-badges span:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)),.lp .fc2-chips li:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){height:auto;min-height:34px;padding-top:5px;padding-bottom:5px;text-align:left}
+}
+@media (max-width:360px){
+ .lp .ce2-item{width:260px;height:184px}
+ .lp .ce2-scale{transform:scale(.4643)}
+ .lp .ed2-art.chat .tag.t2{bottom:4px;left:8px}
+ .lp .ed2-art.chat .msg.m1{bottom:44px}
+ .lp .ed2-art.edu .vid .tt{font-size:17px;top:26px}
+ .lp .ed2-art.edu .vid .pl{width:30px;height:30px;bottom:9px}
+}
 </style>
 </helmet>
 <div class="lp {{ themeCls }}">
