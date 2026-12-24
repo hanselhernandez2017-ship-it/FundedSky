@@ -34,6 +34,7 @@ a{color:#7CC4FF}a:hover{color:#A9D8FF}
 .fs-gval{align-self:center}
 .fs-g4p{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .fs-mprog{display:none}
+.fs-swh{display:none}
 button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4FF;outline-offset:2px}
 @media (min-width:761px) and (max-width:1000px){.fs-secure{display:none!important}.fs-steps{gap:8px!important;white-space:nowrap}.fs-sep{width:24px!important}}
 @media (min-width:761px) and (max-width:1180px){.fs-g4p{grid-template-columns:repeat(2,minmax(0,1fr))}.fs-gc{grid-template-columns:auto minmax(0,1fr)!important}.fs-gval{grid-column:1 / -1;flex-direction:row!important;align-items:center!important;justify-content:space-between;border-top:1px solid #26262A;padding-top:14px}.fs-gval>p{display:none}}
@@ -59,10 +60,16 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 .fs-mprog{display:flex!important}
 .fs-main{padding:24px 20px 32px!important;gap:28px!important}
 .fs-col{gap:28px!important}
-.fs-h1{font-size:28px!important;line-height:32px!important}
+.fs-h1{font-size:min(28px,8.4vw)!important;line-height:32px!important}
+.fs-h1>span{display:block;text-wrap:balance}
+.fs-swh{display:flex;align-items:center;justify-content:center;gap:6px;margin:0;font-size:13px;line-height:18px;font-weight:600;color:#9C9693;text-align:center}.fs-swh svg{flex:none}
+.fs-g3.sw-none+.fs-swh,.fs-g4.sw-none+.fs-swh,.fs-dots:not(:has(i))+.fs-swh{display:none}
+#rulebox>div{flex-wrap:wrap;row-gap:2px!important}#rulebox dd{margin-left:auto!important;text-wrap:balance}
+.fs-ll{text-wrap:balance}
+.fs-go{min-width:132px;justify-content:center;box-sizing:border-box}
 .fs-lead{font-size:15px!important;line-height:22px!important}
 .fs-g3{display:flex!important;flex-wrap:nowrap;gap:10px!important;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain;position:relative;margin:0 -20px;padding:14px 20px 4px!important;scroll-padding-inline:20px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent)}
-.fs-g3 .fs-opt{flex:0 0 40vw;min-width:0;min-height:76px!important;padding:12px 14px!important;scroll-snap-align:center;align-items:center!important}
+.fs-g3 .fs-opt{flex:0 0 max(40vw,160px);min-width:0;min-height:76px!important;padding:12px 14px!important;scroll-snap-align:center;align-items:center!important}
 .fs-pdesc{display:none}
 .fs-rhd{flex-wrap:wrap;row-gap:0!important}.fs-rhd>span:first-child{white-space:nowrap}
 .fs-rdot{display:none}
@@ -82,13 +89,27 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 .fs-rulehd,.fs-code{min-height:44px!important}
 .fs-qbtn,.fs-more,.fs-lnk,.fs-gval button,.fs-bar a[href="#order"]{position:relative!important}
 .fs-qbtn:after,.fs-more:after,.fs-gval button:after,.fs-bar a[href="#order"]:after{content:'';position:absolute;inset:-5px}
-.fs-qbtn:after{inset:-8px -5px}
-.fs-lnk:after{content:'';position:absolute;inset:-13px -8px}
+.fs-qbtn:after{inset:-8px -7px}
+.fs-lnk:after{content:'';position:absolute;inset:-14px -11px}
 .fs-more:after,.fs-gval button:after,.fs-bar a[href="#order"]:after{inset:-13px -8px}
+.fs-bar a[href="#order"]:after{inset:-14px -8px}
 }
+@media (max-width:360px){.fs-promo{flex-direction:column}.fs-promo>input{flex:none!important;width:100%}}
 .fs-gcv .pv{filter:none!important}.fs-gpk{border-radius:2px;box-shadow:0 6px 12px rgba(0,0,0,.35),0 1px 3px rgba(0,0,0,.4)}
 
 @media (min-width:761px) and (max-width:1180px){.fs-g3{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+/* a phone held sideways: the wide layout, with plans on one row and finger-sized controls */
+@media (min-width:761px) and (max-height:500px) and (pointer:coarse){
+.fs-g3{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))!important}
+.fs-h1>span{display:block;text-wrap:balance}
+.fs-hdr>a:first-child{min-height:44px}
+.fs-qbtn{width:44px!important;height:44px!important}
+.fs-rulehd,.fs-code{min-height:44px!important}
+.fs-more,.fs-lnk,.fs-gval button{position:relative!important}
+.fs-more:after,.fs-lnk:after,.fs-gval button:after{content:'';position:absolute;inset:-13px -8px}
+.fs-gval button:after{inset:-9px -8px}
+.fs-lnk:after{inset:-14px -11px}
+}
 </style>
 </helmet>
 <div style="min-height: 1600px; background: #08080A; color: #F4F2F1; font-family: 'Mona Sans', system-ui, sans-serif;">
@@ -121,7 +142,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <section class="fs-col" style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 36px;">
 <div style="display: flex; flex-direction: column; gap: 10px;">
 <p class="fs-steps" style="margin: 0; font-size: 13px; letter-spacing: 0; color: #9C9693; font-weight: 500;">Step 1 of 3</p>
-<h1 class="fs-h1" style="margin: 0; font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.03em;">Choose Your Account. <span style="color: #7CC4FF;">Earn Your Funding.</span></h1>
+<h1 class="fs-h1" style="margin: 0; font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.03em;"><span>Choose Your Account.</span> <span style="color: #7CC4FF;">Earn Your Funding.</span></h1>
 <p class="fs-lead" style="margin: 0; font-size: 17px; line-height: 26px; color: #D4CFCD;">{{ leadText }}</p>
 <sc-if value="{{ catErr }}" hint-placeholder-val="{{ false }}"><div><button type="button" onClick="{{ retryCat }}" style="background: #FFFFFF; color: #111113; border: 0; border-radius: 4px; padding: 10px 18px; font-size: 14px; font-weight: 600; cursor: pointer;">Try Again</button></div></sc-if>
 </div>
@@ -141,6 +162,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </button>
 </sc-for>
 </div>
+<p class="fs-swh">Swipe to see every plan <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 <p style="margin: 0; font-size: 12px; line-height: 18px; color: #9C9693;">All accounts are simulated. Simulated or hypothetical results have inherent limitations, and past results do not guarantee future results. See the <a href="/risk-disclosure" style="color: inherit; text-decoration: underline; text-underline-offset: 2px;">Risk Disclosure</a>.</p>
 </div>
 
@@ -165,6 +187,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <button type="button" class="fs-opt" aria-pressed="{{ s.on }}" onClick="{{ s.pick }}" style="height: 68px; background: {{ s.bg }}; border: 1px solid {{ s.bd }}; border-radius: 8px; color: #F4F2F1; font: inherit; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 0 10px; min-width: 0; cursor: pointer;"><span class="fs-szb-w" style="width: 40px; height: 40px; flex: none;"><dc-import name="SizeBadge" size="{{ s.size }}" px="40" deco="true" hint-size="40px,40px"></dc-import></span><span class="fs-sztx" style="display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0;"><span style="font-family: 'Geist Mono', monospace; font-size: 20px; line-height: 24px; font-weight: 500;">{{ s.label }}</span><span style="font-size: 12px; line-height: 16px; color: {{ s.sub }}; white-space: nowrap;"><sc-if value="{{ s.compare }}"><s style="opacity: 0.6; margin-right: 4px;">{{ s.compare }}</s></sc-if>{{ s.price }}</span></span></button>
 </sc-for>
 </div>
+<p class="fs-swh">Swipe to see every size <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 <sc-if value="{{ actNote }}" hint-placeholder-val="{{ false }}"><p class="fs-act" style="margin: 0; display: flex; gap: 10px; align-items: baseline; font-size: 13px; line-height: 19px; color: #D4CFCD; background: #111113; border: 1px solid #26262A; border-left: 3px solid #7CC4FF; border-radius: 8px; padding: 10px 14px;"><b style="flex: none; font-family: 'Geist Mono', monospace; font-weight: 500; color: #7CC4FF;">{{ actFee }}</b><span>{{ actNote }}</span></p></sc-if>
 </div>
 
@@ -174,7 +197,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <span style="display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 15px; line-height: 20px; font-weight: 500;">{{ activeLabel }}</span><span style="font-size: 13px; line-height: 18px; color: #9C9693;">Each account has its own balance and rules. You reach them all with one FundedSky sign-in.</span></span>
 <span style="flex: none; display: flex; align-items: center; gap: 12px;"><button type="button" class="fs-qbtn" aria-label="One fewer account" onClick="{{ dec }}" disabled="{{ atMin }}">−</button><span style="min-width: 20px; text-align: center; font-family: 'Geist Mono', monospace; font-size: 17px; font-weight: 500;" aria-live="polite">{{ activeQty }}</span><button type="button" class="fs-qbtn" aria-label="One more account" onClick="{{ inc }}" disabled="{{ atMax }}">+</button></span>
 </div>
-<button type="button" onClick="{{ addLine }}" style="align-self: flex-start; min-height: 44px; background: transparent; border: 0; padding: 0; color: #7CC4FF; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;">+ Add a Different Account</button>
+<button type="button" onClick="{{ addLine }}" style="align-self: flex-start; min-height: 44px; background: transparent; border: 0; padding: 0; color: #7CC4FF; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;">+ Add Another Account</button>
 </div>
 
 <div style="display: flex; flex-direction: column; gap: 12px;">
@@ -190,6 +213,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </sc-for>
 </div>
 <div class="fs-dots" aria-hidden="true"><sc-for list="{{ bunDots }}" as="d" hint-placeholder-count="4"><i style="width: {{ d.w }}; background: {{ d.c }};"></i></sc-for></div>
+<p class="fs-swh">Swipe to see every bundle <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 </sc-if><sc-if value="{{ noBundles }}"><p style="margin: 0; font-size: 13px; line-height: 18px; color: #9C9693;">{{ noBundlesTxt }}</p></sc-if>
 <sc-if value="{{ hasLadder }}">
 <div style="display: flex; flex-direction: column; gap: 12px; margin-top: 12px;">
@@ -204,6 +228,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </sc-for>
 </div>
 <div class="fs-dots" aria-hidden="true"><sc-for list="{{ ladDots }}" as="d" hint-placeholder-count="4"><i style="width: {{ d.w }}; background: {{ d.c }};"></i></sc-for></div>
+<p class="fs-swh">Swipe to see every pack <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 <div class="fs-gc" style="display: flex; flex-wrap: wrap; align-items: center; gap: 18px 28px; padding: 20px 22px; border: 1px dashed {{ goal.line }}; border-radius: 8px; background: {{ goal.bg }};">
 <div class="fs-gcv" aria-hidden="true" style="position: relative; width: {{ goal.vw }}; height: {{ goal.vh }}; flex: none; isolation: isolate;">
 <div style="position: absolute; inset: 0; filter: {{ goal.fx }};"><sc-for list="{{ goal.stack }}" as="c" hint-placeholder-count="5"><span class="fs-gpk" style="position: absolute; top: 2px; left: {{ c.x }}; width: 52px; z-index: {{ c.z }}; transform: {{ c.sc }}; transform-origin: 0 0;"><dc-import name="PackCover" pack="{{ c.id }}" size="xs" hint-size="52px,73px"></dc-import></span></sc-for></div>
@@ -268,13 +293,13 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 
 <div style="display: flex; flex-direction: column; gap: 8px; border-top: 1px solid #26262A; padding-top: 16px;">
 <label for="promo" style="font-size: 13px; color: #9C9693;">Promo or Reward Code</label>
-<div style="display: flex; gap: 8px;"><input id="promo" class="fs-in" type="text" placeholder="Enter Code" value="{{ promoInput }}" onChange="{{ setPromo }}" onKeyDown="{{ promoKey }}" enterkeyhint="go" style="flex: 1; min-width: 0; height: 44px; box-sizing: border-box; background: #111113; border-radius: 4px; padding: 0 12px; color: #F4F2F1; font: inherit; font-size: 15px;"><button type="button" class="fs-opt" onClick="{{ applyPromo }}" style="height: 44px; background: transparent; border: 1px solid #26262A; border-radius: 4px; padding: 0 16px; color: #F4F2F1; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;">Apply</button></div><sc-if value="{{ promoWhy }}"><p role="alert" style="margin: 6px 0 0; font-size: 12.5px; line-height: 18px; color: {{ promoWhyColor }};">{{ promoWhy }}</p></sc-if><sc-if value="{{ promoMsg }}"><p style="margin: 6px 0 0; font-size: 12.5px; line-height: 18px; color: {{ promoColor }};">{{ promoMsg }}</p></sc-if><sc-if value="{{ freeOffer }}"><div style="margin-top: 6px; display: flex; flex-direction: column; gap: 8px;"><p style="margin: 0; font-size: 12.5px; line-height: 18px; color: #9C9693;">{{ freeOfferWhy }}</p><button type="button" class="fs-opt" onClick="{{ takeFreeOffer }}" style="min-height: 44px; box-sizing: border-box; background: #13202E; border: 1px solid #7CC4FF; border-radius: 4px; padding: 10px 14px; color: #F4F2F1; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;">{{ freeOfferBtn }}</button></div></sc-if>
+<div class="fs-promo" style="display: flex; gap: 8px;"><input id="promo" class="fs-in" type="text" placeholder="Enter Code" value="{{ promoInput }}" onChange="{{ setPromo }}" onKeyDown="{{ promoKey }}" enterkeyhint="go" style="flex: 1; min-width: 0; height: 44px; box-sizing: border-box; background: #111113; border-radius: 4px; padding: 0 12px; color: #F4F2F1; font: inherit; font-size: 15px;"><button type="button" class="fs-opt" onClick="{{ applyPromo }}" style="height: 44px; background: transparent; border: 1px solid #26262A; border-radius: 4px; padding: 0 16px; color: #F4F2F1; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;">Apply</button></div><sc-if value="{{ promoWhy }}"><p role="alert" style="margin: 6px 0 0; font-size: 12.5px; line-height: 18px; color: {{ promoWhyColor }};">{{ promoWhy }}</p></sc-if><sc-if value="{{ promoMsg }}"><p style="margin: 6px 0 0; font-size: 12.5px; line-height: 18px; color: {{ promoColor }};">{{ promoMsg }}</p></sc-if><sc-if value="{{ freeOffer }}"><div style="margin-top: 6px; display: flex; flex-direction: column; gap: 8px;"><p style="margin: 0; font-size: 12.5px; line-height: 18px; color: #9C9693;">{{ freeOfferWhy }}</p><button type="button" class="fs-opt" onClick="{{ takeFreeOffer }}" style="min-height: 44px; box-sizing: border-box; background: #13202E; border: 1px solid #7CC4FF; border-radius: 4px; padding: 10px 14px; color: #F4F2F1; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;">{{ freeOfferBtn }}</button></div></sc-if>
 <sc-if value="{{ hasCodes }}"><div style="margin-top: 6px;"><div style="display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 8px;"><span style="font-size: 12.5px; color: #9C9693;">{{ codesTitle }}</span><sc-if value="{{ codesMore }}"><button type="button" onClick="{{ toggleCodes }}" aria-expanded="{{ codesOpen }}" class="fs-more" style="all: unset; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #7CC4FF;">{{ codesToggle }}</button></sc-if></div><div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;" aria-label="Your codes"><sc-for list="{{ myCodes }}" as="rc" hint-placeholder-count="2"><button type="button" class="fs-opt fs-code" onClick="{{ rc.use }}" title="{{ rc.tip }}" aria-pressed="{{ rc.on }}" style="min-width: 0; min-height: 36px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 6px; background: {{ rc.bg }}; border: 1px solid {{ rc.bd }}; border-radius: 8px; padding: 6px 10px; color: #F4F2F1; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; text-align: left;"><span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ rc.label }}</span><sc-if value="{{ rc.many }}"><span style="font-size: 11.5px; font-weight: 600; color: #9C9693; background: rgba(255,255,255,.08); border-radius: 999px; padding: 1px 7px;">{{ rc.count }}</span></sc-if></button></sc-for></div></div></sc-if>
 </div>
 
 <div style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; border-top: 1px solid #26262A; padding-top: 16px;">
 <sc-for list="{{ lines }}" as="l" hint-placeholder-count="2">
-<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: {{ l.color }};"><span style="min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span>{{ l.label }}</span><sc-if value="{{ l.note }}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; color: #9C9693;">{{ l.note }}</span></sc-if></span><span style="flex: none; font-family: 'Geist Mono', monospace; white-space: nowrap;">{{ l.amount }}</span></div>
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: {{ l.color }};"><span style="min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span class="fs-ll">{{ l.label }}</span><sc-if value="{{ l.note }}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; color: #9C9693;">{{ l.note }}</span></sc-if></span><span style="flex: none; font-family: 'Geist Mono', monospace; white-space: nowrap;">{{ l.amount }}</span></div>
 </sc-for>
 <div class="fs-total" style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px;"><span style="font-size: 16px; font-weight: 600;">Total Today</span><span style="font-family: 'Geist Mono', monospace; font-size: 26px; font-weight: 500;">{{ total }}</span></div>
 </div>
@@ -289,7 +314,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <div style="display: flex; justify-content: space-between; font-size: 13px; line-height: 16px; color: #9C9693;"><span>{{ accountsLabel }}</span><a href="#order" style="font-weight: 500;">View Order</a></div>
 <div style="display: flex; align-items: center; gap: 16px;">
 <div style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 11px; line-height: 14px; color: #9C9693;">Total Today</span><span style="font-family: 'Geist Mono', monospace; font-size: 22px; line-height: 26px; font-weight: 500;">{{ total }}</span></div>
-<a href="{{ nextHref }}" aria-disabled="{{ ctaOff }}" style="opacity: {{ ctaOp }}; height: 48px; padding: 0 28px; display: flex; align-items: center; background: #FFFFFF; color: #111113; border-radius: 4px; font-size: 15px; font-weight: 600; font-stretch: 112%; text-decoration: none;">Continue</a>
+<a href="{{ nextHref }}" class="fs-go" aria-disabled="{{ ctaOff }}" style="opacity: {{ ctaOp }}; height: 48px; padding: 0 28px; display: flex; align-items: center; background: #FFFFFF; color: #111113; border-radius: 4px; font-size: 15px; font-weight: 600; font-stretch: 112%; text-decoration: none;">Continue</a>
 </div>
 </div>
 </div>
@@ -455,7 +480,7 @@ class Component extends DCLogic {
         remove: () => { const rest = st.cart.filter((x) => x.id !== c.id); this.setCart(rest, { active: editing ? rest[0].id : st.active }); } };
     });
     const pr = st.priced;
-    const lines = pr ? pr.lines.map((l) => ({ label: l.label, note: l.note || '', amount: l.free ? 'Free' : l.amount < 0 ? '−' + M(-l.amount) : M(l.amount), color: l.free ? '#7CC4FF' : l.amount < 0 ? '#5FD39B' : l.kind === 'addon' ? '#9C9693' : '#D4CFCD' })) : [];
+    const lines = pr ? pr.lines.map((l) => ({ label: String(l.label).replace(/ × /g, '\u00a0×\u00a0').replace(/ · /g, '\u00a0· '), note: l.note || '', amount: l.free ? 'Free' : l.amount < 0 ? '−' + M(-l.amount) : M(l.amount), color: l.free ? '#7CC4FF' : l.amount < 0 ? '#5FD39B' : l.kind === 'addon' ? '#9C9693' : '#D4CFCD' })) : [];
     const isI = pc.kind === 'funded';
     const r = ((cat.rules || {})[pc.id] || {})[cur.size] || (isI ? Object.assign({ target: cat.instantRules[cur.size].goal }, cat.instantRules[cur.size]) : cat.evalRules[cur.size]);
     // Keep 100% picked (every plan since the 2027 lineup, server rules.KEEP100): 100% on the first 3 payouts, then the plan's split
