@@ -3216,6 +3216,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .cx-wyg{padding-top:26px;margin-top:-14px}
 .lp .cx-why .wc{height:340px}
 .lp .cx-gcl{margin-top:0}.lp .cx-gcg + .cx-swipe{margin-top:26px}
+.lp .st2-grid + .st2-sw{margin:18px 0 0}
 }
 
 /* prize cards with graphics */
@@ -4449,7 +4450,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <sc-if value="{{ st.on }}" hint-placeholder-val="{{ true }}"><section class="st2" aria-labelledby="st2-h">
 <div class="ht-wrap">
 <div class="st2-head"><sc-if value="{{ st.tag }}" hint-placeholder-val="{{ false }}"><span class="ht-pill">{{ st.pill }}</span></sc-if><h2 id="st2-h">FundedSky, <em>By the Numbers</em></h2><p>{{ st.note }}</p></div>
-<p class="cx-swipe">Swipe to see every number <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p><div class="st2-grid"><sc-for list="{{ st.items }}" as="x" hint-placeholder-count="4"><div class="{{ x.cls }}"><span class="ic">{{ x.ic }}</span><b>{{ x.v }}</b><span class="k">{{ x.k }}</span><small>{{ x.s }}</small></div></sc-for></div>
+<div class="st2-grid"><sc-for list="{{ st.items }}" as="x" hint-placeholder-count="4"><div class="{{ x.cls }}"><span class="ic">{{ x.ic }}</span><b>{{ x.v }}</b><span class="k">{{ x.k }}</span><small>{{ x.s }}</small></div></sc-for></div><p class="cx-swipe st2-sw">Swipe to see every number <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 </div>
 </section></sc-if>
 
@@ -4774,7 +4775,7 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <section class="st2" aria-labelledby="px-sth">
 <div class="ht-wrap">
 <div class="st2-head"><h2 id="px-sth">Packs, <em>at a Glance</em></h2><p>{{ pk.st.note }}</p></div>
-<p class="cx-swipe">Swipe to see every number <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p><div class="st2-grid"><sc-for list="{{ pk.st.items }}" as="x" hint-placeholder-count="4"><div class="{{ x.cls }}"><span class="ic">{{ x.ic }}</span><b>{{ x.v }}</b><span class="k">{{ x.k }}</span><small>{{ x.s }}</small></div></sc-for></div>
+<div class="st2-grid"><sc-for list="{{ pk.st.items }}" as="x" hint-placeholder-count="4"><div class="{{ x.cls }}"><span class="ic">{{ x.ic }}</span><b>{{ x.v }}</b><span class="k">{{ x.k }}</span><small>{{ x.s }}</small></div></sc-for></div><p class="cx-swipe st2-sw">Swipe to see every number <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 </div>
 </section>
 <section class="px-pick" id="px-pick" aria-labelledby="px-pkh">
