@@ -35,3 +35,7 @@ Under 25 lines:
 - screenshots in `/tmp/team/<task>/`
 - risks or follow-ups
 - which canvas boards are affected
+
+## Before you build
+Read `docs/company/CHECKLIST.md` and check your change against every line that applies. Run the tests for what you
+touched and take the both-themes, desktop-and-phone screenshots yourself, so the first review passes.

@@ -29,3 +29,7 @@ Under 30 lines:
 - what could still go wrong
 - any live step needed
 - screenshots in `/tmp/team/<task>/`
+
+## Before you build
+Read `docs/company/CHECKLIST.md` and check your change against every line that applies. Run the tests for what you
+touched and take the both-themes, desktop-and-phone screenshots yourself, so the first review passes.

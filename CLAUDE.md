@@ -33,6 +33,9 @@ the rest of the repo unless your task needs it.
     or posts), **finance-analyst** (Sonnet, read only), **support-lead** (Sonnet; Help Center and Intercom), **compliance-lead**
     (Opus, high; legal and claims research and wording, never legal advice). These plan, analyse or draft; the controller
     dispatches the developers.
+- **Routing and speed** (`docs/company/ROUTING.md`): the controller routes each request to its department and role from the
+  routing table in its first reply and starts every department involved at the same time. Builders read
+  `docs/company/CHECKLIST.md` before building and run their own tests and screenshots.
 - **Parallel work.**
   - Up to **10 agents at once**. Any agent that edits code works in its own lane (`docs/lanes.md`): its own worktree, branch,
     server port and database copy. It leaves its changes uncommitted in that lane, as in the main copy.
