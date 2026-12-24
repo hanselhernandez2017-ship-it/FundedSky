@@ -22,25 +22,28 @@
     + '.fsck *{box-sizing:border-box}.fsck h2{margin:0 0 4px;font-size:16px;line-height:1.3;font-weight:700;letter-spacing:-.01em;color:var(--tx)}.fsck p{margin:0;color:var(--mu);font-size:13.5px}.fsck a{color:var(--sky)}'
     + '.fsck-i{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:32px;align-items:center;max-width:1400px;margin:0 auto;padding:0 68px;box-sizing:border-box}.fsck-i>*{grid-column:1}.fsck-i>.fsck-r{grid-column:2;grid-row:1 / span 6;margin-top:0;align-self:center}.fsck-r{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}.fsck button{font:inherit;font-size:14px;font-weight:600;height:44px;padding:0 14px;border-radius:10px;cursor:pointer;border:1px solid var(--ln);background:none;color:var(--tx)}'
     + '.fsck button.p{background:var(--btn);color:var(--btx);border-color:var(--btn);flex:1}.fsck button.s{border:0;color:var(--mu);text-decoration:underline;text-underline-offset:3px;padding:0 6px}.fsck button:focus-visible,.fsck input:focus-visible{outline:2px solid var(--sky);outline-offset:2px}'
+    /* while the banner is open the page gets that much extra room at the end, so the last lines can be scrolled clear of it; under a sticky Pay or Continue bar the room goes above the bar, where the banner sits */
+    + 'html.fsck-pad body{padding-bottom:var(--fsck-pad)}html.fsck-pad.fsck-bar body{padding-bottom:0}html.fsck-pad.fsck-bar .fs-bar{margin-top:var(--fsck-pad)}'
     + '.fsck-o{display:flex;gap:12px;align-items:flex-start;margin-top:12px;padding:12px;border:1px solid var(--ln);border-radius:10px}.fsck-o b{display:block;font-size:14px;color:var(--tx)}.fsck-o span{display:block;font-size:13px;color:var(--mu)}.fsck-o input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:var(--sky)}.fsck-o input:disabled{opacity:.6}'
     + '.fsck-g{position:absolute;left:50%;top:6px;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--ln);display:none}'
     + '@keyframes fsckUp{from{opacity:0;transform:translateY(14px)}}'
-    + '@media (max-width:1100px){.fsck-i{padding:0 40px}}@media (max-width:720px){.fsck-i{padding:0}.fsck{border-radius:18px 18px 0 0;padding:20px 16px calc(16px + env(safe-area-inset-bottom));max-height:80vh;overflow:auto}.fsck.lift{padding-bottom:16px}.fsck-g{display:block}.fsck-i{display:block}.fsck-i>.fsck-r{margin-top:14px}.fsck-r button.p{flex:1 1 100%}.fsck-r button.n{flex:1}'
+    + '@media (max-width:1100px){.fsck-i{padding:0 40px}}@media (max-width:720px){.fsck-i{padding:0}.fsck{border-radius:18px 18px 0 0;padding:20px 20px calc(16px + env(safe-area-inset-bottom));max-height:80vh;overflow:auto}.fsck.lift{padding-bottom:16px}.fsck-g{display:block}.fsck-i{display:block}.fsck-i>.fsck-r{margin-top:14px}.fsck-r button.p{flex:1 1 100%}.fsck-r button.n{flex:1}'
     + '}'
     + '@media (prefers-reduced-motion:reduce){.fsck{animation:none}}';
   var el = null, last = null, tick = 0;
   /* phone: a sticky Pay or Continue bar (.fs-bar) sits at the bottom of checkout pages; keep the banner directly above it, measured live */
   function lift() {
-    if (!el) return; var n = 0;
-    if (innerWidth <= 720) { var b = document.querySelector('.fs-bar'); if (b && b.offsetHeight > 0) { var r = b.getBoundingClientRect(); if (r.top < innerHeight && r.bottom > 0) n = Math.max(0, Math.round(innerHeight - r.top)); } }
+    if (!el) return; var n = 0, b = null;
+    if (innerWidth <= 720) { b = document.querySelector('.fs-bar'); if (b && b.offsetHeight > 0) { var r = b.getBoundingClientRect(); if (r.top < innerHeight && r.bottom > 0) n = Math.max(0, Math.round(innerHeight - r.top)); } }
     el.style.bottom = n ? n + 'px' : ''; el.classList.toggle('lift', n > 0);
+    try { var h = document.documentElement, pad = el.offsetHeight + 'px'; if (h.style.getPropertyValue('--fsck-pad') !== pad) h.style.setProperty('--fsck-pad', pad); h.classList.add('fsck-pad'); h.classList.toggle('fsck-bar', !!(b && b.offsetHeight > 0)); } catch (e) { /* old browser */ }
     /* the space the banner takes at the bottom of the screen, as --fsck-h on <html>: open panels (the phone menu) pad by it so nothing ends up under the banner */
     try { document.documentElement.style.setProperty('--fsck-h', Math.max(0, Math.round(innerHeight - el.getBoundingClientRect().top)) + 'px'); } catch (e) { /* old browser */ }
   }
   addEventListener('resize', lift); addEventListener('scroll', lift, { passive: true });
   var esc = function (e) { if (e.key === 'Escape' && el) { e.preventDefault(); close(false); } };
   function close(refocus) {
-    if (!el) return; el.remove(); el = null; clearInterval(tick); document.removeEventListener('keydown', esc); try { document.documentElement.style.removeProperty('--fsck-h'); } catch (e) { /* old browser */ }
+    if (!el) return; el.remove(); el = null; clearInterval(tick); document.removeEventListener('keydown', esc); try { document.documentElement.style.removeProperty('--fsck-h'); document.documentElement.style.removeProperty('--fsck-pad'); document.documentElement.classList.remove('fsck-pad', 'fsck-bar'); } catch (e) { /* old browser */ }
     if (refocus && last && last.focus) { try { last.focus(); } catch (e) { /* gone */ } }
   }
   /* landing referrer and query of this tab, kept in sessionStorage (tab-only, no cookie) so a later Accept can still credit the first touch */

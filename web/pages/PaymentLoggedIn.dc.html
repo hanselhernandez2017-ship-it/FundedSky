@@ -45,7 +45,9 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 .fs-cta{display:none!important}
 .fs-total{display:none!important}
 .fs-bar{display:flex!important}
-.fs-bar a,.fs-aside a{position:relative}.fs-bar a:after,.fs-aside a:after{content:'';position:absolute;inset:-13px -8px}
+.fs-bar a,.fs-aside a{position:relative}.fs-bar a:after,.fs-aside a:after{content:'';position:absolute;inset:-14px -10px}
+.fs-go{min-width:132px;justify-content:center;box-sizing:border-box}
+.fs-ll{text-wrap:balance}
 .fs-in{font-size:16px!important}
 .fs-bar{transition:visibility 0s .25s}body:has(input:not([type=checkbox]):not([type=radio]):focus) .fs-bar{visibility:hidden;transition-delay:0s}
 .fs-main{flex-direction:column!important;flex-wrap:nowrap!important;align-items:stretch!important}
@@ -53,6 +55,9 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 .fs-aside{flex:none!important;order:1}
 .fs-agree{order:2}
 }
+@media (max-width:760px),(pointer:coarse) and (max-height:500px){.fs-hdr>a:first-child{min-height:44px}.fs-agree,.fs-reaccept button{min-height:44px}.fs-aside a[href]:not([href^=mailto]){position:relative;min-width:44px!important;min-height:44px!important}}
+@media (max-width:760px){.fs-me-em{white-space:normal!important;overflow-wrap:anywhere}}
+@media (max-width:360px){.fs-me{flex-wrap:wrap;row-gap:0!important}.fs-me-no{flex-basis:100%!important;box-sizing:border-box;padding-left:58px;margin:-6px 0 -10px}}
 /* a Pay button that cannot be pressed (working, or payments unavailable) looks it, in both themes */
 .fs-cta button:disabled, .fs-bar button:disabled { opacity: .5; cursor: not-allowed; }
 </style>
@@ -92,10 +97,10 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 
 <fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; min-width: 0;">
 <legend style="font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 14px; padding: 0;">Logged In As</legend>
-<div style="min-height: 72px; box-sizing: border-box; background: #111113; border: 1px solid #26262A; border-radius: 8px; padding: 14px 16px; display: flex; align-items: center; gap: 14px;">
+<div class="fs-me" style="min-height: 72px; box-sizing: border-box; background: #111113; border: 1px solid #26262A; border-radius: 8px; padding: 14px 16px; display: flex; align-items: center; gap: 14px;">
 <span style="flex: none; width: 44px; height: 44px; border-radius: 22px; background: #26262A; color: #F4F2F1; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center;">{{ ini }}</span>
-<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 15px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere;">{{ fullName }}</span><span title="{{ emailLine }}" style="font-size: 13px; line-height: 18px; color: #9C9693; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ emailLine }}</span></span>
-<a href="{{ guestHref }}" style="flex: none; min-height: 44px; display: flex; align-items: center; font-size: 13px; font-weight: 500;">Not You?</a>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 15px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere;">{{ fullName }}</span><span class="fs-me-em" title="{{ emailLine }}" style="font-size: 13px; line-height: 18px; color: #9C9693; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ emailLine }}</span></span>
+<a class="fs-me-no" href="{{ guestHref }}" style="flex: none; min-height: 44px; display: flex; align-items: center; font-size: 13px; font-weight: 500;">Not You?</a>
 </div>
 <p style="margin: 0; font-size: 13px; line-height: 18px; color: #9C9693;">{{ activeNote }}</p>
 </fieldset>
@@ -135,7 +140,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <a href="{{ backHref }}" style="font-size: 13px; display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; padding: 0 6px; box-sizing: border-box;">{{ editLabel }}</a>
 </div>
 <div style="display: flex; flex-direction: column; gap: 8px; font-size: 14px; border-top: 1px solid #26262A; padding-top: 16px;">
-<sc-for list="{{ lines }}" as="l"><div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: {{ l.color }};"><span style="min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span>{{ l.label }}</span><sc-if value="{{ l.note }}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; color: #9C9693;">{{ l.note }}</span></sc-if></span><span style="flex: none; font-family: 'Geist Mono', monospace; white-space: nowrap;">{{ l.amount }}</span></div></sc-for>
+<sc-for list="{{ lines }}" as="l"><div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: {{ l.color }};"><span style="min-width: 0; display: flex; flex-direction: column; gap: 2px;"><span class="fs-ll">{{ l.label }}</span><sc-if value="{{ l.note }}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; line-height: 16px; color: #9C9693;">{{ l.note }}</span></sc-if></span><span style="flex: none; font-family: 'Geist Mono', monospace; white-space: nowrap;">{{ l.amount }}</span></div></sc-for>
 <div class="fs-total" style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px;"><span style="font-size: 16px; font-weight: 600;">Total Today</span><span style="font-family: 'Geist Mono', monospace; font-size: 26px; font-weight: 500;">{{ total }}</span></div>
 </div>
 <sc-for list="{{ actNotes }}" as="an" hint-placeholder-count="0"><p class="fs-act" style="margin: 0; display: flex; gap: 10px; align-items: baseline; font-size: 13px; line-height: 19px; color: #D4CFCD; background: #111113; border: 1px solid #26262A; border-left: 3px solid #7CC4FF; border-radius: 8px; padding: 10px 14px;"><b style="flex: none; font-family: 'Geist Mono', monospace; font-weight: 500; color: #7CC4FF;">{{ an.fee }}</b><span>{{ an.txt }}</span></p></sc-for>
@@ -152,11 +157,11 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </main>
 
 <div class="fs-bar" style="position: sticky; bottom: 0; background: #111113; border-top: 1px solid #26262A; padding: 12px 20px 28px; flex-direction: column; gap: 12px;">
-<div style="display: flex; justify-content: space-between; font-size: 13px; line-height: 16px; color: #9C9693;"><span>{{ sumTitle }}</span><a href="{{ backHref }}" style="font-weight: 500; display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; padding: 0 6px; box-sizing: border-box;">{{ editLabel }}</a></div>
+<div style="display: flex; justify-content: space-between; font-size: 13px; line-height: 16px; color: #9C9693;"><span>{{ sumTitle }}</span><a href="{{ backHref }}" style="font-weight: 500;">{{ editLabel }}</a></div>
 <div style="display: flex; align-items: center; gap: 16px;">
 <div style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 11px; line-height: 14px; color: #9C9693;">Total Today</span><span style="font-family: 'Geist Mono', monospace; font-size: 22px; line-height: 26px; font-weight: 500;">{{ total }}</span></div>
-<sc-if value="{{ agreed }}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{ submit }}" disabled="{{ payDis }}" style="border: 0; cursor: pointer; font: inherit; height: 48px; padding: 0 28px; display: flex; align-items: center; background: #FFFFFF; color: #111113; border-radius: 4px; font-size: 15px; font-weight: 600; font-stretch: 112%; text-decoration: none;">{{ payShort }}</button></sc-if>
-<sc-if value="{{ notAgreed }}" hint-placeholder-val="{{ false }}"><button type="button" disabled style="height: 48px; padding: 0 28px; background: #26262A; color: #9C9693; border: 0; border-radius: 4px; font: inherit; font-size: 15px; font-weight: 600; font-stretch: 112%;">{{ payShort0 }}</button></sc-if>
+<sc-if value="{{ agreed }}" hint-placeholder-val="{{ true }}"><button type="button" class="fs-go" onClick="{{ submit }}" disabled="{{ payDis }}" style="border: 0; cursor: pointer; font: inherit; height: 48px; padding: 0 28px; display: flex; align-items: center; background: #FFFFFF; color: #111113; border-radius: 4px; font-size: 15px; font-weight: 600; font-stretch: 112%; text-decoration: none;">{{ payShort }}</button></sc-if>
+<sc-if value="{{ notAgreed }}" hint-placeholder-val="{{ false }}"><button type="button" class="fs-go" disabled style="height: 48px; padding: 0 28px; background: #26262A; color: #9C9693; border: 0; border-radius: 4px; font: inherit; font-size: 15px; font-weight: 600; font-stretch: 112%;">{{ payShort0 }}</button></sc-if>
 </div>
 <sc-if value="{{ barHint }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; font-size: 12px; line-height: 16px; color: #9C9693;">{{ agreeHint }}</p></sc-if>
 <sc-if value="{{ err }}"><p role="alert" style="margin: 0; font-size: 13px; line-height: 18px; color: #F2777F;">{{ err }}</p></sc-if>
@@ -220,7 +225,7 @@ class Component extends DCLogic {
       agreed: st.agreed, notAgreed: !st.agreed, toggleAgree: () => this.setState({ agreed: !st.agreed }),
       card: st.card, exp: st.exp, cvc: st.cvc, set_card: setF('card'), set_exp: setF('exp'), set_cvc: setF('cvc'),
       ini: ((me.first || '')[0] || '') + ((me.last || '')[0] || ''), firstName: me.first || '', fullName: `${me.first || ''} ${me.last || ''}`, emailLine: `${me.email || ''}${me.country ? ' · ' + me.country : ''}`,
-      actNotes: sum ? (sum.act || []) : [], sumTitle: sum ? sum.title : st.err ? 'Order Not Available' : 'Loading…', sumSub: sum ? sum.sub : '', lines: sum ? sum.lines : [], total,
+      actNotes: sum ? (sum.act || []) : [], sumTitle: sum ? sum.title : st.err ? 'Order Not Available' : 'Loading…', sumSub: sum ? sum.sub : '', lines: sum ? sum.lines.map((l) => Object.assign({}, l, { label: String(l.label).replace(/ × /g, '\u00a0×\u00a0').replace(/ · /g, '\u00a0· ') })) : [], total,
       payLabel: st.busy ? 'Working…' : free ? 'Confirm Order' : payOff ? 'Payments Unavailable' : !sum && st.err ? 'Pay' : 'Pay ' + total, payLabel0: free ? 'Confirm Order' : payOff ? 'Payments Unavailable' : !sum && st.err ? 'Pay' : 'Pay ' + total, payShort: st.busy ? '…' : free ? 'Confirm' : payOff ? 'Unavailable' : 'Pay', payShort0: free ? 'Confirm' : payOff ? 'Unavailable' : 'Pay', barHint: !st.agreed && !payOff, agreeHint: free ? 'Agree to the rules and terms to confirm.' : 'Agree to the rules and terms to pay.', isFree: free, needPay: !free, busy: st.busy, err: st.err, submit: () => this.submit(), fallback: !!st.fallback, payBackup: () => this.submit(true),
       secureNote: tp ? 'Press Pay and enter your card in the secure payment window. FundedSky never sees your card number.' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
       cryptoNote: cfg.crypto ? 'Pay with USDC, USDT or other coins on a secure payment page. Crypto payments are final.' : 'Crypto checkout is not available yet. Use a card.',
