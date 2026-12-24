@@ -371,7 +371,34 @@ const guard = () => require('./guard');
 const unbump = (k) => db.q('UPDATE rate_counts SET n = GREATEST(0, n - 1) WHERE k=$1', [k]);
 // What happened to a security email (reset link, email code) from mail.sendT's report. These skip test mode and the suppression
 // list (mail.SECURE) and are never retried (mail NO_RETRY), so they are sent or not; demo addresses (*.fundedsky.test) are only logged.
-const mailed = (why) => (why.status === 'sent' ? 'sent' : why.status === 'held' || (why.status === 'failed' && why.retry) ? 'queued' : why.reason === 'demo' || why.status === 'test' || why.testTo ? 'test_mode' : 'not_sent');
+// 'unsure': the send failed in a way that Resend may still have taken it (mail report.unsure), so it is neither sent nor not sent.
+const mailed = (why) => (why.status === 'sent' ? 'sent' : why.status === 'held' || (why.status === 'failed' && why.retry) ? 'queued' : why.status === 'failed' && why.unsure ? 'unsure' : why.reason === 'demo' || why.status === 'test' || why.testTo ? 'test_mode' : 'not_sent');
+
+// ---------- the answer deadline for actions that wait for an email ----------
+// Intercom gives a connector 15 seconds for its whole answer, and the Resend post alone may take 15 (mail.resendPost), so an action
+// that waits for a send answers by D.sendWait from the request's arrival (ctx.until). A send still going on then is left to finish
+// by itself and Sky is told so (result 'slow', ok false, never "sent"). The same answer comes when a send ended unsure.
+// - The cooldown counts stay taken while the email may still arrive. When the late send ends, the action's own handling runs as
+//   usual: sent or queued keeps them, a sure "not sent" gives them back (so the trader can ask again), unsure keeps them.
+// - '<key>:pending' (rate_counts, same 15 minutes) is set while a send is not settled and kept when it ended unsure, so a second
+//   ask inside the cooldown is told the email may still be on its way, not "already sent".
+// - A late send's real outcome is audited when it ends (intercom.fin.action.late), so staff can see what happened.
+const D = { sendWait: 10000 };
+const SLOW = 'slow';
+const pendingKey = (k) => k + ':pending';
+// a marker that could not be cleared never changes the answer (it only words a second ask more carefully, and ends with the cooldown)
+const unpend = (k) => db.q('DELETE FROM rate_counts WHERE k=$1', [pendingKey(k)]).catch((e) => console.error('intercom.fin pending', e.message));
+const pending = async (k) => !!(await guard().peek(pendingKey(k)).catch(() => null));
+async function inTime(ctx, k, work, slow) {
+  const run = (async () => { await guard().bump(pendingKey(k), 900).catch((e) => console.error('intercom.fin pending', e.message)); return work(); })();
+  const settled = run.then(async (r) => { if (r[1].result !== SLOW) await unpend(k); return r; }, async (e) => { await unpend(k); throw e; });
+  let timer; const late = new Promise((ok) => { timer = setTimeout(() => ok(null), Math.max(0, ctx.until - Date.now())); });
+  const r = await Promise.race([settled, late]); clearTimeout(timer);
+  if (r) return r;
+  const after = (result) => core.audit(null, 'intercom.fin.action.late', ctx.tid || '', { action: ctx.name, result }).catch((e) => console.error('intercom.fin late', e.message));
+  settled.then(([, out]) => after(out.result), (e) => { console.error('intercom.fin late send', e && e.message); return after('error'); });
+  return [200, slow];
+}
 
 // The optional emails a trader may switch, as in the dashboard's Settings > Notifications (and in its /api/settings list).
 // Receipts, payout, security and other required emails are not on this list: they always go.
@@ -392,7 +419,7 @@ const notifOf = (v) => { const q = String(v || '').trim().toLowerCase(); return 
 const notifState = (u) => NOTIF.map((n) => ({ type: n.type, name: n.name, about: n.about, covers: n.key === 'nEmail' ? progressCovers() : undefined, on: (u.settings || {})[n.key] == null ? n.def : u.settings[n.key] === true }));
 
 const RUN = {
-  async 'resend-receipt'(u, b) {
+  async 'resend-receipt'(u, b, ctx) {
     const code = str(b.order_code, 40).toUpperCase().replace(/\s+/g, '');
     if (!code) return [400, { ok: false, result: 'missing', message: 'I need the order code, like FS-ORD-12345. It is in Dashboard > Billing.' }];
     const o = /^[A-Z0-9-]{3,40}$/.test(code) ? await db.one('SELECT * FROM orders WHERE code=$1 AND user_id=$2', [code, u.id]) : null;
@@ -408,53 +435,79 @@ const RUN = {
     const ku = 'fin:rcptu:' + u.id; const all = await guard().bump(ku, 3600);
     if (all.n > 5) { await unbump(ku); return [200, { ok: false, result: 'limit', ref, message: `I have sent several receipts in the last hour. I can send more in ${later(all.left)}, or they can be opened from Dashboard > Billing.` }]; }
     const k = 'fin:rcpt:' + o.id; const c = await guard().bump(k, 600);
-    if (c.n > 1) { await unbump(ku); return [200, { ok: true, result: 'already_sent', ref, sentTo: mask(u.email), message: `I already sent that receipt to ${mask(u.email)} a few minutes ago. Check the spam folder too; I can send it again in ${later(c.left)}.` }]; }
-    const why = {}; const id = await require('./payments').receiptMail(o, o.provider, o.pay_method, { copy: true, report: why });
-    // held by the email rules (quiet hours): it goes out by itself when they end, so it counts as sent
-    if (!id && why.status === 'held') return [200, { ok: true, result: 'queued', ref, sentTo: mask(u.email), message: `The receipt for ${o.code} is queued and will arrive at ${mask(u.email)} shortly.` }];
-    // Queued is not the same as sent (why.status is the outbox row's final status, see mail.sendT). Anything that did not go out
-    // gives back both counts, so the trader can ask again once it is fixed.
-    const back = async () => { await unbump(k); await unbump(ku); };
-    // on the suppression list (a bounce; a spam complaint stops marketing only, so it never blocks a receipt)
-    if (id && why.status === 'suppressed' && why.reason !== 'demo') { await back(); return [200, { ok: false, result: 'email_blocked', ref, sentTo: mask(u.email), message: `I could not send it: our emails to ${mask(u.email)} bounced or were blocked, so that address can't receive our emails right now. A teammate can check the address with you and turn emails back on; I can pass you to one. Once that is fixed, ask me again. The receipt can also be opened from Dashboard > Billing.` }]; }
-    // test mode (no email leaves this server, or it goes to the test address instead), or a demo account
-    if (id && (why.status === 'test' || why.testTo || why.reason === 'demo')) { await back(); return [200, { ok: false, result: 'test_mode', ref, message: 'Email is in test mode here, so the receipt was not sent to you. It can be opened from Dashboard > Billing.' }]; }
-    // Resend busy or out of reach: the send was kept and goes again by itself in a few minutes, so both counts stay taken
-    if (id && why.status === 'failed' && why.retry) return [200, { ok: true, result: 'queued', ref, sentTo: mask(u.email), message: `The receipt for ${o.code} is queued and will arrive at ${mask(u.email)} shortly.` }];
-    // nothing went out and nothing will: no email provider ('logged'), or a final failure
-    if (!id || id === 'off' || why.status === 'failed' || why.status === 'logged') { await back(); return [200, { ok: false, result: 'not_sent', ref, message: 'I could not send the receipt right now. It can be opened from Dashboard > Billing.' }]; }
-    return [200, { ok: true, result: 'sent', ref, sentTo: mask(u.email), message: `Done. I sent the receipt for ${o.code} to ${mask(u.email)}. It can take a few minutes to arrive.` }];
+    if (c.n > 1) {
+      await unbump(ku);
+      if (await pending(k)) return [200, { ok: false, result: 'still_sending', ref, message: `The receipt for ${o.code} I started sending a few minutes ago may still be on its way to ${mask(u.email)}. Please check your inbox and spam folder; I can send it again in ${later(c.left)}. It can also be opened from Dashboard > Billing.` }];
+      return [200, { ok: true, result: 'already_sent', ref, sentTo: mask(u.email), message: `I already sent that receipt to ${mask(u.email)} a few minutes ago. Check the spam folder too; I can send it again in ${later(c.left)}.` }];
+    }
+    const slow = { ok: false, result: SLOW, ref, message: 'The receipt email is taking longer than usual. Please check your inbox in a few minutes before asking again. It can also be opened from Dashboard > Billing.' };
+    return inTime(ctx, k, async () => {
+      const why = {}; const id = await require('./payments').receiptMail(o, o.provider, o.pay_method, { copy: true, report: why });
+      // held by the email rules (quiet hours): it goes out by itself when they end, so it counts as sent
+      if (!id && why.status === 'held') return [200, { ok: true, result: 'queued', ref, sentTo: mask(u.email), message: `The receipt for ${o.code} is queued and will arrive at ${mask(u.email)} shortly.` }];
+      // Queued is not the same as sent (why.status is the outbox row's final status, see mail.sendT). Anything that did not go out
+      // gives back both counts, so the trader can ask again once it is fixed.
+      const back = async () => { await unbump(k); await unbump(ku); };
+      // on the suppression list (a bounce; a spam complaint stops marketing only, so it never blocks a receipt)
+      if (id && why.status === 'suppressed' && why.reason !== 'demo') { await back(); return [200, { ok: false, result: 'email_blocked', ref, sentTo: mask(u.email), message: `I could not send it: our emails to ${mask(u.email)} bounced or were blocked, so that address can't receive our emails right now. A teammate can check the address with you and turn emails back on; I can pass you to one. Once that is fixed, ask me again. The receipt can also be opened from Dashboard > Billing.` }]; }
+      // test mode (no email leaves this server, or it goes to the test address instead), or a demo account
+      if (id && (why.status === 'test' || why.testTo || why.reason === 'demo')) { await back(); return [200, { ok: false, result: 'test_mode', ref, message: 'Email is in test mode here, so the receipt was not sent to you. It can be opened from Dashboard > Billing.' }]; }
+      // Resend busy or out of reach: the send was kept and goes again by itself in a few minutes, so both counts stay taken
+      if (id && why.status === 'failed' && why.retry) return [200, { ok: true, result: 'queued', ref, sentTo: mask(u.email), message: `The receipt for ${o.code} is queued and will arrive at ${mask(u.email)} shortly.` }];
+      // Resend may have taken it (timed out or cut off) and it was not kept for a retry: it may still arrive, so both counts stay taken
+      if (id && why.status === 'failed' && why.unsure) return [200, slow];
+      // nothing went out and nothing will: no email provider ('logged'), or a final failure
+      if (!id || id === 'off' || why.status === 'failed' || why.status === 'logged') { await back(); return [200, { ok: false, result: 'not_sent', ref, message: 'I could not send the receipt right now. It can be opened from Dashboard > Billing.' }]; }
+      return [200, { ok: true, result: 'sent', ref, sentTo: mask(u.email), message: `Done. I sent the receipt for ${o.code} to ${mask(u.email)}. It can take a few minutes to arrive.` }];
+    }, slow);
   },
-  async 'password-reset'(u) {
+  async 'password-reset'(u, b, ctx) {
     const A = require('./auth'); const to = mask(u.email);
     const k = 'fin:pwreset:' + u.id; const c = await guard().bump(k, 900);
     // the wait is the longer of Sky's 15 minutes and Forgot Password's hourly cap, so "I can send another in" is when it really can
-    if (c.n > 1) return [200, { ok: true, result: 'already_sent', sentTo: to, message: `I already sent a reset link to ${to} a few minutes ago. Check your inbox and spam folder; only the newest link works. I can send another in ${later(Math.max(c.left, await A.resetWait(u.email)))}.` }];
-    // the Forgot Password send itself (same link, template, 30-minute expiry and hourly cap), waited for so the answer is what happened
-    const why = await A.resetFor(u).catch(async (e) => { await unbump(k).catch(() => {}); throw e; });
-    // Forgot Password's cap (3 an hour per address, counting requests from the public form too): nothing was sent. Sky's own count
-    // is given back so a later ask is checked again, not told "already sent"; the hourly cap itself is unchanged.
-    if (why.status === 'capped') { await unbump(k); return [200, { ok: false, result: 'limit', sentTo: to, message: `Several reset links were already requested for ${to} in the last hour, so I can't send another yet. Check your inbox and spam folder for the newest one (only the newest link works). You can ask for another in ${later(why.left)}.` }]; }
-    const st = mailed(why);
-    if (st === 'sent') return [200, { ok: true, result: 'sent', sentTo: to, message: `I sent a password reset link to ${to}. It works for 30 minutes.` }];
-    if (st === 'queued') return [200, { ok: true, result: 'queued', sentTo: to, message: `The reset link is queued and will arrive at ${to} shortly. It works for 30 minutes.` }];
-    await unbump(k);
-    if (st === 'test_mode') return [200, { ok: false, result: 'test_mode', message: 'Email is in test mode here, so no reset link was sent to you.' }];
-    return [200, { ok: false, result: 'not_sent', message: 'I could not send the reset email right now. Try again in a few minutes, or I can pass you to a teammate.' }];
+    if (c.n > 1) {
+      const wait = later(Math.max(c.left, await A.resetWait(u.email)));
+      if (await pending(k)) return [200, { ok: false, result: 'still_sending', message: `The reset email I started sending a few minutes ago may still be on its way to ${to}. Please check your inbox and spam folder; only the newest link works. I can send another in ${wait}.` }];
+      return [200, { ok: true, result: 'already_sent', sentTo: to, message: `I already sent a reset link to ${to} a few minutes ago. Check your inbox and spam folder; only the newest link works. I can send another in ${wait}.` }];
+    }
+    const slow = { ok: false, result: SLOW, message: 'The reset email is taking longer than usual. Please check your inbox and spam folder in a few minutes before asking again.' };
+    return inTime(ctx, k, async () => {
+      // the Forgot Password send itself (same link, template, 30-minute expiry and hourly cap), waited for so the answer is what happened
+      const why = await A.resetFor(u).catch(async (e) => { await unbump(k).catch(() => {}); throw e; });
+      // Forgot Password's cap (3 an hour per address, counting requests from the public form too): nothing was sent. Sky's own count
+      // is given back so a later ask is checked again, not told "already sent"; the hourly cap itself is unchanged.
+      if (why.status === 'capped') { await unbump(k); return [200, { ok: false, result: 'limit', sentTo: to, message: `Several reset links were already requested for ${to} in the last hour, so I can't send another yet. Check your inbox and spam folder for the newest one (only the newest link works). You can ask for another in ${later(why.left)}.` }]; }
+      const st = mailed(why);
+      if (st === 'sent') return [200, { ok: true, result: 'sent', sentTo: to, message: `I sent a password reset link to ${to}. It works for 30 minutes.` }];
+      if (st === 'queued') return [200, { ok: true, result: 'queued', sentTo: to, message: `The reset link is queued and will arrive at ${to} shortly. It works for 30 minutes.` }];
+      // Resend may have taken it: it may still arrive, so the count stays taken
+      if (st === 'unsure') return [200, slow];
+      await unbump(k);
+      if (st === 'test_mode') return [200, { ok: false, result: 'test_mode', message: 'Email is in test mode here, so no reset link was sent to you.' }];
+      return [200, { ok: false, result: 'not_sent', message: 'I could not send the reset email right now. Try again in a few minutes, or I can pass you to a teammate.' }];
+    }, slow);
   },
-  async 'resend-verification'(u) {
+  async 'resend-verification'(u, b, ctx) {
     if (u.verified) return [200, { ok: true, result: 'already_verified', message: 'Your email address is already confirmed. Nothing else is needed.' }];
     const k = 'fin:verify:' + u.id; const c = await guard().bump(k, 900);
-    if (c.n > 1) return [200, { ok: true, result: 'already_sent', sentTo: mask(u.email), message: `I already sent a new code to ${mask(u.email)} a few minutes ago. Check the spam folder too; I can send another in ${later(c.left)}.` }];
-    // the dashboard's own Resend Code: a new 6-digit code (older ones stop working), valid for 30 minutes
-    const why = {}; await require('./auth').resendVerify({ user: u }, { report: why }).catch(async (e) => { await unbump(k).catch(() => {}); throw e; });
-    const st = mailed(why);
-    if (st === 'sent') return [200, { ok: true, result: 'sent', sentTo: mask(u.email), message: `I sent a new confirmation code to ${mask(u.email)}. Enter it in your dashboard within 30 minutes.` }];
-    if (st === 'queued') return [200, { ok: true, result: 'queued', sentTo: mask(u.email), message: `The new code is queued and will arrive at ${mask(u.email)} shortly. Enter it in your dashboard within 30 minutes.` }];
-    // nothing went out: the count is given back, so a retry is not told "already sent"
-    await unbump(k);
-    if (st === 'test_mode') return [200, { ok: false, result: 'test_mode', message: 'Email is in test mode here, so no code was sent to you.' }];
-    return [200, { ok: false, result: 'not_sent', message: 'I could not send the code right now. Try again in a few minutes, or use Resend Code in your dashboard.' }];
+    if (c.n > 1) {
+      if (await pending(k)) return [200, { ok: false, result: 'still_sending', message: `The code email I started sending a few minutes ago may still be on its way to ${mask(u.email)}. Please check your inbox and spam folder; I can send another in ${later(c.left)}.` }];
+      return [200, { ok: true, result: 'already_sent', sentTo: mask(u.email), message: `I already sent a new code to ${mask(u.email)} a few minutes ago. Check the spam folder too; I can send another in ${later(c.left)}.` }];
+    }
+    const slow = { ok: false, result: SLOW, message: 'The email with your new code is taking longer than usual. Please check your inbox and spam folder in a few minutes before asking again.' };
+    return inTime(ctx, k, async () => {
+      // the dashboard's own Resend Code: a new 6-digit code (older ones stop working), valid for 30 minutes
+      const why = {}; await require('./auth').resendVerify({ user: u }, { report: why }).catch(async (e) => { await unbump(k).catch(() => {}); throw e; });
+      const st = mailed(why);
+      if (st === 'sent') return [200, { ok: true, result: 'sent', sentTo: mask(u.email), message: `I sent a new confirmation code to ${mask(u.email)}. Enter it in your dashboard within 30 minutes.` }];
+      if (st === 'queued') return [200, { ok: true, result: 'queued', sentTo: mask(u.email), message: `The new code is queued and will arrive at ${mask(u.email)} shortly. Enter it in your dashboard within 30 minutes.` }];
+      // Resend may have taken it: it may still arrive, so the count stays taken
+      if (st === 'unsure') return [200, slow];
+      // nothing went out: the count is given back, so a retry is not told "already sent"
+      await unbump(k);
+      if (st === 'test_mode') return [200, { ok: false, result: 'test_mode', message: 'Email is in test mode here, so no code was sent to you.' }];
+      return [200, { ok: false, result: 'not_sent', message: 'I could not send the code right now. Try again in a few minutes, or use Resend Code in your dashboard.' }];
+    }, slow);
   },
   async 'identity-link'(u) {
     const url = link('/app#settings?tab=identity');
@@ -504,6 +557,8 @@ const RUN = {
 };
 
 async function actHandler(req, res) {
+  // the answer deadline for actions that wait for an email counts from here (see inTime)
+  const until = Date.now() + D.sendWait;
   res.set('Cache-Control', 'no-store');
   const name = String(req.params.name || ''); const known = Object.hasOwn(ACTIONS, name);
   // what the error handler (actRoute) audits if this call throws
@@ -519,10 +574,11 @@ async function actHandler(req, res) {
   const b = Object.fromEntries(Object.entries(b0).filter(([, v]) => !(typeof v === 'string' && /^\s*\{\{[^{}]*\}\}\s*$/.test(v))));
   const u = await traderOf(b.user_id != null ? b.user_id : req.query.user_id, 'act', send, rec); if (!u) return; act.tid = u.tid;
   if (u.status === 'suspended' && !ACTIONS[name].suspended) { await record(403, u.tid, { name, result: 'suspended' }); return send(403, { ok: false, result: 'not_available', message: 'I cannot do that for your profile right now. A teammate can help; I can hand the chat over.' }); }
-  const [code, out] = await RUN[name](u, b);
-  await record(code, u.tid, { name, result: out.result, ref: out.ref });
-  delete out.ref;
-  return send(code, out);
+  const [code, out] = await RUN[name](u, b, { until, name, tid: u.tid });
+  // answered first, then audited, so the audit writes never push the answer past Intercom's time limit
+  const ref = out.ref; delete out.ref;
+  send(code, out);
+  await record(code, u.tid, { name, result: out.result, ref });
 }
 const actRoute = (req, res) => actHandler(req, res).catch(async (e) => {
   const st = e && e.status && e.status < 500 ? e.status : 500;
@@ -532,4 +588,4 @@ const actRoute = (req, res) => actHandler(req, res).catch(async (e) => {
   if (!res.headersSent) res.status(st).json({ ok: false, message: st === 500 ? 'Something went wrong. Try again in a minute.' : String(e.message) });
 });
 
-module.exports = { PATH, ACT_PATH, ACTIONS, route, actRoute, status, rotate, remove, summary, actList, setAction };
+module.exports = { D, PATH, ACT_PATH, ACTIONS, route, actRoute, status, rotate, remove, summary, actList, setAction };

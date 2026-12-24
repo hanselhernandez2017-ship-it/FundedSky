@@ -427,12 +427,16 @@ async function deliver({ to, subject, body, html, template, from, status, uid, u
     await db.q('UPDATE outbox SET status=$2, ext_id=$3 WHERE id=$1', [row.id, r.ok ? 'sent' : 'failed', j.id || null]); rep(r.ok ? 'sent' : 'failed');
     // Each send records whether Resend took it (Health, Settings and the Emails board show a failing provider as failing), and a refusal keeps Resend's reason
     if (!r.ok) { console.error('resend', j.message || r.status); const why = `Resend refused the message (${String(j.message || j.name || r.status).slice(0, 200)})`; await db.q("UPDATE outbox SET events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]).catch(() => {}); I.seen('resend', false, why); if (retryable(r.status) && await keepForRetry(row.id, msg, template)) kept(); } else I.seen('resend', true);
-  } catch (e) { rep('failed'); const why = reachWhy(e); await db.q("UPDATE outbox SET status='failed', events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]); I.seen('resend', false, why); if (msg && await keepForRetry(row.id, msg, template).catch(() => false)) kept(); }
+  } catch (e) { rep('failed'); if (msg && !notReached(e) && report && typeof report === 'object') report.unsure = true; const why = reachWhy(e); await db.q("UPDATE outbox SET status='failed', events = events || jsonb_build_array(jsonb_build_object('type','send_failed','at',now(),'reason',$2::text)) WHERE id=$1", [row.id, why]); I.seen('resend', false, why); if (msg && await keepForRetry(row.id, msg, template).catch(() => false)) kept(); }
   return row.id;
 }
 // One post to Resend: 15 seconds at most, and the outbox id as the Idempotency-Key, so a retry of a send that Resend took but did
 // not answer in time is not delivered twice (Resend keeps keys for 24 hours)
 const resendPost = (key, msg, id) => fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'Idempotency-Key': 'fs-outbox-' + id }, body: JSON.stringify(msg), signal: AbortSignal.timeout(15000) });
+// A send that threw after the message was built: Resend may still have taken it (a time-out, a cut connection, a failed write after
+// the post), so report.unsure is set; only a connection that was never made (refused, no such host, no route) surely sent nothing.
+const NOT_REACHED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+const notReached = (e) => NOT_REACHED.has(String((e && e.cause && e.cause.code) || (e && e.code) || ''));
 const reachWhy = (e) => `Could not reach Resend (${(e && e.cause && e.cause.code) || (e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'timed out' : (e && e.message) || 'no answer')})`;
 // Worth trying again: Resend was busy (429) or failing (5xx). A 4xx refusal (bad address, bad key) would fail the same way again.
 const retryable = (st) => st === 429 || st >= 500;
@@ -553,6 +557,7 @@ async function releaseHeld() {
 // - queued (the outbox row's final status, see deliver): 'sent', 'failed', 'logged' (no Resend key), 'test' (test mode without a
 //   test address) or 'suppressed' (report.reason: the suppression list's kind, such as 'bounced', or 'demo' for *.fundedsky.test);
 // - report.retry is true when a failed send was kept to go again by itself;
+// - report.unsure is true when a failed send may still have reached Resend (it timed out or was cut off after the post started);
 // - report.testTo is true when test mode sent it to the test address instead of the trader.
 async function sendT(key, to, vars = {}, opt = {}) {
   const C = await cfg(); const e = tplOf(C, key); const why = (st) => { if (opt.report && typeof opt.report === 'object') opt.report.status = st; };
