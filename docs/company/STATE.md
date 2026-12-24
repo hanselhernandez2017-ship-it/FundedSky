@@ -11,8 +11,8 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-23, commit f2a7246 (Terms 4.2). Waiting for the next "deploy": classic Packs page restored, packs
-  banner wraps on phones.
+- Last deploy: 2026-12-24 00:52 UTC, commit 97623d1 (classic Packs page, phone wrap fix, departments docs).
+
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
 - Packs: earned only (free with qualifying orders), credits can't be bought, 22 cards incl. 6 status cards, trade-up 5:1 up
