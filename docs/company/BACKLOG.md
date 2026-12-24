@@ -40,3 +40,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 33 | DES | Some two-word headings wrap one word per line on narrow phones | Todo | e.g. Frequently / Asked Questions |
 | 34 | DES | Canvas: rebuild phone checkout, cookie banner, WelcomePopup, auth and /rules boards after the mobile pass | Todo | Public boards refreshed (canvas 1798081643-c35f); rest after QA frees the local copy |
 | 35 | SUP | Help Center spacing standard applied to all 69 live articles | Done | Rule in docs/departments/support.md |
+| 36 | DES | Canvas boards and Help Center header image: centred logo badge | Todo | Help Center image ready (needs owner's browser to upload) |
