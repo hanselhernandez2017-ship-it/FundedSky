@@ -34,3 +34,7 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 27 | ENG+DES | Mobile pixel-perfect audit of every public page and checkout (6 QA agents), then fixes | Doing | Brief: /tmp/team/mobile-qa/BRIEF.md |
 | 28 | MKT | Blog: publish perps articles; old futures draft 'essential-prime-or-instant-which-plan' to retire | Todo | Check what live shows |
 | 29 | ENG+SUP | Review Intercom's 'needs attention' security flags on the 8 Sky data connectors | Todo | Chat-collected data and a request header flagged; owner to look in Intercom › Data connectors |
+| 30 | ENG | /leaderboard uses the policy-page header (no menu or theme toggle) | Todo | Give it the site header |
+| 31 | ENG+MKT | Should Get the Bundle preselect five accounts in checkout? | Todo | Owner decision |
+| 32 | DES | Gold kept on competitions closing card and affiliate Gold tier (both have trophies) | Todo | Owner/DES to confirm |
+| 33 | DES | Some two-word headings wrap one word per line on narrow phones | Todo | e.g. Frequently / Asked Questions |
