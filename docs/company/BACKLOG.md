@@ -32,3 +32,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 25 | SUP | Help Center 'Resetting Your Password' (18695639): add 3 reset emails an hour, newest link works; Fin guidance: on ok:false read the action's message, never say sent | Todo | Needs the owner's Chrome (Intercom) |
 | 26 | MKT | Swipe hint on stats tiles (phones) | Done | Deployed 02eb4b9 |
 | 27 | ENG+DES | Mobile pixel-perfect audit of every public page and checkout (6 QA agents), then fixes | Doing | Brief: /tmp/team/mobile-qa/BRIEF.md |
+| 28 | MKT | Blog: publish perps articles; old futures draft 'essential-prime-or-instant-which-plan' to retire | Todo | Check what live shows |
