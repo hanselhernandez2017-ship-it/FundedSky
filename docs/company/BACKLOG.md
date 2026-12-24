@@ -12,9 +12,9 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 5 | PAY | Live Stripe account tidy-up | Waiting (owner) | Live webhook; statement descriptor FUNDEDSKY.COM; support email |
 | 6 | ENG | Fix 5 failing local test suites | Done | All 80 tools/qa suites pass (stale tests updated) |
 | 7 | ENG | Deploy classic Packs page + phone wrap fix | Done | Deployed 2026-12-24 (97623d1) |
-| 8 | SUP | help.fundedsky.com HTTPS | Todo | Intercom › Settings › Help Center › Domain: HTTPS (quick setup) + set live; needs Chrome on the owner's computer |
-| 9 | SUP | Help Center FAQ sub-headings | Todo | Common FAQs and Risk and Compliance FAQ: h3 became full headings in Intercom |
-| 10 | SUP | Intercom Fin (Sky) custom answers review | Todo | Not reviewed for perps yet |
+| 8 | SUP | help.fundedsky.com HTTPS | Done | Live with HTTPS Dec 23 |
+| 9 | SUP | Help Center FAQ sub-headings | Done | Questions set to H3 in both FAQs |
+| 10 | SUP | Intercom Fin (Sky) custom answers review | Done | Guidance fixed (Instant, ET, platforms); retired articles off for Fin |
 | 11 | LEG | Lawyer review of Terms 4.2, Refund Policy, pack rules | Waiting (owner) | |
 | 12 | LEG | Company details in Back Office | Waiting (owner) | Legal name, address, tax number, support email |
 | 13 | DES | Canvas TraderApp boards rebuilt from today's app | Done | Canvas 1798073974-0899 |
@@ -25,11 +25,12 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 18 | OPS | Slack alerts webhook | Waiting (owner) | |
 | 19 | MKT | Leverage limits and OI caps shown in Help Center match live trading settings | Todo | Verify live trading settings |
 | 20 | MKT | Remove the FundedSky Hoodie (merch) from the rewards store | Todo | Owner: no merch at launch. Seed default in server/content-seed.json + live Back Office store item (needs the owner's Chrome) |
-| 21 | ENG+SUP | Sky (Fin) says a reset link was sent when Forgot Password's hourly cap blocks it | Done | Deployed 02eb4b9; check Intercom's action timeout vs the 15 s email wait |
+| 21 | ENG+SUP | Sky (Fin) says a reset link was sent when Forgot Password's hourly cap blocks it | Done | Deployed 02eb4b9; Intercom times out at 15 s, so Sky's wait is being capped at ~10 s (lane sky-timeout) |
 | 22 | ENG | Checkout sticky pay bar slimmer on phones; shorter cookie banner on phones | Todo | Owner to decide |
 | 23 | DES | Public and checkout phone boards in step with main | Done | Canvas 1798076704-ea45 |
 | 24 | DES | Rebuild or remove old CheckoutApp screens (You're In, Buy Credits, Reset, Receipts, Sign In) | Doing | Designer |
-| 25 | SUP | Help Center 'Resetting Your Password' (18695639): add 3 reset emails an hour, newest link works; Fin guidance: on ok:false read the action's message, never say sent | Todo | Needs the owner's Chrome (Intercom) |
+| 25 | SUP | Help Center 'Resetting Your Password' (18695639): add 3 reset emails an hour, newest link works; Fin guidance: on ok:false read the action's message, never say sent | Done | Article and Fin guidance updated Dec 23 |
 | 26 | MKT | Swipe hint on stats tiles (phones) | Done | Deployed 02eb4b9 |
 | 27 | ENG+DES | Mobile pixel-perfect audit of every public page and checkout (6 QA agents), then fixes | Doing | Brief: /tmp/team/mobile-qa/BRIEF.md |
 | 28 | MKT | Blog: publish perps articles; old futures draft 'essential-prime-or-instant-which-plan' to retire | Todo | Check what live shows |
+| 29 | ENG+SUP | Review Intercom's 'needs attention' security flags on the 8 Sky data connectors | Todo | Chat-collected data and a request header flagged; owner to look in Intercom › Data connectors |

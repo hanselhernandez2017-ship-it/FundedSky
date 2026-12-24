@@ -19,7 +19,10 @@ FundedSky Trade (trading platform), back office.
   to Epic, Comeback Pass, Priority Payout. Public pack pages read Back Office › Packs.
 - Legal: Terms 4.2 (Dec 23). Not yet reviewed by a lawyer.
 - Help Center: 66 articles rewritten for perps and published in Intercom (Dec 23); drafts in `docs/help/`.
-  help.fundedsky.com does not load over HTTPS until Intercom's domain setting is switched to "HTTPS (quick setup)" and set live.
+  Help Center is live at https://help.fundedsky.com (HTTPS quick setup, Dec 23), header logo shows the "perps" badge.
+  Sky (Fin) guidance updated for perps (no Instant account, UTC times, FundedSky Trade, honest action results). All retired
+  futures articles are off for Fin. Intercom flags all 8 Sky data connectors "Security: needs attention" (chat-collected data and a
+  request header to review); Messenger JWT identity is on.
 
 ## Integrations (Back Office › Settings › Integrations, checked 2026-12-23)
 | Service | State |
