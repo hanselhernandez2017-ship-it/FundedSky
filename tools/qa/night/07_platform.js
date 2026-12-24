@@ -113,27 +113,28 @@ const A = (tok, m, p, body) => api('admin', m, '/api/admin' + p, { tok, body });
   r = await api('admin', 'GET', '/api/admin/maillist.csv', { tok: TOK.support }); rec('maillist.csv.support', r.status === 403, 'support cannot export the email list', r.status);
   r = await api('admin', 'GET', '/api/admin/maillist.csv', { tok: TOK.admin }); rec('maillist.csv', r.status === 200 && !!(await L.lastAudit('maillist.export', 'all')), 'admin exports the email list, logged', r.status);
 
-  // ---- Sky (Intercom Fin) connector
+  // ---- Sky (Intercom Fin) connector (about trader1, the user behind its session token)
+  const SKY_TID = (await one("SELECT u.tid FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token IN ($1, encode(sha256(convert_to($1,'UTF8')),'hex')) LIMIT 1", [TOK.trader1])).tid;
   r = await A(TOK.support, 'GET', '/integrations/intercom/fin'); rec('sky.status.support', r.status === 403, 'support cannot see the connector', r.status);
   r = await A(TOK.admin, 'POST', '/integrations/intercom/fin/rotate', {}); const fin = r.json && r.json.token;
   rec('sky.rotate', r.status === 200 && /^fsky_fin_/.test(fin || '') && !!(await L.lastAudit('intercom.fin.token')), 'admin makes the connector token, logged');
-  r = await api('app', 'GET', '/api/intercom/fin/summary?user_id=T-30678');
+  r = await api('app', 'GET', '/api/intercom/fin/summary?user_id=' + SKY_TID);
   rec('sky.notoken', r.status === 401, 'no token: 401', r.status);
-  r = await api('app', 'GET', '/api/intercom/fin/summary?user_id=T-30678', { headers: { Authorization: 'Bearer ' + 'x'.repeat(40) } });
+  r = await api('app', 'GET', '/api/intercom/fin/summary?user_id=' + SKY_TID, { headers: { Authorization: 'Bearer ' + 'x'.repeat(40) } });
   rec('sky.badtoken', r.status === 401, 'wrong token: 401', r.status);
-  r = await api('app', 'POST', '/api/intercom/fin/summary?user_id=T-30678', { headers: { Authorization: 'Bearer ' + fin } });
+  r = await api('app', 'POST', '/api/intercom/fin/summary?user_id=' + SKY_TID, { headers: { Authorization: 'Bearer ' + fin } });
   rec('sky.post', r.status === 405, 'only GET', r.status);
-  r = await api('app', 'GET', '/api/intercom/fin/summary?user_id=T-30678', { headers: { Authorization: 'Bearer ' + fin } });
+  r = await api('app', 'GET', '/api/intercom/fin/summary?user_id=' + SKY_TID, { headers: { Authorization: 'Bearer ' + fin } });
   rec('sky.enforced', r.status === 503, 'right token but Messenger Security not enforced: refused (503), never served unverified ids', r.status + ' ' + r.text.slice(0, 120));
   rec('sky.audit', !!(await one("SELECT 1 FROM audit WHERE action LIKE 'intercom.fin%' AND created_at > now() - interval '1 minute' AND action <> 'intercom.fin.token'")), 'connector calls are audited');
   r = await A(TOK.admin, 'POST', '/integrations/intercom/fin/action', { name: 'open-ticket', on: true }); rec('sky.action.switch', r.status === 200 && !!(await L.lastAudit('intercom.fin.action.switch', 'open-ticket')), 'switch a Sky action on, logged');
-  r = await api('app', 'POST', '/api/intercom/fin/actions/open-ticket', { headers: { Authorization: 'Bearer ' + 'y'.repeat(40) }, body: { user_id: 'T-30678', subject: 'x', summary: 'y' } });
+  r = await api('app', 'POST', '/api/intercom/fin/actions/open-ticket', { headers: { Authorization: 'Bearer ' + 'y'.repeat(40) }, body: { user_id: SKY_TID, subject: 'x', summary: 'y' } });
   rec('sky.action.badtoken', r.status === 401, 'Sky action with wrong token refused', r.status);
-  r = await api('app', 'POST', '/api/intercom/fin/actions/open-ticket', { headers: { Authorization: 'Bearer ' + fin }, body: { user_id: 'T-30678', subject: 'x', summary: 'y' } });
+  r = await api('app', 'POST', '/api/intercom/fin/actions/open-ticket', { headers: { Authorization: 'Bearer ' + fin }, body: { user_id: SKY_TID, subject: 'x', summary: 'y' } });
   rec('sky.action.enforced', r.status === 503, 'Sky action refused while Messenger Security is not enforced', r.status);
   // in-process: the summary itself never carries contact details
   process.env.DATABASE_URL = `postgres://postgres@localhost:5433/${L.DBN}`;
-  const FC = require('../../../server/finconn'); const u = await one("SELECT * FROM users WHERE tid='T-30678'");
+  const FC = require('../../../server/finconn'); const u = await one('SELECT * FROM users WHERE tid=$1', [SKY_TID]);
   const sm = await FC.summary(u); const txt = JSON.stringify(sm);
   rec('sky.summary', !!sm && Array.isArray(sm.accounts || sm.tradingAccounts || []), 'summary builds (in-process)', Object.keys(sm || {}).slice(0, 12));
   rec('sky.summary.private', !txt.includes(u.email) && !(u.phone && txt.includes(u.phone)) && !txt.includes(u.first + ' ' + u.last), 'summary has no email, phone or name');

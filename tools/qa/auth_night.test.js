@@ -50,6 +50,10 @@ async function until(fn, ms = 8000) { const end = Date.now() + ms; for (;;) { co
 const PW = 'NightAuth1' + crypto.randomBytes(3).toString('hex');
 const made = { sessions: [], users: [], video: null, sumsub: false, keys: [] };
 let U = null; let TOK = null;
+// Staff come from this database (an active admin and support member with two-step login set up), each with the test's own
+// short-lived sessions: no fixed tokens or addresses, since the local database is made again at times.
+let ADM = null; let SUP = null; let SUP_ID = null;
+const staffOf = async (role) => (await db.one("SELECT id FROM users WHERE role=$1 AND status='active' AND mfa_on=true ORDER BY id LIMIT 1", [role]) || {}).id;
 async function session(uid, mfa) { const t = 'ntauth' + crypto.randomBytes(16).toString('hex'); await db.q("INSERT INTO sessions(token,user_id,expires_at,mfa,hashed) VALUES($1,$2,now() + interval '1 hour',$3,false)", [t, uid, !!mfa]); made.sessions.push(t); return t; }
 
 test.before(async () => {
@@ -57,6 +61,8 @@ test.before(async () => {
   U = await db.one("INSERT INTO users(tid,email,pass_hash,first,last,country,role,ref_code,settings,verified) VALUES($1,$2,$3,'Night','Check','United States','trader',$4,$5,true) RETURNING *",
     ['T-' + n, email, await bcrypt.hash(PW, 10), 'nt' + n, JSON.stringify({ nMkt: true, nEmail: true })]);
   made.users.push(U.id); made.keys.push('forgot:' + email); TOK = await session(U.id, false);
+  const adm = await staffOf('admin'); SUP_ID = await staffOf('support'); assert.ok(adm && SUP_ID, 'an active admin and support member with two-step login');
+  ADM = await session(adm, true); SUP = await session(SUP_ID, true);
 });
 test.after(async () => {
   for (const t of made.sessions) await db.q("DELETE FROM sessions WHERE token=$1 OR token=encode(sha256(convert_to($1,'UTF8')),'hex')", [t]).catch(() => {});
@@ -71,19 +77,30 @@ test('A3: the 4th reset request in an hour sends nothing, answers the same, and 
   const sent = async () => (await db.one("SELECT count(*)::int n FROM outbox WHERE template='pwreset' AND user_id=$1", [U.id])).n;
   const answers = [];
   for (let i = 1; i <= 3; i++) { const r = await req('POST', H.main, '/api/auth/forgot', { json: { email: U.email } }); answers.push(r.status + r.body); assert.ok(await until(async () => (await sent()) === i), 'reset email ' + i + ' was sent'); }
-  const bodies = (await db.all("SELECT body FROM outbox WHERE template='pwreset' AND user_id=$1 ORDER BY id", [U.id])).map((x) => (/token=([A-Za-z0-9_-]+)/.exec(x.body) || [])[1]);
-  assert.equal(bodies.length, 3);
+  // a new link withdraws the earlier ones: of the three links made, only the newest is still usable (the stored email has
+  // token=[hidden] since Dec 4, mail.maskStored, and tokens.token is a hash, so the links themselves are checked below)
+  const toks = await db.all("SELECT used FROM tokens WHERE user_id=$1 AND kind='reset' ORDER BY created_at", [U.id]);
+  assert.deepEqual(toks.map((x) => x.used), [true, true, false], 'only the newest link is unused');
+  assert.ok((await db.all("SELECT body FROM outbox WHERE template='pwreset' AND user_id=$1", [U.id])).every((x) => /token=\[hidden\]/.test(x.body)), 'no link stored in the outbox');
   const r4 = await req('POST', H.main, '/api/auth/forgot', { json: { email: U.email } }); answers.push(r4.status + r4.body);
   const none = await req('POST', H.main, '/api/auth/forgot', { json: { email: 'nt-auth-nobody-' + crypto.randomBytes(4).toString('hex') + '@example.com' } }); answers.push(none.status + none.body);
   assert.deepEqual(new Set(answers).size, 1, 'every answer is the same: ' + answers.join(' | '));
   assert.ok(await until(async () => (await db.one("SELECT 1 FROM audit WHERE action='auth.reset.request' AND target=$1 AND meta->>'sent'='false'", [U.tid]))), 'the skipped request is in the audit log');
   await sleep(500); assert.equal(await sent(), 3, 'the 4th request sent nothing');
+  // the links over HTTP: two more made in-process by the same resetMail (staff path, past the cap), the email transport stubbed to
+  // keep the link; the lane server checks them against the shared tokens table
+  const mail = require(S('mail.js')); const auth = require(S('auth.js')); const sendT = mail.sendT; const urls = [];
+  mail.sendT = async (key, to, vars) => { if (key === 'pwreset' && to === U.email) urls.push(vars.url); return null; };
+  try { for (let i = 1; i <= 2; i++) { await auth.forgot({ body: { email: U.email } }, { staff: true }); assert.ok(await until(async () => urls.length === i), 'link ' + i + ' made'); } } finally { mail.sendT = sendT; }
+  const links = urls.map((u) => new URL(u).searchParams.get('token')); assert.ok(links.every(Boolean));
   const check = async (t) => JSON.parse((await req('POST', H.main, '/api/auth/reset/check', { json: { token: t } })).body).ok;
-  assert.equal(await check(bodies[0]), false, 'the first link was withdrawn'); assert.equal(await check(bodies[1]), false, 'the second link was withdrawn'); assert.equal(await check(bodies[2]), true, 'the newest link works');
-  const old = await req('POST', H.main, '/api/auth/reset', { json: { token: bodies[0], password: 'Another1' + crypto.randomBytes(3).toString('hex') } });
+  assert.equal(await check(links[0]), false, 'the older link was withdrawn'); assert.equal(await check(links[1]), true, 'the newest link works');
+  assert.equal(await check('x' + links[1]), false, 'a made-up link does not');
+  const old = await req('POST', H.main, '/api/auth/reset', { json: { token: links[0], password: 'Another1' + crypto.randomBytes(3).toString('hex') } });
   assert.equal(old.status, 400, 'an older link cannot set a password');
+  assert.ok(await bcrypt.compare(PW, (await db.one('SELECT pass_hash FROM users WHERE id=$1', [U.id])).pass_hash), 'password unchanged');
   // Back Office › Send Reset Link: a staff member's choice, not capped
-  const st = await req('POST', H.admin, `/api/admin/users/${U.id}/reset-password`, { tok: 'localadmintoken123', json: {} });
+  const st = await req('POST', H.admin, `/api/admin/users/${U.id}/reset-password`, { tok: ADM, json: {} });
   assert.equal(st.status, 200, st.body); assert.ok(await until(async () => (await sent()) === 4), 'staff reset link sent past the cap');
 });
 
@@ -104,11 +121,11 @@ test('A5: wrong current passwords count toward the mfa.js lock (in-process)', as
 test('A7: a hidden video opens only for staff who passed two-step login', async () => {
   made.video = (await db.one("INSERT INTO trader_videos(name,live,mime,size,poster,poster_mime) VALUES('Night Auth Hidden Test',false,'video/mp4',0,$1,'image/jpeg') RETURNING id", [Buffer.from('fakejpeg')])).id;
   const p = `/v/trader/${made.video}.jpg`;
-  const sup = (await db.one("SELECT id FROM users WHERE email='qa-support@example.com'")).id; const noMfa = await session(sup, false);
+  const noMfa = await session(SUP_ID, false);
   assert.equal((await req('GET', H.main, p)).status, 404, 'signed out');
   assert.equal((await req('GET', H.main, p, { tok: TOK })).status, 404, 'trader');
   assert.equal((await req('GET', H.main, p, { tok: noMfa })).status, 404, 'staff session without two-step login');
-  assert.equal((await req('GET', H.main, p, { tok: 'localadmintoken123' })).status, 200, 'admin with two-step login');
+  assert.equal((await req('GET', H.main, p, { tok: ADM })).status, 200, 'admin with two-step login');
 });
 
 test('A8: two thumbnail previews make one audit entry; a full photo is logged each time', async () => {
@@ -120,7 +137,7 @@ test('A8: two thumbnail previews make one audit entry; a full photo is logged ea
       await db.q("INSERT INTO integrations(id,config,enabled,status) VALUES('sumsub',$1,true,'ok')", [cfg]); made.sumsub = true;
     }
     await db.q("UPDATE users SET kyc = COALESCE(kyc,'{}'::jsonb) || '{\"applicantId\":\"nt-app-1\",\"inspectionId\":\"nt-insp-1\"}'::jsonb WHERE id=$1", [U.id]);
-    const sup = 'qasupporttok'; const supId = (await db.one("SELECT id FROM users WHERE email='qa-support@example.com'")).id; made.keys.push('kycprev:' + supId + ':' + U.id);
+    const sup = SUP; const supId = SUP_ID; made.keys.push('kycprev:' + supId + ':' + U.id);
     const rows = async (prev) => (await db.one(`SELECT count(*)::int n FROM audit WHERE actor_id=$1 AND action='user.documents.image' AND target=$2 AND ${prev ? "meta->>'preview'='true'" : "meta->>'preview' IS NULL"}`, [supId, String(U.id)])).n;
     // the server keeps integrations for 10 seconds: wait until it sees the stand-in
     const first = await until(async () => { const r = await req('GET', H.admin, `/api/admin/users/${U.id}/kyc-docs/101?preview=1`, { tok: sup }); return r.status === 200 ? r : null; }, 15000);

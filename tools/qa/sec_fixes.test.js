@@ -333,7 +333,9 @@ e2e('HTTP: Mark Sent refuses a hash used on another payout; Rise resolve is Fina
   r = await api('admin', 'POST', `/api/admin/payouts/${c}/rise-resolve`, tT, { outcome: 'not_sent', note: 'x' }); assert.equal(r.status, 403);
   r = await api('admin', 'POST', `/api/admin/payouts/${c}/rise-resolve`, fT, { outcome: 'sent', ref: 'pay_HTTP1', note: 'Rise shows it paid' }); assert.equal(r.status, 200, r.text); assert.equal(r.json.second, true);
   assert.equal((await prow(c)).status, 'approved');
-  r = await api('admin', 'POST', `/api/admin/payouts/${c}/rise-resolve`, fT, { outcome: 'sent', ref: 'pay_HTTP1', note: 'again' }); assert.equal(r.status, 400); assert.match(r.json.error, /different person/);
+  // the same person asking again is refused as a conflict (admin.js secondPerson, Dec 22): it keeps waiting, the payout does not move
+  r = await api('admin', 'POST', `/api/admin/payouts/${c}/rise-resolve`, fT, { outcome: 'sent', ref: 'pay_HTTP1', note: 'again' }); assert.equal(r.status, 409); assert.match(r.json.error, /You already asked for this .*another person/);
+  assert.equal((await prow(c)).status, 'approved');
   r = await api('admin', 'POST', `/api/admin/payouts/${c}/rise-resolve`, oT, { outcome: 'not_sent', note: 'I disagree' }); assert.equal(r.status, 400); assert.match(r.json.error, /recorded Sent/);
   r = await api('admin', 'POST', `/api/admin/payouts/${c}/rise-resolve`, oT, { outcome: 'sent', ref: 'pay_HTTP1', note: 'Confirmed in Rise' }); assert.equal(r.status, 200, r.text);
   const p = await prow(c); assert.equal(p.status, 'paid'); assert.equal(p.provider_ref, 'pay_HTTP1');

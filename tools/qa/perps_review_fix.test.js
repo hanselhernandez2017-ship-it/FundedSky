@@ -217,7 +217,9 @@ T2('Trading board: Close needs a second person, both go through perpsw with a ne
     await E.placeOrder(A.ta.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 10 }));
     let r = await call('r', `/accounts/${A.ta.id}/act`, { act: 'close', reason: 'Copy trading ring #4471', confirm: true });
     assert.equal(r.status, 200); assert.equal(r.json.waiting, true); assert.equal((await taRow(A.ta.id)).status, 'active', 'waits for the second person');
-    r = await call('r', `/accounts/${A.ta.id}/act`, { act: 'close', reason: 'Copy trading ring #4471', confirm: true }); assert.equal(r.status, 400); assert.match(r.json.error, /different person/);
+    // the same person asking again is refused as a conflict (admin.js secondPerson, Dec 22): the request keeps waiting, nothing closes
+    r = await call('r', `/accounts/${A.ta.id}/act`, { act: 'close', reason: 'Copy trading ring #4471', confirm: true }); assert.equal(r.status, 409); assert.match(r.json.error, /You already asked for this .*another person/);
+    assert.equal((await taRow(A.ta.id)).status, 'active', 'a repeat by the first person closes nothing'); assert.ok(((await db.one("SELECT v FROM kv WHERE k='approvals.pending'")) || { v: {} }).v['close:' + A.id], 'still waiting');
     r = await call('a', `/accounts/${A.ta.id}/act`, { act: 'close', reason: 'Agreed with risk', confirm: true }); assert.equal(r.status, 200, JSON.stringify(r.json));
     const t = await taRow(A.ta.id); assert.equal(t.status, 'closed'); assert.equal(t.closed_reason, 'Closed by FundedSky after a risk review');
     assert.equal((await db.one('SELECT count(*)::int n FROM trade_positions WHERE acct_id=$1', [A.ta.id])).n, 0, 'closed at the mark');

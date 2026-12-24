@@ -169,6 +169,12 @@ test('queue: enqueue, dedupe, backoff, dead, window, retry, purge, spend', { ski
     await db.q("INSERT INTO sessions(token,user_id,ua,ip,expires_at,hashed) VALUES($1,$2,'TestUA/9','198.51.100.23',now()+interval '1 day',true)", [sha('mks' + tag), u.id]);
     const buy = await addEvent('purchase', 'MKS-' + tag, new Date(Date.now() - 3600000), 99);
 
+    // the master switch (settings.tracking) is off by default: enqueue writes nothing and drain sends nothing
+    assert.deepEqual(await S.enqueue([buy]), { added: 0, skipped: 0, off: true });
+    assert.equal((await db.one('SELECT count(*)::int n FROM mk_outbox WHERE mk_event_id=$1', [buy])).n, 0, 'nothing queued while tracking is off');
+    assert.equal((await S.drain({ limit: 500 })).off, true);
+    await db.q("INSERT INTO kv(k,v) VALUES('mk.settings',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [JSON.stringify({ tracking: true })]);
+
     // enqueue twice -> one row per platform. Meta has a touch; Google has none, so it is skipped with the reason
     const a = await S.enqueue([buy]); const b = await S.enqueue([buy]);
     assert.deepEqual(a, { added: 1, skipped: 1 }); assert.deepEqual(b, { added: 0, skipped: 0 });
@@ -334,7 +340,7 @@ test('queue: enqueue, dedupe, backoff, dead, window, retry, purge, spend', { ski
     await db.q("DELETE FROM integrations WHERE id IN ('meta_capi','google_ads')");
     for (const r of saved) await db.q('INSERT INTO integrations(id,config,enabled,status,last_check,last_error,updated_by,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [r.id, r.config, r.enabled, r.status, r.last_check, r.last_error, r.updated_by, r.updated_at]);
     await db.q("DELETE FROM kv WHERE k='mk.spend.last'");
-    if (savedSettings) await db.q("INSERT INTO kv(k,v) VALUES('mk.settings',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [savedSettings.v]);
+    if (savedSettings) await db.q("INSERT INTO kv(k,v) VALUES('mk.settings',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [savedSettings.v]); else await db.q("DELETE FROM kv WHERE k='mk.settings'");
     I.bust(); await db.pool.end();
   }
 });

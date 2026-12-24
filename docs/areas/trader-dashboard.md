@@ -25,7 +25,7 @@
 - **Light theme colours:** inside the dashboard, light mode uses `#1565AD` for links and accents (`--sky` in `tr_light.css`). This is a deliberate, slightly darker exception to the `#1C84DE` brand blue, for contrast on white. Don't "fix" it without asking. The logo badge stays `#7CC4FF` with black text.
 
 ## How to check
-- **Sign in as:** the first trader (user 20294, lots of data), the second trader (an affiliate). To see the affiliate application form, use a trader who isn't an affiliate (20294).
+- **Sign in as:** the traders in `tools/dev/test-sessions.local.md` (qa-trader1, qa-trader2; neither is an affiliate in the local database, so both show the affiliate application form). To check an affiliate's view, add one of them in Back Office › Affiliates first. Never use a fixed user id: the local database is made again at times.
 - **Coverage:** check each changed page in dark and light at 1440 and 390, and use `fs_theme=light` cookie on `.fundedsky.localhost`.
 - **Deep links:** load the page URL fresh, refresh it, and use Back.
 - **Logout:** never click Log Out or follow `/logout` with a shared token.

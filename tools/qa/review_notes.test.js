@@ -121,19 +121,21 @@ const call = (host, method, p, body, tok) => new Promise((resolve, reject) => {
     let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => { let j = null; try { j = JSON.parse(b); } catch (e) { j = null; } resolve({ status: res.statusCode, json: j, body: b }); });
   }); r.on('error', reject); if (data) r.write(data); r.end(); });
 const LT = LIVE ? test : test.skip;
+// session tokens from FS_<ROLE>_TOKEN or tools/dev/test-sessions.local.md (tools/qa/fixtures/sessions.js)
+const { tok } = require('./fixtures/sessions');
 const ADM = 'admin.fundedsky.localhost';
-LT('ledger: a refunded order with no refundAmount shows the total less what the processor already sent back (qafinancetok)', async () => {
+LT('ledger: a refunded order with no refundAmount shows the total less what the processor already sent back (finance session)', async () => {
   const u = await mkUser(); const at = new Date(Date.now() - 3600e3).toISOString();
   const code = await mkOrder(u.id, { total: 200, status: 'refunded', refundedAt: new Date().toISOString(), meta: { processorRefunded: { amount: 50, at } } });
   const old = await mkOrder(u.id, { total: 80, status: 'refunded', refundedAt: new Date().toISOString() });
-  const rows = async (c) => ((await call(ADM, 'GET', '/api/admin/ledger/page?type=Refund&q=' + encodeURIComponent(c), undefined, 'qafinancetok')).json || {}).rows || [];
+  const rows = async (c) => ((await call(ADM, 'GET', '/api/admin/ledger/page?type=Refund&q=' + encodeURIComponent(c), undefined, tok('finance'))).json || {}).rows || [];
   const r1 = await rows(code); const amt = (rs, ref) => (rs.find((x) => x.ref === ref) || {}).amt;
   assert.equal(amt(r1, code), -150, JSON.stringify(r1)); assert.equal(amt(r1, code + ' · At Processor'), -50, 'the processor part is its own line');
   assert.equal(amt(await rows(old), old), -80, 'no processor refund: the whole total');
-  assert.equal((await call(ADM, 'GET', '/api/admin/ledger/page', undefined, 'qatrader1tok')).status, 403, 'a trader is refused');
+  assert.equal((await call(ADM, 'GET', '/api/admin/ledger/page', undefined, tok('trader'))).status, 403, 'a trader is refused');
 });
-LT('store writes: a bad body is 400 before payouts.perps or risk.alerts read it (qaadmintok)', async () => {
+LT('store writes: a bad body is 400 before payouts.perps or risk.alerts read it (admin session)', async () => {
   for (const k of ['payouts.perps', 'risk.alerts', 'qa.reviewnotes'])
-    for (const b of ['{}', '[1]', '{"value":null}']) { const r = await call(ADM, 'PUT', '/api/admin/store/' + k, b, 'qaadmintok'); assert.equal(r.status, 400, k + ' ' + b + ' ' + r.body); assert.match(r.body, /Send the setting as/); }
-  assert.equal((await call(ADM, 'PUT', '/api/admin/store/risk.alerts', '{}', 'qatrader1tok')).status, 403, 'a trader is refused first');
+    for (const b of ['{}', '[1]', '{"value":null}']) { const r = await call(ADM, 'PUT', '/api/admin/store/' + k, b, tok('admin')); assert.equal(r.status, 400, k + ' ' + b + ' ' + r.body); assert.match(r.body, /Send the setting as/); }
+  assert.equal((await call(ADM, 'PUT', '/api/admin/store/risk.alerts', '{}', tok('trader'))).status, 403, 'a trader is refused first');
 });
