@@ -7,7 +7,7 @@
 // Local only: refuses any database that is not fs_<lane> on localhost, and NODE_ENV=production. Session tokens come from
 // tools/dev/test-sessions.local.md (FS_ADMIN_TOKEN is needed for the switch tests; without it the switches are set in the database).
 // Emails only reach the outbox: locally there is no Resend key, and the test traders have *.fundedsky.test addresses (suppressed),
-// so resend-receipt answers test_mode here. The suppression-list case puts trader E's address on the list and takes it off again.
+// so resend-receipt, password-reset and resend-verification answer test_mode here (their "sent" answers are in finconn_unit.test.js). The suppression-list case puts trader E's address on the list and takes it off again.
 // It saves and puts back: the connector's kv rows, the Intercom integrations row, Finance's receipt switch, the email suppression
 // list, and the test traders' status, verified flag and settings. It deletes what it made: outbox rows, reset and verify tokens,
 // tickets, audit rows and the cooldown counters. Per-trader limits live in the server's memory: run it once per server start (bash tools/dev/lane.sh up <name>).
@@ -28,7 +28,7 @@ const ACT = '/api/intercom/fin/actions/';
 const NAMES = ['resend-receipt', 'password-reset', 'resend-verification', 'identity-link', 'open-ticket', 'two-step-reminder', 'email-notifications'];
 // A: the happy paths, a *.fundedsky.test trader picked in test.before (never a fixed id: the local database is made again at times).
 const A = { id: 0, tid: '', sess: '' };
-let B = null; let D = null; let E = null; let F = null; // B: a second mock trader (cooldowns, suspended); D: a third one (per-trader rate limit); E: a fourth with a paid order (suppression list); F: one with a paid $0 order
+let B = null; let D = null; let E = null; let F = null; let G = null; // B: a second mock trader (cooldowns, suspended); D: a third one (per-trader rate limit); E: a fourth with a paid order (suppression list); F: one with a paid $0 order; G: Forgot Password's hourly cap
 
 function req(method, p, headers, body) {
   return new Promise((ok, no) => {
@@ -77,10 +77,13 @@ test.before(async () => {
   saved.fin = await db.one("SELECT v FROM kv WHERE k='store.finance.settings'");
   // the suppression list is the table email_suppressions (it was the kv list store.emails.supp)
   saved.supp = { v: (await db.all('SELECT email AS a, kind AS k, why, src, d, created_at FROM email_suppressions ORDER BY id')) };
-  saved.users = await db.all('SELECT id, status, verified, settings FROM users WHERE id = ANY($1)', [[A.id, B.id, D.id, E.id].concat(F ? [F.id] : [])]);
+  G = await db.one("SELECT id, tid FROM users WHERE role='trader' AND status='active' AND email LIKE '%.fundedsky.test' AND id <> ALL($1) ORDER BY id LIMIT 1", [[A.id, B.id, D.id, E.id].concat(F ? [F.id] : [])]);
+  // B's and G's too (the suspended test asks for a reset for B; G is the cap test)
+  for (const x of [B, G]) { x.forgotKey = 'forgot:' + crypto.createHash('sha256').update(String((await db.one('SELECT email FROM users WHERE id=$1', [x.id])).email).toLowerCase()).digest('hex').slice(0, 32); await db.q('DELETE FROM rate_counts WHERE k=$1', [x.forgotKey]); }
+  saved.users = await db.all('SELECT id, status, verified, settings FROM users WHERE id = ANY($1)', [[A.id, B.id, D.id, E.id, G.id].concat(F ? [F.id] : [])]);
   saved.maxOut = (await db.one('SELECT COALESCE(max(id),0)::int n FROM outbox')).n;
   saved.maxTicket = (await db.one('SELECT COALESCE(max(id),0)::int n FROM tickets')).n;
-  await clearCounters([A.id, B.id, D.id, E.id].concat(F ? [F.id] : []));
+  await clearCounters([A.id, B.id, D.id, E.id, G.id].concat(F ? [F.id] : []));
 });
 test.after(async () => {
   const put = (k, row) => (row ? db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2', [k, JSON.stringify(row.v)]) : db.q('DELETE FROM kv WHERE k=$1', [k]));
@@ -88,7 +91,7 @@ test.after(async () => {
   if (saved.ic) await db.q('UPDATE integrations SET config=$2, enabled=$3 WHERE id=$1', ['intercom', saved.ic.config, saved.ic.enabled]); else await db.q("DELETE FROM integrations WHERE id='intercom'");
   for (const u of saved.users) await db.q('UPDATE users SET status=$2, verified=$3, settings=$4 WHERE id=$1', [u.id, u.status, u.verified, JSON.stringify(u.settings)]);
   const ids = saved.users.map((u) => u.id);
-  if (A.forgotKey) await db.q('DELETE FROM rate_counts WHERE k=$1', [A.forgotKey]);
+  for (const x of [A, B, G]) if (x && x.forgotKey) await db.q('DELETE FROM rate_counts WHERE k=$1', [x.forgotKey]);
   if (A.sess) await db.q('DELETE FROM sessions WHERE token=$1', [crypto.createHash('sha256').update(A.sess).digest('hex')]);
   if (saved.orders.length) { await db.q('DELETE FROM mk_events WHERE order_code = ANY($1)', [saved.orders.map((o) => o.code)]).catch(() => {}); await db.q('DELETE FROM orders WHERE id = ANY($1)', [saved.orders.map((o) => o.id)]); }
   await db.q('DELETE FROM outbox WHERE id > $1 AND user_id = ANY($2)', [saved.maxOut, ids]);
@@ -220,22 +223,59 @@ test('resend-receipt: an address on the suppression list is told so, and can ask
   assert.ok(au.some((x) => x.meta.action === 'resend-receipt' && x.meta.result === 'email_blocked' && x.meta.ref === o.code));
 });
 
-test('password-reset: the public reset email, once per 15 minutes', async () => {
-  const r = await act('password-reset', { user_id: A.tid }); assert.equal(r.status, 200, r.text); assert.equal(r.json.result, 'sent');
-  // the reset email is queued without waiting (auth.forgot, so timing doesn't reveal accounts): wait up to 3 s for its outbox row
-  let rows = []; for (let i = 0; i < 30 && !rows.length; i++) { rows = await outboxSince(A.id, 'pwreset'); if (!rows.length) await new Promise((ok) => setTimeout(ok, 100)); }
-  assert.equal(rows.length, 1); assert.match(rows[0].body, /reset-password\?token=/);
+const counter = (k) => db.one('SELECT n, GREATEST(0, EXTRACT(EPOCH FROM (until - now())))::int AS left, until FROM rate_counts WHERE k=$1', [k]);
+const setCounter = (k, n, mins) => db.q("INSERT INTO rate_counts(k,n,until) VALUES($1,$2,now() + ($3 || ' minutes')::interval) ON CONFLICT (k) DO UPDATE SET n=$2, until=now() + ($3 || ' minutes')::interval", [k, n, String(mins)]);
+test('password-reset: the public reset email; Sky says sent only when it went out', async () => {
+  const email = (await db.one('SELECT email FROM users WHERE id=$1', [A.id])).email;
+  // A has a *.fundedsky.test address: the email is made and logged, but nothing leaves this server, and Sky says so
+  const r = await act('password-reset', { user_id: A.tid }); assert.equal(r.status, 200, r.text); assert.equal(r.json.result, 'test_mode'); assert.equal(r.json.ok, false);
+  assert.doesNotMatch(r.json.message, /I sent/); assert.ok(!r.text.includes(email), 'the address is never shown in full');
+  // waited for (no polling): the outbox row is there when the answer arrives
+  const rows = await outboxSince(A.id, 'pwreset'); assert.equal(rows.length, 1); assert.match(rows[0].body, /reset-password\?token=/); assert.equal(rows[0].status, 'suppressed');
   assert.ok(await db.one("SELECT 1 FROM tokens WHERE user_id=$1 AND kind='reset' AND created_at >= $2", [A.id, START]));
-  const again = await act('password-reset', { user_id: A.tid }); assert.equal(again.json.result, 'already_sent');
+  // nothing went out, so Sky's 15-minute count is given back (a retry is not told "already sent"); Forgot Password's own count stays
+  assert.equal((await counter('fin:pwreset:' + A.id)).n, 0); assert.equal((await counter(A.forgotKey)).n, 1);
+  // inside Sky's cooldown (as after a real send): "already sent", nothing new, and the real wait
+  await setCounter('fin:pwreset:' + A.id, 1, 10);
+  const again = await act('password-reset', { user_id: A.tid }); assert.equal(again.json.result, 'already_sent'); assert.match(again.json.message, /about 10 minutes/);
   assert.equal((await outboxSince(A.id, 'pwreset')).length, 1);
+  // ...and when Forgot Password's hourly cap ends later than the cooldown, the wait given is the cap's
+  await setCounter(A.forgotKey, 3, 40);
+  const later = await act('password-reset', { user_id: A.tid }); assert.equal(later.json.result, 'already_sent'); assert.match(later.json.message, /about 40 minutes/);
+});
+
+test('password-reset at Forgot Password\'s hourly cap: nothing sent, and Sky says so with the real wait', async () => {
+  // as if 3 reset emails went to G's address in the last hour (from the public form or Sky), 40 minutes before the cap ends
+  await db.q('DELETE FROM rate_counts WHERE k=$1', ['fin:pwreset:' + G.id]); await setCounter(G.forgotKey, 3, 40);
+  const until0 = (await counter(G.forgotKey)).until; const tok0 = (await db.one("SELECT count(*)::int n FROM tokens WHERE user_id=$1 AND kind='reset' AND used=false", [G.id])).n;
+  const out0 = (await outboxSince(G.id, 'pwreset')).length;
+  const r = await act('password-reset', { user_id: G.tid }); assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.ok, false); assert.equal(r.json.result, 'limit'); assert.doesNotMatch(r.json.message, /I sent/);
+  assert.match(r.json.message, /already requested .* in the last hour/); assert.match(r.json.message, /inbox and spam/); assert.match(r.json.message, /about 40 minutes/);
+  assert.match(r.json.sentTo, /^.\*\*\*@/);
+  assert.equal((await outboxSince(G.id, 'pwreset')).length, out0, 'no email');
+  assert.equal((await db.one("SELECT count(*)::int n FROM tokens WHERE user_id=$1 AND kind='reset' AND used=false", [G.id])).n, tok0, 'no new link, the newest one still works');
+  // the cap is not loosened: still counted, same end time; Sky's own count is given back
+  const c = await counter(G.forgotKey); assert.equal(c.n, 4); assert.equal(+c.until, +until0);
+  assert.equal((await counter('fin:pwreset:' + G.id)).n, 0);
+  // asking again is checked again (not "already sent"), and still capped
+  const r2 = await act('password-reset', { user_id: G.tid }); assert.equal(r2.json.result, 'limit');
+  const au = await db.all("SELECT meta FROM audit WHERE action='intercom.fin.action' AND target=$1 AND created_at >= $2", [G.tid, START]);
+  assert.ok(au.some((x) => x.meta.action === 'password-reset' && x.meta.result === 'limit'));
+  // once the cap ends, the email is made again
+  await db.q('DELETE FROM rate_counts WHERE k=$1', [G.forgotKey]);
+  const r3 = await act('password-reset', { user_id: G.tid }); assert.equal(r3.json.result, 'test_mode'); assert.equal((await outboxSince(G.id, 'pwreset')).length, out0 + 1);
 });
 
 test('resend-verification: already confirmed says so; unconfirmed gets one code per 15 minutes', async () => {
   const r = await act('resend-verification', { user_id: A.tid }); assert.equal(r.json.result, 'already_verified'); assert.equal((await outboxSince(A.id, 'confirm')).length, 0);
   await db.q('UPDATE users SET verified=false WHERE id=$1', [B.id]);
-  const s = await act('resend-verification', { user_id: B.tid }); assert.equal(s.json.result, 'sent', s.text);
-  assert.equal((await outboxSince(B.id, 'confirm')).length, 1);
-  const again = await act('resend-verification', { user_id: B.tid }); assert.equal(again.json.result, 'already_sent');
+  // B has a *.fundedsky.test address: a new code is made and logged, nothing leaves this server, and Sky says so (count given back)
+  const s = await act('resend-verification', { user_id: B.tid }); assert.equal(s.json.result, 'test_mode', s.text); assert.equal(s.json.ok, false); assert.doesNotMatch(s.json.message, /I sent/);
+  assert.equal((await outboxSince(B.id, 'confirm')).length, 1); assert.equal((await counter('fin:verify:' + B.id)).n, 0);
+  // inside the cooldown (as after a real send): "already sent", nothing new (the counter stays for the suspended test)
+  await setCounter('fin:verify:' + B.id, 1, 12);
+  const again = await act('resend-verification', { user_id: B.tid }); assert.equal(again.json.result, 'already_sent'); assert.match(again.json.message, /about 12 minutes/);
   assert.equal((await outboxSince(B.id, 'confirm')).length, 1);
 });
 
@@ -296,7 +336,7 @@ test('email-notifications: list, switch with the dashboard store, required email
 test('suspended trader: receipt, reset, verification and ticket only', async () => {
   await db.q("UPDATE users SET status='suspended' WHERE id=$1", [B.id]);
   for (const n of ['identity-link', 'two-step-reminder', 'email-notifications']) { const r = await act(n, { user_id: B.tid }); assert.equal(r.status, 403, n); assert.equal(r.json.result, 'not_available'); }
-  const pw = await act('password-reset', { user_id: B.tid }); assert.equal(pw.status, 200); assert.equal(pw.json.result, 'sent');
+  const pw = await act('password-reset', { user_id: B.tid }); assert.equal(pw.status, 200); assert.equal(pw.json.result, 'test_mode');
   const v = await act('resend-verification', { user_id: B.tid }); assert.equal(v.status, 200); assert.equal(v.json.result, 'already_sent');
   const t = await act('open-ticket', { user_id: B.tid, subject: 'Help', summary: 'Need help' }); assert.equal(t.status, 200); assert.equal(t.json.result, 'limit');
   await db.q("UPDATE users SET status='active' WHERE id=$1", [B.id]);

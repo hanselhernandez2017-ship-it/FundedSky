@@ -193,13 +193,30 @@ async function forgot(req, opt = {}) {
 // them. Past the cap nothing is sent and the answer stays the same, so it says nothing about whether the address has an account.
 // A new link withdraws the earlier unused ones: only the latest reset email works.
 const RESET_CAP = 3;
-async function resetMail(req, u, email, staff) {
-  const capped = !staff && !limitsOff() && (await require('./guard').bump('forgot:' + require('crypto').createHash('sha256').update(String(email).toLowerCase()).digest('hex').slice(0, 32), 3600)).n > RESET_CAP;
+const resetKey = (email) => 'forgot:' + require('crypto').createHash('sha256').update(String(email).toLowerCase()).digest('hex').slice(0, 32);
+// report (optional object): 'capped' with left (seconds until the hourly cap lets another go), else what mail.sendT reports
+async function resetMail(req, u, email, staff, report) {
+  const cap = !staff && !limitsOff() ? await require('./guard').bump(resetKey(email), 3600) : null;
+  const capped = !!cap && cap.n > RESET_CAP;
   if (req.get) authLog(u.id, 'auth.reset.request', req, capped ? { sent: false, why: 'more than ' + RESET_CAP + ' an hour' } : {});
-  if (capped) return;
+  if (capped) { if (report) Object.assign(report, { status: 'capped', left: cap.left }); return; }
   await db.q("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='reset' AND used=false", [u.id]);
   const t = await makeToken(u.id, 'reset', 0.5);
-  await mail.sendT('pwreset', email, { first_name: u.first, url: `${BASE()}/reset-password?token=${t}` }, { uid: u.id });
+  await mail.sendT('pwreset', email, { first_name: u.first, url: `${BASE()}/reset-password?token=${t}` }, { uid: u.id, report });
+}
+// Sky's Password Reset action (server/finconn.js): the same email and the same hourly cap as Forgot Password, but waited for, so
+// Sky only says "sent" when it was. Only for a trader Sky already found by their signed-in User ID, so it reveals nothing new.
+async function resetFor(u) {
+  const report = {};
+  if (!u || u.status === 'banned') return { status: 'off' };
+  await resetMail({}, u, String(u.email).toLowerCase(), false, report);
+  return report;
+}
+// Seconds until Forgot Password's hourly cap lets another reset email go to this address (0 when it is not at the cap)
+async function resetWait(email) {
+  if (limitsOff()) return 0;
+  const p = await require('./guard').peek(resetKey(email));
+  return p && p.n >= RESET_CAP ? p.left : 0;
 }
 // Lets the reset page say at once when a link is bad, used or expired (before the person types a new password)
 async function resetCheck(req) { const t = await db.one(`SELECT 1 FROM tokens t JOIN users u ON u.id=t.user_id WHERE ${tokWhere('t.token')} AND t.kind='reset' AND t.used=false AND t.expires_at > now() AND u.status<>'banned'`, tokArgs(req.body.token)); return { ok: !!t }; }
@@ -229,8 +246,9 @@ async function issueVerify(c, u) {
     ON CONFLICT (token) DO UPDATE SET used=false, expires_at=now() + interval '30 minutes', email=$3, created_at=now()`, ['V' + u.id + ':' + code, u.id, String(u.email).toLowerCase()]);
   return code;
 }
-const mailVerify = (u, code) => mail.sendT('confirm', u.email, { first_name: u.first, code, url: `${BASE()}/verify-email?code=${code}` }, { uid: u.id });
-async function sendVerify(u) { const code = await db.tx((c) => issueVerify(c, u)); await mailVerify(u, code); }
+// report (optional object): told what happened to the email (mail.sendT opt.report)
+const mailVerify = (u, code, report) => mail.sendT('confirm', u.email, { first_name: u.first, code, url: `${BASE()}/verify-email?code=${code}` }, { uid: u.id, report });
+async function sendVerify(u, report) { const code = await db.tx((c) => issueVerify(c, u)); await mailVerify(u, code, report); }
 // The staff role an email is entitled to (ADMIN_EMAILS or an unexpired Team invite). Used up when given.
 async function staffRoleFor(email) {
   email = String(email || '').toLowerCase();
@@ -299,9 +317,10 @@ async function verifyEmail(req) {
   if (!r.was) require('./maillist').onVerified(r.id, r.email).catch((e) => console.error('maillist', e.message));
   return { ok: true };
 }
-async function resendVerify(req) {
+// opt.report (Sky's Resend Email Verification): told what happened to the email
+async function resendVerify(req, opt = {}) {
   const u = req.user; if (u.verified) return { ok: true, verified: true };
-  await sendVerify(u);
+  await sendVerify(u, opt.report);
   return { ok: true };
 }
 // Fixes a typo in the sign-up email before it is confirmed (keeps the same account instead of making a second one)
@@ -343,4 +362,4 @@ async function changePassword(req) {
   mail.t('pwchanged', u.id, { time: new Date().toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' UTC', device: require('./util').uaLabel(req.get('user-agent')), location: req.get('cf-ipcountry') || req.get('x-vercel-ip-country') || 'Unknown', url: BASE() + '/forgot-password' });
   return { ok: true };
 }
-module.exports = { staffPolicy, hashOld, tokWhere, tokArgs, sessCookies, SESS_H, createAccount, staffRoleFor, seenDevice, makeToken, loginFails, lockAfterOf, staffInviteSend, staffInvitePeek, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };
+module.exports = { staffPolicy, hashOld, tokWhere, tokArgs, sessCookies, SESS_H, createAccount, staffRoleFor, seenDevice, makeToken, loginFails, lockAfterOf, staffInviteSend, staffInvitePeek, staffInviteAccept, ROLE_NAME, ipIn, netRule, normIp, parseCookies, refOf, blockedReq, loadUser, needUser, needStaff, staffOk, mfaLogin, startSession, needAdmin, signup, login, logout, forgot, resetFor, resetWait, resetPassword, resetCheck, verifyEmail, resendVerify, changeEmail, changePassword, STAFF, BASE };

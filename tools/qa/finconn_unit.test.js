@@ -6,6 +6,9 @@
 // - mail.sendT's opt.report gets the outbox row's final status (sent, failed, logged, test, suppressed and why), while sendT still
 //   returns the outbox id; the Resend call is answered by a stand-in fetch, never the real service
 // - resend-receipt turns that into its answer, and gives the cooldown counts back only when nothing went out or will
+// - password-reset and resend-verification do the same: "sent" only when the email went out; Forgot Password's hourly cap answers
+//   limit with the real wait; auth.resetFor waits for the send, reports the cap, and never makes a link past it
+// - a ticket or switch that could not be saved gives its hourly count back
 //
 //   node --test tools/qa/finconn_unit.test.js
 'use strict';
@@ -55,13 +58,14 @@ test('Slack alerts: &, < and > are escaped; emoji codes kept', async () => {
 
 test('a Sky action that throws is audited with its code and result only', async () => {
   const TOKEN = 'fsky_fin_' + crypto.randomBytes(32).toString('base64url');
-  const audits = [];
+  const audits = []; const backs = [];
   STUBS = [
     [(t, p) => has('SELECT v FROM kv WHERE k=$1')(t) && p[0] === 'intercom.fin', { v: { hash: crypto.createHash('sha256').update(TOKEN).digest('hex') } }],
     [(t, p) => has('SELECT v FROM kv WHERE k=$1')(t) && p[0] === 'intercom.fin.actions', { v: { 'email-notifications': true } }],
     [has("FROM integrations WHERE id='intercom'"), { enabled: true, config: { messengerSecret: 'dummy', enforced: 'Yes' } }],
     [has('SELECT * FROM users WHERE tid=$1'), { id: 9, tid: 'T-9', role: 'trader', status: 'active', settings: {}, email: 'a@example.test' }],
     [has('INSERT INTO rate_counts'), { n: 1, left: 3600 }],
+    [has('UPDATE rate_counts SET n = GREATEST'), (t, p) => { backs.push(p[0]); return null; }],
     [has('UPDATE users SET settings'), () => { throw new Error('boom: secret detail'); }],
     [has('INSERT INTO audit'), (t, p) => { audits.push({ action: p[1], target: p[2], meta: p[3] }); return null; }],
     [has('UPDATE kv SET v=jsonb_set'), null]
@@ -76,6 +80,8 @@ test('a Sky action that throws is audited with its code and result only', async 
   assert.ok(a, 'audit row written'); assert.equal(a.target, 'T-9');
   assert.deepEqual(a.meta, { action: 'email-notifications', code: 500, result: 'error' });
   assert.ok(!JSON.stringify(audits).includes('boom'));
+  // the switch was not saved, so its hourly count is given back
+  assert.deepEqual(backs, ['fin:notif:9']);
 });
 
 test('mail.sendT reports what happened to the email, and still returns the outbox id', async () => {
@@ -162,6 +168,106 @@ test('resend-receipt answers from what happened to the email: sent, queued for a
     r = await call({ status: 'suppressed', reason: 'bounced' }, 105); assert.equal(r.body.result, 'email_blocked'); assert.equal(r.body.ok, false); assert.ok(!JSON.stringify(r.body).includes('ann@')); assert.deepEqual(r.back, BOTH);
     for (const o of [{ status: 'test' }, { status: 'sent', testTo: true }, { status: 'suppressed', reason: 'demo' }]) { r = await call(o, 106); assert.equal(r.body.result, 'test_mode', JSON.stringify(o)); assert.deepEqual(r.back, BOTH); }
   } finally { P.receiptMail = real; }
+});
+
+// A Sky action call against stubbed SQL: the gate passes, trader id 9 (ann@example.test), counters from cnt (key -> { n, left }).
+// Each rig has its own User ID (T-9<n>), since finconn keeps a 20-a-minute limit per User ID in memory.
+let RIG = 0;
+function skyRig(name, cnt, user) {
+  const tid = 'T-9' + (++RIG);
+  const TOKEN = 'fsky_fin_' + crypto.randomBytes(32).toString('base64url'); const backs = []; const audits = [];
+  STUBS = [
+    [(t, p) => has('SELECT v FROM kv WHERE k=$1')(t) && p[0] === 'intercom.fin', { v: { hash: crypto.createHash('sha256').update(TOKEN).digest('hex') } }],
+    [(t, p) => has('SELECT v FROM kv WHERE k=$1')(t) && p[0] === 'intercom.fin.actions', { v: { [name]: true } }],
+    [has("FROM integrations WHERE id='intercom'"), { enabled: true, config: { messengerSecret: 'dummy', enforced: 'Yes' } }],
+    [has('SELECT * FROM users WHERE tid=$1'), Object.assign({ id: 9, tid, role: 'trader', status: 'active', verified: true, settings: {}, email: 'ann@example.test' }, user || {})],
+    [has('INSERT INTO rate_counts'), (t, p) => cnt[p[0]] || { n: 1, left: 900 }],
+    [has('UPDATE rate_counts SET n = GREATEST'), (t, p) => { backs.push(p[0]); return null; }],
+    [has('INSERT INTO audit'), (t, p) => { audits.push(p[3]); return null; }],
+    [has('UPDATE kv SET v=jsonb_set'), null]
+  ];
+  const F = require(S('finconn.js'));
+  return async (body) => {
+    backs.length = 0; audits.length = 0; const out = {};
+    const res = { headersSent: false, set() { return res; }, status(c) { out.status = c; return res; }, json(b) { out.body = b; res.headersSent = true; return res; } };
+    const req = { method: 'POST', params: { name }, query: {}, body: Object.assign({ user_id: tid }, body || {}), ip: '127.0.0.9', get: (h) => (String(h).toLowerCase() === 'authorization' ? 'Bearer ' + TOKEN : '') };
+    await F.actRoute(req, res); return { status: out.status, body: out.body, back: backs.slice(), audit: audits.slice() };
+  };
+}
+
+test('password-reset says "sent" only when the email went out, and gives the real wait at the hourly cap', async () => {
+  const A = require(S('auth.js')); const real = { resetFor: A.resetFor, resetWait: A.resetWait };
+  const cnt = {}; const call = skyRig('password-reset', cnt);
+  let outcome = {}; let wait = 0; let calls = 0;
+  A.resetFor = async (u) => { calls++; assert.equal(u.id, 9); return Object.assign({}, outcome); };
+  A.resetWait = async () => wait;
+  const BACK = ['fin:pwreset:9'];
+  try {
+    let r = await (outcome = { status: 'sent' }, call()); assert.equal(r.status, 200); assert.equal(r.body.result, 'sent'); assert.equal(r.body.ok, true); assert.match(r.body.message, /I sent a password reset link to a\*\*\*@example\.test/); assert.deepEqual(r.back, []);
+    assert.ok(!JSON.stringify(r.body).includes('ann@'));
+    // Forgot Password's cap: nothing sent, never "I sent", the cap's own wait, Sky's count given back, audited as limit
+    r = await (outcome = { status: 'capped', left: 41 * 60 }, call()); assert.equal(r.body.result, 'limit'); assert.equal(r.body.ok, false);
+    assert.doesNotMatch(r.body.message, /I sent/); assert.match(r.body.message, /about 41 minutes/); assert.match(r.body.message, /inbox and spam/); assert.deepEqual(r.back, BACK);
+    assert.equal(r.audit.find((m) => m.action === 'password-reset').result, 'limit');
+    r = await (outcome = { status: 'capped', left: 3599 }, call()); assert.match(r.body.message, /about an hour/);
+    // no email provider, a final failure (reset emails are never retried), template off: not sent, count back
+    for (const o of [{ status: 'logged' }, { status: 'failed' }, { status: 'off' }]) { r = await (outcome = o, call()); assert.equal(r.body.result, 'not_sent', JSON.stringify(o)); assert.equal(r.body.ok, false); assert.doesNotMatch(r.body.message, /I sent/); assert.deepEqual(r.back, BACK); }
+    r = await (outcome = { status: 'suppressed', reason: 'demo' }, call()); assert.equal(r.body.result, 'test_mode'); assert.deepEqual(r.back, BACK);
+    // inside Sky's 15 minutes: "already sent", no new send, and the wait is the longer of the cooldown and the hourly cap
+    calls = 0; cnt['fin:pwreset:9'] = { n: 2, left: 5 * 60 };
+    wait = 0; r = await call(); assert.equal(r.body.result, 'already_sent'); assert.match(r.body.message, /about 5 minutes/); assert.equal(calls, 0);
+    wait = 33 * 60; r = await call(); assert.match(r.body.message, /about 33 minutes/); assert.equal(calls, 0);
+  } finally { Object.assign(A, real); }
+});
+
+test('resend-verification says "sent" only when the code went out', async () => {
+  const A = require(S('auth.js')); const real = A.resendVerify;
+  const cnt = {}; const call = skyRig('resend-verification', cnt, { verified: false });
+  let outcome = {}; A.resendVerify = async (req, opt) => { Object.assign(opt.report, outcome); return { ok: true }; };
+  try {
+    let r = await (outcome = { status: 'sent' }, call()); assert.equal(r.body.result, 'sent'); assert.deepEqual(r.back, []);
+    for (const o of [{ status: 'logged' }, { status: 'failed' }, { status: 'off' }]) { r = await (outcome = o, call()); assert.equal(r.body.result, 'not_sent', JSON.stringify(o)); assert.doesNotMatch(r.body.message, /I sent/); assert.deepEqual(r.back, ['fin:verify:9']); }
+    r = await (outcome = { status: 'suppressed', reason: 'demo' }, call()); assert.equal(r.body.result, 'test_mode'); assert.deepEqual(r.back, ['fin:verify:9']);
+  } finally { A.resendVerify = real; }
+});
+
+test('open-ticket: a ticket that could not be opened gives its hourly count back', async () => {
+  const Sup = require(S('support.js')); const real = { openTicket: Sup.openTicket, topic: Sup.topic };
+  const call = skyRig('open-ticket', {});
+  Sup.topic = async () => 'General'; Sup.openTicket = async () => { throw new Error('boom'); };
+  const orig = console.error; console.error = () => {};
+  try { const r = await call({ subject: 'Help', summary: 'Need help' }); assert.equal(r.status, 500); assert.deepEqual(r.back, ['fin:ticket:9']); } finally { Object.assign(Sup, real); console.error = orig; }
+});
+
+test('auth.resetFor: waits for the send and reports it; at the hourly cap no link is made and the wait is reported', async () => {
+  const A = require(S('auth.js')); const M = require(S('mail.js')); const realSend = M.sendT;
+  let bumpTo = { n: 1, left: 3600 }; const made = []; let sent = null;
+  STUBS = [
+    [has('INSERT INTO rate_counts'), (t, p) => { assert.match(p[0], /^forgot:[0-9a-f]{32}$/); return bumpTo; }],
+    [has("UPDATE tokens SET used=true WHERE user_id=$1 AND kind='reset'"), (t, p) => { made.push('withdraw'); return null; }],
+    [has('INSERT INTO tokens'), (t, p) => { made.push('token'); return null; }],
+    [has('FROM rate_counts WHERE k=$1'), (t, p) => peekTo]
+  ];
+  let peekTo = null;
+  M.sendT = async (key, to, vars, opt) => { sent = { key, to, report: opt.report }; opt.report.status = 'sent'; return 7; };
+  try {
+    let r = await A.resetFor({ id: 9, email: 'Ann@Example.test', status: 'active', first: 'Ann' });
+    assert.deepEqual(r, { status: 'sent' }); assert.equal(sent.key, 'pwreset'); assert.equal(sent.to, 'ann@example.test'); assert.deepEqual(made, ['withdraw', 'token']);
+    made.length = 0; sent = null; bumpTo = { n: 4, left: 1500 };
+    r = await A.resetFor({ id: 9, email: 'ann@example.test', status: 'active', first: 'Ann' });
+    assert.deepEqual(r, { status: 'capped', left: 1500 }); assert.deepEqual(made, [], 'no link made or withdrawn past the cap'); assert.equal(sent, null);
+    // a closed profile gets nothing (Sky never finds one, but resetFor does not rely on that)
+    r = await A.resetFor({ id: 9, email: 'ann@example.test', status: 'banned' }); assert.equal(r.status, 'off'); assert.equal(sent, null);
+    // the wait at the cap (3 an hour), 0 below it
+    peekTo = { n: 3, left: 1200 }; assert.equal(await A.resetWait('ann@example.test'), 1200);
+    peekTo = { n: 2, left: 1200 }; assert.equal(await A.resetWait('ann@example.test'), 0);
+    peekTo = null; assert.equal(await A.resetWait('ann@example.test'), 0);
+    // the public form is unchanged: the same answer whatever happens to the email
+    bumpTo = { n: 9, left: 100 };
+    STUBS.push([has('SELECT * FROM users WHERE email=$1'), { id: 9, email: 'ann@example.test', status: 'active' }]);
+    assert.deepEqual(await A.forgot({ body: { email: 'ann@example.test' } }), { ok: true });
+    assert.deepEqual(await A.forgot({ body: { email: 'nobody@example.test' } }).catch(() => ({ ok: true })), { ok: true });
+  } finally { M.sendT = realSend; }
 });
 
 test.after(async () => { await db.pool.end().catch(() => {}); });

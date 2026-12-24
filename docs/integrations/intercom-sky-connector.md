@@ -103,6 +103,10 @@ Settings › Integrations › **Data connectors** › **New** › **Create from 
   one trader), **503** (as for the summary).
 - **Repeats are safe.** Each action has its own cooldown; inside it Sky Bot gets a friendly "already sent" (`result: already_sent`)
   and nothing is sent twice.
+- **"Sent" means sent.** An email action answers `result: sent` only when the email went out (`queued` when it will go out by
+  itself shortly). When a limit or a failure stopped it, `ok` is false and the message says so with the real wait:
+  `limit` (a cap), `not_sent` (the email could not be sent), `test_mode` (email is in test mode, or a demo account). A send that
+  did not happen does not count toward the action's cooldown, so asking again is checked again rather than told "already sent".
 - **Suspended traders** can only use: Resend a Receipt, Password Reset Email, Resend Email Verification and Open a Support
   Ticket. The others answer 403 with a line offering a teammate.
 - **Audit:** every call is written to the audit log as `intercom.fin.action` with the trader ID, the action, the result and,
@@ -123,14 +127,20 @@ Settings › Integrations › **Data connectors** › **New** › **Create from 
 - **Name:** `FundedSky Password Reset`. **URL:** `…/actions/password-reset`. **Inputs:** `user_id` only.
 - **Description:** `Use when the trader cannot log in or wants to change a forgotten password. Confirm with the trader that they
   want a reset link sent to the email on their profile before calling. Never ask for or accept a password in the chat.`
-- **What it does:** the public Forgot Password flow itself (same link, same 30-minute expiry). Once every 15 minutes.
+- **What it does:** the public Forgot Password flow itself (same link, same 30-minute expiry, and the same limit of **3 reset
+  emails an hour per address**, which counts requests from the Forgot Password page too). Sky Bot waits for the send, so:
+  - `sent`: the link went out. Only the newest link works.
+  - `already_sent`: Sky Bot sent one in the last 15 minutes. The wait given is the longer of those 15 minutes and the hourly limit.
+  - `limit` (`ok: false`): the hourly limit was reached, so nothing was sent; the message tells the trader to check their inbox and
+    spam folder for the newest link and when they can ask again ("in about N minutes").
+  - `not_sent` or `test_mode` (`ok: false`): nothing went out.
 
 ### 3. Resend Email Verification (`resend-verification`)
 - **Name:** `FundedSky Resend Verification`. **URL:** `…/actions/resend-verification`. **Inputs:** `user_id` only.
 - **Description:** `Use when the trader says they did not get the email confirmation code or it expired. Confirm with the trader
   before calling. If the answer says the email is already confirmed, tell them nothing else is needed.`
 - **What it does:** the dashboard's own Resend Code (a new 6-digit code, older ones stop working, 30 minutes). Already confirmed:
-  says so and sends nothing. Once every 15 minutes.
+  says so and sends nothing. Once every 15 minutes. `sent` only when the code went out; otherwise `not_sent` or `test_mode`.
 
 ### 4. Identity Verification Link (`identity-link`)
 - **Name:** `FundedSky Identity Verification Link`. **URL:** `…/actions/identity-link`. **Inputs:** `user_id` only.
