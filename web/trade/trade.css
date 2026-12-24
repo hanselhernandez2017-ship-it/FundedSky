@@ -22,7 +22,7 @@ a{color:var(--skytx)}
 .tr{display:grid;grid-template-rows:56px minmax(0,1fr);height:100vh;height:100dvh;overflow:hidden}
 .top{display:flex;align-items:center;gap:20px;padding:0 16px;border-bottom:1px solid var(--ln);background:var(--p1);min-width:0}
 .logo{display:inline-flex;align-items:baseline;gap:6px;font-size:19px;font-weight:700;letter-spacing:-.045em;color:var(--tx);text-decoration:none;white-space:nowrap}
-.logo i{font-style:normal;font-size:1em;font-weight:650;letter-spacing:-.03em;padding:0 .31em .28em .25em;border-radius:.26em;background:#7CC4FF;color:#08080A;line-height:.94;margin-left:-.07em;position:relative;top:.09em}
+.logo i{font-style:normal;font-size:1em;font-weight:650;letter-spacing:-.03em;padding:.02em .31em .34em .25em;border-radius:.26em;background:#7CC4FF;color:#08080A;line-height:.86;margin-left:-.07em;position:relative;top:.09em}
 .mpick{display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border:1px solid var(--ln);border-radius:8px;background:var(--p2);font-weight:600;font-size:15px;white-space:nowrap}
 .mpick:hover{border-color:var(--mu)}
 .mpick .cat{font-size:11px;font-weight:500;color:var(--mu);padding:2px 6px;border-radius:999px;background:var(--ln2)}

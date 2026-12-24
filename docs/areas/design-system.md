@@ -36,10 +36,12 @@ Rules:
   size** as the wordmark.
 - **Badge style:** weight 650, letter-spacing −0.03em, padding .08em .28em .14em, radius .26em, background `#7CC4FF`, text `#08080A`.
   It looks the same in both themes.
-- **Badge centring (owner, Dec 24):** the blue box is vertically centred on the "fundedsky" letters (top of f/d/k to bottom of y),
-  not baseline-hung. In code: `position:relative;top:.09em` on the badge (`.04em` for the certificate-style inline-block
-  badges and the small dashboard mockup on home). Measured with Mona Sans: equal space above and below (3.42px / 3.41px at 22px).
-  Emails use system fonts and are already centred; leave them.
+- **Badge centring (owner, Dec 24):** the blue box is vertically centred on the "fundedsky" letters (top of f/d/k to bottom of
+  y), and "perps" is centred inside the box (top of the letters to the bottom of the p). Checked by pixels at 1x, 2x and 3x.
+  Standard badge: `padding:.02em .31em .34em .25em; line-height:.86; position:relative; top:.09em`.
+  Exceptions with their own values: the legal-page and certificate-page "lg" logo (`padding:0 .31em .36em .25em; top:-.088em`),
+  the certificate card (`.fsc-fut`: `padding:.089em .31em .271em .25em; top:-.1275em`) and the small dashboard mockup on home
+  (`padding:0 .31em .36em .25em; top:.04em`). Emails use system fonts and are already centred; leave them.
 - **Gap:** about 6px between wordmark and badge (4.8px in emails, the owner's choice).
 - **Favicon, app icons and the dashboard's collapsed-sidebar mark:** the crystal (glass) FS square from the Discord kit: a
   frosted-glass rounded square with a white "FS" over the blurred blue London photo. Files in `web/runtime/` (`favicon-16/32/48.png`,
