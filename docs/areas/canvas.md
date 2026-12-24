@@ -48,6 +48,12 @@ The owner reviews designs on a canvas artifact before they go live:
 - Publish the 4 boards and `shared/{trd,trd-newt,trader}.*`, removing the old hashed files. `trader_db.sh stop` afterwards.
 - This replaces the Dec 3 `build_trader.py` route above, and `splice_trader_packs.py` / `verify_trader_packs.py`.
 
+**Checkout boards (`CheckoutApp*`: Choose Your Account and both Payment screens; in `/home/claude/canvas/tools/`):**
+- `bash trader_db.sh start`, then `python3 build_checkout.py <dir with the canvas's 4 CheckoutApp boards and shared/acs-checkout.*.js> <out>`
+  (reads the built pages in `web/dist` and records the sample answers), then `trader_db.sh stop`.
+- Publish the 4 boards and the new `shared/acs-checkout.<hash>.js`, removing the old one. Check with `shot_checkout.py`.
+- The bundle's other screens (You're In, Buy Credits, Reset, Receipts) are carried over unchanged by this tool.
+
 ## Slim boards (Dec 3)
 Back Office, Trader Dashboard and most Sign In and Checkout boards load shared files from `project/shared/` (hashed names:
 `fonts.*.css`, `admin.*.css|js`, `trader.*.css|js`) instead of each carrying its own copy (the canvas went from 163 MB to 61 MB).

@@ -27,3 +27,5 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 20 | MKT | Remove the FundedSky Hoodie (merch) from the rewards store | Todo | Owner: no merch at launch. Seed default in server/content-seed.json + live Back Office store item (needs the owner's Chrome) |
 | 21 | ENG+SUP | Sky (Fin) says a reset link was sent when Forgot Password's hourly cap blocks it | Doing | senior-dev + reviewer |
 | 22 | ENG | Checkout sticky pay bar slimmer on phones; shorter cookie banner on phones | Todo | Owner to decide |
+| 23 | DES | Public and checkout phone boards in step with main | Done | Canvas 1798076704-ea45 |
+| 24 | DES | Rebuild or remove old CheckoutApp screens (You're In, Buy Credits, Reset, Receipts, Sign In) | Doing | Designer |
