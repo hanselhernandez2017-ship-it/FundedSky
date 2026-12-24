@@ -110,3 +110,4 @@
 .fsbo .pk .dlg{max-width:none;max-height:100%;border-radius:16px 16px 0 0;padding:20px 20px calc(24px + env(safe-area-inset-bottom))}
 }
 @media (prefers-reduced-motion:reduce){.fsbo .pk .skl,.fsbo .pk .spin{animation:none}}
+@media (max-width:359px){.fsbo .pk .pkwait{flex-wrap:wrap}.fsbo .pk .pkwait>.pkwaitx{flex:1 1 150px!important}}
