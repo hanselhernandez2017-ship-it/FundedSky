@@ -30,4 +30,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 23 | DES | Public and checkout phone boards in step with main | Done | Canvas 1798076704-ea45 |
 | 24 | DES | Rebuild or remove old CheckoutApp screens (You're In, Buy Credits, Reset, Receipts, Sign In) | Doing | Designer |
 | 25 | SUP | Help Center 'Resetting Your Password' (18695639): add 3 reset emails an hour, newest link works; Fin guidance: on ok:false read the action's message, never say sent | Todo | Needs the owner's Chrome (Intercom) |
-| 26 | MKT | Swipe hint on stats tiles (phones) | Doing | junior-dev |
+| 26 | MKT | Swipe hint on stats tiles (phones) | Done | merged, waiting for deploy |
