@@ -58,3 +58,4 @@ Stripe webhook set up; domains added in Vercel DNS; test keys not entered yet.
 - Backlog for all departments: `docs/company/BACKLOG.md`.
 - Department briefs: `docs/departments/`. Code area briefs: `docs/areas/`. Lanes: `docs/lanes.md`.
 - Team reports and screenshots: `/tmp/team/<task>/` (temporary; anything worth keeping goes into `docs/`).
+- 2026-12-25: live catalog v16. All 40 live and scheduled promotions moved from the retired Essential/Prime/Instant plans to Starter, Classic and Pro (each covers its 2-Step plan). Intercom Messenger set to launch straight into the Sky conversation (visitors and users).
