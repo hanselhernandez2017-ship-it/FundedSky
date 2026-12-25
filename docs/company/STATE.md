@@ -58,4 +58,4 @@ Stripe webhook set up; domains added in Vercel DNS; test keys not entered yet.
 - Backlog for all departments: `docs/company/BACKLOG.md`.
 - Department briefs: `docs/departments/`. Code area briefs: `docs/areas/`. Lanes: `docs/lanes.md`.
 - Team reports and screenshots: `/tmp/team/<task>/` (temporary; anything worth keeping goes into `docs/`).
-- 2026-12-25: live catalog v16. All 40 live and scheduled promotions moved from the retired Essential/Prime/Instant plans to Starter, Classic and Pro (each covers its 2-Step plan). Intercom Messenger set to launch straight into the Sky conversation (visitors and users).
+- 2026-12-25: live catalog v16. All 40 live and scheduled promotions moved from the retired Essential/Prime/Instant plans to Starter, Classic and Pro (each covers its 2-Step plan). Intercom Messenger (owner, Dec 25): opens on Home (not straight into chat) with an "Ask a question" button at the top that starts the Sky conversation, then help search, articles, and (users) Open a Support Ticket / Go to My Dashboard links; tabs Home, Messages, Help. News space is a paid Intercom add-on ("Get feature"), not enabled.
