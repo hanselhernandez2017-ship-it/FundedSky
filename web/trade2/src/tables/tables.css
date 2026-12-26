@@ -1,0 +1,27 @@
+/* ---------- tables (starter; spec §7, §10.5) ---------- */
+.tb{display:flex;flex-direction:column;height:100%;min-height:0}
+.tb-tabs{display:flex;align-items:center;gap:2px;padding:0 8px;height:var(--tab-h);border-bottom:1px solid var(--ln2);flex:0 0 auto;overflow-x:auto;scrollbar-width:none}
+.tb-tabs::-webkit-scrollbar{display:none}
+.tb-tabs [role=tab]{height:100%;padding:0 8px;color:var(--mu);font-weight:550;font-size:var(--fs-tab);border-bottom:2px solid transparent;white-space:nowrap}
+.tb-tabs [role=tab][aria-selected=true]{color:var(--tx);border-bottom-color:var(--tx)}
+.tb-tabs [data-n]{font-family:var(--mono);font-size:.92em}
+.tb-sp{flex:1}
+.tb-all[hidden]{display:none}
+.tb-red{color:var(--no)}
+.tb-body{flex:1 1 auto;min-height:0;overflow:auto}
+.tb-desk table{width:100%;border-collapse:collapse;font-size:var(--fs-cell)}
+.tb-desk th{position:sticky;top:0;z-index:1;background:var(--p1);text-align:right;font-weight:500;color:var(--mu);font-size:11px;height:var(--row-th);padding:0 10px;white-space:nowrap;border-bottom:1px solid var(--ln2)}
+.tb-desk th:first-child,.tb-desk td:first-child{text-align:left}
+.tb-desk td{height:var(--row-td);padding:0 10px;white-space:nowrap;border-bottom:1px solid var(--ln2);text-align:right}
+.tb-desk td:first-child{font-family:inherit;font-weight:600}
+.tb-desk tr:hover td{background:var(--p3)}
+.tb-phone .tb-tabs [role=tab]{height:44px}
+.tb-card{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 12px;padding:12px;border-bottom:1px solid var(--ln2)}
+.tb-kv{display:flex;flex-direction:column;gap:1px;min-width:0}
+.tb-kv span{font-size:11px;color:var(--mu)}
+.tb-kv b{font-weight:500;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tb-kv.head{grid-column:1/-1}
+.tb-kv.head span{display:none}
+.tb-kv.head b{font-family:inherit;font-size:14px;font-weight:650}
+.tb-act{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px}
+.tb-act .btn{height:44px;padding:0 16px;font-size:13px}

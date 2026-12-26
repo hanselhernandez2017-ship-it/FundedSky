@@ -1,0 +1,24 @@
+/* ---------- book and trades (starter) ---------- */
+.bk-col{display:flex;flex-direction:column;height:100%}
+.bk-tabs{display:flex;gap:4px;padding:0 10px;height:var(--tab-h);border-bottom:1px solid var(--ln2);flex:0 0 auto}
+.bk-tabs button{padding:0 6px;color:var(--mu);font-weight:550;font-size:var(--fs-tab);border-bottom:2px solid transparent}
+.bk-tabs button[aria-selected=true]{color:var(--tx);border-bottom-color:var(--tx)}
+.bk-body{flex:1 1 auto;min-height:0;overflow:hidden}
+.bk-body>section{height:100%}
+.bk,.bk-tr{display:flex;flex-direction:column;height:100%;font-size:var(--fs-book)}
+.bk-h,.bk-r,.bk-t{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;padding:0 10px}
+.bk-h{height:26px;align-items:center;font-size:11px;color:var(--mu);flex:0 0 auto}
+.bk-h span:not(:first-child),.bk-r span:not(:first-child),.bk-t span:not(:first-child){text-align:right}
+.bk-r{position:relative;height:var(--row-bk);align-items:center;cursor:pointer}
+.bk-r:hover{background:var(--p3)}
+.bk-r i{position:absolute;right:0;top:1px;bottom:1px;opacity:1;transition:width .15s linear}
+.bk-r.ask i{background:var(--nobar)}.bk-r.bid i{background:var(--okbar)}
+.bk-r.ask [data-p]{color:var(--no)}.bk-r.bid [data-p]{color:var(--ok)}
+.bk-r span{position:relative}
+.bk-asks,.bk-bids{flex:0 0 auto}
+.bk-mid{display:flex;align-items:center;gap:10px;height:30px;padding:0 10px;white-space:nowrap;border-top:1px solid var(--ln2);border-bottom:1px solid var(--ln2);flex:0 0 auto}
+.bk-mid b{font-size:15px;font-weight:600}
+.bk-mid span{font-size:11px}
+.bk-mid [data-spr]{margin-left:auto}
+.bk-list{overflow:auto;flex:1 1 auto;min-height:0}
+.bk-t{height:var(--row-bk);align-items:center}

@@ -1,0 +1,130 @@
+/* One sheet component for everything (spec §10.4, §6.3). Phone: a bottom sheet, height = content, at most 100dvh - 48px.
+   Desktop: a centred dialog. Both trap focus, close on Escape and lock the page scroll. Sheets stack one level deep: a second
+   sheet (leverage, confirm, TP / SL editor) opens on top with a darker backdrop.
+
+   Gestures (iPhone-safe): drag to dismiss ONLY from the handle and the header (touch-action:none there), never from the body,
+   so sliders and inputs never fight the sheet. Dismiss past 30% of the height or faster than 0.5px/ms; otherwise snap back.
+   Keyboard: while an input is focused, visualViewport tells us the keyboard height; the sheet sits above it and the focused
+   field is scrolled into view inside the body (overscroll-behavior: contain).
+
+   openSheet(ctx, { title, mount, opts, body, onClose, wide }) -> close()
+     mount  a mount name (e.g. 'ticket') or a function (el, ctx, opts) -> cleanup; opts.close() closes the sheet
+     body   HTML string instead of a mount */
+
+import { esc, h, trapFocus } from '../core/dom.js';
+import { ICON } from '../core/icons.js';
+
+const stack = [];
+
+function onViewport() {
+  const top = stack[stack.length - 1];
+  if (!top || !window.visualViewport) return;
+  const vv = window.visualViewport;
+  const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop);
+  top.sheet.style.setProperty('--kb', kb + 'px');
+  const f = document.activeElement;
+  if (kb && f && top.sheet.contains(f) && f.scrollIntoView) f.scrollIntoView({ block: 'center' });
+}
+
+export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '', onClose = null, wide = false } = {}) {
+  const phone = ctx.store.get().layout === 'phone';
+  const level = stack.length;
+  const id = 'sh' + Math.random().toString(36).slice(2, 8);
+  const wrap = h('<div class="t2-scrim' + (level ? ' l2' : '') + '" data-open="0"><div class="t2-sheet ' + (phone ? 'bottom' : 'dialog') + (wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="' + id + '">'
+    + '<div class="t2-drag">' + (phone ? '<div class="t2-grab" aria-hidden="true"><span></span></div>' : '')
+    + '<div class="t2-shead"><h2 id="' + id + '">' + esc(title) + '</h2><span class="t2-shx" data-shx></span><button class="t2-x" data-close aria-label="Close">' + ICON.close + '</button></div></div>'
+    + '<div class="t2-sbody"></div></div></div>');
+  const sheet = wrap.firstElementChild;
+  const bodyEl = sheet.querySelector('.t2-sbody');
+  document.body.appendChild(wrap);
+  document.documentElement.classList.add('t2-locked');
+
+  let closed = false;
+  let cleanup = () => {};
+  const entry = { sheet, close: () => close() };
+  stack.push(entry);
+  const mopts = { variant: 'sheet', ...opts, close: () => close(), headerSlot: sheet.querySelector('[data-shx]') };
+  if (typeof mount === 'string') cleanup = ctx.mounts.run(mount, bodyEl, ctx, mopts);
+  else if (typeof mount === 'function') cleanup = mount(bodyEl, ctx, mopts) || (() => {});
+  else bodyEl.innerHTML = body;
+  const release = trapFocus(sheet);
+  requestAnimationFrame(() => {
+    wrap.dataset.open = '1';
+    const f = sheet.querySelector('[autofocus]') || sheet.querySelector('.t2-x');
+    if (f) f.focus({ preventScroll: true });
+  });
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    wrap.dataset.open = '0';
+    document.removeEventListener('keydown', onKey, true);
+    const i = stack.indexOf(entry);
+    if (i >= 0) stack.splice(i, 1);
+    const done = () => {
+      try { cleanup(); } catch (e) { console.error(e); }
+      wrap.remove();
+      if (!stack.length) document.documentElement.classList.remove('t2-locked');
+      release();
+      if (onClose) onClose();
+    };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) done(); else setTimeout(done, 200);
+  }
+  function onKey(e) {
+    if (e.key === 'Escape' && stack[stack.length - 1] === entry) { e.stopPropagation(); e.preventDefault(); close(); }
+  }
+  document.addEventListener('keydown', onKey, true);
+  wrap.addEventListener('click', (e) => {
+    if (e.target === wrap || e.target.closest('.t2-x')) close();
+  });
+  sheet.addEventListener('focusin', () => setTimeout(onViewport, 300));
+
+  if (phone) {
+    const drag = sheet.querySelector('.t2-drag');
+    let y0 = null;
+    let t0 = 0;
+    let dy = 0;
+    drag.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button,a,input,select')) return;
+      y0 = e.clientY;
+      t0 = performance.now();
+      dy = 0;
+      drag.setPointerCapture(e.pointerId);
+      sheet.style.transition = 'none';
+    });
+    drag.addEventListener('pointermove', (e) => {
+      if (y0 == null) return;
+      dy = Math.max(0, e.clientY - y0);
+      sheet.style.transform = 'translate3d(0,' + dy + 'px,0)';
+    });
+    const end = () => {
+      if (y0 == null) return;
+      y0 = null;
+      const v = dy / Math.max(1, performance.now() - t0);
+      sheet.style.transition = '';
+      sheet.style.transform = '';
+      if (dy > sheet.offsetHeight * 0.3 || v > 0.5) close();
+    };
+    drag.addEventListener('pointerup', end);
+    drag.addEventListener('pointercancel', end);
+  }
+  return close;
+}
+
+/* Confirm dialog / sheet: Enter confirms, Esc cancels, focus starts on the confirm button.
+   confirm(ctx, { title, body, yes, no, tone: 'buy' | 'sell' | 'no' | '', onYes }) */
+export function openConfirm(ctx, { title, body = '', yes = 'Confirm', no = 'Cancel', tone = '', onYes } = {}) {
+  const cls = tone === 'buy' ? 'buy' : tone === 'sell' || tone === 'no' ? 'sell' : 'pri';
+  return openSheet(ctx, {
+    title,
+    mount: (el, c, o) => {
+      el.innerHTML = '<div class="t2-confirm"><div class="t2-cbody">' + body + '</div><div class="t2-cbtn"><button class="btn" data-no>' + esc(no) + '</button><button class="btn ' + cls + '" data-yes autofocus>' + esc(yes) + '</button></div></div>';
+      const y = el.querySelector('[data-yes]');
+      const key = (e) => { if (e.key === 'Enter' && document.activeElement && el.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') { e.preventDefault(); y.click(); } };
+      el.addEventListener('keydown', key);
+      el.querySelector('[data-no]').addEventListener('click', () => o.close());
+      y.addEventListener('click', () => { o.close(); if (onYes) onYes(); });
+      return () => el.removeEventListener('keydown', key);
+    }
+  });
+}

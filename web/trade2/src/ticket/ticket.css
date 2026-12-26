@@ -1,0 +1,56 @@
+/* ---------- ticket (starter) ---------- */
+.tk{display:flex;flex-direction:column;gap:8px;padding:var(--pad)}
+.tk-types{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;padding:3px;border-radius:8px;background:var(--bg);border:1px solid var(--ln)}
+.tk-types button{height:30px;border-radius:6px;color:var(--mu);font-weight:600;font-size:12px;white-space:nowrap}
+.tk-types button[aria-selected=true]{background:var(--p2);color:var(--tx);box-shadow:0 0 0 1px var(--ln)}
+.tk-side{display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:3px;border-radius:8px;background:var(--bg);border:1px solid var(--ln)}
+.tk-side button{height:32px;border-radius:6px;color:var(--mu);font-weight:650}
+.tk-side{background:var(--ln2);border-color:var(--ln2)}
+.tk-side button[data-side=buy][aria-pressed=true]{background:var(--ok);color:var(--ont)}
+.tk-side button[data-side=sell][aria-pressed=true]{background:var(--no);color:var(--ont)}
+.tk-side button[data-mm][aria-pressed=true]{background:var(--p2);color:var(--tx);box-shadow:0 0 0 1px var(--ln)}
+.tk-kv{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;min-height:22px}
+.tk-kv>span{color:var(--mu)}
+.tk-kv b{font-weight:500}
+.tk-kv select{height:30px;border:1px solid var(--ln);border-radius:6px;background:var(--p2);padding:0 6px;font-size:12px}
+.tk-lev{height:28px;padding:0 10px;border:1px solid var(--ln);border-radius:6px;background:var(--p2);font-weight:600;font-size:12px}
+.tk-lev:hover{border-color:var(--mu)}
+.tk-f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--mu)}
+.tk-in{display:flex;align-items:center;height:var(--in-h);border:1px solid var(--ln);border-radius:var(--r-input);background:var(--bg);padding:0 4px 0 12px}
+.tk-in:focus-within{border-color:var(--sky);box-shadow:0 0 0 1px var(--sky)}
+.tk-in input{flex:1;min-width:0;height:100%;border:0;background:none;outline:none;color:var(--tx);font-size:var(--fs-input);font-family:var(--mono);text-align:right;-moz-appearance:textfield}
+.tk-in input::-webkit-outer-spin-button,.tk-in input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.tk-in em,.tk-in button{font-style:normal;font-size:11px;font-weight:600;color:var(--t2);padding:4px 8px;border-radius:6px;border:1px solid var(--ln);background:var(--p2)}
+.tk-pcts{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.tk-pcts button{height:30px;border:1px solid var(--ln);border-radius:6px;color:var(--t2);font-weight:500;font-size:12px}
+.tk-pcts button:hover{border-color:var(--mu)}
+.tk-ck{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--t2);min-height:24px;cursor:pointer}
+.tk-ck input{width:16px;height:16px;accent-color:var(--sky)}
+.tk-tpsl{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tk-tpsl[hidden]{display:none}
+.tk-err{padding:8px 10px;border-radius:8px;background:var(--not);color:var(--no);font-size:12px}
+.tk-err[hidden]{display:none}
+.tk-go{height:var(--act-h);border-radius:var(--r-btn);font-weight:600;font-size:var(--fs-act)}
+.tk-go.buy{background:var(--ok);color:var(--ont)}
+.tk-go.sell{background:var(--no);color:var(--ont)}
+.tk-go:disabled{background:var(--ln2);color:var(--fa);cursor:not-allowed}
+.tk-est{display:flex;flex-direction:column;gap:4px;font-size:12px}
+.tk-est>div{display:flex;justify-content:space-between}
+.tk-est span{color:var(--mu)}
+.tk-est b{font-weight:500}
+.tk-range{width:100%;accent-color:var(--sky)}
+.tk-confirm{width:100%;height:48px}
+.tk-sheet{padding:4px 16px 16px}
+.tk-sheet .tk-types button,.tk-sheet .tk-side button{height:40px}
+.tk-sheet .tk-pcts button{height:40px}
+.tk-sheet .tk-go{height:48px;font-size:15px}
+.tk-sheet .tk-ck{min-height:40px}
+.tk.lev .tk-in input{font-size:16px}
+.tk-out{display:flex;flex-direction:column;gap:10px;padding:4px 0;font-size:12.5px;color:var(--t2)}
+.tk-out p{margin:0;padding:10px 12px;border-radius:8px;background:var(--skyt)}
+.tk-out a{text-align:center;font-weight:600}
+.tk-banner{padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.45;color:var(--t2);background:var(--p3)}
+.tk-banner[hidden]{display:none}
+.tk-banner.no{background:var(--not)}.tk-banner.wa{background:var(--wat)}.tk-banner.sk{background:var(--skyt)}
+.tk-hp{font-size:13px;color:var(--t2);margin-right:auto}
+.t2-shx .btn.sm{height:32px}

@@ -1,0 +1,47 @@
+/* FundedSky Trade v2: tokens and base styles. Colours from docs/areas/design-system.md; roles, type and density from the
+   design spec (/tmp/team/trade2/spec.md §2). Dark first, light via html[data-theme=light].
+   - Light: --sky (#1C84DE) is for fills, borders and focus; text and any tag with white text use --skytx (#1565AD, 6:1).
+   - --p3 is the one token added for trade2 (row hover / selected), approved by the controller for web/trade2 only.
+   - Green and red are only for buy / sell, P&L and sides; amber only for warnings, pauses and liquidation; gold never here.
+   - Every number that can change uses var(--mono) with tabular figures (class .num). */
+:root{--bg:#08080A;--p1:#111113;--p2:#18181A;--p3:#1F1F23;--ln:#26262A;--ln2:#1C1C20;--tx:#F4F2F1;--t2:#D4CFCD;--mu:#9C9693;--fa:#8A8582;
+  --sky:#7CC4FF;--skytx:#7CC4FF;--ok:#5FD39B;--no:#F2777F;--wa:#F2C46D;--ont:#08080A;
+  --skyt:rgba(124,196,255,.12);--okt:rgba(95,211,155,.12);--not:rgba(242,119,127,.12);--wat:rgba(242,196,109,.12);
+  --okbar:rgba(95,211,155,.14);--nobar:rgba(242,119,127,.14);
+  --pri:#F4F2F1;--prit:#08080A;--shadow:0 12px 40px rgba(0,0,0,.55);--scrim:rgba(0,0,0,.5);--scrim2:rgba(0,0,0,.65);
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  /* density (desktop; phone values below) */
+  --top-h:48px;--hdr-h:52px;--tab-h:36px;--row-th:28px;--row-td:32px;--row-bk:20px;--in-h:36px;--chip-h:26px;--act-h:40px;--pad:12px;--gut:4px;
+  /* type (px) */
+  --fs-tab:13px;--fs-cell:12px;--fs-book:11.5px;--fs-label:12px;--fs-input:13px;--fs-act:14px;--fs-price:20px;
+  --r-panel:8px;--r-card:12px;--r-input:8px;--r-btn:6px;--r-sheet:16px;--ease:cubic-bezier(.2,.8,.2,1);--ease-sheet:cubic-bezier(.32,.72,0,1);color-scheme:dark}
+html[data-theme=light]{--bg:#F4F5F7;--p1:#FFFFFF;--p2:#FFFFFF;--p3:#F4F5F7;--ln:#E1E4E9;--ln2:#ECEEF2;--tx:#101216;--t2:#2B2E34;--mu:#5E636C;--fa:#646A73;
+  --sky:#1C84DE;--skytx:#1565AD;--ok:#0A7449;--no:#BF2A3B;--wa:#8F5E00;--ont:#FFFFFF;
+  --skyt:rgba(28,132,222,.11);--okt:rgba(10,116,73,.11);--not:rgba(191,42,59,.11);--wat:rgba(143,94,0,.11);
+  --okbar:rgba(10,116,73,.10);--nobar:rgba(191,42,59,.10);
+  --pri:#101216;--prit:#FFFFFF;--shadow:0 12px 40px rgba(16,18,22,.16);--scrim:rgba(16,18,22,.38);--scrim2:rgba(16,18,22,.55);color-scheme:light}
+@media (max-width:767px){:root{--tab-h:44px;--row-bk:24px;--in-h:44px;--chip-h:32px;--act-h:48px;--fs-tab:14px;--fs-book:12px;--fs-label:13px;--fs-input:16px;--fs-act:15px;--fs-price:28px;--r-input:10px;--r-btn:8px}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:13px/1.4 "Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+a{color:var(--skytx);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.num,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.up{color:var(--ok)}.dn{color:var(--no)}.mu{color:var(--mu)}.fa{color:var(--fa)}.wa{color:var(--wa)}.sk{color:var(--skytx)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;background:var(--ln2);color:var(--t2)}
+.pill.ok{background:var(--okt);color:var(--ok)}.pill.no{background:var(--not);color:var(--no)}.pill.wa{background:var(--wat);color:var(--wa)}.pill.sk{background:var(--skyt);color:var(--skytx)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--act-h);padding:0 16px;border-radius:var(--r-btn);border:1px solid var(--ln);background:var(--p2);font-weight:600;white-space:nowrap}
+.btn:hover{border-color:var(--mu)}
+.btn.pri{background:var(--pri);color:var(--prit);border-color:var(--pri)}
+.btn.buy{background:var(--ok);color:var(--ont);border-color:var(--ok)}
+.btn.sell,.btn.danger{background:var(--no);color:var(--ont);border-color:var(--no)}
+.btn.sm{height:var(--chip-h);padding:0 10px;font-size:12px}
+.btn:disabled{background:var(--ln2);color:var(--fa);border-color:var(--ln2);cursor:not-allowed}
+.empty{display:grid;place-items:center;align-content:center;text-align:center;gap:4px;padding:28px 16px;min-height:120px;color:var(--mu);font-size:12px}
+.empty b{display:block;color:var(--tx);font-weight:600;font-size:13px}
+.stub{display:grid;place-items:center;height:100%;min-height:80px;color:var(--fa);font-size:12px;border:1px dashed var(--ln);border-radius:8px;margin:8px}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--ln);border-radius:8px}::-webkit-scrollbar-track{background:transparent}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

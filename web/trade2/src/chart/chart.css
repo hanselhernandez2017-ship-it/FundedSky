@@ -1,0 +1,18 @@
+/* ---------- chart (starter; spec §5) ---------- */
+.ch{display:flex;flex-direction:column;height:100%;min-height:0}
+.ch-bar{display:flex;align-items:center;gap:2px;height:var(--tab-h);padding:0 8px;border-bottom:1px solid var(--ln2);flex:0 0 auto;overflow-x:auto;scrollbar-width:none}
+.ch-bar::-webkit-scrollbar{display:none}
+.ch-bar button{height:var(--chip-h);min-width:32px;padding:0 8px;border-radius:6px;color:var(--mu);font-weight:550;font-size:12px}
+.ch-bar button:hover{color:var(--tx)}
+.ch-bar button[aria-pressed=true]{color:var(--tx);background:var(--ln2)}
+.ch-sp{flex:1}
+.ch-leg{font-size:12px;white-space:nowrap}
+.ch-box{position:relative;flex:1 1 auto;min-height:0}
+.ch-box.dim canvas{opacity:.4}
+.ch-state{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--mu);font-size:12px;pointer-events:none}
+.ch-state[hidden]{display:none}
+.ch-state b{color:var(--tx);font-size:13px}
+.ch-state button{pointer-events:auto}
+.ch-spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--ln);border-top-color:var(--sky);animation:chspin .8s linear infinite}
+@keyframes chspin{to{transform:rotate(360deg)}}
+.t2[data-layout=phone] .ch-bar button{min-width:44px;height:32px}
