@@ -329,7 +329,7 @@ const G = require('./guard');
 T.post(['/orders', '/orders/reset', '/orders/activation', '/orders/credits'], G.limit('order'));
 T.post('/orders/:code/pay', G.limit('pay'), G.payGate);
 T.post('/packs/buy', G.limit('packs'));
-T.post(['/orders', '/orders/reset', '/orders/activation', '/orders/credits', '/payouts', '/accounts/:id/agreement'], (req, res, next) => require('./legal').guard(req, res, next));
+T.post(['/orders', '/orders/reset', '/orders/activation', '/orders/credits', '/packs/buy', '/packs/tradeup', '/payouts', '/accounts/:id/agreement'], (req, res, next) => require('./legal').guard(req, res, next));
 // Packs and credits (switched by settings.flags.packs)
 const PK = require('./packs');
 T.get('/packs', h(async (req) => { const d = await PK.traderData(req.user.id); if (!d) bad('Packs are switched off right now.', 403); return d; }));

@@ -128,7 +128,7 @@ body{margin:0}
 </sc-if>
 
 <sc-if value="{{ vCredits }}">
-<h1 style="margin: 0 0 4px; font-size: 24px; font-weight: 600; letter-spacing: -0.02em;">Credits</h1><p class="hint" style="margin: 0 0 20px;">What traders pay for credits. Credits are stored value: they never expire. Refunding a credits order takes back the credits that are still unspent.</p>
+<h1 style="margin: 0 0 4px; font-size: 24px; font-weight: 600; letter-spacing: -0.02em;">Credits</h1><p class="hint" style="margin: 0 0 20px;">What traders pay for credits. Credits are stored value: they don't expire while the trader's FundedSky account is open. Refunding a credits order takes back the credits that are still unspent.</p>
 <div style="display: flex; flex-wrap: wrap; gap: 16px;">
 <div class="card" style="flex: 2 1 520px; min-width: 0; overflow-x: auto;">
 <div style="display: flex; justify-content: space-between; align-items: center; padding: 14px 14px 0;"><b style="font-weight: 600;">Credit Bundles</b><button type="button" class="pill sm" onClick="{{ addBundle }}">Add Bundle</button></div>
@@ -378,7 +378,7 @@ class Component extends DCLogic {
     const S = d.stats; const used30 = Object.values(d.used).reduce((a, b) => a + b, 0);
     // Launch Rules (server/packs_launch.js): pools, limits, Comeback and trade-up settings, the cost report and origin stats
     const launchView = () => { const money = (v) => '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); const pc = (v) => (v == null ? '—' : Number(v).toFixed(1) + '%');
-      const MONEY_FX = ['split', 'balance', 'fastTrack']; const RCOL = { Common: 'var(--r1)', Uncommon: 'var(--r2)', Rare: 'var(--r3)', Epic: 'var(--r4)', Legendary: 'var(--r5)', Mythic: 'var(--r6)' };
+      const MONEY_FX = ['split', 'balance', 'fastTrack', 'freeAddon']; const RCOL = { Common: 'var(--r1)', Uncommon: 'var(--r2)', Rare: 'var(--r3)', Epic: 'var(--r4)', Legendary: 'var(--r5)', Mythic: 'var(--r6)' };
       const idx = (id) => cfg.cards.findIndex((c) => c.id === id); const setCard = (id, fn) => this.change((c) => { fn(c.cards[c.cards.findIndex((x) => x.id === id)]); });
       const togSrc = (id, k) => setCard(id, (x) => { const L = new Set(x.src || []); if (L.has(k)) L.delete(k); else L.add(k); x.src = ['earned', 'shop'].filter((y) => L.has(y)); });
       const num = (e) => Math.max(0, Math.round(Number(e.target.value) || 0)); const TU = cfg.tradeUp || {}; const CB = cfg.comeback || {}; const M = d.launch || null;

@@ -26,7 +26,7 @@ const DEF = {
     { id: 'takeoff', name: 'Scalper Pack', short: 'Scalper', price: 2500, sub: 'Checkout discounts and collectibles', offerSub: 'Three cards, checkout discounts', tag: 'The everyday pack. Checkout discounts and collectibles, with a shot at something rarer.', odds: [62, 30, 6.5, 1.2, 0.28, 0.02], g: 'Any rarity', on: true, limit: 0 },
     { id: 'climb', name: 'Day Trader Pack', short: 'Day Trader', price: 5000, sub: 'Bigger discounts show up', offerSub: 'Three cards, ready to open', tag: 'One card in eight is Rare or better. Bigger discounts start to show up.', odds: [52, 35, 10.5, 2, 0.45, 0.05], g: 'Any rarity', on: true, limit: 0 },
     { id: 'jet', name: 'Swing Pack', short: 'Swing', price: 9000, sub: 'Better Rare and Epic odds', offerSub: 'Three cards, better Rare and Epic odds', tag: 'Better odds of Rare and Epic cards.', odds: [43, 37, 15, 4, 0.9, 0.1], g: 'Any rarity', on: true, limit: 0 },
-    { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, sub: 'No Common cards', offerSub: 'Three cards, no Commons', tag: 'No Common cards. The 90% Split card shows up.', odds: [0, 63, 30, 5.5, 1.3, 0.2], g: 'Uncommon or better on all three', on: true, limit: 0 },
+    { id: 'strato', name: 'Sniper Pack', short: 'Sniper', price: 12500, sub: 'No Common cards', offerSub: 'Three cards, no Commons', tag: 'No Common cards. The 90% Split card can show up in packs earned with orders, never in packs opened with credits.', odds: [0, 63, 30, 5.5, 1.3, 0.2], g: 'Uncommon or better on all three', on: true, limit: 0 },
     { id: 'orbit', name: 'Mastermind Pack', short: 'Mastermind', price: 15000, sub: 'Rare or better only', offerSub: 'Three cards, Rare or better', tag: 'Rare or better on every card, and the best Mythic odds.', odds: [0, 0, 87, 10, 2.6, 0.4], g: 'Rare or better on all three', on: true, limit: 0 }
   ],
   // fx: what the card does. on: which accounts it can go on. Retired cards (active: false) stay listed so cards already drawn
@@ -181,13 +181,15 @@ const LA = () => require('./packs_launch');
 
 // ---------- config ----------
 let cache = null; let cacheAt = 0;
+// The Sniper blurb saved before Dec 26 2026 says the 90% Split card shows up; it never does in packs opened with credits, so the built-in text replaces it
+const OLD_SNIPER_TAG = 'No Common cards. The 90% Split card shows up.';
 function normalize(v) {
   const c = Object.assign({}, DEF, v || {});
   const ids = new Set();
   c.packs = (Array.isArray(c.packs) ? c.packs : DEF.packs).filter((p) => p && p.id && !ids.has(p.id) && ids.add(p.id)).map((p) => {
     const d = DEF.packs.find((x) => x.id === p.id) || {};
     const odds = (Array.isArray(p.odds) && p.odds.length === 6 ? p.odds : d.odds || [100, 0, 0, 0, 0, 0]).map((x) => Math.max(0, num(x)));
-    return { id: clean(p.id, 30), name: clean(p.name || d.name || p.id, 60), short: clean(p.short || d.short || p.name || p.id, 30), price: Math.max(1, Math.round(num(p.price, d.price || 1000))), tag: clean(p.tag || d.tag || '', 200), sub: clean(p.sub || d.sub || '', SUB_MAX), offerSub: clean(p.offerSub || d.offerSub || '', SUB_MAX), odds, g: gText(lowest(odds)), gmin: Number.isInteger(p.gmin) && p.gmin >= 0 && p.gmin <= 5 ? Math.min(p.gmin, lowest(odds)) : lowest(odds), on: p.on !== false, limit: Math.max(0, Math.round(num(p.limit))), ver: Math.max(1, Math.round(num(p.ver, 1))) };
+    return { id: clean(p.id, 30), name: clean(p.name || d.name || p.id, 60), short: clean(p.short || d.short || p.name || p.id, 30), price: Math.max(1, Math.round(num(p.price, d.price || 1000))), tag: clean((p.tag === OLD_SNIPER_TAG && d.id === 'strato' ? d.tag : p.tag) || d.tag || '', 200), sub: clean(p.sub || d.sub || '', SUB_MAX), offerSub: clean(p.offerSub || d.offerSub || '', SUB_MAX), odds, g: gText(lowest(odds)), gmin: Number.isInteger(p.gmin) && p.gmin >= 0 && p.gmin <= 5 ? Math.min(p.gmin, lowest(odds)) : lowest(odds), on: p.on !== false, limit: Math.max(0, Math.round(num(p.limit))), ver: Math.max(1, Math.round(num(p.ver, 1))) };
   });
   const cids = new Set();
   c.cards = (Array.isArray(c.cards) ? c.cards : DEF.cards).filter((x) => x && x.id && !cids.has(x.id) && cids.add(x.id)).map((x) => {

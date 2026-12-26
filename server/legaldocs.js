@@ -11,11 +11,11 @@ const path = require('path');
 const PO = require('./policy');
 
 // 3.0: the perps texts. 4.0: the readiness-audit texts (2-Step, trailing funded max loss, payout limits and pause, closures,
-// outages), still to be read by a lawyer. 4.2: Terms, Discounts paragraph: reward codes and pack cards count toward the total discount limit (not free-evaluation rewards or codes staff give directly); a pack card can apply alongside a code. A new version is recorded in Compliance > Legal Documents once at start-up
+// outages), still to be read by a lawyer. 4.2: Terms, Discounts paragraph: reward codes and pack cards count toward the total discount limit (not free-evaluation rewards or codes staff give directly); a pack card can apply alongside a code. 4.3: credits can be bought and packs opened with credits (Terms: Credits, Packs, Opening packs with credits, Payment disputes; Refund Policy: Credits, What cannot be refunded, Chargebacks, Your legal rights). A new version is recorded in Compliance > Legal Documents once at start-up
 // (contentperps.legalOnce), so traders are asked to accept it again.
 // DEPLOY: set EFFECTIVE to the deploy day before pushing (docs/plans/perps-conversion.md, runbook).
-const EFFECTIVE = '2026-12-23';
-const VERSION = '4.2';
+const EFFECTIVE = '2026-12-26';
+const VERSION = '4.3';
 const LEGAL_NAME = 'Funded Sky LLC';
 
 // slug, file, address, short name for the menu, search description
