@@ -108,14 +108,11 @@
   .fsbo .acards::-webkit-scrollbar{display:none}
   .fsbo .acard{scroll-snap-align:center;scroll-snap-stop:always}
   .fsbo .acard.add{min-height:auto}
-  .fsbo .swh{display:flex!important}
   .fsbo .content.enter>*{animation-duration:.3s}
 }
 @keyframes sheetUp{from{transform:translateY(40px);opacity:.3}to{transform:none;opacity:1}}
-.fsbo .swh{display:none;align-items:center;justify-content:center;gap:6px;margin-top:12px}
-.fsbo .swh i{width:6px;height:6px;border-radius:3px;background:var(--ln)}
-.fsbo .swh i{transition:width .2s,background .2s}
-.fsbo .swh i.on{width:18px;background:var(--sky)}
+/* account-card dots: the shared ones (web/runtime/swipe.js), the dot 12px under the cards as before */
+.fsbo .acards + .sw-dots{margin:3px 0 -9px}
 .fsbo .vzchips button em{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;box-sizing:border-box;padding:0 5px;margin-left:7px;border-radius:9px;background:var(--p3);border:1px solid var(--ln);color:var(--t2);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1;opacity:1}
 .fsbo .vzchips button:has(em){padding-right:7px}
 .fsbo .vzchips button.on em{background:color-mix(in srgb,var(--bg) 18%,transparent);border-color:transparent;color:inherit;opacity:1}

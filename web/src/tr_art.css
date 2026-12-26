@@ -96,7 +96,7 @@
 .fsbo .cmphero .hviz .kv b{text-align:right;white-space:nowrap}
 .fsbo .cmphero .hviz .kv>div{gap:14px}
 @media (max-width:860px){
-  .fsbo .tiers{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -16px;padding:0 16px 4px;scrollbar-width:none}
+  .fsbo .tiers{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -16px;padding:0 16px 4px;scroll-padding:0 16px;scrollbar-width:none}
   .fsbo .tiers::-webkit-scrollbar{display:none}
   .fsbo .tier{flex:0 0 128px;scroll-snap-align:start}
   .fsbo .cmppick{flex-direction:column;gap:8px}

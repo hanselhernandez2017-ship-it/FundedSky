@@ -275,7 +275,6 @@
   /* home stats: the first tile of each row starts at the card edge (Payout Ready sits on its own row above) */
   .fsbo .sumrow .sum.hl:nth-child(2)~.sum:nth-child(2n+4){padding-left:0;border-left:0}
   .fsbo .sumrow:not(:has(.hl)) .sum:nth-child(odd){padding-left:0;border-left:0}.fsbo .sumrow:not(:has(.hl)) .sum:nth-child(even){padding-left:14px;border-left:1px solid var(--ln)}
-  .fsbo .swh:has(i:only-child){display:none!important}
   .fsbo .abal span{white-space:nowrap}
   /* account page: the badges wrap and the account number stays in one piece */
   .fsbo .hin>div>.r{flex-wrap:wrap}.fsbo .hin>div>.r .mono{white-space:nowrap}
@@ -653,7 +652,6 @@
 /* phone: account cards only slide (88% columns) when there is more than one; a single card or the empty note fills the row */
 @media (max-width:860px){
   .fsbo .acards:not(:has(.acard:nth-child(2))){grid-auto-columns:100%}
-  .fsbo .acards:not(:has(.acard:nth-child(2))) + .swh{display:none!important}
   .fsbo .acards .aempty{min-width:0;justify-self:stretch}
 }
 /* page behind an open sheet, popover, drawer, More panel or the search stays still (the scrollbar's width is kept so nothing shifts) */
