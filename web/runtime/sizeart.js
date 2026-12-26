@@ -17,13 +17,17 @@
   const FONT = "'Mona Sans','Inter',system-ui,-apple-system,'Segoe UI',sans-serif";
 
   // Tier ramp. Same colour language as the pack rarities and the certificate tones:
-  // steel (under 25K) -> sky 25K -> violet 50K -> gold 100K -> prism platinum 150K -> ember (above 150K).
+  // steel (under 10K) -> jade 10K -> sky 25K -> violet 50K -> gold 100K -> prism platinum 150K -> ember (above 150K).
   // rim: the foil frame, light to deep. dk: dark-theme enamel face [top, bottom] and number [top, bottom]. lt: the same for the light theme.
   const TIERS = [
-    { id: 'steel', name: 'Steel', max: 24999, rank: 1,
+    { id: 'steel', name: 'Steel', max: 9999, rank: 1,
       rim: ['#FFFFFF', '#DCE3EC', '#9AA7B8', '#56606F', '#C9D2DE'], glow: 'rgba(200,210,224,.30)',
       dk: { face: ['#2A313B', '#0E1116'], num: ['#FFFFFF', '#C9D2DE'], acc: '#C9D2DE' },
       lt: { face: ['#FBFCFE', '#E4E9F0'], num: ['#3A4350', '#1B2029'], acc: '#56606F' } },
+    { id: 'jade', name: 'Jade', max: 24999, rank: 1,
+      rim: ['#E6FFF2', '#86EBC0', '#2DBA82', '#0E6E4C', '#A8F2D0'], glow: 'rgba(63,203,147,.42)',
+      dk: { face: ['#167A52', '#052318'], num: ['#FFFFFF', '#B8F5DA'], acc: '#5FD39B' },
+      lt: { face: ['#EAFFF4', '#B4EDD2'], num: ['#15805C', '#06402C'], acc: '#15805C' } },
     { id: 'sky', name: 'Sky', max: 25000, rank: 1,
       rim: ['#E3F3FF', '#9BD3FF', '#4C9BE8', '#1C5FA8', '#BFE3FF'], glow: 'rgba(76,155,232,.45)',
       dk: { face: ['#17487E', '#071A30'], num: ['#FFFFFF', '#A9D8FF'], acc: '#7CC4FF' },
