@@ -41,3 +41,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 34 | DES | Canvas: rebuild phone checkout, cookie banner, WelcomePopup, auth and /rules boards after the mobile pass | Todo | Public boards refreshed (canvas 1798081643-c35f); rest after QA frees the local copy |
 | 35 | SUP | Help Center spacing standard applied to all 69 live articles | Done | Rule in docs/departments/support.md |
 | 36 | DES | Canvas boards and Help Center header image: centred logo badge | Done | Help Center live; canvas 1798132501-2c24 (no old badge styles left); visual check of boards still to do |
+| 37 | ENG | Reset page offers "$0 / Reset for Free" on a FundedSky Trade evaluation (/reset?acct=FS-50K-2353 locally) but the server refuses: "FundedSky Trade evaluations cannot be reset". Hide reset for these accounts (senior-dev, checkout) | Open | senior-dev |
