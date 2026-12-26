@@ -33,7 +33,7 @@
 .fsbo .pk{background:transparent;min-height:0;font-size:14px}
 .fsbo .pk .btn{min-width:0;box-shadow:none}
 .fsbo .pk h2,.fsbo .pk h3{color:var(--tx)}
-.fsbo .crd{display:flex;align-items:center;gap:8px;height:38px;padding:0 6px 0 10px;border:1px solid var(--ln);border-radius:999px;flex:none;color:var(--tx);text-decoration:none}
+.fsbo .crd{display:flex;align-items:center;justify-content:center;gap:8px;height:38px;padding:0 10px;border:1px solid var(--ln);border-radius:999px;flex:none;color:var(--tx);text-decoration:none}
 .fsbo .crd:hover{border-color:var(--mu);color:var(--tx)}
 .fsbo .crd b{font-family:'Geist Mono',ui-monospace,monospace;font-weight:500;font-size:13.5px}
 .fsbo .crd span{color:var(--mu);font-size:12.5px}
