@@ -4,6 +4,8 @@
    - --p3 is the one token added for trade2 (row hover / selected), approved by the controller for web/trade2 only.
    - Green and red are only for buy / sell, P&L and sides; amber only for warnings, pauses and liquidation; gold never here.
    - Every number that can change uses var(--mono) with tabular figures (class .num). */
+/* Safe areas as variables, so every bar uses the same ones (and tests can set them). */
+:root{--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px)}
 :root{--bg:#08080A;--p1:#111113;--p2:#18181A;--p3:#1F1F23;--ln:#26262A;--ln2:#1C1C20;--tx:#F4F2F1;--t2:#D4CFCD;--mu:#9C9693;--fa:#8A8582;
   --sky:#7CC4FF;--skytx:#7CC4FF;--ok:#5FD39B;--no:#F2777F;--wa:#F2C46D;--ont:#08080A;
   --skyt:rgba(124,196,255,.12);--okt:rgba(95,211,155,.12);--not:rgba(242,119,127,.12);--wat:rgba(242,196,109,.12);
@@ -20,7 +22,8 @@ html[data-theme=light]{--bg:#F4F5F7;--p1:#FFFFFF;--p2:#FFFFFF;--p3:#F4F5F7;--ln:
   --skyt:rgba(28,132,222,.11);--okt:rgba(10,116,73,.11);--not:rgba(191,42,59,.11);--wat:rgba(143,94,0,.11);
   --okbar:rgba(10,116,73,.10);--nobar:rgba(191,42,59,.10);
   --pri:#101216;--prit:#FFFFFF;--shadow:0 12px 40px rgba(16,18,22,.16);--scrim:rgba(16,18,22,.38);--scrim2:rgba(16,18,22,.55);color-scheme:light}
-@media (max-width:767px){:root{--tab-h:44px;--row-bk:24px;--in-h:44px;--chip-h:32px;--act-h:48px;--fs-tab:14px;--fs-book:12px;--fs-label:13px;--fs-input:16px;--fs-act:15px;--fs-price:28px;--r-input:10px;--r-btn:8px}}
+/* phone density: narrow screens, and a phone turned sideways */
+@media (max-width:767px),(orientation:landscape) and (max-height:500px) and (pointer:coarse){:root{--tab-h:44px;--row-bk:24px;--in-h:44px;--chip-h:32px;--act-h:48px;--fs-tab:14px;--fs-book:12px;--fs-label:13px;--fs-input:16px;--fs-act:15px;--fs-price:28px;--r-input:10px;--r-btn:8px}}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:13px/1.4 "Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit}

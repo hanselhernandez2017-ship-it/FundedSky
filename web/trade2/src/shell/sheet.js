@@ -8,6 +8,7 @@
    field is scrolled into view inside the body (overscroll-behavior: contain).
 
    openSheet(ctx, { title, mount, opts, body, onClose, wide }) -> close()
+   In the landscape chart a phone sheet is a 360px panel on the right (spec §10.8). A route change closes every sheet.
      mount  a mount name (e.g. 'ticket') or a function (el, ctx, opts) -> cleanup; opts.close() closes the sheet
      body   HTML string instead of a mount */
 
@@ -16,22 +17,45 @@ import { ICON } from '../core/icons.js';
 
 const stack = [];
 
+/* iOS ignores overflow:hidden for touch scrolling: stop touch moves on the backdrop and on anything that cannot scroll. */
+function guardTouch(e) {
+  if (e.target.closest('input[type=range]')) return;
+  const body = e.target.closest('.t2-sbody');
+  if (body && body.scrollHeight > body.clientHeight + 1) return;
+  if (e.cancelable) e.preventDefault();
+}
+
+export function closeSheets() {
+  for (const s of [...stack].reverse()) s.close();
+}
+addEventListener('hashchange', closeSheets);
+
+function watchViewport(on1) {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const f = on1 ? 'addEventListener' : 'removeEventListener';
+  vv[f]('resize', onViewport);
+  vv[f]('scroll', onViewport);
+}
+
 function onViewport() {
   const top = stack[stack.length - 1];
   if (!top || !window.visualViewport) return;
   const vv = window.visualViewport;
   const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop);
   top.sheet.style.setProperty('--kb', kb + 'px');
+  top.sheet.classList.toggle('kb', kb > 0);
   const f = document.activeElement;
-  if (kb && f && top.sheet.contains(f) && f.scrollIntoView) f.scrollIntoView({ block: 'center' });
+  if (kb && f && top.sheet.contains(f) && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)) f.scrollIntoView({ block: 'center' });
 }
 
 export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '', onClose = null, wide = false } = {}) {
   const phone = ctx.store.get().layout === 'phone';
   const level = stack.length;
+  const side = phone && document.documentElement.classList.contains('t2-landon');
   const id = 'sh' + Math.random().toString(36).slice(2, 8);
-  const wrap = h('<div class="t2-scrim' + (level ? ' l2' : '') + '" data-open="0"><div class="t2-sheet ' + (phone ? 'bottom' : 'dialog') + (wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="' + id + '">'
-    + '<div class="t2-drag">' + (phone ? '<div class="t2-grab" aria-hidden="true"><span></span></div>' : '')
+  const wrap = h('<div class="t2-scrim' + (level ? ' l2' : '') + '" data-open="0"><div class="t2-sheet ' + (side ? 'side' : phone ? 'bottom' : 'dialog') + (wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="' + id + '">'
+    + '<div class="t2-drag">' + (phone && !side ? '<div class="t2-grab" aria-hidden="true"><span></span></div>' : '')
     + '<div class="t2-shead"><h2 id="' + id + '">' + esc(title) + '</h2><span class="t2-shx" data-shx></span><button class="t2-x" data-close aria-label="Close">' + ICON.close + '</button></div></div>'
     + '<div class="t2-sbody"></div></div></div>');
   const sheet = wrap.firstElementChild;
@@ -43,6 +67,8 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
   let cleanup = () => {};
   const entry = { sheet, close: () => close() };
   stack.push(entry);
+  if (stack.length === 1) watchViewport(true);
+  if (phone) wrap.addEventListener('touchmove', guardTouch, { passive: false });
   const mopts = { variant: 'sheet', ...opts, close: () => close(), headerSlot: sheet.querySelector('[data-shx]') };
   if (typeof mount === 'string') cleanup = ctx.mounts.run(mount, bodyEl, ctx, mopts);
   else if (typeof mount === 'function') cleanup = mount(bodyEl, ctx, mopts) || (() => {});
@@ -61,6 +87,8 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
     document.removeEventListener('keydown', onKey, true);
     const i = stack.indexOf(entry);
     if (i >= 0) stack.splice(i, 1);
+    if (!stack.length) watchViewport(false);
+    if (document.activeElement && sheet.contains(document.activeElement)) document.activeElement.blur();
     const done = () => {
       try { cleanup(); } catch (e) { console.error(e); }
       wrap.remove();
@@ -78,8 +106,9 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
     if (e.target === wrap || e.target.closest('.t2-x')) close();
   });
   sheet.addEventListener('focusin', () => setTimeout(onViewport, 300));
+  sheet.addEventListener('focusout', () => setTimeout(onViewport, 100));
 
-  if (phone) {
+  if (phone && !side) {
     const drag = sheet.querySelector('.t2-drag');
     let y0 = null;
     let t0 = 0;

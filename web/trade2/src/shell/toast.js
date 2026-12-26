@@ -29,7 +29,8 @@ export function toast({ title, body = '', tone = '', ms, key = '' } = {}) {
   if (key) el.dataset.key = key;
   el.innerHTML = '<div><b>' + esc(title) + '</b>' + (body ? '<p class="num">' + esc(body) + '</p>' : '') + '</div><button aria-label="Dismiss">' + ICON.close + '</button>';
   host.prepend(el);
-  while (host.children.length > 3) host.lastElementChild.remove();
+  const max = document.documentElement.classList.contains('t2-phone') ? 2 : 3;
+  while (host.children.length > max) host.lastElementChild.remove();
   if (tone === 'no') hostErr.textContent = title + '. ' + body;
   const kill = () => {
     el.classList.add('out');

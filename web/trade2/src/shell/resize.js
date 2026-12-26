@@ -8,7 +8,7 @@ const DEF = 252;
 export function initResize(main, store) {
   const hdl = main && main.querySelector('[data-resize="tbh"]');
   if (!hdl) return () => {};
-  const get = () => ((store.get().panes || {}).tbh) || DEF;
+  const get = () => ((store.get().panes || {}).tbh) || (innerHeight < 820 ? MIN + 20 : DEF);
   const apply = (v) => main.style.setProperty('--tbh', v + 'px');
   const set = (v) => {
     const c = Math.max(MIN, Math.min(MAX, Math.round(v)));
