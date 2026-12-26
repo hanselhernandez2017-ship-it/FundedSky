@@ -1974,6 +1974,8 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .ph-chip{left:12px;bottom:12px}
 .lp .hw2-steps .ph-chip{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgba(13,13,16,.9)}
 .lp .hw2-steps + .sw-dots{margin:6px 0 -4px}
+/* iPhone Safari (owner, Dec 26): each card gets its own layer so its rounded clip and photo don't repaint while the row scrolls */
+.lp .hw2-steps .hw2-card{transform:translateZ(0);-webkit-backface-visibility:hidden;backface-visibility:hidden}
 .lp .hw2-cta{margin-top:24px}
 }
 
@@ -2658,7 +2660,8 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .hw2::before,.lp .vs2::before,.lp .ed2::before,.lp .bl2::before,.lp .fq2::before,.lp .ce2::before,.lp .vw2::before,.lp .px-cards::before,.lp .px-ladder::before,.lp .px-faq::before,.lp .sp2::before,.lp .cp2::before{content:"";position:absolute;z-index:-1;left:50%;top:-40px;width:min(1200px,110vw);height:620px;transform:translateX(-50%);pointer-events:none;background:radial-gradient(closest-side,rgba(124,196,255,.22),rgba(124,196,255,.10) 42%,rgba(124,196,255,.03) 72%,transparent);filter:blur(12px)}
 .lp .sp2::before{left:72%;top:-20px;width:820px;height:560px;background:radial-gradient(closest-side,rgba(124,196,255,.16),rgba(124,196,255,.06) 50%,transparent)}
 .lp.light .hw2::before,.lp.light .vs2::before,.lp.light .ed2::before,.lp.light .bl2::before,.lp.light .fq2::before,.lp.light .ce2::before,.lp.light .vw2::before,.lp.light .px-cards::before,.lp.light .px-ladder::before,.lp.light .px-faq::before,.lp.light .sp2::before{background:radial-gradient(closest-side,rgba(28,132,222,.12),rgba(28,132,222,.05) 45%,transparent)}
-@media (max-width:760px){.lp .hw2::before,.lp .vs2::before,.lp .ed2::before,.lp .bl2::before,.lp .fq2::before,.lp .ce2::before,.lp .vw2::before,.lp .px-cards::before,.lp .px-ladder::before,.lp .px-faq::before,.lp .sp2::before{height:420px;top:-20px}}
+@media (max-width:760px){.lp .hw2::before,.lp .vs2::before,.lp .ed2::before,.lp .bl2::before,.lp .fq2::before,.lp .ce2::before,.lp .vw2::before,.lp .px-cards::before,.lp .px-ladder::before,.lp .px-faq::before,.lp .sp2::before{height:420px;top:-20px;filter:none}}
+/* phones: no blur on the section glow (the gradient is already soft); a blurred layer behind a sideways row makes iPhone Safari repaint it on every frame of a swipe */
 .lp .ed2 .btn.pri,.lp .sp2 .btn,.lp .bl2 .btn,.lp .px .btn.pri{box-shadow:0 0 0 1px rgba(124,196,255,.45),0 0 22px -4px rgba(124,196,255,.55)}
 .lp.light .ed2 .btn.pri,.lp.light .sp2 .btn,.lp.light .bl2 .btn,.lp.light .px .btn.pri{box-shadow:0 0 0 1px rgba(28,132,222,.35),0 8px 22px -8px rgba(28,132,222,.45)}
 .lp .vs2-card.them{border-color:rgba(242,119,127,.22);background:radial-gradient(90% 75% at 50% 110%,rgba(242,119,127,.16),transparent 70%),var(--p1);box-shadow:0 30px 70px -45px rgba(242,119,127,.45)}
@@ -4614,21 +4617,21 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <ol class="hw2-steps">
 <li class="hw2-card">
 <div class="hw2-vis ph">
-<img class="ph-img" src="/_blob/7385291287c89b4ec837a9c2376e3ee1" alt="A trader at a laptop" width="1200" height="760" loading="lazy"><span class="ph-shade"></span>
+<img class="ph-img" src="/_blob/7385291287c89b4ec837a9c2376e3ee1" alt="A trader at a laptop" width="1200" height="760" loading="eager" decoding="async"><span class="ph-shade"></span>
 <div class="ph-chip"><span class="ic sk">@</span><span><b>Your account is ready</b><small>$50K Classic · FundedSky Trade</small></span></div>
 </div>
 <div class="hw2-txt"><span class="hw2-tag">Today</span><h3>1. Choose Your Account</h3><p>Pick a plan and a size from {{ lv.minK }} to {{ lv.maxK }}. Pay once. Your FundedSky Trade account opens as soon as you pay.</p></div>
 </li>
 <li class="hw2-card">
 <div class="hw2-vis ph">
-<img class="ph-img" src="/_blob/8bf2d20b01a4227502c975b73481b965" alt="A trader at his desk with charts on two screens" width="1200" height="760" loading="lazy"><span class="ph-shade"></span>
+<img class="ph-img" src="/_blob/8bf2d20b01a4227502c975b73481b965" alt="A trader at his desk with charts on two screens" width="1200" height="760" loading="eager" decoding="async"><span class="ph-shade"></span>
 <div class="ph-chip"><span class="ic ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg></span><span><b>Evaluation passed</b><small>Profit target reached</small></span></div>
 </div>
 <div class="hw2-txt"><span class="hw2-tag">No Time Limit</span><h3>2. Pass the Evaluation</h3><p>{{ lv.stepLead }} the profit target with all positions closed, without touching the max loss or the daily loss limit. No minimum days. Every rule is tracked live on FundedSky Trade.</p></div>
 </li>
 <li class="hw2-card">
 <div class="hw2-vis ph">
-<img class="ph-img" src="/_blob/f748a5e25eb5f7130c179d39008ea75d" alt="A trader smiling at his phone" width="1200" height="760" loading="lazy"><span class="ph-shade"></span>
+<img class="ph-img" src="/_blob/f748a5e25eb5f7130c179d39008ea75d" alt="A trader smiling at his phone" width="1200" height="760" loading="eager" decoding="async"><span class="ph-shade"></span>
 <div class="ph-chip"><span class="ic ok">$</span><span><b>Payout sent</b><small>By Rise or USDC</small></span></div>
 </div>
 <div class="hw2-txt"><span class="hw2-tag">After {{ lv.winDays }} Profitable Days</span><h3>3. Get Paid</h3><p>Request a payout from your dashboard. A person reviews it in 1⁠–⁠2&nbsp;business&nbsp;days, then it is sent by Rise or USDC.</p></div>
