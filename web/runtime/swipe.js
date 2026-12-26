@@ -186,3 +186,24 @@
     e.preventDefault(); window.FSSW.go(r, c);
   }, true);
 })();
+
+/* Phone carousels with data-follow (the Packs page pack picker): once a swipe has settled, the item nearest the middle of the row is selected,
+   as if tapped. It waits until scrolling stops, so the page is never redrawn under a moving finger (iPhone Safari). */
+(function () {
+  var mq = window.matchMedia('(max-width:760px)');
+  function settle(row) {
+    if (!mq.matches) return;
+    var a = row.getBoundingClientRect(), mid = a.left + row.clientWidth / 2, best = null, gap = Infinity, k = row.children;
+    for (var i = 0; i < k.length; i++) { var b = k[i].getBoundingClientRect(); if (!b.width) continue; var d = Math.abs(b.left + b.width / 2 - mid); if (d < gap) { gap = d; best = k[i]; } }
+    if (best && best.getAttribute('aria-checked') !== 'true' && gap < best.getBoundingClientRect().width / 2) best.click();
+  }
+  function hook(row) {
+    if (row.__fw) return; row.__fw = 1;
+    var t = 0;
+    row.addEventListener('scroll', function () { clearTimeout(t); t = setTimeout(function () { settle(row); }, 140); }, { passive: true });
+    row.addEventListener('scrollend', function () { clearTimeout(t); settle(row); }, { passive: true });
+  }
+  function pass() { var rows = document.querySelectorAll('[data-follow]'); for (var i = 0; i < rows.length; i++) hook(rows[i]); }
+  new MutationObserver(pass).observe(document.documentElement, { subtree: true, childList: true });
+  pass();
+})();
