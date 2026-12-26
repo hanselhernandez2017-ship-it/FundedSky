@@ -11,7 +11,7 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-26 02:08 UTC, commit 579637f (dashboard sidebar open by default; credits pill centred). Before: df1321d 01:57 UTC (shared swipe dots, jade 10K, steps iOS fix unverified on a real iPhone), 1c589c7 00:40 UTC.
+- Last deploy: 2026-12-26 02:59 UTC, commit 92e0c4a (credits and pack shop ready: shop-pool odds, payout cards and free add-ons earned only, dollar prices; Terms and Refund Policy 4.3 effective Dec 26 with re-accept; credits expiry wording; Sniper blurb). Shop switch (Back Office › Packs › Launch Rules › Sell Credits and Shop Packs) still OFF until flipped; checkout still off (no processor). Help Center credits/packs articles not yet updated. Before: 579637f 02:08 UTC, df1321d 01:57 UTC.
 
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
