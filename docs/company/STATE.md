@@ -17,7 +17,7 @@ FundedSky Trade (trading platform), back office.
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
 - Packs: earned only (free with qualifying orders), credits can't be bought, 22 cards incl. 6 status cards, trade-up 5:1 up
   to Epic, Comeback Pass, Priority Payout. Public pack pages read Back Office › Packs.
-- Legal: Terms 4.2 (Dec 23). Not yet reviewed by a lawyer.
+- Legal: Terms 4.3 (Dec 23). Not yet reviewed by a lawyer.
 - Help Center: 66 articles rewritten for perps and published in Intercom (Dec 23); drafts in `docs/help/`.
   Help Center is live at https://help.fundedsky.com (HTTPS quick setup, Dec 23), header logo shows the "perps" badge.
   Sky (Fin) guidance updated for perps (no Instant account, UTC times, FundedSky Trade, honest action results). All retired
