@@ -1,159 +1,997 @@
-/* AREA: chart (STARTER). TradingView Lightweight Charts 5.3 (Apache-2.0, window.LightweightCharts, vendored in
-   web/vendor/lightweight-charts and inlined by the single-file build). Keep the attribution logo on (attributionLogo: true)
-   and the footer credit in the shell. main.js waits for document.fonts.ready before mounting, so axes use Geist Mono.
+/* AREA: chart (spec §5, §10.2 chart tab, §10.8 landscape). TradingView Lightweight Charts 5.3 (Apache-2.0,
+   window.LightweightCharts, vendored in web/vendor/lightweight-charts and inlined by the single-file build). The
+   attribution logo stays on (attributionLogo: true) and the shell footer keeps the credit.
 
-   The starter: candles + volume for store.market at store.tf with spec §5.1 options, live last bar, entry / liquidation /
-   TP / SL price lines for the selected account, loading and error states (§5.9), theme switch without rebuilding.
-   The chart lane builds §5: toolbar (More timeframes, chart types, indicators, undo), legend with hover, countdown tag,
-   drawing rail and tools, draggable order lines (HTML overlay), fill markers, settings, screenshot, fullscreen, panes,
-   older bars on scroll (engine.getCandles({ before })), phone long-press crosshair and landscape mode.
-   Phone: vertical swipes scroll the page (handleScroll.vertTouchDrag = false); horizontal drag pans; pinch zooms. */
+   Files: index.js (this: mount, toolbar, legend, states, keyboard, screenshot, fullscreen, landscape), calc.js (timeframes,
+   aggregation, Heikin Ashi, indicator maths), indicators.js (series and panes), drawings.js (drawing tools, one series
+   primitive), overlay.js (order / position lines and their drag, countdown, fill markers), ui.js (icons, prefs, popover).
 
-import { on, esc } from '../core/dom.js';
+   Touch rules (iPhone Safari first): the chart box has touch-action: pan-y, so a vertical swipe always scrolls the page
+   natively and never fights the chart; a horizontal drag pans the chart; pinch zooms; a long press (Lightweight Charts'
+   own tracking mode, ends when the finger lifts) shows the crosshair and the legend follows the finger; double tap resets
+   the view. In fullscreen and landscape the page cannot scroll, so the chart takes every direction (touch-action: none).
+   Landscape (spec §10.8) belongs to the shell (shell/land.js): it fixes this panel over the screen, adds the symbol, Exit and
+   Buy / Sell, and pads our toolbar (the slot's first child). The chart's rotate button only sets store.landscape, and the
+   chart follows the shell's .t2-land class to change its toolbar and touch rules. Timeframe digits + Enter are the shell's.
+   "Show Order Lines" is the shared store setting prefs.orderLines (shell Account tab and the chart settings both change it).
+   Order-line labels and drawing gestures cancel their own touches, so dragging them never scrolls the page. */
+
+import { on, esc, setText } from '../core/dom.js';
 import { tokens } from '../core/theme.js';
-import { TIMEFRAMES } from '../engine/adapter.js';
+import * as calc from './calc.js';
+import { CI, loadPrefs, savePrefs, loadDrawings, saveDrawings, openPop, closePop, menuRows, alpha, DEFAULT_PREFS } from './ui.js';
+import { createIndicators, newIndicator, DEFS, ORDER, SOURCES, MAX_PANES, label as indLabel, lineColor } from './indicators.js';
+import { createDrawings, TOOLS } from './drawings.js';
+import { createOverlay } from './overlay.js';
 
-const TF_LABEL = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1H', '4h': '4H', '1d': '1D' };
+const TYPES = [['candles', 'Candles', CI.candles], ['bars', 'Bars', CI.bars], ['line', 'Line', CI.line], ['area', 'Area', CI.area], ['ha', 'Heikin Ashi', CI.ha]];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad = (n) => String(n).padStart(2, '0');
 
-function chartOptions(t) {
+function isDark(t) {
+  return t.bg === '#08080A';
+}
+
+function crossTime(t, tf) {
+  const d = new Date(t * 1000);
+  const day = DAYS[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MON[d.getUTCMonth()];
+  if (tf === '1d' || tf === '1w' || tf === '1M') return day + " '" + String(d.getUTCFullYear()).slice(2);
+  return day + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
+}
+
+function chartOptions(t, tf, fmtPrice) {
   return {
     autoSize: true,
-    layout: { background: { type: 'solid', color: t.p1 }, textColor: t.mu, fontFamily: '"Geist Mono", ui-monospace, monospace', fontSize: 11, attributionLogo: true, panes: { separatorColor: t.ln, separatorHoverColor: t.ln2, enableResize: true } },
-    grid: { vertLines: { color: t.ln2 }, horzLines: { color: t.ln2 } },
-    crosshair: { mode: 0, vertLine: { color: t.mu, style: 2, labelBackgroundColor: t.t2 }, horzLine: { color: t.mu, style: 2, labelBackgroundColor: t.t2 } },
-    rightPriceScale: { borderColor: t.ln, scaleMargins: { top: 0.08, bottom: 0.2 } },
+    layout: { background: { type: 'solid', color: t.p1 }, textColor: t.mu, fontFamily: '"Geist Mono", ui-monospace, monospace', fontSize: 11, attributionLogo: true, panes: { separatorColor: t.ln, separatorHoverColor: alpha(t.sky, 0.25), enableResize: true } },
+    grid: { vertLines: { color: alpha(t.ln2, 0.9) }, horzLines: { color: t.ln2 } },
+    crosshair: { mode: 0, vertLine: { color: alpha(t.mu, 0.7), width: 1, style: 2, labelBackgroundColor: t.t2 }, horzLine: { color: alpha(t.mu, 0.7), width: 1, style: 2, labelBackgroundColor: t.t2 } },
+    rightPriceScale: { borderColor: t.ln, scaleMargins: { top: 0.08, bottom: 0.2 }, entireTextOnly: true },
     timeScale: { borderColor: t.ln, timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 7, minBarSpacing: 2 },
-    handleScroll: { vertTouchDrag: false },
-    handleScale: { pinch: true, axisPressedMouseMove: true, mouseWheel: true },
-    localization: { locale: 'en-US' }
+    trackingMode: { exitMode: 0 },
+    localization: { locale: 'en-US', priceFormatter: fmtPrice, timeFormatter: (time) => crossTime(time, tf) }
   };
 }
 
-function seriesColors(t) {
-  return { upColor: t.ok, downColor: t.no, wickUpColor: t.ok, wickDownColor: t.no, borderVisible: false, priceLineStyle: 1 };
+function mainOptions(type, t, m) {
+  const pf = { type: 'price', precision: m.priceDecimals, minMove: m.tick };
+  if (type === 'line') return { color: t.skytx, lineWidth: 2, priceFormat: pf, priceLineStyle: 1, priceLineColor: t.skytx, lastPriceAnimation: 1, crosshairMarkerRadius: 4, crosshairMarkerBorderColor: t.p1 };
+  if (type === 'area') return { lineColor: t.skytx, topColor: alpha(t.sky, isDark(t) ? 0.32 : 0.22), bottomColor: alpha(t.sky, 0), lineWidth: 2, priceFormat: pf, priceLineStyle: 1, priceLineColor: t.skytx, lastPriceAnimation: 1, crosshairMarkerRadius: 4, crosshairMarkerBorderColor: t.p1 };
+  if (type === 'bars') return { upColor: t.ok, downColor: t.no, thinBars: false, priceFormat: pf, priceLineStyle: 1 };
+  return { upColor: t.ok, downColor: t.no, wickUpColor: t.ok, wickDownColor: t.no, borderVisible: true, borderUpColor: t.ok, borderDownColor: t.no, priceFormat: pf, priceLineStyle: 1 };
 }
 
 function mountChart(el, ctx, opts) {
-  const phone = opts.variant === 'phone';
   const LWC = window.LightweightCharts;
+  const phoneVariant = opts.variant === 'phone';
   el.classList.add('ch');
-  el.innerHTML = '<div class="ch-bar" role="toolbar" aria-label="Timeframe">' + TIMEFRAMES.map((tf) => '<button data-tf="' + tf + '" aria-pressed="false">' + TF_LABEL[tf] + '</button>').join('') + '<span class="ch-sp"></span><span class="ch-leg mu num" data-leg></span></div><div class="ch-box"><div class="ch-state" hidden></div></div>';
-  const box = el.querySelector('.ch-box');
-  const state = el.querySelector('.ch-state');
+  el.tabIndex = -1;
   if (!LWC) {
-    state.hidden = false;
-    state.innerHTML = '<b>Chart Library Not Loaded</b>';
+    el.innerHTML = '<div class="ch-state"><b>Chart Library Not Loaded</b></div>';
     return () => {};
   }
+  const served = (ctx.engine.capabilities && ctx.engine.capabilities.timeframes) || calc.TF_MAIN;
+  let prefs = loadPrefs();
   let t = tokens(ctx.store.get().theme);
-  const chart = LWC.createChart(box, chartOptions(t));
-  const candles = chart.addSeries(LWC.CandlestickSeries, seriesColors(t));
-  const volume = chart.addSeries(LWC.HistogramSeries, { priceScaleId: '', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
-  volume.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-  let unsub = () => {};
-  let lines = [];
+  const st = { mode: phoneVariant ? 'phone' : 'desktop', land: false, max: false, railOpen: false, strip: false };
+  let tf = calc.TFS[ctx.store.get().tf] ? ctx.store.get().tf : '15m';
+  let base = [];
+  let bars = [];
+  let ha = [];
   let gen = 0;
-  let lastBars = [];
-  let posKey = '';
+  let loading = false;
+  let olderBusy = false;
+  let noOlder = false;
+  let unsubCandles = () => {};
+  let unsubAcc = () => {};
+  let unsubTicker = () => {};
+  let unsubEvents = () => {};
+  let ticker = null;
+  let lastTickAt = Date.now();
+  let markLine = null;
+  let wm = null;
+  let hoverIdx = null;
+  let pkey = '';
+  const undo = [];
+  const redo = [];
 
-  const volBar = (b) => ({ time: b.time, value: b.volume, color: b.close >= b.open ? t.okbar : t.nobar });
+  el.innerHTML = '<div class="ch-bar" role="toolbar" aria-label="Chart tools"></div>'
+    + '<div class="ch-body"><div class="ch-rail" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical"></div>'
+    + '<div class="ch-box"><div class="ch-legend" aria-live="off"></div><div class="ch-plegs"></div>'
+    + '<div class="ch-strip" role="toolbar" aria-label="Drawing tools" hidden></div>'
+    + '<div class="ch-paused" hidden></div><div class="ch-state" hidden></div></div></div>';
+  const barEl = el.querySelector('.ch-bar');
+  const rail = el.querySelector('.ch-rail');
+  const box = el.querySelector('.ch-box');
+  const legend = el.querySelector('.ch-legend');
+  const plegs = el.querySelector('.ch-plegs');
+  const strip = el.querySelector('.ch-strip');
+  const stateEl = el.querySelector('.ch-state');
+  const pausedEl = el.querySelector('.ch-paused');
 
-  function showState(html) {
-    state.hidden = !html;
-    state.innerHTML = html || '';
+  const mkt = () => ctx.market();
+  const fmtPrice = (v) => ctx.fmt.price(v, mkt());
+  const chart = LWC.createChart(box, chartOptions(t, tf, fmtPrice));
+  let main = null;
+
+  const scrollOpts = () => ({ mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: st.land || st.max });
+  const scaleOpts = () => ({ pinch: true, axisPressedMouseMove: true, mouseWheel: true, axisDoubleClickReset: true });
+  const restoreHandles = () => chart.applyOptions({ handleScroll: scrollOpts(), handleScale: scaleOpts() });
+  restoreHandles();
+
+  const indicators = createIndicators({ chart, LWC, tokens: () => t, fmtPrice: (v, m) => ctx.fmt.price(v, m || mkt()) });
+  const step = () => (calc.TFS[tf] || calc.TFS['15m']).sec;
+  const drawings = createDrawings({
+    chart, box,
+    getBars: () => bars, getStep: step, getMarket: mkt, tokens: () => t, fmtPrice,
+    snap: () => snap(), save: (list) => saveDrawings(mkt().id, list),
+    restoreHandles, onTool: () => paintTools(), focusRoot: () => el.focus({ preventScroll: true })
+  });
+  const overlay = createOverlay({
+    ctx, chart, box,
+    getMarket: mkt, getBars: () => bars, getTf: () => tf, tokens: () => t, isPhone: () => st.mode === 'phone' || st.land,
+    legendRows: () => legendRows(),
+    show: () => ({ ...prefs.show, orders: (ctx.store.get().prefs || {}).orderLines !== false }), restoreHandles, glow: () => true,
+    lastValue: () => { const b = bars[bars.length - 1]; return b ? b.close : null; },
+    lastColor: () => { const b = bars[bars.length - 1]; if (!b || prefs.type === 'line' || prefs.type === 'area') return t.skytx; const hb = prefs.type === 'ha' ? ha[ha.length - 1] : b; return hb && hb.close >= hb.open ? t.ok : t.no; }
+  });
+
+  /* ---------- prefs and undo ---------- */
+  function persist() { savePrefs(prefs); }
+  function stateNow() { return { ind: JSON.stringify(prefs.ind), draw: JSON.stringify(drawings.list()) }; }
+  function snap() {
+    undo.push(stateNow());
+    if (undo.length > 50) undo.shift();
+    redo.length = 0;
+    paintUndo();
+  }
+  function restore(s) {
+    prefs.ind = JSON.parse(s.ind);
+    persist();
+    indicators.setList(prefs.ind);
+    indicators.setBars(bars, true);
+    const d = JSON.parse(s.draw);
+    drawings.setList(d, true);
+    saveDrawings(mkt().id, d);
+    buildLegend();
+  }
+  function doUndo() { if (!undo.length) return; redo.push(stateNow()); restore(undo.pop()); paintUndo(); }
+  function doRedo() { if (!redo.length) return; undo.push(stateNow()); restore(redo.pop()); paintUndo(); }
+  function paintUndo() {
+    const u = barEl.querySelector('[data-act="undo"]');
+    const r = barEl.querySelector('[data-act="redo"]');
+    if (u) u.disabled = !undo.length;
+    if (r) r.disabled = !redo.length;
   }
 
+  /* ---------- toolbar ---------- */
+  function tfChips(list) {
+    const shown = list.slice();
+    if (!shown.includes(tf)) shown[shown.length - 1] = tf;
+    return shown.map((k) => '<button class="ch-tf" data-tf="' + k + '" aria-pressed="' + (k === tf) + '" title="' + calc.TFS[k].word + '">' + calc.TFS[k].label + '</button>').join('');
+  }
+  function ib(act, icon, label, extra = '') {
+    return '<button class="ch-ib" data-act="' + act + '" aria-label="' + label + '" title="' + label + '"' + extra + '>' + icon + '</button>';
+  }
+  function typeIcon() { return (TYPES.find((x) => x[0] === prefs.type) || TYPES[0])[2]; }
+  function renderBar() {
+    let html;
+    if (st.land) {
+      html = '<span class="ch-tfs">' + tfChips(calc.TF_MAIN) + '</span>' + ib('more-tf', '<span>More</span>' + CI.chev, 'More Timeframes', ' aria-haspopup="menu"')
+        + '<span class="ch-sp"></span>' + ib('ind', CI.fx, 'Indicators (/)') + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"') + ib('strip', CI.pencil, 'Drawing Tools', ' aria-pressed="' + st.strip + '"');
+    } else if (st.mode === 'phone') {
+      html = '<span class="ch-tfs">' + tfChips(calc.TF_PHONE) + '</span>' + ib('more-tf', '<span>More</span>' + CI.chev, 'More Timeframes', ' aria-haspopup="menu"') + '<span class="ch-sp"></span>'
+        + ib('ind', CI.fx, 'Indicators') + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"') + ib('strip', CI.pencil, 'Drawing Tools', ' aria-pressed="' + st.strip + '"');
+    } else {
+      const conn = ctx.store.get().conn;
+      html = '<span class="ch-tfs">' + tfChips(calc.TF_MAIN) + '</span>' + ib('more-tf', CI.chev, 'More Timeframes', ' aria-haspopup="menu"')
+        + '<span class="ch-div"></span>' + ib('type', typeIcon() + CI.chev, 'Chart Type', ' aria-haspopup="menu"')
+        + '<button class="ch-tbtn" data-act="ind" aria-label="Indicators (/)" title="Indicators (/)" aria-haspopup="dialog">' + CI.fx + '<span>Indicators</span></button>'
+        + '<span class="ch-div"></span>' + ib('undo', CI.undo, 'Undo (Ctrl+Z)') + ib('redo', CI.redo, 'Redo (Ctrl+Shift+Z)') + ib('rail', CI.pencil, 'Drawing Tools', ' data-railbtn aria-pressed="' + st.railOpen + '"')
+        + '<span class="ch-sp"></span><span class="ch-live" data-live data-state="' + esc(conn ? conn.state : 'connecting') + '"><i></i><span>' + liveWord(conn) + '</span></span>'
+        + ib('shot', CI.cam, 'Screenshot') + ib('settings', CI.gear, 'Chart Settings', ' aria-haspopup="dialog"') + ib('full', st.max ? CI.unfull : CI.full, st.max ? 'Exit Fullscreen (Esc)' : 'Fullscreen');
+    }
+    barEl.innerHTML = html;
+    paintUndo();
+  }
+  function liveWord(c) {
+    const s = c ? c.state : 'connecting';
+    return s === 'live' ? 'Live' : s === 'reconnecting' ? 'Reconnecting' : s === 'paused' ? 'Paused' : s === 'down' ? 'Offline' : 'Connecting';
+  }
+
+  function renderRail() {
+    const f = drawings.flags();
+    const tool = drawings.tool();
+    const btn = (k, icon, name, key) => '<button class="ch-rb" data-tool="' + k + '" aria-pressed="' + (tool === k) + '" aria-label="' + name + '" title="' + name + (key ? ' (' + key + ')' : '') + '">' + icon + '</button>';
+    const tools = TOOLS.map((x) => btn(x[0], x[0] === 'cursor' ? (prefs.cursor === 'dot' ? CI.dot : prefs.cursor === 'arrow' ? CI.cursor : CI.cross) : CI[x[2]], x[1], x[3])).join('');
+    const flags = '<span class="ch-rdiv"></span>'
+      + '<button class="ch-rb" data-flag="magnet" aria-pressed="' + f.magnet + '" aria-label="Magnet" title="Magnet: Snap To Candle Prices">' + CI.magnet + '</button>'
+      + '<button class="ch-rb" data-flag="lockAll" aria-pressed="' + f.lockAll + '" aria-label="Lock Drawings" title="Lock Drawings">' + (f.lockAll ? CI.lock : CI.unlock) + '</button>'
+      + '<button class="ch-rb" data-flag="hidden" aria-pressed="' + f.hidden + '" aria-label="Hide Drawings" title="Hide Drawings">' + (f.hidden ? CI.eyeoff : CI.eye) + '</button>'
+      + '<button class="ch-rb" data-act="draw-clear" aria-label="Remove All Drawings" title="Remove All Drawings">' + CI.trash + '</button>';
+    rail.innerHTML = tools + flags;
+    strip.innerHTML = tools + flags + '<button class="ch-rb" data-act="strip" aria-label="Close Drawing Tools" title="Close">' + CI.close + '</button>';
+  }
+  function paintTools() {
+    const tool = drawings.tool();
+    el.querySelectorAll('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === tool)));
+    box.classList.toggle('drawing', tool !== 'cursor');
+  }
+
+  /* ---------- legend ---------- */
+  function buildLegend() {
+    const m = mkt();
+    const ph = st.mode === 'phone' && !st.land;
+    const vals = indicators.values(0, m);
+    const main0 = vals.filter((v) => v.pane === 0 && v.ind.type !== 'vol');
+    const row = (v) => '<div class="ch-lr' + (v.ind.hidden ? ' off' : '') + '" data-ind="' + v.ind.id + '"><span class="ch-ln">' + esc(indLabel(v.ind)) + '</span><span class="ch-lv num" data-v></span>'
+      + (ph ? '' : '<span class="ch-lc"><button data-li="eye" aria-label="' + (v.ind.hidden ? 'Show ' : 'Hide ') + esc(indLabel(v.ind)) + '" title="' + (v.ind.hidden ? 'Show' : 'Hide') + '">' + (v.ind.hidden ? CI.eyeoff : CI.eye) + '</button><button data-li="gear" aria-label="Settings For ' + esc(indLabel(v.ind)) + '" title="Settings">' + CI.gear + '</button><button data-li="x" aria-label="Remove ' + esc(indLabel(v.ind)) + '" title="Remove">' + CI.close + '</button></span>') + '</div>';
+    const more = main0.length > 4 && !legend.dataset.open ? main0.length - 3 : 0;
+    const shownRows = more ? main0.slice(0, 3) : main0;
+    legend.innerHTML = '<div class="ch-l1 num"><b class="ch-lsym">' + esc(m.id) + ' \u00b7 ' + calc.TFS[tf].label + '</b><span data-ohlc></span></div>'
+      + '<div class="ch-lrows' + (ph ? ' inline' : '') + '">' + shownRows.map(row).join('') + (more ? '<button class="ch-lmore" data-li="more">\u25be ' + more + ' More</button>' : '') + '</div>';
+    pkey = '';
+    plegs.innerHTML = vals.filter((v) => v.pane > 0).map((v) => '<div class="ch-pleg" data-pane="' + v.pane + '">' + row(v) + '</div>').join('');
+    paintLegend();
+  }
+  function paintLegend() {
+    const m = mkt();
+    const n = bars.length;
+    const i = hoverIdx != null && hoverIdx >= 0 && hoverIdx < n ? hoverIdx : n - 1;
+    const b = prefs.type === 'ha' ? ha[i] : bars[i];
+    const ohlc = legend.querySelector('[data-ohlc]');
+    if (ohlc) {
+      if (!b || loading && !n) ohlc.innerHTML = ' O <i>\u2026</i> H <i>\u2026</i> L <i>\u2026</i> C <i>\u2026</i>';
+      else {
+        const prev = i > 0 ? (prefs.type === 'ha' ? ha[i - 1] : bars[i - 1]) : null;
+        const ch = b.close - (prev ? prev.close : b.open);
+        const pct = (prev ? prev.close : b.open) ? ch / (prev ? prev.close : b.open) : 0;
+        const cls = b.close >= b.open ? 'up' : 'dn';
+        const f = (v) => ctx.fmt.price(v, m);
+        const ph = st.mode === 'phone' && !st.land;
+        const html = ' O <i class="' + cls + '">' + f(b.open) + '</i> H <i class="' + cls + '">' + f(b.high) + '</i> L <i class="' + cls + '">' + f(b.low) + '</i> C <i class="' + cls + '">' + f(b.close) + '</i>'
+          + (ph ? '' : ' <i class="' + cls + '">' + (ch >= 0 ? '+' : '\u2212') + f(Math.abs(ch)) + ' (' + ctx.fmt.pct(pct) + ')</i>' + (prefs.ind.some((x) => x.type === 'vol') ? ' Vol <i class="mu2">' + compactVol(b.volume) + '</i>' : ''));
+        if (ohlc.innerHTML !== html) ohlc.innerHTML = html;
+      }
+    }
+    const vals = indicators.values(i, m);
+    for (const v of vals) {
+      el.querySelectorAll('[data-ind="' + v.ind.id + '"] [data-v]').forEach((x) => {
+        const html = v.items.map((it) => '<i style="color:' + it.color + '">' + esc(it.text) + '</i>').join(' ');
+        if (x.innerHTML !== html) x.innerHTML = html;
+      });
+    }
+  }
+  /* Legend rows as boxes (relative to the chart box), so order labels can step past them. Cached for 300ms. */
+  let rowsCache = null;
+  let rowsAt = 0;
+  function legendRows() {
+    const now = performance.now();
+    if (rowsCache && now - rowsAt < 300) return rowsCache;
+    const top = box.getBoundingClientRect();
+    rowsCache = [...legend.querySelectorAll('.ch-l1,.ch-lr,.ch-lmore')].map((x) => {
+      const r = x.getBoundingClientRect();
+      return { top: r.top - top.top, bottom: r.bottom - top.top, right: r.right - top.left };
+    });
+    rowsAt = now;
+    return rowsCache;
+  }
+  function compactVol(v) {
+    if (v == null) return '\u2013';
+    const a = Math.abs(v);
+    if (a >= 1e9) return (v / 1e9).toFixed(2) + 'B';
+    if (a >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+    if (a >= 1e4) return (v / 1e3).toFixed(2) + 'K';
+    return v.toFixed(2);
+  }
+  const paintLegendSoon = (() => { let q = false; return () => { if (q) return; q = true; requestAnimationFrame(() => { q = false; paintLegend(); }); }; })();
+
+  /* ---------- main series ---------- */
+  function mainData() {
+    if (prefs.type === 'line' || prefs.type === 'area') return bars.map((b) => ({ time: b.time, value: b.close }));
+    if (prefs.type === 'ha') return ha;
+    return bars;
+  }
+  function makeMain() {
+    if (main) { drawings.attach(null); chart.removeSeries(main); }
+    const def = prefs.type === 'line' ? LWC.LineSeries : prefs.type === 'area' ? LWC.AreaSeries : prefs.type === 'bars' ? LWC.BarSeries : LWC.CandlestickSeries;
+    main = chart.addSeries(def, mainOptions(prefs.type, t, mkt()), 0);
+    main.priceScale().applyOptions({ mode: prefs.scale === 'log' ? 1 : prefs.scale === 'pct' ? 2 : 0 });
+    if (bars.length) main.setData(mainData());
+    markLine = null;
+    drawings.attach(main);
+    overlay.attach(main);
+    paintMark();
+    makeWatermark();
+  }
+  function makeWatermark() {
+    if (wm) { try { wm.detach(); } catch (e) { /* ignore */ } wm = null; }
+    if (!prefs.show.watermark || !LWC.createTextWatermark) return;
+    const pane = chart.panes()[0];
+    if (!pane) return;
+    const ph = st.mode === 'phone' && !st.land;
+    const c = alpha(t.tx, isDark(t) ? 0.045 : 0.06);
+    wm = LWC.createTextWatermark(pane, { horzAlign: 'center', vertAlign: 'center', lines: [
+      { text: mkt().id, color: c, fontSize: ph ? 34 : 56, fontStyle: '650', fontFamily: '"Mona Sans", system-ui, sans-serif' },
+      { text: calc.TFS[tf].label + ' \u00b7 FundedSky', color: c, fontSize: ph ? 11 : 14, fontFamily: '"Mona Sans", system-ui, sans-serif' }
+    ] });
+  }
+  function haStep(prev, b) {
+    const c = (b.open + b.high + b.low + b.close) / 4;
+    const o = prev ? (prev.open + prev.close) / 2 : (b.open + b.close) / 2;
+    return { time: b.time, open: o, high: Math.max(b.high, o, c), low: Math.min(b.low, o, c), close: c, volume: b.volume };
+  }
+  function paintMark() {
+    if (!main) return;
+    if (!prefs.show.mark || !ticker) {
+      if (markLine) { main.removePriceLine(markLine); markLine = null; }
+      return;
+    }
+    const o = { price: ticker.mark, color: t.mu, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Mark', axisLabelColor: t.mu, axisLabelTextColor: t.p1 };
+    if (!markLine) markLine = main.createPriceLine(o); else markLine.applyOptions({ price: ticker.mark });
+  }
+
+  /* ---------- data ---------- */
+  function showState(html, cls = '') {
+    stateEl.hidden = !html;
+    stateEl.className = 'ch-state ' + cls;
+    stateEl.innerHTML = html || '';
+  }
+  function skeleton(m) {
+    let c = '';
+    for (let i = 0; i < 28; i++) {
+      const h = 18 + Math.round(Math.abs(Math.sin(i * 1.7) * 46) + (i % 5) * 6);
+      const y = 30 + Math.round(Math.abs(Math.cos(i * 0.9) * 30));
+      c += '<i style="height:' + h + 'px;margin-top:' + y + 'px"></i>';
+    }
+    return '<div class="ch-skel" aria-hidden="true">' + c + '</div><div class="ch-sk-msg"><span class="ch-brand">fundedsky</span><span class="ch-sk-row"><span class="ch-spin" aria-hidden="true"></span><span>Loading ' + esc(m.id) + ' \u00b7 ' + calc.TFS[tf].label + '</span></span></div>';
+  }
+  function visibleBars() { return st.mode === 'phone' && !st.land ? 70 : 150; }
+
   async function load() {
-    const s = ctx.store.get();
-    const m = ctx.market();
+    const m = mkt();
     const my = ++gen;
-    unsub();
-    el.querySelectorAll('[data-tf]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tf === s.tf)));
-    candles.applyOptions({ priceFormat: { type: 'price', precision: m.priceDecimals, minMove: m.tick } });
-    chart.applyOptions({ localization: { locale: 'en-US', priceFormatter: (v) => ctx.fmt.price(v, m) } });
-    box.classList.add('dim');
-    showState('<span class="ch-spin" aria-hidden="true"></span><span>Loading ' + esc(m.id) + ' · ' + TF_LABEL[s.tf] + '</span>');
-    let bars;
+    tf = calc.TFS[ctx.store.get().tf] ? ctx.store.get().tf : '15m';
+    unsubCandles();
+    unsubCandles = () => {};
+    loading = true;
+    noOlder = false;
+    chart.applyOptions({ localization: { locale: 'en-US', priceFormatter: fmtPrice, timeFormatter: (time) => crossTime(time, tf) } });
+    if (main) main.applyOptions(mainOptions(prefs.type, t, m));
+    renderBar();
+    const hadBars = bars.length > 0;
+    box.classList.toggle('dim', hadBars);
+    if (hadBars) showState('<span class="ch-chipload"><span class="ch-spin" aria-hidden="true"></span>Loading ' + esc(m.id) + ' \u00b7 ' + calc.TFS[tf].label + '</span>', 'soft');
+    else showState(skeleton(m), 'skel');
+    buildLegend();
+    const src = calc.sourceOf(tf, served);
+    let got;
     try {
-      bars = await ctx.engine.getCandles({ market: m.id, tf: s.tf, limit: 500 });
+      got = await ctx.engine.getCandles({ market: m.id, tf: src.tf, limit: Math.min(1500, 500 * src.ratio) });
     } catch (e) {
       if (my !== gen) return;
+      loading = false;
       box.classList.remove('dim');
-      showState('<b>Chart Data Unavailable</b><span>We Couldn\u2019t Load Candles For ' + esc(m.id) + '.</span><button class="btn sm" data-retry>Retry</button>');
+      showState('<b>Chart Data Unavailable</b><span>We Couldn\u2019t Load Candles For ' + esc(m.id) + '.</span><button class="btn sm" data-act="retry">Retry</button>', 'err');
       return;
     }
     if (my !== gen) return;
-    box.classList.remove('dim');
-    showState('');
-    lastBars = bars;
-    candles.setData(bars);
-    volume.setData(bars.map(volBar));
+    loading = false;
+    base = got.slice();
+    bars = calc.aggregate(base, tf, src.direct);
+    ha = calc.heikinAshi(bars);
+    main.setData(mainData());
+    indicators.setBars(bars, true);
+    makeWatermark();
     const n = bars.length;
-    chart.timeScale().setVisibleLogicalRange({ from: n - (phone ? 70 : 150), to: n + 8 });
-    legend(bars[n - 1], m);
-    unsub = ctx.engine.subscribe('candles', { market: m.id, tf: s.tf }, (b) => {
-      candles.update(b);
-      volume.update(volBar(b));
-      legend(b, m);
+    const k = visibleBars();
+    chart.timeScale().applyOptions({ rightOffset: 8 });
+    chart.timeScale().setVisibleLogicalRange({ from: n - k, to: n + 8 });
+    main.priceScale().applyOptions({ autoScale: true });
+    showState('');
+    box.classList.remove('dim');
+    box.classList.add('fadein');
+    setTimeout(() => box.classList.remove('fadein'), 320);
+    if (!n) showState('<b>No Candles Yet</b><span>' + esc(m.id) + ' has no trading history on this timeframe.</span>', 'err');
+    hoverIdx = null;
+    paintLegend();
+    drawings.refresh();
+    overlay.sync();
+    overlay.buildMarkers();
+    lastTickAt = Date.now();
+    unsubCandles = ctx.engine.subscribe('candles', { market: m.id, tf: src.tf }, (b) => {
+      if (my !== gen) return;
+      lastTickAt = Date.now();
+      calc.mergeBase(base, b);
+      const r = calc.refreshTail(bars, base, tf, src.direct);
+      const last = bars[bars.length - 1];
+      if (prefs.type === 'ha') {
+        const prev = r.added ? ha[ha.length - 1] : ha[ha.length - 2];
+        const hb = haStep(prev, last);
+        if (r.added) ha.push(hb); else ha[ha.length - 1] = hb;
+        main.update(hb);
+      } else if (prefs.type === 'line' || prefs.type === 'area') main.update({ time: last.time, value: last.close });
+      else {
+        main.update(last);
+        if (r.added) ha.push(haStep(ha[ha.length - 1], last)); else ha[ha.length - 1] = haStep(ha[ha.length - 2], last);
+      }
+      indicators.setBars(bars, false);
+      if (r.added) overlay.buildMarkers();
+      if (hoverIdx == null) paintLegendSoon();
     });
-    posKey = '~';
   }
 
-  function legend(b, m) {
-    const leg = el.querySelector('[data-leg]');
-    if (!leg || !b || phone) return;
-    const f = (v) => ctx.fmt.price(v, m);
-    leg.textContent = 'O ' + f(b.open) + '  H ' + f(b.high) + '  L ' + f(b.low) + '  C ' + f(b.close);
-    leg.className = 'ch-leg num ' + (b.close >= b.open ? 'up' : 'dn');
+  async function loadOlder() {
+    if (olderBusy || noOlder || loading || !base.length) return;
+    olderBusy = true;
+    const my = gen;
+    const m = mkt();
+    const src = calc.sourceOf(tf, served);
+    let older = [];
+    try { older = await ctx.engine.getCandles({ market: m.id, tf: src.tf, limit: Math.min(1500, 300 * src.ratio), before: base[0].time }); } catch (e) { older = []; }
+    olderBusy = false;
+    if (my !== gen) return;
+    if (!older.length) { noOlder = true; return; }
+    const range = chart.timeScale().getVisibleLogicalRange();
+    const n0 = bars.length;
+    base = older.concat(base);
+    bars = calc.aggregate(base, tf, src.direct);
+    ha = calc.heikinAshi(bars);
+    const added = bars.length - n0;
+    main.setData(mainData());
+    indicators.setBars(bars, true);
+    if (range) chart.timeScale().setVisibleLogicalRange({ from: range.from + added, to: range.to + added });
+    overlay.buildMarkers();
+    drawings.refresh();
   }
 
-  /* Entry / liquidation / TP / SL lines for the selected account's position on this market. The chart lane replaces these
-     with the draggable HTML overlay of spec §5.7. */
-  function drawLines(pos) {
-    const key = pos ? [pos.entryPrice, pos.liqPrice, pos.side, pos.tp, pos.sl, ctx.store.get().theme].join(':') : '';
-    if (key === posKey) return;
-    posKey = key;
-    lines.forEach((l) => candles.removePriceLine(l));
-    lines = [];
-    if (!pos) return;
-    const side = pos.side === 'long' ? t.ok : t.no;
-    lines.push(candles.createPriceLine({ price: pos.entryPrice, color: side, lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: pos.side === 'long' ? 'Long' : 'Short' }));
-    if (pos.liqPrice) lines.push(candles.createPriceLine({ price: pos.liqPrice, color: t.wa, lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: 'Liq.' }));
-    if (pos.tp) lines.push(candles.createPriceLine({ price: pos.tp, color: t.ok, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'TP' }));
-    if (pos.sl) lines.push(candles.createPriceLine({ price: pos.sl, color: t.no, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'SL' }));
-  }
-  let unsubAcc = () => {};
   function watchAccount() {
     unsubAcc();
-    drawLines(null);
-    const id = ctx.store.get().accountId;
-    if (!id || !ctx.store.get().session.signedIn) return;
-    unsubAcc = ctx.engine.subscribe('account', { accountId: id }, (p) => {
-      drawLines(p.positions.find((x) => x.market === ctx.store.get().market) || null);
+    unsubEvents();
+    unsubAcc = () => {};
+    unsubEvents = () => {};
+    overlay.reset();
+    const s = ctx.store.get();
+    if (!s.accountId || !s.session.signedIn) return;
+    unsubAcc = ctx.engine.subscribe('account', { accountId: s.accountId }, (p) => overlay.setPayload(p));
+    let q = null;
+    unsubEvents = ctx.engine.subscribe('events', { accountId: s.accountId }, (ev) => {
+      if (ev.type !== 'fill' && ev.type !== 'liquidation') return;
+      clearTimeout(q);
+      q = setTimeout(() => overlay.loadFills(), 250);
+    });
+    overlay.loadFills();
+  }
+
+  function watchTicker() {
+    unsubTicker();
+    ticker = null;
+    unsubTicker = ctx.engine.subscribe('ticker', { market: mkt().id }, (tk) => {
+      ticker = tk;
+      overlay.setTicker(tk);
+      paintMark();
     });
   }
 
-  load();
+  function marketChanged() {
+    undo.length = 0;
+    redo.length = 0;
+    paintUndo();
+    closePop();
+    bars = [];
+    base = [];
+    ha = [];
+    if (main) main.setData([]);
+    indicators.setBars([], true);
+    drawings.setList(loadDrawings(mkt().id));
+    watchTicker();
+    watchAccount();
+    load();
+  }
+
+  /* ---------- feed state ---------- */
+  function paintConn() {
+    const c = ctx.store.get().conn;
+    const live = barEl.querySelector('[data-live]');
+    if (live) {
+      live.dataset.state = c ? c.state : 'connecting';
+      setText(live.querySelector('span'), liveWord(c));
+    }
+    const bad = c && (c.state === 'reconnecting' || c.state === 'paused' || c.state === 'down');
+    pausedEl.hidden = !bad;
+    if (bad) {
+      const ago = Math.max(0, Math.round((Date.now() - lastTickAt) / 1000));
+      setText(pausedEl, (c.state === 'reconnecting' ? 'Reconnecting' : 'Prices Paused') + ' \u00b7 Last Update ' + (ago < 60 ? ago + 's' : Math.floor(ago / 60) + 'm') + ' Ago');
+    }
+  }
+  const secTimer = setInterval(paintConn, 1000);
+
+  /* ---------- menus ---------- */
+  function setTf(k) {
+    if (!calc.TFS[k]) return;
+    closePop();
+    if (k === ctx.store.get().tf) return;
+    ctx.store.set({ tf: k });
+  }
+  function moreTf(anchor) {
+    const items = (st.mode === 'phone' || st.land ? Object.keys(calc.TFS) : calc.TF_MORE).map((k) => [k, calc.TFS[k].word]);
+    const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="Timeframes">' + menuRows(items, tf) + '</div>', { label: 'Timeframes', cls: 'menu' });
+    p.el.addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) setTf(b.dataset.v); });
+  }
+  function typeMenu(anchor) {
+    const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="Chart Type">' + menuRows(TYPES, prefs.type) + '</div>', { label: 'Chart Type', cls: 'menu' });
+    p.el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-v]');
+      if (!b) return;
+      closePop();
+      setType(b.dataset.v);
+    });
+  }
+  function setType(v) {
+    if (v === prefs.type || !TYPES.some((x) => x[0] === v)) return;
+    prefs.type = v;
+    persist();
+    makeMain();
+    renderBar();
+    paintLegend();
+  }
+
+  function setInd(list, withSnap = true) {
+    if (withSnap) snap();
+    prefs.ind = list;
+    persist();
+    indicators.setList(prefs.ind);
+    indicators.setBars(bars, true);
+    buildLegend();
+  }
+  function toggleType(type) {
+    const has = prefs.ind.filter((x) => x.type === type);
+    if (type === 'ma' || type === 'ema') { setInd(prefs.ind.concat(newIndicator(type, prefs.ind))); return true; }
+    if (has.length) { setInd(prefs.ind.filter((x) => x.type !== type)); return false; }
+    if (DEFS[type].pane && prefs.ind.filter((x) => DEFS[x.type] && DEFS[x.type].pane).length >= MAX_PANES) {
+      ctx.toast({ title: 'At Most ' + MAX_PANES + ' Indicator Panes', body: 'Remove RSI or MACD to add another pane.', tone: 'wa' });
+      return false;
+    }
+    setInd(prefs.ind.concat(newIndicator(type, prefs.ind)));
+    return true;
+  }
+  function indRows(filter) {
+    return ORDER.filter((k) => !filter || DEFS[k].name.toLowerCase().includes(filter) || DEFS[k].short.toLowerCase().includes(filter)).map((k) => {
+      const n = prefs.ind.filter((x) => x.type === k).length;
+      return '<button class="ch-irow" data-type="' + k + '"><span>' + esc(DEFS[k].name) + '</span><em>' + DEFS[k].where + '</em>' + (n ? '<b class="pill sk">' + (n > 1 ? n + ' On' : 'On') + '</b>' : '<b class="ch-add" aria-hidden="true">+</b>') + '</button>';
+    }).join('') || '<p class="ch-none">No Indicators Match</p>';
+  }
+  function indMenu(anchor) {
+    if (st.mode === 'phone' && !st.land) { indSheet(); return; }
+    const p = openPop(el, anchor, '<div class="ch-ind"><label class="ch-search">' + CI.search + '<input type="search" placeholder="Search Indicators" aria-label="Search Indicators" autofocus></label><div class="ch-ilist" role="list">' + indRows('') + '</div><p class="ch-inote">MA and EMA add another line each time. Others turn on and off.</p></div>', { label: 'Indicators', cls: 'ind' });
+    const inp = p.el.querySelector('input');
+    const listEl = p.el.querySelector('.ch-ilist');
+    inp.addEventListener('input', () => { listEl.innerHTML = indRows(inp.value.trim().toLowerCase()); });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const b = listEl.querySelector('[data-type]'); if (b) b.click(); } });
+    p.el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-type]');
+      if (!b) return;
+      toggleType(b.dataset.type);
+      listEl.innerHTML = indRows(inp.value.trim().toLowerCase());
+    });
+  }
+  function settingsForm(ind) {
+    const d = DEFS[ind.type];
+    if (!d.params.length) return '<p class="ch-none">' + esc(d.name) + ' has no inputs.</p>';
+    return d.params.map(([k, name, def, min, max, stp]) => {
+      if (k === 'src') return '<label class="ch-f"><span>' + name + '</span><select data-p="src">' + SOURCES.map((s) => '<option value="' + s[0] + '"' + (ind.src === s[0] ? ' selected' : '') + '>' + s[1] + '</option>').join('') + '</select></label>';
+      if (typeof def === 'boolean') return '<label class="ch-f chk"><input type="checkbox" data-p="' + k + '"' + (ind[k] ? ' checked' : '') + '><span>' + name + '</span></label>';
+      return '<label class="ch-f"><span>' + name + '</span><input type="number" inputmode="decimal" data-p="' + k + '" value="' + esc(ind[k]) + '" min="' + min + '" max="' + max + '" step="' + (stp || 1) + '"></label>';
+    }).join('');
+  }
+  function bindSettings(root, ind) {
+    let snapped = false;
+    root.addEventListener('input', (e) => apply(e.target));
+    root.addEventListener('change', (e) => apply(e.target));
+    function apply(x) {
+      const k = x.dataset && x.dataset.p;
+      if (!k) return;
+      const p = DEFS[ind.type].params.find((q) => q[0] === k);
+      let v;
+      if (k === 'src') v = x.value;
+      else if (x.type === 'checkbox') v = x.checked;
+      else {
+        v = Number(x.value);
+        if (!isFinite(v) || v < p[3] || v > p[4]) { x.setAttribute('aria-invalid', 'true'); return; }
+        x.removeAttribute('aria-invalid');
+        if (!p[5]) v = Math.round(v);
+      }
+      if (ind[k] === v) return;
+      if (!snapped) { snap(); snapped = true; }
+      const list = prefs.ind.map((q) => (q.id === ind.id ? { ...q, [k]: v } : q));
+      ind[k] = v;
+      setInd(list, false);
+    }
+  }
+  function gearPop(anchor, id) {
+    const ind = prefs.ind.find((x) => x.id === id);
+    if (!ind) return;
+    const live = { ...ind };
+    const p = openPop(el, anchor, '<div class="ch-set"><h3>' + esc(DEFS[ind.type].name) + '</h3>' + settingsForm(live) + '</div>', { label: DEFS[ind.type].name + ' Settings', cls: 'set' });
+    bindSettings(p.el, live);
+  }
+  function indSheet() {
+    ctx.sheet({
+      title: 'Indicators',
+      mount: (body) => {
+        const render = () => {
+          body.innerHTML = '<div class="ch-ish"><div class="ch-ilist">' + indRows('') + '</div>'
+            + (prefs.ind.length ? '<h3 class="ch-ih">On Chart</h3>' + prefs.ind.map((x) => '<div class="ch-ion" data-id="' + x.id + '"><div class="ch-ionr"><span class="ch-sw2" style="background:' + (x.type === 'ma' || x.type === 'ema' ? lineColor(x, t) : x.type === 'vwap' ? t.t2 : t.mu) + '"></span><b>' + esc(indLabel(x)) + '</b><button class="ch-ib" data-li="eye" aria-label="' + (x.hidden ? 'Show' : 'Hide') + '">' + (x.hidden ? CI.eyeoff : CI.eye) + '</button>' + (DEFS[x.type].params.length ? '<button class="ch-ib" data-li="gear" aria-label="Settings">' + CI.gear + '</button>' : '') + '<button class="ch-ib" data-li="x" aria-label="Remove">' + CI.trash + '</button></div><div class="ch-ionf" hidden></div></div>').join('') : '')
+            + '<h3 class="ch-ih">Chart Settings</h3>' + settingsHtml() + '</div>';
+        };
+        render();
+        const off = on(body, 'click', 'button,input', (e, b) => {
+          if (b.dataset.type) { toggleType(b.dataset.type); render(); return; }
+          const row = b.closest('[data-id]');
+          if (row && b.dataset.li) {
+            const id = row.dataset.id;
+            if (b.dataset.li === 'gear') {
+              const f = row.querySelector('.ch-ionf');
+              f.hidden = !f.hidden;
+              if (!f.hidden && !f.dataset.bound) {
+                const live = { ...prefs.ind.find((x) => x.id === id) };
+                f.innerHTML = settingsForm(live);
+                bindSettings(f, live);
+                f.dataset.bound = '1';
+              }
+              return;
+            }
+            legendAction(b.dataset.li, id);
+            render();
+            return;
+          }
+          if (settingsClick(b)) render();
+        });
+        return off;
+      }
+    });
+  }
+
+  function settingsHtml() {
+    const s = prefs.show;
+    const vol = prefs.ind.some((x) => x.type === 'vol');
+    const lines = (ctx.store.get().prefs || {}).orderLines !== false;
+    const ck = (k, on2, name) => '<label class="ch-ck"><input type="checkbox" data-set="' + k + '"' + (on2 ? ' checked' : '') + '><span>' + name + '</span></label>';
+    return '<div class="ch-sets">' + ck('orders', lines, 'Show Positions & Orders') + ck('execs', s.execs, 'Show Executions') + ck('vol', vol, 'Show Volume') + ck('countdown', s.countdown, 'Show Countdown') + ck('mark', s.mark, 'Show Mark Price Line') + ck('watermark', s.watermark, 'Show Symbol Watermark')
+      + '<div class="ch-seg2" role="group" aria-label="Price Scale"><span>Scale</span>' + [['auto', 'Auto'], ['log', 'Log'], ['pct', 'Percent']].map(([k, n]) => '<button data-scale="' + k + '" aria-pressed="' + (prefs.scale === k) + '">' + n + '</button>').join('') + '</div>'
+      + '<button class="btn sm ch-reset" data-set="reset">Reset Chart</button></div>';
+  }
+  function settingsClick(b) {
+    if (b.dataset.scale) { prefs.scale = b.dataset.scale; persist(); main.priceScale().applyOptions({ mode: prefs.scale === 'log' ? 1 : prefs.scale === 'pct' ? 2 : 0 }); return true; }
+    const k = b.dataset.set;
+    if (!k) return false;
+    if (k === 'reset') { resetChart(); return true; }
+    if (k === 'vol') {
+      const has = prefs.ind.some((x) => x.type === 'vol');
+      setInd(has ? prefs.ind.filter((x) => x.type !== 'vol') : [{ id: 'vol', type: 'vol' }].concat(prefs.ind));
+      return true;
+    }
+    if (k === 'orders') { ctx.store.set({ prefs: { ...(ctx.store.get().prefs || {}), orderLines: b.checked } }); return true; }
+    prefs.show = { ...prefs.show, [k]: b.checked };
+    persist();
+    if (k === 'execs') overlay.buildMarkers();
+    if (k === 'mark') paintMark();
+    if (k === 'watermark') makeWatermark();
+    return true;
+  }
+  function settingsPop(anchor) {
+    const p = openPop(el, anchor, '<div class="ch-set"><h3>Chart Settings</h3>' + settingsHtml() + '</div>', { label: 'Chart Settings', cls: 'set', align: 'right' });
+    on(p.el, 'click', 'button,input', (e, b) => {
+      if (settingsClick(b)) {
+        const body = p.el.querySelector('.ch-sets');
+        if (body && b.dataset.set === 'reset') closePop();
+        else if (body) p.el.querySelectorAll('[data-scale]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.scale === prefs.scale)));
+      }
+    });
+  }
+  function resetView() {
+    const n = bars.length;
+    chart.timeScale().setVisibleLogicalRange({ from: n - visibleBars(), to: n + 8 });
+    chart.priceScale('right').applyOptions({ autoScale: true });
+    chart.panes().forEach((p, i) => p.setStretchFactor(i ? 0.3 : 1));
+  }
+  function resetChart() {
+    snap();
+    prefs.ind = JSON.parse(JSON.stringify(DEFAULT_PREFS.ind));
+    prefs.scale = 'auto';
+    prefs.show = { ...DEFAULT_PREFS.show };
+    persist();
+    indicators.setList(prefs.ind);
+    if (prefs.type !== 'candles') { prefs.type = 'candles'; persist(); makeMain(); } else { main.priceScale().applyOptions({ mode: 0 }); paintMark(); makeWatermark(); }
+    indicators.setBars(bars, true);
+    overlay.sync();
+    overlay.buildMarkers();
+    buildLegend();
+    renderBar();
+    resetView();
+    ctx.toast({ title: 'Chart Reset', body: 'Undo brings your indicators back.', tone: '' });
+  }
+
+  function legendAction(act, id) {
+    const ind = prefs.ind.find((x) => x.id === id);
+    if (!ind) return;
+    if (act === 'eye') setInd(prefs.ind.map((x) => (x.id === id ? { ...x, hidden: !x.hidden } : x)));
+    if (act === 'x') setInd(prefs.ind.filter((x) => x.id !== id));
+  }
+
+  /* ---------- screenshot, fullscreen, landscape ---------- */
+  function screenshot() {
+    let c;
+    try { c = chart.takeScreenshot(); } catch (e) { ctx.toast({ title: 'Screenshot Failed', body: 'The chart could not be captured.', tone: 'no' }); return; }
+    const m = mkt();
+    const d = new Date(ctx.now());
+    const stamp = 'FundedSky \u00b7 ' + m.id + ' \u00b7 ' + calc.TFS[tf].label + ' \u00b7 Simulated \u00b7 ' + d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';
+    const g = c.getContext('2d');
+    const k = c.width / Math.max(1, box.clientWidth);
+    const tsH = chart.timeScale().height();
+    g.font = Math.round(11 * k) + 'px "Mona Sans", system-ui, sans-serif';
+    g.fillStyle = t.fa;
+    g.textBaseline = 'bottom';
+    g.fillText(stamp, 10 * k, c.height - (tsH + 8) * k);
+    const name = 'FundedSky_' + m.id + '_' + calc.TFS[tf].label + '_' + d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + '_' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + '.png';
+    c.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      try {
+        if (navigator.clipboard && window.ClipboardItem) navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]).catch(() => {});
+      } catch (e) { /* clipboard not allowed */ }
+      ctx.toast({ title: 'Chart Image Saved', body: name, tone: 'ok' });
+    }, 'image/png');
+  }
+
+  const canNativeFull = () => !!(document.fullscreenEnabled && el.requestFullscreen);
+  function toggleFull() {
+    if (document.fullscreenElement === el) { document.exitFullscreen(); return; }
+    if (st.max) { setMax(false); return; }
+    if (canNativeFull()) el.requestFullscreen().catch(() => setMax(true));
+    else setMax(true);
+  }
+  function setMax(v) {
+    st.max = v;
+    el.classList.toggle('ch-max', v);
+    document.documentElement.classList.toggle('ch-lock', v);
+    restoreHandles();
+    renderBar();
+    overlay.sync();
+  }
+  function onFs() {
+    const v = document.fullscreenElement === el;
+    st.max = v;
+    el.classList.toggle('ch-fs', v);
+    restoreHandles();
+    renderBar();
+  }
+  document.addEventListener('fullscreenchange', onFs);
+
+  /* Landscape is the shell's (shell/land.js adds .t2-land to the app); the chart follows that class. */
+  function syncLand() {
+    const v = !!el.closest('.t2-land');
+    if (v === st.land) return;
+    st.land = v;
+    el.classList.toggle('ch-land', v);
+    if (v) closePop();
+    restoreHandles();
+    renderBar();
+    buildLegend();
+    overlay.sync();
+    makeWatermark();
+  }
+  const app = el.closest('.t2');
+  const landObs = app && window.MutationObserver ? new MutationObserver(syncLand) : null;
+  if (landObs) landObs.observe(app, { attributes: true, attributeFilter: ['class'] });
+
+  /* ---------- events ---------- */
+  function onBarClick(e, b) {
+    const a = b.dataset.act;
+    if (b.dataset.tf) { setTf(b.dataset.tf); return; }
+    if (a === 'more-tf') moreTf(b);
+    else if (a === 'type') typeMenu(b);
+    else if (a === 'ind') indMenu(b);
+    else if (a === 'undo') doUndo();
+    else if (a === 'redo') doRedo();
+    else if (a === 'shot') screenshot();
+    else if (a === 'settings') settingsPop(b);
+    else if (a === 'full') toggleFull();
+    else if (a === 'rail') { st.railOpen = !st.railOpen; el.classList.toggle('rail-open', st.railOpen); b.setAttribute('aria-pressed', String(st.railOpen)); }
+    else if (a === 'strip') { st.strip = !st.strip; strip.hidden = !st.strip; if (!st.strip) drawings.setTool('cursor'); renderBar(); }
+    else if (a === 'land') { if (ctx.store.get().phoneTab !== 'chart') ctx.store.set({ phoneTab: 'chart' }); ctx.store.set({ landscape: true }); }
+  }
+  function cursorMenu(anchor) {
+    const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="Cursor">' + menuRows([['cross', 'Cross', CI.cross], ['dot', 'Dot', CI.dot], ['arrow', 'Arrow', CI.cursor]], prefs.cursor || 'cross') + '</div>', { cls: 'menu', label: 'Cursor' });
+    p.el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-v]');
+      if (!b) return;
+      prefs.cursor = b.dataset.v;
+      persist();
+      applyCursor();
+      renderRail();
+      paintTools();
+      closePop();
+    });
+  }
+  function applyCursor() {
+    const c = prefs.cursor || 'cross';
+    chart.applyOptions({ crosshair: { mode: c === 'arrow' ? 2 : 0, vertLine: { visible: c === 'cross', labelVisible: true }, horzLine: { visible: c === 'cross', labelVisible: true } } });
+    box.dataset.cursor = c;
+  }
+  function onRailClick(e, b) {
+    if (b.dataset.tool) {
+      const k = b.dataset.tool;
+      if (k === 'cursor' && drawings.tool() === 'cursor' && st.mode !== 'phone') { cursorMenu(b); return; }
+      drawings.setTool(drawings.tool() === k ? 'cursor' : k);
+      return;
+    }
+    if (b.dataset.flag) {
+      const f = drawings.flags();
+      drawings.setFlag(b.dataset.flag, !f[b.dataset.flag]);
+      renderRail();
+      paintTools();
+      return;
+    }
+    if (b.dataset.act === 'strip') { st.strip = false; strip.hidden = true; drawings.setTool('cursor'); renderBar(); return; }
+    if (b.dataset.act === 'draw-clear') {
+      if (!drawings.list().length) { ctx.toast({ title: 'No Drawings', body: 'There is nothing to remove on ' + mkt().id + '.' }); return; }
+      ctx.confirm({ title: 'Remove All Drawings?', body: '<p>Removes every drawing on ' + esc(mkt().id) + '. Undo brings them back.</p>', yes: 'Remove All', tone: 'no', onYes: () => drawings.removeAll() });
+    }
+  }
+
+  function onKey(e) {
+    if (e.target.closest('input,select,textarea,.ch-pop')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (e.key === 'Escape') {
+      if (overlay.escape() || drawings.escape()) { e.preventDefault(); return; }
+      if (st.max && !document.fullscreenElement) { setMax(false); e.preventDefault(); }
+      return;
+    }
+    if (mod && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
+    if (mod && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); doRedo(); return; }
+    if (e.altKey && !mod) {
+      const c = e.code;
+      const tool = c === 'KeyT' ? 'trend' : c === 'KeyH' ? 'hline' : c === 'KeyF' ? 'fib' : c === 'KeyR' && e.shiftKey ? 'rect' : null;
+      if (tool) { e.preventDefault(); drawings.setTool(tool); return; }
+      if (c === 'KeyR') { e.preventDefault(); resetView(); return; }
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && drawings.removeSelected()) { e.preventDefault(); return; }
+    if (e.key === '/' && !mod) { e.preventDefault(); const b = barEl.querySelector('[data-act="ind"]'); if (b) indMenu(b); return; }
+    if (e.key.indexOf('Arrow') === 0) {
+      const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+      const dy = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
+      if (drawings.selected() && drawings.nudge(dx, dy)) { e.preventDefault(); return; }
+      const ts = chart.timeScale();
+      if (mod && dy) { e.preventDefault(); const bs = ts.options().barSpacing; ts.applyOptions({ barSpacing: Math.max(2, Math.min(50, bs * (dy > 0 ? 1.25 : 0.8))) }); return; }
+      if (dx) { e.preventDefault(); ts.scrollToPosition(ts.scrollPosition() - dx, false); }
+      return;
+    }
+  }
+
+  /* Double tap resets the view on touch (spec §5.8). Taps only: a drag or a long press does not count. */
+  let lastTap = null;
+  let tapStart = null;
+  function onTapDown(e) { if (e.pointerType === 'touch' && e.isPrimary) tapStart = { x: e.clientX, y: e.clientY, t: performance.now() }; }
+  function onTapUp(e) {
+    if (e.pointerType !== 'touch' || !tapStart || drawings.busy() || overlay.dragging()) return;
+    const quick = performance.now() - tapStart.t < 250 && Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) < 10;
+    tapStart = null;
+    if (!quick) { lastTap = null; return; }
+    const now = performance.now();
+    if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30 && drawings.tool() === 'cursor') { lastTap = null; resetView(); return; }
+    lastTap = { x: e.clientX, y: e.clientY, t: now };
+  }
+  box.addEventListener('pointerdown', onTapDown);
+  box.addEventListener('pointerup', onTapUp);
+
+  /* Legend buttons (eye / gear / x) and the "More" toggle. */
+  function onLegend(e, b) {
+    e.stopPropagation();
+    const act = b.dataset.li;
+    if (act === 'more') { legend.dataset.open = '1'; buildLegend(); return; }
+    const id = b.closest('[data-ind]').dataset.ind;
+    if (act === 'gear') { gearPop(b, id); return; }
+    legendAction(act, id);
+  }
+
+  /* ---------- the overlay loop (spec §5.7.7): one rAF while mounted; only DOM writes when values change ---------- */
+  let raf = 0;
+  function frame() {
+    raf = requestAnimationFrame(frame);
+    if (document.hidden || !main) return;
+    overlay.layout();
+    drawings.layout();
+    const panes = chart.panes();
+    if (panes.length > 1) {
+      const top = box.getBoundingClientRect().top;
+      const ys = panes.map((p) => { const h = p.getHTMLElement(); return h ? Math.round(h.getBoundingClientRect().top - top) : 0; });
+      const k = ys.join(',');
+      if (k !== pkey) {
+        pkey = k;
+        plegs.querySelectorAll('[data-pane]').forEach((x) => { x.style.transform = 'translate3d(0,' + (ys[+x.dataset.pane] || 0) + 'px,0)'; });
+      }
+    }
+  }
+
+  /* ---------- wire up ---------- */
+  renderRail();
+  renderBar();
+  applyCursor();
+  indicators.setList(prefs.ind);
+  makeMain();
+  drawings.setList(loadDrawings(mkt().id));
+  chart.subscribeCrosshairMove((param) => {
+    const l = param && param.logical != null && param.point ? Math.round(param.logical) : null;
+    const nv = l != null && l >= 0 && l < bars.length ? l : null;
+    if (nv !== hoverIdx) { hoverIdx = nv; paintLegendSoon(); }
+    overlay.hover(param);
+  });
+  chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && r.from < 20) loadOlder(); });
+  watchTicker();
   watchAccount();
+  load();
+  syncLand();
+  raf = requestAnimationFrame(frame);
+
   const offs = [
-    on(el, 'click', '[data-tf]', (e, b) => ctx.store.set({ tf: b.dataset.tf })),
-    on(el, 'click', '[data-retry]', () => { if (ctx.engine.debug && ctx.engine.debug.faults) ctx.engine.debug.faults.candleFail = false; load(); }),
-    ctx.store.watch(['market', 'tf', 'chartReload'], load),
-    ctx.store.watch(['accountId', 'session'], watchAccount),
+    on(barEl, 'click', 'button', onBarClick),
+    on(el, 'click', '.ch-rail button, .ch-strip button', onRailClick),
+    on(el, 'click', '[data-li]', onLegend),
+    on(el, 'click', '[data-act="retry"]', () => { if (ctx.engine.debug && ctx.engine.debug.faults) ctx.engine.debug.faults.candleFail = false; load(); }),
+    ctx.store.watch(['tf', 'chartReload'], load),
+    ctx.store.watch('market', marketChanged),
+    ctx.store.watch(['accountId', 'session'], () => { watchAccount(); overlay.sync(); }),
+    ctx.store.watch('conn', () => paintConn()),
+    ctx.store.watch('prefs', () => overlay.sync()),
+    ctx.store.watch(['landscape', 'layout', 'phoneTab'], () => requestAnimationFrame(syncLand)),
     ctx.store.watch('theme', (s) => {
       t = tokens(s.theme);
-      chart.applyOptions(chartOptions(t));
-      candles.applyOptions(seriesColors(t));
-      volume.setData(lastBars.map(volBar));
-      posKey = '~';
+      chart.applyOptions(chartOptions(t, tf, fmtPrice));
+      applyCursor();
+      main.applyOptions(mainOptions(prefs.type, t, mkt()));
+      indicators.rebuild();
+      indicators.setBars(bars, true);
+      overlay.themeChanged();
+      drawings.refresh();
+      markLine = null;
+      paintMark();
+      makeWatermark();
+      buildLegend();
     })
   ];
+  el.addEventListener('keydown', onKey);
+  el.addEventListener('pointerdown', (e) => { if (!e.target.closest('input,select,textarea,button,.ch-pop')) el.focus({ preventScroll: true }); });
+
   return () => {
     gen++;
-    unsub();
+    cancelAnimationFrame(raf);
+    clearInterval(secTimer);
+    closePop();
+    if (landObs) landObs.disconnect();
+    unsubCandles();
     unsubAcc();
+    unsubTicker();
+    unsubEvents();
     offs.forEach((f) => f());
+    el.removeEventListener('keydown', onKey);
+    document.removeEventListener('fullscreenchange', onFs);
+    box.removeEventListener('pointerdown', onTapDown);
+    box.removeEventListener('pointerup', onTapUp);
+    document.documentElement.classList.remove('ch-lock');
+    if (document.fullscreenElement === el) document.exitFullscreen().catch(() => {});
+    overlay.destroy();
+    drawings.destroy();
+    if (wm) { try { wm.detach(); } catch (e) { /* ignore */ } }
     chart.remove();
+    el.classList.remove('ch', 'ch-land', 'ch-max', 'ch-fs', 'rail-open');
   };
 }
 
