@@ -69,6 +69,8 @@ export function trapFocus(el) {
   el.addEventListener('keydown', key);
   return () => {
     el.removeEventListener('keydown', key);
-    if (prev && prev.focus) prev.focus();
+    const now = document.activeElement;
+    /* only give focus back if nothing else (a newer sheet) has taken it */
+    if (prev && prev.focus && (!now || now === document.body || el.contains(now))) prev.focus({ preventScroll: true });
   };
 }

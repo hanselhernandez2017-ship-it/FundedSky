@@ -1,0 +1,65 @@
+/* Keyboard shortcuts (spec §12). The shell owns market search, the timeframe digits and the help list; the chart owns its
+   drawing and undo keys, and anything it already handled (preventDefault) is left alone. No single key sends an order. */
+
+import { TIMEFRAMES } from '../engine/adapter.js';
+import { openShortcuts } from './menu.js';
+
+const TF = { '1': '1m', '5': '5m', '15': '15m', '60': '1h', '240': '4h', '1440': '1d', '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d', 'd': '1d', 'h': '1h' };
+
+export function initKeys(root, ctx) {
+  let buf = '';
+  let timer = null;
+  let hud = null;
+
+  function clear() {
+    buf = '';
+    clearTimeout(timer);
+    if (hud) { hud.remove(); hud = null; }
+  }
+
+  function show() {
+    if (!hud) {
+      hud = document.createElement('div');
+      hud.className = 't2-hud';
+      hud.setAttribute('role', 'status');
+      document.body.appendChild(hud);
+    }
+    hud.innerHTML = 'Timeframe <b class="num"></b> <span>Enter</span>';
+    hud.querySelector('b').textContent = buf;
+    clearTimeout(timer);
+    timer = setTimeout(clear, 2500);
+  }
+
+  function search() {
+    if (ctx.store.get().layout === 'phone') { ctx.router.go('markets'); return; }
+    const b = root.querySelector('.mk-pick');
+    if (b && b.getAttribute('aria-expanded') !== 'true') b.click();
+  }
+
+  function key(e) {
+    if (e.defaultPrevented || document.documentElement.classList.contains('t2-locked')) return;
+    const t = e.target;
+    const typing = t && t.closest && t.closest('input,textarea,select,[contenteditable=true]');
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); search(); return; }
+    if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+    const inChart = !!(t && t.closest && t.closest('[data-mount="chart"]'));
+    /* with focus in the chart, "/" belongs to the chart (indicators, spec §5.5) */
+    if (e.key === '/') { if (!inChart) { e.preventDefault(); search(); } return; }
+    if (e.key === '?') { e.preventDefault(); openShortcuts(ctx); return; }
+    if (!inChart && t !== document.body) return;
+    if (buf && e.key === 'Enter') {
+      e.preventDefault();
+      const tf = TF[buf.toLowerCase()];
+      if (tf && TIMEFRAMES.includes(tf)) ctx.store.set({ tf });
+      else ctx.toast({ title: 'No Such Timeframe', body: buf, tone: 'wa' });
+      clear();
+    } else if (buf && e.key === 'Escape') clear();
+    else if (buf && e.key === 'Backspace') { e.preventDefault(); buf = buf.slice(0, -1); if (buf) show(); else clear(); }
+    else if (/^[0-9]$/.test(e.key) || /^[dh]$/i.test(e.key) || (buf && /^m$/i.test(e.key))) {
+      if (buf.length < 4) { buf += e.key; show(); }
+    }
+  }
+
+  addEventListener('keydown', key);
+  return () => { removeEventListener('keydown', key); clear(); };
+}

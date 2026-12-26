@@ -1,0 +1,62 @@
+/* Depth, states and motion for the whole app (owner: less flat, more polish). Surfaces step up in three levels: the page
+   (--bg, with a faint sky light at the top), panels and cards (--surf: a soft top light, a hairline highlight, a low shadow),
+   and floating things (--shadow). Green and red stay for P&L and sides only. Reduced motion turns every movement off
+   (core/base.css). */
+:root{--hi:rgba(255,255,255,.055);--sheen:linear-gradient(180deg,rgba(255,255,255,.028),rgba(255,255,255,0) 120px);
+  --e1:0 1px 2px rgba(0,0,0,.45),inset 0 1px 0 var(--hi);--e2:0 8px 24px -8px rgba(0,0,0,.6),0 1px 2px rgba(0,0,0,.4),inset 0 1px 0 var(--hi);
+  --bar:linear-gradient(180deg,#151518,#0F0F11);--glow:radial-gradient(1200px 380px at 50% -140px,rgba(124,196,255,.09),transparent 70%);--press:rgba(255,255,255,.07)}
+html[data-theme=light]{--hi:rgba(255,255,255,.9);--sheen:linear-gradient(180deg,rgba(16,18,22,0),rgba(16,18,22,0));
+  --e1:0 1px 2px rgba(16,18,22,.07),0 1px 3px rgba(16,18,22,.05);--e2:0 10px 28px -10px rgba(16,18,22,.18),0 1px 3px rgba(16,18,22,.08);
+  --bar:linear-gradient(180deg,#FFFFFF,#FBFBFD);--glow:radial-gradient(1200px 380px at 50% -140px,rgba(28,132,222,.09),transparent 70%);--press:rgba(16,18,22,.06)}
+body{background:var(--glow) no-repeat,var(--bg)}
+
+/* panels and cards */
+.t2-p{position:relative;border-radius:10px;box-shadow:var(--e2);background-image:var(--sheen)}
+.t2-hdr,.t2-hdr.t2-p{overflow:visible}
+.t2-card,.t2-pbox,.t2-tiles>div{box-shadow:var(--e1)}
+.t2-card,.t2-tiles>div{background-image:var(--sheen)}
+.t2-tiles>div{box-shadow:var(--e2)}
+
+/* bars: top bar, phone header, Buy / Sell bar, bottom nav */
+.t2-top{background:var(--bar);box-shadow:0 1px 0 var(--hi) inset,0 6px 18px -12px rgba(0,0,0,.5);position:relative;z-index:8}
+.t2-nav a{position:relative;border-radius:8px;transition:background-color .15s var(--ease),color .15s var(--ease)}
+.t2-nav a[aria-current]{background:var(--press)}
+.t2-nav a[aria-current]::after{content:"";position:absolute;left:10px;right:10px;bottom:-8px;height:2px;border-radius:2px;background:var(--sky);box-shadow:0 0 10px var(--sky)}
+.t2-av{box-shadow:0 0 0 1px var(--ln),inset 0 1px 0 var(--hi);background:linear-gradient(180deg,var(--skyt),transparent),var(--p2)}
+.t2-phd,.t2-phead{background:var(--bar);box-shadow:0 8px 16px -14px rgba(0,0,0,.6)}
+.t2-pact,.t2-pnav{background:var(--bar);box-shadow:0 -10px 24px -14px rgba(0,0,0,.55),inset 0 1px 0 var(--hi)}
+.t2-pnav{box-shadow:inset 0 1px 0 var(--hi)}
+.t2-foot{background:var(--bar);border-top:1px solid var(--ln2)}
+
+/* buttons: lit from above, a soft coloured drop under Buy and Sell, and a press that gives */
+.t2-buy,.t2-sell,.btn.buy,.btn.sell,.tk-go.buy,.tk-go.sell{background-image:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,0) 55%,rgba(0,0,0,.06));box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 6px 16px -8px rgba(0,0,0,.55)}
+.btn:not(.buy):not(.sell):not(.danger):not(.pri){box-shadow:var(--e1);background-image:var(--sheen)}
+.tk-go:disabled,.btn:disabled{background-image:none;box-shadow:none}
+.btn.pri:not(:disabled){box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 6px 16px -8px rgba(0,0,0,.5)}
+button,.btn,.t2-nav a,.t2-ib{-webkit-tap-highlight-color:transparent}
+button:not(:disabled),.btn{transition:background-color .15s var(--ease),border-color .15s var(--ease),color .15s var(--ease),filter .12s var(--ease),transform .12s var(--ease),box-shadow .15s var(--ease)}
+.btn:not(:disabled):active,.t2-pact button:active,.t2-landact button:active,.tk-go:not(:disabled):active{transform:scale(.975);filter:brightness(.92)}
+.t2-ib:active,.t2-ranges button:active,.t2-seg button:active,.ch-bar button:active,.tk-pcts button:active{transform:scale(.94)}
+.t2-links a:active,.t2-links button:active,.t2-sw:active,.ac-item:active,.mk-row:active{background-color:var(--press)}
+@media (hover:hover){
+  .t2-ib:hover,.ch-bar button:hover,.t2-ranges button:hover,.t2-menu button:hover,.t2-menu a:hover,.t2-links a:hover,.t2-links button:hover{background-color:var(--press)}
+  .t2-nav a:hover{background:var(--press)}
+  .btn:not(:disabled):hover,.t2-pact button:hover,.tk-go:not(:disabled):hover{filter:brightness(1.07)}
+  .btn:not(:disabled):active,.t2-pact button:active{filter:brightness(.92)}
+  .bk-tabs button:hover,.t2-ptabs [role=tab]:hover{color:var(--tx)}
+}
+
+/* floating things */
+.t2-sheet{background-image:var(--sheen);box-shadow:var(--shadow),inset 0 1px 0 var(--hi)}
+.t2-toast{background-image:var(--sheen);box-shadow:var(--shadow),inset 0 1px 0 var(--hi);border-radius:10px}
+.t2-scrim{-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.mk-pop,.ac-pop{box-shadow:var(--shadow),inset 0 1px 0 var(--hi)}
+.ac-pop{animation:t2pop .15s var(--ease)}
+
+/* motion: a short rise when a screen or tab changes */
+.t2[data-layout=phone] .t2-pscroll,.t2-full{animation:t2rise .22s var(--ease)}
+.t2[data-layout=phone].t2-land .t2-pscroll{animation:none}
+.t2-ppanel>section,.bk-body>section{animation:t2fade .2s var(--ease)}
+@keyframes t2rise{from{opacity:0;translate:0 8px}to{opacity:1;translate:none}}
+@keyframes t2fade{from{opacity:0}to{opacity:1}}
+@keyframes t2pop{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:none}}
