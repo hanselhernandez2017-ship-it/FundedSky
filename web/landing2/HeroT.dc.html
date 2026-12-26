@@ -4293,6 +4293,13 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .hw2-card,.lp .vw2-card,.lp .st2-it,.lp .cx-wg > *,.lp .cx-spot > *,.lp .cx-gcl > *,.lp .cx-wyg > *,.lp .cx-pgrid > *,.lp .cx-chg > *,.lp .cx-cards > *,.lp .px-kg > *,.lp .af-tg > *{scroll-snap-align:start!important}
 .lp .hw2-steps,.lp .vw2-track,.lp .cx-wg,.lp .cx-spot,.lp .cx-gcl,.lp .cx-wyg,.lp .cx-pgrid,.lp .cx-cards{scroll-padding-inline:20px}
 .lp .hw2-steps,.lp .vw2-track,.lp .px-shelf,.lp .px-cards .tabs,.lp .ce2-strip,.lp .cx-tabs,.lp .cx-wg,.lp .cx-spot,.lp .cx-gcl,.lp .cx-wyg,.lp .cx-pgrid,.lp .cx-chg,.lp .cx-cards,.lp .af-tg,.lp .px-kg,.lp .bx-chips,.lp .st2-grid{overscroll-behavior-x:contain;-webkit-overflow-scrolling:auto}
+/* iPhone Safari (owner, Dec 26): no blurred layers behind or inside sideways rows on phones (the glows are soft gradients already), the pack picker
+   snaps to the left edge like the other rows, and every swipe card is its own layer so its shadows, rounded clip and shine aren't repainted mid-swipe */
+.lp .st2::before,.lp .cx-why::before,.lp .cx-board::before,.lp .cx-ways::before,.lp .cx-prz::before,.lp .cx-ch::before,.lp .cx-how::before,.lp .cx-sch::before,.lp .cx-more::before,.lp .cx-rules::before,.lp .cx-faq::before,.lp .af-who::before,.lp .af-tiers::before,.lp .af-calc::before,.lp .af-kit::before,.lp .af-more::before,.lp .af-dos::before,.lp .px-pick::before,.lp .px-cmp::before,.lp .px-kinds::before,.lp .px-credits::before,.lp .px-offer::before{filter:none!important}
+.lp .px-shelf .beam{filter:none!important}
+.lp .px-shelf button:not(:where(.pv *,.pc *,.fs-szb *,.fsc *)){scroll-snap-align:start}
+.lp .px-shelf{scroll-padding-inline:20px}
+.lp .hw2-card,.lp .st2-it,.lp .cx-wg > *,.lp .cx-spot > *,.lp .cx-gcl > *,.lp .cx-wyg > *,.lp .cx-pgrid > *,.lp .cx-chg > *,.lp .cx-cards > *,.lp .px-kg > *,.lp .af-tg > *,.lp .px-shelf > button,.lp .ce2-item,.lp .vw2-card{transform:translateZ(0);-webkit-backface-visibility:hidden;backface-visibility:hidden}
 .lp .px-shelf,.lp .px-cards .tabs,.lp .cx-tabs{position:relative}
 .lp .px-cards .tabs.sw-end,.lp .px-cards .tabs.sw-none{-webkit-mask-image:none;mask-image:none}
 .lp .px-odds{scroll-margin-top:85px}
@@ -4953,9 +4960,9 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="ht-wrap">
 <div class="cx-head"><span class="ht-pill">Why Open Packs</span><h2 id="px-wh">Every Pack Is a <em>Shot at Something Big</em></h2></div>
 <div class="cx-wg">
-<div class="wc"><img src="/_blob/8876cba275bb76aafdce88c03f4bdfbd" alt="A man in glasses smiling at his phone" loading="lazy"><div class="tx"><b>Something Good Every Time</b><small>{{ lv.perW }} cards in every pack, and most of them work from day one.</small></div></div>
-<sc-if value="{{ pk.split }}" hint-placeholder-val="{{ true }}"><div class="wc"><img src="/_blob/84cb447a88106f76b523c66ed9aa9a42" alt="A woman celebrating at her desk with her arms up" loading="lazy"><div class="tx"><b>{{ pk.splitT }}</b><small>{{ pk.splitD }}</small></div></div></sc-if>
-<div class="wc"><img src="/_blob/064949716b8541af9fba3606b3dfb134" alt="A man on a couch reacting to his phone in surprise" loading="lazy"><div class="tx"><b>Chase the Rare Ones</b><small>{{ pk.topLine }}</small></div></div>
+<div class="wc"><img src="/_blob/8876cba275bb76aafdce88c03f4bdfbd" alt="A man in glasses smiling at his phone" loading="eager" decoding="async"><div class="tx"><b>Something Good Every Time</b><small>{{ lv.perW }} cards in every pack, and most of them work from day one.</small></div></div>
+<sc-if value="{{ pk.split }}" hint-placeholder-val="{{ true }}"><div class="wc"><img src="/_blob/84cb447a88106f76b523c66ed9aa9a42" alt="A woman celebrating at her desk with her arms up" loading="eager" decoding="async"><div class="tx"><b>{{ pk.splitT }}</b><small>{{ pk.splitD }}</small></div></div></sc-if>
+<div class="wc"><img src="/_blob/064949716b8541af9fba3606b3dfb134" alt="A man on a couch reacting to his phone in surprise" loading="eager" decoding="async"><div class="tx"><b>Chase the Rare Ones</b><small>{{ pk.topLine }}</small></div></div>
 </div><p class="cx-swipe">Swipe to see every reason <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 </div>
 </section>
@@ -5126,9 +5133,9 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="ht-wrap">
 <div class="cx-head"><span class="ht-pill">Why Compete</span><h2 id="cx-wh">Real Pressure. <em>Zero Risk.</em></h2></div>
 <div class="cx-wg">
-<div class="wc"><img src="/_blob/ffe0332945ae367a4cdfb59b9906838f" alt="A trader with charts on two laptops" loading="lazy"><div class="tx"><b>Trade Under Real Rules</b><small>Same platform and max loss as a real account, without paying a cent.</small></div></div>
-<div class="wc"><img src="/_blob/bf44b0e8141776233809e83e98b9ff4d" alt="A trader celebrating at his laptop" loading="lazy"><div class="tx"><b>Win a Funded Account</b><small>Top traders win funded accounts and free evaluations.</small></div></div>
-<div class="wc"><img src="/_blob/3cb59d767dc30c53f1d954f10427f922" alt="A packed arena under blue stage lights" loading="lazy"><div class="tx"><b>See Where You Stand</b><small>A live leaderboard against traders everywhere, updated as you trade.</small></div></div>
+<div class="wc"><img src="/_blob/ffe0332945ae367a4cdfb59b9906838f" alt="A trader with charts on two laptops" loading="eager" decoding="async"><div class="tx"><b>Trade Under Real Rules</b><small>Same platform and max loss as a real account, without paying a cent.</small></div></div>
+<div class="wc"><img src="/_blob/bf44b0e8141776233809e83e98b9ff4d" alt="A trader celebrating at his laptop" loading="eager" decoding="async"><div class="tx"><b>Win a Funded Account</b><small>Top traders win funded accounts and free evaluations.</small></div></div>
+<div class="wc"><img src="/_blob/3cb59d767dc30c53f1d954f10427f922" alt="A packed arena under blue stage lights" loading="eager" decoding="async"><div class="tx"><b>See Where You Stand</b><small>A live leaderboard against traders everywhere, updated as you trade.</small></div></div>
 </div><p class="cx-swipe">Swipe to see every reason <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 </div>
 </section>
@@ -5308,9 +5315,9 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 <div class="ht-wrap">
 <div class="cx-head"><span class="ht-pill">Why Partner</span><h2 id="af-wh">Your Audience Saves. <em>You Earn.</em></h2></div>
 <div class="cx-wg">
-<div class="wc"><img src="/_blob/5ab4dcada54f2f8c5d7388eda7652925" alt="A woman smiling at her phone in a kitchen" loading="lazy"><div class="tx"><b>A Real Discount to Share</b><small>Buyers who use your code save up to {{ af.hiD }} on their account.</small></div></div>
-<div class="wc"><img src="/_blob/8a933bec7977d97bcdc01bf093ed3674" alt="A man recording a podcast at a desk with a laptop" loading="lazy"><div class="tx"><b>Share It Your Way</b><small>Videos, streams, posts or your community. Your code works everywhere.</small></div></div>
-<div class="wc"><img src="/_blob/d3b586ba5e490f073d585f71816ff27e" alt="A woman streaming at a desk with a microphone and laptop" loading="lazy"><div class="tx"><b>Commission on Every Sale</b><small>{{ af.lo }} to {{ af.hi }} of what the buyer paid, tracked live in your dashboard.</small></div></div>
+<div class="wc"><img src="/_blob/5ab4dcada54f2f8c5d7388eda7652925" alt="A woman smiling at her phone in a kitchen" loading="eager" decoding="async"><div class="tx"><b>A Real Discount to Share</b><small>Buyers who use your code save up to {{ af.hiD }} on their account.</small></div></div>
+<div class="wc"><img src="/_blob/8a933bec7977d97bcdc01bf093ed3674" alt="A man recording a podcast at a desk with a laptop" loading="eager" decoding="async"><div class="tx"><b>Share It Your Way</b><small>Videos, streams, posts or your community. Your code works everywhere.</small></div></div>
+<div class="wc"><img src="/_blob/d3b586ba5e490f073d585f71816ff27e" alt="A woman streaming at a desk with a microphone and laptop" loading="eager" decoding="async"><div class="tx"><b>Commission on Every Sale</b><small>{{ af.lo }} to {{ af.hi }} of what the buyer paid, tracked live in your dashboard.</small></div></div>
 </div><p class="cx-swipe">Swipe to see every reason <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 </div>
 </section>
