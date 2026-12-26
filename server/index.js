@@ -459,7 +459,7 @@ T.post('/discord/share', limit(30, 60000, 'dc-share'), h((req) => require('./dis
 T.use('/discord/x', (req, res, next) => require('./discord').xGuard(req, res, next));
 T.all('/discord/x/:mod/:act', limit(60, 60000, 'dc-x'), h(async (req) => { const a = require('./discord').action('trader', req.params.mod, req.params.act); if (!a) bad('There is no such Discord action.', 404);
   if (req.method !== a.method || (a.method === 'GET' && !a.readOnly)) bad(`Send this as ${a.method}.`, 405); return a.run(req.user, a.method === 'GET' ? req.query : (req.body || {}), req); }));
-const SETTING_KEYS = ['nEmail', 'nSms', 'nPush', 'nNews', 'nMkt', 'nComp', 'mfaPay', 'certFull']; // certFull: full name on certificates (Settings › Privacy)
+const SETTING_KEYS = ['nEmail', 'nSms', 'nPush', 'nNews', 'nMkt', 'nComp', 'mfaPay', 'certFull', 'hideBr']; // certFull: full name on certificates (Settings › Privacy); hideBr: Hide Breached Accounts (Accounts page, on unless false)
 // each switch is true or false (the strings "true" and "false" too); anything else is refused, so "false" can never be saved as on
 const onOff = (v) => (v === true || v === false ? v : /^(true|false)$/i.test(String(v)) && typeof v === 'string' ? v.toLowerCase() === 'true' : null);
 // The trader's own switches and phone number go in the audit log (their profile log) when they change: which switch, old and new;

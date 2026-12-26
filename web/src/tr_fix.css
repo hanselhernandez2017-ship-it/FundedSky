@@ -846,3 +846,16 @@ html.fs-lock{overflow:hidden;padding-right:var(--fs-sb,0)}
 /* Collapsed sidebar: a badge with a word ("1 Ready" on Payouts) shows only its number, so it stays a small dot-sized count
    beside the icon instead of covering it (launch audit F11) */
 html[data-sb=c] .fsbo .side .ni em .bw{display:none}
+/* Accounts › Your Accounts: the Hide Breached Accounts switch (tr_pages4.js). On the right of the chips; its own row on phones */
+.fsbo .accsh .sh{flex-wrap:wrap;row-gap:8px}
+.fsbo .accsh .sh .r{flex-wrap:wrap;justify-content:flex-end;column-gap:16px;row-gap:4px;min-width:0}
+/* wider than a phone: the chips stay on the title's row, and the switch drops under them, on the right, when both do not fit */
+@media (min-width:861px){.fsbo .accsh .sh{align-items:flex-start}.fsbo .accsh .sh h2{line-height:30px}.fsbo .accsh .sh .r{flex:1 1 540px;row-gap:12px}.fsbo .accsh .hbsw{margin:-7px 0}}
+.fsbo .hbsw{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;gap:10px;min-height:44px;margin:-8px 0;font-size:13px;color:var(--t2);white-space:nowrap}
+.fsbo .hbsw:hover{color:var(--tx)}
+.fsbo .hbsw:focus-visible{outline:2px solid var(--sky);outline-offset:4px;border-radius:6px}
+.fsbo .hbsw.na{visibility:hidden}
+.fsbo .hbnote{margin:12px 0 0;font-size:13px;color:var(--mu)}
+.fsbo .hbnote .lk{margin-left:8px}
+.fsbo .aempty .hbact{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+@media (max-width:860px){.fsbo .accsh .sh .r{flex:1 0 100%;margin-left:0;justify-content:flex-start}.fsbo .hbsw{flex:1 0 100%;justify-content:space-between;margin:0}.fsbo .hbnote{margin-top:16px}}

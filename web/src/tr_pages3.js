@@ -354,7 +354,7 @@
     const IC = !!(window.FSCHAT && FSCHAT.active());
     setTimeout(() => { let ok = false; try { ok = IC ? FSCHAT.isOpen() : !!(window.$crisp && typeof window.$crisp.is === 'function' && window.$crisp.is('chat:opened')); } catch (e) { /* chat not loaded */ }
       if (!ok && root.isConnected && !S.drawer) { S.drawer = { k: 'ticket' }; render(); toast('Live chat is not available right now. Send a ticket and we reply by email and here.'); } }, IC ? 8000 : 3000); }
-  const keep = (x) => Object.assign({ tab: S.tab, acct: S.acct, jYM: S.jYM, jDay: S.jDay, jAcct: S.jAcct, tkt: S.tkt }, x || {});
+  const keep = (x) => Object.assign({ tab: S.tab, af: S.af, acct: S.acct, jYM: S.jYM, jDay: S.jDay, jAcct: S.jAcct, tkt: S.tkt }, x || {});
   // run an API call, then reload the page data and show a message
   // (a second click while the same call is still on its way is ignored, so a double-click never sends a ticket, a reply or a request twice)
   const RUNNING = {};
@@ -390,6 +390,9 @@
         break;
       case 'acct': S.acct = id; break;
       case 'af': S.af = k; break;
+      // Hide Breached Accounts: the list changes at once and the choice is saved to the trader's settings, one save after another
+      case 'hidebr': { const v = S.set.hideBr === false; if (S.hbSaved === undefined) S.hbSaved = !v; S.set.hideBr = ME.settings.hideBr = v; render(); const t = root.querySelector('.hbsw'); if (t && el !== t && !t.classList.contains('na')) t.focus({ preventScroll: true });
+        S.hbQ = (S.hbQ || Promise.resolve()).then(() => API('/api/settings', { hideBr: v })).then(() => { S.hbSaved = v; }).catch((e) => { if (S.set.hideBr !== v) return; S.set.hideBr = ME.settings.hideBr = S.hbSaved; toast(e.message); render(); }); return; }
       case 'ef': S.ef = k; break;
       case 'ord': S.ordOpen = S.ordOpen === id ? null : id; break;
       case 'subCancel': break;
