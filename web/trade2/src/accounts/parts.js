@@ -1,0 +1,73 @@
+/* Shared account wording and small pieces. All figures come from the engine Account object (ENGINE.md › Account).
+   Rule wording goes through SUP + LEG before it goes live. */
+
+import { esc } from '../core/dom.js';
+import { usd, STATUS_LABEL, STATUS_TONE } from '../core/format.js';
+
+export const WARN_AT = 0.75;
+export const DANGER_AT = 0.9;
+
+export function phaseLabel(a) {
+  if (a.kind === 'practice') return 'Practice';
+  if (a.kind === 'funded') return 'Funded';
+  if (a.phase === '2-step-2') return 'Phase 2';
+  return 'Phase 1';
+}
+
+export function statusPill(a) {
+  return '<span class="pill ' + (STATUS_TONE[a.status] || '') + '">' + esc(STATUS_LABEL[a.status] || a.status) + '</span>';
+}
+
+export const readOnly = (a) => a.status === 'breached' || a.status === 'passed';
+
+/* Loss used: --t2 below 75%, --wa 75-89%, --no from 90%. Never green for loss used. */
+export function lossTone(f) {
+  return f >= DANGER_AT ? 'no' : f >= WARN_AT ? 'wa' : '';
+}
+
+export function short(n) {
+  return n >= 1000 && n % 100 === 0 ? '$' + (n / 1000).toFixed(n % 1000 ? 1 : 0) + 'K' : usd(n, { d: 0 });
+}
+
+export const whole = (n) => usd(n, { d: 0 });
+
+/* The rules of one account as rows: { key, label, value, limit, frac, tone, left, tip }. */
+export function ruleRows(a) {
+  const r = a.rules;
+  if (!r) return [];
+  const df = r.dailyLoss.used / r.dailyLoss.limit;
+  const mf = r.maxLoss.used / r.maxLoss.limit;
+  const pause = r.dailyLoss.action === 'pause';
+  const out = [
+    { key: 'daily', label: 'Daily Loss', value: whole(r.dailyLoss.used), limit: whole(r.dailyLoss.limit), frac: df, tone: lossTone(df), left: usd(r.dailyLoss.left) + ' left today',
+      tip: (pause ? 'Trading pauses' : 'Breached') + ' if equity falls to ' + usd(r.dailyLoss.floor) + ' before 00:00 UTC. Measured from your equity at 00:00 UTC, and it resets then.' },
+    { key: 'max', label: 'Max Loss', value: whole(r.maxLoss.used), limit: whole(r.maxLoss.limit), frac: mf, tone: lossTone(mf), left: usd(r.maxLoss.left) + ' left',
+      tip: 'Breached if equity falls to ' + usd(r.maxLoss.floor) + ' at any time. Measured from your starting balance of ' + usd(a.startBalance) + '.' }
+  ];
+  if (r.profitTarget) {
+    const p = r.profitTarget;
+    const done = p.progress >= p.target;
+    out.push({ key: 'target', label: 'Profit Target', value: whole(p.progress), limit: whole(p.target), frac: p.progress / p.target, tone: done ? 'ok' : 'sk', left: done ? 'Target Reached' : usd(p.left) + ' to go',
+      tip: 'Reached when your closed balance is ' + usd(a.startBalance + p.target) + ' or more with no open positions.' });
+  }
+  return out;
+}
+
+const RING = '<svg viewBox="0 0 64 64" aria-hidden="true"><circle class="trk" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="75 100"/><circle class="val" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="0 100"/></svg>';
+
+/* Round gauge: rule used (or target progress) as an arc with the percentage inside. attrs go on the wrapper. */
+export function gaugeHtml(r, attrs = '') {
+  return '<div class="ac-g" data-g="' + r.key + '" ' + attrs + '><span class="ac-ring">' + RING + '<b class="num" data-pct></b></span><span class="ac-gl">' + r.label + '</span></div>';
+}
+
+export function paintGauge(el, r) {
+  if (!el) return;
+  const f = Math.max(0, Math.min(1, r.frac || 0));
+  el.dataset.tone = r.tone;
+  const arc = el.querySelector('.val');
+  arc.setAttribute('stroke-dasharray', (f * 75).toFixed(1) + ' 100');
+  arc.style.visibility = f > 0.001 ? '' : 'hidden';
+  const pct = el.querySelector('[data-pct]');
+  const text = Math.floor(Math.max(0, r.frac || 0) * 100 + 1e-6) + '%';
+  if (pct.textContent !== text) pct.textContent = text;
+}
