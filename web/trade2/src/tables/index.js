@@ -100,7 +100,7 @@ function mountTables(el, ctx, opts) {
     const p = perms();
     const open = tab === 'positions' || tab === 'orders';
     const listed = open && loaded[tab] ? rowsOf(tab).length : 0;
-    const show = signedIn && listed > 0 && (tab === 'positions' ? p.canClose && !portfolio : p.canCancel);
+    const show = signedIn && listed > 0 && (tab === 'positions' ? p.canClose : p.canCancel);
     const all = el.querySelector('[data-act="all"]');
     setText(all, tab === 'positions' ? 'Close All' : 'Cancel All');
     all.hidden = !show;
