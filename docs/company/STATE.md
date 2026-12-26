@@ -11,7 +11,7 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-26 18:26 UTC, commit 08363f1 (home/public phone swipe rows snap to the left edge like the plan cards and keep end-of-row swipes inside the row; iPhone fix unverified until the owner tries it). Before: d264225 17:25 UTC (phone Accounts filter dropdown, shared checkbox).
+- Last deploy: 2026-12-26 19:10 UTC, commit e041e13 (iPhone swipe fixes on all public pages: no blurred glows/beams behind or inside swipe rows on phones, rows snap to the left edge, swipe cards on their own layer, row photos load up front; includes 5610227 steps-row fix). iPhone result to be confirmed by the owner. Before: 08363f1 18:26 UTC.
 
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
