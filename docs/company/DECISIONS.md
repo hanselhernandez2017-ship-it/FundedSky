@@ -42,3 +42,4 @@ limit, no activation fee, no resets. Discounts capped at 50%.
 
 ## Standing Rules
 The 10 standing rules in `CLAUDE.md` always apply.
+- Buying credits and opening packs with credits: owner says his lawyer has checked it and it is legal; turn them on (owner, Dec 25 2026). Payout-changing cards stay earned-only unless the owner says otherwise. Terms and Help Center wording to be updated to match.
