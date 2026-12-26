@@ -176,7 +176,7 @@ https://help.fundedsky.com/en/collections/19822804-packs-rewards
 - Only rewards that work on the site are listed; no merchandise.
 - 2-Step is on sale (all six plans).
 - Payment methods: "the methods shown at checkout".
-- Only packs from the free-pack steps are listed (Scalper, Day Trader, Swing); packs cannot be bought.
+- Free-pack steps give Scalper, Day Trader and Swing Packs. With the shop on (owner, Dec 25 2026), credits can be bought and all five packs can be opened with credits (Terms 4.3).
 - No public trading API is mentioned.
 - Discord: "the Discord link on the home page", no invite link.
 - Support hours and chat at checkout: unchanged.

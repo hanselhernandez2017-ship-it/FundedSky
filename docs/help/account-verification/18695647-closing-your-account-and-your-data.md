@@ -15,7 +15,7 @@ Go to Settings, Privacy, Close Your Account, and confirm. This sends a request. 
 - Every account you hold ends.
 - **Payout requests not yet sent when your account is closed or your data is deleted are denied.** Request and receive any payout first. A request already approved or with our payout provider is reviewed by our finance team, which sends or denies it.
 - Fees are not refunded automatically. See [Refund Policy](https://help.fundedsky.com/en/articles/18695702).
-- Unspent credits end.
+- Unspent credits end. Ask for any refund of credits you bought (within 14 days of purchase) before you close.
 
 To close one funded account, contact Support, and request any payout first.
 

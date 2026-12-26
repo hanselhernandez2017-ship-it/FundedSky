@@ -1,6 +1,6 @@
 ---
 title: "Credits and How to Earn Them"
-description: "Earn credits and spend them in the rewards store. Credits cannot be bought at the moment."
+description: "Earn or buy credits, then spend them on packs and in the rewards store. Credits have no cash value."
 intercom_id: 18695673
 collection: packs-rewards
 action: update
@@ -34,10 +34,26 @@ Spend them in the rewards store:
 | Free $25K Classic evaluation | 22,500 |
 | 90% split for one payout | Depends on account size |
 
-The store shows current prices. Buying credits and opening packs with credits are **not offered at the moment**.
+The store shows current prices. You can also open packs with credits. See [Packs and Cards](https://help.fundedsky.com/en/articles/18695676).
+
+## Buying Credits
+In your dashboard, go to **Packs**, then **Credits**. Credits are priced at 100 credits to $1, and you see the price in dollars and the credits you get before you pay. You pay with one of the methods shown on the page.
+
+| You Pay | Credits | Bonus |
+|---|---|---|
+| $25 | 2,500 | None |
+| $50 | 5,250 | 5% |
+| $100 | 11,000 | 10% |
+| $250 | 28,750 | 15% |
+
+- You can also enter your own amount from $10 to $2,000. It gets the bonus of the largest bundle at or below it.
+- When crypto is offered and you pay with it, you get 5% more credits.
+- You can buy up to 50,000 credits a day.
 
 ## Good to Know
-You cannot withdraw, sell or transfer credits. Unspent credits end when your account closes. Credits from a refunded or charged-back order are taken back.
+Credits do not expire while your FundedSky account is open. You cannot withdraw, sell or transfer them.
+
+Credits you bought and have not spent can be refunded within 14 days of purchase. See the [Refund Policy](https://help.fundedsky.com/en/articles/18695702). Unspent credits end when your account closes, so ask for any refund first. Credits from a refunded or charged-back order are taken back.
 
 ## Need Help?
 Open Support in your dashboard, or email support@fundedsky.com.

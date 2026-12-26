@@ -1,6 +1,6 @@
 ---
 title: "Refund Policy"
-description: "Refunds are only for evaluations never traded, within 14 days of purchase."
+description: "Refunds for evaluations never traded and unspent credits you bought, within 14 days of purchase."
 intercom_id: 18695702
 collection: payouts-billing
 action: update
@@ -14,20 +14,23 @@ You can get a refund of an evaluation within **14 days** of purchase if **no tra
 - **1-Step and 2-Step evaluations** that were never traded. Add-ons bought with them are refunded too.
 - **2-Step:** once traded, including after Phase 1, it is not refundable.
 - **Multi-account orders:** refunded as a whole if none has traded. To keep some, we can refund part: what you paid, minus what the accounts you keep would cost at their smaller discount. We show the amount first.
-- **Credits you bought earlier:** unspent credits, within 14 days.
+- **Credits you bought:** within 14 days of purchase, the share of that purchase's credits, bonus included, that you have not spent. If you opened packs with those credits and have not used any card from them, we can undo the packs and refund those credits too.
 - **Orders we cancel** because of our error.
 
 ## What Cannot Be Refunded
 - Any account that has traded.
 - Passed or failed evaluations, and funded accounts.
 - Purchases more than 14 days old.
-- Free accounts, free packs, rewards and prizes.
+- Free accounts, free packs, earned credits, rewards and prizes.
+- Packs opened with credits, except as described under What Can Be Refunded.
 - Orders on accounts closed for breaking our Terms or rules.
 
 Closing, banning or deleting an account does not refund any fee automatically.
 
 ## Packs and Rewards From a Refunded Order
 They are taken back. If you already used something from the order, we may reduce the refund or close what it gave you. We tell you first.
+
+If you charge back a purchase of credits, we take back those credits and, where they were spent, the packs and cards opened with them.
 
 ## How to Ask
 Open Support and start a refund request, or email support@fundedsky.com from your account address with the order number and the account. We usually reply within 3 business days. An approved account closes right away.

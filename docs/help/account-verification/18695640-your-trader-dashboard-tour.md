@@ -17,7 +17,7 @@ Your dashboard is at app.fundedsky.com.
 - **Billing:** orders, receipts and payment methods.
 
 ## You
-- **Packs:** your card packs and collection.
+- **Packs:** open packs, buy credits and see your collection.
 - **Rewards:** credits and certificates.
 - **Competitions:** free competitions on practice accounts.
 - **Affiliates:** apply, or see your code and commission.
