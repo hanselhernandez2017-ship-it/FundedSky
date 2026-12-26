@@ -1,14 +1,23 @@
-/* AREA: tables (STARTER). Positions, Open Orders, Order History, Trade History and Funding History for the selected account.
-   Desktop: one table per tab (variant ''); phone: cards (variant 'phone' under the chart, 'portfolio' on the Portfolio screen).
-   Rows are keyed: when the set of rows is unchanged only the cells' text changes, so buttons are never replaced under a finger.
-   The tables lane builds spec §7 and §10.5: two-line cells, sorting, This Market Only, TP / SL popover, Close Limit, inline order
-   edit, Close All modal listing each position, skeleton loading, card swipe (pointer events, axis lock after 8px). */
+/* AREA: tables (spec §7, §10.5, §10.6). Positions, Open Orders, Order History, Trade History and Funding History.
+   Desktop: one table per tab (variant ''). Phone: cards (variant 'phone' under the chart, 'portfolio' on the Portfolio
+   screen, which always shows all markets). Rows are keyed by position market / order id and updated part by part, so ticks
+   never replace a button, an open editor or a swiped card. Order of the rows is held while the pointer is on them.
+   Files: rows.js (columns and cards), editors.js (popovers / sheets), swipe.js (card swipe), spark.js (since entry line). */
 
 import { esc, on, setText } from '../core/dom.js';
-import { price, size, usd, pct, funding, dateTime, tone, TYPE_LABEL } from '../core/format.js';
+import { ICON } from '../core/icons.js';
+import { createSparks } from './spark.js';
+import { size, price } from '../core/format.js';
+import { columns, cardParts } from './rows.js';
+import { openEditor, tpslForm, closeLimitForm, orderForm, closeConfirm, parseNum, report, send } from './editors.js';
+import { createSwipe } from './swipe.js';
 
 const TABS = [['positions', 'Positions'], ['orders', 'Open Orders'], ['history', 'Order History'], ['fills', 'Trade History'], ['funding', 'Funding History']];
 const PHONE_TABS = [['positions', 'Positions'], ['orders', 'Orders'], ['history', 'History']];
+const SUB_TABS = [['history', 'Orders'], ['fills', 'Trades'], ['funding', 'Funding']];
+const PAST = ['history', 'fills', 'funding'];
+const RANGES = [['1', 'Last 24 Hours'], ['7', 'Last 7 Days'], ['30', 'Last 30 Days'], ['90', 'Last 90 Days']];
+const PAGE = 50;
 
 const EMPTY = {
   positions: ['No Open Positions', 'Your positions show here after your first fill.'],
@@ -17,167 +26,487 @@ const EMPTY = {
   fills: ['No Trades Yet', 'Fills show here with price, fee and realized PnL.'],
   funding: ['No Funding Yet', 'Funding is paid or received every hour on open positions.']
 };
+const EMPTY_ICON = { positions: ICON.wallet, orders: ICON.list, history: ICON.list, fills: ICON.candle, funding: ICON.wallet };
+const NOUN = { positions: 'Positions', orders: 'Orders', history: 'Order History', fills: 'Trades', funding: 'Funding' };
 
-function columns(ctx, tab) {
-  const M = (r) => ctx.market(r.market);
-  const sideCls = (s) => (s === 'buy' || s === 'long' ? 'up' : 'dn');
-  const C = (h, f, cls) => ({ h, f, cls: cls || '' });
-  const title = (s) => s.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-  if (tab === 'positions') return [
-    C('Market', (r) => [r.market + ' · ' + (r.side === 'long' ? 'Long' : 'Short') + ' ' + r.leverage + '×', sideCls(r.side)]),
-    C('Size', (r) => [size(r.size, M(r)) + ' ' + M(r).base, sideCls(r.side)]),
-    C('Value', (r) => [usd(r.notional)]),
-    C('Entry Price', (r) => [price(r.entryPrice, M(r))]),
-    C('Mark Price', (r) => [price(r.markPrice, M(r))]),
-    C('Liq. Price', (r) => [r.liqPrice ? price(r.liqPrice, M(r)) : '\u2013', 'wa']),
-    C('Margin', (r) => [usd(r.margin) + ' ' + (r.marginMode === 'cross' ? 'Cross' : 'Isolated')]),
-    C('Unrealized PnL (ROE)', (r) => [usd(r.unrealizedPnl, { sign: true }) + ' (' + pct(r.roe) + ')', tone(r.unrealizedPnl)]),
-    C('TP / SL', (r) => [(r.tp ? price(r.tp, M(r)) : '\u2013') + ' / ' + (r.sl ? price(r.sl, M(r)) : '\u2013')]),
-    C('Close', null, 'act')
-  ];
-  if (tab === 'orders') return [
-    C('Time', (r) => [dateTime(r.createdAt), 'mu']),
-    C('Market', (r) => [r.market]),
-    C('Type', (r) => [(TYPE_LABEL[r.type] || r.type) + (r.wholePosition ? ' · Position' : '')]),
-    C('Side', (r) => [r.side === 'buy' ? 'Buy' : 'Sell', sideCls(r.side)]),
-    C('Price', (r) => [r.price ? price(r.price, M(r)) : 'Market']),
-    C('Size', (r) => [r.wholePosition ? 'Whole Position' : size(r.size, M(r))]),
-    C('Filled', (r) => [r.size ? Math.round(r.filled / r.size * 100) + '%' : '\u2013']),
-    C('Reduce Only', (r) => [r.reduceOnly ? 'Yes' : 'No']),
-    C('Trigger', (r) => [r.triggerPrice ? 'Mark ' + (r.side === 'buy' ? (r.type === 'stop-loss' ? '≥ ' : r.type === 'take-profit' ? '≤ ' : '≥ ') : (r.type === 'stop-loss' ? '≤ ' : r.type === 'take-profit' ? '≥ ' : '≤ ')) + price(r.triggerPrice, M(r)) : '\u2013']),
-    C('', null, 'act')
-  ];
-  if (tab === 'history') return [
-    C('Time', (r) => [dateTime(r.updatedAt), 'mu']), C('Market', (r) => [r.market]), C('Type', (r) => [TYPE_LABEL[r.type] || r.type]),
-    C('Side', (r) => [r.side === 'buy' ? 'Buy' : 'Sell', sideCls(r.side)]), C('Price', (r) => [r.avgFillPrice ? price(r.avgFillPrice, M(r)) : r.price ? price(r.price, M(r)) : 'Market']),
-    C('Size', (r) => [size(r.size, M(r))]), C('Filled', (r) => [size(r.filled, M(r))]), C('Status', (r) => [title(r.status)]), C('Order ID', (r) => [r.id, 'mu'])
-  ];
-  if (tab === 'fills') return [
-    C('Time', (r) => [dateTime(r.time), 'mu']), C('Market', (r) => [r.market]), C('Direction', (r) => [r.direction || (r.side === 'buy' ? 'Buy' : 'Sell'), sideCls(r.side)]),
-    C('Price', (r) => [price(r.price, M(r))]), C('Size', (r) => [size(r.size, M(r))]), C('Value', (r) => [usd(r.price * r.size)]), C('Fee', (r) => [usd(r.fee)]),
-    C('Realized PnL', (r) => [r.realizedPnl ? usd(r.realizedPnl, { sign: true }) : '\u2013', tone(r.realizedPnl)]),
-    C('Role', (r) => [r.kind === 'order' ? (r.liquidity === 'maker' ? 'Maker' : 'Taker') : (TYPE_LABEL[r.kind] || title(r.kind))])
-  ];
-  return [
-    C('Time', (r) => [dateTime(r.time), 'mu']), C('Market', (r) => [r.market]), C('Position Size', (r) => [(r.side === 'long' ? '' : '\u2212') + size(r.positionSize, M(r)), sideCls(r.side)]),
-    C('Rate', (r) => [funding(r.rate)]), C('Payment', (r) => [usd(r.payment, { sign: true }), tone(r.payment)])
-  ];
-}
+/* kept across re-mounts (screen or layout changes) for the length of the visit */
+const view = { tab: 'positions', sub: 'history', range: '30', sort: {}, limit: PAGE };
 
-function actionHtml(tab, r, canClose) {
-  if (!canClose) return '';
-  if (tab === 'positions') return '<button class="btn sm" data-close="' + esc(r.market) + '">Market</button>';
-  if (tab === 'orders') return '<button class="btn sm tb-red" data-cancel="' + esc(r.id) + '">Cancel</button>';
-  return '';
-}
+const keyOf = (tab, r) => (tab === 'positions' ? r.market : r.id);
+const timeOf = (r) => r.time || r.updatedAt || r.createdAt || r.openedAt || 0;
 
 function mountTables(el, ctx, opts) {
   const phone = opts.variant === 'phone' || opts.variant === 'portfolio';
+  const portfolio = opts.variant === 'portfolio';
   const tabs = phone ? PHONE_TABS : TABS;
   el.classList.add('tb', phone ? 'tb-phone' : 'tb-desk');
-  let tab = 'positions';
-  let data = { positions: [], orders: [], history: [], fills: [], funding: [] };
-  let keys = '';
+  let data = {};
+  let loaded = {};
+  let failed = {};
   let unsub = () => {};
   let unsubEv = () => {};
+  let editor = null;
+  let inline = null;
+  let shape = '';
+  let hover = false;
+  let gen = 0;
+  const cache = new Map();
+  let sparkQueued = false;
+  const spark = createSparks(ctx, () => {
+    if (sparkQueued) return;
+    sparkQueued = true;
+    requestAnimationFrame(() => { sparkQueued = false; if (loaded.positions) paint(); });
+  });
 
-  el.innerHTML = '<div class="tb-tabs" role="tablist" aria-label="Positions and orders">' + tabs.map(([k, l]) => '<button role="tab" data-tab="' + k + '" aria-selected="' + (k === tab) + '">' + l + (k === 'positions' || k === 'orders' ? ' <span data-n="' + k + '"></span>' : '') + '</button>').join('')
-    + '<span class="tb-sp"></span><button class="btn sm tb-red tb-all" data-all hidden></button></div><div class="tb-body"></div>';
+  el.innerHTML = '<div class="tb-bar"><div class="tb-tabs" role="tablist" aria-label="Positions and orders">' + tabs.map(([k, l]) => '<button role="tab" data-tab="' + k + '">' + l + (k === 'positions' || k === 'orders' ? ' <span data-n="' + k + '"></span>' : '') + '</button>').join('') + '</div>'
+    + (phone ? '' : '<div class="tb-tools"><select class="tb-sel" data-range aria-label="Time range" hidden></select><label class="tb-check"><input type="checkbox" data-only>This Market Only</label><button class="btn sm tb-red tb-all" data-act="all" hidden></button></div>')
+    + '</div>'
+    + (phone ? '<div class="tb-sub" hidden><span class="tb-subtabs">' + SUB_TABS.map(([k, l]) => '<button class="tb-chip" data-sub="' + k + '">' + l + '</button>').join('') + '</span><select class="tb-sel" data-range aria-label="Time range"></select></div><div class="tb-bulk" hidden>' + (portfolio ? '' : '<select class="tb-sel" data-scope aria-label="Markets shown"><option value="">All Markets</option><option value="1" data-scope-one></option></select>') + '<button class="btn sm tb-red" data-act="all"></button></div>' : '')
+    + '<div class="tb-body"></div>';
+  const body = el.querySelector('.tb-body');
+  const range = el.querySelector('[data-range]');
+  range.innerHTML = RANGES.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('');
+  range.value = view.range;
+  const swipe = phone ? createSwipe(body) : null;
 
-  const canClose = () => { const a = ctx.account(); return !!(a && a.canClose); };
+  const accountId = () => ctx.store.get().accountId;
+  const onlyThis = () => !portfolio && !!(ctx.store.get().prefs || {}).tbThisMarket;
+  const perms = () => {
+    const a = ctx.account();
+    return { canClose: !!(a && a.canClose), canCancel: !!a && a.status !== 'breached' && a.status !== 'passed' };
+  };
+  const current = () => (phone ? (view.tab === 'positions' || view.tab === 'orders' ? view.tab : view.sub) : view.tab);
 
-  function paint() {
-    const body = el.querySelector('.tb-body');
-    setText(el.querySelector('[data-n="positions"]'), '(' + data.positions.length + ')');
-    setText(el.querySelector('[data-n="orders"]'), '(' + data.orders.length + ')');
-    const all = el.querySelector('[data-all]');
-    all.hidden = !canClose() || !((tab === 'positions' && data.positions.length) || (tab === 'orders' && data.orders.length));
-    setText(all, tab === 'positions' ? 'Close All' : 'Cancel All');
-    if (!ctx.store.get().session.signedIn) {
-      if (keys !== 'out') { keys = 'out'; body.innerHTML = '<div class="empty"><b>Sign In To See Your Positions</b><a href="#" data-signin>Sign In To Trade</a></div>'; }
-      return;
+  /* rows of the tab on screen: market filter, date range, then sort (newest first by default) */
+  function rowsOf(tab, cols) {
+    let rows = data[tab] || [];
+    if (onlyThis()) rows = rows.filter((r) => r.market === ctx.store.get().market);
+    if (PAST.includes(tab)) {
+      const from = ctx.now() - Number(view.range) * 86400e3;
+      rows = rows.filter((r) => timeOf(r) >= from);
     }
-    const rows = tab === 'history' && phone ? data.history : data[tab];
-    const cols = columns(ctx, tab);
-    const k = tab + ':' + canClose() + ':' + rows.map((r) => r.id || r.market).join(',');
-    if (k !== keys) {
-      keys = k;
-      if (!rows.length) { body.innerHTML = '<div class="empty"><b>' + EMPTY[tab][0] + '</b>' + EMPTY[tab][1] + '</div>'; return; }
-      if (phone) {
-        body.innerHTML = rows.map((r) => '<div class="tb-card" data-key="' + esc(r.id || r.market) + '">' + cols.filter((c) => c.f).map((c, i) => '<div class="tb-kv' + (i === 0 ? ' head' : '') + '"><span>' + esc(c.h) + '</span><b class="num" data-c="' + i + '"></b></div>').join('') + (actionHtml(tab, r, canClose()) ? '<div class="tb-act">' + actionHtml(tab, r, canClose()).replace('>Market<', '>Close Market<') + '</div>' : '') + '</div>').join('');
-      } else {
-        body.innerHTML = '<table><thead><tr>' + cols.map((c) => '<th>' + esc(c.h) + '</th>').join('') + '</tr></thead><tbody>' + rows.map((r) => '<tr data-key="' + esc(r.id || r.market) + '">' + cols.map((c, i) => (c.f ? '<td class="num" data-c="' + i + '"></td>' : '<td class="act">' + actionHtml(tab, r, canClose()) + '</td>')).join('') + '</tr>').join('') + '</tbody></table>';
-      }
-    }
-    const fcols = phone ? cols.filter((c) => c.f) : cols;
-    const rowEls = body.querySelectorAll('[data-key]');
-    rows.forEach((r, ri) => {
-      const rowEl = rowEls[ri];
-      if (!rowEl) return;
-      fcols.forEach((c, i) => {
-        if (!c.f) return;
-        const cell = rowEl.querySelector('[data-c="' + i + '"]');
-        if (!cell) return;
-        const [txt, cls] = c.f(r);
-        setText(cell, txt);
-        const want = 'num ' + (cls || '');
-        if (cell.className !== want) cell.className = want;
-      });
-    });
+    const sort = view.sort[tab];
+    const c = sort && cols && cols.find((x) => x.id === sort.id);
+    const get = c ? c.sort : timeOf;
+    const dir = c && sort.dir === 'asc' ? 1 : -1;
+    return rows.slice().sort((a, b) => { const x = get(a); const y = get(b); return x === y ? 0 : (x > y ? 1 : -1) * dir; });
   }
 
-  async function loadHistory() {
-    const id = ctx.store.get().accountId;
+  function chrome(tab) {
+    el.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === (phone && PAST.includes(tab) ? 'history' : tab))));
+    for (const k of ['positions', 'orders']) setText(el.querySelector('[data-n="' + k + '"]'), loaded[k] ? '(' + data[k].length + ')' : '');
+    const past = PAST.includes(tab);
+    const signedIn = ctx.store.get().session.signedIn;
+    const p = perms();
+    const open = tab === 'positions' || tab === 'orders';
+    const listed = open && loaded[tab] ? rowsOf(tab).length : 0;
+    const show = signedIn && listed > 0 && (tab === 'positions' ? p.canClose && !portfolio : p.canCancel);
+    const all = el.querySelector('[data-act="all"]');
+    setText(all, tab === 'positions' ? 'Close All' : 'Cancel All');
+    all.hidden = !show;
+    if (phone) {
+      el.querySelector('.tb-bulk').hidden = !(signedIn && (show || !portfolio));
+      el.querySelector('.tb-sub').hidden = !past || !signedIn;
+      el.querySelectorAll('[data-sub]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sub === tab)));
+      const sc = el.querySelector('[data-scope]');
+      if (sc) { setText(sc.querySelector('[data-scope-one]'), ctx.store.get().market + ' Only'); sc.value = onlyThis() ? '1' : ''; }
+    } else {
+      range.hidden = !past || !signedIn;
+      el.querySelector('[data-only]').checked = onlyThis();
+    }
+  }
+
+  /* one message instead of the list (empty, signed out, loading, error) */
+  function message(sig, html) {
+    if (shape === sig) return;
+    shape = sig;
+    cache.clear();
+    inline = null;
+    body.innerHTML = html;
+    fades();
+  }
+
+  function skeleton() {
+    message('skel', phone
+      ? '<div class="tb-skel" role="status" aria-label="Loading">' + '<div class="tb-skcard"><i></i><i></i><i></i></div>'.repeat(3) + '</div>'
+      : '<div class="tb-skel" role="status" aria-label="Loading">' + '<div class="tb-skrow"><i></i><i></i><i></i><i></i><i></i><i></i></div>'.repeat(4) + '</div>');
+  }
+
+  const emptyHtml = (tab, title, hint, cta) => '<div class="empty tb-empty"><span class="tb-ei" aria-hidden="true">' + EMPTY_ICON[tab] + '</span><b>' + esc(title) + '</b><span>' + esc(hint) + '</span>' + (cta || '') + '</div>';
+  const tradeCta = () => {
+    const a = ctx.account();
+    if (!a || !a.canOpen) return '';
+    return phone ? '<button class="btn sm pri" data-act="ticket" data-side="buy">Place An Order</button>' : '<button class="btn sm pri" data-act="toticket">Place An Order</button>';
+  };
+
+  function paint(force) {
+    const tab = current();
+    chrome(tab);
+    if (!ctx.store.get().session.signedIn) return message('out', emptyHtml('positions', 'Sign In To See Your Positions', 'Orders, fills and funding show here once you are in.', '<button class="btn sm pri" data-signin>Sign In To Trade</button>'));
+    if (!accountId()) return message('noacc', emptyHtml('positions', 'No Account', 'Get an account to start trading.'));
+    if (failed[tab]) return message('err:' + tab, '<div class="empty tb-empty" role="alert"><span class="tb-ei no" aria-hidden="true">' + ICON.warn + '</span><b>Couldn\'t Load ' + NOUN[tab] + '</b><button class="btn sm" data-act="retry">Retry</button></div>');
+    if (!loaded[tab]) return skeleton();
+    const p = perms();
+    const cols = phone ? null : columns(ctx, tab, p, spark);
+    const rows = rowsOf(tab, cols);
+    const more = PAST.includes(tab) && (data[tab] || []).length >= view.limit;
+    if (!rows.length) {
+      const all = (data[tab] || []).length;
+      const filtered = onlyThis() && all ? ['No ' + NOUN[tab] + ' On ' + ctx.store.get().market, 'Turn off This Market Only to see the other markets.']
+        : PAST.includes(tab) && all ? ['Nothing In This Time Range', 'Pick a longer range to see older rows.'] : EMPTY[tab];
+      if (phone && onlyThis() && all) filtered[1] = 'Choose All Markets to see the other markets.';
+      const cta = onlyThis() && all ? '<button class="btn sm" data-act="allmarkets">Show All Markets</button>' : PAST.includes(tab) && all ? '' : tab === 'funding' ? '' : tradeCta();
+      return message('empty:' + tab + filtered[0] + cta.length, emptyHtml(tab, filtered[0], filtered[1], cta));
+    }
+    const sort = view.sort[tab];
+    const sig = 'list:' + tab + ':' + more + (phone ? '' : ':' + (sort ? sort.id + sort.dir : '') + ':' + p.canClose + p.canCancel);
+    if (sig !== shape) {
+      shape = sig;
+      force = true;
+      cache.clear();
+      inline = null;
+      const moreBtn = more ? '<div class="tb-more"><button class="btn sm" data-act="more">Load More</button></div>' : '';
+      body.innerHTML = phone
+        ? '<div class="tb-cards"></div>' + moreBtn
+        : '<table data-t="' + tab + '"><thead><tr>' + cols.map((c) => {
+          const on1 = sort && sort.id === c.id;
+          const cls = (c.left ? 'l ' : '') + (c.stick ? 'tb-stick ' : '') + (c.stickR ? 'tb-stickr' : '');
+          const head = c.headHtml != null ? c.headHtml : c.sort ? '<button class="tb-th" data-sort="' + c.id + '">' + c.head + '<span aria-hidden="true">' + (on1 ? (sort.dir === 'asc' ? '\u2191' : '\u2193') : '') + '</span></button>' : c.head;
+          return '<th class="' + cls + '"' + (on1 ? ' aria-sort="' + (sort.dir === 'asc' ? 'ascending' : 'descending') + '"' : '') + '>' + head + '</th>';
+        }).join('') + '</tr></thead><tbody></tbody></table>' + moreBtn;
+    }
+    reconcile(tab, rows, cols, p, force);
+    fades();
+  }
+
+  function makeRow(key, cols, shapeParts) {
+    let node;
+    if (phone) {
+      node = document.createElement('div');
+      node.className = 'tb-sw';
+      node.innerHTML = '<div class="tb-under"></div><article class="tb-card">' + shapeParts.map(([cls], i) => '<div class="' + cls + '" data-s="' + i + '"></div>').join('') + '</article>';
+      node.querySelector('.tb-under').inert = true;
+    } else {
+      node = document.createElement('tr');
+      node.innerHTML = cols.map((c, i) => '<td class="' + (c.left ? 'l ' : '') + (c.stick ? 'tb-stick ' : '') + (c.stickR ? 'tb-stickr' : '') + '" data-s="' + i + '"></td>').join('');
+    }
+    node.dataset.key = key;
+    return { node, parts: [], slots: [...node.querySelectorAll('[data-s]')], under: '' };
+  }
+
+  /* a short tint when the mark or the PnL moves, at most every 700ms per cell */
+  function flash(rec, r, cols) {
+    const next = { mark: r.markPrice, pnl: Math.round(r.unrealizedPnl * 100) / 100 };
+    const prev = rec.vals;
+    rec.vals = next;
+    if (!prev || (ctx.store.get().prefs || {}).flash === false) return;
+    const t = performance.now();
+    for (const k of ['mark', 'pnl']) {
+      if (next[k] === prev[k]) continue;
+      const i = phone ? (k === 'pnl' ? 1 : -1) : cols.findIndex((c) => c.id === k);
+      if (i < 0) continue;
+      rec.flashed = rec.flashed || {};
+      if (t - (rec.flashed[k] || 0) < 700) continue;
+      rec.flashed[k] = t;
+      const node = phone ? rec.slots[i].querySelector('b') : rec.slots[i];
+      if (!node) continue;
+      node.classList.remove('tb-fu', 'tb-fd');
+      void node.offsetWidth;
+      node.classList.add(next[k] > prev[k] ? 'tb-fu' : 'tb-fd');
+    }
+  }
+
+  function reconcile(tab, rows, cols, p, force) {
+    const host = body.querySelector(phone ? '.tb-cards' : 'tbody');
+    const want = new Set(rows.map((r) => keyOf(tab, r)));
+    for (const [k, rec] of cache) {
+      if (want.has(k)) continue;
+      if (inline && inline.key === k) inline = null;
+      rec.node.remove();
+      cache.delete(k);
+    }
+    const fresh = [];
+    for (const r of rows) {
+      const key = keyOf(tab, r);
+      let rec = cache.get(key);
+      const card = phone ? cardParts(ctx, tab, r, p, spark) : null;
+      const parts = phone ? card.parts.map((x) => x[1]) : cols.map((c) => c.html(r));
+      if (!rec) { rec = makeRow(key, cols, card && card.parts); cache.set(key, rec); fresh.push(rec.node); }
+      parts.forEach((html, i) => {
+        if (inline && inline.key === key && inline.col === i) return;
+        if (rec.parts[i] === html) return;
+        rec.parts[i] = html;
+        rec.slots[i].innerHTML = html;
+        if (phone) rec.slots[i].hidden = !html;
+      });
+      if (phone) {
+        const under = card.swipe.map(([act, label, cls, icon]) => '<button class="' + cls + '" data-act="' + act + '">' + icon + '<span>' + label + '</span></button>').join('');
+        if (under !== rec.under) { rec.under = under; rec.node.querySelector('.tb-under').innerHTML = under; }
+      }
+      if (tab === 'positions' || tab === 'orders') rec.node.classList.toggle('cur', r.market === ctx.store.get().market);
+      if (tab === 'positions') flash(rec, r, cols);
+    }
+    const held = !force && (inline || editor || hover || (swipe && swipe.busy()));
+    if (held) {
+      const top = host.firstChild;
+      for (const node of fresh) host.insertBefore(node, top);
+      return;
+    }
+    let at = host.firstChild;
+    for (const r of rows) {
+      const node = cache.get(keyOf(tab, r)).node;
+      if (node === at) at = at.nextSibling;
+      else host.insertBefore(node, at);
+    }
+  }
+
+  function fades() {
+    const x = body.scrollLeft;
+    body.classList.toggle('xl', x > 1);
+    body.classList.toggle('xr', x + body.clientWidth < body.scrollWidth - 1);
+  }
+
+  async function loadPast() {
+    const id = accountId();
+    const g = gen;
     if (!id) return;
-    const [history, fills, fund] = await Promise.all([ctx.engine.getOrderHistory(id, { limit: 100 }), ctx.engine.getFills(id, { limit: 100 }), ctx.engine.getFundingHistory(id, { limit: 100 })]);
-    if (id !== ctx.store.get().accountId) return;
-    data = { ...data, history, fills, funding: fund };
-    paint();
+    const get = { history: 'getOrderHistory', fills: 'getFills', funding: 'getFundingHistory' };
+    await Promise.all(PAST.map(async (k) => {
+      try {
+        const rows = await ctx.engine[get[k]](id, { limit: view.limit });
+        if (g !== gen) return;
+        data[k] = rows;
+        loaded[k] = true;
+        failed[k] = false;
+      } catch (e) {
+        console.warn(e);
+        if (g === gen && !loaded[k]) failed[k] = true;
+      }
+    }));
+    if (g === gen) paint();
+  }
+
+  async function loadOpen() {
+    const id = accountId();
+    const g = gen;
+    try {
+      const [positions, orders] = await Promise.all([ctx.engine.getPositions(id), ctx.engine.getOpenOrders(id)]);
+      if (g !== gen || loaded.positions) return;
+      data.positions = positions;
+      data.orders = orders;
+      loaded.positions = loaded.orders = true;
+      failed.positions = failed.orders = false;
+    } catch (e) {
+      console.warn(e);
+      if (g === gen && !loaded.positions) failed.positions = failed.orders = true;
+    }
+    if (g === gen) paint();
+  }
+
+  function closeEditor() {
+    if (editor) editor.close();
+    editor = null;
   }
 
   function watch() {
+    gen++;
     unsub();
     unsubEv();
-    const id = ctx.store.get().accountId;
+    closeEditor();
     data = { positions: [], orders: [], history: [], fills: [], funding: [] };
-    keys = '';
-    if (!id) { paint(); return; }
-    unsub = ctx.engine.subscribe('account', { accountId: id }, (p) => { data.positions = p.positions; data.orders = p.orders; paint(); });
-    unsubEv = ctx.engine.subscribe('events', { accountId: id }, (ev) => { if (ev.type === 'fill' || ev.type === 'order' || ev.type === 'funding' || ev.type === 'notice') loadHistory(); });
-    loadHistory();
+    loaded = {};
+    failed = {};
+    view.limit = PAGE;
+    shape = '';
+    cache.clear();
+    inline = null;
+    const id = accountId();
+    if (!id || !ctx.store.get().session.signedIn) { paint(); return; }
+    unsub = ctx.engine.subscribe('account', { accountId: id }, (p) => {
+      data.positions = p.positions;
+      data.orders = p.orders;
+      loaded.positions = loaded.orders = true;
+      failed.positions = failed.orders = false;
+      paint();
+    });
+    unsubEv = ctx.engine.subscribe('events', { accountId: id }, (ev) => { if (ev.type === 'fill' || ev.type === 'order' || ev.type === 'funding' || ev.type === 'notice') loadPast(); });
+    paint();
+    loadOpen();
+    loadPast();
   }
 
-  watch();
-  const act = async (p) => {
-    const r = await p;
-    if (r && r.ok === false) ctx.toast({ title: 'Order Rejected', body: r.message, tone: 'no' });
-  };
+  /* ---------- inline price / size edit (desktop open orders) ---------- */
+  function endInline(refocus) {
+    if (!inline) return;
+    const { key, col, field } = inline;
+    inline = null;
+    const rec = cache.get(key);
+    if (rec) rec.parts[col] = null;
+    paint();
+    if (refocus && rec) {
+      const b = rec.slots[col].querySelector('[data-field="' + field + '"]');
+      if (b) b.focus();
+    }
+  }
+
+  function startInline(btn) {
+    const tr = btn.closest('tr');
+    const td = btn.closest('td');
+    const field = btn.dataset.field;
+    const order = data.orders.find((o) => o.id === tr.dataset.key);
+    if (!order) return;
+    endInline(false);
+    const m = ctx.market(order.market);
+    const value = field === 'size' ? (order.size - order.filled).toFixed(m.sizeDecimals) : order[field].toFixed(m.priceDecimals);
+    const label = field === 'size' ? (order.filled ? 'Remaining size' : 'Size') : field === 'price' ? 'Price' : 'Trigger price';
+    inline = { key: order.id, col: Number(td.dataset.s), field, value };
+    td.innerHTML = '<form class="tb-inline" novalidate><input class="num" inputmode="decimal" autocomplete="off" aria-label="' + label + '" value="' + value + '" size="' + Math.max(6, value.length) + '"><button type="submit" class="ok" aria-label="Send change" title="Send Change (Enter)">\u2713</button><button type="button" data-act="inlinex" aria-label="Cancel edit" title="Cancel (Esc)">\u00d7</button></form>';
+    const input = td.querySelector('input');
+    input.focus();
+    input.select();
+  }
+
+  async function sendInline(form) {
+    if (!inline || inline.busy) return;
+    const edit = inline;
+    const order = data.orders.find((o) => o.id === edit.key);
+    const input = form.querySelector('input');
+    const v = parseNum(input.value);
+    if (!order) return endInline(false);
+    if (input.value === edit.value) return endInline(true);
+    if (!(v > 0)) { input.setAttribute('aria-invalid', 'true'); ctx.toast({ title: 'Check The Value', body: 'Enter a number above 0.', tone: 'no' }); return; }
+    edit.busy = true;
+    form.querySelector('[type=submit]').disabled = true;
+    const r = await send(ctx, () => ctx.engine.modifyOrder({ accountId: accountId(), orderId: order.id, [edit.field]: v }));
+    edit.busy = false;
+    if (!report(ctx, r)) { if (form.isConnected) { form.querySelector('[type=submit]').disabled = false; input.focus(); } return; }
+    ctx.toast({ title: 'Order Changed', body: order.market, tone: 'ok' });
+    if (inline === edit) endInline(false);
+  }
+
+  /* ---------- actions ---------- */
+  async function cancelOne(order, btn) {
+    btn.disabled = true;
+    const m = ctx.market(order.market);
+    const r = await send(ctx, () => ctx.engine.cancelOrder({ accountId: accountId(), orderId: order.id }));
+    btn.disabled = false;
+    if (!report(ctx, r)) return;
+    const what = order.type === 'take-profit' && order.wholePosition ? 'Take Profit Removed' : order.type === 'stop-loss' && order.wholePosition ? 'Stop Loss Removed' : 'Order Cancelled';
+    ctx.toast({ title: what, body: (order.side === 'buy' ? 'Buy ' : 'Sell ') + (order.wholePosition ? order.market : size(order.size, m) + ' ' + m.base + ' @ ' + price(order.price || order.triggerPrice, m)) });
+  }
+
+  function openFor(btn, title, mount) {
+    closeEditor();
+    const mine = openEditor(ctx, { anchor: btn, title, mount, onClose: () => { if (editor === mine) editor = null; } });
+    editor = mine;
+  }
+
+  function act(name, btn) {
+    const host = btn.closest('[data-key]');
+    const key = host && host.dataset.key;
+    const id = accountId();
+    const pos = key && data.positions.find((p) => p.market === key);
+    const order = key && data.orders.find((o) => o.id === key);
+    const posTitle = () => pos.market + ' ' + (pos.side === 'long' ? 'Long ' : 'Short ') + size(pos.size, ctx.market(pos.market));
+    if (name === 'tpsl' && pos) openFor(btn, 'TP / SL · ' + posTitle(), tpslForm(ctx, id, pos));
+    else if (name === 'closelim' && pos) openFor(btn, 'Close At Limit · ' + posTitle(), closeLimitForm(ctx, id, pos));
+    else if (name === 'closemkt' && pos) { closeEditor(); closeConfirm(ctx, { accountId: id, markets: [pos.market], single: true }); }
+    else if (name === 'edit' && order) openFor(btn, 'Edit Order', orderForm(ctx, id, order));
+    else if (name === 'cancel' && order) cancelOne(order, btn);
+    else if (name === 'inline') startInline(btn);
+    else if (name === 'inlinex') endInline(true);
+    else if (name === 'all' || name === 'cancelall') bulk(name === 'cancelall' ? 'orders' : current());
+    else if (name === 'more') { view.limit += PAGE; loadPast(); }
+    else if (name === 'retry') watch();
+    else if (name === 'copy') copyId(btn.textContent);
+    else if (name === 'goto') ctx.router.go('trade', key && pos ? pos.market : btn.textContent);
+    else if (name === 'allmarkets') setOnly(false);
+    else if (name === 'toticket') focusTicket();
+  }
+
+  /* desktop empty state: the ticket is already on screen, so move to it */
+  function focusTicket() {
+    const t = document.querySelector('[data-mount="ticket"]');
+    if (!t) return;
+    t.scrollIntoView({ block: 'nearest' });
+    const f = t.querySelector('input:not([type=checkbox]):not([type=range]):not([disabled]),button:not([disabled])');
+    if (f) f.focus();
+  }
+
+  function copyId(text) {
+    const done = () => ctx.toast({ title: 'Order ID Copied', body: text });
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(done).catch(() => ctx.toast({ title: 'Could Not Copy', body: text }));
+    else ctx.toast({ title: 'Order ID', body: text });
+  }
+
+  function bulk(tab) {
+    const id = accountId();
+    const rows = rowsOf(tab);
+    if (!rows.length) return;
+    const only = onlyThis() ? ctx.store.get().market : '';
+    if (tab === 'positions') { closeConfirm(ctx, { accountId: id, markets: rows.map((r) => r.market), all: !only, scope: only }); return; }
+    const n = rows.length;
+    ctx.confirm({
+      title: 'Cancel ' + n + (only ? ' ' + only : '') + (n === 1 ? ' Order' : ' Orders') + '?',
+      body: esc(only ? 'This cancels every open order on ' + only + ', including TP / SL.' : 'This cancels every open order on this account, including TP / SL.'),
+      yes: 'Cancel All', no: 'Keep Orders', tone: 'no',
+      onYes: async () => { const r = await send(ctx, () => ctx.engine.cancelAll(only ? { accountId: id, market: only } : { accountId: id })); if (report(ctx, r)) ctx.toast({ title: n === 1 ? 'Order Cancelled' : 'Orders Cancelled', body: only || 'All markets' }); }
+    });
+  }
+
+  const setOnly = (v) => ctx.store.set({ prefs: { ...ctx.store.get().prefs, tbThisMarket: v } });
   const offs = [
-    on(el, 'click', '[data-tab]', (e, b) => { tab = b.dataset.tab; el.querySelectorAll('[data-tab]').forEach((x) => x.setAttribute('aria-selected', String(x === b))); keys = ''; paint(); }),
-    on(el, 'click', '[data-close]', (e, b) => {
-      const p = data.positions.find((x) => x.market === b.dataset.close);
-      if (!p) return;
-      const m = ctx.market(p.market);
-      ctx.confirm({
-        title: 'Close ' + p.market + ' At Market',
-        body: 'Close ' + (p.side === 'long' ? 'Long ' : 'Short ') + size(p.size, m) + ' ' + m.base + ' at market price now? Estimated PnL ' + usd(p.unrealizedPnl, { sign: true }) + '.',
-        yes: 'Close At Market', tone: 'no',
-        onYes: () => act(ctx.engine.closePosition({ accountId: ctx.store.get().accountId, market: p.market }))
-      });
+    on(el, 'click', '[data-tab]', (e, b) => {
+      view.tab = b.dataset.tab;
+      if (phone && view.tab !== 'positions' && view.tab !== 'orders') view.tab = view.sub;
+      closeEditor();
+      body.scrollLeft = 0;
+      paint();
     }),
-    on(el, 'click', '[data-cancel]', (e, b) => act(ctx.engine.cancelOrder({ accountId: ctx.store.get().accountId, orderId: b.dataset.cancel }))),
+    on(el, 'click', '[data-sub]', (e, b) => { view.sub = view.tab = b.dataset.sub; paint(); }),
+    on(el, 'click', '[data-sort]', (e, b) => {
+      const tab = current();
+      const cur = view.sort[tab];
+      view.sort[tab] = { id: b.dataset.sort, dir: cur && cur.id === b.dataset.sort && cur.dir === 'desc' ? 'asc' : 'desc' };
+      paint();
+      const again = body.querySelector('[data-sort="' + b.dataset.sort + '"]');
+      if (again) again.focus({ preventScroll: true });
+    }),
+    on(el, 'click', '[data-act]', (e, b) => {
+      if (swipe && b.closest('.tb-under')) swipe.close();
+      act(b.dataset.act, b);
+    }),
+    on(el, 'submit', '.tb-inline', (e, f) => { e.preventDefault(); sendInline(f); }),
+    on(el, 'keydown', '.tb-inline', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endInline(true); } }),
+    on(el, 'change', '[data-only]', (e, c) => setOnly(c.checked)),
+    on(el, 'change', '[data-scope]', (e, c) => setOnly(!!c.value)),
+    on(el, 'change', '[data-range]', (e, c) => { view.range = c.value; paint(); }),
     on(el, 'click', '[data-signin]', (e) => { e.preventDefault(); ctx.signIn(); }),
-    on(el, 'click', '[data-all]', () => {
-      const id = ctx.store.get().accountId;
-      const n = tab === 'positions' ? data.positions.length : data.orders.length;
-      const total = data.positions.reduce((a, p) => a + p.unrealizedPnl, 0);
-      ctx.confirm(tab === 'positions'
-        ? { title: 'Close All Positions', body: 'Close ' + n + (n === 1 ? ' position' : ' positions') + ' at market price now? Est. total PnL ' + usd(total, { sign: true }) + '. Waiting TP / SL orders on them are cancelled.', yes: 'Close All At Market', tone: 'no', onYes: () => act(ctx.engine.closeAll({ accountId: id })) }
-        : { title: 'Cancel ' + n + (n === 1 ? ' Order' : ' Orders') + '?', body: 'This cancels every open order on this account, including TP / SL.', yes: 'Cancel All', tone: 'no', onYes: () => act(ctx.engine.cancelAll({ accountId: id })) });
-    }),
-    ctx.store.watch(['accountId', 'session'], watch)
+    ctx.store.watch(['accountId', 'session'], watch),
+    ctx.store.watch(['accounts'], () => paint()),
+    ctx.store.watch(['market', 'prefs'], () => paint(true))
   ];
-  return () => { unsub(); unsubEv(); offs.forEach((f) => f()); };
+  const enter = (e) => { if (e.pointerType === 'mouse' && e.target.closest('tbody')) hover = true; };
+  const leave = () => { hover = false; paint(); };
+  const scroller = () => { fades(); if (editor && !phone) closeEditor(); };
+  let lastLeft = 0;
+  const scrolled = () => { if (body.scrollLeft !== lastLeft) { lastLeft = body.scrollLeft; scroller(); } else fades(); };
+  body.addEventListener('pointerover', enter);
+  body.addEventListener('pointerleave', leave);
+  body.addEventListener('scroll', scrolled, { passive: true });
+  const ro = window.ResizeObserver ? new ResizeObserver(fades) : null;
+  if (ro) ro.observe(body);
+  watch();
+
+  return () => {
+    gen++;
+    unsub();
+    unsubEv();
+    closeEditor();
+    if (swipe) swipe.destroy();
+    if (ro) ro.disconnect();
+    offs.forEach((f) => f());
+  };
 }
 
 export const MOUNTS = { tables: mountTables };
