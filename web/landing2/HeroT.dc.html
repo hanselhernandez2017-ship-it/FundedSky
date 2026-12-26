@@ -4285,6 +4285,11 @@ background:var(--bg);color:var(--tx);font-family:'Mona Sans',system-ui,-apple-sy
 .lp .cx-swipe.tabs{margin:8px 0 16px}.lp .cx-tabs:has(+ .cx-swipe:not(.sw-off)){margin-bottom:0}
 .lp .cx-spot + .cx-swipe{margin:6px 0 16px}.lp .cx-spot:has(+ .cx-swipe:not(.sw-off)){margin-bottom:0!important}
 .lp .hw2-card,.lp .ce2-item,.lp .vw2-card,.lp .st2-it,.lp .cx-wg > *,.lp .cx-spot > *,.lp .cx-gcl > *,.lp .cx-wyg > *,.lp .cx-pgrid > *,.lp .cx-chg > *,.lp .cx-cards > *,.lp .cx-tab,.lp .px-kg > *,.lp .af-tg > *,.lp .px-cards .tabs button{scroll-snap-align:center!important}
+/* iPhone Safari (owner, Dec 26): card rows snap to the left edge inside the row's padding, like the plan cards, instead of the centre, and a swipe that
+   reaches a row's end stays in the row (no page drag, no back-swipe). The certificate strip keeps its centred design. */
+.lp .hw2-card,.lp .vw2-card,.lp .st2-it,.lp .cx-wg > *,.lp .cx-spot > *,.lp .cx-gcl > *,.lp .cx-wyg > *,.lp .cx-pgrid > *,.lp .cx-chg > *,.lp .cx-cards > *,.lp .px-kg > *,.lp .af-tg > *{scroll-snap-align:start!important}
+.lp .hw2-steps,.lp .vw2-track,.lp .cx-wg,.lp .cx-spot,.lp .cx-gcl,.lp .cx-wyg,.lp .cx-pgrid,.lp .cx-cards{scroll-padding-inline:20px}
+.lp .hw2-steps,.lp .vw2-track,.lp .px-shelf,.lp .px-cards .tabs,.lp .ce2-strip,.lp .cx-tabs,.lp .cx-wg,.lp .cx-spot,.lp .cx-gcl,.lp .cx-wyg,.lp .cx-pgrid,.lp .cx-chg,.lp .cx-cards,.lp .af-tg,.lp .px-kg,.lp .bx-chips,.lp .st2-grid{overscroll-behavior-x:contain;-webkit-overflow-scrolling:auto}
 .lp .px-shelf,.lp .px-cards .tabs,.lp .cx-tabs{position:relative}
 .lp .px-cards .tabs.sw-end,.lp .px-cards .tabs.sw-none{-webkit-mask-image:none;mask-image:none}
 .lp .px-odds{scroll-margin-top:85px}
