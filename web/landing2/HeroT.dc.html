@@ -6072,7 +6072,7 @@ class Component extends DCLogic {
         const dropsTxt = (x, j) => (!x.odds[j] ? '' : x.drops[j].length ? x.drops[j].map((d) => d.name + (d.only ? ' (' + d.only + ')' : '')).join(' · ') : 'No card at this rarity right now, so a draw here gives a card of the nearest rarity that has one.');
         // the split cards, for the line about them (left out when no pack can drop one)
         const splits = CARDS.filter((c) => c.t === 'split'); const splitR = RN.filter((r) => splits.some((c) => c.r === r));
-        const split = splits.length ? { t: splits.some((c) => c.add) ? 'Pull a Split Boost' : 'Pull a Bigger Split', d: listTxt(splitR) + ' cards raise your profit split on a funded account, up to ' + Math.max(...splits.map((c) => c.to || PKD.splitMax)) + '%.' } : null;
+        const split = splits.length ? { t: splits.some((c) => c.add) ? 'Pull a Split Boost' : 'Pull a Bigger Split', d: listTxt(splitR) + ' cards raise your profit split on a funded account, up to ' + Math.max(...splits.map((c) => c.to || PKD.splitMax)) + '%. They come only in free packs, never in packs opened with credits.' } : null;
         // {items} in a card type's text (Back Office › Packs › Cards), written from the cards of that type that can be drawn
         const items = (k, list) => {
           const uniq = (a) => a.filter((v, i) => a.indexOf(v) === i);

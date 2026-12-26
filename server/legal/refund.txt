@@ -14,7 +14,7 @@ lead: When you can get your money back, how to ask, and how long it takes. This 
 
 **Bundles and multi-account orders.** An order with several accounts is refunded as a whole if none of its accounts has traded. If you want to keep some of the accounts, we can refund part of the order instead: the price you paid, minus what the accounts you keep would have cost on their own at the discount for that smaller number of accounts. We show you the amount before we refund it.
 
-**Credits.** Credits you bought can be refunded within 14 days of purchase. We refund the share of the credits you have not spent. If you opened packs with credits from that purchase and have not used any card from them, we can undo those packs and refund those credits too.
+**Credits.** Credits you bought can be refunded within 14 days of purchase. We refund the share of that purchase's credits, bonus credits included, that you have not spent. If you opened packs with credits from that purchase and have not used any card from them, we can undo those packs and refund those credits too.
 
 **Discounted orders.** We refund what you actually paid, not the full list price. A promo or reward code used on a refunded order is not returned unless the code was a personal reward card, which we put back in your account if it can still be used.
 
@@ -25,7 +25,8 @@ lead: When you can get your money back, how to ask, and how long it takes. This 
 - Evaluations that were passed or failed, and funded accounts
 - Add-ons bought after the account traded
 - Purchases more than 14 days old
-- Free accounts, free packs, rewards and prizes
+- Free accounts, free packs, earned credits, rewards and prizes
+- Packs opened with credits, except as described under Credits above
 - Orders on accounts closed for breaking our Terms or rules
 
 ## Free packs, credits and rewards from a refunded order
@@ -42,10 +43,10 @@ If your refund is approved, the account is closed right away and can no longer p
 - We cannot refund to a different card, account or person
 
 ## Chargebacks
-Please contact us before you dispute a charge with your bank. A chargeback pauses the accounts and payouts connected to that payment. If the chargeback is decided in your favor, those accounts are closed and any related payouts may be denied or reversed, as set out in the Terms of Service.
+Please contact us before you dispute a charge with your bank. A chargeback pauses the accounts and payouts connected to that payment. If the chargeback is decided in your favor, those accounts are closed and any related payouts may be denied or reversed, as set out in the Terms of Service. If you charge back a purchase of credits, we take back those credits and, where they were spent, the packs and cards opened with them.
 
 ## Your legal rights
-If you live in the European Union, the United Kingdom or another place that gives consumers a right to cancel online purchases, you ask us at checkout, by ticking the box that you want your account to start right away, to give you access immediately. Because the service starts when your account is delivered, your right to cancel ends once you start using the account, which includes placing a trade. Until then you can cancel under this policy. Nothing in this policy limits rights you have under the law where you live that cannot be waived by contract.
+If you live in the European Union, the United Kingdom or another place that gives consumers a right to cancel online purchases, you ask us at checkout, by ticking the box that you want your account to start right away, to give you access immediately. When you buy credits you ask us to add them to your account right away; your right to cancel ends for credits you spend, and credits you have not spent can be refunded as described above. Because the service starts when your account is delivered, your right to cancel ends once you start using the account, which includes placing a trade. Until then you can cancel under this policy. Nothing in this policy limits rights you have under the law where you live that cannot be waived by contract.
 
 ## Contact
 {company}

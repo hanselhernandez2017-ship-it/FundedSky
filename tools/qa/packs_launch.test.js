@@ -33,7 +33,7 @@ const LINEUP = {
   Mythic: ['Founding Trader']
 };
 const ODDS = { takeoff: [62, 30, 6.5, 1.2, 0.28, 0.02], climb: [52, 35, 10.5, 2, 0.45, 0.05], jet: [43, 37, 15, 4, 0.9, 0.1], strato: [0, 63, 30, 5.5, 1.3, 0.2], orbit: [0, 0, 87, 10, 2.6, 0.4] };
-const MONEY = ['esplit', 'efast', 'l100', 'mcash'];
+const MONEY = ['esplit', 'efast', 'l100', 'mcash', 'efree90', 'lpair', 'rfeeback'];
 
 // ---------- pure ----------
 test('launch lineup: 22 cards by rarity, status cards cost nothing, payout cards earned only, $500 card held, launch odds and minimums', () => {
@@ -73,7 +73,7 @@ test('draws: the shop pool never gives a card that changes payouts; a capped car
   const cfg = PK.withCatalog(PK.normalize(null), cat);
   for (let i = 0; i < 3000; i++) { const p = cfg.packs[i % 5]; const cd = PK.drawOne(cfg, p.odds, { src: 'shop' }); assert.ok(!MONEY.includes(cd.id), 'shop drew ' + cd.id); }
   const epic = new Set(); for (let i = 0; i < 400; i++) epic.add(PK.drawOne(cfg, [0, 0, 0, 100, 0, 0], { src: 'shop' }).id);
-  assert.deepEqual([...epic].sort(), ['efree90', 's_anim']);
+  assert.deepEqual([...epic].sort(), ['s_anim']);
   const ep2 = new Set(); for (let i = 0; i < 600; i++) ep2.add(PK.drawOne(cfg, [0, 0, 0, 100, 0, 0], { src: 'earned' }).id);
   assert.deepEqual([...ep2].sort(), ['efast', 'efree90', 'esplit', 's_anim']);
   const leg = new Set(); for (let i = 0; i < 300; i++) leg.add(PK.drawOne(cfg, [0, 0, 0, 0, 100, 0], { src: 'earned', blocked: new Set(['l100']) }).id);

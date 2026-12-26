@@ -95,7 +95,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 <div style="display: flex; flex-direction: column; gap: 10px;">
 <p class="fs-steps" style="margin: 0; font-size: 13px; letter-spacing: 0; color: #9C9693; font-weight: 500;">Step 1 of 2</p>
 <h1 class="fs-h1" style="margin: 0; font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.03em;">Buy Credits.</h1>
-<p class="fs-lead" style="margin: 0; font-size: 17px; line-height: 26px; color: #D4CFCD;">You have <span style="color: #F4F2F1; font-family: \'Geist Mono\', monospace;">{{ balTxt }}</span> credits. Credits pay for packs and never expire.</p>
+<p class="fs-lead" style="margin: 0; font-size: 17px; line-height: 26px; color: #D4CFCD;">You have <span style="color: #F4F2F1; font-family: \'Geist Mono\', monospace;">{{ balTxt }}</span> credits. Credits pay for packs and rewards. {{ keepTxt }}</p>
 </div>
 
 <fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; min-width: 0;">
@@ -247,6 +247,8 @@ class Component extends DCLogic {
     if (k.cr > k.base) lines.push({ label: `${st.custom ? 'Bonus' : 'Bundle Bonus'} (${k.bonus}%)`, amount: '+' + fmt(k.cr - k.base), color: '#5FD39B' });
     if (cryptoCr) lines.push({ label: `Crypto Bonus (${C.cryptoBonus}%)`, amount: '+' + fmt(cryptoCr), color: '#5FD39B' });
     if (k.bad) lines.length = 0;
+    // what credits are worth in dollars, shown before paying (Terms: Credits)
+    lines.push({ label: 'Worth', amount: fmt(C.perDollar) + ' credits = $1', color: '#9C9693' });
     lines.push({ label: 'Balance After', amount: fmt(st.bal + (k.bad ? 0 : total)) + ' credits', color: '#9C9693' });
     return {
       balTxt: fmt(st.bal), bundles, custom: st.custom, customAmt: st.amt, customCredits: k.bad ? '—' : fmt(k.cr), cMin: C.custom.min, cMax: cMaxNow || C.custom.max, customErr: st.custom ? k.bad : '', customBad: !!(st.custom && k.bad),
@@ -257,7 +259,7 @@ class Component extends DCLogic {
       agreed: st.agreed, notAgreed: !st.agreed, toggleAgree: () => this.setState({ agreed: !st.agreed }),
       card: st.card, exp: st.exp, cvc: st.cvc, set_card: setF('card'), set_exp: setF('exp'), set_cvc: setF('cvc'),
       ini: ((me.first || '')[0] || '') + ((me.last || '')[0] || ''), firstName: me.first || '', fullName: `${me.first || ''} ${me.last || ''}`, emailLine: me.email || '',
-      sumTitle: k.bad ? (st.custom ? 'Custom Amount' : 'Credits') : fmt(total) + ' Credits', sumSub: 'For Packs · Never Expire', lines, total: price,
+      sumTitle: k.bad ? (st.custom ? 'Custom Amount' : 'Credits') : fmt(total) + ' Credits', sumSub: 'For Packs and Rewards', keepTxt: 'Credits don\'t expire while your FundedSky account is open.', lines, total: price,
       payLabel: st.busy ? 'Working…' : k.bad ? 'Pay' : 'Pay ' + price, payLabel0: k.bad ? 'Pay' : 'Pay ' + price, payShort: st.busy ? '…' : 'Pay', busy: st.busy, err: st.err, submit: () => this.submit(), fallback: !!st.fallback, payBackup: () => this.submit(true),
       secureNote: tp ? 'Press Pay and enter your card in the secure payment window. FundedSky never sees your card number.' : 'You enter your card on our payment processor\'s secure page after you press Pay.',
       cryptoNote: cfg.crypto ? 'Pay with USDC, USDT or other coins on a secure payment page. Crypto payments are final.' : 'Crypto checkout is not available yet. Use a card.',

@@ -34,8 +34,9 @@ const P = () => require('./packs');
 const SOURCES = ['earned', 'shop'];
 const SLOTS = ['cardBack', 'badge', 'frame', 'role', 'foil'];
 const SLOT_WORDS = { cardBack: 'Card Back', badge: 'Profile Badge', frame: 'Leaderboard Frame', role: 'Discord Role', foil: 'Foil Card' };
-// Effects that change what a funded account pays out: never in the shop pool (owner and legal review, Dec 23 2026)
-const MONEY_FX = ['split', 'balance', 'fastTrack'];
+// Effects that change what a funded account pays out: never in the shop pool (owner and legal review, Dec 23 2026). freeAddon too:
+// a free 90% Split or Fee Back add-on changes the payout (Terms 4.3, Dec 26 2026)
+const MONEY_FX = ['split', 'balance', 'fastTrack', 'freeAddon'];
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const whole = (v, d = 0) => Math.max(0, Math.round(num(v, d)));
 const fmt = (n) => Number(n).toLocaleString('en-US');

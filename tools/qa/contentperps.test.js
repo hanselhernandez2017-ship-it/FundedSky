@@ -159,17 +159,18 @@ T2('legalOnce: records the current version for the changed documents once, asks 
   await db.q('DELETE FROM kv WHERE k = ANY($1)', [[CP.LEGAL_KEY, 'list.docs']]);
   await put('list.docs', [{ n: 'Affiliate Terms', v: '1.1', at: '2026-01-01T00:00:00Z', ask: true, url: '/affiliate-terms', prev: '1.0' }, { n: 'Risk Disclosure', v: '2.0', at: '2026-01-01T00:00:00Z', ask: true, url: '/risk-disclosure', prev: '1.0' }]);
   const rec = await CP.legalOnce();
-  // 4.2 (Terms Discounts: reward codes and pack cards count toward the total limit): only the Terms changed, so only it gets the new version
-  assert.deepEqual(rec.map((x) => x.doc).sort(), ['Terms of Service']); assert.deepEqual(CP.LEGAL_CHANGED, ['terms']);
+  // 4.3 (the credits shop): only the Terms and the Refund Policy changed, so only they get the new version
+  assert.deepEqual(rec.map((x) => x.doc).sort(), ['Refund Policy', 'Terms of Service']); assert.deepEqual(CP.LEGAL_CHANGED, ['terms', 'refund']);
   const list = await get('list.docs');
   assert.equal(list.find((x) => x.n === 'Affiliate Terms').v, '1.1', 'unchanged documents are left alone');
-  const risk = list.find((x) => x.n === 'Risk Disclosure'); assert.equal(risk.v, '2.0', 'not changed in 4.2: left as it was'); assert.equal(risk.ask, true);
-  assert.equal(list.find((x) => x.n === 'Refund Policy'), undefined, 'the Refund Policy did not change in 4.2'); assert.equal(list.find((x) => x.n === 'Terms of Service').ask, true);
+  const risk = list.find((x) => x.n === 'Risk Disclosure'); assert.equal(risk.v, '2.0', 'not changed in 4.3: left as it was'); assert.equal(risk.ask, true);
+  // the Refund Policy gets 4.3 but is not asked again (board default); the Terms are
+  assert.equal(list.find((x) => x.n === 'Refund Policy').v, '4.3'); assert.equal(list.find((x) => x.n === 'Refund Policy').ask, false); assert.equal(list.find((x) => x.n === 'Terms of Service').ask, true);
   assert.equal(await CP.legalOnce(), null, 'runs once');
   // a trader who accepted before is asked again for the Terms only; after accepting, nothing is pending
   const u = { id: -1, agreements: { terms: '2026-12-01T00:00:00Z', privacy: '2026-12-01T00:00:00Z', risk: '2026-12-01T00:00:00Z' } };
   const p = await L.pending(u); assert.deepEqual(p.map((x) => x.key).sort(), ['terms']); assert.ok(p.every((x) => x.v === LD.VERSION));
   const now = new Date(Date.now() + 1000).toISOString(); u.agreements = { terms: now, privacy: now, risk: now };
   assert.deepEqual(await L.pending(u), []);
-  assert.deepEqual(LD.pending(), [], 'no legal text waits for review'); assert.equal(LD.VERSION, '4.2'); assert.match(LD.EFFECTIVE, /^2026-\d\d-\d\d$/);
+  assert.deepEqual(LD.pending(), [], 'no legal text waits for review'); assert.equal(LD.VERSION, '4.3'); assert.match(LD.EFFECTIVE, /^2026-\d\d-\d\d$/);
 });
