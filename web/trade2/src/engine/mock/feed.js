@@ -118,12 +118,27 @@ export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets
     return out;
   }
 
+  /* Levels beyond the 60 simulated ones, so a grouped book and the depth chart have enough rows. Built from the same sizes,
+     without drawing random numbers, so prices and matching are unchanged. */
+  function deepen(s, b, n) {
+    const bids = b.bids.slice();
+    const asks = b.asks.slice();
+    const far = (sizes, i) => roundTo(sizes[i % LEVELS] * 4 / (1 + (i % LEVELS) * 0.05), s.m.sizeStep);
+    for (let i = LEVELS; i < Math.min(n, 12000); i++) {
+      const bp = b.bids[0][0] - i * s.bookTick;
+      if (bp > 0) bids.push([roundTo(bp, s.m.tick), far(s.bidSizes, i)]);
+      asks.push([roundTo(b.asks[0][0] + i * s.bookTick, s.m.tick), far(s.askSizes, i)]);
+    }
+    return { bids, asks };
+  }
+
   function book(id, depth = 20, g = 0) {
     const s = S.get(id);
     const b = rawBook(s);
     const gg = g && g > s.bookTick ? g : 0;
-    const bids = group(b.bids, gg, true, s.m.tick, s.m.sizeStep).slice(0, depth);
-    const asks = group(b.asks, gg, false, s.m.tick, s.m.sizeStep).slice(0, depth);
+    const deep = gg ? deepen(s, b, Math.ceil(depth * gg / s.bookTick) + 1) : b;
+    const bids = group(deep.bids, gg, true, s.m.tick, s.m.sizeStep).slice(0, depth);
+    const asks = group(deep.asks, gg, false, s.m.tick, s.m.sizeStep).slice(0, depth);
     const bb = b.bids[0][0];
     const ba = b.asks[0][0];
     return { market: id, bids, asks, mid: roundTo((bb + ba) / 2, s.m.tick / 10), spread: roundTo(ba - bb, s.m.tick), bookTick: s.bookTick, ts: now() };
