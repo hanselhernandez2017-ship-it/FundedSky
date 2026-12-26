@@ -591,7 +591,6 @@
 .fsbo .afs-size small{margin-top:2px}
 .fsbo .afs-form textarea{min-height:140px;resize:vertical}
 .fsbo .afs-agree{display:flex;gap:12px;align-items:flex-start;padding:20px 0;border-top:1px solid var(--ln2);font-size:13.5px;line-height:1.5;color:var(--t2);cursor:pointer;flex-wrap:wrap}
-.fsbo .afs-agree input{width:18px;height:18px;flex:none;margin:1px 0 0;accent-color:var(--sky);cursor:pointer}
 .fsbo .afs-agree span{flex:1;min-width:0}
 .fsbo .afs-agree a{color:var(--sky)}
 .fsbo .afs-agree .ferr{flex-basis:100%;margin-left:30px}
@@ -634,16 +633,16 @@
 .fsbo .afs-ic svg{width:16px;height:16px}
 .fsbo .afs-ic.website,.fsbo .afs-ic.other{color:var(--mu)}
 .fsbo .afs-ic.website svg,.fsbo .afs-ic.other svg{width:17px;height:17px}
-/* checkboxes in the FundedSky style (same as checkout): rounded square, sky blue with a dark tick when on */
-.fsbo .afs-agree input[type=checkbox]{appearance:none;-webkit-appearance:none;width:20px;height:20px;margin:0;flex:none;border:1.5px solid var(--ln3,#3A3A40);border-radius:5px;background:var(--in,var(--p1));display:inline-grid;place-content:center;cursor:pointer;transition:background .15s,border-color .15s;accent-color:auto}
-.fsbo .afs-agree input[type=checkbox]::before{content:"";width:11px;height:11px;background:var(--bg,#08080A);clip-path:polygon(12% 50%,0 63%,40% 100%,100% 22%,87% 10%,40% 74%);transform:scale(0);transition:transform .12s}
-.fsbo .afs-agree input[type=checkbox]:hover{border-color:var(--sky)}
-.fsbo .afs-agree input[type=checkbox]:checked{background:var(--sky);border-color:var(--sky)}
-.fsbo .afs-agree input[type=checkbox]:checked::before{transform:scale(1);background:#08080A}
-.fsbo.light .afs-agree input[type=checkbox]:checked::before{background:#fff}
-.fsbo .afs-agree input[type=checkbox]{border-color:#3A3A40;background:#08080A}.fsbo.light .afs-agree input[type=checkbox]:not(:checked){border-color:#C9CDD4;background:#fff}
-.fsbo .afs-agree input[type=checkbox]:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){.fsbo .afs-agree input[type=checkbox],.fsbo .afs-agree input[type=checkbox]::before{transition:none}}
+/* the dashboard checkbox, <input type="checkbox" class="fs-check"> (same as checkout): rounded square, sky blue when on, dark tick on dark and white on light */
+.fsbo input.fs-check{appearance:none;-webkit-appearance:none;width:20px;height:20px;margin:0;flex:none;border:1.5px solid var(--ln3,#3A3A40);border-radius:5px;background:var(--in,var(--p1));display:inline-grid;place-content:center;cursor:pointer;transition:background .15s,border-color .15s;accent-color:auto}
+.fsbo input.fs-check::before{content:"";width:11px;height:11px;background:var(--bg,#08080A);clip-path:polygon(12% 50%,0 63%,40% 100%,100% 22%,87% 10%,40% 74%);transform:scale(0);transition:transform .12s}
+.fsbo input.fs-check:hover{border-color:var(--sky)}
+.fsbo input.fs-check:checked{background:var(--sky);border-color:var(--sky)}
+.fsbo input.fs-check:checked::before{transform:scale(1);background:#08080A}
+.fsbo.light input.fs-check:checked::before{background:#fff}
+.fsbo input.fs-check{border-color:#3A3A40;background:#08080A}.fsbo.light input.fs-check:not(:checked){border-color:#C9CDD4;background:#fff}
+.fsbo input.fs-check:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.fsbo input.fs-check,.fsbo input.fs-check::before{transition:none}}
 
 /* logo: the perps badge is set at the wordmark's own size in a box as tall as the wordmark (Tradeify-style proportions, FundedSky colours) */
 .fsbo .logo i{font-size:21px;padding:.02em .31em .34em .25em;border-radius:.26em;letter-spacing:-.03em;font-weight:650;line-height:.86;margin-left:-.07em;position:relative;top:.09em}
