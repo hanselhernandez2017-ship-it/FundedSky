@@ -29,7 +29,6 @@ a{color:#7CC4FF}a:hover{color:#A9D8FF}
 .fs-bar{display:none;z-index:30}
 .fs-mini{width:18px;height:25px;border-radius:3px;flex:none;position:relative;overflow:hidden;display:block}
 .fs-mini:after{content:'';position:absolute;inset:0;background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.3) 50%,transparent 65%)}
-.fs-dots{display:none}
 .fs-gc{display:grid!important;grid-template-columns:auto minmax(0,1fr) auto;align-items:center!important}
 .fs-gval{align-self:center}
 .fs-g4p{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
@@ -44,7 +43,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 .fs-steps,.fs-secure{display:none!important}
 .fs-g4p,.fs-bnc{display:flex!important;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:10px!important;margin:0 -20px;padding:0 20px 2px;scroll-padding:0 20px}
 .fs-g4p::-webkit-scrollbar,.fs-bnc::-webkit-scrollbar{display:none}
-.fs-dots{display:flex;justify-content:center;gap:6px;margin-top:-2px}.fs-dots i{display:block;height:6px;border-radius:3px;transition:width .2s,background .2s}
+.fs-g4p + .sw-dots,.fs-bnc + .sw-dots{margin:-11px 0 -9px}
 .fs-lt,.fs-bt{flex:0 0 calc((100vw - 40px) * .6);scroll-snap-align:start;scroll-snap-stop:always;min-height:0!important;padding:12px!important}
 .fs-fph{flex-direction:column;align-items:flex-start!important}
 .fs-gc{display:grid!important;grid-template-columns:minmax(0,1fr);gap:12px 14px!important;padding:16px!important;align-items:start!important}
@@ -63,7 +62,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 .fs-h1{font-size:min(28px,8.4vw)!important;line-height:32px!important}
 .fs-h1>span{display:block;text-wrap:balance}
 .fs-swh{display:flex;align-items:center;justify-content:center;gap:6px;margin:0;font-size:13px;line-height:18px;font-weight:600;color:#9C9693;text-align:center}.fs-swh svg{flex:none}
-.fs-g3.sw-none+.fs-swh,.fs-g4.sw-none+.fs-swh,.fs-dots:not(:has(i))+.fs-swh{display:none}
+.fs-g3.sw-none+.fs-swh,.fs-g4.sw-none+.fs-swh,.sw-dots:not(.sw-on)+.fs-swh{display:none}
 #rulebox>div{flex-wrap:wrap;row-gap:2px!important}#rulebox dd{margin-left:auto!important;text-wrap:balance}
 .fs-ll{text-wrap:balance}
 .fs-go{min-width:132px;justify-content:center;box-sizing:border-box}
@@ -213,7 +212,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </button>
 </sc-for>
 </div>
-<div class="fs-dots" aria-hidden="true"><sc-for list="{{ bunDots }}" as="d" hint-placeholder-count="4"><i style="width: {{ d.w }}; background: {{ d.c }};"></i></sc-for></div>
+<div class="sw-dots" id="sw-dots-bun" data-keep data-dots="Bundle" role="group" aria-label="Bundles"></div>
 <p class="fs-swh">Swipe to see every bundle <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 </sc-if><sc-if value="{{ noBundles }}"><p style="margin: 0; font-size: 13px; line-height: 18px; color: #9C9693;">{{ noBundlesTxt }}</p></sc-if>
 <sc-if value="{{ hasLadder }}">
@@ -228,7 +227,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 </div>
 </sc-for>
 </div>
-<div class="fs-dots" aria-hidden="true"><sc-for list="{{ ladDots }}" as="d" hint-placeholder-count="4"><i style="width: {{ d.w }}; background: {{ d.c }};"></i></sc-for></div>
+<div class="sw-dots" id="sw-dots-lad" data-keep data-dots="Free Pack Step" role="group" aria-label="Free Packs"></div>
 <p class="fs-swh">Swipe to see every pack <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></p>
 <div class="fs-gc" style="display: flex; flex-wrap: wrap; align-items: center; gap: 18px 28px; padding: 20px 22px; border: 1px dashed {{ goal.line }}; border-radius: 8px; background: {{ goal.bg }};">
 <div class="fs-gcv" aria-hidden="true" style="position: relative; width: {{ goal.vw }}; height: {{ goal.vh }}; flex: none; isolation: isolate;">
@@ -430,7 +429,7 @@ class Component extends DCLogic {
     const mt = (window.FSPAY && FSPAY.cfg && FSPAY.cfg.maint) || '';
     const on = { bg: '#13202E', bd: '#7CC4FF', sub: '#D4CFCD', fg: '#F4F2F1', ring: '6px solid #7CC4FF' };
     const off = { bg: '#111113', bd: '#26262A', sub: '#9C9693', fg: '#D4CFCD', ring: '1.5px solid #3A3A40' };
-    const empty = { hasRoute: false, routes: [], actFee: '', actNote: '', planCols: 'repeat(2, minmax(0, 1fr))', showBundles: false, noBundles: false, noBundlesTxt: '', bundleSub: '', bundleLead: '', bundleCls: 'fs-g3', bundleCols: 'repeat(3, minmax(0, 1fr))', bunDots: [], bunScroll: () => {}, hasAddons: false, leadText: st.catErr ? 'We could not load the plans. Check your connection and try again.' : 'Pick an account and a size. Every account trades on FundedSky Trade.', catErr: !!st.catErr, retryCat: () => this.retryCat(), hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: st.catErr ? 'Unavailable' : 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: st.catErr ? '.45' : '1', ctaOff: st.catErr ? 'true' : 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
+    const empty = { hasRoute: false, routes: [], actFee: '', actNote: '', planCols: 'repeat(2, minmax(0, 1fr))', showBundles: false, noBundles: false, noBundlesTxt: '', bundleSub: '', bundleLead: '', bundleCls: 'fs-g3', bundleCols: 'repeat(3, minmax(0, 1fr))', bunScroll: () => {}, hasAddons: false, leadText: st.catErr ? 'We could not load the plans. Check your connection and try again.' : 'Pick an account and a size. Every account trades on FundedSky Trade.', catErr: !!st.catErr, retryCat: () => this.retryCat(), hasCodes: false, myCodes: [], codesTitle: '', codesMore: false, codesOpen: false, codesToggle: '', toggleCodes: () => {}, codeBox: false, toggleCodeBox: () => {}, codeHead: 'Have a Code?', codeChev: '▼', codeSum: '', codeSumColor: '#9C9693', rulesAll: [], rulesSum: [], rulesHead: '', rulesAria: 'Show the full rules', rulesOpen: false, rulesChev: '', toggleRules: () => {}, blockMsg: '', plans: [], sizes: [], addons: [], bundles: [], cart: [], lines: [], rules: {}, total: '…', accountsLabel: st.catErr ? 'Unavailable' : 'Loading', activeLabel: '', activeQty: 1, atMin: true, atMax: false, feeTerms: '', ctaOp: st.catErr ? '.45' : '1', ctaOff: st.catErr ? 'true' : 'false', loginHref: '/login?next=/checkout', nextHref: '#', rulesHref: '#', rulesNote: '', loginText: 'Log In', meOut: !st.me, meIn: !!st.me, ini: st.me ? ((st.me.first || '')[0] || '') + ((st.me.last || '')[0] || '') : '', firstName: st.me ? st.me.first : '' };
     if (!cat) return empty;
     const cur = st.cart.find((c) => c.id === st.active) || st.cart[0];
     const P = (id) => cat.plans.find((p) => p.id === id);
@@ -518,8 +517,7 @@ class Component extends DCLogic {
     // Free packs with the order (Back Office › Packs › Checkout Rewards). Hidden when packs are switched off.
     const LD = cat.packLadder; const hasLadder = !!(LD && LD.tiers && LD.tiers.length);
     const CHIP = { takeoff: ['linear-gradient(120deg,#3D8BDB,#123B6E)', 'rgba(76,155,232,.3)', '#BFE3FF'], climb: ['linear-gradient(120deg,#1E9A6E,#0A3D2B)', 'rgba(21,128,92,.3)', '#B8F5DA'], jet: ['linear-gradient(120deg,#7454E0,#2A1670)', 'rgba(142,108,240,.32)', '#DCD0FF'], strato: ['linear-gradient(120deg,#D9A030,#6B4508)', 'rgba(245,192,78,.32)', '#FFF1C4'], orbit: ['linear-gradient(120deg,#8E97A8,#2A303B)', 'rgba(126,135,152,.3)', 'white'] };
-    let ladder = [], goal = {}, packNudge = '', ladDots = [], ladAt = null;
-    const dotsOf = (li, n) => (n < 2 ? [] : Array.from({ length: n }, (t, i) => ({ w: i === Math.min(li, n - 1) ? '18px' : '6px', c: i === Math.min(li, n - 1) ? '#7CC4FF' : '#3A3A40' })));
+    let ladder = [], goal = {}, packNudge = '', ladAt = null;
     if (hasLadder) {
       const LAD = LD.tiers; const PKD = (k) => LD.packs.find((x) => x.id === k) || { id: k, short: k, usd: 0 };
       // a 2-Step plan with no switch of its own follows its family's (server packs.ladderFor)
@@ -551,12 +549,12 @@ class Component extends DCLogic {
         act: () => { if (gotTop || !curOk || needMin) return; let need = leftN; const cart = st.cart.map((c) => { if (c.id !== cur.id || !need) return c; const add = Math.min(need, 5 - c.qty); need -= add; return Object.assign({}, c, { qty: c.qty + add }); }); let nid = st.nextId; while (need > 0) { const q = Math.min(5, need); cart.push({ id: nid++, plan: cur.plan, size: cur.size, platform: '', addons: {}, qty: q }); need -= q; } this.setCart(cart, { nextId: nid }); },
         line: gotTop ? '#7CC4FF' : '#3A3A40', bg: gotTop ? '#13202E' : '#111113', fx: gotTop ? 'none' : 'saturate(.35) brightness(.7)' };
       packNudge = !curOk && !nAcc ? `Free packs come with ${okTxt} accounts` : !curOk && nextT ? `${okTxt} accounts count toward free packs` : nextT ? (nAcc >= nextT.n ? `${title(nextT)} with orders from $${Number(nextT.min).toLocaleString('en-US')}` : `Add ${nextT.n - nAcc} more for ${title(nextT)}`) : 'Top reward unlocked';
-      ladDots = dotsOf(st.ladIdx || 0, st.ladN || LAD.length); ladAt = tier ? LAD.indexOf(tier) : 0;
+      ladAt = tier ? LAD.indexOf(tier) : 0;
     }
-    // the phone sliders (free packs, bundles): the dots follow the card in view
-    const carScroll = (cls, ik, nk) => (e) => { const el = e.target && e.target.classList && e.target.classList.contains(cls) ? e.target : e.currentTarget; if (!el || !el.children) return; const car = this._car = this._car || {}; const ck = cls === 'fs-bnc' ? 'bun' : 'lad'; const S = car[ck] = car[ck] || {}; S.left = el.scrollLeft; S.at = Date.now(); const max = el.scrollWidth - el.clientWidth; const k = el.children; const step = k.length > 1 ? k[1].offsetLeft - k[0].offsetLeft : 162; const n = max <= 0 ? 1 : k.length; const i = max <= 0 ? 0 : el.scrollLeft >= max - 4 ? n - 1 : Math.min(n - 1, Math.round(el.scrollLeft / step)); if (i !== (st[ik] || 0) || n !== st[nk]) this.setState({ [ik]: i, [nk]: n }); };
-    const ladScroll = carScroll('fs-g4p', 'ladIdx', 'ladN'); const bunScroll = carScroll('fs-bnc', 'bunIdx', 'bunN');
-    const bunDots = dotsOf(st.bunIdx || 0, st.bunN || bundles.length); let bunAt = 0; bundles.forEach((b, i) => { if (b.on) bunAt = i; });
+    // the phone sliders (free packs, bundles): carSync keeps each one where the trader left it (the dots are web/runtime/swipe.js's)
+    const carScroll = (cls) => (e) => { const el = e.target && e.target.classList && e.target.classList.contains(cls) ? e.target : e.currentTarget; if (!el || !el.children) return; const car = this._car = this._car || {}; const ck = cls === 'fs-bnc' ? 'bun' : 'lad'; const S = car[ck] = car[ck] || {}; S.left = el.scrollLeft; S.at = Date.now(); };
+    const ladScroll = carScroll('fs-g4p'); const bunScroll = carScroll('fs-bnc');
+    let bunAt = 0; bundles.forEach((b, i) => { if (b.on) bunAt = i; });
     // the card each slider should show (carSync, after the paint): the pack tier the cart reaches, the last bundle step it gets
     this._carT = { lad: ladAt, bun: bundles.length ? bunAt : null };
     // an activation fee is charged after passing only on sizes that have one (Starter): say which, and how much
@@ -570,7 +568,7 @@ class Component extends DCLogic {
       bundleSub: LAD ? 'Stacks With Your Code' : 'Buy More, Pay Less', bundleLead: LAD ? `Each extra ${(P(curF) || P(cur.plan) || {}).short || ''} account costs less.${hasRoute ? ' 1-Step and 2-Step count together.' : ''} Any sizes count.${cat.maxDiscountPct ? ` Up to ${cat.maxDiscountPct}% off in total.` : ''}`.replace('  ', ' ') : '', bundleCls: LAD && ladTiles.length > 3 ? 'fs-g4l' : 'fs-g3', bundleCols: LAD && ladTiles.length > 3 ? 'repeat(' + ladTiles.length + ', minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
       // the activation fee of the size being edited, said plainly next to the sizes (Starter): charged only after passing
       actFee: sd.activation ? '+' + M(sd.activation) : '', actNote: sd.activation ? 'when you pass: a one-time activation fee, charged only after you pass and before your funded account opens. Not charged today.' : '',
-      plans, planCols: 'repeat(' + Math.min(4, heads.length) + ', minmax(0, 1fr))', hasRoute, routes, sizes, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladDots, ladScroll, bunDots, bunScroll,
+      plans, planCols: 'repeat(' + Math.min(4, heads.length) + ', minmax(0, 1fr))', hasRoute, routes, sizes, addons, bundles, cart, lines, rules, hasLadder, ladder, goal, packNudge, ladScroll, bunScroll,
       multi: many, lineCount: st.cart.length, activeIndex: st.cart.findIndex((c) => c.id === cur.id) + 1,
       activeLabel: pc.short + ' · ' + K(cur.size), activeQty: cur.qty, atMin: cur.qty <= 1, atMax: cur.qty >= 5,
       inc: () => this.updActive((c) => ({ qty: Math.min(5, c.qty + 1) })), dec: () => this.updActive((c) => ({ qty: Math.max(1, c.qty - 1) })),
