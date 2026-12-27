@@ -11,7 +11,7 @@
    Every money, rule and permission check is the server's; a refusal comes back as { ok:false, code, message } (http.js). */
 import { api, get, query } from './http.js';
 import { ERR, refuse } from '../adapter.js';
-import { toId, serverId, toAccount, toBook, toOrder, toFill, toFunding } from './accounts.js';
+import { toId, serverId, toCaps, toAccount, toBook, toOrder, toFill, toFunding } from './accounts.js';
 
 const LIST_MS = 5000;
 const POLL_MS = 3000;
@@ -37,7 +37,7 @@ async function call(path, body) {
   }
 }
 
-export function createAccountData(stream, { signedIn }) {
+export function createAccountData(stream, { signedIn, capabilities = {} }) {
   const subs = { accounts: new Set(), account: new Set(), events: new Set() };
   /* server id -> list row; server id -> { st, at } (full state); server id -> event cursors */
   const rows = new Map();
@@ -50,10 +50,25 @@ export function createAccountData(stream, { signedIn }) {
   let listTimer = null;
   let pollTimer = null;
   let seq = 0;
+  /* server id of the account the ticket is on: capabilities follow its caps */
+  let selected = null;
 
   function safe(cb, v) {
     try { cb(v); } catch (e) { console.error(e); }
   }
+
+  /* ---------- capabilities ---------- */
+  const capsOf = (sid) => {
+    const c = full.get(sid);
+    const row = rows.get(sid);
+    return toCaps((c && c.st.acct.caps) || (row && row.caps));
+  };
+  /* changed in place: the UI holds on to the engine's capabilities object */
+  const applyCaps = () => { Object.assign(capabilities, capsOf(selected)); };
+  const select = (sid) => {
+    selected = sid;
+    applyCaps();
+  };
 
   /* ---------- reads ---------- */
   function takeList(r) {
@@ -61,6 +76,7 @@ export function createAccountData(stream, { signedIn }) {
     for (const a of r.accounts || []) rows.set(String(a.id), a);
     order = (r.accounts || []).map((a) => String(a.id));
     listAt = Date.now();
+    applyCaps();
   }
   function loadList(force) {
     if (listing) return listing;
@@ -86,6 +102,7 @@ export function createAccountData(stream, { signedIn }) {
     const sid = String(st.acct.id);
     const prev = (full.get(sid) || {}).st;
     full.set(sid, { st, at: Date.now() });
+    if (sid === selected) applyCaps();
     /* an account the list does not have yet (made since the list was read) */
     if (!rows.has(sid)) loadList(true).then(pushAccounts, quiet);
     if (subs.events.size) diff(sid, prev, st);
@@ -158,6 +175,7 @@ export function createAccountData(stream, { signedIn }) {
     order = [];
     full.clear();
     cursors.clear();
+    select(null);
     listAt = Date.now();
     pushAccounts();
     for (const s of subs.account) safe(s.cb, { account: null, positions: [], orders: [] });
@@ -301,12 +319,13 @@ export function createAccountData(stream, { signedIn }) {
 
   async function placeOrder(req = {}) {
     const sid = serverId(req.accountId);
-    if (req.type && req.type !== 'market' && req.type !== 'limit') return unsupported('Stop orders');
-    if (req.tif && req.tif !== 'gtc') return unsupported(req.tif === 'ioc' ? 'IOC' : 'Post Only');
-    if (req.marginMode && req.marginMode !== 'cross') return unsupported('Isolated margin');
+    const caps = capsOf(sid);
+    if (req.type && !caps.orderTypes.includes(req.type)) return unsupported('Stop orders');
+    if (req.tif && !caps.tif.includes(req.tif)) return unsupported(req.tif === 'ioc' ? 'IOC' : 'Post Only');
+    if (req.marginMode && !caps.marginModes.includes(req.marginMode)) return unsupported('Isolated margin');
     /* a leverage sent with an opening order and different from the account's: set first (the server refuses it if not allowed).
        Never for a reduce-only order: a paused or payout-locked account may close but not change leverage. */
-    if (req.leverage && sid && req.reduceOnly !== true) {
+    if (req.leverage && sid && req.reduceOnly !== true && caps.leverageChange) {
       const c = full.get(sid);
       if (c && levOf(c.st, req.market) !== +req.leverage) {
         const lv = await setLeverage({ accountId: req.accountId, market: req.market, leverage: req.leverage });
@@ -315,6 +334,8 @@ export function createAccountData(stream, { signedIn }) {
     }
     const body = { cid: cidOf(req, 'order'), market: req.market, side: req.side, type: req.type || 'market', sz: req.size, reduceOnly: req.reduceOnly === true };
     if (body.type === 'limit') body.px = req.price;
+    if (body.type === 'stop-market') body.trigger = req.triggerPrice;
+    if (req.tif && req.tif !== 'gtc') body.tif = req.tif;
     if (req.tp != null) body.tp = req.tp;
     if (req.sl != null) body.sl = req.sl;
     const r = await act(sid, '/api/trade/order', body);
@@ -405,15 +426,19 @@ export function createAccountData(stream, { signedIn }) {
   async function getLeverage({ accountId, market } = {}) {
     const sid = serverId(accountId);
     if (!sid || !(await signedIn())) return null;
+    /* only the ticket asks, for the selected account, and it waits for the answer before it draws its order types */
+    select(sid);
     const [st, lim] = await Promise.all([stateOf(sid), limitsOf(sid, market)]);
     const max = lim.maxLev;
     const lev = levOf(st, market) || Math.min(st.defaultLev || 10, max);
     return { leverage: lev, marginMode: 'cross', max };
   }
   async function setLeverage({ accountId, market, leverage, marginMode } = {}) {
-    if (marginMode && marginMode !== 'cross') return unsupported('Isolated margin');
     const sid = serverId(accountId);
-    const r = await act(sid, '/api/trade/leverage', { market, lev: leverage });
+    const caps = capsOf(sid);
+    if (marginMode && !caps.marginModes.includes(marginMode)) return unsupported('Isolated margin');
+    if (!caps.leverageChange) return refuse(ERR.NOT_SUPPORTED, 'Leverage cannot be changed on this account.');
+    const r = await act(sid, '/api/trade/leverage', { market, lev: leverage, ...(marginMode && marginMode !== 'cross' ? { marginMode } : {}) });
     if (r.ok === false) return r;
     limitsCache.delete(sid + '|' + market);
     return { ok: true, leverage: r.lev };
@@ -451,7 +476,10 @@ export function createAccountData(stream, { signedIn }) {
     subscribe,
     seed(boot) {
       if (boot && boot.accounts) takeList({ accounts: boot.accounts });
-      if (boot && boot.account) full.set(String(boot.account.acct.id), { st: boot.account, at: Date.now() });
+      if (boot && boot.account) {
+        full.set(String(boot.account.acct.id), { st: boot.account, at: Date.now() });
+        select(String(boot.account.acct.id));
+      }
     },
     clear,
     hasEquityRoute,

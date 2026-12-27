@@ -6,7 +6,7 @@
 import { createStream } from './stream.js';
 import { createMarketData } from './channels.js';
 import { createAccountData } from './actions.js';
-import { toId, serverId } from './accounts.js';
+import { toId, serverId, toCaps } from './accounts.js';
 import { get, query } from './http.js';
 
 export function createLiveEngine(opts = {}) {
@@ -31,7 +31,9 @@ export function createLiveEngine(opts = {}) {
     return booting;
   }
   const signedIn = async () => (await getSession()).signedIn;
-  const acc = createAccountData(stream, { signedIn });
+  /* order types, tif, margin modes and leverageChange follow the selected account (actions.js changes this object in place) */
+  const capabilities = { ...toCaps(null), triggerRefs: ['mark'], positionTpSl: true, orderTpSl: true, modifyOrder: true, reduceOnly: true, timeframes: ['1m', '5m', '15m', '1h', '4h', '1d'], maxBookDepth: 20, fundingIntervalH: 1 };
+  const acc = createAccountData(stream, { signedIn, capabilities });
 
   stream.on('signedout', () => {
     session = toSession(null);
@@ -44,8 +46,7 @@ export function createLiveEngine(opts = {}) {
     /* simulated: false. In the UI it means "the preview's sample data" (Sample tags, no sign-in redirect, "Simulated Prices"):
        prices here are live. The accounts are simulated, which the page's disclosure line says. */
     info: { name: 'FundedSky Trade', version: '2.0', simulated: false, simulatedAccounts: true, defaultAccountId: opts.defaultAccountId || null, defaultMarket: opts.defaultMarket || 'BTC-PERP' },
-    /* what the engine does today: no stop entries, IOC / Post Only or isolated margin, so the ticket and sheets hide them */
-    capabilities: { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'], triggerRefs: ['mark'], positionTpSl: true, orderTpSl: true, modifyOrder: true, reduceOnly: true, timeframes: ['1m', '5m', '15m', '1h', '4h', '1d'], maxBookDepth: 20, fundingIntervalH: 1 },
+    capabilities,
 
     async connect() {
       await Promise.all([data.start(), getSession().catch((e) => console.warn('[live]', e.message))]);

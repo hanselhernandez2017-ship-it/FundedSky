@@ -6,6 +6,7 @@
                equity, upnl, positions, orders, rules: { lines, left, target, dll, maxLoss } | null, createdAt, checksWait }
      state     GET /api/trade/account and the stream's `acct` event: { acct, sum, orders, defaultLev, minNotional, markets }
                acct.rules (engine state(), null for Practice): { start, ddType, dailyLoss|null, maxLoss|null, profitTarget|null }
+     caps      on the list row and / or acct (engine='pte' accounts): { orderTypes, tif, marginModes, leverageChange }
    Fields an older server leaves out map to null rather than to a guess; the floors are always the server's, never recomputed here. */
 
 import { pairName } from '../../core/format.js';
@@ -20,6 +21,16 @@ const nextUtcMidnight = () => Math.floor(Date.now() / 86400e3) * 86400e3 + 86400
 /* 'T123' <-> '123'. Trade 2 ids are opaque strings; the server takes either form. */
 export const toId = (id) => (id == null ? null : 'T' + String(id).replace(/^T/i, ''));
 export const serverId = (id) => (id == null ? null : String(id).replace(/^T/i, ''));
+
+/* What an account without `caps` can do: no stop entries, IOC / Post Only or isolated margin, leverage can be changed. */
+const CAPS = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'] };
+
+/* the capability fields that differ by account; a field the server leaves out (or sends empty) keeps today's value */
+export function toCaps(caps) {
+  const c = caps || {};
+  const list = (k) => (Array.isArray(c[k]) && c[k].length ? c[k].slice() : CAPS[k].slice());
+  return { orderTypes: list('orderTypes'), tif: list('tif'), marginModes: list('marginModes'), leverageChange: c.leverageChange !== false };
+}
 
 /* Account status (section 1 of the plan): payout lock -> payout-review; paused or waiting rule checks -> close-only;
    closed and a liquidated Practice -> halted (no haltedUntil: staff or a reset brings it back). */
@@ -147,8 +158,8 @@ export function toOrder(o, accountId, extra = {}) {
     size: sizeOf(o),
     filled: n(o.filled) || 0,
     price: n(o.px),
-    triggerPrice: isTpSl ? n(o.trig) : null,
-    tif: 'gtc',
+    triggerPrice: isTpSl || o.type === 'stop-market' ? n(o.trig) : null,
+    tif: o.tif || 'gtc',
     reduceOnly: !!o.reduceOnly,
     /* a TP / SL with no size of its own closes the whole position */
     ...(isTpSl && o.sz == null ? { wholePosition: true } : {}),

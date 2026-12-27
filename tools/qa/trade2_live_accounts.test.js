@@ -142,3 +142,46 @@ test('a TP / SL with no size of its own is a whole-position row (order history)'
   assert.equal(o.wholePosition, true);
   assert.equal(A.toOrder({ id: '6', market: 'BTC-PERP', side: 'buy', type: 'limit', px: '1', sz: '2', filled: 0, status: 'open' }, 'T1').wholePosition, undefined);
 });
+
+test('caps: absent keeps today\'s capabilities; a PTE account\'s caps replace them', async () => {
+  const A = await load();
+  const today = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'], leverageChange: true };
+  assert.deepEqual(A.toCaps(null), today);
+  assert.deepEqual(A.toCaps({ orderTypes: [] }), today);
+  const pte = { orderTypes: ['market', 'limit', 'stop-market'], tif: ['gtc', 'ioc', 'post-only'], marginModes: ['cross'], leverageChange: false };
+  assert.deepEqual(A.toCaps(pte), pte);
+  const o = A.toOrder({ id: '7', market: 'BTC-PERP', side: 'buy', type: 'stop-market', trig: '95000', sz: '1', filled: 0, tif: 'ioc', status: 'open' }, 'T1');
+  assert.deepEqual([o.type, o.triggerPrice, o.tif], ['stop-market', 95000, 'ioc']);
+});
+
+test('capabilities follow the selected account, in place; orders are checked against the account they are for', async (t) => {
+  const { createAccountData } = await src('engine/live/actions.js');
+  const caps = { orderTypes: ['market', 'limit', 'stop-market'], tif: ['gtc', 'ioc', 'post-only'], marginModes: ['cross'], leverageChange: false };
+  const sent = [];
+  const real = global.fetch;
+  t.after(() => { global.fetch = real; });
+  global.fetch = async (url, o = {}) => {
+    if (o.body) sent.push([String(url), JSON.parse(o.body)]);
+    const id = +(/acct=(\d+)/.exec(url) || [0, 1])[1];
+    const body = String(url).includes('/limits') ? { maxLev: 5 } : String(url).includes('/accounts') ? { accounts: [row({ id: 1 }), row({ id: 2, caps })] }
+      : o.body ? { ok: false, code: 'X', message: 'stop here' } : state({ id, ...(id === 2 ? { caps } : {}) });
+    return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => body, text: async () => JSON.stringify(body) };
+  };
+  const capabilities = { reduceOnly: true };
+  const acc = createAccountData({ on() {}, account: () => null, setAccount() {} }, { signedIn: async () => true, capabilities });
+  const held = capabilities;
+  acc.seed({ accounts: [row({ id: 1 }), row({ id: 2, caps })], account: state({ id: 1 }) });
+  assert.deepEqual([held.orderTypes, held.tif, held.leverageChange, held.reduceOnly], [['market', 'limit'], ['gtc'], true, true]);
+  await acc.getLeverage({ accountId: 'T2', market: 'BTC-PERP' });
+  assert.deepEqual([held.orderTypes, held.tif, held.leverageChange], [caps.orderTypes, caps.tif, false]);
+  await acc.getLeverage({ accountId: 'T1', market: 'BTC-PERP' });
+  assert.deepEqual([held.orderTypes, held.tif, held.leverageChange], [['market', 'limit'], ['gtc'], true]);
+
+  const stop = { market: 'BTC-PERP', side: 'buy', type: 'stop-market', size: 1, triggerPrice: 95000, tif: 'ioc' };
+  assert.equal((await acc.placeOrder({ ...stop, accountId: 'T1' })).code, 'NOT_SUPPORTED');
+  assert.equal((await acc.setLeverage({ accountId: 'T2', market: 'BTC-PERP', leverage: 3 })).code, 'NOT_SUPPORTED');
+  assert.equal(sent.length, 0);
+  await acc.placeOrder({ ...stop, accountId: 'T2', leverage: 3 });
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0][1].type, sent[0][1].trigger, sent[0][1].tif], ['stop-market', 95000, 'ioc']);
+});
