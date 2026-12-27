@@ -129,7 +129,7 @@ async function actSevere() {
 // ---- FundedSky Trade (perps) detectors ----
 const PERPS = () => require('./rules');
 const H1 = 3600e3;
-// Round trips from fills (oldest first): flat to flat on one market of one trade account. { acct, market, open, close, sec, realized, fills }
+// Round trips from fills (oldest first): flat to flat, or flat to a side flip, on one market of one trade account (same split as journal_perps.roundTrips). { acct, market, open, close, sec, realized, fills }
 function roundTrips(fills) {
   const by = {}; (fills || []).forEach((f) => { (by[f.acct_id + '|' + f.market] = by[f.acct_id + '|' + f.market] || []).push(f); });
   const out = [];
@@ -138,9 +138,13 @@ function roundTrips(fills) {
     let net = 0, open = null, real = 0, n = 0;
     list.forEach((f) => {
       const sz = Number(f.sz) || 0, d = f.side === 'buy' ? sz : -sz, ts = +new Date(f.created_at);
-      if (Math.abs(net) < 1e-9) { open = ts; real = 0; n = 0; }
-      net += d; real += Number(f.realized) || 0; n++;
-      if (Math.abs(net) < 1e-9 && open != null) { out.push({ acct: f.acct_id, market: f.market, open, close: ts, sec: (ts - open) / 1000, realized: real, fills: n }); open = null; }
+      if (Math.abs(net) < 1e-9) { net = 0; open = ts; real = 0; n = 0; }
+      const next = net + d; real += Number(f.realized) || 0; n++;
+      // A fill that crosses zero (Reverse, or any over-close) ends this trip at its fill time and opens the next one with
+      // the excess at the same time; its realized P&L belongs to the closing part, so the new trip starts at 0.
+      const flat = Math.abs(next) < 1e-9, flipped = !flat && net !== 0 && Math.sign(next) !== Math.sign(net);
+      if ((flat || flipped) && open != null) { out.push({ acct: f.acct_id, market: f.market, open, close: ts, sec: (ts - open) / 1000, realized: real, fills: n }); open = flat ? null : ts; real = 0; n = flat ? 0 : 1; }
+      net = flat ? 0 : next;
     });
   });
   return out;
