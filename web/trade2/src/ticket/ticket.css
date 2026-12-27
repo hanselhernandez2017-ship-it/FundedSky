@@ -213,3 +213,56 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .t2-sheet.side:has(.tk-hp) .t2-shx{justify-content:flex-end}
 .t2-sheet.side:has(.tk-hp) h2{flex:1 0 auto}
 .t2-sheet.side:has(.tk-hp) .t2-shx{flex:0 0 auto}
+
+/* ---------- easy trading: templates row, One-Click, risk size, Max Safe Size ---------- */
+.tk-bar{display:flex;align-items:center;gap:10px;min-height:28px;margin-bottom:-2px}
+.tk-tpls{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+.tk-tpls::-webkit-scrollbar{display:none}
+/* a soft edge says the row scrolls; the padding lets the last chip scroll clear of it */
+.tk-tpls{padding-right:16px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 18px),transparent)}
+.tk-tpl{position:relative;flex:0 0 auto;height:26px;max-width:160px;padding:0 9px;border-radius:7px;box-shadow:inset 0 0 0 1px var(--ln2);font-size:12px;font-weight:550;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.tk-tpl:hover{box-shadow:inset 0 0 0 1px var(--ln);color:var(--tx)}
+.tk-tpl.add{color:var(--mu);box-shadow:inset 0 0 0 1px var(--ln2);background:none}
+.tk-tpl.add[aria-disabled=true]{opacity:.45;cursor:not-allowed}
+.tk-tpladd{display:flex;flex:0 0 auto;margin-left:-4px}
+.tk-tpls[hidden]+.tk-tpladd{margin:0 auto 0 0}
+.tk-tpl.icon{width:26px;padding:0;font-size:15px;font-weight:500;text-align:center}
+.tk-sheet .tk-tpl.icon{width:32px}
+.tk-oc{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;height:26px;padding:0 2px;font-size:12px;font-weight:600;color:var(--mu);white-space:nowrap}
+.tk-oc:hover{color:var(--tx)}
+.tk-octr{position:relative;width:24px;height:14px;border-radius:7px;box-shadow:inset 0 0 0 1.5px var(--ln);transition:background .15s var(--ease)}
+.tk-octr::after{content:"";position:absolute;top:3px;left:3px;width:8px;height:8px;border-radius:50%;background:var(--mu);transition:transform .15s var(--ease)}
+.tk-oc[aria-checked=true]{color:var(--tx)}
+.tk-oc[aria-checked=true] .tk-octr{background:var(--sky);box-shadow:none}
+.tk-oc[aria-checked=true] .tk-octr::after{transform:translateX(10px);background:var(--bg)}
+.tk-oc:focus-visible{outline:2px solid var(--sky);outline-offset:2px;border-radius:6px}
+.tk-link{font-size:11px;font-weight:600;color:var(--skytx);padding:0 2px;min-height:20px}
+.tk-under .tk-link{margin-left:4px}
+.tk-safe{margin-top:-8px}
+.tk-safeb{display:block;width:100%;text-align:left;font-size:11px;line-height:1.45;color:var(--mu);padding:0}
+.tk-safeb b{font-weight:600;color:var(--t2)}
+.tk-safeb:not(:disabled){cursor:pointer}
+.tk-safeb:not(:disabled):hover b{text-decoration:underline dotted;text-underline-offset:3px}
+.tk-safeb:disabled{cursor:default;opacity:1}
+.tk-safe.wa .tk-safeb,.tk-safe.wa .tk-safeb b{color:var(--wa)}
+.tk-gol{display:inline-flex;align-items:center;gap:6px}
+.tk-gol svg{width:15px;height:15px;flex:0 0 auto}
+.tk .tk-go.warn:not(:disabled){box-shadow:inset 0 0 0 2px var(--wa),inset 0 0 0 3px var(--tk-surf)}
+.tk-go.oc{flex-direction:column;gap:0}
+.tk-ocm{display:block;font-size:10.5px;font-weight:550;opacity:.78;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tk-cfnote{margin:0;font-size:12px;line-height:1.45;color:var(--mu)}
+.tk-cf>.tk-banner{margin-bottom:-2px}
+.tk-ocp{margin:0 0 8px}
+.tk-ocl{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.tk-ocl b{color:var(--tx);font-weight:600}
+.tk-tplset{gap:12px;padding:4px 16px 16px}
+.tk-tplset .tk-note{margin:0}
+.tk-tplset .tk-in input{text-align:left}
+/* phone: 44px targets on the same visual size */
+.tk-sheet .tk-bar{min-height:44px;margin:-4px 0 -6px}
+/* 44px tall to the finger, 32px to the eye: the inset hairline sits inside the clear border */
+.tk-sheet .tk-tpl{height:44px;border:solid transparent;border-width:6px 0;border-radius:7px/13px;font-size:12.5px;padding:0 11px;background-clip:padding-box}
+.tk-sheet .tk-oc{height:44px;font-size:12.5px}
+.tk-sheet .tk-link{min-height:44px}
+.tk-sheet .tk-safe{margin-top:-10px}
+.tk-sheet .tk-safeb{min-height:32px}

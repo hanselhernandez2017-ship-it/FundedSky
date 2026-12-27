@@ -10,7 +10,8 @@ export const TIPS = {
   margin: 'What this order sets aside: the value of the added size divided by your leverage.',
   slip: 'Estimated difference between the middle price and your average fill, from the order book.',
   fee: 'Taker rate for orders that fill at once, maker rate for orders that wait in the book.',
-  max: 'The largest size your available margin allows at this leverage.'
+  max: 'The largest size your available margin allows at this leverage.',
+  safe: 'Sized to stay inside your Daily Loss and Max Loss at this stop loss, for today (UTC), after fees, some slippage and what your other positions and orders could lose at their stops. Gaps and slippage can still go past it.'
 };
 
 let seq = 0;
@@ -28,7 +29,7 @@ export function selectHtml(attrs, options, cls = '') {
 }
 
 function field(id, key, label, inner, extra = '') {
-  return '<div class="tk-in" data-f="' + key + '"' + extra + '><label for="' + id + key + '">' + label + '</label><input id="' + id + key + '" data-in="' + key + '" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false">' + inner + '</div>';
+  return '<div class="tk-in" data-f="' + key + '"' + extra + '><label for="' + id + key + '" data-k="' + key + 'label">' + label + '</label><input id="' + id + key + '" data-in="' + key + '" type="text" inputmode="decimal" autocomplete="off" autocorrect="off" spellcheck="false">' + inner + '</div>';
 }
 
 function tpslRow(id, kind, name) {
@@ -59,23 +60,27 @@ export function ticketHtml(market, caps, phone) {
     + '<p class="tk-help no" data-help="trig" hidden></p>'
     + field(id, 'price', phone ? 'Price (USD)' : 'Price', '<button type="button" data-act="mid">Mid</button><button type="button" data-act="bbo" title="Follow the best bid or ask">BBO</button>')
     + '<p class="tk-help no" data-help="price" hidden></p>'
-    + field(id, 'size', 'Size', selectHtml('data-in="unit" aria-label="Size unit"', '<option value="coin">' + esc(market.base) + '</option><option value="usd">USD</option>'))
-    + '<div class="tk-under" hidden><span class="tk-help" data-help="size"></span></div>'
+    + field(id, 'size', 'Size', selectHtml('data-in="unit" aria-label="Size unit"', '<option value="coin">' + esc(market.base) + '</option><option value="usd">USD</option>'
+      + (caps.orderTpSl ? '<option value="risk">Risk $</option><option value="riskp">Risk %</option>' : '')), ' data-tour="size"')
+    + '<div class="tk-under" hidden><span class="tk-help" data-help="size"></span> <button type="button" class="tk-link" data-act="addsl" hidden>Add Stop Loss</button></div>'
+    + '<div class="tk-safe" data-k="safe" hidden><button type="button" class="tk-safeb" data-act="safe" title="' + esc(TIPS.safe) + '"></button></div>'
     + '<div class="tk-pctrow"><div data-slider></div>'
     + (phone ? '<div class="tk-pcts">' + [10, 25, 50, 75, 100].map((p) => '<button type="button" data-pct="' + p + '">' + (p === 100 ? 'Max' : p + '%') + '</button>').join('') + '</div>'
       : '<div class="tk-scale">' + [0, 25, 50, 75, 100].map((p) => '<button type="button" data-pct="' + p + '" style="left:' + p + '%">' + (p === 100 ? 'Max' : p) + '</button>').join('') + '</div>') + '</div>'
     + '<div class="tk-opts">' + (caps.reduceOnly ? '<label class="tk-ck"><input type="checkbox" data-in="ro"><span>Reduce Only <i data-k="locked" hidden>(Locked)</i></span></label>' : '')
-    + (caps.orderTpSl ? '<label class="tk-ck" data-row="tpslck" title="Take Profit / Stop Loss"><input type="checkbox" data-in="tpsl" aria-label="Take Profit / Stop Loss"><span>TP / SL</span></label>' : '')
+    + (caps.orderTpSl ? '<label class="tk-ck" data-row="tpslck" data-tour="tpsl" title="Take Profit / Stop Loss"><input type="checkbox" data-in="tpsl" aria-label="Take Profit / Stop Loss"><span>TP / SL</span></label>' : '')
     + selectHtml('class="tk-tif" data-in="tif" aria-label="Time in force"', tif, 'tk-tifw') + '</div>'
     + (caps.orderTpSl ? '<p class="tk-help" data-help="tpslno" hidden></p><div class="tk-tpsl" hidden>' + tpslRow(id, 'tp', 'TP') + tpslRow(id, 'sl', 'SL') + '</div>' : '');
-  const go = '<div class="tk-err" role="alert" hidden></div><button type="button" class="tk-go" data-act="go"></button>';
+  const go = '<div class="tk-err" role="alert" hidden></div><button type="button" class="tk-go" data-act="go" data-tour="submit"></button>';
   const rows = preview('liq', phone ? 'Liq. Price' : 'Liquidation Price') + (phone ? preview('margin', 'Margin') + preview('value', 'Order Value') : preview('value', 'Order Value') + preview('margin', 'Margin Required'))
     + preview('fee', 'Fee') + (phone ? preview('slip', 'Slippage') + preview('max', 'Max Size') : '');
   const pv = '<div class="tk-pv' + (phone ? ' grid' : '') + '">' + rows
     + '<div data-row="when"><span>Triggers When Mark <span data-k="whenop"></span></span><b class="num" data-k="when"></b></div></div><p class="tk-tipline" data-tipline hidden></p>';
   const banner = '<div class="tk-banner" data-banner role="status" hidden></div>';
+  const bar = '<div class="tk-bar"><div class="tk-tpls" data-tpls role="group" aria-label="Order templates"></div><span class="tk-tpladd" data-tpladd></span>'
+    + '<button type="button" class="tk-oc" role="switch" aria-checked="false" data-act="oc" title="One-Click: Buy and Sell send at once, with no review step"><i class="tk-octr" aria-hidden="true"></i>One-Click</button></div>';
   const body = phone
-    ? banner + '<div class="tk-fields">' + side + types + info + fields + pv + '<p class="tk-rules" data-k="rules" hidden></p></div><div class="tk-foot">' + go + '</div>'
-    : '<div class="tk-mode">' + chipsHtml(false) + '</div><div class="tk-pop" data-pop hidden></div>' + side + types + banner + '<div class="tk-fields">' + info + fields + '</div>' + go + pv;
+    ? bar + banner + '<div class="tk-fields">' + side + types + info + fields + pv + '<p class="tk-rules" data-k="rules" hidden></p></div><div class="tk-foot">' + go + '</div>'
+    : bar + '<div class="tk-mode">' + chipsHtml(false) + '</div><div class="tk-pop" data-pop hidden></div>' + side + types + banner + '<div class="tk-fields">' + info + fields + '</div>' + go + pv;
   return body + '<div class="tk-out" data-signedout hidden><a href="#" data-act="get">Get An Account</a></div>';
 }

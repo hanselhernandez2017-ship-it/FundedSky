@@ -1,7 +1,9 @@
 /* AREA: ticket. The order ticket (spec §6, §10.4) for the desktop column and the phone sheet (variant 'sheet', opts.side,
    opts.type). Files: view.js (markup), math.js (sums that mirror the engine), slider.js, leverage.js, dialogs.js (confirm and
    settings). The inputs are written once per account and market and never re-rendered on ticks, so focus and typing are safe;
-   ticks only update figures, the button and the banner. */
+   ticks only update figures, the button and the banner.
+   Easy-trading round: One-Click (confirm.js), size by risk (unit Risk $ / Risk %), Max Safe Size (core/risk.js ruleSafeInfo),
+   order templates (templates.js). */
 
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
@@ -11,7 +13,10 @@ import { floorStep, parseNum, grouped, walkBook, split, maxOpen, estLiq, pctToPr
 import { ticketHtml, chipsHtml, TIPS } from './view.js';
 import { slider } from './slider.js';
 import { openLeverage } from './leverage.js';
-import { openOrderConfirm, openSettings, settingsHtml, bindSettings } from './dialogs.js';
+import { openSettings, settingsHtml, bindSettings } from './dialogs.js';
+import { confirmOrder, oneClickAllowed, oneClickOn, setOneClick } from './confirm.js';
+import { sizeForRisk, ruleSafeInfo, stopSlip, unitLoss } from '../core/risk.js';
+import { templatesHtml, templateAddHtml, bindTemplates, openSaveTemplate } from './templates.js';
 
 /* What the trader last chose, so reopening the phone sheet keeps it. */
 /* unit: null follows the saved Default Size Unit; the ticket's own switch lasts until that setting changes */
@@ -26,9 +31,13 @@ function mountTicket(el, ctx, opts) {
   const phone = opts.variant === 'sheet';
   el.classList.add('tk');
   if (phone) el.classList.add('tk-sheet');
+  el.setAttribute('data-tour', 'ticket');
   const caps = ctx.engine.capabilities;
   const prefs = () => ctx.store.get().prefs || {};
+  /* One-Click left on for another account (switched while this ticket was closed) goes off */
+  if (prefs().oneClick && prefs().oneClickAcct !== ctx.store.get().accountId) setOneClick(ctx, false);
   const defUnit = () => (prefs().sizeUnit === 'usd' ? 'usd' : 'coin');
+  const isRisk = (u) => u === 'risk' || u === 'riskp';
   const unitNow = () => { if (memo.def !== defUnit()) { memo.def = defUnit(); memo.unit = null; } return memo.unit || memo.def; };
   const first = opts.type || memo.type;
   const st = {
@@ -86,8 +95,10 @@ function mountTicket(el, ctx, opts) {
     st.autoSide = false;
     st.ro = false;
     el.innerHTML = ticketHtml(m, caps, phone);
+    paintTemplates();
     if (head) head.innerHTML = '<span class="num tk-hp" data-k="hp"></span>' + chipsHtml(true);
     sl = slider(q('[data-slider]'), { min: 0, max: 100, step: 1, label: 'Percent of max size', ticks: [0, 25, 50, 75, 100], snap: 2, text: (v) => v + '%', onInput: setPct });
+    if (isRisk(st.unit) && !input('unit').querySelector('[value="' + st.unit + '"]')) { st.unit = 'coin'; memo.unit = null; }
     input('unit').value = st.unit;
     if (input('tif')) input('tif').value = caps.tif.includes(prefs().tif) ? prefs().tif : 'gtc';
     if (input('tpsl')) input('tpsl').checked = st.tpsl;
@@ -149,7 +160,32 @@ function mountTicket(el, ctx, opts) {
     else if (a && st.lev) max = maxOpen({ available: a.available, lev, ref, fee: m.takerFee, pos, side: st.side, step: m.sizeStep });
     const typed = read('size');
     const has = typed != null && typed > 0;
-    const qty = has ? (st.unit === 'usd' ? floorStep(typed / (ref || 1), m.sizeStep) : floorStep(typed, m.sizeStep)) : 0;
+    const long = st.side === 'buy';
+    const dir = long ? 1 : -1;
+    const slip = stopSlip(m, book);
+    const funding = tick ? tick.funding || 0 : 0;
+    let tpslOk = !ro && !(opposite && has && !isRisk(st.unit) && unitQty(typed, ref, m) <= pos.size);
+    /* the price this order is expected to fill at: the walked book for a market order, the limit, or a stop's trigger plus slippage */
+    const entryFor = (n) => {
+      if (t === 'market') { const w = n && book ? walkBook(long ? book.asks : book.bids, n) : null; return w && w.avg ? w.avg : mark; }
+      if (px) return px;
+      return tg ? tg * (1 + dir * slip) : mark;
+    };
+    const risk = isRisk(st.unit);
+    let qty = 0;
+    let riskUsd = 0;
+    let riskStop = null;
+    if (risk) {
+      riskUsd = has ? (st.unit === 'riskp' ? typed / 100 * (a ? a.balance : 0) : typed) : 0;
+      riskStop = tpslOk && st.tpsl ? tpslPrice({ m, ref, lev, long, qty: 0 }, 'sl') : null;
+      if (riskUsd > 0 && riskStop) {
+        const args = { riskUsd, stop: riskStop, step: m.sizeStep, side: st.side, fee: m.takerFee, slip, funding };
+        qty = sizeForRisk({ ...args, entry: entryFor(0) }) || 0;
+        if (qty && t === 'market') qty = sizeForRisk({ ...args, entry: entryFor(qty) }) || 0;
+      }
+      /* a risk size that only reduces the opposite position takes no stop */
+      if (opposite && qty > 0 && qty <= pos.size) { tpslOk = false; riskStop = null; qty = 0; }
+    } else if (has) qty = unitQty(typed, ref, m);
     const sp = split(pos, st.side, qty);
     const crosses = px != null && !!book && (st.side === 'buy' ? px >= book.asks[0][0] : px <= book.bids[0][0]);
     /* Immediate Or Cancel never rests, so it is never maker. A stop limit whose price is already through its trigger fills as
@@ -160,11 +196,41 @@ function mountTicket(el, ctx, opts) {
     const feeRate = maker ? m.makerFee : m.takerFee;
     const walk = t === 'market' && qty && book ? walkBook(st.side === 'buy' ? book.asks : book.bids, qty) : null;
     const fill = walk && walk.avg ? walk.avg : ref;
-    const tpslOk = !ro && !(opposite && qty > 0 && qty <= pos.size);
-    const d = { m, a, t, pos, mark, px, tg, ref, lev, closeOnly, ro, opposite, max, has, typed, qty, sp, crosses, maker, feeRate, walk, fill, tpslOk, long: st.side === 'buy' };
+    const d = { m, a, t, pos, mark, px, tg, ref, lev, closeOnly, ro, opposite, max, has, typed, qty, sp, crosses, maker, feeRate, walk, fill, tpslOk, long, risk, riskUsd, riskStop };
     d.tp = tpslOk && st.tpsl ? tpslPrice(d, 'tp') : null;
-    d.sl = tpslOk && st.tpsl ? tpslPrice(d, 'sl') : null;
+    d.sl = risk ? riskStop : tpslOk && st.tpsl ? tpslPrice(d, 'sl') : null;
+    d.safe = safeFor(d, entryFor, slip, funding);
     return d;
+  }
+
+  function unitQty(typed, ref, m) {
+    return st.unit === 'usd' ? floorStep(typed / (ref || 1), m.sizeStep) : floorStep(typed, m.sizeStep);
+  }
+
+  /* Max Safe Size for accounts with rules, and what this order could lose at its stop (Risk review §1). */
+  function safeFor(d, entryFor, slip, funding) {
+    if (!d.a || !d.a.rules || !pay || !d.tpslOk || !caps.orderTpSl) return null;
+    const args = { account: d.a, side: st.side, stop: d.sl, step: d.m.sizeStep, market: d.m, positions: pay.positions, orders: pay.orders, fee: d.m.takerFee, slip, funding, maxSize: d.max, book };
+    let info = ruleSafeInfo({ ...args, entry: entryFor(0) });
+    if (info.size > 0 && d.t === 'market') info = ruleSafeInfo({ ...args, entry: entryFor(info.size) });
+    const out = { info, loss: null, over: 0, warn: false };
+    if (info.unit == null || !(d.qty > 0)) return out;
+    const e = entryFor(d.qty);
+    const u = unitLoss({ side: st.side, entry: e, stop: d.sl, fee: d.m.takerFee, slip, funding });
+    if (u == null) return out;
+    out.loss = d.sp.increase * u + d.sp.reduce * e * d.m.takerFee + info.other;
+    out.over = out.loss - info.room;
+    out.warn = d.qty > info.size + d.m.sizeStep / 2;
+    return out;
+  }
+
+  /* One sentence for the confirm and the line: what the stop could cost against today's room. */
+  function safeWarnText(s) {
+    if (!s || !s.warn || s.loss == null) return '';
+    const left = usd(s.info.room, { d: 0 });
+    return s.over > 0
+      ? 'At your stop loss this order could lose ' + usd(s.loss, { d: 0 }) + ', ' + usd(s.over, { d: 0 }) + ' more than the ' + left + ' your loss limits leave today.'
+      : 'At your stop loss this order could lose ' + usd(s.loss, { d: 0 }) + ' of the ' + left + ' your loss limits leave today.';
   }
 
   function tpslPrice(d, kind) {
@@ -213,7 +279,10 @@ function mountTicket(el, ctx, opts) {
     if (d.ro && !d.opposite) return { ...out, label: d.pos ? 'Reduce Only: Choose ' + (d.pos.side === 'long' ? 'Sell / Short' : 'Buy / Long') : 'Reduce Only: No Position' };
     const closeAll = d.closeOnly && !d.has && d.t === 'market';
     if (closeAll) return { ...out, label: 'Reduce Only · Close ' + fmtSize(d.pos.size, m) + ' ' + m.base, off: false, act: 'closeall' };
-    if (!d.has) return { ...out, label: 'Enter A Size' };
+    if (!d.has) return { ...out, label: d.risk ? 'Enter An Amount To Risk' : 'Enter A Size' };
+    if (d.risk && !d.tpslOk) return { ...out, label: 'Choose Coin Or USD', help: { size: 'Sizing by risk works for orders that open or add to a position.' } };
+    if (d.risk && !d.riskStop) return { ...out, label: 'Set A Stop Loss', help: { size: 'Sizing by risk needs a stop loss price.' } };
+    if (d.risk && !d.qty && wrongSide(d, 'sl')) return { ...out, label: 'Fix Stop Loss To Continue', help: { sl: wrongSide(d, 'sl') } };
     if (!d.qty) return { ...out, label: 'Below Minimum Size', help: { size: 'The smallest size is ' + num(m.sizeStep, m.sizeDecimals) + ' ' + m.base + '.' } };
     if (!d.ro && d.sp.increase > 0 && d.qty * d.ref < m.minNotional) return { ...out, label: 'Minimum Order ' + usd(m.minNotional, { d: 0 }), help: { size: 'The order must be worth at least ' + usd(m.minNotional, { d: 0 }) + '.' } };
     if (d.ro && d.qty > d.pos.size + m.sizeStep / 2) return { ...out, label: 'Above Position Size', help: { size: 'Reduce Only can close at most ' + fmtSize(d.pos.size, m) + ' ' + m.base + '.' } };
@@ -261,6 +330,7 @@ function mountTicket(el, ctx, opts) {
     }
     const r = reason(d);
     const m = d.m;
+    publishSize(d);
 
     /* mode chips, price in the sheet header */
     const mode = st.lev && st.lev.marginMode === 'isolated' ? 'Isolated' : 'Cross';
@@ -293,10 +363,19 @@ function mountTicket(el, ctx, opts) {
     /* size helpers and slider */
     const under = r.help.size;
     const he = q('[data-help="size"]');
-    const alt = d.qty && st.unit === 'usd' ? '\u2248 ' + fmtSize(d.qty, m) + ' ' + m.base : d.qty && phone ? '\u2248 ' + usd(d.qty * d.ref) : '';
+    put('sizelabel', d.risk ? 'Risk' : 'Size');
+    let alt = d.qty && st.unit === 'usd' ? '\u2248 ' + fmtSize(d.qty, m) + ' ' + m.base : d.qty && phone ? '\u2248 ' + usd(d.qty * d.ref) : '';
+    if (d.risk && d.qty) {
+      const value = d.qty * d.ref;
+      const need = d.a && d.a.available > 0 ? Math.max(1, Math.ceil(value / d.a.available * 10) / 10) : null;
+      alt = '\u2248 ' + fmtSize(d.qty, m) + ' ' + m.base + ' · ' + usd(value, { d: 0 }) + (need ? ' · needs ' + num(need, need < 10 && need % 1 ? 1 : 0) + '\u00d7 leverage' : '');
+    }
     setText(he, under || alt);
     he.classList.toggle('no', !!under);
+    const askSl = d.risk && d.has && d.tpslOk && !d.riskStop && !r.dim;
+    q('[data-act="addsl"]').hidden = !askSl;
     q('.tk-under').hidden = !(under || alt);
+    paintSafe(d, r);
     const pct = st.pct != null ? st.pct : d.max > 0 && d.qty ? Math.min(100, Math.round(d.qty / d.max * 100)) : 0;
     sl.set(pct);
     sl.disable(r.dim || !(d.max > 0));
@@ -360,12 +439,59 @@ function mountTicket(el, ctx, opts) {
       bn.innerHTML = r.banner ? (r.banner.tone === 'wa' || r.banner.tone === 'no' ? ICON.warn : ICON.info) + '<div>' + (r.banner.lead ? '<b>' + esc(r.banner.lead) + '</b> ' : '') + '<span>' + esc(r.banner.text) + '</span></div>' : '';
     }
     const b = q('[data-act="go"]');
-    const html = st.busy ? '<i class="tk-spin" aria-hidden="true"></i>Placing\u2026' : esc(r.label);
+    const warn = !r.off && r.act === 'go' && !!d.safe && d.safe.warn;
+    const oc = oneClickOn(ctx) && !r.dim && r.act !== 'signin';
+    let mark = '';
+    if (oc && !st.busy) {
+      const ok = r.off ? true : oneClickAllowed(ctx, request(d), { ref: d.fill, position: d.pos, warn: warn ? 'warn' : '', peek: true }).skip;
+      mark = '<small class="tk-ocm">' + (ok ? 'One-Click On · ' + esc(d.a ? d.a.label : '') : 'One-Click On · This Order Asks First') + '</small>';
+    }
+    const html = st.busy ? '<i class="tk-spin" aria-hidden="true"></i>Placing\u2026' : '<span class="tk-gol">' + (warn ? ICON.warn : '') + esc(r.label) + '</span>' + mark;
     if (b.dataset.html !== html) { b.innerHTML = html; b.dataset.html = html; }
     b.disabled = st.busy || r.off;
     b.dataset.go = r.act;
-    b.className = 'tk-go ' + (r.act === 'signin' ? 'pri' : st.side);
+    b.className = 'tk-go ' + (r.act === 'signin' ? 'pri' : st.side) + (warn ? ' warn' : '') + (mark ? ' oc' : '');
     q('[data-signedout]').hidden = signedIn();
+    const sw = q('[data-act="oc"]');
+    sw.hidden = !signedIn() || !d.a || d.a.status === 'breached' || d.a.status === 'passed';
+    sw.setAttribute('aria-checked', String(oneClickOn(ctx)));
+  }
+
+  /* The ticket's current order for hotkeys (Shift+B / Shift+S): store key ticketSize, null when empty. tp / sl are prices
+     for `side`; an order on the other side must not reuse them. */
+  let lastPub = 'null';
+  function publishSize(d) {
+    const v = d.a && signedIn() && d.qty > 0 ? { market: d.m.id, accountId: d.a.id, side: st.side, size: d.qty, reduceOnly: d.ro, tp: d.tp != null ? d.tp : null, sl: d.sl != null ? d.sl : null } : null;
+    const k = JSON.stringify(v);
+    if (k === lastPub) return;
+    lastPub = k;
+    ctx.store.set({ ticketSize: v });
+  }
+
+  /* The quiet Max Safe Size line under the size (accounts with rules only). */
+  function paintSafe(d, r) {
+    const box = q('[data-k="safe"]');
+    const s = d.safe;
+    const show = !!s && signedIn() && !r.dim && !d.closeOnly;
+    box.hidden = !show;
+    if (!show) return;
+    const btn = box.firstElementChild;
+    const i = s.info;
+    let html;
+    let act = '';
+    if (i.reason === 'no-stop') { html = 'Set a stop to see Max Safe Size'; act = 'addsl'; }
+    else if (i.size == null) html = esc(i.why);
+    else {
+      act = i.size > 0 ? 'fill' : '';
+      html = 'Max Safe Size <b class="num">' + fmtSize(i.size, d.m) + ' ' + esc(d.m.base) + '</b>';
+      if (s.warn) html += ' · ' + (s.over > 0 ? usd(s.over, { d: 0 }) + ' over at your stop' : 'within ' + usd(-s.over, { d: 0 }) + ' of your limit at your stop');
+      else if (i.reason) html += ' · ' + esc(i.why);
+    }
+    if (btn.dataset.html !== html) { btn.innerHTML = html; btn.dataset.html = html; }
+    btn.dataset.do = act;
+    btn.disabled = !act;
+    box.classList.toggle('wa', !!s.warn);
+    btn.title = s.warn ? safeWarnText(s) + ' ' + TIPS.safe : TIPS.safe;
   }
 
   function chip(b, text) {
@@ -407,22 +533,49 @@ function mountTicket(el, ctx, opts) {
     e.textContent = msg || '';
   }
 
+  /* What to type in the size field for a size in coins, in the current unit. Risk units need the stop; without one the
+     field switches to coins. */
+  function sizeText(v, d, unit = st.unit) {
+    const m = d.m;
+    if (!v) return '';
+    if (unit === 'usd') return (Math.ceil(v * d.ref * 100) / 100).toFixed(2);
+    if (isRisk(unit)) {
+      const u = d.sl != null ? unitLoss({ side: st.side, entry: d.ref, stop: d.sl, fee: m.takerFee, slip: stopSlip(m, book), funding: tick ? tick.funding || 0 : 0 }) : null;
+      if (u == null) return null;
+      const usdRisk = v * u;
+      if (unit === 'risk') return (Math.ceil(usdRisk * 100) / 100).toFixed(2);
+      return d.a && d.a.balance > 0 ? (Math.ceil(usdRisk / d.a.balance * 100 * 100) / 100).toFixed(2) : null;
+    }
+    return v.toFixed(m.sizeDecimals);
+  }
+
+  /* Fill the size field with a size in coins (presets, Max Safe Size, templates). */
+  function fillQty(v, d) {
+    let t = sizeText(v, d);
+    if (t == null) { st.unit = 'coin'; memo.unit = 'coin'; input('unit').value = 'coin'; t = sizeText(v, d, 'coin'); }
+    force('size', t);
+  }
+
   function setPct(p) {
     const d = derive();
     const m = d.m;
     st.pct = p;
     let v = floorStep(d.max * p / 100 * (p === 100 && !d.ro ? HEADROOM : 1), m.sizeStep);
     if (p === 100 && d.ro) v = d.max;
-    force('size', !v ? '' : st.unit === 'usd' ? (Math.ceil(v * d.ref * 100) / 100).toFixed(2) : v.toFixed(m.sizeDecimals));
+    fillQty(v, d);
     showErr('');
     paint();
   }
 
   function setUnit(u) {
     const d = derive();
+    const before = st.unit;
     st.unit = u;
     memo.unit = u;
-    if (d.has) force('size', u === 'usd' ? (Math.ceil(d.typed * d.ref * 100) / 100).toFixed(2) : floorStep(d.typed / d.ref, d.m.sizeStep).toFixed(d.m.sizeDecimals));
+    if (d.has && u !== before) {
+      const t = d.qty ? sizeText(d.qty, d, u) : null;
+      force('size', t == null ? (isRisk(u) && !isRisk(before) ? '' : (d.qty ? sizeText(d.qty, d, 'coin') : '')) : t);
+    }
     if (input('unit')) input('unit').value = u;
     paint();
   }
@@ -442,8 +595,7 @@ function mountTicket(el, ctx, opts) {
   }
 
   function request(d) {
-    const req = { accountId: d.a.id, market: d.m.id, side: st.side, type: d.t, size: d.ro && d.pos ? Math.min(d.qty, d.pos.size) : d.qty, reduceOnly: d.ro,
-      clientId: 'tk-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8) };
+    const req = { accountId: d.a ? d.a.id : null, market: d.m.id, side: st.side, type: d.t, size: d.ro && d.pos ? Math.min(d.qty, d.pos.size) : d.qty, reduceOnly: d.ro };
     if (d.t === 'limit' || d.t === 'stop-limit') req.price = d.px;
     if (st.type === 'stop') req.triggerPrice = d.tg;
     if (d.t === 'limit' && input('tif')) req.tif = input('tif').value;
@@ -466,22 +618,24 @@ function mountTicket(el, ctx, opts) {
     return rows;
   }
 
-  function submit() {
+  /* review: true for keys (Enter never sends an order, even with One-Click on) */
+  function submit(review) {
     if (st.busy || closeConfirm) return;
     const d = derive();
     const r = reason(d);
     if (r.act === 'signin') { ctx.signIn(); return; }
     if (r.off) return;
-    if (r.act === 'closeall') { force('size', st.unit === 'usd' ? (Math.ceil(d.pos.size * d.ref * 100) / 100).toFixed(2) : d.pos.size.toFixed(d.m.sizeDecimals)); paint(); submit(); return; }
+    if (r.act === 'closeall') { st.unit = st.unit === 'usd' ? 'usd' : 'coin'; input('unit').value = st.unit; force('size', sizeText(d.pos.size, d)); paint(); submit(review); return; }
     showErr('');
     const req = request(d);
-    if (prefs().confirmOrders === false) { send(req); return; }
+    const warn = d.safe && d.safe.warn ? safeWarnText(d.safe) : '';
     const sideName = d.ro ? (d.long ? 'Buy / Close Short' : 'Sell / Close Long') : d.long ? 'Buy / Long' : 'Sell / Short';
     const tags = [st.lev.marginMode === 'isolated' ? 'Isolated' : 'Cross', ctx.fmt.TYPE_LABEL[req.type] + (req.tif ? ' · ' + { gtc: 'GTC', ioc: 'IOC', 'post-only': 'Post Only' }[req.tif] : '') + (d.ro ? ' · Reduce Only' : '')];
-    closeConfirm = openOrderConfirm(ctx, {
-      title: 'Confirm ' + sideName, market: d.m.id, pill: (d.long ? (d.ro ? 'Buy' : 'Long ') : (d.ro ? 'Sell' : 'Short ')) + (d.ro ? '' : d.lev + '×'), tags, rows: confirmRows(d, req),
-      yes: 'Confirm ' + sideName, side: st.side, onYes: () => send(req), onClose: () => { closeConfirm = null; }
-    });
+    confirmOrder(ctx, req, {
+      source: 'ticket', ref: d.fill, position: d.pos, warn, forceConfirm: review === true,
+      title: 'Confirm ' + sideName, pill: (d.long ? (d.ro ? 'Buy' : 'Long ') : (d.ro ? 'Sell' : 'Short ')) + (d.ro ? '' : d.lev + '×'), tags, rows: confirmRows(d, req),
+      yes: 'Confirm ' + sideName, onOpen: (c) => { closeConfirm = c; }, onClose: () => { closeConfirm = null; }
+    }).then((yes) => { if (yes) send(req); });
   }
 
   async function send(req) {
@@ -509,6 +663,82 @@ function mountTicket(el, ctx, opts) {
     st.pct = null;
     paint();
     if (phone && opts.close) opts.close();
+  }
+
+  /* Open TP / SL and put the caret in the stop loss price (risk sizing and Max Safe Size need a stop). */
+  function addStop() {
+    if (!input('tpsl')) return;
+    st.tpsl = true;
+    memo.tpsl = true;
+    paint();
+    const x = input('sl');
+    if (x) { x.scrollIntoView({ block: 'nearest' }); x.focus({ preventScroll: true }); }
+  }
+
+  function paintTemplates() {
+    const box = q('[data-tpls]');
+    if (!box) return;
+    const items = ctx.store.get().templates || [];
+    const html = templatesHtml(items);
+    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+    const add = q('[data-tpladd]');
+    const ah = templateAddHtml(items);
+    if (add.dataset.html !== ah) { add.innerHTML = ah; add.dataset.html = ah; }
+    box.hidden = !items.length;
+  }
+
+  function saveTemplate() {
+    const d = derive();
+    const dist = (p) => (p != null && d.ref > 0 ? Math.round(Math.abs(p - d.ref) / d.ref * 10000) / 100 : null);
+    closeChild = openSaveTemplate(ctx, {
+      sizeMode: d.risk ? 'risk' : st.unit === 'usd' ? 'usd' : 'coin', riskIn: st.unit === 'riskp' ? 'pct' : 'usd',
+      size: d.has ? d.typed : null, usdAt: !d.risk && d.qty ? Math.round(d.qty * d.ref * 100) / 100 : null, market: d.m.id, base: d.m.base,
+      leverage: st.lev ? st.lev.leverage : null, type: d.t, tpPct: dist(d.tp), slPct: dist(d.sl)
+    });
+  }
+
+  /* A template sets type, unit, size, TP / SL distances and leverage. It never picks the side or sends anything. */
+  async function applyTemplate(t) {
+    const m = ctx.market();
+    const a = ctx.account();
+    const ty = caps.orderTypes.includes(t.type) ? t.type : 'market';
+    st.type = ty.startsWith('stop') ? 'stop' : ty;
+    if (st.type === 'stop') st.stop = ty;
+    memo.type = ty;
+    st.unit = t.sizeMode === 'risk' && input('unit').querySelector('[value="risk"]') ? (t.riskIn === 'pct' ? 'riskp' : 'risk') : t.sizeMode === 'usd' ? 'usd' : 'coin';
+    memo.unit = st.unit;
+    input('unit').value = st.unit;
+    let size = t.size != null ? String(t.size) : '';
+    if (st.unit === 'coin' && t.market !== m.id) size = t.usdAt && tick ? floorStep(t.usdAt / tick.mark, m.sizeStep).toFixed(m.sizeDecimals) : '';
+    force('size', size);
+    const any = t.tpPct != null || t.slPct != null;
+    if (input('tpsl')) {
+      st.tpsl = any;
+      memo.tpsl = any;
+      if (any) { memo.punit = 'chg'; qa('[data-in="punit"]').forEach((x) => { x.value = 'chg'; }); }
+      for (const k of ['tp', 'sl']) {
+        const v = t[k + 'Pct'];
+        force(k, '');
+        force(k + 'p', v != null ? v.toFixed(2) : '');
+        st.src[k] = v != null ? 'pct' : 'price';
+      }
+    }
+    st.pct = null;
+    st.bbo = false;
+    showErr('');
+    paintShape();
+    follow();
+    paint();
+    if (!t.leverage || !a || !st.lev || t.leverage === st.lev.leverage || !signedIn()) return;
+    const lv = Math.max(1, Math.min(t.leverage, st.lev.max));
+    const my = gen;
+    const r = lv === st.lev.leverage ? { ok: true } : await ctx.engine.setLeverage({ accountId: a.id, market: m.id, leverage: lv, marginMode: st.lev.marginMode });
+    if (my !== gen) return;
+    if (r && r.ok) {
+      st.lev = (await ctx.engine.getLeverage({ accountId: a.id, market: m.id })) || st.lev;
+      if (lv < t.leverage) ctx.toast({ title: 'Leverage Set To ' + lv + '\u00d7', body: m.id + ' allows up to ' + st.lev.max + '\u00d7.' });
+      paint();
+    } else ctx.toast({ title: 'Leverage Not Changed', body: (r && r.message) || 'The leverage could not be changed.', tone: 'wa' });
   }
 
   function leverage() {
@@ -575,7 +805,18 @@ function mountTicket(el, ctx, opts) {
       paint();
     }),
     on(el, 'click', '[data-act="bbo"]', () => { st.bbo = !st.bbo; follow(); paint(); }),
-    on(el, 'click', '[data-act="go"]', submit),
+    on(el, 'click', '[data-act="go"]', () => submit(false)),
+    on(el, 'click', '[data-act="oc"]', () => { closeChild = setOneClick(ctx, !oneClickOn(ctx)); }),
+    on(el, 'click', '[data-act="addsl"], [data-do="addsl"]', addStop),
+    on(el, 'click', '[data-do="fill"]', () => {
+      const d = derive();
+      if (!d.safe || !(d.safe.info.size > 0)) return;
+      st.pct = null;
+      fillQty(d.safe.info.size, d);
+      showErr('');
+      paint();
+    }),
+    bindTemplates(ctx, el, { apply: applyTemplate, save: saveTemplate, child: (c) => { closeChild = c; } }),
     on(el, 'click', '[data-act="get"]', (e) => { e.preventDefault(); ctx.toast({ title: 'Not Linked In The Preview', body: 'On the live site this opens the checkout.' }); }),
     on(el, 'click', '[data-tip]', (e, b) => {
       const line = q('[data-tipline]');
@@ -608,8 +849,8 @@ function mountTicket(el, ctx, opts) {
     }),
     on(el, 'change', '[data-in="tpsl"]', (e, c) => { st.tpsl = c.checked; memo.tpsl = st.tpsl; paint(); if (st.tpsl && phone) q('.tk-tpsl').scrollIntoView({ block: 'nearest' }); }),
     on(el, 'change', '[data-in="ro"]', (e, c) => { st.ro = c.checked; st.pct = null; showErr(''); paint(); }),
-    /* Enter only opens the confirm: with confirms off, no single key sends an order (spec §12) */
-    on(el, 'keydown', 'input[type="text"]', (e) => { if (e.key === 'Enter' && !e.repeat && prefs().confirmOrders !== false) { e.preventDefault(); submit(); } }),
+    /* Enter only opens the confirm: no single key sends an order, One-Click or not (spec §12) */
+    on(el, 'keydown', 'input[type="text"]', (e) => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); submit(true); } }),
     /* commas come out while typing (a tick later, when the selection has settled); the caret or a selected field stays as it was */
     on(el, 'focusin', 'input[type="text"]', (e, x) => setTimeout(() => {
       if (document.activeElement !== x || !/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(x.value) || x.value.startsWith('0,')) return;
@@ -619,6 +860,12 @@ function mountTicket(el, ctx, opts) {
     }, 0)),
     on(el, 'focusout', 'input[type="text"]', (e, x) => { tidy(x); setTimeout(paint, 0); }),
     ctx.store.watch(['market', 'accountId'], () => { if (closeConfirm) closeConfirm(); build(); }),
+    ctx.store.watch('accountId', (s, prev) => {
+      if (!prefs().oneClick || prefs().oneClickAcct === s.accountId) return;
+      setOneClick(ctx, false);
+      if (prev.accountId) ctx.toast({ title: 'One-Click Turned Off', body: 'You switched accounts. Turn it on again for this account if you want it.' });
+    }),
+    ctx.store.watch('templates', () => paintTemplates()),
     ctx.store.watch(['session', 'conn', 'accounts'], () => { if (!pay) paint(); }),
     ctx.store.watch(['session', 'conn'], () => paint()),
     ctx.store.watch('ticketPrice', takeBookPrice),
@@ -635,6 +882,8 @@ function mountTicket(el, ctx, opts) {
     if (closeChild) closeChild();
     unsubs.forEach((f) => f());
     offs.forEach((f) => f());
+    el.removeAttribute('data-tour');
+    if (lastPub !== 'null') ctx.store.set({ ticketSize: null });
   };
 }
 
