@@ -23,8 +23,8 @@
 .tb-hd .sh-btn{width:28px;height:28px;margin:-4px 0}
 .tb-hd .sh-btn::after{content:"";position:absolute;inset:-6px}
 @media (max-width:767px),(pointer:coarse){
-  .sh .sh-seg button{height:40px}
-  .sh-hide{min-height:40px}
+  .sh .sh-seg button{height:44px}
+  .sh-hide{min-height:44px}
   .sh-img{max-height:42dvh}
 }
 .tb-card.cmp .tb-sym{white-space:nowrap}

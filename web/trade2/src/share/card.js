@@ -107,6 +107,27 @@ function coin(g, t, logo, letter, x, y, size) {
   text(g, letter, x + size / 2, y + size * 0.68, { weight: 650, size: Math.round(size * 0.5), color: t.tx, align: 'center' });
 }
 
+/* "Entry" sits just above or below the dashed line, at the first place from the left where the price line does not cross it */
+function entryLabel(g, t, vals, px, py, at) {
+  font(g, 500, at.size, 0);
+  const wide = g.measureText('Entry').width;
+  const yAt = (x) => {
+    const i = Math.max(0, Math.min(vals.length - 2, Math.floor((x - at.x) / at.w * (vals.length - 1))));
+    const f = Math.max(0, Math.min(1, (x - px(i)) / (px(i + 1) - px(i))));
+    return py(vals[i]) + (py(vals[i + 1]) - py(vals[i])) * f;
+  };
+  const clear = (x, top, bottom) => {
+    for (let s = x - 8; s <= x + wide + 8; s += 4) { const y = yAt(s); if (y > top - 4 && y < bottom + 4) return false; }
+    return true;
+  };
+  const tries = [at.base + at.size + 8, at.base - 12];
+  for (let x = at.x + 16; x + wide <= at.x + at.w; x += 24) {
+    const y = tries.find((b) => clear(x, b - at.size * 0.75, b + at.size * 0.25));
+    if (y != null) return text(g, 'Entry', x, y, { weight: 500, size: at.size, color: t.mu });
+  }
+  return text(g, 'Entry', at.x + 16, tries[0], { weight: 500, size: at.size, color: t.mu });
+}
+
 /* the price line with the dashed entry level; a dot where it started (when that is known) and where it stands */
 function chart(g, t, trade, color, x, y, w, h, size) {
   const vals = trade.line;
@@ -159,10 +180,7 @@ function chart(g, t, trade, color, x, y, w, h, size) {
   };
   if (trade.openedAt) dot(px(0), py(vals[0]), t.mu);
   dot(px(vals.length - 1), py(vals[vals.length - 1]), color);
-  /* the label sits on the side of the dashed line away from where the price line leaves it */
-  const probe = vals.slice(0, Math.max(2, Math.ceil(vals.length / 5)));
-  const above = probe.reduce((s, v) => s + v, 0) / probe.length < trade.entry;
-  text(g, 'Entry', x + 16, above ? base - 12 : base + size + 8, { weight: 500, size, color: t.mu });
+  entryLabel(g, t, vals, px, py, { x, w, base, size });
 }
 
 /* opts: { shape, theme, hide (no $ amounts), logo } */
@@ -178,45 +196,48 @@ export function drawCard(canvas, trade, opts) {
   g.fillStyle = t.bg;
   g.fillRect(0, 0, W, H);
 
-  wordmark(g, t, P, tall ? 118 : 90, tall ? 46 : 40);
+  /* one baseline for the wordmark and the date; the badge's top is on the top margin */
+  const head = tall ? 112 : 82;
+  wordmark(g, t, P, head, tall ? 46 : 40);
   const stamp = (trade.open ? 'As Of ' : 'Closed ') + cardDate(trade.at);
-  const stampW = text(g, stamp, W - P, tall ? 114 : 86, { weight: 500, size: tall ? 24 : 20, color: t.mu, align: 'right' });
+  const stampW = text(g, stamp, W - P, head, { weight: 500, size: tall ? 24 : 20, color: t.mu, align: 'right' });
   if (trade.sample) {
     font(g, 650, tall ? 20 : 18, 0);
     const sw = g.measureText('Sample').width + (tall ? 28 : 25);
-    pill(g, 'Sample', W - P - stampW - sw - 16, tall ? 106 : 79, tall ? 20 : 18, t.mu);
+    pill(g, 'Sample', W - P - stampW - sw - 16, head - (tall ? 8 : 7), tall ? 20 : 18, t.mu);
   }
-  rule(g, t, P, tall ? 164 : 124, W - P * 2);
+  rule(g, t, P, tall ? 160 : 120, W - P * 2);
 
   const icon = tall ? 80 : 60;
-  const iy = tall ? 212 : 154;
+  const iy = tall ? 200 : 144;
   coin(g, t, opts.logo, trade.info.base.slice(0, 1), P, iy, icon);
   const side = (trade.side === 'long' ? 'Long' : 'Short') + (trade.leverage ? ' ' + trade.leverage + '\u00d7' : '');
   const mx = P + icon + (tall ? 24 : 18);
-  const mw = text(g, trade.market, mx, iy + icon * 0.68, { weight: 700, size: tall ? 52 : 40, spacing: -0.02, color: t.tx, max: tall ? 560 : 300 });
+  const mw = text(g, trade.market, mx, iy + icon / 2 + (tall ? 18 : 14), { weight: 700, size: tall ? 52 : 40, spacing: -0.02, color: t.tx, max: tall ? 560 : 300 });
   pill(g, side, mx + mw + (tall ? 24 : 18), iy + icon / 2, tall ? 26 : 21, trade.side === 'long' ? t.ok : t.no);
 
   const bigMax = tall ? W - P * 2 : 540;
   const label = trade.leverage ? 'ROE' : 'Price Return';
-  text(g, label, P, tall ? 376 : 270, { weight: 600, size: tall ? 30 : 22, color: t.mu });
-  text(g, pct(trade.roe), P - 4, tall ? 554 : 396, { weight: 700, size: tall ? 200 : 138, spacing: -0.045, color, max: bigMax });
+  text(g, label, P, tall ? 368 : 256, { weight: 600, size: tall ? 30 : 22, color: t.mu });
+  text(g, pct(trade.roe), P - 4, tall ? 544 : 376, { weight: 700, size: tall ? 200 : 138, spacing: -0.045, color, max: bigMax });
   const kind = trade.open ? 'Unrealized PnL' : 'Realized PnL, Before Fees';
   if (!opts.hide) {
-    text(g, usd(trade.pnl, { sign: true }), P, tall ? 642 : 456, { weight: 650, size: tall ? 56 : 40, spacing: -0.02, color, max: bigMax });
-    text(g, kind, P, tall ? 686 : 488, { weight: 500, size: tall ? 26 : 19, color: t.mu });
+    text(g, usd(trade.pnl, { sign: true }), P, tall ? 632 : 432, { weight: 650, size: tall ? 56 : 40, spacing: -0.02, color, max: bigMax });
+    text(g, kind, P, tall ? 680 : 464, { weight: 500, size: tall ? 26 : 19, color: t.mu });
   }
 
-  if (tall) chart(g, t, trade, color, P, opts.hide ? 660 : 740, W - P * 2 - 10, opts.hide ? 350 : 270, 24);
-  else chart(g, t, trade, color, 660, 168, W - P - 660 - 10, 318, 19);
+  /* the dot at the end of the line (radius 9) stays inside the right margin */
+  if (tall) chart(g, t, trade, color, P, opts.hide ? 616 : 728, W - P * 2 - 10, opts.hide ? 384 : 272, 24);
+  else chart(g, t, trade, color, 660, 152, W - P - 660 - 10, 304, 19);
 
-  rule(g, t, P, tall ? 1060 : 516, W - P * 2);
+  rule(g, t, P, tall ? 1048 : 496, W - P * 2);
   const stats = [['Entry Price', price(trade.entry, trade.info)], [trade.open ? 'Mark Price' : 'Exit Price', price(trade.exit, trade.info)]];
   const col = tall ? (W - P * 2) / 2 : 280;
   stats.forEach(([name, value], i) => {
     const x = P + i * col;
-    text(g, name, x, tall ? 1110 : 548, { weight: 500, size: tall ? 26 : 19, color: t.mu });
-    text(g, value, x, tall ? 1170 : 586, { weight: 650, size: tall ? 46 : 32, spacing: -0.02, color: t.tx, max: col - 24 });
+    text(g, name, x, tall ? 1104 : 528, { weight: 500, size: tall ? 26 : 19, color: t.mu });
+    text(g, value, x, tall ? 1160 : 568, { weight: 650, size: tall ? 46 : 32, spacing: -0.02, color: t.tx, max: col - 24 });
   });
-  rule(g, t, P, tall ? 1220 : 610, W - P * 2);
-  text(g, 'Simulated trading on FundedSky', W / 2, tall ? 1292 : 648, { weight: 500, size: tall ? 26 : 19, color: t.mu, align: 'center' });
+  rule(g, t, P, tall ? 1208 : 592, W - P * 2);
+  text(g, 'Simulated trading on FundedSky', W / 2, H - (tall ? 72 : 48), { weight: 500, size: tall ? 26 : 19, color: t.mu, align: 'center' });
 }
