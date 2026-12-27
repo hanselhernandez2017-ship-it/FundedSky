@@ -51,7 +51,7 @@ async function boot() {
     layout: 'desktop', theme: 'dark', screen: 'trade', market: engine.info.defaultMarket || 'BTC-USD',
     accountId: engine.info.defaultAccountId || null, accounts: [], markets: [], tf: '15m', phoneTab: 'chart',
     ticketSide: 'buy', ticketPrice: null, favs: ['BTC-USD', 'ETH-USD', 'SOL-USD'], panes: null, conn: null,
-    session: { signedIn: false, user: null }, chartReload: 0, prefs: { confirmOrders: true, orderLines: true, flash: true, sizeUnit: 'coin', oneClick: false, hotkeys: true, sound: { on: true, fill: true, tpsl: true, rule: true, alert: true }, systemNotify: false },
+    session: { signedIn: false, user: null }, chartReload: 0, prefs: { confirmOrders: true, orderLines: true, flash: true, sizeUnit: 'coin', oneClick: false, tradeKeys: false, sound: { on: true, fill: true, tpsl: true, rule: true, alert: true }, systemNotify: false },
     templates: [], alerts: [], tourDone: false
   }, ['accountId', 'tf', 'favs', 'panes', 'phoneTab', 'market', 'prefs', 'templates', 'alerts', 'tourDone']);
   bindTheme(store, q.get('theme'));
