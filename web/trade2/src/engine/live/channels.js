@@ -49,6 +49,9 @@ export function createMarketData(stream) {
   let loading = null;
   let listTimer = null;
   let sideTimer = null;
+  /* the engine account (server id) whose markets these are; null: our own feed. gen drops answers asked of an earlier one */
+  let src = null;
+  let gen = 0;
 
   function safe(cb, v) {
     try { cb(v); } catch (e) { console.error(e); }
@@ -113,7 +116,9 @@ export function createMarketData(stream) {
   function loadList(force) {
     if (loading) return loading;
     if (!force && Date.now() - listAt < LIST_MS - 500) return Promise.resolve();
-    loading = get('/api/trade/markets').then((r) => {
+    const g = gen;
+    loading = get('/api/trade/markets' + query({ acct: src })).then((r) => {
+      if (g !== gen) return;
       listAt = Date.now();
       haltAll = !!r.haltAll;
       order = r.markets.map((x) => x.id);
@@ -128,7 +133,7 @@ export function createMarketData(stream) {
         patch(row.id, p);
       }
       pushStatus();
-    }).finally(() => { loading = null; });
+    }).finally(() => { if (g === gen) loading = null; });
     return loading;
   }
   const ensureList = () => (markets.size ? Promise.resolve() : loadList(true));
@@ -136,7 +141,9 @@ export function createMarketData(stream) {
   async function loadTicker(id) {
     await ensureList();
     if (!markets.has(id)) return null;
-    const r = await get('/api/trade/ticker' + query({ m: id }));
+    const g = gen;
+    const r = await get('/api/trade/ticker' + query({ m: id, acct: src }));
+    if (g !== gen) return ticker(id);
     takeQuote(id, r.q);
     patch(id, { high: r.high, low: r.low });
     return ticker(id);
@@ -164,24 +171,27 @@ export function createMarketData(stream) {
   async function loadBook(id) {
     await ensureList();
     if (!markets.has(id)) return false;
-    const r = await get('/api/trade/book' + query({ m: id }));
+    const g = gen;
+    const r = await get('/api/trade/book' + query({ m: id, acct: src }));
+    if (g !== gen) return false;
     if (r.book) books.set(id, r.book);
     return !!r.book;
   }
 
   const pushTickers = () => {
-    if (!subs.tickers.size) return;
+    /* nothing while the list is being read again (setSource) */
+    if (!subs.tickers.size || !order.length) return;
     const all = allTickers();
     for (const s of subs.tickers) safe(s.cb, all);
   };
-  const pushTicker = (id) => { for (const s of subs.ticker) if (s.params.market === id) safe(s.cb, ticker(id)); };
+  const pushTicker = (id) => { if (markets.has(id)) for (const s of subs.ticker) if (s.params.market === id) safe(s.cb, ticker(id)); };
   const pushBook = (id) => { for (const s of subs.book) if (s.params.market === id) safe(s.cb, bookOut(id, s.params.depth, s.params.group)); };
 
   stream.on('conn', pushStatus);
   stream.on('mids', (mids) => {
     for (const [id, mid] of Object.entries(mids)) if (markets.has(id)) patch(id, { mid });
     pushTickers();
-    for (const s of subs.ticker) safe(s.cb, ticker(s.params.market));
+    for (const s of subs.ticker) if (markets.has(s.params.market)) safe(s.cb, ticker(s.params.market));
   });
   stream.on('q', (q, id) => {
     id = id || q.id;
@@ -260,14 +270,38 @@ export function createMarketData(stream) {
     if (!markets.has(market) || !TF_SEC[tf]) return [];
     /* no paging on the server yet: `before` can only cut the newest 500 bars */
     const n = before != null ? 500 : limit;
-    const r = await get('/api/trade/candles' + query({ m: market, iv: tf, n }));
+    const r = await get('/api/trade/candles' + query({ m: market, iv: tf, n, acct: src }));
     let L = r.candles.map(toCandle);
     if (before != null) L = L.filter((b) => b.time < before);
     return L.slice(-limit);
   }
 
+  /* Another account's engine (or back to our own feed): everything held is dropped and the list is read again. Resolves true
+     when the source changed; the caller then reads the markets again and rebuilds what shows them. */
+  async function setSource(acct) {
+    const next = acct || null;
+    if (next === src) return false;
+    src = next;
+    gen++;
+    markets.clear();
+    state.clear();
+    books.clear();
+    order = [];
+    haltAll = false;
+    listAt = 0;
+    loading = null;
+    /* not started yet: start() reads the list */
+    if (!listTimer) return true;
+    const quiet = (e) => console.warn('[live]', e.message);
+    await loadList(true).catch(quiet);
+    pushTickers();
+    for (const s of subs.ticker) loadTicker(s.params.market).then(() => pushTicker(s.params.market), quiet);
+    return true;
+  }
+
   return {
     subscribe,
+    setSource,
     getStatus: async () => status(),
     async start() {
       if (listTimer) return;
@@ -307,7 +341,7 @@ export function createMarketData(stream) {
     async getTrades({ market, limit = 50 }) {
       await ensureList();
       if (!markets.has(market)) return [];
-      const r = await get('/api/trade/trades' + query({ m: market }));
+      const r = await get('/api/trade/trades' + query({ m: market, acct: src }));
       return r.trades.map(toTrade(market)).reverse().slice(0, limit);
     }
   };

@@ -39,6 +39,7 @@ export function createLiveEngine(opts = {}) {
     session = toSession(null);
     stream.setAccount(null);
     acc.clear();
+    data.setSource(null);
     for (const cb of sessionSubs) cb(session);
   });
 
@@ -56,6 +57,8 @@ export function createLiveEngine(opts = {}) {
     disconnect: () => data.stop(),
     getStatus: data.getStatus,
     getSession,
+    /* the account on screen: its capabilities, and its engine's markets and charts (see adapter.js) */
+    useAccount: (id) => data.setSource(acc.useAccount(serverId(id))),
     subscribe(channel, params, cb) {
       if (typeof params === 'function') {
         cb = params;

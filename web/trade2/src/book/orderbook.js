@@ -245,7 +245,7 @@ export function mountBook(el, ctx, opts) {
     }),
     on(el, 'click', '[data-mode]', (e, b) => { if (bookPrefs().mode !== b.dataset.mode) setBookPrefs({ mode: b.dataset.mode }); }),
     watchBookPrefs((s, patch) => { if (!('zoom' in patch)) build(); }),
-    ctx.store.watch(['market', 'accountId', 'session'], build)
+    ctx.store.watch(['market', 'accountId', 'session', 'feed'], build)
   ];
   let rt = null;
   const ro = new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { if ((opts.mode || bookPrefs().mode) !== 'depth' && fit() !== N) build(); }, 120); });

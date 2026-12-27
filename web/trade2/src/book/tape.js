@@ -44,7 +44,7 @@ export function mountTrades(el, ctx, opts) {
   const offs = [
     on(el, 'click', '.bk-t', (e, r) => pickPrice(ctx, Number(r.dataset.price))),
     watchBookPrefs((s, patch) => { if ('unit' in patch) build(); }),
-    ctx.store.watch('market', build),
+    ctx.store.watch(['market', 'feed'], build),
     slot ? bindMenus(slot, (key, val) => setBookPrefs({ unit: val })) : () => {}
   ];
   build();

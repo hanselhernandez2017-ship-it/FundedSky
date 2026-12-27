@@ -48,6 +48,9 @@ export const ERR = {
   RATE_LIMIT: 'RATE_LIMIT'
 };
 
+/* Optional: useAccount(accountId) -> Promise<boolean>. The app calls it with the account on screen; true means the markets
+   (list, prices, books, candles) now come from another source, so the app reads getMarkets() again and rebuilds. */
+
 /* Every method an engine must have. assertEngine() checks a candidate at boot so a half-done adapter fails loudly. */
 export const METHODS = [
   'connect', 'disconnect', 'getStatus', 'getSession', 'subscribe',

@@ -26,6 +26,7 @@ const MINUS = '\u2212';
 const DASH = '\u2014';
 /* Kept free under 100% so a tick in the price does not push a Max order over the available margin. */
 const HEADROOM = 0.995;
+const LEV_FIXED = 'Leverage is set by this account\u2019s rules.';
 
 function mountTicket(el, ctx, opts) {
   const phone = opts.variant === 'sheet';
@@ -86,6 +87,12 @@ function mountTicket(el, ctx, opts) {
     const lev = a ? await ctx.engine.getLeverage({ accountId: a.id, market: m.id }) : null;
     if (my !== gen) return;
     st.lev = lev || { leverage: Math.min(10, m.maxLeverage), max: m.maxLeverage, marginMode: 'cross' };
+    /* a remembered order type this account does not offer: Market. The memory stays for an account that has it. */
+    if (st.fell) { st.type = memo.type.startsWith('stop') ? 'stop' : memo.type; st.stop = memo.stop; }
+    const was = st.type + st.stop;
+    if (!caps.orderTypes.includes(type())) st.type = 'market';
+    if (!caps.orderTypes.includes(st.stop)) st.stop = caps.orderTypes.find((k) => k.startsWith('stop')) || st.stop;
+    st.fell = was !== st.type + st.stop;
     tick = null;
     pay = null;
     book = null;
@@ -341,6 +348,11 @@ function mountTicket(el, ctx, opts) {
     const mc = hq('[data-k="mode"]');
     if (mc) chip(mc, mode);
     if (lev) chip(lev, (st.lev ? st.lev.leverage : 1) + '×');
+    for (const c of [mc, lev]) {
+      if (!c) continue;
+      if (caps.leverageChange !== false) { c.removeAttribute('aria-disabled'); c.removeAttribute('title'); }
+      else { c.setAttribute('aria-disabled', 'true'); c.title = LEV_FIXED; }
+    }
     if (head && tick) {
       const hp = head.querySelector('[data-k="hp"]');
       setText(hp, fmtPrice(tick.last, m));
@@ -734,7 +746,7 @@ function mountTicket(el, ctx, opts) {
     paintShape();
     follow();
     paint();
-    if (!t.leverage || !a || !st.lev || t.leverage === st.lev.leverage || !signedIn()) return;
+    if (caps.leverageChange === false || !t.leverage || !a || !st.lev || t.leverage === st.lev.leverage || !signedIn()) return;
     const lv = Math.max(1, Math.min(t.leverage, st.lev.max));
     const my = gen;
     const r = lv === st.lev.leverage ? { ok: true } : await ctx.engine.setLeverage({ accountId: a.id, market: m.id, leverage: lv, marginMode: st.lev.marginMode });
@@ -749,6 +761,8 @@ function mountTicket(el, ctx, opts) {
   function leverage() {
     const a = ctx.account();
     if (!a || !st.lev || !signedIn()) return;
+    /* a tap says why (a phone has no tooltip) */
+    if (caps.leverageChange === false) { ctx.toast({ title: 'Leverage Is Fixed', body: LEV_FIXED }); return; }
     const m = ctx.market();
     closeChild = openLeverage(ctx, {
       account: a, market: m, lev: st.lev, hasPosition: !!(pay && pay.positions.some((p) => p.market === m.id)),
@@ -850,7 +864,7 @@ function mountTicket(el, ctx, opts) {
       x.setSelectionRange(at[0], at[1]);
     }, 0)),
     on(el, 'focusout', 'input[type="text"]', (e, x) => { tidy(x); setTimeout(paint, 0); }),
-    ctx.store.watch(['market', 'accountId'], () => { if (closeConfirm) closeConfirm(); build(); }),
+    ctx.store.watch(['market', 'accountId', 'feed'], () => { if (closeConfirm) closeConfirm(); build(); }),
     ctx.store.watch('templates', () => paintTemplates()),
     ctx.store.watch(['session', 'conn', 'accounts'], () => { if (!pay) paint(); }),
     ctx.store.watch(['session', 'conn'], () => paint()),

@@ -144,7 +144,7 @@ export function mountHeader(el, ctx, opts) {
 
   build();
   const offs = [
-    ctx.store.watch('market', build),
+    ctx.store.watch(['market', 'feed'], build),
     ctx.store.watch('alerts', () => paintBell(ctx, el)),
     on(el, 'click', '[data-bell]', () => { closePop(); hideTip(); openAlerts(ctx); }),
     ctx.store.watch('favs', () => { el.querySelectorAll('.mk-left [data-star]').forEach((b) => paintStar(ctx, b)); }),
@@ -187,6 +187,6 @@ export function mountPrice(el, ctx) {
     });
   }
   build();
-  const off = ctx.store.watch('market', build);
+  const off = ctx.store.watch(['market', 'feed'], build);
   return () => { unsub(); off(); };
 }

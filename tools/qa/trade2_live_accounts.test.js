@@ -185,3 +185,17 @@ test('capabilities follow the selected account, in place; orders are checked aga
   assert.equal(sent.length, 1);
   assert.deepEqual([sent[0][1].type, sent[0][1].trigger, sent[0][1].tif], ['stop-market', 95000, 'ioc']);
 });
+
+test('engine account: string order ids are kept, and a waiting TP / SL has no Cancel', async () => {
+  const A = await load();
+  const o = (id, extra) => Object.assign({ id, cid: id, market: 'BTC-PERP', side: 'sell', type: 'tp', px: null, trig: 99000, sz: 0.01, filled: 0, reduceOnly: true, parent: null, status: 'waiting', at: '2026-12-27T09:00:00Z' }, extra);
+  const entry = o('order-abc', { side: 'buy', type: 'limit', px: 90000, trig: null, reduceOnly: false, status: 'open' });
+  /* on its entry the waiting leg is a figure on that row; without the entry in the list it is a row of its own */
+  const orders = [entry, o('order-abc:tp', { parent: 'order-abc' }), o('order-gone:tp', { parent: 'order-gone' })];
+  const pte = A.toBook(state({ engine: 'pte' }, { orders }), 'T26916').orders;
+  assert.deepEqual(pte.map((x) => x.id), ['order-abc', 'order-gone:tp']);
+  assert.equal(pte[0].tp, 99000);
+  assert.equal(pte[0].noCancel, undefined);
+  assert.equal(pte[1].noCancel, true);
+  assert.equal(A.toBook(state({}, { orders }), 'T26916').orders[1].noCancel, undefined);
+});

@@ -182,6 +182,7 @@ export function mountWatchlist(el, ctx, opts) {
       if (at >= 0) { const next = stars(); (next[Math.min(at, next.length - 1)] || el.querySelector('.mk-wadd')).focus(); }
     }),
     ctx.store.watch('market', markCurrent),
+    ctx.store.watch('feed', render),
     ctx.store.watch('panes', (s, prev) => { if (!page && ((s.panes || {}).wl || '') !== ((prev.panes || {}).wl || '')) render(); }),
     on(el, 'click', '.mk-wgo', (e, b) => { if (!dragged) ctx.router.go('trade', b.closest('.mk-wr').dataset.id); }),
     on(el, 'click', '[data-star]', (e, b) => toggleFav(ctx, b.dataset.star)),
