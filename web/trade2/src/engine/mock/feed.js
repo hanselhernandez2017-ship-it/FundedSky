@@ -2,8 +2,9 @@
    Everything is seeded (same seed, same history and ticks when the clock is virtual).
 
    Simplifications (fine for a UI mock, documented in ENGINE.md):
-   - Each timeframe's history is generated on its own, ending at the current price, so 1m and 1h do not aggregate exactly.
-     From the moment a timeframe is loaded, its live bars are built from the same ticks, so they agree going forward.
+   - One 15m base history per market, ending at the current price. 1h, 4h and 1d are its aggregates and 1m / 5m its
+     subdivisions, so a price at a time is on the chart at every timeframe. 4h and 1d bars older than BASE_DAYS are
+     generated on their own. History can be pinned through given prices (the sample positions' entries).
    - Our own orders take liquidity for pricing (slippage) but do not deplete the book for the next tick.
    Cadence (spec §14): the book is rebuilt every tick (100ms by default); prints arrive every 0.2–2s per market (busier markets
    more often); candles build live from the prints. Funding rates are per hour, as on the live platform. */
@@ -15,11 +16,20 @@ import { TF_SEC, roundTo } from '../adapter.js';
 const LEVELS = 60;
 const HIST_BARS = 600;
 const MAX_BARS = 3000;
+const BASE_SEC = 900;
+const BASE_DAYS = 48;
+const DAY_SEC = 86400;
 
 function niceStep(x) {
   const p = Math.pow(10, Math.floor(Math.log10(x)));
   const f = x / p;
   return (f >= 5 ? 5 : f >= 2 ? 2 : 1) * p;
+}
+
+/* roundTo(v, step) with the step's figures worked out once: the history rounds hundreds of thousands of numbers. */
+function rounder(step) {
+  const f = Math.pow(10, Math.max(0, -Math.floor(Math.log10(step) + 1e-9)));
+  return (v) => Math.round(Math.round(v / step) * step * f) / f;
 }
 
 export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets = [] }) {
@@ -34,7 +44,7 @@ export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets
     const r0 = makeRng(seed + ':book:' + m.id);
     const sizes = () => Array.from({ length: LEVELS }, (_, i) => levelSize * (0.3 + 1.4 * r0.uniform()) * (1 + i * 0.05));
     S.set(m.id, {
-      spec, m, mid: spec.price, mark: spec.price, basis: 0, last: spec.price, lastSide: 'buy',
+      spec, m, rp: rounder(m.tick), rs: rounder(m.sizeStep), mid: spec.price, mark: spec.price, basis: 0, last: spec.price, lastSide: 'buy',
       funding: 0.0000125 * (0.4 + 0.9 * r0.uniform()) * (r0.uniform() < 0.15 ? -1 : 1),
       printEvery: Math.min(2, Math.max(0.2, 2.5e8 / spec.vol24 * 0.5)),
       bookTick, levelSize, bidSizes: sizes(), askSizes: sizes(),
@@ -43,6 +53,11 @@ export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets
   }
 
   /* ---------- candle history ---------- */
+  const bootSec = Math.floor(now() / 1000);
+  const baseEnd = Math.floor(bootSec / BASE_SEC) * BASE_SEC;
+  const winStart = Math.floor(bootSec / DAY_SEC) * DAY_SEC - BASE_DAYS * DAY_SEC;
+
+  /* Independent bars ending at endPrice, for the part of 4h / 1d history that is older than the base window. */
   function genBars(s, tf, endPrice, endTime, n, chunk) {
     const r = makeRng(seed + ':hist:' + s.m.id + ':' + tf + ':' + chunk);
     const tfSec = TF_SEC[tf];
@@ -76,12 +91,184 @@ export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets
     return out;
   }
 
-  function history(id, tf) {
+  /* The base: 15m bars generated backwards from the current price, as far back as something asks. It can be continued at any
+     time and gives the same bars whatever the order of the requests. */
+  function baseGen(s) {
+    const r = makeRng(seed + ':base:' + s.m.id);
+    const sigma = s.spec.dailyVol * Math.sqrt(BASE_SEC / DAY_SEC);
+    const volPerSec = s.spec.vol24 / DAY_SEC / s.spec.price;
+    let c = s.last;
+    let lv = 0;
+    let tr = 0;
+    let time = baseEnd;
+    return () => {
+      lv = 0.96 * lv + 0.22 * r.normal();
+      tr = 0.97 * tr + 0.24 * r.normal();
+      const sg = sigma * Math.exp(lv * 0.3);
+      const ret = sg * (0.8 * r.normal() + 0.08 * tr) + sg * 0.004;
+      const close = c;
+      const open = c / Math.exp(ret);
+      const high = Math.max(open, close) * Math.exp(Math.abs(r.normal()) * sg * 0.42);
+      const low = Math.min(open, close) * Math.exp(-Math.abs(r.normal()) * sg * 0.42);
+      const volume = volPerSec * BASE_SEC * Math.exp(0.45 * r.normal()) * (0.6 + 1.6 * Math.min(3, Math.abs(ret) / sigma));
+      const bar = { time, open, high: s.rp(high), low: s.rp(low), close, volume: s.rs(volume) };
+      c = open;
+      time -= BASE_SEC;
+      return bar;
+    };
+  }
+
+  /* Bends the base through the pinned prices: a log offset, zero now, exact at each pin, gone two days before the oldest. */
+  function offsetAt(s, sec) {
+    const k = s.knots;
+    if (!k || sec >= k[0][0] || sec <= k[k.length - 1][0]) return 0;
+    let i = 1;
+    while (sec < k[i][0]) i++;
+    const [t1, v1] = k[i - 1];
+    const [t0, v0] = k[i];
+    return v0 + (v1 - v0) * (sec - t0) / (t1 - t0);
+  }
+
+  function baseBar(s) {
+    const b = s.gen();
+    const mid = Math.exp(offsetAt(s, b.time + BASE_SEC / 2));
+    b.open = s.rp(b.open * Math.exp(offsetAt(s, b.time)));
+    b.close = s.rp(b.close * Math.exp(offsetAt(s, b.time + BASE_SEC)));
+    let high = Math.max(b.open, b.close, s.rp(b.high * mid));
+    let low = Math.min(b.open, b.close, s.rp(b.low * mid));
+    for (const [sec, price] of s.pins) {
+      if (sec < b.time || sec >= b.time + BASE_SEC) continue;
+      high = Math.max(high, price);
+      low = Math.min(low, price);
+    }
+    b.high = high;
+    b.low = low;
+    return b;
+  }
+
+  /* The base bars, oldest first, reaching back to fromSec at least. */
+  function base(s, fromSec) {
+    if (!s.hist['15m']) {
+      s.gen = baseGen(s);
+      s.subs = new Map();
+      s.hist['15m'] = { bars: [baseBar(s)], chunks: 1 };
+    }
+    const h = s.hist['15m'];
+    let t = h.bars[0].time;
+    if (t > fromSec) {
+      const older = [];
+      while (t > fromSec) { const b = baseBar(s); older.push(b); t = b.time; }
+      h.bars = older.reverse().concat(h.bars);
+    }
+    return h.bars;
+  }
+
+  /* index of the first bar at or after sec */
+  function lowerBound(bars, sec) {
+    let lo = 0;
+    let hi = bars.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (bars[mid].time < sec) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+
+  /* The 1m bars inside one base bar: they open and close with it and reach its high and low. The forming bar gives only the
+     minutes that have started. */
+  function minutes(s, bar) {
+    const forming = bar.time + BASE_SEC > now() / 1000;
+    if (!forming && s.subs.has(bar.time)) return s.subs.get(bar.time);
+    const k = Math.max(1, Math.min(15, Math.floor((now() / 1000 - bar.time) / 60) + 1));
+    const r = makeRng(seed + ':sub:' + s.m.id + ':' + bar.time);
+    const sg = Math.log(bar.high / bar.low) / Math.sqrt(k) * 0.7;
+    const walk = [0];
+    for (let i = 1; i <= k; i++) walk.push(walk[i - 1] + r.normal() * sg);
+    const at = (i) => (i === 0 ? bar.open : i === k ? bar.close : Math.max(bar.low, Math.min(bar.high, s.rp(bar.open * Math.exp(Math.log(bar.close / bar.open) * i / k + walk[i] - walk[k] * i / k)))));
+    const out = [];
+    const weights = [];
+    let total = 0;
+    let top = 0;
+    let bottom = 0;
+    for (let i = 0; i < k; i++) {
+      const open = at(i);
+      const close = at(i + 1);
+      const high = Math.min(bar.high, Math.max(open, close, s.rp(Math.max(open, close) * Math.exp(Math.abs(r.normal()) * sg * 0.3))));
+      const low = Math.max(bar.low, Math.min(open, close, s.rp(Math.min(open, close) * Math.exp(-Math.abs(r.normal()) * sg * 0.3))));
+      out.push({ time: bar.time + i * 60, open, high, low, close, volume: 0 });
+      weights.push(0.3 + r.uniform());
+      total += weights[i];
+      if (high > out[top].high) top = i;
+      if (low < out[bottom].low) bottom = i;
+    }
+    out[top].high = bar.high;
+    out[bottom].low = bar.low;
+    for (let i = 0; i < k; i++) out[i].volume = s.rs(bar.volume * weights[i] / total);
+    for (const [sec, price] of s.pins) {
+      const m = out[Math.floor((sec - bar.time) / 60)];
+      if (!m) continue;
+      m.high = Math.max(m.high, price);
+      m.low = Math.min(m.low, price);
+    }
+    if (!forming) s.subs.set(bar.time, out);
+    return out;
+  }
+
+  /* bars (oldest first) folded into bars of sec seconds */
+  function fold(s, bars, sec) {
+    const out = [];
+    let cur = null;
+    for (const b of bars) {
+      const time = Math.floor(b.time / sec) * sec;
+      if (!cur || cur.time !== time) {
+        cur = { time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume };
+        out.push(cur);
+      } else {
+        cur.high = Math.max(cur.high, b.high);
+        cur.low = Math.min(cur.low, b.low);
+        cur.close = b.close;
+        cur.volume = s.rs(cur.volume + b.volume);
+      }
+    }
+    return out;
+  }
+
+  /* At least n bars of tf that start before `before` (seconds), oldest first. `next` is the open that follows them. */
+  function barsBefore(s, tf, before, next, n) {
+    const sec = TF_SEC[tf];
+    const from = Math.floor((before - 1) / sec) * sec - (n - 1) * sec;
+    if (sec < BASE_SEC) {
+      const b = base(s, Math.floor(from / BASE_SEC) * BASE_SEC);
+      const one = [];
+      for (let i = lowerBound(b, Math.floor(from / BASE_SEC) * BASE_SEC); i < b.length && b[i].time < before; i++) one.push(...minutes(s, b[i]));
+      return fold(s, one, sec).filter((x) => x.time >= from && x.time < before);
+    }
+    let agg = [];
+    if (before > winStart) {
+      const lo = Math.max(from, winStart);
+      const b = base(s, lo);
+      agg = fold(s, b.slice(lowerBound(b, lo), lowerBound(b, before)), sec);
+    }
+    if (agg.length >= n) return agg;
+    const end = agg.length ? agg[0].time : before;
+    const price = agg.length ? agg[0].open : next;
+    const h = s.hist[tf];
+    return genBars(s, tf, price, end - sec, n - agg.length, h ? h.chunks++ : 0).concat(agg);
+  }
+
+  /* The loaded bars of tf, at least `need` of them. */
+  function history(id, tf, need = HIST_BARS) {
     const s = S.get(id);
+    if (tf === '15m') {
+      base(s, baseEnd - (need - 1) * BASE_SEC);
+      return s.hist[tf];
+    }
     if (!s.hist[tf]) {
       const tfSec = TF_SEC[tf];
       const end = Math.floor(now() / 1000 / tfSec) * tfSec;
-      s.hist[tf] = { bars: genBars(s, tf, s.last, end, HIST_BARS, 0), chunks: 1 };
+      s.hist[tf] = { bars: barsBefore(s, tf, end + tfSec, s.last, need), chunks: 1 };
+    } else if (s.hist[tf].bars.length < need) {
+      extendBack(id, tf, need - s.hist[tf].bars.length);
     }
     return s.hist[tf];
   }
@@ -89,11 +276,25 @@ export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets
   /* Older bars before the first loaded one (scrolling the chart back). */
   function extendBack(id, tf, n) {
     const s = S.get(id);
-    const h = history(id, tf);
-    const first = h.bars[0];
-    const older = genBars(s, tf, first.open, first.time - TF_SEC[tf], n, h.chunks++);
+    const h = s.hist[tf] || history(id, tf);
+    if (tf === '15m') {
+      const had = h.bars.length;
+      base(s, h.bars[0].time - n * BASE_SEC);
+      return h.bars.slice(0, h.bars.length - had);
+    }
+    const older = barsBefore(s, tf, h.bars[0].time, h.bars[0].open, n);
     h.bars = older.concat(h.bars);
     return older;
+  }
+
+  /* The 1m bar at a past time: a price the chart shows at every timeframe. */
+  function priceAt(id, ms) {
+    const s = S.get(id);
+    const sec = Math.floor(ms / 1000);
+    const b = base(s, sec);
+    const bar = b[Math.max(0, lowerBound(b, sec + 1) - 1)];
+    const m = minutes(s, bar);
+    return m[Math.max(0, Math.min(m.length - 1, Math.floor((sec - bar.time) / 60)))];
   }
 
   /* ---------- order book ---------- */
@@ -160,12 +361,31 @@ export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets
     };
   }
 
-  /* 24h stats from the 1h history so the header agrees with the chart. */
-  for (const [id, s] of S) {
-    const bars = history(id, '1h').bars.slice(-24);
+  /* 24h stats from the base history so the header agrees with the chart. */
+  function stats24(s) {
+    const from = Math.floor(bootSec / 3600) * 3600 - 23 * 3600;
+    const b = base(s, from);
+    const bars = b.slice(lowerBound(b, from));
     s.open24 = bars[0].open;
-    s.high24 = Math.max(...bars.map((b) => b.high));
-    s.low24 = Math.min(...bars.map((b) => b.low));
+    s.high24 = Math.max(...bars.map((x) => x.high));
+    s.low24 = Math.min(...bars.map((x) => x.low));
+  }
+  for (const s of S.values()) { s.pins = []; stats24(s); }
+
+  /* Makes the history pass through [[ms, price], …]. Called by the seed before anything has read this market. */
+  function pin(id, list) {
+    const s = S.get(id);
+    s.pins = list.map(([ms, price]) => [Math.floor(ms / 1000), price]).sort((a, b) => b[0] - a[0]);
+    s.knots = null;
+    delete s.hist['15m'];
+    const raw = s.pins.map(([sec]) => {
+      const b = base(s, sec);
+      const bar = b[Math.max(0, lowerBound(b, sec + 1) - 1)];
+      return bar.open * Math.pow(bar.close / bar.open, (sec - bar.time) / BASE_SEC);
+    });
+    s.knots = [[bootSec, 0]].concat(s.pins.map(([sec, price], i) => [sec, Math.log(price / raw[i])]), [[s.pins[s.pins.length - 1][0] - 2 * DAY_SEC, 0]]);
+    delete s.hist['15m'];
+    stats24(s);
   }
 
   /* Recent prints before the first tick, so the tape is never empty (also with ?freeze=1, where no tick runs). Seeded per
@@ -235,7 +455,8 @@ export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets
         if (start > last.time) {
           last = { time: start, open: last.close, high: Math.max(last.close, s.last), low: Math.min(last.close, s.last), close: s.last, volume: 0 };
           bars.push(last);
-          if (bars.length > MAX_BARS) bars.splice(0, bars.length - MAX_BARS);
+          /* the base is never trimmed below its window: the other timeframes are built from it */
+          if (bars.length > (tf === '15m' ? MAX_BARS * 4 : MAX_BARS)) bars.shift();
         }
         last.close = s.last;
         last.high = Math.max(last.high, s.last);
@@ -259,6 +480,9 @@ export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets
     ticker,
     history,
     extendBack,
+    priceAt,
+    pin,
+    seed,
     trades: (id, n = 50) => S.get(id).trades.slice(0, n),
     setPrice(id, p) {
       const s = S.get(id);

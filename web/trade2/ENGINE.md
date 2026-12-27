@@ -146,8 +146,12 @@ changes the position's TP / SL.
 ```
 { id, orderId, accountId, market, side, price, size, fee, liquidity:'maker'|'taker', realizedPnl,
   direction:'Open Long'|'Close Long'|'Open Short'|'Close Short',
-  kind:'order'|'take-profit'|'stop-loss'|'liquidation'|'breach', time }
+  kind:'order'|'take-profit'|'stop-loss'|'liquidation'|'breach', time,
+  entryPrice?, closedSize?, leverage? (closing fills only) }
 ```
+`entryPrice`, `closedSize` and `leverage` are optional, on closing fills: the average entry of the position that was closed,
+how much of it this fill closed (less than `size` when the fill also opened the other side) and its leverage. The share card
+shows ROE from them; without `leverage` it shows the unleveraged price return.
 `liquidity` is `'taker'` for market orders, limits that cross the book, IOC limits, and a **stop limit that is marketable when
 it triggers** (that part fills at once as taker, up to its limit price). It is `'maker'` only for a resting limit that the book
 crosses later, including the unfilled rest of a triggered stop limit. The fee follows it (taker 0.045%, maker 0.015%).
@@ -168,7 +172,9 @@ NO_LIQUIDITY UNKNOWN_ORDER UNKNOWN_MARKET UNKNOWN_ACCOUNT NOT_SUPPORTED RATE_LIM
   - The tape starts with 40 seeded prints per market (also with `?freeze=1`, where no tick runs).
   - The book is rebuilt every 100 ms around the mid. Prints come every 0.2–2 s.
   - Candles for 1m–1D: generated history ending at the current price, then built live from the prints.
-  - Each timeframe's history is generated on its own, so 1m bars don't sum exactly to 1h bars.
+  - Each market has one 15m base history. 1h, 4h and 1d are built from it, and 1m and 5m are split out of it, so a price at a
+    time is on the chart at every timeframe. 4h and 1d bars older than 48 days are generated on their own.
+  - The history is pinned through the sample positions' entry prices.
 - **Matching** (`mock/ledger.js`):
   - Market orders walk the book and fill after 300 ms. The rest is cancelled beyond 5% slippage.
   - A limit that crosses the book takes liquidity. A resting limit fills as maker when the book crosses it, partially (up to
@@ -185,8 +191,18 @@ NO_LIQUIDITY UNKNOWN_ORDER UNKNOWN_MARKET UNKNOWN_ACCOUNT NOT_SUPPORTED RATE_LIM
 - **Sample accounts** (`mock/seed.js`): Practice, Classic 1-Step 50K (BTC long with TP and SL, ETH short, SOL long, a resting
   BTC Buy Limit), 2-Step 100K Phase 2 (84% of Daily Loss used), Funded 50K, Funded 25K (payout review), a breached account
   and a passed account. All sample data.
+- **Sample history** (`mock/history.js`): every seeded account has closed trades (about four weeks; the Practice account
+  about one), with fills, orders and funding, from the seeded generator.
+  - Fill prices come from the candle history at their times.
+  - For each account, realized PnL − fees + funding = balance − starting balance. Trading days, the trailing Max Loss peak and
+    the day's starting equity follow from the same records, and the history does not break a rule before the account's status
+    says it did.
+  - `resetPractice` clears the account's fills, orders and funding along with the balance.
+  - `debug.equityHistory(accountId)` returns `[[ms, equity, balance], …]` (hourly plus every record, last point live). It is
+    under `debug` and is **not** the adapter's optional `getEquityHistory`: the UI takes that method to mean real history and
+    drops its Sample label.
 - **Mock-only `engine.debug`:** `pause resume step setPrice fundingNow dayRollNow setAccountStatus setMarketStatus
-  setFeedStatus setSession scenario faults now`. The real adapter has no `debug`.
+  setFeedStatus setSession scenario faults now equityHistory`. The real adapter has no `debug`.
 
 ## Writing the real adapter
 1. Implement every method in `METHODS` (`adapter.js`) and the channels above. Keep the field names; add fields freely.
