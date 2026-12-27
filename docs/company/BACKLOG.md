@@ -63,3 +63,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [RISK] Watch latency/hft alerts after the Trade 2 switch.
 - [SUP/LEG] Status wording for closed, liquidated and competition accounts in Trade 2; the simulated-trading disclosure line.
 - [ENG] Trade engine: a full close also cancels the waiting TP/SL of other resting entries on that market (pre-existing; found in Trade 2 go-live lane 1).
+- [ENG] Back Office Recent Control Changes: include trade.v2.mode switches.
