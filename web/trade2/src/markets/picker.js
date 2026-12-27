@@ -1,4 +1,5 @@
-/* Market picker (spec §9): desktop popover (variant 'popover') and the phone Markets screen (variant 'page').
+/* Market picker (spec §9): desktop popover (variant 'popover'), the phone Markets screen (variant 'page', whose first tab is
+   the watchlist) and the watchlist's Add Markets sheet (opts.add: a row adds or removes the market instead of opening it).
    Rows are ordered when the list is built (open, tab, search, header click), never on a tick, so they don't jump under the
    pointer. Keyboard: the search field keeps focus; up / down move the highlight, Enter opens, Tab reaches the stars. */
 
@@ -8,19 +9,24 @@ import { price, pct, funding, compactUsd, tone } from '../core/format.js';
 import { score, sortMarkets } from './search.js';
 import { paintSpark, REFRESH_MS } from './spark.js';
 import { starBtn, paintStar, toggleFav, STATUS_WORD } from './shared.js';
+import { mountWatchlist } from './watchlist.js';
 
-const CATS = [['favs', 'Favourites'], ['all', 'All'], ['trending', 'Trending'], ['crypto', 'Crypto'], ['stocks', 'Stocks'], ['indices', 'Indices'], ['metals', 'Metals'], ['energy', 'Energy']];
+const CATS = [['favs', 'Watchlist'], ['all', 'All'], ['trending', 'Trending'], ['crypto', 'Crypto'], ['stocks', 'Stocks'], ['indices', 'Indices'], ['metals', 'Metals'], ['energy', 'Energy']];
 const COLS = [['market', 'Market'], ['last', 'Last Price'], ['chg', '24h Change'], ['vol', '24h Volume'], ['fund', 'Funding (1h)'], ['oi', 'Open Interest']];
 const TRENDING_N = 10;
 
 /* Tab and sort are remembered until the page is reloaded. */
-const memory = { cat: 'all', key: 'vol', dir: -1 };
+const memory = { cat: 'all', key: 'vol', dir: -1, picked: false };
 let seq = 0;
 
 export function mountPicker(el, ctx, opts) {
   const page = opts.variant === 'page';
+  const add = !!opts.add;
+  /* the Add Markets sheet keeps its own tab; the phone screen opens on the watchlist until a tab is chosen */
+  if (page && !memory.picked) memory.cat = ctx.store.get().favs.length ? 'favs' : 'all';
+  let cat = add ? 'all' : memory.cat;
   const uid = 'mkl' + (++seq);
-  el.classList.add('mk-picker', page ? 'page' : 'pop');
+  el.classList.add('mk-picker', page ? 'page' : add ? 'add' : 'pop');
   let query = '';
   /* while searching, best match first, until a header is pressed */
   let bySort = false;
@@ -29,20 +35,37 @@ export function mountPicker(el, ctx, opts) {
   let tickers = new Map();
 
   const hbtn = (k, label) => '<button type="button" data-sort="' + k + '">' + label + '<i aria-hidden="true"></i></button>';
-  const thead = page
+  const thead = add
+    ? '<div class="mk-th" role="group" aria-label="Sort by"><span></span>' + [['market', 'Market'], ['last', 'Last'], ['chg', '24h %']].map(([k, l]) => hbtn(k, l)).join('') + '</div>'
+    : page
     ? '<div class="mk-th" role="group" aria-label="Sort by"><span></span><span class="mk-thm">' + hbtn('market', 'Market') + hbtn('vol', 'Volume') + hbtn('fund', 'Funding') + '</span>' + '<span></span><span class="mk-thr">' + hbtn('last', 'Last') + hbtn('chg', '24h %') + '</span></div>'
     : '<div class="mk-th" role="group" aria-label="Sort by"><span></span>' + COLS.map(([k, l]) => hbtn(k, l) + (k === 'chg' ? '<span class="mk-thc">24h Chart</span>' : '')).join('') + '</div>';
 
   el.innerHTML = '<div class="mk-top"><div class="mk-shead"><label class="mk-search">' + ICON.search
     + '<input type="search" placeholder="Search Markets" aria-label="Search markets" role="combobox" aria-expanded="true" aria-controls="' + uid + '" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go">'
-    + (page ? '' : '<kbd>Esc</kbd>') + '</label>' + (page ? '<a href="#/trade" class="mk-cancel">Cancel</a>' : '') + '</div>'
-    + '<div class="mk-cats" role="tablist" aria-label="Categories">' + CATS.map(([k, l]) => '<button type="button" role="tab" data-cat="' + k + '" aria-selected="' + (k === memory.cat) + '">' + (k === 'favs' ? ICON.staron + ' ' : '') + l + '</button>').join('') + '</div>'
+    + (page || add ? '' : '<kbd>Esc</kbd>') + '</label>' + (page ? '<a href="#/trade" class="mk-cancel">Cancel</a>' : '') + '</div>'
+    + '<div class="mk-cats" role="tablist" aria-label="Categories">' + CATS.filter(([k]) => !add || k !== 'favs').map(([k, l]) => '<button type="button" role="tab" data-cat="' + k + '" aria-selected="' + (k === cat) + '">' + (k === 'favs' ? ICON.staron + ' ' : '') + l + '</button>').join('') + '</div>'
     + thead + '</div>'
-    + '<div class="mk-rows" role="grid" id="' + uid + '" aria-label="Markets"></div>';
+    + '<div class="mk-rows" role="grid" id="' + uid + '" aria-label="Markets"></div>'
+    + (page ? '<div class="mk-wlslot" hidden></div>' : '');
   const rows = el.querySelector('.mk-rows');
   const input = el.querySelector('input');
+  const slot = el.querySelector('.mk-wlslot');
+  let undoList = null;
+  /* the watchlist tab (phone) is its own component; typing in the search box searches every market */
+  const onList = () => page && cat === 'favs' && !query.trim();
+  function watchlist() {
+    if (!slot) return;
+    const show = onList();
+    slot.hidden = !show;
+    rows.hidden = show;
+    el.querySelector('.mk-th').hidden = show;
+    if (show && !undoList) undoList = mountWatchlist(slot, ctx, { variant: 'page' });
+    if (!show && undoList) { undoList(); undoList = null; slot.innerHTML = ''; }
+  }
   setTimeout(() => {
-    input.focus({ preventScroll: true });
+    /* no keyboard over the watchlist, or over the Add Markets sheet on a phone */
+    if (!onList() && !(add && ctx.store.get().layout === 'phone')) input.focus({ preventScroll: true });
     const tab = el.querySelector('[data-cat][aria-selected=true]');
     const bar = el.querySelector('.mk-cats');
     if (tab && bar) bar.scrollLeft = Math.max(0, tab.offsetLeft - bar.clientWidth / 2);
@@ -58,11 +81,12 @@ export function mountPicker(el, ctx, opts) {
     const s = ctx.store.get();
     const q = query.trim();
     const ranks = new Map();
-    let L = s.markets.filter((m) => inCat(m, memory.cat, s.favs));
+    const scope = page && cat === 'favs' && q ? 'all' : cat;
+    let L = s.markets.filter((m) => inCat(m, scope, s.favs));
     if (q) {
       L = L.filter((m) => { const r = score(q, m); ranks.set(m.id, r); return r > 0; });
     }
-    if (memory.cat === 'trending') {
+    if (cat === 'trending') {
       const move = (m) => Math.abs((tickers.get(m.id) || {}).change24hPct || 0);
       L = L.sort((a, b) => move(b) - move(a)).slice(0, TRENDING_N);
       if (!bySort) return L;
@@ -75,7 +99,7 @@ export function mountPicker(el, ctx, opts) {
   }
 
   function paintHead() {
-    const relevance = !bySort && (query.trim() !== '' || memory.cat === 'trending');
+    const relevance = !bySort && (query.trim() !== '' || cat === 'trending');
     for (const b of el.querySelectorAll('[data-sort]')) {
       const active = !relevance && b.dataset.sort === memory.key;
       b.setAttribute('aria-pressed', String(active));
@@ -86,10 +110,10 @@ export function mountPicker(el, ctx, opts) {
   function emptyHtml() {
     const q = query.trim();
     if (q) {
-      const elsewhere = memory.cat !== 'all' && ctx.store.get().markets.some((m) => score(q, m) > 0);
+      const elsewhere = cat !== 'all' && ctx.store.get().markets.some((m) => score(q, m) > 0);
       return '<div class="empty"><b>No Markets Match \u2018' + esc(q) + '\u2019</b>' + (elsewhere ? '<button type="button" class="btn sm" data-all>Search All Markets</button>' : 'Try another symbol or name.') + '</div>';
     }
-    if (memory.cat === 'favs') return '<div class="empty"><b>No Favourites Yet</b>Star a market to keep it here.</div>';
+    if (cat === 'favs') return '<div class="empty"><b>Your Watchlist Is Empty</b>Star a market to keep it here.</div>';
     return '<div class="empty"><b>No Markets</b></div>';
   }
 
@@ -101,8 +125,8 @@ export function mountPicker(el, ctx, opts) {
       + '<span class="mk-n" role="gridcell"><span class="mk-nl"><b>' + esc(m.id) + '</b><span class="mk-lev">' + m.maxLeverage + '×</span>' + (st ? '<span class="pill wa">' + st + '</span>' : '') + '</span>' + name + '</span>'
       + (page ? '<span class="mk-spk" role="gridcell" data-k="s"></span>' : '')
       + (page ? '<span class="mk-pc" role="gridcell"><span class="num" data-k="p"></span><span class="num" data-k="c"></span></span>' : '<span class="num" role="gridcell" data-k="p"></span><span class="num" role="gridcell"><span data-k="c"></span></span>')
-      + (page ? '' : '<span class="mk-spk" role="gridcell" data-k="s"></span>')
-      + (page ? '' : '<span class="num mu" role="gridcell" data-k="v"></span><span class="num" role="gridcell" data-k="f"></span><span class="num mu" role="gridcell" data-k="oi"></span>') + '</div>';
+      + (page || add ? '' : '<span class="mk-spk" role="gridcell" data-k="s"></span>')
+      + (page || add ? '' : '<span class="num mu" role="gridcell" data-k="v"></span><span class="num" role="gridcell" data-k="f"></span><span class="num mu" role="gridcell" data-k="oi"></span>') + '</div>';
   }
 
   function setHi(i, scroll) {
@@ -116,7 +140,8 @@ export function mountPicker(el, ctx, opts) {
   }
 
   function render() {
-    shown = list();
+    watchlist();
+    shown = onList() ? [] : list();
     rows.innerHTML = shown.length ? shown.map(rowHtml).join('') : emptyHtml();
     paintHead();
     paint();
@@ -140,6 +165,7 @@ export function mountPicker(el, ctx, opts) {
         setText(r.querySelector('[data-k="meta"]'), memory.key === 'fund' ? 'Funding ' + funding(t.funding) : m.name + ' · Vol ' + compactUsd(t.volume24h));
         continue;
       }
+      if (add) continue;
       setText(r.querySelector('[data-k="v"]'), compactUsd(t.volume24h));
       const f = r.querySelector('[data-k="f"]');
       setText(f, funding(t.funding));
@@ -156,12 +182,14 @@ export function mountPicker(el, ctx, opts) {
   }
 
   function pick(id) {
+    if (add) { toggleFav(ctx, id); return; }
     if (opts.close) opts.close();
     ctx.router.go('trade', id);
   }
 
-  function selectCat(cat) {
-    memory.cat = cat;
+  function selectCat(next) {
+    cat = next;
+    if (!add) { memory.cat = next; memory.picked = true; }
     bySort = false;
     el.querySelectorAll('[data-cat]').forEach((x) => x.setAttribute('aria-selected', String(x.dataset.cat === cat)));
     render();
@@ -170,7 +198,8 @@ export function mountPicker(el, ctx, opts) {
   const offs = [
     ctx.engine.subscribe('tickers', {}, (all) => { const first = !tickers.size; tickers = new Map(all.map((t) => [t.market, t])); if (first) render(); else paint(); }),
     ctx.store.watch('favs', () => {
-      if (memory.cat === 'favs') {
+      if (onList()) return;
+      if (cat === 'favs') {
         const at = [...rows.querySelectorAll('[data-star]')].indexOf(document.activeElement);
         render();
         if (at >= 0) { const next = rows.querySelectorAll('[data-star]'); (next[Math.min(at, next.length - 1)] || input).focus(); }
@@ -204,5 +233,5 @@ export function mountPicker(el, ctx, opts) {
   ];
   render();
   const redraw = setInterval(sparks, REFRESH_MS);
-  return () => { clearInterval(redraw); offs.forEach((f) => f()); };
+  return () => { clearInterval(redraw); if (undoList) undoList(); offs.forEach((f) => f()); };
 }

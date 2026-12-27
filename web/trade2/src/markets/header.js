@@ -8,6 +8,7 @@ import { paintRange, RANGE_HTML } from './spark.js';
 import { mountPicker } from './picker.js';
 import { glyph, starBtn, paintStar, toggleFav, STATUS_WORD, TIPS } from './shared.js';
 import { bindTips, hideTip } from './tip.js';
+import { bellBtn, paintBell, openAlerts } from './alertui.js';
 
 /* Live price painter: colour by last tick (by the 24h direction until the first one), at most one flash per 250ms (none with reduced motion). */
 function pricePainter(el, ctx) {
@@ -77,11 +78,12 @@ export function mountHeader(el, ctx, opts) {
     paintPrice = pricePainter(el, ctx);
     if (phone) {
       /* the shell shows the compact price in this bar once the price block has scrolled away */
-      el.innerHTML = '<button class="mk-pick" aria-label="Change market, now ' + esc(m.id) + '"><b class="mk-sym">' + esc(m.id) + '</b>' + ICON.chev + '<span class="mk-lev">' + m.maxLeverage + '×</span></button>';
+      el.innerHTML = '<button class="mk-pick" data-tour="market" aria-label="Change market, now ' + esc(m.id) + '"><b class="mk-sym">' + esc(m.id) + '</b>' + ICON.chev + '<span class="mk-lev">' + m.maxLeverage + '×</span></button>' + bellBtn();
+      paintBell(ctx, el);
       return;
     }
     const stat = (k, label, tip) => '<span tabindex="0" data-tip="' + esc(tip) + '"><span>' + label + '</span><b data-k="' + k + '"></b></span>';
-    el.innerHTML = '<div class="mk-left">' + glyph(m) + '<div class="mk-id"><div class="mk-l1"><button class="mk-pick" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="/ Control+K" title="Search Markets ( / or Ctrl+K )" aria-label="Change market, now ' + esc(m.id) + '"><b class="mk-sym" title="' + esc(m.name) + '">' + esc(m.id) + '</b>' + ICON.chev + '</button>' + starBtn(ctx, m.id) + '<span class="pill wa" tabindex="0" data-k="st" data-tip="" hidden></span></div>'
+    el.innerHTML = '<div class="mk-left">' + glyph(m) + '<div class="mk-id"><div class="mk-l1"><button class="mk-pick" data-tour="market" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="/ Control+K" title="Search Markets ( / or Ctrl+K )" aria-label="Change market, now ' + esc(m.id) + '"><b class="mk-sym" title="' + esc(m.name) + '">' + esc(m.id) + '</b>' + ICON.chev + '</button>' + starBtn(ctx, m.id) + bellBtn() + '<span class="pill wa" tabindex="0" data-k="st" data-tip="" hidden></span></div>'
       + '<button type="button" class="mk-sub" data-info aria-haspopup="dialog" aria-label="Market info for ' + esc(m.id) + '" title="Market Info">Perpetual · Up To ' + m.maxLeverage + '×</button></div></div>'
       + '<div class="mk-px"><b data-k="last"></b><span data-k="chg"></span></div>'
       + '<div class="mk-stats">'
@@ -91,6 +93,7 @@ export function mountHeader(el, ctx, opts) {
       + stat('oi', 'Open Interest', TIPS.oi)
       + '<span tabindex="0" data-tip="' + esc(TIPS.fund) + '"><span>Funding / Next</span><b><span data-k="fund"></span> <span class="mu mk-cd">· <span data-k="cd"></span></span></b></span>'
       + '<span tabindex="0" data-tip="" data-k="rgwrap"><span>24h Range</span><b class="mk-rg"><span data-k="lo"></span>' + RANGE_HTML + '<span data-k="hi"></span></b></span></div>';
+    paintBell(ctx, el);
     if (fit) { fit.disconnect(); fit.observe(el); fit.observe(el.querySelector('.mk-stats')); }
     unsub = ctx.engine.subscribe('ticker', { market: m.id }, (t) => paint(m, t));
   }
@@ -122,6 +125,8 @@ export function mountHeader(el, ctx, opts) {
   build();
   const offs = [
     ctx.store.watch('market', build),
+    ctx.store.watch('alerts', () => paintBell(ctx, el)),
+    on(el, 'click', '[data-bell]', () => { closePop(); hideTip(); openAlerts(ctx); }),
     ctx.store.watch('favs', () => { el.querySelectorAll('.mk-left [data-star]').forEach((b) => paintStar(ctx, b)); }),
     on(el, 'click', '.mk-left [data-star]', (e, b) => toggleFav(ctx, b.dataset.star)),
     on(el, 'click', '[data-info]', () => { closePop(); hideTip(); ctx.sheet({ title: 'Market Info', mount: 'market-info' }); }),
