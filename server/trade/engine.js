@@ -736,7 +736,7 @@ function create(o) {
         const trig = priceIn(b.trigger, ins, name); const isLong = r.side === 'sell';
         // waiting on its entry order: against the entry's limit price, as when it was placed; on a position: against the mark
         const parent = r.status === 'waiting' && r.parent_id ? await t.one('SELECT px FROM trade_orders WHERE id=$1', [r.parent_id]) : null;
-        if (parent && +parent.px > 0) tpslSide(r.type, trig, isLong, +parent.px, 'the entry price'); else tpslSide(r.type, trig, isLong, +q.mark, 'the mark price');
+        if (parent && +parent.px > 0) tpslSide(r.type, trig, isLong, +parent.px, 'the entry price'); else { if (!(+q.mark > 0)) bad('There is no live price for this market right now. Try again in a moment.', 409); tpslSide(r.type, trig, isLong, +q.mark, 'the mark price'); }
         const u = await t.one('UPDATE trade_orders SET trigger_px=$2, updated_at=now() WHERE id=$1 RETURNING *', [r.id, trig]);
         await auditIn(t, a, 'trade.order.modify', { order: r.id, market: r.market, type: r.type, trigger: [+r.trigger_px, trig] });
         return { order: orderOut(u) };
