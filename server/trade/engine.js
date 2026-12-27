@@ -407,13 +407,19 @@ function create(o) {
       if (i >= 0) P[i] = row; else P.push(row);
     }
     const slip = f.bookPx ? r6(Math.abs(f.px / f.bookPx - 1) * 1e4) : null; const q = quote(f.market) || {};
-    const fr = await t.one('INSERT INTO trade_fills(acct_id,epoch,order_id,market,side,px,sz,fee,liquidity,kind,realized,mark_px,book_px,slip_bps,balance_after) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *',
-      [a.id, a.epoch, f.orderId || null, f.market, f.side, f.px, f.sz, fee, f.liquidity || 'taker', f.kind || 'trade', r6(n.realized), q.mark || null, f.bookPx || null, slip, a.balance]);
+    // the position before this fill (signed size, entry) and the leverage: a fill that reduces, closes or flips records the closed
+    // position's leverage (for the closed part's return on margin), any other fill the leverage it opens or adds at
+    const pb = pos ? +pos.sz : 0; const closes = pb !== 0 && (pb > 0) !== (f.side === 'buy'); const flev = closes && pos.lev ? +pos.lev : lev;
+    const fr = await t.one('INSERT INTO trade_fills(acct_id,epoch,order_id,market,side,px,sz,fee,liquidity,kind,realized,mark_px,book_px,slip_bps,balance_after,pos_before,entry_before,lev) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *',
+      [a.id, a.epoch, f.orderId || null, f.market, f.side, f.px, f.sz, fee, f.liquidity || 'taker', f.kind || 'trade', r6(n.realized), q.mark || null, f.bookPx || null, slip, a.balance, pb, pos ? +pos.entry_px : null, flev]);
     if (f.orderId) {
       await t.q('UPDATE trade_orders SET filled_sz=filled_sz+$2, avg_px=CASE WHEN filled_sz+$2 > 0 THEN (COALESCE(avg_px,0)*filled_sz + $3*$2)/(filled_sz+$2) END, updated_at=now() WHERE id=$1', [f.orderId, f.sz, f.px]);
       await t.q("UPDATE trade_orders SET status='open', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [f.orderId]);
     }
     if (!n.sz) await t.q("UPDATE trade_orders SET status='cancelled', reason='Position closed', updated_at=now() WHERE acct_id=$1 AND market=$2 AND reduce_only AND status IN ('open','waiting') AND id <> COALESCE($3, 0)", [a.id, f.market, f.orderId || null]);
+    // a flip (one order larger than the position): the old side's TP/SL and reduce-only orders no longer fit, so they are cancelled.
+    // Kept: this order and its own TP/SL (they protect the new side), and 'waiting' rows (their entry has not filled yet).
+    else if (n.flipped) await t.q("UPDATE trade_orders SET status='cancelled', reason='Position flipped', updated_at=now() WHERE acct_id=$1 AND market=$2 AND reduce_only AND status='open' AND id <> COALESCE($3::bigint, 0) AND ($3::bigint IS NULL OR parent_id IS DISTINCT FROM $3::bigint)", [a.id, f.market, f.orderId || null]);
     if (PROP(a)) await dayAdd(t, a, { realized: n.realized, fees: fee, trades: 1, volume: f.sz * f.px });
     return fr;
   }
@@ -444,11 +450,30 @@ function create(o) {
     return { acct, sum: s, orders: O.map(orderOut), fees: { taker: c.takerBps, maker: c.makerBps }, defaultLev: c.defaultLev, markets: marketStatus() };
   }
   const orderOut = (r) => ({ id: r.id, cid: r.cid, market: r.market, side: r.side, type: r.type, px: r.px, trig: r.trigger_px, sz: r.sz, filled: +r.filled_sz, avg: r.avg_px, reduceOnly: r.reduce_only, parent: r.parent_id, status: r.status, reason: r.reason, lev: r.lev, at: r.created_at, upd: r.updated_at });
-  async function history(acctId, kind) {
+  // History for one account's current epoch, newest first. o: { limit (1-500, default 200), before (id: older rows), after (id: newer
+  // rows, the `limit` next after it, so catching up never skips one) }. Orders page on (updated_at, id), the order they are listed in; fills and funding on id.
+  const ID = /^\d{1,18}$/;
+  const fillDir = (f) => {
+    const buy = f.side === 'buy'; const pb = f.pos_before == null ? null : +f.pos_before;
+    // rows from before pos_before was recorded: a fill with realized P&L closed something, any other opened or added
+    const closing = pb == null ? +f.realized !== 0 : pb !== 0 && (pb > 0) !== buy;
+    return closing ? (buy ? 'Close Short' : 'Close Long') : (buy ? 'Open Long' : 'Open Short');
+  };
+  const fillOut = (f) => {
+    const pb = f.pos_before == null ? null : +f.pos_before; const closing = pb != null && pb !== 0 && (pb > 0) !== (f.side === 'buy');
+    return { id: f.id, order: f.order_id, market: f.market, side: f.side, px: +f.px, sz: +f.sz, fee: +f.fee, liquidity: f.liquidity, kind: f.kind, realized: +f.realized, slipBps: f.slip_bps, at: f.created_at,
+      direction: fillDir(f), posBefore: pb, flipped: closing && +f.sz > Math.abs(pb), entryPrice: closing && f.entry_before != null ? +f.entry_before : null, closedSize: closing ? Math.min(+f.sz, Math.abs(pb)) : null, leverage: f.lev != null ? +f.lev : null };
+  };
+  async function history(acctId, kind, o = {}) {
     const a = await db.one('SELECT epoch FROM trade_accounts WHERE id=$1', [acctId]); if (!a) return [];
-    if (kind === 'fills') return (await db.all('SELECT * FROM trade_fills WHERE acct_id=$1 AND epoch=$2 ORDER BY id DESC LIMIT 200', [acctId, a.epoch])).map((f) => ({ id: f.id, order: f.order_id, market: f.market, side: f.side, px: +f.px, sz: +f.sz, fee: +f.fee, liquidity: f.liquidity, kind: f.kind, realized: +f.realized, slipBps: f.slip_bps, at: f.created_at }));
-    if (kind === 'funding') return (await db.all('SELECT * FROM trade_funding WHERE acct_id=$1 AND epoch=$2 ORDER BY id DESC LIMIT 200', [acctId, a.epoch])).map((f) => ({ market: f.market, hour: f.hour, rate: +f.rate, oracle: +f.oracle_px, sz: +f.sz, amount: +f.amount }));
-    return (await db.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND epoch=$2 AND status NOT IN ('open','waiting') ORDER BY updated_at DESC, id DESC LIMIT 200", [acctId, a.epoch])).map(orderOut);
+    const n = Math.max(1, Math.min(500, parseInt(o.limit, 10) || 200)); const before = ID.test(String(o.before || '')) ? String(o.before) : null; const after = before ? null : ID.test(String(o.after || '')) ? String(o.after) : null;
+    const p = [acctId, a.epoch, n]; const cur = before || after; if (cur) p.push(cur);
+    const ord = (k) => (after ? `ORDER BY ${k} LIMIT $3` : `ORDER BY ${k.replace(/,/g, ' DESC,')} DESC LIMIT $3`);
+    const page = async (sql) => { const r = await db.all(sql, p); return after ? r.reverse() : r; };
+    if (kind === 'fills') return (await page(`SELECT * FROM trade_fills WHERE acct_id=$1 AND epoch=$2${cur ? ` AND id ${after ? '>' : '<'} $4` : ''} ${ord('id')}`)).map(fillOut);
+    if (kind === 'funding') return (await page(`SELECT * FROM trade_funding WHERE acct_id=$1 AND epoch=$2${cur ? ` AND id ${after ? '>' : '<'} $4` : ''} ${ord('id')}`)).map((f) => ({ id: f.id, market: f.market, hour: f.hour, rate: +f.rate, oracle: +f.oracle_px, sz: +f.sz, amount: +f.amount }));
+    const kc = cur ? ` AND (updated_at, id) ${after ? '>' : '<'} (SELECT updated_at, id FROM trade_orders WHERE id=$4 AND acct_id=$1)` : '';
+    return (await page(`SELECT * FROM trade_orders WHERE acct_id=$1 AND epoch=$2 AND status NOT IN ('open','waiting')${kc} ${ord('updated_at, id')}`)).map(orderOut);
   }
 
   // ---------- orders ----------
