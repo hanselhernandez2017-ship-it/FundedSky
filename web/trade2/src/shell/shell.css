@@ -152,6 +152,9 @@ html[data-theme=light] .t2-phd,html[data-theme=light] .t2-phead{background:var(-
 .t2-pbox{border-bottom:1px solid var(--ln2)}
 .t2-ptabs{position:sticky;top:var(--phh,calc(52px + var(--sat)));z-index:19;display:flex;align-items:center;padding:0 var(--sp-4);background:var(--bg);border-bottom:1px solid var(--ln2)}
 html[data-theme=light] .t2-ptabs{background:var(--p1)}
+/* covers the seam under the header (the header is drawn above it), so a rounded pixel never lets the chart show through */
+.t2-ptabs{box-shadow:0 -2px 0 var(--bg)}
+html[data-theme=light] .t2-ptabs{box-shadow:0 -2px 0 var(--p1)}
 .t2-ptabs>div{position:relative;display:flex;gap:4px;flex:1;min-width:0}
 .t2-ptabs [role=tab]{height:var(--touch);min-width:56px;padding:0 var(--sp-12);color:var(--mu);font-weight:550;font-size:14px;white-space:nowrap}
 .t2-ptabs [role=tab][aria-selected=true]{color:var(--tx)}

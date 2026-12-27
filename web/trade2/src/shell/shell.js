@@ -154,11 +154,24 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     const panes = store.get().panes || {};
     if (has.wl && (panes.wl === undefined || panes.wlAuto)) autoPane(roomy.matches ? '' : 'c');
   }
-  /* the sticky tabs and the toasts sit under the phone header, which is taller while the rule meter shows */
-  const headRo = new ResizeObserver(() => {
+  /* The sticky tabs and the toasts sit under the phone header: --phh is its height. The header grows and shrinks with its
+     rows (account bar, rule meter) and with the safe-area padding. A padding change leaves the content box as it was, so the
+     observer watches the border box, and scrolling and viewport changes measure again. */
+  function headHeight() {
     const head = root.querySelector('.t2-phd');
-    if (head && head.offsetHeight) document.documentElement.style.setProperty('--phh', head.offsetHeight + 'px');
-  });
+    const h = head ? head.getBoundingClientRect().height : 0;
+    const style = document.documentElement.style;
+    if (h && style.getPropertyValue('--phh') !== h + 'px') style.setProperty('--phh', h + 'px');
+  }
+  const headRo = new ResizeObserver(headHeight);
+  let headQueued = false;
+  const headLater = () => {
+    if (headQueued) return;
+    headQueued = true;
+    requestAnimationFrame(() => { headQueued = false; headHeight(); });
+  };
+  const headEvents = [[window, 'scroll'], [window, 'resize'], [window.visualViewport, 'resize']].filter(([t]) => t);
+  headEvents.forEach(([t, type]) => t.addEventListener(type, headLater, { passive: true }));
 
   const wlCollapsed = () => (store.get().panes || {}).wl === 'c';
   function watchlist() {
@@ -230,7 +243,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     undoScreen = () => undos.forEach((f) => f());
     headRo.disconnect();
     const head = root.querySelector('.t2-phd');
-    if (head) headRo.observe(head);
+    if (head) headRo.observe(head, { box: 'border-box' });
     else document.documentElement.style.removeProperty('--phh');
     watchlist();
     status(s.conn);
@@ -390,6 +403,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     tour.destroy();
     undoNotify();
     headRo.disconnect();
+    headEvents.forEach(([t, type]) => t.removeEventListener(type, headLater));
     document.removeEventListener('pointerdown', wlOutside, true);
     removeEventListener('keydown', wlEsc);
     narrow.removeEventListener('change', watchlist);
