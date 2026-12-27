@@ -1,0 +1,757 @@
+'use strict';
+/* In-memory state and rules of the fake Paper Trading Engine. Test tool only: never loaded by server/.
+   Amounts are numbers rounded to 8 places inside and decimal strings on the wire. */
+const { EventEmitter } = require('events');
+const crypto = require('crypto');
+
+const round = (n) => Math.round(n * 1e8) / 1e8;
+const dec = (n) => (n === null || n === undefined ? null : String(Number(round(n).toFixed(8))));
+const ID = /^[A-Za-z0-9._:-]{1,64}$/;
+const DEC = /^-?\d+(\.\d+)?$/;
+const nowUs = () => Date.now() * 1000;
+
+class Fail extends Error {
+  constructor(status, code, message, event) { super(message || code); this.status = status; this.code = code; this.event = event; }
+}
+const bad = (m) => new Fail(400, 'BAD_REQUEST', m);
+
+function fields(body, required, optional = []) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw bad('a JSON object is required');
+  for (const k of required) if (body[k] === undefined) throw bad(k + ' is required');
+  for (const k of Object.keys(body)) if (!required.includes(k) && !optional.includes(k)) throw bad('unknown field ' + k);
+}
+function num(v, name) {
+  if (typeof v !== 'string' || !DEC.test(v)) throw bad(name + ' must be a decimal string');
+  return Number(v);
+}
+function ident(v, name) { if (typeof v !== 'string' || !ID.test(v)) throw bad(name + ' has an invalid format'); return v; }
+const sorted = (v) => (v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+const aligned = (x, step) => Math.abs(x / step - Math.round(x / step)) < 1e-6;
+
+const CONFIG_KEYS = ['maxLeverage', 'makerFeeRate', 'takerFeeRate', 'phase', 'dailyLossRate', 'maxDrawdownRate', 'drawdownType',
+  'profitTargetRate', 'minTradingDays', 'payoutsEnabled', 'profitShareRate', 'feePerContract', 'microFeePerContract', 'schedule',
+  'dailyLossAction', 'trailingLockProfit', 'maxContracts', 'maxContractsBeforePayout', 'microContractWeight', 'inactivityDays',
+  'newsBlackoutSeconds', 'consistencyRate', 'shortHold', 'payoutRules', 'maxDepthShare', 'maxPositionNotional'];
+
+const INSTRUMENTS = [
+  { instrumentId: 'BTCUSDT-PERP', base: 'BTC', start: 65000, tickSize: '0.1', stepSize: '0.001', minQty: '0.001', maxLeverage: 100 },
+  { instrumentId: 'ETHUSDT-PERP', base: 'ETH', start: 3200, tickSize: '0.01', stepSize: '0.001', minQty: '0.001', maxLeverage: 100 },
+  { instrumentId: 'SOLUSDT-PERP', base: 'SOL', start: 150, tickSize: '0.01', stepSize: '0.1', minQty: '0.1', maxLeverage: 50 },
+];
+
+/* Emits: 'event' (after append; sequence 0 = platform item), 'mark' (instrumentId, price), 'tokens' (subject), 'reset'. */
+class State extends EventEmitter {
+  constructor(opts = {}) {
+    super();
+    this.setMaxListeners(0);
+    this.opts = { tenantId: 'fake-tenant', apiKey: 'pte_test_key', apiSecret: 'pte_test_secret', delayMs: 100, seed: 1, ...opts };
+    this.tenantId = this.opts.tenantId;
+    this.reset();
+  }
+
+  reset() {
+    for (const t of this.timers || []) clearTimeout(t);
+    this.timers = new Set();
+    this.accounts = new Map();
+    this.tokens = new Map();
+    this.controls = [];
+    this.flags = [];
+    this.faults = [];
+    this.apiRequests = 0;
+    this.n = 0;
+    this.seed = Number(this.opts.seed) >>> 0;
+    this.instruments = INSTRUMENTS.map(({ start, ...i }) => ({ ...i, price: start, open: start, high: start, low: start,
+      depth: null, feed: 'LIVE', status: 'TRADING' }));
+    this.emit('reset');
+  }
+
+  id(prefix) { return prefix + '-' + (++this.n) + '-' + crypto.randomBytes(3).toString('hex'); }
+
+  later(fn) {
+    if (!this.opts.delayMs) return setImmediate(fn);
+    const t = setTimeout(() => { this.timers.delete(t); fn(); }, this.opts.delayMs);
+    this.timers.add(t);
+  }
+
+  /* ---------- tokens ---------- */
+  issueToken({ role, subject, ttlSec = 900, accounts = [] }) {
+    if (!['platform', 'reviewer', 'trader'].includes(role)) throw bad('role must be platform, reviewer or trader');
+    ident(subject, 'subject');
+    if (!Number.isInteger(ttlSec) || ttlSec < 60 || ttlSec > 3600) throw bad('ttlSec must be 60 to 3600');
+    if (!Array.isArray(accounts) || accounts.length > 100) throw bad('accounts must be an array of up to 100 ids');
+    accounts.forEach((a) => ident(a, 'accounts'));
+    if (accounts.length && role !== 'trader') throw bad('accounts is for traders only');
+    const token = 'fake.' + crypto.randomBytes(24).toString('base64url');
+    const expiresAtMs = Date.now() + ttlSec * 1000;
+    this.tokens.set(token, { role, subject, accounts, expiresAtMs });
+    return { token, expiresAtMs };
+  }
+
+  /* claims of a live token, or null */
+  auth(token) {
+    const c = this.tokens.get(token);
+    return c && c.expiresAtMs > Date.now() ? c : null;
+  }
+
+  expireTokens(subject) {
+    const gone = [...this.tokens.values()].filter((c) => !subject || c.subject === subject);
+    gone.forEach((c) => { c.expiresAtMs = Date.now() - 1; });
+    this.emit('tokens', subject);
+    return gone.length;
+  }
+
+  canRead(claims, a) {
+    return claims.role !== 'trader' || a.traderId === claims.subject || claims.accounts.includes(a.accountId);
+  }
+
+  account(id) { return this.accounts.get(id) || null; }
+
+  /* throws 404 when unknown or another trader's */
+  requireAccount(id, claims) {
+    const a = this.account(id);
+    if (!a || (claims && !this.canRead(claims, a))) throw new Fail(404, 'NOT_FOUND', 'account not found');
+    return a;
+  }
+
+  /* ---------- journal ---------- */
+  push(a, type, data = {}) {
+    const ev = { eventId: this.id('ev'), tenantId: this.tenantId, accountId: a.accountId, sequence: a.journal.length + 1, tsUs: nowUs(), type, data };
+    a.journal.push(ev);
+    a.updatedTsUs = ev.tsUs;
+    this.emit('event', ev);
+    return ev;
+  }
+
+  platformEvent(type, data = {}, accountId = '') {
+    const ev = { eventId: this.id('ev'), tenantId: this.tenantId, accountId, sequence: 0, tsUs: nowUs(), type, data };
+    this.emit('event', ev);
+    return ev;
+  }
+
+  events(accountId) {
+    const a = this.account(accountId);
+    return a ? a.journal : null;
+  }
+
+  reject(a, type, code, data, message) {
+    const ev = this.push(a, type, { ...data, reason: code });
+    throw new Fail(422, code, message || code.toLowerCase().replace(/_/g, ' '), ev);
+  }
+
+  /* ---------- prices ---------- */
+  instrument(id) {
+    const i = this.instruments.find((x) => x.instrumentId === id);
+    if (!i) throw new Fail(404, 'NOT_FOUND', 'unknown instrument');
+    return i;
+  }
+
+  mark(id) { return this.instrument(id).price; }
+
+  feedState(id) { return this.instrument(id).feed; }
+
+  quote(id) {
+    const i = this.instrument(id), t = Number(i.tickSize);
+    return { bid: round(i.price - t), ask: round(i.price + t) };
+  }
+
+  setMark(id, price) {
+    const i = this.instrument(id), t = Number(i.tickSize);
+    if (!(price > 0)) throw bad('price must be positive');
+    i.price = round(Math.round(price / t) * t);
+    i.high = Math.max(i.high, i.price);
+    i.low = Math.min(i.low, i.price);
+    this.emit('mark', id, i.price);
+    for (const a of this.accounts.values()) {
+      if (a.status !== 'ACTIVE') continue;
+      this.match(a, id);
+      this.checkRules(a);
+    }
+    return i.price;
+  }
+
+  setFeed(id, feedState) {
+    this.instrument(id).feed = feedState;
+    if (feedState === 'LIVE') this.setMark(id, this.mark(id));
+  }
+
+  rand() {
+    let t = (this.seed = (this.seed + 0x6D2B79F5) >>> 0);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  walk(steps = 1) {
+    for (let s = 0; s < steps; s++) {
+      for (const i of this.instruments) if (i.feed === 'LIVE') this.setMark(i.instrumentId, i.price * (1 + (this.rand() - 0.5) * 0.001));
+    }
+  }
+
+  unrealized(a) {
+    let u = 0;
+    for (const [id, p] of a.positions) u += (this.mark(id) - p.entry) * p.qty;
+    return round(u);
+  }
+
+  equity(a) { return round(a.balance + this.unrealized(a)); }
+
+  /* ---------- accounts ---------- */
+  createAccount(body) {
+    fields(body, ['accountId', 'traderId', 'initialBalance', 'config']);
+    ident(body.accountId, 'accountId');
+    ident(body.traderId, 'traderId');
+    const initial = num(body.initialBalance, 'initialBalance');
+    const signature = JSON.stringify(sorted(body));
+    const old = this.account(body.accountId);
+    if (old) {
+      if (old.signature === signature) return { status: 200, body: { accountId: old.accountId, replayed: true } };
+      throw new Fail(409, 'ALREADY_EXISTS', 'account already exists');
+    }
+    const c = body.config;
+    const invalid = (m) => new Fail(422, 'INVALID_CONFIG', m);
+    if (!c || typeof c !== 'object') throw bad('config must be an object');
+    for (const k of Object.keys(c)) if (!CONFIG_KEYS.includes(k)) throw bad('unknown field config.' + k);
+    for (const k of ['maxLeverage', 'makerFeeRate', 'takerFeeRate', 'phase']) if (c[k] === undefined) throw bad('config.' + k + ' is required');
+    for (const k of Object.keys(c)) if (/Rate$|Share$|Notional$|LockProfit$/.test(k)) num(c[k], 'config.' + k);
+    if (!(initial > 0)) throw invalid('initialBalance must be positive');
+    if (!Number.isInteger(c.maxLeverage) || c.maxLeverage < 1) throw invalid('maxLeverage must be a positive integer');
+    if (c.payoutRules && c.maxDrawdownRate && !c.payoutRules.floorAfterPayout) throw invalid('payoutRules.floorAfterPayout is required with maxDrawdownRate');
+    if (c.schedule && !c.schedule.timezone) throw invalid('schedule.timezone is required');
+    const a = {
+      accountId: body.accountId, traderId: body.traderId, signature, config: c, status: 'ACTIVE', statusReason: '',
+      initialBalance: initial, limitBase: initial, baseline: initial, balance: initial, createdTsUs: nowUs(), updatedTsUs: nowUs(),
+      journal: [], positions: new Map(), orders: new Map(), fills: [], payouts: [], adjustments: new Map(), equityPoints: [],
+      mode: 'OPEN', dayStart: initial, peak: initial, tradingDay: 1, days: new Set(), paused: false,
+    };
+    this.accounts.set(a.accountId, a);
+    const event = this.push(a, 'ACCOUNT_CREATED', { traderId: a.traderId, initialBalance: body.initialBalance, config: c });
+    this.push(a, 'PHASE_STARTED', { phase: c.phase });
+    return { status: 201, body: { accountId: a.accountId, event } };
+  }
+
+  modes(a, instrumentId) {
+    const rank = ['OPEN', 'CLOSE_ONLY', 'FLATTEN', 'HALT'];
+    const out = { platform: a.mode, operator: 'OPEN' };
+    for (const c of this.controls) {
+      if (c.instrumentId && c.instrumentId !== instrumentId) continue;
+      const k = c.setBy === 'OPERATOR' ? 'operator' : 'platform';
+      if (rank.indexOf(c.mode) > rank.indexOf(out[k])) out[k] = c.mode;
+    }
+    return out;
+  }
+
+  /* ---------- orders ---------- */
+  openOrders(a) { return [...a.orders.values()].filter((o) => o.status === 'OPEN'); }
+
+  checkQty(a, inst, qty, clientOrderId) {
+    if (!(qty >= Number(inst.minQty)) || !aligned(qty, Number(inst.stepSize))) this.reject(a, 'ORDER_REJECTED', 'INVALID_QTY', { clientOrderId });
+  }
+
+  checkTick(a, inst, price, clientOrderId) {
+    if (!(price > 0) || !aligned(price, Number(inst.tickSize))) this.reject(a, 'ORDER_REJECTED', 'INVALID_TICK', { clientOrderId });
+  }
+
+  triggered(type, side, mark, stop) {
+    const up = (type === 'STOP_MARKET') === (side === 'BUY');
+    return up ? mark >= stop : mark <= stop;
+  }
+
+  newOrder(a, o) {
+    const order = { orderId: this.id('o'), filledQty: 0, limitPrice: null, stopPrice: null, reduceOnly: false, status: 'OPEN',
+      triggered: false, reason: '', createdTsUs: nowUs(), updatedTsUs: nowUs(), ocoGroup: null, bracket: null, live: false, ...o };
+    a.orders.set(order.clientOrderId, order);
+    const data = { clientOrderId: order.clientOrderId, instrumentId: order.instrumentId, side: order.side, type: order.type,
+      tif: order.tif, qty: dec(order.qty), reduceOnly: order.reduceOnly };
+    if (order.limitPrice !== null) data.limitPrice = dec(order.limitPrice);
+    if (order.stopPrice !== null) data.stopPrice = dec(order.stopPrice);
+    if (order.ocoGroup) data.ocoGroup = order.ocoGroup;
+    if (order.bracket) data.bracket = order.bracketWire;
+    order.accepted = this.push(a, 'ORDER_ACCEPTED', { orderId: order.orderId, order: data });
+    return order;
+  }
+
+  usedIds(a, clientOrderId) {
+    if (a.orders.has(clientOrderId)) this.reject(a, 'ORDER_REJECTED', 'DUPLICATE_CLIENT_ORDER_ID', { clientOrderId });
+  }
+
+  tradable(a, inst, reducing, clientOrderId) {
+    const no = (code) => this.reject(a, 'ORDER_REJECTED', code, { clientOrderId });
+    if (a.status === 'CLOSED') no('ACCOUNT_CLOSED');
+    if (a.status !== 'ACTIVE') no('ACCOUNT_LOCKED');
+    if (a.paused) no('TRADING_PAUSED');
+    if (inst.status !== 'TRADING') no('INSTRUMENT_NOT_TRADABLE');
+    if (inst.feed !== 'LIVE') no('FEED_NOT_LIVE');
+    const m = this.modes(a, inst.instrumentId);
+    if (m.platform === 'HALT' || m.operator === 'HALT') no('TRADING_HALTED');
+    if (!reducing && (m.platform !== 'OPEN' || m.operator !== 'OPEN')) no('CLOSE_ONLY_MODE');
+  }
+
+  placeOrder(a, body) {
+    fields(body, ['clientOrderId', 'instrumentId', 'side', 'type', 'qty'], ['tif', 'limitPrice', 'stopPrice', 'reduceOnly', 'bracket']);
+    const cid = ident(body.clientOrderId, 'clientOrderId');
+    const { side, type } = body;
+    if (!['BUY', 'SELL'].includes(side)) throw bad('side must be BUY or SELL');
+    if (!['MARKET', 'LIMIT', 'STOP_MARKET', 'TAKE_PROFIT_MARKET'].includes(type)) throw bad('unknown order type');
+    const tif = body.tif || (type === 'LIMIT' ? 'GTC' : 'IOC');
+    if (!['GTC', 'IOC', 'FOK', 'POST_ONLY'].includes(tif)) throw bad('unknown tif');
+    if (type !== 'LIMIT' && body.tif && tif !== 'IOC') throw bad('only limit orders allow ' + tif);
+    const qty = num(body.qty, 'qty');
+    const limitPrice = type === 'LIMIT' ? num(body.limitPrice, 'limitPrice') : null;
+    const stopPrice = /_MARKET$/.test(type) ? num(body.stopPrice, 'stopPrice') : null;
+    const reduceOnly = !!body.reduceOnly;
+    let bracket = null;
+    if (body.bracket !== undefined) {
+      fields(body.bracket, [], ['stopLossPrice', 'takeProfitPrice']);
+      bracket = {};
+      if (body.bracket.stopLossPrice !== undefined) bracket.sl = num(body.bracket.stopLossPrice, 'stopLossPrice');
+      if (body.bracket.takeProfitPrice !== undefined) bracket.tp = num(body.bracket.takeProfitPrice, 'takeProfitPrice');
+      if (reduceOnly || (bracket.sl === undefined && bracket.tp === undefined) || cid.length > 61) throw bad('invalid bracket');
+    }
+    const inst = this.instrument(body.instrumentId);
+    this.usedIds(a, cid);
+    const no = (code) => this.reject(a, 'ORDER_REJECTED', code, { clientOrderId: cid });
+    this.tradable(a, inst, reduceOnly, cid);
+    this.checkQty(a, inst, qty, cid);
+    if (limitPrice !== null) this.checkTick(a, inst, limitPrice, cid);
+    if (stopPrice !== null) this.checkTick(a, inst, stopPrice, cid);
+    if (bracket) for (const p of Object.values(bracket)) this.checkTick(a, inst, p, cid);
+    if (this.openOrders(a).length >= 50) no('MAX_OPEN_ORDERS');
+    if (stopPrice !== null && this.triggered(type, side, inst.price, stopPrice)) no('WOULD_IMMEDIATELY_TRIGGER');
+    const held = a.positions.get(inst.instrumentId);
+    const signed = side === 'BUY' ? qty : -qty;
+    if (reduceOnly) {
+      if (!held || Math.sign(held.qty) === Math.sign(signed)) no('REDUCE_ONLY_REJECTED');
+    } else {
+      this.checkExposure(a, inst, signed, limitPrice || stopPrice || inst.price, no);
+    }
+    const order = this.newOrder(a, { clientOrderId: cid, instrumentId: inst.instrumentId, side, type, tif, qty, limitPrice, stopPrice,
+      reduceOnly, bracket, bracketWire: body.bracket });
+    this.later(() => this.activate(a, order));
+    return { status: 201, body: { orderId: order.orderId, clientOrderId: cid, event: order.accepted } };
+  }
+
+  checkExposure(a, inst, signed, price, no) {
+    const held = a.positions.get(inst.instrumentId);
+    let total = Math.abs((held ? held.qty : 0) + signed) * price;
+    for (const [id, p] of a.positions) if (id !== inst.instrumentId) total += Math.abs(p.qty) * this.mark(id);
+    const c = a.config;
+    if (c.maxPositionNotional && total > Number(c.maxPositionNotional)) no('MAX_POSITION');
+    if (total / Math.min(c.maxLeverage, inst.maxLeverage) > this.equity(a)) no('INSUFFICIENT_MARGIN');
+  }
+
+  /* first look at a new or amended order, after the delay */
+  activate(a, o) {
+    if (o.status !== 'OPEN' || a.status !== 'ACTIVE') return;
+    o.live = true;
+    if (o.type === 'MARKET') {
+      const q = this.quote(o.instrumentId);
+      this.fill(a, o, o.side === 'BUY' ? q.ask : q.bid, 'TAKER');
+      if (o.status === 'OPEN') this.cancel(a, o, 'insufficient_depth');
+    } else if (o.type === 'LIMIT') {
+      const q = this.quote(o.instrumentId), px = o.side === 'BUY' ? q.ask : q.bid;
+      const crosses = o.side === 'BUY' ? px <= o.limitPrice : px >= o.limitPrice;
+      if (crosses && o.tif === 'POST_ONLY') this.cancel(a, o, 'post_only_would_cross');
+      else if (crosses) this.fill(a, o, px, 'TAKER');
+      if (o.status === 'OPEN' && (o.tif === 'IOC' || o.tif === 'FOK')) this.cancel(a, o, o.tif.toLowerCase() + '_not_filled');
+    } else {
+      this.match(a, o.instrumentId);
+    }
+    this.checkRules(a);
+  }
+
+  /* resting orders against the current mark */
+  match(a, instrumentId) {
+    const inst = this.instrument(instrumentId);
+    if (inst.feed !== 'LIVE') return;
+    for (const o of this.openOrders(a)) {
+      if (o.instrumentId !== instrumentId || !o.live || o.status !== 'OPEN') continue;
+      if (o.type === 'LIMIT') {
+        const through = o.side === 'BUY' ? inst.price < o.limitPrice : inst.price > o.limitPrice;
+        if (through) this.fill(a, o, o.limitPrice, 'MAKER');
+      } else if (o.stopPrice !== null && this.triggered(o.type, o.side, inst.price, o.stopPrice)) {
+        o.triggered = true;
+        this.push(a, 'ORDER_TRIGGERED', { orderId: o.orderId, triggerRef: this.ref(instrumentId) });
+        const q = this.quote(instrumentId);
+        this.fill(a, o, o.side === 'BUY' ? q.ask : q.bid, 'TAKER');
+        if (o.status === 'OPEN') this.cancel(a, o, 'insufficient_depth');
+      }
+    }
+  }
+
+  ref(instrumentId) {
+    return { venue: 'BINANCE_USDM', venueSymbol: instrumentId.replace('-PERP', ''), updateId: ++this.n, exchangeTsUs: nowUs(), receiveTsUs: nowUs() };
+  }
+
+  cancel(a, o, reason) {
+    if (o.status !== 'OPEN') return null;
+    o.status = 'CANCELED';
+    o.reason = reason;
+    o.updatedTsUs = nowUs();
+    return this.push(a, 'ORDER_CANCELED', { orderId: o.orderId, reason });
+  }
+
+  /* one fill at a price; forced = the depth cap is lifted by the caller */
+  fill(a, o, price, liquidity) {
+    const inst = this.instrument(o.instrumentId);
+    let qty = round(o.qty - o.filledQty);
+    if (inst.depth !== null) qty = Math.min(qty, inst.depth);
+    const held = a.positions.get(o.instrumentId);
+    const sign = o.side === 'BUY' ? 1 : -1;
+    if (o.reduceOnly) qty = held && Math.sign(held.qty) === -sign ? Math.min(qty, Math.abs(held.qty)) : 0;
+    if (!(qty > 0)) { if (o.reduceOnly) this.cancel(a, o, 'reduce_only'); return; }
+    const before = held ? held.qty : 0, after = round(before + sign * qty);
+    let realized = 0, entry = held ? held.entry : price;
+    if (before && Math.sign(before) !== sign) {
+      realized = round((price - held.entry) * Math.min(qty, Math.abs(before)) * Math.sign(before));
+      if (Math.sign(after) === sign) entry = price;
+    } else if (before) {
+      entry = (held.entry * Math.abs(before) + price * qty) / Math.abs(after);
+    }
+    if (after) a.positions.set(o.instrumentId, { qty: after, entry });
+    else a.positions.delete(o.instrumentId);
+    const fee = round(qty * price * Number(liquidity === 'MAKER' ? a.config.makerFeeRate : a.config.takerFeeRate));
+    a.balance = round(a.balance + realized - fee);
+    a.days.add(a.tradingDay);
+    o.filledQty = round(o.filledQty + qty);
+    o.updatedTsUs = nowUs();
+    const complete = o.filledQty >= o.qty;
+    if (complete) o.status = 'FILLED';
+    const data = { orderId: o.orderId, instrumentId: o.instrumentId, side: o.side, qty: dec(qty), avgPrice: dec(price), fee: dec(fee),
+      liquidity, bookRef: this.ref(o.instrumentId), consumedLevels: [{ price: dec(price), qty: dec(qty) }], orderComplete: complete,
+      realizedPnl: dec(realized), balanceAfter: dec(a.balance), positionQtyAfter: dec(after), positionEntryPriceAfter: dec(after ? entry : 0) };
+    const ev = this.push(a, 'FILLED', data);
+    a.fills.push({ sequence: ev.sequence, orderId: o.orderId, instrumentId: o.instrumentId, side: o.side, qty: data.qty, avgPrice: data.avgPrice,
+      fee: data.fee, liquidity, realizedPnl: data.realizedPnl, balanceAfter: data.balanceAfter, tsUs: ev.tsUs });
+    a.equityPoints.push({ ts: Date.now(), balance: dec(a.balance), equity: dec(this.equity(a)) });
+    if (o.bracket && !o.reduceOnly && Math.sign(after) === sign) this.bracketLegs(a, o, qty);
+    if (o.ocoGroup) this.shrinkSiblings(a, o, qty);
+    if (before && (!after || Math.sign(after) !== Math.sign(before))) {
+      for (const r of this.openOrders(a)) if (r !== o && r.instrumentId === o.instrumentId && r.reduceOnly && r.side === (before > 0 ? 'SELL' : 'BUY')) this.cancel(a, r, 'position_closed');
+    }
+  }
+
+  bracketLegs(a, entry, qty) {
+    for (const [leg, type] of [['sl', 'STOP_MARKET'], ['tp', 'LIMIT']]) {
+      if (entry.bracket[leg] === undefined) continue;
+      const cid = entry.clientOrderId + ':' + leg;
+      const old = a.orders.get(cid);
+      if (old) { if (old.status === 'OPEN') old.qty = round(old.qty + qty); continue; }
+      const o = this.newOrder(a, { clientOrderId: cid, instrumentId: entry.instrumentId, side: entry.side === 'BUY' ? 'SELL' : 'BUY',
+        type, tif: type === 'LIMIT' ? 'GTC' : 'IOC', qty, reduceOnly: true, ocoGroup: entry.clientOrderId,
+        limitPrice: leg === 'tp' ? entry.bracket.tp : null, stopPrice: leg === 'sl' ? entry.bracket.sl : null });
+      o.live = true;
+    }
+  }
+
+  shrinkSiblings(a, o, qty) {
+    for (const s of this.openOrders(a)) {
+      if (s === o || s.ocoGroup !== o.ocoGroup) continue;
+      s.qty = round(s.qty - qty);
+      if (s.qty <= s.filledQty) this.cancel(a, s, 'oco_filled');
+    }
+  }
+
+  placeOco(a, body) {
+    fields(body, ['clientOrderId', 'instrumentId', 'qty'], ['stopLossPrice', 'takeProfitPrice']);
+    const cid = ident(body.clientOrderId, 'clientOrderId');
+    if (cid.length > 61) throw bad('clientOrderId must be at most 61 characters');
+    const qty = num(body.qty, 'qty');
+    const sl = body.stopLossPrice === undefined ? null : num(body.stopLossPrice, 'stopLossPrice');
+    const tp = body.takeProfitPrice === undefined ? null : num(body.takeProfitPrice, 'takeProfitPrice');
+    if (sl === null && tp === null) throw bad('stopLossPrice or takeProfitPrice is required');
+    const inst = this.instrument(body.instrumentId);
+    for (const c of [cid, cid + ':sl', cid + ':tp']) this.usedIds(a, c);
+    this.tradable(a, inst, true, cid);
+    this.checkQty(a, inst, qty, cid);
+    for (const p of [sl, tp]) if (p !== null) this.checkTick(a, inst, p, cid);
+    const held = a.positions.get(inst.instrumentId);
+    if (!held || qty > Math.abs(held.qty)) this.reject(a, 'ORDER_REJECTED', 'REDUCE_ONLY_REJECTED', { clientOrderId: cid });
+    const side = held.qty > 0 ? 'SELL' : 'BUY';
+    if (sl !== null && this.triggered('STOP_MARKET', side, inst.price, sl)) this.reject(a, 'ORDER_REJECTED', 'WOULD_IMMEDIATELY_TRIGGER', { clientOrderId: cid });
+    const legs = [];
+    const common = { instrumentId: inst.instrumentId, side, qty, reduceOnly: true, ocoGroup: cid };
+    if (sl !== null) legs.push(this.newOrder(a, { ...common, clientOrderId: cid + ':sl', type: 'STOP_MARKET', tif: 'IOC', stopPrice: sl }));
+    if (tp !== null) legs.push(this.newOrder(a, { ...common, clientOrderId: cid + ':tp', type: 'LIMIT', tif: 'GTC', limitPrice: tp }));
+    this.later(() => legs.forEach((o) => this.activate(a, o)));
+    return { status: 201, body: { orderId: legs[0].orderId, clientOrderId: cid, event: legs[0].accepted } };
+  }
+
+  liveOrder(a, cid, type) {
+    const o = a.orders.get(cid);
+    if (!o || o.status !== 'OPEN') this.reject(a, type, 'UNKNOWN_ORDER', { clientOrderId: cid });
+    return o;
+  }
+
+  replaceOrder(a, cid, body) {
+    fields(body, [], ['qty', 'limitPrice', 'stopPrice']);
+    if (!Object.keys(body).length) throw bad('nothing to change');
+    const o = this.liveOrder(a, cid, 'REPLACE_REJECTED');
+    const inst = this.instrument(o.instrumentId);
+    const no = (code) => this.reject(a, 'REPLACE_REJECTED', code, { clientOrderId: cid });
+    const next = {};
+    if (body.qty !== undefined) {
+      next.qty = num(body.qty, 'qty');
+      if (/:(sl|tp)$/.test(cid)) no('INVALID_ORDER');
+      if (next.qty <= o.filledQty || !aligned(next.qty, Number(inst.stepSize))) no('INVALID_QTY');
+    }
+    for (const k of ['limitPrice', 'stopPrice']) {
+      if (body[k] === undefined) continue;
+      next[k] = num(body[k], k);
+      if (o[k] === null) no('INVALID_ORDER');
+      if (!aligned(next[k], Number(inst.tickSize))) no('INVALID_TICK');
+    }
+    if (next.stopPrice !== undefined && this.triggered(o.type, o.side, inst.price, next.stopPrice)) no('WOULD_IMMEDIATELY_TRIGGER');
+    const restarted = (next.limitPrice !== undefined && next.limitPrice !== o.limitPrice) || (next.qty !== undefined && next.qty > o.qty);
+    Object.assign(o, next, { updatedTsUs: nowUs() });
+    const order = { clientOrderId: cid, qty: dec(o.qty) };
+    if (o.limitPrice !== null) order.limitPrice = dec(o.limitPrice);
+    if (o.stopPrice !== null) order.stopPrice = dec(o.stopPrice);
+    const event = this.push(a, 'ORDER_REPLACED', { orderId: o.orderId, restarted, order });
+    if (restarted) { o.live = false; this.later(() => this.activate(a, o)); }
+    return { status: 200, body: { event } };
+  }
+
+  cancelOrder(a, cid) {
+    const o = this.liveOrder(a, cid, 'CANCEL_REJECTED');
+    const event = this.push(a, 'CANCEL_REQUESTED', { orderId: o.orderId, effectiveTsUs: nowUs() + this.opts.delayMs * 1000 });
+    this.later(() => this.cancel(a, o, 'user_requested'));
+    return { status: 200, body: { event } };
+  }
+
+  /* ---------- rules ---------- */
+  floor(a) {
+    const c = a.config;
+    if (!c.maxDrawdownRate) return null;
+    const room = Number(c.maxDrawdownRate) * a.limitBase;
+    if (!c.drawdownType || c.drawdownType === 'STATIC') return round(a.initialBalance - room);
+    const f = a.peak - room;
+    return round(c.trailingLockProfit === undefined ? f : Math.min(f, a.initialBalance + Number(c.trailingLockProfit)));
+  }
+
+  checkRules(a) {
+    if (a.status !== 'ACTIVE') return;
+    const c = a.config, equity = this.equity(a);
+    if (c.drawdownType === 'TRAILING') a.peak = Math.max(a.peak, equity);
+    const floor = this.floor(a);
+    if (floor !== null && equity <= floor) {
+      return this.breach(a, c.drawdownType && c.drawdownType !== 'STATIC' ? 'TRAILING_DRAWDOWN' : 'MAX_DRAWDOWN', equity, floor);
+    }
+    if (c.dailyLossRate && !a.paused) {
+      const line = round(a.dayStart - Number(c.dailyLossRate) * a.limitBase);
+      if (equity <= line) {
+        if (c.dailyLossAction !== 'PAUSE_DAY') return this.breach(a, 'DAILY_LOSS', equity, line);
+        a.paused = true;
+        this.push(a, 'TRADING_PAUSED', { rule: 'DAILY_LOSS', value: dec(equity), limit: dec(line), tradingDay: a.tradingDay });
+        return this.flatten(a, 'daily_pause');
+      }
+    }
+    if (a.positions.size) {
+      let need = 0;
+      for (const [id, p] of a.positions) need += Math.abs(p.qty) * this.mark(id) * 0.005;
+      if (equity <= need) return this.breach(a, 'MAINTENANCE_MARGIN', equity, round(need));
+    }
+    if (c.profitTargetRate && !a.positions.size && a.days.size >= (c.minTradingDays || 0)
+      && a.balance - a.baseline >= Number(c.profitTargetRate) * a.limitBase) {
+      a.status = 'PASSED';
+      a.statusReason = 'PROFIT_TARGET';
+      for (const o of this.openOrders(a)) this.cancel(a, o, 'account_locked');
+      this.push(a, 'PHASE_PASSED', { phase: c.phase, balance: dec(a.balance), tradingDays: a.days.size });
+      this.push(a, 'ACCOUNT_LOCKED', { reason: a.statusReason });
+    }
+  }
+
+  breach(a, rule, value, limit) {
+    a.status = 'FAILED';
+    a.statusReason = rule;
+    const first = a.positions.keys().next().value;
+    this.push(a, 'RULE_BREACHED', { rule, value: dec(value), limit: dec(limit), provisional: false, ...(first ? { markRef: this.ref(first) } : {}) });
+    this.push(a, 'PHASE_FAILED', { phase: a.config.phase, reason: rule });
+    this.flatten(a, 'account_locked', true);
+    this.push(a, 'ACCOUNT_LOCKED', { reason: rule });
+  }
+
+  /* cancel every order and close every position at the current quote */
+  flatten(a, reason, liquidation) {
+    for (const o of this.openOrders(a)) this.cancel(a, o, reason);
+    for (const [instrumentId, p] of [...a.positions]) {
+      const inst = this.instrument(instrumentId), side = p.qty > 0 ? 'SELL' : 'BUY', q = this.quote(instrumentId);
+      const price = side === 'BUY' ? q.ask : q.bid, qty = Math.abs(p.qty), depth = inst.depth;
+      const o = this.newOrder(a, { clientOrderId: this.id('sys'), instrumentId, side, type: 'MARKET', tif: 'IOC', qty, reduceOnly: true });
+      inst.depth = null;
+      this.fill(a, o, price, 'TAKER');
+      inst.depth = depth;
+      if (liquidation) this.push(a, 'LIQUIDATED', { instrumentId, qty: dec(qty), avgPrice: dec(price), ref: this.ref(instrumentId), reason });
+    }
+    if (liquidation && a.balance < 0) this.push(a, 'DEFICIT_RECORDED', { deficit: dec(-a.balance) });
+  }
+
+  rollDay(a) {
+    a.tradingDay += 1;
+    a.paused = false;
+    a.dayStart = Math.max(a.balance, this.equity(a));
+    if (a.config.drawdownType === 'EOD_TRAILING') a.peak = Math.max(a.peak, a.balance);
+    this.push(a, 'DAY_ROLLED', { tradingDay: a.tradingDay, startOfDayEquity: dec(this.equity(a)), startOfDayBalance: dec(a.balance) });
+    this.checkRules(a);
+  }
+
+  funding(a, instrumentId, rate) {
+    const p = a.positions.get(instrumentId);
+    if (!p) return;
+    const mark = this.mark(instrumentId), amount = round(-p.qty * mark * rate);
+    a.balance = round(a.balance + amount);
+    this.push(a, 'FUNDING_APPLIED', { instrumentId, positionQty: dec(p.qty), markPrice: dec(mark), rate: dec(rate), amount: dec(amount), ref: this.ref(instrumentId) });
+    this.checkRules(a);
+  }
+
+  /* ---------- staff controls ---------- */
+  setTrading(a, body) {
+    fields(body, ['mode', 'reason'], ['instrumentId']);
+    if (!['OPEN', 'CLOSE_ONLY', 'FLATTEN'].includes(body.mode)) throw bad('mode must be OPEN, CLOSE_ONLY or FLATTEN');
+    if (typeof body.reason !== 'string' || !body.reason) throw bad('reason is required');
+    if (a.status === 'CLOSED') this.reject(a, 'COMMAND_REJECTED', 'ACCOUNT_CLOSED', { commandId: this.id('cmd') });
+    a.mode = body.mode;
+    const event = this.push(a, 'TRADING_MODE_SET', { mode: 'TRADING_' + body.mode, reason: body.reason, byOperator: false, actor: 'platform', instrumentId: body.instrumentId });
+    if (body.mode === 'FLATTEN') { this.flatten(a, 'flatten'); this.checkRules(a); }
+    return { status: 200, body: { event } };
+  }
+
+  setControl(body, setBy) {
+    fields(body, ['mode', 'reason'], ['instrumentId']);
+    if (!['OPEN', 'CLOSE_ONLY', 'FLATTEN', 'HALT'].includes(body.mode) || (setBy === 'PLATFORM' && body.mode === 'HALT')) throw bad('invalid mode');
+    const instrumentId = body.instrumentId || null;
+    if (instrumentId) this.instrument(instrumentId);
+    this.controls = this.controls.filter((c) => c.setBy !== setBy || c.instrumentId !== instrumentId);
+    if (body.mode !== 'OPEN') this.controls.push({ mode: body.mode, instrumentId, setBy, allPlatforms: false, reason: body.reason, tsUs: nowUs() });
+    this.platformEvent('TRADING_MODE_SET', { mode: 'TRADING_' + body.mode, instrumentId: instrumentId || undefined, byOperator: setBy === 'OPERATOR', reason: body.reason });
+    if (body.mode === 'FLATTEN') for (const a of this.accounts.values()) if (a.status === 'ACTIVE') this.flatten(a, 'flatten');
+  }
+
+  closeAccount(a, body) {
+    fields(body, ['reason']);
+    if (typeof body.reason !== 'string' || !body.reason.trim()) throw bad('reason is required');
+    if (a.status === 'CLOSED') this.reject(a, 'COMMAND_REJECTED', 'ACCOUNT_CLOSED', { commandId: this.id('cmd') });
+    const pending = a.payouts.find((p) => p.status === 'REQUESTED');
+    if (pending) this.decide(a, pending, false, 'account closed', 'system');
+    a.status = 'CLOSED';
+    a.statusReason = body.reason;
+    const event = this.push(a, 'ACCOUNT_CLOSED', { reason: body.reason, operator: 'platform' });
+    this.flatten(a, 'account_closed');
+    return { status: 200, body: { event } };
+  }
+
+  adjust(a, body) {
+    fields(body, ['adjustmentId'], ['amount', 'mode', 'reason', 'reverses']);
+    const id = ident(body.adjustmentId, 'adjustmentId');
+    const no = (code) => this.reject(a, 'COMMAND_REJECTED', code, { commandId: this.id('cmd') });
+    let amount, mode;
+    if (body.reverses !== undefined) {
+      if (body.amount !== undefined || body.mode !== undefined) throw bad('omit amount and mode when reversing');
+    } else {
+      amount = num(body.amount, 'amount');
+      mode = body.mode;
+      if (!amount) throw bad('amount must not be zero');
+      if (!['KEEP_LIMITS', 'SCALE_LIMITS', 'COUNT_AS_PROFIT'].includes(mode)) throw bad('mode is required');
+    }
+    if (a.adjustments.has(id)) no('DUPLICATE_ADJUSTMENT_ID');
+    if (a.status === 'CLOSED') no('ACCOUNT_CLOSED');
+    if (a.status === 'PAYOUT_REVIEW') no('PAYOUT_PENDING');
+    if (body.reverses !== undefined) {
+      const o = a.adjustments.get(body.reverses);
+      if (!o) no('UNKNOWN_ADJUSTMENT');
+      if (o.reversed || o.reverses) no('INVALID_ADJUSTMENT');
+      o.reversed = true;
+      amount = -o.amount;
+      mode = o.mode;
+    }
+    if (amount < 0 && this.equity(a) + amount <= 0) no('INSUFFICIENT_MARGIN');
+    a.balance = round(a.balance + amount);
+    a.dayStart = round(a.dayStart + amount);
+    a.peak = round(a.peak + amount);
+    if (mode !== 'COUNT_AS_PROFIT') a.baseline = round(a.baseline + amount);
+    if (mode === 'SCALE_LIMITS') a.limitBase = round(a.limitBase + amount);
+    a.adjustments.set(id, { amount, mode, reverses: body.reverses });
+    const event = this.push(a, 'BALANCE_ADJUSTED', { adjustmentId: id, amount: dec(amount), mode, reason: body.reason, operator: 'platform',
+      reverses: body.reverses, balanceAfter: dec(a.balance), initialBalanceAfter: dec(a.initialBalance), limitBaseAfter: dec(a.limitBase) });
+    this.checkRules(a);
+    return { status: 201, body: { adjustmentId: id, event } };
+  }
+
+  /* ---------- payouts ---------- */
+  requestPayout(a, body) {
+    fields(body, ['payoutId'], ['amount']);
+    const id = ident(body.payoutId, 'payoutId');
+    const amount = body.amount === undefined ? null : num(body.amount, 'amount');
+    const no = (code) => this.reject(a, 'COMMAND_REJECTED', code, { commandId: this.id('cmd') });
+    const old = a.payouts.find((p) => p.payoutId === id);
+    if (old) {
+      if (amount === null || amount === Number(old.profit)) return { status: 200, body: { payout: old, replayed: true } };
+      no(old.status === 'REQUESTED' ? 'PAYOUT_PENDING' : 'DUPLICATE_PAYOUT_ID');
+    }
+    const c = a.config, rules = c.payoutRules || {};
+    if (a.status === 'PAYOUT_REVIEW') no('PAYOUT_PENDING');
+    if (a.status === 'CLOSED') no('ACCOUNT_CLOSED');
+    if (a.status !== 'ACTIVE') no('ACCOUNT_LOCKED');
+    if (!c.payoutsEnabled) no('PAYOUTS_DISABLED');
+    if (a.positions.size) no('OPEN_POSITIONS');
+    if (this.openOrders(a).length) no('OPEN_ORDERS');
+    const available = round(a.balance - a.baseline);
+    if (available <= 0) no('NO_PROFIT');
+    const profit = amount === null ? available : amount;
+    if (profit <= 0) throw bad('amount must be positive');
+    if (profit > available || (rules.cap && profit > Number(rules.cap) * a.limitBase)) no('PAYOUT_ABOVE_LIMIT');
+    if (rules.minAmount && profit < Number(rules.minAmount)) no('PAYOUT_BELOW_MINIMUM');
+    const share = c.profitShareRate === undefined ? 1 : Number(c.profitShareRate);
+    const payout = { payoutId: id, amount: dec(profit * share), profit: dec(profit), status: 'REQUESTED', reviewer: null, reason: null,
+      requestedTsUs: nowUs(), decidedTsUs: null };
+    a.payouts.push(payout);
+    a.status = 'PAYOUT_REVIEW';
+    const event = this.push(a, 'PAYOUT_REQUESTED', { payoutId: id, amount: payout.amount, profit: payout.profit, shareRate: dec(share) });
+    return { status: 201, body: { event } };
+  }
+
+  decide(a, payout, approve, reason, reviewer) {
+    Object.assign(payout, { status: approve ? 'APPROVED' : 'REJECTED', reviewer, reason: reason || null, decidedTsUs: nowUs() });
+    if (a.status === 'PAYOUT_REVIEW') a.status = 'ACTIVE';
+    if (!approve) return this.push(a, 'PAYOUT_REJECTED', { payoutId: payout.payoutId, reason, reviewer });
+    const profit = Number(payout.profit);
+    a.balance = round(a.balance - profit);
+    /* assumption: a payout is not a daily loss */
+    a.dayStart = round(a.dayStart - profit);
+    return this.push(a, 'PAYOUT_APPROVED', { payoutId: payout.payoutId, reviewer, amount: payout.amount, balanceAfter: dec(a.balance) });
+  }
+
+  reviewPayout(a, payoutId, body, reviewer) {
+    fields(body, ['approve'], ['reason']);
+    if (typeof body.approve !== 'boolean') throw bad('approve must be a boolean');
+    const no = (code) => this.reject(a, 'COMMAND_REJECTED', code, { commandId: this.id('cmd') });
+    const p = a.payouts.find((x) => x.payoutId === payoutId);
+    if (!p || p.status !== 'REQUESTED') no('UNKNOWN_PAYOUT');
+    const m = this.modes(a);
+    if (body.approve && (m.platform === 'HALT' || m.operator === 'HALT')) no('TRADING_HALTED');
+    const event = this.decide(a, p, body.approve, body.reason, reviewer);
+    this.checkRules(a);
+    return { status: 200, body: { event } };
+  }
+
+  /* ---------- risk flags ---------- */
+  addFlag(body) {
+    const f = { id: this.flags.length + 1, detector: body.detector || 'copy_trading', accounts: body.accounts || [], score: body.score || '0.9',
+      detail: body.detail || {}, status: 'OPEN', firstSeenMs: Date.now(), lastSeenMs: Date.now(), reviewer: null, note: null, reviewedAtMs: null };
+    this.flags.push(f);
+    this.platformEvent('RISK_FLAG', { id: f.id, detector: f.detector, accounts: f.accounts }, f.accounts[0] || '');
+    return f;
+  }
+
+  reviewFlag(id, body, reviewer) {
+    fields(body, ['decision'], ['note']);
+    if (!['DISMISSED', 'CONFIRMED'].includes(body.decision)) throw bad('decision must be DISMISSED or CONFIRMED');
+    const f = this.flags.find((x) => x.id === id);
+    if (!f) throw new Fail(404, 'NOT_FOUND', 'flag not found');
+    if (f.status !== 'OPEN') throw bad('flag is already reviewed');
+    Object.assign(f, { status: body.decision, note: body.note || null, reviewer, reviewedAtMs: Date.now() });
+    return { id, status: f.status };
+  }
+}
+
+module.exports = { State, Fail, dec, round };
