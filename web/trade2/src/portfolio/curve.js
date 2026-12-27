@@ -18,7 +18,7 @@ function slice(all, days, now) {
 }
 
 export function initCurve(el, ctx) {
-  el.innerHTML = '<div class="t2-eqh"><span class="mu" data-k="label">Account Value</span><span class="pill" data-k="pill" hidden>Sample History</span></div>'
+  el.innerHTML = '<div class="t2-eqh"><span class="mu" data-k="label">Equity</span><span class="pill" data-k="pill" hidden>Sample History</span></div>'
     + '<b class="fig t2-eqv" data-k="eq"></b><div class="t2-eqc"><span class="fig" data-k="chg"></span><span class="mu" data-k="per"></span></div>'
     + '<div class="pf-read mu fig" data-k="read"></div><div class="t2-plot pf-plot" data-plot></div><div class="pf-leg" data-leg></div>'
     + '<div class="t2-ranges" role="group" aria-label="Chart range">' + RANGES.map(([k]) => '<button type="button" data-range="' + k + '" aria-pressed="' + (k === view.range) + '">' + k + '</button>').join('') + '</div>';
@@ -39,12 +39,12 @@ export function initCurve(el, ctx) {
     const v = at ? at[k] : k === 2 ? a.balance : a.equity;
     const base = view.range === '1D' && k === 1 ? a.dayStartEquity : pts.length ? pts[0][k] : v;
     const d = v - base;
-    setText(q('label'), k === 2 ? 'Balance' : 'Account Value');
+    setText(q('label'), k === 2 ? 'Balance' : 'Equity');
     setText(q('eq'), usd(v));
     setText(q('chg'), usd(d, { sign: true }) + '  ' + pct(base ? d / base : 0));
     q('chg').className = 'fig ' + tone(d);
     setText(q('per'), at ? dateTimeUtc(at[0]) + ' UTC' : PERIOD[view.range]);
-    setText(q('read'), at && k === 1 ? 'Balance ' + usd(at[2]) + ' \u00b7 Drawdown ' + usd(geo.peak[pts.indexOf(at)] - at[1]) : '');
+    setText(q('read'), at && k === 1 ? 'Balance ' + usd(at[2]) + ' \u00b7 Drawdown From Peak ' + usd(geo.peak[pts.indexOf(at)] - at[1]) : '');
   }
 
   function draw() {
@@ -104,7 +104,7 @@ export function initCurve(el, ctx) {
       + '<line class="t2-cross" y1="0" y2="' + H + '" hidden/></svg><span class="t2-dot"></span>'
       + '<span class="t2-hi fig">' + usd(hi, { d: 0 }) + '</span><span class="t2-lo fig">' + usd(lo, { d: 0 }) + '</span>';
     leg.innerHTML = (k === 1 ? '<span><i class="eq ' + (up ? 'up' : 'dn') + '"></i>Equity</span>' : '') + '<span><i class="bal' + (k === 2 ? ' eq' : '') + '"></i>Balance</span>'
-      + '<span><i class="dd"></i>Drawdown <b class="fig">' + (dd >= 0.005 ? usd(-dd) + ' (' + pct(-dd / ddAt) + ')' : 'None') + '</b></span>'
+      + '<span><i class="dd"></i>Drawdown From Peak <b class="fig">' + (dd >= 0.005 ? usd(-dd) + ' (' + pct(-dd / ddAt) + ')' : 'None') + '</b></span>'
       + floors.map((f) => '<span><i class="floor ' + f.key + '"></i>' + f.label + ' <b class="fig">' + usd(f.value, { d: 0 }) + '</b>' + (f.on ? '' : '<em>Below Chart</em>') + '</span>').join('');
     dot(pts[pts.length - 1]);
     header();

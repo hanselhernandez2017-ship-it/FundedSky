@@ -69,6 +69,8 @@ html[data-theme=light] .pf-day.up b,html[data-theme=light] .pf-day.dn b{color:va
 .pf-list li>span:not(.coin-ic){display:flex;flex-direction:column;flex:1;min-width:0}
 .pf-list li b{font-weight:600;font-size:12.5px;white-space:nowrap}
 .pf-list li b i{font-style:normal;font-weight:500;color:var(--mu)}
+.pf-rank .sh-btn{width:32px;height:32px}
+html.t2-phone .pf-rank .sh-btn{width:44px;height:44px;margin-right:-10px}
 .pf-list small{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pf-seg button{height:32px;min-width:64px;font-size:12px}
 html.t2-phone .pf-list li{min-height:52px}
@@ -84,10 +86,7 @@ html.t2-phone .pf-seg button{height:44px}
 .pf-two h3{margin:0 0 8px;font-size:11px;font-weight:600;color:var(--mu)}
 .pf-none{margin:0;padding:8px 0;font-size:12px;border-top:1px solid var(--ln2)}
 
-/* desktop: the way in, and the screen under the top bar */
-.pf-btn{display:none}
-.pf-btn[aria-current]{background:var(--skyt);color:var(--skytx)}
-@media (max-width:1180px){.pf-btn{display:inline-grid}}
+/* desktop: the screen under the top bar */
 .t2.pf-open .t2-top{z-index:31}
 .pf-screen{position:fixed;left:0;right:0;top:var(--top-h);bottom:0;z-index:30;overflow:auto;overscroll-behavior:contain;background:var(--bg);outline:none}
 .pf-wrap{max-width:1240px;margin:0 auto;padding:16px 24px 48px}

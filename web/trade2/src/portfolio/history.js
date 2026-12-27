@@ -3,7 +3,8 @@
    A history is { pts: [[ms, equity, balance], …], fills, funding, sample }.
    - Fills and funding come from the engine. The balance at any time is today's balance minus everything recorded after it.
    - Equity comes from engine.getEquityHistory({ accountId, range }) -> [[ms, equity, balance?], …] when the adapter has it
-     (not yet part of the contract). The mock has no history, so in the preview a seeded SAMPLE curve is drawn and labelled.
+     (not yet part of the contract). In the preview the mock's debug.equityHistory(accountId) is drawn (a seeded SAMPLE curve if it
+     is missing), labelled as sample either way.
      A real engine without the method gets the balance line only: no equity is made up there. */
 
 const DAY = 86400000;
@@ -86,7 +87,7 @@ export async function loadHistory(ctx, a) {
   const now = ctx.now();
   let pts = [];
   let balanceOnly = false;
-  if (isSample(ctx)) pts = samplePoints(a, recs, now);
+  if (isSample(ctx)) pts = ctx.engine.debug.equityHistory ? ctx.engine.debug.equityHistory(a.id) : samplePoints(a, recs, now);
   else if (ctx.engine.getEquityHistory) {
     const h = await ctx.engine.getEquityHistory({ accountId: a.id, range: 'All' });
     pts = h.map((p) => [p[0], p[1], p[2] != null ? p[2] : balanceAt(a, recs, p[0])]);

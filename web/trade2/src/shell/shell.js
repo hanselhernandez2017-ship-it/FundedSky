@@ -65,9 +65,15 @@ const ruleMeter = (variant) => '<div class="t2-rm" data-mount="rulemeter"' + (va
 const watchlistHtml = () => '<aside class="t2-p t2-wl" id="t2wl" aria-label="Watchlist"><div class="t2-wlb" data-mount="watchlist"></div></aside>';
 
 function desktopHtml(s, demo, sample, has) {
-  const nav = navLinks().map((l) => '<a href="' + l.href + '"' + (l.current ? ' aria-current="page"' : '') + (l.inert ? ' data-inert="1"' : '') + '>' + l.label + '</a>').join('');
+  const folio = s.screen === 'portfolio';
+  const current = folio ? ' aria-current="page"' : '';
+  const links = navLinks().map((l) => '<a href="' + l.href + '"' + (l.current && !folio ? ' aria-current="page"' : '') + (l.inert ? ' data-inert="1"' : '') + '>' + l.label + '</a>');
+  links.splice(1, 0, '<a href="#/portfolio"' + current + '>Portfolio</a>');
+  const nav = links.join('');
+  /* shown at the widths that hide the navigation */
+  const wallet = '<a class="t2-ib pf-btn" href="#/portfolio" title="Portfolio" aria-label="Portfolio"' + current + '>' + ICON.wallet + '</a>';
   return '<div class="t2" data-layout="desktop">'
-    + '<header class="t2-top">' + LOGO + (has.wl ? '<button type="button" class="t2-ib t2-wlbtn" data-act="wl" aria-controls="t2wl" aria-label="Watchlist" title="Watchlist">' + ICON.star + '</button>' : '') + '<nav class="t2-nav" aria-label="FundedSky">' + nav + '</nav><div class="t2-topr" data-topr>' + topRight(s) + '</div></header>'
+    + '<header class="t2-top">' + LOGO + (has.wl ? '<button type="button" class="t2-ib t2-wlbtn" data-act="wl" aria-controls="t2wl" aria-label="Watchlist" title="Watchlist">' + ICON.star + '</button>' : '') + wallet + '<nav class="t2-nav" aria-label="FundedSky">' + nav + '</nav><div class="t2-topr" data-topr>' + topRight(s) + '</div></header>'
     + '<main class="t2-main' + (has.wl ? ' has-wl' : '') + '" id="t2main">'
     + '<div class="t2-bannerslot" data-mount="rule-banner"></div>'
     + (has.rm ? ruleMeter('') : '')

@@ -3,6 +3,7 @@
 
 import { on, esc } from '../core/dom.js';
 import { coinIcon } from '../core/coins.js';
+import { openShare, shareButton } from '../share/index.js';
 import { usd, pct, num, tone, size, price, compactUsd, dateTimeUtc, timeUtc } from '../core/format.js';
 import { trades, summary, byDay, byMarket, dayOf } from './stats.js';
 
@@ -39,7 +40,7 @@ export function initCards(el, ctx) {
 
   function statsHtml(s) {
     return '<section class="t2-card pf-c pf-stats"><h2>Stats</h2><div class="pf-top">' + ring(s.winRate)
-      + '<div class="pf-net"><span class="mu">Net PnL</span><b class="fig ' + tone(s.net) + '">' + money(s.net) + '</b><small class="mu">Closed trades, after fees and funding</small>'
+      + '<div class="pf-net"><span class="mu">Net PnL</span><b class="fig ' + tone(s.net) + '">' + money(s.net) + '</b><small class="mu">Realized PnL minus all fees and funding, including opening fees and funding on open positions</small>'
       + '<small class="mu fig">' + s.wins + (s.wins === 1 ? ' Win' : ' Wins') + ' \u00b7 ' + s.losses + (s.losses === 1 ? ' Loss' : ' Losses') + '</small></div></div>'
       + '<div class="pf-grid">'
       + stat('Trades', s.count, '', 'Closed')
@@ -50,7 +51,7 @@ export function initCards(el, ctx) {
       + stat('Worst Trade', money(s.worst && s.worst.pnl), s.worst ? tone(s.worst.pnl) : '', s.worst ? esc(base(s.worst.market)) + ' ' + s.worst.side : '')
       + stat('Fees Paid', usd(s.fees))
       + stat('Funding', money(s.funding), tone(s.funding), s.funding < -0.005 ? 'Net Paid' : s.funding > 0.005 ? 'Net Received' : '')
-      + '</div></section>';
+      + '</div><p class="pf-hint mu">Win Rate, Profit Factor, averages and Best / Worst use price PnL before fees and funding.</p></section>';
   }
 
   function calendarHtml(days) {
@@ -83,7 +84,8 @@ export function initCards(el, ctx) {
       cells += '<button type="button" class="pf-day has ' + t + (k === today ? ' today' : '') + '" data-day="' + k + '" aria-pressed="' + (view.day === k) + '" style="--a:' + alpha + '" aria-label="' + date + ': ' + (closed ? money(d.pnl) + ' realized, ' + closed + (closed === 1 ? ' closed trade' : ' closed trades') : 'no closed trades, ' + d.fills.length + (d.fills.length === 1 ? ' fill' : ' fills')) + '"><em>' + (i + 1) + '</em><b class="fig">' + (closed ? short(d.pnl) : '\u00b7') + '</b></button>';
     }
     const picked = view.day != null && view.day >= start && view.day < start + len ? days.get(view.day) : null;
-    let list = '<p class="pf-hint mu">Tap a day to see its trades. Days are in UTC, before fees and funding.</p>';
+    const payouts = 'A green day is not the same as a profitable day for payouts.';
+    let list = '<p class="pf-hint mu">Pick a day to see its trades. Days are in UTC; PnL is before fees and funding. ' + payouts + '</p>';
     if (picked) {
       const d = new Date(view.day * DAY);
       list = '<div class="pf-dayh"><b>' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCDate() + '</b><span class="fig ' + tone(picked.pnl) + '">' + money(picked.pnl) + '</span></div><ul class="pf-list">'
@@ -91,7 +93,7 @@ export function initCards(el, ctx) {
           const mk = ctx.market(f.market);
           const closes = String(f.direction).startsWith('Close');
           return '<li>' + icon(f.market) + '<span><b>' + esc(base(f.market)) + ' <i>' + esc(f.direction) + '</i></b><small class="mu fig">' + timeUtc(f.time) + ' \u00b7 ' + size(f.size, mk) + ' @ ' + price(f.price, mk) + '</small></span><b class="fig ' + (closes ? tone(f.realizedPnl) : 'mu') + '">' + (closes ? money(f.realizedPnl) : dash) + '</b></li>';
-        }).join('') + '</ul>';
+        }).join('') + '</ul><p class="pf-hint mu">' + payouts + '</p>';
     }
     return '<section class="t2-card pf-c pf-cal"><h2>PnL Calendar<span class="fig ' + tone(total) + '">' + money(total) + '</span></h2>'
       + '<div class="pf-month"><button type="button" class="pf-nav" data-month="-1" aria-label="Previous month"' + (month <= index(first) ? ' disabled' : '') + '>\u2039</button><b>' + MONTHS[m] + ' ' + y + '</b><button type="button" class="pf-nav" data-month="1" aria-label="Next month"' + (month >= index(now) ? ' disabled' : '') + '>\u203a</button></div>'
@@ -111,7 +113,9 @@ export function initCards(el, ctx) {
 
   function rankHtml(s) {
     const list = (title, rows, none) => '<div><h3>' + title + '</h3>' + (rows.length
-      ? '<ul class="pf-list">' + rows.map((t) => '<li>' + icon(t.market) + '<span><b>' + esc(base(t.market)) + ' <i>' + t.side + '</i></b><small class="mu fig">' + dateTimeUtc(t.time) + ' UTC</small></span><b class="fig ' + tone(t.pnl) + '">' + money(t.pnl) + '</b></li>').join('') + '</ul>'
+      ? '<ul class="pf-list">' + rows.map((t) => '<li>' + icon(t.market) + '<span><b>' + esc(base(t.market)) + ' <i>' + t.side + '</i></b><small class="mu fig">' + dateTimeUtc(t.time) + ' UTC</small></span><b class="fig ' + tone(t.pnl) + '">' + money(t.pnl) + '</b>'
+        /* the card shows one closing fill, so a trade closed in several has none: its figure would not match */
+        + (t.fills === 1 ? shareButton(base(t.market) + ' ' + t.side + ' trade').replace('data-act="share"', () => 'data-act="share" data-fill="' + esc(t.fillId) + '"') : '<i class="sh-btn" aria-hidden="true"></i>') + '</li>').join('') + '</ul>'
       : '<p class="pf-none mu">' + none + '</p>') + '</div>';
     return '<section class="t2-card pf-c pf-rank"><h2>Best And Worst Trades</h2><div class="pf-two">' + list('Best', s.top, 'No winning trades yet.') + list('Worst', s.bottom, 'No losing trades yet.') + '</div></section>';
   }
@@ -120,7 +124,7 @@ export function initCards(el, ctx) {
     if (!data) return;
     /* keep the keyboard focus on the same control through a redraw */
     const f = el.contains(document.activeElement) ? document.activeElement : null;
-    const attr = f && ['data-day', 'data-month', 'data-mode'].find((a) => f.hasAttribute(a));
+    const attr = f && ['data-day', 'data-month', 'data-mode', 'data-fill'].find((a) => f.hasAttribute(a));
     const sel = attr ? '[' + attr + '="' + f.getAttribute(attr) + '"]' : '';
     const sample = data.sample ? '<span class="pill">Sample Data</span>' : '';
     const head = '<div class="pf-head"><h2>Performance</h2>' + sample + '</div>';
@@ -136,7 +140,8 @@ export function initCards(el, ctx) {
   const offs = [
     on(el, 'click', '[data-day]', (e, b) => { const k = Number(b.dataset.day); view.day = view.day === k ? null : k; render(); }),
     on(el, 'click', '[data-month]', (e, b) => { view.month += Number(b.dataset.month); view.day = null; render(); }),
-    on(el, 'click', '[data-mode]', (e, b) => { view.mode = b.dataset.mode; render(); })
+    on(el, 'click', '[data-mode]', (e, b) => { view.mode = b.dataset.mode; render(); }),
+    on(el, 'click', '[data-fill]', (e, b) => openShare(ctx, { accountId: view.acc, fillId: b.dataset.fill }))
   ];
   let key = '';
   return {

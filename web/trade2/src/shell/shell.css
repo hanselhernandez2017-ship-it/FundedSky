@@ -55,6 +55,9 @@ html[data-theme=light] .t2-side{background:var(--bg)}
 @keyframes t2pulse{50%{opacity:.3}}
 @media (max-width:1279px){.t2-main{--bookw:260px;--sidew:300px}.t2-main.has-wl{--wlw:180px}.t2-top{gap:20px}.t2-nav{gap:16px}}
 @media (max-width:1180px){.t2-nav{display:none}}
+.t2-ib.pf-btn{display:none}
+.t2-ib.pf-btn[aria-current]{background:var(--skyt);color:var(--skytx)}
+@media (max-width:1180px){.t2-ib.pf-btn{display:inline-grid}}
 @media (max-width:1023px){.t2-top{gap:var(--sp-12);padding:0 var(--sp-16)}.t2-topr{gap:var(--sp-8)}.t2-topr>[data-mount=account-switcher]{flex:0 1 auto}}
 /* A rule banner or the rule meter costs the ticket column its height. While one shows, they and the market header stop at the
    book, the ticket column starts under the top bar, and with a banner the ticket is drawn a little tighter, so it does not
@@ -275,7 +278,7 @@ html[data-theme=light] .t2-dot{box-shadow:0 0 0 4px var(--p1)}
 .t2-tiles b{font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .t2-meter{display:block;height:var(--bar-h);border-radius:4px;background:var(--ln);overflow:hidden;margin-top:var(--sp-4)}
 .t2-meter i{display:block;height:100%;border-radius:4px;background:var(--sky)}
-.t2-gauges,.t2-days{padding:var(--sp-16)}
+.t2-gauges{padding:var(--sp-16)}
 .t2-gs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
 .t2-g{position:relative;display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center}
 .t2-g svg{width:80px;height:80px}
@@ -288,14 +291,6 @@ html[data-theme=light] .t2-dot{box-shadow:0 0 0 4px var(--p1)}
 .t2-g>span{margin-top:-4px;font-size:12px;font-weight:600}
 .t2-g small{font-size:10.5px;white-space:nowrap}
 .t2-g small i{font-style:normal;color:var(--mu)}
-.t2-bars{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;height:84px}
-.t2-bars i{position:relative;display:block}
-.t2-bars i::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--ln)}
-.t2-bars b{position:absolute;left:0;right:0;height:calc(var(--h) / 2);border-radius:3px;background:var(--ok)}
-.t2-bars i.up b{bottom:50%}
-.t2-bars i.dn b{top:50%;background:var(--no)}
-.t2-barsum{display:flex;justify-content:space-between;margin-top:8px;font-size:12px;color:var(--mu)}
-.t2-barsum b{font-weight:500}
 
 /* a phone turned sideways, outside the chart overlay: only one slim header stays; the chart takes the height */
 @media (orientation:landscape) and (max-height:500px){
