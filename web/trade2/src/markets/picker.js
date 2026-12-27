@@ -30,7 +30,7 @@ export function mountPicker(el, ctx, opts) {
 
   const hbtn = (k, label) => '<button type="button" data-sort="' + k + '">' + label + '<i aria-hidden="true"></i></button>';
   const thead = page
-    ? '<div class="mk-th" role="group" aria-label="Sort by"><span></span><span class="mk-thm">' + hbtn('market', 'Market') + hbtn('vol', 'Volume') + hbtn('fund', 'Funding') + '</span>' + '<span></span>' + hbtn('last', 'Last') + hbtn('chg', '24h %') + '</div>'
+    ? '<div class="mk-th" role="group" aria-label="Sort by"><span></span><span class="mk-thm">' + hbtn('market', 'Market') + hbtn('vol', 'Volume') + hbtn('fund', 'Funding') + '</span>' + '<span></span><span class="mk-thr">' + hbtn('last', 'Last') + hbtn('chg', '24h %') + '</span></div>'
     : '<div class="mk-th" role="group" aria-label="Sort by"><span></span>' + COLS.map(([k, l]) => hbtn(k, l) + (k === 'chg' ? '<span class="mk-thc">24h Chart</span>' : '')).join('') + '</div>';
 
   el.innerHTML = '<div class="mk-top"><div class="mk-shead"><label class="mk-search">' + ICON.search
@@ -100,7 +100,7 @@ export function mountPicker(el, ctx, opts) {
     return '<div class="mk-row" role="row" id="' + uid + '-' + i + '" data-id="' + esc(m.id) + '" aria-current="' + (m.id === s.market) + '"><span role="gridcell">' + starBtn(ctx, m.id) + '</span>'
       + '<span class="mk-n" role="gridcell"><span class="mk-nl"><b>' + esc(m.id) + '</b><span class="mk-lev">' + m.maxLeverage + '×</span>' + (st ? '<span class="pill wa">' + st + '</span>' : '') + '</span>' + name + '</span>'
       + (page ? '<span class="mk-spk" role="gridcell" data-k="s"></span>' : '')
-      + '<span class="num" role="gridcell" data-k="p"></span><span class="num" role="gridcell"><span data-k="c"></span></span>'
+      + (page ? '<span class="mk-pc" role="gridcell"><span class="num" data-k="p"></span><span class="num" data-k="c"></span></span>' : '<span class="num" role="gridcell" data-k="p"></span><span class="num" role="gridcell"><span data-k="c"></span></span>')
       + (page ? '' : '<span class="mk-spk" role="gridcell" data-k="s"></span>')
       + (page ? '' : '<span class="num mu" role="gridcell" data-k="v"></span><span class="num" role="gridcell" data-k="f"></span><span class="num mu" role="gridcell" data-k="oi"></span>') + '</div>';
   }
@@ -135,7 +135,7 @@ export function mountPicker(el, ctx, opts) {
       setText(r.querySelector('[data-k="p"]'), price(t.last, m));
       const c = r.querySelector('[data-k="c"]');
       setText(c, pct(t.change24hPct));
-      c.className = page ? 'mk-cp ' + (t.change24hPct >= 0 ? 'up' : 'dn') : tone(t.change24hPct);
+      c.className = page ? 'num ' + (t.change24hPct >= 0 ? 'up' : 'dn') : tone(t.change24hPct);
       if (page) {
         setText(r.querySelector('[data-k="meta"]'), memory.key === 'fund' ? 'Funding ' + funding(t.funding) : m.name + ' · Vol ' + compactUsd(t.volume24h));
         continue;
@@ -151,7 +151,7 @@ export function mountPicker(el, ctx, opts) {
   function sparks() {
     for (const r of rows.querySelectorAll('.mk-row')) {
       const t = tickers.get(r.dataset.id);
-      if (t) paintSpark(ctx, r.querySelector('[data-k="s"]'), r.dataset.id, t.last, page ? { w: 44, h: 24 } : { w: 64, h: 22 });
+      if (t) paintSpark(ctx, r.querySelector('[data-k="s"]'), r.dataset.id, t.last, page ? { w: 48, h: 22 } : { w: 64, h: 22 });
     }
   }
 

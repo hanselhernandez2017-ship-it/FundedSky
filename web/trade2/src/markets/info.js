@@ -22,14 +22,14 @@ export function mountInfo(el, ctx) {
     const m = ctx.market();
     unsub();
     clearInterval(week);
-    const row = (label, value, note) => '<div><dt>' + label + (note ? '<small>' + note + '</small>' : '') + '</dt><dd class="num">' + value + '</dd></div>';
+    const row = (label, value, note) => '<div><dt>' + label + (note ? '<small>' + note + '</small>' : '') + '</dt><dd>' + value + '</dd></div>';
     const live = (k) => '<span data-k="' + k + '"></span>';
     const group = (title, rows) => '<h4>' + title + '</h4><dl>' + rows.join('') + '</dl>';
     el.innerHTML = '<h3>' + esc(m.name) + ' <span class="pill">' + esc(CATEGORY_WORD[m.category] || m.category) + '</span><span class="pill wa" data-k="pill" hidden></span></h3>'
       + '<p class="mk-about mu">' + esc(about(m)) + '</p>'
       + '<figure class="mk-week"><figcaption class="mu">Last 7 Days</figcaption><div data-k="week"></div></figure>'
       + group('24h Stats', [
-        '<div class="mk-rrow"><dt>24h Range</dt><dd class="num"><span data-k="lo"></span>' + RANGE_HTML + '<span data-k="hi"></span></dd></div>',
+        '<div class="mk-rrow"><dt>24h Range</dt><dd><span data-k="lo"></span>' + RANGE_HTML + '<span data-k="hi"></span></dd></div>',
         row('24h Change', live('chg')),
         row('24h Volume', live('vol')),
         row('Open Interest', live('oi'), TIPS.oi)
