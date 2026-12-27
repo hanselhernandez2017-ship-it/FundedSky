@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+// Tests for server/pte/ingest.js (Paper Trading Engine journal ingester, plan lane 10), against the fake engine (tools/dev/pte-fake)
+// started in this process and a local lane database:
+//   stream follow from the cursor (ACCOUNT_CREATED -> active, first day row, 'opened' outbox); fills mirrored once (duplicates from
+//   a replay, REST and the inbox ignored); a gap in the stream filled over REST; a daily loss breach -> status breached, liquidation
+//   fills, 'breached' outbox row, accounts.phase breached, and bridge.handle's notification; a pass -> 'passed' outbox and phase;
+//   day roll -> day_closed; close-only -> paused / OPEN -> unpaused, a payout close-only stays quiet; close -> closed (+ 'close'
+//   fills); webhook inbox sweep (journal row with a gap, sequence-0 RISK_FLAG with flag_id = engine id, unknown account waits);
+//   subscribe refused (account not created yet) then retried; single runner through the lease; kick() off the runner does nothing.
+// Nothing reaches a real engine or a real person: the fake listens on 127.0.0.1, the bridge's outbox drain is stubbed (rows are
+// handled in a rolled-back transaction), alerts are collected.
+//
+//   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test tools/qa/pte_ingest.test.js
+//
+// Runs only against a local database named fs or fs_<lane> (never production or Railway). Rows it makes are removed at the end.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('path');
+
+const URL_OK = (() => { try { const u = new URL(process.env.DATABASE_URL || ''); return ['localhost', '127.0.0.1', '::1'].includes(u.hostname) && /^\/fs(_[a-z0-9_]+)?$/.test(u.pathname); } catch (e) { return false; } })();
+const DB_OK = URL_OK && process.env.NODE_ENV !== 'production' && !Object.keys(process.env).some((k) => /^RAILWAY_/.test(k));
+if (!DB_OK) { test('pte ingest (needs a local lane database)', { skip: 'set DATABASE_URL to a local fs_<lane> database' }, () => {}); return; }
+delete process.env.PTE_BASE;
+
+const ROOT = path.join(__dirname, '..', '..');
+const db = require(path.join(ROOT, 'server', 'db'));
+const client = require(path.join(ROOT, 'server', 'pte', 'client'));
+const I = require(path.join(ROOT, 'server', 'pte', 'ingest'));
+const bridge = require(path.join(ROOT, 'server', 'trade', 'bridge'));
+const LEASE = require(path.join(ROOT, 'server', 'lease'));
+const FAKE = require(path.join(ROOT, 'tools', 'dev', 'pte-fake', 'server'));
+
+const TAG = 'PTEQ' + process.pid.toString(36).toUpperCase();
+let fake; let uid; let sample; const made = []; const alerts = []; const kicks = [];
+const until = async (fn, ms = 4000, what = 'condition') => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out waiting for ' + what); await new Promise((r) => setTimeout(r, 25)); } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CFG = { phase: 'challenge-1', maxLeverage: 10, makerFeeRate: '0.00015', takerFeeRate: '0.00045', dailyLossRate: '0.03', dailyLossAction: 'FAIL_ACCOUNT', maxDrawdownRate: '0.06', drawdownType: 'STATIC', profitTargetRate: '0.08', schedule: { timezone: 'UTC', dayStartMinute: 0 } };
+
+// A FundedSky evaluation account + its trade account on engine 'pte' (status provisioning, cursor 0); created on the fake unless o.noEngine
+async function makeAccount(n, o = {}) {
+  const fsId = TAG + '-' + n; const ext = 'fs-' + fsId;
+  await db.q(`INSERT INTO accounts SELECT (jsonb_populate_record(NULL::accounts, to_jsonb(a) || jsonb_build_object('id', $1::text, 'user_id', $2::int, 'phase', 'active', 'parent_id', NULL, 'order_id', NULL,
+    'balance', 25000, 'size', 25000, 'stage', 1, 'breached_at', NULL, 'passed_at', NULL, 'closed_at', NULL, 'breach_reason', NULL, 'comp', NULL, 'steps', '{}'::jsonb, 'days_traded', 0))).* FROM accounts a WHERE a.id=$3`, [fsId, uid, sample.fs]);
+  const ta = await db.one(`INSERT INTO trade_accounts(user_id, kind, fs_account, status, start_balance, balance, rules, engine, ext_id, ext_seq)
+    VALUES($1,'eval',$2,'provisioning',25000,25000,$3,'pte',$4,0) RETURNING *`, [uid, fsId, JSON.stringify(Object.assign({}, sample.rules, { start: 25000, lines: { max: 23500, target: 27000 }, dll: 750 })), ext]);
+  made.push({ fsId, taId: ta.id, ext });
+  if (!o.noEngine) fake.state.createAccount({ accountId: ext, traderId: 'u' + uid, initialBalance: '25000', config: CFG });
+  return { fsId, ext, taId: ta.id };
+}
+const acct = (ext) => fake.state.account(ext);
+const lastSeq = (ext) => acct(ext).journal.length;
+const row = (taId) => db.one('SELECT * FROM trade_accounts WHERE id=$1', [taId]);
+const caughtUp = (a) => until(async () => Number((await row(a.taId)).ext_seq) === lastSeq(a.ext), 5000, a.ext + ' cursor = ' + lastSeq(a.ext));
+let cidN = 0;
+const order = (a, side, qty, extra = {}) => fake.state.placeOrder(acct(a.ext), Object.assign({ clientOrderId: 'testcid' + process.pid + 'x' + (++cidN), instrumentId: 'BTCUSDT-PERP', side, type: 'MARKET', qty: String(qty) }, extra));
+const mark = (price) => fake.state.setMark('BTCUSDT-PERP', price);
+
+test.before(async () => {
+  fake = await FAKE.start({ port: 0, delayMs: 0, walkMs: 0 });
+  client.setCredentials(async () => ({ gatewayUrl: fake.url, apiKey: 'pte_test_key', apiSecret: 'pte_test_secret' }));
+  client.configure({ log: () => {} });
+  const u = await db.one("SELECT id FROM users WHERE email='qa-trader1@example.test'");
+  assert.ok(u, 'qa-trader1 exists in the lane database');
+  uid = u.id;
+  const s = await db.one("SELECT a.id AS fs, t.rules FROM accounts a JOIN trade_accounts t ON t.fs_account=a.id WHERE a.kind='evaluation' AND t.kind='eval' ORDER BY a.created_at DESC LIMIT 1");
+  assert.ok(s, 'a perps evaluation to copy');
+  sample = s;
+  I.configure({ alert: async (t) => { alerts.push(t); }, bridge: () => ({ mirror: bridge.mirror, kick: () => { kicks.push(1); } }), log: () => {}, warn: () => {}, gapWaitMs: 150, leaseEveryMs: 3600e3, followEveryMs: 3600e3, sweepEveryMs: 3600e3, refusedBaseMs: 60e3 });
+  await db.q("DELETE FROM kv WHERE k=$1", [I.LEASE_KEY]);
+});
+
+test.after(async () => {
+  await I.stop();
+  I._reset();
+  for (const m of made) {
+    await db.q('DELETE FROM pte_flags WHERE acct_id=$1', [m.taId]);
+    await db.q('DELETE FROM trade_accounts WHERE id=$1', [m.taId]);
+    await db.q("DELETE FROM audit WHERE target=$1 OR target=$2", ['T' + m.taId, m.fsId]);
+    await db.q("DELETE FROM notifications WHERE user_id=$1 AND (title LIKE $2 OR body LIKE $2)", [uid, '%' + m.fsId + '%']);
+    await db.q('DELETE FROM days WHERE account_id=$1', [m.fsId]);
+    await db.q('DELETE FROM accounts WHERE id=$1', [m.fsId]);
+  }
+  await db.q("DELETE FROM pte_inbox WHERE event_id LIKE $1", [TAG + '%']);
+  await db.q("DELETE FROM pte_flags WHERE flag_id LIKE $1", [TAG + '%']);
+  await db.q("DELETE FROM kv WHERE k=$1", [I.LEASE_KEY]);
+  fake.stop();
+  await db.end();
+});
+
+let A; // the account followed by the stream through most tests
+
+test('runner takes the lease, follows from the cursor: ACCOUNT_CREATED -> active, first day, opened outbox; a second runner is refused', async () => {
+  A = await makeAccount(1);
+  I.start();
+  await I._tick();
+  assert.equal(I.status().leader, true);
+  assert.equal(await LEASE.acquire(I.LEASE_KEY, { staleSec: 60 }), null, 'one runner at a time');
+  await caughtUp(A);
+  const ta = await row(A.taId);
+  assert.equal(ta.status, 'active'); assert.equal(ta.ext_status, 'ACTIVE'); assert.equal(Number(ta.day_start_equity), 25000);
+  assert.equal((await db.all('SELECT * FROM trade_days WHERE acct_id=$1', [A.taId])).length, 1);
+  const ev = await db.one("SELECT * FROM trade_events WHERE acct_id=$1 AND kind='opened'", [A.taId]);
+  assert.equal(ev.key, 'opened:' + A.fsId); assert.equal(ev.data.source, 'pte');
+});
+
+test('fills mirrored in order with balance and day totals; tp/sl legs named; duplicates from replay, REST and apply are ignored', async () => {
+  order(A, 'BUY', 0.1, { bracket: { takeProfitPrice: '66000', stopLossPrice: '60000' } });
+  await until(() => acct(A.ext).positions.size === 1, 2000, 'position');
+  mark(66100);
+  await until(() => acct(A.ext).positions.size === 0, 2000, 'tp fill');
+  await caughtUp(A);
+  const fills = await db.all('SELECT * FROM trade_fills WHERE acct_id=$1 ORDER BY ext_seq', [A.taId]);
+  assert.equal(fills.length, 2);
+  assert.deepEqual(fills.map((f) => f.kind), ['trade', 'tp']);
+  assert.equal(fills[0].market, 'BTC-PERP'); assert.equal(fills[0].side, 'buy'); assert.equal(Number(fills[0].pos_before), 0);
+  assert.equal(Number(fills[1].pos_before), 0.1); assert.ok(Number(fills[1].entry_before) > 0, 'entry before the closing fill');
+  const ta = await row(A.taId);
+  assert.equal(Number(ta.balance), acct(A.ext).balance);
+  const day = await db.one('SELECT * FROM trade_days WHERE acct_id=$1 ORDER BY day DESC LIMIT 1', [A.taId]);
+  assert.equal(day.trades, 2); assert.ok(Number(day.realized) > 0); assert.ok(Number(day.fees) > 0);
+  const fs = await db.one('SELECT balance FROM accounts WHERE id=$1', [A.fsId]);
+  assert.equal(Number(fs.balance), Math.round(acct(A.ext).balance * 100) / 100, 'bridge.mirror copied the balance');
+  // the whole journal again, three ways
+  const again = await I.apply(A.ext, acct(A.ext).journal);
+  assert.equal(again.applied, 0);
+  assert.equal((await I.catchUp(A.ext)).applied, 0);
+  I._onStreamEvent(acct(A.ext).journal[3]); await sleep(100);
+  assert.equal((await db.one('SELECT count(*)::int n FROM trade_fills WHERE acct_id=$1', [A.taId])).n, 2);
+});
+
+test('a gap in the stream (engine skipped events) is filled from REST after a short wait', async () => {
+  fake.stream.skip(A.ext, 2);
+  order(A, 'BUY', 0.01); await sleep(30);
+  order(A, 'SELL', 0.01);
+  await until(() => acct(A.ext).positions.size === 0 && lastSeq(A.ext) >= 10, 2000, 'orders done');
+  await caughtUp(A);
+  assert.equal((await db.one('SELECT count(*)::int n FROM trade_fills WHERE acct_id=$1', [A.taId])).n, 4);
+  assert.equal(Number((await row(A.taId)).balance), acct(A.ext).balance);
+});
+
+test('day roll closes the day (day_closed outbox) and opens the next at max(balance, equity)', async () => {
+  const before = await db.one('SELECT day FROM trade_days WHERE acct_id=$1 ORDER BY day DESC LIMIT 1', [A.taId]);
+  fake.state.rollDay(acct(A.ext));
+  await caughtUp(A);
+  const days = await db.all('SELECT * FROM trade_days WHERE acct_id=$1 ORDER BY day', [A.taId]);
+  assert.equal(days.length, 2);
+  assert.equal(days[0].day, before.day); assert.ok(days[0].end_equity != null);
+  assert.equal(Number(days[1].start_equity), acct(A.ext).balance);
+  const ev = await db.one("SELECT * FROM trade_events WHERE acct_id=$1 AND kind='day_closed'", [A.taId]);
+  assert.equal(ev.key, 'day_closed:' + A.taId + ':' + before.day); assert.equal(ev.data.next.day, days[1].day);
+  assert.equal(Number((await row(A.taId)).day_start_equity), Number(days[1].start_equity));
+});
+
+test('close-only from staff -> paused (+ outbox); a payout close-only is quiet; OPEN -> unpaused', async () => {
+  await db.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'pte.account.trading',$1,$2)", [A.fsId, JSON.stringify({ mode: 'CLOSE_ONLY', reason: 'Checking a copy-trading alert' })]);
+  fake.state.setTrading(acct(A.ext), { mode: 'CLOSE_ONLY', reason: 'FundedSky staff action (staff:1)' });
+  await caughtUp(A);
+  let ta = await row(A.taId);
+  assert.equal(ta.status, 'paused');
+  const p = await db.one("SELECT * FROM trade_events WHERE acct_id=$1 AND kind='paused'", [A.taId]);
+  assert.equal(p.data.reason, 'Checking a copy-trading alert', 'the staff reason, never the engine text with the staff id');
+  fake.state.setTrading(acct(A.ext), { mode: 'OPEN', reason: 'FundedSky staff action (staff:1)' });
+  await caughtUp(A);
+  ta = await row(A.taId);
+  assert.equal(ta.status, 'active');
+  assert.ok(await db.one("SELECT 1 FROM trade_events WHERE acct_id=$1 AND kind='unpaused'", [A.taId]));
+  fake.state.setTrading(acct(A.ext), { mode: 'CLOSE_ONLY', reason: 'Payout fs-pay-1 waiting to be paid' });
+  await caughtUp(A);
+  assert.equal((await row(A.taId)).status, 'active');
+  assert.equal((await row(A.taId)).closed_reason, 'Payout fs-pay-1 waiting to be paid', 'the engine reason, for payouts.reopen');
+  assert.equal((await db.one("SELECT count(*)::int n FROM trade_events WHERE acct_id=$1 AND kind='paused'", [A.taId])).n, 1);
+  fake.state.setTrading(acct(A.ext), { mode: 'OPEN', reason: 'Payout fs-pay-1 paid' });
+  await caughtUp(A);
+  assert.equal((await db.one("SELECT count(*)::int n FROM trade_events WHERE acct_id=$1 AND kind='unpaused'", [A.taId])).n, 1);
+  assert.equal((await row(A.taId)).closed_reason, null);
+});
+
+test('daily loss breach: status breached, liquidation fill, breached outbox with our sentence, accounts.phase breached, bridge notifies', async () => {
+  mark(65000);
+  order(A, 'BUY', 1);
+  await until(() => acct(A.ext).positions.size === 1, 2000, 'position');
+  mark(63800);
+  await until(() => acct(A.ext).status === 'FAILED', 2000, 'engine breach');
+  await caughtUp(A);
+  const ta = await row(A.taId);
+  assert.equal(ta.status, 'breached'); assert.equal(ta.ext_status, 'FAILED');
+  assert.match(ta.closed_reason, /^Daily loss limit: equity fell to \$[\d,.]+, below today's line of \$[\d,.]+$/);
+  const last = await db.one('SELECT * FROM trade_fills WHERE acct_id=$1 ORDER BY ext_seq DESC LIMIT 1', [A.taId]);
+  assert.equal(last.kind, 'liquidation');
+  const ev = await db.one("SELECT * FROM trade_events WHERE acct_id=$1 AND kind='breached'", [A.taId]);
+  assert.equal(ev.data.rule, 'dll'); assert.equal(ev.data.engineRule, 'DAILY_LOSS'); assert.ok(ev.data.line > 0 && ev.data.equity > 0);
+  assert.equal(ev.data.balance, acct(A.ext).balance, 'final balance after the positions were closed');
+  const fs = await db.one('SELECT phase, breach_reason FROM accounts WHERE id=$1', [A.fsId]);
+  assert.equal(fs.phase, 'breached'); assert.equal(fs.breach_reason, ta.closed_reason);
+  // bridge.handle (the outbox worker's delivery) inside a transaction that is rolled back: no email or hook is sent from a test
+  let note = null;
+  await db.tx(async (c) => { const after = []; await bridge.handle(c, ev, after); note = await c.one('SELECT title, body FROM notifications WHERE user_id=$1 AND title=$2', [uid, A.fsId + ' breached']); throw Object.assign(new Error('rollback'), { rollback: true }); }).catch((e) => { if (!e.rollback) throw e; });
+  assert.ok(note && note.body.startsWith('Daily loss limit'), 'the breach notification is built from the mirrored row');
+  assert.ok(kicks.length > 0, 'outbox kicked after commit');
+});
+
+test('pass: flat at the target -> passed outbox, accounts.phase passed', async () => {
+  const B = await makeAccount(2);
+  await I._followAll();
+  await caughtUp(B);
+  mark(65000);
+  order(B, 'BUY', 1);
+  await until(() => acct(B.ext).positions.size === 1, 2000, 'position');
+  mark(67500);
+  order(B, 'SELL', 1, { reduceOnly: true });
+  await until(() => acct(B.ext).status === 'PASSED', 2000, 'engine pass');
+  await caughtUp(B);
+  const ta = await row(B.taId);
+  assert.equal(ta.status, 'passed'); assert.equal(ta.ext_status, 'PASSED');
+  const ev = await db.one("SELECT * FROM trade_events WHERE acct_id=$1 AND kind='passed'", [B.taId]);
+  assert.equal(ev.data.target, 27000); assert.equal(ev.data.balance, acct(B.ext).balance);
+  assert.equal((await db.one('SELECT phase FROM accounts WHERE id=$1', [B.fsId])).phase, 'passed');
+});
+
+test('close: status closed + outbox; positions flattened after the close are close fills', async () => {
+  const C = await makeAccount(3);
+  await I._followAll();
+  await caughtUp(C);
+  mark(65000);
+  order(C, 'BUY', 0.1);
+  await until(() => acct(C.ext).positions.size === 1, 2000, 'position');
+  await db.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'pte.account.close',$1,$2)", [C.fsId, JSON.stringify({ reason: 'Duplicate account' })]);
+  fake.state.closeAccount(acct(C.ext), { reason: 'FundedSky staff action (staff:1)' });
+  await caughtUp(C);
+  const ta = await row(C.taId);
+  assert.equal(ta.status, 'closed'); assert.equal(ta.ext_status, 'CLOSED'); assert.equal(ta.closed_reason, 'Duplicate account');
+  assert.equal((await db.one('SELECT kind FROM trade_fills WHERE acct_id=$1 ORDER BY ext_seq DESC LIMIT 1', [C.taId])).kind, 'close');
+  const ev = await db.one("SELECT * FROM trade_events WHERE acct_id=$1 AND kind='closed'", [C.taId]);
+  assert.equal(ev.data.reason, 'Duplicate account'); assert.equal(ev.data.balance, acct(C.ext).balance);
+  assert.equal((await db.one('SELECT phase FROM accounts WHERE id=$1', [C.fsId])).phase, 'closed');
+});
+
+test('subscribe refused (engine has no such account yet) -> retried over REST, then followed', async () => {
+  const D = await makeAccount(4, { noEngine: true });
+  await I._followAll();
+  await until(() => I._refused.has(D.ext), 3000, 'refusal recorded');
+  fake.state.createAccount({ accountId: D.ext, traderId: 'u' + uid, initialBalance: '25000', config: CFG });
+  I._refused.get(D.ext).nextAt = 0;
+  await I._retryRefused();
+  assert.equal(I._refused.has(D.ext), false);
+  await caughtUp(D);
+  assert.equal((await row(D.taId)).status, 'active');
+  order(D, 'BUY', 0.01);
+  await until(() => acct(D.ext).positions.size === 1, 2000, "order");
+  await caughtUp(D);
+  assert.equal((await db.one('SELECT count(*)::int n FROM trade_fills WHERE acct_id=$1', [D.taId])).n, 1, 'live events arrive after the resubscribe');
+});
+
+test('webhook inbox: journal row past a gap applied via REST and marked done; repeat row done; RISK_FLAG stored by engine id; unknown account waits; kick off the runner does nothing', async () => {
+  await I.stop();
+  const E = await makeAccount(5);
+  order(E, 'BUY', 0.01);
+  await until(() => acct(E.ext).positions.size === 1, 2000, "order");
+  const j = acct(E.ext).journal; const lastEv = j[j.length - 1];
+  const ins = (id, ev) => db.q('INSERT INTO pte_inbox(event_id, type, account_id, seq, body) VALUES($1,$2,$3,$4,$5)', [id, ev.type, ev.accountId || '', ev.sequence, JSON.stringify(ev)]);
+  await ins(TAG + '-last', lastEv);
+  // not the runner: kick does nothing, the row waits
+  I.kick({ eventId: TAG + '-last', accountId: E.ext, sequence: lastEv.sequence, type: lastEv.type });
+  await sleep(100);
+  assert.equal((await db.one('SELECT done_at FROM pte_inbox WHERE event_id=$1', [TAG + '-last'])).done_at, null);
+  assert.equal(Number((await row(E.taId)).ext_seq), 0);
+  I._lead(true);
+  await I.kick({ eventId: TAG + '-last', accountId: E.ext, sequence: lastEv.sequence, type: lastEv.type });
+  assert.ok((await db.one('SELECT done_at FROM pte_inbox WHERE event_id=$1', [TAG + '-last'])).done_at, 'done once the cursor covers it');
+  assert.equal(Number((await row(E.taId)).ext_seq), lastEv.sequence);
+  assert.equal((await row(E.taId)).status, 'active');
+  await ins(TAG + '-old', j[0]);
+  const f = fake.state.addFlag({ accounts: [E.ext], detector: 'copy_trading' });
+  await ins(TAG + '-flag', { eventId: TAG + '-flag', tenantId: 'fake-tenant', accountId: E.ext, sequence: 0, type: 'RISK_FLAG', data: { id: f.id, detector: 'copy_trading', accounts: [E.ext] } });
+  await ins(TAG + '-ping', { eventId: TAG + '-ping', tenantId: 'fake-tenant', accountId: '', sequence: 0, type: 'PING', data: {} });
+  await ins(TAG + '-nobody', { eventId: TAG + '-nobody', tenantId: 'fake-tenant', accountId: 'fs-NOBODY-' + TAG, sequence: 3, type: 'FILLED', data: {} });
+  await I.sweepInbox();
+  const rows = Object.fromEntries((await db.all('SELECT event_id, done_at, tries, error FROM pte_inbox WHERE event_id LIKE $1', [TAG + '%'])).map((r) => [r.event_id.slice(TAG.length + 1), r]));
+  assert.ok(rows.old.done_at && !rows.old.error, 'already covered by the cursor');
+  assert.ok(rows.flag.done_at && rows.ping.done_at);
+  assert.equal(rows.nobody.done_at, null); assert.equal(rows.nobody.tries, 1); assert.equal(rows.nobody.error, 'unknown account');
+  const flag = await db.one('SELECT * FROM pte_flags WHERE flag_id=$1', [String(f.id)]);
+  assert.ok(flag, 'flag_id is the engine id as text');
+  assert.equal(flag.acct_id, E.taId); assert.equal(flag.kind, 'copy_trading');
+  await db.q('DELETE FROM pte_flags WHERE flag_id=$1', [String(f.id)]);
+  I._lead(false);
+});
+
+test('a batch that fails rolls back whole and is retried; the cursor never moves past an unapplied event', async () => {
+  const F = await makeAccount(6);
+  I._lead(true);
+  let boom = true;
+  I.configure({ bridge: () => ({ mirror: async (...a) => { if (boom) throw new Error('mirror down'); return bridge.mirror(...a); }, kick: () => {} }), failBaseMs: 50 });
+  await assert.rejects(I.apply(F.ext, acct(F.ext).journal), /mirror down/);
+  const r0 = await row(F.taId);
+  assert.equal(Number(r0.ext_seq), 0); assert.equal(r0.status, 'provisioning');
+  assert.equal((await db.one('SELECT count(*)::int n FROM trade_days WHERE acct_id=$1', [F.taId])).n, 0, 'nothing half-written');
+  boom = false;
+  for (const e of acct(F.ext).journal) I.push(e);
+  await caughtUp(F);
+  assert.equal((await row(F.taId)).status, 'active');
+  I.configure({ bridge: () => ({ mirror: bridge.mirror, kick: () => {} }) });
+  I._lead(false);
+});
+
+test('PAYOUT_* go to payouts.onEvent inside the transaction; ext_status follows; an approval moves the balance and today\'s start, never a daily loss', async () => {
+  const G = await makeAccount(7, { noEngine: true });
+  I._lead(true);
+  const seen = []; let fail = false;
+  I.configure({ payouts: () => ({ onEvent: async (t, ta, ev) => { seen.push([ev.type, ta.id]); await t.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'test.pte_payout',$1,'{}')", ['T' + ta.id]); if (fail) throw new Error('payouts refused'); return { moved: true }; } }) });
+  const ev = (sequence, type, data) => ({ eventId: TAG + '-g' + sequence, tenantId: 'fake-tenant', accountId: G.ext, sequence, tsUs: Date.now() * 1000, type, data });
+  await I.apply(G.ext, [ev(1, 'ACCOUNT_CREATED', { initialBalance: '25000' }), ev(2, 'PAYOUT_REQUESTED', { payoutId: 'fs-pay-999999', amount: '500', profit: '500' })]);
+  assert.equal((await row(G.taId)).ext_status, 'PAYOUT_REVIEW');
+  fail = true;
+  await assert.rejects(I.apply(G.ext, [ev(3, 'PAYOUT_APPROVED', { payoutId: 'fs-pay-999999', amount: '500', balanceAfter: '24500' })]), /payouts refused/);
+  assert.equal(Number((await row(G.taId)).ext_seq), 2, 'a refusal from payouts rolls the batch back');
+  fail = false;
+  await I.apply(G.ext, [ev(3, 'PAYOUT_APPROVED', { payoutId: 'fs-pay-999999', amount: '500', balanceAfter: '24500' })]);
+  const ta = await row(G.taId);
+  assert.equal(ta.ext_status, 'ACTIVE'); assert.equal(Number(ta.balance), 24500); assert.equal(Number(ta.day_start_equity), 24500);
+  assert.equal(Number((await db.one('SELECT start_equity FROM trade_days WHERE acct_id=$1 ORDER BY day DESC LIMIT 1', [G.taId])).start_equity), 24500);
+  assert.deepEqual(seen.map((x) => x[0]), ['PAYOUT_REQUESTED', 'PAYOUT_APPROVED', 'PAYOUT_APPROVED']);
+  assert.equal((await db.one("SELECT count(*)::int n FROM audit WHERE action='test.pte_payout' AND target=$1", ['T' + G.taId])).n, 2, 'written in the same transaction');
+  I.configure({ payouts: () => null });
+  I._lead(false);
+});
+
+test('breach sentence for each engine rule', () => {
+  assert.equal(I.breachMsg('MAX_DRAWDOWN', { value: '23400', limit: '23500' }), 'Max loss: equity fell to $23,400.00, below the max loss line of $23,500.00');
+  assert.equal(I.breachMsg('TRAILING_DRAWDOWN', { value: '23500', limit: '23500' }), 'Max loss: equity fell to $23,500.00, reaching the trailing max loss line of $23,500.00');
+  assert.equal(I.breachMsg('MAINTENANCE_MARGIN', null), 'Maintenance margin reached');
+  assert.equal(I.breachMsg('INACTIVITY', null), 'Account rule broken (INACTIVITY)');
+});
