@@ -631,6 +631,13 @@ a.lnk{text-decoration:none}a.ali{color:inherit;text-decoration:none}
 .fsbo .drw-b>.tc-h{margin:6px 0 -8px}
 .fsbo .mono.up{color:var(--ok)}.fsbo .mono.dn{color:var(--no)}
 @media (max-width:860px){.fsbo .tc-kill{flex-direction:column;align-items:flex-start}.fsbo .tc-kill .pill{width:100%;justify-content:center;min-height:40px}.fsbo .drw-f .pill{min-height:40px}}
+.fsbo .tc-v2{margin-bottom:14px}.fsbo .tc-v2 .cb{display:flex;flex-direction:column;gap:12px}.fsbo .tc-v2 p{margin:0}.fsbo .tc-v2 .tc-h{margin:6px 0 -4px}
+.fsbo .tc-v2 .seg button.on{box-shadow:inset 0 0 0 1px var(--sky)}
+.fsbo .tc-v2 .nw{white-space:nowrap}
+.fsbo .tc-v2 .seg button:disabled{cursor:not-allowed;opacity:.6}
+.fsbo .tc-v2add{display:flex;gap:8px;max-width:440px}.fsbo .tc-v2add .pill{flex:none;height:36px}
+.fsbo #v2why{max-width:440px}.fsbo .tc-mail{overflow-wrap:anywhere;font-size:13px;color:var(--t2)}.fsbo .tc-v2 td:last-child{width:1%;text-align:right}
+@media (max-width:860px){.fsbo .tc-v2 .seg{width:100%;align-self:stretch}.fsbo .tc-v2 .seg button{flex:1;text-align:center;height:40px}.fsbo .tc-v2add .pill,.fsbo .tc-v2add input,.fsbo #v2why,.fsbo .tc-v2foot .pill,.fsbo .tc-v2 td .pill{min-height:40px}.fsbo .tc-v2add,.fsbo #v2why{max-width:none}}
 </style>
 
 

@@ -145,13 +145,65 @@ function startBoard(root) {
     const done = !kyc ? 1 : !sig ? 2 : 3; return { id: a.id, t: a.name, uid: a.user, from: a.id, done, kyc, fee, steps: HSTEPS.filter((s) => fee || s !== 'Activation Fee Paid'), wait: !kyc ? (u.kyc_status === 'submitted' ? 'KYC in review' : 'KYC not started') : !sig ? 'Funded Trader Agreement' : fee ? `Activation Fee (${money(fee)})` : 'Ready to create the funded account', days: Math.floor(F.hoursSince(a.passed) / 24) }; });
   const fmtR = (v) => (v == null ? '—' : money(v));
   const fundedU = BO.users.filter((u) => u.agreements && u.agreements.funded);
+  // New Trading Platform: the Trade 2 switch (server/trade/version.js, GET/POST /api/admin/trade/v2, admins only). The mode and the beta list
+  // are edited as a draft and saved together with a reason, after a confirm drawer that says what changes. Other roles are not asked for it.
+  const V2N = { off: 'Off', staff: 'Staff', all: 'Everyone' };
+  const V2ADMIN = F.BO.me.role === 'admin';
+  const V2 = { d: null, err: '', busy: false };
+  S.v2 = { mode: null, beta: null, add: '', addErr: '', reason: '', err: '' };
+  function loadV2() { if (!V2ADMIN) return; F.api('/trade/v2').then((d) => { V2.d = d; V2.err = ''; }).catch((e) => { V2.err = e.message; }).finally(() => render()); }
+  const v2Name = (u) => `${u.first || ''} ${u.last || ''}`.trim() || '—';
+  const v2Beta = () => S.v2.beta || (V2.d ? V2.d.users : []);
+  const v2Diff = () => { const d = V2.d; if (!d) return { mode: false, add: [], del: [] }; const now = v2Beta(); return { mode: !!S.v2.mode && S.v2.mode !== d.mode, add: now.filter((u) => !d.beta.includes(u.id)), del: d.users.filter((u) => !now.some((x) => x.id === u.id)) }; };
+  function v2Card() {
+    const d = V2.d; const f = S.v2; const x = v2Diff(); const dirty = x.mode || x.add.length || x.del.length; const sel = f.mode || (d && d.mode); const off = !V2ADMIN || !d || V2.busy;
+    const help = '<p class="hint">Staff means admin, support, risk and finance accounts; the beta list adds named users to them. Traders can always go back with the "Use the Old Platform" link <span class="nw">(?v=1)</span>.</p>';
+    const seg = `<div class="seg tc-v2seg" role="group" aria-label="Who Sees the New Platform">${Object.keys(V2N).map((m) => `<button type="button" class="${sel === m ? 'on' : ''}" aria-pressed="${sel === m}" data-act="v2mode" data-k="${m}" ${off ? 'disabled' : ''}>${V2N[m]}</button>`).join('')}</div>`;
+    const wrap = (body) => card('New Trading Platform', d ? `Now: ${V2N[d.mode]}` : V2ADMIN ? '' : 'Read Only', `<div class="cb fg">${body}</div>`, '', 'tc-v2');
+    if (!V2ADMIN) return wrap(`${seg}<p class="hint">Only admins can see and change who gets the new platform.</p>${help}`);
+    if (!d) return wrap(V2.err ? `<p class="note tc-err" role="alert">${esc(V2.err)}</p><button class="pill sm" data-act="reload">Try Again</button>` : '<div class="empty">Loading…</div>');
+    const by = d.by ? F.user(d.by) : null;
+    const who = d.at ? `Last changed by ${esc(by ? F.full(by) : d.by ? 'user #' + d.by : 'an admin')} · ${esc(F.when(d.at))}` : 'Not changed yet.';
+    const beta = v2Beta();
+    return wrap(`${seg}<p class="hint">${who}</p>${help}
+      <h4 class="tc-h">Beta List</h4>
+      ${table(['Trader', ''], beta.map((u) => [`<b>${esc(v2Name(u))}</b><div class="tc-mail">${esc(u.email)}</div><div class="hint"><span class="mono">${esc(u.tid || '')}</span> · User ID ${u.id}${d.beta.includes(u.id) ? '' : ' · Not saved yet'}</div>`, `<button class="pill sm" data-act="v2del" data-id="${u.id}" aria-label="Remove ${esc(u.email)}" ${off ? 'disabled' : ''}>Remove</button>`]), { cls: 'wrapc', empty: 'Nobody on the beta list.' })}
+      <div class="fl"><label for="v2add">Add a Trader by User ID or Email</label><div class="tc-v2add"><input id="v2add" data-live="v2.add" data-key="v2add" value="${esc(f.add)}" maxlength="80" autocomplete="off" placeholder="User ID or email"><button type="button" class="pill" data-act="v2add" ${off ? 'disabled' : ''}>Add</button></div>${f.addErr ? `<span class="hint tc-err" role="alert">${esc(f.addErr)}</span>` : ''}</div>
+      <div class="fl"><label for="v2why">Reason (Required)</label><input id="v2why" data-live="v2.reason" data-key="v2why" value="${esc(f.reason)}" maxlength="300" autocomplete="off"><span class="hint">Saved in the audit log with your name.</span></div>
+      ${f.err ? `<p class="hint tc-err" role="alert">${esc(f.err)}</p>` : ''}
+      <div class="il tc-v2foot"><button type="button" class="pill pri" data-act="v2save" ${dirty && !off ? '' : 'disabled'}>Save Changes</button>${dirty ? '<button type="button" class="pill" data-act="v2undo">Discard</button><span class="hint">Not saved yet</span>' : ''}</div>`);
+  }
+  function v2Add() {
+    const q = S.v2.add.trim(); const d = V2.d; if (!d) return; const fail = (m) => { S.v2.addErr = m; render(); };
+    if (!q) return fail('Enter a user ID or email.');
+    const lc = q.toLowerCase().replace(/^#/, '');
+    F.api('/users/search?limit=5&q=' + encodeURIComponent(q)).then((r) => { const u = (r.rows || []).find((y) => String(y.id) === lc || String(y.email).toLowerCase() === lc || String(y.tid || '').toLowerCase() === lc);
+      if (!u) return fail('No trader with that ID or email. Staff accounts already see it in Staff mode.');
+      if (v2Beta().some((y) => y.id === u.id)) return fail(u.email + ' is already on the list.');
+      S.v2.beta = v2Beta().concat([{ id: u.id, tid: u.tid, email: u.email, first: u.first, last: u.last }]); S.v2.add = ''; S.v2.addErr = ''; render(); }).catch((e) => fail(e.message));
+  }
+  function v2Save() {
+    const d = V2.d; if (!d) return; const x = v2Diff(); const reason = S.v2.reason.trim(); const mode = S.v2.mode || d.mode; const beta = v2Beta().map((u) => u.id);
+    if (reason.length < 3) { S.v2.err = 'Add a reason (at least 3 characters).'; S.focus = { k: 'v2why', s: S.v2.reason.length }; render(); return; }
+    S.v2.err = '';
+    const says = { off: 'Everyone gets the current platform at trade.fundedsky.com. Staff can still open the new one with ?v=2.', staff: 'Admin, support, risk and finance accounts, and the beta list, see the new platform at trade.fundedsky.com. Everyone else keeps the current one.', all: 'All traders will see the new platform at trade.fundedsky.com. They can go back with the "Use the Old Platform" link.' }[mode];
+    const names = (L) => L.slice(0, 5).map((u) => u.email).join(', ') + (L.length > 5 ? ` and ${L.length - 5} more` : '');
+    const lists = (x.add.length ? ` Added to the beta list: ${names(x.add)}.` : '') + (x.del.length ? ` Removed from the beta list: ${names(x.del)}.` : '');
+    F.form({ title: x.mode ? (mode === 'all' ? 'Show the New Platform to Everyone' : mode === 'staff' ? 'Show the New Platform to Staff' : 'Turn Off the New Platform') : 'Save the Beta List',
+      change: x.mode ? ['New Trading Platform', V2N[d.mode], V2N[mode]] : null, intro: (x.mode && mode === 'all' ? '' : says) + lists, warn: x.mode && mode === 'all' ? ['All traders will see the new platform at trade.fundedsky.com.', 'This includes signed-out visitors. They can go back with the "Use the Old Platform" link.'] : null,
+      ok: x.mode ? (mode === 'all' ? 'Show to Everyone' : mode === 'staff' ? 'Show to Staff' : 'Turn Off') : 'Save Beta List' }).then((ok) => { if (!ok) return;
+      V2.busy = true; render();
+      const body = { mode, reason, confirm: true }; if (x.add.length || x.del.length) body.beta = beta;
+      return F.api('/trade/v2', body).then((r) => { V2.d = r; V2.busy = false; S.v2 = { mode: null, beta: null, add: '', addErr: '', reason: '', err: '' }; toast(r.changed ? 'New platform setting saved' : 'Nothing changed'); }).catch((e) => { V2.busy = false; S.v2.err = e.message; render(); }); });
+  }
   function haltCard() { const H = (C && C.halt) || {}; const on = H.all === true; const w = WRITE();
     const who = H.byName ? ` by ${esc(H.byName)}` : ''; const when = H.at ? ` · ${esc(F.when(H.at))}` : '';
     return `<div class="kill tc-kill ${on ? 'on' : ''}"><div><b>${on ? 'All Markets Are Halted' : 'Trading Is On'}</b><p class="hint" style="margin:4px 0 0">${on ? `No orders and no fills on any market. Rule checks and the day roll wait; nothing is closed at a stale price.${H.reason ? ` Reason: ${esc(H.reason)}.` : ''}${who}${when}` : `Each market follows its own status below.${H.at && H.all === false ? ` Last resumed${who}${when}.` : ''}`}</p></div>
       ${on ? `<button class="pill pri" data-act="resumeAll" ${w ? '' : 'disabled'}>Resume Trading</button>` : `<button class="pill dng" data-act="haltAll" ${w ? '' : 'disabled'}>Halt All Markets</button>`}</div>${w ? '' : `<p class="hint tc-only">${NOWRITE}</p>`}`; }
-  function vOverview() { if (!C) return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every account trades on.')}${loading()}`; const n = counts(); const fd = C.feed || {};
+  function vOverview() { if (!C) return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every account trades on.')}${loading()}${v2Card()}`; const n = counts(); const fd = C.feed || {};
     return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every evaluation, funded and competition account trades on.', `<button class="pill sm" data-act="reload">Refresh</button>`)}${errNote()}
       ${haltCard()}
+      ${v2Card()}
       ${tiles([['Markets', numQ(n.all), fd.on ? 'Listed on the price feed' : 'Price feed is off', '', 'markets'], ['Close Only', numQ(n.co), 'Closing orders only', n.co ? 'warn' : '', 'markets'], ['Halted', numQ(n.h), C.halt && C.halt.all ? 'Halt All is on' : 'No orders, checks wait', n.h || (C.halt && C.halt.all) ? 'bad' : '', 'markets'], ['Stale Prices', fd.on ? numQ(n.stale) : '—', fd.on ? `No good price for ${Math.round((fd.staleMs || 20000) / 1000)}s` : 'Price feed is off', n.stale ? 'warn' : '', 'feed']])}
       ${card('Recent Control Changes', '', table(['When', 'Who', 'Change', 'Detail', 'Reason'], (C.recent || []).map((r) => [`<span class="hint nw">${esc(F.when(r.at))}</span>`, esc(r.by || '—'), `<b>${esc(ACTION_NAME[r.action] || r.action)}</b>`, actDetail(r), `<span class="hint">${esc((r.meta && r.meta.reason) || '')}</span>`]), { cls: 'wrapc', empty: 'No changes yet. Halts, close-only markets, open-interest caps and staff account actions show here.' }))}`; }
   function vMarkets() { if (!C) return `${ph('Markets', 'Every market on FundedSky Trade.')}${loading()}`; const q = S.mq.trim().toLowerCase(); const w = WRITE(); const all = C.halt && C.halt.all;
@@ -227,7 +279,12 @@ function startBoard(root) {
     tick: () => { if (!['overview', 'markets', 'feed'].includes(S.view) || S.drawer || document.querySelector('.fsask') || Date.now() - CAT < 5500) return; const ae = document.activeElement; if (ae && root.contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) return; loadC(); },
     click: (a, el, id, k) => { switch (a) {
       case 'findM': F.markFrom(S.view); S.view = 'markets'; F.mark('markets', true); S.mq = id; S.mf = 'all'; S.gq = ''; return 1;
-      case 'reload': CAT = 0; loadC(); return 0;
+      case 'reload': CAT = 0; V2.err = ''; loadC(); loadV2(); return 0;
+      case 'v2mode': S.v2.mode = k; S.v2.err = ''; return 1;
+      case 'v2add': v2Add(); return 0;
+      case 'v2del': S.v2.beta = v2Beta().filter((u) => u.id !== +id); return 1;
+      case 'v2undo': S.v2 = { mode: null, beta: null, add: '', addErr: '', reason: '', err: '' }; return 1;
+      case 'v2save': v2Save(); return 0;
       // one market's status: Open, Close Only or Halted, confirmed with a reason
       case 'mst': { const m = mk(id); if (!m) return 0; const to = k; const intro = { halted: 'No orders and no fills on this market (cancelling stays allowed). Rule checks and the day roll on accounts holding it wait, and nothing is closed at a stale price.', close_only: 'Traders can only close or reduce positions and cancel orders on this market. Nothing new can be opened.', open: 'Normal trading on this market again.' }[to];
         ask({ title: (to === 'open' ? 'Reopen ' : to === 'halted' ? 'Halt ' : 'Set Close Only: ') + m.label, change: ['Status', STN[m.status], STN[to]], intro, ok: to === 'open' ? 'Reopen Market' : to === 'halted' ? 'Halt Market' : 'Set Close Only', dng: to === 'halted' }).then((v) => { if (!v) return;
@@ -311,6 +368,7 @@ function startBoard(root) {
     tp.innerHTML = `<span>${esc(c.labels[i])}</span>${c.sers.map((s, k) => (s.v[i] == null ? '' : `<div><i class="${k ? 'l2' : 'l1'}"></i>${esc(s.name || '')}<b>${c.fmt(s.v[i])}</b></div>`)).join('')}`; tp.style.display = 'block'; tp.style.left = x + '%'; tp.classList.toggle('lft', x > 65); });
   root.addEventListener('mouseout', (ev) => { const w = ev.target.closest && ev.target.closest('.chw'); if (!w || w.contains(ev.relatedTarget)) return; w.querySelectorAll('.chx,.tip').forEach((e) => { e.style.display = 'none'; }); });
   document.addEventListener('keydown', (ev) => { if (!root.isConnected) return; if (ev.key === 'Escape' && (S.drawer || S.gq)) { S.drawer = null; S.gq = ''; render(); } });
+  root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.id === 'v2add') { ev.preventDefault(); v2Add(); } });
   function ROUTE(hv, P) { if (APP.views[hv]) S.view = hv; if (APP.route) APP.route(hv, P); }
   // deep links: Board.dc.html#view?key=value
   const DEEP = () => { try { const raw = decodeURIComponent((location.hash || '').slice(1)); if (!raw) return; const [hv, hq] = raw.split('?'); const P = {}; (hq || '').split('&').forEach((kv) => { const [k, v] = kv.split('='); if (k) P[k] = v || ''; }); ROUTE(hv, P); } catch (e) { /* no deep link */ } };
@@ -319,6 +377,7 @@ function startBoard(root) {
   if (APP.tick) { const tk = setInterval(() => { if (!root.isConnected) { clearInterval(tk); return; } APP.tick(); }, 3000); }
   // FundedSky Trade controls: admins, risk and finance (the server refuses other roles)
   loadC();
+  loadV2();
   render();
 
 }
