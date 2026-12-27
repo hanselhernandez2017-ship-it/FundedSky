@@ -62,3 +62,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [LEG/owner] Before switching Trade 2 to all traders: Max Size Inside Limits 40% vs Terms 4.3 line 93 (hide for traders until answered), One-Click refund note, share card L1-L3 (card off for traders until answered), Terms line 5 company name, TradingView licence.
 - [RISK] Watch latency/hft alerts after the Trade 2 switch.
 - [SUP/LEG] Status wording for closed, liquidated and competition accounts in Trade 2; the simulated-trading disclosure line.
+- [ENG] Trade engine: a full close also cancels the waiting TP/SL of other resting entries on that market (pre-existing; found in Trade 2 go-live lane 1).
