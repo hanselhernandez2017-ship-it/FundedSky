@@ -1,7 +1,7 @@
 /* The phone screens' own parts: the compact price in the sticky header once the price block has scrolled away (spec §10.2-2),
-   and the trading settings of the Account sheet and screen (spec §6.2, §10.7). */
+   and the Trading Settings of the Account sheet and screen (spec §6.2, §10.7). */
 
-import { on, setText } from '../core/dom.js';
+import { setText } from '../core/dom.js';
 import { price, pct } from '../core/format.js';
 import { tradingHtml, initTrading } from './settings.js';
 
@@ -36,28 +36,11 @@ export function initMiniPrice(root, ctx) {
   return () => { unsub(); off(); removeEventListener('scroll', scroll); };
 }
 
-const SWITCHES = [['confirmOrders', 'Confirm Orders', 'Check every order before it is sent'], ['orderLines', 'Show Order Lines On Chart', 'Positions, orders, TP and SL'], ['flash', 'Flash Prices', 'A short tint when the price moves']];
-
+/* the Account sheet and screen show the same Trading Settings as the sheet from the ⋯ menu (settings.js) */
 export function settingsHtml(ctx) {
-  const p = ctx.store.get().prefs || {};
-  return tradingHtml(ctx, ctx.store.get().layout) + '<section class="t2-card t2-set" aria-label="Ticket settings"><h2>Ticket Settings</h2>'
-    + SWITCHES.map(([k, l, d]) => '<button class="t2-sw" role="switch" aria-checked="' + (p[k] !== false) + '" data-pref="' + k + '"><span><b>' + l + '</b><span class="mu">' + d + '</span></span><i aria-hidden="true"></i></button>').join('')
-    + '<div class="t2-prow"><span>Default Size Unit</span><div class="t2-seg" role="group" aria-label="Default size unit"><button data-unit="coin" aria-pressed="' + (p.sizeUnit !== 'usd') + '">Coin</button><button data-unit="usd" aria-pressed="' + (p.sizeUnit === 'usd') + '">USD</button></div></div></section>';
+  return tradingHtml(ctx, ctx.store.get().layout);
 }
 
 export function initSettings(root, ctx) {
-  const set = (patch) => ctx.store.set({ prefs: { ...ctx.store.get().prefs, ...patch } });
-  const offs = [
-    initTrading(root, ctx),
-    on(root, 'click', '[data-pref]', (e, b) => {
-      const v = b.getAttribute('aria-checked') !== 'true';
-      b.setAttribute('aria-checked', String(v));
-      set({ [b.dataset.pref]: v });
-    }),
-    on(root, 'click', '[data-unit]', (e, b) => {
-      set({ sizeUnit: b.dataset.unit });
-      root.querySelectorAll('[data-unit]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-    })
-  ];
-  return () => offs.forEach((f) => f());
+  return initTrading(root, ctx);
 }

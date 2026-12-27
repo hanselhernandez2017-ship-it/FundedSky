@@ -5,6 +5,14 @@
    Never describe these figures as a guarantee: stops trigger on mark and fill from the book, so a gap can go past any buffer,
    and the loss room is for the current UTC day only. */
 
+/* Max Size Inside Limits uses at most this share of today's loss room (the smaller of Daily Loss left and Max Loss left), after
+   what the other positions and orders could lose at their stops. Terms 4.3 bans risking most of the allowed loss on one trade,
+   so the owner sets this (with Risk and the lawyer); 0.4 for now. */
+export const RULE_SHARE = 0.4;
+/* An order whose loss at its stop would use more than this share of the room is warned about ("over the limit") and makes
+   One-Click ask first. */
+export const WARN_SHARE = 0.9;
+
 const MAJORS = ['BTC', 'ETH'];
 const DEFAULT_FEE = 0.00045;
 const OPENING = ['limit', 'stop-market', 'stop-limit'];
@@ -70,22 +78,23 @@ export function roomShare(account) {
   return parts.length ? Math.min(...parts) : null;
 }
 
-/* The biggest size whose loss at this stop stays inside buffer x today's loss room, after what the other positions and
-   resting opening orders could lose at their own stops. Returns
-     { size, reason, why, room, budget, unit, other }
+/* Max Size Inside Limits: the biggest size whose loss at this stop stays inside share x today's loss room (RULE_SHARE), after
+   what the other positions and resting opening orders could lose at their own stops. Returns
+     { size, warnSize, reason, why, room, budget, unit, other }
+   warnSize: the same at WARN_SHARE; an order bigger than it is "over the limit" (warned, and One-Click asks first).
    size: a number (0 when there is no room) or null; reason: null | 'practice' | 'no-stop' | 'wrong-side' | 'other-no-stop' |
    'order-no-stop' | 'no-room' | 'below-min'; why: one plain sentence for the trader.
    Args: account, side ('buy'|'sell'), entry (expected fill), stop, step, market (Market: fee, minNotional, id), positions and
-   orders (the account's, from the engine), buffer (0.9), fee, slip, funding (per hour), maxSize (margin / open-interest cap),
+   orders (the account's, from the engine), share (RULE_SHARE), fee, slip, funding (per hour), maxSize (margin / open-interest cap),
    book (for the spread). */
-export function ruleSafeInfo({ account, side, entry, stop, step, market = null, positions = [], orders = [], buffer = 0.9, fee, slip, funding = 0, maxSize = null, book = null }) {
-  const out = { size: null, reason: null, why: '', room: null, budget: null, unit: null, other: 0 };
+export function ruleSafeInfo({ account, side, entry, stop, step, market = null, positions = [], orders = [], share = RULE_SHARE, fee, slip, funding = 0, maxSize = null, book = null }) {
+  const out = { size: null, warnSize: null, reason: null, why: '', room: null, budget: null, unit: null, other: 0 };
   const room = lossRoom(account);
   if (room == null) return { ...out, reason: 'practice', why: 'Practice accounts have no loss limits.' };
   out.room = room;
-  if (!(stop > 0) || !(entry > 0)) return { ...out, reason: 'no-stop', why: 'Set a stop loss to see Max Safe Size.' };
+  if (!(stop > 0) || !(entry > 0)) return { ...out, reason: 'no-stop', why: 'Add a Stop Loss to see Max Size Inside Limits.' };
   const dir = dirOf(side, entry, stop);
-  if (!(dir * (entry - stop) > 0)) return { ...out, reason: 'wrong-side', why: 'The stop loss is on the wrong side of the entry price.' };
+  if (!(dir * (entry - stop) > 0)) return { ...out, reason: 'wrong-side', why: 'The Stop Loss is on the wrong side of the entry price.' };
   const mid = market ? market.id : null;
   const f = fee != null ? fee : market && market.takerFee != null ? market.takerFee : DEFAULT_FEE;
   const sl = slip != null ? slip : stopSlip(market, book);
@@ -100,7 +109,7 @@ export function ruleSafeInfo({ account, side, entry, stop, step, market = null, 
       else opp = p.size;
       continue;
     }
-    if (p.sl == null) return { ...out, reason: 'other-no-stop', why: 'Your ' + p.market + ' position has no stop loss, so Max Safe Size can\u2019t be worked out.' };
+    if (p.sl == null) return { ...out, reason: 'other-no-stop', why: 'Your ' + p.market + ' position has no Stop Loss, so Max Size Inside Limits can\u2019t be worked out.' };
     const sp = stopSlip(p.market);
     other += Math.max(0, dp * (p.markPrice - p.sl)) * p.size + p.size * p.sl * (f + sp);
   }
@@ -108,20 +117,24 @@ export function ruleSafeInfo({ account, side, entry, stop, step, market = null, 
     if (o.reduceOnly || !OPENING.includes(o.type) || !(o.status === 'open' || o.status === 'partially-filled')) continue;
     const rem = Math.max(0, o.size - (o.filled || 0));
     if (!rem) continue;
-    if (o.sl == null) return { ...out, reason: 'order-no-stop', why: 'Your open ' + o.market + ' order has no stop loss, so Max Safe Size can\u2019t be worked out.' };
+    if (o.sl == null) return { ...out, reason: 'order-no-stop', why: 'Your open ' + o.market + ' order has no Stop Loss, so Max Size Inside Limits can\u2019t be worked out.' };
     const px = o.price || o.triggerPrice;
     other += rem * (Math.abs(px - o.sl) + f * (px + o.sl) + stopSlip(o.market) * o.sl);
   }
   const u = unitLoss({ side: dir > 0 ? 'buy' : 'sell', entry, stop, fee: f, slip: sl, funding });
-  const budget = buffer * room - other;
-  Object.assign(out, { budget, unit: u, other });
   /* an opposite position closes first: that part costs only its fee; the flipped part is sized against the budget */
   const closeFee = opp * entry * f;
+  const sizeAt = (k) => {
+    const b = k * room - other - closeFee;
+    let n = floorStep(opp + floorStep(Math.max(0, b) / u, step), step);
+    if (maxSize != null && maxSize >= 0) n = Math.min(n, maxSize);
+    return n;
+  };
+  const budget = share * room - other;
+  Object.assign(out, { budget, unit: u, other, warnSize: sizeAt(WARN_SHARE) });
   if (budget - closeFee <= 0 && !opp) return { ...out, size: 0, reason: 'no-room', why: 'No room left at this stop: your open positions and orders already use it.' };
-  let size = opp + floorStep(Math.max(0, budget - closeFee) / u, step);
-  size = floorStep(size, step);
-  if (maxSize != null && maxSize >= 0) size = Math.min(size, maxSize);
-  if (!opp && market && market.minNotional && size * entry < market.minNotional) return { ...out, size: 0, reason: 'below-min', why: 'At this stop the safe size is below the minimum order.' };
+  const size = sizeAt(share);
+  if (!opp && market && market.minNotional && size * entry < market.minNotional) return { ...out, size: 0, reason: 'below-min', why: 'At this stop the largest size is below the minimum order.' };
   return { ...out, size };
 }
 

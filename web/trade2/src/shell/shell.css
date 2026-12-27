@@ -206,7 +206,14 @@ html[data-theme=light] .t2-seg button[aria-pressed=true]{background:var(--p1)}
 .t2-keyh{margin:0;padding:12px 20px 4px;font-size:13px;font-weight:650;border-top:1px solid var(--ln2)}
 /* trading settings */
 .t2-setsheet{padding-bottom:8px}
-.t2-setsheet .t2-set h2{display:none}
+.t2-setsheet .t2-set{border:0;border-radius:0;background:none;box-shadow:none;margin:0}
+.t2-setsheet .t2-set+.t2-set{border-top:1px solid var(--ln)}
+.t2-set .t2-prow{border-bottom:1px solid var(--ln2)}
+.t2-prow>span{display:flex;flex-direction:column;min-width:0}
+.t2-prow>span b{font-weight:500;font-size:14px}
+.t2-prow>span .mu{font-size:12px}
+.t2-pwrap{flex-wrap:wrap;row-gap:8px}
+.t2-pwrap .t2-seg button{min-width:52px;padding:0 12px}
 .t2-sw.t2-sub{min-height:48px;padding-left:32px}
 .t2-sw.t2-sub b{font-size:13px}
 .t2-sw:disabled{opacity:.45;cursor:not-allowed}
@@ -386,6 +393,7 @@ html.t2-locked:not(.t2-phone) .t2-toasts{z-index:49}
 html.t2-phone .t2-toasts{top:calc(var(--phh,calc(52px + var(--sat))) + 4px);bottom:auto;left:calc(12px + var(--sal));right:calc(12px + var(--sar));width:auto;flex-direction:column}
 html.t2-phone .t2-toast>.t2-tx{width:44px;height:44px;margin:-8px -4px -8px 0}
 html.t2-phone .t2-toast>.t2-tact{height:44px;margin:-4px 0}
-html.t2-landon .t2-toasts{right:auto;width:min(340px,50vw);top:calc(48px + var(--sat))}
+/* landscape chart: bottom-left, clear of the chart's Buy / Sell block (top-left) and the order buttons (bottom-right) */
+html.t2-landon .t2-toasts{top:auto;bottom:calc(var(--sab) + 28px);right:auto;width:min(340px,42vw);flex-direction:column-reverse}
 @keyframes t2in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.t2-toast{animation:none}}

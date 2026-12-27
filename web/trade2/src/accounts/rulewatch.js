@@ -1,4 +1,5 @@
-/* Rule notices for the selected account: Daily / Max Loss at 90% used (once per UTC day each), and the
+/* Rule notices for the selected account: Daily / Max Loss at 75% and at 90% used (once per level and UTC day each; the shell
+   does not show the engine's own warning, so this is the one source, keys rule-daily-<id> / rule-max-<id>), and the
    Profit Target reached while positions are still open (once per account; the pass itself is the engine's event). Started once by the first rule meter or banner and kept for the life of the
    app, so it works on screens that show neither. What was sent is remembered in "fs.t2.ruleSeen". */
 
@@ -30,10 +31,13 @@ function check(ctx) {
   /* a breached or paused account has its own message from the engine */
   if (a.status === 'active' || a.status === 'close-only' || a.status === 'payout-review') {
     for (const [k, rule, name, tail] of [['daily', a.rules.dailyLoss, 'Daily Loss', ' left today'], ['max', a.rules.maxLoss, 'Max Loss', ' left']]) {
-      if (!rule || rec[k] >= ALERT_PCT || usedPct(rule.used / rule.limit) < ALERT_PCT || rule.left <= 0) continue;
-      rec[k] = ALERT_PCT;
+      if (!rule || !(rule.limit > 0) || rule.left <= 0) continue;
+      const pct = usedPct(rule.used / rule.limit);
+      const level = pct >= ALERT_PCT ? ALERT_PCT : pct >= WARN_PCT ? WARN_PCT : 0;
+      if (!level || (rec[k] || 0) >= level) continue;
+      rec[k] = level;
       changed = true;
-      notify('rule', { title: name + ' ' + ALERT_PCT + '% Used', body: leftText(rule.left) + tail, tone: 'wa', key: 'rule-' + k + '-' + a.id });
+      notify('rule', { title: name + ' ' + level + '% Used', body: leftText(rule.left) + tail, tone: 'wa', key: 'rule-' + k + '-' + a.id });
     }
   }
 
@@ -42,7 +46,7 @@ function check(ctx) {
   if (p && !rec.target && p.progress >= p.target && a.positionsCount && a.status !== 'passed' && a.status !== 'breached') {
     rec.target = true;
     changed = true;
-    notify('rule', { title: 'Profit Target Reached', body: 'Close all positions to pass', tone: 'up', key: 'target-' + a.id });
+    notify('rule', { title: 'Target Met On Closed Balance', body: 'Close your open positions to pass. A loss on them can take you back below the target.', tone: 'up', key: 'target-' + a.id, sound: 'tp' });
   }
   if (changed) seen.set({ ruleSeen: { ...all, [a.id]: rec } });
 }

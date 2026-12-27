@@ -48,7 +48,7 @@ export function mountWatchlist(el, ctx, opts) {
     const rows = markets();
     const add = '<button type="button" class="mk-wadd" data-wl="add" aria-haspopup="dialog"><span aria-hidden="true">+</span> Add Markets</button>';
     el.innerHTML = (page ? '' : '<div class="mk-wh"><h2>Watchlist</h2><button type="button" class="mk-wcol" data-wl="close" aria-expanded="true" aria-label="Collapse watchlist" title="Collapse Watchlist">' + ICON.chevl + '</button></div>')
-      + (rows.length ? '<div class="mk-wll" role="list" aria-label="Watchlist">' + rows.map(rowHtml).join('') + '</div>' : '<div class="empty"><b>Your Watchlist Is Empty</b>Add the markets you trade to keep them one tap away.</div>')
+      + (rows.length ? '<div class="mk-wll" role="list" aria-label="Watchlist">' + rows.map(rowHtml).join('') + '</div>' : '<div class="empty"><b>Your Watchlist Is Empty</b>Star a market to add it to your Watchlist.</div>')
       + add;
     list = el.querySelector('.mk-wll');
     lasts.clear();

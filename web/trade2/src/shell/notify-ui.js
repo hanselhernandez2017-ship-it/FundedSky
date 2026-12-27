@@ -19,7 +19,8 @@ export function initNotify(ctx) {
     const sw = SWITCH[d.kind];
     if (d.silent || !sw || p.on === false || p[sw] === false) return;
     const name = d.sound || (d.kind === 'tpsl' ? (d.tone === 'dn' ? 'sl' : 'tp') : d.kind === 'liq' || d.kind === 'rule' ? 'warning' : d.kind);
-    const key = d.key && d.kind === 'fill' ? d.key : name;
+    /* a notice that replaces one with the same key (a fill adding up, a rule level after the last) rings once per 5 s */
+    const key = d.key || name;
     const now = Date.now();
     if (now - (heard.get(key) || 0) < (key === name ? 400 : 5000)) return;
     heard.set(key, now);
@@ -50,16 +51,20 @@ export function initNotify(ctx) {
     return plain(o);
   };
 
-  /* Engine events -> notify() (only for the account on screen; rule events for any account). Partial fills of one order add up
-     into one message ("Buy 0.0600 BTC"). */
+  /* Engine events -> notify() (only for the account on screen; breach and pass for any account). Partial fills of one order add
+     up into one message ("Buy 0.0600 BTC"). The engine's own loss warning ('warn') is not shown: accounts/rulewatch.js sends
+     the 75% and 90% notices for Daily and Max Loss (keys rule-daily-<id> / rule-max-<id>), and the pause, breach and pass
+     notices here use the same keys, so each replaces the warning before it. */
   const filled = new Map();
   function onEvent(ev) {
     const s = ctx.store.get();
     const acc = ctx.account(ev.accountId);
     const label = acc ? acc.label : '';
-    if (ev.type === 'rule' && (ev.accountId === s.accountId || ev.level === 'breach' || ev.level === 'pass')) {
+    if (ev.type === 'rule' && ev.level !== 'warn' && (ev.accountId === s.accountId || ev.level === 'breach' || ev.level === 'pass')) {
       const title = ev.level === 'breach' ? 'Account Breached' : ev.level === 'pass' ? 'Profit Target Reached' : ev.level === 'pause' ? 'Daily Loss Limit Reached' : 'Rule Warning';
-      notify('rule', { title, body: label + ': ' + ev.message, tone: ev.level === 'pass' ? 'sk' : ev.level === 'breach' || ev.level === 'pause' ? 'no' : 'wa', sound: ev.level === 'pass' ? 'tp' : 'warning' });
+      const rule = ev.level === 'pause' || (ev.data && ev.data.rule === 'Daily Loss') ? 'daily' : 'max';
+      const key = ev.level === 'pass' ? 'target-' + ev.accountId : 'rule-' + rule + '-' + ev.accountId;
+      notify('rule', { title, body: label + ': ' + ev.message, key, tone: ev.level === 'pass' ? 'sk' : ev.level === 'breach' || ev.level === 'pause' ? 'no' : 'wa', sound: ev.level === 'pass' ? 'tp' : 'warning' });
     }
     if (ev.accountId !== s.accountId) return;
     if (ev.type === 'liquidation') notify('liq', { title: 'Liquidated', body: ev.message, tone: 'no', market: ev.market });
@@ -72,7 +77,7 @@ export function initNotify(ctx) {
       const more = { key: 'fill:' + f.orderId, body, market: f.market };
       if (f.kind === 'take-profit') notify('tpsl', { ...more, title: 'Take Profit Filled', tone: 'up', sound: 'tp' });
       else if (f.kind === 'stop-loss') notify('tpsl', { ...more, title: 'Stop Loss Filled', tone: 'dn', sound: 'sl' });
-      else if (f.kind === 'liquidation' || f.kind === 'breach') notify('liq', { ...more, title: f.kind === 'breach' ? 'Closed By Rule' : 'Liquidation Fill' });
+      else if (f.kind === 'liquidation' || f.kind === 'breach') notify('liq', { ...more, title: f.kind === 'breach' ? 'Closed By Rule' : 'Liquidated' });
       else notify('fill', { ...more, title: 'Order Filled', tone: f.side === 'buy' ? 'up' : 'dn' });
     }
     if (ev.type === 'order' && ev.data) {

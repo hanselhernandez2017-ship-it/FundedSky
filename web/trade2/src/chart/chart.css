@@ -163,6 +163,14 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-qsz input[aria-invalid]{color:var(--no)}
 .ch-qsz span{font-size:11px;color:var(--mu)}
 .ch-qsz:focus-within{background:var(--p3);box-shadow:inset 0 0 0 1px var(--sky)}
+/* One-Click on: a sky hairline round the block and a small mark under it */
+.ch-qt.oc .ch-qtr{box-shadow:inset 0 0 0 1px var(--sky)}
+.ch-qoc[hidden]{display:none}
+.ch-qoc{padding:0 6px;font-size:10.5px;font-weight:600;line-height:18px;border-radius:4px;color:var(--skytx,var(--sky));background:var(--skyt);pointer-events:none}
+/* the size comes from the ticket: read only here */
+.ch-qt.fromtk .ch-qsz{cursor:default}
+.ch-qt.fromtk .ch-qsz:focus-within{background:none;box-shadow:none}
+.ch-qt.fromtk .ch-qsz input{color:var(--t2);cursor:default}
 .ch-qwhy{max-width:300px;height:22px;padding:0 9px;border-radius:999px;background:var(--chsf);box-shadow:inset 0 0 0 1px var(--ln);font-size:11.5px;font-weight:550;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto}
 .ch-qwhy[hidden]{display:none}
 .ch-qwhy:not(:disabled){color:var(--skytx);cursor:pointer}

@@ -48,8 +48,8 @@ export function reasons(ctx, env, pos) {
   const long = pos.side === 'long';
   const entry = entryStop(pos, m);
   let breakeven = all;
-  if (!breakeven && pos.sl && (long ? pos.sl >= entry : pos.sl <= entry)) breakeven = 'Your stop is already at break-even or better.';
-  else if (!breakeven && !(long ? pos.markPrice > entry : pos.markPrice < entry)) breakeven = 'Available once the price is ' + (long ? 'above' : 'below') + ' your entry (' + price(entry, m) + '). Set now, the stop would trigger at once.';
+  if (!breakeven && pos.sl && (long ? pos.sl >= entry : pos.sl <= entry)) breakeven = 'Your Stop Loss is already at break-even or better.';
+  else if (!breakeven && !(long ? pos.markPrice > entry : pos.markPrice < entry)) breakeven = 'Available once the price is ' + (long ? 'above' : 'below') + ' your entry (' + price(entry, m) + '). Set now, it would trigger at once.';
   return { all, parts, limit: all, reverse, breakeven };
 }
 
@@ -61,7 +61,7 @@ function partButtons(ctx, pos, q, cls) {
 }
 
 const tipReverse = 'Close this position and open the same size the other way';
-const tipBreakeven = 'Stop To Break-Even: move the stop to your entry price';
+const tipBreakeven = 'Stop To Break-Even: move the stop to your entry price. Fees and slippage are not covered.';
 
 /* desktop Close column: the percentages over Limit, Reverse and Break-Even */
 export function deskClose(ctx, env, pos, narrow) {
@@ -69,7 +69,7 @@ export function deskClose(ctx, env, pos, narrow) {
   return '<span class="tb-q"><span class="tb-seg" role="group" aria-label="Close part of ' + esc(pos.market) + ' at market">' + partButtons(ctx, pos, q, '') + '</span>'
     + '<span class="tb-seg"><button type="button" data-act="closelim" aria-haspopup="dialog" aria-label="Close ' + esc(pos.market) + ' at limit"' + attrs(q.limit, 'Close at a limit price') + '>Limit</button>'
     + '<button type="button" data-act="reverse" aria-label="Reverse ' + esc(pos.market) + '"' + attrs(q.reverse, tipReverse) + '>Reverse</button>'
-    + '<button type="button" data-act="breakeven" aria-label="Stop to break-even for ' + esc(pos.market) + '"' + attrs(q.breakeven, tipBreakeven) + '>' + (narrow ? 'BE' : 'Break-Even') + '</button></span></span>';
+    + '<button type="button" data-act="breakeven" aria-label="Stop to break-even for ' + esc(pos.market) + '"' + attrs(q.breakeven, tipBreakeven) + '>' + 'Break-Even' + '</button></span></span>';
 }
 
 /* phone: large buttons, with the reasons written out because there is no hover */

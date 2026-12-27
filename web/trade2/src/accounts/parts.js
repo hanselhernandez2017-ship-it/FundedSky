@@ -44,13 +44,17 @@ export function ruleRows(a) {
   if (r.dailyLoss) {
     const df = r.dailyLoss.used / r.dailyLoss.limit;
     const pause = r.dailyLoss.action === 'pause';
+    /* an evaluation fails ("Breached"); a funded account is closed (Terms 4.3) */
+    const ends = a.kind === 'funded' ? 'Closes the account' : 'Breached';
     out.push({ key: 'daily', label: 'Daily Loss', value: whole(r.dailyLoss.used), limit: whole(r.dailyLoss.limit), frac: df, tone: lossTone(df), left: usd(r.dailyLoss.left) + ' left today',
-      tip: (pause ? 'Trading pauses' : 'Breached') + ' if equity falls to ' + usd(r.dailyLoss.floor) + ' before 00:00 UTC. Measured from your equity at 00:00 UTC, and it resets then.' });
+      tip: (pause ? 'Trading pauses' : ends) + ' if equity falls to ' + usd(r.dailyLoss.floor) + ' before 00:00 UTC. Measured from the day\u2019s starting equity: the higher of your balance and your equity at 00:00 UTC. It resets then.' });
   }
   if (r.maxLoss) {
     const mf = r.maxLoss.used / r.maxLoss.limit;
     out.push({ key: 'max', label: 'Max Loss', value: whole(r.maxLoss.used), limit: whole(r.maxLoss.limit), frac: mf, tone: lossTone(mf), left: usd(r.maxLoss.left) + ' left',
-      tip: 'Breached if equity falls to ' + usd(r.maxLoss.floor) + ' at any time. Measured from your starting balance of ' + usd(a.startBalance) + '.' });
+      tip: r.maxLoss.type === 'trailing'
+        ? 'Closes the account if equity falls to ' + usd(r.maxLoss.floor) + ' at any time. This line follows your highest closed balance and stops at your starting balance of ' + usd(a.startBalance) + '.'
+        : (a.kind === 'funded' ? 'Closes the account' : 'Breached') + ' if equity falls to ' + usd(r.maxLoss.floor) + ' at any time. Measured from your starting balance of ' + usd(a.startBalance) + '.' });
   }
   if (r.profitTarget) {
     const p = r.profitTarget;

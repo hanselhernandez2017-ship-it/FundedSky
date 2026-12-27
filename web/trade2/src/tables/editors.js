@@ -41,7 +41,7 @@ export async function send(ctx, fn) {
     return await fn();
   } catch (e) {
     console.warn(e);
-    return { ok: false, message: 'No connection. Please try again.' };
+    return { ok: false, message: 'No connection. Check your positions and open orders before trying again.' };
   }
 }
 

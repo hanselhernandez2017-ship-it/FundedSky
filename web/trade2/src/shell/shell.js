@@ -10,7 +10,8 @@
    slot takes no room.
    Desktop slots: account-switcher, rule-banner, market-header, chart, book-column, tables, ticket, rules-card.
    Phone, Trade screen: market-header (sticky bar, with the account chip), rule-banner, market-price, chart | book | trades |
-   market-info (one tab at a time), rules-strip, tables. Buy / Sell is the only bar at the bottom: there is no bottom menu.
+   market-info (one tab at a time), tables. The rules show in the rulemeter line of the sticky header (the older rules-strip
+   band under the chart repeated it and is no longer drawn). Buy / Sell is the only bar at the bottom: there is no bottom menu.
    Markets screen (from the market button): market-picker. Portfolio (from "Portfolio" beside the positions tabs):
    account-switcher, portfolio-summary, tables. Account (account.js): a sheet from the chip, and #/account. The ticket opens
    in a bottom sheet from Buy / Sell.
@@ -33,6 +34,7 @@ import { initMiniPrice } from './screens.js';
 import { chipHtml, initChip, openAccount, mountAccount } from './account.js';
 import { initNotify } from './notify-ui.js';
 import { initTour } from './tour.js';
+import { setOneClick } from '../ticket/confirm.js';
 
 export const PHONE_MAX = 767;
 
@@ -108,7 +110,6 @@ function phoneScreen(s, has) {
     + '<div class="t2-pbox"><div class="t2-ptabs"><div role="tablist" aria-label="Market views">' + PHONE_TABS.map(([k, l]) => '<button role="tab" data-tab="' + k + '" aria-selected="' + (k === tab) + '" tabindex="' + (k === tab ? 0 : -1) + '">' + l + '</button>').join('') + '<i class="t2-ink" aria-hidden="true"></i></div>'
     + '<button class="t2-ib t2-rot" data-act="land" aria-label="Landscape chart" title="Landscape Chart"' + (tab === 'chart' ? '' : ' hidden') + '>' + ICON.rotate + '</button></div>'
     + '<div class="t2-ppanel" role="tabpanel" data-panel="' + tab + '"><section data-mount="' + tab + '" data-variant="phone"></section></div></div>'
-    + '<div class="t2-band" data-mount="rules-strip"></div>'
     + '<section class="t2-card" data-mount="tables" data-variant="phone"></section>'
     + '<p class="t2-pnote">' + FOOT + '. Sample data.</p></div>';
 }
@@ -322,6 +323,13 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     on(root, 'click', '[data-act="ticket"]', (e, b) => openTicket(b.dataset.side)),
     store.watch(['layout', 'screen'], render),
     store.watch('session', sessionChanged),
+    /* One-Click is for one account: switching accounts turns it off (Risk review §2), whichever screen is open */
+    store.watch('accountId', (s, prev) => {
+      const p = s.prefs || {};
+      if (!p.oneClick || p.oneClickAcct === s.accountId) return;
+      setOneClick(ctx, false);
+      if (prev.accountId) ctx.toast({ title: 'One-Click Turned Off', body: 'You switched accounts. Turn it on again for this account if you want it.' });
+    }),
     store.watch('theme', themeButtons),
     store.watch('phoneTab', (s) => { if (s.layout === 'phone' && s.screen === 'trade') swapPanel(s.phoneTab); }),
     store.watch('conn', (s) => status(s.conn)),

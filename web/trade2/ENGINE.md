@@ -95,15 +95,19 @@ With `group` > 0, levels are summed into buckets of that size (bids round down, 
   canOpen, canClose, positionsCount, ordersCount, leverageCap, tradingDays, minTradingDays|null, currency:'USD', createdAt,
   rules: null (practice) | {
     dailyLoss:    { limit, used, left, floor, resetsAt (next 00:00 UTC), action:'breach'|'pause' },
-    maxLoss:      { limit, used, left, floor },
+    maxLoss:      { limit, used, left, floor, type:'static'|'trailing' },
     profitTarget: { target, progress, left } | null (funded)
   } }
 ```
 Rule meaning, as the live engine does it (`server/trade/engine.js`, `rules.perpsCheck`):
-- **Daily Loss** is measured from the equity at 00:00 UTC: `floor = dayStartEquity − limit`. Equity at or below the floor
-  **breaches** the account. `action: 'pause'` is an option for programmes with a soft daily limit: the mock then closes
-  everything and sets `halted` with `haltedUntil` = next 00:00 UTC. The day roll reactivates the account.
-- **Max Loss** is static from the start: `floor = startBalance − limit`.
+- **Daily Loss** is measured from the day's starting equity: the higher of balance and equity at 00:00 UTC
+  (`floor = dayStartEquity − limit`). Equity at or below the floor **breaches** the account. Live perps always breach
+  (`server/rules.js` dllMode 'breach'); `action: 'pause'` (futures only) is kept for programmes with a soft daily limit: the
+  mock then closes everything and sets `halted` with `haltedUntil` = next 00:00 UTC, and the day roll reactivates the account.
+  The UI shows pause wording only when `action` is 'pause'.
+- **Max Loss** `type: 'static'` (evaluations): `floor = startBalance − limit`. `type: 'trailing'` (funded): the floor follows
+  the highest closed balance, `floor = min(startBalance, highestBalance − limit)`, so it stops at the starting balance.
+  `used = floor + limit − equity`.
 - **Profit Target** is met on the closed balance with no open positions. The account becomes `passed` and read only.
 
 Status effects:

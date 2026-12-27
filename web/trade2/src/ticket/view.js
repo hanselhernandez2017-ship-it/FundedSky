@@ -3,6 +3,7 @@
 
 import { esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
+import { RULE_SHARE } from '../core/risk.js';
 
 export const TIPS = {
   liq: 'Estimated mark price at which this position would be closed by force. It moves with your balance and other positions.',
@@ -11,14 +12,14 @@ export const TIPS = {
   slip: 'Estimated difference between the middle price and your average fill, from the order book.',
   fee: 'Taker rate for orders that fill at once, maker rate for orders that wait in the book.',
   max: 'The largest size your available margin allows at this leverage.',
-  safe: 'Sized to stay inside your Daily Loss and Max Loss at this stop loss, for today (UTC), after fees, some slippage and what your other positions and orders could lose at their stops. Gaps and slippage can still go past it.'
+  safe: 'An estimate of the largest size that keeps the loss at this Stop Loss within ' + Math.round(RULE_SHARE * 100) + '% of what your Daily Loss and Max Loss leave, for today (UTC) only. It allows for fees, some slippage, funding and what your other positions and orders could lose at their stops. It is not a guarantee: stops trigger on the mark price and fill from the book, so gaps and slippage can go past it. Press to use this size.'
 };
 
 let seq = 0;
 
 export function chipsHtml(phone) {
   return '<button type="button" class="tk-chip" data-act="lev" data-k="mode" aria-label="Margin mode"></button><button type="button" class="tk-chip" data-act="lev" data-k="lev" aria-label="Leverage"></button>'
-    + '<button type="button" class="tk-chip tk-gear" data-act="gear" aria-label="Ticket settings" title="Ticket Settings">' + GEAR + '</button>';
+    + '<button type="button" class="tk-chip tk-gear" data-act="gear" aria-label="Trading settings" title="Trading Settings">' + GEAR + '</button>';
 }
 
 const GEAR = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3a2 2 0 110-4h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V3a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z"/></svg>';
@@ -61,9 +62,9 @@ export function ticketHtml(market, caps, phone) {
     + field(id, 'price', phone ? 'Price (USD)' : 'Price', '<button type="button" data-act="mid">Mid</button><button type="button" data-act="bbo" title="Follow the best bid or ask">BBO</button>')
     + '<p class="tk-help no" data-help="price" hidden></p>'
     + field(id, 'size', 'Size', selectHtml('data-in="unit" aria-label="Size unit"', '<option value="coin">' + esc(market.base) + '</option><option value="usd">USD</option>'
-      + (caps.orderTpSl ? '<option value="risk">Risk $</option><option value="riskp">Risk %</option>' : '')), ' data-tour="size"')
+      + (caps.orderTpSl ? '<option value="risk" title="What you lose if your Stop Loss fills, in dollars">Risk $</option><option value="riskp" title="What you lose if your Stop Loss fills, as a % of your balance">Risk %</option>' : '')), ' data-tour="size"')
     + '<div class="tk-under" hidden><span class="tk-help" data-help="size"></span> <button type="button" class="tk-link" data-act="addsl" hidden>Add Stop Loss</button></div>'
-    + '<div class="tk-safe" data-k="safe" hidden><button type="button" class="tk-safeb" data-act="safe" title="' + esc(TIPS.safe) + '"></button></div>'
+    + '<div class="tk-safe" data-k="safe" hidden><button type="button" class="tk-safeb" data-act="safe" title="' + esc(TIPS.safe) + '"></button><p class="tk-safecav" data-k="safecav">An estimate for today (UTC). Gaps and slippage can go past your stop.</p></div>'
     + '<div class="tk-pctrow"><div data-slider></div>'
     + (phone ? '<div class="tk-pcts">' + [10, 25, 50, 75, 100].map((p) => '<button type="button" data-pct="' + p + '">' + (p === 100 ? 'Max' : p + '%') + '</button>').join('') + '</div>'
       : '<div class="tk-scale">' + [0, 25, 50, 75, 100].map((p) => '<button type="button" data-pct="' + p + '" style="left:' + p + '%">' + (p === 100 ? 'Max' : p) + '</button>').join('') + '</div>') + '</div>'
@@ -78,9 +79,9 @@ export function ticketHtml(market, caps, phone) {
     + '<div data-row="when"><span>Triggers When Mark <span data-k="whenop"></span></span><b class="num" data-k="when"></b></div></div><p class="tk-tipline" data-tipline hidden></p>';
   const banner = '<div class="tk-banner" data-banner role="status" hidden></div>';
   const bar = '<div class="tk-bar"><div class="tk-tpls" data-tpls role="group" aria-label="Order templates"></div><span class="tk-tpladd" data-tpladd></span>'
-    + '<button type="button" class="tk-oc" role="switch" aria-checked="false" data-act="oc" title="One-Click: Buy and Sell send at once, with no review step"><i class="tk-octr" aria-hidden="true"></i>One-Click</button></div>';
+    + '<button type="button" class="tk-oc" role="switch" aria-checked="false" data-act="oc" title="One-Click Trading: orders send at once. Large orders, Reverse and Close All still ask."><i class="tk-octr" aria-hidden="true"></i>One-Click</button></div>';
   const body = phone
     ? bar + banner + '<div class="tk-fields">' + side + types + info + fields + pv + '<p class="tk-rules" data-k="rules" hidden></p></div><div class="tk-foot">' + go + '</div>'
-    : bar + '<div class="tk-mode">' + chipsHtml(false) + '</div><div class="tk-pop" data-pop hidden></div>' + side + types + banner + '<div class="tk-fields">' + info + fields + '</div>' + go + pv;
+    : bar + '<div class="tk-mode">' + chipsHtml(false) + '</div>' + side + types + banner + '<div class="tk-fields">' + info + fields + '</div>' + go + pv;
   return body + '<div class="tk-out" data-signedout hidden><a href="#" data-act="get">Get An Account</a></div>';
 }

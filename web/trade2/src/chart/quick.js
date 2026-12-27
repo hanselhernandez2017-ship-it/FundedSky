@@ -1,9 +1,10 @@
 /* Trade from the chart (easy-trading feature 2) and "Set Alert" (the chart half of feature 8).
    - Quick trade block at the chart's top-left, under the legend (desktop and phone landscape; portrait phones have the
      Buy / Sell bar): [Sell | bid] spread [Buy | ask] [size]. A press sends a market order of that size through trade.js
-     (one-click skips the confirm; otherwise the ticket's confirm opens). The size is the chart's own, saved per market in
-     prefs.chartSize { [market]: size in base units } (the ticket does not publish its size in the store). Disabled with the
-     ticket's reason when the account or market can't trade; close only leaves the closing side on, as reduce-only.
+     (ticket/confirm.js decides: One-Click and its safeguards, else the ticket's confirm). The size is the ticket's when it has
+     one for this market (store.ticketSize; its TP / SL go along when they are for the same side and still valid at the price),
+     else the chart's own, saved per market in prefs.chartSize { [market]: size in base units }. Disabled with the ticket's
+     reason when the account or market can't trade; close only leaves the closing side on, as reduce-only.
    - Right-click (mouse) or a still long press (touch, 500 ms, cancelled by moving 8 px) at a price opens a menu: Buy / Sell
      Limit and Stop at that price (only the ones that make sense against the mark), Set Alert, Copy Price. In drawing mode,
      on an order line, a drawing being dragged or the quick block, the press keeps its usual behaviour.
@@ -15,6 +16,7 @@ import * as calc from './calc.js';
 import { openPop, closePop } from './ui.js';
 import { floorStep } from '../core/risk.js';
 import { tradeState, chartOrder } from './trade.js';
+import { oneClickOn, ticketPreset } from '../ticket/confirm.js';
 
 const LONG_MS = 500;
 const SLOP = 8;
@@ -45,8 +47,8 @@ export function createQuick(o) {
     + '<button type="button" class="ch-qb sell" data-qt="sell"><span class="ch-qbl">Sell</span><span class="ch-qbp" data-bid>\u2013</span></button>'
     + '<span class="ch-qsp" data-spr title="Spread">\u2013</span>'
     + '<button type="button" class="ch-qb buy" data-qt="buy"><span class="ch-qbl">Buy</span><span class="ch-qbp" data-ask>\u2013</span></button>'
-    + '<label class="ch-qsz" title="Size For Chart Orders"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-qsz><span data-unit></span></label>'
-    + '</div><button type="button" class="ch-qwhy" data-why hidden></button>';
+    + '<label class="ch-qsz" title="Chart Order Size (Used When The Ticket Has No Size)"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-qsz><span data-unit></span></label>'
+    + '</div><span class="ch-qoc" data-oc hidden>One-Click On</span><button type="button" class="ch-qwhy" data-why hidden></button>';
   box.appendChild(qt);
   const bidEl = qt.querySelector('[data-bid]');
   const askEl = qt.querySelector('[data-ask]');
@@ -89,8 +91,11 @@ export function createQuick(o) {
   const account = () => (payload && payload.account) || ctx.account();
 
   /* ---------- size ---------- */
+  const preset = (side) => ticketPreset(ctx, mkt().id, side || 'buy');
   function savedSize() {
     const m = mkt();
+    const t = preset();
+    if (t) return t.size;
     const map = (ctx.store.get().prefs || {}).chartSize || {};
     const v = Number(map[m.id]);
     if (v > 0) return v;
@@ -98,19 +103,26 @@ export function createQuick(o) {
   }
   function size() {
     const m = mkt();
-    if (document.activeElement === sizeIn) {
+    if (document.activeElement === sizeIn && !sizeIn.readOnly) {
       const typed = parseSize(sizeIn.value);
       return typed != null ? floorStep(typed, m.sizeStep) : 0;
     }
     return floorStep(savedSize(), m.sizeStep);
   }
   function writeSize(force) {
-    if (!force && document.activeElement === sizeIn) return;
+    const fromTicket = !!preset();
+    if (sizeIn.readOnly !== fromTicket) {
+      sizeIn.readOnly = fromTicket;
+      qt.classList.toggle('fromtk', fromTicket);
+      sizeIn.parentNode.title = fromTicket ? 'Size From The Ticket' : 'Chart Order Size (Used When The Ticket Has No Size)';
+    }
+    if (!force && document.activeElement === sizeIn && !fromTicket) return;
     const v = savedSize();
     const t = ctx.fmt.size(v, mkt());
     if (sizeIn.value !== t) sizeIn.value = t;
   }
   function commitSize() {
+    if (sizeIn.readOnly) return;
     const m = mkt();
     const n = parseSize(sizeIn.value);
     const v = n != null ? floorStep(n, m.sizeStep) : 0;
@@ -153,7 +165,9 @@ export function createQuick(o) {
     setText(whyEl, why);
     whyEl.title = st.why || '';
     whyEl.disabled = st.act !== 'signin';
-    qt.classList.toggle('oc', (ctx.store.get().prefs || {}).oneClick === true);
+    const oc = oneClickOn(ctx) && !st.block;
+    qt.classList.toggle('oc', oc);
+    qt.querySelector('[data-oc]').hidden = !oc;
     sizeIn.toggleAttribute('aria-invalid', !okSize);
   }
 
@@ -187,6 +201,20 @@ export function createQuick(o) {
     const ro = !!st.closeOnly && !!p;
     return { accountId: s.accountId, market: mkt().id, side, size: ro ? Math.min(n, p.size) : n, reduceOnly: ro };
   }
+  /* The ticket's TP / SL go with its size when they are for this side and still on the right side of the entry; otherwise the
+     order goes without them and always asks first, saying so (a size worked out for a stop protects nothing without it). */
+  function withTicket(req, entry) {
+    const t = preset(req.side);
+    if (!t || req.reduceOnly) return {};
+    const long = req.side === 'buy';
+    const okTp = t.tp != null && (long ? t.tp > entry : t.tp < entry);
+    const okSl = t.sl != null && (long ? t.sl < entry : t.sl > entry);
+    if (okTp) req.tp = t.tp;
+    if (okSl) req.sl = t.sl;
+    if (t.dropped) return { forceConfirm: true, note: 'The ticket\u2019s TP / SL are set for ' + (long ? 'Sell' : 'Buy') + ' orders, so this order has none.' };
+    if ((t.tp != null && !okTp) || (t.sl != null && !okSl)) return { forceConfirm: true, note: 'The ticket\u2019s TP / SL don\u2019t fit this price, so this order has none.' };
+    return {};
+  }
   function quick(side) {
     const st = state();
     if (st.act === 'signin') { ctx.signIn(); return; }
@@ -195,7 +223,10 @@ export function createQuick(o) {
     if (!(n > 0)) return;
     if (document.activeElement === sizeIn) commitSize();
     const ref = side === 'buy' ? ask() : bid();
-    chartOrder(ctx, { ...base(side, n, st), type: 'market' }, info(ref));
+    const req = { ...base(side, n, st), type: 'market' };
+    const extra = withTicket(req, ref);
+    if (extra.note) { delete req.tp; delete req.sl; }
+    chartOrder(ctx, req, { ...info(ref), ...extra });
   }
   function atPrice(kind, side, px) {
     const st = state();
@@ -205,7 +236,9 @@ export function createQuick(o) {
     if (!(n > 0)) return;
     const req = { ...base(side, n, st), type: kind === 'limit' ? 'limit' : 'stop-market' };
     if (kind === 'limit') { req.price = px; req.tif = 'gtc'; } else req.triggerPrice = px;
-    chartOrder(ctx, req, info(px));
+    const extra = withTicket(req, px);
+    if (extra.note) { delete req.tp; delete req.sl; }
+    chartOrder(ctx, req, { ...info(px), ...extra });
   }
 
   /* ---------- alerts ---------- */
@@ -215,7 +248,7 @@ export function createQuick(o) {
     const kind = mark != null && px < mark ? 'below' : 'above';
     const a = { id: 'al-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), market: m.id, kind, value: px, createdAt: ctx.now() };
     ctx.store.set({ alerts: [...(ctx.store.get().alerts || []), a] });
-    ctx.toast({ title: 'Alert Set', body: m.id + (kind === 'above' ? ' at or above ' : ' at or below ') + ctx.fmt.price(px, m), tone: 'sk', action: { label: 'Undo', onClick: () => ctx.store.set({ alerts: (ctx.store.get().alerts || []).filter((x) => x.id !== a.id) }) } });
+    ctx.toast({ title: 'Alert Created', body: m.id + (kind === 'above' ? ' at or above ' : ' at or below ') + ctx.fmt.price(px, m), tone: 'sk', action: { label: 'Undo', onClick: () => ctx.store.set({ alerts: (ctx.store.get().alerts || []).filter((x) => x.id !== a.id) }) } });
   }
   function copyPrice(px) {
     const text = ctx.fmt.price(px, mkt()).replace(/,/g, '');
@@ -265,8 +298,8 @@ export function createQuick(o) {
     if (mark != null) {
       if (px < mark && (a == null || px < a)) rows.push(['limit', 'buy', 'Buy Limit']);
       if (px > mark && (b == null || px > b)) rows.push(['limit', 'sell', 'Sell Limit']);
-      if (px > mark) rows.push(['stop', 'buy', 'Buy Stop']);
-      if (px < mark) rows.push(['stop', 'sell', 'Sell Stop']);
+      if (px > mark) rows.push(['stop', 'buy', 'Buy Stop Market']);
+      if (px < mark) rows.push(['stop', 'sell', 'Sell Stop Market']);
     }
     let orders = '';
     if (st.act === 'signin') orders = '<button class="ch-mi" role="menuitem" data-c="signin"><span>Sign In To Trade</span></button>';
@@ -281,7 +314,7 @@ export function createQuick(o) {
     }
     return '<div class="ch-menu ch-ctx" role="menu" aria-label="' + esc('Actions at ' + P) + '">'
       + orders + (orders ? '<span class="ch-ctxd" role="separator"></span>' : '')
-      + '<button class="ch-mi" role="menuitem" data-c="alert">' + BELL + '<span>Set Alert @ ' + esc(P) + '</span></button>'
+      + '<button class="ch-mi" role="menuitem" data-c="alert">' + BELL + '<span>Create Alert @ ' + esc(P) + '</span></button>'
       + '<button class="ch-mi" role="menuitem" data-c="copy">' + COPY + '<span>Copy Price</span></button></div>';
   }
   function openMenu(clientX, clientY, touch) {
@@ -399,7 +432,7 @@ export function createQuick(o) {
 
   const offs = [
     ctx.store.watch(['accountId', 'session'], watch),
-    ctx.store.watch(['conn', 'prefs', 'accounts'], () => { writeSize(false); paint(); })
+    ctx.store.watch(['conn', 'prefs', 'accounts', 'ticketSize'], () => { writeSize(false); paint(); })
   ];
   watch();
 

@@ -21,6 +21,14 @@ export function createLedger({ feed, now, emit }) {
   let fundSeq = 100;
 
   /* ---------- accounts ---------- */
+  /* Max Loss floor: static from the starting balance for evaluations; funded accounts trail the highest closed balance and the
+     line stops (locks) at the starting balance, as the live rules do (DECISIONS Dec 22, Terms 4.3). */
+  const maxLossType = (acc) => (acc.kind === 'funded' ? 'trailing' : 'static');
+  function maxFloor(acc) {
+    const lim = acc.rules.maxLoss;
+    return maxLossType(acc) === 'trailing' ? Math.min(acc.startBalance, acc.peakBalance - lim) : acc.startBalance - lim;
+  }
+
   function addAccount(a) {
     const acc = {
       id: a.id, label: a.label, kind: a.kind, program: a.program || null, phase: a.phase || null,
@@ -29,7 +37,7 @@ export function createLedger({ feed, now, emit }) {
       rules: a.kind === 'practice' ? null : { dailyLoss: a.dailyLoss, maxLoss: a.maxLoss, profitTarget: a.kind === 'evaluation' ? a.profitTarget : null },
       dayStartEquity: a.dayStartEquity != null ? a.dayStartEquity : (a.balance != null ? a.balance : a.startBalance),
       warned: false, leverageCap: a.leverageCap || 10, createdAt: a.createdAt || now(), haltedUntil: null,
-      dailyLossAction: a.dailyLossAction || 'breach', tradingDays: a.tradingDays || 0, minTradingDays: a.minTradingDays || null,
+      dailyLossAction: a.dailyLossAction || 'breach', peakBalance: Math.max(a.startBalance, a.balance != null ? a.balance : a.startBalance), tradingDays: a.tradingDays || 0, minTradingDays: a.minTradingDays || null,
       settings: new Map(), positions: new Map(), orders: new Map(), history: [], fills: [], funding: []
     };
     accounts.set(acc.id, acc);
@@ -107,10 +115,10 @@ export function createLedger({ feed, now, emit }) {
     if (acc.rules) {
       const r = acc.rules;
       const dFloor = acc.dayStartEquity - r.dailyLoss;
-      const mFloor = acc.startBalance - r.maxLoss;
+      const mFloor = maxFloor(acc);
       out.rules = {
         dailyLoss: { limit: r.dailyLoss, used: Math.max(0, acc.dayStartEquity - v.equity), left: Math.max(0, v.equity - dFloor), floor: dFloor, resetsAt: utcMidnightAfter(now()), action: acc.dailyLossAction },
-        maxLoss: { limit: r.maxLoss, used: Math.max(0, acc.startBalance - v.equity), left: Math.max(0, v.equity - mFloor), floor: mFloor },
+        maxLoss: { limit: r.maxLoss, used: Math.max(0, mFloor + r.maxLoss - v.equity), left: Math.max(0, v.equity - mFloor), floor: mFloor, type: maxLossType(acc) },
         profitTarget: r.profitTarget ? { target: r.profitTarget, progress: acc.balance - acc.startBalance, left: Math.max(0, acc.startBalance + r.profitTarget - acc.balance) } : null
       };
     }
@@ -547,7 +555,8 @@ export function createLedger({ feed, now, emit }) {
       v = values(acc);
       const r = acc.rules;
       const dFloor = acc.dayStartEquity - r.dailyLoss;
-      const mFloor = acc.startBalance - r.maxLoss;
+      if (acc.balance > acc.peakBalance) acc.peakBalance = acc.balance;
+      const mFloor = maxFloor(acc);
       if (v.equity <= mFloor) { breach(acc, 'Max Loss', v, mFloor); continue; }
       if (v.equity <= dFloor && acc.status !== 'halted') {
         if (acc.dailyLossAction === 'pause') { pauseForDay(acc, v, dFloor); continue; }
@@ -591,7 +600,8 @@ export function createLedger({ feed, now, emit }) {
         acc.statusReason = '';
       }
       if (acc.status === 'active' && acc.fills.some((f) => f.time >= now() - 86400e3)) acc.tradingDays++;
-      acc.dayStartEquity = values(acc).equity;
+      /* the day's start: the higher of balance and equity at 00:00 UTC, as live */
+      acc.dayStartEquity = Math.max(acc.balance, values(acc).equity);
       acc.warned = false;
     }
   }

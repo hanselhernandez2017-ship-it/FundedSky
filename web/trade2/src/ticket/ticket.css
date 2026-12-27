@@ -11,15 +11,6 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk-chip{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 8px;border-radius:8px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln2);font-weight:600;font-size:12.5px;color:var(--t2);white-space:nowrap;position:relative}
 .tk-chip:hover{box-shadow:inset 0 0 0 1px var(--ln);color:var(--tx)}
 .tk-chip svg{flex:0 0 auto}
-.tk-pop{position:absolute;z-index:8;top:calc(var(--pad) + 38px);left:var(--pad);right:var(--pad);display:flex;flex-direction:column;padding:8px 12px;background:var(--p2);border:1px solid var(--ln);border-radius:12px;box-shadow:var(--shadow)}
-.tk-pop>b{font-weight:650;padding:4px 0}
-.tk-sw{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;cursor:pointer;font-size:13px}
-.tk-sw+.tk-sw{border-top:1px solid var(--ln2)}
-.tk-sw span:not(.tk-sel){display:flex;flex-direction:column}
-.tk-sw b{font-weight:550}
-.tk-sw small{color:var(--mu);font-size:11px}
-.tk-sw .tk-sel select{height:44px}
-.tk-set{padding:4px 16px 16px;gap:0}
 
 /* selects drawn as text chips */
 .tk-sel{position:relative;display:inline-flex;align-items:center;flex:0 0 auto;color:var(--t2)}
@@ -245,6 +236,8 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk-safeb:not(:disabled):hover b{text-decoration:underline dotted;text-underline-offset:3px}
 .tk-safeb:disabled{cursor:default;opacity:1}
 .tk-safe.wa .tk-safeb,.tk-safe.wa .tk-safeb b{color:var(--wa)}
+.tk-safecav{margin:2px 0 0;font-size:10.5px;line-height:1.4;color:var(--fa,var(--mu))}
+.tk-safecav[hidden]{display:none}
 .tk-gol{display:inline-flex;align-items:center;gap:6px}
 .tk-gol svg{width:15px;height:15px;flex:0 0 auto}
 .tk .tk-go.warn:not(:disabled){box-shadow:inset 0 0 0 2px var(--wa),inset 0 0 0 3px var(--tk-surf)}

@@ -57,8 +57,9 @@ function itemHtml(key, mode) {
 
 function finalHtml(a, mode) {
   const bad = a.status === 'breached';
-  const pill = '<span class="pill ' + (bad ? 'no' : 'sk') + '">' + (bad ? 'Breached' : 'Passed') + '</span>';
-  const text = bad ? 'Account Breached \u00b7 Read Only' : 'Profit Target Reached \u00b7 Read Only';
+  const funded = a.kind === 'funded';
+  const pill = '<span class="pill ' + (bad ? 'no' : 'sk') + '">' + (bad ? (funded ? 'Closed By Rule' : 'Breached') : 'Passed') + '</span>';
+  const text = bad ? (funded ? 'Closed By Rule' : 'Account Breached') + ' \u00b7 Read Only' : 'Account Passed \u00b7 Read Only';
   return mode === 'pill' ? pill : pill + '<span class="ac-rmf">' + text + '</span>';
 }
 
@@ -106,7 +107,7 @@ export function mountRuleMeter(el, ctx, opts) {
     }
     if (isFinal(a)) {
       box.title = a.statusReason || '';
-      said.push(a.status === 'breached' ? 'Account Breached, read only' : 'Account Passed, read only');
+      said.push(a.status === 'breached' ? (a.kind === 'funded' ? 'Closed by rule, read only' : 'Account Breached, read only') : 'Account Passed, read only');
     }
     if (tap) box.setAttribute('aria-label', said.join(', ') + '. Open rules');
   };
