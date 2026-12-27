@@ -177,6 +177,7 @@ export function createLedger({ feed, now, emit }) {
     const dir = side === 'buy' ? 1 : -1;
     let p = acc.positions.get(market);
     let realized = 0;
+    let closing = null;
     const direction = !p || Math.sign(p.qty) === dir ? (dir > 0 ? 'Open Long' : 'Open Short') : (p.qty > 0 ? 'Close Long' : 'Close Short');
     if (!p) {
       p = { market, qty: dir * qty, entry: price, leverage: st.leverage, marginMode: st.marginMode, isoMargin: qty * price / st.leverage, tp: null, sl: null, fundingPaid: 0, openedAt: now() };
@@ -190,6 +191,7 @@ export function createLedger({ feed, now, emit }) {
       const s = Math.abs(p.qty);
       const close = Math.min(qty, s);
       realized = close * (price - p.entry) * Math.sign(p.qty);
+      closing = { entryPrice: roundTo(p.entry, m.tick / 100), closedSize: roundTo(close, m.sizeStep), leverage: p.leverage };
       p.isoMargin *= 1 - close / s;
       p.qty += dir * close;
       const rest = roundTo(qty - close, m.sizeStep);
@@ -199,7 +201,7 @@ export function createLedger({ feed, now, emit }) {
       }
     }
     acc.balance += realized - fee;
-    const fill = { id: 'F' + fillSeq++, orderId, accountId: acc.id, market, side, price: roundTo(price, m.tick / 100), size: roundTo(qty, m.sizeStep), fee, liquidity, realizedPnl: realized, direction, kind: kind || 'order', time: now() };
+    const fill = { id: 'F' + fillSeq++, orderId, accountId: acc.id, market, side, price: roundTo(price, m.tick / 100), size: roundTo(qty, m.sizeStep), fee, liquidity, realizedPnl: realized, direction, kind: kind || 'order', ...closing, time: now() };
     acc.fills.unshift(fill);
     if (acc.fills.length > 1000) acc.fills.length = 1000;
     emit({ type: 'fill', accountId: acc.id, market, data: fill, time: now() });
@@ -436,6 +438,12 @@ export function createLedger({ feed, now, emit }) {
     if (acc.kind !== 'practice') return refuse(ERR.NOT_SUPPORTED, 'Only a Practice account can be reset here.');
     acc.orders.clear();
     acc.positions.clear();
+    /* the history goes with the balance, so the two never disagree */
+    acc.history = [];
+    acc.fills = [];
+    acc.funding = [];
+    acc.tradingDays = 0;
+    acc.peakBalance = acc.startBalance;
     acc.balance = acc.startBalance;
     acc.dayStartEquity = acc.startBalance;
     acc.status = 'active';
@@ -616,12 +624,17 @@ export function createLedger({ feed, now, emit }) {
     acc.positions.set(market, { market, qty: dir * size, entry, leverage: st.leverage, marginMode: st.marginMode, isoMargin: size * entry / st.leverage, tp: opts.tp || null, sl: opts.sl || null, fundingPaid: opts.fundingPaid || 0, openedAt: opts.openedAt || now() });
   }
 
+  /* list: { time, order?, fill? (belongs to the order), funding? }. Ids are given in time order; lists stay newest first. */
   function seedHistory(accountId, list) {
     const acc = accounts.get(accountId);
-    for (const x of list) {
-      if (x.fill) acc.fills.push({ id: 'F' + fillSeq++, accountId, liquidity: 'taker', kind: 'order', realizedPnl: 0, ...x.fill });
-      if (x.order) acc.history.push({ id: 'O' + orderSeq++, accountId, filled: x.order.size, tif: 'gtc', reduceOnly: false, triggerPrice: null, tp: null, sl: null, triggered: false, reason: '', clientId: null, ...x.order });
-      if (x.funding) acc.funding.push({ id: 'U' + fundSeq++, accountId, ...x.funding });
+    for (const x of list.slice().sort((a, b) => a.time - b.time)) {
+      let orderId = null;
+      if (x.order) {
+        orderId = 'O' + orderSeq++;
+        acc.history.unshift({ id: orderId, clientId: null, accountId, filled: x.order.size, price: null, triggerPrice: null, tif: 'gtc', reduceOnly: false, tp: null, sl: null, status: 'filled', triggered: false, reason: '', ...x.order });
+      }
+      if (x.fill) acc.fills.unshift({ id: 'F' + fillSeq++, orderId, accountId, liquidity: 'taker', kind: 'order', realizedPnl: 0, ...x.fill });
+      if (x.funding) acc.funding.unshift({ id: 'U' + fundSeq++, accountId, ...x.funding });
     }
   }
 

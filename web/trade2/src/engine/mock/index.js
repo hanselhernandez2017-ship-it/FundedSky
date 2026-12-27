@@ -21,6 +21,7 @@ import { createFeed } from './feed.js';
 import { createLedger } from './ledger.js';
 import { seedAccounts, seedDemoAccounts, DEFAULT_ACCOUNT } from './seed.js';
 import { DEMO_MARKETS } from './markets.js';
+import { equityHistory } from './history.js';
 import { SCENARIOS, runScenario } from './demo.js';
 import { TF_SEC, TIMEFRAMES, ERR, refuse } from '../adapter.js';
 
@@ -179,10 +180,10 @@ export function createMockEngine(options = {}) {
       if (faults.candleDelayMs) await wait(faults.candleDelayMs);
       if (faults.candleFail) throw new Error('Chart data unavailable');
       if (!feed.has(market) || !TF_SEC[tf]) return [];
-      const h = feed.history(market, tf);
+      const h = feed.history(market, tf, before == null ? limit : 1);
       if (before != null) {
         let older = h.bars.filter((b) => b.time < before);
-        if (older.length < limit) { feed.extendBack(market, tf, Math.max(limit, 300)); older = feed.history(market, tf).bars.filter((b) => b.time < before); }
+        if (older.length < limit) { feed.extendBack(market, tf, Math.max(limit, 300, limit + Math.ceil((h.bars[0].time - before) / TF_SEC[tf]))); older = feed.history(market, tf).bars.filter((b) => b.time < before); }
         return older.slice(-limit).map((b) => ({ ...b }));
       }
       return h.bars.slice(-limit).map((b) => ({ ...b }));
@@ -222,6 +223,8 @@ export function createMockEngine(options = {}) {
       setSession,
       scenarios: SCENARIOS,
       faults,
+      /* seeded SAMPLE equity history, [[ms, equity, balance], …] oldest first. Under debug on purpose: see ENGINE.md */
+      equityHistory: (accountId) => (session.signedIn ? equityHistory(ledger, feed, now, accountId) : []),
       scenario: (name) => runScenario(name, { ledger, feed, setSession, setFeedStatus, faults, publish: () => publish(null) }),
       now
     }
