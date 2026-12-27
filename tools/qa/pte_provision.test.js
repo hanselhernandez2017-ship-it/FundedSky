@@ -8,7 +8,7 @@
 //   - 202 (pending, then replay), 500 after the engine acted (uncertain, then replay), 409 with a different account (failed + alert),
 //     422 (failed + alert, no retry), not configured (waits), requeue; diff() for a 409 whose account matches
 //   - Phase 2 (two-step) and funded open on PTE when their parent is on PTE, even with the mode off
-//   - bridge.payLockSync / payLockSweep on a PTE row: pay_lock set and cleared through withPte, never through our engine
+//   - bridge.withFs / payLockSync / payLockSweep on a PTE row go through server/pte/payouts.js, never through our engine
 //
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test --test-concurrency=1 tools/qa/pte_provision.test.js
 //
@@ -33,7 +33,7 @@ class FakeFeed extends EventEmitter {
 }
 const CFG0 = { startBalance: 10000, takerBps: 4.5, makerBps: 1.5, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 3000 };
 
-let db, core, B, M, I, SW, PV, C, FAKE; let MODE0 = null; let mailT = null; let alertT = null;
+let db, core, B, M, I, SW, PV, C, FAKE, E; let MODE0 = null; let mailT = null; let alertT = null;
 const USERS = []; const SENT = []; const ALERTS = [];
 const tag = () => crypto.randomBytes(5).toString('hex');
 async function mkUser(role) {
@@ -62,7 +62,7 @@ test.before(async () => {
   mailT = M.t; M.t = (key, uid, vars) => { SENT.push({ key, uid, vars }); };
   alertT = I.alert; I.alert = async (kind, text) => { ALERTS.push({ kind, text }); };
   const ENG = require('../../server/trade/engine'); const F = new FakeFeed(); F.add('BTC-PERP', { sym: 'BTC' });
-  const E = ENG.create({ db, feed: F, cfg: CFG0, markets: {}, audit: async () => {} }); B.use(E);
+  E = ENG.create({ db, feed: F, cfg: CFG0, markets: {}, audit: async () => {} }); B.use(E);
   FAKE = await require(path.join(__dirname, '..', 'dev', 'pte-fake', 'server')).start({ port: 0, delayMs: 0, walk: 0 });
   process.env.PTE_BASE = String(FAKE.url).replace(/\/+$/, '');
   // the fake's documented test pair (tools/dev/pte-fake/README.md); never a real credential
@@ -133,8 +133,9 @@ T2('staff mode: a staff purchase queues a PTE account in the purchase transactio
   assert.equal(Number(p.body.initialBalance), Number(t.start_balance));
   assert.equal((await db.one('SELECT engine FROM accounts WHERE id=$1', [id])).engine, 'pte');
   assert.ok(await db.one("SELECT 1 FROM audit WHERE action='pte.provision.queued' AND target=$1", [id]));
-  // our engine refuses the row (fail closed) and nothing opened yet
-  await assert.rejects(B.withFs(id, async () => 1), /new trading engine/);
+  // our engine refuses the row (fail closed); bridge.withFs sends it to server/pte/payouts.js instead; nothing opened yet
+  await assert.rejects(E.withFs(id, async () => 1), /new trading engine/);
+  assert.deepEqual(await B.withFs(id, async (x, row, fsRow, P) => [row.engine, fsRow.id, P]), ['pte', id, []]);
   assert.equal(await db.one('SELECT 1 FROM trade_events WHERE key=$1', ['opened:' + id]), null);
   const actives = []; const on = (x) => actives.push(x); PV.on('active', on);
   const r = await PV.run(); PV.off('active', on);
@@ -247,7 +248,7 @@ T2('Phase 2 and funded inherit PTE from their parent with the mode off; an fs pa
 });
 
 // ---------- payout lock on a PTE row ----------
-T2('payLockSync / payLockSweep on a PTE account: set and cleared through withPte, our engine never touched', async () => {
+T2('payLockSync / payLockSweep on a PTE account: through server/pte/payouts.js, our engine never touched', async () => {
   await setMode('staff'); const st = await mkUser('support'); const { id: e1 } = await buy(st); await setMode('off');
   await db.q("UPDATE accounts SET phase='passed' WHERE id=$1", [e1]);
   const fid = await db.tx((c) => core.activateFunded(c, e1, st, null, { staff: true }));
@@ -259,13 +260,13 @@ T2('payLockSync / payLockSweep on a PTE account: set and cleared through withPte
   const s = await B.payLockSweep({ ids: [t.id] }); assert.deepEqual(s.fixed, [{ trade: 'T' + t.id, from: null, to: code }]);
   assert.equal((await ta(fid)).pay_lock, code);
   assert.ok(await db.one("SELECT 1 FROM audit WHERE action='trade.pay_lock' AND target=$1 AND meta->>'payout'=$2", ['T' + t.id, code]));
-  // in a payout transaction (core.payRun's job for PTE rows: withPte), no change -> nothing written
-  const same = await B.withPte(fid, (x, row) => B.payLockSync(x, row, {})); assert.equal(same.changed, false); assert.equal(same.locked, true);
+  // in a payout transaction (core.payRun -> bridge.withFs -> payouts.withFs for PTE rows), no change -> nothing written
+  const same = await B.withFs(fid, (x, row) => B.payLockSync(x, row, {})); assert.equal(same.changed, false); assert.equal(same.locked, true);
   await db.q("UPDATE payouts SET status='paid' WHERE code=$1", [code]);
-  const u = await B.withPte(fid, (x, row) => B.payLockSync(x, row, { actor: null })); assert.equal(u.changed, true); assert.equal(u.locked, false); assert.equal(u.cancelled, 0);
+  const u = await B.withFs(fid, (x, row) => B.payLockSync(x, row, { actor: null })); assert.equal(u.changed, true); assert.equal(u.locked, false); assert.equal(u.cancelled, 0);
   assert.equal((await ta(fid)).pay_lock, null);
   assert.ok(await db.one("SELECT 1 FROM notifications WHERE user_id=$1 AND title LIKE 'Trading resumed%'", [st]));
   await assert.rejects(B.withPte('FS-NOPE-' + tag(), async () => 1), /no trade account/);
   const fsAcct = (await db.one("SELECT fs_account FROM trade_accounts WHERE engine='fs' AND user_id = ANY($1) LIMIT 1", [USERS])).fs_account;
-  await assert.rejects(B.withPte(fsAcct, async () => 1), /trades on FundedSky Trade/);
+  await assert.rejects(B.withPte(fsAcct, async () => 1), /does not trade on the new trading engine/);
 });
