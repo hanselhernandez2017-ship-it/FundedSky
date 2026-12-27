@@ -36,5 +36,6 @@ export const ICON = {
   grid: sv('<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>', 18),
   cup: sv('<path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v3M8.5 20h7M10 17h4"/>', 18),
   payout: sv('<circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.3c-.6-.8-1.6-1.2-2.8-1.2-1.6 0-2.7.8-2.7 2s1.2 1.6 2.7 1.9 2.8.8 2.8 2-1.2 2-2.8 2c-1.3 0-2.4-.5-3-1.4M12 6.5v11"/>', 18),
+  sliders: sv('<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>', 18),
   grip: sv('<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>', 14, 3)
 };

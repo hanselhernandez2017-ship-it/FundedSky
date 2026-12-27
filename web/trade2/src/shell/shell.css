@@ -20,21 +20,29 @@ html[data-theme=light] body{background:var(--p1)}
 .t2-nav a[aria-current]{color:var(--tx);font-weight:600}
 .t2-topr{margin-left:auto;display:flex;align-items:center;gap:12px;min-width:0}
 .t2-topr .t2-ib{width:36px;height:36px;border-radius:8px}
-.t2-topmore{display:none!important}
 .t2-bannerslot:empty{display:none}
-.t2-bannerslot{grid-column:1/4;grid-row:1;padding:8px 16px;border-bottom:1px solid var(--ln2);min-width:0}
-.t2-main{grid-row:2;--tbh:232px;--bookw:288px;--sidew:320px;position:relative;display:grid;min-height:0;
-  grid-template-columns:minmax(0,1fr) var(--bookw) var(--sidew);grid-template-rows:auto var(--hdr-h) minmax(0,1fr) var(--tbh)}
-.t2-hdr{grid-column:1/4;grid-row:2;overflow:visible;z-index:6;border-bottom:1px solid var(--ln2)}
-.t2-chart{grid-column:1;grid-row:3;border-right:1px solid var(--ln2);border-bottom:1px solid var(--ln2)}
-.t2-book{grid-column:2;grid-row:3;border-right:1px solid var(--ln2);border-bottom:1px solid var(--ln2)}
-.t2-tables{grid-column:1/3;grid-row:4;border-right:1px solid var(--ln2)}
-.t2-side{grid-column:3;grid-row:3/5;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--p1)}
+.t2-bannerslot{grid-column:1/5;grid-row:1;padding:8px 16px;border-bottom:1px solid var(--ln2);min-width:0}
+.t2-main{grid-row:2;--tbh:232px;--bookw:288px;--sidew:320px;--wlw:0px;position:relative;display:grid;min-height:0;
+  grid-template-columns:var(--wlw) minmax(0,1fr) var(--bookw) var(--sidew);grid-template-rows:auto auto var(--hdr-h) minmax(0,1fr) var(--tbh)}
+.t2-main>.t2-rm{grid-column:1/5;grid-row:2;min-width:0;border-bottom:1px solid var(--ln2)}
+.t2-rm:empty,.t2-rm[hidden]{display:none!important}
+.t2-hdr{grid-column:1/5;grid-row:3;overflow:visible;z-index:6;border-bottom:1px solid var(--ln2)}
+.t2-chart{grid-column:2;grid-row:4;border-right:1px solid var(--ln2);border-bottom:1px solid var(--ln2)}
+.t2-book{grid-column:3;grid-row:4;border-right:1px solid var(--ln2);border-bottom:1px solid var(--ln2)}
+.t2-tables{grid-column:1/4;grid-row:5;border-right:1px solid var(--ln2)}
+.t2-side{grid-column:4;grid-row:4/6;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--p1)}
 html[data-theme=light] .t2-side{background:var(--bg)}
 .t2-ticket{flex:1 1 auto;overflow:auto}
 .t2-side>.t2-rules{flex:0 0 auto;padding:var(--pad);border-top:1px solid var(--ln2)}
 .t2-hdl{position:absolute;z-index:5;left:0;right:var(--sidew);bottom:calc(var(--tbh) - 2px);height:4px;cursor:row-resize;touch-action:none;transition:background .15s var(--ease)}
 .t2-hdl:hover,.t2-hdl.on,.t2-hdl:focus-visible{background:var(--sky);outline:none}
+/* watchlist: a column left of the chart, or a 36px rail when collapsed */
+.t2-main.has-wl{--wlw:200px}
+.t2-main.has-wl.wl-c{--wlw:36px}
+.t2-wl{grid-column:1;grid-row:4;display:flex;flex-direction:column;border-right:1px solid var(--ln2);border-bottom:1px solid var(--ln2)}
+.t2-wlb{flex:1 1 auto;min-height:0;overflow:auto}
+.t2-wlbtn{display:none}
+.t2-wlbtn[aria-expanded=true]{background:var(--skyt);color:var(--skytx)}
 .t2-foot{grid-row:3;display:flex;align-items:center;gap:20px;padding:0 20px;border-top:1px solid var(--ln2);font-size:11px;color:var(--mu);white-space:nowrap;overflow:hidden}
 .t2-footr{margin-left:auto;display:flex;gap:20px;align-items:center}
 .t2-conn{display:inline-flex;align-items:center;gap:6px}
@@ -45,22 +53,31 @@ html[data-theme=light] .t2-side{background:var(--bg)}
 .t2-conn[data-state=reconnecting] i{animation:t2pulse 1s ease-in-out infinite}
 .t2-conn[data-state=down] i{background:var(--no)}
 @keyframes t2pulse{50%{opacity:.3}}
-@media (max-width:1279px){.t2-main{--bookw:260px;--sidew:300px}.t2-top{gap:20px}.t2-nav{gap:16px}}
-@media (max-width:1180px){.t2-nav{display:none}.t2-topmore{display:inline-grid!important}}
-/* A rule banner costs the ticket column its height. While one shows, the banner and the market header stop at the book,
-   the ticket column starts under the top bar, and the ticket is drawn a little tighter, so it does not have to scroll. */
+@media (max-width:1279px){.t2-main{--bookw:260px;--sidew:300px}.t2-main.has-wl{--wlw:180px}.t2-top{gap:20px}.t2-nav{gap:16px}}
+@media (max-width:1180px){.t2-nav{display:none}}
+/* A rule banner or the rule meter costs the ticket column its height. While one shows, they and the market header stop at the
+   book, the ticket column starts under the top bar, and with a banner the ticket is drawn a little tighter, so it does not
+   have to scroll. */
 @media (min-width:1024px){
-  .t2-main:has(>.t2-bannerslot:not([hidden]):not(:empty))>.t2-bannerslot,.t2-main:has(>.t2-bannerslot:not([hidden]):not(:empty))>.t2-hdr{grid-column:1/3;border-right:1px solid var(--ln2)}
-  .t2-main:has(>.t2-bannerslot:not([hidden]):not(:empty))>.t2-side{grid-row:1/5}
+  .t2-main:has(>.t2-bannerslot:not([hidden]):not(:empty),>.t2-rm:not([hidden]):not(:empty))>:is(.t2-bannerslot,.t2-rm,.t2-hdr){grid-column:1/4;border-right:1px solid var(--ln2)}
+  .t2-main:has(>.t2-bannerslot:not([hidden]):not(:empty),>.t2-rm:not([hidden]):not(:empty))>.t2-side{grid-row:1/6}
   .t2-main:has(>.t2-bannerslot:not([hidden]):not(:empty))>.t2-side>.t2-ticket{gap:8px;padding-top:12px;padding-bottom:12px}
+}
+/* under 1100px the watchlist takes no column: the star in the top bar shows it over the chart */
+@media (max-width:1099px){
+  .t2-main.has-wl,.t2-main.has-wl.wl-c{--wlw:0px}
+  .t2-wlbtn{display:inline-grid}
+  .t2-wl{display:none}
+  .t2-main.wl-open .t2-wl{display:flex;grid-column:1/3;justify-self:start;width:220px;z-index:7;background:var(--p1);box-shadow:var(--shadow)}
 }
 /* tablet 768-1023: the page scrolls; chart full width, then book | ticket, then tables */
 @media (max-width:1023px){
   .t2[data-layout=desktop]{height:auto;min-height:100dvh;overflow:visible}
-  .t2-main{grid-template-columns:1fr 1fr;grid-template-rows:auto var(--hdr-h) 460px auto 420px}
-  .t2-bannerslot{grid-column:1/3}
-  .t2-hdr{grid-column:1/3;grid-row:2}.t2-chart{grid-column:1/3;grid-row:3;border-right:0}.t2-book{grid-column:1;grid-row:4;min-height:520px}
-  .t2-side{grid-column:2;grid-row:4;border-bottom:1px solid var(--ln2)}.t2-ticket{overflow:visible}.t2-tables{grid-column:1/3;grid-row:5;border-right:0}.t2-hdl{display:none}
+  .t2-main{grid-template-columns:0 1fr 1fr;grid-template-rows:auto auto var(--hdr-h) 460px auto 420px}
+  .t2-bannerslot,.t2-main>.t2-rm{grid-column:1/4}
+  .t2-hdr{grid-column:1/4;grid-row:3}.t2-chart{grid-column:1/4;grid-row:4;border-right:0}.t2-book{grid-column:1/3;grid-row:5;min-height:520px}
+  .t2-side{grid-column:3;grid-row:5;border-bottom:1px solid var(--ln2)}.t2-ticket{overflow:visible}.t2-tables{grid-column:1/4;grid-row:6;border-right:0}.t2-hdl{display:none}
+  .t2-main.wl-open .t2-wl{grid-column:1/4;grid-row:4}
   .t2-foot{flex-wrap:wrap;white-space:normal;padding:8px 20px}.t2-footr{margin-left:0}
 }
 
@@ -81,6 +98,11 @@ html.t2-phone button,html.t2-phone a{touch-action:manipulation}
 .t2-phd,.t2-phead{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:4px;min-height:calc(52px + var(--sat));padding:var(--sat) calc(4px + var(--sar)) 0 calc(16px + var(--sal));background:var(--bg);border-bottom:1px solid transparent}
 html[data-theme=light] .t2-phd,html[data-theme=light] .t2-phead{background:var(--p1)}
 .t2-phd.min,.t2-phead{border-bottom-color:var(--ln2)}
+/* rule meter: a second line of the sticky header */
+.t2-phd{flex-wrap:wrap;row-gap:0}
+.t2-phd>.t2-rm{flex:0 0 auto;width:calc(100% + 20px + var(--sal) + var(--sar));margin:2px calc(-4px - var(--sar)) 0 calc(-16px - var(--sal));min-width:0;border-top:1px solid var(--ln2)}
+@media (max-width:359px){.t2-phd>.t2-rm{width:calc(100% + 16px + var(--sal) + var(--sar));margin-left:calc(-12px - var(--sal))}}
+.t2-phd:has(>.t2-rm:not(:empty):not([hidden])){padding-top:calc(var(--sat) + 4px);border-bottom-color:var(--ln2)}
 .t2-phm{flex:1;min-width:0}
 .t2-phd .mk-pick{max-width:100%;padding:0}
 .t2-phd .mk-sym{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -109,7 +131,7 @@ html[data-theme=light] .t2-phd,html[data-theme=light] .t2-phead{background:var(-
 .t2-card{border:0;border-bottom:1px solid var(--ln2);overflow:hidden}
 .t2-trade>.t2-pprice{padding:4px 16px 8px}
 .t2-pbox{border-bottom:1px solid var(--ln2)}
-.t2-ptabs{position:sticky;top:calc(52px + var(--sat));z-index:19;display:flex;align-items:center;padding:0 6px;background:var(--bg);border-bottom:1px solid var(--ln2)}
+.t2-ptabs{position:sticky;top:var(--phh,calc(52px + var(--sat)));z-index:19;display:flex;align-items:center;padding:0 6px;background:var(--bg);border-bottom:1px solid var(--ln2)}
 html[data-theme=light] .t2-ptabs{background:var(--p1)}
 .t2-ptabs>div{position:relative;display:flex;gap:4px;flex:1;min-width:0}
 .t2-ptabs [role=tab]{height:44px;min-width:56px;padding:0 10px;color:var(--mu);font-weight:550;font-size:14px;white-space:nowrap}
@@ -181,6 +203,32 @@ html[data-theme=light] .t2-seg button[aria-pressed=true]{background:var(--p1)}
 .t2-keys{display:grid;grid-template-columns:auto 1fr;gap:10px 16px;margin:0;padding:4px 16px 16px;font-size:13px}
 .t2-keys dt{display:flex;gap:4px;justify-content:flex-end}
 .t2-keys dd{margin:0;color:var(--t2)}
+.t2-keyh{margin:0;padding:12px 20px 4px;font-size:13px;font-weight:650;border-top:1px solid var(--ln2)}
+/* trading settings */
+.t2-setsheet{padding-bottom:8px}
+.t2-setsheet .t2-set h2{display:none}
+.t2-sw.t2-sub{min-height:48px;padding-left:32px}
+.t2-sw.t2-sub b{font-size:13px}
+.t2-sw:disabled{opacity:.45;cursor:not-allowed}
+/* rows of a hotkey confirm */
+.t2-hk{display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid var(--ln2)}
+.t2-hk b{color:var(--tx);font-weight:500;text-align:right}
+.t2-hk:last-child{border-bottom:0}
+/* guided first trade: the page is dimmed around one part, with a small card beside it */
+.t2-tour{position:fixed;inset:0;z-index:70;touch-action:none;opacity:0}
+.t2-tour.on{opacity:1}
+.t2-tspot{position:fixed;border-radius:8px;box-shadow:0 0 0 2px var(--sky),0 0 0 200vmax var(--scrim2);transition:left .2s var(--ease),top .2s var(--ease),width .2s var(--ease),height .2s var(--ease);pointer-events:none}
+.t2-tcard{position:fixed;width:min(320px,calc(100vw - 16px));padding:14px 16px 12px;border-radius:var(--r-card);background:var(--p2);border:1px solid var(--ln);box-shadow:var(--shadow)}
+.t2-tcard h2{margin:0 0 4px;font-size:15px;font-weight:650;letter-spacing:-.01em}
+.t2-tcard p{margin:0 0 12px;font-size:13px;line-height:1.45;color:var(--t2)}
+.t2-tfoot{display:flex;align-items:center;gap:8px}
+.t2-tdots{flex:1;display:flex;justify-content:center;gap:5px}
+.t2-tdots i{width:6px;height:6px;border-radius:50%;background:var(--ln)}
+.t2-tdots i.on{background:var(--sky)}
+.t2-tskip{color:var(--mu);font-weight:600;font-size:12.5px;min-height:32px;min-width:44px;text-align:left}
+.t2-tfoot [hidden]{display:none}
+html.t2-phone .t2-tfoot .btn{height:44px;min-width:60px}
+html.t2-phone .t2-tskip{min-height:44px}
 kbd{font:600 11px var(--mono);border:1px solid var(--ln);border-bottom-width:2px;border-radius:5px;padding:2px 6px;background:var(--p1)}
 html.t2-phone input:not([type=range]):not([type=checkbox]):not([type=radio]),html.t2-phone select,html.t2-phone textarea{font-size:16px!important}
 html.t2-noflash .fl-up,html.t2-noflash .fl-dn{animation:none}
@@ -267,6 +315,7 @@ html.t2-landon,html.t2-landon body{overflow:hidden}
 .t2-landl>b{font-weight:600;font-size:14px}
 html[data-theme=light] .t2-land .t2-ppanel[data-panel=chart]{background:var(--p1)}
 .t2-chg{font-size:11.5px;font-weight:600}
+.t2[data-layout=phone] .t2-landl .t2-landbell{width:36px;height:40px}
 .t2-landx{position:fixed;right:calc(var(--sar) + 8px);top:calc(var(--sat) + 4px);z-index:31;height:36px;min-width:56px}
 /* held upright: a hint above Buy / Sell, clear of the toolbar and the drawing tools under it; it fades out after 5s (QA F) */
 .t2-turnmsg{display:none;position:fixed;left:50%;bottom:calc(var(--sab) + 140px);transform:translateX(-50%);z-index:31;white-space:nowrap;padding:8px 12px;border-radius:999px;background:var(--p2);border:1px solid var(--ln);box-shadow:var(--shadow);font-size:12px;font-weight:550;pointer-events:none;animation:t2hint 6s var(--ease) forwards}
@@ -279,6 +328,8 @@ html[data-theme=light] .t2-land .t2-ppanel[data-panel=chart]{background:var(--p1
 .t2-turn .t2-landl{border-right:0}
 .t2-landact{position:fixed;right:calc(var(--sar) + 80px);bottom:calc(var(--sab) + 36px);z-index:31;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:calc(100vw - var(--sar) - var(--sal) - 96px)}
 .t2-landbs{display:flex;gap:8px}
+/* rule meter in the landscape chart, above the status pill (it draws its own pill) */
+.t2-rmland{max-width:100%}
 .t2-landact [data-side]{height:44px;min-width:76px;border-radius:10px;font-weight:650;font-size:14px}
 .t2-landact [data-side]:disabled{opacity:.38;filter:saturate(.4);cursor:not-allowed}
 /* account / market state in landscape (QA E): one quiet pill above Buy / Sell; tapping it signs in when signed out */
@@ -332,7 +383,7 @@ html[data-theme=light] .t2-land .t2-ppanel[data-panel=chart]{background:var(--p1
 .t2-toast>.t2-tact{width:auto;padding:0 10px;align-self:center;color:var(--skytx);font-weight:650;font-size:12.5px;box-shadow:inset 0 0 0 1px var(--ln)}
 .t2-toast.out{opacity:0;transition:opacity .15s}
 html.t2-locked:not(.t2-phone) .t2-toasts{z-index:49}
-html.t2-phone .t2-toasts{top:calc(56px + var(--sat));bottom:auto;left:calc(12px + var(--sal));right:calc(12px + var(--sar));width:auto;flex-direction:column}
+html.t2-phone .t2-toasts{top:calc(var(--phh,calc(52px + var(--sat))) + 4px);bottom:auto;left:calc(12px + var(--sal));right:calc(12px + var(--sar));width:auto;flex-direction:column}
 html.t2-phone .t2-toast>.t2-tx{width:44px;height:44px;margin:-8px -4px -8px 0}
 html.t2-phone .t2-toast>.t2-tact{height:44px;margin:-4px 0}
 html.t2-landon .t2-toasts{right:auto;width:min(340px,50vw);top:calc(48px + var(--sat))}

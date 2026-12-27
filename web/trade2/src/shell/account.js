@@ -66,7 +66,7 @@ export function mountAccount(el, ctx, opts = {}) {
         + (others.length ? '<div class="t2-card t2-accts" role="group" aria-label="Switch account"><h2>Switch Account</h2>' + others.map((a) => '<button type="button" data-pick="' + esc(a.id) + '"><span><b>' + esc(a.label) + '</b><span class="mu">' + phaseLabel(a) + '</span></span><span class="t2-acv"><b class="fig" data-eq></b>' + (a.status !== 'active' ? statusPill(a) : '') + '</span></button>').join('') + '</div>' : '')
         + '<div class="t2-card t2-links"><a href="#/portfolio">' + ICON.wallet + '<span>Portfolio</span>' + END + '</a></div>'
       : '<div class="t2-card t2-out"><b>Sign In To Trade</b><p class="mu">Watch any market. Sign in to trade it with a free $50,000 Practice account.</p><button class="btn pri" data-am="signin">Sign In To Trade</button></div>')
-      + settingsHtml(s.prefs) + themeRow(s.theme) + linksHtml(ctx);
+      + settingsHtml(ctx) + themeRow(s.theme) + linksHtml(ctx);
     undoSlots = mountSlots(el, ctx);
     undoSettings = initSettings(el, ctx);
     paint();

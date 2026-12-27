@@ -29,6 +29,7 @@ import { MOUNTS as bookMounts } from './book/index.js';
 import { MOUNTS as ticketMounts } from './ticket/index.js';
 import { MOUNTS as tablesMounts } from './tables/index.js';
 import { MOUNTS as marketsMounts } from './markets/index.js';
+import * as marketsArea from './markets/index.js';
 import { MOUNTS as accountsMounts } from './accounts/index.js';
 
 async function boot() {
@@ -87,6 +88,8 @@ async function boot() {
     toast
   };
   window.__T2 = ctx;
+  /* price alerts are watched from the start, whichever screen is open */
+  if (marketsArea.startAlerts) marketsArea.startAlerts(ctx);
 
   engine.subscribe('accounts', {}, (list) => {
     const cur = store.get().accountId;
@@ -95,7 +98,6 @@ async function boot() {
   });
   engine.subscribe('session', {}, (se) => store.set({ session: se }));
   engine.subscribe('status', {}, (st) => store.set({ conn: st }));
-  engine.subscribe('events', {}, (ev) => notify(ctx, ev));
 
   await engine.connect();
   const layout = q.get('layout');
@@ -103,28 +105,6 @@ async function boot() {
   mountShell(document.getElementById('t2'), ctx, { forceLayout: layout === 'phone' || layout === 'desktop' ? layout : null, demo });
   const l = document.getElementById('t2load');
   if (l) l.remove();
-}
-
-/* Engine events -> toasts (only for the account on screen; rule events for any account). Partial fills of one order
-   aggregate into one toast ("Filled 0.0600 BTC"). */
-const filledSoFar = new Map();
-function notify(ctx, ev) {
-  const s = ctx.store.get();
-  const acc = ctx.account(ev.accountId);
-  const label = acc ? acc.label : '';
-  if (ev.type === 'rule' && (ev.accountId === s.accountId || ev.level === 'breach' || ev.level === 'pass')) ctx.toast({ title: ev.level === 'breach' ? 'Account Breached' : ev.level === 'pass' ? 'Profit Target Reached' : ev.level === 'pause' ? 'Daily Loss Limit Reached' : 'Rule Warning', body: label + ': ' + ev.message, tone: ev.level === 'pass' ? 'sk' : ev.level === 'breach' || ev.level === 'pause' ? 'no' : 'wa' });
-  if (ev.accountId !== s.accountId) return;
-  if (ev.type === 'liquidation') ctx.toast({ title: 'Liquidated', body: ev.message, tone: 'no' });
-  if (ev.type === 'fill') {
-    const f = ev.data;
-    const m = ctx.market(f.market);
-    const what = f.kind === 'take-profit' ? 'Take Profit Filled' : f.kind === 'stop-loss' ? 'Stop Loss Filled' : f.kind === 'breach' ? 'Closed By Rule' : f.kind === 'liquidation' ? 'Liquidation Fill' : (f.side === 'buy' ? 'Bought ' : 'Sold ') + f.market;
-    const tot = (filledSoFar.get(f.orderId) || 0) + f.size;
-    filledSoFar.set(f.orderId, tot);
-    ctx.toast({ key: 'fill:' + f.orderId, title: f.kind === 'order' ? 'Order Filled' : what, body: (f.side === 'buy' ? 'Buy ' : 'Sell ') + ctx.fmt.size(tot, m) + ' ' + (m ? m.base : '') + ' @ ' + ctx.fmt.price(f.price, m) + (f.realizedPnl ? ' · PnL ' + ctx.fmt.usd(f.realizedPnl, { sign: true }) : ''), tone: f.kind === 'liquidation' || f.kind === 'breach' ? 'no' : f.side === 'buy' ? 'ok' : 'sell' });
-  }
-  if (ev.type === 'funding') ctx.toast({ title: 'Funding ' + (ev.data.payment >= 0 ? 'Received' : 'Paid'), body: ev.data.market + ' ' + ctx.fmt.usd(ev.data.payment, { sign: true }) });
-  if (ev.type === 'notice') ctx.toast({ title: 'Done', body: ev.message, tone: 'ok' });
 }
 
 boot().catch((e) => {

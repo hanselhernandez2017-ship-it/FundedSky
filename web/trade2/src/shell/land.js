@@ -6,6 +6,7 @@
 import { h, on, setText, esc } from '../core/dom.js';
 import { price, pct, usedPct } from '../core/format.js';
 import { ICON } from '../core/icons.js';
+import { mountSlots } from '../core/mounts.js';
 
 export const HANDHELD_LAND = '(orientation: landscape) and (max-height: 500px) and (pointer: coarse)';
 
@@ -60,10 +61,12 @@ export function initLandscape(root, ctx, openTicket) {
     off();
     app.classList.add('t2-land');
     document.documentElement.classList.add('t2-landon');
-    ui = h('<div class="t2-landui"><div class="t2-landl"><button class="t2-landm" aria-label="Change market, now ' + esc(m.id) + '"><b>' + esc(m.id) + '</b>' + ICON.chev + '</button><b class="fig" data-k="p"></b><span class="fig t2-chg" data-k="c"></span></div>'
+    ui = h('<div class="t2-landui"><div class="t2-landl"><button class="t2-landm" aria-label="Change market, now ' + esc(m.id) + '"><b>' + esc(m.id) + '</b>' + ICON.chev + '</button><b class="fig" data-k="p"></b><span class="fig t2-chg" data-k="c"></span>'
+      + (ctx.mounts.has('alerts') ? '<button type="button" class="t2-ib t2-landbell" aria-label="Price alerts" title="Price Alerts">' + ICON.bell + '</button>' : '') + '</div>'
       + '<button class="btn sm t2-landx">Exit</button><div class="t2-turnmsg" role="status">Turn Your Phone For A Wider Chart</div>'
-      + '<div class="t2-landact"><button type="button" class="t2-landst" id="t2landst" hidden></button><div class="t2-landbs"><button class="t2-buy" data-side="buy" aria-describedby="t2landst">Buy</button><button class="t2-sell" data-side="sell" aria-describedby="t2landst">Sell</button></div></div></div>');
+      + '<div class="t2-landact">' + (ctx.mounts.has('rulemeter') && ctx.store.get().session.signedIn ? '<div class="t2-rm t2-rmland" data-mount="rulemeter" data-variant="pill"></div>' : '') + '<button type="button" class="t2-landst" id="t2landst" hidden></button><div class="t2-landbs"><button class="t2-buy" data-side="buy" aria-describedby="t2landst">Buy</button><button class="t2-sell" data-side="sell" aria-describedby="t2landst">Sell</button></div></div></div>');
     app.appendChild(ui);
+    const unmeter = mountSlots(ui, ctx);
     const left = ui.querySelector('.t2-landl');
     const ro = new ResizeObserver(() => app.style.setProperty('--landl', left.offsetWidth + 'px'));
     ro.observe(left);
@@ -118,13 +121,14 @@ export function initLandscape(root, ctx, openTicket) {
     const offs = [
       on(ui, 'click', '.t2-landx', () => { if (mq.matches) dismissed = true; ctx.store.set({ landscape: false }); sync(); }),
       on(ui, 'click', '.t2-landm', () => ctx.router.go('markets')),
+      on(ui, 'click', '.t2-landbell', () => ctx.sheet({ title: 'Price Alerts', mount: 'alerts', opts: { value: tick ? tick.mark : undefined } })),
       on(ui, 'click', '[data-side]', (e, b) => { if (!b.disabled) openTicket(b.dataset.side); }),
       on(ui, 'click', '.t2-landst.act', () => ctx.signIn()),
       ctx.store.watch(['accountId', 'session'], watchAcct),
       ctx.store.watch(['accounts', 'conn'], paintState)
     ];
     watchAcct();
-    undo = () => { offs.forEach((f) => f()); unsub(); unsubAcct(); ro.disconnect(); };
+    undo = () => { unmeter(); offs.forEach((f) => f()); unsub(); unsubAcct(); ro.disconnect(); };
     turn();
   }
 

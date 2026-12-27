@@ -4,6 +4,8 @@ import { on } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { navLinks } from './links.js';
 import { hasDemo, openDemoSheet } from './demo.js';
+import { openTradingSettings } from './settings.js';
+import { oneClickOn } from './order-gate.js';
 
 const KEYS = [
   [['/'], 'Search Markets'],
@@ -15,12 +17,23 @@ const KEYS = [
   [['?'], 'Show This List']
 ];
 
+const TRADE_KEYS = [
+  [['Shift', 'B'], 'Buy At Market, At The Ticket Size'],
+  [['Shift', 'S'], 'Sell At Market, At The Ticket Size'],
+  [['Shift', 'C'], 'Close This Market\u2019s Position'],
+  [['Shift', 'X'], 'Cancel All Orders On This Market'],
+  [['Shift', 'Alt', 'X'], 'Close All Positions (Always Asks)']
+];
+const keyList = (list) => '<dl class="t2-keys">' + list.map(([k, l]) => '<dt>' + k.map((x) => '<kbd>' + x + '</kbd>').join('') + '</dt><dd>' + l + '</dd>').join('') + '</dl>';
+
 const NAV_ICON = { Dashboard: ICON.grid, Accounts: ICON.wallet, Payouts: ICON.payout, Competitions: ICON.cup };
 
 export function openShortcuts(ctx) {
+  const p = ctx.store.get().prefs || {};
+  const note = !p.tradeKeys ? 'Trading keys are off. Turn on Trading Hotkeys in Trading Settings.' : oneClickOn(ctx) ? 'One-Click Trading is on: trading keys send at once, except Close All.' : 'Trading keys ask you to confirm before anything is sent.';
   ctx.sheet({
     title: 'Keyboard Shortcuts',
-    body: '<dl class="t2-keys">' + KEYS.map(([k, l]) => '<dt>' + k.map((x) => '<kbd>' + x + '</kbd>').join('') + '</dt><dd>' + l + '</dd>').join('') + '</dl><p class="t2-mnote">No single key ever sends an order.</p>'
+    body: keyList(KEYS) + '<h3 class="t2-keyh">Trading Keys</h3><p class="t2-mnote">' + note + '</p>' + keyList(TRADE_KEYS) + '<p class="t2-mnote">No single key ever sends an order.</p>'
   });
 }
 
@@ -32,9 +45,12 @@ export function openMenu(ctx) {
   const s = ctx.store.get();
   const phone = s.layout === 'phone';
   const other = s.theme === 'light' ? 'Dark' : 'Light';
+  /* the top bar has its own links while there is room for them */
+  const links = matchMedia('(max-width:1180px)').matches ? navLinks().filter((l) => !l.current) : [];
+  const trading = item('trading', 'Trading Settings', ICON.sliders);
   const html = phone
-    ? item('info', 'Market Info', ICON.info2) + item('land', 'Landscape Chart', ICON.rotate) + item('theme', 'Switch To ' + other + ' Theme', ICON.theme)
-    : item('info', 'Market Info', ICON.info2) + navLinks().filter((l) => !l.current).map((l) => '<a href="' + l.href + '"' + (l.inert ? ' data-inert="1"' : '') + '>' + NAV_ICON[l.label] + '<span>' + l.label + '</span></a>').join('') + item('keys', 'Keyboard Shortcuts', ICON.keys);
+    ? item('info', 'Market Info', ICON.info2) + item('land', 'Landscape Chart', ICON.rotate) + item('theme', 'Switch To ' + other + ' Theme', ICON.theme) + trading
+    : item('info', 'Market Info', ICON.info2) + trading + links.map((l) => '<a href="' + l.href + '"' + (l.inert ? ' data-inert="1"' : '') + '>' + NAV_ICON[l.label] + '<span>' + l.label + '</span></a>').join('') + item('keys', 'Keyboard Shortcuts', ICON.keys);
   ctx.sheet({
     title: 'More',
     mount: (el, c, opts) => {
@@ -49,6 +65,7 @@ export function openMenu(ctx) {
           if (m === 'info' && !phone) ctx.sheet({ title: 'Market Info', mount: 'market-info' });
           if (m === 'land') { ctx.store.set({ phoneTab: 'chart' }); ctx.router.go('trade'); ctx.store.set({ landscape: true }); }
           if (m === 'keys') openShortcuts(ctx);
+          if (m === 'trading') openTradingSettings(ctx);
           if (m === 'demo') openDemoSheet(ctx);
         })
       ];
