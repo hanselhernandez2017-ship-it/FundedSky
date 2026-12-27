@@ -72,3 +72,6 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [SUP] After the next deploy, the old platform also cancels a position's old TP/SL when the position flips ("Position flipped").
 - [ENG] Trade 2 live: list route could send tradingDays/dayStartEquity/margin per account; specific codes for position limit and too many orders; Portfolio empty rules card on Practice.
 - [ENG] Before trade.v2 = all: hide Max Size Inside Limits and the share card for traders until the lawyer answers (server-sent feature flags in /api/trade/boot).
+- [RISK/owner] Crossing-limit hotfix: on production, find open limit orders placed before the fix whose price is >5% from the mid (e.g. sells resting near $1) and cancel them with an audit reason; and run /tmp/team/trade2/live/risk_cross_limit.sql (read-only) to check for past abuse. Needs the owner (Railway Postgres query tab).
+- [ENG] engine.js placeOrder: refuse with 409 when q.mid is missing instead of leaving a typed price unbounded; price improvement for resting fills.
+- [SUP] Tell the trader when a limit priced far through the market is saved at the 5% slippage bound (order reason / ticket hint / Help Center line).
