@@ -4,6 +4,7 @@
    where the real engine differs, the engine team's rules win and ENGINE.md is updated. */
 
 import { ERR, refuse, roundTo } from '../adapter.js';
+import { usd } from '../../core/format.js';
 
 const MAX_SLIPPAGE = 0.05;
 const WARN_AT = 0.75;
@@ -262,11 +263,11 @@ export function createLedger({ feed, now, emit }) {
       if (req.tp != null && (isBuy ? req.tp <= ref : req.tp >= ref)) return refuse(ERR.BAD_TPSL, 'Take Profit must be ' + (isBuy ? 'above' : 'below') + ' the entry price.');
       if (req.sl != null && (isBuy ? req.sl >= ref : req.sl <= ref)) return refuse(ERR.BAD_TPSL, 'Stop Loss must be ' + (isBuy ? 'below' : 'above') + ' the entry price.');
     }
-    if (!req.reduceOnly && sp.increase > 0 && qty * ref < m.minNotional) return refuse(ERR.MIN_NOTIONAL, 'The order must be worth at least $' + m.minNotional + '.');
+    if (!req.reduceOnly && sp.increase > 0 && qty * ref < m.minNotional) return refuse(ERR.MIN_NOTIONAL, 'The order must be worth at least ' + usd(m.minNotional, { d: 0 }) + '.');
     if (sp.increase > 0) {
       const v = values(acc);
       const need = sp.increase * ref / st.leverage + qty * ref * m.takerFee;
-      if (need > v.available + 1e-9) return refuse(ERR.INSUFFICIENT_MARGIN, 'Not enough margin: this order needs $' + need.toFixed(2) + ' and $' + v.available.toFixed(2) + ' is available.');
+      if (need > v.available + 1e-9) return refuse(ERR.INSUFFICIENT_MARGIN, 'Not enough margin: this order needs ' + usd(need) + ' and ' + usd(v.available) + ' is available.');
     }
     const b = feed.rawBook(m.id);
     const crosses = price != null && (req.side === 'buy' ? price >= b.asks[0][0] : price <= b.bids[0][0]);
@@ -474,14 +475,21 @@ export function createLedger({ feed, now, emit }) {
           if (!hit) continue;
           o.triggered = true;
           o.updatedAt = now();
-          if (o.type === 'stop-market') {
+          /* a stop limit that is marketable the moment it triggers takes liquidity; what is left waits as maker */
+          const marketable = o.type === 'stop-limit' && (o.side === 'buy' ? b.asks[0][0] <= o.price : b.bids[0][0] >= o.price);
+          if (o.type === 'stop-market' || marketable) {
             if (o.reduceOnly) {
               const sp = split(acc, o.market, o.side, o.size);
               if (!sp.reduce) { archive(acc, o, 'cancelled', 'Reduce Only: no position left to reduce.'); continue; }
               o.size = sp.reduce;
             }
-            const f = take(acc, o, o.size - o.filled, null, 'order');
+            const f = take(acc, o, o.size - o.filled, marketable ? o.price : null, 'order');
             if (f.length) afterFill(acc, o);
+            if (marketable && o.filled < o.size) {
+              if (o.filled) o.status = 'partially-filled';
+              emit({ type: 'order', accountId: acc.id, market: o.market, data: publicOrder(o), time: now() });
+              continue;
+            }
             archive(acc, o, o.filled >= o.size ? 'filled' : o.filled ? 'partially-filled' : 'cancelled', o.filled ? '' : 'Nothing to fill when it triggered.');
             continue;
           }
@@ -498,7 +506,7 @@ export function createLedger({ feed, now, emit }) {
             q = sp.reduce;
           }
           applyFill(acc, o.market, o.side, q, o.price, 'maker', o.id, 'order');
-          o.avgFillPrice = o.price;
+          o.avgFillPrice = o.filled ? (o.avgFillPrice * o.filled + o.price * q) / (o.filled + q) : o.price;
           o.filled = roundTo(o.filled + q, m.sizeStep);
           o.updatedAt = now();
           afterFill(acc, o);

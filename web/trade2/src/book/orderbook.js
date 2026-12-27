@@ -1,18 +1,20 @@
 /* Order book (spec §8.1; phone §10.2). Desktop: asks over bids with Price / Size / Total. Phone: bids left, asks right, bars
-   growing out from the centre. Rows are built once per market / grouping / size of panel; each update (at most one per frame,
-   the engine sends 10 a second) only writes text that changed and scales the depth bars with a transform, and never reads
+   growing out from the centre. Grouping, view and unit are quiet text chips. Rows are built once per market / grouping / size of panel; each update (at most one per frame,
+   the engine sends 10 a second) only writes text that changed and clips the depth bars, and never reads
    layout. Pressing a level sets store.ticketPrice. */
 
 import { on, rafThrottle, setText, esc } from '../core/dom.js';
 import { price, size, num, usd } from '../core/format.js';
+import { menuHtml, bindMenus } from './menu.js';
 import { tokens } from '../core/theme.js';
 import { roundTo } from '../engine/adapter.js';
 import { bookPrefs, setBookPrefs, watchBookPrefs } from './prefs.js';
-import { unitOf, amount, pickPrice, reducedMotion, watchStale } from './common.js';
+import { unitOf, unitName, amount, pickPrice, reducedMotion, watchStale } from './common.js';
 import { mountDepth } from './depth.js';
 
 const MULTS = [1, 2, 5, 10, 50, 100];
 const PHONE_ROWS = 14;
+const VIEWS = [['both', 'Bids And Asks'], ['bids', 'Bids Only'], ['asks', 'Asks Only']];
 
 function deskRow(side) {
   return '<div class="bk-r ' + side + '" data-side="' + side + '"><i></i><b></b><span class="num" data-p></span><span class="num" data-s></span><span class="num" data-t></span></div>';
@@ -33,12 +35,14 @@ export function mountBook(el, ctx, opts) {
   let N = 0;
 
   const stop = () => { undo.forEach((f) => f()); undo = []; };
+  /* on the desktop the chips sit in the column's tab bar, on the phone above the book */
+  const slot = opts.toolsSlot || null;
 
-  /* levels that fit, the same on both sides: toolbar 34, column head 24, spread 30, imbalance 24 */
+  /* levels that fit, the same on both sides: column head 26, spread 40, imbalance 32; what is left over goes to the spread row */
   const fit = () => {
     if (phone) return PHONE_ROWS;
     const row = parseFloat(getComputedStyle(el).getPropertyValue('--row-bk')) || 20;
-    const free = (el.clientHeight || 440) - 112;
+    const free = (el.clientHeight || 440) - 98;
     const view = bookPrefs().view;
     return Math.max(4, Math.min(60, Math.floor(free / row / (view === 'both' ? 2 : 1))));
   };
@@ -54,17 +58,17 @@ export function mountBook(el, ctx, opts) {
     const mult = MULTS.includes(P.group[m.id]) ? P.group[m.id] : 1;
     const step = roundTo(bookTick * mult, m.tick);
     const unit = unitOf(ctx);
-    /* long coin names would push the column heads out of the panel */
-    const unitName = unit === 'usd' ? ' (USD)' : m.base.length > 6 ? '' : ' (' + m.base + ')';
     const stepText = (x) => { const s = roundTo(bookTick * x, m.tick).toFixed(m.priceDecimals); return s.includes('.') ? s.replace(/\.?0+$/, '') : s; };
-    const depthMode = P.mode === 'depth';
+    const depthMode = opts.mode ? opts.mode === 'depth' : P.mode === 'depth';
     const view = phone ? 'both' : P.view;
     N = fit();
 
-    const tools = '<div class="bk-tools">'
-      + (depthMode ? '' : '<label class="bk-sel" title="Price Grouping"><select data-group aria-label="Price grouping">' + MULTS.map((x) => '<option value="' + x + '"' + (x === mult ? ' selected' : '') + '>' + stepText(x) + '</option>').join('') + '</select></label>')
-      + '<label class="bk-sel" title="Size Unit"><select data-unit aria-label="Size unit"><option value="coin"' + (unit === 'coin' ? ' selected' : '') + '>' + esc(m.base) + '</option><option value="usd"' + (unit === 'usd' ? ' selected' : '') + '>USD</option></select></label>'
-      + '<div class="bk-seg" role="group" aria-label="Book or depth chart"><button data-mode="book" aria-pressed="' + !depthMode + '">Book</button><button data-mode="depth" aria-pressed="' + depthMode + '">Depth</button></div></div>';
+    const groups = [['Price Grouping', MULTS.map((x) => ['g' + x, stepText(x), x === mult])]];
+    if (!phone) groups.push(['Show', VIEWS.map(([k, l]) => ['v' + k, l, k === view])]);
+    const chips = (depthMode ? '' : menuHtml('group', phone ? 'Price Grouping' : 'Grouping And View', stepText(mult), groups))
+      + menuHtml('unit', 'Size Unit', unitName(m, unit), [['Size Unit', [['coin', m.base, unit === 'coin'], ['usd', 'USD', unit === 'usd']]]]);
+    if (slot) slot.innerHTML = chips;
+    const tools = slot ? '' : '<div class="bk-tools"><div class="bk-seg" role="group" aria-label="Book or depth chart"><button data-mode="book" aria-pressed="' + !depthMode + '">Book</button><button data-mode="depth" aria-pressed="' + depthMode + '">Depth</button></div>' + chips + '</div>';
 
     if (depthMode) {
       el.innerHTML = tools + '<div class="bk-depth"></div>';
@@ -72,15 +76,15 @@ export function mountBook(el, ctx, opts) {
       return;
     }
 
-    const mid = '<div class="bk-mid"><b class="num" data-last></b><span class="mu num" data-mark title="Mark Price"></span><span class="mu num" data-spr></span></div>';
+    const mid = '<div class="bk-mid"><b data-last></b><span class="mu" data-mark title="Mark Price"></span><span class="mu" data-spr></span></div>';
     const rows = (side) => (phone ? phoneRow(side) : deskRow(side)).repeat(N);
     const body = phone
-      ? '<div class="bk-2h"><div class="bk-h"><span>Bid Size ' + esc(unitName) + '</span><span>Price</span></div><div class="bk-h"><span>Price</span><span>Ask Size ' + esc(unitName) + '</span></div></div>'
+      ? '<div class="bk-2h"><div class="bk-h"><span>Bid Size</span><span>Price</span></div><div class="bk-h"><span>Price</span><span>Ask Size</span></div></div>'
         + '<div class="bk-rows bk-2"><div class="bk-bids">' + rows('bid') + '</div><div class="bk-asks">' + rows('ask') + '</div></div>' + mid
-      : '<div class="bk-h"><span>Price</span><span>Size ' + esc(unitName) + '</span><span>Total ' + esc(unitName) + '</span></div>'
+      : '<div class="bk-h"><span>Price</span><span>Size</span><span>Total</span></div>'
         + '<div class="bk-rows bk-1">' + (view !== 'bids' ? '<div class="bk-asks">' + rows('ask') + '</div>' : '') + mid + (view !== 'asks' ? '<div class="bk-bids">' + rows('bid') + '</div>' : '') + '<div class="bk-tip" hidden></div></div>';
     el.innerHTML = tools + '<div class="bk-wrap" aria-hidden="true">' + body
-      + '<div class="bk-imb"><span class="up num" data-ib></span><div><i></i></div><span class="dn num" data-ia></span></div>'
+      + '<div class="bk-imb"><span class="up" data-ib></span><div><i></i><i></i></div><span class="dn" data-ia></span></div>'
       + '<div class="bk-stale pill wa" hidden></div></div><p class="sr" data-sr></p>';
 
     /* row 0 is always the best price: asks are drawn bottom-up on the desktop */
@@ -97,7 +101,7 @@ export function mountBook(el, ctx, opts) {
     const sprEl = q('[data-spr]');
     const ib = q('[data-ib]');
     const ia = q('[data-ia]');
-    const imb = q('.bk-imb i');
+    const imb = el.querySelectorAll('.bk-imb i');
     const sr = q('[data-sr]');
     const tip = q('.bk-tip');
     const still = reducedMotion();
@@ -111,6 +115,13 @@ export function mountBook(el, ctx, opts) {
     let hover = null;
     let srAt = 0;
 
+    /* depth bars are clipped, not scaled, so their corners stay round; they grow from the right, phone asks from the left */
+    function bar(node, key, frac) {
+      const rest = (100 - frac * 100).toFixed(2) + '%';
+      const clip = phone && key === 'ask' ? 'inset(0 ' + rest + ' 0 0 round 0 2px 2px 0)' : 'inset(0 0 0 ' + rest + ' round 2px 0 0 2px)';
+      if (node.dataset.c !== clip) { node.dataset.c = clip; node.style.clipPath = clip; }
+    }
+
     function side(list, levels, cum, max, key) {
       const next = new Map();
       for (let i = 0; i < list.length; i++) {
@@ -119,7 +130,7 @@ export function mountBook(el, ctx, opts) {
         if (!lv) {
           x.r.dataset.price = '';
           setText(x.p, ''); setText(x.s, ''); setText(x.t, '');
-          x.bar.style.transform = 'scaleX(0)';
+          bar(x.bar, key, 0);
           x.dot.className = '';
           continue;
         }
@@ -128,7 +139,7 @@ export function mountBook(el, ctx, opts) {
         setText(x.p, price(px, m));
         setText(x.s, amount(qty, px, m, unit));
         if (x.t) setText(x.t, unit === 'usd' ? amount(1, cum[i].usd, m, unit) : size(cum[i].qty, m));
-        x.bar.style.transform = 'scaleX(' + (cum[i].qty / max).toFixed(4) + ')';
+        bar(x.bar, key, cum[i].qty / max);
         next.set(px, qty);
         /* flash only a real change (35% or more) of a level that was already there */
         const was = prev[key].get(px);
@@ -173,10 +184,12 @@ export function mountBook(el, ctx, opts) {
       const pctB = Math.round(tB / (tA + tB || 1) * 100);
       setText(ib, 'B ' + pctB + '%');
       setText(ia, (100 - pctB) + '% S');
-      imb.style.transform = 'scaleX(' + (pctB / 100) + ')';
-      const spread = 'Spread ' + price(b.spread, m);
-      const sp = '(' + num(b.spread / b.mid * 100, 3) + '%)';
-      if (sprEl.dataset.v !== spread + sp) { sprEl.dataset.v = spread + sp; sprEl.innerHTML = spread + ' <em class="bk-pct">' + sp + '</em>'; }
+      imb[0].style.flexGrow = pctB;
+      imb[1].style.flexGrow = 100 - pctB;
+      const sp = num(b.spread / b.mid * 100, 3) + '%';
+      if (sprEl.dataset.v !== sp) { sprEl.dataset.v = sp; sprEl.innerHTML = '<em>Spread </em>' + sp; }
+      const abs = 'Spread ' + price(b.spread, m);
+      if (sprEl.title !== abs) sprEl.title = abs;
       if (Date.now() - srAt > 3000 && b.bids[0] && b.asks[0]) { srAt = Date.now(); setText(sr, 'Best Bid ' + price(b.bids[0][0], m) + ', Best Ask ' + price(b.asks[0][0], m)); }
       paintTip();
     });
@@ -185,7 +198,7 @@ export function mountBook(el, ctx, opts) {
     undo.push(ctx.engine.subscribe('ticker', { market: m.id }, (t) => {
       if (t.last !== lastPx) { lastDir = !lastPx || t.last > lastPx ? 1 : -1; lastPx = t.last; }
       setText(lastEl, price(t.last, m) + (lastDir > 0 ? ' \u2191' : ' \u2193'));
-      lastEl.className = 'num ' + (lastDir > 0 ? 'up' : 'dn');
+      lastEl.className = lastDir > 0 ? 'up' : 'dn';
       setText(markEl, price(t.mark, m));
     }));
     const acc = ctx.account();
@@ -225,15 +238,18 @@ export function mountBook(el, ctx, opts) {
   const offs = [
     on(el, 'pointerdown', '.bk-r', (e, r) => { down = { r, price: Number(r.dataset.price) }; }),
     on(el, 'click', '.bk-r', (e, r) => { pickPrice(ctx, down && down.r === r ? down.price : Number(r.dataset.price)); down = null; }),
-    on(el, 'change', '[data-group]', (e, s) => setBookPrefs({ group: { ...bookPrefs().group, [ctx.market().id]: Number(s.value) } })),
-    on(el, 'change', '[data-unit]', (e, s) => setBookPrefs({ unit: s.value })),
+    bindMenus(slot || el, (key, val) => {
+      if (key === 'unit') setBookPrefs({ unit: val });
+      else if (val[0] === 'g') setBookPrefs({ group: { ...bookPrefs().group, [ctx.market().id]: Number(val.slice(1)) } });
+      else setBookPrefs({ view: val.slice(1) });
+    }),
     on(el, 'click', '[data-mode]', (e, b) => { if (bookPrefs().mode !== b.dataset.mode) setBookPrefs({ mode: b.dataset.mode }); }),
     watchBookPrefs((s, patch) => { if (!('zoom' in patch)) build(); }),
     ctx.store.watch(['market', 'accountId', 'session'], build)
   ];
   let rt = null;
-  const ro = new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { if (bookPrefs().mode !== 'depth' && fit() !== N) build(); }, 120); });
+  const ro = new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { if ((opts.mode || bookPrefs().mode) !== 'depth' && fit() !== N) build(); }, 120); });
   ro.observe(el);
   build();
-  return () => { gen++; stop(); offs.forEach((f) => f()); ro.disconnect(); clearTimeout(rt); };
+  return () => { gen++; stop(); offs.forEach((f) => f()); ro.disconnect(); clearTimeout(rt); if (slot) slot.innerHTML = ''; };
 }

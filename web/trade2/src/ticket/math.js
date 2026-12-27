@@ -19,6 +19,18 @@ export function parseNum(s) {
   return isFinite(n) ? n : null;
 }
 
+/* "92462.5" -> "92,462.5": the digits stay as typed, only the whole part is grouped (a decimal comma becomes a point). */
+export function grouped(s) {
+  const n = parseNum(s);
+  if (n == null) return String(s == null ? '' : s);
+  let t = String(s).replace(/[\s$]/g, '');
+  if (t.indexOf('.') < 0 && /^\d*,\d*$/.test(t) && (t.startsWith('0,') || t.startsWith(',') || t.split(',')[1].length !== 3)) t = t.replace(',', '.');
+  else t = t.replace(/,/g, '');
+  const dot = t.indexOf('.');
+  const whole = dot < 0 ? t : t.slice(0, dot);
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (dot < 0 ? '' : t.slice(dot));
+}
+
 /* Walks one side of the book: average price for qty, and whether the shown depth covers it. */
 export function walkBook(levels, qty) {
   let rem = qty;

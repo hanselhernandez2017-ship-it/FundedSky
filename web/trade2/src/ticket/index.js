@@ -7,7 +7,7 @@ import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { num, price as fmtPrice, size as fmtSize, usd } from '../core/format.js';
 import { roundTo } from '../engine/adapter.js';
-import { floorStep, parseNum, walkBook, split, maxOpen, estLiq, pctToPrice, priceToPct } from './math.js';
+import { floorStep, parseNum, grouped, walkBook, split, maxOpen, estLiq, pctToPrice, priceToPct } from './math.js';
 import { ticketHtml, chipsHtml, TIPS } from './view.js';
 import { slider } from './slider.js';
 import { openLeverage } from './leverage.js';
@@ -51,8 +51,20 @@ function mountTicket(el, ctx, opts) {
   const hq = (s) => (head && head.querySelector(s)) || q(s);
   const input = (k) => q('[data-in="' + k + '"]');
   const read = (k) => { const x = input(k); return x ? parseNum(x.value) : null; };
-  const write = (k, v) => { const x = input(k); if (x && x.value !== v && document.activeElement !== x) x.value = v; };
-  const force = (k, v) => { const x = input(k); if (x) x.value = v; };
+  const write = (k, v) => { const x = input(k); const g = grouped(v); if (x && x.value !== g && document.activeElement !== x) x.value = g; };
+  const force = (k, v) => { const x = input(k); if (x) x.value = grouped(v); };
+  const put = (k, v) => { const x = q('[data-k="' + k + '"]'); if (x) setText(x, v); };
+  /* what a preview label says when pressed or hovered, beyond the fixed text */
+  let extra = {};
+  const tipText = (k) => TIPS[k] + (extra[k] ? ' ' + extra[k] : '');
+  const PRICE_KEYS = ['price', 'trig', 'tp', 'sl'];
+  /* thousands separators while a field is not being typed in; prices also take the market's decimals */
+  function tidy(x) {
+    const n = parseNum(x.value);
+    if (n == null) return;
+    const m = ctx.market();
+    x.value = PRICE_KEYS.includes(x.dataset.in) && n > 0 ? num(roundTo(n, m.tick), m.priceDecimals) : grouped(x.value);
+  }
   const type = () => (st.type === 'stop' ? st.stop : st.type);
   const signedIn = () => ctx.store.get().session.signedIn;
 
@@ -111,7 +123,7 @@ function mountTicket(el, ctx, opts) {
     show('[data-f="price"]', t === 'limit' || t === 'stop-limit');
     show('[data-act="bbo"]', t === 'limit');
     show('[data-act="mid"]', true);
-    show('.tk-tif', t === 'limit');
+    show('.tk-tifw', t === 'limit');
     show('[data-row="slip"]', t === 'market');
     show('[data-row="when"]', st.type === 'stop');
   }
@@ -140,7 +152,11 @@ function mountTicket(el, ctx, opts) {
     const qty = has ? (st.unit === 'usd' ? floorStep(typed / (ref || 1), m.sizeStep) : floorStep(typed, m.sizeStep)) : 0;
     const sp = split(pos, st.side, qty);
     const crosses = px != null && !!book && (st.side === 'buy' ? px >= book.asks[0][0] : px <= book.bids[0][0]);
-    const maker = (t === 'limit' && !crosses) || t === 'stop-limit';
+    /* Immediate Or Cancel never rests, so it is never maker. A stop limit whose price is already through its trigger fills as
+       it triggers, which takes liquidity. */
+    const tif = t === 'limit' && input('tif') ? input('tif').value : 'gtc';
+    const restsAfterStop = px != null && tg != null && (st.side === 'buy' ? px < tg : px > tg);
+    const maker = (t === 'limit' && !crosses && tif !== 'ioc') || (t === 'stop-limit' && restsAfterStop);
     const feeRate = maker ? m.makerFee : m.takerFee;
     const walk = t === 'market' && qty && book ? walkBook(st.side === 'buy' ? book.asks : book.bids, qty) : null;
     const fill = walk && walk.avg ? walk.avg : ref;
@@ -259,11 +275,11 @@ function mountTicket(el, ctx, opts) {
     }
 
     /* info */
-    setText(q('[data-k="avail"]'), d.a && signedIn() ? usd(d.a.available) : DASH);
+    put('avail', d.a && signedIn() ? usd(d.a.available) : DASH);
     const pe = q('[data-k="pos"]');
     setText(pe, d.pos ? (d.pos.side === 'long' ? 'Long ' : 'Short ') + fmtSize(d.pos.size, m) + ' ' + m.base : 'None');
     pe.className = 'num ' + (d.pos ? (d.pos.side === 'long' ? 'up' : 'dn') : 'mu');
-    if (phone) q('[data-row="pos"]').hidden = !d.pos;
+    q('[data-row="pos"]').hidden = !d.pos;
 
     /* reduce only, TP / SL */
     const ro = input('ro');
@@ -280,11 +296,10 @@ function mountTicket(el, ctx, opts) {
     const alt = d.qty && st.unit === 'usd' ? '\u2248 ' + fmtSize(d.qty, m) + ' ' + m.base : d.qty && phone ? '\u2248 ' + usd(d.qty * d.ref) : '';
     setText(he, under || alt);
     he.classList.toggle('no', !!under);
-    setText(q('[data-k="maxlink"]'), d.max > 0 && !r.dim ? 'Max ' + (st.unit === 'usd' ? usd(d.max * d.ref, { d: 0 }) : fmtSize(d.max, m) + ' ' + m.base) : '');
+    q('.tk-under').hidden = !(under || alt);
     const pct = st.pct != null ? st.pct : d.max > 0 && d.qty ? Math.min(100, Math.round(d.qty / d.max * 100)) : 0;
     sl.set(pct);
     sl.disable(r.dim || !(d.max > 0));
-    write('pct', String(pct));
     qa('[data-pct]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.pct) === pct && pct > 0)));
     const bbo = q('[data-act="bbo"]');
     if (bbo) bbo.setAttribute('aria-pressed', String(st.bbo));
@@ -306,20 +321,32 @@ function mountTicket(el, ctx, opts) {
     const le = q('[data-k="liq"]');
     setText(le, liq ? fmtPrice(liq, m) : DASH);
     le.classList.toggle('wa', !!liq);
-    setText(q('[data-k="value"]'), sized ? usd(d.qty * d.ref) : DASH);
-    setText(q('[data-k="margin"]'), sized ? usd(d.ro ? 0 : d.sp.increase * d.ref / d.lev) : DASH);
-    setText(q('[data-k="fee"]'), sized ? usd(d.qty * d.ref * d.feeRate) + (phone ? '' : ' (' + (d.maker ? 'Maker ' : 'Taker ') + num(d.feeRate * 100, 3) + '%)') : (phone ? DASH : num(m.takerFee * 100, 3) + '% / ' + num(m.makerFee * 100, 3) + '%'));
+    put('value', sized ? usd(d.qty * d.ref) : DASH);
+    put('margin', sized ? usd(d.ro ? 0 : d.sp.increase * d.ref / d.lev) : DASH);
+    put('fee', sized ? usd(d.qty * d.ref * d.feeRate) + (phone ? '' : ' (' + (d.maker ? 'Maker ' : 'Taker ') + num(d.feeRate * 100, 3) + '%)') : (phone ? DASH : num(m.takerFee * 100, 3) + '% / ' + num(m.makerFee * 100, 3) + '%'));
     const slip = sized && d.walk && book ? Math.abs(d.walk.avg - book.mid) / book.mid : null;
-    setText(q('[data-k="slip"]'), slip == null ? DASH : (d.walk.full ? '' : '> ') + num(slip * 100, 3) + '%');
-    setText(q('[data-k="max"]'), d.max > 0 && !r.dim ? fmtSize(d.max, m) + ' ' + m.base : DASH);
-    setText(q('[data-k="whenop"]'), d.long ? '\u2265' : '\u2264');
-    setText(q('[data-k="when"]'), d.tg ? fmtPrice(d.tg, m) : DASH);
+    const slipText = slip == null ? DASH : (d.walk.full ? '' : '> ') + num(slip * 100, 3) + '%';
+    const maxText = d.max > 0 && !r.dim ? fmtSize(d.max, m) + ' ' + m.base : DASH;
+    put('slip', slipText);
+    put('max', maxText);
+    put('whenop', d.long ? '\u2265' : '\u2264');
+    put('when', d.tg ? fmtPrice(d.tg, m) : DASH);
+    /* the desktop column has no rows for these two: they are read from the labels */
+    extra = phone ? {} : { value: slip == null ? '' : 'Est. slippage: ' + slipText + '.', margin: maxText === DASH ? '' : 'Max size at this leverage: ' + maxText + '.' };
+    ['value', 'margin'].forEach((k) => {
+      const tip = q('[data-tip="' + k + '"]');
+      if (tip.title !== tipText(k)) tip.title = tipText(k);
+      const line = q('[data-tipline]');
+      if (!line.hidden && line.dataset.tip === k) setText(line, tipText(k));
+    });
 
     const rules = q('[data-k="rules"]');
     if (rules) {
       const rr = d.a && d.a.rules;
       rules.hidden = !rr || !signedIn();
-      if (rr) setText(rules, 'Daily Loss ' + usd(rr.dailyLoss.left, { d: 0 }) + ' left · Max Loss ' + usd(rr.maxLoss.left, { d: 0 }) + ' left');
+      const fig = (v) => '<span class="num">' + usd(v, { d: 0 }) + '</span>';
+      const line = rr ? 'Daily Loss ' + fig(rr.dailyLoss.left) + ' left · Max Loss ' + fig(rr.maxLoss.left) + ' left' : '';
+      if (rules.dataset.v !== line) { rules.dataset.v = line; rules.innerHTML = line; }
     }
 
     /* banner, button, dimming */
@@ -367,9 +394,9 @@ function mountTicket(el, ctx, opts) {
       if (st.src[kind] === 'price') write(kind + 'p', v == null ? '' : Math.abs(v).toFixed(unit === 'pnl' ? 2 : 1));
       const neg = v != null ? v < 0 : kind === 'sl';
       const se = q('[data-k="' + kind + 'sign"]');
-      setText(se, neg ? MINUS : '+');
-      se.className = 'num ' + (neg ? 'dn' : 'up');
-      input(kind + 'p').placeholder = unit === 'pnl' && !d.qty ? 'Size First' : '0';
+      setText(se, input(kind + 'p').value === '' ? '' : neg ? MINUS : '+');
+      se.className = neg ? 'dn' : 'up';
+      input(kind + 'p').placeholder = unit === 'pnl' && !d.qty ? 'Size First' : kind === 'tp' ? 'Gain' : 'Loss';
     }
   }
 
@@ -539,7 +566,6 @@ function mountTicket(el, ctx, opts) {
       paint();
     }),
     on(el, 'click', '[data-pct]', (e, b) => setPct(Number(b.dataset.pct))),
-    on(el, 'click', '[data-act="max"]', () => setPct(100)),
     on(el, 'click', '[data-act="mid"]', () => {
       const m = ctx.market();
       const k = type() === 'limit' || type() === 'stop-limit' ? 'price' : null;
@@ -556,14 +582,13 @@ function mountTicket(el, ctx, opts) {
       const same = !line.hidden && line.dataset.tip === b.dataset.tip;
       line.hidden = same;
       line.dataset.tip = b.dataset.tip;
-      line.textContent = TIPS[b.dataset.tip];
+      line.textContent = tipText(b.dataset.tip);
     }),
     on(el, 'input', 'input[type="text"]', (e, x) => {
       const clean = x.value.replace(/[^0-9.,]/g, '');
       if (clean !== x.value) x.value = clean;
       const k = x.dataset.in;
       showErr('');
-      if (k === 'pct') { if (clean !== '') setPct(Math.max(0, Math.min(100, Math.round(parseNum(clean) || 0)))); return; }
       if (k === 'size') st.pct = null;
       if (k === 'price') { st.bbo = false; st.seeded = true; }
       if (k === 'tp' || k === 'sl') st.src[k] = 'price';
@@ -585,7 +610,14 @@ function mountTicket(el, ctx, opts) {
     on(el, 'change', '[data-in="ro"]', (e, c) => { st.ro = c.checked; st.pct = null; showErr(''); paint(); }),
     /* Enter only opens the confirm: with confirms off, no single key sends an order (spec §12) */
     on(el, 'keydown', 'input[type="text"]', (e) => { if (e.key === 'Enter' && !e.repeat && prefs().confirmOrders !== false) { e.preventDefault(); submit(); } }),
-    on(el, 'focusout', 'input[type="text"]', () => setTimeout(paint, 0)),
+    /* commas come out while typing (a tick later, when the selection has settled); the caret or a selected field stays as it was */
+    on(el, 'focusin', 'input[type="text"]', (e, x) => setTimeout(() => {
+      if (document.activeElement !== x || !/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(x.value) || x.value.startsWith('0,')) return;
+      const at = [x.selectionStart, x.selectionEnd].map((p) => p - (x.value.slice(0, p).match(/,/g) || []).length);
+      x.value = x.value.replace(/,/g, '');
+      x.setSelectionRange(at[0], at[1]);
+    }, 0)),
+    on(el, 'focusout', 'input[type="text"]', (e, x) => { tidy(x); setTimeout(paint, 0); }),
     ctx.store.watch(['market', 'accountId'], () => { if (closeConfirm) closeConfirm(); build(); }),
     ctx.store.watch(['session', 'conn', 'accounts'], () => { if (!pay) paint(); }),
     ctx.store.watch(['session', 'conn'], () => paint()),
