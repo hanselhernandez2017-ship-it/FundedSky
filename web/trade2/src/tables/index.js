@@ -11,6 +11,8 @@ import { size, price, usd, tone } from '../core/format.js';
 import { columns, cardParts } from './rows.js';
 import { openEditor, tpslForm, closeLimitForm, orderForm, closeConfirm, parseNum, report, send } from './editors.js';
 import { createSwipe } from './swipe.js';
+import { openMenu } from './quick.js';
+import { closePart, reverse, breakEven } from './quickrun.js';
 
 const TABS = [['positions', 'Positions'], ['orders', 'Open Orders'], ['history', 'Order History'], ['fills', 'Trade History'], ['funding', 'Funding History']];
 const PHONE_TABS = [['positions', 'Positions'], ['orders', 'Orders'], ['history', 'History']];
@@ -40,6 +42,9 @@ function mountTables(el, ctx, opts) {
   const portfolio = opts.variant === 'portfolio';
   const tabs = phone ? PHONE_TABS : TABS;
   el.classList.add('tb', phone ? 'tb-phone' : 'tb-desk');
+  el.dataset.tour = 'positions';
+  const status = {};
+  let menu = null;
   if (portfolio) el.classList.add('tb-port');
   let data = {};
   let loaded = {};
@@ -75,15 +80,17 @@ function mountTables(el, ctx, opts) {
 
   const accountId = () => ctx.store.get().accountId;
   const onlyThis = () => !portfolio && !!(ctx.store.get().prefs || {}).tbThisMarket;
+  /* what the quick actions check: the account, each market's status and the price feed */
+  const env = (id) => ({ account: ctx.account(id), status: (market) => status[market] || ctx.market(market), conn: ctx.store.get().conn });
   const perms = () => {
     const a = ctx.account();
-    return { canClose: !!(a && a.canClose), canCancel: !!a && a.status !== 'breached' && a.status !== 'passed' };
+    return { canClose: !!(a && a.canClose), canCancel: !!a && a.status !== 'breached' && a.status !== 'passed', env: env() };
   };
   const current = () => (phone ? (view.tab === 'positions' || view.tab === 'orders' ? view.tab : view.sub) : view.tab);
 
   /* rows of the tab on screen: market filter, date range, then sort (newest first by default) */
-  /* the desktop panel is narrow below about 1060px (screens under 1380px wide): see columns() in rows.js */
-  const narrow = () => !phone && el.clientWidth > 0 && el.clientWidth < 1060;
+  /* the desktop panel is narrow below about 1100px (screens under about 1420px wide): see columns() in rows.js */
+  const narrow = () => !phone && el.clientWidth > 0 && el.clientWidth < 1100;
 
   function rowsOf(tab, cols) {
     let rows = data[tab] || [];
@@ -283,7 +290,7 @@ function mountTables(el, ctx, opts) {
       if (tab === 'positions' || tab === 'orders') rec.node.classList.toggle('cur', r.market === ctx.store.get().market);
       if (tab === 'positions') flash(rec, r, cols);
     }
-    const held = !force && (inline || editor || hover || (swipe && swipe.busy()));
+    const held = !force && (inline || editor || menu || hover || (swipe && swipe.busy()));
     if (held) {
       const top = host.firstChild;
       for (const node of fresh) host.insertBefore(node, top);
@@ -343,6 +350,7 @@ function mountTables(el, ctx, opts) {
   function closeEditor() {
     if (editor) editor.close();
     editor = null;
+    if (menu) menu.close();
   }
 
   function watch() {
@@ -364,6 +372,7 @@ function mountTables(el, ctx, opts) {
       data.orders = p.orders;
       loaded.positions = loaded.orders = true;
       failed.positions = failed.orders = false;
+      if (menu && !p.positions.some((x) => x.market === menu.key)) menu.close();
       paint();
     });
     unsubEv = ctx.engine.subscribe('events', { accountId: id }, (ev) => { if (ev.type === 'fill' || ev.type === 'order' || ev.type === 'funding' || ev.type === 'notice') loadPast(); });
@@ -449,6 +458,7 @@ function mountTables(el, ctx, opts) {
   }
 
   function act(name, btn) {
+    if (btn.getAttribute('aria-disabled') === 'true') { ctx.toast({ title: 'Not Available', body: btn.title, tone: 'wa' }); return; }
     const host = btn.closest('[data-key]');
     const key = host && host.dataset.key;
     const id = accountId();
@@ -458,6 +468,7 @@ function mountTables(el, ctx, opts) {
     if (name === 'tpsl' && pos) openFor(btn, 'TP / SL · ' + posTitle(), tpslForm(ctx, id, pos));
     else if (name === 'closelim' && pos) openFor(btn, 'Close At Limit · ' + posTitle(), closeLimitForm(ctx, id, pos));
     else if (name === 'closemkt' && pos) { closeEditor(); closeConfirm(ctx, { accountId: id, markets: [pos.market], single: true }); }
+    else if ((name === 'part' || name === 'reverse' || name === 'breakeven') && pos) quick(name, pos, Number(btn.dataset.pct), id);
     else if (name === 'edit' && order) openFor(btn, 'Edit Order', orderForm(ctx, id, order));
     else if (name === 'cancel' && order) cancelOne(order, btn);
     else if (name === 'inline') startInline(btn);
@@ -474,6 +485,36 @@ function mountTables(el, ctx, opts) {
       btn.setAttribute('aria-expanded', String(open1));
       btn.closest('.tb-card').classList.toggle('x', open1);
     }
+  }
+
+  /* 100% is the same as Close At Market, which always asks */
+  function quick(name, pos, pct, id) {
+    closeEditor();
+    if (name === 'reverse') reverse(ctx, id, pos, env);
+    else if (name === 'breakeven') breakEven(ctx, id, pos, env);
+    else if (pct < 100) closePart(ctx, id, pos, env, pct);
+    else closeConfirm(ctx, { accountId: id, markets: [pos.market], single: true });
+  }
+
+  function contextMenu(e, row) {
+    const pos = data.positions.find((p) => p.market === row.dataset.key);
+    if (!pos || e.target.closest('input')) return;
+    e.preventDefault();
+    closeEditor();
+    const id = accountId();
+    /* the keyboard's menu key reports no position: open beside the row */
+    const at = row.getBoundingClientRect();
+    const run = (name, pct) => {
+      const now = data.positions.find((p) => p.market === pos.market);
+      if (!now || id !== accountId()) return;
+      if (name === 'tpsl' || name === 'closelim') {
+        const rec = cache.get(now.market);
+        const btn = rec && rec.node.querySelector('[data-act="' + name + '"]');
+        if (btn) act(name, btn);
+      } else quick(name, now, pct, id);
+    };
+    const mine = openMenu(ctx, env(id), pos, e.clientX || at.left + 16, e.clientY || at.bottom, run, () => { if (menu === mine) menu = null; });
+    menu = mine;
   }
 
   /* desktop empty state: the ticket is already on screen, so move to it */
@@ -538,8 +579,21 @@ function mountTables(el, ctx, opts) {
     on(el, 'click', '[data-signin]', (e) => { e.preventDefault(); ctx.signIn(); }),
     ctx.store.watch(['accountId', 'session'], watch),
     ctx.store.watch(['accounts'], () => paint()),
-    ctx.store.watch(['market', 'prefs'], () => paint(true))
+    ctx.store.watch(['market', 'prefs'], () => paint(true)),
+    ctx.store.watch(['conn'], () => paint()),
+    /* repaint only when a market opens, pauses or turns close only */
+    ctx.engine.subscribe('tickers', {}, (list) => {
+      let moved = false;
+      for (const t of list) {
+        const was = status[t.market];
+        if (was && was.status === t.status && was.statusReason === t.statusReason) continue;
+        status[t.market] = { status: t.status, statusReason: t.statusReason };
+        moved = true;
+      }
+      if (moved && loaded.positions) paint();
+    })
   ];
+  if (!phone) offs.push(on(el, 'contextmenu', 'table[data-t=positions] tbody tr', contextMenu));
   const enter = (e) => { if (e.pointerType === 'mouse' && e.target.closest('tbody')) hover = true; };
   const leave = () => { hover = false; paint(); };
   const scroller = () => { fades(); if (editor && !phone) closeEditor(); };

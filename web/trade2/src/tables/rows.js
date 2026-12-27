@@ -5,6 +5,7 @@
 import { esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { price, size, usd, pct, funding, dateTime, dateTimeUtc, tone, TYPE_LABEL } from '../core/format.js';
+import { deskClose, phoneQuick } from './quick.js';
 
 export const PENCIL = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
 
@@ -82,7 +83,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
       ? '<button class="tb-edit num" data-act="tpsl" aria-haspopup="dialog" aria-label="Edit TP / SL for ' + esc(r.market) + '">' + tpslCell(r, M(r)) + PENCIL + '</button>'
       : num(tpslCell(r, M(r)))));
     const close = col('act', 'Close', null, (r) => (perms.canClose
-      ? '<span class="tb-btns"><button class="btn sm" data-act="closemkt" aria-label="Close ' + esc(r.market) + ' at market">Market</button><button class="btn sm" data-act="closelim" aria-haspopup="dialog" aria-label="Close ' + esc(r.market) + ' at limit">Limit</button></span>'
+      ? deskClose(ctx, perms.env, r, narrow)
       : span('Read Only', 'mu')), { stickR: true });
     const sizeCol = col('size', 'Size / Value', (r) => r.notional, (r) => two(num(size(r.size, M(r)) + ' ' + M(r).base, sideCls(r.side)), num(usd(r.notional))));
     const liq = col('liq', 'Liq. Price', (r) => r.liqPrice || 0, (r) => liqHtml(r, M(r)));
@@ -175,8 +176,8 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
         ['tb-hd', headRow(r.market, sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7'))],
         ['tb-cpnl', '<b class="num ' + t + '" title="' + esc(fundNote(r)) + '">' + usd(r.unrealizedPnl, { sign: true }) + '</b><span class="num ' + t + '">' + pct(r.roe) + '</span>'],
         ['tb-line', num(size(r.size, m) + ' ' + m.base, sideCls(r.side)) + '<i>\u00b7</i>Entry ' + num(price(r.entryPrice, m)) + '<i>\u00b7</i>Liq. ' + liqHtml(r, m)],
-        ['tb-xtra', '<div class="tb-grid">' + kv([['Mark', num(price(r.markPrice, m))], ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin)) + ' <span class="mu">' + (r.marginMode === 'cross' ? 'Cross' : 'Isolated') + '</span>'], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]]) + '</div>'
-          + (perms.canClose ? '<div class="tb-act">' + btn('tpsl', 'TP / SL') + btn('closelim', 'Close Limit') + btn('closemkt', 'Close Market') + '</div>' : '')]
+        ['tb-xtra', '<div class="tb-grid">' + kv([['Mark', num(price(r.markPrice, m))], ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin)) + ' <span class="mu">' + (r.marginMode === 'cross' ? 'Cross' : 'Isolated') + '</span>'], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]]) + '</div>'],
+        ['tb-xtra tb-qk', perms.canClose ? phoneQuick(ctx, perms.env, r) + '<div class="tb-act">' + btn('tpsl', 'TP / SL') + btn('closelim', 'Close Limit') + btn('closemkt', 'Close Market') + '</div>' : '']
       ],
       swipe: perms.canClose ? [['tpsl', 'TP / SL', 'sk', PENCIL], ['closemkt', 'Close', 'no', ICON.close]] : []
     };
@@ -190,6 +191,7 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
         ['tb-chart', spark(r, 320, 44)],
         ['tb-grid', kv([['Size', num(size(r.size, m) + ' ' + m.base, sideCls(r.side))], ['Entry', num(price(r.entryPrice, m))], ['Mark', num(price(r.markPrice, m))],
           ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin))], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]])],
+        ['tb-quickwrap', perms.canClose ? phoneQuick(ctx, perms.env, r) : ''],
         ['tb-act', perms.canClose ? btn('tpsl', 'TP / SL') + btn('closelim', 'Close Limit') + btn('closemkt', 'Close Market') : '']
       ],
       swipe: perms.canClose ? [['tpsl', 'TP / SL', 'sk', PENCIL], ['closemkt', 'Close', 'no', ICON.close]] : []
