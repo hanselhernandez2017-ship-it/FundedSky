@@ -18,11 +18,14 @@ const eqRow = '<div class="ac-eqrow"><b data-k="eq"></b><span><span data-k="toda
 const practice = '<div class="ac-prac"><span>Practice \u00b7 No Rules</span><button type="button" class="btn sm" data-act="reset">Reset</button></div>';
 const resetLine = '<p class="ac-reset mu">Daily Reset In <span data-k="reset"></span></p>';
 
+/* the loss rules show the room left; the target shows progress / target */
+const figure = (r) => '<b data-u></b>' + (r.key === 'target' ? ' <span class="mu">/ <span data-l></span></span>' : '');
+
 function compact(a, graph, sampled) {
   /* takes whatever height the ticket leaves, so the column ends up full (see fitColumn) */
   const fill = graph ? '<div class="ac-fill" hidden><div class="ac-eqg" data-k="graph"></div><span class="mu">Equity' + (sampled ? ' \u00b7 Sample History' : '') + '</span></div>' : '';
   if (!a.rules) return idRow(a) + eqRow + practice + fill;
-  const rows = ruleRows(a).map((r) => '<div class="ac-row" data-r="' + r.key + '" tabindex="0" data-tip=""><span>' + r.label + '</span><span class="ac-bar"><i></i></span><span class="ac-val"><b data-u></b> <span class="mu">/ <span data-l></span></span></span></div>').join('');
+  const rows = ruleRows(a).map((r) => '<div class="ac-row" data-r="' + r.key + '" tabindex="0" data-tip=""><span>' + r.head + '</span><span class="ac-bar"><i></i></span><span class="ac-val">' + figure(r) + '</span>' + (r.key === 'target' ? '' : '<small class="ac-why-row mu" data-left></small>') + '</div>').join('');
   return idRow(a) + eqRow + rows + '<div class="ac-row ac-days"><span>Trading Days</span><span class="ac-val" data-k="days"></span></div>' + (a.rules.dailyLoss ? resetLine : '') + fill;
 }
 
@@ -31,7 +34,7 @@ function full(a, graph, sampled) {
   const eqGraph = graph ? '<div class="ac-eqg" data-k="graph"></div><span class="ac-key mu"><i class="start"></i>Starting Balance' + (a.rules ? '<i class="floor"></i>Max Loss Floor' : '') + (sampled ? '<span class="pill">Sample History</span>' : '') + '</span>' : '';
   const hero = '<div class="ac-hero">' + idRow(a) + eqRow + '<span class="ac-sub mu" data-k="sub"></span>' + eqGraph + (a.rules ? '<div class="ac-gs">' + rows.map((r) => gaugeHtml(r)).join('') + '</div>' : '') + '</div>';
   if (!a.rules) return hero + practice + '<p class="ac-why" data-k="why" hidden></p>';
-  const rules = rows.map((r) => '<section class="ac-rule" data-r="' + r.key + '"><div class="ac-rh"><b>' + r.label + '</b><span><b data-u></b> <span class="mu">/ <span data-l></span></span></span></div><span class="ac-bar' + (r.key === 'target' ? '' : ' marks') + '"><i></i></span><b class="ac-left" data-left></b><p class="mu" data-tx></p></section>').join('');
+  const rules = rows.map((r) => '<section class="ac-rule" data-r="' + r.key + '"><div class="ac-rh"><b>' + r.head + '</b><span>' + figure(r) + '</span></div><span class="ac-bar' + (r.key === 'target' ? '' : ' marks') + '"><i></i></span><b class="ac-left' + (r.key === 'target' ? '' : ' mu') + '" data-left></b><p class="mu" data-tx></p></section>').join('');
   return hero + '<p class="ac-why" data-k="why" hidden></p>' + rules + '<section class="ac-rule"><div class="ac-rh"><span>Trading Days</span><b data-k="days"></b></div><p class="mu">Days on which you traded.</p></section>' + (a.rules.dailyLoss ? resetLine : '');
 }
 
@@ -105,12 +108,18 @@ export function mountRulesCard(el, ctx, opts) {
       const u = row.querySelector('[data-u]');
       setText(u, r.value);
       u.className = r.tone === 'sk' ? '' : TONE_TEXT[r.tone] || '';
-      setText(row.querySelector('[data-l]'), r.limit);
+      const lim = row.querySelector('[data-l]');
+      if (lim) setText(lim, r.limit);
       const bar = row.querySelector('.ac-bar');
       bar.classList.remove('sk', 'ok', 'wa', 'no');
       if (r.tone) bar.classList.add(r.tone);
       bar.firstElementChild.style.width = width(r.frac);
-      if (!page) { row.setAttribute('data-tip', r.label + ' ' + r.value + ' of ' + r.limit + '. ' + r.tip + ' ' + r.left + '.'); continue; }
+      if (!page) {
+        const why = row.querySelector('[data-left]');
+        if (why) setText(why, r.left);
+        row.setAttribute('data-tip', (r.key === 'target' ? r.label + ' ' + r.value + ' of ' + r.limit : r.head + ' ' + r.value) + '. ' + r.tip + ' ' + r.left + '.');
+        continue;
+      }
       setText(row.querySelector('[data-left]'), r.left);
       setText(row.querySelector('[data-tx]'), r.tip);
     }
@@ -169,10 +178,10 @@ export function mountRulesStrip(el, ctx) {
       const warn = rows.some((r) => r.key !== 'target' && r.frac >= WARN_AT);
       const col = (r) => {
         const used = r.key === 'target' ? whole(a.rules.profitTarget.progress) : r.value;
-        const limit = r.key === 'target' ? a.rules.profitTarget.target : r.key === 'daily' ? a.rules.dailyLoss.limit : a.rules.maxLoss.limit;
-        return '<span class="ac-sc"><span>' + (r.key === 'target' ? 'Target' : r.label) + '</span><b><span class="' + (TONE_TEXT[r.tone] || '') + '">' + used + '</span> <span class="mu">/ ' + whole(limit) + '</span></b><span class="ac-bar ' + r.tone + '"><i style="width:' + width(r.frac) + '"></i></span></span>';
+        const of = r.key === 'target' ? ' <span class="mu">/ ' + whole(a.rules.profitTarget.target) + '</span>' : '';
+        return '<span class="ac-sc"><span>' + (r.key === 'target' ? 'Target' : r.label + ' Left') + '</span><b><span class="' + (TONE_TEXT[r.tone] || '') + '">' + used + '</span>' + of + '</b><span class="ac-bar ' + r.tone + '"><i style="width:' + width(r.frac) + '"></i></span></span>';
       };
-      html = '<button type="button" class="ac-sb' + (warn ? ' warn' : '') + '" style="grid-template-columns:repeat(' + rows.length + ',minmax(0,1fr))" aria-haspopup="dialog" aria-label="Rules: ' + esc(rows.map((r) => r.label + ' ' + r.value + ' of ' + r.limit).join(', ')) + '">' + rows.map(col).join('') + '</button>';
+      html = '<button type="button" class="ac-sb' + (warn ? ' warn' : '') + '" style="grid-template-columns:repeat(' + rows.length + ',minmax(0,1fr))" aria-haspopup="dialog" aria-label="Rules: ' + esc(rows.map((r) => r.head + ' ' + r.value + (r.key === 'target' ? ' of ' + r.limit : '')).join(', ')) + '">' + rows.map(col).join('') + '</button>';
     }
     el.hidden = !html;
     if (html !== last) { el.innerHTML = html; last = html; }

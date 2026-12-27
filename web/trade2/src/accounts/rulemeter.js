@@ -103,7 +103,7 @@ export function mountRuleMeter(el, ctx, opts) {
       bar.firstElementChild.style.width = (Math.max(0, Math.min(1, m.frac || 0)) * 100).toFixed(1) + '%';
       said.push(NAMES[k][0] + ' ' + m.value);
       const row = rows.find((r) => r.key === k);
-      if (!tap && row) item.setAttribute('data-tip', row.label + ' ' + row.value + ' of ' + row.limit + '. ' + row.tip);
+      if (!tap && row) item.setAttribute('data-tip', k === 'target' ? row.label + ' ' + row.value + ' of ' + row.limit + '. ' + row.tip : row.head + ' ' + row.value + '. ' + row.left + '. ' + row.tip);
     }
     if (isFinal(a)) {
       box.title = a.statusReason || '';

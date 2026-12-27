@@ -5,7 +5,7 @@ import { esc, on, h, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { usd } from '../core/format.js';
 import { paintEquity, hasEquity, dropEquity, isSample } from './equity.js';
-import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole } from './parts.js';
+import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole, lossRoom } from './parts.js';
 
 const TABS = [['all', 'All'], ['funded', 'Funded'], ['challenges', 'Challenges']];
 const GROUPS = [['practice', 'Practice'], ['evaluation', 'Challenges'], ['funded', 'Funded']];
@@ -35,8 +35,8 @@ function figures(a) {
   const r = a.rules;
   if (!r) return '';
   const fig = (label, value, tone) => '<span>' + label + ' <b class="num ' + tone + '">' + value + '</b></span>';
-  return (r.dailyLoss ? fig('Daily Left', whole(r.dailyLoss.left), lossTone(r.dailyLoss.used / r.dailyLoss.limit)) : '')
-    + (r.maxLoss ? fig('Max Left', whole(r.maxLoss.left), lossTone(r.maxLoss.used / r.maxLoss.limit)) : '')
+  return (r.dailyLoss ? fig('Daily Left', lossRoom(a, 'daily').left, lossTone(r.dailyLoss.used / r.dailyLoss.limit)) : '')
+    + (r.maxLoss ? fig('Max Left', lossRoom(a, 'max').left, lossTone(r.maxLoss.used / r.maxLoss.limit)) : '')
     + (r.profitTarget ? fig('Target', whole(r.profitTarget.progress) + ' / ' + whole(r.profitTarget.target), '') : '');
 }
 

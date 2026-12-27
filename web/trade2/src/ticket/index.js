@@ -427,7 +427,7 @@ function mountTicket(el, ctx, opts) {
       const rr = d.a && d.a.rules;
       rules.hidden = !rr || !signedIn();
       const fig = (v) => '<span class="num">' + usd(v, { d: 0 }) + '</span>';
-      const line = rr ? 'Daily Loss ' + fig(rr.dailyLoss.left) + ' left · Max Loss ' + fig(rr.maxLoss.left) + ' left' : '';
+      const line = rr ? 'Daily Loss ' + fig(Math.floor(rr.dailyLoss.left)) + ' left · Max Loss ' + fig(Math.floor(rr.maxLoss.left)) + ' left' : '';
       if (rules.dataset.v !== line) { rules.dataset.v = line; rules.innerHTML = line; }
     }
 

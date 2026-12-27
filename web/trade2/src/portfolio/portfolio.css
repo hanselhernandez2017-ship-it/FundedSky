@@ -9,6 +9,7 @@
 .pf-tiles .t2-meter{margin-top:var(--bar-gap)}
 .t2-gauges.pf-gauges{padding:16px}
 .pf-gauges .t2-g small{margin-top:4px}
+.pf-gauges .t2-g small.pf-why{max-width:100%;text-align:center;line-height:1.3;white-space:normal}
 .pf-plot .t2-hi,.pf-plot .t2-lo{color:var(--mu)}
 .pf-read{min-height:16px;font-size:11.5px}
 .pf-read+.t2-plot.pf-plot{margin-top:20px}

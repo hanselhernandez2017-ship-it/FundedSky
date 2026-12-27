@@ -5,15 +5,14 @@
 
 import { createStore } from '../core/store.js';
 import { notify } from '../core/notify.js';
-import { usd, usedPct } from '../core/format.js';
-import { WARN_AT, DANGER_AT } from './parts.js';
+import { usedPct } from '../core/format.js';
+import { WARN_AT, DANGER_AT, leftText } from './parts.js';
 
 /* the app's own rule thresholds: warning colour, then red with one flash and a notice */
 export const WARN_PCT = WARN_AT * 100;
 export const ALERT_PCT = DANGER_AT * 100;
 
-/* money left is rounded down, so the room is never overstated */
-export const leftText = (v) => usd(Math.floor(v + 1e-6), { d: 0 });
+export { leftText };
 
 const seen = createStore({ ruleSeen: {} }, ['ruleSeen']);
 let started = null;

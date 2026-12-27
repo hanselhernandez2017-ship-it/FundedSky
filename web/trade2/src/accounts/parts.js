@@ -36,7 +36,34 @@ export { usedPct };
 
 export const whole = (n) => usd(n, { d: 0 });
 
-/* The rules of one account as rows: { key, label, value, limit, frac, tone, left, tip }. */
+/* money left is rounded down, so the room is never overstated */
+export const leftText = (v) => usd(Math.floor(v + 1e-6), { d: 0 });
+
+/* The room before a loss floor, and the line that explains it. The gain or loss in the line is the shown figure minus the
+   limit, so the two always add up. 'daily' counts from the day's starting equity, a static Max Loss from the starting
+   balance, a trailing one from the highest closed balance until its floor reaches the starting balance.
+   -> { left, why } */
+export function lossRoom(a, key) {
+  const daily = key === 'daily';
+  const rule = daily ? a.rules.dailyLoss : a.rules.maxLoss;
+  /* a paused account has no room until the reset */
+  const raw = daily && a.status === 'halted' && a.haltedUntil ? 0 : rule.left;
+  const left = leftText(raw);
+  const limit = whole(rule.limit);
+  if (raw <= 0) return { left, why: (daily ? 'Today\u2019s loss' : 'Loss') + ' reached the ' + limit + ' limit' };
+  const trailing = !daily && rule.type === 'trailing';
+  if (trailing && rule.floor >= a.startBalance - 1e-6) return { left, why: 'Trailing stopped at ' + whole(a.startBalance) };
+  const diff = Math.floor(raw + 1e-6) - Math.round(rule.limit);
+  const head = (trailing ? 'Trailing limit ' : 'Limit ') + limit;
+  if (!diff) return { left, why: head };
+  const amount = whole(Math.abs(diff));
+  const what = trailing ? amount + (diff > 0 ? ' above' : ' below') + ' peak balance'
+    : (daily ? 'today\u2019s ' : 'total ') + (diff > 0 ? 'gain ' : 'loss ') + amount;
+  return { left, why: head + (diff > 0 ? ' + ' : ' \u2212 ') + what };
+}
+
+/* The rules of one account as rows: { key, label, head, value, limit, frac, tone, left, tip }. For the loss rules value is
+   the room left (frac is still the share used, for the bar) and left is the line that explains it. */
 export function ruleRows(a) {
   const r = a.rules;
   if (!r) return [];
@@ -46,12 +73,14 @@ export function ruleRows(a) {
     const pause = r.dailyLoss.action === 'pause';
     /* an evaluation fails ("Breached"); a funded account is closed (Terms 4.3) */
     const ends = a.kind === 'funded' ? 'Closes the account' : 'Breached';
-    out.push({ key: 'daily', label: 'Daily Loss', value: whole(r.dailyLoss.used), limit: whole(r.dailyLoss.limit), frac: df, tone: lossTone(df), left: usd(r.dailyLoss.left) + ' left today',
+    const room = lossRoom(a, 'daily');
+    out.push({ key: 'daily', label: 'Daily Loss', head: 'Daily Loss Left', value: room.left, limit: whole(r.dailyLoss.limit), frac: df, tone: lossTone(df), left: room.why,
       tip: (pause ? 'Trading pauses' : ends) + ' if equity falls to ' + usd(r.dailyLoss.floor) + ' before 00:00 UTC. Measured from the day\u2019s starting equity: the higher of your balance and your equity at 00:00 UTC. It resets then.' });
   }
   if (r.maxLoss) {
     const mf = r.maxLoss.used / r.maxLoss.limit;
-    out.push({ key: 'max', label: 'Max Loss', value: whole(r.maxLoss.used), limit: whole(r.maxLoss.limit), frac: mf, tone: lossTone(mf), left: usd(r.maxLoss.left) + ' left',
+    const room = lossRoom(a, 'max');
+    out.push({ key: 'max', label: 'Max Loss', head: 'Max Loss Left', value: room.left, limit: whole(r.maxLoss.limit), frac: mf, tone: lossTone(mf), left: room.why,
       tip: r.maxLoss.type === 'trailing'
         ? 'Closes the account if equity falls to ' + usd(r.maxLoss.floor) + ' at any time. This line follows your highest closed balance and stops at your starting balance of ' + usd(a.startBalance) + '.'
         : (a.kind === 'funded' ? 'Closes the account' : 'Breached') + ' if equity falls to ' + usd(r.maxLoss.floor) + ' at any time. Measured from your starting balance of ' + usd(a.startBalance) + '.' });
@@ -59,7 +88,7 @@ export function ruleRows(a) {
   if (r.profitTarget) {
     const p = r.profitTarget;
     const done = p.progress >= p.target;
-    out.push({ key: 'target', label: 'Profit Target', value: whole(p.progress), limit: whole(p.target), frac: p.progress / p.target, tone: done ? 'ok' : 'sk', left: done ? 'Target Reached' : usd(p.left) + ' to go',
+    out.push({ key: 'target', label: 'Profit Target', head: 'Profit Target', value: whole(p.progress), limit: whole(p.target), frac: p.progress / p.target, tone: done ? 'ok' : 'sk', left: done ? 'Target Reached' : usd(p.left) + ' to go',
       tip: 'Reached when your closed balance is ' + usd(a.startBalance + p.target) + ' or more with no open positions.' });
   }
   return out;

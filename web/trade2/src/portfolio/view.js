@@ -6,15 +6,17 @@ import { usd, pct, tone, usedPct } from '../core/format.js';
 import { loadHistory } from './history.js';
 import { initCurve } from './curve.js';
 import { initCards } from './cards.js';
+import { lossRoom } from '../accounts/parts.js';
 
 /* a 3/4 ring: how much of a limit or target is used */
-function gauge(label, frac, value, of, toneName, tip) {
+/* the loss rules pass no 'of': value is the room left and why the line that explains it */
+function gauge(label, frac, value, of, toneName, tip, why) {
   const f = Math.max(0, Math.min(1, frac || 0));
   const C = 2 * Math.PI * 30;
   const arc = C * 0.75;
-  return '<div class="t2-g ' + toneName + '" role="img" aria-label="' + esc(label + ': ' + value + ' of ' + of + '. ' + tip) + '"><svg viewBox="0 0 76 76" aria-hidden="true"><circle class="t2-gt" cx="38" cy="38" r="30" stroke-dasharray="' + arc + ' ' + C + '" transform="rotate(135 38 38)"/>'
+  return '<div class="t2-g ' + toneName + '" role="img" aria-label="' + esc(label + ': ' + value + (of ? ' of ' + of : '') + '. ' + (why ? why + '. ' : '') + tip) + '"><svg viewBox="0 0 76 76" aria-hidden="true"><circle class="t2-gt" cx="38" cy="38" r="30" stroke-dasharray="' + arc + ' ' + C + '" transform="rotate(135 38 38)"/>'
     + (f > 0.004 ? '<circle class="t2-gv" cx="38" cy="38" r="30" stroke-dasharray="' + (arc * f).toFixed(1) + ' ' + C + '" transform="rotate(135 38 38)"/>' : '')
-    + '</svg><b class="fig">' + usedPct(frac) + '%</b><span>' + label + '</span><small class="fig">' + value + ' <i>/ ' + of + '</i></small></div>';
+    + '</svg><b class="fig">' + usedPct(frac) + '%</b><span>' + label + '</span><small class="fig">' + value + (of ? ' <i>/ ' + of + '</i>' : '') + '</small>' + (why ? '<small class="fig pf-why"><i>' + why + '</i></small>' : '') + '</div>';
 }
 
 const lossTone = (f) => (f >= 0.9 ? 'no' : f >= 0.75 ? 'wa' : '');
@@ -40,8 +42,10 @@ export function mountPortfolioView(top, perf, ctx) {
     const d = r.dailyLoss.used / r.dailyLoss.limit;
     const m = r.maxLoss.used / r.maxLoss.limit;
     const k = (n) => usd(n, { d: 0 });
-    g.innerHTML = '<h2>Rules</h2><div class="t2-gs">' + gauge('Daily Loss', d, k(r.dailyLoss.used), k(r.dailyLoss.limit), lossTone(d), 'Equity floor ' + usd(r.dailyLoss.floor))
-      + gauge('Max Loss', m, k(r.maxLoss.used), k(r.maxLoss.limit), lossTone(m), 'Equity floor ' + usd(r.maxLoss.floor))
+    const day = lossRoom(a, 'daily');
+    const max = lossRoom(a, 'max');
+    g.innerHTML = '<h2>Rules</h2><div class="t2-gs">' + gauge('Daily Loss', d, day.left + ' left', '', lossTone(d), 'Equity floor ' + usd(r.dailyLoss.floor), day.why)
+      + gauge('Max Loss', m, max.left + ' left', '', lossTone(m), 'Equity floor ' + usd(r.maxLoss.floor), max.why)
       + (r.profitTarget ? gauge('Target', r.profitTarget.progress / r.profitTarget.target, k(Math.max(0, r.profitTarget.progress)), k(r.profitTarget.target), 'sk', 'Profit target') : '') + '</div>';
   }
 
