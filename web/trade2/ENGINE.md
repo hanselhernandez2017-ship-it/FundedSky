@@ -144,6 +144,9 @@ changes the position's TP / SL.
   direction:'Open Long'|'Close Long'|'Open Short'|'Close Short',
   kind:'order'|'take-profit'|'stop-loss'|'liquidation'|'breach', time }
 ```
+`liquidity` is `'taker'` for market orders, limits that cross the book, IOC limits, and a **stop limit that is marketable when
+it triggers** (that part fills at once as taker, up to its limit price). It is `'maker'` only for a resting limit that the book
+crosses later, including the unfilled rest of a triggered stop limit. The fee follows it (taker 0.045%, maker 0.015%).
 **Funding** `{ id, accountId, market, rate, positionSize, side, payment (+ received, − paid), time }`
 
 **Event** `{ type:'fill'|'order'|'funding'|'liquidation'|'rule'|'status'|'notice', level? ('warn'|'breach'|'pause'|'pass' for rule), accountId, market?, message?, data?, time }`
@@ -156,7 +159,9 @@ NO_LIQUIDITY UNKNOWN_ORDER UNKNOWN_MARKET UNKNOWN_ACCOUNT NOT_SUPPORTED RATE_LIM
 - **Markets:** 32 markets: 14 crypto, 7 stocks, 4 indices, 4 metals, 3 energy (`mock/markets.js`). Prices are sample starting
   points. Leverage follows the live classes. `?demo=1` adds a long-name market and a 7-digit-price market.
 - **Feed** (`mock/feed.js`):
-  - Seeded random walk with occasional jumps.
+  - Seeded random walk with occasional jumps. Sample history uses mild volatility clusters plus a slow trend term, so the
+    chart reads like a market rather than noise.
+  - The tape starts with 40 seeded prints per market (also with `?freeze=1`, where no tick runs).
   - The book is rebuilt every 100 ms around the mid. Prints come every 0.2–2 s.
   - Candles for 1m–1D: generated history ending at the current price, then built live from the prints.
   - Each timeframe's history is generated on its own, so 1m bars don't sum exactly to 1h bars.
@@ -173,8 +178,9 @@ NO_LIQUIDITY UNKNOWN_ORDER UNKNOWN_MARKET UNKNOWN_ACCOUNT NOT_SUPPORTED RATE_LIM
     - Isolated: margin is fixed at entry.
   - Liquidation: all positions when cross equity ≤ maintenance; a single position for isolated.
   - Rules are checked every tick. Funding is paid every hour, on the hour. The day rolls at 00:00 UTC.
-- **Sample accounts** (`mock/seed.js`): Practice, Classic 1-Step 50K (open BTC long and an ETH limit), 2-Step 100K Phase 2
-  (84% of Daily Loss used), Funded 50K, Funded 25K (payout review), a breached account and a passed account. All sample data.
+- **Sample accounts** (`mock/seed.js`): Practice, Classic 1-Step 50K (BTC long with TP and SL, ETH short, SOL long, a resting
+  BTC Buy Limit), 2-Step 100K Phase 2 (84% of Daily Loss used), Funded 50K, Funded 25K (payout review), a breached account
+  and a passed account. All sample data.
 - **Mock-only `engine.debug`:** `pause resume step setPrice fundingNow dayRollNow setAccountStatus setMarketStatus
   setFeedStatus setSession scenario faults now`. The real adapter has no `debug`.
 

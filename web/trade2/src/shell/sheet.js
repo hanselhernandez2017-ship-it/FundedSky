@@ -30,6 +30,39 @@ export function closeSheets() {
 }
 addEventListener('hashchange', closeSheets);
 
+/* Back closes the top sheet instead of leaving the screen. The whole stack shares ONE history entry, pushed with the same
+   address when the first sheet opens ({ t2sheet: 1 }), so the hash router never sees it:
+   - Back (popstate at the same address) closes the top sheet; if a lower sheet is still open, the entry is pushed again.
+   - Closing the last sheet any other way (X, Esc, swipe, a button) removes the entry with history.back() one task later,
+     unless a new sheet opened in the meantime (it takes the entry over). That popstate is skipped.
+   - A route change from inside a sheet replaces the entry (router.go and the link guard below), so no dead entry is left.
+   - After a refresh the restored entry has no sheet; it is cleared at boot. */
+let histUrl = null;
+let skipPops = 0;
+const ownEntry = () => !!(history.state && history.state.t2sheet);
+function pushEntry() {
+  try {
+    history.pushState({ ...(history.state || {}), t2sheet: 1 }, '');
+    histUrl = location.href;
+  } catch (e) { histUrl = null; }
+}
+function dropEntryLater() {
+  setTimeout(() => {
+    if (stack.length || !ownEntry() || location.href !== histUrl) return;
+    skipPops++;
+    history.back();
+  }, 0);
+}
+addEventListener('popstate', () => {
+  if (skipPops) { skipPops--; return; }
+  if (!stack.length || location.href !== histUrl) return;
+  stack[stack.length - 1].close(true);
+  if (stack.length) pushEntry();
+});
+if (ownEntry()) {
+  try { history.replaceState(null, ''); } catch (e) { /* a frame with no address */ }
+}
+
 function watchViewport(on1) {
   const vv = window.visualViewport;
   if (!vv) return;
@@ -65,7 +98,8 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
 
   let closed = false;
   let cleanup = () => {};
-  const entry = { sheet, close: () => close() };
+  const entry = { sheet, close: (fromBack) => close(fromBack) };
+  if (!stack.length && !(ownEntry() && location.href === histUrl)) pushEntry();
   stack.push(entry);
   if (stack.length === 1) watchViewport(true);
   if (phone) wrap.addEventListener('touchmove', guardTouch, { passive: false });
@@ -80,7 +114,7 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
     if (f) f.focus({ preventScroll: true });
   });
 
-  function close() {
+  function close(fromBack) {
     if (closed) return;
     closed = true;
     wrap.dataset.open = '0';
@@ -88,6 +122,7 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
     const i = stack.indexOf(entry);
     if (i >= 0) stack.splice(i, 1);
     if (!stack.length) watchViewport(false);
+    if (!stack.length && fromBack !== true) dropEntryLater();
     if (document.activeElement && sheet.contains(document.activeElement)) document.activeElement.blur();
     const done = () => {
       try { cleanup(); } catch (e) { console.error(e); }
@@ -104,6 +139,12 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
   document.addEventListener('keydown', onKey, true);
   wrap.addEventListener('click', (e) => {
     if (e.target === wrap || e.target.closest('.t2-x')) close();
+    /* a link to another screen replaces the sheet's history entry, so Back from that screen returns to the trade screen */
+    const a = e.target.closest('a[href^="#/"]');
+    if (a && !e.defaultPrevented && ownEntry() && location.href === histUrl) {
+      e.preventDefault();
+      location.replace(a.getAttribute('href'));
+    }
   });
   sheet.addEventListener('focusin', () => setTimeout(onViewport, 300));
   sheet.addEventListener('focusout', () => setTimeout(onViewport, 100));

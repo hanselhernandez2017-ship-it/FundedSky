@@ -453,7 +453,12 @@ function mountChart(el, ctx, opts) {
     }
     return '<div class="ch-skel" aria-hidden="true">' + c + '</div><div class="ch-sk-msg"><span class="ch-brand">fundedsky</span><span class="ch-sk-row"><span class="ch-spin" aria-hidden="true"></span><span>Loading ' + esc(m.id) + ' \u00b7 ' + calc.TFS[tf].label + '</span></span></div>';
   }
-  function visibleBars() { return st.mode === 'phone' && !st.land ? 70 : 150; }
+  /* Default view by bar width, not a fixed count: about 6px per bar on a phone, 7px on desktop and in landscape. */
+  function visibleBars() {
+    const w = box.clientWidth || (st.mode === 'phone' ? 320 : 720);
+    const sp = st.mode === 'phone' && !st.land ? 6 : 7;
+    return Math.max(40, Math.min(220, Math.round((w - 64) / sp)));
+  }
 
   async function load() {
     const m = mkt();
@@ -895,6 +900,10 @@ function mountChart(el, ctx, opts) {
     buildLegend();
     overlay.sync();
     makeWatermark();
+    /* landscape: the floating Buy / Sell sit low on the pane, so the candles keep clear of them */
+    chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.1, bottom: v ? 0.24 : 0.1 } });
+    /* the pane just changed width: start again from the default bar width for the new shape */
+    requestAnimationFrame(() => { if (bars.length) chart.timeScale().setVisibleLogicalRange({ from: bars.length - visibleBars(), to: bars.length + 8 }); });
   }
   const app = el.closest('.t2');
   const landObs = app && window.MutationObserver ? new MutationObserver(syncLand) : null;

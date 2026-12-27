@@ -40,6 +40,7 @@ function mountTables(el, ctx, opts) {
   const portfolio = opts.variant === 'portfolio';
   const tabs = phone ? PHONE_TABS : TABS;
   el.classList.add('tb', phone ? 'tb-phone' : 'tb-desk');
+  if (portfolio) el.classList.add('tb-port');
   let data = {};
   let loaded = {};
   let failed = {};
@@ -81,6 +82,9 @@ function mountTables(el, ctx, opts) {
   const current = () => (phone ? (view.tab === 'positions' || view.tab === 'orders' ? view.tab : view.sub) : view.tab);
 
   /* rows of the tab on screen: market filter, date range, then sort (newest first by default) */
+  /* the desktop panel is narrow below about 1060px (screens under 1380px wide): see columns() in rows.js */
+  const narrow = () => !phone && el.clientWidth > 0 && el.clientWidth < 1060;
+
   function rowsOf(tab, cols) {
     let rows = data[tab] || [];
     if (onlyThis()) rows = rows.filter((r) => r.market === ctx.store.get().market);
@@ -176,7 +180,8 @@ function mountTables(el, ctx, opts) {
     if (failed[tab]) return message('err:' + tab, '<div class="empty tb-empty" role="alert"><span class="tb-ei no" aria-hidden="true">' + ICON.warn + '</span><b>Couldn\'t Load ' + NOUN[tab] + '</b><button class="btn sm" data-act="retry">Retry</button></div>');
     if (!loaded[tab]) return skeleton();
     const p = perms();
-    const cols = phone ? null : columns(ctx, tab, p, spark);
+    const nar = narrow();
+    const cols = phone ? null : columns(ctx, tab, p, spark, nar);
     const rows = rowsOf(tab, cols);
     const more = PAST.includes(tab) && (data[tab] || []).length >= view.limit;
     if (!rows.length) {
@@ -188,7 +193,7 @@ function mountTables(el, ctx, opts) {
       return message('empty:' + tab + filtered[0] + cta.length, emptyHtml(tab, filtered[0], filtered[1], cta));
     }
     const sort = view.sort[tab];
-    const sig = 'list:' + tab + ':' + more + (phone ? '' : ':' + (sort ? sort.id + sort.dir : '') + ':' + p.canClose + p.canCancel);
+    const sig = 'list:' + tab + ':' + more + (phone ? '' : ':' + (sort ? sort.id + sort.dir : '') + ':' + p.canClose + p.canCancel + (nar ? ':n' : ''));
     if (sig !== shape) {
       shape = sig;
       force = true;
@@ -197,7 +202,7 @@ function mountTables(el, ctx, opts) {
       const moreBtn = more ? '<div class="tb-more"><button class="btn sm" data-act="more">Load More</button></div>' : '';
       body.innerHTML = phone
         ? '<div class="tb-cards"></div>' + moreBtn
-        : '<table data-t="' + tab + '"><thead><tr>' + cols.map((c) => {
+        : '<table data-t="' + tab + '"' + (nar ? ' class="tb-narrow"' : '') + '><thead><tr>' + cols.map((c) => {
           const on1 = sort && sort.id === c.id;
           const cls = (c.left ? 'l ' : '') + (c.stick ? 'tb-stick ' : '') + (c.stickR ? 'tb-stickr' : '');
           const head = c.headHtml != null ? c.headHtml : c.sort ? '<button class="tb-th" data-sort="' + c.id + '">' + c.head + '<span aria-hidden="true">' + (on1 ? (sort.dir === 'asc' ? '\u2191' : '\u2193') : '') + '</span></button>' : c.head;
@@ -214,7 +219,9 @@ function mountTables(el, ctx, opts) {
     if (phone) {
       node = document.createElement('div');
       node.className = 'tb-sw';
-      node.innerHTML = '<div class="tb-under"></div><article class="tb-card">' + shapeParts.map(([cls], i) => '<div class="' + cls + '" data-s="' + i + '"></div>').join('') + '</article>';
+      const cmp = shapeParts.some(([cls]) => cls === 'tb-xtra');
+      node.innerHTML = '<div class="tb-under"></div><article class="tb-card' + (cmp ? ' cmp' : '') + '">' + shapeParts.map(([cls], i) => '<div class="' + cls + '" data-s="' + i + '"></div>').join('')
+        + (cmp ? '<button type="button" class="tb-exp" data-act="expand" aria-expanded="false" aria-label="Details for ' + esc(key) + '">' + ICON.chev + '</button>' : '') + '</article>';
       node.querySelector('.tb-under').inert = true;
     } else {
       node = document.createElement('tr');
@@ -259,7 +266,7 @@ function mountTables(el, ctx, opts) {
     for (const r of rows) {
       const key = keyOf(tab, r);
       let rec = cache.get(key);
-      const card = phone ? cardParts(ctx, tab, r, p, spark) : null;
+      const card = phone ? cardParts(ctx, tab, r, p, spark, !portfolio) : null;
       const parts = phone ? card.parts.map((x) => x[1]) : cols.map((c) => c.html(r));
       if (!rec) { rec = makeRow(key, cols, card && card.parts); cache.set(key, rec); fresh.push(rec.node); }
       parts.forEach((html, i) => {
@@ -462,6 +469,11 @@ function mountTables(el, ctx, opts) {
     else if (name === 'goto') ctx.router.go('trade', key && pos ? pos.market : btn.textContent);
     else if (name === 'allmarkets') setOnly(false);
     else if (name === 'toticket') focusTicket();
+    else if (name === 'expand') {
+      const open1 = btn.getAttribute('aria-expanded') !== 'true';
+      btn.setAttribute('aria-expanded', String(open1));
+      btn.closest('.tb-card').classList.toggle('x', open1);
+    }
   }
 
   /* desktop empty state: the ticket is already on screen, so move to it */
@@ -516,6 +528,8 @@ function mountTables(el, ctx, opts) {
       if (swipe && b.closest('.tb-under')) swipe.close();
       act(b.dataset.act, b);
     }),
+    /* a tap anywhere on a slim position row (not on a button) opens or closes its details */
+    on(el, 'click', '.tb-card.cmp', (e, c) => { if (!e.target.closest('button,a,input')) c.querySelector('.tb-exp').click(); }),
     on(el, 'submit', '.tb-inline', (e, f) => { e.preventDefault(); sendInline(f); }),
     on(el, 'keydown', '.tb-inline', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endInline(true); } }),
     on(el, 'change', '[data-only]', (e, c) => setOnly(c.checked)),
@@ -534,7 +548,8 @@ function mountTables(el, ctx, opts) {
   body.addEventListener('pointerover', enter);
   body.addEventListener('pointerleave', leave);
   body.addEventListener('scroll', scrolled, { passive: true });
-  const ro = window.ResizeObserver ? new ResizeObserver(() => { totals(); fades(); }) : null;
+  let wasNarrow = narrow();
+  const ro = window.ResizeObserver ? new ResizeObserver(() => { if (narrow() !== wasNarrow) { wasNarrow = narrow(); paint(true); } totals(); fades(); }) : null;
   if (ro) { ro.observe(body); ro.observe(el); }
   watch();
 

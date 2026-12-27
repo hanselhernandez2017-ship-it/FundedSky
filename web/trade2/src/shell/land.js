@@ -4,10 +4,36 @@
    key 'landscape', which a chart toolbar may set too). iPhone cannot lock orientation, so in portrait it asks to turn the phone. */
 
 import { h, on, setText, esc } from '../core/dom.js';
-import { price, pct } from '../core/format.js';
+import { price, pct, usedPct } from '../core/format.js';
 import { ICON } from '../core/icons.js';
 
 export const HANDHELD_LAND = '(orientation: landscape) and (max-height: 500px) and (pointer: coarse)';
+
+/* What the landscape chart says about the account and the market, and which of its Buy / Sell buttons still work. The same
+   order as the ticket's reasons (ticket/index.js reason()). block: 'all', 'buy' or 'sell' (close only: the side that would
+   open more), or null. -> { tone, text, why, block, act } or null when trading is normal. */
+export function landState(ctx, tick, pos) {
+  const s = ctx.store.get();
+  if (!s.session.signedIn) return { tone: 'sk', text: 'Sign In To Trade', why: 'Watch any market. Sign in to trade it.', block: 'all', act: 'signin' };
+  const a = ctx.account();
+  if (!a) return { tone: '', text: 'No Account', why: 'Get an account to start trading.', block: 'all' };
+  if (a.status === 'breached') return { tone: 'no', text: 'Account Breached \u00b7 Read Only', why: a.statusReason || 'This account is read only.', block: 'all' };
+  if (a.status === 'passed') return { tone: 'sk', text: 'Account Passed \u00b7 Read Only', why: a.statusReason || 'This account is read only.', block: 'all' };
+  if (a.status === 'halted' && a.haltedUntil) return { tone: 'no', text: 'Daily Loss Reached \u00b7 Until 00:00 UTC', why: 'Trading stops until 00:00 UTC. You can still cancel orders.', block: 'all' };
+  if (a.status === 'halted') return { tone: 'wa', text: 'Trading Paused', why: a.statusReason || 'Trading on this account is paused.', block: 'all' };
+  const t = tick || {};
+  if (t.status === 'halted') return { tone: 'wa', text: 'Market Paused', why: t.statusReason || 'Orders, fills and triggers wait until it reopens.', block: 'all' };
+  const c = s.conn;
+  if (c && ['reconnecting', 'paused', 'down'].includes(c.state)) return { tone: 'wa', text: 'Prices Paused', why: 'Reconnecting to the price feed. Orders open again when prices return.', block: 'all' };
+  if (a.status === 'payout-review' || a.status === 'close-only' || t.status === 'close-only') {
+    const why = a.status === 'payout-review' ? 'Payout under review: you can reduce or close positions.' : (t.status === 'close-only' ? t.statusReason : a.statusReason) || 'You can reduce or close positions.';
+    return { tone: '', text: (a.status === 'payout-review' ? 'Payout Review \u00b7 ' : '') + 'Close Only', why, block: pos ? (pos.side === 'long' ? 'buy' : 'sell') : 'all' };
+  }
+  const dl = a.rules && a.rules.dailyLoss;
+  const used = dl && dl.limit ? dl.used / dl.limit : 0;
+  if (used >= 0.75) return { tone: used >= 0.9 ? 'no' : 'wa', text: 'Daily Loss ' + usedPct(used) + '% Used', why: 'If equity falls to the Daily Loss floor before 00:00 UTC, the account stops trading.', block: null };
+  return null;
+}
 
 export function initLandscape(root, ctx, openTicket) {
   const mq = matchMedia(HANDHELD_LAND);
@@ -36,13 +62,51 @@ export function initLandscape(root, ctx, openTicket) {
     document.documentElement.classList.add('t2-landon');
     ui = h('<div class="t2-landui"><div class="t2-landl"><button class="t2-landm" aria-label="Change market, now ' + esc(m.id) + '"><b>' + esc(m.id) + '</b>' + ICON.chev + '</button><b class="fig" data-k="p"></b><span class="fig t2-chg" data-k="c"></span></div>'
       + '<button class="btn sm t2-landx">Exit</button><div class="t2-turnmsg" role="status">Turn Your Phone For A Wider Chart</div>'
-      + '<div class="t2-landact"><button class="t2-buy" data-side="buy">Buy</button><button class="t2-sell" data-side="sell">Sell</button></div></div>');
+      + '<div class="t2-landact"><button type="button" class="t2-landst" id="t2landst" hidden></button><div class="t2-landbs"><button class="t2-buy" data-side="buy" aria-describedby="t2landst">Buy</button><button class="t2-sell" data-side="sell" aria-describedby="t2landst">Sell</button></div></div></div>');
     app.appendChild(ui);
     const left = ui.querySelector('.t2-landl');
     const ro = new ResizeObserver(() => app.style.setProperty('--landl', left.offsetWidth + 'px'));
     ro.observe(left);
     let last = null;
+    let tick = null;
+    let pos = null;
+    let stKey = null;
+    const stEl = ui.querySelector('.t2-landst');
+    const paintState = () => {
+      const st = landState(ctx, tick, pos);
+      const key = st ? [st.tone, st.text, st.why, st.block, st.act].join('|') : '';
+      if (key === stKey) return;
+      stKey = key;
+      stEl.hidden = !st;
+      stEl.className = 't2-landst' + (st && st.tone ? ' ' + st.tone : '') + (st && st.act ? ' act' : '');
+      stEl.disabled = !(st && st.act);
+      stEl.textContent = st ? st.text : '';
+      stEl.title = st ? st.why : '';
+      stEl.setAttribute('aria-label', st ? st.text + '. ' + st.why : '');
+      ui.querySelectorAll('.t2-landact [data-side]').forEach((b) => {
+        const off = !!st && (st.block === 'all' || st.block === b.dataset.side);
+        b.disabled = off;
+        b.title = off ? st.why : '';
+      });
+    };
+    let unsubAcct = () => {};
+    const watchAcct = () => {
+      unsubAcct();
+      unsubAcct = () => {};
+      pos = null;
+      const s = ctx.store.get();
+      if (s.session.signedIn && s.accountId) {
+        unsubAcct = ctx.engine.subscribe('account', { accountId: s.accountId }, (p) => {
+          pos = (p.positions || []).find((x) => x.market === m.id) || null;
+          paintState();
+        });
+      }
+      paintState();
+    };
     const unsub = ctx.engine.subscribe('ticker', { market: m.id }, (t) => {
+      const was = tick && tick.status;
+      tick = t;
+      if (t.status !== was) paintState();
       const p = left.querySelector('[data-k="p"]');
       const c = left.querySelector('[data-k="c"]');
       setText(p, price(t.last, m));
@@ -54,9 +118,13 @@ export function initLandscape(root, ctx, openTicket) {
     const offs = [
       on(ui, 'click', '.t2-landx', () => { if (mq.matches) dismissed = true; ctx.store.set({ landscape: false }); sync(); }),
       on(ui, 'click', '.t2-landm', () => ctx.router.go('markets')),
-      on(ui, 'click', '[data-side]', (e, b) => openTicket(b.dataset.side))
+      on(ui, 'click', '[data-side]', (e, b) => { if (!b.disabled) openTicket(b.dataset.side); }),
+      on(ui, 'click', '.t2-landst.act', () => ctx.signIn()),
+      ctx.store.watch(['accountId', 'session'], watchAcct),
+      ctx.store.watch(['accounts', 'conn'], paintState)
     ];
-    undo = () => { offs.forEach((f) => f()); unsub(); ro.disconnect(); };
+    watchAcct();
+    undo = () => { offs.forEach((f) => f()); unsub(); unsubAcct(); ro.disconnect(); };
     turn();
   }
 

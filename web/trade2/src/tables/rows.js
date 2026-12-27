@@ -69,29 +69,52 @@ const col = (id, head, sort, html, extra) => ({ id, head, sort, html, ...extra }
 const marketBtn = (r) => '<button class="tb-mkt" data-act="goto" title="Show ' + esc(r.market) + '">' + esc(r.market) + '</button>';
 const sidePill = (long, text) => '<span class="pill tb-side ' + (long ? 'ok' : 'no') + '">' + esc(text) + '</span>';
 
-export function columns(ctx, tab, perms, spark) {
+export function columns(ctx, tab, perms, spark, narrow) {
   const M = (r) => ctx.market(r.market);
   const market = (sticky) => col('market', 'Market', (r) => r.market, marketBtn, { left: true, stick: sticky });
   const time = (key) => col('time', 'Time', (r) => r[key], (r) => when(r[key]), { left: true });
   const side = col('side', 'Side', (r) => r.side, (r) => sidePill(r.side === 'buy', sideWord(r.side)), { left: true });
   const type = col('type', 'Type', (r) => r.type, (r) => esc(TYPE_LABEL[r.type] || r.type) + (r.wholePosition ? ' ' + pill('Position') : ''), { left: true });
 
-  if (tab === 'positions') return [
-    col('market', 'Market', (r) => r.market, (r) => marketBtn(r) + ' ' + sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7'), { left: true, stick: true }),
-    col('size', 'Size / Value', (r) => r.notional, (r) => two(num(size(r.size, M(r)) + ' ' + M(r).base, sideCls(r.side)), num(usd(r.notional)))),
-    col('entry', 'Entry', (r) => r.entryPrice, (r) => num(price(r.entryPrice, M(r)))),
-    col('mark', 'Mark', (r) => r.markPrice, (r) => num(price(r.markPrice, M(r)))),
-    col('liq', 'Liq. Price', (r) => r.liqPrice || 0, (r) => liqHtml(r, M(r))),
-    col('margin', 'Margin', (r) => r.margin, (r) => two(num(usd(r.margin)), r.marginMode === 'cross' ? 'Cross' : 'Isolated')),
-    col('pnl', 'Unrealized PnL', (r) => r.unrealizedPnl, (r) => '<span title="' + esc(fundNote(r)) + '">' + two(num(usd(r.unrealizedPnl, { sign: true }), tone(r.unrealizedPnl)), num(pct(r.roe), tone(r.unrealizedPnl))) + '</span>'),
-    col('spark', 'Since Entry', null, (r) => spark(r, 64, 22)),
-    col('tpsl', 'TP / SL', null, (r) => (perms.canClose
-      ? '<button class="tb-edit num" data-act="tpsl" aria-haspopup="dialog" aria-label="Edit TP / SL for ' + esc(r.market) + '">' + tpslText(r, M(r)) + PENCIL + '</button>'
-      : num(tpslText(r, M(r))))),
-    col('act', 'Close', null, (r) => (perms.canClose
+  if (tab === 'positions') {
+    const pnl = col('pnl', 'Unrealized PnL', (r) => r.unrealizedPnl, (r) => '<span title="' + esc(fundNote(r)) + '">' + two(num(usd(r.unrealizedPnl, { sign: true }), tone(r.unrealizedPnl)), num(pct(r.roe), tone(r.unrealizedPnl))) + '</span>');
+    const tpsl = col('tpsl', 'TP / SL', null, (r) => (perms.canClose
+      ? '<button class="tb-edit num" data-act="tpsl" aria-haspopup="dialog" aria-label="Edit TP / SL for ' + esc(r.market) + '">' + tpslCell(r, M(r)) + PENCIL + '</button>'
+      : num(tpslCell(r, M(r)))));
+    const close = col('act', 'Close', null, (r) => (perms.canClose
       ? '<span class="tb-btns"><button class="btn sm" data-act="closemkt" aria-label="Close ' + esc(r.market) + ' at market">Market</button><button class="btn sm" data-act="closelim" aria-haspopup="dialog" aria-label="Close ' + esc(r.market) + ' at limit">Limit</button></span>'
-      : span('Read Only', 'mu')), { stickR: true })
-  ];
+      : span('Read Only', 'mu')), { stickR: true });
+    const sizeCol = col('size', 'Size / Value', (r) => r.notional, (r) => two(num(size(r.size, M(r)) + ' ' + M(r).base, sideCls(r.side)), num(usd(r.notional))));
+    const liq = col('liq', 'Liq. Price', (r) => r.liqPrice || 0, (r) => liqHtml(r, M(r)));
+    const margin = col('margin', 'Margin', (r) => r.margin, (r) => two(num(usd(r.margin)), r.marginMode === 'cross' ? 'Cross' : 'Isolated'));
+    /* narrow: TP over SL */
+    const tpslCell = (r, m) => (narrow ? two(r.tp ? price(r.tp, m) : '\u2014', r.sl ? price(r.sl, m) : '\u2014') : tpslText(r, m));
+    const marketCol = (stack) => col('market', 'Market', (r) => r.market, (r) => (stack ? '<span class="tb-mstack">' : '') + marketBtn(r) + ' ' + sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + (stack ? '</span>' : ''), { left: true, stick: true });
+    /* A narrow panel (about 1024-1279px wide screens): Since Entry goes, Mark sits under Entry and the market's pill under its
+       name, and PnL moves next to the prices, so PnL is always in view next to the sticky Close column without scrolling. */
+    if (narrow) return [
+      marketCol(true),
+      sizeCol,
+      col('entry', 'Entry / Mark', (r) => r.entryPrice, (r) => two(num(price(r.entryPrice, M(r))), num(price(r.markPrice, M(r))))),
+      pnl,
+      liq,
+      margin,
+      tpsl,
+      close
+    ];
+    return [
+      marketCol(false),
+      sizeCol,
+      col('entry', 'Entry', (r) => r.entryPrice, (r) => num(price(r.entryPrice, M(r)))),
+      col('mark', 'Mark', (r) => r.markPrice, (r) => num(price(r.markPrice, M(r)))),
+      liq,
+      margin,
+      pnl,
+      col('spark', 'Since Entry', null, (r) => spark(r, 64, 22)),
+      tpsl,
+      close
+    ];
+  }
   if (tab === 'orders') return [
     time('createdAt'),
     market(true),
@@ -141,8 +164,23 @@ const headRow = (market, pills, right) => '<b class="tb-sym">' + esc(market) + '
 const btn = (act, label, cls) => '<button class="btn ' + (cls || '') + '" data-act="' + act + '">' + label + '</button>';
 
 /* -> { parts: [[class, html]], swipe: [[act, label, cls, icon]] } */
-export function cardParts(ctx, tab, r, perms, spark) {
+export function cardParts(ctx, tab, r, perms, spark, compact) {
   const m = ctx.market(r.market);
+  if (tab === 'positions' && compact) {
+    /* Under the chart (design A phone): a slim row, market and side over size / entry / liq, PnL and ROE on the right.
+       Tapping it opens the rest (tb-xtra: the details and the buttons); swiping still gives TP / SL and Close. */
+    const t = tone(r.unrealizedPnl);
+    return {
+      parts: [
+        ['tb-hd', headRow(r.market, sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7'))],
+        ['tb-cpnl', '<b class="num ' + t + '" title="' + esc(fundNote(r)) + '">' + usd(r.unrealizedPnl, { sign: true }) + '</b><span class="num ' + t + '">' + pct(r.roe) + '</span>'],
+        ['tb-line', num(size(r.size, m) + ' ' + m.base, sideCls(r.side)) + '<i>\u00b7</i>Entry ' + num(price(r.entryPrice, m)) + '<i>\u00b7</i>Liq. ' + liqHtml(r, m)],
+        ['tb-xtra', '<div class="tb-grid">' + kv([['Mark', num(price(r.markPrice, m))], ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin)) + ' <span class="mu">' + (r.marginMode === 'cross' ? 'Cross' : 'Isolated') + '</span>'], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]]) + '</div>'
+          + (perms.canClose ? '<div class="tb-act">' + btn('tpsl', 'TP / SL') + btn('closelim', 'Close Limit') + btn('closemkt', 'Close Market') + '</div>' : '')]
+      ],
+      swipe: perms.canClose ? [['tpsl', 'TP / SL', 'sk', PENCIL], ['closemkt', 'Close', 'no', ICON.close]] : []
+    };
+  }
   if (tab === 'positions') {
     const t = tone(r.unrealizedPnl);
     return {

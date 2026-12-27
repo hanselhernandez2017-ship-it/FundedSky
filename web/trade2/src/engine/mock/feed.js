@@ -51,14 +51,18 @@ export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets
     const out = [];
     let c = endPrice;
     let lv = 0;
+    let tr = 0;
+    /* Calmer than a pure random walk, so the sample chart reads like a market: mild volatility clusters and a slow trend
+       term (swings that last tens of bars), with smaller per-bar noise. */
     for (let i = 0; i < n; i++) {
       lv = 0.96 * lv + 0.22 * r.normal();
-      const sg = sigma * Math.exp(lv * 0.6);
-      const ret = sg * r.normal() + sg * 0.02;
+      tr = 0.97 * tr + 0.24 * r.normal();
+      const sg = sigma * Math.exp(lv * 0.3);
+      const ret = sg * (0.62 * r.normal() + 0.32 * tr) + sg * 0.04;
       const close = c;
       const open = c / Math.exp(ret);
-      const hi = Math.max(open, close) * Math.exp(Math.abs(r.normal()) * sg * 0.45);
-      const lo = Math.min(open, close) * Math.exp(-Math.abs(r.normal()) * sg * 0.45);
+      const hi = Math.max(open, close) * Math.exp(Math.abs(r.normal()) * sg * 0.32);
+      const lo = Math.min(open, close) * Math.exp(-Math.abs(r.normal()) * sg * 0.32);
       const volume = volPerSec * tfSec * Math.exp(0.45 * r.normal()) * (0.6 + 1.6 * Math.min(3, Math.abs(ret) / sigma));
       const t = s.m.tick;
       out.push({ time: endTime - i * tfSec, open: roundTo(open, t), high: roundTo(hi, t), low: roundTo(lo, t), close: roundTo(close, t), volume: roundTo(volume, s.m.sizeStep) });
@@ -162,6 +166,25 @@ export function createFeed({ seed, now, volMult = 1, nextFundingAt, extraMarkets
     s.open24 = bars[0].open;
     s.high24 = Math.max(...bars.map((b) => b.high));
     s.low24 = Math.min(...bars.map((b) => b.low));
+  }
+
+  /* Recent prints before the first tick, so the tape is never empty (also with ?freeze=1, where no tick runs). Seeded per
+     market, at the current best bid / ask give or take a few book steps; they use their own random stream, so prices and
+     ticks are unchanged. */
+  for (const [id, s] of S) {
+    const r = makeRng(seed + ':tape:' + id);
+    const b = rawBook(s);
+    const t0 = now();
+    let at = t0;
+    let drift = 0;
+    for (let j = 0; j < 40; j++) {
+      const side = r.uniform() < 0.52 ? 'buy' : 'sell';
+      const p = j ? roundTo((side === 'buy' ? b.asks[0][0] : b.bids[0][0]) + drift * s.bookTick, s.m.tick) : s.last;
+      const q = roundTo(Math.max(s.m.sizeStep, s.levelSize * 0.15 * Math.exp(1.1 * r.normal())), s.m.sizeStep);
+      s.trades.push({ id: 'T' + tradeSeq++, market: id, price: p, size: q, side, time: Math.round(at) });
+      at -= s.printEvery * 1000 * (0.3 + 1.4 * r.uniform());
+      drift = Math.max(-6, Math.min(6, drift + (r.uniform() < 0.5 ? -1 : 1) * (r.uniform() < 0.4 ? 1 : 0)));
+    }
   }
 
   /* ---------- one tick ---------- */

@@ -14,6 +14,12 @@ export function phaseLabel(a) {
   return 'Phase 1';
 }
 
+/* " · Phase 2" after the name, unless the name already says it ("Practice Account", "Funded 50K", a label with the phase) */
+export function phaseSuffix(a) {
+  const ph = phaseLabel(a);
+  return String(a.label || '').toLowerCase().includes(ph.toLowerCase()) ? '' : ph;
+}
+
 export function statusPill(a) {
   return '<span class="pill ' + (STATUS_TONE[a.status] || '') + '">' + esc(STATUS_LABEL[a.status] || a.status) + '</span>';
 }

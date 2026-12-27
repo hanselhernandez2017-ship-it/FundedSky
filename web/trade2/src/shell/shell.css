@@ -268,14 +268,28 @@ html.t2-landon,html.t2-landon body{overflow:hidden}
 html[data-theme=light] .t2-land .t2-ppanel[data-panel=chart]{background:var(--p1)}
 .t2-chg{font-size:11.5px;font-weight:600}
 .t2-landx{position:fixed;right:calc(var(--sar) + 8px);top:calc(var(--sat) + 4px);z-index:31;height:36px;min-width:56px}
-.t2-turnmsg{display:none;position:fixed;left:50%;top:calc(var(--sat) + 56px);transform:translateX(-50%);z-index:31;white-space:nowrap;padding:8px 12px;border-radius:999px;background:var(--p2);border:1px solid var(--ln);box-shadow:var(--shadow);font-size:12px;font-weight:550}
-.t2-turn .t2-turnmsg{display:block;top:calc(var(--sat) + 104px)}
+/* held upright: a hint above Buy / Sell, clear of the toolbar and the drawing tools under it; it fades out after 5s (QA F) */
+.t2-turnmsg{display:none;position:fixed;left:50%;bottom:calc(var(--sab) + 140px);transform:translateX(-50%);z-index:31;white-space:nowrap;padding:8px 12px;border-radius:999px;background:var(--p2);border:1px solid var(--ln);box-shadow:var(--shadow);font-size:12px;font-weight:550;pointer-events:none;animation:t2hint 6s var(--ease) forwards}
+.t2-turn .t2-turnmsg{display:block}
+@keyframes t2hint{0%,82%{opacity:1}100%{opacity:0;visibility:hidden}}
+@media (prefers-reduced-motion:reduce){.t2-turnmsg{animation:none}}
 /* held upright: the header row is too narrow to share, so the chart's toolbar goes under it */
 .t2-turn .t2-ppanel[data-panel=chart]{padding-top:calc(var(--sat) + 44px)}
 .t2-turn [data-mount=chart]>:first-child{height:var(--tab-h);padding:0 8px}
 .t2-turn .t2-landl{border-right:0}
-.t2-landact{position:fixed;right:calc(var(--sar) + 80px);bottom:calc(var(--sab) + 36px);z-index:31;display:flex;gap:8px}
-.t2-landact button{height:44px;min-width:76px;border-radius:10px;font-weight:650;font-size:14px}
+.t2-landact{position:fixed;right:calc(var(--sar) + 80px);bottom:calc(var(--sab) + 36px);z-index:31;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:calc(100vw - var(--sar) - var(--sal) - 96px)}
+.t2-landbs{display:flex;gap:8px}
+.t2-landact [data-side]{height:44px;min-width:76px;border-radius:10px;font-weight:650;font-size:14px}
+.t2-landact [data-side]:disabled{opacity:.38;filter:saturate(.4);cursor:not-allowed}
+/* account / market state in landscape (QA E): one quiet pill above Buy / Sell; tapping it signs in when signed out */
+.t2-landst[hidden]{display:none}
+.t2-landst{display:flex;max-width:100%;height:28px;align-items:center;padding:0 12px;border-radius:999px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln),var(--shadow);color:var(--t2);font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}
+.t2-landst.no{background:var(--not);color:var(--no);box-shadow:inset 0 0 0 1px var(--no)}
+.t2-landst.wa{background:var(--wat);color:var(--wa);box-shadow:inset 0 0 0 1px var(--wa)}
+.t2-landst.sk{background:var(--skyt);color:var(--skytx);box-shadow:inset 0 0 0 1px var(--sky)}
+.t2-landst.act{height:36px;cursor:pointer}
+/* a dragged order line's confirm bar sits at the bottom of the pane: Buy / Sell step aside while it is open (QA A) */
+.t2-land:has(.ch-cbar) .t2-landact,.t2-land:has(.ch-ol.dragging) .t2-landact{visibility:hidden;pointer-events:none}
 
 /* sheets and dialogs */
 .t2-scrim{position:fixed;inset:0;z-index:50;background:var(--scrim);opacity:0;transition:opacity .2s var(--ease)}

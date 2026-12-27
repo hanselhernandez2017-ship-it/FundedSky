@@ -31,7 +31,9 @@ export function createRouter(store, { knownMarket, defaultMarket }) {
     const m = market || store.get().market || defaultMarket;
     const next = screen === 'trade' ? '#/trade/' + encodeURIComponent(m) : '#/' + screen;
     if (market) store.set({ market });
-    if (location.hash !== next) location.hash = next;
+    /* from inside an open sheet (its own history entry, see shell/sheet.js), replace that entry instead of adding one */
+    if (location.hash !== next && history.state && history.state.t2sheet) location.replace(next);
+    else if (location.hash !== next) location.hash = next;
     else apply();
   }
   addEventListener('hashchange', apply);

@@ -5,7 +5,7 @@ import { esc, on, h, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { usd } from '../core/format.js';
 import { paintEquity, hasEquity, dropEquity, isSample } from './equity.js';
-import { phaseLabel, statusPill, readOnly, lossTone, whole } from './parts.js';
+import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole } from './parts.js';
 
 const TABS = [['all', 'All'], ['funded', 'Funded'], ['challenges', 'Challenges']];
 const GROUPS = [['practice', 'Practice'], ['evaluation', 'Challenges'], ['funded', 'Funded']];
@@ -146,7 +146,7 @@ export function mountSwitcher(el, ctx, opts) {
   let pop = null;
   let popUndo = () => {};
   const btnHtml = (a) => (a
-    ? (phone ? '<span class="pill sk">' + phaseLabel(a) + '</span><b class="ac-nm">' + esc(a.label) + '</b><b data-v></b><span class="mu num ac-id">' + esc(a.id) + '</span>' : '<span class="ac-bl"><span class="ac-nm">' + esc(a.label) + '</span><span class="ac-ph">\u00b7 ' + phaseLabel(a) + '</span></span><b data-v></b>') + (a.status !== 'active' ? statusPill(a) : '')
+    ? (phone ? '<span class="pill sk">' + phaseLabel(a) + '</span><b class="ac-nm">' + esc(a.label) + '</b><b data-v></b><span class="mu num ac-id">' + esc(a.id) + '</span>' : '<span class="ac-bl"><span class="ac-nm">' + esc(a.label) + '</span>' + (phaseSuffix(a) ? '<span class="ac-ph">\u00b7 ' + phaseSuffix(a) + '</span>' : '') + '</span><b data-v></b>') + (a.status !== 'active' ? statusPill(a) : '')
     : '<b>No Account</b>') + ICON.chev;
   el.innerHTML = '<button type="button" class="ac-btn' + (phone ? ' ph' : '') + '" aria-haspopup="dialog" aria-expanded="false"></button>';
   const btn = el.querySelector('.ac-btn');
