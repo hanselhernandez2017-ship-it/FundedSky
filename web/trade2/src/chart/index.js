@@ -582,6 +582,7 @@ function mountChart(el, ctx, opts) {
     let q = null;
     unsubEvents = ctx.engine.subscribe('events', { accountId: s.accountId }, (ev) => {
       if (ev.type !== 'fill' && ev.type !== 'liquidation') return;
+      if (ev.type === 'fill') overlay.addFill(ev.data);
       clearTimeout(q);
       q = setTimeout(() => overlay.loadFills(), 250);
     });
@@ -784,7 +785,7 @@ function mountChart(el, ctx, opts) {
     const vol = prefs.ind.some((x) => x.type === 'vol');
     const lines = (ctx.store.get().prefs || {}).orderLines !== false;
     const ck = (k, on2, name) => '<label class="ch-ck"><input type="checkbox" data-set="' + k + '"' + (on2 ? ' checked' : '') + '><span>' + name + '</span></label>';
-    return '<div class="ch-sets">' + ck('orders', lines, 'Show Positions & Orders') + ck('execs', s.execs, 'Show Executions') + ck('vol', vol, 'Show Volume') + ck('countdown', s.countdown, 'Show Countdown') + ck('mark', s.mark, 'Show Mark Price Line') + ck('watermark', s.watermark, 'Show Symbol Watermark') + ck('qt', s.qt !== false, 'Show Buy / Sell Buttons')
+    return '<div class="ch-sets">' + ck('orders', lines, 'Show Positions & Orders') + ck('trades', s.trades !== false, 'Show My Trades') + ck('vol', vol, 'Show Volume') + ck('countdown', s.countdown, 'Show Countdown') + ck('mark', s.mark, 'Show Mark Price Line') + ck('watermark', s.watermark, 'Show Symbol Watermark') + ck('qt', s.qt !== false, 'Show Buy / Sell Buttons')
       + '<div class="ch-seg2" role="group" aria-label="Price Scale"><span>Scale</span>' + [['auto', 'Auto'], ['log', 'Log'], ['pct', 'Percent']].map(([k, n]) => '<button data-scale="' + k + '" aria-pressed="' + (prefs.scale === k) + '">' + n + '</button>').join('') + '</div>'
       + '<button class="btn sm ch-reset" data-set="reset">Reset Chart</button></div>';
   }
@@ -801,7 +802,7 @@ function mountChart(el, ctx, opts) {
     if (k === 'orders') { ctx.store.set({ prefs: { ...(ctx.store.get().prefs || {}), orderLines: b.checked } }); return true; }
     prefs.show = { ...prefs.show, [k]: b.checked };
     persist();
-    if (k === 'execs') overlay.buildMarkers();
+    if (k === 'trades') { overlay.hideTip(); overlay.buildMarkers(); }
     if (k === 'mark') paintMark();
     if (k === 'watermark') makeWatermark();
     return true;
@@ -1017,6 +1018,9 @@ function mountChart(el, ctx, opts) {
     const quick = performance.now() - tapStart.t < 250 && Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) < 10;
     tapStart = null;
     if (!quick) { lastTap = null; return; }
+    /* a tap on one of my trade markers opens its card instead of counting toward a double tap */
+    const br = box.getBoundingClientRect();
+    if (drawings.tool() === 'cursor' && overlay.tapAt(e.clientX - br.left, e.clientY - br.top)) { lastTap = null; return; }
     const now = performance.now();
     if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30 && drawings.tool() === 'cursor') { lastTap = null; resetView(); return; }
     lastTap = { x: e.clientX, y: e.clientY, t: now };
@@ -1077,7 +1081,7 @@ function mountChart(el, ctx, opts) {
     if (nv !== hoverIdx) { hoverIdx = nv; paintLegendSoon(); }
     overlay.hover(param);
   });
-  chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && r.from < 20) loadOlder(); });
+  chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && r.from < 20) loadOlder(); overlay.rangeChanged(); });
   watchTicker();
   watchAccount();
   load();
