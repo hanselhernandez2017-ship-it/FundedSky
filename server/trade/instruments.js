@@ -47,6 +47,12 @@ const catOf = (dex, coin) => (dex ? XYZ_CAT[symOf(coin).toUpperCase()] || null :
 const pxDecimals = (px, szDec) => { const p = Math.abs(+px); if (!(p > 0)) return Math.max(0, 6 - szDec); const intDigits = Math.floor(Math.log10(p)) + 1; return Math.max(0, Math.min(6 - szDec, 5 - intDigits)); };
 const roundPx = (px, szDec) => { const d = pxDecimals(px, szDec); const f = 10 ** d; return Math.round(px * f) / f; };
 const roundSz = (sz, szDec) => { const f = 10 ** szDec; return Math.floor(sz * f + 1e-9) / f; };
+// the price step at this price (10^-pxDecimals; it changes as the price crosses a power of ten) and the size step (10^-szDec)
+const tickOf = (px, szDec) => +(10 ** -pxDecimals(px, szDec)).toFixed(12);
+const sizeStepOf = (szDec) => +(10 ** -szDec).toFixed(12);
+// Trading hours: every market trades around the clock here (Hyperliquid's main dex and the HIP-3 xyz markets quote 24/7, stocks
+// and indices included). Pauses come from the feed (stale prices) and the control board (status close_only / halted), not a clock.
+const hoursOf = () => '24/7';
 
 // Builds instruments from the parsed metas of each dex: [{ dex, assets: parseMeta(...) }]. levCap is our own leverage ceiling.
 const warned = new Set();
@@ -75,4 +81,4 @@ function classMaxLev(list, classOf, keys) {
   return out;
 }
 
-module.exports = { CATS, CAT_NAME, XYZ, NAMES, ID_RE, idOf, catOf, symOf, pxDecimals, roundPx, roundSz, build, levCeiling, classMaxLev };
+module.exports = { CATS, CAT_NAME, XYZ, NAMES, ID_RE, idOf, catOf, symOf, pxDecimals, roundPx, roundSz, tickOf, sizeStepOf, hoursOf, build, levCeiling, classMaxLev };
