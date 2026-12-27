@@ -120,6 +120,11 @@ export function createQuick(o) {
     const v = savedSize();
     const t = ctx.fmt.size(v, mkt());
     if (sizeIn.value !== t) sizeIn.value = t;
+    fitSize();
+  }
+  /* the box is as wide as the number in it, so a long size is never cut */
+  function fitSize() {
+    sizeIn.style.width = Math.max(6, Math.min(12, sizeIn.value.length + 1)) + 'ch';
   }
   function commitSize() {
     if (sizeIn.readOnly) return;
@@ -188,7 +193,7 @@ export function createQuick(o) {
     if (qt.hidden) return null;
     const r = qt.getBoundingClientRect();
     const b = box.getBoundingClientRect();
-    return { top: r.top - b.top, bottom: r.bottom - b.top, right: r.right - b.left };
+    return { top: r.top - b.top, bottom: r.bottom - b.top, left: r.left - b.left, right: r.right - b.left };
   }
 
   /* ---------- orders ---------- */
@@ -416,7 +421,7 @@ export function createQuick(o) {
     if (b && !b.disabled) { quick(b.dataset.qt); return; }
     if (e.target.closest('[data-why]') && state().act === 'signin') ctx.signIn();
   });
-  sizeIn.addEventListener('input', () => paint());
+  sizeIn.addEventListener('input', () => { fitSize(); paint(); });
   sizeIn.addEventListener('change', commitSize);
   sizeIn.addEventListener('blur', commitSize);
   sizeIn.addEventListener('keydown', (e) => {

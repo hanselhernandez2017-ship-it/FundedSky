@@ -245,43 +245,19 @@ export function createOverlay(o) {
         continue;
       }
       vis.push({ L, y: Math.round(y) });
-      tags.push({ el: L.tag, y: Math.round(y), h: TAG_H, pri: 2 });
+      tags.push({ el: L.tag, y: Math.round(y), h: TAG_H, pri: L.d.kind === 'alert' ? 2.6 : L.d.key === 'floor' ? 2.4 : 2 });
     }
-    vis.sort((a, b) => a.y - b.y);
-    let prev = -1e9;
     const rows = !o.legendRows ? [] : o.legendRows();
     const base = Math.round(pw * (phone() ? 0.36 : 0.42));
-    const mk = markerBoxes(pw);
-    for (const v of vis) {
-      const ly = Math.max(Math.min(Math.max(v.y, 11), ph - 11), prev + 22);
-      prev = ly;
-      const L = v.L;
-      if (L.el.hidden) L.el.hidden = false;
-      const w = L.w || 120;
-      let lx = Math.max(8, Math.min(base, pw - w - 8));
-      /* step aside from my trade markers (the entry fill sits on the position line): to the left first, then past the
-         legend and quick-trade rows, and to the right of a marker if that puts it back on one */
-      const onMk = (x) => mk.find((k) => ly + 10 > k.y0 && ly - 10 < k.y1 && x < k.x + 12 && x + w > k.x - 12);
-      let hit = onMk(lx);
-      if (hit && hit.x - w - 14 >= 8) lx = hit.x - w - 14;
-      for (const r of rows) if (ly + 10 > r.top && ly - 10 < r.bottom && lx < r.right + 8) lx = Math.max(8, Math.min(r.right + 8, pw - w - 8));
-      hit = onMk(lx);
-      if (hit) lx = Math.max(8, Math.min(hit.x + 14, pw - w - 8));
-      const key = v.y + ':' + ly + ':' + lx + ':' + pw;
-      if (L.y === key) continue;
-      L.y = key;
-      L.el.style.transform = 'translate3d(0,' + v.y + 'px,0)';
-      L.lab.style.transform = 'translate3d(' + lx + 'px,' + (ly - v.y) + 'px,0)';
-      L.el.style.width = pw + 'px';
-    }
+    placeLabels(vis, rows, base, pw, ph);
     if (drag && drag.ghostEl && drag.ghostEl.firstChild) {
       const y = series.priceToCoordinate(drag.price);
       if (y != null) {
         const yy = Math.round(y);
         drag.ghostEl.style.transform = 'translate3d(0,' + yy + 'px,0)';
         const gw = drag.ghostEl.firstChild.offsetWidth;
-        const gx = Math.max(8, Math.min(base, pw - gw - 8));
-        drag.ghostEl.firstChild.style.transform = 'translate3d(' + gx + 'px,' + (Math.min(Math.max(yy, 11), ph - 11) - yy) + 'px,0)';
+        const g = findSpot(gw, Math.min(Math.max(yy, 12), ph - 12), base, pw, ph, rows.map(rectOf), []);
+        drag.ghostEl.firstChild.style.transform = 'translate3d(' + g.x + 'px,' + (g.y - yy) + 'px,0)';
         if (drag.tag) tags.push({ el: drag.tag, y: yy, h: TAG_H, pri: 0 });
       }
       drag.ghostEl.style.width = pw + 'px';
@@ -293,6 +269,74 @@ export function createOverlay(o) {
     bandLayout(pw, ph);
     segLayout(pw, ph);
     edgeLayout(liqOff, pw, ph);
+  }
+
+  /* ---------- label placement ----------
+     A label stays on its own line when that spot is free. Otherwise it takes the nearest free spot (up, down or along the
+     line) with at least 4px to the legend rows, the quick trade block, the floating pills and every other label. The
+     position goes first, then liquidation, TP / SL, orders, the floor and alerts, so the important ones move least. */
+  const LAB_GAP = 4;
+  const rectOf = (r) => ({ x0: r.left || 0, x1: r.right, y0: r.top, y1: r.bottom });
+  const rank = (d) => (d.key === 'pos' ? 0 : d.key === 'liq' ? 1 : d.kind === 'tp' || d.kind === 'sl' ? 2 : d.order ? 3 : d.key === 'floor' ? 4 : 5);
+
+  function findSpot(w, want, base, pw, ph, blocks, marks, order, last) {
+    const maxX = Math.max(8, pw - w - 8);
+    const cx = (x) => Math.round(Math.max(8, Math.min(x, maxX)));
+    const cy = (y) => Math.round(Math.max(12, Math.min(y, ph - 12)));
+    const bx = cx(base);
+    const xs = [bx, 8, maxX];
+    const ys = [cy(want)];
+    for (const b of blocks.concat(marks)) {
+      xs.push(cx(Math.ceil(b.x1) + LAB_GAP), cx(Math.floor(b.x0) - w - LAB_GAP));
+      ys.push(cy(Math.ceil(b.y1) + LAB_GAP + 10), cy(Math.floor(b.y0) - LAB_GAP - 10));
+    }
+    const over = (b, x, y, g) => Math.max(0, Math.min(x + w + g, b.x1) - Math.max(x - g, b.x0)) * Math.max(0, Math.min(y + 10 + g, b.y1) - Math.max(y - 10 - g, b.y0));
+    let best = null;
+    let cost = Infinity;
+    for (const y of ys) {
+      for (const x of xs) {
+        const dist = Math.abs(y - want) + 0.2 * Math.abs(x - bx);
+        if (dist >= cost) continue;
+        let c = dist;
+        /* stay where it was unless somewhere else is clearly better, so labels don't hop as prices tick */
+        if (last && (Math.abs(x - last.x) > 1 || Math.abs(y - want - last.dy) > 1)) c += 8;
+        for (const b of blocks) { const a = over(b, x, y, LAB_GAP); if (a > 0) c += 10000 + a; }
+        if (marks.some((m) => over(m, x, y, 2) > 0)) c += 40;
+        /* a label that would cross another line's label reads as belonging to the wrong line */
+        if (order) for (const q of order) if ((want < q.want && y > q.y) || (want > q.want && y < q.y)) c += 30;
+        if (c < cost) { cost = c; best = { x, y }; }
+      }
+    }
+    return best;
+  }
+
+  let labKey = '';
+  let labRects = [];
+  function placeLabels(vis, rows, base, pw, ph) {
+    const marks = markerBoxes(pw).map((k) => ({ x0: k.x - 8, x1: k.x + 8, y0: k.y0, y1: k.y1 }));
+    const blocks = rows.map(rectOf);
+    for (const v of vis) {
+      if (v.L.el.hidden) v.L.el.hidden = false;
+      if (!v.L.w) v.L.w = v.L.lab.offsetWidth;
+    }
+    vis.sort((a, b) => rank(a.L.d) - rank(b.L.d) || a.y - b.y);
+    const key = JSON.stringify([pw, ph, base, blocks, marks.map((m) => [Math.round(m.x0), Math.round(m.y0)]), vis.map((v) => [v.L.d.key, v.y, v.L.w])]);
+    if (key === labKey && vis.every((v) => v.L.y != null)) return;
+    labKey = key;
+    labRects = [];
+    const placedAt = [];
+    for (const v of vis) {
+      const L = v.L;
+      const w = L.w || 120;
+      const s = findSpot(w, v.y, base, pw, ph, blocks.concat(labRects), marks, placedAt, L.at);
+      L.at = { x: s.x, dy: s.y - v.y };
+      placedAt.push({ want: v.y, y: s.y });
+      labRects.push({ x0: s.x, x1: s.x + w, y0: s.y - 10, y1: s.y + 10 });
+      L.y = v.y + ':' + s.y + ':' + s.x + ':' + pw;
+      L.el.style.transform = 'translate3d(0,' + v.y + 'px,0)';
+      L.lab.style.transform = 'translate3d(' + s.x + 'px,' + (s.y - v.y) + 'px,0)';
+      L.el.style.width = pw + 'px';
+    }
   }
 
   /* ---------- trades on the chart: time to x, P&L band, closed-trade connectors, liquidation edge pill ---------- */
@@ -398,47 +442,62 @@ export function createOverlay(o) {
     edge.title = 'Liquidation Price ' + fp(off.d.price) + ', ' + ctx.fmt.pct(dist, { sign: false, d: 1 }) + ' from the mark price';
     const w = edge.offsetWidth || 160;
     const x = Math.max(8, pw - w - 8);
-    let y = off.up ? 8 : ph - 30 - (box.closest('.ch-land') ? 60 : 0);
-    /* at the top, step below any legend row or quick-trade block it would cover */
-    if (off.up && o.legendRows) for (const r of o.legendRows()) if (r.right > x && y < r.bottom + 4 && y + 22 > r.top) y = Math.round(r.bottom + 4);
+    let y = off.up ? 8 : ph - 30;
+    /* step past any legend row, quick trade block, floating pill or order label it would cover */
+    const blocks = (o.legendRows ? o.legendRows().map(rectOf) : []).concat(labRects);
+    const hit = (top) => blocks.find((r) => r.x1 + 4 > x && r.x0 - 4 < x + w && top < r.y1 + 4 && top + 22 > r.y0 - 4);
+    let b = null;
+    let n = 0;
+    while ((b = hit(y)) && n++ < 20) y = Math.round(off.up ? b.y1 + 4 : b.y0 - 26);
     const key = x + ':' + y;
     if (edge._k === key) return;
     edge._k = key;
     edge.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
   }
 
-  /* Nearest free spot for a tag of height h wanting top `want` among the tags already placed (1px apart). */
-  function freeTop(want, h, placed, ph) {
-    const hit = (top) => placed.find((p) => top < p.bottom + 1 && top + h + 1 > p.top);
-    if (!hit(want)) return want;
-    let dn = want;
-    let up = want;
-    let p;
-    let n = 0;
-    while ((p = hit(dn)) && n++ < 30) dn = p.bottom + 1;
-    n = 0;
-    while ((p = hit(up)) && n++ < 30) up = p.top - h - 1;
-    const dnOk = dn + h <= ph;
-    const upOk = up >= 0;
-    if (dnOk && (!upOk || dn - want <= want - up)) return dn;
-    return upOk ? up : dn;
-  }
-
+  /* Price-scale tags keep the order of their lines and sit at least 2px apart. Each group of touching tags is centred on
+     where its members want to be (the dragged one and the last price weigh most, so they barely move). When a small pane
+     can't hold them all, the least important are left out (mark first, then alerts); their lines and labels stay. */
+  const TAG_GAP = 2;
   function placeTags(tags, ph, pw, psw) {
-    tags.sort((a, b) => a.pri - b.pri || a.y - b.y);
+    const list = tags.slice().sort((a, b) => a.y - b.y || a.pri - b.pri);
+    const height = () => list.reduce((n, g) => n + g.h + TAG_GAP, -TAG_GAP);
+    while (list.length > 1 && height() > ph) {
+      let worst = 0;
+      for (let i = 1; i < list.length; i++) if (list[i].pri > list[worst].pri) worst = i;
+      list[worst].el.hidden = true;
+      list.splice(worst, 1);
+    }
+    const groups = [];
+    let cum = 0;
+    for (const g of list) {
+      const weight = g.pri === 0 ? 1000 : g.pri === 1 ? 100 : 1;
+      let cur = { sum: (g.y - (g.off != null ? g.off : g.h / 2) - cum) * weight, weight, n: 1 };
+      while (groups.length && groups[groups.length - 1].sum / groups[groups.length - 1].weight >= cur.sum / cur.weight) {
+        const p = groups.pop();
+        cur = { sum: cur.sum + p.sum, weight: cur.weight + p.weight, n: cur.n + p.n };
+      }
+      groups.push(cur);
+      cum += g.h + TAG_GAP;
+    }
+    const room = Math.max(0, ph - height());
+    const shift = [];
+    for (const c of groups) for (let i = 0; i < c.n; i++) shift.push(Math.max(0, Math.min(room, c.sum / c.weight)));
     const placed = [];
     let bk = '';
-    for (const g of tags) {
-      const top = freeTop(g.y - (g.off != null ? g.off : g.h / 2), g.h, placed, ph);
+    cum = 0;
+    list.forEach((g, i) => {
+      const top = Math.round(shift[i] + cum);
+      cum += g.h + TAG_GAP;
       placed.push({ top, bottom: top + g.h });
-      bk += Math.round(top) + ',' + g.h + ';';
+      bk += top + ',' + g.h + ';';
       if (g.el.hidden) g.el.hidden = false;
-      const key = Math.round(top) + ':' + pw + ':' + psw;
-      if (g.el._k === key) continue;
+      const key = top + ':' + pw + ':' + psw;
+      if (g.el._k === key) return;
       g.el._k = key;
-      g.el.style.transform = 'translate3d(' + pw + 'px,' + Math.round(top) + 'px,0)';
+      g.el.style.transform = 'translate3d(' + pw + 'px,' + top + 'px,0)';
       g.el.style.width = psw + 'px';
-    }
+    });
     boxes = placed;
     if (bk !== boxKey) {
       boxKey = bk;
@@ -921,7 +980,7 @@ export function createOverlay(o) {
     return '<b class="' + (buy ? 'up' : 'dn') + '">' + (buy ? 'Buy ' : 'Sell ') + esc(ctx.fmt.size(g.size, m)) + ' ' + esc(m.base) + '</b>'
       + (sub ? '<em>' + esc(sub) + '</em>' : '')
       + '<span>' + (many ? 'Avg. Price' : 'Price') + '</span><i class="num">' + esc(fp(g.price)) + '</i>'
-      + '<span>Time</span><i class="num">' + esc(ctx.fmt.dateTime(tA)) + (many && tB - tA >= 1000 ? ' \u2013 ' + esc(ctx.fmt.time(tB)) : '') + '</i>'
+      + '<span>Time</span><i class="num">' + esc(ctx.fmt.dateTimeUtc(tA)) + (many && tB - tA >= 1000 ? ' \u2013 ' + esc(ctx.fmt.timeUtc(tB)) : '') + ' UTC</i>'
       + '<span>Fee</span><i class="num">' + esc(ctx.fmt.usd(fee)) + '</i>'
       + (closing ? '<span>Realized PnL</span><i class="num ' + (pnl >= 0 ? 'up' : 'dn') + '">' + esc(ctx.fmt.usd(pnl, { sign: true })) + '</i>' : '');
   }
