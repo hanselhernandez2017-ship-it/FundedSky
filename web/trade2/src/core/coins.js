@@ -25,7 +25,7 @@ const GLYPHS = {
 const own = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null);
 
 export function coinIcon(m, size = 20) {
-  const base = String(typeof m === 'string' ? m.replace(/-USD$/, '') : (m && m.base) || '?').toUpperCase();
+  const base = String(typeof m === 'string' ? m.replace(/^[A-Z0-9]+-(?=[A-Z0-9]+-PERP$)|-(?:USD|PERP)$/g, '') : (m && m.base) || '?').toUpperCase();
   let cls = '';
   let svg = own(LOGOS, base);
   if (!svg) {

@@ -1,6 +1,7 @@
 /* Market search and sorting (spec §9). score() ranks a market against what was typed: symbol first, then name, then letters
    in order ("gld" finds GOLD, "etherum" finds Ethereum). 0 means no match. */
 
+import { pairName } from '../core/format.js';
 const squash = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /* Letters of q in order inside text, starting at position from. Returns the number of skipped letters, or -1. */
@@ -23,7 +24,7 @@ export function score(query, m) {
   const full = squash(m.id);
   const name = squash(m.name);
   const words = String(m.name).toLowerCase().split(/\s+/);
-  if (sym === q || full === q) return 1000;
+  if (sym === q || full === q || squash(pairName(m.id)) === q) return 1000;
   if (sym.startsWith(q)) return 900 - sym.length;
   if (full.startsWith(q)) return 880;
   if (name.startsWith(q)) return 800;

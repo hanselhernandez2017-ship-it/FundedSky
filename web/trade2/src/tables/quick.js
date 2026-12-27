@@ -4,7 +4,7 @@
    sentence shown as the button's tooltip (and as a toast or a hint when it is pressed). */
 
 import { esc } from '../core/dom.js';
-import { size, price } from '../core/format.js';
+import { size, price, pairName } from '../core/format.js';
 import { floorStep } from '../core/risk.js';
 
 export const PARTS = [25, 50, 75, 100];
@@ -57,7 +57,7 @@ const attrs = (why, tip) => ' title="' + esc(why || tip) + '"' + (why ? ' aria-d
 
 function partButtons(ctx, pos, q, cls) {
   const m = ctx.market(pos.market);
-  return PARTS.map((p) => '<button type="button" class="' + cls + '" data-act="part" data-pct="' + p + '" aria-label="Close ' + p + '% of ' + esc(pos.market) + ' at market"' + attrs(q.parts[p], 'Close ' + p + '% (' + size(partSize(pos, m, p), m) + ' ' + m.base + ') at market') + '>' + p + '%</button>').join('');
+  return PARTS.map((p) => '<button type="button" class="' + cls + '" data-act="part" data-pct="' + p + '" aria-label="Close ' + p + '% of ' + esc(pairName(pos.market)) + ' at market"' + attrs(q.parts[p], 'Close ' + p + '% (' + size(partSize(pos, m, p), m) + ' ' + m.base + ') at market') + '>' + p + '%</button>').join('');
 }
 
 const tipReverse = 'Close this position and open the same size the other way';
@@ -66,10 +66,10 @@ const tipBreakeven = 'Stop To Break-Even: move the stop to your entry price. Fee
 /* desktop Close column: the percentages over Limit, Reverse and Break-Even */
 export function deskClose(ctx, env, pos, narrow) {
   const q = reasons(ctx, env, pos);
-  return '<span class="tb-q"><span class="tb-seg" role="group" aria-label="Close part of ' + esc(pos.market) + ' at market">' + partButtons(ctx, pos, q, '') + '</span>'
-    + '<span class="tb-seg"><button type="button" data-act="closelim" aria-haspopup="dialog" aria-label="Close ' + esc(pos.market) + ' at limit"' + attrs(q.limit, 'Close at a limit price') + '>Limit</button>'
-    + '<button type="button" data-act="reverse" aria-label="Reverse ' + esc(pos.market) + '"' + attrs(q.reverse, tipReverse) + '>Reverse</button>'
-    + '<button type="button" data-act="breakeven" aria-label="Stop to break-even for ' + esc(pos.market) + '"' + attrs(q.breakeven, tipBreakeven) + '>' + 'Break-Even' + '</button></span></span>';
+  return '<span class="tb-q"><span class="tb-seg" role="group" aria-label="Close part of ' + esc(pairName(pos.market)) + ' at market">' + partButtons(ctx, pos, q, '') + '</span>'
+    + '<span class="tb-seg"><button type="button" data-act="closelim" aria-haspopup="dialog" aria-label="Close ' + esc(pairName(pos.market)) + ' at limit"' + attrs(q.limit, 'Close at a limit price') + '>Limit</button>'
+    + '<button type="button" data-act="reverse" aria-label="Reverse ' + esc(pairName(pos.market)) + '"' + attrs(q.reverse, tipReverse) + '>Reverse</button>'
+    + '<button type="button" data-act="breakeven" aria-label="Stop to break-even for ' + esc(pairName(pos.market)) + '"' + attrs(q.breakeven, tipBreakeven) + '>' + 'Break-Even' + '</button></span></span>';
 }
 
 /* phone: large buttons, with the reasons written out because there is no hover */
@@ -83,7 +83,7 @@ export function phoneQuick(ctx, env, pos) {
     if (q.reverse) notes.push('Reverse: ' + q.reverse);
     if (q.breakeven) notes.push('Break-Even: ' + q.breakeven);
   }
-  return '<div class="tb-quick"><span class="tb-qlabel">Close At Market</span><div class="tb-pseg" role="group" aria-label="Close part of ' + esc(pos.market) + ' at market">' + partButtons(ctx, pos, q, '') + '</div>'
+  return '<div class="tb-quick"><span class="tb-qlabel">Close At Market</span><div class="tb-pseg" role="group" aria-label="Close part of ' + esc(pairName(pos.market)) + ' at market">' + partButtons(ctx, pos, q, '') + '</div>'
     + '<div class="tb-act"><button type="button" class="btn" data-act="reverse"' + attrs(q.reverse, tipReverse) + '>Reverse</button><button type="button" class="btn" data-act="breakeven"' + attrs(q.breakeven, tipBreakeven) + '>Break-Even</button></div>'
     + notes.map((n) => '<p class="tb-hint">' + esc(n) + '</p>').join('') + '</div>';
 }
@@ -97,7 +97,7 @@ export function openMenu(ctx, env, pos, x, y, run, onClose) {
   el.className = 'tb-menu';
   el.setAttribute('role', 'menu');
   el.setAttribute('aria-label', 'Actions for ' + pos.market);
-  el.innerHTML = '<div class="tb-mh">' + esc(pos.market) + ' ' + (pos.side === 'long' ? 'Long' : 'Short') + '</div>'
+  el.innerHTML = '<div class="tb-mh">' + esc(pairName(pos.market)) + ' ' + (pos.side === 'long' ? 'Long' : 'Short') + '</div>'
     + PARTS.map((p) => item('part', 'Close ' + p + '%', q.parts[p], size(partSize(pos, m, p), m), p)).join('')
     + item('closelim', 'Close At Limit', q.limit) + '<hr>'
     + item('tpsl', 'TP / SL', env.account && env.account.canClose ? '' : q.all) + item('breakeven', 'Stop To Break-Even', q.breakeven) + item('reverse', 'Reverse', q.reverse);

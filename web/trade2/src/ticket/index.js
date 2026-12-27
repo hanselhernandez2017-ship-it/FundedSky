@@ -7,7 +7,7 @@
 
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { num, price as fmtPrice, size as fmtSize, usd } from '../core/format.js';
+import { num, price as fmtPrice, size as fmtSize, usd, pairName } from '../core/format.js';
 import { roundTo } from '../engine/adapter.js';
 import { floorStep, parseNum, grouped, walkBook, split, maxOpen, estLiq, pctToPrice, priceToPct } from './math.js';
 import { ticketHtml, chipsHtml, TIPS } from './view.js';
@@ -741,7 +741,7 @@ function mountTicket(el, ctx, opts) {
     if (my !== gen) return;
     if (r && r.ok) {
       st.lev = (await ctx.engine.getLeverage({ accountId: a.id, market: m.id })) || st.lev;
-      if (lv < t.leverage) ctx.toast({ title: 'Leverage Set To ' + lv + '\u00d7', body: m.id + ' allows up to ' + st.lev.max + '\u00d7.' });
+      if (lv < t.leverage) ctx.toast({ title: 'Leverage Set To ' + lv + '\u00d7', body: pairName(m.id) + ' allows up to ' + st.lev.max + '\u00d7.' });
       paint();
     } else ctx.toast({ title: 'Leverage Not Changed', body: (r && r.message) || 'The leverage could not be changed.', tone: 'wa' });
   }

@@ -2,7 +2,7 @@
    SUP + LEG before it goes live. */
 
 import { esc, setText } from '../core/dom.js';
-import { price, pct, num, funding, clock, compactUsd, tone } from '../core/format.js';
+import { price, pct, num, funding, clock, compactUsd, tone, pairName } from '../core/format.js';
 import { paintSpark, paintRange, RANGE_HTML, REFRESH_MS } from './spark.js';
 import { CATEGORY_WORD, STATUS_WORD, TIPS } from './shared.js';
 
@@ -41,7 +41,7 @@ export function mountInfo(el, ctx) {
         row('Next Funding In', live('cd'))
       ])
       + group('Contract', [
-        row('Contract', esc(m.id) + ' Perpetual'),
+        row('Contract', esc(pairName(m.id)) + ' Perpetual'),
         row('Max Leverage', m.maxLeverage + '×'),
         row('Maintenance Margin', num(m.maintenanceRate * 100, 2) + '%'),
         row('Tick Size', num(m.tick, m.priceDecimals)),

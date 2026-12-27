@@ -23,7 +23,7 @@
    Close All never comes here: it always has its own confirm. */
 
 import { esc, on } from '../core/dom.js';
-import { usd, price as fmtPrice, size as fmtSize, TYPE_LABEL } from '../core/format.js';
+import { usd, price as fmtPrice, size as fmtSize, TYPE_LABEL, pairName } from '../core/format.js';
 import { roomShare, ruleSafeInfo, unitLoss, stopSlip } from '../core/risk.js';
 import { ICON } from '../core/icons.js';
 
@@ -194,7 +194,7 @@ export async function confirmOrder(ctx, req, opts = {}) {
     let said = false;
     const close = openOrderConfirm(ctx, {
       title: opts.title || 'Confirm ' + sideName,
-      market: m ? m.id : req.market,
+      market: pairName(m ? m.id : req.market),
       pill: opts.pill || (long ? 'Buy' : 'Sell'),
       tags: opts.tags || [TYPE_LABEL[req.type] + (req.reduceOnly ? ' · Reduce Only' : '')],
       rows: opts.rows || defaultRows(ctx, req, opts.ref),

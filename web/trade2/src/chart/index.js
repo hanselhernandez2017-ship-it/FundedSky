@@ -20,6 +20,7 @@
    "Show Order Lines" is the shared store setting prefs.orderLines (shell Account tab and the chart settings both change it).
    Order-line labels and drawing gestures cancel their own touches, so dragging them never scrolls the page. */
 
+import { pairName } from '../core/format.js';
 import { coinIcon } from '../core/coins.js';
 import { on, esc, setText } from '../core/dom.js';
 import { tokens } from '../core/theme.js';
@@ -317,7 +318,7 @@ function mountChart(el, ctx, opts) {
     const more = main0.length > 4 && !legend.dataset.open ? main0.length - 3 : 0;
     const shownRows = more ? main0.slice(0, 3) : main0;
     const conn = ctx.store.get().conn;
-    legend.innerHTML = '<div class="ch-l1">' + coinIcon(m, 16) + '<b class="ch-lsym">' + esc(m.id) + ' \u00b7 ' + tfShort(tf) + (ph ? '' : '<span class="ch-fsn"> \u00b7 FundedSky</span>') + '</b>'
+    legend.innerHTML = '<div class="ch-l1">' + coinIcon(m, 16) + '<b class="ch-lsym">' + esc(pairName(m.id)) + ' \u00b7 ' + tfShort(tf) + (ph ? '' : '<span class="ch-fsn"> \u00b7 FundedSky</span>') + '</b>'
       + '<i class="ch-ldot" data-live data-state="' + esc(conn ? conn.state : 'connecting') + '" title="' + liveWord(conn) + '"></i><span data-ohlc></span></div>'
       + (main0.length ? '<div class="ch-lrows' + (ph ? ' inline' : '') + '">' + shownRows.map(row).join('') + (more ? '<button class="ch-lmore" data-li="more">\u25be ' + more + ' More</button>' : '') + '</div>' : '');
     pkey = '';
@@ -427,7 +428,7 @@ function mountChart(el, ctx, opts) {
     const ph = st.mode === 'phone' && !st.land;
     const c = alpha(t.tx, isDark(t) ? 0.045 : 0.06);
     wm = LWC.createTextWatermark(pane, { horzAlign: 'center', vertAlign: 'center', lines: [
-      { text: mkt().id, color: c, fontSize: ph ? 34 : 56, fontStyle: '650', fontFamily: '"Mona Sans", system-ui, sans-serif' },
+      { text: pairName(mkt().id), color: c, fontSize: ph ? 34 : 56, fontStyle: '650', fontFamily: '"Mona Sans", system-ui, sans-serif' },
       { text: calc.TFS[tf].label + ' \u00b7 FundedSky', color: c, fontSize: ph ? 11 : 14, fontFamily: '"Mona Sans", system-ui, sans-serif' }
     ] });
   }
@@ -469,7 +470,7 @@ function mountChart(el, ctx, opts) {
       const y = 30 + Math.round(Math.abs(Math.cos(i * 0.9) * 30));
       c += '<i style="height:' + h + 'px;margin-top:' + y + 'px"></i>';
     }
-    return '<div class="ch-skel" aria-hidden="true">' + c + '</div><div class="ch-sk-msg"><span class="ch-brand">fundedsky</span><span class="ch-sk-row"><span class="ch-spin" aria-hidden="true"></span><span>Loading ' + esc(m.id) + ' \u00b7 ' + calc.TFS[tf].label + '</span></span></div>';
+    return '<div class="ch-skel" aria-hidden="true">' + c + '</div><div class="ch-sk-msg"><span class="ch-brand">fundedsky</span><span class="ch-sk-row"><span class="ch-spin" aria-hidden="true"></span><span>Loading ' + esc(pairName(m.id)) + ' \u00b7 ' + calc.TFS[tf].label + '</span></span></div>';
   }
   /* Default view by bar width, not a fixed count: about 6px per bar on a phone, 7px on desktop and in landscape. */
   function visibleBars() {
@@ -491,7 +492,7 @@ function mountChart(el, ctx, opts) {
     renderBar();
     const hadBars = bars.length > 0;
     box.classList.toggle('dim', hadBars);
-    if (hadBars) showState('<span class="ch-chipload"><span class="ch-spin" aria-hidden="true"></span>Loading ' + esc(m.id) + ' \u00b7 ' + calc.TFS[tf].label + '</span>', 'soft');
+    if (hadBars) showState('<span class="ch-chipload"><span class="ch-spin" aria-hidden="true"></span>Loading ' + esc(pairName(m.id)) + ' \u00b7 ' + calc.TFS[tf].label + '</span>', 'soft');
     else showState(skeleton(m), 'skel');
     buildLegend();
     const src = calc.sourceOf(tf, served);
@@ -502,7 +503,7 @@ function mountChart(el, ctx, opts) {
       if (my !== gen) return;
       loading = false;
       box.classList.remove('dim');
-      showState('<b>Chart Data Unavailable</b><span>We Couldn\u2019t Load Candles For ' + esc(m.id) + '.</span><button class="btn sm" data-act="retry">Retry</button>', 'err');
+      showState('<b>Chart Data Unavailable</b><span>We Couldn\u2019t Load Candles For ' + esc(pairName(m.id)) + '.</span><button class="btn sm" data-act="retry">Retry</button>', 'err');
       return;
     }
     if (my !== gen) return;
@@ -522,7 +523,7 @@ function mountChart(el, ctx, opts) {
     box.classList.remove('dim');
     box.classList.add('fadein');
     setTimeout(() => box.classList.remove('fadein'), 320);
-    if (!n) showState('<b>No Candles Yet</b><span>' + esc(m.id) + ' has no trading history on this timeframe.</span>', 'err');
+    if (!n) showState('<b>No Candles Yet</b><span>' + esc(pairName(m.id)) + ' has no trading history on this timeframe.</span>', 'err');
     hoverIdx = null;
     paintLegend();
     drawings.refresh();
@@ -858,7 +859,7 @@ function mountChart(el, ctx, opts) {
     try { c = chart.takeScreenshot(); } catch (e) { ctx.toast({ title: 'Screenshot Failed', body: 'The chart could not be captured.', tone: 'no' }); return; }
     const m = mkt();
     const d = new Date(ctx.now());
-    const stamp = 'FundedSky \u00b7 ' + m.id + ' \u00b7 ' + calc.TFS[tf].label + ' \u00b7 Simulated \u00b7 ' + d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';
+    const stamp = 'FundedSky \u00b7 ' + pairName(m.id) + ' \u00b7 ' + calc.TFS[tf].label + ' \u00b7 Simulated \u00b7 ' + d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';
     const g = c.getContext('2d');
     const k = c.width / Math.max(1, box.clientWidth);
     const tsH = chart.timeScale().height();
@@ -866,7 +867,7 @@ function mountChart(el, ctx, opts) {
     g.fillStyle = t.fa;
     g.textBaseline = 'bottom';
     g.fillText(stamp, 10 * k, c.height - (tsH + 8) * k);
-    const name = 'FundedSky_' + m.id + '_' + calc.TFS[tf].label + '_' + d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + '_' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + '.png';
+    const name = 'FundedSky_' + pairName(m.id) + '_' + calc.TFS[tf].label + '_' + d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + '_' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + '.png';
     c.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
@@ -980,8 +981,8 @@ function mountChart(el, ctx, opts) {
     }
     if (b.dataset.act === 'strip') { st.strip = false; strip.hidden = true; drawings.setTool('cursor'); renderBar(); return; }
     if (b.dataset.act === 'draw-clear') {
-      if (!drawings.list().length) { ctx.toast({ title: 'No Drawings', body: 'There is nothing to remove on ' + mkt().id + '.' }); return; }
-      ctx.confirm({ title: 'Remove All Drawings?', body: '<p>Removes every drawing on ' + esc(mkt().id) + '. Undo brings them back.</p>', yes: 'Remove All', tone: 'no', onYes: () => drawings.removeAll() });
+      if (!drawings.list().length) { ctx.toast({ title: 'No Drawings', body: 'There is nothing to remove on ' + pairName(mkt().id) + '.' }); return; }
+      ctx.confirm({ title: 'Remove All Drawings?', body: '<p>Removes every drawing on ' + esc(pairName(mkt().id)) + '. Undo brings them back.</p>', yes: 'Remove All', tone: 'no', onYes: () => drawings.removeAll() });
     }
   }
 

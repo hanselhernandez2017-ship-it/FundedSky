@@ -110,3 +110,35 @@ test('fills and funding', async () => {
   const u = A.toFunding({ id: 3, market: 'ETH-PERP', hour: '2026-12-27T10:00:00Z', rate: 0.0001, oracle: 3000, sz: -0.5, amount: 0.15 }, 'T1');
   assert.deepEqual([u.side, u.positionSize, u.payment, u.time], ['short', 0.5, 0.15, Date.parse('2026-12-27T10:00:00Z')]);
 });
+
+const src = (p) => import(pathToFileURL(path.join(__dirname, '../../web/trade2/src', p)).href);
+
+test('live ids read as BTC-USD / NVDA-USD; the market keeps its real id and base', async () => {
+  const { pairName } = await src('core/format.js');
+  const M = await src('engine/live/markets.js');
+  const m = M.toMarket({ id: 'XYZ-NVDA-PERP', sym: 'NVDA', name: 'Nvidia', cat: 'stocks', szDec: 3, maxLev: 4, mid: 181 });
+  assert.deepEqual([m.id, m.base, pairName(m.id)], ['XYZ-NVDA-PERP', 'NVDA', 'NVDA-USD']);
+  assert.deepEqual(['BTC-PERP', 'NVDA-USD', 'XYZ-XYZ100-PERP'].map(pairName), ['BTC-USD', 'NVDA-USD', 'XYZ100-USD']);
+});
+
+test('coin logos and glyphs for live ids', async () => {
+  const { coinIcon } = await src('core/coins.js');
+  for (const [id, base] of [['BTC-PERP', 'BTC'], ['XYZ-NVDA-PERP', 'NVDA'], ['ETH-USD', 'ETH'], ['XYZ-XYZ100-PERP', 'XYZ100']]) assert.ok(coinIcon(id).includes('data-coin="' + base + '"'), id);
+  assert.ok(!coinIcon('BTC-PERP').includes('coin-ic g'));
+});
+
+test('competition and funded accounts have no phase', async () => {
+  const A = await load();
+  const { phaseLabel } = await src('accounts/parts.js');
+  const comp = A.toAccount(row({ kind: 'comp', label: 'Weekly Competition' }), null);
+  assert.deepEqual([comp.phase, comp.program, phaseLabel(comp)], [null, 'Competition', 'Competition']);
+  const funded = A.toAccount(row({ kind: 'funded', label: 'Classic 50K Funded' }), null);
+  assert.deepEqual([funded.phase, phaseLabel(funded)], [null, 'Funded']);
+});
+
+test('a TP / SL with no size of its own is a whole-position row (order history)', async () => {
+  const A = await load();
+  const o = A.toOrder({ id: '5', market: 'BTC-PERP', side: 'sell', type: 'sl', trig: '85000', sz: null, filled: 0, status: 'cancelled' }, 'T1');
+  assert.equal(o.wholePosition, true);
+  assert.equal(A.toOrder({ id: '6', market: 'BTC-PERP', side: 'buy', type: 'limit', px: '1', sz: '2', filled: 0, status: 'open' }, 'T1').wholePosition, undefined);
+});

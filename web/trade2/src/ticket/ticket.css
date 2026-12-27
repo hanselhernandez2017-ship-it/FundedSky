@@ -96,15 +96,15 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk-ck input:disabled+span{color:var(--fa)}
 .tk-tpsl{display:flex;flex-direction:column;gap:var(--sp-8)}
 .tk-tpsl .tk-help{margin:-4px 0 0}
-.tk-pair{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:var(--sp-8)}
-.tk-pc .tk-sel select{width:64px}
+.tk-pair{display:grid;grid-template-columns:minmax(0,1fr) 144px;gap:var(--sp-8)}
+.tk-pc .tk-sel select{width:60px}
 .tk-pair .tk-in{gap:var(--sp-4);padding:0 var(--sp-12)}
 .tk-pair .tk-pc{padding:0 var(--sp-8)}
 .tk-pair label{font-size:11px}
 .tk-pc em{font-style:normal;font-size:13px}
 .tk-pc input::placeholder{font-size:12px}
 /* the narrow desktop column (300px) still has to show a seven-digit price whole */
-@media (min-width:768px) and (max-width:1279px){.t2-ticket .tk-pair{grid-template-columns:minmax(0,1fr) 120px}.t2-ticket .tk-pair .tk-in input{font-size:13px}}
+@media (min-width:768px) and (max-width:1279px){.t2-ticket .tk-pair{grid-template-columns:minmax(0,1fr) 136px}.t2-ticket .tk-pair .tk-in input{font-size:13px}}
 
 /* button */
 .tk-go{display:flex;align-items:center;justify-content:center;gap:var(--sp-8);width:100%;min-height:44px;padding:var(--sp-4) var(--sp-12);border-radius:10px;font-weight:650;font-size:14px;line-height:1.25;flex:0 0 auto}
@@ -190,8 +190,8 @@ html[data-theme=light] .tk-tipline{background:var(--p1);box-shadow:inset 0 0 0 1
 .tk-sheet .tk-in>:is(button:has(+[hidden]:last-child),button:last-child,.tk-tag:last-child){display:inline-flex;align-items:center;justify-content:flex-end}
 .tk-sheet .tk-in>button[aria-pressed=true]{height:32px;justify-content:center;padding:0 var(--sp-8);background:var(--skyt);border-radius:8px}
 .tk-sheet .tk-sel select{height:44px;min-width:56px}
-.tk-sheet .tk-pair{grid-template-columns:minmax(0,1fr) 144px}
-.tk-sheet .tk-pc .tk-sel select{width:80px}
+.tk-sheet .tk-pair{grid-template-columns:minmax(0,1fr) 160px}
+.tk-sheet .tk-pc .tk-sel select{width:72px}
 @media (max-width:359px){.tk-sheet .tk-pair{grid-template-columns:minmax(0,1fr) 128px}.tk-sheet .tk-pc .tk-sel select{width:68px}}
 .tk-sheet .tk-slr{height:44px;padding:0 11px}
 .tk-sheet .tk-slth{width:22px;height:22px;margin:-11px 0 0 -11px}
@@ -277,3 +277,4 @@ html[data-theme=light] .tk-tipline{background:var(--p1);box-shadow:inset 0 0 0 1
   .tk-sheet .tk-tpladd{margin-left:0}
   .tk-sheet .tk-oc{margin-left:auto}
 }
+@media (max-width:359px){.tk-sheet .tk-pair{grid-template-columns:minmax(0,1fr)}}

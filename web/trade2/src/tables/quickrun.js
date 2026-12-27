@@ -4,7 +4,7 @@
    order of twice the position's size (Risk review §2.7), so it can't stop half way. */
 
 import { esc } from '../core/dom.js';
-import { size, price, usd } from '../core/format.js';
+import { size, price, usd, pairName } from '../core/format.js';
 import { notify } from '../core/notify.js';
 import { report, send } from './editors.js';
 import { reasons, partSize, entryStop } from './quick.js';
@@ -57,7 +57,7 @@ export function closePart(ctx, accountId, pos, getEnv, pct) {
   if (maySkip(ctx, closing(accountId, pos, s, 'market'), pos)) return go();
   const left = Number((pos.size - s).toFixed(m.sizeDecimals));
   ctx.confirm({
-    title: 'Close ' + pct + '% Of ' + pos.market + ' ' + word(pos.side) + '?',
+    title: 'Close ' + pct + '% Of ' + pairName(pos.market) + ' ' + word(pos.side) + '?',
     body: esc((pos.side === 'long' ? 'Sells ' : 'Buys ') + size(s, m) + ' ' + m.base + ' at market. ' + size(left, m) + ' ' + m.base + ' stays open.'),
     yes: 'Close ' + pct + '%', tone: 'no', onYes: go
   });
@@ -75,7 +75,7 @@ export function reverse(ctx, accountId, pos, getEnv) {
   if (was && Date.now() - was.at < RETRY_MS) req.clientId = was.cid;
   const go = () => guard(ctx, accountId, pos, getEnv, (q) => q.reverse, async (now) => {
     /* the confirm said twice this size: if the position changed while it was open, send nothing */
-    if (Math.abs(now.size - pos.size) > m.sizeStep / 2) { refused(ctx, 'Your ' + pos.market + ' position changed size while the confirm was open. Nothing was sent. Check it and try Reverse again.'); return; }
+    if (Math.abs(now.size - pos.size) > m.sizeStep / 2) { refused(ctx, 'Your ' + pairName(pos.market) + ' position changed size while the confirm was open. Nothing was sent. Check it and try Reverse again.'); return; }
     if (!req.clientId) req.clientId = makeClientId('reverse');
     let r;
     try {
@@ -94,7 +94,7 @@ export function reverse(ctx, accountId, pos, getEnv) {
   const fee = 2 * pos.size * pos.markPrice * m.takerFee;
   confirmOrder(ctx, req, {
     source: 'reverse', forceConfirm: true, ref: pos.markPrice, position: pos,
-    title: 'Reverse ' + pos.market + ' ' + word(pos.side) + '?', pill: 'Reverse', tags: ['Market'],
+    title: 'Reverse ' + pairName(pos.market) + ' ' + word(pos.side) + '?', pill: 'Reverse', tags: ['Market'],
     rows: [['Now', word(pos.side) + ' ' + size(pos.size, m) + ' ' + esc(m.base)], ['After', to + ' ' + size(pos.size, m) + ' ' + esc(m.base)],
       ['Order', (req.side === 'buy' ? 'Buy ' : 'Sell ') + size(req.size, m) + ' ' + esc(m.base) + ' at market \u2248 ' + price(pos.markPrice, m)], ['Fee (Taker)', usd(fee)]],
     note: 'One market order closes your ' + word(pos.side) + ' and opens a ' + to + ' of the same size. The new position has no Stop Loss or Take Profit. The price can move while it fills (slippage), and the new ' + to + ' may fill only in part.',
@@ -108,12 +108,12 @@ export function breakEven(ctx, accountId, pos, getEnv) {
   const m = ctx.market(pos.market);
   const go = () => guard(ctx, accountId, pos, getEnv, (q) => q.breakeven, async (now) => {
     const r = await send(ctx, () => ctx.engine.setPositionTpSl({ accountId, market: now.market, sl: entryStop(now, m) }));
-    if (report(ctx, r)) ctx.toast({ title: 'Stop Moved To Break-Even', body: now.market + ' @ ' + price(entryStop(now, m), m) + '. Fees are not covered.', tone: 'ok' });
+    if (report(ctx, r)) ctx.toast({ title: 'Stop Moved To Break-Even', body: pairName(now.market) + ' @ ' + price(entryStop(now, m), m) + '. Fees are not covered.', tone: 'ok' });
   });
   if (maySkip(ctx, closing(accountId, pos, pos.size, 'stop-market'), pos)) return go();
   ctx.confirm({
     title: 'Stop To Break-Even?',
-    body: esc('Sets the Stop Loss on your ' + pos.market + ' ' + word(pos.side) + ' to your entry price, ' + price(entryStop(pos, m), m) + '.' + (pos.sl ? ' It replaces your Stop Loss at ' + price(pos.sl, m) + '.' : '')) + '<br><span class="mu">Fees are not covered, and a fast market can fill worse.</span>',
+    body: esc('Sets the Stop Loss on your ' + pairName(pos.market) + ' ' + word(pos.side) + ' to your entry price, ' + price(entryStop(pos, m), m) + '.' + (pos.sl ? ' It replaces your Stop Loss at ' + price(pos.sl, m) + '.' : '')) + '<br><span class="mu">Fees are not covered, and a fast market can fill worse.</span>',
     yes: 'Stop To Break-Even', tone: '', onYes: go
   });
 }

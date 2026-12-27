@@ -11,6 +11,7 @@
    - If the finger moves after the menu opened (the trader is scrubbing the crosshair), the menu closes. Menu rows only take
      a click that began on them (or the keyboard), so the click a browser may send when a long press lifts can't pick one. */
 
+import { pairName } from '../core/format.js';
 import { esc, setText } from '../core/dom.js';
 import * as calc from './calc.js';
 import { openPop, closePop } from './ui.js';
@@ -253,7 +254,7 @@ export function createQuick(o) {
     const kind = mark != null && px < mark ? 'below' : 'above';
     const a = { id: 'al-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), market: m.id, kind, value: px, createdAt: ctx.now() };
     ctx.store.set({ alerts: [...(ctx.store.get().alerts || []), a] });
-    ctx.toast({ title: 'Alert Created', body: m.id + (kind === 'above' ? ' at or above ' : ' at or below ') + ctx.fmt.price(px, m), tone: 'sk', action: { label: 'Undo', onClick: () => ctx.store.set({ alerts: (ctx.store.get().alerts || []).filter((x) => x.id !== a.id) }) } });
+    ctx.toast({ title: 'Alert Created', body: pairName(m.id) + (kind === 'above' ? ' at or above ' : ' at or below ') + ctx.fmt.price(px, m), tone: 'sk', action: { label: 'Undo', onClick: () => ctx.store.set({ alerts: (ctx.store.get().alerts || []).filter((x) => x.id !== a.id) }) } });
   }
   function copyPrice(px) {
     const text = ctx.fmt.price(px, mkt()).replace(/,/g, '');

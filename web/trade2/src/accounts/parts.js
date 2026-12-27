@@ -10,6 +10,8 @@ export const DANGER_AT = 0.9;
 export function phaseLabel(a) {
   if (a.kind === 'practice') return 'Practice';
   if (a.kind === 'funded') return 'Funded';
+  /* a competition has no phases */
+  if (a.program === 'Competition') return 'Competition';
   if (a.phase === '2-step-2') return 'Phase 2';
   return 'Phase 1';
 }

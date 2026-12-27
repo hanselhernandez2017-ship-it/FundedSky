@@ -29,7 +29,18 @@ export function applyTheme(t, save = true) {
   if (meta) meta.setAttribute('content', TOKENS[t].bg);
   if (!save) return;
   try { localStorage.setItem('fs_theme', t); } catch (e) { /* ignore */ }
-  if (typeof window.fsCookie === 'function') window.fsCookie('fs_theme', t);
+  saveCookie(t);
+}
+
+/* The site's fsCookie (scripts/build-web.js), which trade2.html does not load: one fs_theme for every FundedSky subdomain. */
+function saveCookie(t) {
+  const host = location.hostname;
+  const base = host.replace(/^(app|checkout|admin|trade|www)\./, '');
+  const domain = base.indexOf('.') > 0 && !/(\.railway\.app|localhost)$/.test(base) && !/^[\d.]+$/.test(base) ? '; Domain=.' + base : '';
+  try {
+    if (domain) document.cookie = 'fs_theme=; Path=/; Max-Age=0';
+    document.cookie = 'fs_theme=' + t + '; Path=/; Max-Age=31536000; SameSite=Lax' + domain + (location.protocol === 'https:' ? '; Secure' : '');
+  } catch (e) { /* cookies off */ }
 }
 
 export function bindTheme(store, query) {

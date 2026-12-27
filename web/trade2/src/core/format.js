@@ -4,6 +4,10 @@
    resets are in UTC. Countdowns: clock() "04:23" / "1:04:23" for candles and funding, countdown() "10h 54m" for rule resets. */
 
 const MINUS = '\u2212';
+
+/* The name a market is shown by: live ids are BTC-PERP or XYZ-NVDA-PERP and read BTC-USD / NVDA-USD, like the old platform and
+   the preview's ids. Display only: the id itself goes to the engine, the router and the data attributes. */
+export const pairName = (id) => String(id == null ? '' : id).replace(/^(?:[A-Z0-9]+-)?([A-Z0-9]+)-PERP$/, '$1-USD');
 const nf = new Map();
 
 function fmtFixed(v, d) {

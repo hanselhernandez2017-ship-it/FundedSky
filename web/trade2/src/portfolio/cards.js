@@ -4,7 +4,7 @@
 import { on, esc } from '../core/dom.js';
 import { coinIcon } from '../core/coins.js';
 import { openShare, shareButton } from '../share/index.js';
-import { usd, pct, num, tone, size, price, compactUsd, dateTimeUtc, timeUtc } from '../core/format.js';
+import { usd, pct, num, tone, size, price, compactUsd, dateTimeUtc, timeUtc, pairName } from '../core/format.js';
 import { trades, summary, byDay, byMarket, dayOf } from './stats.js';
 
 const DAY = 86400000;
@@ -36,7 +36,7 @@ export function initCards(el, ctx) {
   let data = null;
 
   const icon = (id) => coinIcon(ctx.market(id) || id, 20);
-  const base = (id) => (ctx.market(id) || {}).base || String(id).replace(/-USD$/, '');
+  const base = (id) => (ctx.market(id) || {}).base || pairName(id).replace(/-USD$/, '');
 
   function statsHtml(s) {
     return '<section class="t2-card pf-c pf-stats"><h2>Stats</h2><div class="pf-top">' + ring(s.winRate)
