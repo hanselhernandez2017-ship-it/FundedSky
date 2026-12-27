@@ -369,7 +369,8 @@ html[data-theme=light] .t2-land .t2-ppanel[data-panel=chart]{background:var(--p1
 .t2-grab span{width:36px;height:4px;border-radius:4px;background:var(--ln)}
 .t2-shead{display:flex;align-items:center;gap:8px;padding:4px 8px 4px 16px;min-height:48px}
 .t2-sheet.dialog .t2-shead{padding-top:8px}
-.t2-shead h2{margin:0;font-size:16px;font-weight:650;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t2-shead h2{margin:0;min-width:0;font-size:16px;font-weight:650;line-height:1.25;letter-spacing:-.01em;text-wrap:balance;overflow-wrap:break-word}
+.t2-nw{white-space:nowrap}
 .t2-shx{flex:1;display:flex;align-items:center;gap:6px;min-width:0}
 .t2-x{display:grid;place-items:center;width:44px;height:44px;border-radius:8px;color:var(--mu);flex:0 0 auto}
 .t2-x:hover{background:var(--p3);color:var(--tx)}

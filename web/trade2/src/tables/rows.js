@@ -120,39 +120,82 @@ export function columns(ctx, tab, perms, spark, narrow) {
       close
     ];
   }
+  /* narrow (as for positions): two-line cells, so no table scrolls sideways at 1024px */
+  const stacked = (a, b) => (b ? two(a, b) : a);
+  const timeSplit = (key) => col('time', 'Time', (r) => r[key], (r) => { const s = dateTime(r[key]); const i = s.lastIndexOf(' '); return '<span class="num mu" title="' + esc(dateTimeUtc(r[key])) + ' UTC">' + two(s.slice(0, i), s.slice(i + 1)) + '</span>'; }, { left: true });
+  const marketSide = col('market', 'Market', (r) => r.market, (r) => '<span class="tb-mstack">' + marketBtn(r) + sidePill(r.side === 'buy', sideWord(r.side)) + '</span>', { left: true, stick: true });
+  const typeStack = col('type', 'Type', (r) => r.type, (r) => stacked(esc(TYPE_LABEL[r.type] || r.type), r.wholePosition ? pill('Position') : ''), { left: true });
+  const orderPrice = (r) => (hasPrice(r) ? editable('price', price(r.price, M(r)), perms.canClose, 'price') : span('Market', 'mu'));
+  const orderSize = (r) => (r.wholePosition ? span('Entire Position', 'mu') : editable('size', size(r.size, M(r)), perms.canClose, 'size'));
+  const orderTrigger = (r) => (isTrigger(r) && !r.triggered ? editable('triggerPrice', triggerText(r, M(r)), perms.canClose, 'trigger price') : num(r.triggered ? 'Triggered' : DASH, 'mu'));
+  const reduce = col('reduce', 'Reduce Only', null, (r) => (r.reduceOnly ? 'Yes' : 'No'), { left: true });
+  const cancel = col('act', '', null, () => (perms.canCancel ? '<button class="tb-link tb-red" data-act="cancel">Cancel</button>' : ''), { stickR: true });
+  if (tab === 'orders' && narrow) return [
+    timeSplit('createdAt'),
+    marketSide,
+    typeStack,
+    col('price', 'Price / Trigger', (r) => r.price || 0, (r) => stacked(orderPrice(r), isTrigger(r) ? orderTrigger(r) : '')),
+    col('size', 'Size / Filled', (r) => r.size, (r) => stacked(orderSize(r), r.wholePosition ? '' : num(filledPct(r)))),
+    reduce,
+    cancel
+  ];
   if (tab === 'orders') return [
     time('createdAt'),
     market(true),
     type,
     side,
-    col('price', 'Price', (r) => r.price || 0, (r) => (hasPrice(r) ? editable('price', price(r.price, M(r)), perms.canClose, 'price') : span('Market', 'mu'))),
-    col('size', 'Size', (r) => r.size, (r) => (r.wholePosition ? span('Entire Position', 'mu') : editable('size', size(r.size, M(r)), perms.canClose, 'size'))),
+    col('price', 'Price', (r) => r.price || 0, orderPrice),
+    col('size', 'Size', (r) => r.size, orderSize),
     col('filled', 'Filled', (r) => (r.size ? r.filled / r.size : 0), (r) => num(filledPct(r))),
-    col('reduce', 'Reduce Only', null, (r) => (r.reduceOnly ? 'Yes' : 'No'), { left: true }),
-    col('trigger', 'Trigger', (r) => r.triggerPrice || 0, (r) => (isTrigger(r) && !r.triggered ? editable('triggerPrice', triggerText(r, M(r)), perms.canClose, 'trigger price') : num(r.triggered ? 'Triggered' : DASH, 'mu'))),
-    col('act', '', null, () => (perms.canCancel ? '<button class="tb-link tb-red" data-act="cancel">Cancel</button>' : ''), { stickR: true })
+    reduce,
+    col('trigger', 'Trigger', (r) => r.triggerPrice || 0, orderTrigger),
+    cancel
+  ];
+  const pastPrice = col('price', 'Price', (r) => r.avgFillPrice || r.price || 0, (r) => num(r.avgFillPrice ? price(r.avgFillPrice, M(r)) : r.price ? price(r.price, M(r)) : 'Market'));
+  const status = col('status', 'Status', (r) => r.status, (r) => statusPill(r));
+  const orderId = col('id', 'Order ID', null, (r) => '<button class="tb-id num" data-act="copy" title="Copy Order ID">' + esc(r.id) + '</button>');
+  if (tab === 'history' && narrow) return [
+    timeSplit('updatedAt'),
+    marketSide,
+    typeStack,
+    pastPrice,
+    col('size', 'Size / Filled', (r) => r.size, (r) => two(num(size(r.size, M(r))), num(size(r.filled, M(r))))),
+    status,
+    orderId
   ];
   if (tab === 'history') return [
     time('updatedAt'),
     market(true),
     type,
     side,
-    col('price', 'Price', (r) => r.avgFillPrice || r.price || 0, (r) => num(r.avgFillPrice ? price(r.avgFillPrice, M(r)) : r.price ? price(r.price, M(r)) : 'Market')),
+    pastPrice,
     col('size', 'Size', (r) => r.size, (r) => num(size(r.size, M(r)))),
     col('filled', 'Filled', (r) => r.filled, (r) => num(size(r.filled, M(r)))),
-    col('status', 'Status', (r) => r.status, (r) => statusPill(r)),
-    col('id', 'Order ID', null, (r) => '<button class="tb-id num" data-act="copy" title="Copy Order ID">' + esc(r.id) + '</button>')
+    status,
+    orderId
+  ];
+  const direction = col('dir', 'Direction', (r) => dirText(r), (r) => span(esc(dirText(r)), sideCls(r.side)), { left: true });
+  const rpnl = col('rpnl', 'Realized PnL', (r) => r.realizedPnl, (r) => (isClosing(r) ? shareTrade(r) : '') + pnlCell(r.realizedPnl));
+  const role = col('role', 'Role', (r) => roleText(r), (r) => esc(roleText(r)));
+  if (tab === 'fills' && narrow) return [
+    timeSplit('time'),
+    market(true),
+    direction,
+    col('price', 'Price / Size', (r) => r.price, (r) => two(num(price(r.price, M(r))), num(size(r.size, M(r))))),
+    col('value', 'Value / Fee', (r) => r.price * r.size, (r) => two(num(usd(r.price * r.size)), num(usd(r.fee)))),
+    rpnl,
+    role
   ];
   if (tab === 'fills') return [
     time('time'),
     market(true),
-    col('dir', 'Direction', (r) => dirText(r), (r) => span(esc(dirText(r)), sideCls(r.side)), { left: true }),
+    direction,
     col('price', 'Price', (r) => r.price, (r) => num(price(r.price, M(r)))),
     col('size', 'Size', (r) => r.size, (r) => num(size(r.size, M(r)))),
     col('value', 'Value', (r) => r.price * r.size, (r) => num(usd(r.price * r.size))),
     col('fee', 'Fee', (r) => r.fee, (r) => num(usd(r.fee))),
-    col('rpnl', 'Realized PnL', (r) => r.realizedPnl, (r) => (isClosing(r) ? shareTrade(r) : '') + pnlCell(r.realizedPnl)),
-    col('role', 'Role', (r) => roleText(r), (r) => esc(roleText(r)))
+    rpnl,
+    role
   ];
   return [
     time('time'),

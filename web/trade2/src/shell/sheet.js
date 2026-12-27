@@ -89,7 +89,7 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
   const id = 'sh' + Math.random().toString(36).slice(2, 8);
   const wrap = h('<div class="t2-scrim' + (level ? ' l2' : '') + '" data-open="0"><div class="t2-sheet ' + (side ? 'side' : phone ? 'bottom' : 'dialog') + (wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="' + id + '">'
     + '<div class="t2-drag">' + (phone && !side ? '<div class="t2-grab" aria-hidden="true"><span></span></div>' : '')
-    + '<div class="t2-shead"><h2 id="' + id + '">' + esc(title) + '</h2><span class="t2-shx" data-shx></span><button class="t2-x" data-close aria-label="Close">' + ICON.close + '</button></div></div>'
+    + '<div class="t2-shead"><h2 id="' + id + '">' + esc(title).replace(/[A-Z0-9]+-USD/g, '<span class="t2-nw">$&</span>') + '</h2><span class="t2-shx" data-shx></span><button class="t2-x" data-close aria-label="Close">' + ICON.close + '</button></div></div>'
     + '<div class="t2-sbody"></div></div></div>');
   const sheet = wrap.firstElementChild;
   const bodyEl = sheet.querySelector('.t2-sbody');
@@ -110,6 +110,7 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
   const release = trapFocus(sheet);
   requestAnimationFrame(() => {
     wrap.dataset.open = '1';
+    dispatchEvent(new Event('t2:sheet'));
     const f = sheet.querySelector('[autofocus]') || sheet.querySelector('.t2-x');
     if (f) f.focus({ preventScroll: true });
   });
@@ -118,6 +119,7 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
     if (closed) return;
     closed = true;
     wrap.dataset.open = '0';
+    dispatchEvent(new Event('t2:sheet'));
     document.removeEventListener('keydown', onKey, true);
     const i = stack.indexOf(entry);
     if (i >= 0) stack.splice(i, 1);
