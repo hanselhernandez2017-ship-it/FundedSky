@@ -189,6 +189,7 @@ function mountTables(el, ctx, opts) {
     if (!loaded[tab]) return skeleton();
     const p = perms();
     const nar = narrow();
+    el.classList.toggle('tb-slim', nar);
     const cols = phone ? null : columns(ctx, tab, p, spark, nar);
     const rows = rowsOf(tab, cols);
     const more = PAST.includes(tab) && (data[tab] || []).length >= view.limit;

@@ -164,7 +164,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
 }
 
 /* ---------- phone cards ---------- */
-const kv = (list) => list.map(([label, value]) => '<div class="tb-kv' + (label === 'TP / SL' ? ' wide' : '') + '"><span>' + label + '</span><b>' + value + '</b></div>').join('');
+const kv = (list) => list.map(([label, value]) => '<div class="tb-kv' + (label === 'TP / SL' ? ' wide' : label === 'Trigger' ? ' two' : '') + '"><span>' + label + '</span><b>' + value + '</b></div>').join('');
 const headRow = (market, pills, right) => coinIcon(market, 20) + '<b class="tb-sym">' + esc(market) + '</b>' + pills + (right ? '<span class="tb-when">' + right + '</span>' : '');
 const btn = (act, label, cls) => '<button class="btn ' + (cls || '') + '" data-act="' + act + '">' + label + '</button>';
 
@@ -179,7 +179,7 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
       parts: [
         ['tb-hd', headRow(r.market, sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + shareTrade(r))],
         ['tb-cpnl', '<b class="num ' + t + '" title="' + esc(fundNote(r)) + '">' + usd(r.unrealizedPnl, { sign: true }) + '</b><span class="num ' + t + '">' + pct(r.roe) + '</span>'],
-        ['tb-line', num(size(r.size, m) + ' ' + m.base, sideCls(r.side)) + '<i>\u00b7</i>Entry ' + num(price(r.entryPrice, m)) + '<i>\u00b7</i>Liq. ' + liqHtml(r, m)],
+        ['tb-line', span(num(size(r.size, m) + ' ' + m.base, sideCls(r.side))) + span('Entry ' + num(price(r.entryPrice, m))) + span('Liq. ' + liqHtml(r, m))],
         ['tb-xtra', '<div class="tb-grid">' + kv([['Mark', num(price(r.markPrice, m))], ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin)) + ' <span class="mu">' + (r.marginMode === 'cross' ? 'Cross' : 'Isolated') + '</span>'], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]]) + '</div>'],
         ['tb-xtra tb-qk', perms.canClose ? phoneQuick(ctx, perms.env, r) + '<div class="tb-act">' + btn('tpsl', 'TP / SL') + btn('closelim', 'Close At Limit') + '</div>' : '']
       ],
