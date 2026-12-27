@@ -21,6 +21,13 @@ html[data-theme=light] .tb{--tb-fade:rgba(16,18,22,.10);--tb-bg:var(--p1);--tb-h
 .tb-desk.tb-slim .tb-tabs [role=tab]{padding:0 6px}
 .tb-desk.tb-slim .tb-tools{gap:8px}
 .tb-desk.tb-slim .tb-total-row{padding:0 12px}
+/* the time filters and This Market Only fit beside the five tabs down to a 1024px screen */
+.tb-desk.tb-slim .tb-bar{padding-left:4px;padding-right:8px}
+.tb-desk.tb-slim .tb-tabs [role=tab]{padding:0 4px;font-size:12px}
+.tb-desk.tb-slim .tb-ranges{gap:0}
+.tb-desk.tb-slim .tb-ranges .tb-chip{padding:0 6px}
+.tb-desk.tb-slim .tb-check{gap:6px;font-size:11px}
+.tb-desk.tb-slim .btn.tb-all{padding:0 8px}
 .tb-ranges{display:flex;gap:4px}
 .tb-desk .tb-ranges .tb-chip{height:28px;padding:0 8px;border-color:transparent;background:transparent;color:var(--mu)}
 .tb-desk .tb-ranges .tb-chip:hover{color:var(--tx)}
@@ -213,6 +220,8 @@ th .tb-link{font-size:11px;padding:2px}
 .tb-desk .tb-narrow th:first-child,.tb-desk .tb-narrow td:first-child{padding-left:12px}
 .tb-desk .tb-narrow th:last-child,.tb-desk .tb-narrow td:last-child{padding-right:8px}
 .tb-narrow .tb-q{width:152px}
+.tb-desk table.tb-narrow:is([data-t=orders],[data-t=history],[data-t=fills]) td{height:52px}
+.tb-narrow td.l .tb-two{align-items:flex-start}
 /* narrow positions: two-word headings may take two lines, which leaves room for the spelled-out close buttons */
 .tb-desk table[data-t=positions].tb-narrow th{white-space:normal;line-height:1.2}
 .tb-desk table.tb-narrow .tb-th{white-space:normal;text-align:right}
