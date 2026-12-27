@@ -239,9 +239,11 @@ function mount(app, { h, limit }) {
     res.set('Cache-Control', 'no-store'); const H = require('../hosts'); const base = H.BASE(); const u = (kind, p) => (base ? H.urlFor(kind, p, base) : p);
     const links = { login: u('app', '/login?next=' + encodeURIComponent('/trade')), signup: u('app', '/signup?next=' + encodeURIComponent('/trade')), checkout: u('checkout', '/'), dashboard: u('app', '/'), home: u('root', '/') };
     await ENG().controls(); const mk = ENG().marketStatus();
-    if (!req.user) return { me: null, links, feed: FEED().name, markets: mk };
+    // v2: the current trade.v2 mode gives this user Trade 2 (the fs_tv opt-out cookie is ignored); the old page then links to ?v=2
+    const V = require('./version'); let v2 = false; try { v2 = V.byMode(await V.read(), req.user || null); } catch (e) { console.error('[trade] version read', e.message); }
+    if (!req.user) return { me: null, v2, links, feed: FEED().name, markets: mk };
     const me = { first: req.user.first || '', tid: req.user.tid, canTrade: req.user.status === 'active' };
-    if (!me.canTrade) return { me, links, feed: FEED().name, markets: mk };
+    if (!me.canTrade) return { me, v2, links, feed: FEED().name, markets: mk };
     // boot?acct= opens that account; a bad id falls back to Practice and says so.
     // No acct (a link without ?acct= and no remembered choice): the newest active evaluation or funded account, else Practice.
     const want = acctParam(req); let a = null;
@@ -249,7 +251,7 @@ function mount(app, { h, limit }) {
     else if (want === null) a = await db().one("SELECT * FROM trade_accounts WHERE user_id=$1 AND kind IN ('eval','funded') AND status='active' ORDER BY created_at DESC, id DESC LIMIT 1", [req.user.id]);
     const nf = want === false || (!!want && !a); if (!a) a = await ENG().ensurePractice(req.user.id);
     const L = await listAccounts(req.user.id);
-    return Object.assign({ me, links, feed: FEED().name, account: await stateOf(a.id), accounts: L.accounts, practice: L.practice }, nf ? { acctNotFound: true } : {});
+    return Object.assign({ me, v2, links, feed: FEED().name, account: await stateOf(a.id), accounts: L.accounts, practice: L.practice }, nf ? { acctNotFound: true } : {});
   }));
   app.get('/api/trade/accounts', h(async (req, res) => { res.set('Cache-Control', 'no-store'); signedIn(req); return listAccounts(req.user.id); }));
   app.get('/api/trade/account', h(async (req, res) => { res.set('Cache-Control', 'no-store'); const a = await acctOf(req); return stateOf(a.id); }));
