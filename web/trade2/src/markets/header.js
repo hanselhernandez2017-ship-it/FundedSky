@@ -44,8 +44,25 @@ export function mountHeader(el, ctx, opts) {
   let pop = null;
   let popUndo = () => {};
   let paintPrice = null;
-  /* the stats fade out at the right edge only when there is more to scroll to */
-  const fit = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { const s = el.querySelector('.mk-stats'); if (s) s.classList.toggle('ovf', s.scrollWidth > s.clientWidth + 1); }) : null;
+  /* whole stats are dropped, least needed first, until the rest fit beside the price; the fade is only a last resort */
+  const DROP = ['[data-k="index"]', '[data-k="oi"]', '[data-k="rgwrap"]', '[data-k="vol"]', '[data-k="mark"]'];
+  const over = (s) => s.scrollWidth > s.clientWidth + 1;
+  function fitStats(reset) {
+    const s = el.querySelector('.mk-stats');
+    if (!s) return;
+    if (reset) { el.classList.remove('tight'); el.querySelectorAll('.x').forEach((n) => n.classList.remove('x')); }
+    if (over(s)) el.classList.add('tight');
+    for (const sel of DROP) {
+      if (!over(s)) break;
+      const k = s.querySelector(sel);
+      const box = k && (k.matches('[data-k="rgwrap"]') ? k : k.closest('.mk-stats>span'));
+      if (box) box.classList.add('x');
+    }
+    const ic = el.querySelector('.mk-left>.mk-ic');
+    if (ic && over(s)) ic.classList.add('x');
+    s.classList.toggle('ovf', over(s));
+  }
+  const fit = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fitStats(true)) : null;
 
   function closePop(refocus) {
     if (!pop) return;
@@ -95,7 +112,7 @@ export function mountHeader(el, ctx, opts) {
       + '<span tabindex="0" data-tip="' + esc(TIPS.fund) + '"><span>Funding / Next</span><b><span data-k="fund"></span> <span class="mu mk-cd">· <span data-k="cd"></span></span></b></span>'
       + '<span tabindex="0" data-tip="" data-k="rgwrap"><span>24h Range</span><b class="mk-rg"><span data-k="lo"></span>' + RANGE_HTML + '<span data-k="hi"></span></b></span></div>';
     paintBell(ctx, el);
-    if (fit) { fit.disconnect(); fit.observe(el); fit.observe(el.querySelector('.mk-stats')); }
+    if (fit) { fit.disconnect(); [el, el.querySelector('.mk-left'), el.querySelector('.mk-px')].forEach((n) => fit.observe(n)); }
     unsub = ctx.engine.subscribe('ticker', { market: m.id }, (t) => paint(m, t));
   }
 
@@ -121,6 +138,8 @@ export function mountHeader(el, ctx, opts) {
     st.hidden = t.status === 'open';
     st.setAttribute('data-tip', t.statusReason || '');
     setText(st, STATUS_WORD[t.status] || '');
+    const s = el.querySelector('.mk-stats');
+    if (s && over(s)) fitStats(false);
   }
 
   build();
