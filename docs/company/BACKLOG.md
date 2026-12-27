@@ -70,3 +70,5 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [ENG] Automated test for version.decide and POST /api/admin/trade/v2 in trade_adminapi.test.js.
 - [RISK] Riskscan flip split (Reverse) goes live with the next deploy for ALL prop accounts: expect new `latency` payout holds; review the hold queue after deploy.
 - [SUP] After the next deploy, the old platform also cancels a position's old TP/SL when the position flips ("Position flipped").
+- [ENG] Trade 2 live: list route could send tradingDays/dayStartEquity/margin per account; specific codes for position limit and too many orders; Portfolio empty rules card on Practice.
+- [ENG] Before trade.v2 = all: hide Max Size Inside Limits and the share card for traders until the lawyer answers (server-sent feature flags in /api/trade/boot).
