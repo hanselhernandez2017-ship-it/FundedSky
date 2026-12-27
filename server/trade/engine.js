@@ -93,6 +93,7 @@ const DEF = { startBalance: 50000, takerBps: 4.5, makerBps: 1.5, maxSlipPct: 0.0
   execDelayMs: 300, depthWindowMs: 3000, thinVolume: 10e6, thinMaxLev: 3, thinOiPct: 0.25, thinMarkets: [], thinDexes: [] };
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
 const r10 = (x) => Math.round(x * 1e10) / 1e10;
+const r2 = (x) => Math.round(x * 100) / 100;
 const sgn = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0);
 const mmrOf = (ins) => 1 / (2 * Math.max(1, (ins && ins.hlMaxLev) || 1));
 
@@ -125,7 +126,7 @@ function summary(acct, P, O, quote, inst) {
   for (const p of P) {
     const q = quote(p.market) || {}; const ins = inst(p.market); const mark = q.mark || +p.entry_px; const sz = +p.sz;
     const u = sz * (mark - +p.entry_px); const n = Math.abs(sz) * mark; upnl += u; ntl += n; used += n / p.lev; maint += n * mmrOf(ins);
-    pos.push({ market: p.market, sz, entry: +p.entry_px, mark, lev: p.lev, upnl: r6(u), margin: r6(n / p.lev), notional: r6(n), realized: +p.realized, funding: +p.funding, openedAt: p.opened_at, halted: !!q.halted, roe: n ? r6(u / (n / p.lev)) : 0 });
+    pos.push({ market: p.market, sz, entry: +p.entry_px, mark, lev: p.lev, upnl: r6(u), margin: r6(n / p.lev), notional: r6(n), realized: +p.realized, funding: +p.funding, openedAt: p.opened_at, halted: !!q.halted, roe: n ? r6(u / (n / p.lev)) : 0, mmr: r10(mmrOf(ins)), maint: r6(n * mmrOf(ins)) });
   }
   let reserved = 0; for (const o of O || []) if (o.type === 'limit' && o.status === 'open' && !o.reduce_only) reserved += (+o.sz - +o.filled_sz) * +o.px / (o.lev || 1);
   const equity = bal + upnl; const free = equity - used - reserved;
@@ -446,8 +447,31 @@ function create(o) {
     if (PROP(a)) {
       const dse = a.day_start_equity != null ? +a.day_start_equity : null; const k = R.perpsCheck(a.rules || {}, { equity: s.equity, dayStartEquity: dse, open: P.length > 0, status: 'active' });
       Object.assign(acct, { fsAccount: a.fs_account, dayStartEquity: dse, dayStartAt: a.day_start_at, highWater: a.high_water != null ? +a.high_water : null, closedReason: a.closed_reason || null, stale: !fresh(P), lines: k.lines, left: k.left });
+      const S = a.rules || {}; const d = await db.one('SELECT count(*)::int AS n FROM trade_days WHERE acct_id=$1 AND trades > 0', [a.id]);
+      Object.assign(acct, { rules: rulesView(S, s, k, dse), tradingDays: d ? d.n : 0, minDays: +S.minDays > 0 ? +S.minDays : null });
+    } else {
+      // Practice (no rules): the day's starting equity for today's P&L is the balance at 00:00 UTC (today's fills and funding taken
+      // back off the balance; unrealized P&L at midnight is not known), and the trading days are the UTC days with a fill
+      const x = await db.one(`SELECT (SELECT COALESCE(sum(realized - fee), 0) FROM trade_fills WHERE acct_id=$1 AND epoch=$2 AND created_at >= $3) AS f,
+        (SELECT COALESCE(sum(amount), 0) FROM trade_funding WHERE acct_id=$1 AND epoch=$2 AND created_at >= $3) AS u,
+        (SELECT count(DISTINCT (created_at AT TIME ZONE 'UTC')::date)::int FROM trade_fills WHERE acct_id=$1 AND epoch=$2) AS n`, [a.id, a.epoch, R.utcMidnight()]);
+      Object.assign(acct, { dayStartEquity: r2(+a.balance - +x.f - +x.u), dayStartAt: R.utcMidnight(), rules: null, tradingDays: x.n, minDays: null });
     }
-    return { acct, sum: s, orders: O.map(orderOut), fees: { taker: c.takerBps, maker: c.makerBps }, defaultLev: c.defaultLev, markets: marketStatus() };
+    return { acct, sum: s, orders: O.map(orderOut), fees: { taker: c.takerBps, maker: c.makerBps }, defaultLev: c.defaultLev, minNotional: c.minNotional, markets: marketStatus() };
+  }
+  // Trade 2's rules shape from the snapshot and rules.perpsCheck's lines (k). Nothing is recomputed: the max loss floor is lines.max,
+  // already trailed by rules.trailLines; daily loss is null when the plan has none; live perps always breach (dllMode 'breach').
+  // used = limit - left (never below 0). Profit target null for funded and competition accounts.
+  function rulesView(S, s, k, dse) {
+    if (!S || S.mode !== 'perps') return null;
+    const n = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v); const used = (lim, left) => (lim != null && left != null ? r2(Math.max(0, lim - left)) : null);
+    const dll = n(S.dll) > 0 ? n(S.dll) : null; const ml = n(S.maxLoss) > 0 ? n(S.maxLoss) : null; const tg = n(S.target) > 0 ? n(S.target) : null; const trail = R.isTrail(S);
+    return {
+      start: n(S.start), ddType: S.ddType || 'static',
+      dailyLoss: dll ? { limit: dll, floor: k.lines.daily, left: k.left.daily, used: used(dll, k.left.daily), base: dse, resetsAt: R.utcMidnight(new Date(), 1).getTime(), action: 'breach' } : null,
+      maxLoss: ml || k.lines.max != null ? { limit: ml, floor: k.lines.max, left: k.left.max, used: used(ml, k.left.max), type: trail ? 'trailing' : 'static', high: trail ? n((S.trail || {}).high) : null, locked: trail ? !!(S.trail || {}).locked : null } : null,
+      profitTarget: k.lines.target != null ? { target: tg, line: k.lines.target, left: k.left.target, progress: tg != null && k.left.target != null ? r2(Math.max(0, Math.min(tg, tg - k.left.target))) : null } : null
+    };
   }
   const orderOut = (r) => ({ id: r.id, cid: r.cid, market: r.market, side: r.side, type: r.type, px: r.px, trig: r.trigger_px, sz: r.sz, filled: +r.filled_sz, avg: r.avg_px, reduceOnly: r.reduce_only, parent: r.parent_id, status: r.status, reason: r.reason, lev: r.lev, at: r.created_at, upd: r.updated_at });
   // History for one account's current epoch, newest first. o: { limit (1-500, default 200), before (id: older rows), after (id: newer
@@ -631,6 +655,188 @@ function create(o) {
       return { market, lev: L };
     });
   }
+  // ---------- Trade 2: position TP / SL, order changes, equity history ----------
+  const numIn = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? +v : NaN);
+  // a price from the request, rounded like parse(): undefined = not sent, null / '' = remove, else a positive number
+  const priceIn = (v, ins, what) => { if (v === undefined) return undefined; if (v === null || v === '') return null; const x = numIn(v); if (!(x > 0) || !Number.isFinite(x)) bad(`Enter a valid ${what} price.`); return INS.roundPx(x, ins.szDec); };
+  const TPSL_NAME = { tp: 'take profit', sl: 'stop loss' };
+  // a TP / SL on the right side of ref (long: TP above, SL below; short the other way), the same sentences as placeOrder.
+  // refName: 'the entry price' (a TP / SL waiting on its entry order) or 'the mark price' (a position's: it triggers on the mark)
+  function tpslSide(k, px, isLong, ref, refName) {
+    const up = (k === 'tp') === isLong;
+    if (up ? px <= ref : px >= ref) bad(`${k === 'tp' ? 'Take profit' : 'Stop loss'} must be ${up ? 'above' : 'below'} ${refName} for a ${isLong ? 'long' : 'short'}.`);
+  }
+  // in the caller's transaction, so the trader's own changes to resting orders can be looked up later (orders are not audited otherwise)
+  const auditIn = (t, a, action, meta) => t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [a.user_id || null, action, 'T' + a.id, JSON.stringify(meta)]);
+
+  // Set, move or remove the TP and SL of an open position. o: { tp, sl }: a price sets or replaces it, null removes it, left out keeps it.
+  // The position's TP / SL are its open reduce-only tp / sl rows on that market (whole position, sz null): a new price cancels every
+  // open row of that type (also ones placed with entry orders) and adds one row; the same price keeps the row as it is. Rows still
+  // 'waiting' on an unfilled entry order belong to that order and are not touched. Setting needs a live, not halted, market and an
+  // account that may reduce (active, paused, payout lock); the trigger must be on the right side of the mark, like placeOrder checks
+  // it against the entry price. Removing works like a cancel (any status). -> { market, tp, sl (orders or null), cancelled }
+  async function setPositionTpSl(acctId, market, o = {}) {
+    const m = String(market || ''); const ins = INS.ID_RE.test(m) ? inst(m) : null; if (!ins) bad('That market is not available.');
+    const b = o && typeof o === 'object' ? o : {}; const want = { tp: priceIn(b.tp, ins, 'take profit'), sl: priceIn(b.sl, ins, 'stop loss') };
+    if (want.tp === undefined && want.sl === undefined) bad('Enter a take profit or stop loss price, or remove one.');
+    const setting = want.tp != null || want.sl != null; const c = await config(); await controls();
+    return locked(acctId, async (t, a, P, O) => {
+      const pos = P.find((p) => p.market === m); const psz = pos ? +pos.sz : 0; const isLong = psz > 0;
+      if (setting) {
+        gateIn(a, 'reduce'); if (!psz) bad('There is no open position in that market.', 404);
+        const q = halted(ins); const mark = +q.mark; if (!(mark > 0)) bad(`There is no live price for ${ins.label} right now. Try again in a moment.`, 409);
+        for (const k of ['tp', 'sl']) if (want[k] != null) tpslSide(k, want[k], isLong, mark, 'the mark price');
+      }
+      let open = O.filter((x) => x.status === 'open').length; let cancelled = 0; const before = {};
+      for (const k of ['tp', 'sl']) {
+        const v = want[k]; if (v === undefined) continue;
+        const cur = O.filter((x) => x.market === m && x.type === k && x.status === 'open'); before[k] = cur.map((x) => +x.trigger_px);
+        if (v != null && cur.length === 1 && +cur[0].trigger_px === v && cur[0].sz == null && cur[0].side === (isLong ? 'sell' : 'buy')) continue;
+        // a TP / SL that has started to fill is closing the position now: it can be cancelled, not moved
+        if (v != null && cur.some((x) => +x.filled_sz > 0)) bad(`That ${TPSL_NAME[k]} has already triggered and is closing the position.`, 409);
+        if (cur.length) { const r = await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE id = ANY($1::bigint[]) AND status='open'", [cur.map((x) => x.id), v == null ? 'Removed by you' : `Replaced by a new ${TPSL_NAME[k]}`]); cancelled += r.rowCount; open -= r.rowCount; }
+        if (v != null) {
+          if (open >= c.maxOpenOrders) bad(`You can have at most ${c.maxOpenOrders} open orders.`);
+          const cid = `pos-${k}-${require('crypto').randomBytes(8).toString('hex')}`;
+          await t.q("INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,trigger_px,trigger_dir,sz,lev,reduce_only,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9,true,'open')",
+            [a.id, a.epoch, cid, m, isLong ? 'sell' : 'buy', k, v, (k === 'tp') === isLong ? 'above' : 'below', levOf(a, m)]); open++;
+        }
+      }
+      const rows = await t.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND market=$2 AND type IN ('tp','sl') AND status='open' ORDER BY id DESC", [a.id, m]);
+      const one = (k) => { const r = rows.find((x) => x.type === k && x.sz == null && x.parent_id == null) || rows.find((x) => x.type === k); return r ? orderOut(r) : null; };
+      await auditIn(t, a, 'trade.order.tpsl', { market: m, tp: want.tp, sl: want.sl, before, cancelled, position: psz });
+      return { market: m, tp: one('tp'), sl: one('sl'), cancelled };
+    });
+  }
+
+  // Change a resting order in place (it keeps its id, cid and time). o: { price, size } for a limit, { trigger } for a TP / SL.
+  // The same checks as placing it: account status (reduce-only orders: reduce), market status, a live price, the prop account's
+  // rules, the smallest order, the position cap, margin for any extra reserve, TP / SL sides. A limit may not be moved to a price that
+  // crosses the book (it would fill as a maker at once: place a new order to trade now). Size: at least what has filled (equal ends
+  // the order as filled); a reduce-only order stays reduce-only and at most the position. A TP / SL that has started to fill is not
+  // changed. -> { order }
+  async function modifyOrder(acctId, orderId, o = {}) {
+    if (!ID.test(String(orderId))) bad('That order was not found.', 404);
+    // engine names px / sz / trigger (the API's); price / size / triggerPrice (Trade 2's) are read too
+    const i0 = o && typeof o === 'object' ? o : {}; const pick = (...ks) => { for (const k of ks) if (i0[k] !== undefined && i0[k] !== null && i0[k] !== '') return i0[k]; return undefined; };
+    const b = { price: pick('px', 'price'), size: pick('sz', 'size'), trigger: pick('trigger', 'triggerPrice', 'trig') }; const has = (k) => b[k] !== undefined;
+    const r0 = await db.one('SELECT market FROM trade_orders WHERE id=$1 AND acct_id=$2', [orderId, acctId]); if (!r0) bad('That order was not found.', 404);
+    const ins = inst(r0.market); if (!ins) bad('That market is not available.');
+    const c = await config(); await controls(); const mk = await marketsCfg(); const book = await feed.bookFor(r0.market, c.bookMaxAge);
+    await rollFirst(acctId);
+    return locked(acctId, async (t, a, P, O) => {
+      const r = await t.one('SELECT * FROM trade_orders WHERE id=$1 AND acct_id=$2', [orderId, a.id]); if (!r) bad('That order was not found.', 404);
+      if (r.status !== 'open' && r.status !== 'waiting') bad(`That order is already ${r.status}.`, 409);
+      const q = halted(ins); const pos = P.find((p) => p.market === r.market); const psz = pos ? +pos.sz : 0; const filled = +r.filled_sz;
+      if (r.type === 'tp' || r.type === 'sl') {
+        const name = TPSL_NAME[r.type];
+        if (has('price') || has('size')) bad(`Only the trigger price of a ${name} can be changed.`);
+        if (!has('trigger')) bad('Enter a new trigger price.');
+        gateIn(a, 'reduce'); if (filled > 0) bad(`That ${name} has already triggered and is closing the position.`, 409);
+        const trig = priceIn(b.trigger, ins, name); const isLong = r.side === 'sell';
+        // waiting on its entry order: against the entry's limit price, as when it was placed; on a position: against the mark
+        const parent = r.status === 'waiting' && r.parent_id ? await t.one('SELECT px FROM trade_orders WHERE id=$1', [r.parent_id]) : null;
+        if (parent && +parent.px > 0) tpslSide(r.type, trig, isLong, +parent.px, 'the entry price'); else tpslSide(r.type, trig, isLong, +q.mark, 'the mark price');
+        const u = await t.one('UPDATE trade_orders SET trigger_px=$2, updated_at=now() WHERE id=$1 RETURNING *', [r.id, trig]);
+        await auditIn(t, a, 'trade.order.modify', { order: r.id, market: r.market, type: r.type, trigger: [+r.trigger_px, trig] });
+        return { order: orderOut(u) };
+      }
+      if (r.type !== 'limit') bad('Only waiting limit, take profit and stop loss orders can be changed.', 409);
+      if (has('trigger')) bad('A limit order has no trigger price. Change its price instead.');
+      if (!has('price') && !has('size')) bad('Enter a new price or size.');
+      gateIn(a, r.reduce_only ? 'reduce' : 'open');
+      const px = has('price') ? priceIn(b.price, ins, 'limit') : +r.px; let sz = +r.sz;
+      if (has('size')) { const x = numIn(b.size); if (!(x > 0) || !Number.isFinite(x)) bad('Enter a size above zero.'); sz = INS.roundSz(x, ins.szDec); if (!(sz > 0)) bad(`The smallest size for ${ins.label} is ${10 ** -ins.szDec}.`); }
+      if (sz < filled - 1e-12) bad(`The size cannot be less than the ${filled} already filled.`);
+      const dirn = r.side === 'buy' ? 1 : -1; let rest = r10(sz - filled);
+      if (r.reduce_only) { if (!psz || sgn(psz) === dirn) bad('A reduce-only order can only make an open position smaller.'); if (rest > Math.abs(psz)) { rest = Math.abs(psz); sz = r10(filled + rest); } }
+      // never to a price that fills at once (the price loop would fill it at its own price as a maker)
+      const moved = px !== +r.px || sz > +r.sz;
+      if (moved && rest > 0) {
+        const bid = book && book.bids && book.bids.length ? book.bids[0][0] : q.bid; const ask = book && book.asks && book.asks.length ? book.asks[0][0] : q.ask;
+        if (!(bid > 0) || !(ask > 0)) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409);
+        if (dirn > 0 ? px >= ask : px <= bid) bad(`A ${dirn > 0 ? 'buy' : 'sell'} limit at ${px} would fill at once (the best ${dirn > 0 ? 'ask' : 'bid'} is ${dirn > 0 ? ask : bid}). Choose a ${dirn > 0 ? 'lower' : 'higher'} price, or place a new order to trade now.`);
+      }
+      if (rest > 0) {
+        POL.marketGate(statusNow(r.market), { posSz: psz, sz: rest, dirn });
+        if (PROP(a) && POL.grows(psz, dirn, rest)) { const w = waitingOn(P); if (w) bad(`Rule checks on this account are waiting while ${labelOf(w)} ${statusNow(w) === 'halted' ? 'is halted' : 'has no live price'}, so you can only close or reduce positions until it is back.`, 409); }
+        POL.forAccount(a).preOrder(a, { market: r.market, ins }, { ins, quote: q, posSz: psz, sz: rest, dirn, reduceOnly: r.reduce_only, markets: mk, thinOi: thinOiOf(ins) });
+        if (!r.reduce_only && rest * px < c.minNotional) bad(`The smallest order is $${c.minNotional} of value.`);
+        const inc = !psz || sgn(psz) === dirn ? rest : Math.max(0, rest - Math.abs(psz));
+        if (inc > 0 && (!psz || sgn(psz) === dirn) && (Math.abs(psz) + inc) * px > c.maxPositionNotional) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
+        // margin: only when the order reserves more than before, on the account without this order's current reserve
+        const lev = r.lev || levOf(a, r.market); const oldRes = r.reduce_only ? 0 : (+r.sz - filled) * +r.px / lev; const newRes = r.reduce_only ? 0 : rest * px / lev;
+        if (newRes > oldRes + 1e-9 && inc > 0) {
+          const s = summary(a, P, O.filter((x) => String(x.id) !== String(r.id)), quote, inst); const need = inc * px / lev + rest * px * c.takerBps / 1e4;
+          if (s.free < need) bad(`Not enough margin. This order needs $${need.toFixed(2)} and you have $${Math.max(0, s.free).toFixed(2)} available.`);
+        }
+        // its own TP / SL still waiting for it: still on the right side of the new entry price
+        if (px !== +r.px) for (const x of O.filter((y) => String(y.parent_id) === String(r.id) && y.status === 'waiting')) tpslSide(x.type, +x.trigger_px, dirn > 0, px, 'the entry price');
+      }
+      const u = await t.one("UPDATE trade_orders SET px=$2, sz=$3, status=$4, reason=$5, updated_at=now() WHERE id=$1 RETURNING *", [r.id, px, sz, rest > 0 ? 'open' : 'filled', rest > 0 ? r.reason : 'Size lowered to the part already filled']);
+      // an order ended at its filled size: its TP / SL are already live on the position (fill() opened them with the first fill)
+      await auditIn(t, a, 'trade.order.modify', { order: r.id, market: r.market, type: 'limit', px: [+r.px, px], sz: [+r.sz, sz] });
+      return { order: orderOut(u) };
+    });
+  }
+
+  // The account's equity and balance over time, current epoch: [[ms, equity, balance], ...] oldest first, at most 2000 points.
+  // From what is stored: each fill's balance_after, funding, staff adjustments (prop), the equity at each UTC day roll
+  // (trade_days.end_equity, prop) and the live equity now. Between those, equity is estimated: the balance plus the open positions
+  // (rebuilt from each fill's pos_before / entry_before) at the last known mark of each market (the fill's mark_px). Fills from before
+  // pos_before was recorded count as flat. o: { from, to (ms), step (ms, the smallest gap between points; raised to fit 2000) }.
+  // Reads at most the newest 20000 fills of the epoch (older ones: the series starts at the first one read).
+  async function equityHistory(acctId, o = {}) {
+    const a = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]); if (!a) return [];
+    const ms = (v) => { const x = numIn(v); return Number.isFinite(x) && x > 0 ? x : null; }; const now = Date.now();
+    const to = Math.min(now, ms(o.to) || now); const from = Math.min(to, ms(o.from) || 0); const MAXF = 20000;
+    const [F0, U, J, D, rs] = await Promise.all([
+      db.all('SELECT id, created_at, market, side, sz, px, mark_px, balance_after, realized, fee, pos_before, entry_before FROM trade_fills WHERE acct_id=$1 AND epoch=$2 ORDER BY id DESC LIMIT $3', [a.id, a.epoch, MAXF]),
+      db.all('SELECT created_at, market, oracle_px, amount FROM trade_funding WHERE acct_id=$1 AND epoch=$2 ORDER BY id', [a.id, a.epoch]),
+      PROP(a) ? db.all("SELECT created_at, data FROM trade_events WHERE acct_id=$1 AND kind='adjusted' ORDER BY id", [a.id]) : [],
+      PROP(a) ? db.all('SELECT day, end_equity FROM trade_days WHERE acct_id=$1 AND end_equity IS NOT NULL ORDER BY day', [a.id]) : [],
+      a.epoch > 1 ? db.one("SELECT created_at FROM audit WHERE target=$1 AND action='trade.account.reset' ORDER BY id DESC LIMIT 1", ['T' + a.id]) : null
+    ]);
+    const F = F0.reverse(); const capped = F0.length >= MAXF; const tOf = (d) => new Date(d).getTime();
+    // the epoch's start: the account's creation (first epoch) or its last reset; capped: just before the first fill read
+    let t0 = a.epoch > 1 ? (rs ? tOf(rs.created_at) : null) : tOf(a.created_at); let bal = +a.start_balance;
+    if (capped && F.length) { t0 = tOf(F[0].created_at) - 1; bal = r6(+F[0].balance_after - +F[0].realized + +F[0].fee); }
+    const ev = [];
+    for (const f of F) ev.push({ t: tOf(f.created_at), k: 'f', f });
+    for (const u of U) { const t = tOf(u.created_at); if (!capped || t > t0) ev.push({ t, k: 'u', u }); }
+    for (const j of J) { const t = tOf(j.created_at); const v = +((j.data || {}).balanceAfter); if (Number.isFinite(v) && (!capped || t > t0)) ev.push({ t, k: 'j', v }); }
+    for (const d of D) { const t = R.utcMidnight(new Date(d.day + 'T00:00:00Z'), 1).getTime(); if (!capped || t > t0) ev.push({ t, k: 'd', v: +d.end_equity }); }
+    ev.sort((x, y) => x.t - y.t);
+    const pos = new Map(); const marks = new Map();
+    const upnl = () => { let u = 0; for (const [m, p] of pos) { const mk = marks.get(m); if (mk > 0) u += p.sz * (mk - p.entry); } return u; };
+    const pts = []; if (t0 != null) pts.push([t0, bal, bal]);
+    for (const e of ev) {
+      let eq = null;
+      if (e.k === 'f') {
+        const f = e.f; if (+f.mark_px > 0) marks.set(f.market, +f.mark_px); else marks.set(f.market, +f.px);
+        // position after this fill, from the position before it (rows without pos_before: unknown, counted as flat)
+        if (f.pos_before == null) pos.delete(f.market);
+        else { const n = applyFill(+f.pos_before ? { sz: +f.pos_before, entry: +f.entry_before } : null, f.side, +f.sz, +f.px); if (n.sz) pos.set(f.market, { sz: n.sz, entry: n.entry }); else pos.delete(f.market); }
+        if (f.balance_after != null) bal = +f.balance_after;
+      } else if (e.k === 'u') { bal = r6(bal + +e.u.amount); if (+e.u.oracle_px > 0) marks.set(e.u.market, +e.u.oracle_px); }
+      else if (e.k === 'j') bal = e.v;
+      else if (e.k === 'd') eq = e.v;
+      pts.push([e.t, r2(eq != null ? eq : bal + upnl()), r2(bal)]);
+    }
+    // now, on live prices
+    if (to >= now - 1000) { const [P, O] = await Promise.all([db.all('SELECT * FROM trade_positions WHERE acct_id=$1', [a.id]), db.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND status='open'", [a.id])]); const s = summary(a, P, O, quote, inst); pts.push([now, r2(s.equity), r2(s.balance)]); }
+    // the window: the last point before `from` is carried to `from`, so the line starts at the window's left edge
+    let i0 = 0; while (i0 < pts.length && pts[i0][0] < from) i0++;
+    const win = pts.slice(i0).filter((p) => p[0] <= to); if (i0 > 0 && from > 0) win.unshift([from, pts[i0 - 1][1], pts[i0 - 1][2]]);
+    if (!win.length) return [];
+    const span = win[win.length - 1][0] - win[0][0]; const step = Math.max(ms(o.step) || 0, Math.ceil(span / 1999) || 0);
+    if (!(step > 0)) return win.slice(-2000);
+    // one point per step: the last in each bucket (the newest point always kept)
+    const out = []; let cur = null;
+    for (const p of win) { const bk = Math.floor((p[0] - win[0][0]) / step); if (out.length && bk === cur) out[out.length - 1] = p; else { out.push(p); cur = bk; } }
+    return out.slice(-2000);
+  }
+
   async function reset(acctId, actorId) {
     const c = await config();
     const out = await locked(acctId, async (t, a) => {
@@ -987,7 +1193,7 @@ function create(o) {
   }
   function stop() { ADM().events.removeListener('change', onCtrlChange); for (const h of timers) clearInterval(h); timers.length = 0; for (const h of pending.values()) clearTimeout(h); pending.clear(); if (listening) { feed.removeListener('tick', onTick); feed.removeListener('book', onTick); feed.removeListener('ctx', onTick); feed.removeListener('markets', syncWatch); listening = false; } }
 
-  return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, setLeverage, reset, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket,
+  return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, setLeverage, reset, setPositionTpSl, modifyOrder, equityHistory, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket,
     openProp, byFs, withAccount, withFs, adjust, pauseIn, closeIn, pause, unpause, close, reinstate, setRules, enforce, rollDue, notify, onTx,
     controls, statusNow, marketStatus, lastTick, limits, marketMaxLev, thinOf, _taken: taken });
 }
