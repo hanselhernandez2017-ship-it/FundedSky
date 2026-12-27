@@ -1,4 +1,4 @@
-/* The engine contract. The UI talks ONLY to an object with this shape; today that is the mock engine (engine/mock), later the
+/* The engine contract. The UI talks ONLY to an object with this shape; today that is the mock engine, later the
    real engine's adapter (same methods, talking to the engine team's API). Full description with field units: web/trade2/ENGINE.md.
 
    Rules for every implementation:

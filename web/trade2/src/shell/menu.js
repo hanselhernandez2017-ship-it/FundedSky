@@ -1,9 +1,8 @@
 /* The ⋯ menu (phone header, desktop top bar) and the keyboard shortcuts list (spec §10.2, §12). */
 
-import { on } from '../core/dom.js';
+import { esc, on } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { navLinks } from './links.js';
-import { hasDemo, openDemoSheet } from './demo.js';
 import { openTradingSettings } from './settings.js';
 import { oneClickOn } from '../ticket/confirm.js';
 
@@ -51,10 +50,12 @@ export function openMenu(ctx) {
   const html = phone
     ? item('info', 'Market Info', ICON.info2) + item('land', 'Landscape Chart', ICON.rotate) + item('theme', 'Switch To ' + other + ' Theme', ICON.theme) + trading
     : item('info', 'Market Info', ICON.info2) + trading + links.map((l) => '<a href="' + l.href + '"' + (l.inert ? ' data-inert="1"' : '') + '>' + NAV_ICON[l.label] + '<span>' + l.label + '</span></a>').join('') + item('keys', 'Keyboard Shortcuts', ICON.keys);
+  /* only the live platform has an old one to go back to (main-live.js) */
+  const old = ctx.oldPlatformUrl ? '<a href="' + esc(ctx.oldPlatformUrl()) + '">' + ICON.chevl + '<span>Use The Old Platform</span></a>' : '';
   ctx.sheet({
     title: 'More',
     mount: (el, c, opts) => {
-      el.innerHTML = '<div class="t2-menu">' + html + (hasDemo(ctx) ? item('demo', 'Demo States (Preview)', ICON.flask) : '') + '</div>';
+      el.innerHTML = '<div class="t2-menu">' + html + old + (ctx.demo && ctx.demo.has(ctx) ? item('demo', 'Demo States (Preview)', ICON.flask) : '') + '</div>';
       const offs = [
         on(el, 'click', '[data-inert]', (e) => { e.preventDefault(); ctx.toast({ title: 'Not Linked In The Preview', body: 'On the live site this opens your FundedSky dashboard.' }); }),
         on(el, 'click', '[data-m]', (e, b) => {
@@ -66,7 +67,7 @@ export function openMenu(ctx) {
           if (m === 'land') { ctx.store.set({ phoneTab: 'chart' }); ctx.router.go('trade'); ctx.store.set({ landscape: true }); }
           if (m === 'keys') openShortcuts(ctx);
           if (m === 'trading') openTradingSettings(ctx);
-          if (m === 'demo') openDemoSheet(ctx);
+          if (m === 'demo' && ctx.demo) ctx.demo.open(ctx);
         })
       ];
       return () => offs.forEach((f) => f());

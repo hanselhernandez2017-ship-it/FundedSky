@@ -177,3 +177,7 @@ require('./build-404')({ HEAD, out });
 
 // ---------- back office ----------
 if (fs.existsSync(path.join(__dirname, 'build-admin.js'))) require('./build-admin.js')({ SRC, DIST, HEAD, out, rd });
+
+// ---------- Trade 2, live (web/trade2 from src/main-live.js) ----------
+// web/dist/trade2.html and static/trade2.{js,css}. A separate process, so its exit code stops the build (a mock in the bundle).
+require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'build-trade2.js'), '--live'], { stdio: 'inherit' });
