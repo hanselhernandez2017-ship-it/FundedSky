@@ -77,3 +77,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [SUP] Tell the trader when a limit priced far through the market is saved at the 5% slippage bound (order reason / ticket hint / Help Center line).
 - [QA/ENG] Crawler: app Resources "Buy" reaches checkout with a 400 on /api/cart/price (seen in Trade 2 QA 2026-12-27; re-check; checkout is off with no processor).
 - [ENG] Low: a resting limit whose partial fill flattens the position still loses its own TP/SL (engine can't tell if the rest keeps resting).
+- [ENG] Trade 2: editing TP/SL on a resting (unfilled) limit order needs a server route; server-written messages may contain raw market ids.
