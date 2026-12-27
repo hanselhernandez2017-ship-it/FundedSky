@@ -85,6 +85,8 @@ const POL = require('./policy');
 const R = require('../rules');
 const { bad, clean } = require('../util');
 const PROP = (a) => !!a && a.kind !== 'practice';
+// accounts that live on another engine (trade_accounts.engine 'pte', server/pte): this engine never changes or sweeps them
+const notOurs = (a) => !!a && a.engine != null && a.engine !== 'fs';
 // statuses that can hold positions: checked, rolled and paid funding (paused included)
 const LIVE = ['active', 'paused'];
 const PROP_KINDS = ['eval', 'funded', 'comp'];
@@ -294,6 +296,8 @@ function create(o) {
     const out = await db.tx(async (t) => {
       txCtx.set(t, ctx);
       const a = await t.one('SELECT * FROM trade_accounts WHERE id=$1 FOR UPDATE', [acctId]); if (!a) { evict(+acctId); bad('That trading account was not found.', 404); }
+      // an account on the Paper Trading Engine (server/pte) is never changed here: PTE owns its orders, balance and rules (fail closed)
+      if (notOurs(a)) { evict(+acctId); bad('This account trades on the new trading engine; this action is not available here.', 409); }
       const fs = opts.fs && a.fs_account ? await t.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [a.fs_account]) : null;
       const P = await t.all('SELECT * FROM trade_positions WHERE acct_id=$1 ORDER BY market', [acctId]);
       const O = await t.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND status IN ('open','waiting') ORDER BY id", [acctId]);
@@ -538,8 +542,8 @@ function create(o) {
   // a prop account whose UTC day is over rolls (and is judged) in its own transaction before the order's, so a breach found at the
   // roll is kept even when the order is then refused
   async function rollFirst(acctId) {
-    const a = await db.one('SELECT kind, status, day_start_at FROM trade_accounts WHERE id=$1', [acctId]);
-    if (a && PROP(a) && LIVE.includes(a.status) && (!a.day_start_at || new Date(a.day_start_at) < R.utcMidnight())) await enforce(acctId).catch((e) => console.error('[trade] roll T' + acctId, e.message));
+    const a = await db.one('SELECT kind, status, day_start_at, engine FROM trade_accounts WHERE id=$1', [acctId]);
+    if (a && PROP(a) && !notOurs(a) && LIVE.includes(a.status) && (!a.day_start_at || new Date(a.day_start_at) < R.utcMidnight())) await enforce(acctId).catch((e) => console.error('[trade] roll T' + acctId, e.message));
   }
 
   async function placeOrder(acctId, input) {
@@ -1006,7 +1010,7 @@ function create(o) {
   const HOUR = 3600e3;
   async function fundingRun(hourMs = Math.floor(Date.now() / HOUR) * HOUR) {
     const hour = new Date(hourMs); let paid = 0;
-    const accts = await db.all('SELECT DISTINCT acct_id FROM trade_positions WHERE opened_at < $1 AND ($2::bigint[] IS NULL OR acct_id = ANY($2::bigint[]))', [hour, await scopeIds()]);
+    const accts = await db.all("SELECT DISTINCT p.acct_id FROM trade_positions p JOIN trade_accounts a ON a.id = p.acct_id AND a.engine = 'fs' WHERE p.opened_at < $1 AND ($2::bigint[] IS NULL OR p.acct_id = ANY($2::bigint[]))", [hour, await scopeIds()]);
     for (const { acct_id: id } of accts) {
       try {
         await locked(id, async (t, a, P, O) => {
@@ -1177,7 +1181,7 @@ function create(o) {
     let only = Array.isArray(o.ids) && o.ids.length ? o.ids.map(Number) : null;
     try {
       const sc = await scopeIds(); if (sc) only = only ? only.filter((x) => sc.includes(x)) : sc;
-      const ids = await db.all("SELECT id FROM trade_accounts WHERE kind <> 'practice' AND status IN ('active','paused') AND (day_start_at IS NULL OR day_start_at < $1) AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[])) ORDER BY id LIMIT 1000", [R.utcMidnight(now), only]);
+      const ids = await db.all("SELECT id FROM trade_accounts WHERE kind <> 'practice' AND engine = 'fs' AND status IN ('active','paused') AND (day_start_at IS NULL OR day_start_at < $1) AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[])) ORDER BY id LIMIT 1000", [R.utcMidnight(now), only]);
       for (const { id } of ids) {
         out.seen++;
         try { const r = await enforce(id, { now, quiet: true }); if (r.roll && r.roll.rolled) out.rolled++; if ((r.roll && r.roll.stale) || r.stale) out.stale++; if (r.breach) out.breached++; }

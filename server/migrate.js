@@ -6,8 +6,9 @@ async function migrate() {
   await db.q(fs.readFileSync(path.join(__dirname, 'mk_schema.sql'), 'utf8')); // Marketing board tables (additive, idempotent)
   await db.q(fs.readFileSync(path.join(__dirname, 'wa_schema.sql'), 'utf8')); // Web analytics tables (additive, idempotent)
   await db.q(fs.readFileSync(path.join(__dirname, 'trade', 'schema.sql'), 'utf8')); // FundedSky Trade: simulated perps (additive, idempotent)
+  await pteSchema();
   await qtyNumeric();
-  const c = await db.one('SELECT id FROM catalog WHERE id=1');
+  const c =await db.one('SELECT id FROM catalog WHERE id=1');
   if (!c) await db.q('INSERT INTO catalog(id,data) VALUES(1,$1)', [DEFAULT_CATALOG]);
   const seed = require('./seed');
   await seed.run();
@@ -85,6 +86,21 @@ async function migrate() {
   // One-time: the payouts article's 25K winning-day minimum, $150 to $100 (blog.js fixWinDay25k; kv mig.blog.winday25k)
   await require('./blog').fixWinDay25k().catch((e) => console.error('Blog 25K fix skipped:', e.message));
 }
+// Paper Trading Engine columns and tables (server/pte/schema.sql: additive, idempotent, its own transaction). Its first run alters
+// trade_accounts, trade_fills and accounts under lock_timeout 5 s; a busy table (the old instance writing during a deploy) gives up
+// with 55P03 instead of queueing writes, and is tried again PTE_SCHEMA.tries times. Still busy: the boot fails (engine.js reads
+// trade_accounts.engine, so serving without it is not safe) and Railway keeps the old instance. Once applied it takes no table locks.
+const PTE_SCHEMA = { tries: 3, gapMs: 2000 };
+async function pteSchema() {
+  const sql = fs.readFileSync(path.join(__dirname, 'pte', 'schema.sql'), 'utf8');
+  for (let i = 1; ; i++) {
+    try { await db.q(sql); return; } catch (e) {
+      if (!e || e.code !== '55P03' || i >= PTE_SCHEMA.tries) throw e;
+      console.log(`[migrate] PTE schema: a table is busy (no lock in 5 s), try ${i} of ${PTE_SCHEMA.tries}`);
+      await new Promise((r) => setTimeout(r, PTE_SCHEMA.gapMs));
+    }
+  }
+}
 // One-time (per table, while it lasts): qty INTEGER -> NUMERIC on trades, trades_reset and trades_void for fractional perps sizes.
 // A type change rewrites the table under an ACCESS EXCLUSIVE lock, so it is not in schema.sql (one transaction with everything else):
 // each table is its own transaction with SET LOCAL lock_timeout, so a busy table (the old instance still writing during a deploy)
@@ -143,5 +159,5 @@ async function auditIndexes() {
     } catch (e) { console.error('audit index', name, e.message); }
   }
 }
-module.exports = { migrate, auditIndexes, qtyNumeric, stopQty, QTY };
+module.exports = { migrate, auditIndexes, qtyNumeric, stopQty, QTY, pteSchema, PTE_SCHEMA };
 if (require.main === module) db.job(() => migrate()).then(() => { console.log('migrated'); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });
