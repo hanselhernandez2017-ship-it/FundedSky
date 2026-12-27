@@ -1,5 +1,5 @@
 /* ---------- order ticket (spec §6, phone sheet §10.4; look: Direction A, hairlines and one surface) ---------- */
-.tk{--pad:16px;--tk-surf:var(--p1);--tk-field:var(--bg);display:flex;flex-direction:column;gap:12px;padding:var(--pad);position:relative;min-width:0}
+.tk{--pad:var(--sp-16);--tk-surf:var(--p1);--tk-field:var(--bg);display:flex;flex-direction:column;gap:var(--sp-12);padding:var(--pad);position:relative;min-width:0}
 html[data-theme=light] .tk{--tk-field:var(--p1)}
 /* the desktop column is one step off the page: white page, grey column in light */
 html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
@@ -7,24 +7,24 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk b{font-weight:500}
 
 /* mode row */
-.tk-mode{display:grid;grid-template-columns:1fr 1fr 32px;gap:8px}
-.tk-chip{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 8px;border-radius:8px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln2);font-weight:600;font-size:12.5px;color:var(--t2);white-space:nowrap;position:relative}
+.tk-mode{display:grid;grid-template-columns:1fr 1fr 32px;gap:var(--sp-8)}
+.tk-chip{display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-6);height:32px;padding:0 var(--sp-8);border-radius:8px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln2);font-weight:600;font-size:12.5px;color:var(--t2);white-space:nowrap;position:relative}
 .tk-chip:hover{box-shadow:inset 0 0 0 1px var(--ln);color:var(--tx)}
 .tk-chip svg{flex:0 0 auto}
 
 /* selects drawn as text chips */
 .tk-sel{position:relative;display:inline-flex;align-items:center;flex:0 0 auto;color:var(--t2)}
-.tk-sel select{appearance:none;-webkit-appearance:none;height:32px;margin:0;padding:0 18px 0 6px;border:0;border-radius:6px;background:none;font-size:12px;font-weight:600;color:inherit;cursor:pointer;text-align:right;text-align-last:right}
+.tk-sel select{appearance:none;-webkit-appearance:none;height:32px;margin:0;padding:0 var(--sp-16) 0 var(--sp-4);border:0;border-radius:6px;background:none;font-size:12px;font-weight:600;color:inherit;cursor:pointer;text-align:right;text-align-last:right}
 .tk-sel select:hover{color:var(--tx)}
 .tk-sel option{background:var(--p2);color:var(--tx)}
-.tk-sel svg{position:absolute;right:2px;top:50%;width:12px;height:12px;margin-top:-6px;pointer-events:none}
+.tk-sel svg{position:absolute;right:0;top:50%;width:12px;height:12px;margin-top:-6px;pointer-events:none}
 
 /* type tabs */
-.tk-types{display:flex;align-items:center;gap:20px}
-.tk-types button{display:inline-flex;align-items:center;gap:4px;height:28px;color:var(--mu);font-weight:550;font-size:13px;white-space:nowrap}
+.tk-types{display:flex;align-items:center;gap:var(--sp-20)}
+.tk-types button{display:inline-flex;align-items:center;gap:var(--sp-4);height:28px;color:var(--mu);font-weight:550;font-size:13px;white-space:nowrap}
 .tk-types button[aria-selected=true]{color:var(--tx)}
-.tk-sub{display:flex;gap:8px;margin-top:-4px}
-.tk-sub button{height:28px;padding:0 10px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--ln2);color:var(--mu);font-size:12px;font-weight:550}
+.tk-sub{display:flex;gap:var(--sp-8);margin-top:-4px}
+.tk-sub button{height:28px;padding:0 var(--sp-12);border-radius:8px;box-shadow:inset 0 0 0 1px var(--ln2);color:var(--mu);font-size:12px;font-weight:550}
 .tk-sub button[aria-pressed=true]{background:var(--p3);color:var(--tx)}
 
 /* side and margin mode */
@@ -36,92 +36,101 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk-seg button:disabled{opacity:.45;cursor:not-allowed}
 
 /* rows and fields */
-.tk-fields{display:flex;flex-direction:column;gap:12px}
-.tk-info{display:flex;flex-direction:column;margin-top:-4px}
-.tk-kv{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;min-height:20px}
+.tk-fields{display:flex;flex-direction:column;gap:var(--sp-12)}
+.tk-info{display:flex;flex-direction:column}
+.tk-kv{display:flex;justify-content:space-between;align-items:center;gap:var(--sp-8);font-size:12px;min-height:20px}
 .tk-kv>span{color:var(--mu)}
 .tk-kv>b{color:var(--t2)}
 .tk-kv>b.up{color:var(--ok)}.tk-kv>b.dn{color:var(--no)}
-.tk-in{display:flex;align-items:center;gap:8px;height:44px;border-radius:10px;background:var(--tk-field);box-shadow:inset 0 0 0 1px var(--ln2);padding:0 12px;min-width:0;flex:0 0 auto}
+.tk-in{display:flex;align-items:center;gap:var(--sp-8);height:44px;border-radius:10px;background:var(--tk-field);box-shadow:inset 0 0 0 1px var(--ln2);padding:0 var(--sp-12);min-width:0;flex:0 0 auto}
 .tk-in:focus-within{box-shadow:inset 0 0 0 1.5px var(--sky)}
 .tk-in.bad,.tk-in.bad:focus-within{box-shadow:inset 0 0 0 1.5px var(--no)}
 .tk-in label{flex:0 0 auto;font-size:12px;color:var(--mu);white-space:nowrap}
 .tk-in input{flex:1 1 0;min-width:0;width:0;height:100%;border:0;border-radius:0;background:none;outline:none;color:var(--tx);font-size:15px;font-weight:500;letter-spacing:-.01em;text-align:right;padding:0}
 .tk-in input::placeholder{color:var(--fa);font-weight:400;font-size:12px}
-.tk-in>button,.tk-tag{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--skytx);height:32px;padding:0 2px}
+.tk-in>button,.tk-tag{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--skytx);height:32px;padding:0 var(--sp-4)}
+/* whatever ends a field (Mid / BBO, Mark, the unit) ends on the same 12px inset as its label */
+.tk-in>:is(button:has(+[hidden]:last-child),button:last-child,.tk-tag:last-child){padding-right:0}
 .tk-tag{display:inline-flex;align-items:center;color:var(--mu)}
-.tk-in>button[aria-pressed=true]{padding:0 8px;height:26px;border-radius:6px;background:var(--skyt)}
-.tk-in>.tk-sel{margin-right:-4px}
+.tk-in>button[aria-pressed=true]{padding:0 var(--sp-8);height:24px;border-radius:6px;background:var(--skyt)}
 .tk-help{margin:-8px 0 0;font-size:11px;line-height:1.4;color:var(--mu)}
 .tk-help.no{color:var(--no)}
-.tk-under{margin-top:-8px}
+/* the size field and everything said about it: one group, 4px apart */
+.tk-sizeg{display:flex;flex-direction:column;gap:var(--sp-4);flex:0 0 auto}
+.tk-under{line-height:1.4;font-size:11px}
 .tk-under .tk-help{margin:0}
 
 /* slider */
 .tk-pctrow{display:flex;flex-direction:column}
-.tk-slr{display:flex;align-items:center;height:24px;padding:0 8px;touch-action:none;cursor:pointer;-webkit-user-select:none;user-select:none;outline:none}
+.tk-slr{display:flex;align-items:center;height:24px;padding:0 var(--sp-8);touch-action:none;cursor:pointer;-webkit-user-select:none;user-select:none;outline:none}
 .tk-slr[aria-disabled=true]{opacity:.45;cursor:default}
 .tk-slt{position:relative;flex:1;height:2px;border-radius:2px;background:var(--ln)}
 .tk-slfill{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--tx);border-radius:2px}
 .tk-sldot{position:absolute;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--tk-surf);box-shadow:inset 0 0 0 1.5px var(--ln)}
 .tk-sldot.on{background:var(--tx);box-shadow:none}
+/* a dot the thumb half covers would look like a second, broken thumb */
+.tk-sldot.under{visibility:hidden}
 .tk-slth{position:absolute;top:50%;left:0;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;background:var(--tx);box-shadow:0 0 0 4px var(--tk-surf),0 0 0 5px var(--ln)}
-.tk-sltip{position:absolute;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%);padding:2px 7px;border-radius:6px;background:var(--p2);border:1px solid var(--ln);box-shadow:var(--shadow);font-size:11px;font-weight:600;color:var(--tx);white-space:nowrap;display:none;pointer-events:none}
+.tk-sltip{position:absolute;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%);padding:var(--sp-2) var(--sp-8);border-radius:6px;background:var(--p2);border:1px solid var(--ln);box-shadow:var(--shadow);font-size:11px;font-weight:600;color:var(--tx);white-space:nowrap;display:none;pointer-events:none}
 .tk-slr.drag .tk-sltip,.tk-slr:focus-visible .tk-sltip{display:block}
 .tk-slr:focus-visible .tk-slth{outline:2px solid var(--sky);outline-offset:6px}
-.tk-scale{position:relative;height:16px;margin:0 8px}
-.tk-scale button{position:absolute;top:0;transform:translateX(-50%);font-size:11px;color:var(--fa);line-height:16px;padding:0 4px}
-.tk-scale button:first-child{transform:translateX(-7px)}
-.tk-scale button:last-child{transform:translateX(calc(-100% + 7px))}
+.tk-scale{position:relative;height:16px;margin:0 var(--sp-8)}
+.tk-scale button{position:absolute;top:0;transform:translateX(-50%);font-size:11px;color:var(--fa);line-height:16px;padding:0 var(--sp-4)}
+.tk-scale button:last-child{transform:translateX(calc(-100% + 8px));padding-right:0}
 .tk-scale button[aria-pressed=true]{color:var(--tx)}
-.tk-pcts{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.tk-pcts{display:grid;grid-template-columns:repeat(5,1fr);gap:var(--sp-6)}
 .tk-pcts button{position:relative;height:36px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--ln2);color:var(--t2);font-weight:550;font-size:12.5px}
 .tk-pcts button::after{content:"";position:absolute;inset:-4px 0}
 .tk-pcts button[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--sky);color:var(--skytx);background:var(--skyt)}
 
 /* options */
-.tk-opts{display:flex;align-items:center;column-gap:14px;min-height:24px;flex-wrap:wrap}
+.tk-opts{display:flex;align-items:center;column-gap:var(--sp-16);min-height:24px;flex-wrap:wrap}
 .tk-tifw{margin-left:auto}
 .tk-tifw select{height:28px}
-.tk-ck{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--t2);min-height:24px;cursor:pointer}
+.tk-ck{display:flex;align-items:center;gap:var(--sp-8);font-size:12.5px;color:var(--t2);min-height:24px;cursor:pointer}
 .tk-ck i{font-style:normal;color:var(--mu)}
 .tk input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;width:16px;height:16px;margin:0;border-radius:5px;background:none;box-shadow:inset 0 0 0 1.5px var(--ln);flex:0 0 auto;cursor:pointer}
 .tk input[type=checkbox]:checked{background:var(--tx);box-shadow:none}
 .tk input[type=checkbox]:checked::after{content:"";position:absolute;left:35%;top:16%;width:22%;height:50%;border:solid var(--tk-surf);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .tk input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
 .tk-ck input:disabled+span{color:var(--fa)}
-.tk-tpsl{display:flex;flex-direction:column;gap:8px}
+.tk-tpsl{display:flex;flex-direction:column;gap:var(--sp-8)}
 .tk-tpsl .tk-help{margin:-4px 0 0}
-.tk-pair{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:8px}
+.tk-pair{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:var(--sp-8)}
 .tk-pc .tk-sel select{width:64px}
-.tk-pair .tk-in{gap:4px;padding:0 8px}
+.tk-pair .tk-in{gap:var(--sp-4);padding:0 var(--sp-12)}
+.tk-pair .tk-pc{padding:0 var(--sp-8)}
 .tk-pair label{font-size:11px}
 .tk-pc em{font-style:normal;font-size:13px}
 .tk-pc input::placeholder{font-size:12px}
+/* the narrow desktop column (300px) still has to show a seven-digit price whole */
+@media (min-width:768px) and (max-width:1279px){.t2-ticket .tk-pair{grid-template-columns:minmax(0,1fr) 120px}.t2-ticket .tk-pair .tk-in input{font-size:13px}}
 
 /* button */
-.tk-go{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;padding:4px 10px;border-radius:10px;font-weight:650;font-size:14px;line-height:1.25;flex:0 0 auto}
+.tk-go{display:flex;align-items:center;justify-content:center;gap:var(--sp-8);width:100%;min-height:44px;padding:var(--sp-4) var(--sp-12);border-radius:10px;font-weight:650;font-size:14px;line-height:1.25;flex:0 0 auto}
 .tk .tk-go.buy{background:var(--ok);color:var(--ont);box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
 .tk .tk-go.sell{background:var(--no);color:var(--ont);box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
 .tk .tk-go.pri{background:var(--pri);color:var(--prit)}
 .tk .tk-go:disabled{background:var(--ln2);color:var(--fa);box-shadow:none;cursor:not-allowed}
 .tk-spin{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:tkspin .7s linear infinite}
 @keyframes tkspin{to{transform:rotate(360deg)}}
-.tk-err{padding:8px 10px;border-radius:8px;background:var(--not);color:var(--no);font-size:12px}
+.tk-err{padding:var(--sp-8) var(--sp-12);border-radius:8px;background:var(--not);color:var(--no);font-size:12px}
 .tk-out{display:flex;justify-content:center}
 .tk-out a{font-weight:600;min-height:24px}
 
 /* preview */
 .tk-pv{display:flex;flex-direction:column;font-size:12px}
-.tk-pv>div{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:20px;min-width:0}
+.tk-pv>div{display:flex;justify-content:space-between;align-items:center;gap:var(--sp-8);min-height:20px;min-width:0}
 .tk-pv span,.tk-tip{color:var(--mu)}
 .tk-pv b{color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tk-pv b.wa{color:var(--wa)}
 .tk-tip{text-decoration:underline dotted;text-underline-offset:3px;text-decoration-color:var(--fa);white-space:nowrap;cursor:help;font-size:12px;text-align:left}
-.tk-tipline{margin:-4px 0 0;padding:8px 10px;border-radius:8px;background:var(--p3);color:var(--t2);font-size:11.5px;line-height:1.45}
+.tk-tipline{margin:-4px 0 0;padding:var(--sp-8) var(--sp-12);border-radius:8px;background:var(--p3);color:var(--t2);font-size:11.5px;line-height:1.45}
+/* light: --p3 is the column's own colour, so the note would float without a box */
+html[data-theme=light] .tk-tipline{background:var(--p1);box-shadow:inset 0 0 0 1px var(--ln)}
 
 /* banner and disabled look */
-.tk-banner{display:flex;gap:8px;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.45;color:var(--t2);background:var(--ln2)}
+.tk-banner{display:flex;gap:var(--sp-8);padding:var(--sp-8) var(--sp-12);border-radius:8px;font-size:12px;line-height:1.45;color:var(--t2);background:var(--ln2)}
 .tk-banner svg{flex:0 0 auto;margin-top:1px;color:var(--mu)}
 .tk-banner b{display:block;font-weight:650;color:var(--tx)}
 .tk-banner.no{background:var(--not)}.tk-banner.no svg,.tk-banner.no b{color:var(--no)}
@@ -130,29 +139,29 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk.is-off .tk-fields{opacity:.45}
 
 /* leverage sheet */
-.tk-levs{gap:12px;padding:4px 16px 16px}
-.tk-note{margin:-6px 0 0;font-size:12px;color:var(--mu);line-height:1.45}
-.tk-step{display:grid;grid-template-columns:44px 1fr 44px;gap:8px}
+.tk-levs{gap:var(--sp-12);padding:var(--sp-4) var(--sp-16) var(--sp-16)}
+.tk-note{margin:-4px 0 0;font-size:12px;color:var(--mu);line-height:1.45}
+.tk-step{display:grid;grid-template-columns:44px 1fr 44px;gap:var(--sp-8)}
 .tk-step>button{height:44px;border-radius:10px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln2);font-size:20px}
-.tk-stepv{display:flex;align-items:center;justify-content:center;gap:2px;height:44px;border-radius:10px;background:var(--tk-field);box-shadow:inset 0 0 0 1px var(--ln2)}
+.tk-stepv{display:flex;align-items:center;justify-content:center;gap:var(--sp-2);height:44px;border-radius:10px;background:var(--tk-field);box-shadow:inset 0 0 0 1px var(--ln2)}
 .tk-stepv:focus-within{box-shadow:inset 0 0 0 1.5px var(--sky)}
 .tk-stepv input{width:3ch;border:0;background:none;outline:none;text-align:right;font-size:20px;font-weight:600;padding:0}
 .tk-stepv em{font-style:normal;font-size:18px;color:var(--t2)}
-.tk-levs .tk-slr{height:44px}
+.tk-levs .tk-slr{height:44px;padding:0 10px}
 .tk-levs .tk-slth{width:20px;height:20px;margin:-10px 0 0 -10px}
-.tk-ticks{position:relative;height:24px;margin:-14px 8px 0}
+.tk-ticks{position:relative;height:24px;margin:-12px 10px 0}
 .tk-ticks button{position:absolute;top:0;transform:translateX(-50%);min-width:28px;height:24px;font-size:11px;color:var(--mu)}
-.tk-ticks button:first-child{transform:translateX(-8px);text-align:left}
-.tk-ticks button:last-child{transform:translateX(calc(-100% + 8px));text-align:right}
-.tk-btns{display:grid;grid-template-columns:1fr 1.4fr;gap:8px}
-.tk-btns .btn{height:48px;white-space:normal;line-height:1.2;padding:0 8px}
+.tk-ticks button:first-child{transform:translateX(-10px);padding-left:0;text-align:left}
+.tk-ticks button:last-child{transform:translateX(calc(-100% + 10px));padding-right:0;text-align:right}
+.tk-btns{display:grid;grid-template-columns:1fr 1.4fr;gap:var(--sp-8)}
+.tk-btns .btn{height:48px;white-space:normal;line-height:1.2;padding:0 var(--sp-8)}
 
 /* confirm */
-.tk-cf{gap:12px;padding:0 16px 16px}
+.tk-cf{gap:var(--sp-12);padding:0 var(--sp-16) var(--sp-16)}
 .tk-sum{display:flex;flex-direction:column}
-.tk-sumh{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-bottom:10px}
+.tk-sumh{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-6);padding-bottom:var(--sp-12)}
 .tk-sumh b{font-weight:650;font-size:14px;overflow-wrap:anywhere}
-.tk-sumr{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:32px;border-top:1px solid var(--ln2);font-size:12.5px}
+.tk-sumr{display:flex;justify-content:space-between;align-items:center;gap:var(--sp-12);min-height:36px;border-top:1px solid var(--ln2);font-size:12.5px}
 .tk-sumr span{color:var(--mu)}
 .tk-sumr b{text-align:right}
 .tk-sumr b span{color:inherit}
@@ -162,43 +171,46 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 /* phone sheet */
 .t2-shead:has(.tk-hp) h2{min-width:0;flex:0 0 auto;font-size:15px}
 .t2-shead:has(.tk-hp) .t2-shx{flex:1 0 auto}
-.t2-shead .t2-shx .tk-chip{padding:0 6px;gap:4px;font-size:12px}
-.t2-shead .t2-shx{gap:5px}
+.t2-shead .t2-shx .tk-chip{padding:0 var(--sp-6);gap:var(--sp-4);font-size:12px}
+.t2-shead .t2-shx{gap:var(--sp-4)}
 .t2-shead .tk-hp{margin-right:auto;font-size:12px;font-weight:600;min-width:0;overflow:hidden;white-space:nowrap}
 .t2-shead .tk-chip{flex:0 0 auto;min-width:32px}
 .t2-shead .tk-chip::after{content:"";position:absolute;inset:-6px -3px}
 .t2-shead .tk-gear{width:32px;padding:0}
 .t2-shead .tk-gear::after{inset:-6px}
-@media (max-width:359px){.t2-shead .tk-hp{display:none}.t2-shead:has(.tk-hp) .t2-shx{justify-content:flex-end;gap:4px}.t2-shead:has(.tk-hp){gap:4px;padding-left:12px}.t2-shead:has(.tk-hp) h2{flex:1 0 auto}.t2-shead:has(.tk-hp) .t2-shx{flex:0 0 auto}}
-.tk-sheet{padding:4px 16px 0;--pad:16px}
+@media (max-width:359px){.t2-shead .tk-hp{display:none}.t2-shead:has(.tk-hp) .t2-shx{justify-content:flex-end;gap:var(--sp-4)}.t2-shead:has(.tk-hp){gap:var(--sp-4)}.t2-shead:has(.tk-hp) h2{flex:1 0 auto}.t2-shead:has(.tk-hp) .t2-shx{flex:0 0 auto}}
+.tk-sheet{padding:var(--sp-4) var(--gutter) 0;--pad:var(--gutter)}
 .tk-sheet .tk-side{height:44px}
 .tk-sheet .tk-side button{height:38px;position:relative}
 .tk-sheet .tk-side button::after{content:"";position:absolute;inset:-3px 0}
 .tk-sheet .tk-types button{height:44px;font-size:14px;min-width:44px}
 .tk-sheet .tk-types,.tk-sheet .tk-info{margin:-4px 0}
-.tk-sheet .tk-sub button{height:44px;padding:0 14px;font-size:13px}
+.tk-sheet .tk-sub button{height:44px;padding:0 var(--sp-16);font-size:13px}
 .tk-sheet .tk-in>button,.tk-sheet .tk-tag{height:44px;min-width:44px;justify-content:center}
-.tk-sheet .tk-in>button[aria-pressed=true]{background:var(--skyt);border-radius:8px}
+.tk-sheet .tk-in>:is(button:has(+[hidden]:last-child),button:last-child,.tk-tag:last-child){display:inline-flex;align-items:center;justify-content:flex-end}
+.tk-sheet .tk-in>button[aria-pressed=true]{height:32px;justify-content:center;padding:0 var(--sp-8);background:var(--skyt);border-radius:8px}
 .tk-sheet .tk-sel select{height:44px;min-width:56px}
 .tk-sheet .tk-pair{grid-template-columns:minmax(0,1fr) 144px}
 .tk-sheet .tk-pc .tk-sel select{width:80px}
-@media (max-width:359px){.tk-sheet .tk-pair{grid-template-columns:minmax(0,1fr) 128px}.tk-sheet .tk-pair .tk-in{padding:0 8px}}
-.tk-sheet .tk-slr{height:44px}
+@media (max-width:359px){.tk-sheet .tk-pair{grid-template-columns:minmax(0,1fr) 128px}.tk-sheet .tk-pc .tk-sel select{width:68px}}
+.tk-sheet .tk-slr{height:44px;padding:0 11px}
 .tk-sheet .tk-slth{width:22px;height:22px;margin:-11px 0 0 -11px}
-.tk-sheet .tk-pctrow{margin:-6px 0}
+.tk-sheet .tk-pctrow{margin:-4px 0}
 .tk-sheet .tk-opts,.tk-sheet .tk-ck{min-height:44px}
 .tk-sheet .tk-ck input[type=checkbox]{width:20px;height:20px}
 .tk-sheet .tk-go{min-height:48px;font-size:15px;border-radius:12px}
 /* preview on the phone: three figures a row, the whole figure is the 44px target for its note */
-.tk-sheet .tk-pv.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px;border-top:1px solid var(--ln2);padding-top:8px}
-.tk-sheet .tk-pv.grid>div{position:relative;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-height:44px}
+.tk-sheet .tk-pv.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-4) var(--sp-8);border-top:1px solid var(--ln2);padding-top:var(--sp-8)}
+.tk-sheet .tk-pv.grid>div{position:relative;flex-direction:column;align-items:flex-start;justify-content:center;gap:var(--sp-4);min-height:44px}
 .tk-sheet .tk-pv b{font-size:12.5px;max-width:100%}
 .tk-sheet .tk-tip{font-size:11px}
 .tk-sheet .tk-tip::after{content:"";position:absolute;inset:0}
-.tk-rules{margin:0;padding:8px 0 0;border-top:1px solid var(--ln2);font-size:11.5px;color:var(--t2)}
+.tk-rules{margin:0;padding:var(--sp-8) 0 0;border-top:1px solid var(--ln2);font-size:11.5px;color:var(--t2)}
 .tk-rules .num{letter-spacing:-.02em}
-.tk-foot{position:sticky;bottom:0;z-index:3;display:flex;flex-direction:column;gap:8px;margin:0 -16px;padding:8px 16px 16px;background:var(--p1)}
-.tk-sheet .tk-out{padding-bottom:16px}
+.tk-foot{position:sticky;bottom:0;z-index:3;display:flex;flex-direction:column;gap:var(--sp-8);margin:0 calc(-1 * var(--gutter));padding:var(--sp-8) var(--gutter) var(--sp-12);background:var(--p1);box-shadow:0 -1px 0 var(--ln2)}
+/* the sheet body adds 4px under a bottom sheet; the side panel has none */
+.t2-sheet.side .tk-foot{padding-bottom:var(--sp-16)}
+.tk-sheet .tk-out{padding-bottom:var(--sp-12)}
 /* landscape side panel: the chart beside it already shows the price */
 .t2-sheet.side .tk-hp{display:none}
 .t2-sheet.side:has(.tk-hp) .t2-shx{justify-content:flex-end}
@@ -206,20 +218,21 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .t2-sheet.side:has(.tk-hp) .t2-shx{flex:0 0 auto}
 
 /* ---------- easy trading: templates row, One-Click, risk size, Max Safe Size ---------- */
-.tk-bar{display:flex;align-items:center;gap:10px;min-height:28px;margin-bottom:-2px}
-.tk-tpls{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+.tk-bar{display:flex;align-items:center;gap:var(--sp-8);min-height:28px}
+.tk-tpls{display:flex;align-items:center;gap:var(--sp-6);flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
 .tk-tpls::-webkit-scrollbar{display:none}
 /* a soft edge says the row scrolls; the padding lets the last chip scroll clear of it */
-.tk-tpls{padding-right:16px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 18px),transparent)}
-.tk-tpl{position:relative;flex:0 0 auto;height:26px;max-width:160px;padding:0 9px;border-radius:7px;box-shadow:inset 0 0 0 1px var(--ln2);font-size:12px;font-weight:550;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.tk-tpls{padding-right:var(--sp-32);-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent)}
+.tk-tpl{position:relative;flex:0 0 auto;height:28px;max-width:160px;padding:0 var(--sp-8);border-radius:8px;box-shadow:inset 0 0 0 1px var(--ln2);font-size:12px;font-weight:550;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .tk-tpl:hover{box-shadow:inset 0 0 0 1px var(--ln);color:var(--tx)}
 .tk-tpl.add{color:var(--mu);box-shadow:inset 0 0 0 1px var(--ln2);background:none}
 .tk-tpl.add[aria-disabled=true]{opacity:.45;cursor:not-allowed}
 .tk-tpladd{display:flex;flex:0 0 auto;margin-left:-4px}
 .tk-tpls[hidden]+.tk-tpladd{margin:0 auto 0 0}
-.tk-tpl.icon{width:26px;padding:0;font-size:15px;font-weight:500;text-align:center}
+.tk-tpl.icon{width:28px;padding:0;font-size:15px;font-weight:500;text-align:center}
 .tk-sheet .tk-tpl.icon{width:32px}
-.tk-oc{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;height:26px;padding:0 2px;font-size:12px;font-weight:600;color:var(--mu);white-space:nowrap}
+.tk-sheet .tk-bar .tk-tpl.icon{padding:0}
+.tk-oc{display:inline-flex;align-items:center;gap:var(--sp-6);flex:0 0 auto;height:28px;padding:0;font-size:12px;font-weight:600;color:var(--mu);white-space:nowrap}
 .tk-oc:hover{color:var(--tx)}
 .tk-octr{position:relative;width:24px;height:14px;border-radius:7px;box-shadow:inset 0 0 0 1.5px var(--ln);transition:background .15s var(--ease)}
 .tk-octr::after{content:"";position:absolute;top:3px;left:3px;width:8px;height:8px;border-radius:50%;background:var(--mu);transition:transform .15s var(--ease)}
@@ -227,35 +240,33 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk-oc[aria-checked=true] .tk-octr{background:var(--sky);box-shadow:none}
 .tk-oc[aria-checked=true] .tk-octr::after{transform:translateX(10px);background:var(--bg)}
 .tk-oc:focus-visible{outline:2px solid var(--sky);outline-offset:2px;border-radius:6px}
-.tk-link{font-size:11px;font-weight:600;color:var(--skytx);padding:0 2px;min-height:20px}
-.tk-under .tk-link{margin-left:4px}
-.tk-safe{margin-top:-8px}
-.tk-safeb{display:block;width:100%;text-align:left;font-size:11px;line-height:1.45;color:var(--mu);padding:0}
+.tk-link{font-size:11px;font-weight:600;color:var(--skytx);padding:0 var(--sp-2);min-height:20px}
+.tk-under .tk-link{position:relative;margin-left:var(--sp-4);min-height:0;line-height:1.4}
+.tk-safeb{position:relative;display:block;width:100%;text-align:left;font-size:11px;line-height:1.45;color:var(--mu);padding:0}
 .tk-safeb b{font-weight:600;color:var(--t2)}
 .tk-safeb:not(:disabled){cursor:pointer}
 .tk-safeb:not(:disabled):hover b{text-decoration:underline dotted;text-underline-offset:3px}
 .tk-safeb:disabled{cursor:default;opacity:1}
 .tk-safe.wa .tk-safeb,.tk-safe.wa .tk-safeb b{color:var(--wa)}
-.tk-safecav{margin:2px 0 0;font-size:10.5px;line-height:1.4;color:var(--fa,var(--mu))}
+.tk-safecav{margin:var(--sp-4) 0 0;font-size:10.5px;line-height:1.4;color:var(--fa,var(--mu))}
 .tk-safecav[hidden]{display:none}
-.tk-gol{display:inline-flex;align-items:center;gap:6px}
+.tk-gol{display:inline-flex;align-items:center;gap:var(--sp-6)}
 .tk-gol svg{width:15px;height:15px;flex:0 0 auto}
 .tk .tk-go.warn:not(:disabled){box-shadow:inset 0 0 0 2px var(--wa),inset 0 0 0 3px var(--tk-surf)}
 .tk-go.oc{flex-direction:column;gap:0}
 .tk-ocm{display:block;font-size:10.5px;font-weight:550;opacity:.78;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tk-cfnote{margin:0;font-size:12px;line-height:1.45;color:var(--mu)}
-.tk-cf>.tk-banner{margin-bottom:-2px}
-.tk-ocp{margin:0 0 8px}
-.tk-ocl{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.tk-ocp{margin:0 0 var(--sp-8)}
+.tk-ocl{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:var(--sp-6)}
 .tk-ocl b{color:var(--tx);font-weight:600}
-.tk-tplset{gap:12px;padding:4px 16px 16px}
+.tk-tplset{gap:var(--sp-12);padding:var(--sp-4) var(--sp-16) var(--sp-16)}
 .tk-tplset .tk-note{margin:0}
 .tk-tplset .tk-in input{text-align:left}
 /* phone: 44px targets on the same visual size */
-.tk-sheet .tk-bar{min-height:44px;margin:-4px 0 -6px}
+.tk-sheet .tk-bar{min-height:44px;margin:-4px 0}
 /* 44px tall to the finger, 32px to the eye: the inset hairline sits inside the clear border */
-.tk-sheet .tk-tpl{height:44px;border:solid transparent;border-width:6px 0;border-radius:7px/13px;font-size:12.5px;padding:0 11px;background-clip:padding-box}
+.tk-sheet .tk-tpl{height:44px;border:solid transparent;border-width:6px 0;border-radius:8px/14px;font-size:12.5px;padding:0 var(--sp-12);background-clip:padding-box}
 .tk-sheet .tk-oc{height:44px;font-size:12.5px}
-.tk-sheet .tk-link{min-height:44px}
-.tk-sheet .tk-safe{margin-top:-10px}
-.tk-sheet .tk-safeb{min-height:32px}
+/* text links keep their line height; the finger gets the gaps around them */
+.tk-sheet .tk-link::after{content:"";position:absolute;inset:-14px -8px}
+.tk-sheet .tk-safeb:not(:disabled)::after{content:"";position:absolute;inset:-4px 0 -12px}

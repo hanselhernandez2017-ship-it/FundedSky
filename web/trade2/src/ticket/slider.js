@@ -25,7 +25,14 @@ export function slider(el, { min = 0, max = 100, step = 1, label = '', ticks = [
     area.setAttribute('aria-valuenow', String(value));
     area.setAttribute('aria-valuetext', text(value));
     tip.textContent = text(Math.round(value));
-    track.querySelectorAll('.tk-sldot').forEach((d) => d.classList.toggle('on', Number(d.dataset.at) <= value));
+    const reach = thumb.offsetWidth / 2 + 6;
+    const wide = track.clientWidth;
+    track.querySelectorAll('.tk-sldot').forEach((d) => {
+      const at = Number(d.dataset.at);
+      const gap = Math.abs(pos(at) - pos(value)) / 100 * wide;
+      d.classList.toggle('on', at <= value);
+      d.classList.toggle('under', wide > 0 && gap < reach);
+    });
   }
 
   function give(v) {

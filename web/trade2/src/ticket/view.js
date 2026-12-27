@@ -61,10 +61,10 @@ export function ticketHtml(market, caps, phone) {
     + '<p class="tk-help no" data-help="trig" hidden></p>'
     + field(id, 'price', phone ? 'Price (USD)' : 'Price', '<button type="button" data-act="mid">Mid</button><button type="button" data-act="bbo" title="Follow the best bid or ask">BBO</button>')
     + '<p class="tk-help no" data-help="price" hidden></p>'
-    + field(id, 'size', 'Size', selectHtml('data-in="unit" aria-label="Size unit"', '<option value="coin">' + esc(market.base) + '</option><option value="usd">USD</option>'
+    + '<div class="tk-sizeg">' + field(id, 'size', 'Size', selectHtml('data-in="unit" aria-label="Size unit"', '<option value="coin">' + esc(market.base) + '</option><option value="usd">USD</option>'
       + (caps.orderTpSl ? '<option value="risk" title="What you lose if your Stop Loss fills, in dollars">Risk $</option><option value="riskp" title="What you lose if your Stop Loss fills, as a % of your balance">Risk %</option>' : '')), ' data-tour="size"')
     + '<div class="tk-under" hidden><span class="tk-help" data-help="size"></span> <button type="button" class="tk-link" data-act="addsl" hidden>Add Stop Loss</button></div>'
-    + '<div class="tk-safe" data-k="safe" hidden><button type="button" class="tk-safeb" data-act="safe" title="' + esc(TIPS.safe) + '"></button><p class="tk-safecav" data-k="safecav">An estimate for today (UTC). Gaps and slippage can go past your stop.</p></div>'
+    + '<div class="tk-safe" data-k="safe" hidden><button type="button" class="tk-safeb" data-act="safe" title="' + esc(TIPS.safe) + '"></button><p class="tk-safecav" data-k="safecav">An estimate for today (UTC). Gaps and slippage can go past your stop.</p></div></div>'
     + '<div class="tk-pctrow"><div data-slider></div>'
     + (phone ? '<div class="tk-pcts">' + [10, 25, 50, 75, 100].map((p) => '<button type="button" data-pct="' + p + '">' + (p === 100 ? 'Max' : p + '%') + '</button>').join('') + '</div>'
       : '<div class="tk-scale">' + [0, 25, 50, 75, 100].map((p) => '<button type="button" data-pct="' + p + '" style="left:' + p + '%">' + (p === 100 ? 'Max' : p) + '</button>').join('') + '</div>') + '</div>'
