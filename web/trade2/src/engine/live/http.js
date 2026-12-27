@@ -6,8 +6,7 @@
    query(obj)                   '?a=1&b=2', leaving out null and ''. */
 import { ERR, refuse } from '../adapter.js';
 
-/* The server sends a sentence, not a code (util.bad has none yet), so the code comes from the status and the sentence.
-   A `code` field in the answer wins once the server sends one. First match applies. */
+/* The ERR code from the server's `code` (BY_CODE) when it is specific, else from the status and the sentence. First match applies. */
 const BY_MESSAGE = [
   [/trading account was not found/i, ERR.UNKNOWN_ACCOUNT],
   [/order was not found/i, ERR.UNKNOWN_ORDER],
@@ -18,14 +17,25 @@ const BY_MESSAGE = [
   [/smallest order is/i, ERR.MIN_NOTIONAL],
   [/smallest size|size above zero/i, ERR.MIN_SIZE],
   [/take profit|stop loss/i, ERR.BAD_TPSL],
-  [/limit price|valid (price|limit)/i, ERR.BAD_PRICE],
+  [/limit price|valid (price|limit)|would fill at once/i, ERR.BAD_PRICE],
   [/leverage .*can be/i, ERR.LEVERAGE_TOO_HIGH],
   [/reduce-only/i, ERR.REDUCE_ONLY],
   [/paused|payout .*reviewed/i, ERR.ACCOUNT_HALTED],
   [/can no longer trade|broke a rule|is closed|was liquidated|cannot trade|cannot be reset/i, ERR.ACCOUNT_READ_ONLY]
 ];
 
-export function codeFor(status, message) {
+/* the server's own `code` (api.js codeOf) where it names one refusal; the generic ones (not_found, invalid, conflict...) fall
+   through to the sentence above */
+const BY_CODE = {
+  signed_out: ERR.NOT_SIGNED_IN, rate_limited: ERR.RATE_LIMIT, not_supported: ERR.NOT_SUPPORTED, halted: ERR.MARKET_HALTED,
+  no_price: ERR.MARKET_HALTED, close_only: ERR.CLOSE_ONLY, pay_lock: ERR.CLOSE_ONLY, checks_wait: ERR.CLOSE_ONLY,
+  account_paused: ERR.CLOSE_ONLY, liquidated: ERR.ACCOUNT_HALTED, account_locked: ERR.ACCOUNT_READ_ONLY, forbidden: ERR.ACCOUNT_READ_ONLY,
+  insufficient_margin: ERR.INSUFFICIENT_MARGIN, min_notional: ERR.MIN_NOTIONAL
+};
+
+export function codeFor(status, message, serverCode) {
+  if (serverCode && ERR[serverCode]) return serverCode;
+  if (serverCode && BY_CODE[serverCode]) return BY_CODE[serverCode];
   if (status === 401) return ERR.NOT_SIGNED_IN;
   if (status === 429) return ERR.RATE_LIMIT;
   const hit = BY_MESSAGE.find(([re]) => re.test(message));
@@ -49,7 +59,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   if (res.ok && data !== null) return data;
   if (res.status >= 400 && res.status < 500) {
     const message = (data && data.error) || (res.status === 429 ? 'Too many requests. Wait a moment and try again.' : 'That did not work. Refresh the page and try again.');
-    return refuse((data && data.code) || codeFor(res.status, message), message);
+    return refuse(codeFor(res.status, message, data && data.code), message);
   }
   const err = new Error((data && data.error) || 'The server could not be reached (' + res.status + ').');
   err.status = res.status;

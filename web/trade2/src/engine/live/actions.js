@@ -1,0 +1,480 @@
+/* The account half of the live adapter: the accounts / account / events channels, the account getters and every trading action,
+   on server/trade/api.js. Shapes come from accounts.js.
+
+   Freshness:
+     - the stream (THE one EventSource, stream.js) follows the newest `account` subscription and carries its whole state on
+       every change (and every 3 s while it has positions or orders);
+     - another subscribed account is polled every 3 s, the account list every 5 s while `accounts` is subscribed;
+     - every action reads the account again when it answers, so the tables never wait for the stream.
+   Events: the server sends no fill or order events, so they are derived from each new state of a subscribed account: new or
+   gone orders (their final status from /history), new fills and funding (/history?after=<last id>), and status changes.
+   Every money, rule and permission check is the server's; a refusal comes back as { ok:false, code, message } (http.js). */
+import { api, get, query } from './http.js';
+import { ERR, refuse } from '../adapter.js';
+import { toId, serverId, toAccount, toBook, toOrder, toFill, toFunding } from './accounts.js';
+
+const LIST_MS = 5000;
+const POLL_MS = 3000;
+/* a cached state younger than this answers a getter without a request */
+const FRESH_MS = 1500;
+const PAGE = 500;
+const CID = /^[A-Za-z0-9_-]{8,64}$/;
+const TPSL_ID = /^(tp|sl):(.+)$/;
+const RANGE_MS = { '1D': 86400e3, '1W': 7 * 86400e3, '1M': 30 * 86400e3, '3M': 91 * 86400e3, '1Y': 365 * 86400e3 };
+const HIST_PATH = { orders: 'orders', fills: 'fills', funding: 'funding' };
+
+const newCid = (src) => src + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+const cidOf = (req, src) => (req && CID.test(String(req.clientId || '')) ? String(req.clientId) : newCid(src));
+const quiet = (e) => console.warn('[live]', e && e.message);
+const unsupported = (what) => refuse(ERR.NOT_SUPPORTED, what + ' is not available on FundedSky Trade yet.');
+/* a 501 from a route whose engine part is missing: a refusal, not a broken connection */
+async function call(path, body) {
+  try {
+    return await api(path, body === undefined ? {} : { method: 'POST', body });
+  } catch (e) {
+    if (e && e.status === 501) return refuse(ERR.NOT_SUPPORTED, e.message || 'This is not available yet.');
+    throw e;
+  }
+}
+
+export function createAccountData(stream, { signedIn }) {
+  const subs = { accounts: new Set(), account: new Set(), events: new Set() };
+  /* server id -> list row; server id -> { st, at } (full state); server id -> event cursors */
+  const rows = new Map();
+  let order = [];
+  let listAt = 0;
+  let listing = null;
+  const full = new Map();
+  const cursors = new Map();
+  const loading = new Map();
+  let listTimer = null;
+  let pollTimer = null;
+  let seq = 0;
+
+  function safe(cb, v) {
+    try { cb(v); } catch (e) { console.error(e); }
+  }
+
+  /* ---------- reads ---------- */
+  function takeList(r) {
+    rows.clear();
+    for (const a of r.accounts || []) rows.set(String(a.id), a);
+    order = (r.accounts || []).map((a) => String(a.id));
+    listAt = Date.now();
+  }
+  function loadList(force) {
+    if (listing) return listing;
+    if (!force && Date.now() - listAt < LIST_MS - 500) return Promise.resolve();
+    listing = (async () => {
+      if (!(await signedIn())) {
+        takeList({ accounts: [] });
+        return;
+      }
+      try {
+        takeList(await get('/api/trade/accounts'));
+      } catch (e) {
+        if (e.code === ERR.NOT_SIGNED_IN) takeList({ accounts: [] });
+        else throw e;
+      }
+    })().finally(() => { listing = null; });
+    return listing;
+  }
+  const accountsNow = () => order.map((sid) => toAccount(rows.get(sid), (full.get(sid) || {}).st));
+
+  function takeState(st, fromStream) {
+    if (!st || !st.acct) return;
+    const sid = String(st.acct.id);
+    const prev = (full.get(sid) || {}).st;
+    full.set(sid, { st, at: Date.now() });
+    /* an account the list does not have yet (made since the list was read) */
+    if (!rows.has(sid)) loadList(true).then(pushAccounts, quiet);
+    if (subs.events.size) diff(sid, prev, st);
+    pushAccount(sid);
+    if (fromStream || prev) pushAccounts();
+  }
+  function loadState(sid) {
+    if (loading.has(sid)) return loading.get(sid);
+    const p = get('/api/trade/account' + query({ acct: sid })).then((st) => {
+      takeState(st);
+      return st;
+    }).finally(() => loading.delete(sid));
+    loading.set(sid, p);
+    return p;
+  }
+  async function stateOf(sid, maxAge = FRESH_MS) {
+    const c = full.get(sid);
+    if (c && Date.now() - c.at < maxAge) return c.st;
+    return loadState(sid);
+  }
+  const payloadOf = (sid) => {
+    const c = full.get(sid);
+    if (!c) return null;
+    const id = toId(sid);
+    const b = toBook(c.st, id);
+    return { account: toAccount(rows.get(sid), c.st), positions: b.positions, orders: b.orders };
+  };
+
+  /* ---------- channels ---------- */
+  function pushAccount(sid) {
+    for (const s of subs.account) if (serverId(s.params.accountId) === sid) {
+      const p = payloadOf(sid);
+      if (p) safe(s.cb, p);
+    }
+  }
+  function pushAccounts() {
+    if (!subs.accounts.size) return;
+    const all = accountsNow();
+    for (const s of subs.accounts) safe(s.cb, all);
+  }
+  /* the stream follows the newest account subscription; the others are polled */
+  function follow() {
+    const newest = [...subs.account].sort((a, b) => b.n - a.n)[0];
+    stream.setAccount(newest ? serverId(newest.params.accountId) : null);
+  }
+  function timers() {
+    const want = subs.accounts.size || subs.account.size;
+    if (want && !listTimer) listTimer = setInterval(() => loadList().then(pushAccounts, quiet), LIST_MS);
+    if (!want && listTimer) { clearInterval(listTimer); listTimer = null; }
+    if (subs.account.size && !pollTimer) {
+      pollTimer = setInterval(() => {
+        const f = stream.account();
+        const ids = new Set([...subs.account].map((s) => serverId(s.params.accountId)));
+        for (const sid of ids) if (sid !== f && sid) stateOf(sid, POLL_MS - 200).catch(quiet);
+      }, POLL_MS);
+    }
+    if (!subs.account.size && pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+  /* states of accounts nobody watches are dropped, so a stale one never outranks the list's numbers */
+  function prune() {
+    const watched = new Set([...subs.account].map((s) => serverId(s.params.accountId)));
+    for (const sid of [...full.keys()]) if (!watched.has(sid)) full.delete(sid);
+  }
+
+  stream.on('acct', (st) => takeState(st, true));
+  stream.on('signedout', () => clear());
+
+  function clear() {
+    rows.clear();
+    order = [];
+    full.clear();
+    cursors.clear();
+    listAt = Date.now();
+    pushAccounts();
+    for (const s of subs.account) safe(s.cb, { account: null, positions: [], orders: [] });
+  }
+
+  function subscribe(channel, params, cb) {
+    const set = subs[channel];
+    const s = { params: params || {}, cb, n: ++seq };
+    set.add(s);
+    if (channel === 'account') follow();
+    timers();
+    const alive = () => set.has(s);
+    Promise.resolve().then(async () => {
+      if (!alive()) return;
+      if (channel === 'accounts') {
+        await loadList(!listAt);
+        if (alive()) safe(cb, accountsNow());
+      }
+      if (channel === 'account') {
+        const sid = serverId(s.params.accountId);
+        if (!sid || !(await signedIn())) return safe(cb, { account: null, positions: [], orders: [] });
+        await stateOf(sid);
+        const p = payloadOf(sid);
+        if (alive() && p) safe(cb, p);
+      }
+      if (channel === 'events') {
+        /* start the cursors of watched accounts now, so the first fill after subscribing is not missed */
+        for (const x of subs.account) primeCursor(serverId(x.params.accountId)).catch(quiet);
+      }
+    }).catch((e) => console.warn('[live]', channel, e.message));
+    return () => {
+      set.delete(s);
+      if (channel === 'account') {
+        follow();
+        prune();
+      }
+      timers();
+    };
+  }
+
+  /* ---------- events ---------- */
+  function emit(ev) {
+    for (const s of subs.events) if (!s.params.accountId || serverId(s.params.accountId) === serverId(ev.accountId)) safe(s.cb, ev);
+  }
+  async function newest(sid, kind) {
+    const r = await get('/api/trade/history' + query({ acct: sid, kind, limit: 1 }));
+    return r.rows.length ? String(r.rows[0].id) : '0';
+  }
+  async function primeCursor(sid) {
+    if (!sid || cursors.has(sid)) return cursors.get(sid);
+    const c = { fill: null, fund: null, chain: Promise.resolve() };
+    cursors.set(sid, c);
+    [c.fill, c.fund] = await Promise.all([newest(sid, 'fills'), newest(sid, 'funding')]);
+    return c;
+  }
+  async function after(sid, kind, cur) {
+    const r = await get('/api/trade/history' + query({ acct: sid, kind, after: cur, limit: 100 }));
+    return r.rows;
+  }
+  /* serialised per account, so two states arriving together never report the same fill twice */
+  function diff(sid, prev, st) {
+    const c0 = cursors.get(sid);
+    if (!c0) {
+      primeCursor(sid).catch(quiet);
+      return;
+    }
+    c0.chain = c0.chain.then(() => diffNow(sid, c0, prev, st)).catch(quiet);
+  }
+  async function diffNow(sid, c, prev, st) {
+    const id = toId(sid);
+    const time = Date.now();
+    if (c.fill == null) return;
+    const A = st.acct;
+    if (prev && prev.acct.status !== A.status) {
+      const reason = A.reason || '';
+      emit({ type: 'status', accountId: id, message: reason || 'Account status: ' + A.status, data: { from: prev.acct.status, to: A.status }, time });
+      if (A.status === 'breached') emit({ type: 'rule', level: 'breach', accountId: id, message: reason || 'This account broke a rule. It can no longer trade.', data: { rule: /daily/i.test(reason) ? 'Daily Loss' : 'Max Loss' }, time });
+      if (A.status === 'passed') emit({ type: 'rule', level: 'pass', accountId: id, message: 'Profit Target reached. This phase is passed.', time });
+      if (A.status === 'liquidated') emit({ type: 'liquidation', accountId: id, message: 'Positions liquidated: equity fell below maintenance margin.', time });
+    }
+    const was = new Map((prev ? prev.orders : []).map((o) => [String(o.id), o]));
+    const now = new Map(st.orders.map((o) => [String(o.id), o]));
+    for (const [oid, o] of now) if (prev && !was.has(oid)) emit({ type: 'order', accountId: id, market: o.market, data: toOrder(o, id), time });
+    const gone = [...was.keys()].filter((oid) => !now.has(oid));
+    const moved = !prev || +prev.sum.balance !== +st.sum.balance || JSON.stringify(prev.sum.positions.map((p) => [p.market, p.sz])) !== JSON.stringify(st.sum.positions.map((p) => [p.market, p.sz]))
+      || st.orders.some((o) => was.has(String(o.id)) && +was.get(String(o.id)).filled !== +o.filled);
+    if (moved) {
+      const F = await after(sid, 'fills', c.fill);
+      for (const f of F) emit({ type: 'fill', accountId: id, market: f.market, data: toFill(f, id), time: Date.parse(f.at) || time });
+      if (F.length) c.fill = String(F[F.length - 1].id);
+      if (!F.length && prev && +prev.sum.balance !== +st.sum.balance) {
+        const U = await after(sid, 'funding', c.fund);
+        for (const u of U) emit({ type: 'funding', accountId: id, market: u.market, data: toFunding(u, id), time });
+        if (U.length) c.fund = String(U[U.length - 1].id);
+      }
+    }
+    if (gone.length) {
+      const H = await get('/api/trade/history' + query({ acct: sid, kind: 'orders', limit: Math.min(PAGE, gone.length + 20) }));
+      for (const o of H.rows) if (gone.includes(String(o.id))) emit({ type: 'order', accountId: id, market: o.market, data: toOrder(o, id), time });
+    }
+  }
+
+  /* ---------- history ---------- */
+  /* up to `limit` rows, newest first, in pages of 500 (the server's most) */
+  async function history(id, kind, limit = 200) {
+    const sid = serverId(id);
+    if (!sid || !(await signedIn())) return [];
+    const out = [];
+    let before = null;
+    while (out.length < limit) {
+      const want = Math.min(PAGE, limit - out.length);
+      const r = await get('/api/trade/history' + query({ acct: sid, kind: HIST_PATH[kind], limit: want, before }));
+      out.push(...r.rows);
+      if (r.rows.length < want) break;
+      before = String(r.rows[r.rows.length - 1].id);
+    }
+    const aid = toId(sid);
+    if (kind === 'fills') return out.map((f) => toFill(f, aid));
+    if (kind === 'funding') return out.map((f) => toFunding(f, aid));
+    return out.map((o) => toOrder(o, aid));
+  }
+
+  /* ---------- actions ---------- */
+  /* after an answer: the account read again (tables, margin) and the list (balances) */
+  function after_(sid) {
+    /* the cached state is out of date from now on: the next getter waits for the new one */
+    const c = full.get(sid);
+    if (c) c.at = 0;
+    loadState(sid).catch(quiet);
+    loadList(true).then(pushAccounts, quiet);
+  }
+  async function act(sid, path, body) {
+    if (!sid) return refuse(ERR.UNKNOWN_ACCOUNT, 'That trading account was not found.');
+    const r = await call(path, { acct: sid, ...body });
+    if (r && r.ok === false) return r;
+    after_(sid);
+    return r;
+  }
+  const outFills = (r) => (r.fills || []).map((f) => ({ price: f.px, size: f.sz, fee: f.fee, slipBps: f.slipBps }));
+  const levOf = (st, market) => (st && st.acct.lev && st.acct.lev[market]) || null;
+
+  async function placeOrder(req = {}) {
+    const sid = serverId(req.accountId);
+    if (req.type && req.type !== 'market' && req.type !== 'limit') return unsupported('Stop orders');
+    if (req.tif && req.tif !== 'gtc') return unsupported(req.tif === 'ioc' ? 'IOC' : 'Post Only');
+    if (req.marginMode && req.marginMode !== 'cross') return unsupported('Isolated margin');
+    /* a leverage sent with an opening order and different from the account's: set first (the server refuses it if not allowed).
+       Never for a reduce-only order: a paused or payout-locked account may close but not change leverage. */
+    if (req.leverage && sid && req.reduceOnly !== true) {
+      const c = full.get(sid);
+      if (c && levOf(c.st, req.market) !== +req.leverage) {
+        const lv = await setLeverage({ accountId: req.accountId, market: req.market, leverage: req.leverage });
+        if (lv.ok === false) return lv;
+      }
+    }
+    const body = { cid: cidOf(req, 'order'), market: req.market, side: req.side, type: req.type || 'market', sz: req.size, reduceOnly: req.reduceOnly === true };
+    if (body.type === 'limit') body.px = req.price;
+    if (req.tp != null) body.tp = req.tp;
+    if (req.sl != null) body.sl = req.sl;
+    const r = await act(sid, '/api/trade/order', body);
+    if (r.ok === false) return r;
+    return { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r), duplicate: !!r.dup };
+  }
+
+  async function setPositionTpSl({ accountId, market, tp, sl } = {}) {
+    const body = { market };
+    if (tp !== undefined) body.tp = tp;
+    if (sl !== undefined) body.sl = sl;
+    const r = await act(serverId(accountId), '/api/trade/tpsl', body);
+    return r.ok === false ? r : { ok: true };
+  }
+
+  async function cancelOrder({ accountId, orderId } = {}) {
+    const m = TPSL_ID.exec(String(orderId || ''));
+    if (m) return setPositionTpSl({ accountId, market: m[2], [m[1]]: null });
+    const r = await act(serverId(accountId), '/api/trade/cancel', { id: String(orderId || '') });
+    return r.ok === false ? r : { ok: true, order: toOrder(r.order, toId(serverId(accountId))) };
+  }
+
+  async function cancelAll({ accountId, market } = {}) {
+    const r = await act(serverId(accountId), '/api/trade/cancel-all', market ? { market } : {});
+    return r.ok === false ? r : { ok: true, cancelled: r.cancelled || 0 };
+  }
+
+  async function modifyOrder({ accountId, orderId, size, price, triggerPrice } = {}) {
+    const m = TPSL_ID.exec(String(orderId || ''));
+    if (m) {
+      if (size != null || price != null) return refuse(ERR.BAD_TPSL, 'Only the trigger price of a ' + (m[1] === 'tp' ? 'take profit' : 'stop loss') + ' can be changed.');
+      if (triggerPrice == null) return refuse(ERR.BAD_TRIGGER, 'Enter a new trigger price.');
+      const r = await setPositionTpSl({ accountId, market: m[2], [m[1]]: triggerPrice });
+      return r.ok === false ? r : { ok: true, order: null, fills: [] };
+    }
+    const body = { orderId: String(orderId || '') };
+    if (price != null) body.price = price;
+    if (size != null) body.size = size;
+    if (triggerPrice != null) body.trigger = triggerPrice;
+    const sid = serverId(accountId);
+    const r = await act(sid, '/api/trade/modify', body);
+    return r.ok === false ? r : { ok: true, order: toOrder(r.order, toId(sid)), fills: [] };
+  }
+
+  async function closePosition({ accountId, market, size, type = 'market', price } = {}) {
+    const sid = serverId(accountId);
+    if (!sid) return refuse(ERR.UNKNOWN_ACCOUNT, 'That trading account was not found.');
+    if (type !== 'market' && type !== 'limit') return unsupported('Stop orders');
+    const st = await loadState(sid);
+    const p = st.sum.positions.find((x) => x.market === market);
+    if (!p) return refuse(ERR.REDUCE_ONLY, 'There is no open position in that market.');
+    const whole = size == null || +size >= Math.abs(+p.sz) - 1e-12;
+    if (whole && type === 'market') {
+      const r = await act(sid, '/api/trade/close', { market, cid: newCid('close') });
+      return r.ok === false ? r : { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r) };
+    }
+    /* a partial close or a limit close: a reduce-only order (the server caps it at the position) */
+    return placeOrder({ accountId, market, side: +p.sz > 0 ? 'sell' : 'buy', type, size: whole ? Math.abs(+p.sz) : +size, price, reduceOnly: true, clientId: newCid('close') });
+  }
+
+  async function closeAll({ accountId } = {}) {
+    const sid = serverId(accountId);
+    if (!sid) return refuse(ERR.UNKNOWN_ACCOUNT, 'That trading account was not found.');
+    const st = await loadState(sid);
+    const results = [];
+    for (const p of st.sum.positions) results.push({ market: p.market, ...(await closePosition({ accountId, market: p.market })) });
+    return { ok: results.every((r) => r.ok !== false), results };
+  }
+
+  const limitsCache = new Map();
+  async function limitsOf(sid, market) {
+    const k = sid + '|' + market;
+    const c = limitsCache.get(k);
+    if (c && Date.now() - c.at < 30000) return c.v;
+    const v = await get('/api/trade/limits' + query({ m: market, acct: sid }));
+    limitsCache.set(k, { v, at: Date.now() });
+    return v;
+  }
+  async function getLeverage({ accountId, market } = {}) {
+    const sid = serverId(accountId);
+    if (!sid || !(await signedIn())) return null;
+    const [st, lim] = await Promise.all([stateOf(sid), limitsOf(sid, market)]);
+    const max = lim.maxLev;
+    const lev = levOf(st, market) || Math.min(st.defaultLev || 10, max);
+    return { leverage: lev, marginMode: 'cross', max };
+  }
+  async function setLeverage({ accountId, market, leverage, marginMode } = {}) {
+    if (marginMode && marginMode !== 'cross') return unsupported('Isolated margin');
+    const sid = serverId(accountId);
+    const r = await act(sid, '/api/trade/leverage', { market, lev: leverage });
+    if (r.ok === false) return r;
+    limitsCache.delete(sid + '|' + market);
+    return { ok: true, leverage: r.lev };
+  }
+  async function resetPractice({ accountId } = {}) {
+    const sid = serverId(accountId);
+    const r = await act(sid, '/api/trade/reset', { confirm: 'RESET' });
+    if (r.ok === false) return r;
+    cursors.delete(sid);
+    takeState(r);
+    emit({ type: 'notice', accountId: toId(sid), message: 'Practice account reset.', time: Date.now() });
+    return { ok: true };
+  }
+
+  /* [[ms, equity, balance], …] oldest first, this account's current epoch (engine.equityHistory) */
+  async function getEquityHistory({ accountId, range = 'All', from, to } = {}) {
+    const sid = serverId(accountId);
+    if (!sid || !(await signedIn())) return [];
+    const f = from != null ? from : RANGE_MS[range] ? Date.now() - RANGE_MS[range] : null;
+    const r = await get('/api/trade/equity' + query({ acct: sid, from: f != null ? Math.floor(f) : null, to: to != null ? Math.floor(to) : null }));
+    return (r.points || []).map((p) => [+p[0], p[1] == null ? null : +p[1], p[2] == null ? null : +p[2]]);
+  }
+  /* whether the server has the equity route (an older one answers 501); signed out it cannot tell, so it says yes */
+  async function hasEquityRoute() {
+    if (!(await signedIn())) return true;
+    try {
+      await api('/api/trade/equity' + query({ from: Date.now(), to: Date.now() }));
+      return true;
+    } catch (e) {
+      return !(e && e.status === 501);
+    }
+  }
+
+  return {
+    subscribe,
+    seed(boot) {
+      if (boot && boot.accounts) takeList({ accounts: boot.accounts });
+      if (boot && boot.account) full.set(String(boot.account.acct.id), { st: boot.account, at: Date.now() });
+    },
+    clear,
+    hasEquityRoute,
+    getEquityHistory,
+    async getAccounts() {
+      await loadList(!listAt);
+      return accountsNow();
+    },
+    async getAccount(id) {
+      const sid = serverId(id);
+      if (!sid || !(await signedIn())) return null;
+      try {
+        await stateOf(sid);
+      } catch (e) {
+        if (e.code === ERR.UNKNOWN_ACCOUNT || e.code === ERR.NOT_SIGNED_IN) return null;
+        throw e;
+      }
+      return toAccount(rows.get(sid), full.get(sid).st);
+    },
+    async getPositions(id) {
+      const sid = serverId(id);
+      if (!sid || !(await signedIn())) return [];
+      return toBook(await stateOf(sid), toId(sid)).positions;
+    },
+    async getOpenOrders(id) {
+      const sid = serverId(id);
+      if (!sid || !(await signedIn())) return [];
+      return toBook(await stateOf(sid), toId(sid)).orders;
+    },
+    getOrderHistory: (id, { limit = 200 } = {}) => history(id, 'orders', limit),
+    getFills: (id, { limit = 200 } = {}) => history(id, 'fills', limit),
+    getFundingHistory: (id, { limit = 200 } = {}) => history(id, 'funding', limit),
+    placeOrder, cancelOrder, cancelAll, modifyOrder, closePosition, closeAll, getLeverage, setLeverage, setPositionTpSl, resetPractice
+  };
+}

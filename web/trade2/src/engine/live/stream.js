@@ -8,7 +8,7 @@
      setAccount(id)             whose `acct` events arrive (server id '123' or 'T123'; null: none)
      on(event, cb) -> off       hello, mids, q, book, trades, candle, status, acct, signedout: cb(data, market, iv)
                                 'conn': cb({ state, since, reason }) on every connection change
-     conn() · focused() */
+     conn() · focused() · account() (the server id the stream carries) */
 
 const EVENTS = ['hello', 'mids', 'q', 'book', 'trades', 'candle', 'status', 'acct', 'signedout'];
 const BACKOFF = [1000, 2000, 4000, 8000, 15000, 30000];
@@ -127,6 +127,7 @@ export function createStream() {
       return () => listeners.get(ev).delete(cb);
     },
     conn: () => conn,
-    focused: () => ({ market, iv })
+    focused: () => ({ market, iv }),
+    account: () => (acct ? String(acct).replace(/^T/i, '') : null)
   };
 }

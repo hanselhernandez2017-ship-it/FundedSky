@@ -1,0 +1,235 @@
+/* The trader's accounts, positions, orders and history from server/trade/api.js mapped to the ENGINE.md shapes. Pure functions:
+   nothing here fetches.
+
+   Server shapes read here:
+     list row  GET /api/trade/accounts -> accounts[]: { id, label, kind, status, canTrade, reason, payLock, fsAccount, start, balance,
+               equity, upnl, positions, orders, rules: { lines, left, target, dll, maxLoss } | null, createdAt, checksWait }
+     state     GET /api/trade/account and the stream's `acct` event: { acct, sum, orders, defaultLev, minNotional, markets }
+               acct.rules (engine state(), null for Practice): { start, ddType, dailyLoss|null, maxLoss|null, profitTarget|null }
+   Fields an older server leaves out map to null rather than to a guess; the floors are always the server's, never recomputed here. */
+
+const n = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
+const ms = (v) => (v == null ? null : typeof v === 'number' ? v : Date.parse(v) || null);
+const KIND = { practice: 'practice', eval: 'evaluation', comp: 'evaluation', funded: 'funded' };
+const FILL_KIND = { trade: 'order', close: 'order', tp: 'take-profit', sl: 'stop-loss', liquidation: 'liquidation', breach: 'breach' };
+const ORDER_TYPE = { tp: 'take-profit', sl: 'stop-loss' };
+const nextUtcMidnight = () => Math.floor(Date.now() / 86400e3) * 86400e3 + 86400e3;
+
+/* 'T123' <-> '123'. Trade 2 ids are opaque strings; the server takes either form. */
+export const toId = (id) => (id == null ? null : 'T' + String(id).replace(/^T/i, ''));
+export const serverId = (id) => (id == null ? null : String(id).replace(/^T/i, ''));
+
+/* Account status (section 1 of the plan): payout lock -> payout-review; paused or waiting rule checks -> close-only;
+   closed and a liquidated Practice -> halted (no haltedUntil: staff or a reset brings it back). */
+export function statusOf(a) {
+  if (a.status === 'active' && a.payLock) return 'payout-review';
+  if (a.status === 'active' && a.checksWait) return 'close-only';
+  if (a.status === 'active') return 'active';
+  if (a.status === 'paused') return 'close-only';
+  if (a.status === 'breached' || a.status === 'passed') return a.status;
+  return 'halted';
+}
+
+function phaseOf(kind, label) {
+  if (kind !== 'eval') return null;
+  const m = /Phase (\d)/.exec(label || '');
+  return m ? '2-step-' + m[1] : '1-step';
+}
+function programOf(row) {
+  if (row.kind === 'practice') return 'Practice';
+  if (row.kind === 'comp') return 'Competition';
+  return (row.fsAccount && row.fsAccount.planName) || row.label || null;
+}
+
+/* rules from engine state() (acct.rules) when the server sends them, else from the list row's rule lines */
+export function rulesOf(kind, start, equity, R, L) {
+  if (kind === 'practice') return null;
+  const left0 = (v) => (v == null ? null : Math.max(0, v));
+  if (R && typeof R === 'object') {
+    const d = R.dailyLoss;
+    const m = R.maxLoss;
+    const t = R.profitTarget;
+    return {
+      dailyLoss: d ? { limit: n(d.limit), used: n(d.used), left: left0(n(d.left)), floor: n(d.floor), resetsAt: n(d.resetsAt) || nextUtcMidnight(), action: d.action === 'pause' ? 'pause' : 'breach' } : null,
+      maxLoss: m ? { limit: n(m.limit), used: n(m.used), left: left0(n(m.left)), floor: n(m.floor), type: m.type === 'trailing' ? 'trailing' : 'static' } : null,
+      profitTarget: t && n(t.target) != null ? { target: n(t.target), progress: n(t.progress), left: left0(n(t.left)) } : null
+    };
+  }
+  if (!L || !L.lines) return null;
+  const lines = L.lines || {};
+  const left = L.left || {};
+  const dll = n(L.dll) > 0 ? n(L.dll) : null;
+  const ml = n(L.maxLoss) > 0 ? n(L.maxLoss) : null;
+  const tg = kind === 'eval' && n(L.target) > 0 ? n(L.target) : null;
+  const used = (lim, lf) => (lim != null && lf != null ? Math.max(0, lim - lf) : null);
+  /* no ddType on an older list row: a floor above start - limit has trailed, so it is trailing; otherwise static */
+  const trailed = ml != null && n(lines.max) != null && n(lines.max) > start - ml + 0.005;
+  return {
+    dailyLoss: dll && n(lines.daily) != null ? { limit: dll, used: used(dll, n(left.daily)), left: left0(n(left.daily)), floor: n(lines.daily), resetsAt: nextUtcMidnight(), action: 'breach' } : null,
+    maxLoss: n(lines.max) != null ? { limit: ml, used: used(ml, n(left.max)), left: left0(n(left.max)), floor: n(lines.max), type: L.ddType === 'trailing_lock' || trailed ? 'trailing' : 'static' } : null,
+    profitTarget: tg && n(lines.target) != null ? { target: tg, progress: Math.max(0, Math.min(tg, tg - (n(left.target) || 0))), left: left0(n(left.target)) } : null
+  };
+}
+
+/* row: the list row (label, kind, createdAt...); st: the account's full state, when known (margin numbers, rules, day start) */
+export function toAccount(row, st) {
+  const A = st ? st.acct : null;
+  const S = st ? st.sum : null;
+  const base = row || {};
+  const kindRaw = base.kind || (A && A.kind);
+  const status = A ? A.status : base.status;
+  const payLock = A ? A.payLock : base.payLock;
+  const checksWait = A ? A.checksWait : base.checksWait;
+  const start = n(A ? A.start : base.start) || 0;
+  const balance = n(S ? S.balance : base.balance);
+  const equity = n(S ? S.equity : base.equity);
+  const st2 = statusOf({ status, payLock, checksWait });
+  const reason = (A && A.reason) || base.reason || (checksWait && A && A.haltedMarket ? 'Rule checks wait while ' + A.haltedMarket + ' is halted, so you can only close or reduce positions.' : null);
+  const dse = A && n(A.dayStartEquity) != null ? n(A.dayStartEquity) : A && A.rules && A.rules.dailyLoss ? n(A.rules.dailyLoss.base) : null;
+  const positions = S ? S.positions.length : n(base.positions) || 0;
+  /* the rows the Open Orders table shows (waiting TP / SL sit on their entry order) */
+  const orders = st ? toBook(st, null).orders.length : n(base.orders) || 0;
+  /* the engine's rules when the state carries them (null: Practice), else the list row's rule lines (an older server) */
+  const engineRules = A && A.rules !== undefined ? A.rules : undefined;
+  return {
+    id: toId(base.id != null ? base.id : A.id),
+    label: base.label || (kindRaw === 'practice' ? 'Practice' : 'Account'),
+    kind: KIND[kindRaw] || 'evaluation',
+    program: programOf({ ...base, kind: kindRaw }),
+    phase: phaseOf(kindRaw, base.label),
+    startBalance: start,
+    balance,
+    equity,
+    unrealizedPnl: n(S ? S.upnl : base.upnl) || 0,
+    marginUsed: S ? n(S.used) : null,
+    orderMargin: S ? n(S.reserved) : null,
+    maintenanceMargin: S ? n(S.maint) : null,
+    available: S ? n(S.free) : null,
+    todayPnl: dse != null && equity != null ? equity - dse : null,
+    dayStartEquity: dse,
+    status: st2,
+    statusReason: st2 === 'active' ? '' : reason || '',
+    haltedUntil: null,
+    canOpen: status === 'active' && !payLock && !checksWait,
+    canClose: status === 'active' || status === 'paused',
+    positionsCount: positions,
+    ordersCount: orders,
+    leverageCap: A && n(A.leverageCap) != null ? n(A.leverageCap) : null,
+    tradingDays: A && n(A.tradingDays) != null ? n(A.tradingDays) : null,
+    minTradingDays: A && n(A.minDays) != null ? n(A.minDays) : null,
+    currency: 'USD',
+    createdAt: ms(base.createdAt),
+    rules: engineRules !== undefined ? rulesOf(kindRaw, start, equity, engineRules, null) : rulesOf(kindRaw, start, equity, null, base.rules),
+    /* extra fields (allowed by ENGINE.md): the linked FundedSky account and the open payout code */
+    fsAccount: base.fsAccount || (A && A.fsAccount ? { id: A.fsAccount } : null),
+    payLock: payLock || null
+  };
+}
+
+const sizeOf = (o) => n(o.sz);
+function orderStatus(o) {
+  if (o.status === 'open' || o.status === 'waiting') return n(o.filled) > 0 ? 'partially-filled' : 'open';
+  return o.status;
+}
+
+/* one server order row -> Order. id: the id the UI uses (the tp:/sl: ids for the position's own TP / SL) */
+export function toOrder(o, accountId, extra = {}) {
+  const isTpSl = o.type === 'tp' || o.type === 'sl';
+  return {
+    id: String(o.id),
+    clientId: o.cid || null,
+    accountId,
+    market: o.market,
+    side: o.side,
+    type: ORDER_TYPE[o.type] || o.type,
+    size: sizeOf(o),
+    filled: n(o.filled) || 0,
+    price: n(o.px),
+    triggerPrice: isTpSl ? n(o.trig) : null,
+    tif: 'gtc',
+    reduceOnly: !!o.reduceOnly,
+    tp: null,
+    sl: null,
+    triggered: isTpSl && n(o.filled) > 0,
+    status: orderStatus(o),
+    reason: o.reason || '',
+    avgFillPrice: n(o.avg),
+    leverage: n(o.lev),
+    createdAt: ms(o.at),
+    updatedAt: ms(o.upd) || ms(o.at),
+    ...extra
+  };
+}
+
+/* the state's open orders and positions:
+   - a TP / SL still waiting for its entry order is shown on that order (Order.tp / sl), not as a row of its own;
+   - the newest open whole-position TP and SL of each market are the position's (ids tp:<market> / sl:<market>, Position.tp / sl);
+   - any other open TP / SL row (an older one in the same market) keeps its own id, so it can still be cancelled or moved. */
+export function toBook(st, accountId) {
+  const S = st.sum;
+  const pos = new Map(S.positions.map((p) => [p.market, p]));
+  const open = st.orders.filter((o) => o.status === 'open' || o.status === 'waiting');
+  const byId = new Map(open.map((o) => [String(o.id), o]));
+  const own = new Map();
+  const rows = [];
+  const kids = [];
+  for (const o of open) {
+    if (o.type !== 'tp' && o.type !== 'sl') {
+      rows.push(o);
+      continue;
+    }
+    if (o.status === 'waiting' && o.parent && byId.has(String(o.parent))) {
+      kids.push(o);
+      continue;
+    }
+    const k = o.type + ':' + o.market;
+    /* orders come newest first, so the first one seen is the position's */
+    if (!own.has(k) && o.sz == null && pos.has(o.market)) own.set(k, o);
+    else rows.push(o);
+  }
+  const orders = rows.map((o) => toOrder(o, accountId));
+  const idx = new Map(orders.map((o) => [o.id, o]));
+  for (const k of kids) {
+    const parent = idx.get(String(k.parent));
+    if (parent) parent[k.type] = n(k.trig);
+  }
+  const tpsl = [];
+  for (const [k, o] of own) {
+    const p = pos.get(o.market);
+    tpsl.push(toOrder(o, accountId, { id: k, size: Math.abs(n(p.sz)), wholePosition: true, serverId: String(o.id) }));
+  }
+  const positions = S.positions.map((p) => {
+    const tp = own.get('tp:' + p.market);
+    const sl = own.get('sl:' + p.market);
+    const notional = n(p.notional) || 0;
+    return {
+      accountId, market: p.market, side: n(p.sz) > 0 ? 'long' : 'short', size: Math.abs(n(p.sz)),
+      entryPrice: n(p.entry), markPrice: n(p.mark), notional, leverage: n(p.lev), marginMode: 'cross', margin: n(p.margin),
+      maintenanceMargin: n(p.maint) != null ? n(p.maint) : null, maintenanceRate: n(p.mmr), unrealizedPnl: n(p.upnl) || 0, roe: n(p.roe) || 0,
+      liqPrice: n(p.liqPx), tp: tp ? n(tp.trig) : null, sl: sl ? n(sl.trig) : null, fundingPaid: n(p.funding) || 0, realizedPnl: n(p.realized) || 0,
+      openedAt: ms(p.openedAt), status: p.status || 'open'
+    };
+  });
+  return { positions, orders: tpsl.concat(orders) };
+}
+
+export function toFill(f, accountId) {
+  const out = {
+    id: String(f.id), orderId: f.order != null ? String(f.order) : null, accountId, market: f.market, side: f.side,
+    price: n(f.px), size: n(f.sz), fee: n(f.fee) || 0, liquidity: f.liquidity === 'maker' ? 'maker' : 'taker', realizedPnl: n(f.realized) || 0,
+    direction: f.direction || (n(f.realized) ? (f.side === 'buy' ? 'Close Short' : 'Close Long') : (f.side === 'buy' ? 'Open Long' : 'Open Short')),
+    kind: FILL_KIND[f.kind] || 'order', time: ms(f.at)
+  };
+  if (n(f.entryPrice) != null) out.entryPrice = n(f.entryPrice);
+  if (n(f.closedSize) != null) out.closedSize = n(f.closedSize);
+  if (n(f.leverage) != null && out.entryPrice != null) out.leverage = n(f.leverage);
+  return out;
+}
+
+export function toFunding(f, accountId) {
+  const sz = n(f.sz) || 0;
+  return {
+    id: String(f.id), accountId, market: f.market, rate: n(f.rate) || 0, positionSize: Math.abs(sz), side: sz > 0 ? 'long' : 'short',
+    payment: n(f.amount) || 0, time: ms(f.hour)
+  };
+}

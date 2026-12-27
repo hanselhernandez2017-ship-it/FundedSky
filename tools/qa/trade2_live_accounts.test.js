@@ -1,0 +1,112 @@
+#!/usr/bin/env node
+// Trade 2 live adapter, account half (web/trade2/src/engine/live/accounts.js): the server's account list rows and engine state()
+// mapped to the ENGINE.md shapes. Pure mapping, no server or database:
+//
+//   node --test tools/qa/trade2_live_accounts.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('path');
+const { pathToFileURL } = require('url');
+
+const load = () => import(pathToFileURL(path.join(__dirname, '../../web/trade2/src/engine/live/accounts.js')).href);
+
+const row = (o = {}) => Object.assign({ id: 26916, label: 'Starter 2-Step 10K Phase 1', kind: 'eval', status: 'active', canTrade: true, reason: null, payLock: null, fsAccount: { id: 'A1', planName: 'Starter Plan' }, start: 10000, balance: 10000, equity: 10000, upnl: 0, positions: 1, orders: 2,
+  rules: { lines: { max: 9500, daily: 9700, target: 10800 }, left: { daily: 300, max: 500, target: 800 }, target: 800, dll: 300, maxLoss: 500 }, createdAt: '2026-12-01T00:00:00Z', checksWait: false }, o);
+const state = (acct = {}, extra = {}) => Object.assign({
+  acct: Object.assign({ id: 26916, kind: 'eval', status: 'active', start: 10000, lev: { 'BTC-PERP': 5 }, checksWait: false, payLock: null, dayStartEquity: 10010, tradingDays: 3, minDays: null,
+    rules: { start: 10000, ddType: 'static', dailyLoss: { limit: 300, floor: 9710, left: 290, used: 10, base: 10010, resetsAt: 1798416000000, action: 'breach' }, maxLoss: { limit: 500, floor: 9500, left: 500, used: 0, type: 'static', high: null, locked: null }, profitTarget: { target: 800, line: 10800, left: 800, progress: 0 } } }, acct),
+  sum: { balance: 10000, upnl: 0, equity: 10000, used: 100, reserved: 50, maint: 10, free: 9850, positions: [{ market: 'BTC-PERP', sz: 0.01, entry: 90000, mark: 90000, lev: 5, upnl: 0, margin: 180, notional: 900, realized: 0, funding: -0.2, openedAt: '2026-12-27T10:00:00Z', roe: 0, liqPx: null, mmr: 0.0125, maint: 11.25, status: 'open' }] },
+  orders: [
+    { id: '30', cid: 'pos-sl-1', market: 'BTC-PERP', side: 'sell', type: 'sl', px: null, trig: '85000', sz: null, filled: 0, avg: null, reduceOnly: true, parent: null, status: 'open', at: '2026-12-27T10:00:00Z' },
+    { id: '29', cid: 'pos-tp-1', market: 'BTC-PERP', side: 'sell', type: 'tp', px: null, trig: '99000', sz: null, filled: 0, avg: null, reduceOnly: true, parent: null, status: 'open', at: '2026-12-27T10:00:00Z' },
+    { id: '28', cid: 'old-tp', market: 'BTC-PERP', side: 'sell', type: 'tp', px: null, trig: '98000', sz: null, filled: 0, avg: null, reduceOnly: true, parent: null, status: 'open', at: '2026-12-27T09:00:00Z' },
+    { id: '27', cid: 'ticket-abc~tp', market: 'ETH-PERP', side: 'sell', type: 'tp', px: null, trig: '3500', sz: null, filled: 0, reduceOnly: true, parent: '26', status: 'waiting', at: '2026-12-27T09:00:00Z' },
+    { id: '26', cid: 'ticket-abc', market: 'ETH-PERP', side: 'buy', type: 'limit', px: '3000', trig: null, sz: '0.5', filled: 0.1, avg: '3000', reduceOnly: false, parent: null, status: 'open', lev: 10, at: '2026-12-27T09:00:00Z' }
+  ], defaultLev: 10 }, extra);
+
+test('account from list row and state: engine rules, day start, trading days, ids', async () => {
+  const A = await load();
+  const a = A.toAccount(row(), state());
+  assert.equal(a.id, 'T26916');
+  assert.equal(a.kind, 'evaluation');
+  assert.equal(a.phase, '2-step-1');
+  assert.equal(a.program, 'Starter Plan');
+  assert.equal(a.status, 'active');
+  assert.equal(a.marginUsed, 100);
+  assert.equal(a.orderMargin, 50);
+  assert.equal(a.available, 9850);
+  assert.equal(a.dayStartEquity, 10010);
+  assert.equal(a.todayPnl, -10);
+  assert.equal(a.tradingDays, 3);
+  assert.equal(a.minTradingDays, null);
+  assert.deepEqual(a.rules.dailyLoss, { limit: 300, used: 10, left: 290, floor: 9710, resetsAt: 1798416000000, action: 'breach' });
+  assert.equal(a.rules.maxLoss.floor, 9500);
+  assert.equal(a.rules.maxLoss.type, 'static');
+  assert.deepEqual(a.rules.profitTarget, { target: 800, progress: 0, left: 800 });
+});
+
+test('rules: null daily loss stays null, trailing type kept, Practice has none, older server falls back to the list lines', async () => {
+  const A = await load();
+  const s = state({ rules: { dailyLoss: null, maxLoss: { limit: 2000, floor: 50000, left: 300, used: 1700, type: 'trailing' }, profitTarget: null } });
+  const a = A.toAccount(row({ kind: 'funded', label: 'Classic 50K Funded' }), s);
+  assert.equal(a.rules.dailyLoss, null);
+  assert.equal(a.rules.maxLoss.type, 'trailing');
+  assert.equal(a.rules.profitTarget, null);
+  assert.equal(a.phase, null);
+  assert.equal(A.toAccount(row({ kind: 'practice', label: 'Practice', rules: null }), state({ kind: 'practice', rules: null })).rules, null);
+  /* a state without acct.rules (before the engine lane): the list row's lines */
+  const old = state(); delete old.acct.rules;
+  const b = A.toAccount(row(), old);
+  assert.equal(b.rules.dailyLoss.floor, 9700);
+  assert.equal(b.rules.maxLoss.floor, 9500);
+  assert.equal(b.rules.profitTarget.target, 800);
+  /* list only, a trailed floor above start - limit reads as trailing */
+  const c = A.toAccount(row({ kind: 'funded', rules: { lines: { max: 9700, daily: null, target: null }, left: { max: 300 }, dll: 0, maxLoss: 500, target: null } }), null);
+  assert.equal(c.rules.maxLoss.type, 'trailing');
+  assert.equal(c.rules.dailyLoss, null);
+  assert.equal(c.marginUsed, null);
+});
+
+test('status map', async () => {
+  const A = await load();
+  assert.equal(A.statusOf({ status: 'active', payLock: 'P-1' }), 'payout-review');
+  assert.equal(A.statusOf({ status: 'active', checksWait: true }), 'close-only');
+  assert.equal(A.statusOf({ status: 'paused' }), 'close-only');
+  assert.equal(A.statusOf({ status: 'breached' }), 'breached');
+  assert.equal(A.statusOf({ status: 'passed' }), 'passed');
+  assert.equal(A.statusOf({ status: 'closed' }), 'halted');
+  assert.equal(A.statusOf({ status: 'liquidated' }), 'halted');
+  const a = A.toAccount(row({ status: 'active', payLock: 'P-1', reason: 'Trading is paused while your payout P-1 is reviewed.' }), null);
+  assert.equal(a.canOpen, false);
+  assert.equal(a.canClose, true);
+  assert.match(a.statusReason, /payout/);
+});
+
+test('positions and orders: tp:/sl: rows, waiting TP on its entry, an older TP keeps its own id', async () => {
+  const A = await load();
+  const b = A.toBook(state(), 'T26916');
+  assert.equal(b.positions.length, 1);
+  const p = b.positions[0];
+  assert.deepEqual([p.side, p.size, p.tp, p.sl, p.maintenanceMargin, p.marginMode, p.fundingPaid], ['long', 0.01, 99000, 85000, 11.25, 'cross', -0.2]);
+  const ids = b.orders.map((o) => o.id);
+  assert.deepEqual(ids.slice(0, 2).sort(), ['sl:BTC-PERP', 'tp:BTC-PERP']);
+  assert.ok(ids.includes('28'));
+  assert.ok(!ids.includes('27'));
+  const lim = b.orders.find((o) => o.id === '26');
+  assert.deepEqual([lim.price, lim.size, lim.filled, lim.status, lim.tp, lim.clientId], [3000, 0.5, 0.1, 'partially-filled', 3500, 'ticket-abc']);
+  const tp = b.orders.find((o) => o.id === 'tp:BTC-PERP');
+  assert.deepEqual([tp.type, tp.triggerPrice, tp.size, tp.wholePosition], ['take-profit', 99000, 0.01, true]);
+  assert.equal(A.toAccount(row(), state()).ordersCount, b.orders.length);
+});
+
+test('fills and funding', async () => {
+  const A = await load();
+  const f = A.toFill({ id: 9, order: 8, market: 'BTC-PERP', side: 'sell', px: 91000, sz: 0.02, fee: 0.8, liquidity: 'taker', kind: 'tp', realized: 10, at: '2026-12-27T11:00:00Z', direction: 'Close Long', entryPrice: 90000, closedSize: 0.01, leverage: 5 }, 'T1');
+  assert.deepEqual([f.id, f.orderId, f.kind, f.direction, f.entryPrice, f.closedSize, f.leverage], ['9', '8', 'take-profit', 'Close Long', 90000, 0.01, 5]);
+  const open = A.toFill({ id: 10, order: 8, market: 'BTC-PERP', side: 'buy', px: 91000, sz: 0.02, fee: 0.8, kind: 'trade', realized: 0, at: '2026-12-27T11:00:00Z', direction: 'Open Long', entryPrice: null, closedSize: null, leverage: 5 }, 'T1');
+  assert.equal(open.leverage, undefined);
+  assert.equal(open.entryPrice, undefined);
+  const u = A.toFunding({ id: 3, market: 'ETH-PERP', hour: '2026-12-27T10:00:00Z', rate: 0.0001, oracle: 3000, sz: -0.5, amount: 0.15 }, 'T1');
+  assert.deepEqual([u.side, u.positionSize, u.payment, u.time], ['short', 0.5, 0.15, Date.parse('2026-12-27T10:00:00Z')]);
+});
