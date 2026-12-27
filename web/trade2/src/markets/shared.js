@@ -8,7 +8,7 @@ export function glyph(m) {
 }
 
 export function starLabel(isOn, id) {
-  return (isOn ? 'Remove ' + id + ' From' : 'Add ' + id + ' To') + ' Favourites';
+  return (isOn ? 'Remove ' + id + ' From' : 'Add ' + id + ' To') + ' Watchlist';
 }
 
 export function starBtn(ctx, id) {

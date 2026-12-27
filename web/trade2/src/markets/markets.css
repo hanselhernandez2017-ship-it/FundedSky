@@ -149,3 +149,114 @@ html[data-theme=light] .mk-picker.page{--mk-surf:var(--p1);--mk-field:var(--bg)}
 .mk-week figcaption{font-size:11px;margin-bottom:6px}
 .mk-week>div{height:72px}
 .mk-pbs .pill[hidden],.mk-info .pill[hidden]{display:none}
+/* bell: price alerts */
+.mk-bell{position:relative;display:inline-grid;place-items:center;width:28px;height:22px;border-radius:6px;color:var(--mu);flex:0 0 auto}
+.mk-bell:hover{color:var(--tx);background:var(--p3)}
+.mk-bell.has{color:var(--skytx)}
+.mk-bell i{position:absolute;top:-4px;right:-3px;min-width:14px;height:14px;padding:0 3px;border-radius:999px;background:var(--sky);color:var(--ont);font-size:9.5px;font-style:normal;font-weight:650;line-height:14px;text-align:center}
+.mk-bell i[hidden]{display:none}
+.mk-bar .mk-bell{width:40px;height:44px;margin-left:2px}
+.mk-bar .mk-bell svg{width:18px;height:18px}
+.mk-bar .mk-bell i{top:5px;right:3px}
+@media (max-width:374px){.mk-bar .mk-bell{width:32px;margin-left:0}.mk-bar .mk-bell i{right:0}}
+/* Price Alerts sheet */
+.mk-al{padding:0 16px 16px;font-variant-numeric:normal}
+.mk-al form{display:flex;flex-direction:column;gap:8px}
+.mk-alm{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px;font-size:12.5px}
+.mk-alm b{font-size:14px;font-weight:650}
+.mk-alm [hidden]{display:none}
+.mk-seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:2px;border:1px solid var(--ln);border-radius:var(--r-input)}
+.mk-seg button{height:var(--chip-h);border-radius:6px;font-size:12.5px;font-weight:600;color:var(--mu)}
+.mk-seg button[aria-pressed=true]{background:var(--p3);color:var(--tx)}
+html[data-theme=light] .mk-seg button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--ln)}
+.mk-seg button:disabled{opacity:.45;cursor:not-allowed}
+.mk-alin{display:flex;align-items:center;gap:8px;height:var(--in-h);padding:0 12px;border-radius:var(--r-input);box-shadow:inset 0 0 0 1px var(--ln)}
+.mk-alin:focus-within{box-shadow:inset 0 0 0 1.5px var(--sky)}
+.mk-alin span{font-size:12px;color:var(--mu);white-space:nowrap}
+.mk-alin input{flex:1;min-width:0;height:100%;border:0;background:none;outline:none;text-align:right;font-family:var(--mono);font-size:var(--fs-input)}
+.mk-chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.mk-chips button{height:var(--chip-h);border:1px solid var(--ln);border-radius:var(--r-btn);font-size:12px;color:var(--t2);font-family:var(--mono)}
+.mk-chips button:hover{border-color:var(--mu)}
+.mk-alerr{margin:0;font-size:12px;color:var(--no)}
+.mk-alerr[hidden]{display:none}
+.mk-algo{width:100%}
+.mk-alnote{margin:0;font-size:11.5px;line-height:1.45}
+.mk-alh{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;margin-top:12px;border-bottom:1px solid var(--ln2);padding-bottom:4px}
+.mk-alh h3{margin:0;font-size:12.5px;font-weight:650}
+.mk-al ul{list-style:none;margin:0;padding:0}
+.mk-al li{display:flex;align-items:center;gap:8px;min-height:44px;border-bottom:1px solid var(--ln2);font-size:12.5px}
+.mk-alt{flex:1;min-width:0;padding:5px 0}
+.mk-alt small{display:block;font-size:11px}
+.mk-al ul.done .mk-alt{color:var(--mu)}
+.mk-aldel{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:6px;color:var(--mu);flex:0 0 auto}
+.mk-aldel:hover{background:var(--p3);color:var(--tx)}
+.mk-aldel svg{width:14px;height:14px}
+.mk-alnone{margin:10px 0 0;font-size:12px}
+@media (max-width:767px),(pointer:coarse){.mk-seg button,.mk-chips button{height:44px}.mk-aldel{width:44px;height:44px}.mk-alh .btn{height:40px}}
+/* watchlist: hairline rows. Desktop column (about 200px); the Watchlist tab of the phone Markets screen (.page) */
+.mk-wl{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;container-type:inline-size;font-variant-numeric:normal}
+.mk-wh{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:var(--tab-h);padding:0 4px 0 10px;border-bottom:1px solid var(--ln2);flex:0 0 auto}
+.mk-wh h2{margin:0;font-size:12.5px;font-weight:650;white-space:nowrap}
+.mk-wcol{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:6px;color:var(--mu);flex:0 0 auto}
+.mk-wcol svg{width:16px;height:16px}
+.mk-wcol:hover,.mk-wopen:hover{color:var(--tx);background:var(--p3)}
+.mk-wll{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-width:thin}
+.mk-wr{position:relative;display:flex;align-items:center;gap:6px;height:44px;padding:0 8px 0 6px;border-bottom:1px solid var(--ln2);user-select:none;-webkit-user-select:none;cursor:pointer}
+.mk-wr:hover{background:var(--p3)}
+.mk-wr:has(.mk-wgo[aria-current]){background:var(--p3);box-shadow:inset 2px 0 0 var(--sky)}
+.mk-wr.drag{background:var(--p3);box-shadow:inset 0 0 0 1px var(--sky);cursor:grabbing;z-index:1}
+.mk-wic{position:relative;display:grid;place-items:center;width:24px;height:100%;flex:0 0 auto}
+.mk-wic .mk-ic{width:22px;height:22px;font-size:10.5px}
+.mk-wic .mk-star{position:absolute;left:0;top:50%;width:24px;height:32px;margin-top:-16px;opacity:0;background:var(--p3)}
+.mk-wr:hover .mk-star,.mk-wic .mk-star:focus-visible{opacity:1}
+.mk-wgo{display:flex;align-items:center;gap:6px;flex:1;min-width:0;height:100%;text-align:left}
+.mk-wgo:focus-visible{outline-offset:-2px}
+.mk-wn{display:flex;flex-direction:column;flex:1;min-width:0;line-height:1.25}
+.mk-wn b{font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mk-wn small{font-size:10.5px;color:var(--mu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mk-wn small.wa{color:var(--wa)}
+.mk-wgo .mk-spk{width:32px;height:18px;flex:0 0 auto}
+.mk-wp{display:flex;flex-direction:column;align-items:flex-end;flex:0 0 auto;line-height:1.25;white-space:nowrap}
+.mk-wp span{font-size:11.5px;border-radius:3px}
+.mk-wp span+span{font-size:10.5px}
+.mk-wgrip{display:none;place-items:center;align-self:stretch;width:28px;color:var(--fa);cursor:grab;flex:0 0 auto}
+/* outranks the phone rule that gives every button touch-action:manipulation, or the page would scroll instead of dragging */
+.mk-wl button.mk-wgrip{touch-action:none}
+.mk-wadd{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;flex:0 0 auto;border-top:1px solid var(--ln2);font-size:12px;font-weight:600;color:var(--skytx)}
+.mk-wadd:hover{background:var(--p3)}
+.mk-wl .empty{padding:20px 12px}
+@container (max-width:184px){.mk-wgo .mk-spk{display:none}}
+.mk-wl.col{align-items:stretch}
+.mk-wopen{display:flex;flex-direction:column;align-items:center;gap:10px;height:100%;width:100%;padding:12px 0;color:var(--mu);font-size:11.5px;font-weight:600}
+.mk-wopen span{writing-mode:vertical-rl}
+@media (pointer:coarse){.mk-wl:not(.page) .mk-wgrip{display:grid}.mk-wl:not(.page) .mk-wic .mk-star{opacity:1;background:none}.mk-wl:not(.page) .mk-wic .mk-ic{display:none}.mk-wl:not(.page) .mk-wgo .mk-spk{display:none}}
+.mk-picker.page [hidden]{display:none}
+.mk-wl.page{height:auto;container-type:normal}
+.mk-wl.page .mk-wll{overflow:visible}
+.mk-wl.page .mk-wr{height:60px;gap:8px;padding:0 4px 0 2px;cursor:default}
+.mk-wl.page .mk-wr:hover{background:none}
+.mk-wl.page .mk-wr:has(.mk-wgo[aria-current]),.mk-wl.page .mk-wr.drag{background:var(--p3)}
+.mk-wl.page .mk-wic{width:auto;gap:4px;display:flex}
+.mk-wl.page .mk-wic .mk-ic{width:28px;height:28px;font-size:12px;order:2}
+.mk-wl.page .mk-wic .mk-star{position:static;margin:0;width:44px;height:44px;opacity:1;background:none;order:1}
+.mk-wl.page .mk-wgo{gap:10px;cursor:pointer}
+.mk-wl.page .mk-wn b{font-size:14px}
+.mk-wl.page .mk-wn small{font-size:12px}
+.mk-wl.page .mk-wgo .mk-spk{width:48px;height:22px}
+.mk-wl.page .mk-wp{min-width:74px}
+.mk-wl.page .mk-wp span{font-size:13.5px}
+.mk-wl.page .mk-wp span+span{font-size:12px;font-weight:500}
+.mk-wl.page .mk-wgrip{display:grid;width:44px}
+.mk-wl.page .mk-wadd{min-height:52px;font-size:14px;border-top:0;border-bottom:1px solid var(--ln2)}
+@media (max-width:374px){.mk-wl.page .mk-wic .mk-ic,.mk-wl.page .mk-wgo .mk-spk{display:none}.mk-wl.page .mk-wic .mk-star{width:40px}.mk-wl.page .mk-wgrip{width:40px}.mk-wl.page .mk-wr{gap:6px}}
+/* Add Markets sheet */
+.mk-picker.add{height:min(560px,calc(100dvh - 140px))}
+.mk-picker.add .mk-th,.mk-picker.add .mk-row{grid-template-columns:36px minmax(0,1fr) 84px 68px;gap:8px;padding:0 12px 0 8px}
+.mk-picker.add .mk-th button:nth-child(n+3){justify-content:flex-end}
+.mk-picker.add .mk-row{height:44px;flex:0 0 auto}
+.mk-picker.add .mk-star{width:36px;height:40px}
+.mk-picker.add .mk-nm{display:none}
+@media (max-width:767px){.mk-picker.add .mk-cats button{height:44px}.mk-picker.add .mk-search{height:44px}.mk-picker.add .mk-search input{font-size:16px}.mk-picker.add .mk-row{height:48px}.mk-picker.add .mk-star{height:44px}}
+/* once the price block has scrolled away the compact price needs the bell's room; the bell is back at the top */
+.t2-phd.min .mk-bar .mk-bell{display:none}
+@media (max-width:374px){.mk-picker.add .mk-th,.mk-picker.add .mk-row{grid-template-columns:32px minmax(0,1fr) 68px 56px;gap:6px;padding:0 10px 0 4px}.mk-picker.add .mk-lev{display:none}.mk-picker.add .mk-star{width:32px}.mk-picker.add .mk-nl .pill{display:none}}
