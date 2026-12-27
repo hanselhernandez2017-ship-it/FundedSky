@@ -79,3 +79,9 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [ENG] Low: a resting limit whose partial fill flattens the position still loses its own TP/SL (engine can't tell if the rest keeps resting).
 - [ENG] Trade 2: editing TP/SL on a resting (unfilled) limit order needs a server route; server-written messages may contain raw market ids.
 - [ENG] Trade 2: Undo of a sized (partial) TP/SL restores it as whole-position, replacing the existing TP/SL of that kind (toast says so).
+
+## External trading engine (PTE) integration (plan: /tmp/team/pte/plan.md, docs /tmp/team/pte/, started 2026-12-27)
+- [ENG] PTE lanes 1-21 in three waves (wave 1 running: client, fake engine core + streams, schema, plan-to-config map, settings, webhook receiver, WebSocket).
+- [owner] Send the engine team the questions (URLs, key + secret via secure channel, webhooks, IPs, limits, instruments, rule semantics, missing endpoints); enter key + secret in Back Office › Settings › Integrations › Trading Engine.
+- [LEG/SUP] Wording differences once the engine team answers (price source, funding interval, slippage bound, halted markets, daily loss base, funded trailing). Publish only when traders move.
+- [FIN] Payout split in our ledger (profitShareRate 1); Balance Card mode. [RISK] Engine risk flags vs riskscan.
