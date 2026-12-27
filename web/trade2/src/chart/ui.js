@@ -101,6 +101,9 @@ export function openPop(root, anchor, html, { onClose = null, cls = '', align = 
   el.setAttribute('role', 'dialog');
   if (label) el.setAttribute('aria-label', label);
   el.innerHTML = html;
+  /* outside fullscreen and landscape a chart popover goes on the page, so the phone's tab bar and header (their own layers)
+     can't cover it */
+  if (root.classList && root.classList.contains('ch') && document.fullscreenElement !== root && !root.classList.contains('ch-max') && !root.classList.contains('ch-land')) root = document.body;
   root.appendChild(el);
   const r = anchor.getBoundingClientRect();
   const w = el.offsetWidth;

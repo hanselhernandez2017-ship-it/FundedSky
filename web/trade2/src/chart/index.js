@@ -242,7 +242,7 @@ function mountChart(el, ctx, opts) {
   function fitBar() {
     for (let lv = 0; lv <= 3; lv++) {
       barEl.dataset.fit = String(lv);
-      if (barEl.scrollWidth <= barEl.clientWidth + 1) break;
+      if (barEl.scrollWidth <= barEl.clientWidth) break;
     }
   }
   const barObs = window.ResizeObserver ? new ResizeObserver(() => { fitBar(); fitLegend(); }) : null;
@@ -368,17 +368,22 @@ function mountChart(el, ctx, opts) {
     if (l1.scrollWidth > l1.clientWidth + 1) l1.classList.add('t1');
     if (l1.scrollWidth > l1.clientWidth + 1) l1.classList.add('t2');
   }
-  /* Legend rows as boxes (relative to the chart box), so order labels can step past them. Cached for 300ms. */
+  /* Boxes order labels must stay clear of (relative to the chart box): legend rows, the quick trade block, the paused pill
+     and, in landscape, the shell's floating meter and Buy / Sell. Cached for 300ms. */
   let rowsCache = null;
   let rowsAt = 0;
   function legendRows() {
     const now = performance.now();
     if (rowsCache && now - rowsAt < 300) return rowsCache;
     const top = box.getBoundingClientRect();
-    rowsCache = [...legend.querySelectorAll('.ch-l1,.ch-lr,.ch-lmore')].map((x) => {
+    const rel = (r, right) => ({ top: r.top - top.top, bottom: r.bottom - top.top, left: r.left - top.left, right: right - top.left });
+    const land = el.classList.contains('ch-land') ? [...document.querySelectorAll('.t2-landact>*')] : [];
+    rowsCache = [...legend.querySelectorAll('.ch-l1,.ch-lr,.ch-lmore'), ...(pausedEl.hidden ? [] : [pausedEl]), ...land].map((x) => {
       const r = x.getBoundingClientRect();
-      return { top: r.top - top.top, bottom: r.bottom - top.top, right: r.right - top.left };
-    });
+      /* the first line is a full-width block: it ends where its text ends */
+      const end = x.classList.contains('ch-l1') && x.lastElementChild ? Math.min(r.right, x.lastElementChild.getBoundingClientRect().right) : r.right;
+      return r.width && r.height ? rel(r, end) : null;
+    }).filter(Boolean);
     const q = quick.rect();
     if (q) rowsCache.push(q);
     rowsAt = now;
