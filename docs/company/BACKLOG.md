@@ -55,3 +55,10 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [LEG/lawyer] Trade 2 share card and logos (/tmp/team/trade2/easy/g/leg-review.md): L1 does CFTC 17 CFR 4.41(b) simulated-performance statement reach a trader's share card; L2 FundedSky liability for traders' posts made with its branded card; L3 nominative use of coin logos (not just names) in the app and on the card.
 - [MKT] No rewards for sharing P&L cards and no reposting trader cards until LEG/lawyer answer L2; never reward only winning cards; reposts need the trader's permission (Terms line 143) and a "generally expected results" disclosure.
 - [RISK] Define exactly how a "profitable day" is counted for payouts (after fees? balance or equity?) so the Portfolio calendar hint is exact.
+
+## Trade 2 go-live (plan: /tmp/team/trade2/live/plan.md, owner chose "replace it, staff first" 2026-12-27)
+- [ENG] Trade 2 for everyone: Stop-Market/Stop-Limit entry orders, IOC/Post Only, Isolated margin (needs a schema change). Hidden while staff-only.
+- [ENG] Older candles on scroll for Trade 2 live; error codes from the trade API.
+- [LEG/owner] Before switching Trade 2 to all traders: Max Size Inside Limits 40% vs Terms 4.3 line 93 (hide for traders until answered), One-Click refund note, share card L1-L3 (card off for traders until answered), Terms line 5 company name, TradingView licence.
+- [RISK] Watch latency/hft alerts after the Trade 2 switch.
+- [SUP/LEG] Status wording for closed, liquidated and competition accounts in Trade 2; the simulated-trading disclosure line.
