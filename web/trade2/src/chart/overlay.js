@@ -14,7 +14,10 @@
      The buttons only take a click that started on them (a fresh press, or the keyboard), so the click a browser sends
      at the end of a touch drag can never confirm (QA blocker 1). On touch the question is a bar with 44px buttons on the
      half of the chart away from the finger. Changes are optimistic and roll back with the engine's reason on a refusal.
-   - Every money and rule check stays in the engine; the invalid zone here only prevents obvious surprises. */
+   - Every money and rule check stays in the engine; the invalid zone here only prevents obvious surprises.
+   - Trades on the chart ("Show My Trades", prefs.show.trades, on by default): fill arrows at the fill price, a card on hover
+     or tap, dashed connectors for closed trades in view; with the position lines, a light P&L band from entry to mark and a
+     "Liq." edge pill when the liquidation price is off the visible range. */
 
 import { esc, setText } from '../core/dom.js';
 import * as calc from './calc.js';
@@ -45,6 +48,20 @@ export function createOverlay(o) {
   tip.className = 'ch-tip';
   tip.hidden = true;
   box.appendChild(tip);
+  /* Trades on the chart: the open position's P&L band and the closed-trade connectors sit under the lines (first in the
+     layer); the edge pill points at a liquidation price that is off the visible price range. */
+  const band = document.createElement('div');
+  band.className = 'ch-band';
+  band.hidden = true;
+  layer.insertBefore(band, layer.firstChild);
+  const segSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  segSvg.setAttribute('class', 'ch-segs');
+  segSvg.setAttribute('aria-hidden', 'true');
+  layer.insertBefore(segSvg, band.nextSibling);
+  const edge = document.createElement('div');
+  edge.className = 'ch-edge';
+  edge.hidden = true;
+  layer.appendChild(edge);
 
   let series = null;
   let payload = null;
@@ -56,6 +73,11 @@ export function createOverlay(o) {
   let markersApi = null;
   let fills = [];
   let fillGroups = new Map();
+  let shown = [];
+  let trips = [];
+  let rangeKey = '';
+  let segKey = '';
+  let tipPinned = null;
   const TAG_H = 20;
   let boxes = [];
   let boxKey = '';
@@ -102,7 +124,9 @@ export function createOverlay(o) {
       const pnlAt = (px) => (px - pos.entryPrice) * pos.size * dir;
       if (pos.tp) out.push({ key: 'tp', kind: 'tp', price: pos.tp, color: t.ok, style: 2, drag: !ro, close: !ro, pos, text: 'TP', pnl: pnlAt(pos.tp), pnlAt, short: 'TP', q: 'TP' });
       if (pos.sl) out.push({ key: 'sl', kind: 'sl', price: pos.sl, color: t.no, style: 2, drag: !ro, close: !ro, pos, text: 'SL', pnl: pnlAt(pos.sl), pnlAt, short: 'SL', q: 'SL' });
-      if (pos.liqPrice) out.push({ key: 'liq', price: pos.liqPrice, color: t.wa, style: 1, drag: false, close: false, text: 'Liq. ' + fp(pos.liqPrice), short: 'Liq.', q: 'Liq.' });
+      /* a liquidation price on the winning side of the position (an engine glitch) is not drawn */
+      const refPx = ticker && ticker.mark ? ticker.mark : pos.markPrice || pos.entryPrice;
+      if (pos.liqPrice && (pos.side === 'long' ? pos.liqPrice < refPx : pos.liqPrice > refPx)) out.push({ key: 'liq', price: pos.liqPrice, color: t.wa, style: 1, drag: false, close: false, text: 'Liq. ' + fp(pos.liqPrice), short: 'Liq.', q: 'Liq.' });
       const dl = acc.rules && acc.rules.dailyLoss;
       if (dl && dl.floor != null && pos.size > 0 && ticker) {
         const room = acc.equity - dl.floor;
@@ -211,11 +235,13 @@ export function createOverlay(o) {
     const psw = chart.priceScale('right').width();
     const tags = [];
     const vis = [];
+    let liqOff = null;
     for (const L of lines.values()) {
       const y = series.priceToCoordinate(L.d.price);
       if (y == null || y < -2 || y > ph + 2) {
         if (!L.el.hidden) L.el.hidden = true;
         if (!L.tag.hidden) L.tag.hidden = true;
+        if (L.d.key === 'liq' && y != null) liqOff = { d: L.d, up: y < 0 };
         continue;
       }
       vis.push({ L, y: Math.round(y) });
@@ -225,6 +251,7 @@ export function createOverlay(o) {
     let prev = -1e9;
     const rows = !o.legendRows ? [] : o.legendRows();
     const base = Math.round(pw * (phone() ? 0.36 : 0.42));
+    const mk = markerBoxes(pw);
     for (const v of vis) {
       const ly = Math.max(Math.min(Math.max(v.y, 11), ph - 11), prev + 22);
       prev = ly;
@@ -232,7 +259,14 @@ export function createOverlay(o) {
       if (L.el.hidden) L.el.hidden = false;
       const w = L.w || 120;
       let lx = Math.max(8, Math.min(base, pw - w - 8));
+      /* step aside from my trade markers (the entry fill sits on the position line): to the left first, then past the
+         legend and quick-trade rows, and to the right of a marker if that puts it back on one */
+      const onMk = (x) => mk.find((k) => ly + 10 > k.y0 && ly - 10 < k.y1 && x < k.x + 12 && x + w > k.x - 12);
+      let hit = onMk(lx);
+      if (hit && hit.x - w - 14 >= 8) lx = hit.x - w - 14;
       for (const r of rows) if (ly + 10 > r.top && ly - 10 < r.bottom && lx < r.right + 8) lx = Math.max(8, Math.min(r.right + 8, pw - w - 8));
+      hit = onMk(lx);
+      if (hit) lx = Math.max(8, Math.min(hit.x + 14, pw - w - 8));
       const key = v.y + ':' + ly + ':' + lx + ':' + pw;
       if (L.y === key) continue;
       L.y = key;
@@ -256,6 +290,121 @@ export function createOverlay(o) {
     markLayout(ph, tags);
     livePoint(pw, ph);
     placeTags(tags, ph, pw, psw);
+    bandLayout(pw, ph);
+    segLayout(pw, ph);
+    edgeLayout(liqOff, pw, ph);
+  }
+
+  /* ---------- trades on the chart: time to x, P&L band, closed-trade connectors, liquidation edge pill ---------- */
+  /* x of a time (ms) on the main pane: the bar that holds it, or an estimate by bar width before / after the loaded bars. */
+  function xAt(ms) {
+    const bars = o.getBars();
+    const n = bars.length;
+    if (!n) return null;
+    const tf = o.getTf();
+    const sec = (calc.TFS[tf] || calc.TFS['15m']).sec;
+    const ts = calc.bucket(Math.floor(ms / 1000), tf);
+    let lg;
+    if (ts < bars[0].time) lg = (ts - bars[0].time) / sec;
+    else if (ts > bars[n - 1].time) lg = n - 1 + (ts - bars[n - 1].time) / sec;
+    else {
+      let lo = 0;
+      let hi = n - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (bars[mid].time <= ts) lo = mid; else hi = mid - 1;
+      }
+      lg = lo;
+    }
+    const x = chart.timeScale().logicalToCoordinate(lg);
+    return x == null ? null : x;
+  }
+
+  /* Screen boxes of the fill markers in view: buys draw below their price, sells above. */
+  function markerBoxes(pw) {
+    const out = [];
+    if (!shown.length || !o.show().trades) return out;
+    for (const g of shown) {
+      const x = xAt(g.time * 1000);
+      const y = series.priceToCoordinate(g.price);
+      if (x == null || y == null || x < -12 || x > pw + 12) continue;
+      out.push(g.side === 'buy' ? { x, y0: y, y1: y + 22 } : { x, y0: y - 22, y1: y });
+    }
+    return out;
+  }
+
+  function curPos() {
+    if (!payload || !ctx.store.get().session.signedIn) return null;
+    return (payload.positions || []).find((p) => p.market === mkt().id) || null;
+  }
+
+  /* A very light band between the entry and the mark, from the bar the position opened in to the right edge: green in
+     profit, red in loss. Follows "Show Positions & Orders"; hidden while a drawing tool is active (CSS). */
+  function bandLayout(pw, ph) {
+    const pos = o.show().orders ? curPos() : null;
+    const cur = ticker && ticker.mark ? ticker.mark : o.lastValue();
+    const y1 = pos && cur != null ? series.priceToCoordinate(pos.entryPrice) : null;
+    const y2 = y1 != null ? series.priceToCoordinate(cur) : null;
+    if (y1 == null || y2 == null) { if (!band.hidden) band.hidden = true; return; }
+    const top = Math.max(0, Math.round(Math.min(y1, y2)));
+    const bot = Math.min(ph, Math.round(Math.max(y1, y2)));
+    const xo = pos.openedAt ? xAt(pos.openedAt) : 0;
+    const x0 = Math.max(0, Math.min(pw, Math.round(xo == null ? 0 : xo)));
+    if (bot - top < 1 || pw - x0 < 1) { if (!band.hidden) band.hidden = true; return; }
+    const up = (cur - pos.entryPrice) * (pos.side === 'long' ? 1 : -1) >= 0;
+    if (band.hidden) band.hidden = false;
+    const key = x0 + ':' + top + ':' + bot + ':' + pw + ':' + up;
+    if (band._k === key) return;
+    band._k = key;
+    band.classList.toggle('dn', !up);
+    band.style.transform = 'translate3d(' + x0 + 'px,' + top + 'px,0)';
+    band.style.width = (pw - x0) + 'px';
+    band.style.height = (bot - top) + 'px';
+  }
+
+  /* Closed trades in view: a thin dashed line from the average entry to the exit, green for a gain, red for a loss. */
+  function segLayout(pw, ph) {
+    const t = tok();
+    let key = pw + ':' + ph;
+    const parts = [];
+    if (o.show().trades && trips.length) {
+      for (const tr of trips) {
+        const x0 = xAt(tr.t0);
+        const x1 = xAt(tr.t1);
+        const y0 = series.priceToCoordinate(tr.p0);
+        const y1 = series.priceToCoordinate(tr.p1);
+        if (x0 == null || x1 == null || y0 == null || y1 == null) continue;
+        if (Math.max(x0, x1) < 0 || Math.min(x0, x1) > pw || Math.max(y0, y1) < 0 || Math.min(y0, y1) > ph) continue;
+        const c = tr.pnl >= 0 ? t.ok : t.no;
+        const a = [x0, y0, x1, y1].map((v) => Math.round(v * 2) / 2);
+        key += '|' + a.join(',') + c;
+        parts.push('<line x1="' + a[0] + '" y1="' + a[1] + '" x2="' + a[2] + '" y2="' + a[3] + '" stroke="' + c + '"/><circle cx="' + a[0] + '" cy="' + a[1] + '" r="2" fill="' + c + '"/><circle cx="' + a[2] + '" cy="' + a[3] + '" r="2" fill="' + c + '"/>');
+      }
+    }
+    if (key === segKey) return;
+    segKey = key;
+    segSvg.setAttribute('width', String(pw));
+    segSvg.setAttribute('height', String(ph));
+    segSvg.innerHTML = parts.join('');
+  }
+
+  /* Liquidation price above or below the visible range: a pill at that edge with the price and its distance from the mark. */
+  function edgeLayout(off, pw, ph) {
+    if (!off || !ticker || !ticker.mark) { if (!edge.hidden) edge.hidden = true; return; }
+    const dist = Math.abs(off.d.price - ticker.mark) / ticker.mark;
+    const txt = (off.up ? '\u2191 ' : '\u2193 ') + 'Liq. ' + fp(off.d.price) + ' \u00b7 ' + ctx.fmt.pct(dist, { sign: false, d: 1 }) + ' Away';
+    if (edge.hidden) edge.hidden = false;
+    setText(edge, txt);
+    edge.title = 'Liquidation Price ' + fp(off.d.price) + ', ' + ctx.fmt.pct(dist, { sign: false, d: 1 }) + ' from the mark price';
+    const w = edge.offsetWidth || 160;
+    const x = Math.max(8, pw - w - 8);
+    let y = off.up ? 8 : ph - 30 - (box.closest('.ch-land') ? 60 : 0);
+    /* at the top, step below any legend row or quick-trade block it would cover */
+    if (off.up && o.legendRows) for (const r of o.legendRows()) if (r.right > x && y < r.bottom + 4 && y + 22 > r.top) y = Math.round(r.bottom + 4);
+    const key = x + ':' + y;
+    if (edge._k === key) return;
+    edge._k = key;
+    edge.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
   }
 
   /* Nearest free spot for a tag of height h wanting top `want` among the tags already placed (1px apart). */
@@ -629,7 +778,50 @@ export function createOverlay(o) {
     if (L) onClose(L);
   });
 
-  /* ---------- fill markers ---------- */
+  /* ---------- fill markers ("Show My Trades") ----------
+     One arrow per bar and side at the fill price (several fills in one bar of the same side become one arrow with the
+     count, at their average price): buys point up from below the price, sells down from above. Only bars near the visible
+     range get markers; rangeChanged() rebuilds them when the view moves by 20 bars or more. Hover (mouse) or tap (touch)
+     shows a card with side, size, price, time, fee and the realized PnL of a closing fill. */
+  const KIND = { 'take-profit': 'Take Profit', 'stop-loss': 'Stop Loss', liquidation: 'Liquidation', breach: 'Closed On Breach' };
+
+  function visWindow(n) {
+    const r = chart.timeScale().getVisibleLogicalRange();
+    if (!r) return [0, n - 1];
+    return [Math.max(0, Math.floor(r.from / 20) * 20 - 20), Math.min(n - 1, Math.ceil(r.to / 20) * 20 + 20)];
+  }
+
+  /* Round trips from the fills, oldest first: entry = average open price, exit = each reducing fill. A closing fill with
+     no opening fill before it in the loaded history is skipped (its entry is unknown). */
+  function buildTrips(list, m) {
+    const out = [];
+    const eps = m.sizeStep / 2;
+    let q = 0;
+    let entry = 0;
+    let t0 = 0;
+    let known = false;
+    for (const f of list) {
+      const d = f.side === 'buy' ? 1 : -1;
+      if (!known && /^Close/.test(f.direction || '')) continue;
+      known = true;
+      if (Math.abs(q) < eps || Math.sign(q) === d) {
+        if (Math.abs(q) < eps) { q = 0; t0 = f.time; entry = f.price; } else entry = (Math.abs(q) * entry + f.size * f.price) / (Math.abs(q) + f.size);
+        q += d * f.size;
+        continue;
+      }
+      const close = Math.min(f.size, Math.abs(q));
+      const pnl = f.realizedPnl ? f.realizedPnl : close * (f.price - entry) * Math.sign(q);
+      out.push({ t0, p0: entry, t1: f.time, p1: f.price, pnl });
+      q += d * close;
+      const rest = f.size - close;
+      if (Math.abs(q) < eps) {
+        q = 0;
+        if (rest > eps) { q = d * rest; entry = f.price; t0 = f.time; }
+      }
+    }
+    return out;
+  }
+
   function buildMarkers() {
     if (!series) return;
     const s = ctx.store.get();
@@ -637,53 +829,145 @@ export function createOverlay(o) {
     const m = mkt();
     const tf = o.getTf();
     const bars = o.getBars();
+    const n = bars.length;
     fillGroups = new Map();
-    const on = s.session.signedIn && o.show().execs && bars.length;
+    shown = [];
+    trips = [];
+    const on = s.session.signedIn && o.show().trades && n;
     const list = [];
     if (on) {
+      const mine = fills.filter((f) => f.market === m.id).sort((a, b) => a.time - b.time);
       const first = bars[0].time;
-      for (const f of fills) {
-        if (f.market !== m.id) continue;
+      trips = buildTrips(mine, m).filter((tr) => Math.floor(tr.t1 / 1000) >= first);
+      const [from, to] = visWindow(n);
+      rangeKey = from + ':' + to;
+      const tFrom = bars[from].time;
+      const tTo = to >= n - 1 ? Infinity : bars[to].time;
+      for (const f of mine) {
         const ts = calc.bucket(Math.floor(f.time / 1000), tf);
-        if (ts < first) continue;
+        if (ts < tFrom || ts > tTo) continue;
         const k = ts + ':' + f.side;
-        if (!fillGroups.has(k)) fillGroups.set(k, { time: ts, side: f.side, fills: [] });
+        if (!fillGroups.has(k)) fillGroups.set(k, { id: k, time: ts, side: f.side, fills: [], price: 0 });
         fillGroups.get(k).fills.push(f);
       }
       for (const [k, g] of fillGroups) {
+        const size = g.fills.reduce((a, f) => a + f.size, 0);
+        g.size = size;
+        g.price = g.fills.reduce((a, f) => a + f.price * f.size, 0) / (size || 1);
         const buy = g.side === 'buy';
-        list.push({ id: k, time: g.time, position: buy ? 'belowBar' : 'aboveBar', shape: buy ? 'arrowUp' : 'arrowDown', color: buy ? t.ok : t.no, text: (buy ? 'B' : 'S') + (g.fills.length > 1 ? ' \u00d7' + g.fills.length : ''), size: 1 });
+        list.push({ id: k, time: g.time, position: buy ? 'atPriceBottom' : 'atPriceTop', price: g.price, shape: buy ? 'arrowUp' : 'arrowDown', color: buy ? t.ok : t.no, text: g.fills.length > 1 ? String(g.fills.length) : '', size: 2 });
+        shown.push(g);
       }
       list.sort((a, b) => a.time - b.time);
-    }
+    } else rangeKey = '';
+    segKey = '';
+    if (tipPinned && !fillGroups.has(tipPinned)) hideTip();
     if (!markersApi) markersApi = window.LightweightCharts.createSeriesMarkers(series, list);
     else markersApi.setMarkers(list);
+  }
+
+  function rangeChanged() {
+    const n = o.getBars().length;
+    if (!n || !o.show().trades) return;
+    const [from, to] = visWindow(n);
+    if (from + ':' + to !== rangeKey) buildMarkers();
   }
 
   async function loadFills() {
     const s = ctx.store.get();
     if (!s.session.signedIn || !s.accountId) { fills = []; buildMarkers(); return; }
-    try { fills = await ctx.engine.getFills(s.accountId, { limit: 200 }); } catch (e) { fills = []; }
+    const acc = s.accountId;
+    let got;
+    try { got = await ctx.engine.getFills(acc, { limit: 300 }); } catch (e) { got = null; }
+    if (ctx.store.get().accountId !== acc) return;
+    if (got) fills = got;
     buildMarkers();
   }
 
-  function hover(param) {
-    const id = param && param.hoveredObjectId;
-    const g = id != null ? fillGroups.get(id) : null;
-    if (!g || !param.point) { if (!tip.hidden) tip.hidden = true; return; }
+  /* A fill from the events channel shows at once; loadFills() follows to stay in step with the engine. */
+  function addFill(f) {
+    const s = ctx.store.get();
+    if (!f || !f.id || f.accountId !== s.accountId || fills.some((x) => x.id === f.id)) return;
+    fills = [f].concat(fills);
+    buildMarkers();
+  }
+
+  /* The marker group nearest (x, y) within tol px. The arrow sits about 10px below (buy) or above (sell) its price. */
+  function groupAt(x, y, tol) {
+    let best = null;
+    let bd = tol;
+    for (const g of shown) {
+      const gx = xAt(g.time * 1000);
+      const py = series.priceToCoordinate(g.price);
+      if (gx == null || py == null) continue;
+      const gy = py + (g.side === 'buy' ? 10 : -10);
+      const dd = Math.hypot(gx - x, gy - y);
+      if (dd <= bd) { bd = dd; best = g; }
+    }
+    return best;
+  }
+
+  function tipHtml(g) {
     const m = mkt();
-    const size = g.fills.reduce((a, f) => a + f.size, 0);
-    const avg = g.fills.reduce((a, f) => a + f.price * f.size, 0) / (size || 1);
+    const buy = g.side === 'buy';
     const fee = g.fills.reduce((a, f) => a + (f.fee || 0), 0);
     const pnl = g.fills.reduce((a, f) => a + (f.realizedPnl || 0), 0);
-    const buy = g.side === 'buy';
-    tip.innerHTML = '<b class="' + (buy ? 'up' : 'dn') + '">' + (buy ? 'Buy ' : 'Sell ') + esc(ctx.fmt.size(size, m)) + ' ' + esc(m.base) + (g.fills.length > 1 ? ' \u00b7 ' + g.fills.length + ' Fills' : '') + '</b>'
-      + '<span>Price</span><i class="num">' + esc(fp(avg)) + '</i><span>Fee</span><i class="num">' + esc(ctx.fmt.usd(fee)) + '</i>'
-      + (pnl ? '<span>Realized PnL</span><i class="num ' + (pnl >= 0 ? 'up' : 'dn') + '">' + esc(ctx.fmt.usd(pnl, { sign: true })) + '</i>' : '');
+    const closing = g.fills.some((f) => /^Close/.test(f.direction || '') || f.realizedPnl);
+    const many = g.fills.length > 1;
+    const f0 = g.fills[0];
+    const tA = Math.min.apply(null, g.fills.map((f) => f.time));
+    const tB = Math.max.apply(null, g.fills.map((f) => f.time));
+    const sub = many ? g.fills.length + ' Fills' : [f0.direction, KIND[f0.kind]].filter(Boolean).join(' \u00b7 ');
+    return '<b class="' + (buy ? 'up' : 'dn') + '">' + (buy ? 'Buy ' : 'Sell ') + esc(ctx.fmt.size(g.size, m)) + ' ' + esc(m.base) + '</b>'
+      + (sub ? '<em>' + esc(sub) + '</em>' : '')
+      + '<span>' + (many ? 'Avg. Price' : 'Price') + '</span><i class="num">' + esc(fp(g.price)) + '</i>'
+      + '<span>Time</span><i class="num">' + esc(ctx.fmt.dateTime(tA)) + (many && tB - tA >= 1000 ? ' \u2013 ' + esc(ctx.fmt.time(tB)) : '') + '</i>'
+      + '<span>Fee</span><i class="num">' + esc(ctx.fmt.usd(fee)) + '</i>'
+      + (closing ? '<span>Realized PnL</span><i class="num ' + (pnl >= 0 ? 'up' : 'dn') + '">' + esc(ctx.fmt.usd(pnl, { sign: true })) + '</i>' : '');
+  }
+
+  function showTip(g, x, y, card) {
+    const html = tipHtml(g);
+    if (tip._h !== html) { tip.innerHTML = html; tip._h = html; }
+    tip.classList.toggle('card', !!card);
     tip.hidden = false;
     const w = tip.offsetWidth;
-    const x = Math.min(box.clientWidth - w - 8, param.point.x + 14);
-    tip.style.transform = 'translate3d(' + Math.max(4, x) + 'px,' + Math.max(4, param.point.y - 30) + 'px,0)';
+    const h = tip.offsetHeight;
+    const bw = chart.timeScale().width() || box.clientWidth;
+    const p0 = chart.panes()[0];
+    const bh = (p0 ? p0.getHeight() : 0) || box.clientHeight;
+    let tx = x + 14;
+    if (tx + w > bw - 8) tx = x - w - 14;
+    let ty = g.side === 'buy' ? y + 8 : y - h - 8;
+    if (ty < 4) ty = y + 18;
+    if (ty + h > bh - 4) ty = y - h - 18;
+    tip.style.transform = 'translate3d(' + Math.round(Math.max(4, Math.min(bw - w - 4, tx))) + 'px,' + Math.round(Math.max(4, Math.min(bh - h - 4, ty))) + 'px,0)';
+  }
+
+  function hideTip() {
+    tipPinned = null;
+    if (!tip.hidden) tip.hidden = true;
+  }
+
+  function hover(param) {
+    if (tipPinned) return;
+    const pt = param && param.point;
+    const id = param && param.hoveredObjectId;
+    let g = id != null ? fillGroups.get(id) : null;
+    if (!g && pt) g = groupAt(pt.x, pt.y, 12);
+    if (!g || !pt) { if (!tip.hidden) tip.hidden = true; return; }
+    const gx = xAt(g.time * 1000);
+    const py = series.priceToCoordinate(g.price);
+    showTip(g, gx == null ? pt.x : gx, py == null ? pt.y : py, false);
+  }
+
+  /* Touch: a tap on (or within 22px of) a marker pins its card; any other tap closes it. Returns true when it hit one. */
+  function tapAt(x, y) {
+    const g = o.show().trades ? groupAt(x, y, 22) : null;
+    if (!g) { hideTip(); return false; }
+    tipPinned = g.id;
+    showTip(g, xAt(g.time * 1000), series.priceToCoordinate(g.price), true);
+    return true;
   }
 
   return {
@@ -699,13 +983,17 @@ export function createOverlay(o) {
     sync,
     layout,
     loadFills,
+    addFill,
     buildMarkers,
+    rangeChanged() { if (tipPinned) hideTip(); rangeChanged(); },
     hover,
+    tapAt,
+    hideTip,
     dragging: () => !!drag || !!confirmState,
     tagBoxes: () => boxes,
     escape() { if (drag || confirmState) { cancelDrag(); return true; } return false; },
-    themeChanged() { clearLines(); lastTag._c = ''; livePt._c = ''; sync(); buildMarkers(); },
-    reset() { payload = null; clearLines(); fills = []; buildMarkers(); },
+    themeChanged() { clearLines(); lastTag._c = ''; livePt._c = ''; tip._h = ''; sync(); buildMarkers(); },
+    reset() { payload = null; clearLines(); fills = []; hideTip(); buildMarkers(); },
     destroy() {
       if (drag) cleanupDrag();
       clearLines();

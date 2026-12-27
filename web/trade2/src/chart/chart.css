@@ -46,7 +46,9 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-rg:hover .ch-rfly,.ch-rfly:focus-visible,.ch-rfly[aria-expanded=true]{opacity:1}
 .ch-rfly:hover{color:var(--tx);background:var(--p3)}
 .ch-rdiv{width:22px;height:1px;background:var(--ln2);margin:5px 0;flex:0 0 auto}
-.ch-box{position:relative;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* isolation: the chart's overlays (quick trade, lines, tags, tips; z 4-9) stack only among themselves, so the header's
+   popovers, menus and sheets always sit above them. Chart popovers are appended to .ch, outside this box, and keep z 90. */
+.ch-box{position:relative;isolation:isolate;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .ch-box canvas{transition:opacity .25s var(--ease)}
 .ch-box.dim canvas{opacity:.4}
 .ch-box.fadein canvas{animation:chfade .3s var(--ease)}
@@ -219,6 +221,18 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-tip b{grid-column:1/3;font-weight:600;font-size:12px;margin-bottom:2px}
 .ch-tip i{font-style:normal;color:var(--tx);text-align:right}
 .ch-tip i.up{color:var(--ok)}.ch-tip i.dn{color:var(--no)}
+.ch-tip em{grid-column:1/3;font-style:normal;font-size:11px;color:var(--mu);margin:-2px 0 3px}
+.ch-tip.card{box-shadow:inset 0 0 0 1px var(--ln2),var(--shadow)}
+/* trades on the chart: P&L band (<= 8% tint), closed-trade connectors, liquidation edge pill */
+.ch-band{position:absolute;left:0;top:0;width:0;height:0;background:var(--ok);opacity:.07;pointer-events:none}
+.ch-band.dn{background:var(--no)}
+html[data-theme=light] .ch-band{opacity:.06}
+.ch-band[hidden],.ch-box.drawing .ch-band{display:none}
+.ch-segs{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.ch-segs line{stroke-width:1;stroke-dasharray:3 3;opacity:.8}
+.ch-segs circle{opacity:.9}
+.ch-edge{position:absolute;left:0;top:0;height:22px;display:inline-flex;align-items:center;padding:0 8px;border-radius:4px;background:var(--chsf);color:var(--wa);box-shadow:inset 0 0 0 1px var(--wa);font:500 11px/1 "Mona Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:auto;cursor:default}
+.ch-edge[hidden]{display:none}
 
 /* drawing mini toolbar and text input */
 .ch-dbar{position:absolute;left:0;top:0;z-index:8;display:flex;align-items:center;gap:2px;padding:3px;border-radius:8px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln),var(--shadow)}

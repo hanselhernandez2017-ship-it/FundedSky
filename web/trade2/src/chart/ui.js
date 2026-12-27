@@ -55,7 +55,7 @@ export const DEFAULT_PREFS = {
   v: PREFS_V,
   type: 'candles',
   ind: [],
-  show: { orders: true, execs: false, countdown: true, mark: false, watermark: false, qt: true },
+  show: { orders: true, trades: true, countdown: true, mark: false, watermark: false, qt: true },
   scale: 'auto'
 };
 
