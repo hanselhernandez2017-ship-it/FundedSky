@@ -239,7 +239,7 @@ export function createIndicators({ chart, LWC, tokens, fmtPrice }) {
         const f = (x) => (x == null ? '\u2013' : fmtPrice(x, mkt));
         let items = [];
         if (ind.type === 'vol') items = [];
-        else if (ind.type === 'ma' || ind.type === 'ema') items = [{ text: f(v(0)), color: lineColor(ind, t) }];
+        else if (ind.type === 'ma' || ind.type === 'ema') items = [{ text: f(v(0)), color: lineColor(ind, t) === t.sky ? t.skytx : lineColor(ind, t) }];
         else if (ind.type === 'vwap') items = [{ text: f(v(0)), color: t.t2 }];
         else if (ind.type === 'bb') items = [{ text: f(v(0)), color: t.mu }, { text: f(v(1)), color: t.mu }];
         else if (ind.type === 'rsi') items = [{ text: v(0) == null ? '\u2013' : v(0).toFixed(2), color: t.skytx }];

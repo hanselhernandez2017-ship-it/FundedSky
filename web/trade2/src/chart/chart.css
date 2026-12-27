@@ -1,36 +1,51 @@
-/* ---------- chart (spec §5, §10.2, §10.8). Tokens only; green / red only for sides and P&L; blue for accents. ---------- */
-.ch{position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--p1);outline:none}
+/* ---------- chart (spec §5, §10.2, §10.8; Direction A "Hairline Terminal", polish §4). Tokens only; green / red only for
+   sides and P&L; blue for accents. The chart sits on the page surface (--chsf: --bg on dark, --p1 on light), split from its
+   neighbours by 1px --ln2 hairlines, and looks like TradingView's chart: 40px top toolbar, 44px left drawing bar. ---------- */
+.ch{--chsf:var(--bg);position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--chsf);outline:none}
+html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch:focus-visible{box-shadow:inset 0 0 0 2px var(--sky)}
+.ch svg{flex:0 0 auto}
 
-/* toolbar */
-.ch-bar{display:flex;align-items:center;gap:2px;height:var(--tab-h);padding:0 6px;border-bottom:1px solid var(--ln2);flex:0 0 auto;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;white-space:nowrap}
-.ch-bar::-webkit-scrollbar{display:none}
-.ch-tfs{display:flex;gap:1px}
-.ch-tf{height:var(--chip-h);min-width:30px;padding:0 7px;border-radius:6px;color:var(--mu);font-weight:550;font-size:12px;transition:background .15s var(--ease),color .15s var(--ease)}
+/* top toolbar: 40px; 28px buttons, radius 6, 13px 550 --t2; active timeframe --p3 with --tx; dividers 1x18 --ln2 */
+.ch-bar{display:flex;align-items:center;gap:2px;height:40px;padding:0 8px;border-bottom:1px solid var(--ln2);flex:0 0 auto;overflow:hidden;white-space:nowrap}
+.ch-tfs{display:flex;gap:2px}
+.ch-tf{height:28px;min-width:28px;padding:0 8px;border-radius:6px;color:var(--t2);font-weight:550;font-size:13px;transition:background .15s var(--ease),color .15s var(--ease)}
 .ch-tf:hover{color:var(--tx);background:var(--p3)}
-.ch-tf[aria-pressed=true]{color:var(--tx);background:var(--ln2);box-shadow:inset 0 0 0 1px var(--ln)}
-.ch-ib,.ch-tbtn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:var(--chip-h);min-width:28px;padding:0 6px;border-radius:6px;color:var(--mu);font-size:12px;font-weight:550;transition:background .15s var(--ease),color .15s var(--ease)}
-.ch-ib:hover,.ch-tbtn:hover{color:var(--tx);background:var(--p3)}
-.ch-ib[aria-pressed=true],.ch-ib[aria-expanded=true],.ch-tbtn[aria-expanded=true]{color:var(--skytx);background:var(--skyt)}
+.ch-tf[aria-pressed=true]{color:var(--tx);background:var(--p3)}
+.ch-ib,.ch-tbtn,.ch-tfdd{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;min-width:28px;padding:0 5px;border-radius:6px;color:var(--t2);font-size:13px;font-weight:550;flex:0 0 auto;transition:background .15s var(--ease),color .15s var(--ease)}
+.ch-ib svg,.ch-tbtn svg{width:18px;height:18px}
+.ch-tbtn{padding:0 8px}
+.ch-ib:hover,.ch-tbtn:hover,.ch-tfdd:hover{color:var(--tx);background:var(--p3)}
+.ch-ib[aria-pressed=true],.ch-ib[aria-expanded=true],.ch-tbtn[aria-expanded=true],.ch-tfdd[aria-expanded=true]{color:var(--skytx);background:var(--skyt)}
 .ch-ib:disabled{opacity:.4;cursor:default;background:none}
-.ch-tbtn span{color:var(--t2)}
-.ch-div{width:1px;height:16px;background:var(--ln);margin:0 4px;flex:0 0 auto}
+.ch-ib[data-more]{min-width:20px;padding:0 2px}
+.ch-ib[data-more] svg{width:12px;height:12px}
+.ch-tfdd{display:none;gap:4px;padding:0 6px 0 9px;color:var(--tx);font-weight:600}
+.ch-tfdd svg{width:12px;height:12px;color:var(--mu)}
+.ch-div{width:1px;height:18px;background:var(--ln2);margin:0 6px;flex:0 0 auto}
 .ch-sp{flex:1 1 auto;min-width:8px}
-.ch-live{display:inline-flex;align-items:center;gap:6px;padding:0 8px;font-size:11.5px;color:var(--mu)}
-.ch-live i{width:6px;height:6px;border-radius:50%;background:var(--fa)}
-.ch-live[data-state=live] i{background:var(--ok);box-shadow:0 0 0 3px var(--okt)}
-.ch-live[data-state=reconnecting] i,.ch-live[data-state=paused] i{background:var(--wa);animation:chpulse 1.2s ease-in-out infinite}
-.ch-live[data-state=down] i{background:var(--no)}
-[data-railbtn]{display:none}
+/* fit levels (index.js fitBar): 1 icon-only Indicators, 2 timeframe menu chip, 3 no undo / redo */
+.ch-bar:is([data-fit="1"],[data-fit="2"],[data-fit="3"]) .ch-tbtn span{display:none}
+.ch-bar:is([data-fit="1"],[data-fit="2"],[data-fit="3"]) .ch-tbtn{padding:0 5px}
+.ch-bar:is([data-fit="2"],[data-fit="3"]) :is(.ch-tfs,[data-more]){display:none}
+.ch-bar:is([data-fit="2"],[data-fit="3"]) .ch-tfdd{display:inline-flex}
+.ch-bar[data-fit="3"] :is([data-ur],.ch-ur){display:none}
 
-/* body: rail + chart box */
+/* body: drawing bar + chart box */
 .ch-body{display:flex;flex:1 1 auto;min-height:0}
-.ch-rail{flex:0 0 40px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;border-right:1px solid var(--ln2);overflow-y:auto;scrollbar-width:none}
+.ch-rail{flex:0 0 44px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 0;border-right:1px solid var(--ln2);overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
 .ch-rail::-webkit-scrollbar{display:none}
-.ch-rb{width:28px;height:28px;flex:0 0 auto;display:grid;place-items:center;border-radius:6px;color:var(--mu);transition:background .15s var(--ease),color .15s var(--ease)}
+.ch-rg{position:relative;flex:0 0 auto;width:32px;height:32px}
+.ch-rg.multi::after{content:"";position:absolute;right:3px;bottom:3px;width:0;height:0;border-style:solid;border-width:0 0 4px 4px;border-color:transparent transparent var(--fa) transparent;pointer-events:none}
+.ch-rb{width:32px;height:32px;flex:0 0 auto;display:grid;place-items:center;border-radius:6px;color:var(--t2);transition:background .15s var(--ease),color .15s var(--ease)}
+.ch-rb svg{width:18px;height:18px}
 .ch-rb:hover{color:var(--tx);background:var(--p3)}
 .ch-rb[aria-pressed=true]{background:var(--skyt);color:var(--skytx)}
-.ch-rdiv{width:20px;height:1px;background:var(--ln);margin:4px 0;flex:0 0 auto}
+.ch-rfly{position:absolute;right:-5px;top:4px;width:9px;height:24px;border-radius:3px;display:grid;place-items:center;color:var(--mu);opacity:0;transition:opacity .15s var(--ease)}
+.ch-rfly::before{content:"";border-style:solid;border-width:3.5px 0 3.5px 4px;border-color:transparent transparent transparent currentColor}
+.ch-rg:hover .ch-rfly,.ch-rfly:focus-visible,.ch-rfly[aria-expanded=true]{opacity:1}
+.ch-rfly:hover{color:var(--tx);background:var(--p3)}
+.ch-rdiv{width:22px;height:1px;background:var(--ln2);margin:5px 0;flex:0 0 auto}
 .ch-box{position:relative;flex:1 1 auto;min-width:0;min-height:0;overflow:hidden;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .ch-box canvas{transition:opacity .25s var(--ease)}
 .ch-box.dim canvas{opacity:.4}
@@ -38,26 +53,33 @@
 .ch-box.drawing canvas,.ch-box[data-cursor=dot] canvas{cursor:crosshair!important}
 .ch-box[data-cursor=arrow] canvas{cursor:default}
 
-/* legend */
-.ch-legend,.ch-plegs{text-shadow:0 0 3px var(--p1),0 0 2px var(--p1),0 0 1px var(--p1)}
-.ch-legend{position:absolute;z-index:4;left:8px;top:6px;right:96px;pointer-events:none;font-size:12px;line-height:18px;color:var(--mu)}
-.ch-l1{width:fit-content;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* legend: one line, Mona 12px, values coloured by the candle; a surface-coloured halo so candles never cut through it */
+.ch-legend,.ch-plegs{text-shadow:0 0 2px var(--chsf),0 0 2px var(--chsf),0 0 3px var(--chsf),0 0 4px var(--chsf)}
+.ch-legend{position:absolute;z-index:4;left:12px;top:8px;right:calc(var(--psw,72px) + 8px);pointer-events:none;font-size:12px;line-height:18px;color:var(--mu);font-variant-numeric:normal}
+.ch-l1{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ch-l1 i,.ch-lv i{font-style:normal}
-.ch-lsym{color:var(--tx);font-weight:600;font-family:"Mona Sans",system-ui,sans-serif;margin-right:4px}
+.ch-l1 i{margin-right:9px}
+.ch-lsym{color:var(--tx);font-weight:600}
+.ch-ldot{display:inline-block;width:6px;height:6px;margin:0 14px 1px 9px!important;vertical-align:middle;border-radius:50%;background:var(--fa)}
+.ch-ldot[data-state=live]{background:var(--ok);box-shadow:0 0 0 3px var(--okt)}
+.ch-ldot[data-state=reconnecting],.ch-ldot[data-state=paused]{background:var(--wa);box-shadow:0 0 0 3px var(--wat);animation:chpulse 1.2s ease-in-out infinite}
+.ch-ldot[data-state=down]{background:var(--no);box-shadow:0 0 0 3px var(--not)}
+.ch-k{color:var(--mu);margin-right:4px}
+.ch-l1.t1 :is(.ch-hl,.ch-chg),.ch-l1.t2 :is(.ch-o,.ch-fsn){display:none}
 .mu2{color:var(--t2)}
-.ch-lrows{display:flex;flex-direction:column;align-items:flex-start}
-.ch-lr{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;height:20px;padding:0 4px 0 0;border-radius:4px;pointer-events:auto}
+.ch-lrows{display:flex;flex-direction:column;align-items:flex-start;margin-top:2px}
+.ch-lr{display:inline-flex;align-items:center;gap:6px;font-size:12px;height:20px;padding:0 4px 0 0;border-radius:4px;pointer-events:auto}
 .ch-lr.off .ch-ln,.ch-lr.off .ch-lv{opacity:.45}
-.ch-ln{color:var(--mu);font-family:var(--mono)}
+.ch-ln{color:var(--mu)}
 .ch-lc{display:none;gap:1px}
-.ch-lr:hover,.ch-lr:focus-within{background:var(--p1)}
+.ch-lr:hover,.ch-lr:focus-within{background:var(--chsf)}
 .ch-lr:hover .ch-lc,.ch-lr:focus-within .ch-lc{display:inline-flex}
 .ch-lc button{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--mu)}
 .ch-lc button:hover{color:var(--tx);background:var(--p3)}
 .ch-lc svg{width:13px;height:13px}
 .ch-lmore{pointer-events:auto;font-size:11px;color:var(--skytx);padding:2px 0}
 .ch-lrows.inline{flex-direction:row;flex-wrap:wrap;gap:0 10px}
-.ch-plegs{position:absolute;z-index:4;left:8px;top:0;pointer-events:none}
+.ch-plegs{position:absolute;z-index:4;left:12px;top:0;pointer-events:none;font-size:12px}
 .ch-pleg{position:absolute;left:0;top:4px;white-space:nowrap}
 
 /* states */
@@ -65,61 +87,78 @@
 .ch-state[hidden]{display:none}
 .ch-state b{color:var(--tx);font-size:13px}
 .ch-state button{pointer-events:auto;margin-top:4px}
-.ch-state.err{background:var(--p1)}
-.ch-state.skel{background:var(--p1);justify-content:flex-end;padding:0}
-.ch-skel{position:absolute;inset:16px 64px 40px 16px;display:flex;align-items:flex-start;gap:6px;opacity:.9;-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
-.ch-skel i{flex:1 1 0;max-width:12px;border-radius:2px;background:linear-gradient(90deg,var(--ln2),var(--ln),var(--ln2));background-size:300% 100%;animation:chshim 1.4s linear infinite}
+.ch-state.err{background:var(--chsf)}
+.ch-state.skel{background:var(--chsf);justify-content:flex-end;padding:0}
+.ch-skel{position:absolute;inset:16px 80px 40px 16px;display:flex;align-items:flex-start;gap:6px;opacity:.9;-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
+.ch-skel i{flex:1 1 0;max-width:12px;border-radius:2px;background:var(--ln2);animation:chpulse 1.4s ease-in-out infinite}
 .ch-sk-msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
-.ch-brand{font:650 22px/1 "Mona Sans",system-ui,sans-serif;letter-spacing:-.02em;color:var(--ln)}
-.ch-sk-row{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--p2);border:1px solid var(--ln);color:var(--t2)}
+.ch-brand{font:650 22px/1 "Mona Sans",system-ui,sans-serif;letter-spacing:-.045em;color:var(--ln)}
+.ch-sk-row{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln2);color:var(--t2)}
 .ch-state.soft{justify-content:center}
-.ch-chipload{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--p2);border:1px solid var(--ln);color:var(--t2);box-shadow:var(--shadow)}
+.ch-chipload{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln),var(--shadow);color:var(--t2)}
 .ch-spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--ln);border-top-color:var(--sky);animation:chspin .8s linear infinite;flex:0 0 auto}
-.ch-paused{position:absolute;z-index:7;left:50%;top:8px;transform:translateX(-50%);height:24px;display:inline-flex;align-items:center;padding:0 10px;border-radius:999px;background:var(--wat);color:var(--wa);border:1px solid var(--wa);font-size:11.5px;font-weight:600;white-space:nowrap;pointer-events:none}
+/* feed paused: bottom centre, above the time scale, so it never covers the legend (QA 8) */
+.ch-paused{position:absolute;z-index:7;left:50%;bottom:calc(var(--tsh,28px) + 10px);transform:translateX(-50%);height:24px;display:inline-flex;align-items:center;padding:0 10px;border-radius:999px;background:var(--wat);color:var(--wa);box-shadow:inset 0 0 0 1px var(--wa);font-size:11.5px;font-weight:600;white-space:nowrap;pointer-events:none}
 .ch-paused[hidden]{display:none}
 
-/* order / position lines (HTML layer over the canvas) */
+/* order / position lines, TradingView "order line" style: [qty filled in --c] [text in --c on the surface] [x] */
 .ch-ol-layer{position:absolute;inset:0;z-index:5;pointer-events:none;overflow:hidden}
 .ch-ol{position:absolute;left:0;top:0;height:0;--c:var(--sky)}
 .ch-ol[hidden]{display:none}
 .ch-ol-strip{position:absolute;left:0;right:0;top:-5px;height:10px}
 .ch-ol.drag .ch-ol-strip{pointer-events:auto;cursor:ns-resize;touch-action:none}
-.ch-ol-lab{position:absolute;left:8px;top:-10px;height:20px;display:inline-flex;align-items:center;gap:5px;padding:0 4px 0 6px;border-radius:4px;border:1px solid var(--c);background:var(--p1);color:var(--tx);font-size:11px;white-space:nowrap;pointer-events:auto;box-shadow:0 1px 6px rgba(0,0,0,.18);transition:box-shadow .15s var(--ease)}
+.ch-ol-lab{position:absolute;left:0;top:-10px;height:20px;display:inline-flex;align-items:stretch;border:1px solid var(--c);border-radius:4px;background:var(--chsf);color:var(--c);font:500 11.5px/18px "Mona Sans",system-ui,sans-serif;font-variant-numeric:normal;white-space:nowrap;pointer-events:auto;overflow:hidden;transition:box-shadow .15s var(--ease)}
+.ch-olq{display:flex;align-items:center;padding:0 6px;background:var(--c);color:var(--ont);font-weight:600}
+.ch-olt{display:flex;align-items:center;gap:4px;padding:0 7px}
+.ch-olt b{font-weight:600}
+.ch-olt b.up{color:var(--ok)}.ch-olt b.dn{color:var(--no)}
+.ch-olx{width:20px;display:grid;place-items:center;border-left:1px solid var(--c);color:var(--c);transition:background .15s var(--ease),color .15s var(--ease)}
+.ch-olx:hover{background:var(--c);color:var(--ont)}
+.ch-olx svg{width:10px;height:10px}
 .ch-ol.drag .ch-ol-lab{cursor:ns-resize;touch-action:none}
 .ch-ol.drag .ch-ol-lab:hover{box-shadow:0 0 0 3px var(--skyt)}
-.ch-ol-lab b{font-weight:500}
-.ch-grip{color:var(--mu);display:inline-flex}
-.ch-dot{color:var(--fa)}
-.ch-olx{width:16px;height:16px;display:grid;place-items:center;border-radius:3px;color:var(--mu);margin-left:2px;border-left:1px solid var(--ln)}
-.ch-olx:hover{color:var(--no);background:var(--not)}
-.ch-olx svg{width:11px;height:11px}
 .ch-ol.dragging .ch-ol-lab{opacity:.45}
-.ch-ol.compact .ch-ol-lab{left:auto;padding:0 7px;border-radius:999px;font-size:10.5px;font-weight:600}
-.ch-ol.compact.drag .ch-ol-strip{left:auto;right:0;width:160px;top:-22px;height:44px}
-.ch-ol.compact.drag .ch-ol-lab::after{content:"";position:absolute;inset:-12px -10px}
-.ch-ol.ghost .ch-ol-lab{border-style:dashed;border-color:var(--c);color:var(--tx);box-shadow:0 0 0 3px var(--skyt);left:8px}
+/* phone: a 44px touch zone around the 20px label; no full-width strip (it would block panning along the line) */
+.ch-ol.compact .ch-ol-lab{font-size:11px}
+.ch-ol.compact.drag .ch-ol-strip{display:none}
+.ch-ol.compact.drag .ch-ol-lab{overflow:visible}
+.ch-ol.compact.drag .ch-ol-lab::after{content:"";position:absolute;inset:-13px -12px}
+.ch-ol.compact .ch-olq{border-radius:3px 0 0 3px}
+.ch-ol.ghost .ch-ol-lab{left:0;padding:0 8px;align-items:center;gap:8px;border-style:dashed;color:var(--tx);box-shadow:0 0 0 3px var(--skyt)}
 .ch-ol.ghost.bad .ch-ol-lab{color:var(--no);box-shadow:0 0 0 3px var(--not)}
-.ch-ol.ghost.ask .ch-ol-lab{height:26px;top:-13px;gap:6px}
-.ch-ol.compact.ghost .ch-ol-lab,.ch-land .ch-ol.ghost .ch-ol-lab{left:8px;right:auto}
-.ch-chip{height:20px;padding:0 8px;border-radius:4px;font:600 11px "Mona Sans",system-ui,sans-serif;background:var(--p2);border:1px solid var(--ln);color:var(--tx)}
-.ch-chip.ok{background:var(--pri);color:var(--prit);border-color:var(--pri)}
+.ch-ol.ghost.ask .ch-ol-lab{height:30px;top:-15px;padding:0 4px 0 10px;gap:6px}
+.ch-chip{height:22px;padding:0 10px;border-radius:5px;font:600 11.5px "Mona Sans",system-ui,sans-serif;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln);color:var(--tx);pointer-events:auto}
+.ch-chip:hover{background:var(--p3)}
+.ch-chip.ok{background:var(--pri);color:var(--prit);box-shadow:none}
+/* touch confirm: a bar away from the finger, 44px buttons, always inside the chart (QA 1, 2) */
+.ch-cbar{position:absolute;z-index:9;left:8px;right:8px;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px;border-radius:12px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln),var(--shadow);pointer-events:auto}
+.ch-cbar.at-top{top:8px}
+.ch-cbar.at-bottom{bottom:calc(var(--tsh,28px) + 8px)}
+.ch-cbt{grid-column:1/3;text-align:center;font-size:13px;font-weight:550;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch-cbar .ch-chip{height:44px;border-radius:10px;font-size:14px}
 
-/* last price glow + candle countdown (sits on the price scale, under the axis tag) */
-.ch-last{position:absolute;left:0;top:0;height:0;pointer-events:auto;--c:var(--sky)}
-.ch-last[hidden]{display:none}
-.ch-halo{position:absolute;left:0;right:0;top:-10px;height:20px;border-radius:2px;pointer-events:none;animation:chglow 2.4s ease-out infinite}
-.ch-cd{position:absolute;left:0;right:0;top:9px;height:15px;display:flex;align-items:center;padding-left:6px;font-size:10px;background:var(--c);color:var(--ct);opacity:.85;border-radius:0 0 2px 2px}
+/* price-scale tags (HTML, collision-free; overlay.js placeTags): 20px, radius 4; the last price is 36px, price over countdown */
+.ch-tag{position:absolute;left:0;top:0;height:20px;display:flex;align-items:center;padding:0 4px 0 7px;border-radius:4px;background:var(--c,var(--mu));color:var(--ont);font:600 11px/1 "Mona Sans",system-ui,sans-serif;font-variant-numeric:normal;white-space:nowrap;overflow:hidden;pointer-events:none}
+.ch-tag[hidden]{display:none}
+.ch-last{height:36px;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;pointer-events:auto}
+.ch-cd{font-size:10.5px;font-weight:500;opacity:.78}
+.ch-last.nocd{height:20px}
 .ch-last.nocd .ch-cd{display:none}
+.ch-mark{--c:var(--mu)}
+/* live point on the last close: 2.6px dot, 7px ring at 16% */
+.ch-lpt{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}
+.ch-lpt[hidden]{display:none}
+.ch-lpt::before{content:"";position:absolute;left:-2.6px;top:-2.6px;width:5.2px;height:5.2px;border-radius:50%;background:var(--c);box-shadow:0 0 0 4.4px color-mix(in srgb,var(--c) 16%,transparent)}
 
 /* fill marker tooltip */
-.ch-tip{position:absolute;left:0;top:0;z-index:9;display:grid;grid-template-columns:auto auto;gap:2px 14px;padding:8px 10px;border-radius:6px;background:var(--p2);border:1px solid var(--ln);box-shadow:var(--shadow);font-size:11.5px;color:var(--mu);pointer-events:none;white-space:nowrap}
+.ch-tip{position:absolute;left:0;top:0;z-index:9;display:grid;grid-template-columns:auto auto;gap:2px 14px;padding:8px 10px;border-radius:8px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln),var(--shadow);font-size:11.5px;color:var(--mu);pointer-events:none;white-space:nowrap}
 .ch-tip[hidden]{display:none}
 .ch-tip b{grid-column:1/3;font-weight:600;font-size:12px;margin-bottom:2px}
 .ch-tip i{font-style:normal;color:var(--tx);text-align:right}
 .ch-tip i.up{color:var(--ok)}.ch-tip i.dn{color:var(--no)}
 
 /* drawing mini toolbar and text input */
-.ch-dbar{position:absolute;left:0;top:0;z-index:8;display:flex;align-items:center;gap:2px;padding:3px;border-radius:8px;background:var(--p2);border:1px solid var(--ln);box-shadow:var(--shadow)}
+.ch-dbar{position:absolute;left:0;top:0;z-index:8;display:flex;align-items:center;gap:2px;padding:3px;border-radius:8px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln),var(--shadow)}
 .ch-dbar[hidden]{display:none}
 .ch-dbar button{min-width:26px;height:26px;display:grid;place-items:center;border-radius:5px;color:var(--mu);font:550 11px var(--mono)}
 .ch-dbar button:hover{background:var(--p3);color:var(--tx)}
@@ -131,29 +170,30 @@
 .ch-tin{position:absolute;left:0;top:0;z-index:9;width:180px;height:30px;padding:0 8px;border-radius:6px;border:1px solid var(--sky);background:var(--p2);color:var(--tx);font-size:16px;outline:none;box-shadow:0 0 0 3px var(--skyt)}
 
 /* phone drawing strip */
-.ch-strip{position:absolute;z-index:8;left:0;right:0;top:0;display:flex;gap:2px;padding:4px 6px;background:var(--p2);border-bottom:1px solid var(--ln);overflow-x:auto;scrollbar-width:none;box-shadow:var(--shadow)}
+.ch-strip{position:absolute;z-index:8;left:0;right:0;top:0;display:flex;gap:2px;padding:0 6px;background:var(--p2);border-bottom:1px solid var(--ln2);overflow-x:auto;scrollbar-width:none;box-shadow:var(--shadow)}
 .ch-strip::-webkit-scrollbar{display:none}
 .ch-strip[hidden]{display:none}
 .ch-strip .ch-rb{width:44px;height:44px}
 .ch-strip .ch-rdiv{width:1px;height:24px;margin:10px 4px}
 
 /* popovers and menus */
-.ch-pop{position:fixed;z-index:90;min-width:180px;max-height:min(70vh,480px);overflow:auto;border-radius:8px;background:var(--p2);border:1px solid var(--ln);box-shadow:var(--shadow);padding:4px;animation:chpop .15s var(--ease);transform-origin:top left}
-.ch-pop.ind{width:270px;padding:0}
+.ch-pop{position:fixed;z-index:90;min-width:180px;max-height:min(70vh,480px);overflow:auto;border-radius:10px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln),var(--shadow);padding:4px;animation:chpop .15s var(--ease);transform-origin:top left}
+.ch-pop.ind{width:280px;padding:0}
 .ch-pop.set{width:260px;padding:10px 12px}
 .ch-menu{display:flex;flex-direction:column}
-.ch-mi{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:6px;font-size:12.5px;color:var(--t2);text-align:left}
+.ch-mi{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:6px;font-size:13px;color:var(--t2);text-align:left}
+.ch-mi svg{width:18px;height:18px}
 .ch-mi:hover,.ch-mi:focus-visible{background:var(--p3);color:var(--tx)}
 .ch-mi[aria-checked=true]{color:var(--skytx);background:var(--skyt)}
-.ch-mi kbd{margin-left:auto;font:11px var(--mono);color:var(--fa)}
-.ch-search{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-bottom:1px solid var(--ln);color:var(--mu)}
+.ch-mi kbd{margin-left:auto;padding-left:16px;font:11px var(--mono);color:var(--fa)}
+.ch-search{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;border-bottom:1px solid var(--ln2);color:var(--mu)}
 .ch-search input{flex:1;min-width:0;height:100%;border:0;background:none;outline:none;font-size:13px}
 .ch-ilist{display:flex;flex-direction:column;padding:4px}
-.ch-irow{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:6px;text-align:left;font-size:12.5px;color:var(--tx)}
+.ch-irow{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:6px;text-align:left;font-size:13px;color:var(--tx)}
 .ch-irow:hover,.ch-irow:focus-visible{background:var(--p3)}
 .ch-irow em{font-style:normal;font-size:11px;color:var(--mu)}
 .ch-add{color:var(--mu);font-weight:500;width:20px;text-align:center}
-.ch-inote{margin:0;padding:8px 12px 10px;border-top:1px solid var(--ln);font-size:11px;color:var(--mu)}
+.ch-inote{margin:0;padding:8px 12px 10px;border-top:1px solid var(--ln2);font-size:11px;color:var(--mu)}
 .ch-none{margin:8px 10px;color:var(--mu);font-size:12px}
 .ch-set h3,.ch-ih{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--tx)}
 .ch-f{display:grid;grid-template-columns:1fr 110px;align-items:center;gap:8px;margin:6px 0;font-size:12px;color:var(--mu)}
@@ -166,8 +206,8 @@
 .ch-ck input,.ch-f.chk input{width:16px;height:16px;accent-color:var(--sky);margin:0}
 .ch-seg2{display:flex;align-items:center;gap:2px;margin:6px 0;font-size:12px;color:var(--mu)}
 .ch-seg2 span{flex:1}
-.ch-seg2 button{height:26px;padding:0 9px;border-radius:6px;font-size:12px;color:var(--mu);border:1px solid transparent}
-.ch-seg2 button[aria-pressed=true]{color:var(--tx);background:var(--ln2);border-color:var(--ln)}
+.ch-seg2 button{height:26px;padding:0 9px;border-radius:6px;font-size:12px;color:var(--mu)}
+.ch-seg2 button[aria-pressed=true]{color:var(--tx);background:var(--p3)}
 .ch-reset{margin-top:6px;align-self:flex-start}
 
 /* phone indicators sheet */
@@ -177,7 +217,7 @@
 .ch-ih{margin-top:12px}
 .ch-ion{border-top:1px solid var(--ln2)}
 .ch-ionr{display:flex;align-items:center;gap:8px;min-height:44px;font-size:13.5px}
-.ch-ionr b{flex:1;font-weight:500;font-family:var(--mono);font-size:13px}
+.ch-ionr b{flex:1;font-weight:500;font-size:13px}
 .ch-ionr .ch-ib{width:44px;height:44px}
 .ch-sw2{width:10px;height:10px;border-radius:50%}
 .ch-ionf{padding:0 0 8px}
@@ -186,39 +226,30 @@
 .ch-ish .ch-ck{min-height:44px;font-size:14px}
 .ch-ish .ch-seg2 button{height:36px;padding:0 12px}
 
-/* 1024-1279: the rail hides behind a pencil button */
-@media (max-width:1279px){
-  .ch:not(.ch-land) [data-railbtn]{display:inline-flex}
-  .ch:not(.rail-open):not(.ch-max):not(.ch-fs) .ch-rail{display:none}
-}
-
-/* phone */
+/* phone (polish §4.1): one 44px row [15m ▾] [type] [fx Indicators] ... [pencil] [rotate]; no drawing bar */
 .t2[data-layout=phone] .ch-rail,.ch-land .ch-rail{display:none}
-.t2[data-layout=phone] .ch-bar{padding:0 4px;gap:0}
-.t2[data-layout=phone] .ch-tf{position:relative;min-width:44px;height:44px;font-size:12.5px;background:none;box-shadow:none}
-.t2[data-layout=phone] .ch-tf::before{content:"";position:absolute;inset:6px 2px;border-radius:7px;z-index:-1}
-.t2[data-layout=phone] .ch-tf[aria-pressed=true]::before{background:var(--ln2);box-shadow:inset 0 0 0 1px var(--ln)}
-.t2[data-layout=phone] .ch-tfs{position:relative;z-index:0}
+.t2[data-layout=phone] .ch:not(.ch-land) .ch-bar{height:44px;padding:0 4px 0 8px;gap:0}
 .t2[data-layout=phone] .ch-ib{min-width:44px;height:44px}
-.t2[data-layout=phone] .ch-ib svg{width:18px;height:18px}
-.t2[data-layout=phone] .ch-legend{font-size:11px;line-height:16px;right:8px;top:4px}
-.t2[data-layout=phone] .ch-lr{font-size:11px;height:16px}
-.t2[data-layout=phone] .ch-ol-lab{height:20px}
+.t2[data-layout=phone] .ch-tbtn{height:44px;min-width:44px;padding:0 8px}
+.t2[data-layout=phone] .ch:not(.ch-land) .ch-tfdd{display:inline-flex;position:relative;isolation:isolate;height:44px;padding:0 10px 0 12px;margin-right:4px;background:none;font-size:13.5px}
+.t2[data-layout=phone] .ch:not(.ch-land) .ch-tfdd::before{content:"";position:absolute;inset:6px 0;border-radius:8px;background:var(--p3);z-index:-1}
+.t2[data-layout=phone] .ch-legend{left:12px;top:8px}
 .t2[data-layout=phone] .ch-brand{font-size:18px}
+.t2[data-layout=phone] .ch-tag{font-size:10.5px;padding-left:6px}
 
 /* fullscreen: native, or the fixed overlay fallback (iPhone has no element fullscreen) */
 .ch.ch-fs,.ch.ch-max{position:fixed;inset:0;z-index:70;height:auto;border-radius:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .ch.ch-fs .ch-box,.ch.ch-max .ch-box,.ch.ch-land .ch-box{touch-action:none}
 html.ch-lock,html.ch-lock body{overflow:hidden;overscroll-behavior:none}
 
-/* landscape chart (spec §10.8): the shell fixes the panel and pads this toolbar; the chart only adapts its controls */
-.t2 .ch.ch-land .ch-bar{height:44px;gap:2px;padding:0 72px 0 var(--landl,8px)}
-.ch-land .ch-ib{min-width:44px;height:44px}
+/* landscape chart (spec §10.8): the shell fixes the panel and owns this toolbar's height and padding (room for the symbol
+   and Exit in landscape, none when the phone is held upright: shell.css .t2-turn); the chart only adapts its controls */
+.ch-land .ch-ib,.ch-land .ch-tf,.ch-land .ch-tbtn,.ch-land .ch-tfdd{height:44px}
+.ch-land .ch-ib{min-width:44px}
+.ch-land .ch-ib[data-more]{min-width:32px}
 
 @keyframes chspin{to{transform:rotate(360deg)}}
 @keyframes chpulse{50%{opacity:.35}}
-@keyframes chshim{from{background-position:100% 0}to{background-position:-200% 0}}
 @keyframes chfade{from{opacity:.4}to{opacity:1}}
 @keyframes chpop{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:none}}
-@keyframes chglow{0%{box-shadow:0 0 0 0 var(--c);opacity:.55}70%{box-shadow:0 0 0 7px var(--c);opacity:0}100%{box-shadow:0 0 0 0 var(--c);opacity:0}}
-@media (prefers-reduced-motion:reduce){.ch-halo{display:none}.ch-skel i{animation:none}}
+@media (prefers-reduced-motion:reduce){.ch-skel i,.ch-ldot{animation:none}}

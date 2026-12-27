@@ -144,7 +144,7 @@ export function createDrawings(o) {
     c.setLineDash([]);
     c.beginPath();
     c.arc(p.x, p.y, r, 0, Math.PI * 2);
-    c.fillStyle = tok().p1;
+    c.fillStyle = tok().sf || tok().p1;
     c.fill();
     c.lineWidth = 1.5;
     c.strokeStyle = tok().sky;
