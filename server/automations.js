@@ -178,9 +178,10 @@ async function prune() {
 let timers = []; let current = null;
 function tick() { if (stopped) return; current = run().catch((e) => console.error('automations', e.message)).finally(() => { current = null; }); }
 let stopped = false;
-// The Discord bot's 1-minute clock (server/discord.js) starts and stops with these
-function start() { timers = [setTimeout(tick, 20000), setInterval(tick, 15 * 60 * 1000)]; timers.forEach((t) => t.unref()); require('./campaigns').start(); require('./discord').startClock(); }
-function stop() { stopped = true; timers.forEach((t) => clearTimeout(t)); timers = []; return Promise.all([current || Promise.resolve(), require('./campaigns').stop(), require('./discord').stopClock()]); }
+// The Discord bot's 1-minute clock (server/discord.js) starts and stops with these, and so does the Trading Engine check
+// (server/pte/reconcile.js: every 5 minutes stuck rows and ingest lag, nightly report after 03:00 UTC; idle without PTE accounts)
+function start() { timers = [setTimeout(tick, 20000), setInterval(tick, 15 * 60 * 1000)]; timers.forEach((t) => t.unref()); require('./campaigns').start(); require('./discord').startClock(); require('./pte/reconcile').start(); }
+function stop() { stopped = true; timers.forEach((t) => clearTimeout(t)); timers = []; return Promise.all([current || Promise.resolve(), require('./campaigns').stop(), require('./discord').stopClock(), require('./pte/reconcile').stop()]); }
 // Reminders for a passed evaluation that is waiting on the trader. A passed account never expires; these only remind.
 //  - agreement not signed: 1 day and 3 days after passing (email "agreeremind" and the bell)
 //  - activation fee not paid: 1, 3 and 7 days after signing (email "actremind" and the bell); none once a payment for it has
