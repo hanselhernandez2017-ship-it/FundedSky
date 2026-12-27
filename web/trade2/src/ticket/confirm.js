@@ -16,7 +16,9 @@
    One-Click skips the confirm only when: prefs.oneClick is on for this account (prefs.oneClickAcct), the order is not over
    prefs.oneClickMax x the starting balance in value (default 1x), at least 25% of each loss limit is left, it is not within
    500 ms of the last One-Click opening order on the same market and side, and nothing warns (opts.warn, or stopWarn when the
-   caller passes no warn). Orders that only reduce or close a position skip with no cap and no repeat block.
+   caller passes no warn). Orders that only reduce or close a position skip with no cap and no repeat block; one that skips
+   because it is no bigger than the opposite position is sent reduce-only. The cap values an order at the highest of its limit,
+   its trigger, ref and the mark.
    forceConfirm always asks (Enter in the ticket, Reverse, a hotkey or chart order whose ticket TP / SL were for the other side).
    Close All never comes here: it always has its own confirm. */
 
@@ -46,19 +48,25 @@ export function oneClickCap(ctx, account) {
   return account ? account.startBalance * capShare(prefsOf(ctx)) : 0;
 }
 
-/* opts: { ref (price for a market order), position (the account's position in req.market, if any), warn (a rule warning),
+/* opts: { ref (price for a market order), mark (the market's mark now: a crossing limit is valued at it), position (the account's position in req.market, if any), warn (a rule warning),
    peek (true: only look, don't start the repeat block; for showing a marker) } */
-export function oneClickAllowed(ctx, req, { ref = null, position = null, warn = '', peek = false } = {}) {
+export function oneClickAllowed(ctx, req, { ref = null, mark = null, position = null, warn = '', peek = false } = {}) {
   const p = prefsOf(ctx);
   if (p.oneClick !== true) return { skip: false, reason: '' };
   const a = ctx.account(req.accountId);
   if (!a) return { skip: false, reason: '' };
   if (p.oneClickAcct !== req.accountId) return { skip: false, reason: 'One-Click is on for another account, so this order asks first.' };
   const pos = position && position.market === req.market ? position : null;
-  const closing = !!req.reduceOnly || (!!pos && (pos.side === 'long') !== (req.side === 'buy') && req.size <= pos.size * (1 + 1e-9));
-  if (closing) return { skip: true, reason: '' };
+  if (req.reduceOnly) return { skip: true, reason: '' };
+  /* an opposite-side order no bigger than the position only closes it, so it skips; it is sent reduce-only, so if the position
+     closed in the meantime it cannot open a new one with no cap and no confirm (not on a peek: that only looks) */
+  if (pos && (pos.side === 'long') !== (req.side === 'buy') && req.size <= pos.size * (1 + 1e-9)) {
+    if (!peek) req.reduceOnly = true;
+    return { skip: true, reason: '' };
+  }
   if (warn) return { skip: false, reason: warn };
-  const px = req.price || req.triggerPrice || ref;
+  /* the cap values the order at the highest price it names (a deep crossing limit fills near the mark, not at its own price) */
+  const px = Math.max(req.price || 0, req.triggerPrice || 0, ref || 0, mark || 0);
   if (!(px > 0)) return { skip: false, reason: 'The price isn\u2019t known yet, so this order asks first.' };
   const cap = oneClickCap(ctx, a);
   if (req.size * px > cap + 1e-6) return { skip: false, reason: 'Orders worth more than ' + usd(cap, { d: 0 }) + ' ask first, even with One-Click on.' };
@@ -169,7 +177,7 @@ function defaultRows(ctx, req, ref) {
 }
 
 /* The one door every order goes through before engine.placeOrder.
-   opts: { source ('ticket'|'chart'|'hotkey'|'table'|'reverse'), ref, position, warn (undefined: worked out here from req.sl),
+   opts: { source ('ticket'|'chart'|'hotkey'|'table'|'reverse'), ref, mark, position, warn (undefined: worked out here from req.sl),
            forceConfirm, note (shown in the confirm, e.g. why it always asks), title, pill, tags, rows, yes, onOpen(close), onClose }
    Sets req.clientId when it is missing: '<source>-…', or for a One-Click skip 'oneclick-…' (ticket) / '<source>-oc-…'. */
 export async function confirmOrder(ctx, req, opts = {}) {

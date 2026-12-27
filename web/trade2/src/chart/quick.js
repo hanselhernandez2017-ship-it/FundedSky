@@ -198,7 +198,7 @@ export function createQuick(o) {
 
   /* ---------- orders ---------- */
   function info(ref) {
-    return { m: mkt(), account: account(), pos: pos(), ref };
+    return { m: mkt(), account: account(), pos: pos(), ref, mark: ticker ? ticker.mark : null };
   }
   function base(side, n, st) {
     const s = ctx.store.get();

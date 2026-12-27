@@ -77,9 +77,9 @@ export async function sendChartOrder(ctx, req, m) {
   return r;
 }
 
-/* The whole flow: the gate (confirm.js) decides and confirms, then send. info: { m, account, pos, ref, note, forceConfirm }. */
+/* The whole flow: the gate (confirm.js) decides and confirms, then send. info: { m, account, pos, ref, mark, note, forceConfirm }. */
 export async function chartOrder(ctx, req, info) {
   const c = await chartConfirm(ctx, req, info);
-  const ok = await confirmOrder(ctx, req, { source: 'chart', ref: info.ref, position: info.pos, forceConfirm: !!info.forceConfirm, note: info.note || '', ...c });
+  const ok = await confirmOrder(ctx, req, { source: 'chart', ref: info.ref, mark: info.mark, position: info.pos, forceConfirm: !!info.forceConfirm, note: info.note || '', ...c });
   return ok ? sendChartOrder(ctx, req, info.m) : { ok: false, skipped: true };
 }

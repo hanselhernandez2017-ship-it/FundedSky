@@ -14,6 +14,7 @@ import { createSwipe } from './swipe.js';
 import { openMenu } from './quick.js';
 import { openShare } from '../share/index.js';
 import { closePart, reverse, breakEven } from './quickrun.js';
+import { confirmOrder } from '../ticket/confirm.js';
 
 const TABS = [['positions', 'Positions'], ['orders', 'Open Orders'], ['history', 'Order History'], ['fills', 'Trade History'], ['funding', 'Funding History']];
 const PHONE_TABS = [['positions', 'Positions'], ['orders', 'Orders'], ['history', 'History']];
@@ -441,16 +442,30 @@ function mountTables(el, ctx, opts) {
     if (!report(ctx, r)) return;
     const accId = accountId();
     const what = order.type === 'take-profit' && order.wholePosition ? 'Take Profit Removed' : order.type === 'stop-loss' && order.wholePosition ? 'Stop Loss Removed' : 'Order Cancelled';
-    /* the shell toast has no action button yet: it ignores `action` until it gains one, then Undo works as is */
     ctx.toast({ title: what, body: (order.side === 'buy' ? 'Buy ' : 'Sell ') + (order.wholePosition ? order.market : size(order.size, m) + ' ' + m.base + ' @ ' + price(order.price || order.triggerPrice, m)), action: { label: 'Undo', onClick: () => restore(accId, order) } });
   }
 
-  /* Undo a cancel: put a position's TP / SL back, or place the unfilled rest again (a new order, at the back of the queue). */
+  /* Undo a cancel: put a TP / SL back on the position (a TP / SL row is never placed as an order: the live engine has no
+     take-profit / stop-loss order type), or place the unfilled rest again (a new order, at the back of the queue). A new order
+     goes through the order gate (confirm.js) like any other, so One-Click's cap and safeguards apply. */
   async function restore(id, order) {
-    const req = order.wholePosition
-      ? () => ctx.engine.setPositionTpSl({ accountId: id, market: order.market, [order.type === 'take-profit' ? 'tp' : 'sl']: order.triggerPrice })
-      : () => ctx.engine.placeOrder({ accountId: id, market: order.market, side: order.side, type: order.triggered ? 'limit' : order.type, size: Number((order.size - order.filled).toFixed(ctx.market(order.market).sizeDecimals)), price: order.price || undefined, triggerPrice: order.triggered ? undefined : order.triggerPrice || undefined, tif: order.tif, reduceOnly: order.reduceOnly, tp: order.tp || undefined, sl: order.sl || undefined });
-    if (report(ctx, await send(ctx, req))) ctx.toast({ title: 'Order Restored', body: order.market, tone: 'ok' });
+    if (order.type === 'take-profit' || order.type === 'stop-loss') {
+      const tp = order.type === 'take-profit';
+      const r = await send(ctx, () => ctx.engine.setPositionTpSl({ accountId: id, market: order.market, [tp ? 'tp' : 'sl']: order.triggerPrice }));
+      if (report(ctx, r)) ctx.toast({ title: tp ? 'Take Profit Restored' : 'Stop Loss Restored', body: order.market + (order.wholePosition ? '' : ': on the whole position'), tone: 'ok' });
+      return;
+    }
+    const m = ctx.market(order.market);
+    const req = { accountId: id, market: order.market, side: order.side, type: order.triggered ? 'limit' : order.type, size: Number((order.size - order.filled).toFixed(m.sizeDecimals)), price: order.price || undefined, triggerPrice: order.triggered ? undefined : order.triggerPrice || undefined, tif: order.tif, reduceOnly: order.reduceOnly, tp: order.tp || undefined, sl: order.sl || undefined };
+    let pos = null;
+    let mark = null;
+    try {
+      const [list, tick] = await Promise.all([ctx.engine.getPositions(id), ctx.engine.getTicker(order.market)]);
+      pos = (list || []).find((p) => p.market === order.market) || null;
+      mark = tick ? tick.mark : null;
+    } catch (e) { console.warn(e); }
+    if (!(await confirmOrder(ctx, req, { source: 'table', ref: req.price || req.triggerPrice || mark, mark, position: pos }))) return;
+    if (report(ctx, await send(ctx, () => ctx.engine.placeOrder(req)))) ctx.toast({ title: 'Order Restored', body: order.market, tone: 'ok' });
   }
 
   function openFor(btn, title, mount) {

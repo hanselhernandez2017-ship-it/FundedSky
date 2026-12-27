@@ -808,15 +808,20 @@ export function createOverlay(o) {
         yes: 'Close At Market',
         tone: 'no',
         onYes: async () => {
-          const r = await ctx.engine.closePosition({ accountId: s.accountId, market: m.id });
-          if (!r.ok) ctx.toast({ title: 'Not Closed', body: r.message, tone: 'no' });
+          let r;
+          try { r = await ctx.engine.closePosition({ accountId: s.accountId, market: m.id }); } catch (e) { r = { ok: false, message: 'No connection. Check your positions before trying again.' }; }
+          if (!r || !r.ok) ctx.toast({ title: 'Not Closed', body: (r && r.message) || '', tone: 'no' });
         }
       });
       return;
     }
     let r;
-    if (d.kind === 'tp' || d.kind === 'sl') r = await ctx.engine.setPositionTpSl({ accountId: s.accountId, market: m.id, [d.kind]: null });
-    else r = await ctx.engine.cancelOrder({ accountId: s.accountId, orderId: d.order.id });
+    try {
+      if (d.kind === 'tp' || d.kind === 'sl') r = await ctx.engine.setPositionTpSl({ accountId: s.accountId, market: m.id, [d.kind]: null });
+      else r = await ctx.engine.cancelOrder({ accountId: s.accountId, orderId: d.order.id });
+    } catch (e) {
+      r = { ok: false, message: 'No connection. Check your positions and open orders before trying again.' };
+    }
     if (r && r.ok) ctx.toast({ title: d.kind === 'tp' ? 'Take Profit Removed' : d.kind === 'sl' ? 'Stop Loss Removed' : 'Order Cancelled', body: d.kind === 'tp' || d.kind === 'sl' ? m.id : d.text, tone: '' });
     else ctx.toast({ title: 'Not Changed', body: (r && r.message) || '', tone: 'no' });
   }

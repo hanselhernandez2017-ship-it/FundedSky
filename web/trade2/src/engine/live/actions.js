@@ -359,11 +359,14 @@ export function createAccountData(stream, { signedIn }) {
     return r.ok === false ? r : { ok: true, order: toOrder(r.order, toId(sid)), fills: [] };
   }
 
+  /* loadState throws on a refusal (with its code) and on a lost connection (no code): both come back as a refusal */
+  const lostState = (e) => (e && e.code ? refuse(e.code, e.message) : refuse(ERR.NOT_SUPPORTED, 'No connection. Check your positions before trying again.'));
   async function closePosition({ accountId, market, size, type = 'market', price } = {}) {
     const sid = serverId(accountId);
     if (!sid) return refuse(ERR.UNKNOWN_ACCOUNT, 'That trading account was not found.');
     if (type !== 'market' && type !== 'limit') return unsupported('Stop orders');
-    const st = await loadState(sid);
+    let st;
+    try { st = await loadState(sid); } catch (e) { return lostState(e); }
     const p = st.sum.positions.find((x) => x.market === market);
     if (!p) return refuse(ERR.REDUCE_ONLY, 'There is no open position in that market.');
     const whole = size == null || +size >= Math.abs(+p.sz) - 1e-12;
@@ -378,9 +381,15 @@ export function createAccountData(stream, { signedIn }) {
   async function closeAll({ accountId } = {}) {
     const sid = serverId(accountId);
     if (!sid) return refuse(ERR.UNKNOWN_ACCOUNT, 'That trading account was not found.');
-    const st = await loadState(sid);
+    let st;
+    try { st = await loadState(sid); } catch (e) { return lostState(e); }
     const results = [];
-    for (const p of st.sum.positions) results.push({ market: p.market, ...(await closePosition({ accountId, market: p.market })) });
+    /* a lost connection on one market is reported for that market; the others are still tried */
+    for (const p of st.sum.positions) {
+      let r;
+      try { r = await closePosition({ accountId, market: p.market }); } catch (e) { r = refuse((e && e.code) || ERR.NOT_SUPPORTED, 'No connection while closing ' + p.market + '. Check your positions before trying again.'); }
+      results.push({ market: p.market, ...r });
+    }
     return { ok: results.every((r) => r.ok !== false), results };
   }
 

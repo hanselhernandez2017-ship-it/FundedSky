@@ -446,7 +446,7 @@ function mountTicket(el, ctx, opts) {
     const oc = oneClickOn(ctx) && !r.dim && r.act !== 'signin';
     let mark = '';
     if (oc && !st.busy) {
-      const ok = r.off ? true : oneClickAllowed(ctx, request(d), { ref: d.fill, position: d.pos, warn: warn ? 'warn' : '', peek: true }).skip;
+      const ok = r.off ? true : oneClickAllowed(ctx, request(d), { ref: d.fill, mark: d.mark, position: d.pos, warn: warn ? 'warn' : '', peek: true }).skip;
       mark = '<small class="tk-ocm">' + (ok ? 'One-Click On · ' + esc(d.a ? d.a.label : '') : 'One-Click On · This Order Asks First') + '</small>';
     }
     const html = st.busy ? '<i class="tk-spin" aria-hidden="true"></i>Placing\u2026' : '<span class="tk-gol">' + (warn ? ICON.warn : '') + esc(r.label) + '</span>' + mark;
@@ -637,7 +637,7 @@ function mountTicket(el, ctx, opts) {
     const sideName = d.ro ? (d.long ? 'Buy / Close Short' : 'Sell / Close Long') : d.long ? 'Buy / Long' : 'Sell / Short';
     const tags = [st.lev.marginMode === 'isolated' ? 'Isolated' : 'Cross', ctx.fmt.TYPE_LABEL[req.type] + (req.tif ? ' · ' + { gtc: 'GTC', ioc: 'IOC', 'post-only': 'Post Only' }[req.tif] : '') + (d.ro ? ' · Reduce Only' : '')];
     confirmOrder(ctx, req, {
-      source: 'ticket', ref: d.fill, position: d.pos, warn, forceConfirm: review === true,
+      source: 'ticket', ref: d.fill, mark: d.mark, position: d.pos, warn, forceConfirm: review === true,
       title: 'Confirm ' + sideName, pill: (d.long ? (d.ro ? 'Buy' : 'Long ') : (d.ro ? 'Sell' : 'Short ')) + (d.ro ? '' : d.lev + '×'), tags, rows: confirmRows(d, req),
       yes: 'Confirm ' + sideName, onOpen: (c) => { closeConfirm = c; }, onClose: () => { closeConfirm = null; }
     }).then((yes) => { if (yes) send(req); });

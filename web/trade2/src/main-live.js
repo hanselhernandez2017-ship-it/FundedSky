@@ -1,5 +1,5 @@
-/* FundedSky Trade v2: the live entry (trade.<base>, built by scripts/build-trade2.js --live). The engine is window.FS_ENGINE
-   or the live adapter; there is no mock and there are no demo states here, and the build fails if either gets in.
+/* FundedSky Trade v2: the live entry (trade.<base>, built by scripts/build-trade2.js --live). The engine is the live adapter
+   (nothing on window can replace it); there is no mock and there are no demo states here, and the build fails if either gets in.
 
    Addresses:
      /BTC-PERP        opens on that market (also /trade/BTC-PERP); becomes #/trade/BTC-PERP before the router starts
@@ -19,7 +19,7 @@ boot((q) => {
   if (path) history.replaceState(history.state, '', (prefix === '/' ? '/' : '/trade') + location.search + (location.hash || '#/trade/' + path[1]));
   const raw = q.get('account') || q.get('acct');
   const accountQ = raw && /^\d+$/.test(raw) ? 'T' + raw : raw;
-  const engine = window.FS_ENGINE || createLiveEngine({ defaultAccountId: accountQ, defaultMarket: path ? path[1] : null });
+  const engine = createLiveEngine({ defaultAccountId: accountQ, defaultMarket: path ? path[1] : null });
   document.documentElement.classList.add('t2-live');
   return {
     engine,

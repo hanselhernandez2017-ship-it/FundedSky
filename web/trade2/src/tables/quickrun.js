@@ -14,6 +14,10 @@ import { confirmOrder, makeClientId } from '../ticket/confirm.js';
 /* one action at a time per position, shared by every mount, and held for half a second after it, so a double click or a
    double tap cannot send twice */
 const busy = new Set();
+/* A Reverse that failed with no connection may still have reached the server. Trying the same Reverse again (same account,
+   market, side and size, within RETRY_MS) sends the same clientId, so the server returns that order instead of a second one. */
+const RETRY_MS = 5 * 60e3;
+const lost = new Map();
 
 const closing = (accountId, pos, s, type) => ({ accountId, market: pos.market, side: pos.side === 'long' ? 'sell' : 'buy', type, size: s, reduceOnly: true });
 const word = (side) => (side === 'long' ? 'Long' : 'Short');
@@ -66,12 +70,26 @@ export function reverse(ctx, accountId, pos, getEnv) {
   const to = other(pos.side);
   const flip = (p) => Number((p.size * 2).toFixed(m.sizeDecimals));
   const req = { accountId, market: pos.market, side: pos.side === 'long' ? 'sell' : 'buy', type: 'market', size: flip(pos) };
+  const key = accountId + '|' + req.market + '|' + req.side + '|' + req.size;
+  const was = lost.get(key);
+  if (was && Date.now() - was.at < RETRY_MS) req.clientId = was.cid;
   const go = () => guard(ctx, accountId, pos, getEnv, (q) => q.reverse, async (now) => {
-    /* the position may have changed size while the confirm was open: still one order, twice what is held now */
-    const r = await send(ctx, () => ctx.engine.placeOrder({ ...req, size: flip(now), clientId: req.clientId || makeClientId('reverse') }));
+    /* the confirm said twice this size: if the position changed while it was open, send nothing */
+    if (Math.abs(now.size - pos.size) > m.sizeStep / 2) { refused(ctx, 'Your ' + pos.market + ' position changed size while the confirm was open. Nothing was sent. Check it and try Reverse again.'); return; }
+    if (!req.clientId) req.clientId = makeClientId('reverse');
+    let r;
+    try {
+      r = await ctx.engine.placeOrder(req);
+      /* the server answered (filled or refused): the next Reverse is a new order */
+      lost.delete(key);
+    } catch (e) {
+      console.warn(e);
+      lost.set(key, { cid: req.clientId, at: Date.now() });
+      r = { ok: false, message: 'No connection. Check your positions before trying again: Reverse again sends the same order, so it cannot fill twice.' };
+    }
     if (!report(ctx, r)) return;
     const done = r.order.filled;
-    if (done < flip(now) - m.sizeStep / 2) notify('info', { title: 'Reverse: Partly Filled', body: 'Filled ' + size(done, m) + ' of ' + size(flip(now), m) + ' ' + m.base + '. Check your positions.', tone: 'wa', market: now.market });
+    if (done < req.size - m.sizeStep / 2) notify('info', { title: 'Reverse: Partly Filled', body: 'Filled ' + size(done, m) + ' of ' + size(req.size, m) + ' ' + m.base + '. Check your positions.', tone: 'wa', market: now.market });
   });
   const fee = 2 * pos.size * pos.markPrice * m.takerFee;
   confirmOrder(ctx, req, {
