@@ -1,0 +1,313 @@
+// Paper Trading Engine (PTE): back-office routes for the Trading Engine page and the per-account tools (plan section 1.7).
+// Mounted inside the /api/admin router (server/admin.js):   require('./pte/adminapi')(r, h, { need, needBoard });
+// So admin.<base> only (hosts.adminApiOnly), auth.needStaff, the CSRF origin check and the admin write limit already apply.
+// API keys (req.user.id 0) are refused here. Every answer is Cache-Control: no-store.
+//
+// Who (admins always):
+//   reads      status, deliveries, usage, mode: the Trading Platforms board (boroles 'platforms': risk, finance)
+//              flags: risk
+//   changes    test-webhook, redrive: risk          flags review: risk
+//              register-webhook, mode, account trading, account close: admins only
+// Every change needs confirm: true; mode, trading and close also need a reason (3+ characters). Each change, and each change the
+// engine refused or may not have done, writes one audit row (pte.*) with the staff member, the reason and the engine's code.
+//
+// The engine is never written to twice: an answer that is uncertain (timeout, 5xx on a change) is returned as 502 with
+// uncertain: true and is never retried here. Account state is not written here either: the engine's journal (ACCOUNT_CLOSED,
+// TRADING_MODE_SET) reaches trade_accounts through server/pte/ingest.js, which sends the usual emails and outbox events.
+//
+// The webhook signing secret: PUT /v1/webhook returns it once (only when the engine has none). It is saved straight into the
+// integration with integrations.setServerSecret('pte', 'webhookSecret', v) and never returned, logged or audited (only
+// 'set' / 'replaced'). When the engine already has a secret we do not hold (or rotate: true), POST /v1/webhook/rotate-secret
+// with overlapHours 0 makes a new one. A lease keeps two registrations from racing (one would save the other's old secret).
+//
+// The reason sent to the engine is neutral ("FundedSky staff action (staff:<id>)"): staff reasons can name traders and the vendor
+// only ever gets opaque ids. The full reason stays in our audit log.
+//
+// kv pte.mode = { mode: 'off' | 'staff' | 'all', reason, by, at } (server/pte/switch.js reads it; a bare string is read too).
+'use strict';
+
+const db = require('../db');
+const core = require('../core');
+const I = require('../integrations');
+const H = require('../hooks');
+const ids = require('./ids');
+const { bad, clean } = require('../util');
+
+const MODES = ['off', 'staff', 'all'];
+const MODE_KEY = 'pte.mode';
+const TRADING = ['OPEN', 'CLOSE_ONLY', 'FLATTEN'];
+const DELIVERY = ['pending', 'delivered', 'dead'];
+const FLAG_STATUS = ['open', 'dismissed', 'confirmed', 'all'];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const client = () => require('./client');
+// An error from server/pte/client.js (the engine refused, timed out or is not connected), not one of ours (bad())
+const isEng = (e) => !!e && e instanceof client().HttpError;
+const PLATFORM = { role: 'platform', subject: ids.PLATFORM };
+const isProd = () => require('../prodcheck').isProd();
+
+const reasonOf = (b) => { const r = clean(b && b.reason, 300); if (r.length < 3) bad('Add a reason (at least 3 characters). It is saved in the audit log with your name.'); return r; };
+const confirmed = (b) => { if (!b || b.confirm !== true) bad('Confirm the change first.'); };
+const posId = (v) => { const s = String(v == null ? '' : v).trim(); return /^[1-9][0-9]{0,15}$/.test(s) && Number.isSafeInteger(Number(s)) ? Number(s) : null; };
+const engineReason = (u) => 'FundedSky staff action (' + ids.staff(u.id) + ')';
+
+// The address the engine delivers to: the public site's /api/hooks/pte (server/index.js). Built here, never taken from a request.
+function hookUrl() {
+  const hs = require('../hosts');
+  const base = hs.BASE() ? hs.urlFor('root', '') : require('../auth').BASE();
+  return String(base).replace(/\/+$/, '') + '/api/hooks/pte';
+}
+
+async function readMode(c) {
+  const row = await (c || db).one('SELECT v FROM kv WHERE k=$1', [MODE_KEY]);
+  const v = row ? row.v : null;
+  const m = typeof v === 'string' ? v : v && typeof v === 'object' ? v.mode : null;
+  return Object.assign({}, v && typeof v === 'object' ? v : {}, { mode: MODES.includes(m) ? m : 'off' });
+}
+
+// What the integration has saved, without any secret value
+async function saved() {
+  const s = (await H.stored('pte')) || {};
+  const on = await I.on('pte');
+  return { connected: on, environment: s.environment || 'sandbox', tenantSet: !!String(s.tenantId || '').trim(), secretSaved: !!s.webhookSecret, gateway: on || !!s.gatewayUrl };
+}
+
+// An engine error as a JSON answer: { error (a plain sentence), code, uncertain }. Never the engine's body or a header.
+function engineFail(res, e) {
+  if (!isEng(e)) throw e;
+  const st = e.code === 'NOT_CONFIGURED' ? 503 : e.uncertain ? 502 : [400, 404, 409, 422, 429].includes(e.status) ? e.status : 502;
+  res.status(st).json({ error: e.message, code: e.code, uncertain: e.uncertain || undefined });
+}
+const engineMeta = (e) => ({ code: e && e.code, status: e && e.status, uncertain: !!(e && e.uncertain), detail: e && e.detail ? String(e.detail).slice(0, 200) : undefined });
+
+// The FundedSky account id -> its PTE trade account (404 when it is not on the engine)
+async function pteAccount(raw) {
+  const id = clean(raw, 64);
+  if (!/^[A-Za-z0-9._-]{1,61}$/.test(id)) bad('That account id is not valid.', 404);
+  const ta = await db.one("SELECT id, user_id, fs_account, status, pay_lock, ext_id, ext_status FROM trade_accounts WHERE fs_account=$1 AND engine='pte'", [id]);
+  if (!ta || !ta.ext_id || !ids.valid(ta.ext_id)) bad('This account is not on the trading engine.', 404);
+  return ta;
+}
+
+// Engine account ids -> our accounts and traders, for lists the page links from
+async function mapAccounts(extIds) {
+  const list = [...new Set(extIds.filter((x) => typeof x === 'string' && x))].slice(0, 500);
+  if (!list.length) return {};
+  const rows = await db.all("SELECT ext_id, fs_account, user_id FROM trade_accounts WHERE engine='pte' AND ext_id = ANY($1::text[])", [list]);
+  return Object.fromEntries(rows.map((r) => [r.ext_id, { account: r.fs_account, userId: r.user_id }]));
+}
+const linkOf = (map, ext) => map[ext] || { account: ids.parseAccount(ext), userId: null };
+
+// Settled pieces of the status board: one engine call failing never hides the rest
+const part = (p) => p.then((x) => ({ ok: true, data: x }), (e) => ({ ok: false, error: isEng(e) ? e.message : 'Could not read this.', code: e && e.code, status: e && e.status }));
+
+module.exports = function mount(r, h, deps = {}) {
+  const need = deps.need; const needBoard = deps.needBoard;
+  if (typeof need !== 'function' || typeof needBoard !== 'function') throw new Error('pte/adminapi needs { need, needBoard }');
+  const needRead = (u) => needBoard(u, 'platforms');
+
+  r.use('/pte', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (!req.user || req.user.id === 0) return res.status(403).json({ error: 'API keys cannot use this.' });
+    next();
+  });
+
+  // ---------- reads ----------
+  // GET /pte/status: everything the Trading Engine page shows at the top, in one call
+  r.get('/pte/status', h(async (req) => {
+    needRead(req.user);
+    const s = await saved();
+    const P = client();
+    const [mode, accounts, provision, inbox, flags] = await Promise.all([
+      readMode(),
+      db.all("SELECT status, count(*)::int n FROM trade_accounts WHERE engine='pte' GROUP BY status"),
+      db.all('SELECT status, count(*)::int n, min(created_at) oldest FROM pte_provision GROUP BY status'),
+      db.one('SELECT count(*) FILTER (WHERE done_at IS NULL)::int open, count(*) FILTER (WHERE done_at IS NULL AND tries > 0)::int retrying, min(received_at) FILTER (WHERE done_at IS NULL) oldest, max(received_at) last FROM pte_inbox'),
+      db.one("SELECT count(*)::int n FROM pte_flags WHERE status='open'")
+    ]);
+    let engine = null;
+    if (s.connected) {
+      const [health, ready, webhook, restrictions] = await Promise.all([
+        part(P.call('GET', '/health').then((x) => ({ status: x.status }))),
+        part(P.call('GET', '/ready').then((x) => ({ status: x.status }))),
+        part(P.call('GET', '/v1/webhook', { as: PLATFORM }).then((x) => x.data)),
+        part(P.call('GET', '/v1/trading', { as: PLATFORM }).then((x) => x.data))
+      ]);
+      engine = { health, ready, webhook, restrictions };
+    }
+    const by = (rows) => Object.fromEntries(rows.map((x) => [x.status, x.n]));
+    return {
+      connected: s.connected, environment: s.environment, tenantSet: s.tenantSet, secretSaved: s.secretSaved,
+      hookUrl: hookUrl(), mode, engine,
+      local: { accounts: by(accounts), provision: by(provision), provisionOldest: (provision.find((x) => ['queued', 'pending'].includes(x.status)) || {}).oldest || null, inbox, flagsOpen: flags.n }
+    };
+  }));
+
+  // GET /pte/deliveries?status=dead&beforeId=&limit=: the engine's webhook delivery log, newest first
+  r.get('/pte/deliveries', h(async (req, res) => {
+    needRead(req.user);
+    const q = req.query || {}; const status = DELIVERY.includes(q.status) ? q.status : undefined;
+    const limit = Math.max(1, Math.min(200, parseInt(q.limit, 10) || 50));
+    try {
+      const { data } = await client().call('GET', '/v1/webhook/deliveries', { as: PLATFORM, query: { status, beforeId: posId(q.beforeId) || undefined, limit } });
+      const list = Array.isArray(data) ? data : [];
+      const map = await mapAccounts(list.map((d) => d && d.accountId));
+      return { rows: list.map((d) => ({ id: d.id, eventId: d.eventId, type: d.type, accountId: d.accountId, status: d.status, attempts: d.attempts, lastError: d.lastError, nextAttemptAtMs: d.nextAttemptAtMs, deliveredAtMs: d.deliveredAtMs, fs: d.accountId ? linkOf(map, d.accountId) : null })), next: list.length === limit ? list[list.length - 1].id : null };
+    } catch (e) { return engineFail(res, e); }
+  }));
+
+  // GET /pte/flags?status=open&beforeId=&limit=: the engine's behaviour flags (an extra signal; riskscan stays the primary review)
+  r.get('/pte/flags', h(async (req, res) => {
+    need(req.user, 'risk');
+    const q = req.query || {}; const status = FLAG_STATUS.includes(q.status) ? q.status : 'open';
+    const limit = Math.max(1, Math.min(200, parseInt(q.limit, 10) || 50));
+    try {
+      const { data } = await client().call('GET', '/v1/risk/flags', { as: PLATFORM, query: { status, beforeId: posId(q.beforeId) || undefined, limit } });
+      const list = Array.isArray(data) ? data : [];
+      const map = await mapAccounts([].concat(...list.map((f) => (Array.isArray(f.accounts) ? f.accounts : []))));
+      return { rows: list.map((f) => Object.assign({}, f, { fs: (Array.isArray(f.accounts) ? f.accounts : []).map((x) => Object.assign({ ext: x }, linkOf(map, x))) })), next: list.length === limit ? list[list.length - 1].id : null };
+    } catch (e) { return engineFail(res, e); }
+  }));
+
+  // GET /pte/usage?from=YYYY-MM-DD&to=YYYY-MM-DD: billable usage (default: the engine's own range)
+  r.get('/pte/usage', h(async (req, res) => {
+    needRead(req.user);
+    const q = req.query || {}; const from = DATE_RE.test(q.from || '') ? q.from : undefined; const to = DATE_RE.test(q.to || '') ? q.to : undefined;
+    if (from && to && from > to) bad('The start date is after the end date.');
+    if (from && to && (Date.parse(to) - Date.parse(from)) / 86400000 > 366) bad('Pick a range of one year or less.');
+    try { return (await client().call('GET', '/v1/usage', { as: PLATFORM, query: { from, to } })).data; } catch (e) { return engineFail(res, e); }
+  }));
+
+  // GET /pte/mode: which new prop accounts open on the engine
+  r.get('/pte/mode', h(async (req) => { needRead(req.user); return readMode(); }));
+
+  // ---------- webhook ----------
+  // POST /pte/register-webhook { confirm: true, rotate?: true }: points the engine at our /api/hooks/pte and saves the signing secret
+  r.post('/pte/register-webhook', h(async (req, res) => {
+    need(req.user); const b = req.body || {}; confirmed(b);
+    const url = hookUrl();
+    if (isProd() && !/^https:\/\//.test(url)) bad('The webhook address must be https in production. Check PUBLIC_URL and BASE_DOMAIN.');
+    const L = await require('../lease').acquire('pte.webhook.register', { staleSec: 60, maxSec: 120 });
+    if (!L) bad('Another webhook registration is running. Try again in a minute.', 409);
+    const P = client(); const meta = { url, rotate: b.rotate === true };
+    try {
+      const had = (await saved()).secretSaved;
+      const put = await P.call('PUT', '/v1/webhook', { as: PLATFORM, body: { url }, read: true });
+      let secret = put.data && typeof put.data.secret === 'string' ? put.data.secret : '';
+      meta.newSecret = !!secret;
+      if (!secret && (!had || b.rotate === true)) {
+        const rot = await P.call('POST', '/v1/webhook/rotate-secret', { as: PLATFORM, body: { overlapHours: 0 } });
+        secret = rot.data && typeof rot.data.secret === 'string' ? rot.data.secret : '';
+        meta.rotated = true;
+        if (!secret) { await core.audit(req.user.id, 'pte.webhook.register.failed', 'pte', Object.assign(meta, { code: 'NO_SECRET' })); bad('The engine saved the address but sent no signing secret. Try again.', 502); }
+      }
+      if (secret) Object.assign(meta, await I.setServerSecret('pte', 'webhookSecret', secret));
+      secret = '';
+      await core.audit(req.user.id, 'pte.webhook.register', 'pte', meta);
+      const s = await saved();
+      return { ok: true, url, secretSaved: s.secretSaved, rotated: !!meta.rotated, kept: !meta.newSecret && !meta.rotated };
+    } catch (e) {
+      if (isEng(e)) { await core.audit(req.user.id, 'pte.webhook.register.failed', 'pte', Object.assign(meta, engineMeta(e))); return engineFail(res, e); }
+      throw e;
+    } finally { await L.release(); }
+  }));
+
+  // POST /pte/test-webhook { confirm: true }: the engine queues a signed PING to our webhook
+  r.post('/pte/test-webhook', h(async (req, res) => {
+    need(req.user, 'risk'); confirmed(req.body);
+    try {
+      const { data } = await client().call('POST', '/v1/webhook/test', { as: PLATFORM, body: {} });
+      const eventId = data && typeof data.eventId === 'string' ? data.eventId : '';
+      await core.audit(req.user.id, 'pte.webhook.test', 'pte', { eventId });
+      return { ok: true, eventId };
+    } catch (e) { if (isEng(e)) await core.audit(req.user.id, 'pte.webhook.test.failed', 'pte', engineMeta(e)); return engineFail(res, e); }
+  }));
+
+  // POST /pte/redrive { id, confirm: true }: requeue ONE dead delivery. Never the engine's bodyless "all".
+  r.post('/pte/redrive', h(async (req, res) => {
+    need(req.user, 'risk'); const b = req.body || {}; confirmed(b);
+    const id = posId(b.id); if (!id) bad('Pick one delivery to send again.');
+    try {
+      const { data } = await client().call('POST', '/v1/webhook/deliveries/redrive', { as: PLATFORM, body: { id } });
+      const requeued = data && Number.isInteger(data.requeued) ? data.requeued : 0;
+      await core.audit(req.user.id, 'pte.webhook.redrive', 'delivery ' + id, { id, requeued });
+      if (!requeued) bad('That delivery is not waiting as failed (dead), so nothing was sent again.', 409);
+      return { ok: true, id, requeued };
+    } catch (e) { if (isEng(e)) { await core.audit(req.user.id, 'pte.webhook.redrive.failed', 'delivery ' + id, Object.assign({ id }, engineMeta(e))); return engineFail(res, e); } throw e; }
+  }));
+
+  // ---------- one account ----------
+  // POST /pte/account/:id/trading { mode: OPEN | CLOSE_ONLY | FLATTEN, reason, confirm: true }   (:id = FundedSky account id)
+  r.post('/pte/account/:id/trading', h(async (req, res) => {
+    need(req.user); const b = req.body || {}; confirmed(b);
+    const mode = String(b.mode || '').toUpperCase(); if (!TRADING.includes(mode)) bad('Pick Open, Close Only or Flatten.');
+    const reason = reasonOf(b); const ta = await pteAccount(req.params.id);
+    if (mode === 'OPEN' && ta.pay_lock) bad('A payout on this account is waiting to be paid, so it stays Close Only until the payout is paid, denied or cancelled.', 409);
+    const meta = { mode, reason, ext: ta.ext_id, user: ta.user_id, status: ta.status };
+    try {
+      const out = await client().call('PUT', '/v1/accounts/' + ta.ext_id + '/trading', { as: PLATFORM, body: { mode, reason: engineReason(req.user) } });
+      await core.audit(req.user.id, 'pte.account.trading', ta.fs_account, Object.assign(meta, out.pending ? { pending: true, commandId: out.commandId } : {}));
+      return { ok: true, account: ta.fs_account, mode, pending: !!out.pending, commandId: out.pending ? out.commandId : undefined };
+    } catch (e) { if (isEng(e)) { await core.audit(req.user.id, 'pte.account.trading.failed', ta.fs_account, Object.assign(meta, engineMeta(e))); return engineFail(res, e); } throw e; }
+  }));
+
+  // POST /pte/account/:id/close { reason, confirm: true }: closes the engine account for good (the engine refuses a pending payout)
+  r.post('/pte/account/:id/close', h(async (req, res) => {
+    need(req.user); const b = req.body || {}; confirmed(b);
+    const reason = reasonOf(b); const ta = await pteAccount(req.params.id);
+    if (ta.status === 'closed' || ta.ext_status === 'CLOSED') bad('This account is already closed.', 409);
+    const meta = { reason, ext: ta.ext_id, user: ta.user_id, status: ta.status };
+    try {
+      const out = await client().call('POST', '/v1/accounts/' + ta.ext_id + '/close', { as: PLATFORM, body: { reason: engineReason(req.user) } });
+      await core.audit(req.user.id, 'pte.account.close', ta.fs_account, Object.assign(meta, out.pending ? { pending: true, commandId: out.commandId } : {}));
+      return { ok: true, account: ta.fs_account, pending: !!out.pending, commandId: out.pending ? out.commandId : undefined };
+    } catch (e) { if (isEng(e)) { await core.audit(req.user.id, 'pte.account.close.failed', ta.fs_account, Object.assign(meta, engineMeta(e))); return engineFail(res, e); } throw e; }
+  }));
+
+  // ---------- flags ----------
+  // POST /pte/flags/:id/review { decision: 'dismiss' | 'confirm', note?, confirm: true }: sent with a reviewer token staff:<id>
+  r.post('/pte/flags/:id/review', h(async (req, res) => {
+    need(req.user, 'risk'); const b = req.body || {}; confirmed(b);
+    const id = posId(req.params.id); if (!id) bad('That flag was not found.', 404);
+    const d = String(b.decision || '').toLowerCase(); const decision = d === 'dismiss' || d === 'dismissed' ? 'DISMISSED' : d === 'confirm' || d === 'confirmed' ? 'CONFIRMED' : '';
+    if (!decision) bad('Pick Dismiss or Confirm.');
+    const note = clean(b.note, 500);
+    const meta = { id, decision, note: note || undefined };
+    try {
+      const body = { decision }; if (note) body.note = note;
+      const { data } = await client().call('POST', '/v1/risk/flags/' + id + '/review', { as: { role: 'reviewer', subject: ids.staff(req.user.id) }, body });
+      const st = data && data.status === 'CONFIRMED' ? 'confirmed' : 'dismissed';
+      await db.q('UPDATE pte_flags SET status=$2, reviewed_by=$3, reviewed_at=now(), note=$4 WHERE flag_id=$1', [String(id), st, req.user.id, note || null]);
+      await core.audit(req.user.id, 'pte.flag.review', 'flag ' + id, meta);
+      return { ok: true, id, status: data && data.status };
+    } catch (e) { if (isEng(e)) { await core.audit(req.user.id, 'pte.flag.review.failed', 'flag ' + id, Object.assign(meta, engineMeta(e))); return engineFail(res, e); } throw e; }
+  }));
+
+  // ---------- engine switch ----------
+  // POST /pte/mode { mode: off | staff | all, reason, confirm: true }. Turning it on needs the engine connected, a tenant id and a
+  // saved webhook secret. Off stops new engine accounts only: accounts already on the engine stay there.
+  r.post('/pte/mode', h(async (req) => {
+    need(req.user); const b = req.body || {}; confirmed(b);
+    const mode = String(b.mode || '').toLowerCase(); if (!MODES.includes(mode)) bad('Pick Off, Staff or All.');
+    const reason = reasonOf(b);
+    if (mode !== 'off') {
+      const s = await saved();
+      if (!s.connected) bad('Connect the trading engine in Settings, Integrations first (and turn it on).');
+      if (!s.tenantSet) bad('Add the Tenant ID in Settings, Integrations first, so engine webhooks can be checked.');
+      if (!s.secretSaved) bad('Register the webhook first, so the engine can tell us about fills and breaches.');
+    }
+    return db.tx(async (c) => {
+      await c.q("INSERT INTO kv(k, v) VALUES($1, '{\"mode\":\"off\"}'::jsonb) ON CONFLICT (k) DO NOTHING", [MODE_KEY]);
+      await c.one('SELECT k FROM kv WHERE k=$1 FOR UPDATE', [MODE_KEY]);
+      const before = await readMode(c);
+      if (before.mode === mode) return { ok: true, mode: before, unchanged: true };
+      const v = { mode, reason, by: req.user.id, byName: `${req.user.first || ''} ${req.user.last || ''}`.trim(), at: new Date().toISOString() };
+      await c.q('UPDATE kv SET v=$2, updated_at=now() WHERE k=$1', [MODE_KEY, JSON.stringify(v)]);
+      await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [req.user.id, 'pte.mode', MODE_KEY, { from: before.mode, to: mode, reason }]);
+      return { ok: true, mode: v };
+    });
+  }));
+};
+
+module.exports.hookUrl = hookUrl;
+module.exports.readMode = readMode;

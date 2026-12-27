@@ -1018,6 +1018,8 @@ function router(h) {
     if (!out.length) bad(h0 ? 'This endpoint is turned off or takes no events.' : 'No endpoint is turned on for this event, so nothing was sent.');
     return { sent: out.length, ok: out.filter((x) => x.ok).length, code: out[0].code, ms: out[0].ms, err: out[0].err || '' }; }));
   require('./riskui')(r, h, { need, acctRows });
+  // Trading Engine (PTE) page and per-account engine tools: /api/admin/pte/* (roles and audit in server/pte/adminapi.js)
+  require('./pte/adminapi')(r, h, { need, needBoard });
   r.post('/risk/scan', h(async (req) => { need(req.user, 'risk'); const out = await db.job(() => require('./riskscan').scan()); await core.audit(req.user.id, 'risk.scan', '', {}); return out; }));
   // Risk Trade Search / Today's Trades. FundedSky Trade fills (trade_fills, UTC days) for perps accounts, plus futures `trades` rows only for
   // accounts without a trade account. Filters: days (default 1 = since 00:00 UTC today), from/to (UTC dates), account, user, instrument (BTC, TSLA or the
