@@ -1,0 +1,734 @@
+'use strict';
+// Paper Trading Engine (PTE) ingester: applies each PTE account's event journal to our tables, in sequence, once.
+// Plan /tmp/team/pte/plan.md sections 1.4 and 4 (lane 10). Money and account status: reviewer sign-off before deploy.
+//
+// Sources (all feed one per-account queue; the database cursor trade_accounts.ext_seq decides what is new):
+//   - the platform WebSocket (server/pte/ws.js createStream): every PTE account that can still produce events is followed from its
+//     cursor; on every reconnect ws.js asks getCursors (ext_seq) again, so a replay is ignored as duplicates.
+//   - REST GET /v1/accounts/{id}/events?afterSeq=<cursor>: a jump in sequence (120 -> 123, after gapWaitMs), an account the stream
+//     refused at subscribe (retried with backoff), and look-ahead / look-back reads before a batch (prep()).
+//   - the webhook inbox (pte_inbox, written by server/pte/hook.js): kick() after each new row, and a sweep every few seconds of rows
+//     with done_at IS NULL (a repeated delivery never kicks; a crash between save and kick leaves the row for the sweep).
+// Applying: one transaction per batch (at most opts.batchMax events): the trade_accounts row is locked (FOR UPDATE, by ext_id and
+//   engine 'pte'), events at or below ext_seq are dropped (duplicates), the rest are applied only while contiguous from ext_seq + 1,
+//   and ext_seq is written in the same transaction as the rows they produced. A failed batch rolls back whole and is retried with
+//   backoff (a 'risk' alert after failAlertTries; nothing is skipped). No network call inside a transaction.
+// Mirror (engine 'pte' accounts only; our engine never touches them). Positions and open orders are not mirrored: they stay on the
+//   engine (server/pte/tradeapi.js reads them); a trade_positions row would put the account in our engine's price loop.
+//   ACCOUNT_CREATED   provisioning -> active, the first trade_days row (start = initialBalance), 'opened' outbox row (key
+//                     opened:<fs_account>, shared with provisioning: written once), pte_provision queued/pending -> done.
+//   FILLED            trade_fills row (ext_seq unique per account; kind tp / sl from the clientOrderId leg, 'liquidation' when the
+//                     next event is LIQUIDATED for that market or the account is breached, 'close' after it closed), balance =
+//                     balanceAfter, the day's realized / fees / trades / volume.
+//   FUNDING_APPLIED   balance + amount, trade_days.funding.
+//   DAY_ROLLED        current day closed (end_equity = startOfDayEquity; 'day_closed' outbox row, key as engine.js), next day opened
+//                     with start_equity = max(startOfDayBalance, startOfDayEquity); trade_accounts.day_start_equity / day_start_at.
+//   PHASE_PASSED      status 'passed' + 'passed' outbox row.
+//   PHASE_FAILED      status 'breached' + 'breached' outbox row; rule and numbers from the last non-provisional RULE_BREACHED
+//                     (RULE_BREACHED itself is never acted on).
+//   ACCOUNT_LOCKED    a pass or breach only when no phase event already did (fail closed).
+//   ACCOUNT_CLOSED    status 'closed', ext_status CLOSED + 'closed' outbox row.
+//   TRADING_MODE_SET  account-wide CLOSE_ONLY / FLATTEN / HALT -> 'paused' (+ outbox), OPEN -> back to 'active' ('unpaused').
+//                     A payout's own close-only (engine reason "Payout <code> ...", server/pte/payouts.js) is no pause: the
+//                     account stays active with that reason in closed_reason (payouts.reopen checks it); OPEN clears it.
+//                     Back Office reads the live mode from the engine; every mode change is audited (trade.pte_mode).
+//   BALANCE_ADJUSTED  balance = balanceAfter, today's start shifted by the amount (never a daily gain/loss), 'adjusted' outbox row.
+//   PAYOUT_*          ext_status; PAYOUT_APPROVED sets the balance and shifts today's start (a payout is never a daily loss);
+//                     server/pte/payouts.js onEvent(t, ta, ev) (lane 13) runs inside the same transaction when it exists.
+//   Trader-facing reasons: the engine only knows "FundedSky staff action (staff:<id>)", so a pause or close takes the reason staff
+//   typed from our own audit row (pte.account.trading / pte.account.close, server/pte/adminapi.js), else a plain default.
+//   Outbox rows are the kinds bridge.handle already delivers, each with an audit row 'trade.<kind>' (as engine.js writes them); then
+//   bridge.mirror(t, ta, { events }) copies balance, days and phase into accounts in the same transaction, and bridge.kick() after
+//   the commit sends the same emails, bell, Discord, Phase 2 and agreement steps as for our engine's accounts.
+// Sequence-0 items (outside any account journal; from the inbox or the stream): platform TRADING_MODE_SET -> kv pte.trading + audit,
+//   RISK_FLAG -> pte_flags (flag_id = String(engine flag id), as adminapi reviews it; alert only), DAILY_REPORT -> kv
+//   pte.daily_report, PING and the rest -> nothing.
+// Single runner: server/lease.js key pte.ingest (Railway can run two instances during a deploy). Only the holder streams, sweeps
+//   and applies; kick() on another instance does nothing (the holder's sweep picks the row up). Two holders for a moment still
+//   cannot apply an event twice: the cursor is checked under the row lock.
+// Off unless the 'pte' integration is configured (client.wsUrl() resolves); the stream connects only once a PTE account exists.
+//
+// Contracts:
+//   start() / stop()                                   boot / shutdown (server/index.js wiring line: controller)
+//   kick({ accountId, eventId, type, sequence })       server/pte/hook.js after a new inbox row
+//   events.on('applied', fn({ acctId, extId, userId, cursor, kinds }))  after each committed batch (live UI refresh)
+//   status()                                           Back Office health (leader, sockets, refused, failing, held)
+//   apply(extId, events), catchUp(extId), sweepInbox(), handleZero(ev)   exported for tests and staff scripts
+
+const EventEmitter = require('events');
+const db = require('../db');
+const ids = require('./ids');
+const INS = require('./instruments');
+
+const LEASE_KEY = 'pte.ingest';
+const PLATFORM_AS = { role: 'platform', subject: ids.PLATFORM };
+const opts = {
+  batchMax: 200, pageLimit: 1000, pagesPerRun: 20, gapWaitMs: 300, peekLimit: 50,
+  followEveryMs: 30000, sweepEveryMs: 5000, leaseEveryMs: 15000, leaseStaleSec: 60, refusedBaseMs: 30000, refusedMaxMs: 300000,
+  closedGraceMs: 600000, inboxMaxTries: 20, failBaseMs: 1000, failMaxMs: 300000, failAlertTries: 5, orderCache: 2000, staffReasonSec: 900,
+  log: (s) => console.log(s), warn: (s) => console.error(s)
+};
+// Replaceable in tests: the REST client, the stream factory, the lease, the bridge, alerts, the payouts module
+const deps = {
+  client: () => require('./client'),
+  createStream: (o) => require('./ws').createStream(o),
+  lease: () => require('../lease'),
+  bridge: () => require('../trade/bridge'),
+  alert: (text) => require('../integrations').alert('risk', text),
+  payouts: () => { try { require.resolve('./payouts'); } catch (e) { return null; } return require('./payouts'); }
+};
+function configure(o) { for (const [k, v] of Object.entries(o || {})) { if (k in deps) deps[k] = v; else opts[k] = v; } }
+
+const events = new EventEmitter();
+events.setMaxListeners(50);
+
+// ---------- small helpers ----------
+const num = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const r8 = (x) => Math.round(x * 1e8) / 1e8;
+const usd = (v) => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const utcDay = (d) => new Date(d).toISOString().slice(0, 10);
+const nextDay = (day) => new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+const tsOf = (ev) => { const us = Number(ev && ev.tsUs); return Number.isSafeInteger(us) && us > 0 ? new Date(Math.floor(us / 1000)) : new Date(); };
+const seqOf = (ev) => (ev && Number.isSafeInteger(ev.sequence) && ev.sequence >= 0 ? ev.sequence : null);
+const dataOf = (ev) => (ev && ev.data && typeof ev.data === 'object' && !Array.isArray(ev.data) ? ev.data : {});
+const clip = (s, n) => String(s == null ? '' : s).slice(0, n);
+const errMsg = (e) => clip((e && ((e.code ? e.code + ': ' : '') + (e.message || e))) || 'error', 300);
+const PATH = (extId, tail) => '/v1/accounts/' + extId + tail;
+// A journal event we can use: an object with a type, a whole sequence and (in the journal) a valid account id
+function wellFormed(ev) { return !!ev && typeof ev === 'object' && typeof ev.type === 'string' && seqOf(ev) !== null && (seqOf(ev) === 0 || ids.valid(ev.accountId)); }
+
+// ---------- per-account queues ----------
+const Q = new Map(); // extId -> { pending: Map(seq -> event), running, again, timer, gapSince, fails, lastError, alerted, orders, lastRule }
+function qOf(extId) {
+  let s = Q.get(extId);
+  if (!s) { s = { pending: new Map(), running: null, again: false, timer: null, gapSince: 0, fails: 0, lastError: '', alerted: false, orders: new Map(), lastRule: null }; Q.set(extId, s); }
+  return s;
+}
+let leader = false; // this instance holds the lease (tests: _lead)
+let running = false;
+
+function push(ev) {
+  const s = qOf(ev.accountId);
+  if (!s.pending.has(ev.sequence)) s.pending.set(ev.sequence, ev);
+  schedule(ev.accountId, 0);
+}
+function schedule(extId, delay) {
+  const s = qOf(extId);
+  if (s.running) { s.again = true; return; }
+  clearTimeout(s.timer);
+  s.timer = setTimeout(() => { s.timer = null; db.job(() => run(extId)).catch(() => {}); }, Math.max(0, delay || 0));
+  if (s.timer.unref) s.timer.unref();
+}
+// One worker per account at a time. force: fill a gap from REST at once (inbox sweep, tests).
+function run(extId, force) {
+  const s = qOf(extId);
+  if (s.running) { s.again = true; return s.running; }
+  s.running = (async () => {
+    try {
+      do { s.again = false; await step(extId, force); } while (s.again);
+      if (s.fails) { s.fails = 0; s.lastError = ''; if (s.alerted) { s.alerted = false; opts.log('[pte ingest] ' + extId + ': applying again after failures'); } }
+    } catch (e) {
+      s.fails++; s.lastError = errMsg(e);
+      const wait = Math.min(opts.failMaxMs, opts.failBaseMs * 2 ** Math.min(20, s.fails - 1));
+      opts.warn('[pte ingest] ' + extId + ' failed (try ' + s.fails + ', again in ' + wait + ' ms): ' + s.lastError);
+      if (s.fails >= opts.failAlertTries && !s.alerted) { s.alerted = true; Promise.resolve().then(() => deps.alert(':warning: PTE ingest is stuck on ' + extId + ' after ' + s.fails + ' tries: ' + s.lastError + '. Nothing was skipped; it keeps retrying.')).catch(() => {}); }
+      const h = setTimeout(() => { if (leader) schedule(extId, 0); }, wait); if (h.unref) h.unref();
+      throw e;
+    } finally { s.running = null; }
+  })();
+  return s.running;
+}
+async function cursorOf(extId) {
+  const r = await db.one("SELECT ext_seq FROM trade_accounts WHERE ext_id=$1 AND engine='pte'", [extId]);
+  return r ? Number(r.ext_seq) || 0 : null;
+}
+async function step(extId, force) {
+  const s = qOf(extId);
+  if (!s.pending.size) return;
+  const cur = await cursorOf(extId);
+  if (cur === null) { s.pending.clear(); return; }
+  for (const k of [...s.pending.keys()]) if (k <= cur) s.pending.delete(k);
+  if (!s.pending.size) return;
+  const batch = [];
+  for (let n = cur + 1; s.pending.has(n); n++) batch.push(s.pending.get(n));
+  if (!batch.length) {
+    // a jump in sequence: frames on one socket arrive in order, but a replay after a reconnect may still be on its way
+    if (!force) {
+      if (!s.gapSince) s.gapSince = Date.now();
+      const left = opts.gapWaitMs - (Date.now() - s.gapSince);
+      if (left > 0) { const h = setTimeout(() => schedule(extId, 0), left); if (h.unref) h.unref(); return; }
+    }
+    s.gapSince = 0;
+    opts.log('[pte ingest] ' + extId + ': gap after ' + cur + ' (next held ' + Math.min(...s.pending.keys()) + '); reading the journal');
+    await catchUp(extId);
+    const now = await cursorOf(extId);
+    for (const k of [...s.pending.keys()]) if (k <= now) s.pending.delete(k);
+    s.again = s.pending.size > 0 && s.pending.has(now + 1);
+    return;
+  }
+  s.gapSince = 0;
+  await apply(extId, batch);
+  for (const ev of batch) s.pending.delete(ev.sequence);
+  if (s.pending.size) s.again = true;
+}
+
+// REST pull from the committed cursor until the journal is read (pagesPerRun pages, then it schedules itself again).
+// -> { applied, cursor }. Throws the client's HttpError (NOT_FOUND while the engine has not created the account yet).
+async function catchUp(extId) {
+  if (!ids.valid(extId)) throw new TypeError('PTE ingest: bad account id');
+  let applied = 0; let cur = await cursorOf(extId);
+  if (cur === null) return { applied, cursor: null };
+  for (let p = 0; p < opts.pagesPerRun; p++) {
+    const r = await deps.client().call('GET', PATH(extId, '/events'), { as: PLATFORM_AS, query: { afterSeq: cur, limit: opts.pageLimit } });
+    const raw = Array.isArray(r.data) ? r.data : [];
+    const list = raw.filter((e) => wellFormed(e) && e.accountId === extId && e.sequence > cur);
+    if (!list.length) break;
+    const out = await apply(extId, list);
+    applied += out.applied;
+    if (out.cursor === null || out.cursor <= cur) break;
+    cur = out.cursor;
+    if (raw.length < opts.pageLimit) break;
+    if (p + 1 === opts.pagesPerRun) { const h = setTimeout(() => { if (leader) db.job(() => catchUp(extId)).catch((e) => opts.warn('[pte ingest] ' + extId + ' catch-up: ' + errMsg(e))); }, 0); if (h.unref) h.unref(); }
+  }
+  return { applied, cursor: cur };
+}
+
+// ---------- prepare a batch (engine reads, before the transaction) ----------
+const legOf = (cid) => { const l = typeof cid === 'string' && cid ? ids.orderLeg(cid) : null; return l ? l.leg : 'entry'; };
+function rememberOrders(s, list) {
+  for (const ev of list) {
+    const d = dataOf(ev);
+    if ((ev.type === 'ORDER_ACCEPTED' || ev.type === 'ORDER_REPLACED') && typeof d.orderId === 'string') {
+      const o = d.order && typeof d.order === 'object' ? d.order : {};
+      const prev = s.orders.get(d.orderId) || {};
+      s.orders.set(d.orderId, { cid: typeof o.clientOrderId === 'string' ? o.clientOrderId : prev.cid || '', reduceOnly: o.reduceOnly != null ? !!o.reduceOnly : !!prev.reduceOnly });
+    }
+  }
+  while (s.orders.size > opts.orderCache) s.orders.delete(s.orders.keys().next().value);
+}
+async function getEvents(extId, afterSeq, limit) {
+  const r = await deps.client().call('GET', PATH(extId, '/events'), { as: PLATFORM_AS, query: { afterSeq: Math.max(0, afterSeq), limit } });
+  return (Array.isArray(r.data) ? r.data : []).filter((e) => wellFormed(e) && e.accountId === extId);
+}
+// What a batch needs that is not in it: the order behind each fill (its clientOrderId leg), the events after a closing fill or a
+// status change (a LIQUIDATED that names the fill, and the fills that flatten after a breach or a close, so the outbox row carries
+// the final balance), and the RULE_BREACHED behind a PHASE_FAILED. Every read is best effort: a failure leaves the fallback (kind
+// 'trade', a sentence without numbers), never a stuck account. Peeked events are journal events and are applied with the batch.
+async function prep(extId, list) {
+  const s = qOf(extId);
+  rememberOrders(s, list);
+  const last = list[list.length - 1];
+  const statusChange = list.some((e) => ['PHASE_FAILED', 'PHASE_PASSED', 'ACCOUNT_CLOSED', 'ACCOUNT_LOCKED'].includes(e.type));
+  const closingFill = last.type === 'FILLED' && num(dataOf(last).positionQtyAfter) === 0 && !['tp', 'sl'].includes(legOf((s.orders.get(dataOf(last).orderId) || {}).cid));
+  if (statusChange || closingFill) {
+    try {
+      const more = (await getEvents(extId, last.sequence, opts.peekLimit)).sort((a, b) => a.sequence - b.sequence);
+      let n = last.sequence;
+      for (const e of more) { if (e.sequence !== n + 1) break; list.push(e); n = e.sequence; }
+      rememberOrders(s, list);
+    } catch (e) { opts.warn('[pte ingest] ' + extId + ' look-ahead: ' + errMsg(e)); }
+  }
+  if (list.some((e) => e.type === 'FILLED' && typeof dataOf(e).orderId === 'string' && !s.orders.has(dataOf(e).orderId))) {
+    try {
+      const r = await deps.client().call('GET', PATH(extId, '/orders'), { as: PLATFORM_AS, query: { limit: 1000 } });
+      for (const o of Array.isArray(r.data) ? r.data : []) if (o && typeof o.orderId === 'string') s.orders.set(o.orderId, { cid: typeof o.clientOrderId === 'string' ? o.clientOrderId : '', reduceOnly: !!o.reduceOnly });
+    } catch (e) { opts.warn('[pte ingest] ' + extId + ' orders: ' + errMsg(e)); }
+  }
+  const rules = {};
+  for (const e of list) {
+    if (e.type === 'RULE_BREACHED' && !dataOf(e).provisional) s.lastRule = { seq: e.sequence, data: dataOf(e) };
+    if (e.type !== 'PHASE_FAILED' && e.type !== 'ACCOUNT_LOCKED') continue;
+    if (s.lastRule && s.lastRule.seq < e.sequence && e.sequence - s.lastRule.seq <= 20) { rules[e.sequence] = s.lastRule.data; continue; }
+    try {
+      const back = await getEvents(extId, e.sequence - 21, 20);
+      const rb = back.filter((x) => x.type === 'RULE_BREACHED' && x.sequence < e.sequence && !dataOf(x).provisional).pop();
+      if (rb) rules[e.sequence] = dataOf(rb);
+    } catch (err) { opts.warn('[pte ingest] ' + extId + ' rule look-back: ' + errMsg(err)); }
+  }
+  return { orders: s.orders, rules };
+}
+
+// ---------- apply (one transaction per chunk) ----------
+// evs: any order; duplicates and already-applied ones are fine. -> { applied, cursor, kinds }
+async function apply(extId, evs) {
+  if (!ids.valid(extId)) throw new TypeError('PTE ingest: bad account id');
+  const all = [...new Map((evs || []).filter((e) => wellFormed(e) && e.sequence > 0 && e.accountId === extId).map((e) => [e.sequence, e])).values()].sort((a, b) => a.sequence - b.sequence);
+  let applied = 0; let cursor = await cursorOf(extId); const kinds = [];
+  if (cursor === null) return { applied, cursor, kinds };
+  let i = 0;
+  while (i < all.length) {
+    while (i < all.length && all[i].sequence <= cursor) i++;
+    if (i >= all.length || all[i].sequence !== cursor + 1) break;
+    const chunk = [];
+    for (let n = cursor + 1; i < all.length && chunk.length < opts.batchMax && all[i].sequence === n; i++, n++) chunk.push(all[i]);
+    const P = await prep(extId, chunk);
+    const out = await applyTx(extId, chunk, P);
+    if (!out) break;
+    applied += out.applied; kinds.push(...out.kinds);
+    if (out.cursor <= cursor) break;
+    cursor = out.cursor;
+  }
+  return { applied, cursor, kinds };
+}
+
+const ROW_COLS = ['ext_seq', 'ext_status', 'balance', 'status', 'breached_at', 'passed_at', 'paused_at', 'closed_at', 'closed_reason', 'day_start_equity', 'day_start_at'];
+async function applyTx(extId, chunk, P) {
+  const after = [];
+  const res = await db.tx(async (t) => {
+    const ta = await t.one("SELECT * FROM trade_accounts WHERE ext_id=$1 AND engine='pte' FOR UPDATE", [extId]);
+    if (!ta) return null;
+    const start = Number(ta.ext_seq) || 0;
+    const list = [];
+    for (const e of chunk) { if (e.sequence <= start + list.length) continue; if (e.sequence !== start + list.length + 1) break; list.push(e); }
+    if (!list.length) return { applied: 0, cursor: start, kinds: [], ta };
+    const st = { ta, set: {}, outs: [], audits: [], P, after, day: await t.one('SELECT * FROM trade_days WHERE acct_id=$1 ORDER BY day DESC LIMIT 1', [ta.id]) };
+    for (let i = 0; i < list.length; i++) await applyOne(t, st, list[i], list[i + 1]);
+    st.set.ext_seq = list[list.length - 1].sequence;
+    const ks = ROW_COLS.filter((k) => k in st.set);
+    for (const k of ks) ta[k] = st.set[k];
+    await t.q(`UPDATE trade_accounts SET ${ks.map((k, j) => `${k}=$${j + 2}`).join(', ')}, updated_at=now() WHERE id=$1`, [ta.id, ...ks.map((k) => st.set[k])]);
+    // outbox rows and their audit rows (as engine.js event() writes them), then the bridge's mirror into accounts / days
+    const written = [];
+    for (const o of st.outs) {
+      const d = Object.assign({ fsAccount: ta.fs_account || null }, o.data, o.final ? { balance: r8(Number(ta.balance)) } : {}, { source: 'pte', seq: o.seq });
+      const row = await t.one('INSERT INTO trade_events(acct_id,fs_account,kind,key,data,created_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (key) WHERE key IS NOT NULL DO NOTHING RETURNING id, key', [ta.id, ta.fs_account || null, o.kind, o.key, JSON.stringify(d), o.at]);
+      if (!row) continue;
+      await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['trade.' + o.kind, 'T' + ta.id, JSON.stringify(Object.assign({ key: row.key, event: row.id }, d))]);
+      written.push({ id: row.id, acctId: ta.id, kind: o.kind, key: row.key });
+    }
+    for (const [action, meta] of st.audits) await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', [action, 'T' + ta.id, JSON.stringify(Object.assign({ fsAccount: ta.fs_account || null, source: 'pte' }, meta))]);
+    if (ta.fs_account) await deps.bridge().mirror(t, ta, { events: written });
+    return { applied: list.length, cursor: st.set.ext_seq, kinds: written.map((w) => w.kind), ta };
+  });
+  if (!res) return null;
+  if (res.applied) {
+    if (res.kinds.length) { try { deps.bridge().kick(); } catch (e) { opts.warn('[pte ingest] outbox kick: ' + errMsg(e)); } }
+    for (const f of after) { try { await f(); } catch (e) { opts.warn('[pte ingest] after commit: ' + errMsg(e)); } }
+    try { events.emit('applied', { acctId: res.ta.id, extId, userId: res.ta.user_id, cursor: res.cursor, kinds: res.kinds }); } catch (e) { opts.warn('[pte ingest] applied listener: ' + errMsg(e)); }
+  }
+  return res;
+}
+
+// the account's current trade day row; created when there is none yet (start = the day base, else the balance before this event)
+async function dayRow(t, st, at) {
+  if (st.day) return st.day;
+  const startEq = st.ta.day_start_equity != null ? Number(st.ta.day_start_equity) : Number(st.ta.balance);
+  st.day = await t.one('INSERT INTO trade_days(acct_id,day,start_equity) VALUES($1,$2,$3) ON CONFLICT (acct_id,day) DO UPDATE SET start_equity=trade_days.start_equity RETURNING *', [st.ta.id, utcDay(at), r8(startEq)]);
+  if (st.ta.day_start_equity == null) { st.set.day_start_equity = r8(startEq); st.set.day_start_at = at; st.ta.day_start_equity = st.set.day_start_equity; }
+  return st.day;
+}
+async function dayAdd(t, st, at, d) {
+  const row = await dayRow(t, st, at);
+  st.day = await t.one('UPDATE trade_days SET realized=realized+$3, fees=fees+$4, funding=funding+$5, trades=trades+$6, volume=volume+$7 WHERE acct_id=$1 AND day=$2 RETURNING *',
+    [st.ta.id, row.day, r8(d.realized || 0), r8(d.fees || 0), r8(d.funding || 0), d.trades || 0, r8(d.volume || 0)]);
+}
+// A payout or a balance adjustment is never a daily gain or loss: today's start moves with it (as bridge shiftDay does)
+async function shiftDay(t, st, at, amount) {
+  if (!amount) return;
+  const row = await dayRow(t, st, at);
+  st.day = await t.one('UPDATE trade_days SET start_equity=start_equity+$3 WHERE acct_id=$1 AND day=$2 RETURNING *', [st.ta.id, row.day, r8(amount)]);
+  const dse = st.set.day_start_equity != null ? st.set.day_start_equity : st.ta.day_start_equity;
+  if (dse != null) { st.set.day_start_equity = r8(Number(dse) + amount); st.ta.day_start_equity = st.set.day_start_equity; }
+}
+const setBal = (st, v) => { const n = num(v); if (n !== null) { st.set.balance = r8(n); st.ta.balance = st.set.balance; } };
+const statusNow = (st) => st.set.status || st.ta.status;
+const LIVE = ['active', 'paused', 'provisioning'];
+const RULE = { DAILY_LOSS: 'dll', MAX_DRAWDOWN: 'maxLoss', TRAILING_DRAWDOWN: 'maxLoss', MAINTENANCE_MARGIN: 'margin' };
+// Our sentence for a breach (the engine sends numbers, not text), in the words rules.perpsCheck uses
+function breachMsg(ruleName, rb) {
+  const rule = RULE[ruleName] || 'other';
+  const v = rb ? num(rb.value) : null; const l = rb ? num(rb.limit) : null; const both = v !== null && l !== null;
+  const how = both ? (v < l ? 'below' : 'reaching') : '';
+  if (rule === 'dll') return both ? `Daily loss limit: equity fell to ${usd(v)}, ${how} today's line of ${usd(l)}` : 'Daily loss limit reached';
+  if (rule === 'maxLoss') return both ? `Max loss: equity fell to ${usd(v)}, ${how} the ${ruleName === 'TRAILING_DRAWDOWN' ? 'trailing ' : ''}max loss line of ${usd(l)}` : 'Max loss reached';
+  if (rule === 'margin') return both ? `Margin: equity fell to ${usd(v)}, ${how} the maintenance margin of ${usd(l)}` : 'Maintenance margin reached';
+  return 'Account rule broken' + (ruleName ? ' (' + clip(ruleName, 60) + ')' : '');
+}
+function breach(st, ev, ruleName, at) {
+  const rb = st.P.rules[ev.sequence] || null; const msg = clip(breachMsg(ruleName, rb), 500); const was = statusNow(st);
+  st.set.status = 'breached'; st.set.breached_at = at; st.set.closed_reason = msg; st.set.ext_status = 'FAILED';
+  st.outs.push({ kind: 'breached', key: 'breached:pte:' + st.ta.id + ':' + ev.sequence, seq: ev.sequence, at, final: true,
+    data: { rule: RULE[ruleName] || 'other', engineRule: clip(ruleName, 60) || null, line: rb ? num(rb.limit) : null, equity: rb ? num(rb.value) : null, msg, was, dayStartEquity: num(st.ta.day_start_equity) } });
+}
+function pass(st, ev, at) {
+  const was = statusNow(st); const d = dataOf(ev); const L = st.ta.rules && st.ta.rules.lines;
+  st.set.status = 'passed'; st.set.passed_at = at; st.set.ext_status = 'PASSED';
+  st.outs.push({ kind: 'passed', key: 'passed:pte:' + st.ta.id + ':' + ev.sequence, seq: ev.sequence, at, final: true,
+    data: { equity: num(d.balance) !== null ? num(d.balance) : num(st.ta.balance), target: L && L.target != null ? num(L.target) : null, tradingDays: num(d.tradingDays), was } });
+}
+// The reason staff typed in Back Office for this change (server/pte/adminapi.js audit), recent and for this account; else null.
+// The engine's own reason names the staff id and is never shown to the trader.
+async function staffReason(t, st, action, mode) {
+  if (!st.ta.fs_account) return null;
+  const r = await t.one(`SELECT meta->>'reason' AS reason FROM audit WHERE action=$1 AND target=$2 AND ($3::text IS NULL OR meta->>'mode' = $3) AND created_at > now() - make_interval(secs => $4) ORDER BY id DESC LIMIT 1`,
+    [action, st.ta.fs_account, mode || null, opts.staffReasonSec]).catch(() => null);
+  return r && r.reason ? clip(r.reason, 300) : null;
+}
+
+async function applyOne(t, st, ev, next) {
+  const d = dataOf(ev); const at = tsOf(ev); const ta = st.ta;
+  switch (ev.type) {
+    case 'ACCOUNT_CREATED': {
+      if (statusNow(st) === 'provisioning') st.set.status = 'active';
+      st.set.ext_status = 'ACTIVE';
+      if (!st.day) {
+        const startEq = num(d.initialBalance) !== null ? num(d.initialBalance) : Number(ta.start_balance);
+        st.day = await t.one('INSERT INTO trade_days(acct_id,day,start_equity) VALUES($1,$2,$3) ON CONFLICT (acct_id,day) DO UPDATE SET start_equity=trade_days.start_equity RETURNING *', [ta.id, utcDay(at), r8(startEq)]);
+        st.set.day_start_equity = r8(Number(st.day.start_equity)); st.set.day_start_at = at; ta.day_start_equity = st.set.day_start_equity;
+      }
+      if (ta.fs_account) st.outs.push({ kind: 'opened', key: 'opened:' + ta.fs_account, seq: ev.sequence, at, data: { start: Number(ta.start_balance), kind: ta.kind, engine: 'pte', extId: ev.accountId } });
+      await t.q("UPDATE pte_provision SET status='done', last_error=NULL, updated_at=now() WHERE acct_id=$1 AND status IN ('queued','pending')", [ta.id]);
+      return;
+    }
+    case 'FILLED': {
+      const qty = num(d.qty); const px = num(d.avgPrice);
+      if (!(qty > 0) || !(px > 0) || (d.side !== 'BUY' && d.side !== 'SELL')) return badEvent(st, ev, 'fill without a size, price or side');
+      const side = d.side === 'BUY' ? 'buy' : 'sell'; const signed = side === 'buy' ? qty : -qty;
+      const fee = num(d.fee) || 0; const realized = num(d.realizedPnl) || 0;
+      const market = INS.fromPte(d.instrumentId) || clip(d.instrumentId, 40) || 'UNKNOWN';
+      const posAfter = num(d.positionQtyAfter); const posBefore = posAfter !== null ? r8(posAfter - signed) : null;
+      const ord = (st.P.orders && st.P.orders.get(d.orderId)) || null; const leg = legOf(ord && ord.cid);
+      const nd = next && next.type === 'LIQUIDATED' ? dataOf(next) : null;
+      const kind = nd && nd.instrumentId === d.instrumentId ? 'liquidation' : leg === 'tp' || leg === 'sl' ? leg : statusNow(st) === 'closed' ? 'close' : statusNow(st) === 'breached' ? 'liquidation' : 'trade';
+      const entryBefore = posBefore ? await entryOf(t, ta.id, market, posBefore) : null;
+      await t.q(`INSERT INTO trade_fills(acct_id,epoch,market,side,px,sz,fee,liquidity,kind,realized,balance_after,pos_before,entry_before,ext_seq,created_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (acct_id, ext_seq) WHERE ext_seq IS NOT NULL DO NOTHING`,
+      [ta.id, ta.epoch || 1, market, side, px, qty, fee, d.liquidity === 'MAKER' ? 'maker' : 'taker', kind, realized, num(d.balanceAfter), posBefore, entryBefore, ev.sequence, at]);
+      if (num(d.balanceAfter) !== null) setBal(st, d.balanceAfter); else setBal(st, Number(ta.balance) + realized - fee);
+      await dayAdd(t, st, at, { realized, fees: fee, trades: 1, volume: qty * px });
+      return;
+    }
+    case 'FUNDING_APPLIED': {
+      const amt = num(d.amount); if (amt === null) return badEvent(st, ev, 'funding without an amount');
+      setBal(st, Number(ta.balance) + amt);
+      await dayAdd(t, st, at, { funding: amt });
+      return;
+    }
+    case 'DAY_ROLLED': {
+      const eq = num(d.startOfDayEquity); const bal = num(d.startOfDayBalance);
+      if (eq === null && bal === null) return badEvent(st, ev, 'day roll without equity or balance');
+      const startEq = Math.max(eq !== null ? eq : bal, bal !== null ? bal : eq);
+      const old = st.day; let day = utcDay(at);
+      // the engine rolls at 00:00 UTC; a second roll on one calendar day (a manual roll on the fake) still gets its own row
+      if (old && day <= old.day) day = nextDay(old.day);
+      if (old) {
+        const c = await t.one('UPDATE trade_days SET end_equity=$3 WHERE acct_id=$1 AND day=$2 RETURNING *', [ta.id, old.day, r8(eq !== null ? eq : bal)]);
+        st.outs.push({ kind: 'day_closed', key: 'day_closed:' + ta.id + ':' + old.day, seq: ev.sequence, at,
+          data: { day: old.day, startEquity: Number(c.start_equity), endEquity: Number(c.end_equity), balance: bal !== null ? bal : Number(ta.balance), realized: Number(c.realized), fees: Number(c.fees), funding: Number(c.funding), trades: c.trades, volume: Number(c.volume), tradingDay: num(d.tradingDay), next: { day, startEquity: r8(startEq) } } });
+      }
+      st.day = await t.one('INSERT INTO trade_days(acct_id,day,start_equity) VALUES($1,$2,$3) ON CONFLICT (acct_id,day) DO UPDATE SET start_equity=EXCLUDED.start_equity RETURNING *', [ta.id, day, r8(startEq)]);
+      st.set.day_start_equity = r8(startEq); ta.day_start_equity = st.set.day_start_equity;
+      st.set.day_start_at = new Date(Math.max(at.getTime(), Date.parse(day + 'T00:00:00Z')));
+      if (bal !== null) setBal(st, bal);
+      return;
+    }
+    case 'PHASE_PASSED':
+      if (num(d.balance) !== null) setBal(st, d.balance);
+      if (LIVE.includes(statusNow(st))) pass(st, ev, at);
+      return;
+    case 'PHASE_FAILED':
+      if (LIVE.includes(statusNow(st))) breach(st, ev, clip(d.reason, 60), at);
+      return;
+    case 'ACCOUNT_LOCKED':
+      // normally right after PHASE_PASSED / PHASE_FAILED (nothing left to do); alone it still ends the account here (fail closed)
+      if (LIVE.includes(statusNow(st))) { if (d.reason === 'PROFIT_TARGET') pass(st, ev, at); else breach(st, ev, clip(d.reason, 60), at); }
+      return;
+    case 'ACCOUNT_CLOSED': {
+      const was = statusNow(st);
+      st.set.ext_status = 'CLOSED';
+      if (was === 'closed') return;
+      const reason = (await staffReason(t, st, 'pte.account.close', null)) || 'Closed by FundedSky';
+      st.set.status = 'closed'; st.set.closed_at = at; st.set.closed_reason = reason;
+      st.outs.push({ kind: 'closed', key: 'closed:pte:' + ta.id + ':' + ev.sequence, seq: ev.sequence, at, final: true, data: { reason, was, operator: clip(d.operator, 60) || null } });
+      return;
+    }
+    case 'TRADING_MODE_SET': {
+      const mode = String(d.mode || '').replace(/^TRADING_/, ''); const engineReason = clip(d.reason, 300);
+      st.audits.push(['trade.pte_mode', { mode, instrumentId: d.instrumentId || null, byOperator: !!d.byOperator, automatic: !!d.automatic, engineReason: engineReason || null, seq: ev.sequence }]);
+      if (d.instrumentId) return;
+      // server/pte/payouts.js sets CLOSE_ONLY "Payout <code> waiting to be paid" and reopens only while closed_reason names that
+      // code (a staff pause is not its to lift). Its reason is kept in closed_reason as sent; the account stays 'active' (the pay
+      // lock message covers it). A staff or operator pause keeps the reason staff typed (never the engine's text with a staff id,
+      // which api.js would show the trader); the engine's reason is in the audit row and the outbox data.
+      const payoutMode = /^payout\b/i.test(engineReason);
+      const now = statusNow(st);
+      if (['CLOSE_ONLY', 'FLATTEN', 'HALT'].includes(mode)) {
+        if (payoutMode) { if (now === 'active') st.set.closed_reason = engineReason; return; }
+        if (now !== 'active') return;
+        const reason = (!d.byOperator && await staffReason(t, st, 'pte.account.trading', mode)) || (d.byOperator ? 'Trading is restricted by the trading engine' : 'Under review');
+        st.set.status = 'paused'; st.set.paused_at = at; st.set.closed_reason = reason;
+        st.outs.push({ kind: 'paused', key: 'paused:pte:' + ta.id + ':' + ev.sequence, seq: ev.sequence, at, data: { reason, mode, byOperator: !!d.byOperator, engineReason: engineReason || null } });
+      } else if (mode === 'OPEN') {
+        if (now === 'paused') {
+          st.set.status = 'active'; st.set.closed_reason = null;
+          st.outs.push({ kind: 'unpaused', key: 'unpaused:pte:' + ta.id + ':' + ev.sequence, seq: ev.sequence, at, data: { reason: (await staffReason(t, st, 'pte.account.trading', 'OPEN')) || null, engineReason: engineReason || null } });
+        } else if (now === 'active' && /^payout\b/i.test(String((st.set.closed_reason !== undefined ? st.set.closed_reason : ta.closed_reason) || ''))) st.set.closed_reason = null;
+      }
+      return;
+    }
+    case 'TRADING_PAUSED':
+      // a daily pause rule (dailyLossAction PAUSE_DAY); our configs use FAIL_ACCOUNT, so this is only recorded
+      st.audits.push(['trade.pte_day_pause', { rule: clip(d.rule, 60), value: num(d.value), limit: num(d.limit), seq: ev.sequence }]);
+      return;
+    case 'BALANCE_ADJUSTED': {
+      const amt = num(d.amount); if (amt === null) return badEvent(st, ev, 'adjustment without an amount');
+      const before = Number(ta.balance);
+      if (num(d.balanceAfter) !== null) setBal(st, d.balanceAfter); else setBal(st, before + amt);
+      await shiftDay(t, st, at, amt);
+      const key = ids.valid(d.adjustmentId) ? d.adjustmentId : 'seq' + ev.sequence;
+      st.outs.push({ kind: 'adjusted', key: 'adjusted:pte:' + ta.id + ':' + key, seq: ev.sequence, at,
+        data: { amount: amt, reason: clip(d.reason, 300) || 'Adjustment', key, mode: clip(d.mode, 40) || null, reverses: d.reverses || null, shiftDay: true, balanceBefore: r8(before), balanceAfter: Number(ta.balance) } });
+      return;
+    }
+    case 'PAYOUT_REQUESTED':
+      st.set.ext_status = 'PAYOUT_REVIEW';
+      return payoutHook(t, st, ev);
+    case 'PAYOUT_APPROVED': {
+      if ((st.set.ext_status || ta.ext_status) === 'PAYOUT_REVIEW') st.set.ext_status = 'ACTIVE';
+      const before = Number(ta.balance);
+      if (num(d.balanceAfter) !== null) { setBal(st, d.balanceAfter); await shiftDay(t, st, at, r8(Number(ta.balance) - before)); }
+      return payoutHook(t, st, ev);
+    }
+    case 'PAYOUT_REJECTED':
+      if ((st.set.ext_status || ta.ext_status) === 'PAYOUT_REVIEW') st.set.ext_status = 'ACTIVE';
+      return payoutHook(t, st, ev);
+    case 'RULE_BREACHED':
+      if (!d.provisional) st.audits.push(['trade.pte_rule', { rule: clip(d.rule, 60), value: num(d.value), limit: num(d.limit), seq: ev.sequence }]);
+      return;
+    case 'DEFICIT_RECORDED':
+      st.audits.push(['trade.pte_deficit', { deficit: num(d.deficit), seq: ev.sequence }]);
+      st.after.push(() => deps.alert(`:warning: PTE recorded a deficit of ${usd(num(d.deficit) || 0)} on ${ev.accountId} (T${ta.id}).`));
+      return;
+    default:
+      // orders, cancels, triggers, marks, PHASE_STARTED, LIQUIDATED (named on its fill) and types added later: cursor only
+      return;
+  }
+}
+async function payoutHook(t, st, ev) {
+  const P = deps.payouts();
+  if (P && typeof P.onEvent === 'function') await P.onEvent(t, st.ta, ev);
+}
+// A journal event we cannot read is never guessed at: audited, alerted, and passed over so the account does not stop
+function badEvent(st, ev, why) {
+  st.audits.push(['trade.pte_bad_event', { type: clip(ev.type, 60), seq: ev.sequence, why }]);
+  st.after.push(() => deps.alert(`:warning: PTE ingest passed over ${ev.type} #${ev.sequence} on ${ev.accountId}: ${why}. Check the account against the engine.`));
+}
+// The entry price before a fill (trade history Open / Close): the last mirrored fill of that market, moved by its own size
+async function entryOf(t, acctId, market, posBefore) {
+  const p = await t.one('SELECT side, sz, px, pos_before, entry_before FROM trade_fills WHERE acct_id=$1 AND market=$2 AND ext_seq IS NOT NULL ORDER BY ext_seq DESC LIMIT 1', [acctId, market]);
+  if (!p || p.pos_before == null) return null;
+  const pb = Number(p.pos_before); const s = (p.side === 'buy' ? 1 : -1) * Number(p.sz); const pa = r8(pb + s);
+  if (!pa || Math.abs(pa - posBefore) > 1e-9) return null;
+  if (!pb || Math.sign(pa) !== Math.sign(pb)) return Number(p.px);
+  if (Math.sign(s) === Math.sign(pb)) return p.entry_before == null ? null : r8((Number(p.entry_before) * Math.abs(pb) + Number(p.px) * Math.abs(s)) / Math.abs(pa));
+  return p.entry_before == null ? null : Number(p.entry_before);
+}
+
+// ---------- sequence-0 items ----------
+const seenZero = new Map(); // eventId -> time (a webhook and the stream can both bring one)
+async function handleZero(ev) {
+  if (!ev || typeof ev !== 'object' || typeof ev.type !== 'string') return { done: true, error: 'not an event' };
+  const id = clip(ev.eventId, 200);
+  if (id && seenZero.has(id)) return { done: true, repeat: true };
+  const d = dataOf(ev); let out = { done: true };
+  switch (ev.type) {
+    case 'TRADING_MODE_SET': {
+      const k = typeof d.instrumentId === 'string' && d.instrumentId ? clip(d.instrumentId, 64) : '*';
+      const v = { mode: clip(String(d.mode || '').replace(/^TRADING_/, ''), 20), byOperator: !!d.byOperator, automatic: !!d.automatic, reason: clip(d.reason, 300) || null, at: tsOf(ev).toISOString(), event: id || null };
+      await db.q("INSERT INTO kv(k,v) VALUES('pte.trading', jsonb_build_object($1::text, $2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($1::text, $2::jsonb), updated_at=now()", [k, JSON.stringify(v)]);
+      await db.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'pte.trading_mode','pte',$1)", [JSON.stringify(Object.assign({ instrumentId: k }, v))]);
+      break;
+    }
+    case 'RISK_FLAG': {
+      // flag_id is the engine's own flag id as text: Back Office reviews by it (POST /v1/risk/flags/{id}/review)
+      const raw = d.id != null ? d.id : d.flagId;
+      if (raw == null || raw === '' || typeof raw === 'object') { out = { done: true, error: 'flag without an id' }; break; }
+      const ext = typeof ev.accountId === 'string' && ev.accountId ? ev.accountId : typeof d.accountId === 'string' ? d.accountId : Array.isArray(d.accounts) && typeof d.accounts[0] === 'string' ? d.accounts[0] : null;
+      const ta = ext && ids.valid(ext) ? await db.one('SELECT id FROM trade_accounts WHERE ext_id=$1', [ext]) : null;
+      await db.q('INSERT INTO pte_flags(flag_id, ext_acct, acct_id, kind, data) VALUES($1,$2,$3,$4,$5) ON CONFLICT (flag_id) DO NOTHING', [clip(String(raw), 200), ext ? clip(ext, 64) : null, ta ? ta.id : null, clip(d.detector || d.kind || '', 60), JSON.stringify(d)]);
+      break;
+    }
+    case 'DAILY_REPORT':
+      await db.q("INSERT INTO kv(k,v) VALUES('pte.daily_report',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify({ at: tsOf(ev).toISOString(), event: id || null, data: d })]);
+      break;
+    default:
+      // PING, account-scoped refusals outside the journal (sequence 0), types added later
+      break;
+  }
+  if (id) { seenZero.set(id, Date.now()); if (seenZero.size > 5000) seenZero.delete(seenZero.keys().next().value); }
+  return out;
+}
+
+// ---------- webhook inbox ----------
+let sweeping = null;
+// Rows with done_at IS NULL (or one row by eventId). A journal row is applied through its account's queue (REST fills anything
+// before it) and marked done once the cursor covers it; sequence-0 rows are handled here. -> { done, waiting }
+async function sweepInbox(o = {}) {
+  if (sweeping && !o.eventId) return sweeping;
+  const p = (async () => {
+    const rows = await db.all(`SELECT id, event_id, type, account_id, seq, body, tries FROM pte_inbox WHERE done_at IS NULL ${o.eventId ? 'AND event_id=$2' : ''} ORDER BY id LIMIT $1`, o.eventId ? [200, String(o.eventId)] : [200]);
+    let done = 0; let waiting = 0;
+    const finish = async (r, err) => { await db.q('UPDATE pte_inbox SET done_at=now(), tries=tries+1, error=$2 WHERE id=$1 AND done_at IS NULL', [r.id, err ? clip(err, 300) : null]); done++; };
+    const later = async (r, err) => { if ((r.tries || 0) + 1 >= opts.inboxMaxTries) return finish(r, 'Gave up: ' + err); waiting++; await db.q('UPDATE pte_inbox SET tries=tries+1, error=$2 WHERE id=$1 AND done_at IS NULL', [r.id, clip(err, 300)]); };
+    for (const r of rows) {
+      try {
+        const ev = r.body && typeof r.body === 'object' ? r.body : {};
+        const seq = r.seq == null ? seqOf(ev) : Number(r.seq);
+        if (seq === 0) { const h = await handleZero(ev); await finish(r, h.error || null); continue; }
+        if (seq === null || !r.account_id || !ids.valid(r.account_id)) { await finish(r, 'no account or sequence'); continue; }
+        const cur = await cursorOf(r.account_id);
+        if (cur === null) { await later(r, 'unknown account'); continue; }
+        if (seq > cur) {
+          if (!(wellFormed(ev) && ev.accountId === r.account_id && seqOf(ev) === seq)) { await finish(r, 'body is not a journal event'); continue; }
+          const s = qOf(r.account_id); if (!s.pending.has(seq)) s.pending.set(seq, ev);
+          try { await run(r.account_id, true); } catch (e) { /* recorded on the queue (failures, alert); the row waits */ }
+        }
+        const now = await cursorOf(r.account_id);
+        if (now !== null && now >= seq) await finish(r, null); else await later(r, 'waiting for earlier events (cursor ' + now + ')');
+      } catch (e) { await later(r, errMsg(e)).catch(() => {}); }
+    }
+    return { done, waiting };
+  })();
+  if (!o.eventId) sweeping = p.finally(() => { sweeping = null; });
+  return p;
+}
+
+// server/pte/hook.js, after the 200: only the runner applies (another instance's row waits for the runner's sweep)
+function kick(ev) {
+  if (!leader || !running) return;
+  const id = ev && typeof ev.eventId === 'string' ? ev.eventId : '';
+  return db.job(() => (id ? sweepInbox({ eventId: id }) : sweepInbox())).catch((e) => opts.warn('[pte ingest] kick: ' + errMsg(e)));
+}
+
+// ---------- runner: lease, stream, follow list ----------
+let lease = null; let stream = null; let streamStarted = false; const timers = []; let tickBusy = false; let startTimer = null;
+const followed = new Set();
+const refused = new Map(); // extId -> { n, nextAt, code }
+
+async function configured() { try { await deps.client().wsUrl(); return true; } catch (e) { return false; } }
+async function tick() {
+  if (tickBusy || !running) return;
+  tickBusy = true;
+  try {
+    if (lease && lease.lost) resign('lease lost');
+    if (!lease) {
+      if (!(await configured())) return;
+      const L = await deps.lease().acquire(LEASE_KEY, { staleSec: opts.leaseStaleSec, maxSec: 1e9 });
+      if (!L) return;
+      lease = L;
+      try { await lead(); } catch (e) { resign('could not start: ' + errMsg(e)); throw e; }
+    }
+  } catch (e) { opts.warn('[pte ingest] runner: ' + errMsg(e)); } finally { tickBusy = false; }
+}
+async function lead() {
+  leader = true;
+  const client = deps.client();
+  stream = deps.createStream({
+    url: await client.wsUrl(),
+    getToken: ({ force } = {}) => client.token(PLATFORM_AS, !!force),
+    getCursors: async (list) => Object.fromEntries((await db.all("SELECT ext_id, ext_seq FROM trade_accounts WHERE ext_id = ANY($1) AND engine='pte'", [list])).map((r) => [r.ext_id, Number(r.ext_seq) || 0])),
+    log: (s) => opts.log(s)
+  });
+  streamStarted = false;
+  stream.on('event', onStreamEvent);
+  stream.on('warn', onWarn);
+  stream.on('state', (s) => { if (s && s.state === 'closed' && s.reason && !/^(STOP|IDLE|TOKEN_REFRESH)$/.test(s.reason)) opts.log('[pte ingest] stream conn ' + s.conn + ' closed (' + s.reason + ')'); });
+  opts.log('[pte ingest] runner started (lease ' + LEASE_KEY + ')');
+  const every = (ms, fn) => { const h = setInterval(() => { if (leader) db.job(fn).catch((e) => opts.warn('[pte ingest] ' + errMsg(e))); }, ms); if (h.unref) h.unref(); timers.push(h); };
+  every(opts.followEveryMs, followAll);
+  every(opts.sweepEveryMs, () => sweepInbox());
+  every(Math.max(1000, Math.floor(opts.refusedBaseMs / 3)), retryRefused);
+  await followAll();
+  await sweepInbox();
+}
+function resign(why) {
+  if (!leader && !stream && !lease) return;
+  opts.warn('[pte ingest] runner stopped: ' + why);
+  leader = false;
+  for (const h of timers) clearInterval(h);
+  timers.length = 0;
+  if (stream) { try { stream.stop(); } catch (e) { /* closing */ } }
+  stream = null; streamStarted = false; followed.clear(); refused.clear();
+  for (const s of Q.values()) { clearTimeout(s.timer); s.pending.clear(); }
+  const L = lease; lease = null;
+  if (L && !L.lost && L.release) L.release().catch(() => {});
+}
+// Every PTE account that can still produce events: not closed, or closed less than closedGraceMs ago (the fills that flatten a
+// closed account come after ACCOUNT_CLOSED). Provisioning accounts too: until the engine has them the subscribe is refused and
+// retried (retryRefused). The socket opens only once there is an account to follow.
+async function followAll() {
+  if (!stream) return;
+  const rows = await db.all(`SELECT ext_id, ext_seq FROM trade_accounts WHERE engine='pte' AND ext_id IS NOT NULL
+    AND (status <> 'closed' OR closed_at IS NULL OR closed_at > now() - make_interval(secs => $1)) ORDER BY id`, [opts.closedGraceMs / 1000]);
+  const want = new Set();
+  for (const r of rows) {
+    if (!ids.valid(r.ext_id)) continue;
+    want.add(r.ext_id);
+    if (!followed.has(r.ext_id) && stream.follow(r.ext_id, Number(r.ext_seq) || 0)) followed.add(r.ext_id);
+  }
+  for (const id of [...followed]) if (!want.has(id)) { stream.unfollow(id); followed.delete(id); refused.delete(id); }
+  if (followed.size && !streamStarted) { streamStarted = true; stream.start(); }
+}
+function onStreamEvent(ev) {
+  if (!leader || !wellFormed(ev)) return;
+  if (ev.sequence === 0) { db.job(() => handleZero(ev)).catch((e) => opts.warn('[pte ingest] sequence-0 ' + ev.type + ': ' + errMsg(e))); return; }
+  if (!followed.has(ev.accountId)) return;
+  refused.delete(ev.accountId);
+  push(ev);
+}
+const REFUSALS = /^(NOT_FOUND|UNKNOWN_ACCOUNT|FORBIDDEN|RATE_LIMITED|LIMIT|UNAUTHORIZED)$/;
+function onWarn(w) {
+  if (!w || !w.accountId || !followed.has(w.accountId) || !REFUSALS.test(String(w.code || ''))) {
+    if (w && w.code && w.code !== 'GAP') opts.warn('[pte ingest] stream: ' + w.code + ' ' + clip(w.message, 200));
+    return;
+  }
+  const r = refused.get(w.accountId) || { n: 0 };
+  r.code = w.code; r.nextAt = Date.now() + Math.min(opts.refusedMaxMs, opts.refusedBaseMs * 2 ** Math.min(10, r.n));
+  refused.set(w.accountId, r);
+  opts.warn('[pte ingest] subscribe refused for ' + w.accountId + ' (' + w.code + '); retry in ' + Math.round((r.nextAt - Date.now()) / 1000) + ' s');
+}
+// Accounts refused at subscribe: read their journal over REST (that also tells whether the engine has them yet), then subscribe
+// again from the new cursor. Another refusal comes back through onWarn with a longer wait.
+async function retryRefused() {
+  if (!stream) return;
+  for (const [id, r] of [...refused]) {
+    if (Date.now() < r.nextAt || !followed.has(id)) continue;
+    try {
+      await catchUp(id);
+      const cur = await cursorOf(id);
+      refused.delete(id);
+      stream.unfollow(id); followed.delete(id);
+      if (cur !== null && stream.follow(id, cur)) followed.add(id);
+    } catch (e) {
+      r.n++; r.nextAt = Date.now() + Math.min(opts.refusedMaxMs, opts.refusedBaseMs * 2 ** Math.min(10, r.n));
+      if (e && e.code !== 'NOT_FOUND' && e.code !== 'UNKNOWN_ACCOUNT') opts.warn('[pte ingest] ' + id + ' retry: ' + errMsg(e));
+    }
+  }
+}
+
+function start() {
+  if (running) return;
+  running = true;
+  startTimer = setInterval(() => db.job(tick).catch(() => {}), opts.leaseEveryMs); if (startTimer.unref) startTimer.unref();
+  const h = setTimeout(() => db.job(tick).catch(() => {}), 2000); if (h.unref) h.unref();
+}
+async function stop() {
+  running = false;
+  clearInterval(startTimer); startTimer = null;
+  resign('shutdown');
+  await Promise.allSettled([...Q.values()].map((s) => s.running).filter(Boolean));
+}
+function status() {
+  return {
+    running, leader, stream: stream ? stream.status() : [], followed: followed.size,
+    refused: [...refused].map(([id, r]) => ({ id, code: r.code, retryAt: new Date(r.nextAt).toISOString(), tries: r.n })),
+    failing: [...Q].filter(([, s]) => s.fails).map(([id, s]) => ({ id, tries: s.fails, error: s.lastError })),
+    held: [...Q].filter(([, s]) => s.pending.size).map(([id, s]) => ({ id, events: s.pending.size }))
+  };
+}
+// Tests: act as the runner without a lease or a stream (apply, catchUp, sweepInbox, kick)
+function _lead(v) { leader = !!v; running = !!v; }
+function _reset() { resign('reset'); for (const s of Q.values()) clearTimeout(s.timer); Q.clear(); seenZero.clear(); leader = false; running = false; }
+
+module.exports = { start, stop, kick, status, events, apply, catchUp, sweepInbox, handleZero, push, run, configure, breachMsg, LEASE_KEY, opts,
+  _lead, _reset, _queues: Q, _followAll: followAll, _onStreamEvent: onStreamEvent, _onWarn: onWarn, _retryRefused: retryRefused, _tick: tick, _refused: refused, _followed: followed };
