@@ -1,10 +1,11 @@
 /* Bits shared by the header and the picker: coin glyph and the favourite star (store key 'favs', saved). Star is --sky. */
 
 import { esc } from '../core/dom.js';
+import { coinIcon } from '../core/coins.js';
 import { ICON } from '../core/icons.js';
 
 export function glyph(m) {
-  return '<span class="mk-ic" aria-hidden="true">' + esc(m.base.slice(0, 1)) + '</span>';
+  return '<span class="mk-ic" aria-hidden="true">' + coinIcon(m, 32) + '</span>';
 }
 
 export function starLabel(isOn, id) {

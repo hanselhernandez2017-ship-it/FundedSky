@@ -1,5 +1,7 @@
 /* ---------- markets (spec §3.3, §9, §10.2) ---------- */
-.mk-ic{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--p3);box-shadow:inset 0 0 0 1px var(--ln);color:var(--t2);font-weight:650;font-size:12px;flex:0 0 auto}
+.mk-ic{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;flex:0 0 auto}
+/* the slot sets the size; the logo fills it */
+.mk-ic>.coin-ic{--ci:100%}
 .mk-lev{display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:5px;box-shadow:inset 0 0 0 1px var(--ln);font-size:11px;font-weight:600;color:var(--mu);line-height:1;flex:0 0 auto}
 .mk-star{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:6px;color:var(--fa);flex:0 0 auto}
 .mk-star[aria-pressed=true]{color:var(--skytx)}
@@ -90,7 +92,8 @@ html[data-theme=light] .mk-picker.page{--mk-surf:var(--p1);--mk-field:var(--bg)}
 .mk-picker.page .mk-rows{overflow:visible;flex:0 0 auto}
 .mk-picker.page .mk-row{height:56px;font-size:13px;scroll-margin:180px 0 90px}
 .mk-picker.page .mk-star{width:44px;height:44px}
-.mk-picker.page .mk-n{flex-direction:column;align-items:flex-start;gap:2px}
+.mk-picker.page .mk-n{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;justify-items:start;column-gap:10px;row-gap:2px}
+.mk-picker.page .mk-n>.coin-ic{grid-row:1/3;align-self:center}
 .mk-picker.page .mk-nl b{font-size:14px}
 .mk-picker.page .mk-nm{max-width:100%;font-size:12px}
 .mk-picker.page .mk-nl .pill{height:16px;font-size:10px;padding:0 5px}
@@ -114,6 +117,11 @@ html[data-theme=light] .mk-picker.page{--mk-surf:var(--p1);--mk-field:var(--bg)}
 .mk-mini{display:grid;grid-template-columns:auto auto;gap:3px 12px;margin:0;font-size:11.5px;line-height:16px;align-content:start;white-space:nowrap}
 .mk-mini dt{color:var(--mu)}.mk-mini dd{margin:0;text-align:right;color:var(--t2)}
 .mk-mini dd.up{color:var(--ok)}.mk-mini dd.dn{color:var(--no)}
+/* the logo takes the leverage pill's room in the phone bar (the Info tab and the ticket show leverage); under 375 there is room for neither */
+.mk-bar .mk-pick>.coin-ic{--ci:20px}
+@media (max-width:479px){.mk-bar .mk-pick>.mk-lev{display:none}}
+@media (max-width:374px){.mk-bar .mk-pick>.coin-ic{display:none}}
+.t2-phd.min .mk-bar .mk-pick>.coin-ic{display:none}
 @media (max-width:374px){.mk-bar .mk-sym{font-size:16px}.mk-bar .mk-lev{display:none}.mk-big{font-size:29px}.mk-pbs{font-size:12px}.mk-mini{column-gap:8px;font-size:11px}}
 /* Info tab: hairline lists, no boxes */
 .mk-info{padding:16px;overflow:auto;height:100%;font-variant-numeric:normal}
@@ -206,7 +214,7 @@ html[data-theme=light] .mk-seg button[aria-pressed=true]{box-shadow:inset 0 0 0 
 .mk-wr:has(.mk-wgo[aria-current]){background:var(--p3);box-shadow:inset 2px 0 0 var(--sky)}
 .mk-wr.drag{background:var(--p3);box-shadow:inset 0 0 0 1px var(--sky);cursor:grabbing;z-index:1}
 .mk-wic{position:relative;display:grid;place-items:center;width:24px;height:100%;flex:0 0 auto}
-.mk-wic .mk-ic{width:22px;height:22px;font-size:10.5px}
+.mk-wic .mk-ic{width:20px;height:20px}
 .mk-wic .mk-star{position:absolute;left:0;top:50%;width:24px;height:32px;margin-top:-16px;opacity:0;background:var(--p3)}
 .mk-wr:hover .mk-star,.mk-wic .mk-star:focus-visible{opacity:1}
 .mk-wgo{display:flex;align-items:center;gap:6px;flex:1;min-width:0;height:100%;text-align:left}
@@ -237,7 +245,7 @@ html[data-theme=light] .mk-seg button[aria-pressed=true]{box-shadow:inset 0 0 0 
 .mk-wl.page .mk-wr:hover{background:none}
 .mk-wl.page .mk-wr:has(.mk-wgo[aria-current]),.mk-wl.page .mk-wr.drag{background:var(--p3)}
 .mk-wl.page .mk-wic{width:auto;gap:4px;display:flex}
-.mk-wl.page .mk-wic .mk-ic{width:28px;height:28px;font-size:12px;order:2}
+.mk-wl.page .mk-wic .mk-ic{width:28px;height:28px;order:2}
 .mk-wl.page .mk-wic .mk-star{position:static;margin:0;width:44px;height:44px;opacity:1;background:none;order:1}
 .mk-wl.page .mk-wgo{gap:10px;cursor:pointer}
 .mk-wl.page .mk-wn b{font-size:14px}

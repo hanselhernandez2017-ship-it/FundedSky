@@ -1,6 +1,7 @@
 /* The bell in the market header and the Price Alerts sheet (mount name 'alerts', so another area can open it:
    ctx.sheet({ title: 'Price Alerts', mount: 'alerts', opts: { market, value } })). Alerts live in alerts.js. */
 
+import { coinIcon } from '../core/coins.js';
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { price, usd, num, dateTime } from '../core/format.js';
@@ -112,7 +113,7 @@ export function mountAlerts(el, ctx, opts) {
     const mk = ctx.market(a.market);
     const acc = isPnl(a.kind) && a.accountId && a.accountId !== ctx.store.get().accountId ? ctx.account(a.accountId) : null;
     const when = a.firedAt ? 'Triggered ' + dateTime(a.firedAt) : 'Created ' + dateTime(a.createdAt || ctx.now());
-    return '<li><span class="mk-alt"><b>' + esc(a.market) + '</b> <span>' + esc(alertWhat(a, mk)) + '</span><small class="mu">' + esc(when + (acc ? ' \u00b7 ' + acc.label : '') + (!a.firedAt && isPnl(a.kind) && hasPosition(a) === false ? ' \u00b7 No Open Position' : '')) + '</small></span>'
+    return '<li>' + coinIcon(a.market, 24) + '<span class="mk-alt"><b>' + esc(a.market) + '</b> <span>' + esc(alertWhat(a, mk)) + '</span><small class="mu">' + esc(when + (acc ? ' \u00b7 ' + acc.label : '') + (!a.firedAt && isPnl(a.kind) && hasPosition(a) === false ? ' \u00b7 No Open Position' : '')) + '</small></span>'
       + '<button type="button" class="mk-aldel" data-del="' + esc(a.id) + '" aria-label="Delete alert, ' + esc(a.market + ' ' + alertWhat(a, mk)) + '" title="Delete Alert">' + ICON.close + '</button></li>';
   }
 

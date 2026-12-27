@@ -8,6 +8,7 @@ import { ICON } from '../core/icons.js';
 import { price, pct, funding, compactUsd, tone } from '../core/format.js';
 import { score, sortMarkets } from './search.js';
 import { paintSpark, REFRESH_MS } from './spark.js';
+import { coinIcon } from '../core/coins.js';
 import { starBtn, paintStar, toggleFav, STATUS_WORD } from './shared.js';
 import { mountWatchlist } from './watchlist.js';
 
@@ -122,7 +123,7 @@ export function mountPicker(el, ctx, opts) {
     const st = STATUS_WORD[m.status];
     const name = '<span class="mu mk-nm"' + (page ? ' data-k="meta"' : '') + '>' + esc(m.name) + '</span>';
     return '<div class="mk-row" role="row" id="' + uid + '-' + i + '" data-id="' + esc(m.id) + '" aria-current="' + (m.id === s.market) + '"><span role="gridcell">' + starBtn(ctx, m.id) + '</span>'
-      + '<span class="mk-n" role="gridcell"><span class="mk-nl"><b>' + esc(m.id) + '</b><span class="mk-lev">' + m.maxLeverage + '×</span>' + (st ? '<span class="pill wa">' + st + '</span>' : '') + '</span>' + name + '</span>'
+      + '<span class="mk-n" role="gridcell">' + coinIcon(m, page ? 28 : add ? 24 : 20) + '<span class="mk-nl"><b>' + esc(m.id) + '</b><span class="mk-lev">' + m.maxLeverage + '×</span>' + (st ? '<span class="pill wa">' + st + '</span>' : '') + '</span>' + name + '</span>'
       + (page ? '<span class="mk-spk" role="gridcell" data-k="s"></span>' : '')
       + (page ? '<span class="mk-pc" role="gridcell"><span class="num" data-k="p"></span><span class="num" data-k="c"></span></span>' : '<span class="num" role="gridcell" data-k="p"></span><span class="num" role="gridcell"><span data-k="c"></span></span>')
       + (page || add ? '' : '<span class="mk-spk" role="gridcell" data-k="s"></span>')

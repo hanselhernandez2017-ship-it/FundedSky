@@ -3,6 +3,7 @@
    Buy / Sell buttons. It turns on by itself when a phone is turned sideways on the Chart tab, or from the rotate button (store
    key 'landscape', which a chart toolbar may set too). iPhone cannot lock orientation, so in portrait it asks to turn the phone. */
 
+import { coinIcon } from '../core/coins.js';
 import { h, on, setText, esc } from '../core/dom.js';
 import { price, pct, usedPct } from '../core/format.js';
 import { ICON } from '../core/icons.js';
@@ -61,7 +62,7 @@ export function initLandscape(root, ctx, openTicket) {
     off();
     app.classList.add('t2-land');
     document.documentElement.classList.add('t2-landon');
-    ui = h('<div class="t2-landui"><div class="t2-landl"><button class="t2-landm" aria-label="Change market, now ' + esc(m.id) + '"><b>' + esc(m.id) + '</b>' + ICON.chev + '</button><b class="fig" data-k="p"></b><span class="fig t2-chg" data-k="c"></span>'
+    ui = h('<div class="t2-landui"><div class="t2-landl"><button class="t2-landm" aria-label="Change market, now ' + esc(m.id) + '">' + coinIcon(m, 20) + '<b>' + esc(m.id) + '</b>' + ICON.chev + '</button><b class="fig" data-k="p"></b><span class="fig t2-chg" data-k="c"></span>'
       + (ctx.mounts.has('alerts') ? '<button type="button" class="t2-ib t2-landbell" aria-label="Price alerts" title="Price Alerts">' + ICON.bell + '</button>' : '') + '</div>'
       + '<button class="btn sm t2-landx">Exit</button><div class="t2-turnmsg" role="status">Turn Your Phone For A Wider Chart</div>'
       + '<div class="t2-landact">' + (ctx.mounts.has('rulemeter') && ctx.store.get().session.signedIn ? '<div class="t2-rm t2-rmland" data-mount="rulemeter" data-variant="pill"></div>' : '') + '<button type="button" class="t2-landst" id="t2landst" hidden></button><div class="t2-landbs"><button class="t2-buy" data-side="buy" aria-describedby="t2landst">Buy</button><button class="t2-sell" data-side="sell" aria-describedby="t2landst">Sell</button></div></div></div>');

@@ -1,0 +1,30 @@
+/* ---------- asset logos (core/coins.js) ---------- */
+/* Quiet category tints for the drawn glyphs: stocks slate, indices violet, metals warm / cool / teal greys and a copper,
+   energy olive and teal. No gold colour (trophies only). */
+.coin-ic{position:relative;display:inline-block;flex:0 0 auto;border-radius:50%;line-height:0;vertical-align:middle}
+.coin-ic>svg{display:block;width:100%;height:100%}
+/* hairline ring: keeps dark discs visible on the dark theme and pale ones on the light theme */
+.coin-ic::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);pointer-events:none}
+html[data-theme=light] .coin-ic::after{box-shadow:inset 0 0 0 1px rgba(16,18,22,.14)}
+.coin-ic.g circle{fill:var(--cbg)}
+.coin-ic.g path,.coin-ic.g text{fill:var(--cfg)}
+.coin-ic.g text{font-family:"Mona Sans",system-ui,sans-serif;font-weight:700;letter-spacing:0;text-shadow:none}
+.coin-ic.g text.cut{fill:var(--cbg)}
+.ci-cry{--cbg:#2A2A30;--cfg:#E4E0DE}
+.ci-stk{--cbg:#232D40;--cfg:#C2D0EA}
+.ci-idx{--cbg:#2D2842;--cfg:#D0C7EE}
+.ci-au{--cbg:#35312B;--cfg:#DDD6CA}
+.ci-ag{--cbg:#2E3237;--cfg:#DADFE5}
+.ci-pt{--cbg:#253433;--cfg:#C6DCD9}
+.ci-cu{--cbg:#3A2A23;--cfg:#E5C2B0}
+.ci-oil{--cbg:#2F3124;--cfg:#D2D7BA}
+.ci-gas{--cbg:#1F3338;--cfg:#BBDAE0}
+html[data-theme=light] .ci-cry{--cbg:#E6E8EC;--cfg:#2B2E34}
+html[data-theme=light] .ci-stk{--cbg:#DFE6F4;--cfg:#2F416A}
+html[data-theme=light] .ci-idx{--cbg:#E9E4F6;--cfg:#48397A}
+html[data-theme=light] .ci-au{--cbg:#EBE7E0;--cfg:#564D3F}
+html[data-theme=light] .ci-ag{--cbg:#E5E8EC;--cfg:#424A55}
+html[data-theme=light] .ci-pt{--cbg:#DDECEA;--cfg:#2C524E}
+html[data-theme=light] .ci-cu{--cbg:#F4E3DA;--cfg:#7A4129}
+html[data-theme=light] .ci-oil{--cbg:#E9ECDC;--cfg:#4B522C}
+html[data-theme=light] .ci-gas{--cbg:#DCEEF1;--cfg:#22545F}

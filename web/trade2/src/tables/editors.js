@@ -2,6 +2,7 @@
    Desktop: a popover anchored to the button that opened it. Phone: a bottom sheet. Every editor is a <form>, so Enter saves;
    Escape closes. All checks that matter stay on the engine; the inline messages only save a round trip. */
 
+import { coinIcon } from '../core/coins.js';
 import { esc, on, h, trapFocus, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { price, size, usd, tone, TYPE_LABEL } from '../core/format.js';
@@ -362,7 +363,7 @@ export function closeConfirm(ctx, { accountId, markets, all, single, scope }) {
         if (!list.length) { o.close(); return; }
         const n = list.length;
         setText(q('[data-lead]'), (n === 1 ? 'This position closes' : n === 2 ? 'Both positions close' : 'All ' + n + ' positions close') + ' at market. Waiting TP / SL orders on ' + (n === 1 ? 'it are' : 'them are') + ' cancelled.');
-        const html = list.map((x) => { const m = ctx.market(x.market); return '<div class="tb-li"><span>' + esc(x.market) + ' ' + (x.side === 'long' ? 'Long' : 'Short') + ' <span class="num">' + size(x.size, m) + '</span></span><span class="num ' + tone(x.unrealizedPnl) + '">' + usd(x.unrealizedPnl, { sign: true }) + '</span></div>'; }).join('');
+        const html = list.map((x) => { const m = ctx.market(x.market); return '<div class="tb-li"><span>' + coinIcon(x.market, 16) + ' ' + esc(x.market) + ' ' + (x.side === 'long' ? 'Long' : 'Short') + ' <span class="num">' + size(x.size, m) + '</span></span><span class="num ' + tone(x.unrealizedPnl) + '">' + usd(x.unrealizedPnl, { sign: true }) + '</span></div>'; }).join('');
         const box = q('[data-list]');
         if (box.innerHTML !== html) box.innerHTML = html;
         const total = list.reduce((a, x) => a + x.unrealizedPnl, 0);

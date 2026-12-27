@@ -1,6 +1,7 @@
 /* Market header strip (desktop, spec §3.3), sticky market bar and price block (phone, §10.2) and the Info tab (§10.2-7).
    The "/" and Ctrl/⌘+K search shortcuts live in shell/keys.js, which presses the .mk-pick button. */
 
+import { coinIcon } from '../core/coins.js';
 import { esc, on, h, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { price, pct, num, funding, clock, compactUsd, tone } from '../core/format.js';
@@ -78,7 +79,7 @@ export function mountHeader(el, ctx, opts) {
     paintPrice = pricePainter(el, ctx);
     if (phone) {
       /* the shell shows the compact price in this bar once the price block has scrolled away */
-      el.innerHTML = '<button class="mk-pick" data-tour="market" aria-label="Change market, now ' + esc(m.id) + '"><b class="mk-sym">' + esc(m.id) + '</b>' + ICON.chev + '<span class="mk-lev">' + m.maxLeverage + '×</span></button>' + bellBtn();
+      el.innerHTML = '<button class="mk-pick" data-tour="market" aria-label="Change market, now ' + esc(m.id) + '">' + coinIcon(m, 20) + '<b class="mk-sym">' + esc(m.id) + '</b>' + ICON.chev + '<span class="mk-lev">' + m.maxLeverage + '×</span></button>' + bellBtn();
       paintBell(ctx, el);
       return;
     }

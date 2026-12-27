@@ -2,6 +2,7 @@
    Both return HTML strings; the mount only writes a part into the DOM when its string changed, so buttons are never replaced
    under a pointer. perms = { canClose, canCancel } from the account status. */
 
+import { coinIcon } from '../core/coins.js';
 import { esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { price, size, usd, pct, funding, dateTime, dateTimeUtc, tone, TYPE_LABEL } from '../core/format.js';
@@ -67,7 +68,7 @@ export function editFields(r) {
 
 const col = (id, head, sort, html, extra) => ({ id, head, sort, html, ...extra });
 
-const marketBtn = (r) => '<button class="tb-mkt" data-act="goto" title="Show ' + esc(r.market) + '">' + esc(r.market) + '</button>';
+const marketBtn = (r) => '<button class="tb-mkt" data-act="goto" title="Show ' + esc(r.market) + '">' + coinIcon(r.market, 16) + esc(r.market) + '</button>';
 const sidePill = (long, text) => '<span class="pill tb-side ' + (long ? 'ok' : 'no') + '">' + esc(text) + '</span>';
 
 export function columns(ctx, tab, perms, spark, narrow) {
@@ -161,7 +162,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
 
 /* ---------- phone cards ---------- */
 const kv = (list) => list.map(([label, value]) => '<div class="tb-kv' + (label === 'TP / SL' ? ' wide' : '') + '"><span>' + label + '</span><b>' + value + '</b></div>').join('');
-const headRow = (market, pills, right) => '<b class="tb-sym">' + esc(market) + '</b>' + pills + (right ? '<span class="tb-when">' + right + '</span>' : '');
+const headRow = (market, pills, right) => coinIcon(market, 20) + '<b class="tb-sym">' + esc(market) + '</b>' + pills + (right ? '<span class="tb-when">' + right + '</span>' : '');
 const btn = (act, label, cls) => '<button class="btn ' + (cls || '') + '" data-act="' + act + '">' + label + '</button>';
 
 /* -> { parts: [[class, html]], swipe: [[act, label, cls, icon]] } */

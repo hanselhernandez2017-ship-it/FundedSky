@@ -19,6 +19,14 @@ The engine contract is in [`ENGINE.md`](ENGINE.md). The plan for the real Tradin
 | Demo states | `?demo=1` shows the Demo States switcher (bottom-left on desktop, top-right on phone). `&state=<id>` forces one state: `signed-out practice eval-2step funded empty daily-80 daily-95 daily-reached breached payout-review passed market-halted market-close-only feed-reconnecting chart-loading chart-error long-name big-price many-positions no-history`. |
 | Livelier prices | `?speed=3` multiplies volatility. `?funding=60` pays funding every 60 s. |
 
+## Asset Logos
+`core/coins.js` `coinIcon(market | base, size)` is the only way to draw an asset icon.
+- Coin logos: inline SVG in `core/coins/logos.js`, from [cryptocurrency-icons](https://github.com/spothq/cryptocurrency-icons)
+  **0.18.1**, licence **CC0 1.0** (owner approved 2026-12-26). Nothing is loaded from outside at runtime. ADA's shadow filter and
+  `<use>` references were flattened so no ids repeat.
+- Stocks, indices, metals, energy and coins the set lacks (HYPE, SUI, TAO) are drawn FundedSky glyphs (no company logos), tinted
+  by category in `core/coins.css`. A new market without a logo gets two letters; add a line to `GLYPHS` for a category tint.
+
 ## File Layout
 ```
 web/trade2/

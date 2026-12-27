@@ -53,6 +53,7 @@ html[data-theme=light] .tb{--tb-fade:rgba(16,18,22,.10);--tb-bg:var(--p1);--tb-h
 .tb-ei.no{background:var(--not);color:var(--no)}
 .tb-mkt{font-weight:600;font-size:13px;border-radius:4px;vertical-align:middle;margin-right:4px}
 .tb-mkt:hover{color:var(--skytx)}
+.tb-mkt>.coin-ic{margin-right:6px;vertical-align:-3px}
 .tb-desk td .pill.tb-side{vertical-align:middle}
 
 /* desktop table */

@@ -60,6 +60,7 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-l1 i,.ch-lv i{font-style:normal}
 .ch-l1 i{margin-right:9px}
 .ch-lsym{color:var(--tx);font-weight:600}
+.ch-l1>.coin-ic{margin-right:6px;vertical-align:-3px}
 .ch-ldot{display:inline-block;width:6px;height:6px;margin:0 14px 1px 9px!important;vertical-align:middle;border-radius:50%;background:var(--fa)}
 .ch-ldot[data-state=live]{background:var(--ok);box-shadow:0 0 0 3px var(--okt)}
 .ch-ldot[data-state=reconnecting],.ch-ldot[data-state=paused]{background:var(--wa);box-shadow:0 0 0 3px var(--wat);animation:chpulse 1.2s ease-in-out infinite}
