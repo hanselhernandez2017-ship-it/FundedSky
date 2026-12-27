@@ -59,9 +59,28 @@ const tradeUrl = () => { try { const H = require('../hosts'); if (H.BASE()) retu
 
 // ---------- purchases ----------
 // a: the accounts row just written in transaction c. -> the trade account (created true|false), or null for a futures account
+// Paper Trading Engine: server/pte/switch.js picks the engine (kv pte.mode; default off, so nobody). 'pte' writes the trade account
+// (engine 'pte', status 'provisioning') and its pte_provision row in this transaction; server/pte/provision.js opens it on the engine
+// after the commit. An existing trade account (a repeated call) is returned as it is, on whichever engine it lives.
 async function openFor(c, a, opt = {}) {
   const cat = opt.cat || await core().catalog();
   const S = R.snapshotForTrade(cat, a); if (!S) return null;
+  const old = await c.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [String(a.id || '')]);
+  if (old && old.engine === 'pte') { if (old.user_id !== a.user_id) { const e = new Error('That FundedSky account already has a trade account for another trader.'); e.status = 409; throw e; } return Object.assign(old, { created: false }); }
+  if (!old) {
+    const pk = await require('../pte/switch').pick(c, a, S);
+    if (pk.engine === 'pte') {
+      // a snapshot the engine config cannot express: a new journey opens on our engine instead (a paid order is always fulfilled);
+      // a Phase 2 / funded account of a PTE journey refuses (the outbox retries and alerts; staff decide)
+      const PV = require('../pte/provision'); let req = null;
+      try { req = await PV.requestFor(c, a, S); } catch (e) {
+        if (pk.why === 'inherit') throw e;
+        console.error(`[bridge] ${a.id}: not opened on the Trading Engine (${e.message}); opened on FundedSky Trade`);
+        require('../integrations').alert('risk', `:warning: ${a.id} could not be opened on the Trading Engine (${e.message}). It opened on FundedSky Trade instead.`).catch(() => {});
+      }
+      if (req) return PV.enqueue(c, a, { S, req, actor: opt.actor || null, why: pk.why });
+    }
+  }
   return eng().openProp(c, { kind: S.kind, fsAccount: a.id, userId: a.user_id, start: S.start, rules: S, actor: opt.actor || null });
 }
 const tradeOf = (fsId, c) => (c || db).one('SELECT * FROM trade_accounts WHERE fs_account=$1', [String(fsId || '')]);
@@ -160,9 +179,11 @@ async function payLockSync(t, ta, o = {}) {
   if (!ta || !ta.fs_account) return { locked: false, changed: false, cancelled: 0 };
   const open = await t.one('SELECT code FROM payouts WHERE account_id=$1 AND status = ANY($2) ORDER BY id LIMIT 1', [ta.fs_account, core().OPEN_PAY]);
   const want = open ? open.code : null; const had = ta.pay_lock || null;
-  if (want === had) return { locked: !!want, code: want, changed: false, cancelled: 0 };
+  const pte = ta.engine === 'pte';
+  if (want === had) { if (pte) await pteLock(t, ta, { want, had, changed: false }, o); return { locked: !!want, code: want, changed: false, cancelled: 0 }; }
   let cancelled = 0;
-  if (want) cancelled = (await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting')", [ta.id, LOCK_CANCEL])).rowCount || 0;
+  // a PTE account's orders live on the engine (pteLock below cancels them there, after the commit); trade_orders has none of them
+  if (want && !pte) cancelled = (await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting')", [ta.id, LOCK_CANCEL])).rowCount || 0;
   await t.q('UPDATE trade_accounts SET pay_lock=$2 WHERE id=$1', [ta.id, want]); ta.pay_lock = want;
   const was = had && !want ? await t.one('SELECT status FROM payouts WHERE code=$1', [had]) : null;
   await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [o.actor || null, want ? 'trade.pay_lock' : 'trade.pay_unlock', 'T' + ta.id,
@@ -176,17 +197,49 @@ async function payLockSync(t, ta, o = {}) {
     const w = PAY_WORD[was && was.status] || (was && was.status) || 'closed';
     await core().notify(t, ta.user_id, `Trading resumed on ${ta.fs_account}`, `Payout ${had} was ${w}, so you can trade on this account again.`, 'account?acct=' + ta.fs_account);
   }
+  if (pte) await pteLock(t, ta, { want, had, changed: true }, o);
   return { locked: !!want, code: want, changed: true, cancelled, from: had };
+}
+// PTE accounts (contracts.md, plan 1.6): the lock above (trade_accounts.pay_lock, audit, bell) is the same on both engines, so the
+// proxy gate (server/pte/tradeapi.js) reads one column. The engine side (cancel the account's orders on the engine when the lock is
+// set, CLOSE_ONLY from approval until paid, OPEN once the payout is final) is server/pte/payouts.js lockSync(t, ta, o), called here
+// in the payout's transaction with o.want / o.had / o.changed (changed false still calls it: requested -> approved keeps the same
+// code but needs CLOSE_ONLY). No network call inside a transaction: o.after, when the caller gives one (payLockSweep), takes
+// functions to run after the commit; without it (core.payRun today) lockSync records what the engine must do and its own worker
+// applies it. Until that file exists the lock holds on our side only: no new exposure passes the proxy.
+let pteNoPayouts = false;
+async function pteLock(t, ta, st, o) {
+  let P = null;
+  try { P = require('../pte/payouts'); } catch (e) { if (e && e.code === 'MODULE_NOT_FOUND' && /pte[\\/]payouts/.test(String(e.message))) P = null; else throw e; }
+  if (!P || typeof P.lockSync !== 'function') { if (!pteNoPayouts) { pteNoPayouts = true; console.warn('[bridge] server/pte/payouts.js lockSync is missing: PTE payout locks are kept on our side only'); } return null; }
+  return P.lockSync(t, ta, Object.assign({}, o, st));
+}
+// fn(t, tradeAcct, fsAccount) in one transaction for a PTE trade account: trade_accounts locked first, then accounts (the engine's
+// lock order). Our engine's withFs refuses PTE rows (engine.locked fails closed), so payout code reaches them through this.
+async function withPte(fsId, fn) {
+  return db.tx(async (t) => {
+    const ta = await t.one('SELECT * FROM trade_accounts WHERE fs_account=$1 FOR UPDATE', [String(fsId || '')]);
+    if (!ta) { const e = new Error('That account has no trade account.'); e.status = 404; throw e; }
+    if (ta.engine !== 'pte') { const e = new Error('That account trades on FundedSky Trade.'); e.status = 409; throw e; }
+    const fs = await t.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [ta.fs_account]);
+    return fn(t, ta, fs);
+  });
 }
 // Boot and nightly: any trade account whose pay_lock does not match its payouts (data changed outside core.payRun, or accounts with
 // an open payout from before the lock existed) is synced under its own locks. -> { fixed: [{ trade, from, to }] }
 async function payLockSweep(opt = {}) {
-  const rows = await db.all(`SELECT t.id, t.fs_account, t.pay_lock, (SELECT p.code FROM payouts p WHERE p.account_id=t.fs_account AND p.status = ANY($1) ORDER BY p.id LIMIT 1) AS want
+  const rows = await db.all(`SELECT t.id, t.fs_account, t.pay_lock, t.engine, (SELECT p.code FROM payouts p WHERE p.account_id=t.fs_account AND p.status = ANY($1) ORDER BY p.id LIMIT 1) AS want
     FROM trade_accounts t WHERE t.fs_account IS NOT NULL AND (t.pay_lock IS NOT NULL OR EXISTS (SELECT 1 FROM payouts p WHERE p.account_id=t.fs_account AND p.status = ANY($1)))
     AND ($2::bigint[] IS NULL OR t.id = ANY($2::bigint[]))`, [core().OPEN_PAY, Array.isArray(opt.ids) && opt.ids.length ? opt.ids.map(Number) : null]);
   const out = { fixed: [] };
   for (const r of rows.filter((x) => (x.pay_lock || null) !== (x.want || null))) {
-    try { const s = await withFs(r.fs_account, (t, ta) => payLockSync(t, ta, { why: opt.why || 'sweep' })); if (s.changed) out.fixed.push({ trade: 'T' + r.id, from: s.from || null, to: s.code || null }); }
+    try {
+      // PTE rows: their own lock path (our engine refuses them), and the engine calls pteLock queued run after the commit
+      const after = []; const sync = (t, ta) => payLockSync(t, ta, { why: opt.why || 'sweep', after });
+      const s = r.engine === 'pte' ? await withPte(r.fs_account, sync) : await withFs(r.fs_account, sync);
+      for (const f of after) { try { await f(); } catch (e) { console.error(`[bridge] payout lock T${r.id} engine: ${(e && e.message) || e}`); } }
+      if (s.changed) out.fixed.push({ trade: 'T' + r.id, from: s.from || null, to: s.code || null });
+    }
     catch (e) { console.error(`[bridge] payout lock T${r.id}: ${(e && e.message) || e}`); }
   }
   if (out.fixed.length) console.log(`[bridge] payout lock synced on ${out.fixed.length} trade account${out.fixed.length === 1 ? '' : 's'}: ` + out.fixed.slice(0, 10).map((x) => `${x.trade} ${x.from || '-'} -> ${x.to || '-'}`).join(', '));
@@ -526,6 +579,8 @@ function start() {
   // payquote.quoteFor is read by rules.payoutQuote for every perps funded account
   PQ.quoteFor = quoteFor;
   try { eng(); } catch (e) { console.error('[bridge] engine', e.message); }
+  // Paper Trading Engine accounts queued by openFor (server/pte/provision.js): one indexed query every 5 s while the queue is empty
+  try { require('../pte/provision').start(); } catch (e) { console.error('[bridge] pte provision', e.message); }
   const every = (ms, fn) => { const h = setInterval(() => job(fn).catch((e) => console.error('[bridge]', e.message)), ms); if (h.unref) h.unref(); timers.push(h); };
   every(5000, () => drain()); every(30 * 60000, () => nightly());
   const h = setTimeout(() => job(() => drain()).catch((e) => console.error('[bridge]', e.message)), 4000); if (h.unref) h.unref(); timers.push(h);
@@ -537,8 +592,8 @@ function start() {
   const h4 = setTimeout(() => job(() => payLockSweep({ why: 'sweep' })).catch((e) => console.error('[bridge] payout lock sweep', e.message)), 6000); if (h4.unref) h4.unref(); timers.push(h4);
 }
 // Shutdown: no new runs; returns the drain that is running (or a resolved promise) so the caller can await it before db.end()
-function stop() { stopped = true; for (const h of timers) { clearInterval(h); clearTimeout(h); } timers.length = 0; return (current || Promise.resolve(0)).catch(() => 0); }
+function stop() { stopped = true; for (const h of timers) { clearInterval(h); clearTimeout(h); } timers.length = 0; try { require('../pte/provision').stop(); } catch (e) { /* not loaded */ } return (current || Promise.resolve(0)).catch(() => 0); }
 // quoteFor is set when this file loads too, so a caller that preloads works before start() (tests, scripts)
 PQ.quoteFor = quoteFor;
 
-module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, payLockSync, payLockSweep, LOCK_CANCEL, preload, inputsFor, quoteFor, drain, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };
+module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, payLockSync, payLockSweep, withPte, LOCK_CANCEL, preload, inputsFor, quoteFor, drain, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };
