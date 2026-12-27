@@ -418,10 +418,17 @@ function create(o) {
       await t.q('UPDATE trade_orders SET filled_sz=filled_sz+$2, avg_px=CASE WHEN filled_sz+$2 > 0 THEN (COALESCE(avg_px,0)*filled_sz + $3*$2)/(filled_sz+$2) END, updated_at=now() WHERE id=$1', [f.orderId, f.sz, f.px]);
       await t.q("UPDATE trade_orders SET status='open', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [f.orderId]);
     }
-    if (!n.sz) await t.q("UPDATE trade_orders SET status='cancelled', reason='Position closed', updated_at=now() WHERE acct_id=$1 AND market=$2 AND reduce_only AND status IN ('open','waiting') AND id <> COALESCE($3, 0)", [a.id, f.market, f.orderId || null]);
-    // a flip (one order larger than the position): the old side's TP/SL and reduce-only orders no longer fit, so they are cancelled.
-    // Kept: this order and its own TP/SL (they protect the new side), and 'waiting' rows (their entry has not filled yet).
-    else if (n.flipped) await t.q("UPDATE trade_orders SET status='cancelled', reason='Position flipped', updated_at=now() WHERE acct_id=$1 AND market=$2 AND reduce_only AND status='open' AND id <> COALESCE($3::bigint, 0) AND ($3::bigint IS NULL OR parent_id IS DISTINCT FROM $3::bigint)", [a.id, f.market, f.orderId || null]);
+    // the position closed (flat) or flipped (one order larger than it): the reduce-only orders and TP/SL that protected it no longer
+    // fit, so they are cancelled. Kept: this order; on a flip, its own TP/SL (they protect the new side); and the TP/SL of another
+    // entry order still resting in this market (they belong to that order: 'waiting' ones stay waiting, and ones a partial fill
+    // made active go back to waiting, so they become active again when that entry fills). The waiting TP/SL of a reduce-only order
+    // cancelled here go with it.
+    if (!n.sz || n.flipped) {
+      const why = n.sz ? 'Position flipped' : 'Position closed'; const oid = f.orderId || null;
+      await t.q("UPDATE trade_orders c SET status='waiting', updated_at=now() FROM trade_orders p WHERE c.parent_id=p.id AND c.acct_id=$1 AND c.market=$2 AND c.reduce_only AND c.status='open' AND p.status='open' AND NOT p.reduce_only AND p.id <> COALESCE($3::bigint, 0)", [a.id, f.market, oid]);
+      const gone = await t.all("UPDATE trade_orders SET status='cancelled', reason=$4, updated_at=now() WHERE acct_id=$1 AND market=$2 AND reduce_only AND status='open' AND id <> COALESCE($3::bigint, 0) AND ($5 OR $3::bigint IS NULL OR parent_id IS DISTINCT FROM $3::bigint) RETURNING id", [a.id, f.market, oid, why, !n.sz]);
+      if (gone.length) await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE parent_id = ANY($1::bigint[]) AND status='waiting'", [gone.map((x) => x.id), why]);
+    }
     if (PROP(a)) await dayAdd(t, a, { realized: n.realized, fees: fee, trades: 1, volume: f.sz * f.px });
     return fr;
   }
