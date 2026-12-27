@@ -34,7 +34,7 @@ export function mountDepth(el, ctx, m, bookTick) {
     const mid = data.mid;
     const lo = mid * (1 - zoom / 100);
     const hi = mid * (1 + zoom / 100);
-    const plot = H - 18;
+    const plot = H - 20;
     const x = (p) => (p - lo) / (hi - lo) * W;
     const walk = (levels, inside) => {
       let qty = 0;
@@ -91,13 +91,18 @@ export function mountDepth(el, ctx, m, bookTick) {
     g.fillStyle = C.mu;
     g.textBaseline = 'bottom';
     g.textAlign = 'left';
-    g.fillText(price(lo, m), 4, H - 2);
+    const pad = innerWidth < 768 ? 16 : 12;
+    g.fillText(price(lo, m), pad, H - 4);
     g.textAlign = 'center';
-    g.fillText(price(mid, m), W / 2, H - 2);
+    g.fillText(price(mid, m), W / 2, H - 4);
     g.textAlign = 'right';
-    g.fillText(price(hi, m), W - 4, H - 2);
+    g.fillText(price(hi, m), W - pad, H - 4);
     g.textBaseline = 'top';
-    g.fillText(vol(top / 2), W - 4, y(top / 2) + 3);
+    /* the curve is cleared from behind the size label so the two never touch */
+    const label = vol(top / 2);
+    const lw = g.measureText(label).width;
+    g.clearRect(W - pad - lw - 4, y(top / 2) + 2, lw + 8, 16);
+    g.fillText(label, W - pad, y(top / 2) + 4);
 
     let text = 'Mid ' + price(mid, m) + ' \u00b7 Hover For Size And Cost';
     if (hoverX != null) {
