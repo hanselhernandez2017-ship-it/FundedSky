@@ -23,7 +23,7 @@ function compact(a, graph, sampled) {
   const fill = graph ? '<div class="ac-fill" hidden><div class="ac-eqg" data-k="graph"></div><span class="mu">Equity' + (sampled ? ' \u00b7 Sample History' : '') + '</span></div>' : '';
   if (!a.rules) return idRow(a) + eqRow + practice + fill;
   const rows = ruleRows(a).map((r) => '<div class="ac-row" data-r="' + r.key + '" tabindex="0" data-tip=""><span>' + r.label + '</span><span class="ac-bar"><i></i></span><span class="ac-val"><b data-u></b> <span class="mu">/ <span data-l></span></span></span></div>').join('');
-  return idRow(a) + eqRow + rows + '<div class="ac-row ac-days"><span>Trading Days</span><span class="ac-val" data-k="days"></span></div>' + resetLine + fill;
+  return idRow(a) + eqRow + rows + '<div class="ac-row ac-days"><span>Trading Days</span><span class="ac-val" data-k="days"></span></div>' + (a.rules.dailyLoss ? resetLine : '') + fill;
 }
 
 function full(a, graph, sampled) {
@@ -32,7 +32,7 @@ function full(a, graph, sampled) {
   const hero = '<div class="ac-hero">' + idRow(a) + eqRow + '<span class="ac-sub mu" data-k="sub"></span>' + eqGraph + (a.rules ? '<div class="ac-gs">' + rows.map((r) => gaugeHtml(r)).join('') + '</div>' : '') + '</div>';
   if (!a.rules) return hero + practice + '<p class="ac-why" data-k="why" hidden></p>';
   const rules = rows.map((r) => '<section class="ac-rule" data-r="' + r.key + '"><div class="ac-rh"><b>' + r.label + '</b><span><b data-u></b> <span class="mu">/ <span data-l></span></span></span></div><span class="ac-bar' + (r.key === 'target' ? '' : ' marks') + '"><i></i></span><b class="ac-left" data-left></b><p class="mu" data-tx></p></section>').join('');
-  return hero + '<p class="ac-why" data-k="why" hidden></p>' + rules + '<section class="ac-rule"><div class="ac-rh"><span>Trading Days</span><b data-k="days"></b></div><p class="mu">Days on which you traded.</p></section>' + resetLine;
+  return hero + '<p class="ac-why" data-k="why" hidden></p>' + rules + '<section class="ac-rule"><div class="ac-rh"><span>Trading Days</span><b data-k="days"></b></div><p class="mu">Days on which you traded.</p></section>' + (a.rules.dailyLoss ? resetLine : '');
 }
 
 /* Desktop ticket column: the account section never makes the ticket scroll if a smaller form of it would avoid that.
@@ -97,7 +97,7 @@ export function mountRulesCard(el, ctx, opts) {
     setText(today, usd(a.todayPnl, { sign: true }));
     today.className = tone(a.todayPnl);
     setText(q('sub'), 'Balance ' + usd(a.balance) + ' \u00b7 Available ' + usd(a.available));
-    if (a.rules) setText(q('reset'), countdown(a.rules.dailyLoss.resetsAt - ctx.now()));
+    if (a.rules && a.rules.dailyLoss) setText(q('reset'), countdown(a.rules.dailyLoss.resetsAt - ctx.now()));
     for (const r of ruleRows(a)) {
       paintGauge(el.querySelector('[data-g="' + r.key + '"]'), r);
       const row = el.querySelector('[data-r="' + r.key + '"]');
