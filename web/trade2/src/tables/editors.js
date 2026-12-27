@@ -5,7 +5,7 @@
 import { coinIcon } from '../core/coins.js';
 import { esc, on, h, trapFocus, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { price, size, usd, tone, TYPE_LABEL } from '../core/format.js';
+import { price, size, usd, tone, TYPE_LABEL, pairName } from '../core/format.js';
 import { editFields } from './rows.js';
 
 const UNIT_KEY = 'fs.t2.tbTpUnit';
@@ -209,7 +209,7 @@ export function tpslForm(ctx, accountId, pos) {
       const r = await send(ctx, () => ctx.engine.setPositionTpSl({ accountId, market: pos.market, ...patch }));
       busy = false;
       if (!r.ok) { serverMsg = r.message; check(); return; }
-      ctx.toast({ title: done, body: pos.market, tone: 'ok' });
+      ctx.toast({ title: done, body: pairName(pos.market), tone: 'ok' });
       close();
     }
 
@@ -258,7 +258,7 @@ export function closeLimitForm(ctx, accountId, pos) {
     let serverMsg = '';
     let touched = false;
     el.innerHTML = '<form class="tb-form" novalidate>'
-      + '<div class="tb-note"><span>Reduce Only · ' + (long ? 'Sell' : 'Buy') + ' ' + esc(pos.market) + '</span></div>'
+      + '<div class="tb-note"><span>Reduce Only · ' + (long ? 'Sell' : 'Buy') + ' ' + esc(pairName(pos.market)) + '</span></div>'
       + '<div class="tb-in"><label for="tb-clp">Price</label><input id="tb-clp" class="num" data-px data-sep inputmode="decimal" autocomplete="off"' + (ctx.store.get().layout !== 'phone' ? ' autofocus' : '') + '><button type="button" class="tb-chip" data-mid>Mid</button></div>'
       + '<div class="tb-chips" role="group" aria-label="Share of the position">' + [25, 50, 75, 100].map((p) => '<button type="button" class="tb-chip" data-pct="' + p + '" aria-pressed="' + (p === 100) + '">' + p + '%</button>').join('') + '</div>'
       + '<div class="tb-sum"><span>Size</span><b class="num" data-size></b><span>Est. PnL</span><b class="num" data-est></b></div>'
@@ -318,7 +318,7 @@ export function orderForm(ctx, accountId, order) {
     const labels = { price: 'Limit Price', triggerPrice: 'Trigger (Mark)', size: partly ? 'Remaining Size' : 'Size' };
     const fields = editFields(order);
     let busy = false;
-    el.innerHTML = '<form class="tb-form" novalidate><div class="tb-note"><span>' + esc((order.side === 'buy' ? 'Buy ' : 'Sell ') + (TYPE_LABEL[order.type] || order.type) + ' · ' + order.market) + '</span></div>'
+    el.innerHTML = '<form class="tb-form" novalidate><div class="tb-note"><span>' + esc((order.side === 'buy' ? 'Buy ' : 'Sell ') + (TYPE_LABEL[order.type] || order.type) + ' · ' + pairName(order.market)) + '</span></div>'
       + fields.map((f) => '<label class="tb-in"><span>' + labels[f] + '</span><input class="num" data-f="' + f + '" data-sep inputmode="decimal" autocomplete="off" value="' + start[f] + '"></label>').join('')
       + '<p class="tb-err" data-server role="alert" hidden></p><button type="submit" class="btn pri tb-wide" data-save disabled>Save Changes</button></form>';
     const q = (s) => el.querySelector(s);
@@ -341,7 +341,7 @@ export function orderForm(ctx, accountId, order) {
       const r = await send(ctx, () => ctx.engine.modifyOrder({ accountId, orderId: order.id, ...patch() }));
       busy = false;
       if (!r.ok) { setText(q('[data-server]'), r.message); q('[data-server]').hidden = false; check(); return; }
-      ctx.toast({ title: 'Order Changed', body: order.market, tone: 'ok' });
+      ctx.toast({ title: 'Order Changed', body: pairName(order.market), tone: 'ok' });
       close();
     });
     return () => { sep(); off(); };
@@ -363,7 +363,7 @@ export function closeConfirm(ctx, { accountId, markets, all, single, scope }) {
         if (!list.length) { o.close(); return; }
         const n = list.length;
         setText(q('[data-lead]'), (n === 1 ? 'This position closes' : n === 2 ? 'Both positions close' : 'All ' + n + ' positions close') + ' at market. Waiting TP / SL orders on ' + (n === 1 ? 'it are' : 'them are') + ' cancelled.');
-        const html = list.map((x) => { const m = ctx.market(x.market); return '<div class="tb-li"><span>' + coinIcon(x.market, 16) + ' ' + esc(x.market) + ' ' + (x.side === 'long' ? 'Long' : 'Short') + ' <span class="num">' + size(x.size, m) + '</span></span><span class="num ' + tone(x.unrealizedPnl) + '">' + usd(x.unrealizedPnl, { sign: true }) + '</span></div>'; }).join('');
+        const html = list.map((x) => { const m = ctx.market(x.market); return '<div class="tb-li"><span>' + coinIcon(x.market, 16) + ' ' + esc(pairName(x.market)) + ' ' + (x.side === 'long' ? 'Long' : 'Short') + ' <span class="num">' + size(x.size, m) + '</span></span><span class="num ' + tone(x.unrealizedPnl) + '">' + usd(x.unrealizedPnl, { sign: true }) + '</span></div>'; }).join('');
         const box = q('[data-list]');
         if (box.innerHTML !== html) box.innerHTML = html;
         const total = list.reduce((a, x) => a + x.unrealizedPnl, 0);

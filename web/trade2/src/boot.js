@@ -53,6 +53,17 @@ async function start(setup) {
   let accountId = accQ && accounts.some((a) => a.id === accQ) ? accQ : store.get().accountId;
   if (!accounts.some((a) => a.id === accountId)) accountId = accounts.length ? (accounts.find((a) => a.id === engine.info.defaultAccountId) || accounts[0]).id : null;
   store.set({ markets, accounts, accountId, session });
+  /* ?acct= picks the account once: it is saved, then leaves the address, so a later switch survives a refresh. Signed out it
+     stays, for the way back from the sign-in page. */
+  if (accQ && accountId === accQ) {
+    try {
+      localStorage.setItem('fs.t2.accountId', JSON.stringify(accountId));
+      const u = new URL(location.href);
+      u.searchParams.delete('acct');
+      u.searchParams.delete('account');
+      history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    } catch (e) { /* private mode: the address keeps the account */ }
+  }
   if (forced.market && location.hash.indexOf('#/trade/') === 0) location.hash = '#/trade/' + forced.market;
 
   const router = createRouter(store, { knownMarket: (id) => byId.has(id), defaultMarket: home });

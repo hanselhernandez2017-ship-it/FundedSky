@@ -7,7 +7,7 @@
    order is asked about first is ticket/confirm.js (confirmOrder), the same gate as every order. */
 
 import { esc } from '../core/dom.js';
-import { size as fmtSize, price as fmtPrice, usd } from '../core/format.js';
+import { size as fmtSize, price as fmtPrice, usd, pairName } from '../core/format.js';
 import { landState } from './land.js';
 import { confirmOrder, oneClickOn, ticketPreset } from '../ticket/confirm.js';
 
@@ -58,14 +58,14 @@ export function initTradeKeys(ctx) {
     if (what === 'cancel') {
       const n = orders.filter((o) => o.market === m.id && !o.wholePosition).length;
       if (a.status === 'breached' || a.status === 'passed') { blocked(landState(ctx, tick, pos), 'buy'); return; }
-      if (!n) { say('No Open Orders', 'Nothing to cancel on ' + m.id + '.', ''); return; }
+      if (!n) { say('No Open Orders', 'Nothing to cancel on ' + pairName(m.id) + '.', ''); return; }
       const go = sender(async () => {
         const r = await ctx.engine.cancelAll({ accountId: a.id, market: m.id });
-        if (r.ok) say(n === 1 ? 'Order Cancelled' : 'Orders Cancelled', m.id, '');
+        if (r.ok) say(n === 1 ? 'Order Cancelled' : 'Orders Cancelled', pairName(m.id), '');
         return r;
       });
       if (oneClickOn(ctx)) go();
-      else ctx.confirm({ title: 'Cancel All Orders', body: 'Cancel ' + n + (n === 1 ? ' order' : ' orders') + ' on ' + esc(m.id) + '? Take Profit and Stop Loss on a position stay.', yes: n === 1 ? 'Cancel Order' : 'Cancel Orders', no: n === 1 ? 'Keep Order' : 'Keep Orders', tone: 'no', onYes: go });
+      else ctx.confirm({ title: 'Cancel All Orders', body: 'Cancel ' + n + (n === 1 ? ' order' : ' orders') + ' on ' + esc(pairName(m.id)) + '? Take Profit and Stop Loss on a position stay.', yes: n === 1 ? 'Cancel Order' : 'Cancel Orders', no: n === 1 ? 'Keep Order' : 'Keep Orders', tone: 'no', onYes: go });
       return;
     }
 
@@ -74,15 +74,15 @@ export function initTradeKeys(ctx) {
       /* a position is passed in so that close only does not count as a block: closing is what it allows */
       if (blocked(landState(ctx, null, positions[0]), 'none')) return;
       /* always asks, one-click or not */
-      ctx.confirm({ title: 'Close All Positions', body: 'Close ' + positions.length + (positions.length === 1 ? ' position' : ' positions') + ' at market.' + hotRows(positions.map((p) => [esc(p.market) + (p.side === 'long' ? ' Long' : ' Short'), fmtSize(p.size, ctx.market(p.market))])), yes: 'Close All', tone: 'no', onYes: sender(() => ctx.engine.closeAll({ accountId: a.id })) });
+      ctx.confirm({ title: 'Close All Positions', body: 'Close ' + positions.length + (positions.length === 1 ? ' position' : ' positions') + ' at market.' + hotRows(positions.map((p) => [esc(pairName(p.market)) + (p.side === 'long' ? ' Long' : ' Short'), fmtSize(p.size, ctx.market(p.market))])), yes: 'Close All', tone: 'no', onYes: sender(() => ctx.engine.closeAll({ accountId: a.id })) });
       return;
     }
 
     if (what === 'close') {
-      if (!pos) { say('No Position', 'Nothing open on ' + m.id + '.', ''); return; }
+      if (!pos) { say('No Position', 'Nothing open on ' + pairName(m.id) + '.', ''); return; }
       if (blocked(landState(ctx, tick, pos), 'none')) return;
       const req = { accountId: a.id, market: m.id, side: pos.side === 'long' ? 'sell' : 'buy', type: 'market', size: pos.size, reduceOnly: true };
-      order(req, { ref: tick.mark, position: pos, title: 'Close Position', rows: [['Market', esc(m.id)], [pos.side === 'long' ? 'Close Long' : 'Close Short', units(pos.size)], ['Price', 'Market \u2248 ' + fmtPrice(tick.mark, m)]], yes: 'Close Position' },
+      order(req, { ref: tick.mark, position: pos, title: 'Close Position', rows: [['Market', esc(pairName(m.id))], [pos.side === 'long' ? 'Close Long' : 'Close Short', units(pos.size)], ['Price', 'Market \u2248 ' + fmtPrice(tick.mark, m)]], yes: 'Close Position' },
         () => ctx.engine.closePosition({ accountId: a.id, market: m.id }));
       return;
     }
@@ -107,7 +107,7 @@ export function initTradeKeys(ctx) {
     /* close only: the order may only take the position down */
     if (state && state.block && pos) { req.reduceOnly = true; req.size = Math.min(req.size, pos.size); delete req.tp; delete req.sl; note = ''; }
     const name = req.reduceOnly ? (what === 'buy' ? 'Buy / Close Short' : 'Sell / Close Long') : what === 'buy' ? 'Buy / Long' : 'Sell / Short';
-    const list = [['Market', esc(m.id)], ['Size', units(req.size) + ' \u00b7 ' + usd(req.size * tick.mark)], ['Price', 'Market \u2248 ' + fmtPrice(tick.mark, m)]];
+    const list = [['Market', esc(pairName(m.id))], ['Size', units(req.size) + ' \u00b7 ' + usd(req.size * tick.mark)], ['Price', 'Market \u2248 ' + fmtPrice(tick.mark, m)]];
     if (!req.reduceOnly) list.push(['Take Profit / Stop Loss', req.tp != null || req.sl != null ? '<span class="up">' + (req.tp != null ? fmtPrice(req.tp, m) : '\u2014') + '</span> / <span class="dn">' + (req.sl != null ? fmtPrice(req.sl, m) : '\u2014') + '</span>' : 'None']);
     order(req, { ref: tick.mark, position: pos, title: 'Confirm ' + name, tags: ['Market' + (req.reduceOnly ? ' \u00b7 Reduce Only' : ''), 'Hotkey'], rows: list, yes: 'Confirm ' + name, forceConfirm: !!note, note }, () => ctx.engine.placeOrder(req));
   }

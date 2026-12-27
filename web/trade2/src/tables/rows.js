@@ -5,7 +5,7 @@
 import { coinIcon } from '../core/coins.js';
 import { esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { price, size, usd, pct, funding, dateTime, dateTimeUtc, tone, TYPE_LABEL } from '../core/format.js';
+import { price, size, usd, pct, funding, dateTime, dateTimeUtc, tone, TYPE_LABEL, pairName } from '../core/format.js';
 import { deskClose, phoneQuick } from './quick.js';
 import { shareButton } from '../share/index.js';
 import { isClosing } from '../share/data.js';
@@ -40,9 +40,14 @@ const hasLiq = (r) => r.liqPrice > 0 && r.liqPrice <= r.markPrice * 10;
 const liqHtml = (r, m) => (hasLiq(r) ? num(price(r.liqPrice, m), 'wa' + (nearLiq(r) ? ' tb-near' : '')) : '<span class="fa" title="No liquidation price in a reachable range">\u2014</span>');
 const fundNote = (r) => 'Funding so far: ' + usd(r.fundingPaid, { sign: true }) + ' (already in your balance)';
 const tpslText = (r, m) => (r.tp ? price(r.tp, m) : '\u2014') + ' / ' + (r.sl ? price(r.sl, m) : '\u2014');
+/* the TP / SL waiting on a resting order: "TP 93,800 / SL 89,900"; narrow tables put the two under each other */
+const attached = (r, m, sep) => [r.tp ? 'TP ' + price(r.tp, m) : '', r.sl ? 'SL ' + price(r.sl, m) : ''].filter(Boolean).join(sep);
 const roleText = (r) => (r.kind === 'order' ? (r.liquidity === 'maker' ? 'Maker' : 'Taker') : (TYPE_LABEL[r.kind] || cap(r.kind)));
 const dirText = (r) => r.direction || sideWord(r.side);
 const filledPct = (r) => (r.wholePosition || !r.size ? DASH : Math.round(r.filled / r.size * 100) + '%');
+/* order history: a whole-position TP / SL that never filled has no size */
+const pastSize = (r, m) => (r.wholePosition && !r.filled ? span('Position', 'mu') : num(size(r.size || r.filled, m)));
+const pastFilled = (r, m) => (r.wholePosition && !r.filled ? num(DASH, 'mu') : num(size(r.filled, m)));
 const sizeText = (r, m) => (r.wholePosition ? 'Entire Position' : size(r.size, m));
 const pnlCell = (v) => num(v ? usd(v, { sign: true }) : DASH, tone(v));
 const payCell = (v) => num(usd(v, { sign: true, d: Math.abs(v) < 0.01 && v ? 4 : 2 }), tone(v));
@@ -70,8 +75,8 @@ export function editFields(r) {
 
 const col = (id, head, sort, html, extra) => ({ id, head, sort, html, ...extra });
 
-const shareTrade = (r) => shareButton(r.market + ' ' + (r.direction ? r.direction : posWord(r.side) + ' position'));
-const marketBtn = (r) => '<button class="tb-mkt" data-act="goto" title="Show ' + esc(r.market) + '">' + coinIcon(r.market, 16) + esc(r.market) + '</button>';
+const shareTrade = (r) => shareButton(pairName(r.market) + ' ' + (r.direction ? r.direction : posWord(r.side) + ' position'));
+const marketBtn = (r) => '<button class="tb-mkt" data-act="goto" data-mkt="' + esc(r.market) + '" title="Show ' + esc(pairName(r.market)) + '">' + coinIcon(r.market, 16) + esc(pairName(r.market)) + '</button>';
 const sidePill = (long, text) => '<span class="pill tb-side ' + (long ? 'ok' : 'no') + '">' + esc(text) + '</span>';
 
 export function columns(ctx, tab, perms, spark, narrow) {
@@ -84,7 +89,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
   if (tab === 'positions') {
     const pnl = col('pnl', 'Unrealized PnL', (r) => r.unrealizedPnl, (r) => '<span title="' + esc(fundNote(r)) + '">' + two(num(usd(r.unrealizedPnl, { sign: true }), tone(r.unrealizedPnl)), num(pct(r.roe), tone(r.unrealizedPnl))) + '</span>');
     const tpsl = col('tpsl', 'TP / SL', null, (r) => (perms.canClose
-      ? '<button class="tb-edit num" data-act="tpsl" aria-haspopup="dialog" aria-label="Edit TP / SL for ' + esc(r.market) + '">' + tpslCell(r, M(r)) + PENCIL + '</button>'
+      ? '<button class="tb-edit num" data-act="tpsl" aria-haspopup="dialog" aria-label="Edit TP / SL for ' + esc(pairName(r.market)) + '">' + tpslCell(r, M(r)) + PENCIL + '</button>'
       : num(tpslCell(r, M(r)))));
     const close = col('act', 'Close', null, (r) => (perms.canClose
       ? deskClose(ctx, perms.env, r, narrow)
@@ -126,6 +131,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
   const marketSide = col('market', 'Market', (r) => r.market, (r) => '<span class="tb-mstack">' + marketBtn(r) + sidePill(r.side === 'buy', sideWord(r.side)) + '</span>', { left: true, stick: true });
   const typeStack = col('type', 'Type', (r) => r.type, (r) => stacked(esc(TYPE_LABEL[r.type] || r.type), r.wholePosition ? pill('Position') : ''), { left: true });
   const orderPrice = (r) => (hasPrice(r) ? editable('price', price(r.price, M(r)), perms.canClose, 'price') : span('Market', 'mu'));
+  const priceTpsl = (r, sep) => (r.tp || r.sl ? two(orderPrice(r), num(attached(r, M(r), sep), 'tb-attach')) : orderPrice(r));
   const orderSize = (r) => (r.wholePosition ? span('Entire Position', 'mu') : editable('size', size(r.size, M(r)), perms.canClose, 'size'));
   const orderTrigger = (r) => (isTrigger(r) && !r.triggered ? editable('triggerPrice', triggerText(r, M(r)), perms.canClose, 'trigger price') : num(r.triggered ? 'Triggered' : DASH, 'mu'));
   const reduce = col('reduce', 'Reduce Only', null, (r) => (r.reduceOnly ? 'Yes' : 'No'), { left: true });
@@ -134,7 +140,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
     timeSplit('createdAt'),
     marketSide,
     typeStack,
-    col('price', 'Price / Trigger', (r) => r.price || 0, (r) => stacked(orderPrice(r), isTrigger(r) ? orderTrigger(r) : '')),
+    col('price', 'Price / Trigger', (r) => r.price || 0, (r) => (isTrigger(r) ? two(orderPrice(r), orderTrigger(r)) : priceTpsl(r, '<br>'))),
     col('size', 'Size / Filled', (r) => r.size, (r) => stacked(orderSize(r), r.wholePosition ? '' : num(filledPct(r)))),
     reduce,
     cancel
@@ -144,7 +150,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
     market(true),
     type,
     side,
-    col('price', 'Price', (r) => r.price || 0, orderPrice),
+    col('price', 'Price', (r) => r.price || 0, (r) => priceTpsl(r, ' / ')),
     col('size', 'Size', (r) => r.size, orderSize),
     col('filled', 'Filled', (r) => (r.size ? r.filled / r.size : 0), (r) => num(filledPct(r))),
     reduce,
@@ -159,7 +165,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
     marketSide,
     typeStack,
     pastPrice,
-    col('size', 'Size / Filled', (r) => r.size, (r) => two(num(size(r.size, M(r))), num(size(r.filled, M(r))))),
+    col('size', 'Size / Filled', (r) => r.size, (r) => two(pastSize(r, M(r)), pastFilled(r, M(r)))),
     status,
     orderId
   ];
@@ -169,8 +175,8 @@ export function columns(ctx, tab, perms, spark, narrow) {
     type,
     side,
     pastPrice,
-    col('size', 'Size', (r) => r.size, (r) => num(size(r.size, M(r)))),
-    col('filled', 'Filled', (r) => r.filled, (r) => num(size(r.filled, M(r)))),
+    col('size', 'Size', (r) => r.size, (r) => pastSize(r, M(r))),
+    col('filled', 'Filled', (r) => r.filled, (r) => pastFilled(r, M(r))),
     status,
     orderId
   ];
@@ -208,7 +214,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
 
 /* ---------- phone cards ---------- */
 const kv = (list) => list.map(([label, value]) => '<div class="tb-kv' + (label === 'TP / SL' ? ' wide' : label === 'Trigger' ? ' two' : '') + '"><span>' + label + '</span><b>' + value + '</b></div>').join('');
-const headRow = (market, pills, right) => coinIcon(market, 20) + '<b class="tb-sym">' + esc(market) + '</b>' + pills + (right ? '<span class="tb-when">' + right + '</span>' : '');
+const headRow = (market, pills, right) => coinIcon(market, 20) + '<b class="tb-sym">' + esc(pairName(market)) + '</b>' + pills + (right ? '<span class="tb-when">' + right + '</span>' : '');
 const btn = (act, label, cls) => '<button class="btn ' + (cls || '') + '" data-act="' + act + '">' + label + '</button>';
 
 /* -> { parts: [[class, html]], swipe: [[act, label, cls, icon]] } */
@@ -248,6 +254,7 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
     const cells = [['Price', hasPrice(r) ? num(price(r.price, m)) : 'Market'], ['Size', r.wholePosition ? sizeText(r, m) : num(sizeText(r, m))], ['Filled', num(filledPct(r))]];
     if (isTrigger(r)) cells.push(['Trigger', num(r.triggered ? 'Triggered' : triggerText(r, m))]);
     cells.push(['Reduce Only', r.reduceOnly ? 'Yes' : 'No']);
+    if (r.tp || r.sl) cells.push(['TP / SL', num(tpslText(r, m))]);
     const can = perms.canClose && editFields(r).length;
     const actions = (can ? btn('edit', 'Edit') : '') + (perms.canCancel ? btn('cancel', 'Cancel', 'tb-red') : '');
     const swipe = [];
@@ -258,7 +265,7 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
   const past = (pills, at, cells) => ({ parts: [['tb-hd', headRow(r.market, pills, when(at))], ['tb-grid', kv(cells)]], swipe: [] });
   if (tab === 'history') {
     return past(sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + (TYPE_LABEL[r.type] || r.type)) + statusPill(r), r.updatedAt,
-      [['Price', num(r.avgFillPrice ? price(r.avgFillPrice, m) : r.price ? price(r.price, m) : 'Market')], ['Size', num(size(r.size, m))], ['Filled', num(size(r.filled, m))]]);
+      [['Price', num(r.avgFillPrice ? price(r.avgFillPrice, m) : r.price ? price(r.price, m) : 'Market')], ['Size', pastSize(r, m)], ['Filled', pastFilled(r, m)]]);
   }
   if (tab === 'fills') {
     return past(sidePill(isLongSide(r.side), dirText(r)) + (isClosing(r) ? shareTrade(r) : ''), r.time,

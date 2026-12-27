@@ -8,6 +8,8 @@
                acct.rules (engine state(), null for Practice): { start, ddType, dailyLoss|null, maxLoss|null, profitTarget|null }
    Fields an older server leaves out map to null rather than to a guess; the floors are always the server's, never recomputed here. */
 
+import { pairName } from '../../core/format.js';
+
 const n = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
 const ms = (v) => (v == null ? null : typeof v === 'number' ? v : Date.parse(v) || null);
 const KIND = { practice: 'practice', eval: 'evaluation', comp: 'evaluation', funded: 'funded' };
@@ -84,7 +86,7 @@ export function toAccount(row, st) {
   const balance = n(S ? S.balance : base.balance);
   const equity = n(S ? S.equity : base.equity);
   const st2 = statusOf({ status, payLock, checksWait });
-  const reason = (A && A.reason) || base.reason || (checksWait && A && A.haltedMarket ? 'Rule checks wait while ' + A.haltedMarket + ' is halted, so you can only close or reduce positions.' : null);
+  const reason = (A && A.reason) || base.reason || (checksWait && A && A.haltedMarket ? 'Rule checks wait while ' + pairName(A.haltedMarket) + ' is halted, so you can only close or reduce positions.' : null);
   const dse = A && n(A.dayStartEquity) != null ? n(A.dayStartEquity) : A && A.rules && A.rules.dailyLoss ? n(A.rules.dailyLoss.base) : null;
   const positions = S ? S.positions.length : n(base.positions) || 0;
   /* the rows the Open Orders table shows (waiting TP / SL sit on their entry order) */
@@ -148,6 +150,8 @@ export function toOrder(o, accountId, extra = {}) {
     triggerPrice: isTpSl ? n(o.trig) : null,
     tif: 'gtc',
     reduceOnly: !!o.reduceOnly,
+    /* a TP / SL with no size of its own closes the whole position */
+    ...(isTpSl && o.sz == null ? { wholePosition: true } : {}),
     tp: null,
     sl: null,
     triggered: isTpSl && n(o.filled) > 0,

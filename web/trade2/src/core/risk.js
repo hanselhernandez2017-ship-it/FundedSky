@@ -13,6 +13,7 @@ export const RULE_SHARE = 0.4;
    One-Click ask first. */
 export const WARN_SHARE = 0.9;
 
+import { pairName } from './format.js';
 const MAJORS = ['BTC', 'ETH'];
 const DEFAULT_FEE = 0.00045;
 const OPENING = ['limit', 'stop-market', 'stop-limit'];
@@ -109,7 +110,7 @@ export function ruleSafeInfo({ account, side, entry, stop, step, market = null, 
       else opp = p.size;
       continue;
     }
-    if (p.sl == null) return { ...out, reason: 'other-no-stop', why: 'Your ' + p.market + ' position has no Stop Loss, so Max Size Inside Limits can\u2019t be worked out.' };
+    if (p.sl == null) return { ...out, reason: 'other-no-stop', why: 'Your ' + pairName(p.market) + ' position has no Stop Loss, so Max Size Inside Limits can\u2019t be worked out.' };
     const sp = stopSlip(p.market);
     other += Math.max(0, dp * (p.markPrice - p.sl)) * p.size + p.size * p.sl * (f + sp);
   }
@@ -117,7 +118,7 @@ export function ruleSafeInfo({ account, side, entry, stop, step, market = null, 
     if (o.reduceOnly || !OPENING.includes(o.type) || !(o.status === 'open' || o.status === 'partially-filled')) continue;
     const rem = Math.max(0, o.size - (o.filled || 0));
     if (!rem) continue;
-    if (o.sl == null) return { ...out, reason: 'order-no-stop', why: 'Your open ' + o.market + ' order has no Stop Loss, so Max Size Inside Limits can\u2019t be worked out.' };
+    if (o.sl == null) return { ...out, reason: 'order-no-stop', why: 'Your open ' + pairName(o.market) + ' order has no Stop Loss, so Max Size Inside Limits can\u2019t be worked out.' };
     const px = o.price || o.triggerPrice;
     other += rem * (Math.abs(px - o.sl) + f * (px + o.sl) + stopSlip(o.market) * o.sl);
   }

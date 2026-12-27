@@ -4,7 +4,7 @@
    Files: index.js (button and sheet), data.js (the trade's numbers), card.js (canvas), logo.js (coin logo for the canvas). */
 
 import { esc, on } from '../core/dom.js';
-import { pct } from '../core/format.js';
+import { pct, pairName } from '../core/format.js';
 import { inFrame } from '../core/env.js';
 import { loadTrade } from './data.js';
 import { drawCard, loadFonts, SHAPES } from './card.js';
@@ -30,7 +30,7 @@ function mountCard(el, ctx, trade) {
   let turn = 0;
   let gone = false;
   const theme = () => chosen.theme || ctx.store.get().theme;
-  const name = () => 'fundedsky-' + trade.market.toLowerCase() + '-' + trade.side + '.png';
+  const name = () => 'fundedsky-' + pairName(trade.market).toLowerCase() + '-' + trade.side + '.png';
   const file = () => new File([blob], name(), { type: 'image/png' });
   const share = canShare && navigator.canShare({ files: [new File([new Uint8Array(1)], 'card.png', { type: 'image/png' })] });
   const acts = [share && ['share', 'Share'], canCopy && ['copy', 'Copy Image'], !inFrame && ['download', 'Download PNG']].filter(Boolean);
@@ -59,7 +59,7 @@ function mountCard(el, ctx, trade) {
     img.width = w;
     img.height = h;
     img.src = canvas.toDataURL('image/png');
-    img.alt = 'PnL card: ' + trade.market + ' ' + (trade.side === 'long' ? 'Long' : 'Short') + ', ' + (trade.leverage ? 'simulated ROE ' : 'simulated price return ') + pct(trade.roe);
+    img.alt = 'PnL card: ' + pairName(trade.market) + ' ' + (trade.side === 'long' ? 'Long' : 'Short') + ', ' + (trade.leverage ? 'simulated ROE ' : 'simulated price return ') + pct(trade.roe);
     canvas.toBlob((b) => {
       if (gone || mine !== turn) return;
       blob = b;

@@ -1,6 +1,7 @@
 /* What the trader is told (feature 11): every notify() call (core/notify.js) and the engine's `events` channel become a toast,
    a short sound and, if asked for and the tab is hidden, a system notification. prefs.sound switches sounds per kind. */
 
+import { pairName } from '../core/format.js';
 import { notify, onNotify } from '../core/notify.js';
 import { toast } from './toast.js';
 import { initSound, playSound } from './sound.js';
@@ -84,9 +85,9 @@ export function initNotify(ctx) {
       const o = ev.data;
       const why = String(o.reason || '');
       /* only orders the engine dropped on its own: the trader's own cancels stay quiet */
-      if (o.status === 'rejected' || (o.status === 'cancelled' && /^(Reduce Only|Nothing to fill)/.test(why))) notify('fill', { title: o.status === 'rejected' ? 'Order Rejected' : 'Order Cancelled', body: o.market + (why ? ': ' + why : ''), tone: 'wa', sound: 'warning', market: o.market });
+      if (o.status === 'rejected' || (o.status === 'cancelled' && /^(Reduce Only|Nothing to fill)/.test(why))) notify('fill', { title: o.status === 'rejected' ? 'Order Rejected' : 'Order Cancelled', body: pairName(o.market) + (why ? ': ' + why : ''), tone: 'wa', sound: 'warning', market: o.market });
     }
-    if (ev.type === 'funding') notify('info', { title: 'Funding ' + (ev.data.payment >= 0 ? 'Received' : 'Paid'), body: ev.data.market + ' ' + ctx.fmt.usd(ev.data.payment, { sign: true }) });
+    if (ev.type === 'funding') notify('info', { title: 'Funding ' + (ev.data.payment >= 0 ? 'Received' : 'Paid'), body: pairName(ev.data.market) + ' ' + ctx.fmt.usd(ev.data.payment, { sign: true }) });
     if (ev.type === 'notice') notify('info', { title: 'Done', body: ev.message, tone: 'up' });
   }
   const offEvents = ctx.engine.subscribe('events', {}, onEvent);

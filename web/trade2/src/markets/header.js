@@ -4,7 +4,7 @@
 import { coinIcon } from '../core/coins.js';
 import { esc, on, h, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { price, pct, num, funding, clock, compactUsd, tone } from '../core/format.js';
+import { price, pct, num, funding, clock, compactUsd, tone, pairName } from '../core/format.js';
 import { paintRange, RANGE_HTML } from './spark.js';
 import { mountPicker } from './picker.js';
 import { glyph, starBtn, paintStar, toggleFav, STATUS_WORD, TIPS } from './shared.js';
@@ -96,13 +96,13 @@ export function mountHeader(el, ctx, opts) {
     paintPrice = pricePainter(el, ctx);
     if (phone) {
       /* the shell shows the compact price in this bar once the price block has scrolled away */
-      el.innerHTML = '<button class="mk-pick" data-tour="market" aria-label="Change market, now ' + esc(m.id) + '">' + coinIcon(m, 20) + '<b class="mk-sym">' + esc(m.id) + '</b>' + ICON.chev + '<span class="mk-lev">' + m.maxLeverage + '×</span></button>' + bellBtn();
+      el.innerHTML = '<button class="mk-pick" data-tour="market" aria-label="Change market, now ' + esc(pairName(m.id)) + '">' + coinIcon(m, 20) + '<b class="mk-sym">' + esc(pairName(m.id)) + '</b>' + ICON.chev + '<span class="mk-lev">' + m.maxLeverage + '×</span></button>' + bellBtn();
       paintBell(ctx, el);
       return;
     }
     const stat = (k, label, tip) => '<span tabindex="0" data-tip="' + esc(tip) + '"><span>' + label + '</span><b data-k="' + k + '"></b></span>';
-    el.innerHTML = '<div class="mk-left">' + glyph(m) + '<div class="mk-id"><div class="mk-l1"><button class="mk-pick" data-tour="market" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="/ Control+K" title="Search Markets ( / or Ctrl+K )" aria-label="Change market, now ' + esc(m.id) + '"><b class="mk-sym" title="' + esc(m.name) + '">' + esc(m.id) + '</b>' + ICON.chev + '</button>' + starBtn(ctx, m.id) + bellBtn() + '<span class="pill wa" tabindex="0" data-k="st" data-tip="" hidden></span></div>'
-      + '<button type="button" class="mk-sub" data-info aria-haspopup="dialog" aria-label="Market info for ' + esc(m.id) + '" title="Market Info">Perpetual · Up To ' + m.maxLeverage + '×</button></div></div>'
+    el.innerHTML = '<div class="mk-left">' + glyph(m) + '<div class="mk-id"><div class="mk-l1"><button class="mk-pick" data-tour="market" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="/ Control+K" title="Search Markets ( / or Ctrl+K )" aria-label="Change market, now ' + esc(pairName(m.id)) + '"><b class="mk-sym" title="' + esc(m.name) + '">' + esc(pairName(m.id)) + '</b>' + ICON.chev + '</button>' + starBtn(ctx, m.id) + bellBtn() + '<span class="pill wa" tabindex="0" data-k="st" data-tip="" hidden></span></div>'
+      + '<button type="button" class="mk-sub" data-info aria-haspopup="dialog" aria-label="Market info for ' + esc(pairName(m.id)) + '" title="Market Info">Perpetual · Up To ' + m.maxLeverage + '×</button></div></div>'
       + '<div class="mk-px"><b data-k="last"></b><span data-k="chg"></span></div>'
       + '<div class="mk-stats">'
       + stat('mark', 'Mark', TIPS.mark)

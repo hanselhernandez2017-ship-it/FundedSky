@@ -4,7 +4,7 @@
 import { coinIcon } from '../core/coins.js';
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { price, usd, num, dateTime } from '../core/format.js';
+import { price, usd, num, dateTime, pairName } from '../core/format.js';
 import { allAlerts, addAlert, removeAlert, clearFired, alertWhat, isPnl, isAbove, isHit, hasPosition } from './alerts.js';
 
 const BELL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9a5.5 5.5 0 0 1 11 0c0 4.6 1.6 6.2 2.2 6.8a.7.7 0 0 1-.5 1.2H4.8a.7.7 0 0 1-.5-1.2C4.9 15.2 6.5 13.6 6.5 9z"/><path d="M10 20.2a2.3 2.3 0 0 0 4 0"/><path d="M12 7.5v5M9.5 10h5"/></svg>';
@@ -52,7 +52,7 @@ export function mountAlerts(el, ctx, opts) {
   const seg = (label, items) => '<div class="mk-seg" role="group" aria-label="' + label + '">' + items.map(([attr, v, text]) => '<button type="button" ' + attr + '="' + v + '">' + text + '</button>').join('') + '</div>';
 
   el.classList.add('mk-al');
-  el.innerHTML = '<form novalidate><div class="mk-alm"><b>' + esc(id) + '</b><span class="mu">Mark <span class="num" data-k="mark">\u2013</span></span><span class="mu" data-k="pnlw" hidden>PnL <span class="num" data-k="pnl"></span></span></div>'
+  el.innerHTML = '<form novalidate><div class="mk-alm"><b>' + esc(pairName(id)) + '</b><span class="mu">Mark <span class="num" data-k="mark">\u2013</span></span><span class="mu" data-k="pnlw" hidden>PnL <span class="num" data-k="pnl"></span></span></div>'
     + seg('Alert type', [['data-type', 'price', 'Price'], ['data-type', 'pnl', 'Unrealized PnL']])
     + seg('Condition', [['data-dir', 'above', 'Above'], ['data-dir', 'below', 'Below']])
     + '<label class="mk-alin"><span data-k="lab"></span><input type="text" autocomplete="off" spellcheck="false" enterkeyhint="done"' + (phone ? '' : ' autofocus') + '></label>'
@@ -96,7 +96,7 @@ export function mountAlerts(el, ctx, opts) {
   function paintPos() {
     const b = el.querySelector('[data-type="pnl"]');
     b.disabled = !pos;
-    b.title = pos ? '' : 'Needs an open ' + id + ' position';
+    b.title = pos ? '' : 'Needs an open ' + pairName(id) + ' position';
     q('pnlw').hidden = !pos;
     if (pos) {
       setText(q('pnl'), usd(pos.unrealizedPnl, { sign: true }));
@@ -113,8 +113,8 @@ export function mountAlerts(el, ctx, opts) {
     const mk = ctx.market(a.market);
     const acc = isPnl(a.kind) && a.accountId && a.accountId !== ctx.store.get().accountId ? ctx.account(a.accountId) : null;
     const when = a.firedAt ? 'Triggered ' + dateTime(a.firedAt) : 'Created ' + dateTime(a.createdAt || ctx.now());
-    return '<li>' + coinIcon(a.market, 24) + '<span class="mk-alt"><b>' + esc(a.market) + '</b> <span>' + esc(alertWhat(a, mk)) + '</span><small class="mu">' + esc(when + (acc ? ' \u00b7 ' + acc.label : '') + (!a.firedAt && isPnl(a.kind) && hasPosition(a) === false ? ' \u00b7 No Open Position' : '')) + '</small></span>'
-      + '<button type="button" class="mk-aldel" data-del="' + esc(a.id) + '" aria-label="Delete alert, ' + esc(a.market + ' ' + alertWhat(a, mk)) + '" title="Delete Alert">' + ICON.close + '</button></li>';
+    return '<li>' + coinIcon(a.market, 24) + '<span class="mk-alt"><b>' + esc(pairName(a.market)) + '</b> <span>' + esc(alertWhat(a, mk)) + '</span><small class="mu">' + esc(when + (acc ? ' \u00b7 ' + acc.label : '') + (!a.firedAt && isPnl(a.kind) && hasPosition(a) === false ? ' \u00b7 No Open Position' : '')) + '</small></span>'
+      + '<button type="button" class="mk-aldel" data-del="' + esc(a.id) + '" aria-label="Delete alert, ' + esc(pairName(a.market) + ' ' + alertWhat(a, mk)) + '" title="Delete Alert">' + ICON.close + '</button></li>';
   }
 
   function paintList() {

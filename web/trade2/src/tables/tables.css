@@ -277,3 +277,5 @@ th .tb-link{font-size:11px;padding:2px}
 .tb-pseg button:active{background:var(--p3)}
 .tb-quick .tb-hint{margin-top:8px}
 .tb-quickwrap+.tb-act{margin-top:8px}
+/* TP / SL waiting on a resting order, under its price */
+.tb .tb-attach{white-space:nowrap}

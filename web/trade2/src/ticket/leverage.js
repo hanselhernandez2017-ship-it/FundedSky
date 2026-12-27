@@ -2,7 +2,7 @@
    Nothing changes until Confirm; the engine's refusal shows inline. */
 
 import { esc, on } from '../core/dom.js';
-import { usd } from '../core/format.js';
+import { usd, pairName } from '../core/format.js';
 import { slider } from './slider.js';
 
 const WHY = {
@@ -23,10 +23,10 @@ export function openLeverage(ctx, { account, market, lev, hasPosition, onDone })
       el.innerHTML = '<div class="tk tk-levs">'
         + (modes.length > 1 ? '<div class="tk-seg" role="group" aria-label="Margin mode">' + modes.map((k) => '<button type="button" data-mm="' + k + '"' + (hasPosition && k !== lev.marginMode ? ' disabled' : '') + '>' + (k === 'cross' ? 'Cross' : 'Isolated') + '</button>').join('') + '</div>' : '')
         + '<p class="tk-note" data-why></p>'
-        + (hasPosition && modes.length > 1 ? '<p class="tk-note">Close your ' + esc(market.id) + ' position before switching between Cross and Isolated.</p>' : '')
+        + (hasPosition && modes.length > 1 ? '<p class="tk-note">Close your ' + esc(pairName(market.id)) + ' position before switching between Cross and Isolated.</p>' : '')
         + '<div class="tk-step"><button type="button" data-d="-1" aria-label="Lower leverage">\u2212</button><label class="tk-stepv"><input class="num" data-lev inputmode="numeric" autocomplete="off" aria-label="Leverage"><em>×</em></label><button type="button" data-d="1" aria-label="Raise leverage">+</button></div>'
         + '<div data-slider></div><div class="tk-ticks num">' + ticks.map((t) => '<button type="button" data-t="' + t + '" style="left:' + (max > 1 ? (t - 1) / (max - 1) * 100 : 0) + '%">' + t + '×</button>').join('') + '</div>'
-        + '<div class="tk-pv"><div><span data-maxl></span><b class="num" data-maxv></b></div><div><span>' + esc(market.id) + ' Max Leverage</span><b class="num">' + max + '×</b></div></div>'
+        + '<div class="tk-pv"><div><span data-maxl></span><b class="num" data-maxv></b></div><div><span>' + esc(pairName(market.id)) + ' Max Leverage</span><b class="num">' + max + '×</b></div></div>'
         + '<div class="tk-err" role="alert" hidden></div>'
         + '<div class="tk-btns"><button type="button" class="btn" data-no>Cancel</button><button type="button" class="btn pri" data-yes autofocus></button></div></div>';
       const box = el.firstElementChild;

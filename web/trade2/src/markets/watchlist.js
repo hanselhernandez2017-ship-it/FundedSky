@@ -5,7 +5,7 @@
 
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { price, pct } from '../core/format.js';
+import { price, pct, pairName } from '../core/format.js';
 import { paintSpark, REFRESH_MS } from './spark.js';
 import { glyph, starBtn, toggleFav, STATUS_WORD } from './shared.js';
 
@@ -29,11 +29,11 @@ export function mountWatchlist(el, ctx, opts) {
     const st = STATUS_WORD[m.status];
     return '<div class="mk-wr" role="listitem" data-id="' + esc(m.id) + '">'
       + '<span class="mk-wic">' + glyph(m) + starBtn(ctx, m.id) + '</span>'
-      + '<button type="button" class="mk-wgo"' + (cur ? ' aria-current="true"' : '') + ' title="' + esc(m.id + ' \u00b7 ' + m.name + (st ? ' \u00b7 ' + st : '') + (page ? '' : ' (drag to reorder)')) + '">'
+      + '<button type="button" class="mk-wgo"' + (cur ? ' aria-current="true"' : '') + ' title="' + esc(pairName(m.id) + ' \u00b7 ' + m.name + (st ? ' \u00b7 ' + st : '') + (page ? '' : ' (drag to reorder)')) + '">'
       + '<span class="mk-wn"><b>' + esc(m.base) + '</b><small' + (st ? ' class="wa"' : '') + '>' + esc(st || m.name) + '</small></span>'
       + '<span class="mk-spk" data-k="s"></span>'
       + '<span class="mk-wp"><span class="num" data-k="p"></span><span class="num" data-k="c"></span></span></button>'
-      + '<button type="button" class="mk-wgrip" aria-label="Move ' + esc(m.id) + ', use the arrow keys">' + ICON.grip + '</button></div>';
+      + '<button type="button" class="mk-wgrip" aria-label="Move ' + esc(pairName(m.id)) + ', use the arrow keys">' + ICON.grip + '</button></div>';
   }
 
   function render() {

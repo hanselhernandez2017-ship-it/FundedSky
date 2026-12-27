@@ -7,7 +7,7 @@
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { createSparks } from './spark.js';
-import { size, price, usd, tone } from '../core/format.js';
+import { size, price, usd, tone, pairName } from '../core/format.js';
 import { columns, cardParts } from './rows.js';
 import { openEditor, tpslForm, closeLimitForm, orderForm, closeConfirm, parseNum, report, send } from './editors.js';
 import { createSwipe } from './swipe.js';
@@ -130,7 +130,7 @@ function mountTables(el, ctx, opts) {
       el.querySelector('.tb-sub').hidden = !past || !signedIn;
       el.querySelectorAll('[data-sub]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sub === tab)));
       el.querySelectorAll('[data-scope]').forEach((b) => {
-        if (b.dataset.scope) setText(b, ctx.store.get().market + ' Only');
+        if (b.dataset.scope) setText(b, pairName(ctx.store.get().market) + ' Only');
         b.setAttribute('aria-pressed', String(!!b.dataset.scope === onlyThis()));
       });
       range.hidden = !past;
@@ -196,7 +196,7 @@ function mountTables(el, ctx, opts) {
     const more = PAST.includes(tab) && (data[tab] || []).length >= view.limit;
     if (!rows.length) {
       const all = (data[tab] || []).length;
-      const filtered = onlyThis() && all ? ['No ' + NOUN[tab] + ' On ' + ctx.store.get().market, 'Turn off This Market Only to see the other markets.']
+      const filtered = onlyThis() && all ? ['No ' + NOUN[tab] + ' On ' + pairName(ctx.store.get().market), 'Turn off This Market Only to see the other markets.']
         : PAST.includes(tab) && all ? ['Nothing In This Time Range', 'Pick a longer range to see older rows.'] : EMPTY[tab];
       if (phone && onlyThis() && all) filtered[1] = 'Choose All Markets to see the other markets.';
       const cta = onlyThis() && all ? '<button class="btn sm" data-act="allmarkets">Show All Markets</button>' : PAST.includes(tab) && all ? '' : tab === 'funding' ? '' : tradeCta();
@@ -231,7 +231,7 @@ function mountTables(el, ctx, opts) {
       node.className = 'tb-sw';
       const cmp = shapeParts.some(([cls]) => cls === 'tb-xtra');
       node.innerHTML = '<div class="tb-under"></div><article class="tb-card' + (cmp ? ' cmp' : '') + '">' + shapeParts.map(([cls], i) => '<div class="' + cls + '" data-s="' + i + '"></div>').join('')
-        + (cmp ? '<button type="button" class="tb-exp" data-act="expand" aria-expanded="false" aria-label="Details for ' + esc(key) + '">' + ICON.chev + '</button>' : '') + '</article>';
+        + (cmp ? '<button type="button" class="tb-exp" data-act="expand" aria-expanded="false" aria-label="Details for ' + esc(pairName(key)) + '">' + ICON.chev + '</button>' : '') + '</article>';
       node.querySelector('.tb-under').inert = true;
     } else {
       node = document.createElement('tr');
@@ -429,7 +429,7 @@ function mountTables(el, ctx, opts) {
     const r = await send(ctx, () => ctx.engine.modifyOrder({ accountId: accountId(), orderId: order.id, [edit.field]: v }));
     edit.busy = false;
     if (!report(ctx, r)) { if (form.isConnected) { form.querySelector('[type=submit]').disabled = false; input.focus(); } return; }
-    ctx.toast({ title: 'Order Changed', body: order.market, tone: 'ok' });
+    ctx.toast({ title: 'Order Changed', body: pairName(order.market), tone: 'ok' });
     if (inline === edit) endInline(false);
   }
 
@@ -442,7 +442,7 @@ function mountTables(el, ctx, opts) {
     if (!report(ctx, r)) return;
     const accId = accountId();
     const what = order.type === 'take-profit' && order.wholePosition ? 'Take Profit Removed' : order.type === 'stop-loss' && order.wholePosition ? 'Stop Loss Removed' : 'Order Cancelled';
-    ctx.toast({ title: what, body: (order.side === 'buy' ? 'Buy ' : 'Sell ') + (order.wholePosition ? order.market : size(order.size, m) + ' ' + m.base + ' @ ' + price(order.price || order.triggerPrice, m)), action: { label: 'Undo', onClick: () => restore(accId, order) } });
+    ctx.toast({ title: what, body: (order.side === 'buy' ? 'Buy ' : 'Sell ') + (order.wholePosition ? pairName(order.market) : size(order.size, m) + ' ' + m.base + ' @ ' + price(order.price || order.triggerPrice, m)), action: { label: 'Undo', onClick: () => restore(accId, order) } });
   }
 
   /* Undo a cancel: put a TP / SL back on the position (a TP / SL row is never placed as an order: the live engine has no
@@ -452,7 +452,7 @@ function mountTables(el, ctx, opts) {
     if (order.type === 'take-profit' || order.type === 'stop-loss') {
       const tp = order.type === 'take-profit';
       const r = await send(ctx, () => ctx.engine.setPositionTpSl({ accountId: id, market: order.market, [tp ? 'tp' : 'sl']: order.triggerPrice }));
-      if (report(ctx, r)) ctx.toast({ title: tp ? 'Take Profit Restored' : 'Stop Loss Restored', body: order.market + (order.wholePosition ? '' : ': on the whole position'), tone: 'ok' });
+      if (report(ctx, r)) ctx.toast({ title: tp ? 'Take Profit Restored' : 'Stop Loss Restored', body: pairName(order.market) + (order.wholePosition ? '' : ': on the whole position'), tone: 'ok' });
       return;
     }
     const m = ctx.market(order.market);
@@ -465,7 +465,7 @@ function mountTables(el, ctx, opts) {
       mark = tick ? tick.mark : null;
     } catch (e) { console.warn(e); }
     if (!(await confirmOrder(ctx, req, { source: 'table', ref: req.price || req.triggerPrice || mark, mark, position: pos }))) return;
-    if (report(ctx, await send(ctx, () => ctx.engine.placeOrder(req)))) ctx.toast({ title: 'Order Restored', body: order.market, tone: 'ok' });
+    if (report(ctx, await send(ctx, () => ctx.engine.placeOrder(req)))) ctx.toast({ title: 'Order Restored', body: pairName(order.market), tone: 'ok' });
   }
 
   function openFor(btn, title, mount) {
@@ -481,7 +481,7 @@ function mountTables(el, ctx, opts) {
     const id = accountId();
     const pos = key && data.positions.find((p) => p.market === key);
     const order = key && data.orders.find((o) => o.id === key);
-    const posTitle = () => pos.market + ' ' + (pos.side === 'long' ? 'Long ' : 'Short ') + size(pos.size, ctx.market(pos.market));
+    const posTitle = () => pairName(pos.market) + ' ' + (pos.side === 'long' ? 'Long ' : 'Short ') + size(pos.size, ctx.market(pos.market));
     if (name === 'tpsl' && pos) openFor(btn, 'TP / SL · ' + posTitle(), tpslForm(ctx, id, pos));
     else if (name === 'share' && pos) { closeEditor(); openShare(ctx, { accountId: id, market: pos.market }); }
     else if (name === 'share' && key) { closeEditor(); openShare(ctx, { accountId: id, fillId: key }); }
@@ -496,7 +496,7 @@ function mountTables(el, ctx, opts) {
     else if (name === 'more') { view.limit += PAGE; loadPast(); }
     else if (name === 'retry') watch();
     else if (name === 'copy') copyId(btn.textContent);
-    else if (name === 'goto') ctx.router.go('trade', key && pos ? pos.market : btn.textContent);
+    else if (name === 'goto') ctx.router.go('trade', key && pos ? pos.market : btn.dataset.mkt);
     else if (name === 'allmarkets') setOnly(false);
     else if (name === 'toticket') focusTicket();
     else if (name === 'expand') {

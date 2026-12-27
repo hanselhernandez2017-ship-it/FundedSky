@@ -19,6 +19,7 @@
      or tap, dashed connectors for closed trades in view; with the position lines, a light P&L band from entry to mark and a
      "Liq." edge pill when the liquidation price is off the visible range. */
 
+import { pairName } from '../core/format.js';
 import { esc, setText } from '../core/dom.js';
 import * as calc from './calc.js';
 import { CI } from './ui.js';
@@ -763,7 +764,7 @@ export function createOverlay(o) {
   function removeAlert(a) {
     const before = ctx.store.get().alerts || [];
     ctx.store.set({ alerts: before.filter((x) => x.id !== a.id) });
-    ctx.toast({ title: 'Alert Deleted', body: a.market + ' ' + fp(a.value), tone: '', action: { label: 'Undo', onClick: () => { const now = ctx.store.get().alerts || []; if (!now.some((x) => x.id === a.id)) ctx.store.set({ alerts: now.concat(a) }); } } });
+    ctx.toast({ title: 'Alert Deleted', body: pairName(a.market) + ' ' + fp(a.value), tone: '', action: { label: 'Undo', onClick: () => { const now = ctx.store.get().alerts || []; if (!now.some((x) => x.id === a.id)) ctx.store.set({ alerts: now.concat(a) }); } } });
   }
 
   async function apply(d, px) {
@@ -786,7 +787,7 @@ export function createOverlay(o) {
       r = { ok: false, message: 'No connection. Try again in a moment.' };
     }
     if (r && r.ok) {
-      ctx.toast({ title: word + ' Moved To ' + fp(px), body: m.id, tone: 'sk' });
+      ctx.toast({ title: word + ' Moved To ' + fp(px), body: pairName(m.id), tone: 'sk' });
       setTimeout(() => { override.delete(d.key); sync(); }, 400);
     } else {
       override.delete(d.key);
@@ -804,7 +805,7 @@ export function createOverlay(o) {
       const p = d.pos;
       ctx.confirm({
         title: 'Close Position?',
-        body: '<p class="num">' + esc((p.side === 'long' ? 'Long ' : 'Short ') + ctx.fmt.size(p.size, m) + ' ' + m.base + ' on ' + m.id) + '</p><p>Closes at market. Est. PnL <b class="num ' + (p.unrealizedPnl >= 0 ? 'up' : 'dn') + '">' + esc(ctx.fmt.usd(p.unrealizedPnl, { sign: true })) + '</b></p>',
+        body: '<p class="num">' + esc((p.side === 'long' ? 'Long ' : 'Short ') + ctx.fmt.size(p.size, m) + ' ' + m.base + ' on ' + pairName(m.id)) + '</p><p>Closes at market. Est. PnL <b class="num ' + (p.unrealizedPnl >= 0 ? 'up' : 'dn') + '">' + esc(ctx.fmt.usd(p.unrealizedPnl, { sign: true })) + '</b></p>',
         yes: 'Close At Market',
         tone: 'no',
         onYes: async () => {
@@ -822,7 +823,7 @@ export function createOverlay(o) {
     } catch (e) {
       r = { ok: false, message: 'No connection. Check your positions and open orders before trying again.' };
     }
-    if (r && r.ok) ctx.toast({ title: d.kind === 'tp' ? 'Take Profit Removed' : d.kind === 'sl' ? 'Stop Loss Removed' : 'Order Cancelled', body: d.kind === 'tp' || d.kind === 'sl' ? m.id : d.text, tone: '' });
+    if (r && r.ok) ctx.toast({ title: d.kind === 'tp' ? 'Take Profit Removed' : d.kind === 'sl' ? 'Stop Loss Removed' : 'Order Cancelled', body: d.kind === 'tp' || d.kind === 'sl' ? pairName(m.id) : d.text, tone: '' });
     else ctx.toast({ title: 'Not Changed', body: (r && r.message) || '', tone: 'no' });
   }
 

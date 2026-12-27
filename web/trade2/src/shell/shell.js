@@ -21,7 +21,7 @@
 import { mountSlots } from '../core/mounts.js';
 import { on, setText, esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { timeUtc } from '../core/format.js';
+import { timeUtc, pairName } from '../core/format.js';
 import { inFrame } from '../core/env.js';
 import { initResize } from './resize.js';
 import { navLinks, siteBase } from './links.js';
@@ -296,7 +296,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
   function openTicket(side, extra = {}) {
     store.set({ ticketSide: side });
     if (closeTicket) closeTicket();
-    closeTicket = ctx.sheet({ title: store.get().market, mount: 'ticket', opts: { side, ...extra }, onClose: () => { closeTicket = null; } });
+    closeTicket = ctx.sheet({ title: pairName(store.get().market), mount: 'ticket', opts: { side, ...extra }, onClose: () => { closeTicket = null; } });
   }
 
   const off = [
