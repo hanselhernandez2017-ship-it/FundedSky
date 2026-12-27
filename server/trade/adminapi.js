@@ -24,7 +24,8 @@
 // perpsAct): Close needs the same second person (Team › Approval Rules, kind 'close' on the FundedSky account, so either board can
 // complete it); the trader is told a neutral reason, and the staff reason stays in the audit log. Until the engine runs here
 // (feed off) the board shows them as Coming Soon.
-// Audit actions: trade.market.status, trade.market.oi, trade.halt.all, trade.halt.resume, trade.staff.pause|unpause|close.
+// Audit actions: trade.market.status, trade.market.oi, trade.halt.all, trade.halt.resume, trade.staff.pause|unpause|close,
+// trade.v2.mode (the Trade 2 switch, kv trade.v2, admins only; read by server/trade/version.js).
 'use strict';
 
 const express = require('express');
@@ -268,6 +269,35 @@ function mount(app, deps = {}) {
     if (act === 'unpause') await db().q("UPDATE accounts SET sim = COALESCE(sim, '{}'::jsonb) - 'paused' - 'riskPause' WHERE id=$1", [a.fs_account]);
     await log({ ok: true });
     return { ok: true, act, result: r && typeof r === 'object' ? r : null };
+  }));
+
+  // Trade 2 switch (server/trade/version.js): which page trade.<base> serves. Admins only, read and change.
+  // POST { mode: 'off'|'staff'|'all', beta?: [users.id] (left out = kept), reason, confirm: true }. Audit trade.v2.mode.
+  const VER = () => require('./version');
+  const needAdminRole = (u) => { if (!u || u.role !== 'admin') bad('Only admins can switch the trading platform version.', 403); };
+  const v2Out = async (s) => { const ids = s.beta || []; const us = ids.length ? await db().all('SELECT id, tid, email, first, last, role FROM users WHERE id = ANY($1)', [ids]) : []; return { mode: s.mode, beta: ids, users: us, by: s.by || null, at: s.at || null, modes: VER().MODES }; };
+  R.get('/v2', h(async (req) => { needAdminRole(req.user); VER().clear(); return v2Out(await VER().read(db())); }));
+  R.post('/v2', h(async (req) => {
+    needAdminRole(req.user); const b = obj(req.body); confirmed(b); const V = VER();
+    if (!V.MODES.includes(b.mode)) bad('Choose Off, Staff or Everyone.');
+    let beta;
+    if (b.beta !== undefined) {
+      if (!Array.isArray(b.beta) || b.beta.length > V.MAX_BETA) bad(`List at most ${V.MAX_BETA} user IDs for the beta.`);
+      beta = [...new Set(b.beta.map(Number))]; if (beta.some((n) => !Number.isSafeInteger(n) || n <= 0)) bad('Beta users are listed by their user ID (a whole number).');
+      const found = beta.length ? (await db().all('SELECT id FROM users WHERE id = ANY($1)', [beta])).map((r) => r.id) : [];
+      const miss = beta.filter((n) => !found.includes(n)); if (miss.length) bad('No user with ID ' + miss.slice(0, 5).join(', ') + '.');
+    }
+    const reason = reasonOf(b);
+    const out = await db().tx(async (t) => {
+      const cur = await lockKv(t, V.KEY); const was = V.norm(cur); const to = { mode: b.mode, beta: beta === undefined ? was.beta : beta };
+      const same = was.mode === to.mode && was.beta.length === to.beta.length && was.beta.every((x, i) => x === to.beta[i]);
+      if (same) return { changed: false, v: Object.assign({}, cur, was) };
+      const v = Object.assign({}, to, { by: req.user.id, at: new Date().toISOString() }); await saveKv(t, V.KEY, v);
+      await auditIn(t, req.user.id, 'trade.v2.mode', 'trade.v2', { from: was.mode, to: to.mode, betaFrom: was.beta, betaTo: to.beta, reason });
+      return { changed: true, v };
+    });
+    V.clear();
+    return Object.assign({ ok: true, changed: out.changed }, await v2Out(Object.assign(V.norm(out.v), { by: out.v.by || null, at: out.v.at || null })));
   }));
 
   app.use('/api/admin/trade', R);
