@@ -46,7 +46,7 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 ## From the Trade 2 "Easy To Trade" risk review (2026-12-26, /tmp/team/trade2/easy/risk-review.md)
 - [ENG/RISK] `server/riskscan.js` roundTrips counts a chain of Reverse flips as one round trip, hiding fast flips from the `latency` detector. Split flips before Reverse goes live (server/, reviewer sign-off).
 - [ENG] Live engine: check that the old stop and take profit rows are removed after a position flip.
-- [ENG] Trade 2 mock `dayRoll` should use max(balance, equity) like live.
+- [done] Trade 2 mock dayRoll already uses max(balance, equity) (ledger.js:612).
 - [ENG] Real Trade 2 adapter must send the trailed Max Loss floor and allow a null `dailyLoss`.
 - [RISK] After launch, watch the `latency`/`hft` alert and payout-hold rate (one-click, hotkeys, Reverse).
 - [LEG/owner] For the lawyer (Trade 2 easy-trading round, /tmp/team/trade2/easy/leg-review.md): (1) can a sizing helper coexist with Terms 4.3 line 93 ("risking most of the allowed loss on a single trade"), and what share is safe (default set to 40% of today's loss room); (2) is any "safe" label acceptable (renamed to "Max Size Inside Limits"); (3) is a One-Click note that the first order ends the 14-day refund option needed; (4) Terms line 5 says "Florida limited liability company" but the company is MEGATRADER HOLDINGS INC.
