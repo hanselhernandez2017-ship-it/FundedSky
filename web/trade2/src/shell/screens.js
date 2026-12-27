@@ -3,6 +3,7 @@
 
 import { on, setText } from '../core/dom.js';
 import { price, pct } from '../core/format.js';
+import { tradingHtml, initTrading } from './settings.js';
 
 export function initMiniPrice(root, ctx) {
   const head = root.querySelector('.t2-phd');
@@ -37,9 +38,9 @@ export function initMiniPrice(root, ctx) {
 
 const SWITCHES = [['confirmOrders', 'Confirm Orders', 'Check every order before it is sent'], ['orderLines', 'Show Order Lines On Chart', 'Positions, orders, TP and SL'], ['flash', 'Flash Prices', 'A short tint when the price moves']];
 
-export function settingsHtml(prefs) {
-  const p = prefs || {};
-  return '<section class="t2-card t2-set" aria-label="Trading settings"><h2>Trading Settings</h2>'
+export function settingsHtml(ctx) {
+  const p = ctx.store.get().prefs || {};
+  return tradingHtml(ctx, ctx.store.get().layout) + '<section class="t2-card t2-set" aria-label="Ticket settings"><h2>Ticket Settings</h2>'
     + SWITCHES.map(([k, l, d]) => '<button class="t2-sw" role="switch" aria-checked="' + (p[k] !== false) + '" data-pref="' + k + '"><span><b>' + l + '</b><span class="mu">' + d + '</span></span><i aria-hidden="true"></i></button>').join('')
     + '<div class="t2-prow"><span>Default Size Unit</span><div class="t2-seg" role="group" aria-label="Default size unit"><button data-unit="coin" aria-pressed="' + (p.sizeUnit !== 'usd') + '">Coin</button><button data-unit="usd" aria-pressed="' + (p.sizeUnit === 'usd') + '">USD</button></div></div></section>';
 }
@@ -47,6 +48,7 @@ export function settingsHtml(prefs) {
 export function initSettings(root, ctx) {
   const set = (patch) => ctx.store.set({ prefs: { ...ctx.store.get().prefs, ...patch } });
   const offs = [
+    initTrading(root, ctx),
     on(root, 'click', '[data-pref]', (e, b) => {
       const v = b.getAttribute('aria-checked') !== 'true';
       b.setAttribute('aria-checked', String(v));

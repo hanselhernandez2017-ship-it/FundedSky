@@ -1,8 +1,10 @@
 /* Keyboard shortcuts (spec §12). The shell owns market search, the timeframe digits and the help list; the chart owns its
-   drawing and undo keys, and anything it already handled (preventDefault) is left alone. No single key sends an order. */
+   drawing and undo keys, and anything it already handled (preventDefault) is left alone. No single key sends an order.
+   Trading keys (feature 4, trade-keys.js): only with prefs.tradeKeys on, only with Shift, never while typing. */
 
 import { TIMEFRAMES } from '../engine/adapter.js';
 import { openShortcuts } from './menu.js';
+import { initTradeKeys } from './trade-keys.js';
 
 const TF = { '1': '1m', '5': '5m', '15': '15m', '60': '1h', '240': '4h', '1440': '1d', '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d', 'd': '1d', 'h': '1h' };
 
@@ -10,6 +12,7 @@ export function initKeys(root, ctx) {
   let buf = '';
   let timer = null;
   let hud = null;
+  const trade = initTradeKeys(ctx);
 
   function clear() {
     buf = '';
@@ -43,10 +46,12 @@ export function initKeys(root, ctx) {
   }
 
   function key(e) {
-    if (e.defaultPrevented || document.documentElement.classList.contains('t2-locked')) return;
+    const html = document.documentElement.classList;
+    if (e.defaultPrevented || html.contains('t2-locked') || html.contains('t2-touring')) return;
     const t = e.target;
     const typing = t && t.closest && t.closest('input,textarea,select,[contenteditable=true]');
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); search(); return; }
+    if (!typing && trade(e)) { e.preventDefault(); clear(); return; }
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     const inChart = !!(t && t.closest && t.closest('[data-mount="chart"]'));
     /* with focus in the chart, "/" belongs to the chart (indicators, spec §5.5) */

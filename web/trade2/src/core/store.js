@@ -21,6 +21,7 @@
      templates   [{ id, name, side?, sizeMode:'usd'|'coin'|'risk', size, leverage?, tpPct?, slPct?, type }]  ticket (saved)
      alerts      [{ id, market, kind:'above'|'below'|'pnl-above'|'pnl-below', value, note?, createdAt, firedAt? }]  alerts (saved)
      tourDone    bool, the first-trade guide was finished or skipped            shell (saved)
+     ticketSize  { market, accountId, size (base units), tp?, sl? } | null      ticket publishes; trading hotkeys read it
    Shared helpers: core/notify.js (notify(kind,data): toast, sound, system notice), core/risk.js (risk sizing). */
 
 /* Saved keys live in localStorage as "fs.t2.<key>" (spec §13), one entry per key, JSON. */
