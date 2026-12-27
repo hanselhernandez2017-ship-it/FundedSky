@@ -99,6 +99,11 @@ html.t2-live .t2-foot a,html.t2-live .t2-pnote a{color:inherit;text-decoration:u
 .t2-hud b{color:var(--tx);font-size:18px;font-weight:500}
 .t2-hud span{border:1px solid var(--ln);border-radius:4px;padding:var(--sp-2) var(--sp-6);font-size:11px}
 
+@media not all and (orientation:landscape) and (max-height:500px){
+  .t2[data-layout=phone] .t2-phd>.t2-acct,.t2[data-layout=phone] .t2-phd>.t2-signin{display:none}
+  .t2[data-layout=phone] .t2-phm{min-height:48px}
+  .t2[data-layout=phone] .t2-phd{padding-top:var(--sat)!important}
+}
 /* phone: one continuous scrolling document; sticky market header and tabs; only Buy / Sell at the bottom, clear of the
    home indicator */
 html.t2-phone,html.t2-phone body{overscroll-behavior-y:none;height:auto;min-height:100%}
@@ -124,6 +129,9 @@ html[data-theme=light] .t2-phd,html[data-theme=light] .t2-phead{background:var(-
 .t2-acct b{font-weight:600}
 .t2-acct svg{color:var(--mu)}
 .t2-signin{height:36px;flex:0 0 auto}
+/* phone: the account bar is the header's first line; a phone turned sideways keeps the one-line header with the chip */
+.t2-abar{flex:0 0 auto;width:calc(100% + 20px + var(--sal) + var(--sar));margin:0 calc(-4px - var(--sar)) 0 calc(-16px - var(--sal));padding:0 var(--sar) 0 var(--sal);border-bottom:1px solid var(--ln2)}
+@media (max-width:359px){.t2-abar{width:calc(100% + 16px + var(--sal) + var(--sar));margin-left:calc(-12px - var(--sal))}}
 .t2-mini{display:none;flex-direction:column;align-items:flex-end;line-height:1.25;white-space:nowrap;margin-right:4px}
 .t2-mini b{font-size:14px;font-weight:600}
 .t2-mini i{font-style:normal;font-size:11px}
@@ -302,6 +310,7 @@ html[data-theme=light] .t2-dot{box-shadow:0 0 0 4px var(--p1)}
 /* a phone turned sideways, outside the chart overlay: only one slim header stays; the chart takes the height */
 @media (orientation:landscape) and (max-height:500px){
   .t2[data-layout=phone]{--pact:56px}
+  .t2[data-layout=phone] .t2-abar{display:none}
   .t2[data-layout=phone] .t2-pact{padding-top:4px;padding-bottom:calc(4px + var(--sab))}
   .t2[data-layout=phone] .t2-pact button{height:44px}
   .t2[data-layout=phone]:not(.t2-land) .t2-ptabs{position:relative;top:0}
@@ -359,6 +368,9 @@ html[data-theme=light] .t2-land .t2-ppanel[data-panel=chart]{background:var(--p1
 .t2-sheet{position:absolute;background:var(--p1);border:1px solid var(--ln);box-shadow:var(--shadow);display:flex;flex-direction:column}
 .t2-sheet.bottom{left:0;right:0;bottom:var(--kb,0px);max-height:calc(100dvh - 48px - var(--kb,0px));border-radius:var(--r-sheet) var(--r-sheet) 0 0;border-bottom:0;transform:translate3d(0,100%,0);padding-bottom:var(--sab);transition:transform .2s var(--ease)}
 .t2-sheet.bottom.kb{padding-bottom:0}
+.t2-scrim.drop{background:linear-gradient(to bottom,transparent var(--drop),var(--scrim) var(--drop));-webkit-backdrop-filter:none;backdrop-filter:none}
+.t2-sheet.drop{left:0;right:0;top:var(--drop);max-height:calc(100dvh - var(--drop) - var(--sp-16) - var(--sab));border-width:0 0 1px;border-radius:0 0 var(--r-sheet) var(--r-sheet);padding:0 var(--sar) 0 var(--sal);overflow:hidden}
+.t2-sheet.drop>.t2-drag{display:none}
 .t2-sheet.bottom:not(.kb)>.t2-sbody{padding-bottom:4px}
 .t2-sheet.side{top:0;right:0;bottom:var(--kb,0px);width:calc(360px + var(--sar));max-width:100vw;border-width:0 0 0 1px;padding:var(--sat) var(--sar) var(--sab) 0;transform:translate3d(100%,0,0);transition:transform .2s var(--ease)}
 .t2-scrim[data-open="1"] .t2-sheet.side{transform:none;transition:transform .26s var(--ease-sheet)}

@@ -5,7 +5,7 @@ import { esc, on, h, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { usd } from '../core/format.js';
 import { paintEquity, hasEquity, dropEquity, isSample } from './equity.js';
-import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole, lossRoom } from './parts.js';
+import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole, lossRoom, nameHtml, nameText } from './parts.js';
 
 const TABS = [['all', 'All'], ['funded', 'Funded'], ['challenges', 'Challenges']];
 const GROUPS = [['practice', 'Practice'], ['evaluation', 'Challenges'], ['funded', 'Funded']];
@@ -52,7 +52,7 @@ function itemHtml(ctx, a) {
   const cur = a.id === ctx.store.get().accountId;
   return '<div class="ac-line' + (readOnly(a) ? ' off' : '') + '" data-line="' + esc(a.id) + '">'
     + '<button type="button" class="ac-item" data-acc="' + esc(a.id) + '" aria-current="' + cur + '">'
-    + '<span class="ac-l1"><span class="pill sk">' + phaseLabel(a) + '</span><b class="ac-nm">' + esc(a.label) + '</b><b class="num ac-eq" data-eq></b></span>'
+    + '<span class="ac-l1"><span class="pill sk">' + phaseLabel(a) + '</span><b class="ac-full">' + nameHtml(a) + '</b><b class="num ac-eq" data-eq></b></span>'
     + '<span class="ac-l2"><span class="mu num">' + esc(a.id) + '</span>' + statusPill(a) + '</span>'
     + '<span class="ac-l4"><span class="ac-l3" data-fig></span>' + (hasEquity(ctx) ? '<span class="ac-mini" data-graph></span>' : '') + '</span></button>'
     + (a.kind === 'practice' ? '<button type="button" class="btn sm ac-reset-btn" data-reset="' + esc(a.id) + '" aria-label="Reset ' + esc(a.label) + '">Reset</button>' : '')
@@ -140,13 +140,94 @@ export function openAccountSheet(ctx) {
   });
 }
 
+/* ---------- phone: the account bar at the top of the Trade screen and the list that drops from it ---------- */
+const stateSlot = (a) => (a.status !== 'active' ? statusPill(a) : '');
+
+/* Daily Left, or Max Left on an account with no daily rule; nothing for Practice and read-only accounts */
+function ruleLine(a) {
+  const r = a.rules;
+  if (!r || readOnly(a)) return '';
+  const key = r.dailyLoss ? 'daily' : r.maxLoss ? 'max' : '';
+  if (!key) return '';
+  const rule = key === 'daily' ? r.dailyLoss : r.maxLoss;
+  return (key === 'daily' ? 'Daily Left ' : 'Max Left ') + '<b class="num ' + lossTone(rule.used / rule.limit) + '">' + lossRoom(a, key).left + '</b>';
+}
+
+function mountDrop(el, ctx, opts) {
+  el.classList.add('ac-drop');
+  let key = '';
+  function paint() {
+    const s = ctx.store.get();
+    const groups = GROUPS.map(([kind]) => s.accounts.filter((a) => a.kind === kind).sort((a, b) => Number(readOnly(a)) - Number(readOnly(b))));
+    const list = [].concat(...groups);
+    const next = s.accountId + '|' + list.map((a) => a.id + a.status).join();
+    if (next !== key) {
+      key = next;
+      el.innerHTML = '<div role="group" aria-label="Accounts">' + list.map((a) => '<button type="button" class="ac-row2" data-acc="' + esc(a.id) + '" aria-current="' + (a.id === s.accountId) + '"' + (a.id === s.accountId ? ' autofocus' : '') + '>'
+        + '<span class="ac-tick" aria-hidden="true">' + (a.id === s.accountId ? ICON.check : '') + '</span>'
+        + '<span class="ac-r1"><b class="ac-full">' + nameHtml(a, true) + '</b><b class="num ac-eq" data-eq></b></span>'
+        + '<span class="ac-r2"><span class="pill sk">' + phaseLabel(a) + '</span>' + stateSlot(a) + '<span class="ac-left mu" data-left></span></span></button>').join('') + '</div>'
+        + '<button type="button" class="ac-more" data-more>Account Details And Settings' + ICON.chevr + '</button>';
+    }
+    for (const a of list) {
+      const row = el.querySelector('[data-acc="' + CSS.escape(a.id) + '"]');
+      setText(row.querySelector('[data-eq]'), usd(a.equity));
+      const left = row.querySelector('[data-left]');
+      const html = ruleLine(a);
+      if (left.dataset.html !== html) { left.dataset.html = html; left.innerHTML = html; }
+    }
+  }
+  const offs = [
+    on(el, 'click', '[data-acc]', (e, b) => { opts.close(); ctx.store.set({ accountId: b.dataset.acc }); }),
+    on(el, 'click', '[data-more]', () => { opts.close(); if (ctx.openAccount) ctx.openAccount(); }),
+    ctx.store.watch(['accounts', 'accountId'], paint)
+  ];
+  paint();
+  return () => offs.forEach((f) => f());
+}
+
+function mountBar(el, ctx) {
+  el.classList.add('ac-barslot');
+  let close = null;
+  let key = null;
+  const inn = ctx.store.get().session.signedIn;
+  el.innerHTML = inn ? '<button type="button" class="ac-bar2" aria-haspopup="dialog" aria-expanded="false"></button>'
+    : '<div class="ac-bar2 out"><span>Sign In To Trade</span><button type="button" class="btn sm pri" data-act="signin">Sign In</button></div>';
+  if (!inn) return () => {};
+  const btn = el.querySelector('.ac-bar2');
+  const paint = () => {
+    const a = ctx.account();
+    const next = a ? a.id + a.status : '';
+    if (next !== key) {
+      key = next;
+      btn.innerHTML = (a ? '<span class="ac-who"><b class="ac-full">' + nameHtml(a, true) + '</b>' + (a.status !== 'active' ? statusPill(a) : '<span class="pill sk">' + phaseLabel(a) + '</span>') + '</span><b class="num ac-bal" data-v></b>' : '<span class="ac-who"><b>No Account</b></span>') + ICON.chev;
+    }
+    if (a) setText(btn.querySelector('[data-v]'), usd(a.equity));
+  };
+  paint();
+  /* turning the phone moves the bar, so the list is put away */
+  const turn = matchMedia('(orientation: landscape)');
+  const turned = () => { if (close) close(); };
+  turn.addEventListener('change', turned);
+  const offs = [
+    on(el, 'click', 'button.ac-bar2', () => {
+      if (close) { close(); return; }
+      btn.setAttribute('aria-expanded', 'true');
+      close = ctx.sheet({ title: 'Switch Account', drop: el, mount: (body, c, o) => mountDrop(body, ctx, o), onClose: () => { close = null; btn.setAttribute('aria-expanded', 'false'); } });
+    }),
+    ctx.store.watch(['accounts', 'accountId'], paint)
+  ];
+  return () => { turn.removeEventListener('change', turned); if (close) close(); offs.forEach((f) => f()); };
+}
+
 export function mountSwitcher(el, ctx, opts) {
+  if (opts.variant === 'bar') return mountBar(el, ctx);
   const phone = opts.variant === 'phone';
   el.classList.add('ac-sw');
   let pop = null;
   let popUndo = () => {};
   const btnHtml = (a) => (a
-    ? (phone ? '<span class="pill sk">' + phaseLabel(a) + '</span><b class="ac-nm">' + esc(a.label) + '</b><b data-v></b><span class="mu num ac-id">' + esc(a.id) + '</span>' : '<span class="ac-bl"><span class="ac-nm">' + esc(a.label) + '</span>' + (phaseSuffix(a) ? '<span class="ac-ph">\u00b7 ' + phaseSuffix(a) + '</span>' : '') + '</span><b data-v></b>') + (a.status !== 'active' ? statusPill(a) : '')
+    ? (phone ? '<span class="pill sk">' + phaseLabel(a) + '</span><b class="ac-full">' + nameHtml(a, true) + '</b><b data-v></b><span class="mu num ac-id">' + esc(a.id) + '</span>' : '<span class="ac-bl">' + nameHtml(a) + (phaseSuffix(a) ? '<span class="ac-ph">\u00b7 ' + phaseSuffix(a) + '</span>' : '') + '</span><b data-v></b>') + (a.status !== 'active' ? statusPill(a) : '')
     : '<b>No Account</b>') + ICON.chev;
   el.innerHTML = '<button type="button" class="ac-btn' + (phone ? ' ph' : '') + '" aria-haspopup="dialog" aria-expanded="false"></button>';
   const btn = el.querySelector('.ac-btn');
@@ -154,7 +235,7 @@ export function mountSwitcher(el, ctx, opts) {
   const paint = () => {
     const a = ctx.account();
     const next = a ? a.id + a.status : '';
-    if (next !== key) { key = next; btn.innerHTML = btnHtml(a); btn.title = a ? a.label + ' · ' + a.id : ''; }
+    if (next !== key) { key = next; btn.innerHTML = btnHtml(a); btn.title = a ? nameText(a) + ' · ' + a.id : ''; }
     if (a) setText(btn.querySelector('[data-v]'), usd(a.equity));
   };
   paint();

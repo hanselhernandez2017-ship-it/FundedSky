@@ -22,6 +22,36 @@ export function phaseSuffix(a) {
   return String(a.label || '').toLowerCase().includes(ph.toLowerCase()) ? '' : ph;
 }
 
+export function sizeText(v) {
+  if (!(v > 0)) return '';
+  if (v >= 1e6) return +(v / 1e6).toFixed(2) + 'M';
+  return v >= 1000 ? +(v / 1000).toFixed(1) + 'K' : String(v);
+}
+
+/* The label split around the account size, so the size always shows and only the words around it are cut short. A label
+   without its size ("Practice") gets it after the name. short: drop a trailing word the phase pill beside it already says. */
+export function nameParts(a, short = false) {
+  const label = String(a.label || '');
+  const size = sizeText(a.startBalance);
+  if (!size) return { head: label, size: '', tail: '' };
+  const full = Math.round(a.startBalance).toLocaleString('en-US');
+  const re = new RegExp('(^|\\s)(\\$?(?:' + size.replace('.', '\\.') + '|' + full + '))(?=$|\\s)', 'i');
+  const m = re.exec(label);
+  if (!m) return { head: label, size, tail: '' };
+  const tail = label.slice(m.index + m[0].length).trim();
+  return { head: label.slice(0, m.index).trim(), size, tail: short && tail.toLowerCase() === phaseLabel(a).toLowerCase() ? '' : tail };
+}
+
+export function nameText(a) {
+  const p = nameParts(a);
+  return [p.head, p.size, p.tail].filter(Boolean).join(' ');
+}
+
+export function nameHtml(a, short = false) {
+  const p = nameParts(a, short);
+  return '<span class="ac-name">' + (p.head ? '<span class="ac-nm">' + esc(p.head) + '</span>' : '') + (p.size ? '<span class="ac-sz">' + esc(p.size) + '</span>' : '') + (p.tail ? '<span class="ac-nm ac-tl">' + esc(p.tail) + '</span>' : '') + '</span>';
+}
+
 export function statusPill(a) {
   return '<span class="pill ' + (STATUS_TONE[a.status] || '') + '">' + esc(STATUS_LABEL[a.status] || a.status) + '</span>';
 }

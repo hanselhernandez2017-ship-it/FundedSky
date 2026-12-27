@@ -9,7 +9,7 @@
    above the market header; phone second line of the sticky header; landscape pill, land.js). An empty or [hidden] rulemeter
    slot takes no room.
    Desktop slots: account-switcher, rule-banner, market-header, chart, book-column, tables, ticket, rules-card.
-   Phone, Trade screen: market-header (sticky bar, with the account chip), rule-banner, market-price, chart | book | trades |
+   Phone, Trade screen: account-switcher as the top bar (in landscape a chip in the header instead), market-header, rule-banner, market-price, chart | book | trades |
    market-info (one tab at a time), tables. The rules show in the rulemeter line of the sticky header (the older rules-strip
    band under the chart repeated it and is no longer drawn). Buy / Sell is the only bar at the bottom: there is no bottom menu.
    Markets screen (from the market button): market-picker. Portfolio (from "Portfolio" beside the positions tabs):
@@ -105,7 +105,7 @@ function phoneScreen(s, has, disclosure) {
   }
   if (s.screen === 'account') return backHead('Account') + '<div class="t2-pscroll" data-account></div>';
   const tab = PHONE_TABS.some((t) => t[0] === s.phoneTab) ? s.phoneTab : 'chart';
-  return '<header class="t2-phd"><div class="t2-phm" data-mount="market-header" data-variant="phone"></div>'
+  return '<header class="t2-phd"><div class="t2-abar" data-mount="account-switcher" data-variant="bar"></div><div class="t2-phm" data-mount="market-header" data-variant="phone"></div>'
     + '<span class="t2-mini" aria-hidden="true"><b class="fig" data-mini="p"></b><i class="fig" data-mini="c"></i></span>'
     + (inn ? chipHtml() : '<button class="btn sm pri t2-signin" data-act="signin">Sign In</button>')
     + '<button class="t2-ib t2-more" data-act="more" aria-label="More: market info, landscape chart, theme" title="More">' + ICON.dots + '</button>' + (has.rm && inn ? ruleMeter('phone') : '') + '</header>'
@@ -370,6 +370,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     closeTicket: () => { if (closeTicket) closeTicket(); }
   });
   ctx.startTour = () => tour.start();
+  ctx.openAccount = () => openAccount(ctx);
   /* iOS shows :active (pressed) states only when something listens for touches */
   const touch = () => {};
   document.addEventListener('touchstart', touch, { passive: true });

@@ -6,7 +6,7 @@ import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { usd } from '../core/format.js';
 import { mountSlots } from '../core/mounts.js';
-import { phaseLabel, statusPill } from '../accounts/parts.js';
+import { phaseLabel, statusPill, nameText, sizeText } from '../accounts/parts.js';
 import { navLinks } from './links.js';
 import { initSettings, settingsHtml } from './screens.js';
 
@@ -22,9 +22,10 @@ export function initChip(root, ctx) {
   const v = el.querySelector('[data-chip]');
   const paint = () => {
     const a = ctx.account();
-    const text = a ? usd(Math.trunc(a.equity), { d: 0 }) : 'Account';
+    const money = a ? usd(Math.trunc(a.equity), { d: 0 }) : 'Account';
+    const text = a && sizeText(a.startBalance) ? sizeText(a.startBalance) + ' \u00b7 ' + money : money;
     setText(v, text);
-    el.setAttribute('aria-label', a ? 'Account: ' + a.label + ', equity ' + text : 'Account');
+    el.setAttribute('aria-label', a ? 'Account: ' + nameText(a) + ', equity ' + money : 'Account');
   };
   paint();
   return ctx.store.watch(['accounts', 'accountId'], paint);
@@ -62,7 +63,7 @@ export function mountAccount(el, ctx, opts = {}) {
     const others = s.accounts.filter((a) => a.id !== s.accountId);
     el.innerHTML = (inn
       ? '<section class="t2-card" data-mount="rules-card" data-variant="page"></section>'
-        + (others.length ? '<div class="t2-card t2-accts" role="group" aria-label="Switch account"><h2>Switch Account</h2>' + others.map((a) => '<button type="button" data-pick="' + esc(a.id) + '"><span><b>' + esc(a.label) + '</b><span class="mu">' + phaseLabel(a) + '</span></span><span class="t2-acv"><b class="fig" data-eq></b>' + (a.status !== 'active' ? statusPill(a) : '') + '</span></button>').join('') + '</div>' : '')
+        + (others.length ? '<div class="t2-card t2-accts" role="group" aria-label="Switch account"><h2>Switch Account</h2>' + others.map((a) => '<button type="button" data-pick="' + esc(a.id) + '"><span><b>' + esc(nameText(a)) + '</b><span class="mu">' + phaseLabel(a) + '</span></span><span class="t2-acv"><b class="fig" data-eq></b>' + (a.status !== 'active' ? statusPill(a) : '') + '</span></button>').join('') + '</div>' : '')
         + '<div class="t2-card t2-links"><a href="#/portfolio">' + ICON.wallet + '<span>Portfolio</span>' + END + '</a></div>'
       : '<div class="t2-card t2-out"><b>Sign In To Trade</b><p class="mu">Watch any market. Sign in to trade it with a free $50,000 Practice account.</p><button class="btn pri" data-am="signin">Sign In To Trade</button></div>')
       + settingsHtml(ctx) + themeRow(s.theme) + linksHtml(ctx);

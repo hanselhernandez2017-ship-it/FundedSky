@@ -7,7 +7,8 @@
    Keyboard: while an input is focused, visualViewport tells us the keyboard height; the sheet sits above it and the focused
    field is scrolled into view inside the body (overscroll-behavior: contain).
 
-   openSheet(ctx, { title, mount, opts, body, onClose, wide }) -> close()
+   openSheet(ctx, { title, mount, opts, body, onClose, wide, drop }) -> close()
+     drop   an element: the sheet is a full-width drop-down under it (no header) instead of a bottom sheet
    In the landscape chart a phone sheet is a 360px panel on the right (spec §10.8). A route change closes every sheet.
      mount  a mount name (e.g. 'ticket') or a function (el, ctx, opts) -> cleanup; opts.close() closes the sheet
      body   HTML string instead of a mount */
@@ -82,17 +83,22 @@ function onViewport() {
   if (kb && f && top.sheet.contains(f) && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)) f.scrollIntoView({ block: 'center' });
 }
 
-export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '', onClose = null, wide = false } = {}) {
+export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '', onClose = null, wide = false, drop = null } = {}) {
   const phone = ctx.store.get().layout === 'phone';
   const level = stack.length;
-  const side = phone && document.documentElement.classList.contains('t2-landon');
+  const side = !drop && phone && document.documentElement.classList.contains('t2-landon');
   const id = 'sh' + Math.random().toString(36).slice(2, 8);
-  const wrap = h('<div class="t2-scrim' + (level ? ' l2' : '') + '" data-open="0"><div class="t2-sheet ' + (side ? 'side' : phone ? 'bottom' : 'dialog') + (wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="' + id + '">'
-    + '<div class="t2-drag">' + (phone && !side ? '<div class="t2-grab" aria-hidden="true"><span></span></div>' : '')
+  const wrap = h('<div class="t2-scrim' + (level ? ' l2' : '') + '" data-open="0"><div class="t2-sheet ' + (drop ? 'drop' : side ? 'side' : phone ? 'bottom' : 'dialog') + (wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-labelledby="' + id + '">'
+    + '<div class="t2-drag">' + (phone && !side && !drop ? '<div class="t2-grab" aria-hidden="true"><span></span></div>' : '')
     + '<div class="t2-shead"><h2 id="' + id + '">' + esc(title).replace(/[A-Z0-9]+-USD/g, '<span class="t2-nw">$&</span>') + '</h2><span class="t2-shx" data-shx></span><button class="t2-x" data-close aria-label="Close">' + ICON.close + '</button></div></div>'
     + '<div class="t2-sbody"></div></div></div>');
   const sheet = wrap.firstElementChild;
   const bodyEl = sheet.querySelector('.t2-sbody');
+  /* a drop-down hangs under its anchor, which stays clear of the backdrop (a tap on it closes too) */
+  if (drop) {
+    wrap.classList.add('drop');
+    wrap.style.setProperty('--drop', Math.round(drop.getBoundingClientRect().bottom) + 'px');
+  }
   document.body.appendChild(wrap);
   document.documentElement.classList.add('t2-locked');
 
@@ -151,7 +157,7 @@ export function openSheet(ctx, { title = '', mount = null, opts = {}, body = '',
   sheet.addEventListener('focusin', () => setTimeout(onViewport, 300));
   sheet.addEventListener('focusout', () => setTimeout(onViewport, 100));
 
-  if (phone && !side) {
+  if (phone && !side && !drop) {
     const drag = sheet.querySelector('.t2-drag');
     let y0 = null;
     let t0 = 0;
