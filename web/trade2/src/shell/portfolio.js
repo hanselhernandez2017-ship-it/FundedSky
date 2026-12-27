@@ -2,43 +2,19 @@
    - Phone: the curve, tiles and gauges go in the shell's [data-portfolio] slot, the performance cards after the positions
      tables, so open positions stay near the top.
    - Desktop: a wide screen under the top bar, over the trade screen (which is inert meanwhile). It is opened from
-     "Portfolio" in the top navigation, or the wallet button where the navigation is hidden (under 1180px). Back, Escape,
+     "Portfolio" in the top navigation, or the wallet button where the navigation is hidden (1180px and under), both drawn by
+     shell.js. Back, Escape,
      the close button and "Trade" return to the trade screen. */
 
 import { on } from '../core/dom.js';
-import { ICON } from '../core/icons.js';
 import { mountPortfolioView } from '../portfolio/view.js';
 
 /* true while the trade screen is one step back in history, so closing can go back instead of adding an entry */
 let fromTrade = false;
 let lastScreen = null;
 
-/* the desktop way in: a link after "Trade" in the top navigation, and a button for widths that hide it */
-function addEntry(root, open) {
-  const top = root.querySelector('.t2-top');
-  const nav = top && top.querySelector('.t2-nav');
-  if (!nav || nav.querySelector('a[href="#/portfolio"]')) return;
-  const link = document.createElement('a');
-  link.href = '#/portfolio';
-  link.textContent = 'Portfolio';
-  nav.insertBefore(link, nav.children[1] || null);
-  const btn = document.createElement('a');
-  btn.className = 't2-ib pf-btn';
-  btn.href = '#/portfolio';
-  btn.title = 'Portfolio';
-  btn.setAttribute('aria-label', 'Portfolio');
-  btn.innerHTML = ICON.wallet;
-  top.insertBefore(btn, nav);
-  if (open) {
-    nav.querySelectorAll('[aria-current]').forEach((a) => a.removeAttribute('aria-current'));
-    link.setAttribute('aria-current', 'page');
-    btn.setAttribute('aria-current', 'page');
-  }
-}
-
 function initDesktop(root, ctx) {
   const open = ctx.store.get().screen === 'portfolio';
-  addEntry(root, open);
   if (!open) return () => {};
   const app = root.querySelector('.t2');
   app.classList.add('pf-open');

@@ -14,8 +14,8 @@ export function trades(fills) {
     if (!isClose(f)) continue;
     const k = f.orderId + ':' + f.market;
     const t = map.get(k);
-    if (t) { t.pnl += f.realizedPnl; t.size += f.size; t.time = Math.max(t.time, f.time); }
-    else map.set(k, { id: k, market: f.market, side: f.direction.endsWith('Long') ? 'Long' : 'Short', size: f.size, pnl: f.realizedPnl, time: f.time, kind: f.kind });
+    if (t) { t.pnl += f.realizedPnl; t.size += f.size; t.fills += 1; t.time = Math.max(t.time, f.time); }
+    else map.set(k, { id: k, market: f.market, side: f.direction.endsWith('Long') ? 'Long' : 'Short', size: f.size, pnl: f.realizedPnl, time: f.time, kind: f.kind, fillId: f.id, fills: 1 });
   }
   return [...map.values()].sort((a, b) => b.time - a.time);
 }
