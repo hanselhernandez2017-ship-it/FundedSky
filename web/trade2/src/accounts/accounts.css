@@ -81,7 +81,7 @@
 .ac-val b{font-weight:500}
 /* the line under a loss rule that explains the room left */
 .ac-why-row{grid-column:1/-1;font-size:11px;line-height:14px}
-.ac-row:has(>.ac-why-row){row-gap:var(--sp-4);margin-bottom:var(--sp-4)}
+.ac-row:has(>.ac-why-row){row-gap:var(--sp-2);margin-bottom:var(--sp-12)}
 .ac-acct.snug .ac-row:has(>.ac-why-row){margin-bottom:0}
 .ac-acct.l1 .ac-row:has(>.ac-why-row){margin-bottom:0}
 .ac-acct.l1 .ac-why-row{display:none}
