@@ -1,0 +1,148 @@
+'use strict';
+/* REST routes of the fake engine: the v1 paths from the OpenAPI file, plus /_fake/* test controls (no auth).
+   Book, ticker, trades and candles are in market.js; /v1/webhook* is in hooks.js; /v1/ws is in ws.js. */
+const { Fail, dec } = require('./state');
+
+const ALL = ['platform', 'reviewer', 'trader'];
+const PLATFORM = ['platform'];
+const STAFF = ['platform', 'reviewer'];
+const TRADE = ['platform', 'trader'];
+const ok = (body, status = 200) => ({ status, body });
+const bad = (m) => new Fail(400, 'BAD_REQUEST', m);
+
+function int(q, name, fallback, max) {
+  const v = q.get(name);
+  if (v === null) return fallback;
+  if (!/^\d+$/.test(v)) throw bad(name + ' must be a whole number');
+  return max ? Math.min(Number(v), max) : Number(v);
+}
+
+module.exports = function rest(route, state) {
+  const account = (c) => state.requireAccount(c.params.id, c.claims);
+
+  const positions = (a) => [...a.positions].map(([instrumentId, p]) => {
+    const mark = state.mark(instrumentId);
+    return { instrumentId, qty: dec(p.qty), entryPrice: dec(p.entry), markPrice: dec(mark), unrealizedPnl: dec((mark - p.entry) * p.qty) };
+  });
+  const accountView = (a) => ({
+    accountId: a.accountId, traderId: a.traderId, phase: a.config.phase, status: a.status, statusReason: a.statusReason,
+    initialBalance: dec(a.initialBalance), limitBase: dec(a.limitBase), balance: dec(a.balance),
+    unrealizedPnl: dec(state.unrealized(a)), equity: dec(state.equity(a)), config: a.config, lastSequence: a.journal.length,
+    createdTsUs: a.createdTsUs, updatedTsUs: a.updatedTsUs, positions: positions(a), tradingMode: state.modes(a),
+  });
+  const orderView = (o) => ({
+    orderId: o.orderId, clientOrderId: o.clientOrderId, instrumentId: o.instrumentId, side: o.side, type: o.type, tif: o.tif,
+    qty: dec(o.qty), filledQty: dec(o.filledQty), limitPrice: dec(o.limitPrice), stopPrice: dec(o.stopPrice), reduceOnly: o.reduceOnly,
+    status: o.status, triggered: o.triggered, reason: o.reason, createdTsUs: o.createdTsUs, updatedTsUs: o.updatedTsUs, ocoGroup: o.ocoGroup,
+    bracketStopLoss: o.bracket && o.bracket.sl !== undefined ? dec(o.bracket.sl) : null,
+    bracketTakeProfit: o.bracket && o.bracket.tp !== undefined ? dec(o.bracket.tp) : null,
+  });
+
+  route('GET', '/health', null, () => ok({ status: 'ok' }));
+  route('GET', '/ready', null, () => ok({ status: 'ready' }));
+
+  route('POST', '/v1/auth/tokens', null, (c) => {
+    const [kind, value] = String(c.req.headers.authorization || '').split(' ');
+    if (kind !== 'Basic' || Buffer.from(value || '', 'base64').toString() !== state.opts.apiKey + ':' + state.opts.apiSecret) {
+      throw new Fail(401, 'UNAUTHORIZED', 'invalid API key or secret');
+    }
+    const b = c.body || {};
+    for (const k of Object.keys(b)) if (!['role', 'subject', 'ttlSec', 'accounts'].includes(k)) throw bad('unknown field ' + k);
+    return ok(state.issueToken(b));
+  });
+
+  route('GET', '/v1/instruments', ALL, () => ok(state.instruments.map((i) => ({
+    instrumentId: i.instrumentId, base: i.base, quote: 'USDT', kind: 'PERPETUAL_LINEAR', tickSize: i.tickSize, stepSize: i.stepSize,
+    minQty: i.minQty, maxLeverage: i.maxLeverage, maintenanceMarginTiers: [{ upTo: null, rate: '0.005' }], status: i.status, markPrice: dec(i.price),
+  }))));
+
+  route('POST', '/v1/accounts', PLATFORM, (c) => state.createAccount(c.body));
+  route('GET', '/v1/accounts', ALL, (c) => {
+    const q = c.query, after = q.get('after') || '';
+    return ok([...state.accounts.values()]
+      .filter((a) => state.canRead(c.claims, a) && a.accountId > after
+        && (!q.get('traderId') || a.traderId === q.get('traderId')) && (!q.get('status') || a.status === q.get('status')))
+      .sort((x, y) => (x.accountId < y.accountId ? -1 : 1))
+      .slice(0, int(q, 'limit', 100, 500)).map(accountView));
+  });
+  route('GET', '/v1/accounts/{id}', ALL, (c) => ok(accountView(account(c))));
+  route('GET', '/v1/accounts/{id}/positions', ALL, (c) => ok(positions(account(c))));
+  route('GET', '/v1/accounts/{id}/fills', ALL, (c) => {
+    const before = int(c.query, 'beforeSeq', Infinity);
+    return ok(account(c).fills.filter((f) => f.sequence < before).reverse().slice(0, int(c.query, 'limit', 100, 1000)));
+  });
+  route('GET', '/v1/accounts/{id}/events', ALL, (c) => {
+    const a = account(c), after = int(c.query, 'afterSeq', 0);
+    return ok(a.journal.filter((e) => e.sequence > after).slice(0, int(c.query, 'limit', 100, 1000)));
+  });
+  route('GET', '/v1/accounts/{id}/equity', ALL, (c) => ok(account(c).equityPoints.slice(-int(c.query, 'limit', 500, 5000))));
+  route('GET', '/v1/accounts/{id}/orders', ALL, (c) => {
+    const status = c.query.get('status');
+    return ok([...account(c).orders.values()].filter((o) => !status || o.status === status).reverse()
+      .slice(0, int(c.query, 'limit', 100, 1000)).map(orderView));
+  });
+  route('POST', '/v1/accounts/{id}/orders', TRADE, (c) => state.placeOrder(account(c), c.body));
+  route('POST', '/v1/accounts/{id}/orders/oco', TRADE, (c) => state.placeOco(account(c), c.body));
+  route('PATCH', '/v1/accounts/{id}/orders/{clientOrderId}', TRADE, (c) => state.replaceOrder(account(c), c.params.clientOrderId, c.body));
+  route('DELETE', '/v1/accounts/{id}/orders/{clientOrderId}', TRADE, (c) => state.cancelOrder(account(c), c.params.clientOrderId));
+
+  route('GET', '/v1/accounts/{id}/payouts', ALL, (c) => ok(account(c).payouts));
+  route('POST', '/v1/accounts/{id}/payouts', TRADE, (c) => state.requestPayout(account(c), c.body));
+  route('POST', '/v1/accounts/{id}/payouts/{payoutId}/review', STAFF, (c) => state.reviewPayout(account(c), c.params.payoutId, c.body, c.claims.subject));
+  route('GET', '/v1/payouts/pending', STAFF, (c) => ok([...state.accounts.values()].flatMap((a) => a.payouts
+    .filter((p) => p.status === 'REQUESTED')
+    .map((p) => ({ accountId: a.accountId, payoutId: p.payoutId, amount: p.amount, profit: p.profit, requestedTsUs: p.requestedTsUs })))
+    .slice(0, int(c.query, 'limit', 100, 1000))));
+
+  route('POST', '/v1/accounts/{id}/close', PLATFORM, (c) => state.closeAccount(account(c), c.body));
+  route('POST', '/v1/accounts/{id}/balance-adjustments', PLATFORM, (c) => state.adjust(account(c), c.body));
+  route('PUT', '/v1/accounts/{id}/trading', PLATFORM, (c) => state.setTrading(account(c), c.body));
+  route('GET', '/v1/trading', STAFF, () => ok(state.controls));
+  route('PUT', '/v1/trading', PLATFORM, (c) => { state.setControl(c.body, 'PLATFORM'); return ok({ commandId: state.id('cmd') }, 202); });
+  route('PUT', '/v1/news', PLATFORM, (c) => {
+    if (!c.body || !Array.isArray(c.body.events)) throw bad('events must be an array');
+    return ok({ commandId: state.id('cmd'), events: c.body.events.length }, 202);
+  });
+
+  route('GET', '/v1/risk/flags', STAFF, (c) => {
+    const q = c.query, status = (q.get('status') || '').toUpperCase(), before = int(q, 'beforeId', Infinity);
+    return ok(state.flags.filter((f) => f.id < before && (!status || f.status === status) && (!q.get('detector') || f.detector === q.get('detector')))
+      .slice().reverse().slice(0, int(q, 'limit', 100, 1000)));
+  });
+  route('POST', '/v1/risk/flags/{id}/review', STAFF, (c) => ok(state.reviewFlag(Number(c.params.id), c.body, c.claims.subject)));
+
+  route('GET', '/v1/reports/liabilities', STAFF, () => {
+    const all = [...state.accounts.values()].flatMap((a) => a.payouts);
+    const sum = (status) => {
+      const list = all.filter((p) => p.status === status);
+      return { count: list.length, amount: dec(list.reduce((s, p) => s + Number(p.amount), 0)), profit: dec(list.reduce((s, p) => s + Number(p.profit), 0)),
+        oldestRequestedTsUs: list.length ? Math.min(...list.map((p) => p.requestedTsUs)) : null };
+    };
+    return ok({ requested: sum('REQUESTED'), approved: sum('APPROVED'), rejected: sum('REJECTED') });
+  });
+  route('GET', '/v1/usage', STAFF, (c) => {
+    const list = [...state.accounts.values()];
+    const count = (type) => list.reduce((s, a) => s + a.journal.filter((e) => e.type === type).length, 0);
+    const totals = { accountsCreated: list.length, activeAccounts: list.filter((a) => a.status === 'ACTIVE').length, ordersAccepted: count('ORDER_ACCEPTED'),
+      fills: count('FILLED'), liquidations: count('LIQUIDATED'), payoutsRequested: count('PAYOUT_REQUESTED'),
+      events: list.reduce((s, a) => s + a.journal.length, 0), apiRequests: state.apiRequests, apiErrors: 0 };
+    const day = new Date().toISOString().slice(0, 10);
+    return ok({ from: c.query.get('from') || day, to: c.query.get('to') || day, days: [{ day, ...totals }], totals });
+  });
+
+  /* ---------- test controls ---------- */
+  const targets = (body) => (body.accountId ? [state.requireAccount(body.accountId)] : [...state.accounts.values()].filter((a) => a.status === 'ACTIVE'));
+  const fake = (path, fn) => route('POST', '/_fake/' + path, null, (c) => ok(fn(c.body || {}) || { ok: true }));
+  fake('reset', () => state.reset());
+  fake('mark', (b) => ({ instrumentId: b.instrumentId, mark: dec(state.setMark(b.instrumentId, Number(b.price))) }));
+  fake('walk', (b) => state.walk(Math.min(Number(b.steps) || 1, 10000)));
+  fake('depth', (b) => { state.instrument(b.instrumentId).depth = b.qty === null || b.qty === undefined ? null : Number(b.qty); });
+  fake('feed', (b) => state.setFeed(b.instrumentId, b.feedState));
+  fake('roll', (b) => targets(b).forEach((a) => state.rollDay(a)));
+  fake('funding', (b) => targets(b).forEach((a) => state.funding(a, b.instrumentId, Number(b.rate))));
+  fake('halt', (b) => state.setControl({ mode: b.mode || 'HALT', reason: b.reason || 'test', instrumentId: b.instrumentId }, 'OPERATOR'));
+  fake('flag', (b) => state.addFlag(b));
+  fake('expire', (b) => ({ expired: state.expireTokens(b.subject) }));
+  /* one-shot fault for the next matching request: { status, method, path, commit } */
+  fake('next', (b) => { state.faults.push({ commit: true, ...b }); });
+};
