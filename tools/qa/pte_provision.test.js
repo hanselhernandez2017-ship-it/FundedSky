@@ -1,0 +1,271 @@
+#!/usr/bin/env node
+// PTE provisioning (plan /tmp/team/pte/plan.md 1.5 and 3, lane pte-provision), against the local fake engine (tools/dev/pte-fake):
+//   - switch.pick (kv pte.mode via adminapi.readMode): off by default (nobody on PTE), staff mode takes staff users only, comp / no order / integration not
+//     set up stay on our engine, Phase 2 and funded inherit the engine of the account they come from (whatever the mode)
+//   - a staff purchase in staff mode: trade account engine 'pte' status 'provisioning' + pte_provision row + accounts.engine, in the
+//     purchase transaction; provision.run() -> POST /v1/accounts -> active, first trade day, outbox 'opened' delivered once
+//   - a trader's purchase in staff mode stays 'fs'; a rolled-back purchase leaves nothing
+//   - 202 (pending, then replay), 500 after the engine acted (uncertain, then replay), 409 with a different account (failed + alert),
+//     422 (failed + alert, no retry), not configured (waits), requeue; diff() for a 409 whose account matches
+//   - Phase 2 (two-step) and funded open on PTE when their parent is on PTE, even with the mode off
+//   - bridge.payLockSync / payLockSweep on a PTE row: pay_lock set and cleared through withPte, never through our engine
+//
+//   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test --test-concurrency=1 tools/qa/pte_provision.test.js
+//
+// Local lane database only (fs_<lane> on localhost); stop the lane server first (its worker would race the test's runs).
+// Everything made here is removed at the end; kv pte.mode is put back. Mail and alerts are recorded, not sent.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('crypto');
+const path = require('path');
+const EventEmitter = require('events');
+
+const URL_OK = (() => { try { const u = new URL(process.env.DATABASE_URL || ''); return ['localhost', '127.0.0.1', '::1'].includes(u.hostname) && /^\/fs_[a-z0-9_]+$/.test(u.pathname); } catch (e) { return false; } })();
+const DB_OK = URL_OK && process.env.NODE_ENV !== 'production' && !Object.keys(process.env).some((k) => /^RAILWAY_/.test(k));
+if (!DB_OK) process.env.DATABASE_URL = 'postgres://nobody@127.0.0.1:1/none';
+const T2 = DB_OK ? test : test.skip;
+
+class FakeFeed extends EventEmitter {
+  constructor() { super(); this.I = new Map(); }
+  add(id, o) { this.I.set(id, Object.assign({ id, coin: id, label: id, sym: id.split('-')[0], cat: 'crypto', szDec: 3, hlMaxLev: 40, maxLev: 20 }, o)); }
+  instrument(id) { return this.I.get(id) || null; } quote() { return null; } async bookFor() { return null; } book() { return null; } watch() { return true; } unwatch() {}
+}
+const CFG0 = { startBalance: 10000, takerBps: 4.5, makerBps: 1.5, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 3000 };
+
+let db, core, B, M, I, SW, PV, C, FAKE; let MODE0 = null; let mailT = null; let alertT = null;
+const USERS = []; const SENT = []; const ALERTS = [];
+const tag = () => crypto.randomBytes(5).toString('hex');
+async function mkUser(role) {
+  const t = tag(); const u = await db.one("INSERT INTO users(tid,email,pass_hash,first,last,role,verified) VALUES($1,$2,'x','Pte','Provision',$3,true) RETURNING id", ['T-PV' + t, 'pte-provision-' + t + '@qa.fundedsky.test', role || 'trader']);
+  USERS.push(u.id); return u.id;
+}
+async function buy(uid, plan = 'classic', size = 50000) {
+  const pr = await core.priceCart([{ plan, size, qty: 1 }], { userId: uid, noCard: true });
+  const o = await db.one("INSERT INTO orders(code,user_id,kind,lines,items,subtotal,discount,total,status,provider,paid_at) VALUES($1,$2,'evaluation',$3,$4,$5,$6,$7,'paid','test',now()) RETURNING id, code",
+    ['FS-ORD-QA' + tag(), uid, JSON.stringify(pr.lines), JSON.stringify(pr.items), pr.subtotal, pr.discount, pr.total]);
+  const f = await core.fulfilOrder(o.id); assert.equal(f.accounts.length, 1); return { id: f.accounts[0], order: o };
+}
+const fake = (p, body) => fetch(FAKE.url + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) }).then((r) => r.json());
+const ta = (fsId) => db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [fsId]);
+const prov = (acctId) => db.one('SELECT * FROM pte_provision WHERE acct_id=$1', [acctId]);
+const due = (acctId) => db.q('UPDATE pte_provision SET next_at=now() WHERE acct_id=$1', [acctId]);
+// the shape server/pte/adminapi.js POST /pte/mode writes
+const setMode = (mode) => db.q("INSERT INTO kv(k,v) VALUES('pte.mode',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify({ mode, reason: 'pte_provision test', by: null, byName: 'QA', at: new Date().toISOString() })]);
+const PLAT = { role: 'platform', subject: 'fs-backend' };
+
+test.before(async () => {
+  if (!DB_OK) return;
+  db = require('../../server/db');
+  core = require('../../server/core'); B = require('../../server/trade/bridge'); M = require('../../server/mail'); I = require('../../server/integrations');
+  SW = require('../../server/pte/switch'); PV = require('../../server/pte/provision'); C = require('../../server/pte/client');
+  mailT = M.t; M.t = (key, uid, vars) => { SENT.push({ key, uid, vars }); };
+  alertT = I.alert; I.alert = async (kind, text) => { ALERTS.push({ kind, text }); };
+  const ENG = require('../../server/trade/engine'); const F = new FakeFeed(); F.add('BTC-PERP', { sym: 'BTC' });
+  const E = ENG.create({ db, feed: F, cfg: CFG0, markets: {}, audit: async () => {} }); B.use(E);
+  FAKE = await require(path.join(__dirname, '..', 'dev', 'pte-fake', 'server')).start({ port: 0, delayMs: 0, walk: 0 });
+  process.env.PTE_BASE = String(FAKE.url).replace(/\/+$/, '');
+  // the fake's documented test pair (tools/dev/pte-fake/README.md); never a real credential
+  C.setCredentials(async () => ({ apiKey: 'pte_test_key', apiSecret: 'pte_test_secret', gatewayUrl: '' }));
+  C.configure({ log: () => {}, retryBaseMs: 1, timeoutMs: 3000 });
+  SW.setConfigured(async () => true);
+  MODE0 = await db.one("SELECT v FROM kv WHERE k='pte.mode'");
+});
+test.after(async () => {
+  if (!DB_OK) return;
+  M.t = mailT; I.alert = alertT; await B.drain().catch(() => {}); await PV.stop();
+  if (MODE0) await db.q("UPDATE kv SET v=$1 WHERE k='pte.mode'", [JSON.stringify(MODE0.v)]); else await db.q("DELETE FROM kv WHERE k='pte.mode'");
+  const ids = (await db.all('SELECT id FROM accounts WHERE user_id = ANY($1)', [USERS])).map((x) => x.id);
+  const ocodes = (await db.all('SELECT code FROM orders WHERE user_id = ANY($1)', [USERS])).map((x) => x.code);
+  const tids = (await db.all('SELECT id FROM trade_accounts WHERE user_id = ANY($1)', [USERS])).map((x) => 'T' + x.id);
+  await db.q('DELETE FROM audit WHERE target = ANY($1)', [ids.concat(ocodes, tids)]);
+  await db.q('DELETE FROM payouts WHERE user_id = ANY($1)', [USERS]);
+  await db.q('DELETE FROM trade_accounts WHERE user_id = ANY($1)', [USERS]);
+  await db.q('DELETE FROM days WHERE account_id = ANY($1)', [ids]).catch(() => {});
+  await db.q('UPDATE accounts SET parent_id=NULL WHERE user_id = ANY($1)', [USERS]);
+  await db.q('DELETE FROM accounts WHERE user_id = ANY($1)', [USERS]);
+  await db.q('DELETE FROM coupons WHERE user_id = ANY($1)', [USERS]); await db.q('DELETE FROM user_packs WHERE user_id = ANY($1)', [USERS]).catch(() => {});
+  await db.q('DELETE FROM orders WHERE user_id = ANY($1)', [USERS]);
+  await db.q('DELETE FROM notifications WHERE user_id = ANY($1)', [USERS]); await db.q('DELETE FROM points_log WHERE user_id = ANY($1)', [USERS]);
+  await db.q('DELETE FROM users WHERE id = ANY($1)', [USERS]);
+  if (FAKE) await FAKE.stop(); await db.end();
+});
+
+// ---------- switch ----------
+T2('switch.pick: off by default, staff mode, all, comp, no order, not configured; the Back Office mode value is the one read', async () => {
+  await db.q("DELETE FROM kv WHERE k='pte.mode'");
+  const st = await mkUser('support'); const tr = await mkUser('trader');
+  const S = { mode: 'perps', kind: 'eval', start: 50000 };
+  const a = (uid, x) => Object.assign({ id: 'FS-X', user_id: uid, order_id: 1, parent_id: null, comp: null }, x || {});
+  assert.deepEqual(await SW.pick(db, a(st), S), { engine: 'fs', why: 'off' });
+  await setMode('staff');
+  assert.deepEqual(await SW.pick(db, a(st), S), { engine: 'pte', why: 'staff' });
+  assert.deepEqual(await SW.pick(db, a(tr), S), { engine: 'fs', why: 'not_staff' });
+  await setMode('all');
+  assert.deepEqual(await SW.pick(db, a(tr), S), { engine: 'pte', why: 'all' });
+  await db.q("UPDATE kv SET v='\"staff\"'::jsonb WHERE k='pte.mode'");
+  assert.equal(await SW.modeOf(db), 'staff', 'a bare string is read too');
+  await db.q("UPDATE kv SET v='{\"mode\":\"everyone\"}'::jsonb WHERE k='pte.mode'");
+  assert.deepEqual(await SW.pick(db, a(st), S), { engine: 'fs', why: 'off' });
+  await setMode('staff');
+  assert.equal((await SW.pick(db, a(st, { order_id: null }), S)).why, 'no_order');
+  assert.equal((await SW.pick(db, a(st, { comp: 'C1' }), S)).why, 'comp');
+  assert.equal((await SW.pick(db, a(st), Object.assign({}, S, { kind: 'comp' }))).why, 'comp');
+  SW.setConfigured(async () => false);
+  assert.deepEqual(await SW.pick(db, a(st), S), { engine: 'fs', why: 'not_configured' });
+  SW.setConfigured(async () => true);
+  await setMode('off');
+});
+
+// ---------- purchase -> provisioning -> active ----------
+T2('mode off (default): a staff purchase opens on FundedSky Trade; nothing is queued for the engine', async () => {
+  await setMode('off'); const st = await mkUser('support');
+  const { id } = await buy(st); const t = await ta(id);
+  assert.equal(t.engine, 'fs'); assert.equal(t.status, 'active'); assert.equal(t.ext_id, null);
+  assert.equal(await prov(t.id), null); assert.equal((await db.one('SELECT engine FROM accounts WHERE id=$1', [id])).engine, null);
+});
+T2('staff mode: a staff purchase queues a PTE account in the purchase transaction, run() opens it, opened is written once', async () => {
+  await setMode('staff'); const st = await mkUser('support');
+  const { id } = await buy(st); const t = await ta(id);
+  assert.equal(t.engine, 'pte'); assert.equal(t.status, 'provisioning'); assert.equal(t.ext_id, 'fs-' + id); assert.equal(t.kind, 'eval');
+  assert.equal(t.ext_cfg.phase, 'challenge'); assert.equal(typeof t.ext_cfg.takerFeeRate, 'string');
+  const p = await prov(t.id); assert.equal(p.status, 'queued'); assert.equal(p.body.accountId, 'fs-' + id); assert.equal(p.body.traderId, 'u' + st);
+  assert.equal(Number(p.body.initialBalance), Number(t.start_balance));
+  assert.equal((await db.one('SELECT engine FROM accounts WHERE id=$1', [id])).engine, 'pte');
+  assert.ok(await db.one("SELECT 1 FROM audit WHERE action='pte.provision.queued' AND target=$1", [id]));
+  // our engine refuses the row (fail closed) and nothing opened yet
+  await assert.rejects(B.withFs(id, async () => 1), /new trading engine/);
+  assert.equal(await db.one('SELECT 1 FROM trade_events WHERE key=$1', ['opened:' + id]), null);
+  const actives = []; const on = (x) => actives.push(x); PV.on('active', on);
+  const r = await PV.run(); PV.off('active', on);
+  assert.ok(r.active >= 1, JSON.stringify(r));
+  const t2 = await ta(id); assert.equal(t2.status, 'active'); assert.equal(t2.ext_status, 'ACTIVE');
+  assert.equal((await prov(t.id)).status, 'done');
+  assert.ok(await db.one('SELECT 1 FROM trade_days WHERE acct_id=$1', [t.id]));
+  assert.deepEqual(actives.map((x) => x.extId), ['fs-' + id]);
+  const ev = await db.all('SELECT * FROM trade_events WHERE key=$1', ['opened:' + id]); assert.equal(ev.length, 1); assert.equal(ev[0].data.engine, 'pte');
+  await B.drain(); assert.ok((await db.one('SELECT done_at FROM trade_events WHERE id=$1', [ev[0].id])).done_at, 'the outbox delivered opened');
+  // the engine has it with our config, and a second run sends nothing
+  const g = await C.call('GET', '/v1/accounts/fs-' + id, { as: PLAT });
+  assert.equal(g.data.traderId, 'u' + st); assert.equal(g.data.status, 'ACTIVE'); assert.deepEqual(PV.diff(p.body, g.data), []);
+  assert.equal((await PV.run()).sent, 0);
+  // the journal's ACCOUNT_CREATED later (the ingester) changes nothing
+  assert.equal(await db.tx((x) => PV.created(x, 'fs-' + id, { sequence: 1 })), null);
+  assert.ok(await db.one("SELECT 1 FROM audit WHERE action='pte.provision.done' AND target=$1 AND meta->>'via'='create'", [id]));
+  // a repeated openFor returns the same row
+  const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]);
+  const again = await db.tx((c) => B.openFor(c, a)); assert.equal(again.created, false); assert.equal(Number(again.id), Number(t.id));
+});
+T2('staff mode: a trader purchase stays on FundedSky Trade; a rolled-back purchase leaves nothing', async () => {
+  await setMode('staff'); const tr = await mkUser('trader');
+  const { id } = await buy(tr); const t = await ta(id); assert.equal(t.engine, 'fs'); assert.equal(await prov(t.id), null);
+  const st = await mkUser('support');
+  const o = await db.one("INSERT INTO orders(code,user_id,kind,lines,items,subtotal,discount,total,status,provider,paid_at) VALUES($1,$2,'evaluation','[]','[]',0,0,0,'paid','test',now()) RETURNING id", ['FS-ORD-QA' + tag(), st]);
+  let made = null;
+  await assert.rejects(db.tx(async (c) => { made = await core.createAccount(c, { userId: st, orderId: o.id, plan: 'classic', size: 50000, platform: 'FundedSky Trade', addons: [] }); throw new Error('boom'); }), /boom/);
+  assert.ok(made); assert.equal(await db.one('SELECT 1 FROM accounts WHERE id=$1', [made]), null);
+  assert.equal(await db.one('SELECT 1 FROM trade_accounts WHERE fs_account=$1', [made]), null);
+  assert.equal(await db.one('SELECT 1 FROM pte_provision WHERE ext_id=$1', ['fs-' + made]), null);
+});
+
+// ---------- engine answers ----------
+T2('202: pending with the commandId, then the same body again is a replay and opens it', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id } = await buy(st); const t = await ta(id);
+  await fake('/_fake/next', { status: 202, method: 'POST', path: '/v1/accounts' });
+  const r = await PV.run(); assert.equal(r.retry, 1, JSON.stringify(r));
+  let p = await prov(t.id); assert.equal(p.status, 'pending'); assert.ok(p.command_id); assert.match(p.last_error, /PENDING/);
+  assert.equal((await ta(id)).status, 'provisioning');
+  await due(t.id); await PV.run();
+  p = await prov(t.id); assert.equal(p.status, 'done'); assert.equal((await ta(id)).status, 'active');
+  assert.ok(await db.one("SELECT 1 FROM audit WHERE action='pte.provision.done' AND target=$1 AND meta->>'via'='replay'", [id]));
+});
+T2('500 after the engine acted (uncertain): retried with the same body, replay opens it; never a second account', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id } = await buy(st); const t = await ta(id);
+  await fake('/_fake/next', { status: 500, method: 'POST', path: '/v1/accounts', commit: true });
+  await PV.run(); let p = await prov(t.id); assert.equal(p.status, 'queued'); assert.match(p.last_error, /may or may not/);
+  assert.ok(new Date(p.next_at) > new Date(), 'backed off');
+  await due(t.id); await PV.run(); p = await prov(t.id); assert.equal(p.status, 'done'); assert.equal((await ta(id)).status, 'active');
+});
+T2('409 with a different account on the engine: failed, audited, risk alert, never retried; requeue puts it back', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id } = await buy(st); const t = await ta(id); const p0 = await prov(t.id);
+  const other = JSON.parse(JSON.stringify(p0.body)); other.initialBalance = '12345';
+  await C.call('POST', '/v1/accounts', { as: PLAT, body: other });
+  ALERTS.length = 0; await PV.run();
+  const p = await prov(t.id); assert.equal(p.status, 'failed'); assert.match(p.last_error, /different initialBalance/);
+  assert.equal((await ta(id)).status, 'provisioning');
+  assert.ok(ALERTS.some((x) => x.kind === 'risk' && x.text.includes('fs-' + id)));
+  assert.ok(await db.one("SELECT 1 FROM audit WHERE action='pte.provision.failed' AND target=$1", [id]));
+  assert.equal((await PV.run()).sent, 0, 'a failed row is not sent again');
+  assert.equal(await PV.requeue(t.id, null), true); assert.equal((await prov(t.id)).status, 'queued');
+  assert.ok(await db.one("SELECT 1 FROM audit WHERE action='pte.provision.requeue' AND target=$1", [id]));
+  await db.q("UPDATE pte_provision SET status='failed' WHERE acct_id=$1", [t.id]);
+});
+test('diff: a 409 whose engine account matches what we sent is the same account (decimals compared as numbers)', () => {
+  const PVp = require('../../server/pte/provision');
+  const body = { accountId: 'fs-A', traderId: 'u1', initialBalance: '50000', config: { maxLeverage: 10, takerFeeRate: '0.00045', schedule: { timezone: 'UTC', dayStartMinute: 0 } } };
+  assert.deepEqual(PVp.diff(body, { traderId: 'u1', initialBalance: '50000.00', config: { maxLeverage: 10, takerFeeRate: '0.000450', schedule: { timezone: 'UTC', dayStartMinute: 0 }, extra: 1 } }), []);
+  assert.deepEqual(PVp.diff(body, { traderId: 'u2', initialBalance: '5', config: { maxLeverage: 5, takerFeeRate: '0.00045', schedule: { timezone: 'Europe/London', dayStartMinute: 0 } } }), ['traderId', 'initialBalance', 'config.maxLeverage', 'config.schedule']);
+});
+T2('422 INVALID_CONFIG: failed with the engine code, alert, no retry', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id } = await buy(st); const t = await ta(id);
+  await db.q("UPDATE pte_provision SET body = jsonb_set(body, '{config,maxLeverage}', '0') WHERE acct_id=$1", [t.id]);
+  ALERTS.length = 0; await PV.run();
+  const p = await prov(t.id); assert.equal(p.status, 'failed'); assert.match(p.last_error, /INVALID_CONFIG/);
+  assert.ok(ALERTS.some((x) => x.text.includes('fs-' + id))); assert.equal((await ta(id)).status, 'provisioning');
+});
+T2('not configured: the queued row waits and retries (no failure)', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id } = await buy(st); const t = await ta(id);
+  C.setCredentials(async () => null);
+  try { await PV.run(); } finally { C.setCredentials(async () => ({ apiKey: 'pte_test_key', apiSecret: 'pte_test_secret', gatewayUrl: '' })); }
+  const p = await prov(t.id); assert.equal(p.status, 'queued'); assert.match(p.last_error, /NOT_CONFIGURED/);
+  await due(t.id); await PV.run(); assert.equal((await ta(id)).status, 'active');
+});
+
+// ---------- journeys stay on one engine ----------
+T2('Phase 2 and funded inherit PTE from their parent with the mode off; an fs parent with mode all stays fs', async () => {
+  await setMode('staff'); const st = await mkUser('support');
+  const o = await db.one("INSERT INTO orders(code,user_id,kind,lines,items,subtotal,discount,total,status,provider,paid_at) VALUES($1,$2,'evaluation','[]','[]',0,0,0,'paid','test',now()) RETURNING id", ['FS-ORD-QA' + tag(), st]);
+  const p1 = await db.tx((c) => core.createAccount(c, { userId: st, orderId: o.id, plan: 'classic2', size: 50000, platform: 'FundedSky Trade', addons: [] }));
+  const t1 = await ta(p1); assert.equal(t1.engine, 'pte'); assert.equal(t1.ext_cfg.phase, 'challenge-1');
+  await setMode('off');
+  await db.q("UPDATE accounts SET phase='passed', steps=$2 WHERE id=$1", [p1, { passed: new Date().toISOString() }]);
+  const r = await core.openPhase2(null, p1, { why: 'test' }); assert.ok(r.created, JSON.stringify(r));
+  const t2 = await ta(r.id); assert.equal(t2.engine, 'pte'); assert.equal(t2.status, 'provisioning'); assert.equal(t2.ext_cfg.phase, 'challenge-2');
+  // funded from a passed PTE evaluation (1-Step)
+  await setMode('staff'); const { id: e1 } = await buy(st); assert.equal((await ta(e1)).engine, 'pte'); await setMode('off');
+  await db.q("UPDATE accounts SET phase='passed' WHERE id=$1", [e1]);
+  const f = await db.tx((c) => core.activateFunded(c, e1, st, null, { staff: true }));
+  const tf = await ta(f); assert.equal(tf.engine, 'pte'); assert.equal(tf.kind, 'funded'); assert.equal(tf.ext_cfg.phase, 'funded'); assert.equal(tf.ext_cfg.payoutsEnabled, true); assert.equal(tf.ext_cfg.profitShareRate, '1');
+  // an fs journey stays fs even with mode all
+  const tr = await mkUser('trader'); const { id: e2 } = await buy(tr); assert.equal((await ta(e2)).engine, 'fs');
+  await setMode('all'); await db.q("UPDATE accounts SET phase='passed' WHERE id=$1", [e2]);
+  const f2 = await db.tx((c) => core.activateFunded(c, e2, tr, null, { staff: true })); assert.equal((await ta(f2)).engine, 'fs');
+  await setMode('off');
+  // the queued children are opened on the engine like any other
+  await db.q('UPDATE pte_provision SET next_at=now() WHERE acct_id = ANY($1::bigint[])', [[t2.id, tf.id]]); await PV.run();
+  assert.equal((await ta(r.id)).status, 'active'); assert.equal((await ta(f)).status, 'active');
+});
+
+// ---------- payout lock on a PTE row ----------
+T2('payLockSync / payLockSweep on a PTE account: set and cleared through withPte, our engine never touched', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id: e1 } = await buy(st); await setMode('off');
+  await db.q("UPDATE accounts SET phase='passed' WHERE id=$1", [e1]);
+  const fid = await db.tx((c) => core.activateFunded(c, e1, st, null, { staff: true }));
+  await db.q('UPDATE pte_provision SET next_at=now() WHERE acct_id=(SELECT id FROM trade_accounts WHERE fs_account=$1)', [fid]); await PV.run();
+  const t = await ta(fid); assert.equal(t.engine, 'pte'); assert.equal(t.status, 'active');
+  const code = 'PO-QA' + tag().toUpperCase();
+  await db.q("INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,status) VALUES($1,$2,$3,1,100,80,80,'requested')", [code, fid, st]);
+  // the sweep finds it (our engine's withFs would refuse it with 409) and sets the lock
+  const s = await B.payLockSweep({ ids: [t.id] }); assert.deepEqual(s.fixed, [{ trade: 'T' + t.id, from: null, to: code }]);
+  assert.equal((await ta(fid)).pay_lock, code);
+  assert.ok(await db.one("SELECT 1 FROM audit WHERE action='trade.pay_lock' AND target=$1 AND meta->>'payout'=$2", ['T' + t.id, code]));
+  // in a payout transaction (core.payRun's job for PTE rows: withPte), no change -> nothing written
+  const same = await B.withPte(fid, (x, row) => B.payLockSync(x, row, {})); assert.equal(same.changed, false); assert.equal(same.locked, true);
+  await db.q("UPDATE payouts SET status='paid' WHERE code=$1", [code]);
+  const u = await B.withPte(fid, (x, row) => B.payLockSync(x, row, { actor: null })); assert.equal(u.changed, true); assert.equal(u.locked, false); assert.equal(u.cancelled, 0);
+  assert.equal((await ta(fid)).pay_lock, null);
+  assert.ok(await db.one("SELECT 1 FROM notifications WHERE user_id=$1 AND title LIKE 'Trading resumed%'", [st]));
+  await assert.rejects(B.withPte('FS-NOPE-' + tag(), async () => 1), /no trade account/);
+  const fsAcct = (await db.one("SELECT fs_account FROM trade_accounts WHERE engine='fs' AND user_id = ANY($1) LIMIT 1", [USERS])).fs_account;
+  await assert.rejects(B.withPte(fsAcct, async () => 1), /trades on FundedSky Trade/);
+});
