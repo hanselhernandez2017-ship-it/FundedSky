@@ -85,3 +85,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [owner] Send the engine team the questions (URLs, key + secret via secure channel, webhooks, IPs, limits, instruments, rule semantics, missing endpoints); enter key + secret in Back Office › Settings › Integrations › Trading Engine.
 - [LEG/SUP] Wording differences once the engine team answers (price source, funding interval, slippage bound, halted markets, daily loss base, funded trailing). Publish only when traders move.
 - [FIN] Payout split in our ledger (profitShareRate 1); Balance Card mode. [RISK] Engine risk flags vs riskscan.
+- [ENG] Trading Engine page: Reconciliation panel (kv pte.reconcile.report) + Run Check Now admin route (reconcile.nightly()).
