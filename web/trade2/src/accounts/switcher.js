@@ -4,8 +4,9 @@
 import { esc, on, h, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { usd } from '../core/format.js';
+import { sizeBadge } from '../core/sizeart.js';
 import { paintEquity, hasEquity, dropEquity, isSample } from './equity.js';
-import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole, lossRoom, nameHtml, nameText } from './parts.js';
+import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole, lossRoom, nameHtml, nameText, acctNo, balanceText } from './parts.js';
 
 const TABS = [['all', 'All'], ['funded', 'Funded'], ['challenges', 'Challenges']];
 const GROUPS = [['practice', 'Practice'], ['evaluation', 'Challenges'], ['funded', 'Funded']];
@@ -44,7 +45,7 @@ function matches(a, q) {
   if (memory.tab === 'funded' && a.kind !== 'funded') return false;
   if (memory.tab === 'challenges' && a.kind !== 'evaluation') return false;
   if (!q) return true;
-  const hay = [a.label, a.id, a.program || '', phaseLabel(a), a.kind === 'evaluation' ? 'challenge' : a.kind, a.status.replace('-', ' ')].join(' ').toLowerCase();
+  const hay = [a.label, a.id, acctNo(a), a.program || '', phaseLabel(a), a.kind === 'evaluation' ? 'challenge' : a.kind, a.status.replace('-', ' ')].join(' ').toLowerCase();
   return q.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
 }
 
@@ -52,9 +53,10 @@ function itemHtml(ctx, a) {
   const cur = a.id === ctx.store.get().accountId;
   return '<div class="ac-line' + (readOnly(a) ? ' off' : '') + '" data-line="' + esc(a.id) + '">'
     + '<button type="button" class="ac-item" data-acc="' + esc(a.id) + '" aria-current="' + cur + '">'
-    + '<span class="ac-l1"><span class="pill sk">' + phaseLabel(a) + '</span><b class="ac-full">' + nameHtml(a) + '</b><b class="num ac-eq" data-eq></b></span>'
-    + '<span class="ac-l2"><span class="mu num">' + esc(a.id) + '</span>' + statusPill(a) + '</span>'
-    + '<span class="ac-l4"><span class="ac-l3" data-fig></span>' + (hasEquity(ctx) ? '<span class="ac-mini" data-graph></span>' : '') + '</span></button>'
+    + sizeBadge(a, 28, 'menu')
+    + '<span class="ac-body"><span class="ac-l1"><b class="ac-full">' + nameHtml(a, true) + '</b><span class="ac-money"><span class="ac-lab">Balance</span><b class="num ac-eq" data-eq></b></span></span>'
+    + '<span class="ac-l2"><span class="mu num">' + esc(acctNo(a)) + '</span><span class="pill sk">' + phaseLabel(a) + '</span>' + statusPill(a) + '</span>'
+    + '<span class="ac-l4"><span class="ac-l3" data-fig></span>' + (hasEquity(ctx) ? '<span class="ac-mini" data-graph></span>' : '') + '</span></span></button>'
     + (a.kind === 'practice' ? '<button type="button" class="btn sm ac-reset-btn" data-reset="' + esc(a.id) + '" aria-label="Reset ' + esc(a.label) + '">Reset</button>' : '')
     + '</div>';
 }
@@ -96,7 +98,7 @@ function mountList(el, ctx, opts) {
       for (const a of g) {
         const line = listEl.querySelector('[data-line="' + CSS.escape(a.id) + '"]');
         if (!line) continue;
-        setText(line.querySelector('[data-eq]'), usd(a.equity));
+        setText(line.querySelector('[data-eq]'), balanceText(a));
         paintEquity(ctx, line.querySelector('[data-graph]'), a, { w: 76, h: 24 });
         const f = line.querySelector('[data-fig]');
         const html = figures(a);
@@ -165,13 +167,14 @@ function mountDrop(el, ctx, opts) {
       key = next;
       el.innerHTML = '<div role="group" aria-label="Accounts">' + list.map((a) => '<button type="button" class="ac-row2" data-acc="' + esc(a.id) + '" aria-current="' + (a.id === s.accountId) + '"' + (a.id === s.accountId ? ' autofocus' : '') + '>'
         + '<span class="ac-tick" aria-hidden="true">' + (a.id === s.accountId ? ICON.check : '') + '</span>'
-        + '<span class="ac-r1"><b class="ac-full">' + nameHtml(a, true) + '</b><b class="num ac-eq" data-eq></b></span>'
-        + '<span class="ac-r2"><span class="pill sk">' + phaseLabel(a) + '</span>' + stateSlot(a) + '<span class="ac-left mu" data-left></span></span></button>').join('') + '</div>'
+        + sizeBadge(a, 28, 'drop')
+        + '<span class="ac-r1"><b class="ac-full">' + nameHtml(a, true) + '</b><span class="ac-money"><span class="ac-lab">Balance</span><b class="num ac-eq" data-eq></b></span></span>'
+        + '<span class="ac-r2"><span class="ac-no mu num">' + esc(acctNo(a)) + '</span><span class="pill sk">' + phaseLabel(a) + '</span>' + stateSlot(a) + '<span class="ac-left mu" data-left></span></span></button>').join('') + '</div>'
         + '<button type="button" class="ac-more" data-more>Account Details And Settings' + ICON.chevr + '</button>';
     }
     for (const a of list) {
       const row = el.querySelector('[data-acc="' + CSS.escape(a.id) + '"]');
-      setText(row.querySelector('[data-eq]'), usd(a.equity));
+      setText(row.querySelector('[data-eq]'), balanceText(a));
       const left = row.querySelector('[data-left]');
       const html = ruleLine(a);
       if (left.dataset.html !== html) { left.dataset.html = html; left.innerHTML = html; }
@@ -200,9 +203,9 @@ function mountBar(el, ctx) {
     const next = a ? a.id + a.status : '';
     if (next !== key) {
       key = next;
-      btn.innerHTML = (a ? '<span class="ac-who"><b class="ac-full">' + nameHtml(a, true) + '</b>' + (a.status !== 'active' ? statusPill(a) : '<span class="pill sk">' + phaseLabel(a) + '</span>') + '</span><b class="num ac-bal" data-v></b>' : '<span class="ac-who"><b>No Account</b></span>') + ICON.chev;
+      btn.innerHTML = (a ? sizeBadge(a, 32, 'bar') + '<span class="ac-who"><b class="ac-full">' + nameHtml(a, true) + '</b><span class="ac-idl"><span class="ac-no mu num">' + esc(acctNo(a)) + '</span>' + (a.status !== 'active' ? statusPill(a) : '<span class="ac-ph2 mu">\u00b7 ' + phaseLabel(a) + '</span>') + '</span></span><span class="ac-money col"><span class="ac-lab">Balance</span><b class="num ac-bal" data-v></b></span>' : '<span class="ac-who"><b>No Account</b></span>') + ICON.chev;
     }
-    if (a) setText(btn.querySelector('[data-v]'), usd(a.equity));
+    if (a) setText(btn.querySelector('[data-v]'), balanceText(a));
   };
   paint();
   /* turning the phone moves the bar, so the list is put away */
@@ -227,7 +230,10 @@ export function mountSwitcher(el, ctx, opts) {
   let pop = null;
   let popUndo = () => {};
   const btnHtml = (a) => (a
-    ? (phone ? '<span class="pill sk">' + phaseLabel(a) + '</span><b class="ac-full">' + nameHtml(a, true) + '</b><b data-v></b><span class="mu num ac-id">' + esc(a.id) + '</span>' : '<span class="ac-bl">' + nameHtml(a) + (phaseSuffix(a) ? '<span class="ac-ph">\u00b7 ' + phaseSuffix(a) + '</span>' : '') + '</span><b data-v></b>') + (a.status !== 'active' ? statusPill(a) : '')
+    ? sizeBadge(a, phone ? 32 : 24, phone ? 'port' : 'btn')
+      + '<span class="ac-who"><span class="ac-bl"><b class="ac-full">' + nameHtml(a, phone) + '</b>' + (!phone && phaseSuffix(a) ? '<span class="ac-ph">\u00b7 ' + phaseSuffix(a) + '</span>' : '') + '</span>'
+      + '<span class="ac-idl"><span class="ac-no mu num">' + esc(acctNo(a)) + '</span>' + (phone && a.status === 'active' ? '<span class="ac-ph2 mu">\u00b7 ' + phaseLabel(a) + '</span>' : '') + '</span></span>'
+      + '<span class="ac-money' + (phone ? ' col' : '') + '"><span class="ac-lab">Balance</span><b class="num" data-v></b></span>' + (a.status !== 'active' ? statusPill(a) : '')
     : '<b>No Account</b>') + ICON.chev;
   el.innerHTML = '<button type="button" class="ac-btn' + (phone ? ' ph' : '') + '" aria-haspopup="dialog" aria-expanded="false"></button>';
   const btn = el.querySelector('.ac-btn');
@@ -235,8 +241,8 @@ export function mountSwitcher(el, ctx, opts) {
   const paint = () => {
     const a = ctx.account();
     const next = a ? a.id + a.status : '';
-    if (next !== key) { key = next; btn.innerHTML = btnHtml(a); btn.title = a ? nameText(a) + ' · ' + a.id : ''; }
-    if (a) setText(btn.querySelector('[data-v]'), usd(a.equity));
+    if (next !== key) { key = next; btn.innerHTML = btnHtml(a); btn.title = a ? nameText(a) + ' · ' + acctNo(a) : ''; }
+    if (a) setText(btn.querySelector('[data-v]'), balanceText(a));
   };
   paint();
   const close = (refocus) => {

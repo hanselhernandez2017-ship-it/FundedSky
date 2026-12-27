@@ -52,6 +52,12 @@ export function nameHtml(a, short = false) {
   return '<span class="ac-name">' + (p.head ? '<span class="ac-nm">' + esc(p.head) + '</span>' : '') + (p.size ? '<span class="ac-sz">' + esc(p.size) + '</span>' : '') + (p.tail ? '<span class="ac-nm ac-tl">' + esc(p.tail) + '</span>' : '') + '</span>';
 }
 
+/* the number the dashboard shows for the account (FS-50K-6715); Practice has none there, so it shows its trading id */
+export const acctNo = (a) => String((a.fsAccount && a.fsAccount.id) || a.id);
+
+/* the closed balance; equity stays on the rules card and in the portfolio */
+export const balanceText = (a) => (a.balance == null ? '\u2014' : usd(a.balance));
+
 export function statusPill(a) {
   return '<span class="pill ' + (STATUS_TONE[a.status] || '') + '">' + esc(STATUS_LABEL[a.status] || a.status) + '</span>';
 }

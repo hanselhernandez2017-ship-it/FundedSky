@@ -5,27 +5,33 @@
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { usd } from '../core/format.js';
+import { sizeBadge } from '../core/sizeart.js';
 import { mountSlots } from '../core/mounts.js';
-import { phaseLabel, statusPill, nameText, sizeText } from '../accounts/parts.js';
+import { phaseLabel, statusPill, nameText, acctNo } from '../accounts/parts.js';
 import { navLinks } from './links.js';
 import { initSettings, settingsHtml } from './screens.js';
 
 const LINK_ICON = { Dashboard: ICON.grid, Accounts: ICON.wallet, Payouts: ICON.payout, Competitions: ICON.cup, 'Help Center': ICON.help };
 const END = '<em aria-hidden="true">' + ICON.chevr + '</em>';
 
-/* the header chip: whole dollars, never rounded up */
-export const chipHtml = () => '<button type="button" class="t2-acct" data-act="account" aria-haspopup="dialog"><i aria-hidden="true"></i><b class="fig" data-chip></b>' + ICON.chev + '</button>';
+/* the header chip: size badge and balance, whole dollars, never rounded up */
+export const chipHtml = () => '<button type="button" class="t2-acct" data-act="account" aria-haspopup="dialog"><span class="t2-acb" data-badge></span><b class="fig" data-chip></b>' + ICON.chev + '</button>';
 
 export function initChip(root, ctx) {
   const el = root.querySelector('.t2-acct');
   if (!el) return () => {};
   const v = el.querySelector('[data-chip]');
+  let drawn = null;
   const paint = () => {
     const a = ctx.account();
-    const money = a ? usd(Math.trunc(a.equity), { d: 0 }) : 'Account';
-    const text = a && sizeText(a.startBalance) ? sizeText(a.startBalance) + ' \u00b7 ' + money : money;
-    setText(v, text);
-    el.setAttribute('aria-label', a ? 'Account: ' + nameText(a) + ', equity ' + money : 'Account');
+    const money = a ? (a.balance == null ? '\u2014' : usd(Math.trunc(a.balance), { d: 0 })) : 'Account';
+    setText(v, money);
+    const id = a ? a.id + a.status : '';
+    if (id !== drawn) {
+      drawn = id;
+      el.querySelector('[data-badge]').innerHTML = a ? sizeBadge(a, 24, 'chip') : '';
+    }
+    el.setAttribute('aria-label', a ? 'Account: ' + nameText(a) + ', ' + acctNo(a) + ', balance ' + money : 'Account');
   };
   paint();
   return ctx.store.watch(['accounts', 'accountId'], paint);

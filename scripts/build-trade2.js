@@ -114,6 +114,7 @@ if (CHECK) process.exit(0);
 const tpl = fs.readFileSync(path.join(APP, 'index.html'), 'utf8');
 const lwc = fs.readFileSync(path.join(VEN, 'lightweight-charts.standalone.production.js'), 'utf8');
 const css = cssFiles.map((f) => '/* ' + f + ' */\n' + fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
+const size = fs.readFileSync(path.join(ROOT, 'web', 'runtime', 'sizeart.js'), 'utf8');
 const safe = (js) => js.replace(/<\/(script)/gi, '<\\/$1');
 const fill = (s, map) => s.replace(/<!--T2:(\w+)-->/g, (m, k) => map[k]);
 
@@ -123,6 +124,7 @@ if (LIVE) {
   const icons = [192, 16, 32].map((n) => '<link rel="icon" type="image/png" sizes="' + n + 'x' + n + '" href="/static/' + (n === 192 ? 'icon-' : 'favicon-') + n + '.png?v=4">').join('');
   const page = fill(tpl.replace('<title>FundedSky Trade (Preview)</title>', '<title>FundedSky Trade</title>' + icons), {
     CSS: '<link rel="stylesheet" href="/static/trade2.css?v=' + hash(css) + '">',
+    SIZE: '<script src="/static/sizeart.js?v=' + hash(size) + '"></script>',
     LWC: '<script src="/static/lwc.js"></script>',
     APP: '<script src="/static/trade2.js?v=' + hash(bundle) + '"></script>'
   });
@@ -135,11 +137,13 @@ if (LIVE) {
 }
 
 const single = fill(tpl, {
+  SIZE: '<script>\n' + safe(size) + '\n</script>',
   CSS: '<style>\n' + css + '\n</style>',
   LWC: '<script>\n/* TradingView Lightweight Charts 5.3.0, Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0 (NOTICE: web/vendor/lightweight-charts/NOTICE) */\n' + safe(lwc) + '\n</script>',
   APP: '<script>\n' + safe(bundle) + '</script>'
 });
 const dev = fill(tpl, {
+  SIZE: '<script src="/static/sizeart.js"></script>',
   CSS: cssFiles.map((f) => '<link rel="stylesheet" href="src/' + f + '">').join('\n'),
   LWC: '<script src="/static/lwc.js"></script>',
   APP: '<script type="module" src="src/main.js"></script>'

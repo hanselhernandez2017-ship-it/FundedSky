@@ -123,9 +123,9 @@ html[data-theme=light] .t2-phd,html[data-theme=light] .t2-phead{background:var(-
 .t2-phd .mk-pick{max-width:100%;padding:0}
 .t2-phd .mk-sym{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .t2-phd .mk-pick svg{flex:0 0 auto}
-.t2-acct{position:relative;isolation:isolate;display:inline-flex;align-items:center;gap:var(--sp-8);height:var(--touch);flex:0 0 auto;padding:0 var(--sp-12) 0 var(--sp-16);white-space:nowrap;font-size:14px}
+.t2-acct{position:relative;isolation:isolate;display:inline-flex;align-items:center;gap:var(--sp-8);height:var(--touch);flex:0 0 auto;padding:0 var(--sp-12) 0 var(--sp-8);white-space:nowrap;font-size:14px}
 .t2-acct::before{content:"";position:absolute;left:0;right:0;top:4px;bottom:4px;z-index:-1;border-radius:999px;background:var(--p1);box-shadow:inset 0 0 0 1px var(--ln2)}
-.t2-acct i{width:8px;height:8px;border-radius:50%;background:var(--sky);box-shadow:0 0 0 3px var(--skyt)}
+.t2-acb{display:flex}
 .t2-acct b{font-weight:600}
 .t2-acct svg{color:var(--mu)}
 .t2-signin{height:36px;flex:0 0 auto}
