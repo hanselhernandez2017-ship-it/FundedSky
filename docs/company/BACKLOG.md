@@ -49,3 +49,6 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [ENG] Trade 2 mock `dayRoll` should use max(balance, equity) like live.
 - [ENG] Real Trade 2 adapter must send the trailed Max Loss floor and allow a null `dailyLoss`.
 - [RISK] After launch, watch the `latency`/`hft` alert and payout-hold rate (one-click, hotkeys, Reverse).
+- [LEG/owner] For the lawyer (Trade 2 easy-trading round, /tmp/team/trade2/easy/leg-review.md): (1) can a sizing helper coexist with Terms 4.3 line 93 ("risking most of the allowed loss on a single trade"), and what share is safe (default set to 40% of today's loss room); (2) is any "safe" label acceptable (renamed to "Max Size Inside Limits"); (3) is a One-Click note that the first order ends the 14-day refund option needed; (4) Terms line 5 says "Florida limited liability company" but the company is MEGATRADER HOLDINGS INC.
+- [SUP] Help article "Trading Faster On FundedSky Trade" (one-click, hotkeys, Max Size Inside Limits; fast tools don't change the rules) once Trade 2 wording is final. Add Stop Market and Stop Limit to "Funding, Fees and Orders".
+- [ENG] Reverse as one order in the live engine (Risk + LEG), before Reverse goes live.
