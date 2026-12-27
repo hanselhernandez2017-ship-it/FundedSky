@@ -137,6 +137,61 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-cbt{grid-column:1/3;text-align:center;font-size:13px;font-weight:550;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ch-cbar .ch-chip{height:44px;border-radius:10px;font-size:14px}
 
+/* price alert lines (overlay.js alertDefs): a quiet dashed hairline in --mu, bell in the filled cell, x to delete */
+.ch-ol.alert .ch-ol-lab{border-style:dashed}
+.ch-olbell{padding:0 5px!important}
+.ch-olbell svg{width:12px;height:12px}
+.ch-ol.compact.alert .ch-olx{position:relative;z-index:1}
+.ch-ol.compact.alert .ch-olx::before{content:"";position:absolute;inset:-12px -12px -12px -6px}
+
+/* quick trade (quick.js): under the legend, [Sell | bid] spread [Buy | ask] [size], hairline box on the chart surface */
+.ch-qt{position:absolute;z-index:6;left:12px;top:32px;display:flex;flex-direction:column;align-items:flex-start;gap:4px;pointer-events:none}
+.ch-qt[hidden]{display:none}
+.ch-qtr{display:flex;align-items:stretch;height:36px;border-radius:6px;background:var(--chsf);box-shadow:inset 0 0 0 1px var(--ln);pointer-events:auto}
+.ch-qb{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:86px;padding:0 10px;font:600 13px/1 "Mona Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums;transition:background .15s var(--ease),color .15s var(--ease)}
+.ch-qb.sell{align-items:flex-start;border-radius:6px 0 0 6px;color:var(--no)}
+.ch-qb.buy{align-items:flex-end;color:var(--ok)}
+.ch-qbl{font-size:10.5px;font-weight:600;letter-spacing:.02em}
+.ch-qb.sell:hover:not(:disabled){background:var(--not)}
+.ch-qb.buy:hover:not(:disabled){background:var(--okt)}
+.ch-qb:active:not(:disabled){filter:brightness(1.1)}
+.ch-qb:disabled{color:var(--fa);cursor:default}
+.ch-qb:focus-visible{outline:2px solid var(--sky);outline-offset:-2px}
+.ch-qsp{display:grid;place-items:center;min-width:32px;padding:0 6px;border-left:1px solid var(--ln);border-right:1px solid var(--ln);font:500 10.5px/1 "Mona Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--mu)}
+.ch-qsz{display:flex;align-items:center;gap:4px;padding:0 9px 0 4px;border-left:1px solid var(--ln);border-radius:0 6px 6px 0;cursor:text}
+.ch-qsz input{width:64px;height:100%;border:0;background:none;outline:none;text-align:right;font:550 13px "Mona Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--tx)}
+.ch-qsz input[aria-invalid]{color:var(--no)}
+.ch-qsz span{font-size:11px;color:var(--mu)}
+.ch-qsz:focus-within{background:var(--p3);box-shadow:inset 0 0 0 1px var(--sky)}
+.ch-qwhy{max-width:300px;height:22px;padding:0 9px;border-radius:999px;background:var(--chsf);box-shadow:inset 0 0 0 1px var(--ln);font-size:11.5px;font-weight:550;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto}
+.ch-qwhy[hidden]{display:none}
+.ch-qwhy:not(:disabled){color:var(--skytx);cursor:pointer}
+.ch-qwhy:not(:disabled):hover{background:var(--skyt)}
+.ch-qwhy:disabled{cursor:default}
+/* narrow charts (1024 desktops): no spread cell, tighter buttons, so more of the chart stays clear */
+.ch-qt.narrow .ch-qsp{display:none}
+.ch-qt.narrow .ch-qb{min-width:72px;padding:0 8px}
+.ch-qt.narrow .ch-qb.sell{border-right:1px solid var(--ln)}
+.ch-qt.narrow .ch-qsz input{width:52px}
+/* phone landscape: 44px targets, 16px input so iOS doesn't zoom */
+.ch-land .ch-qtr{height:44px}
+.ch-land .ch-qb{min-width:84px}
+.ch-land .ch-qsz input{font-size:16px;width:60px}
+.ch-land .ch-qwhy{height:28px}
+
+/* price menu (right-click / long press) */
+.ch-pop.ctx{min-width:230px}
+.ch-ctx .ch-mi{white-space:nowrap}
+.ch-ctx .ch-mi kbd{padding:0 0 0 16px;border:0;background:none;box-shadow:none;font:500 11px "Mona Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--fa)}
+.ch-pop.ctx:focus{outline:none}
+.ch-ctx .ch-mi:disabled{opacity:.45;cursor:default;background:none}
+.ch-ctx .ch-mi svg{width:16px;height:16px;margin:0 1px}
+.ch-cdot{width:6px;height:6px;margin:0 6px;border-radius:50%;background:var(--ok);flex:0 0 auto}
+.ch-cdot.dn{background:var(--no)}
+.ch-ctxd{height:1px;margin:4px 2px;background:var(--ln2)}
+.ch-ctxw{margin:4px 10px 4px;font-size:11.5px;color:var(--mu);white-space:nowrap}
+.ch-pop.touch .ch-mi{height:44px;font-size:14px}
+
 /* price-scale tags (HTML, collision-free; overlay.js placeTags): 20px, radius 4; the last price is 36px, price over countdown */
 .ch-tag{position:absolute;left:0;top:0;height:20px;display:flex;align-items:center;padding:0 4px 0 7px;border-radius:4px;background:var(--c,var(--mu));color:var(--ont);font:600 11px/1 "Mona Sans",system-ui,sans-serif;font-variant-numeric:normal;white-space:nowrap;overflow:hidden;pointer-events:none}
 .ch-tag[hidden]{display:none}

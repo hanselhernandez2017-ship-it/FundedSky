@@ -7,7 +7,8 @@
 
    Files: index.js (this: mount, toolbar, legend, states, keyboard, screenshot, fullscreen, landscape), calc.js (timeframes,
    aggregation, Heikin Ashi, indicator maths), indicators.js (series and panes), drawings.js (drawing tools, one series
-   primitive), overlay.js (order / position lines and their drag, countdown, fill markers), ui.js (icons, prefs, popover).
+   primitive), overlay.js (order / position lines, alert lines and their drag, countdown, fill markers), ui.js (icons, prefs,
+   popover), quick.js (on-chart Buy / Sell, the right-click / long-press price menu), trade.js (one-click, confirm, sending).
 
    Touch rules (iPhone Safari first): the chart box has touch-action: pan-y, so a vertical swipe always scrolls the page
    natively and never fights the chart; a horizontal drag pans the chart; pinch zooms; a long press (Lightweight Charts'
@@ -28,6 +29,7 @@ import { createIndicators, newIndicator, DEFS, ORDER, SOURCES, MAX_PANES, label 
 import { createDrawings, TOOLS } from './drawings.js';
 import { createOverlay } from './overlay.js';
 import { createScale } from './scale.js';
+import { createQuick } from './quick.js';
 
 const TYPES = [['candles', 'Candles', CI.candles], ['bars', 'Bars', CI.bars], ['line', 'Line', CI.line], ['area', 'Area', CI.area], ['ha', 'Heikin Ashi', CI.ha]];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -87,6 +89,7 @@ function mountChart(el, ctx, opts) {
   const phoneVariant = opts.variant === 'phone';
   el.classList.add('ch');
   el.tabIndex = -1;
+  el.dataset.tour = 'chart';
   if (!LWC) {
     el.innerHTML = '<div class="ch-state"><b>Chart Library Not Loaded</b></div>';
     return () => {};
@@ -158,6 +161,13 @@ function mountChart(el, ctx, opts) {
     show: () => ({ ...prefs.show, orders: (ctx.store.get().prefs || {}).orderLines !== false }), restoreHandles, glow: () => true,
     lastValue: () => { const b = bars[bars.length - 1]; return b ? b.close : null; },
     lastColor: () => { const b = bars[bars.length - 1]; if (!b || prefs.type === 'line' || prefs.type === 'area') return t.skytx; const hb = prefs.type === 'ha' ? ha[ha.length - 1] : b; return hb && hb.close >= hb.open ? t.ok : t.no; }
+  });
+  const quick = createQuick({
+    ctx, el, box, legend, chart, getMarket: mkt, getSeries: () => main,
+    show: () => prefs.show.qt !== false,
+    mode: () => (st.mode === 'phone' && !st.land ? 'portrait' : 'wide'),
+    drawingMode: () => drawings.tool() !== 'cursor' || drawings.busy(),
+    overlayBusy: () => overlay.dragging()
   });
 
   /* ---------- prefs and undo ---------- */
@@ -368,6 +378,8 @@ function mountChart(el, ctx, opts) {
       const r = x.getBoundingClientRect();
       return { top: r.top - top.top, bottom: r.bottom - top.top, right: r.right - top.left };
     });
+    const q = quick.rect();
+    if (q) rowsCache.push(q);
     rowsAt = now;
     return rowsCache;
   }
@@ -598,6 +610,7 @@ function mountChart(el, ctx, opts) {
     drawings.setList(loadDrawings(mkt().id));
     watchTicker();
     watchAccount();
+    quick.marketChanged();
     load();
   }
 
@@ -770,7 +783,7 @@ function mountChart(el, ctx, opts) {
     const vol = prefs.ind.some((x) => x.type === 'vol');
     const lines = (ctx.store.get().prefs || {}).orderLines !== false;
     const ck = (k, on2, name) => '<label class="ch-ck"><input type="checkbox" data-set="' + k + '"' + (on2 ? ' checked' : '') + '><span>' + name + '</span></label>';
-    return '<div class="ch-sets">' + ck('orders', lines, 'Show Positions & Orders') + ck('execs', s.execs, 'Show Executions') + ck('vol', vol, 'Show Volume') + ck('countdown', s.countdown, 'Show Countdown') + ck('mark', s.mark, 'Show Mark Price Line') + ck('watermark', s.watermark, 'Show Symbol Watermark')
+    return '<div class="ch-sets">' + ck('orders', lines, 'Show Positions & Orders') + ck('execs', s.execs, 'Show Executions') + ck('vol', vol, 'Show Volume') + ck('countdown', s.countdown, 'Show Countdown') + ck('mark', s.mark, 'Show Mark Price Line') + ck('watermark', s.watermark, 'Show Symbol Watermark') + ck('qt', s.qt !== false, 'Show Buy / Sell Buttons')
       + '<div class="ch-seg2" role="group" aria-label="Price Scale"><span>Scale</span>' + [['auto', 'Auto'], ['log', 'Log'], ['pct', 'Percent']].map(([k, n]) => '<button data-scale="' + k + '" aria-pressed="' + (prefs.scale === k) + '">' + n + '</button>').join('') + '</div>'
       + '<button class="btn sm ch-reset" data-set="reset">Reset Chart</button></div>';
   }
@@ -1035,6 +1048,7 @@ function mountChart(el, ctx, opts) {
       box.style.setProperty('--tsh', tsh + 'px');
       rowsCache = null;
     }
+    quick.layout();
     overlay.layout();
     drawings.layout();
     const panes = chart.panes();
@@ -1081,6 +1095,7 @@ function mountChart(el, ctx, opts) {
     ctx.store.watch(['accountId', 'session'], () => { watchAccount(); overlay.sync(); }),
     ctx.store.watch('conn', () => paintConn()),
     ctx.store.watch('prefs', () => overlay.sync()),
+    ctx.store.watch('alerts', () => overlay.sync()),
     ctx.store.watch(['landscape', 'layout', 'phoneTab'], () => requestAnimationFrame(syncLand)),
     ctx.store.watch('theme', (s) => {
       t = themeTokens(s.theme);
@@ -1119,11 +1134,13 @@ function mountChart(el, ctx, opts) {
     box.removeEventListener('pointerup', onTapUp);
     document.documentElement.classList.remove('ch-lock');
     if (document.fullscreenElement === el) document.exitFullscreen().catch(() => {});
+    quick.destroy();
     overlay.destroy();
     drawings.destroy();
     if (wm) { try { wm.detach(); } catch (e) { /* ignore */ } }
     chart.remove();
     el.classList.remove('ch', 'ch-land', 'ch-max', 'ch-fs');
+    delete el.dataset.tour;
   };
 }
 
