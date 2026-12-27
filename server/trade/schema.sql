@@ -96,6 +96,12 @@ CREATE TABLE IF NOT EXISTS trade_fills (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS trade_fills_acct ON trade_fills(acct_id, id DESC);
+-- The position before the fill (signed size: > 0 long, < 0 short, 0 flat; entry price, NULL when flat) and the leverage
+-- (a reducing, closing or flipping fill: the closed position's; otherwise the one it opened or added at). Written by engine fill();
+-- rows from before these columns have NULLs (history then derives Open / Close from realized and sends no entry, size closed or leverage).
+ALTER TABLE trade_fills ADD COLUMN IF NOT EXISTS pos_before NUMERIC;
+ALTER TABLE trade_fills ADD COLUMN IF NOT EXISTS entry_before NUMERIC;
+ALTER TABLE trade_fills ADD COLUMN IF NOT EXISTS lev INTEGER;
 -- By time: the risk scan reads the last 7 days of fills, and the payout evidence looks for other accounts' fills seconds apart
 CREATE INDEX IF NOT EXISTS trade_fills_time ON trade_fills(created_at);
 CREATE OR REPLACE FUNCTION trade_fills_no_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'trade_fills rows cannot be changed'; END $$;
