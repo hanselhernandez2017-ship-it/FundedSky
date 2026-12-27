@@ -1,11 +1,19 @@
-/* Positions and orders on the chart (spec §5.7), the last-price glow and candle countdown (§5.4) and fill markers.
-   - Lines are Lightweight Charts price lines (axis tag at the true price, empty title). Their labels are an HTML layer over
-     the canvas (pointer-events none on the layer, auto on the labels), repositioned by layout(), which the chart's one
-     rAF loop calls; it only writes to the DOM when a coordinate or text changed.
+/* Positions and orders on the chart (spec §5.7, polish §4.1), the price-scale tags, the last-price tag with the candle
+   countdown, the live point and fill markers.
+   - Lines are Lightweight Charts price lines with no axis label of their own. Everything else is an HTML layer over the
+     canvas (pointer-events none on the layer, auto on the labels), placed by layout(), which the chart's one rAF loop
+     calls; it only writes to the DOM when a coordinate or text changed.
+   - Labels follow TradingView's "order line": [qty, filled in the line colour] [text in the line colour] [x], all at the
+     same x near the middle of the pane. Phone labels have no x (the cards close things).
+   - Axis tags: every line has a 20px tag on the price scale; the last price is one 36px two-line tag (price over the
+     countdown). Tags never overlap: a tag that would touch a placed one moves to the nearest free spot (the line itself
+     stays at the true price). Order: drag ghost, last price, lines, mark.
    - TP, SL, limit and stop lines drag to modify through ctx.engine (setPositionTpSl / modifyOrder). While dragging, a
      ghost line and label show the new price and the PnL if hit; a price that would trigger or fill at once turns red
-     ("Would Trigger Now") and snaps back on release. With Confirm Orders on, release shows Confirm / Cancel chips
-     (Enter / Esc). Changes are optimistic and roll back with the engine's reason on a refusal.
+     ("Would Trigger Now") and snaps back on release. With Confirm Orders on, release asks Confirm / Cancel (Enter / Esc).
+     The buttons only take a click that started on them (a fresh press, or the keyboard), so the click a browser sends
+     at the end of a touch drag can never confirm (QA blocker 1). On touch the question is a bar with 44px buttons on the
+     half of the chart away from the finger. Changes are optimistic and roll back with the engine's reason on a refusal.
    - Every money and rule check stays in the engine; the invalid zone here only prevents obvious surprises. */
 
 import { esc, setText } from '../core/dom.js';
@@ -20,10 +28,18 @@ export function createOverlay(o) {
   layer.className = 'ch-ol-layer';
   box.appendChild(layer);
   const lastTag = document.createElement('div');
-  lastTag.className = 'ch-last';
+  lastTag.className = 'ch-tag ch-last';
   lastTag.hidden = true;
-  lastTag.innerHTML = '<i class="ch-halo"></i><span class="ch-cd num"></span>';
+  lastTag.innerHTML = '<span class="ch-lp"></span><span class="ch-cd"></span>';
   layer.appendChild(lastTag);
+  const markTag = document.createElement('div');
+  markTag.className = 'ch-tag ch-mark';
+  markTag.hidden = true;
+  layer.appendChild(markTag);
+  const livePt = document.createElement('i');
+  livePt.className = 'ch-lpt';
+  livePt.hidden = true;
+  layer.appendChild(livePt);
   const tip = document.createElement('div');
   tip.className = 'ch-tip';
   tip.hidden = true;
@@ -39,7 +55,9 @@ export function createOverlay(o) {
   let markersApi = null;
   let fills = [];
   let fillGroups = new Map();
-  let lastLayout = '';
+  const TAG_H = 20;
+  let boxes = [];
+  let boxKey = '';
 
   const tok = () => o.tokens();
   const mkt = () => o.getMarket();
@@ -62,16 +80,16 @@ export function createOverlay(o) {
       const dir = pos.side === 'long' ? 1 : -1;
       const sideCol = pos.side === 'long' ? t.ok : t.no;
       const sideWord = pos.side === 'long' ? 'Long' : 'Short';
-      out.push({ key: 'pos', price: pos.entryPrice, color: sideCol, style: 0, drag: false, close: !ro, pos, text: sideWord + ' ' + ctx.fmt.size(pos.size, m), pnl: pos.unrealizedPnl, short: sideWord });
+      out.push({ key: 'pos', price: pos.entryPrice, color: sideCol, style: 0, drag: false, close: !ro, pos, text: sideWord + ' ' + ctx.fmt.size(pos.size, m), pnl: pos.unrealizedPnl, short: sideWord, q: ctx.fmt.size(pos.size, m) });
       const pnlAt = (px) => (px - pos.entryPrice) * pos.size * dir;
-      if (pos.tp) out.push({ key: 'tp', kind: 'tp', price: pos.tp, color: t.ok, style: 2, drag: !ro, close: !ro, pos, text: 'TP', pnl: pnlAt(pos.tp), pnlAt, short: 'TP' });
-      if (pos.sl) out.push({ key: 'sl', kind: 'sl', price: pos.sl, color: t.no, style: 2, drag: !ro, close: !ro, pos, text: 'SL', pnl: pnlAt(pos.sl), pnlAt, short: 'SL' });
-      if (pos.liqPrice) out.push({ key: 'liq', price: pos.liqPrice, color: t.wa, style: 1, drag: false, close: false, text: 'Liq. ' + fp(pos.liqPrice), short: 'Liq.' });
+      if (pos.tp) out.push({ key: 'tp', kind: 'tp', price: pos.tp, color: t.ok, style: 2, drag: !ro, close: !ro, pos, text: 'TP', pnl: pnlAt(pos.tp), pnlAt, short: 'TP', q: 'TP' });
+      if (pos.sl) out.push({ key: 'sl', kind: 'sl', price: pos.sl, color: t.no, style: 2, drag: !ro, close: !ro, pos, text: 'SL', pnl: pnlAt(pos.sl), pnlAt, short: 'SL', q: 'SL' });
+      if (pos.liqPrice) out.push({ key: 'liq', price: pos.liqPrice, color: t.wa, style: 1, drag: false, close: false, text: 'Liq. ' + fp(pos.liqPrice), short: 'Liq.', q: 'Liq.' });
       const dl = acc.rules && acc.rules.dailyLoss;
       if (dl && dl.floor != null && pos.size > 0 && ticker) {
         const room = acc.equity - dl.floor;
         const px = ticker.mark - (room / pos.size) * dir;
-        if (px > 0 && room > 0) out.push({ key: 'floor', price: px, color: t.wa, style: 3, drag: false, close: false, text: 'Daily Loss Floor', short: 'Floor' });
+        if (px > 0 && room > 0) out.push({ key: 'floor', price: px, color: t.wa, style: 3, drag: false, close: false, text: 'Daily Loss Floor', short: 'Floor', q: 'Daily Loss Floor', qs: 'Floor' });
       }
     }
     for (const od of payload.orders || []) {
@@ -81,21 +99,21 @@ export function createOverlay(o) {
       const side = od.side === 'buy' ? 'Buy' : 'Sell';
       const price = stop ? od.triggerPrice : od.price;
       const text = stop ? 'Stop ' + side + ' ' + ctx.fmt.size(left, m) + ' @ Mark ' + (od.side === 'buy' ? '\u2265 ' : '\u2264 ') + fp(od.triggerPrice) : side + ' Limit ' + ctx.fmt.size(left, m);
-      out.push({ key: 'o:' + od.id, kind: stop ? 'stop' : 'limit', order: od, price, color: orderColor(), style: 2, drag: !ro, close: true, text, short: stop ? 'Stop' : side });
+      out.push({ key: 'o:' + od.id, kind: stop ? 'stop' : 'limit', order: od, price, color: orderColor(), style: 2, drag: !ro, close: true, text, short: stop ? 'Stop' : side, q: ctx.fmt.size(left, m), tl: side + (stop ? ' Stop' : ' Limit'), ts: stop ? side + ' Stop' : side });
     }
     return out;
   }
 
+  /* [qty | text | x]: TP / SL show their PnL if hit, the position its live PnL (coloured by sign), orders their side. */
   function labelHtml(d) {
     const ph = phone();
-    let body;
-    if (ph) body = '<span>' + esc(d.short) + (d.key === 'pos' ? ' <b class="' + (d.pnl >= 0 ? 'up' : 'dn') + '" data-pnl>' + esc(ctx.fmt.usd(d.pnl, { sign: true })) + '</b>' : '') + '</span>';
-    else {
-      body = (d.drag ? '<span class="ch-grip" aria-hidden="true">' + CI.grip + '</span>' : '') + '<span>' + esc(d.text) + '</span>';
-      if (d.pnl != null) body += '<span class="ch-dot">\u00b7</span><b class="' + (d.pnl >= 0 ? 'up' : 'dn') + '" data-pnl>' + esc(ctx.fmt.usd(d.pnl, { sign: true })) + '</b>';
-    }
-    const x = !ph && d.close ? '<button class="ch-olx" data-x aria-label="' + (d.key === 'pos' ? 'Close Position At Market' : d.kind === 'tp' ? 'Remove Take Profit' : d.kind === 'sl' ? 'Remove Stop Loss' : 'Cancel Order') + '">' + CI.close + '</button>' : '';
-    return body + x;
+    const pnl = d.pnl != null ? '<b data-pnl' + (d.key === 'pos' ? ' class="' + (d.pnl >= 0 ? 'up' : 'dn') + '"' : '') + '>' + esc(ctx.fmt.usd(d.pnl, { sign: true })) + '</b>' : '';
+    let tx = '';
+    if (d.key === 'pos') tx = ph ? pnl : esc(d.short) + ' \u00b7 ' + pnl;
+    else if (d.kind === 'tp' || d.kind === 'sl') tx = pnl;
+    else if (d.order) tx = esc(ph ? d.ts : d.tl);
+    const x = !ph && d.close ? '<button class="ch-olx" data-x aria-label="' + (d.key === 'pos' ? 'Close Position At Market' : d.kind === 'tp' ? 'Remove Take Profit' : d.kind === 'sl' ? 'Remove Stop Loss' : 'Cancel Order') + '" title="' + (d.key === 'pos' ? 'Close At Market' : d.kind === 'tp' || d.kind === 'sl' ? 'Remove' : 'Cancel') + '">' + CI.close + '</button>' : '';
+    return '<span class="ch-olq">' + esc(ph && d.qs ? d.qs : d.q) + '</span>' + (tx ? '<span class="ch-olt">' + tx + '</span>' : '') + x;
   }
 
   function sync() {
@@ -110,13 +128,17 @@ export function createOverlay(o) {
         const el = document.createElement('div');
         el.className = 'ch-ol';
         el.dataset.k = d.key;
-        el.innerHTML = '<div class="ch-ol-strip"></div><div class="ch-ol-lab num" tabindex="-1"></div>';
+        el.innerHTML = '<div class="ch-ol-strip"></div><div class="ch-ol-lab" tabindex="-1"></div>';
         layer.appendChild(el);
-        L = { el, lab: el.querySelector('.ch-ol-lab'), strip: el.querySelector('.ch-ol-strip'), pl: null, html: '', y: null, d };
+        const tag = document.createElement('div');
+        tag.className = 'ch-tag';
+        tag.hidden = true;
+        layer.appendChild(tag);
+        L = { el, tag, lab: el.querySelector('.ch-ol-lab'), strip: el.querySelector('.ch-ol-strip'), pl: null, html: '', y: null, w: 0, d };
         lines.set(d.key, L);
       }
       L.d = d;
-      const opts = { price: d.price, color: d.color, lineWidth: 1, lineStyle: d.style, axisLabelVisible: true, title: '', axisLabelColor: d.color, axisLabelTextColor: lightTheme() ? '#FFFFFF' : '#08080A' };
+      const opts = { price: d.price, color: d.color, lineWidth: 1, lineStyle: d.style, axisLabelVisible: false, title: '' };
       if (!L.pl) L.pl = series.createPriceLine(opts);
       else if (L.price !== d.price || L.color !== d.color) L.pl.applyOptions(opts);
       L.price = d.price;
@@ -125,17 +147,23 @@ export function createOverlay(o) {
       if (html !== L.html) {
         L.lab.innerHTML = html;
         L.html = html;
+        L.w = L.lab.offsetWidth;
+        L.y = null;
       }
       L.el.style.setProperty('--c', d.color);
+      L.tag.style.setProperty('--c', d.color);
+      setText(L.tag, fp(d.price));
       L.el.classList.toggle('drag', !!d.drag);
       L.el.classList.toggle('compact', phone());
       if (d.drag) L.lab.setAttribute('aria-label', d.text + ': drag to change the price');
+      if (d.order && d.kind === 'stop') L.lab.title = d.text;
     }
     for (const [k, L] of lines) {
       if (seen.has(k)) continue;
       if (drag && drag.key === k) cancelDrag();
       if (L.pl) { try { series.removePriceLine(L.pl); } catch (e) { /* ignore */ } }
       L.el.remove();
+      L.tag.remove();
       lines.delete(k);
       override.delete(k);
     }
@@ -145,6 +173,7 @@ export function createOverlay(o) {
     for (const L of lines.values()) {
       if (L.pl && series) { try { series.removePriceLine(L.pl); } catch (e) { /* ignore */ } }
       L.el.remove();
+      L.tag.remove();
     }
     lines.clear();
   }
@@ -157,66 +186,142 @@ export function createOverlay(o) {
     const p0 = chart.panes()[0];
     const ph = p0 ? p0.getHeight() : box.clientHeight;
     const psw = chart.priceScale('right').width();
+    const tags = [];
     const vis = [];
     for (const L of lines.values()) {
       const y = series.priceToCoordinate(L.d.price);
-      if (y == null || y < -2 || y > ph + 2) { if (!L.el.hidden) L.el.hidden = true; continue; }
+      if (y == null || y < -2 || y > ph + 2) {
+        if (!L.el.hidden) L.el.hidden = true;
+        if (!L.tag.hidden) L.tag.hidden = true;
+        continue;
+      }
       vis.push({ L, y: Math.round(y) });
+      tags.push({ el: L.tag, y: Math.round(y), h: TAG_H, pri: 2 });
     }
     vis.sort((a, b) => a.y - b.y);
     let prev = -1e9;
-    const rows = phone() || !o.legendRows ? [] : o.legendRows();
+    const rows = !o.legendRows ? [] : o.legendRows();
+    const base = Math.round(pw * (phone() ? 0.36 : 0.42));
     for (const v of vis) {
-      const ly = Math.max(Math.min(Math.max(v.y, 11), ph - 11), prev + 21);
+      const ly = Math.max(Math.min(Math.max(v.y, 11), ph - 11), prev + 22);
       prev = ly;
       const L = v.L;
       if (L.el.hidden) L.el.hidden = false;
-      let lx = 0;
-      for (const r of rows) if (ly + 10 > r.top && ly - 10 < r.bottom) lx = Math.max(lx, r.right + 4);
-      const key = v.y + ':' + ly + ':' + lx + ':' + pw + ':' + psw;
+      const w = L.w || 120;
+      let lx = Math.max(8, Math.min(base, pw - w - 8));
+      for (const r of rows) if (ly + 10 > r.top && ly - 10 < r.bottom && lx < r.right + 8) lx = Math.max(8, Math.min(r.right + 8, pw - w - 8));
+      const key = v.y + ':' + ly + ':' + lx + ':' + pw;
       if (L.y === key) continue;
       L.y = key;
       L.el.style.transform = 'translate3d(0,' + v.y + 'px,0)';
       L.lab.style.transform = 'translate3d(' + lx + 'px,' + (ly - v.y) + 'px,0)';
       L.el.style.width = pw + 'px';
-      if (phone()) L.lab.style.right = '6px';
     }
     if (drag && drag.ghostEl && drag.ghostEl.firstChild) {
       const y = series.priceToCoordinate(drag.price);
       if (y != null) {
         const yy = Math.round(y);
-        const half = drag.ghostEl.classList.contains('ask') ? 14 : 11;
         drag.ghostEl.style.transform = 'translate3d(0,' + yy + 'px,0)';
-        drag.ghostEl.firstChild.style.transform = 'translate3d(0,' + (Math.min(Math.max(yy, half), ph - half) - yy) + 'px,0)';
+        const gw = drag.ghostEl.firstChild.offsetWidth;
+        const gx = Math.max(8, Math.min(base, pw - gw - 8));
+        drag.ghostEl.firstChild.style.transform = 'translate3d(' + gx + 'px,' + (Math.min(Math.max(yy, 11), ph - 11) - yy) + 'px,0)';
+        if (drag.tag) tags.push({ el: drag.tag, y: yy, h: TAG_H, pri: 0 });
       }
       drag.ghostEl.style.width = pw + 'px';
     }
-    lastTagLayout(pw, ph, psw);
+    lastTagLayout(ph, tags);
+    markLayout(ph, tags);
+    livePoint(pw, ph);
+    placeTags(tags, ph, pw, psw);
   }
 
-  function lastTagLayout(pw, ph, psw) {
+  /* Nearest free spot for a tag of height h wanting top `want` among the tags already placed (1px apart). */
+  function freeTop(want, h, placed, ph) {
+    const hit = (top) => placed.find((p) => top < p.bottom + 1 && top + h + 1 > p.top);
+    if (!hit(want)) return want;
+    let dn = want;
+    let up = want;
+    let p;
+    let n = 0;
+    while ((p = hit(dn)) && n++ < 30) dn = p.bottom + 1;
+    n = 0;
+    while ((p = hit(up)) && n++ < 30) up = p.top - h - 1;
+    const dnOk = dn + h <= ph;
+    const upOk = up >= 0;
+    if (dnOk && (!upOk || dn - want <= want - up)) return dn;
+    return upOk ? up : dn;
+  }
+
+  function placeTags(tags, ph, pw, psw) {
+    tags.sort((a, b) => a.pri - b.pri || a.y - b.y);
+    const placed = [];
+    let bk = '';
+    for (const g of tags) {
+      const top = freeTop(g.y - (g.off != null ? g.off : g.h / 2), g.h, placed, ph);
+      placed.push({ top, bottom: top + g.h });
+      bk += Math.round(top) + ',' + g.h + ';';
+      if (g.el.hidden) g.el.hidden = false;
+      const key = Math.round(top) + ':' + pw + ':' + psw;
+      if (g.el._k === key) continue;
+      g.el._k = key;
+      g.el.style.transform = 'translate3d(' + pw + 'px,' + Math.round(top) + 'px,0)';
+      g.el.style.width = psw + 'px';
+    }
+    boxes = placed;
+    if (bk !== boxKey) {
+      boxKey = bk;
+      if (o.onTags) o.onTags();
+    }
+  }
+
+  function countdown() {
     const bars = o.getBars();
     const b = bars[bars.length - 1];
+    if (!b) return '';
+    const ms = Math.max(0, calc.barEnd(b.time, o.getTf()) * 1000 - ctx.now());
+    return ms >= 86400000 ? Math.floor(ms / 86400000) + 'd ' + String(Math.floor((ms % 86400000) / 3600000)).padStart(2, '0') + 'h' : ctx.fmt.clock(ms);
+  }
+
+  /* The last-price tag replaces the library's own (lastValueVisible is off on the main series): price over countdown. */
+  function lastTagLayout(ph, tags) {
+    const bars = o.getBars();
+    const v = o.lastValue();
+    const y = bars.length && v != null ? series.priceToCoordinate(v) : null;
+    if (y == null || y < 0 || y > ph) { if (!lastTag.hidden) lastTag.hidden = true; return; }
     const sh = o.show();
-    if (!b || !sh.countdown && !o.glow()) { lastTag.hidden = true; return; }
-    const y = series.priceToCoordinate(o.lastValue());
-    if (y == null || y < 0 || y > ph) { lastTag.hidden = true; return; }
+    const cd = sh.countdown ? countdown() : '';
     const col = o.lastColor();
-    const left = calc.barEnd(b.time, o.getTf()) * 1000 - ctx.now();
-    const ms = Math.max(0, left);
-    const cd = ms >= 86400000 ? Math.floor(ms / 86400000) + 'd ' + String(Math.floor((ms % 86400000) / 3600000)).padStart(2, '0') + 'h' : ctx.fmt.clock(ms);
-    const key = Math.round(y) + ':' + pw + ':' + psw + ':' + col + ':' + (sh.countdown ? cd : '');
-    if (key === lastLayout && !lastTag.hidden) return;
-    lastLayout = key;
-    lastTag.hidden = false;
-    lastTag.style.transform = 'translate3d(' + pw + 'px,' + Math.round(y) + 'px,0)';
-    lastTag.style.width = psw + 'px';
-    lastTag.style.setProperty('--c', col);
-    lastTag.style.setProperty('--ct', lightTheme() ? '#FFFFFF' : '#08080A');
+    if (lastTag._c !== col) { lastTag._c = col; lastTag.style.setProperty('--c', col); }
     lastTag.classList.toggle('nocd', !sh.countdown);
-    const cdEl = lastTag.querySelector('.ch-cd');
-    setText(cdEl, sh.countdown ? cd : '');
-    lastTag.title = sh.countdown ? 'Candle Closes In ' + cd : '';
+    setText(lastTag.firstChild, fp(v));
+    setText(lastTag.lastChild, cd);
+    lastTag.title = cd ? 'Candle Closes In ' + cd : '';
+    tags.push({ el: lastTag, y: Math.round(y), h: sh.countdown ? 36 : TAG_H, off: TAG_H / 2, pri: 1 });
+  }
+
+  function markLayout(ph, tags) {
+    const on = o.show().mark && ticker && ticker.mark;
+    const y = on ? series.priceToCoordinate(ticker.mark) : null;
+    if (y == null || y < 0 || y > ph) { if (!markTag.hidden) markTag.hidden = true; return; }
+    setText(markTag, fp(ticker.mark));
+    markTag.title = 'Mark Price';
+    tags.push({ el: markTag, y: Math.round(y), h: TAG_H, pri: 3 });
+  }
+
+  /* A small dot on the last close (polish §4.1 "live point"): 2.6px in the candle colour with a 7px ring at 16%. */
+  function livePoint(pw, ph) {
+    const bars = o.getBars();
+    const v = o.lastValue();
+    const x = bars.length ? chart.timeScale().logicalToCoordinate(bars.length - 1) : null;
+    const y = v != null ? series.priceToCoordinate(v) : null;
+    if (x == null || y == null || x < 0 || x > pw || y < 0 || y > ph) { if (!livePt.hidden) livePt.hidden = true; return; }
+    if (livePt.hidden) livePt.hidden = false;
+    const col = o.lastColor();
+    if (livePt._c !== col) { livePt._c = col; livePt.style.setProperty('--c', col); }
+    const key = Math.round(x) + ':' + Math.round(y);
+    if (livePt._k === key) return;
+    livePt._k = key;
+    livePt.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)';
   }
 
   /* ---------- dragging ---------- */
@@ -267,10 +372,13 @@ export function createOverlay(o) {
     chart.applyOptions({ handleScroll: false, handleScale: false });
     const ghostEl = document.createElement('div');
     ghostEl.className = 'ch-ol ghost';
-    ghostEl.innerHTML = '<div class="ch-ol-lab num" role="status"></div>';
+    ghostEl.innerHTML = '<div class="ch-ol-lab" role="status"></div>';
     layer.appendChild(ghostEl);
+    const tag = document.createElement('div');
+    tag.className = 'ch-tag';
+    layer.appendChild(tag);
     const r = box.getBoundingClientRect();
-    drag = { key: d.key, d, id: e.pointerId, target, price: d.price, orig: d.price, y0: e.clientY, r, ghostEl, moved: false, book: null, pl: null };
+    drag = { key: d.key, d, id: e.pointerId, target, price: d.price, orig: d.price, y0: e.clientY, r, ghostEl, tag, moved: false, book: null, pl: null, touch: e.pointerType === 'touch' };
     bestPrices().then((b) => { if (drag) { drag.book = b; moveTo(drag.lastY != null ? drag.lastY : e.clientY); } });
     L.el.classList.add('dragging');
     const move = (ev) => { if (drag && ev.pointerId === drag.id) { ev.preventDefault(); drag.lastY = ev.clientY; schedule(); } };
@@ -305,10 +413,12 @@ export function createOverlay(o) {
     drag.bad = bad;
     const t = tok();
     const col = bad ? t.no : lightTheme() ? t.skytx : t.sky;
-    const opts = { price: px, color: col, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '', axisLabelColor: col, axisLabelTextColor: lightTheme() ? '#FFFFFF' : '#08080A' };
+    const opts = { price: px, color: col, lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '' };
     if (!drag.pl) drag.pl = series.createPriceLine(opts); else drag.pl.applyOptions(opts);
     drag.ghostEl.classList.toggle('bad', !!bad);
     drag.ghostEl.style.setProperty('--c', col);
+    drag.tag.style.setProperty('--c', col);
+    setText(drag.tag, fp(px));
     setText(drag.ghostEl.firstChild, ghostText(drag.d, px, bad));
     layout();
   }
@@ -318,6 +428,8 @@ export function createOverlay(o) {
     drag.off();
     if (drag.pl && series) { try { series.removePriceLine(drag.pl); } catch (e) { /* ignore */ } }
     drag.ghostEl.remove();
+    drag.tag.remove();
+    if (drag.bar) drag.bar.remove();
     const L = lines.get(drag.key);
     if (L) L.el.classList.remove('dragging');
     drag = null;
@@ -354,11 +466,29 @@ export function createOverlay(o) {
     g.off();
     const prefs = ctx.store.get().prefs || {};
     if (prefs.confirmOrders === false) { apply(g.d, g.price); cleanupDrag(); return; }
-    const lab = g.ghostEl.firstChild;
-    lab.innerHTML = esc(ghostText(g.d, g.price, null).replace(' \u00b7 Release To Confirm', '')) + '<button class="ch-chip ok" data-ok>Confirm</button><button class="ch-chip" data-no>Cancel</button>';
-    g.ghostEl.classList.add('ask');
-    const okB = lab.querySelector('[data-ok]');
-    const noB = lab.querySelector('[data-no]');
+    const words = esc(ghostText(g.d, g.price, null).replace(' \u00b7 Release To Confirm', ''));
+    let host;
+    if (g.touch || phone()) {
+      /* Touch: a bar on the half of the pane away from the finger, so nothing appears under it on release. */
+      const p0 = chart.panes()[0];
+      const ph = p0 ? p0.getHeight() : box.clientHeight;
+      const low = (g.lastY != null ? g.lastY : g.y0) - g.r.top > ph / 2;
+      host = document.createElement('div');
+      host.className = 'ch-cbar ' + (low ? 'at-top' : 'at-bottom');
+      host.setAttribute('role', 'alertdialog');
+      host.setAttribute('aria-label', 'Confirm The New Price');
+      host.style.setProperty('--c', g.ghostEl.style.getPropertyValue('--c'));
+      host.innerHTML = '<span class="ch-cbt">' + words + '</span><button class="ch-chip" data-no>Cancel</button><button class="ch-chip ok" data-ok>Confirm</button>';
+      layer.appendChild(host);
+      g.bar = host;
+      setText(g.ghostEl.firstChild, ghostText(g.d, g.price, null).replace(' \u00b7 Release To Confirm', ''));
+    } else {
+      host = g.ghostEl.firstChild;
+      host.innerHTML = words + '<button class="ch-chip ok" data-ok>Confirm</button><button class="ch-chip" data-no>Cancel</button>';
+      g.ghostEl.classList.add('ask');
+    }
+    const okB = host.querySelector('[data-ok]');
+    const noB = host.querySelector('[data-no]');
     const key = (ev) => {
       if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); finish(true); }
       if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(false); }
@@ -369,12 +499,22 @@ export function createOverlay(o) {
       if (ok) apply(g.d, g.price);
       cleanupDrag();
     }
-    okB.addEventListener('click', () => finish(true));
-    noB.addEventListener('click', () => finish(false));
-    [okB, noB].forEach((b) => b.addEventListener('pointerdown', (ev) => ev.stopPropagation()));
+    /* A click counts only if it began on this button (pointerdown after the question appeared) or came from the keyboard
+       (detail 0). The click a browser fires when the drag's finger lifts did not start here, so it is ignored. */
+    let armed = null;
+    const press = (ev) => { ev.stopPropagation(); armed = ev.currentTarget; };
+    const take = (ok) => (ev) => {
+      ev.stopPropagation();
+      if (ev.detail !== 0 && armed !== ev.currentTarget) return;
+      finish(ok);
+    };
+    okB.addEventListener('pointerdown', press);
+    noB.addEventListener('pointerdown', press);
+    okB.addEventListener('click', take(true));
+    noB.addEventListener('click', take(false));
     document.addEventListener('keydown', key, true);
     confirmState = { done: finish };
-    okB.focus({ preventScroll: true });
+    if (!g.touch) okB.focus({ preventScroll: true });
   }
 
   async function apply(d, px) {
@@ -520,8 +660,9 @@ export function createOverlay(o) {
     buildMarkers,
     hover,
     dragging: () => !!drag || !!confirmState,
+    tagBoxes: () => boxes,
     escape() { if (drag || confirmState) { cancelDrag(); return true; } return false; },
-    themeChanged() { clearLines(); lastLayout = ''; sync(); buildMarkers(); },
+    themeChanged() { clearLines(); lastTag._c = ''; livePt._c = ''; sync(); buildMarkers(); },
     reset() { payload = null; clearLines(); fills = []; buildMarkers(); },
     destroy() {
       if (drag) cleanupDrag();

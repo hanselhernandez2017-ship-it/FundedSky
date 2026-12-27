@@ -1,6 +1,9 @@
-/* AREA: chart (spec §5, §10.2 chart tab, §10.8 landscape). TradingView Lightweight Charts 5.3 (Apache-2.0,
-   window.LightweightCharts, vendored in web/vendor/lightweight-charts and inlined by the single-file build). The
-   attribution logo stays on (attributionLogo: true) and the shell footer keeps the credit.
+/* AREA: chart (spec §5, §10.2 chart tab, §10.8 landscape; Direction A "Hairline Terminal", polish §4). TradingView
+   Lightweight Charts 5.3 (Apache-2.0, window.LightweightCharts, vendored in web/vendor/lightweight-charts and inlined by
+   the single-file build). The attribution logo stays on (attributionLogo: true).
+   The live product will run the TradingView Advanced Charts / Trading Platform library instead (owner, Dec 26; see
+   web/trade2/TRADINGVIEW.md). Until then this chart LOOKS like it: a 40px top toolbar, a 44px left drawing bar with tool
+   groups, a one-line legend, tags on the price scale, and no indicators until the trader adds them.
 
    Files: index.js (this: mount, toolbar, legend, states, keyboard, screenshot, fullscreen, landscape), calc.js (timeframes,
    aggregation, Heikin Ashi, indicator maths), indicators.js (series and panes), drawings.js (drawing tools, one series
@@ -23,14 +26,36 @@ import { CI, loadPrefs, savePrefs, loadDrawings, saveDrawings, openPop, closePop
 import { createIndicators, newIndicator, DEFS, ORDER, SOURCES, MAX_PANES, label as indLabel, lineColor } from './indicators.js';
 import { createDrawings, TOOLS } from './drawings.js';
 import { createOverlay } from './overlay.js';
+import { createScale } from './scale.js';
 
 const TYPES = [['candles', 'Candles', CI.candles], ['bars', 'Bars', CI.bars], ['line', 'Line', CI.line], ['area', 'Area', CI.area], ['ha', 'Heikin Ashi', CI.ha]];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n) => String(n).padStart(2, '0');
+const SANS = '"Mona Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
+/* Drawing bar groups, TradingView style: [group, tools]. Groups with several tools show a corner triangle and a flyout. */
+const GROUPS = [['cursor', ['cursor']], ['lines', ['trend', 'ray', 'hline']], ['fib', ['fib']], ['shapes', ['rect']], ['text', ['text']], ['measure', ['measure']]];
+const GROUP_NAME = { lines: 'Line Tools', cursor: 'Cursors' };
 
 function isDark(t) {
   return t.bg === '#08080A';
+}
+
+/* Theme tokens plus sf, the chart surface: the page background on dark, white on light (Direction A: no panel boxes). */
+function themeTokens(theme) {
+  const x = tokens(theme);
+  return { ...x, sf: isDark(x) ? x.bg : x.p1 };
+}
+
+/* The preview link opens inside a sandboxed frame that blocks downloads, so the camera button hides there (polish §10).
+   The shell lane is adding core/env.js inFrame; swap this for it once merged. */
+function inFrame() {
+  try { return window.self !== window.top || location.protocol === 'about:'; } catch (e) { return true; }
+}
+
+/* Legend interval in TradingView's style: minutes as a number ("15"), the rest as labels ("1H", "1D"). */
+function tfShort(tf) {
+  return /^\d+m$/.test(tf) ? tf.slice(0, -1) : calc.TFS[tf].label;
 }
 
 function crossTime(t, tf) {
@@ -43,11 +68,11 @@ function crossTime(t, tf) {
 function chartOptions(t, tf, fmtPrice) {
   return {
     autoSize: true,
-    layout: { background: { type: 'solid', color: t.p1 }, textColor: t.mu, fontFamily: '"Geist Mono", ui-monospace, monospace', fontSize: 11, attributionLogo: true, panes: { separatorColor: t.ln, separatorHoverColor: alpha(t.sky, 0.25), enableResize: true } },
-    grid: { vertLines: { color: alpha(t.ln2, 0.9) }, horzLines: { color: t.ln2 } },
-    crosshair: { mode: 0, vertLine: { color: alpha(t.mu, 0.7), width: 1, style: 2, labelBackgroundColor: t.t2 }, horzLine: { color: alpha(t.mu, 0.7), width: 1, style: 2, labelBackgroundColor: t.t2 } },
-    rightPriceScale: { borderColor: t.ln, scaleMargins: { top: 0.08, bottom: 0.2 }, entireTextOnly: true },
-    timeScale: { borderColor: t.ln, timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 7, minBarSpacing: 2 },
+    layout: { background: { type: 'solid', color: t.sf }, textColor: t.mu, fontFamily: SANS, fontSize: 11, attributionLogo: true, panes: { separatorColor: t.ln2, separatorHoverColor: alpha(t.sky, 0.25), enableResize: true } },
+    grid: { vertLines: { color: t.ln2 }, horzLines: { color: t.ln2 } },
+    crosshair: { mode: 0, vertLine: { color: alpha(t.mu, 0.6), width: 1, style: 2, labelBackgroundColor: isDark(t) ? t.ln : t.t2 }, horzLine: { color: alpha(t.mu, 0.6), width: 1, style: 2, labelBackgroundColor: isDark(t) ? t.ln : t.t2 } },
+    rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.1, bottom: 0.1 }, entireTextOnly: true, minimumWidth: 72 },
+    timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 7, minBarSpacing: 2 },
     trackingMode: { exitMode: 0 },
     localization: { locale: 'en-US', priceFormatter: fmtPrice, timeFormatter: (time) => crossTime(time, tf) }
   };
@@ -55,10 +80,11 @@ function chartOptions(t, tf, fmtPrice) {
 
 function mainOptions(type, t, m) {
   const pf = { type: 'price', precision: m.priceDecimals, minMove: m.tick };
-  if (type === 'line') return { color: t.skytx, lineWidth: 2, priceFormat: pf, priceLineStyle: 1, priceLineColor: t.skytx, lastPriceAnimation: 1, crosshairMarkerRadius: 4, crosshairMarkerBorderColor: t.p1 };
-  if (type === 'area') return { lineColor: t.skytx, topColor: alpha(t.sky, isDark(t) ? 0.32 : 0.22), bottomColor: alpha(t.sky, 0), lineWidth: 2, priceFormat: pf, priceLineStyle: 1, priceLineColor: t.skytx, lastPriceAnimation: 1, crosshairMarkerRadius: 4, crosshairMarkerBorderColor: t.p1 };
-  if (type === 'bars') return { upColor: t.ok, downColor: t.no, thinBars: false, priceFormat: pf, priceLineStyle: 1 };
-  return { upColor: t.ok, downColor: t.no, wickUpColor: t.ok, wickDownColor: t.no, borderVisible: true, borderUpColor: t.ok, borderDownColor: t.no, priceFormat: pf, priceLineStyle: 1 };
+  const common = { priceFormat: pf, priceLineStyle: 1, lastValueVisible: false };
+  if (type === 'line') return { ...common, color: t.skytx, lineWidth: 2, priceLineColor: t.skytx, crosshairMarkerRadius: 4, crosshairMarkerBorderColor: t.sf };
+  if (type === 'area') return { ...common, lineColor: t.skytx, topColor: alpha(t.sky, isDark(t) ? 0.28 : 0.18), bottomColor: alpha(t.sky, 0), lineWidth: 2, priceLineColor: t.skytx, crosshairMarkerRadius: 4, crosshairMarkerBorderColor: t.sf };
+  if (type === 'bars') return { ...common, upColor: t.ok, downColor: t.no, thinBars: false };
+  return { ...common, upColor: t.ok, downColor: t.no, wickUpColor: t.ok, wickDownColor: t.no, borderVisible: false };
 }
 
 function mountChart(el, ctx, opts) {
@@ -72,8 +98,9 @@ function mountChart(el, ctx, opts) {
   }
   const served = (ctx.engine.capabilities && ctx.engine.capabilities.timeframes) || calc.TF_MAIN;
   let prefs = loadPrefs();
-  let t = tokens(ctx.store.get().theme);
-  const st = { mode: phoneVariant ? 'phone' : 'desktop', land: false, max: false, railOpen: false, strip: false };
+  let t = themeTokens(ctx.store.get().theme);
+  const st = { mode: phoneVariant ? 'phone' : 'desktop', land: false, max: false, strip: false, fit: 0, group: { lines: 'trend' } };
+  const framed = inFrame();
   let tf = calc.TFS[ctx.store.get().tf] ? ctx.store.get().tf : '15m';
   let base = [];
   let bars = [];
@@ -127,8 +154,9 @@ function mountChart(el, ctx, opts) {
     snap: () => snap(), save: (list) => saveDrawings(mkt().id, list),
     restoreHandles, onTool: () => paintTools(), focusRoot: () => el.focus({ preventScroll: true })
   });
+  const scale = createScale({ chart, tokens: () => t, fmtPrice, isPhone: () => st.mode === 'phone' && !st.land, tagBoxes: () => overlay.tagBoxes() });
   const overlay = createOverlay({
-    ctx, chart, box,
+    ctx, chart, box, onTags: () => scale.refresh(),
     getMarket: mkt, getBars: () => bars, getTf: () => tf, tokens: () => t, isPhone: () => st.mode === 'phone' || st.land,
     legendRows: () => legendRows(),
     show: () => ({ ...prefs.show, orders: (ctx.store.get().prefs || {}).orderLines !== false }), restoreHandles, glow: () => true,
@@ -164,7 +192,10 @@ function mountChart(el, ctx, opts) {
     if (r) r.disabled = !redo.length;
   }
 
-  /* ---------- toolbar ---------- */
+  /* ---------- toolbar (polish §4.1): 40px, timeframes | type | Indicators | undo redo ... settings, fullscreen, camera ----------
+     When the bar is too narrow (1024-1279 desktops, landscape behind the rotate prompt, 320 phones), fitBar() steps through
+     levels instead of scrolling: 1 Indicators shows only its icon, 2 the timeframe chips fold into one "15m" menu chip,
+     3 undo and redo hide (Ctrl+Z still works). */
   function tfChips(list) {
     const shown = list.slice();
     if (!shown.includes(tf)) shown[shown.length - 1] = tf;
@@ -174,64 +205,117 @@ function mountChart(el, ctx, opts) {
     return '<button class="ch-ib" data-act="' + act + '" aria-label="' + label + '" title="' + label + '"' + extra + '>' + icon + '</button>';
   }
   function typeIcon() { return (TYPES.find((x) => x[0] === prefs.type) || TYPES[0])[2]; }
+  function tfMenuChip() {
+    return '<button class="ch-tfdd" data-act="tf-menu" aria-haspopup="menu" aria-label="Timeframe: ' + calc.TFS[tf].word + '" title="Timeframe">' + calc.TFS[tf].label + CI.chev + '</button>';
+  }
+  function indBtn() {
+    return '<button class="ch-tbtn" data-act="ind" aria-label="Indicators" title="Indicators (/)" aria-haspopup="dialog">' + CI.fx + '<span>Indicators</span></button>';
+  }
   function renderBar() {
     let html;
-    if (st.land) {
-      html = '<span class="ch-tfs">' + tfChips(calc.TF_MAIN) + '</span>' + ib('more-tf', '<span>More</span>' + CI.chev, 'More Timeframes', ' aria-haspopup="menu"')
-        + '<span class="ch-sp"></span>' + ib('ind', CI.fx, 'Indicators (/)') + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"') + ib('strip', CI.pencil, 'Drawing Tools', ' aria-pressed="' + st.strip + '"');
-    } else if (st.mode === 'phone') {
-      html = '<span class="ch-tfs">' + tfChips(calc.TF_PHONE) + '</span>' + ib('more-tf', '<span>More</span>' + CI.chev, 'More Timeframes', ' aria-haspopup="menu"') + '<span class="ch-sp"></span>'
-        + ib('ind', CI.fx, 'Indicators') + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"') + ib('strip', CI.pencil, 'Drawing Tools', ' aria-pressed="' + st.strip + '"');
+    if (st.mode === 'phone' && !st.land) {
+      html = tfMenuChip() + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"') + indBtn() + '<span class="ch-sp"></span>'
+        + ib('strip', CI.pencil, 'Drawing Tools', ' aria-pressed="' + st.strip + '"') + ib('land', CI.rotate, 'Landscape Chart');
+    } else if (st.land) {
+      html = '<span class="ch-tfs">' + tfChips(calc.TF_MAIN) + '</span>' + ib('more-tf', CI.chev, 'More Timeframes', ' data-more aria-haspopup="menu"') + tfMenuChip()
+        + '<span class="ch-div"></span>' + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"') + '<span class="ch-div"></span>' + indBtn()
+        + '<span class="ch-sp"></span>' + ib('strip', CI.pencil, 'Drawing Tools', ' aria-pressed="' + st.strip + '"');
     } else {
-      const conn = ctx.store.get().conn;
-      html = '<span class="ch-tfs">' + tfChips(calc.TF_MAIN) + '</span>' + ib('more-tf', CI.chev, 'More Timeframes', ' aria-haspopup="menu"')
-        + '<span class="ch-div"></span>' + ib('type', typeIcon() + CI.chev, 'Chart Type', ' aria-haspopup="menu"')
-        + '<button class="ch-tbtn" data-act="ind" aria-label="Indicators (/)" title="Indicators (/)" aria-haspopup="dialog">' + CI.fx + '<span>Indicators</span></button>'
-        + '<span class="ch-div"></span>' + ib('undo', CI.undo, 'Undo (Ctrl+Z)') + ib('redo', CI.redo, 'Redo (Ctrl+Shift+Z)') + ib('rail', CI.pencil, 'Drawing Tools', ' data-railbtn aria-pressed="' + st.railOpen + '"')
-        + '<span class="ch-sp"></span><span class="ch-live" data-live data-state="' + esc(conn ? conn.state : 'connecting') + '"><i></i><span>' + liveWord(conn) + '</span></span>'
-        + ib('shot', CI.cam, 'Screenshot') + ib('settings', CI.gear, 'Chart Settings', ' aria-haspopup="dialog"') + ib('full', st.max ? CI.unfull : CI.full, st.max ? 'Exit Fullscreen (Esc)' : 'Fullscreen');
+      html = '<span class="ch-tfs">' + tfChips(calc.TF_MAIN) + '</span>' + ib('more-tf', CI.chev, 'More Timeframes', ' data-more aria-haspopup="menu"') + tfMenuChip()
+        + '<span class="ch-div"></span>' + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"')
+        + '<span class="ch-div"></span>' + indBtn()
+        + '<span class="ch-div ch-ur"></span>' + ib('undo', CI.undo, 'Undo (Ctrl+Z)', ' data-ur') + ib('redo', CI.redo, 'Redo (Ctrl+Shift+Z)', ' data-ur')
+        + '<span class="ch-sp"></span>' + ib('settings', CI.gear, 'Chart Settings', ' aria-haspopup="dialog"') + ib('full', st.max ? CI.unfull : CI.full, st.max ? 'Exit Fullscreen (Esc)' : 'Fullscreen')
+        + (framed ? '' : ib('shot', CI.cam, 'Save Chart Image'));
     }
     barEl.innerHTML = html;
     paintUndo();
+    fitBar();
   }
+  function fitBar() {
+    for (let lv = 0; lv <= 3; lv++) {
+      barEl.dataset.fit = String(lv);
+      if (barEl.scrollWidth <= barEl.clientWidth + 1) break;
+    }
+  }
+  const barObs = window.ResizeObserver ? new ResizeObserver(() => { fitBar(); fitLegend(); }) : null;
+  if (barObs) barObs.observe(barEl);
   function liveWord(c) {
     const s = c ? c.state : 'connecting';
     return s === 'live' ? 'Live' : s === 'reconnecting' ? 'Reconnecting' : s === 'paused' ? 'Paused' : s === 'down' ? 'Offline' : 'Connecting';
   }
 
+  /* Drawing bar (desktop, 44px) and the phone strip. The bar shows one button per group (the group's last-used tool);
+     groups with several tools have a corner triangle and a flyout opener on their right edge. */
+  function toolIcon(k) {
+    if (k === 'cursor') return prefs.cursor === 'dot' ? CI.dot : prefs.cursor === 'arrow' ? CI.cursor : CI.cross;
+    const x = TOOLS.find((q) => q[0] === k);
+    return CI[x[2]];
+  }
+  function toolName(k) {
+    const x = TOOLS.find((q) => q[0] === k);
+    return x[1] + (x[3] ? ' (' + x[3] + ')' : '');
+  }
   function renderRail() {
     const f = drawings.flags();
     const tool = drawings.tool();
-    const btn = (k, icon, name, key) => '<button class="ch-rb" data-tool="' + k + '" aria-pressed="' + (tool === k) + '" aria-label="' + name + '" title="' + name + (key ? ' (' + key + ')' : '') + '">' + icon + '</button>';
-    const tools = TOOLS.map((x) => btn(x[0], x[0] === 'cursor' ? (prefs.cursor === 'dot' ? CI.dot : prefs.cursor === 'arrow' ? CI.cursor : CI.cross) : CI[x[2]], x[1], x[3])).join('');
+    const rb = (k, extra = '') => '<button class="ch-rb" data-tool="' + k + '" aria-pressed="' + (tool === k) + '" aria-label="' + TOOLS.find((q) => q[0] === k)[1] + '" title="' + toolName(k) + '"' + extra + '>' + toolIcon(k) + '</button>';
+    const groups = GROUPS.map(([g, list]) => {
+      const k = list.includes(st.group[g]) ? st.group[g] : list[0];
+      const multi = list.length > 1 || g === 'cursor';
+      return '<div class="ch-rg' + (multi ? ' multi' : '') + '" data-group="' + g + '">' + rb(k) + (multi ? '<button class="ch-rfly" data-fly="' + g + '" aria-haspopup="menu" aria-label="More ' + (GROUP_NAME[g] || 'Tools') + '" title="More ' + (GROUP_NAME[g] || 'Tools') + '"></button>' : '') + '</div>';
+    }).join('');
     const flags = '<span class="ch-rdiv"></span>'
       + '<button class="ch-rb" data-flag="magnet" aria-pressed="' + f.magnet + '" aria-label="Magnet" title="Magnet: Snap To Candle Prices">' + CI.magnet + '</button>'
       + '<button class="ch-rb" data-flag="lockAll" aria-pressed="' + f.lockAll + '" aria-label="Lock Drawings" title="Lock Drawings">' + (f.lockAll ? CI.lock : CI.unlock) + '</button>'
       + '<button class="ch-rb" data-flag="hidden" aria-pressed="' + f.hidden + '" aria-label="Hide Drawings" title="Hide Drawings">' + (f.hidden ? CI.eyeoff : CI.eye) + '</button>'
       + '<button class="ch-rb" data-act="draw-clear" aria-label="Remove All Drawings" title="Remove All Drawings">' + CI.trash + '</button>';
-    rail.innerHTML = tools + flags;
-    strip.innerHTML = tools + flags + '<button class="ch-rb" data-act="strip" aria-label="Close Drawing Tools" title="Close">' + CI.close + '</button>';
+    rail.innerHTML = groups + flags;
+    strip.innerHTML = TOOLS.map((x) => rb(x[0])).join('') + flags + '<button class="ch-rb" data-act="strip" aria-label="Close Drawing Tools" title="Close">' + CI.close + '</button>';
   }
   function paintTools() {
     const tool = drawings.tool();
+    for (const [g, list] of GROUPS) {
+      if (list.includes(tool) && st.group[g] !== tool) { st.group[g] = tool; renderRail(); break; }
+    }
     el.querySelectorAll('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === tool)));
     box.classList.toggle('drawing', tool !== 'cursor');
   }
+  function flyMenu(anchor, g) {
+    if (g === 'cursor') { cursorMenu(anchor); return; }
+    const list = GROUPS.find((x) => x[0] === g)[1];
+    const items = list.map((k) => { const x = TOOLS.find((q) => q[0] === k); return [k, x[1], CI[x[2]], x[3]]; });
+    const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="' + (GROUP_NAME[g] || 'Tools') + '">' + menuRows(items, drawings.tool()) + '</div>', { cls: 'menu', side: 'right', label: GROUP_NAME[g] || 'Tools' });
+    p.el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-v]');
+      if (!b) return;
+      closePop();
+      st.group[g] = b.dataset.v;
+      drawings.setTool(b.dataset.v);
+      renderRail();
+      paintTools();
+    });
+  }
 
-  /* ---------- legend ---------- */
+  /* ---------- legend (polish §4.1): "BTC-USD · 15 · FundedSky" + live dot + O H L C and change; phone shows O and C.
+     Indicator rows only when the trader added indicators. A text halo in the surface colour keeps candles from cutting
+     through it; its right edge stops before the price scale (--psw, set by the rAF loop). ---------- */
   function buildLegend() {
     const m = mkt();
     const ph = st.mode === 'phone' && !st.land;
     const vals = indicators.values(0, m);
     const main0 = vals.filter((v) => v.pane === 0 && v.ind.type !== 'vol');
-    const row = (v) => '<div class="ch-lr' + (v.ind.hidden ? ' off' : '') + '" data-ind="' + v.ind.id + '"><span class="ch-ln">' + esc(indLabel(v.ind)) + '</span><span class="ch-lv num" data-v></span>'
+    const row = (v) => '<div class="ch-lr' + (v.ind.hidden ? ' off' : '') + '" data-ind="' + v.ind.id + '"><span class="ch-ln">' + esc(indLabel(v.ind)) + '</span><span class="ch-lv" data-v></span>'
       + (ph ? '' : '<span class="ch-lc"><button data-li="eye" aria-label="' + (v.ind.hidden ? 'Show ' : 'Hide ') + esc(indLabel(v.ind)) + '" title="' + (v.ind.hidden ? 'Show' : 'Hide') + '">' + (v.ind.hidden ? CI.eyeoff : CI.eye) + '</button><button data-li="gear" aria-label="Settings For ' + esc(indLabel(v.ind)) + '" title="Settings">' + CI.gear + '</button><button data-li="x" aria-label="Remove ' + esc(indLabel(v.ind)) + '" title="Remove">' + CI.close + '</button></span>') + '</div>';
     const more = main0.length > 4 && !legend.dataset.open ? main0.length - 3 : 0;
     const shownRows = more ? main0.slice(0, 3) : main0;
-    legend.innerHTML = '<div class="ch-l1 num"><b class="ch-lsym">' + esc(m.id) + ' \u00b7 ' + calc.TFS[tf].label + '</b><span data-ohlc></span></div>'
-      + '<div class="ch-lrows' + (ph ? ' inline' : '') + '">' + shownRows.map(row).join('') + (more ? '<button class="ch-lmore" data-li="more">\u25be ' + more + ' More</button>' : '') + '</div>';
+    const conn = ctx.store.get().conn;
+    legend.innerHTML = '<div class="ch-l1"><b class="ch-lsym">' + esc(m.id) + ' \u00b7 ' + tfShort(tf) + (ph ? '' : '<span class="ch-fsn"> \u00b7 FundedSky</span>') + '</b>'
+      + '<i class="ch-ldot" data-live data-state="' + esc(conn ? conn.state : 'connecting') + '" title="' + liveWord(conn) + '"></i><span data-ohlc></span></div>'
+      + (main0.length ? '<div class="ch-lrows' + (ph ? ' inline' : '') + '">' + shownRows.map(row).join('') + (more ? '<button class="ch-lmore" data-li="more">\u25be ' + more + ' More</button>' : '') + '</div>' : '');
     pkey = '';
     plegs.innerHTML = vals.filter((v) => v.pane > 0).map((v) => '<div class="ch-pleg" data-pane="' + v.pane + '">' + row(v) + '</div>').join('');
+    rowsCache = null;
     paintLegend();
   }
   function paintLegend() {
@@ -240,27 +324,42 @@ function mountChart(el, ctx, opts) {
     const i = hoverIdx != null && hoverIdx >= 0 && hoverIdx < n ? hoverIdx : n - 1;
     const b = prefs.type === 'ha' ? ha[i] : bars[i];
     const ohlc = legend.querySelector('[data-ohlc]');
+    const ph = st.mode === 'phone' && !st.land;
     if (ohlc) {
-      if (!b || loading && !n) ohlc.innerHTML = ' O <i>\u2026</i> H <i>\u2026</i> L <i>\u2026</i> C <i>\u2026</i>';
+      if (!b || loading && !n) ohlc.innerHTML = ph ? 'O <i>\u2026</i> C <i>\u2026</i>' : 'O <i>\u2026</i> H <i>\u2026</i> L <i>\u2026</i> C <i>\u2026</i>';
       else {
         const prev = i > 0 ? (prefs.type === 'ha' ? ha[i - 1] : bars[i - 1]) : null;
-        const ch = b.close - (prev ? prev.close : b.open);
-        const pct = (prev ? prev.close : b.open) ? ch / (prev ? prev.close : b.open) : 0;
+        const ref = prev ? prev.close : b.open;
+        const ch = b.close - ref;
+        const pct = ref ? ch / ref : 0;
         const cls = b.close >= b.open ? 'up' : 'dn';
         const f = (v) => ctx.fmt.price(v, m);
-        const ph = st.mode === 'phone' && !st.land;
-        const html = ' O <i class="' + cls + '">' + f(b.open) + '</i> H <i class="' + cls + '">' + f(b.high) + '</i> L <i class="' + cls + '">' + f(b.low) + '</i> C <i class="' + cls + '">' + f(b.close) + '</i>'
-          + (ph ? '' : ' <i class="' + cls + '">' + (ch >= 0 ? '+' : '\u2212') + f(Math.abs(ch)) + ' (' + ctx.fmt.pct(pct) + ')</i>' + (prefs.ind.some((x) => x.type === 'vol') ? ' Vol <i class="mu2">' + compactVol(b.volume) + '</i>' : ''));
-        if (ohlc.innerHTML !== html) ohlc.innerHTML = html;
+        const v = (k, x) => '<span class="ch-k">' + k + '</span><i class="' + cls + '">' + f(x) + '</i>';
+        const html = ph ? '<span class="ch-o">' + v('O', b.open) + '</span>' + v('C', b.close)
+          : '<span class="ch-o">' + v('O', b.open) + '</span><span class="ch-hl">' + v('H', b.high) + v('L', b.low) + '</span>' + v('C', b.close) + '<i class="' + cls + ' ch-chg">' + (ch >= 0 ? '+' : '\u2212') + f(Math.abs(ch)) + ' (' + ctx.fmt.pct(pct) + ')</i>'
+            + (prefs.ind.some((x) => x.type === 'vol') ? '<span class="ch-k">Vol</span><i class="mu2">' + compactVol(b.volume) + '</i>' : '');
+        if (ohlc.innerHTML !== html) {
+          ohlc.innerHTML = html;
+          fitLegend();
+        }
       }
     }
     const vals = indicators.values(i, m);
-    for (const v of vals) {
-      el.querySelectorAll('[data-ind="' + v.ind.id + '"] [data-v]').forEach((x) => {
-        const html = v.items.map((it) => '<i style="color:' + it.color + '">' + esc(it.text) + '</i>').join(' ');
-        if (x.innerHTML !== html) x.innerHTML = html;
+    for (const x of vals) {
+      el.querySelectorAll('[data-ind="' + x.ind.id + '"] [data-v]').forEach((y) => {
+        const html = x.items.map((it) => '<i style="color:' + it.color + '">' + esc(it.text) + '</i>').join(' ');
+        if (y.innerHTML !== html) y.innerHTML = html;
       });
     }
+  }
+  /* Narrow charts (320 phones, 1024 desktops): before the line would be cut, drop High / Low and the change (t1), then
+     "FundedSky" and Open (t2), so Close never hides under the price scale. Runs when values change and on resize. */
+  function fitLegend() {
+    const l1 = legend.firstChild;
+    if (!l1 || !l1.classList) return;
+    l1.classList.remove('t1', 't2');
+    if (l1.scrollWidth > l1.clientWidth + 1) l1.classList.add('t1');
+    if (l1.scrollWidth > l1.clientWidth + 1) l1.classList.add('t2');
   }
   /* Legend rows as boxes (relative to the chart box), so order labels can step past them. Cached for 300ms. */
   let rowsCache = null;
@@ -301,6 +400,8 @@ function mountChart(el, ctx, opts) {
     markLine = null;
     drawings.attach(main);
     overlay.attach(main);
+    scale.attach(main);
+    scaleMode();
     paintMark();
     makeWatermark();
   }
@@ -316,6 +417,16 @@ function mountChart(el, ctx, opts) {
       { text: calc.TFS[tf].label + ' \u00b7 FundedSky', color: c, fontSize: ph ? 11 : 14, fontFamily: '"Mona Sans", system-ui, sans-serif' }
     ] });
   }
+  /* Normal scale: our own tick labels and grid (scale.js) so tags can hide the labels under them. Log / Percent: the
+     library's own. */
+  function scaleMode() {
+    if (!main) return;
+    const own = prefs.scale === 'auto';
+    chart.applyOptions({ grid: { horzLines: { visible: !own } } });
+    main.priceScale().applyOptions({ textColor: own ? 'rgba(0,0,0,0)' : t.mu });
+    chart.panes().slice(1).forEach((p) => { try { p.priceScale('right').applyOptions({ textColor: t.mu }); } catch (e) { /* pane without a right scale */ } });
+    scale.setOn(own);
+  }
   function haStep(prev, b) {
     const c = (b.open + b.high + b.low + b.close) / 4;
     const o = prev ? (prev.open + prev.close) / 2 : (b.open + b.close) / 2;
@@ -327,7 +438,7 @@ function mountChart(el, ctx, opts) {
       if (markLine) { main.removePriceLine(markLine); markLine = null; }
       return;
     }
-    const o = { price: ticker.mark, color: t.mu, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Mark', axisLabelColor: t.mu, axisLabelTextColor: t.p1 };
+    const o = { price: ticker.mark, color: t.mu, lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '' };
     if (!markLine) markLine = main.createPriceLine(o); else markLine.applyOptions({ price: ticker.mark });
   }
 
@@ -492,10 +603,10 @@ function mountChart(el, ctx, opts) {
   /* ---------- feed state ---------- */
   function paintConn() {
     const c = ctx.store.get().conn;
-    const live = barEl.querySelector('[data-live]');
+    const live = legend.querySelector('[data-live]');
     if (live) {
       live.dataset.state = c ? c.state : 'connecting';
-      setText(live.querySelector('span'), liveWord(c));
+      live.title = liveWord(c);
     }
     const bad = c && (c.state === 'reconnecting' || c.state === 'paused' || c.state === 'down');
     pausedEl.hidden = !bad;
@@ -513,8 +624,8 @@ function mountChart(el, ctx, opts) {
     if (k === ctx.store.get().tf) return;
     ctx.store.set({ tf: k });
   }
-  function moreTf(anchor) {
-    const items = (st.mode === 'phone' || st.land ? Object.keys(calc.TFS) : calc.TF_MORE).map((k) => [k, calc.TFS[k].word]);
+  function moreTf(anchor, all) {
+    const items = (all ? Object.keys(calc.TFS) : calc.TF_MORE).map((k) => [k, calc.TFS[k].word]);
     const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="Timeframes">' + menuRows(items, tf) + '</div>', { label: 'Timeframes', cls: 'menu' });
     p.el.addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) setTf(b.dataset.v); });
   }
@@ -542,6 +653,7 @@ function mountChart(el, ctx, opts) {
     persist();
     indicators.setList(prefs.ind);
     indicators.setBars(bars, true);
+    scaleMode();
     buildLegend();
   }
   function toggleType(type) {
@@ -662,7 +774,7 @@ function mountChart(el, ctx, opts) {
       + '<button class="btn sm ch-reset" data-set="reset">Reset Chart</button></div>';
   }
   function settingsClick(b) {
-    if (b.dataset.scale) { prefs.scale = b.dataset.scale; persist(); main.priceScale().applyOptions({ mode: prefs.scale === 'log' ? 1 : prefs.scale === 'pct' ? 2 : 0 }); return true; }
+    if (b.dataset.scale) { prefs.scale = b.dataset.scale; persist(); main.priceScale().applyOptions({ mode: prefs.scale === 'log' ? 1 : prefs.scale === 'pct' ? 2 : 0 }); scaleMode(); return true; }
     const k = b.dataset.set;
     if (!k) return false;
     if (k === 'reset') { resetChart(); return true; }
@@ -702,7 +814,7 @@ function mountChart(el, ctx, opts) {
     prefs.show = { ...DEFAULT_PREFS.show };
     persist();
     indicators.setList(prefs.ind);
-    if (prefs.type !== 'candles') { prefs.type = 'candles'; persist(); makeMain(); } else { main.priceScale().applyOptions({ mode: 0 }); paintMark(); makeWatermark(); }
+    if (prefs.type !== 'candles') { prefs.type = 'candles'; persist(); makeMain(); } else { main.priceScale().applyOptions({ mode: 0 }); scaleMode(); paintMark(); makeWatermark(); }
     indicators.setBars(bars, true);
     overlay.sync();
     overlay.buildMarkers();
@@ -796,7 +908,8 @@ function mountChart(el, ctx, opts) {
   function onBarClick(e, b) {
     const a = b.dataset.act;
     if (b.dataset.tf) { setTf(b.dataset.tf); return; }
-    if (a === 'more-tf') moreTf(b);
+    if (a === 'more-tf') moreTf(b, false);
+    else if (a === 'tf-menu') moreTf(b, true);
     else if (a === 'type') typeMenu(b);
     else if (a === 'ind') indMenu(b);
     else if (a === 'undo') doUndo();
@@ -804,12 +917,11 @@ function mountChart(el, ctx, opts) {
     else if (a === 'shot') screenshot();
     else if (a === 'settings') settingsPop(b);
     else if (a === 'full') toggleFull();
-    else if (a === 'rail') { st.railOpen = !st.railOpen; el.classList.toggle('rail-open', st.railOpen); b.setAttribute('aria-pressed', String(st.railOpen)); }
     else if (a === 'strip') { st.strip = !st.strip; strip.hidden = !st.strip; if (!st.strip) drawings.setTool('cursor'); renderBar(); }
     else if (a === 'land') { if (ctx.store.get().phoneTab !== 'chart') ctx.store.set({ phoneTab: 'chart' }); ctx.store.set({ landscape: true }); }
   }
   function cursorMenu(anchor) {
-    const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="Cursor">' + menuRows([['cross', 'Cross', CI.cross], ['dot', 'Dot', CI.dot], ['arrow', 'Arrow', CI.cursor]], prefs.cursor || 'cross') + '</div>', { cls: 'menu', label: 'Cursor' });
+    const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="Cursor">' + menuRows([['cross', 'Cross', CI.cross], ['dot', 'Dot', CI.dot], ['arrow', 'Arrow', CI.cursor]], prefs.cursor || 'cross') + '</div>', { cls: 'menu', label: 'Cursor', side: st.mode === 'phone' ? '' : 'right' });
     p.el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-v]');
       if (!b) return;
@@ -827,6 +939,7 @@ function mountChart(el, ctx, opts) {
     box.dataset.cursor = c;
   }
   function onRailClick(e, b) {
+    if (b.dataset.fly) { flyMenu(b.closest('.ch-rg') || b, b.dataset.fly); return; }
     if (b.dataset.tool) {
       const k = b.dataset.tool;
       if (k === 'cursor' && drawings.tool() === 'cursor' && st.mode !== 'phone') { cursorMenu(b); return; }
@@ -904,9 +1017,19 @@ function mountChart(el, ctx, opts) {
 
   /* ---------- the overlay loop (spec §5.7.7): one rAF while mounted; only DOM writes when values change ---------- */
   let raf = 0;
+  let scaleKey = '';
   function frame() {
     raf = requestAnimationFrame(frame);
     if (document.hidden || !main) return;
+    const psw = chart.priceScale('right').width();
+    const tsh = chart.timeScale().height();
+    const sk = psw + ':' + tsh;
+    if (sk !== scaleKey) {
+      scaleKey = sk;
+      box.style.setProperty('--psw', psw + 'px');
+      box.style.setProperty('--tsh', tsh + 'px');
+      rowsCache = null;
+    }
     overlay.layout();
     drawings.layout();
     const panes = chart.panes();
@@ -940,6 +1063,8 @@ function mountChart(el, ctx, opts) {
   load();
   syncLand();
   raf = requestAnimationFrame(frame);
+  /* Mona Sans comes from Google Fonts; the canvas keeps the fallback until it is asked to draw again. */
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { try { chart.applyOptions({ layout: { fontFamily: SANS } }); } catch (e) { /* chart already removed */ } }).catch(() => {});
 
   const offs = [
     on(barEl, 'click', 'button', onBarClick),
@@ -953,10 +1078,11 @@ function mountChart(el, ctx, opts) {
     ctx.store.watch('prefs', () => overlay.sync()),
     ctx.store.watch(['landscape', 'layout', 'phoneTab'], () => requestAnimationFrame(syncLand)),
     ctx.store.watch('theme', (s) => {
-      t = tokens(s.theme);
+      t = themeTokens(s.theme);
       chart.applyOptions(chartOptions(t, tf, fmtPrice));
       applyCursor();
       main.applyOptions(mainOptions(prefs.type, t, mkt()));
+      scaleMode();
       indicators.rebuild();
       indicators.setBars(bars, true);
       overlay.themeChanged();
@@ -981,6 +1107,7 @@ function mountChart(el, ctx, opts) {
     unsubTicker();
     unsubEvents();
     offs.forEach((f) => f());
+    if (barObs) barObs.disconnect();
     el.removeEventListener('keydown', onKey);
     document.removeEventListener('fullscreenchange', onFs);
     box.removeEventListener('pointerdown', onTapDown);
@@ -991,7 +1118,7 @@ function mountChart(el, ctx, opts) {
     drawings.destroy();
     if (wm) { try { wm.detach(); } catch (e) { /* ignore */ } }
     chart.remove();
-    el.classList.remove('ch', 'ch-land', 'ch-max', 'ch-fs', 'rail-open');
+    el.classList.remove('ch', 'ch-land', 'ch-max', 'ch-fs');
   };
 }
 

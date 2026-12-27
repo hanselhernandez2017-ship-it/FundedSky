@@ -1,12 +1,14 @@
-/* Chart-only UI helpers: one consistent line-icon set for the toolbar and rail (24px grid, 1.7 stroke, round caps), saved
-   chart preferences, and one anchored popover.
+/* Chart-only UI helpers: one consistent line-icon set for the toolbar and rail (24px grid, 1.5 stroke, round caps, the
+   TradingView toolbar look of Direction A), saved chart preferences, and one anchored popover.
    Saved keys (spec §13), all in localStorage:
-     fs.t2.chart          { type, ind: [...], show: {...}, scale }   per user, not per market
-     fs.t2.draw.<market>  drawings on that market */
+     fs.t2.chart          { v, type, ind: [...], show: {...}, scale }   per user, not per market
+     fs.t2.draw.<market>  drawings on that market
+   Owner, Dec 26: no indicators on by default (they come from TradingView later, and the trader turns them on). PREFS_V 2
+   clears the indicator list once for anyone who saved the old defaults (Volume, MA 20, MA 50). */
 
 import { esc } from '../core/dom.js';
 
-function sv(inner, size = 16, sw = 1.7) {
+function sv(inner, size = 16, sw = 1.5) {
   return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + sw + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
 }
 
@@ -48,10 +50,12 @@ export const CI = {
 };
 
 const PKEY = 'fs.t2.chart';
+const PREFS_V = 2;
 export const DEFAULT_PREFS = {
+  v: PREFS_V,
   type: 'candles',
-  ind: [{ id: 'vol', type: 'vol' }, { id: 'ma1', type: 'ma', len: 20, src: 'close', c: 0 }, { id: 'ma2', type: 'ma', len: 50, src: 'close', c: 1 }],
-  show: { orders: true, execs: true, countdown: true, mark: false, watermark: true },
+  ind: [],
+  show: { orders: true, execs: false, countdown: true, mark: false, watermark: false },
   scale: 'auto'
 };
 
@@ -61,6 +65,10 @@ export function loadPrefs() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem(PKEY) || 'null'); } catch (e) { p = null; }
   if (!p || typeof p !== 'object') return clone(DEFAULT_PREFS);
+  if (p.v !== PREFS_V) {
+    p = { type: p.type, scale: p.scale, v: PREFS_V };
+    savePrefs({ ...clone(DEFAULT_PREFS), ...p });
+  }
   return { ...clone(DEFAULT_PREFS), ...p, show: { ...DEFAULT_PREFS.show, ...(p.show || {}) }, ind: Array.isArray(p.ind) ? p.ind.filter((x) => x && x.type) : clone(DEFAULT_PREFS.ind) };
 }
 
@@ -83,9 +91,10 @@ export function saveDrawings(market, list) {
 }
 
 /* One popover at a time, anchored under (or above) an element, appended inside the chart root so it also shows in
-   fullscreen. openPop(root, anchor, html, { onClose, cls, align, label }) -> { el, close } */
+   fullscreen. align 'right' lines up right edges; side 'right' opens beside the anchor (the drawing bar's flyouts).
+   openPop(root, anchor, html, { onClose, cls, align, side, label }) -> { el, close } */
 let current = null;
-export function openPop(root, anchor, html, { onClose = null, cls = '', align = 'left', label = '' } = {}) {
+export function openPop(root, anchor, html, { onClose = null, cls = '', align = 'left', side = '', label = '' } = {}) {
   closePop();
   const el = document.createElement('div');
   el.className = 'ch-pop ' + cls;
@@ -100,20 +109,26 @@ export function openPop(root, anchor, html, { onClose = null, cls = '', align = 
   left = Math.max(8, Math.min(left, innerWidth - w - 8));
   let top = r.bottom + 4;
   if (top + hgt > innerHeight - 8) top = Math.max(8, r.top - hgt - 4);
+  if (side === 'right') {
+    left = Math.min(r.right + 6, innerWidth - w - 8);
+    top = Math.max(8, Math.min(r.top, innerHeight - hgt - 8));
+  }
   el.style.left = left + 'px';
   el.style.top = top + 'px';
   if (anchor.setAttribute) anchor.setAttribute('aria-expanded', 'true');
   const outside = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) close(); };
+  /* Escape on the document while open: a click inside can re-render the focused row and drop focus to the body. */
   const key = (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); close(); if (anchor.focus) anchor.focus(); }
+    if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); if (anchor.focus) anchor.focus({ preventScroll: true }); }
   };
   setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
-  el.addEventListener('keydown', key);
+  document.addEventListener('keydown', key, true);
   let closed = false;
   function close() {
     if (closed) return;
     closed = true;
     document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', key, true);
     if (anchor.setAttribute) anchor.setAttribute('aria-expanded', 'false');
     el.remove();
     if (current && current.el === el) current = null;
