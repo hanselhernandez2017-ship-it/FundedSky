@@ -2,7 +2,7 @@
 
 Every agent reads this file first, then `docs/company/DECISIONS.md`, then its department brief in `docs/departments/`.
 Only the shift controller edits this file. Agents put the changes it needs under "STATE updates" in their report.
-Last updated: 2026-12-23 (controller).
+Last updated: 2026-12-27 (controller).
 
 ## What FundedSky Is
 A prop firm for **crypto perpetual futures (perps)**. Traders buy a one-time evaluation on a **simulated** account priced from
@@ -11,7 +11,7 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-26 21:36 UTC, commit 5c8624e (Packs page phone picker follows the swipe: pack in the middle is selected, odds update). Before: e041e13 19:10 UTC (iPhone swipe fixes on all public pages).
+- Last deploy: 2026-12-27 21:16 UTC, commit 21e9e03. Trade engine fixes (crossing limit orders bounded at the 5% slippage limit and checked at their real fill price; closing a position keeps another resting entry's TP/SL; old TP/SL cancelled when a position flips), riskscan counts each side of a Reverse flip as its own round trip (expect new latency payout holds), and the new FundedSky Trade (Trade 2) on the server behind Back Office › Trading Platforms › New Trading Platform (kv trade.v2, mode Off at deploy; Staff/Everyone; ?v=1 old platform). Before: 5c8624e Dec 26 21:36 UTC.
 
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
