@@ -126,7 +126,7 @@ export function createOverlay(o) {
   function labelHtml(d) {
     const ph = phone();
     if (d.kind === 'alert') {
-      const x = '<button class="ch-olx" data-x aria-label="Remove Alert At ' + esc(fp(d.price)) + '" title="Remove Alert">' + CI.close + '</button>';
+      const x = '<button class="ch-olx" data-x aria-label="Delete Alert At ' + esc(fp(d.price)) + '" title="Delete Alert">' + CI.close + '</button>';
       return '<span class="ch-olq ch-olbell" aria-hidden="true">' + BELL + '</span>' + (ph ? '' : '<span class="ch-olt">' + esc(d.short) + '</span>') + x;
     }
     const pnl = d.pnl != null ? '<b data-pnl' + (d.key === 'pos' ? ' class="' + (d.pnl >= 0 ? 'up' : 'dn') + '"' : '') + '>' + esc(ctx.fmt.usd(d.pnl, { sign: true })) + '</b>' : '';
@@ -493,8 +493,7 @@ export function createOverlay(o) {
     }
     g.off();
     if (g.d.kind === 'alert') { moveAlert(g.d.alert, g.price); cleanupDrag(); return; }
-    const prefs = ctx.store.get().prefs || {};
-    if (prefs.confirmOrders === false) { apply(g.d, g.price); cleanupDrag(); return; }
+    /* moving an order or a TP / SL line always asks (One-Click is for new orders only) */
     const words = esc(ghostText(g.d, g.price, null).replace(' \u00b7 Release To Confirm', ''));
     let host;
     if (g.touch || phone()) {
@@ -556,7 +555,7 @@ export function createOverlay(o) {
   function removeAlert(a) {
     const before = ctx.store.get().alerts || [];
     ctx.store.set({ alerts: before.filter((x) => x.id !== a.id) });
-    ctx.toast({ title: 'Alert Removed', body: a.market + ' ' + fp(a.value), tone: '', action: { label: 'Undo', onClick: () => { const now = ctx.store.get().alerts || []; if (!now.some((x) => x.id === a.id)) ctx.store.set({ alerts: now.concat(a) }); } } });
+    ctx.toast({ title: 'Alert Deleted', body: a.market + ' ' + fp(a.value), tone: '', action: { label: 'Undo', onClick: () => { const now = ctx.store.get().alerts || []; if (!now.some((x) => x.id === a.id)) ctx.store.set({ alerts: now.concat(a) }); } } });
   }
 
   async function apply(d, px) {

@@ -84,12 +84,12 @@ export function mountAlerts(el, ctx, opts) {
   function paintForm() {
     el.querySelectorAll('[data-type]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.type === type)));
     el.querySelectorAll('[data-dir]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.dir === dir)));
-    setText(q('lab'), type === 'pnl' ? 'PnL (USD)' : 'Price (USD)');
+    setText(q('lab'), type === 'pnl' ? 'PnL (USD)' : 'Mark Price (USD)');
     input.setAttribute('inputmode', type === 'pnl' ? 'text' : 'decimal');
     q('chips').innerHTML = type === 'pnl'
       ? PNL_STEPS.map((v) => '<button type="button" data-step="' + v + '">' + usd(v, { sign: true, d: 0 }) + '</button>').join('')
       : PRICE_STEPS.map((v) => '<button type="button" data-step="' + v + '">' + num(v, 0, true) + '%</button>').join('');
-    setText(q('note'), 'Alerts only notify you. They never place or close an order, and they work while this page is open.');
+    setText(q('note'), 'Alerts only notify you. They never place, change or close an order. They work only while this page is open in this browser, and price alerts use the mark price.');
   }
 
   function paintPos() {
@@ -111,7 +111,7 @@ export function mountAlerts(el, ctx, opts) {
   function row(a) {
     const mk = ctx.market(a.market);
     const acc = isPnl(a.kind) && a.accountId && a.accountId !== ctx.store.get().accountId ? ctx.account(a.accountId) : null;
-    const when = a.firedAt ? 'Fired ' + dateTime(a.firedAt) : 'Set ' + dateTime(a.createdAt || ctx.now());
+    const when = a.firedAt ? 'Triggered ' + dateTime(a.firedAt) : 'Created ' + dateTime(a.createdAt || ctx.now());
     return '<li><span class="mk-alt"><b>' + esc(a.market) + '</b> <span>' + esc(alertWhat(a, mk)) + '</span><small class="mu">' + esc(when + (acc ? ' \u00b7 ' + acc.label : '') + (!a.firedAt && isPnl(a.kind) && hasPosition(a) === false ? ' \u00b7 No Open Position' : '')) + '</small></span>'
       + '<button type="button" class="mk-aldel" data-del="' + esc(a.id) + '" aria-label="Delete alert, ' + esc(a.market + ' ' + alertWhat(a, mk)) + '" title="Delete Alert">' + ICON.close + '</button></li>';
   }
@@ -122,7 +122,7 @@ export function mountAlerts(el, ctx, opts) {
     const done = all.filter((a) => a.firedAt).sort((a, b) => b.firedAt - a.firedAt);
     q('list').innerHTML = '<div class="mk-alh"><h3>Active' + (live.length ? ' (' + live.length + ')' : '') + '</h3></div>'
       + (live.length ? '<ul>' + live.map(row).join('') + '</ul>' : '<p class="mk-alnone mu">No Active Alerts</p>')
-      + (done.length ? '<div class="mk-alh"><h3>Fired (' + done.length + ')</h3><button type="button" class="btn sm" data-clear>Clear Fired</button></div><ul class="done">' + done.map(row).join('') + '</ul>' : '');
+      + (done.length ? '<div class="mk-alh"><h3>Triggered (' + done.length + ')</h3><button type="button" class="btn sm" data-clear>Clear Triggered</button></div><ul class="done">' + done.map(row).join('') + '</ul>' : '');
   }
 
   function submit(e) {

@@ -1,6 +1,7 @@
 /* Sends the quick position actions (quick.js). Every one is checked again on fresh data when it is sent, so a confirm that sat
    open while the position or the account changed cannot do something else than it said.
-   With one-click on (oneclick.js), partial closes and Break-Even send at once; Reverse always asks. */
+   With One-Click on (oneclick.js, ticket/confirm.js), partial closes and Break-Even send at once; Reverse always asks, and is one
+   order of twice the position's size (Risk review §2.7), so it can't stop half way. */
 
 import { esc } from '../core/dom.js';
 import { size, price, usd } from '../core/format.js';
@@ -8,13 +9,12 @@ import { notify } from '../core/notify.js';
 import { report, send } from './editors.js';
 import { reasons, partSize, entryStop } from './quick.js';
 import { maySkip } from './oneclick.js';
+import { confirmOrder, makeClientId } from '../ticket/confirm.js';
 
 /* one action at a time per position, shared by every mount, and held for half a second after it, so a double click or a
    double tap cannot send twice */
 const busy = new Set();
 
-/* marks orders sent from the positions table (live keeps it as the order's client id) */
-const clientId = () => 'table-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const closing = (accountId, pos, s, type) => ({ accountId, market: pos.market, side: pos.side === 'long' ? 'sell' : 'buy', type, size: s, reduceOnly: true });
 const word = (side) => (side === 'long' ? 'Long' : 'Short');
 const other = (side) => (side === 'long' ? 'Short' : 'Long');
@@ -31,7 +31,7 @@ async function guard(ctx, accountId, pos, getEnv, pick, fn) {
   try {
     let now = null;
     try { now = (await ctx.engine.getPositions(accountId)).find((p) => p.market === pos.market) || null; }
-    catch (e) { console.warn(e); report(ctx, { ok: false, message: 'No connection. Please try again.' }); return; }
+    catch (e) { console.warn(e); report(ctx, { ok: false, message: 'No connection. Check your positions and open orders before trying again.' }); return; }
     if (!now || now.side !== pos.side) { refused(ctx, 'This position has changed. Nothing was sent.'); return; }
     const why = pick(reasons(ctx, getEnv(accountId), now));
     if (why) { refused(ctx, why); return; }
@@ -50,7 +50,7 @@ export function closePart(ctx, accountId, pos, getEnv, pct) {
   if (why) return refused(ctx, why);
   const m = ctx.market(pos.market);
   const s = partSize(pos, m, pct);
-  if (maySkip(ctx, closing(accountId, pos, s, 'market'))) return go();
+  if (maySkip(ctx, closing(accountId, pos, s, 'market'), pos)) return go();
   const left = Number((pos.size - s).toFixed(m.sizeDecimals));
   ctx.confirm({
     title: 'Close ' + pct + '% Of ' + pos.market + ' ' + word(pos.side) + '?',
@@ -64,21 +64,24 @@ export function reverse(ctx, accountId, pos, getEnv) {
   if (why) return refused(ctx, why);
   const m = ctx.market(pos.market);
   const to = other(pos.side);
+  const flip = (p) => Number((p.size * 2).toFixed(m.sizeDecimals));
+  const req = { accountId, market: pos.market, side: pos.side === 'long' ? 'sell' : 'buy', type: 'market', size: flip(pos) };
   const go = () => guard(ctx, accountId, pos, getEnv, (q) => q.reverse, async (now) => {
-    const first = await send(ctx, () => ctx.engine.closePosition({ accountId, market: now.market }));
-    if (!report(ctx, first)) return;
-    const closed = first.order.filled;
-    const stayed = (body) => notify('info', { title: 'Reverse: New ' + to + ' Not Opened', body, tone: 'wa', market: now.market });
-    if (closed < now.size - m.sizeStep / 2) { stayed('Only part of your ' + word(now.side) + ' closed. Check your positions.'); return; }
-    const second = await send(ctx, () => ctx.engine.placeOrder({ accountId, market: now.market, side: now.side === 'long' ? 'sell' : 'buy', type: 'market', size: closed, clientId: clientId() }));
-    if (!second.ok) { stayed('Your ' + word(now.side) + ' is closed. ' + second.message); return; }
-    if (second.order.filled < closed - m.sizeStep / 2) notify('info', { title: 'Reverse: ' + to + ' Partly Filled', body: 'Filled ' + size(second.order.filled, m) + ' of ' + size(closed, m) + ' ' + m.base + '.', tone: 'wa', market: now.market });
+    /* the position may have changed size while the confirm was open: still one order, twice what is held now */
+    const r = await send(ctx, () => ctx.engine.placeOrder({ ...req, size: flip(now), clientId: req.clientId || makeClientId('reverse') }));
+    if (!report(ctx, r)) return;
+    const done = r.order.filled;
+    if (done < flip(now) - m.sizeStep / 2) notify('info', { title: 'Reverse: Partly Filled', body: 'Filled ' + size(done, m) + ' of ' + size(flip(now), m) + ' ' + m.base + '. Check your positions.', tone: 'wa', market: now.market });
   });
-  ctx.confirm({
-    title: 'Reverse ' + pos.market + ' ' + word(pos.side) + '?',
-    body: esc('This closes your ' + word(pos.side) + ' and opens a new ' + to + ' position of the same size (' + size(pos.size, m) + ' ' + m.base + ') at market.') + '<br><b>Your stop and take profit do not carry over to the new position.</b><br><span class="mu">' + esc('Two orders, each with a fee (about ' + usd(2 * pos.size * pos.markPrice * m.takerFee) + ' in total).') + '</span>',
-    yes: 'Close And Open ' + to, tone: pos.side === 'long' ? 'sell' : 'buy', onYes: go
-  });
+  const fee = 2 * pos.size * pos.markPrice * m.takerFee;
+  confirmOrder(ctx, req, {
+    source: 'reverse', forceConfirm: true, ref: pos.markPrice, position: pos,
+    title: 'Reverse ' + pos.market + ' ' + word(pos.side) + '?', pill: 'Reverse', tags: ['Market'],
+    rows: [['Now', word(pos.side) + ' ' + size(pos.size, m) + ' ' + esc(m.base)], ['After', to + ' ' + size(pos.size, m) + ' ' + esc(m.base)],
+      ['Order', (req.side === 'buy' ? 'Buy ' : 'Sell ') + size(req.size, m) + ' ' + esc(m.base) + ' at market \u2248 ' + price(pos.markPrice, m)], ['Fee (Taker)', usd(fee)]],
+    note: 'One market order closes your ' + word(pos.side) + ' and opens a ' + to + ' of the same size. The new position has no Stop Loss or Take Profit. The price can move while it fills (slippage), and the new ' + to + ' may fill only in part.',
+    yes: 'Close And Open ' + to
+  }).then((ok) => { if (ok) go(); });
 }
 
 export function breakEven(ctx, accountId, pos, getEnv) {
@@ -87,12 +90,12 @@ export function breakEven(ctx, accountId, pos, getEnv) {
   const m = ctx.market(pos.market);
   const go = () => guard(ctx, accountId, pos, getEnv, (q) => q.breakeven, async (now) => {
     const r = await send(ctx, () => ctx.engine.setPositionTpSl({ accountId, market: now.market, sl: entryStop(now, m) }));
-    if (report(ctx, r)) ctx.toast({ title: 'Stop Moved To Break-Even', body: now.market + ' @ ' + price(entryStop(now, m), m), tone: 'ok' });
+    if (report(ctx, r)) ctx.toast({ title: 'Stop Moved To Break-Even', body: now.market + ' @ ' + price(entryStop(now, m), m) + '. Fees are not covered.', tone: 'ok' });
   });
-  if (maySkip(ctx, closing(accountId, pos, pos.size, 'stop-market'))) return go();
+  if (maySkip(ctx, closing(accountId, pos, pos.size, 'stop-market'), pos)) return go();
   ctx.confirm({
-    title: 'Move Stop To Break-Even?',
-    body: esc('Sets the stop loss on your ' + pos.market + ' ' + word(pos.side) + ' to your entry price, ' + price(entryStop(pos, m), m) + '.' + (pos.sl ? ' It replaces your stop at ' + price(pos.sl, m) + '.' : '')) + '<br><span class="mu">Fees are not covered, and a fast market can fill worse.</span>',
-    yes: 'Move Stop', tone: '', onYes: go
+    title: 'Stop To Break-Even?',
+    body: esc('Sets the Stop Loss on your ' + pos.market + ' ' + word(pos.side) + ' to your entry price, ' + price(entryStop(pos, m), m) + '.' + (pos.sl ? ' It replaces your Stop Loss at ' + price(pos.sl, m) + '.' : '')) + '<br><span class="mu">Fees are not covered, and a fast market can fill worse.</span>',
+    yes: 'Stop To Break-Even', tone: '', onYes: go
   });
 }

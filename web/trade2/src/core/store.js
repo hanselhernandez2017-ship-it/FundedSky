@@ -17,11 +17,16 @@
      ticketPrice number | null                  book sets it when a level is pressed; ticket reads and clears it
      favs        market ids starred              markets
      conn        engine status object           main.js
-     prefs       { confirmOrders, orderLines, flash, sizeUnit, oneClick, tradeKeys, sound:{on,fill,tpsl,rule,alert}, systemNotify }  (saved)
+     prefs       { orderLines, flash, sizeUnit, tif, oneClick, oneClickAcct, oneClickMax, tradeKeys, sound:{on,fill,tpsl,rule,alert},
+                   systemNotify, chartSize }  (saved). One-Click is on only while oneClick is true AND oneClickAcct is the account on
+                   screen: change it through ticket/confirm.js setOneClick (one-time confirm), never by setting prefs.oneClick.
+                   oneClickMax: largest One-Click opening order as a share of the starting balance (0.1-1, default 1).
+                   chartSize { [market]: size } the chart's own Buy / Sell size when the ticket has none.
      templates   [{ id, name, side?, sizeMode:'usd'|'coin'|'risk', size, leverage?, tpPct?, slPct?, type }]  ticket (saved)
      alerts      [{ id, market, kind:'above'|'below'|'pnl-above'|'pnl-below', value, note?, createdAt, firedAt? }]  alerts (saved)
      tourDone    bool, the first-trade guide was finished or skipped            shell (saved)
-     ticketSize  { market, accountId, size (base units), tp?, sl? } | null      ticket publishes; trading hotkeys read it
+     ticketSize  { market, accountId, side, size (base units), reduceOnly, tp, sl } | null   ticket publishes; hotkeys and the
+                 chart's Buy / Sell read it through ticket/confirm.js ticketPreset (tp / sl belong to `side` only)
    Shared helpers: core/notify.js (notify(kind,data): toast, sound, system notice), core/risk.js (risk sizing). */
 
 /* Saved keys live in localStorage as "fs.t2.<key>" (spec §13), one entry per key, JSON. */

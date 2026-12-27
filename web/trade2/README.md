@@ -62,7 +62,7 @@ web/trade2/
 | ticket | `ticket` | desktop ticket column; phone order sheet (Buy / Sell, book tap = Limit with price) |
 | tables | `tables` | desktop bottom panel; phone under the chart (`phone`) and the Portfolio screen (`portfolio`) |
 | markets | `market-header`, `market-price`, `market-info`, `market-picker` | desktop strip and popover; phone sticky bar, price block, Info tab, Markets screen |
-| accounts | `account-switcher`, `rules-card`, `rules-strip`, `rule-banner`, `portfolio-summary` | top bar; under the ticket; phone strip, banner, Portfolio, Account |
+| accounts | `account-switcher`, `rules-card`, `rulemeter`, `rule-banner`, `portfolio-summary` (`rules-strip` is still registered but no longer drawn) | top bar; under the ticket; rule meter (desktop strip, phone header line, landscape pill), banner, Portfolio, Account |
 
 **Rules for every lane:**
 - Edit only your own folder. Add CSS in `src/<area>/<area>.css` (the build picks up every `.css` file by itself).
@@ -80,8 +80,14 @@ web/trade2/
 - No default exports, no dynamic `import()`, no circular imports, no bare package names.
 
 ## Store Keys
-`layout theme screen market accountId accounts markets session tf phoneTab ticketSide ticketPrice favs panes conn chartReload prefs`.
-They are described at the top of `core/store.js`. Saved keys: `accountId tf favs panes phoneTab market prefs`.
+`layout theme screen market accountId accounts markets session tf phoneTab ticketSide ticketPrice ticketSize favs panes conn chartReload prefs templates alerts tourDone`.
+They are described at the top of `core/store.js`. Saved keys: `accountId tf favs panes phoneTab market prefs templates alerts tourDone`.
+
+## One Gate For Every Order
+`src/ticket/confirm.js` `confirmOrder` decides for the ticket, the chart, the positions table and hotkeys whether an order asks
+first (One-Click and its safeguards), and `setOneClick` is the only way to turn One-Click on. Close All always has its own confirm;
+Reverse always confirms (`forceConfirm`). Trading Settings (`shell/settings.js`) is the one settings screen: the ⋯ menu, the
+ticket's gear and the phone Account screen all show it.
 
 ## What Each Next Lane Builds (Spec Sections)
 - **chart** (§5): toolbar (More timeframes, chart types incl. Heikin Ashi, indicators MA/EMA/RSI with panes, undo / redo),

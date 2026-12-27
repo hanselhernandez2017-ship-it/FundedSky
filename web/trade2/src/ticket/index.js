@@ -1,8 +1,8 @@
 /* AREA: ticket. The order ticket (spec §6, §10.4) for the desktop column and the phone sheet (variant 'sheet', opts.side,
-   opts.type). Files: view.js (markup), math.js (sums that mirror the engine), slider.js, leverage.js, dialogs.js (confirm and
-   settings). The inputs are written once per account and market and never re-rendered on ticks, so focus and typing are safe;
+   opts.type). Files: view.js (markup), math.js (sums that mirror the engine), slider.js, leverage.js, confirm.js (the order
+   confirm and One-Click). The gear opens the shell's Trading Settings (shell/settings.js). The inputs are written once per account and market and never re-rendered on ticks, so focus and typing are safe;
    ticks only update figures, the button and the banner.
-   Easy-trading round: One-Click (confirm.js), size by risk (unit Risk $ / Risk %), Max Safe Size (core/risk.js ruleSafeInfo),
+   Easy-trading round: One-Click (confirm.js), size by risk (unit Risk $ / Risk %), Max Size Inside Limits (core/risk.js ruleSafeInfo),
    order templates (templates.js). */
 
 import { esc, on, setText } from '../core/dom.js';
@@ -13,7 +13,7 @@ import { floorStep, parseNum, grouped, walkBook, split, maxOpen, estLiq, pctToPr
 import { ticketHtml, chipsHtml, TIPS } from './view.js';
 import { slider } from './slider.js';
 import { openLeverage } from './leverage.js';
-import { openSettings, settingsHtml, bindSettings } from './dialogs.js';
+import { openTradingSettings } from '../shell/settings.js';
 import { confirmOrder, oneClickAllowed, oneClickOn, setOneClick } from './confirm.js';
 import { sizeForRisk, ruleSafeInfo, stopSlip, unitLoss } from '../core/risk.js';
 import { templatesHtml, templateAddHtml, bindTemplates, openSaveTemplate } from './templates.js';
@@ -207,7 +207,8 @@ function mountTicket(el, ctx, opts) {
     return st.unit === 'usd' ? floorStep(typed / (ref || 1), m.sizeStep) : floorStep(typed, m.sizeStep);
   }
 
-  /* Max Safe Size for accounts with rules, and what this order could lose at its stop (Risk review §1). */
+  /* Max Size Inside Limits for accounts with rules, and what this order could lose at its stop (Risk review §1). warn: the
+     order is bigger than the WARN_SHARE size (over the limit), not merely over the RULE_SHARE helper size. */
   function safeFor(d, entryFor, slip, funding) {
     if (!d.a || !d.a.rules || !pay || !d.tpslOk || !caps.orderTpSl) return null;
     const args = { account: d.a, side: st.side, stop: d.sl, step: d.m.sizeStep, market: d.m, positions: pay.positions, orders: pay.orders, fee: d.m.takerFee, slip, funding, maxSize: d.max, book };
@@ -220,7 +221,7 @@ function mountTicket(el, ctx, opts) {
     if (u == null) return out;
     out.loss = d.sp.increase * u + d.sp.reduce * e * d.m.takerFee + info.other;
     out.over = out.loss - info.room;
-    out.warn = d.qty > info.size + d.m.sizeStep / 2;
+    out.warn = info.warnSize != null && d.qty > info.warnSize + d.m.sizeStep / 2;
     return out;
   }
 
@@ -229,8 +230,8 @@ function mountTicket(el, ctx, opts) {
     if (!s || !s.warn || s.loss == null) return '';
     const left = usd(s.info.room, { d: 0 });
     return s.over > 0
-      ? 'At your stop loss this order could lose ' + usd(s.loss, { d: 0 }) + ', ' + usd(s.over, { d: 0 }) + ' more than the ' + left + ' your loss limits leave today.'
-      : 'At your stop loss this order could lose ' + usd(s.loss, { d: 0 }) + ' of the ' + left + ' your loss limits leave today.';
+      ? 'At your Stop Loss this order would lose about ' + usd(s.loss, { d: 0 }) + ' with fees and some slippage, ' + usd(s.over, { d: 0 }) + ' more than the ' + left + ' your loss limits leave today. A gap can make it more.'
+      : 'At your Stop Loss this order would lose about ' + usd(s.loss, { d: 0 }) + ' with fees and some slippage, of the ' + left + ' your loss limits leave today. A gap can make it more.';
   }
 
   function tpslPrice(d, kind) {
@@ -280,8 +281,8 @@ function mountTicket(el, ctx, opts) {
     const closeAll = d.closeOnly && !d.has && d.t === 'market';
     if (closeAll) return { ...out, label: 'Reduce Only · Close ' + fmtSize(d.pos.size, m) + ' ' + m.base, off: false, act: 'closeall' };
     if (!d.has) return { ...out, label: d.risk ? 'Enter An Amount To Risk' : 'Enter A Size' };
-    if (d.risk && !d.tpslOk) return { ...out, label: 'Choose Coin Or USD', help: { size: 'Sizing by risk works for orders that open or add to a position.' } };
-    if (d.risk && !d.riskStop) return { ...out, label: 'Set A Stop Loss', help: { size: 'Sizing by risk needs a stop loss price.' } };
+    if (d.risk && !d.tpslOk) return { ...out, label: 'Switch Size To Coin Or USD', help: { size: 'Risk sizing only works for orders that open or add to a position.' } };
+    if (d.risk && !d.riskStop) return { ...out, label: 'Add A Stop Loss', help: { size: 'Sizing by risk needs a Stop Loss price.' } };
     if (d.risk && !d.qty && wrongSide(d, 'sl')) return { ...out, label: 'Fix Stop Loss To Continue', help: { sl: wrongSide(d, 'sl') } };
     if (!d.qty) return { ...out, label: 'Below Minimum Size', help: { size: 'The smallest size is ' + num(m.sizeStep, m.sizeDecimals) + ' ' + m.base + '.' } };
     if (!d.ro && d.sp.increase > 0 && d.qty * d.ref < m.minNotional) return { ...out, label: 'Minimum Order ' + usd(m.minNotional, { d: 0 }), help: { size: 'The order must be worth at least ' + usd(m.minNotional, { d: 0 }) + '.' } };
@@ -311,8 +312,10 @@ function mountTicket(el, ctx, opts) {
     const f = r.used / r.limit;
     let text = usd(r.left, { d: 0 }) + ' left today.';
     if (d.sl != null && d.qty && !wrongSide(d, 'sl')) {
-      const loss = Math.abs(d.ref - d.sl) * d.qty;
-      text += ' This order\u2019s stop loss would use ' + usd(loss, { d: 0 }) + (loss >= r.left ? ', more than what is left.' : ' of it.');
+      /* the same loss per unit as Max Size Inside Limits: the move, fees, some slippage and funding */
+      const u = unitLoss({ side: st.side, entry: d.fill, stop: d.sl, fee: d.m.takerFee, slip: stopSlip(d.m, book), funding: tick ? tick.funding || 0 : 0 });
+      const loss = (u != null ? u : Math.abs(d.ref - d.sl)) * d.qty;
+      text += ' This order\u2019s Stop Loss would use about ' + usd(loss, { d: 0 }) + (loss >= r.left ? ' with fees and some slippage, more than what is left.' : ' of it, with fees and some slippage.');
     }
     return banner(f >= 0.9 ? 'no' : 'wa', 'Daily Loss ' + Math.floor(f * 100) + '% Used', text);
   }
@@ -468,7 +471,7 @@ function mountTicket(el, ctx, opts) {
     ctx.store.set({ ticketSize: v });
   }
 
-  /* The quiet Max Safe Size line under the size (accounts with rules only). */
+  /* The quiet Max Size Inside Limits line under the size, with its caveat always visible (accounts with rules only). */
   function paintSafe(d, r) {
     const box = q('[data-k="safe"]');
     const s = d.safe;
@@ -479,12 +482,12 @@ function mountTicket(el, ctx, opts) {
     const i = s.info;
     let html;
     let act = '';
-    if (i.reason === 'no-stop') { html = 'Set a stop to see Max Safe Size'; act = 'addsl'; }
+    if (i.reason === 'no-stop') { html = 'Add A Stop Loss To See Max Size Inside Limits'; act = 'addsl'; }
     else if (i.size == null) html = esc(i.why);
     else {
       act = i.size > 0 ? 'fill' : '';
-      html = 'Max Safe Size <b class="num">' + fmtSize(i.size, d.m) + ' ' + esc(d.m.base) + '</b>';
-      if (s.warn) html += ' · ' + (s.over > 0 ? usd(s.over, { d: 0 }) + ' over at your stop' : 'within ' + usd(-s.over, { d: 0 }) + ' of your limit at your stop');
+      html = 'Max Size Inside Limits <b class="num">' + fmtSize(i.size, d.m) + ' ' + esc(d.m.base) + '</b>';
+      if (s.warn) html += ' · ' + (s.over > 0 ? usd(s.over, { d: 0 }) + ' over at your Stop Loss' : 'within ' + usd(-s.over, { d: 0 }) + ' of your limit at your Stop Loss');
       else if (i.reason) html += ' · ' + esc(i.why);
     }
     if (btn.dataset.html !== html) { btn.innerHTML = html; btn.dataset.html = html; }
@@ -492,6 +495,8 @@ function mountTicket(el, ctx, opts) {
     btn.disabled = !act;
     box.classList.toggle('wa', !!s.warn);
     btn.title = s.warn ? safeWarnText(s) + ' ' + TIPS.safe : TIPS.safe;
+    const cav = box.querySelector('[data-k="safecav"]');
+    if (cav) cav.hidden = i.reason === 'no-stop' || i.reason === 'practice';
   }
 
   function chip(b, text) {
@@ -549,7 +554,7 @@ function mountTicket(el, ctx, opts) {
     return v.toFixed(m.sizeDecimals);
   }
 
-  /* Fill the size field with a size in coins (presets, Max Safe Size, templates). */
+  /* Fill the size field with a size in coins (presets, Max Size Inside Limits, templates). */
   function fillQty(v, d) {
     let t = sizeText(v, d);
     if (t == null) { st.unit = 'coin'; memo.unit = 'coin'; input('unit').value = 'coin'; t = sizeText(v, d, 'coin'); }
@@ -645,7 +650,7 @@ function mountTicket(el, ctx, opts) {
     paint();
     let r;
     try { r = await ctx.engine.placeOrder(req); }
-    catch (e) { r = { ok: false, message: 'No connection. Check your open orders before trying again.' }; }
+    catch (e) { r = { ok: false, message: 'No connection. Check your positions and open orders before trying again.' }; }
     st.busy = false;
     if (!r.ok) {
       showErr(r.message);
@@ -665,7 +670,7 @@ function mountTicket(el, ctx, opts) {
     if (phone && opts.close) opts.close();
   }
 
-  /* Open TP / SL and put the caret in the stop loss price (risk sizing and Max Safe Size need a stop). */
+  /* Open TP / SL and put the caret in the stop loss price (risk sizing and Max Size Inside Limits need a stop). */
   function addStop() {
     if (!input('tpsl')) return;
     st.tpsl = true;
@@ -755,28 +760,14 @@ function mountTicket(el, ctx, opts) {
   }
 
   function gear() {
-    if (phone) { closeChild = openSettings(ctx); return; }
-    const pop = q('[data-pop]');
-    pop.hidden = !pop.hidden;
-    if (!pop.hidden) pop.innerHTML = '<b>Ticket Settings</b>' + settingsHtml(ctx);
+    closeChild = openTradingSettings(ctx);
   }
-
-  function hidePop() {
-    const pop = q('[data-pop]');
-    if (pop) pop.hidden = true;
-  }
-
-  const outside = (e) => { if (!e.target.closest('[data-pop],[data-act="gear"]')) hidePop(); };
-  const esckey = (e) => { if (e.key === 'Escape') hidePop(); };
-  document.addEventListener('pointerdown', outside, true);
-  el.addEventListener('keydown', esckey);
 
   const offs = [
     head ? on(head, 'click', '[data-act="lev"]', leverage) : () => {},
     head ? on(head, 'click', '[data-act="gear"]', gear) : () => {},
     on(el, 'click', '[data-act="lev"]', leverage),
     on(el, 'click', '[data-act="gear"]', gear),
-    bindSettings(ctx, el),
     on(el, 'click', '[data-type]', (e, b) => {
       st.type = b.dataset.type;
       memo.type = st.type === 'stop' ? st.stop : st.type;
@@ -860,11 +851,6 @@ function mountTicket(el, ctx, opts) {
     }, 0)),
     on(el, 'focusout', 'input[type="text"]', (e, x) => { tidy(x); setTimeout(paint, 0); }),
     ctx.store.watch(['market', 'accountId'], () => { if (closeConfirm) closeConfirm(); build(); }),
-    ctx.store.watch('accountId', (s, prev) => {
-      if (!prefs().oneClick || prefs().oneClickAcct === s.accountId) return;
-      setOneClick(ctx, false);
-      if (prev.accountId) ctx.toast({ title: 'One-Click Turned Off', body: 'You switched accounts. Turn it on again for this account if you want it.' });
-    }),
     ctx.store.watch('templates', () => paintTemplates()),
     ctx.store.watch(['session', 'conn', 'accounts'], () => { if (!pay) paint(); }),
     ctx.store.watch(['session', 'conn'], () => paint()),
@@ -876,8 +862,6 @@ function mountTicket(el, ctx, opts) {
   return () => {
     gen++;
     clearInterval(clock);
-    document.removeEventListener('pointerdown', outside, true);
-    el.removeEventListener('keydown', esckey);
     if (closeConfirm) closeConfirm();
     if (closeChild) closeChild();
     unsubs.forEach((f) => f());

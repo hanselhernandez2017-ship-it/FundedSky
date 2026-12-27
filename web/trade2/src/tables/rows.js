@@ -177,7 +177,7 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
         ['tb-cpnl', '<b class="num ' + t + '" title="' + esc(fundNote(r)) + '">' + usd(r.unrealizedPnl, { sign: true }) + '</b><span class="num ' + t + '">' + pct(r.roe) + '</span>'],
         ['tb-line', num(size(r.size, m) + ' ' + m.base, sideCls(r.side)) + '<i>\u00b7</i>Entry ' + num(price(r.entryPrice, m)) + '<i>\u00b7</i>Liq. ' + liqHtml(r, m)],
         ['tb-xtra', '<div class="tb-grid">' + kv([['Mark', num(price(r.markPrice, m))], ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin)) + ' <span class="mu">' + (r.marginMode === 'cross' ? 'Cross' : 'Isolated') + '</span>'], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]]) + '</div>'],
-        ['tb-xtra tb-qk', perms.canClose ? phoneQuick(ctx, perms.env, r) + '<div class="tb-act">' + btn('tpsl', 'TP / SL') + btn('closelim', 'Close Limit') + btn('closemkt', 'Close Market') + '</div>' : '']
+        ['tb-xtra tb-qk', perms.canClose ? phoneQuick(ctx, perms.env, r) + '<div class="tb-act">' + btn('tpsl', 'TP / SL') + btn('closelim', 'Close At Limit') + '</div>' : '']
       ],
       swipe: perms.canClose ? [['tpsl', 'TP / SL', 'sk', PENCIL], ['closemkt', 'Close', 'no', ICON.close]] : []
     };
@@ -192,7 +192,7 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
         ['tb-grid', kv([['Size', num(size(r.size, m) + ' ' + m.base, sideCls(r.side))], ['Entry', num(price(r.entryPrice, m))], ['Mark', num(price(r.markPrice, m))],
           ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin))], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]])],
         ['tb-quickwrap', perms.canClose ? phoneQuick(ctx, perms.env, r) : ''],
-        ['tb-act', perms.canClose ? btn('tpsl', 'TP / SL') + btn('closelim', 'Close Limit') + btn('closemkt', 'Close Market') : '']
+        ['tb-act', perms.canClose ? btn('tpsl', 'TP / SL') + btn('closelim', 'Close At Limit') : '']
       ],
       swipe: perms.canClose ? [['tpsl', 'TP / SL', 'sk', PENCIL], ['closemkt', 'Close', 'no', ICON.close]] : []
     };

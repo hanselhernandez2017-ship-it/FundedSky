@@ -32,7 +32,7 @@ export function landState(ctx, tick, pos) {
   }
   const dl = a.rules && a.rules.dailyLoss;
   const used = dl && dl.limit ? dl.used / dl.limit : 0;
-  if (used >= 0.75) return { tone: used >= 0.9 ? 'no' : 'wa', text: 'Daily Loss ' + usedPct(used) + '% Used', why: 'If equity falls to the Daily Loss floor before 00:00 UTC, the account stops trading.', block: null };
+  if (used >= 0.75) return { tone: used >= 0.9 ? 'no' : 'wa', text: 'Daily Loss ' + usedPct(used) + '% Used', why: 'If equity falls to the Daily Loss floor before 00:00 UTC, ' + (dl.action === 'pause' ? 'trading pauses until then.' : a.kind === 'funded' ? 'the account is closed.' : 'the account is breached.'), block: null };
   return null;
 }
 

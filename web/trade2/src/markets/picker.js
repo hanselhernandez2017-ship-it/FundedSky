@@ -113,7 +113,7 @@ export function mountPicker(el, ctx, opts) {
       const elsewhere = cat !== 'all' && ctx.store.get().markets.some((m) => score(q, m) > 0);
       return '<div class="empty"><b>No Markets Match \u2018' + esc(q) + '\u2019</b>' + (elsewhere ? '<button type="button" class="btn sm" data-all>Search All Markets</button>' : 'Try another symbol or name.') + '</div>';
     }
-    if (cat === 'favs') return '<div class="empty"><b>Your Watchlist Is Empty</b>Star a market to keep it here.</div>';
+    if (cat === 'favs') return '<div class="empty"><b>Your Watchlist Is Empty</b>Star a market to add it to your Watchlist.</div>';
     return '<div class="empty"><b>No Markets</b></div>';
   }
 

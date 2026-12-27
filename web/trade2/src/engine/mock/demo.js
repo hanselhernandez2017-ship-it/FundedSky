@@ -11,7 +11,7 @@ export const SCENARIOS = [
   ['empty', 'Empty Account'],
   ['daily-80', 'Daily Loss 80% Used'],
   ['daily-95', 'Daily Loss 95% Used'],
-  ['daily-reached', 'Daily Loss Reached (Paused To 00:00 UTC)'],
+  ['daily-reached', 'Daily Loss Reached (Breached)'],
   ['breached', 'Breached Account'],
   ['payout-review', 'Payout Review (Close Only)'],
   ['passed', 'Passed Account'],
@@ -47,8 +47,7 @@ export function runScenario(name, { ledger, feed, setSession, setFeedStatus, fau
     case 'daily-80': setDailyUsed(EVAL, 0.8); out = { accountId: EVAL }; break;
     case 'daily-95': setDailyUsed(EVAL, 0.95); out = { accountId: EVAL }; break;
     case 'daily-reached': {
-      const acc = ledger.raw(EVAL);
-      acc.dailyLossAction = 'pause';
+      /* the account's own dailyLoss.action decides: live perps always breach ('pause' is futures only) */
       setDailyUsed(EVAL, 1.001);
       ledger.step();
       out = { accountId: EVAL };

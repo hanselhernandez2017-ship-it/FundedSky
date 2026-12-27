@@ -1,26 +1,15 @@
-/* Orders sent from the chart (on-chart Buy / Sell, right-click / long-press menu): one place for the one-click decision,
-   the confirm, sending and the repeat guard, so the chart has a single seam to the ticket's rules.
-
-   MERGE NOTE (Risk review, /tmp/team/trade2/easy/risk-review.md): the ticket lane is building
-   src/ticket/confirm.js with oneClickAllowed(ctx, req) -> { skip, reason } and confirmOrder(...). When it lands, the bodies
-   of oneClickCheck() and confirmChartOrder() below should call those instead; nothing else in the chart needs to change.
-   Until then the fallback below follows the review's mandatory points that apply to the chart:
-   - one-click (or confirms turned off in Ticket Settings) skips the confirm only for orders that pass the checks;
-   - an opening order worth more than the account's starting balance always asks (the one-click size cap);
-   - with Daily Loss or Max Loss room under 25% of its limit (the 75% warning), opening orders always ask;
-   - closes and reduce-only orders are never capped;
-   - in-flight lock plus a 500 ms repeat block per market and side for opening orders;
-   - clientId is tagged with the source: 'chart-oc-' (sent without a confirm) or 'chart-' (confirmed).
+/* Orders sent from the chart (on-chart Buy / Sell, right-click / long-press menu): the confirm rows and sending. Whether an
+   order asks first is ticket/confirm.js (confirmOrder: One-Click and its safeguards, the one gate for every order), so the
+   chart follows the same One-Click Max Order, loss-room and repeat rules as the ticket. clientId: 'chart-…' (confirmed) or
+   'chart-oc-…' (sent by One-Click). One order in flight per market and side.
    Every money and rule check stays in the engine; refusals come back as { ok: false, message } and are shown as-is. */
 
 import { esc } from '../core/dom.js';
 import { landState } from '../shell/land.js';
-import { openOrderConfirm } from '../ticket/dialogs.js';
+import { confirmOrder } from '../ticket/confirm.js';
 import { estLiq } from '../ticket/math.js';
 
-const REPEAT_MS = 500;
 const inflight = new Set();
-const lastSent = new Map();
 const DASH = '\u2014';
 
 /* Can the account trade this market right now, and which side is blocked? Same reasons and order as the ticket
@@ -32,23 +21,6 @@ export function tradeState(ctx, tick, pos, haveQuote) {
   return { block: null, text: '', why: '', act: '', closeOnly: false };
 }
 
-function roomLow(account) {
-  const r = account && account.rules;
-  if (!r) return false;
-  return [r.dailyLoss, r.maxLoss].some((x) => x && x.limit > 0 && typeof x.left === 'number' && x.left < x.limit * 0.25);
-}
-
-/* -> { skip, reason }. skip: send without the confirm. reason: why it asks even though one-click is on (shown as a tag). */
-export function oneClickCheck(ctx, req, { account, ref }) {
-  const p = ctx.store.get().prefs || {};
-  const wants = p.oneClick === true || p.confirmOrders === false;
-  if (!wants) return { skip: false, reason: '' };
-  if (req.reduceOnly) return { skip: true, reason: '' };
-  if (account && account.startBalance > 0 && req.size * ref > account.startBalance) return { skip: false, reason: 'Above One-Click Size Cap' };
-  if (roomLow(account)) return { skip: false, reason: 'Near Loss Limit' };
-  return { skip: true, reason: '' };
-}
-
 function sideName(req, pos) {
   const long = req.side === 'buy';
   if (req.reduceOnly) return long ? 'Buy / Close Short' : 'Sell / Close Long';
@@ -56,8 +28,8 @@ function sideName(req, pos) {
   return long ? 'Buy / Long' : 'Sell / Short';
 }
 
-/* The ticket's own confirm (ticket/dialogs.js), filled with the chart order's figures. */
-export async function confirmChartOrder(ctx, req, { m, account, pos, ref, reason, onYes }) {
+/* The ticket's confirm rows and labels, filled with the chart order's figures. -> { title, pill, tags, rows, yes } */
+async function chartConfirm(ctx, req, { m, account, pos, ref }) {
   let lv = null;
   try { lv = await ctx.engine.getLeverage({ accountId: req.accountId, market: m.id }); } catch (e) { lv = null; }
   const lev = (lv && lv.leverage) || 1;
@@ -73,31 +45,26 @@ export async function confirmChartOrder(ctx, req, { m, account, pos, ref, reason
   rows.push(['Price', req.price != null ? esc(ctx.fmt.price(req.price, m)) : 'Market \u2248 ' + esc(ctx.fmt.price(ref, m))]);
   rows.push(['Size', esc(ctx.fmt.size(req.size, m)) + ' ' + esc(m.base) + ' \u00b7 ' + esc(ctx.fmt.usd(req.size * ref))]);
   rows.push(['Margin', esc(ctx.fmt.usd(req.reduceOnly ? 0 : increase * ref / lev))]);
+  if (!req.reduceOnly) rows.push(['Take Profit / Stop Loss', req.tp != null || req.sl != null ? '<span class="up">' + (req.tp != null ? esc(ctx.fmt.price(req.tp, m)) : DASH) + '</span> / <span class="dn">' + (req.sl != null ? esc(ctx.fmt.price(req.sl, m)) : DASH) + '</span>' : 'None']);
   const liq = req.reduceOnly ? null : estLiq({ market: m, account, pos, side: req.side, qty: req.size, fill: ref, lev, mode, feeRate });
   rows.push(['Est. Liquidation', liq ? '<span class="wa">' + esc(ctx.fmt.price(liq, m)) + '</span>' : DASH]);
   rows.push(['Fee (' + (maker ? 'Maker' : 'Taker') + ')', esc(ctx.fmt.usd(req.size * ref * feeRate))]);
   const name = sideName(req, pos);
   const tags = [mode === 'isolated' ? 'Isolated' : 'Cross', ctx.fmt.TYPE_LABEL[req.type] + (req.reduceOnly ? ' \u00b7 Reduce Only' : ''), 'From Chart'];
-  if (reason) tags.push(reason);
-  return openOrderConfirm(ctx, {
-    title: 'Confirm ' + name, market: m.id, pill: (long ? 'Long ' : 'Short ') + (req.reduceOnly ? '' : lev + '\u00d7'), tags, rows,
-    yes: 'Confirm ' + name, side: req.side, onYes
-  });
+  return { title: 'Confirm ' + name, pill: (long ? 'Long ' : 'Short ') + (req.reduceOnly ? '' : lev + '\u00d7'), tags, rows, yes: 'Confirm ' + name };
 }
 
-/* Sends one order. Opening orders: one in flight per market and side, and a 500 ms repeat block. */
+/* Sends one order. Opening orders: one in flight per market and side (the 500 ms repeat rule is confirm.js's). */
 export async function sendChartOrder(ctx, req, m) {
   const key = req.accountId + '|' + req.market + '|' + req.side;
   const opening = !req.reduceOnly;
   if (opening) {
     if (inflight.has(key)) return { ok: false, skipped: true };
-    if (Date.now() - (lastSent.get(key) || 0) < REPEAT_MS) return { ok: false, skipped: true };
     inflight.add(key);
-    lastSent.set(key, Date.now());
   }
   let r;
-  try { r = await ctx.engine.placeOrder(req); } catch (e) { r = { ok: false, message: 'No connection. Check your open orders before trying again.' }; }
-  if (opening) { inflight.delete(key); lastSent.set(key, Date.now()); }
+  try { r = await ctx.engine.placeOrder(req); } catch (e) { r = { ok: false, message: 'No connection. Check your positions and open orders before trying again.' }; }
+  if (opening) inflight.delete(key);
   const what = (req.side === 'buy' ? 'Buy ' : 'Sell ') + ctx.fmt.size(req.size, m) + ' ' + m.base;
   if (!r || !r.ok) {
     ctx.toast({ title: 'Order Rejected', body: (r && r.message) || 'The order was not accepted.', tone: 'no' });
@@ -110,10 +77,9 @@ export async function sendChartOrder(ctx, req, m) {
   return r;
 }
 
-/* The whole flow: decide, confirm if needed, send. info: { m, account, pos, ref }. */
+/* The whole flow: the gate (confirm.js) decides and confirms, then send. info: { m, account, pos, ref, note, forceConfirm }. */
 export async function chartOrder(ctx, req, info) {
-  const chk = oneClickCheck(ctx, req, info);
-  const id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-  if (chk.skip) return sendChartOrder(ctx, { ...req, clientId: 'chart-oc-' + id }, info.m);
-  return confirmChartOrder(ctx, req, { ...info, reason: chk.reason, onYes: () => sendChartOrder(ctx, { ...req, clientId: 'chart-' + id }, info.m) });
+  const c = await chartConfirm(ctx, req, info);
+  const ok = await confirmOrder(ctx, req, { source: 'chart', ref: info.ref, position: info.pos, forceConfirm: !!info.forceConfirm, note: info.note || '', ...c });
+  return ok ? sendChartOrder(ctx, req, info.m) : { ok: false, skipped: true };
 }

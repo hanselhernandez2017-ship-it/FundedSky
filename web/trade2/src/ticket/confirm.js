@@ -1,20 +1,28 @@
-/* Order confirm and One-Click, shared by the ticket, the chart, the tables and hotkeys.
+/* Order confirm and One-Click: the one gate for every order (ticket, chart, positions table, hotkeys).
    Exports:
      confirmOrder(ctx, req, opts) -> Promise<boolean>   true = send it. Skips the dialog only when oneClickAllowed says so.
      oneClickAllowed(ctx, req, opts) -> { skip, reason }  the One-Click safeguards (Risk review §2). A skip for an opening order
                                                          starts the 500 ms repeat block, so call it once, right before sending.
-     setOneClick(ctx, on) -> close()                     turns One-Click on (after a one-time confirm) or off.
+     setOneClick(ctx, on) -> close()                     turns One-Click on (after a one-time confirm) or off. The only
+                                                         "Turn On One-Click Trading" dialog.
      oneClickOn(ctx) -> bool                             One-Click is on for the account on screen.
-     makeClientId(source) -> 'ticket-…' | 'oneclick-…' | 'chart-…' | 'hotkey-…' | 'table-…'
-     openOrderConfirm(ctx, {...})                        the confirm dialog itself (the ticket builds its own rows).
-   One-Click skips the review only when: prefs.oneClick is on for this account (prefs.oneClickAcct), the order is not over
+     ticketPreset(ctx, market, side)                     the ticket's size (store.ticketSize) for the chart's Buy / Sell and
+                                                         Shift+B / Shift+S; its TP / SL only for the side they were set for.
+     stopWarn(ctx, req)                                  Promise<string>: why this order's stop loss could go past the loss
+                                                         limits ('' when it can't, or when there is no stop).
+     makeClientId(source) -> 'ticket-…' | 'oneclick-…' | 'chart-…' | 'chart-oc-…' | 'hotkey-…' | 'hotkey-oc-…' | 'table-…' |
+                             'table-oc-…' | 'reverse-…'   (live keeps it as trade_orders.cid: "I never clicked that")
+     openOrderConfirm(ctx, {...})                        the confirm dialog itself.
+   One-Click skips the confirm only when: prefs.oneClick is on for this account (prefs.oneClickAcct), the order is not over
    prefs.oneClickMax x the starting balance in value (default 1x), at least 25% of each loss limit is left, it is not within
-   500 ms of the last One-Click opening order on the same market and side, and nothing warns (opts.warn). Orders that only
-   reduce or close a position skip with no cap and no repeat block. Enter never sends: callers pass forceConfirm for keys. */
+   500 ms of the last One-Click opening order on the same market and side, and nothing warns (opts.warn, or stopWarn when the
+   caller passes no warn). Orders that only reduce or close a position skip with no cap and no repeat block.
+   forceConfirm always asks (Enter in the ticket, Reverse, a hotkey or chart order whose ticket TP / SL were for the other side).
+   Close All never comes here: it always has its own confirm. */
 
 import { esc, on } from '../core/dom.js';
 import { usd, price as fmtPrice, size as fmtSize, TYPE_LABEL } from '../core/format.js';
-import { roomShare } from '../core/risk.js';
+import { roomShare, ruleSafeInfo, unitLoss, stopSlip } from '../core/risk.js';
 import { ICON } from '../core/icons.js';
 
 const REPEAT_MS = 500;
@@ -55,7 +63,7 @@ export function oneClickAllowed(ctx, req, { ref = null, position = null, warn = 
   const cap = oneClickCap(ctx, a);
   if (req.size * px > cap + 1e-6) return { skip: false, reason: 'Orders worth more than ' + usd(cap, { d: 0 }) + ' ask first, even with One-Click on.' };
   const share = roomShare(a);
-  if (share != null && share < LOW_ROOM) return { skip: false, reason: 'Less than 25% of a loss limit is left today, so orders ask first.' };
+  if (share != null && share < LOW_ROOM) return { skip: false, reason: 'Less than 25% of your Daily Loss or Max Loss is left, so orders ask first.' };
   const key = a.id + '|' + req.market + '|' + req.side;
   const now = Date.now();
   if (now - (recent.get(key) || 0) < REPEAT_MS) return { skip: false, reason: 'A second order this fast asks first.' };
@@ -70,11 +78,51 @@ export function setOneClick(ctx, want) {
   const a = ctx.account();
   if (!a) return () => {};
   const cap = oneClickCap(ctx, a);
-  const body = '<p class="tk-ocp">Buy and Sell send your order the moment you press them, with no review step.</p><ul class="tk-ocl">'
+  const body = '<p class="tk-ocp">Orders send the moment you press: Buy and Sell in the ticket and on the chart, chart price orders, Close 25%, 50% and 75%, Stop To Break-Even, and Trading Hotkeys if they are on. There is no confirm step.</p><ul class="tk-ocl">'
     + '<li>Only for <b>' + esc(a.label) + '</b>. It turns off when you switch accounts.</li>'
-    + '<li>Orders still ask first when they are worth more than ' + usd(cap, { d: 0 }) + ', when less than 25% of a loss limit is left, or when the stop loss could go past your loss limits.</li>'
-    + '<li>Enter and plain keys never send an order.</li></ul>';
+    + '<li>Orders still ask first when they are worth more than ' + usd(cap, { d: 0 }) + ', when less than 25% of your Daily Loss or Max Loss is left, or when the Stop Loss could go past your loss limits. Reverse, Close All and the Close 100% button always ask.</li>'
+    + '<li>Enter and single keys never send an order.</li>'
+    + '<li>On a new evaluation, your first order ends its 14-day refund option (Refund Policy). The trading rules still apply, including the rules on fast trading.</li></ul>';
   return ctx.confirm({ title: 'Turn On One-Click Trading', body, yes: 'Turn On One-Click', onYes: () => set({ oneClick: true, oneClickAcct: a.id }) });
+}
+
+/* The ticket's size for the chart's Buy / Sell and Shift+B / Shift+S, when it is for this account and market. The ticket's
+   TP / SL are prices for the side it was set to, so the other side gets none (dropped: true says there were some).
+   -> { size, tp, sl, reduceOnly, dropped } | null */
+export function ticketPreset(ctx, market, side) {
+  const s = ctx.store.get();
+  const t = s.ticketSize;
+  if (!t || t.market !== market || t.accountId !== s.accountId || !(t.size > 0)) return null;
+  const same = !t.side || t.side === side;
+  return { size: t.size, tp: same && t.tp != null ? t.tp : null, sl: same && t.sl != null ? t.sl : null, reduceOnly: same && !!t.reduceOnly, dropped: !same && (t.tp != null || t.sl != null) };
+}
+
+/* For orders from outside the ticket that carry a stop loss: could the loss at that stop go past today's loss room (after the
+   other positions and orders, at WARN_SHARE)? Same figures as the ticket's Max Size Inside Limits warning. -> Promise<string>, '' when fine or not known. */
+export async function stopWarn(ctx, req) {
+  const a = ctx.account(req.accountId);
+  const m = ctx.market(req.market);
+  if (!a || !a.rules || !m || req.reduceOnly || req.sl == null) return '';
+  let positions = [];
+  let orders = [];
+  let book = null;
+  let tick = null;
+  try {
+    [positions, orders, book, tick] = await Promise.all([ctx.engine.getPositions(a.id), ctx.engine.getOpenOrders(a.id), ctx.engine.getBook({ market: m.id, depth: 1 }), ctx.engine.getTicker(m.id)]);
+  } catch (e) { return ''; }
+  const slip = stopSlip(m, book);
+  const funding = tick ? tick.funding || 0 : 0;
+  const entry = req.price || (req.triggerPrice ? req.triggerPrice * (1 + (req.side === 'buy' ? 1 : -1) * slip) : tick ? tick.mark : null);
+  if (!(entry > 0)) return '';
+  const info = ruleSafeInfo({ account: a, side: req.side, entry, stop: req.sl, step: m.sizeStep, market: m, positions, orders, fee: m.takerFee, slip, funding, book });
+  if (info.warnSize == null || req.size <= info.warnSize + m.sizeStep / 2) return '';
+  const u = unitLoss({ side: req.side, entry, stop: req.sl, fee: m.takerFee, slip, funding });
+  if (u == null) return '';
+  const loss = req.size * u + info.other;
+  const left = usd(info.room, { d: 0 });
+  return loss > info.room
+    ? 'At your Stop Loss this order would lose about ' + usd(loss, { d: 0 }) + ' with fees and some slippage, ' + usd(loss - info.room, { d: 0 }) + ' more than the ' + left + ' your loss limits leave today. A gap can make it more.'
+    : 'At your Stop Loss this order would lose about ' + usd(loss, { d: 0 }) + ' with fees and some slippage, of the ' + left + ' your loss limits leave today. A gap can make it more.';
 }
 
 /* rows: [label, html value]. Enter confirms, Esc cancels, focus starts on Confirm. warn: a rule warning shown on top;
@@ -121,17 +169,19 @@ function defaultRows(ctx, req, ref) {
 }
 
 /* The one door every order goes through before engine.placeOrder.
-   opts: { source ('ticket'|'chart'|'hotkey'|'table'), ref, position, warn, forceConfirm, title, pill, tags, rows, yes,
-           onOpen(close), onClose }
+   opts: { source ('ticket'|'chart'|'hotkey'|'table'|'reverse'), ref, position, warn (undefined: worked out here from req.sl),
+           forceConfirm, note (shown in the confirm, e.g. why it always asks), title, pill, tags, rows, yes, onOpen(close), onClose }
    Sets req.clientId when it is missing: '<source>-…', or for a One-Click skip 'oneclick-…' (ticket) / '<source>-oc-…'. */
-export function confirmOrder(ctx, req, opts = {}) {
+export async function confirmOrder(ctx, req, opts = {}) {
   const source = opts.source || 'ticket';
-  const oc = opts.forceConfirm ? { skip: false, reason: '' } : oneClickAllowed(ctx, req, opts);
+  const warn = opts.warn !== undefined ? opts.warn || '' : opts.forceConfirm ? '' : await stopWarn(ctx, req);
+  const oc = opts.forceConfirm ? { skip: false, reason: '' } : oneClickAllowed(ctx, req, { ...opts, warn });
   if (!req.clientId) req.clientId = makeClientId(oc.skip ? (source === 'ticket' ? 'oneclick' : source + '-oc') : source);
-  if (oc.skip) return Promise.resolve(true);
+  if (oc.skip) return true;
   const m = ctx.market(req.market);
   const long = req.side === 'buy';
   const sideName = req.reduceOnly ? (long ? 'Buy / Close Short' : 'Sell / Close Long') : long ? 'Buy / Long' : 'Sell / Short';
+  const ocOn = oneClickOn(ctx);
   return new Promise((resolve) => {
     let said = false;
     const close = openOrderConfirm(ctx, {
@@ -142,8 +192,8 @@ export function confirmOrder(ctx, req, opts = {}) {
       rows: opts.rows || defaultRows(ctx, req, opts.ref),
       yes: opts.yes || 'Confirm ' + sideName,
       side: req.side,
-      warn: opts.warn || '',
-      note: prefsOf(ctx).oneClick === true ? oc.reason : '',
+      warn,
+      note: opts.note || (ocOn && !warn ? oc.reason : ''),
       onYes: () => { said = true; resolve(true); },
       /* the sheet calls onClose before onYes; wait a tick so a Confirm is not read as a Cancel */
       onClose: () => { setTimeout(() => { if (!said) resolve(false); }, 0); if (opts.onClose) opts.onClose(); }

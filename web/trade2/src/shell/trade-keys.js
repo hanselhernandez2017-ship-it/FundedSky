@@ -1,22 +1,20 @@
 /* Trading hotkeys (feature 4), used by keys.js. trade(event) -> true when the key was a trading key.
-     Shift+B / Shift+S   market buy / sell at the ticket's size (store.ticketSize)
+     Shift+B / Shift+S   market buy / sell at the ticket's size (store.ticketSize; its TP / SL only for the side they are for)
      Shift+C             close this market's position
      Shift+X             cancel all orders on this market
      Shift+Alt+X         close all positions (always asks)
    The same account, market and feed reasons as the ticket (landState) stop an order here; the engine checks again. Whether an
-   order is asked about first is order-gate.js (confirmOrder). */
+   order is asked about first is ticket/confirm.js (confirmOrder), the same gate as every order. */
 
 import { esc } from '../core/dom.js';
 import { size as fmtSize, price as fmtPrice, usd } from '../core/format.js';
 import { landState } from './land.js';
-import { confirmOrder, oneClickOn, hotRows } from './order-gate.js';
+import { confirmOrder, oneClickOn, ticketPreset } from '../ticket/confirm.js';
 
-/* the same opening order is not sent twice within this */
-const REPEAT_MS = 500;
+export const hotRows = (list) => list.map(([k, v]) => '<div class="t2-hk"><span>' + k + '</span><b class="num">' + v + '</b></div>').join('');
 
 export function initTradeKeys(ctx) {
   let busy = false;
-  const sentAt = new Map();
 
   const say = (title, body, tone = 'wa') => ctx.toast({ title, body, tone });
 
@@ -29,7 +27,7 @@ export function initTradeKeys(ctx) {
         if (r && !r.ok) say('Order Rejected', r.message, 'no');
         else if (r && r.results) r.results.filter((x) => x && !x.ok).forEach((x) => say('Order Rejected', x.message, 'no'));
       } catch (e) {
-        say('No Connection', 'Check your open orders before trying again.', 'no');
+        say('No Connection', 'Check your positions and open orders before trying again.', 'no');
       }
       busy = false;
     };
@@ -38,6 +36,7 @@ export function initTradeKeys(ctx) {
   function order(req, opts, send) {
     confirmOrder(ctx, req, { source: 'hotkey', ...opts }).then((ok) => { if (ok) sender(send)(); });
   }
+  const sideWord = (side) => (side === 'buy' ? 'Buy' : 'Sell');
 
   async function act(what) {
     const s = ctx.store.get();
@@ -66,7 +65,7 @@ export function initTradeKeys(ctx) {
         return r;
       });
       if (oneClickOn(ctx)) go();
-      else ctx.confirm({ title: 'Cancel All Orders', body: 'Cancel ' + n + (n === 1 ? ' order' : ' orders') + ' on ' + esc(m.id) + '? Take profit and stop loss on a position stay.', yes: n === 1 ? 'Cancel Order' : 'Cancel Orders', no: 'Keep', tone: 'no', onYes: go });
+      else ctx.confirm({ title: 'Cancel All Orders', body: 'Cancel ' + n + (n === 1 ? ' order' : ' orders') + ' on ' + esc(m.id) + '? Take Profit and Stop Loss on a position stay.', yes: n === 1 ? 'Cancel Order' : 'Cancel Orders', no: n === 1 ? 'Keep Order' : 'Keep Orders', tone: 'no', onYes: go });
       return;
     }
 
@@ -90,23 +89,27 @@ export function initTradeKeys(ctx) {
 
     const state = landState(ctx, tick, pos);
     if (blocked(state, what)) return;
-    const t = s.ticketSize;
-    if (!t || t.market !== m.id || t.accountId !== a.id || !(t.size > 0)) { say('Enter A Size', 'Type a size in the ticket, then press the keys again.'); return; }
+    const t = ticketPreset(ctx, m.id, what);
+    if (!t) { say('Enter A Size', 'Type a size in the ticket, then press the keys again.'); return; }
     const req = { accountId: a.id, market: m.id, side: what, type: 'market', size: t.size };
-    if (t.tp != null) req.tp = t.tp;
-    if (t.sl != null) req.sl = t.sl;
+    /* the ticket's TP / SL are prices for the side it is set to; still checked against the price now */
+    const long = what === 'buy';
+    const okTp = t.tp != null && (long ? t.tp > tick.mark : t.tp < tick.mark);
+    const okSl = t.sl != null && (long ? t.sl < tick.mark : t.sl > tick.mark);
+    let note = '';
+    if (t.dropped) note = 'The ticket\u2019s TP / SL are set for ' + sideWord(long ? 'sell' : 'buy') + ' orders, so this order has none.';
+    else if ((t.tp != null && !okTp) || (t.sl != null && !okSl)) note = 'The ticket\u2019s TP / SL don\u2019t fit the price now, so this order has none.';
+    else {
+      if (okTp) req.tp = t.tp;
+      if (okSl) req.sl = t.sl;
+      if (t.reduceOnly) req.reduceOnly = true;
+    }
     /* close only: the order may only take the position down */
-    if (state && state.block && pos) { req.reduceOnly = true; req.size = Math.min(req.size, pos.size); delete req.tp; delete req.sl; }
+    if (state && state.block && pos) { req.reduceOnly = true; req.size = Math.min(req.size, pos.size); delete req.tp; delete req.sl; note = ''; }
     const name = req.reduceOnly ? (what === 'buy' ? 'Buy / Close Short' : 'Sell / Close Long') : what === 'buy' ? 'Buy / Long' : 'Sell / Short';
     const list = [['Market', esc(m.id)], ['Size', units(req.size) + ' \u00b7 ' + usd(req.size * tick.mark)], ['Price', 'Market \u2248 ' + fmtPrice(tick.mark, m)]];
-    if (req.tp != null) list.push(['Take Profit', fmtPrice(req.tp, m)]);
-    if (req.sl != null) list.push(['Stop Loss', fmtPrice(req.sl, m)]);
-    const slot = m.id + ':' + what;
-    order(req, { ref: tick.mark, position: pos, title: 'Confirm ' + name, rows: list, yes: 'Confirm ' + name }, () => {
-      if (!req.reduceOnly && Date.now() - (sentAt.get(slot) || 0) < REPEAT_MS) return null;
-      sentAt.set(slot, Date.now());
-      return ctx.engine.placeOrder(req);
-    });
+    if (!req.reduceOnly) list.push(['Take Profit / Stop Loss', req.tp != null || req.sl != null ? '<span class="up">' + (req.tp != null ? fmtPrice(req.tp, m) : '\u2014') + '</span> / <span class="dn">' + (req.sl != null ? fmtPrice(req.sl, m) : '\u2014') + '</span>' : 'None']);
+    order(req, { ref: tick.mark, position: pos, title: 'Confirm ' + name, tags: ['Market' + (req.reduceOnly ? ' \u00b7 Reduce Only' : ''), 'Hotkey'], rows: list, yes: 'Confirm ' + name, forceConfirm: !!note, note }, () => ctx.engine.placeOrder(req));
   }
 
   return function trade(e) {

@@ -1,7 +1,7 @@
-/* Whether a one-click action may skip its confirm (partial close and Break-Even; Reverse never does).
-   The ticket lane's helper oneClickAllowed(ctx, req), in ticket/confirm.js, takes over at merge. The single-file build only
-   takes static imports and that file does not exist in this lane, so the controller switches it here: import oneClickAllowed
-   from that file at the top and make maySkip return oneClickAllowed(ctx, req).
-   req: { accountId, market, side, type, size, reduceOnly } */
+/* Whether a quick position action may skip its confirm: ticket/confirm.js oneClickAllowed, the same gate as every order
+   (One-Click on for this account; closes and reduce-only orders have no size cap and no repeat block). Reverse never asks here:
+   it always confirms (confirmOrder with forceConfirm). req: { accountId, market, side, type, size, reduceOnly } */
 
-export const maySkip = (ctx, req) => !!(ctx.store.get().prefs || {}).oneClick;
+import { oneClickAllowed } from '../ticket/confirm.js';
+
+export const maySkip = (ctx, req, position) => oneClickAllowed(ctx, req, { position }).skip;

@@ -5,7 +5,7 @@ import { ICON } from '../core/icons.js';
 import { navLinks } from './links.js';
 import { hasDemo, openDemoSheet } from './demo.js';
 import { openTradingSettings } from './settings.js';
-import { oneClickOn } from './order-gate.js';
+import { oneClickOn } from '../ticket/confirm.js';
 
 const KEYS = [
   [['/'], 'Search Markets'],
@@ -30,10 +30,10 @@ const NAV_ICON = { Dashboard: ICON.grid, Accounts: ICON.wallet, Payouts: ICON.pa
 
 export function openShortcuts(ctx) {
   const p = ctx.store.get().prefs || {};
-  const note = !p.tradeKeys ? 'Trading keys are off. Turn on Trading Hotkeys in Trading Settings.' : oneClickOn(ctx) ? 'One-Click Trading is on: trading keys send at once, except Close All.' : 'Trading keys ask you to confirm before anything is sent.';
+  const note = !p.tradeKeys ? 'Trading Hotkeys are off. Turn them on in Trading Settings.' : oneClickOn(ctx) ? 'One-Click Trading is on: hotkeys send at once, except Close All and orders that need a check.' : 'Hotkeys ask you to confirm before anything is sent.';
   ctx.sheet({
     title: 'Keyboard Shortcuts',
-    body: keyList(KEYS) + '<h3 class="t2-keyh">Trading Keys</h3><p class="t2-mnote">' + note + '</p>' + keyList(TRADE_KEYS) + '<p class="t2-mnote">No single key ever sends an order.</p>'
+    body: keyList(KEYS) + '<h3 class="t2-keyh">Trading Hotkeys</h3><p class="t2-mnote">' + note + '</p>' + keyList(TRADE_KEYS) + '<p class="t2-mnote">No single key ever sends an order.</p>'
   });
 }
 

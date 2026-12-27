@@ -6,11 +6,11 @@
 import { h, trapFocus } from '../core/dom.js';
 
 const STEPS = [
-  { title: 'Choose A Market', text: 'Press here to pick what you want to trade.', find: ['[data-tour="market"]', '.mk-pick'], land: '.t2-landm' },
+  { title: 'Choose A Market', text: 'Open this list to pick a market.', find: ['[data-tour="market"]', '.mk-pick'], land: '.t2-landm' },
   { title: 'Read The Chart', text: 'Follow the live price here before you trade.', find: ['[data-tour="chart"]', '[data-mount="chart"]'], tab: 'chart' },
   { title: 'Set Your Size', text: 'Enter how much you want to trade.', find: ['[data-tour="size"]', '.tk [data-f="size"]', '[data-tour="ticket"]', '.tk'], sheet: true },
-  { title: 'Plan Your Exit', text: 'Tick TP / SL to set where you take profit or cut a loss.', find: ['[data-tour="tpsl"]', '.tk [data-row="tpslck"]'], sheet: true },
-  { title: 'Place The Order', text: 'Press this button when you are ready. All trading here is simulated.', find: ['[data-tour="submit"]', '.tk [data-act="go"]'], sheet: true },
+  { title: 'Plan Your Exit', text: 'Turn on TP / SL to set your Take Profit and Stop Loss.', find: ['[data-tour="tpsl"]', '.tk [data-row="tpslck"]'], sheet: true },
+  { title: 'Place The Order', text: 'This places your order. You confirm it first unless One-Click Trading is on. All trading here is simulated: no real money is traded.', find: ['[data-tour="submit"]', '.tk [data-act="go"]'], sheet: true },
   { title: 'Track Your Trades', text: 'Your positions and orders show up here.', find: ['[data-tour="positions"]', '[data-mount="tables"]'] }
 ];
 
