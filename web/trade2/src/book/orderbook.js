@@ -38,11 +38,11 @@ export function mountBook(el, ctx, opts) {
   /* on the desktop the chips sit in the column's tab bar, on the phone above the book */
   const slot = opts.toolsSlot || null;
 
-  /* levels that fit, the same on both sides: column head 26, spread 40, imbalance 32; what is left over goes to the spread row */
+  /* levels that fit, the same on both sides: column head 28, spread 40, imbalance 32; what is left over goes to the spread row */
   const fit = () => {
     if (phone) return PHONE_ROWS;
     const row = parseFloat(getComputedStyle(el).getPropertyValue('--row-bk')) || 20;
-    const free = (el.clientHeight || 440) - 98;
+    const free = (el.clientHeight || 440) - 100;
     const view = bookPrefs().view;
     return Math.max(4, Math.min(60, Math.floor(free / row / (view === 'both' ? 2 : 1))));
   };
