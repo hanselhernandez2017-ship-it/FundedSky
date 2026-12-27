@@ -16,7 +16,12 @@
      ticketSide  'buy' | 'sell'                 ticket
      ticketPrice number | null                  book sets it when a level is pressed; ticket reads and clears it
      favs        market ids starred              markets
-     conn        engine status object           main.js */
+     conn        engine status object           main.js
+     prefs       { confirmOrders, orderLines, flash, sizeUnit, oneClick, hotkeys, sound:{on,fill,tpsl,rule,alert}, systemNotify }  (saved)
+     templates   [{ id, name, side?, sizeMode:'usd'|'coin'|'risk', size, leverage?, tpPct?, slPct?, type }]  ticket (saved)
+     alerts      [{ id, market, kind:'above'|'below'|'pnl-above'|'pnl-below', value, note?, createdAt, firedAt? }]  alerts (saved)
+     tourDone    bool, the first-trade guide was finished or skipped            shell (saved)
+   Shared helpers: core/notify.js (notify(kind,data): toast, sound, system notice), core/risk.js (risk sizing). */
 
 /* Saved keys live in localStorage as "fs.t2.<key>" (spec §13), one entry per key, JSON. */
 export function createStore(initial, persistKeys = [], prefix = 'fs.t2.') {
