@@ -84,8 +84,15 @@ async function openFor(c, a, opt = {}) {
   return eng().openProp(c, { kind: S.kind, fsAccount: a.id, userId: a.user_id, start: S.start, rules: S, actor: opt.actor || null });
 }
 const tradeOf = (fsId, c) => (c || db).one('SELECT * FROM trade_accounts WHERE fs_account=$1', [String(fsId || '')]);
-// fn(c, tradeAcct, fsAccount, positions) in one transaction: trade_accounts locked first, then accounts (engine.withFs)
-const withFs = (fsId, fn) => eng().withFs(fsId, (t, ta, fs, P) => fn(t, ta, fs, P));
+// fn(c, tradeAcct, fsAccount, positions) in one transaction: trade_accounts locked first, then accounts (engine.withFs). A PTE trade
+// account goes through server/pte/payouts.js withFs instead (same lock order, positions [] because they live on the engine; it kicks
+// the payout worker after the commit): our engine refuses PTE rows. core.payRun reaches both through here.
+const PTE = () => require('../pte/payouts');
+async function withFs(fsId, fn) {
+  const r = await db.one('SELECT engine FROM trade_accounts WHERE fs_account=$1', [String(fsId || '')]);
+  if (r && r.engine === 'pte') return PTE().withFs(fsId, (t, ta, fs, P) => fn(t, ta, fs, P));
+  return eng().withFs(fsId, (t, ta, fs, P) => fn(t, ta, fs, P));
+}
 
 // ---------- mirror (engine.onTx) ----------
 async function mirror(t, ta, ctx) {
@@ -157,10 +164,13 @@ async function dayClosed(t, ta, fs, d, set) {
 const holdKey = (p) => `payout:${p.id}:hold`;
 // Take the payout's gross out of the locked trade account (inside withFs). -> engine.adjust's result ({ dup } on a repeat)
 async function holdIn(t, ta, p, actor) {
+  // PTE: nothing leaves the balance now; the engine deducts on approval (server/pte/payouts.js hold queues the request)
+  if (ta && ta.engine === 'pte') return PTE().hold(t, ta, p, actor);
   return eng().adjust(t, ta, { amount: -r2(p.gross), key: holdKey(p), reason: `Payout ${p.code} requested`, shiftDay: true, actor: actor || null });
 }
 // Give it back (a deny or a cancel). Only a payout whose hold is recorded is released, once.
 async function releaseIn(t, ta, p, actor) {
+  if (ta && ta.engine === 'pte') return PTE().release(t, ta, p, actor);
   if (!(await t.one('SELECT 1 FROM trade_events WHERE key=$1', ['adjusted:' + holdKey(p)]))) { console.error(`[bridge] payout ${p.code}: no hold recorded on T${ta.id}, nothing released`); return { none: true }; }
   return eng().adjust(t, ta, { amount: r2(p.gross), key: `payout:${p.id}:release`, reason: `Payout ${p.code} returned`, shiftDay: true, actor: actor || null });
 }
@@ -177,13 +187,14 @@ const LOCK_CANCEL = 'Cancelled: trading is paused while your payout is reviewed'
 const PAY_WORD = { paid: 'sent', denied: 'not approved', cancelled: 'cancelled' };
 async function payLockSync(t, ta, o = {}) {
   if (!ta || !ta.fs_account) return { locked: false, changed: false, cancelled: 0 };
+  // PTE: server/pte/payouts.js lockSync keeps the same contract, audit rows and bell texts, plus the engine side (pay_lock stays set
+  // while the engine account is CLOSE_ONLY for a final payout, until its worker reopens it; engine orders are cancelled by the worker)
+  if (ta.engine === 'pte') return PTE().lockSync(t, ta, o);
   const open = await t.one('SELECT code FROM payouts WHERE account_id=$1 AND status = ANY($2) ORDER BY id LIMIT 1', [ta.fs_account, core().OPEN_PAY]);
   const want = open ? open.code : null; const had = ta.pay_lock || null;
-  const pte = ta.engine === 'pte';
-  if (want === had) { if (pte) await pteLock(t, ta, { want, had, changed: false }, o); return { locked: !!want, code: want, changed: false, cancelled: 0 }; }
+  if (want === had) return { locked: !!want, code: want, changed: false, cancelled: 0 };
   let cancelled = 0;
-  // a PTE account's orders live on the engine (pteLock below cancels them there, after the commit); trade_orders has none of them
-  if (want && !pte) cancelled = (await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting')", [ta.id, LOCK_CANCEL])).rowCount || 0;
+  if (want) cancelled = (await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting')", [ta.id, LOCK_CANCEL])).rowCount || 0;
   await t.q('UPDATE trade_accounts SET pay_lock=$2 WHERE id=$1', [ta.id, want]); ta.pay_lock = want;
   const was = had && !want ? await t.one('SELECT status FROM payouts WHERE code=$1', [had]) : null;
   await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [o.actor || null, want ? 'trade.pay_lock' : 'trade.pay_unlock', 'T' + ta.id,
@@ -197,47 +208,21 @@ async function payLockSync(t, ta, o = {}) {
     const w = PAY_WORD[was && was.status] || (was && was.status) || 'closed';
     await core().notify(t, ta.user_id, `Trading resumed on ${ta.fs_account}`, `Payout ${had} was ${w}, so you can trade on this account again.`, 'account?acct=' + ta.fs_account);
   }
-  if (pte) await pteLock(t, ta, { want, had, changed: true }, o);
   return { locked: !!want, code: want, changed: true, cancelled, from: had };
 }
-// PTE accounts (contracts.md, plan 1.6): the lock above (trade_accounts.pay_lock, audit, bell) is the same on both engines, so the
-// proxy gate (server/pte/tradeapi.js) reads one column. The engine side (cancel the account's orders on the engine when the lock is
-// set, CLOSE_ONLY from approval until paid, OPEN once the payout is final) is server/pte/payouts.js lockSync(t, ta, o), called here
-// in the payout's transaction with o.want / o.had / o.changed (changed false still calls it: requested -> approved keeps the same
-// code but needs CLOSE_ONLY). No network call inside a transaction: o.after, when the caller gives one (payLockSweep), takes
-// functions to run after the commit; without it (core.payRun today) lockSync records what the engine must do and its own worker
-// applies it. Until that file exists the lock holds on our side only: no new exposure passes the proxy.
-let pteNoPayouts = false;
-async function pteLock(t, ta, st, o) {
-  let P = null;
-  try { P = require('../pte/payouts'); } catch (e) { if (e && e.code === 'MODULE_NOT_FOUND' && /pte[\\/]payouts/.test(String(e.message))) P = null; else throw e; }
-  if (!P || typeof P.lockSync !== 'function') { if (!pteNoPayouts) { pteNoPayouts = true; console.warn('[bridge] server/pte/payouts.js lockSync is missing: PTE payout locks are kept on our side only'); } return null; }
-  return P.lockSync(t, ta, Object.assign({}, o, st));
-}
-// fn(t, tradeAcct, fsAccount) in one transaction for a PTE trade account: trade_accounts locked first, then accounts (the engine's
-// lock order). Our engine's withFs refuses PTE rows (engine.locked fails closed), so payout code reaches them through this.
-async function withPte(fsId, fn) {
-  return db.tx(async (t) => {
-    const ta = await t.one('SELECT * FROM trade_accounts WHERE fs_account=$1 FOR UPDATE', [String(fsId || '')]);
-    if (!ta) { const e = new Error('That account has no trade account.'); e.status = 404; throw e; }
-    if (ta.engine !== 'pte') { const e = new Error('That account trades on FundedSky Trade.'); e.status = 409; throw e; }
-    const fs = await t.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [ta.fs_account]);
-    return fn(t, ta, fs);
-  });
-}
+// fn(t, tradeAcct, fsAccount) for a PTE trade account only (refuses an 'fs' one): server/pte/payouts.js withFs
+const withPte = (fsId, fn) => PTE().withFs(fsId, (t, ta, fs) => fn(t, ta, fs));
 // Boot and nightly: any trade account whose pay_lock does not match its payouts (data changed outside core.payRun, or accounts with
 // an open payout from before the lock existed) is synced under its own locks. -> { fixed: [{ trade, from, to }] }
 async function payLockSweep(opt = {}) {
-  const rows = await db.all(`SELECT t.id, t.fs_account, t.pay_lock, t.engine, (SELECT p.code FROM payouts p WHERE p.account_id=t.fs_account AND p.status = ANY($1) ORDER BY p.id LIMIT 1) AS want
+  const rows = await db.all(`SELECT t.id, t.fs_account, t.pay_lock, (SELECT p.code FROM payouts p WHERE p.account_id=t.fs_account AND p.status = ANY($1) ORDER BY p.id LIMIT 1) AS want
     FROM trade_accounts t WHERE t.fs_account IS NOT NULL AND (t.pay_lock IS NOT NULL OR EXISTS (SELECT 1 FROM payouts p WHERE p.account_id=t.fs_account AND p.status = ANY($1)))
     AND ($2::bigint[] IS NULL OR t.id = ANY($2::bigint[]))`, [core().OPEN_PAY, Array.isArray(opt.ids) && opt.ids.length ? opt.ids.map(Number) : null]);
   const out = { fixed: [] };
   for (const r of rows.filter((x) => (x.pay_lock || null) !== (x.want || null))) {
     try {
-      // PTE rows: their own lock path (our engine refuses them), and the engine calls pteLock queued run after the commit
-      const after = []; const sync = (t, ta) => payLockSync(t, ta, { why: opt.why || 'sweep', after });
-      const s = r.engine === 'pte' ? await withPte(r.fs_account, sync) : await withFs(r.fs_account, sync);
-      for (const f of after) { try { await f(); } catch (e) { console.error(`[bridge] payout lock T${r.id} engine: ${(e && e.message) || e}`); } }
+      // withFs sends PTE rows through server/pte/payouts.js (our engine refuses them); its lockSync decides their lock
+      const s = await withFs(r.fs_account, (t, ta) => payLockSync(t, ta, { why: opt.why || 'sweep' }));
       if (s.changed) out.fixed.push({ trade: 'T' + r.id, from: s.from || null, to: s.code || null });
     }
     catch (e) { console.error(`[bridge] payout lock T${r.id}: ${(e && e.message) || e}`); }
