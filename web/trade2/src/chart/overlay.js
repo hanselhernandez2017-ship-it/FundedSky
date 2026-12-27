@@ -21,6 +21,7 @@ import * as calc from './calc.js';
 import { CI } from './ui.js';
 
 const READ_ONLY = { breached: 1, passed: 1, halted: 1 };
+const BELL = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9a5.5 5.5 0 0 1 11 0c0 4.6 1.6 6.2 2.2 6.8a.7.7 0 0 1-.5 1.2H4.8a.7.7 0 0 1-.5-1.2C4.9 15.2 6.5 13.6 6.5 9z"/><path d="M10 20.2a2.3 2.3 0 0 0 4 0"/></svg>';
 
 export function createOverlay(o) {
   const { ctx, chart, box } = o;
@@ -68,6 +69,23 @@ export function createOverlay(o) {
 
   /* ---------- line definitions from the account payload ---------- */
   function defs() {
+    return orderDefs().concat(alertDefs());
+  }
+
+  /* Price alerts for this market (store 'alerts', the markets lane fires them): a dashed hairline with a bell label, drag to
+     move (no confirm, it is only an alert), x to delete. Shown signed in or out, and whatever the account's state. Fired
+     alerts (firedAt set) and P&L alerts are not drawn. */
+  function alertDefs() {
+    const m = mkt();
+    const t = tok();
+    const list = ctx.store.get().alerts || [];
+    return list.filter((a) => a && a.market === m.id && !a.firedAt && (a.kind === 'above' || a.kind === 'below') && a.value > 0).map((a) => ({
+      key: 'a:' + a.id, kind: 'alert', alert: a, price: a.value, color: t.mu, style: 2, drag: true, close: true,
+      text: 'Alert ' + (a.kind === 'above' ? 'Above ' : 'Below ') + fp(a.value), short: a.kind === 'above' ? 'Above' : 'Below', q: ''
+    }));
+  }
+
+  function orderDefs() {
     const s = ctx.store.get();
     if (!payload || !payload.account || !s.session.signedIn || !o.show().orders) return [];
     const m = mkt();
@@ -107,6 +125,10 @@ export function createOverlay(o) {
   /* [qty | text | x]: TP / SL show their PnL if hit, the position its live PnL (coloured by sign), orders their side. */
   function labelHtml(d) {
     const ph = phone();
+    if (d.kind === 'alert') {
+      const x = '<button class="ch-olx" data-x aria-label="Remove Alert At ' + esc(fp(d.price)) + '" title="Remove Alert">' + CI.close + '</button>';
+      return '<span class="ch-olq ch-olbell" aria-hidden="true">' + BELL + '</span>' + (ph ? '' : '<span class="ch-olt">' + esc(d.short) + '</span>') + x;
+    }
     const pnl = d.pnl != null ? '<b data-pnl' + (d.key === 'pos' ? ' class="' + (d.pnl >= 0 ? 'up' : 'dn') + '"' : '') + '>' + esc(ctx.fmt.usd(d.pnl, { sign: true })) + '</b>' : '';
     let tx = '';
     if (d.key === 'pos') tx = ph ? pnl : esc(d.short) + ' \u00b7 ' + pnl;
@@ -134,6 +156,7 @@ export function createOverlay(o) {
         tag.className = 'ch-tag';
         tag.hidden = true;
         layer.appendChild(tag);
+        if (d.kind === 'alert') { el.classList.add('alert'); tag.classList.add('alert'); }
         L = { el, tag, lab: el.querySelector('.ch-ol-lab'), strip: el.querySelector('.ch-ol-strip'), pl: null, html: '', y: null, w: 0, d };
         lines.set(d.key, L);
       }
@@ -334,6 +357,7 @@ export function createOverlay(o) {
 
   function problem(d, px) {
     const mark = ticker ? ticker.mark : null;
+    if (d.kind === 'alert') return null;
     if (d.kind === 'tp' || d.kind === 'sl') {
       if (mark == null) return null;
       const long = d.pos.side === 'long';
@@ -355,6 +379,10 @@ export function createOverlay(o) {
   }
 
   function ghostText(d, px, bad) {
+    if (d.kind === 'alert') {
+      const mark = ticker ? ticker.mark : null;
+      return 'Alert \u2192 ' + fp(px) + (mark != null ? ' \u00b7 ' + (px < mark ? 'Below' : 'Above') + ' Mark' : '');
+    }
     const name = d.kind === 'tp' ? 'TP' : d.kind === 'sl' ? 'SL' : d.text.replace(/ @ Mark.*$/, '');
     let s = name + ' \u2192 ' + fp(px);
     if (bad) return s + ' \u00b7 ' + (d.kind === 'limit' ? 'Would Fill Now' : 'Would Trigger Now');
@@ -412,7 +440,7 @@ export function createOverlay(o) {
     const bad = drag.moved ? problem(drag.d, px) : null;
     drag.bad = bad;
     const t = tok();
-    const col = bad ? t.no : lightTheme() ? t.skytx : t.sky;
+    const col = bad ? t.no : drag.d.kind === 'alert' ? t.mu : lightTheme() ? t.skytx : t.sky;
     const opts = { price: px, color: col, lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '' };
     if (!drag.pl) drag.pl = series.createPriceLine(opts); else drag.pl.applyOptions(opts);
     drag.ghostEl.classList.toggle('bad', !!bad);
@@ -464,6 +492,7 @@ export function createOverlay(o) {
       return;
     }
     g.off();
+    if (g.d.kind === 'alert') { moveAlert(g.d.alert, g.price); cleanupDrag(); return; }
     const prefs = ctx.store.get().prefs || {};
     if (prefs.confirmOrders === false) { apply(g.d, g.price); cleanupDrag(); return; }
     const words = esc(ghostText(g.d, g.price, null).replace(' \u00b7 Release To Confirm', ''));
@@ -517,6 +546,19 @@ export function createOverlay(o) {
     if (!g.touch) okB.focus({ preventScroll: true });
   }
 
+  /* Alerts move at once; the side (above / below) follows the new price against the mark. */
+  function moveAlert(a, px) {
+    const mark = ticker ? ticker.mark : null;
+    const kind = mark != null ? (px < mark ? 'below' : 'above') : a.kind;
+    ctx.store.set({ alerts: (ctx.store.get().alerts || []).map((x) => (x.id === a.id ? { ...x, value: px, kind } : x)) });
+  }
+
+  function removeAlert(a) {
+    const before = ctx.store.get().alerts || [];
+    ctx.store.set({ alerts: before.filter((x) => x.id !== a.id) });
+    ctx.toast({ title: 'Alert Removed', body: a.market + ' ' + fp(a.value), tone: '', action: { label: 'Undo', onClick: () => { const now = ctx.store.get().alerts || []; if (!now.some((x) => x.id === a.id)) ctx.store.set({ alerts: now.concat(a) }); } } });
+  }
+
   async function apply(d, px) {
     const s = ctx.store.get();
     const m = mkt();
@@ -548,6 +590,7 @@ export function createOverlay(o) {
 
   async function onClose(L) {
     const d = L.d;
+    if (d.kind === 'alert') { removeAlert(d.alert); return; }
     const s = ctx.store.get();
     const m = mkt();
     if (d.key === 'pos') {
