@@ -1,0 +1,37 @@
+/* ---------- share: the P&L card sheet and the share icon in the tables ---------- */
+.sh-btn{position:relative;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;color:var(--mu);vertical-align:middle;flex:0 0 auto}
+.sh-btn:hover{color:var(--tx);background:var(--p3)}
+.sh{display:flex;flex-direction:column;gap:12px;padding:8px 16px 16px}
+.sh-view{display:flex;justify-content:center}
+.sh-img{display:block;width:auto;height:auto;max-width:100%;max-height:min(440px,50dvh);border:1px solid var(--ln);border-radius:12px;-webkit-touch-callout:default}
+.sh-opts{display:flex;flex-wrap:wrap;gap:8px}
+.sh-seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;flex:1 1 200px}
+.sh .sh-seg button{height:36px;min-width:0;padding:0 8px}
+.sh-hide{align-self:flex-start;min-height:24px;font-size:13px}
+.sh-act{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
+.sh-act .btn{height:44px;padding:0 8px}
+.sh-note{margin:0;font-size:12px;text-align:center}
+.sh [hidden]{display:none}
+.tb-desk td .sh-btn{margin-left:4px}
+.tb-desk td[data-s] .sh-btn:first-child{margin:0 6px 0 0}
+/* the positions table: the share icon needs about 20px, taken from the space between the columns so nothing scrolls */
+.tb-desk table[data-t=positions].tb-narrow :is(th,td):not(:first-child):not(:last-child){padding-left:4px;padding-right:4px}
+@media (max-width:1599px){.tb-desk table[data-t=positions]:not(.tb-narrow) :is(th,td):not(:first-child):not(:last-child){padding-left:6px;padding-right:6px}}
+.sh-row{display:inline-flex;align-items:center;gap:2px}
+.sh-row .sh-btn{width:20px;height:18px}
+.tb-desk td .sh-row .sh-btn{margin:0}
+.tb-hd .sh-btn{width:28px;height:28px;margin:-4px 0}
+.tb-hd .sh-btn::after{content:"";position:absolute;inset:-6px}
+@media (max-width:767px),(pointer:coarse){
+  .sh .sh-seg button{height:40px}
+  .sh-hide{min-height:40px}
+  .sh-img{max-height:42dvh}
+}
+.tb-card.cmp .tb-sym{white-space:nowrap}
+/* 320 wide: logo, market, side and the share icon stay on one line */
+@media (max-width:359px){
+  .tb-card.cmp>.tb-hd{gap:4px}
+  .tb-card.cmp>.tb-hd .coin-ic{--ci:16px}
+  .tb-card.cmp>.tb-hd .pill{padding:0 5px}
+  .tb-card.cmp>.tb-hd .sh-btn{width:20px}
+}

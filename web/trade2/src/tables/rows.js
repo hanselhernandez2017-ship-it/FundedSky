@@ -7,6 +7,8 @@ import { esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { price, size, usd, pct, funding, dateTime, dateTimeUtc, tone, TYPE_LABEL } from '../core/format.js';
 import { deskClose, phoneQuick } from './quick.js';
+import { shareButton } from '../share/index.js';
+import { isClosing } from '../share/data.js';
 
 export const PENCIL = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
 
@@ -68,6 +70,7 @@ export function editFields(r) {
 
 const col = (id, head, sort, html, extra) => ({ id, head, sort, html, ...extra });
 
+const shareTrade = (r) => shareButton(r.market + ' ' + (r.direction ? r.direction : posWord(r.side) + ' position'));
 const marketBtn = (r) => '<button class="tb-mkt" data-act="goto" title="Show ' + esc(r.market) + '">' + coinIcon(r.market, 16) + esc(r.market) + '</button>';
 const sidePill = (long, text) => '<span class="pill tb-side ' + (long ? 'ok' : 'no') + '">' + esc(text) + '</span>';
 
@@ -91,7 +94,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
     const margin = col('margin', 'Margin', (r) => r.margin, (r) => two(num(usd(r.margin)), r.marginMode === 'cross' ? 'Cross' : 'Isolated'));
     /* narrow: TP over SL */
     const tpslCell = (r, m) => (narrow ? two(r.tp ? price(r.tp, m) : '\u2014', r.sl ? price(r.sl, m) : '\u2014') : tpslText(r, m));
-    const marketCol = (stack) => col('market', 'Market', (r) => r.market, (r) => (stack ? '<span class="tb-mstack">' : '') + marketBtn(r) + ' ' + sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + (stack ? '</span>' : ''), { left: true, stick: true });
+    const marketCol = (stack) => col('market', 'Market', (r) => r.market, (r) => (stack ? '<span class="tb-mstack">' : '') + marketBtn(r) + ' ' + (stack ? '<span class="sh-row">' : '') + sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + shareTrade(r) + (stack ? '</span></span>' : ''), { left: true, stick: true });
     /* A narrow panel (about 1024-1279px wide screens): Since Entry goes, Mark sits under Entry and the market's pill under its
        name, and PnL moves next to the prices, so PnL is always in view next to the sticky Close column without scrolling. */
     if (narrow) return [
@@ -148,7 +151,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
     col('size', 'Size', (r) => r.size, (r) => num(size(r.size, M(r)))),
     col('value', 'Value', (r) => r.price * r.size, (r) => num(usd(r.price * r.size))),
     col('fee', 'Fee', (r) => r.fee, (r) => num(usd(r.fee))),
-    col('rpnl', 'Realized PnL', (r) => r.realizedPnl, (r) => pnlCell(r.realizedPnl)),
+    col('rpnl', 'Realized PnL', (r) => r.realizedPnl, (r) => (isClosing(r) ? shareTrade(r) : '') + pnlCell(r.realizedPnl)),
     col('role', 'Role', (r) => roleText(r), (r) => esc(roleText(r)))
   ];
   return [
@@ -174,7 +177,7 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
     const t = tone(r.unrealizedPnl);
     return {
       parts: [
-        ['tb-hd', headRow(r.market, sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7'))],
+        ['tb-hd', headRow(r.market, sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + shareTrade(r))],
         ['tb-cpnl', '<b class="num ' + t + '" title="' + esc(fundNote(r)) + '">' + usd(r.unrealizedPnl, { sign: true }) + '</b><span class="num ' + t + '">' + pct(r.roe) + '</span>'],
         ['tb-line', num(size(r.size, m) + ' ' + m.base, sideCls(r.side)) + '<i>\u00b7</i>Entry ' + num(price(r.entryPrice, m)) + '<i>\u00b7</i>Liq. ' + liqHtml(r, m)],
         ['tb-xtra', '<div class="tb-grid">' + kv([['Mark', num(price(r.markPrice, m))], ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin)) + ' <span class="mu">' + (r.marginMode === 'cross' ? 'Cross' : 'Isolated') + '</span>'], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]]) + '</div>'],
@@ -187,7 +190,7 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
     const t = tone(r.unrealizedPnl);
     return {
       parts: [
-        ['tb-hd', headRow(r.market, sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + pill(r.marginMode === 'cross' ? 'Cross' : 'Isolated'))],
+        ['tb-hd', headRow(r.market, sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + pill(r.marginMode === 'cross' ? 'Cross' : 'Isolated') + shareTrade(r))],
         ['tb-hero', '<div title="' + esc(fundNote(r)) + '"><span class="mu">Unrealized PnL</span><b class="num ' + t + '">' + usd(r.unrealizedPnl, { sign: true }) + '</b></div><span class="pill tb-roe num ' + (t === 'dn' ? 'no' : t === 'up' ? 'ok' : '') + '">ROE ' + pct(r.roe) + '</span>'],
         ['tb-chart', spark(r, 320, 44)],
         ['tb-grid', kv([['Size', num(size(r.size, m) + ' ' + m.base, sideCls(r.side))], ['Entry', num(price(r.entryPrice, m))], ['Mark', num(price(r.markPrice, m))],
@@ -215,7 +218,7 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
       [['Price', num(r.avgFillPrice ? price(r.avgFillPrice, m) : r.price ? price(r.price, m) : 'Market')], ['Size', num(size(r.size, m))], ['Filled', num(size(r.filled, m))]]);
   }
   if (tab === 'fills') {
-    return past(sidePill(isLongSide(r.side), dirText(r)), r.time,
+    return past(sidePill(isLongSide(r.side), dirText(r)) + (isClosing(r) ? shareTrade(r) : ''), r.time,
       [['Price', num(price(r.price, m))], ['Size', num(size(r.size, m))], ['Value', num(usd(r.price * r.size))], ['Fee', num(usd(r.fee))], ['Realized PnL', pnlCell(r.realizedPnl)], ['Role', esc(roleText(r))]]);
   }
   return past(sidePill(r.side === 'long', posWord(r.side)), r.time,

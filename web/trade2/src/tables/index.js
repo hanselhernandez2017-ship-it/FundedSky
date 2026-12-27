@@ -12,6 +12,7 @@ import { columns, cardParts } from './rows.js';
 import { openEditor, tpslForm, closeLimitForm, orderForm, closeConfirm, parseNum, report, send } from './editors.js';
 import { createSwipe } from './swipe.js';
 import { openMenu } from './quick.js';
+import { openShare } from '../share/index.js';
 import { closePart, reverse, breakEven } from './quickrun.js';
 
 const TABS = [['positions', 'Positions'], ['orders', 'Open Orders'], ['history', 'Order History'], ['fills', 'Trade History'], ['funding', 'Funding History']];
@@ -466,6 +467,8 @@ function mountTables(el, ctx, opts) {
     const order = key && data.orders.find((o) => o.id === key);
     const posTitle = () => pos.market + ' ' + (pos.side === 'long' ? 'Long ' : 'Short ') + size(pos.size, ctx.market(pos.market));
     if (name === 'tpsl' && pos) openFor(btn, 'TP / SL · ' + posTitle(), tpslForm(ctx, id, pos));
+    else if (name === 'share' && pos) { closeEditor(); openShare(ctx, { accountId: id, market: pos.market }); }
+    else if (name === 'share' && key) { closeEditor(); openShare(ctx, { accountId: id, fillId: key }); }
     else if (name === 'closelim' && pos) openFor(btn, 'Close At Limit · ' + posTitle(), closeLimitForm(ctx, id, pos));
     else if (name === 'closemkt' && pos) { closeEditor(); closeConfirm(ctx, { accountId: id, markets: [pos.market], single: true }); }
     else if ((name === 'part' || name === 'reverse' || name === 'breakeven') && pos) quick(name, pos, Number(btn.dataset.pct), id);
