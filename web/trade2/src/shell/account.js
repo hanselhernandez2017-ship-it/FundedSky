@@ -8,7 +8,6 @@ import { usd } from '../core/format.js';
 import { mountSlots } from '../core/mounts.js';
 import { phaseLabel, statusPill } from '../accounts/parts.js';
 import { navLinks } from './links.js';
-import { hasDemo, openDemoSheet } from './demo.js';
 import { initSettings, settingsHtml } from './screens.js';
 
 const LINK_ICON = { Dashboard: ICON.grid, Accounts: ICON.wallet, Payouts: ICON.payout, Competitions: ICON.cup, 'Help Center': ICON.help };
@@ -44,7 +43,7 @@ function linksHtml(ctx) {
   const dash = app[0];
   const links = app.concat({ label: 'Help Center', href: dash && !dash.inert ? dash.href.replace(/\/$/, '') + '/help' : '#', inert: !dash || dash.inert });
   return '<nav class="t2-card t2-links" aria-label="FundedSky">' + links.map((l) => '<a href="' + l.href + '"' + (l.inert ? ' data-off="1"' : '') + '>' + LINK_ICON[l.label] + '<span>' + l.label + '</span>' + END + '</a>').join('')
-    + (hasDemo(ctx) ? '<button type="button" data-am="demo">' + ICON.flask + '<span>Demo States (Preview)</span>' + END + '</button>' : '') + '</nav>';
+    + (ctx.demo && ctx.demo.has(ctx) ? '<button type="button" data-am="demo">' + ICON.flask + '<span>Demo States (Preview)</span>' + END + '</button>' : '') + '</nav>';
 }
 
 /* opts.close is set in the sheet, where picking an account or a row closes it */
@@ -90,7 +89,7 @@ export function mountAccount(el, ctx, opts = {}) {
     on(el, 'click', '[data-pick]', (e, b) => { close(); ctx.store.set({ accountId: b.dataset.pick }); if (!opts.close) scrollTo(0, 0); }),
     on(el, 'click', '[data-theme-v]', (e, b) => ctx.store.set({ theme: b.dataset.themeV })),
     on(el, 'click', '[data-am="signin"]', () => { close(); ctx.signIn(); }),
-    on(el, 'click', '[data-am="demo"]', () => { close(); openDemoSheet(ctx); }),
+    on(el, 'click', '[data-am="demo"]', () => { close(); if (ctx.demo) ctx.demo.open(ctx); }),
     on(el, 'click', '[data-off]', (e) => { e.preventDefault(); ctx.toast({ title: 'Not Linked In The Preview', body: 'On the live site this opens your FundedSky dashboard.' }); })
   ];
   return () => { offs.forEach((f) => f()); undoSlots(); undoSettings(); };

@@ -25,7 +25,6 @@ import { timeUtc } from '../core/format.js';
 import { inFrame } from '../core/env.js';
 import { initResize } from './resize.js';
 import { navLinks, siteBase } from './links.js';
-import { hasDemo, openDemoSheet, applyPending } from './demo.js';
 import { openMenu } from './menu.js';
 import { initKeys } from './keys.js';
 import { initLandscape, HANDHELD_LAND } from './land.js';
@@ -64,7 +63,7 @@ const ruleMeter = (variant) => '<div class="t2-rm" data-mount="rulemeter"' + (va
 /* the area's mount draws the list, its header, and the narrow rail when panes.wl is 'c'; the shell only sizes the column */
 const watchlistHtml = () => '<aside class="t2-p t2-wl" id="t2wl" aria-label="Watchlist"><div class="t2-wlb" data-mount="watchlist"></div></aside>';
 
-function desktopHtml(s, demo, sample, has) {
+function desktopHtml(s, demo, sample, has, disclosure) {
   const folio = s.screen === 'portfolio';
   const current = folio ? ' aria-current="page"' : '';
   const links = navLinks().map((l) => '<a href="' + l.href + '"' + (l.current && !folio ? ' aria-current="page"' : '') + (l.inert ? ' data-inert="1"' : '') + '>' + l.label + '</a>');
@@ -85,7 +84,7 @@ function desktopHtml(s, demo, sample, has) {
     + '<aside class="t2-side" aria-label="Order ticket and rules"><div class="t2-p t2-ticket" data-mount="ticket"></div><div class="t2-p t2-rules" data-mount="rules-card"></div></aside>'
     + '<div class="t2-hdl" data-resize="tbh" role="separator" aria-orientation="horizontal" aria-label="Resize the tables panel" tabindex="0"></div>'
     + '</main>'
-    + '<footer class="t2-foot"><span class="t2-conn" data-conn><i></i><b>Connecting</b></span>' + (demo ? '<button class="t2-demob" data-act="demo">Demo States</button>' : '') + '<span>' + FOOT + '</span>'
+    + '<footer class="t2-foot"><span class="t2-conn" data-conn><i></i><b>Connecting</b></span>' + (demo ? '<button class="t2-demob" data-act="demo">Demo States</button>' : '') + '<span>' + (disclosure || FOOT) + '</span>'
     + '<span class="t2-footr">' + (sample ? '<span>Sample Data</span>' : '') + '<span class="fig" data-clock></span></span></footer>'
     + '</div>';
 }
@@ -95,7 +94,7 @@ function backHead(title) {
   return '<header class="t2-phead"><button type="button" class="t2-back" data-act="back" aria-label="Back to Trade">' + ICON.chevl + '<span>Trade</span></button><h1>' + title + '</h1></header>';
 }
 
-function phoneScreen(s, has) {
+function phoneScreen(s, has, disclosure) {
   const inn = s.session.signedIn;
   const signIn = '<div class="t2-card t2-out"><b>Sign In To Trade</b><p class="mu">Watch any market. Sign in to trade it with a free $50,000 Practice account.</p><button class="btn pri" data-act="signin">Sign In To Trade</button></div>';
   if (s.screen === 'markets') return '<section class="t2-full" data-mount="market-picker" data-variant="page"></section>';
@@ -117,12 +116,12 @@ function phoneScreen(s, has) {
     + '<button class="t2-ib t2-rot" data-act="land" aria-label="Landscape chart" title="Landscape Chart"' + (tab === 'chart' ? '' : ' hidden') + '>' + ICON.rotate + '</button></div>'
     + '<div class="t2-ppanel" role="tabpanel" data-panel="' + tab + '"><section data-mount="' + tab + '" data-variant="phone"></section></div></div>'
     + '<section class="t2-card" data-mount="tables" data-variant="phone"></section>'
-    + '<p class="t2-pnote">' + FOOT + '. Sample data.</p></div>';
+    + '<p class="t2-pnote">' + (disclosure || FOOT + '. Sample data.') + '</p></div>';
 }
 
-function phoneHtml(s, has) {
+function phoneHtml(s, has, disclosure) {
   return '<div class="t2" data-layout="phone" data-screen="' + s.screen + '">'
-    + '<main class="t2-screen" id="t2screen">' + phoneScreen(s, has) + '</main>'
+    + '<main class="t2-screen" id="t2screen">' + phoneScreen(s, has, disclosure) + '</main>'
     + (s.screen === 'trade' ? '<div class="t2-pact"><button class="t2-buy" data-act="ticket" data-side="buy">Buy / Long</button><button class="t2-sell" data-act="ticket" data-side="sell">Sell / Short</button></div>' : '')
     + '</div>';
 }
@@ -219,7 +218,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     const s = store.get();
     document.documentElement.classList.toggle('t2-phone', s.layout === 'phone');
     wlOpen = false;
-    root.innerHTML = s.layout === 'phone' ? phoneHtml(s, has) : desktopHtml(s, demo, !!ctx.engine.info.simulated, has);
+    root.innerHTML = s.layout === 'phone' ? phoneHtml(s, has, ctx.disclosure) : desktopHtml(s, demo, !!ctx.engine.info.simulated, has, ctx.disclosure);
     undoSlots = mountSlots(root, ctx, (el) => !el.closest('[data-panel]') && !el.closest('[data-topr]'));
     const top = root.querySelector('[data-topr]');
     if (top) undoTop = mountSlots(top, ctx);
@@ -259,7 +258,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
   function status(c) {
     const el = root.querySelector('[data-conn]');
     if (!el || !c) return;
-    const words = { live: 'Live · Simulated Prices', connecting: 'Connecting', reconnecting: 'Reconnecting', paused: 'Prices Paused', down: 'Disconnected' };
+    const words = { live: ctx.engine.info.simulated ? 'Live · Simulated Prices' : 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', paused: 'Prices Paused', down: 'Disconnected' };
     el.dataset.state = c.state;
     setText(el.querySelector('b'), words[c.state] || c.state);
   }
@@ -314,7 +313,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     on(root, 'click', '.t2-rot', () => store.set({ landscape: true })),
     on(root, 'click', '[data-act="back"]', () => { if (cameFromTrade) history.back(); else ctx.router.go('trade'); }),
     store.watch('screen', (s, prev) => { cameFromTrade = prev.screen === 'trade'; }),
-    on(root, 'click', '[data-act="demo"]', () => openDemoSheet(ctx)),
+    on(root, 'click', '[data-act="demo"]', () => { if (ctx.demo) ctx.demo.open(ctx); }),
     on(root, 'keydown', '.t2-ptabs [role=tab]', (e, b) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
@@ -364,7 +363,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
   render();
   land = initLandscape(root, ctx, openTicket);
   land.sync();
-  applyPending(ctx.engine);
+  if (ctx.demo) ctx.demo.applyPending(ctx.engine);
   const undoKeys = initKeys(root, ctx);
   tour = initTour(root, ctx, {
     openTicket: (side) => openTicket(side),

@@ -85,6 +85,13 @@ html[data-theme=light] .t2-side{background:var(--bg)}
   .t2-foot{flex-wrap:wrap;white-space:normal;padding:8px 20px}.t2-footr{margin-left:0}
 }
 
+/* live platform (main-live.js): the full simulated-trading disclosure, so the footer may take two lines */
+html.t2-live .t2[data-layout=desktop]{grid-template-rows:var(--top-h) minmax(0,1fr) auto}
+html.t2-live .t2-foot{min-height:28px;padding-top:4px;padding-bottom:4px;white-space:normal;line-height:1.35}
+html.t2-live .t2-foot>span:not([class]){flex:1 1 320px;min-width:0}
+html.t2-live .t2-foot>.t2-conn,html.t2-live .t2-footr{white-space:nowrap}
+html.t2-live .t2-foot a,html.t2-live .t2-pnote a{color:inherit;text-decoration:underline}
+
 /* preview extras */
 .t2-demob{height:18px;padding:0 8px;border-radius:999px;border:1px dashed var(--mu);color:var(--mu);font-weight:600;font-size:10.5px;flex:0 0 auto}
 .t2-demob:hover{color:var(--tx)}

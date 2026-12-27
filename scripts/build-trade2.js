@@ -1,6 +1,9 @@
 // FundedSky Trade v2 preview (web/trade2): builds the app without changing anything live. Not part of `npm run build`.
 //
 //   node scripts/build-trade2.js           build both outputs
+//   node scripts/build-trade2.js --live    build the live platform from src/main-live.js: web/dist/trade2.html with
+//                                          web/dist/static/trade2.js and trade2.css (part of `npm run build`, through build-web.js).
+//                                          It FAILS if the mock engine or the demo states end up in the bundle.
 //   node scripts/build-trade2.js --check   only bundle and syntax-check (exit 1 on an error)
 //
 // Outputs (web/dist is git-ignored; nothing here is deployed):
@@ -25,6 +28,8 @@ const DIST = path.join(ROOT, 'web', 'dist');
 const OUT = path.join(DIST, 'static', 'trade2');
 const VEN = path.join(ROOT, 'web', 'vendor', 'lightweight-charts');
 const CHECK = process.argv.includes('--check');
+const LIVE = process.argv.includes('--live');
+const MOCK = (id) => id.startsWith('engine/mock/') || id === 'shell/demo.js';
 
 const rel = (abs) => path.relative(SRC, abs).split(path.sep).join('/');
 const fail = (msg) => { console.error('build-trade2: ' + msg); process.exit(1); };
@@ -44,6 +49,7 @@ function load(abs, stack = []) {
   const id = rel(abs);
   if (stack.includes(id)) fail('circular import: ' + stack.concat(id).join(' -> '));
   if (modules.has(id)) return id;
+  if (LIVE && MOCK(id)) fail('the live build must not contain ' + id + ' (imported by ' + stack[stack.length - 1] + ')');
   if (!fs.existsSync(abs)) fail('missing module ' + id + (stack.length ? ' (imported by ' + stack[stack.length - 1] + ')' : ''));
   let code = fs.readFileSync(abs, 'utf8');
   const deps = [];
@@ -80,14 +86,17 @@ function load(abs, stack = []) {
   return id;
 }
 
-load(path.join(SRC, 'main.js'));
+load(path.join(SRC, LIVE ? 'main-live.js' : 'main.js'));
 
 const wrap = (m) => '/* ---- ' + m.id + ' ---- */\n__m[' + JSON.stringify(m.id) + '] = (function () {\n' + m.code + '\nreturn { ' + m.exportsList.map(([ex, local]) => JSON.stringify(ex) + ': ' + local).join(', ') + ' };\n})();\n';
 for (const id of order) {
   try { new Function('__m', wrap(modules.get(id))); } catch (e) { fail(id + ': ' + e.message); }
 }
-const bundle = '/* FundedSky Trade v2 preview: all modules of web/trade2/src in one script (scripts/build-trade2.js). Sample data only. */\n(function () {\n\'use strict\';\nconst __m = Object.create(null);\n' + order.map((id) => wrap(modules.get(id))).join('\n') + '})();\n';
+const BANNER = LIVE ? '/* FundedSky Trade */' : '/* FundedSky Trade v2 preview: all modules of web/trade2/src in one script (scripts/build-trade2.js). Sample data only. */';
+const bundle = BANNER + '\n(function () {\n\'use strict\';\nconst __m = Object.create(null);\n' + order.map((id) => wrap(modules.get(id))).join('\n') + '})();\n';
 try { new Function(bundle); } catch (e) { fail('bundle: ' + e.message); }
+/* a second guard, on the text itself: a mock copied or renamed into another folder is still a mock */
+if (LIVE && /\b(createMockEngine|createLedger|bootScenario)\b/.test(bundle)) fail('the live bundle contains mock or demo code');
 
 // CSS: core first, then the shell, then every area folder alphabetically (a new area's CSS is picked up by itself)
 const cssFiles = [];
@@ -107,6 +116,23 @@ const lwc = fs.readFileSync(path.join(VEN, 'lightweight-charts.standalone.produc
 const css = cssFiles.map((f) => '/* ' + f + ' */\n' + fs.readFileSync(path.join(SRC, f), 'utf8')).join('\n');
 const safe = (js) => js.replace(/<\/(script)/gi, '<\\/$1');
 const fill = (s, map) => s.replace(/<!--T2:(\w+)-->/g, (m, k) => map[k]);
+
+if (LIVE) {
+  /* script and styles as files (cached for good: the ?v= is their content), the chart library from build-web.js */
+  const hash = (s) => require('crypto').createHash('sha1').update(s).digest('hex').slice(0, 10);
+  const icons = [192, 16, 32].map((n) => '<link rel="icon" type="image/png" sizes="' + n + 'x' + n + '" href="/static/' + (n === 192 ? 'icon-' : 'favicon-') + n + '.png?v=4">').join('');
+  const page = fill(tpl.replace('<title>FundedSky Trade (Preview)</title>', '<title>FundedSky Trade</title>' + icons), {
+    CSS: '<link rel="stylesheet" href="/static/trade2.css?v=' + hash(css) + '">',
+    LWC: '<script src="/static/lwc.js"></script>',
+    APP: '<script src="/static/trade2.js?v=' + hash(bundle) + '"></script>'
+  });
+  fs.mkdirSync(path.join(DIST, 'static'), { recursive: true });
+  fs.writeFileSync(path.join(DIST, 'static', 'trade2.js'), bundle);
+  fs.writeFileSync(path.join(DIST, 'static', 'trade2.css'), css);
+  fs.writeFileSync(path.join(DIST, 'trade2.html'), page);
+  console.log('build-trade2: wrote web/dist/trade2.html, static/trade2.js (' + Math.round(bundle.length / 1024) + ' KB) and static/trade2.css');
+  process.exit(0);
+}
 
 const single = fill(tpl, {
   CSS: '<style>\n' + css + '\n</style>',
