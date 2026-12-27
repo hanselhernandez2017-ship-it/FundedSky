@@ -17,7 +17,7 @@ export function shareButton(label) {
 }
 
 /* the choices last made, kept for this visit. theme '' = the app's theme */
-const chosen = { shape: 'landscape', theme: '', hide: false };
+const chosen = { shape: 'landscape', theme: '', hide: true };
 
 const seg = (name, label, list) => '<div class="t2-seg sh-seg" role="group" aria-label="' + label + '">' + list.map(([v, l]) => '<button type="button" data-' + name + '="' + v + '">' + l + '</button>').join('') + '</div>';
 
@@ -38,6 +38,7 @@ function mountCard(el, ctx, trade) {
   el.innerHTML = '<div class="sh"><div class="sh-view"><img class="sh-img" alt=""></div>'
     + '<div class="sh-opts">' + seg('shape', 'Card shape', [['landscape', 'Landscape'], ['portrait', 'Portrait']]) + seg('card', 'Card theme', [['dark', 'Dark'], ['light', 'Light']]) + '</div>'
     + '<label class="tb-check sh-hide"><input type="checkbox" data-hide' + (chosen.hide ? ' checked' : '') + '>Hide $ Amounts</label>'
+    + '<p class="sh-tell mu">If FundedSky pays or rewards you for posting, say so in your post, for example #ad.</p>'
     + (acts.length ? '<div class="sh-act">' + acts.map(([a, l], i) => '<button type="button" class="btn' + (i ? '' : ' pri') + '" data-sh="' + a + '" disabled>' + l + '</button>').join('') + '</div>' : '')
     + '<p class="sh-note mu"' + (acts.length && !inFrame ? ' hidden' : '') + '>Press and hold, or right-click, the image to save it.</p></div>';
   const img = el.querySelector('.sh-img');
@@ -58,7 +59,7 @@ function mountCard(el, ctx, trade) {
     img.width = w;
     img.height = h;
     img.src = canvas.toDataURL('image/png');
-    img.alt = 'P&L card: ' + trade.market + ' ' + (trade.side === 'long' ? 'Long' : 'Short') + ', ' + (trade.leverage ? 'ROE ' : 'price return ') + pct(trade.roe);
+    img.alt = 'PnL card: ' + trade.market + ' ' + (trade.side === 'long' ? 'Long' : 'Short') + ', ' + (trade.leverage ? 'simulated ROE ' : 'simulated price return ') + pct(trade.roe);
     canvas.toBlob((b) => {
       if (gone || mine !== turn) return;
       blob = b;

@@ -8,6 +8,7 @@
 .sh-seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;flex:1 1 200px}
 .sh .sh-seg button{height:36px;min-width:0;padding:0 8px}
 .sh-hide{align-self:flex-start;min-height:24px;font-size:13px}
+.sh-tell{margin:0;font-size:12px}
 .sh-act{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
 .sh-act .btn{height:44px;padding:0 8px}
 .sh-note{margin:0;font-size:12px;text-align:center}

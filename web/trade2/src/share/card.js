@@ -217,10 +217,12 @@ export function drawCard(canvas, trade, opts) {
   pill(g, side, mx + mw + (tall ? 24 : 18), iy + icon / 2, tall ? 26 : 21, trade.side === 'long' ? t.ok : t.no);
 
   const bigMax = tall ? W - P * 2 : 540;
-  const label = trade.leverage ? 'ROE' : 'Price Return';
-  text(g, label, P, tall ? 368 : 256, { weight: 600, size: tall ? 30 : 22, color: t.mu });
+  const label = trade.leverage ? 'Simulated ROE' : 'Simulated Price Return';
+  const lw = text(g, label, P, tall ? 368 : 256, { weight: 600, size: tall ? 30 : 22, color: t.mu });
+  /* beside the label, where nothing else can run into it */
+  if (trade.practice) pill(g, 'Practice', P + lw + (tall ? 20 : 16), tall ? 358 : 248, tall ? 22 : 18, t.mu);
   text(g, pct(trade.roe), P - 4, tall ? 544 : 376, { weight: 700, size: tall ? 200 : 138, spacing: -0.045, color, max: bigMax });
-  const kind = trade.open ? 'Unrealized PnL' : 'Realized PnL, Before Fees';
+  const kind = trade.open ? 'Unrealized PnL, Before Fees' : 'Realized PnL, Before Fees And Funding';
   if (!opts.hide) {
     text(g, usd(trade.pnl, { sign: true }), P, tall ? 632 : 432, { weight: 650, size: tall ? 56 : 40, spacing: -0.02, color, max: bigMax });
     text(g, kind, P, tall ? 680 : 464, { weight: 500, size: tall ? 26 : 19, color: t.mu });
@@ -239,5 +241,5 @@ export function drawCard(canvas, trade, opts) {
     text(g, value, x, tall ? 1160 : 568, { weight: 650, size: tall ? 46 : 32, spacing: -0.02, color: t.tx, max: col - 24 });
   });
   rule(g, t, P, tall ? 1208 : 592, W - P * 2);
-  text(g, 'Simulated trading on FundedSky', W / 2, H - (tall ? 72 : 48), { weight: 500, size: tall ? 26 : 19, color: t.mu, align: 'center' });
+  text(g, 'Simulated account, no real money. Results are not typical.', W / 2, H - (tall ? 70 : 47), { weight: 500, size: tall ? 28 : 22, color: t.t2, align: 'center', max: W - P * 2 });
 }

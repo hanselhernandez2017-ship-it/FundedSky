@@ -7,6 +7,7 @@ import { on } from '../core/dom.js';
 import { oneClickOn, setOneClick } from '../ticket/confirm.js';
 import { playSound } from './sound.js';
 import { closeSheets } from './sheet.js';
+import { siteBase } from './links.js';
 
 const KINDS = [['fill', 'Order Fills', 'Fills and rejected orders'], ['tpsl', 'Take Profit / Stop Loss', 'When one of them closes a position'], ['rule', 'Rule Warnings', 'Loss limits and liquidation'], ['alert', 'Price Alerts', 'When a price or PnL alert triggers']];
 const SAMPLE = { on: 'fill', fill: 'fill', tpsl: 'tp', rule: 'warning', alert: 'alert' };
@@ -36,6 +37,11 @@ function seg(attr, label, hint, items, now) {
     + items.map(([v, l]) => '<button type="button" ' + attr + '="' + v + '" aria-pressed="' + (v === now) + '">' + l + '</button>').join('') + '</div></div>';
 }
 
+/* the legal pages live on the root site, not on app.; the preview on a private link points at fundedsky.com */
+const legalUrl = (path) => (siteBase('app') || 'https://app.fundedsky.com').replace('//app.', '//') + path;
+const legalLink = (path, label) => '<a class="btn" style="color:var(--tx);text-decoration:none" href="' + legalUrl(path) + '" target="_blank" rel="noopener">' + label + '</a>';
+const legalRow = () => '<div class="t2-prow t2-pwrap"><span><b>Legal</b><span class="mu">Coin names, tickers and logos belong to their owners and are used only to identify markets. FundedSky is not affiliated with or endorsed by them.</span></span><span style="display:flex;flex-direction:row;gap:8px">' + legalLink('/terms', 'Terms') + legalLink('/risk-disclosure', 'Risk Disclosure') + '</span></div>';
+
 export function tradingHtml(ctx, layout) {
   const p = ctx.store.get().prefs || {};
   return '<section class="t2-card t2-set" aria-label="Orders"><h2>Orders</h2>'
@@ -49,7 +55,8 @@ export function tradingHtml(ctx, layout) {
     + sw(ctx, p, 'sound.on', 'Sounds', 'Short tones for fills and warnings')
     + KINDS.map(([k, l, d]) => sw(ctx, p, 'sound.' + k, l, d, ' t2-sub')).join('')
     + sw(ctx, p, 'systemNotify', 'Browser Notifications', 'Shown when this tab is in the background')
-    + '<button type="button" class="t2-sw" data-guide><span><b>Restart Guide</b><span class="mu">A short tour of the trade screen</span></span></button></section>';
+    + '<button type="button" class="t2-sw" data-guide><span><b>Restart Guide</b><span class="mu">A short tour of the trade screen</span></span></button></section>'
+    + '<section class="t2-card t2-set" aria-label="Legal">' + legalRow() + '</section>';
 }
 
 export function initTrading(root, ctx) {

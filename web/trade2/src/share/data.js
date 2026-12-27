@@ -1,5 +1,6 @@
 /* The one trade a card shows, read from the engine when the sheet opens (a snapshot). Nothing is made up: an open position
-   comes from getPositions; a closed trade from its closing fill. No balance, size or account name is ever collected.
+   comes from getPositions; a closed trade from its closing fill. No balance, size or account name is ever collected (only whether it is a
+   practice account).
    A fill has no entry price of its own, so it is worked out from what the fill realized:
      entry = exit - realizedPnl / (closed size, negative for a short)
    The closed size is the fill's size, except for an order that flipped the position (Reverse), where the earlier fills say how
@@ -7,6 +8,7 @@
    leverage the card shows the unleveraged price return and says so, never a guessed ROE. */
 
 import { TF_SEC } from '../engine/adapter.js';
+import { isSample } from '../portfolio/history.js';
 
 const DAY = 86400;
 const EPS = 1e-9;
@@ -100,6 +102,8 @@ export async function loadTrade(ctx, ref) {
   const trade = ref.fillId ? await closedTrade(ctx, ref.accountId, ref.fillId) : await openTrade(ctx, ref.accountId, ref.market);
   if (!trade) return null;
   trade.info = ctx.market(trade.market);
-  trade.sample = !!(ctx.engine.info && ctx.engine.info.simulated);
+  /* mock data (the same test Portfolio uses): every live account is simulated too, so that flag says nothing about samples */
+  trade.sample = isSample(ctx);
+  trade.practice = (await ctx.engine.getAccount(ref.accountId)).kind === 'practice';
   return trade;
 }
