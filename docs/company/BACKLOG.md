@@ -64,3 +64,5 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [SUP/LEG] Status wording for closed, liquidated and competition accounts in Trade 2; the simulated-trading disclosure line.
 - [ENG] Trade engine: a full close also cancels the waiting TP/SL of other resting entries on that market (pre-existing; found in Trade 2 go-live lane 1).
 - [ENG] Back Office Recent Control Changes: include trade.v2.mode switches.
+- [ENG] Trade API error codes are derived from message text (api.js codeOf): put a code on HttpError (util.js) and h() (index.js) so rewording can't change codes; CSRF 403 has no code.
+- [ENG] Hyperliquid margin tiers for mmr (hl.js + engine.js); older candles beyond the 500-bar cache (feed.js).
