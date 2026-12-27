@@ -42,3 +42,10 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 | 35 | SUP | Help Center spacing standard applied to all 69 live articles | Done | Rule in docs/departments/support.md |
 | 36 | DES | Canvas boards and Help Center header image: centred logo badge | Done | Help Center live; canvas 1798132501-2c24 (no old badge styles left); visual check of boards still to do |
 | 37 | ENG | Reset page offers "$0 / Reset for Free" on a FundedSky Trade evaluation (/reset?acct=FS-50K-2353 locally) but the server refuses: "FundedSky Trade evaluations cannot be reset". Hide reset for these accounts (senior-dev, checkout) | Open | senior-dev |
+
+## From the Trade 2 "Easy To Trade" risk review (2026-12-26, /tmp/team/trade2/easy/risk-review.md)
+- [ENG/RISK] `server/riskscan.js` roundTrips counts a chain of Reverse flips as one round trip, hiding fast flips from the `latency` detector. Split flips before Reverse goes live (server/, reviewer sign-off).
+- [ENG] Live engine: check that the old stop and take profit rows are removed after a position flip.
+- [ENG] Trade 2 mock `dayRoll` should use max(balance, equity) like live.
+- [ENG] Real Trade 2 adapter must send the trailed Max Loss floor and allow a null `dailyLoss`.
+- [RISK] After launch, watch the `latency`/`hft` alert and payout-hold rate (one-click, hotkeys, Reverse).
