@@ -66,3 +66,7 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [ENG] Back Office Recent Control Changes: include trade.v2.mode switches.
 - [ENG] Trade API error codes are derived from message text (api.js codeOf): put a code on HttpError (util.js) and h() (index.js) so rewording can't change codes; CSRF 403 has no code.
 - [ENG] Hyperliquid margin tiers for mmr (hl.js + engine.js); older candles beyond the 500-bar cache (feed.js).
+- [ENG] trade_fills ALTERs: move to a lock_timeout step like qtyNumeric (reviewer note 1).
+- [ENG] Automated test for version.decide and POST /api/admin/trade/v2 in trade_adminapi.test.js.
+- [RISK] Riskscan flip split (Reverse) goes live with the next deploy for ALL prop accounts: expect new `latency` payout holds; review the hold queue after deploy.
+- [SUP] After the next deploy, the old platform also cancels a position's old TP/SL when the position flips ("Position flipped").
