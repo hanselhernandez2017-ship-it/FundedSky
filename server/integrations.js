@@ -107,8 +107,16 @@ const PROVIDERS = {
   tiktok_events: { name: 'TikTok Events API', cat: 'Advertising', role: 'Sales to TikTok ads', desc: 'Sends purchases and sign-ups (hashed email and phone, consented visitors only) to TikTok, and reads daily ad spend.', docs: 'https://business-api.tiktok.com/portal/docs?id=1771100865818625',
     fields: [['pixelCode', 'Pixel Code', 'text'], ['accessToken', 'Events API Access Token', 'secret'], ['advertiserId', 'Advertiser ID (for spend)', 'text', ''], ['testEventCode', 'Test Event Code (optional, for Test Connection)', 'text', '']] },
   x_conversions: { name: 'X Conversions API', cat: 'Advertising', role: 'Sales to X ads', desc: 'Sends purchases and sign-ups (hashed email and phone, consented visitors only) to X. Import X spend as a CSV on the Marketing board.', docs: 'https://developer.x.com/en/docs/x-ads-api/measurement/web-conversions/conversion-api',
-    fields: [['adsAccountId', 'Ads Account ID', 'text'], ['pixelId', 'Pixel ID', 'text'], ['purchaseEventId', 'Purchase Event ID (tw-…)', 'text', ''], ['signupEventId', 'Sign-Up Event ID (optional)', 'text', ''], ['consumerKey', 'API Key (Consumer Key)', 'text'], ['consumerSecret', 'API Key Secret (Consumer Secret)', 'secret'], ['accessToken', 'Access Token', 'secret'], ['accessSecret', 'Access Token Secret', 'secret']] }
+    fields: [['adsAccountId', 'Ads Account ID', 'text'], ['pixelId', 'Pixel ID', 'text'], ['purchaseEventId', 'Purchase Event ID (tw-…)', 'text', ''], ['signupEventId', 'Sign-Up Event ID (optional)', 'text', ''], ['consumerKey', 'API Key (Consumer Key)', 'text'], ['consumerSecret', 'API Key Secret (Consumer Secret)', 'secret'], ['accessToken', 'Access Token', 'secret'], ['accessSecret', 'Access Token Secret', 'secret']] },
+  // Paper Trading Engine (PTE, server/pte/*). The server exchanges the API Key and Secret for short-lived tokens (POST /v1/auth/tokens).
+  // The 6th item { ro: true } marks a value only the server writes (setServerSecret): the Webhook Secret comes back from PUT /v1/webhook
+  // when the server registers its webhook, so it is never typed in, never accepted from the back office and only shown as saved or not.
+  pte: { name: 'Trading Engine', cat: 'Trading', role: 'Paper Trading Engine (PTE)', desc: 'Runs orders, fills, margin and rule checks for new prop accounts. Only our server talks to it: the keys never reach a browser.', docs: '', main: 'apiKey',
+    fields: [['gatewayUrl', 'Base URL (https://, no path)', 'text', ''], ['environment', 'Environment', 'select', 'sandbox', ['sandbox', 'production']], ['apiKey', 'API Key', 'secret'], ['apiSecret', 'API Secret', 'secret'], ['tenantId', 'Tenant ID', 'text', ''],
+      ['webhookSecret', 'Webhook Secret (set by the server when it registers the webhook)', 'secret', '', null, { ro: true }]] }
 };
+// A field only the server sets (6th item { ro: true })
+const roField = (id, k) => { const f = ((PROVIDERS[id] || {}).fields || []).find((x) => x[0] === k); return !!(f && f[5] && f[5].ro); };
 
 let cache = null, at = 0;
 async function load() {
@@ -159,7 +167,7 @@ async function list() {
     const tm = PC.testModeWhy(id, Object.fromEntries(p.fields.map(([k, , type, def]) => [k, type === 'secret' ? dec(r.config[k] || '') : (r.config[k] == null || r.config[k] === '' ? def || '' : r.config[k])])));
     const note = [tm ? 'Treated as off: ' + tm : '', note1, id === 'tailoredpay' ? TP_NOTE : ''].filter(Boolean).join(' ');
     return { id, name: p.name, cat: p.cat, role: p.role, desc: p.desc, docs: p.docs, enabled: r.enabled, status: r.status || 'off', lastCheck: r.last_check, lastError: r.last_error || '', webhook: id === 'crisp' ? (r.config.tokenKey && !crispKey ? '/api/hooks/crisp?key=' + crispHookKey() : '') : WEBHOOKS[id] || '', hookKeyAt: id === 'crisp' && crispKey ? crispKey.at : undefined, note,
-      fields: p.fields.map(([k, label, type, def, opts, x]) => ({ k, label, type, opts: opts || null, sec: (x && x.sec) || undefined, pick: (x && x.pick) || undefined, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? keyHint(dec(r.config[k]) || '') : '' })) };
+      fields: p.fields.map(([k, label, type, def, opts, x]) => ({ k, label, type, opts: opts || null, sec: (x && x.sec) || undefined, pick: (x && x.pick) || undefined, ro: (x && x.ro) || undefined, value: type === 'secret' ? '' : (r.config[k] ?? def ?? ''), set: type === 'secret' ? !!r.config[k] : undefined, hint: type === 'secret' && r.config[k] ? keyHint(dec(r.config[k]) || '') : '' })) };
   });
 }
 // Saves the settings and returns what changed for the audit log: old and new values for shown fields, and only
@@ -172,6 +180,7 @@ async function save(id, body, actor) {
   const r = (await load())[id] || { config: {} }; const conf = { ...r.config }; const changes = {};
   const short = (x) => String(x == null ? '' : x).slice(0, 200);
   for (const [k, label, type] of p.fields) {
+    if (roField(id, k) && (k in (body.config || {}) || (Array.isArray(body.clear) && body.clear.includes(k)))) throw new HttpError(400, `${String(label).replace(/ \(.*$/, '')} is set by the server and cannot be changed here.`);
     if (!(k in (body.config || {}))) continue; let v = String(body.config[k] ?? '').trim();
     const chk = NG.checkField(id, k, v); if (!chk.ok) throw new HttpError(400, chk.msg); if (v) v = chk.value;
     if (id === 'discord' && v) { const why = dcFieldBad(k, v, label); if (why) throw new HttpError(400, why); }
@@ -190,6 +199,15 @@ async function save(id, body, actor) {
   // Discord: the moment it is set up is fixed now, so the first payout after setup is posted (server/discord.js markSince)
   if (id === 'discord' && enabled && (conf.botToken || conf.webhookUrl)) await require('./discord').markSince().catch(() => {});
   return changes;
+}
+// Saves a value only the server sets (a { ro: true } secret, such as the engine's Webhook Secret from PUT /v1/webhook). Empty clears it.
+// Returns what changed for the caller's audit log (set, replaced or cleared, never the value).
+async function setServerSecret(id, k, v) {
+  if (!roField(id, k)) throw new Error('Not a server-set field: ' + id + '.' + k);
+  const r = (await load())[id] || { config: {}, enabled: false }; const conf = { ...r.config }; const val = String(v == null ? '' : v);
+  const change = val ? (r.config[k] ? 'replaced' : 'set') : (r.config[k] ? 'cleared' : ''); if (val) conf[k] = enc(val); else delete conf[k];
+  await db.q(`INSERT INTO integrations(id,config,enabled,updated_at) VALUES($1,$2,$3,now()) ON CONFLICT (id) DO UPDATE SET config=$2, updated_at=now()`, [id, conf, !!r.enabled]);
+  bust(); return change ? { [k]: change } : {};
 }
 async function mark(id, ok, err) { await db.q("UPDATE integrations SET status=$2, last_check=now(), last_error=$3 WHERE id=$1", [id, ok ? 'live' : 'error', err || '']); bust(); }
 // Real calls to a service (not only the Test button in Settings) record whether it answered, so Health, Settings, Home's status list and the
@@ -303,8 +321,30 @@ const TESTS = {
   async meta_capi(c) { return require('./mk_send').test('meta_capi', c); },
   async google_ads(c) { return require('./mk_send').test('google_ads', c); },
   async tiktok_events(c) { return require('./mk_send').test('tiktok_events', c); },
-  async x_conversions(c) { return require('./mk_send').test('x_conversions', c); }
+  async x_conversions(c) { return require('./mk_send').test('x_conversions', c); },
+  async pte(c) { return pteTest(c); }
 };
+// Trading Engine: exchange the key pair for a 60-second platform token, then list instruments with it. Never logs or returns the
+// pair, the token or a response body; redirects are not followed. PTE_BASE (a local stand-in) is used only outside production.
+async function pteTest(c) {
+  const base = NG.pteBase(c.gatewayUrl); if (!base) throw new Error('Missing: Base URL');
+  const host = base.replace(/^https?:\/\//, '');
+  try { await NG.pteCheckHost(base); } catch (e) { throw new Error(e.code === 'FS_REFUSED' ? e.message : 'We could not find ' + host + '. Check the Base URL.'); }
+  const call = async (path, opt) => { try { return await fetch(base + path, Object.assign({ redirect: 'manual', signal: T(15000) }, opt)); } catch (e) { throw new Error(e.name === 'TimeoutError' ? 'The trading engine at ' + host + ' did not answer within 15 seconds.' : 'We could not connect to the trading engine at ' + host + '.'); } };
+  const basic = 'Basic ' + Buffer.from(String(c.apiKey) + ':' + String(c.apiSecret)).toString('base64');
+  const r = await call('/v1/auth/tokens', { method: 'POST', headers: { Authorization: basic, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ role: 'platform', subject: 'fs-backend', ttlSec: 60 }) });
+  if (r.status === 401 || r.status === 403) throw new Error('The trading engine did not accept this API Key and Secret. Check both, or ask the engine team for a new pair.');
+  if (r.status === 501) throw new Error('The trading engine has key exchange switched off for this tenant. Ask the engine team to turn on API Key access.');
+  if (r.status === 429) throw new Error('The trading engine is limiting sign-in attempts. Wait a minute and test again.');
+  if (!r.ok) throw new Error('The trading engine answered ' + r.status + ' when exchanging the keys.');
+  const j = await r.json().catch(() => ({})); if (!j || typeof j.token !== 'string' || !j.token) throw new Error('The trading engine accepted the keys but did not return a token. Check the Base URL points at the engine\'s API.');
+  const ri = await call('/v1/instruments', { headers: { Authorization: 'Bearer ' + j.token, Accept: 'application/json' } });
+  if (ri.status === 401 || ri.status === 403) throw new Error('The keys work, but the engine refused the token when listing instruments. Ask the engine team to check the tenant\'s platform role.');
+  if (!ri.ok) throw new Error('The keys work, but listing instruments failed (' + ri.status + ').');
+  const list = await ri.json().catch(() => null); if (!Array.isArray(list)) throw new Error('The keys work, but the instrument list was not readable.');
+  const env = c.environment === 'production' ? 'production' : 'sandbox';
+  return `Connected to the trading engine (${env}): the keys work and ${list.length} instrument${list.length === 1 ? ' is' : 's are'} listed${c.tenantId ? '' : '. Add the Tenant ID so engine webhooks can be checked'}`;
+}
 async function test(id) {
   const r = (await load())[id]; if (!r) throw new Error('Save the settings first.');
   const c = {}; for (const [k, , type, def] of PROVIDERS[id].fields) { const v = r.config[k]; c[k] = type === 'secret' ? dec(v) : (v == null || v === '' ? def || '' : v); }
@@ -417,4 +457,4 @@ async function socialSave(body) {
   return changes;
 }
 
-module.exports = { noEmails, SOCIAL, socialUrl, socialHandle, socialList, socialPublic, socialSave, DC_DEFAULTS, DC_CHANNELS, DC_ROLES, dcSizeRoles, dcSizesFrom, dcSizeKeys, slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };
+module.exports = { setServerSecret, roField, pteTest, noEmails, SOCIAL, socialUrl, socialHandle, socialList, socialPublic, socialSave, DC_DEFAULTS, DC_CHANNELS, DC_ROLES, dcSizeRoles, dcSizesFrom, dcSizeKeys, slackEsc, seen, keyWarning, outHooks, hookId, hookSecrets, EVN, PROVIDERS, cfg, on, list, save, test, alert, announce, nmi, sumsub, sumsubSign, sumsubFile, rise, t1099, t1099Company, enc, dec, mac, WEBHOOKS, bust, crispHookKey };

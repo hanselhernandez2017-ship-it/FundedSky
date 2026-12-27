@@ -32,10 +32,14 @@ const RULES = {
   slack: { msg: 'The Slack webhook address must start with https://hooks.slack.com/services/.',
     ok: (v) => { const s = String(v); const u = parse(s); return /^https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9_/-]+$/.test(s) && u && u.hostname === 'hooks.slack.com' && !u.username && !u.port ? s : null; } },
   discord: { msg: 'The Discord webhook address must start with https://discord.com/api/webhooks/.',
-    ok: (v) => { const s = String(v); const u = parse(s); return /^https:\/\/discord(app)?\.com\/api\/webhooks\/[A-Za-z0-9_/-]+$/.test(s) && u && /^discord(app)?\.com$/.test(u.hostname) && !u.username && !u.port ? s : null; } }
+    ok: (v) => { const s = String(v); const u = parse(s); return /^https:\/\/discord(app)?\.com\/api\/webhooks\/[A-Za-z0-9_/-]+$/.test(s) && u && /^discord(app)?\.com$/.test(u.hostname) && !u.username && !u.port ? s : null; } },
+  // Trading engine (PTE) base URL: a bare https origin on a public host name or public IP (no localhost, .local, .internal, private
+  // or reserved ranges). The name's DNS answer is checked again when connecting (pteCheckHost; the engine client uses guardedLookup).
+  pte: { msg: 'The Base URL must be the trading engine\'s public https address with no path, such as https://engine.example.com.',
+    ok: (v) => { const u = parse(v); if (!bareOrigin(u)) return null; const h = u.hostname.toLowerCase(); return publicHost(h) ? 'https://' + h : null; } }
 };
 // Which integration field follows which rule
-const FIELD_RULES = { tailoredpay: { gatewayUrl: 'gateway' }, posthog: { host: 'posthog' }, slack: { webhookUrl: 'slack' }, discord: { webhookUrl: 'discord' } };
+const FIELD_RULES = { tailoredpay: { gatewayUrl: 'gateway' }, posthog: { host: 'posthog' }, slack: { webhookUrl: 'slack' }, discord: { webhookUrl: 'discord' }, pte: { gatewayUrl: 'pte' } };
 // The rule for one field, or null when the field is not an address
 const ruleFor = (id, k) => { const n = (FIELD_RULES[id] || {})[k]; return n ? RULES[n] : null; };
 // Check one value: { ok: true, value } with the normalised value, or { ok: false, msg }
@@ -57,6 +61,15 @@ function discordUrl(p) {
   if (!/^\/[A-Za-z0-9_@\-./]*(\?[A-Za-z0-9_=&%.-]*)?$/.test(s) || /\.\.|\/\//.test(s)) throw refuse('Not a Discord API path.');
   return discordBase() + s;
 }
+
+// ---------- Trading engine (PTE) ----------
+// The engine's base address: the Base URL saved in Settings > Integrations > Trading Engine. PTE_BASE points at a local stand-in for
+// tests on a laptop (http://127.0.0.1:<port> or localhost only, like SUMSUB_BASE); it is ignored in production and on Railway.
+// Returns '' when neither is usable.
+const pteEnvBase = () => { const s = String(process.env.PTE_BASE || '').replace(/\/+$/, ''); return !IS_PROD() && /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(s) ? s : ''; };
+function pteBase(saved) { const env = pteEnvBase(); if (env) return env; const x = checkField('pte', 'gatewayUrl', saved); return x.ok && x.value ? x.value : ''; }
+// Before connecting to a saved (not PTE_BASE) engine address: every address its name resolves to now must be public
+async function pteCheckHost(base) { if (base === pteEnvBase()) return; await checkHook(base); }
 
 // Script hosts every allowed gateway can serve Collect.js from, for the Content-Security-Policy
 const gatewayCsp = () => GATEWAY_HOSTS.concat(extraGateways()).map((h) => 'https://' + h).concat(GATEWAY_SUFFIXES.map((s) => 'https://*' + s));
@@ -91,6 +104,9 @@ function blockedIp(ip) {
 const M = { blockedIp };
 const refuse = (msg) => Object.assign(new Error(msg), { code: 'FS_REFUSED' });
 const PRIVATE_MSG = 'This address points to a private or internal network. Use a public https address.';
+// A host name or IP literal (u.hostname, lower case) that may be contacted: not a private or reserved IP, not a local-only name
+const publicHost = (h) => { const a = String(h || '').replace(/^\[|\]$/g, ''); if (!a) return false; if (net.isIP(a)) return !M.blockedIp(a);
+  return /^[a-z0-9.-]+$/.test(a) && a.includes('.') && !/^localhost$|\.localhost$|\.local$|\.internal$|\.localdomain$|\.home\.arpa$/.test(a); };
 // The parsed URL when it is a usable outgoing webhook address, else throws a plain-English error
 function hookUrl(url) {
   const u = parse(url); if (!u || u.protocol !== 'https:' || !u.hostname || u.username || u.password || /\s/.test(String(url))) throw refuse('Use a full https address.');
@@ -131,4 +147,4 @@ function postJSON(url, { headers, body, timeout } = {}) {
   });
 }
 
-module.exports = { discordUrl, discordBase, DISCORD_API, RULES, FIELD_RULES, ruleFor, checkField, gatewayCsp, POSTHOG_HOSTS, blockedIp, hookUrl, checkHook, postJSON, guardedLookup, PRIVATE_MSG, _m: M };
+module.exports = { pteBase, pteEnvBase, pteCheckHost, publicHost, discordUrl, discordBase, DISCORD_API, RULES, FIELD_RULES, ruleFor, checkField, gatewayCsp, POSTHOG_HOSTS, blockedIp, hookUrl, checkHook, postJSON, guardedLookup, PRIVATE_MSG, _m: M };
