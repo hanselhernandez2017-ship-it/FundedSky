@@ -25,9 +25,9 @@ export function lossTone(f) {
   return f >= DANGER_AT ? 'no' : f >= WARN_AT ? 'wa' : '';
 }
 
-export function short(n) {
-  return n >= 1000 && n % 100 === 0 ? '$' + (n / 1000).toFixed(n % 1000 ? 1 : 0) + 'K' : usd(n, { d: 0 });
-}
+/* The one rounding for "percent used" and target progress: always down, so nothing reads as reached before it is.
+   Local until core has a shared helper (QA item 4). */
+export const usedPct = (frac) => Math.floor(Math.max(0, frac || 0) * 100 + 1e-6);
 
 export const whole = (n) => usd(n, { d: 0 });
 
@@ -55,9 +55,11 @@ export function ruleRows(a) {
 
 const RING = '<svg viewBox="0 0 64 64" aria-hidden="true"><circle class="trk" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="75 100"/><circle class="val" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="0 100"/></svg>';
 
+const GAUGE_LABEL = { daily: 'Daily', max: 'Max', target: 'Target' };
+
 /* Round gauge: rule used (or target progress) as an arc with the percentage inside. attrs go on the wrapper. */
 export function gaugeHtml(r, attrs = '') {
-  return '<div class="ac-g" data-g="' + r.key + '" ' + attrs + '><span class="ac-ring">' + RING + '<b class="num" data-pct></b></span><span class="ac-gl">' + r.label + '</span></div>';
+  return '<div class="ac-g" data-g="' + r.key + '" ' + attrs + '><span class="ac-ring">' + RING + '<b data-pct></b></span><span class="ac-gl">' + (GAUGE_LABEL[r.key] || r.label) + '</span></div>';
 }
 
 export function paintGauge(el, r) {
@@ -68,6 +70,6 @@ export function paintGauge(el, r) {
   arc.setAttribute('stroke-dasharray', (f * 75).toFixed(1) + ' 100');
   arc.style.visibility = f > 0.001 ? '' : 'hidden';
   const pct = el.querySelector('[data-pct]');
-  const text = Math.floor(Math.max(0, r.frac || 0) * 100 + 1e-6) + '%';
+  const text = usedPct(r.frac) + '%';
   if (pct.textContent !== text) pct.textContent = text;
 }

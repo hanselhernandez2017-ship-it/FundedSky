@@ -7,7 +7,7 @@
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { createSparks } from './spark.js';
-import { size, price } from '../core/format.js';
+import { size, price, usd, tone } from '../core/format.js';
 import { columns, cardParts } from './rows.js';
 import { openEditor, tpslForm, closeLimitForm, orderForm, closeConfirm, parseNum, report, send } from './editors.js';
 import { createSwipe } from './swipe.js';
@@ -16,7 +16,7 @@ const TABS = [['positions', 'Positions'], ['orders', 'Open Orders'], ['history',
 const PHONE_TABS = [['positions', 'Positions'], ['orders', 'Orders'], ['history', 'History']];
 const SUB_TABS = [['history', 'Orders'], ['fills', 'Trades'], ['funding', 'Funding']];
 const PAST = ['history', 'fills', 'funding'];
-const RANGES = [['1', 'Last 24 Hours'], ['7', 'Last 7 Days'], ['30', 'Last 30 Days'], ['90', 'Last 90 Days']];
+const RANGES = [['1', '24h', 'Last 24 Hours'], ['7', '7d', 'Last 7 Days'], ['30', '30d', 'Last 30 Days'], ['90', '90d', 'Last 90 Days']];
 const PAGE = 50;
 
 const EMPTY = {
@@ -58,15 +58,18 @@ function mountTables(el, ctx, opts) {
     requestAnimationFrame(() => { sparkQueued = false; if (loaded.positions) paint(); });
   });
 
-  el.innerHTML = '<div class="tb-bar"><div class="tb-tabs" role="tablist" aria-label="Positions and orders">' + tabs.map(([k, l]) => '<button role="tab" data-tab="' + k + '">' + l + (k === 'positions' || k === 'orders' ? ' <span data-n="' + k + '"></span>' : '') + '</button>').join('') + '</div>'
-    + (phone ? '' : '<div class="tb-tools"><select class="tb-sel" data-range aria-label="Time range" hidden></select><label class="tb-check"><input type="checkbox" data-only>This Market Only</label><button class="btn sm tb-red tb-all" data-act="all" hidden></button></div>')
+  const ranges = '<span class="tb-ranges" data-ranges role="group" aria-label="Time range" hidden>' + RANGES.map(([v, l, long]) => '<button class="tb-chip" data-days="' + v + '" aria-label="' + long + '" title="' + long + '">' + l + '</button>').join('') + '</span>';
+  /* the phone trade screen links on to the Portfolio screen from the end of the tab row (design A, no bottom menu) */
+  const more = phone && !portfolio ? '<a class="tb-pf" href="#/portfolio">Portfolio ' + ICON.chev + '</a>' : '';
+  el.innerHTML = '<div class="tb-bar"><div class="tb-tabs" role="tablist" aria-label="Positions and orders">' + tabs.map(([k, l]) => '<button role="tab" data-tab="' + k + '">' + l + (k === 'positions' || k === 'orders' ? ' <span data-n="' + k + '"></span>' : '') + '</button>').join('') + '</div>' + more
+    + (phone ? '' : '<div class="tb-tools">' + ranges + '<label class="tb-check"><input type="checkbox" data-only>This Market Only</label><button class="btn sm tb-red tb-all" data-act="all" hidden></button></div>')
     + '</div>'
-    + (phone ? '<div class="tb-sub" hidden><span class="tb-subtabs">' + SUB_TABS.map(([k, l]) => '<button class="tb-chip" data-sub="' + k + '">' + l + '</button>').join('') + '</span><select class="tb-sel" data-range aria-label="Time range"></select></div><div class="tb-bulk" hidden>' + (portfolio ? '' : '<select class="tb-sel" data-scope aria-label="Markets shown"><option value="">All Markets</option><option value="1" data-scope-one></option></select>') + '<button class="btn sm tb-red" data-act="all"></button></div>' : '')
-    + '<div class="tb-body"></div>';
+    + (phone ? '<div class="tb-sub" hidden><span class="tb-subtabs">' + SUB_TABS.map(([k, l]) => '<button class="tb-chip" data-sub="' + k + '">' + l + '</button>').join('') + '</span>' + ranges + '</div><div class="tb-bulk" hidden>' + (portfolio ? '' : '<span class="tb-scope" role="group" aria-label="Markets shown"><button class="tb-chip" data-scope="">All Markets</button><button class="tb-chip" data-scope="1"></button></span>') + '<button class="btn sm tb-red" data-act="all"></button></div>' : '')
+    + '<div class="tb-body"></div>'
+    + (phone ? '' : '<div class="tb-total-row" hidden><span>Unrealized PnL <b data-t-pnl></b></span><span>Margin Used <b data-t-margin></b></span><span>Account Leverage <b data-t-lev></b></span></div>');
   const body = el.querySelector('.tb-body');
-  const range = el.querySelector('[data-range]');
-  range.innerHTML = RANGES.map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('');
-  range.value = view.range;
+  const range = el.querySelector('[data-ranges]');
+  const foot = el.querySelector('.tb-total-row');
   const swipe = phone ? createSwipe(body) : null;
 
   const accountId = () => ctx.store.get().accountId;
@@ -94,7 +97,12 @@ function mountTables(el, ctx, opts) {
 
   function chrome(tab) {
     el.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === (phone && PAST.includes(tab) ? 'history' : tab))));
-    for (const k of ['positions', 'orders']) setText(el.querySelector('[data-n="' + k + '"]'), loaded[k] ? '(' + data[k].length + ')' : '');
+    for (const k of ['positions', 'orders']) {
+      const n = el.querySelector('[data-n="' + k + '"]');
+      setText(n, loaded[k] ? String(data[k].length) : '');
+      n.classList.toggle('zero', !!loaded[k] && !data[k].length);
+    }
+    el.querySelectorAll('[data-days]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.days === view.range)));
     const past = PAST.includes(tab);
     const signedIn = ctx.store.get().session.signedIn;
     const p = perms();
@@ -108,12 +116,32 @@ function mountTables(el, ctx, opts) {
       el.querySelector('.tb-bulk').hidden = !(signedIn && (show || !portfolio));
       el.querySelector('.tb-sub').hidden = !past || !signedIn;
       el.querySelectorAll('[data-sub]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sub === tab)));
-      const sc = el.querySelector('[data-scope]');
-      if (sc) { setText(sc.querySelector('[data-scope-one]'), ctx.store.get().market + ' Only'); sc.value = onlyThis() ? '1' : ''; }
+      el.querySelectorAll('[data-scope]').forEach((b) => {
+        if (b.dataset.scope) setText(b, ctx.store.get().market + ' Only');
+        b.setAttribute('aria-pressed', String(!!b.dataset.scope === onlyThis()));
+      });
+      range.hidden = !past;
     } else {
       range.hidden = !past || !signedIn;
       el.querySelector('[data-only]').checked = onlyThis();
     }
+  }
+
+  /* the account line under the positions: shown while the rows leave room for it */
+  function totals() {
+    if (!foot) return;
+    const a = ctx.account();
+    const list = data.positions || [];
+    const table = body.querySelector('table[data-t=positions]');
+    const room = el.clientHeight - el.querySelector('.tb-bar').offsetHeight;
+    const show = !!a && !!table && list.length > 0 && table.offsetHeight + 32 <= room;
+    foot.hidden = !show;
+    if (!show) return;
+    const pnl = foot.querySelector('[data-t-pnl]');
+    setText(pnl, usd(a.unrealizedPnl, { sign: true }));
+    pnl.className = tone(a.unrealizedPnl);
+    setText(foot.querySelector('[data-t-margin]'), usd(a.marginUsed));
+    setText(foot.querySelector('[data-t-lev]'), (a.equity > 0 ? (list.reduce((sum, p) => sum + p.notional, 0) / a.equity).toFixed(1) : '0.0') + '\u00d7');
   }
 
   /* one message instead of the list (empty, signed out, loading, error) */
@@ -123,6 +151,7 @@ function mountTables(el, ctx, opts) {
     cache.clear();
     inline = null;
     body.innerHTML = html;
+    totals();
     fades();
   }
 
@@ -176,6 +205,7 @@ function mountTables(el, ctx, opts) {
         }).join('') + '</tr></thead><tbody></tbody></table>' + moreBtn;
     }
     reconcile(tab, rows, cols, p, force);
+    totals();
     fades();
   }
 
@@ -391,8 +421,18 @@ function mountTables(el, ctx, opts) {
     const r = await send(ctx, () => ctx.engine.cancelOrder({ accountId: accountId(), orderId: order.id }));
     btn.disabled = false;
     if (!report(ctx, r)) return;
+    const accId = accountId();
     const what = order.type === 'take-profit' && order.wholePosition ? 'Take Profit Removed' : order.type === 'stop-loss' && order.wholePosition ? 'Stop Loss Removed' : 'Order Cancelled';
-    ctx.toast({ title: what, body: (order.side === 'buy' ? 'Buy ' : 'Sell ') + (order.wholePosition ? order.market : size(order.size, m) + ' ' + m.base + ' @ ' + price(order.price || order.triggerPrice, m)) });
+    /* the shell toast has no action button yet: it ignores `action` until it gains one, then Undo works as is */
+    ctx.toast({ title: what, body: (order.side === 'buy' ? 'Buy ' : 'Sell ') + (order.wholePosition ? order.market : size(order.size, m) + ' ' + m.base + ' @ ' + price(order.price || order.triggerPrice, m)), action: { label: 'Undo', onClick: () => restore(accId, order) } });
+  }
+
+  /* Undo a cancel: put a position's TP / SL back, or place the unfilled rest again (a new order, at the back of the queue). */
+  async function restore(id, order) {
+    const req = order.wholePosition
+      ? () => ctx.engine.setPositionTpSl({ accountId: id, market: order.market, [order.type === 'take-profit' ? 'tp' : 'sl']: order.triggerPrice })
+      : () => ctx.engine.placeOrder({ accountId: id, market: order.market, side: order.side, type: order.triggered ? 'limit' : order.type, size: Number((order.size - order.filled).toFixed(ctx.market(order.market).sizeDecimals)), price: order.price || undefined, triggerPrice: order.triggered ? undefined : order.triggerPrice || undefined, tif: order.tif, reduceOnly: order.reduceOnly, tp: order.tp || undefined, sl: order.sl || undefined });
+    if (report(ctx, await send(ctx, req))) ctx.toast({ title: 'Order Restored', body: order.market, tone: 'ok' });
   }
 
   function openFor(btn, title, mount) {
@@ -479,8 +519,8 @@ function mountTables(el, ctx, opts) {
     on(el, 'submit', '.tb-inline', (e, f) => { e.preventDefault(); sendInline(f); }),
     on(el, 'keydown', '.tb-inline', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endInline(true); } }),
     on(el, 'change', '[data-only]', (e, c) => setOnly(c.checked)),
-    on(el, 'change', '[data-scope]', (e, c) => setOnly(!!c.value)),
-    on(el, 'change', '[data-range]', (e, c) => { view.range = c.value; paint(); }),
+    on(el, 'click', '[data-scope]', (e, b) => setOnly(!!b.dataset.scope)),
+    on(el, 'click', '[data-days]', (e, b) => { view.range = b.dataset.days; paint(); }),
     on(el, 'click', '[data-signin]', (e) => { e.preventDefault(); ctx.signIn(); }),
     ctx.store.watch(['accountId', 'session'], watch),
     ctx.store.watch(['accounts'], () => paint()),
@@ -494,8 +534,8 @@ function mountTables(el, ctx, opts) {
   body.addEventListener('pointerover', enter);
   body.addEventListener('pointerleave', leave);
   body.addEventListener('scroll', scrolled, { passive: true });
-  const ro = window.ResizeObserver ? new ResizeObserver(fades) : null;
-  if (ro) ro.observe(body);
+  const ro = window.ResizeObserver ? new ResizeObserver(() => { totals(); fades(); }) : null;
+  if (ro) { ro.observe(body); ro.observe(el); }
   watch();
 
   return () => {

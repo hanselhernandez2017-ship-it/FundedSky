@@ -6,7 +6,7 @@ import { on, esc, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { usd, countdown } from '../core/format.js';
 import { navLinks } from '../shell/links.js';
-import { WARN_AT, DANGER_AT } from './parts.js';
+import { WARN_AT, DANGER_AT, usedPct } from './parts.js';
 import { openAccountSheet } from './switcher.js';
 
 const KEY = 'fs.t2.dlwarn';
@@ -56,7 +56,7 @@ function model(a, now) {
   if (!dl) return null;
   const used = dl.used / dl.limit;
   if (used < WARN_AT || hidden(a, used, now)) return null;
-  return { tone: used >= DANGER_AT ? 'no' : 'wa', icon: ICON.warn, lead: 'Daily Loss ' + Math.floor(used * 100 + 1e-6) + '% Used.',
+  return { tone: used >= DANGER_AT ? 'no' : 'wa', icon: ICON.warn, lead: 'Daily Loss ' + usedPct(used) + '% Used.',
     body: usd(dl.left) + ' left today. If equity falls to ' + usd(dl.floor) + ' before 00:00 UTC (in ' + resetIn + '), ' + (dl.action === 'pause' ? 'positions are closed and trading pauses until then.' : 'the account is breached.'), actions: '', close: true };
 }
 

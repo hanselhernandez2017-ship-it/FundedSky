@@ -19,6 +19,12 @@ export function parseNum(text) {
 
 const fixed = (v, d) => (v == null || !isFinite(v) ? '' : v.toFixed(d));
 const floorTo = (v, step, d) => Number((Math.floor(v / step + 1e-9) * step).toFixed(d));
+/* thousands separators without rounding what was typed, put back when a price input is left. Never changed on focus: that
+   would drop the selection a click or Tab just made. parseNum reads them either way. */
+const grouped = (text) => String(text).replace(/,/g, '').replace(/^\d+/, (x) => x.replace(/\B(?=(\d{3})+$)/g, ','));
+const separators = (el) => on(el, 'focusout', 'input[data-sep]', (e, i) => { i.value = grouped(i.value); });
+/* a TP / SL more than 10 times above or below the mark is a typing mistake */
+const MAX_FAR = 10;
 
 export function report(ctx, r) {
   if (r && r.ok === false) {
@@ -123,11 +129,15 @@ export function tpslForm(ctx, accountId, pos) {
       return (v > 0 ? '+' : v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(unit === 'pnl' ? 2 : 1);
     };
 
-    const pair = (k, label, pctLabel, val) => '<div class="tb-pair"><label class="tb-in"><span>' + label + '</span><input class="num" data-px="' + k + '" inputmode="decimal" autocomplete="off" value="' + fixed(val, m.priceDecimals) + '"' + (k === 'tp' && ctx.store.get().layout !== 'phone' ? ' autofocus' : '') + '></label>'
+    /* rows whose Gain / Loss value cannot become a price */
+    const unitBad = {};
+    const inRange = (v) => v > 0 && v <= mark * MAX_FAR && v >= mark / MAX_FAR;
+
+    const pair = (k, label, pctLabel, val) => '<div class="tb-pair"><label class="tb-in"><span>' + label + '</span><input class="num" data-px="' + k + '" data-sep inputmode="decimal" autocomplete="off" value="' + grouped(fixed(val, m.priceDecimals)) + '"' + (k === 'tp' && ctx.store.get().layout !== 'phone' ? ' autofocus' : '') + '></label>'
       + '<label class="tb-in tb-in2"><span>' + pctLabel + '</span><input class="num" data-v="' + k + '" inputmode="decimal" autocomplete="off" aria-label="' + pctLabel + ' for ' + label + '"><i data-u></i></label></div><p class="tb-err" data-err="' + k + '" role="alert" hidden></p>';
 
     el.innerHTML = '<form class="tb-form" novalidate>'
-      + '<div class="tb-note"><span>Entire Position · Triggers On Mark</span><select class="tb-sel" data-unit aria-label="Show target as"><option value="roi">ROI %</option><option value="chg">Change %</option><option value="pnl">PnL $</option></select></div>'
+      + '<div class="tb-note"><span>Entire Position · Triggers On Mark</span></div><div class="tb-units" role="group" aria-label="Show target as">' + [['roi', 'ROI %'], ['chg', 'Change %'], ['pnl', 'PnL $']].map(([v, l]) => '<button type="button" class="tb-chip" data-unit="' + v + '">' + l + '</button>').join('') + '</div>'
       + '<div class="tb-sum"><span>Entry Price</span><b class="num">' + price(pos.entryPrice, m) + '</b><span>Mark Price</span><b class="num" data-mark>' + price(mark, m) + '</b></div>'
       + pair('tp', 'TP Price', 'Gain', pos.tp) + pair('sl', 'SL Price', 'Loss', pos.sl)
       + '<div class="tb-sum"><span>Expected Profit</span><b class="num" data-exp="tp"></b><span>Expected Loss</span><b class="num" data-exp="sl"></b></div>'
@@ -137,11 +147,10 @@ export function tpslForm(ctx, accountId, pos) {
     const q = (s) => el.querySelector(s);
     const px = (k) => q('[data-px="' + k + '"]');
     const vf = (k) => q('[data-v="' + k + '"]');
-    q('[data-unit]').value = unit;
-
     const problem = (k, v) => {
       if (v == null) return '';
       if (!(v > 0)) return 'Enter a price above 0.';
+      if (!inRange(v)) return (k === 'tp' ? 'Take profit' : 'Stop loss') + ' is too far from the mark price (' + price(mark, m) + ').';
       const above = (k === 'tp') === long;
       if (above ? v <= mark : v >= mark) return (k === 'tp' ? 'Take profit' : 'Stop loss') + ' must be ' + (above ? 'above' : 'below') + ' the mark price (' + price(mark, m) + ') for a ' + pos.side + '.';
       return '';
@@ -154,16 +163,24 @@ export function tpslForm(ctx, accountId, pos) {
 
     function check() {
       let bad = false;
+      const found = {};
       for (const k of ['tp', 'sl']) {
         const v = parseNum(px(k).value);
-        const msg = changed(k) ? problem(k, v) : '';
+        const typed = v != null && !isFinite(v);
+        const msg = unitBad[k] || (typed ? 'Enter a number.' : changed(k) ? problem(k, v) : '');
+        found[k] = v;
         const err = q('[data-err="' + k + '"]');
         setText(err, msg);
         err.hidden = !msg;
         px(k).closest('.tb-in').classList.toggle('bad', !!msg);
         px(k).setAttribute('aria-invalid', String(!!msg));
+        vf(k).closest('.tb-in').classList.toggle('bad', !!unitBad[k]);
         if (msg) bad = true;
-        const pnl = v > 0 ? dir * (v - pos.entryPrice) * pos.size : null;
+      }
+      /* no figures while either side is invalid */
+      for (const k of ['tp', 'sl']) {
+        const v = found[k];
+        const pnl = !bad && v > 0 ? dir * (v - pos.entryPrice) * pos.size : null;
         const exp = q('[data-exp="' + k + '"]');
         setText(exp, pnl == null ? '\u2013' : usd(pnl, { sign: true }));
         exp.className = 'num ' + tone(pnl);
@@ -174,7 +191,12 @@ export function tpslForm(ctx, accountId, pos) {
     }
     function syncUnits() {
       el.querySelectorAll('[data-u]').forEach((x) => setText(x, unit === 'pnl' ? '$' : '%'));
-      for (const k of ['tp', 'sl']) vf(k).value = shown(parseNum(px(k).value));
+      el.querySelectorAll('[data-unit]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.unit === unit)));
+      for (const k of ['tp', 'sl']) {
+        const v = parseNum(px(k).value);
+        unitBad[k] = '';
+        vf(k).value = inRange(v) ? shown(v) : '';
+      }
     }
     syncUnits();
     check();
@@ -199,21 +221,25 @@ export function tpslForm(ctx, accountId, pos) {
     });
     q('[data-remove]').addEventListener('click', () => save({ tp: null, sl: null }, 'TP / SL Removed'));
     const offs = [
-      on(el, 'input', '[data-px]', (e, i) => { serverMsg = ''; vf(i.dataset.px).value = shown(parseNum(i.value)); check(); }),
+      on(el, 'input', '[data-px]', (e, i) => { const k = i.dataset.px; const v = parseNum(i.value); serverMsg = ''; unitBad[k] = ''; vf(k).value = inRange(v) ? shown(v) : ''; check(); }),
       on(el, 'input', '[data-v]', (e, i) => {
         const k = i.dataset.v;
         const raw = i.value.trim();
         let v = parseNum(raw);
         serverMsg = '';
-        if (v == null) px(k).value = '';
-        else if (isFinite(v)) {
+        unitBad[k] = '';
+        if (v == null || /^[+\-\u2212]?\.?$/.test(raw)) px(k).value = '';
+        else {
           /* an unsigned number means "gain" in the TP row and "loss" in the SL row */
           if (k === 'sl' && !/^[+\-\u2212]/.test(raw)) v = -v;
-          px(k).value = fixed(fromUnit(v), m.priceDecimals);
+          const to = isFinite(v) ? fromUnit(v) : NaN;
+          if (inRange(to)) px(k).value = grouped(fixed(to, m.priceDecimals));
+          else { px(k).value = ''; unitBad[k] = 'That ' + (k === 'tp' ? 'gain' : 'loss') + ' is out of range. Enter a smaller value.'; }
         }
         check();
       }),
-      on(el, 'change', '[data-unit]', (e, s) => { unit = s.value; try { localStorage.setItem(UNIT_KEY, unit); } catch (err) { /* private mode */ } syncUnits(); }),
+      on(el, 'click', '[data-unit]', (e, b) => { unit = b.dataset.unit; try { localStorage.setItem(UNIT_KEY, unit); } catch (err) { /* private mode */ } syncUnits(); check(); }),
+      separators(el),
       ctx.engine.subscribe('ticker', { market: pos.market }, (t) => { mark = t.mark; setText(q('[data-mark]'), price(mark, m)); check(); })
     ];
     return () => offs.forEach((f) => f());
@@ -232,7 +258,7 @@ export function closeLimitForm(ctx, accountId, pos) {
     let touched = false;
     el.innerHTML = '<form class="tb-form" novalidate>'
       + '<div class="tb-note"><span>Reduce Only · ' + (long ? 'Sell' : 'Buy') + ' ' + esc(pos.market) + '</span></div>'
-      + '<div class="tb-in"><label for="tb-clp">Price</label><input id="tb-clp" class="num" data-px inputmode="decimal" autocomplete="off"' + (ctx.store.get().layout !== 'phone' ? ' autofocus' : '') + '><button type="button" class="tb-chip" data-mid>Mid</button></div>'
+      + '<div class="tb-in"><label for="tb-clp">Price</label><input id="tb-clp" class="num" data-px data-sep inputmode="decimal" autocomplete="off"' + (ctx.store.get().layout !== 'phone' ? ' autofocus' : '') + '><button type="button" class="tb-chip" data-mid>Mid</button></div>'
       + '<div class="tb-chips" role="group" aria-label="Share of the position">' + [25, 50, 75, 100].map((p) => '<button type="button" class="tb-chip" data-pct="' + p + '" aria-pressed="' + (p === 100) + '">' + p + '%</button>').join('') + '</div>'
       + '<div class="tb-sum"><span>Size</span><b class="num" data-size></b><span>Est. PnL</span><b class="num" data-est></b></div>'
       + '<p class="tb-hint" data-hint hidden></p><p class="tb-err" data-server role="alert" hidden></p>'
@@ -255,9 +281,10 @@ export function closeLimitForm(ctx, accountId, pos) {
       q('[data-server]').hidden = !serverMsg;
       q('[data-save]').disabled = busy || !ok;
     }
-    const mid = () => { if (book) input.value = fixed(book.mid, m.priceDecimals); };
+    const mid = () => { if (book) input.value = grouped(fixed(book.mid, m.priceDecimals)); };
     check();
     const offs = [
+      separators(el),
       ctx.engine.subscribe('book', { market: pos.market, depth: 1 }, (b) => { const first = !book; book = b; if (first && !touched) { mid(); if (document.activeElement === input) input.select(); } check(); }),
       on(el, 'input', '[data-px]', () => { touched = true; serverMsg = ''; check(); }),
       on(el, 'click', '[data-mid]', () => { touched = true; mid(); check(); }),
@@ -286,23 +313,24 @@ export function orderForm(ctx, accountId, order) {
     const m = ctx.market(order.market);
     const partly = order.filled > 0;
     const remaining = Number((order.size - order.filled).toFixed(m.sizeDecimals));
-    const start = { price: fixed(order.price, m.priceDecimals), triggerPrice: fixed(order.triggerPrice, m.priceDecimals), size: fixed(remaining, m.sizeDecimals) };
+    const start = { price: grouped(fixed(order.price, m.priceDecimals)), triggerPrice: grouped(fixed(order.triggerPrice, m.priceDecimals)), size: grouped(fixed(remaining, m.sizeDecimals)) };
     const labels = { price: 'Limit Price', triggerPrice: 'Trigger (Mark)', size: partly ? 'Remaining Size' : 'Size' };
     const fields = editFields(order);
     let busy = false;
     el.innerHTML = '<form class="tb-form" novalidate><div class="tb-note"><span>' + esc((order.side === 'buy' ? 'Buy ' : 'Sell ') + (TYPE_LABEL[order.type] || order.type) + ' · ' + order.market) + '</span></div>'
-      + fields.map((f) => '<label class="tb-in"><span>' + labels[f] + '</span><input class="num" data-f="' + f + '" inputmode="decimal" autocomplete="off" value="' + start[f] + '"></label>').join('')
+      + fields.map((f) => '<label class="tb-in"><span>' + labels[f] + '</span><input class="num" data-f="' + f + '" data-sep inputmode="decimal" autocomplete="off" value="' + start[f] + '"></label>').join('')
       + '<p class="tb-err" data-server role="alert" hidden></p><button type="submit" class="btn pri tb-wide" data-save disabled>Save Changes</button></form>';
     const q = (s) => el.querySelector(s);
     const patch = () => {
       const out = {};
-      for (const i of el.querySelectorAll('[data-f]')) if (i.value !== start[i.dataset.f]) out[i.dataset.f] = parseNum(i.value);
+      for (const i of el.querySelectorAll('[data-f]')) if (parseNum(i.value) !== parseNum(start[i.dataset.f])) out[i.dataset.f] = parseNum(i.value);
       return out;
     };
     const check = () => {
       const p = Object.values(patch());
       q('[data-save]').disabled = busy || !p.length || !p.every((v) => v > 0);
     };
+    const sep = separators(el);
     const off = on(el, 'input', '[data-f]', () => { q('[data-server]').hidden = true; check(); });
     q('form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -315,7 +343,7 @@ export function orderForm(ctx, accountId, order) {
       ctx.toast({ title: 'Order Changed', body: order.market, tone: 'ok' });
       close();
     });
-    return off;
+    return () => { sep(); off(); };
   };
 }
 

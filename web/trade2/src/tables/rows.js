@@ -31,7 +31,9 @@ export function triggerText(r, m) {
 }
 
 const nearLiq = (r) => !!r.liqPrice && Math.abs(r.markPrice - r.liqPrice) / r.markPrice <= 0.1;
-const liqHtml = (r, m) => num(r.liqPrice ? price(r.liqPrice, m) : DASH, 'wa' + (nearLiq(r) ? ' tb-near' : ''));
+/* A small short can put the liquidation price many times above the mark; past 10 times it says nothing useful. */
+const hasLiq = (r) => r.liqPrice > 0 && r.liqPrice <= r.markPrice * 10;
+const liqHtml = (r, m) => (hasLiq(r) ? num(price(r.liqPrice, m), 'wa' + (nearLiq(r) ? ' tb-near' : '')) : '<span class="fa" title="No liquidation price in a reachable range">\u2014</span>');
 const fundNote = (r) => 'Funding so far: ' + usd(r.fundingPaid, { sign: true }) + ' (already in your balance)';
 const tpslText = (r, m) => (r.tp ? price(r.tp, m) : '\u2014') + ' / ' + (r.sl ? price(r.sl, m) : '\u2014');
 const roleText = (r) => (r.kind === 'order' ? (r.liquidity === 'maker' ? 'Maker' : 'Taker') : (TYPE_LABEL[r.kind] || cap(r.kind)));
@@ -77,12 +79,12 @@ export function columns(ctx, tab, perms, spark) {
   if (tab === 'positions') return [
     col('market', 'Market', (r) => r.market, (r) => marketBtn(r) + ' ' + sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7'), { left: true, stick: true }),
     col('size', 'Size / Value', (r) => r.notional, (r) => two(num(size(r.size, M(r)) + ' ' + M(r).base, sideCls(r.side)), num(usd(r.notional)))),
-    col('entry', 'Entry Price', (r) => r.entryPrice, (r) => num(price(r.entryPrice, M(r)))),
-    col('mark', 'Mark Price', (r) => r.markPrice, (r) => num(price(r.markPrice, M(r)))),
+    col('entry', 'Entry', (r) => r.entryPrice, (r) => num(price(r.entryPrice, M(r)))),
+    col('mark', 'Mark', (r) => r.markPrice, (r) => num(price(r.markPrice, M(r)))),
     col('liq', 'Liq. Price', (r) => r.liqPrice || 0, (r) => liqHtml(r, M(r))),
     col('margin', 'Margin', (r) => r.margin, (r) => two(num(usd(r.margin)), r.marginMode === 'cross' ? 'Cross' : 'Isolated')),
-    col('pnl', 'Unrealized PnL (ROE)', (r) => r.unrealizedPnl, (r) => '<span title="' + esc(fundNote(r)) + '">' + two(num(usd(r.unrealizedPnl, { sign: true }), tone(r.unrealizedPnl)), num(pct(r.roe), tone(r.unrealizedPnl))) + '</span>'),
-    col('spark', 'Since Entry', null, (r) => spark(r, 76, 26)),
+    col('pnl', 'Unrealized PnL', (r) => r.unrealizedPnl, (r) => '<span title="' + esc(fundNote(r)) + '">' + two(num(usd(r.unrealizedPnl, { sign: true }), tone(r.unrealizedPnl)), num(pct(r.roe), tone(r.unrealizedPnl))) + '</span>'),
+    col('spark', 'Since Entry', null, (r) => spark(r, 64, 22)),
     col('tpsl', 'TP / SL', null, (r) => (perms.canClose
       ? '<button class="tb-edit num" data-act="tpsl" aria-haspopup="dialog" aria-label="Edit TP / SL for ' + esc(r.market) + '">' + tpslText(r, M(r)) + PENCIL + '</button>'
       : num(tpslText(r, M(r))))),
@@ -98,9 +100,9 @@ export function columns(ctx, tab, perms, spark) {
     col('price', 'Price', (r) => r.price || 0, (r) => (hasPrice(r) ? editable('price', price(r.price, M(r)), perms.canClose, 'price') : span('Market', 'mu'))),
     col('size', 'Size', (r) => r.size, (r) => (r.wholePosition ? span('Entire Position', 'mu') : editable('size', size(r.size, M(r)), perms.canClose, 'size'))),
     col('filled', 'Filled', (r) => (r.size ? r.filled / r.size : 0), (r) => num(filledPct(r))),
-    col('reduce', 'Reduce Only', null, (r) => (r.reduceOnly ? 'Yes' : 'No')),
+    col('reduce', 'Reduce Only', null, (r) => (r.reduceOnly ? 'Yes' : 'No'), { left: true }),
     col('trigger', 'Trigger', (r) => r.triggerPrice || 0, (r) => (isTrigger(r) && !r.triggered ? editable('triggerPrice', triggerText(r, M(r)), perms.canClose, 'trigger price') : num(r.triggered ? 'Triggered' : DASH, 'mu'))),
-    col('act', '', null, () => (perms.canCancel ? '<button class="tb-link tb-red" data-act="cancel">Cancel</button>' : ''), { stickR: true, headHtml: perms.canCancel ? '<button class="tb-link tb-red" data-act="cancelall">Cancel All</button>' : '' })
+    col('act', '', null, () => (perms.canCancel ? '<button class="tb-link tb-red" data-act="cancel">Cancel</button>' : ''), { stickR: true })
   ];
   if (tab === 'history') return [
     time('updatedAt'),
@@ -134,14 +136,8 @@ export function columns(ctx, tab, perms, spark) {
 }
 
 /* ---------- phone cards ---------- */
-const kv = (list) => list.map(([label, value]) => '<div class="tb-kv"><span>' + label + '</span><b>' + value + '</b></div>').join('');
+const kv = (list) => list.map(([label, value]) => '<div class="tb-kv' + (label === 'TP / SL' ? ' wide' : '') + '"><span>' + label + '</span><b>' + value + '</b></div>').join('');
 const headRow = (market, pills, right) => '<b class="tb-sym">' + esc(market) + '</b>' + pills + (right ? '<span class="tb-when">' + right + '</span>' : '');
-const tpslChips = (r, m, can) => {
-  const chip = (cls, label, v) => (can
-    ? '<button class="tb-tag ' + (v ? cls : '') + '" data-act="tpsl" aria-haspopup="dialog">' + label + ' <span class="num">' + (v ? price(v, m) : 'Add') + '</span></button>'
-    : '<span class="tb-tag ' + (v ? cls : '') + '">' + label + ' <span class="num">' + (v ? price(v, m) : '\u2014') + '</span></span>');
-  return chip('ok', 'TP', r.tp) + chip('no', 'SL', r.sl);
-};
 const btn = (act, label, cls) => '<button class="btn ' + (cls || '') + '" data-act="' + act + '">' + label + '</button>';
 
 /* -> { parts: [[class, html]], swipe: [[act, label, cls, icon]] } */
@@ -155,9 +151,8 @@ export function cardParts(ctx, tab, r, perms, spark) {
         ['tb-hero', '<div title="' + esc(fundNote(r)) + '"><span class="mu">Unrealized PnL</span><b class="num ' + t + '">' + usd(r.unrealizedPnl, { sign: true }) + '</b></div><span class="pill tb-roe num ' + (t === 'dn' ? 'no' : t === 'up' ? 'ok' : '') + '">ROE ' + pct(r.roe) + '</span>'],
         ['tb-chart', spark(r, 320, 44)],
         ['tb-grid', kv([['Size', num(size(r.size, m) + ' ' + m.base, sideCls(r.side))], ['Entry', num(price(r.entryPrice, m))], ['Mark', num(price(r.markPrice, m))],
-          ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin))], ['Value', num(usd(r.notional))]])],
-        ['tb-tags', tpslChips(r, m, perms.canClose)],
-        ['tb-act', perms.canClose ? btn('closelim', 'Close Limit') + btn('closemkt', 'Close Market') : '']
+          ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin))], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]])],
+        ['tb-act', perms.canClose ? btn('tpsl', 'TP / SL') + btn('closelim', 'Close Limit') + btn('closemkt', 'Close Market') : '']
       ],
       swipe: perms.canClose ? [['tpsl', 'TP / SL', 'sk', PENCIL], ['closemkt', 'Close', 'no', ICON.close]] : []
     };
