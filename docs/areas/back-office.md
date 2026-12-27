@@ -37,6 +37,7 @@ any of its data is fetched, and Home's tiles, Needs a Person, the bell and Searc
 | Home, Users, Support, Team, Analytics, Health, Blog, Packs, Compliance | yes | yes | yes | tickets, notes, approvals, incidents, tax requests for every role; Analytics and Health are open to all staff on purpose |
 | Risk | no | yes | yes | Finance denies and sends back payouts; it does not see the desk, investigations or detection rules |
 | Trading Platforms, Payout Insights | no | yes | yes | handoff and stats (`/risk/stats` risk, finance) |
+| Trading Engine | no | yes | yes | engine status and usage; Risk sends tests, redrives and reviews flags; rollout, webhook registration and account controls are admin only |
 | Fraud | yes | yes | no | blocklist (`LIST_ROLES.blocklist`); `GET /fraud` stays Risk only |
 | Catalog | no | yes | no | `catalog.draft` |
 | Finance and Payouts, Chargebacks and Disputes | yes | no | yes | refunds and disputes (finance, support); Overview and Ledger stay Finance only |

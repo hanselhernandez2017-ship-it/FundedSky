@@ -15,7 +15,10 @@ const BOARDS = {
   finance: ['finance', 'support'], disputes: ['finance', 'support'], affiliates: ['finance'],
   // Risk sends progress announcements (POST /emails/announce)
   emails: ['support', 'risk'], content: ['support'], competitions: ['support', 'risk'], rewards: ['support'], community: ['support'],
-  marketing: [], settings: []
+  marketing: [], settings: [],
+  // Paper Trading Engine controls (web/admin/pages/engine.js): rollout, webhook and account close. Reads for Risk and Finance, like
+  // Trading Platforms; server/pte/adminapi.js decides who may change what
+  engine: ['risk', 'finance']
 };
 const opens = (u, b) => !!u && (u.role === 'admin' || (BOARDS[b] || []).includes(u.role));
 const boardsOf = (u) => Object.keys(BOARDS).filter((b) => opens(u, b));
