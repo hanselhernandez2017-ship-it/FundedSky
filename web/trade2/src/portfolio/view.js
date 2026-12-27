@@ -39,13 +39,11 @@ export function mountPortfolioView(top, perf, ctx) {
     const g = top.querySelector('[data-gauges]');
     g.hidden = !r;
     if (!r) return;
-    const d = r.dailyLoss.used / r.dailyLoss.limit;
-    const m = r.maxLoss.used / r.maxLoss.limit;
     const k = (n) => usd(n, { d: 0 });
-    const day = lossRoom(a, 'daily');
-    const max = lossRoom(a, 'max');
-    g.innerHTML = '<h2>Rules</h2><div class="t2-gs">' + gauge('Daily Loss', d, day.left + ' left', '', lossTone(d), 'Equity floor ' + usd(r.dailyLoss.floor), day.why)
-      + gauge('Max Loss', m, max.left + ' left', '', lossTone(m), 'Equity floor ' + usd(r.maxLoss.floor), max.why)
+    const dayG = () => { const d = r.dailyLoss.used / r.dailyLoss.limit; const day = lossRoom(a, 'daily'); return gauge('Daily Loss', d, day.left + ' left', '', lossTone(d), 'Equity floor ' + usd(r.dailyLoss.floor), day.why); };
+    const maxG = () => { const m = r.maxLoss.used / r.maxLoss.limit; const max = lossRoom(a, 'max'); return gauge('Max Loss', m, max.left + ' left', '', lossTone(m), 'Equity floor ' + usd(r.maxLoss.floor), max.why); };
+    g.innerHTML = '<h2>Rules</h2><div class="t2-gs">' + (r.dailyLoss ? dayG() : '')
+      + (r.maxLoss ? maxG() : '')
       + (r.profitTarget ? gauge('Target', r.profitTarget.progress / r.profitTarget.target, k(Math.max(0, r.profitTarget.progress)), k(r.profitTarget.target), 'sk', 'Profit target') : '') + '</div>';
   }
 
