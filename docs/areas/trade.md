@@ -48,6 +48,9 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
   `thinMaxLev` 3, `thinOiPct` 0.25, `thinMarkets` [], `thinDexes` []); `TRADE_LEV_CAP` (20) caps Hyperliquid's per-market maximum leverage.
 - **Fill realism** (`engine.js` header; tests `tools/qa/trade_fills_realism.test.js`):
   - Market and crossing orders fill on the first book received `execDelayMs` after the order; none within `bookMaxAge`: 409.
+  - A crossing limit walks the book no further than its price or `maxSlipPct` from the mid; a price further through is moved
+    to that bound (stored, rests and reserves there), and its margin and position-cap checks use the walk, not the typed price
+    (`tools/qa/trade_cross_limit.test.js`).
   - Depth a trader takes stays taken for `depthWindowMs` per user (all their accounts), market and side, in memory per server.
   - Waiting limits fill only the size shown at their price (partial fills over time), best price then oldest first.
     TP/SL walk the book within `maxSlipPct`; the rest keeps closing on the next prices.

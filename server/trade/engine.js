@@ -10,7 +10,8 @@
 //                     the next walk starts after it, so splitting a big order gets the same prices as sending it whole.
 //                     In memory per server process.
 //             limit:  a price that crosses the book (after the same delay) fills at once as a taker (walking the book, never past
-//                     the limit price); the rest waits. A waiting limit fills at its price, as a maker, once the other side
+//                     the limit price, nor past maxSlipPct from the mid: a price further through is moved to that bound, the order's
+//                     price from then on); the rest waits. A waiting limit fills at its price, as a maker, once the other side
 //                     reaches it, but only for the size shown at or through its price that this trader has not just taken
 //                     (partial fills over time). Several waiting orders are served best price first, then oldest first.
 //             tp/sl:  reduce-only triggers on the mark price; they then close by walking the book like a market order (within
@@ -520,11 +521,18 @@ function create(o) {
       const levels = book ? (o.side === 'buy' ? book.asks : book.bids) : [];
       const bound = q.mid * (1 + dirn * c.maxSlipPct);
       const takes = o.type === 'market' || crossing(book);
-      const w = takes && book ? take(a, o.market, o.side, levels, sz, o.type === 'market' ? bound : o.px) : null;
+      // a limit that crosses the book is held to the same slippage bound as a market order: a price further through the book than
+      // maxSlipPct from the mid is moved to that bound (a better price for the trader, still within their limit). The walk stops
+      // there, any rest waits (and reserves margin) at that price, and the checks below use it, so a sell limit far below the market
+      // cannot pass the margin and position caps at its own price and then fill near the market.
+      const px = o.type === 'limit' && takes && q.mid > 0 ? INS.roundPx(dirn > 0 ? Math.min(o.px, bound) : Math.max(o.px, bound), ins.szDec) : o.px;
+      const w = takes && book ? take(a, o.market, o.side, levels, sz, o.type === 'market' ? bound : px) : null;
       try {
         if (o.type === 'market' && !(w.filled > 0)) bad(w.skipped > 0 ? `Not enough liquidity for ${ins.label} within ${c.maxSlipPct * 100}% of the price right now: your orders of the last few seconds already took the size near the price. Try again in a few seconds.` : `Not enough liquidity for ${ins.label} within ${c.maxSlipPct * 100}% of the price.`, 409);
-        // the price this order is likely to get, for the margin check: the book walk for market orders, the limit price otherwise
-        const refPx = o.type === 'market' ? w.avg : o.px;
+        // the price this order is likely to get, for the margin and size checks: the book walk for market orders; for a crossing
+        // limit the walk for what fills and its (bounded) price for the rest, never below that price (a buy is checked at its limit
+        // as before; a sell at what it really fills at); a resting limit: its price
+        const refPx = o.type === 'market' ? w.avg : w && w.filled > 0 ? Math.max(px, (w.avg * w.filled + px * (sz - w.filled)) / sz) : px;
         const ntl = sz * refPx; if (!o.reduceOnly && ntl < c.minNotional) bad(`The smallest order is $${c.minNotional} of value.`);
         const inc = !psz || sgn(psz) === dirn ? sz : Math.max(0, sz - Math.abs(psz));
         if (inc > 0 && (Math.abs(psz) + inc) * refPx > c.maxPositionNotional && (!psz || sgn(psz) === dirn)) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
@@ -535,7 +543,7 @@ function create(o) {
         const isLong = dirn > 0;
         if (o.tp != null && (isLong ? o.tp <= refPx : o.tp >= refPx)) bad(`Take profit must be ${isLong ? 'above' : 'below'} the entry price for a ${isLong ? 'long' : 'short'}.`);
         if (o.sl != null && (isLong ? o.sl >= refPx : o.sl <= refPx)) bad(`Stop loss must be ${isLong ? 'below' : 'above'} the entry price for a ${isLong ? 'long' : 'short'}.`);
-        const ord = await t.one('INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,px,sz,lev,reduce_only) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *', [a.id, a.epoch, o.cid, o.market, o.side, o.type, o.px, sz, lev, o.reduceOnly]);
+        const ord = await t.one('INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,px,sz,lev,reduce_only) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *', [a.id, a.epoch, o.cid, o.market, o.side, o.type, px, sz, lev, o.reduceOnly]);
         for (const [k, px] of [['tp', o.tp], ['sl', o.sl]]) if (px != null) {
           const dir = (k === 'tp') === isLong ? 'above' : 'below';
           await t.q("INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,trigger_px,trigger_dir,sz,lev,reduce_only,parent_id,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9,true,$10,'waiting')", [a.id, a.epoch, o.cid + '~' + k, o.market, isLong ? 'sell' : 'buy', k, px, dir, lev, ord.id]);
