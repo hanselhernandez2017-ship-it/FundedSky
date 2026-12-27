@@ -8,6 +8,7 @@ import { usd, countdown } from '../core/format.js';
 import { navLinks } from '../shell/links.js';
 import { WARN_AT, DANGER_AT, usedPct } from './parts.js';
 import { openAccountSheet } from './switcher.js';
+import { watchRules } from './rulewatch.js';
 
 const KEY = 'fs.t2.dlwarn';
 const HOUR = 3600e3;
@@ -64,6 +65,7 @@ export function mountBanner(el, ctx, opts) {
   el.classList.add('ac-bslot');
   if (opts.variant === 'phone') el.classList.add('ph');
   let key = '';
+  watchRules(ctx);
   const paint = () => {
     const a = ctx.store.get().session.signedIn ? ctx.account() : null;
     const m = a ? model(a, ctx.now()) : null;

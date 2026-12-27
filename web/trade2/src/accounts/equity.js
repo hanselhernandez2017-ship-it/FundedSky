@@ -30,7 +30,7 @@ function sample(a, now) {
   const amp = a.startBalance * 0.0045;
   const today = bridge(seeded(a.id + 'today'), midnight, now, a.dayStartEquity, a.equity, 24, a.positionsCount || a.todayPnl ? amp * 0.14 : 0);
   if (!days) return [[midnight - DAY, a.startBalance]].concat(today);
-  const floor = a.rules ? a.rules.maxLoss.floor + amp * 0.5 : 0;
+  const floor = a.rules && a.rules.maxLoss ? a.rules.maxLoss.floor + amp * 0.5 : 0;
   const past = bridge(seeded(a.id), midnight - days * DAY, midnight, a.startBalance, a.dayStartEquity, days * 4, amp * 1.5).map((p) => [p[0], Math.max(floor, p[1])]);
   past[past.length - 1] = [midnight, a.dayStartEquity];
   return past.slice(0, -1).concat(today);
@@ -62,7 +62,7 @@ export function paintEquity(ctx, el, a, opts = {}) {
     const s = v.slice();
     s[s.length - 1] = a.equity;
     const guides = [{ value: a.startBalance, cls: 'start' }];
-    if (opts.floor && a.rules) guides.push({ value: a.rules.maxLoss.floor, cls: 'floor' });
+    if (opts.floor && a.rules && a.rules.maxLoss) guides.push({ value: a.rules.maxLoss.floor, cls: 'floor' });
     const html = sparkSvg(s, { w: opts.w, h: opts.h, tone: a.equity >= a.startBalance ? 'up' : 'dn', guides });
     if (el.spkHtml !== html) { el.spkHtml = html; el.innerHTML = html; }
   });

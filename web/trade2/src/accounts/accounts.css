@@ -169,3 +169,50 @@
 .ac-list .ac-grp+.ac-line{border-top:0}
 .ac-foot{margin:0;padding:0 12px 10px;font-size:11px}
 .ac-key .pill{margin-left:auto}
+/* live rule meter: desktop strip, phone one-line strip, landscape pill. The strip sheds detail as its slot narrows. */
+.ac-rm[hidden]{display:none}
+.ac-rm{min-width:0;font-size:12px;white-space:nowrap}
+.ac-rm-bar{container:rulemeter/inline-size;flex:1 1 0;width:100%}
+.ac-rmb{display:flex;align-items:center;min-width:0;width:100%;text-align:left}
+.ac-rmi{position:relative;display:flex;align-items:center;gap:6px;min-width:0;border-radius:6px}
+.ac-rmi b{font-weight:550}
+.ac-rmi[data-tone=wa] b{color:var(--wa)}
+.ac-rmi[data-tone=no] b{color:var(--no)}
+.ac-rmi[data-tone=ok] b{color:var(--ok)}
+.ac-rmi.flash{animation:ac-flash 1.6s ease-out 1}
+.ac-rm.still .ac-rmi{animation:none}
+@keyframes ac-flash{0%,30%{background-color:var(--not)}100%{background-color:transparent}}
+.ac-rm-bar .ac-rmb{justify-content:center;height:32px}
+.ac-rm-bar .ac-rmi{flex:0 1 auto;padding:4px 16px;border-left:1px solid var(--ln2)}
+.ac-rm-bar .ac-rmi:first-child{border-left:0}
+.ac-rm-bar .ac-rmi[data-tip]{cursor:help}
+.ac-rm-bar .ac-bar{width:64px;min-width:0;flex:0 1 64px}
+.ac-rm-bar .ac-rml .short{display:none}
+.ac-rm-bar .ac-rmt{font-size:11px}
+.ac-rm-bar .ac-rmt:empty{display:none}
+.ac-rm-bar .ac-rmi[data-r=daily] .ac-bar{order:1}
+.ac-rm-bar .ac-rmi[data-r=daily] .ac-rmt{order:2}
+/* "Resets in 4:12:09" is wide, so it goes first */
+@container rulemeter (max-width:860px){.ac-rm-bar .ac-rmi{padding:4px 10px}.ac-rm-bar .ac-rmi[data-r=daily] .ac-rmt,.ac-rm-bar .ac-rmi[data-r=target] .ac-rmt{display:none}}
+@container rulemeter (max-width:640px){.ac-rm-bar .ac-rml .long{display:none}.ac-rm-bar .ac-rml .short{display:inline}.ac-rm-bar .ac-bar{width:36px;flex-basis:36px}}
+@container rulemeter (max-width:500px){.ac-rm-bar .ac-rmi{flex-direction:column;align-items:stretch;gap:0;padding:2px 8px;line-height:13px;font-size:11px}.ac-rm-bar .ac-rml{display:none}.ac-rm-bar .ac-rmi::before{font-size:10px;color:var(--mu)}.ac-rm-bar .ac-rmi[data-r=daily]::before{content:"Daily Left"}.ac-rm-bar .ac-rmi[data-r=max]::before{content:"Max Left"}.ac-rm-bar .ac-rmi[data-r=target]::before{content:"Target"}.ac-rm-bar .ac-bar{display:none}.ac-rm-bar .ac-rmt{display:none}}
+.ac-rmf{overflow:hidden;text-overflow:ellipsis;min-width:0;color:var(--t2)}
+.ac-rm-bar .ac-rmf{padding-left:8px}
+/* phone: two halves of one line; the 36px strip takes taps over 44px */
+.ac-rm-phone{border-bottom:1px solid var(--ln2)}
+.ac-rm-phone .ac-rmb{position:relative;gap:12px;height:36px;padding:0 12px 0 16px}
+.ac-rm-phone .ac-rmb::before{content:"";position:absolute;left:0;right:0;top:-4px;bottom:-4px}
+.ac-rm-phone .ac-rmb>svg{flex:0 0 auto;width:14px;height:14px;color:var(--mu)}
+.ac-rm-phone .ac-rmi{flex:1 1 0;justify-content:space-between;height:28px;padding:0 4px 3px}
+.ac-rm-phone .ac-rmt{display:none}
+.ac-rm-phone .ac-bar{position:absolute;left:4px;right:4px;bottom:1px;height:2px}
+.ac-rm-phone .pill+.ac-rmf{flex:1}
+@media (max-width:360px){.ac-rm-phone .ac-rmb{gap:8px;padding:0 8px 0 12px;font-size:11px}.ac-rm-phone .ac-rmi{gap:4px;padding-left:2px;padding-right:2px}}
+/* landscape: one small pill */
+.ac-rm-land{display:inline-block;height:auto;padding:0;background:none}
+.ac-rm-land .ac-rmb{position:relative;width:auto;height:30px;padding:0 6px;border:1px solid var(--ln2);border-radius:999px;background:var(--p1)}
+.ac-rm-land .ac-rmb::before{content:"";position:absolute;left:0;right:0;top:-7px;bottom:-7px}
+.ac-rm-land .ac-rmi{padding:2px 6px 4px;border-radius:999px}
+.ac-rm-land .ac-rmt{display:none}
+.ac-rm-land .ac-bar{position:absolute;left:8px;right:8px;bottom:0;height:2px}
+.ac-rm-land .ac-rmb>.pill{margin:0 -2px}

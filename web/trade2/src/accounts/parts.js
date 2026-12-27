@@ -40,15 +40,18 @@ export const whole = (n) => usd(n, { d: 0 });
 export function ruleRows(a) {
   const r = a.rules;
   if (!r) return [];
-  const df = r.dailyLoss.used / r.dailyLoss.limit;
-  const mf = r.maxLoss.used / r.maxLoss.limit;
-  const pause = r.dailyLoss.action === 'pause';
-  const out = [
-    { key: 'daily', label: 'Daily Loss', value: whole(r.dailyLoss.used), limit: whole(r.dailyLoss.limit), frac: df, tone: lossTone(df), left: usd(r.dailyLoss.left) + ' left today',
-      tip: (pause ? 'Trading pauses' : 'Breached') + ' if equity falls to ' + usd(r.dailyLoss.floor) + ' before 00:00 UTC. Measured from your equity at 00:00 UTC, and it resets then.' },
-    { key: 'max', label: 'Max Loss', value: whole(r.maxLoss.used), limit: whole(r.maxLoss.limit), frac: mf, tone: lossTone(mf), left: usd(r.maxLoss.left) + ' left',
-      tip: 'Breached if equity falls to ' + usd(r.maxLoss.floor) + ' at any time. Measured from your starting balance of ' + usd(a.startBalance) + '.' }
-  ];
+  const out = [];
+  if (r.dailyLoss) {
+    const df = r.dailyLoss.used / r.dailyLoss.limit;
+    const pause = r.dailyLoss.action === 'pause';
+    out.push({ key: 'daily', label: 'Daily Loss', value: whole(r.dailyLoss.used), limit: whole(r.dailyLoss.limit), frac: df, tone: lossTone(df), left: usd(r.dailyLoss.left) + ' left today',
+      tip: (pause ? 'Trading pauses' : 'Breached') + ' if equity falls to ' + usd(r.dailyLoss.floor) + ' before 00:00 UTC. Measured from your equity at 00:00 UTC, and it resets then.' });
+  }
+  if (r.maxLoss) {
+    const mf = r.maxLoss.used / r.maxLoss.limit;
+    out.push({ key: 'max', label: 'Max Loss', value: whole(r.maxLoss.used), limit: whole(r.maxLoss.limit), frac: mf, tone: lossTone(mf), left: usd(r.maxLoss.left) + ' left',
+      tip: 'Breached if equity falls to ' + usd(r.maxLoss.floor) + ' at any time. Measured from your starting balance of ' + usd(a.startBalance) + '.' });
+  }
   if (r.profitTarget) {
     const p = r.profitTarget;
     const done = p.progress >= p.target;
