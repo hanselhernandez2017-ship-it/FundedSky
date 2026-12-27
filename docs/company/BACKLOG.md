@@ -75,3 +75,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [RISK/owner] Crossing-limit hotfix: on production, find open limit orders placed before the fix whose price is >5% from the mid (e.g. sells resting near $1) and cancel them with an audit reason; and run /tmp/team/trade2/live/risk_cross_limit.sql (read-only) to check for past abuse. Needs the owner (Railway Postgres query tab).
 - [ENG] engine.js placeOrder: refuse with 409 when q.mid is missing instead of leaving a typed price unbounded; price improvement for resting fills.
 - [SUP] Tell the trader when a limit priced far through the market is saved at the 5% slippage bound (order reason / ticket hint / Help Center line).
+- [QA/ENG] Crawler: app Resources "Buy" reaches checkout with a 400 on /api/cart/price (seen in Trade 2 QA 2026-12-27; re-check; checkout is off with no processor).
