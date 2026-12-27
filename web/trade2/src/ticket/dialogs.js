@@ -1,6 +1,7 @@
 /* The order confirm (spec §6.3) and the ticket settings (spec §6.2). */
 
 import { esc, on } from '../core/dom.js';
+import { selectHtml } from './view.js';
 
 const SWITCHES = [['confirmOrders', 'Confirm Orders', 'Ask before an order is sent'], ['orderLines', 'Show Order Lines On Chart', 'Positions, orders and TP / SL'], ['flash', 'Flash Prices', 'Highlight price changes']];
 
@@ -11,7 +12,7 @@ function setPref(ctx, k, v) {
 export function settingsHtml(ctx) {
   const p = ctx.store.get().prefs || {};
   return SWITCHES.map(([k, label, hint]) => '<label class="tk-sw"><span><b>' + label + '</b><small>' + hint + '</small></span><input type="checkbox" data-pref="' + k + '"' + (p[k] !== false ? ' checked' : '') + '></label>').join('')
-    + '<label class="tk-sw"><span><b>Default Size Unit</b><small>Coin or US dollars</small></span><select data-pref="sizeUnit"><option value="coin"' + (p.sizeUnit !== 'usd' ? ' selected' : '') + '>Coin</option><option value="usd"' + (p.sizeUnit === 'usd' ? ' selected' : '') + '>USD</option></select></label>';
+    + '<label class="tk-sw"><span><b>Default Size Unit</b><small>Coin or US dollars</small></span>' + selectHtml('data-pref="sizeUnit"', '<option value="coin"' + (p.sizeUnit !== 'usd' ? ' selected' : '') + '>Coin</option><option value="usd"' + (p.sizeUnit === 'usd' ? ' selected' : '') + '>USD</option>') + '</label>';
 }
 
 export function bindSettings(ctx, root) {

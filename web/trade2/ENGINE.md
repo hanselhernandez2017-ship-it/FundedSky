@@ -165,6 +165,8 @@ NO_LIQUIDITY UNKNOWN_ORDER UNKNOWN_MARKET UNKNOWN_ACCOUNT NOT_SUPPORTED RATE_LIM
   - A limit that crosses the book takes liquidity. A resting limit fills as maker when the book crosses it, partially (up to
     60% of the touch level each tick).
   - Stops trigger on mark. TP / SL trigger on mark and close the whole position.
+  - A stop limit that is marketable when it triggers fills at once as taker (up to its limit price); the rest waits as maker.
+    A limit with IOC is always taker. Money in refusal messages is formatted (`core/format.js` `usd`).
   - Fees: 0.045% taker, 0.015% maker.
   - Margin:
     - Cross: initial margin = notional ÷ leverage; maintenance = notional × 0.5 ÷ max leverage.

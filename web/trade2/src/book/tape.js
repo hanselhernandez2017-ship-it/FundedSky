@@ -4,7 +4,9 @@
 import { on, setText, esc } from '../core/dom.js';
 import { price, time } from '../core/format.js';
 import { watchBookPrefs } from './prefs.js';
-import { unitOf, amount, pickPrice, watchStale } from './common.js';
+import { unitOf, unitName, amount, pickPrice, watchStale } from './common.js';
+import { menuHtml, bindMenus } from './menu.js';
+import { setBookPrefs } from './prefs.js';
 
 const BIG_USD = 100000;
 
@@ -14,6 +16,7 @@ export function mountTrades(el, ctx, opts) {
   let undo = [];
   let gen = 0;
   const stop = () => { undo.forEach((f) => f()); undo = []; };
+  const slot = opts.toolsSlot || null;
 
   async function build() {
     const my = ++gen;
@@ -21,8 +24,9 @@ export function mountTrades(el, ctx, opts) {
     const m = ctx.market();
     const unit = unitOf(ctx);
     el.setAttribute('aria-hidden', 'true');
-    el.innerHTML = '<div class="bk-h"><span>Price</span><span>Size' + (unit === 'usd' ? ' (USD)' : m.base.length > 6 ? '' : ' (' + esc(m.base) + ')') + '</span><span>Time</span></div><div class="bk-list"></div><div class="bk-stale pill wa" hidden></div>';
+    el.innerHTML = '<div class="bk-h"><span>Price</span><span>Size' + (slot || (unit !== 'usd' && m.base.length > 6) ? '' : ' (' + esc(unitName(m, unit)) + ')') + '</span><span>Time</span></div><div class="bk-list"></div><div class="bk-stale pill wa" hidden></div>';
     const list = el.querySelector('.bk-list');
+    if (slot) slot.innerHTML = menuHtml('unit', 'Size Unit', unitName(m, unit), [['Size Unit', [['coin', m.base, unit === 'coin'], ['usd', 'USD', unit === 'usd']]]]);
     const row = (t, fresh) => '<div class="bk-t ' + t.side + (t.price * t.size >= BIG_USD ? ' big' : '') + (fresh ? ' new' : '') + '" data-price="' + t.price + '"><span class="num ' + (t.side === 'buy' ? 'up' : 'dn') + '" title="' + (t.side === 'buy' ? 'Buy' : 'Sell') + '">' + price(t.price, m) + '</span><span class="num">' + amount(t.size, t.price, m, unit) + '</span><span class="num mu">' + time(t.time) + '</span></div>';
     const first = await ctx.engine.getTrades({ market: m.id, limit: max });
     if (my !== gen) return;
@@ -40,8 +44,9 @@ export function mountTrades(el, ctx, opts) {
   const offs = [
     on(el, 'click', '.bk-t', (e, r) => pickPrice(ctx, Number(r.dataset.price))),
     watchBookPrefs((s, patch) => { if ('unit' in patch) build(); }),
-    ctx.store.watch('market', build)
+    ctx.store.watch('market', build),
+    slot ? bindMenus(slot, (key, val) => setBookPrefs({ unit: val })) : () => {}
   ];
   build();
-  return () => { gen++; stop(); offs.forEach((f) => f()); };
+  return () => { gen++; stop(); offs.forEach((f) => f()); if (slot) slot.innerHTML = ''; };
 }

@@ -5,11 +5,12 @@
 export function slider(el, { min = 0, max = 100, step = 1, label = '', ticks = [], snap = 0, text = (v) => String(v), onInput }) {
   el.classList.add('tk-sl');
   el.innerHTML = '<div class="tk-slr" role="slider" tabindex="0" aria-label="' + label + '" aria-valuemin="' + min + '" aria-valuemax="' + max + '">'
-    + '<div class="tk-slt"><i class="tk-slfill"></i>' + ticks.map((t) => '<i class="tk-sldot" data-at="' + t + '" style="left:' + pos(t) + '%"></i>').join('') + '<i class="tk-slth"></i></div></div>';
+    + '<div class="tk-slt"><i class="tk-slfill"></i>' + ticks.map((t) => '<i class="tk-sldot" data-at="' + t + '" style="left:' + pos(t) + '%"></i>').join('') + '<i class="tk-slth"><b class="tk-sltip" aria-hidden="true"></b></i></div></div>';
   const area = el.firstElementChild;
   const track = area.firstElementChild;
   const fill = track.querySelector('.tk-slfill');
   const thumb = track.querySelector('.tk-slth');
+  const tip = thumb.firstElementChild;
   let value = min;
   let off = false;
   let drag = false;
@@ -23,6 +24,7 @@ export function slider(el, { min = 0, max = 100, step = 1, label = '', ticks = [
     thumb.style.left = p;
     area.setAttribute('aria-valuenow', String(value));
     area.setAttribute('aria-valuetext', text(value));
+    tip.textContent = text(Math.round(value));
     track.querySelectorAll('.tk-sldot').forEach((d) => d.classList.toggle('on', Number(d.dataset.at) <= value));
   }
 
@@ -44,13 +46,15 @@ export function slider(el, { min = 0, max = 100, step = 1, label = '', ticks = [
     if (off || e.button) return;
     e.preventDefault();
     drag = true;
+    area.classList.add('drag');
     area.focus({ preventScroll: true });
     try { area.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointer */ }
     at(e.clientX);
   });
   area.addEventListener('pointermove', (e) => { if (drag) at(e.clientX); });
-  area.addEventListener('pointerup', () => { drag = false; });
-  area.addEventListener('pointercancel', () => { drag = false; });
+  const end = () => { drag = false; area.classList.remove('drag'); };
+  area.addEventListener('pointerup', end);
+  area.addEventListener('pointercancel', end);
   area.addEventListener('keydown', (e) => {
     if (off) return;
     const big = (max - min) / 10;
