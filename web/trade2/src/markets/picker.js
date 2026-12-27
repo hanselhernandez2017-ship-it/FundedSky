@@ -198,6 +198,7 @@ export function mountPicker(el, ctx, opts) {
 
   const offs = [
     ctx.engine.subscribe('tickers', {}, (all) => { const first = !tickers.size; tickers = new Map(all.map((t) => [t.market, t])); if (first) render(); else paint(); }),
+    ctx.store.watch('feed', () => render()),
     ctx.store.watch('favs', () => {
       if (onList()) return;
       if (cat === 'favs') {

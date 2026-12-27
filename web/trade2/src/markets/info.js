@@ -80,6 +80,6 @@ export function mountInfo(el, ctx) {
     });
   }
   build();
-  const off = ctx.store.watch('market', build);
+  const off = ctx.store.watch(['market', 'feed'], build);
   return () => { clearInterval(week); unsub(); off(); };
 }

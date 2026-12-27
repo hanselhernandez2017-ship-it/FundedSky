@@ -34,8 +34,17 @@ async function start(setup) {
   }, ['accountId', 'tf', 'favs', 'panes', 'phoneTab', 'market', 'prefs', 'templates', 'alerts', 'tourDone']);
   bindTheme(store, q.get('theme'));
 
+  const session = await engine.getSession();
+  const accounts = await engine.getAccounts();
+  const accQ = forced.accountId || accountQ;
+  let accountId = accQ && accounts.some((a) => a.id === accQ) ? accQ : store.get().accountId;
+  if (!accounts.some((a) => a.id === accountId)) accountId = accounts.length ? (accounts.find((a) => a.id === engine.info.defaultAccountId) || accounts[0]).id : null;
+  /* the account's own engine can have its own markets (engine.useAccount), so the account is chosen before they are read */
+  if (engine.useAccount) await engine.useAccount(accountId);
   const markets = await engine.getMarkets();
+  /* byId keeps every market seen; listed: the ones the current source has */
   const byId = new Map(markets.map((m) => [m.id, m]));
+  let listed = new Set(byId.keys());
   /* the home market: the engine's default, else BTC-PERP, else the first it lists */
   const home = [engine.info.defaultMarket, 'BTC-PERP'].find((id) => byId.has(id)) || markets[0].id;
   if (!byId.has(store.get().market)) store.set({ market: home });
@@ -47,11 +56,6 @@ async function start(setup) {
     if (kept.join() !== saved.join()) store.set({ favs: kept });
   }
   if (forced.market && byId.has(forced.market)) store.set({ market: forced.market });
-  const session = await engine.getSession();
-  const accounts = await engine.getAccounts();
-  const accQ = forced.accountId || accountQ;
-  let accountId = accQ && accounts.some((a) => a.id === accQ) ? accQ : store.get().accountId;
-  if (!accounts.some((a) => a.id === accountId)) accountId = accounts.length ? (accounts.find((a) => a.id === engine.info.defaultAccountId) || accounts[0]).id : null;
   store.set({ markets, accounts, accountId, session });
   /* ?acct= picks the account once: it is saved, then leaves the address, so a later switch survives a refresh. Signed out it
      stays, for the way back from the sign-in page. */
@@ -66,7 +70,7 @@ async function start(setup) {
   }
   if (forced.market && location.hash.indexOf('#/trade/') === 0) location.hash = '#/trade/' + forced.market;
 
-  const router = createRouter(store, { knownMarket: (id) => byId.has(id), defaultMarket: home });
+  const router = createRouter(store, { knownMarket: (id) => listed.has(id), defaultMarket: home });
 
   const ctx = {
     engine, store, router, fmt,
@@ -96,6 +100,24 @@ async function start(setup) {
     store.set({ accounts: list, accountId: keep ? cur : list.length ? (list.find((a) => a.id === engine.info.defaultAccountId) || list[0]).id : null });
   });
   engine.subscribe('session', {}, (se) => store.set({ session: se }));
+  /* an account switch (or its first list row) can move the markets to another engine: read them again, then rebuild */
+  if (engine.useAccount) {
+    let feed = 0;
+    store.watch(['accountId', 'accounts'], async (s) => {
+      try {
+        if (!(await engine.useAccount(s.accountId))) return;
+        const next = await engine.getMarkets();
+        if (!next.length) return;
+        for (const m of next) byId.set(m.id, m);
+        listed = new Set(next.map((m) => m.id));
+        store.set({ markets: next, feed: ++feed, chartReload: Date.now() });
+        const cur = store.get();
+        if (listed.has(cur.market)) return;
+        const to = listed.has(home) ? home : next[0].id;
+        if (cur.screen === 'trade') router.go('trade', to); else store.set({ market: to });
+      } catch (e) { console.warn('[t2] markets', e.message); }
+    });
+  }
   engine.subscribe('status', {}, (st) => store.set({ conn: st }));
 
   await engine.connect();

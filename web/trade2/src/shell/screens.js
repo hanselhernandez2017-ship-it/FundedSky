@@ -32,7 +32,7 @@ export function initMiniPrice(root, ctx) {
   };
   const scroll = () => { if (!queued) { queued = true; requestAnimationFrame(check); } };
   addEventListener('scroll', scroll, { passive: true });
-  const off = ctx.store.watch('market', watch);
+  const off = ctx.store.watch(['market', 'feed'], watch);
   return () => { unsub(); off(); removeEventListener('scroll', scroll); };
 }
 

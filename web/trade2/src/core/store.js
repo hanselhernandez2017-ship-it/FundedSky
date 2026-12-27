@@ -9,7 +9,8 @@
      market      market id, e.g. 'BTC-USD'      set by the router
      accountId   selected account id            set by accounts
      accounts    Account[] (latest snapshot)    set by main.js from engine 'accounts'
-     markets     Market[] (static list)         set by main.js at boot
+     markets     Market[] (static list)         set by main.js at boot, and again when the account's engine changes
+     feed        counter, bumps with that change: areas rebuild what shows a market
      tf          chart timeframe '1m'..'1d'     chart
      phoneTab    'chart' | 'book' | 'trades' | 'info'   shell (phone)
      panes       { tbh } desktop splitter sizes  shell (saved)

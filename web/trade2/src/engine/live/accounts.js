@@ -202,7 +202,9 @@ export function toBook(st, accountId) {
     if (!own.has(k) && o.sz == null && pos.has(o.market)) own.set(k, o);
     else rows.push(o);
   }
-  const orders = rows.map((o) => toOrder(o, accountId));
+  /* an engine account cannot drop one bracket leg before the entry fills: a waiting TP / SL has no Cancel */
+  const engine = !!(st.acct && st.acct.engine === 'pte');
+  const orders = rows.map((o) => toOrder(o, accountId, engine && o.status === 'waiting' && (o.type === 'tp' || o.type === 'sl') ? { noCancel: true } : {}));
   const idx = new Map(orders.map((o) => [o.id, o]));
   for (const k of kids) {
     const parent = idx.get(String(k.parent));

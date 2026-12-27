@@ -64,6 +64,12 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     return toCaps((c && c.st.acct.caps) || (row && row.caps));
   };
   /* changed in place: the UI holds on to the engine's capabilities object */
+  /* an account on the Paper Trading Engine has its own markets: its server id, else null */
+  const engineSid = (sid) => {
+    const c = full.get(sid);
+    const row = rows.get(sid);
+    return (row && row.engine === 'pte') || (c && c.st.acct.engine === 'pte') ? sid : null;
+  };
   const applyCaps = () => { Object.assign(capabilities, capsOf(selected)); };
   const select = (sid) => {
     selected = sid;
@@ -143,10 +149,11 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     const all = accountsNow();
     for (const s of subs.accounts) safe(s.cb, all);
   }
-  /* the stream follows the newest account subscription; the others are polled */
+  /* the stream follows the newest account subscription; the others are polled. Its market events come from that account's
+     engine, so an engine account on screen keeps the stream, and an engine account that is not on screen never gets it. */
   function follow() {
-    const newest = [...subs.account].sort((a, b) => b.n - a.n)[0];
-    stream.setAccount(newest ? serverId(newest.params.accountId) : null);
+    const newest = [...subs.account].sort((a, b) => b.n - a.n).map((s) => serverId(s.params.accountId));
+    stream.setAccount(engineSid(selected) || newest.find((sid) => !engineSid(sid)) || null);
   }
   function timers() {
     const want = subs.accounts.size || subs.account.size;
@@ -474,6 +481,11 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
 
   return {
     subscribe,
+    useAccount(sid) {
+      select(sid || null);
+      follow();
+      return engineSid(selected);
+    },
     seed(boot) {
       if (boot && boot.accounts) takeList({ accounts: boot.accounts });
       if (boot && boot.account) {

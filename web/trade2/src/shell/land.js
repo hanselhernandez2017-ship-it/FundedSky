@@ -156,7 +156,7 @@ export function initLandscape(root, ctx, openTicket) {
   addEventListener('keydown', escKey);
   const offs = [
     ctx.store.watch(['landscape', 'phoneTab'], sync),
-    ctx.store.watch('market', () => { if (ui) { off(); sync(); } })
+    ctx.store.watch(['market', 'feed'], () => { if (ui) { off(); sync(); } })
   ];
 
   return {

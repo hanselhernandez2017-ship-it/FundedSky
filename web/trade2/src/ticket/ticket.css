@@ -11,6 +11,9 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk-chip{display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-6);height:32px;padding:0 var(--sp-8);border-radius:8px;background:var(--p2);box-shadow:inset 0 0 0 1px var(--ln2);font-weight:600;font-size:12.5px;color:var(--t2);white-space:nowrap;position:relative}
 .tk-chip:hover{box-shadow:inset 0 0 0 1px var(--ln);color:var(--tx)}
 .tk-chip svg{flex:0 0 auto}
+.tk-chip[aria-disabled="true"]{cursor:default;color:var(--mu)}
+.tk-chip[aria-disabled="true"]:hover{box-shadow:inset 0 0 0 1px var(--ln2);color:var(--mu)}
+.tk-chip[aria-disabled="true"] svg{display:none}
 
 /* selects drawn as text chips */
 .tk-sel{position:relative;display:inline-flex;align-items:center;flex:0 0 auto;color:var(--t2)}

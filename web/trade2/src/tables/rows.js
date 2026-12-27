@@ -135,7 +135,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
   const orderSize = (r) => (r.wholePosition ? span('Entire Position', 'mu') : editable('size', size(r.size, M(r)), perms.canClose, 'size'));
   const orderTrigger = (r) => (isTrigger(r) && !r.triggered ? editable('triggerPrice', triggerText(r, M(r)), perms.canClose, 'trigger price') : num(r.triggered ? 'Triggered' : DASH, 'mu'));
   const reduce = col('reduce', 'Reduce Only', null, (r) => (r.reduceOnly ? 'Yes' : 'No'), { left: true });
-  const cancel = col('act', '', null, () => (perms.canCancel ? '<button class="tb-link tb-red" data-act="cancel">Cancel</button>' : ''), { stickR: true });
+  const cancel = col('act', '', null, (r) => (perms.canCancel && !r.noCancel ? '<button class="tb-link tb-red" data-act="cancel">Cancel</button>' : ''), { stickR: true });
   if (tab === 'orders' && narrow) return [
     timeSplit('createdAt'),
     marketSide,
@@ -256,10 +256,10 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
     cells.push(['Reduce Only', r.reduceOnly ? 'Yes' : 'No']);
     if (r.tp || r.sl) cells.push(['TP / SL', num(tpslText(r, m))]);
     const can = perms.canClose && editFields(r).length;
-    const actions = (can ? btn('edit', 'Edit') : '') + (perms.canCancel ? btn('cancel', 'Cancel', 'tb-red') : '');
+    const actions = (can ? btn('edit', 'Edit') : '') + (perms.canCancel && !r.noCancel ? btn('cancel', 'Cancel', 'tb-red') : '');
     const swipe = [];
     if (can) swipe.push(['edit', 'Edit', 'sk', PENCIL]);
-    if (perms.canCancel) swipe.push(['cancel', 'Cancel', 'no', ICON.close]);
+    if (perms.canCancel && !r.noCancel) swipe.push(['cancel', 'Cancel', 'no', ICON.close]);
     return { parts: [['tb-hd', headRow(r.market, sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + (TYPE_LABEL[r.type] || r.type)) + (r.wholePosition ? pill('Position') : ''), when(r.createdAt))], ['tb-grid', kv(cells)], ['tb-act', actions]], swipe };
   }
   const past = (pills, at, cells) => ({ parts: [['tb-hd', headRow(r.market, pills, when(at))], ['tb-grid', kv(cells)]], swipe: [] });
