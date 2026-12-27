@@ -1,8 +1,8 @@
 /* The phone screens' own parts: the compact price in the sticky header once the price block has scrolled away (spec §10.2-2),
-   the desktop top bar's account figures, and the Account screen's ticket settings (spec §6.2, §10.7). */
+   and the trading settings of the Account sheet and screen (spec §6.2, §10.7). */
 
 import { on, setText } from '../core/dom.js';
-import { price, pct, usd, tone } from '../core/format.js';
+import { price, pct } from '../core/format.js';
 
 export function initMiniPrice(root, ctx) {
   const head = root.querySelector('.t2-phd');
@@ -17,10 +17,10 @@ export function initMiniPrice(root, ctx) {
     let last = null;
     unsub = ctx.engine.subscribe('ticker', { market: m.id }, (t) => {
       setText(p, price(t.last, m));
-      if (last != null && t.last !== last) p.className = 'num ' + (t.last > last ? 'up' : 'dn');
+      if (last != null && t.last !== last) p.className = 'fig ' + (t.last > last ? 'up' : 'dn');
       last = t.last;
       setText(c, pct(t.change24hPct));
-      c.className = 'num ' + (t.change24hPct >= 0 ? 'up' : 'dn');
+      c.className = 'fig ' + (t.change24hPct >= 0 ? 'up' : 'dn');
     });
   };
   watch();
@@ -33,24 +33,6 @@ export function initMiniPrice(root, ctx) {
   addEventListener('scroll', scroll, { passive: true });
   const off = ctx.store.watch('market', watch);
   return () => { unsub(); off(); removeEventListener('scroll', scroll); };
-}
-
-/* desktop top bar: today's PnL and what is available, next to the account switcher */
-export function initSummary(root, ctx) {
-  const el = root.querySelector('[data-sum]');
-  if (!el) return () => {};
-  el.innerHTML = '<span><span>Today\u2019s PnL</span><b class="num" data-k="today"></b></span><span><span>Available</span><b class="num" data-k="avail"></b></span>';
-  const paint = () => {
-    const a = ctx.account();
-    el.hidden = !a;
-    if (!a) return;
-    const t = el.querySelector('[data-k="today"]');
-    setText(t, usd(a.todayPnl, { sign: true }));
-    t.className = 'num ' + tone(a.todayPnl);
-    setText(el.querySelector('[data-k="avail"]'), usd(a.available));
-  };
-  paint();
-  return ctx.store.watch(['accounts', 'accountId'], paint);
 }
 
 const SWITCHES = [['confirmOrders', 'Confirm Orders', 'Check every order before it is sent'], ['orderLines', 'Show Order Lines On Chart', 'Positions, orders, TP and SL'], ['flash', 'Flash Prices', 'A short tint when the price moves']];

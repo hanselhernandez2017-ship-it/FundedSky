@@ -6,6 +6,8 @@ function sv(inner, size = 16, sw = 1.8, fill = 'none') {
 
 export const ICON = {
   chev: sv('<path d="M6 9l6 6 6-6"/>', 14),
+  chevl: sv('<path d="M15 6l-6 6 6 6"/>', 20, 2),
+  chevr: sv('<path d="M9 6l6 6-6 6"/>', 14, 2),
   chevs: sv('<path d="M8 9l4-4 4 4M8 15l4 4 4-4"/>', 14),
   sun: sv('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', 18),
   moon: sv('<path d="M20 14.5A8 8 0 119.5 4a6.5 6.5 0 0010.5 10.5z"/>', 18),

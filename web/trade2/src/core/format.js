@@ -109,6 +109,12 @@ export function clock(ms) {
   return h ? h + ':' + mm + ':' + ss : mm + ':' + ss;
 }
 
+/* The whole percent shown for a rule or the Profit Target, rounded DOWN, so no screen shows a target or a limit as
+   reached before it is. 0.2465 -> 24. Every screen uses this one. */
+export function usedPct(frac) {
+  return Math.floor(Math.max(0, frac || 0) * 100 + 1e-6);
+}
+
 /* "up" / "dn" / "" class for a signed value. */
 export function tone(v) {
   if (!v || !isFinite(v)) return '';

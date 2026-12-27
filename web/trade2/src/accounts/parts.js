@@ -2,7 +2,7 @@
    Rule wording goes through SUP + LEG before it goes live. */
 
 import { esc } from '../core/dom.js';
-import { usd, STATUS_LABEL, STATUS_TONE } from '../core/format.js';
+import { usd, usedPct, STATUS_LABEL, STATUS_TONE } from '../core/format.js';
 
 export const WARN_AT = 0.75;
 export const DANGER_AT = 0.9;
@@ -25,9 +25,8 @@ export function lossTone(f) {
   return f >= DANGER_AT ? 'no' : f >= WARN_AT ? 'wa' : '';
 }
 
-/* The one rounding for "percent used" and target progress: always down, so nothing reads as reached before it is.
-   Local until core has a shared helper (QA item 4). */
-export const usedPct = (frac) => Math.floor(Math.max(0, frac || 0) * 100 + 1e-6);
+/* the shared percent helper, so every screen shows the same whole number */
+export { usedPct };
 
 export const whole = (n) => usd(n, { d: 0 });
 

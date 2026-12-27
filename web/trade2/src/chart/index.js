@@ -21,6 +21,7 @@
 
 import { on, esc, setText } from '../core/dom.js';
 import { tokens } from '../core/theme.js';
+import { inFrame } from '../core/env.js';
 import * as calc from './calc.js';
 import { CI, loadPrefs, savePrefs, loadDrawings, saveDrawings, openPop, closePop, menuRows, alpha, DEFAULT_PREFS } from './ui.js';
 import { createIndicators, newIndicator, DEFS, ORDER, SOURCES, MAX_PANES, label as indLabel, lineColor } from './indicators.js';
@@ -45,12 +46,6 @@ function isDark(t) {
 function themeTokens(theme) {
   const x = tokens(theme);
   return { ...x, sf: isDark(x) ? x.bg : x.p1 };
-}
-
-/* The preview link opens inside a sandboxed frame that blocks downloads, so the camera button hides there (polish §10).
-   The shell lane is adding core/env.js inFrame; swap this for it once merged. */
-function inFrame() {
-  try { return window.self !== window.top || location.protocol === 'about:'; } catch (e) { return true; }
 }
 
 /* Legend interval in TradingView's style: minutes as a number ("15"), the rest as labels ("1H", "1D"). */
@@ -100,7 +95,8 @@ function mountChart(el, ctx, opts) {
   let prefs = loadPrefs();
   let t = themeTokens(ctx.store.get().theme);
   const st = { mode: phoneVariant ? 'phone' : 'desktop', land: false, max: false, strip: false, fit: 0, group: { lines: 'trend' } };
-  const framed = inFrame();
+  /* the preview link opens in a sandboxed frame that blocks downloads, so the camera button hides there */
+  const framed = inFrame;
   let tf = calc.TFS[ctx.store.get().tf] ? ctx.store.get().tf : '15m';
   let base = [];
   let bars = [];

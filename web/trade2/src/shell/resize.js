@@ -1,9 +1,9 @@
-/* Desktop tables splitter (spec §3.1, P1): drag or use the arrow keys to set the tables height (--tbh, 180-480px, default 252).
+/* Desktop tables splitter (spec §3.1, P1): drag or use the arrow keys to set the tables height (--tbh, 180-480px, default 232).
    Saved in the store key 'panes'. Double-click resets. Areas that need to redraw on resize listen for the 't2:resize' event. */
 
 const MIN = 180;
 const MAX = 480;
-const DEF = 252;
+const DEF = 232;
 
 export function initResize(main, store) {
   const hdl = main && main.querySelector('[data-resize="tbh"]');

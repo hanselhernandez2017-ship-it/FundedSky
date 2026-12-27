@@ -6,7 +6,8 @@ This is a working, clickable trading app for desktop and phone, running on a moc
 - It isn't part of `npm run build`.
 - Its outputs go to the git-ignored `web/dist`.
 
-The engine contract is in [`ENGINE.md`](ENGINE.md).
+The engine contract is in [`ENGINE.md`](ENGINE.md). The plan for the real TradingView chart library is in
+[`TRADINGVIEW.md`](TRADINGVIEW.md).
 
 ## Run, Build, Publish
 | What | How |

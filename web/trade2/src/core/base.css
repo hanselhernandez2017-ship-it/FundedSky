@@ -3,7 +3,9 @@
    - Light: --sky (#1C84DE) is for fills, borders and focus; text and any tag with white text use --skytx (#1565AD, 6:1).
    - --p3 is the one token added for trade2 (row hover / selected), approved by the controller for web/trade2 only.
    - Green and red are only for buy / sell, P&L and sides; amber only for warnings, pauses and liquidation; gold never here.
-   - Every number that can change uses var(--mono) with tabular figures (class .num). */
+   - Numbers in columns (book, tape, table cells, ticket preview, IDs) use var(--mono) with tabular figures (class .num).
+     Big figures (price, equity, PnL, header stats) use Mona Sans with normal digits (class .fig): Mona's tabular figures
+     draw a slashed zero. */
 /* Safe areas as variables, so every bar uses the same ones (and tests can set them). */
 :root{--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px)}
 :root{--bg:#08080A;--p1:#111113;--p2:#18181A;--p3:#1F1F23;--ln:#26262A;--ln2:#1C1C20;--tx:#F4F2F1;--t2:#D4CFCD;--mu:#9C9693;--fa:#8A8582;
@@ -13,7 +15,7 @@
   --pri:#F4F2F1;--prit:#08080A;--shadow:0 12px 40px rgba(0,0,0,.55);--scrim:rgba(0,0,0,.5);--scrim2:rgba(0,0,0,.65);
   --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   /* density (desktop; phone values below) */
-  --top-h:48px;--hdr-h:52px;--tab-h:36px;--row-th:28px;--row-td:32px;--row-bk:20px;--in-h:36px;--chip-h:26px;--act-h:40px;--pad:12px;--gut:4px;
+  --top-h:52px;--hdr-h:64px;--tab-h:40px;--row-th:30px;--row-td:52px;--row-bk:20px;--in-h:44px;--chip-h:28px;--act-h:44px;--pad:16px;--gut:0px;
   /* type (px) */
   --fs-tab:13px;--fs-cell:12px;--fs-book:11.5px;--fs-label:12px;--fs-input:13px;--fs-act:14px;--fs-price:20px;
   --r-panel:8px;--r-card:12px;--r-input:8px;--r-btn:6px;--r-sheet:16px;--ease:cubic-bezier(.2,.8,.2,1);--ease-sheet:cubic-bezier(.32,.72,0,1);color-scheme:dark}
@@ -23,7 +25,7 @@ html[data-theme=light]{--bg:#F4F5F7;--p1:#FFFFFF;--p2:#FFFFFF;--p3:#F4F5F7;--ln:
   --okbar:rgba(10,116,73,.10);--nobar:rgba(191,42,59,.10);
   --pri:#101216;--prit:#FFFFFF;--shadow:0 12px 40px rgba(16,18,22,.16);--scrim:rgba(16,18,22,.38);--scrim2:rgba(16,18,22,.55);color-scheme:light}
 /* phone density: narrow screens, and a phone turned sideways */
-@media (max-width:767px),(orientation:landscape) and (max-height:500px) and (pointer:coarse){:root{--tab-h:44px;--row-bk:24px;--in-h:44px;--chip-h:32px;--act-h:48px;--fs-tab:14px;--fs-book:12px;--fs-label:13px;--fs-input:16px;--fs-act:15px;--fs-price:28px;--r-input:10px;--r-btn:8px}}
+@media (max-width:767px),(orientation:landscape) and (max-height:500px) and (pointer:coarse){:root{--tab-h:44px;--row-bk:24px;--in-h:44px;--chip-h:32px;--act-h:48px;--row-th:28px;--row-td:32px;--fs-tab:14px;--fs-book:12px;--fs-label:13px;--fs-input:16px;--fs-act:15px;--fs-price:28px;--r-input:10px;--r-btn:8px}}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:13px/1.4 "Mona Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -32,6 +34,7 @@ a{color:var(--skytx);text-decoration:none}
 a:hover{text-decoration:underline}
 :focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 .num,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.fig{font-family:inherit;font-variant-numeric:normal;letter-spacing:-.015em}
 .up{color:var(--ok)}.dn{color:var(--no)}.mu{color:var(--mu)}.fa{color:var(--fa)}.wa{color:var(--wa)}.sk{color:var(--skytx)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;background:var(--ln2);color:var(--t2)}

@@ -15,9 +15,16 @@ export function parseHash(hash, knownMarket, fallbackMarket) {
 }
 
 export function createRouter(store, { knownMarket, defaultMarket }) {
+  const first = store.get().market || defaultMarket;
+  /* the first history entry gets its market in the address, so Back to it brings that market again */
+  const start = parseHash(location.hash, knownMarket, defaultMarket);
+  if (start.screen === 'trade' && !start.market) {
+    try { history.replaceState(history.state, '', '#/trade/' + encodeURIComponent(first)); } catch (e) { /* a frame with no address */ }
+  }
   function apply() {
     const r = parseHash(location.hash, knownMarket, defaultMarket);
-    const market = r.market || store.get().market || defaultMarket;
+    /* no hash at all: that is the entry the app was opened on */
+    const market = r.market || (location.hash ? store.get().market : first) || defaultMarket;
     store.set({ screen: r.screen, market });
   }
   function go(screen, market) {

@@ -30,10 +30,16 @@ export function initKeys(root, ctx) {
     timer = setTimeout(clear, 2500);
   }
 
-  function search() {
+  /* opens the market picker; a typed letter starts the search */
+  function search(letter = '') {
     if (ctx.store.get().layout === 'phone') { ctx.router.go('markets'); return; }
     const b = root.querySelector('.mk-pick');
     if (b && b.getAttribute('aria-expanded') !== 'true') b.click();
+    const input = letter && root.querySelector('.mk-pop input');
+    if (!input) return;
+    input.value = letter;
+    input.focus();
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   function key(e) {
@@ -55,8 +61,11 @@ export function initKeys(root, ctx) {
       clear();
     } else if (buf && e.key === 'Escape') clear();
     else if (buf && e.key === 'Backspace') { e.preventDefault(); buf = buf.slice(0, -1); if (buf) show(); else clear(); }
-    else if (/^[0-9]$/.test(e.key) || /^[dh]$/i.test(e.key) || (buf && /^m$/i.test(e.key))) {
+    else if (/^[0-9]$/.test(e.key) || (buf && /^[mhd]$/i.test(e.key))) {
       if (buf.length < 4) { buf += e.key; show(); }
+    } else if (!buf && /^[a-z]$/i.test(e.key) && ctx.store.get().layout !== 'phone') {
+      e.preventDefault();
+      search(e.key);
     }
   }
 

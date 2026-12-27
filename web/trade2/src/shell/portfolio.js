@@ -6,7 +6,7 @@
    live equity, and the card says so. A real engine without the method shows no curve at all: nothing is made up there. */
 
 import { on, setText, esc } from '../core/dom.js';
-import { usd, pct, tone, dateTime } from '../core/format.js';
+import { usd, pct, tone, dateTime, usedPct } from '../core/format.js';
 
 const RANGES = [['1D', 1], ['1W', 7], ['1M', 30], ['All', 0]];
 const DAY = 86400000;
@@ -30,9 +30,11 @@ function bridge(rnd, t0, t1, a, b, n, amp) {
 
 function sample(a, now) {
   const midnight = now - (now % DAY);
-  const days = Math.max(a.tradingDays > 0 ? 12 : 0, Math.min(90, a.tradingDays * 3));
+  /* a balance that has already moved needs a past, even before the first counted trading day */
+  const moved = a.tradingDays > 0 || a.dayStartEquity !== a.startBalance;
+  const days = Math.max(moved ? 12 : 0, Math.min(90, a.tradingDays * 3));
   const amp = a.startBalance * 0.0045;
-  const today = bridge(seeded(a.id + 'today'), midnight, now, a.dayStartEquity, a.equity, 24, a.positionsCount || a.todayPnl ? amp * 0.14 : 0);
+  const today = bridge(seeded(a.id + 'today'), midnight, now, a.dayStartEquity, a.equity, 24, a.positionsCount || a.todayPnl ? Math.max(amp * 0.14, Math.abs(a.todayPnl) * 0.3) : 0);
   if (!days) return [[midnight - DAY, a.startBalance]].concat(today);
   /* kept above the max loss floor, so the sample never shows a breach that did not happen */
   const floor = a.rules ? a.rules.maxLoss.floor + amp * 0.5 : 0;
@@ -70,7 +72,7 @@ function gauge(label, frac, value, of, toneName, tip) {
   const arc = C * 0.75;
   return '<div class="t2-g ' + toneName + '" role="img" aria-label="' + esc(label + ': ' + value + ' of ' + of + '. ' + tip) + '"><svg viewBox="0 0 76 76" aria-hidden="true"><circle class="t2-gt" cx="38" cy="38" r="30" stroke-dasharray="' + arc + ' ' + C + '" transform="rotate(135 38 38)"/>'
     + (f > 0.004 ? '<circle class="t2-gv" cx="38" cy="38" r="30" stroke-dasharray="' + (arc * f).toFixed(1) + ' ' + C + '" transform="rotate(135 38 38)"/>' : '')
-    + '</svg><b class="num">' + Math.round(f * 100) + '%</b><span>' + label + '</span><small class="num">' + value + ' <i>/ ' + of + '</i></small></div>';
+    + '</svg><b class="fig">' + usedPct(frac) + '%</b><span>' + label + '</span><small class="fig">' + value + ' <i>/ ' + of + '</i></small></div>';
 }
 
 const lossTone = (f) => (f >= 0.9 ? 'no' : f >= 0.75 ? 'wa' : '');
@@ -87,7 +89,7 @@ export function initPortfolio(root, ctx) {
   const sampled = !ctx.engine.getEquityHistory && !!ctx.engine.debug;
   const hasCurve = sampled || !!ctx.engine.getEquityHistory;
 
-  el.innerHTML = '<section class="t2-card t2-eq"><div class="t2-eqh"><span class="mu">Account Value</span>' + (sampled ? '<span class="pill">Sample History</span>' : '') + '</div><b class="num t2-eqv" data-k="eq"></b><div class="t2-eqc"><span class="num" data-k="chg"></span><span class="mu" data-k="per"></span></div>'
+  el.innerHTML = '<section class="t2-card t2-eq"><div class="t2-eqh"><span class="mu">Account Value</span>' + (sampled ? '<span class="pill">Sample History</span>' : '') + '</div><b class="fig t2-eqv" data-k="eq"></b><div class="t2-eqc"><span class="fig" data-k="chg"></span><span class="mu" data-k="per"></span></div>'
     + (hasCurve ? '<div class="t2-plot" data-plot></div><div class="t2-ranges" role="group" aria-label="Chart range">' + RANGES.map(([k]) => '<button data-range="' + k + '" aria-pressed="' + (k === range) + '">' + k + '</button>').join('') + '</div>' : '') + '</section>'
     + '<div class="t2-tiles" data-tiles></div><section class="t2-card t2-gauges" data-gauges></section><section class="t2-card t2-days" data-days></section>';
   const q = (k) => el.querySelector('[data-k="' + k + '"]');
@@ -102,7 +104,7 @@ export function initPortfolio(root, ctx) {
     const d = v - base;
     setText(q('eq'), usd(v));
     setText(q('chg'), usd(d, { sign: true }) + '  ' + pct(base ? d / base : 0));
-    q('chg').className = 'num ' + tone(d);
+    q('chg').className = 'fig ' + tone(d);
     setText(q('per'), at ? dateTime(at[0]) : !view.length || range === '1D' ? 'Today' : range === 'All' ? 'Since Start' : 'Past ' + (range === '1W' ? 'Week' : 'Month'));
   }
 
@@ -123,11 +125,10 @@ export function initPortfolio(root, ctx) {
     const up = view[view.length - 1][1] >= view[0][1];
     plot.className = 't2-plot ' + (up ? 'up' : 'dn');
     plot.innerHTML = '<svg width="100%" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Equity from ' + usd(view[0][1]) + ' to ' + usd(view[view.length - 1][1]) + '">'
-      + '<defs><linearGradient id="t2eqg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>'
       + [0.25, 0.5, 0.75].map((f) => '<line class="t2-grid" x1="0" x2="' + W + '" y1="' + H * f + '" y2="' + H * f + '"/>').join('')
       + '<line class="t2-base" x1="0" x2="' + W + '" y1="' + g.Y(view[0][1]) + '" y2="' + g.Y(view[0][1]) + '"/>'
-      + '<path d="' + g.area + '" fill="url(#t2eqg)"/><path class="t2-line" d="' + g.line + '"/><line class="t2-cross" y1="0" y2="' + H + '" hidden/></svg>'
-      + '<span class="t2-dot"></span><span class="t2-hi num">' + usd(g.hi, { d: 0 }) + '</span><span class="t2-lo num">' + usd(g.lo, { d: 0 }) + '</span>';
+      + '<path class="t2-area" d="' + g.area + '"/><path class="t2-line" d="' + g.line + '"/><line class="t2-cross" y1="0" y2="' + H + '" hidden/></svg>'
+      + '<span class="t2-dot"></span><span class="t2-hi fig">' + usd(g.hi, { d: 0 }) + '</span><span class="t2-lo fig">' + usd(g.lo, { d: 0 }) + '</span>';
     dot(view[view.length - 1]);
     header();
   }
@@ -166,9 +167,9 @@ export function initPortfolio(root, ctx) {
     const a = ctx.account();
     const r = a.rules;
     const used = a.equity > 0 ? Math.min(1, (a.marginUsed + a.orderMargin) / a.equity) : 0;
-    el.querySelector('[data-tiles]').innerHTML = '<div><span>Balance</span><b class="num">' + usd(a.balance) + '</b></div><div><span>Available</span><b class="num">' + usd(a.available) + '</b></div>'
-      + '<div><span>Today\u2019s PnL</span><b class="num ' + tone(a.todayPnl) + '">' + usd(a.todayPnl, { sign: true }) + '</b></div>'
-      + '<div><span>Margin Usage</span><b class="num">' + pct(used, { sign: false, d: 1 }) + '</b><i class="t2-meter"><i style="width:' + (used * 100).toFixed(1) + '%"></i></i></div>';
+    el.querySelector('[data-tiles]').innerHTML = '<div><span>Balance</span><b class="fig">' + usd(a.balance) + '</b></div><div><span>Available</span><b class="fig">' + usd(a.available) + '</b></div>'
+      + '<div><span>Today\u2019s PnL</span><b class="fig ' + tone(a.todayPnl) + '">' + usd(a.todayPnl, { sign: true }) + '</b></div>'
+      + '<div><span>Margin Usage</span><b class="fig">' + pct(used, { sign: false, d: 1 }) + '</b><i class="t2-meter"><i style="width:' + (used * 100).toFixed(1) + '%"></i></i></div>';
     const g = el.querySelector('[data-gauges]');
     g.hidden = !r;
     if (r) {
@@ -189,7 +190,7 @@ export function initPortfolio(root, ctx) {
       const max = Math.max(...days.map(Math.abs));
       box.innerHTML = '<h2>Daily PnL <span class="mu">Last ' + days.length + ' Days</span></h2><div class="t2-bars" role="img" aria-label="' + days.filter((v) => v > 0).length + ' winning days out of ' + days.length + '">'
         + days.map((v) => '<i class="' + (v >= 0 ? 'up' : 'dn') + '" style="--h:' + Math.max(3, Math.abs(v) / max * 100).toFixed(0) + '%" title="' + usd(v, { sign: true }) + '"><b></b></i>').join('') + '</div>'
-        + '<div class="t2-barsum"><span>Best <b class="num up">' + usd(Math.max(0, ...days), { sign: true, d: 0 }) + '</b></span><span>Worst <b class="num dn">' + usd(Math.min(0, ...days), { sign: true, d: 0 }) + '</b></span></div>';
+        + '<div class="t2-barsum"><span>Best <b class="fig up">' + usd(Math.max(0, ...days), { sign: true, d: 0 }) + '</b></span><span>Worst <b class="fig dn">' + usd(Math.min(0, ...days), { sign: true, d: 0 }) + '</b></span></div>';
     }
   }
 

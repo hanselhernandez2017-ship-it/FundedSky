@@ -34,7 +34,7 @@ export function initLandscape(root, ctx, openTicket) {
     off();
     app.classList.add('t2-land');
     document.documentElement.classList.add('t2-landon');
-    ui = h('<div class="t2-landui"><div class="t2-landl"><button class="t2-landm" aria-label="Change market, now ' + esc(m.id) + '"><b>' + esc(m.id) + '</b>' + ICON.chev + '</button><b class="num" data-k="p"></b><span class="num t2-chg" data-k="c"></span></div>'
+    ui = h('<div class="t2-landui"><div class="t2-landl"><button class="t2-landm" aria-label="Change market, now ' + esc(m.id) + '"><b>' + esc(m.id) + '</b>' + ICON.chev + '</button><b class="fig" data-k="p"></b><span class="fig t2-chg" data-k="c"></span></div>'
       + '<button class="btn sm t2-landx">Exit</button><div class="t2-turnmsg" role="status">Turn Your Phone For A Wider Chart</div>'
       + '<div class="t2-landact"><button class="t2-buy" data-side="buy">Buy</button><button class="t2-sell" data-side="sell">Sell</button></div></div>');
     app.appendChild(ui);
@@ -46,10 +46,10 @@ export function initLandscape(root, ctx, openTicket) {
       const p = left.querySelector('[data-k="p"]');
       const c = left.querySelector('[data-k="c"]');
       setText(p, price(t.last, m));
-      if (last != null && t.last !== last) p.className = 'num ' + (t.last > last ? 'up' : 'dn');
+      if (last != null && t.last !== last) p.className = 'fig ' + (t.last > last ? 'up' : 'dn');
       last = t.last;
       setText(c, pct(t.change24hPct));
-      c.className = 'num t2-chg ' + (t.change24hPct >= 0 ? 'up' : 'dn');
+      c.className = 'fig t2-chg ' + (t.change24hPct >= 0 ? 'up' : 'dn');
     });
     const offs = [
       on(ui, 'click', '.t2-landx', () => { if (mq.matches) dismissed = true; ctx.store.set({ landscape: false }); sync(); }),
