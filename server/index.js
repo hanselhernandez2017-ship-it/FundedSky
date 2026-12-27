@@ -106,6 +106,8 @@ app.post('/api/hooks/crisp', hooks.raw('crisp'), (req, res) => require('./crisp'
 // Intercom live chat (server/intercom.js): X-Hub-Signature is checked against the raw body, so this sits before the JSON parser
 app.post('/api/hooks/intercom', hooks.raw('intercom', '1mb'), (req, res) => require('./intercom').hook(req, res).catch((e) => { console.error('Intercom hook', e.message); if (!res.headersSent) res.status(500).json({ error: 'Could not save it. Send it again.' }); }));
 app.post('/api/hooks/rise', hooks.raw('rise'), (req, res) => flows.riseHook(req, res).catch(hookErr('rise')(res)));
+// Paper Trading Engine (server/pte/hook.js): X-PTE-Signature checked on the raw body, saved to pte_inbox, 200, then the ingester runs
+app.post('/api/hooks/pte', hooks.raw('pte'), (req, res) => require('./pte/hook').hook(req, res).catch(hookErr('pte')(res)));
 // Discord interactions (server/discord.js): PING, /link, Open a Ticket, I Agree to the Rules. The Ed25519 signature is checked on the
 // raw body, so this sits before the JSON parser. Registered in the Developer Portal as https://fundedsky.com/discord/interactions.
 app.post('/discord/interactions', hooks.ipLimit, hooks.raw('discord', '64kb'), (req, res) => require('./discord').interactions(req, res).catch((e) => { console.error('Discord interaction', e.message); if (!res.headersSent) res.status(500).end(); }));
