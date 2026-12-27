@@ -84,9 +84,15 @@ th[aria-sort] .tb-th{color:var(--tx)}
 .tb-edit svg{color:var(--mu)}
 .tb-edit:hover{border-color:var(--ln);background:var(--p2)}
 .tb-edit.on{border-color:var(--sky)}
-.tb-btns{display:inline-flex;gap:6px}
-.tb-btns .btn{height:28px;padding:0 11px;border-radius:7px;background:transparent}
-.tb-btns .btn.on{border-color:var(--sky)}
+.tb-q{display:inline-flex;flex-direction:column;gap:3px;vertical-align:middle;width:166px}
+.tb-seg{display:flex;height:22px;border:1px solid var(--ln);border-radius:7px;overflow:hidden}
+.tb-seg button{flex:1 0 auto;padding:0 4px;font-size:11px;font-weight:600;white-space:nowrap}
+.tb-seg button+button{border-left:1px solid var(--ln)}
+.tb-seg button:hover{background:var(--p3)}
+.tb-seg button.on{box-shadow:inset 0 0 0 1px var(--sky)}
+.tb-seg button:focus-visible{outline-offset:-2px}
+.tb-seg button[aria-disabled=true],.tb-pseg button[aria-disabled=true],.tb-act .btn[aria-disabled=true]{color:var(--fa);opacity:.6;cursor:default}
+.tb-seg button[aria-disabled=true]:hover{background:transparent}
 .tb-link{font-weight:600;font-size:12px;padding:4px 2px;border-radius:4px}
 .tb-link:hover{text-decoration:underline}
 th .tb-link{font-size:11px;padding:2px}
@@ -190,10 +196,10 @@ th .tb-link{font-size:11px;padding:2px}
 .tb-mstack{display:inline-flex;flex-direction:column;align-items:flex-start;gap:3px;vertical-align:middle}
 .tb-mstack .tb-mkt{margin-right:0}
 .tb-desk .tb-narrow th,.tb-desk .tb-narrow td{padding:0 7px}
-.tb-desk .tb-narrow th:first-child,.tb-desk .tb-narrow td:first-child{padding-left:16px}
-.tb-desk .tb-narrow th:last-child,.tb-desk .tb-narrow td:last-child{padding-right:12px}
-.tb-narrow .tb-btns{gap:4px}
-.tb-narrow .tb-btns .btn{padding:0 8px}
+.tb-desk .tb-narrow th:first-child,.tb-desk .tb-narrow td:first-child{padding-left:12px}
+.tb-desk .tb-narrow th:last-child,.tb-desk .tb-narrow td:last-child{padding-right:10px}
+.tb-narrow .tb-q{width:112px}
+.tb-narrow .tb-seg button{padding:0;font-size:10.5px}
 .tb-narrow .tb-edit{height:auto;min-height:26px;padding:3px 6px}
 
 /* phone, under the chart (design A): slim position rows and one compact filter row; details open on tap */
@@ -216,9 +222,27 @@ th .tb-link{font-size:11px;padding:2px}
 .tb-exp[aria-expanded=true] svg{transform:rotate(180deg)}
 .tb-xtra{grid-column:1/-1;grid-row:3;display:none;padding-right:8px}
 .tb-card.cmp.x .tb-xtra{display:block}
+.tb-xtra.tb-qk{grid-row:4}
 .tb-xtra .tb-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .tb-phone:not(.tb-port) .tb-cards{gap:0;padding:4px 0 8px}
 .tb-phone .tb-bulk{padding:6px 12px 0;gap:6px;flex-wrap:nowrap}
 .tb-phone .tb-bulk .tb-chip,.tb-phone .tb-bulk .btn{position:relative;height:30px;min-width:0;padding:0 10px;border-radius:8px;font-size:12px}
 .tb-phone .tb-bulk .tb-chip::after,.tb-phone .tb-bulk .btn::after{content:"";position:absolute;left:0;right:0;top:-8px;bottom:-8px}
 .tb-phone .tb-bulk .tb-scope{gap:4px;min-width:0}
+
+/* quick position actions: right-click menu (desktop) and the large buttons (phone) */
+.tb-menu{position:fixed;z-index:46;min-width:210px;max-height:calc(100dvh - 16px);overflow:auto;padding:4px;background:var(--p2);border:1px solid var(--ln);border-radius:10px;box-shadow:var(--shadow)}
+.tb-mh{padding:4px 8px 6px;font-size:11px;color:var(--mu)}
+.tb-menu button{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;height:30px;padding:0 8px;border-radius:6px;font-size:12.5px;font-weight:550;text-align:left}
+.tb-menu button small{font-size:11px;color:var(--mu)}
+.tb-menu button:hover,.tb-menu button:focus-visible{background:var(--p3);outline-offset:-2px}
+.tb-menu button[aria-disabled=true]{color:var(--fa);opacity:.6;cursor:default}
+.tb-menu hr{height:1px;margin:4px 0;border:0;background:var(--ln)}
+.tb-quick{margin-top:10px}
+.tb-qlabel{display:block;margin-bottom:4px;font-size:11px;color:var(--mu)}
+.tb-pseg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--ln);border-radius:9px;overflow:hidden}
+.tb-pseg button{height:44px;font-size:13px;font-weight:600}
+.tb-pseg button+button{border-left:1px solid var(--ln)}
+.tb-pseg button:active{background:var(--p3)}
+.tb-quick .tb-hint{margin-top:6px}
+.tb-quickwrap+.tb-act{margin-top:8px}
