@@ -14,6 +14,10 @@
   --okbar:rgba(95,211,155,.14);--nobar:rgba(242,119,127,.14);
   --pri:#F4F2F1;--prit:#08080A;--shadow:0 12px 40px rgba(0,0,0,.55);--scrim:rgba(0,0,0,.5);--scrim2:rgba(0,0,0,.65);
   --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  /* spacing, 4px grid (2 only between an icon and its text inside a chip). --gutter is the one phone side padding. A label sits
+     --lab-gap above its value, a value or label --bar-gap above its progress bar; bars are --bar-h tall and rounded. */
+  --sp-2:2px;--sp-4:4px;--sp-6:6px;--sp-8:8px;--sp-12:12px;--sp-16:16px;--sp-20:20px;--sp-24:24px;--sp-32:32px;
+  --gutter:16px;--lab-gap:4px;--bar-gap:8px;--bar-h:3px;--row-desk:36px;--row-desk2:44px;--row-phone:52px;--touch:44px;
   /* density (desktop; phone values below) */
   --top-h:52px;--hdr-h:64px;--tab-h:40px;--row-th:30px;--row-td:52px;--row-bk:20px;--in-h:44px;--chip-h:28px;--act-h:44px;--pad:16px;--gut:0px;
   /* type (px) */
@@ -37,7 +41,7 @@ a:hover{text-decoration:underline}
 .fig{font-family:inherit;font-variant-numeric:normal;letter-spacing:-.015em}
 .up{color:var(--ok)}.dn{color:var(--no)}.mu{color:var(--mu)}.fa{color:var(--fa)}.wa{color:var(--wa)}.sk{color:var(--skytx)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;background:var(--ln2);color:var(--t2)}
+.pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 var(--sp-8);border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;background:var(--ln2);color:var(--t2)}
 .pill.ok{background:var(--okt);color:var(--ok)}.pill.no{background:var(--not);color:var(--no)}.pill.wa{background:var(--wat);color:var(--wa)}.pill.sk{background:var(--skyt);color:var(--skytx)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--act-h);padding:0 16px;border-radius:var(--r-btn);border:1px solid var(--ln);background:var(--p2);font-weight:600;white-space:nowrap}
 .btn:hover{border-color:var(--mu)}

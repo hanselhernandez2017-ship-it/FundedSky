@@ -70,8 +70,8 @@ function fitColumn(el, graph) {
   const spare = room - el.offsetHeight;
   if (!graph || !fill || el.classList.contains('snug') || el.classList.contains('l1') || el.classList.contains('l2') || el.classList.contains('l3') || spare < MIN_FILL) return;
   fill.hidden = false;
-  /* 24px is the caption and the space above the graph */
-  fill.firstElementChild.style.height = Math.min(MAX_FILL, spare - 24) + 'px';
+  /* 26px is the caption and the space above and below the graph */
+  fill.firstElementChild.style.height = Math.min(MAX_FILL, spare - 26) + 'px';
 }
 
 export function mountRulesCard(el, ctx, opts) {
