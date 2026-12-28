@@ -34,14 +34,17 @@ const CONFIG_KEYS = ['maxLeverage', 'makerFeeRate', 'takerFeeRate', 'phase', 'da
   'dailyLossAction', 'trailingLockProfit', 'maxContracts', 'maxContractsBeforePayout', 'microContractWeight', 'inactivityDays',
   'newsBlackoutSeconds', 'consistencyRate', 'shortHold', 'payoutRules', 'maxDepthShare', 'maxPositionNotional'];
 
-// A stand-in logo (a coloured disc with the symbol) as a data address. The real engine's field name and address form are not in
-// the spec; the fake sends logoUrl, one of the names server/pte/logos.js reads.
-const fakeLogo = (sym, bg) => 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="32" fill="' + bg + '"/><text x="32" y="40" font-family="Arial,sans-serif" font-size="' + (sym.length > 3 ? 15 : 20) + '" font-weight="700" fill="#fff" text-anchor="middle">' + sym + '</text></svg>').toString('base64');
+// A stand-in logo (a coloured disc with the symbol). The real engine sends iconUrl as a path on the engine (production diagnostics,
+// Dec 2026; its exact shape is not in the spec), so the fake lists iconUrl '/v1/instruments/<id>/icon' and serves this SVG there
+// (rest.js, token needed like any /v1 read). fakeLogoSvg is also served without a token at /static/icons/<SYM>.svg.
+const fakeLogoSvg = (sym, bg) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="32" fill="' + bg + '"/><text x="32" y="40" font-family="Arial,sans-serif" font-size="' + (sym.length > 3 ? 15 : 20) + '" font-weight="700" fill="#fff" text-anchor="middle">' + sym + '</text></svg>';
+const COLOURS = { BTC: '#E8891B', ETH: '#5B6CC9', SOL: '#7E4FD8' };
+const colourOf = (sym) => COLOURS[sym] || ['#1C84DE', '#2E9E6B', '#C2453B', '#8A5CC9', '#C98A1C', '#3B8FA8'][[...String(sym)].reduce((a, c) => a + c.charCodeAt(0), 0) % 6];
 
 const INSTRUMENTS = [
-  { instrumentId: 'BTCUSDT-PERP', base: 'BTC', start: 65000, tickSize: '0.1', stepSize: '0.001', minQty: '0.001', maxLeverage: 100, logoUrl: fakeLogo('BTC', '#E8891B') },
-  { instrumentId: 'ETHUSDT-PERP', base: 'ETH', start: 3200, tickSize: '0.01', stepSize: '0.001', minQty: '0.001', maxLeverage: 100, logoUrl: fakeLogo('ETH', '#5B6CC9') },
-  { instrumentId: 'SOLUSDT-PERP', base: 'SOL', start: 150, tickSize: '0.01', stepSize: '0.1', minQty: '0.1', maxLeverage: 50, logoUrl: fakeLogo('SOL', '#7E4FD8') },
+  { instrumentId: 'BTCUSDT-PERP', base: 'BTC', start: 65000, tickSize: '0.1', stepSize: '0.001', minQty: '0.001', maxLeverage: 100, iconUrl: '/v1/instruments/BTCUSDT-PERP/icon' },
+  { instrumentId: 'ETHUSDT-PERP', base: 'ETH', start: 3200, tickSize: '0.01', stepSize: '0.001', minQty: '0.001', maxLeverage: 100, iconUrl: '/v1/instruments/ETHUSDT-PERP/icon' },
+  { instrumentId: 'SOLUSDT-PERP', base: 'SOL', start: 150, tickSize: '0.01', stepSize: '0.1', minQty: '0.1', maxLeverage: 50, iconUrl: '/v1/instruments/SOLUSDT-PERP/icon' },
 ];
 
 /* Emits: 'event' (after append; sequence 0 = platform item), 'mark' (instrumentId, price), 'tokens' (subject), 'reset'. */
@@ -62,6 +65,7 @@ class State extends EventEmitter {
     this.controls = [];
     this.flags = [];
     this.faults = [];
+    this.iconReads = [];
     this.apiRequests = 0;
     this.n = 0;
     this.seed = Number(this.opts.seed) >>> 0;
@@ -758,4 +762,4 @@ class State extends EventEmitter {
   }
 }
 
-module.exports = { fakeLogo, State, Fail, dec, round };
+module.exports = { fakeLogoSvg, colourOf, State, Fail, dec, round };

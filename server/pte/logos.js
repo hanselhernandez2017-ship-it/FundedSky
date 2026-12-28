@@ -2,9 +2,14 @@
 // Market logos from the Paper Trading Engine's instrument list (GET /v1/instruments), served to browsers from our own server.
 //
 // The engine's field name is not in the spec we have, so a logo is taken from the first of FIELDS present on an instrument that
-// holds a usable value: a string, or an object { url }. Usable means an https address on port 443 to a public host name (no
-// localhost, .local, .internal, private or reserved IP, user name or password), or a data:image/png|svg+xml|webp;base64 address
-// under DATA_MAX bytes. server/pte/market.js passes each listed instrument here (setList) with our market id; browsers only ever
+// holds a usable value: a string, or an object { url }. Usable means one of:
+//   - an https address on port 443 to a public host name (no localhost, .local, .internal, private or reserved IP, user name or
+//     password): read with the public guarded fetch below, with no credentials
+//   - a path on the engine (/v1/instruments/AAPL-PERP/icon; the engine's iconUrl is this shape): an ENGINE address, resolved against
+//     the configured engine base (with its path prefix) and read only through the PTE client's own transport (client.asset): the
+//     configured, already trusted engine host and port, with the platform token when the path is under the API (/v1/...), with
+//     no credentials otherwise. A redirect from the engine is read with the public guarded fetch, with no credentials.
+//   - a data:image/png|svg+xml|webp;base64 address under DATA_MAX bytes server/pte/market.js passes each listed instrument here (setList) with our market id; browsers only ever
 // see url(id) = /api/trade/logo/<our id>?v=<hash of the source>, never the engine's address.
 //
 // serve(id) (GET /api/trade/logo/:id, server/trade/api.js) reads the image once and keeps it in memory for TTL_MS (failures for
@@ -16,10 +21,16 @@
 //   - the content type must be png, jpeg, webp or svg+xml AND the bytes must look like that type (served with the type we sniffed)
 //   - an SVG with script, event handlers, foreignObject, entities, javascript: or any outside reference is refused; the route also
 //     sends Content-Security-Policy default-src 'none' with sandbox and X-Content-Type-Options nosniff
-// No key, token or header of ours is ever sent to a logo host.
+// No key, token or header of ours is ever sent to a logo host other than the configured engine host.
+//
+// Our own feed lists stocks, indices and commodities as <DEX>-<SYM>-PERP (XYZ-AAPL-PERP); the engine's AAPL-PERP becomes our
+// AAPL-PERP (server/pte/instruments.js). For the logo only (trading ids are untouched), a dex market with no logo of its own uses
+// <SYM>-PERP's when <SYM> is a stock, index or commodity of that dex (server/trade/instruments.js catOf); crypto never aliases.
 const https = require('https');
 const crypto = require('crypto');
 const NG = require('../netguard');
+const PI = require('./instruments');
+const INS = require('../trade/instruments');
 
 const FIELDS = ['logoUrl', 'logo', 'iconUrl', 'icon', 'image', 'imageUrl'];
 const TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
@@ -33,6 +44,8 @@ const TTL_MS = 24 * 3600e3;
 const FAIL_MS = 10 * 60e3;
 const CACHE_MAX = 32 * 1024 * 1024;
 const CONCURRENCY = 4;
+// a path on the engine (the same shape server/pte/client.js assetPath reads)
+const ENGINE_PATH_RE = /^\/[A-Za-z0-9._~%:@+,=-][A-Za-z0-9._~%:@+,=/-]*(\?[A-Za-z0-9._~%:@+,=&/-]*)?$/;
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const refuse = (why) => Object.assign(new Error(why), { code: 'LOGO_REFUSED' });
 
@@ -55,7 +68,11 @@ function check(raw) {
   }
   if (s.length > URL_MAX) return { ok: false, why: 'address too long' };
   if (/[\s\x00-\x1f\x7f\\]/.test(s)) return { ok: false, why: 'address has spaces or control characters' };
-  if (s.startsWith('/') && !s.startsWith('//')) return { ok: false, why: 'relative path' };
+  if (s.startsWith('/') && !s.startsWith('//')) {
+    const bare = s.split('?')[0];
+    if (!ENGINE_PATH_RE.test(s) || /\/\/|(^|\/)\.\.?(\/|$)/.test(bare) || /%2e|%2f|%5c/i.test(bare)) return { ok: false, why: 'relative path with characters we do not read' };
+    return { ok: true, kind: 'engine', url: s };
+  }
   let u; try { u = new URL(s); } catch (e) { return { ok: false, why: 'not an address' }; }
   if (u.protocol !== 'https:') return { ok: false, why: 'not https' };
   if (u.username || u.password) return { ok: false, why: 'address has a user name or password' };
@@ -78,19 +95,21 @@ function pick(x) {
   return first;
 }
 
+// sources in describe(): how each usable logo is read
+const SOURCE = { engine: 'relative path, resolved against engine base', https: 'https address (public fetch, no credentials)', data: 'data address' };
 // For Back Office › Trading Engine › Run Diagnostics: the field names of the first instrument, which logo field was found and for
 // how many instruments, and why the others were refused. Never an address (it could carry a signed query).
 function describe(rows) {
   const list = (Array.isArray(rows) ? rows : []).filter(isObj);
   const fields = list.length ? Object.keys(list[0]).slice(0, 60).map((k) => String(k).slice(0, 40)) : [];
-  const logoFields = {}; const refused = {}; let withLogo = 0;
+  const logoFields = {}; const refused = {}; const sources = {}; let withLogo = 0;
   for (const x of list) {
     const p = pick(x); if (!p) continue;
     logoFields[p.field] = (logoFields[p.field] || 0) + 1;
-    if (p.url) withLogo++; else refused[p.why] = (refused[p.why] || 0) + 1;
+    if (p.url) { withLogo++; sources[SOURCE[p.kind]] = (sources[SOURCE[p.kind]] || 0) + 1; } else refused[p.why] = (refused[p.why] || 0) + 1;
   }
   const top = Object.keys(logoFields).sort((a, b) => logoFields[b] - logoFields[a])[0] || null;
-  return { fields, checked: FIELDS, logoField: top, logoFields, withLogo, refused, total: list.length };
+  return { fields, checked: FIELDS, logoField: top, logoFields, withLogo, sources, refused, total: list.length };
 }
 
 // The image type the bytes really are, or null
@@ -172,10 +191,31 @@ function fetchImage(url, opts = {}) {
   return hop(url, MAX_REDIRECTS);
 }
 
+// Read an engine path (check() kind 'engine') through the PTE client's own transport (client.asset: configured engine host only;
+// the platform token for /v1/... paths, none otherwise). A redirect goes to publicFetch (the guarded public read, no credentials):
+// credentials never follow a redirect, and a redirect back to a private or plain-http address is refused there.
+// Engine failures that may pass (not connected, timeout, network, rate limit) are marked transient.
+const REDIRECTS = [301, 302, 303, 307, 308];
+async function fromEngine(path, engineFetch, publicFetch) {
+  let g;
+  try { g = await engineFetch(path, { maxBytes: MAX_BYTES, timeoutMs: TIMEOUT_MS }); } catch (e) {
+    const code = String((e && e.code) || 'ERROR');
+    const why = code === 'TOO_LARGE' ? 'image too large' : code === 'BAD_PATH' ? 'not a path we read from the engine' : 'engine ' + code.toLowerCase().replace(/_/g, ' ');
+    throw Object.assign(refuse(why), { transient: ['NOT_CONFIGURED', 'TIMEOUT', 'NETWORK', 'RATE_LIMITED'].includes(code) });
+  }
+  if (REDIRECTS.includes(g.status)) {
+    let next; try { next = new URL(String(g.location || ''), g.url).href; } catch (e) { throw refuse('engine redirect without a usable address'); }
+    if (!g.location) throw refuse('engine redirect without a usable address');
+    return publicFetch(next);
+  }
+  if (g.status !== 200) throw Object.assign(refuse('engine answered ' + g.status), { transient: g.status >= 500 });
+  return g;
+}
+
 const hashOf = (s) => crypto.createHash('sha256').update(String(s)).digest('hex').slice(0, 12);
 
 function create(deps) {
-  const o = Object.assign({ fetch: (u) => fetchImage(u), now: () => Date.now(), ttlMs: TTL_MS, failMs: FAIL_MS, cacheMax: CACHE_MAX, concurrency: CONCURRENCY, log: (s) => console.error(s) }, deps || {});
+  const o = Object.assign({ fetch: (u) => fetchImage(u), engineFetch: (p, lim) => require('./client').asset(p, lim), transientMs: 60e3, now: () => Date.now(), ttlMs: TTL_MS, failMs: FAIL_MS, cacheMax: CACHE_MAX, concurrency: CONCURRENCY, log: (s) => console.error(s) }, deps || {});
   let src = new Map(); // our id -> { url, kind, field, v }
   const cache = new Map(); // our id -> { url, ok, type, body, exp, why }
   const inflight = new Map(); // our id -> promise
@@ -196,12 +236,19 @@ function create(deps) {
     for (const id of [...cache.keys()]) { const n = next.get(id); if (!n || n.url !== cache.get(id).url) drop(id); }
     src = next;
   }
-  const has = (id) => src.has(id);
+  // the id whose logo a market shows: its own, or for a stock / index / commodity on a dex (XYZ-AAPL-PERP) its symbol's (AAPL-PERP)
+  const keyOf = (id) => {
+    if (src.has(id)) return id;
+    const p = PI.parseOurs(id); if (!p || !p.dex || !INS.catOf(p.dex.toLowerCase(), p.sym)) return null;
+    return src.has(p.sym + '-PERP') ? p.sym + '-PERP' : null;
+  };
+  const has = (id) => !!keyOf(id);
   // the address browsers use, or null; ?v changes when the engine's address does, so browsers may keep the image for a day
   // (null while a read of this address has just failed, so browsers stop asking until it is tried again after failMs)
-  const url = (id) => { const s = src.get(id); if (!s) return null; const c = cache.get(id); if (c && !c.ok && c.url === s.url && o.now() < c.exp) return null; return '/api/trade/logo/' + encodeURIComponent(id) + '?v=' + s.v; };
+  const url = (mid) => { const id = keyOf(mid); if (!id) return null; const s = src.get(id); if (!s) return null; const c = cache.get(id); if (c && !c.ok && c.url === s.url && o.now() < c.exp) return null; return '/api/trade/logo/' + encodeURIComponent(id) + '?v=' + s.v; };
   // -> { type, body, v } or null (no logo, or the image could not be used; the reason is logged once per address)
-  async function serve(id) {
+  async function serve(mid) {
+    const id = keyOf(mid); if (!id) return null;
     const s = src.get(id); if (!s) return null;
     const c = cache.get(id);
     if (c && c.url === s.url && o.now() < c.exp) return c.ok ? { type: c.type, body: c.body, v: s.v } : null;
@@ -211,12 +258,12 @@ function create(deps) {
       try {
         let r;
         if (s.kind === 'data') r = fromData(s.url);
-        else { await slot(); try { const g = await o.fetch(s.url); r = accept(g.body, g.type); } finally { free(); } }
+        else { await slot(); try { const g = s.kind === 'engine' ? await fromEngine(s.url, o.engineFetch, o.fetch) : await o.fetch(s.url); r = accept(g.body, g.type); } finally { free(); } }
         e = { url: s.url, ok: true, type: r.type, body: r.body, exp: o.now() + o.ttlMs };
       } catch (err) {
         const why = err && err.code === 'LOGO_REFUSED' ? err.message : 'failed';
         if (!c || c.why !== why || c.url !== s.url) o.log('[pte] logo ' + id + ' (' + s.field + '): ' + why);
-        e = { url: s.url, ok: false, why, exp: o.now() + o.failMs };
+        e = { url: s.url, ok: false, why, exp: o.now() + (err && err.transient ? Math.min(o.transientMs, o.failMs) : o.failMs) };
       }
       // the list may have changed while reading: keep the answer only for the address it was read from
       if (src.get(id) && src.get(id).url === s.url) keep(id, e);

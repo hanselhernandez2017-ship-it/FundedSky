@@ -381,6 +381,70 @@ async function call(method, path, o = {}) {
   }
 }
 
+// ---------- engine images (server/pte/logos.js) ----------
+// An instrument's iconUrl can be a path on the engine (/v1/instruments/AAPL-PERP/icon). asset(path) reads it from the configured
+// engine only: base + path, through send()'s transport (same agents, netguard.guardedLookup on https), so it can never reach
+// another host. A path under the API (/v1/..., checkPath) goes with the platform bearer token, exactly as GET /v1/instruments does
+// (a 401 drops the token and tries once more); any other path goes with no credentials. It takes a slot in the same request-rate
+// bucket ('bulk' priority, after anything a viewer waits on). A redirect is never followed here: it is returned (status and
+// location) so the caller can read the new address with no credentials. o: { maxBytes, timeoutMs }.
+// -> { status, type, location, body, url } or throws HttpError (NOT_CONFIGURED, TIMEOUT, NETWORK, RATE_LIMITED, TOO_LARGE, BAD_PATH).
+// The path may repeat the base's prefix (/pte/v1/... with base https://host/pte); it is then not added twice.
+const ASSET_RE = /^\/[A-Za-z0-9._~%:@+,=-][A-Za-z0-9._~%:@+,=/-]*(\?[A-Za-z0-9._~%:@+,=&/-]*)?$/;
+function assetPath(path, base) {
+  let p = String(path || '');
+  const prefix = base.replace(/^[a-z]+:\/\/[^/]+/i, '');
+  if (prefix && p.startsWith(prefix + '/')) p = p.slice(prefix.length);
+  const bare = p.split('?')[0];
+  if (p.length > 2048 || !ASSET_RE.test(p) || /\/\/|(^|\/)\.\.?(\/|$)/.test(bare) || /%2e|%2f|%5c/i.test(bare)) return null;
+  if (!/^\/v1\//.test(p)) return { path: p, api: false };
+  try { return { path: checkPath(p), api: true }; } catch (e) { return null; }
+}
+function sendRaw(url, headers, maxBytes, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url); const tls = u.protocol === 'https:';
+    const host = u.hostname.replace(/^\[|\]$/g, '');
+    let timedOut = false; let done = false;
+    const fail = (kind) => (e) => { if (done) return; done = true; clearTimeout(timer); reject({ kind: kind || (timedOut ? 'timeout' : 'network'), code: e && e.code }); };
+    const req = (tls ? https : http).request({ protocol: u.protocol, hostname: host, port: u.port || (tls ? 443 : 80), path: u.pathname + u.search, method: 'GET', headers,
+      agent: AGENTS[u.protocol], lookup: tls ? NG.guardedLookup : undefined, servername: tls && !net.isIP(host) ? host : undefined }, (res) => {
+      const st = res.statusCode; const type = String(res.headers['content-type'] || ''); const location = res.headers.location ? String(res.headers.location) : '';
+      if (st !== 200) { res.resume(); done = true; clearTimeout(timer); return resolve({ status: st, type, location, body: Buffer.alloc(0) }); }
+      if (Number(res.headers['content-length']) > maxBytes) { req.destroy(); return fail('large')(); }
+      const chunks = []; let size = 0;
+      res.on('data', (c) => { size += c.length; if (size > maxBytes) { req.destroy(); fail('large')(); return; } chunks.push(c); });
+      res.on('error', fail());
+      res.on('end', () => { if (done) return; done = true; clearTimeout(timer); resolve({ status: st, type, location, body: Buffer.concat(chunks) }); });
+    });
+    const timer = setTimeout(() => { timedOut = true; req.destroy(new Error('timeout')); }, timeoutMs);
+    req.on('error', fail());
+    req.end();
+  });
+}
+async function asset(path, o = {}) {
+  const c = await creds();
+  const a = assetPath(path, c.base);
+  if (!a) throw new HttpError({ code: 'BAD_PATH', detail: 'not a path we read from the engine', method: 'GET' });
+  const as = { role: 'platform', subject: ids.PLATFORM };
+  const maxBytes = o.maxBytes || 256 * 1024; const timeoutMs = Math.min(o.timeoutMs || opts.timeoutMs, opts.timeoutMs);
+  const bucket = bucketOf(a.api ? keyOf(as) : 'none');
+  let authRetried = false;
+  for (;;) {
+    const headers = { accept: 'image/png, image/jpeg, image/webp, image/svg+xml', 'user-agent': 'SkyX-logo/1' };
+    if (a.api) headers.authorization = 'Bearer ' + (await token(as));
+    await bucket.take(PRIO.bulk);
+    let r;
+    try { r = await sendRaw(c.base + a.path, headers, maxBytes, timeoutMs); } catch (e) {
+      throw new HttpError({ code: e.kind === 'large' ? 'TOO_LARGE' : e.kind === 'timeout' ? 'TIMEOUT' : 'NETWORK', method: 'GET', path: a.path.split('?')[0] });
+    }
+    if (r.status === 401 && a.api && !authRetried) { authRetried = true; dropToken(as); continue; }
+    if (r.status === 429) { bucket.limited(0); throw new HttpError({ status: 429, code: 'RATE_LIMITED', method: 'GET', path: a.path.split('?')[0] }); }
+    return Object.assign(r, { url: c.base + a.path });
+  }
+}
+// The configured engine's host (host[:port]) for Back Office diagnostics, or '' when none is configured. Never a key or a path.
+async function engineHost() { try { return new URL((await creds()).base).host; } catch (e) { return ''; } }
+
 // The WebSocket address for ws.js (same origin and prefix, ws/wss: wss://host/prefix/v1/ws). Node's WebSocket takes no lookup hook, so a saved gateway's name is checked
 // here (every address public, netguard.pteCheckHost) each time a stream is opened; plain http (loopback, outside production) is not.
 async function wsUrl() {
@@ -403,4 +467,4 @@ function rateStats() {
 }
 const setRate = (n) => { rate = Math.max(1, +n || 15); for (const b of buckets.values()) b.setRate(rate); };
 
-module.exports = { call, token, tokenInfo, dropToken, wsUrl, baseUrl, HttpError, SENTENCES, configure, setCredentials, reset, rateStats, setRate, createBucket, prioOf, PRIO };
+module.exports = { call, token, tokenInfo, dropToken, wsUrl, baseUrl, asset, assetPath, engineHost, HttpError, SENTENCES, configure, setCredentials, reset, rateStats, setRate, createBucket, prioOf, PRIO };

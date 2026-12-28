@@ -30,13 +30,18 @@ test('check: https on 443 to public hosts, or small png/svg/webp data addresses'
   for (const u of ['https://cdn.example.com/btc.png', 'https://cdn.example.com:443/a/b.svg?v=2', 'https://8.8.8.8/x.png']) assert.equal(LG.check(u).ok, true, u);
   const bad = {
     'http://cdn.example.com/a.png': 'not https', 'ftp://cdn.example.com/a.png': 'not https', 'https://cdn.example.com:8443/a.png': 'port other than 443',
-    'https://u:p@cdn.example.com/a.png': 'address has a user name or password', '/static/logos/btc.png': 'relative path',
+    'https://u:p@cdn.example.com/a.png': 'address has a user name or password', '//cdn.example.com/a.png': 'not an address',
+    '/v1/../admin': 'relative path with characters we do not read', '/v1/x/%2e%2e/y': 'relative path with characters we do not read', '/a//b.png': 'relative path with characters we do not read',
+    '/icons/<x>.svg': 'relative path with characters we do not read', '/icons/a.png#frag': 'relative path with characters we do not read',
     'https://localhost/a.png': 'private or local host', 'https://127.0.0.1/a.png': 'private or local host', 'https://10.1.2.3/a.png': 'private or local host',
     'https://169.254.169.254/latest/meta-data': 'private or local host', 'https://[::1]/a.png': 'private or local host', 'https://[fd00:ec2::254]/a': 'private or local host',
     'https://[::ffff:192.168.1.1]/a': 'private or local host', 'https://metadata.google.internal/a': 'private or local host', 'https://printer.local/a.png': 'private or local host',
     'https://intranet/a.png': 'private or local host', 'https://cdn.example.com/a b.png': 'address has spaces or control characters', 'javascript:alert(1)': 'not https'
   };
   for (const [u, why] of Object.entries(bad)) assert.deepEqual(LG.check(u), { ok: false, why }, u);
+  // a path on the engine (the engine's iconUrl): kept as an engine address, resolved against the engine base when read
+  for (const u of ['/v1/instruments/AAPL-PERP/icon', '/static/logos/btc.png', '/icons/btc.svg?v=2']) assert.deepEqual(LG.check(u), { ok: true, kind: 'engine', url: u }, u);
+  assert.equal(LG.pick({ iconUrl: '/v1/instruments/AAPL-PERP/icon' }).kind, 'engine');
   assert.equal(LG.check('https://cdn.example.com/' + 'a'.repeat(2100)).why, 'address too long');
   assert.equal(LG.check(dataOf('image/png', PNG)).kind, 'data');
   assert.equal(LG.check(dataOf('image/svg+xml', SVG)).ok, true);
@@ -50,14 +55,16 @@ test('describe: field names, the logo field and counts, never an address', () =>
     { instrumentId: 'BTCUSDT-PERP', base: 'BTC', logoUrl: 'https://cdn.example.com/btc.png?sig=SECRET' },
     { instrumentId: 'ETHUSDT-PERP', base: 'ETH', logoUrl: 'https://cdn.example.com/eth.png' },
     { instrumentId: 'XUSDT-PERP', base: 'X', logoUrl: 'http://cdn.example.com/x.png' },
-    { instrumentId: 'YUSDT-PERP', base: 'Y' }
+    { instrumentId: 'YUSDT-PERP', base: 'Y' },
+    { instrumentId: 'AAPL-PERP', base: 'AAPL', iconUrl: '/v1/instruments/AAPL-PERP/icon?sig=SECRET' }
   ];
   const d = LG.describe(rows);
   assert.deepEqual(d.fields, ['instrumentId', 'base', 'logoUrl']);
-  assert.equal(d.logoField, 'logoUrl'); assert.deepEqual(d.logoFields, { logoUrl: 3 });
-  assert.equal(d.withLogo, 2); assert.deepEqual(d.refused, { 'not https': 1 }); assert.equal(d.total, 4);
-  assert.ok(!/https?:|SECRET/.test(JSON.stringify(d)));
-  assert.deepEqual(LG.describe([]), { fields: [], checked: LG.FIELDS, logoField: null, logoFields: {}, withLogo: 0, refused: {}, total: 0 });
+  assert.equal(d.logoField, 'logoUrl'); assert.deepEqual(d.logoFields, { logoUrl: 3, iconUrl: 1 });
+  assert.equal(d.withLogo, 3); assert.deepEqual(d.refused, { 'not https': 1 }); assert.equal(d.total, 5);
+  assert.deepEqual(d.sources, { 'https address (public fetch, no credentials)': 2, 'relative path, resolved against engine base': 1 });
+  assert.ok(!/https?:\/\/|SECRET|\/v1\//.test(JSON.stringify(d)));
+  assert.deepEqual(LG.describe([]), { fields: [], checked: LG.FIELDS, logoField: null, logoFields: {}, withLogo: 0, sources: {}, refused: {}, total: 0 });
 });
 
 test('accept: content type and bytes must agree; size limit; SVG without script or outside references', () => {
@@ -189,28 +196,107 @@ test('serve: one read per address, a day in memory, failures remembered, data ad
   assert.equal(peak, 2);
 });
 
-test('market.js with the fake engine: rows carry our logo route, diagnostics name the field, no address leaks', async () => {
+test('engine paths: read through the engine transport, a redirect read with no credentials, transient failures retried sooner', async () => {
+  let now = 1e12; const eng = []; const pub = []; const logs = [];
+  const engine = {
+    '/v1/instruments/AAPL-PERP/icon': () => ({ status: 200, type: 'image/svg+xml', body: SVG, url: 'https://engine.example.com/pte/v1/instruments/AAPL-PERP/icon' }),
+    '/v1/instruments/MOVED-PERP/icon': () => ({ status: 302, location: 'https://cdn.example.com/moved.png', body: Buffer.alloc(0), url: 'https://engine.example.com/pte/v1/instruments/MOVED-PERP/icon' }),
+    '/v1/instruments/REL-PERP/icon': () => ({ status: 302, location: '/files/rel.png', body: Buffer.alloc(0), url: 'https://engine.example.com/pte/v1/instruments/REL-PERP/icon' }),
+    '/v1/instruments/GONE-PERP/icon': () => ({ status: 404, body: Buffer.alloc(0), url: 'https://engine.example.com/x' }),
+    '/v1/instruments/BUSY-PERP/icon': () => { throw Object.assign(new Error('busy'), { code: 'RATE_LIMITED' }); },
+    '/v1/instruments/HTML-PERP/icon': () => ({ status: 200, type: 'text/html', body: Buffer.from('<html>'), url: 'https://engine.example.com/x' })
+  };
+  const L = LG.create({ now: () => now, log: (s) => logs.push(s),
+    engineFetch: async (p, lim) => { eng.push({ p, lim }); return engine[p](); },
+    fetch: async (u) => { pub.push(u); return { type: 'image/png', body: PNG }; } });
+  L.setList(['AAPL', 'MOVED', 'REL', 'GONE', 'BUSY', 'HTML'].map((s) => [s + '-PERP', { iconUrl: '/v1/instruments/' + s + '-PERP/icon' }]));
+  const a = await L.serve('AAPL-PERP');
+  assert.equal(a.type, 'image/svg+xml'); assert.deepEqual(eng[0], { p: '/v1/instruments/AAPL-PERP/icon', lim: { maxBytes: LG.MAX_BYTES, timeoutMs: 5000 } });
+  assert.equal(pub.length, 0, 'an engine path never goes through the public fetcher');
+  await L.serve('AAPL-PERP'); assert.equal(eng.length, 1, 'cached');
+  // a redirect from the engine is read by the public guarded fetcher (no credentials), resolved against the engine address
+  assert.equal((await L.serve('MOVED-PERP')).type, 'image/png'); assert.equal(pub[0], 'https://cdn.example.com/moved.png');
+  await L.serve('REL-PERP'); assert.equal(pub[1], 'https://engine.example.com/files/rel.png');
+  assert.equal(await L.serve('GONE-PERP'), null); assert.equal(await L.serve('HTML-PERP'), null);
+  assert.ok(logs.some((s) => /GONE-PERP.*engine answered 404/.test(s)) && logs.some((s) => /HTML-PERP.*content type/.test(s)));
+  // a rate limit is tried again after a minute, a 404 only after failMs
+  assert.equal(await L.serve('BUSY-PERP'), null); assert.ok(logs.some((s) => /BUSY-PERP.*engine rate limited/.test(s)));
+  now += 61e3; await L.serve('BUSY-PERP'); await L.serve('GONE-PERP');
+  assert.equal(eng.filter((x) => /BUSY/.test(x.p)).length, 2); assert.equal(eng.filter((x) => /GONE/.test(x.p)).length, 1);
+  // the real public fetcher behind an engine redirect sends no credentials (only Accept and User-Agent)
+  await withDns({ 'cdn.example.com': ['93.184.216.34'] }, async () => {
+    const seen = []; const req = fakeRequest({ 'https://cdn.example.com/moved.png': { headers: { 'content-type': 'image/png' }, body: PNG } }, seen);
+    const R = LG.create({ log: () => {}, engineFetch: async () => engine['/v1/instruments/MOVED-PERP/icon'](), fetch: (u) => LG.fetchImage(u, { request: req }) });
+    R.setList([['MOVED-PERP', { iconUrl: '/v1/instruments/MOVED-PERP/icon' }]]);
+    assert.equal((await R.serve('MOVED-PERP')).type, 'image/png');
+    assert.equal(seen.length, 1); assert.deepEqual(Object.keys(seen[0].opts.headers).sort(), ['Accept', 'User-Agent']);
+  });
+});
+
+test('client.assetPath: the base prefix is added once; API paths get the token, others none; unsafe paths refused', () => {
+  const C = require('../../server/pte/client');
+  assert.deepEqual(C.assetPath('/v1/instruments/AAPL-PERP/icon', 'https://engine.example.com/pte'), { path: '/v1/instruments/AAPL-PERP/icon', api: true });
+  assert.deepEqual(C.assetPath('/pte/v1/instruments/AAPL-PERP/icon', 'https://engine.example.com/pte'), { path: '/v1/instruments/AAPL-PERP/icon', api: true });
+  assert.deepEqual(C.assetPath('/static/icons/AAPL.svg', 'https://engine.example.com'), { path: '/static/icons/AAPL.svg', api: false });
+  assert.deepEqual(C.assetPath('/v1/instruments/AAPL-PERP/icon?v=2', 'http://127.0.0.1:8790'), { path: '/v1/instruments/AAPL-PERP/icon?v=2', api: true });
+  for (const p of ['/v1/../admin', '/static/%2e%2e/x', '//evil.example.com/x', 'https://evil.example.com/x', '/a b', '/x#y', '', '/' + 'a'.repeat(2100), '/v1/x\\y']) assert.equal(C.assetPath(p, 'https://engine.example.com/pte'), null, p);
+});
+
+test('logo alias: XYZ-AAPL-PERP (our own feed) shows the engine\'s AAPL-PERP logo; crypto never aliases', () => {
+  const L = LG.create({ log: () => {}, engineFetch: async () => ({ status: 404 }), fetch: async () => ({}) });
+  L.setList([['AAPL-PERP', { iconUrl: '/v1/instruments/AAPL-PERP/icon' }], ['GOLD-PERP', { iconUrl: '/i/gold.svg' }], ['BTC-PERP', { iconUrl: '/i/btc.svg' }], ['SPX-PERP', { iconUrl: '/i/spx.svg' }]]);
+  assert.equal(L.url('XYZ-AAPL-PERP'), L.url('AAPL-PERP')); assert.ok(L.url('XYZ-AAPL-PERP'));
+  assert.equal(L.url('XYZ-SPX-PERP'), L.url('SPX-PERP'));
+  assert.ok(L.has('XYZ-AAPL-PERP'));
+  assert.equal(L.url('XYZ-BTC-PERP'), null, 'BTC is not a stock, index or commodity of the dex');
+  assert.equal(L.url('XYZ-NVDA-PERP'), null, 'no engine logo for NVDA');
+  assert.equal(L.url('ETH-PERP'), null);
+  assert.equal(L.url('AAPL'), null);
+});
+
+test('market.js with the fake engine: relative iconUrl read through the engine transport with the token, absolute https with none, diagnostics show the engine host only', async () => {
   const client = require('../../server/pte/client');
   const market = require('../../server/pte/market');
   const fake = require('../dev/pte-fake/server');
   const F = await fake.start({ port: 0, delayMs: 0 });
   delete process.env.PTE_BASE;
+  client.reset();
   client.setCredentials(async () => ({ gatewayUrl: F.url, apiKey: 'pte_test_key', apiSecret: 'pte_test_secret' }));
-  const logos = LG.create({ log: () => {} });
+  // the public fetcher, with a stand-in for https.request: records every request it would send to a third-party host
+  const seen = [];
+  const routes = { 'https://cdn.example.com/hype.png': { headers: { 'content-type': 'image/png' }, body: PNG } };
+  const logos = LG.create({ log: () => {}, fetch: (u) => LG.fetchImage(u, { request: fakeRequest(routes, seen) }) });
   const M = market.create({ logos, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false, status: {} }), config: async () => ({ minNotional: 10, takerBps: 4.5, makerBps: 1.5 }), ours: null, log: () => {} });
+  const add = (b) => fetch(F.url + '/_fake/instrument', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
   try {
-    await fetch(F.url + '/_fake/instrument', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ instrumentId: 'HYPEUSDT-PERP', base: 'HYPE', quote: 'USDT', logoUrl: 'http://cdn.example.com/hype.png' }) });
+    await add({ instrumentId: 'HYPEUSDT-PERP', base: 'HYPE', quote: 'USDT', iconUrl: 'https://cdn.example.com/hype.png' });
+    await add({ instrumentId: 'AAPL-PERP', base: 'AAPL', quote: 'USD', iconUrl: '/static/icons/AAPL.svg' });
+    await add({ instrumentId: 'WIFUSDT-PERP', base: 'WIF', quote: 'USDT', iconUrl: 'http://cdn.example.com/wif.png' });
     const L = await M.markets();
     const by = Object.fromEntries(L.markets.map((r) => [r.id, r]));
-    for (const id of ['BTC-PERP', 'ETH-PERP', 'SOL-PERP']) assert.match(by[id].logo, new RegExp('^/api/trade/logo/' + id + '\\?v=[0-9a-f]{12}$'));
-    assert.ok(by['HYPE-PERP'] && !('logo' in by['HYPE-PERP']), 'an http logo is refused');
-    const s = await logos.serve('SOL-PERP'); assert.equal(s.type, 'image/svg+xml'); assert.match(s.body.toString(), /SOL/);
+    for (const id of ['BTC-PERP', 'ETH-PERP', 'SOL-PERP', 'HYPE-PERP', 'AAPL-PERP']) assert.match(by[id].logo, new RegExp('^/api/trade/logo/' + id + '\\?v=[0-9a-f]{12}$'), id);
+    assert.ok(by['WIF-PERP'] && !('logo' in by['WIF-PERP']), 'an http logo is refused');
+    // relative under the API: from the fake engine, with the platform token
+    const s = await logos.serve('SOL-PERP'); assert.equal(s.type, 'image/svg+xml'); assert.match(s.body.toString(), />SOL</);
+    // relative outside the API: from the fake engine, with no credentials
+    const a = await logos.serve('AAPL-PERP'); assert.match(a.body.toString(), />AAPL</);
+    // our own feed's id for Apple gets the same logo
+    assert.equal(logos.url('XYZ-AAPL-PERP'), by['AAPL-PERP'].logo); assert.ok((await logos.serve('XYZ-AAPL-PERP')).body.equals(a.body));
+    assert.deepEqual(F.state.iconReads, [{ path: '/v1/instruments/SOLUSDT-PERP/icon', auth: true }, { path: '/static/icons/AAPL.svg', auth: false }]);
+    // absolute https to a third-party host: the public fetcher, no Authorization (only Accept and User-Agent), never the engine
+    const h = await withDns({ 'cdn.example.com': ['93.184.216.34'] }, () => logos.serve('HYPE-PERP')); assert.ok(h && h.body.equals(PNG));
+    assert.equal(seen.length, 1); assert.equal(seen[0].url, 'https://cdn.example.com/hype.png');
+    assert.deepEqual(Object.keys(seen[0].opts.headers).sort(), ['Accept', 'User-Agent']);
+    assert.ok(!Object.keys(seen[0].opts.headers).some((k) => /authorization|cookie/i.test(k)));
+    assert.equal(F.state.iconReads.length, 2, 'the engine got no request for the third-party logo');
     const inv = await M.inventory();
-    assert.equal(inv.instrumentKeys.logoField, 'logoUrl'); assert.deepEqual(inv.instrumentKeys.logoFields, { logoUrl: 4 });
-    assert.equal(inv.instrumentKeys.withLogo, 3); assert.deepEqual(inv.instrumentKeys.refused, { 'not https': 1 });
-    assert.ok(inv.instrumentKeys.fields.includes('instrumentId') && inv.instrumentKeys.fields.includes('logoUrl'));
-    assert.match(inv.sample[0].logoUrl, /^\(data address, \d+ chars\)$/);
-    assert.ok(!/base64|cdn\.example\.com\/hype/.test(JSON.stringify(inv)));
+    const host = new URL(F.url).host;
+    assert.equal(inv.instrumentKeys.logoField, 'iconUrl'); assert.deepEqual(inv.instrumentKeys.logoFields, { iconUrl: 6 });
+    assert.equal(inv.instrumentKeys.withLogo, 5); assert.deepEqual(inv.instrumentKeys.refused, { 'not https': 1 });
+    assert.deepEqual(inv.instrumentKeys.sources, { 'relative path, resolved against engine base': 4, 'https address (public fetch, no credentials)': 1 });
+    assert.equal(inv.instrumentKeys.engineBase, host);
+    assert.equal(inv.sample[0].iconUrl, '(relative path, resolved against engine base ' + host + '/...)');
+    assert.ok(!/\/v1\/instruments\/[A-Z]+USDT-PERP\/icon|static\/icons|cdn\.example\.com\/hype|pte_test/.test(JSON.stringify(inv)));
   } finally { M.stop(); await F.stop(); }
   assert.equal(logos.url('SOL-PERP'), null, 'stop() forgets the list');
 });

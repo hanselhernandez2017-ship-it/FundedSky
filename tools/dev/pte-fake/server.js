@@ -85,6 +85,8 @@ function create(opts = {}) {
         throw e;
       }
       if (fault) return faulted();
+      /* raw: a non-JSON body (instrument icons) */
+      if (out.raw) { res.writeHead(out.status, { 'content-type': out.type || 'application/octet-stream', 'content-length': out.raw.length }); return res.end(out.raw); }
       send(res, out.status, out.body);
     } catch (e) {
       if (e instanceof Fail) return send(res, e.status, errorBody(e.code, e.message, e.event));
