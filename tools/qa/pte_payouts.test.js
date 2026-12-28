@@ -375,3 +375,167 @@ T2('engine fs accounts: unchanged path (no pte_payouts row, sendGate empty)', as
   assert.equal(await PP.sendGate(null, await payOf(r.code)), '');
   const ta = await taRow(A.tid); assert.equal(ta.pay_lock, r.code); assert.ok(Number(ta.balance) < 50900, 'the FundedSky Trade hold took the gross');
 });
+
+// ---------- Max Loss Room while an engine payout is open (trader.acctView held / onHold, bridge.heldOf) ----------
+// held: the gross that is off the balance but still the trader's (the room adds it back); onHold: every open payout's gross (the text)
+async function viewOf(A) {
+  const cat = await core.catalog(); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [A.id]); await B.preload([a]);
+  const pays = await db.all('SELECT * FROM payouts WHERE account_id=$1 ORDER BY requested_at DESC', [A.id]);
+  return require('../../server/trader').acctView(cat, a, { pays, ordById: {}, cbOrders: [], accts: [a], compsAll: [], today: require('../../server/util').tradeDate(), dd: [], trs: [] });
+}
+// what the ingester does on PAYOUT_APPROVED / BALANCE_ADJUSTED: our mirror (trade account and FundedSky account) moves, the cursor passes it
+async function mirrorTo(A, bal, seq) { await db.q('UPDATE trade_accounts SET balance=$2, ext_seq=GREATEST(ext_seq, $3) WHERE id=$1', [A.tid, bal, seq]); await db.q('UPDATE accounts SET balance=$2 WHERE id=$1', [A.id, bal]); }
+
+T2('Max Loss Room on an engine payout: nothing added back until the engine deduction is mirrored, then until it is paid or returned', async () => {
+  const A = await fundedPte(); const staff = await mkUser({ role: 'admin' });
+  await db.q("UPDATE accounts SET engine='pte' WHERE id=$1", [A.id]);
+  const v0 = await viewOf(A); const room0 = v0.bal + v0.held - v0.floor;
+  assert.equal(v0.held, 0);
+  const r = await core.requestPayout(A.uid, A.id, 100, A.method); const p = await payOf(r.code); const g = Number(p.gross);
+  let v = await viewOf(A);
+  assert.deepEqual([v.bal, v.held, v.onHold], [50900, 0, g], 'requested: the engine took nothing, the room is unchanged');
+  assert.equal(v.bal + v.held - v.floor, room0);
+  await drive(r.code); v = await viewOf(A); assert.equal(v.held, 0, 'in review on the engine');
+  await core.reviewPayout(staff, r.code, 'approve', ''); v = await viewOf(A); assert.equal(v.held, 0, 'staff approved, engine not yet');
+  await drive(r.code); const x = await ppOf(r.code); assert.equal(x.status, 'approved');
+  v = await viewOf(A); assert.equal(v.held, 0, 'engine approved, the deduction is not in our mirror yet');
+  await mirrorTo(A, 50900 - g, Number(x.ext_seq));
+  v = await viewOf(A); assert.deepEqual([v.bal, v.held], [50900 - g, g], 'deducted and mirrored: added back while it is unpaid');
+  assert.equal(v.bal + v.held - v.floor, room0, 'room unchanged in every state before it is sent');
+  assert.notEqual(v.status, 'Careful');
+  await core.reviewPayout(staff, r.code, 'pay', '', null, { tx: 'qa-room-' + r.code });
+  v = await viewOf(A); assert.deepEqual([v.held, v.onHold], [0, 0], 'sent: the money is gone');
+
+  // denied after the engine approved: still off the balance until the credit back is mirrored
+  const C = await fundedPte(); await db.q("UPDATE accounts SET engine='pte' WHERE id=$1", [C.id]);
+  const r2 = await core.requestPayout(C.uid, C.id, 100, C.method); const g2 = Number((await payOf(r2.code)).gross);
+  await drive(r2.code); await core.reviewPayout(staff, r2.code, 'approve', ''); await drive(r2.code);
+  const x2 = await ppOf(r2.code); await mirrorTo(C, 50900 - g2, Number(x2.ext_seq));
+  await core.reviewPayout(staff, r2.code, 'fail', 'QA bounce'); await core.reviewPayout(staff, r2.code, 'deny', 'QA');
+  v = await viewOf(C); assert.deepEqual([v.held, v.onHold], [g2, 0], 'denied, credit back not mirrored: still counts');
+  await drive(r2.code); assert.equal((await audits(r2.code, 'pte.payout.returned')).length, 1);
+  await db.q("INSERT INTO trade_events(acct_id,fs_account,kind,key,data) VALUES($1,$2,'adjusted',$3,'{}')", [C.tid, C.id, `adjusted:pte:${C.tid}:${x2.ext_payout_id}:back`]);
+  await mirrorTo(C, 50900, Number(x2.ext_seq) + 1);
+  v = await viewOf(C); assert.deepEqual([v.bal, v.held], [50900, 0], 'returned and mirrored');
+  await db.q('DELETE FROM trade_events WHERE acct_id=$1', [C.tid]);
+
+  // our own engine: the gross leaves the balance at request, so it is added back at once (unchanged)
+  const D = await fundedPte(); await db.q("UPDATE trade_accounts SET engine='fs', ext_id=NULL WHERE id=$1", [D.tid]);
+  const r3 = await core.requestPayout(D.uid, D.id, 100, D.method); const g3 = Number((await payOf(r3.code)).gross);
+  v = await viewOf(D); assert.deepEqual([v.held, v.onHold], [g3, g3]);
+});
+
+T2('Mark Failed and Retry on an engine payout wait for the engine approval, like Mark Sent; the trader is told nothing before', async () => {
+  const A = await fundedPte(); const staff = await mkUser({ role: 'admin' });
+  const r = await core.requestPayout(A.uid, A.id, 100, A.method); await drive(r.code);
+  await core.reviewPayout(staff, r.code, 'approve', '');
+  await assert.rejects(core.reviewPayout(staff, r.code, 'fail', 'QA'), (e) => e.status === 409 && /not confirmed the approval/.test(e.message));
+  assert.equal((await payOf(r.code)).status, 'approved');
+  assert.equal((await notes(A.uid, `Payout ${r.code} could not be sent`)).length, 0);
+  const p = await payOf(r.code);
+  assert.deepEqual((await PP.gateStates([p.id]))[p.id], { ok: false, st: 'waiting', err: null });
+  await drive(r.code);
+  assert.equal((await PP.gateStates([p.id]))[p.id].ok, true);
+  await core.reviewPayout(staff, r.code, 'fail', 'QA');
+  assert.equal((await notes(A.uid, `Payout ${r.code} could not be sent`)).length, 1);
+  // a failed payout the engine no longer shows as approved (a mismatch): Retry is refused too
+  await db.q("UPDATE pte_payouts SET status='review' WHERE payout_id=$1", [p.id]);
+  await assert.rejects(core.reviewPayout(staff, r.code, 'retry', ''), (e) => e.status === 409 && /not confirmed the approval/.test(e.message));
+  assert.equal((await notes(A.uid, `Payout ${r.code} is being sent again`)).length, 0);
+  await db.q("UPDATE pte_payouts SET status='approved' WHERE payout_id=$1", [p.id]);
+  await core.reviewPayout(staff, r.code, 'retry', '');
+  assert.equal((await payOf(r.code)).status, 'approved');
+  // our own engine: no gate (no pte_payouts row)
+  const D = await fundedPte(); await db.q("UPDATE trade_accounts SET engine='fs', ext_id=NULL WHERE id=$1", [D.tid]);
+  const r3 = await core.requestPayout(D.uid, D.id, 100, D.method); await core.reviewPayout(staff, r3.code, 'approve', '');
+  await core.reviewPayout(staff, r3.code, 'fail', 'QA'); assert.equal((await payOf(r3.code)).status, 'failed');
+  assert.deepEqual(await PP.gateStates([(await payOf(r3.code)).id]), {});
+});
+
+T2('engine refuses our review (409 ACCOUNT_LOCKED): one alert and audit row, backoff in the sweep, a clear state; it goes through once the engine accepts', async () => {
+  const A = await fundedPte(); const staff = await mkUser({ role: 'admin' });
+  const r = await core.requestPayout(A.uid, A.id, 100, A.method); await drive(r.code);
+  await core.reviewPayout(staff, r.code, 'approve', '');
+  const p = await payOf(r.code); const x = await ppOf(r.code);
+  // trader cancelling now: told in the words the dashboard shows (In Review), not "already approved"
+  await assert.rejects(core.cancelPayout(A.uid, r.code), (e) => e.status === 409 && /^Our team is already reviewing this payout, so it can no longer be cancelled\./.test(e.message));
+  const call0 = client.call; let n = 0;
+  client.call = (m, pth, o) => { if (m === 'POST' && /\/review$/.test(pth)) { n++; const e = new Error('The account is locked.'); Object.assign(e, { name: 'HttpError', status: 409, code: 'ACCOUNT_LOCKED' }); return Promise.reject(e); } return call0(m, pth, o); };
+  try {
+    ALERTS.length = 0;
+    for (let i = 0; i < 3; i++) assert.equal((await PP.syncOne(x.id)).step, 'review_refused');
+    await tick();
+    assert.equal(ALERTS.filter((a) => a.data && a.data.payout === r.code).length, 1, 'one staff alert per payout');
+    assert.equal((await audits(r.code, 'pte.payout.review_refused')).length, 1);
+    assert.match(await PP.sendGate(null, p), /^The trading engine refused the approval \(ACCOUNT_LOCKED: The account is locked\.\)/);
+    assert.deepEqual((await PP.gateStates([p.id]))[p.id], { ok: false, st: 'refused', err: 'ACCOUNT_LOCKED: The account is locked.' });
+    await assert.rejects(core.reviewPayout(staff, r.code, 'fail', 'QA'), (e) => e.status === 409 && /refused the approval/.test(e.message));
+    // the sweep backs off: tried once, then skipped until the delay passes
+    PP._backoff.delete(x.id); const n0 = n;
+    const s1 = await PP.sweep(); assert.ok(s1.results.some((y) => y.id === x.id && y.step === 'review_refused'), JSON.stringify(s1));
+    const b1 = PP._backoff.get(x.id); assert.ok(b1 && b1.at > Date.now(), 'backed off');
+    const s2 = await PP.sweep(); assert.ok(!s2.results.some((y) => y.id === x.id), 'skipped while backing off'); assert.equal(n, n0 + 1);
+    // the delay doubles and stops at 5 minutes
+    PP._backoff.set(x.id, { n: 20, at: 0 }); const t0 = Date.now(); await PP.sweep();
+    const b2 = PP._backoff.get(x.id); assert.ok(b2.at - t0 <= 300000 + 1000 && b2.at - t0 >= 299000, String(b2.at - t0));
+    await tick(); assert.equal(ALERTS.filter((a) => a.data && a.data.payout === r.code).length, 1, 'still one alert');
+  } finally { client.call = call0; }
+  PP._backoff.delete(x.id);
+  assert.equal((await drive(r.code)).step, 'locked');
+  assert.equal((await ppOf(r.code)).status, 'approved');
+  assert.equal((await PP.gateStates([p.id]))[p.id].ok, true);
+  assert.equal(await PP.sendGate(null, p), '');
+});
+
+T2('engine refuses the approval, staff deny, the engine refuses the rejection too: a second audit row and alert, listed for staff until it goes through', async () => {
+  const A = await fundedPte(); const staff = await mkUser({ role: 'admin' });
+  const r = await core.requestPayout(A.uid, A.id, 100, A.method); await drive(r.code);
+  await core.reviewPayout(staff, r.code, 'approve', '');
+  const x = await ppOf(r.code);
+  const call0 = client.call; const seen = [];
+  client.call = (m, pth, o) => { if (m === 'POST' && /\/review$/.test(pth)) { seen.push(o.body.approve); const e = new Error('The account is locked.'); Object.assign(e, { name: 'HttpError', status: 409, code: 'ACCOUNT_LOCKED' }); return Promise.reject(e); } return call0(m, pth, o); };
+  try {
+    ALERTS.length = 0;
+    assert.equal((await PP.syncOne(x.id)).step, 'review_refused');
+    await core.reviewPayout(staff, r.code, 'deny', 'QA');
+    for (let i = 0; i < 2; i++) assert.equal((await PP.syncOne(x.id)).step, 'review_refused');
+    assert.deepEqual(seen, [true, false, false]);
+    await tick();
+    const mine = ALERTS.filter((a) => a.data && a.data.payout === r.code);
+    assert.equal(mine.length, 2, 'one alert for the approval, one for the rejection');
+    assert.match(mine[1].text, new RegExp(`^:warning: Payout ${r.code} is denied here, but the trading engine refused the rejection \\(ACCOUNT_LOCKED: The account is locked\\.\\), so the engine still has the payout open`));
+    const rows = await audits(r.code, 'pte.payout.review_refused');
+    assert.deepEqual(rows.map((y) => [y.meta.code, y.meta.approve]), [['ACCOUNT_LOCKED', true], ['ACCOUNT_LOCKED', false]]);
+    assert.ok((await PP.stuckRejections()).some((y) => y.code === r.code && y.status === 'denied' && y.err === 'ACCOUNT_LOCKED: The account is locked.'), 'listed for staff (Finance)');
+    assert.equal((await enginePays(A.ext))[0].status, 'REQUESTED');
+  } finally { client.call = call0; }
+  PP._backoff.delete(x.id);
+  assert.equal((await drive(r.code)).step, 'done');
+  assert.equal((await ppOf(r.code)).status, 'rejected'); assert.equal((await enginePays(A.ext))[0].status, 'REJECTED');
+  assert.ok(!(await PP.stuckRejections()).some((y) => y.code === r.code), 'off the list once the engine accepts');
+});
+
+test('mail.t: database out of connections is tried again (until an outbox row exists); other errors are not', () => {
+  const M = require('../../server/mail');
+  assert.equal(M._dbDown(Object.assign(new Error('sorry, too many clients already'), { code: '53300' })), true);
+  assert.equal(M._dbDown(new Error('Connection terminated unexpectedly')), true);
+  assert.equal(M._dbDown(new Error('timeout exceeded when trying to connect')), true);
+  assert.equal(M._dbDown(Object.assign(new Error('syntax error'), { code: '42601' })), false);
+  assert.equal(M._dbDown(null), false);
+});
+
+T2('mail.t: a "too many clients" refusal does not lose the email: it is queued on the next try, once', async () => {
+  const M = require('../../server/mail'); const tag = crypto.randomBytes(4).toString('hex');
+  const u = await db.one("INSERT INTO users(tid,email,pass_hash,first,role,verified,kyc_status,status) VALUES($1,$2,'x','PTE Mail Test','trader',true,'verified','active') RETURNING id", ['T-PM' + tag, 'ptemail-' + tag + '@example.invalid']);
+  USERS.push(u.id);
+  const one0 = db.one; let fails = 2; const keep = M._tRetryMs.slice(); M._tRetryMs.splice(0, M._tRetryMs.length, 20, 20, 20);
+  db.one = function (sql, args) { if (fails > 0 && /FROM users WHERE id=\$1/.test(sql) && args && args[0] === u.id) { fails--; return Promise.reject(Object.assign(new Error('sorry, too many clients already'), { code: '53300' })); } return one0.apply(this, arguments); };
+  try {
+    M.t('paydeny', u.id, { amount: '$90.00', reason: 'QA', url: 'http://app.fundedsky.localhost/app#payouts', payout: 'PO-QA' + tag });
+    for (let i = 0; i < 50 && !(await db.one('SELECT 1 FROM outbox WHERE user_id=$1', [u.id])); i++) await tick(30);
+  } finally { db.one = one0; M._tRetryMs.splice(0, M._tRetryMs.length, ...keep); }
+  await tick(100);
+  const rows = await db.all('SELECT template, status FROM outbox WHERE user_id=$1', [u.id]);
+  assert.equal(fails, 0); assert.equal(rows.length, 1, JSON.stringify(rows)); assert.equal(rows[0].template, 'paydeny');
+  await db.q('DELETE FROM outbox WHERE user_id=$1', [u.id]);
+});

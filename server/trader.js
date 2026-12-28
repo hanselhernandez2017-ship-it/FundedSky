@@ -112,10 +112,13 @@ function acctView(cat, a, C) {
   const kind = breached ? 'breached' : a.kind;
   const opn = pays.filter((x) => x.account_id === a.id && OPEN.includes(x.status)); const stop = a.kind === 'funded' ? R.payoutStop(a, R.cbFor(a, cbOrders)) : '';
   const pendGross = opn.reduce((s2, x) => s2 + Number(x.gross), 0);
+  // heldBal: the part of it that is off the balance but still the trader's. Our engine takes the gross off at request (all of it); the
+  // engine 'pte' only once it approves, and its approval stays off until the payout is sent or the credit back lands (bridge.heldOf)
+  const hb = require('./trade/bridge').heldOf(a); const heldBal = hb != null ? hb : a.engine === 'pte' ? 0 : pendGross;
   const q = a.kind === 'funded' ? R.payoutQuote(cat, a, { pending: opn.some((x) => x.status !== 'failed'), failed: opn.some((x) => x.status === 'failed'), held: pendGross, stop }) : null;
   const pend = opn[0];
   const today_pnl = a.today_date === today ? Number(a.today_pnl) : 0;
-  const floorGap = bal + pendGross - Number(a.floor); // money held for an unpaid payout still counts as in the account
+  const floorGap = bal + heldBal - Number(a.floor); // money held for an unpaid payout still counts as in the account
   let status = 'On Track', st = 'ok';
   if (breached) { status = 'Breached'; st = 'no'; }
   else if (a.phase === 'passed' || (a.phase === 'closed' && a.steps && a.steps.passed && a.steps.phase2)) { status = 'Passed'; st = 'ok'; }
@@ -138,7 +141,7 @@ function acctView(cat, a, C) {
   if (sp.funded) steps.push(['Funded Account Created', shortDate(sp.funded)]);
   const x = {
     id: a.id, kind, base: a.kind, phase: a.phase, pid: a.plan, instant: a.plan === 'instant', size: K(a.size), sz: a.size, platform: a.platform,
-    bal: round2(bal), held: pendGross, start, today: round2(today_pnl), dllUsed: Math.max(0, -today_pnl), days: a.days_traded, best: Number(a.best_day),
+    bal: round2(bal), held: round2(heldBal), onHold: round2(pendGross), start, today: round2(today_pnl), dllUsed: Math.max(0, -today_pnl), days: a.days_traded, best: Number(a.best_day),
     status, st, bought: shortDate(a.created_at), order: o ? o.code : '', peak: Number(a.peak_eod), addons: a.addons || [],
     cycle: (a.payout_count || 0) + 1, paid: Number(a.paid_total), payouts: a.payout_count || 0, funded: a.funded_at ? shortDate(a.funded_at) : '', steps,
     closed: a.breached_at ? shortDate(a.breached_at) : a.closed_at ? shortDate(a.closed_at) : '', breach: a.sim && a.sim.staffClosed ? STAFF_CLOSED : a.breach_reason || '',

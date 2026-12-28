@@ -1021,6 +1021,11 @@ async function cancelPayout(userId, code) {
     const a = await c.one('SELECT id FROM accounts WHERE id=$1 FOR UPDATE', [p.account_id]);
     const no = { cancelled: 'This payout request is already cancelled.', denied: 'This payout was not approved, and the amount already went back to your balance.', paid: 'This payout was already sent, so it cannot be cancelled.',
       approved: 'This payout is already approved, so it can no longer be cancelled. Contact support if you need to stop it.', failed: 'This payout was approved but could not be sent, so it can no longer be cancelled here. Contact support: we will send it again or return it to your balance.' };
+    // engine (PTE) accounts: until the engine confirms, the trader sees an approved payout as In Review (trader.js engWait), so say that
+    if (p.status === 'approved' && ta && ta.engine === 'pte') {
+      const x = await c.one('SELECT status FROM pte_payouts WHERE payout_id=$1', [p.id]);
+      if (!x || x.status !== 'approved') bad('Our team is already reviewing this payout, so it can no longer be cancelled. Contact support if you need to stop it.', 409);
+    }
     if (p.status !== 'requested') bad(no[p.status] || 'This payout can no longer be cancelled.', 409);
     // a first approval of two is recorded outside the payout row; lock it so an approval and a cancel cannot cross
     const first = (((await c.one("SELECT v FROM kv WHERE k='payout.firstok' FOR UPDATE")) || {}).v || {})[p.code];
@@ -1111,6 +1116,8 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
     } else if (action === 'fail') {
       if (p.status !== 'approved') bad('Only payouts ready to send can be marked failed.');
       if (riseHeld(p)) bad(RISE_HELD, 409);
+      // engine (PTE) payouts: only once the engine confirmed the approval, as Mark Sent (the trader was never told "Approved" before that)
+      { const g = await require('./pte/payouts').sendGate(c, p); if (g) bad(g, 409); }
       const why = note || 'Sending failed';
       // The gross stays held: the payout is retried or denied (which returns it). New requests on the account wait until then.
       await c.q("UPDATE payouts SET status='failed', note=$2, tries=tries+1, failed_at=now() WHERE id=$1", [p.id, why]);
@@ -1120,6 +1127,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
     } else if (action === 'retry') {
       if (p.status !== 'failed') bad('Only failed payouts can be retried.');
       if (riseHeld(p)) bad(RISE_HELD, 409);
+      { const g = await require('./pte/payouts').sendGate(c, p); if (g) bad(g, 409); }
       const st = await payStop(c, a); if (st) bad(st);
       await leaveCheck(a, p);
       // the monthly limit per person, with the payouts requested before this one (monthStop)

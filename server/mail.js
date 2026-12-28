@@ -633,10 +633,22 @@ function t(key, userId, vars = {}, opt) {
   // Discord (server/discord.js onMail): the plugins see the email too (DM alerts). Never throws and never delays the email.
   // they get the same server-filled values as the email (fillVars: the breach rule line, FundedSky Trade defaults)
   try { require('./discord').onMail(key, userId, fillVars(key, Object.assign({}, vars))); } catch (e) { console.error('mail.t discord', e.message); }
-  setImmediate(async () => {
-    try { const u = await db.one('SELECT email, first FROM users WHERE id=$1', [userId]); if (!u || /\.fundedsky\.test$/i.test(u.email)) return; await sendT(key, u.email, Object.assign({ first_name: u.first }, vars), Object.assign({ uid: userId }, opt || {})); } catch (e) { console.error('mail.t', key, e.message); }
-  });
+  // A database that is out of connections or restarting (53300 "too many clients", a dropped connection) loses no email: the send is
+  // tried again (T_RETRY_MS, about 3 minutes in all) as long as no outbox row was written yet (report.status unset). Once the row
+  // exists the outbox owns the email (deliver, retryFailed), so it is never sent twice.
+  const go = async (n) => {
+    const report = (opt && opt.report && typeof opt.report === 'object') ? opt.report : {};
+    try { const u = await db.one('SELECT email, first FROM users WHERE id=$1', [userId]); if (!u || /\.fundedsky\.test$/i.test(u.email)) return; await sendT(key, u.email, Object.assign({ first_name: u.first }, vars), Object.assign({ uid: userId }, opt || {}, { report })); } catch (e) {
+      if (!report.status && dbDown(e) && n < T_RETRY_MS.length) { console.error(`mail.t ${key}: ${e.message}; trying again in ${Math.round(T_RETRY_MS[n] / 1000)} s`); const tm = setTimeout(() => go(n + 1), T_RETRY_MS[n]); if (tm.unref) tm.unref(); return; }
+      console.error(`mail.t ${key}${report.status ? '' : ' NOT SENT'} (user ${userId}): ${e.message}`);
+    }
+  };
+  setImmediate(() => go(0));
 }
+const T_RETRY_MS = [2000, 5000, 15000, 45000, 120000];
+// the database could not be reached or refused a connection (nothing was decided): worth trying again
+const DB_DOWN = new Set(['53300', '53400', '57P01', '57P02', '57P03', '08000', '08001', '08003', '08004', '08006', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE']);
+function dbDown(e) { return !!e && (DB_DOWN.has(String(e.code || '')) || /too many clients|connection terminated|timeout exceeded when trying to connect|Connection refused|the database system is (starting up|shutting down)/i.test(String(e.message || ''))); }
 // Plain send (kept for staff-written messages). Pass a template key to use a design instead.
 async function send(to, subject, body, template = '') { return deliver({ to, subject, body, template }); }
 // ---------- Suppression list (table email_suppressions, one row per address in any letter case) ----------
@@ -695,4 +707,4 @@ async function resendEvent(ev, kind, d) {
   await db.q("UPDATE outbox SET status=$2, events = events || $3::jsonb WHERE id=$1", [row.id, next, JSON.stringify([{ k: kind, at: ev.created_at || new Date().toISOString(), link, why: d.bounce && d.bounce.message }])]);
   if (kind === 'bounced' || kind === 'complained') await suppAdd(row.to_email, kind === 'bounced' ? 'Bounced' : 'Complained', kind === 'bounced' ? ((d.bounce && d.bounce.message) || 'Bounced') : 'Marked as spam', 'resend');
 }
-module.exports = { fillVars, tradeUrl, OLD_ONLY, maskStored, HIDDEN, _resendEvent: resendEvent, suppOf, suppList, suppAdd, suppSet, heroOf, toneOf, HERO_OF, HERO_ALT, FAMILY_OF, retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };
+module.exports = { fillVars, tradeUrl, OLD_ONLY, maskStored, HIDDEN, _resendEvent: resendEvent, suppOf, suppList, suppAdd, suppSet, heroOf, toneOf, HERO_OF, HERO_ALT, FAMILY_OF, retryFailed, deliverRaw: deliver, message, replyTo, hook, send, sendT, plainHtml, t, _dbDown: dbDown, _tRetryMs: T_RETRY_MS, render, familyOf, cfg, company, text, sample, tplOf, DEFS, boardDefs, AUDIENCES, ANNOUNCE, announceTo, announceVars, announceSend, unsubLink, unsubCheck, unsubSecret, releaseHeld, quietNow };

@@ -252,6 +252,13 @@ async function preload(rows, opt = {}) {
   const pteT = T.filter((x) => x.engine === 'pte').map((x) => x.id);
   const cut = new Set(pteT.length ? (await q.all("SELECT x.payout_id FROM pte_payouts x JOIN trade_accounts t ON t.id=x.acct_id WHERE x.acct_id = ANY($1::bigint[]) AND x.status='approved' AND x.ext_seq IS NOT NULL AND x.ext_seq <= t.ext_seq", [pteT])).map((x) => Number(x.payout_id)) : []);
   const grossOf = (ta, x) => (ta.engine === 'pte' && !cut.has(Number(x.id)) ? 0 : x.gross);
+  // offBal: per PTE account, the gross that is off the mirrored balance but still the trader's (heldOf, the dashboard's Max Loss Room):
+  // approved by the engine and mirrored (as cut), and the payout still open, or denied / cancelled with the engine's credit back
+  // ('<payoutId>:back', server/pte/payouts.js giveBack) not mirrored yet. Before the engine approves nothing is off the balance.
+  const offBal = {}; if (pteT.length) (await q.all(`SELECT p.account_id, COALESCE(sum(p.gross),0)::float n FROM pte_payouts x JOIN trade_accounts t ON t.id=x.acct_id JOIN payouts p ON p.id=x.payout_id
+    WHERE x.acct_id = ANY($1::bigint[]) AND x.status='approved' AND x.ext_seq IS NOT NULL AND x.ext_seq <= t.ext_seq
+      AND (p.status = ANY($2) OR (p.status IN ('denied','cancelled') AND NOT EXISTS (SELECT 1 FROM trade_events e WHERE e.key = 'adjusted:pte:' || t.id || ':' || x.ext_payout_id || ':back')))
+    GROUP BY p.account_id`, [pteT, core().OPEN_PAY])).forEach((x) => { offBal[String(x.account_id)] = Number(x.n) || 0; });
   const settings = ((await q.one("SELECT v FROM kv WHERE k=$1", [PQ.KV_KEY])) || {}).v || {};
   const fee = await feeCents(q, L);
   // the trader's share already taken this UTC month (all their accounts and every sign-up that shares their identity, the same
@@ -266,7 +273,7 @@ async function preload(rows, opt = {}) {
   const at = Date.now();
   for (const a of L) {
     const ta = T.find((x) => x.fs_account === String(a.id)); if (!ta) { CACHE.delete(String(a.id)); continue; }
-    CACHE.set(String(a.id), { at, ta, pos: P.filter((x) => x.acct_id === ta.id), days: D.filter((x) => x.acct_id === ta.id).map((x) => ({ day: R.dayOf(x.day), start_equity: x.start_equity, end_equity: x.end_equity })),
+    CACHE.set(String(a.id), { at, ta, held: ta.engine === 'pte' ? offBal[String(a.id)] || 0 : null, pos: P.filter((x) => x.acct_id === ta.id), days: D.filter((x) => x.acct_id === ta.id).map((x) => ({ day: R.dayOf(x.day), start_equity: x.start_equity, end_equity: x.end_equity })),
       pays: Y.filter((x) => x.account_id === String(a.id)).map((x) => ({ status: x.status, requested_at: x.requested_at, gross: grossOf(ta, x), balance_after: x.balance_after, quote: x.quote })), settings, feeCents: fee[String(a.id)] || 0,
       monthPaid: Math.max(0, Number((MP.find((x) => x.id === String(a.id)) || {}).n) || 0), monthOwn: Math.max(0, Number((MP.find((x) => x.id === String(a.id)) || {}).own) || 0) });
   }
@@ -306,6 +313,9 @@ function inputsFor(r, a, e, opts = {}) {
     days: e.days, payouts: e.pays, settings: PQ.withRules(e.settings, rules), feeRefundCents: e.feeCents, stop: opts.stop ? String(opts.stop) : ''
   };
 }
+// Money off the account's balance for a payout that is still the trader's, for the Max Loss Room (trader.acctView), or null when the
+// account is not on the engine 'pte' (our engine takes the gross off at request: every open payout's gross) or was not preloaded.
+function heldOf(a) { const e = a && CACHE.get(String(a.id)); return e && e.held != null && Date.now() - e.at <= TTL ? e.held : null; }
 // rules.payoutQuote's shape for a perps account (synchronous; throws without fresh preloaded data, so rules.js fails closed)
 function quoteFor(r, a, opts = {}) {
   const e = a && CACHE.get(String(a.id)); if (!e || Date.now() - e.at > TTL) throw new Error('payout data was not loaded (bridge.preload)');
@@ -588,4 +598,4 @@ function stop() { stopped = true; for (const h of timers) { clearInterval(h); cl
 // quoteFor is set when this file loads too, so a caller that preloads works before start() (tests, scripts)
 PQ.quoteFor = quoteFor;
 
-module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, payLockSync, payLockSweep, withPte, LOCK_CANCEL, preload, inputsFor, quoteFor, drain, kick, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };
+module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, payLockSync, payLockSweep, withPte, LOCK_CANCEL, preload, heldOf, inputsFor, quoteFor, drain, kick, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };
