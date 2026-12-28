@@ -30,7 +30,7 @@ const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${
 test('defaults are unchanged: 4.5 / 1.5 bps for crypto and for stocks, indices and commodities', () => {
   assert.equal(ENG.DEF.takerBps, 4.5); assert.equal(ENG.DEF.makerBps, 1.5); assert.equal(ENG.DEF.tradfiTakerBps, 4.5); assert.equal(ENG.DEF.tradfiMakerBps, 1.5);
   assert.deepEqual(A.feesOf(null), { takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 4.5, tradfiMakerBps: 1.5 });
-  assert.deepEqual(A.feesOf({ takerBps: 4, makerBps: 'x', tradfiTakerBps: -1 }), { takerBps: 4, makerBps: 1.5, tradfiTakerBps: 4.5, tradfiMakerBps: 1.5 });
+  assert.deepEqual(A.feesOf({ takerBps: 4, makerBps: 'x', tradfiTakerBps: -1 }), { takerBps: 4, makerBps: 1.5, tradfiTakerBps: 4, tradfiMakerBps: 1.5 }, 'an unsaved stocks pair shows the crypto pair');
 });
 test('feeBps: 0 to 10 bps with at most 2 decimals; anything else refused', () => {
   assert.equal(A.feeBps(0, 'x'), 0); assert.equal(A.feeBps(10, 'x'), 10); assert.equal(A.feeBps('4.5', 'x'), 4.5); assert.equal(A.feeBps(1.25, 'x'), 1.25);
@@ -41,7 +41,8 @@ test('feesFor: crypto markets pay the crypto pair; stocks, indices and commoditi
   assert.deepEqual(ENG.feesFor(c, { cat: 'crypto' }), { taker: 4, maker: 1, cls: 'crypto' });
   for (const cat of ['stocks', 'indices', 'commodities']) assert.deepEqual(ENG.feesFor(c, { cat }), { taker: 2, maker: 0.5, cls: 'tradfi' }, cat);
   assert.equal(ENG.feesFor(c, null).taker, 4); assert.equal(ENG.feesFor(c, {}).taker, 4);
-  assert.deepEqual(ENG.feesFor({ takerBps: 4, makerBps: 1 }, { cat: 'stocks' }), { taker: 4.5, maker: 1.5, cls: 'tradfi' }, 'no stocks pair saved: the default');
+  assert.deepEqual(ENG.feesFor({ takerBps: 4, makerBps: 1 }, { cat: 'stocks' }), { taker: 4, maker: 1, cls: 'tradfi' }, 'no stocks pair saved: the crypto pair');
+  assert.equal(ENG.feesFor(c, { id: 'XYZ-NVDA-PERP' }).taker, 2, 'an unknown dex id goes by its three-part form'); assert.equal(ENG.feesFor(c, { id: 'BTC-PERP' }).taker, 4);
 });
 
 // ---------- routes and engine on the database ----------

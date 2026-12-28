@@ -103,10 +103,11 @@ const sgn = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0);
 const mmrOf = (ins) => 1 / (2 * Math.max(1, (ins && ins.hlMaxLev) || 1));
 // The fee pair (basis points) for a market: crypto, or stocks, indices and commodities (any category other than crypto). An unknown
 // instrument pays the crypto pair. c: a config() value; a missing tradfi pair falls back to DEF.
-const isTradfi = (ins) => !!(ins && ins.cat && ins.cat !== 'crypto');
+// an instrument the feed does not know yet goes by its id: a dex market is <DEX>-<NAME>-PERP (three parts)
+const isTradfi = (ins) => !!(ins && (ins.cat ? ins.cat !== 'crypto' : String(ins.id || '').split('-').length === 3));
 function feesFor(c, ins) {
   const C = c || DEF; const t = isTradfi(ins); const n = (v, d) => (Number.isFinite(+v) && v !== null && v !== '' && +v >= 0 ? +v : d);
-  return t ? { taker: n(C.tradfiTakerBps, DEF.tradfiTakerBps), maker: n(C.tradfiMakerBps, DEF.tradfiMakerBps), cls: 'tradfi' } : { taker: n(C.takerBps, DEF.takerBps), maker: n(C.makerBps, DEF.makerBps), cls: 'crypto' };
+  return t ? { taker: n(C.tradfiTakerBps, n(C.takerBps, DEF.tradfiTakerBps)), maker: n(C.tradfiMakerBps, n(C.makerBps, DEF.tradfiMakerBps)), cls: 'tradfi' } : { taker: n(C.takerBps, DEF.takerBps), maker: n(C.makerBps, DEF.makerBps), cls: 'crypto' };
 }
 
 // ---------- pure helpers (unit-tested) ----------
@@ -416,7 +417,7 @@ function create(o) {
 
   // a fill inside locked(): position, balance, the fill row and the order's progress
   async function fill(t, a, P, O, f) {
-    const c = await config(); const fp = feesFor(c, inst(f.market)); const bps = f.liquidity === 'maker' ? fp.maker : fp.taker;
+    const c = await config(); const fp = feesFor(c, inst(f.market) || { id: f.market }); const bps = f.liquidity === 'maker' ? fp.maker : fp.taker;
     const fee = r6(f.sz * f.px * bps / 1e4); const i = P.findIndex((p) => p.market === f.market); const pos = i >= 0 ? P[i] : null;
     const n = applyFill(pos ? { sz: +pos.sz, entry: +pos.entry_px } : null, f.side, f.sz, f.px);
     a.balance = r6(+a.balance + n.realized - fee);

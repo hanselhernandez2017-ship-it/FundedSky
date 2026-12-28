@@ -103,7 +103,11 @@ function feeBps(v, name) {
 const FEE_KEYS = ['takerBps', 'makerBps', 'tradfiTakerBps', 'tradfiMakerBps'];
 function feesOf(v) {
   const D = require('./engine').DEF; const c = obj(v); const pick = (k) => (c[k] != null && c[k] !== '' && Number.isFinite(+c[k]) && +c[k] >= 0 ? +c[k] : D[k]);
-  return Object.fromEntries(FEE_KEYS.map((k) => [k, pick(k)]));
+  // the stocks pair falls back to the crypto pair until it is saved, as engine.feesFor charges it
+  const out = Object.fromEntries(FEE_KEYS.map((k) => [k, pick(k)]));
+  if (!(c.tradfiTakerBps != null && c.tradfiTakerBps !== '' && Number.isFinite(+c.tradfiTakerBps) && +c.tradfiTakerBps >= 0)) out.tradfiTakerBps = out.takerBps;
+  if (!(c.tradfiMakerBps != null && c.tradfiMakerBps !== '' && Number.isFinite(+c.tradfiMakerBps) && +c.tradfiMakerBps >= 0)) out.tradfiMakerBps = out.makerBps;
+  return out;
 }
 const reasonOf = (b) => { const r = clean(b && b.reason, 300); if (r.length < 3) bad('Add a reason (at least 3 characters). It is saved in the audit log with your name.'); return r; };
 const confirmed = (b) => { if (!b || b.confirm !== true) bad('Confirm the change first.'); };
