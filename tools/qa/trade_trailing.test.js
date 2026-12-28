@@ -242,6 +242,7 @@ T2('restart: a new engine reads the stored trigger and best mark; an engine with
     await tick(105, E2); assert.equal(await trig(A), 103);
     // E still remembers best 102 / stop 100: a mark of 104 looks like a new high to it, but the database says 105
     await tick(104, E); const o = await one(A); assert.equal(+o.trigger_px, 103); assert.equal(+o.trail_ext, 105);
+    const mem = E._index.get('BTC-PERP').orders.get(o.id); assert.equal(+mem.trigger_px, 103, 'the UPDATE matched nothing, so E read the row again');
     const st = await E2.state(A); const so = st.orders.find((x) => String(x.id) === String(r.sl.id));
     assert.deepEqual(so.trail, { by: 'px', value: 2, activation: null, from: 100, best: 105, active: true }); assert.equal(+so.trig, 103);
   } finally { E2.stop(); }
@@ -291,4 +292,39 @@ T2('moving a resting entry\'s price moves its waiting trailing stop\'s starting 
   // a fixed stop at 96 would have refused this move (stop above the entry); the trailing one is re-measured
   await E.modifyOrder(A, lim.order.id, { px: 95 });
   assert.equal(+(await db.one('SELECT trigger_px FROM trade_orders WHERE id=$1', [leg.id])).trigger_px, 92);
+});
+
+T2('a position that goes flat while its entry still rests: the trailing leg starts again from the next fill, not at the old trigger', async () => {
+  prices(); const A = await practice();
+  const lim = await E.placeOrder(A, limit({ side: 'buy', sz: 2, px: 99, trail: PX(3) }));
+  F.set('BTC-PERP', { mid: 99.05, mark: 99.05 }); F.setBook('BTC-PERP', ladder(98.9, 0.1, 5, 30, -1), [[99, 1], [99.5, 50]]); F.set('BTC-PERP', { mid: 99.05, mark: 99.05 });
+  await E.processMarket('BTC-PERP');
+  await tick(110); assert.equal(await trig(A), 107);
+  await E.closePosition(A, 'BTC-PERP', cid());
+  let leg = await db.one('SELECT * FROM trade_orders WHERE parent_id=$1', [lim.order.id]);
+  assert.deepEqual([leg.status, leg.trail_base, leg.trail_ext], ['waiting', null, null]);
+  // the rest fills at 99: the leg starts at 96 from that fill, and the new position is not stopped out
+  F.set('BTC-PERP', { mid: 99.05, mark: 99.05 }); F.setBook('BTC-PERP', ladder(98.9, 0.1, 5, 30, -1), [[99, 5], [99.5, 50]]); F.set('BTC-PERP', { mid: 99.05, mark: 99.05 });
+  await E.processMarket('BTC-PERP'); await E.processMarket('BTC-PERP');
+  leg = await db.one('SELECT * FROM trade_orders WHERE id=$1', [leg.id]);
+  assert.deepEqual([leg.status, +leg.trigger_px, +leg.trail_base, +leg.trail_ext], ['open', 96.05, 99, 99.05], 'started from the 99 fill, then followed the mark 99.05');
+  assert.equal(await posSz(A), 1, 'the new position is still open');
+});
+
+T2('a refresh that read the row before a trailing move never puts the looser trigger back in memory', async () => {
+  prices(); const A = await practice();
+  await E.placeOrder(A, market({ side: 'buy', sz: 1 }));
+  await E.setPositionTpSl(A, 'BTC-PERP', { trail: PX(2) });
+  let hold = null;
+  const proxy = Object.create(db); proxy.all = (sql, p) => (hold && /status='open' ORDER BY created_at/.test(sql) && p && +p[0] === +A ? Promise.resolve(hold) : db.all(sql, p));
+  const E3 = ENG.create({ db: proxy, feed: F, cfg: CFG, scope: MINE, audit: async () => {} });
+  try {
+    await E3.refresh(A);
+    hold = await db.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND status='open' ORDER BY created_at, id", [A]);
+    await tick(103, E3); assert.equal(await trig(A), 101);
+    await E3.refresh(A); hold = null;
+    const mem = [...E3._index.get('BTC-PERP').orders.values()].find((x) => x.acct_id === A || +x.acct_id === +A);
+    assert.equal(+mem.trigger_px, 101, 'memory keeps the tighter trigger');
+    await tick(100.9, E3); assert.equal(await posSz(A), 0, 'it triggered on time');
+  } finally { E3.stop(); }
 });

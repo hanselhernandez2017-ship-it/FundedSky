@@ -294,7 +294,11 @@ function mount(app, { h, limit }) {
   // Trade 2 routes. The engine functions (setPositionTpSl, modifyOrder, equityHistory) come with the engine lane; until then each
   // route answers 501 not_supported after the sign-in and account checks.
   // engine (PTE) accounts have no trailing stop yet (Trade 2 hides it there; this refuses an old or hand-made request)
-  const noTrail = (b) => { if (b && b.trail != null && b.trail !== '' && b.trail !== false) bad('Trailing stops are not available on this account yet.', 409); };
+  const noTrail = (b) => {
+    if (b && b.trail != null && b.trail !== '' && b.trail !== false) bad('Trailing stops are not available on this account yet.', 409);
+    // take profit levels and break-even / trailing after TP1 (our engine only)
+    if (b && ((Array.isArray(b.tps) && b.tps.length) || b.beAfterTp1 === true || (b.trailAfterTp1 != null && b.trailAfterTp1 !== false))) bad('Take profit levels are not available on this account yet.', 409);
+  };
   const needs = (fn) => { if (typeof ENG()[fn] !== 'function') bad('This is not available yet.', 501); };
   // a halted market (board or Halt All) takes cancels only, so a new or moved trigger or price is refused before the engine's lock
   const notHalted = async (id) => { await ENG().controls(); if (mstat(id) === 'halted') require('./policy').marketGate('halted'); };
