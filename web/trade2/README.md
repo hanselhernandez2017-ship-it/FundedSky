@@ -95,6 +95,12 @@ web/trade2/
 `layout theme screen market accountId accounts markets session tf phoneTab ticketSide ticketPrice ticketSize favs panes conn chartReload prefs templates alerts tourDone`.
 They are described at the top of `core/store.js`. Saved keys: `accountId tf favs panes phoneTab market prefs templates alerts tourDone`.
 
+## Trading Tools
+- **Flatten All** (`shell/flatten.js`, order of sending in `shell/flatten-run.js`): ⋯ menu, positions panel, hotkey.
+- **Keyboard shortcuts** (`shell/hotkeys.js` rules, `shell/shortcuts.js` panel): saved in `users.settings.t2Keys` and on the device.
+- **CSV export** (`portfolio/csv.js`, `portfolio/export.js`): history tabs and the Portfolio screen.
+- **Status bar** (`shell/statusbar.js`): in the desktop footer.
+
 ## One Gate For Every Order
 `src/ticket/confirm.js` `confirmOrder` decides for the ticket, the chart, the positions table and hotkeys whether an order asks
 first (One-Click and its safeguards), and `setOneClick` is the only way to turn One-Click on. Close All always has its own confirm;
