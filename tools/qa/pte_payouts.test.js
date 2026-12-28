@@ -191,12 +191,17 @@ T2('request -> engine review -> approve -> CLOSE_ONLY -> paid -> OPEN; one deduc
   assert.ok(!(await PP.sweep()).results.some((y) => y.id === x.id));
 });
 
-T2('deny in review: rejected on the engine, nothing deducted, lock clears at once (no close-only was set)', async () => {
+T2('deny in review: rejected on the engine, nothing deducted, lock clears once the engine accepts (no close-only was set)', async () => {
   const A = await fundedPte(); const staff = await mkUser({ role: 'admin' });
   const r = await core.requestPayout(A.uid, A.id, 100, A.method);
   assert.equal((await drive(r.code)).step, 'waiting');
   await core.reviewPayout(staff, r.code, 'deny', 'QA');
+  // the engine still has it in PAYOUT_REVIEW: the lock stays and the trader is not told trading resumed yet
+  assert.equal((await taRow(A.tid)).pay_lock, r.code);
+  assert.equal((await notes(A.uid, `Trading resumed on ${A.id}`)).length, 0);
+  assert.equal((await drive(r.code)).step, 'unlocked');
   assert.equal((await taRow(A.tid)).pay_lock, null);
+  assert.equal((await notes(A.uid, `Trading resumed on ${A.id}`)).length, 1);
   assert.equal((await drive(r.code)).step, 'done');
   assert.equal((await ppOf(r.code)).status, 'rejected');
   const ea = await acct(A.ext); assert.deepEqual([ea.status, Number(ea.balance), ea.tradingMode.platform], ['ACTIVE', 50900, 'OPEN']);
@@ -208,8 +213,11 @@ T2('cancelled before it reached the engine: dropped, nothing sent', async () => 
   const A = await fundedPte();
   const r = await core.requestPayout(A.uid, A.id, 100, A.method);
   await core.cancelPayout(A.uid, r.code);
+  assert.equal((await taRow(A.tid)).pay_lock, r.code, 'held until the worker has dropped it');
+  assert.equal((await drive(r.code)).step, 'unlocked');
+  assert.equal((await audits(r.code, 'pte.payout.dropped')).length, 1);
   assert.equal((await taRow(A.tid)).pay_lock, null);
-  assert.equal((await drive(r.code)).step, 'dropped');
+  assert.deepEqual((await notes(A.uid, `Trading resumed on ${A.id}`)).map((y) => y.body), [`Payout ${r.code} was cancelled, so you can trade on this account again.`]);
   assert.equal((await ppOf(r.code)).status, 'rejected');
   assert.equal((await enginePays(A.ext)).length, 0);
 });
@@ -508,11 +516,64 @@ T2('engine refuses the approval, staff deny, the engine refuses the rejection to
     assert.deepEqual(rows.map((y) => [y.meta.code, y.meta.approve]), [['ACCOUNT_LOCKED', true], ['ACCOUNT_LOCKED', false]]);
     assert.ok((await PP.stuckRejections()).some((y) => y.code === r.code && y.status === 'denied' && y.err === 'ACCOUNT_LOCKED: The account is locked.'), 'listed for staff (Finance)');
     assert.equal((await enginePays(A.ext))[0].status, 'REQUESTED');
+    // the engine account is still PAYOUT_REVIEW: our lock stays and nothing about trading is said (sweeps included)
+    assert.equal((await taRow(A.tid)).pay_lock, r.code);
+    PP._backoff.delete(x.id); await PP.sweep();
+    assert.equal((await taRow(A.tid)).pay_lock, r.code);
+    assert.equal((await notes(A.uid, `Trading resumed on ${A.id}`)).length, 0);
+    assert.equal((await audits('T' + A.tid, 'trade.pay_unlock')).length, 0);
   } finally { client.call = call0; }
   PP._backoff.delete(x.id);
-  assert.equal((await drive(r.code)).step, 'done');
+  assert.equal((await drive(r.code)).step, 'unlocked');
   assert.equal((await ppOf(r.code)).status, 'rejected'); assert.equal((await enginePays(A.ext))[0].status, 'REJECTED');
   assert.ok(!(await PP.stuckRejections()).some((y) => y.code === r.code), 'off the list once the engine accepts');
+  // now the lock clears and the trader is told once
+  assert.equal((await taRow(A.tid)).pay_lock, null);
+  assert.deepEqual((await notes(A.uid, `Trading resumed on ${A.id}`)).map((y) => y.body), [`Payout ${r.code} was not approved, so you can trade on this account again.`]);
+  const ua = await audits('T' + A.tid, 'trade.pay_unlock'); assert.equal(ua.length, 1); assert.deepEqual([ua[0].meta.status, ua[0].meta.by], ['denied', 'engine_rejected']);
+  await drive(r.code); await PP.sweep();
+  assert.equal((await notes(A.uid, `Trading resumed on ${A.id}`)).length, 1, 'once');
+});
+
+T2('Back Office deny of an engine payout held by the engine (Waiting and Refused): finance can deny, audited, and the trader hears about trading only once the engine lets go', async () => {
+  const fin = await mkUser({ role: 'finance' });
+  // Refused: the engine refuses our approval
+  const A = await fundedPte(); const staff = await mkUser({ role: 'risk' });
+  const r = await core.requestPayout(A.uid, A.id, 100, A.method); await drive(r.code);
+  await core.reviewPayout(staff, r.code, 'approve', '');
+  const p = await payOf(r.code); const x = await ppOf(r.code);
+  const call0 = client.call; let lockedOut = true;
+  client.call = (m, pth, o) => { if (lockedOut && m === 'POST' && /\/review$/.test(pth)) { const e = new Error('The account is locked.'); Object.assign(e, { name: 'HttpError', status: 409, code: 'ACCOUNT_LOCKED' }); return Promise.reject(e); } return call0(m, pth, o); };
+  try {
+    assert.equal((await PP.syncOne(x.id)).step, 'review_refused');
+    assert.equal((await PP.gateStates([p.id]))[p.id].st, 'refused');
+    await core.reviewPayout(fin, r.code, 'deny', 'Engine refused the approval, QA');
+    const pd = await payOf(r.code); assert.equal(pd.status, 'denied'); assert.equal(pd.reviewed_by, fin);
+    const da = await audits(r.code, 'payout.deny'); assert.equal(da.length, 1); assert.equal(da[0].actor_id, fin); assert.equal(da[0].meta.note, 'Engine refused the approval, QA');
+    assert.equal((await notes(A.uid, `Payout ${r.code} was not approved`)).length, 1);
+    assert.equal((await taRow(A.tid)).pay_lock, r.code, 'the engine still has it open');
+    PP._backoff.delete(x.id); assert.equal((await PP.syncOne(x.id)).step, 'review_refused');
+    assert.equal((await taRow(A.tid)).pay_lock, r.code);
+    assert.equal((await notes(A.uid, `Trading resumed on ${A.id}`)).length, 0);
+    // a second deny is refused (already final)
+    await refused(core.reviewPayout(fin, r.code, 'deny', 'again'), /can no longer be denied/);
+    lockedOut = false; PP._backoff.delete(x.id);
+    assert.equal((await drive(r.code)).step, 'unlocked');
+    assert.equal((await taRow(A.tid)).pay_lock, null);
+    assert.equal((await notes(A.uid, `Trading resumed on ${A.id}`)).length, 1);
+    assert.equal(Number((await acct(A.ext)).balance), 50900, 'nothing was deducted on the engine');
+  } finally { client.call = call0; }
+  // Waiting: approved here, the engine has not answered yet (the worker has not run): denied before it does
+  const B2 = await fundedPte(); const r2 = await core.requestPayout(B2.uid, B2.id, 100, B2.method); await drive(r2.code);
+  await core.reviewPayout(staff, r2.code, 'approve', '');
+  const p2 = await payOf(r2.code); assert.equal((await PP.gateStates([p2.id]))[p2.id].st, 'waiting');
+  await core.reviewPayout(fin, r2.code, 'deny', 'QA waiting');
+  assert.equal((await taRow(B2.tid)).pay_lock, r2.code);
+  assert.equal((await drive(r2.code)).step, 'unlocked');
+  assert.equal((await ppOf(r2.code)).status, 'rejected'); assert.equal((await enginePays(B2.ext))[0].status, 'REJECTED');
+  assert.equal((await taRow(B2.tid)).pay_lock, null);
+  assert.equal((await notes(B2.uid, `Trading resumed on ${B2.id}`)).length, 1);
+  const ea = await acct(B2.ext); assert.deepEqual([ea.status, Number(ea.balance)], ['ACTIVE', 50900]);
 });
 
 test('mail.t: database out of connections is tried again (until an outbox row exists); other errors are not', () => {
