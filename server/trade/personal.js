@@ -180,32 +180,39 @@ function bind(x) {
   // Close every position like a market order: the book walk within maxSlipPct of the mid after this trader's recently taken depth
   // (engine take(), the same as a triggered stop loss), never at the mark. A halted or stale market, or a book that cannot cover
   // the size, leaves the rest open with flat = true (closed on the next live prices). -> [{ market, sz, px, slipBps }]
-  async function flattenIn(t, a, e, P, O) {
+  // Books: never fetched while the row lock is held. books (Map market -> book) were read before the lock (prefetch, as liquidate
+  // does); otherwise only the feed's cached book no older than bookMaxAge. None: that position waits for the next pass.
+  async function flattenIn(t, a, e, P, O, books) {
     const c = await x.config(); const closed = [];
+    const bookOf = (m) => { const b0 = books && books.get(m); if (b0) return b0; const b = x.feed.book ? x.feed.book(m) : null; return b && Date.now() - b.t <= c.bookMaxAge ? b : null; };
     for (const p of [...P]) {
       const q = x.quote(p.market); if (!q || q.halted || !(+q.mid > 0)) continue;
-      const book = await x.feed.bookFor(p.market, c.bookMaxAge); if (!book) continue;
+      const book = bookOf(p.market); if (!book) continue;
       const side = +p.sz > 0 ? 'sell' : 'buy'; const levels = (side === 'buy' ? book.asks : book.bids) || [];
       const bound = q.mid * (1 + (side === 'buy' ? 1 : -1) * c.maxSlipPct);
       const w = x.take(a, p.market, side, levels, Math.abs(+p.sz), bound); if (!(w.filled > 0)) continue;
       try { await x.fill(t, a, P, O, { market: p.market, side, sz: w.filled, px: w.avg, liquidity: 'taker', kind: 'personal', bookPx: w.best }); } catch (err) { w.release(); throw err; }
       closed.push({ market: p.market, sz: side === 'sell' ? w.filled : -w.filled, px: r6(w.avg), best: w.best, slipBps: w.best ? r2(Math.abs(w.avg / w.best - 1) * 1e4) : null });
     }
-    e.flat = P.length > 0; await save(t, a, { flat: e.flat });
-    // the firm rules judge the equity the closes leave (a gap past the firm line is a breach; an evaluation at its target passes)
+    // the firm rules judge the equity the closes leave (a gap or slippage past the firm line is a breach, which closes the rest;
+    // an evaluation at its target passes)
     if (closed.length) await x.firmAfter(t, a, P, O);
+    e.flat = P.length > 0 && LIVE.includes(a.status); await save(t, a, { flat: e.flat });
     return closed;
   }
   // a control fired: lock until 00:00 UTC, cancel opening orders, and for the loss limit and the profit lock close everything
-  async function hitIn(t, a, e, P, O, kind, info, now) {
+  async function hitIn(t, a, e, P, O, kind, info, now, books) {
     const until = nextMid(now); const keep = e.lock_until && new Date(e.lock_until) > now;
     e.lock_until = keep && new Date(e.lock_until) > until ? e.lock_until : until; e.lock_why = keep ? e.lock_why : kind;
     e.hit = Object.assign({}, e.hit || {}, { [kind]: Object.assign({ at: now.toISOString() }, info) });
     const cancelled = await cancelOpening(t, a, O, `Cancelled: ${TITLE[kind]} reached`);
     await save(t, a, { lock_until: e.lock_until, lock_why: e.lock_why, hit: e.hit });
     let closed = [];
-    if (kind === 'loss' || kind === 'profit') { e.flat = true; await save(t, a, { flat: true }); closed = await flattenIn(t, a, e, P, O); }
-    await audit(t, null, a, 'trade.personal.hit', Object.assign({ control: kind }, info, { until: new Date(e.lock_until).toISOString(), cancelled, closed, flatPending: !!e.flat, balance: r6(+a.balance), status: a.status }));
+    if (kind === 'loss' || kind === 'profit') { e.flat = true; await save(t, a, { flat: true }); closed = await flattenIn(t, a, e, P, O, books); }
+    // the closes' slippage crossed a firm line: the firm breach stands (its own email and bell); no "does not fail" bell here
+    const firmBreach = !LIVE.includes(a.status);
+    await audit(t, null, a, 'trade.personal.hit', Object.assign({ control: kind }, info, { until: new Date(e.lock_until).toISOString(), cancelled, closed, flatPending: !!e.flat, balance: r6(+a.balance), status: a.status }, firmBreach ? { firmBreach: true } : {}));
+    if (firmBreach) return closed;
     const what = kind === 'trades' ? 'New trades are locked until 00:00 UTC. Your open positions stay open.' : e.flat ? 'We started closing your positions; any we could not close yet (a halted market or not enough liquidity) close as soon as prices allow. New trades are locked until 00:00 UTC.' : 'Your positions were closed and new trades are locked until 00:00 UTC.';
     await notify(t, a, `${TITLE[kind]} Reached`, `${TITLE[kind]} on ${x.acctLabel(a)} was reached. ${what} This is your own setting, not a FundedSky rule, and it does not fail the account.`);
     return closed;
@@ -217,20 +224,20 @@ function bind(x) {
     if (!LIVE.includes(a.status) || notOurs(a)) return null;
     const now = o.now || new Date(); const e = o.e || await load(t, a, now); if (!e || !hasAny(e)) return null;
     const hits = []; const rel = (k) => !!e.released[k]; const had = (k) => !!(e.hit && e.hit[k]);
-    if (e.max_trades != null && !rel('trades') && !had('trades')) {
-      const n = await countTrades(t, a, now); if (n >= e.max_trades) { await hitIn(t, a, e, P, O, 'trades', { trades: n, max: +e.max_trades }, now); hits.push('trades'); }
+    if (e.max_trades != null && !rel('trades') && !had('trades') && LIVE.includes(a.status)) {
+      const n = await countTrades(t, a, now); if (n >= e.max_trades) { await hitIn(t, a, e, P, O, 'trades', { trades: n, max: +e.max_trades }, now, o.books); hits.push('trades'); }
     }
-    if ((e.loss_limit != null || e.profit_lock != null) && x.fresh(P)) {
+    if ((e.loss_limit != null || e.profit_lock != null) && x.fresh(P) && LIVE.includes(a.status)) {
       const base = baseOf(a, e, now);
       if (base != null) {
         const s = x.summary(a, P, O, x.quote, x.inst); const eq = s.equity;
-        if (e.loss_limit != null && !rel('loss') && !had('loss') && eq <= base - +e.loss_limit + 1e-9) { await hitIn(t, a, e, P, O, 'loss', { equity: r2(eq), line: r2(base - +e.loss_limit), base: r2(base), limit: +e.loss_limit }, now); hits.push('loss'); }
-        else if (e.profit_lock != null && !rel('profit') && !had('profit') && eq - base >= +e.profit_lock - 1e-9) { await hitIn(t, a, e, P, O, 'profit', { equity: r2(eq), line: r2(base + +e.profit_lock), base: r2(base), lock: +e.profit_lock }, now); hits.push('profit'); }
+        if (e.loss_limit != null && !rel('loss') && !had('loss') && eq <= base - +e.loss_limit + 1e-9) { await hitIn(t, a, e, P, O, 'loss', { equity: r2(eq), line: r2(base - +e.loss_limit), base: r2(base), limit: +e.loss_limit }, now, o.books); hits.push('loss'); }
+        else if (e.profit_lock != null && !rel('profit') && !had('profit') && eq - base >= +e.profit_lock - 1e-9) { await hitIn(t, a, e, P, O, 'profit', { equity: r2(eq), line: r2(base + +e.profit_lock), base: r2(base), lock: +e.profit_lock }, now, o.books); hits.push('profit'); }
       }
     }
     // a close still owed (a halted market, or not enough liquidity within the bound)
-    if (e.flat && P.length && !hits.length) {
-      const closed = await flattenIn(t, a, e, P, O);
+    if (e.flat && P.length && !hits.length && LIVE.includes(a.status)) {
+      const closed = await flattenIn(t, a, e, P, O, o.books);
       if (closed.length) await audit(t, null, a, 'trade.personal.flatten', { closed, left: P.map((p) => ({ market: p.market, sz: +p.sz })), flatPending: !!e.flat });
     } else if (e.flat && !P.length) await save(t, a, { flat: false });
     return hits.length ? { hit: hits } : null;
@@ -290,8 +297,20 @@ function bind(x) {
   async function viewIn(t, a, P, O, e) { const now = new Date(); const s = x.summary(a, P, O, x.quote, x.inst); const firm = firmOf(a, P, O, e, now); const n = e && e.max_trades != null ? await countTrades(t, a, now) : null; return viewOf(a, e, s, firm, n, now); }
   const usable = (a) => { if (notOurs(a)) bad('Risk Settings are not available on this account yet.', 409); if (!LIVE.includes(a.status)) bad('Risk Settings can only be changed on an account that can trade.', 409); };
 
+  // the books of an account's positions, read BEFORE its row lock (a REST read can be slow); flattenIn uses them
+  async function prefetch(acctId) {
+    const c = await x.config(); const books = new Map();
+    for (const r of await db.all('SELECT market FROM trade_positions WHERE acct_id=$1', [acctId])) { try { const b = await x.feed.bookFor(r.market, c.bookMaxAge); if (b) books.set(r.market, b); } catch (err) { /* that position waits */ } }
+    return books;
+  }
+  // every path that may close positions outside a fill (prices, the reset pass, a settings change, Lock Me Out) runs the firm
+  // checks first in the same transaction, so a personal close can never run ahead of a firm breach. check() then skips an account
+  // the firm judge has just breached or passed.
+  async function firmThenCheck(t, a, P, O, o) { if (LIVE.includes(a.status)) await x.firmAfter(t, a, P, O); return check(t, a, P, O, o); }
+
   // ---------- trader actions ----------
   async function set(acctId, input, actorId) {
+    const books = await prefetch(acctId);
     return x.locked(acctId, async (t, a, P, O) => {
       usable(a); const now = new Date(); const e = await ensure(t, a, now);
       const pl = planChange(e, input, firmOf(a, P, O, e, now), now);
@@ -303,7 +322,7 @@ function bind(x) {
       await save(t, a, o);
       if (pl.changes.length) await audit(t, actorId, a, 'trade.personal.set', { changes: pl.changes, pending: pkeys.length ? pl.pending : null, pendingAt: o.pending_at ? new Date(o.pending_at).toISOString() : null });
       // tightened: checked at once (a loss already past the new line closes positions now)
-      const r = Object.keys(pl.now).length ? await check(t, a, P, O, { e }) : null;
+      const r = Object.keys(pl.now).length ? await firmThenCheck(t, a, P, O, { e, books }) : null;
       return Object.assign({ changes: pl.changes, hit: r ? r.hit : null }, { personal: await viewIn(t, a, P, O, e) });
     });
   }
@@ -321,7 +340,7 @@ function bind(x) {
   async function lockMeOut(acctId, input, actorId) {
     const b = obj(input); if (!Object.prototype.hasOwnProperty.call(DUR, b.duration)) bad('Choose how long to lock: 1 Hour, 4 Hours or Until 00:00 UTC.');
     if (b.confirm !== 'LOCK') bad('Confirm Lock Me Out first.');
-    const close = b.closePositions === true;
+    const close = b.closePositions === true; const books = close ? await prefetch(acctId) : null;
     return x.locked(acctId, async (t, a, P, O) => {
       usable(a); const now = new Date(); const e = await ensure(t, a, now);
       const until = DUR[b.duration] ? new Date(now.getTime() + DUR[b.duration]) : nextMid(now);
@@ -330,7 +349,8 @@ function bind(x) {
       e.out_until = until; e.out_close = !!(e.out_close || close);
       const cancelled = await cancelOpening(t, a, O, 'Cancelled: Lock Me Out');
       await save(t, a, { out_until: until, out_close: e.out_close });
-      let closed = []; if (close && P.length) { e.flat = true; await save(t, a, { flat: true }); closed = await flattenIn(t, a, e, P, O); }
+      let closed = [];
+      if (close && P.length) { await x.firmAfter(t, a, P, O); if (LIVE.includes(a.status) && P.length) { e.flat = true; await save(t, a, { flat: true }); closed = await flattenIn(t, a, e, P, O, books); } }
       await audit(t, actorId, a, 'trade.personal.lock_me_out', { duration: b.duration, until: until.toISOString(), extended: cur ? cur.toISOString() : null, closePositions: close, cancelled, closed, flatPending: !!e.flat });
       return { personal: await viewIn(t, a, P, O, e) };
     });
@@ -358,7 +378,7 @@ function bind(x) {
   const hot = (r) => !!r && (r.loss_limit != null || r.profit_lock != null || !!r.flat);
   async function reload(acctId) { const r = await db.one('SELECT * FROM trade_personal WHERE acct_id=$1', [acctId]); if (hot(r)) cache.set(+acctId, r); else cache.delete(+acctId); }
   async function loadAll() { cache.clear(); const sc = await x.scopeIds(); for (const r of await db.all('SELECT p.* FROM trade_personal p JOIN trade_accounts a ON a.id=p.acct_id AND a.engine=\'fs\' WHERE (p.loss_limit IS NOT NULL OR p.profit_lock IS NOT NULL OR p.flat) AND ($1::bigint[] IS NULL OR p.acct_id = ANY($1::bigint[]))', [sc])) cache.set(+r.acct_id, r); }
-  const enforce = (acctId) => x.locked(acctId, (t, a, P, O) => check(t, a, P, O));
+  const enforce = async (acctId, books) => { const B = books || await prefetch(acctId); return x.locked(acctId, (t, a, P, O) => firmThenCheck(t, a, P, O, { books: B })); };
   // c: the engine's in-memory { a, P } for an account with positions. Goes to the database (enforce) only when a line looks touched.
   async function fast(acctId, c) {
     const row = cache.get(+acctId); if (!row || !c || !c.P || !c.P.length || !LIVE.includes(c.a.status) || notOurs(c.a) || busy.has(+acctId)) return null;
@@ -382,7 +402,7 @@ function bind(x) {
       const sc = await x.scopeIds();
       const ids = await db.all(`SELECT p.acct_id FROM trade_personal p JOIN trade_accounts a ON a.id=p.acct_id AND a.engine='fs' WHERE ($2::bigint[] IS NULL OR p.acct_id = ANY($2::bigint[])) AND (
         (p.day IS DISTINCT FROM $1 AND (p.hit IS NOT NULL OR p.flat OR p.released <> '{}'::jsonb)) OR p.lock_until <= $3 OR p.out_until <= $3 OR p.pending_at <= $3) LIMIT 500`, [R.utcDay(now), sc, now]);
-      for (const { acct_id: id } of ids) { try { await x.locked(id, async (t, a, P, O) => { const e = await load(t, a, now); if (e) await check(t, a, P, O, { e, now }); }); n++; } catch (err) { console.error('[trade] personal roll T' + id, err.message); } }
+      for (const { acct_id: id } of ids) { try { const books = await prefetch(id); await x.locked(id, async (t, a, P, O) => { const e = await load(t, a, now); if (e) await firmThenCheck(t, a, P, O, { e, now, books }); }); n++; } catch (err) { console.error('[trade] personal roll T' + id, err.message); } }
     } finally { rolling = false; }
     return n;
   }

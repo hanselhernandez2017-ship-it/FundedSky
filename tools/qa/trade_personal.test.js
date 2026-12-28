@@ -338,3 +338,52 @@ T2('firm rules first: a gap past both lines is a firm breach, and the personal c
   const a = await acct(A.id); assert.equal(a.status, 'breached');
   assert.equal((await audits(A.id, 'trade.personal.hit')).length, 0, 'the firm breach closed everything; no personal hit on a breached account');
 });
+
+T2('firm first on every path: the price loop, a settings change and the reset pass judge the firm rules before any personal close', async () => {
+  // the price loop: a move past both lines found by the personal check first (as if prices moved after the firm pass)
+  reset(); const A = await prop();
+  await E.placeOrder(A.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 10 })); await E.personal.set(A.id, { lossLimit: 100 }, A.uid);
+  px('BTC-PERP', 60); await E.personal.enforce(A.id);
+  assert.equal((await acct(A.id)).status, 'breached'); assert.equal((await audits(A.id, 'trade.personal.hit')).length, 0);
+  assert.equal((await db.all("SELECT * FROM trade_fills WHERE acct_id=$1 AND kind='personal'", [A.id])).length, 0, 'closed by the firm breach, not by the personal control');
+  // a tighter setting saved after such a move
+  reset(); const B = await prop();
+  await E.placeOrder(B.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 10 })); px('BTC-PERP', 60);
+  await E.personal.set(B.id, { lossLimit: 50 }, B.uid);
+  assert.equal((await acct(B.id)).status, 'breached'); assert.equal((await audits(B.id, 'trade.personal.hit')).length, 0);
+  // the reset pass
+  reset(); const C = await prop();
+  await E.placeOrder(C.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 10 })); await E.personal.set(C.id, { lossLimit: 100, maxTrades: 5 }, C.uid);
+  await db.q("UPDATE trade_personal SET pending='{\"maxTrades\": 6}', pending_at=now() - interval '1 second' WHERE acct_id=$1", [C.id]);
+  px('BTC-PERP', 60); await E.personal.rollDue();
+  assert.equal((await acct(C.id)).status, 'breached'); assert.equal((await audits(C.id, 'trade.personal.hit')).length, 0);
+});
+
+T2('slippage on a personal close that crosses the firm line: the firm breach stands, no "does not fail" bell, the hit is marked firmBreach', async () => {
+  reset(); const A = await prop();
+  await E.placeOrder(A.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 100 })); await E.personal.set(A.id, { lossLimit: 250 }, A.uid);
+  // mark 97.4: $260 down (above the firm daily line at $300); the bids are thin, so the close walks to 95 (avg 95.48: $452 down)
+  px('BTC-PERP', 97.4, { bids: [[97.4, 20], [95, 1000]], asks: [[97.5, 1000]] }); await E.processMarket('BTC-PERP');
+  const a = await acct(A.id); assert.equal(a.status, 'breached');
+  const hit = await audits(A.id, 'trade.personal.hit'); assert.equal(hit.length, 1); assert.equal(hit[0].meta.firmBreach, true); assert.equal(hit[0].meta.status, 'breached');
+  const f = await db.all("SELECT px FROM trade_fills WHERE acct_id=$1 AND kind='personal'", [A.id]); assert.equal(f.length, 1); near(+f[0].px, (20 * 97.4 + 80 * 95) / 100);
+  const bells = await db.all('SELECT body FROM notifications WHERE user_id=$1', [A.uid]); assert.ok(!bells.some((n) => /does not fail the account/.test(n.body)), 'no personal bell next to the breach');
+  assert.equal((await prow(A.id)).flat, false);
+});
+
+T2('no book is read from the network under the row lock: a personal close inside a fill uses only a fresh cached book', async () => {
+  reset(); const A = await prop();
+  await E.placeOrder(A.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 1 })); await E.placeOrder(A.id, mkt({ market: 'ETH-PERP', side: 'buy', sz: 10 }));
+  await E.personal.set(A.id, { lossLimit: 20 }, A.uid);
+  // ETH's cached book is stale; bookFor would answer (a REST read), but must not be called inside the lock
+  F.B.get('ETH-PERP').t = Date.now() - 60000; let calls = 0; const orig = F.bookFor; F.bookFor = async (id) => { calls++; return orig.call(F, id); };
+  try {
+    px('BTC-PERP', 79); F.B.get('ETH-PERP').t = Date.now() - 60000; calls = 0;
+    await E.placeOrder(A.id, mkt({ market: 'BTC-PERP', side: 'sell', sz: 0.5, reduceOnly: true })).catch(() => {});
+    const P = await db.all('SELECT market FROM trade_positions WHERE acct_id=$1', [A.id]); assert.deepEqual(P.map((p) => p.market), ['ETH-PERP'], 'BTC (fresh book) closed, ETH (stale) waits');
+    assert.equal((await prow(A.id)).flat, true);
+  } finally { F.bookFor = orig; }
+  // the price loop reads the book before the lock and finishes the close
+  px('ETH-PERP', 50); await E.processMarket('ETH-PERP');
+  assert.equal((await db.all('SELECT * FROM trade_positions WHERE acct_id=$1', [A.id])).length, 0);
+});

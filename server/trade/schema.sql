@@ -187,6 +187,8 @@ CREATE INDEX IF NOT EXISTS trade_events_acct ON trade_events(acct_id, id DESC);
 -- control's lock until 00:00 UTC (lock_until, lock_why loss | profit | trades), Lock Me Out (out_until, out_close: also close
 -- positions), flat (positions still to close after a hit: halted market or thin book), hit { loss|profit|trades: details },
 -- released { control: true } (staff release for a platform error, until 00:00 UTC). A personal hit never changes the account's status.
+-- Max Trades Per Day counts today's fills per account (personal.js countTrades)
+CREATE INDEX IF NOT EXISTS trade_fills_acct_time ON trade_fills(acct_id, created_at);
 CREATE TABLE IF NOT EXISTS trade_personal (
   acct_id BIGINT PRIMARY KEY REFERENCES trade_accounts(id) ON DELETE CASCADE,
   loss_limit NUMERIC,

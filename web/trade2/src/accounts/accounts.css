@@ -317,3 +317,6 @@
 .ac-rmrs:hover{border-color:var(--mu);color:var(--tx)}
 .ac-rmrs svg{width:14px;height:14px}
 @container rulemeter (max-width:860px){.ac-rmrs span{display:none}.ac-rmrs{padding:0 7px}}
+.ac-rm-many .ac-rml .long{display:none}.ac-rm-many .ac-rml .short{display:inline}.ac-rm-many .ac-rmt{display:none}
+.ac-rm-bar.ac-rm-many .ac-rmi{padding:6px var(--sp-12)}.ac-rm-bar.ac-rm-many .ac-bar{width:32px;flex-basis:32px}
+@container rulemeter (max-width:1100px){.ac-rm-many .ac-rmrs span{display:none}.ac-rm-many .ac-rmrs{padding:0 7px}}

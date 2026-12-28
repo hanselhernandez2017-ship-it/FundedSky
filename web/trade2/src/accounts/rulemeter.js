@@ -29,7 +29,7 @@ function pmodel(a, key, now) {
   if (key === 'ptrades') { const n = p.trades || 0; const f = n / p.maxTrades; return { value: n + ' / ' + p.maxTrades, tail: '', frac: f, tone: f >= 0.9 ? 'no' : f >= 0.75 ? 'wa' : '', tip: 'Max Trades Per Day (your own setting): ' + n + ' of ' + p.maxTrades + ' used. At the limit new trades lock until 00:00 UTC.' }; }
   if (key === 'pprofit') { const up = Math.max(0, p.today || 0); return { value: p.profitLeft != null ? toGo(Math.max(0, p.profitLeft)) : '\u2013', tail: 'to go', frac: up / p.profitLock, tone: 'sk', tip: 'Daily Profit Lock (your own setting): at ' + usd(p.profitLock, { d: 0 }) + ' up today your positions close and new trades lock until 00:00 UTC.' }; }
   const used = Math.max(0, -(p.today || 0)); const f = used / p.lossLimit; const pct = usedPct(f);
-  return { value: p.lossLeft != null ? leftText(Math.max(0, p.lossLeft)) : '\u2013', tail: '', frac: f, tone: pct >= ALERT_PCT ? 'no' : pct >= WARN_PCT ? 'wa' : '', tip: 'Personal Daily Loss Limit (your own setting): ' + usd(used) + ' lost today of ' + usd(p.lossLimit, { d: 0 }) + '. At the limit your positions close and new trades lock until 00:00 UTC. It never fails the account.' };
+  return { value: p.lossLeft != null ? leftText(Math.max(0, p.lossLeft)) : '\u2013', tail: '', frac: f, tone: pct >= ALERT_PCT ? 'no' : pct >= WARN_PCT ? 'wa' : '', tip: 'Personal Daily Loss Limit (your own setting): ' + usd(used) + ' lost today of ' + usd(p.lossLimit, { d: 0 }) + '. At the limit your positions close and new trades lock until 00:00 UTC. Reaching it does not fail the account by itself.' };
 }
 
 const toGo = (v) => usd(Math.ceil(v - 1e-6), { d: 0 });
@@ -98,6 +98,8 @@ export function mountRuleMeter(el, ctx, opts) {
     const list = isFinal(a) ? [] : keys(a, mode).concat(mine);
     const gear = mode === '' && !isFinal(a) && hasRisk(ctx, a);
     const next = [a.id, a.status, list.join(), gear].join('|');
+    /* with Risk Settings items too, the strip uses short labels and drops the tails so nothing overlaps */
+    el.classList.toggle('ac-rm-many', mode === '' && list.length + (gear ? 1 : 0) > 4);
     if (next !== key) {
       key = next;
       const body = isFinal(a) ? finalHtml(a, mode) : list.map((k) => itemHtml(k, mode)).join('');
