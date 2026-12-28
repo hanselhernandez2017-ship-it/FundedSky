@@ -5,10 +5,11 @@
 import { coinIcon } from '../core/coins.js';
 import { esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { price, size, usd, pct, funding, dateTime, dateTimeUtc, tone, TYPE_LABEL, pairName } from '../core/format.js';
+import { price, size, usd, pct, funding, dateTimeUtc, tone, TYPE_LABEL, pairName } from '../core/format.js';
 import { deskClose, phoneQuick } from './quick.js';
 import { shareButton } from '../share/index.js';
 import { isClosing } from '../share/data.js';
+import { shownLiq } from '../core/risk.js';
 
 export const PENCIL = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
 
@@ -22,7 +23,8 @@ const span = (html, cls) => '<span class="' + (cls || '') + '">' + html + '</spa
 const num = (html, cls) => span(html, 'num ' + (cls || ''));
 const two = (a, b) => '<span class="tb-two">' + a + '<small>' + b + '</small></span>';
 const pill = (text, cls, title) => '<span class="pill ' + (cls || '') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(text) + '</span>';
-const when = (t) => '<span class="num mu" title="' + esc(dateTimeUtc(t)) + ' UTC">' + dateTime(t) + '</span>';
+/* every time is UTC, like the rules and the Portfolio: table columns say so in their header, phone cards on each time */
+const when = (t, zone) => '<span class="num mu">' + dateTimeUtc(t) + (zone ? ' UTC' : '') + '</span>';
 
 export const isTrigger = (r) => !!r.triggerPrice;
 export const hasPrice = (r) => r.type === 'limit' || r.type === 'stop-limit';
@@ -35,8 +37,7 @@ export function triggerText(r, m) {
 }
 
 const nearLiq = (r) => !!r.liqPrice && Math.abs(r.markPrice - r.liqPrice) / r.markPrice <= 0.1;
-/* A small short can put the liquidation price many times above the mark; past 10 times it says nothing useful. */
-const hasLiq = (r) => r.liqPrice > 0 && r.liqPrice <= r.markPrice * 10;
+const hasLiq = (r) => shownLiq(r.liqPrice, r.markPrice) != null;
 const liqHtml = (r, m) => (hasLiq(r) ? num(price(r.liqPrice, m), 'wa' + (nearLiq(r) ? ' tb-near' : '')) : '<span class="fa" title="No liquidation price in a reachable range">\u2014</span>');
 const fundNote = (r) => 'Funding so far: ' + usd(r.fundingPaid, { sign: true }) + ' (already in your balance)';
 const tpslText = (r, m) => (r.tp ? price(r.tp, m) : '\u2014') + ' / ' + (r.sl ? price(r.sl, m) : '\u2014');
@@ -82,7 +83,7 @@ const sidePill = (long, text) => '<span class="pill tb-side ' + (long ? 'ok' : '
 export function columns(ctx, tab, perms, spark, narrow) {
   const M = (r) => ctx.market(r.market);
   const market = (sticky) => col('market', 'Market', (r) => r.market, marketBtn, { left: true, stick: sticky });
-  const time = (key) => col('time', 'Time', (r) => r[key], (r) => when(r[key]), { left: true });
+  const time = (key) => col('time', 'Time (UTC)', (r) => r[key], (r) => when(r[key]), { left: true });
   const side = col('side', 'Side', (r) => r.side, (r) => sidePill(r.side === 'buy', sideWord(r.side)), { left: true });
   const type = col('type', 'Type', (r) => r.type, (r) => esc(TYPE_LABEL[r.type] || r.type) + (r.wholePosition ? ' ' + pill('Position') : ''), { left: true });
 
@@ -127,7 +128,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
   }
   /* narrow (as for positions): two-line cells, so no table scrolls sideways at 1024px */
   const stacked = (a, b) => (b ? two(a, b) : a);
-  const timeSplit = (key) => col('time', 'Time', (r) => r[key], (r) => { const s = dateTime(r[key]); const i = s.lastIndexOf(' '); return '<span class="num mu" title="' + esc(dateTimeUtc(r[key])) + ' UTC">' + two(s.slice(0, i), s.slice(i + 1)) + '</span>'; }, { left: true });
+  const timeSplit = (key) => col('time', 'Time (UTC)', (r) => r[key], (r) => { const [d, t] = dateTimeUtc(r[key]).split(', '); return '<span class="num mu">' + two(d, t) + '</span>'; }, { left: true });
   const marketSide = col('market', 'Market', (r) => r.market, (r) => '<span class="tb-mstack">' + marketBtn(r) + sidePill(r.side === 'buy', sideWord(r.side)) + '</span>', { left: true, stick: true });
   const typeStack = col('type', 'Type', (r) => r.type, (r) => stacked(esc(TYPE_LABEL[r.type] || r.type), r.wholePosition ? pill('Position') : ''), { left: true });
   const orderPrice = (r) => (hasPrice(r) ? editable('price', price(r.price, M(r)), perms.canClose, 'price') : span('Market', 'mu'));
@@ -260,9 +261,9 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
     const swipe = [];
     if (can) swipe.push(['edit', 'Edit', 'sk', PENCIL]);
     if (perms.canCancel && !r.noCancel) swipe.push(['cancel', 'Cancel', 'no', ICON.close]);
-    return { parts: [['tb-hd', headRow(r.market, sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + (TYPE_LABEL[r.type] || r.type)) + (r.wholePosition ? pill('Position') : ''), when(r.createdAt))], ['tb-grid', kv(cells)], ['tb-act', actions]], swipe };
+    return { parts: [['tb-hd', headRow(r.market, sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + (TYPE_LABEL[r.type] || r.type)) + (r.wholePosition ? pill('Position') : ''), when(r.createdAt, true))], ['tb-grid', kv(cells)], ['tb-act', actions]], swipe };
   }
-  const past = (pills, at, cells) => ({ parts: [['tb-hd', headRow(r.market, pills, when(at))], ['tb-grid', kv(cells)]], swipe: [] });
+  const past = (pills, at, cells) => ({ parts: [['tb-hd', headRow(r.market, pills, when(at, true))], ['tb-grid', kv(cells)]], swipe: [] });
   if (tab === 'history') {
     return past(sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + (TYPE_LABEL[r.type] || r.type)) + statusPill(r), r.updatedAt,
       [['Price', num(r.avgFillPrice ? price(r.avgFillPrice, m) : r.price ? price(r.price, m) : 'Market')], ['Size', pastSize(r, m)], ['Filled', pastFilled(r, m)]]);

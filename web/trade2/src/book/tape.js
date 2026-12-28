@@ -2,7 +2,7 @@
    fades in (no sliding). Pressing a row sets the ticket's limit price. */
 
 import { on, setText, esc } from '../core/dom.js';
-import { price, time } from '../core/format.js';
+import { price, timeUtc } from '../core/format.js';
 import { watchBookPrefs } from './prefs.js';
 import { unitOf, unitName, amount, pickPrice, watchStale } from './common.js';
 import { menuHtml, bindMenus } from './menu.js';
@@ -24,10 +24,10 @@ export function mountTrades(el, ctx, opts) {
     const m = ctx.market();
     const unit = unitOf(ctx);
     el.setAttribute('aria-hidden', 'true');
-    el.innerHTML = '<div class="bk-h"><span>Price</span><span>Size' + (slot || (unit !== 'usd' && m.base.length > 6) ? '' : ' (' + esc(unitName(m, unit)) + ')') + '</span><span>Time</span></div><div class="bk-list"></div><div class="bk-stale pill wa" hidden></div>';
+    el.innerHTML = '<div class="bk-h"><span>Price</span><span>Size' + (slot || (unit !== 'usd' && m.base.length > 6) ? '' : ' (' + esc(unitName(m, unit)) + ')') + '</span><span>Time (UTC)</span></div><div class="bk-list"></div><div class="bk-stale pill wa" hidden></div>';
     const list = el.querySelector('.bk-list');
     if (slot) slot.innerHTML = menuHtml('unit', 'Size Unit', unitName(m, unit), [['Size Unit', [['coin', m.base, unit === 'coin'], ['usd', 'USD', unit === 'usd']]]]);
-    const row = (t, fresh) => '<div class="bk-t ' + t.side + (t.price * t.size >= BIG_USD ? ' big' : '') + (fresh ? ' new' : '') + '" data-price="' + t.price + '"><span class="num ' + (t.side === 'buy' ? 'up' : 'dn') + '" title="' + (t.side === 'buy' ? 'Buy' : 'Sell') + '">' + price(t.price, m) + '</span><span class="num">' + amount(t.size, t.price, m, unit) + '</span><span class="num mu">' + time(t.time) + '</span></div>';
+    const row = (t, fresh) => '<div class="bk-t ' + t.side + (t.price * t.size >= BIG_USD ? ' big' : '') + (fresh ? ' new' : '') + '" data-price="' + t.price + '"><span class="num ' + (t.side === 'buy' ? 'up' : 'dn') + '" title="' + (t.side === 'buy' ? 'Buy' : 'Sell') + '">' + price(t.price, m) + '</span><span class="num">' + amount(t.size, t.price, m, unit) + '</span><span class="num mu">' + timeUtc(t.time) + '</span></div>';
     const first = await ctx.engine.getTrades({ market: m.id, limit: max });
     if (my !== gen) return;
     list.innerHTML = first.map((t) => row(t, false)).join('') || '<p class="bk-none mu">No Trades Yet</p>';

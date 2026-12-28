@@ -191,6 +191,8 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-qt.narrow .ch-qb{min-width:72px;padding:0 var(--sp-8)}
 .ch-qt.narrow .ch-qb.sell{border-right:1px solid var(--ln)}
 /* phone landscape: 44px targets, 16px input so iOS doesn't zoom */
+/* the One-Click mark sits on the candles there: a solid backing keeps it readable */
+.ch-land .ch-qoc{background:linear-gradient(var(--skyt),var(--skyt)),var(--bg);box-shadow:0 0 0 1px var(--ln)}
 .ch-land .ch-qtr{height:44px}
 .ch-land .ch-qb{min-width:88px}
 .ch-land .ch-qsz input{font-size:16px}

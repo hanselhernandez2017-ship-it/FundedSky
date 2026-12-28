@@ -15,7 +15,7 @@ import { slider } from './slider.js';
 import { openLeverage } from './leverage.js';
 import { openTradingSettings } from '../shell/settings.js';
 import { confirmOrder, oneClickAllowed, oneClickOn, setOneClick } from './confirm.js';
-import { sizeForRisk, ruleSafeInfo, stopSlip, unitLoss } from '../core/risk.js';
+import { sizeForRisk, ruleSafeInfo, stopSlip, unitLoss, shownLiq } from '../core/risk.js';
 import { templatesHtml, templateAddHtml, bindTemplates, openSaveTemplate } from './templates.js';
 
 /* What the trader last chose, so reopening the phone sheet keeps it. */
@@ -411,7 +411,7 @@ function mountTicket(el, ctx, opts) {
 
     /* preview */
     const sized = d.qty > 0 && d.ref > 0 && !r.dim;
-    const liq = sized ? estLiq({ market: m, account: d.a, pos: d.pos, side: st.side, qty: d.ro && d.pos ? Math.min(d.qty, d.pos.size) : d.qty, fill: d.t === 'market' ? d.fill : d.ref, lev: d.lev, mode: st.lev.marginMode, feeRate: d.feeRate }) : null;
+    const liq = sized ? shownLiq(estLiq({ market: m, account: d.a, pos: d.pos, side: st.side, qty: d.ro && d.pos ? Math.min(d.qty, d.pos.size) : d.qty, fill: d.t === 'market' ? d.fill : d.ref, lev: d.lev, mode: st.lev.marginMode, feeRate: d.feeRate }), d.mark || d.ref) : null;
     const le = q('[data-k="liq"]');
     setText(le, liq ? fmtPrice(liq, m) : DASH);
     le.classList.toggle('wa', !!liq);
@@ -629,7 +629,7 @@ function mountTicket(el, ctx, opts) {
     rows.push(['Size', fmtSize(req.size, m) + ' ' + esc(m.base) + ' · ' + usd(req.size * d.ref)]);
     rows.push(['Margin', usd(d.ro ? 0 : d.sp.increase * d.ref / d.lev)]);
     if (req.tp != null || req.sl != null) rows.push(['Take Profit / Stop Loss', '<span class="up">' + (req.tp != null ? fmtPrice(req.tp, m) : DASH) + '</span> / <span class="dn">' + (req.sl != null ? fmtPrice(req.sl, m) : DASH) + '</span>']);
-    const liq = estLiq({ market: m, account: d.a, pos: d.pos, side: st.side, qty: req.size, fill: d.t === 'market' ? d.fill : d.ref, lev: d.lev, mode: st.lev.marginMode, feeRate: d.feeRate });
+    const liq = shownLiq(estLiq({ market: m, account: d.a, pos: d.pos, side: st.side, qty: req.size, fill: d.t === 'market' ? d.fill : d.ref, lev: d.lev, mode: st.lev.marginMode, feeRate: d.feeRate }), d.mark || d.ref);
     rows.push(['Est. Liquidation', liq ? '<span class="wa">' + fmtPrice(liq, m) + '</span>' : DASH]);
     rows.push(['Fee (' + (d.maker ? 'Maker' : 'Taker') + ')', usd(req.size * d.ref * d.feeRate)]);
     return rows;

@@ -23,6 +23,7 @@ import { pairName } from '../core/format.js';
 import { esc, setText } from '../core/dom.js';
 import * as calc from './calc.js';
 import { CI } from './ui.js';
+import { shownLiq } from '../core/risk.js';
 
 const READ_ONLY = { breached: 1, passed: 1, halted: 1 };
 const BELL = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9a5.5 5.5 0 0 1 11 0c0 4.6 1.6 6.2 2.2 6.8a.7.7 0 0 1-.5 1.2H4.8a.7.7 0 0 1-.5-1.2C4.9 15.2 6.5 13.6 6.5 9z"/><path d="M10 20.2a2.3 2.3 0 0 0 4 0"/></svg>';
@@ -127,7 +128,7 @@ export function createOverlay(o) {
       if (pos.sl) out.push({ key: 'sl', kind: 'sl', price: pos.sl, color: t.no, style: 2, drag: !ro, close: !ro, pos, text: 'SL', pnl: pnlAt(pos.sl), pnlAt, short: 'SL', q: 'SL' });
       /* a liquidation price on the winning side of the position (an engine glitch) is not drawn */
       const refPx = ticker && ticker.mark ? ticker.mark : pos.markPrice || pos.entryPrice;
-      if (pos.liqPrice && (pos.side === 'long' ? pos.liqPrice < refPx : pos.liqPrice > refPx)) out.push({ key: 'liq', price: pos.liqPrice, color: t.wa, style: 1, drag: false, close: false, text: 'Liq. ' + fp(pos.liqPrice), short: 'Liq.', q: 'Liq.' });
+      if (shownLiq(pos.liqPrice, refPx) && (pos.side === 'long' ? pos.liqPrice < refPx : pos.liqPrice > refPx)) out.push({ key: 'liq', price: pos.liqPrice, color: t.wa, style: 1, drag: false, close: false, text: 'Liq. ' + fp(pos.liqPrice), short: 'Liq.', q: 'Liq.' });
       const dl = acc.rules && acc.rules.dailyLoss;
       if (dl && dl.floor != null && pos.size > 0 && ticker) {
         const room = acc.equity - dl.floor;

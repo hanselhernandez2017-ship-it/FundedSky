@@ -3,7 +3,7 @@
 
 import { pairName } from '../core/format.js';
 import { notify, onNotify } from '../core/notify.js';
-import { toast } from './toast.js';
+import { toast, clearErrors } from './toast.js';
 import { initSound, playSound } from './sound.js';
 
 const TONE = { up: 'ok', ok: 'ok', dn: 'sell', sell: 'sell', wa: 'wa', sk: 'sk', no: 'no' };
@@ -91,6 +91,7 @@ export function initNotify(ctx) {
     if (ev.type === 'notice') notify('info', { title: 'Done', body: ev.message, tone: 'up' });
   }
   const offEvents = ctx.engine.subscribe('events', {}, onEvent);
+  const offAccount = ctx.store.watch('accountId', clearErrors);
 
-  return () => { offShow(); offEvents(); stopSound(); ctx.toast = plain; };
+  return () => { offShow(); offEvents(); offAccount(); stopSound(); ctx.toast = plain; };
 }

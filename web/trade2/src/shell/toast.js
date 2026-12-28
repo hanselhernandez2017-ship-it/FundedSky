@@ -1,8 +1,9 @@
 /* Toasts (spec §11): bottom-right on desktop above the footer, under the sticky header on phone. At most 3. A 3px side-colour
-   bar, a Title Case title and a mono detail line. Polite live region; errors use an assertive one and stay until closed.
+   bar, a Title Case title and a mono detail line. Polite live region; errors use an assertive one, stay 8s and are
+   cleared by an account switch (clearErrors), so one is never read as being about the next account.
    toast({ title, body, tone: 'ok' | 'no' | 'wa' | 'sk' | '', ms, key, action: { label, onClick } }) -> dismiss(). A toast with the
    same key replaces the older one (used to aggregate partial fills into one toast). An action (Undo) is a button that runs once
-   and closes the toast; such a toast stays 8s, and does not time out while the pointer or the focus is on it. */
+   and closes the toast; such a toast stays 8s. Neither it nor an error times out while the pointer or the focus is on it. */
 
 import { esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
@@ -53,6 +54,11 @@ function hosts() {
   }
 }
 
+/* Refusals and warnings belong to the account they were raised on. Keyed notices (rules, fills, alerts) name theirs and stay. */
+export function clearErrors() {
+  if (host) host.querySelectorAll('.t2-toast.no:not([data-key]), .t2-toast.wa:not([data-key])').forEach((x) => x.remove());
+}
+
 export function toast({ title, body = '', tone = '', ms, key = '', action = null } = {}) {
   hosts();
   if (key) host.querySelectorAll('[data-key="' + CSS.escape(key) + '"]').forEach((x) => x.remove());
@@ -70,9 +76,11 @@ export function toast({ title, body = '', tone = '', ms, key = '', action = null
   };
   el.querySelector('.t2-tx').addEventListener('click', kill);
   let timer = null;
-  const arm = () => { clearTimeout(timer); if (tone !== 'no') timer = setTimeout(kill, ms || (action ? 8000 : 4000)); };
+  const arm = () => { clearTimeout(timer); timer = setTimeout(kill, ms || (action || tone === 'no' ? 8000 : 4000)); };
   if (action) {
     el.querySelector('.t2-tact').addEventListener('click', () => { clearTimeout(timer); el.remove(); action.onClick(); }, { once: true });
+  }
+  if (action || tone === 'no') {
     const hold = () => clearTimeout(timer);
     el.addEventListener('pointerenter', hold);
     el.addEventListener('focusin', hold);

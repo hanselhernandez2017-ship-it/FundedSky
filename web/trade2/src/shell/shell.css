@@ -162,6 +162,8 @@ html[data-theme=light] .t2-ptabs{box-shadow:0 -2px 0 var(--p1)}
 .t2-ppanel{position:relative;min-height:calc(clamp(260px,34.4dvh,380px) + 40px)}
 .t2-ppanel[data-panel=chart]{height:calc(clamp(260px,34.4dvh,380px) + 40px)}
 .t2-ppanel[data-panel=chart]>section{height:100%}
+/* each RSI / MACD pane adds its own room, so the price pane keeps its height (chart/index.js fitPanes) */
+html:not(.t2-landon) .t2-ppanel[data-panel=chart]{height:calc(clamp(260px,34.4dvh,380px) + 40px + var(--ch-subs,0) * 80px)}
 .t2-ppanel[data-panel=market-info]{min-height:240px}
 /* nothing the chart stacks can come above the header, the tabs or Buy / Sell (landscape lifts the panel on purpose) */
 .t2:not(.t2-land) .t2-ppanel{isolation:isolate}
@@ -175,6 +177,7 @@ html[data-theme=light] .t2-ptabs{box-shadow:0 -2px 0 var(--p1)}
 .t2-pact{position:fixed;left:0;right:0;bottom:0;z-index:25;display:grid;grid-template-columns:1fr 1fr;gap:12px;height:calc(var(--pact) + var(--sab));padding:8px calc(16px + var(--sar)) calc(8px + var(--sab)) calc(16px + var(--sal));background:var(--bg);border-top:1px solid var(--ln2)}
 html[data-theme=light] .t2-pact{background:var(--p1)}
 .t2-pact button{height:48px;border-radius:12px;font-weight:650;font-size:15px}
+.t2-pact button:disabled{background:var(--p3);color:var(--fa);cursor:default}
 .t2-buy{background-color:var(--ok);color:var(--ont)}
 .t2-sell{background-color:var(--no);color:var(--ont)}
 .t2-full{min-height:calc(100dvh - var(--sab));padding:0 var(--sar) 0 var(--sal)}
