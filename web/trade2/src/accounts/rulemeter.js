@@ -16,7 +16,6 @@ const NAMES = { daily: ['Daily Loss Left', 'Daily Left'], max: ['Max Loss Left',
 
 const toGo = (v) => usd(Math.ceil(v - 1e-6), { d: 0 });
 const isFinal = (a) => a.status === 'breached' || a.status === 'passed';
-const isPaused = (a) => a.status === 'halted' && !!a.haltedUntil;
 /* each limit flashes once a day */
 const flashed = new Set();
 
@@ -43,7 +42,6 @@ function model(a, key, now) {
   const frac = rule.used / rule.limit;
   const pct = usedPct(frac);
   const tone = pct >= ALERT_PCT ? 'no' : pct >= WARN_PCT ? 'wa' : '';
-  if (key === 'daily' && isPaused(a)) return { value: leftText(0), tail: 'Paused \u00b7 Resumes in ' + clock(a.haltedUntil - now), frac: 1, tone: 'no' };
   return { value: leftText(rule.left), tail: key === 'daily' ? 'Resets in ' + clock(rule.resetsAt - now) : '', frac, tone, day: rule.resetsAt || Math.floor(now / 86400000), alert: pct >= ALERT_PCT };
 }
 

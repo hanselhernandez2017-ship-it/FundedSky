@@ -107,8 +107,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 <h1 class="au-h1">Email Confirmed.</h1>
 <p class="au-lead" role="status">You’re all set. Your accounts and orders are on your dashboard.</p>
 <div class="au-form">
-<a class="au-btn" href="{{ checkoutHref }}">Choose a Plan</a>
-<a class="au-btn2" href="{{ nextHref }}">{{ nextLabel }}</a>
+<a class="au-btn" href="{{ mainHref }}">{{ mainLabel }}</a>
+<a class="au-btn2" href="{{ altHref }}">{{ altLabel }}</a>
 </div>
 </sc-if>
 </main>
@@ -118,13 +118,15 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 <script type="text/x-dc" data-dc-script data-props='{"mobileLinks":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":860}}'>
 class Component extends DCLogic {
   constructor(props) { super(props); this.state = { code: (DC.qs('code') || '').replace(/\D/g, '').slice(0, 6), submitted: false, done: false, resent: false, me: null, err: '' }; }
-  async componentDidMount() { const me = await FSX.me(); if (!me) { location.replace('/login?next=' + encodeURIComponent(location.pathname + location.search)); return; } if (me.verified) DC.linkDone(); this.setState({ me, done: !!me.verified }); if (!me.verified && this.state.code.length === 6) this.submit(); }
+  async componentDidMount() { const me = await FSX.me(); if (!me) { location.replace('/login?next=' + encodeURIComponent(location.pathname + location.search)); return; } if (me.verified) DC.linkDone(); const bought = await DC.api('/api/me?bought=1').then((r) => !!r.bought, () => false); this.setState({ me, bought, done: !!me.verified }); if (!me.verified && this.state.code.length === 6) this.submit(); }
   async submit() { const st = this.state; this.setState({ submitted: true, err: '' }); if (!/^[0-9]{6}$/.test(st.code)) return; try { await DC.api('/api/auth/verify', { code: st.code }); DC.linkDone(); this.setState({ done: true }); } catch (e) { DC.linkDone(); this.setState({ err: e.message }); } }
   async saveEmail() { const st = this.state; const em = (st.newEmail || '').trim(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)) return this.setState({ emailErr: 'Enter a valid email address.' }); try { const r = await DC.api('/api/auth/email', { email: em }); this.setState({ me: Object.assign({}, st.me, { email: r.email || em }), editing: false, resent: true, code: '', err: '', submitted: false }); } catch (e) { this.setState({ emailErr: e.message }); } }
   renderVals() {
     const st = this.state; const ok = /^[0-9]{6}$/.test(st.code); const codeBad = (st.submitted && !ok) || !!st.err;
     const n = DC.qs('next'); const next = FSX.safeNext(n) ? FSX.safeNext(n) : (FSX.cart.get() ? '/checkout/payment' : '/app');
     return {
+      mainHref: st.bought ? (next === '/checkout/payment' ? '/app' : next) : '/checkout', mainLabel: st.bought ? 'Go to Dashboard' : 'Choose a Plan',
+      altHref: st.bought ? '/checkout' : next, altLabel: st.bought ? 'Choose a Plan' : next === '/checkout/payment' ? 'Continue to Payment' : 'Go to Dashboard',
       code: st.code, done: st.done, notDone: !st.done, resent: st.resent, notResent: !st.resent, email: st.me ? st.me.email : 'your email',
       setCode: (e) => this.setState({ code: e.target.value.replace(/[^0-9]/g, '').slice(0, 6), err: '' }),
       codeBad, codeBd: codeBad ? '#F2777F' : '', codeErr: st.err || 'Enter all 6 digits from the email.',
@@ -132,7 +134,7 @@ class Component extends DCLogic {
       editing: !!st.editing, newEmail: st.newEmail || '', setNewEmail: (e) => this.setState({ newEmail: e.target.value, emailErr: '' }), emailBad: !!st.emailErr, emailErr: st.emailErr || '', emailBd: st.emailErr ? '#F2777F' : '',
       openEdit: () => this.setState({ editing: true, newEmail: st.me ? st.me.email : '', emailErr: '' }), closeEdit: () => this.setState({ editing: false, emailErr: '' }), saveEmail: () => this.saveEmail(),
       hdrHref: st.me ? '/logout' : '/login', hdrText: st.me ? 'Log Out' : 'Log In',
-      loginHref: '/login', signupHref: '/signup', checkoutHref: '/checkout', nextHref: next, nextLabel: next === '/checkout/payment' ? 'Continue to Payment' : 'Go to Dashboard'
+      loginHref: '/login', signupHref: '/signup'
     };
   }
 }

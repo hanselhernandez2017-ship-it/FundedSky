@@ -47,7 +47,6 @@ export function runScenario(name, { ledger, feed, setSession, setFeedStatus, fau
     case 'daily-80': setDailyUsed(EVAL, 0.8); out = { accountId: EVAL }; break;
     case 'daily-95': setDailyUsed(EVAL, 0.95); out = { accountId: EVAL }; break;
     case 'daily-reached': {
-      /* the account's own dailyLoss.action decides: live perps always breach ('pause' is futures only) */
       setDailyUsed(EVAL, 1.001);
       ledger.step();
       out = { accountId: EVAL };

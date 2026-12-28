@@ -285,7 +285,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
   /* phone: the bottom Buy / Sell are off on an account that cannot trade, for the same reasons as the ticket's button */
   function paintActs() {
     const a = store.get().session.signedIn ? ctx.account() : null;
-    const why = !a ? '' : a.status === 'breached' || a.status === 'passed' ? 'Trading Stopped' : a.status !== 'halted' ? '' : a.haltedUntil ? 'Trading Stopped Until 00:00 UTC' : 'Trading Paused';
+    const why = !a ? '' : a.status === 'breached' ? 'Trading Stopped' : a.status === 'passed' ? 'Evaluation Passed' : a.status === 'halted' ? 'Trading Paused' : '';
     root.querySelectorAll('.t2-pact button').forEach((b) => {
       b.disabled = !!why;
       b.title = why;

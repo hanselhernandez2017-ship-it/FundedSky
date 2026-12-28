@@ -272,8 +272,7 @@ function mountTicket(el, ctx, opts) {
     if (!signedIn()) return { ...out, label: 'Sign In To Trade', off: false, dim: true, act: 'signin', banner: banner('sk', '', 'Watch any market. Sign in to trade it with a free $50,000 Practice account.') };
     if (!a) return { ...out, label: 'No Account', dim: true };
     if (a.status === 'breached') return { ...out, label: 'Trading Stopped', dim: true, banner: banner('no', 'Account Breached', a.statusReason || 'This account is read only.') };
-    if (a.status === 'passed') return { ...out, label: 'Trading Stopped', dim: true, banner: banner('sk', 'Account Passed', a.statusReason || 'This account is read only.') };
-    if (a.status === 'halted' && a.haltedUntil) return { ...out, label: 'Trading Stopped Until 00:00 UTC', dim: true, banner: banner('no', 'Daily Loss Limit Reached', 'Trading stops until 00:00 UTC (' + ctx.fmt.countdown(a.haltedUntil - ctx.now()) + '). Open positions were closed at the limit.') };
+    if (a.status === 'passed') return { ...out, label: 'Evaluation Passed', dim: true, banner: banner('sk', 'Account Passed', a.statusReason || 'This account is read only.') };
     if (a.status === 'halted') return { ...out, label: 'Trading Paused', dim: true, banner: banner('wa', 'Trading Paused', a.statusReason || 'Trading on this account is paused.') };
     const t = tick || {};
     if (d.closeOnly) out.banner = banner('mu', 'Close Only', a.status === 'payout-review' ? 'Payout under review. You can cancel orders and reduce or close positions.' : (t.status === 'close-only' ? t.statusReason : a.statusReason) || 'You can reduce or close positions.');

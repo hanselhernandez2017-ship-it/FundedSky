@@ -601,6 +601,8 @@ export function createDrawings(o) {
   function setTool(t) {
     if (pending && t !== tool) { pending = null; requestUpdate(); }
     tool = t;
+    // a selected drawing's toolbar would swallow the next placement click
+    if (t !== 'cursor' && sel) select(null);
     box.dataset.tool = t;
     if (o.onTool) o.onTool(t);
   }
@@ -638,7 +640,7 @@ export function createDrawings(o) {
       if (editor) { closeEditor(); requestUpdate(); return true; }
       if (pending || gesture) { pending = null; gesture = null; release(); requestUpdate(); setTool('cursor'); return true; }
       if (measure) { measure = null; requestUpdate(); return true; }
-      if (tool !== 'cursor') { setTool('cursor'); return true; }
+      if (tool !== 'cursor') { setTool('cursor'); if (sel) select(null); return true; }
       if (sel) { select(null); return true; }
       return false;
     },

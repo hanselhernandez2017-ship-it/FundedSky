@@ -311,7 +311,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #7CC4
 
 <div class="fs-bar" style="position: sticky; bottom: 0; background: #111113; border-top: 1px solid #26262A; padding: 12px 20px 28px; flex-direction: column; gap: 12px;">
 <sc-if value="{{ blockMsg }}"><p role="status" style="margin: 0; font-size: 13px; line-height: 18px; color: #F2C46D;">{{ blockMsg }}</p></sc-if>
-<div style="display: flex; justify-content: space-between; font-size: 13px; line-height: 16px; color: #9C9693;"><span>{{ accountsLabel }}</span><a href="#order" style="font-weight: 500;">View Order</a></div>
+<div style="display: flex; justify-content: space-between; font-size: 13px; line-height: 16px; color: #9C9693;"><span>{{ accountsLabel }}</span><a href="#order" style="font-weight: 500; display: inline-block; padding: 16px 8px 12px; margin: -16px -8px -12px;">View Order</a></div>
 <div style="display: flex; align-items: center; gap: 16px;">
 <div style="flex: 1; display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 11px; line-height: 14px; color: #9C9693;">Total Today</span><span style="font-family: 'Geist Mono', monospace; font-size: 22px; line-height: 26px; font-weight: 500;">{{ total }}</span></div>
 <a href="{{ nextHref }}" class="fs-go" aria-disabled="{{ ctaOff }}" style="opacity: {{ ctaOp }}; height: 48px; padding: 0 28px; display: flex; align-items: center; background: #FFFFFF; color: #111113; border-radius: 4px; font-size: 15px; font-weight: 600; font-stretch: 112%; text-decoration: none;">Continue</a>

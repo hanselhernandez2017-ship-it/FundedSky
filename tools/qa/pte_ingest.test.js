@@ -192,8 +192,9 @@ test('daily loss breach: status breached, liquidation fill, breached outbox with
   const ev = await db.one("SELECT * FROM trade_events WHERE acct_id=$1 AND kind='breached'", [A.taId]);
   assert.equal(ev.data.rule, 'dll'); assert.equal(ev.data.engineRule, 'DAILY_LOSS'); assert.ok(ev.data.line > 0 && ev.data.equity > 0);
   assert.equal(ev.data.balance, acct(A.ext).balance, 'final balance after the positions were closed');
-  const fs = await db.one('SELECT phase, breach_reason FROM accounts WHERE id=$1', [A.fsId]);
+  const fs = await db.one('SELECT phase, breach_reason, days_traded FROM accounts WHERE id=$1', [A.fsId]);
   assert.equal(fs.phase, 'breached'); assert.equal(fs.breach_reason, ta.closed_reason);
+  assert.equal(fs.days_traded, (await db.one('SELECT count(*)::int n FROM trade_days WHERE acct_id=$1 AND trades > 0', [A.taId])).n, 'every day with a fill counts, the breach day included'); assert.ok(fs.days_traded >= 1);
   // bridge.handle (the outbox worker's delivery) inside a transaction that is rolled back: no email or hook is sent from a test
   let note = null;
   await db.tx(async (c) => { const after = []; await bridge.handle(c, ev, after); note = await c.one('SELECT title, body FROM notifications WHERE user_id=$1 AND title=$2', [uid, A.fsId + ' breached']); throw Object.assign(new Error('rollback'), { rollback: true }); }).catch((e) => { if (!e.rollback) throw e; });

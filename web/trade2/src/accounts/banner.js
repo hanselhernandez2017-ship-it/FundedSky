@@ -49,7 +49,6 @@ function model(a, now) {
   if (a.status === 'breached') return { tone: 'no', icon: ICON.warn, lead: 'Account Breached.', body: (a.statusReason || '') + ' This account is read only.', actions: switchBtn + dashboardLink('Open Dashboard') };
   if (a.status === 'passed') return { tone: 'sk', icon: ICON.check, lead: 'Account Passed.', body: (a.statusReason || '') + ' This account is read only. Your next step opens from your dashboard.', actions: switchBtn + dashboardLink('Open Dashboard') };
   if (a.status === 'halted') {
-    if (a.haltedUntil) return { tone: 'no', icon: ICON.warn, lead: 'Daily Loss Limit Reached.', body: 'Trading stops until 00:00 UTC (in ' + countdown(a.haltedUntil - now) + '). You can still cancel orders.', actions: switchBtn };
     return { tone: 'wa', icon: ICON.warn, lead: 'Trading Halted.', body: a.statusReason || 'No new orders for now. You can still cancel orders.', actions: '' };
   }
   if (a.status === 'payout-review') return { tone: 'mu', icon: ICON.lock, lead: 'Payout Review: Close Only.', body: a.statusReason || 'You can reduce or close positions, but not open new ones.', actions: '' };
@@ -58,7 +57,7 @@ function model(a, now) {
   const used = dl.used / dl.limit;
   if (used < WARN_AT || hidden(a, used, now)) return null;
   return { tone: used >= DANGER_AT ? 'no' : 'wa', icon: ICON.warn, lead: 'Daily Loss ' + lossPct(used) + '% Used.',
-    body: usd(dl.left) + ' left today. If equity falls to ' + usd(dl.floor) + ' before 00:00 UTC (in ' + resetIn + '), ' + (dl.action === 'pause' ? 'positions are closed and trading pauses until then.' : 'the account is breached.'), actions: '', close: true };
+    body: usd(dl.left) + ' left today. If equity falls to ' + usd(dl.floor) + ' before 00:00 UTC (in ' + resetIn + '), ' + 'the account is breached.', actions: '', close: true };
 }
 
 export function mountBanner(el, ctx, opts) {

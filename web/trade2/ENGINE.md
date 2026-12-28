@@ -91,20 +91,18 @@ With `group` > 0, levels are summed into buckets of that size (bids round down, 
 { id, label, kind:'practice'|'evaluation'|'funded', program, phase:'1-step'|'2-step-1'|'2-step-2'|null,
   startBalance, balance (closed), equity (balance + unrealized), unrealizedPnl, marginUsed, orderMargin,
   maintenanceMargin, available, todayPnl (equity − equity at 00:00 UTC), dayStartEquity,
-  status:'active'|'halted'|'close-only'|'payout-review'|'breached'|'passed', statusReason, haltedUntil (ms|null),
+  status:'active'|'halted'|'close-only'|'payout-review'|'breached'|'passed', statusReason,
   canOpen, canClose, positionsCount, ordersCount, leverageCap, tradingDays, minTradingDays|null, currency:'USD', createdAt,
   rules: null (practice) | {
-    dailyLoss:    { limit, used, left, floor, resetsAt (next 00:00 UTC), action:'breach'|'pause' },
+    dailyLoss:    { limit, used, left, floor, resetsAt (next 00:00 UTC) },
     maxLoss:      { limit, used, left, floor, type:'static'|'trailing' },
     profitTarget: { target, progress, left } | null (funded)
   } }
 ```
 Rule meaning, as the live engine does it (`server/trade/engine.js`, `rules.perpsCheck`):
 - **Daily Loss** is measured from the day's starting equity: the higher of balance and equity at 00:00 UTC
-  (`floor = dayStartEquity − limit`). Equity at or below the floor **breaches** the account. Live perps always breach
-  (`server/rules.js` dllMode 'breach'); `action: 'pause'` (futures only) is kept for programmes with a soft daily limit: the
-  mock then closes everything and sets `halted` with `haltedUntil` = next 00:00 UTC, and the day roll reactivates the account.
-  The UI shows pause wording only when `action` is 'pause'.
+  (`floor = dayStartEquity − limit`). Equity at or below the floor **breaches** the account. A daily-loss breach fails or closes
+  the account (`server/rules.js` dllMode 'breach'), in the mock as on live.
 - **Max Loss** `type: 'static'` (evaluations): `floor = startBalance − limit`. `type: 'trailing'` (funded): the floor follows
   the highest closed balance, `floor = min(startBalance, highestBalance − limit)`, so it stops at the starting balance.
   `used = floor + limit − equity`.
@@ -157,7 +155,7 @@ it triggers** (that part fills at once as taker, up to its limit price). It is `
 crosses later, including the unfilled rest of a triggered stop limit. The fee follows it (taker 0.045%, maker 0.015%).
 **Funding** `{ id, accountId, market, rate, positionSize, side, payment (+ received, − paid), time }`
 
-**Event** `{ type:'fill'|'order'|'funding'|'liquidation'|'rule'|'status'|'notice', level? ('warn'|'breach'|'pause'|'pass' for rule), accountId, market?, message?, data?, time }`
+**Event** `{ type:'fill'|'order'|'funding'|'liquidation'|'rule'|'status'|'notice', level? ('warn'|'breach'|'pass' for rule), accountId, market?, message?, data?, time }`
 
 **Refusal codes** (`ERR` in `adapter.js`): `NOT_SIGNED_IN ACCOUNT_READ_ONLY ACCOUNT_HALTED CLOSE_ONLY MARKET_HALTED MARKET_CLOSED
 INSUFFICIENT_MARGIN MIN_SIZE MIN_NOTIONAL BAD_PRICE BAD_TRIGGER BAD_TPSL LEVERAGE_TOO_HIGH REDUCE_ONLY POST_ONLY_WOULD_TAKE

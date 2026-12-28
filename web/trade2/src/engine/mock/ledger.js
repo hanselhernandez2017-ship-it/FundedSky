@@ -36,8 +36,8 @@ export function createLedger({ feed, now, emit }) {
       status: a.status || 'active', statusReason: a.statusReason || '',
       rules: a.kind === 'practice' ? null : { dailyLoss: a.dailyLoss, maxLoss: a.maxLoss, profitTarget: a.kind === 'evaluation' ? a.profitTarget : null },
       dayStartEquity: a.dayStartEquity != null ? a.dayStartEquity : (a.balance != null ? a.balance : a.startBalance),
-      warned: false, leverageCap: a.leverageCap || 10, createdAt: a.createdAt || now(), haltedUntil: null,
-      dailyLossAction: a.dailyLossAction || 'breach', peakBalance: Math.max(a.startBalance, a.balance != null ? a.balance : a.startBalance), tradingDays: a.tradingDays || 0, minTradingDays: a.minTradingDays || null,
+      warned: false, leverageCap: a.leverageCap || 10, createdAt: a.createdAt || now(),
+      peakBalance: Math.max(a.startBalance, a.balance != null ? a.balance : a.startBalance), tradingDays: a.tradingDays || 0, minTradingDays: a.minTradingDays || null,
       settings: new Map(), positions: new Map(), orders: new Map(), history: [], fills: [], funding: []
     };
     accounts.set(acc.id, acc);
@@ -106,7 +106,7 @@ export function createLedger({ feed, now, emit }) {
       startBalance: acc.startBalance, balance: acc.balance, equity: v.equity, unrealizedPnl: v.upnl,
       marginUsed: v.marginUsed, orderMargin: v.orderMargin, maintenanceMargin: v.maint, available: v.available,
       todayPnl: v.equity - acc.dayStartEquity, dayStartEquity: acc.dayStartEquity,
-      status: acc.status, statusReason: acc.statusReason, haltedUntil: acc.haltedUntil,
+      status: acc.status, statusReason: acc.statusReason,
       tradingDays: acc.tradingDays, minTradingDays: acc.minTradingDays,
       canOpen: acc.status === 'active', canClose: ['active', 'close-only', 'payout-review'].includes(acc.status),
       positionsCount: acc.positions.size, ordersCount: acc.orders.size,
@@ -117,7 +117,7 @@ export function createLedger({ feed, now, emit }) {
       const dFloor = acc.dayStartEquity - r.dailyLoss;
       const mFloor = maxFloor(acc);
       out.rules = {
-        dailyLoss: { limit: r.dailyLoss, used: Math.max(0, acc.dayStartEquity - v.equity), left: Math.max(0, v.equity - dFloor), floor: dFloor, resetsAt: utcMidnightAfter(now()), action: acc.dailyLossAction },
+        dailyLoss: { limit: r.dailyLoss, used: Math.max(0, acc.dayStartEquity - v.equity), left: Math.max(0, v.equity - dFloor), floor: dFloor, resetsAt: utcMidnightAfter(now()) },
         maxLoss: { limit: r.maxLoss, used: Math.max(0, mFloor + r.maxLoss - v.equity), left: Math.max(0, v.equity - mFloor), floor: mFloor, type: maxLossType(acc) },
         profitTarget: r.profitTarget ? { target: r.profitTarget, progress: acc.balance - acc.startBalance, left: Math.max(0, acc.startBalance + r.profitTarget - acc.balance) } : null
       };
@@ -229,7 +229,7 @@ export function createLedger({ feed, now, emit }) {
 
   function accountGate(acc, reduceOnlyOk) {
     if (acc.status === 'breached' || acc.status === 'passed') return refuse(ERR.ACCOUNT_READ_ONLY, acc.status === 'breached' ? 'This account was breached and is read only.' : 'This account passed and is read only. Your next phase opens from your dashboard.');
-    if (acc.status === 'halted') return refuse(ERR.ACCOUNT_HALTED, acc.haltedUntil ? 'Daily Loss limit reached: trading stops until 00:00 UTC.' : 'Trading on this account is paused. ' + (acc.statusReason || ''));
+    if (acc.status === 'halted') return refuse(ERR.ACCOUNT_HALTED, 'Trading on this account is paused. ' + (acc.statusReason || ''));
     if ((acc.status === 'close-only' || acc.status === 'payout-review') && !reduceOnlyOk) return refuse(ERR.CLOSE_ONLY, acc.status === 'payout-review' ? 'A payout is being reviewed: you can close positions but not open new ones.' : 'This account is close only: you can close positions but not open new ones.');
     return null;
   }
@@ -470,15 +470,6 @@ export function createLedger({ feed, now, emit }) {
     emit({ type: 'rule', level: 'breach', accountId: acc.id, message: which + ' reached. This account is now breached and read only.', data: { rule: which, equity: v.equity, floor }, time: now() });
   }
 
-  /* Programmes with a soft daily limit: close everything and stop trading until 00:00 UTC (the live default is a breach). */
-  function pauseForDay(acc, v, floor) {
-    closeAllAtMarket(acc, 'breach');
-    acc.status = 'halted';
-    acc.haltedUntil = utcMidnightAfter(now());
-    acc.statusReason = 'Daily Loss limit reached: equity fell to $' + v.equity.toFixed(2) + ' (floor $' + floor.toFixed(2) + '). Trading stops until 00:00 UTC.';
-    emit({ type: 'rule', level: 'pause', accountId: acc.id, message: 'Daily Loss limit reached. Trading stops until 00:00 UTC.', time: now() });
-  }
-
   function step() {
     for (const acc of accounts.values()) {
       if (acc.status === 'breached' || acc.status === 'passed') continue;
@@ -566,11 +557,7 @@ export function createLedger({ feed, now, emit }) {
       if (acc.balance > acc.peakBalance) acc.peakBalance = acc.balance;
       const mFloor = maxFloor(acc);
       if (v.equity <= mFloor) { breach(acc, 'Max Loss', v, mFloor); continue; }
-      if (v.equity <= dFloor && acc.status !== 'halted') {
-        if (acc.dailyLossAction === 'pause') { pauseForDay(acc, v, dFloor); continue; }
-        breach(acc, 'Daily Loss', v, dFloor);
-        continue;
-      }
+      if (v.equity <= dFloor) { breach(acc, 'Daily Loss', v, dFloor); continue; }
       const used = (acc.dayStartEquity - v.equity) / r.dailyLoss;
       if (used >= WARN_AT && !acc.warned) {
         acc.warned = true;
@@ -602,11 +589,6 @@ export function createLedger({ feed, now, emit }) {
 
   function dayRoll() {
     for (const acc of accounts.values()) {
-      if (acc.status === 'halted' && acc.haltedUntil && acc.haltedUntil <= now()) {
-        acc.status = 'active';
-        acc.haltedUntil = null;
-        acc.statusReason = '';
-      }
       if (acc.status === 'active' && acc.fills.some((f) => f.time >= now() - 86400e3)) acc.tradingDays++;
       /* the day's start: the higher of balance and equity at 00:00 UTC, as live */
       acc.dayStartEquity = Math.max(acc.balance, values(acc).equity);

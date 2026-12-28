@@ -99,12 +99,14 @@ T2('mirror: fills copy balance and today\'s P&L; a breach fails the account with
   await E.placeOrder(A.ta.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 100 }));
   px('BTC-PERP', 105); await E.placeOrder(A.ta.id, mkt({ market: 'BTC-PERP', side: 'sell', sz: 100 }));
   let a = await fsRow(A.id); const t = await taRow(A.ta.id);
+  assert.equal(a.days_traded, 1, 'today counts from the first fill');
   assert.equal(+a.balance, 50500); assert.equal(+t.balance, 50500); assert.equal(+a.today_pnl, 500); assert.ok(a.last_trade_at); assert.equal(a.phase, 'active');
   // daily loss line: day start 50,000 - 1,500 = 48,500. Long 500 BTC from 100 on a 50,500 balance: at 96 equity is 48,500 (touch)
   px('BTC-PERP', 100); await E.placeOrder(A.ta.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 500 }));
   px('BTC-PERP', 96.5); await E.checkLiq(A.ta.id); assert.equal((await fsRow(A.id)).phase, 'active', 'above the line: still active');
   px('BTC-PERP', 96); await E.checkLiq(A.ta.id);
   a = await fsRow(A.id); assert.equal(a.phase, 'breached'); assert.match(a.breach_reason, /^Daily loss limit/); assert.ok(a.breached_at);
+  assert.equal(a.days_traded, 1, 'the breach day counts as a trading day (no day roll on a breached account)');
   assert.equal(+a.balance, +(await taRow(A.ta.id)).balance, 'balance after the breach close is mirrored');
   assert.equal((await db.one("SELECT count(*)::int n FROM audit WHERE action='rule.breach' AND target=$1", [A.id])).n, 1);
   // outbox: the breach bell once, however often it runs (and two runs at once)
