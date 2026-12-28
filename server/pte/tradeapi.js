@@ -817,6 +817,8 @@ function create(deps) {
   const book = guard(async (id) => { await insOf(id); return M().book(id); });
   const trades = guard(async (id) => { await insOf(id); return M().trades(id); });
   const candles = guard(async (id, iv, n, before) => { await insOf(id); return M().candles(id, iv, n, before); });
+  // hourly bars for one market's sparkline (/api/trade/sparks), read at the engine client's lowest priority
+  const sparkBars = guard(async (id) => { await insOf(id); return (await M().candles(id, '1h', 25, undefined, 'bulk')).candles; });
 
   // ---------- the stream ----------
   // One SSE stream for a PTE account (api.js counts it against its per-IP and total limits and closes it). Events as api.js:
@@ -881,7 +883,7 @@ function create(deps) {
   return {
     CAPS, POS, handles, state: guard(state), listRow, placeOrder: touching(guard(placeOrder)), closePosition: touching(guard(closePosition)), cancel: touching(guard(cancel)), cancelAll: touching(guard(cancelAll)), setLeverage: guard(setLeverage),
     limits: guard(limits), modifyOrder: touching(guard(modifyOrder)), setPositionTpSl: touching(guard(setPositionTpSl)), history: guard(history), equity: guard(equity), syncTpSl, afterFills, remark, events: bus, _cancellingSize: () => cancelling.size,
-    markets, ticker, book, trades, candles, stream, effective
+    markets, ticker, book, trades, candles, sparkBars, stream, effective
   };
 }
 

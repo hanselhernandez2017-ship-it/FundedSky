@@ -147,6 +147,15 @@ module.exports = function mount(r, h, deps = {}) {
     };
   }));
 
+  // GET /pte/rate: engine requests in the last 60 s by priority, the engine's 429s, calls we shed while waiting for a slot, our own
+  // 429s on /api/trade/*, and whether the ticker stream is live. Memory only: no engine call, so the page can poll it.
+  r.get('/pte/rate', h(async (req) => {
+    needRead(req.user);
+    const P = client(); const M = require('./market');
+    let stream = null; try { stream = M.streamStats(); } catch (e) { stream = null; }
+    return { at: Date.now(), engine: P.rateStats ? P.rateStats() : null, ours: require('../trade/refusals').last60(), stream };
+  }));
+
   // GET /pte/diagnostics (admins): what the engine lists, what became a market of ours and why each other instrument did not, and
   // one raw read of ticker, book, trades and candles for BTC and three other markets with the exact params Trade sends. Read only:
   // no audit row. Never a key, token or header; the engine's own error text (detail) is shown to the admin only.

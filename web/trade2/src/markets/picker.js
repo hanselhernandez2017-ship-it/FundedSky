@@ -146,7 +146,7 @@ export function mountPicker(el, ctx, opts) {
     rows.innerHTML = shown.length ? shown.map(rowHtml).join('') : emptyHtml();
     paintHead();
     paint();
-    sparks();
+    observe();
     const cur = shown.findIndex((m) => m.id === ctx.store.get().market);
     /* phone: no highlight until the keyboard is used or something is typed */
     if (page && !query) { hi = -1; input.removeAttribute('aria-activedescendant'); return; }
@@ -175,11 +175,29 @@ export function mountPicker(el, ctx, opts) {
     }
   }
 
+  /* Sparklines only for rows on screen (and 200px around): a list of 130 markets asks for the dozen or so the trader can see,
+     in one batched request (spark.js), and more as they scroll into view. */
+  const seen = new Set();
+  const io = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting) { if (!seen.has(e.target)) { seen.add(e.target); spark(e.target); } } else seen.delete(e.target);
+      }
+    }, { rootMargin: '200px 0px' })
+    : null;
+  function spark(r) {
+    const t = tickers.get(r.dataset.id);
+    if (t && r.isConnected) paintSpark(ctx, r.querySelector('[data-k="s"]'), r.dataset.id, t.last, page ? { w: 48, h: 22 } : { w: 64, h: 22 });
+  }
+  function observe() {
+    if (!io) return;
+    io.disconnect();
+    seen.clear();
+    rows.querySelectorAll('.mk-row').forEach((r) => io.observe(r));
+  }
   function sparks() {
-    for (const r of rows.querySelectorAll('.mk-row')) {
-      const t = tickers.get(r.dataset.id);
-      if (t) paintSpark(ctx, r.querySelector('[data-k="s"]'), r.dataset.id, t.last, page ? { w: 48, h: 22 } : { w: 64, h: 22 });
-    }
+    if (!io) { rows.querySelectorAll('.mk-row').forEach(spark); return; }
+    seen.forEach(spark);
   }
 
   function pick(id) {
@@ -235,5 +253,5 @@ export function mountPicker(el, ctx, opts) {
   ];
   render();
   const redraw = setInterval(sparks, REFRESH_MS);
-  return () => { clearInterval(redraw); if (undoList) undoList(); offs.forEach((f) => f()); };
+  return () => { clearInterval(redraw); if (io) io.disconnect(); if (undoList) undoList(); offs.forEach((f) => f()); };
 }

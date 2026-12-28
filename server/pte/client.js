@@ -10,6 +10,8 @@
 // - Tokens: POST /v1/auth/tokens with HTTP Basic (key:secret), cached in memory per (credentials, role, subject, accounts) and
 //   reused until 60 s before expiresAtMs; one exchange in flight per key (single-flight). A 401 on a call drops that token and
 //   tries once more with a fresh one (a 401 is refused at the gateway, so nothing ran).
+// - Rate: every request (retries and token exchanges included) waits for a slot in its role|subject token bucket (PTE_RPS,
+//   default 15 a second; see "request rate" below). o.prio: 'trade' | 'account' | 'market' | 'bulk' (default from method and path).
 // - read:true (default for GET/HEAD): retried on 429, 5xx, timeout and network errors with jittered backoff, Retry-After honoured.
 // - read:false (default otherwise): never retried. Timeout, a dropped connection or a 5xx throws HttpError with uncertain:true
 //   (the engine may have acted: read orders/events by business id before doing anything else). 202 {status:'PENDING'} returns
@@ -209,6 +211,82 @@ function send(url, method, headers, body) {
   });
 }
 
+// ---------- request rate (token bucket) ----------
+// The engine's gateway allows 20 requests a second per tenant, role and subject (integration guide), so there is one bucket per
+// role|subject (the platform's market data and staff reads share one; each trader's token has its own; token exchanges and
+// unauthenticated calls such as /health have one each). Each stays under PTE_RPS (default 15), retries included.
+// Waiting calls go out by priority, then oldest first:
+//   0 trading (POST/PUT/PATCH/DELETE: orders, cancels, leverage, provisioning)   1 account reads (/v1/accounts, payouts, risk, ...)
+//   2 market data a viewer is waiting for (ticker, book, trades, chart candles, instrument list)   3 background (sparklines, ticker refills)
+// A call that waits longer than its priority's maxWait fails with RATE_LIMITED without reaching the engine (counted as 'shed').
+// An engine 429 pauses that bucket for its Retry-After (at most 2 s). rateStats() is the last 60 s for Back Office: the platform
+// bucket in full, the traders' buckets summed (peakPerSec is the busiest single trader's).
+const PRIO = { trade: 0, account: 1, market: 2, bulk: 3 };
+const WAIT_MS = [20000, 15000, 8000, 4000];
+const MAX_QUEUE = [500, 500, 300, 150];
+function prioOf(m, p, o) {
+  if (o && Number.isInteger(PRIO[o.prio])) return PRIO[o.prio];
+  if (o && Number.isInteger(o.prio) && o.prio >= 0 && o.prio <= 3) return o.prio;
+  if (m !== 'GET' && m !== 'HEAD') return 0;
+  return /^\/v1\/instruments/.test(p) ? 2 : 1;
+}
+function createBucket(rate, now = () => Date.now()) {
+  // burst: a small bucket (a fifth of the rate), so no one-second window carries more than rate + burst (15 + 3 by default)
+  const cap = () => Math.max(1, Math.ceil(b.rate / 5));
+  const b = { rate: Math.max(1, rate), tokens: 0, at: now(), pauseUntil: 0, q: [[], [], [], []], timer: null, seq: 0 };
+  b.tokens = cap();
+  const sec = new Map(); // second -> { sent, engine429, shed, byPrio: [4] }
+  const slot = () => { const s = Math.floor(now() / 1000); let x = sec.get(s); if (!x) { x = { sent: 0, engine429: 0, shed: 0, byPrio: [0, 0, 0, 0] }; sec.set(s, x); if (sec.size > 70) for (const k of sec.keys()) { if (k < s - 65) sec.delete(k); } } return x; };
+  function refill() { const t = now(); b.tokens = Math.min(cap(), b.tokens + (t - b.at) * b.rate / 1000); b.at = t; }
+  function pump() {
+    if (b.timer) { clearTimeout(b.timer); b.timer = null; }
+    refill();
+    const t = now();
+    for (let p = 0; p < 4; p++) {
+      const L = b.q[p];
+      while (L.length && t - L[0].at > WAIT_MS[p]) { const w = L.shift(); slot().shed++; w.reject(new HttpError({ status: 429, code: 'RATE_LIMITED', detail: 'waited too long for an engine request slot (local)' })); }
+    }
+    while (t >= b.pauseUntil && b.tokens >= 1) {
+      const L = b.q.find((x) => x.length); if (!L) break;
+      const w = L.shift(); b.tokens -= 1; const s = slot(); s.sent++; s.byPrio[w.p]++; w.resolve();
+    }
+    if (b.q.some((x) => x.length)) {
+      const wait = Math.max(t < b.pauseUntil ? b.pauseUntil - t : 0, Math.ceil((1 - b.tokens) * 1000 / b.rate), 5);
+      b.timer = setTimeout(pump, wait);
+    }
+  }
+  return {
+    take(p = 1) {
+      const pr = Math.max(0, Math.min(3, p | 0));
+      if (b.q[pr].length >= MAX_QUEUE[pr]) { slot().shed++; return Promise.reject(new HttpError({ status: 429, code: 'RATE_LIMITED', detail: 'engine request queue full (local)' })); }
+      return new Promise((resolve, reject) => { b.q[pr].push({ p: pr, at: now(), n: ++b.seq, resolve, reject }); pump(); });
+    },
+    // an engine 429: no call goes out until Retry-After has passed (at most 2 s here; reads still retry with their own backoff)
+    limited(ms) { slot().engine429++; b.pauseUntil = Math.max(b.pauseUntil, now() + Math.min(2000, Math.max(250, ms || 1000))); b.tokens = 0; pump(); },
+    setRate(r) { b.rate = Math.max(1, +r || 15); },
+    stats() {
+      const s = Math.floor(now() / 1000); const out = { rate: b.rate, sent60: 0, engine429_60: 0, shed60: 0, byPrio60: [0, 0, 0, 0], peakPerSec: 0, queued: b.q.map((x) => x.length) };
+      for (const [k, x] of sec) { if (k <= s - 60) continue; out.sent60 += x.sent; out.engine429_60 += x.engine429; out.shed60 += x.shed; x.byPrio.forEach((v, i) => { out.byPrio60[i] += v; }); out.peakPerSec = Math.max(out.peakPerSec, x.sent); }
+      out.perSec = Math.round(out.sent60 / 6) / 10;
+      return out;
+    },
+    _state: b
+  };
+}
+const envRate = () => { const n = Number(process.env.PTE_RPS); return Number.isFinite(n) && n >= 1 && n <= 100 ? n : 15; };
+let rate = envRate();
+let buckets = new Map();
+const keyOf = (as) => (as && as.role && as.subject ? as.role + '|' + as.subject : 'none');
+function bucketOf(key) {
+  let b = buckets.get(key);
+  if (!b) {
+    // drop idle buckets (nothing waiting, untouched for 2 minutes) before the map grows large
+    if (buckets.size > 2000) for (const [k, x] of buckets) { if (!x._state.q.some((q) => q.length) && Date.now() - x._state.at > 120000) buckets.delete(k); }
+    buckets.set(key, b = createBucket(rate));
+  }
+  return b;
+}
+
 // ---------- tokens ----------
 const tokens = new Map();
 const inflight = new Map();
@@ -227,6 +305,7 @@ async function exchange(c, a) {
   if (a.accounts.length) body.accounts = a.accounts;
   const auth = 'Basic ' + Buffer.from(c.key + ':' + c.secret).toString('base64');
   let r;
+  await bucketOf('auth').take(0);
   try { r = await send(c.base + '/v1/auth/tokens', 'POST', { authorization: auth, 'content-type': 'application/json', accept: 'application/json' }, body); } catch (e) {
     throw new HttpError({ code: e.kind === 'timeout' ? 'TIMEOUT' : 'NETWORK', method: 'POST', path: '/v1/auth/tokens' });
   }
@@ -265,11 +344,14 @@ async function call(method, path, o = {}) {
   const read = o.read == null ? (m === 'GET' || m === 'HEAD') : !!o.read;
   const c = await creds();
   const attempts = read ? Math.max(1, opts.attempts) : 1;
+  const prio = prioOf(m, p, o);
+  const bucket = bucketOf(keyOf(o.as));
   let authRetried = false;
   for (let i = 0; ; i++) {
     const headers = { accept: 'application/json' };
     if (o.body !== undefined) headers['content-type'] = 'application/json';
     if (o.as) headers.authorization = 'Bearer ' + (await token(o.as));
+    await bucket.take(prio);
     const t0 = Date.now();
     let r;
     try { r = await send(c.base + p, m, headers, o.body); } catch (e) {
@@ -290,6 +372,7 @@ async function call(method, path, o = {}) {
       return res;
     }
     const ra = retryAfter(r.headers.get('retry-after'));
+    if (s === 429) bucket.limited(ra);
     if (read && (s === 429 || s >= 500) && i + 1 < attempts) { await sleep(ra || backoff(i)); continue; }
     const e = (r.data && r.data.error) || {};
     const err = new HttpError({ status: s, code: typeof e.code === 'string' ? e.code : undefined, detail: e.message, uncertain: !read && s >= 500, retryAfterMs: ra, event: (r.data && r.data.event) || null, method: m, path: p });
@@ -305,6 +388,19 @@ async function wsUrl() {
   if (c.base.startsWith('https:')) try { await NG.pteCheckHost(c.base); } catch (e) { throw new HttpError({ code: 'NETWORK', detail: e && e.code === 'FS_REFUSED' ? e.message : 'engine host lookup failed', path: '/v1/ws' }); }
   return c.base.replace(/^http/, 'ws') + '/v1/ws';
 }
-function reset() { tokens.clear(); inflight.clear(); warnedBase = false; }
+function reset() { tokens.clear(); inflight.clear(); warnedBase = false; rate = envRate(); buckets = new Map(); }
+function rateStats() {
+  const plat = bucketOf('platform|' + ids.PLATFORM).stats();
+  const tr = { buckets: 0, sent60: 0, engine429_60: 0, shed60: 0, peakPerSec: 0, queued: 0 };
+  const other = { sent60: 0, engine429_60: 0, shed60: 0 };
+  for (const [k, b] of buckets) {
+    if (k === 'platform|' + ids.PLATFORM) continue;
+    const x = b.stats();
+    if (k.startsWith('trader|')) { tr.buckets++; tr.sent60 += x.sent60; tr.engine429_60 += x.engine429_60; tr.shed60 += x.shed60; tr.peakPerSec = Math.max(tr.peakPerSec, x.peakPerSec); tr.queued += x.queued.reduce((a, n) => a + n, 0); }
+    else { other.sent60 += x.sent60; other.engine429_60 += x.engine429_60; other.shed60 += x.shed60; }
+  }
+  return Object.assign(plat, { traders: tr, other });
+}
+const setRate = (n) => { rate = Math.max(1, +n || 15); for (const b of buckets.values()) b.setRate(rate); };
 
-module.exports = { call, token, tokenInfo, dropToken, wsUrl, baseUrl, HttpError, SENTENCES, configure, setCredentials, reset };
+module.exports = { call, token, tokenInfo, dropToken, wsUrl, baseUrl, HttpError, SENTENCES, configure, setCredentials, reset, rateStats, setRate, createBucket, prioOf, PRIO };
