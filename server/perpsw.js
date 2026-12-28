@@ -137,7 +137,12 @@ async function engineView(fsId, q) {
   const ta = await tradeOf(fsId, q); if (!ta) return null;
   // equity on live prices from the engine; with a position whose market has no live price it is unknown (null, stale: true)
   let equity = null, stale = false, positions = 0;
-  try {
+  // an engine (PTE) account: its positions are on the engine only (server/pte/live.js); unreadable -> equity and positions unknown
+  if (ta.engine === 'pte') {
+    const L = require('./pte/live');
+    if (!L.canHold(ta)) equity = +ta.balance;
+    else { const v = await L.read(ta).catch(() => null); if (v) { equity = v.equity; positions = v.positions; } else { stale = true; positions = null; } }
+  } else try {
     const st = await eng().state(ta.id);
     positions = st && st.sum && Array.isArray(st.sum.positions) ? st.sum.positions.length : 0; stale = !!(st && st.acct && st.acct.stale && positions);
     if (st && st.sum && Number.isFinite(+st.sum.equity) && !stale) equity = +st.sum.equity;

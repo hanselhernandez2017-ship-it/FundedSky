@@ -8,8 +8,13 @@
 //   staff  only accounts of staff users (auth.STAFF roles).
 //   all    every new prop account bought through an order.
 // Rules, in order (pick):
-//   1. A Phase 2 or funded account (parent_id) inherits the engine of the account it comes from, whatever the mode: one journey stays
-//      on one engine from purchase to payout, and turning the mode off (rollback) never strands a PTE journey half way.
+//   0. A funded account always opens on our engine, also when its evaluation was on the engine and whatever the mode (owner decision 6,
+//      plan section 5; server/pte/config.js fundedTrailingMaxLoss): our funded max loss trails the highest CLOSED balance and locks at the
+//      start (server/legal/funded.txt, Terms), and the engine cannot do that yet (QA: an engine funded account stayed active below our
+//      line until a day roll). Any snapshot whose engine config has a rule marked block (config.js) stays on our engine too.
+//      Lifting this is the owner's call once the engine can trail the closed balance.
+//   1. A Phase 2 account (parent_id) inherits the engine of the account it comes from, whatever the mode: one journey stays
+//      on one engine from purchase to the pass, and turning the mode off (rollback) never strands a PTE journey half way.
 //   2. Competition accounts stay on our engine (owner decision 4), and so does anything not opened from an order (packs, staff
 //      seeding, prizes, mock data): their flows still write trade_accounts directly (lanes 17 / later).
 //   3. The mode, then the user (staff mode), then the integration: with no saved key, secret and gateway, a new journey stays on our
@@ -35,10 +40,20 @@ async function parentEngine(q, parentId) {
 }
 
 let warned = false;
+// the first engine-config rule that keeps this snapshot off the engine (config.js `block`), else null. A snapshot the config cannot
+// be built for is left to bridge.openFor (a fresh journey opens on our engine with an alert; a Phase 2 refuses and is retried)
+function blockedBy(S) {
+  try { const m = require('./config').configFor(S); const b = (m.unsupported || []).find((u) => u && u.block); return b ? b.rule : null; } catch (e) { return null; }
+}
 // c: the purchase transaction; a: the accounts row being written; S: rules.snapshotForTrade(cat, a). -> { engine, why }
 async function pick(c, a, S) {
   const q = c || db;
-  if (a && a.parent_id) { const e = await parentEngine(q, a.parent_id); if (e) return { engine: e === 'pte' ? 'pte' : 'fs', why: 'inherit' }; }
+  if (S && S.kind === 'funded') {
+    // a funded account of a journey that was on the engine: audited, so staff can see why the funded account is on FundedSky Trade
+    if (a && a.parent_id && (await parentEngine(q, a.parent_id)) === 'pte') await q.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['pte.funded_on_fs', String(a.id), JSON.stringify({ parent: String(a.parent_id), why: 'Funded accounts stay on FundedSky Trade until the engine trails the closed balance (owner decision 6)' })]);
+    return { engine: 'fs', why: 'funded' };
+  }
+  if (a && a.parent_id) { const e = await parentEngine(q, a.parent_id); if (e === 'pte') { const b = blockedBy(S); return b ? { engine: 'fs', why: 'blocked:' + b } : { engine: 'pte', why: 'inherit' }; } if (e) return { engine: 'fs', why: 'inherit' }; }
   if (!a || !S || S.mode !== 'perps') return { engine: 'fs', why: 'not_perps' };
   if (S.kind === 'comp' || a.comp) return { engine: 'fs', why: 'comp' };
   if (S.kind !== 'eval' && S.kind !== 'funded') return { engine: 'fs', why: 'kind' };
@@ -51,7 +66,8 @@ async function pick(c, a, S) {
   }
   let ok = false; try { ok = await configured(); } catch (e) { ok = false; }
   if (!ok) { if (!warned) { warned = true; console.warn(`[pte] engine mode is ${mode} but the Trading Engine integration is not set up; new accounts stay on FundedSky Trade`); } return { engine: 'fs', why: 'not_configured' }; }
+  const b = blockedBy(S); if (b) return { engine: 'fs', why: 'blocked:' + b };
   return { engine: 'pte', why: mode };
 }
 
-module.exports = { pick, modeOf, setConfigured };
+module.exports = { pick, modeOf, setConfigured, blockedBy };

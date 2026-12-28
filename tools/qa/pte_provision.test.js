@@ -7,7 +7,9 @@
 //   - a trader's purchase in staff mode stays 'fs'; a rolled-back purchase leaves nothing
 //   - 202 (pending, then replay), 500 after the engine acted (uncertain, then replay), 409 with a different account (failed + alert),
 //     422 (failed + alert, no retry), not configured (waits), requeue; diff() for a 409 whose account matches
-//   - Phase 2 (two-step) and funded open on PTE when their parent is on PTE, even with the mode off
+//   - Phase 2 (two-step) opens on PTE when its parent is on PTE, even with the mode off
+//   - funded accounts never open on PTE (owner decision 6): not new in mode all or staff, not inherited from a PTE evaluation (audited
+//     pte.funded_on_fs); a snapshot with an engine-config rule marked block stays on our engine
 //   - bridge.withFs / payLockSync / payLockSweep on a PTE row go through server/pte/payouts.js, never through our engine
 //
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test --test-concurrency=1 tools/qa/pte_provision.test.js
@@ -114,6 +116,30 @@ T2('switch.pick: off by default, staff mode, all, comp, no order, not configured
   SW.setConfigured(async () => false);
   assert.deepEqual(await SW.pick(db, a(st), S), { engine: 'fs', why: 'not_configured' });
   SW.setConfigured(async () => true);
+  await setMode('off');
+});
+
+T2('switch.pick: a funded account never opens on the engine, in any mode, new or inherited; blocked rules keep a snapshot off it', async () => {
+  const st = await mkUser('support');
+  const a = (x) => Object.assign({ id: 'FS-X', user_id: st, order_id: 1, parent_id: null, comp: null }, x || {});
+  const F = { mode: 'perps', kind: 'funded', start: 50000 };
+  for (const m of ['off', 'staff', 'all']) { await setMode(m); assert.deepEqual(await SW.pick(db, a(), F), { engine: 'fs', why: 'funded' }, m); }
+  // the real funded snapshot is blocked by the engine config too (trailing max loss on the closed balance)
+  const cat = await core.catalog(); await setMode('staff'); const { id: e1 } = await buy(st); await setMode('off');
+  // open it now, so no queued row is left for the next test's run()
+  await due((await ta(e1)).id); await PV.run();
+  const ev = await db.one('SELECT * FROM accounts WHERE id=$1', [e1]);
+  const R = require('../../server/rules'); const fs0 = R.snapshotForTrade(cat, Object.assign({}, ev, { kind: 'funded', id: 'FS-Y' }));
+  assert.equal(fs0.kind, 'funded'); assert.equal(SW.blockedBy(fs0), 'fundedTrailingMaxLoss');
+  // an evaluation snapshot has no blocking rule; one with a blocking rule (marked by config.js) is kept off the engine on every path
+  const evS = R.snapshotForTrade(cat, ev); assert.equal(SW.blockedBy(evS), null);
+  const CFGM = require('../../server/pte/config'); const real = CFGM.configFor;
+  CFGM.configFor = (S, o) => { const m = real(S, o); m.unsupported.push({ rule: 'qaBlock', block: true }); return m; };
+  try {
+    await setMode('all'); assert.deepEqual(await SW.pick(db, a(), evS), { engine: 'fs', why: 'blocked:qaBlock' });
+    await setMode('off'); assert.deepEqual(await SW.pick(db, a({ parent_id: e1 }), evS), { engine: 'fs', why: 'blocked:qaBlock' }, 'a Phase 2 of a PTE journey');
+  } finally { CFGM.configFor = real; }
+  assert.deepEqual(await SW.pick(db, a({ parent_id: e1 }), evS), { engine: 'pte', why: 'inherit' });
   await setMode('off');
 });
 
@@ -227,7 +253,7 @@ T2('not configured: the queued row waits and retries (no failure)', async () => 
 });
 
 // ---------- journeys stay on one engine ----------
-T2('Phase 2 and funded inherit PTE from their parent with the mode off; an fs parent with mode all stays fs', async () => {
+T2('Phase 2 inherits PTE from its parent with the mode off; funded from a PTE evaluation opens on our engine; an fs parent with mode all stays fs', async () => {
   await setMode('staff'); const st = await mkUser('support');
   const o = await db.one("INSERT INTO orders(code,user_id,kind,lines,items,subtotal,discount,total,status,provider,paid_at) VALUES($1,$2,'evaluation','[]','[]',0,0,0,'paid','test',now()) RETURNING id", ['FS-ORD-QA' + tag(), st]);
   const p1 = await db.tx((c) => core.createAccount(c, { userId: st, orderId: o.id, plan: 'classic2', size: 50000, platform: 'FundedSky Trade', addons: [] }));
@@ -236,19 +262,23 @@ T2('Phase 2 and funded inherit PTE from their parent with the mode off; an fs pa
   await db.q("UPDATE accounts SET phase='passed', steps=$2 WHERE id=$1", [p1, { passed: new Date().toISOString() }]);
   const r = await core.openPhase2(null, p1, { why: 'test' }); assert.ok(r.created, JSON.stringify(r));
   const t2 = await ta(r.id); assert.equal(t2.engine, 'pte'); assert.equal(t2.status, 'provisioning'); assert.equal(t2.ext_cfg.phase, 'challenge-2');
-  // funded from a passed PTE evaluation (1-Step)
-  await setMode('staff'); const { id: e1 } = await buy(st); assert.equal((await ta(e1)).engine, 'pte'); await setMode('off');
+  // funded from a passed PTE evaluation (1-Step): opens on our engine (owner decision 6), with mode all as well, audited; nothing queued
+  await setMode('staff'); const { id: e1 } = await buy(st); assert.equal((await ta(e1)).engine, 'pte'); await setMode('all');
   await db.q("UPDATE accounts SET phase='passed' WHERE id=$1", [e1]);
   const f = await db.tx((c) => core.activateFunded(c, e1, st, null, { staff: true }));
-  const tf = await ta(f); assert.equal(tf.engine, 'pte'); assert.equal(tf.kind, 'funded'); assert.equal(tf.ext_cfg.phase, 'funded'); assert.equal(tf.ext_cfg.payoutsEnabled, true); assert.equal(tf.ext_cfg.profitShareRate, '1');
+  const tf = await ta(f); assert.equal(tf.engine, 'fs'); assert.equal(tf.kind, 'funded'); assert.equal(tf.status, 'active'); assert.equal(tf.ext_id, null);
+  assert.equal((await db.one('SELECT engine FROM accounts WHERE id=$1', [f])).engine || 'fs', 'fs');
+  assert.equal(await prov(tf.id), null, 'nothing queued for the engine');
+  const au = await db.one("SELECT meta FROM audit WHERE action='pte.funded_on_fs' AND target=$1", [f]); assert.ok(au); assert.equal(au.meta.parent, e1);
+  await setMode('off');
   // an fs journey stays fs even with mode all
   const tr = await mkUser('trader'); const { id: e2 } = await buy(tr); assert.equal((await ta(e2)).engine, 'fs');
   await setMode('all'); await db.q("UPDATE accounts SET phase='passed' WHERE id=$1", [e2]);
   const f2 = await db.tx((c) => core.activateFunded(c, e2, tr, null, { staff: true })); assert.equal((await ta(f2)).engine, 'fs');
   await setMode('off');
   // the queued children are opened on the engine like any other
-  await db.q('UPDATE pte_provision SET next_at=now() WHERE acct_id = ANY($1::bigint[])', [[t2.id, tf.id]]); await PV.run();
-  assert.equal((await ta(r.id)).status, 'active'); assert.equal((await ta(f)).status, 'active');
+  await db.q('UPDATE pte_provision SET next_at=now() WHERE acct_id = ANY($1::bigint[])', [[t2.id]]); await PV.run();
+  assert.equal((await ta(r.id)).status, 'active'); assert.equal((await ta(f)).engine, 'fs');
 });
 
 // ---------- payout lock on a PTE row ----------
@@ -256,7 +286,10 @@ T2('payLockSync / payLockSweep on a PTE account: through server/pte/payouts.js, 
   await setMode('staff'); const st = await mkUser('support'); const { id: e1 } = await buy(st); await setMode('off');
   await db.q("UPDATE accounts SET phase='passed' WHERE id=$1", [e1]);
   const fid = await db.tx((c) => core.activateFunded(c, e1, st, null, { staff: true }));
-  await db.q('UPDATE pte_provision SET next_at=now() WHERE acct_id=(SELECT id FROM trade_accounts WHERE fs_account=$1)', [fid]); await PV.run();
+  // funded accounts open on our engine now (owner decision 6); for the lock paths the trade account is moved to the fake engine by hand,
+  // as pte_payouts.test.js does
+  { const t0 = await ta(fid); assert.equal(t0.engine, 'fs'); const fa = await db.one('SELECT * FROM accounts WHERE id=$1', [fid]); const rq = await PV.requestFor(db, fa, t0.rules);
+    await C.call('POST', '/v1/accounts', { as: PLAT, body: rq.body, read: false }); await db.q("UPDATE trade_accounts SET engine='pte', ext_id=$2, status='active' WHERE id=$1", [t0.id, rq.body.accountId]); await db.q("UPDATE accounts SET engine='pte' WHERE id=$1", [fid]); }
   const t = await ta(fid); assert.equal(t.engine, 'pte'); assert.equal(t.status, 'active');
   const code = 'PO-QA' + tag().toUpperCase();
   await db.q("INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,status) VALUES($1,$2,$3,1,100,80,80,'requested')", [code, fid, st]);

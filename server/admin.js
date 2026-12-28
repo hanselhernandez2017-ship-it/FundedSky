@@ -529,7 +529,12 @@ function router(h) {
     // Trades that do not count (undone by a reinstatement, or arrived after the account stopped trading): kept for audit only
     const voided = await db.all('SELECT reason, phase, count(*)::int n, COALESCE(sum(pnl),0)::float pnl, min(day)::text first, max(day)::text last FROM trades_void WHERE account_id=$1 GROUP BY reason, phase ORDER BY reason, phase', [id]);
     const ordById = Object.fromEntries(orders.map((o) => [o.id, o])); await require('./trade/bridge').preload(a);
-    const view = require('./trader').acctView(cat, a, { pays, ordById, cbOrders: orders.filter((o) => o.meta && o.meta.chargeback), accts: [a, parent].filter(Boolean), compsAll: comps, today, dd: days, trs });
+    // FundedSky Trade: the trade account, our engine's positions and an engine (PTE) account's live equity, so the perps overlay gives
+    // staff the same equity, loss used today and room as the trader's dashboard
+    const tas = {}; const tpos = {}; const ta0 = await db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [id]);
+    if (ta0) { tas[id] = ta0; tpos[ta0.id] = await db.all('SELECT * FROM trade_positions WHERE acct_id=$1', [ta0.id]); }
+    const plive = ta0 ? await require('./pte/live').many([ta0]).catch(() => ({})) : {};
+    const view = require('./trader').acctView(cat, a, { tas, tpos, plive, pays, ordById, cbOrders: orders.filter((o) => o.meta && o.meta.chargeback), accts: [a, parent].filter(Boolean), compsAll: comps, today, dd: days, trs });
     const row = (await acctRows(cat, [a]))[0];
     // Staff actions on this account and its payouts, approvals asked for it, and automatic rule events (rule.position)
     const log = await db.all(`SELECT l.created_at at, l.action, l.target, l.meta, s.first, s.last, s.role FROM audit l LEFT JOIN users s ON s.id=l.actor_id
