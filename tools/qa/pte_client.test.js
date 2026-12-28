@@ -134,6 +134,28 @@ test('token: refreshed 60 s before expiry', async () => {
   await pte.call('GET', '/v1/instruments', { as: PLAT });
   assert.equal(tokenCalls().length, 2, 'under 60 s left: exchanged again');
 });
+test('tokenInfo: gives expiresAtMs (the stream refreshes before it); token() is the same bearer string', async () => {
+  ttlMs = 120000;
+  const t = await pte.tokenInfo(PLAT);
+  assert.equal(typeof t.token, 'string'); assert.equal(t.expiresAtMs, now + 120000);
+  assert.equal(await pte.token(PLAT), t.token, 'cached');
+  const f = await pte.tokenInfo(PLAT, true);
+  assert.notEqual(f.token, t.token, 'fresh on request'); assert.equal(tokenCalls().length, 2);
+});
+test('saved gateway: https on 443 with a public host only; a name that resolves to a private address is refused at connect', async () => {
+  for (const g of ['https://gw.example.com:8443', 'https://127.0.0.1', 'https://10.0.0.5', 'https://[::1]', 'https://localhost', 'https://box.internal'])
+    assert.equal(pte.baseUrl({ gatewayUrl: g }), '', g);
+  assert.equal(pte.baseUrl({ gatewayUrl: 'https://gw.example.com:443' }), 'https://gw.example.com');
+  const dns = require('dns'); const orig = dns.lookup; const asked = [];
+  dns.lookup = (h, o, cb) => { asked.push(h); (typeof o === 'function' ? o : cb)(null, [{ address: '10.1.2.3', family: 4 }]); };
+  try {
+    pte.setCredentials(async () => Object.assign({}, creds, { gatewayUrl: 'https://gw.example.com' }));
+    await assert.rejects(pte.call('POST', '/v1/accounts', { body: {} }), (e) => e.code === 'NETWORK' && e.uncertain === false);
+    await assert.rejects(pte.wsUrl(), (e) => e.code === 'NETWORK' && /private or internal/.test(e.detail));
+    assert.ok(asked.includes('gw.example.com'), 'the connection used the guarded lookup');
+  } finally { dns.lookup = orig; pte.setCredentials(async () => creds); }
+  assert.equal(seen.length, 0);
+});
 test('token: a new key pair never reuses the old token', async () => {
   await pte.call('GET', '/v1/instruments', { as: PLAT });
   const old = creds.apiSecret;

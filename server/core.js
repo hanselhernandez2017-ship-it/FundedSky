@@ -799,6 +799,9 @@ async function sendCheck(c, p, a, opt) {
   if (p.status !== 'approved') bad('Approve the payout first.');
   // a Rise send claimed or with an unknown result (flows.riseSend): no batch, Rise or Mark Sent until Finance records what Rise did
   if (p.send_state || p.provider_ref) bad(RISE_HELD, 409);
+  // Paper Trading Engine payouts (server/pte/payouts.js sendGate): the engine deducts the gross when it approves, so no batch, Rise
+  // or Mark Sent until it confirmed the approval. Never passable by a Record Hand-Sent Payout. Other payouts: '' (two indexed reads).
+  { const g = await require('./pte/payouts').sendGate(c, p); if (g) bad(g, 409); }
   const staffSent = !!(opt && opt.closedOk); const hs = staffSent && opt.handSent ? opt.handSent : null;
   const hand = !!(hs && String(hs.reason || '').trim().length >= HAND_MIN);
   const stops = await payStops(c, a, opt);

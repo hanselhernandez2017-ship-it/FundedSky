@@ -159,7 +159,13 @@ T2('request -> engine review -> approve -> CLOSE_ONLY -> paid -> OPEN; one deduc
   assert.equal((await PP.syncOne(x.id)).step, 'waiting'); assert.equal((await enginePays(A.ext)).length, 1);
   // approve: reviewer token staff:<id>; PAYOUT_APPROVED -> approved -> CLOSE_ONLY; the gate opens
   await core.reviewPayout(staff, r.code, 'approve', '');
+  // approved here but not yet on the engine: core.sendCheck refuses Mark Sent, a Record Hand-Sent Payout, batches and Rise (canSend)
+  await assert.rejects(core.reviewPayout(staff, r.code, 'pay', '', null, { tx: 'qa-early-' + r.code }), (e) => e.status === 409 && /not confirmed the approval/.test(e.message));
+  await assert.rejects(core.reviewPayout(staff, r.code, 'pay', '', null, { closedOk: true, handSent: { reason: 'Sent by hand from the treasury wallet, QA' } }), (e) => e.status === 409 && /not confirmed the approval/.test(e.message));
+  await assert.rejects(core.canSend(r.code, staff), (e) => e.status === 409 && /not confirmed the approval/.test(e.message));
+  assert.equal((await payOf(r.code)).status, 'approved', 'nothing recorded as sent');
   assert.equal((await drive(r.code)).step, 'locked');
+  assert.equal(await core.canSend(r.code, staff), true, 'the gate opens once the engine approved');
   x = await ppOf(r.code); assert.equal(x.status, 'approved'); assert.equal(x.reviewer_id, staff); assert.ok(x.ext_seq > 0); assert.ok(x.decided_at);
   ea = await acct(A.ext); assert.equal(ea.status, 'ACTIVE'); assert.equal(ea.tradingMode.platform, 'CLOSE_ONLY'); assert.equal(Number(ea.balance), 50900 - Number(p.gross));
   ep = await enginePays(A.ext); assert.equal(ep[0].status, 'APPROVED'); assert.equal(ep[0].reviewer, ids.staff(staff));
@@ -240,6 +246,7 @@ T2('engine refusal (open position on the engine): failed, alerted, never sendabl
   assert.equal((await audits(r.code, 'pte.payout.refused')).length, 1);
   await core.reviewPayout(staff, r.code, 'approve', '');
   assert.match(await PP.sendGate(null, await payOf(r.code)), /refused this payout \(OPEN_POSITIONS/);
+  await assert.rejects(core.reviewPayout(staff, r.code, 'pay', '', null, { tx: 'qa-refused-' + r.code }), (e) => e.status === 409 && /refused this payout \(OPEN_POSITIONS/.test(e.message));
   await core.reviewPayout(staff, r.code, 'deny', 'QA');
   assert.equal((await taRow(A.tid)).pay_lock, null);
   assert.equal((await enginePays(A.ext)).length, 0);

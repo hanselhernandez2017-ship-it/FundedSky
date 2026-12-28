@@ -18,9 +18,17 @@
 //   uncertain, retryAfterMs, event }. Nothing here logs a header, a token, the key pair or a response body.
 // - PTE_BASE=http://127.0.0.1:<port> (or localhost) points at a local stand-in outside production only; in production
 //   (NODE_ENV=production or on Railway) it is refused and the saved gateway is used.
+// - The saved gateway is an https origin on port 443 with a public host name or IP (netguard.publicHost). Every connection to it
+//   resolves the name through netguard.guardedLookup, so a name that later points at a private address (DNS rebinding) is refused
+//   at connect time, not only when the Base URL was saved. tokenInfo() also gives expiresAtMs, so the stream (ws.js) can replace
+//   its connection before the token runs out.
 
 const crypto = require('crypto');
+const http = require('http');
+const https = require('https');
+const net = require('net');
 const ids = require('./ids');
+const NG = require('../netguard');
 
 const IS_PROD = () => process.env.NODE_ENV === 'production' || !!(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID);
 const LOCAL_RE = /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/;
@@ -44,7 +52,8 @@ function baseUrl(c) {
   const g = String((c && c.gatewayUrl) || '').trim().replace(/\/+$/, '');
   let u; try { u = new URL(g); } catch (e) { return ''; }
   if (u.username || u.password || u.search || u.hash || (u.pathname && u.pathname !== '/')) return '';
-  if (u.protocol === 'https:') return u.origin;
+  // https on 443 only (new URL drops an explicit :443) and a public host; an IP literal is not looked up, so it is checked here
+  if (u.protocol === 'https:') return !u.port && NG.publicHost(u.hostname.toLowerCase()) ? u.origin : '';
   if (u.protocol === 'http:' && !IS_PROD() && LOCAL_RE.test(u.origin)) return u.origin;
   return '';
 }
@@ -161,21 +170,40 @@ function retryAfter(h) {
 }
 const backoff = (i) => { const b = opts.retryBaseMs * 2 ** i; return b / 2 + Math.random() * b; };
 // Connection never opened: the request cannot have reached the engine
-const neverSent = (e) => { const k = (e && e.cause && e.cause.code) || (e && e.code) || ''; return ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'].includes(k); };
+// (FS_REFUSED: netguard.guardedLookup refused the address before connecting)
+const neverSent = (e) => { const k = (e && e.cause && e.cause.code) || (e && e.code) || ''; return ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'FS_REFUSED'].includes(k); };
 
-// One HTTP exchange. Returns { status, data, headers } or throws { kind: 'timeout' | 'network', sent }.
-async function send(url, method, headers, body) {
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), opts.timeoutMs);
-  try {
-    const r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ac.signal, redirect: 'error' });
-    const text = await r.text();
-    let data = null;
-    if (text) { try { data = JSON.parse(text); } catch (e) { data = undefined; } }
-    return { status: r.status, data, headers: r.headers };
-  } catch (e) {
-    throw { kind: ac.signal.aborted ? 'timeout' : 'network', sent: !neverSent(e) };
-  } finally { clearTimeout(timer); }
+// Kept-alive connections; https ones are opened through netguard.guardedLookup (an IP literal skips the lookup: baseUrl checked it)
+const AGENTS = { 'https:': new https.Agent({ keepAlive: true, maxSockets: 50 }), 'http:': new http.Agent({ keepAlive: true, maxSockets: 50 }) };
+const MAX_BODY = 8 * 1024 * 1024;
+// One HTTP exchange. Returns { status, data, headers } or throws { kind: 'timeout' | 'network', sent }. A redirect is never followed
+// (as fetch redirect:'error' did): it counts as a network error that may have reached the engine.
+function send(url, method, headers, body) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url); const tls = u.protocol === 'https:';
+    const host = u.hostname.replace(/^\[|\]$/g, '');
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
+    const h = Object.assign({}, headers); if (payload) h['content-length'] = payload.length;
+    let timedOut = false; let done = false;
+    const fail = (e) => { if (done) return; done = true; clearTimeout(timer); reject({ kind: timedOut ? 'timeout' : 'network', sent: timedOut || !neverSent(e) }); };
+    const req = (tls ? https : http).request({ protocol: u.protocol, hostname: host, port: u.port || (tls ? 443 : 80), path: u.pathname + u.search, method, headers: h,
+      agent: AGENTS[u.protocol], lookup: tls ? NG.guardedLookup : undefined, servername: tls && !net.isIP(host) ? host : undefined }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400) { res.resume(); return fail(new Error('redirect')); }
+      const chunks = []; let size = 0;
+      res.on('data', (c) => { size += c.length; if (size > MAX_BODY) { req.destroy(new Error('too large')); return; } chunks.push(c); });
+      res.on('error', fail);
+      res.on('end', () => {
+        if (done) return; done = true; clearTimeout(timer);
+        const text = Buffer.concat(chunks).toString('utf8');
+        let data = null;
+        if (text) { try { data = JSON.parse(text); } catch (e) { data = undefined; } }
+        resolve({ status: res.statusCode, data, headers: { get: (k) => { const v = res.headers[String(k).toLowerCase()]; return v == null ? null : String(v); } } });
+      });
+    });
+    const timer = setTimeout(() => { timedOut = true; req.destroy(new Error('timeout')); }, opts.timeoutMs);
+    req.on('error', fail);
+    req.end(payload || undefined);
+  });
 }
 
 // ---------- tokens ----------
@@ -209,18 +237,21 @@ async function exchange(c, a) {
 
 // Per-trader tokens: drop expired ones once the cache grows, so it never holds more than it needs
 function prune() { if (tokens.size < 2000) return; const t = opts.now(); for (const [k, v] of tokens) if (v.exp <= t) tokens.delete(k); }
-// A bearer token for (role, subject, accounts): cached until refreshEarlyMs before expiry; one exchange in flight per key
-async function token(as, fresh) {
+// A bearer token for (role, subject, accounts): cached until refreshEarlyMs before expiry; one exchange in flight per key.
+// tokenInfo -> { token, expiresAtMs } (the shape ws.js getToken takes); token -> the bearer string only.
+async function tokenInfo(as, fresh) {
   const a = checkAs(as);
   const c = await creds();
   const key = c.fp + '|' + a.role + '|' + a.subject + '|' + a.accounts.join(',');
   const hit = tokens.get(key);
-  if (!fresh && hit && hit.exp - opts.refreshEarlyMs > opts.now()) return hit.token;
-  if (inflight.has(key)) return (await inflight.get(key)).token;
+  const out = (t) => ({ token: t.token, expiresAtMs: t.exp });
+  if (!fresh && hit && hit.exp - opts.refreshEarlyMs > opts.now()) return out(hit);
+  if (inflight.has(key)) return out(await inflight.get(key));
   const p = exchange(c, a).then((t) => { prune(); tokens.set(key, t); return t; }).finally(() => inflight.delete(key));
   inflight.set(key, p);
-  return (await p).token;
+  return out(await p);
 }
+async function token(as, fresh) { return (await tokenInfo(as, fresh)).token; }
 function dropToken(as) { const a = checkAs(as); for (const k of [...tokens.keys()]) if (k.endsWith('|' + a.role + '|' + a.subject + '|' + a.accounts.join(','))) tokens.delete(k); }
 
 // ---------- call ----------
@@ -264,8 +295,13 @@ async function call(method, path, o = {}) {
   }
 }
 
-// The WebSocket address for ws.js (same origin, ws/wss)
-async function wsUrl() { const c = await creds(); return c.base.replace(/^http/, 'ws') + '/v1/ws'; }
+// The WebSocket address for ws.js (same origin, ws/wss). Node's WebSocket takes no lookup hook, so a saved gateway's name is checked
+// here (every address public, netguard.pteCheckHost) each time a stream is opened; plain http (loopback, outside production) is not.
+async function wsUrl() {
+  const c = await creds();
+  if (c.base.startsWith('https:')) try { await NG.pteCheckHost(c.base); } catch (e) { throw new HttpError({ code: 'NETWORK', detail: e && e.code === 'FS_REFUSED' ? e.message : 'engine host lookup failed', path: '/v1/ws' }); }
+  return c.base.replace(/^http/, 'ws') + '/v1/ws';
+}
 function reset() { tokens.clear(); inflight.clear(); warnedBase = false; }
 
-module.exports = { call, token, dropToken, wsUrl, baseUrl, HttpError, SENTENCES, configure, setCredentials, reset };
+module.exports = { call, token, tokenInfo, dropToken, wsUrl, baseUrl, HttpError, SENTENCES, configure, setCredentials, reset };

@@ -375,6 +375,9 @@ async function applyOne(t, st, ev, next) {
         const startEq = num(d.initialBalance) !== null ? num(d.initialBalance) : Number(ta.start_balance);
         st.day = await t.one('INSERT INTO trade_days(acct_id,day,start_equity) VALUES($1,$2,$3) ON CONFLICT (acct_id,day) DO UPDATE SET start_equity=trade_days.start_equity RETURNING *', [ta.id, utcDay(at), r8(startEq)]);
         st.set.day_start_equity = r8(Number(st.day.start_equity)); st.set.day_start_at = at; ta.day_start_equity = st.set.day_start_equity;
+      } else if (ta.day_start_equity == null && st.set.day_start_equity == null) {
+        // a day row already exists (provision.js activation) but the account has no day base: today's start equity
+        st.set.day_start_equity = r8(Number(st.day.start_equity)); st.set.day_start_at = ta.day_start_at || at; ta.day_start_equity = st.set.day_start_equity;
       }
       if (ta.fs_account) st.outs.push({ kind: 'opened', key: 'opened:' + ta.fs_account, seq: ev.sequence, at, data: { start: Number(ta.start_balance), kind: ta.kind, engine: 'pte', extId: ev.accountId } });
       await t.q("UPDATE pte_provision SET status='done', last_error=NULL, updated_at=now() WHERE acct_id=$1 AND status IN ('queued','pending')", [ta.id]);
@@ -625,7 +628,7 @@ async function lead() {
   const client = deps.client();
   stream = deps.createStream({
     url: await client.wsUrl(),
-    getToken: ({ force } = {}) => client.token(PLATFORM_AS, !!force),
+    getToken: ({ force } = {}) => (client.tokenInfo ? client.tokenInfo(PLATFORM_AS, !!force) : client.token(PLATFORM_AS, !!force)),
     getCursors: async (list) => Object.fromEntries((await db.all("SELECT ext_id, ext_seq FROM trade_accounts WHERE ext_id = ANY($1) AND engine='pte'", [list])).map((r) => [r.ext_id, Number(r.ext_seq) || 0])),
     log: (s) => opts.log(s)
   });

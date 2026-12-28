@@ -137,10 +137,14 @@ T2('staff mode: a staff purchase queues a PTE account in the purchase transactio
   await assert.rejects(E.withFs(id, async () => 1), /new trading engine/);
   assert.deepEqual(await B.withFs(id, async (x, row, fsRow, P) => [row.engine, fsRow.id, P]), ['pte', id, []]);
   assert.equal(await db.one('SELECT 1 FROM trade_events WHERE key=$1', ['opened:' + id]), null);
+  // as for a row made by hand: no day base yet. The activation sets it to the starting balance (Daily Loss meter right at once)
+  assert.equal(Number(t.day_start_equity), Number(t.start_balance), 'enqueue writes the day base');
+  await db.q('UPDATE trade_accounts SET day_start_equity=NULL, day_start_at=NULL WHERE id=$1', [t.id]);
   const actives = []; const on = (x) => actives.push(x); PV.on('active', on);
   const r = await PV.run(); PV.off('active', on);
   assert.ok(r.active >= 1, JSON.stringify(r));
   const t2 = await ta(id); assert.equal(t2.status, 'active'); assert.equal(t2.ext_status, 'ACTIVE');
+  assert.equal(Number(t2.day_start_equity), Number(t.start_balance)); assert.ok(t2.day_start_at);
   assert.equal((await prov(t.id)).status, 'done');
   assert.ok(await db.one('SELECT 1 FROM trade_days WHERE acct_id=$1', [t.id]));
   assert.deepEqual(actives.map((x) => x.extId), ['fs-' + id]);

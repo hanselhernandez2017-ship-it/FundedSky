@@ -76,7 +76,9 @@ async function activateIn(t, extId, o = {}) {
   await t.q("UPDATE pte_provision SET status='done', last_error=NULL, updated_at=now() WHERE acct_id=$1 AND status <> 'done'", [ta.id]);
   if (ta.status !== 'provisioning') return null;
   const now = new Date();
-  await t.q("UPDATE trade_accounts SET status='active', ext_status='ACTIVE', day_start_at=$2, updated_at=now() WHERE id=$1", [ta.id, R.utcMidnight(now)]);
+  // the day's base for the Daily Loss line: the starting balance when the row has none (an account made outside enqueue), so the
+  // meter is right from the first minute, before the engine's first DAY_ROLLED
+  await t.q("UPDATE trade_accounts SET status='active', ext_status='ACTIVE', day_start_equity=COALESCE(day_start_equity, start_balance), day_start_at=$2, updated_at=now() WHERE id=$1", [ta.id, R.utcMidnight(now)]);
   await t.q('INSERT INTO trade_days(acct_id,day,start_equity) VALUES($1,$2,$3) ON CONFLICT (acct_id,day) DO NOTHING', [ta.id, R.utcDay(now), r6(ta.start_balance)]);
   const S = ta.rules || {};
   await t.q('INSERT INTO trade_events(acct_id,fs_account,kind,key,data) VALUES($1,$2,$3,$4,$5) ON CONFLICT (key) WHERE key IS NOT NULL DO NOTHING', [ta.id, ta.fs_account, 'opened', 'opened:' + ta.fs_account,

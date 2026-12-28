@@ -213,6 +213,7 @@ test('token is replaced before it expires (no TOKEN_EXPIRED from the engine)', a
   await until(() => h.resyncs.some((r) => r.reason === 'TOKEN_REFRESH'), 3000, 'refresh');
   assert.ok(!h.warns.some((w) => w.code === 'TOKEN_EXPIRED'));
   assert.ok(h.tokens.length >= 2);
+  assert.equal(h.forces[0], false); assert.equal(h.forces[1], true, 'the planned replacement asks for a fresh token, not the cached one');
   assert.deepEqual(h.sent.filter((f) => f.op === 'subscribe').pop(), { op: 'subscribe', accountId: 'ref-a', afterSeq: 0 });
   h.s.stop();
 });

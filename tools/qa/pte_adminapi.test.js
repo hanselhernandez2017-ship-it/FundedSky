@@ -132,6 +132,9 @@ test('flags: risk reviews with a staff reviewer token', async () => {
   assert.equal((await api('risk', 'POST', `/pte/flags/${f.id}/review`, { decision: 'maybe', confirm: true })).status, 400);
   const rv = await api('risk', 'POST', `/pte/flags/${f.id}/review`, { decision: 'dismiss', note: 'qa', confirm: true });
   assert.equal(rv.status, 200, JSON.stringify(rv.body)); assert.equal(rv.body.status, 'DISMISSED');
+  // status filter as the engine's enum: dismissed and all list it, open no longer does
+  const has = async (st) => ((await api('risk', 'GET', '/pte/flags?status=' + st)).body.rows || []).some((x) => x.id === f.id);
+  assert.equal(await has('open'), false); assert.equal(await has('dismissed'), true); assert.equal(await has('all'), true);
   const again = await api('risk', 'POST', `/pte/flags/${f.id}/review`, { decision: 'confirm', confirm: true });
   assert.ok(again.status >= 400, 'second decision refused by the engine: ' + again.status);
   assert.ok(await lastAudit('pte.flag.review.failed'));

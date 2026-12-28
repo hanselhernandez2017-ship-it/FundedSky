@@ -326,6 +326,20 @@ test('PAYOUT_* go to payouts.onEvent inside the transaction; ext_status follows;
   I._lead(false);
 });
 
+test('ACCOUNT_CREATED after an activation that wrote the day row: an account with no day base gets today\'s start (Daily Loss meter)', async () => {
+  const H = await makeAccount(8, { noEngine: true });
+  I._lead(true);
+  // a trade account made by hand: no day_start_equity; today's day row already written by an activation
+  await db.q("INSERT INTO trade_days(acct_id,day,start_equity) VALUES($1,(now() AT TIME ZONE 'UTC')::date,25000)", [H.taId]);
+  assert.equal((await row(H.taId)).day_start_equity, null);
+  const ev = (sequence, type, data) => ({ eventId: TAG + '-h' + sequence, tenantId: 'fake-tenant', accountId: H.ext, sequence, tsUs: Date.now() * 1000, type, data });
+  await I.apply(H.ext, [ev(1, 'ACCOUNT_CREATED', { initialBalance: '25000' })]);
+  const ta = await row(H.taId);
+  assert.equal(ta.status, 'active'); assert.equal(Number(ta.day_start_equity), 25000); assert.ok(ta.day_start_at, 'day start time set');
+  assert.equal((await db.one('SELECT count(*)::int n FROM trade_days WHERE acct_id=$1', [H.taId])).n, 1);
+  I._lead(false);
+});
+
 test('breach sentence for each engine rule', () => {
   assert.equal(I.breachMsg('MAX_DRAWDOWN', { value: '23400', limit: '23500' }), 'Max loss: equity fell to $23,400.00, below the max loss line of $23,500.00');
   assert.equal(I.breachMsg('TRAILING_DRAWDOWN', { value: '23500', limit: '23500' }), 'Max loss: equity fell to $23,500.00, reaching the trailing max loss line of $23,500.00');

@@ -200,8 +200,10 @@ function startBoard(root) {
     const who = H.byName ? ` by ${esc(H.byName)}` : ''; const when = H.at ? ` · ${esc(F.when(H.at))}` : '';
     return `<div class="kill tc-kill ${on ? 'on' : ''}"><div><b>${on ? 'All Markets Are Halted' : 'Trading Is On'}</b><p class="hint" style="margin:4px 0 0">${on ? `No orders and no fills on any market. Rule checks and the day roll wait; nothing is closed at a stale price.${H.reason ? ` Reason: ${esc(H.reason)}.` : ''}${who}${when}` : `Each market follows its own status below.${H.at && H.all === false ? ` Last resumed${who}${when}.` : ''}`}</p></div>
       ${on ? `<button class="pill pri" data-act="resumeAll" ${w ? '' : 'disabled'}>Resume Trading</button>` : `<button class="pill dng" data-act="haltAll" ${w ? '' : 'disabled'}>Halt All Markets</button>`}</div>${w ? '' : `<p class="hint tc-only">${NOWRITE}</p>`}`; }
-  function vOverview() { if (!C) return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every account trades on.')}${loading()}${v2Card()}`; const n = counts(); const fd = C.feed || {};
-    return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every evaluation, funded and competition account trades on.', `<button class="pill sm" data-act="reload">Refresh</button>`)}${errNote()}
+  // the Paper Trading Engine's own page (rollout, webhook, engine accounts): AdminEngine.dc.html is /admin/engine on the live site
+  const engineLink = '<a class="pill sm" href="AdminEngine.dc.html">Trading Engine</a>';
+  function vOverview() { if (!C) return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every account trades on.', engineLink)}${loading()}${v2Card()}`; const n = counts(); const fd = C.feed || {};
+    return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every evaluation, funded and competition account trades on.', `${engineLink}<button class="pill sm" data-act="reload">Refresh</button>`)}${errNote()}
       ${haltCard()}
       ${v2Card()}
       ${tiles([['Markets', numQ(n.all), fd.on ? 'Listed on the price feed' : 'Price feed is off', '', 'markets'], ['Close Only', numQ(n.co), 'Closing orders only', n.co ? 'warn' : '', 'markets'], ['Halted', numQ(n.h), C.halt && C.halt.all ? 'Halt All is on' : 'No orders, checks wait', n.h || (C.halt && C.halt.all) ? 'bad' : '', 'markets'], ['Stale Prices', fd.on ? numQ(n.stale) : '—', fd.on ? `No good price for ${Math.round((fd.staleMs || 20000) / 1000)}s` : 'Price feed is off', n.stale ? 'warn' : '', 'feed']])}

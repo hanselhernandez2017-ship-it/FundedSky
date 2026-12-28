@@ -1014,6 +1014,12 @@ db.job(() => migrate()).then(() => db.job(async () => {
   require('./trade/api').start().catch((e) => console.error('[trade] start', e.message));
   // FundedSky Trade bridge (server/trade/bridge.js): accounts mirror, trade events outbox, payout quotes, nightly reconcile
   try { require('./trade/bridge').start(); } catch (e) { console.error('[bridge] start', e.message); }
+  // Paper Trading Engine (server/pte): the journal ingester (webhook kicks + inbox sweep + stream, one runner by lease), the payout
+  // worker and the balance adjustment sender (adjust.js; reconcile.js runs from automations). They stay idle while the
+  // integration is not set up or no account has engine 'pte' (the bridge runs the provision worker).
+  try { require('./pte/ingest').start(); } catch (e) { console.error('[pte] ingest start', e.message); }
+  try { require('./pte/payouts').start(); } catch (e) { console.error('[pte] payouts start', e.message); }
+  try { require('./pte/adjust').start(); } catch (e) { console.error('[pte] adjust start', e.message); }
   sim.start(); require('./riskscan').start(); require('./automations').start(); require('./helpcenter').start(); try { require('./mk_track').start(); } catch (e) { console.error('[mk] start', e.message); } try { require('./wa_track').start(); } catch (e) { console.error('[wa] start', e.message); }
   // Sessions and one-time links saved before tokens were hashed are hashed in place. Not at once: during a deploy the old server
   // still answers for a short time and looks sessions up by the raw token. Until then this server accepts both (auth.loadUser).
@@ -1029,9 +1035,10 @@ db.job(() => migrate()).then(() => db.job(async () => {
     const closed = new Promise((ok) => server.close(ok)); server.closeIdleConnections();
     // the trade bridge's outbox and nightly timers stop before the pools close (a promise it returns, such as a run in progress, is waited for)
     const br = Promise.resolve().then(() => require('./trade/bridge').stop()).catch((e) => console.error('[bridge] stop', e.message)); require('./migrate').stopQty();
+    const pte = Promise.all(['./pte/ingest', './pte/payouts', './pte/adjust'].map((m) => Promise.resolve().then(() => require(m).stop()).catch((e) => console.error('[pte] stop ' + m, e.message))));
     require('./trade/api').stop(); sim.stop(); require('./riskscan').stop(); require('./helpcenter').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
     const left = () => new Promise((ok) => setTimeout(ok, Math.max(0, until - Date.now())));
-    await Promise.race([Promise.all([closed, auto, mk, wa, br]), left()]);
+    await Promise.race([Promise.all([closed, auto, mk, wa, br, pte]), left()]);
     server.closeAllConnections();
     await db.end().catch((e) => console.error('db close', e.message));
     console.log('Shutdown complete'); process.exit(code);

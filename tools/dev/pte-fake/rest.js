@@ -105,7 +105,8 @@ module.exports = function rest(route, state) {
   });
 
   route('GET', '/v1/risk/flags', STAFF, (c) => {
-    const q = c.query, status = (q.get('status') || '').toUpperCase(), before = int(q, 'beforeId', Infinity);
+    // as the engine's OpenAPI: status open | dismissed | confirmed | all, default open
+    const q = c.query, s0 = (q.get('status') || 'open').toUpperCase(), status = s0 === 'ALL' ? '' : s0, before = int(q, 'beforeId', Infinity);
     return ok(state.flags.filter((f) => f.id < before && (!status || f.status === status) && (!q.get('detector') || f.detector === q.get('detector')))
       .slice().reverse().slice(0, int(q, 'limit', 100, 1000)));
   });

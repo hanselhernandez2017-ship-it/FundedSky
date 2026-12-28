@@ -238,6 +238,9 @@ test('engine close-only and a breach show on the state; the stream carries the P
   let s = await st(); assert.equal(s.acct.status, 'paused'); assert.equal(s.acct.canTrade, false);
   let r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 0.01 }); assert.equal(r.json.code, 'account_paused');
   await client.call('PUT', '/v1/accounts/' + EXT + '/trading', { as: { role: 'platform', subject: 'fs-backend' }, body: { mode: 'OPEN', reason: 'qa' }, read: false });
+  // the server's ingester (started at boot) mirrors CLOSE_ONLY as our row 'paused' and OPEN back to 'active' a moment later; our
+  // own 'paused' wins in the gates until then, so wait for the mirror before ordering
+  for (let i = 0; i < 30 && (await st()).acct.status !== 'active'; i++) await sleep(100);
   r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 1 }); assert.equal(r.status, 200, JSON.stringify(r.json));
   await fake('/_fake/mark', { instrumentId: 'BTCUSDT-PERP', price: 61000 });
   s = await st(); assert.equal(s.acct.status, 'breached'); assert.equal(s.acct.canTrade, false); assert.match(s.acct.reason, /broke a rule/);

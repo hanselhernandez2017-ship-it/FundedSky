@@ -23,7 +23,7 @@
 // GAP without an account, SLOW_CONSUMER and TOKEN_EXPIRED replace the socket. Frame shapes are not in the spec yet (engine ask), so
 // parsing is tolerant: {op:'event', event} or the event flattened into the frame; codes from op, code or error.code.
 // Tokens: getToken({ force }) -> { token, expiresAtMs } (or a bare string). Wired to server/pte/client.js (platform subject) by the
-// caller. A connection is replaced refreshLeadMs before its token expires; TOKEN_EXPIRED forces a fresh token.
+// caller. A connection is replaced refreshLeadMs before its token expires; TOKEN_EXPIRED and that planned replacement (TOKEN_REFRESH) force a fresh token.
 // Socket: the default factory is Node's built-in WebSocket (Node >= 22; the `ws` package is not a direct dependency). The engine's
 // protocol pings are answered by the runtime; on top, a quiet connection gets an app-level {"op":"ping"} and is replaced when nothing
 // at all arrives for two ping intervals.
@@ -115,7 +115,7 @@ function createStream(opts) {
     emit('state', { conn: c.id, state: 'connecting', reason: c.reason });
     let tok;
     try {
-      tok = await o.getToken({ force: c.reason === 'TOKEN_EXPIRED' || c.forceToken === true });
+      tok = await o.getToken({ force: c.reason === 'TOKEN_EXPIRED' || c.reason === 'TOKEN_REFRESH' || c.forceToken === true });
       c.forceToken = false;
     } catch (e) {
       c.state = 'closed';

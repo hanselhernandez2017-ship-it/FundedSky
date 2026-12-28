@@ -159,6 +159,7 @@ module.exports = function mount(r, h, deps = {}) {
   // GET /pte/flags?status=open&beforeId=&limit=: the engine's behaviour flags (an extra signal; riskscan stays the primary review)
   r.get('/pte/flags', h(async (req, res) => {
     need(req.user, 'risk');
+    // 'all' is sent as is: it is in the engine's enum, and leaving status out means open there (OpenAPI GET /v1/risk/flags)
     const q = req.query || {}; const status = FLAG_STATUS.includes(q.status) ? q.status : 'open';
     const limit = Math.max(1, Math.min(200, parseInt(q.limit, 10) || 50));
     try {
