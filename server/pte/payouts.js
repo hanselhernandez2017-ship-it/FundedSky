@@ -28,7 +28,9 @@
 // Pay lock (controller, Dec 27 2026: the Back Office API refuses OPEN on an engine account while pay_lock is set): pay_lock is the open
 // payout's code from the request, and stays set after the payout is final for as long as the engine account is CLOSE_ONLY for it
 // (pte.payout.close_only recorded, pte.payout.open not yet). The reopen step sets OPEN on the engine first, then clears pay_lock in a
-// transaction; the trader's "Trading resumed" notice goes then.
+// transaction; the trader's "Trading resumed" notice goes then. A payout denied or cancelled here while the engine still has it open
+// (sending or review) also keeps pay_lock until the engine accepts the rejection (or the request is dropped); unlock() then clears it
+// and the notice goes once. If the engine keeps refusing the rejection, the lock stays and staff see it in Finance (stuckRejections).
 //
 // The worker is state driven: each step reads the payouts row and the engine (GET payouts first, by id) and does only what is missing,
 // so a crash, a timeout (uncertain), a 202 or a repeated approval just runs the same step again. Steps that have no pte_payouts
@@ -64,11 +66,16 @@ const PAY_WORD = { paid: 'sent', denied: 'not approved', cancelled: 'cancelled' 
 // engine errors worth trying again later (nothing decided): the row keeps its status and last_error
 const RETRY = new Set(['NOT_CONFIGURED', 'TIMEOUT', 'NETWORK', 'RATE_LIMITED', 'INTERNAL', 'BAD_RESPONSE', 'UNAUTHORIZED', 'AUTH_FAILED', 'TRADING_HALTED', 'OPEN_ORDERS', 'CANCEL_PENDING', 'FEED_NOT_LIVE']);
 const retryable = (e) => !!e && (e.uncertain || RETRY.has(e.code) || (e.status >= 500));
-// a final payout whose engine account is still CLOSE_ONLY for it (the lock is held until the reopen step)
+// a final payout the engine account is still held for (the lock stays until the engine lets go of it):
+//   - approved on the engine and still CLOSE_ONLY for it (until the reopen step), or
+//   - denied or cancelled here while the engine still has it open (sending or review, PAYOUT_REVIEW there): until the engine accepts
+//     the rejection (or the request is dropped before it reached the engine), so the trader is not told "Trading resumed" too early
 const HELD = `SELECT p.code FROM pte_payouts x JOIN payouts p ON p.id=x.payout_id
-  WHERE x.acct_id=$1 AND x.status='approved'
-    AND EXISTS (SELECT 1 FROM audit a WHERE a.target=p.code AND a.action='pte.payout.close_only')
-    AND NOT EXISTS (SELECT 1 FROM audit a WHERE a.target=p.code AND a.action='pte.payout.open')
+  WHERE x.acct_id=$1 AND (
+    (x.status='approved'
+      AND EXISTS (SELECT 1 FROM audit a WHERE a.target=p.code AND a.action='pte.payout.close_only')
+      AND NOT EXISTS (SELECT 1 FROM audit a WHERE a.target=p.code AND a.action='pte.payout.open'))
+    OR (x.status IN ('sending','review') AND p.status IN ('denied','cancelled')))
   ORDER BY x.id DESC LIMIT 1`;
 
 // ---------- in the payout's transaction (core.payRun) ----------
@@ -347,6 +354,13 @@ async function closeOnly(x) {
   return { step: 'close_only' };
 }
 
+// A denied or cancelled payout the engine has let go of (rejected, dropped, refused, or approved and given back without CLOSE_ONLY):
+// the pay lock it held is cleared under the payout locks (lockSync), which sends the trader's "Trading resumed" notice once.
+async function unlock(x) {
+  const lock = await withFs(x.account_id, (t, ta) => lockSync(t, ta, { why: 'engine_rejected' }));
+  return { step: 'unlocked', unlocked: !lock.locked };
+}
+
 // Back to OPEN once the payout is final (only if the engine still shows our CLOSE_ONLY), then pay_lock is cleared under the payout
 // locks (lockSync: no open payout and nothing HELD any more), which tells the trader.
 async function reopen(x) {
@@ -420,7 +434,9 @@ async function syncOne(id, depth = 0) {
   if (!isPte(x)) return { step: 'not_pte' };
   const P = x.pstatus;
   const M = await markers(x.code);
-  const again = async (r) => (depth < 4 && r && ['reconciled', 'replayed', 'sent', 'approved', 'rejected', 'close_only', 'returned', 'told'].includes(r.step) ? syncOne(id, depth + 1) : r);
+  const again = async (r) => (depth < 4 && r && ['reconciled', 'replayed', 'sent', 'approved', 'rejected', 'close_only', 'returned', 'told', 'dropped'].includes(r.step) ? syncOne(id, depth + 1) : r);
+  // denied or cancelled here, the engine no longer has it open, and its pay lock is still set (HELD no longer applies)
+  const letGo = NO.includes(P) && x.pay_lock === x.code && x.status !== 'sending' && x.status !== 'review';
   try {
     if (x.status === 'sending') {
       const f = await find(x);
@@ -428,7 +444,7 @@ async function syncOne(id, depth = 0) {
       if (NO.includes(P)) {
         await move(db, x.id, 'rejected', { reason: 'Closed before it reached the trading engine' });
         await audit(db, null, 'pte.payout.dropped', x.code, { engine: 'pte', account: x.ext_acct, payout: P });
-        return { step: 'dropped' };
+        return again({ step: 'dropped' });
       }
       return again(await send(x));
     }
@@ -442,9 +458,11 @@ async function syncOne(id, depth = 0) {
       if (P === 'approved' || P === 'failed') return M.has('pte.payout.close_only') ? { step: 'locked' } : again(await closeOnly(x));
       if (NO.includes(P) && !M.has('pte.payout.returned')) return again(await giveBack(x));
       if (M.has('pte.payout.close_only') && !M.has('pte.payout.open')) return await reopen(x);
+      if (letGo) return await unlock(x);
       return { step: 'done' };
     }
     if (x.status === 'rejected' && YES.includes(P) && !M.has('pte.payout.mismatch')) return mismatch(x, `the trading engine rejected it${x.reason ? ` (${x.reason})` : ''} but it is ${P} here`);
+    if (letGo) return await unlock(x);
     return { step: 'done' };
   } catch (e) {
     if (!(e && e.name === 'HttpError' && e.code)) throw e;
@@ -484,6 +502,8 @@ const DUE = `SELECT x.id FROM pte_payouts x JOIN payouts p ON p.id=x.payout_id
        OR (p.status IN ('denied','cancelled') AND NOT ${AUD('pte.payout.returned')})
        OR (p.status IN ('paid','denied','cancelled') AND ${AUD('pte.payout.close_only')} AND NOT ${AUD('pte.payout.open')})))
      OR (x.status='rejected' AND p.status IN ('approved','failed','paid') AND NOT ${AUD('pte.payout.mismatch')})
+     OR (x.status IN ('approved','rejected','failed') AND p.status IN ('denied','cancelled')
+          AND EXISTS (SELECT 1 FROM trade_accounts t WHERE t.id=x.acct_id AND t.pay_lock=p.code))
   ORDER BY x.id LIMIT 200`;
 const backoff = new Map();
 let running = null; let rerun = false; let timer = null; let iv = null; let stopped = false;
