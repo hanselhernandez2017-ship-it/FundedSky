@@ -1,4 +1,4 @@
-/* FundedSky X v2: the preview's entry. Picks the engine (window.FS_ENGINE if an adapter was loaded first, else the
+/* SkyX v2: the preview's entry. Picks the engine (window.FS_ENGINE if an adapter was loaded first, else the
    mock) and boots the app (boot.js). The live platform starts from main-live.js instead.
 
    URL options (query string, for testing and screenshots):

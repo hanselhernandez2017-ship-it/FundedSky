@@ -1,4 +1,4 @@
-// FundedSky X: the simulated execution engine. Server-side and authoritative: every fill, fee, funding payment, liquidation
+// SkyX: the simulated execution engine. Server-side and authoritative: every fill, fee, funding payment, liquidation
 // and prop-account rule decision happens here, on prices from server/trade/feed.js, and is written to Postgres (server/trade/schema.sql).
 //
 // Orders      market: fills on the first book received at least execDelayMs (300 ms) after the order, never on the book seen

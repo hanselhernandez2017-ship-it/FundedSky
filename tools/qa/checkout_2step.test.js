@@ -9,7 +9,7 @@
 //   - an affiliate's code discounts a 2-Step cart and earns commission on the paid order
 //   - free-evaluation codes for Classic stay Classic 1-Step; competitions never use a 2-Step plan
 //   - the free-pack switch of a family covers its 2-Step plan
-//   - fulfilment: a paid classic2 order opens a stage 1 (Phase 1) evaluation with the two-step snapshot (eval2) on FundedSky X,
+//   - fulfilment: a paid classic2 order opens a stage 1 (Phase 1) evaluation with the two-step snapshot (eval2) on SkyX,
 //     and its ready email names "Classic 2-Step"
 //
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test --test-concurrency=1 tools/qa/checkout_2step.test.js
@@ -149,7 +149,7 @@ T2('Free-evaluation codes for Classic stay Classic 1-Step; competitions never us
   assert.match(await err(core.priceCart([{ plan: 'classic2', size: 25000, qty: 1 }], { userId: uid, coupon: code })), /Free \$25K Classic Evaluation/);
   const ok = await core.priceCart([{ plan: 'classic', size: 25000, qty: 1 }], { userId: uid, coupon: code }); assert.equal(ok.total, 0);
   const C = require('../../server/comps');
-  assert.throws(() => C.planFor(cat, 50000, 'classic2'), /not on sale on FundedSky X/);
+  assert.throws(() => C.planFor(cat, 50000, 'classic2'), /not on sale on SkyX/);
   assert.equal(C.planFor(cat, 50000, 'classic').plan, 'classic');
 });
 
@@ -174,7 +174,7 @@ T2('Affiliate code on a 2-Step cart: discount at checkout, commission on the pai
   assert.equal(m.comm.aff, aff); assert.ok(m.comm.amt > 0); assert.equal(m.comm.amt, Math.round(pr.total * m.comm.rate) / 100);
 });
 
-T2('Fulfilment: a paid classic2 order opens a Phase 1 (stage 1) evaluation with the two-step snapshot on FundedSky X', async () => {
+T2('Fulfilment: a paid classic2 order opens a Phase 1 (stage 1) evaluation with the two-step snapshot on SkyX', async () => {
   const cat = await editCat(goLive); const uid = await mkUser();
   const pr = await core.priceCart([{ plan: 'classic2', size: 50000, addons: ['feeBack'], qty: 1 }], { userId: uid, noCard: true });
   const o = await db.one("INSERT INTO orders(code,user_id,kind,lines,items,subtotal,discount,total,status,provider,paid_at) VALUES($1,$2,'evaluation',$3,$4,$5,$6,$7,'paid','test',now()) RETURNING id, code",

@@ -1,4 +1,4 @@
-# FundedSky X v2 (web/trade2): Clickable Preview on Fake Data
+# SkyX v2 (web/trade2): Clickable Preview on Fake Data
 
 This is a working, clickable trading app for desktop and phone, running on a mock engine. It is built to the design spec
 (`/tmp/team/trade2/spec.md`, P0/P1/P2) and the round-1 Perpzy board. It is **not live**:

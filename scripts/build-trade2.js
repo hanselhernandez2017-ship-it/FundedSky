@@ -1,4 +1,4 @@
-// FundedSky X v2 preview (web/trade2): builds the app without changing anything live. Not part of `npm run build`.
+// SkyX v2 preview (web/trade2): builds the app without changing anything live. Not part of `npm run build`.
 //
 //   node scripts/build-trade2.js           build both outputs
 //   node scripts/build-trade2.js --live    build the live platform from src/main-live.js: web/dist/trade2.html with
@@ -92,7 +92,7 @@ const wrap = (m) => '/* ---- ' + m.id + ' ---- */\n__m[' + JSON.stringify(m.id) 
 for (const id of order) {
   try { new Function('__m', wrap(modules.get(id))); } catch (e) { fail(id + ': ' + e.message); }
 }
-const BANNER = LIVE ? '/* FundedSky X */' : '/* FundedSky X v2 preview: all modules of web/trade2/src in one script (scripts/build-trade2.js). Sample data only. */';
+const BANNER = LIVE ? '/* SkyX */' : '/* SkyX v2 preview: all modules of web/trade2/src in one script (scripts/build-trade2.js). Sample data only. */';
 const bundle = BANNER + '\n(function () {\n\'use strict\';\nconst __m = Object.create(null);\n' + order.map((id) => wrap(modules.get(id))).join('\n') + '})();\n';
 try { new Function(bundle); } catch (e) { fail('bundle: ' + e.message); }
 /* a second guard, on the text itself: a mock copied or renamed into another folder is still a mock */
@@ -124,9 +124,9 @@ fs.cpSync(path.join(APP, 'coins'), path.join(DIST, 'static', 'coins'), { recursi
 if (LIVE) {
   /* script and styles as files (cached for good: the ?v= is their content), the chart library from build-web.js */
   const hash = (s) => require('crypto').createHash('sha1').update(s).digest('hex').slice(0, 10);
-  /* FundedSky X's own tab and app icons (tools/brand/xmark.js); the apple-touch link stops server/seo.js adding the FS one */
-  const icons = [48, 32, 16].map((n) => '<link rel="icon" type="image/png" sizes="' + n + 'x' + n + '" href="/static/x-favicon-' + n + '.png?v=1">').join('') + '<link rel="apple-touch-icon" href="/static/x-apple-touch-icon.png?v=1">';
-  const page = fill(tpl.replace('<title>FundedSky X (Preview)</title>', '<title>FundedSky X</title>' + icons), {
+  /* SkyX's own Glass X tab and app icons (tools/brand/skyxmark.py); the apple-touch link stops server/seo.js adding the FS one */
+  const icons = [192, 48, 32, 16].map((n) => '<link rel="icon" type="image/png" sizes="' + n + 'x' + n + '" href="/static/x-' + (n === 192 ? 'icon-' : 'favicon-') + n + '.png?v=2">').join('') + '<link rel="apple-touch-icon" href="/static/x-apple-touch-icon.png?v=2">';
+  const page = fill(tpl.replace('<title>SkyX (Preview)</title>', '<title>SkyX</title>' + icons), {
     CSS: '<link rel="stylesheet" href="/static/trade2.css?v=' + hash(css) + '">',
     SIZE: '<script src="/static/sizeart.js?v=' + hash(size) + '"></script>',
     LWC: '<script src="/static/lwc.js"></script>',

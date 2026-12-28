@@ -23,7 +23,7 @@ const RP = require('../../server/rewardprice');
 const CT = require('../../server/content');
 const SEED = require('../../server/content-seed.json').rewards;
 const clone = (x) => JSON.parse(JSON.stringify(x));
-// the FundedSky X numbers: payouts up to 8% of the size, 80% split (a catalog stub with just what the pricing reads)
+// the SkyX numbers: payouts up to 8% of the size, 80% split (a catalog stub with just what the pricing reads)
 const CAT = { plans: [{ id: 'classic', active: true, kind: 'evaluation', sizes: [{ size: 25000, price: 219 }, { size: 50000, price: 399 }] }],
   planRules: { classic: Object.fromEntries(RP.SIZES.map((s) => [s, { funded: { split: 80, cap: { first: s * 0.05, later: s * 0.08 } } }])) } };
 const PCFG = PK.normalize(null);

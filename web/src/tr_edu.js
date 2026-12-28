@@ -139,7 +139,7 @@
         o.push(edT(xe - 6, Y - 10, mob ? 'Next day' : 'Next Day Starts', 'f-skytx', { fs, a: 'end', m: false, w: 500 }));
         if (!mob) o.push(edT(xe, Y + bh + 40, 'Open 24 Hours, 7 Days a Week', 'f-mu', { fs: 10.5, a: 'end', m: false }));
         return { cap: 'One Trading Day, UTC', svg: edSvg(W, H, 'A trading day runs from 00:00 UTC to 00:00 UTC the next day. Markets are open the whole time, every day of the week.', o.join('')), w: W,
-          lgd: edLgd([['f-skyt2 k-sky', 'Trading Day (UTC)', 'box']]), keys: [['00:00 UTC', 'A new trading day starts. FundedSky X records the day start equity, the higher of your balance and equity, and the daily loss line is set from it'], ['Any time', 'Trade, hold overnight or over the weekend. There is no market break and no flat-by time'], ['00:00 UTC', 'The day ends and the next one starts, on weekends too']], fn: 'All times are UTC. Your own clock is shown at the top of the dashboard.' };
+          lgd: edLgd([['f-skyt2 k-sky', 'Trading Day (UTC)', 'box']]), keys: [['00:00 UTC', 'A new trading day starts. SkyX records the day start equity, the higher of your balance and equity, and the daily loss line is set from it'], ['Any time', 'Trade, hold overnight or over the weekend. There is no market break and no flat-by time'], ['00:00 UTC', 'The day ends and the next one starts, on weekends too']], fn: 'All times are UTC. Your own clock is shown at the top of the dashboard.' };
       }
       const W = mob ? 390 : 754, H = mob ? 120 : 150, L = mob ? 18 : 24, R = mob ? 18 : 24, Y = mob ? 46 : 56, bh = 22, fs = mob ? 10.5 : 11.5;
       const o0 = edTmin(p.open); const off = (t) => (((edTmin(t) - o0) % 1440) + 1440) % 1440; const x = (t) => L + ((W - L - R) * off(t)) / 1440; const xe = W - R;

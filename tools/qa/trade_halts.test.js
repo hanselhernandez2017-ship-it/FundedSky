@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests for market halts and close-only mode on FundedSky X (server/trade/engine.js, policy.js; the control board's kv
+// Tests for market halts and close-only mode on SkyX (server/trade/engine.js, policy.js; the control board's kv
 // trade.markets / trade.halt written by server/trade/adminapi.js): close-only refuses new exposure but allows reduce, close, TP/SL
 // and cancel; a halted market takes cancels only, fills and triggers nothing, and its accounts' rule checks and day roll wait until
 // it reopens; Halt All covers every market and Practice; the engine's cached settings refresh on adminapi.events 'change'.

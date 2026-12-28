@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests for FundedSky X (server/trade): the Hyperliquid adapter on hand-written fixtures, the bad-tick guard and stale halt,
+// Tests for SkyX (server/trade): the Hyperliquid adapter on hand-written fixtures, the bad-tick guard and stale halt,
 // the price service on the synthetic feed, and the execution engine on a local database with a fake feed whose prices and
 // books each test sets. Nothing here reaches Hyperliquid or any other outside service.
 //

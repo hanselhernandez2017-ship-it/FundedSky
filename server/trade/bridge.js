@@ -1,4 +1,4 @@
-// FundedSky X bridge: ties purchases, the FundedSky accounts table and payouts to the trade engine (server/trade/engine.js).
+// SkyX bridge: ties purchases, the FundedSky accounts table and payouts to the trade engine (server/trade/engine.js).
 // docs/plans/perps-conversion.md, "Bridge". Money and payouts: reviewer sign-off before deploy.
 //
 // Purchases   core.createAccount calls openFor(c, account) in the purchase's own transaction: a perps account (rules.isPerps) gets its
@@ -37,7 +37,7 @@ const R = require('../rules');
 const PQ = require('./payquote');
 
 const PLATFORM = 'FundedSky Trade';
-const TRADE_CTA = 'Open FundedSky X';
+const TRADE_CTA = 'Open SkyX';
 const r2 = (x) => Math.round(Number(x) * 100) / 100;
 const core = () => require('../core');
 
@@ -53,7 +53,7 @@ function attach(E) {
 }
 function use(E) { ENGINE = E; attach(E); return E; }
 
-// A FundedSky account trades on FundedSky X: its plan and size (or its own snapshot) are a perps rule set
+// A FundedSky account trades on SkyX: its plan and size (or its own snapshot) are a perps rule set
 const isPerps = (cat, a) => !!a && R.isPerps(cat, a);
 const tradeUrl = () => { try { const H = require('../hosts'); if (H.BASE()) return H.urlFor('trade', '/'); } catch (e) { /* production address */ } return 'https://trade.fundedsky.com'; };
 
@@ -75,8 +75,8 @@ async function openFor(c, a, opt = {}) {
       const PV = require('../pte/provision'); let req = null;
       try { req = await PV.requestFor(c, a, S); } catch (e) {
         if (pk.why === 'inherit') throw e;
-        console.error(`[bridge] ${a.id}: not opened on the Trading Engine (${e.message}); opened on FundedSky X`);
-        require('../integrations').alert('risk', `:warning: ${a.id} could not be opened on the Trading Engine (${e.message}). It opened on FundedSky X instead.`).catch(() => {});
+        console.error(`[bridge] ${a.id}: not opened on the Trading Engine (${e.message}); opened on SkyX`);
+        require('../integrations').alert('risk', `:warning: ${a.id} could not be opened on the Trading Engine (${e.message}). It opened on SkyX instead.`).catch(() => {});
       }
       if (req) return PV.enqueue(c, a, { S, req, actor: opt.actor || null, why: pk.why });
     }
@@ -389,12 +389,12 @@ async function deliverOne(id) {
     const n = r ? r.tries : 1; console.error(`[bridge] event ${id} failed (try ${n}): ${msg}`);
     if (r && n >= MAX_TRIES) {
       back.delete(id); await db.q('UPDATE trade_events SET done_at=now(), last_error=$2 WHERE id=$1', [id, `Gave up after ${n} tries: ${msg}`]).catch(() => {});
-      require('../integrations').alert('risk', `:warning: FundedSky X event ${r.kind} (${r.key}) could not be delivered after ${n} tries: ${msg}`).catch(() => {});
+      require('../integrations').alert('risk', `:warning: SkyX event ${r.kind} (${r.key}) could not be delivered after ${n} tries: ${msg}`).catch(() => {});
     } else back.set(id, Date.now() + Math.min(3600e3, 5000 * 2 ** Math.max(0, n - 1)));
     return false;
   }
 }
-// FundedSky X days run on UTC, so the times in its emails are UTC too (d: when it happened; default now)
+// SkyX days run on UTC, so the times in its emails are UTC too (d: when it happened; default now)
 const utcTime = (d) => new Date(d || Date.now()).toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' UTC';
 // What a rules change changed, in words, for the ruleschg email (before/after: trade_accounts.rules snapshots)
 const LEV_NAME = { btc_eth: 'BTC and ETH', top10: 'Top 10 Coins', crypto: 'Other Crypto', equity: 'Stocks and Indices', metals_energy: 'Metals and Energy', fx: 'Forex' };
@@ -511,7 +511,7 @@ async function reconcile() {
   Object.defineProperty(rep, 'all', { value: drift, enumerable: false });
   if (drift.length) {
     console.warn(`[bridge] reconcile: ${drift.length} of ${rows.length} trade accounts differ from accounts: ` + drift.slice(0, 5).map((x) => `${x.account} ${x.what}`).join(', '));
-    require('../integrations').alert('risk', `:warning: FundedSky X reconcile: ${drift.length} account${drift.length === 1 ? '' : 's'} differ (${drift.slice(0, 5).map((x) => `${x.account} ${x.what}`).join(', ')}${drift.length > 5 ? ', ...' : ''}). Nothing was changed; see kv trade.reconcile.report.`).catch(() => {});
+    require('../integrations').alert('risk', `:warning: SkyX reconcile: ${drift.length} account${drift.length === 1 ? '' : 's'} differ (${drift.slice(0, 5).map((x) => `${x.account} ${x.what}`).join(', ')}${drift.length > 5 ? ', ...' : ''}). Nothing was changed; see kv trade.reconcile.report.`).catch(() => {});
   }
   return rep;
 }

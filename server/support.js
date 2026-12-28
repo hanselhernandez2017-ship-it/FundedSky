@@ -108,10 +108,10 @@ async function articleStat(ref, kind, uid) { if (!['view', 'yes', 'no'].includes
     await c.q("INSERT INTO kv(k,v) VALUES('store.support.articlestats',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify(v)]); }); }
 
 // Ticket topics: the list traders pick from plus the board's own topics. Returns the listed name, 'General' when none is given, or null when it is not on the list.
-// 'FundedSky X' is the platform topic now (dashboard and Support board); 'Platform and Login', an older name, is still accepted
+// 'SkyX' is the platform topic now (dashboard and Support board); 'Platform and Login', an older name, is still accepted
 // from dashboards loaded before the change and kept on older tickets.
-const BOARD_TOPICS = ['Payouts', 'Breach Dispute', 'Billing and Refunds', 'Identity Check', 'FundedSky X', 'Platform and Login', 'Rules Question', 'Account Changes', 'Affiliates', 'Risk Flag', 'General'];
-async function topic(v) { if (v == null || v === '') return 'General'; if (typeof v !== 'string') return null; const all = BOARD_TOPICS.concat(((await require('./content').all()).topics || []).map(String)); const q = v.trim().toLowerCase(); return q === 'fundedsky trade' ? 'FundedSky X' : all.find((x) => x.toLowerCase() === q) || null; }
+const BOARD_TOPICS = ['Payouts', 'Breach Dispute', 'Billing and Refunds', 'Identity Check', 'SkyX', 'Platform and Login', 'Rules Question', 'Account Changes', 'Affiliates', 'Risk Flag', 'General'];
+async function topic(v) { if (v == null || v === '') return 'General'; if (typeof v !== 'string') return null; const all = BOARD_TOPICS.concat(((await require('./content').all()).topics || []).map(String)); const q = v.trim().toLowerCase(); return q === 'fundedsky trade' ? 'SkyX' : all.find((x) => x.toLowerCase() === q) || null; }
 
 // A new ticket from a trader: the dashboard's Support > New Ticket (channel Web) and Sky in the Intercom chat (server/finconn.js,
 // channel 'Sky chat'). Each new ticket sends the trader one email and staff one alert. files: uploaded file ids (dashboard only).

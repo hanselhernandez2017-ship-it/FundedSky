@@ -8,8 +8,8 @@
 // - rewardsClassic(): the "Free $25K Evaluation" reward is for the Classic plan (rewards now carry a plan, content.rewardDef); its
 //   saved name and description say so when staff never changed them. (kv migr.rewards.classic.v1)
 // - movePerps(compId): a live competition whose entrants still hold futures-era competition accounts (opened before the perps deploy,
-//   frozen since: no trade account on FundedSky X) moves them to FundedSky X. Each such account is closed with the reason
-//   MOVED (its result is kept in the audit row) and a fresh competition account opens on FundedSky X the normal way (comps.openFor).
+//   frozen since: no trade account on SkyX) moves them to SkyX. Each such account is closed with the reason
+//   MOVED (its result is kept in the audit row) and a fresh competition account opens on SkyX the normal way (comps.openFor).
 //   The earlier result does NOT carry over: a futures balance cannot become a perps balance. This changes the standings, so it runs
 //   only for the competition ids the owner lists in COMPS_MOVE_TO_PERPS (for example C-09). (kv migr.comps.perps.<id>.v1)
 const db = require('./db');
@@ -17,7 +17,7 @@ const db = require('./db');
 const C08 = { comp: 'C-08', place: 1, from: 150000, to: 200000, plan: 'classic' };
 const C08_KEY = 'migr.comps.c08prize.v1';
 const RW_KEY = 'migr.rewards.classic.v1';
-const MOVED = 'Moved to FundedSky X';
+const MOVED = 'Moved to SkyX';
 const moveKey = (id) => `migr.comps.perps.${id}.v1`;
 
 const claim = (c, key) => c.one("INSERT INTO kv(k,v) VALUES($1, jsonb_build_object('at', now()::text, 'state', 'claimed')) ON CONFLICT (k) DO NOTHING RETURNING k", [key]);
@@ -48,7 +48,7 @@ async function prizeFix() {
     let winner = null;
     if (w && w.type === 'funded' && Number(w.size) === C08.from) {
       ws[wi] = Object.assign({}, w, { size: C08.to, plan: C08.plan, prize: to, was: w.prize }); W[C08.comp] = ws; await kvSet(c, 'store.competitions.winners', W); winner = w.uid;
-      await core.notify(c, w.uid, `Your ${comp.n || 'competition'} prize is now a ${to}`, `We no longer offer $150K accounts, so your ${w.place || '1st'} place prize was upgraded from a ${w.prize || from} to a ${to} on FundedSky X. We will send it once the checks are done.`, 'competitions');
+      await core.notify(c, w.uid, `Your ${comp.n || 'competition'} prize is now a ${to}`, `We no longer offer $150K accounts, so your ${w.place || '1st'} place prize was upgraded from a ${w.prize || from} to a ${to} on SkyX. We will send it once the checks are done.`, 'competitions');
     }
     const rep = { result: 'changed', comp: C08.comp, place: C08.place, from, to, winner };
     await audit(c, 'competition.prize_fix', C08.comp, Object.assign({ migration: C08_KEY, why: 'Owner decision Dec 21 2026: $150K accounts are retired; 1st place gets a $200K Classic funded account instead.' }, rep));
@@ -76,7 +76,7 @@ async function rewardsClassic() {
   return res;
 }
 
-// ---- A live competition's futures-era accounts move to FundedSky X (only for ids the owner lists)
+// ---- A live competition's futures-era accounts move to SkyX (only for ids the owner lists)
 async function movePerps(compId) {
   const CO = require('./comps'); const core = require('./core'); const B = require('./trade/bridge'); const M = require('./mock');
   const id = String(compId || '').trim(); if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/.test(id)) return null; const key = moveKey(id);
@@ -94,16 +94,16 @@ async function movePerps(compId) {
       AND NOT EXISTS (SELECT 1 FROM trade_accounts t WHERE t.fs_account=a.id) AND NOT (${M.MOCK_WHERE.replace('$1', '$2')}) ORDER BY a.id FOR UPDATE OF a`, [id, M.LIKE]);
     const moved = []; const skipped = [];
     for (const a of rows) {
-      if (B.isPerps(cat, a)) { skipped.push({ account: a.id, why: 'already a FundedSky X account (the bridge opens it)' }); continue; }
+      if (B.isPerps(cat, a)) { skipped.push({ account: a.id, why: 'already a SkyX account (the bridge opens it)' }); continue; }
       const start = Number(a.start_bal), bal = Number(a.balance); const trades = (await c.one('SELECT count(*)::int n FROM trades WHERE account_id=$1', [a.id])).n;
       const result = { account: a.id, plan: a.plan, size: Number(a.size), start, balance: bal, pnl: Math.round((bal - start) * 100) / 100, trades, phase: a.phase };
       await c.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$2 WHERE id=$1", [a.id, MOVED]);
-      // the new account: the same steps as a trader joining (comps.openFor inside this transaction), kind 'comp' on FundedSky X
+      // the new account: the same steps as a trader joining (comps.openFor inside this transaction), kind 'comp' on SkyX
       const p = CO.planFor(cat, CO.sizeOf(comp), comp.plan);
       const nid = await core.createAccount(c, { userId: a.user_id, plan: p.plan, size: p.size, platform: p.platform, addons: [], comp: id });
       await c.q('UPDATE accounts SET comp=$2 WHERE id=$1', [nid, id]);
       await audit(c, 'competition.move_perps', id, { migration: key, uid: a.user_id, from: result, to: { account: nid, plan: p.plan, size: p.size, platform: p.platform } });
-      await core.notify(c, a.user_id, `${comp.n} moved to FundedSky X`, `Your competition account ${a.id} was on the old futures feed, which has stopped. Your new free ${'$' + p.size / 1000}K Classic competition account ${nid} is ready on FundedSky X and starts from its full balance. Trade it to climb the leaderboard.`, 'competitions');
+      await core.notify(c, a.user_id, `${comp.n} moved to SkyX`, `Your competition account ${a.id} was on the old futures feed, which has stopped. Your new free ${'$' + p.size / 1000}K Classic competition account ${nid} is ready on SkyX and starts from its full balance. Trade it to climb the leaderboard.`, 'competitions');
       moved.push({ uid: a.user_id, from: a.id, to: nid, pnl: result.pnl });
     }
     const rep = { result: moved.length ? 'moved' : 'nothing to move', comp: id, moved, skipped };
@@ -118,7 +118,7 @@ async function run(env = process.env) {
   try { out.prize = await prizeFix(); } catch (e) { console.error('[comps] C-08 prize fix', e.message); }
   try { out.rewards = await rewardsClassic(); } catch (e) { console.error('[comps] rewards plan', e.message); }
   for (const id of String(env.COMPS_MOVE_TO_PERPS || '').split(',').map((x) => x.trim()).filter(Boolean)) {
-    try { out['move:' + id] = await movePerps(id); } catch (e) { console.error('[comps] move ' + id + ' to FundedSky X', e.message); }
+    try { out['move:' + id] = await movePerps(id); } catch (e) { console.error('[comps] move ' + id + ' to SkyX', e.message); }
   }
   return out;
 }

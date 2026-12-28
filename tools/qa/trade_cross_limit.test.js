@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky X: a limit that crosses the book (server/trade/engine.js header "Orders", limit). It is held to the market order's
+// SkyX: a limit that crosses the book (server/trade/engine.js header "Orders", limit). It is held to the market order's
 // slippage bound (maxSlipPct from the mid) and its margin and position-cap checks use the price it really fills at, not the typed
 // limit: a sell limit far below the market on a 10x prop account cannot open a position beyond the account's leverage.
 // Normal crossing limits, resting limits and market orders behave as before. Harness as in trade_fills_realism.test.js.

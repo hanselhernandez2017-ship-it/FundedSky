@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky X (our engine): take profit levels ("brackets"). An entry order may carry up to 3 sized take profit legs (shares of
+// SkyX (our engine): take profit levels ("brackets"). An entry order may carry up to 3 sized take profit legs (shares of
 // the entry, the last takes the rest) re-sized on each entry fill, never growing with adds and never closing more than is open; a later
 // whole-position take profit replaces them (newest wins); TP1 may move the stop loss to break-even and / or make it a trailing stop.
 // Local database only, with a fake feed (nothing reaches Hyperliquid):

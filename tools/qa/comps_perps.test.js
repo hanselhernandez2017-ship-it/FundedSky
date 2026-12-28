@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Competitions and rewards on the Classic plan (owner, Dec 21 2026; docs/plans/perps-alignment-inventory.md areas 2 and 4):
 //   1. prize labels name the plan; words and old saved prizes read as Classic
-//   2. competition sizes and account prizes: only sizes Classic sells on FundedSky X (a retired $150K is refused, never mapped);
+//   2. competition sizes and account prizes: only sizes Classic sells on SkyX (a retired $150K is refused, never mapped);
 //      ended competitions keep their history
 //   3. sendPrize: a free evaluation prize is a code for that plan and size only (meta.plan), a funded prize opens Classic
 //   4. the C-08 one-time prize fix ($150K funded -> $200K Classic funded): only while unsent, idempotent, audited, winner told
 //   5. the reward rename (Free $25K Classic Evaluation) and rewards carrying a plan
-//   6. movePerps: a live competition's futures-era account is closed and a FundedSky X one opens; ranking counts one entry
+//   6. movePerps: a live competition's futures-era account is closed and a SkyX one opens; ranking counts one entry
 //
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test tools/qa/comps_perps.test.js
 //
@@ -97,9 +97,9 @@ test('prize words: display names new and old map to plan ids; "Starter" is never
   assert.equal(plan('$50K classic Funded Account'), 'classic'); assert.equal(plan('$50K wide Funded Account'), 'wide');
   for (const t of ['$50K Starter Funded Account', 'Free $25K Starter Evaluation']) assert.notEqual(plan(t), 'starter');
 });
-test('rules text says FundedSky X, Classic, closed profit, mark-price close at the end, a breach ends the entry, UTC', () => {
+test('rules text says SkyX, Classic, closed profit, mark-price close at the end, a breach ends the entry, UTC', () => {
   const t = CO.RULES_TEXT.join(' ');
-  for (const re of [/FundedSky X/, /Classic/, /closed profit/, /mark price/, /ends the entry/, /UTC/]) assert.match(t, re);
+  for (const re of [/SkyX/, /Classic/, /closed profit/, /mark price/, /ends the entry/, /UTC/]) assert.match(t, re);
   assert.doesNotMatch(t, /Eastern|futures|contract/i);
 });
 
@@ -109,7 +109,7 @@ T2('validate: sizes Classic sells only, a retired $150K is refused (account and 
   assert.deepEqual(CO.compSizes(cat), [5000, 10000, 25000, 50000, 100000, 200000]);
   const ok = await CO.validate([comp({ size: '$200K practice account', prizes: [{ type: 'funded', size: 200000 }, { type: 'eval', size: 5000 }] })]);
   assert.equal(ok[0].size, '$200K Classic practice account'); assert.equal(ok[0].prizes[1].plan, 'classic'); assert.equal(ok[0].prize, '$200K Classic Funded Account + 1 more');
-  await assert.rejects(CO.validate([comp({ size: '$150K practice account' })]), /no \$150K Classic account on FundedSky X/);
+  await assert.rejects(CO.validate([comp({ size: '$150K practice account' })]), /no \$150K Classic account on SkyX/);
   await assert.rejects(CO.validate([comp({ prizes: [{ type: 'funded', size: 150000 }] })]), /prize 1: there is no \$150K Classic account on sale/);
   await assert.rejects(CO.validate([comp({ prizes: [{ type: 'eval', size: 25000, plan: 'prime' }] })]), /account prizes are Classic accounts/);
   await assert.rejects(CO.validate([comp({ st: 'live', startAt: '2026-12-01', size: '$150K practice account' })]), /\$150K/);
@@ -166,7 +166,7 @@ T2('rewards: the free evaluation reward is renamed once to name Classic, carries
   await reset(); const R = await require('../../server/content').rewards(); assert.equal(R.find((x) => x.id === 'rx').plan, 'classic', 'a free evaluation reward defaults to Classic');
 });
 
-T2('movePerps: a live competition\'s futures account closes (Moved), a FundedSky X comp account opens, one entry on the board; only once', async () => {
+T2('movePerps: a live competition\'s futures account closes (Moved), a SkyX comp account opens, one entry on the board; only once', async () => {
   const uid = await mkUser(); const id = 'C-T9'; COMP_IDS.push(id);
   const today = CO.todayUTC();
   await kvPut('content.competitions', [comp({ id, n: 'December Test', st: 'live', startAt: '2026-12-01', endAt: '2099-12-31', size: '$100K practice account', prizes: [{ type: 'funded', size: 50000 }] })]); await reset();

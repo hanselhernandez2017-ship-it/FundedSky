@@ -333,11 +333,11 @@ function text(e, vars) {
   const figs = (own(STATS, e.id) ? STATS[e.id] : []).map(([v, l]) => [figLabel(titleCase(f(l).trim())), f(v).trim()]).filter(([, v]) => v && /\d/.test(v) && !rows.some(([, rv]) => rv === v));
   return [f(e.h) + (e.a ? ' ' + f(e.a) : ''), e.pg ? `${f(e.pg[0])}: ${f(e.pg[3])}` : '', e.al ? f(e.al[1]) : '', ...[].concat(e.b || []).map(f), e.c ? f(e.c) : '', figs.concat(rows).map(([k, v]) => `${k}: ${v}`).join('\n'), e.ob ? e.ob.map((x, i) => (i === 2 && f(x).trim() ? 'Code: ' : '') + f(x).trim()).filter((x) => x && x !== 'Code: ').join('\n') : '', (e.id === 'sale' && String(vars.code || '').trim()) || (e.ob && f(e.ob[2]).trim()) ? saleWhen(vars, 1) : '', familyOf(e) === 'alerts' && alertMeter(e, vars) ? alertMeter(e, vars).cap : '', (e.st || []).filter(([t]) => f(t).trim()).map(([t, d], i) => `${i + 1}. ${f(t)}: ${f(d)}`).join('\n'), e.cta && ((e.go && vars[e.go]) || vars.url) ? `${f(e.cta)}: ${(e.go && vars[e.go]) || vars.url}` : '', e.n2 ? f(e.n2) : '', e.mk && vars.unsub ? `You're getting this because you opted in to offers. Unsubscribe: ${vars.unsub}${vars.prefs ? `\nEmail Preferences: ${vars.prefs}` : ''}` : ''].filter(Boolean).join('\n\n');
 }
-// ---------- merge values filled in by the server (perps, FundedSky X) ----------
-// The FundedSky X login emails (ready, funded, unpaused) take trade_url, trade_cta and trade_acct from the send (the bridge fills
+// ---------- merge values filled in by the server (perps, SkyX) ----------
+// The SkyX login emails (ready, funded, unpaused) take trade_url, trade_cta and trade_acct from the send (the bridge fills
 // them from fills.loginVars). A send without them still works: the link is trade.<base> (https://trade.fundedsky.com in production),
-// the button reads Open FundedSky X, and the Trading Account row is left out.
-const TRADE_CTA = 'Open FundedSky X';
+// the button reads Open SkyX, and the Trading Account row is left out.
+const TRADE_CTA = 'Open SkyX';
 function tradeUrl() { try { const H = require('./hosts'); if (H.BASE()) return H.urlFor('trade', ''); } catch (e) { /* the production address below */ } return 'https://trade.fundedsky.com'; }
 // Dollars from a number or a money string ("$1,840.00"); NaN when it is not one
 const usdN = (v) => { if (typeof v === 'number') return v; const t = String(v == null ? '' : v).replace(/[$,\s]/g, ''); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : NaN; };
@@ -372,7 +372,7 @@ function fillVars(key, V) {
   return V;
 }
 // Emails about resets and activation fees, which perps accounts don't have: they go only for an older (futures) account, never for a
-// perps account (one with a FundedSky X account, or perps rules). A send without an account, or whose account can't be read, is not sent.
+// perps account (one with a SkyX account, or perps rules). A send without an account, or whose account can't be read, is not sent.
 const OLD_ONLY = new Set(['resetoffer', 'resetdone', 'actfee', 'actremind']);
 async function oldAccount(id) {
   if (!id) return false;
@@ -594,7 +594,7 @@ function boardDefs() {
 }
 // Announcements staff send from the Emails board (Send to Traders). They are account notices, not marketing: each one goes through
 // sendT, so it follows the trader's Progress Emails switch (settings.nEmail), the board's on/off, test mode and the suppression list.
-// plat: the platform field, which also limits the audience to accounts on it (filter); none now, every account trades on FundedSky X. f: what staff fill in, the merge values;
+// plat: the platform field, which also limits the audience to accounts on it (filter); none now, every account trades on SkyX. f: what staff fill in, the merge values;
 // pair: a field that must be filled in together with this one (a holiday row's day and hours).
 // all: every active trader who confirmed their email address (users.verified)
 const AUDIENCES = { open: 'Traders With a Live Account', funded: 'Traders With a Live Funded Account', all: 'All Traders With a Confirmed Email' };
@@ -632,7 +632,7 @@ async function announceSend(key, v, list) {
 // Fire-and-forget templated email to a user by id.
 function t(key, userId, vars = {}, opt) {
   // Discord (server/discord.js onMail): the plugins see the email too (DM alerts). Never throws and never delays the email.
-  // they get the same server-filled values as the email (fillVars: the breach rule line, FundedSky X defaults)
+  // they get the same server-filled values as the email (fillVars: the breach rule line, SkyX defaults)
   try { require('./discord').onMail(key, userId, fillVars(key, Object.assign({}, vars))); } catch (e) { console.error('mail.t discord', e.message); }
   // A database that is out of connections or restarting (53300 "too many clients", a dropped connection) loses no email: the send is
   // tried again (T_RETRY_MS, about 3 minutes in all) as long as no outbox row was written yet (report.status unset). Once the row

@@ -8,7 +8,7 @@ const usd = (v) => { const n = round2(v); return Number.isInteger(n) ? money(n) 
 // One formatter for a whole document (a receipt, an email): when every amount on it is whole dollars none shows ".00", otherwise all keep cents
 const usdFor = (list) => ((list || []).every((v) => Number.isInteger(round2(v))) ? money : money2);
 const ET = 'America/New_York';
-// Trading date: the UTC calendar date (YYYY-MM-DD). FundedSky X runs perpetuals around the clock: weekends are trading days
+// Trading date: the UTC calendar date (YYYY-MM-DD). SkyX runs perpetuals around the clock: weekends are trading days
 // and there is no session roll (the old futures rule rolled at 17:00 Chicago and skipped Saturday and Sunday).
 function tradeDate(d = new Date()) {
   const t = +new Date(d); if (!Number.isFinite(t)) return new Date().toISOString().slice(0, 10);
@@ -67,8 +67,8 @@ const errLine = (e) => { if (e && typeof e === 'object' && /^[0-9A-Z]{5}$/.test(
 // SQL condition for a real user (alias a): no .test, example.com or .example address (mock, demo and QA users), and no
 // mock or demo flag in settings. Every public page and total uses this (standing rules 3 and 8).
 const realUserSql = (a) => `(${a}.email NOT LIKE '%.test' AND ${a}.email NOT LIKE '%@example.com' AND ${a}.email NOT LIKE '%.example' AND COALESCE(${a}.settings->>'mock', '') <> 'true' AND COALESCE(${a}.settings->>'demo', '') <> 'true')`;
-// The trading platform is shown as FundedSky X (owner, Dec 28 2026). accounts.platform, order lines and the catalog keep the
+// The trading platform is shown as SkyX (owner, Dec 28 2026). accounts.platform, order lines and the catalog keep the
 // stored key 'FundedSky Trade' (schema default, filters, comparisons): map it wherever a stored value is shown to someone.
-const platformName = (v) => (v === 'FundedSky Trade' ? 'FundedSky X' : v);
+const platformName = (v) => (v === 'FundedSky Trade' ? 'SkyX' : v);
 
 module.exports = { platformName, realUserSql, maskEmail, errLine, tokHash, safeName, nameOk, sessId, uaLabel, rid, money, money2, usd, usdFor, round2, tradeDate, bizDate, etParts, shortDate, longDate, dayLabel, ago, clean, emailOk, reservedEmail, HttpError, bad, ET };

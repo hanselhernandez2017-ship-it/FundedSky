@@ -12,7 +12,7 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 /* every weight the card uses, loaded before the first draw (a canvas does not wait for web fonts) */
 export function loadFonts() {
   if (!document.fonts || !document.fonts.load) return Promise.resolve();
-  const all = Promise.all([500, 600, 650, 700].map((w) => document.fonts.load(w + ' 40px "Mona Sans"', 'fundedsky X 0123456789$%+\u2212'))).catch(() => {});
+  const all = Promise.all([500, 600, 650, 700].map((w) => document.fonts.load(w + ' 40px "Mona Sans"', 'skyX by FundedSky 0123456789$%+\u2212'))).catch(() => {});
   return Promise.race([all, new Promise((r) => setTimeout(r, 2500))]);
 }
 
@@ -53,20 +53,17 @@ function rule(g, t, x, y, w) {
   g.fillRect(x, y, w, 1.5);
 }
 
-/* "fundedsky" + the X badge at the same size (FundedSky X): the badge is centred on the wordmark's ink, the X inside the badge */
+/* the SkyX lock-up on one baseline: "sky" (text colour) + X (brand blue), a 1px divider, then "by FundedSky" in muted text at
+   44% of the logo size (the brand sheet's horizontal lock-up, used wherever SkyX appears outside the platform) */
 function wordmark(g, t, x, y, size) {
-  const w = text(g, 'fundedsky', x, y, { weight: 700, size, spacing: -0.045, color: t.tx });
-  const word = g.measureText('fundedsky');
-  const mid = y + (word.actualBoundingBoxDescent - word.actualBoundingBoxAscent) / 2;
-  font(g, 650, size, 0);
-  const label = g.measureText('X');
-  const bw = label.width + size * 0.6;
-  const bh = size * 1.22;
-  const bx = x + w + size * 0.25;
-  g.fillStyle = '#7CC4FF';
-  box(g, bx, mid - bh / 2, bw, bh, size * 0.26);
-  g.fill();
-  text(g, 'X', bx + size * 0.3, mid + (label.actualBoundingBoxAscent - label.actualBoundingBoxDescent) / 2, { weight: 650, size, color: '#08080A' });
+  const w = text(g, 'sky', x, y, { weight: 700, size, spacing: -0.045, color: t.tx });
+  const wx = text(g, 'X', x + w + size * 0.01, y, { weight: 700, size, spacing: -0.045, color: t.sky });
+  /* the divider is centred on the letters' cap height */
+  const mid = y - g.measureText('X').actualBoundingBoxAscent / 2;
+  const dx = x + w + size * 0.01 + wx + 14;
+  g.fillStyle = t.ln;
+  g.fillRect(dx, mid - size * 0.45, 1.5, size * 0.9);
+  text(g, 'by FundedSky', dx + 15.5, y, { weight: 500, size: Math.round(size * 0.44), spacing: -0.01, color: t.mu });
 }
 
 function pill(g, str, x, cy, size, color) {
@@ -198,7 +195,7 @@ export function drawCard(canvas, trade, opts) {
   g.fillStyle = t.bg;
   g.fillRect(0, 0, W, H);
 
-  /* one baseline for the wordmark and the date; the badge's top is on the top margin */
+  /* one baseline for the lock-up and the date */
   const head = tall ? 112 : 82;
   wordmark(g, t, P, head, tall ? 46 : 40);
   const stamp = (trade.open ? 'As Of ' : 'Closed ') + cardDate(trade.at);

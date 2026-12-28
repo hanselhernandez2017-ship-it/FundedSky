@@ -129,7 +129,7 @@ test('test trader: 200, expected shape, nothing private', async () => {
     assert.ok(['active', 'passed', 'in review', 'paused', 'paused today', 'breached', 'closed'].includes(a.status), a.status);
     for (const k of ['balance', 'startBalance', 'profit']) assert.equal(typeof a[k].usd, 'number');
     assert.match(a.balance.text, /^-?\$[\d,]+\.\d\d$/);
-    if (a.platform === 'FundedSky X') {
+    if (a.platform === 'SkyX') {
       // perps (finconn perpsAccount, Dec 20): the engine's equity and lines in UTC; no contracts, trading days, floor or resets
       assert.ok(a.tradeAccount); assert.equal(typeof a.equity.usd, 'number'); assert.ok(a.maxLoss.type && typeof a.maxLoss.amount.usd === 'number');
       for (const k of ['line', 'roomLeft']) assert.ok(a.maxLoss[k] === null || typeof a.maxLoss[k].usd === 'number', 'maxLoss.' + k);
@@ -149,7 +149,7 @@ test('test trader: 200, expected shape, nothing private', async () => {
   for (const a1 of j.accounts) {
     const db1 = await db.one('SELECT a.balance, a.floor, t.balance AS tbal FROM accounts a LEFT JOIN trade_accounts t ON t.fs_account=a.id WHERE a.id=$1 AND a.user_id=$2', [a1.code, TRADER_ID]);
     assert.ok(db1, 'the account is the trader\'s own: ' + a1.code);
-    if (a1.platform === 'FundedSky X') assert.ok(Math.abs(a1.balance.usd - Number(db1.tbal)) < 0.006, a1.code + ' balance is the engine\'s');
+    if (a1.platform === 'SkyX') assert.ok(Math.abs(a1.balance.usd - Number(db1.tbal)) < 0.006, a1.code + ' balance is the engine\'s');
     else { assert.equal(a1.balance.usd, Number(db1.balance)); assert.equal(a1.maxLoss.floor.usd, Number(db1.floor)); }
   }
   assert.ok(Array.isArray(j.payouts.byFundedAccount) && Array.isArray(j.payouts.recent) && j.payouts.recent.length <= 10);

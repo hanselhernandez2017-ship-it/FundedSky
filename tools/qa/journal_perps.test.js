@@ -1,4 +1,4 @@
-// Journal round trips from FundedSky X fills (server/journal_perps.js): pure, no database.
+// Journal round trips from SkyX fills (server/journal_perps.js): pure, no database.
 const assert = require('assert');
 const { roundTrips, holdLabel } = require('../../server/journal_perps');
 const f = (id, side, sz, realized, fee, at, extra = {}) => ({ id, acct_id: 1, fs: 'FS1', market: 'BTC-PERP', side, sz, realized, fee, kind: 'trade', created_at: at, ...extra });

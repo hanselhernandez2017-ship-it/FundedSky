@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests for the FundedSky X account API (server/trade/api.js): the account list, the acct parameter on every account route,
+// Tests for the SkyX account API (server/trade/api.js): the account list, the acct parameter on every account route,
 // status refusals, boot fallback and the per-account stream. Runs against a running local server (a lane or the main copy) and
 // its own local database; it makes its own users, sessions and trade accounts and removes them at the end.
 //

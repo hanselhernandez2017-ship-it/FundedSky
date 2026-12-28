@@ -26,7 +26,7 @@ test('ET offset no longer matters', () => {
   const k = comps.clockOf(c, at('2026-12-21T01:00:00Z')); assert.equal(k.day, 1); assert.equal(k.toStart, 0);
 });
 test.after(() => setTimeout(() => process.exit(0), 50).unref());
-test('planFor picks an active perps plan on FundedSky X, never the retired Prime/Tradovate', () => {
+test('planFor picks an active perps plan on SkyX, never the retired Prime/Tradovate', () => {
   const T = ['FundedSky Trade']; const old = ['Tradovate', 'NinjaTrader'];
   const sz = (...a) => a.map((size) => ({ size }));
   const cat = { plans: [{ id: 'sprint', kind: 'evaluation', active: true, platforms: T, sizes: sz(25000, 50000) }, { id: 'classic', kind: 'evaluation', active: true, platforms: T, sizes: sz(25000, 50000, 100000) },

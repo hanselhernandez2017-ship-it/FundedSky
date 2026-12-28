@@ -1,4 +1,4 @@
-/* FundedSky X: the web trading screen (trade.fundedsky.com). Prices, the account and every order come from our own server
+/* SkyX: the web trading screen (trade.fundedsky.com). Prices, the account and every order come from our own server
    (/api/trade/*, server/trade/api.js); nothing here talks to Hyperliquid. Signed out, the screen is read only and the ticket
    offers Sign In to Trade and Get an Account. Chart: TradingView Lightweight Charts (Apache-2.0, /static/lwc.js).
    Updates from the stream land in S and are drawn at most 10 times a second (the 100 ms loop at the bottom). */
@@ -64,7 +64,7 @@
   function shell() {
     root.innerHTML = '<div class="tr" id="tr">'
       + '<div class="hall" id="hall" role="status" hidden><b>Trading Is Halted on All Markets</b><span>You can cancel orders only.</span></div>'
-      + '<header class="top"><a class="logo" id="logo" href="/" aria-label="FundedSky X"><span>fundedsky</span><i>X</i></a>'
+      + '<header class="top"><a class="logo" id="logo" href="/" aria-label="SkyX"><span>sky</span><b>X</b></a>'
       + '<button class="mpick" id="mpick" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="mlist"><span id="mp-label">—</span><span class="cat" id="mp-cat"></span><span class="px num" id="mp-px"></span>' + ICON.chev + '</button>'
       + '<div class="tstats" id="tstats">'
       + '<div class="st big"><span>Mid Price</span><b class="num" id="t-mid">—</b></div><div class="st"><span>24h Change</span><b class="num" id="t-chg">—</b></div>'
@@ -163,7 +163,7 @@
     if (msg && !hb) { hb = D.createElement('div'); hb.id = 'halt'; hb.setAttribute('role', 'status'); $('#chart').appendChild(hb); }
     if (hb) { if (msg) { hb.className = 'halt' + (ms === 'halted' ? ' no' : ms === 'close_only' ? ' co' : ''); hb.textContent = msg; } else hb.remove(); }
     var ha = $('#hall'); if (ha) { ha.hidden = !S.haltAll; $('#tr').classList.toggle('hasall', !!S.haltAll); }
-    D.title = (mid != null ? fpx(mid) + ' ' : '') + m.label + ' | FundedSky X';
+    D.title = 'SkyX \u00b7 ' + m.label + (mid != null ? ' ' + fpx(mid) : '');
   }
 
   // ---------- account (live P&L from current prices; margin figures from the server) ----------

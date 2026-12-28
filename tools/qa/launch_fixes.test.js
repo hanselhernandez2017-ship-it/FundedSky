@@ -78,7 +78,7 @@ test('Back Office: alert closing acts by id on the server, never only on the loa
   assert.match(R, /approving it releases the hold, and the release is logged/);
   assert.match(R, /case 'scanNow':/);
 });
-test('Back Office: prize selects bind to the form; areas keep the URL; reinstate follows the server for FundedSky X', () => {
+test('Back Office: prize selects bind to the form; areas keep the URL; reinstate follows the server for SkyX', () => {
   assert.doesNotMatch(read('web', 'admin', 'pages', 'competitions.js'), /prizes\.map\(prizeRow\)/);
   for (const f of ['users.js', 'finance.js', 'risk.js', 'competitions.js']) assert.match(read('web', 'admin', 'pages', f), /case 'area': \{[^}]*F\.markFrom\(S\.view\); S\.view = lastTab\[x\.id\] \|\| x\.tabs\[0\]\[0\]; F\.mark\(S\.view, true\);/, f);
   const U = read('web', 'admin', 'pages', 'users.js'); assert.match(U, /tradeId\(d\) \? \(\['breached', 'closed'\]\.includes\(\(d\.engine \|\| \{\}\)\.status\)/);

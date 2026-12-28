@@ -1,4 +1,4 @@
-// FundedSky X: the trader's Risk Settings API (personal risk controls, server/trade/personal.js). Mounted by api.js mount().
+// SkyX: the trader's Risk Settings API (personal risk controls, server/trade/personal.js). Mounted by api.js mount().
 // Every route takes acct like the other account routes (Practice by default; another trader's id is a 404). Changes are POSTs,
 // so the CSRF origin check applies; each runs in the engine under the account's row lock and is audited there.
 //   GET  /api/trade/personal?acct=           -> { personal }                       (engine (PTE) accounts: { personal: { available: false } })

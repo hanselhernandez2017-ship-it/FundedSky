@@ -8,8 +8,8 @@ const hosts = require('./hosts');
 const BRAND = 'FundedSky';
 // Public pages: what search engines show. Titles stay under 60 characters and descriptions under 160, so Google shows them whole.
 const PAGES = {
-  '/': { n: 'Home', title: 'Get Funded to Trade Perps: Prop Firm | FundedSky', desc: 'Pass a one-step evaluation on FundedSky X, no time limit, and get funded to trade perps. Keep 80% of the profit, or 90% with the add-on.',
-    desc2: 'Pass a 1-Step or 2-Step evaluation on FundedSky X, no time limit, and get funded to trade perps. Keep 80% of the profit, or 90% with the add-on.' },
+  '/': { n: 'Home', title: 'Get Funded to Trade Perps: Prop Firm | FundedSky', desc: 'Pass a one-step evaluation on SkyX, no time limit, and get funded to trade perps. Keep 80% of the profit, or 90% with the add-on.',
+    desc2: 'Pass a 1-Step or 2-Step evaluation on SkyX, no time limit, and get funded to trade perps. Keep 80% of the profit, or 90% with the add-on.' },
   '/checkout': { n: 'Choose Your Account', title: 'Buy a Perps Evaluation: Starter, Classic or Pro | FundedSky', desc: 'Pick your plan and account size, from 5K to 200K. See the price and the rules before you pay. One step, no time limit, no activation fee.',
     desc2: 'Pick your plan and account size, from 5K to 200K. See the price and the rules before you pay. 1-Step or 2-Step, no time limit, no activation fee.' },
   '/packs': { n: 'Packs', title: 'Card Packs: Discounts, Perks and Collectibles | FundedSky', desc: 'Free card packs with qualifying orders: checkout discounts, payout perks and collectible status cards. The odds for every pack are published.' },
@@ -34,7 +34,7 @@ const PAGES = {
 const PRIVATE = [
   [/^\/checkout\/payment$/, 'Payment'], [/^\/checkout\/confirmed$/, 'Order Confirmed'], [/^\/checkout\/credits$/, 'Buy With Credits'],
   [/^\/(forgot-password|reset-password)$/, 'Reset Your Password'], [/^\/reset$/, 'Reset Your Account'], [/^\/verify-email$/, 'Verify Your Email'], [/^\/finish-signup$/, 'Finish Setting Up'], [/^\/unsubscribe$/, 'Email Preferences'],
-  [/^\/app(\/|$)/, 'Dashboard'], [/^\/trade(\/|$)/, 'Trade', 'FundedSky X'], [/^\/admin/, 'Back Office'], [/^\/cert\//, null]
+  [/^\/app(\/|$)/, 'Dashboard'], [/^\/trade(\/|$)/, 'Trade', 'SkyX'], [/^\/admin/, 'Back Office'], [/^\/cert\//, null]
 ];
 
 // two: a 2-Step plan is on sale (Catalog), so the pages with a desc2 use it instead of their "one step" desc (read with the overrides)
