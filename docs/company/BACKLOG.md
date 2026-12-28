@@ -99,3 +99,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [ENG] PTE: payouts review_refused not retried with backoff (sweep alerts every 10 s until staff deny); tradeapi TIF_IN own-key check; move cancelPayout comment (core.js) back above cancelPayout.
 - [SUP/LEG] Engine-refused payout: bell text, and whether an email is wanted (today bell only + "Trading resumed" bell).
 - [RISK] Confirm the real engine raises the trailing peak on balance adjustments (our mirror does, which errs safe).
+- [ENG] PTE instruments.js: require QUOTES.includes(quote) when base/quote come from the instrument object (inverse perp guard), after the real engine's quote values are known from diagnostics.
