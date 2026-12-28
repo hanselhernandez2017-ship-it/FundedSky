@@ -3,8 +3,7 @@
      Shift+B / Shift+S   market buy / sell at the ticket's size (store.ticketSize; its TP / SL only for the side they are for)
      Shift+C             close this market's position
      Shift+X             cancel this market's orders (Take Profit, Stop Loss and take profit levels stay: cancel-run.js)
-     Shift+Alt+X         close all positions (always asks)
-     Shift+Alt+A         Flatten All (flatten.js)
+     Shift+Alt+A         Close All (flatten.js, always asks)
      (not set)           reverse, stop to break-even (tables/quickrun.js)
    The same account, market and feed reasons as the ticket (landState) stop an order here; the engine checks again. Whether an
    order is asked about first is ticket/confirm.js (confirmOrder), the same gate as every order. */
@@ -16,8 +15,6 @@ import { confirmOrder, oneClickOn, ticketPreset, pendingToast } from '../ticket/
 import { reverse, breakEven } from '../tables/quickrun.js';
 import { flattenAll } from './flatten.js';
 import { hotCancellable, runCancel } from './cancel-run.js';
-
-export const hotRows = (list) => list.map(([k, v]) => '<div class="t2-hk"><span>' + k + '</span><b class="num">' + v + '</b></div>').join('');
 
 export function initTradeKeys(ctx) {
   let busy = false;
@@ -83,15 +80,6 @@ export function initTradeKeys(ctx) {
       });
       if (oneClickOn(ctx)) go();
       else ctx.confirm({ title: 'Cancel All Orders', body: 'Cancel ' + n + (n === 1 ? ' order' : ' orders') + ' on ' + esc(pairName(m.id)) + '? Take Profit, Stop Loss and take profit levels on a position stay.', yes: n === 1 ? 'Cancel Order' : 'Cancel Orders', no: n === 1 ? 'Keep Order' : 'Keep Orders', tone: 'no', onYes: go });
-      return;
-    }
-
-    if (what === 'closeall') {
-      if (!positions.length) { say('No Position', 'You have no open positions.', ''); return; }
-      /* a position is passed in so that close only does not count as a block: closing is what it allows */
-      if (blocked(landState(ctx, null, positions[0]), 'none')) return;
-      /* always asks, one-click or not */
-      ctx.confirm({ title: 'Close All Positions', body: 'Close ' + positions.length + (positions.length === 1 ? ' position' : ' positions') + ' at market.' + hotRows(positions.map((p) => [esc(pairName(p.market)) + (p.side === 'long' ? ' Long' : ' Short'), fmtSize(p.size, ctx.market(p.market))])), yes: 'Close All', tone: 'no', onYes: sender(() => ctx.engine.closeAll({ accountId: a.id })) });
       return;
     }
 

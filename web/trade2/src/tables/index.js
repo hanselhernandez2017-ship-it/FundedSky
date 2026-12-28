@@ -73,9 +73,9 @@ function mountTables(el, ctx, opts) {
   /* the phone trade screen links on to the Portfolio screen from the end of the tab row (design A, no bottom menu) */
   const more = phone && !portfolio ? '<a class="tb-pf" href="#/portfolio">Portfolio ' + ICON.chev + '</a>' : '';
   el.innerHTML = '<div class="tb-bar"><div class="tb-tabs" role="tablist" aria-label="Positions and orders">' + tabs.map(([k, l]) => '<button role="tab" data-tab="' + k + '">' + l + (k === 'positions' || k === 'orders' ? ' <span data-n="' + k + '"></span>' : '') + '</button>').join('') + '</div>' + more
-    + (phone ? '' : '<div class="tb-tools">' + ranges + '<label class="tb-check"><input type="checkbox" data-only>This Market Only</label><button class="btn sm tb-csv" data-act="export" hidden>Export CSV</button><button class="btn sm tb-red tb-all" data-act="all" hidden></button><button class="btn sm tb-red tb-all" data-act="flatten" title="Cancel all orders and close all positions on this account" hidden>Flatten All</button></div>')
+    + (phone ? '' : '<div class="tb-tools">' + ranges + '<label class="tb-check"><input type="checkbox" data-only>This Market Only</label><button class="btn sm tb-csv" data-act="export" hidden>Export CSV</button><button class="btn sm tb-red tb-all" data-act="all" hidden>Cancel All</button><button class="btn sm tb-red tb-all" data-act="closeall" title="Cancel all orders and close all positions on this account" hidden>Close All</button></div>')
     + '</div>'
-    + (phone ? '<div class="tb-sub" hidden><span class="tb-subtabs">' + SUB_TABS.map(([k, l]) => '<button class="tb-chip" data-sub="' + k + '">' + l + '</button>').join('') + '</span>' + ranges + '<button class="btn sm tb-csv" data-act="export">Export CSV</button></div><div class="tb-bulk" hidden>' + (portfolio ? '' : '<span class="tb-scope" role="group" aria-label="Markets shown"><button class="tb-chip" data-scope="">All Markets</button><button class="tb-chip" data-scope="1"></button></span>') + '<span class="tb-bulkbtns"><button class="btn sm tb-red" data-act="all"></button><button class="btn sm tb-red" data-act="flatten">Flatten All</button></span></div>' : '')
+    + (phone ? '<div class="tb-sub" hidden><span class="tb-subtabs">' + SUB_TABS.map(([k, l]) => '<button class="tb-chip" data-sub="' + k + '">' + l + '</button>').join('') + '</span>' + ranges + '<button class="btn sm tb-csv" data-act="export">Export CSV</button></div><div class="tb-bulk" hidden>' + (portfolio ? '' : '<span class="tb-scope" role="group" aria-label="Markets shown"><button class="tb-chip" data-scope="">All Markets</button><button class="tb-chip" data-scope="1"></button></span>') + '<span class="tb-bulkbtns"><button class="btn sm tb-red" data-act="all">Cancel All</button><button class="btn sm tb-red" data-act="closeall">Close All</button></span></div>' : '')
     + '<div class="tb-body"></div>'
     + (phone ? '' : '<div class="tb-total-row" hidden><span>Unrealized PnL <b data-t-pnl></b></span><span>Margin Used <b data-t-margin></b></span><span>Account Leverage <b data-t-lev></b></span></div>');
   const body = el.querySelector('.tb-body');
@@ -124,16 +124,14 @@ function mountTables(el, ctx, opts) {
     const p = perms();
     const open = tab === 'positions' || tab === 'orders';
     const listed = open && loaded[tab] ? rowsOf(tab).length : 0;
-    const show = signedIn && listed > 0 && (tab === 'positions' ? p.canClose : p.canCancel);
-    const all = el.querySelector('[data-act="all"]');
-    setText(all, tab === 'positions' ? 'Close All' : 'Cancel All');
-    all.hidden = !show;
-    /* account-wide, whatever This Market Only says */
+    const show = signedIn && tab === 'orders' && listed > 0 && p.canCancel;
+    el.querySelector('[data-act="all"]').hidden = !show;
+    /* account-wide; its confirm can narrow it to this market */
     const any = (loaded.positions && data.positions.length > 0 && p.canClose) || (loaded.orders && data.orders.length > 0 && p.canCancel);
-    const flat = el.querySelector('[data-act="flatten"]');
-    flat.hidden = !(signedIn && open && any);
+    const closeBtn = el.querySelector('[data-act="closeall"]');
+    closeBtn.hidden = !(signedIn && open && any);
     if (phone) {
-      el.querySelector('.tb-bulk').hidden = !(signedIn && (show || !flat.hidden || !portfolio));
+      el.querySelector('.tb-bulk').hidden = !(signedIn && (show || !closeBtn.hidden || !portfolio));
       el.querySelector('.tb-sub').hidden = !past || !signedIn;
       el.querySelectorAll('[data-sub]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sub === tab)));
       el.querySelectorAll('[data-scope]').forEach((b) => {
@@ -498,14 +496,14 @@ function mountTables(el, ctx, opts) {
     else if (name === 'share' && pos) { closeEditor(); openShare(ctx, { accountId: id, market: pos.market }); }
     else if (name === 'share' && key) { closeEditor(); openShare(ctx, { accountId: id, fillId: key }); }
     else if (name === 'closelim' && pos) openFor(btn, 'Close At Limit · ' + posTitle(), closeLimitForm(ctx, id, pos));
-    else if (name === 'closemkt' && pos) { closeEditor(); closeConfirm(ctx, { accountId: id, markets: [pos.market], single: true }); }
+    else if (name === 'closemkt' && pos) { closeEditor(); closeConfirm(ctx, { accountId: id, market: pos.market }); }
     else if ((name === 'part' || name === 'reverse' || name === 'breakeven') && pos) quick(name, pos, Number(btn.dataset.pct), id);
     else if (name === 'edit' && order) openFor(btn, 'Edit Order', orderForm(ctx, id, order));
     else if (name === 'cancel' && order) cancelOne(order, btn);
     else if (name === 'inline') startInline(btn);
     else if (name === 'inlinex') endInline(true);
-    else if (name === 'all' || name === 'cancelall') bulk(name === 'cancelall' ? 'orders' : current());
-    else if (name === 'flatten') { closeEditor(); flattenAll(ctx); }
+    else if (name === 'all' || name === 'cancelall') cancelListed();
+    else if (name === 'closeall') { closeEditor(); flattenAll(ctx, { onlyThis: onlyThis() }); }
     else if (name === 'export') { closeEditor(); openExport(ctx, { kind: current(), days: Number(view.range) }); }
     else if (name === 'more') { view.limit += PAGE; loadPast(); }
     else if (name === 'retry') watch();
@@ -526,7 +524,7 @@ function mountTables(el, ctx, opts) {
     if (name === 'reverse') reverse(ctx, id, pos, env);
     else if (name === 'breakeven') breakEven(ctx, id, pos, env);
     else if (pct < 100) closePart(ctx, id, pos, env, pct);
-    else closeConfirm(ctx, { accountId: id, markets: [pos.market], single: true });
+    else closeConfirm(ctx, { accountId: id, market: pos.market });
   }
 
   function contextMenu(e, row) {
@@ -565,12 +563,11 @@ function mountTables(el, ctx, opts) {
     else ctx.toast({ title: 'Order ID', body: text });
   }
 
-  function bulk(tab) {
+  function cancelListed() {
     const id = accountId();
-    const rows = rowsOf(tab);
+    const rows = rowsOf('orders');
     if (!rows.length) return;
     const only = onlyThis() ? ctx.store.get().market : '';
-    if (tab === 'positions') { closeConfirm(ctx, { accountId: id, markets: rows.map((r) => r.market), all: !only, scope: only }); return; }
     const n = rows.length;
     ctx.confirm({
       title: 'Cancel ' + n + (only ? ' ' + only : '') + (n === 1 ? ' Order' : ' Orders') + '?',

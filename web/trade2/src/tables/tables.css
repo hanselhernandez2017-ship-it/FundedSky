@@ -288,7 +288,7 @@ th .tb-link{font-size:11px;padding:2px}
 /* TP / SL waiting on a resting order, under its price */
 .tb .tb-attach{white-space:nowrap}
 
-/* Export CSV and Flatten All */
+/* Export CSV, Cancel All and Close All */
 .tb-desk .btn.tb-csv{height:28px;border-radius:7px;background:transparent}
 .tb-desk.tb-slim .btn.tb-csv{padding:0 8px}
 .tb-phone .tb-sub{flex-wrap:wrap}
@@ -297,3 +297,5 @@ th .tb-link{font-size:11px;padding:2px}
 .tb-bulkbtns{display:flex;gap:8px;margin-left:auto}
 .tb-phone .tb-bulk .tb-bulkbtns .btn{margin-left:0}
 .tb-phone:not(.tb-port) .tb-bulk{flex-wrap:wrap}
+/* the one-market choice in the Close All confirm */
+.t2-only{display:flex;align-items:center;gap:8px;min-height:44px;margin-bottom:4px}
