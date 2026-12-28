@@ -442,16 +442,22 @@ function create(o) {
   // this same transaction, so there is never a moment with two stops or none. Only kinds the new order has (a new SL alone keeps
   // the old TP), only legs on the position's closing side, and never a leg that has started to fill (it is closing the position
   // now). The trader is told (bell, the order's reason, the order answer's `replaced`) and it is audited.
+  // An older leg that belongs to another entry order still resting (partly filled, not reduce-only) is not cancelled but goes back
+  // to 'waiting' on that order, as when a position goes flat (fill, below): it becomes active again when that order fills more, so
+  // the rest of that order never opens without its stop. Those parked legs are audited (parked) and left out of the bell and `replaced`.
   const REPLACED = { tp: 'Replaced by the take profit of a newer order', sl: 'Replaced by the stop loss of a newer order' };
   async function replaceOlder(t, a, f, on, psz) {
     const side = psz > 0 ? 'sell' : 'buy'; const mine = on.filter((x) => x.side === side && x.sz == null); const kinds = [...new Set(mine.map((x) => x.type))]; if (!kinds.length) return;
+    const parked = await t.all("UPDATE trade_orders c SET status='waiting', updated_at=now() FROM trade_orders p WHERE c.parent_id=p.id AND c.acct_id=$1 AND c.market=$2 AND c.status='open' AND c.reduce_only AND c.sz IS NULL AND c.side=$3 AND c.type = ANY($4::text[]) AND c.filled_sz = 0 AND NOT (c.id = ANY($5::bigint[])) AND p.status='open' AND NOT p.reduce_only AND p.id <> COALESCE($6::bigint, 0) RETURNING c.id, c.type, c.trigger_px, c.parent_id",
+      [a.id, f.market, side, kinds, on.map((x) => x.id), f.orderId || null]);
     const gone = await t.all("UPDATE trade_orders SET status='cancelled', reason=CASE WHEN type='tp' THEN $5 ELSE $6 END, updated_at=now() WHERE acct_id=$1 AND market=$2 AND status='open' AND reduce_only AND sz IS NULL AND side=$3 AND type = ANY($4::text[]) AND filled_sz = 0 AND NOT (id = ANY($7::bigint[])) RETURNING id, type, trigger_px",
       [a.id, f.market, side, kinds, REPLACED.tp, REPLACED.sl, on.map((x) => x.id)]);
+    if (parked.length && !gone.length) await auditIn(t, a, 'trade.order.tpsl_replaced', { market: f.market, order: f.orderId, by: mine.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), replaced: [], parked: parked.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, entry: x.parent_id })), position: psz });
     if (!gone.length) return;
     gone.sort((x, y) => (x.type === y.type ? Number(x.id) - Number(y.id) : x.type === 'tp' ? -1 : 1));
     const usd = (v) => '$' + (+v).toLocaleString('en-US', { maximumFractionDigits: 10 }); const label = labelOf(f.market);
     const was = gone.map((x) => `${TPSL_NAME[x.type]} at ${usd(x.trigger_px)}`).join(' and '); const what = [...new Set(gone.map((x) => x.type))].map((k) => TPSL_NAME[k]).join(' and ');
-    await auditIn(t, a, 'trade.order.tpsl_replaced', { market: f.market, order: f.orderId, by: mine.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), replaced: gone.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), position: psz });
+    await auditIn(t, a, 'trade.order.tpsl_replaced', { market: f.market, order: f.orderId, by: mine.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), replaced: gone.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), parked: parked.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, entry: x.parent_id })), position: psz });
     await require('../core').notify(t, a.user_id, `${what[0].toUpperCase() + what.slice(1)} replaced on ${label}`, `Your newer ${label} order filled with its own ${what}, so your earlier ${was} ${gone.length > 1 ? 'were' : 'was'} cancelled. A position keeps one take profit and one stop loss: the newest.`, a.fs_account ? 'account?acct=' + a.fs_account : 'accounts');
     const c = txCtx.get(t); if (c) c.replaced = (c.replaced || []).concat(gone.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, market: f.market })));
   }
