@@ -101,3 +101,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [RISK] Confirm the real engine raises the trailing peak on balance adjustments (our mirror does, which errs safe).
 - [ENG] PTE instruments.js: require QUOTES.includes(quote) when base/quote come from the instrument object (inverse perp guard), after the real engine's quote values are known from diagnostics.
 - [DES/owner] Logo source for newer coins (SUI, HYPE, PEPE, WIF, TON...) and stocks/indices (trademarks): paid licensed logo service vs official press kits vs keep letter badges.
+- [SUP/LEG] Help Center and rules text: trading fees now differ by market class (crypto 0.045%/0.015%, stocks/indices/commodities 0.020%/0.005%). [ENG] Engine (PTE) accounts: no separate stocks fee; market rows show trade.cfg rate not the account's own.

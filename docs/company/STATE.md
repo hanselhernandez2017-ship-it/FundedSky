@@ -11,7 +11,7 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-28 17:07 UTC, commit 12b73fd (Trade 2 coin logos: 102 CC0 icons lazy-loaded, 49 of 129 engine markets; stocks/indices keep tinted letter badges; Coin Logos credit on /attributions). Before: 1116731 15:53 UTC (chart hotfix).
+- Last deploy: 2026-12-28 18:28 UTC, commit 4eb8bd8 (Back Office › Trading Platforms › Trading Fees: crypto and stocks/indices/commodities pairs, admin-only, audited; stocks, indices and commodities now 2 / 0.5 bps by default on FundedSky Trade fills, crypto unchanged 4.5 / 1.5; engine (PTE) accounts still one crypto rate). Before: 12b73fd 17:07 UTC (coin logos).
 
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
