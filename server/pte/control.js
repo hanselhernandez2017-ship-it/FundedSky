@@ -20,8 +20,12 @@
 // A newer control wins over an older one still queued: a new pause or close marks a queued unpause on the same account done
 // ('Superseded by ...'), a new unpause marks a queued pause done, before anything else (also when the new one has nothing to do,
 // e.g. the account is already paused). Staff changes on the Trading Engine page supersede both (server/pte/adminapi.js). A repeat of
-// a key already used supersedes nothing. Sends for one account run one at a time in this process (serial), and a row is checked
-// again just before it is sent, so a superseded row is never sent after the newer one.
+// a key already used supersedes nothing.
+// Everything after the repeat check runs inside serial(acct): one control per account at a time in this process, so a send in
+// flight (up to the client's 10 s timeout) finishes before the next control re-reads the account, supersedes, decides already /
+// skipped and sends. A row is also checked again just before it is sent. Whether the engine was told a pause or unpause is kept in
+// sent_at (set on success and on an uncertain answer, when the engine may have acted), never inferred from last_error: the
+// account's status only follows when ingest.js applies the engine's event, seconds later. A 'Superseded' note is never overwritten.
 const db = require('../db');
 const ids = require('./ids');
 
@@ -63,8 +67,8 @@ async function supersede(acctId, by, key) {
 // follows only when ingest.js has applied the engine's event (seconds later), so until then this is what the engine was told.
 const RECENT_SEC = 900;
 async function lastSent(acctId, notId) {
-  const r = await db.one(`SELECT op FROM pte_controls WHERE acct_id=$1 AND id <> $2 AND op IN ('pause', 'unpause') AND status='done' AND last_error IS NULL
-    AND updated_at > now() - make_interval(secs => $3) ORDER BY updated_at DESC, id DESC LIMIT 1`, [acctId, notId || 0, RECENT_SEC]);
+  const r = await db.one(`SELECT op FROM pte_controls WHERE acct_id=$1 AND id <> $2 AND op IN ('pause', 'unpause') AND sent_at IS NOT NULL
+    AND sent_at > now() - make_interval(secs => $3) ORDER BY sent_at DESC, id DESC LIMIT 1`, [acctId, notId || 0, RECENT_SEC]);
   return r ? r.op : null;
 }
 // The account is where this control would put it (or further: closed beats paused). last: lastSent() for this account.
@@ -89,8 +93,9 @@ async function attempt(row) {
   const now = await db.one('SELECT status FROM pte_controls WHERE id=$1', [row.id]);
   if (!now || now.status !== 'queued') return { done: true, superseded: true };
   const ta = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [row.acct_id]);
-  const finish = (err) => db.q("UPDATE pte_controls SET status='done', last_error=$2, updated_at=now() WHERE id=$1", [row.id, err || null]);
-  // done without a send keeps a note (last_error), so lastSent() counts only controls the engine was actually sent
+  // sent: the engine took it (sent_at, read by lastSent). A note left by supersede() stays.
+  const finish = (err, sent) => db.q(`UPDATE pte_controls SET status='done', last_error = CASE WHEN last_error LIKE 'Superseded%' THEN last_error ELSE $2 END,
+    sent_at = CASE WHEN $3::boolean THEN now() ELSE sent_at END, updated_at=now() WHERE id=$1`, [row.id, err || null, !!sent]);
   if (!ta || reached(row.op, ta, row.op === 'close' ? null : await lastSent(ta.id, row.id))) { await finish('Nothing to send: the account is already ' + (ta ? ta.status : 'gone')); return { done: true, already: true, status: ta && ta.status }; }
   if (waits(row.op, ta)) {
     const opening = !(ta.pay_lock && row.op === 'unpause');
@@ -107,7 +112,7 @@ async function attempt(row) {
     const out = await send(row, ta);
     // written before the engine's event is ingested in most cases; ingest.js looks it up by action, account and mode
     await audit(row.actor, action, ta.fs_account, Object.assign(meta, out && out.pending ? { pending: true, commandId: out.commandId } : {}));
-    await finish(null);
+    await finish(null, true);
     if (tries > 1) alert(`:white_check_mark: ${ta.fs_account} (trading engine) is now ${VERB[row.op]} (${row.reason}) after ${tries} tries.`);
     return { done: true, pending: !!(out && out.pending), status: AFTER[row.op] };
   } catch (e) {
@@ -117,12 +122,14 @@ async function attempt(row) {
     const err = errText(e);
     if (tries === 1 || stop || tries % ALERT_AT === 0) await audit(row.actor, action + '.failed', ta.fs_account, Object.assign(meta, { code: e.code, status: e.status, uncertain: !!e.uncertain, queued: !stop }));
     if (stop) {
-      await db.q("UPDATE pte_controls SET status='failed', tries=$2, last_error=$3, updated_at=now() WHERE id=$1", [row.id, tries, err]);
+      await db.q("UPDATE pte_controls SET status = CASE WHEN status = 'queued' THEN 'failed' ELSE status END, tries=$2, last_error = CASE WHEN last_error LIKE 'Superseded%' THEN last_error ELSE $3 END, updated_at=now() WHERE id=$1", [row.id, tries, err]);
       alert(`:red_circle: ${ta.fs_account} (trading engine) could not be ${VERB[row.op]} after "${row.reason}": the engine refused it (${err}). It is NOT retried. Do it on the Trading Engine page now.`);
       return { failed: true, error: err, status: ta.status };
     }
     const wait = Math.max(backoffMs(tries), Math.min(MAX_BACKOFF, e.retryAfterMs || 0));
-    await db.q('UPDATE pte_controls SET tries=$2, last_error=$3, next_at = now() + make_interval(secs => $4), updated_at=now() WHERE id=$1', [row.id, tries, err, wait / 1000]);
+    // uncertain (timeout, 5xx on a change): the engine may have acted, so lastSent() counts it until a newer control is sent
+    await db.q(`UPDATE pte_controls SET tries=$2, last_error = CASE WHEN last_error LIKE 'Superseded%' THEN last_error ELSE $3 END, next_at = now() + make_interval(secs => $4),
+      sent_at = CASE WHEN $5::boolean THEN now() ELSE sent_at END, updated_at=now() WHERE id=$1`, [row.id, tries, err, wait / 1000, !!e.uncertain]);
     if (tries === 1 || tries % ALERT_AT === 0) alert(`:warning: ${ta.fs_account} (trading engine) is not ${VERB[row.op]} yet after "${row.reason}" (${err}). It is queued and retried every few minutes until it is; do it on the Trading Engine page if it does not clear.`);
     return { queued: true, error: err, status: ta.status };
   }
@@ -136,18 +143,23 @@ async function request(ta, op, o = {}) {
   const key = o.key ? op + ':' + String(o.key).slice(0, 200) : op + ':' + ta.id + ':' + Date.now() + ':' + Math.random().toString(36).slice(2, 8);
   // a repeat of a key already used (retried webhook): nothing at all, and it never cancels a newer control
   if (o.key) { const old = await db.one('SELECT status FROM pte_controls WHERE key=$1', [key]); if (old) return { pte: true, dup: true, status: ta.status, queued: old.status === 'queued' }; }
-  const superseded = await supersede(ta.id, op, key);
-  if (op === 'close') { if (ta.status === 'closed' || ta.ext_status === 'CLOSED') return { pte: true, already: true, status: 'closed' }; if (['breached', 'liquidated'].includes(ta.status)) return { pte: true, skipped: ta.status, status: ta.status }; }
-  const last = op === 'close' ? null : await lastSent(ta.id);
-  if (op === 'pause') { if (ta.status === 'paused' && last !== 'unpause') return { pte: true, already: true, status: ta.status }; if (!['active', 'provisioning', 'paused'].includes(ta.status)) return { pte: true, skipped: ta.status, status: ta.status }; }
-  if (op === 'unpause' && ta.status !== 'paused' && last !== 'pause') return { pte: true, skipped: ta.status, status: ta.status };
-  const reason = String(o.reason || (op === 'close' ? 'Closed by FundedSky' : op === 'pause' ? 'Under review' : 'Trading open again')).slice(0, 300);
-  const actor = Number.isInteger(Number(o.actor)) && Number(o.actor) > 0 ? Number(o.actor) : null;
-  const row = await db.one(`INSERT INTO pte_controls(acct_id, op, key, reason, actor, next_at) VALUES($1,$2,$3,$4,$5, now() + make_interval(secs => $6))
-    ON CONFLICT (key) DO NOTHING RETURNING *`, [ta.id, op, key, reason, actor, CLAIM_SEC]);
-  if (!row) { const old = await db.one('SELECT status FROM pte_controls WHERE key=$1', [key]); return { pte: true, dup: true, status: ta.status, queued: !!old && old.status === 'queued' }; }
-  const r = await serial(ta.id, () => attempt(row));
-  return Object.assign({ pte: true }, r, superseded.length ? { superseded: superseded.map((x) => x.key) } : {});
+  // after any send in flight for this account; the row the caller read may be stale by then
+  return serial(ta.id, async () => {
+    ta = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [ta.id]);
+    if (!ta) return { pte: true, skipped: 'no trade account' };
+    const superseded = await supersede(ta.id, op, key);
+    if (op === 'close') { if (ta.status === 'closed' || ta.ext_status === 'CLOSED') return { pte: true, already: true, status: 'closed' }; if (['breached', 'liquidated'].includes(ta.status)) return { pte: true, skipped: ta.status, status: ta.status }; }
+    const last = op === 'close' ? null : await lastSent(ta.id);
+    if (op === 'pause') { if (ta.status === 'paused' && last !== 'unpause') return { pte: true, already: true, status: ta.status }; if (!['active', 'provisioning', 'paused'].includes(ta.status)) return { pte: true, skipped: ta.status, status: ta.status }; }
+    if (op === 'unpause' && ta.status !== 'paused' && last !== 'pause') return { pte: true, skipped: ta.status, status: ta.status };
+    const reason = String(o.reason || (op === 'close' ? 'Closed by FundedSky' : op === 'pause' ? 'Under review' : 'Trading open again')).slice(0, 300);
+    const actor = Number.isInteger(Number(o.actor)) && Number(o.actor) > 0 ? Number(o.actor) : null;
+    const row = await db.one(`INSERT INTO pte_controls(acct_id, op, key, reason, actor, next_at) VALUES($1,$2,$3,$4,$5, now() + make_interval(secs => $6))
+      ON CONFLICT (key) DO NOTHING RETURNING *`, [ta.id, op, key, reason, actor, CLAIM_SEC]);
+    if (!row) { const old = await db.one('SELECT status FROM pte_controls WHERE key=$1', [key]); return { pte: true, dup: true, status: ta.status, queued: !!old && old.status === 'queued' }; }
+    const r = await attempt(row);
+    return Object.assign({ pte: true }, r, superseded.length ? { superseded: superseded.map((x) => x.key) } : {});
+  });
 }
 
 // The worker: due rows, claimed so two app instances never send the same row at once

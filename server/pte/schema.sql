@@ -161,10 +161,12 @@ CREATE TABLE IF NOT EXISTS pte_controls (
   status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'done', 'failed')),
   tries INTEGER NOT NULL DEFAULT 0,
   defers INTEGER NOT NULL DEFAULT 0,                -- waits while the engine account is not open yet (or a payout lock holds an unpause)
+  sent_at TIMESTAMPTZ,                              -- the engine took it, or answered uncertainly (it may have acted)
   next_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_error TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE pte_controls ADD COLUMN IF NOT EXISTS defers INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pte_controls ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS pte_controls_due ON pte_controls(next_at) WHERE status = 'queued';

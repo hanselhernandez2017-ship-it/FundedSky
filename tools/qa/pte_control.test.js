@@ -152,15 +152,16 @@ test('a newer pause supersedes a queued unpause: when the engine recovers the ac
   const u = await PW.unpause(G.fsId, { reason: 'Payment dispute closed', key: k + ':end' });
   assert.ok(u.queued, JSON.stringify(u));
   const p2 = await PW.pause(G.fsId, { reason: 'Payment dispute under review', key: 'dispute:QA2-' + TAG + ':' + G.fsId });
-  assert.ok(p2.already, 'already paused on the engine'); 
+  // the unpause got a 500 (uncertain: the engine may have opened), so the new pause is sent again rather than answered "already"
+  assert.equal(p2.status, 'paused', JSON.stringify(p2));
   const old = await db.one('SELECT status, last_error FROM pte_controls WHERE key=$1', ['unpause:' + k + ':end']);
   assert.equal(old.status, 'done'); assert.match(old.last_error, /^Superseded by pause /);
   await db.q("UPDATE pte_controls SET next_at=now() WHERE acct_id=$1", [G.taId]);
   await C.run();
-  assert.equal(acct(G.ext).mode, 'CLOSE_ONLY', 'never reopened by the stale unpause'); assert.deepEqual(modes(G), ['TRADING_CLOSE_ONLY']);
+  assert.equal(acct(G.ext).mode, 'CLOSE_ONLY', 'never reopened by the stale unpause'); assert.deepEqual(modes(G), ['TRADING_CLOSE_ONLY', 'TRADING_CLOSE_ONLY']);
   // a retried webhook repeating the old unpause key does nothing and cancels nothing
   const again = await PW.unpause(G.fsId, { reason: 'Payment dispute closed', key: k + ':end' }); assert.ok(again.dup);
-  assert.deepEqual(modes(G), ['TRADING_CLOSE_ONLY']);
+  assert.deepEqual(modes(G), ['TRADING_CLOSE_ONLY', 'TRADING_CLOSE_ONLY']);
 });
 
 test('mirror: an unpause (dispute won) supersedes a queued pause, so the account is not trapped in Close Only', async () => {
@@ -170,18 +171,19 @@ test('mirror: an unpause (dispute won) supersedes a queued pause, so the account
   const p = await PW.pause(H.fsId, { reason: 'Payment dispute under review', key: k });
   assert.ok(p.queued, JSON.stringify(p));
   const u = await PW.unpause(H.fsId, { reason: 'Payment dispute closed', key: k + ':end' });
-  assert.ok(u.skipped, 'nothing to reopen: the pause never reached the engine');
+  // the pause got a 500 (uncertain: it may have acted), so OPEN is sent to be sure
+  assert.equal(u.status, 'active', JSON.stringify(u));
   const old = await db.one('SELECT status, last_error FROM pte_controls WHERE key=$1', ['pause:' + k]);
   assert.equal(old.status, 'done'); assert.match(old.last_error, /^Superseded by unpause /);
   await db.q("UPDATE pte_controls SET next_at=now() WHERE acct_id=$1", [H.taId]);
   await C.run();
-  assert.deepEqual(modes(H), [], 'no Close Only sent'); assert.equal((await row(H.taId)).status, 'active');
+  assert.deepEqual(modes(H), ['TRADING_OPEN'], 'the stale Close Only is never sent'); assert.equal(acct(H.ext).mode, 'OPEN');
 });
 
 test('a pause sent but not ingested yet still lets the unpause through (status lags the engine by seconds)', async () => {
   const J = await makeAccount(8);
   // as if a pause was sent a moment ago and its TRADING_MODE_SET is not applied yet: trade_accounts still says active
-  await db.q("INSERT INTO pte_controls(acct_id, op, key, reason, status) VALUES($1,'pause',$2,'Payment dispute under review','done')", [J.taId, 'pause:lag-' + TAG]);
+  await db.q("INSERT INTO pte_controls(acct_id, op, key, reason, status, sent_at) VALUES($1,'pause',$2,'Payment dispute under review','done', now())", [J.taId, 'pause:lag-' + TAG]);
   const u = await PW.unpause(J.fsId, { reason: 'Payment dispute closed', key: 'lag-' + TAG + ':end' });
   assert.equal(u.status, 'active', JSON.stringify(u)); assert.deepEqual(modes(J), ['TRADING_OPEN']);
   // and the mirror: an unpause sent, the status still paused -> a new pause is sent, not answered "already"
@@ -199,6 +201,66 @@ test('staff on the Trading Engine page supersede queued system pauses and unpaus
   assert.equal(sup.length, 1);
   await db.q("UPDATE pte_controls SET next_at=now() WHERE acct_id=$1", [K.taId]);
   await C.run(); assert.deepEqual(modes(K), []);
+});
+
+// Holds the engine's reply to the first PUT with this mode until release(): the command has run on the engine, the answer is in flight
+function holdReply(mode) {
+  const real = client.call; let release; const gate = new Promise((r) => { release = r; }); let held = false; let started; const begun = new Promise((r) => { started = r; });
+  client.call = async function (method, p, o) {
+    const out = await real.apply(this, arguments);
+    if (!held && method === 'PUT' && o && o.body && o.body.mode === mode) { held = true; started(); await gate; }
+    return out;
+  };
+  return { begun, release: () => release(), restore: () => { client.call = real; } };
+}
+
+test('an unpause in flight when a pause arrives: the pause goes after it, the engine ends Close Only', async () => {
+  const M = await makeAccount(11);
+  assert.equal((await PW.pause(M.fsId, { reason: 'Payment dispute under review', key: 'fl-' + TAG })).status, 'paused');
+  await caughtUp(M);
+  const h = holdReply('OPEN');
+  try {
+    const pu = PW.unpause(M.fsId, { reason: 'Payment dispute closed', key: 'fl-' + TAG + ':end' });
+    await h.begun;
+    const pp = PW.pause(M.fsId, { reason: 'Payment dispute under review', key: 'fl2-' + TAG });
+    await new Promise((r) => setTimeout(r, 150));
+    h.release();
+    const [u, p] = await Promise.all([pu, pp]);
+    assert.equal(u.status, 'active'); assert.equal(p.status, 'paused', JSON.stringify(p));
+  } finally { h.restore(); }
+  assert.equal(acct(M.ext).mode, 'CLOSE_ONLY'); assert.deepEqual(modes(M), ['TRADING_CLOSE_ONLY', 'TRADING_OPEN', 'TRADING_CLOSE_ONLY']);
+  await caughtUp(M); assert.equal((await row(M.taId)).status, 'paused');
+});
+
+test('mirror: a pause in flight when the unpause arrives: the unpause goes after it, the engine ends Open', async () => {
+  const N = await makeAccount(12);
+  const h = holdReply('CLOSE_ONLY');
+  try {
+    const pp = PW.pause(N.fsId, { reason: 'Payment dispute under review', key: 'fm-' + TAG });
+    await h.begun;
+    const pu = PW.unpause(N.fsId, { reason: 'Payment dispute closed', key: 'fm-' + TAG + ':end' });
+    await new Promise((r) => setTimeout(r, 150));
+    h.release();
+    const [p, u] = await Promise.all([pp, pu]);
+    assert.equal(p.status, 'paused'); assert.equal(u.status, 'active', JSON.stringify(u));
+  } finally { h.restore(); }
+  assert.equal(acct(N.ext).mode, 'OPEN'); assert.deepEqual(modes(N), ['TRADING_CLOSE_ONLY', 'TRADING_OPEN']);
+  await caughtUp(N); assert.equal((await row(N.taId)).status, 'active');
+});
+
+test('a Superseded note survives the superseded send finishing, and the send is still recorded', async () => {
+  const Q = await makeAccount(13);
+  const h = holdReply('CLOSE_ONLY');
+  try {
+    const pp = PW.pause(Q.fsId, { reason: 'Under review', key: 'sn-' + TAG });
+    await h.begun;
+    // as another app instance's staff change would, outside this process's serial
+    await db.q("UPDATE pte_controls SET status='done', last_error='Superseded by staff staff OPEN' WHERE key=$1", ['pause:sn-' + TAG]);
+    h.release(); await pp;
+  } finally { h.restore(); }
+  const r = await db.one('SELECT last_error, sent_at FROM pte_controls WHERE key=$1', ['pause:sn-' + TAG]);
+  assert.match(r.last_error, /^Superseded/); assert.ok(r.sent_at, 'still recorded as sent');
+  await caughtUp(Q);
 });
 
 test('a control waiting on an account still provisioning is alerted after DEFER_ALERT_AT waits', async () => {

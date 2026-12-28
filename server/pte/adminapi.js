@@ -273,8 +273,8 @@ module.exports = function mount(r, h, deps = {}) {
     const meta = { mode, reason, public: PUBLIC[mode], ext: ta.ext_id, user: ta.user_id, status: ta.status };
     try {
       // staff decide now: a queued system pause or unpause (server/pte/control.js) must not be sent after this, and one in flight finishes first
-      const sup = await CTL().supersede(ta.id, 'staff', 'staff ' + mode); if (sup.length) meta.superseded = sup.map((x) => x.key);
-      const out = await CTL().serial(ta.id, () => client().call('PUT', '/v1/accounts/' + ta.ext_id + '/trading', { as: PLATFORM, body: { mode, reason: engineReason(req.user) } }));
+      const out = await CTL().serial(ta.id, async () => { const sup = await CTL().supersede(ta.id, 'staff', 'staff ' + mode); if (sup.length) meta.superseded = sup.map((x) => x.key);
+        return client().call('PUT', '/v1/accounts/' + ta.ext_id + '/trading', { as: PLATFORM, body: { mode, reason: engineReason(req.user) } }); });
       await core.audit(req.user.id, 'pte.account.trading', ta.fs_account, Object.assign(meta, out.pending ? { pending: true, commandId: out.commandId } : {}));
       return { ok: true, account: ta.fs_account, mode, pending: !!out.pending, commandId: out.pending ? out.commandId : undefined };
     } catch (e) { if (isEng(e)) { await core.audit(req.user.id, 'pte.account.trading.failed', ta.fs_account, Object.assign(meta, engineMeta(e))); return engineFail(res, e); } throw e; }
@@ -287,8 +287,8 @@ module.exports = function mount(r, h, deps = {}) {
     if (ta.status === 'closed' || ta.ext_status === 'CLOSED') bad('This account is already closed.', 409);
     const meta = { reason, public: PUBLIC.close, ext: ta.ext_id, user: ta.user_id, status: ta.status };
     try {
-      const sup = await CTL().supersede(ta.id, 'close', 'staff close'); if (sup.length) meta.superseded = sup.map((x) => x.key);
-      const out = await CTL().serial(ta.id, () => client().call('POST', '/v1/accounts/' + ta.ext_id + '/close', { as: PLATFORM, body: { reason: engineReason(req.user) } }));
+      const out = await CTL().serial(ta.id, async () => { const sup = await CTL().supersede(ta.id, 'close', 'staff close'); if (sup.length) meta.superseded = sup.map((x) => x.key);
+        return client().call('POST', '/v1/accounts/' + ta.ext_id + '/close', { as: PLATFORM, body: { reason: engineReason(req.user) } }); });
       await core.audit(req.user.id, 'pte.account.close', ta.fs_account, Object.assign(meta, out.pending ? { pending: true, commandId: out.commandId } : {}));
       return { ok: true, account: ta.fs_account, pending: !!out.pending, commandId: out.pending ? out.commandId : undefined };
     } catch (e) { if (isEng(e)) { await core.audit(req.user.id, 'pte.account.close.failed', ta.fs_account, Object.assign(meta, engineMeta(e))); return engineFail(res, e); } throw e; }
