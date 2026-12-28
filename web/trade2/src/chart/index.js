@@ -536,7 +536,7 @@ function mountChart(el, ctx, opts) {
       const y = 30 + Math.round(Math.abs(Math.cos(i * 0.9) * 30));
       c += '<i style="height:' + h + 'px;margin-top:' + y + 'px"></i>';
     }
-    return '<div class="ch-skel" aria-hidden="true">' + c + '</div><div class="ch-sk-msg"><span class="ch-brand">skyX</span><span class="ch-sk-row"><span class="ch-spin" aria-hidden="true"></span><span>Loading ' + esc(pairName(m.id)) + ' \u00b7 ' + calc.TFS[tf].label + '</span></span></div>';
+    return '<div class="ch-skel" aria-hidden="true">' + c + '</div><div class="ch-sk-msg"><span class="ch-brand">sky<img class="skx" src="/static/x-word-48.png?v=1" srcset="/static/x-word-48.png?v=1 2x, /static/x-word-72.png?v=1 3x" alt="X"></span><span class="ch-sk-row"><span class="ch-spin" aria-hidden="true"></span><span>Loading ' + esc(pairName(m.id)) + ' \u00b7 ' + calc.TFS[tf].label + '</span></span></div>';
   }
   /* Default view by bar width, not a fixed count: about 6px per bar on a phone, 7px on desktop and in landscape. */
   function visibleBars() {
