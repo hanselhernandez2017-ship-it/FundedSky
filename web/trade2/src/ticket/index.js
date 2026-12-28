@@ -66,6 +66,8 @@ function mountTicket(el, ctx, opts) {
   const put = (k, v) => { const x = q('[data-k="' + k + '"]'); if (x) setText(x, v); };
   /* what a preview label says when pressed or hovered, beyond the fixed text */
   let extra = {};
+  /* take profit level shares the trader typed (level numbers) */
+  const lpTyped = new Set();
   const tipText = (k) => TIPS[k] + (extra[k] ? ' ' + extra[k] : '');
   const PRICE_KEYS = ['price', 'trig', 'tp', 'sl', 'tra', 'lv1', 'lv2', 'lv3'];
   /* thousands separators while a field is not being typed in; prices also take the market's decimals */
@@ -112,7 +114,9 @@ function mountTicket(el, ctx, opts) {
     if (input('trail')) { input('trail').checked = st.trail; input('trunit').value = memo.trunit; }
     if (input('be1')) { input('be1').checked = st.be1; input('tr1').checked = st.tr1; input('tr1u').value = memo.tr1u; } else st.lv = 1;
     qa('[data-in="punit"]').forEach((x) => { x.value = memo.punit; });
+    lpTyped.clear();
     paintShape();
+    splitLevels();
     takeBookPrice();
     paint();
     unsubs = [
@@ -620,6 +624,26 @@ function mountTicket(el, ctx, opts) {
     }
   }
 
+  /* Shares the trader typed stay; the others split what is left evenly (odd points to the nearer levels), the last level
+     taking the rest. */
+  function splitLevels() {
+    const n = Math.min(3, st.lv);
+    if (n < 2) return;
+    const own = (i) => i < n && lpTyped.has(i);
+    let rest = 100;
+    let count = 0;
+    for (let i = 1; i <= n; i++) { if (own(i)) rest -= read('lp' + i) || 0; else count++; }
+    rest = Math.max(0, rest);
+    const base = Math.floor(rest / count);
+    let extra = rest - base * count;
+    for (let i = 1; i < n; i++) {
+      if (own(i)) continue;
+      const one = Math.min(1, extra);
+      extra -= one;
+      force('lp' + i, String(Math.round((base + one) * 100) / 100));
+    }
+  }
+
   /* take profit levels: the rows in use, the last one's share (the rest, read only), each level's size, TP1's options */
   function paintLevels(d) {
     const box = q('.tk-lvls');
@@ -980,6 +1004,11 @@ function mountTicket(el, ctx, opts) {
       if (k === 'price') { st.bbo = false; st.seeded = true; }
       if (k === 'tp' || k === 'sl') st.src[k] = 'price';
       if (k === 'tpp' || k === 'slp') st.src[k.slice(0, 2)] = 'pct';
+      if (k === 'lp1' || k === 'lp2') {
+        const i = Number(k.slice(2));
+        if (x.value) lpTyped.add(i); else lpTyped.delete(i);
+        if (x.value) splitLevels();
+      }
       paint();
     }),
     on(el, 'change', 'select[data-in="unit"]', (e, x) => setUnit(x.value)),
@@ -1001,12 +1030,8 @@ function mountTicket(el, ctx, opts) {
         st.lv = 2;
         const tp = read('tp');
         if (tp > 0 && !input('lv1').value) force('lv1', roundTo(tp, m.tick).toFixed(m.priceDecimals));
-        if (!input('lp1').value) force('lp1', '50');
-      } else if (st.lv < 3) {
-        st.lv = 3;
-        if (input('lp1').value === '50' || !input('lp1').value) force('lp1', '34');
-        if (!input('lp2').value || +input('lp2').value >= 100 - (read('lp1') || 0)) force('lp2', '33');
-      }
+      } else if (st.lv < 3) st.lv = 3;
+      splitLevels();
       memo.lv = st.lv;
       showErr('');
       paint();
@@ -1019,8 +1044,12 @@ function mountTicket(el, ctx, opts) {
       for (let i = k; i < 3; i++) { input('lv' + i).value = input('lv' + (i + 1)).value; input('lp' + i).value = input('lp' + (i + 1)).value; }
       input('lv3').value = '';
       input('lp3').value = '';
+      const kept = [...lpTyped].filter((i) => i !== k).map((i) => (i > k ? i - 1 : i));
+      lpTyped.clear();
+      kept.forEach((i) => lpTyped.add(i));
       st.lv = Math.max(1, st.lv - 1);
-      if (st.lv === 1) { if (input('lv1').value) force('tp', input('lv1').value); st.src.tp = 'price'; input('lv1').value = ''; input('lp1').value = ''; }
+      if (st.lv === 1) { if (input('lv1').value) force('tp', input('lv1').value); st.src.tp = 'price'; input('lv1').value = ''; input('lp1').value = ''; lpTyped.clear(); }
+      splitLevels();
       memo.lv = st.lv;
       showErr('');
       paint();

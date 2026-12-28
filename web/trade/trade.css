@@ -107,6 +107,7 @@ table.tb{width:100%;border-collapse:collapse;font-size:12.5px}
 .tick>*{flex-shrink:0}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:8px;background:var(--ln2)}
 .seg button{height:34px;border:0;border-radius:6px;background:transparent;color:var(--mu);font-weight:600;font-size:13.5px}
+.seg button:disabled{opacity:.45;cursor:not-allowed}
 .seg button[aria-checked=true]{background:var(--p2);color:var(--tx);box-shadow:0 0 0 1px var(--ln)}
 .seg.side button[aria-checked=true].b{background:var(--ok);color:var(--buyt);box-shadow:none}
 .seg.side button[aria-checked=true].s{background:var(--no);color:var(--sellt);box-shadow:none}

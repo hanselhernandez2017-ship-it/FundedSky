@@ -114,9 +114,19 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-ol-layer{position:absolute;inset:0;z-index:5;pointer-events:none;overflow:hidden}
 .ch-ol{position:absolute;left:0;top:0;height:0;--c:var(--sky)}
 .ch-ol[hidden]{display:none}
+/* lines sit by top, not transform, so every label (z-index 1) paints above every line's drag strip; the drag ghost above all */
+.ch-ol.ghost{z-index:2}
+/* a label moved off its line: an elbow from the line to the label's left side, with a dot on the line */
+.ch-ol-tie{position:absolute;width:6px;border-left:1px solid var(--c)}
+.ch-ol-tie[hidden]{display:none}
+.ch-ol-tie.down{border-bottom:1px solid var(--c)}
+.ch-ol-tie.up{border-top:1px solid var(--c)}
+.ch-ol-tie::after{content:"";position:absolute;left:-3px;width:5px;height:5px;border-radius:50%;background:var(--c)}
+.ch-ol-tie.down::after{top:-2px}
+.ch-ol-tie.up::after{bottom:-2px}
 .ch-ol-strip{position:absolute;left:0;right:0;top:-5px;height:10px}
 .ch-ol.drag .ch-ol-strip{pointer-events:auto;cursor:ns-resize;touch-action:none}
-.ch-ol-lab{position:absolute;left:0;top:-10px;height:20px;display:inline-flex;align-items:stretch;border:1px solid var(--c);border-radius:4px;background:var(--chsf);color:var(--c);font:500 11.5px/18px "Mona Sans",system-ui,sans-serif;font-variant-numeric:normal;white-space:nowrap;pointer-events:auto;overflow:hidden;transition:box-shadow .15s var(--ease)}
+.ch-ol-lab{position:absolute;z-index:1;left:0;top:-10px;height:20px;display:inline-flex;align-items:stretch;border:1px solid var(--c);border-radius:4px;background:var(--chsf);color:var(--c);font:500 11.5px/18px "Mona Sans",system-ui,sans-serif;font-variant-numeric:normal;white-space:nowrap;pointer-events:auto;overflow:hidden;transition:box-shadow .15s var(--ease)}
 .ch-olq{display:flex;align-items:center;padding:0 6px;background:var(--c);color:var(--ont);font-weight:600}
 .ch-olt{display:flex;align-items:center;gap:4px;padding:0 8px}
 .ch-olt b{font-weight:600}

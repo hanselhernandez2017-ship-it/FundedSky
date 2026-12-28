@@ -42,8 +42,8 @@ const liqHtml = (r, m) => (hasLiq(r) ? num(price(r.liqPrice, m), 'wa' + (nearLiq
 const fundNote = (r) => 'Funding so far: ' + usd(r.fundingPaid, { sign: true }) + ' (already in your balance)';
 /* a trailing stop (engine-moved stop loss): its distance, "1%" or "$250" */
 export const trailDist = (t, m) => (t.by === 'pct' ? String(+t.value) + '%' : price(t.value, m));
-/* a position's SL: where it is now, "(Trailing)" when the engine moves it */
-const slNow = (r, m) => (r.sl ? price(r.sl, m) + (r.slTrail ? ' (Trailing)' : '') : '\u2014');
+/* a position's SL: where it is now, with a "Trail" badge when the engine moves it */
+const slNow = (r, m) => (r.sl ? price(r.sl, m) + (r.slTrail ? ' ' + pill('Trail', 'tb-trb', 'Trailing Stop: the stop loss follows the mark price by ' + trailDist(r.slTrail, m)) : '') : '\u2014');
 /* a position's TP: its whole-position take profit, or its nearest take profit level and how many more ("TP1 105 +1"); the TP / SL
    editor and Open Orders list every level */
 const tpNow = (r, m) => (r.tps && r.tps.length ? 'TP' + r.tps[0].no + ' ' + price(r.tps[0].price, m) + (r.tps.length > 1 ? ' +' + (r.tps.length - 1) : '') : r.tp ? price(r.tp, m) : '\u2014');
@@ -110,8 +110,8 @@ export function columns(ctx, tab, perms, spark, narrow) {
     const sizeCol = col('size', 'Size / Value', (r) => r.notional, (r) => two(num(size(r.size, M(r)) + ' ' + M(r).base, sideCls(r.side)), num(usd(r.notional))));
     const liq = col('liq', 'Liq. Price', (r) => r.liqPrice || 0, (r) => liqHtml(r, M(r)));
     const margin = col('margin', 'Margin', (r) => r.margin, (r) => two(num(usd(r.margin)), r.marginMode === 'cross' ? 'Cross' : 'Isolated'));
-    /* narrow: TP over SL */
-    const tpslCell = (r, m) => (narrow ? two(tpNow(r, m), slNow(r, m)) : tpslText(r, m));
+    /* TP over SL, so the cell stays clear of the sticky Close column */
+    const tpslCell = (r, m) => (r.tp || r.sl || (r.tps && r.tps.length) ? two(tpNow(r, m), slNow(r, m)) : DASH);
     const marketCol = (stack) => col('market', 'Market', (r) => r.market, (r) => (stack ? '<span class="tb-mstack">' : '') + marketBtn(r) + ' ' + (stack ? '<span class="sh-row">' : '') + sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + shareTrade(r) + (stack ? '</span></span>' : ''), { left: true, stick: true });
     /* A narrow panel (about 1024-1279px wide screens): Since Entry goes, Mark sits under Entry and the market's pill under its
        name, and PnL moves next to the prices, so PnL is always in view next to the sticky Close column without scrolling. */
