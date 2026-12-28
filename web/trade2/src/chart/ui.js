@@ -1,8 +1,9 @@
 /* Chart-only UI helpers: one consistent line-icon set for the toolbar and rail (24px grid, 1.5 stroke, round caps, the
    TradingView toolbar look of Direction A), saved chart preferences, and one anchored popover.
-   Saved keys (spec §13), all in localStorage:
-     fs.t2.chart          { v, type, ind: [...], show: {...}, scale }   per user, not per market
+   Saved keys (spec §13), all in localStorage (".u<id>" is added when the session names the trader):
+     fs.t2.chart[.cellN]  { v, type, ind: [...], own: { market: [...] }, favTfs, magnet, colors, grid, crosshair, show, scale }
      fs.t2.draw.<market>  drawings on that market
+     fs.t2.chartLayout    multi-chart layout (multi.js)
    Owner, Dec 26: no indicators on by default (they come from TradingView later, and the trader turns them on). PREFS_V 2
    clears the indicator list once for anyone who saved the old defaults (Volume, MA 20, MA 50). */
 
@@ -36,6 +37,17 @@ export const CI = {
   rect: sv('<rect x="4" y="6" width="16" height="12" rx="1"/><circle cx="4" cy="6" r="1.4" fill="currentColor"/><circle cx="20" cy="18" r="1.4" fill="currentColor"/>'),
   text: sv('<path d="M5 7V5h14v2M12 5v14M9 19h6"/>'),
   measure: sv('<path d="M3.5 15.5l12-12 5 5-12 12z"/><path d="M7.5 11.5l2 2M10.5 8.5l2 2M13.5 5.5l2 2"/>'),
+  arrow: sv('<path d="M5 19L19 5M10 5h9v9"/>'),
+  channel: sv('<path d="M3 14L15 4M9 20L21 10"/><path d="M6 17L18 7" stroke-dasharray="2 3"/>'),
+  fibext: sv('<path d="M3 18l5-8 4 5"/><path d="M13 5h8M13 10h8M13 19h8"/>'),
+  brush: sv('<path d="M4 18c3 1 4-1 4.5-3s3-3 4.5-1.5M13 13.5L20 4"/>'),
+  long: sv('<path d="M4 4h16v7H4z"/><path d="M4 15h16v5H4z" opacity=".55"/><path d="M12 9.5v-4M10 7l2-2 2 2"/>'),
+  short: sv('<path d="M4 4h16v5H4z" opacity=".55"/><path d="M4 13h16v7H4z"/><path d="M12 14.5v4M10 17l2 2 2-2"/>'),
+  prange: sv('<path d="M5 4h14M5 20h14M12 7v10M9.5 9.5L12 7l2.5 2.5M9.5 14.5L12 17l2.5-2.5"/>'),
+  avwap: sv('<circle cx="5" cy="17" r="1.8"/><path d="M6.8 16c3-1 3.5-6 6.5-6s3 3 7.7-4"/>'),
+  star: sv('<path d="M12 4l2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.6-4.8 2.6.9-5.4L4.2 9.7l5.4-.8z"/>', 14),
+  layout: sv('<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M12 5v14M4 12h16"/>'),
+  openin: sv('<path d="M14 5h5v5M19 5l-7 7"/><path d="M18 14v5H5V6h5"/>'),
   magnet: sv('<path d="M6 4v7a6 6 0 0012 0V4"/><path d="M6 8h4M14 8h4M10 4v7a2 2 0 004 0V4"/>'),
   lock: sv('<rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V7.5a4 4 0 018 0V11"/>'),
   unlock: sv('<rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V7.5a4 4 0 017.6-1.8"/>'),
@@ -55,38 +67,64 @@ export const DEFAULT_PREFS = {
   v: PREFS_V,
   type: 'candles',
   ind: [],
-  show: { orders: true, trades: true, countdown: true, mark: false, watermark: false, qt: true },
+  own: {},
+  favTfs: null,
+  magnet: false,
+  colors: { up: '', down: '' },
+  grid: { v: true, h: true },
+  crosshair: 'free',
+  show: { orders: true, trades: true, countdown: true, mark: false, watermark: false, qt: true, price: true, breaks: false },
   scale: 'auto'
 };
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
-export function loadPrefs() {
-  let p = null;
-  try { p = JSON.parse(localStorage.getItem(PKEY) || 'null'); } catch (e) { p = null; }
+/* Storage is per trader when the session names one (user.tid or user.id), else per browser. The first time a trader is
+   seen, what the browser already had moves to them. `cell` keeps each extra chart of a multi-chart layout apart. */
+let owner = '';
+export function setOwner(session) {
+  const u = session && session.signedIn && session.user;
+  const id = u && (u.tid || u.id);
+  owner = id ? '.u' + String(id).replace(/[^\w-]/g, '') : '';
+}
+function read(key, legacy) {
+  try {
+    let raw = localStorage.getItem(key);
+    if (raw == null && key !== legacy) {
+      raw = localStorage.getItem(legacy);
+      if (raw != null) { localStorage.setItem(key, raw); localStorage.removeItem(legacy); }
+    }
+    return JSON.parse(raw || 'null');
+  } catch (e) { return null; }
+}
+
+export function loadPrefs(cell = '') {
+  const c = cell ? '.' + cell : '';
+  let p = read(PKEY + owner + c, PKEY + c);
+  if (!p && cell) p = read(PKEY + owner, PKEY);
   if (!p || typeof p !== 'object') return clone(DEFAULT_PREFS);
   if (p.v !== PREFS_V) {
     p = { type: p.type, scale: p.scale, v: PREFS_V };
-    savePrefs({ ...clone(DEFAULT_PREFS), ...p });
+    savePrefs({ ...clone(DEFAULT_PREFS), ...p }, cell);
   }
-  return { ...clone(DEFAULT_PREFS), ...p, show: { ...DEFAULT_PREFS.show, ...(p.show || {}) }, ind: Array.isArray(p.ind) ? p.ind.filter((x) => x && x.type) : clone(DEFAULT_PREFS.ind) };
+  const d = clone(DEFAULT_PREFS);
+  return { ...d, ...p, show: { ...d.show, ...(p.show || {}) }, colors: { ...d.colors, ...(p.colors || {}) }, grid: { ...d.grid, ...(p.grid || {}) }, own: p.own && typeof p.own === 'object' ? p.own : {}, ind: Array.isArray(p.ind) ? p.ind.filter((x) => x && x.type) : d.ind };
 }
 
-export function savePrefs(p) {
-  try { localStorage.setItem(PKEY, JSON.stringify(p)); } catch (e) { /* private mode */ }
+export function savePrefs(p, cell = '') {
+  try { localStorage.setItem(PKEY + owner + (cell ? '.' + cell : ''), JSON.stringify(p)); } catch (e) { /* private mode */ }
 }
 
 export function loadDrawings(market) {
-  try {
-    const v = JSON.parse(localStorage.getItem('fs.t2.draw.' + market) || '[]');
-    return Array.isArray(v) ? v.filter((d) => d && d.type && Array.isArray(d.points)) : [];
-  } catch (e) { return []; }
+  const v = read('fs.t2.draw' + owner + '.' + market, 'fs.t2.draw.' + market);
+  return Array.isArray(v) ? v.filter((d) => d && d.type && Array.isArray(d.points) && d.points.length) : [];
 }
 
 export function saveDrawings(market, list) {
   try {
-    if (list.length) localStorage.setItem('fs.t2.draw.' + market, JSON.stringify(list));
-    else localStorage.removeItem('fs.t2.draw.' + market);
+    const key = 'fs.t2.draw' + owner + '.' + market;
+    if (list.length) localStorage.setItem(key, JSON.stringify(list));
+    else localStorage.removeItem(key);
   } catch (e) { /* ignore */ }
 }
 

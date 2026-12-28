@@ -27,6 +27,7 @@ import { initResize } from './resize.js';
 import { navLinks, siteBase } from './links.js';
 import { openMenu } from './menu.js';
 import { initKeys } from './keys.js';
+import { statusHtml, initStatus } from './statusbar.js';
 import { initLandscape, HANDHELD_LAND } from './land.js';
 import { initPortfolio } from './portfolio.js';
 import { initMiniPrice } from './screens.js';
@@ -84,7 +85,7 @@ function desktopHtml(s, demo, sample, has, disclosure) {
     + '<aside class="t2-side" aria-label="Order ticket and rules"><div class="t2-p t2-ticket" data-mount="ticket"></div><div class="t2-p t2-rules" data-mount="rules-card"></div></aside>'
     + '<div class="t2-hdl" data-resize="tbh" role="separator" aria-orientation="horizontal" aria-label="Resize the tables panel" tabindex="0"></div>'
     + '</main>'
-    + '<footer class="t2-foot"><span class="t2-conn" data-conn><i></i><b>Connecting</b></span>' + (demo ? '<button class="t2-demob" data-act="demo">Demo States</button>' : '') + '<span>' + (disclosure || FOOT) + '</span>'
+    + '<footer class="t2-foot"><span class="t2-conn" data-conn><i></i><b>Connecting</b></span>' + statusHtml(has.ping) + (demo ? '<button class="t2-demob" data-act="demo">Demo States</button>' : '') + '<span>' + (disclosure || FOOT) + '</span>'
     + '<span class="t2-footr">' + (sample ? '<span>Sample Data</span>' : '') + '<span class="fig" data-clock></span></span></footer>'
     + '</div>';
 }
@@ -136,7 +137,8 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
   let closeTicket = null;
   let land = null;
   let tour = null;
-  const has = { wl: ctx.mounts.has('watchlist'), rm: ctx.mounts.has('rulemeter') };
+  const has = { wl: ctx.mounts.has('watchlist'), rm: ctx.mounts.has('rulemeter'), ping: !!ctx.engine.ping };
+  let statusBar = null;
   /* under 1100px the watchlist is shown over the chart until something else is pressed; not saved */
   let wlOpen = false;
   const narrow = matchMedia(WATCH_NARROW);
@@ -248,6 +250,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     watchlist();
     status(s.conn);
     tickClock();
+    if (statusBar) statusBar.refresh();
     scrollTo(0, 0);
     ink();
     if (land) land.sync();
@@ -387,6 +390,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
   flashClass(store.get());
   defaultPane();
   render();
+  statusBar = initStatus(root, ctx);
   paintActs();
   land = initLandscape(root, ctx, openTicket);
   land.sync();
@@ -407,6 +411,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     off.forEach((f) => f());
     removeEventListener('resize', onResize);
     clearInterval(clockTimer);
+    statusBar.destroy();
     undoSlots();
     undoPanel();
     undoResize();
