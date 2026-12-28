@@ -130,6 +130,8 @@ function perpsAccount(a, x, accts) {
     leverageByMarket: { 'BTC and ETH': P.lev.btc_eth, 'Top-10 coins': P.lev.top10, 'Other crypto': P.lev.crypto, 'Stocks and indices': P.lev.equity, 'Metals and energy': P.lev.metals_energy, Forex: P.lev.fx ? P.lev.fx : 'not available' },
     resets: 'No resets: a breached account cannot be reset. A new evaluation is a new purchase'
   };
+  // an engine account whose open positions could not be read: no equity, room or loss used is given (the balance would overstate them)
+  if (P.unknown) { out.equity = null; out.profit = null; out.liveNumbers = 'Not available right now: the trading platform could not be read. Equity, room left and loss used today show in FundedSky Trade.'; if (out.dailyLossLimit && typeof out.dailyLossLimit === 'object') out.dailyLossLimit.usedToday = null; }
   if (a.kind === 'evaluation') {
     out.profitTarget = P.target > 0 ? { amount: usd(P.target), targetEquity: P.lines.target != null ? usd(P.lines.target) : null, progressPct: profit > 0 ? pct(eq - x.start, P.target) : 0, left: P.left.target != null ? usd(P.left.target) : null, explain: 'Passed when equity is at or above the target and no positions are open' } : 'none';
     out.minimumTradingDays = 'none';
@@ -252,7 +254,9 @@ async function summary(u) {
     (await db.all('SELECT * FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [uid])).forEach((t) => { tas[t.fs_account] = t; });
     (await db.all('SELECT p.* FROM trade_positions p JOIN trade_accounts t ON t.id=p.acct_id WHERE t.user_id=$1', [uid])).forEach((p) => { (tpos[p.acct_id] = tpos[p.acct_id] || []).push(p); });
   } catch (e) { console.error('finconn trade accounts', e.message); }
-  const views = shown.map((a) => [a, trader.acctView(cat, a, { tas, tpos, pays, ordById, cbOrders, accts, compsAll, today, dd: [], trs: [] })]);
+  // engine (PTE) accounts: equity and open positions from the engine (server/pte/live.js); unreadable -> not live, no room shown
+  const plive = await require('./pte/live').many(Object.values(tas)).catch(() => ({}));
+  const views = shown.map((a) => [a, trader.acctView(cat, a, { tas, tpos, plive, pays, ordById, cbOrders, accts, compsAll, today, dd: [], trs: [] })]);
   const k = (u.kyc || {});
   const kyc = KYC[u.kyc_status] || KYC.none;
   return {

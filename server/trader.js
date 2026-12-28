@@ -47,23 +47,27 @@ async function pointsTotals(uid, balance) {
 // account's own rule snapshot (rules.perpsCheck), the payout quote's reasons and what the trader receives. Nothing is hardcoded here: every number
 // comes from the snapshot (trade_accounts.rules, else rules.snapshotForTrade) and the bridge's payout quote.
 const bestPctOf = (v) => { const n = Number(v); return n > 0 && n <= 1 ? Math.round(n * 1000) / 10 : n; };
-function liveEquity(ta, P) {
+// L: server/pte/live.js many() for the trader's engine (PTE) accounts. Their positions are on the engine only (never in trade_positions),
+// so equity comes from the engine; one that may hold positions but could not be read is unknown (shown as not live, never as room).
+function liveEquity(ta, P, L) {
   const bal = Number(ta.balance);
+  if (ta.engine === 'pte') return require('./pte/live').view(ta, L) || { eq: bal, live: false, open: false, unknown: false };
   try { const F = require('./trade/feed').get(); if (!F || !P.length) return { eq: bal, live: false }; const sm = require('./trade/engine').summary(ta, P, [], (id) => F.quote(id), (id) => F.instrument(id)); return Number.isFinite(sm.equity) ? { eq: sm.equity, live: true } : { eq: bal, live: false }; } catch (e) { return { eq: bal, live: false }; }
 }
 function perpsOverlay(cat, a, x, r, q, ta, C) {
   const P = (C.tpos || {})[ta.id] || [];
   const S = ta.rules && typeof ta.rules === 'object' && ta.rules.mode === 'perps' ? ta.rules : R.snapshotForTrade(cat, a); if (!S) return;
-  const { eq, live } = liveEquity(ta, P);
+  const { eq, live, open, unknown } = liveEquity(ta, P, C.plive);
   const dse = ta.day_start_equity != null ? Number(ta.day_start_equity) : R.dayStartEquity(ta.balance, eq);
-  const ck = R.perpsCheck(S, { equity: eq, dayStartEquity: dse, open: P.length > 0, status: ta.status });
+  const ck = R.perpsCheck(S, { equity: eq, dayStartEquity: dse, open: open != null ? open : P.length > 0, status: ta.status });
+  if (unknown) ck.left = Object.assign({}, ck.left, { daily: null, max: null });
   let reason = ''; try { reason = require('./trade/api').reasonOf(ta) || ''; } catch (e) { reason = ''; }
   if (x.breach && ta.status === 'breached') reason = x.breach;
   const nm = { active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[ta.status] || 'Active';
   const used = Math.max(0, round2(dse - eq)); const dll = S.dll > 0 ? Number(S.dll) : 0; const ml = Number(S.maxLoss) || 0;
   const pay = S.payout || null; const tq = q && q.quote ? q.quote : null;
   const fee = q && q.feeRefund ? Number(q.feeRefund) || 0 : 0; const trader = tq ? Number(tq.traderUsdc) || 0 : 0;
-  x.perps = { tid: 'T' + ta.id, tstatus: ta.status, tname: nm, reason: ta.status === 'active' && !ta.pay_lock ? '' : reason, payLock: ta.pay_lock || null, eq: round2(eq), live, dayStart: round2(dse), dayStartAt: ta.day_start_at || null, lines: ck.lines, left: ck.left,
+  x.perps = { tid: 'T' + ta.id, tstatus: ta.status, tname: nm, reason: ta.status === 'active' && !ta.pay_lock ? '' : reason, payLock: ta.pay_lock || null, eq: round2(eq), live, unknown: !!unknown, dayStart: round2(dse), dayStartAt: ta.day_start_at || null, lines: ck.lines, left: ck.left,
     dll, maxLoss: ml, target: S.target > 0 ? Number(S.target) : 0, lev: S.lev || {}, top10: S.top10 || [], oiPct: S.oiPct, kind: S.kind,
     payout: pay ? { split: pay.split, capFirstPct: pay.capFirstPct, capLaterPct: pay.capLaterPct, capFirstN: pay.capFirstN, firstDays: pay.firstDays, profDayPct: pay.profDayPct, winDayMin: pay.winDayMin, bestDayPct: bestPctOf(pay.bestDayPct), newDay: pay.newDay !== false, payoutMin: pay.payoutMin, feeBack: !!pay.feeBack } : null,
     quote: tq ? { requestable: Number(tq.requestable) || 0, trader, feeRefund: fee, total: round2(trader + fee), cap: Number(tq.cap) || 0, seq: tq.seq, profit: Number(tq.profit) || 0, profitableDays: tq.profitableDays, requiredDays: tq.requiredDays, bestShare: tq.bestDayShare, bestLimit: tq.bestDayLimit, windowStart: tq.windowStart, newDayRequired: !!tq.newDayRequired, newDays: tq.daysSinceLastPayout, gapNext: (tq.reasonsBlocked || []).some((y) => y.code === 'payout_gap') ? tq.nextPayoutDay : null, monthPaid: tq.monthPaid != null ? Number(tq.monthPaid) : null, monthLeft: tq.monthLeft != null ? Number(tq.monthLeft) : null, maxLine: tq.maxLine != null ? Number(tq.maxLine) : null, limitBy: tq.limitBy || null, blocked: (tq.reasonsBlocked || []).map((y) => ({ code: y.code, msg: y.message })) } : null };
@@ -246,9 +250,11 @@ async function boot(user, sessToken, host) {
   const compsAll = ((await content.all()).competitions || []);
   const ACC = []; const HIST = [];
   const tas = {}; const tpos = {}; try { (await db.all('SELECT * FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [uid])).forEach((t) => { tas[t.fs_account] = t; }); (await db.all('SELECT p.* FROM trade_positions p JOIN trade_accounts t ON t.id=p.acct_id WHERE t.user_id=$1', [uid])).forEach((p) => { (tpos[p.acct_id] = tpos[p.acct_id] || []).push(p); }); } catch (e) { console.error('trade accounts', e.message); }
+  // engine (PTE) accounts: live equity and open positions from the engine (short cache; unreadable -> not live, see liveEquity)
+  const plive = await require('./pte/live').many(Object.values(tas)).catch(() => ({}));
   await require('./trade/bridge').preload(accts); // perps payout quotes (rules.payoutQuote) read what this loads
   for (const a of accts) {
-    const x = acctView(cat, a, { tas, tpos, pays, ordById, cbOrders, accts, compsAll, today, dd: daysBy[a.id] || [], trs: tradesBy[a.id] || [] });
+    const x = acctView(cat, a, { tas, tpos, plive, pays, ordById, cbOrders, accts, compsAll, today, dd: daysBy[a.id] || [], trs: tradesBy[a.id] || [] });
     (a.phase === 'closed' ? HIST : ACC).push(x);
   }
 
