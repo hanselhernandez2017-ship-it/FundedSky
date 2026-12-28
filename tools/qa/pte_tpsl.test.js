@@ -68,7 +68,7 @@ test.before(async () => {
     api: () => ({ gate: () => {}, reasonOf: () => null }),
     audit: async (actor, action, target, meta) => { audits.push({ action, target, meta }); },
     notify: async (userId, title, body) => { notes.push({ userId, title, body }); },
-    settleMs: 400, pollMs: 10, syncWaitMs: 200, warnEveryMs: 0
+    settleMs: 400, pollMs: 10, syncWaitMs: 200, warnEveryMs: 0, cancelTtlMs: 1500
   });
 });
 test.after(() => { if (F) F.stop(); });
@@ -219,4 +219,22 @@ test('live figures: an order switches the stream to an at-once read; P&L and Dai
     assert.equal(api.remark(a, st2), null);
   } finally { stop(); for (const t of S.timers) clearInterval(t); rowNow = null; }
   assert.equal(watched.length, 0, 'watchers released on close');
+});
+
+test('cancel all waits for a running TP / SL resize: no fresh OCO comes back; cancel marks expire on their own', async () => {
+  const a = await mkAcct();
+  await buy(a, 0.1);
+  await api.setPositionTpSl(a, { market: 'BTC-PERP', tp: 70000, sl: 60000 });
+  // an add straight on the engine (as a resting order filling later would be): the legs now cover only 0.1 of 0.3
+  await client.call('POST', '/v1/accounts/' + a.ext_id + '/orders', { as: { role: 'trader', subject: 'u' + a.user_id }, read: false, body: { clientOrderId: cid(), instrumentId: BTC, side: 'BUY', type: 'MARKET', qty: '0.2' } });
+  await sleep(30);
+  assert.equal(await posQty(a), 0.3);
+  const [sy, ca] = await Promise.all([api.syncTpSl(a, BTC, 'test'), api.cancelAll(a)]);
+  assert.equal(sy.changed, true, 'the resize ran first');
+  assert.ok(ca.cancelled >= 2, 'cancel all cancelled the new pair too: ' + ca.cancelled);
+  await sleep(40);
+  const L = await legs(a); assert.equal(L.tp.length + L.sl.length, 0, 'no TP / SL left after Cancel All');
+  assert.ok(api._cancellingSize() > 0);
+  await sleep(1600);
+  assert.equal(api._cancellingSize(), 0, 'cancel marks removed after cancelTtlMs');
 });

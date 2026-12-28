@@ -10,6 +10,7 @@
    gone orders (their final status from /history), new fills and funding (/history?after=<last id>), and status changes.
    Every money, rule and permission check is the server's; a refusal comes back as { ok:false, code, message } (http.js). */
 import { api, get, query } from './http.js';
+import { notify } from '../../core/notify.js';
 import { ERR, refuse } from '../adapter.js';
 import { toId, serverId, toCaps, toAccount, toBook, toOrder, toFill, toFunding } from './accounts.js';
 
@@ -357,7 +358,10 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     if (tp !== undefined) body.tp = tp;
     if (sl !== undefined) body.sl = sl;
     const r = await act(serverId(accountId), '/api/trade/tpsl', body);
-    return r.ok === false ? r : { ok: true };
+    if (r.ok === false) return r;
+    /* saved, but an old take profit / stop loss order could not be cancelled and can still fill (the server also rings the bell) */
+    if (r.warning) notify('info', { title: 'Old Take Profit / Stop Loss Still Open', body: r.warning, tone: 'wa', market, sound: 'warning', key: 'tpsl-left:' + market });
+    return { ok: true, warning: r.warning || null, left: Array.isArray(r.left) ? r.left : [] };
   }
 
   async function cancelOrder({ accountId, orderId } = {}) {

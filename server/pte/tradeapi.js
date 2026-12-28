@@ -481,18 +481,29 @@ function create(deps) {
     try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(id)); } catch (e) { return refusal(e, { order: true }); }
     return { order: Object.assign(orderOut(a, x), { status: 'cancelled', reason: 'Cancelled by you' }) };
   }
-  // POST /api/trade/cancel-all { market? }
+  // POST /api/trade/cancel-all { market? }: per market under the TP / SL lock (a resize running at the same time cannot put a fresh
+  // OCO back after the list was read); each market's open orders are read inside its lock. A failure stops at once when nothing was
+  // cancelled yet (the refusal), else the count so far is the answer.
   async function cancelAll(a, market) {
-    const ins = market ? await insOf(String(market)) : null; const L = await live(a);
-    let n = 0;
-    for (const x of L.open) {
-      if (ins && x.instrumentId !== ins.pteId) continue;
-      try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(x.clientOrderId)); n++; } catch (e) {
-        if (e instanceof C().HttpError && ['UNKNOWN_ORDER', 'CANCEL_PENDING'].includes(e.code)) continue;
-        if (n) break;
-        return refusal(e, { order: true });
-      }
+    const ins = market ? await insOf(String(market)) : null; const L0 = await live(a);
+    const markets = [...new Set(L0.open.map((x) => String(x.instrumentId)))].filter((m) => !ins || m === ins.pteId);
+    let n = 0; let stop = null;
+    for (const m of markets) {
+      if (stop) break;
+      await serial(a.id + ':' + m, async () => {
+        const L = await live(a);
+        for (const x of L.open) {
+          if (String(x.instrumentId) !== m) continue;
+          const id = String(x.clientOrderId);
+          // a TP / SL leg is remembered as cancelling (a resize right after must not count it); other orders show until they go
+          try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(id)); n++; if ((ids.orderLeg(id) || {}).leg === 'tp' || (ids.orderLeg(id) || {}).leg === 'sl') markCancelling(id); } catch (e) {
+            if (e instanceof C().HttpError && ['UNKNOWN_ORDER', 'CANCEL_PENDING'].includes(e.code)) continue;
+            stop = e; return;
+          }
+        }
+      });
     }
+    if (stop && !n) return refusal(stop, { order: true });
     return { cancelled: n };
   }
 
@@ -564,6 +575,11 @@ function create(deps) {
   // count them (it would see the old and the new pair and replace again)
   const cancelling = new Map();
   const isCancelling = (cid) => { const t = cancelling.get(cid); if (t && Date.now() - t < o.cancelTtlMs) return true; if (t) cancelling.delete(cid); return false; };
+  // remember a cancel for cancelTtlMs; the entry removes itself (legs nobody looks up again must not pile up)
+  function markCancelling(cid) {
+    const at = Date.now(); cancelling.set(cid, at);
+    const t = setTimeout(() => { if (cancelling.get(cid) === at) cancelling.delete(cid); }, o.cancelTtlMs); if (t.unref) t.unref();
+  }
   // the position's own legs in one market (position OCO legs and filled brackets' legs, on the closing side), newest first
   function posLegs(open, pteId, posQty) {
     const openIds = openIdsOf(open); const side = posQty > 0 ? 'SELL' : 'BUY'; const all = { tp: [], sl: [] };
@@ -577,9 +593,9 @@ function create(deps) {
     const left = [];
     for (const x of legs) {
       const id = String(x.clientOrderId);
-      try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(id)); cancelling.set(id, Date.now()); } catch (e) {
+      try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(id)); markCancelling(id); } catch (e) {
         if (e instanceof C().HttpError && e.code === 'UNKNOWN_ORDER') continue;
-        if (e instanceof C().HttpError && e.code === 'CANCEL_PENDING') { cancelling.set(id, Date.now()); continue; }
+        if (e instanceof C().HttpError && e.code === 'CANCEL_PENDING') { markCancelling(id); continue; }
         left.push({ id, leg: (ids.orderLeg(id) || {}).leg || null, trig: trigOf(x), code: (e && e.code) || 'ERROR' });
       }
     }
@@ -864,7 +880,7 @@ function create(deps) {
 
   return {
     CAPS, POS, handles, state: guard(state), listRow, placeOrder: touching(guard(placeOrder)), closePosition: touching(guard(closePosition)), cancel: touching(guard(cancel)), cancelAll: touching(guard(cancelAll)), setLeverage: guard(setLeverage),
-    limits: guard(limits), modifyOrder: touching(guard(modifyOrder)), setPositionTpSl: touching(guard(setPositionTpSl)), history: guard(history), equity: guard(equity), syncTpSl, afterFills, remark, events: bus,
+    limits: guard(limits), modifyOrder: touching(guard(modifyOrder)), setPositionTpSl: touching(guard(setPositionTpSl)), history: guard(history), equity: guard(equity), syncTpSl, afterFills, remark, events: bus, _cancellingSize: () => cancelling.size,
     markets, ticker, book, trades, candles, stream, effective
   };
 }
