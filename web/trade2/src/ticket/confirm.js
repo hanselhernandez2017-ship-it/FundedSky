@@ -101,13 +101,14 @@ export function setOneClick(ctx, want) {
 
 /* The ticket's size for the chart's Buy / Sell and Shift+B / Shift+S, when it is for this account and market. The ticket's
    TP / SL are prices for the side it was set to, so the other side gets none (dropped: true says there were some).
-   -> { size, tp, sl, reduceOnly, dropped } | null */
+   trail: the ticket's trailing stop ({ by, value, activation? }), sent instead of sl (sl is then only where it starts).
+   -> { size, tp, sl, trail, reduceOnly, dropped } | null */
 export function ticketPreset(ctx, market, side) {
   const s = ctx.store.get();
   const t = s.ticketSize;
   if (!t || t.market !== market || t.accountId !== s.accountId || !(t.size > 0)) return null;
   const same = !t.side || t.side === side;
-  return { size: t.size, tp: same && t.tp != null ? t.tp : null, sl: same && t.sl != null ? t.sl : null, reduceOnly: same && !!t.reduceOnly, dropped: !same && (t.tp != null || t.sl != null) };
+  return { size: t.size, tp: same && t.tp != null ? t.tp : null, sl: same && t.sl != null ? t.sl : null, trail: same && t.trail ? t.trail : null, reduceOnly: same && !!t.reduceOnly, dropped: !same && (t.tp != null || t.sl != null) };
 }
 
 /* For orders from outside the ticket that carry a stop loss: could the loss at that stop go past today's loss room (after the
@@ -115,7 +116,9 @@ export function ticketPreset(ctx, market, side) {
 export async function stopWarn(ctx, req) {
   const a = ctx.account(req.accountId);
   const m = ctx.market(req.market);
-  if (!a || !a.rules || !m || req.reduceOnly || req.sl == null) return '';
+  /* a trailing stop: where it starts (req.trailStart, not sent to the server) */
+  const stop = req.sl != null ? req.sl : req.trail && req.trailStart != null ? req.trailStart : null;
+  if (!a || !a.rules || !m || req.reduceOnly || stop == null) return '';
   let positions = [];
   let orders = [];
   let book = null;
@@ -127,9 +130,9 @@ export async function stopWarn(ctx, req) {
   const funding = tick ? tick.funding || 0 : 0;
   const entry = req.price || (req.triggerPrice ? req.triggerPrice * (1 + (req.side === 'buy' ? 1 : -1) * slip) : tick ? tick.mark : null);
   if (!(entry > 0)) return '';
-  const info = ruleSafeInfo({ account: a, side: req.side, entry, stop: req.sl, step: m.sizeStep, market: m, positions, orders, fee: m.takerFee, slip, funding, book });
+  const info = ruleSafeInfo({ account: a, side: req.side, entry, stop, step: m.sizeStep, market: m, positions, orders, fee: m.takerFee, slip, funding, book });
   if (info.warnSize == null || req.size <= info.warnSize + m.sizeStep / 2) return '';
-  const u = unitLoss({ side: req.side, entry, stop: req.sl, fee: m.takerFee, slip, funding });
+  const u = unitLoss({ side: req.side, entry, stop, fee: m.takerFee, slip, funding });
   if (u == null) return '';
   const loss = req.size * u + info.other;
   const left = usd(info.room, { d: 0 });

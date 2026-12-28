@@ -126,7 +126,8 @@ export function createOverlay(o) {
       out.push({ key: 'pos', price: pos.entryPrice, color: sideCol, style: 0, drag: false, close: !ro, pos, text: sideWord + ' ' + ctx.fmt.size(pos.size, m), pnl: pos.unrealizedPnl, short: sideWord, q: ctx.fmt.size(pos.size, m) });
       const pnlAt = (px) => (px - pos.entryPrice) * pos.size * dir;
       if (pos.tp) out.push({ key: 'tp', kind: 'tp', price: pos.tp, color: t.ok, style: 2, drag: !ro, close: !ro, pos, text: 'TP', pnl: pnlAt(pos.tp), pnlAt, short: 'TP', q: 'TP' });
-      if (pos.sl) out.push({ key: 'sl', kind: 'sl', price: pos.sl, color: t.no, style: 2, drag: !ro, close: !ro, pos, text: 'SL', pnl: pnlAt(pos.sl), pnlAt, short: 'SL', q: 'SL' });
+      /* a trailing stop: the engine moves the line, so it is not dragged (it can still be removed) */
+      if (pos.sl) { const tr = !!pos.slTrail; out.push({ key: 'sl', kind: 'sl', price: pos.sl, color: t.no, style: 2, drag: !ro && !tr, close: !ro, pos, text: tr ? 'Trailing SL' : 'SL', pnl: pnlAt(pos.sl), pnlAt, short: tr ? 'Trail' : 'SL', q: tr ? 'Trailing SL' : 'SL', qs: tr ? 'Trail' : 'SL' }); }
       /* a liquidation price on the winning side of the position (an engine glitch) is not drawn */
       const refPx = ticker && ticker.mark ? ticker.mark : pos.markPrice || pos.entryPrice;
       if (shownLiq(pos.liqPrice, refPx) && (pos.side === 'long' ? pos.liqPrice < refPx : pos.liqPrice > refPx)) out.push({ key: 'liq', price: pos.liqPrice, color: t.wa, style: 1, drag: false, close: false, text: 'Liq. ' + fp(pos.liqPrice), short: 'Liq.', q: 'Liq.' });

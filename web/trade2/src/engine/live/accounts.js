@@ -25,11 +25,18 @@ export const serverId = (id) => (id == null ? null : String(id).replace(/^T/i, '
 /* What an account without `caps` can do: no stop entries, IOC / Post Only or isolated margin, leverage can be changed. */
 const CAPS = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'] };
 
-/* the capability fields that differ by account; a field the server leaves out (or sends empty) keeps today's value */
+/* the capability fields that differ by account; a field the server leaves out (or sends empty) keeps today's value.
+   trailingStop: our own engine has it (an account without `caps`); an engine (PTE) account only when its caps say so. */
 export function toCaps(caps) {
   const c = caps || {};
   const list = (k) => (Array.isArray(c[k]) && c[k].length ? c[k].slice() : CAPS[k].slice());
-  return { orderTypes: list('orderTypes'), tif: list('tif'), marginModes: list('marginModes'), leverageChange: c.leverageChange !== false };
+  return { orderTypes: list('orderTypes'), tif: list('tif'), marginModes: list('marginModes'), leverageChange: c.leverageChange !== false, trailingStop: caps ? c.trailingStop === true : true };
+}
+
+/* a server trailing stop (order.trail) -> { by 'px' | 'pct', value, activation, from, best, active } (null when not trailing) */
+export function toTrail(t) {
+  if (!t || (t.by !== 'px' && t.by !== 'pct') || !(n(t.value) > 0)) return null;
+  return { by: t.by, value: n(t.value), activation: n(t.activation), from: n(t.from), best: n(t.best), active: !!t.active };
 }
 
 /* Account status (section 1 of the plan): payout lock -> payout-review; paused or waiting rule checks -> close-only;
@@ -167,6 +174,8 @@ export function toOrder(o, accountId, extra = {}) {
     tp: null,
     sl: null,
     triggered: isTpSl && n(o.filled) > 0,
+    /* a stop loss whose trigger the engine moves (trailing stop); triggerPrice is where it is now */
+    trail: o.type === 'sl' ? toTrail(o.trail) : null,
     status: orderStatus(o),
     reason: o.reason || '',
     avgFillPrice: n(o.avg),
@@ -209,7 +218,11 @@ export function toBook(st, accountId) {
   const idx = new Map(orders.map((o) => [o.id, o]));
   for (const k of kids) {
     const parent = idx.get(String(k.parent));
-    if (parent) parent[k.type] = n(k.trig);
+    if (parent) {
+      parent[k.type] = n(k.trig);
+      /* a trailing stop waiting for its entry: its distance (the trigger is measured from the first fill) */
+      if (k.type === 'sl' && toTrail(k.trail)) parent.slTrail = toTrail(k.trail);
+    }
   }
   const tpsl = [];
   for (const [k, o] of own) {
@@ -224,7 +237,7 @@ export function toBook(st, accountId) {
       accountId, market: p.market, side: n(p.sz) > 0 ? 'long' : 'short', size: Math.abs(n(p.sz)),
       entryPrice: n(p.entry), markPrice: n(p.mark), notional, leverage: n(p.lev), marginMode: 'cross', margin: n(p.margin),
       maintenanceMargin: n(p.maint) != null ? n(p.maint) : null, maintenanceRate: n(p.mmr), unrealizedPnl: n(p.upnl) || 0, roe: n(p.roe) || 0,
-      liqPrice: n(p.liqPx), tp: tp ? n(tp.trig) : null, sl: sl ? n(sl.trig) : null, fundingPaid: n(p.funding) || 0, realizedPnl: n(p.realized) || 0,
+      liqPrice: n(p.liqPx), tp: tp ? n(tp.trig) : null, sl: sl ? n(sl.trig) : null, slTrail: sl ? toTrail(sl.trail) : null, fundingPaid: n(p.funding) || 0, realizedPnl: n(p.realized) || 0,
       openedAt: ms(p.openedAt), status: p.status || 'open'
     };
   });

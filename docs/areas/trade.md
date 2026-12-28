@@ -75,6 +75,13 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
   built Trade 2, and all unless `trade.v2` is all. Streams never swap markets: an unlisted market is hello `{market: null, unavailable}`
   on both feeds (mids and account events keep flowing); Trade 2 served for an engine account is marked `data-fs-engine` so its
   start-up error offers Open Dashboard instead of the old platform; both pages drop q/book/trades/candle not for the market they asked for. Tests `tools/qa/trade_version_engine.test.js`.
+- **Trailing stop** (our engine only; `engine.js` header, columns `trail_*` on `trade_orders`): the position's one stop loss (type `sl`,
+  whole position) whose trigger the price loop moves with each new best mark, by a price distance or 0.1-50 %, never back (one
+  tightening UPDATE, no account lock). Optional activation price: it waits at its starting level until the mark reaches it. Set on a
+  position (`POST /api/trade/tpsl { trail: { by: 'px'|'pct', value, activation? } }`, starts from the mark) or with an entry order
+  (`POST /api/trade/order { trail }` instead of `sl`, starts from the first fill). Triggers on the mark and fills like a stop; newest
+  stop loss wins as before; it cannot be moved by hand (set a new one). Engine (PTE) accounts: refused (`api.js noTrail`), hidden in
+  Trade 2 (`caps.trailingStop`). Audit `trade.order.tpsl` (with `trail`) and `trade.order.trail_triggered`. Tests `tools/qa/trade_trailing.test.js`.
 - **Audit:** `trade.account.open`, `trade.account.reset`, `trade.liquidated` in `audit`; every fill in `trade_fills` (UPDATE refused by trigger).
 - **Idempotency:** each order carries the browser's `cid`; the same cid on one account returns the first order.
 

@@ -46,7 +46,7 @@ async function chartConfirm(ctx, req, { m, account, pos, ref }) {
   rows.push(['Price', req.price != null ? esc(ctx.fmt.price(req.price, m)) : 'Market \u2248 ' + esc(ctx.fmt.price(ref, m))]);
   rows.push(['Size', esc(ctx.fmt.size(req.size, m)) + ' ' + esc(m.base) + ' \u00b7 ' + esc(ctx.fmt.usd(req.size * ref))]);
   rows.push(['Margin', esc(ctx.fmt.usd(req.reduceOnly ? 0 : increase * ref / lev))]);
-  if (!req.reduceOnly) rows.push(['Take Profit / Stop Loss', req.tp != null || req.sl != null ? '<span class="up">' + (req.tp != null ? esc(ctx.fmt.price(req.tp, m)) : DASH) + '</span> / <span class="dn">' + (req.sl != null ? esc(ctx.fmt.price(req.sl, m)) : DASH) + '</span>' : 'None']);
+  if (!req.reduceOnly) rows.push(['Take Profit / Stop Loss', req.tp != null || req.sl != null || req.trail ? '<span class="up">' + (req.tp != null ? esc(ctx.fmt.price(req.tp, m)) : DASH) + '</span> / <span class="dn">' + (req.trail ? 'Trailing' : req.sl != null ? esc(ctx.fmt.price(req.sl, m)) : DASH) + '</span>' : 'None']);
   const liq = req.reduceOnly ? null : shownLiq(estLiq({ market: m, account, pos, side: req.side, qty: req.size, fill: ref, lev, mode, feeRate }), ref);
   rows.push(['Est. Liquidation', liq ? '<span class="wa">' + esc(ctx.fmt.price(liq, m)) + '</span>' : DASH]);
   rows.push(['Fee (' + (maker ? 'Maker' : 'Taker') + ')', esc(ctx.fmt.usd(req.size * ref * feeRate))]);

@@ -115,6 +115,11 @@ export function tpslForm(ctx, accountId, pos) {
     try { unit = localStorage.getItem(UNIT_KEY) || 'roi'; } catch (e) { /* private mode */ }
     let busy = false;
     let serverMsg = '';
+    /* trailing stop (our engine only): it takes the place of the SL price; the engine moves it, so it is set again, never moved */
+    const canTrail = !!ctx.engine.capabilities.trailingStop;
+    const was = pos.slTrail || null;
+    let trailOn = canTrail && !!was;
+    let trBy = was ? was.by : 'pct';
 
     /* second field <-> price; positive = in the position's favour */
     const toUnit = (px) => {
@@ -143,7 +148,12 @@ export function tpslForm(ctx, accountId, pos) {
     el.innerHTML = '<form class="tb-form" novalidate>'
       + '<div class="tb-note"><span>Entire Position · Triggers On Mark</span></div><div class="tb-units" role="group" aria-label="Show target as">' + [['roi', 'ROI %'], ['chg', 'Change %'], ['pnl', 'PnL $']].map(([v, l]) => '<button type="button" class="tb-chip" data-unit="' + v + '">' + l + '</button>').join('') + '</div>'
       + '<div class="tb-sum"><span>Entry Price</span><b class="num">' + price(pos.entryPrice, m) + '</b><span>Mark Price</span><b class="num" data-mark>' + price(mark, m) + '</b></div>'
-      + pair('tp', 'TP Price', 'Gain', pos.tp) + pair('sl', 'SL Price', 'Loss', pos.sl)
+      + pair('tp', 'TP Price', 'Gain', pos.tp) + '<div data-slpair>' + pair('sl', 'SL Price', 'Loss', pos.sl) + '</div>'
+      + (canTrail ? '<label class="tb-ck"><input type="checkbox" data-trail' + (trailOn ? ' checked' : '') + '><span>Trailing Stop</span></label>'
+        + '<div class="tb-trail" data-trbox' + (trailOn ? '' : ' hidden') + '><div class="tb-pair"><label class="tb-in"><span>Trail By</span><input class="num" data-tr="v" inputmode="decimal" autocomplete="off" value="' + (was ? esc(String(was.value)) : '') + '"></label>'
+        + '<div class="tb-units tb-units2" role="group" aria-label="Trailing distance in">' + [['pct', '%'], ['px', 'USD']].map(([v, l]) => '<button type="button" class="tb-chip" data-trby="' + v + '">' + l + '</button>').join('') + '</div></div>'
+        + '<label class="tb-in"><span>Activation (Optional)</span><input class="num" data-tr="act" data-sep inputmode="decimal" autocomplete="off" value="' + (was && was.activation ? grouped(fixed(was.activation, m.priceDecimals)) : '') + '"></label>'
+        + '<p class="tb-err" data-err="trail" role="alert" hidden></p><p class="tb-trnote" data-trnote></p></div>' : '')
       + '<div class="tb-sum"><span>Expected Profit</span><b class="num" data-exp="tp"></b><span>Expected Loss</span><b class="num" data-exp="sl"></b></div>'
       + '<p class="tb-err" data-server role="alert" hidden></p>'
       + '<div class="tb-foot"><button type="button" class="btn tb-red" data-remove' + (pos.tp || pos.sl ? '' : ' disabled') + '>Remove Both</button><button type="submit" class="btn pri" data-save>Save</button></div></form>';
@@ -159,16 +169,37 @@ export function tpslForm(ctx, accountId, pos) {
       if (above ? v <= mark : v >= mark) return (k === 'tp' ? 'Take profit' : 'Stop loss') + ' must be ' + (above ? 'above' : 'below') + ' the mark price (' + price(mark, m) + ') for a ' + pos.side + '.';
       return '';
     };
-    const changed = (k) => {
+    const changed0 = (k) => {
       const v = parseNum(px(k).value);
       const cur = k === 'tp' ? pos.tp : pos.sl;
       return !(v == null && !cur) && fixed(v, m.priceDecimals) !== fixed(cur, m.priceDecimals);
     };
+    /* the SL counts as changed when its price changed, or when a trailing stop is being turned into a fixed one (trailing off) */
+    const changed = (k) => (k === 'sl' ? !trailOn && (changed0('sl') || !!was) : changed0(k));
+    /* the trailing stop typed here: { T, start, bad } (null when off) */
+    const trq = (k) => q('[data-tr="' + k + '"]');
+    function trailNow() {
+      if (!trailOn) return null;
+      const v = parseNum(trq('v').value);
+      const act = parseNum(trq('act').value);
+      if (v == null) return { T: null, start: null, bad: '' };
+      if (!(v > 0) || !isFinite(v)) return { T: null, start: null, bad: 'Enter a trailing distance above zero.' };
+      const pct = trBy === 'pct' ? v : v / mark * 100;
+      const dist = trBy === 'pct' ? mark * v / 100 : v;
+      const start = Number((Math.round((mark - dir * dist) / m.tick) * m.tick).toFixed(m.priceDecimals));
+      let bad = '';
+      if (pct < 0.1 - 1e-9 || pct > 50 + 1e-9) bad = 'The trailing distance must be between 0.1% and 50%' + (trBy === 'px' ? ' of the price (' + price(mark * 0.001, m) + ' to ' + price(mark * 0.5, m) + ')' : '') + '.';
+      else if (act != null && (!(act > 0) || !isFinite(act))) bad = 'Enter an activation price above 0, or leave it empty.';
+      else if (act != null && (long ? act <= mark : act >= mark)) bad = 'The activation price must be ' + (long ? 'above' : 'below') + ' the mark price (' + price(mark, m) + ') for a ' + pos.side + '.';
+      return { T: { by: trBy, value: v, ...(act != null ? { activation: act } : {}) }, start, bad };
+    }
+    const trailChanged = (tr) => !!tr && !!tr.T && (!was || was.by !== tr.T.by || +was.value !== +tr.T.value || (was.activation || null) !== (tr.T.activation != null ? tr.T.activation : null));
 
     function check() {
       let bad = false;
       const found = {};
-      for (const k of ['tp', 'sl']) {
+      const tr = trailNow();
+      for (const k of trailOn ? ['tp'] : ['tp', 'sl']) {
         const v = parseNum(px(k).value);
         const typed = v != null && !isFinite(v);
         const msg = unitBad[k] || (typed ? 'Enter a number.' : changed(k) ? problem(k, v) : '');
@@ -181,6 +212,20 @@ export function tpslForm(ctx, accountId, pos) {
         vf(k).closest('.tb-in').classList.toggle('bad', !!unitBad[k]);
         if (msg) bad = true;
       }
+      if (canTrail) {
+        q('[data-slpair]').hidden = trailOn;
+        q('[data-trbox]').hidden = !trailOn;
+        el.querySelectorAll('[data-trby]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.trby === trBy)));
+        const msg = tr ? tr.bad : '';
+        const err = q('[data-err="trail"]');
+        setText(err, msg);
+        err.hidden = !msg;
+        trq('v').closest('.tb-in').classList.toggle('bad', !!msg && !/activation/.test(msg));
+        trq('act').closest('.tb-in').classList.toggle('bad', !!msg && /activation/.test(msg));
+        if (msg || (tr && !tr.T)) bad = true;
+        if (trailOn) found.sl = tr && tr.T && !tr.bad ? tr.start : null;
+        setText(q('[data-trnote]'), trailOn ? trailLine(tr) : '');
+      }
       /* no figures while either side is invalid */
       for (const k of ['tp', 'sl']) {
         const v = found[k];
@@ -191,7 +236,15 @@ export function tpslForm(ctx, accountId, pos) {
       }
       setText(q('[data-server]'), serverMsg);
       q('[data-server]').hidden = !serverMsg;
-      q('[data-save]').disabled = busy || bad || !(changed('tp') || changed('sl'));
+      q('[data-save]').disabled = busy || bad || !(changed('tp') || changed('sl') || (trailOn && trailChanged(tr)));
+    }
+    /* where the trailing stop is now (as saved) or where a new one starts */
+    function trailLine(tr) {
+      const up = long ? 'up with each new high' : 'down with each new low';
+      const back = long ? 'never down' : 'never up';
+      if (was && !trailChanged(tr)) return was.active ? 'Now at ' + price(pos.sl, m) + ' · best mark ' + price(was.best, m) + '. It moves ' + up + ', ' + back + '.' : 'Waits at ' + price(pos.sl, m) + ' until the mark price reaches ' + price(was.activation, m) + ', then moves ' + up + ', ' + back + '.';
+      if (!tr || !tr.T || tr.bad) return 'Follows the mark price as it moves your way and never moves back.';
+      return tr.T.activation != null ? 'Starts at ' + price(tr.start, m) + '. Once the mark price reaches ' + price(tr.T.activation, m) + ', it moves ' + up + ', ' + back + '.' : 'Starts at ' + price(tr.start, m) + ' and moves ' + up + ' of the mark price, ' + back + '.';
     }
     function syncUnits() {
       el.querySelectorAll('[data-u]').forEach((x) => setText(x, unit === 'pnl' ? '$' : '%'));
@@ -221,6 +274,8 @@ export function tpslForm(ctx, accountId, pos) {
       if (q('[data-save]').disabled) return;
       const patch = {};
       for (const k of ['tp', 'sl']) if (changed(k)) patch[k] = parseNum(px(k).value);
+      const tr = trailNow();
+      if (trailOn && trailChanged(tr)) { delete patch.sl; patch.trail = tr.T; }
       save(patch, 'TP / SL Saved');
     });
     q('[data-remove]').addEventListener('click', () => save({ tp: null, sl: null }, 'TP / SL Removed'));
@@ -242,6 +297,9 @@ export function tpslForm(ctx, accountId, pos) {
         }
         check();
       }),
+      on(el, 'change', '[data-trail]', (e, c) => { trailOn = c.checked; serverMsg = ''; if (!trailOn && was && !parseNum(px('sl').value)) px('sl').value = grouped(fixed(pos.sl, m.priceDecimals)); check(); if (trailOn) trq('v').focus(); }),
+      on(el, 'input', '[data-tr]', () => { serverMsg = ''; check(); }),
+      on(el, 'click', '[data-trby]', (e, b) => { trBy = b.dataset.trby; serverMsg = ''; check(); }),
       on(el, 'click', '[data-unit]', (e, b) => { unit = b.dataset.unit; try { localStorage.setItem(UNIT_KEY, unit); } catch (err) { /* private mode */ } syncUnits(); check(); }),
       separators(el),
       ctx.engine.subscribe('ticker', { market: pos.market }, (t) => { mark = t.mark; setText(q('[data-mark]'), price(mark, m)); check(); })

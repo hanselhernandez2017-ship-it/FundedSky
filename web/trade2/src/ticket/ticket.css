@@ -99,6 +99,9 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk-ck input:disabled+span{color:var(--fa)}
 .tk-tpsl{display:flex;flex-direction:column;gap:var(--sp-8)}
 .tk-tpsl .tk-help{margin:-4px 0 0}
+.tk-trail{display:flex;flex-direction:column;gap:var(--sp-8)}
+.tk-trail .tk-pair{grid-template-columns:minmax(0,1fr)}
+.tk-trail [data-f="trd"] .tk-sel select{width:60px}
 .tk-pair{display:grid;grid-template-columns:minmax(0,1fr) 144px;gap:var(--sp-8)}
 .tk-pc .tk-sel select{width:60px}
 .tk-pair .tk-in{gap:var(--sp-4);padding:0 var(--sp-12)}

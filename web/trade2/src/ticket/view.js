@@ -35,10 +35,20 @@ function field(id, key, label, inner, extra = '') {
 
 function tpslRow(id, kind, name) {
   const word = kind === 'tp' ? 'Gain' : 'Loss';
-  return '<div class="tk-pair">' + field(id, kind, name + ' Price', '')
+  return '<div class="tk-pair"' + (kind === 'sl' ? ' data-row="slrow"' : '') + '>' + field(id, kind, name + ' Price', '')
     + '<div class="tk-in tk-pc" data-f="' + kind + 'p"><label class="sr" for="' + id + kind + 'p">' + word + '</label><em data-k="' + kind + 'sign"></em><input id="' + id + kind + 'p" data-in="' + kind + 'p" type="text" inputmode="decimal" autocomplete="off" placeholder="' + word + '">'
     + selectHtml('data-in="punit" aria-label="' + name + ' unit"', '<option value="roi">ROI %</option><option value="chg">Chg %</option><option value="pnl">PnL $</option>') + '</div></div>'
     + '<p class="tk-help no" data-help="' + kind + '" hidden></p>';
+}
+
+/* Trailing stop instead of a stop loss price (our engine only, caps.trailingStop): the distance in % or USD and an optional
+   activation price. The engine moves it; the line under it says where it starts. */
+export const TRAIL_TIP = 'A stop loss that follows the mark price as it moves your way and never moves back. It closes the whole position when the mark comes back by the distance you set.';
+function trailRow(id) {
+  return '<label class="tk-ck" data-row="trailck" title="' + esc(TRAIL_TIP) + '"><input type="checkbox" data-in="trail"><span>Trailing Stop</span></label>'
+    + '<div class="tk-trail" hidden><div class="tk-pair">' + field(id, 'trd', 'Trail By', selectHtml('data-in="trunit" aria-label="Trailing distance unit"', '<option value="pct">%</option><option value="px">USD</option>'))
+    + field(id, 'tra', 'Activation', '<span class="tk-tag" title="The stop waits at its starting level until the mark price reaches this price, then follows it">Optional</span>') + '</div>'
+    + '<p class="tk-help no" data-help="trail" hidden></p><p class="tk-help" data-k="trailnote" hidden></p></div>';
 }
 
 function preview(k, label) {
@@ -71,7 +81,7 @@ export function ticketHtml(market, caps, phone) {
     + '<div class="tk-opts">' + (caps.reduceOnly ? '<label class="tk-ck"><input type="checkbox" data-in="ro"><span>Reduce Only <i data-k="locked" hidden>(Locked)</i></span></label>' : '')
     + (caps.orderTpSl ? '<label class="tk-ck" data-row="tpslck" data-tour="tpsl" title="Take Profit / Stop Loss"><input type="checkbox" data-in="tpsl" aria-label="Take Profit / Stop Loss"><span>TP / SL</span></label>' : '')
     + selectHtml('class="tk-tif" data-in="tif" aria-label="Time in force"', tif, 'tk-tifw') + '</div>'
-    + (caps.orderTpSl ? '<p class="tk-help" data-help="tpslno" hidden></p><div class="tk-tpsl" hidden>' + tpslRow(id, 'tp', 'TP') + tpslRow(id, 'sl', 'SL') + '</div>' : '');
+    + (caps.orderTpSl ? '<p class="tk-help" data-help="tpslno" hidden></p><div class="tk-tpsl" hidden>' + tpslRow(id, 'tp', 'TP') + tpslRow(id, 'sl', 'SL') + (caps.trailingStop ? trailRow(id) : '') + '</div>' : '');
   const go = '<div class="tk-err" role="alert" hidden></div><button type="button" class="tk-go" data-act="go" data-tour="submit"></button>';
   const rows = preview('liq', phone ? 'Liq. Price' : 'Liquidation Price') + (phone ? preview('margin', 'Margin') + preview('value', 'Order Value') : preview('value', 'Order Value') + preview('margin', 'Margin Required'))
     + preview('fee', 'Fee') + (phone ? preview('slip', 'Slippage') + preview('max', 'Max Size') : '');

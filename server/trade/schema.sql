@@ -71,6 +71,16 @@ CREATE TABLE IF NOT EXISTS trade_orders (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (acct_id, cid)
 );
+-- Trailing stop (engine.js header "trailing stop"): a stop loss row (type 'sl') whose trigger_px the engine moves. trail_by 'px' (trail_val is
+-- a price distance) or 'pct' (trail_val is a percent of the mark); trail_act: optional activation price (the trigger stays at its starting
+-- level until the mark reaches it); trail_base: the price the starting trigger was measured from (the mark when set on a position, the first
+-- fill's price for an entry order's leg; NULL while that leg waits for its entry); trail_ext: the best mark since it started trailing
+-- (highest for a long, lowest for a short; NULL before activation). NULL trail_by: an ordinary order.
+ALTER TABLE trade_orders ADD COLUMN IF NOT EXISTS trail_by TEXT CHECK (trail_by IN ('px', 'pct'));
+ALTER TABLE trade_orders ADD COLUMN IF NOT EXISTS trail_val NUMERIC;
+ALTER TABLE trade_orders ADD COLUMN IF NOT EXISTS trail_act NUMERIC;
+ALTER TABLE trade_orders ADD COLUMN IF NOT EXISTS trail_base NUMERIC;
+ALTER TABLE trade_orders ADD COLUMN IF NOT EXISTS trail_ext NUMERIC;
 CREATE INDEX IF NOT EXISTS trade_orders_open ON trade_orders(market) WHERE status IN ('open', 'waiting');
 CREATE INDEX IF NOT EXISTS trade_orders_acct ON trade_orders(acct_id, id DESC);
 

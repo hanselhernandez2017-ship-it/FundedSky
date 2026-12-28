@@ -216,7 +216,7 @@ export function createQuick(o) {
     const okTp = t.tp != null && (long ? t.tp > entry : t.tp < entry);
     const okSl = t.sl != null && (long ? t.sl < entry : t.sl > entry);
     if (okTp) req.tp = t.tp;
-    if (okSl) req.sl = t.sl;
+    if (okSl) { if (t.trail) { req.trail = t.trail; req.trailStart = t.sl; } else req.sl = t.sl; }
     if (t.dropped) return { forceConfirm: true, note: 'The ticket\u2019s TP / SL are set for ' + (long ? 'Sell' : 'Buy') + ' orders, so this order has none.' };
     if ((t.tp != null && !okTp) || (t.sl != null && !okSl)) return { forceConfirm: true, note: 'The ticket\u2019s TP / SL don\u2019t fit this price, so this order has none.' };
     return {};
@@ -231,7 +231,7 @@ export function createQuick(o) {
     const ref = side === 'buy' ? ask() : bid();
     const req = { ...base(side, n, st), type: 'market' };
     const extra = withTicket(req, ref);
-    if (extra.note) { delete req.tp; delete req.sl; }
+    if (extra.note) { delete req.tp; delete req.sl; delete req.trail; delete req.trailStart; }
     chartOrder(ctx, req, { ...info(ref), ...extra });
   }
   function atPrice(kind, side, px) {
@@ -243,7 +243,7 @@ export function createQuick(o) {
     const req = { ...base(side, n, st), type: kind === 'limit' ? 'limit' : 'stop-market' };
     if (kind === 'limit') { req.price = px; req.tif = 'gtc'; } else req.triggerPrice = px;
     const extra = withTicket(req, px);
-    if (extra.note) { delete req.tp; delete req.sl; }
+    if (extra.note) { delete req.tp; delete req.sl; delete req.trail; delete req.trailStart; }
     chartOrder(ctx, req, { ...info(px), ...extra });
   }
 

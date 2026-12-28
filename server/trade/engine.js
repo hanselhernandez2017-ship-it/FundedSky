@@ -18,6 +18,15 @@
 //                     maxSlipPct of the mid, after the trader's recently taken depth). What the book cannot cover stays open
 //                     and keeps filling on the next prices, even if the mark moves back. Placed with an entry order, they wait
 //                     until it fills. A position that goes flat cancels its reduce-only orders.
+//             trailing stop: a stop loss (type 'sl', whole position, trail_* columns) whose trigger the price loop moves. It trails
+//                     the mark by a price distance (trail_by 'px') or a percent of the mark ('pct', 0.1% to 50%): each new best mark
+//                     (highest for a long, lowest for a short; trail_ext) moves the trigger to that mark minus (plus) the distance,
+//                     never back: the UPDATE only ever tightens it (trailStep). It starts at the distance from trail_base: the mark when
+//                     set on a position, the first fill's price when placed with an entry order. With an activation price (trail_act)
+//                     it waits at that starting level until the mark reaches the activation price, then trails. It triggers on the
+//                     mark and fills like any stop loss (book walk within maxSlipPct), counts as the position's one stop loss
+//                     (replaceOlder, setPositionTpSl), and cannot be moved by hand (set a new one). Halted or stale: it neither moves
+//                     nor triggers. Engine (PTE) accounts do not have it (api.js refuses `trail` for them).
 // Thin        a market on thinMarkets, on a dex in thinDexes, or with 24h volume under thinVolume ($10M) is thin: leverage at
 //             most thinMaxLev (3) for every account, and for prop accounts an open-interest cap of at most thinOiPct (0.25%)
 //             unless kv trade.markets sets one for that market. limits() says so for the order ticket.
@@ -436,7 +445,9 @@ function create(o) {
       [a.id, a.epoch, f.orderId || null, f.market, f.side, f.px, f.sz, fee, f.liquidity || 'taker', f.kind || 'trade', r6(n.realized), q.mark || null, f.bookPx || null, slip, a.balance, pb, pos ? +pos.entry_px : null, flev]);
     if (f.orderId) {
       await t.q('UPDATE trade_orders SET filled_sz=filled_sz+$2, avg_px=CASE WHEN filled_sz+$2 > 0 THEN (COALESCE(avg_px,0)*filled_sz + $3*$2)/(filled_sz+$2) END, updated_at=now() WHERE id=$1', [f.orderId, f.sz, f.px]);
-      const on = await t.all("UPDATE trade_orders SET status='open', updated_at=now() WHERE parent_id=$1 AND status='waiting' RETURNING id, type, side, sz, trigger_px", [f.orderId]);
+      const on = await t.all("UPDATE trade_orders SET status='open', updated_at=now() WHERE parent_id=$1 AND status='waiting' RETURNING id, type, side, sz, trigger_px, trail_by, trail_val, trail_act, trail_base", [f.orderId]);
+      // a trailing stop leg active for the first time starts from this fill's price (a parked leg coming back keeps its trigger)
+      for (const x of on) if (x.trail_by && x.trail_base == null) await trailStart(t, x, f.px, inst(f.market));
       if (on.length && n.sz && !n.flipped) await replaceOlder(t, a, f, on, n.sz);
     }
     // the position closed (flat) or flipped (one order larger than it): the reduce-only orders and TP/SL that protected it no longer
@@ -466,13 +477,13 @@ function create(o) {
     const side = psz > 0 ? 'sell' : 'buy'; const mine = on.filter((x) => x.side === side && x.sz == null); const kinds = [...new Set(mine.map((x) => x.type))]; if (!kinds.length) return;
     const parked = await t.all("UPDATE trade_orders c SET status='waiting', updated_at=now() FROM trade_orders p WHERE c.parent_id=p.id AND c.acct_id=$1 AND c.market=$2 AND c.status='open' AND c.reduce_only AND c.sz IS NULL AND c.side=$3 AND c.type = ANY($4::text[]) AND c.filled_sz = 0 AND NOT (c.id = ANY($5::bigint[])) AND p.status='open' AND NOT p.reduce_only AND p.id <> COALESCE($6::bigint, 0) RETURNING c.id, c.type, c.trigger_px, c.parent_id",
       [a.id, f.market, side, kinds, on.map((x) => x.id), f.orderId || null]);
-    const gone = await t.all("UPDATE trade_orders SET status='cancelled', reason=CASE WHEN type='tp' THEN $5 ELSE $6 END, updated_at=now() WHERE acct_id=$1 AND market=$2 AND status='open' AND reduce_only AND sz IS NULL AND side=$3 AND type = ANY($4::text[]) AND filled_sz = 0 AND NOT (id = ANY($7::bigint[])) RETURNING id, type, trigger_px",
+    const gone = await t.all("UPDATE trade_orders SET status='cancelled', reason=CASE WHEN type='tp' THEN $5 ELSE $6 END, updated_at=now() WHERE acct_id=$1 AND market=$2 AND status='open' AND reduce_only AND sz IS NULL AND side=$3 AND type = ANY($4::text[]) AND filled_sz = 0 AND NOT (id = ANY($7::bigint[])) RETURNING id, type, trigger_px, trail_by",
       [a.id, f.market, side, kinds, REPLACED.tp, REPLACED.sl, on.map((x) => x.id)]);
     if (parked.length && !gone.length) await auditIn(t, a, 'trade.order.tpsl_replaced', { market: f.market, order: f.orderId, by: mine.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), replaced: [], parked: parked.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, entry: x.parent_id })), position: psz });
     if (!gone.length) return;
     gone.sort((x, y) => (x.type === y.type ? Number(x.id) - Number(y.id) : x.type === 'tp' ? -1 : 1));
     const usd = (v) => '$' + (+v).toLocaleString('en-US', { maximumFractionDigits: 10 }); const label = labelOf(f.market);
-    const was = gone.map((x) => `${TPSL_NAME[x.type]} at ${usd(x.trigger_px)}`).join(' and '); const what = [...new Set(gone.map((x) => x.type))].map((k) => TPSL_NAME[k]).join(' and ');
+    const was = gone.map((x) => `${x.trail_by ? 'trailing stop' : TPSL_NAME[x.type]} at ${usd(x.trigger_px)}`).join(' and '); const what = [...new Set(gone.map((x) => x.type))].map((k) => TPSL_NAME[k]).join(' and ');
     await auditIn(t, a, 'trade.order.tpsl_replaced', { market: f.market, order: f.orderId, by: mine.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), replaced: gone.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), parked: parked.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, entry: x.parent_id })), position: psz });
     // the order that filled may be newer or older than the legs it replaced (a parked leg comes back when its resting entry fills
     // more), so the text says neither: its type (market / limit) and the position's previous legs
@@ -529,7 +540,9 @@ function create(o) {
       profitTarget: k.lines.target != null ? { target: tg, line: k.lines.target, left: k.left.target, progress: tg != null && k.left.target != null ? r2(Math.max(0, Math.min(tg, tg - k.left.target))) : null } : null
     };
   }
-  const orderOut = (r) => ({ id: r.id, cid: r.cid, market: r.market, side: r.side, type: r.type, px: r.px, trig: r.trigger_px, sz: r.sz, filled: +r.filled_sz, avg: r.avg_px, reduceOnly: r.reduce_only, parent: r.parent_id, status: r.status, reason: r.reason, lev: r.lev, at: r.created_at, upd: r.updated_at });
+  // trail (trailing stops only): { by 'px' | 'pct', value, activation, from (trail_base, null while waiting for its entry), best (trail_ext), active }
+  const trailOut = (r) => ({ by: r.trail_by, value: +r.trail_val, activation: r.trail_act != null ? +r.trail_act : null, from: r.trail_base != null ? +r.trail_base : null, best: r.trail_ext != null ? +r.trail_ext : null, active: r.trail_ext != null });
+  const orderOut = (r) => Object.assign({ id: r.id, cid: r.cid, market: r.market, side: r.side, type: r.type, px: r.px, trig: r.trigger_px, sz: r.sz, filled: +r.filled_sz, avg: r.avg_px, reduceOnly: r.reduce_only, parent: r.parent_id, status: r.status, reason: r.reason, lev: r.lev, at: r.created_at, upd: r.updated_at }, r.trail_by ? { trail: trailOut(r) } : {});
   // History for one account's current epoch, newest first. o: { limit (1-500, default 200), before (id: older rows), after (id: newer
   // rows, the `limit` next after it, so catching up never skips one) }. Orders page on (updated_at, id), the order they are listed in; fills and funding on id.
   const ID = /^\d{1,18}$/;
@@ -570,7 +583,9 @@ function create(o) {
     const sz = INS.roundSz(sz0, ins.szDec); if (!(sz > 0)) bad(`The smallest size for ${ins.label} is ${10 ** -ins.szDec}.`);
     let px = null; if (type === 'limit') { const p = num(b.px); if (!(p > 0) || !Number.isFinite(p)) bad('Enter a limit price.'); px = INS.roundPx(p, ins.szDec); }
     const opt = (k) => (b[k] == null || b[k] === '' ? null : num(b[k]) > 0 && Number.isFinite(num(b[k])) ? INS.roundPx(num(b[k]), ins.szDec) : bad(`Enter a valid ${k === 'tp' ? 'take profit' : 'stop loss'} price.`));
-    return { ins, market: m, cid: String(b.cid), side, type, sz, px, reduceOnly: b.reduceOnly === true, tp: opt('tp'), sl: opt('sl') };
+    const sl = opt('sl'); const trail = trailIn(b.trail, ins) || null;
+    if (trail && sl != null) bad(BOTH_SL);
+    return { ins, market: m, cid: String(b.cid), side, type, sz, px, reduceOnly: b.reduceOnly === true, tp: opt('tp'), sl, trail };
   }
   const halted = (ins) => { if (statusNow(ins.id) === 'halted') POL.marketGate('halted'); const q = quote(ins.id); if (!q || q.halted) bad(`Trading in ${ins.label} is paused because its price feed is not live${q && q.haltWhy ? ' (' + q.haltWhy + ')' : ''}. Try again in a moment.`, 409); return q; };
   // the status gate under the row lock (api.js gate() checks the same before the lock). op: 'open' (can add risk, leverage) | 'reduce'
@@ -647,11 +662,16 @@ function create(o) {
         const isLong = dirn > 0;
         if (o.tp != null && (isLong ? o.tp <= refPx : o.tp >= refPx)) bad(`Take profit must be ${isLong ? 'above' : 'below'} the entry price for a ${isLong ? 'long' : 'short'}.`);
         if (o.sl != null && (isLong ? o.sl >= refPx : o.sl <= refPx)) bad(`Stop loss must be ${isLong ? 'below' : 'above'} the entry price for a ${isLong ? 'long' : 'short'}.`);
+        // a trailing stop: its distance and activation against the price this order opens at; the trigger stored now is only a
+        // placeholder (it is measured again from the first fill's price when the leg becomes active, trailStart)
+        const trailPx = o.trail ? trailCheck(o.trail, refPx, isLong, ins, 'the entry price') : null;
         const ord = await t.one('INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,px,sz,lev,reduce_only) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *', [a.id, a.epoch, o.cid, o.market, o.side, o.type, px, sz, lev, o.reduceOnly]);
         for (const [k, px] of [['tp', o.tp], ['sl', o.sl]]) if (px != null) {
           const dir = (k === 'tp') === isLong ? 'above' : 'below';
           await t.q("INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,trigger_px,trigger_dir,sz,lev,reduce_only,parent_id,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9,true,$10,'waiting')", [a.id, a.epoch, o.cid + '~' + k, o.market, isLong ? 'sell' : 'buy', k, px, dir, lev, ord.id]);
         }
+        if (o.trail) await t.q("INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,trigger_px,trigger_dir,sz,lev,reduce_only,parent_id,status,trail_by,trail_val,trail_act) VALUES($1,$2,$3,$4,$5,'sl',$6,$7,NULL,$8,true,$9,'waiting',$10,$11,$12)",
+          [a.id, a.epoch, o.cid + '~sl', o.market, isLong ? 'sell' : 'buy', trailPx, isLong ? 'below' : 'above', lev, ord.id, o.trail.by, o.trail.val, o.trail.act]);
         const fills = [];
         if (w) {
           if (w.filled > 0) fills.push(await fill(t, a, P, O, { orderId: ord.id, market: o.market, side: o.side, sz: w.filled, px: w.avg, liquidity: 'taker', kind: o.reduceOnly ? 'close' : 'trade', bookPx: w.best }));
@@ -726,6 +746,57 @@ function create(o) {
   // a price from the request, rounded like parse(): undefined = not sent, null / '' = remove, else a positive number
   const priceIn = (v, ins, what) => { if (v === undefined) return undefined; if (v === null || v === '') return null; const x = numIn(v); if (!(x > 0) || !Number.isFinite(x)) bad(`Enter a valid ${what} price.`); return INS.roundPx(x, ins.szDec); };
   const TPSL_NAME = { tp: 'take profit', sl: 'stop loss' };
+
+  // ---------- trailing stops (see the header) ----------
+  const TRAIL_MIN = 0.1; const TRAIL_MAX = 50;
+  const BOTH_SL = 'Choose a stop loss price or a trailing stop, not both.';
+  const TRAIL_FIXED = 'A trailing stop moves by itself and cannot be dragged or edited. Set a new stop loss or trailing stop instead.';
+  // the trailing settings from a request: undefined = not sent, null = none, else { by: 'px' | 'pct', val, act (null: trails at once) }
+  function trailIn(v, ins) {
+    if (v === undefined) return undefined; if (v === null || v === '' || v === false) return null;
+    if (typeof v !== 'object' || Array.isArray(v)) bad('Enter a trailing distance.');
+    const by = v.by === 'pct' ? 'pct' : v.by === 'px' || v.by == null ? 'px' : bad('Choose a trailing distance in price or in percent.');
+    const x = numIn(v.value != null ? v.value : v.val); if (!(x > 0) || !Number.isFinite(x)) bad('Enter a trailing distance above zero.');
+    const val = by === 'pct' ? Math.round(x * 1e4) / 1e4 : INS.roundPx(x, ins.szDec);
+    const act = v.activation == null || v.activation === '' ? null : priceIn(v.activation, ins, 'activation');
+    return { by, val, act };
+  }
+  // the trigger at the trailing distance from a price, on the closing side (long: below), rounded like a price; null if not a price
+  function trailTrig(T, from, isLong, ins) {
+    const by = T.by || T.trail_by; const val = +(T.val != null ? T.val : T.trail_val); const d = by === 'pct' ? from * val / 100 : val;
+    const x = INS.roundPx(isLong ? from - d : from + d, ins.szDec); return x > 0 && (isLong ? x < from : x > from) ? x : null;
+  }
+  // a trailing stop checked against ref (the mark, or the price an entry opens at): the distance 0.1% to 50% of ref, the activation price
+  // on the profit side of ref. -> its starting trigger
+  function trailCheck(T, ref, isLong, ins, refName) {
+    const pct = T.by === 'pct' ? T.val : T.val / ref * 100; const usd = (v) => '$' + INS.roundPx(v, ins.szDec).toLocaleString('en-US', { maximumFractionDigits: 10 });
+    if (!(pct >= TRAIL_MIN - 1e-9 && pct <= TRAIL_MAX + 1e-9)) bad(T.by === 'pct' ? `The trailing distance must be between ${TRAIL_MIN}% and ${TRAIL_MAX}%.` : `The trailing distance must be between ${TRAIL_MIN}% and ${TRAIL_MAX}% of the price (${usd(ref * TRAIL_MIN / 100)} to ${usd(ref * TRAIL_MAX / 100)} for ${ins.label} right now).`);
+    if (T.act != null && (isLong ? T.act <= ref : T.act >= ref)) bad(`The activation price must be ${isLong ? 'above' : 'below'} ${refName} for a ${isLong ? 'long' : 'short'}.`);
+    const trig = trailTrig(T, ref, isLong, ins); if (trig == null) bad('That trailing distance is too large for this price.');
+    return trig;
+  }
+  // an entry order's trailing leg becomes active for the first time (fill(), in its transaction): it starts from the fill's price
+  async function trailStart(t, x, from, ins) {
+    const isLong = x.side === 'sell'; const trig = ins ? trailTrig(x, from, isLong, ins) : null; if (trig == null) return;
+    await t.q('UPDATE trade_orders SET trigger_px=$2, trail_base=$3, trail_ext=$4 WHERE id=$1', [x.id, trig, from, x.trail_act == null ? from : null]);
+    x.trigger_px = trig; x.trail_base = from;
+  }
+  // The price loop: a new best mark moves an open trailing stop's trigger. One UPDATE that tightens only (GREATEST for a long's stop,
+  // LEAST for a short's), re-checked against the stored best mark and activation, so a stale row in memory, a second server or a
+  // concurrent cancel can never loosen it or bring it back. It takes no account lock (nothing else is held, so it cannot deadlock).
+  const TRAIL_UP = { sell: "UPDATE trade_orders SET trail_ext=$2, trigger_px=GREATEST(trigger_px, $3), updated_at=now() WHERE id=$1 AND status='open' AND type='sl' AND filled_sz=0 AND trail_by IS NOT NULL AND side='sell' AND (trail_ext IS NULL OR trail_ext < $2) AND (trail_ext IS NOT NULL OR trail_act IS NULL OR trail_act <= $2) RETURNING *",
+    buy: "UPDATE trade_orders SET trail_ext=$2, trigger_px=LEAST(trigger_px, $3), updated_at=now() WHERE id=$1 AND status='open' AND type='sl' AND filled_sz=0 AND trail_by IS NOT NULL AND side='buy' AND (trail_ext IS NULL OR trail_ext > $2) AND (trail_ext IS NOT NULL OR trail_act IS NULL OR trail_act >= $2) RETURNING *" };
+  const trailPushed = new Map(); // acctId -> ms of the last 'acct' event sent for a trailing move (at most one a second)
+  async function trailStep(s, r, mark) {
+    const long = r.side === 'sell'; const ext = r.trail_ext == null ? null : +r.trail_ext; const act = r.trail_act == null ? null : +r.trail_act;
+    if (ext != null ? (long ? mark <= ext : mark >= ext) : act != null && (long ? mark < act : mark > act)) return false;
+    const ins = inst(r.market); const trig = ins ? trailTrig(r, mark, long, ins) : null; if (trig == null) return false;
+    const u = await db.one(TRAIL_UP[r.side], [r.id, mark, trig]); if (!u) return false;
+    if (s.orders.has(r.id)) s.orders.set(r.id, u);
+    const moved = +u.trigger_px !== +r.trigger_px; const now = Date.now();
+    if (moved && now - (trailPushed.get(+u.acct_id) || 0) >= 1000) { trailPushed.set(+u.acct_id, now); E.emit('acct', +u.acct_id, null); }
+    return moved;
+  }
   // a TP / SL on the right side of ref (long: TP above, SL below; short the other way), the same sentences as placeOrder.
   // refName: 'the entry price' (a TP / SL waiting on its entry order) or 'the mark price' (a position's: it triggers on the mark)
   function tpslSide(k, px, isLong, ref, refName) {
@@ -746,20 +817,25 @@ function create(o) {
   async function setPositionTpSl(acctId, market, o = {}) {
     const m = String(market || ''); const ins = INS.ID_RE.test(m) ? inst(m) : null; if (!ins) bad('That market is not available.');
     const b = o && typeof o === 'object' ? o : {}; const want = { tp: priceIn(b.tp, ins, 'take profit'), sl: priceIn(b.sl, ins, 'stop loss') };
-    if (want.tp === undefined && want.sl === undefined) bad('Enter a take profit or stop loss price, or remove one.');
-    const setting = want.tp != null || want.sl != null; const c = await config(); await controls();
+    // trail: a trailing stop as the position's stop loss (instead of an sl price)
+    const T = trailIn(b.trail, ins) || null; if (T && want.sl != null) bad(BOTH_SL);
+    if (want.tp === undefined && want.sl === undefined && !T) bad('Enter a take profit or stop loss price, or remove one.');
+    const setting = want.tp != null || want.sl != null || !!T; const c = await config(); await controls();
     return locked(acctId, async (t, a, P, O) => {
       const pos = P.find((p) => p.market === m); const psz = pos ? +pos.sz : 0; const isLong = psz > 0;
       if (setting) {
         gateIn(a, 'reduce'); if (!psz) bad('There is no open position in that market.', 404);
         const q = halted(ins); const mark = +q.mark; if (!(mark > 0)) bad(`There is no live price for ${ins.label} right now. Try again in a moment.`, 409);
         for (const k of ['tp', 'sl']) if (want[k] != null) tpslSide(k, want[k], isLong, mark, 'the mark price');
+        // a trailing stop starts at its distance from the mark (trails at once, or waits there for its activation price)
+        if (T) { want.sl = trailCheck(T, mark, isLong, ins, 'the mark price'); T.base = mark; }
       }
       let open = O.filter((x) => x.status === 'open').length; let cancelled = 0; const before = {}; const parked = [];
       for (const k of ['tp', 'sl']) {
         const v = want[k]; if (v === undefined) continue;
         const cur = O.filter((x) => x.market === m && x.type === k && x.status === 'open'); before[k] = cur.map((x) => +x.trigger_px);
-        if (v != null && cur.length === 1 && +cur[0].trigger_px === v && cur[0].sz == null && cur[0].side === (isLong ? 'sell' : 'buy')) continue;
+        const tr = k === 'sl' && T ? T : null;
+        if (v != null && !tr && cur.length === 1 && !cur[0].trail_by && +cur[0].trigger_px === v && cur[0].sz == null && cur[0].side === (isLong ? 'sell' : 'buy')) continue;
         // a TP / SL that has started to fill is closing the position now: it can be cancelled, not moved
         if (v != null && cur.some((x) => +x.filled_sz > 0)) bad(`That ${TPSL_NAME[k]} has already triggered and is closing the position.`, 409);
         if (cur.length) {
@@ -770,13 +846,13 @@ function create(o) {
         if (v != null) {
           if (open >= c.maxOpenOrders) bad(`You can have at most ${c.maxOpenOrders} open orders.`);
           const cid = `pos-${k}-${require('crypto').randomBytes(8).toString('hex')}`;
-          await t.q("INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,trigger_px,trigger_dir,sz,lev,reduce_only,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9,true,'open')",
-            [a.id, a.epoch, cid, m, isLong ? 'sell' : 'buy', k, v, (k === 'tp') === isLong ? 'above' : 'below', levOf(a, m)]); open++;
+          await t.q("INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,trigger_px,trigger_dir,sz,lev,reduce_only,status,trail_by,trail_val,trail_act,trail_base,trail_ext) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9,true,'open',$10,$11,$12,$13,$14)",
+            [a.id, a.epoch, cid, m, isLong ? 'sell' : 'buy', k, v, (k === 'tp') === isLong ? 'above' : 'below', levOf(a, m), tr ? tr.by : null, tr ? tr.val : null, tr ? tr.act : null, tr ? tr.base : null, tr && tr.act == null ? tr.base : null]); open++;
         }
       }
       const rows = await t.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND market=$2 AND type IN ('tp','sl') AND status='open' ORDER BY id DESC", [a.id, m]);
       const one = (k) => { const r = rows.find((x) => x.type === k && x.sz == null && x.parent_id == null) || rows.find((x) => x.type === k); return r ? orderOut(r) : null; };
-      await auditIn(t, a, 'trade.order.tpsl', Object.assign({ market: m, tp: want.tp, sl: want.sl, before, cancelled, position: psz }, parked.length ? { parked } : {}));
+      await auditIn(t, a, 'trade.order.tpsl', Object.assign({ market: m, tp: want.tp, sl: want.sl, before, cancelled, position: psz }, T ? { trail: { by: T.by, value: T.val, activation: T.act, from: T.base } } : {}, parked.length ? { parked } : {}));
       return { market: m, tp: one('tp'), sl: one('sl'), cancelled };
     });
   }
@@ -805,6 +881,7 @@ function create(o) {
         if (has('price') || has('size')) bad(`Only the trigger price of a ${name} can be changed.`);
         if (!has('trigger')) bad('Enter a new trigger price.');
         gateIn(a, 'reduce'); if (filled > 0) bad(`That ${name} has already triggered and is closing the position.`, 409);
+        if (r.trail_by) bad(TRAIL_FIXED, 409);
         const trig = priceIn(b.trigger, ins, name); const isLong = r.side === 'sell';
         // waiting on its entry order: against the entry's limit price, as when it was placed; on a position: against the mark
         const parent = r.status === 'waiting' && r.parent_id ? await t.one('SELECT px FROM trade_orders WHERE id=$1', [r.parent_id]) : null;
@@ -843,7 +920,12 @@ function create(o) {
           if (s.free < need) bad(`Not enough margin. This order needs $${need.toFixed(2)} and you have $${Math.max(0, s.free).toFixed(2)} available.`);
         }
         // its own TP / SL still waiting for it: still on the right side of the new entry price
-        if (px !== +r.px) for (const x of O.filter((y) => String(y.parent_id) === String(r.id) && y.status === 'waiting')) tpslSide(x.type, +x.trigger_px, dirn > 0, px, 'the entry price');
+        // (a trailing stop is measured from the fill, so only its distance and activation are checked again and its placeholder moves)
+        if (px !== +r.px) for (const x of O.filter((y) => String(y.parent_id) === String(r.id) && y.status === 'waiting')) {
+          if (!x.trail_by) { tpslSide(x.type, +x.trigger_px, dirn > 0, px, 'the entry price'); continue; }
+          const tp0 = trailCheck({ by: x.trail_by, val: +x.trail_val, act: x.trail_act != null ? +x.trail_act : null }, px, dirn > 0, ins, 'the entry price');
+          await t.q('UPDATE trade_orders SET trigger_px=$2, updated_at=now() WHERE id=$1', [x.id, tp0]);
+        }
       }
       const u = await t.one("UPDATE trade_orders SET px=$2, sz=$3, status=$4, reason=$5, updated_at=now() WHERE id=$1 RETURNING *", [r.id, px, sz, rest > 0 ? 'open' : 'filled', rest > 0 ? r.reason : 'Size lowered to the part already filled']);
       // an order ended at its filled size: its TP / SL are already live on the position (fill() opened them with the first fill)
@@ -945,6 +1027,8 @@ function create(o) {
     if (busy.has(m)) return; busy.add(m);
     try {
       await controls(); const s = byMarket.get(m); const q = quote(m); if (!s || !q || q.halted) return;
+      // trailing stops follow a new best mark first (tighten only), then every order is checked against the same mark
+      if (+q.mark > 0) for (const r of [...s.orders.values()]) if (r.trail_by && r.type === 'sl' && !(+r.filled_sz > 0)) await trailStep(s, r, +q.mark).catch((e) => console.error('[trade] trailing ' + r.id, e.message));
       for (const r of [...s.orders.values()].filter((x) => crosses(x, q)).sort(priority)) await execResting(r.id, r.acct_id).catch((e) => console.error('[trade] order ' + r.id, e.message));
       for (const id of [...s.accts]) await checkLiqFast(id).catch((e) => console.error('[trade] liquidation check ' + id, e.message));
       ticks.price = new Date();
@@ -1001,7 +1085,10 @@ function create(o) {
       const w = take(a, r.market, r.side, lv, sz, bound); if (!(w.filled > 0)) return null;
       try {
         const f = await fill(t, a, P, O, { orderId: r.id, market: r.market, side: r.side, sz: w.filled, px: w.avg, liquidity: 'taker', kind: r.type, bookPx: w.best });
-        const why = (r.type === 'tp' ? 'Take profit' : 'Stop loss') + ' triggered at mark ' + q.mark; const left = r10(sz - w.filled);
+        const tr = r.trail_by ? ` (its stop was at ${+r.trigger_px}${r.trail_ext != null ? ', best mark ' + (+r.trail_ext) : ''})` : '';
+        const why = (r.type === 'tp' ? 'Take profit' : r.trail_by ? 'Trailing stop' : 'Stop loss') + ' triggered at mark ' + q.mark + tr; const left = r10(sz - w.filled);
+        // a trailing stop's first fill: where it had trailed to, for "why did it close there?"
+        if (r.trail_by && !(+r.filled_sz > 0)) await auditIn(t, a, 'trade.order.trail_triggered', { order: r.id, market: r.market, mark: +q.mark, trigger: +r.trigger_px, best: r.trail_ext != null ? +r.trail_ext : null, from: r.trail_base != null ? +r.trail_base : null, by: r.trail_by, value: +r.trail_val, activation: r.trail_act != null ? +r.trail_act : null, filled: w.filled, px: w.avg });
         if (left > 0) await t.q("UPDATE trade_orders SET reason=$2, updated_at=now() WHERE id=$1 AND status='open'", [r.id, `${why}; ${r10(+r.filled_sz + w.filled)} closed so far, the rest closes as the book allows (not enough within ${c.maxSlipPct * 100}%).`]);
         else await t.q("UPDATE trade_orders SET status='filled', reason=$2, updated_at=now() WHERE id=$1", [r.id, why]);
         await afterFill(t, a, P, O); return f;
@@ -1250,6 +1337,7 @@ function create(o) {
   async function sweep() {
     for (const m of [...byMarket.keys()]) await processMarket(m);
     pruneTaken(); ticks.price = new Date();
+    { const old = Date.now() - 10000; for (const [k, v] of trailPushed) if (v < old) trailPushed.delete(k); }
   }
   async function start() {
     await controls(true);
