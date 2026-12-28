@@ -66,7 +66,7 @@ T2('a market entry with TP/SL, then a limit entry with its own TP/SL fills: only
   assert.deepEqual(await kids(lim.order.id), [['tp', 'open', ''], ['sl', 'open', '']]);
   const b = await bells(A); assert.equal(b.length, 1);
   assert.equal(b[0].title, 'Take profit and stop loss replaced on BTC-USD');
-  assert.equal(b[0].body, 'Your BTC-USD limit order filled with its own take profit and stop loss, so the position\'s previous take profit at $110 and stop loss at $90 were cancelled. A position keeps one take profit and one stop loss: the latest to become active.');
+  assert.equal(b[0].body, 'Your BTC-USD limit order filled with its own take profit and stop loss, so the position\'s previous take profit at $110 and stop loss at $90 were cancelled. A position keeps one stop loss and one take profit (one price, or take profit levels): the newest to become active replaces the older one.');
   const au = await audits(A); assert.equal(au.length, 1); assert.deepEqual(au[0].meta.replaced.map((x) => [x.type, x.trig]), [['tp', 110], ['sl', 90]]);
   // the price falls to the older stop: nothing happens; at the newer stop the whole position closes
   prices(89.5); await E.processMarket('BTC-PERP');
@@ -182,7 +182,7 @@ T2('a parked SL comes back when its resting order fills more while the position 
   assert.deepEqual(await open(A), [['tp', 105], ['sl', 89]]);
   // the leg that came back belongs to the EARLIER order: the bell does not call it newer
   const b = await bells(A); assert.equal(b.length, 1); assert.equal(b[0].title, 'Stop loss replaced on BTC-USD');
-  assert.equal(b[0].body, 'Your BTC-USD limit order filled with its own stop loss, so the position\'s previous stop loss at $93 was cancelled. A position keeps one take profit and one stop loss: the latest to become active.');
+  assert.equal(b[0].body, 'Your BTC-USD limit order filled with its own stop loss, so the position\'s previous stop loss at $93 was cancelled. A position keeps one stop loss and one take profit (one price, or take profit levels): the newest to become active replaces the older one.');
 });
 
 // setPositionTpSl on a position that holds the active legs of an entry still resting (partly filled): those legs are parked back to
@@ -253,5 +253,5 @@ T2('saved position SL, then the partly filled entry fills more while the positio
   assert.deepEqual(await open(A), [['tp', 105], ['sl', 89]], 'one of each kind');
   assert.deepEqual(await kids(lim.order.id), [['tp', 'open', ''], ['sl', 'open', '']]);
   const b = await bells(A); assert.equal(b.length, 1);
-  assert.equal(b[0].body, 'Your BTC-USD limit order filled with its own stop loss, so the position\'s previous stop loss at $92 was cancelled. A position keeps one take profit and one stop loss: the latest to become active.');
+  assert.equal(b[0].body, 'Your BTC-USD limit order filled with its own stop loss, so the position\'s previous stop loss at $92 was cancelled. A position keeps one stop loss and one take profit (one price, or take profit levels): the newest to become active replaces the older one.');
 });
