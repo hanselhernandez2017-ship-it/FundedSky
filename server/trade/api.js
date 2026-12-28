@@ -242,10 +242,10 @@ function mount(app, { h, limit }) {
     const n = Math.max(50, Math.min(500, parseInt(req.query.n, 10) || 500)); const before = msIn(req.query, 'before');
     if (pa) { priv(res, iv === '1m' ? 5 : 15); return PTE().candles(clean(req.query.m, 60), iv, n, before); }
     pub(res, iv === '1m' ? 5 : 15);
-    if (before === undefined) return { market: ins.id, iv, candles: await FEED().candles(ins.id, iv, n) };
+    if (before === undefined) return { market: ins.id, iv, candles: await FEED().candles(ins.id, iv, n, 'chart') };
     // before (ms): the n bars that open before it, from the feed's cached last 500 bars only (older than that: an empty list,
     // never an extra Hyperliquid read per scroll)
-    const all = await FEED().candles(ins.id, iv); return { market: ins.id, iv, before, candles: all.filter((b) => b.t < before).slice(-n) }; }));
+    const all = await FEED().candles(ins.id, iv, undefined, 'chart'); return { market: ins.id, iv, before, candles: all.filter((b) => b.t < before).slice(-n) }; }));
 
   // sparklines for many markets in one answer (server/trade/sparks.js): ?m=A,B,C (at most 60) and ?acct= for an engine account.
   // Its own limit, so a long market list never uses up the chart's candle requests; pending ids are asked for again shortly.
@@ -254,7 +254,7 @@ function mount(app, { h, limit }) {
     if (!ids.length) bad('Choose the markets.');
     priv(res, 15);
     if (pa) return require('./sparks').get().get('pte', ids, (id) => PTE().sparkBars(id));
-    const F = FEED(); return require('./sparks').get().get('fs:' + F.name, ids.filter((id) => F.instrument(id)), (id) => F.candles(id, '1h', 25)); }));
+    const F = FEED(); return require('./sparks').get().get('fs:' + F.name, ids.filter((id) => F.instrument(id)), (id) => F.candles(id, '1h', 25, 'bulk')); }));
   app.get('/api/trade/boot', h(async (req, res) => {
     res.set('Cache-Control', 'no-store'); const H = require('../hosts'); const base = H.BASE(); const u = (kind, p) => (base ? H.urlFor(kind, p, base) : p);
     const links = { login: u('app', '/login?next=' + encodeURIComponent('/trade')), signup: u('app', '/signup?next=' + encodeURIComponent('/trade')), checkout: u('checkout', '/'), dashboard: u('app', '/'), home: u('root', '/') };

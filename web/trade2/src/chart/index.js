@@ -516,9 +516,24 @@ function mountChart(el, ctx, opts) {
     buildLegend();
     const src = calc.sourceOf(tf, served);
     let got;
-    try {
-      got = await ctx.engine.getCandles({ market: m.id, tf: src.tf, limit: Math.min(1500, 500 * src.ratio) });
-    } catch (e) {
+    /* a busy or briefly unavailable feed (a 5xx or no connection: the server's market-data budget frees up within the minute) is
+       asked again 1.5 s, 4 s and 8 s later while the loading state stays up; a refusal (4xx, e.code set) shows the error at once */
+    for (let tries = 0; ; tries++) {
+      try {
+        got = await ctx.engine.getCandles({ market: m.id, tf: src.tf, limit: Math.min(1500, 500 * src.ratio) });
+        break;
+      } catch (e) {
+        if (my !== gen) return;
+        if (tries < 3 && !e.code) {
+          await new Promise((r) => setTimeout(r, [1500, 4000, 8000][tries]));
+          if (my !== gen) return;
+          continue;
+        }
+        got = null;
+        break;
+      }
+    }
+    if (!got) {
       if (my !== gen) return;
       loading = false;
       box.classList.remove('dim');

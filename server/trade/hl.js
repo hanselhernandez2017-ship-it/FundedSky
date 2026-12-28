@@ -91,16 +91,20 @@ const subMsg = (sub, on = true) => JSON.stringify({ method: on ? 'subscribe' : '
 // bars, everything else we use 20. We spend at most HL_WEIGHT_PER_MIN (900) in any rolling minute, in tiers, so the market list
 // and mids always fit: market list and mids may use the whole budget, l2Book up to 85%, candles and recent trades up to 60%.
 // A request over its tier is refused at once (503 "busy"), never queued, so a burst of visitors cannot starve fills or prices.
+// prio (candles only): 'chart', the chart a viewer is waiting on, may use up to 80%; 'bulk' (sparklines, 24 h high / low) stops at
+// 40%, so the chart always has 40% (about 12 reads a minute) that background reads cannot take. Without it a market list's sparkline burst (one candleSnapshot per row) used the whole candle tier and the chart of the
+// market just picked was refused at once ("Chart Data Unavailable" after switching markets).
 const weightOf = (b) => {
   const t = b && b.type; if (t === 'l2Book' || t === 'allMids') return 2;
   if (t === 'candleSnapshot') { const r = b.req || {}; const n = Math.max(0, ((+r.endTime || 0) - (+r.startTime || 0)) / (IV_MS[r.interval] || 60e3)); return 20 + Math.ceil(n / 60); }
   return 20;
 };
 const TIER = { metaAndAssetCtxs: 1, allMids: 1, l2Book: 0.75 };
+const PRIO = { chart: 0.8, bulk: 0.4 };
 class Budget {
   constructor(o = {}) { this.perMin = o.perMin || 900; this.low = o.low == null ? 0.5 : o.low; this.now = o.now || Date.now; this.log = []; this.refused = 0; }
   used(t = this.now()) { while (this.log.length && t - this.log[0][0] >= 60000) this.log.shift(); return this.log.reduce((s, x) => s + x[1], 0); }
-  take(body) { const t = this.now(); const w = weightOf(body); const cap = this.perMin * (TIER[body && body.type] || this.low);
+  take(body, prio) { const t = this.now(); const w = weightOf(body); const cap = this.perMin * (PRIO[prio] || TIER[body && body.type] || this.low);
     if (this.used(t) + w > cap) { this.refused++; return false; } this.log.push([t, w]); return true; }
 }
 const busy = () => { const { HttpError } = require('../util'); const e = new HttpError(503, 'Market data is busy right now. Try again in a moment.'); e.code = 'HL_BUDGET'; return e; };
@@ -144,10 +148,14 @@ function live(opts = {}) {
   const budget = opts.budget || new Budget({ perMin: Math.max(100, Math.min(1100, parseInt(process.env.HL_WEIGHT_PER_MIN, 10) || 900)) });
   const backoff = opts.backoff || new Backoff();
   const doFetch = opts.fetch || ((u, o) => fetch(u, o));
-  async function info(body) {
+  // one line a minute while the budget refuses reads (with the count), so a busy chart shows in the logs
+  let saidBusy = 0; let busyN = 0;
+  const noteBusy = (type, prio) => { busyN++; const t = Date.now(); if (t - saidBusy < 60000) return; saidBusy = t;
+    (opts.log || ((m) => console.error(m)))(`[trade] Hyperliquid weight budget full: ${type}${prio ? ' (' + prio + ')' : ''} refused, ${budget.used()}/${budget.perMin} used in the last minute, ${busyN} refused since the last line`); busyN = 0; };
+  async function info(body, prio) {
     const type = (body && body.type) || '?';
     if (backoff.held(type)) throw limited(type);
-    if (!budget.take(body)) throw busy();
+    if (!budget.take(body, prio)) { noteBusy(type, prio); throw busy(); }
     const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 8000);
     try {
       const r = await doFetch(apiUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal });
@@ -170,4 +178,4 @@ function live(opts = {}) {
   return { name: 'hyperliquid', info, socket, budget, backoff, limits: () => backoff.list() };
 }
 
-module.exports = { API, WS, INTERVALS, IV_MS, Budget, Backoff, retryAfterMs, weightOf, num, parseCtx, parseMeta, parseMids, parseBook, parseTrades, parseCandle, parseMessage, subMsg, live, apiUrl, wsUrl };
+module.exports = { API, WS, INTERVALS, IV_MS, Budget, PRIO, Backoff, retryAfterMs, weightOf, num, parseCtx, parseMeta, parseMids, parseBook, parseTrades, parseCandle, parseMessage, subMsg, live, apiUrl, wsUrl };

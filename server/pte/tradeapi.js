@@ -41,6 +41,8 @@ const NOT_FOUND = 'That trading account was not found.';
 const ORDER_NF = 'That order was not found.';
 const UNCERTAIN = 'We could not confirm this with the trading engine. Check Open Orders and Positions before trying again.';
 const DOWN = 'Trading on this account is not available right now. Try again in a moment.';
+// engine error codes refusal() answers with DOWN (503)
+const M2DOWN = new Set(['NOT_CONFIGURED', 'TIMEOUT', 'NETWORK', 'BAD_RESPONSE', 'AUTH_FAILED', 'UNAUTHORIZED', 'INTERNAL']);
 const SETUP = 'This account is still being set up. Try again in a minute.';
 const HALT_MSG = 'Trading on this account is halted by the trading engine. You can cancel waiting orders, but no orders can be placed, changed, closed or filled until it reopens.';
 // [nothing filled, part filled] for an IOC / post-only limit the engine cancelled straight away
@@ -96,7 +98,7 @@ function defaults() {
     api: () => require('../trade/api'),
     audit: (actor, action, target, meta) => require('../core').audit(actor, action, target, meta).catch((e) => console.error('[pte] audit', e.message)),
     notify: (userId, title, body) => require('../core').notify(null, userId, title, body, 'accounts').catch((e) => console.error('[pte] notify', e.message)),
-    syncWaitMs: 1500, cancelTtlMs: 15000, warnEveryMs: 600000,
+    syncWaitMs: 1500, cancelTtlMs: 15000, warnEveryMs: 600000, log: (m) => console.error(m),
     settleMs: 800, pollMs: 120, sleep: (ms) => new Promise((r) => setTimeout(r, ms))
   };
 }
@@ -118,6 +120,15 @@ function create(deps) {
   const get = async (a, s, query) => (await C().call('GET', pathOf(a, s), { as: asOf(a), query })).data;
   const send = (a, method, s, body) => C().call(method, pathOf(a, s), { as: asOf(a), body, read: false });
 
+  // The engine error behind a DOWN answer (code, status, method and path; the engine's text, never a token), one line a minute
+  // per kind, so "not available right now" in the logs says what the engine actually did
+  const downSaid = new Map();
+  function logDown(e, where) {
+    const k = (where || '') + ' ' + e.code + ' ' + (e.method || '') + ' ' + String(e.path || '').replace(/\/accounts\/[^/]+/, '/accounts/:id'); const t = Date.now(); const w = downSaid.get(k);
+    if (w && t - w.at < 60000) { w.n++; return; }
+    if (downSaid.size > 200) downSaid.clear(); downSaid.set(k, { at: t, n: 0 });
+    o.log('[pte] engine unavailable' + (where ? ' (' + where + ')' : '') + ': ' + e.code + (e.status ? ' HTTP ' + e.status : '') + ' on ' + ((e.method || '?') + ' ' + (e.path || '?')) + (e.detail ? ': ' + String(e.detail).slice(0, 160) : '') + (w && w.n ? ' (and ' + w.n + ' more like it in the last minute)' : ''));
+  }
   // An engine error as one of our refusals (a sentence api.js codeOf turns into a code). Anything else is rethrown.
   function refusal(e, ctx) {
     if (!e || e instanceof HttpError || !(e instanceof C().HttpError)) throw e;
@@ -146,6 +157,7 @@ function create(deps) {
       CANCEL_PENDING: ['A cancel is already in progress for this order.', 409]
     };
     const hit = M2[e.code];
+    if (hit && hit[0] === DOWN) logDown(e, c.where);
     if (hit) bad(hit[0], hit[1]);
     // the client's own plain sentence for the rest (invalid tick or size, invalid order...), never the engine's text
     bad(e.message || 'The trading engine refused the request.', e.status === 400 || e.status === 422 ? 400 : 409);
@@ -153,8 +165,9 @@ function create(deps) {
   const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (e) { return refusal(e); } };
 
   // ---------- markets ----------
-  async function insOf(id) {
-    const m = M(); try { await m.ready(); } catch (e) { refusal(e); }
+  // raw: an engine failure is thrown as it is (the chart maps it itself), else it is a refusal
+  async function insOf(id, raw) {
+    const m = M(); try { await m.ready(); } catch (e) { if (raw) throw e; refusal(e); }
     const ins = typeof id === 'string' && m.has(id) ? m.instrument(id) : null; if (!ins) bad('That market is not available.', 404); return ins;
   }
   const oursOf = (pteId) => PI.fromPte(pteId) || String(pteId || '');
@@ -818,7 +831,11 @@ function create(deps) {
   const ticker = guard(async (id) => { await insOf(id); return M().ticker(id); });
   const book = guard(async (id) => { await insOf(id); return M().book(id); });
   const trades = guard(async (id) => { await insOf(id); return M().trades(id); });
-  const candles = guard(async (id, iv, n, before) => { await insOf(id); return M().candles(id, iv, n, before); });
+  // a chart read never answers "trading on this account is not available": an engine failure (also the instrument list, in
+  // insOf) is the chart's own 502 candles_unavailable, as market.js candleFail answers for the candle read itself
+  const candles = async (id, iv, n, before) => { try { await insOf(id, true); return await M().candles(id, iv, n, before); } catch (e) {
+    if (!e || e instanceof HttpError || !(e instanceof C().HttpError)) throw e;
+    if (M2DOWN.has(e.code)) logDown(e, 'chart'); const out = new HttpError(502, 'The chart for this market is not available from the trading engine right now.'); out.apiCode = 'candles_unavailable'; throw out; } };
   // hourly bars for one market's sparkline (/api/trade/sparks), read at the engine client's lowest priority
   const sparkBars = guard(async (id) => { await insOf(id); return (await M().candles(id, '1h', 25, undefined, 'bulk')).candles; });
 

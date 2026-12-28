@@ -241,14 +241,15 @@ class Feed extends EventEmitter {
   }
   // Candles: always the last BARS bars per market and interval (one cache entry each; callers slice what they need). The newest
   // bar is kept current by the candle subscription (liveBar), so a watched chart is refetched only when its cache is old and has
-  // had no live bar for 15 s. Fetches are low priority in the weight budget (hl.js Budget).
-  async candles(id, iv, n = Feed.BARS) {
+  // had no live bar for 15 s. prio: hl.js Budget's candle priority, 'chart' for the chart a viewer waits on, 'bulk' for sparklines
+  // and the 24 h high / low (none: the ordinary low tier).
+  async candles(id, iv, n = Feed.BARS, prio) {
     const ins = this.inst.get(id); if (!ins || !HL.IV_MS[iv]) return [];
     const k = id + '|' + iv; const c = this.bars.get(k); const now = Date.now(); const ttl = iv === '1m' ? 20000 : iv === '5m' ? 60000 : 120000;
     if (c && c.bars && (now - c.at < ttl || now - c.live < 15000)) return c.bars.slice(-n);
     if (c && c.p) return (await c.p).slice(-n);
     const ms = HL.IV_MS[iv]; const req = { coin: ins.coin, interval: iv, startTime: now - ms * Feed.BARS, endTime: now };
-    const e = c || {}; e.p = this.t.info({ type: 'candleSnapshot', req }).then((j) => (j || []).map(HL.parseCandle).filter(Boolean)); this.bars.set(k, e);
+    const e = c || {}; e.p = this.t.info({ type: 'candleSnapshot', req }, prio).then((j) => (j || []).map(HL.parseCandle).filter(Boolean)); this.bars.set(k, e);
     try { const bars = await e.p; Object.assign(e, { bars, at: Date.now(), live: e.live || 0 }); if (this.bars.size > 3000) this.bars.clear(); return bars.slice(-n); }
     catch (err) { if (e.bars) return e.bars.slice(-n); this.bars.delete(k); throw err; } finally { e.p = null; }
   }
@@ -259,7 +260,7 @@ class Feed extends EventEmitter {
   // 24-hour high and low: from the cached hourly bars and the live mid; fetched only for a market someone is watching
   async stats24(id) {
     const q = this.q.get(id) || {}; const e = this.bars.get(id + '|1h'); let L = e && e.bars ? e.bars : null;
-    if (!L && this.watched(id)) L = await this.candles(id, '1h').catch(() => null);
+    if (!L && this.watched(id)) L = await this.candles(id, '1h', Feed.BARS, 'bulk').catch(() => null);
     const lst = (L || []).filter((x) => x.t > Date.now() - 24 * 3600e3 - 3600e3).slice(-24);
     if (!lst.length) return { high: null, low: null };
     return { high: Math.max(...lst.map((x) => x.h), q.mid || 0), low: Math.min(...lst.map((x) => x.l), q.mid || Infinity) };
