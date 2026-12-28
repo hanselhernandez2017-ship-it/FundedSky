@@ -11,7 +11,7 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-28 14:04 UTC, commit 29e6f37 (overnight test round: 14 reviewed fixes — market list request flood ('only BTC works'), engine TP/SL follows position, own-engine newest TP/SL wins + parked entry legs, live engine equity on dashboard, funded accounts stay on our engine, refunds/chargebacks/bans close engine accounts, payouts deny/lock/room fixes, engine accounts always in Trade 2, sync/reconcile fixes, Trade 2 UI and wording). Before: ad3da70. Engine Rollout stays Staff.
+- Last deploy: 2026-12-28 15:53 UTC, commit 1116731 (chart hotfix: Hyperliquid budget priorities — chart keeps the 50% candle ceiling, sparklines/24h high-low capped at 25%; engine chart reads never say account down; Trade 2 chart retries 5xx; budget and engine-DOWN logging). Before: 29e6f37 14:04 UTC (overnight 14 fixes).
 
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
