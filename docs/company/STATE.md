@@ -11,7 +11,7 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-27 21:16 UTC, commit 21e9e03. Trade engine fixes (crossing limit orders bounded at the 5% slippage limit and checked at their real fill price; closing a position keeps another resting entry's TP/SL; old TP/SL cancelled when a position flips), riskscan counts each side of a Reverse flip as its own round trip (expect new latency payout holds), and the new FundedSky Trade (Trade 2) on the server behind Back Office › Trading Platforms › New Trading Platform (kv trade.v2, mode Off at deploy; Staff/Everyone; ?v=1 old platform). Before: 5c8624e Dec 26 21:36 UTC.
+- Last deploy: 2026-12-28 01:19 UTC, commit d52dc30. External trading engine (PTE) integration shipped switched off (Back Office › Settings › Integrations › Trading Engine; Back Office › Trading Engine page, Rollout Off; every account engine 'fs'; workers idle until configured and an engine account exists); Trade 2 account bar (size badge, account number, balance), sticky header gap fix, order panel fixes; Settings › Integrations Save and Test now keeps typed values. Before: 21e9e03 Dec 27 21:16 UTC.
 
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
