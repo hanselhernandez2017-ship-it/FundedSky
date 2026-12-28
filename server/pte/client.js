@@ -153,7 +153,7 @@ class HttpError extends Error {
 const PATH_RE = /^\/(v1\/[A-Za-z0-9._:~%/-]*|health|ready)(\?[A-Za-z0-9._:~%=&,+-]*)?$/;
 function checkPath(p) {
   const s = String(p || '');
-  if (!PATH_RE.test(s) || /\/\/|(^|\/)\.\.?(\/|\?|$)/.test(s.split('?')[0])) throw new TypeError('Not a PTE API path.');
+  if (!PATH_RE.test(s) || /\/\/|(^|\/)\.\.?(\/|\?|$)/.test(s.split('?')[0]) || /%2e|%2f|%5c/i.test(s.split('?')[0])) throw new TypeError('Not a PTE API path.');
   return s;
 }
 function withQuery(p, q) {
