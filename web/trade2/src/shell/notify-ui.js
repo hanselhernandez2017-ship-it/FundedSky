@@ -85,6 +85,12 @@ export function initNotify(ctx) {
       const o = ev.data;
       const why = String(o.reason || '');
       /* only orders the engine dropped on its own: the trader's own cancels stay quiet */
+      /* a newer order's own TP / SL replaced this one (one TP and one SL per position: the newest wins) */
+      if (o.status === 'cancelled' && /^Replaced by the (take profit|stop loss) of a newer order$/.test(why)) {
+        const tp = o.type === 'take-profit';
+        const m = ctx.market(o.market);
+        notify('info', { title: tp ? 'Take Profit Replaced' : 'Stop Loss Replaced', body: pairName(o.market) + ': Your earlier ' + (tp ? 'take profit' : 'stop loss') + (o.triggerPrice != null ? ' at ' + ctx.fmt.price(o.triggerPrice, m) : '') + ' was replaced by the one on your newer order.', tone: 'wa', market: o.market, key: 'tpsl-replaced:' + o.id });
+      }
       if (o.status === 'rejected' || (o.status === 'cancelled' && /^(Reduce Only|Nothing to fill)/.test(why))) notify('fill', { title: o.status === 'rejected' ? 'Order Rejected' : 'Order Cancelled', body: pairName(o.market) + (why ? ': ' + why : ''), tone: 'wa', sound: 'warning', market: o.market });
     }
     if (ev.type === 'funding') notify('info', { title: 'Funding ' + (ev.data.payment >= 0 ? 'Received' : 'Paid'), body: pairName(ev.data.market) + ' ' + ctx.fmt.usd(ev.data.payment, { sign: true }) });

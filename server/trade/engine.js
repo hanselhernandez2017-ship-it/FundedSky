@@ -420,7 +420,8 @@ function create(o) {
       [a.id, a.epoch, f.orderId || null, f.market, f.side, f.px, f.sz, fee, f.liquidity || 'taker', f.kind || 'trade', r6(n.realized), q.mark || null, f.bookPx || null, slip, a.balance, pb, pos ? +pos.entry_px : null, flev]);
     if (f.orderId) {
       await t.q('UPDATE trade_orders SET filled_sz=filled_sz+$2, avg_px=CASE WHEN filled_sz+$2 > 0 THEN (COALESCE(avg_px,0)*filled_sz + $3*$2)/(filled_sz+$2) END, updated_at=now() WHERE id=$1', [f.orderId, f.sz, f.px]);
-      await t.q("UPDATE trade_orders SET status='open', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [f.orderId]);
+      const on = await t.all("UPDATE trade_orders SET status='open', updated_at=now() WHERE parent_id=$1 AND status='waiting' RETURNING id, type, side, sz, trigger_px", [f.orderId]);
+      if (on.length && n.sz && !n.flipped) await replaceOlder(t, a, f, on, n.sz);
     }
     // the position closed (flat) or flipped (one order larger than it): the reduce-only orders and TP/SL that protected it no longer
     // fit, so they are cancelled. Kept: this order; on a flip, its own TP/SL (they protect the new side); and the TP/SL of another
@@ -435,6 +436,24 @@ function create(o) {
     }
     if (PROP(a)) await dayAdd(t, a, { realized: n.realized, fees: fee, trades: 1, volume: f.sz * f.px });
     return fr;
+  }
+  // One take profit and one stop loss per position: the newest wins. When an entry's own TP / SL become active (its first fill,
+  // part or whole) on a position that already has a whole-position TP and/or SL, the older one of the same kind is cancelled in
+  // this same transaction, so there is never a moment with two stops or none. Only kinds the new order has (a new SL alone keeps
+  // the old TP), only legs on the position's closing side, and never a leg that has started to fill (it is closing the position
+  // now). The trader is told (bell, the order's reason, the order answer's `replaced`) and it is audited.
+  const REPLACED = { tp: 'Replaced by the take profit of a newer order', sl: 'Replaced by the stop loss of a newer order' };
+  async function replaceOlder(t, a, f, on, psz) {
+    const side = psz > 0 ? 'sell' : 'buy'; const mine = on.filter((x) => x.side === side && x.sz == null); const kinds = [...new Set(mine.map((x) => x.type))]; if (!kinds.length) return;
+    const gone = await t.all("UPDATE trade_orders SET status='cancelled', reason=CASE WHEN type='tp' THEN $5 ELSE $6 END, updated_at=now() WHERE acct_id=$1 AND market=$2 AND status='open' AND reduce_only AND sz IS NULL AND side=$3 AND type = ANY($4::text[]) AND filled_sz = 0 AND NOT (id = ANY($7::bigint[])) RETURNING id, type, trigger_px",
+      [a.id, f.market, side, kinds, REPLACED.tp, REPLACED.sl, on.map((x) => x.id)]);
+    if (!gone.length) return;
+    gone.sort((x, y) => (x.type === y.type ? Number(x.id) - Number(y.id) : x.type === 'tp' ? -1 : 1));
+    const usd = (v) => '$' + (+v).toLocaleString('en-US', { maximumFractionDigits: 10 }); const label = labelOf(f.market);
+    const was = gone.map((x) => `${TPSL_NAME[x.type]} at ${usd(x.trigger_px)}`).join(' and '); const what = [...new Set(gone.map((x) => x.type))].map((k) => TPSL_NAME[k]).join(' and ');
+    await auditIn(t, a, 'trade.order.tpsl_replaced', { market: f.market, order: f.orderId, by: mine.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), replaced: gone.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), position: psz });
+    await require('../core').notify(t, a.user_id, `${what[0].toUpperCase() + what.slice(1)} replaced on ${label}`, `Your newer ${label} order filled with its own ${what}, so your earlier ${was} ${gone.length > 1 ? 'were' : 'was'} cancelled. A position keeps one take profit and one stop loss: the newest.`, a.fs_account ? 'account?acct=' + a.fs_account : 'accounts');
+    const c = txCtx.get(t); if (c) c.replaced = (c.replaced || []).concat(gone.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, market: f.market })));
   }
 
   // ---------- accounts ----------
@@ -616,7 +635,10 @@ function create(o) {
           else if (left <= 0) await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [ord.id]);
         }
         if (fills.length) await afterFill(t, a, P, O);
-        return { order: orderOut(await t.one('SELECT * FROM trade_orders WHERE id=$1', [ord.id])), fills: fills.map((f) => ({ px: +f.px, sz: +f.sz, fee: +f.fee, slipBps: f.slip_bps })) };
+        const out = { order: orderOut(await t.one('SELECT * FROM trade_orders WHERE id=$1', [ord.id])), fills: fills.map((f) => ({ px: +f.px, sz: +f.sz, fee: +f.fee, slipBps: f.slip_bps })) };
+        // the position's earlier TP / SL this order's own replaced (replaceOlder); left out when none, so the answer is as before
+        const rep = (txCtx.get(t) || {}).replaced; if (rep && rep.length) out.replaced = rep;
+        return out;
       } catch (e) { if (w) w.release(); throw e; }
     });
   }
