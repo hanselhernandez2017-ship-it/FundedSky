@@ -147,6 +147,8 @@ async function request(ta, op, o = {}) {
   return serial(ta.id, async () => {
     ta = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [ta.id]);
     if (!ta) return { pte: true, skipped: 'no trade account' };
+    // a twin of the same webhook may have inserted its row while this one waited: it must not supersede anything
+    if (o.key) { const old = await db.one('SELECT status FROM pte_controls WHERE key=$1', [key]); if (old) return { pte: true, dup: true, status: ta.status, queued: old.status === 'queued' }; }
     const superseded = await supersede(ta.id, op, key);
     if (op === 'close') { if (ta.status === 'closed' || ta.ext_status === 'CLOSED') return { pte: true, already: true, status: 'closed' }; if (['breached', 'liquidated'].includes(ta.status)) return { pte: true, skipped: ta.status, status: ta.status }; }
     const last = op === 'close' ? null : await lastSent(ta.id);
