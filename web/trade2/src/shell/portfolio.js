@@ -8,6 +8,7 @@
 
 import { on } from '../core/dom.js';
 import { mountPortfolioView } from '../portfolio/view.js';
+import { openExport } from '../portfolio/export.js';
 
 /* true while the trade screen is one step back in history, so closing can go back instead of adding an entry */
 let fromTrade = false;
@@ -32,7 +33,7 @@ function initDesktop(root, ctx) {
     undo();
     undo = () => {};
     const signedIn = ctx.store.get().session.signedIn;
-    panel.innerHTML = '<div class="pf-wrap"><header class="pf-title"><h1>Portfolio</h1><span class="mu" data-acct></span><button type="button" class="btn sm" data-pf-close>Back To Trade</button></header>'
+    panel.innerHTML = '<div class="pf-wrap"><header class="pf-title"><h1>Portfolio</h1><span class="mu" data-acct></span>' + (signedIn ? '<button type="button" class="btn sm" data-pf-export>Export CSV</button>' : '') + '<button type="button" class="btn sm" data-pf-close>Back To Trade</button></header>'
       + (signedIn ? '<div class="pf-page"><div class="t2-port pf-top-part"></div><div class="t2-port pf-perf"></div></div>'
         : '<div class="t2-card t2-out"><b>Sign In To Trade</b><p class="mu">Watch any market. Sign in to trade it with a free $50,000 Practice account.</p><button type="button" class="btn pri" data-act="signin">Sign In To Trade</button></div>')
       + '</div>';
@@ -58,7 +59,7 @@ function initDesktop(root, ctx) {
     if (search || single) e.preventDefault();
   };
   addEventListener('keydown', keys, true);
-  const offs = [on(panel, 'click', '[data-pf-close]', close), ctx.store.watch('session', fill)];
+  const offs = [on(panel, 'click', '[data-pf-close]', close), on(panel, 'click', '[data-pf-export]', () => openExport(ctx, { kind: 'fills', days: 30 })), ctx.store.watch('session', fill)];
   fill();
   panel.focus({ preventScroll: true });
   return () => {

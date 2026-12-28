@@ -7,6 +7,7 @@ import { on } from '../core/dom.js';
 import { oneClickOn, setOneClick } from '../ticket/confirm.js';
 import { playSound } from './sound.js';
 import { closeSheets } from './sheet.js';
+import { openShortcuts } from './shortcuts.js';
 import { siteBase } from './links.js';
 
 const KINDS = [['fill', 'Order Fills', 'Fills and rejected orders'], ['tpsl', 'Take Profit / Stop Loss', 'When one of them closes a position'], ['rule', 'Rule Warnings', 'Loss limits and liquidation'], ['alert', 'Price Alerts', 'When a price or PnL alert triggers']];
@@ -45,9 +46,9 @@ const legalRow = () => '<div class="t2-prow t2-pwrap"><span><b>Legal</b><span cl
 export function tradingHtml(ctx, layout) {
   const p = ctx.store.get().prefs || {};
   return '<section class="t2-card t2-set" aria-label="Orders"><h2>Orders</h2>'
-    + sw(ctx, p, 'oneClick', 'One-Click Trading', 'Orders send at once. Large orders, Reverse and Close All still ask.')
+    + sw(ctx, p, 'oneClick', 'One-Click Trading', 'Orders send at once. Large orders, Reverse, Close All and Flatten All still ask.')
     + seg('data-ocmax', 'One-Click Max Order', 'Orders worth more than this share of your starting balance ask first (value includes leverage)', CAPS, capOf(p))
-    + (layout === 'phone' ? '' : sw(ctx, p, 'tradeKeys', 'Trading Hotkeys', 'Shift with B, S, C or X. Press ? for the list'))
+    + (layout === 'phone' ? '' : sw(ctx, p, 'tradeKeys', 'Trading Hotkeys', 'Order keys from your Keyboard Shortcuts') + '<button type="button" class="t2-sw" data-shortcuts><span><b>Keyboard Shortcuts</b><span class="mu">See, change or turn off each key</span></span></button>')
     + seg('data-unit', 'Default Size Unit', '', [['coin', 'Coin'], ['usd', 'USD']], p.sizeUnit === 'usd' ? 'usd' : 'coin')
     + '</section><section class="t2-card t2-set" aria-label="Chart And Prices"><h2>Chart And Prices</h2>'
     + VIEW.map(([k, l, d]) => sw(ctx, p, k, l, d)).join('')
@@ -105,6 +106,7 @@ export function initTrading(root, ctx) {
     }),
     on(root, 'click', '[data-ocmax]', (e, b) => set({ oneClickMax: Number(b.dataset.ocmax) })),
     on(root, 'click', '[data-unit]', (e, b) => set({ sizeUnit: b.dataset.unit })),
+    on(root, 'click', '[data-shortcuts]', () => openShortcuts(ctx)),
     on(root, 'click', '[data-guide]', () => {
       closeSheets();
       setTimeout(() => { if (ctx.startTour) ctx.startTour(); }, 320);

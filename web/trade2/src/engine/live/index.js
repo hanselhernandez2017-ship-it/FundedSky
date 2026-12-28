@@ -7,7 +7,7 @@ import { createStream } from './stream.js';
 import { createMarketData } from './channels.js';
 import { createAccountData } from './actions.js';
 import { toId, serverId, toCaps } from './accounts.js';
-import { get, query } from './http.js';
+import { api, get, query } from './http.js';
 import { createRiskSettings } from './personal.js';
 
 export function createLiveEngine(opts = {}) {
@@ -17,7 +17,7 @@ export function createLiveEngine(opts = {}) {
   let session = null;
   let booting = null;
 
-  const toSession = (me) => ({ signedIn: !!(me && me.canTrade !== false), user: me ? { initials: String(me.first || '').slice(0, 2).toUpperCase() || 'FS', name: me.first || 'Trader' } : null });
+  const toSession = (me) => ({ signedIn: !!(me && me.canTrade !== false), user: me ? { initials: String(me.first || '').slice(0, 2).toUpperCase() || 'FS', name: me.first || 'Trader', tid: me.tid } : null });
   async function getSession() {
     if (session) return session;
     if (!booting) {
@@ -101,6 +101,22 @@ export function createLiveEngine(opts = {}) {
     setPositionTpSl: acc.setPositionTpSl,
     resetPractice: acc.resetPractice,
     getEquityHistory: acc.getEquityHistory,
+
+    /* optional (not in METHODS): the status bar and the saved keyboard shortcuts */
+    async ping() {
+      const t = performance.now();
+      const r = await api('/api/trade/ping');
+      return r && r.ok !== false ? performance.now() - t : null;
+    },
+    feedAge: stream.age,
+    async getHotkeys() {
+      if (!(await signedIn())) return null;
+      return (await get('/api/trade/hotkeys')).keys || {};
+    },
+    async saveHotkeys(keys) {
+      const r = await api('/api/trade/hotkeys', { method: 'POST', body: { keys } });
+      return !(r && r.ok === false);
+    },
     /* optional: Risk Settings (personal risk controls, personal.js) */
     ...createRiskSettings()
   };

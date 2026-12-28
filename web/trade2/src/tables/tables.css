@@ -280,3 +280,13 @@ th .tb-link{font-size:11px;padding:2px}
 .tb-quickwrap+.tb-act{margin-top:8px}
 /* TP / SL waiting on a resting order, under its price */
 .tb .tb-attach{white-space:nowrap}
+
+/* Export CSV and Flatten All */
+.tb-desk .btn.tb-csv{height:28px;border-radius:7px;background:transparent}
+.tb-desk.tb-slim .btn.tb-csv{padding:0 8px}
+.tb-phone .tb-sub{flex-wrap:wrap}
+.tb-phone .tb-sub .tb-csv{margin-left:auto;background:transparent;position:relative;z-index:2}
+.tb-phone .tb-sub .tb-csv::after{content:"";position:absolute;left:0;right:0;top:-7px;bottom:-7px}
+.tb-bulkbtns{display:flex;gap:8px;margin-left:auto}
+.tb-phone .tb-bulk .tb-bulkbtns .btn{margin-left:0}
+.tb-phone:not(.tb-port) .tb-bulk{flex-wrap:wrap}
