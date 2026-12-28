@@ -66,7 +66,7 @@ T2('a market entry with TP/SL, then a limit entry with its own TP/SL fills: only
   assert.deepEqual(await kids(lim.order.id), [['tp', 'open', ''], ['sl', 'open', '']]);
   const b = await bells(A); assert.equal(b.length, 1);
   assert.equal(b[0].title, 'Take profit and stop loss replaced on BTC-USD');
-  assert.equal(b[0].body, 'Your newer BTC-USD order filled with its own take profit and stop loss, so your earlier take profit at $110 and stop loss at $90 were cancelled. A position keeps one take profit and one stop loss: the newest.');
+  assert.equal(b[0].body, 'Your BTC-USD limit order filled with its own take profit and stop loss, so the position\'s previous take profit at $110 and stop loss at $90 were cancelled. A position keeps one take profit and one stop loss: the latest to become active.');
   const au = await audits(A); assert.equal(au.length, 1); assert.deepEqual(au[0].meta.replaced.map((x) => [x.type, x.trig]), [['tp', 110], ['sl', 90]]);
   // the price falls to the older stop: nothing happens; at the newer stop the whole position closes
   prices(89.5); await E.processMarket('BTC-PERP');
@@ -91,7 +91,7 @@ T2('a new SL alone keeps the old TP; a new TP alone keeps the old SL', async () 
   assert.deepEqual(s.replaced.map((x) => x.type), ['sl']);
   assert.deepEqual(await open(A), [['tp', 110], ['sl', 93]]);
   const b = await bells(A); assert.equal(b[0].title, 'Stop loss replaced on BTC-USD');
-  assert.match(b[0].body, /its own stop loss, so your earlier stop loss at \$90 was cancelled\./);
+  assert.match(b[0].body, /^Your BTC-USD market order filled with its own stop loss, so the position's previous stop loss at \$90 was cancelled\./);
   const tp = await E.placeOrder(A, market({ market: 'BTC-PERP', side: 'buy', sz: 1, tp: 108 }));
   assert.deepEqual(tp.replaced.map((x) => x.type), ['tp']);
   assert.deepEqual(await open(A), [['tp', 108], ['sl', 93]]);
@@ -180,4 +180,78 @@ T2('a parked SL comes back when its resting order fills more while the position 
   assert.deepEqual(await kids(lim.order.id), [['tp', 'open', ''], ['sl', 'open', '']]);
   assert.deepEqual(await kids(mk.order.id), [['sl', 'cancelled', RSL]]);
   assert.deepEqual(await open(A), [['tp', 105], ['sl', 89]]);
+  // the leg that came back belongs to the EARLIER order: the bell does not call it newer
+  const b = await bells(A); assert.equal(b.length, 1); assert.equal(b[0].title, 'Stop loss replaced on BTC-USD');
+  assert.equal(b[0].body, 'Your BTC-USD limit order filled with its own stop loss, so the position\'s previous stop loss at $93 was cancelled. A position keeps one take profit and one stop loss: the latest to become active.');
+});
+
+// setPositionTpSl on a position that holds the active legs of an entry still resting (partly filled): those legs are parked back to
+// waiting on their entry, not cancelled, so if the position goes flat the rest of the entry still fills with its stop
+const allLegs = async (A) => (await db.all("SELECT type, status, sz, parent_id FROM trade_orders WHERE acct_id=$1 AND type IN ('tp','sl') AND status IN ('open','waiting') ORDER BY id", [A]));
+const halfFill = async (cid) => {
+  prices(); const A = await user();
+  const lim = await E.placeOrder(A, { cid, market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 2, px: 95, tp: 105, sl: 89 });
+  prices(94.8, 1); F.setBook('BTC-PERP', ladder(94.7, 0.1, 5, 30, -1), [[94.9, 1], [96, 50]]); await E.processMarket('BTC-PERP');
+  assert.equal(+(await db.one('SELECT filled_sz FROM trade_orders WHERE id=$1', [lim.order.id])).filled_sz, 1, 'half filled');
+  assert.deepEqual(await kids(lim.order.id), [['tp', 'open', ''], ['sl', 'open', '']]);
+  prices(95); return { A, lim };
+};
+
+T2('repro: a partly filled entry, the trader saves a new position SL, the position closes flat, the rest of the entry fills: it has a stop', async () => {
+  const { A, lim } = await halfFill('rp-lim-10');
+  const r = await E.setPositionTpSl(A, 'BTC-PERP', { sl: 92 });
+  assert.equal(+r.sl.trig, 92); assert.equal(r.sl.parent, null);
+  assert.equal(r.cancelled, 0, 'the entry\'s SL was parked, not cancelled');
+  assert.deepEqual(await kids(lim.order.id), [['tp', 'open', ''], ['sl', 'waiting', '']], 'the entry\'s SL waits on it again; its TP is untouched');
+  assert.deepEqual(await open(A), [['tp', 105], ['sl', 92]], 'exactly one whole-position leg of each kind: the saved SL and the TP');
+  const au = await db.one("SELECT meta FROM audit WHERE target=$1 AND action='trade.order.tpsl' ORDER BY id DESC LIMIT 1", ['T' + A]);
+  assert.deepEqual(au.meta.parked.map((x) => [x.type, x.trig, String(x.entry)]), [['sl', 89, String(lim.order.id)]]);
+  assert.equal((await bells(A)).length, 0);
+  // flat: the entry's legs all wait on it
+  await E.closePosition(A, 'BTC-PERP', 'rp-close-10');
+  assert.equal((await E.state(A)).sum.positions.length, 0);
+  assert.deepEqual(await kids(lim.order.id), [['tp', 'waiting', ''], ['sl', 'waiting', '']]);
+  assert.deepEqual(await open(A), []);
+  // the rest of the entry fills: a long of 1 with its own TP 105 and SL 89
+  await new Promise((res) => setTimeout(res, 3100));
+  prices(94.5); await E.processMarket('BTC-PERP');
+  assert.equal((await db.one('SELECT status FROM trade_orders WHERE id=$1', [lim.order.id])).status, 'filled');
+  assert.equal(+(await E.state(A)).sum.positions[0].sz, 1);
+  assert.deepEqual(await open(A), [['tp', 105], ['sl', 89]], 'never without a stop');
+  // and the stop works
+  prices(88.5); await E.processMarket('BTC-PERP');
+  assert.equal((await E.state(A)).sum.positions.length, 0, 'the entry\'s stop at 89 closed it');
+});
+
+T2('saving both TP and SL parks both entry legs; removing the position SL parks the entry\'s SL too (it returns with its entry)', async () => {
+  const { A, lim } = await halfFill('rp-lim-11');
+  await E.setPositionTpSl(A, 'BTC-PERP', { tp: 108, sl: 91 });
+  assert.deepEqual(await kids(lim.order.id), [['tp', 'waiting', ''], ['sl', 'waiting', '']]);
+  assert.deepEqual(await open(A), [['tp', 108], ['sl', 91]]);
+  const legs = await allLegs(A); assert.equal(legs.filter((x) => x.status === 'open').length, 2);
+  // moving the saved SL replaces the saved one (it has no entry): cancelled as before
+  const r2 = await E.setPositionTpSl(A, 'BTC-PERP', { sl: 90 });
+  assert.equal(r2.cancelled, 1); assert.deepEqual(await open(A), [['tp', 108], ['sl', 90]]);
+  // a fresh half fill where the position's SL is the entry's own: removing it parks it
+  const { A: B, lim: l2 } = await halfFill('rp-lim-12');
+  const r3 = await E.setPositionTpSl(B, 'BTC-PERP', { sl: null });
+  assert.equal(r3.sl, null); assert.equal(r3.cancelled, 0);
+  assert.deepEqual(await kids(l2.order.id), [['tp', 'open', ''], ['sl', 'waiting', '']]);
+  // the rest of the entry fills while the position is open: its SL comes back (nothing to replace: no bell)
+  await new Promise((res) => setTimeout(res, 3100));
+  prices(94.5); await E.processMarket('BTC-PERP');
+  assert.deepEqual(await open(B), [['tp', 105], ['sl', 89]]);
+  assert.equal((await bells(B)).length, 0);
+});
+
+T2('saved position SL, then the partly filled entry fills more while the position is open: its parked SL replaces the saved one, the bell says so accurately', async () => {
+  const { A, lim } = await halfFill('rp-lim-13');
+  await E.setPositionTpSl(A, 'BTC-PERP', { sl: 92 });
+  await new Promise((res) => setTimeout(res, 3100));
+  prices(94.5); await E.processMarket('BTC-PERP');
+  assert.equal(+(await E.state(A)).sum.positions[0].sz, 2);
+  assert.deepEqual(await open(A), [['tp', 105], ['sl', 89]], 'one of each kind');
+  assert.deepEqual(await kids(lim.order.id), [['tp', 'open', ''], ['sl', 'open', '']]);
+  const b = await bells(A); assert.equal(b.length, 1);
+  assert.equal(b[0].body, 'Your BTC-USD limit order filled with its own stop loss, so the position\'s previous stop loss at $92 was cancelled. A position keeps one take profit and one stop loss: the latest to become active.');
 });

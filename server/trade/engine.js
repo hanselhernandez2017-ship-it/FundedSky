@@ -458,7 +458,10 @@ function create(o) {
     const usd = (v) => '$' + (+v).toLocaleString('en-US', { maximumFractionDigits: 10 }); const label = labelOf(f.market);
     const was = gone.map((x) => `${TPSL_NAME[x.type]} at ${usd(x.trigger_px)}`).join(' and '); const what = [...new Set(gone.map((x) => x.type))].map((k) => TPSL_NAME[k]).join(' and ');
     await auditIn(t, a, 'trade.order.tpsl_replaced', { market: f.market, order: f.orderId, by: mine.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), replaced: gone.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px })), parked: parked.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, entry: x.parent_id })), position: psz });
-    await require('../core').notify(t, a.user_id, `${what[0].toUpperCase() + what.slice(1)} replaced on ${label}`, `Your newer ${label} order filled with its own ${what}, so your earlier ${was} ${gone.length > 1 ? 'were' : 'was'} cancelled. A position keeps one take profit and one stop loss: the newest.`, a.fs_account ? 'account?acct=' + a.fs_account : 'accounts');
+    // the order that filled may be newer or older than the legs it replaced (a parked leg comes back when its resting entry fills
+    // more), so the text says neither: its type (market / limit) and the position's previous legs
+    const ot = f.orderId ? await t.one('SELECT type FROM trade_orders WHERE id=$1', [f.orderId]) : null; const kind = ot && (ot.type === 'limit' || ot.type === 'market') ? ot.type + ' ' : '';
+    await require('../core').notify(t, a.user_id, `${what[0].toUpperCase() + what.slice(1)} replaced on ${label}`, `Your ${label} ${kind}order filled with its own ${what}, so the position's previous ${was} ${gone.length > 1 ? 'were' : 'was'} cancelled. A position keeps one take profit and one stop loss: the latest to become active.`, a.fs_account ? 'account?acct=' + a.fs_account : 'accounts');
     const c = txCtx.get(t); if (c) c.replaced = (c.replaced || []).concat(gone.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, market: f.market })));
   }
 
@@ -718,9 +721,11 @@ function create(o) {
 
   // Set, move or remove the TP and SL of an open position. o: { tp, sl }: a price sets or replaces it, null removes it, left out keeps it.
   // The position's TP / SL are its open reduce-only tp / sl rows on that market (whole position, sz null): a new price cancels every
-  // open row of that type (also ones placed with entry orders) and adds one row; the same price keeps the row as it is. Rows still
-  // 'waiting' on an unfilled entry order belong to that order and are not touched. Setting needs a live, not halted, market and an
-  // account that may reduce (active, paused, payout lock); the trigger must be on the right side of the mark, like placeOrder checks
+  // open row of that type (also ones placed with entry orders) and adds one row, in one transaction; the same price keeps the row as
+  // it is. Rows still 'waiting' on an unfilled entry order belong to that order and are not touched. An open row that belongs to an
+  // entry order still resting (partly filled, not reduce-only, the row not filling) is not cancelled but goes back to 'waiting' on
+  // that order (as replaceOlder parks it), so the rest of that entry never fills without its stop; the parked rows are audited.
+  // Setting needs a live, not halted, market and an account that may reduce (active, paused, payout lock); the trigger must be on the right side of the mark, like placeOrder checks
   // it against the entry price. Removing works like a cancel (any status). -> { market, tp, sl (orders or null), cancelled }
   async function setPositionTpSl(acctId, market, o = {}) {
     const m = String(market || ''); const ins = INS.ID_RE.test(m) ? inst(m) : null; if (!ins) bad('That market is not available.');
@@ -734,14 +739,18 @@ function create(o) {
         const q = halted(ins); const mark = +q.mark; if (!(mark > 0)) bad(`There is no live price for ${ins.label} right now. Try again in a moment.`, 409);
         for (const k of ['tp', 'sl']) if (want[k] != null) tpslSide(k, want[k], isLong, mark, 'the mark price');
       }
-      let open = O.filter((x) => x.status === 'open').length; let cancelled = 0; const before = {};
+      let open = O.filter((x) => x.status === 'open').length; let cancelled = 0; const before = {}; const parked = [];
       for (const k of ['tp', 'sl']) {
         const v = want[k]; if (v === undefined) continue;
         const cur = O.filter((x) => x.market === m && x.type === k && x.status === 'open'); before[k] = cur.map((x) => +x.trigger_px);
         if (v != null && cur.length === 1 && +cur[0].trigger_px === v && cur[0].sz == null && cur[0].side === (isLong ? 'sell' : 'buy')) continue;
         // a TP / SL that has started to fill is closing the position now: it can be cancelled, not moved
         if (v != null && cur.some((x) => +x.filled_sz > 0)) bad(`That ${TPSL_NAME[k]} has already triggered and is closing the position.`, 409);
-        if (cur.length) { const r = await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE id = ANY($1::bigint[]) AND status='open'", [cur.map((x) => x.id), v == null ? 'Removed by you' : `Replaced by a new ${TPSL_NAME[k]}`]); cancelled += r.rowCount; open -= r.rowCount; }
+        if (cur.length) {
+          const pk = await t.all("UPDATE trade_orders c SET status='waiting', updated_at=now() FROM trade_orders p WHERE c.id = ANY($1::bigint[]) AND c.status='open' AND c.parent_id=p.id AND c.reduce_only AND c.sz IS NULL AND c.filled_sz = 0 AND c.side <> p.side AND p.status='open' AND NOT p.reduce_only RETURNING c.id, c.type, c.trigger_px, c.parent_id", [cur.map((x) => x.id)]);
+          parked.push(...pk.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, entry: x.parent_id }))); open -= pk.length;
+          const r = await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE id = ANY($1::bigint[]) AND status='open'", [cur.map((x) => x.id), v == null ? 'Removed by you' : `Replaced by a new ${TPSL_NAME[k]}`]); cancelled += r.rowCount; open -= r.rowCount;
+        }
         if (v != null) {
           if (open >= c.maxOpenOrders) bad(`You can have at most ${c.maxOpenOrders} open orders.`);
           const cid = `pos-${k}-${require('crypto').randomBytes(8).toString('hex')}`;
@@ -751,7 +760,7 @@ function create(o) {
       }
       const rows = await t.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND market=$2 AND type IN ('tp','sl') AND status='open' ORDER BY id DESC", [a.id, m]);
       const one = (k) => { const r = rows.find((x) => x.type === k && x.sz == null && x.parent_id == null) || rows.find((x) => x.type === k); return r ? orderOut(r) : null; };
-      await auditIn(t, a, 'trade.order.tpsl', { market: m, tp: want.tp, sl: want.sl, before, cancelled, position: psz });
+      await auditIn(t, a, 'trade.order.tpsl', Object.assign({ market: m, tp: want.tp, sl: want.sl, before, cancelled, position: psz }, parked.length ? { parked } : {}));
       return { market: m, tp: one('tp'), sl: one('sl'), cancelled };
     });
   }
