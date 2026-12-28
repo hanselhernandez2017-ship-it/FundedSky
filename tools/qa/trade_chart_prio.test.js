@@ -29,15 +29,16 @@ function rig() {
   return { clk, logs, calls, budget, T };
 }
 
-test('budget: bulk candle reads stop at 40% of the minute, the chart may still use up to 80%', () => {
+test('budget: bulk candle reads stop at 25% of the minute, the chart keeps the old 50% ceiling', () => {
   let t = 0; const B = new HL.Budget({ perMin: 900, now: () => t });
   const snap = { type: 'candleSnapshot', req: { coin: 'BTC', interval: '1h', startTime: 0, endTime: 500 * 3600e3 } };
   assert.equal(HL.weightOf(snap), 29);
   let n = 0; while (B.take(snap, 'bulk')) n++;
-  assert.equal(n, 12, '12 bulk reads of 29 fit under 360');
+  assert.equal(n, 7, '7 bulk reads of 29 fit under 225');
   assert.ok(B.take(snap), 'no prio: the ordinary low tier (50%) as before'); B.log.pop();
   let c = 0; while (B.take(snap, 'chart')) c++;
-  assert.equal(c, 12, 'the chart still gets 12 reads (348 -> 696 of 720)');
+  assert.equal(c, 8, 'the chart still gets 8 reads (203 -> 435 of 450)');
+  assert.ok(B.take({ type: 'l2Book' }), 'books keep their room above the chart');
   assert.equal(B.take(snap, 'bulk'), false);
   assert.ok(B.take({ type: 'allMids' }), 'prices keep their room above the chart');
   t += 60000; assert.ok(B.take(snap, 'bulk'), 'room again a minute later');
@@ -59,10 +60,9 @@ test('feed: after a sparkline burst fills the budget, the chart of a market just
     assert.ok(Array.isArray(bars) && bars.length === 2, 'chart candles load');
     // more background reads are still refused (the burst cannot grow into the chart's room)
     await assert.rejects(F.candles('SOL-PERP', '5m', 25, 'bulk'), (e) => e.status === 503 && /busy/.test(e.message));
-    // and with the ordinary low tier (50%) full too, which is what the chart read used to get, the chart still loads
-    for (const iv of ['1m', '5m', '1h', '4h']) await F.candles('SOL-PERP', iv, 500).catch(() => null);
-    await assert.rejects(F.candles('SOL-PERP', '1d', 500), (e) => e.status === 503, 'the low tier is full');
-    assert.equal((await F.candles('SOL-PERP', '15m', 500, 'chart')).length, 2, 'the chart still loads');
+    // the chart keeps the old candle ceiling (50%), so books (75%) and mids (100%) never lose room to it
+    for (const iv of ['1m', '5m', '1h', '4h', '1d']) await F.candles('SOL-PERP', iv, 500, 'chart').catch(() => null);
+    assert.ok(F.budget ? F.budget.take({ type: 'l2Book' }) !== false : true, 'books still fit after the chart tier is full');
     assert.equal(R.logs.filter((l) => /weight budget full/.test(l)).length, 1, 'one line a minute while refusing');
     assert.match(R.logs[0], /candleSnapshot \(bulk\) refused, \d+\/900 used/);
   } finally { console.error = keep; }

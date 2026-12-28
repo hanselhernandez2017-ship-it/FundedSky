@@ -89,10 +89,10 @@ const subMsg = (sub, on = true) => JSON.stringify({ method: on ? 'subscribe' : '
 // ---------- REST weight budget ----------
 // Hyperliquid allows about 1200 weight per minute per IP on /info. l2Book and allMids weigh 2, candleSnapshot 20 plus 1 per 60
 // bars, everything else we use 20. We spend at most HL_WEIGHT_PER_MIN (900) in any rolling minute, in tiers, so the market list
-// and mids always fit: market list and mids may use the whole budget, l2Book up to 85%, candles and recent trades up to 60%.
+// and mids always fit: market list and mids may use the whole budget, l2Book up to 75%, candles and recent trades up to 50%.
 // A request over its tier is refused at once (503 "busy"), never queued, so a burst of visitors cannot starve fills or prices.
-// prio (candles only): 'chart', the chart a viewer is waiting on, may use up to 80%; 'bulk' (sparklines, 24 h high / low) stops at
-// 40%, so the chart always has 40% (about 12 reads a minute) that background reads cannot take. Without it a market list's sparkline burst (one candleSnapshot per row) used the whole candle tier and the chart of the
+// prio (candles only): 'chart', the chart a viewer is waiting on, keeps the old candle ceiling (50%); 'bulk' (sparklines, 24 h high / low)
+// stops at 25%, so the chart always has 25% (about 7 reads a minute) that background reads cannot take, and books and mids lose nothing. Without it a market list's sparkline burst (one candleSnapshot per row) used the whole candle tier and the chart of the
 // market just picked was refused at once ("Chart Data Unavailable" after switching markets).
 const weightOf = (b) => {
   const t = b && b.type; if (t === 'l2Book' || t === 'allMids') return 2;
@@ -100,7 +100,7 @@ const weightOf = (b) => {
   return 20;
 };
 const TIER = { metaAndAssetCtxs: 1, allMids: 1, l2Book: 0.75 };
-const PRIO = { chart: 0.8, bulk: 0.4 };
+const PRIO = { chart: 0.5, bulk: 0.25 };
 class Budget {
   constructor(o = {}) { this.perMin = o.perMin || 900; this.low = o.low == null ? 0.5 : o.low; this.now = o.now || Date.now; this.log = []; this.refused = 0; }
   used(t = this.now()) { while (this.log.length && t - this.log[0][0] >= 60000) this.log.shift(); return this.log.reduce((s, x) => s + x[1], 0); }

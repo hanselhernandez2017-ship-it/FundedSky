@@ -124,10 +124,10 @@ function create(deps) {
   // per kind, so "not available right now" in the logs says what the engine actually did
   const downSaid = new Map();
   function logDown(e, where) {
-    const k = (where || '') + ' ' + e.code + ' ' + (e.method || '') + ' ' + String(e.path || '').replace(/\/accounts\/[^/]+/, '/accounts/:id'); const t = Date.now(); const w = downSaid.get(k);
+    const masked = String(e.path || '').split('?')[0].replace(/\/accounts\/[^/]+/, '/accounts/:id'); const k = (where || '') + ' ' + e.code + ' ' + (e.method || '') + ' ' + masked; const t = Date.now(); const w = downSaid.get(k);
     if (w && t - w.at < 60000) { w.n++; return; }
     if (downSaid.size > 200) downSaid.clear(); downSaid.set(k, { at: t, n: 0 });
-    o.log('[pte] engine unavailable' + (where ? ' (' + where + ')' : '') + ': ' + e.code + (e.status ? ' HTTP ' + e.status : '') + ' on ' + ((e.method || '?') + ' ' + (e.path || '?')) + (e.detail ? ': ' + String(e.detail).slice(0, 160) : '') + (w && w.n ? ' (and ' + w.n + ' more like it in the last minute)' : ''));
+    o.log('[pte] engine unavailable' + (where ? ' (' + where + ')' : '') + ': ' + e.code + (e.status ? ' HTTP ' + e.status : '') + ' on ' + ((e.method || '?') + ' ' + (masked || '?')) + (e.detail ? ': ' + String(e.detail).slice(0, 160) : '') + (w && w.n ? ' (and ' + w.n + ' more like it in the last minute)' : ''));
   }
   // An engine error as one of our refusals (a sentence api.js codeOf turns into a code). Anything else is rethrown.
   function refusal(e, ctx) {
