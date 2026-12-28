@@ -3,6 +3,8 @@
    energy olive and teal. No gold colour (trophies only). */
 .coin-ic{position:relative;display:inline-block;flex:0 0 auto;border-radius:50%;line-height:0;vertical-align:middle}
 .coin-ic>svg{display:block;width:100%;height:100%}
+/* a logo file covers its letter glyph; alt="" shows nothing if it fails, so the glyph stays */
+.coin-ic>img{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:50%}
 /* hairline ring: keeps dark discs visible on the dark theme and pale ones on the light theme */
 .coin-ic::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);pointer-events:none}
 html[data-theme=light] .coin-ic::after{box-shadow:inset 0 0 0 1px rgba(16,18,22,.14)}

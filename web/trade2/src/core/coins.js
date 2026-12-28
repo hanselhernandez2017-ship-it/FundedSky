@@ -1,6 +1,8 @@
-/* Asset logos. coinIcon(market | base, size?) returns an HTML string: the bundled logo for crypto (cryptocurrency-icons,
+/* Asset logos. coinIcon(market | base, size?) returns an HTML string: the coin's logo for crypto (cryptocurrency-icons,
    CC0-1.0, owner approved 2026-12-26) or a drawn FundedSky glyph for stocks, indices, commodities and coins the set does
-   not have. No company logos. Every area shows asset logos through this one function. size in px (default 20); a caller's
+   not have. No company logos.
+   The top coins are inline (core/coins/logos.js, no wait). The others are files in web/trade2/coins, fetched from our own
+   server only when a row shows them, and laid over the letter glyph, which stays visible until then or if the file fails. Every area shows asset logos through this one function. size in px (default 20); a caller's
    CSS may override it with --ci. The glyph colours come from core/coins.css, so they only paint inside the page. */
 import { esc } from './dom.js';
 import { LOGOS } from './coins/logos.js';
@@ -22,16 +24,41 @@ const GLYPHS = {
   NATGAS: ['gas', '<path d="' + FLAME + '"/>']
 };
 
+/* coins with a logo file, web/trade2/coins/<base in lower case>.svg. Only bases whose logo in the set is the SAME asset the
+   perp market trades: the set reuses some tickers for older, unrelated coins (ACT, BEAM, BLZ, OMNI), so those stay glyphs. */
+const FILES = new Set(('1INCH ALGO ANKR ANT APE ARDR ARK ATOM BAL BAND BAT BCH BNT BSV BTG BTT CHZ COMP CRV CVC DAI DASH DCR DENT DGB DOT ELF ENJ EOS ETC FIL FLUX FUN GAS GMT GNO GRT HOT ICP ICX IOST IOTX KMD KNC KSM LOOM LPT LRC LSK MANA MATIC MIOTA MKR MTL NANO NEO NMR OMG ONE ONT OXT PAXG POLY POWR QNT QTUM RAY REN REQ RLC RVN SAND SC SKL SNT SNX STEEM STORJ STX SUSHI SYS THETA TRX TUSD UMA UNI USDC USDT VET WAVES WAX WBTC XEM XLM XMR XTZ XVG YFI ZEC ZEN ZIL ZRX').split(' '));
+/* the set's version: in the address so browsers cache the files for good. Change it whenever a file changes */
+const VER = '0.18.1';
+const ALIAS = { POL: 'MATIC', IOTA: 'MIOTA', WAXP: 'WAX', XBT: 'BTC' };
+/* "a thousand of" markets written with an upper case K (in market ids) */
+const KILO = ['KPEPE', 'KSHIB', 'KBONK', 'KFLOKI', 'KLUNC', 'KDOGS', 'KNEIRO'];
+const TINT = { stocks: 'stk', indices: 'idx', metals: 'ag', energy: 'oil' };
+
+/* the coin behind a market's base: kPEPE and 1000PEPE are PEPE */
+export function coinBase(raw) {
+  const s = String(raw);
+  const k = /^k[A-Z]{3,}/.test(s) || KILO.includes(s.toUpperCase());
+  return (k ? s.slice(1) : s).toUpperCase().replace(/^(?:1000000|10000|1000|1M(?=BABY))(?=[A-Z])/, '');
+}
+
 const own = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null);
 
 export function coinIcon(m, size = 20) {
-  const base = String(typeof m === 'string' ? m.replace(/^[A-Z0-9]+-(?=[A-Z0-9]+-PERP$)|-(?:USD|PERP)$/g, '') : (m && m.base) || '?').toUpperCase();
+  const obj = m && typeof m === 'object' ? m : null;
+  const id = typeof m === 'string' ? m : (obj && obj.id) || '';
+  const raw = String(typeof m === 'string' ? m.replace(/^[A-Z0-9]+-(?=[A-Za-z0-9]+-PERP$)|-(?:USD|PERP)$/g, '') : (obj && obj.base) || '?');
+  const base = raw.toUpperCase();
+  const coin = coinBase(raw);
+  /* a dex-prefixed id (XYZ-NVDA-PERP) or a stock, index, metal or energy market never takes a coin's logo */
+  const crypto = !/^[A-Z0-9]+-[A-Z0-9]+-PERP$/.test(id) && (!obj || !obj.category || obj.category === 'crypto');
   let cls = '';
-  let svg = own(LOGOS, base);
+  let svg = crypto ? own(LOGOS, coin) : null;
   if (!svg) {
-    const g = own(GLYPHS, base) || ['cry', text(base.slice(0, 2), 14, 21)];
+    const g = own(GLYPHS, coin) || [(obj && own(TINT, obj.category)) || 'cry', text(coin.slice(0, 2), 13, 20.6)];
     cls = ' g ci-' + g[0];
     svg = '<svg viewBox="0 0 32 32" focusable="false"><circle cx="16" cy="16" r="16"/>' + g[1] + '</svg>';
+    const file = own(ALIAS, coin) || coin;
+    if (crypto && FILES.has(file)) svg += '<img src="/static/coins/' + file.toLowerCase() + '.svg?v=' + VER + '" alt="" loading="lazy" decoding="async">';
   }
   return '<span class="coin-ic' + cls + '" style="width:var(--ci,' + size + 'px);height:var(--ci,' + size + 'px)" data-coin="' + esc(base) + '" aria-hidden="true">' + svg + '</span>';
 }

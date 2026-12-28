@@ -21,11 +21,15 @@ The engine contract is in [`ENGINE.md`](ENGINE.md). The plan for the real Tradin
 
 ## Asset Logos
 `core/coins.js` `coinIcon(market | base, size)` is the only way to draw an asset icon.
-- Coin logos: inline SVG in `core/coins/logos.js`, from [cryptocurrency-icons](https://github.com/spothq/cryptocurrency-icons)
-  **0.18.1**, licence **CC0 1.0** (owner approved 2026-12-26). Nothing is loaded from outside at runtime. ADA's shadow filter and
-  `<use>` references were flattened so no ids repeat.
+- Coin logos from [cryptocurrency-icons](https://github.com/spothq/cryptocurrency-icons) **0.18.1**, licence **CC0 1.0**
+  (owner approved 2026-12-26). Nothing is loaded from outside at runtime. The top coins are inline in `core/coins/logos.js`
+  (ADA's shadow filter and `<use>` references were flattened so no ids repeat). The rest are files in `web/trade2/coins/`
+  (width/height added, whitespace removed), copied to `/static/coins/` by the build and loaded only when shown. The single-file
+  preview has no server for them, so it shows letter glyphs there.
+- To add one: check the set's `manifest.json` names the SAME asset (it reuses tickers: ACT is Achain, BEAM and BLZ are other
+  coins, OMNI is Omni Layer), add the file and its base to `FILES` in `core/coins.js`. Changed a file? Change `VER`.
 - Stocks, indices, metals, energy and coins the set lacks (HYPE, SUI, TAO) are drawn FundedSky glyphs (no company logos), tinted
-  by category in `core/coins.css`. A new market without a logo gets two letters; add a line to `GLYPHS` for a category tint.
+  by category in `core/coins.css`. A new market without a logo gets two letters; `kPEPE` / `1000PEPE` read as PEPE.
 
 ## File Layout
 ```

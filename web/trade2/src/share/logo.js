@@ -93,7 +93,8 @@ export async function marketLogo(market, theme, html) {
   try {
     const box = host.firstElementChild;
     if (!box) return null;
-    const art = box.matches('svg,img') ? box : box.querySelector('svg,img');
+    /* a logo file lies over its letter glyph: take the file */
+    const art = box.matches('svg,img') ? box : box.querySelector('img') || box.querySelector('svg');
     tint(box, theme);
     const cs = getComputedStyle(box);
     const bg = /^url\("?(data:[^]*?)"?\)$/.exec(cs.backgroundImage);
@@ -107,7 +108,7 @@ export async function marketLogo(market, theme, html) {
     const h = (inner.height || SIZE) * unit;
     const src = !art ? bg[1].replace(/\\"/g, '"') : art.tagName.toLowerCase() === 'img' ? art.getAttribute('src') : svgUrl(art, w, h);
     /* only bundled art: an outside address would taint the canvas */
-    if (!/^data:/.test(src)) return null;
+    if (!/^(?:data:|\/static\/coins\/)/.test(src)) return null;
     const img = await load(src);
     if (!img) return null;
     const out = document.createElement('canvas');

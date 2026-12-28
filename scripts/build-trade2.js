@@ -118,6 +118,9 @@ const size = fs.readFileSync(path.join(ROOT, 'web', 'runtime', 'sizeart.js'), 'u
 const safe = (js) => js.replace(/<\/(script)/gi, '<\\/$1');
 const fill = (s, map) => s.replace(/<!--T2:(\w+)-->/g, (m, k) => map[k]);
 
+/* the coin logo files core/coins.js asks for (/static/coins/x.svg), with their CC0 licence text */
+fs.cpSync(path.join(APP, 'coins'), path.join(DIST, 'static', 'coins'), { recursive: true });
+
 if (LIVE) {
   /* script and styles as files (cached for good: the ?v= is their content), the chart library from build-web.js */
   const hash = (s) => require('crypto').createHash('sha1').update(s).digest('hex').slice(0, 10);

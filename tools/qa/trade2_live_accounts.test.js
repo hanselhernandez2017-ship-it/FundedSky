@@ -125,6 +125,14 @@ test('coin logos and glyphs for live ids', async () => {
   const { coinIcon } = await src('core/coins.js');
   for (const [id, base] of [['BTC-PERP', 'BTC'], ['XYZ-NVDA-PERP', 'NVDA'], ['ETH-USD', 'ETH'], ['XYZ-XYZ100-PERP', 'XYZ100']]) assert.ok(coinIcon(id).includes('data-coin="' + base + '"'), id);
   assert.ok(!coinIcon('BTC-PERP').includes('coin-ic g'));
+  /* logo files: every listed coin has its file and every file is listed; prefixes resolve; stocks and dex markets never take one */
+  const fs = require('fs'); const path = require('path'); const root = path.join(__dirname, '..', '..', 'web', 'trade2');
+  const listed = /const FILES = new Set\(\('([^']+)'\)/.exec(fs.readFileSync(path.join(root, 'src', 'core', 'coins.js'), 'utf8'))[1].split(' ').sort();
+  assert.deepStrictEqual(listed, fs.readdirSync(path.join(root, 'coins')).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4).toUpperCase()).sort());
+  for (const [m, file] of [['1INCH-PERP', '1inch'], ['ATOM-PERP', 'atom'], ['1000SAND-PERP', 'sand'], ['POL-PERP', 'matic'], [{ id: 'KSM-PERP', base: 'KSM', category: 'crypto' }, 'ksm']]) assert.ok(coinIcon(m).includes('/static/coins/' + file + '.svg'), file);
+  assert.ok(coinIcon({ id: 'kPEPE-PERP', base: 'kPEPE' }).includes('>PE</text>'));
+  assert.ok(coinIcon('1000PEPE-PERP').includes('>PE</text>'));
+  for (const m of ['XYZ-DASH-PERP', { id: 'XYZ-BTC-PERP', base: 'BTC', category: 'stocks' }, { id: 'ACT-PERP', base: 'ACT' }]) assert.ok(!/<img|#F7931A/.test(coinIcon(m)), JSON.stringify(m));
 });
 
 test('competition and funded accounts have no phase', async () => {
