@@ -346,3 +346,9 @@ test('breach sentence for each engine rule', () => {
   assert.equal(I.breachMsg('MAINTENANCE_MARGIN', null), 'Maintenance margin reached');
   assert.equal(I.breachMsg('INACTIVITY', null), 'Account rule broken (INACTIVITY)');
 });
+
+test('the real bridge has the kick() ingest calls after applied events (the stubs above would hide a missing export)', () => {
+  const B = require('../../server/trade/bridge');
+  assert.equal(typeof B.kick, 'function');
+  assert.equal(typeof I.configure, 'function');
+});

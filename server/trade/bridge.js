@@ -581,4 +581,4 @@ function stop() { stopped = true; for (const h of timers) { clearInterval(h); cl
 // quoteFor is set when this file loads too, so a caller that preloads works before start() (tests, scripts)
 PQ.quoteFor = quoteFor;
 
-module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, payLockSync, payLockSweep, withPte, LOCK_CANCEL, preload, inputsFor, quoteFor, drain, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };
+module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, payLockSync, payLockSweep, withPte, LOCK_CANCEL, preload, inputsFor, quoteFor, drain, kick, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };

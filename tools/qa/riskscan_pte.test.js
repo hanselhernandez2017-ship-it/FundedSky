@@ -101,6 +101,7 @@ test('database: an open engine flag is an Engine alert on our account; reviewed 
   // the board stored Hold Payouts for it: still listed and run as Alert Only, and act() does nothing for it
   await kvSet('store.risk.detectors', Object.assign({}, ((await db.one("SELECT v FROM kv WHERE k='store.risk.detectors'")) || {}).v || {}, { engine: { on: true, th: [0], sev: 'high', act: 'hold' } }));
   const row = (await RS.detectorList()).find((x) => x.id === 'engine'); assert.equal(row.act, 'alert'); assert.equal(row.label, 'Engine Risk Flag');
+  assert.deepEqual(row.acts, ['alert'], 'the Action list offers only Alert Only'); assert.deepEqual((await RS.detectorList()).find((x) => x.id === 'hft').acts, ['alert', 'hold', 'pause', 'close']);
   assert.equal(await RS.act({ key: 'engine:' + id, id: 'RK-RPTE' + RUN + 'F', type: 'engine', uids: [uid], accts: [a.fs] }, 'hold', U()), false);
 });
 

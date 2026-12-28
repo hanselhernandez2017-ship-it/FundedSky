@@ -24,6 +24,8 @@ const DEF = {
 };
 // Rules that never hold, pause or close, whatever the board stored for them (the plan: engine flags are an extra signal only)
 const ALERT_ONLY = ['engine'];
+// the actions a rule may be set to (detectorList acts: Alert Only rules offer only 'alert')
+const ACTS = ['alert', 'hold', 'pause', 'close'];
 // Futures-only detectors (contract limits, the CME daily close and weekend, news windows) no longer run. Their old alerts stay in the
 // store and stay readable; the entries stay in DEF so old alert types, names and audit lines still resolve.
 const RETIRED = ['contracts', 'weekend', 'news'];
@@ -250,7 +252,7 @@ const ORDER = ['lev', 'oi', 'funding', 'latency', 'engine', 'hedge', 'copy', 'gr
 async function detectorList() {
   const st = (await kv('store.risk.detectors')) || {};
   return ORDER.filter((id) => DEF[id]).map((id) => { const c = Object.assign({}, DEF[id], st[id] || {}); const ret = RETIRED.includes(id);
-    return { id, label: NAME[id] || id, desc: DESC[id] || '', on: ret ? false : c.on !== false, retired: ret, th: c.th, sev: c.sev, act: ALERT_ONLY.includes(id) ? 'alert' : c.act }; });
+    return { id, label: NAME[id] || id, desc: DESC[id] || '', on: ret ? false : c.on !== false, retired: ret, th: c.th, sev: c.sev, act: ALERT_ONLY.includes(id) ? 'alert' : c.act, acts: ALERT_ONLY.includes(id) ? ['alert'] : ACTS }; });
 }
 
 // opts.dryRun: run the detectors over the last opts.days days (default 7) and return what they would raise, without storing,

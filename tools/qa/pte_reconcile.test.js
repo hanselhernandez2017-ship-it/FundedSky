@@ -130,6 +130,28 @@ test('differences: balance, fills count, status, phase, unknown engine account; 
   assert.equal(rep.behind.length, 1); assert.equal(rep.behind[0].ext, A.ext); assert.equal(rep.compared, 1);
 });
 
+test('a passed evaluation that moved on (it has a child account) matches engine PASSED; without a child it is a difference', async () => {
+  const eb = acct(B.ext); const was = eb.status; const kid = TAG + '-2K';
+  eb.status = 'PASSED';
+  await db.q("UPDATE trade_accounts SET status='passed', ext_status='PASSED' WHERE id=$1", [B.taId]);
+  await db.q("UPDATE accounts SET phase='closed' WHERE id=$1", [B.fsId]);
+  try {
+    let w = whats(await RC.nightly());
+    assert.ok(w.includes(B.ext + ' account phase'), 'closed without a next account is still reported: ' + JSON.stringify(w));
+    await db.q(`INSERT INTO accounts SELECT (jsonb_populate_record(NULL::accounts, to_jsonb(a) || jsonb_build_object('id', $1::text, 'parent_id', $2::text, 'kind', 'funded', 'phase', 'active', 'order_id', NULL))).* FROM accounts a WHERE a.id=$2`, [kid, B.fsId]);
+    const rep = await RC.nightly(); w = whats(rep);
+    assert.ok(!w.some((x) => x.startsWith(B.ext + ' ')), 'no difference for the passed account that moved on: ' + JSON.stringify(w));
+    await db.q("UPDATE trade_accounts SET status='closed' WHERE id=$1", [B.taId]);
+    w = whats(await RC.nightly());
+    assert.ok(!w.some((x) => x.startsWith(B.ext + ' ')), 'our trade account closed after the move is a match too: ' + JSON.stringify(w));
+  } finally {
+    await db.q('DELETE FROM accounts WHERE id=$1', [kid]);
+    eb.status = was;
+    await db.q("UPDATE trade_accounts SET status='active', ext_status=$2 WHERE id=$1", [B.taId, was]);
+    await db.q("UPDATE accounts SET phase='active' WHERE id=$1", [B.fsId]);
+  }
+});
+
 test('lag: behind for longer than the grace -> one alert per account and cursor, with the ingester state; caught up -> nothing', async () => {
   alerts.length = 0;
   let r = await RC.lagCheck();

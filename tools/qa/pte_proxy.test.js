@@ -5,6 +5,7 @@
 //
 //   node tools/dev/pte-fake/server.js --port 8791 --delay 50 &
 //   PTE_BASE=http://127.0.0.1:8791 QA_NO_LIMIT=1 bash tools/dev/lane.sh up pte-proxy
+//   (without QA_NO_LIMIT=1 the run still passes, slower: a 429 from the order rate limit waits and retries)
 //   PTE_FAKE=http://127.0.0.1:8791 FS_PORT=8171 DATABASE_URL=postgres://postgres@localhost:5433/fs_pte_proxy node --test tools/qa/pte_proxy.test.js
 //
 // It makes its own users, sessions, accounts and engine account and removes our rows at the end (the fake keeps its memory).
@@ -40,7 +41,15 @@ function req(method, path, { tok, body } = {}) {
   });
 }
 const get = (p, tok) => req('GET', p, { tok });
-const post = (p, tok, body) => req('POST', p, { tok, body: body || {} });
+// the order routes allow 40 requests a minute per IP (api.js W(40, 'trade-order')); a lane started without QA_NO_LIMIT=1 answers
+// 429 during the 50-open-orders check, so a 429 waits for the window and sends the same request again (same cid: never a second order)
+async function post(p, tok, body) {
+  for (let i = 0; ; i++) {
+    const r = await req('POST', p, { tok, body: body || {} });
+    if (r.status !== 429 || i >= 40) return r;
+    await new Promise((res) => setTimeout(res, 2000));
+  }
+}
 const fake = (p, body) => fetch(FAKE + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) }).then((r) => r.json());
 function stream(path, tok, ms) {
   return new Promise((resolve, reject) => {
@@ -199,6 +208,54 @@ test('market order fills; position TP/SL as one OCO; close', async (t) => {
   const eq = await get('/api/trade/equity?acct=' + acct(), U.a.tok); assert.equal(eq.status, 200); assert.ok(eq.json.points.length >= 3); assert.equal(eq.json.points[0].length, 3);
 });
 
+test("a filled entry's bracket legs are the position's TP/SL; the dialog moves or replaces them, never a second pair", async (t) => {
+  if (skip()) return t.skip('no local server, database or fake engine');
+  const tpsl = (s) => s.orders.filter((o) => o.type === 'tp' || o.type === 'sl');
+  const c1 = cid();
+  let r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: c1, market: 'BTC-PERP', side: 'sell', type: 'market', sz: 0.05, tp: 60000, sl: 70000 });
+  assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.order.status, 'filled');
+  await sleep(150); let s = await st();
+  let legs = tpsl(s); assert.deepEqual(legs.map((o) => o.id).sort(), [c1 + ':sl', c1 + ':tp']);
+  assert.ok(legs.every((o) => o.sz === null && o.status === 'open' && !o.parent), 'shown as the whole-position TP / SL');
+  // the dialog moves a price in place (the same engine leg)
+  r = await post('/api/trade/tpsl', U.a.tok, { acct: acct(), market: 'BTC-PERP', sl: 69000 }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.tp, 60000, 'the bracket TP is read as the current one');
+  await sleep(150); s = await st(); legs = tpsl(s);
+  assert.equal(legs.length, 2, 'no second pair'); assert.equal(legs.find((o) => o.type === 'sl').id, c1 + ':sl'); assert.equal(legs.find((o) => o.type === 'sl').trig, 69000);
+  // a second bracketed entry adds a second pair; one save leaves one OCO for the whole position
+  const c2 = cid();
+  r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: c2, market: 'BTC-PERP', side: 'sell', type: 'market', sz: 0.01, tp: 61000, sl: 71000 });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  await sleep(150); s = await st(); assert.equal(tpsl(s).length, 4);
+  r = await post('/api/trade/tpsl', U.a.tok, { acct: acct(), market: 'BTC-PERP', sl: 69500 }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  await sleep(150); s = await st(); legs = tpsl(s);
+  assert.equal(legs.length, 2, JSON.stringify(legs)); assert.ok(legs.every((o) => o.cid.startsWith('fspos-') && o.sz === null));
+  assert.equal(legs.find((o) => o.type === 'sl').trig, 69500); assert.ok([60000, 61000].includes(legs.find((o) => o.type === 'tp').trig));
+  r = await post('/api/trade/close', U.a.tok, { acct: acct(), market: 'BTC-PERP', cid: cid() }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  await sleep(150); s = await st(); assert.equal(s.sum.positions.length, 0); assert.equal(s.orders.length, 0);
+});
+
+test('an IOC or post-only limit the engine cancels says so (never Order Placed); history has avg fills and plain reasons', async (t) => {
+  if (skip()) return t.skip('no local server, database or fake engine');
+  const cI = cid(); const cF = cid(); const cR = cid();
+  let r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: cI, market: 'BTC-PERP', side: 'buy', type: 'limit', px: 60000, sz: 0.002, tif: 'ioc' });
+  assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.order.status, 'cancelled'); assert.equal(r.json.order.filled, 0);
+  assert.equal(r.json.order.reason, 'Not filled. Your IOC order found no matching price and was cancelled.');
+  r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', px: 70000, sz: 0.002, tif: 'post-only' });
+  assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.order.status, 'cancelled');
+  assert.equal(r.json.order.reason, 'Not placed. Your Post Only order would have filled at once, so it was cancelled.');
+  r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: cF, market: 'BTC-PERP', side: 'buy', type: 'limit', px: 70000, sz: 0.002, tif: 'ioc' });
+  assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.order.status, 'filled', 'an IOC that crosses fills'); assert.equal(r.json.fills.length, 1);
+  assert.ok(r.json.order.avg > 0, 'the answer carries the average fill price');
+  r = await post('/api/trade/close', U.a.tok, { acct: acct(), market: 'BTC-PERP', cid: cid() }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: cR, market: 'BTC-PERP', side: 'buy', type: 'limit', px: 50000, sz: 0.002 }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  r = await post('/api/trade/cancel', U.a.tok, { acct: acct(), id: cR }); assert.equal(r.status, 200);
+  await sleep(150); const s = await st(); assert.equal(s.sum.positions.length, 0);
+  const H = (await get('/api/trade/history?kind=orders&limit=20&acct=' + acct(), U.a.tok)).json.rows; const row = (id) => H.find((x) => x.id === id);
+  assert.ok(row(cF).avg > 0, 'Avg. Fill on a filled order (from the fills)'); assert.equal(row(cR).reason, 'Cancelled by you', 'no raw engine code');
+  assert.equal(row(cI).reason, 'No matching price for the IOC order'); assert.ok(H.every((x) => !x.reason || !/^[a-z]+(_[a-z]+)+$/.test(x.reason)), JSON.stringify(H.map((x) => x.reason)));
+});
+
 test('limit with bracket, modify, waiting legs, stop-market, cancel, 50 open orders', async (t) => {
   if (skip()) return t.skip('no local server, database or fake engine');
   const c1 = cid();
@@ -226,6 +283,45 @@ test('limit with bracket, modify, waiting legs, stop-market, cancel, 50 open ord
   await sleep(200); s = await st(); assert.equal(s.orders.length, 0);
   const h = await get('/api/trade/history?kind=orders&limit=5&acct=' + acct(), U.a.tok); assert.equal(h.json.rows.length, 5);
   const h2 = await get('/api/trade/history?kind=orders&limit=5&before=' + h.json.rows[4].id + '&acct=' + acct(), U.a.tok); assert.equal(h2.json.rows.length, 5); assert.notEqual(h2.json.rows[0].id, h.json.rows[0].id);
+});
+
+test("a payout's close-only mode shows the payout message, not 'paused'", async (t) => {
+  if (skip()) return t.skip('no local server, database or fake engine');
+  const as = { role: 'platform', subject: 'fs-backend' };
+  await db.q("UPDATE trade_accounts SET pay_lock='PO-QA2' WHERE id=$1", [T]);
+  try {
+    await client.call('PUT', '/v1/accounts/' + EXT + '/trading', { as, body: { mode: 'CLOSE_ONLY', reason: 'Payout PO-QA2 waiting to be paid' }, read: false });
+    await sleep(300); const s = await st();
+    assert.equal(s.acct.status, 'active'); assert.equal(s.acct.payLock, 'PO-QA2'); assert.equal(s.acct.canTrade, false);
+    assert.match(s.acct.reason, /^Trading is paused while your payout PO-QA2 is reviewed/);
+    const r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 0.01 }); assert.equal(r.json.code, 'pay_lock');
+  } finally {
+    await client.call('PUT', '/v1/accounts/' + EXT + '/trading', { as, body: { mode: 'OPEN', reason: 'qa' }, read: false });
+    await db.q("UPDATE trade_accounts SET pay_lock=NULL WHERE id=$1", [T]);
+    await sleep(300);
+  }
+});
+
+test('an engine halt says closes are refused too (one sentence for the state, orders and closes)', async (t) => {
+  if (skip()) return t.skip('no local server, database or fake engine');
+  let r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 0.01 }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  const c1 = cid(); r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: c1, market: 'BTC-PERP', side: 'buy', type: 'limit', px: 50000, sz: 0.01 }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  // an operator halt (the platform cannot set HALT; on the fake it covers every account until reopened)
+  await fake('/_fake/halt', { mode: 'HALT', reason: 'qa' });
+  try {
+    for (const wait of [0, 600]) {
+      // first straight away (our row still active), then after the mirror made our row 'paused'
+      await sleep(wait); const s = await st();
+      assert.equal(s.acct.canTrade, false); assert.match(s.acct.reason, /^Trading on this account is halted by the trading engine\. You can cancel waiting orders, but no orders can be placed, changed, closed or filled/);
+      r = await post('/api/trade/close', U.a.tok, { acct: acct(), market: 'BTC-PERP', cid: cid() }); assert.equal(r.status, 409); assert.equal(r.json.code, 'halted'); assert.equal(r.json.error, s.acct.reason);
+      r = await post('/api/trade/tpsl', U.a.tok, { acct: acct(), market: 'BTC-PERP', sl: 60000 }); assert.equal(r.json.code, 'halted');
+    }
+    r = await post('/api/trade/cancel', U.a.tok, { acct: acct(), id: c1 }); assert.equal(r.status, 200, 'cancel still works under a halt');
+  } finally {
+    await fake('/_fake/halt', { mode: 'OPEN', reason: 'qa' });
+    for (let i = 0; i < 30 && (await st()).acct.status !== 'active'; i++) await sleep(100);
+  }
+  r = await post('/api/trade/close', U.a.tok, { acct: acct(), market: 'BTC-PERP', cid: cid() }); assert.equal(r.status, 200, JSON.stringify(r.json));
 });
 
 test('engine close-only and a breach show on the state; the stream carries the PTE account', async (t) => {
