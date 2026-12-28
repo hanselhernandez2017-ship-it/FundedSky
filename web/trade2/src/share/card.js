@@ -17,7 +17,7 @@ function loadMark() {
     const img = new Image();
     img.onload = () => { mark = img; done(); };
     img.onerror = () => done();
-    img.src = '/static/x-word-96.png?v=1';
+    img.src = '/static/x-word-96.png?v=2';
   });
 }
 

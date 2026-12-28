@@ -64,7 +64,7 @@
   function shell() {
     root.innerHTML = '<div class="tr" id="tr">'
       + '<div class="hall" id="hall" role="status" hidden><b>Trading Is Halted on All Markets</b><span>You can cancel orders only.</span></div>'
-      + '<header class="top"><a class="logo" id="logo" href="/" aria-label="SkyX"><span>sky</span><img class="skx" src="/static/x-word-48.png?v=1" srcset="/static/x-word-48.png?v=1 2x, /static/x-word-72.png?v=1 3x" alt=""></a>'
+      + '<header class="top"><a class="logo" id="logo" href="/" aria-label="SkyX"><span>sky</span><img class="skx" src="/static/x-word-48.png?v=2" srcset="/static/x-word-48.png?v=2 2x, /static/x-word-72.png?v=2 3x" alt=""></a>'
       + '<button class="mpick" id="mpick" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="mlist"><span id="mp-label">—</span><span class="cat" id="mp-cat"></span><span class="px num" id="mp-px"></span>' + ICON.chev + '</button>'
       + '<div class="tstats" id="tstats">'
       + '<div class="st big"><span>Mid Price</span><b class="num" id="t-mid">—</b></div><div class="st"><span>24h Change</span><b class="num" id="t-chg">—</b></div>'
