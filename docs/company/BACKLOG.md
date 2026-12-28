@@ -89,3 +89,5 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [RISK/ENG] Engine Risk Flag row: lock "What It Does" (server forces Alert Only); feed PTE positions to the leverage/OI detectors; decide what a pause rule does during a payout lock (today: skipped); test the uncertain-answer path of the PTE pause.
 - [FIN/RISK] Choose pte.cardMode (KEEP_LIMITS default / SCALE_LIMITS) and pte.staffAdjustMode (KEEP_LIMITS default / SCALE_LIMITS / COUNT_AS_PROFIT; our engine today effectively counts staff credit as profit).
 - [ENG] Non-PTE staff adjust sends two bells (admin.js + bridge 'adjusted'). Engine team: does a refused adjustmentId count as used?
+- [ENG] PTE WebSocket host only checked before connecting (not at connect time; needs ws package or undici Agent).
+- [FIN/ENG] Decide a separate, audited path to record a hand-sent PTE payout the engine never approved (today the send gate blocks it).
