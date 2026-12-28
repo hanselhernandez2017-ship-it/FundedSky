@@ -47,8 +47,8 @@ function lossHint(P) {
 }
 const EXPLAIN = {
   lossLimit: 'When equity falls this far below the day\u2019s starting equity, we cancel your opening orders, close all positions at market prices and lock new trades until 00:00 UTC.',
-  profitLock: 'When equity is this far above the day\u2019s starting equity, we close all positions at market prices and lock new trades until 00:00 UTC. It is checked on equity, so realized profit after fees and slippage can end a little below this number.',
-  maxTrades: 'A trade is an order that opens, adds to or flips a position and fills at least partly. Closing, take profit and stop loss do not count. At the limit, new trades are locked until 00:00 UTC; open positions stay open.'
+  profitLock: 'When equity is this far above the day\u2019s starting equity, we cancel your opening orders, close all positions at market prices and lock new trades until 00:00 UTC. It is checked on equity, so realized profit after fees and slippage can end a little below this number.',
+  maxTrades: 'A trade is an order that opens, adds to or flips a position and fills at least partly. Closing, take profit and stop loss do not count. At the limit, your opening orders are cancelled and new trades are locked until 00:00 UTC; open positions stay open.'
 };
 
 function sectionHtml(f) {
@@ -74,7 +74,7 @@ function mountRisk(el, ctx, o) {
     + ORDER.map(sectionHtml).join('')
     + '<div class="ac-rs-act"><button type="button" class="btn pri" data-save>Save Risk Settings</button></div>'
     + '<section class="t2-card t2-set ac-rs-sec ac-rs-out"><h2>Lock Me Out<span class="ac-rs-state" data-ostate></span></h2>'
-    + '<p class="ac-rs-h mu">Take a break: no new trades on this account until the time you choose. It starts at once and cannot be shortened or cancelled, including by Support; you can extend it. You can still close positions, set take profit and stop loss, and cancel orders.</p>'
+    + '<p class="ac-rs-h mu">Take a break: no new trades on this account until the time you choose. It starts at once. You cannot shorten or cancel it, and Support will not end it early on request; you can extend it. You can still close positions, set take profit and stop loss, and cancel orders.</p>'
     + '<div class="ac-rs-durs"><div class="t2-seg" role="group" aria-label="How long">' + DUR.map(([k, l]) => '<button type="button" data-dur="' + k + '" aria-pressed="' + (k === dur) + '">' + l + '</button>').join('') + '</div></div>'
     + '<button type="button" class="t2-sw" role="switch" aria-checked="false" data-also><span><b>Also Close My Positions</b><span class="mu">Closes every open position at market prices when the lock starts</span></span><i></i></button>'
     + '<div class="ac-rs-act"><button type="button" class="btn danger" data-lockme>Lock Me Out</button></div></section>'
@@ -100,7 +100,7 @@ function mountRisk(el, ctx, o) {
     if (!P) fillFrom(p);
     P = p;
     const now = ctx.now();
-    setText(q('[data-lead]'), 'Your own limits for ' + a.label + '. Stricter changes apply now; looser changes and removals apply at 00:00 UTC (in ' + countdown(p.resetsAt - now) + '). Reaching a limit never fails the account.');
+    setText(q('[data-lead]'), 'Your own limits for ' + a.label + '. Stricter changes apply now; looser changes and removals apply at 00:00 UTC (in ' + countdown(p.resetsAt - now) + '). Reaching one of your own limits is never a breach by itself.');
     const L = p.lock;
     const lk = q('[data-lock]');
     lk.hidden = !L;
@@ -117,7 +117,7 @@ function mountRisk(el, ctx, o) {
       const st = sec.querySelector('[data-state]');
       st.className = 'ac-rs-state ' + (hit ? 'no' : p[f] != null ? 'on' : '');
       setText(st, hit ? 'Reached ' + whenUtc(Date.parse(hit.at)) : p[f] != null ? 'On' : 'Off');
-      setText(sec.querySelector('[data-hint]'), f === 'lossLimit' ? lossHint(p) : f === 'profitLock' && a.kind === 'funded' && a.startBalance ? 'A profitable day for payouts needs at least ' + money(a.startBalance * 0.005) + ' (0.5% of the account size); a lock below that may not count.' : '');
+      setText(sec.querySelector('[data-hint]'), f === 'lossLimit' ? lossHint(p) : f === 'profitLock' && a.kind === 'funded' && a.startBalance ? 'A profitable day for payouts needs at least ' + money(a.startBalance * 0.005) + ' (0.5% of your starting balance); a lock below that may not count.' : '');
       const prog = sec.querySelector('[data-prog]');
       let frac = null;
       let txt = '';
@@ -212,7 +212,7 @@ function mountRisk(el, ctx, o) {
       yes: 'Continue', tone: 'no',
       onYes: () => ctx.confirm({
         title: 'Are You Sure?',
-        body: '<p><b>This cannot be undone or shortened, including by Support.</b> The account\u2019s own rules, funding and any inactivity clock keep running while you are locked out.</p>',
+        body: '<p><b>You cannot undo or shorten this, and Support will not end it early on request.</b> The account\u2019s own rules, funding and any inactivity clock keep running while you are locked out.</p>',
         yes: 'Yes, Lock Me Out', tone: 'no',
         onYes: async () => {
           busy = true;

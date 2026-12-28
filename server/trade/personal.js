@@ -214,7 +214,8 @@ function bind(x) {
     await audit(t, null, a, 'trade.personal.hit', Object.assign({ control: kind }, info, { until: new Date(e.lock_until).toISOString(), cancelled, closed, flatPending: !!e.flat, balance: r6(+a.balance), status: a.status }, firmBreach ? { firmBreach: true } : {}));
     if (firmBreach) return closed;
     const what = kind === 'trades' ? 'New trades are locked until 00:00 UTC. Your open positions stay open.' : e.flat ? 'We started closing your positions; any we could not close yet (a halted market or not enough liquidity) close as soon as prices allow. New trades are locked until 00:00 UTC.' : 'Your positions were closed and new trades are locked until 00:00 UTC.';
-    await notify(t, a, `${TITLE[kind]} Reached`, `${TITLE[kind]} on ${x.acctLabel(a)} was reached. ${what} This is your own setting, not a FundedSky rule, and it does not fail the account.`);
+    const orders = kind === 'trades' ? ' Orders that would open or add to a position were cancelled.' : '';
+    await notify(t, a, `${TITLE[kind]} Reached`, `${TITLE[kind]} on ${x.acctLabel(a)} was reached. ${what}${orders} This is your own setting, not a FundedSky rule, and it does not fail the account.`);
     return closed;
   }
 
@@ -264,7 +265,7 @@ function bind(x) {
   // ---------- what the trader and staff see ----------
   // e: an effective row (or null), a: the account row, s: engine.summary of it; n: trades today (null when not needed)
   function viewOf(a, e, s, firm, n, now = new Date()) {
-    if (notOurs(a)) return { available: false, why: 'Risk Settings are not available on this account yet.' };
+    if (notOurs(a)) return { available: false, why: 'Risk Settings are not available on this account.' };
     const E = e || { pending: {}, released: {} }; const L = lockOf(E, now);
     const base = e ? baseOf(a, E, now) : (PROP(a) ? baseOf(a, {}, now) : (firm && firm.base) || null);
     const eq = s ? s.equity : null; const today = base != null && eq != null ? r2(eq - base) : null; const num = (v) => (v == null ? null : +v);
@@ -295,7 +296,7 @@ function bind(x) {
   }
   // inside a transaction, after a change (the API answers with it)
   async function viewIn(t, a, P, O, e) { const now = new Date(); const s = x.summary(a, P, O, x.quote, x.inst); const firm = firmOf(a, P, O, e, now); const n = e && e.max_trades != null ? await countTrades(t, a, now) : null; return viewOf(a, e, s, firm, n, now); }
-  const usable = (a) => { if (notOurs(a)) bad('Risk Settings are not available on this account yet.', 409); if (!LIVE.includes(a.status)) bad('Risk Settings can only be changed on an account that can trade.', 409); };
+  const usable = (a) => { if (notOurs(a)) bad('Risk Settings are not available on this account.', 409); if (!LIVE.includes(a.status)) bad('Risk Settings can only be changed on an account that can trade.', 409); };
 
   // the books of an account's positions, read BEFORE its row lock (a REST read can be slow); flattenIn uses them
   async function prefetch(acctId) {
@@ -367,7 +368,7 @@ function bind(x) {
       Object.assign(e, { lock_until: null, lock_why: null, out_until: null, out_close: false, flat: false, released: rel });
       await save(t, a, { lock_until: null, lock_why: null, out_until: null, out_close: false, flat: false, released: rel });
       await audit(t, o.actor, a, 'trade.personal.release', { reason, was, released: Object.keys(rel), until: nextMid(now).toISOString() });
-      await notify(t, a, 'Trading Unlocked By FundedSky', `We ended the lock from your risk settings on ${x.acctLabel(a)} because of a platform error. The released controls stay off until 00:00 UTC today; your settings are unchanged.`);
+      await notify(t, a, 'Trading Unlocked By FundedSky', `We ended the lock from your risk settings on ${x.acctLabel(a)} because of a platform error. The released controls stay off until the next 00:00 UTC; your settings are unchanged.`);
       return { released: Object.keys(rel), personal: await viewIn(t, a, P, O, e) };
     });
   }

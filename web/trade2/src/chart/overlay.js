@@ -25,6 +25,7 @@ import { esc, setText } from '../core/dom.js';
 import * as calc from './calc.js';
 import { CI } from './ui.js';
 import { shownLiq } from '../core/risk.js';
+import { levelCancelled } from '../core/level-text.js';
 import { pendingToast } from '../ticket/confirm.js';
 
 const READ_ONLY = { breached: 1, passed: 1, halted: 1 };
@@ -845,7 +846,8 @@ export function createOverlay(o) {
     } catch (e) {
       r = { ok: false, message: 'No connection. Check your positions and open orders before trying again.' };
     }
-    if (r && r.ok) ctx.toast({ title: d.kind === 'tp' || d.kind === 'tpl' ? 'Take Profit Removed' : d.kind === 'sl' ? 'Stop Loss Removed' : 'Order Cancelled', body: d.kind === 'tp' || d.kind === 'sl' ? pairName(m.id) : d.text, tone: '' });
+    if (r && r.ok && d.kind === 'tpl') ctx.toast(levelCancelled(d.order, ctx.fmt.size(d.order.size - (d.order.filled || 0), m), m.base, 'Removed'));
+    else if (r && r.ok) ctx.toast({ title: d.kind === 'tp' ? 'Take Profit Removed' : d.kind === 'sl' ? 'Stop Loss Removed' : 'Order Cancelled', body: d.kind === 'tp' || d.kind === 'sl' ? pairName(m.id) : d.text, tone: '' });
     else ctx.toast({ title: 'Not Changed', body: (r && r.message) || '', tone: 'no' });
   }
 

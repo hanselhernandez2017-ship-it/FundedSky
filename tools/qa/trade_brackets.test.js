@@ -229,7 +229,7 @@ T2('a market entry that fills only in part: a level left with nothing to close i
   const r = await E.placeOrder(A, market({ side: 'buy', sz: 1, tps: [{ px: 105, pct: 0.5 }, { px: 110, pct: 99.5 }] }));
   assert.equal(r.order.status, 'cancelled'); assert.equal(await posSz(A), 0.101);
   const v = (await legs(A)).map((x) => [x.leg_no, x.status, +x.sz, x.reason]);
-  assert.deepEqual(v, [[1, 'cancelled', 0, 'Too small to close any of the position'], [2, 'open', 0.101, '']]);
+  assert.deepEqual(v, [[1, 'cancelled', 0, 'Cancelled: its share of what filled was below the smallest order size'], [2, 'open', 0.101, '']]);
 });
 
 T2('moving a level keeps TP1 nearest; a stop that has started to fill is left alone by TP1 (audited)', async () => {

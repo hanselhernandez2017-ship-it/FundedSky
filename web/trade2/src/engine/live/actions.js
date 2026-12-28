@@ -23,8 +23,8 @@ const CID = /^[A-Za-z0-9_-]{8,64}$/;
 const TPSL_ID = /^(tp|sl):(.+)$/;
 /* the server's sentences (server/trade/engine.js TRAIL_FIXED, api.js noTrail) */
 const TRAIL_FIXED = 'A trailing stop moves by itself and cannot be dragged or edited. Set a new stop loss or trailing stop instead.';
-const TRAIL_NO = 'Trailing stops are not available on this account yet.';
-const LEVELS_NO = 'Take profit levels are not available on this account yet.';
+const TRAIL_NO = 'Trailing stops are not available on this account.';
+const LEVELS_NO = 'Take profit levels are not available on this account.';
 const RANGE_MS = { '1D': 86400e3, '1W': 7 * 86400e3, '1M': 30 * 86400e3, '3M': 91 * 86400e3, '1Y': 365 * 86400e3 };
 const HIST_PATH = { orders: 'orders', fills: 'fills', funding: 'funding' };
 

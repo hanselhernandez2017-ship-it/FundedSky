@@ -231,7 +231,9 @@ T2('Lock Me Out: opening orders cancelled, TP/SL and closes still work, cannot b
   await assert.rejects(E.placeOrder(A.id, mkt({ market: 'BTC-PERP', side: 'sell', sz: 3 })), /locked by Lock Me Out/, 'a flip adds exposure');
   await E.setPositionTpSl(A.id, 'BTC-PERP', { sl: 92, tp: 120 });
   await assert.rejects(E.personal.lockMeOut(A.id, { duration: '1h', confirm: 'LOCK' }, A.uid), /A lock can be extended, not shortened/);
-  const r2 = await E.personal.lockMeOut(A.id, { duration: 'day', confirm: 'LOCK' }, A.uid);
+  // after 20:00 UTC the 4h lock already runs past midnight, so "until 00:00" would shorten it: extend by 4h again instead
+  const longer = R.utcMidnight(new Date(), 1).getTime() > r.personal.out.until ? 'day' : '4h';
+  const r2 = await E.personal.lockMeOut(A.id, { duration: longer, confirm: 'LOCK' }, A.uid);
   assert.ok(r2.personal.out.until >= r.personal.out.until || r2.personal.out.until === R.utcMidnight(new Date(), 1).getTime());
   await E.placeOrder(A.id, mkt({ market: 'BTC-PERP', side: 'sell', sz: 1 })); assert.equal(+(await db.one('SELECT sz FROM trade_positions WHERE acct_id=$1', [A.id])).sz, 1, 'reducing works');
   await E.closePosition(A.id, 'BTC-PERP', cid()); assert.equal(await db.one('SELECT * FROM trade_positions WHERE acct_id=$1', [A.id]), null);

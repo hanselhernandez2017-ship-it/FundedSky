@@ -512,7 +512,7 @@ function create(o) {
     // the order that filled may be newer or older than the legs it replaced (a parked leg comes back when its resting entry fills
     // more), so the text says neither: its type (market / limit) and the position's previous legs
     const ot = f.orderId ? await t.one('SELECT type FROM trade_orders WHERE id=$1', [f.orderId]) : null; const kind = ot && (ot.type === 'limit' || ot.type === 'market') ? ot.type + ' ' : '';
-    await require('../core').notify(t, a.user_id, `${what[0].toUpperCase() + what.slice(1)} replaced on ${label}`, `Your ${label} ${kind}order filled with its own ${what}, so the position's previous ${was} ${gone.length > 1 ? 'were' : 'was'} cancelled. A position keeps one take profit and one stop loss: the latest to become active.`, a.fs_account ? 'account?acct=' + a.fs_account : 'accounts');
+    await require('../core').notify(t, a.user_id, `${what[0].toUpperCase() + what.slice(1)} replaced on ${label}`, `Your ${label} ${kind}order filled with its own ${what}, so the position's previous ${was} ${gone.length > 1 ? 'were' : 'was'} cancelled. A position keeps one stop loss and one take profit (one price, or take profit levels): the newest to become active replaces the older one.`, a.fs_account ? 'account?acct=' + a.fs_account : 'accounts');
     const c = txCtx.get(t); if (c) c.replaced = (c.replaced || []).concat(gone.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, market: f.market })));
   }
 
@@ -714,7 +714,7 @@ function create(o) {
           const left = r10(sz - w.filled);
           if (o.type === 'market') await t.q("UPDATE trade_orders SET status=$2, reason=$3, updated_at=now() WHERE id=$1", [ord.id, left > 0 ? 'cancelled' : 'filled', left > 0 ? `Filled ${w.filled} of ${sz}; the rest was cancelled (not enough liquidity within ${c.maxSlipPct * 100}%${w.skipped > 0 ? ' after the size your orders of the last few seconds took' : ''}).` : '']);
           // the rest of a market order never fills: a take profit level left with nothing to close (size 0, waiting) goes too
-          if (o.type === 'market' && left > 0) await t.q("UPDATE trade_orders SET status='cancelled', reason='Too small to close any of the position', updated_at=now() WHERE parent_id=$1 AND status='waiting' AND leg_pct IS NOT NULL", [ord.id]);
+          if (o.type === 'market' && left > 0) await t.q("UPDATE trade_orders SET status='cancelled', reason='Cancelled: its share of what filled was below the smallest order size', updated_at=now() WHERE parent_id=$1 AND status='waiting' AND leg_pct IS NOT NULL", [ord.id]);
           else if (left <= 0) await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [ord.id]);
         }
         if (fills.length) await afterFill(t, a, P, O);
@@ -874,7 +874,7 @@ function create(o) {
     for (let i = 0; i < L.length; i++) {
       const x = L[i]; if (!live(x)) continue;
       const f = +x.filled_sz; const nsz = r10(want[i]); const st = nsz - f > 1e-12 ? 'open' : f > 0 ? 'filled' : done ? 'cancelled' : 'waiting';
-      if (nsz !== +x.sz || st !== x.status) await t.q("UPDATE trade_orders SET sz=$2, status=$3, reason=CASE WHEN $3='cancelled' THEN 'Too small to close any of the position' ELSE reason END, updated_at=now() WHERE id=$1", [x.id, nsz, st]);
+      if (nsz !== +x.sz || st !== x.status) await t.q("UPDATE trade_orders SET sz=$2, status=$3, reason=CASE WHEN $3='cancelled' THEN 'Cancelled: its share of what filled was below the smallest order size' ELSE reason END, updated_at=now() WHERE id=$1", [x.id, nsz, st]);
     }
   }
   // cancel the position's take profit levels in this market (a whole-position take profit replaces them): open legs (one that has
@@ -1086,7 +1086,7 @@ function create(o) {
       }
       const u = await t.one("UPDATE trade_orders SET px=$2, sz=$3, status=$4, reason=$5, updated_at=now() WHERE id=$1 RETURNING *", [r.id, px, sz, rest > 0 ? 'open' : 'filled', rest > 0 ? r.reason : 'Size lowered to the part already filled']);
       // ended at its filled size: a take profit level still waiting with nothing to close goes too
-      if (rest <= 0) await t.q("UPDATE trade_orders SET status='cancelled', reason='Too small to close any of the position', updated_at=now() WHERE parent_id=$1 AND status='waiting' AND leg_pct IS NOT NULL AND sz = 0", [r.id]);
+      if (rest <= 0) await t.q("UPDATE trade_orders SET status='cancelled', reason='Cancelled: its share of what filled was below the smallest order size', updated_at=now() WHERE parent_id=$1 AND status='waiting' AND leg_pct IS NOT NULL AND sz = 0", [r.id]);
       // an order ended at its filled size: its TP / SL are already live on the position (fill() opened them with the first fill)
       await auditIn(t, a, 'trade.order.modify', { order: r.id, market: r.market, type: 'limit', px: [+r.px, px], sz: [+r.sz, sz] });
       return { order: orderOut(u) };

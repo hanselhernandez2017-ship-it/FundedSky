@@ -11,7 +11,7 @@
 'use strict';
 
 const { bad } = require('../util');
-const NA = { available: false, why: 'Risk Settings are not available on this account yet.' };
+const NA = { available: false, why: 'Risk Settings are not available on this account.' };
 
 function mount(app, { h, limit, acctOf, ENG, isPte, bodyOf }) {
   const W = limit(20, 10000, 'trade-personal');

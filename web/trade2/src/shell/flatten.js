@@ -63,8 +63,8 @@ export async function flattenAll(ctx) {
   const exits = orders.some((o) => o.type === 'take-profit' || o.type === 'stop-loss');
   const what = [orders.length ? 'cancels ' + many(orders.length, 'open order') + (exits ? ' (including Take Profit and Stop Loss)' : '') : '', positions.length ? 'closes ' + many(positions.length, 'position') + ' at market' : ''].filter(Boolean).join(' and ');
   ctx.confirm({
-    title: 'Flatten All',
-    body: 'This ' + what + '. Account: <b>' + esc(a.label) + '</b>, all markets.' + rows,
+    title: 'Flatten All?',
+    body: 'This ' + what + '. Account: <b>' + esc(a.label) + '</b>, all markets.' + (positions.length ? ' Positions close at market prices, which can move before they fill.' : '') + rows,
     yes: 'Flatten All', no: 'Cancel', tone: 'no',
     onYes: () => run(ctx, a.id)
   });

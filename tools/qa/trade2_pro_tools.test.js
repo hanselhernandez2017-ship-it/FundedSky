@@ -183,3 +183,14 @@ test('csv: UTC times, plain numbers, date range and quoting', async () => {
   const f = C.toCsv('funding', [{ time: t, market: 'BTC-PERP', side: 'long', positionSize: 1.5, rate: 0.0000125, payment: -1.89 }]);
   assert.equal(f.split('\r\n')[1], '2026-12-28T23:59:59.000Z,BTC-PERP,long,1.5,0.0000125,-1.89');
 });
+
+test('cancelling one take profit level says what is left open, with no Undo', async () => {
+  const L = await load('core/level-text.js');
+  const rest = '0.5 BTC now has no take profit. Your other levels and your stop loss stay as they are.';
+  assert.deepEqual(L.levelCancelled({ leg: { no: 2 }, filled: 0 }, '0.5', 'BTC', 'Cancelled'), { title: 'Take Profit 2 Cancelled', body: rest });
+  const tp1 = { leg: { no: 1 }, filled: 0, then: { breakEven: true } };
+  assert.deepEqual(L.levelCancelled(tp1, '0.5', 'BTC', 'Removed'), { title: 'Take Profit 1 Removed', body: rest + ' The stop loss change set for after TP1 will not happen.' });
+  assert.equal(L.levelCancelled({ ...tp1, then: null }, '0.5', 'BTC', 'Removed').body, rest);
+  /* TP1 has started to fill, so its step has already run */
+  assert.equal(L.levelCancelled({ ...tp1, filled: 0.1 }, '0.5', 'BTC', 'Cancelled').body, rest);
+});
