@@ -14,7 +14,7 @@ import { ticketHtml, chipsHtml, TIPS } from './view.js';
 import { slider } from './slider.js';
 import { openLeverage } from './leverage.js';
 import { openTradingSettings } from '../shell/settings.js';
-import { confirmOrder, oneClickAllowed, oneClickOn, setOneClick } from './confirm.js';
+import { confirmOrder, oneClickAllowed, oneClickOn, setOneClick, pendingToast } from './confirm.js';
 import { sizeForRisk, ruleSafeInfo, stopSlip, unitLoss, shownLiq } from '../core/risk.js';
 import { templatesHtml, templateAddHtml, bindTemplates, openSaveTemplate } from './templates.js';
 
@@ -672,7 +672,8 @@ function mountTicket(el, ctx, opts) {
     }
     const o = r.order;
     const what = (req.side === 'buy' ? 'Buy ' : 'Sell ') + fmtSize(o.size, m) + ' ' + m.base;
-    if (o.status === 'cancelled') ctx.toast({ title: 'Order Cancelled', body: what + ': ' + (o.reason || 'nothing filled.'), tone: 'wa' });
+    if (r.pending) pendingToast(ctx, what);
+    else if (o.status === 'cancelled') ctx.toast({ title: 'Order Cancelled', body: what + ': ' + (o.reason || 'nothing filled.'), tone: 'wa' });
     else if (o.status === 'partially-filled' && o.reason) ctx.toast({ title: 'Partly Filled', body: 'Filled ' + fmtSize(o.filled, m) + ' / ' + fmtSize(o.size, m) + '. ' + o.reason, tone: 'wa' });
     else if (!r.fills || !r.fills.length) ctx.toast({ title: 'Order Placed', body: what + (o.price ? ' @ ' + fmtPrice(o.price, m) : '') + (o.triggerPrice ? ' · Trigger ' + fmtPrice(o.triggerPrice, m) : '') + ' · ' + ctx.fmt.TYPE_LABEL[o.type], tone: req.side === 'buy' ? 'ok' : 'sell' });
     /* keep everything but the size */

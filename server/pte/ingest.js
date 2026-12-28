@@ -20,6 +20,8 @@
 //   FILLED            trade_fills row (ext_seq unique per account; kind tp / sl from the clientOrderId leg, 'liquidation' when the
 //                     next event is LIQUIDATED for that market or the account is breached, 'close' after it closed), balance =
 //                     balanceAfter, the day's realized / fees / trades / volume.
+//                     After the commit, each market a batch's fills touched gets tradeapi.afterFills (position TP / SL resized to the
+//                     whole position; a resting order that fills later never passes through placeOrder).
 //   FUNDING_APPLIED   balance + amount, trade_days.funding.
 //   DAY_ROLLED        current day closed (end_equity = startOfDayEquity; 'day_closed' outbox row, key as engine.js), next day opened
 //                     with start_equity = max(startOfDayBalance, startOfDayEquity); trade_accounts.day_start_equity / day_start_at.
@@ -79,7 +81,9 @@ const deps = {
   bridge: () => require('../trade/bridge'),
   alert: (text) => require('../integrations').alert('risk', text),
   provision: () => require('./provision'),
-  payouts: () => { try { require.resolve('./payouts'); } catch (e) { return null; } return require('./payouts'); }
+  payouts: () => { try { require.resolve('./payouts'); } catch (e) { return null; } return require('./payouts'); },
+  // after a batch with fills: the position TP / SL follows the new size (server/pte/tradeapi.js syncTpSl); not awaited
+  tpsl: (ta, instrumentIds) => require('./tradeapi').afterFills(ta, instrumentIds)
 };
 function configure(o) { for (const [k, v] of Object.entries(o || {})) { if (k in deps) deps[k] = v; else opts[k] = v; } }
 
@@ -307,6 +311,9 @@ async function applyTx(extId, chunk, P) {
     const st = { ta, set: {}, outs: [], audits: [], P, after, day: await t.one('SELECT * FROM trade_days WHERE acct_id=$1 ORDER BY day DESC LIMIT 1', [ta.id]) };
     for (let i = 0; i < list.length; i++) { await applyOne(t, st, list[i], list[i + 1]); trackLine(st, list[i], tsOf(list[i])); }
     st.set.ext_seq = list[list.length - 1].sequence;
+    // markets whose position a fill in this batch changed: their TP / SL is checked after the commit (never inside the transaction)
+    const filled = [...new Set(list.filter((e) => e.type === 'FILLED' && dataOf(e).instrumentId).map((e) => String(dataOf(e).instrumentId)))];
+    if (filled.length) after.push(() => { Promise.resolve().then(() => deps.tpsl(Object.assign({}, ta), filled)).catch((e) => opts.warn('[pte ingest] tpsl: ' + errMsg(e))); });
     const ks = ROW_COLS.filter((k) => k in st.set);
     for (const k of ks) ta[k] = st.set[k];
     await t.q(`UPDATE trade_accounts SET ${ks.map((k, j) => `${k}=$${j + 2}`).join(', ')}, updated_at=now() WHERE id=$1`, [ta.id, ...ks.map((k) => (k === 'rules' ? JSON.stringify(st.set[k]) : st.set[k]))]);

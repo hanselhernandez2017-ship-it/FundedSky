@@ -10,6 +10,7 @@
    gone orders (their final status from /history), new fills and funding (/history?after=<last id>), and status changes.
    Every money, rule and permission check is the server's; a refusal comes back as { ok:false, code, message } (http.js). */
 import { api, get, query } from './http.js';
+import { notify } from '../../core/notify.js';
 import { ERR, refuse } from '../adapter.js';
 import { toId, serverId, toCaps, toAccount, toBook, toOrder, toFill, toFunding } from './accounts.js';
 
@@ -347,7 +348,9 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     if (req.sl != null) body.sl = req.sl;
     const r = await act(sid, '/api/trade/order', body);
     if (r.ok === false) return r;
-    return { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r), duplicate: !!r.dup };
+    /* pending: the engine has not confirmed it (it may still run, or never): read the account again as the answer may come in */
+    if (r.pending) for (const ms of [1500, 4000, 10000]) setTimeout(() => after_(sid), ms);
+    return { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r), duplicate: !!r.dup, pending: !!r.pending };
   }
 
   async function setPositionTpSl({ accountId, market, tp, sl } = {}) {
@@ -355,7 +358,10 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     if (tp !== undefined) body.tp = tp;
     if (sl !== undefined) body.sl = sl;
     const r = await act(serverId(accountId), '/api/trade/tpsl', body);
-    return r.ok === false ? r : { ok: true };
+    if (r.ok === false) return r;
+    /* saved, but an old take profit / stop loss order could not be cancelled and can still fill (the server also rings the bell) */
+    if (r.warning) notify('info', { title: 'Old Take Profit / Stop Loss Still Open', body: r.warning, tone: 'wa', market, sound: 'warning', key: 'tpsl-left:' + market });
+    return { ok: true, warning: r.warning || null, left: Array.isArray(r.left) ? r.left : [] };
   }
 
   async function cancelOrder({ accountId, orderId } = {}) {
@@ -400,7 +406,8 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     const whole = size == null || +size >= Math.abs(+p.sz) - 1e-12;
     if (whole && type === 'market') {
       const r = await act(sid, '/api/trade/close', { market, cid: newCid('close') });
-      return r.ok === false ? r : { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r) };
+      if (r.ok !== false && r.pending) for (const ms of [1500, 4000, 10000]) setTimeout(() => after_(sid), ms);
+      return r.ok === false ? r : { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r), pending: !!r.pending };
     }
     /* a partial close or a limit close: a reduce-only order (the server caps it at the position) */
     return placeOrder({ accountId, market, side: +p.sz > 0 ? 'sell' : 'buy', type, size: whole ? Math.abs(+p.sz) : +size, price, reduceOnly: true, clientId: newCid('close') });

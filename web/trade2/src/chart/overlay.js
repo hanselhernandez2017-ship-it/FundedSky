@@ -24,6 +24,7 @@ import { esc, setText } from '../core/dom.js';
 import * as calc from './calc.js';
 import { CI } from './ui.js';
 import { shownLiq } from '../core/risk.js';
+import { pendingToast } from '../ticket/confirm.js';
 
 const READ_ONLY = { breached: 1, passed: 1, halted: 1 };
 const BELL = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9a5.5 5.5 0 0 1 11 0c0 4.6 1.6 6.2 2.2 6.8a.7.7 0 0 1-.5 1.2H4.8a.7.7 0 0 1-.5-1.2C4.9 15.2 6.5 13.6 6.5 9z"/><path d="M10 20.2a2.3 2.3 0 0 0 4 0"/></svg>';
@@ -813,6 +814,7 @@ export function createOverlay(o) {
           let r;
           try { r = await ctx.engine.closePosition({ accountId: s.accountId, market: m.id }); } catch (e) { r = { ok: false, message: 'No connection. Check your positions before trying again.' }; }
           if (!r || !r.ok) ctx.toast({ title: 'Not Closed', body: (r && r.message) || '', tone: 'no' });
+          else if (r.pending) pendingToast(ctx);
         }
       });
       return;
