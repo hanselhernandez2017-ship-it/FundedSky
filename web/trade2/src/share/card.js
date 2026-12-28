@@ -9,10 +9,22 @@ export const SHAPES = { landscape: [1200, 675], portrait: [1080, 1350] };
 const SANS = '"Mona Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/* every weight the card uses, loaded before the first draw (a canvas does not wait for web fonts) */
+/* the Glass X tile for the lock-up, loaded with the fonts (a canvas draws only a loaded image) */
+let mark = null;
+function loadMark() {
+  if (mark) return Promise.resolve();
+  return new Promise((done) => {
+    const img = new Image();
+    img.onload = () => { mark = img; done(); };
+    img.onerror = () => done();
+    img.src = '/static/x-word-96.png?v=1';
+  });
+}
+
+/* every weight the card uses and the Glass X, loaded before the first draw (a canvas does not wait for web fonts) */
 export function loadFonts() {
-  if (!document.fonts || !document.fonts.load) return Promise.resolve();
-  const all = Promise.all([500, 600, 650, 700].map((w) => document.fonts.load(w + ' 40px "Mona Sans"', 'skyX by FundedSky 0123456789$%+\u2212'))).catch(() => {});
+  if (!document.fonts || !document.fonts.load) return loadMark();
+  const all = Promise.all([loadMark(), ...[500, 600, 650, 700].map((w) => document.fonts.load(w + ' 40px "Mona Sans"', 'sky by FundedSky 0123456789$%+\u2212'))]).catch(() => {});
   return Promise.race([all, new Promise((r) => setTimeout(r, 2500))]);
 }
 
@@ -53,14 +65,16 @@ function rule(g, t, x, y, w) {
   g.fillRect(x, y, w, 1.5);
 }
 
-/* the SkyX lock-up on one baseline: "sky" (text colour) + X (brand blue), a 1px divider, then "by FundedSky" in muted text at
-   44% of the logo size (the brand sheet's horizontal lock-up, used wherever SkyX appears outside the platform) */
+/* the SkyX lock-up on one baseline: "sky" (text colour) + the Glass X tile (bottom on the baseline), a 1px divider, then
+   "by FundedSky" in muted text at 44% of the logo size (the brand sheet's horizontal lock-up, used wherever SkyX appears
+   outside the platform) */
 function wordmark(g, t, x, y, size) {
   const w = text(g, 'sky', x, y, { weight: 700, size, spacing: -0.045, color: t.tx });
-  const wx = text(g, 'X', x + w + size * 0.01, y, { weight: 700, size, spacing: -0.045, color: t.sky });
-  /* the divider is centred on the letters' cap height */
-  const mid = y - g.measureText('X').actualBoundingBoxAscent / 2;
-  const dx = x + w + size * 0.01 + wx + 14;
+  const tile = Math.round(size);
+  const tx = x + w + size * 0.165;
+  if (mark) g.drawImage(mark, tx, y - tile, tile, tile);
+  const mid = y - tile / 2;
+  const dx = tx + tile + 14;
   g.fillStyle = t.ln;
   g.fillRect(dx, mid - size * 0.45, 1.5, size * 0.9);
   text(g, 'by FundedSky', dx + 15.5, y, { weight: 500, size: Math.round(size * 0.44), spacing: -0.01, color: t.mu });

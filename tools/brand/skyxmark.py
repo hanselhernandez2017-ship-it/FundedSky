@@ -5,6 +5,8 @@ as the FS crystal mark (tools/brand/fsmark.py), which stays the icon everywhere 
 (/tmp/team/skyx-brand/work/icons.py, option C):
   - 512, 192, 180: full-bleed squares (iOS and Android round them), glass panel inset 10.5%.
   - 48 and the phone header mark (x-mark-56/84, 28 CSS px at 2x and 3x): rounded 22.5%, glass panel inset 8%.
+  - x-word-48/72/96: the tile in the "sky" wordmark (1em, so 15 to 46 px): a brighter one-tile glass with a clear light edge and
+    a white X about 60% of the tile.
   - 32 and 16: drawn simpler so the X reads: one glass tile on the calm (sky) top of the photo, a larger, heavier X
     (16 without the glass edge).
 The X is set in Mona Sans 700 (server/assets/fonts/fs-cover-sans-700.ttf, OFL); the heavier small sizes add a stroke.
@@ -24,6 +26,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--photo', default='/home/claude/discord/photos/london1.jpg')
 ap.add_argument('--out', default=str(ROOT / 'web' / 'runtime'))
 ap.add_argument('--preview', default='')
+ap.add_argument('--only', default='', help='write only the files whose name starts with this, e.g. x-word')
 a = ap.parse_args()
 photo = pathlib.Path(a.photo)
 if not photo.is_file():
@@ -47,6 +50,10 @@ b{{font-family:SkyXMark;font-weight:700;line-height:1;color:#F4F2F1}}</style></h
 <div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,8,10,.12),rgba(8,8,10,.28))"></div>
 <div style="position:absolute;left:{i:.2f}px;top:{i:.2f}px;width:{p:.2f}px;height:{p:.2f}px;border-radius:{p * .2:.2f}px;background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.05));box-shadow:inset 0 0 0 {max(1, n / 256):.2f}px rgba(255,255,255,.24);display:grid;place-items:center">
 <b style="font-size:{n * .46:.2f}px;transform:translateY({n * .006:.2f}px)">X</b></div></div>"""
+    elif look == 'word':
+        body = f"""<div id="m"><div style="position:absolute;inset:-{n * .2:.1f}px;background:url({PHOTO}) 50% 8%/auto 260%;filter:blur({n * .08:.2f}px) brightness(.95) saturate(1.2)"></div>
+<div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(124,196,255,.3),rgba(124,196,255,.1));box-shadow:inset 0 0 0 {n / 22:.2f}px rgba(255,255,255,.42);border-radius:{n * .225:.2f}px;display:grid;place-items:center">
+<b style="font-size:{.82 * n:.2f}px;-webkit-text-stroke:{.012 * n:.3f}px #FFFFFF;color:#FFFFFF">X</b></div></div>"""
     else:
         tiny = n <= 16
         fs, stroke = (.86, .028) if tiny else (.7, .014)
@@ -69,13 +76,15 @@ def shot(pg, n, look):
 
 PLAN = [('x-icon-512.png', 512, 'glass'), ('x-icon-192.png', 192, 'glass'), ('x-apple-touch-icon.png', 180, 'glass'),
         ('x-favicon-48.png', 48, 'glass'), ('x-favicon-32.png', 32, 'small'), ('x-favicon-16.png', 16, 'small'),
-        ('x-mark-56.png', 56, 'glass'), ('x-mark-84.png', 84, 'glass')]
+        ('x-mark-56.png', 56, 'glass'), ('x-mark-84.png', 84, 'glass'),
+        ('x-word-48.png', 48, 'word'), ('x-word-72.png', 72, 'word'), ('x-word-96.png', 96, 'word')]
+PLAN = [p for p in PLAN if p[0].startswith(a.only)]
 
 with sync_playwright() as pw:
     br = pw.chromium.launch()
     pg = br.new_page()
     ims = {name: shot(pg, n, look) for name, n, look in PLAN}
-    svg512 = shot(pg, 512, 'tab')
+    svg512 = None if a.only else shot(pg, 512, 'tab')
     br.close()
 
 out = pathlib.Path(a.preview) if a.preview else pathlib.Path(a.out)
@@ -83,6 +92,9 @@ out.mkdir(parents=True, exist_ok=True)
 for name, im in ims.items():
     # iOS shows transparency as black: the apple-touch icon is saved flat
     (im.convert('RGB') if name == 'x-apple-touch-icon.png' else im).save(out / name, optimize=True)
+if a.only:
+    print('wrote', ', '.join(sorted(ims)), 'to', out)
+    raise SystemExit
 # x-favicon.ico: the 16, 32 and 48 PNGs as they are (each size keeps its own drawing)
 pngs = []
 for k in ('x-favicon-16.png', 'x-favicon-32.png', 'x-favicon-48.png'):
