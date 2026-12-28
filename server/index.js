@@ -919,7 +919,10 @@ const TRADE_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-
 app.get(['/trade', '/trade/:m'], safe(async (req, res, next) => { if (req.params.m && !require('./trade/instruments').ID_RE.test(req.params.m)) return next(); res.setHeader('Content-Security-Policy', TRADE_CSP); res.setHeader('X-Frame-Options', 'DENY'); res.setHeader('Cache-Control', 'private, no-cache');
   if (!require('./trade/feed').enabled()) { const H = require('./hosts'); const b = H.BASE(); const u = (kind, p) => (b ? H.urlFor(kind, p, b) : p); return res.type('html').send(distHtml('trade-soon.html').replace('__HOME__', u('root', '/')).replace('__APP__', u('app', '/')).replace('__CHECKOUT__', u('checkout', '/'))); }
   const V = require('./trade/version'); const d = await V.decide(req); res.setHeader('Vary', 'Cookie'); if (d.cookie) res.append('Set-Cookie', V.cookieHeader(d.cookie));
-  sendDist(res, d.v2 && fs.existsSync(path.join(DIST, 'trade2.html')) ? 'trade2.html' : 'trade.html'); }));
+  const f = d.v2 && fs.existsSync(path.join(DIST, 'trade2.html')) ? 'trade2.html' : 'trade.html';
+  // Trade 2 served for an engine account is marked, so its start-up error offers the dashboard instead of the old platform
+  if (f === 'trade2.html' && d.engine) return res.type('html').send(distHtml(f).replace('<html ', () => '<html data-fs-engine="1" '));
+  sendDist(res, f); }));
 app.get(['/admin', '/admin/*'], needPage(true), (req, res) => { const dc = /^Admin([A-Za-z]+?)(?:Light)?\.dc\.html$/.exec((req.params[0] || '').split('/')[0]); if (dc) return res.redirect('/admin/' + dc[1].toLowerCase()); const b = ((req.params[0] || 'home').split('/')[0] || 'home').replace(/[^a-z]/g, ''); const f = path.join(DIST, 'admin', b + '.html'); if (fs.existsSync(f)) return res.sendFile(f); res.redirect('/admin/home'); });
 app.use((req, res) => (req.path.startsWith('/api/') || req.path === '/api' ? res.status(404).json({ error: 'Not found' }) : res.status(404).set('X-Robots-Tag', 'noindex').sendFile(path.join(DIST, '404.html'), (e) => e && !res.headersSent && res.status(404).send('Not found')))); // unknown API routes answer in JSON, like every other API error
 // Last stop for anything a page or middleware threw: a short answer with no stack trace, and a line in the log and in System Health for real faults

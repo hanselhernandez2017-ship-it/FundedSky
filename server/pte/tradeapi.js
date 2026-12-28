@@ -340,7 +340,7 @@ function create(deps) {
     const { a, acc, ins } = ctx; const e = E(); const c = await cfg(); const label = ins.label;
     const status = e.statusNow(ins.id); let q = M().quote(ins.id);
     // a quote nobody is watching may be old: read the engine's ticker once before judging the price
-    if (!q || q.halted || !(Date.now() - (q.midAt || 0) < 2000)) { await M().ticker(ins.id).catch(() => null); q = M().quote(ins.id); }
+    if (!q || q.halted || !(Date.now() - (q.midAt || 0) < 2000)) { await M().ticker(ins.id, 'account').catch(() => null); q = M().quote(ins.id); }
     if (status === 'halted') POL.marketGate('halted');
     if (!q || q.halted || !(num(q.mark) > 0 || num(q.mid) > 0)) bad(`Trading in ${label} is paused because its price feed is not live${q && q.haltWhy ? ' (' + clean(q.haltWhy, 60) + ')' : ''}. Try again in a moment.`, 409);
     const held = (Array.isArray(acc.positions) ? acc.positions : []).find((p) => p.instrumentId === ins.pteId);
@@ -857,17 +857,19 @@ function create(deps) {
     let eng = null; try { eng = E(); eng.on('controls', onControls); } catch (e) { eng = null; }
     M().ready().catch(() => {}).then(() => {
       if (gone) return;
-      const want = typeof req.query.m === 'string' ? req.query.m.trim() : '';
-      const m = M().has(want) ? want : M().has('BTC-PERP') ? 'BTC-PERP' : null; S.m = m;
+      const want = typeof req.query.m === 'string' ? req.query.m.trim().slice(0, 60) : '';
+      // never another market's data under the one asked for: a market the engine does not list gets hello { market: null,
+      // unavailable } and no quote, book, trades or candles (mids and the account still flow). BTC-PERP only when none was asked.
+      const m = want ? (M().has(want) ? want : null) : M().has('BTC-PERP') ? 'BTC-PERP' : null; S.m = m;
       let st = 'open'; try { st = m ? E().statusNow(m) : 'open'; } catch (e) { /* engine not started */ }
-      send('hello', { feed: 'pte', market: m, iv, signedIn: true, status: st });
+      send('hello', Object.assign({ feed: 'pte', market: m, iv, signedIn: true, status: st }, want && !m ? { unavailable: want } : {}));
       if (m) off = M().watch(m, { iv, onQuote: (q) => { D.q = q; }, onBook: (b) => { D.book = b; }, onTrades: (L) => { D.trades.push(...L); if (D.trades.length > 50) D.trades.splice(0, D.trades.length - 50); }, onCandle: (b) => { D.candle = b; }, onStatus: (s) => send('status', s) });
       send('mids', M().mids());
       pushAcct();
     });
     every(100, () => {
       if (D.q) { send('q', D.q); D.q = null; }
-      if (D.book) { send('book', { bids: D.book.bids.slice(0, 20), asks: D.book.asks.slice(0, 20), t: D.book.t }); D.book = null; }
+      if (D.book) { send('book', { m: S.m, bids: D.book.bids.slice(0, 20), asks: D.book.asks.slice(0, 20), t: D.book.t }); D.book = null; }
       if (D.trades.length) send('trades', D.trades.splice(0));
       if (D.candle) { send('candle', D.candle); D.candle = null; }
     });

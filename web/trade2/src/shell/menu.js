@@ -51,7 +51,8 @@ export function openMenu(ctx) {
     ? item('info', 'Market Info', ICON.info2) + item('land', 'Landscape Chart', ICON.rotate) + item('theme', 'Switch To ' + other + ' Theme', ICON.theme) + trading
     : item('info', 'Market Info', ICON.info2) + trading + links.map((l) => '<a href="' + l.href + '"' + (l.inert ? ' data-inert="1"' : '') + '>' + NAV_ICON[l.label] + '<span>' + l.label + '</span></a>').join('') + item('keys', 'Keyboard Shortcuts', ICON.keys);
   /* only the live platform has an old one to go back to (main-live.js) */
-  const old = ctx.oldPlatformUrl ? '<a href="' + esc(ctx.oldPlatformUrl()) + '">' + ICON.chevl + '<span>Use The Old Platform</span></a>' : '';
+  const oldUrl = ctx.oldPlatformUrl ? ctx.oldPlatformUrl() : null;
+  const old = oldUrl ? '<a href="' + esc(oldUrl) + '">' + ICON.chevl + '<span>Use The Old Platform</span></a>' : '';
   ctx.sheet({
     title: 'More',
     mount: (el, c, opts) => {

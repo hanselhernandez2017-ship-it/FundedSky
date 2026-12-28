@@ -134,7 +134,9 @@ export function toAccount(row, st) {
     rules: engineRules !== undefined ? rulesOf(kindRaw, start, equity, engineRules, null) : rulesOf(kindRaw, start, equity, null, base.rules),
     /* extra fields (allowed by ENGINE.md): the linked FundedSky account and the open payout code */
     fsAccount: base.fsAccount || (A && A.fsAccount ? { id: A.fsAccount } : null),
-    payLock: payLock || null
+    payLock: payLock || null,
+    /* 'pte': the account lives on the trading engine and trades only here (no old platform for it) */
+    engine: (base.engine || (A && A.engine)) === 'pte' ? 'pte' : 'fs'
   };
 }
 

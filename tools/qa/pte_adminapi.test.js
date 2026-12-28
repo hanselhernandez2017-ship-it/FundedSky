@@ -164,6 +164,25 @@ test('mode: admin switches with a reason; same mode is unchanged; audited', asyn
   assert.equal((await api('admin', 'POST', '/pte/mode', { mode: 'off', reason: 'qa test', confirm: true })).status, 200);
 });
 
+test('mode all needs the new trading platform switched on for everyone (engine accounts trade only there)', async () => {
+  const t2 = await db.one("SELECT v FROM kv WHERE k='trade.v2'");
+  const setT2 = (mode) => db.q('INSERT INTO kv(k,v) VALUES($1,$2) ON CONFLICT (k) DO UPDATE SET v=$2', ['trade.v2', JSON.stringify({ mode, beta: [] })]);
+  try {
+    await setT2('staff');
+    const r = await api('admin', 'POST', '/pte/mode', { mode: 'all', reason: 'qa test', confirm: true });
+    assert.equal(r.status, 400, JSON.stringify(r.body)); assert.match(r.body.error, /New Trading Platform to Everyone first/);
+    assert.equal((await api('finance', 'GET', '/pte/mode')).body.mode, 'off', 'nothing written');
+    // staff mode is fine whatever the switch: staff always get Trade 2
+    assert.equal((await api('admin', 'POST', '/pte/mode', { mode: 'staff', reason: 'qa test', confirm: true })).status, 200);
+    await setT2('all');
+    const ok = await api('admin', 'POST', '/pte/mode', { mode: 'all', reason: 'qa test', confirm: true });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.equal(ok.body.mode.mode, 'all');
+  } finally {
+    await api('admin', 'POST', '/pte/mode', { mode: 'off', reason: 'qa test', confirm: true });
+    if (t2) await db.q("UPDATE kv SET v=$1 WHERE k='trade.v2'", [JSON.stringify(t2.v)]); else await db.q("DELETE FROM kv WHERE k='trade.v2'");
+  }
+});
+
 test('close: admin only, then the engine refuses a second close', async () => {
   assert.equal((await api('risk', 'POST', `/pte/account/${FS_ID}/close`, { reason: 'qa test', confirm: true })).status, 403);
   assert.equal((await api('admin', 'POST', `/pte/account/${FS_ID}/close`, { reason: 'qa test' })).status, 400);

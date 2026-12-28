@@ -28,11 +28,17 @@ boot((q) => {
     pruneFavs: true,
     extra: {
       disclosure: disclosure(engine.info.execDelayMs || 300),
+      /* null for an engine account: the old platform cannot trade it (the server would open this page again) */
       oldPlatformUrl: () => {
         const s = window.__T2.store.get();
+        const cur = (s.accounts || []).find((a) => a.id === s.accountId);
+        if (cur && cur.engine === 'pte') return null;
         const acct = String(s.accountId || '').replace(/^T/, '');
         return prefix + encodeURIComponent(s.market) + '?v=1' + (acct ? '&acct=' + encodeURIComponent(acct) : '');
       }
     }
   };
-}, 'FundedSky Trade could not start. <a href="">Try Again</a> or <a href="?v=1">Use The Old Platform</a>');
+}, () => (document.documentElement.dataset.fsEngine === '1'
+  /* served for an engine account (server/index.js marks the page): the old platform would only send it back here */
+  ? 'FundedSky Trade could not start. <a href="">Try Again</a> or <a href="' + location.protocol + '//' + location.host.replace(/^trade\./, 'app.') + '/">Open Dashboard</a>'
+  : 'FundedSky Trade could not start. <a href="">Try Again</a> or <a href="?v=1">Use The Old Platform</a>'));

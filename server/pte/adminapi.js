@@ -334,6 +334,10 @@ module.exports = function mount(r, h, deps = {}) {
       if (!s.connected) bad('Connect the trading engine in Settings, Integrations first (and turn it on).');
       if (!s.tenantSet) bad('Add the Tenant ID in Settings, Integrations first, so engine webhooks can be checked.');
       if (!s.secretSaved) bad('Register the webhook first, so the engine can tell us about fills and breaches.');
+      // engine accounts trade only on Trade 2 (server/trade/version.js serves it for them whatever its switch): it must be built,
+      // and 'all' also needs it switched on for everyone (staff already get Trade 2)
+      if (!require('fs').existsSync(require('path').join(__dirname, '..', '..', 'web', 'dist', 'trade2.html'))) bad('The new trading platform (Trade 2) is not built on this server, so engine accounts would have nowhere to trade. Keep the engine Off.');
+      if (mode === 'all') { const V = require('../trade/version'); V.clear(); const t2 = await V.read(); if (t2.mode !== 'all') bad('Engine accounts trade only on the new trading platform. Set Platforms, New Trading Platform to Everyone first, then turn the engine on for All.'); }
     }
     return db.tx(async (c) => {
       await c.q("INSERT INTO kv(k, v) VALUES($1, '{\"mode\":\"off\"}'::jsonb) ON CONFLICT (k) DO NOTHING", [MODE_KEY]);

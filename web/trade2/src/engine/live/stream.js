@@ -67,6 +67,10 @@ export function createStream() {
     const tf = iv;
     es = mine;
     lastAt = Date.now();
+    /* the market the server says this stream carries (hello). It never swaps in another market, but if it ever did, or a market
+       is not available on this account (hello market null), market events are dropped rather than shown under the asked name */
+    let carried;
+    const MARKET_EV = { q: 1, book: 1, trades: 1, candle: 1 };
     for (const ev of EVENTS) {
       mine.addEventListener(ev, (msg) => {
         /* events of a replaced stream belong to the old market: ignore them */
@@ -76,10 +80,12 @@ export function createStream() {
         try { data = JSON.parse(msg.data); } catch (e) { return; }
         if (ev === 'hello') {
           fails = 0;
+          carried = data.market || null;
           setConn('live');
         }
+        if (MARKET_EV[ev] && (carried === undefined || (m && carried !== m))) return;
         /* with no market asked for, the server picks one and says which in hello */
-        fire(ev, data, m || (ev === 'hello' ? data.market : null), tf);
+        fire(ev, data, m || (ev === 'hello' ? data.market : carried || null), tf);
       });
     }
     mine.onerror = () => { if (es === mine) failed(); };
