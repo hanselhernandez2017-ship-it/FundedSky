@@ -276,6 +276,14 @@ export function createMarketData(stream) {
     return L.slice(-limit);
   }
 
+  /* Sparkline history for many markets in one request (markets/spark.js): { sparks: { id: [open, close...] }, pending, failed } */
+  async function getSparks(ids) {
+    await ensureList();
+    const want = ids.filter((id) => markets.has(id));
+    if (!want.length) return { sparks: {}, pending: [], failed: ids };
+    return get('/api/trade/sparks' + query({ m: want.join(','), acct: src }));
+  }
+
   /* Another account's engine (or back to our own feed): everything held is dropped and the list is read again. Resolves true
      when the source changed; the caller then reads the markets again and rebuilds what shows them. */
   async function setSource(acct) {
@@ -334,6 +342,7 @@ export function createMarketData(stream) {
     },
     getTicker: loadTicker,
     getCandles,
+    getSparks,
     async getBook({ market, depth = BOOK_DEPTH, group: g = 0 }) {
       await ensureList();
       if (!markets.has(market)) return null;

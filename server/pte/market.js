@@ -18,9 +18,11 @@
 //                                     onStatus gets { id, halted, why, status }; call check(id) after a control board change.
 //   await inventory()                 Back Office diagnostics: what the engine listed, what mapped, and why each other one did not
 //   await probe(id, iv)               one raw read of ticker, book, trades and candles with the exact params sent here
+//   streamStats()                     ticker stream liveness and REST refills, for Back Office › Trading Engine › Request Rate
 //   stop()
 // Candles: a refused query (400/422) is retried once in the spec's from/to form; an engine failure becomes our 502
-// { code: 'candles_unavailable' } and is remembered for 30 s per market and interval; at most 4 candle reads run at once.
+// { code: 'candles_unavailable' } and is remembered for 30 s per market and interval; at most 4 candle reads run at once, each under
+// the client's request-rate bucket ('market' priority for the chart, 'bulk' for sparklines); bars are reused for TTL[iv].
 // An unknown market id rejects with util.bad 404; an engine that is not connected rejects with the client's HttpError.
 
 const HL = require('../trade/hl');
@@ -30,6 +32,9 @@ const ids = require('./ids');
 const { bad, HttpError } = require('../util');
 
 const BARS = 500;
+// How long a market's bars are reused without the live candle subscription keeping them current: higher timeframes change slowly,
+// and a re-read costs one engine request per market (the chart's own market is kept current by the stream anyway)
+const TTL = { '1m': 20000, '5m': 60000, '15m': 120000, '30m': 180000, '1h': 300000, '4h': 900000, '1d': 900000 };
 const DEPTH = 20;
 const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
 const decimals = (s) => { const t = String(s == null ? '' : s); const i = t.indexOf('.'); return i < 0 ? 0 : t.slice(i + 1).replace(/0+$/, '').length; };
@@ -47,7 +52,7 @@ function defaults() {
     config: () => engine().config(),
     // our own lower ceiling for a market we also price ourselves (thin markets), shown next to the engine's own maximum
     ours: (id) => { const F = require('../trade/feed').get(); const i = F.instrument(id); return i ? { maxLev: engine().marketMaxLev(i), thin: !!engine().thinOf(i) } : null; },
-    listMs: 60000, tickerMs: 10000, staleMs: 20000, bookMs: 10000, lingerMs: 30000, checkMs: 1000, failMs: 30000, candleConcurrency: 4,
+    listMs: 60000, tickerMs: 10000, fillWaitMs: 3000, staleMs: 20000, bookMs: 10000, lingerMs: 30000, checkMs: 1000, failMs: 30000, candleConcurrency: 4,
     log: (s) => console.error(s)
   };
 }
@@ -63,7 +68,8 @@ function create(deps) {
   const candleSubs = new Map(); // id|iv -> { n, off, linger }
 
   const as = () => ({ role: 'platform', subject: ids.PLATFORM });
-  const get = async (path, query) => (await o.client.call('GET', path, { as: as(), query })).data;
+  // prio: the client's request-rate priority ('market' for what a viewer waits on, 'bulk' for background reads)
+  const get = async (path, query, prio) => (await o.client.call('GET', path, { as: as(), query, prio: prio || 'market' })).data;
   const ipath = (ins, what) => '/v1/instruments/' + encodeURIComponent(ins.pteId) + '/' + what;
   const data = (id) => { let d = M.get(id); if (!d) M.set(id, d = { tk: null, tkAt: 0, tkTry: 0, tkP: null, tkOff: null, book: null, bookTry: 0, bookP: null, prints: [], printsAt: 0, watchers: new Set(), subs: {}, state: '' }); return d; };
 
@@ -118,6 +124,7 @@ function create(deps) {
         stream = o.createStream({ url: u, getToken: ({ force } = {}) => (o.client.tokenInfo ? o.client.tokenInfo(as(), force) : o.client.token(as(), force)), log: () => {} });
         stream.on('market', onFrame); stream.on('resync', onResync);
         stream.on('warn', (w) => o.log('[pte] market stream: ' + w.code + ' ' + w.message));
+        stream.on('state', (x) => { streamState = { state: String((x && x.state) || ''), at: Date.now(), reason: String((x && x.reason) || '') }; });
         stream.start();
       }
     }
@@ -129,13 +136,15 @@ function create(deps) {
     if (stream) { if (own) stream.stop(); else { stream.off('market', onFrame); stream.off('resync', onResync); } }
     stream = null; own = false; url = '';
   }
+  // ticker frames received (Back Office: is the ticker stream live?) and the stream connection's state
+  const tkFrames = []; let streamState = { state: 'none', at: 0, reason: '' };
   // The guide does not give the server frame shapes, so this reads { op | channel, instrumentId?, data? } tolerantly
   function onFrame(f) {
     const kind = String(f.channel || f.op || f.type || '').toLowerCase();
     let x = f.data != null ? f.data : f.book || f.ticker || f.candle || f.trades || f;
     const pid = f.instrumentId || (x && x.instrumentId) || (Array.isArray(x) && x[0] && x[0].instrumentId);
     const id = byPid.get(pid); if (!id || !x) return;
-    if (kind.startsWith('ticker')) takeTicker(id, x);
+    if (kind.startsWith('ticker')) { takeTicker(id, x); tkFrames.push(Date.now()); if (tkFrames.length > 20000) tkFrames.splice(0, 10000); }
     else if (kind.startsWith('book')) takeBook(id, x);
     else if (kind.startsWith('trade')) takeTrades(id, Array.isArray(x) ? x : [x]);
     else if (kind.startsWith('candle')) { if ((f.source || x.source || 'last') === 'last') takeBar(id, f.interval || x.interval, x); }
@@ -156,12 +165,12 @@ function create(deps) {
     check(id);
     const q = quote(id); for (const w of d.watchers) call(w.onQuote, q);
   }
-  function fetchTicker(id) {
+  function fetchTicker(id, prio) {
     const ins = list.get(id); const d = data(id); if (!ins) return Promise.resolve();
     if (d.tkP) return d.tkP;
     if (Date.now() - d.tkTry < o.tickerMs / 2) return Promise.resolve();
     d.tkTry = Date.now();
-    d.tkP = get(ipath(ins, 'ticker')).then((t) => { if (t) takeTicker(id, t); }, (e) => o.log('[pte] ticker ' + ins.pteId + ': ' + e.code)).finally(() => { d.tkP = null; });
+    d.tkP = get(ipath(ins, 'ticker'), undefined, prio).then((t) => { if (t) takeTicker(id, t); }, (e) => o.log('[pte] ticker ' + ins.pteId + ': ' + e.code)).finally(() => { d.tkP = null; });
     return d.tkP;
   }
   const midOf = (t) => { const b = num(t.bid); const a = num(t.ask); return b > 0 && a > 0 ? (a + b) / 2 : num(t.last) || num(t.mark); };
@@ -199,14 +208,24 @@ function create(deps) {
       pxDec: ins.pxDec, tick: ins.tick, sizeStep: ins.step, minNotional: C.minNotional != null ? C.minNotional : 10, takerFee: (C.takerBps != null ? C.takerBps : 4.5) / 1e4, makerFee: (C.makerBps != null ? C.makerBps : 1.5) / 1e4,
       mmr: ins.mmr != null ? ins.mmr : 1 / (2 * ins.maxLev), hours: INS.hoursOf(ins) };
   }
-  // REST only for tickers the stream has not kept fresh; 8 at a time (the engine allows 20 requests a second per subject)
-  async function fill() {
+  // REST only for tickers the stream has not kept fresh (the ticker stream down, or frames we could not read), at the client's
+  // lowest priority so it never delays trading or the chart. The engine has no bulk ticker endpoint (OpenAPI: one ticker per
+  // instrument). One refill at a time; the list answers from what it has after at most fillWaitMs and the refill carries on.
+  let filling = null; let fillAt = 0; let fillCount = 0;
+  function fill() {
+    if (filling) return filling;
+    if (Date.now() - fillAt < o.tickerMs) return Promise.resolve();
     const want = [...list.keys()].filter((id) => Date.now() - data(id).tkAt > o.tickerMs);
-    let i = 0; const run = async () => { while (i < want.length) await fetchTicker(want[i++]); };
-    await Promise.all(Array.from({ length: Math.min(8, want.length) }, run));
+    if (!want.length) return Promise.resolve();
+    fillAt = Date.now(); fillCount += want.length;
+    let i = 0; const run = async () => { while (i < want.length) await fetchTicker(want[i++], 'bulk'); };
+    filling = Promise.all(Array.from({ length: Math.min(4, want.length) }, run)).finally(() => { filling = null; fillAt = Date.now(); });
+    return filling;
   }
   async function markets() {
-    await ready(); await o.controls(); await fill(); const c = await o.config();
+    await ready(); await o.controls();
+    const f = fill(); await Promise.race([f, new Promise((r) => { const t = setTimeout(r, o.fillWaitMs); if (t.unref) t.unref(); })]);
+    const c = await o.config();
     const rows = [...list.values()].map((i) => marketRow(i, c));
     return { cats: INS.CATS.map((k) => ({ id: k, name: INS.CAT_NAME[k] })), markets: rows, trending: rows.slice().sort((a, b) => b.vol - a.vol).slice(0, 12).map((r) => r.id), feed: 'pte', haltAll: !!o.marketStatus().all };
   }
@@ -288,14 +307,14 @@ function create(deps) {
   let candleRunning = 0; const candleQueue = [];
   const slot = () => new Promise((res) => { if (candleRunning < o.candleConcurrency) { candleRunning++; res(); } else candleQueue.push(res); });
   const free = () => { const n = candleQueue.shift(); if (n) n(); else candleRunning--; };
-  async function readCandles(ins, iv) {
+  async function readCandles(ins, iv, prio) {
     await slot();
     try {
-      try { return await get(ipath(ins, 'candles'), candleQuery(iv)); } catch (e) {
+      try { return await get(ipath(ins, 'candles'), candleQuery(iv), prio); } catch (e) {
         if (!refused(e)) throw e;
         const line = 'candles ' + e.status + ' ' + (e.code || '') + ' ' + String(e.detail || '').slice(0, 160);
         if (!said.has(line) && said.size < 50) { said.add(line); o.log('[pte] engine refused candle params ' + JSON.stringify(candleQuery(iv)) + ' for ' + ins.pteId + ': ' + line + '; trying from/to'); }
-        return await get(ipath(ins, 'candles'), candleQueryAlt(iv));
+        return await get(ipath(ins, 'candles'), candleQueryAlt(iv), prio);
       }
     } finally { free(); }
   }
@@ -306,21 +325,21 @@ function create(deps) {
     out.apiCode = 'candles_unavailable'; out.engineCode = err.code; return out;
   }
   // always the last 500 bars per market and interval; callers slice. Same freshness rule as feed.candles.
-  async function history(ins, iv) {
-    const k = ins.id + '|' + iv; const now = Date.now(); const ttl = iv === '1m' ? 20000 : iv === '5m' ? 60000 : 120000;
+  async function history(ins, iv, prio) {
+    const k = ins.id + '|' + iv; const now = Date.now(); const ttl = TTL[iv] || 120000;
     let e = bars.get(k);
     if (e && e.bars && (now - e.at < ttl || now - e.live < 15000)) return e.bars;
     if (e && e.p) return e.p;
     const f = fails.get(k); if (f && now - f.at < o.failMs) { if (e && e.bars) return e.bars; throw f.err; }
     if (!e) { if (bars.size > 2000) bars.clear(); bars.set(k, e = { bars: null, at: 0, live: 0, p: null }); }
-    e.p = readCandles(ins, iv).then((rows) => {
+    e.p = readCandles(ins, iv, prio).then((rows) => {
       e.bars = (Array.isArray(rows) ? rows : []).map((x) => toBar(ins, iv, x)).filter(Boolean).sort((a, b) => a.t - b.t).slice(-BARS); e.at = Date.now(); fails.delete(k); return e.bars;
     }, (err) => { const out = candleFail(err); if (out !== err) { if (fails.size > 2000) fails.clear(); fails.set(k, { at: Date.now(), err: out }); } throw out; }).finally(() => { e.p = null; });
     try { return await e.p; } catch (err) { if (e.bars) return e.bars; bars.delete(k); throw err; }
   }
-  async function candles(id, iv, n = BARS, before) {
+  async function candles(id, iv, n = BARS, before, prio) {
     const ins = await need(id); if (!HL.IV_MS[iv]) bad('Choose a timeframe.');
-    const all = await history(ins, iv); const cut = before === undefined || before === null ? all : all.filter((b) => b.t < before);
+    const all = await history(ins, iv, prio); const cut = before === undefined || before === null ? all : all.filter((b) => b.t < before);
     const out = { market: id, iv, candles: cut.slice(-Math.max(1, Math.min(BARS, n || BARS))) };
     if (before !== undefined && before !== null) out.before = before;
     return out;
@@ -383,6 +402,16 @@ function create(deps) {
     }
   }
 
+  // ---------- request-rate panel (Back Office › Trading Engine) ----------
+  // live: a ticker frame arrived in the last 15 s; fresh: markets whose ticker is under tickerMs old (stream or REST refill)
+  function streamStats() {
+    const now = Date.now(); while (tkFrames.length && now - tkFrames[0] > 60000) tkFrames.shift();
+    const last = tkFrames.length ? tkFrames[tkFrames.length - 1] : 0;
+    let fresh = 0; for (const id of list.keys()) if (now - data(id).tkAt <= o.tickerMs) fresh++;
+    return { markets: list.size, fresh, tickerFrames60: tkFrames.length, lastTickerFrameAt: last || null, live: !!last && now - last < 15000,
+      stream: o.stream ? 'shared' : streamState.state, streamAt: streamState.at || null, restRefills: fillCount, refilling: !!filling };
+  }
+
   // ---------- diagnostics (Back Office › Trading Engine › Run Diagnostics) ----------
   // What the engine listed and what became a market of ours, with the reason for each instrument that did not. Public market data
   // only: no key, token or header is read here.
@@ -428,7 +457,7 @@ function create(deps) {
     M.clear(); bars.clear(); fails.clear(); candleSubs.clear(); list = new Map(); byPid = new Map(); listAt = 0; loading = null; lastLoad = null;
   }
 
-  return { ready, has, instrument, markets, ticker, quote, mids, book, trades, candles, watch, check, stop, inventory, probe };
+  return { ready, has, instrument, markets, ticker, quote, mids, book, trades, candles, watch, check, stop, inventory, probe, streamStats };
 }
 
 module.exports = Object.assign(create(), { create });

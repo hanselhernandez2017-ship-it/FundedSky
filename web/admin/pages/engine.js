@@ -121,8 +121,8 @@ function startBoard(root) {
     if (res.status === 404 && err === 'Not found') return { ok: false, missing: true, error: 'This part of the trading engine controls is not available on the server yet.' };
     return { ok: false, error: err, uncertain: !!(j && j.uncertain) };
   }
-  const D = { status: null, deliveries: null, flags: null, usage: null };
-  const PATHS = { status: '/status', deliveries: '/deliveries', flags: '/flags', usage: '/usage' };
+  const D = { status: null, deliveries: null, flags: null, usage: null, rate: null };
+  const PATHS = { status: '/status', deliveries: '/deliveries', flags: '/flags', usage: '/usage', rate: '/rate' };
   const typing = () => { const a = document.activeElement; return !!a && root.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
   async function load(k, quiet) { const x = await call(PATHS[k]); if (!x.ok && quiet && D[k] && D[k].ok) return; D[k] = x; if (!(quiet && (S.drawer || typing()))) render(); }
   // The status comes first: with no engine connected the other lists are not asked for
@@ -131,6 +131,8 @@ function startBoard(root) {
   const loadAll = async () => { await load('status'); if (!off()) Object.keys(PATHS).filter((k) => k !== 'status' && (k !== 'flags' || risk)).forEach((k) => load(k)); };
   setTimeout(loadAll, 0);
   setInterval(() => { if (root.isConnected) load('status', true); }, 30000);
+  // request rate: memory only on the server, so every 10 s is cheap
+  setInterval(() => { if (root.isConnected && !off()) load('rate', true); }, 10000);
   const list = (x, k) => (Array.isArray(x) ? x : (x && (x[k] || x.rows || x.items)) || []);
   const st = () => (D.status && D.status.ok ? D.status.data : {});
   const eng = (k) => (st().engine || {})[k] || null;
@@ -161,8 +163,26 @@ function startBoard(root) {
       <div class="two">${card('Connection', '', cb(kv([['Environment', esc(word(s.environment) || '—')], ['Engine Health', partB(eng('health'), 'Healthy', 'Failing')], ['Engine Ready', partB(eng('ready'), 'Ready', 'Not Ready')], ['Tenant ID', s.tenantSet ? 'Saved' : 'Not set'], ['Webhook Secret', secretWord()]])))}
       ${card('Accounts on the Engine', '', cb(counts(L.accounts, 'No accounts on the engine yet.')))}</div>
       ${card('Account Opening Queue', L.provisionOldest ? 'Oldest waiting: ' + esc(F.ago(L.provisionOldest)) : '', cb(counts(L.provision, 'Nothing in the queue.')))}
+      ${vRate()}
       ${vDiag()}
       ${card('Trading Restrictions', 'Set by us or by the engine operator', ctl.length ? table(['Mode', 'Market', 'Set By', 'Reason', 'Since'], ctl.map((c) => [b(word(c.mode), c.mode === 'CLOSE_ONLY' ? 'draft' : 'err'), esc(c.instrumentId || 'All Markets'), esc(c.setBy === 'OPERATOR' ? 'Engine Operator' : 'FundedSky') + (c.allPlatforms ? ' · all platforms' : ''), esc(c.reason || ''), c.tsUs ? at(c.tsUs / 1000) : '—']), { cls: 'wrapm' }) : cb(`<div class="empty">${rs && rs.ok ? 'No restrictions. All markets are open.' : 'Not reported.'}</div>`))}`;
+  }
+  // ---------- request rate: engine calls in the last 60 s (limit about 20 a second), 429s on both sides, the ticker stream ----------
+  function vRate() {
+    const x = D.rate; if (!x || !x.ok || !x.data.engine) return '';
+    const e = x.data.engine; const o = x.data.ours || {}; const sm = x.data.stream || {};
+    const P = e.byPrio60 || [0, 0, 0, 0]; const q = (e.queued || []).reduce((a, n) => a + n, 0);
+    const ourBy = Object.entries(o.byName || {}).map(([k, n]) => esc(k) + ' ' + num2(n)).join(' · ');
+    const streamB = sm.live ? b('Live', 'live') : b(sm.markets ? 'Not Live' : 'No Markets', sm.markets ? 'err' : 'draft');
+    return card('Request Rate', 'Last 60 seconds', cb(kv([
+      ['Platform Requests', num2(e.sent60) + ' <span class="hint">' + esc(String(e.perSec)) + ' a second on average, peak ' + num2(e.peakPerSec) + ', cap ' + num2(e.rate) + '</span>', e.peakPerSec > e.rate ? 'bad' : ''],
+      ['By Priority', '<span class="hint">Trading ' + num2(P[0]) + ' · Accounts ' + num2(P[1]) + ' · Market Data ' + num2(P[2]) + ' · Background ' + num2(P[3]) + (q ? ' · waiting ' + num2(q) : '') + '</span>'],
+      ['Traders\' Own Requests', num2((e.traders || {}).sent60 || 0) + ' <span class="hint">' + num2((e.traders || {}).buckets || 0) + ((e.traders || {}).buckets === 1 ? ' trader' : ' traders') + ', busiest ' + num2((e.traders || {}).peakPerSec || 0) + ' a second (each trader has their own limit)</span>'],
+      ['Engine 429s', num2(e.engine429_60 + ((e.traders || {}).engine429_60 || 0) + ((e.other || {}).engine429_60 || 0)), e.engine429_60 || (e.traders || {}).engine429_60 ? 'bad' : ''],
+      ['Dropped While Waiting', num2(e.shed60 + ((e.traders || {}).shed60 || 0)), e.shed60 || (e.traders || {}).shed60 ? 'bad' : ''],
+      ['Our 429s to Traders', num2(o.total || 0) + (ourBy ? ' <span class="hint">' + ourBy + '</span>' : ''), o.total ? 'bad' : ''],
+      ['Ticker Stream', streamB + ' <span class="hint">' + num2(sm.tickerFrames60 || 0) + ' frames · ' + num2(sm.fresh || 0) + ' of ' + num2(sm.markets || 0) + ' markets fresh' + (sm.lastTickerFrameAt ? ' · last ' + esc(F.ago(sm.lastTickerFrameAt)) : '') + '</span>']
+    ])));
   }
   // ---------- diagnostics (admins): what the engine lists, what Trade shows, and one raw read per market endpoint ----------
   const DG = { x: null, busy: false };

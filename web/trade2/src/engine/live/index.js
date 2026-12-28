@@ -77,6 +77,8 @@ export function createLiveEngine(opts = {}) {
     getTickers: data.getTickers,
     getTicker: data.getTicker,
     getCandles: data.getCandles,
+    /* optional (not in METHODS): sparklines for many markets at once */
+    getSparks: data.getSparks,
     getBook: data.getBook,
     getTrades: data.getTrades,
 

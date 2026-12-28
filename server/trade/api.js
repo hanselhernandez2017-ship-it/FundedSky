@@ -247,6 +247,14 @@ function mount(app, { h, limit }) {
     // never an extra Hyperliquid read per scroll)
     const all = await FEED().candles(ins.id, iv); return { market: ins.id, iv, before, candles: all.filter((b) => b.t < before).slice(-n) }; }));
 
+  // sparklines for many markets in one answer (server/trade/sparks.js): ?m=A,B,C (at most 60) and ?acct= for an engine account.
+  // Its own limit, so a long market list never uses up the chart's candle requests; pending ids are asked for again shortly.
+  app.get('/api/trade/sparks', limit(60, 60000, 'trade-sparks'), h(async (req, res) => { const pa = await pteOf(req);
+    const ids = [...new Set(String(req.query.m || '').split(',').map((x) => clean(x, 60)).filter((x) => INS.ID_RE.test(x)))].slice(0, 60);
+    if (!ids.length) bad('Choose the markets.');
+    priv(res, 15);
+    if (pa) return require('./sparks').get().get('pte', ids, (id) => PTE().sparkBars(id));
+    const F = FEED(); return require('./sparks').get().get('fs:' + F.name, ids.filter((id) => F.instrument(id)), (id) => F.candles(id, '1h', 25)); }));
   app.get('/api/trade/boot', h(async (req, res) => {
     res.set('Cache-Control', 'no-store'); const H = require('../hosts'); const base = H.BASE(); const u = (kind, p) => (base ? H.urlFor(kind, p, base) : p);
     const links = { login: u('app', '/login?next=' + encodeURIComponent('/trade')), signup: u('app', '/signup?next=' + encodeURIComponent('/trade')), checkout: u('checkout', '/'), dashboard: u('app', '/'), home: u('root', '/') };
