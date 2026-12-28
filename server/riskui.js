@@ -197,6 +197,9 @@ async function detectTest(body) {
   if (!DEF[id]) bad('Unknown detection rule.', 404);
   if (require('./riskscan').RETIRED.includes(id)) bad('This rule is retired: it was for futures and no longer runs.', 400);
   const th = Array.isArray(body.th) ? body.th.slice(0, 4).map(Number) : null;
+  // Engine flags have no thresholds: the test counts the trading engine's open flags on our accounts, as the scan raises them
+  if (id === 'engine') { const out = await require('./riskscan').scan({ dryRun: true, days: 30, only: id });
+    return { id, days: out.days, alerts: out.alerts, windowed: false, note: 'Counts the open risk flags from the trading engine on FundedSky accounts. They are always Alert Only; thresholds do not apply.' }; }
   const out = await require('./riskscan').scan({ dryRun: true, days: 30, only: id, th });
   const windowed = ['hedge', 'copy', 'group', 'hft', 'martingale', 'allin', 'payoutpat', 'lev', 'oi', 'funding', 'latency'].includes(id);
   return { id, days: out.days, alerts: out.alerts, windowed, note: windowed ? 'Limits written as "in 7 days" are applied across the whole 30 days here, so the count can be higher than the live scan shows.' : 'This rule looks at what is stored right now (logins, wallets, identities, orders), not at a 30-day window.' };
