@@ -59,6 +59,7 @@ export function createLiveEngine(opts = {}) {
     getSession,
     /* the account on screen: its capabilities, and its engine's markets and charts (see adapter.js) */
     useAccount: (id) => data.setSource(acc.useAccount(serverId(id))),
+    feedKey: data.feedKey,
     subscribe(channel, params, cb) {
       if (typeof params === 'function') {
         cb = params;

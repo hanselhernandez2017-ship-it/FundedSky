@@ -49,7 +49,8 @@ export const ERR = {
 };
 
 /* Optional: useAccount(accountId) -> Promise<boolean>. The app calls it with the account on screen; true means the markets
-   (list, prices, books, candles) now come from another source, so the app reads getMarkets() again and rebuilds. */
+   (list, prices, books, candles) now come from another source, so the app reads getMarkets() again and rebuilds.
+   Optional: feedKey() -> string naming that source, so caches of chart history can keep them apart. */
 
 /* Every method an engine must have. assertEngine() checks a candidate at boot so a half-done adapter fails loudly. */
 export const METHODS = [

@@ -28,7 +28,9 @@ export function sparkSvg(values, { w = 64, h = 22, tone = 'up', guides = [] } = 
 
 /* The last `bars` closes of a market, starting at the first bar's open. Resolves to [] when history can't be loaded. */
 export function marketSeries(ctx, id, bars = 24) {
-  const key = id + '|' + bars;
+  /* each engine has its own history: the live engine names the one on screen (none for our own feed and the preview) */
+  const feed = (ctx.engine.feedKey && ctx.engine.feedKey()) || '';
+  const key = feed + '|' + id + '|' + bars;
   const hit = cache.get(key);
   if (hit && performance.now() - hit.at < REFRESH_MS - 500) return hit.p;
   const p = ctx.engine.getCandles({ market: id, tf: '1h', limit: bars })

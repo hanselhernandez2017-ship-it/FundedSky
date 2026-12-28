@@ -302,6 +302,8 @@ export function createMarketData(stream) {
   return {
     subscribe,
     setSource,
+    /* for caches of chart history (markets/spark.js) */
+    feedKey: () => src || '',
     getStatus: async () => status(),
     async start() {
       if (listTimer) return;
