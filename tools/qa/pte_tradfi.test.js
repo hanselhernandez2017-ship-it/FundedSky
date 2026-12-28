@@ -26,12 +26,15 @@ const ENG = require('../../server/trade/engine');
 const AAPL = { instrumentId: 'AAPL-PERP', base: 'AAPL', quote: 'USD', kind: 'PERPETUAL_LINEAR', maxLeverage: 20 };
 const SNAP = { mode: 'perps', lev: { btc_eth: 10, top10: 5, crypto: 3, equity: 4, metals_energy: 8, fx: 0 } };
 
-test('mapping: a stock, index or commodity base is our XYZ-<SYM>-PERP; crypto unchanged; an override still wins', () => {
+test('mapping: a stock, index or commodity in the engine\'s USD form is our XYZ-<SYM>-PERP; USDT / USDC and crypto unchanged; an override still wins', () => {
   assert.equal(PI.fromPte(AAPL), 'XYZ-AAPL-PERP');
   assert.equal(PI.fromPte('AAPL-PERP'), 'XYZ-AAPL-PERP', 'a bare engine id (webhook before the list loads) maps the same way');
   assert.equal(PI.fromPte({ instrumentId: 'GOLD-PERP', base: 'GOLD', quote: 'USD' }), 'XYZ-GOLD-PERP');
   assert.equal(PI.fromPte({ instrumentId: 'SPX-PERP', base: 'SPX', quote: 'USD' }), 'XYZ-SPX-PERP');
-  assert.equal(PI.fromPte({ instrumentId: 'AAPLUSDT-PERP', base: 'AAPL', quote: 'USDT' }), 'XYZ-AAPL-PERP');
+  assert.equal(PI.fromPte({ instrumentId: 'AAPLUSD-PERP', base: 'AAPL', quote: 'USD' }), 'XYZ-AAPL-PERP', 'quote USD');
+  assert.equal(PI.fromPte({ instrumentId: 'AAPL-PERP', base: 'AAPL', quote: 'USDT' }), 'XYZ-AAPL-PERP', 'the bare <BASE>-PERP id is the stock form');
+  assert.equal(PI.fromPte({ instrumentId: 'AAPLUSDT-PERP', base: 'AAPL', quote: 'USDT' }), 'AAPL-PERP', 'a USDT contract is crypto, whatever its base');
+  assert.equal(PI.fromPte('AAPLUSDT-PERP'), 'AAPL-PERP'); assert.equal(PI.fromPte('GOLDUSDC-PERP'), 'GOLD-PERP');
   assert.equal(PI.fromPte('BTCUSDT-PERP'), 'BTC-PERP'); assert.equal(PI.fromPte('1000PEPEUSDT-PERP'), 'KPEPE-PERP');
   assert.equal(PI.fromPte({ instrumentId: 'BTC-PERP', base: 'BTC', quote: 'USD' }), 'BTC-PERP');
   assert.equal(PI.fromPte('ZZZQ-PERP'), null, 'an unknown bare symbol without a quote is still not guessed');
@@ -44,10 +47,32 @@ test('mapping: a stock, index or commodity base is our XYZ-<SYM>-PERP; crypto un
   assert.equal(PI.toPte('XYZ-AAPL-PERP'), null, 'no list: no guess for a dex market');
 });
 
+test('SPX (S&P 500 on our list) and SPXUSDT-PERP (the SPX6900 coin) never collide', () => {
+  const IDX = { instrumentId: 'SPX-PERP', base: 'SPX', quote: 'USD' }; const COIN = { instrumentId: 'SPXUSDT-PERP', base: 'SPX', quote: 'USDT' };
+  for (const L of [[IDX, COIN], [COIN, IDX]]) {
+    const m = PI.map(L);
+    assert.deepEqual(m.fromPte, { 'SPX-PERP': 'XYZ-SPX-PERP', 'SPXUSDT-PERP': 'SPX-PERP' }); assert.deepEqual(m.unmapped, []);
+    assert.equal(PI.toPte('XYZ-SPX-PERP', L), 'SPX-PERP', 'an S&P order goes to the index');
+    assert.equal(PI.toPte('SPX-PERP', L), 'SPXUSDT-PERP', 'the coin\'s id goes to the coin');
+  }
+  assert.deepEqual(PI.map([COIN]).fromPte, { 'SPXUSDT-PERP': 'SPX-PERP' }, 'only the coin listed: crypto SPX-PERP');
+  assert.equal(PI.toPte('XYZ-SPX-PERP', [COIN]), null, 'no index listed: an S&P order has nowhere to go');
+  assert.equal(PI.levClass(COIN, SNAP), 'crypto'); assert.equal(PI.levClass(IDX, SNAP), 'equity');
+  // webhooks (bare ids, no list) follow the same rule
+  assert.equal(PI.fromPte('SPXUSDT-PERP'), 'SPX-PERP'); assert.equal(PI.fromPte('SPX-PERP'), 'XYZ-SPX-PERP');
+});
+
+test('riskscan: only engine accounts\' fills under an old id are read as the current id', () => {
+  const RS = require('../../server/riskscan');
+  const rows = RS.canonFills([{ market: 'AAPL-PERP', engine: 'pte' }, { market: 'AAPL-PERP', engine: 'fs' }, { market: 'BTC-PERP', engine: 'pte' }, { market: 'XYZ-AAPL-PERP', engine: 'pte' }, { market: 'AAPL-PERP' }]);
+  assert.deepEqual(rows.map((r) => r.market), ['XYZ-AAPL-PERP', 'AAPL-PERP', 'BTC-PERP', 'XYZ-AAPL-PERP', 'AAPL-PERP']);
+});
+
 test('old ids: canon and aliases', () => {
   assert.equal(PI.canon('AAPL-PERP'), 'XYZ-AAPL-PERP'); assert.equal(PI.canon('aapl-perp'), 'XYZ-AAPL-PERP');
   assert.equal(PI.canon('XYZ-AAPL-PERP'), 'XYZ-AAPL-PERP'); assert.equal(PI.canon('BTC-PERP'), 'BTC-PERP'); assert.equal(PI.canon('UNKNOWN'), 'UNKNOWN');
-  assert.deepEqual(PI.aliases('AAPL-PERP'), ['XYZ-AAPL-PERP', 'AAPL-PERP']); assert.deepEqual(PI.aliases('XYZ-GOLD-PERP'), ['XYZ-GOLD-PERP', 'GOLD-PERP']);
+  assert.deepEqual(PI.aliases('XYZ-AAPL-PERP'), ['XYZ-AAPL-PERP', 'AAPL-PERP']); assert.deepEqual(PI.aliases('XYZ-GOLD-PERP'), ['XYZ-GOLD-PERP', 'GOLD-PERP']);
+  assert.deepEqual(PI.aliases('SPX-PERP'), ['SPX-PERP'], 'a one-part id is never widened (it can be a crypto market of its own)');
   assert.deepEqual(PI.aliases('BTC-PERP'), ['BTC-PERP']); assert.deepEqual(PI.aliases('XYZ-OLDCO-PERP'), ['XYZ-OLDCO-PERP'], 'not on a list: no old id');
 });
 
@@ -74,7 +99,9 @@ test('market.js on the fake engine: AAPL-PERP listed as XYZ-AAPL-PERP under Stoc
   client.setCredentials(async () => ({ gatewayUrl: F.url, apiKey: 'pte_test_key', apiSecret: 'pte_test_secret' }));
   const M = market.create({ controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false, status: {} }), config: async () => ({ minNotional: 10, takerBps: 4.5, makerBps: 1.5 }), ours: null, log: () => {} });
   try {
-    await fetch(F.url + '/_fake/instrument', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ instrumentId: 'AAPL-PERP', base: 'AAPL', quote: 'USD', price: 270, maxLeverage: 20 }) });
+    const add = (b) => fetch(F.url + '/_fake/instrument', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    await add({ instrumentId: 'AAPL-PERP', base: 'AAPL', quote: 'USD', price: 270, maxLeverage: 20 });
+    await add({ instrumentId: 'SPXUSDT-PERP', base: 'SPX', quote: 'USDT', price: 0.9, maxLeverage: 20 });
     const L = await M.markets();
     const by = Object.fromEntries(L.markets.map((r) => [r.id, r]));
     assert.ok(!by['AAPL-PERP'], 'never a crypto AAPL-PERP row');
@@ -82,6 +109,9 @@ test('market.js on the fake engine: AAPL-PERP listed as XYZ-AAPL-PERP under Stoc
     assert.equal(a.cat, 'stocks'); assert.equal(a.label, 'AAPL-USD'); assert.equal(a.name, 'Apple'); assert.deepEqual(a.aka, ['AAPL-PERP']);
     assert.equal(a.takerFee, 0.00045, 'an engine account pays its one account rate (crypto pair) on stocks too');
     assert.ok(!('aka' in by['BTC-PERP']));
+    // the SPX6900 coin: crypto under its own id and symbol, never the S&P 500 (no index listed here)
+    const spx = by['SPX-PERP']; assert.ok(spx && spx.cat === 'crypto' && spx.name === 'SPX', JSON.stringify(spx && { cat: spx.cat, name: spx.name }));
+    assert.ok(!by['XYZ-SPX-PERP']); assert.ok(!('aka' in spx));
     assert.equal(M.has('AAPL-PERP'), true); assert.equal(M.instrument('AAPL-PERP').id, 'XYZ-AAPL-PERP'); assert.equal(M.instrument('AAPL-PERP').pteId, 'AAPL-PERP');
     assert.equal(M.ourId('AAPL-PERP'), 'XYZ-AAPL-PERP'); assert.equal(M.ourId('BTCUSDT-PERP'), 'BTC-PERP');
     const T = await M.ticker('AAPL-PERP'); assert.equal(T.market.id, 'XYZ-AAPL-PERP'); assert.ok(T.q.mid > 0);

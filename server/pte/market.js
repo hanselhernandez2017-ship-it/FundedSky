@@ -84,7 +84,9 @@ function create(deps) {
   function toIns(x, id) {
     const p = PI.parseOurs(id); const cat = INS.catOf(p.dex.toLowerCase(), p.sym); if (!cat) return null;
     const tiers = Array.isArray(x.maintenanceMarginTiers) ? x.maintenanceMarginTiers : [];
-    return { id, pteId: x.instrumentId, coin: p.sym, dex: p.dex.toLowerCase(), sym: p.sym, label: p.sym + '-USD', name: INS.NAMES[p.sym] || p.sym, cat,
+    // a crypto coin whose symbol is also a stock, index or commodity (SPX, the SPX6900 coin) never takes that market's name (S&P 500)
+    const name = !p.dex && PI.tradfiId(p.sym) ? p.sym : INS.NAMES[p.sym] || p.sym;
+    return { id, pteId: x.instrumentId, coin: p.sym, dex: p.dex.toLowerCase(), sym: p.sym, label: p.sym + '-USD', name, cat,
       szDec: decimals(x.stepSize), pxDec: decimals(x.tickSize), tick: num(x.tickSize), step: num(x.stepSize), minQty: num(x.minQty),
       maxLev: Math.max(1, Math.min(Math.floor(num(x.maxLeverage) || 1), INS.levCeiling())), mmr: tiers.length ? num(tiers[0].rate) : null,
       status: PI.statusOf(x.status), markPrice: num(x.markPrice) };
@@ -222,7 +224,7 @@ function create(deps) {
   const call = (fn, v) => { if (typeof fn !== 'function') return; try { fn(v); } catch (e) { o.log('[pte] market listener: ' + e.message); } };
 
   // the old ids of a market (Trade 2 moves stars, alerts, drawings and links saved under them: boot.js adoptAliases)
-  const aka = (id) => PI.aliases(id).slice(1);
+  const aka = (id) => PI.aliases(id).slice(1).filter((x) => !list.has(x));
   // Fees: an engine account pays the engine's one maker / taker rate for every market (its AccountConfig, set from trade.cfg's crypto
   // pair: owner, Dec 28 2026), so the row shows that pair for stocks too; our engine's stocks pair (engine.feesFor) does not apply.
   function marketRow(ins, c) {

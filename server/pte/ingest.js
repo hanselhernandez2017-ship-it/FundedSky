@@ -83,7 +83,10 @@ const deps = {
   provision: () => require('./provision'),
   payouts: () => { try { require.resolve('./payouts'); } catch (e) { return null; } return require('./payouts'); },
   // after a batch with fills: the position TP / SL follows the new size (server/pte/tradeapi.js syncTpSl); not awaited
-  tpsl: (ta, instrumentIds) => require('./tradeapi').afterFills(ta, instrumentIds)
+  tpsl: (ta, instrumentIds) => require('./tradeapi').afterFills(ta, instrumentIds),
+  // our id for an engine instrument id, as Trade 2 shows it (server/pte/market.js ourId: the loaded list with its overrides first,
+  // else instruments.fromPte); null when neither knows it
+  ourId: (pid) => { try { return require('./market').ourId(pid); } catch (e) { return INS.fromPte(pid); } }
 };
 function configure(o) { for (const [k, v] of Object.entries(o || {})) { if (k in deps) deps[k] = v; else opts[k] = v; } }
 
@@ -486,8 +489,8 @@ async function applyOne(t, st, ev, next) {
       if (!(qty > 0) || !(px > 0) || (d.side !== 'BUY' && d.side !== 'SELL')) return badEvent(st, ev, 'fill without a size, price or side');
       const side = d.side === 'BUY' ? 'buy' : 'sell'; const signed = side === 'buy' ? qty : -qty;
       const fee = num(d.fee) || 0; const realized = num(d.realizedPnl) || 0;
-      // our id (stocks, indices, commodities: XYZ-<SYM>-PERP, as server/pte/market.js lists them; instruments.fromPte)
-      const market = INS.fromPte(d.instrumentId) || clip(d.instrumentId, 40) || 'UNKNOWN';
+      // our id as Trade 2 shows it (stocks, indices, commodities in the engine's USD form: XYZ-<SYM>-PERP; deps.ourId)
+      const market = deps.ourId(d.instrumentId) || clip(d.instrumentId, 40) || 'UNKNOWN';
       const posAfter = num(d.positionQtyAfter); const posBefore = posAfter !== null ? r8(posAfter - signed) : null;
       const ord = (st.P.orders && st.P.orders.get(d.orderId)) || null; const leg = legOf(ord && ord.cid);
       const nd = next && next.type === 'LIQUIDATED' ? dataOf(next) : null;

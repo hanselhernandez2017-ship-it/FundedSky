@@ -201,13 +201,30 @@ function perpsDetect(o) {
 // trade accounts { [id]: { uid, fs, start, rules } }.
 const LOOKBACK = 2 * 864e5;
 // Trading engine fills of a stock, index or commodity mirrored before Dec 28 2026 carry the old id (AAPL-PERP); read as the current
-// one (XYZ-AAPL-PERP, server/pte/instruments.js canon), so a position that spans the change is one round trip in one class
-const canonFills = (rows) => { const PI = require('./pte/instruments'); for (const f of rows) f.market = PI.canon(f.market); return rows; };
+// one (XYZ-AAPL-PERP, server/pte/instruments.js canon), so a position that spans the change is one round trip in one class.
+// Only rows of engine accounts (f.engine 'pte'; our own engine's fills are never touched), and never an id that is a crypto market
+// listed as it is (the engine's list, or our feed's main dex: SPX-PERP is the SPX6900 coin, not the S&P 500).
+function canonFills(rows) {
+  const PI = require('./pte/instruments'); let M = null; let F = null;
+  try { M = require('./pte/market'); } catch (e) { M = null; }
+  try { const feed = require('./trade/feed'); if (feed.enabled()) F = feed.get(); } catch (e) { F = null; }
+  const listed = (id) => {
+    try { const i = M && M.instrument(id); if (i && i.id === id) return true; } catch (e) { /* list not loaded */ }
+    try { const i = F && F.instrument(id); return !!(i && i.cat === 'crypto'); } catch (e) { return false; }
+  };
+  const seen = new Map();
+  for (const f of rows) {
+    if (!f || f.engine !== 'pte') continue;
+    if (!seen.has(f.market)) { const c = PI.canon(f.market); seen.set(f.market, c !== f.market && !listed(f.market) ? c : f.market); }
+    f.market = seen.get(f.market);
+  }
+  return rows;
+}
 async function perpsData(since) {
   const none = { fills: [], allFills: [], positions: [], funding: [], fsOf: {}, accts: {}, oiOf: null };
   try {
     const [allFills, positions, funding, tas] = await Promise.all([
-      db.all("SELECT f.id, f.acct_id, f.market, f.side, f.sz::float sz, f.px::float px, f.realized::float realized, f.kind, f.epoch, f.created_at FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND f.created_at > $1 ORDER BY f.id", [new Date(+new Date(since) - LOOKBACK)]),
+      db.all("SELECT f.id, f.acct_id, f.market, f.side, f.sz::float sz, f.px::float px, f.realized::float realized, f.kind, f.epoch, f.created_at, ta.engine FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND f.created_at > $1 ORDER BY f.id", [new Date(+new Date(since) - LOOKBACK)]),
       db.all("SELECT p.acct_id, p.market, p.sz::float sz, p.lev, ta.rules FROM trade_positions p JOIN trade_accounts ta ON ta.id=p.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND ta.status = 'active'"),
       db.all("SELECT fu.acct_id, fu.market, fu.hour, fu.amount::float amount FROM trade_funding fu JOIN trade_accounts ta ON ta.id=fu.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND fu.hour > $1", [since]),
       db.all("SELECT id, user_id, fs_account, start_balance::float start_balance, rules FROM trade_accounts WHERE kind <> 'practice' AND fs_account IS NOT NULL")]);
@@ -612,10 +629,12 @@ async function evidence(code, days) {
   const mineIds = tas.map((t) => t.id); const T = (k) => cfg[k].th.map(Number);
   const win = Math.max(T('copy')[0] || 0, T('group')[1] || 0, 1);
   const [own, near] = mineIds.length ? await Promise.all([
-    db.all('SELECT id, acct_id, market, side, sz::float sz, px::float px, realized::float realized, kind, epoch, created_at FROM trade_fills WHERE acct_id = ANY($1::bigint[]) AND created_at > $2 ORDER BY id', [mineIds, new Date(+since - LOOKBACK)]),
-    // other traders' opening fills on the same market within the copy / group window of one of this person's opening fills
-    db.all(`SELECT DISTINCT f2.id, f2.acct_id, f2.market, f2.side, f2.sz::float sz, f2.px::float px, f2.realized::float realized, f2.kind, f2.epoch, f2.created_at FROM trade_fills f1
-      JOIN trade_fills f2 ON f2.market = f1.market AND f2.created_at BETWEEN f1.created_at - make_interval(secs => $3) AND f1.created_at + make_interval(secs => $3) AND f2.acct_id <> ALL($1::bigint[])
+    db.all('SELECT f.id, f.acct_id, f.market, f.side, f.sz::float sz, f.px::float px, f.realized::float realized, f.kind, f.epoch, f.created_at, ta.engine FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE f.acct_id = ANY($1::bigint[]) AND f.created_at > $2 ORDER BY f.id', [mineIds, new Date(+since - LOOKBACK)]),
+    // other traders' opening fills on the same market within the copy / group window of one of this person's opening fills. The
+    // market is matched under its old and current id too (AAPL-PERP / XYZ-AAPL-PERP): a wider read only, canonFills decides the
+    // market each fill is on and crossDetect pairs by that
+    db.all(`SELECT DISTINCT f2.id, f2.acct_id, f2.market, f2.side, f2.sz::float sz, f2.px::float px, f2.realized::float realized, f2.kind, f2.epoch, f2.created_at, t2.engine FROM trade_fills f1
+      JOIN trade_fills f2 ON f2.market = ANY(ARRAY[f1.market, 'XYZ-' || f1.market, regexp_replace(f1.market, '^XYZ-', '')]) AND f2.created_at BETWEEN f1.created_at - make_interval(secs => $3) AND f1.created_at + make_interval(secs => $3) AND f2.acct_id <> ALL($1::bigint[])
       JOIN trade_accounts t2 ON t2.id = f2.acct_id AND t2.kind <> 'practice' AND t2.fs_account IS NOT NULL
       WHERE f1.acct_id = ANY($1::bigint[]) AND f1.created_at > $2 AND f1.kind = 'trade' AND f1.realized = 0 AND f2.kind = 'trade' AND f2.realized = 0 LIMIT 20000`, [mineIds, since, win])]) : [[], []];
   const others = near.length ? await db.all('SELECT id, user_id, fs_account, start_balance::float start_balance, rules FROM trade_accounts WHERE id = ANY($1::bigint[])', [[...new Set(near.map((f) => f.acct_id))]]) : [];
@@ -701,4 +720,4 @@ function start() { if (timer) return; timer = setInterval(run, 10 * 60000); firs
 let soonT = null;
 function soon() { if (!timer || soonT) return; soonT = setTimeout(() => { run(); setTimeout(() => { soonT = null; }, 60000).unref(); }, 3000); soonT.unref(); }
 function stop() { clearInterval(timer); clearTimeout(first); clearTimeout(soonT); timer = null; first = null; soonT = null; }
-module.exports = { act, actSevere, SEVERE, evidence, RISK_REASON, RETIRED, roundTrips, perpsDetect, detectorList, scan, start, stop, actLocked, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };
+module.exports = { canonFills, act, actSevere, SEVERE, evidence, RISK_REASON, RETIRED, roundTrips, perpsDetect, detectorList, scan, start, stop, actLocked, DEF, actReset, SET0, release, blockFor, staffReleased, onRequest, staffSave, afterStaffSave, dailySummary, closesCrossed, overWeekend, newsCounts, isTest };

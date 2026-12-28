@@ -4,14 +4,18 @@
 // Ours (server/trade/instruments.js)        PTE (Instrument.instrumentId, kind PERPETUAL_LINEAR)
 //   BTC-PERP                           <->    BTCUSDT-PERP
 //   KPEPE-PERP (Hyperliquid kPEPE)     <->    1000PEPEUSDT-PERP   (both are 1,000 PEPE per unit; confirm with the engine team)
-//   XYZ-AAPL-PERP (HIP-3 stocks etc.)  <->    AAPL-PERP (base AAPL): any engine instrument whose base is on our stock, index or
-//                                             commodity list (trade/instruments.js XYZ) is our feed's XYZ-<SYM>-PERP, so its category
-//                                             (tab), leverage class, maximum leverage and fee class are the same as on our engine
-//                                             (owner, Dec 28 2026). Crypto bases are unchanged. An explicit override still wins.
+//   XYZ-AAPL-PERP (HIP-3 stocks etc.)  <->    AAPL-PERP (base AAPL, quote USD): an engine instrument in the engine's stock form
+//                                             (quote USD, or the instrumentId is exactly <BASE>-PERP) whose base is on our stock,
+//                                             index or commodity list (trade/instruments.js XYZ) is our feed's XYZ-<SYM>-PERP, so its
+//                                             category (tab), leverage class, maximum leverage and fee class are the same as on our
+//                                             engine (owner, Dec 28 2026). A USDT / USDC instrument is always crypto, also when its
+//                                             base is on a list: SPXUSDT-PERP (the SPX6900 coin) is SPX-PERP, never the S&P 500's
+//                                             XYZ-SPX-PERP. An explicit override still wins.
 //
 // Old ids (before Dec 28 2026 the engine's AAPL-PERP was our AAPL-PERP, classed as crypto): canon('AAPL-PERP') -> 'XYZ-AAPL-PERP' and
 // aliases('XYZ-AAPL-PERP') -> ['XYZ-AAPL-PERP', 'AAPL-PERP'], so rows and links saved under the old id still resolve (trade_fills
-// rows are never rewritten: the table refuses UPDATE).
+// rows are never rewritten: the table refuses UPDATE). canon is for an id no current list has: callers look the id up as it is
+// first (SPX-PERP can be a listed crypto market).
 //
 // The engine's instrument list (GET /v1/instruments) is the truth: pass it to map() and every id resolves from Instrument.base and
 // .quote. Without a list, toPte() falls back to the <SYM>USDT-PERP convention for main-dex crypto only and returns null for anything
@@ -37,8 +41,9 @@ const tradfiId = (sym) => { const s = up(sym); return s && INS.catOf('xyz', s) ?
 // Our current id for any id we ever used for an engine instrument: the old one-part id of a stock, index or commodity
 // ('AAPL-PERP') becomes its xyz id; every other id (crypto, already xyz, not an id) comes back unchanged (upper case when it is an id)
 function canon(id) { const o = parseOurs(id); if (!o) return String(id == null ? '' : id); if (!o.dex) { const t = tradfiId(o.sym); if (t) return t; } return up(id); }
-// Every id a market of ours may be saved under: [current, old] for a stock, index or commodity, [current] otherwise
-function aliases(id) { const c = canon(id); const o = parseOurs(c); return o && o.dex === 'XYZ' && tradfiId(o.sym) === c ? [c, o.sym + '-PERP'] : [c]; }
+// Every id a market of ours may be saved under: [id, old] for a current stock, index or commodity id (XYZ-AAPL-PERP), [id] for any
+// other id (a one-part id is never widened: SPX-PERP can be a crypto market of its own)
+function aliases(id) { const c = up(id); const o = parseOurs(c); return o && o.dex === 'XYZ' && tradfiId(o.sym) === c ? [c, o.sym + '-PERP'] : [String(id == null ? '' : id)]; }
 
 // Split one of our ids: { dex: '' | 'XYZ', sym } or null
 function parseOurs(id) {
@@ -81,7 +86,9 @@ function explain(x, overrides) {
   const p = parsePte(x);
   if (!p) return { reason: isObj(x) ? 'cannot read base/quote (base ' + JSON.stringify(x.base == null ? null : String(x.base).slice(0, 20)) + ', quote ' + JSON.stringify(x.quote == null ? null : String(x.quote).slice(0, 20)) + ', id not <BASE><QUOTE>-PERP)' : 'id is not <BASE><QUOTE>-PERP' };
   if (p.kind !== 'PERPETUAL_LINEAR') return { reason: 'kind ' + p.kind.slice(0, 30) + ' is not a linear perpetual' };
-  const sym = symFromBase(p.base); const id = tradfiId(sym) || sym + '-PERP';
+  // the engine's stock form only (quote USD, or the bare <BASE>-PERP id); USDT / USDC is crypto whatever the base
+  const pid0 = up(isObj(x) ? x.instrumentId : x); const stockForm = p.quote === 'USD' || pid0 === up(p.base) + '-PERP';
+  const sym = symFromBase(p.base); const id = (stockForm && tradfiId(sym)) || sym + '-PERP';
   return ID_RE.test(id) ? { ours: id } : { reason: 'base ' + p.base.slice(0, 30) + ' is not a valid symbol of ours' };
 }
 
@@ -95,7 +102,8 @@ function toPte(ours, list, overrides) {
   const o0 = parseOurs(ours); if (!o0) return null; const key = canon(ours); const o = parseOurs(key);
   const ov = isObj(overrides) ? overrides : {}; const ovk = Object.keys(ov).find((k) => up(k) === key) || Object.keys(ov).find((k) => up(k) === up(ours));
   if (ovk) return PTE_ID_RE.test(String(ov[ovk])) ? String(ov[ovk]) : null;
-  if (Array.isArray(list)) { const m = map(list); return m.toPte[key] || null; }
+  // the id as it is first (SPX-PERP can be a listed crypto market), then the current id of an old one (AAPL-PERP)
+  if (Array.isArray(list)) { const m = map(list); return m.toPte[up(ours)] || m.toPte[key] || null; }
   if (o.dex) return null;
   return baseFromSym(o.sym) + 'USDT-PERP';
 }
