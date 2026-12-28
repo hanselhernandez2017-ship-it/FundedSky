@@ -27,7 +27,9 @@ test('key presses read as bindings', async () => {
 test('defaults are unchanged and unique', async () => {
   const H = await load('shell/hotkeys.js');
   const map = H.bindings({});
-  assert.deepEqual([map.buy, map.sell, map.close, map.cancel, map.closeall, map.search, map.search2], ['Shift+B', 'Shift+S', 'Shift+C', 'Shift+X', 'Shift+Alt+X', '/', 'Ctrl+K']);
+  assert.deepEqual([map.buy, map.sell, map.close, map.cancel, map.search, map.search2], ['Shift+B', 'Shift+S', 'Shift+C', 'Shift+X', '/', 'Ctrl+K']);
+  /* one Close All: no second close-everything action */
+  assert.equal(H.action('closeall'), null);
   assert.equal(map.flatten, 'Shift+Alt+A');
   const used = Object.values(map).filter(Boolean);
   assert.equal(new Set(used).size, used.length);
@@ -76,6 +78,7 @@ function fake({ positions = [], orders = [], fail = {}, pending = [] } = {}) {
     getOpenOrders: async () => O.slice(),
     async cancelOrder({ orderId }) { calls.push('cancel ' + orderId); O = O.filter((o) => o.id !== orderId); return { ok: true }; },
     async cancelAll({ market }) { calls.push('cancelAll ' + (market || '*')); O = O.filter((o) => market && o.market !== market); return { ok: true }; },
+    async closeOne(market) { P = P.filter((p) => p.market !== market); },
     async closeAll() {
       calls.push('closeAll');
       const results = P.map((p) => (fail[p.market] ? { market: p.market, ok: false, message: fail[p.market] } : { market: p.market, ok: true, pending: pending.includes(p.market) }));
@@ -179,6 +182,16 @@ test('flatten: reads are fresh, and an order that filled before its cancel is re
   assert.ok(reads.length && reads.every(Boolean));
   assert.deepEqual(r.stillOpen.map((x) => x.market), ['BTC-USD']);
   assert.deepEqual([r.positions, r.closed], [1, 0]);
+});
+
+test('flatten: one market only closes and cancels that market', async () => {
+  const F = await load('shell/flatten-run.js');
+  const e = fake({ positions: [pos('BTC-USD'), pos('ETH-USD')], orders: [stop('BTC-USD'), stop('ETH-USD'), limit('1', 'BTC-USD'), limit('2', 'ETH-USD')] });
+  e.closePosition = async ({ market }) => { e.calls.push('close ' + market); await e.closeOne(market); return { ok: true }; };
+  const r = await F.runFlatten(e, 'a', { delay: 0, market: 'BTC-USD' });
+  assert.deepEqual(e.calls, ['cancel 1', 'close BTC-USD', 'cancelAll BTC-USD']);
+  assert.deepEqual(e.left(), { positions: ['ETH-USD'], orders: ['sl:ETH-USD', '2'] });
+  assert.deepEqual([r.positions, r.closed, r.cancelled, r.ordersLeft, r.stillOpen.length], [1, 1, 2, 0, 0]);
 });
 
 test('the server accepts the same key shapes as the app', async () => {

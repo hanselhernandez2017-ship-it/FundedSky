@@ -4,7 +4,7 @@
      canvas (pointer-events none on the layer, auto on the labels), placed by layout(), which the chart's one rAF loop
      calls; it only writes to the DOM when a coordinate or text changed.
    - Labels follow TradingView's "order line": [qty, filled in the line colour] [text in the line colour] [x], all at the
-     same x near the middle of the pane. Phone labels have no x (the cards close things).
+     same x near the middle of the pane. On phones only the position keeps its x (the cards remove the rest).
    - Axis tags: every line has a 20px tag on the price scale; the last price is one 36px two-line tag (price over the
      countdown). Tags never overlap: a tag that would touch a placed one moves to the nearest free spot (the line itself
      stays at the true price). Order: drag ghost, last price, lines, mark.
@@ -172,7 +172,7 @@ export function createOverlay(o) {
     if (d.key === 'pos') tx = ph ? pnl : esc(d.short) + ' \u00b7 ' + pnl;
     else if (d.kind === 'tp' || d.kind === 'sl' || d.kind === 'tpl') tx = pnl;
     else if (d.order) tx = esc(ph ? d.ts : d.tl);
-    const x = !ph && d.close ? '<button class="ch-olx" data-x aria-label="' + (d.key === 'pos' ? 'Close Position At Market' : d.kind === 'tp' || d.kind === 'tpl' ? 'Remove Take Profit' : d.kind === 'sl' ? 'Remove Stop Loss' : 'Cancel Order') + '" title="' + (d.key === 'pos' ? 'Close At Market' : d.kind === 'tp' || d.kind === 'sl' || d.kind === 'tpl' ? 'Remove' : 'Cancel') + '">' + CI.close + '</button>' : '';
+    const x = (!ph || d.key === 'pos') && d.close ? '<button class="ch-olx" data-x aria-label="' + (d.key === 'pos' ? 'Close Position At Market' : d.kind === 'tp' || d.kind === 'tpl' ? 'Remove Take Profit' : d.kind === 'sl' ? 'Remove Stop Loss' : 'Cancel Order') + '" title="' + (d.key === 'pos' ? 'Close At Market' : d.kind === 'tp' || d.kind === 'sl' || d.kind === 'tpl' ? 'Remove' : 'Cancel') + '">' + CI.close + '</button>' : '';
     return '<span class="ch-olq">' + esc(ph && d.qs ? d.qs : d.q) + '</span>' + (tx ? '<span class="ch-olt">' + tx + '</span>' : '') + x;
   }
 

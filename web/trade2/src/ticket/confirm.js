@@ -20,7 +20,7 @@
    because it is no bigger than the opposite position is sent reduce-only. The cap values an order at the highest of its limit,
    its trigger, ref and the mark.
    forceConfirm always asks (Enter in the ticket, Reverse, a hotkey or chart order whose ticket TP / SL were for the other side).
-   Close All and Flatten All (shell/flatten.js) never come here: each always has its own confirm. */
+   Close All (shell/flatten.js) never comes here: it always has its own confirm. */
 
 import { esc, on } from '../core/dom.js';
 import { usd, price as fmtPrice, size as fmtSize, TYPE_LABEL, pairName } from '../core/format.js';
@@ -93,7 +93,7 @@ export function setOneClick(ctx, want) {
   const cap = oneClickCap(ctx, a);
   const body = '<p class="tk-ocp">Orders send the moment you press: Buy and Sell in the ticket and on the chart, chart price orders, Close 25%, 50% and 75%, Stop To Break-Even, and Trading Hotkeys if they are on. There is no confirm step.</p><ul class="tk-ocl">'
     + '<li>Only for <b>' + esc(a.label) + '</b>. It turns off when you switch accounts.</li>'
-    + '<li>Orders still ask first when they are worth more than ' + usd(cap, { d: 0 }) + ', when less than 25% of your Daily Loss or Max Loss is left, or when the Stop Loss could go past your loss limits. Reverse, Close All, Flatten All and the Close 100% button always ask.</li>'
+    + '<li>Orders still ask first when they are worth more than ' + usd(cap, { d: 0 }) + ', when less than 25% of your Daily Loss or Max Loss is left, or when the Stop Loss could go past your loss limits. Reverse, Close All and the Close 100% button always ask.</li>'
     + '<li>Enter and single keys never send an order.</li>'
     + '<li>On a new evaluation, your first order ends its 14-day refund option (Refund Policy). The trading rules still apply, including the rules on fast trading.</li></ul>';
   return ctx.confirm({ title: 'Turn On One-Click Trading', body, yes: 'Turn On One-Click', onYes: () => set({ oneClick: true, oneClickAcct: a.id }) });

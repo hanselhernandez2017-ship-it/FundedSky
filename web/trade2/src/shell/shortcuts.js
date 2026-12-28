@@ -57,7 +57,7 @@ function mountShortcuts(el, ctx) {
     const p = prefs(ctx);
     const map = bindings(p.hotkeys);
     el.querySelector('[data-sctrade]').setAttribute('aria-checked', String(!!p.tradeKeys));
-    el.querySelector('[data-scnote]').textContent = !p.tradeKeys ? 'Trading Hotkeys are off, so the order keys below do nothing.' : oneClickOn(ctx) ? 'One-Click Trading is on: order keys send at once. Reverse, Close All, Flatten All and orders that need a check still ask.' : 'Order keys ask you to confirm before anything is sent.';
+    el.querySelector('[data-scnote]').textContent = !p.tradeKeys ? 'Trading Hotkeys are off, so the order keys below do nothing.' : oneClickOn(ctx) ? 'One-Click Trading is on: order keys send at once. Reverse, Close All and orders that need a check still ask.' : 'Order keys ask you to confirm before anything is sent.';
     for (const r of el.querySelectorAll('.t2-scrow')) {
       const id = r.dataset.id;
       const b = r.querySelector('[data-rec]');

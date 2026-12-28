@@ -96,7 +96,7 @@ web/trade2/
 They are described at the top of `core/store.js`. Saved keys: `accountId tf favs panes phoneTab market prefs templates alerts tourDone`.
 
 ## Trading Tools
-- **Flatten All** (`shell/flatten.js`, order of sending in `shell/flatten-run.js`): ⋯ menu, positions panel, hotkey.
+- **Close All** (`shell/flatten.js`, order of sending in `shell/flatten-run.js`): ⋯ menu, positions panel, hotkey. Its confirm can narrow it to the market on screen.
 - **Keyboard shortcuts** (`shell/hotkeys.js` rules, `shell/shortcuts.js` panel): saved in `users.settings.t2Keys` and on the device.
 - **CSV export** (`portfolio/csv.js`, `portfolio/export.js`): history tabs and the Portfolio screen.
 - **Status bar** (`shell/statusbar.js`): in the desktop footer.

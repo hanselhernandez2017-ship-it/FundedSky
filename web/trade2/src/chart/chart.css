@@ -145,6 +145,11 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-ol.compact.drag .ch-ol-lab{overflow:visible}
 .ch-ol.compact.drag .ch-ol-lab::after{content:"";position:absolute;inset:-13px -12px}
 .ch-ol.compact .ch-olq{border-radius:3px 0 0 3px}
+/* phone close x on the position: a 36x34 touch area, above the neighbouring lines' touch areas */
+.ch-ol.compact[data-k=pos]{z-index:2}
+.ch-ol.compact[data-k=pos] .ch-ol-lab{overflow:visible}
+.ch-ol.compact[data-k=pos] .ch-olx{position:relative;width:28px}
+.ch-ol.compact[data-k=pos] .ch-olx::before{content:"";position:absolute;inset:-8px -4px}
 .ch-ol.ghost .ch-ol-lab{left:0;padding:0 8px;align-items:center;gap:8px;border-style:dashed;color:var(--tx);box-shadow:0 0 0 3px var(--skyt)}
 .ch-ol.ghost.bad .ch-ol-lab{color:var(--no);box-shadow:0 0 0 3px var(--not)}
 .ch-ol.ghost.ask .ch-ol-lab{height:30px;top:-15px;padding:0 4px 0 10px;gap:6px}

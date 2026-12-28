@@ -46,7 +46,7 @@ const legalRow = () => '<div class="t2-prow t2-pwrap"><span><b>Legal</b><span cl
 export function tradingHtml(ctx, layout) {
   const p = ctx.store.get().prefs || {};
   return '<section class="t2-card t2-set" aria-label="Orders"><h2>Orders</h2>'
-    + sw(ctx, p, 'oneClick', 'One-Click Trading', 'Orders send at once. Large orders, Reverse, Close All and Flatten All still ask.')
+    + sw(ctx, p, 'oneClick', 'One-Click Trading', 'Orders send at once. Large orders, Reverse and Close All still ask.')
     + seg('data-ocmax', 'One-Click Max Order', 'Orders worth more than this share of your starting balance ask first (value includes leverage)', CAPS, capOf(p))
     + (layout === 'phone' ? '' : sw(ctx, p, 'tradeKeys', 'Trading Hotkeys', 'Order keys from your Keyboard Shortcuts') + '<button type="button" class="t2-sw" data-shortcuts><span><b>Keyboard Shortcuts</b><span class="mu">See, change or turn off each key</span></span></button>')
     + seg('data-unit', 'Default Size Unit', '', [['coin', 'Coin'], ['usd', 'USD']], p.sizeUnit === 'usd' ? 'usd' : 'coin')

@@ -1,10 +1,11 @@
-/* What Flatten All sends, in an order that never takes a protective order off a position that stays open. Only engine calls, no
+/* What Close All sends, in an order that never takes a protective order off a position that stays open. Only engine calls, no
    DOM and no imports (tools/qa/trade2_pro_tools.test.js). shell/flatten.js asks, calls this and shows the result.
      1. cancel the orders that could open or add to a position (all orders at once when there is no position). Orders against
         a position (TP / SL, reduce-only, and plain stops or limits on the other side) stay until it is closed
      2. close every position at market
      3. cancel what is left, but not on a market whose position is still open or not confirmed
-   Every read asks the server again (fresh), and the positions are read once more at the end. */
+   Every read asks the server again (fresh), and the positions are read once more at the end.
+   With `market`, only that market's positions and orders are read, closed and cancelled. */
 
 const isExit = (o) => !!o.reduceOnly || !!o.wholePosition || o.type === 'take-profit' || o.type === 'stop-loss';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,8 +29,18 @@ const adds = (o, positions) => {
 };
 const fresh = { fresh: true };
 
+/* the engine as seen by a one-market run */
+const only = (engine, market) => ({
+  getPositions: async (id, o) => (await engine.getPositions(id, o)).filter((x) => x.market === market),
+  getOpenOrders: async (id, o) => (await engine.getOpenOrders(id, o)).filter((x) => x.market === market),
+  cancelOrder: (r) => engine.cancelOrder(r),
+  cancelAll: (r) => engine.cancelAll({ ...r, market }),
+  closeAll: async ({ accountId }) => { const r = await engine.closePosition({ accountId, market }); return { ok: r.ok !== false, results: [{ ...r, market }] }; }
+});
+
 /* -> { positions, closed, stillOpen: [{ market, message }], pending: [market], cancelled, ordersLeft, kept: bool, errors } */
-export async function runFlatten(engine, accountId, { delay = 700 } = {}) {
+export async function runFlatten(from, accountId, { delay = 700, market = '' } = {}) {
+  const engine = market ? only(from, market) : from;
   const positions = await engine.getPositions(accountId, fresh);
   const orders = await engine.getOpenOrders(accountId, fresh);
   const errors = [];

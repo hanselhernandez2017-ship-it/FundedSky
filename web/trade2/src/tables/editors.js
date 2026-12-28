@@ -412,35 +412,29 @@ export function orderForm(ctx, accountId, order) {
   };
 }
 
-/* ---------- Close At Market: one position or all listed ones. Always asks (spec §6.3, §7.1). ----------
-   markets: the position markets to close; all: true when that is every position on the account. */
-export function closeConfirm(ctx, { accountId, markets, all, single, scope }) {
+/* ---------- Close At Market: one position. Always asks (spec §6.3, §7.1). All positions: shell/flatten.js. ---------- */
+export function closeConfirm(ctx, { accountId, market }) {
   ctx.sheet({
-    title: single ? 'Close ' + markets[0] + ' At Market?' : 'Close All ' + (scope ? scope + ' ' : '') + 'Positions?',
+    title: 'Close ' + market + ' At Market?',
     mount: (el, c, o) => {
-      let list = [];
-      el.innerHTML = '<div class="t2-confirm"><div class="t2-cbody"><p class="tb-lead" data-lead></p><div class="tb-list"><div data-list></div><div class="tb-li tb-total"><b>' + (single ? 'Est. PnL' : 'Est. Total PnL') + '</b><b class="num" data-total></b></div></div></div>'
-        + '<div class="t2-cbtn"><button class="btn" data-no>Cancel</button><button class="btn sell" data-yes autofocus>' + (single ? 'Close At Market' : 'Close All At Market') + '</button></div></div>';
+      let pos = null;
+      el.innerHTML = '<div class="t2-confirm"><div class="t2-cbody"><p class="tb-lead">This position closes at market. Waiting TP / SL orders on it are cancelled.</p><div class="tb-list"><div data-list></div><div class="tb-li tb-total"><b>Est. PnL</b><b class="num" data-total></b></div></div></div>'
+        + '<div class="t2-cbtn"><button class="btn" data-no>Cancel</button><button class="btn sell" data-yes autofocus>Close At Market</button></div></div>';
       const q = (s) => el.querySelector(s);
       const off = ctx.engine.subscribe('account', { accountId }, (p) => {
-        list = p.positions.filter((x) => all || markets.includes(x.market));
-        if (!list.length) { o.close(); return; }
-        const n = list.length;
-        setText(q('[data-lead]'), (n === 1 ? 'This position closes' : n === 2 ? 'Both positions close' : 'All ' + n + ' positions close') + ' at market. Waiting TP / SL orders on ' + (n === 1 ? 'it are' : 'them are') + ' cancelled.');
-        const html = list.map((x) => { const m = ctx.market(x.market); return '<div class="tb-li"><span>' + coinIcon(x.market, 16) + ' ' + esc(pairName(x.market)) + ' ' + (x.side === 'long' ? 'Long' : 'Short') + ' <span class="num">' + size(x.size, m) + '</span></span><span class="num ' + tone(x.unrealizedPnl) + '">' + usd(x.unrealizedPnl, { sign: true }) + '</span></div>'; }).join('');
+        pos = p.positions.find((x) => x.market === market) || null;
+        if (!pos) { o.close(); return; }
+        const html = '<div class="tb-li"><span>' + coinIcon(market, 16) + ' ' + esc(pairName(market)) + ' ' + (pos.side === 'long' ? 'Long' : 'Short') + ' <span class="num">' + size(pos.size, ctx.market(market)) + '</span></span><span class="num ' + tone(pos.unrealizedPnl) + '">' + usd(pos.unrealizedPnl, { sign: true }) + '</span></div>';
         const box = q('[data-list]');
         if (box.innerHTML !== html) box.innerHTML = html;
-        const total = list.reduce((a, x) => a + x.unrealizedPnl, 0);
-        setText(q('[data-total]'), usd(total, { sign: true }));
-        q('[data-total]').className = 'num ' + tone(total);
+        setText(q('[data-total]'), usd(pos.unrealizedPnl, { sign: true }));
+        q('[data-total]').className = 'num ' + tone(pos.unrealizedPnl);
       });
       q('[data-no]').addEventListener('click', () => o.close());
       q('[data-yes]').addEventListener('click', async () => {
-        const ids = list.map((x) => x.market);
-        if (!ids.length) return;
+        if (!pos) return;
         o.close();
-        if (all && !single) { report(ctx, await send(ctx, () => ctx.engine.closeAll({ accountId }))); return; }
-        for (const market of ids) report(ctx, await send(ctx, () => ctx.engine.closePosition({ accountId, market })));
+        report(ctx, await send(ctx, () => ctx.engine.closePosition({ accountId, market })));
       });
       return off;
     }
