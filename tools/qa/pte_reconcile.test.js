@@ -279,3 +279,20 @@ test('tick: one runner (lease kept for its interval), nightly claimed once per U
   const r2 = await RC.tick();
   assert.equal(r2.nightly, undefined, 'nightly once per day');
 });
+
+test('after start() the second run comes one interval after the first, and the lease lets it through', async () => {
+  const keep = { firstMs: RC.opts.firstMs, everyMs: RC.opts.everyMs, leaseStaleSec: RC.opts.leaseStaleSec };
+  await RC.stop(); RC._reset();
+  await db.q('DELETE FROM kv WHERE k=$1', [RC.LEASE_KEY]);
+  // same shape as live (first run well before one interval, lease a little shorter than the interval)
+  RC.configure({ firstMs: 400, everyMs: 2000, leaseStaleSec: 1.86 });
+  try {
+    RC.start();
+    const taken = new Set(); const end = Date.now() + 3200;
+    while (Date.now() < end) {
+      const r = await db.one('SELECT v FROM kv WHERE k=$1', [RC.LEASE_KEY]); if (r) taken.add(r.v.at);
+      await new Promise((x) => setTimeout(x, 40));
+    }
+    assert.ok(taken.size >= 2, 'two runs took the lease: ' + taken.size);
+  } finally { await RC.stop(); RC._reset(); RC.configure(keep); }
+});

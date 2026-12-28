@@ -84,11 +84,20 @@ function engineFail(res, e) {
 }
 const engineMeta = (e) => ({ code: e && e.code, status: e && e.status, uncertain: !!(e && e.uncertain), detail: e && e.detail ? String(e.detail).slice(0, 200) : undefined });
 
-// The FundedSky account id -> its PTE trade account (404 when it is not on the engine)
+// The account's status and trading mode from our mirror (ingest keeps it current; no engine call). Engine-wide restrictions are on
+// the Status page, not here.
+function accountState(ta) {
+  const ended = ['closed', 'breached', 'liquidated', 'passed'].includes(ta.status) || ['CLOSED', 'FAILED', 'PASSED'].includes(ta.ext_status);
+  const payout = !ended && (!!ta.pay_lock || (ta.status === 'active' && /^payout\b/i.test(ta.closed_reason || '')));
+  const mode = ended ? 'CLOSED' : ta.status === 'provisioning' ? 'NOT_OPEN_YET' : ta.status === 'paused' || payout ? 'CLOSE_ONLY' : 'OPEN';
+  return { account: ta.fs_account, ext: ta.ext_id, status: ta.status, mode, payoutWaiting: payout };
+}
+
+// The FundedSky account id, or the engine's id for it (fs-...), -> its PTE trade account (404 when it is not on the engine)
 async function pteAccount(raw) {
   const id = clean(raw, 64);
-  if (!/^[A-Za-z0-9._-]{1,61}$/.test(id)) bad('That account id is not valid.', 404);
-  const ta = await db.one("SELECT id, user_id, fs_account, status, pay_lock, ext_id, ext_status FROM trade_accounts WHERE fs_account=$1 AND engine='pte'", [id]);
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(id)) bad('That account id is not valid.', 404);
+  const ta = await db.one("SELECT id, user_id, fs_account, status, pay_lock, closed_reason, ext_id, ext_status FROM trade_accounts WHERE (fs_account=$1 OR ext_id=$1) AND engine='pte' ORDER BY (fs_account=$1) DESC NULLS LAST, id DESC LIMIT 1", [id]);
   if (!ta || !ta.ext_id || !ids.valid(ta.ext_id)) bad('This account is not on the trading engine.', 404);
   return ta;
 }
@@ -273,6 +282,9 @@ module.exports = function mount(r, h, deps = {}) {
   }));
 
   // ---------- one account ----------
+  // GET /pte/account/:id (admins): status and trading mode, for the confirm drawer
+  r.get('/pte/account/:id', h(async (req) => { need(req.user); return accountState(await pteAccount(req.params.id)); }));
+
   // POST /pte/account/:id/trading { mode: OPEN | CLOSE_ONLY | FLATTEN, reason, confirm: true }   (:id = FundedSky account id)
   r.post('/pte/account/:id/trading', h(async (req, res) => {
     need(req.user); const b = req.body || {}; confirmed(b);
