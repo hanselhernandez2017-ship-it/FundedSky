@@ -91,3 +91,5 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [ENG] Non-PTE staff adjust sends two bells (admin.js + bridge 'adjusted'). Engine team: does a refused adjustmentId count as used?
 - [ENG] PTE WebSocket host only checked before connecting (not at connect time; needs ws package or undici Agent).
 - [FIN/ENG] Decide a separate, audited path to record a hand-sent PTE payout the engine never approved (today the send gate blocks it).
+- [ENG] PTE follow-ups from review: prune pte_inbox; payquote should count PTE positions (engine refuses with open positions today -> staff deny); a timed-out payout POST the trader cancels can leave the engine in PAYOUT_REVIEW (reconcile catches it nightly); integrations.pteTest uses plain fetch after a DNS check; confirm with the engine team that trader tokens are scoped by traderId; build trade_fills_ext_one CONCURRENTLY if trade_fills is large; run pte_proxy test (needs PTE_FAKE + local server) before mode staff.
+- [DES/owner] 100K size badge uses sizeart.js "gold" tier, but gold is for trophies only; it now also shows in Trade 2.
