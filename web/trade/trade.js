@@ -273,8 +273,21 @@
   var listTimer = 0;
   function listSoon() { if (!S.me) return; var wait = 4000 - (Date.now() - listT); if (wait <= 0) { clearTimeout(listTimer); listTimer = 0; listT = Date.now(); loadAccts(); return; } if (!listTimer) listTimer = setTimeout(function () { listTimer = 0; listT = Date.now(); loadAccts(); }, wait); }
   function saveChoice() { if (!S.me) return; var m = LS.get('acct_by', {}); m[S.me.tid] = S.acctId; LS.set('acct_by', m); LS.set('acct_who', S.me.tid); }
+  // Engine (PTE) accounts trade only on the new platform (Trade 2): the server serves it for ?acct=<engine account> whatever the
+  // version switch. toT2 opens it, at most once a minute per account, so a missing Trade 2 build cannot loop; false: not opened.
+  var T2_GONE = 'This account trades on the new platform, which could not open right now.';
+  function isEng(id) { for (var i = 0; i < S.accts.length; i++) if (+S.accts[i].id === +id) return S.accts[i].engine === 'pte'; return false; }
+  function toT2(id) {
+    var k = 'fs_t2_try', t = 0; try { var v = JSON.parse(sessionStorage.getItem(k) || '{}'); if (+v.id === +id) t = +v.t || 0; } catch (e) { /* ignore */ }
+    if (Date.now() - t < 60000) return false;
+    try { sessionStorage.setItem(k, JSON.stringify({ id: +id, t: Date.now() })); } catch (e) { return false; }
+    location.replace(location.pathname + '?acct=T' + (+id)); return true;
+  }
+  // the newest active evaluation or funded account that is not on the engine, else Practice
+  function nonEngAcct() { var b = null; S.accts.forEach(function (r) { if (r.engine !== 'pte' && r.kind !== 'practice' && r.status === 'active' && (!b || new Date(r.createdAt) > new Date(b.createdAt))) b = r; }); return b ? b.id : S.practiceId; }
   function switchAcct(id) {
-    id = +id; if (!S.me || id === +S.acctId) return; var old = S.acctId; S.acctId = id; saveChoice(); S.acct = null; S.lim = null; S.hist.orders = null; S.tk.err = ''; S.tk.cid = null; S.tk.sz = '';
+    id = +id; if (!S.me || id === +S.acctId) return; var old = S.acctId;
+    if (isEng(id)) { S.acctId = id; saveChoice(); if (toT2(id)) return; S.acctId = old; saveChoice(); toast(T2_GONE + ' Try again in a minute.', 'no'); return; } S.acctId = id; saveChoice(); S.acct = null; S.lim = null; S.hist.orders = null; S.tk.err = ''; S.tk.cid = null; S.tk.sz = '';
     renderAcctTop(); renderBottom(); renderTicket(); connect();
     api('/api/trade/account').then(function (a) { if (+id !== +S.acctId) return; S.acct = a; dirty.acct = 1; loadLim(); }).catch(function (e) { if (+id !== +S.acctId) return; if (e.status === 404) { toast('That account is not available any more.', 'no'); S.acctId = old; saveChoice(); loadAccts(function () { switchAcct(S.practiceId); }); } else toast(e.message, 'no'); });
     loadAccts();
@@ -471,11 +484,13 @@
     if (ES) ES.close(); S.live = false; dirty.q = 1;
     var es = ES = new EventSource('/api/trade/stream?m=' + encodeURIComponent(S.m) + '&iv=' + S.iv + (S.acctId ? '&acct=' + S.acctId : ''));
     var on = function (n, f) { es.addEventListener(n, function (e) { if (es !== ES) return; lastMsg = Date.now(); var d; try { d = JSON.parse(e.data); } catch (x) { return; } f(d); }); };
-    on('hello', function (d) { S.live = true; S.feed = d.feed; dirty.q = 1; });
-    on('q', function (d) { S.q = d; if (d.status) setSt(S.m, d.status); S.halted = !!d.halted; S.haltWhy = d.haltWhy; if (d.mid) { S.mids[S.m] = d.mid; barFromMid(d.mid); } dirty.q = 1; });
-    on('book', function (d) { S.book = d; dirty.book = 1; });
-    on('trades', function (d) { S.trades = S.trades.concat(d).slice(-80); dirty.trades = 1; });
-    on('candle', function (d) { barFromCandle(d); });
+    // the market this stream carries, from hello: quote, book, trades and candles for any other market (or before hello) are ignored
+    var want = S.m; var mine = function (d) { return es.m === want && want === S.m && !(d && d.id && d.id !== want) && !(d && d.m && d.m !== want); };
+    on('hello', function (d) { es.m = d.market || null; S.live = true; S.feed = d.feed; dirty.q = 1; if (es.m !== want) { S.live = false; $('#chart-msg').textContent = 'Prices for this market are not available on this account.'; $('#chart-msg').hidden = false; toast('Prices for ' + ((S.by[want] || {}).label || want) + ' are not available on this account. Pick another market.', 'no'); } });
+    on('q', function (d) { if (!mine(d)) return; S.q = d; if (d.status) setSt(S.m, d.status); S.halted = !!d.halted; S.haltWhy = d.haltWhy; if (d.mid) { S.mids[S.m] = d.mid; barFromMid(d.mid); } dirty.q = 1; });
+    on('book', function (d) { if (!mine(d)) return; S.book = d; dirty.book = 1; });
+    on('trades', function (d) { if (!mine()) return; S.trades = S.trades.concat(d).slice(-80); dirty.trades = 1; });
+    on('candle', function (d) { if (!mine()) return; barFromCandle(d); });
     on('mids', function (d) { for (var k in d) S.mids[k] = d[k]; dirty.list = 1; });
     on('status', function (d) { if (d.id === S.m) { S.halted = d.halted; S.haltWhy = d.why; if (d.status) setSt(S.m, d.status); dirty.q = 1; refreshBoard(); } });
     on('acct', function (d) { if (S.acctId && d.acct && d.acct.id != null && +d.acct.id !== +S.acctId) return; S.acct = d; applyBoard(d.markets); dirty.acct = 1; listSoon(); });
@@ -550,7 +565,11 @@
     shell(); themeBtn(); ivBtns(); bind(); chartInit();
     Promise.all([api('/api/trade/boot' + bootQ()), api('/api/trade/markets')]).then(function (r) {
       var b = r[0], mk = r[1]; S.me = b.me && b.me.canTrade ? b.me : null; S.links = b.links || {}; S.acct = b.account || null; S.feed = b.feed; S.v2 = b.v2 === true; S.accts = b.accounts || []; S.practiceId = b.practice || null; S.acctId = S.acct && S.acct.acct ? S.acct.acct.id : null;
-      if (S.me) { saveChoice(); if (b.acctNotFound && String(LS.get('acct_who', '')) === String(S.me.tid)) toast('That account was not found, so Practice is open instead.', 'no'); }
+      // an engine account cannot trade here (its prices, book and orders are the engine's): open it on the new platform, or, when that
+      // could not open, the newest other account (the remembered choice is kept, so the next visit tries the new platform again)
+      var eng = !!(S.me && S.acct && S.acct.acct && S.acct.acct.engine === 'pte'); if (eng && toT2(S.acctId)) return;
+      if (eng) { S.acctId = nonEngAcct(); S.acct = null; setTimeout(refreshAcct, 0); toast(T2_GONE + ' Another of your accounts is open here instead.', 'no'); } else if (S.me) saveChoice();
+      if (S.me) { if (b.acctNotFound && String(LS.get('acct_who', '')) === String(S.me.tid)) toast('That account was not found, so Practice is open instead.', 'no'); }
       if (S.links.home) $('#logo').href = S.links.home;
       S.haltAll = !!mk.haltAll; applyBoard(b.markets); applyRows(mk.markets); S.markets = mk.markets; S.trending = mk.trending; mk.markets.forEach(function (m) { S.by[m.id] = m; if (m.mid != null) S.mids[m.id] = m.mid; });
       var want = (location.pathname.match(/\/([A-Z0-9]+(?:-[A-Z0-9]+){1,2})\/?$/) || [])[1] || new URLSearchParams(location.search).get('m') || LS.get('m', '') || 'BTC-PERP';

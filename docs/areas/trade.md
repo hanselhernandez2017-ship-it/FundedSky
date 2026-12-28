@@ -68,6 +68,12 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
 - **Which account opens:** `boot?acct=` (a link or the browser's remembered choice) opens that account; without one, the trader's
   newest active evaluation or funded account, else Practice. The account-ready and funded emails link to `trade.<base>/?acct=T<id>`
   (`fills.loginVars`). Tests `tools/qa/trade_accounts_api.test.js`.
+- **Engine (PTE) accounts open only in Trade 2** (`server/trade/version.js` engineAcct): `?acct=` naming the trader's engine account,
+  or no `?acct=` with their newest active evaluation/funded account on the engine, gets Trade 2 whatever `trade.v2`, `?v=1` or `fs_tv=1`.
+  The old page sends an engine account chosen there (or remembered) to `?acct=T<id>` once a minute at most, else opens the newest other
+  account with a note; Trade 2 hides Use The Old Platform for engine accounts. `POST /api/admin/pte/mode` refuses staff/all without a
+  built Trade 2, and all unless `trade.v2` is all. Streams never swap markets: an unlisted market is hello `{market: null, unavailable}`
+  (engine) or 404 (our feed); both pages drop q/book/trades/candle not for the market they asked for. Tests `tools/qa/trade_version_engine.test.js`.
 - **Audit:** `trade.account.open`, `trade.account.reset`, `trade.liquidated` in `audit`; every fill in `trade_fills` (UPDATE refused by trigger).
 - **Idempotency:** each order carries the browser's `cid`; the same cid on one account returns the first order.
 

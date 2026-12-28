@@ -350,9 +350,11 @@ function mount(app, { h, limit }) {
     end = PTE().stream(req, res, a, S);
   }
   function openStream(req, res, acctId) {
-    const F = FEED(); const E = require('./engine').get(); const ins = (() => { const id = clean(req.query.m, 60); return INS.ID_RE.test(id) ? F.instrument(id) : null; })() || F.instrument(F.trending(1)[0] || 'BTC-PERP');
+    // a market asked for is that market or nothing (never another market's prices under its name); the top trending one only when none was asked
+    const F = FEED(); const E = require('./engine').get(); const want = clean(req.query.m, 60); const ins = want ? (INS.ID_RE.test(want) ? F.instrument(want) : null) : F.instrument(F.trending(1)[0] || 'BTC-PERP');
     const iv = HL.INTERVALS.includes(req.query.iv) ? req.query.iv : '15m';
     const ip = String(req.ip || ''); const n = PER_IP.get(ip) || 0;
+    if (!ins && want && F.list().length) return res.status(404).json({ error: 'That market is not available.' });
     if (!ins) return res.status(503).json({ error: 'Prices are not available yet. Try again in a moment.' });
     if (n >= MAX_PER_IP || STREAMS.size >= MAX_ALL) return res.status(429).json({ error: 'Too many live connections. Close a tab and try again.' });
     PER_IP.set(ip, n + 1);
@@ -380,7 +382,7 @@ function mount(app, { h, limit }) {
     const tick = () => {
       const D = S.dirty;
       if (D.q) { D.q = false; const q = F.quote(m); if (q) send('q', quoteOut(m, q)); }
-      if (D.book) { D.book = false; const b = F.book(m); if (b) send('book', { bids: b.bids.slice(0, 20), asks: b.asks.slice(0, 20), t: b.t }); }
+      if (D.book) { D.book = false; const b = F.book(m); if (b) send('book', { m, bids: b.bids.slice(0, 20), asks: b.asks.slice(0, 20), t: b.t }); }
       if (S.trades.length) { send('trades', S.trades.splice(0)); }
       if (D.candle) { send('candle', D.candle); D.candle = null; }
     };

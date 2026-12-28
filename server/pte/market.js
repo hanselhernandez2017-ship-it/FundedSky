@@ -7,7 +7,7 @@
 //   await ready()                     load the instrument list and start the shared ticker subscriptions (every async call does this)
 //   has(id) · instrument(id)          sync, after ready(): { id, pteId, sym, label, name, cat, szDec, tick, step, minQty, maxLev, status }
 //   await markets()                   { cats, markets: [marketRow], trending, feed: 'pte', haltAll }        (GET /api/trade/markets)
-//   await ticker(id)                  { market: marketRow, q, high, low, nextFunding }                     (GET /api/trade/ticker)
+//   await ticker(id, prio)            { market: marketRow, q, high, low, nextFunding }                     (GET /api/trade/ticker)
 //   quote(id)                         sync quote ({ mid, mark, oracle, funding, bid, ask, halted, haltWhy, status, ... }) or null
 //   mids()                            sync { id: mid } for the stream's 'mids' event
 //   await book(id)                    { market, book: { bids, asks, t } | null }; synced=false gives EMPTY sides (hide the levels)
@@ -165,13 +165,19 @@ function create(deps) {
     check(id);
     const q = quote(id); for (const w of d.watchers) call(w.onQuote, q);
   }
+  // One read per market at a time, joined by later callers of the same or a lower priority. A caller of a higher priority (an
+  // order's pre-trade check, 'account') never joins a lower one in flight (the background refill, 'bulk', which can wait seconds in
+  // the client's queue): it sends its own read at its own priority, and whichever answers updates the ticker.
+  const rankOf = (p) => { const R = { trade: 0, account: 1, market: 2, bulk: 3 }; return R[p] != null ? R[p] : R.market; };
   function fetchTicker(id, prio) {
     const ins = list.get(id); const d = data(id); if (!ins) return Promise.resolve();
-    if (d.tkP) return d.tkP;
-    if (Date.now() - d.tkTry < o.tickerMs / 2) return Promise.resolve();
+    const rank = rankOf(prio);
+    if (d.tkP && d.tkRank <= rank) return d.tkP;
+    if (!d.tkP && Date.now() - d.tkTry < o.tickerMs / 2) return Promise.resolve();
     d.tkTry = Date.now();
-    d.tkP = get(ipath(ins, 'ticker'), undefined, prio).then((t) => { if (t) takeTicker(id, t); }, (e) => o.log('[pte] ticker ' + ins.pteId + ': ' + e.code)).finally(() => { d.tkP = null; });
-    return d.tkP;
+    const p = get(ipath(ins, 'ticker'), undefined, prio).then((t) => { if (t) takeTicker(id, t); }, (e) => o.log('[pte] ticker ' + ins.pteId + ': ' + e.code)).finally(() => { if (d.tkP === p) { d.tkP = null; d.tkRank = null; } });
+    d.tkP = p; d.tkRank = rank;
+    return p;
   }
   const midOf = (t) => { const b = num(t.bid); const a = num(t.ask); return b > 0 && a > 0 ? (a + b) / 2 : num(t.last) || num(t.mark); };
   function why(ins, d) {
@@ -229,8 +235,9 @@ function create(deps) {
     const rows = [...list.values()].map((i) => marketRow(i, c));
     return { cats: INS.CATS.map((k) => ({ id: k, name: INS.CAT_NAME[k] })), markets: rows, trending: rows.slice().sort((a, b) => b.vol - a.vol).slice(0, 12).map((r) => r.id), feed: 'pte', haltAll: !!o.marketStatus().all };
   }
-  async function ticker(id) {
-    const ins = await need(id); await o.controls(); if (Date.now() - data(id).tkAt > 2000) await fetchTicker(id);
+  // prio: the client priority of a REST read when the ticker is older than 2 s ('market' for the screen, 'account' for an order's check)
+  async function ticker(id, prio) {
+    const ins = await need(id); await o.controls(); if (Date.now() - data(id).tkAt > 2000) await fetchTicker(id, prio || 'market');
     const row = marketRow(ins, await o.config()); const t = data(id).tk || {};
     const next = num(t.nextFundingTime) || Math.ceil(Date.now() / 3600e3) * 3600e3;
     return { market: row, q: quote(id), high: row.high24, low: row.low24, nextFunding: next };

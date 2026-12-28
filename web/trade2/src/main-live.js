@@ -28,8 +28,11 @@ boot((q) => {
     pruneFavs: true,
     extra: {
       disclosure: disclosure(engine.info.execDelayMs || 300),
+      /* null for an engine account: the old platform cannot trade it (the server would open this page again) */
       oldPlatformUrl: () => {
         const s = window.__T2.store.get();
+        const cur = (s.accounts || []).find((a) => a.id === s.accountId);
+        if (cur && cur.engine === 'pte') return null;
         const acct = String(s.accountId || '').replace(/^T/, '');
         return prefix + encodeURIComponent(s.market) + '?v=1' + (acct ? '&acct=' + encodeURIComponent(acct) : '');
       }
