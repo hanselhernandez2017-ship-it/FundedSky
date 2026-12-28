@@ -26,8 +26,12 @@ import { on, esc, setText } from '../core/dom.js';
 import { tokens } from '../core/theme.js';
 import { inFrame } from '../core/env.js';
 import * as calc from './calc.js';
-import { CI, loadPrefs, savePrefs, loadDrawings, saveDrawings, openPop, closePop, menuRows, alpha, DEFAULT_PREFS } from './ui.js';
-import { createIndicators, newIndicator, DEFS, ORDER, SOURCES, MAX_PANES, label as indLabel, lineColor } from './indicators.js';
+import { CI, loadPrefs, savePrefs, loadDrawings, saveDrawings, setOwner, openPop, closePop, menuRows, alpha, DEFAULT_PREFS } from './ui.js';
+import { createIndicators } from './indicators.js';
+import { DEFS, ORDER, SOURCES, MAX_PANES, MAX_INDICATORS, newIndicator, cleanList, isHex, plotColor, label as indLabel } from './ind/registry.js';
+import { createAux } from './feed.js';
+import { createBreaks } from './breaks.js';
+import { mountArea } from './multi.js';
 import { createDrawings, TOOLS } from './drawings.js';
 import { createOverlay } from './overlay.js';
 import { createScale } from './scale.js';
@@ -39,8 +43,8 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 const pad = (n) => String(n).padStart(2, '0');
 const SANS = '"Mona Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
 /* Drawing bar groups, TradingView style: [group, tools]. Groups with several tools show a corner triangle and a flyout. */
-const GROUPS = [['cursor', ['cursor']], ['lines', ['trend', 'ray', 'hline']], ['fib', ['fib']], ['shapes', ['rect']], ['text', ['text']], ['measure', ['measure']]];
-const GROUP_NAME = { lines: 'Line Tools', cursor: 'Cursors' };
+const GROUPS = [['cursor', ['cursor']], ['lines', ['trend', 'ray', 'arrow', 'hline', 'channel']], ['fib', ['fib', 'fibext']], ['shapes', ['rect', 'brush']], ['text', ['text']], ['position', ['long', 'short']], ['measure', ['measure', 'prange', 'avwap']]];
+const GROUP_NAME = { lines: 'Line Tools', cursor: 'Cursors', fib: 'Fibonacci Tools', shapes: 'Shape Tools', position: 'Position Tools', measure: 'Measure Tools' };
 
 function isDark(t) {
   return t.bg === '#08080A';
@@ -60,7 +64,7 @@ function tfShort(tf) {
 function crossTime(t, tf) {
   const d = new Date(t * 1000);
   const day = DAYS[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MON[d.getUTCMonth()];
-  if (tf === '1d' || tf === '1w' || tf === '1M') return day + " '" + String(d.getUTCFullYear()).slice(2);
+  if (tf === '1d' || tf === '3d' || tf === '1w' || tf === '1M') return day + " '" + String(d.getUTCFullYear()).slice(2);
   return day + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
 }
 
@@ -86,20 +90,26 @@ function mainOptions(type, t, m) {
   return { ...common, upColor: t.ok, downColor: t.no, wickUpColor: t.ok, wickDownColor: t.no, borderVisible: false };
 }
 
+/* opts.multi (multi.js): { layout(), setLayout(n), sync(), setSync(v) } for the main chart of a multi-chart layout.
+   opts.cell: an extra chart: { id, pickMarket(anchor), promote() }. It has no order buttons and its order lines are read
+   only; its ctx reads its own market and timeframe. opts.bus: crosshair sync between charts. */
 function mountChart(el, ctx, opts) {
   const LWC = window.LightweightCharts;
   const phoneVariant = opts.variant === 'phone';
+  const cell = opts.cell || null;
+  const cellId = cell ? cell.id : '';
   el.classList.add('ch');
   el.tabIndex = -1;
-  el.dataset.tour = 'chart';
+  if (opts.variant === 'phone') el.dataset.tour = 'chart';
   if (!LWC) {
     el.innerHTML = '<div class="ch-state"><b>Chart Library Not Loaded</b></div>';
     return () => {};
   }
   const served = (ctx.engine.capabilities && ctx.engine.capabilities.timeframes) || calc.TF_MAIN;
-  let prefs = loadPrefs();
+  setOwner(ctx.store.get().session);
+  let prefs = loadPrefs(cellId);
   let t = themeTokens(ctx.store.get().theme);
-  const st = { mode: phoneVariant ? 'phone' : 'desktop', land: false, max: false, strip: false, fit: 0, group: { lines: 'trend' } };
+  const st = { mode: phoneVariant ? 'phone' : 'desktop', land: false, max: false, strip: false, fit: 0, group: {} };
   /* the preview link opens in a sandboxed frame that blocks downloads, so the camera button hides there */
   const framed = inFrame;
   let tf = calc.TFS[ctx.store.get().tf] ? ctx.store.get().tf : '15m';
@@ -147,49 +157,74 @@ function mountChart(el, ctx, opts) {
   const restoreHandles = () => chart.applyOptions({ handleScroll: scrollOpts(), handleScale: scaleOpts() });
   restoreHandles();
 
-  const indicators = createIndicators({ chart, LWC, tokens: () => t, fmtPrice: (v, m) => ctx.fmt.price(v, m || mkt()) });
+  /* the indicator list for this market: its own when the trader asked for one, else the shared one */
+  const indList = () => cleanList(prefs.own[mkt().id] || prefs.ind);
+  function storeInd(list) {
+    if (prefs.own[mkt().id]) prefs.own = { ...prefs.own, [mkt().id]: list };
+    else prefs.ind = list;
+    persist();
+  }
+  const candleColors = () => ({ up: isHex(prefs.colors.up) ? prefs.colors.up : t.ok, down: isHex(prefs.colors.down) ? prefs.colors.down : t.no });
+  const aux = createAux({ engine: ctx.engine, onReady: () => { if (alive) { indicators.setBars(bars, true); paintLegendSoon(); } } });
+  let alive = true;
+  /* time of a logical index past the last bar (the Ichimoku cloud) */
+  function timeAt(i) {
+    let x = bars[bars.length - 1].time;
+    for (let k = bars.length; k <= i; k++) x = calc.barEnd(x, tf);
+    return x;
+  }
+  const indicators = createIndicators({ chart, LWC, tokens: () => { const c = candleColors(); return { ...t, ok: c.up, no: c.down }; }, fmtPrice: (v, m) => ctx.fmt.price(v, m || mkt()), timeAt, feed: () => aux.getAux(mkt().id, base, bars, indList()) });
+  const breaks = createBreaks({ chart, getBars: () => bars, isOn: () => !!prefs.show.breaks, color: () => t.ln });
   const step = () => (calc.TFS[tf] || calc.TFS['15m']).sec;
   const drawings = createDrawings({
-    chart, box,
+    chart, box, flags: { magnet: !!prefs.magnet }, onFlags: (f) => { prefs.magnet = f.magnet; persist(); },
     getBars: () => bars, getStep: step, getMarket: mkt, tokens: () => t, fmtPrice,
-    snap: () => snap(), save: (list) => saveDrawings(mkt().id, list),
+    snap: () => snap(), save: (list) => { saveDrawings(mkt().id, list); if (opts.bus) opts.bus.saved(syncApi, mkt().id); },
     restoreHandles, onTool: () => paintTools(), focusRoot: () => el.focus({ preventScroll: true })
   });
   const scale = createScale({ chart, tokens: () => t, fmtPrice, isPhone: () => st.mode === 'phone' && !st.land, tagBoxes: () => overlay.tagBoxes() });
   const overlay = createOverlay({
     ctx, chart, box, onTags: () => scale.refresh(),
-    getMarket: mkt, getBars: () => bars, getTf: () => tf, tokens: () => t, isPhone: () => st.mode === 'phone' || st.land,
+    getMarket: mkt, getBars: () => bars, getTf: () => tf, tokens: () => t, isPhone: () => st.mode === 'phone' || st.land, readOnly: !!cell,
     legendRows: () => legendRows(),
     show: () => ({ ...prefs.show, orders: (ctx.store.get().prefs || {}).orderLines !== false }), restoreHandles, glow: () => true,
     lastValue: () => { const b = bars[bars.length - 1]; return b ? b.close : null; },
-    lastColor: () => { const b = bars[bars.length - 1]; if (!b || prefs.type === 'line' || prefs.type === 'area') return t.skytx; const hb = prefs.type === 'ha' ? ha[ha.length - 1] : b; return hb && hb.close >= hb.open ? t.ok : t.no; }
+    lastColor: () => { const b = bars[bars.length - 1]; if (!b || prefs.type === 'line' || prefs.type === 'area') return t.skytx; const hb = prefs.type === 'ha' ? ha[ha.length - 1] : b; const c = candleColors(); return hb && hb.close >= hb.open ? c.up : c.down; }
   });
-  const quick = createQuick({
+  /* extra charts of a layout send no orders: no buttons, no price menu */
+  const quick = cell ? { layout() {}, rect: () => null, marketChanged() {}, destroy() {} } : createQuick({
     ctx, el, box, legend, chart, getMarket: mkt, getSeries: () => main,
-    show: () => prefs.show.qt !== false,
+    show: () => prefs.show.qt !== false && box.clientWidth >= 380,
     mode: () => (st.mode === 'phone' && !st.land ? 'portrait' : 'wide'),
     drawingMode: () => drawings.tool() !== 'cursor' || drawings.busy(),
     overlayBusy: () => overlay.dragging()
   });
 
   /* ---------- prefs and undo ---------- */
-  function persist() { savePrefs(prefs); }
-  function stateNow() { return { ind: JSON.stringify(prefs.ind), draw: JSON.stringify(drawings.list()) }; }
+  function persist() { savePrefs(prefs, cellId); }
+  function stateNow() { return { ind: JSON.stringify([prefs.ind, prefs.own]), draw: JSON.stringify(drawings.list()) }; }
   function snap() {
     undo.push(stateNow());
     if (undo.length > 50) undo.shift();
     redo.length = 0;
     paintUndo();
   }
-  function restore(s) {
-    prefs.ind = JSON.parse(s.ind);
-    persist();
-    indicators.setList(prefs.ind);
+  function applyInd() {
+    /* a shifted plot (the Ichimoku cloud) lengthens the time scale: keep the bars the trader is looking at */
+    const range = chart.timeScale().getVisibleLogicalRange();
+    indicators.setList(indList());
     indicators.setBars(bars, true);
+    if (range && bars.length) chart.timeScale().setVisibleLogicalRange(range);
+    scaleMode();
+    buildLegend();
+  }
+  function restore(s) {
+    [prefs.ind, prefs.own] = JSON.parse(s.ind);
+    persist();
     const d = JSON.parse(s.draw);
     drawings.setList(d, true);
     saveDrawings(mkt().id, d);
-    buildLegend();
+    applyInd();
   }
   function doUndo() { if (!undo.length) return; redo.push(stateNow()); restore(undo.pop()); paintUndo(); }
   function doRedo() { if (!redo.length) return; undo.push(stateNow()); restore(redo.pop()); paintUndo(); }
@@ -204,10 +239,11 @@ function mountChart(el, ctx, opts) {
      When the bar is too narrow (1024-1279 desktops, landscape behind the rotate prompt, 320 phones), fitBar() steps through
      levels instead of scrolling: 1 Indicators shows only its icon, 2 the timeframe chips fold into one "15m" menu chip,
      3 undo and redo hide (Ctrl+Z still works). */
-  function tfChips(list) {
-    const shown = list.slice();
-    if (!shown.includes(tf)) shown[shown.length - 1] = tf;
-    return shown.map((k) => '<button class="ch-tf" data-tf="' + k + '" aria-pressed="' + (k === tf) + '" title="' + calc.TFS[k].word + '">' + calc.TFS[k].label + '</button>').join('');
+  const favTfs = () => (Array.isArray(prefs.favTfs) ? prefs.favTfs : calc.TF_MAIN).filter((k) => calc.TFS[k]);
+  /* the favourites row, in time order; a timeframe that is not a favourite shows next to them while it is selected */
+  function tfChips() {
+    const fav = favTfs();
+    return Object.keys(calc.TFS).filter((k) => fav.includes(k) || k === tf).map((k) => '<button class="ch-tf" data-tf="' + k + '" aria-pressed="' + (k === tf) + '" title="' + calc.TFS[k].word + '">' + calc.TFS[k].label + '</button>').join('');
   }
   function ib(act, icon, label, extra = '') {
     return '<button class="ch-ib" data-act="' + act + '" aria-label="' + label + '" title="' + label + '"' + extra + '>' + icon + '</button>';
@@ -221,17 +257,22 @@ function mountChart(el, ctx, opts) {
   }
   function renderBar() {
     let html;
-    if (st.mode === 'phone' && !st.land) {
+    if (cell) {
+      const m = mkt();
+      html = '<button class="ch-mkt" data-act="cell-mkt" aria-haspopup="dialog" aria-label="Change market, now ' + esc(pairName(m.id)) + '" title="Change Market">' + coinIcon(m, 16) + '<b>' + esc(pairName(m.id)) + '</b>' + CI.chev + '</button>'
+        + tfMenuChip() + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"') + indBtn() + '<span class="ch-sp"></span>'
+        + ib('promote', CI.openin, 'Trade This Market (Open In Main Chart)') + ib('settings', CI.gear, 'Chart Settings', ' aria-haspopup="dialog"');
+    } else if (st.mode === 'phone' && !st.land) {
       html = tfMenuChip() + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"') + indBtn() + '<span class="ch-sp"></span>'
         + ib('strip', CI.pencil, 'Drawing Tools', ' aria-pressed="' + st.strip + '"') + ib('land', CI.rotate, 'Landscape Chart');
     } else if (st.land) {
-      html = '<span class="ch-tfs">' + tfChips(calc.TF_MAIN) + '</span>' + ib('more-tf', CI.chev, 'More Timeframes', ' data-more aria-haspopup="menu"') + tfMenuChip()
+      html = '<span class="ch-tfs">' + tfChips() + '</span>' + ib('more-tf', CI.chev, 'More Timeframes', ' data-more aria-haspopup="menu"') + tfMenuChip()
         + '<span class="ch-div"></span>' + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"') + '<span class="ch-div"></span>' + indBtn()
         + '<span class="ch-sp"></span>' + ib('strip', CI.pencil, 'Drawing Tools', ' aria-pressed="' + st.strip + '"');
     } else {
-      html = '<span class="ch-tfs">' + tfChips(calc.TF_MAIN) + '</span>' + ib('more-tf', CI.chev, 'More Timeframes', ' data-more aria-haspopup="menu"') + tfMenuChip()
+      html = '<span class="ch-tfs">' + tfChips() + '</span>' + ib('more-tf', CI.chev, 'More Timeframes', ' data-more aria-haspopup="menu"') + tfMenuChip()
         + '<span class="ch-div"></span>' + ib('type', typeIcon(), 'Chart Type', ' aria-haspopup="menu"')
-        + '<span class="ch-div"></span>' + indBtn()
+        + '<span class="ch-div"></span>' + indBtn() + (opts.multi ? ib('layout', CI.layout, 'Chart Layout', ' aria-haspopup="menu"') : '')
         + '<span class="ch-div ch-ur"></span>' + ib('undo', CI.undo, 'Undo (Ctrl+Z)', ' data-ur') + ib('redo', CI.redo, 'Redo (Ctrl+Shift+Z)', ' data-ur')
         + '<span class="ch-sp"></span>' + ib('settings', CI.gear, 'Chart Settings', ' aria-haspopup="dialog"') + ib('full', st.max ? CI.unfull : CI.full, st.max ? 'Exit Fullscreen (Esc)' : 'Fullscreen')
         + (framed ? '' : ib('shot', CI.cam, 'Save Chart Image'));
@@ -311,9 +352,9 @@ function mountChart(el, ctx, opts) {
   function buildLegend() {
     const m = mkt();
     const ph = st.mode === 'phone' && !st.land;
-    const vals = indicators.values(0, m);
+    const vals = indicators.values(0, m, compactVol);
     const main0 = vals.filter((v) => v.pane === 0 && v.ind.type !== 'vol');
-    const row = (v) => '<div class="ch-lr' + (v.ind.hidden ? ' off' : '') + '" data-ind="' + v.ind.id + '"><span class="ch-ln">' + esc(indLabel(v.ind)) + '</span><span class="ch-lv" data-v></span>'
+    const row = (v) => '<div class="ch-lr' + (v.ind.hidden ? ' off' : '') + '" data-ind="' + esc(v.ind.id) + '"><span class="ch-ln">' + esc(indLabel(v.ind)) + '</span><span class="ch-lv" data-v></span>'
       + (ph ? '' : '<span class="ch-lc"><button data-li="eye" aria-label="' + (v.ind.hidden ? 'Show ' : 'Hide ') + esc(indLabel(v.ind)) + '" title="' + (v.ind.hidden ? 'Show' : 'Hide') + '">' + (v.ind.hidden ? CI.eyeoff : CI.eye) + '</button><button data-li="gear" aria-label="Settings For ' + esc(indLabel(v.ind)) + '" title="Settings">' + CI.gear + '</button><button data-li="x" aria-label="Remove ' + esc(indLabel(v.ind)) + '" title="Remove">' + CI.close + '</button></span>') + '</div>';
     const more = main0.length > 4 && !legend.dataset.open ? main0.length - 3 : 0;
     const shownRows = more ? main0.slice(0, 3) : main0;
@@ -346,14 +387,14 @@ function mountChart(el, ctx, opts) {
         const v = (k, x) => '<span class="ch-k">' + k + '</span><i class="' + cls + '">' + f(x) + '</i>';
         const html = ph ? '<span class="ch-o">' + v('O', b.open) + '</span>' + v('C', b.close)
           : '<span class="ch-o">' + v('O', b.open) + '</span><span class="ch-hl">' + v('H', b.high) + v('L', b.low) + '</span>' + v('C', b.close) + '<i class="' + cls + ' ch-chg">' + (ch >= 0 ? '+' : '\u2212') + f(Math.abs(ch)) + ' (' + ctx.fmt.pct(pct) + ')</i>'
-            + (prefs.ind.some((x) => x.type === 'vol') ? '<span class="ch-k">Vol</span><i class="mu2">' + compactVol(b.volume) + '</i>' : '');
+            + (indList().some((x) => x.type === 'vol') ? '<span class="ch-k">Vol</span><i class="mu2">' + compactVol(b.volume) + '</i>' : '');
         if (ohlc.innerHTML !== html) {
           ohlc.innerHTML = html;
           fitLegend();
         }
       }
     }
-    const vals = indicators.values(i, m);
+    const vals = indicators.values(i, m, compactVol);
     for (const x of vals) {
       el.querySelectorAll('[data-ind="' + x.ind.id + '"] [data-v]').forEach((y) => {
         const html = x.items.map((it) => '<i style="color:' + it.color + '">' + esc(it.text) + '</i>').join(' ');
@@ -365,14 +406,14 @@ function mountChart(el, ctx, opts) {
   let fitted = false;
   function fitPanes() {
     const ph = st.mode === 'phone' && !st.land;
-    const subs = ph ? Math.min(MAX_PANES, prefs.ind.filter((x) => DEFS[x.type] && DEFS[x.type].pane).length) : 0;
+    const subs = ph ? Math.min(MAX_PANES, indList().filter((x) => DEFS[x.type].pane).length) : 0;
     const panel = el.closest('.t2-ppanel');
     if (panel) panel.style.setProperty('--ch-subs', String(subs));
     requestAnimationFrame(() => {
       if (st.mode !== 'phone' || st.land) { fitted = false; return; }
       const h = chart.panes()[0] && chart.panes()[0].getHeight();
       if (!h) return;
-      const many = prefs.ind.some((x) => x.type !== 'vol' && DEFS[x.type] && !DEFS[x.type].pane);
+      const many = indList().some((x) => x.type !== 'vol' && !DEFS[x.type].pane);
       if (!many && !fitted) return;
       fitted = many;
       const top = many ? Math.max(0.1, Math.min(0.35, (legend.offsetTop + legend.offsetHeight + 8) / h)) : 0.1;
@@ -425,13 +466,18 @@ function mountChart(el, ctx, opts) {
     if (prefs.type === 'ha') return ha;
     return bars;
   }
+  function seriesOptions() {
+    const c = candleColors();
+    return { ...mainOptions(prefs.type, { ...t, ok: c.up, no: c.down }, mkt()), priceLineVisible: prefs.show.price !== false };
+  }
   function makeMain() {
     if (main) { drawings.attach(null); chart.removeSeries(main); }
     const def = prefs.type === 'line' ? LWC.LineSeries : prefs.type === 'area' ? LWC.AreaSeries : prefs.type === 'bars' ? LWC.BarSeries : LWC.CandlestickSeries;
-    main = chart.addSeries(def, mainOptions(prefs.type, t, mkt()), 0);
+    main = chart.addSeries(def, seriesOptions(), 0);
     main.priceScale().applyOptions({ mode: prefs.scale === 'log' ? 1 : prefs.scale === 'pct' ? 2 : 0 });
     if (bars.length) main.setData(mainData());
     markLine = null;
+    breaks.attach(main);
     drawings.attach(main);
     overlay.attach(main);
     scale.attach(main);
@@ -456,7 +502,8 @@ function mountChart(el, ctx, opts) {
   function scaleMode() {
     if (!main) return;
     const own = prefs.scale === 'auto';
-    chart.applyOptions({ grid: { horzLines: { visible: !own } } });
+    chart.applyOptions({ grid: { vertLines: { visible: prefs.grid.v }, horzLines: { visible: !own && prefs.grid.h } } });
+    scale.setGrid(prefs.grid.h);
     main.priceScale().applyOptions({ textColor: own ? 'rgba(0,0,0,0)' : t.mu });
     chart.panes().slice(1).forEach((p) => { try { p.priceScale('right').applyOptions({ textColor: t.mu }); } catch (e) { /* pane without a right scale */ } });
     scale.setOn(own);
@@ -507,7 +554,7 @@ function mountChart(el, ctx, opts) {
     loading = true;
     noOlder = false;
     chart.applyOptions({ localization: { locale: 'en-US', priceFormatter: fmtPrice, timeFormatter: (time) => crossTime(time, tf) } });
-    if (main) main.applyOptions(mainOptions(prefs.type, t, m));
+    if (main) main.applyOptions(seriesOptions());
     renderBar();
     const hadBars = bars.length > 0;
     box.classList.toggle('dim', hadBars);
@@ -543,8 +590,7 @@ function mountChart(el, ctx, opts) {
     if (my !== gen) return;
     loading = false;
     base = got.slice();
-    bars = calc.aggregate(base, tf, src.direct);
-    ha = calc.heikinAshi(bars);
+    build(src);
     main.setData(mainData());
     indicators.setBars(bars, true);
     makeWatermark();
@@ -567,6 +613,12 @@ function mountChart(el, ctx, opts) {
     unsubCandles = ctx.engine.subscribe('candles', { market: m.id, tf: src.tf }, (b) => {
       if (my !== gen) return;
       lastTickAt = Date.now();
+      /* closed bars read again (an extra chart of a layout): merge them and redraw, keeping the view */
+      if (b.history) {
+        for (const x of b.history) calc.mergeBase(base, x);
+        redraw(src);
+        return;
+      }
       calc.mergeBase(base, b);
       const r = calc.refreshTail(bars, base, tf, src.direct);
       const last = bars[bars.length - 1];
@@ -586,6 +638,21 @@ function mountChart(el, ctx, opts) {
     });
   }
 
+  function build(src) {
+    bars = calc.aggregate(base, tf, src.direct);
+    /* built from a cut-off history, the first bar can be only part of its period */
+    if (!src.direct && base.length >= 450 && bars.length > 2 && base[0].time > calc.bucket(base[0].time, tf)) bars.shift();
+    ha = calc.heikinAshi(bars);
+  }
+  function redraw(src) {
+    build(src);
+    main.setData(mainData());
+    indicators.setBars(bars, true);
+    overlay.buildMarkers();
+    drawings.refresh();
+    if (hoverIdx == null) paintLegendSoon();
+  }
+
   async function loadOlder() {
     if (olderBusy || noOlder || loading || !base.length) return;
     olderBusy = true;
@@ -600,8 +667,7 @@ function mountChart(el, ctx, opts) {
     const range = chart.timeScale().getVisibleLogicalRange();
     const n0 = bars.length;
     base = older.concat(base);
-    bars = calc.aggregate(base, tf, src.direct);
-    ha = calc.heikinAshi(bars);
+    build(src);
     const added = bars.length - n0;
     main.setData(mainData());
     indicators.setBars(bars, true);
@@ -648,6 +714,7 @@ function mountChart(el, ctx, opts) {
     base = [];
     ha = [];
     if (main) main.setData([]);
+    indicators.setList(indList());
     indicators.setBars([], true);
     drawings.setList(loadDrawings(mkt().id));
     watchTicker();
@@ -680,10 +747,27 @@ function mountChart(el, ctx, opts) {
     if (k === ctx.store.get().tf) return;
     ctx.store.set({ tf: k });
   }
-  function moreTf(anchor, all) {
-    const items = (all ? Object.keys(calc.TFS) : calc.TF_MORE).map((k) => [k, calc.TFS[k].word]);
-    const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="Timeframes">' + menuRows(items, tf) + '</div>', { label: 'Timeframes', cls: 'menu' });
-    p.el.addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) setTf(b.dataset.v); });
+  function tfRows() {
+    const fav = favTfs();
+    return Object.keys(calc.TFS).map((k) => '<div class="ch-tfr"><button class="ch-mi" role="menuitemradio" data-v="' + k + '" aria-checked="' + (k === tf) + '"><span>' + calc.TFS[k].word + '</span><kbd>' + calc.TFS[k].label + '</kbd></button><button class="ch-star" data-star="' + k + '" aria-pressed="' + fav.includes(k) + '" aria-label="Favourite ' + calc.TFS[k].word + '" title="Show In Toolbar">' + CI.star + '</button></div>').join('');
+  }
+  function moreTf(anchor) {
+    const p = openPop(el, anchor, '<div class="ch-menu ch-tfm" role="menu" aria-label="Timeframes">' + tfRows() + '</div>', { label: 'Timeframes', cls: 'menu tfm' });
+    p.el.addEventListener('click', (e) => {
+      const s = e.target.closest('[data-star]');
+      if (s) {
+        const k = s.dataset.star;
+        const fav = favTfs();
+        prefs.favTfs = fav.includes(k) ? fav.filter((x) => x !== k) : fav.concat(k);
+        persist();
+        s.setAttribute('aria-pressed', String(prefs.favTfs.includes(k)));
+        const tfs = barEl.querySelector('.ch-tfs');
+        if (tfs) { tfs.innerHTML = tfChips(); fitBar(); }
+        return;
+      }
+      const b = e.target.closest('[data-v]');
+      if (b) setTf(b.dataset.v);
+    });
   }
   function typeMenu(anchor) {
     const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="Chart Type">' + menuRows(TYPES, prefs.type) + '</div>', { label: 'Chart Type', cls: 'menu' });
@@ -705,157 +789,210 @@ function mountChart(el, ctx, opts) {
 
   function setInd(list, withSnap = true) {
     if (withSnap) snap();
-    prefs.ind = list;
-    persist();
-    indicators.setList(prefs.ind);
-    indicators.setBars(bars, true);
-    scaleMode();
-    buildLegend();
+    storeInd(list);
+    applyInd();
   }
-  function toggleType(type) {
-    const has = prefs.ind.filter((x) => x.type === type);
-    if (type === 'ma' || type === 'ema') { setInd(prefs.ind.concat(newIndicator(type, prefs.ind))); return true; }
-    if (has.length) { setInd(prefs.ind.filter((x) => x.type !== type)); return false; }
-    if (DEFS[type].pane && prefs.ind.filter((x) => DEFS[x.type] && DEFS[x.type].pane).length >= MAX_PANES) {
-      ctx.toast({ title: 'At Most ' + MAX_PANES + ' Indicator Panes', body: 'Remove RSI or MACD to add another pane.', tone: 'wa' });
+  /* Adds another instance (Volume has one). Returns true when something was added. */
+  function addInd(type) {
+    const list = indList();
+    const d = DEFS[type];
+    if (d.single && list.some((x) => x.type === type)) { setInd(list.filter((x) => x.type !== type)); return false; }
+    if (list.length >= MAX_INDICATORS) { ctx.toast({ title: 'At Most ' + MAX_INDICATORS + ' Indicators', body: 'Remove one to add another.', tone: 'wa' }); return false; }
+    if (d.pane && list.filter((x) => DEFS[x.type].pane).length >= MAX_PANES) {
+      ctx.toast({ title: 'At Most ' + MAX_PANES + ' Indicator Panes', body: 'Remove one of the lower indicators to add another.', tone: 'wa' });
       return false;
     }
-    setInd(prefs.ind.concat(newIndicator(type, prefs.ind)));
+    setInd(list.concat(d.single ? { ...newIndicator(type, list), id: type } : newIndicator(type, list)));
     return true;
   }
   function indRows(filter) {
+    const list = indList();
     return ORDER.filter((k) => !filter || DEFS[k].name.toLowerCase().includes(filter) || DEFS[k].short.toLowerCase().includes(filter)).map((k) => {
-      const n = prefs.ind.filter((x) => x.type === k).length;
-      return '<button class="ch-irow" data-type="' + k + '"><span>' + esc(DEFS[k].name) + '</span><em>' + DEFS[k].where + '</em>' + (n ? '<b class="pill sk">' + (n > 1 ? n + ' On' : 'On') + '</b>' : '<b class="ch-add" aria-hidden="true">+</b>') + '</button>';
+      const n = list.filter((x) => x.type === k).length;
+      return '<button class="ch-irow" data-type="' + k + '"><span>' + esc(DEFS[k].name) + '</span><em>' + (DEFS[k].pane ? 'New Pane' : 'Overlay') + '</em>' + (n ? '<b class="pill sk">' + (n > 1 ? n + ' On' : 'On') + '</b>' : '<b class="ch-add" aria-hidden="true">+</b>') + '</button>';
     }).join('') || '<p class="ch-none">No Indicators Match</p>';
   }
-  function indMenu(anchor) {
-    if (st.mode === 'phone' && !st.land) { indSheet(); return; }
-    const p = openPop(el, anchor, '<div class="ch-ind"><label class="ch-search">' + CI.search + '<input type="search" placeholder="Search Indicators" aria-label="Search Indicators" autofocus></label><div class="ch-ilist" role="list">' + indRows('') + '</div><p class="ch-inote">MA and EMA add another line each time. Others turn on and off.</p></div>', { label: 'Indicators', cls: 'ind' });
-    const inp = p.el.querySelector('input');
-    const listEl = p.el.querySelector('.ch-ilist');
-    inp.addEventListener('input', () => { listEl.innerHTML = indRows(inp.value.trim().toLowerCase()); });
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const b = listEl.querySelector('[data-type]'); if (b) b.click(); } });
-    p.el.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-type]');
-      if (!b) return;
-      toggleType(b.dataset.type);
-      listEl.innerHTML = indRows(inp.value.trim().toLowerCase());
-    });
+  /* a token or a hex colour as #RRGGBB, for the colour inputs */
+  function hexOf(c) {
+    if (c[0] === '#') return c;
+    const v = c === 'sky' ? t.skytx : t[c];
+    return /^#[0-9a-f]{6}$/i.test(v || '') ? v : '#7CC4FF';
   }
   function settingsForm(ind) {
     const d = DEFS[ind.type];
-    if (!d.params.length) return '<p class="ch-none">' + esc(d.name) + ' has no inputs.</p>';
-    return d.params.map(([k, name, def, min, max, stp]) => {
-      if (k === 'src') return '<label class="ch-f"><span>' + name + '</span><select data-p="src">' + SOURCES.map((s) => '<option value="' + s[0] + '"' + (ind.src === s[0] ? ' selected' : '') + '>' + s[1] + '</option>').join('') + '</select></label>';
+    const inputs = d.inputs.map(([k, name, def, min, max, stp]) => {
+      const choices = min === 'source' ? SOURCES : Array.isArray(min) ? min : null;
+      if (choices) return '<label class="ch-f"><span>' + name + '</span><select data-p="' + k + '">' + choices.map((c) => '<option value="' + c[0] + '"' + (ind[k] === c[0] ? ' selected' : '') + '>' + c[1] + '</option>').join('') + '</select></label>';
       if (typeof def === 'boolean') return '<label class="ch-f chk"><input type="checkbox" data-p="' + k + '"' + (ind[k] ? ' checked' : '') + '><span>' + name + '</span></label>';
-      return '<label class="ch-f"><span>' + name + '</span><input type="number" inputmode="decimal" data-p="' + k + '" value="' + esc(ind[k]) + '" min="' + min + '" max="' + max + '" step="' + (stp || 1) + '"></label>';
+      return '<label class="ch-f"><span>' + name + '</span><input type="number" inputmode="decimal" data-p="' + k + '" value="' + esc(ind[k]) + '" min="' + min + '" max="' + max + '" step="' + stp + '"></label>';
     }).join('');
+    const colours = d.plots.filter((p) => !(d.volume && p[0] === 'v') && p[0] !== 'hist').map((p) => '<label class="ch-f"><span>' + esc(p[1]) + ' Colour</span><input type="color" data-c="' + p[0] + '" value="' + hexOf(plotColor(ind, p)) + '"></label>').join('');
+    return inputs + colours + '<button type="button" class="btn sm ch-reset" data-defaults>Defaults</button>';
   }
-  function bindSettings(root, ind) {
+  function bindSettings(root, ind, redraw) {
     let snapped = false;
-    root.addEventListener('input', (e) => apply(e.target));
-    root.addEventListener('change', (e) => apply(e.target));
-    function apply(x) {
-      const k = x.dataset && x.dataset.p;
+    const change = (patch) => {
+      if (!snapped) { snap(); snapped = true; }
+      Object.assign(ind, patch);
+      setInd(indList().map((q) => (q.id === ind.id ? { ...q, ...patch } : q)), false);
+    };
+    const apply = (e) => {
+      const x = e.target;
+      if (x.dataset.c) { change({ colors: { ...(ind.colors || {}), [x.dataset.c]: x.value } }); return; }
+      const k = x.dataset.p;
       if (!k) return;
-      const p = DEFS[ind.type].params.find((q) => q[0] === k);
+      const p = DEFS[ind.type].inputs.find((q) => q[0] === k);
       let v;
-      if (k === 'src') v = x.value;
-      else if (x.type === 'checkbox') v = x.checked;
+      if (x.type === 'checkbox') v = x.checked;
+      else if (x.tagName === 'SELECT') v = x.value;
       else {
         v = Number(x.value);
-        if (!isFinite(v) || v < p[3] || v > p[4]) { x.setAttribute('aria-invalid', 'true'); return; }
+        if (x.value === '' || !isFinite(v) || v < p[3] || v > p[4]) { x.setAttribute('aria-invalid', 'true'); return; }
         x.removeAttribute('aria-invalid');
-        if (!p[5]) v = Math.round(v);
+        if (p[5] === 1) v = Math.round(v);
       }
-      if (ind[k] === v) return;
-      if (!snapped) { snap(); snapped = true; }
-      const list = prefs.ind.map((q) => (q.id === ind.id ? { ...q, [k]: v } : q));
-      ind[k] = v;
-      setInd(list, false);
-    }
+      if (ind[k] !== v) change({ [k]: v });
+    };
+    root.addEventListener('input', apply);
+    root.addEventListener('change', apply);
+    root.addEventListener('click', (e) => {
+      if (!e.target.closest('[data-defaults]')) return;
+      const patch = { colors: {} };
+      for (const p of DEFS[ind.type].inputs) patch[p[0]] = p[2];
+      change(patch);
+      redraw();
+    });
   }
   function gearPop(anchor, id) {
-    const ind = prefs.ind.find((x) => x.id === id);
+    const ind = indList().find((x) => x.id === id);
     if (!ind) return;
     const live = { ...ind };
-    const p = openPop(el, anchor, '<div class="ch-set"><h3>' + esc(DEFS[ind.type].name) + '</h3>' + settingsForm(live) + '</div>', { label: DEFS[ind.type].name + ' Settings', cls: 'set' });
-    bindSettings(p.el, live);
+    const p = openPop(el, anchor, '<div class="ch-set"></div>', { label: DEFS[ind.type].name + ' Settings', cls: 'set' });
+    const draw = () => { p.el.firstChild.innerHTML = '<h3>' + esc(DEFS[ind.type].name) + '</h3>' + settingsForm(live); };
+    draw();
+    bindSettings(p.el.firstChild, live, draw);
   }
-  function indSheet() {
-    ctx.sheet({
-      title: 'Indicators',
-      mount: (body) => {
-        const render = () => {
-          body.innerHTML = '<div class="ch-ish"><div class="ch-ilist">' + indRows('') + '</div>'
-            + (prefs.ind.length ? '<h3 class="ch-ih">On Chart</h3>' + prefs.ind.map((x) => '<div class="ch-ion" data-id="' + x.id + '"><div class="ch-ionr"><span class="ch-sw2" style="background:' + (x.type === 'ma' || x.type === 'ema' ? lineColor(x, t) : x.type === 'vwap' ? t.t2 : t.mu) + '"></span><b>' + esc(indLabel(x)) + '</b><button class="ch-ib" data-li="eye" aria-label="' + (x.hidden ? 'Show' : 'Hide') + '">' + (x.hidden ? CI.eyeoff : CI.eye) + '</button>' + (DEFS[x.type].params.length ? '<button class="ch-ib" data-li="gear" aria-label="Settings">' + CI.gear + '</button>' : '') + '<button class="ch-ib" data-li="x" aria-label="Remove">' + CI.trash + '</button></div><div class="ch-ionf" hidden></div></div>').join('') : '')
-            + '<h3 class="ch-ih">Chart Settings</h3>' + settingsHtml() + '</div>';
-        };
-        render();
-        const off = on(body, 'click', 'button,input', (e, b) => {
-          if (b.dataset.type) { toggleType(b.dataset.type); render(); return; }
-          const row = b.closest('[data-id]');
-          if (row && b.dataset.li) {
-            const id = row.dataset.id;
-            if (b.dataset.li === 'gear') {
-              const f = row.querySelector('.ch-ionf');
-              f.hidden = !f.hidden;
-              if (!f.hidden && !f.dataset.bound) {
-                const live = { ...prefs.ind.find((x) => x.id === id) };
-                f.innerHTML = settingsForm(live);
-                bindSettings(f, live);
-                f.dataset.bound = '1';
-              }
-              return;
-            }
-            legendAction(b.dataset.li, id);
-            render();
-            return;
-          }
-          if (settingsClick(b)) render();
-        });
-        return off;
+  /* The Indicators dialog: search and add on one side, what is on the chart (inputs, colours, remove) on the other. */
+  function indBody(body, withChartSettings) {
+    let filter = '';
+    let open = null;
+    body.innerHTML = '<div class="ch-dlg"><div class="ch-dlgl"><label class="ch-search">' + CI.search + '<input type="search" placeholder="Search Indicators" aria-label="Search Indicators"' + (withChartSettings ? '' : ' autofocus') + '></label><div class="ch-ilist" role="list"></div></div><div class="ch-dlgr"></div></div>';
+    const listEl = body.querySelector('.ch-ilist');
+    const right = body.querySelector('.ch-dlgr');
+    const inp = body.querySelector('.ch-search input');
+    const drawList = () => { listEl.innerHTML = indRows(filter); };
+    const drawOn = () => {
+      const list = indList();
+      right.innerHTML = '<h3 class="ch-ih">On Chart</h3>' + (list.length ? '' : '<p class="ch-none">No Indicators Yet</p>')
+        + list.map((x) => '<div class="ch-ion" data-id="' + esc(x.id) + '"><div class="ch-ionr"><span class="ch-sw2" style="background:' + esc(hexOf(plotColor(x, DEFS[x.type].plots[0]))) + '"></span><b>' + esc(indLabel(x)) + '</b><button class="ch-ib" data-li="eye" aria-label="' + (x.hidden ? 'Show ' : 'Hide ') + esc(indLabel(x)) + '" title="' + (x.hidden ? 'Show' : 'Hide') + '">' + (x.hidden ? CI.eyeoff : CI.eye) + '</button><button class="ch-ib" data-li="gear" aria-expanded="' + (open === x.id) + '" aria-label="Settings For ' + esc(indLabel(x)) + '" title="Settings">' + CI.gear + '</button><button class="ch-ib" data-li="x" aria-label="Remove ' + esc(indLabel(x)) + '" title="Remove">' + CI.trash + '</button></div>' + (open === x.id ? '<div class="ch-ionf"></div>' : '') + '</div>').join('')
+        + '<label class="ch-ck ch-own"><input type="checkbox" data-own' + (prefs.own[mkt().id] ? ' checked' : '') + '><span>Separate Setup For ' + esc(pairName(mkt().id)) + '</span></label>'
+        + (withChartSettings ? '<h3 class="ch-ih">Chart Settings</h3>' + settingsHtml() : '');
+      const f = right.querySelector('.ch-ionf');
+      const ind = f && list.find((x) => x.id === open);
+      if (ind) {
+        const live = { ...ind };
+        const form = document.createElement('div');
+        form.innerHTML = settingsForm(live);
+        f.appendChild(form);
+        bindSettings(form, live, drawOn);
+      }
+    };
+    const redraw = () => { drawList(); drawOn(); };
+    redraw();
+    inp.addEventListener('input', () => { filter = inp.value.trim().toLowerCase(); drawList(); });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const b = listEl.querySelector('[data-type]'); if (b) b.click(); } });
+    if (withChartSettings) bindSettingsPanel(right, drawOn);
+    return on(body, 'click', 'button,input', (e, b) => {
+      if (b.dataset.type) { addInd(b.dataset.type); redraw(); return; }
+      if (b.dataset.own !== undefined) {
+        const m = mkt().id;
+        snap();
+        const own = { ...prefs.own };
+        if (b.checked) own[m] = indList(); else delete own[m];
+        prefs.own = own;
+        persist();
+        applyInd();
+        redraw();
+        return;
+      }
+      const row = b.closest('[data-id]');
+      if (row && b.dataset.li) {
+        const id = row.dataset.id;
+        if (b.dataset.li === 'gear') open = open === id ? null : id;
+        else legendAction(b.dataset.li, id);
+        redraw();
       }
     });
+  }
+  function indDialog(anchor) {
+    /* a sheet lives on the page, so it could not be seen over a natively fullscreen chart */
+    if (document.fullscreenElement === el || st.max || st.land) {
+      const p = openPop(el, anchor, '<div class="ch-popdlg"></div>', { label: 'Indicators', cls: 'dlg' });
+      indBody(p.el.firstChild, false);
+      return;
+    }
+    const ph = st.mode === 'phone' && !st.land;
+    ctx.sheet({ title: 'Indicators', wide: true, mount: (body) => indBody(body, ph) });
   }
 
   function settingsHtml() {
     const s = prefs.show;
-    const vol = prefs.ind.some((x) => x.type === 'vol');
+    const vol = indList().some((x) => x.type === 'vol');
+    const c = candleColors();
+    const seg = (name, attr, cur, items) => '<div class="ch-seg2" role="group" aria-label="' + name + '"><span>' + name + '</span>' + items.map(([k, n]) => '<button data-' + attr + '="' + k + '" aria-pressed="' + (cur === k) + '">' + n + '</button>').join('') + '</div>';
     const lines = (ctx.store.get().prefs || {}).orderLines !== false;
     const ck = (k, on2, name) => '<label class="ch-ck"><input type="checkbox" data-set="' + k + '"' + (on2 ? ' checked' : '') + '><span>' + name + '</span></label>';
-    return '<div class="ch-sets">' + ck('orders', lines, 'Show Positions & Orders') + ck('trades', s.trades !== false, 'Show My Trades') + ck('vol', vol, 'Show Volume') + ck('countdown', s.countdown, 'Show Countdown') + ck('mark', s.mark, 'Show Mark Price Line') + ck('watermark', s.watermark, 'Show Symbol Watermark') + ck('qt', s.qt !== false, 'Show Buy / Sell Buttons')
-      + '<div class="ch-seg2" role="group" aria-label="Price Scale"><span>Scale</span>' + [['auto', 'Auto'], ['log', 'Log'], ['pct', 'Percent']].map(([k, n]) => '<button data-scale="' + k + '" aria-pressed="' + (prefs.scale === k) + '">' + n + '</button>').join('') + '</div>'
+    return '<div class="ch-sets">' + ck('orders', lines, 'Show Positions & Orders') + ck('trades', s.trades !== false, 'Show My Trades') + ck('vol', vol, 'Show Volume') + ck('countdown', s.countdown, 'Show Countdown') + ck('mark', s.mark, 'Show Mark Price Line') + ck('watermark', s.watermark, 'Show Symbol Watermark') + (cell ? '' : ck('qt', s.qt !== false, 'Show Buy / Sell Buttons'))
+      + ck('price', s.price !== false, 'Show Last Price Line') + ck('breaks', s.breaks, 'Show Session Breaks') + ck('gridv', prefs.grid.v, 'Show Vertical Grid') + ck('gridh', prefs.grid.h, 'Show Horizontal Grid')
+      + seg('Scale', 'scale', prefs.scale, [['auto', 'Auto'], ['log', 'Log'], ['pct', 'Percent']])
+      + seg('Crosshair', 'cross', prefs.crosshair, [['free', 'Free'], ['magnet', 'Magnet']])
+      + '<label class="ch-f"><span>Up Candle Colour</span><input type="color" data-candle="up" value="' + hexOf(c.up) + '"></label><label class="ch-f"><span>Down Candle Colour</span><input type="color" data-candle="down" value="' + hexOf(c.down) + '"></label>'
+      + '<button type="button" class="btn sm ch-reset" data-set="colors">Theme Colours</button>'
       + '<button class="btn sm ch-reset" data-set="reset">Reset Chart</button></div>';
   }
+  function repaintColors() {
+    main.applyOptions(seriesOptions());
+    indicators.rebuild();
+    buildLegend();
+  }
+  function bindSettingsPanel(root, redraw) {
+    root.addEventListener('input', (e) => {
+      const k = e.target.dataset.candle;
+      if (!k) return;
+      prefs.colors = { ...prefs.colors, [k]: e.target.value };
+      persist();
+      repaintColors();
+    });
+    on(root, 'click', 'button,input', (e, b) => {
+      if (b.closest('.ch-sets') && settingsClick(b)) redraw();
+    });
+  }
   function settingsClick(b) {
+    if (b.dataset.cross) { prefs.crosshair = b.dataset.cross; persist(); applyCursor(); return true; }
     if (b.dataset.scale) { prefs.scale = b.dataset.scale; persist(); main.priceScale().applyOptions({ mode: prefs.scale === 'log' ? 1 : prefs.scale === 'pct' ? 2 : 0 }); scaleMode(); return true; }
     const k = b.dataset.set;
     if (!k) return false;
     if (k === 'reset') { resetChart(); return true; }
-    if (k === 'vol') {
-      const has = prefs.ind.some((x) => x.type === 'vol');
-      setInd(has ? prefs.ind.filter((x) => x.type !== 'vol') : [{ id: 'vol', type: 'vol' }].concat(prefs.ind));
-      return true;
-    }
+    if (k === 'vol') { addInd('vol'); return true; }
+    if (k === 'colors') { prefs.colors = { up: '', down: '' }; persist(); repaintColors(); return true; }
+    if (k === 'gridv' || k === 'gridh') { prefs.grid = { ...prefs.grid, [k === 'gridv' ? 'v' : 'h']: b.checked }; persist(); scaleMode(); return true; }
     if (k === 'orders') { ctx.store.set({ prefs: { ...(ctx.store.get().prefs || {}), orderLines: b.checked } }); return true; }
     prefs.show = { ...prefs.show, [k]: b.checked };
     persist();
     if (k === 'trades') { overlay.hideTip(); overlay.buildMarkers(); }
     if (k === 'mark') paintMark();
     if (k === 'watermark') makeWatermark();
+    if (k === 'price') main.applyOptions({ priceLineVisible: b.checked });
+    if (k === 'breaks') breaks.refresh();
     return true;
   }
   function settingsPop(anchor) {
-    const p = openPop(el, anchor, '<div class="ch-set"><h3>Chart Settings</h3>' + settingsHtml() + '</div>', { label: 'Chart Settings', cls: 'set', align: 'right' });
-    on(p.el, 'click', 'button,input', (e, b) => {
-      if (settingsClick(b)) {
-        const body = p.el.querySelector('.ch-sets');
-        if (body && b.dataset.set === 'reset') closePop();
-        else if (body) p.el.querySelectorAll('[data-scale]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.scale === prefs.scale)));
-      }
-    });
+    const p = openPop(el, anchor, '<div class="ch-set"></div>', { label: 'Chart Settings', cls: 'set', align: 'right' });
+    const root = p.el.firstChild;
+    const draw = () => { const top = p.el.scrollTop; root.innerHTML = '<h3>Chart Settings</h3>' + settingsHtml(); p.el.scrollTop = top; };
+    draw();
+    bindSettingsPanel(root, draw);
+    on(root, 'click', '[data-set="reset"]', () => closePop());
   }
   function resetView() {
     const n = bars.length;
@@ -865,14 +1002,19 @@ function mountChart(el, ctx, opts) {
   }
   function resetChart() {
     snap();
-    prefs.ind = JSON.parse(JSON.stringify(DEFAULT_PREFS.ind));
+    prefs.ind = [];
+    prefs.own = {};
     prefs.scale = 'auto';
     prefs.show = { ...DEFAULT_PREFS.show };
+    prefs.colors = { up: '', down: '' };
+    prefs.grid = { v: true, h: true };
+    prefs.crosshair = 'free';
     persist();
     // the shared Show Positions & Orders setting is part of this menu, so it resets too
     ctx.store.set({ prefs: { ...(ctx.store.get().prefs || {}), orderLines: true } });
-    indicators.setList(prefs.ind);
-    if (prefs.type !== 'candles') { prefs.type = 'candles'; persist(); makeMain(); } else { main.priceScale().applyOptions({ mode: 0 }); scaleMode(); paintMark(); makeWatermark(); }
+    indicators.setList([]);
+    applyCursor();
+    if (prefs.type !== 'candles') { prefs.type = 'candles'; persist(); makeMain(); } else { main.applyOptions(seriesOptions()); main.priceScale().applyOptions({ mode: 0 }); scaleMode(); paintMark(); makeWatermark(); }
     indicators.setBars(bars, true);
     overlay.sync();
     overlay.buildMarkers();
@@ -883,10 +1025,10 @@ function mountChart(el, ctx, opts) {
   }
 
   function legendAction(act, id) {
-    const ind = prefs.ind.find((x) => x.id === id);
-    if (!ind) return;
-    if (act === 'eye') setInd(prefs.ind.map((x) => (x.id === id ? { ...x, hidden: !x.hidden } : x)));
-    if (act === 'x') setInd(prefs.ind.filter((x) => x.id !== id));
+    const list = indList();
+    if (!list.some((x) => x.id === id)) return;
+    if (act === 'eye') setInd(list.map((x) => (x.id === id ? { ...x, hidden: !x.hidden } : x)));
+    if (act === 'x') setInd(list.filter((x) => x.id !== id));
   }
 
   /* ---------- screenshot, fullscreen, landscape ---------- */
@@ -970,10 +1112,12 @@ function mountChart(el, ctx, opts) {
   function onBarClick(e, b) {
     const a = b.dataset.act;
     if (b.dataset.tf) { setTf(b.dataset.tf); return; }
-    if (a === 'more-tf') moreTf(b, false);
-    else if (a === 'tf-menu') moreTf(b, true);
+    if (a === 'more-tf' || a === 'tf-menu') moreTf(b);
     else if (a === 'type') typeMenu(b);
-    else if (a === 'ind') indMenu(b);
+    else if (a === 'ind') indDialog(b);
+    else if (a === 'layout') layoutMenu(b);
+    else if (a === 'cell-mkt') cell.pickMarket(b);
+    else if (a === 'promote') cell.promote();
     else if (a === 'undo') doUndo();
     else if (a === 'redo') doRedo();
     else if (a === 'shot') screenshot();
@@ -981,6 +1125,13 @@ function mountChart(el, ctx, opts) {
     else if (a === 'full') toggleFull();
     else if (a === 'strip') { st.strip = !st.strip; strip.hidden = !st.strip; if (!st.strip) drawings.setTool('cursor'); renderBar(); }
     else if (a === 'land') { if (ctx.store.get().phoneTab !== 'chart') ctx.store.set({ phoneTab: 'chart' }); ctx.store.set({ landscape: true }); }
+  }
+  function layoutMenu(anchor) {
+    const multi = opts.multi;
+    const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="Chart Layout">' + menuRows([['1', 'One Chart'], ['2', 'Two Charts'], ['4', 'Four Charts']], String(multi.layout()))
+      + '<span class="ch-ctxd" role="separator"></span><label class="ch-ck ch-mck"><input type="checkbox"' + (multi.sync() ? ' checked' : '') + '><span>Sync Crosshair</span></label></div>', { cls: 'menu', label: 'Chart Layout' });
+    p.el.addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { closePop(); multi.setLayout(Number(b.dataset.v)); } });
+    p.el.addEventListener('change', (e) => { if (e.target.type === 'checkbox') multi.setSync(e.target.checked); });
   }
   function cursorMenu(anchor) {
     const p = openPop(el, anchor, '<div class="ch-menu" role="menu" aria-label="Cursor">' + menuRows([['cross', 'Cross', CI.cross], ['dot', 'Dot', CI.dot], ['arrow', 'Arrow', CI.cursor]], prefs.cursor || 'cross') + '</div>', { cls: 'menu', label: 'Cursor', side: st.mode === 'phone' ? '' : 'right' });
@@ -997,7 +1148,7 @@ function mountChart(el, ctx, opts) {
   }
   function applyCursor() {
     const c = prefs.cursor || 'cross';
-    chart.applyOptions({ crosshair: { mode: c === 'arrow' ? 2 : 0, vertLine: { visible: c === 'cross', labelVisible: true }, horzLine: { visible: c === 'cross', labelVisible: true } } });
+    chart.applyOptions({ crosshair: { mode: c === 'arrow' ? 2 : prefs.crosshair === 'magnet' ? 3 : 0, vertLine: { visible: c === 'cross', labelVisible: true }, horzLine: { visible: c === 'cross', labelVisible: true } } });
     box.dataset.cursor = c;
   }
   function onRailClick(e, b) {
@@ -1034,12 +1185,12 @@ function mountChart(el, ctx, opts) {
     if (mod && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); doRedo(); return; }
     if (e.altKey && !mod) {
       const c = e.code;
-      const tool = c === 'KeyT' ? 'trend' : c === 'KeyH' ? 'hline' : c === 'KeyF' ? 'fib' : c === 'KeyR' && e.shiftKey ? 'rect' : null;
+      const tool = cell ? null : c === 'KeyT' ? 'trend' : c === 'KeyH' ? 'hline' : c === 'KeyF' ? 'fib' : c === 'KeyR' && e.shiftKey ? 'rect' : null;
       if (tool) { e.preventDefault(); drawings.setTool(tool); return; }
       if (c === 'KeyR') { e.preventDefault(); resetView(); return; }
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && drawings.removeSelected()) { e.preventDefault(); return; }
-    if (e.key === '/' && !mod) { e.preventDefault(); const b = barEl.querySelector('[data-act="ind"]'); if (b) indMenu(b); return; }
+    if (e.key === '/' && !mod) { e.preventDefault(); const b = barEl.querySelector('[data-act="ind"]'); if (b) indDialog(b); return; }
     if (e.key.indexOf('Arrow') === 0) {
       const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
       const dy = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
@@ -1114,15 +1265,29 @@ function mountChart(el, ctx, opts) {
   renderRail();
   renderBar();
   applyCursor();
-  indicators.setList(prefs.ind);
+  indicators.setList(indList());
   makeMain();
   drawings.setList(loadDrawings(mkt().id));
+  const syncApi = {
+    market: () => mkt().id,
+    reloadDrawings: (list) => drawings.setList(list, true),
+    show(at) {
+      if (!at || !main || !bars.length) { chart.clearCrosshairPosition(); return; }
+      const i = Math.max(0, Math.min(bars.length - 1, Math.floor(calc.timeToLogical(bars, calc.bucket(at.time, tf), step()))));
+      chart.setCrosshairPosition(at.market === mkt().id && at.price != null ? at.price : bars[i].close, bars[i].time, main);
+      if (hoverIdx !== i) { hoverIdx = i; paintLegendSoon(); }
+    }
+  };
   chart.subscribeCrosshairMove((param) => {
     const l = param && param.logical != null && param.point ? Math.round(param.logical) : null;
     const nv = l != null && l >= 0 && l < bars.length ? l : null;
     if (nv !== hoverIdx) { hoverIdx = nv; paintLegendSoon(); }
     overlay.hover(param);
+    /* only the chart under the pointer tells the others (a crosshair set by code has no source event) */
+    if (opts.bus && param && param.sourceEvent) opts.bus.move(syncApi, param.point && nv != null ? { time: bars[nv].time, price: main.coordinateToPrice(param.point.y), market: mkt().id } : null);
+    else if (opts.bus && (!param || !param.point)) opts.bus.leave(syncApi);
   });
+  if (opts.bus) opts.bus.add(syncApi);
   chart.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && r.from < 20) loadOlder(); overlay.rangeChanged(); });
   watchTicker();
   watchAccount();
@@ -1140,6 +1305,14 @@ function mountChart(el, ctx, opts) {
     ctx.store.watch(['tf', 'chartReload'], load),
     ctx.store.watch('market', marketChanged),
     ctx.store.watch(['accountId', 'session'], () => { watchAccount(); overlay.sync(); }),
+    ctx.store.watch('session', (s) => {
+      setOwner(s.session);
+      prefs = loadPrefs(cellId);
+      drawings.setList(loadDrawings(mkt().id));
+      makeMain();
+      applyInd();
+      renderBar();
+    }),
     ctx.store.watch('conn', () => paintConn()),
     ctx.store.watch('prefs', () => overlay.sync()),
     ctx.store.watch('alerts', () => overlay.sync()),
@@ -1148,7 +1321,7 @@ function mountChart(el, ctx, opts) {
       t = themeTokens(s.theme);
       chart.applyOptions(chartOptions(t, tf, fmtPrice));
       applyCursor();
-      main.applyOptions(mainOptions(prefs.type, t, mkt()));
+      main.applyOptions(seriesOptions());
       scaleMode();
       indicators.rebuild();
       indicators.setBars(bars, true);
@@ -1164,6 +1337,8 @@ function mountChart(el, ctx, opts) {
   el.addEventListener('pointerdown', (e) => { if (!e.target.closest('input,select,textarea,button,.ch-pop')) el.focus({ preventScroll: true }); });
 
   return () => {
+    alive = false;
+    if (opts.bus) opts.bus.remove(syncApi);
     gen++;
     cancelAnimationFrame(raf);
     clearInterval(secTimer);
@@ -1191,4 +1366,4 @@ function mountChart(el, ctx, opts) {
   };
 }
 
-export const MOUNTS = { chart: mountChart };
+export const MOUNTS = { chart: (el, ctx, opts) => mountArea(mountChart, el, ctx, opts) };

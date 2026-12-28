@@ -1,8 +1,8 @@
-/* Chart maths with no DOM: timeframes (the engine's own plus ones built from them), bar aggregation, Heikin Ashi and the
-   indicators (spec §5.2, §5.5). Every function takes plain arrays and returns plain arrays, so it can be checked in node.
+/* Chart data maths with no DOM: timeframes (the engine's own plus ones built from them), bar aggregation and Heikin Ashi
+   (spec §5.2, §5.5). Indicator maths is in ind/math.js. Every function takes plain arrays and returns plain arrays, so it can be checked in node.
 
    Timeframes: the engine lists the ones it serves in capabilities.timeframes. A timeframe the engine does not serve is built
-   here from a base one (3m from 1m, 30m from 15m, 2H from 1H, 8H / 12H from 4H, 1W / 1M from 1D). If a real engine serves it
+   here from a base one (3m from 1m, 30m from 15m, 2H from 1H, 8H / 12H from 4H, 3D / 1W / 1M from 1D). If a real engine serves it
    directly, the chart asks for it directly. */
 
 export const TFS = {
@@ -17,12 +17,12 @@ export const TFS = {
   '8h': { label: '8H', sec: 28800, base: '4h', word: '8 Hours' },
   '12h': { label: '12H', sec: 43200, base: '4h', word: '12 Hours' },
   '1d': { label: '1D', sec: 86400, base: '1d', word: '1 Day' },
+  '3d': { label: '3D', sec: 259200, base: '1d', word: '3 Days' },
   '1w': { label: '1W', sec: 604800, base: '1d', word: '1 Week' },
   '1M': { label: '1M', sec: 2592000, base: '1d', word: '1 Month' }
 };
+/* The default favourites row; the trader stars others (prefs.favTfs). */
 export const TF_MAIN = ['1m', '5m', '15m', '1h', '4h', '1d'];
-export const TF_MORE = ['3m', '30m', '2h', '8h', '12h', '1w', '1M'];
-export const TF_PHONE = ['15m', '1h', '4h', '1d'];
 
 /* What to ask the engine for: { tf, ratio } (ratio = base bars per bar, for how many to load). */
 export function sourceOf(tf, served) {
@@ -116,128 +116,6 @@ export function heikinAshi(bars) {
     pc = c;
   }
   return out;
-}
-
-export function src(b, s) {
-  if (s === 'open') return b.open;
-  if (s === 'high') return b.high;
-  if (s === 'low') return b.low;
-  if (s === 'hl2') return (b.high + b.low) / 2;
-  if (s === 'hlc3') return (b.high + b.low + b.close) / 3;
-  return b.close;
-}
-
-/* Each indicator returns arrays of { time, value } (value missing = whitespace until enough bars). */
-export function sma(bars, len, s = 'close') {
-  const out = [];
-  let sum = 0;
-  for (let i = 0; i < bars.length; i++) {
-    sum += src(bars[i], s);
-    if (i >= len) sum -= src(bars[i - len], s);
-    out.push(i >= len - 1 ? { time: bars[i].time, value: sum / len } : { time: bars[i].time });
-  }
-  return out;
-}
-
-function emaValues(vals, len) {
-  const k = 2 / (len + 1);
-  const out = new Array(vals.length).fill(null);
-  let e = null;
-  let sum = 0;
-  for (let i = 0; i < vals.length; i++) {
-    const v = vals[i];
-    if (v == null) continue;
-    if (e == null) {
-      sum += v;
-      const n = i + 1 - vals.findIndex((x) => x != null);
-      if (n === len) { e = sum / len; out[i] = e; }
-      continue;
-    }
-    e = v * k + e * (1 - k);
-    out[i] = e;
-  }
-  return out;
-}
-
-export function ema(bars, len, s = 'close') {
-  const v = emaValues(bars.map((b) => src(b, s)), len);
-  return bars.map((b, i) => (v[i] == null ? { time: b.time } : { time: b.time, value: v[i] }));
-}
-
-/* VWAP that restarts at 00:00 UTC each day (typical price hlc3, volume weighted). */
-export function vwap(bars) {
-  let day = null;
-  let pv = 0;
-  let vv = 0;
-  return bars.map((b) => {
-    const d = Math.floor(b.time / 86400);
-    if (d !== day) { day = d; pv = 0; vv = 0; }
-    const tp = (b.high + b.low + b.close) / 3;
-    pv += tp * (b.volume || 0);
-    vv += b.volume || 0;
-    return vv > 0 ? { time: b.time, value: pv / vv } : { time: b.time, value: tp };
-  });
-}
-
-export function bollinger(bars, len = 20, mult = 2, s = 'close') {
-  const mid = [];
-  const up = [];
-  const lo = [];
-  for (let i = 0; i < bars.length; i++) {
-    const t = bars[i].time;
-    if (i < len - 1) { mid.push({ time: t }); up.push({ time: t }); lo.push({ time: t }); continue; }
-    let sum = 0;
-    for (let j = i - len + 1; j <= i; j++) sum += src(bars[j], s);
-    const m = sum / len;
-    let sq = 0;
-    for (let j = i - len + 1; j <= i; j++) sq += (src(bars[j], s) - m) ** 2;
-    const sd = Math.sqrt(sq / len);
-    mid.push({ time: t, value: m });
-    up.push({ time: t, value: m + mult * sd });
-    lo.push({ time: t, value: m - mult * sd });
-  }
-  return { mid, up, lo };
-}
-
-/* RSI with Wilder smoothing. */
-export function rsi(bars, len = 14, s = 'close') {
-  const out = [];
-  let ag = 0;
-  let al = 0;
-  for (let i = 0; i < bars.length; i++) {
-    const t = bars[i].time;
-    if (i === 0) { out.push({ time: t }); continue; }
-    const ch = src(bars[i], s) - src(bars[i - 1], s);
-    const g = Math.max(0, ch);
-    const l = Math.max(0, -ch);
-    if (i <= len) {
-      ag += g / len;
-      al += l / len;
-      out.push(i === len ? { time: t, value: al === 0 ? 100 : 100 - 100 / (1 + ag / al) } : { time: t });
-      continue;
-    }
-    ag = (ag * (len - 1) + g) / len;
-    al = (al * (len - 1) + l) / len;
-    out.push({ time: t, value: al === 0 ? 100 : 100 - 100 / (1 + ag / al) });
-  }
-  return out;
-}
-
-export function macd(bars, fast = 12, slow = 26, signal = 9, s = 'close') {
-  const v = bars.map((b) => src(b, s));
-  const f = emaValues(v, fast);
-  const sl = emaValues(v, slow);
-  const m = v.map((x, i) => (f[i] != null && sl[i] != null ? f[i] - sl[i] : null));
-  const sg = emaValues(m, signal);
-  const line = [];
-  const sig = [];
-  const hist = [];
-  bars.forEach((b, i) => {
-    line.push(m[i] == null ? { time: b.time } : { time: b.time, value: m[i] });
-    sig.push(sg[i] == null ? { time: b.time } : { time: b.time, value: sg[i] });
-    hist.push(m[i] == null || sg[i] == null ? { time: b.time } : { time: b.time, value: m[i] - sg[i] });
-  });
-  return { line, sig, hist };
 }
 
 /* Time <-> logical index for drawings, so points beyond the last bar (the future) still have a place.

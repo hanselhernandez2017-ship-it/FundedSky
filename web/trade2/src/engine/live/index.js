@@ -16,7 +16,7 @@ export function createLiveEngine(opts = {}) {
   let session = null;
   let booting = null;
 
-  const toSession = (me) => ({ signedIn: !!(me && me.canTrade !== false), user: me ? { initials: String(me.first || '').slice(0, 2).toUpperCase() || 'FS', name: me.first || 'Trader' } : null });
+  const toSession = (me) => ({ signedIn: !!(me && me.canTrade !== false), user: me ? { initials: String(me.first || '').slice(0, 2).toUpperCase() || 'FS', name: me.first || 'Trader', tid: me.tid } : null });
   async function getSession() {
     if (session) return session;
     if (!booting) {

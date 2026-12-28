@@ -1,4 +1,4 @@
-/* Trading hotkeys (feature 4), used by keys.js. trade(actionId, event) -> true when the key was taken. The keys are the
+/* Trading hotkeys (feature 4), used by keys.js. trade(actionId, event, onExtraChart) -> true when the key was taken. The keys are the
    trader's (hotkeys.js); by default:
      Shift+B / Shift+S   market buy / sell at the ticket's size (store.ticketSize; its TP / SL only for the side they are for)
      Shift+C             close this market's position
@@ -125,9 +125,14 @@ export function initTradeKeys(ctx) {
     order(req, { ref: tick.mark, position: pos, title: 'Confirm ' + name, tags: ['Market' + (req.reduceOnly ? ' \u00b7 Reduce Only' : ''), 'Hotkey'], rows: list, yes: 'Confirm ' + name, forceConfirm: !!note, note }, () => ctx.engine.placeOrder(req));
   }
 
-  return function trade(what, e) {
+  return function trade(what, e, onExtraChart) {
     const s = ctx.store.get();
     if (!s.prefs.tradeKeys || s.layout === 'phone' || s.screen !== 'trade') return false;
+    /* these keys act on the main chart's market: never send from another chart */
+    if (onExtraChart) {
+      if (!e.repeat) say('Trade Keys Work On The Main Chart', 'Click the main chart, then press the keys again.');
+      return true;
+    }
     if (!e.repeat) (what === 'flatten' ? flattenAll(ctx) : act(what)).catch((err) => console.error(err));
     return true;
   };

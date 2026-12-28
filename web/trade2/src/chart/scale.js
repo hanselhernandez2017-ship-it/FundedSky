@@ -22,6 +22,7 @@ export function tickStep(range, px, gap) {
 export function createScale(o) {
   let series = null;
   let on = true;
+  let lines = true;
   let requestUpdate = () => {};
   let ticks = [];
   let views = [];
@@ -30,7 +31,7 @@ export function createScale(o) {
     zOrder: () => 'bottom',
     renderer: () => ({
       draw(target) {
-        if (!on || !ticks.length) return;
+        if (!on || !lines || !ticks.length) return;
         target.useBitmapCoordinateSpace(({ context: c, bitmapSize, verticalPixelRatio: vr }) => {
           c.fillStyle = o.tokens().ln2;
           const lw = Math.max(1, Math.floor(vr));
@@ -84,6 +85,7 @@ export function createScale(o) {
       if (s) s.attachPrimitive(prim);
     },
     setOn(v) { on = !!v; compute(); requestUpdate(); },
+    setGrid(v) { lines = !!v; requestUpdate(); },
     refresh() { requestUpdate(); }
   };
 }

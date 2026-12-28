@@ -1,4 +1,5 @@
-/* Drawing tools (spec §5.6): trend line, ray, horizontal line, Fib retracement, rectangle, text and measure.
+/* Drawing tools (spec §5.6): trend line, ray, arrow, horizontal line, parallel channel, Fib retracement and extension,
+   rectangle, brush, text, long / short position (risk and reward), price range, measure (temporary) and anchored VWAP.
    - One series primitive draws every drawing on the main pane (so they move with scroll and zoom for free) and gives
      horizontal lines their axis label. hitTest() sets the hover cursor.
    - Model: { id, type, points: [{ time, price }], style: { color: 'sky'|'wa'|'t2'|'no', width: 1|2, dash }, locked, text }.
@@ -10,20 +11,34 @@
      not scroll either. Anything else falls through to the chart, so panning, zooming and page scrolling stay normal. */
 
 import * as calc from './calc.js';
+import { anchoredVwap } from './ind/math.js';
 import { CI, alpha } from './ui.js';
 
 export const TOOLS = [
   ['cursor', 'Cursor', 'cursor', ''],
   ['trend', 'Trend Line', 'trend', 'Alt+T'],
   ['ray', 'Ray', 'ray', ''],
+  ['arrow', 'Arrow', 'arrow', ''],
   ['hline', 'Horizontal Line', 'hline', 'Alt+H'],
+  ['channel', 'Parallel Channel', 'channel', ''],
   ['fib', 'Fib Retracement', 'fib', 'Alt+F'],
+  ['fibext', 'Fib Extension', 'fibext', ''],
   ['rect', 'Rectangle', 'rect', 'Alt+Shift+R'],
+  ['brush', 'Brush', 'brush', ''],
   ['text', 'Text', 'text', ''],
-  ['measure', 'Measure', 'measure', 'Shift+Click']
+  ['long', 'Long Position', 'long', ''],
+  ['short', 'Short Position', 'short', ''],
+  ['measure', 'Measure', 'measure', 'Shift+Click'],
+  ['prange', 'Price Range', 'prange', ''],
+  ['avwap', 'Anchored VWAP', 'avwap', '']
 ];
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
-const SWATCH = ['sky', 'wa', 't2', 'no'];
+const FIBX = [0, 0.618, 1, 1.272, 1.618, 2.618];
+const SWATCH = ['sky', 'wa', 't2', 'ok', 'no'];
+/* clicks (points) a tool needs; 1-point tools are placed at once */
+const NEED = { channel: 3, fibext: 3 };
+const SINGLE = { hline: 1, text: 1, long: 1, short: 1, avwap: 1 };
+const BRUSH_MAX = 400;
 const FONT = '12px "Mona Sans", system-ui, sans-serif';
 
 const uid = () => 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -48,7 +63,8 @@ export function createDrawings(o) {
   let gesture = null;
   let hidden = false;
   let lockAll = false;
-  let magnet = false;
+  let magnet = !!(o.flags && o.flags.magnet);
+  let vwapCache = new Map();
   let editor = null;
   let series = null;
   let requestUpdate = () => {};
@@ -90,6 +106,26 @@ export function createDrawings(o) {
     const m = o.getMarket();
     return { time, price: m ? calc.roundTick(price, m.tick) : price };
   }
+  function vwapOf(d) {
+    const bars = o.getBars();
+    const last = bars[bars.length - 1];
+    const key = d.points[0].time + ':' + bars.length + ':' + (last ? last.close + ':' + last.volume : '');
+    const hit2 = vwapCache.get(d.id);
+    if (hit2 && hit2.key === key && hit2.bars === bars) return hit2.v;
+    const v = anchoredVwap(bars, d.points[0].time);
+    vwapCache.set(d.id, { key, bars, v });
+    return v;
+  }
+  function ptsOf(d) {
+    const pts = d.points.map(toXY);
+    if (d.type === 'avwap' && pts[0]) {
+      const v = vwapOf(d);
+      const i = v.findIndex((x) => x != null);
+      const y = i >= 0 && series ? series.priceToCoordinate(v[i]) : null;
+      if (y != null) pts[0] = { x: pts[0].x, y };
+    }
+    return pts;
+  }
   function paneSize() {
     const p = chart.panes()[0];
     const w = chart.timeScale().width();
@@ -98,7 +134,7 @@ export function createDrawings(o) {
 
   /* ---------- rendering ---------- */
   function drawOne(c, d, size, isSel, ghost) {
-    const pts = d.points.map(toXY);
+    const pts = ptsOf(d);
     if (pts.some((p) => !p)) return;
     const col = d.type === 'measure' ? tok().sky : colorOf(d);
     const w = (d.style && d.style.width) || 1;
@@ -109,6 +145,46 @@ export function createDrawings(o) {
     c.globalAlpha = ghost ? 0.8 : 1;
     const [a, b] = pts;
     if (d.type === 'trend' && b) { line(c, a.x, a.y, b.x, b.y); }
+    else if (d.type === 'arrow' && b) {
+      line(c, a.x, a.y, b.x, b.y);
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      const h = 9 + w * 2;
+      c.setLineDash([]);
+      c.beginPath();
+      c.moveTo(b.x, b.y);
+      c.lineTo(b.x - h * Math.cos(ang - 0.45), b.y - h * Math.sin(ang - 0.45));
+      c.lineTo(b.x - h * Math.cos(ang + 0.45), b.y - h * Math.sin(ang + 0.45));
+      c.closePath();
+      c.fill();
+    } else if (d.type === 'channel' && b) {
+      line(c, a.x, a.y, b.x, b.y);
+      const off = channelOffset(pts);
+      if (off != null) {
+        line(c, a.x, a.y + off, b.x, b.y + off);
+        c.globalAlpha = (ghost ? 0.8 : 1) * 0.08;
+        c.beginPath();
+        c.moveTo(a.x, a.y);
+        c.lineTo(b.x, b.y);
+        c.lineTo(b.x, b.y + off);
+        c.lineTo(a.x, a.y + off);
+        c.closePath();
+        c.fill();
+        c.globalAlpha = (ghost ? 0.8 : 1) * 0.6;
+        c.setLineDash([4, 4]);
+        line(c, a.x, a.y + off / 2, b.x, b.y + off / 2);
+        c.globalAlpha = ghost ? 0.8 : 1;
+      }
+    } else if (d.type === 'brush') {
+      c.lineJoin = 'round';
+      c.lineCap = 'round';
+      c.beginPath();
+      pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+      c.stroke();
+      c.lineCap = 'butt';
+    } else if (d.type === 'fibext' && b) drawFibExt(c, d, pts);
+    else if ((d.type === 'long' || d.type === 'short') && pts.length > 2) drawPosition(c, d, pts);
+    else if (d.type === 'avwap') drawVwap(c, d, size, col, w);
+    else if (d.type === 'prange' && b) drawMeasure(c, d, a, b);
     else if (d.type === 'ray' && b) {
       const dx = b.x - a.x;
       const dy = b.y - a.y;
@@ -130,8 +206,109 @@ export function createDrawings(o) {
     } else if (d.type === 'measure' && b) drawMeasure(c, d, a, b);
     c.setLineDash([]);
     c.globalAlpha = 1;
-    if (isSel && !d.locked) pts.forEach((p) => handle(c, p));
-    if (isSel && d.locked) pts.forEach((p) => { c.fillStyle = tok().mu; c.fillRect(p.x - 2, p.y - 2, 4, 4); });
+    if (isSel && !d.locked && d.type !== 'brush') pts.forEach((p) => handle(c, p));
+    if (isSel && (d.locked || d.type === 'brush')) (d.type === 'brush' ? [pts[0], pts[pts.length - 1]] : pts).forEach((p) => { c.fillStyle = d.locked ? tok().mu : tok().sky; c.fillRect(p.x - 2.5, p.y - 2.5, 5, 5); });
+  }
+  /* vertical distance (px) from the base line to the third point */
+  function channelOffset(pts) {
+    if (pts.length < 3) return null;
+    const [a, b, p] = pts;
+    const at = Math.abs(b.x - a.x) < 1e-6 ? a.y : a.y + ((b.y - a.y) * (p.x - a.x)) / (b.x - a.x);
+    return p.y - at;
+  }
+  function extLevels(d) {
+    const [p0, p1, p2] = d.points;
+    return FIBX.map((lv) => ({ lv, price: p2.price + (p1.price - p0.price) * lv }));
+  }
+  function extSpan(pts) {
+    const x1 = pts[2].x;
+    return [x1, x1 + Math.max(80, Math.abs(pts[1].x - pts[0].x))];
+  }
+  function drawFibExt(c, d, pts) {
+    const t = tok();
+    c.setLineDash([3, 3]);
+    c.strokeStyle = alpha(t.mu, 0.6);
+    line(c, pts[0].x, pts[0].y, pts[1].x, pts[1].y);
+    if (!pts[2]) return;
+    line(c, pts[1].x, pts[1].y, pts[2].x, pts[2].y);
+    c.setLineDash([]);
+    const [x1, x2] = extSpan(pts);
+    c.font = '10.5px "Geist Mono", ui-monospace, monospace';
+    c.textBaseline = 'bottom';
+    for (const l of extLevels(d)) {
+      const y = series.priceToCoordinate(l.price);
+      if (y == null) continue;
+      const key = l.lv === 1 || l.lv === 1.618;
+      c.strokeStyle = key ? colorOf(d) : t.mu;
+      c.lineWidth = 1;
+      line(c, x1, y, x2, y);
+      c.fillStyle = key ? tagOf(d) : t.mu;
+      c.fillText(String(l.lv) + ' (' + o.fmtPrice(l.price) + ')', x1 + 4, y - 2);
+    }
+  }
+  function tag(c, x, y, text, back) {
+    c.font = '11px "Geist Mono", ui-monospace, monospace';
+    const tw = c.measureText(text).width + 12;
+    c.fillStyle = back;
+    roundRect(c, x - tw / 2, y - 9, tw, 18, 4);
+    c.fill();
+    c.fillStyle = tok().bg === '#08080A' ? '#08080A' : '#FFFFFF';
+    c.textBaseline = 'middle';
+    c.textAlign = 'center';
+    c.fillText(text, x, y + 0.5);
+    c.textAlign = 'left';
+  }
+  function drawPosition(c, d, pts) {
+    const t = tok();
+    const [e, tp, sl] = pts;
+    const [pe, pt, ps] = d.points.map((p) => p.price);
+    const x1 = e.x;
+    const w = Math.max(24, tp.x - e.x);
+    c.setLineDash([]);
+    c.fillStyle = alpha(t.ok, 0.14);
+    c.fillRect(x1, Math.min(e.y, tp.y), w, Math.abs(tp.y - e.y));
+    c.fillStyle = alpha(t.no, 0.14);
+    c.fillRect(x1, Math.min(e.y, sl.y), w, Math.abs(sl.y - e.y));
+    c.lineWidth = 1;
+    for (const [y, col] of [[tp.y, t.ok], [sl.y, t.no], [e.y, t.mu]]) { c.strokeStyle = col; line(c, x1, y, x1 + w, y); }
+    const pc = (v) => (pe ? ((Math.abs(v - pe) / pe) * 100).toFixed(2) : '0.00') + '%';
+    const rr = Math.abs(pe - ps) > 0 ? (Math.abs(pt - pe) / Math.abs(pe - ps)).toFixed(2) : '\u2013';
+    const cx = x1 + w / 2;
+    const up = tp.y < sl.y;
+    tag(c, cx, tp.y + (up ? -11 : 11), 'Target ' + o.fmtPrice(pt) + ' \u00b7 ' + pc(pt), t.ok);
+    tag(c, cx, sl.y + (up ? 11 : -11), 'Stop ' + o.fmtPrice(ps) + ' \u00b7 ' + pc(ps), t.no);
+    tag(c, cx, e.y, (d.type === 'long' ? 'Long' : 'Short') + ' \u00b7 R/R ' + rr, t.bg === '#08080A' ? t.t2 : t.tx);
+  }
+  function vwapXY(d, size) {
+    const v = vwapOf(d);
+    const ts = chart.timeScale();
+    const r = ts.getVisibleLogicalRange();
+    const out = [];
+    if (!r || !series) return out;
+    const from = Math.max(0, Math.floor(r.from) - 1);
+    const to = Math.min(v.length - 1, Math.ceil(r.to) + 1);
+    for (let i = from; i <= to; i++) {
+      if (v[i] == null) continue;
+      const x = ts.logicalToCoordinate(i);
+      const y = series.priceToCoordinate(v[i]);
+      if (x != null && y != null && x <= size.w + 10) out.push([x, y]);
+    }
+    return out;
+  }
+  function drawVwap(c, d, size, col, w) {
+    const xy = vwapXY(d, size);
+    c.lineWidth = Math.max(1.5, w);
+    c.strokeStyle = col;
+    c.beginPath();
+    xy.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])));
+    c.stroke();
+    if (xy.length) {
+      c.fillStyle = tagOf(d);
+      c.font = '10.5px "Geist Mono", ui-monospace, monospace';
+      c.textBaseline = 'bottom';
+      const last = xy[xy.length - 1];
+      c.fillText('AVWAP', last[0] + 4, last[1] - 2);
+    }
   }
   function line(c, x1, y1, x2, y2) {
     c.beginPath();
@@ -283,22 +460,34 @@ export function createDrawings(o) {
     const size = paneSize();
     for (let k = list.length - 1; k >= 0; k--) {
       const d = list[k];
-      const pts = d.points.map(toXY);
+      const pts = ptsOf(d);
       if (pts.some((p) => !p)) continue;
-      if (d.id === sel) {
+      if (d.id === sel && d.type !== 'brush') {
         const hr = touchish() ? 22 : 8;
         const hi = pts.findIndex((p) => Math.hypot(p.x - x, p.y - y) <= hr);
         if (hi >= 0) return { d, handle: hi };
       }
       const [a, b] = pts;
       let on = false;
-      if (d.type === 'trend') on = segDist(x, y, a.x, a.y, b.x, b.y) <= tol;
-      else if (d.type === 'ray') {
+      const poly = (xy) => xy.some((p, i) => i && segDist(x, y, xy[i - 1][0], xy[i - 1][1], p[0], p[1]) <= tol);
+      if (d.type === 'trend' || d.type === 'arrow') on = segDist(x, y, a.x, a.y, b.x, b.y) <= tol;
+      else if (d.type === 'channel') {
+        const off = channelOffset(pts) || 0;
+        on = segDist(x, y, a.x, a.y, b.x, b.y) <= tol || segDist(x, y, a.x, a.y + off, b.x, b.y + off) <= tol;
+      } else if (d.type === 'brush') on = poly(pts.map((p) => [p.x, p.y]));
+      else if (d.type === 'avwap') on = poly(vwapXY(d, size));
+      else if (d.type === 'fibext') {
+        const [x1, x2] = extSpan(pts);
+        on = (x >= x1 - tol && x <= x2 + tol && extLevels(d).some((l) => { const yy = series.priceToCoordinate(l.price); return yy != null && Math.abs(yy - y) <= tol; })) || poly(pts.map((p) => [p.x, p.y]));
+      } else if (d.type === 'long' || d.type === 'short') {
+        const ys = pts.map((p) => p.y);
+        on = x >= a.x - tol && x <= Math.max(pts[1].x, a.x + 24) + tol && y >= Math.min(...ys) - tol && y <= Math.max(...ys) + tol;
+      } else if (d.type === 'ray') {
         const dx = b.x - a.x;
         const k2 = Math.abs(dx) < 1e-6 ? 1 : (dx > 0 ? size.w - a.x : -a.x) / dx;
         on = segDist(x, y, a.x, a.y, a.x + dx * k2, a.y + (b.y - a.y) * k2) <= tol;
       } else if (d.type === 'hline') on = Math.abs(y - a.y) <= tol;
-      else if (d.type === 'rect') {
+      else if (d.type === 'rect' || d.type === 'prange') {
         const x1 = Math.min(a.x, b.x);
         const x2 = Math.max(a.x, b.x);
         const y1 = Math.min(a.y, b.y);
@@ -342,9 +531,10 @@ export function createDrawings(o) {
     const d = list.find((x) => x.id === sel);
     if (!d) { bar.hidden = true; return; }
     const st = d.style || {};
-    bar.innerHTML = SWATCH.map((s) => '<button class="ch-sw" data-dsw="' + s + '" aria-label="Colour ' + s + '" aria-pressed="' + ((st.color || 'sky') === s) + '" style="--c:var(--' + (s === 'sky' ? 'sky' : s) + ')"><i></i></button>').join('')
-      + '<span class="ch-dsep"></span><button data-dw aria-label="Line Width" title="Line Width">' + (st.width === 2 ? '2px' : '1px') + '</button>'
-      + '<button data-ddash aria-label="Solid Or Dashed" title="Solid Or Dashed" aria-pressed="' + !!st.dash + '"><svg width="18" height="10" viewBox="0 0 18 10" aria-hidden="true"><path d="M1 5h16" stroke="currentColor" stroke-width="1.8" stroke-dasharray="' + (st.dash ? '4 3' : '0') + '"/></svg></button>'
+    const plain = d.type === 'long' || d.type === 'short' || d.type === 'prange';
+    bar.innerHTML = (plain ? [] : SWATCH).map((s) => '<button class="ch-sw" data-dsw="' + s + '" aria-label="Colour ' + s + '" aria-pressed="' + ((st.color || 'sky') === s) + '" style="--c:var(--' + (s === 'sky' ? 'sky' : s) + ')"><i></i></button>').join('')
+      + (plain ? '' : '<span class="ch-dsep"></span><button data-dw aria-label="Line Width" title="Line Width">' + ((st.width || 1) + 'px') + '</button>'
+        + '<button data-ddash aria-label="Solid Or Dashed" title="Solid Or Dashed" aria-pressed="' + !!st.dash + '"><svg width="18" height="10" viewBox="0 0 18 10" aria-hidden="true"><path d="M1 5h16" stroke="currentColor" stroke-width="1.8" stroke-dasharray="' + (st.dash ? '4 3' : '0') + '"/></svg></button>')
       + (d.type === 'text' ? '<button data-dedit aria-label="Edit Text" title="Edit Text">' + CI.pencil + '</button>' : '')
       + '<button data-dlock aria-label="' + (d.locked ? 'Unlock' : 'Lock') + '" title="' + (d.locked ? 'Unlock' : 'Lock') + '" aria-pressed="' + !!d.locked + '">' + (d.locked ? CI.lock : CI.unlock) + '</button>'
       + '<button data-ddel class="ch-ddel" aria-label="Delete Drawing" title="Delete (Del)">' + CI.trash + '</button>';
@@ -357,7 +547,7 @@ export function createDrawings(o) {
     const d = list.find((x) => x.id === sel);
     if (!b || !d) return;
     if (b.dataset.dsw) commit(() => { d.style = { ...(d.style || {}), color: b.dataset.dsw }; }, 'colour');
-    else if ('dw' in b.dataset) commit(() => { d.style = { ...(d.style || {}), width: (d.style && d.style.width) === 2 ? 1 : 2 }; }, 'width');
+    else if ('dw' in b.dataset) commit(() => { d.style = { ...(d.style || {}), width: (((d.style && d.style.width) || 1) % 3) + 1 }; }, 'width');
     else if ('ddash' in b.dataset) commit(() => { d.style = { ...(d.style || {}), dash: !(d.style && d.style.dash) }; }, 'dash');
     else if ('dlock' in b.dataset) commit(() => { d.locked = !d.locked; }, 'lock');
     else if ('dedit' in b.dataset) { editText(d); return; }
@@ -370,7 +560,7 @@ export function createDrawings(o) {
   function layout() {
     if (bar.hidden) return;
     const d = list.find((x) => x.id === sel);
-    const pts = d ? d.points.map(toXY).filter(Boolean) : [];
+    const pts = d ? ptsOf(d).filter(Boolean) : [];
     const size = paneSize();
     if (!pts.length) { bar.style.visibility = 'hidden'; return; }
     bar.style.visibility = '';
@@ -451,6 +641,31 @@ export function createDrawings(o) {
     return { x: pa.x + Math.cos(r) * len, y: pa.y + Math.sin(r) * len };
   }
 
+  const styleFor = (t) => ({ color: t === 'avwap' ? 'wa' : 'sky', width: t === 'brush' ? 2 : 1, dash: false });
+  /* a position tool starts with a 2:1 target, its stop about 40px from the entry, 24 bars wide */
+  function positionPoints(t, pt, y) {
+    const bars = o.getBars();
+    const st = o.getStep();
+    const m = o.getMarket();
+    const dist = Math.abs(series.coordinateToPrice(y + 40) - pt.price) || pt.price * 0.01;
+    const dir = t === 'long' ? 1 : -1;
+    const end = calc.logicalToTime(bars, calc.timeToLogical(bars, pt.time, st) + 24, st);
+    const r = (v) => (m ? calc.roundTick(v, m.tick) : v);
+    return [pt, { time: end, price: r(pt.price + 2 * dist * dir) }, { time: end, price: r(pt.price - dist * dir) }];
+  }
+  /* Keeps a position tool's target on the winning side, its stop on the losing side, and both at the same end time. */
+  function keepPosition(d, moved) {
+    const dir = d.type === 'long' ? 1 : -1;
+    const [e, tp, sl] = d.points;
+    const m = o.getMarket();
+    const tick = m ? m.tick : 0;
+    if ((tp.price - e.price) * dir < tick) d.points[1] = { ...tp, price: e.price + tick * dir };
+    if ((e.price - sl.price) * dir < tick) d.points[2] = { ...sl, price: e.price - tick * dir };
+    const end = Math.max(moved === 2 ? sl.time : d.points[1].time, e.time + o.getStep());
+    d.points[1] = { ...d.points[1], time: end };
+    d.points[2] = { ...d.points[2], time: end };
+  }
+
   function onDown(e) {
     if (e.button && e.button !== 0) return;
     if (e.target.closest && e.target.closest('.ch-dbar,.ch-tin,.ch-ol,.ch-legend button,.ch-pop')) return;
@@ -463,20 +678,30 @@ export function createDrawings(o) {
       const pt = fromXY(p.x, p.y);
       if (!pt) return;
       take(e);
-      if (t === 'hline' || t === 'text') {
-        const d = { id: uid(), type: t, points: [pt], style: { color: 'sky', width: 1, dash: false }, locked: false };
+      if (SINGLE[t]) {
+        const d = { id: uid(), type: t, points: [pt], style: styleFor(t), locked: false };
         gesture = { kind: 'single', id: e.pointerId };
-        if (t === 'hline') { commit(() => list.push(d), 'add line'); select(d.id); }
-        else editText(d, true);
+        if (t === 'text') editText(d, true);
+        else {
+          if (t === 'long' || t === 'short') d.points = positionPoints(t, pt, p.y);
+          commit(() => list.push(d), 'add ' + t);
+          select(d.id);
+        }
         setTool('cursor');
         return;
       }
+      if (t === 'brush') {
+        pending = { id: uid(), type: t, points: [pt], style: styleFor(t), locked: false };
+        gesture = { kind: 'brush', id: e.pointerId, x0: p.x, y0: p.y };
+        requestUpdate();
+        return;
+      }
       if (pending && pending.awaiting) {
-        pending.points[1] = pt;
+        pending.points[pending.at] = pt;
         gesture = { kind: 'create2', id: e.pointerId, x0: p.x, y0: p.y };
         return;
       }
-      pending = { id: uid(), type: t, points: [pt, { ...pt }], style: { color: 'sky', width: 1, dash: false }, locked: false };
+      pending = { id: uid(), type: t, points: [pt, { ...pt }], at: 1, style: styleFor(t), locked: false };
       if (t === 'measure') { measure = pending; pending = null; }
       gesture = { kind: 'create', id: e.pointerId, x0: p.x, y0: p.y, measure: t === 'measure' };
       requestUpdate();
@@ -502,20 +727,25 @@ export function createDrawings(o) {
     const p = local(e);
     if (!gesture) {
       if (pending && pending.awaiting) {
-        const q = e.shiftKey ? snapAngle(pending.points[0], p) : p;
+        const q = e.shiftKey ? snapAngle(pending.points[pending.at - 1], p) : p;
         const pt = fromXY(q.x, q.y);
-        if (pt) { pending.points[1] = pt; requestUpdate(); }
+        if (pt) { pending.points[pending.at] = pt; requestUpdate(); }
       }
       return;
     }
     if (e.pointerId !== gesture.id) return;
     e.stopPropagation();
-    if (gesture.kind === 'create' || gesture.kind === 'create2') {
+    if (gesture.kind === 'brush') {
+      if (!pending || pending.points.length >= BRUSH_MAX || Math.hypot(p.x - gesture.x0, p.y - gesture.y0) < 4) return;
+      const pt = fromXY(p.x, p.y);
+      if (pt) { pending.points.push(pt); gesture.x0 = p.x; gesture.y0 = p.y; requestUpdate(); }
+    } else if (gesture.kind === 'create' || gesture.kind === 'create2') {
       const target = gesture.measure ? measure : pending;
       if (!target) return;
-      const q = e.shiftKey && !gesture.measure ? snapAngle(target.points[0], p) : p;
+      const at = target.at;
+      const q = e.shiftKey && !gesture.measure ? snapAngle(target.points[at - 1], p) : p;
       const pt = fromXY(q.x, q.y);
-      if (pt) target.points[1] = pt;
+      if (pt) target.points[at] = pt;
       requestUpdate();
     } else if (gesture.kind === 'handle' || gesture.kind === 'move') {
       if (!gesture.moved) {
@@ -525,9 +755,10 @@ export function createDrawings(o) {
       }
       const d = gesture.d;
       if (gesture.kind === 'handle') {
-        const q = e.shiftKey && d.points.length > 1 ? snapAngle(d.points[1 - gesture.idx], p) : p;
+        const q = e.shiftKey && d.points.length === 2 ? snapAngle(d.points[1 - gesture.idx], p) : p;
         const pt = fromXY(q.x, q.y);
         if (pt) d.points[gesture.idx] = pt;
+        if (d.type === 'long' || d.type === 'short') keepPosition(d, gesture.idx);
       } else {
         const l = chart.timeScale().coordinateToLogical(p.x);
         const pr = series.coordinateToPrice(p.y);
@@ -555,21 +786,31 @@ export function createDrawings(o) {
       if (g.measure) {
         if (!far) measure = null;
         if (tool === 'measure') setTool('cursor');
-      } else if (far) finishPending();
+      } else if (far) nextPoint();
       else if (pending) pending.awaiting = true;
-    } else if (g.kind === 'create2') finishPending();
+    } else if (g.kind === 'create2') nextPoint();
+    else if (g.kind === 'brush') finishPending();
     else if ((g.kind === 'move' || g.kind === 'handle') && g.moved) { o.save(list); }
     requestUpdate();
     release();
+  }
+  /* channel and extension take a third click */
+  function nextPoint() {
+    if (!pending) return;
+    if (pending.at + 1 >= (NEED[pending.type] || 2)) { finishPending(); return; }
+    pending.at++;
+    pending.points.push({ ...pending.points[pending.at - 1] });
+    pending.awaiting = true;
   }
   function finishPending() {
     if (!pending) return;
     const d = pending;
     pending = null;
     delete d.awaiting;
+    delete d.at;
     const a = toXY(d.points[0]);
-    const b = toXY(d.points[1]);
-    if (a && b && Math.hypot(a.x - b.x, a.y - b.y) < 3) { requestUpdate(); setTool('cursor'); return; }
+    const b = d.points[1] && toXY(d.points[1]);
+    if (!b || (d.type !== 'brush' && a && Math.hypot(a.x - b.x, a.y - b.y) < 3)) { requestUpdate(); setTool('cursor'); return; }
     commit(() => list.push(d), 'add ' + d.type);
     select(d.id);
     setTool('cursor');
@@ -648,7 +889,7 @@ export function createDrawings(o) {
     setFlag(k, v) {
       if (k === 'hidden') hidden = v;
       if (k === 'lockAll') lockAll = v;
-      if (k === 'magnet') magnet = v;
+      if (k === 'magnet') { magnet = v; if (o.onFlags) o.onFlags({ magnet }); }
       if (hidden && sel) select(null);
       requestUpdate();
     },
