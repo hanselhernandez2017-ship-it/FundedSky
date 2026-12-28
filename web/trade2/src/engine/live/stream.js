@@ -133,6 +133,8 @@ export function createStream() {
       return () => listeners.get(ev).delete(cb);
     },
     conn: () => conn,
+    /* ms since the last event, or null before the first stream */
+    age: () => (es && lastAt ? Date.now() - lastAt : null),
     focused: () => ({ market, iv }),
     account: () => (acct ? String(acct).replace(/^T/i, '') : null)
   };

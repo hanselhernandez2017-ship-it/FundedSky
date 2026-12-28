@@ -1,9 +1,11 @@
 /* Keyboard shortcuts (spec §12). The shell owns market search, the timeframe digits and the help list; the chart owns its
    drawing and undo keys, and anything it already handled (preventDefault) is left alone. No single key sends an order.
-   Trading keys (feature 4, trade-keys.js): only with prefs.tradeKeys on, only with Shift, never while typing. */
+   The trader can change the keys (hotkeys.js, shortcuts.js).
+   Trading keys (feature 4, trade-keys.js): only with prefs.tradeKeys on, only with Shift or Alt, never while typing. */
 
 import { TIMEFRAMES } from '../engine/adapter.js';
-import { openShortcuts } from './menu.js';
+import { openShortcuts, loadHotkeys } from './shortcuts.js';
+import { combo, bindings, actionFor } from './hotkeys.js';
 import { initTradeKeys } from './trade-keys.js';
 
 const TF = { '1': '1m', '5': '5m', '15': '15m', '60': '1h', '240': '4h', '1440': '1d', '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d', 'd': '1d', 'h': '1h' };
@@ -50,12 +52,19 @@ export function initKeys(root, ctx) {
     if (e.defaultPrevented || html.contains('t2-locked') || html.contains('t2-touring')) return;
     const t = e.target;
     const typing = t && t.closest && t.closest('input,textarea,select,[contenteditable=true]');
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); search(); return; }
-    if (!typing && trade(e)) { e.preventDefault(); clear(); return; }
-    if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     const inChart = !!(t && t.closest && t.closest('[data-mount="chart"]'));
-    /* with focus in the chart, "/" belongs to the chart (indicators, spec §5.5) */
-    if (e.key === '/') { if (!inChart) { e.preventDefault(); search(); } return; }
+    const pressed = combo(e);
+    /* a timeframe being typed keeps its letters */
+    const act = buf && /^[mhd]$/i.test(e.key) ? null : actionFor(bindings((ctx.store.get().prefs || {}).hotkeys), pressed);
+    if (act && (act.id === 'search' || act.id === 'search2')) {
+      /* a Ctrl key searches from anywhere; with focus in the chart, "/" belongs to the chart (indicators, spec §5.5) */
+      const ctrl = e.ctrlKey || e.metaKey;
+      if ((ctrl || !typing) && !(inChart && pressed === '/')) { e.preventDefault(); search(); return; }
+    }
+    if (typing) return;
+    if (act && act.group === 'order' && trade(act.id, e)) { e.preventDefault(); clear(); return; }
+    if (act && act.id.indexOf('tf:') === 0) { e.preventDefault(); clear(); if (!e.repeat) ctx.store.set({ tf: act.id.slice(3) }); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === '?') { e.preventDefault(); openShortcuts(ctx); return; }
     if (!inChart && t !== document.body) return;
     if (buf && e.key === 'Enter') {
@@ -75,5 +84,7 @@ export function initKeys(root, ctx) {
   }
 
   addEventListener('keydown', key);
-  return () => { removeEventListener('keydown', key); clear(); };
+  const offSession = ctx.store.watch('session', () => loadHotkeys(ctx));
+  loadHotkeys(ctx);
+  return () => { removeEventListener('keydown', key); offSession(); clear(); };
 }

@@ -7,7 +7,7 @@ import { createStream } from './stream.js';
 import { createMarketData } from './channels.js';
 import { createAccountData } from './actions.js';
 import { toId, serverId, toCaps } from './accounts.js';
-import { get, query } from './http.js';
+import { api, get, query } from './http.js';
 
 export function createLiveEngine(opts = {}) {
   const stream = createStream();
@@ -99,7 +99,23 @@ export function createLiveEngine(opts = {}) {
     setLeverage: acc.setLeverage,
     setPositionTpSl: acc.setPositionTpSl,
     resetPractice: acc.resetPractice,
-    getEquityHistory: acc.getEquityHistory
+    getEquityHistory: acc.getEquityHistory,
+
+    /* optional (not in METHODS): the status bar and the saved keyboard shortcuts */
+    async ping() {
+      const t = performance.now();
+      const r = await api('/api/trade/ping');
+      return r && r.ok !== false ? performance.now() - t : null;
+    },
+    feedAge: stream.age,
+    async getHotkeys() {
+      if (!(await signedIn())) return null;
+      return (await get('/api/trade/hotkeys')).keys || {};
+    },
+    async saveHotkeys(keys) {
+      const r = await api('/api/trade/hotkeys', { method: 'POST', body: { keys } });
+      return !(r && r.ok === false);
+    }
   };
   return engine;
 }
