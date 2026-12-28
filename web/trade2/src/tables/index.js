@@ -17,6 +17,7 @@ import { closePart, reverse, breakEven } from './quickrun.js';
 import { confirmOrder } from '../ticket/confirm.js';
 import { flattenAll } from '../shell/flatten.js';
 import { openExport } from '../portfolio/export.js';
+import { levelCancelled } from '../core/level-text.js';
 
 const TABS = [['positions', 'Positions'], ['orders', 'Open Orders'], ['history', 'Order History'], ['fills', 'Trade History'], ['funding', 'Funding History']];
 const PHONE_TABS = [['positions', 'Positions'], ['orders', 'Orders'], ['history', 'History']];
@@ -447,6 +448,7 @@ function mountTables(el, ctx, opts) {
     const r = await send(ctx, () => ctx.engine.cancelOrder({ accountId: accountId(), orderId: order.id }));
     btn.disabled = false;
     if (!report(ctx, r)) return;
+    if (order.leg) { ctx.toast(levelCancelled(order, size(order.size - (order.filled || 0), m), m.base, 'Cancelled')); return; }
     const accId = accountId();
     const what = order.type === 'take-profit' && order.wholePosition ? 'Take Profit Removed' : order.type === 'stop-loss' && order.wholePosition ? 'Stop Loss Removed' : 'Order Cancelled';
     ctx.toast({ title: what, body: (order.side === 'buy' ? 'Buy ' : 'Sell ') + (order.wholePosition ? pairName(order.market) : size(order.size, m) + ' ' + m.base + ' @ ' + price(order.price || order.triggerPrice, m)), action: { label: 'Undo', onClick: () => restore(accId, order) } });
@@ -459,7 +461,10 @@ function mountTables(el, ctx, opts) {
     if (order.type === 'take-profit' || order.type === 'stop-loss') {
       const tp = order.type === 'take-profit';
       const r = await send(ctx, () => ctx.engine.setPositionTpSl({ accountId: id, market: order.market, [tp ? 'tp' : 'sl']: order.triggerPrice }));
-      if (report(ctx, r)) ctx.toast({ title: tp ? 'Take Profit Restored' : 'Stop Loss Restored', body: pairName(order.market) + (order.wholePosition ? '' : ': on the whole position'), tone: 'ok' });
+      if (!report(ctx, r)) return;
+      /* a trailing stop comes back as a fixed stop at the trigger it had */
+      if (order.trail) ctx.toast({ title: 'Stop Loss Restored As A Fixed Stop', body: 'At ' + price(order.triggerPrice, ctx.market(order.market)) + '. Set a new trailing stop if you want one.', tone: 'ok' });
+      else ctx.toast({ title: tp ? 'Take Profit Restored' : 'Stop Loss Restored', body: pairName(order.market) + (order.wholePosition ? '' : ': on the whole position'), tone: 'ok' });
       return;
     }
     const m = ctx.market(order.market);

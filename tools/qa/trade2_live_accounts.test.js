@@ -250,7 +250,7 @@ test('trailing stops: orders, the position\'s stop loss and a leg waiting for it
   await acc.getAccount('T6');
   const n = sent.length;
   const r2 = await acc.placeOrder({ accountId: 'T6', market: 'BTC-PERP', side: 'buy', type: 'market', size: 1, trail: { by: 'pct', value: 1 } });
-  assert.deepEqual([r2.ok, r2.message], [false, 'Trailing stops are not available on this account yet.']);
+  assert.deepEqual([r2.ok, r2.message], [false, 'Trailing stops are not available on this account.']);
   const r3 = await acc.setPositionTpSl({ accountId: 'T6', market: 'BTC-PERP', trail: { by: 'pct', value: 1 } });
   assert.equal(r3.ok, false); assert.equal(sent.length, n, 'nothing sent for the engine account');
   await acc.getAccount('T5');
@@ -294,5 +294,5 @@ test('take profit levels: shown on the position and on a resting entry, sent as 
   assert.deepEqual([body.tps, body.tp, body.beAfterTp1, body.trailAfterTp1], [[{ px: 105, pct: 50 }, { px: 110, pct: 50 }], undefined, true, { by: 'pct', value: 1 }]);
   await acc.getAccount('T6'); const n = sent.length;
   const r2 = await acc.placeOrder({ accountId: 'T6', market: 'BTC-PERP', side: 'buy', type: 'market', size: 1, tps: [{ price: 105, pct: 100 }] });
-  assert.deepEqual([r2.ok, r2.message], [false, 'Take profit levels are not available on this account yet.']); assert.equal(sent.length, n);
+  assert.deepEqual([r2.ok, r2.message], [false, 'Take profit levels are not available on this account.']); assert.equal(sent.length, n);
 });

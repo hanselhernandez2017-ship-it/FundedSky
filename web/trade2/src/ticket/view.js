@@ -43,7 +43,7 @@ function tpslRow(id, kind, name) {
 
 /* Take profit levels (our engine only, caps.tpLevels): up to 3 prices, each closing a share of the order; the last takes the rest.
    TP1 may move the stop loss to break-even and / or start a trailing stop when it fills. */
-export const LEVELS_TIP = 'Close the position in parts: each level takes profit on its share of this order, and the last level takes the rest. A take profit set later for the whole position replaces them.';
+export const LEVELS_TIP = 'Close the position in parts: each level takes profit on its share of this order, and the last level takes the rest. Levels do not grow if you add to the position later. They replace a take profit already set for the whole position, and a whole-position take profit set later replaces them.';
 function levelsRow(id) {
   const row = (n) => '<div class="tk-lvl" data-lvl="' + n + '"' + (n === 3 ? ' hidden' : '') + '>' + field(id, 'lv' + n, 'TP' + n + ' Price', '')
     + '<div class="tk-in tk-lp" data-f="lp' + n + '"><label class="sr" for="' + id + 'lp' + n + '">TP' + n + ' size</label><input id="' + id + 'lp' + n + '" data-in="lp' + n + '" type="text" inputmode="decimal" autocomplete="off" placeholder="Size"><span class="tk-tag">%</span></div>'
@@ -51,15 +51,15 @@ function levelsRow(id) {
   return '<button type="button" class="tk-link tk-addlvl" data-act="addlvl" title="' + esc(LEVELS_TIP) + '">+ Add TP Level</button>'
     + '<div class="tk-lvls" hidden>' + row(1) + row(2) + row(3)
     + '<p class="tk-help no" data-help="lvls" hidden></p><p class="tk-help" data-k="lvlnote" hidden></p>'
-    + '<label class="tk-ck"><input type="checkbox" data-in="be1"><span>Stop Loss To Break-Even After TP1</span></label>'
-    + '<label class="tk-ck"><input type="checkbox" data-in="tr1"><span>Start Trailing After TP1</span></label>'
+    + '<label class="tk-ck" title="When TP1 fills, your stop loss moves to your entry price if that is tighter than your current stop. It closes at market like any stop, so fees and slippage can still leave a small loss."><input type="checkbox" data-in="be1"><span>Stop Loss To Break-Even After TP1</span></label>'
+    + '<label class="tk-ck" title="When TP1 fills, your stop loss becomes a trailing stop at this distance from the mark price, if that is tighter than your current stop."><input type="checkbox" data-in="tr1"><span>Start Trailing After TP1</span></label>'
     + '<div class="tk-pair tk-tr1" hidden>' + field(id, 'tr1d', 'Trail By', selectHtml('data-in="tr1u" aria-label="Trailing distance unit"', '<option value="pct">%</option><option value="px">USD</option>')) + '</div>'
     + '<p class="tk-help no" data-help="tr1" hidden></p></div>';
 }
 
 /* Trailing stop instead of a stop loss price (our engine only, caps.trailingStop): the distance in % or USD and an optional
    activation price. The engine moves it; the line under it says where it starts. */
-export const TRAIL_TIP = 'A stop loss that follows the mark price as it moves your way and never moves back. It closes the whole position when the mark comes back by the distance you set.';
+export const TRAIL_TIP = 'A stop loss that follows the mark price as it moves your way and never moves back. When the mark price comes back by the distance you set, it closes the whole position at market, like any stop loss (the fill can be worse than the stop price).';
 function trailRow(id) {
   return '<label class="tk-ck" data-row="trailck" title="' + esc(TRAIL_TIP) + '"><input type="checkbox" data-in="trail"><span>Trailing Stop</span></label>'
     + '<div class="tk-trail" hidden><div class="tk-pair">' + field(id, 'trd', 'Trail By', selectHtml('data-in="trunit" aria-label="Trailing distance unit"', '<option value="pct">%</option><option value="px">USD</option>'))
