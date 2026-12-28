@@ -604,6 +604,18 @@ function router(h) {
     // FundedSky Trade (perps): through the engine, once per request (key), and the day's starting equity moves with it, so a staff
     // correction is not counted as a day's trading gain or loss. Futures accounts: as before.
     let nb, eng = null;
+    // Paper Trading Engine account: a balance adjustment on the engine (server/pte/adjust.js, id fs-adj-<audit id>, sent once,
+    // looked up and never resent when the answer is unclear). The trader's bell comes from the engine's BALANCE_ADJUSTED (bridge).
+    const pta = await PW.tradeOf(id);
+    if (pta && pta.engine === 'pte') {
+      const key = 'staff.adjust:' + id + ':' + (req.approvedFrom ? req.approvedFrom.at : require('crypto').randomUUID());
+      const r0 = await require('./pte/adjust').staff(id, { amount: amt, key, reason: 'Staff adjustment', actor: req.user.id });
+      if (r0.repeat && r0.state === 'applied') bad('This adjustment was already applied.', 409);
+      if (r0.state === 'refused') bad(`The trading engine refused this adjustment: ${r0.message}`, 409);
+      if (r0.state === 'conflict') bad(`The trading engine could not confirm adjustment ${r0.id}: ${r0.message}. The team has been alerted.`, 409);
+      await core.audit(req.user.id, 'account.adjust', id, { amount: amt, reason: by.reason || why, asked: req.approvedFrom ? req.approvedFrom.byName : undefined, engine: 'pte', trade: 'T' + pta.id, adjustmentId: r0.id, state: r0.state, balance: r0.balanceAfter != null ? r0.balanceAfter : undefined });
+      return r0.state === 'applied' ? { ok: true, applied: true, adjustmentId: r0.id } : { ok: true, applied: false, pending: true, adjustmentId: r0.id, msg: `Sent to the trading engine as ${r0.id}. The balance updates once the engine confirms it; it is never sent twice.` };
+    }
     if (await PW.isPerps(acc)) { const key = 'staff.adjust:' + id + ':' + (req.approvedFrom ? req.approvedFrom.at : require('crypto').randomUUID()); const r0 = await PW.adjust(id, { amount: amt, key, reason: 'Staff adjustment', actor: req.user.id, shiftDay: true }); if (r0.dup) bad('This adjustment was already applied.', 409); nb = { user_id: acc.user_id, balance: r0.balance }; eng = { trade: 'T' + r0.tradeId, key, breach: r0.breach ? r0.breach.msg : undefined }; }
     else nb = await db.one('UPDATE accounts SET balance=balance+$2 WHERE id=$1 RETURNING user_id, balance', [id, amt]);
     await core.audit(req.user.id, 'account.adjust', id, Object.assign({ amount: amt, reason: by.reason || why, asked: req.approvedFrom ? req.approvedFrom.byName : undefined }, eng || {}));

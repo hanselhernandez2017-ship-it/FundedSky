@@ -146,9 +146,12 @@ async function flush() {
 }
 const iso8 = (t) => new Date(t).toISOString();
 
+// A Paper Trading Engine trade account is never written here (its rows mirror the engine's journal): refuse it
+async function notPte(tid) { const r = await db.one('SELECT engine, fs_account FROM trade_accounts WHERE id=$1', [tid]); if (r && r.engine === 'pte') throw new Error(`mock: ${r.fs_account} is a Trading Engine account; mock history is never written to it`); }
 // Write one account's history and set the rows the engine and the bridge would have set. acc: makeAccount's result; P: genPath's;
 // o: { at (the account was opened), phase (wanted when still trading: 'active'), closeAt/closeWhy (closed afterwards), pause, openPos }
 async function finish(acc, P, o = {}) {
+  await notPte(acc.tid);
   const A = acc.A; const nowMs = Date.now(); const today = dstr(nowMs); const d0 = utc0(nowMs); const days = P.days; let bal = P.bal; const fsId = acc.id; const T = acc.tid;
   const last = days.length ? days[days.length - 1] : null; const lastAt = last ? last.trips[last.trips.length - 1].closeAt : o.at;
   let status = 'active'; let phase = 'active'; let why = null; let at = null; const res = P.res;
@@ -256,6 +259,10 @@ function compPlan(cat, size) {
 }
 async function seed() {
   if (await state()) { console.log('[mock] already seeded'); return; }
+  // mock history is written straight into trade_accounts, so it must never land on Paper Trading Engine accounts: with the engine
+  // switch on (kv pte.mode staff or all) new accounts could open there, so the seed refuses to run
+  const pm = await require('./pte/switch').modeOf(db);
+  if (pm !== 'off') throw new Error(`mock seed refused: the Trading Engine switch is '${pm}'. Turn it off in Back Office first.`);
   const t0 = Date.now(); const now = Date.now(); const cat = await core.catalog();
   const evalPlans = cat.plans.filter((p) => p.active !== false && p.kind !== 'funded');
   const priceOf = (plan, size) => { const p = cat.plans.find((x) => x.id === plan); const z = p && p.sizes.find((s) => s.size === size); return z ? Number(z.price) : 0; };
@@ -502,6 +509,9 @@ async function wipeIn(c, dry) {
   // FundedSky Trade: the trade accounts of mock traders and everything under them (fills, positions, days, funding, orders, events)
   const tacc = (await c.all('SELECT id FROM trade_accounts WHERE user_id = ANY($1) OR fs_account = ANY($2) ORDER BY id FOR UPDATE', [U, acc])).map((r) => r.id);
   R.mock.tradeAccounts = tacc.length;
+  // Trading Engine accounts of mock traders: our rows go, the engine keeps its own; staff close them there
+  const ptx = (await c.all("SELECT fs_account FROM trade_accounts WHERE id = ANY($1::bigint[]) AND engine='pte'", [tacc])).map((r) => r.fs_account);
+  if (ptx.length) flag('owner', `${ptx.length} mock account(s) were on the Trading Engine. Their rows here were removed; close them on the engine too.`, ptx);
   for (const f of fks.filter((x) => x.p === 'trade_accounts' && x.t !== 'trade_accounts')) del(f.t, (await c.q(`DELETE FROM ${f.t} WHERE ${f.col} = ANY($1::bigint[])`, [tacc])).rowCount);
   del('trade_accounts', (await c.q('DELETE FROM trade_accounts WHERE id = ANY($1::bigint[])', [tacc])).rowCount);
   for (const f of fks.filter((x) => x.p === 'accounts' && x.t !== 'accounts')) {

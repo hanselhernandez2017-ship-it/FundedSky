@@ -39,12 +39,15 @@ async function isPerps(a, cat, q) {
 async function refuseReset(a, cat, q) { if (await isPerps(a, cat, q)) bad(NO_RESET, 409); }
 // A perps account with no trade account yet cannot take a money change: refused, never written to accounts.balance
 // what: what cannot happen, in words (default: its balance cannot be changed)
+// Paper Trading Engine accounts (trade_accounts.engine 'pte') are changed only through server/pte (adjust.js, payouts.js, the Back
+// Office engine tools); nothing in this file writes them. The engine's own withFs refuses them too; this says why in plain words.
+function notPte(ta) { if (ta && ta.engine === 'pte') bad(`${ta.fs_account || 'This account'} trades on the new trading engine; this change is made from its engine tools instead.`, 409); return ta; }
 async function needTrade(fsId, q, what) { const t = await tradeOf(fsId, q); if (!t) bad(`${fsId} is a FundedSky Trade account without its trading account yet, so ${what || 'its balance cannot be changed'}. Try again in a minute or contact a developer.`, 409); return t; }
 
 // Add amount (negative takes) to a perps account's balance, once per key, in the engine's own transaction.
 // o: { amount, key, reason, actor, shiftDay, also(t, tradeAcct, fsAcct) runs inside the same transaction after the adjustment }
 async function adjust(fsId, o = {}) {
-  await needTrade(fsId); const E = eng();
+  notPte(await needTrade(fsId)); const E = eng();
   return E.withFs(fsId, async (t, ta, fs) => {
     const r = await E.adjust(t, ta, { amount: o.amount, key: o.key, reason: o.reason, actor: o.actor, shiftDay: !!o.shiftDay });
     if (o.also && !r.dup) await o.also(t, ta, fs, r);
@@ -53,7 +56,7 @@ async function adjust(fsId, o = {}) {
 }
 // Pause (dispute, review): only an active trade account can be paused; any other status is left as it is ({ skipped })
 async function pause(fsId, o = {}) {
-  const E = eng(); const t0 = await tradeOf(fsId); if (!t0) return { skipped: 'no trade account' };
+  const E = eng(); const t0 = notPte(await tradeOf(fsId)); if (!t0) return { skipped: 'no trade account' };
   return E.withFs(fsId, async (t, ta) => {
     if (ta.status !== 'active' && ta.status !== 'paused') return { skipped: ta.status, status: ta.status };
     return E.pauseIn(t, ta, { reason: o.reason, key: o.key, actor: o.actor });
@@ -61,7 +64,7 @@ async function pause(fsId, o = {}) {
 }
 // Unpause: only a paused trade account; others are left as they are
 async function unpause(fsId, o = {}) {
-  const E = eng(); const t0 = await tradeOf(fsId); if (!t0) return { skipped: 'no trade account' };
+  const E = eng(); const t0 = notPte(await tradeOf(fsId)); if (!t0) return { skipped: 'no trade account' };
   if (t0.status !== 'paused') return { skipped: t0.status, status: t0.status };
   return E.unpause(t0.id, { reason: o.reason, key: o.key, actor: o.actor });
 }
@@ -69,10 +72,10 @@ async function unpause(fsId, o = {}) {
 // closed returns { already }; a breached account stays breached ({ skipped }: it is already stopped and keeps its breach reason).
 // Refused (409) while a market it holds has no live price.
 async function close(fsId, o = {}) {
-  const E = eng(); const t0 = await tradeOf(fsId); if (!t0) return { skipped: 'no trade account' };
+  const E = eng(); const t0 = notPte(await tradeOf(fsId)); if (!t0) return { skipped: 'no trade account' };
   return E.withFs(fsId, (t, ta) => (['breached', 'liquidated'].includes(ta.status) ? { skipped: ta.status, status: ta.status } : E.closeIn(t, ta, { reason: o.reason, key: o.key, actor: o.actor })));
 }
-async function reinstate(fsId, o = {}) { const t0 = await needTrade(fsId); return eng().reinstate(t0.id, { reason: o.reason, key: o.key, actor: o.actor }); }
+async function reinstate(fsId, o = {}) { const t0 = notPte(await needTrade(fsId)); return eng().reinstate(t0.id, { reason: o.reason, key: o.key, actor: o.actor }); }
 
 // The outbox is drained every 5 s by the bridge; a row written here (not by the engine's own event()) is delivered at once too
 function kick() { setImmediate(() => db.job(() => require('./trade/bridge').drain()).catch((e) => console.error('[perpsw] outbox', e.message))); }
@@ -83,6 +86,7 @@ function kick() { setImmediate(() => db.job(() => require('./trade/bridge').drai
 // o: { reason, actor, key, prize } (prize: the competition id; the outbox then tells no one: comps.js tells the winner itself)
 // -> { status: 'passed', tradeId, event, key } | { already: true }
 async function passIn(t, ta, fs, o = {}) {
+  notPte(ta);
   if (ta.kind !== 'eval') bad(ta.kind === 'comp' ? 'Competition accounts are ranked on their leaderboard and never pass.' : 'Only an evaluation can pass.', 409);
   if (ta.status === 'passed') return { already: true, status: 'passed', tradeId: ta.id };
   if (ta.status !== 'active') bad(ta.status === 'paused' ? `The trading account T${ta.id} is paused. Resume it before advancing it.` : `The trading account T${ta.id} is ${ta.status}. Reinstate it first if that was a mistake.`, 409);
@@ -107,7 +111,7 @@ async function passIn(t, ta, fs, o = {}) {
 // 'passed' row then runs the same after-pass steps as a pass on the price loop (sim.afterPass: bell, credits, Passed email,
 // agreement ready, team alert), once; the funded account comes from the agreement as after every pass.
 async function advance(fsId, o = {}) {
-  await needTrade(fsId);
+  notPte(await needTrade(fsId));
   const r = await eng().withFs(fsId, async (t, ta, fs) => {
     if (!fs || fs.kind !== 'evaluation' || fs.comp || fs.phase !== 'active') bad('Only an active evaluation can be advanced.', 409);
     return passIn(t, ta, fs, o);
@@ -119,7 +123,7 @@ async function advance(fsId, o = {}) {
 // account for it, so only accounts.phase goes back to active, written in the engine's transaction (trade_accounts locked first).
 // A trade account paused for another reason (staff, dispute, risk scan) stays paused; a stopped one (breached, closed) is refused.
 async function endReview(fsId) {
-  await needTrade(fsId);
+  notPte(await needTrade(fsId));
   return eng().withFs(fsId, async (t, ta, fs) => {
     if (!fs || fs.phase !== 'review') bad(fs && fs.phase === 'active' ? 'This account is not in review: it is already active.' : 'Only an account in review can have its review ended.');
     if (!['active', 'paused'].includes(ta.status)) bad(`The trading account T${ta.id} is ${ta.status}, so this account cannot open again by ending its review. Reinstate it if that was a mistake.`, 409);
@@ -307,4 +311,4 @@ function payoutSettingsCheck(v) {
   return { errors, value: errors.length ? null : PQ.normalizeSettings(v) };
 }
 
-module.exports = { macrosOnce, macrosFp, MACROS_OLD_FP, health, perpsSetErrors, levMax, catalogErrors, payoutSettingsCheck, eng, setEngine, NO_RESET, tradeOf, tradeMap, isPerps, refuseReset, needTrade, adjust, pause, unpause, close, reinstate, engineView, passIn, advance, endReview, kick };
+module.exports = { macrosOnce, macrosFp, MACROS_OLD_FP, health, perpsSetErrors, levMax, catalogErrors, payoutSettingsCheck, eng, setEngine, NO_RESET, tradeOf, tradeMap, isPerps, refuseReset, needTrade, notPte, adjust, pause, unpause, close, reinstate, engineView, passIn, advance, endReview, kick };
