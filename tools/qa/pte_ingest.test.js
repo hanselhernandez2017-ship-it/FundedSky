@@ -340,6 +340,58 @@ test('ACCOUNT_CREATED after an activation that wrote the day row: an account wit
   I._lead(false);
 });
 
+test('funded EOD_TRAILING account: rules line, trail high and high_water follow the engine (day roll peak, payout keeps the floor, breach limit wins); accounts.floor mirrors it', async () => {
+  const J = await makeAccount(9, { noEngine: true });
+  I._lead(true);
+  const cfg = { phase: 'funded', maxLeverage: 20, makerFeeRate: '0.00015', takerFeeRate: '0.00045', maxDrawdownRate: '0.06', drawdownType: 'EOD_TRAILING', trailingLockProfit: '3000', payoutsEnabled: true, profitShareRate: '1', payoutRules: { floorAfterPayout: 'KEEP_FLOOR' } };
+  const rules = Object.assign({}, sample.rules, { kind: 'funded', start: 50000, maxLoss: 3000, ddType: 'trailing_lock', target: null, lines: { max: 47000 }, trail: { high: 50000, lock: 50000, locked: null } });
+  await db.q("UPDATE trade_accounts SET kind='funded', start_balance=50000, balance=50000, high_water=50000, rules=$2, ext_cfg=$3 WHERE id=$1", [J.taId, JSON.stringify(rules), JSON.stringify(cfg)]);
+  await db.q("UPDATE accounts SET kind='funded', balance=50000, size=50000, start_bal=50000, floor=47000, peak_eod=50000 WHERE id=$1", [J.fsId]);
+  const ev = (sequence, type, data) => ({ eventId: TAG + '-j' + sequence, tenantId: 'fake-tenant', accountId: J.ext, sequence, tsUs: Date.now() * 1000, type, data });
+  await I.apply(J.ext, [ev(1, 'ACCOUNT_CREATED', { initialBalance: '50000', config: cfg })]);
+  let ta = await row(J.taId);
+  assert.equal(ta.rules.lines.max, 47000); assert.deepEqual([ta.rules.pte.peak, ta.rules.pte.type, ta.rules.pte.rate], [50000, 'EOD_TRAILING', 0.06]);
+  // QA1's account: closed days up to 53,246.18, then the day rolls: the engine's peak and line move up (intraday balance does not)
+  await I.apply(J.ext, [ev(2, 'FUNDING_APPLIED', { amount: '3246.18' })]);
+  assert.equal((await row(J.taId)).rules.lines.max, 47000, 'EOD trailing: nothing moves before the day rolls');
+  await I.apply(J.ext, [ev(3, 'DAY_ROLLED', { tradingDay: 2, startOfDayBalance: '53246.18', startOfDayEquity: '53246.18' })]);
+  ta = await row(J.taId);
+  assert.equal(ta.rules.lines.max, 50246.18); assert.equal(ta.rules.trail.high, 53246.18); assert.equal(ta.rules.trail.lock, 53000); assert.equal(ta.rules.trail.locked, null);
+  assert.equal(Number(ta.high_water), 53246.18);
+  let fs = await db.one('SELECT floor, peak_eod FROM accounts WHERE id=$1', [J.fsId]);
+  assert.deepEqual([Number(fs.floor), Number(fs.peak_eod)], [50246.18, 53246.18], 'the dashboard reads the engine line');
+  // a $2,500 payout approved on the engine (KEEP_FLOOR): the balance drops, the line and the high stay
+  await I.apply(J.ext, [ev(4, 'PAYOUT_REQUESTED', { payoutId: 'fs-pay-999998', amount: '2500', profit: '2500' }), ev(5, 'PAYOUT_APPROVED', { payoutId: 'fs-pay-999998', amount: '2500', balanceAfter: '50746.18' })]);
+  ta = await row(J.taId);
+  assert.equal(Number(ta.balance), 50746.18); assert.equal(ta.rules.lines.max, 50246.18); assert.equal(ta.rules.trail.high, 53246.18);
+  fs = await db.one('SELECT floor FROM accounts WHERE id=$1', [J.fsId]); assert.equal(Number(fs.floor), 50246.18, 'room is $500, not $3,746');
+  // a balance adjustment moves the engine's peak by its amount; a lower day roll never moves it down
+  await I.apply(J.ext, [ev(6, 'BALANCE_ADJUSTED', { adjustmentId: 'qa-adj', amount: '100', mode: 'COUNT_AS_PROFIT', balanceAfter: '50846.18', limitBaseAfter: '50000', initialBalanceAfter: '50000' })]);
+  assert.equal((await row(J.taId)).rules.lines.max, 50346.18);
+  await I.apply(J.ext, [ev(7, 'DAY_ROLLED', { tradingDay: 3, startOfDayBalance: '50846.18', startOfDayEquity: '50846.18' })]);
+  assert.equal((await row(J.taId)).rules.lines.max, 50346.18);
+  // the engine's own line on a breach wins over ours
+  await I.apply(J.ext, [ev(8, 'RULE_BREACHED', { rule: 'TRAILING_DRAWDOWN', value: '50300', limit: '50346.2', provisional: false })]);
+  ta = await row(J.taId); assert.equal(ta.rules.lines.max, 50346.2);
+  // events that change nothing leave the rules row alone
+  const before = JSON.stringify(ta.rules);
+  await I.apply(J.ext, [ev(9, 'ORDER_ACCEPTED', { orderId: 'o1', order: { clientOrderId: 'c1' } })]);
+  assert.equal(JSON.stringify((await row(J.taId)).rules), before);
+  I._lead(false);
+});
+
+test('static evaluation: the line is initialBalance - rate x limitBase (unchanged from ours)', async () => {
+  const K = await makeAccount(10, { noEngine: true });
+  I._lead(true);
+  await db.q('UPDATE trade_accounts SET ext_cfg=$2 WHERE id=$1', [K.taId, JSON.stringify(CFG)]);
+  const ev = (sequence, type, data) => ({ eventId: TAG + '-k' + sequence, tenantId: 'fake-tenant', accountId: K.ext, sequence, tsUs: Date.now() * 1000, type, data });
+  await I.apply(K.ext, [ev(1, 'ACCOUNT_CREATED', { initialBalance: '25000', config: CFG }), ev(2, 'DAY_ROLLED', { tradingDay: 2, startOfDayBalance: '26000', startOfDayEquity: '26000' })]);
+  const ta = await row(K.taId);
+  assert.equal(ta.rules.lines.max, 23500); assert.equal(ta.rules.lines.target, 27000, 'other lines kept');
+  assert.ok(!(Number(ta.high_water) > 25000), 'a static line has no trailing high'); assert.equal(ta.rules.trail === undefined || ta.rules.trail === null || !ta.rules.trail.high || ta.rules.trail.high <= 25000, true);
+  I._lead(false);
+});
+
 test('breach sentence for each engine rule', () => {
   assert.equal(I.breachMsg('MAX_DRAWDOWN', { value: '23400', limit: '23500' }), 'Max loss: equity fell to $23,400.00, below the max loss line of $23,500.00');
   assert.equal(I.breachMsg('TRAILING_DRAWDOWN', { value: '23500', limit: '23500' }), 'Max loss: equity fell to $23,500.00, reaching the trailing max loss line of $23,500.00');

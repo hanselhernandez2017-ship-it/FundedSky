@@ -898,6 +898,9 @@ const PAY_LOCK = 73110;
 async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
   // a request refused by the monthly limit while a linked sign-up's payouts count toward it (set below, audited after the rollback)
   let capHit = null;
+  // engine (PTE) accounts: positions live on the engine (not in trade_positions), so they are read from it before the transaction (no
+  // network call inside it) and the quote refuses with its usual sentence; an engine we cannot read refuses too (fail closed)
+  const enginePos = await require('./pte/payouts').openPositions(accountId);
   return payRun(accountId, async (c, ta) => {
     const cat = await catalog();
     const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
@@ -914,7 +917,7 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     const os = await c.all("SELECT id, meta FROM orders WHERE user_id=$1 AND meta ? 'chargeback'", [userId]);
     // FundedSky Trade: the perps quote reads the trade account, its days and payouts, loaded here under the locks
     if (ta) await require('./trade/bridge').preload([a], { c });
-    const qd = R.payoutQuote(cat, a, { pending: open.some((x) => x.status !== 'failed'), failed: open.some((x) => x.status === 'failed'), held: open.reduce((s, x) => s + Number(x.gross), 0), stop: R.payoutStop(a, R.cbFor(a, os)) });
+    const qd = R.payoutQuote(cat, a, { enginePos: ta && ta.engine === 'pte' ? enginePos : 0, pending: open.some((x) => x.status !== 'failed'), failed: open.some((x) => x.status === 'failed'), held: open.reduce((s, x) => s + Number(x.gross), 0), stop: R.payoutStop(a, R.cbFor(a, os)) });
     if (!qd.ok) { const rb = qd.quote && Array.isArray(qd.quote.reasonsBlocked) ? qd.quote.reasonsBlocked : []; if (rb[0] && rb[0].code === 'monthly_cap') linkedHit(null); bad(qd.reasons[0]); }
     const given = amount != null && amount !== '';
     if (given && !Number.isFinite(Number(amount))) bad('Enter the amount as a number.');
@@ -982,6 +985,31 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
 // The trader takes back their own payout request while it waits for review: status requested and no approval given, not even
 // the first of two (kv payout.firstok). The held gross goes back to the balance as a staff deny does (releaseHold). Once
 // approved, sent or failed only staff can stop it. Another trader's payout, or a code that does not exist, is "not found".
+// The trading engine refused a payout request on an engine (PTE) account (server/pte/payouts.js refuse: OPEN_POSITIONS, NO_PROFIT, ...).
+// Nothing was taken off the engine account, so a request still waiting for review is cancelled here: the hold goes back, the pay lock
+// lifts (payRun -> payLockSync, which tells the trader trading is open again) and the trader is told why in plain words. A payout
+// staff already approved is left for staff to deny (the engine alert says so; approval of a refused payout is refused above).
+const ENGINE_NO = { OPEN_POSITIONS: 'you had an open position when it reached the trading engine. Close all open positions, then request it again',
+  OPEN_ORDERS: 'you had open orders when it reached the trading engine. Cancel them, then request it again', NO_PROFIT: 'the trading engine shows no profit to pay out on this account',
+  PAYOUT_ABOVE_LIMIT: 'the amount is above what the trading engine allows on this account right now', PAYOUT_BELOW_MINIMUM: 'the amount is below the minimum payout',
+  ACCOUNT_LOCKED: 'the account is not open for payouts on the trading engine', PAYOUTS_DISABLED: 'payouts are not switched on for this account on the trading engine' };
+async function engineRefused(code, engineCode) {
+  const p0 = await db.one('SELECT account_id FROM payouts WHERE code=$1', [code]); if (!p0) return null;
+  return payRun(p0.account_id, async (c, ta) => {
+    if (!ta || ta.engine !== 'pte') return null;
+    const p = await c.one('SELECT * FROM payouts WHERE code=$1 FOR UPDATE', [code]);
+    if (!p || p.status !== 'requested') return null;
+    const a = await c.one('SELECT id FROM accounts WHERE id=$1 FOR UPDATE', [p.account_id]);
+    const why = ENGINE_NO[engineCode] || 'the trading engine did not accept it';
+    await c.q("UPDATE payouts SET status='cancelled', cancelled_at=now(), note=$2 WHERE id=$1", [p.id, ('Refused by the trading engine (' + String(engineCode || 'unknown') + ')').slice(0, 300)]);
+    await releaseHold(c, p, ta, null);
+    await require('./packs_launch').onPayoutClosed(c, p);
+    await c.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k IN ('store.risk.payhold', 'payout.firstok')", [p.code]);
+    await notify(c, p.user_id, `Payout ${p.code} could not be requested`, `Your ${money(p.amount)} request on ${a.id} was cancelled because ${why}. Nothing was taken from your balance.`, 'payouts');
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [null, 'payout.engine_refused', p.code, { by: 'engine', account: a.id, engineCode: engineCode || null, gross: Number(p.gross), amount: Number(p.amount) }]);
+    return p;
+  }, { actor: null });
+}
 async function cancelPayout(userId, code) {
   const p0 = await db.one('SELECT account_id FROM payouts WHERE code=$1 AND user_id=$2', [code, userId]);
   if (!p0) bad('Payout not found', 404);
@@ -1027,6 +1055,10 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
     const cat = await catalog(); const url = require('./auth').BASE() + '/app#payouts';
     if (action === 'approve') {
       if (p.status !== 'requested') bad('Only requested payouts can be approved.');
+      // engine (PTE) accounts: a payout the engine refused (or never got) took nothing off the account and can never be sent
+      if (ta && ta.engine === 'pte') { const x = await c.one('SELECT status, last_error FROM pte_payouts WHERE payout_id=$1', [p.id]);
+        if (!x) bad('This payout was never placed on the trading engine, so it cannot be approved. Deny it instead.', 409);
+        if (x.status === 'failed' || x.status === 'rejected') bad(`The trading engine refused this payout${x.last_error ? ` (${x.last_error})` : ''}. Nothing was taken from the account, so it cannot be approved. Deny it instead.`, 409); }
       const u = await c.one('SELECT kyc_status FROM users WHERE id=$1', [p.user_id]);
       if (u.kyc_status !== 'verified') bad('Verify this trader\'s identity before approving.');
       const st = await payStop(c, a); if (st) bad(st);
@@ -1037,8 +1069,11 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       const approvers = (opt.first ? [opt.first] : []).concat([{ id: actorId, name: who ? `${who.first} ${who.last || ''}`.trim() : '', note: note || '', at: new Date().toISOString() }]);
       const notes = approvers.map((x) => x.note).filter(Boolean).join(' · ');
       await c.q("UPDATE payouts SET status='approved', approved_at=now(), reviewed_by=$2, note=$3, approvers=$4 WHERE id=$1", [p.id, actorId, notes, JSON.stringify(approvers)]);
-      M('payok', p.user_id, { amount: money(p.amount), method: p.method, url, payout: p.code, fee_refund: Number(p.fee_refund) || '' });
-      await notify(c, p.user_id, `Payout ${p.code} approved`, `${money(p.amount)} is being sent to ${p.method}.`, 'payouts');
+      // engine (PTE) accounts: the trader hears "approved" only once the engine has approved and deducted it (server/pte/payouts.js tell)
+      if (!(ta && ta.engine === 'pte')) {
+        M('payok', p.user_id, { amount: money(p.amount), method: p.method, url, payout: p.code, fee_refund: Number(p.fee_refund) || '' });
+        await notify(c, p.user_id, `Payout ${p.code} approved`, `${money(p.amount)} is being sent to ${p.method}.`, 'payouts');
+      }
     } else if (action === 'pay') {
       let hand = [];
       if (!opt.sent) hand = await sendCheck(c, p, a, { closedOk: !!opt.closedOk, handSent: opt.closedOk ? opt.handSent : null }); else if (p.status !== 'approved') bad('Approve the payout first.');
@@ -1142,4 +1177,4 @@ async function riseResolve(actorId, code, outcome, ref, note, approvedBy) {
   return { ok: true, outcome, was };
 }
 
-module.exports = { RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, monthStop, PAY_LOCK };
+module.exports = { engineRefused, RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, monthStop, PAY_LOCK };

@@ -271,7 +271,7 @@ async function apply(extId, evs) {
   return { applied, cursor, kinds };
 }
 
-const ROW_COLS = ['ext_seq', 'ext_status', 'balance', 'status', 'breached_at', 'passed_at', 'paused_at', 'closed_at', 'closed_reason', 'day_start_equity', 'day_start_at'];
+const ROW_COLS = ['ext_seq', 'ext_status', 'balance', 'status', 'breached_at', 'passed_at', 'paused_at', 'closed_at', 'closed_reason', 'day_start_equity', 'day_start_at', 'rules', 'high_water'];
 async function applyTx(extId, chunk, P) {
   const after = [];
   const res = await db.tx(async (t) => {
@@ -282,11 +282,11 @@ async function applyTx(extId, chunk, P) {
     for (const e of chunk) { if (e.sequence <= start + list.length) continue; if (e.sequence !== start + list.length + 1) break; list.push(e); }
     if (!list.length) return { applied: 0, cursor: start, kinds: [], ta };
     const st = { ta, set: {}, outs: [], audits: [], P, after, day: await t.one('SELECT * FROM trade_days WHERE acct_id=$1 ORDER BY day DESC LIMIT 1', [ta.id]) };
-    for (let i = 0; i < list.length; i++) await applyOne(t, st, list[i], list[i + 1]);
+    for (let i = 0; i < list.length; i++) { await applyOne(t, st, list[i], list[i + 1]); trackLine(st, list[i], tsOf(list[i])); }
     st.set.ext_seq = list[list.length - 1].sequence;
     const ks = ROW_COLS.filter((k) => k in st.set);
     for (const k of ks) ta[k] = st.set[k];
-    await t.q(`UPDATE trade_accounts SET ${ks.map((k, j) => `${k}=$${j + 2}`).join(', ')}, updated_at=now() WHERE id=$1`, [ta.id, ...ks.map((k) => st.set[k])]);
+    await t.q(`UPDATE trade_accounts SET ${ks.map((k, j) => `${k}=$${j + 2}`).join(', ')}, updated_at=now() WHERE id=$1`, [ta.id, ...ks.map((k) => (k === 'rules' ? JSON.stringify(st.set[k]) : st.set[k]))]);
     // outbox rows and their audit rows (as engine.js event() writes them), then the bridge's mirror into accounts / days
     const written = [];
     for (const o of st.outs) {
@@ -363,6 +363,65 @@ async function staffReason(t, st, action, mode) {
   const r = await t.one(`SELECT meta->>'reason' AS reason FROM audit WHERE action=$1 AND target=$2 AND ($3::text IS NULL OR meta->>'mode' = $3) AND created_at > now() - make_interval(secs => $4) ORDER BY id DESC LIMIT 1`,
     [action, st.ta.fs_account, mode || null, opts.staffReasonSec]).catch(() => null);
   return r && r.reason ? clip(r.reason, 300) : null;
+}
+
+// ---------- the engine's max loss line (QA1 finding 1) ----------
+// The engine sends no floor or high-water mark (Account has limitBase; RULE_BREACHED carries the line it judged), so its line is worked
+// out here from the config the engine holds (ACCOUNT_CREATED data.config, else ext_cfg as sent), in the way tools/dev/pte-fake does:
+//   STATIC        initialBalance - maxDrawdownRate x limitBase
+//   EOD_TRAILING  peak - maxDrawdownRate x limitBase, never above initialBalance + trailingLockProfit when that is set; peak = the
+//                 highest startOfDayBalance at DAY_ROLLED; a balance adjustment moves it by its amount; a payout never moves it
+//                 (payoutRules.floorAfterPayout KEEP_FLOOR, the only value configFor sends)
+//   TRAILING      as EOD_TRAILING but the engine's peak follows equity intraday; we only see balances, so this line can lag
+//                 (configFor never sends TRAILING)
+// A non-provisional RULE_BREACHED / TRADING_PAUSED on MAX_DRAWDOWN / TRAILING_DRAWDOWN carries the engine's own line: it wins.
+// State: rules.pte = { initial, limitBase, peak, rate, type, lockProfit }. Output: rules.lines.max (+ rules.trail high / lock / locked on
+// a trailing line) and trade_accounts.high_water, which tradeapi.rulesOut, payquote and bridge.mirror (accounts.floor / peak_eod) read.
+const ENGINE_DD = ['MAX_DRAWDOWN', 'TRAILING_DRAWDOWN'];
+function lineState(st) {
+  const R0 = st.set.rules || st.ta.rules; const S = R0 && typeof R0 === 'object' ? R0 : null; if (!S || S.mode !== 'perps') return null;
+  const c = st.ta.ext_cfg && typeof st.ta.ext_cfg === 'object' ? st.ta.ext_cfg : {}; const start = num(st.ta.start_balance);
+  const P = Object.assign({ initial: start, limitBase: start, peak: start, rate: num(c.maxDrawdownRate), type: c.drawdownType || 'STATIC', lockProfit: num(c.trailingLockProfit) }, S.pte && typeof S.pte === 'object' ? S.pte : {});
+  return { S, P };
+}
+function engineLine(P) {
+  if (!(P.rate > 0) || !(P.limitBase > 0) || P.initial === null) return null;
+  const room = P.rate * P.limitBase;
+  if (P.type !== 'TRAILING' && P.type !== 'EOD_TRAILING') return r8(P.initial - room);
+  const f = P.peak - room; return r8(P.lockProfit !== null ? Math.min(f, P.initial + P.lockProfit) : f);
+}
+function trackLine(st, ev, at) {
+  const ls = lineState(st); if (!ls) return; const { S } = ls; const P = Object.assign({}, ls.P); const d = dataOf(ev); let fixed = null;
+  switch (ev.type) {
+    case 'ACCOUNT_CREATED': {
+      const c = d.config && typeof d.config === 'object' ? d.config : null; const ib = num(d.initialBalance);
+      if (ib !== null) { P.initial = ib; P.limitBase = ib; P.peak = ib; }
+      if (c) { P.rate = num(c.maxDrawdownRate); P.type = c.drawdownType || 'STATIC'; P.lockProfit = num(c.trailingLockProfit); }
+      break;
+    }
+    case 'DAY_ROLLED': { const b = num(d.startOfDayBalance); if (b !== null && P.type !== 'STATIC' && b > P.peak) P.peak = b; break; }
+    case 'FILLED': { const b = num(d.balanceAfter); if (b !== null && P.type === 'TRAILING' && b > P.peak) P.peak = b; break; }
+    case 'BALANCE_ADJUSTED': {
+      const amt = num(d.amount); if (amt !== null) P.peak = r8(P.peak + amt);
+      if (num(d.limitBaseAfter) !== null) P.limitBase = num(d.limitBaseAfter);
+      if (num(d.initialBalanceAfter) !== null) P.initial = num(d.initialBalanceAfter);
+      break;
+    }
+    case 'RULE_BREACHED': case 'TRADING_PAUSED': if (ENGINE_DD.includes(d.rule) && !d.provisional && num(d.limit) !== null) fixed = num(d.limit); break;
+    default: if (S.pte) return;
+  }
+  const line = fixed !== null ? fixed : engineLine(P);
+  const L = Object.assign({}, S.lines && typeof S.lines === 'object' ? S.lines : {}); if (line !== null) L.max = line;
+  const out = Object.assign({}, S, { pte: P, lines: L });
+  const trail = P.type === 'TRAILING' || P.type === 'EOD_TRAILING';
+  if (trail) {
+    const T = Object.assign({}, S.trail && typeof S.trail === 'object' ? S.trail : {}); const cap = P.lockProfit !== null ? r8(P.initial + P.lockProfit) : null;
+    T.high = r8(P.peak); T.lock = cap; T.locked = T.locked || (cap !== null && line !== null && line >= cap - 1e-8 ? at.toISOString() : null); out.trail = T;
+  }
+  if (JSON.stringify(out) === JSON.stringify(S)) return;
+  st.set.rules = out; st.ta.rules = out;
+  const hw = num(st.set.high_water !== undefined ? st.set.high_water : st.ta.high_water);
+  if (trail && (hw === null || P.peak > hw)) { st.set.high_water = r8(P.peak); st.ta.high_water = st.set.high_water; }
 }
 
 async function applyOne(t, st, ev, next) {
@@ -490,7 +549,11 @@ async function applyOne(t, st, ev, next) {
       if ((st.set.ext_status || ta.ext_status) === 'PAYOUT_REVIEW') st.set.ext_status = 'ACTIVE';
       const before = Number(ta.balance);
       if (num(d.balanceAfter) !== null) { setBal(st, d.balanceAfter); await shiftDay(t, st, at, r8(Number(ta.balance) - before)); }
-      return payoutHook(t, st, ev);
+      const out = await payoutHook(t, st, ev);
+      // the gross is now off our mirrored balance: bridge.preload adds a PTE payout back into the payout window's profit once this
+      // cursor passes pte_payouts.ext_seq; a row the worker adopted from a GET (no sequence) gets it here
+      if (typeof d.payoutId === 'string' && d.payoutId) await t.q("UPDATE pte_payouts SET ext_seq=COALESCE(ext_seq, $3) WHERE ext_payout_id=$1 AND acct_id=$2", [d.payoutId, ta.id, ev.sequence]);
+      return out;
     }
     case 'PAYOUT_REJECTED':
       if ((st.set.ext_status || ta.ext_status) === 'PAYOUT_REVIEW') st.set.ext_status = 'ACTIVE';
