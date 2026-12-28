@@ -112,7 +112,7 @@ const PROVIDERS = {
   // The 6th item { ro: true } marks a value only the server writes (setServerSecret): the Webhook Secret comes back from PUT /v1/webhook
   // when the server registers its webhook, so it is never typed in, never accepted from the back office and only shown as saved or not.
   pte: { name: 'Trading Engine', cat: 'Trading', role: 'Paper Trading Engine (PTE)', desc: 'Runs orders, fills, margin and rule checks for new prop accounts. Only our server talks to it: the keys never reach a browser.', docs: '', main: 'apiKey',
-    fields: [['gatewayUrl', 'Base URL (https://, no path)', 'text', ''], ['environment', 'Environment', 'select', 'sandbox', ['sandbox', 'production']], ['apiKey', 'API Key', 'secret'], ['apiSecret', 'API Secret', 'secret'], ['tenantId', 'Tenant ID', 'text', ''],
+    fields: [['gatewayUrl', 'Base URL (https://, a path such as /v1 is allowed)', 'text', ''], ['environment', 'Environment', 'select', 'sandbox', ['sandbox', 'production']], ['apiKey', 'API Key', 'secret'], ['apiSecret', 'API Secret', 'secret'], ['tenantId', 'Tenant ID', 'text', ''],
       ['webhookSecret', 'Webhook Secret (set by the server when it registers the webhook)', 'secret', '', null, { ro: true }]] }
 };
 // A field only the server sets (6th item { ro: true })
@@ -326,9 +326,10 @@ const TESTS = {
 };
 // Trading Engine: exchange the key pair for a 60-second platform token, then list instruments with it. Never logs or returns the
 // pair, the token or a response body; redirects are not followed. PTE_BASE (a local stand-in) is used only outside production.
+// base keeps the saved path prefix (netguard 'pte' rule), so https://engine.example.com/pte calls /pte/v1/auth/tokens.
 async function pteTest(c) {
   const base = NG.pteBase(c.gatewayUrl); if (!base) throw new Error('Missing: Base URL');
-  const host = base.replace(/^https?:\/\//, '');
+  const host = new URL(base).host;
   try { await NG.pteCheckHost(base); } catch (e) { throw new Error(e.code === 'FS_REFUSED' ? e.message : 'We could not find ' + host + '. Check the Base URL.'); }
   const call = async (path, opt) => { try { return await fetch(base + path, Object.assign({ redirect: 'manual', signal: T(15000) }, opt)); } catch (e) { throw new Error(e.name === 'TimeoutError' ? 'The trading engine at ' + host + ' did not answer within 15 seconds.' : 'We could not connect to the trading engine at ' + host + '.'); } };
   const basic = 'Basic ' + Buffer.from(String(c.apiKey) + ':' + String(c.apiSecret)).toString('base64');

@@ -33,10 +33,12 @@ const RULES = {
     ok: (v) => { const s = String(v); const u = parse(s); return /^https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9_/-]+$/.test(s) && u && u.hostname === 'hooks.slack.com' && !u.username && !u.port ? s : null; } },
   discord: { msg: 'The Discord webhook address must start with https://discord.com/api/webhooks/.',
     ok: (v) => { const s = String(v); const u = parse(s); return /^https:\/\/discord(app)?\.com\/api\/webhooks\/[A-Za-z0-9_/-]+$/.test(s) && u && /^discord(app)?\.com$/.test(u.hostname) && !u.username && !u.port ? s : null; } },
-  // Trading engine (PTE) base URL: a bare https origin on a public host name or public IP (no localhost, .local, .internal, private
-  // or reserved ranges). The name's DNS answer is checked again when connecting (pteCheckHost; the engine client uses guardedLookup).
-  pte: { msg: 'The Base URL must be the trading engine\'s public https address with no path, such as https://engine.example.com.',
-    ok: (v) => { const u = parse(v); if (!bareOrigin(u)) return null; const h = u.hostname.toLowerCase(); return publicHost(h) ? 'https://' + h : null; } }
+  // Trading engine (PTE) base URL: https on port 443 on a public host name or public IP (no localhost, .local, .internal, private
+  // or reserved ranges), no user name, password, query or fragment. A path is allowed as a prefix (ptePrefix): requests go to
+  // <origin><prefix>/v1/... The name's DNS answer is checked again when connecting (pteCheckHost; the engine client uses guardedLookup).
+  pte: { msg: 'The Base URL must be the trading engine\'s public https address, for example https://engine.example.com or https://engine.example.com/v1.',
+    ok: (v) => { const u = parse(v); if (!u || /[?#\\]/.test(v) || u.protocol !== 'https:' || u.username || u.password || (u.port !== '' && u.port !== '443') || u.search || u.hash) return null;
+      const h = u.hostname.toLowerCase(); const p = ptePrefix(v, u); return publicHost(h) && p != null ? 'https://' + h + p : null; } }
 };
 // Which integration field follows which rule
 const FIELD_RULES = { tailoredpay: { gatewayUrl: 'gateway' }, posthog: { host: 'posthog' }, slack: { webhookUrl: 'slack' }, discord: { webhookUrl: 'discord' }, pte: { gatewayUrl: 'pte' } };
@@ -102,6 +104,15 @@ function blockedIp(ip) {
   return BL6.check(a, 'ipv6');
 }
 const M = { blockedIp };
+// The path part of a trading engine Base URL, as the prefix put before /v1/...: '' for none. Trailing slashes and one trailing /v1
+// (any case) are dropped, so https://e.com, https://e.com/, https://e.com/v1 and https://e.com/v1/ all give '' and https://e.com/pte/v1/
+// gives '/pte'. Each segment is letters, digits and . _ ~ - only; '..' (also written %2e), '//' and anything else is refused (null).
+function ptePrefix(raw, u) {
+  const rp = String(raw).replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '');
+  if (/[\s\x00-\x1f\x7f]/.test(String(raw)) || /\.\.|%2e|%2f|%5c|(^|\/)\.(\/|$)/i.test(rp)) return null;
+  const p = u.pathname.replace(/\/+$/, '').replace(/\/v1$/i, '');
+  return /^(\/[A-Za-z0-9._~-]+)*$/.test(p) && !/(^|\/)\.(\/|$)/.test(p) ? p : null;
+}
 const refuse = (msg) => Object.assign(new Error(msg), { code: 'FS_REFUSED' });
 const PRIVATE_MSG = 'This address points to a private or internal network. Use a public https address.';
 // A host name or IP literal (u.hostname, lower case) that may be contacted: not a private or reserved IP, not a local-only name
@@ -147,4 +158,4 @@ function postJSON(url, { headers, body, timeout } = {}) {
   });
 }
 
-module.exports = { pteBase, pteEnvBase, pteCheckHost, publicHost, discordUrl, discordBase, DISCORD_API, RULES, FIELD_RULES, ruleFor, checkField, gatewayCsp, POSTHOG_HOSTS, blockedIp, hookUrl, checkHook, postJSON, guardedLookup, PRIVATE_MSG, _m: M };
+module.exports = { ptePrefix, pteBase, pteEnvBase, pteCheckHost, publicHost, discordUrl, discordBase, DISCORD_API, RULES, FIELD_RULES, ruleFor, checkField, gatewayCsp, POSTHOG_HOSTS, blockedIp, hookUrl, checkHook, postJSON, guardedLookup, PRIVATE_MSG, _m: M };

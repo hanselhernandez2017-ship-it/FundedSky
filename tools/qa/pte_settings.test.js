@@ -60,12 +60,20 @@ test('provider pte: fields, secrets and the server-set webhook secret', () => {
   assert.equal(NG.FIELD_RULES.pte.gatewayUrl, 'pte');
 });
 
-test('netguard pte Base URL: https bare origin on a public host only', () => {
+test('netguard pte Base URL: https on a public host; a path is kept as a prefix, a trailing / and /v1 are dropped', () => {
   const ok = (v, want) => { const r = NG.checkField('pte', 'gatewayUrl', v); assert.equal(r.ok, true, v); assert.equal(r.value, want, v); };
-  const no = (v) => assert.equal(NG.checkField('pte', 'gatewayUrl', v).ok, false, v);
+  const no = (v) => { const r = NG.checkField('pte', 'gatewayUrl', v); assert.equal(r.ok, false, v); assert.match(r.msg, /public https address, for example https:\/\/engine\.example\.com or https:\/\/engine\.example\.com\/v1\./); };
   ok('https://Engine.Example.com', 'https://engine.example.com'); ok('https://engine.example.com/', 'https://engine.example.com'); ok('https://engine.example.com:443', 'https://engine.example.com');
   ok('https://8.8.8.8', 'https://8.8.8.8'); ok('', '');
-  ['http://engine.example.com', 'https://engine.example.com/v1', 'https://engine.example.com?x=1', 'https://engine.example.com#a', 'https://engine.example.com:8443',
+  ok('https://engine.example.com/v1', 'https://engine.example.com'); ok('https://engine.example.com/v1/', 'https://engine.example.com'); ok('https://engine.example.com/V1//', 'https://engine.example.com');
+  ok('https://engine.example.com/pte', 'https://engine.example.com/pte'); ok('https://engine.example.com/pte/', 'https://engine.example.com/pte');
+  ok('https://engine.example.com/pte/v1', 'https://engine.example.com/pte'); ok('https://Engine.Example.com:443/pte/v1/', 'https://engine.example.com/pte');
+  ok('https://engine.example.com/api/pte-2_x~y', 'https://engine.example.com/api/pte-2_x~y'); ok('https://8.8.8.8/pte/v1', 'https://8.8.8.8/pte');
+  ['https://engine.example.com/pte?x=1', 'https://engine.example.com/pte#a', 'https://engine.example.com/?', 'https://engine.example.com/pte/../admin', 'https://engine.example.com/a/%2e%2e/b',
+    'https://engine.example.com/./pte', 'https://engine.example.com/pte/.', 'https://engine.example.com//pte', 'https://engine.example.com/pte//v1', 'https://engine.example.com/p%20te',
+    'https://engine.example.com/p%2fte', 'https://engine.example.com\\pte', 'https://engine.example.com/p\nte', 'https://engine.example.com:8443/pte', 'https://u:p@engine.example.com/pte',
+    'http://engine.example.com/pte', 'https://10.0.0.5/pte', 'https://localhost/pte'].forEach(no);
+  ['http://engine.example.com', 'https://engine.example.com?x=1', 'https://engine.example.com#a', 'https://engine.example.com:8443',
     'https://u:p@engine.example.com', 'https://localhost', 'https://a.localhost', 'https://engine.internal', 'https://box.local', 'https://engine',
     'https://127.0.0.1', 'https://10.0.0.5', 'https://192.168.1.1', 'https://169.254.169.254', 'https://100.64.0.1', 'https://[::1]', 'https://[fd00:ec2::254]',
     'https://[::ffff:127.0.0.1]', 'ftp://engine.example.com', 'javascript:alert(1)', 'not a url'].forEach(no);
@@ -77,7 +85,8 @@ test('PTE_BASE stand-in: loopback http only, never in production or on Railway',
   await withEnv({ PTE_BASE: 'http://127.0.0.1:9123', RAILWAY_ENVIRONMENT: 'production' }, () => { assert.equal(NG.pteBase('https://engine.example.com'), 'https://engine.example.com'); });
   await withEnv({ PTE_BASE: 'http://10.0.0.5:9123' }, () => { assert.equal(NG.pteBase(''), ''); });
   await withEnv({ PTE_BASE: 'http://127.0.0.1:9123/evil' }, () => { assert.equal(NG.pteBase(''), ''); });
-  await withEnv({ PTE_BASE: null }, () => { assert.equal(NG.pteBase('https://127.0.0.1'), ''); assert.equal(NG.pteBase('https://engine.example.com/'), 'https://engine.example.com'); });
+  await withEnv({ PTE_BASE: null }, () => { assert.equal(NG.pteBase('https://127.0.0.1'), ''); assert.equal(NG.pteBase('https://engine.example.com/'), 'https://engine.example.com'); assert.equal(NG.pteBase('https://engine.example.com/pte/v1/'), 'https://engine.example.com/pte'); });
+  await withEnv({ PTE_BASE: 'http://127.0.0.1:9123', NODE_ENV: null }, () => { assert.equal(NG.pteBase('https://engine.example.com/pte'), 'http://127.0.0.1:9123', 'PTE_BASE still wins outside production'); });
 });
 
 test('Test Connection: good keys exchange for a token and list instruments', async () => {
@@ -112,12 +121,32 @@ test('Test Connection: bad keys and other engine answers fail with a plain sente
   });
 });
 
+test('Test Connection: a saved path prefix is kept (POST {base}/v1/auth/tokens, GET {base}/v1/instruments)', async () => {
+  const dns = require('dns'); const origLookup = dns.lookup; const origFetch = globalThis.fetch; const urls = [];
+  dns.lookup = (h, o, cb) => { (typeof o === 'function' ? o : cb)(null, [{ address: '93.184.216.34', family: 4 }]); };
+  globalThis.fetch = async (u, opt) => { urls.push([opt.method || 'GET', String(u)]); return String(u).endsWith('/auth/tokens') ? new Response(JSON.stringify({ token: TOKEN }), { status: 200 }) : new Response('[{"id":"BTC-PERP"}]', { status: 200 }); };
+  try {
+    await withEnv({ PTE_BASE: null }, async () => {
+      for (const [g, base] of [['https://engine.example.com', 'https://engine.example.com'], ['https://engine.example.com/v1/', 'https://engine.example.com'], ['https://engine.example.com/pte', 'https://engine.example.com/pte'], ['https://engine.example.com/pte/v1', 'https://engine.example.com/pte']]) {
+        urls.length = 0;
+        assert.match(await I.pteTest(conf({ gatewayUrl: g })), /1 instrument is listed/);
+        assert.deepEqual(urls, [['POST', base + '/v1/auth/tokens'], ['GET', base + '/v1/instruments']], g);
+      }
+      urls.length = 0; const e = await I.pteTest(conf({ gatewayUrl: 'https://engine.example.com/pte/../x' })).then(() => null, (x) => x); assert.equal(e.message, 'Missing: Base URL'); assert.equal(urls.length, 0);
+    });
+  } finally { dns.lookup = origLookup; globalThis.fetch = origFetch; }
+});
+
 test('database: save masks and encrypts, refuses the webhook secret, setServerSecret writes it, test() runs end to end', { skip: !DB_OK && 'no local DATABASE_URL' }, async () => {
   const db = require('../../server/db');
   const before = await db.one("SELECT * FROM integrations WHERE id='pte'");
   try {
     await db.q("DELETE FROM integrations WHERE id='pte'"); I.bust();
     await assert.rejects(I.save('pte', { config: { gatewayUrl: 'http://engine.example.com' } }, null), /Base URL must be/);
+    await assert.rejects(I.save('pte', { config: { gatewayUrl: 'https://engine.example.com/pte?x=1' } }, null), /Base URL must be/);
+    await I.save('pte', { config: { gatewayUrl: 'https://Engine.Example.com/pte/v1/' } }, null);
+    assert.equal((await db.one("SELECT config FROM integrations WHERE id='pte'")).config.gatewayUrl, 'https://engine.example.com/pte', 'saved normalised');
+    await db.q("DELETE FROM integrations WHERE id='pte'"); I.bust();
     await assert.rejects(I.save('pte', { config: { webhookSecret: 'typed' } }, null), (e) => e.status === 400 && /set by the server/.test(e.message));
     await assert.rejects(I.save('pte', { config: {}, clear: ['webhookSecret'] }, null), /set by the server/);
     const ch = await I.save('pte', { config: { apiKey: KEY, apiSecret: SECRET, tenantId: 'fundedsky', environment: 'sandbox' } }, null);

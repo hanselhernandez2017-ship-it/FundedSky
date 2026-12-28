@@ -366,6 +366,13 @@ test('wsUrl: https -> wss, path /v1/ws; plain ws refused in production', () => {
   assert.equal(wsUrl('https://gw.example.com'), 'wss://gw.example.com/v1/ws');
   assert.equal(wsUrl('http://127.0.0.1:8790'), 'ws://127.0.0.1:8790/v1/ws');
   assert.throws(() => wsUrl('ftp://x'));
+  // A Base URL path is kept as a prefix; a full stream address from client.wsUrl() is used as is
+  assert.equal(wsUrl('https://gw.example.com/v1/'), 'wss://gw.example.com/v1/ws');
+  assert.equal(wsUrl('https://gw.example.com/pte'), 'wss://gw.example.com/pte/v1/ws');
+  assert.equal(wsUrl('https://gw.example.com/pte/v1'), 'wss://gw.example.com/pte/v1/ws');
+  assert.equal(wsUrl('wss://gw.example.com/pte/v1/ws'), 'wss://gw.example.com/pte/v1/ws');
+  assert.equal(wsUrl('wss://gw.example.com/v1/ws?x=1#y'), 'wss://gw.example.com/v1/ws');
+  assert.throws(() => wsUrl('https://gw.example.com//pte'), /bad gateway path/);
   const old = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';
   try { assert.throws(() => wsUrl('http://127.0.0.1:8790'), /wss/); assert.equal(wsUrl('https://gw.example.com'), 'wss://gw.example.com/v1/ws'); } finally { if (old === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = old; }

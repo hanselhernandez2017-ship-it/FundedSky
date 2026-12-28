@@ -53,8 +53,14 @@ function marketKey(m) {
   return { key: m.channel + '|' + m.instrumentId + (sub.depth ? '|' + sub.depth : ''), kind: 'market', sub, unsub };
 }
 
+// The stream address from a base (https://host[/prefix][/v1]) or a full stream address (client.wsUrl(): wss://host[/prefix]/v1/ws):
+// the prefix is kept, so https://host/pte gives wss://host/pte/v1/ws. Query and fragment are dropped; '..' or '//' is refused.
 function wsUrl(base) {
-  const u = new URL('/v1/ws', String(base || ''));
+  const u = new URL(String(base || ''));
+  let p = u.pathname.replace(/\/+$/, '');
+  if (!/\/v1\/ws$/.test(p)) p = p.replace(/\/v1$/i, '') + '/v1/ws';
+  if (/\.\.|\/\/|%2e/i.test(p)) throw new Error('PTE stream: bad gateway path');
+  u.pathname = p; u.search = ''; u.hash = '';
   if (u.protocol === 'https:') u.protocol = 'wss:';
   else if (u.protocol === 'http:') u.protocol = 'ws:';
   if (u.protocol !== 'wss:' && u.protocol !== 'ws:') throw new Error('PTE stream: gateway URL must be http(s) or ws(s)');

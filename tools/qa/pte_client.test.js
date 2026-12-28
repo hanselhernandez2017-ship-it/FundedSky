@@ -248,6 +248,26 @@ test('command: 422 maps the engine code to a plain sentence, keeps detail and ev
   await assert.rejects(pte.call('GET', '/v1/accounts/fs-Z', { as: PLAT }), (e) => e.code === 'UNKNOWN_ACCOUNT' && e.message === 'That account was not found.');
 });
 
+test('saved gateway with a path prefix: REST calls and the stream address go under the prefix; the path guard still applies', async () => {
+  const dns = require('dns'); const https = require('https'); const origLookup = dns.lookup; const origReq = https.request; const sent = [];
+  dns.lookup = (h, o, cb) => { (typeof o === 'function' ? o : cb)(null, [{ address: '93.184.216.34', family: 4 }]); };
+  // Capture what would be sent and fail the connection as refused (never sent), so nothing leaves this machine
+  https.request = (o) => { sent.push(o.hostname + ' ' + o.method + ' ' + o.path); const req = new (require('events'))(); req.end = () => setImmediate(() => req.emit('error', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }))); req.write = () => {}; req.destroy = () => {}; req.setTimeout = () => {}; return req; };
+  try {
+    for (const [g, pre] of [['https://gw.example.com', ''], ['https://gw.example.com/v1/', ''], ['https://gw.example.com/pte', '/pte'], ['https://gw.example.com/pte/v1', '/pte']]) {
+      pte.reset(); sent.length = 0;
+      pte.setCredentials(async () => Object.assign({}, creds, { gatewayUrl: g }));
+      await assert.rejects(pte.call('GET', '/v1/instruments', { as: PLAT }), (e) => e.code === 'NETWORK');
+      assert.equal(sent[0], 'gw.example.com POST ' + pre + '/v1/auth/tokens', g);
+      await assert.rejects(pte.call('GET', '/health'), (e) => e.code === 'NETWORK');
+      assert.ok(sent.includes('gw.example.com GET ' + pre + '/health'), g + ' ' + sent.join(','));
+      assert.equal(await pte.wsUrl(), 'wss://gw.example.com' + pre + '/v1/ws', g);
+      for (const bad of ['/v1/../admin', '/pte/v1/x', '//evil.example.com/v1/x', '/v1//x', 'v1/x', '/admin'])
+        await assert.rejects(pte.call('GET', bad, { as: PLAT }), /Not a PTE API path/, bad);
+    }
+  } finally { dns.lookup = origLookup; https.request = origReq; pte.setCredentials(async () => creds); pte.reset(); }
+});
+
 // ---------- configuration and guards ----------
 test('not configured: no credentials, missing secret, or a non-https gateway', async () => {
   pte.setCredentials(async () => null);
@@ -261,9 +281,13 @@ test('not configured: no credentials, missing secret, or a non-https gateway', a
   pte.setCredentials(async () => creds);
   assert.equal(seen.length, 0);
 });
-test('gateway: https bare origin only', () => {
-  assert.equal(pte.baseUrl({ gatewayUrl: 'https://gw.example.com/' }), 'https://gw.example.com');
-  for (const g of ['https://gw.example.com/v1', 'https://u:p@gw.example.com', 'https://gw.example.com?x=1', 'ftp://gw.example.com', 'gw.example.com', ''])
+test('gateway: https with an optional path prefix; trailing / and /v1 dropped', () => {
+  for (const [g, want] of [['https://gw.example.com', 'https://gw.example.com'], ['https://gw.example.com/', 'https://gw.example.com'], ['https://gw.example.com/v1', 'https://gw.example.com'],
+    ['https://gw.example.com/v1/', 'https://gw.example.com'], ['https://gw.example.com/pte', 'https://gw.example.com/pte'], ['https://gw.example.com/pte/v1', 'https://gw.example.com/pte'], ['https://gw.example.com/pte/v1/', 'https://gw.example.com/pte']])
+    assert.equal(pte.baseUrl({ gatewayUrl: g }), want, g);
+  for (const g of ['https://gw.example.com/pte/../x', 'https://gw.example.com/%2e%2e/x', 'https://gw.example.com//pte', 'https://gw.example.com/pte?x=1', 'https://gw.example.com/pte#a', 'https://gw.example.com:8443/pte', 'https://10.0.0.5/pte', 'http://127.0.0.1:9000/pte'])
+    assert.equal(pte.baseUrl({ gatewayUrl: g }), '', g);
+  for (const g of ['https://u:p@gw.example.com', 'https://gw.example.com?x=1', 'ftp://gw.example.com', 'gw.example.com', ''])
     assert.equal(pte.baseUrl({ gatewayUrl: g }), '', g);
 });
 test('PTE_BASE: used outside production, refused in production (saved gateway used instead)', async () => {

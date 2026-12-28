@@ -18,7 +18,8 @@
 //   uncertain, retryAfterMs, event }. Nothing here logs a header, a token, the key pair or a response body.
 // - PTE_BASE=http://127.0.0.1:<port> (or localhost) points at a local stand-in outside production only; in production
 //   (NODE_ENV=production or on Railway) it is refused and the saved gateway is used.
-// - The saved gateway is an https origin on port 443 with a public host name or IP (netguard.publicHost). Every connection to it
+// - The saved gateway is https on port 443 with a public host name or IP (netguard.publicHost), optionally with a path prefix
+//   (https://host/pte -> https://host/pte/v1/...; netguard ptePrefix). Every connection to it
 //   resolves the name through netguard.guardedLookup, so a name that later points at a private address (DNS rebinding) is refused
 //   at connect time, not only when the Base URL was saved. tokenInfo() also gives expiresAtMs, so the stream (ws.js) can replace
 //   its connection before the token runs out.
@@ -41,19 +42,21 @@ let credSource = async () => require('../integrations').cfg('pte');
 function setCredentials(fn) { credSource = fn; tokens.clear(); inflight.clear(); }
 
 let warnedBase = false;
-// The engine origin: PTE_BASE (local stand-in, never in production) or the saved gateway (https bare origin; plain http only
-// to a loopback address outside production). Returns '' when there is none.
+// The engine base: PTE_BASE (local stand-in, never in production) or the saved gateway (https, normalised by the netguard 'pte'
+// rule: origin plus an optional path prefix such as /pte, never ending in / or /v1; plain http only to a bare loopback origin
+// outside production). Every request goes to base + checkPath(path), so the prefix comes only from the saved Base URL.
+// Returns '' when there is none.
 function baseUrl(c) {
   const env = String(process.env.PTE_BASE || '').trim().replace(/\/+$/, '');
   if (env) {
     if (!IS_PROD() && LOCAL_RE.test(env)) return env;
     if (!warnedBase) { warnedBase = true; opts.log('[pte] PTE_BASE ignored: ' + (IS_PROD() ? 'not allowed in production' : 'only http://127.0.0.1:<port> or http://localhost:<port>')); }
   }
-  const g = String((c && c.gatewayUrl) || '').trim().replace(/\/+$/, '');
+  const g = String((c && c.gatewayUrl) || '').trim();
   let u; try { u = new URL(g); } catch (e) { return ''; }
+  // https on 443 only, a public host (an IP literal is not looked up, so it is checked here) and a clean prefix (no '..' or '//')
+  if (u.protocol === 'https:') { const x = NG.checkField('pte', 'gatewayUrl', g); return x.ok && x.value && !/\.\.|\/\/|\/$/.test(x.value.replace(/^https:\/\/[^/]+/, '')) ? x.value : ''; }
   if (u.username || u.password || u.search || u.hash || (u.pathname && u.pathname !== '/')) return '';
-  // https on 443 only (new URL drops an explicit :443) and a public host; an IP literal is not looked up, so it is checked here
-  if (u.protocol === 'https:') return !u.port && NG.publicHost(u.hostname.toLowerCase()) ? u.origin : '';
   if (u.protocol === 'http:' && !IS_PROD() && LOCAL_RE.test(u.origin)) return u.origin;
   return '';
 }
@@ -295,7 +298,7 @@ async function call(method, path, o = {}) {
   }
 }
 
-// The WebSocket address for ws.js (same origin, ws/wss). Node's WebSocket takes no lookup hook, so a saved gateway's name is checked
+// The WebSocket address for ws.js (same origin and prefix, ws/wss: wss://host/prefix/v1/ws). Node's WebSocket takes no lookup hook, so a saved gateway's name is checked
 // here (every address public, netguard.pteCheckHost) each time a stream is opened; plain http (loopback, outside production) is not.
 async function wsUrl() {
   const c = await creds();
