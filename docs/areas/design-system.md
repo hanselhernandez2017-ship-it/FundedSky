@@ -51,14 +51,14 @@ Rules:
 ### SkyX (the trading platform, owner Dec 28 2026: Option C "Glass X")
 - **Where:** only on the platform (trade host) and things that open it: its header, tab, app icons, loading screen, Coming Soon
   page and share cards. The rest of the site keeps "fundedsky perps". Never "perps" and X together.
-- **Wordmark:** lowercase "sky" in the wordmark letters (Mona Sans 700, letter-spacing −0.045em, `--tx`) followed by the **Glass X
-  tile** (never a typed or blue letter X): `<img class="skx">` from `x-word-48/72/96.png`, 1em square, `margin-left:.165em` (about
-  .12em seen), bottom on the text baseline, the same in both themes. 20px in the Trade 2 header.
-- **Phones (767px and narrower):** no "sky" text, only the Glass X tile. In the platform's account bar it is 32px with a 24% corner,
-  signed in and out: the same as the account-size tile. Alt text / `aria-label` "SkyX". Name in text: "SkyX" (not Sky X, SKYX, Skyx, FundedSky X or FundedSky Trade).
-- **Lock-up "SkyX | by FundedSky":** where the company must be named (loading screen, Coming Soon, share cards): the wordmark, a
-  14px gap, a 1px `--ln` divider 0.9× the logo size tall, 14px, then "by FundedSky" in Mona Sans 500, −0.01em, `--mu`, 44% of the
-  logo size.
+- **Logo:** the **Glass X tile** alone (never a typed or blue letter X). No "sky" or other wordmark text in the app chrome
+  (header, loading screen, chart watermark, Coming Soon), in either theme: `<img class="skx">` with `x-word-48/72/96.png` at
+  1x/2x/3x. On desktop it is 32×32 with a 24% corner (the same as the account-size tile), vertically centred in the header.
+- **Phones (767px and narrower):** the tile alone; in the platform's account bar it is 32px with a 24% corner, signed in and out.
+  Alt text / `aria-label` "SkyX". Name in text: "SkyX" (not Sky X, SKYX, Skyx, FundedSky X or FundedSky Trade).
+- **Where the company must be named:** loading screen and Coming Soon show the tile, a 14px gap, a 1px `--ln` divider, 14px,
+  then "by FundedSky" (Mona Sans 500, −0.01em, `--mu`, 13px). Share cards need the name in text: the tile, "SkyX" (Mona Sans
+  700, −0.045em), the divider, "by FundedSky" at 44% of the logo size.
 - **Icon:** the Glass X is the FS crystal mark with "X" instead of "FS": the same glass pixels for every size. Files in
   `web/runtime/` (`x-icon-512/192.png`, `x-apple-touch-icon.png`, `x-favicon-48/32/16.png`, `x-favicon.ico`, `x-favicon.svg`,
   `x-word-48/72/96.png`, `x-mark-56/84.png`), made from the live FS PNGs by `tools/brand/skyxmark.py` (no photo needed; rerun it

@@ -38,8 +38,8 @@ import { setOneClick } from '../ticket/confirm.js';
 
 export const PHONE_MAX = 767;
 
-/* the SkyX wordmark (owner, Dec 28 2026): "sky" in the FundedSky wordmark letters then the Glass X tile (shell.css .logo) */
-const LOGO = '<a class="logo" href="#/trade" aria-label="SkyX, trade"><span>sky</span><img class="skx" src="/static/x-word-48.png?v=2" srcset="/static/x-word-48.png?v=2 2x, /static/x-word-72.png?v=2 3x" alt=""></a>';
+/* the SkyX logo (owner, Dec 28 2026): the Glass X tile alone, no wordmark text (shell.css .logo) */
+const LOGO = '<a class="logo" href="#/trade" aria-label="SkyX, trade"><img class="skx" src="/static/x-word-48.png?v=2" srcset="/static/x-word-48.png?v=2 1x, /static/x-word-72.png?v=2 2x, /static/x-word-96.png?v=2 3x" alt=""></a>';
 const FOOT = 'Simulated Trading: No Real Money And No Orders On Any Exchange';
 function themeBtn(theme) {
   const next = theme === 'light' ? 'dark' : 'light';

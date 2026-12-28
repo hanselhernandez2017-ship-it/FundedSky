@@ -24,7 +24,7 @@ function loadMark() {
 /* every weight the card uses and the Glass X, loaded before the first draw (a canvas does not wait for web fonts) */
 export function loadFonts() {
   if (!document.fonts || !document.fonts.load) return loadMark();
-  const all = Promise.all([loadMark(), ...[500, 600, 650, 700].map((w) => document.fonts.load(w + ' 40px "Mona Sans"', 'sky by FundedSky 0123456789$%+\u2212'))]).catch(() => {});
+  const all = Promise.all([loadMark(), ...[500, 600, 650, 700].map((w) => document.fonts.load(w + ' 40px "Mona Sans"', 'SkyX by FundedSky 0123456789$%+\u2212'))]).catch(() => {});
   return Promise.race([all, new Promise((r) => setTimeout(r, 2500))]);
 }
 
@@ -65,16 +65,21 @@ function rule(g, t, x, y, w) {
   g.fillRect(x, y, w, 1.5);
 }
 
-/* the SkyX lock-up on one baseline: "sky" (text colour) + the Glass X tile (bottom on the baseline), a 1px divider, then
-   "by FundedSky" in muted text at 44% of the logo size (the brand sheet's horizontal lock-up, used wherever SkyX appears
-   outside the platform) */
+/* the SkyX share lock-up: the Glass X tile (24% corner), "SkyX" in the text colour (a card needs the name), a 1px divider, then
+   "by FundedSky" in muted text at 44% of the logo size; the tile is centred on the capitals */
 function wordmark(g, t, x, y, size) {
-  const w = text(g, 'sky', x, y, { weight: 700, size, spacing: -0.045, color: t.tx });
   const tile = Math.round(size);
-  const tx = x + w + size * 0.165;
-  if (mark) g.drawImage(mark, tx, y - tile, tile, tile);
-  const mid = y - tile / 2;
-  const dx = tx + tile + 14;
+  const mid = y - size * 0.365;
+  if (mark) {
+    g.save();
+    box(g, x, mid - tile / 2, tile, tile, tile * 0.24);
+    g.clip();
+    g.drawImage(mark, x, mid - tile / 2, tile, tile);
+    g.restore();
+  }
+  const nx = x + tile + size * 0.3;
+  const w = text(g, 'SkyX', nx, y, { weight: 700, size, spacing: -0.045, color: t.tx });
+  const dx = nx + w + 14;
   g.fillStyle = t.ln;
   g.fillRect(dx, mid - size * 0.45, 1.5, size * 0.9);
   text(g, 'by FundedSky', dx + 15.5, y, { weight: 500, size: Math.round(size * 0.44), spacing: -0.01, color: t.mu });
